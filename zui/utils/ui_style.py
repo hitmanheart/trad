@@ -39,6 +39,21 @@ code, pre, kbd, samp {
   font-size: 0.95rem !important;
 }
 
+/* Diff code highlighting (Streamlit uses highlight.js classes).
+   User feedback: red deletion background + low-contrast text is unreadable.
+   Force high-contrast white text and avoid accidental opacity dimming. */
+.hljs-deletion, .hljs-deletion * {
+  color: #ffffff !important;
+  opacity: 1 !important;
+  text-shadow: none !important;
+}
+/* Pygments diff token (some themes use .gd for deleted lines) */
+.gd, .gd * {
+  color: #ffffff !important;
+  opacity: 1 !important;
+  text-shadow: none !important;
+}
+
 /* Metric label/value tuning (keep moderate) */
 div[data-testid="stMetricLabel"] > div {
   font-size: 0.95rem;

@@ -23,3 +23,19 @@ def test_path_manager_not_testing_when_only_unittest_mock_imported(monkeypatch):
 
     pm = PathManager()
     assert pm.is_testing is False
+
+
+def test_path_manager_runtime_dir_isolated_under_pytest(monkeypatch):
+    # 赚钱语义风险：跑测如果覆盖 runtime_data/*_last.json，会让你误判“生产快照变差”。
+    # 合约：pytest 环境下必须写入 runtime_data/test/*
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", "dummy::case (call)")
+    monkeypatch.delenv("TESTING", raising=False)
+    monkeypatch.setattr("sys.argv", ["pytest", "-q"])
+
+    from config.path_manager import PathManager
+
+    pm = PathManager()
+    assert pm.is_testing is True
+    runtime_dir = pm.get_runtime_dir()
+    s = str(runtime_dir).replace("\\", "/")
+    assert "/runtime_data/test" in s

@@ -1,0 +1,572 @@
+"""
+文件路径：zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py
+文件名：trading_plan_generation_service_position_sizing.py
+文件职责：
+- Phase 0：对 team/default signals 做“仓位上限（cap）”处理（高性价比风险控制）。
+- 输出严格 facts-only diagnostics（可回放、可审计），并支持 shadow/enforce 两种应用模式。
+
+设计约束（来自 DESIGN.md / PROJECT_CONTRACTS）：
+- 必须 deterministic（同输入同输出），不得引入外部取数/随机性；
+- 允许读取 local-only evidence（例如 volatility preview），但缺失时必须显式降级；
+- 禁止 silent fallback：降级原因必须在 diagnostics 中可见。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+
+CALIB_LAST = Path("runtime_data") / "score_return_calibration_last.json"
+POSTERIOR_LAST = Path("runtime_data") / "position_sizing_posterior_last.json"
+MODE_POLICY_LAST = Path("runtime_data") / "position_sizing_mode_policy_last.json"
+
+# 与校准层一致的默认下限（便于解释），并避免“样本太少时乱缩放”
+MIN_BUCKET_SAMPLES_FALLBACK = 20
+# fix-RL-1：仓位缩放的证据口径尽量与“收益验收口径”一致。
+# 现阶段 offline compare / 周评审主要看 60 交易日（扣费后）表现，因此默认使用 60 日后验做 shrink。
+DEFAULT_EDGE_HORIZON_DAYS = 60
+DEFAULT_TARGET_EDGE = 0.02  # 人话：把“保守超额收益>=2%/60日”当作不缩放的参考线（可后续用数据再校准）
+
+
+def _median(vals: list[float]) -> float | None:
+    if not vals:
+        return None
+    xs = sorted([float(x) for x in vals if x is not None])
+    if not xs:
+        return None
+    mid = len(xs) // 2
+    if len(xs) % 2 == 1:
+        return float(xs[mid])
+    return float(xs[mid - 1] + xs[mid]) / 2.0
+
+
+def _try_float(v: Any) -> float | None:
+    try:
+        if v is None:
+            return None
+        return float(v)
+    except Exception:
+        return None
+
+
+def _clamp01(x: float) -> float:
+    return float(max(0.0, min(1.0, float(x))))
+
+
+def _load_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        raw = path.read_text(encoding="utf-8")
+        obj = json.loads(raw) if raw.strip() else None
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _bucket_id(lo: float, hi: float, *, is_last: bool) -> str:
+    return f"[{lo:.2f},{hi:.2f}]" if is_last else f"[{lo:.2f},{hi:.2f})"
+
+
+def _find_bucket(*, score: float, edges: list[float]) -> tuple[str, float, float] | None:
+    if not edges or len(edges) < 2:
+        return None
+    s = _clamp01(float(score))
+    for i in range(len(edges) - 1):
+        lo = float(edges[i])
+        hi = float(edges[i + 1])
+        is_last = i == (len(edges) - 2)
+        ok = (lo <= s <= hi) if is_last else (lo <= s < hi)
+        if ok:
+            return _bucket_id(lo, hi, is_last=is_last), lo, hi
+    return None
+
+
+def _bucket_shrink_from_expected_p10(*, expected_net_return_p10: float | None, target_edge: float) -> float | None:
+    """
+    Convert calibration bucket conservative estimate (p10) into a shrink factor in [0.70, 1.0].
+
+    人话：如果“这个分桶里最差的 10% 情况（p10）都可能亏钱”，就少买一点，减少“扣费后小亏反复折腾”。
+    """
+    if expected_net_return_p10 is None:
+        return None
+    try:
+        lcb = float(expected_net_return_p10)
+    except Exception:
+        return None
+
+    te = float(abs(target_edge)) if float(target_edge) != 0 else 0.02
+    if lcb <= -float(te):
+        return 0.70
+    if lcb <= 0.0:
+        # (-te, 0] -> [0.70, 0.90]
+        x = float(max(0.0, min(1.0, (lcb + float(te)) / float(te))))
+        return float(0.70 + 0.20 * x)
+    if lcb < float(te):
+        # (0, te) -> [0.90, 1.0]
+        x = float(max(0.0, min(1.0, float(lcb) / float(te))))
+        return float(0.90 + 0.10 * x)
+    return 1.0
+
+
+def _apply_position_sizing_to_signals(
+    *,
+    as_of_date: str,
+    cfg: "TradingPlanGenerationConfig",
+    signals: dict[str, dict[str, Any]],
+    vol_evidence: dict[str, Any] | None,
+    mode_requested: str,
+    apply_mode_requested: str,
+    calibration_evidence: dict[str, Any] | None = None,
+    posterior_evidence: dict[str, Any] | None = None,
+    mode_policy_evidence: dict[str, Any] | None = None,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """
+    Apply position sizing caps to signals.
+
+    Modes:
+    - off: no behavior change, diagnostics record disabled
+    - kelly_cap_only: volatility-based cap only (no Bayes/calibration dependency)
+    - bayes_kelly: reserved for Phase 0.5+ (not implemented here; will degrade)
+    """
+    mode_req = str(mode_requested or "off").strip().lower()
+    mode_req0 = str(mode_req)  # keep original request for diagnostics (e.g., "auto")
+    apply_req = str(apply_mode_requested or "shadow").strip().lower()
+    if apply_req not in {"shadow", "enforce"}:
+        apply_req = "shadow"
+
+    diag: dict[str, Any] = {
+        "mode_requested": mode_req0,
+        "mode_effective": "off",
+        "apply_mode_requested": apply_req,
+        "apply_mode_effective": "shadow",
+        "status": "disabled",
+        "reason": None,
+        "as_of_date": str(as_of_date),
+        "inputs": {
+            "signal_symbol_count": int(len(signals or {})),
+            "vol_evidence_status": str((vol_evidence or {}).get("status") or ""),
+            "vol_evidence_lookback_days": (vol_evidence or {}).get("lookback_days"),
+            "calibration_status": None,
+            "posterior_status": None,
+            "mode_policy_status": None,
+            "mode_policy_mode_selected": None,
+            "mode_policy_reason": None,
+            "mode_policy_age_days_vs_as_of": None,
+            "mode_policy_ready_for_governed_enforce": None,
+        },
+        "constraints": {
+            "max_position_size": float(getattr(cfg, "max_position_size", 0.0) or 0.0),
+            "target_gross_exposure": float(getattr(cfg, "target_gross_exposure", 0.0) or 0.0),
+            "no_amplify_above_baseline": True,
+        },
+        "cap_method": None,
+        "cap_reference": {},
+        "per_symbol": {},
+        "facts_only": True,
+    }
+
+    if not signals:
+        diag["reason"] = "no_signals"
+        return {}, diag
+
+    if mode_req == "off":
+        diag["reason"] = "mode_off"
+        return dict(signals), diag
+
+    # Auto mode: resolve to a concrete mode via policy SSOT.
+    #
+    # 关键约束（防“历史回放/回测偷看未来”）：
+    # - policy 的证据窗口(end)若晚于当前 as_of_date，则属于“来自未来”的结论，必须 fail-closed；
+    # - policy 若过旧（age_days > max_age_days），也必须 fail-closed；
+    # - policy 若未 ready_for_governed_enforce，也必须 fail-closed。
+    if mode_req == "auto":
+        pol = mode_policy_evidence if isinstance(mode_policy_evidence, dict) else _load_json_dict(MODE_POLICY_LAST)
+        if isinstance(pol, dict):
+            dec = pol.get("decision") if isinstance(pol.get("decision"), dict) else {}
+            msel = str(dec.get("mode_selected") or "").strip().lower()
+            diag["inputs"]["mode_policy_status"] = str(pol.get("status") or "")
+            diag["inputs"]["mode_policy_mode_selected"] = msel or None
+            diag["inputs"]["mode_policy_reason"] = str(dec.get("reason_human") or dec.get("reason") or "") or None
+            try:
+                ready = bool(((pol.get("diagnostics") or {}).get("ready_for_governed_enforce")))
+            except Exception:
+                ready = False
+            diag["inputs"]["mode_policy_ready_for_governed_enforce"] = bool(ready)
+            try:
+                we = str((pol.get("evidence") or {}).get("window_end_max") or "").strip()
+                if we:
+                    from datetime import date as _date
+
+                    age = int((_date.fromisoformat(str(as_of_date)) - _date.fromisoformat(we)).days)
+                    diag["inputs"]["mode_policy_age_days_vs_as_of"] = int(age)
+                    # Guard 1: from future vs as_of_date -> do not use it.
+                    if age < 0:
+                        mode_req = "kelly_cap_only"
+                        diag["status"] = "degraded"
+                        diag["reason"] = "auto_policy_from_future_default_kelly_cap_only"
+                    else:
+                        # Guard 2: stale vs as_of_date -> do not use it.
+                        try:
+                            max_age = int(((pol.get("inputs") or {}).get("max_age_days")) or 21)
+                        except Exception:
+                            max_age = 21
+                        if int(age) > int(max_age):
+                            mode_req = "kelly_cap_only"
+                            diag["status"] = "degraded"
+                            diag["reason"] = f"auto_policy_stale_default_kelly_cap_only:age_days={age}>max_age_days={max_age}"
+            except Exception:
+                pass
+            # Guard 3: policy not ready -> do not use it.
+            if str(diag.get("status") or "") != "degraded" and not bool(diag["inputs"]["mode_policy_ready_for_governed_enforce"]):
+                mode_req = "kelly_cap_only"
+                diag["status"] = "degraded"
+                diag["reason"] = "auto_policy_not_ready_default_kelly_cap_only"
+
+            if str(diag.get("status") or "") != "degraded":
+                if msel in {"kelly_cap_only", "bayes_kelly"}:
+                    mode_req = msel
+                else:
+                    # Policy exists but doesn't give a usable selection; default to safe baseline.
+                    mode_req = "kelly_cap_only"
+                    diag["status"] = "degraded"
+                    diag["reason"] = "auto_policy_invalid_default_kelly_cap_only"
+        else:
+            mode_req = "kelly_cap_only"
+            diag["status"] = "degraded"
+            diag["reason"] = "auto_policy_missing_default_kelly_cap_only"
+
+    if mode_req not in {"kelly_cap_only", "bayes_kelly"}:
+        diag["status"] = "degraded"
+        diag["reason"] = f"unsupported_mode:{mode_req}"
+        # Degrade to shadow: no behavior change.
+        diag["mode_effective"] = "off"
+        diag["apply_mode_effective"] = "shadow"
+        return dict(signals), diag
+
+    # --- bayes_kelly readiness (may degrade to kelly_cap_only) ---
+    bayes_ready = False
+    bayes_degrade_reason: str | None = None
+    calib = calibration_evidence if isinstance(calibration_evidence, dict) else None
+    post = posterior_evidence if isinstance(posterior_evidence, dict) else None
+
+    if mode_req == "bayes_kelly":
+        calib = calib if calib is not None else _load_json_dict(CALIB_LAST)
+        post = post if post is not None else _load_json_dict(POSTERIOR_LAST)
+
+        calib_diag = (calib or {}).get("diagnostics") if isinstance((calib or {}).get("diagnostics"), dict) else {}
+        post_diag = (post or {}).get("diagnostics") if isinstance((post or {}).get("diagnostics"), dict) else {}
+        diag["inputs"]["calibration_status"] = str(calib_diag.get("status") or "missing")
+        diag["inputs"]["posterior_status"] = str(post_diag.get("status") or "missing")
+
+        calib_ready = bool(calib_diag.get("ready_for_governed_enforce")) if isinstance(calib_diag, dict) else False
+        post_ready = bool(post_diag.get("ready_for_governed_enforce")) if isinstance(post_diag, dict) else False
+
+        if calib is None:
+            bayes_degrade_reason = "missing_score_return_calibration"
+        elif not calib_ready:
+            bayes_degrade_reason = f"insufficient_calibration_data:{calib_diag.get('reason')}"
+        elif post is None:
+            bayes_degrade_reason = "missing_position_sizing_posterior"
+        elif not post_ready:
+            bayes_degrade_reason = f"insufficient_posterior_data:{post_diag.get('reason')}"
+        else:
+            # Extra stale guard vs as_of_date (consumer-side safety net):
+            # - Even if the posterior file was "ready" when generated, it must not influence a later as_of_date.
+            try:
+                asof_d = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
+            except Exception:
+                asof_d = None
+
+            stale_reason = None
+            if asof_d is not None and isinstance(post, dict):
+                try:
+                    we = str(((post.get("governed") or {}).get("window_end_latest")) or "").strip()
+                    max_age = int(((post.get("inputs") or {}).get("max_age_days")) or 21)
+                    if we:
+                        we_d = datetime.strptime(we, "%Y-%m-%d").date()
+                        age = int((asof_d - we_d).days)
+                        diag["inputs"]["posterior_age_days_vs_as_of"] = int(age)
+                        if age > max_age:
+                            stale_reason = f"stale_posterior_by_as_of_date:age_days={age}>max_age_days={max_age}"
+                except Exception:
+                    pass
+
+            if asof_d is not None and isinstance(calib, dict) and stale_reason is None:
+                try:
+                    we = str(((calib.get("inputs") or {}).get("window_end_latest")) or "").strip()
+                    max_age = int(((calib.get("inputs") or {}).get("max_age_days")) or 21)
+                    if we:
+                        we_d = datetime.strptime(we, "%Y-%m-%d").date()
+                        age = int((asof_d - we_d).days)
+                        diag["inputs"]["calibration_age_days_vs_as_of"] = int(age)
+                        if age > max_age:
+                            stale_reason = f"stale_calibration_by_as_of_date:age_days={age}>max_age_days={max_age}"
+                except Exception:
+                    pass
+
+            if stale_reason:
+                bayes_degrade_reason = str(stale_reason)
+            else:
+                bayes_ready = True
+
+    # --- kelly_cap_only (volatility-based cap; bayes_kelly uses this cap + posterior shrink) ---
+    diag["cap_method"] = "volatility_cap_v1" if not (mode_req == "bayes_kelly" and bayes_ready) else "volatility_cap_v1+posterior_shrink_v1"
+
+    vols_raw = (vol_evidence or {}).get("annualized_volatility_by_symbol")
+    vols: dict[str, float] = {}
+    if isinstance(vols_raw, dict):
+        for k, v in vols_raw.items():
+            try:
+                vv = float(v)
+            except Exception:
+                continue
+            if vv > 0.0:
+                vols[str(k)] = float(vv)
+
+    if not vols:
+        # Evidence missing -> explicit degrade. Still return shadow result (no behavior change).
+        diag["status"] = "degraded"
+        diag["reason"] = "insufficient_vol_evidence"
+        diag["mode_effective"] = "kelly_cap_only" if mode_req == "bayes_kelly" else str(mode_req)
+        diag["apply_mode_effective"] = "shadow"
+        # Provide a minimal per_symbol view (baseline == final) so UI still has something to show.
+        per_symbol: dict[str, Any] = {}
+        for sym, sig in (signals or {}).items():
+            try:
+                base_tp = float((sig or {}).get("target_position") or 0.0)
+            except Exception:
+                base_tp = 0.0
+            per_symbol[str(sym)] = {
+                "base_target_position": float(base_tp),
+                "kelly_cap": float(getattr(cfg, "max_position_size", 0.0) or 0.0),
+                "bayes_edge": None,
+                "final_target_position": float(base_tp),
+                "volatility_annualized": None,
+                "cap_multiplier": None,
+                "posterior_shrink": None,
+                "reasons": ["insufficient_vol_evidence"],
+            }
+        diag["per_symbol"] = per_symbol
+        return dict(signals), diag
+
+    vol_ref = _median(list(vols.values()))
+    diag["cap_reference"] = {
+        "method": "median_annualized_volatility",
+        "median_annualized_volatility": float(vol_ref) if vol_ref is not None else None,
+        "covered_count": int(len(vols)),
+    }
+
+    try:
+        max_pos = float(getattr(cfg, "max_position_size", 0.0) or 0.0)
+    except Exception:
+        max_pos = 0.0
+    max_pos = float(max(0.0, min(1.0, max_pos)))
+
+    out_signals: dict[str, dict[str, Any]] = {}
+    per_symbol_out: dict[str, Any] = {}
+    any_capped = False
+    any_shrunk = False
+
+    # Calibration lookup (default trader_type; horizon=DEFAULT_EDGE_HORIZON_DAYS).
+    calib_edges: list[float] = []
+    calib_buckets_by_id: dict[str, dict[str, Any]] = {}
+    if mode_req == "bayes_kelly" and bayes_ready and isinstance(calib, dict):
+        try:
+            calib_edges = [float(x) for x in ((calib.get("inputs") or {}).get("bucket_edges") or [])]
+        except Exception:
+            calib_edges = []
+        try:
+            d = (calib.get("results") or {}).get("default") if isinstance((calib.get("results") or {}).get("default"), dict) else {}
+            h = d.get(str(DEFAULT_EDGE_HORIZON_DAYS)) if isinstance(d.get(str(DEFAULT_EDGE_HORIZON_DAYS)), dict) else {}
+            bb = h.get("buckets") if isinstance(h.get("buckets"), list) else []
+            for b in bb:
+                if not isinstance(b, dict):
+                    continue
+                bid = str(b.get("bucket_id") or "").strip()
+                if bid:
+                    calib_buckets_by_id[str(bid)] = dict(b)
+        except Exception:
+            calib_buckets_by_id = {}
+
+    # Posterior lookup (governed posteriors; horizon=DEFAULT_EDGE_HORIZON_DAYS).
+    post_by_trader: dict[str, dict[str, Any]] = {}
+    if mode_req == "bayes_kelly" and bayes_ready and isinstance(post, dict):
+        try:
+            gov = post.get("governed") if isinstance(post.get("governed"), dict) else {}
+            posteriors = gov.get("posteriors") if isinstance(gov.get("posteriors"), dict) else {}
+            for t, t_out in posteriors.items():
+                if not isinstance(t_out, dict):
+                    continue
+                h_out = t_out.get(str(DEFAULT_EDGE_HORIZON_DAYS)) if isinstance(t_out.get(str(DEFAULT_EDGE_HORIZON_DAYS)), dict) else {}
+                edge = h_out.get("edge") if isinstance(h_out.get("edge"), dict) else {}
+                if edge:
+                    post_by_trader[str(t)] = dict(edge)
+        except Exception:
+            post_by_trader = {}
+
+    for sym, sig in (signals or {}).items():
+        if not isinstance(sig, dict):
+            continue
+        try:
+            base_tp = float(sig.get("target_position") or 0.0)
+        except Exception:
+            base_tp = 0.0
+        base_tp = float(max(0.0, base_tp))
+        base_tp0 = float(base_tp)  # keep the true baseline for diagnostics
+        effective_tp = float(base_tp0)  # may be shrunk by posterior (bayes_kelly)
+
+        v = vols.get(str(sym))
+        cap_mult: float | None = None
+        cap: float = float(max_pos)
+        reasons: list[str] = []
+        if v is not None and v > 0.0 and vol_ref is not None and vol_ref > 0.0:
+            try:
+                cap_mult = float(min(1.0, float(vol_ref) / float(v)))
+            except Exception:
+                cap_mult = None
+            if cap_mult is not None:
+                cap = float(max_pos) * float(max(0.0, min(1.0, cap_mult)))
+        else:
+            reasons.append("missing_volatility")
+
+        bayes_edge: dict[str, Any] | None = None
+        posterior_scale: float | None = None
+        posterior_shrink: float | None = None
+        bucket_shrink: float | None = None
+
+        if mode_req == "bayes_kelly" and bayes_ready:
+            # (A) per-symbol edge (score bucket -> net return distribution)
+            score = _try_float(sig.get("policy_entry_score"))
+            score_src = "policy_entry_score"
+            if score is None:
+                score = _try_float(sig.get("confidence"))
+                score_src = "confidence"
+            if score is not None and calib_edges:
+                binfo = _find_bucket(score=float(score), edges=list(calib_edges))
+                if binfo is not None:
+                    bid, lo, hi = binfo
+                    b = calib_buckets_by_id.get(str(bid))
+                    n_b = int((b or {}).get("n_samples") or 0) if isinstance(b, dict) else 0
+                    bayes_edge = {
+                        "horizon_days": int(DEFAULT_EDGE_HORIZON_DAYS),
+                        "score": float(_clamp01(float(score))),
+                        "score_source": str(score_src),
+                        "bucket_id": str(bid),
+                        "bucket_score_min": float(lo),
+                        "bucket_score_max": float(hi),
+                        "n_samples": int(n_b),
+                        "expected_net_return_mean": _try_float((b or {}).get("expected_net_return_mean")) if isinstance(b, dict) else None,
+                        "expected_net_return_p10": _try_float((b or {}).get("expected_net_return_p10")) if isinstance(b, dict) else None,
+                        "expected_net_return_p90": _try_float((b or {}).get("expected_net_return_p90")) if isinstance(b, dict) else None,
+                        "uncertainty_se": _try_float((b or {}).get("uncertainty_se")) if isinstance(b, dict) else None,
+                        "uncertainty_std": _try_float((b or {}).get("uncertainty_std")) if isinstance(b, dict) else None,
+                        "status": "ok" if n_b >= int(MIN_BUCKET_SAMPLES_FALLBACK) else "low_samples",
+                    }
+                    if bayes_edge.get("status") == "ok":
+                        bucket_shrink = _bucket_shrink_from_expected_p10(
+                            expected_net_return_p10=_try_float(bayes_edge.get("expected_net_return_p10")),
+                            target_edge=float(DEFAULT_TARGET_EDGE),
+                        )
+                        if bucket_shrink is not None and bucket_shrink + 1e-12 < 1.0:
+                            reasons.append("shrink_by_low_bucket_p10")
+
+            # (B) per-trader posterior shrink (weighted by contribution)
+            tw_raw = sig.get("trader_weights") if isinstance(sig.get("trader_weights"), dict) else {}
+            wsum = 0.0
+            lcb_wsum = 0.0
+            for t, w in (tw_raw or {}).items():
+                ww = _try_float(w)
+                if ww is None or ww <= 0:
+                    continue
+                edge = post_by_trader.get(str(t))
+                lcb = _try_float((edge or {}).get("lcb")) if isinstance(edge, dict) else None
+                if lcb is None:
+                    continue
+                wsum += float(ww)
+                lcb_wsum += float(ww) * float(lcb)
+
+            lcb_avg = float(lcb_wsum / wsum) if wsum > 0 else None
+            from zcore.position_sizing.bayes_posterior import scale_factor_from_edge_lcb
+
+            posterior_scale = float(
+                scale_factor_from_edge_lcb(edge_lcb=lcb_avg, target_edge=float(DEFAULT_TARGET_EDGE))
+            )
+            posterior_shrink = float(min(1.0, float(posterior_scale)))
+            scale_effective = float(posterior_scale)
+            if bucket_shrink is not None and float(bucket_shrink) + 1e-12 < 1.0:
+                # Do NOT double-punish by multiplying two conservative scalars; take the stricter one.
+                # If bucket_shrink==1.0, it should not disable a posterior boost.
+                scale_effective = float(min(scale_effective, float(bucket_shrink)))
+            # Apply shrink to the baseline target itself (not only the cap),
+            # otherwise bayes_kelly would almost never change behavior when base targets are already far below caps.
+            #
+            # 人话：后验差时“整体更保守”，即便没碰到单票上限也会少买一点，减少回撤风险。
+            effective_tp = float(base_tp0) * float(max(0.0, min(2.0, scale_effective)))
+            if effective_tp + 1e-12 < float(base_tp0):
+                any_shrunk = True
+                if posterior_shrink is not None and posterior_shrink + 1e-12 < 1.0:
+                    reasons.append("shrink_by_low_posterior")
+            elif effective_tp > float(base_tp0) + 1e-12:
+                reasons.append("boost_by_high_posterior")
+
+        elif mode_req == "bayes_kelly" and not bayes_ready:
+            # 请求了 Bayes，但证据未就绪：按 kelly_cap_only 继续（仍可 enforce），并把原因写清楚。
+            reasons.append(str(bayes_degrade_reason or "bayes_kelly_not_ready"))
+
+        final_tp = float(min(effective_tp, cap))
+        if final_tp + 1e-12 < effective_tp:
+            any_capped = True
+            reasons.append("cap_by_volatility")
+
+        per_symbol_out[str(sym)] = {
+            "base_target_position": float(base_tp0),
+            "kelly_cap": float(cap),
+                "bayes_edge": dict(bayes_edge) if isinstance(bayes_edge, dict) else None,
+                "final_target_position": float(final_tp),
+                "volatility_annualized": float(v) if v is not None else None,
+                "cap_multiplier": float(cap_mult) if cap_mult is not None else None,
+                "posterior_scale": float(posterior_scale) if posterior_scale is not None else None,
+                "posterior_shrink": float(posterior_shrink) if posterior_shrink is not None else None,
+                "bucket_shrink": float(bucket_shrink) if bucket_shrink is not None else None,
+                "reasons": list(reasons),
+            }
+
+        row = dict(sig)
+        if apply_req == "enforce":
+            row["target_position"] = float(final_tp)
+        out_signals[str(sym)] = row
+
+    diag["per_symbol"] = per_symbol_out
+    if mode_req == "bayes_kelly":
+        if bayes_ready:
+            diag["mode_effective"] = "bayes_kelly"
+            diag["apply_mode_effective"] = apply_req
+            diag["status"] = "success"
+            diag["reason"] = "ok" if (any_capped or any_shrunk) else "ok_no_cap_triggered"
+        else:
+            diag["mode_effective"] = "kelly_cap_only"
+            diag["apply_mode_effective"] = apply_req
+            diag["status"] = "degraded"
+            diag["reason"] = str(bayes_degrade_reason or "bayes_kelly_not_ready")
+    else:
+        diag["mode_effective"] = "kelly_cap_only"
+        diag["apply_mode_effective"] = apply_req
+        base_reason = "ok" if any_capped else "ok_no_cap_triggered"
+        if str(diag.get("status") or "") == "degraded" and diag.get("reason"):
+            # Preserve explicit auto-policy degradation reason (禁止 silent fallback) while still
+            # reporting whether cap triggered.
+            diag["reason"] = f"{diag['reason']}; {base_reason}"
+        else:
+            diag["status"] = "success"
+            diag["reason"] = base_reason
+    return out_signals, diag
+
+
+__all__ = ["_apply_position_sizing_to_signals"]

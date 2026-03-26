@@ -9,10 +9,9 @@ import numpy as np
 import pandas as pd
 
 # 导入UnifiedTrainingEvaluator
+from share.interfaces import IMarketEnvJudge
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from zinfra.logging.log_config import get_logger
-from zservices.ai.ai_evolutionary_framework import AIEvolutionaryFramework
-from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 logger = get_logger(__name__)
 
@@ -23,15 +22,15 @@ class StrategySelector:
     def __init__(
         self,
         evaluator: UnifiedTrainingEvaluator | None = None,
-        market_judge: MarketEnvJudgeService | None = None,
-        evolutionary_framework: AIEvolutionaryFramework | None = None,
+        market_judge: IMarketEnvJudge | None = None,
+        evolutionary_framework: Any | None = None,
     ):
         """初始化策略评估器和选择器
 
         参数:
             evaluator: UnifiedTrainingEvaluator 实例，用于执行评估（统一评估器）
-            market_judge: MarketEnvJudgeService 实例，用于判断市场环境
-            evolutionary_framework: AIEvolutionaryFramework 实例，用于处理AI策略
+            market_judge: 市场环境判断器（接口：share.interfaces.IMarketEnvJudge）
+            evolutionary_framework: 进化/评估框架（可选；当前只做 best-effort，不作为强依赖）
         """
         self.evaluator = evaluator
         self.market_judge = market_judge
@@ -257,18 +256,21 @@ class StrategySelector:
 
     def _require_dependencies(
         self,
-    ) -> tuple[UnifiedTrainingEvaluator, MarketEnvJudgeService, AIEvolutionaryFramework]:
-        """显式检查依赖，避免无依赖时静默降级。"""
+    ) -> tuple[UnifiedTrainingEvaluator, IMarketEnvJudge]:
+        """显式检查依赖，避免无依赖时静默降级。
+
+        约束：
+        - 本模块属于 strategies 层，禁止反向依赖 zservices。
+        - 依赖必须由上层（zservices / composition root）显式注入。
+        """
         evaluator = self.evaluator
         market_judge = self.market_judge
-        evolutionary_framework = self.evolutionary_framework
 
-        if evaluator is None or market_judge is None or evolutionary_framework is None:
+        if evaluator is None or market_judge is None:
             raise ValueError(
-                "StrategySelector requires evaluator/market_judge/evolutionary_framework "
-                "for strategy evaluation"
+                "StrategySelector requires evaluator/market_judge for strategy evaluation"
             )
-        return evaluator, market_judge, evolutionary_framework
+        return evaluator, market_judge
 
     def evaluate_strategies(
         self,
@@ -328,14 +330,13 @@ class StrategySelector:
     ) -> dict[str, Any]:
         """评估单个策略"""
         try:
-            evaluator, market_judge, evolutionary_framework = self._require_dependencies()
+            evaluator, market_judge = self._require_dependencies()
+            evolutionary_framework = self.evolutionary_framework
 
             # 判断市场环境
             market_env_result = market_judge.judge_market_state(
                 index_data=market_data,
-                concept_data=None,
                 macro_data=None,
-                industry_data=None,
                 timestamp=pd.Timestamp.now(),
             )
             # 转换为旧版格式
@@ -355,12 +356,20 @@ class StrategySelector:
             performance_metrics = self._calculate_performance_metrics(backtest_result)
 
             # AI策略特殊处理
-            if self._is_ai_strategy(strategy_name):
-                ai_metrics = evolutionary_framework.evaluate_ai_strategy(
-                    strategy_name,
-                    backtest_result,
-                )
-                performance_metrics.update(ai_metrics)
+            if self._is_ai_strategy(strategy_name) and evolutionary_framework is not None:
+                # 兼容：旧调用方期望有 evaluate_ai_strategy，但当前实现可能不存在。
+                if hasattr(evolutionary_framework, "evaluate_ai_strategy"):
+                    try:
+                        ai_metrics = evolutionary_framework.evaluate_ai_strategy(  # type: ignore[attr-defined]
+                            strategy_name,
+                            backtest_result,
+                        )
+                        if isinstance(ai_metrics, dict):
+                            performance_metrics.update(ai_metrics)
+                    except Exception as e:
+                        performance_metrics["ai_metrics_error"] = str(e)
+                else:
+                    performance_metrics["ai_metrics_status"] = "no_framework_method"
 
             return {
                 "strategy_name": strategy_name,
@@ -621,8 +630,8 @@ class StrategySelector:
 
 def create_strategy_selector(
     evaluator: UnifiedTrainingEvaluator,
-    market_judge: MarketEnvJudgeService,
-    evolutionary_framework: AIEvolutionaryFramework | None = None,
+    market_judge: IMarketEnvJudge,
+    evolutionary_framework: Any | None = None,
 ) -> StrategySelector:
     """创建策略选择器实例
 

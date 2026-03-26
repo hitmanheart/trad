@@ -173,10 +173,11 @@ class SectorRotationAnalyzer:
                     heat_scores[sector] = 0.5
                     continue
 
-                # 简单热度计算：基于交易量和资金流入
-                if "volume" in data.columns and "close" in data.columns:
+                # 简单热度计算：基于交易量和价格
+                vol_col = "volume" if "volume" in data.columns else ("vol" if "vol" in data.columns else None)
+                if vol_col and "close" in data.columns:
                     # 计算交易量变化
-                    volume_change = data["volume"].pct_change().mean()
+                    volume_change = data[vol_col].pct_change().mean()
 
                     # 计算价格变化
                     price_change = data["close"].pct_change().mean()

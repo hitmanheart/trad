@@ -49,6 +49,10 @@ def set_global_seed(seed: int | None = None) -> int:
             if torch.cuda.is_available():
                 torch.cuda.manual_seed_all(seed)
             try:
+                # CUDA + deterministic mode may require CUBLAS_WORKSPACE_CONFIG,
+                # otherwise some ops hard-fail (common in training runtimes/tests).
+                if torch.cuda.is_available():
+                    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
                 torch.use_deterministic_algorithms(True)
             except (AttributeError, RuntimeError):
                 # 忽略不支持的操作或运行时错误

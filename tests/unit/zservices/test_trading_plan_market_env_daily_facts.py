@@ -1,0 +1,38 @@
+"""
+文件路径：tests/unit/zservices/test_trading_plan_market_env_daily_facts.py
+文件名：test_trading_plan_market_env_daily_facts.py
+文件职责：验证 trader 计划生成侧会优先读取 market_env 日级缓存，读不到再回退实时判断。
+"""
+
+from __future__ import annotations
+
+
+def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_market_env as mod
+
+    monkeypatch.setattr(
+        mod,
+        "load_active_market_env_daily_fact",
+        lambda **_kwargs: (
+            {
+                "trade_date": "2026-03-19",
+                "market_environment": "trend_up",
+                "market_env_confidence": 0.88,
+                "market_risk_level": "low",
+                "market_trend_direction": "up",
+                "market_trend_strength": 0.76,
+                "market_volatility_state": "medium",
+                "market_env_model_version_id": "market_env_v_active_01",
+            },
+            {"status": "ready", "source": "market_env_daily_facts"},
+        ),
+    )
+
+    out = mod._try_get_market_env_evidence(as_of_date="2026-03-19")
+
+    assert out["status"] == "success"
+    assert out["source"] == "market_env_daily_facts"
+    assert out["environment"] == "trend_up"
+    assert out["risk_level"] == "low"
+    assert out["model_version"] == "market_env_v_active_01"
+    assert out["processing_time_ms"] == 0.0

@@ -1,0 +1,94 @@
+<!--
+文件路径：docs/howto/trad_data_snapshot_runner.md
+文件名：trad_data_snapshot_runner.md
+文件职责：给“非程序背景用户”的操作手册：如何用宿主机 trad_data 生成 Docker 快照卷，并用快照 runner 跑长任务（对照回测/周更回测），避免数据漂移并提升 I/O 性能。
+-->
+
+# trad_data 快照 runner（稳妥版 I/O 提效）
+
+- 我们想做什么（目标）：保留宿主机 `./trad_data/` 作为唯一数据源（SSOT），但在跑长任务时用 Docker volume 的“冻结快照”来提速，并避免跑到一半数据更新导致结果漂移。
+- 为什么要做（贴近“炒股赚钱”）：长跑越稳定、输入越可控，我们越容易判断“策略到底赚不赚钱”，减少白跑与误判。
+- 做完如何判断有没有用（验收）：每次长跑都有快照回执（snapshot receipt）+ 新鲜度检查通过；同规模长跑耗时下降，且指标口径不变。
+
+## 1) 概念与规则（先看这个，避免脑裂）
+
+- SSOT（Single Source of Truth，人话：唯一正确数据源）
+  - 宿主机 `./trad_data/` 永远是“市场数据文件”的 SSOT。
+  - 快照卷不是 SSOT，只是“长跑输入快照”。
+- freshness check（人话：快照是否够新）
+  - 若快照里的 `latest_trade_date < 本次 end_date`，禁止开跑（否则就是用旧数据算新结论）。
+- 适用范围
+  - 适合：对照回测 / 周更回测 等预计 > 1 小时的任务。
+  - 不建议：日常短调试（用默认宿主机共享即可）。
+
+## 2) 需要的 Docker 约定（一次性工程改造）
+
+- 目标：新增一个专用 service（推荐名：`scheduler_iofast`），让它读取快照卷作为 `/app/trad_data/unified`（只覆盖数据，不覆盖代码）。
+- 约束：`scheduler_iofast` 只负责跑长任务，不作为常驻服务；避免影响现有 `app/scheduler/api` 的默认行为。
+- 典型挂载（示意，最终以实际 compose 为准）
+  - `.:/app`（代码仍来自宿主机，便于调试与复用工具）
+  - `trad_data_unified_snapshot:/app/trad_data/unified:ro`（只读快照卷，只覆盖数据目录 unified；避免隐藏 Python 包代码）
+
+## 3) 开跑前：生成快照（每次长跑都要做）
+
+- 截至 `2026-03-24` 的新口径
+  - 数据层会优先自动补刷快照：
+    - `scheduler` 启动时会做一次宿主机 SSOT vs 快照卷的启动对账；
+    - 每次 `stock_price` 日更成功后，也会自动尝试把快照卷补到当天。
+  - 人话：数据系统会尽量自己把快照补齐，不再完全依赖人记得手工刷新。
+  - 但长跑入口仍要保留 freshness check（人话：最后一道开跑前验收），避免“补刷失败却静默硬跑”。
+
+- 我们想做什么（目标）：把宿主机 `./trad_data/unified/` 全量复制到快照卷（只复制数据目录 unified，不复制代码）。
+- 为什么要做：保证本次长跑的输入冻结且一致，结果可复现。
+- 怎么验收：复制后做 spot-check + 写快照回执。
+
+- 操作要点（冻结）
+  - 必须是“显式复制”，禁止暗同步。
+  - 复制期间不要跑下载/周更写数据的任务（避免边写边拷贝）。
+  - 复制完成后写回执到 `runtime_data/tmp/run_receipts/`（facts-only）。
+
+- 推荐命令（冻结；每次长跑前执行一次）
+  - 生成快照（会清空并重建快照卷；不影响宿主机 SSOT）：
+    - `docker compose run --rm -T snapshotter sh -lc "python tools/trad_data_unified_snapshot_refresh.py --force"`
+
+## 3.1) 统一状态（推荐先看）
+
+- 快照状态文件
+  - `runtime_data/tmp/trad_data_snapshot_status_last.json`
+
+- 至少回答 4 件事
+  - 宿主机 SSOT 最新到哪天
+  - 快照卷最新到哪天
+  - 当前是否触发了自动补刷
+  - 自动补刷最后是成功、等待中，还是失败
+
+## 4) 开跑前：新鲜度检查（必做）
+
+- 检查项（冻结）
+  - 快照回执必须存在
+  - 回执里的 `latest_trade_date >= end_date`
+- 不通过就退出（fail-fast）
+  - 人话：宁可不跑，也不要用旧数据跑出“看似正确但其实错”的报告。
+
+- 推荐命令（冻结；长跑开跑前执行）
+  - `docker compose run --rm -T scheduler_iofast sh -lc "python tools/trad_data_unified_snapshot_check.py --end-date <YYYY-MM-DD>"`
+  - 说明：历史上也可用 `heavy`（等价 runner）；但为了减少新窗口/新人误用 `scheduler` 跑长回测，项目约定后续统一使用 `scheduler_iofast` 这个名字。
+
+## 5) 用快照 runner 开跑（长跑任务入口）
+
+- 我们想做什么（目标）：用 `scheduler_iofast` service 跑对照回测 / 周更回测，让读盘快、输入不漂移。
+- 为什么要做：提速 + 稳定结论。
+- 怎么验收：run_receipt 里记录 `snapshot_receipt_id`，且任务产物与默认口径一致。
+
+- 说明：
+  - `scheduler_iofast` 与 `heavy` 等价（都把 `/app/trad_data/unified` 绑定到 ext4 只读快照卷）。
+  - `scheduler` 服务本身跑的是 data_update_scheduler，包含数据下载/更新任务，可能需要写入 unified，不建议把它改成只读快照挂载。
+
+- 当前口径（`2026-03-17`）：旧 `AutoGen shadow refresh / A-B simulation` 已退出推荐工作流，本页不再提供对应长跑示例，避免旧研究链误回主线。
+
+## 7) 常见误区（一定要避免）
+
+- 误区：快照卷自动更新
+  - 纠正：不会；每次长跑前必须重新生成快照（或明确复用某次快照并记录 receipt_id）。
+- 误区：快照卷可以当 SSOT
+  - 纠正：不行；SSOT 仍是宿主机 `./trad_data/`，快照只是输入副本。

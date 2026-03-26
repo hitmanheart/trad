@@ -170,14 +170,12 @@ class AtomicFileWriter:
             **kwargs: 传递给to_csv的参数
         """
         writer = AtomicFileWriter(file_path, backup=backup)
-        # 修复未使用的变量f, 使用下划线表示未使用
-        with writer.open("w", encoding="utf-8") as _:
-            # 设置默认参数
-            csv_kwargs = {"index": False, "encoding": "utf-8"}
+        # Important: write via the opened temp file handle. Writing by path would re-open the same
+        # temp file while it is already open, which can be flaky on some platforms/filesystems.
+        with writer.open("w", encoding="utf-8") as f:
+            csv_kwargs = {"index": False}
             csv_kwargs.update(kwargs)
-
-            # 写入到临时文件
-            df.to_csv(writer.temp_file, **csv_kwargs)
+            df.to_csv(f, **csv_kwargs)
 
     def write_atomic(
         self, file_path: str, content: str, encoding: str = "utf-8", backup: bool = True

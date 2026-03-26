@@ -20,6 +20,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from config.path_manager import get_path_manager
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from share.tasks.task_scheduler import BaseTaskScheduler
 from share.types import TaskStatus
 from zservices.governance.service_orchestrator import ServiceOrchestrator
@@ -37,6 +38,21 @@ logger = logging.getLogger(__name__)
 
 
 class DataUpdateSchedulerCoreMixin:
+    def _reconcile_trad_data_snapshot_on_startup(self) -> dict[str, Any]:
+        from zservices.data.trad_data_snapshot_runtime import ensure_snapshot_ready
+
+        result = ensure_snapshot_ready(
+            required_end_date=None,
+            refresh_reason="scheduler_startup_reconcile",
+        )
+        logger.info(
+            "trad_data 快照启动对账完成: status=%s host_common=%s snapshot_common=%s",
+            str(result.get("status") or ""),
+            str(((result.get("host") or {}).get("latest_common_trade_date")) or ""),
+            str(((result.get("snapshot") or {}).get("latest_common_trade_date")) or ""),
+        )
+        return result
+
     def __init__(self, config: DataUpdateSchedulerConfig | None = None):
         self.logger = logger
         from share.types import TaskStatus  # 延迟导入以保持原契约
@@ -115,14 +131,19 @@ class DataUpdateSchedulerCoreMixin:
         def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_d1d2_evidence_check(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
-        def _execute_autogen_champion_refresh_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_moe_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_moe_canary_governance(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_trade_gate_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_team_gate_long_window_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_position_sizing_mode_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_exit_policy_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_phase0_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_trading_policy_tuning_batch(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_stock_selection_moe_weekly_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_weekly_governance_review(self, task: DataUpdateTask, trace_id: str) -> bool: ...
 
     def _init_executor(self, max_workers: int):
         from concurrent.futures import ThreadPoolExecutor
@@ -197,13 +218,12 @@ class DataUpdateSchedulerCoreMixin:
         handlers[DataUpdateTaskType.RL_TRAINING] = _make_business_handler(
             self._execute_rl_training_task
         )
-        # AutoGen 冠军策略刷新（一级火箭，evidence lane）
-        handlers[DataUpdateTaskType.AUTOGEN_CHAMPION_REFRESH] = _make_business_handler(
-            self._execute_autogen_champion_refresh_task
-        )
         # MarketEnv 模型训练任务: 触发 MarketEnv 环境模型离线训练
         handlers[DataUpdateTaskType.MARKET_ENV_TRAINING] = _make_business_handler(
             self._execute_market_env_training_task
+        )
+        handlers[DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER] = _make_business_handler(
+            self._execute_training_schedule_runner_task
         )
         # MoE 选股器训练任务: 触发 MoE 训练运行时
         handlers[DataUpdateTaskType.MOE_TRAINING] = _make_business_handler(
@@ -225,14 +245,38 @@ class DataUpdateSchedulerCoreMixin:
         handlers[DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE] = _make_business_handler(
             self._execute_trade_gate_offline_compare
         )
+        # Team Gate 长窗 apply/off 对照证据任务：研究/重大决策入口（sandbox-only）
+        handlers[DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE] = _make_business_handler(
+            self._execute_team_gate_long_window_compare
+        )
+        handlers[DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE] = _make_business_handler(
+            self._execute_position_sizing_mode_offline_compare
+        )
+        handlers[DataUpdateTaskType.EXIT_POLICY_OFFLINE_COMPARE] = _make_business_handler(
+            self._execute_exit_policy_offline_compare
+        )
+        handlers[DataUpdateTaskType.PHASE0_OFFLINE_COMPARE] = _make_business_handler(
+            self._execute_phase0_offline_compare
+        )
+        handlers[DataUpdateTaskType.TRADING_POLICY_TUNING_BATCH] = _make_business_handler(
+            self._execute_trading_policy_tuning_batch
+        )
         # 选股 MoE shadow 周对照证据任务（facts-only, offline；不改变交易行为）
         handlers[DataUpdateTaskType.STOCK_SELECTION_MOE_WEEKLY_COMPARE] = _make_business_handler(
             self._execute_stock_selection_moe_weekly_compare
+        )
+        # 周评审一键治理产物（facts-only, monitoring-only；不改变交易语义）
+        handlers[DataUpdateTaskType.WEEKLY_GOVERNANCE_REVIEW] = _make_business_handler(
+            self._execute_weekly_governance_review
         )
 
         return handlers
 
     def initialize(self):
+        try:
+            self._reconcile_trad_data_snapshot_on_startup()
+        except Exception as e:
+            logger.error(f"trad_data 快照启动对账失败: {e}")
         try:
             # 通过治理工厂获取服务编排器实例，而不是直接构造，避免脑裂。
             # 说明：调度器核心任务（数据下载、每日工作流）并不强依赖 ServiceOrchestrator；
@@ -330,25 +374,45 @@ class DataUpdateSchedulerCoreMixin:
             self._create_daily_workflow()
             return
 
+        if job_id == "market_env_training":
+            self._create_weekly_env_training_workflow()
+            return
+
         # 训练计划执行器: 按 training_schedule.json 创建当日需要执行的 RL_TRAINING 任务
         if job_id == "training_schedule_runner":
+            if str(self.config.schedule_config.get("market_env_training") or "").strip():
+                logger.info("weekly_env_training_workflow 已接管 training_schedule_runner 定时入口，跳过独立 cron")
+                return
             self._create_training_schedule_tasks()
             return
+
+        if job_id == "sector_env_training":
+            if str(self.config.schedule_config.get("market_env_training") or "").strip():
+                logger.info("weekly_env_training_workflow 已接管 sector_env_training 定时入口，跳过独立 cron")
+                return
 
         job_mapping = {
             "daily_basic_update": DataUpdateTaskType.DAILY_BASIC,
             "news_data_update": DataUpdateTaskType.NEWS_DATA,
             "stock_basic_refresh": DataUpdateTaskType.STOCK_BASIC,
             "weekly_redownload": DataUpdateTaskType.STOCK_PRICE,
-            "autogen_champion_refresh": DataUpdateTaskType.AUTOGEN_CHAMPION_REFRESH,
+            # 板块（ths_index/ths_member）为 global_versioned：weekly 归档一次，降低按历史 as_of 回放时取不到 <= 快照的概率。
+            "weekly_sector_snapshot_update": DataUpdateTaskType.STOCK_PRICE,
             "market_env_training": DataUpdateTaskType.MARKET_ENV_TRAINING,
+            "sector_env_training": DataUpdateTaskType.MARKET_ENV_TRAINING,
             "weekly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "monthly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "candidate_generation_governance": DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE,
             "moe_canary_governance": DataUpdateTaskType.MOE_CANARY_GOVERNANCE,
             "trading_plan_offline_eval": DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
             "trade_gate_offline_compare": DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE,
+            "team_gate_long_window_compare": DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
+            "position_sizing_mode_offline_compare": DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE,
+            "exit_policy_offline_compare": DataUpdateTaskType.EXIT_POLICY_OFFLINE_COMPARE,
+            "phase0_offline_compare": DataUpdateTaskType.PHASE0_OFFLINE_COMPARE,
+            "trading_policy_tuning_batch": DataUpdateTaskType.TRADING_POLICY_TUNING_BATCH,
             "stock_selection_moe_weekly_compare": DataUpdateTaskType.STOCK_SELECTION_MOE_WEEKLY_COMPARE,
+            "weekly_governance_review": DataUpdateTaskType.WEEKLY_GOVERNANCE_REVIEW,
         }
         task_type = job_mapping.get(job_id)
         if task_type:
@@ -361,6 +425,19 @@ class DataUpdateSchedulerCoreMixin:
                     metadata={
                         "download_mode": "weekly_redownload",
                         "weekly_lookback_trading_days": 5,
+                    },
+                    **params,
+                )
+            elif job_id == "weekly_sector_snapshot_update":
+                # Board snapshot archival: refresh ths_index/ths_member once a week.
+                # NOTE: these are global_versioned snapshots; the handler must NOT require trading-day.
+                self.create_task(
+                    task_type,
+                    metadata={
+                        "download_mode": "sector_snapshot",
+                        "years": 0.01,  # small positive value; download_initial_data will only run global_versioned types
+                        "data_types": ["ths_index", "ths_member"],
+                        "schedule_job_id": str(job_id),
                     },
                     **params,
                 )
@@ -377,6 +454,18 @@ class DataUpdateSchedulerCoreMixin:
                             "000852.SH",
                         ],
                         "sampling_strategy": "index_only",
+                        "cadence_weeks": 2,
+                        "model_scope": "market",
+                    },
+                    **params,
+                )
+            elif job_id == "sector_env_training":
+                self.create_task(
+                    task_type,
+                    metadata={
+                        "window_days": 365,
+                        "cadence_weeks": 2,
+                        "model_scope": "sector",
                     },
                     **params,
                 )
@@ -395,6 +484,13 @@ class DataUpdateSchedulerCoreMixin:
             elif job_id == "trading_plan_offline_eval":
                 # Tag scheduled tasks so downstream handlers can enforce "weekly-only auto apply"
                 # without affecting UI/CLI-triggered reruns.
+                self.create_task(
+                    task_type,
+                    metadata={"schedule_job_id": str(job_id)},
+                    **params,
+                )
+            elif job_id == "weekly_governance_review":
+                # 仅标注为 scheduled job，方便 handler 记录/审计；不影响产物语义。
                 self.create_task(
                     task_type,
                     metadata={"schedule_job_id": str(job_id)},
@@ -428,6 +524,7 @@ class DataUpdateSchedulerCoreMixin:
             enqueue_task(self, task)
             if task.depends_on:
                 self.pending_workflow_tasks[task.task_id] = task
+        self._persist_task_history(task)
         logger.info(f"创建任务: {task.task_id} ({task.task_type}), 优先级: {task.priority}")
         return task_id
 
@@ -579,7 +676,28 @@ class DataUpdateSchedulerCoreMixin:
             dependent_tasks=[],  # 将在下面设置
         )
 
-        # 任务2: 股票池更新（17:40）
+        # 任务2: MarketEnv 日级事实刷新（17:35）
+        task_market_env_daily_facts = DataUpdateTask(
+            task_id=f"{workflow_id}_market_env_daily_facts",
+            task_type=DataUpdateTaskType.MARKET_ENV_TRAINING,
+            priority=TaskPriority.HIGH,
+            max_retries=2,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 2,
+                "step_name": "市场环境日级缓存刷新",
+                "estimated_duration_minutes": 1,
+                "facts_refresh_only": True,
+                "market_env_lookback_days": 120,
+                "index_universe": ["000001.SH"],
+                "as_of_date": datetime.date.today().isoformat(),
+                "training_chain_source": "daily_workflow_market_env_daily_facts",
+            },
+            depends_on=[task_data_collection.task_id],
+            dependent_tasks=[],
+        )
+
+        # 任务3: 股票池更新（17:40）
         task_stock_pool = DataUpdateTask(
             task_id=f"{workflow_id}_stock_pool",
             task_type=DataUpdateTaskType.STOCK_POOL_UPDATE,
@@ -587,16 +705,16 @@ class DataUpdateSchedulerCoreMixin:
             max_retries=3,  # 业务任务：3次重试
             metadata={
                 "workflow_id": workflow_id,
-                "step": 2,
+                "step": 3,
                 "step_name": "股票池更新",
                 "estimated_duration_minutes": 5,
                 "min_stock_count": 2000,
             },
-            depends_on=[task_data_collection.task_id],
+            depends_on=[task_market_env_daily_facts.task_id],
             dependent_tasks=[],
         )
 
-        # 任务3: 基本面分析（17:45）
+        # 任务4: 基本面分析（17:45）
         task_fundamental = DataUpdateTask(
             task_id=f"{workflow_id}_fundamental",
             task_type=DataUpdateTaskType.FUNDAMENTAL_ANALYSIS,
@@ -604,7 +722,7 @@ class DataUpdateSchedulerCoreMixin:
             max_retries=3,
             metadata={
                 "workflow_id": workflow_id,
-                "step": 3,
+                "step": 4,
                 "step_name": "基本面分析",
                 "estimated_duration_minutes": 10,
                 "trader_types": ["stable", "trend", "opportunistic"],
@@ -613,7 +731,7 @@ class DataUpdateSchedulerCoreMixin:
             dependent_tasks=[],
         )
 
-        # 任务4: 对手盘分析（17:55）⭐ 核心
+        # 任务5: 对手盘分析（17:55）⭐ 核心
         task_opponent = DataUpdateTask(
             task_id=f"{workflow_id}_opponent",
             task_type=DataUpdateTaskType.OPPONENT_ANALYSIS,
@@ -621,7 +739,7 @@ class DataUpdateSchedulerCoreMixin:
             max_retries=3,
             metadata={
                 "workflow_id": workflow_id,
-                "step": 4,
+                "step": 5,
                 "step_name": "对手盘分析",
                 "estimated_duration_minutes": 15,
                 "min_confidence": 0.6,
@@ -630,7 +748,7 @@ class DataUpdateSchedulerCoreMixin:
             dependent_tasks=[],
         )
 
-        # 任务5: 智能选股（18:10）
+        # 任务6: 智能选股（18:10）
         task_selection = DataUpdateTask(
             task_id=f"{workflow_id}_selection",
             task_type=DataUpdateTaskType.STOCK_SELECTION,
@@ -638,7 +756,7 @@ class DataUpdateSchedulerCoreMixin:
             max_retries=3,
             metadata={
                 "workflow_id": workflow_id,
-                "step": 5,
+                "step": 6,
                 "step_name": "智能选股",
                 "estimated_duration_minutes": 5,
                 "as_of_date": datetime.date.today().isoformat(),
@@ -669,7 +787,7 @@ class DataUpdateSchedulerCoreMixin:
             dependent_tasks=[],
         )
 
-        # 任务6: Trader 计划导出（18:15, 可在配置中调整业务时间）
+        # 任务7: Trader 计划导出（18:15, 可在配置中调整业务时间）
         task_trader_plan = DataUpdateTask(
             task_id=f"{workflow_id}_trader_plan_export",
             task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
@@ -679,7 +797,7 @@ class DataUpdateSchedulerCoreMixin:
                 "workflow_id": workflow_id,
                 "gate_version_id": "gate_v1_preview",
                 "prefer_governed_output": False,
-                "step": 6,
+                "step": 7,
                 "step_name": "Trader计划导出",
                 "estimated_duration_minutes": 5,
                 # 默认按当天日期生成计划, 输出路径与 handler 中保持一致
@@ -689,6 +807,9 @@ class DataUpdateSchedulerCoreMixin:
                 # regenerate plans deterministically on reruns (same date) to
                 # reflect latest selection/SSOT snapshots and avoid stale no_signals.
                 "plan_generation": {"mode": "force_regenerate"},
+                # 不可交易条件硬门禁（facts-only + fail-fast）：要求关键快照存在（停牌/涨跌停），
+                # 避免在“可执行性证据缺失”时继续生成计划。
+                "trade_executability_snapshot_gate_enabled": True,
                 # 生产主线：按 4 个 Trader 类型分别生成计划文件
                 # （候选池由 stock_selection_by_trader 约束）
                 "trader_types": [
@@ -702,7 +823,7 @@ class DataUpdateSchedulerCoreMixin:
             dependent_tasks=[],
         )
 
-        # 任务7: D1/D2 证据链护栏（18:18, TRADER_PLAN_EXPORT 之后）
+        # 任务8: D1/D2 证据链护栏（18:18, TRADER_PLAN_EXPORT 之后）
         task_d1d2_evidence_check = DataUpdateTask(
             task_id=f"{workflow_id}_d1d2_evidence_check",
             task_type=DataUpdateTaskType.D1D2_EVIDENCE_CHECK,
@@ -710,7 +831,7 @@ class DataUpdateSchedulerCoreMixin:
             max_retries=1,  # 护栏任务：失败应尽快显式暴露，避免无意义重试堆积
             metadata={
                 "workflow_id": workflow_id,
-                "step": 7,
+                "step": 8,
                 "step_name": "D1/D2证据链护栏",
                 "estimated_duration_minutes": 1,
                 # 与计划导出保持一致：默认按当天日期；但护栏内部会按计划目录/交易日历做安全对齐
@@ -722,7 +843,7 @@ class DataUpdateSchedulerCoreMixin:
             dependent_tasks=[],
         )
 
-        # 任务8: 信号导出（基于计划, 18:20）
+        # 任务9: 信号导出（基于计划, 18:20）
         # 说明：
         # - 只导出“可回放证据文件”（CSV + gate preview facts）供 UI/审计；
         # - 禁止在此任务内把候选列表等权变交易语义（交易语义必须来自 TraderPlan）。
@@ -733,7 +854,7 @@ class DataUpdateSchedulerCoreMixin:
             max_retries=3,
             metadata={
                 "workflow_id": workflow_id,
-                "step": 8,
+                "step": 9,
                 "step_name": "信号导出(基于计划)",
                 "estimated_duration_minutes": 5,
                 "as_of_date": datetime.date.today().isoformat(),
@@ -746,7 +867,8 @@ class DataUpdateSchedulerCoreMixin:
         )
 
         # 设置下游任务依赖（反向链接）
-        task_data_collection.dependent_tasks = [task_stock_pool.task_id]
+        task_data_collection.dependent_tasks = [task_market_env_daily_facts.task_id]
+        task_market_env_daily_facts.dependent_tasks = [task_stock_pool.task_id]
         task_stock_pool.dependent_tasks = [task_fundamental.task_id]
         # 基本面分析完成后并行触发：对手盘验证（监控） + 智能选股（决策）
         task_fundamental.dependent_tasks = [task_opponent.task_id, task_selection.task_id]
@@ -762,6 +884,7 @@ class DataUpdateSchedulerCoreMixin:
             if not hasattr(self, "pending_workflow_tasks"):
                 self.pending_workflow_tasks = {}
 
+            self.pending_workflow_tasks[task_market_env_daily_facts.task_id] = task_market_env_daily_facts
             self.pending_workflow_tasks[task_stock_pool.task_id] = task_stock_pool
             self.pending_workflow_tasks[task_fundamental.task_id] = task_fundamental
             self.pending_workflow_tasks[task_opponent.task_id] = task_opponent
@@ -772,16 +895,23 @@ class DataUpdateSchedulerCoreMixin:
 
         logger.info(f"每日工作流已创建: {workflow_id}")
         logger.info("  - 任务1: 数据采集（起点）")
-        logger.info("  - 任务2: 股票池更新 [依赖: 数据采集]")
-        logger.info("  - 任务3: 基本面分析 [依赖: 股票池更新]")
-        logger.info("  - 任务4: 对手盘分析 [依赖: 基本面分析]")
-        logger.info("  - 任务5: 智能选股 [依赖: 基本面分析]（与对手盘分析并行）")
-        logger.info("  - 任务6: Trader计划导出 [依赖: 智能选股]")
-        logger.info("  - 任务7: D1/D2证据链护栏 [依赖: Trader计划导出]")
-        logger.info("  - 任务8: 信号导出(基于计划) [依赖: D1/D2证据链护栏]")
+        logger.info("  - 任务2: 市场环境日级缓存刷新 [依赖: 数据采集]")
+        logger.info("  - 任务3: 股票池更新 [依赖: 市场环境日级缓存刷新]")
+        logger.info("  - 任务4: 基本面分析 [依赖: 股票池更新]")
+        logger.info("  - 任务5: 对手盘分析 [依赖: 基本面分析]")
+        logger.info("  - 任务6: 智能选股 [依赖: 基本面分析]（与对手盘分析并行）")
+        logger.info("  - 任务7: Trader计划导出 [依赖: 智能选股]")
+        logger.info("  - 任务8: D1/D2证据链护栏 [依赖: Trader计划导出]")
+        logger.info("  - 任务9: 信号导出(基于计划) [依赖: D1/D2证据链护栏]")
         logger.info("=" * 60)
 
-    def _create_training_schedule_tasks(self) -> None:
+    def _create_training_schedule_tasks(
+        self,
+        *,
+        as_of_date: str | None = None,
+        trigger_source: str = "training_schedule_runner",
+        base_metadata: dict[str, Any] | None = None,
+    ) -> int:
         """根据 training_schedule.json 创建当日需要执行的 RL_TRAINING 任务。
 
         设计原则:
@@ -799,9 +929,16 @@ class DataUpdateSchedulerCoreMixin:
                     schedule_cfg = obj if isinstance(obj, dict) else {}
             if not schedule_cfg:
                 logger.info("训练计划为空, 本次不创建 RL_TRAINING 任务。")
-                return
+                return 0
 
-            now = datetime.datetime.now()
+            if isinstance(as_of_date, str) and len(as_of_date.strip()) == 10:
+                try:
+                    as_of_day = datetime.date.fromisoformat(as_of_date.strip())
+                except Exception:
+                    as_of_day = datetime.date.today()
+            else:
+                as_of_day = datetime.date.today()
+            now = datetime.datetime.combine(as_of_day, datetime.time.min)
             weekday = now.strftime("%a").upper()  # MON/TUE/WED/...
 
             created = 0
@@ -825,11 +962,16 @@ class DataUpdateSchedulerCoreMixin:
                     continue
 
                 # 透传训练计划配置到 task.metadata（用于可复现/可调参），但不包含调度字段本身。
-                metadata: dict[str, Any] = {"schedule_source": "training_schedule.json"}
+                metadata: dict[str, Any] = dict(base_metadata or {})
+                metadata["schedule_source"] = "training_schedule.json"
+                metadata["training_schedule_trigger_source"] = str(trigger_source or "training_schedule_runner")
+                metadata["schedule_weekday"] = weekday
+                metadata["schedule_date"] = as_of_day.isoformat()
                 for k, v in cfg.items():
                     if k in ("enabled", "frequency", "day_of_week"):
                         continue
                     metadata[str(k)] = v
+                metadata["as_of_date"] = as_of_day.isoformat()
 
                 # MoESelector 使用专门的 MOE_TRAINING 任务类型，其余 Trader 仍走 RL_TRAINING 主线
                 if trader_type == "MoESelector":
@@ -841,6 +983,15 @@ class DataUpdateSchedulerCoreMixin:
                     )
                 else:
                     metadata["trader_type"] = trader_type
+                    metadata.setdefault("schedule_mode", "formal")
+                    metadata.setdefault(
+                        "observation_schema_version",
+                        str(
+                            metadata.get("observation_schema_version")
+                            or metadata.get("observation_profile")
+                            or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+                        ),
+                    )
                     self.create_task(
                         DataUpdateTaskType.RL_TRAINING,
                         priority=TaskPriority.NORMAL,
@@ -851,11 +1002,102 @@ class DataUpdateSchedulerCoreMixin:
             logger.info(
                 "训练计划执行器本次创建训练任务数: %s (日期: %s, weekday=%s)",
                 created,
-                now.date().isoformat(),
+                as_of_day.isoformat(),
                 weekday,
             )
+            return int(created)
         except Exception as e:  # pragma: no cover - 防御性兜底
             logger.error(f"执行训练计划时发生错误: {e}", exc_info=True)
+            return 0
+
+    def _create_weekly_env_training_workflow(self) -> None:
+        """创建周度环境训练 -> 训练计划执行器串行工作流。
+
+        人话：
+        - 先训练 market_env，再训练 sector_env，最后再批量创建本周 RL 训练任务；
+        - 避免三类重任务在单机上抢同一批 CPU / 磁盘资源。
+        """
+        logger.info("=" * 60)
+        logger.info("创建周度环境训练工作流")
+        logger.info("=" * 60)
+
+        workflow_id = f"weekly_env_training_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        as_of_date = datetime.date.today().isoformat()
+
+        task_market_env = DataUpdateTask(
+            task_id=f"{workflow_id}_market_env_training",
+            task_type=DataUpdateTaskType.MARKET_ENV_TRAINING,
+            priority=TaskPriority.NORMAL,
+            max_retries=2,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 1,
+                "step_name": "MarketEnv训练",
+                "estimated_duration_minutes": 5,
+                "window_days": 730,
+                "index_universe": ["000300.SH", "000905.SH", "000001.SH", "000852.SH"],
+                "sampling_strategy": "index_only",
+                "cadence_weeks": 1,
+                "model_scope": "market",
+                "as_of_date": as_of_date,
+                "training_chain_source": "weekly_env_training_workflow",
+            },
+            depends_on=[],
+            dependent_tasks=[],
+        )
+
+        task_sector_env = DataUpdateTask(
+            task_id=f"{workflow_id}_sector_env_training",
+            task_type=DataUpdateTaskType.MARKET_ENV_TRAINING,
+            priority=TaskPriority.NORMAL,
+            max_retries=2,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 2,
+                "step_name": "SectorEnv训练",
+                "estimated_duration_minutes": 3,
+                "window_days": 365,
+                "cadence_weeks": 1,
+                "model_scope": "sector",
+                "as_of_date": as_of_date,
+                "training_chain_source": "weekly_env_training_workflow",
+            },
+            depends_on=[task_market_env.task_id],
+            dependent_tasks=[],
+        )
+
+        task_training_runner = DataUpdateTask(
+            task_id=f"{workflow_id}_training_schedule_runner",
+            task_type=DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER,
+            priority=TaskPriority.NORMAL,
+            max_retries=1,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 3,
+                "step_name": "训练计划执行器",
+                "estimated_duration_minutes": 1,
+                "as_of_date": as_of_date,
+                "training_chain_source": "weekly_env_training_workflow",
+                "require_sector_env_calibration_ready": True,
+            },
+            depends_on=[task_sector_env.task_id],
+            dependent_tasks=[],
+        )
+
+        task_market_env.dependent_tasks = [task_sector_env.task_id]
+        task_sector_env.dependent_tasks = [task_training_runner.task_id]
+
+        self._queue_task(task_market_env)
+        with self.lock:
+            if not hasattr(self, "pending_workflow_tasks"):
+                self.pending_workflow_tasks = {}
+            self.pending_workflow_tasks[task_sector_env.task_id] = task_sector_env
+            self.pending_workflow_tasks[task_training_runner.task_id] = task_training_runner
+
+        logger.info("周度环境训练工作流已创建: %s", workflow_id)
+        logger.info("  - 任务1: MarketEnv训练（起点）")
+        logger.info("  - 任务2: SectorEnv训练 [依赖: MarketEnv训练]")
+        logger.info("  - 任务3: 训练计划执行器 [依赖: SectorEnv训练]")
 
     def _trigger_dependent_tasks(self, completed_task: DataUpdateTask) -> None:
         """触发已完成任务的下游依赖任务。

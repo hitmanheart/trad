@@ -113,13 +113,8 @@ for metadata_file in metadata_files:
 # 方法1：重新下载触发元数据刷新
 python -m zservices.jobs.unified_data_download_job --data-types fund_data
 
-# 方法2：手动刷新元数据
-python -c "
-from trad_data.metadata.manager_factory import MetaManagerFactory
-manager = MetaManagerFactory.get_manager('fund_data')
-manager.refresh_cache()
-manager.export_metadata()
-"
+# 方法2：手动回填 unified metadata SSOT（facts-only，可重复执行；不触发 legacy 扫盘器）
+python tools/dev/rebuild_metadata.py --data-types fund_data --recent-days 7
 ```
 
 ---
@@ -203,7 +198,7 @@ ls -l trad_data/unified/raw/stock/technical/ | wc -l
 
 ### Phase 3: 代码修正（P2）
 
-**文件**: `trad_data/metadata/data_meta_manager.py`
+**文件（历史）**: `trad_data/metadata/data_meta_manager.py`（legacy 已退役删除；当前 SSOT 实现见 `zservices/data/core/metadata_manager.py` 与 `tools/diagnostics/backfill_unified_metadata_ssot.py`）
 
 **添加日期格式标准化**:
 ```python

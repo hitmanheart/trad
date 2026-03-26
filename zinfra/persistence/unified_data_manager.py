@@ -20,6 +20,7 @@ import pandas as pd
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.config.path_settings import resolve_data_dir
+from config.path_manager import PathManager
 
 def _normalize_date_arg(value: str | datetime | None) -> str | None:
     if value is None:
@@ -155,9 +156,28 @@ def get_local_unified_data_manager(
       / backtest engines that must be replayable and must not trigger implicit downloads.
     """
     from trad_data.sources.local.local_loader import LocalLoader
+    from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
+
+    # Important: instance caching is keyed by instance_key only. Tests (and some tools)
+    # may override TRAD_DATA_DIR within the same process. If we keep a single fixed
+    # key, we can accidentally reuse a manager bound to a different data root,
+    # which breaks "local SSOT only" semantics and makes tests flaky.
+    data_root = resolve_data_dir(default=DEFAULT_DATA_DIR).replace("\\", "/").rstrip("/")
+    safe_suffix = data_root.replace("/", "_")
+    effective_key = f"{instance_key}:{safe_suffix}"
+
+    pm = PathManager()
+    unified_root = pm.get_data_dir()  # /trad_data_root/{unified|test_unified}
+    raw_root = pm.get_data_dir("raw")
+    cache_root = unified_root / "_cache" / "unified_data_manager"
 
     return get_unified_data_manager(
-        instance_key=str(instance_key),
+        instance_key=str(effective_key),
         force_new=bool(force_new),
-        data_loader=LocalLoader(),
+        # Ensure base_path/cache_dir are isolated per TRAD_DATA_DIR to avoid cross-test/order-dependent state.
+        # (UnifiedDataManager's internal cache manager is persistent; sharing a global cache_dir can make
+        # local-SSOT tests flaky when different tests touch the same symbols.)
+        base_path=str(unified_root).replace("\\", "/"),
+        cache_dir=str(cache_root).replace("\\", "/"),
+        data_loader=LocalLoader(data_root=raw_root),
     )

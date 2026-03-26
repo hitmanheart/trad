@@ -22,6 +22,8 @@ METRIC_TYPE_FIELD_MAP: dict[MetricType, tuple[str, ...]] = {
         "total_return",
         "annualized_return",
         "cumulative_return",
+        "profitability_after_fee",
+        "avg_monthly_return_20d",
         "alpha",
     ),
     MetricType.RISK: (
@@ -45,6 +47,7 @@ METRIC_TYPE_FIELD_MAP: dict[MetricType, tuple[str, ...]] = {
     MetricType.STABILITY: (
         "win_rate",
         "profit_factor",
+        "profitable_month_ratio_20d",
         "stability_score",
         "consistency_score",
         "std_reward",
@@ -72,7 +75,7 @@ METRIC_TYPE_FIELD_MAP: dict[MetricType, tuple[str, ...]] = {
         "diversity_score",
         "innovation_index",
     ),
-    MetricType.LIQUIDITY: ("turnover_rate",),
+    MetricType.LIQUIDITY: ("turnover_rate", "turnover_cost_ratio"),
     MetricType.OVERALL: ("overall_fitness",),
 }
 
@@ -121,6 +124,8 @@ class PerformanceMetrics:
     total_return: float = 0.0
     annualized_return: float = 0.0
     cumulative_return: float = 0.0
+    profitability_after_fee: float = 0.0
+    avg_monthly_return_20d: float = 0.0
 
     # Risk metrics (5 fields)
     volatility: float = 0.0
@@ -138,6 +143,7 @@ class PerformanceMetrics:
     # Stability metrics (5 fields)
     win_rate: float = 0.0
     profit_factor: float = 0.0
+    profitable_month_ratio_20d: float = 0.0
     recovery_factor: float = 0.0
     stability_score: float = 0.0
     consistency_score: float = 0.0
@@ -146,6 +152,7 @@ class PerformanceMetrics:
     trade_frequency: float = 0.0
     avg_holding_period: float = 0.0
     turnover_rate: float = 0.0
+    turnover_cost_ratio: float = 0.0
 
     # Relative metrics (3 fields)
     alpha: float = 0.0

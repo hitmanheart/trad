@@ -1,0 +1,720 @@
+"""
+文件路径：zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py
+文件名：trading_plan_generation_service_order_builder.py
+文件职责：
+- 从 trading_plan_generation_service.py 拆分：可执行订单构建（signals -> orders）实现；
+- 主文件保留稳定入口（thin wrapper），本模块仅被主文件调用/导入。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def _build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
+    """Build a stable, facts-only summary for executable order conversion diagnostics.
+
+    This is intended for UI display and quick debugging. It MUST NOT affect behavior.
+    """
+    status = str(diag.get("status") or "")
+    reason = str(diag.get("reason") or "")
+
+    def _as_int(v: Any) -> int:
+        try:
+            return int(v or 0)
+        except Exception:
+            return 0
+
+    def _as_float(v: Any) -> float | None:
+        try:
+            if v is None:
+                return None
+            return float(v)
+        except Exception:
+            return None
+
+    order_count = _as_int(diag.get("order_count"))
+    missing_price_count = _as_int(diag.get("missing_price_count"))
+
+    cash_before = _as_float(diag.get("cash_before"))
+    cash_after = _as_float(diag.get("cash_after"))
+    decision_value = _as_float(diag.get("decision_value"))
+
+    buy_order_count = _as_int(diag.get("buy_order_count"))
+    sell_order_count = _as_int(diag.get("sell_order_count"))
+    buy_value_total = _as_float(diag.get("buy_value_total")) or 0.0
+    sell_value_total = _as_float(diag.get("sell_value_total")) or 0.0
+    tc_total = _as_float(diag.get("transaction_cost_estimate_total")) or 0.0
+
+    reason_code: str
+    if status != "success":
+        # Keep a stable reason prefix for import/data issues.
+        reason_code = reason.split(":", 1)[0] if reason else (status or "unknown")
+    elif order_count <= 0:
+        if missing_price_count > 0:
+            reason_code = "no_orders_missing_price"
+        elif (cash_before or 0.0) <= 0.0 and sell_value_total <= 0.0:
+            reason_code = "no_orders_no_cash"
+        else:
+            reason_code = "no_orders"
+    else:
+        if buy_order_count > 0 and sell_order_count > 0:
+            reason_code = "buy_and_sell"
+        elif buy_order_count > 0:
+            reason_code = "buy_only"
+        elif sell_order_count > 0:
+            reason_code = "sell_only"
+        else:
+            reason_code = "orders_unknown_mix"
+
+    buy_ratio: float | None = None
+    turnover_ratio: float | None = None
+    if decision_value is not None and decision_value > 0.0:
+        buy_ratio = float(buy_value_total) / float(decision_value)
+        turnover_ratio = float(buy_value_total + sell_value_total) / float(decision_value)
+
+    return {
+        "status": status,
+        "reason_code": reason_code,
+        "reason": reason,
+        "order_count": int(order_count),
+        "missing_price_count": int(missing_price_count),
+        "cash_before": cash_before,
+        "cash_after": cash_after,
+        "decision_value": decision_value,
+        "buy_order_count": int(buy_order_count),
+        "sell_order_count": int(sell_order_count),
+        "buy_value_total": float(buy_value_total),
+        "sell_value_total": float(sell_value_total),
+        "transaction_cost_estimate_total": float(tc_total),
+        "buy_value_ratio_of_decision_value": buy_ratio,
+        "gross_turnover_ratio_of_decision_value": turnover_ratio,
+        "facts_only": True,
+    }
+
+
+def _build_executable_orders_from_signals(
+    *,
+    as_of_date: str,
+    cfg: TradingPlanGenerationConfig,
+    portfolio: dict[str, Any],
+    shares_by_symbol: dict[str, float],
+    signals: dict[str, dict[str, Any]],
+    risk_hard_limits: dict[str, Any] | None = None,
+    enable_rebalance: bool = False,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Build executable A-share orders (100-share lots) from replayable signals.
+
+    Contract:
+    - local SSOT only (UnifiedDataManager)
+    - deterministic given the same inputs (signals/portfolio/as_of_date)
+    - output orders MUST include: {symbol, action, value}
+      (scheduler_trader_plan_export aggregates by these fields)
+
+    Rebalance semantics (default/team plan only):
+    - When enable_rebalance=True, holdings that are not present in `signals` are treated as
+      target_position=0.0 (sell-to-zero candidates) to fund buys.
+    - Orders are generated sequentially in a sell-then-buy manner and we simulate fills on a
+      PaperTradingPortfolio so buy-side cash can include proceeds from sells.
+    """
+    # NOTE: runtime-bind helpers from the canonical module so tests can monkeypatch without drift.
+    import zservices.trading.trading_plan_generation_service as svc
+
+    _get_unified_data_manager = svc._get_unified_data_manager
+    _try_get_last_close_price = svc._try_get_last_close_price
+    _dedup_keep_order = svc._dedup_keep_order
+    _build_executable_orders_summary = svc._build_executable_orders_summary
+
+    diag: dict[str, Any] = {
+        "status": "skipped",
+        "reason": "",
+        "lot_size": 100,
+        "signal_count": int(len(signals or {})),
+        "order_count": 0,
+    }
+    if not signals:
+        diag["reason"] = "no_signals"
+        return [], diag
+
+    try:
+        from datetime import date as _date, datetime as _dt, timedelta as _timedelta
+
+        from zcore.execution.paper_trading import PaperTradingPortfolio
+        from zcore.signal_to_order import SignalConverter
+        from zinfra.persistence.structures import Signal
+    except Exception as exc:
+        diag["reason"] = f"import_error: {exc}"
+        return [], diag
+
+    try:
+        dm = _get_unified_data_manager()
+        dm_reason = "ok"
+    except Exception as exc:
+        dm = None
+        dm_reason = f"data_manager_load_error: {exc}"
+    diag["data_manager"] = {"reason": dm_reason}
+    if dm is None:
+        diag["reason"] = "data_manager_missing"
+        return [], diag
+
+    # Build latest market snapshot for symbols we may trade (signals + current holdings).
+    syms: list[str] = _dedup_keep_order(
+        [str(s) for s in list((signals or {}).keys()) + list((shares_by_symbol or {}).keys()) if str(s)]
+    )
+    latest_market_data: dict[str, dict[str, Any]] = {}
+    missing_price: list[str] = []
+    for sym in syms:
+        p = _try_get_last_close_price(data_manager=dm, symbol=str(sym), as_of_date=str(as_of_date))
+        if p is None or p <= 0.0:
+            missing_price.append(str(sym))
+            continue
+        latest_market_data[str(sym)] = {"last_price": float(p), "close": float(p)}
+    diag["missing_price_count"] = int(len(missing_price))
+    # Keep list bounded (facts-only). Helps explain "no_orders" without dumping huge payloads.
+    diag["missing_price_preview"] = list(missing_price[:10])
+
+    # Portfolio adapter: shares-based holdings, used for sell/buy difference.
+    # IMPORTANT: do not use truthiness-based defaults for numeric cash/total_value.
+    # `0.0` is a valid state and must not be replaced by cfg.total_value_default.
+    init_total_value = portfolio.get("total_value")
+    if init_total_value is None:
+        init_total_value = cfg.total_value_default
+    pt = PaperTradingPortfolio(initial_capital=float(init_total_value))
+    cash_value = portfolio.get("cash")
+    if cash_value is None:
+        cash_value = cfg.total_value_default
+    try:
+        pt.set_cash(float(cash_value))
+    except Exception:
+        pass
+    try:
+        as_of = _date.fromisoformat(str(as_of_date))
+    except Exception:
+        as_of = _date.today()
+    for sym, shares in (shares_by_symbol or {}).items():
+        try:
+            qty = float(shares or 0.0)
+        except Exception:
+            qty = 0.0
+        if qty <= 0.0:
+            continue
+        md = latest_market_data.get(str(sym))
+        if not isinstance(md, dict):
+            continue
+        try:
+            price = float(md.get("last_price") or 0.0)
+        except Exception:
+            price = 0.0
+        if price <= 0.0:
+            continue
+        # purchase_date 设为 as_of-1，确保“可卖”，避免 T+1 规则在计划阶段误伤。
+        try:
+            pt.add_position_lot(str(sym), float(qty), float(price), as_of - _timedelta(days=1))
+        except Exception:
+            continue
+
+    # Default/team plan rebalance: treat non-target holdings as target_position=0.0.
+    # IMPORTANT: only apply to the default plan path to avoid duplicate liquidation across per-trader artifacts.
+    signals_for_orders: dict[str, dict[str, Any]] = dict(signals or {})
+    auto_sell_added = 0
+    if bool(enable_rebalance):
+        try:
+            for sym, shares in (shares_by_symbol or {}).items():
+                s = str(sym).strip()
+                if not s:
+                    continue
+                try:
+                    qty = float(shares or 0.0)
+                except Exception:
+                    qty = 0.0
+                if qty <= 0.0:
+                    continue
+                if s in signals_for_orders:
+                    continue
+                signals_for_orders[s] = {"target_position": 0.0, "source_traders": ["rebalance_auto_sell"]}
+                auto_sell_added += 1
+        except Exception:
+            auto_sell_added = 0
+
+    per_name_cap: float | None = None
+    if isinstance(risk_hard_limits, dict):
+        # Evidence-only snapshot for debugging/offline compare.
+        try:
+            evidence_obj = risk_hard_limits.get("evidence")
+            evidence: dict[str, Any] = evidence_obj if isinstance(evidence_obj, dict) else {}
+            thresholds_obj = evidence.get("thresholds")
+            thresholds: dict[str, Any] = (
+                dict(thresholds_obj) if isinstance(thresholds_obj, dict) else {}
+            )
+            diag["risk_hard_limits"] = {
+                "status": str(risk_hard_limits.get("status") or ""),
+                "effective_position_limit": float(
+                    risk_hard_limits.get("effective_position_limit", 0.0) or 0.0
+                ),
+                "max_position_size": float(risk_hard_limits.get("max_position_size", 0.0) or 0.0),
+                "reasons": list(risk_hard_limits.get("reasons") or []),
+                # Keep evidence small but useful: it explains why a limit was derived.
+                "evidence": {
+                    "peak_drawdown": float(evidence.get("peak_drawdown", 0.0) or 0.0),
+                    "daily_drawdown": float(evidence.get("daily_drawdown", 0.0) or 0.0),
+                    "daily_loss": float(evidence.get("daily_loss", 0.0) or 0.0),
+                    "thresholds": dict(thresholds),
+                },
+            }
+        except Exception:
+            diag["risk_hard_limits"] = {"status": "error", "reason": "non_jsonable"}
+
+        if str(risk_hard_limits.get("status") or "").lower() == "ok":
+            try:
+                per_name_cap = float(risk_hard_limits.get("effective_position_limit"))
+            except Exception:
+                per_name_cap = None
+            if per_name_cap is not None and per_name_cap < 0.0:
+                per_name_cap = 0.0
+
+    # Phase 0: RebalanceScheduler（分批执行器）
+    # - 目的：把“最终目标仓位”转换为“今天先推进多少”（减少换手/手续费冲击）
+    # - 位置：订单构建前（signals -> scheduled_signals -> orders）
+    # - 默认先 shadow（只落盘 diagnostics），避免一上来就改变生产行为
+    try:
+        from config.unified_config_v2 import get_config_value
+        import os
+
+        def _get_cfg(key_path: str, default: Any) -> Any:
+            # Env overrides (verification-friendly; does NOT persist SSOT).
+            # - TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED=off|static_urgency_v1|learned_urgency_v1
+            # - TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED=shadow|enforce
+            # - TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY=0.5
+            kp = str(key_path or "").strip()
+            if kp == "rebalance_scheduler.mode_requested":
+                v = os.getenv("TRADING_PLAN_REBALANCE_SCHEDULER_MODE_REQUESTED")
+                if v is not None and str(v).strip() != "":
+                    return str(v).strip()
+            if kp == "rebalance_scheduler.apply_mode_requested":
+                v = os.getenv("TRADING_PLAN_REBALANCE_SCHEDULER_APPLY_MODE_REQUESTED")
+                if v is not None and str(v).strip() != "":
+                    return str(v).strip()
+            if kp == "rebalance_scheduler.max_trade_fraction_per_day":
+                v = os.getenv("TRADING_PLAN_REBALANCE_SCHEDULER_MAX_TRADE_FRACTION_PER_DAY")
+                if v is not None and str(v).strip() != "":
+                    return float(v)
+
+            v = get_config_value(key_path, None)
+            if v is not None:
+                return v
+            return get_config_value(f"trading_plan_generation.{key_path}", default)
+
+        rs_mode_req = str(_get_cfg("rebalance_scheduler.mode_requested", "static_urgency_v1") or "").strip()
+        # 默认 enforce（避免“能力做了但没人打开”）；约束不满足会在模块内自动回落到 shadow 并显式提示
+        rs_apply_req = str(_get_cfg("rebalance_scheduler.apply_mode_requested", "enforce") or "").strip()
+        try:
+            rs_max_frac = float(_get_cfg("rebalance_scheduler.max_trade_fraction_per_day", 0.5) or 0.5)
+        except Exception:
+            rs_max_frac = 0.5
+    except Exception:
+        rs_mode_req = "off"
+        rs_apply_req = "shadow"
+        rs_max_frac = 0.0
+
+    # Apply scheduler only when requested (mode != off) AND signals look like team/default fused signals.
+    # (Per-trader artifacts should not churn unless explicitly opted in later.)
+    if str(rs_mode_req or "").strip().lower() != "off":
+        try:
+            from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+                apply_rebalance_scheduler,
+            )
+        except Exception as exc:  # pragma: no cover
+            diag["rebalance_scheduler"] = {
+                "status": "error",
+                "reason": f"import_error:{exc}",
+                "mode_requested": str(rs_mode_req),
+                "apply_mode_requested": str(rs_apply_req),
+                "facts_only": True,
+            }
+        else:
+            # Use a conservative decision value for position fraction estimation.
+            dv = portfolio.get("total_value")
+            if dv is None:
+                dv = cfg.total_value_default
+            try:
+                decision_value_for_sched = float(dv or 0.0)
+            except Exception:
+                decision_value_for_sched = 0.0
+            if decision_value_for_sched <= 0.0:
+                decision_value_for_sched = float(cfg.total_value_default)
+
+            # Build current position weights for symbols we may act on.
+            cur_pos_w: dict[str, float] = {}
+            if decision_value_for_sched > 0.0:
+                for sym in list((signals_for_orders or {}).keys()):
+                    s = str(sym)
+                    if not s:
+                        continue
+                    try:
+                        shares = float((shares_by_symbol or {}).get(s, 0.0) or 0.0)
+                    except Exception:
+                        shares = 0.0
+                    if shares <= 0.0:
+                        continue
+                    md = latest_market_data.get(s)
+                    if not isinstance(md, dict):
+                        continue
+                    try:
+                        price = float(md.get("last_price") or 0.0)
+                    except Exception:
+                        price = 0.0
+                    if price <= 0.0:
+                        continue
+                    cur_pos_w[s] = float(shares) * float(price) / float(decision_value_for_sched)
+
+            # Scheduling should operate on already-capped targets (cfg + risk hard limits).
+            capped_for_sched: dict[str, dict[str, Any]] = {}
+            for sym, sig in (signals_for_orders or {}).items():
+                if not isinstance(sig, dict):
+                    continue
+                row = dict(sig)
+                try:
+                    w = float(row.get("target_position") or 0.0)
+                except Exception:
+                    w = 0.0
+                if w < 0.0:
+                    w = 0.0
+                try:
+                    w = min(float(w), float(cfg.max_position_size))
+                except Exception:
+                    w = float(w)
+                if per_name_cap is not None:
+                    w = min(float(w), float(per_name_cap))
+                row["target_position"] = float(max(0.0, w))
+                capped_for_sched[str(sym)] = row
+
+            try:
+                scheduled_signals, rs_diag = apply_rebalance_scheduler(
+                    as_of_date=str(as_of_date),
+                    signals=dict(capped_for_sched or {}),
+                    current_position_by_symbol=dict(cur_pos_w or {}),
+                    mode_requested=str(rs_mode_req),
+                    apply_mode_requested=str(rs_apply_req),
+                    max_trade_fraction_per_day=float(rs_max_frac),
+                )
+            except Exception as exc:  # pragma: no cover
+                rs_diag = {
+                    "status": "error",
+                    "reason": f"rebalance_scheduler_error:{exc}",
+                    "mode_requested": str(rs_mode_req),
+                    "apply_mode_requested": str(rs_apply_req),
+                    "facts_only": True,
+                }
+                scheduled_signals = dict(capped_for_sched or {})
+
+            # Attach diagnostics (facts-only).
+            diag["rebalance_scheduler"] = dict(rs_diag or {})
+            try:
+                if isinstance(diag["rebalance_scheduler"], dict):
+                    diag["rebalance_scheduler"].setdefault("portfolio", {})
+                    if isinstance(diag["rebalance_scheduler"].get("portfolio"), dict):
+                        diag["rebalance_scheduler"]["portfolio"].update(
+                            {
+                                "decision_value_for_sched": float(decision_value_for_sched),
+                                "current_position_symbol_count": int(len(cur_pos_w)),
+                            }
+                        )
+            except Exception:
+                pass
+
+            # Apply scheduled targets only when enforce is effective.
+            try:
+                if (
+                    isinstance(rs_diag, dict)
+                    and str(rs_diag.get("apply_mode_effective") or "") == "enforce"
+                    and isinstance(scheduled_signals, dict)
+                    and scheduled_signals
+                ):
+                    signals_for_orders = dict(scheduled_signals)
+            except Exception:
+                pass
+
+    sig_objs: list[Signal] = []
+    for sym, sig in (signals_for_orders or {}).items():
+        try:
+            w = float((sig or {}).get("target_position") or 0.0)
+        except Exception:
+            w = 0.0
+        if w < 0.0:
+            # A 股 long-only：不生成负权重订单。
+            continue
+        # Apply hard caps (risk + cfg) before converting to lot-based orders.
+        try:
+            w = min(float(w), float(cfg.max_position_size))
+        except Exception:
+            w = float(w)
+        if per_name_cap is not None:
+            w = min(float(w), float(per_name_cap))
+        if w <= 0.0:
+            # Rebalance support: keep zero-weight signals only for symbols we actually hold,
+            # so the converter can generate sell-to-zero orders.
+            try:
+                held = float((shares_by_symbol or {}).get(str(sym), 0.0) or 0.0) > 0.0
+            except Exception:
+                held = False
+            if not held:
+                continue
+        sig_objs.append(
+            Signal(
+                symbol=str(sym),
+                target_position=float(w),
+                signal_source="tp_v2_team_pipeline",
+            )
+        )
+
+    if not sig_objs:
+        diag["reason"] = "no_valid_signals"
+        return [], diag
+
+    converter = SignalConverter(min_trade_value=200.0)
+
+    # Generate orders sequentially (sell then buy), simulating fills so buys can use cash
+    # released from sells. This avoids "signals exist but zero orders" when cash is low
+    # but holdings are available to rotate.
+    try:
+        decision_value = float(converter._get_decision_value(pt, latest_market_data))  # noqa: SLF001
+    except Exception:
+        decision_value = 0.0
+    if decision_value <= 0.0:
+        # Fallback: still allow sell-to-zero orders based on current holdings.
+        try:
+            decision_value = float(portfolio.get("total_value", 0.0) or 0.0)
+        except Exception:
+            decision_value = 0.0
+
+    diag["rebalance_enabled"] = bool(enable_rebalance)
+    diag["auto_sell_added"] = int(auto_sell_added)
+    try:
+        diag["cash_before"] = float(getattr(pt, "get_cash", lambda: 0.0)())
+    except Exception:
+        diag["cash_before"] = None
+    diag["decision_value"] = float(decision_value)
+
+    # Deterministic execution timestamp for replayable planning diagnostics.
+    try:
+        exec_time = _dt.fromisoformat(f"{as_of_date}T00:00:00")
+    except Exception:
+        exec_time = _dt.utcnow()
+
+    def _is_sell_target(signal: Signal) -> bool:
+        sym = str(getattr(signal, "symbol", "") or "")
+        if not sym:
+            return False
+        price = converter._get_latest_price(sym, latest_market_data)  # noqa: SLF001
+        if not price or float(price) <= 0.0:
+            return False
+        try:
+            target_qty = int(float(decision_value) * float(signal.target_position) / float(price))
+        except Exception:
+            target_qty = 0
+        try:
+            cur = int(converter._get_current_position(pt, sym))  # noqa: SLF001
+        except Exception:
+            cur = int(getattr(pt, "get_total_position", lambda _s: 0.0)(sym) or 0.0)
+        return int(target_qty) < int(cur)
+
+    sorted_signals = sorted(sig_objs, key=_is_sell_target, reverse=True)
+
+    reqs = []
+    cost_rate = float(cfg.transaction_cost_rate())
+    diag["transaction_cost_rate"] = float(cost_rate)
+    try:
+        from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingTrade
+    except Exception as exc:
+        diag["reason"] = f"import_error: {exc}"
+        return [], diag
+
+    # Facts-only: order sizing should be cash-feasible under the configured cost model.
+    # SignalConverter uses a 1% cash buffer for buys; here we additionally ensure that
+    # fees (and the combined commission+slippage proxy) cannot push cash negative.
+    lot_size = 100
+    try:
+        lot_size = int(getattr(converter, "A_SHARE_LOT_SIZE", 100) or 100)
+    except Exception:
+        lot_size = 100
+    if lot_size <= 0:
+        lot_size = 100
+    diag.setdefault("buy_qty_adjusted_count", 0)
+    diag.setdefault("buy_qty_blocked_count", 0)
+    diag.setdefault("buy_qty_adjusted_preview", [])
+
+    for sig in sorted_signals:
+        req = converter._create_order_request_for_signal(  # noqa: SLF001
+            sig,
+            pt,
+            latest_market_data,
+            float(decision_value),
+        )
+        if req is None:
+            continue
+
+        # Best-effort fill simulation for cash availability (facts-only).
+        try:
+            sym = str(getattr(req, "asset_id", "") or "")
+            qty = float(getattr(req, "quantity", 0.0) or 0.0)
+            if not sym or qty <= 0.0:
+                continue
+            price = converter._get_latest_price(sym, latest_market_data)  # noqa: SLF001
+            if not price or float(price) <= 0.0:
+                continue
+            side = getattr(req, "side", None)
+            side_v = getattr(side, "value", None) or str(side)
+            side_s = "buy" if str(side_v).lower() in {"buy", "order_side.buy"} else "sell"
+
+            if side_s == "buy":
+                # Make quantity cash-feasible under (price + transaction_cost_rate).
+                # required ~= qty * price * (1 + cost_rate) <= cash * 0.99
+                cash_now = 0.0
+                try:
+                    cash_now = float(getattr(pt, "get_cash", lambda: 0.0)() or 0.0)
+                except Exception:
+                    cash_now = 0.0
+                max_cash = float(cash_now) * 0.99
+                denom = float(price) * (1.0 + float(cost_rate))
+                if denom > 0.0 and max_cash > 0.0:
+                    max_qty = int(max_cash / denom)
+                    max_qty = int(max_qty // lot_size * lot_size)
+                else:
+                    max_qty = 0
+
+                if max_qty <= 0:
+                    diag["buy_qty_blocked_count"] = int(diag.get("buy_qty_blocked_count") or 0) + 1
+                    continue
+
+                if max_qty < int(qty):
+                    orig_qty = int(qty)
+                    qty = float(max_qty)
+                    try:
+                        setattr(req, "quantity", int(max_qty))
+                    except Exception:
+                        pass
+                    diag["buy_qty_adjusted_count"] = int(diag.get("buy_qty_adjusted_count") or 0) + 1
+                    prev = diag.get("buy_qty_adjusted_preview")
+                    if isinstance(prev, list) and len(prev) < 10:
+                        prev.append(
+                            {
+                                "symbol": str(sym),
+                                "price": float(price),
+                                "qty_before": int(orig_qty),
+                                "qty_after": int(max_qty),
+                                "cash_before": float(cash_now),
+                            }
+                        )
+
+                # Re-check minimum trade value after adjustment.
+                try:
+                    min_trade_value = float(getattr(converter, "min_trade_value", 200.0) or 0.0)
+                except Exception:
+                    min_trade_value = 200.0
+                if float(qty) * float(price) < float(min_trade_value):
+                    diag["buy_qty_blocked_count"] = int(diag.get("buy_qty_blocked_count") or 0) + 1
+                    continue
+
+            # Only append orders that survive feasibility checks.
+            reqs.append(req)
+
+            value = float(qty) * float(price)
+            fee = float(value) * float(cost_rate)
+            order = PaperTradingOrder(
+                asset_id=str(sym),
+                quantity=float(qty),
+                limit_price=float(price),
+                order_type="market",
+                side=str(side_s),
+                timestamp=exec_time,
+                tags={"source": "signal_converter", "planning": True},
+            )
+            trade = PaperTradingTrade(
+                order=order,
+                executed_quantity=float(qty),
+                executed_price=float(price),
+                execution_time=exec_time,
+                fees=float(fee),
+                tags={"planning": True},
+            )
+            pt.update_on_fill(trade)
+        except Exception:
+            continue
+
+    try:
+        diag["cash_after"] = float(getattr(pt, "get_cash", lambda: 0.0)())
+    except Exception:
+        diag["cash_after"] = None
+
+    orders: list[dict[str, Any]] = []
+    for r in reqs:
+        try:
+            sym = str(getattr(r, "asset_id", "") or "")
+            if not sym:
+                continue
+            qty = int(getattr(r, "quantity", 0) or 0)
+            if qty <= 0:
+                continue
+            side = getattr(r, "side", None)
+            side_v = getattr(side, "value", None) or str(side)
+            action = "buy" if str(side_v).lower() in {"buy", "order_side.buy"} else "sell"
+            md = latest_market_data.get(sym) or {}
+            try:
+                price = float(md.get("last_price") or md.get("close") or 0.0)
+            except Exception:
+                price = 0.0
+            value = float(qty) * float(price) if price > 0 else 0.0
+            signal_meta = (signals_for_orders.get(sym) or {}) if isinstance(signals_for_orders, dict) else {}
+            owner_trader = str(signal_meta.get("owner_trader") or "").strip()
+            seat_id = str(signal_meta.get("seat_id") or "").strip()
+            policy_scope = str(signal_meta.get("policy_scope") or "").strip()
+            override_reason = str(signal_meta.get("override_reason") or "").strip()
+            order_row = {
+                "symbol": sym,
+                "action": action,
+                "action_type": action,
+                "quantity": int(qty),
+                "price": float(price) if price > 0 else None,
+                "value": float(value),
+                "lot_size": 100,
+                "transaction_cost_estimate": float(value) * float(cfg.transaction_cost_rate()),
+                "source": "signal_converter",
+            }
+            if owner_trader:
+                order_row["owner_trader"] = str(owner_trader)
+            if seat_id:
+                order_row["seat_id"] = str(seat_id)
+            if owner_trader or seat_id or policy_scope:
+                order_row["policy_scope"] = str(policy_scope or "seat")
+            if override_reason:
+                order_row["override_reason"] = str(override_reason)
+            orders.append(order_row)
+        except Exception:
+            continue
+
+    # Facts-only summary for UI/debugging: helps explain cash usage and churn.
+    # IMPORTANT: this does not change order semantics.
+    try:
+        buy_orders = [o for o in orders if isinstance(o, dict) and str(o.get("action") or "") == "buy"]
+        sell_orders = [o for o in orders if isinstance(o, dict) and str(o.get("action") or "") == "sell"]
+        buy_value_total = float(sum(float(o.get("value") or 0.0) for o in buy_orders))
+        sell_value_total = float(sum(float(o.get("value") or 0.0) for o in sell_orders))
+        tc_total = float(sum(float(o.get("transaction_cost_estimate") or 0.0) for o in orders))
+        diag["buy_order_count"] = int(len(buy_orders))
+        diag["sell_order_count"] = int(len(sell_orders))
+        diag["buy_value_total"] = float(buy_value_total)
+        diag["sell_value_total"] = float(sell_value_total)
+        diag["gross_turnover_value_total"] = float(buy_value_total + sell_value_total)
+        diag["transaction_cost_estimate_total"] = float(tc_total)
+        diag["net_cash_flow_estimate"] = float(sell_value_total - buy_value_total - tc_total)
+    except Exception:
+        pass
+
+    diag["status"] = "success"
+    diag["order_count"] = int(len(orders))
+    # Final, stable summary bucket for UI/debugging (facts-only).
+    try:
+        diag["summary"] = _build_executable_orders_summary(diag)
+    except Exception:
+        pass
+    return orders, diag

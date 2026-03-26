@@ -1,0 +1,106 @@
+"""
+文件路径：tests/unit/test_scheduler_training_schedule_runner.py
+文件名：test_scheduler_training_schedule_runner.py
+文件职责：验证 training_schedule_runner 已收口到统一 RL 批次入口，而不是继续拆成 per-trader 任务。
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_rl_training import (
+    _execute_training_schedule_runner_task,
+)
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+
+
+class _Scheduler:
+    pass
+
+
+def test_execute_training_schedule_runner_task_runs_unified_batch(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    result_path = tmp_path / "runtime_data" / "tmp" / "rl_training_batch" / "batch123.json"
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+    result_path.write_text(
+        json.dumps(
+            {
+                "status": "finished",
+                "batch_id": "batch123",
+                "results_by_trader_type": {
+                    "stable": {"status": "done"},
+                    "trend": {"status": "done"},
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.sector.sector_feature_provider.load_sector_env_calibration_snapshot",
+        lambda: {"ready": True, "reason": ""},
+    )
+
+    captured: dict[str, object] = {}
+
+    def _fake_run(command, capture_output, text, check):  # type: ignore[no-untyped-def]
+        captured["command"] = list(command)
+        return subprocess.CompletedProcess(
+            args=command,
+            returncode=0,
+            stdout=json.dumps({"status": "success", "batch_id": "batch123", "result_path": str(result_path)}),
+            stderr="",
+        )
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_rl_training.subprocess.run",
+        _fake_run,
+    )
+
+    task = DataUpdateTask(
+        task_id="runner_1",
+        task_type=DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER,
+        metadata={"as_of_date": "2026-03-22", "max_parallel_traders": 2},
+    )
+
+    ok = _execute_training_schedule_runner_task(_Scheduler(), task, "trace-1")
+
+    assert ok is True
+    assert captured["command"] == [
+        "python",
+        "tools/run_rl_training_from_schedule.py",
+        "--mode",
+        "formal",
+        "--schedule-path",
+        "config/training_schedule.json",
+        "--as-of-date",
+        "2026-03-22",
+        "--max-parallel-traders",
+        "2",
+    ]
+    meta = task.metadata["training_schedule_runner"]
+    assert meta["ok"] is True
+    assert meta["batch_id"] == "batch123"
+    assert meta["completed_traders"] == ["stable", "trend"]
+
+
+def test_execute_training_schedule_runner_task_blocks_when_sector_not_ready(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "zservices.sector.sector_feature_provider.load_sector_env_calibration_snapshot",
+        lambda: {"ready": False, "reason": "sector_missing"},
+    )
+    task = DataUpdateTask(
+        task_id="runner_2",
+        task_type=DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER,
+        metadata={"require_sector_env_calibration_ready": True},
+    )
+
+    ok = _execute_training_schedule_runner_task(_Scheduler(), task, "trace-2")
+
+    assert ok is False
+    assert task.error_message == "training_schedule_runner_blocked:sector_missing"

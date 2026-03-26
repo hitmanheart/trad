@@ -95,3 +95,20 @@ def test_raw_snapshot_coverage_audit_counts_required_only(tmp_path: Path) -> Non
     assert payload["status"] == "success"
     assert (payload.get("summary") or {}).get("missing_required_total") == 1
     assert out_last.exists()
+
+
+def test_raw_snapshot_coverage_audit_includes_d_stage_sector_moneyflow_datasets() -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import DATASETS_DEFAULT
+
+    keys = {spec.key for spec in DATASETS_DEFAULT}
+    required_map = {spec.key: bool(spec.required_each_open_day) for spec in DATASETS_DEFAULT}
+    assert "ths_daily_snapshot" in keys
+    assert "ths_industry_moneyflow_snapshot" in keys
+    assert "ths_concept_moneyflow_snapshot" in keys
+    assert required_map["ths_daily_snapshot"] is True
+    assert required_map["ths_industry_moneyflow_snapshot"] is True
+    assert required_map["ths_concept_moneyflow_snapshot"] is True
+    assert required_map["stk_limit_snapshot"] is True
+    assert required_map["suspend_snapshot"] is True
+    assert required_map["adj_factor_snapshot"] is True
+    assert required_map["margin_detail_snapshot"] is False

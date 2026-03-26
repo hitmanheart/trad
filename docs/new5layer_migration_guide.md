@@ -144,9 +144,9 @@ class DataService(IDataService):
 # 使用方式
 # zcore/rules/some_rule.py
 from share.interfaces.i_data_service import IDataService
-from zinfra.di.service_locator import get_service
+from zinfra.di.bootstrap import get_container
 
-data_service: IDataService = get_service("data_service")
+data_service: IDataService = get_container().resolve("data_service")
 result = data_service.get_data("000001.SZ")
 ```
 
@@ -322,10 +322,10 @@ def register_services():
 # 4. 使用服务 (任意层)
 # zcore/rules/some_rule.py
 from share.interfaces.i_data_service import IDataService
-from zinfra.di.service_locator import get_service
+from zinfra.di.bootstrap import get_container
 
 def process_rule():
-    data_service: IDataService = get_service("data_service")
+    data_service: IDataService = get_container().resolve("data_service")
     return data_service.get_data("000001.SZ")
 ```
 
@@ -367,10 +367,10 @@ class DataOrchestrator(IDataOrchestrator):
 # 使用方式 (任意层)
 # zcore/rules/orchestration_rule.py
 from share.interfaces.i_data_orchestrator import IDataOrchestrator
-from zinfra.di.service_locator import get_service
+from zinfra.di.bootstrap import get_container
 
 def apply_orchestration():
-    orchestrator: IDataOrchestrator = get_service("data_orchestrator")
+    orchestrator: IDataOrchestrator = get_container().resolve("data_orchestrator")
     return orchestrator.orchestrate_data(request_data)
 ```
 
@@ -379,8 +379,8 @@ def apply_orchestration():
 ```python
 # 各层直接访问trad_data（无需桥接器）
 from trad_data.loader.data_loader import DataLoader
-from trad_data.metadata import get_meta_manager
 from trad_data.data_type_definitions import DataType
+from zservices.data.core.metadata_manager import MetadataManager  # unified metadata SSOT
 ```
 
 ### 5. Share层类型定义模式 (新增)
@@ -416,10 +416,10 @@ class SystemConstants:
 # 使用方式 (任意层)
 # zcore/rules/data_rule.py
 from share.types.data_types import ServiceType, IDataProcessor
-from zinfra.di.service_locator import get_service
+from zinfra.di.bootstrap import get_container
 
 def process_stock_data():
-    processor: IDataProcessor = get_service("stock_processor")
+    processor: IDataProcessor = get_container().resolve("stock_processor")
     return processor.process(stock_data)
 ```
 
@@ -594,10 +594,10 @@ docker compose exec app sh -lc "pytest -q --cov=. --cov-branch"
 ```python
 # ✅ 正确：使用share层抽象接口
 from share.interfaces.i_data_service import IDataService
-from zinfra.di.service_locator import get_service
+from zinfra.di.bootstrap import get_container
 
 # 通过服务定位器获取实现
-data_service: IDataService = get_service("data_service")
+data_service: IDataService = get_container().resolve("data_service")
 result = data_service.get_data("000001.SZ")
 ```
 
@@ -606,11 +606,11 @@ result = data_service.get_data("000001.SZ")
 # ✅ 正确：直接导入share层接口，通过DI获取实现
 # zcore/rules/some_rule.py
 from share.interfaces.i_data_service import IDataService
-from zinfra.di.service_locator import get_service
+from zinfra.di.bootstrap import get_container
 
 class SomeRule:
     def __init__(self):
-        self.data_service: IDataService = get_service("data_service")
+        self.data_service: IDataService = get_container().resolve("data_service")
 
     def execute(self):
         return self.data_service.process_data(raw_data)
@@ -636,9 +636,9 @@ from zservices.data.data_service import DataService  # 违反分层原则
 
 # ✅ 正确：通过share层抽象
 from share.interfaces.i_data_service import IDataService
-from zinfra.di.service_locator import get_service
+from zinfra.di.bootstrap import get_container
 
-data_service: IDataService = get_service("data_service")
+data_service: IDataService = get_container().resolve("data_service")
 ```
 
 #### 2. 循环依赖
@@ -659,7 +659,7 @@ def get_data_service():
 
 # ✅ 正确：通过DI容器
 def get_data_service():
-    return get_service("data_service")
+    return get_container().resolve("data_service")
 ```
 
 ### 🔧 迁移检查清单
@@ -674,7 +674,7 @@ def get_data_service():
 #### 直接导入模式验证
 - [ ] 移除所有适配器相关代码
 - [ ] 使用 `from share.interfaces.xxx import IXxx` 直接导入
-- [ ] 通过 `get_service()` 获取服务实例
+- [ ] 通过 `get_container().resolve()/try_resolve()` 获取服务实例
 - [ ] 接口和实现分离清晰
 
 #### 循环依赖检测

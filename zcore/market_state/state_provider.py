@@ -29,12 +29,14 @@ class MarketStateProvider:
     def _create_market_env_judge(self):
         """创建市场环境判断服务实例，使用服务注册机制避免循环依赖"""
         try:
-            from share.di import get_global_registry
+            from zinfra.di.bootstrap import get_container
+            from share.interfaces import IMarketEnvJudge
 
-            registry = get_global_registry()
-            market_judge_service = registry.get_service("market_env_judge_service")
-            if market_judge_service:
-                return market_judge_service
+            container = get_container()
+            # Canonical DI key: interface type
+            mj = container.try_resolve(IMarketEnvJudge)
+            if mj is not None:
+                return mj
         except Exception as e:
             logging.warning(f"无法获取MarketEnvJudgeService: {e}")
 
@@ -43,21 +45,15 @@ class MarketStateProvider:
     def _generate_cache_key(
         self,
         index_data: pd.DataFrame | None = None,
-        concept_data: pd.DataFrame | None = None,
         macro_data: pd.DataFrame | None = None,
-        industry_data: pd.DataFrame | None = None,
     ) -> str:
         """根据输入数据的哈希生成缓存键"""
         # 一个简单的缓存键生成逻辑, 实际应用中可能需要更稳健的哈希
         key_parts = []
         if index_data is not None and not index_data.empty:
             key_parts.append(str(pd.util.hash_pandas_object(index_data).sum()))
-        if concept_data is not None and not concept_data.empty:
-            key_parts.append(str(pd.util.hash_pandas_object(concept_data).sum()))
         if macro_data is not None and not macro_data.empty:
             key_parts.append(str(pd.util.hash_pandas_object(macro_data).sum()))
-        if industry_data is not None and not industry_data.empty:
-            key_parts.append(str(pd.util.hash_pandas_object(industry_data).sum()))
         return "_".join(key_parts)
 
     def _convert_to_market_data(self, index_data: pd.DataFrame) -> np.ndarray:
@@ -87,34 +83,28 @@ class MarketStateProvider:
     def get_current_market_state(
         self,
         index_data: pd.DataFrame,
-        concept_data: pd.DataFrame | None = None,
         macro_data: pd.DataFrame | None = None,
-        industry_data: pd.DataFrame | None = None,
         use_cache: bool = True,
     ) -> str:
         """获取当前市场状态（新闻模块格式）
 
         Args:
             index_data: 指数数据
-            concept_data: 概念板块数据
             macro_data: 宏观经济数据
-            industry_data: 行业数据
             use_cache: 是否使用缓存
 
         Returns:
             str: 新闻模块格式的市场状态 (trending/choppy/volatile/stable/no_data)
 
         """
-        cache_key = self._generate_cache_key(index_data, concept_data, macro_data, industry_data)
+        cache_key = self._generate_cache_key(index_data, macro_data)
         if use_cache and cache_key in self._cache:
             return self._cache[cache_key]["news_state"]
 
         try:
             details = self.get_market_state_with_details(
                 index_data,
-                concept_data,
                 macro_data,
-                industry_data,
             )
             if use_cache:
                 self._cache[cache_key] = details
@@ -126,9 +116,7 @@ class MarketStateProvider:
     def get_unified_market_state(
         self,
         index_data: pd.DataFrame,
-        concept_data: pd.DataFrame | None = None,
         macro_data: pd.DataFrame | None = None,
-        industry_data: pd.DataFrame | None = None,
     ) -> str:
         """获取统一格式的市场状态
 
@@ -139,9 +127,7 @@ class MarketStateProvider:
         try:
             details = self.get_market_state_with_details(
                 index_data,
-                concept_data,
                 macro_data,
-                industry_data,
             )
             return details["unified_state"]
         except Exception as e:
@@ -151,9 +137,7 @@ class MarketStateProvider:
     def get_market_state_with_details(
         self,
         index_data: pd.DataFrame,
-        concept_data: pd.DataFrame | None = None,
         macro_data: pd.DataFrame | None = None,
-        industry_data: pd.DataFrame | None = None,
     ) -> dict[str, Any]:
         """获取详细的市场状态信息
 
@@ -171,9 +155,7 @@ class MarketStateProvider:
 
             result = self.market_env_judge.judge_market_state(
                 index_data=index_data,
-                concept_data=concept_data,
                 macro_data=macro_data,
-                industry_data=industry_data,
                 timestamp=pd.Timestamp.now(),
             )
 

@@ -1,7 +1,7 @@
 """
 PerformanceMetrics契约测试
 
-验证40字段指标体系的完整性和业务逻辑正确性
+验证44字段指标体系的完整性和业务逻辑正确性
 """
 
 from dataclasses import fields
@@ -16,13 +16,15 @@ class TestPerformanceMetricsContract:
     """PerformanceMetrics契约测试"""
 
     def test_field_completeness_40_fields(self):
-        """测试40字段完整性"""
+        """测试44字段完整性"""
         metrics = PerformanceMetrics()
 
         expected_fields = [
             "total_return",
             "annualized_return",
             "cumulative_return",
+            "profitability_after_fee",
+            "avg_monthly_return_20d",
             "volatility",
             "max_drawdown",
             "var_95",
@@ -34,12 +36,14 @@ class TestPerformanceMetricsContract:
             "information_ratio",
             "win_rate",
             "profit_factor",
+            "profitable_month_ratio_20d",
             "recovery_factor",
             "stability_score",
             "consistency_score",
             "trade_frequency",
             "avg_holding_period",
             "turnover_rate",
+            "turnover_cost_ratio",
             "alpha",
             "beta",
             "tracking_error",
@@ -66,7 +70,7 @@ class TestPerformanceMetricsContract:
             assert hasattr(metrics, field), f"缺少必需字段: {field}"
 
         actual_fields = [field_meta.name for field_meta in fields(PerformanceMetrics)]
-        assert len(actual_fields) == 40, f"字段数量错误: 实际{len(actual_fields)}, 期望40"
+        assert len(actual_fields) == 44, f"字段数量错误: 实际{len(actual_fields)}, 期望44"
         assert set(actual_fields) == set(expected_fields)
 
     def test_field_types_consistency(self):
@@ -78,6 +82,8 @@ class TestPerformanceMetricsContract:
             "total_return",
             "annualized_return",
             "cumulative_return",
+            "profitability_after_fee",
+            "avg_monthly_return_20d",
             "volatility",
             "max_drawdown",
             "var_95",
@@ -89,12 +95,14 @@ class TestPerformanceMetricsContract:
             "information_ratio",
             "win_rate",
             "profit_factor",
+            "profitable_month_ratio_20d",
             "recovery_factor",
             "stability_score",
             "consistency_score",
             "trade_frequency",
             "avg_holding_period",
             "turnover_rate",
+            "turnover_cost_ratio",
             "alpha",
             "beta",
             "tracking_error",
@@ -180,7 +188,7 @@ class TestPerformanceMetricsContract:
         assert isinstance(result_dict, dict), "to_dict应返回字典类型"
 
         # 验证包含所有字段
-        assert len(result_dict) == 40, f"字典应包含40个字段，实际包含{len(result_dict)}"
+        assert len(result_dict) == 44, f"字典应包含44个字段，实际包含{len(result_dict)}"
 
         # 验证特定字段
         assert result_dict["total_return"] == 0.15

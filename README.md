@@ -2,13 +2,80 @@
 
 - 结论小结
   - 本仓库的目标不是“预测”，而是把“能否交易/为何交易/证据是什么”固化为可回放事实（SSOT），并通过离线对照/回测驱动可验证的迭代。
-  - 当前生产语义：只生成次日交易计划（落盘为 SSOT），不自动下单；任何会改变交易行为的升级必须走发布级（代码+git），禁止 UI/运行时开关自动 enforce。
-    - 例外（paper lane）：允许在周末证据任务后自动落地到 `runtime_data/paper_active/`（可审计/可回滚，不改写 git 跟踪配置）。
+  - 当前生产语义：只生成以 `as_of_date` 为基准的 T+1 执行计划（落盘为 SSOT），不自动下单；任何会改变“生产交易语义”的升级必须走发布级（代码+git，可回滚）。
+    - 运行时覆盖（runtime override）：允许少量“治理/灰度/paper-only”的 runtime SSOT 覆盖（如 paper_active、stock_selector registry），但必须满足：可审计、可回滚、默认不直接切换生产语义。
+    - 例外（paper lane）：周末证据任务可以产生“建议的 paper 覆盖”，但写入 `runtime_data/paper_active/` 前必须人工 ack（强流程；只影响 paper，不改写 git 跟踪配置）。
   - 文档口径（按用途分层）：
     - 工作规范（跨项目通用）：`DESIGN.md`
     - 项目级契约/SSOT 索引（项目特定）：`docs/architecture/PROJECT_CONTRACTS.md`
-    - 当前阶段工作项总入口：`my/fix-wanshan.md`
+    - 当前训练模型版本总表（重要）：`docs/architecture/MODEL_VERSION_REGISTRY.md`
+    - 模型特征接入总纪律（重要，LGBM/RL/未来模型都看）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
+    - 选股特征供给注册表（重要，先看这个再加特征）：`share/contracts/stock_selection_feature_supply_registry.py`
+    - 当前训练模型版本查看脚本（重要）：`python3 tools/report_model_versions.py`
+    - 历史阶段归档参考：`my/fix-RL-1.md`、`my/fix-rl-2.md`
+  - 当前正式模型版本入口（给新窗口 / 新 AI 先看）
+    - `LGBM` 当前 fix-ml-1 下午新版锚点：`design_version=stock_selection_lgbm_fix_ml_1_v1`、`feature_set_version=stock_selection_features_v5`、`label_family_version=label_v6`
+    - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`当前正式=d1_observation_v4`、`股性最全候选=d1_observation_v5`
+    - `market_env` 当前正式语义族：`market_env_kmeans_transformer_v1 / market_env_feature_profile_v1 / market_env_training_manifest_v1`
+    - `sector_env` 当前正式语义族：`sector_env_calibration_v1 / sector_summary_features_v1 / sector_env_training_manifest_v1`
+    - 升级纪律：任何模型版本号变更，必须同步更新 `share/contracts/model_version_contracts.py`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、对应 README/脚本/测试。人话：以后先改“总说明书”，再改训练代码，避免又拿旧模型冒充新模型。
+    - 特征纪律：任何模型输入新增或调整，必须同步检查并按需更新 `docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`。人话：以后先判断“这是共享数据、日级数据还是票级数据”，再决定怎么接入，避免训练再次慢到爆炸。
+    - 供给纪律：任何 `LGBM/RL` 新特征接入前，必须先检查 `share/contracts/stock_selection_feature_supply_registry.py`。人话：以后先看“这个特征是提前派生、共享历史，还是只能临时算”，并同步更新其 `status/readiness`，避免再次出现“字段加进去了，但训练时本地数据根本没准备好”。
+    - 当前已确认的数据就绪事实（2026-03-26）
+      - `stock_behavior`：原始 `stock_daily` 足够，但 `derived/stock_behavior` 当前未物化；训练前必须先补历史派生层。
+      - `sector` 热度/资金流：`ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths` 当前本地历史缺口很大，因此先按 `candidate/partial` 管理，不直接阻断正式主链训练。
+  - 当前 RL 主线入口（重要）：`fix-rl-3.md`、`fix-rl-4.md`
+  - 当前 ML/LGBM + 股性输入主线（重要）：`fix-ml-1.md`
+  - 当前 RL 角色契约与去同质化设计（重要）：`docs/howto/rl_role_contracts_and_style_divergence.md`
+    - 当前 RL 核心训练加速规范（重要）：`docs/howto/rl_core_training_acceleration_norms.md`
+    - `shadow reset` 显式诊断入口（重要）：`docs/howto/rl_self_bootstrap_shadow_reset.md`
+    - 项目备份与关键模型打包（重要）：`docs/howto/project_backup_key_models.md`
+    - 当前市场/板块环境输入主线（重要）：`fix-market-1.md`
+  - 当前团队席位管理器进度（2026-03-08）
+    - `Phase A` 已完成：`owner_trader / seat_id / policy_scope / seat_ledger_last.json` 已进入主链并有专项测试保护。
+    - `Phase B v1` 已开始：默认团队计划现会在有真实 `account_config` 时写出 facts-only 总账户聚合暴露快照 `runtime_data/team_account_exposure_last.json`（人话：先回答整个账户是不是在同票/行业/主题上太拥挤）。
+    - `Phase B v1` 当前预算快照也已接上：默认团队计划会同步写出 `runtime_data/team_seat_budget_last.json`，并把暴露事实转成预算限制原因（但暂时不直接改 canonical 下单语义）。
+    - `Phase B` 证据层继续补强：`team_seat_budget` 现会只读吸收 `offline_eval` 的 `5/20/60/120` 交易日表现摘要，作为团队席位预算读板证据（仍是 facts-only，不直接改 canonical 下单语义）。
+    - 读板同步已完成：离线评估里的 `team_seat_budget_summary` 也会显示这层表现证据摘要，默认能看见哪些席位已有最近表现证据、覆盖了哪些窗口。
+    - 解释层已补一层“证据来源状态”人话读板：现在能直接看到席位账本 / 总账户拥挤证据 / 历史表现证据 / 硬风控状态是否齐全，避免把“证据缺失”误读成“交易员能力差”。
+    - `Phase B v1` 读板/回放摘要也已接上：离线评估会把默认团队计划中的 `team_account_exposure / team_seat_budget` 压成轻量 summary，方便直接看拥挤度与席位限制原因。
+    - 团队到席位的只读回传也已接上：`default` 计划会把 `team_seat_budget_feedback` 回挂到 `diagnostics.per_trader.{trader}`，方便直接看某个 trader 今天为什么受限、还有多少可动现金、证据是否齐全。
+    - 交易计划页已能直接按 trader 展示这份反馈：人能一眼看出某个席位今天是正常/受限/冻结、主要限制原因是什么、证据齐不齐。
+    - 证据快照/离线评估也已开始接这份回传：后续回放时，不需要重新翻原始 diagnostics 才知道某个 trader 当天为何被限。
+    - 系统概览/晋升审核页也已开始读这份按 trader 的反馈摘要，便于业务验收时直接看到“谁受限、为什么受限”。
+    - 人工审核中心的“建议复核”列表也已挂出这份快照入口，减少审核时页面来回跳转。
+    - UI 同步已完成：交易计划页会把团队席位预算/拥挤度转换成人话读板，默认先看“今天是否拥挤、哪些席位受限、主要原因是什么”，不再要求用户先读原始 diagnostics。
+    - 系统概览页也已补总览级团队读板：看离线评估时，不再只看收益/回撤表，也能顺手看到最近 window_end 是否存在总账户拥挤与席位限制。
+    - UI 口径清理继续完成：TradeSwitches / TradeGateReview 页也已明确写清“影响的是哪一层，不等于最终仓位/最终预算/最终交易结果”，减少业务误读。
+    - 审核页口径也已统一：`ack` 现在明确只表示“人已阅/已知悉”，不表示“系统已放行/已生效/已自动切换”。
 
+    - `Phase B→C1` 的正式输入命名也已在文档固定：统一使用 `plan_inputs.default.portfolio_context.seat_state_snapshot` 表示“团队席位管理器批准后的席位状态快照”。
+    - 当前边界必须牢记：`team_seat_budget_feedback` 还是“给人看/给回放看”的只读回传；`seat_state_snapshot` 才是后续准备给 trader 读取的正式输入，不直接改 canonical 下单语义。
+    - `Phase C1/C2` 已开始按最小统一契约接线：canonical prediction adapter 统一尝试调用 `generate_signals(ohlcv, **kwargs)` 并传入 `portfolio_context`；当前 `stable / trend / opportunistic / explorer` 都已接受同一入参，避免 trader 各自发展私有字段。
+    - `Phase C1` 第二刀当前只补“席位动作证据”，不宣称完整卖出主链已完成：团队计划现在还能只读输出 `seat_state_action_summary`（人话：今天是正常买、受限缩买、已持仓后保守加仓，还是冻结不买；大概保留了多少现金；有没有可卖仓位准备），供回放/读板/验收使用。
+    - `Phase C1` 第三刀与 `Phase C2` 已开始最小持仓管理接线：统一通过 `portfolio_context.current_symbol_position` 给 trader 看“当前这只票我到底有没有持仓、今天能不能卖、仓位是不是还偏轻”；当前 `stable / trend / opportunistic / explorer` 4 个 trader 都已支持最小 `held_keep / held_reduce / held_exit` 区分：走势或 edge 仍有效时继续持有，轻度走弱时允许给出保守减仓目标，明显失效时仍走显式清仓；其中 `stable` 还已在统一买入约束下补上最小 `held add`，也就是当自己已持仓、趋势仍稳、且席位预算仍允许时，能给出更高的目标仓位，但这还不等于成熟的分批止盈/止损执行。当前 `team/default` 也已透传同一席位上下文，并明确保留显式 `sell-to-zero`，同时不再把最小 `reduce` 语义静默抹平成清仓；对 `stable` 的最小 held add，当前也会保留 `reasoning / seat_action_mode / has_position` 这类 facts-only 证据，避免团队层把“加仓意图”重新读回成普通新开仓。这里要特别记住：`held add` 目前是 Phase C1 的过渡性业务语义补全，用来让系统先具备“已持仓后也能表达加仓目标”的最小真实交易能力，不代表长期要由规则永久决定加仓；长期推荐方向仍是由 RL/学习层输出目标仓位意图，外层预算与风控只做保护。显式清仓仍会绕过 `RebalanceScheduler` 的日内分批缩量，避免 A 股一手凑整后出现“有卖出信号、今天却下不出卖单”的假闭环。交易计划页、系统总览、晋升审核页现在都已补上“卖出执行证据 + 减仓执行证据”人话读板；当前 held add 仍主要通过计划事实与回放证据验收，不宣称已经具备成熟分批止盈/止损。
+    - 4 个 trader 当前正式定位总览（2026-03-10，给新人先看）
+      - `stable`：稳健持有 / 低波动趋势型；当前已进入最小持仓管理语义，负责“持有后继续稳健管理”，在仓位明显偏轻且预算允许时可做保守加仓。
+      - `trend`：中期顺势波段型；当前已进入最小持仓卖出语义，负责“顺势持有、转弱减仓、明显破位退出”。
+      - `opportunistic`：中短线机会捕捉型；当前已进入最小持仓卖出语义，负责“机会票买入后继续跟踪短线转弱/破位”。
+      - `explorer`：当前保持“生产闭环优先”的确定性探索代理；人话：它仍像侦察兵/异常发现器，但已经进入最小持仓管理语义，能对自己已持仓的异常机会给出 `held_keep / held_reduce / held_exit`，只是暂不急着补 `held_add`。
+    - 新人最容易误解的点（必须牢记）
+      - `stable` 已开始对“自己持有且趋势继续走强的票”给出最小 held add；但这一步是给后续 RL 学完整交易动作打底，不是说未来长期由规则替代 RL 决定加仓。`trend / opportunistic / explorer` 当前仍先聚焦 `held_keep / held_reduce / held_exit`，不急着补加仓。这仍不是成熟分批止盈/止损或完整仓位管理系统。
+      - `explorer` 现在不是漏做，也不是继续搁置；业务上已经明确纳入“4 个 trader 最终都要具备完整交易动作能力”的主线，只是当前先把探索型仓位的 keep/reduce/exit 做稳，再看历史回放证据决定是否补 `held_add`，避免把探索做成高风险乱试。
+      - `explorer.held_add` 的进入门槛已经在主文档写死：当前不是要求它先证明“长期稳定赚钱”，而是要求它先通过工程准入、风险准入、可解释性准入；如果只是业务证据还不够强，可以“暂缓通过”，继续回放观察，不直接判死。
+      - 后续若进入 `explorer.held_add` 评估实现，推荐先只补一套轻量 `business_readout + evidence_snapshot` 读板字段，并用三张页面测试护住；不要一上来把它做成第二套重型报告契约。
+      - 若后续落代码，推荐继续复用 `phase25` 统一读板链：生产侧只改 `team_signals` 的 per-trader offline_eval readout builder，三张页面继续共用现有 helper，不新建 explorer 专用页面逻辑。
+      - 当前已继续补最小 `c2_gate_snapshot`（人话：只读整理 explorer 进入 held_add 前至少还差哪些事实），其中样本周数复用 `promotion_evidence_last.json` 的项目级周度证据，风险对照仍明确标注为“待补 held_add 实验基线”，避免把项目级治理事实误读成 explorer 已单独过关。
+      - 当前 `explorer` 的 `note` 里还会继续补一条 `C2结论=...`（人话：当前最终是继续观察，还是不建议补 held_add），这样页面既保留窗口收益事实，也不会漏掉最终准入结论。
+      - 4 个 trader 该统一的是：统一入参、统一最小契约、统一证据读板；不该强行统一的是：赚钱风格、出手节奏、角色定位。
+
+    - 4 个 trader 当前统一性验收准绳（2026-03-10，SSOT）
+      - 必须一致的核心方法：统一入口 `generate_signals(ohlcv, portfolio_context=...)`；统一支持 `portfolio_context.current_symbol_position` 入参；统一使用同名学习字段 hook `generate_learning_fields(...)`；当原始决策为 `buy` 且存在 `seat_state_snapshot.seats.{trader}` 时，4 个 trader 都必须沿同一买入侧约束口径输出 `seat_state_applied / seat_action_mode / approved_buying_power / cash_reserve_ratio_hint`；进入最小持仓卖出语义的 trader 必须继续沿同一核心字段输出 `action / position / confidence / current_symbol_position / seat_action_mode / reasoning`。
+      - 当前已达成：`stable / trend / opportunistic / explorer` 4 个 trader 已统一接受同一套 `portfolio_context`，且 4 个 trader 已统一买入侧 `blocked / limited_buy / active_buy` 最小预算语义；4 个 trader 也已统一最小 held 卖出核心契约，并在 `held_keep / held_reduce / held_exit` 路径补齐 `trader_intended_target_position`（人话：不仅会说减仓/清仓/继续拿，还会明确说想把仓位调到多少）；其中 `stable` 还已沿同一买入侧约束补上最小 held add，并把 `reasoning / seat_action_mode / has_position` 等证据保到 trader snapshot 与 team/default 融合层，避免“本来是加仓”到了团队层又被看成普通新买入。这里的 held add 先是“让系统允许表达加仓目标”，不是“宣布长期由规则接管加仓决策”；后续仍应优先推进 RL/学习层输出更完整的目标仓位意图。`plan_inputs.default.portfolio_context.seat_state_snapshot.seats.{seat_id}` 已稳定携带 `feature_snapshot`，而 trader 输出在消费席位状态时也会同步暴露 `seat_state_features`；`team/default` 主链已保护 `reduce / explicit sell` 不被静默抹平。
+      - 当前刻意保留的差异：4 个 trader 已统一核心输入、买入侧预算约束、最小 held 卖出核心契约；当前只保留“该差异的差异”——`stable` 额外具备最小 `held_add`，`explorer` 暂不补 `held_add`，并继续通过更严格预算上限、触发条件和失效阈值维持探索型边界。
+      - UI/读板当前验收口径：交易计划页 / 系统概览 / 晋升审核页现在都必须能把 `seat_action_mode` 读成人话——`blocked=冻结阻断新买入`、`limited_buy=席位限制缩买`、`active_buy=今天以正常新增买入为主`；禁止继续只显示“buy/hold/sell”而不解释预算原因。
+      - 禁止误读：当前仍不能宣称“4 个 trader 已在买入/加仓/持有/减仓/卖出三侧完全同构”；更准确的口径是“4 个 trader 输入契约统一、买入侧预算约束统一、最小 held 卖出核心统一，但目前只有 `stable` 额外进入最小 `held_add`”。
+      - 最小验证命令：`docker compose exec -T app sh -lc "pytest -q -o addopts='' tests/strategies/ai_traders/test_trader_signal_context_contract.py tests/strategies/ai_traders/test_trader_buy_side_seat_contract_alignment.py tests/strategies/ai_traders/test_trader_held_position_contract_alignment.py tests/unit/zservices/test_trader_held_position_routing_alignment.py tests/unit/zservices/test_phaseC2_trend_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_opportunistic_reduce_signal_routing.py tests/unit/zservices/test_phase25_offline_eval_verify_summary.py tests/unit/zservices/test_promotion_evidence_service.py tests/unit/zservices/test_trading_plan_generation_evidence.py::test_stable_plan_emits_sell_signal_for_owned_sellable_holding_when_trend_breaks tests/unit/zservices/test_trading_plan_generation_evidence.py::test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens tests/unit/zservices/test_trading_plan_generation_evidence.py::test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers tests/unit/zservices/test_trading_plan_generation_evidence.py::test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_sufficient tests/unit/zservices/test_trading_plan_generation_evidence.py::test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens tests/unit/zservices/test_trading_plan_generation_evidence.py::test_trend_plan_emits_sell_order_for_owned_holding_when_trend_breaks_hard tests/unit/zservices/test_trading_plan_generation_evidence.py::test_trend_plan_keeps_holding_when_trend_stays_strong tests/unit/zservices/test_trading_plan_generation_evidence.py::test_opportunistic_plan_emits_reduce_order_for_owned_holding_when_short_term_edge_weakens tests/unit/zservices/test_trading_plan_generation_evidence.py::test_opportunistic_plan_emits_sell_order_for_owned_holding_when_short_term_breaks_hard tests/unit/zservices/test_trading_plan_generation_evidence.py::test_opportunistic_plan_keeps_holding_when_short_term_edge_stays_good tests/unit/zservices/test_trading_plan_generation_evidence.py::test_explorer_plan_emits_reduce_order_for_owned_holding_when_anomaly_fades tests/unit/zservices/test_trading_plan_generation_evidence.py::test_explorer_plan_emits_exit_order_for_owned_holding_when_anomaly_breaks_down tests/unit/zservices/test_trading_plan_generation_evidence.py::test_explorer_plan_keeps_holding_when_anomaly_stays_alive tests/unit/test_trading_plan_page_team_seat_readout.py tests/unit/test_system_overview_team_seat_readout.py tests/unit/test_promotion_review_team_seat_feedback.py"`
 ## 1) 快速开始
 
 - 启动服务（推荐：后台调度器常驻 + UI 按需）
@@ -20,12 +87,14 @@
 
 ## 2) 赚钱闭环（最小可验证链路）
 
-- 核心链路：本地数据（SSOT）→ 选股快照（SSOT）→ 交易计划落盘（SSOT）→ 离线评估/对照报告（SSOT）→ 晋升证据（SSOT）→ 人工审核确认（ack，仅记录，不触发自动切换）
+- 核心链路：本地数据（SSOT）→ 选股快照（SSOT）→ 交易计划落盘（SSOT）→ 离线评估/对照报告（SSOT）→ 晋升证据（SSOT）→ 人工审核确认（ack：强流程闸门；对 paper 可触发写入 paper_active，但不触发生产自动切换）
 - MoE 选股排序策略的“证据驱动”纪律（避免拍脑袋 / 避免技术债）
   - 生产默认：`weighted_average`（使用 MoE 融合后的 `expected_return * final_confidence` 做 TopK 排序；最稳健、口径最一致）
   - shadow/研究：允许 `max_confidence` / `majority_vote` 作为对照组参与周对照与离线评估；不得直接改变生产默认行为
-  - 淘汰窗口（6 周）：若对照策略在“成本后净收益/回撤/换手”等综合评分上无稳定优势（或明显更差），则进入“可删除候选”（到期清理，保持干净统一）
-  - 晋升窗口（8 周）：仅当对照策略在前 6 周显著占优，才进入额外 2 周加测；8 周结束仍稳定占优才允许讨论晋升为生产默认（发布级变更，可回滚）
+  - 淘汰/晋升窗口（治理建议，当前不由系统自动 enforce）：
+    - 淘汰建议：对照策略若在“成本后净收益/回撤/换手”等综合评分上无稳定优势（或明显更差），进入“可删除候选”（到期清理，保持干净统一）
+    - 晋升建议：仅当对照策略在一段持续窗口内稳定占优，才允许讨论晋升为生产默认（发布级变更，可回滚）
+    - 口径入口：`docs/quality/strategy_governance_windows.md`（只定义建议与证据，不做自动切换/自动删除）
 - 交易计划赚钱语义基线（发布级，确定性）
   - default/team plan 会在 signals 的基础上应用 TradingPolicy（现金比例/最大换手/入场阈值/止盈分批卖/止损分级减仓等），并把证据与参数快照写入 diagnostics.trading_policy（facts-only，可回放、可审计）。
   - 换手率口径（统一）：单日换手率 = 当日成交额 / 组合净值；买入更严格、卖出稍宽松。
@@ -33,57 +102,617 @@
   - 交易日：默认只拉“今天”；若上一交易日出现任一 `DAILY_UPDATE_DATA_TYPES` 下载失败，则在拉取今天前先对上一交易日执行一次 `force=True` 重拉（补 1 日洞）。
   - 交易日（兜底）：若连续 2 个上一交易日都“不完整”（缺记录或任一类型失败），则自动触发一次 `weekly_redownload` 语义（无 cron）：对最近 5 个交易日执行 `force=True` 覆盖式回填；完成后再拉取今天。
   - 非交易日（周末/节假日）：直接 `skipped`（不计失败），避免噪声失败污染状态面板。
+  - 股性派生层（`stock_behavior`）语义（发布级，确定性）
+    - 正式路径：`trad_data/unified/derived/stock_behavior/daily/<YYYYMMDD>_stock_behavior.csv`
+    - manifest 路径：`trad_data/unified/derived/stock_behavior/manifest/<YYYYMMDD>_stock_behavior_manifest.json`
+    - 最新指针：`runtime_data/stock_behavior_last.json`
+    - 刷新时机：`stock_price_update` 成功后、`trad_data snapshot` 同步前刷新当天股性文件
+    - 共用约束：`LGBM` 训练/推理、`RL observation`、后续 compare 诊断必须优先消费这份正式派生层，禁止各端临时各算一套
 - canonical 入口（以代码事实为准）
   - 交易计划生成：`zservices/trading/trading_plan_generation_service.py`
   - 离线评估：`zservices/trading/trading_plan_offline_evaluation_service.py`（执行语义：`backtest/engine/real_daily_backtest.py`，T+1 open 强防 lookahead）
+  - 组合层证据（facts-only，便于“为什么敢加仓/为什么要收缩仓位”）
+    - Score→Return 校准（把分数对齐到扣费后期望收益 + 不确定性）：`runtime_data/score_return_calibration_last.json`
+      - 一次性生成（容器内）：`docker compose exec -T app sh -lc "python tools/calibrate_score_return_once.py --max-windows 52 --retention-days 400"`
+        - 若 app 未启动：`docker compose run --rm -T app sh -lc "python tools/calibrate_score_return_once.py --max-windows 52 --retention-days 400"`
+    - PositionSizing 后验（把各 trader_type 的“超额收益/胜率”汇总成后验，供 bayes_kelly 缩放用）：`runtime_data/position_sizing_posterior_last.json`
+      - 一次性生成（容器内）：`docker compose exec -T app sh -lc "python tools/update_position_sizing_posterior_once.py --max-windows 52 --retention-days 400 --horizons-days 20"`
+        - 若 app 未启动：`docker compose run --rm -T app sh -lc "python tools/update_position_sizing_posterior_once.py --max-windows 52 --retention-days 400 --horizons-days 20"`
+      - 验收（看哪些字段）：`diagnostics.ready_for_governed_enforce=true` + `governed.window_start/window_end_latest`（人话：用了多久数据）
   - 门禁对照（facts-only）：`zservices/trading/trade_gate_offline_compare_service.py`
+  - 选股周度对照报告（facts-only；用于回答“哪种选股更赚钱/是否强于随机”）
+    - SSOT 服务：`zservices/trading/stock_selection_moe_weekly_compare_service.py`
+    - 一键运行脚本：`tools/run_stock_selection_weekly_compare_p0.py`
+    - 产物（SSOT）：`runtime_data/stock_selection_moe_weekly_compare_last.json`（+ `runtime_data/stock_selection_moe_weekly_compare_history/`）
+    - 正式证据规则：若要验证某一批 `LGBM` 训练结果，compare 应显式传入同批 manifest，例如 `--lgbm-manifest-path runtime_data/stock_selection_lgbm_ranker/2026-03-25_lgbm_ranker_manifest__<job_id>.json`。人话：这样能保证 `stable/trend/opportunistic/explorer` 四个 trader 都吃同一批模型，不会误把“目录里各自最新”的旧新模型混在一起。
+    - 示例（容器内）：
+      - 6 个月窗口 + 两批随机基线（输出 10 万资金盈亏/回撤等）：`docker compose exec -T app sh -lc "python tools/run_stock_selection_weekly_compare_p0.py --months 6 --end-date 2026-02-11 --baseline-random --baseline-random-runs 2 --baseline-deep"`
+      - 24 个月窗口（稳定型为主；可能较慢）：`docker compose exec -T app sh -lc "python tools/run_stock_selection_weekly_compare_p0.py --months 24 --end-date 2026-02-11 --trader-types stable --deep-backtest-trader-types stable --recompute"`
   - 晋升证据（facts-only）：`zservices/trading/promotion_evidence_service.py`
+  - 当前 `promotion_evidence_last.json` 已继续补最小 `explorer_held_add_gate`（人话：专门整理 explorer 进入 held_add 实验前，样本/治理/风险对照还差什么），仍是 facts-only，不会自动改交易行为。
+  - 若 `runtime_data/trading_plan_offline_eval_last.json::results.explorer__{h}.candidate_held_add_experiment` 已存在，`explorer_held_add_gate` 会继续读取“当前 explorer vs held_add 实验版”的收益/回撤/换手对照；缺失时仍明确标成 `baseline_compare_missing`，禁止假装已完成风险验证。
+  - 若实验文件已存在，但收益/回撤/换手三件套缺项，正式口径必须写成 `baseline_compare_incomplete`（人话：有实验，但证据还没补全，先别急着说可以加仓）；当前已用自动化测试锁住 `missing / incomplete / pass` 三态。
+  - 当前正式业务评估主链固定读取：`offline_eval` 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，以及 `execution_diagnostics.cost.turnover`（人话：现在看赚钱、回撤、换手、胜率这些，统一都从正式报告读，不再各算各的）。
+  - 历史 UI 指标工具 `zui/utils/advanced_metrics_calculator.py`、`zui/utils/model_specific_metrics_calculator.py` 已于 `2026-03-11` 安全删除；后续若要补指标，必须继续走 `PerformanceMetrics -> offline_eval -> promotion_evidence/phase25` 这条主链，禁止再接回旧工具。
   - 调度器（唯一）：`zservices/jobs/data_update_scheduler/scheduler.py`
   - 数据下载（SSOT）：`zservices/data/download_facade.py`（对外 facade）→ `zservices/data/unified_download_service.py`（组合层）→ `zservices/data/core/unified_download_core.py`（Core）
     - 历史 shim：`zservices/data/data_download_service_impl.py` 已删除，禁止引用。
+
+## 2.1) `fix-RL-1` / `fix-rl-2` 历史归档提醒（重要）
+
+- 这部分文档想解决什么
+  - 我们想做什么（目标）：让新人先知道 `my/fix-RL-1.md / my/fix-rl-2.md` 现在是**历史归档文档**，只用于追溯设计来路，不再作为当前实施入口。
+  - 为什么要做（贴近炒股赚钱）：如果把老文档当当前主线，最容易继续做已经迁移、已冻结或已收口的旧工作，浪费开发和训练时间。
+  - 做完如何判断有没有用（验收）：新人只看 `README + PROJECT_CONTRACTS + fix-rl-3 + fix-rl-4`，就能知道当前 RL 主线；只有在追历史原因时才需要回看 `my/fix-RL-1.md / my/fix-rl-2.md`。
+- 文档分工（防脑裂）
+  - `README.md`：写长期稳定的项目入口、关键设计、禁止误用点。
+  - `docs/architecture/PROJECT_CONTRACTS.md`：写最小稳定契约（字段、接口、fail-closed 规则）。
+  - `fix-rl-3.md`：写 RL 持续进化、自举续训、兼容签名等当前地基主线。
+  - `fix-rl-4.md`：写当前正式优化主线、reward 治理、默认训练纪律与阶段状态。
+  - `my/fix-RL-1.md` / `my/fix-rl-2.md`：只保留历史阶段背景、设计来路、旧阶段收口记录；不再直接承载当前待办。
+- 当前固定路线（不是临时偏好，是当前阶段共识）
+  - 止损护栏优先，止盈后置；先把“别亏大钱”的底线做稳，再让 RL 逐步学会更好的仓位与分批节奏。
+  - 交易员 RL 当前推荐语义：学习层输出 `trader_intended_target_position + urgency`，执行层只负责落地，护栏只做保命。
+  - 长跑统一走 `scheduler_iofast`，避免 9p I/O 慢和容器切换导致耗时口径不一致。
+  - `scheduler_iofast` 的 `trad_data/unified` 必须保持只读快照；人话：它负责“稳定读冻结输入做长跑”，不负责写数据。所有数据刷新（如交易日历、行情、快照同步）统一走 `scheduler` / `snapshotter`，避免长跑过程中输入漂移、快照与宿主机脑裂、最终把赚钱证据跑偏。
+  - 交易计划关键配置当前固定路线：`trading_plan_generation.market_env_weight_policy_mode=apply`、`trading_plan_generation.enable_local_market_data_preflight=True`。
+  - `off/shadow` 这类模式仍保留，但它们主要用于离线回放/测试/对照，不应被理解成生产运行时让人手动切换的入口。
+  - Web 的“交易开关”页是只读状态页，不是操作台；后续若发现某个模式长期不再需要，应优先通过文档+代码收口，而不是继续保留人工切换心智。
+- 当前必须记住的固定语义
+  - `desired_delta_position = final_target_position - current_position` 是执行层固定口径。
+  - `trader_intended_target_position` 是学习层理想意图；`final_target_position` 是经过仓位器/护栏后的有效目标；两者不能混用。
+  - `urgency` 表示“今天推进多快”，不是“有多看好”。
+- 当前必须记住的禁止误用点
+  - 现有 `position` 不能直接冒充 `trader_intended_target_position`（人话：买多大，不等于最终想持到几成仓）。
+  - 现有 `confidence` 不能直接冒充 `urgency`（人话：看多有信心，不等于今天要不要快速推进）。
+  - 只要计划里出现学习字段，就必须至少能回指 `training_run_id` 或 `training_manifest_path`；否则不能宣称“这是 RL 学出来的”。
+- 当前系统已经提供的稳定支撑（供后续复用，不代表已全面上线）
+  - 执行层统一走 `apply_rebalance_scheduler(...)`；缺学习字段时必须 fail-closed 回落到 `static_urgency_v1 + shadow`。
+  - 上游 prediction/signal 允许透传：`trader_intended_target_position`、`urgency`、`training_run_id`、`training_manifest_path`。
+  - 训练证据摘要来自 `runtime_data/training_runs/<run_id>/manifest.json`，只读生成 `training_evidence`（facts-only，人话：只展示证据，不直接改生产下单语义）。
+  - 截至 `2026-03-16`，`training_evidence` 还会继续直接补出目标仓位桶身份与使用诊断：`bucket_experiment_label / seat_target_bucket_count_effective / seat_target_position_buckets_effective / bucket_contract_summary_line / bucket_action_usage_found / bucket_configured_count / bucket_distinct_bucket_count / bucket_edge_rate / bucket_saturation_suspected / bucket_action_usage_summary_line`。人话：以后看单票训练证据时，不用翻 manifest 也能直接知道“这轮到底跑的是几档桶、是不是某个 D1-V2 实验 profile、当前 5 桶或 6 桶是不是已经开始卡策略表达”。
+  - canonical prediction adapter 支持可选 hook `generate_learning_fields(ohlcv, prediction, portfolio_context=...)`；该 hook 当前只允许补充 `trader_intended_target_position / urgency / training_run_id / training_manifest_path / technical_feature_snapshot`，异常时必须 fail-closed，不得改原有 `action / position / confidence`。其中 `portfolio_context` 只用于读取统一的席位/市场/板块只读事实，不得私自发明第二套上下文字段。
+  - 4 个 trader 当前统一口径：`stable / trend / opportunistic / explorer` 已接同一契约下的 learning-fields shadow 最小读取器（人话：现在 4 个 trader 都有同一条真实读取链；但“读取器已接通”仍不等于“4 个 trader 都已通过真实业务验收”）。
+  - `StableTrader.generate_learning_fields(...)` 当前会只读最近一个通过 `quality_gate/evidence_gate` 的训练 run，并尝试读取 `runtime_data/training_runs/<run_id>/learning_fields_shadow.json`；只有训练侧明确产出该 shadow 建议文件时，才会输出 per-symbol 学习字段。
+  - `TrendTrader.generate_learning_fields(...)` 已按同一契约接通真实 formal run 的 shadow artifact 读取（含 `/app/...` 路径兼容与同日 smoke/formal 按 `finished_at_utc` 排序）；这表示第 2 个 trader 已进入同一条最小闭环，不允许另起一套实现。
+  - `OpportunisticTrader.generate_learning_fields(...)` 现已按与 `stable / trend` 相同的契约接通 opportunistic shadow artifact 读取（同样只读 `completed + quality_gate/evidence_gate passed` 的最新 run，并回填 `training_run_id / training_manifest_path`）；最近一次 fresh formal run `rl_opportunistic_20260307_171728_3756` 已真实写出 `selection_symbols.json + learning_fields_shadow.json`，但因 `quality_gate=false`，当前仍是 `ready_for_learned_fields=false`，只能算“真实 shadow 链路已跑通”，不能算业务验收通过。
+  - `ExplorerTrader.generate_learning_fields(...)` 现也已按同一契约接通 explorer shadow artifact 读取（同样只读 `completed + quality_gate/evidence_gate passed` 的最新 run，并回填 `training_run_id / training_manifest_path`）；最近一次 fresh formal run `rl_explorer_20260307_172521_3908` 已真实写出 `selection_symbols.json + learning_fields_shadow.json`，当前 `ready_for_learned_fields=true`、`eval_profitability_mean≈0.3849%`，但这仍只代表“最小 shadow/门禁证据已落盘”，不等于 explorer 已完成赚钱业务验收。
+      - `zservices/training/rl_training_runtime.py` 当前会在训练完成后，基于真实模型推理产出 `learning_fields_shadow.json`，并把路径写入 `manifest.metadata.learned_fields_artifact_path`；这一步仍是 shadow/facts-only，不代表已经放行到生产执行。
+      - 自 `2026-03-18` 起，`rl_training_runtime.py` 内与 `observation_schema_version / observation_profile / env_family / action_space_identity / observation_contract` 相关的纯 helper，允许下沉到强关联子模块（当前规划名：`zservices/training/rl_training_runtime_observation.py`），但**正式训练入口仍只有** `zservices/training/rl_training_runtime.py`。人话：后面可以把“训练到底看了哪些输入、动作空间怎么算、manifest 怎么留痕”这些纯说明逻辑单独收口，但不能再长出第二套训练入口。
+      - 自 `2026-03-18` 起，`rl_training_runtime.py` 内与 `market_env` 特征帧构建/挂接相关的纯 helper，也允许下沉到强关联子模块（当前规划名：`zservices/training/rl_training_runtime_market_env.py`）；但这仍然只是内部整理，**不代表长出第二套 market_env 训练入口**。人话：以后可以单独收口“RL 是怎么把大盘环境 6 个事实字段并进训练数据”的说明逻辑，但真正开始训练、真正落盘 manifest 的地方，仍只认 `rl_training_runtime.py` 这一条主链。
+      - 自 `2026-03-19` 起，RL 训练报告里的 `win_rate_mean` 正式解释为 `positive_day_rate_mean`（正收益天数比例，人话：评估窗口里有多少天账户净值是上涨的），同时新增 `trade_win_rate_mean`（已实现卖出交易中赚钱的比例，人话：真正卖出去的单子里有多少笔是赚的）。默认 compare score 仍兼容原 `win_rate_mean` 字段名，但业务语义按 `positive_day_rate` 解读，避免把“红盘天数”误读成“单笔交易胜率”。
+      - 自 `2026-03-19` 起，`MarketEnv` 双周自动训练会先对训练矩阵做 `NaN/inf` 清洗，并把留痕写入 `manifest.metadata.training_matrix_sanitization`。人话：后面如果环境模型没更新，不再只看到“失败”，还能直接看到是不是脏数据导致的。
+  - `tools/write_rl_learning_fields_shadow_report.py` 可汇总 `stable / trend / opportunistic / explorer` 的 shadow 覆盖率/稳定性报告，默认只统计 `formal` run；其中只有 `quality_gate/evidence_gate` 都通过且 `ready_for_learned_fields=true` 的 run 才会进入 ready 对照，同时额外给出上一组不同 `as_of_date` 的正式对照、不同 `seed` 的 blocked formal 摘要、以及 `same_selection_signature / same_design_signature` 这类 anti-parameter 诊断，输出 `runtime_data/tmp/rl_learning_fields_shadow_report_last.json`（人话：默认就能看到 4 个 trader 到底谁只是链路打通、谁才算进入最小 shadow 验收，避免把 smoke 冒烟结果混进正式稳定性判断，也避免把“输入没变/设计钉死”误当成模型真学稳了）。
+  - 截至 `2026-03-13`，这份 shadow 报告还会直接带出最新正式 run 的 `输入配方=observation_schema_version + feature_set_id + latest_complete_trade_date` 人话摘要；如果不同 trader 最近 ready run 吃的不是同一套 observation，也会明确提示“不要把不同输入结果混读”。人话：以后看训练验收，不用先翻 manifest 再猜“这轮到底看了哪些 D1 数据”。
+  - 截至 `2026-03-08` 的最新 4-trader shadow 报告真实结果：`stable / trend / explorer` 已进入最小 shadow 验收，`trend / explorer` 已观察到 `shadow+eval` 卖出路径，`opportunistic` 仍停在 `no_ready_shadow_run`；人话：团队里现在不是都没进展，而是已经出现分化，下一步最该补的是 opportunistic 的 formal ready run 和 stable 的卖出证据。
+  - 截至 `2026-03-08 02:40` 的进一步推进：`opportunistic` 已补出 formal ready run `rl_opportunistic_20260307_182854_4366`（`quality/evidence gate` 都通过，`shadow_action_mix=hold:8,sell:189`），因此最新 4-trader shadow 报告已更新为 `4/4` 进入最小 shadow 验收、`3/4` 观察到卖出路径，当前唯一仍缺 `shadow sell` 分布的是 `stable`。
+  - 截至 `2026-03-07 20:17 UTC+8` 的 same-seed repeat 补证：`explorer` 新增 ready run `rl_explorer_20260307_200107_4970`（`quality/evidence gate` 都通过，`shadow_action_mix=hold:15,sell:5`），因此 `explorer.ready_run_count=2`；但 `opportunistic` 的 same-seed repeat `rl_opportunistic_20260307_200837_5029` 因 `profitability_mean=0`、`quality_gate=false` 未进入 ready，对应 `opportunistic.ready_run_count` 仍为 `1`。人话：团队训练重复性证据确实前进了一步，但还没前进到“4 个 trader 都完成最小重复验证”。
+  - `stable shadow sell` 根因已定位：`learning_fields_shadow.json` 当前是训练结束后对每个 symbol 只取一次 `latest snapshot`，并且由 `TradingEnv.reset()` 后的空仓视角生成；因此 `shadow` 未出现 `sell`，不等于训练期完全不会卖，而是说明“最新空仓快照里没有显式 sell 分布”。这也是为什么 `stable` 当前会出现“`eval_sell_rate≈5.83%`，但 `shadow_action_mix` 仍无 sell”的现象。
+  - 报告现已补充 `action_transition_mix_previous_to_latest`、`top_delta_target_symbols`、`top_delta_urgency_symbols`（人话：不只告诉你“变了多少”，还直接告诉你“哪些股票变了、是整组翻面还是局部波动”）。
+  - 报告现已同步暴露 `warm_start_profile` 与 `eval_action_profile`（人话：一眼看到“老师怎么教、训练后实际怎么交易、最后 shadow 怎么建议”），便于判断 trader 是老师偏了，还是 RL 训练后自己放大了偏态。
+  - 报告现已新增 `business_acceptance_summary`（按 trader + 全局两层），直接告诉你当前是“训练证据不足”“只算最小 shadow 闭环”，还是“已经观察到卖出路径但仍未到成熟交易员验收”，减少业务验收时靠人工读整份 JSON 的成本。
+  - 交易计划 diagnostics 现在不仅能看到“有没有训练 run”，还能看到 symbol 级 shadow 证据：该股票是否命中 shadow 建议、模型当时想买/卖/持有哪一类动作，以及 shadow 覆盖数量统计。
+  - per-trader `learned_fields_summary` 现已统一补出 `hook_present` 与 `learning_fields_emitted_symbol_count`（人话：这个 trader 有没有统一插槽、这次到底有没有真的吐出学习字段），便于区分“尚未接真实 shadow”与“接口本身缺失”。
+  - 截至 `2026-03-10`，4 个 trader 的 `generate_learning_fields(...)` 还会统一 best-effort 暴露 `technical_feature_snapshot`（当前最小基线：`MA5 / MA10 / MA20 / MA60 / MACD / RSI14 / volume_ma5 / volume_ma10` 及其关键比例快照）；这一步只做训练/回放/诊断复用，不直接驱动下单。
+  - 截至 `2026-03-10 13:40`，当 `portfolio_context` 已提供 `market_env_snapshot` 时，4 个 trader 的 `technical_feature_snapshot` 会统一并出 `market_environment / market_risk_level / market_trend_direction / market_trend_strength / market_env_confidence / market_volatility_state`；而 `sector_pct_change / sector_turnover_rate / sector_count` 则由计划侧 `_try_load_local_ohlcv(...)` 优先复用已有 OHLCV 列、缺失时再 best-effort 通过 `SectorFeatureProvider` 补齐。人话：现在 trader 不只是看个股技术面，也能在同一口径下稳定看到板块和大盘背景；但像“建议仓位”“建议 cap”这类建议型字段已不再继续喂给 trader，避免规则感过强。
+  - 即使某个 trader 当天没有买入信号、没有正分候选、或被评估前置过滤，diagnostics 也会继续输出同一套 `learned_fields_summary` 零值骨架（人话：没出手不等于没接口，字段不能忽有忽无）。
+  - `trading_plan_default.json::diagnostics` 现已新增 `learned_fields_team_summary`，统一汇总今天有几个 trader、几个有 hook、几个真的吐出学习字段、几个已有 ready/shadow 证据，并继续汇总 `trader_intended_target_position / urgency / training_reference` 等计数总量；截至 `2026-03-13`，`sell_signals_only` 场景下的 held `reduce / sell-to-zero` 意图也会计入 `learning_fields_emitted_symbol_count / trader_intended_target_position_count`，避免系统把“会减仓但今天没买入”误读成“没有意图”。同时这里不只会补 `sector_feature_snapshot_count / sector_feature_snapshot_missing_count`，还会继续补 `d1_sector_moneyflow_snapshot_count / d1_cyq_feature_snapshot_count / d1_observation_context_ready_count`（人话：今天真正带着 D 阶段新增板块资金流、筹码特征、以及 latest_complete_trade_date 这类正式 observation 上下文看票的有多少），方便判断新维度是否真的进入赚钱主链。
+  - 截至 `2026-03-13`，交易计划页的单票摘要也会继续直接显示 `observation_schema_version / feature_set_id / latest_complete_trade_date` 的人话缩写（例如“输入配方=...；齐日=...”）。人话：以后看某一只票时，也能直接知道它是不是吃到了同一套 D1 输入，不用再翻 manifest 查。
+  - 截至 `2026-03-13`，若这次齐日用了停牌豁免，或因为 `cyq_perf` 真缺口而从日期快照齐日往前回退，训练证据摘要、交易计划页、shadow 验收摘要、训练交接回执都会直接补“齐日成因”说明。人话：以后能一眼看出“这是正常停牌不拖后腿”，还是“筹码数据真没齐，训练只能吃更早一天”。
+  - 截至 `2026-03-13`，显式卖出/减仓的人话执行解释也会继续带上同一套 observation 配方缩写。人话：以后看“为什么今天卖了/没卖成/只减了一点”时，也能顺手看出这批执行解释是不是来自同一套 D1 输入，不会把不同训练配方的结果混着看。
+  - `trading_plan_default.json::diagnostics` 现已继续新增 `learned_fields_verify_summary`，只读接入最新 shadow 报告里的业务验收摘要（人话：总计划一眼就能看出当前是“最小闭环已跑通”还是“卖出证据仍不足”）。
+  - 截至 `2026-03-15`，`learned_fields_verify_summary` 也会继续带出 bucket 诊断留痕：若某个 trader 的最新 formal ready run 已出现“边缘桶占比过高 + 实际只用到很少桶位”，对应 `business_readout.note` 会直接提示“疑似桶位贴边”，并在 team 汇总里列出 `traders_with_bucket_saturation_suspected`。人话：以后看团队 shadow 验收，不用再自己翻训练 manifest 才知道该不该考虑 `D1-V2`。
+  - 截至 `2026-03-15`，`promotion_review / system_overview / trading_plan` 这三张共用读板的 `learned_fields_verify_summary.summary_line` 也会直通 `桶位贴边=<count>`。人话：周末复盘时，不用钻进单个 trader note，也能先一眼看出“这轮是不是已经开始被 5 桶卡住表达”。
+  - `trading_plan_default.json::diagnostics` 现又新增 `phase25_verify_summary`，把 `训练充分性 / shadow 验收 / offline_eval / promotion_evidence` 四类事实汇成一张统一读板（人话：业务不必自己翻多份 JSON，就能知道现在卡在训练证据、数据覆盖、赚钱性，还是治理建议）。
+  - 截至 `2026-03-13`，D 阶段新增 observation 的正式读板边界已进一步写死：`learned_fields_team_summary` 负责回答“板块资金流 / 筹码特征 / latest_complete_trade_date 这类 D1 新输入今天有没有真的进训练和信号快照”；`learned_fields_verify_summary` 负责回答“shadow 最小闭环是否跑通”；`phase25_verify_summary` 则只回答“这些输入最终有没有转化成正式 `offline_eval + promotion_evidence` 里的赚钱验收事实”。人话：先分清“看见了没有”“跑通了没有”“赚到了没有”，避免把三件事混成一句话。
+  - 截至 `2026-03-16`，`phase25_verify_summary.offline_eval_verify_summary.by_trader.*` 的赚钱验收读板会继续只读补上“动作桶身份证”：`business_readout.note` 与 `evidence_snapshot` 可带出 `动作桶=5/6/7/8档（bucket_experiment_label）`。人话：以后看到某个 trader 跑赢 `equal_weight`，能立刻知道它是靠哪套动作桶合同跑出来的，避免把“动作空间变了”误看成“模型自然更会赚钱了”。
+  - 当前禁止脑裂解释：如果 `phase25_verify_summary` 没单独重复列出 `d1_sector_moneyflow_* / d1_cyq_feature_*`，不等于这些维度没接入；应先回看 `training_evidence + learned_fields_team_summary`，再看 `phase25` 是否已经把它们沉淀成赚钱验收结论。
+  - `TradingPlanArtifact.validate_minimal()` 现已把 `diagnostics.learned_fields_team_summary / phase25_verify_summary` 纳入最小契约校验（人话：以后如果有人把这两张关键读板的字段名改坏，测试和落盘校验会先报警，避免业务口径和实现偷偷分家）。
+  - 截至 `2026-03-07 20:17 UTC+8` 的当前真实读板：若按本地完整窗口 `runtime_data/tmp/trading_plan_offline_eval_readonly_2026-03-03.json` 读取，`phase25_verify_summary.business_readout.headline="P2.5 当前先卡在训练充分性证据"` 仍未变化；但训练充分性已从“只有 2 个 trader 有重复 ready run”推进到 `traders_with_repeat_ready_runs=3`、`traders_with_cross_seed_history=2`。人话：`explorer` 已补出第 2 个 ready run，团队现在最像“学够一点”的是 `stable / trend / explorer`，而 `opportunistic` 仍是当前短板。
+  - 上述 shadow 报告与 `default/team diagnostics` 现已继续补出 `business_readout`（人话验收卡片：当前处于哪一阶段、最多能宣称到哪一步、下一步优先补什么证据），降低新人把“有 `target_position` 输出”误读成“已经会真实卖出赚钱”的风险。
+  - 截至 `2026-03-08` 的 offline_eval 最新现实阻塞：周末链路按 `window_end=2026-03-06` 跑真实回放时，因本地日线最新完整日期只有 `2026-03-03`，导致 `2026-03-04..2026-03-06` 全量缺失、报告落成 `empty_universe`，治理链因此给出 `propose_pause_and_investigate`。人话：当前先不是模型要不要上，而是本地行情覆盖不够，直接拿这期回放做业务结论会误导。
+- 当前仍然**不能**误解成已完成的能力
+  - 当前门禁只能理解为“最小训练质量 / 当前设计有效性门禁”，不能理解为“成熟交易员能力门禁”；通过门禁最多只能说明这套半成品设计在当前 trader 上没有完全失控。
+  - 不能宣称 RL 已经学会成熟交易员级别的“分几批买、分几批卖、什么时候止盈、什么时候清仓、整个账户该上多少总仓位”。
+  - 当前 RL 训练环境已经具备**单票仓位感知**（如是否有仓、仓位占比、现金占比、剩余仓位空间），但仍是单 symbol episode 训练；这意味着它还不具备真实组合级连续持仓与总仓位学习能力。
+  - 因此当前 `target_position` 相关字段更适合被理解为“最小学习建议字段已能读出”，而不是“已经具备成熟交易员的组合仓位管理能力”。
+  - 当前更贴近赚钱业务的做法，不是继续扩写 `fix-RL-1 / fix-rl-2`，而是沿 `fix-rl-3 / fix-rl-4` 的正式主链继续推进。
+  - 截至 `2026-03-07` 的进一步 facts-only 诊断：`stable` 在纯 seed 对照里主要表现为大面积 `buy -> hold` 的整组风格翻面；`trend` 更多是 `hold -> buy/sell` 的局部调整。人话：`stable` 当前更像会被随机性推成不同“交易人格”，这比单纯参数浮动更值得先查清。
+  - 截至 `2026-03-07` 的最小长训练实验：固定同一输入后，把 `stable` 训练时长从 `50k+20k` 提到 `100k+40k`，cross-seed 变化从 `action_changed_count=17 / avg_abs_delta_target≈0.2901 / avg_abs_delta_urgency≈0.7254` 收敛到 `6 / 0.0984 / 0.2766`；同时 `seed=7` 的 `sell_rate` 从约 `2.4%` 回升到约 `13.1%`。人话：先多训练，确实比立刻改 reward 更值得优先试。
+  - 截至 `2026-03-07` 的轻微收敛参数实验：在长训练基础上把 `stable` 调到 `gamma=0.993 / ent_coef=0.008` 后，cross-seed 反而回到 `action_changed_count=9 / avg_abs_delta_target≈0.1776 / avg_abs_delta_urgency≈0.4184`，且 `seed42` 收益/回撤也差于“只加长训练”。人话：当前这组参数微调不值得继续追，先保留“多训练优先”的路线。
+  - 不能宣称学习字段已经默认改变生产交易行为；在明确放行前，仍以 diagnostics/shadow 为主。
+  - 不能绕过 `PROJECT_CONTRACTS` 和当前主线文档（`fix-rl-3 / fix-rl-4`）另起一套实现。
+- 新人接手前建议先看
+  - 当前主线方案与证据路径：`fix-rl-3.md`、`fix-rl-4.md`
+  - 最小稳定契约：`docs/architecture/PROJECT_CONTRACTS.md`
+  - 当前 RL 角色契约与最小去同质化设计：`docs/howto/rl_role_contracts_and_style_divergence.md`
+  - 训练字段/契约/快照相关针对性测试：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest --no-cov tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phase0_position_sizing_and_rebalance_scheduler.py"`
+  - Team Gate 长窗对照正式入口（不要再找旧脚本）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --sandbox-root temp/team_gate_apply_18m/18m_run1 --months 18 --end-date 2026-02-13 --update-every-trading-days 5 --warmup-trading-days 60 --full-research-reason '发布前需要一次正式长窗研究' --confirm-full-research"`
+    - 人话：这条命令只负责把请求写进 `runtime_data/task_requests/inbox/`；正式 request 的统一消费者仍是常驻 `scheduler`（`DataUpdateScheduler`，人话：真正负责收件并排队执行任务的后台调度器），`scheduler_iofast` 只是推荐的长跑/长测/重 I/O 提交与执行环境。这样既能统一长窗赚钱证据链，也不会把“跑得快的容器”误写成“正式收件人”。
+    - 验收：任务完成后看 `temp/team_gate_apply_18m/18m_run1/runtime_data/experiments/team_gate_apply_18m/final_summary.json`。
+    - 模式：默认 `--mode full_research`；也支持 `--mode decision_fast` 与 `--mode summary_only`。
+      - `full_research`（重研究）：现在必须按两档理解。
+        - D0 / 能力复核型：重点回答“是否已经会分批加减仓、证据链是否完整”，通常按小时级到半天级理解；命中同一 sandbox 缓存时，常见可继续缩到几十分钟到数小时。
+        - 发布级 compare 型：重点回答“放到更多窗口后，是否真的比当前基线更值钱”；首次冷跑最坏情况仍按 `1–2` 天级理解，不能按小时级承诺。
+        - 固定提醒：不要拿发布级 compare 的赚钱门槛去否决 D0 能力复核，也不要拿 D0 的链路已通替代正式放行。
+      - `decision_fast`（轻决策）：直接读取现有正式 SSOT，快速回答“当前这版值不值得继续投入”，更贴近炒股赚钱的日常推进。
+      - `summary_only`（轻汇总）：只整理当前 sandbox 已有产物；若还没跑完，会写出 `status=partial` 的阶段总结，避免继续等重报告。
+    - 额外参数：`--resume` / `--reuse-existing-artifacts` / `--stop-after-stage`。
+      - `resume`（断点续跑）：已有同参数阶段产物时尽量复用，减少重复耗时。
+      - `reuse_existing_artifacts`（复用已有产物）：优先沿用 sandbox 里已存在的快照/计划/中间结果，减少重算。
+      - `stop_after_stage`（跑到某阶段就停）：用于只拿当前研究任务真正需要的阶段性读板，不必整条重链全跑完。
+  - `opportunistic` held_add C2 长窗样本补齐正式入口（推荐，最省心）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --preset opportunistic_held_add_c2 --sandbox-root temp/opportunistic_held_add_c2/18m_run1 --months 18 --end-date 2026-02-13 --update-every-trading-days 5 --warmup-trading-days 60 --full-research-reason '只有在确认值得继续补 compare 样本时才启动正式长窗研究' --confirm-full-research"`
+    - 这条 preset 会在长窗 per-trader 计划生成阶段自动补上 `opportunistic_held_add` 实验开关（人话：除正常机会席位计划外，再额外生成一份只给离线对照用的 held_add 实验版计划），用于后续 `candidate vs candidate_held_add_experiment` 的收益/回撤/换手对照。
+    - 对账字段：`final_summary.json.inputs.request_id` 会回写本次正式请求 ID（人话：看到结果文件时，可以直接知道它对应哪次提交，减少旧报告误认成新报告）。
+    - 省时复用：当再次用同一 sandbox 执行 `--resume --reuse-existing-artifacts` 时，若输入没变，已完成的 `replay / migrate / per-trader plans / offline_eval+policy / paper replay` 会按阶段指纹直接跳过（人话：同样的重研究，不再傻傻从头重算）。
+    - 人话：它不是去直接开启机会席位加仓，而是只补“机会席位最近多窗口证据够不够”的正式样本。
+    - 验收：先看 inbox 请求里 `trader_types=["opportunistic"]`；任务完成后继续看对应 sandbox 下的长窗对照产物，再回看 `promotion_evidence / phase25` 是否不再频繁提示“多窗口仍不足”。
+    - 留痕：最终 `final_summary.json::inputs` 会保留 `request_source / request_purpose / request_preset`，后续回看历史结果时，能直接知道这次长窗跑是为了 `opportunistic` held_add C2，而不是别的用途。
+    - 推荐轻量决策入口（当前机会席位 held_add 研究更常用）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --preset opportunistic_held_add_c2 --sandbox-root temp/opportunistic_held_add_c2/decision_fast_run1 --mode decision_fast --reuse-existing-artifacts --resume --end-date 2026-02-13"`
+      - 人话：这条命令不是再花 1–2 天证明“分仓动作要不要存在”，而是快速看“当前这版机会席位 held_add 的证据是不是已经值得继续推进”。
+    - 结果回看清单（推荐按这个顺序）
+      - 第 1 看：`temp/opportunistic_held_add_c2/18m_run1/runtime_data/experiments/team_gate_apply_18m/final_summary.json`
+        - 重点看：`inputs.request_source / request_purpose / request_preset=opportunistic_held_add_c2`（至少要确认这是我们这次要的任务）
+        - 重点看：D0 口径下优先看 `results.acceptance_focus`、`results.summary_headline`、`results.decision`、`results.next_focus`，先判断“动作能力和证据链是否补齐”；只有发布级 compare 口径，才把 `results.diff.total_return_delta` 当主要赚钱判断
+      - 第 2 看：最新 `promotion_evidence_last.json`
+        - 重点看：`opportunistic_held_add_gate.project_compare_status`
+        - 重点看：`opportunistic_held_add_gate.project_compare_ready_windows / project_compare_positive_delta_windows`
+        - 人话：这里回答“机会席位最近几次窗口，完整样本有没有补起来、正向窗口够不够”；这一步主要属于发布级 compare 判断，不是 D0 单轮能力复核的唯一标准
+      - 第 3 看：最新 `phase25` 读板
+        - 重点看：`by_trader.opportunistic.business_readout.note` 里是否还频繁出现 `C2多窗=多窗口对照仍不足...`
+        - 人话：如果这句逐步消失，或者从“不足”变成更稳的正向结论，才说明离正式最小 held_add 更近了一步
+      - 最小通过标准（当前阶段）
+        - `final_summary.json` 能确认这次任务用途无误
+        - `promotion_evidence` 不再停留在 `insufficient_compare_windows / insufficient_positive_windows`
+        - `phase25` 不再长期重复提示“多窗口仍不足”
+      - 当前不要误判的情况
+        - 只看到单次 `final_summary` 的收益改善，还不能直接认定机会席位已经能正式加仓
+        - `promotion_evidence` 仍是 `defer`，就说明正式主链还没放行
 
 ## 3) SSOT（单一事实源）索引
 
 - 交易日历（唯一 SSOT）
   - `trad_data/unified/trading_calendar.csv`
-- Stock selection snapshots (daily SSOT; consumed by plan generation/offline replay)
+- 数据源规则（防脑裂；Windows + Docker）
+  - 默认：`docker-compose.yml` 使用 `.:/app` 绑定挂载，因此容器内 `/app/trad_data` 与宿主机 `./trad_data/` 是同一份数据（宿主机目录即市场数据 SSOT）。
+  - 说明与自检：`trad_data/README_HOST_SSOT.md`
+  - 长跑提效（可选，稳妥版）：用“快照 runner”读取冻结快照，避免长跑输入漂移并提升 I/O：`docs/howto/trad_data_snapshot_runner.md`
+- 板块（同花顺 THS_*；唯一 SSOT）从“数据源→落盘→契约→消费”的关键信息
+  - 我们想做什么（目标）：把板块维度作为系统的标准输入，让选股、市场环境判断、RL 训练都能稳定消费（默认启用，不靠“记得开开关”）。
+  - 为什么要做（贴近炒股赚钱）：板块强弱/轮动是 A 股里非常常见的赚钱线索；若板块能力长期“做了但没用上”，会直接降低策略发现效率。
+  - 做完如何判断有没有用（可执行验收）：看选股 diag 的 `sector_features` 覆盖统计不为 0；看 RL 训练 `manifest.json` 的 `metadata.sector_features.coverage` 覆盖率不为 0（否则说明板块特征在静默失效）。
+  - 数据源（事实来源）
+    - SSOT：Tushare 同花顺板块三件套：`ths_index`（板块列表）、`ths_member`（板块↔成分股）、`ths_daily`（板块日行情）
+    - 对应 DataType：`THS_INDEX` / `THS_MEMBER` / `THS_DAILY`（见 `share/types/business/data_types.py`）
+  - 本地落盘路径（SSOT；容器与宿主机同一份数据）
+    - 板块列表：`trad_data/unified/raw/sector/ths_index/ths_index_YYYYMMDD.csv`（global_versioned 快照）
+    - 成分股映射：`trad_data/unified/raw/sector/ths_member/ths_member_YYYYMMDD.csv`（global_versioned 快照）
+    - 板块日行情：`trad_data/unified/raw/sector/ths_daily/daily/YYYYMMDD_ths_daily.csv`（date_based 日快照）
+    - 更新频率（默认）：`THS_DAILY` 每日；`THS_INDEX/THS_MEMBER` 每周归档 1 次快照（DataUpdateScheduler 内建 job：`weekly_sector_snapshot_update`）
+      - 人话：ths_member/ths_index 不是按交易日逐日数据，而是“全量快照”；每周留一份版本，便于按历史 as_of 回放时更容易命中 `<=member_date` 的快照，减少 fallback（近似口径）概率。
+    - 重要语义提示（避免误解/脑裂）：`THS_MEMBER` 属于“近似快照”（Tushare 并不保证可回溯历史成分口径）。
+      - 当训练/选股按 `member_date<=as_of_date` 取不到 <= 版本时，系统优先判断“是否早于本地最早快照”。若是，则锚定到“本地最早快照”；若不是，仍会 fail-open 使用“最新可用快照”（人话：老窗口尽量固定到当前最早证据，不让它随着未来继续周更而漂；但无论哪种近似口径，都不允许静默变成全 NaN 让板块能力失效）。
+      - 证据语义：`earliest-anchor` 与 `latest-fallback` 都属于“近似板块成分口径”，训练结果可继续用于排障/观察，但默认不当作发布级晋升证据。
+  - 契约与接口（Contract First；避免口径漂移）
+    - 契约（SSOT 字段名不做映射层）：`share/contracts/market_env_contracts.py`
+      - `ThsSectorDailyContract` / `ThsSectorIndexContract` / `ThsSectorMemberContract`
+    - 类型：`share/types/market_environment_types.py`（`SectorHeatInfo` 等）
+    - 统一入口接口：`share/interfaces/i_market_env_judge.py`
+      - `judge_market_state(..., sector_daily_data=..., sector_index=..., sector_member=...)`
+      - legacy `concept_data/industry_data` 已从主链路契约/接口中移除（避免继续流入导致口径漂移）
+  - 系统消费点（默认启用）
+    - 市场环境官（MarketEnv）
+      - 服务：`zservices/market_env/market_env_judge_service.py`
+      - 行为：调用方未传 `sector_daily_data` 时，会 best-effort 从本地 unified/raw 自动加载（只读；不触发隐式下载）
+    - 选股（LGBM ranker，v3/v4/v5 特征集）
+      - 入口：`strategies/stock_selector_lgbm_ranker.py`
+      - 板块特征提供器：`zservices/sector/sector_feature_provider.py`（从 ths_member + ths_daily 聚合得到 `sector_pct_change/sector_turnover_rate/sector_count`）
+      - 证据：ranker 返回的 `diag[\"sector_features\"]` 会统计覆盖情况（防止“写了代码但没喂进去”）
+      - 自 `2026-03-25` 起，`fix-ml-1` 下午新版 LGBM 的统一版本锚点写死为：`design_version=stock_selection_lgbm_fix_ml_1_v1`、`feature_set_version=stock_selection_features_v5`、`label_family_version=label_v6`。人话：以后只要 compare 报告、训练 manifest、人工 adopt 记录里没看到这 3 个值，就不能把那份结果说成“下午新版 LGBM”的正式证据。
+      - 自 `2026-03-25` 起，`v4` 的 `fina_indicator(PIT)` 口径明确为：季度原始快照由数据更新链路 best-effort 刷新，PIT 文件只是派生缓存，不得反过来成为训练可用性的单点依赖。人话：真正值钱的是“季报原始数据齐不齐”，不是“PIT 缓存文件有没有提前落到磁盘”。
+      - 自 `2026-03-25` 起，SSOT LGBM 默认把 `PIT` 派生缓存写到 `cache/fina_indicator_pit/`，不再依赖 `trad_data/unified/raw/stock/fina_indicator/pit/` 可写。人话：`scheduler_iofast` 保持只读快照也没关系，训练还能稳定复用可写缓存，不会反复撞“只读文件系统”。
+      - 自 `2026-03-25` 起，即使 `PIT` 缓存仍然临时写盘失败，也允许继续使用内存中的 PIT 结果训练，并把“缓存能否写盘”与“原始财务特征是否覆盖足够”分开判断。人话：不能因为缓存写不进去，就把本来能用的历史财务信息误判成“模型没数据”。
+      - 自 `2026-03-25` 起，`industry_code` 若在 `stock_basic` 中为空、`NaN`、`None`、`null` 等空语义，会统一归到 `unknown` 类别，而不是记成缺失值。人话：有些票只是“行业资料没填全”，不等于这只票完全不能训练；我们把它当成“未知行业”处理，避免白白丢掉可赚钱样本。
+      - 自 `2026-03-25` 起，`stock_basic` 作为 `global_versioned`（全局版本快照，意思是“每周归档一份，不是每个交易日一份”）数据，若训练/推理日取不到 `<= as_of_date` 的快照，允许在小窗口内退化到最近未来版本，并把 `fallback_used` 写入诊断。人话：周五训练不该因为周六才归档文件名，就误以为“行业数据不存在”；但如果真的用了近未来归档，也必须留痕，避免假装严格对齐。
+      - 自 `2026-03-25` 起，SSOT LGBM 的默认 trader 范围统一为 `stable / trend / opportunistic / explorer`。人话：训练和周对照以后默认都看 4 类交易员，避免训练是 3 个、评估是 4 个，造成赚钱口径偏差。
+      - 自 `2026-03-25` 起，LGBM 默认标签族升级到 `label_v6`：
+        - `stable=quality_guard_v2`：更强惩罚终点亏损、深回撤、冲高回落。人话：稳健 trader 的第一原则不是“多猜对几次”，而是少吃大亏、赚得稳。
+        - `trend=trend_retention_v2`：更重视趋势真正保留到终点，惩罚假突破、回吐、终点转负。人话：趋势 trader 不想看到盘中很强、最后没留下钱。
+        - `opportunistic=asymmetric_offense_v2`：更强奖励高赔率大肉，同时更重惩罚终点大亏。人话：机会型可以追求高收益，但不能靠经常大亏去换。
+        - `explorer=discovery_balance_v2`：允许探索新模式，但亏损底线不能失控。人话：探索不是为了不同，而是为了找到更赚钱的新套路。
+      - 自 `2026-03-25` 起，`label_v6` 仍只依赖本地稳定可得数据（OHLCV / 行业 / 融资融券 / 财务 PIT 等），不把新增 Tushare 字段当作前置依赖。人话：先把现有可靠数据的真钱语义做对，再决定哪些新数据真值得补。
+      - 自 `2026-03-25` 起，LGBM 周对照的 `signal-only` 证据会补充 `forward_return_q10_mean / forward_return_q90_mean`。人话：以后不仅看平均收益和命中率，也看“大亏尾巴”和“抓大肉能力”。
+      - 自 `2026-03-25` 起，LGBM 周对照默认给 `stable / trend / opportunistic / explorer` 4 个 trader 都跑 `deep backtest`。人话：不再只看稳健 trader 的真实周调仓结果，其它 trader 也要看真钱账户层证据。
+    - RL 训练（默认启用板块特征）
+      - 入口：`zservices/training/rl_training_runtime.py`（当前正式主语义优先看 `observation_schema_version=d1_observation_v4`，`observation_profile` 仅保留兼容别名；训练前把 `sector_* / cyq_* / market_environment_code*` 合并进 OHLCV，并把覆盖率写入 run manifest）
+      - 自 `2026-03-25` 起，RL observation 版本锚点固定为“三层看法”：`历史兼容=d1_observation_v3`，`当前正式=d1_observation_v4`，`股性最全候选=d1_observation_v5`。人话：以后先分清“老 run 是不是历史 v3”“现在默认是不是正式 v4”“这轮是否用了最全股性 v5”，避免把不同输入结果混读成同一能力。
+      - 自 `2026-03-15` 起，正式训练配置与调度任务只要求显式声明 `observation_schema_version`；如果历史配置还只写了 `observation_profile`，统一在训练入口折算成 `observation_schema_version`，`observation_profile` 只在运行时 manifest 里回填兼容留痕。人话：以后正式入口只认一个内部版本号，老字段不再到处重复写，避免同一轮训练看起来像有两套输入名字。
+      - Env：`strategies/ai_traders/trader_stable.py`（`TradingEnv(enable_sector_features=true / enable_cyq_features=true / enable_market_env_features=true)` 时 observation 会追加 `sector_* / cyq_* / market_environment_code / market_env_confidence / market_risk_level_code / market_trend_direction_code / market_trend_strength / market_volatility_state_code`；其中 `sector_*` 当前已包含“股票关联板块事实 7 个 + 全市场板块 summary facts 7 个”。同时会追加组合/风险预算特征：`has_position/position_ratio/cash_ratio/max_position_size/position_room_ratio`（人话：是否持仓/仓位占比/现金占比/仓位上限/距离上限还剩多少空间），避免 RL 在空仓状态下刷无效 SELL、在满仓状态下刷无效 BUY；Env 内不读盘/下载）
+      - 自 `2026-03-15` 起，正式训练配置还会显式写出 `env_family=seat_portfolio_v1` 与 `seat_symbol_count=8`。人话：D1-1 第一版训练不再是“每轮只练 1 只票”，而是“同一个席位里同时看 8 只候选票，再统一学怎么调仓”。
+      - 自 `2026-03-15` 起，`seat_portfolio_v1` 内部动作已升级成“目标仓位桶”而不是粗糙按钮；当前按 `0% / 25% / 50% / 75% / 100%` 的单票上限仓位桶表达席位内调仓意图，再由环境根据现金、单票上限、T+1 规则落成真实买卖。人话：模型开始学“这只票该调到几成仓”，不再只是会点一下买或卖。
+      - 自 `2026-03-16` 起，`stable / trend / opportunistic / explorer` 4 个 trader 的默认训练配置已统一切到 `continuous_target_position`。`seat_target_position_buckets` 继续保留在配置里，但当前主要承担投影兼容、历史对照和必要回退作用，不再是默认训练主路。人话：以后默认就让 RL 直接学“0.00~1.00 连续目标仓位”，不再默认先塞回 5 桶动作。
+      - 若要做最小挡位对比实验，现已提供专用配置与说明：`config/training_schedule_bucket_experiment_stable.json` + `docs/howto/rl_bucket_experiment_stable.md`。人话：不用手工改正式默认配置，就能直接比较 5/6/7/8 挡哪个更值钱。
+      - 截至 `2026-03-16`，`D1-V2` 第 1 刀已补 `trend` 的专用实验入口：`config/training_schedule_bucket_experiment_trend.json` + `docs/howto/rl_bucket_experiment_trend.md`；同日已在 Docker / `scheduler` 跑完 `trend_b5 / b6 / b7 / b8_probe` 四组 `smoke`，当前结果支持“先保留默认 5 桶、不继续为这轮补 formal 长跑”。人话：现在已经确认 `trend` 这条实验路是通的，也看到更细桶位值得继续观察，但还没值到立刻花 1.5–2 小时再跑一轮 formal。
+      - 当前 `D1-V2` 的推荐推进方式已降级为“历史对照/回退实验位”：仍可沿用 canonical `seat_target_position_buckets` 做更细桶位 profile 实验，不新开第二套训练入口、不新增第二套动作输出名；但它不再承担默认训练主路。人话：桶位实验以后主要用来做对照，不再是日常默认动作空间。
+      - 自 `2026-03-16` 起，项目文档已把后续真钱能力主线单独标成 `D2-action`：它专指“训练内部动作表达升级”，目标是在不改变对外 `trader_intended_target_position + urgency` 契约的前提下，让 RL 自己学会更连续的目标仓位表达与席位内分批加减仓节奏；`D2-1` 则继续只负责稳定性与回归护栏。人话：一个是“让模型更会自己分仓买卖”，一个是“确认这套训练没有漂”；两者都重要，但不是同一件事。
+      - `D2-action` 当前推荐走法（最省心）：先保持外部 handoff 与正式读板不变，只把环境内部每槽位动作从“离散桶位 ID”升级为“有界目标仓位比例”，再继续通过现有 `current_position_ratio -> target_position_ratio -> buy/sell/hold` 投影落回统一主链。人话：先让模型内部动作更自由，但对外说的话还是同一套，避免真钱主链长出第二种语言。
+      - 为避免后续把“动作空间变了”误读成“模型突然更会赚钱了”，`D2-action` 当前统一使用最小身份证留痕：`metadata.action_space_family / action_space_version / action_space_projection_mode`，以及 `metrics.eval.action_diagnostics.action_space_summary`。当前正式支持的 `action_space_family` 取值只有两类：`bucketed_target_position`（人话：固定几档目标仓位桶）与 `continuous_target_position`（人话：每个槽位直接给 `0.00~1.00` 的连续目标仓位比例）。人话：以后看训练结果变好，必须能一眼分清到底是“模型学得更好”，还是“内部动作工具换了”。
+      - 自 `2026-03-16` 起，默认训练主路也已对齐到 `continuous_target_position`：`stable / trend / opportunistic / explorer` 4 个 trader 在 `config/training_schedule.json` 中都默认按连续目标仓位训练。人话：现在“更真实的分批买卖动作”不只是试验能力，而是默认训练入口。
+      - 自 `2026-03-18` 起，当前正式主链状态也已进一步收口：
+        - 正式默认只认：`config/training_schedule.json` 中 `stable / trend / opportunistic / explorer` 的 `baseline` 连续动作周更训练；
+        - `stable/explorer` 的 `algo_tune` 入口只保留为人工研究入口，不自动触发、已冻结、不属于默认训练主链；
+        - 早前 `stable` 的 bucket-vs-continuous 探针与一次性 D2 夜跑脚本已从仓库删除，避免继续误导入口。
+        - 人话：现在正式系统已经不再纠结“要不要切连续动作”，而是默认就按连续动作训练；手工小调参只是研究工具，不是正式大脑。
+      - 当前 `seat_portfolio_v1` 的业务边界：买入已支持按目标仓位桶分批推进，卖出已支持按目标仓位桶部分减仓或减到 0；但对外正式学习字段仍只收口到 `trader_intended_target_position + urgency`，更复杂的连续动作空间和更重的止盈止损体系继续留在后续 `D1-2e` 扩展。人话：先把最值钱的“分批加减仓”练起来，但不把第一版做成难以控制的大黑盒。
+      - 自 `2026-03-15` 起，`seat_portfolio_v1` 还会在环境内部维护每只持仓的 `avg_cost`，并复用 `RiskManager.stop_loss_threshold / take_profit_threshold` 生成 `risk_pressure_summary` 与轻量 reward 调整。人话：模型开始在训练里感受到“这只票已经亏到该收手、或者赚到该保护利润”，而不是只会机械看仓位。
+      - 自 `2026-03-15` 起，`seat_portfolio_v1` 还会把“风险来了时模型到底有没有主动降仓”写进 `risk_pressure_summary.per_symbol.response_quality / de_risk_ratio`，并把卖出执行优先级固定为 `stop_loss > take_profit > rebalance`。人话：先卖最危险的，再卖该锁利润的，避免真钱组合里该跑的不先跑。
+      - 自 `2026-03-16` 起，`seat_portfolio_v1` 还会把止损/止盈压力下的动作反应正式汇总到 `risk_response_summary`（step + episode_metrics），并继续上卷成 `manifest.metrics.eval.risk_response_diagnostics`，再进入 `shadow report / learned_fields_verify_summary`。至少回答 `stop_loss / take_profit` 各自出现了几次、其中几次是在主动降仓、几次是在继续硬扛、几次是在逆势加仓，以及平均降仓比例大概多少。人话：以后不只知道“模型有没有卖”，还能知道“该保命时它是在保护仓位，还是还在硬冲”，而且不用翻底层 episode 明细也能正式验收。
+      - 自 `2026-03-16` 起，`seat_portfolio_v1` 也会把“风险期平均建议留多少现金、理论目标留现大概多少、还剩多少可动用现金”正式汇总到 `manifest.metrics.eval.cash_reserve_diagnostics`，并继续上卷到 `training_evidence -> shadow report -> learned_fields_verify_summary`。人话：以后不只底层环境知道“该保守一点”，业务共用读板也能直接看到模型在风险期是倾向多留现金还是继续打满。
+      - 自 `2026-03-15` 起，`seat_portfolio_v1` 还会把卖出执行质量以 facts-only（人话：只记发生了什么，不替模型下决定）方式写到 `sell_execution_summary / episode_metrics.sell_execution_summary`，至少回答“本轮卖出了几笔、止损/止盈/普通调仓各几笔、这些卖出平均是亏着走还是赚着走”。人话：后面看 RL 有没有更像真钱交易，不只看它卖没卖，还能看它卖得合不合理。
+      - 截至 `2026-03-16`，这条“卖出执行质量”事实也已继续上卷到 `training_evidence -> shadow report -> learned_fields_verify_summary` 的正式读板短句。人话：现在不只知道“有卖”，还知道“主要是止损卖、止盈卖还是普通调仓卖，以及大概是在亏着卖还是赚着卖”。
+      - 自 `2026-03-16` 起，`seat_portfolio_v1` 也会把买入资金分配质量以 facts-only 方式写到 `buy_execution_summary / episode_metrics.buy_execution_summary`，至少回答“本轮发起了几笔买入请求、实际成交了几笔、总共想买多少、最后买成多少、整体满足率多少、以及是否把一手取整后剩余现金继续回填到了仍有买入缺口的票上”。对应稳定字段补到：`buy_reallocation_fill_count / buy_reallocated_value_total`。人话：这能减少“模型明明还想继续加，但因为一手取整把现金碎在地上、最后看起来像模型不会分仓”的假限制。
+      - 截至 `2026-03-16`，这条“买入二次回填”事实也已继续上卷到 `training_evidence -> shadow report -> learned_fields_verify_summary` 的正式读板短句。人话：现在不只底层环境知道“碎现金有没有继续补仓”，业务看共用读板时也能直接看到，不用翻 episode 明细。
+      - 自 `2026-03-15` 起，`seat_portfolio_v1` 的买入执行也正式对齐 A 股一手约束：买入成交股数按 `100` 股整手向下取整，不足一手就不成交，并把这类情况写进 `buy_execution_summary`。人话：训练里不能再靠“买 37 股、买 72 股”这种真钱里下不出来的假能力占便宜。
+      - 自 `2026-03-15` 起，`seat_portfolio_v1` 的买卖执行也开始复用正式 `tradability`（可交易性，人话：今天这只票到底能不能正常成交）口径：停牌不可买卖、涨停不可买、跌停不可卖；这类阻断会按 facts-only 写进 trade 记录。人话：训练里不能再默认“只要模型想买卖就一定成交”，否则会高估真钱能力。
+      - 自 `2026-03-15` 起，`seat_portfolio_v1` 会把“当前风险下理论上应留多少现金、更保守的买入上限大概是多少”写到 `buy_side_risk_controls`，当前只作为诊断与学习提示，不再硬性替 RL 缩买。人话：先把这些风险线索告诉模型和人类复盘，不直接替模型做决定。
+      - 自 `2026-03-15` 起，`seat_portfolio_v1` 还会把“目标仓位桶到底有没有开始卡住策略表达”写进 `metrics.eval.action_diagnostics.bucket_action_usage`：至少包含 `configured_bucket_count / configured_target_position_buckets / bucket_action_counts / bucket_action_rates / zero_bucket_rate / top_bucket_rate / edge_bucket_rate / non_edge_bucket_rate / distinct_bucket_count / avg_target_bucket_id / avg_target_position_ratio / bucket_saturation_suspected`。该字段当前只在 `action_space_family=bucketed_target_position` 时产出；若已切到 `continuous_target_position`，这里必须留空，避免把连续动作伪装成桶位证据。人话：先用正式证据回答“5 桶够不够用”，再决定要不要升级到更细桶位或更接近连续动作空间；真切到连续动作后，就不要再假装自己还在跑几档桶。
+      - `D2-action` 开工后，`metrics.eval.action_diagnostics` 还会继续补一层“动作空间身份证”与最小摘要：`action_space_family / action_space_version / action_space_projection_mode / action_space_summary`。其中 `action_space_summary` 只回答“这轮动作输出大概落在哪些目标仓位区间、是否频繁贴边、平均调整幅度大概多少”，不得直接触发 trader 行为切换。若 `action_space_family=continuous_target_position`，摘要至少要能看出平均目标仓位、边界贴边占比、贴 `0` 边占比、贴 `1` 边占比、中间仓位占比、平均调仓幅度。人话：以后不仅知道“是不是已经切到连续动作”，还知道它更像“老缩在空仓边上”“老顶在满仓边上”，还是已经开始认真使用中间仓位。
+      - 当前训练配置还允许通过 `algo_overrides` 做最小超参微调；推荐只在正式 schedule 里改少数与探索/稳定性强相关的参数：`gamma / ent_coef / learning_rate / gae_lambda / vf_coef / max_grad_norm / n_steps / batch_size`，以及 PPO 专属的 `clip_range`。人话：白天优化先调“怎么学”而不是乱换算法；这些参数足够回答“为什么还老贴边、为什么扣费后不值”。
+      - 自 `2026-03-18` 起，training runtime 会把 `algo_overrides` 按正式白名单做显式校验，并把 `algo_override_contract / algo_overrides_requested / algo_overrides_effective` 写进 manifest。人话：以后如果有人偷偷塞进 `policy_kwargs` 这类不在白名单里的参数，系统不会静默吃进去，而会明确留痕“这项被拒绝了”。
+      - 自 `2026-03-18` 起，RL reward 的长期正式边界统一收口到 `docs/architecture/PROJECT_CONTRACTS.md`。人话：以后要不要加新 reward，不再只翻阶段文档或聊天记录，而是先看正式契约里写死的白名单、禁止项和验收口径。
+      - 自 `2026-03-15` 起，`seat_portfolio_v1` 的 `seat_summary` 也会把 `stop_loss` 压力比例、`take_profit` 压力比例、现金保留提示比例，以及“今天可卖仓位占比 / 被 T+1 锁住仓位占比 / 最大单票仓位占比 / 持仓集中度 / 当前现金相对保守留现提示是偏多还是偏少”直接喂给 RL。人话：模型现在不只知道“组合危险不危险”，还知道“手里这篮子票今天到底有多少真能卖、多少其实还锁着、是不是把仓位过度压在少数几只上、当前现金是留多了还是留少了”，但最后怎么做仍由它自己学。
+      - 自 `2026-03-15` 起，`seat_portfolio_v1` 还会给每个槽位补最小持仓风险上下文：`slot_sellable_position_ratio / slot_locked_position_ratio / slot_unrealized_pnl_ratio / slot_stop_loss_flag / slot_take_profit_flag / slot_stop_loss_progress_ratio / slot_take_profit_progress_ratio`。人话：模型不只知道“这只票已经碰线没有”，还知道“离止损/止盈线大概还有多远”，这样更像真钱里看持仓压力，而不是只看一个开关灯。
+      - 自 `2026-03-15` 起，`seat_portfolio_v1` 的 T+1 约束也按持仓批次细化：如果同一只票里既有老仓、又有今天刚买的新仓，环境现在只允许卖出“可卖老仓”那一部分，不再因为账户里存在老仓就把整笔持仓都当成可卖。人话：这能避免训练学到“A 股今天刚补的仓也能当天一起卖掉”的假本事。
+      - 自 `2026-03-19` 起，正式训练配置把 `risk_pressure_reward_scale` 默认写成 `0.25`；训练 runtime 在 `formal` 口径下不再强制清零，而是把该值限制在很小的护栏上限 `0.25` 内，并继续在 manifest 里落盘请求值、实际生效值和护栏原因。人话：正式训练现在允许“极轻的风险提醒”，帮助模型更快感觉到“止损信号来了还加仓通常更差”，但仍不允许把规则打分开得过大，避免偷换成“规则在教模型表演”。
+      - 自 `2026-03-15` 起，D1-2e observation 默认进入 `observation_freeze`：除文档/留痕/测试补齐和真实语义修正外，不再默认继续加 RL 输入维度；后续只有同时满足“高必要性 + 高业务价值 + 不替 RL 决策”三条，才允许新增。人话：这版输入先封口，先把 observation 正式口径封稳，不再无限加料。
+      - 自 `2026-03-15` 起，`feature_set_id` 与 `observation_schema_version` 的分工也写死：前者负责区分“这一轮实际吃了哪套 observation 配方”，只要维度或字段变了就必须变；后者只在 observation 主语义发生结构性变化时升级。人话：以后看训练结果变化，先分清是“模型更会赚钱了”，还是“输入配方换了”，但也别因为每补一个派生特征就把大版本号改得一团乱。
+      - 自 `2026-03-25` 起，D1 observation 当前正式主线统一为 `d1_observation_v4`：技术特征 `21` 个、板块特征 `14` 个、筹码特征 `4` 个、市场环境事实特征 `6` 个、组合状态 `5` 个；当前正式 profile 写死为 `enable_fundamental=false / enable_sector_features=true / enable_cyq_features=true / enable_market_env_features=true`。其中市场环境这 6 个字段只提供“盘面事实编码”，不提供“建议买卖规则”，并且按本地 `index_daily + MarketEnvJudgeService` 的历史窗口生成。人话：以后如果训练赚钱结果变了，我们能分清到底是模型学得更好，还是输入配方升级到了“真正看见大盘和板块状态”的新版本。
+      - 自 `2026-03-25` 起，`d1_observation_v5` 只在 `d1_observation_v4` 基础上再加 `stock_behavior` 5 维事实特征。人话：这是“看得更全”的候选版，不等于已经自动成为正式默认版。
+      - 自 `2026-03-18` 起，市场/板块环境输入增强的后续正式规划统一收口到 `fix-market-1.md`：目标是继续给 trader RL 补“市场阶段 + 板块热度/强度/持续性”的 facts-only 输入，而不是恢复 `market_env_trader_suggestion / market_recommended_position_size / market_suggested_cap_factor` 这类建议型字段。人话：以后增强 market_env，不是让外部模块替 RL 决策，而是让 RL 自己看清盘面后自己学。
+      - 自 `2026-03-19` 起，环境训练正式改成单一周度串行工作流：scheduler 先跑 `market_env_training`，再跑 `sector_env_training`，最后才创建本周 RL 训练任务；不再让三类重任务并发抢 CPU / 磁盘。人话：先把“盘面环境模型”更新好，再开训练，能减少单机卡顿，也避免 RL 训练吃到半更新状态。
+      - 自 `2026-03-19` 起，`config/training_schedule.json` 的 4 个 trader 正式统一到 `window_days=730 / recent_adaptation_window_days=300 / current_market_window_days=120`。人话：训练主要看近两年，但近期 `300` 天和当前 `120` 天会被单独保留，帮助模型更贴近当下市场，而不是被更早的老行情拖偏。
+      - 自 `2026-03-19` 起，RL 训练 manifest 也会显式写出 `sector_env_calibration_status / sector_env_model_version_id / sector_env_calibration_source`，同时 `market_env` 正式主链收口为“单一 active 模型”统一解释历史样本与当日样本。人话：以后回看训练结果，能直接知道“这轮到底用了哪一版板块校准”和“市场环境是不是始终由同一个正式模型解释”，避免多版本逻辑把结果看乱。
+  - 截至 `2026-03-15`，训练 `manifest.json` 也会继续直接写出 `metadata.observation_schema_version / observation_selector_source / observation_profile / observation_profile_effective / observation_profile_status / observation_contract / feature_set_id / observation_builder_id`。其中 `observation_builder_id` 当前按稳定契约 ID 留痕，不依赖脚本路径命名。人话：以后回看任何一次训练，都能直接知道“这轮模型到底按哪个内部版本号吃输入、兼容 profile 是什么、最后实际又吃了哪套输入”，不用再翻代码猜。
+  - 自 `2026-03-15` 起，训练 `manifest.json` 还必须继续稳定落盘 `metadata.env_family / env_family_effective / seat_symbol_count / seat_symbol_count_effective`。人话：后面看赚钱结果时，必须能区分“这是老单票环境成绩单，还是新席位多资产环境成绩单”，不能混在一起误判。
+  - 截至 `2026-03-13`，D1 preflight 对 `cyq_perf` 的正式口径也继续收紧成“停牌不拖全局、能交易缺筹码才算真缺口”。人话：如果一只股票那天本来就停牌，就不该把整批训练都拖回更老的齐日；但如果它当天明明能交易、本地日线也有，却没有 `cyq_perf`，那仍然要拦下继续查。
+      - 证据：`runtime_data/training_runs/<run_id>/manifest.json` → `metadata.sector_features.coverage`
+  - 禁止事项（防脑裂）
+    - 禁止在训练/选股/market_env 链路里重新引入 `concept_data/industry_data` 作为输入口径（该口径已废弃）
+    - `trad-old-backup/` 仅做旧设计参考：不得与本项目运行/数据产生任何交互与依赖
+  - 快速自检（容器内；只读）
+    - 查看板块 SSOT 是否已落盘（ths_index/member/daily 三件套）
+      - `docker compose exec -T app sh -lc "ls -1 trad_data/unified/raw/sector/ths_index | tail -n 3 && ls -1 trad_data/unified/raw/sector/ths_member | tail -n 3 && ls -1 trad_data/unified/raw/sector/ths_daily/daily | tail -n 3"`
+    - 查看 UDM 是否能读取（不触发下载，只读本地）
+      - `docker compose exec -T app sh -lc "python -c \"from zinfra.persistence.unified_data_manager import get_local_unified_data_manager as g; udm=g(); print('index', udm.load_sector_index().shape); print('member', udm.load_sector_member().shape); print('daily', udm.load_sector_daily(start_date='20260227', end_date='20260227').shape)\""`
+    - 回归“默认启用板块消费链路”是否还在
+      - `docker compose exec -T app sh -lc "python -m pytest -q tests/unit/zservices/sector/test_sector_feature_provider.py tests/strategies/test_stock_selector_lgbm_ranker.py"`
+    - RL 是否真的吃到板块特征（跑完后看证据字段，不靠猜）
+      - `runtime_data/training_runs/<run_id>/manifest.json` → `metadata.sector_features.coverage`（non-null ratio 不应为 0）
+      - 若 `metadata.sector_features.coverage.member_snapshot_fallback_used=true`：表示“取不到 <=member_date 的 ths_member 快照时，已自动退化到最新快照”（人话：板块成分口径近似，但避免静默全 NaN 导致板块能力失效）
+- 每日主链路（daily_workflow）产物（必有/高频）
+  - 选股快照（daily SSOT；计划生成/离线回放会消费）
   - `runtime_data/stock_selection_history/{YYYY-MM-DD}_stock_selection_by_trader.json`
-  - Schema v2 (canonical; required)
+  - Schema v2（canonical；必须）
     - `stock_selection_by_trader.<trader>.selected_symbols: list[str]`
-    - `stock_selection_by_trader.<trader>.scores: list[float]` (index-aligned to `selected_symbols`)
-  - If you see `snapshot_scores_schema_legacy_unmigrated`, migrate local history (backs up originals under `temp/stock_selection_history_legacy_backup/<timestamp>/`)
+    - `stock_selection_by_trader.<trader>.scores: list[float]`（与 `selected_symbols` 按索引一一对齐）
+  - 若出现 `snapshot_scores_schema_legacy_unmigrated`，说明本地历史快照仍是旧 schema，需要迁移（迁移时会自动备份到 `temp/stock_selection_history_legacy_backup/*/`；目录可能尚不存在）
     - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/migrate_stock_selection_snapshots_to_v2.py"`
 - StockSelector 配置（生产读取入口；只读展示于系统概览页）
-  - 基础配置（SSOT）：`config/config.json -> stock_selector`
-  - 版本覆盖（runtime SSOT，供灰度/治理）：`runtime_data/stock_selector_registry__{env_tag}.json -> current.config`
+  - 基础配置（SSOT）：`config/config.json`（字段：`stock_selector`）
+  - 版本覆盖（runtime SSOT，供灰度/治理）：`runtime_data/stock_selector_registry__{env_tag}.json`（字段：`current.config`）
   - MoE 选股排序策略（只影响 MoE 模式下的 TopK 排序，不改变单标的 MoE 决策融合）
     - `stock_selector.moe_selection_score_strategy`
     - 支持：`weighted_average`（默认；expected_return*confidence）/ `max_confidence` / `majority_vote`
-- 交易计划落盘（次日计划）
-  - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
-  - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_autogen_preview_*.json`（shadow lane：只用于离线对照/晋升证据，不影响生产交易语义）
-- D1/D2 证据链护栏（facts-only，daily_workflow 主链路护栏）
-  - `runtime_data/d1d2_evidence_chain_last.json`（+ history）
-  - 生成时机：`TRADER_PLAN_EXPORT` 之后（同一工作流内），在 `SIGNAL_GENERATION` 前执行校验
-  - 语义：关键口径缺失会 fail-fast 阻断下游，避免“坏产物”继续污染 SSOT/评估结论
-  - 硬校验（摘要）：计划/快照存在、universe_exclusions 可解释、executable_orders.summary 存在、plan_metadata.cost_model 可追溯
-- 本地行情覆盖预检（facts-only；计划生成链路使用；失败也会落盘便于排障）
-  - `runtime_data/local_market_data_preflight_last.json`（+ history）
-- 离线评估/对照/晋升证据
-  - `runtime_data/trading_plan_offline_eval_last.json`（+ history）
-  - `runtime_data/trade_gate_offline_compare_last.json`（+ history）
-  - `runtime_data/promotion_evidence_last.json`（+ history）
-  - `runtime_data/trading_policy_tuning_last.json`（+ history，facts-only：综合评分网格调参报告；不自动修改生产参数；paper 可基于该证据自动落地）
+  - 交易计划落盘（T+1 执行计划；次日执行）
+    - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
+    - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_held_add_experiment_explorer.json`（explorer C2 实验 lane：只用于 held_add 风险对照，不影响生产交易语义）
+  - D1/D2 证据链护栏（facts-only，daily_workflow 主链路护栏）
+    - `runtime_data/d1d2_evidence_chain_last.json`（+ history）
+    - 生成时机：`TRADER_PLAN_EXPORT` 之后（同一工作流内），在 `SIGNAL_GENERATION` 前执行校验
+    - 语义：关键口径缺失会 fail-fast 阻断下游，避免“坏产物”继续污染 SSOT/评估结论
+    - 硬校验（摘要）：计划/快照存在、universe_exclusions 可解释、executable_orders.summary 存在、plan_metadata.cost_model 可追溯
+  - 本地行情覆盖预检（facts-only；计划生成链路使用；失败也会落盘便于排障）
+    - `runtime_data/local_market_data_preflight_last.json`（+ history）
+  - 元数据索引（metadata SSOT；用于“是否有数据/覆盖到哪天”的 O(1) 查询，避免扫盘）
+    - 索引目录：`trad_data/unified/metadata/*.meta.json`
+    - 若读侧因 SSOT 缺失而 fallback 旧扫描器，必须落盘证据（禁止静默降级）：`runtime_data/metadata_fallback_log.json`
+    - 历史索引回填（仅修复/重建索引，不补 raw 数据；I/O 较重，建议在“大范围下载/异常退出/长窗口回测前”执行）
+      - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/backfill_unified_metadata_ssot.py --sample-n 50"`
+      - 分批回填（更省资源；示例）：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/backfill_unified_metadata_ssot.py --data-types stock,index_daily,stock_technical --sample-n 50"`
+    - 轻量一致性校验（facts-only；建议在“下载后/长窗口回测前”跑一次；不自动修复）
+      - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/unified_metadata_recent_consistency_check.py --recent-days 7"`
+    - 迁移验收 smoke（只读/不下载；用于确认 gap analysis 已 SSOT-first 且无静默降级）
+      - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/diagnostics/metadata_and_storage_check.py"`
+      - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/diagnostics/gap_analysis_smoke.py"`
+      - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/diagnostics/date_range_smoke.py"`
+      - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/diagnostics/daily_workflow_smoke.py"`（仅验证 DAG/依赖结构，不跑真实下载/回测）
+      - `docker compose exec -T app sh -lc "cd /app && pytest -q tests/unit/zservices/data/test_no_legacy_meta_manager_factory_imports.py"`（B2 静态门禁）
+      - `docker compose exec -T app sh -lc "cd /app && pytest -q tests/unit/zservices/data/test_no_circular_imports_core_gap_analysis.py"`（导入循环防回归）
+      - fallback 证据检查（不存在视为 0）：`docker compose exec -T app sh -lc "cd /app && python -c \"import json, pathlib; p=pathlib.Path('runtime_data/metadata_fallback_log.json'); print('exists', p.exists()); print('events', len(json.loads(p.read_text(encoding='utf-8')).get('events', [])) if p.exists() else 0)\""`
+
+- 周末/证据链产物（scheduled-only/手动触发；未运行时可能不存在）
+  - 离线评估/对照/晋升证据（facts-only）
+    - `runtime_data/trading_plan_offline_eval_last.json`（+ history）
+      - A4 对照摘要（off vs shadow/apply；facts-only）：`inputs.team_arbitration_weight_policy_compare`
+    - `runtime_data/trade_gate_offline_compare_last.json`（+ history）
+    - `runtime_data/promotion_evidence_last.json`（+ history）
+    - `runtime_data/trading_policy_tuning_last.json`（+ history，facts-only：综合评分网格调参报告；不自动修改生产参数；paper 也必须在 ack 后才允许落地）
+      - 网格摘要（人话：本次“27 个候选”到底是什么）：`inputs.tuning_grid_options.*`（cash_shift/turnover_scale/entry_delta_shift + penalty + max_candidates）
+      - 候选数（避免被 max_candidates 截断后说不清）：`inputs.tuning_grid_n_candidates_effective`
+    - TradingPolicy 多窗口证据（facts-only；用于验证“不是只碰巧一周赚钱”）
+      - 批量汇总：`runtime_data/trading_policy_tuning_batch_last.json`（+ history）
+      - 批量入口：`python tools/submit_trading_policy_tuning_batch_request.py --window-ends-file runtime_data/window_ends_position_sizing_last12.txt`
+  - MarketEnv→Trader 权重影响策略（monitoring-only）
+    - `runtime_data/market_env_trader_weight_policy_last.json`（+ history）
+  - 校准层（Score→Return）（facts-only；供 exit_policy/门禁/仓位策略消费）
+    - `runtime_data/score_return_calibration_last.json`（+ history）
+      - 常见卡点（人话）：如果 `samples_by_horizon.60 == 0` 且 `exit_day_in_future` 很高，说明 60 天需要“未来价格”，最近几周 window_end 无法计算。
+      - 推荐解决：用 A1 严格重放补足历史周样本（governed-safe，不挑窗口）
+        - `docker compose exec -T app sh -lc "cd /app && python tools/replay_weekly_offline_eval_history.py --plan-root reports/trader_plans --start-day 2025-05-01 --end-day 2025-12-31 --trader-types default --horizons 5,20,60"`
+
+- Team/default 交易团队权重门控（MarketEnv policy）
+  - 背景：避免“写了门控但永远不开启”。
+    - 系统层缺省值：当 SSOT 未配置时，默认 `shadow`（只产出诊断证据，不改变实际下单语义）。
+    - 本仓库当前配置：`config/config.json` 已设置为 `apply`（会影响 default/team 的融合权重；仍受样本量/clip/新鲜度门禁约束；证据不足会自动 no-op）。
+  - UI（只读面板）：可在 Web UI 的“交易开关”页面查看当前状态与其影响（避免靠人记开关）。
+  - 配置（SSOT：`config/config.json`）
+    - `trading_plan_generation.market_env_weight_policy_mode`：`off|shadow|apply`
+      - `shadow`：读取 `market_env_trader_weight_policy_last.json` 并写入 diagnostics（不改权重）
+      - `apply`：在样本量门禁与 clip 后应用 multiplier（会改变 default/team 的融合权重）
+    - `trading_plan_generation.market_env_weight_policy_path`（默认：`runtime_data/market_env_trader_weight_policy_last.json`）
+    - `trading_plan_generation.market_env_weight_policy_min_samples`（默认：5）
+    - `trading_plan_generation.market_env_weight_policy_clip`（默认：0.25，表示 multiplier 限制在 [0.75, 1.25]）
+  - 回退方式
+    - 将 mode 改回 `off`（或删除对应 SSOT 配置项），不需要改代码/改 git
+  - 周评审一键治理产物（facts-only, monitoring-only；不自动改生产配置/权重）
+    - `runtime_data/weekly_governance_review_last.json`（+ history；聚合指向 walk_forward/policy_tuning/market_env_policy 等产物）
+      - A4 对照摘要（facts-only）：`results.team_arbitration_weight_policy_compare`
+
+- paper lane（paper-only；写入前必须人工 ack；可能不存在）
   - `runtime_data/paper_active/trading_policy_config.json`（paper-active：由自动进化/人工确认写入；计划生成会优先读取）
   - `runtime_data/paper_active/paper_auto_evolution_last.json`（paper 自动进化回执：apply/skip/原因/闸门）
-  - `runtime_data/paper_active/trader_model_overrides.json`（paper-active：trader 信号源覆盖（含 AutoGen champions 晋升））
-  - `runtime_data/paper_active/paper_autogen_promotion_last.json`（paper AutoGen 晋升回执：apply/skip/原因/闸门）
+  - 生效验证（避免“写了 paper_active 但计划生成没用上”）
+    - `python tools/checks/check_position_sizing_auto_once.py --as-of-date <YYYY-MM-DD> --selection-snapshot-path runtime_data/stock_selection_history/<YYYY-MM-DD>_stock_selection_by_trader.json`
+    - 验收点（看计划文件的 diagnostics）：`trading_policy_active_source.path == runtime_data/paper_active/trading_policy_config.json`
+  - 历史 AutoGen paper 覆盖类文件已退出当前主链，若本地仍遗留，应按 `docs/architecture/PROJECT_CONTRACTS.md` 的删除标准清理，不再作为系统能力说明
   - `runtime_data/paper_active/risk_management_overrides.json`（paper-active：风控阈值覆盖（paper-only），供 RiskManager/计划生成链路读取）
   - `runtime_data/paper_active/paper_risk_management_promotion_last.json`（paper 风控晋升回执：apply/skip/原因/闸门）
-  - `runtime_data/autogen_champions_last.json`（+ history，facts-only：AutoGen 冠军策略快照；不直接改变生产交易语义）
-  - `runtime_data/market_env_trader_weight_policy_last.json`（+ history，monitoring-only：MarketEnv→Trader 权重影响校准策略 SSOT）
+
+- 人工审核/ack（按需产生；可能不存在）
   - `runtime_data/manual_review_ack.json`（KV 快照）
   - `runtime_data/promotion_ack_history.jsonl`（append-only）
+
+- 产物生成时机对照（facts-only；避免把“周末证据产物”误当成“每日必有”）
+  - 每日主链路（默认 cron：`daily_workflow`，mon-fri 17:30）：
+    - 选股快照：`runtime_data/stock_selection_history/{YYYY-MM-DD}_stock_selection_by_trader.json`
+    - 交易计划：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
+    - D1/D2 护栏：`runtime_data/d1d2_evidence_chain_last.json`
+    - 本地行情预检：`runtime_data/local_market_data_preflight_last.json`（计划生成过程中写入）
+  - 周末证据链（scheduled-only；未运行时可能不存在）：
+    - 离线评估（sun 04:10）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
+    - TradeGate 对照（sat 04:30）：`runtime_data/trade_gate_offline_compare_last.json`（+ history）
+    - 晋升证据（通常由离线评估链路派生）：`runtime_data/promotion_evidence_last.json`（+ history）
+    - 周评审一键治理产物（sun 05:40）：`runtime_data/weekly_governance_review_last.json`（+ history）
+  - paper lane（paper-only；写入前必须人工 ack；可能不存在）：
+    - `runtime_data/paper_active/*`（如 trading_policy_config / trader_model_overrides / risk_management_overrides）
+    - 人工触发（手工调试/回放；不属于生产每日默认）：
+      - shadow 回放：`runtime_data/tmp/run_shadow_paper_window.py`、`runtime_data/shadow_runs/*`
+
+  - 长跑前共通检查（最省心）
+    - 第 1 步：看 `run_receipt`（运行回执，意思是“这次任务有没有真的启动/结束、是不是重复开跑”）
+      - 路径：`runtime_data/tmp/run_receipts/`
+    - 第 2 步：若本次准备用 `scheduler_iofast` 跑长任务，先做 snapshot freshness check（快照新鲜度检查，意思是“是不是拿旧数据在跑新结论”）
+      - 入口文档：`docs/howto/trad_data_snapshot_runner.md`
+      - 推荐命令：`docker compose run --rm -T scheduler_iofast sh -lc "python tools/trad_data_unified_snapshot_check.py --end-date <YYYY-MM-DD>"`
+      - 人话：如果快照里的最新交易日比本次 `end_date` 更早，就先别跑；否则会浪费几个小时，最后拿到的是旧数据结论
+    - 第 3 步：看统一快照状态（facts-only）
+      - 路径：`runtime_data/tmp/trad_data_snapshot_status_last.json`
+      - 人话：这里直接回答“宿主机数据到哪天、快照卷到哪天、这次是否刚自动补刷过”
+
+- RL 训练产物（SSOT，facts-only）
+    - 训练运行目录：`runtime_data/training_runs/<run_id>/`
+    - 训练清单：`runtime_data/training_runs/<run_id>/manifest.json`
+    - 当前冠军登记：`runtime_data/trader_rl_incumbent_registry.json`
+    - 正式 howto：`docs/howto/rl_self_bootstrap_shadow_reset.md`
+    - 当前正式口径（人话）：
+      - 不是每次都从零训练；
+      - 默认先尝试基于同 trader 的 incumbent 续训；
+      - `stable` 只要存在兼容冠军，默认按历史冠军继续训练；常规周训与高预算主线不自动切到 `shadow_reset_candidate`；
+      - 其他 trader 只有无兼容冠军或命中低频 `shadow_reset_candidate` 时，才会从零 challenger 开跑；
+      - `shadow_reset_candidate` 默认只观察，不直接替换真钱主线冠军。
+  - 训练进度（运行期，facts-only；非 SSOT；可删可重建）
+      - 进度文件：`runtime_data/tmp/rl_training_progress/<run_id>.json`
+      - 人话摘要（一行）：`docker compose exec -T scheduler sh -lc "python tools/show_rl_training_progress.py"`
+      - 持续刷新（每 60 秒）：`docker compose exec -T scheduler sh -lc "python tools/show_rl_training_progress.py --watch 60"`
+      - 批量按 schedule 跑 4 trader（减少手工参数漂移/脑裂；facts-only）
+        - 结果汇总：`runtime_data/tmp/rl_training_batch_last.json`
+        - 历史汇总：`runtime_data/tmp/rl_training_batch/<batch_id>.json`
+        - 入口脚本：`tools/run_rl_training_from_schedule.py`（以 `config/training_schedule.json` 为准）
+        - 截至 `2026-03-17`，正式训练安排已接入 `formal_repeat_runs / smoke_repeat_runs / repeat_seed_stride`
+          - 人话：现在不是所有 trader 永远只练 1 次；可以按 trader 配置同一批里多练几轮，用不同 seed 补最小重复性证据。
+          - 截至 `2026-03-18`，`stable / trend / opportunistic / explorer` 4 个 trader 已统一为 `formal_repeat_runs=2`；`smoke` 默认仍为 `1`，避免验链路时过慢。
+        - 截至 `2026-03-22`，常规 formal repeats（正式重复轮次，人话：同一批里连续训练 2 轮）也已补上与高预算同源的 repeat 编排核心：
+          - 后续 repeat 优先续“当前 batch 内 best-so-far challenger”，而不是机械回到旧冠军附近重复打磨。
+          - 批次结果会补 `repeat_search_reuse_diagnostics`，直接提示是否落成“同 seed + 同续训起点”的重复搜索。
+          - 人话：现在高预算和常规周训，核心差别尽量只剩“训练预算、并行度、pass 数”，而不是悄悄用了两套不同训练方法。
+          - `same_pool / new_pool` 只保留为必要时的诊断工具，不作为常规周训双跑要求；默认正式训练仍只走一条主线。
+        - 截至 `2026-03-22`，`tools/run_rl_training_from_schedule.py` 也开始承担统一训练编排核心：
+          - 默认外层 `max_parallel_traders=2`
+          - child batch 固定一批只跑 1 个 trader
+          - 人话：以后正式训练主路优先固定成“外层并 2、内层单 trader”，高预算只是换预算和护栏，不再自己再包另一套并行方法。
+        - 截至 `2026-03-24`，RL 正式训练入口已收口为两类：
+          - 周期性正式训练：`tools/run_rl_training_from_schedule.py`
+          - 人工激活高预算训练：`tools/run_rl_high_budget_training.py`
+          - 人话：不再把“首个 incumbent bootstrap”当作第三条正式入口；没有兼容冠军时，就让正式训练第 1 轮成功结果直接上位。
+        - 截至 `2026-03-19`，后续高预算长跑训练也已收口为标准工具：`tools/run_rl_high_budget_training.py`
+          - 人话：当模型刚建立、observation 刚升级、或连续多轮没晋升时，不用再口头拼一套临时命令；直接用这条统一入口做“大训练”。
+          - 当前推荐高预算口径：`formal_repeat_runs=1`、`stage1_timesteps=200000`、`stage2_timesteps=80000`、`eval_episodes=8`；工具会同步放大正式 / cold_start / shadow_reset 的预算，避免同一轮里训练模式强度不一致。
+          - 截至 `2026-03-22`，高预算与常规周训已开始共享同一套 repeat 编排 helper；后续继续收口时，优先保持“同方法、不同预算”，避免 RL 训练脑裂。
+          - 截至 `2026-03-22`，高预算也不再建议自带另一套 trader 并行内核；统一由 `run_rl_training_from_schedule.py` 执行真实 batch，高预算入口只负责 pass / 预算 / continue 护栏。
+          - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v4"`
+          - 固定报告：`runtime_data/tmp/rl_high_budget_training_last.json`
+          - 截至 `2026-03-21`，`opportunistic` 的正式续训口径已同步放大：
+            - `continue_stage1_scale: 0.30 -> 0.40`
+            - `continue_lr_scale: 0.18 -> 0.30`
+            - 人话：机会型 trader 续训时，不只是“每一步改得更明显”，也会在更大的候选池里多练一段时间；目标是扩大搜索半径，减少只在旧最强模型附近打转。
+          - 截至 `2026-03-22`，为验证“保守型 trader 是否也主要卡在搜索半径过小”，正式续训口径再做最小差异化调整：
+            - `stable.continue_stage1_scale: 0.40 -> 0.45`
+            - `stable.continue_lr_scale: 0.20 -> 0.24`
+            - `trend.continue_stage1_scale: 0.35 -> 0.42`
+            - `trend.continue_lr_scale: 0.20 -> 0.24`
+            - `opportunistic / explorer` 本轮先保持不变；其中 `explorer` 下一轮重点先验证“是否真的形成新搜索轨迹”，不急着继续放大宽度。
+          - 截至 `2026-03-21`，高预算长训已支持 `base_seed + pass_seed_stride`：
+            - 人话：同一轮 `sequential_passes` 不再只是把同一个随机起点重复练多遍，而是每个 pass 都可以用不同 seed 扩大搜索。
+            - 典型口径：`base_seed=42`、`pass_seed_stride=1000`，则第 1/2/3 轮 pass 的 seed 分别为 `42 / 1042 / 2042`。
+          - 截至 `2026-03-22`，高预算长训固定报告还会补 `search_reuse_diagnostics`：
+            - 人话：如果某些 pass 实际落成“同 seed + 同续训起点”的重复搜索，报告会直接提醒，避免把机械重复误判成模型已经学到头。
+          - 运行进度（facts-only，运行中可重建）：
+            - 进度文件：`runtime_data/tmp/rl_high_budget_training_progress_last.json`
+            - 人话：用于回答“这次长跑现在完成了多少、还剩多久、当前跑到哪一轮/哪几个 trader”；不参与训练决策，也不替代最终固定报告。
+          - 截至 `2026-03-19`，标准工具默认支持“最多 2 个 trader 并行执行”，并在开跑前先检查残留训练进程；若只跑 1 个 trader，或显式传 `--max-parallel-traders 1`，则自动按单 trader 串行执行。人话：默认就能提速，但不会把单 trader 场景搞坏。
+          - 截至 `2026-03-19`，标准工具也支持“顺序多 pass 续训”：
+            - `--sequential-passes`：同一轮高预算长训连续跑几遍；每一遍结束后，下一遍优先接上一遍 challenger（挑战者模型）继续练，不要求上一遍必须先晋升成正式冠军。
+            - `--disable-shadow-reset`：本次长训禁用 `shadow_reset_candidate`（人话：禁止中途被系统改成从 0 重练）。
+            - `--require-continue-source`：开跑前先检查每个 trader 是否已有可续训起点；若找不到，就直接阻断，避免名义上是长训、实际偷偷冷启动。
+            - `stable` 当前默认口径：只要存在兼容冠军，就按历史冠军继续训练；若真要做 `shadow_reset_candidate`，必须显式走诊断/专项动作，不允许静默混进正式续训。
+          - 截至 `2026-03-21`，顺序多 pass 的续训来源已收口为“当前 batch 内 best-so-far challenger”：
+            - 人话：后一轮不再机械续“上一轮最后一次结果”，而是优先续“这一轮里目前表现最好的那个 challenger”，更接近真正搜索，而不是重复打磨同一个局部最优点。
+          - 默认防呆：若 `index_daily` 不 ready，工具会直接停止并把原因写进固定报告，避免白白跑掉一整夜。
+          - 使用边界：这是人工触发的大训练入口，不进每天/每周自动任务；适合夜跑、周末加练、重大 observation 升级后补强。人话：平时周常训练继续按默认 schedule 跑，想显著补训练量时才用这条，不把系统默认训练拖得太重。
+        - 截至 `2026-03-21`，新增 `opportunistic` 算法小样本对照标准工具：`tools/run_rl_opportunistic_algo_compare.py`
+          - 人话：这不是正式长训入口，而是先用同一股票池、同一 seed、同一 observation 口径，公平比较 `A2C` 和 `PPO` 哪个更适合机会型 trader。
+          - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_opportunistic_algo_compare.py --observation-schema-version d1_observation_v4"`
+          - 固定报告：`runtime_data/tmp/rl_opportunistic_algo_compare_last.json`
+          - 固定边界：
+            - 不写正式 `incumbent registry`
+            - 不写 `bootstrap incumbent registry`
+            - 不续正式 incumbent
+            - `candidate` 复用 `control` 的 `selection_symbols` 做同池对照
+          - 人话：这条工具只负责“方向判断”，不负责改正式冠军，避免把实验偶发结果误写进真钱主线。
+        - 截至 `2026-03-24`，RL 核心训练低风险加速规范已单独固化：`docs/howto/rl_core_training_acceleration_norms.md`
+          - 人话：当前主线默认只固定 3 件事——跑前预热缓存、长跑统一走 `scheduler_iofast`、报告/交接尽量后置；GPU 因为尚无实测提速，暂不纳入正式默认口径。
+        - 截至 `2026-03-24`，`opportunistic` 新参数/新语义切换口径已收敛：
+          - 正式只保留两类训练入口：周期性正式训练 + 人工激活高预算训练。
+          - 如果角色定位、reward、observation、候选池主链发生大变化，可由人工指定某次“首轮合格结果”成为新的 `incumbent`，后续训练沿该 `incumbent` 继续。
+          - 人话：不再保留长期旁路工具；要么沿正式冠军续训，要么人工切到新的冠军链，再继续练。
+        - 截至 `2026-03-24`，`shadow reset` 已进一步收口为显式诊断工具：`tools/run_rl_shadow_reset_diagnostic.py`
+          - 人话：常规 formal / 高预算主线，不再允许自动进入 `shadow_reset_candidate`；如果真要排查“旧冠军是不是把训练锁死了”，只能走这条专项诊断入口。
+          - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_shadow_reset_diagnostic.py --trader-type trend --observation-schema-version d1_observation_v4"`
+          - 固定边界：
+            - 不写正式 `incumbent registry`
+            - 不写 `bootstrap incumbent registry`
+            - 只产出观察候选，不直接替换正式冠军
+        - 截至 `2026-03-24`，bootstrap incumbent registry 已退出正式训练主链
+          - 当前正式读取顺序固定为：正式冠军 `runtime_data/trader_rl_incumbent_registry.json` → 历史兼容正式冠军兜底 `find_best_incumbent_model(...)` → 无兼容冠军则显式 `scratch`
+          - 人话：正式只认一份冠军账本；如果没有兼容冠军，第 1 轮训练成功后直接写正式冠军，不再依赖旁路 bootstrap 起点。
+          - 遗留字段说明：`runtime_data/trader_rl_bootstrap_incumbent_registry.json` 与 `metadata.bootstrap_incumbent_decision` 仅保留兼容留痕，不再作为正式续训依据。
+        - 系统概览页新增“周期工作台”（只读事实聚合）
+          - 入口：`系统概览 -> 周期工作台`
+          - 人话：现已拆成两张表——`训练任务表` 和 `其他自动任务表`。前者集中看 RL 常规训练 / 首个 incumbent / 高预算长训 / MarketEnv / SectorEnv / MoE 训练；后者集中看每日数据采集、选股、计划生成、周度治理等自动任务。
+          - 统一字段：英文名、中文名、业务意义、周期频率、正式 cron、最近开始/结束、最近结果；其中高预算长训额外展示进度百分比 / ETA（预计完成时间）。
+          - 截至 `2026-03-22`，工作台顶部还会单独显示“当前运行中训练”，事实来源：`runtime_data/tmp/active_training_tasks.json`
+            - 当前正式批量训练默认只在“批次开始”和“批次完整结束清理”时更新这份文件；中途不再频繁改写，优先保证训练稳定。
+            - 人话：现在至少能直接知道“后台有没有在训练、训练对象是谁、什么时候开始”；formal 中途百分比 / ETA 允许为空，避免监控写文件反过来打断训练。
+          - RL 训练质量提醒：`turnover_cost_ratio`（换手成本占比）现已从正式费用诊断统一回填到高预算固定报告与工作台摘要，避免把“靠频繁交易刷出来的收益”误看成真实提升。
+          - 边界：只读 `runtime_data/*` 与正式 cron 配置，不在 UI 内发明任务状态，也不触发训练。
+        - 截至 `2026-03-22`，RL serving 模型新增“两代快照”保留层
+          - 本地快照：`runtime_data/model_snapshots/rl_trader/`
+          - Git 导出目录：`serving_model_snapshots/rl_trader/`
+          - 人话：每个 trader 只额外保留最近 2 代可恢复服务模型，避免本地和仓库目录无限膨胀；旧快照会自动删除。
+          - 当前安全边界：只裁剪 serving 快照层，不直接删除原始训练历史与底层 artifact 仓，避免误删审计证据。
+        - reward 回归验收（防“改了奖励但不知道有没有更贴近赚钱”；facts-only）
+          - 我们想做什么（目标）：用 1 条命令跑 smoke+formal，并把关键指标（prof/net0/net5/成交）对比 baseline，避免靠感觉。
+          - 为什么要做（贴近炒股赚钱）：奖励函数/成本口径一漂移，回测可能虚高；回归验收能尽早发现“手续费吃掉收益/不交易塌缩”。
+          - 做完如何判断有没有用（可执行验收）：stdout 出现 `[REGRESSION]` 行，且生成稳定指针 `runtime_data/tmp/rl_reward_regression_last.json`。
+          - 正式纪律：若某条训练计划显式标记 `optimization_lane=reward_candidate`，真实执行时必须用 `--mode regression`；不能直接把 reward 改动当普通 `formal/smoke` 跑。例外说明：当前已正式并入 baseline 的“风险响应弱引导（`risk_pressure_reward_scale<=0.25`）”不再属于 reward_candidate。人话：新的奖励改动还是先走证据链，但这条已经确认进入正式默认口径，不需要再记两套训练脑子。
+          - 当前已放弃 / 不再优先的 reward 候选登记：先看 `fix-rl-4.md` 的 `P4-5`；若后续阶段文档迁移，以 `docs/architecture/PROJECT_CONTRACTS.md` 指向的新位置为准。
+          - 什么时候才值得把 reward 抬成更高优先级：先看 `fix-rl-4.md` 的 `P4-4`；只有当学法侧新增价值已变弱，或正式证据持续显示“短亏长赚被压制 / 大亏控制不足”时，才值得往前提。
+          - 推荐用法（固定日期，避免 baseline 失真）：
+            - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_training_from_schedule.py --mode regression --as-of-date 2026-03-01"`
+          - baseline（对照基线）
+            - 默认路径：按 `trader_types` 自动分流；单 trader 默认落到 `runtime_data/tmp/rl_reward_regression/baseline__<trader>.json`，多 trader 默认落到 `runtime_data/tmp/rl_reward_regression/baseline__<t1>__<t2>.json`（人话：避免 `stable` 和 `trend` 分开回归时互相覆盖/互相不兼容）
+            - 兼容旧文件：若未显式传 `--baseline-path` 且旧 `baseline.json` 的 `trader_types` 与本次一致，脚本会继续优先复用旧文件，避免把已有基线白白作废
+            - 更新 baseline（显式操作，避免被周更覆盖）：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_training_from_schedule.py --mode regression --as-of-date 2026-03-01 --update-baseline"`
+          - 最新回归报告（稳定指针）：`runtime_data/tmp/rl_reward_regression_last.json`
+        - 批量结果“一眼汇总”（防脑裂；facts-only）：`tools/show_rl_training_batch_summary.py`
+          - 典型用法（推荐用 runner：避免 9p I/O 慢）：`docker compose exec -T scheduler_iofast sh -lc "python tools/show_rl_training_batch_summary.py"`
+          - 指定某次 batch：`docker compose exec -T scheduler_iofast sh -lc "python tools/show_rl_training_batch_summary.py --batch runtime_data/tmp/rl_training_batch/<batch_id>.json"`
+          - 只看最新 formal：`docker compose exec -T scheduler_iofast sh -lc "python tools/show_rl_training_batch_summary.py --auto-mode formal"`
+          - 新增月度人话读板：`month_avg20 / month_win20 / month_n20`
+            - `month_avg20`：近似月平均收益（人话：平均每个月大概赚多少）
+            - `month_win20`：盈利月份占比（人话：多少个月是赚钱的）
+            - `month_n20`：样本月份数
+          - 新读板列：`repeats / q_ok / e_ok / promo`
+            - `repeats`：本 trader 本批实际完成几轮 / 计划几轮
+            - `q_ok`：通过质量门禁的轮数 / 计划几轮
+            - `e_ok`：通过证据门禁的轮数 / 计划几轮
+            - `promo`：本批里被判定可晋升的轮数 / 计划几轮
+          - 交接模板（防断电/防换窗口；facts-only）：`tools/write_rl_training_handoff.py`
+          - 生成交接回执（写到 `runtime_data/tmp/rl_training_handoff/`）：`docker compose exec -T scheduler_iofast sh -lc "python tools/write_rl_training_handoff.py"`
+          - 稳定指针：`runtime_data/tmp/rl_training_handoff/rl_training_handoff_last.md`
+          - 只生成最新 formal：`docker compose exec -T scheduler_iofast sh -lc "python tools/write_rl_training_handoff.py --auto-mode formal"`
+          - 截至 `2026-03-13`，交接回执也会继续单列 `Observation 配方（本轮训练到底看了什么）`，直接显示 `observation_builder_id + 输入配方 + latest_complete_trade_date`。人话：换窗口接手时，不用再先翻 manifest 才知道这轮训练到底看了哪套 D1 输入。
+        - 截至 `2026-03-14`，训练 runtime 已开始启用“训练前准备缓存（最小稳妥版）”
+          - 缓存内容：先只缓存“股票日线 CSV 解析后的标准 DataFrame”，不缓存模型、不改采样、不改 observation 契约。
+          - 缓存目录：`cache/rl_training_prepared/ohlcv_parsed/`
+          - 生效边界：同一份 `stock_daily` 源文件未变化时，后续 formal / regression / OOS 批跑可复用解析结果；源文件一旦变化，会自动按文件签名换新缓存，禁止偷吃旧数据。
+          - 人话：这一步只是少做重复读盘和重复日期解析，让训练更快，不会把“模型今天看见了什么”偷偷改掉。
+        - 截至 `2026-03-14`，训练 runtime 继续启用“训练前准备缓存（第二刀，最小稳妥版）”
+          - 缓存内容：在 `ohlcv_parsed` 之上，再缓存“按 `window_days + as_of_date + min_rows_required` 切好的训练用 OHLCV 窗口”。
+          - 缓存目录：`cache/rl_training_prepared/ohlcv_window/`
+
+- `runtime_data/` 收口规则（重要）
+  - 我们想做什么（目标）：把 `runtime_data` 里真正影响当前 RL 主线赚钱判断的产物，与历史垃圾/临时日志分开，避免后续继续看错文件。
+  - 为什么要做（贴近炒股赚钱）：如果旧 AutoGen 产物、一次性日志、临时测试文件长期混在正式证据旁边，最容易把旧结果当新结论，影响训练与策略判断。
+  - 做完如何判断有没有用（验收）：后续只看 A/B 两类就能定位当前主链；C/D 两类不再继续留在 `runtime_data` 误导人。
+  - A 类（正式主链 SSOT）
+    - 当前训练/计划/评估/治理链真实会读的文件或目录，必须保留
+  - B 类（研究/验收辅助）
+    - 当前 howto / 读板 / 人工研究仍会真实使用的辅助产物，可重建但不能静默删
+  - C 类（已退出主链的历史业务产物）
+    - 例如 `runtime_data/autogen_*`
+    - 当前不再属于正式训练、正式读板、正式验收依据，应尽快删除
+  - D 类（一次性调试/测试/日志垃圾）
+    - 例如 `commitmsg_batch*.txt`、`*.log`、`pytest*.xml`、`*.bak_*`
+    - 当前无正式消费者，应从 `runtime_data` 清掉，避免继续污染目录
+          - 生效边界：缓存 key 继续绑定源文件签名与窗口参数；同源文件、同窗口参数可直接复用，参数变了或源文件变了就自动失效。
+          - 人话：这一步继续减少重复切片和重复整理同一只股票窗口，让长跑更省时间，但不会偷偷改变训练配方。
+        - 指标扩展与成本口径对齐（设计说明，防脑裂）：`docs/howto/rl_metrics_extension_and_cost_alignment.md`
+        - 稳妥提示：若基本面数据链路尚未就绪（本地 fundamental 目录缺失/字段不全），建议先用 `--force-disable-fundamental` 跑通并稳定收益口径，再单独立项补齐基本面训练数据
+        - smoke 稳定性增强（仅 smoke 生效；不改正式 schedule）：可用 `--smoke-stage1-timesteps/--smoke-stage2-timesteps/--smoke-eval-episodes` 把诊断跑得更稳定（人话：更像“有统计意义的冒烟”，而不是只跑几步就下结论）
+        - smoke 无效动作惩罚（仅 smoke 生效）：可用 `--smoke-invalid-action-penalty 0.005` 做小步试验（人话：对“无效 BUY/SELL（尝试了但被拦截）”给更明显的负反馈，减少撞墙噪声；过大可能导致 HOLD 塌缩）
+
+    - manifest 关键字段（人话解释）
+      - `metrics.eval.action_diagnostics.trade_execution`：交易执行诊断（BUY/SELL 的“尝试/成交/被拦截原因”统计；用于解释为何收益全 0/为何不交易）
+      - `metrics.eval.action_diagnostics.bucket_action_usage`：目标仓位桶使用诊断（人话：当前 5 桶/6 桶动作空间到底是被充分利用，还是已经长期打在边缘桶上；用于决定是否值得推进 `D1-V2` 更细桶位）
+      - `metrics.eval.cost_diagnostics`：真实交易费用对照诊断（人话：根据已成交的买卖，按更接近真实的手续费/印花税去“估算”费用；用于判断“看起来赚钱是否其实被手续费吃掉”）
+      - `metadata.reward_decomposition_report.realistic_cost_estimate`：同一份费用对照在 metadata 里的镜像字段（人话：方便做“奖励分解报告”统一出口；不影响训练语义）
+      - `metadata.training_mode`：本轮是 `scratch / self_bootstrap_continue / shadow_reset_candidate` 哪一种（人话：先看这轮到底是不是在历史冠军上继续学，还是从零新开一轮）
+      - `metadata.optimization_context / optimization_lane / optimization_pack_id / compare_baseline_run_id`：本轮优化身份证（人话：这轮到底是普通基线续训、算法调优、奖励候选还是后续 SAC 候选；属于哪一组实验；正式拿谁当对照基线）
+      - `metadata.selection_reuse_run_id / selection_reuse_required / selection_reuse_summary_line`：同池对照身份证（人话：这轮是不是强制复用某个 control run 的选股池；用于避免把“股票池变了”误读成“RL 更会赚钱了”）
+      - 当前正式推荐口径：若没有 `promotion_evidence / offline_eval` 的正式晋升证据，任何 `algo_tune / reward_candidate` 都不得替换默认 `baseline`。人话：实验可以保留，但没正式赚钱证据前，不能偷偷改成默认训练方案。
+      - `metadata.optimization_summary_line`：优化读板短句（人话：不翻代码也能看懂“这轮改了什么、跟谁比”）
+      - `metadata.shadow_reset_policy`：影子重置是否触发、为什么触发、距离上次 shadow reset 隔了几轮（人话：为什么这轮允许放一个从零 challenger 出来试新打法）
+      - `metadata.training_budget_effective`：本轮实际预算（人话：这轮到底花了多少训练步数，是按续训预算还是影子重置预算跑的）
+      - `metadata.curriculum_window_plan`：长周期 / 近期 / 当前市场窗口分配（人话：这轮训练到底主要在学长历史，还是主要在贴近最近市场）
+      - `metadata.bootstrap_incumbent_decision`：兼容留痕字段（人话：当前正式主线已不再写 bootstrap 起点；这里只用于说明“为什么没走旧旁路”）
+      - `metadata.disable_dynamic_risk_scaling`：训练域是否冻结动态风控缩放（true=不让 RiskManager 训练期越缩越保守；生产链路不受影响）
+      - `metrics.evidence_gate.passed`：证据门禁（facts-only；人话：是否允许把本次结果当作“可晋升/可上线结论”的证据）。例如当 `metadata.sector_features.coverage.member_snapshot_fallback_used=true` 时，表示板块成分口径为近似快照，`metrics.evidence_gate.passed` 会为 false，用于明确提示“别把这次的结论当成严肃晋升证据”。
+      - `metrics.quality_gate.reasons`：质量门禁失败原因（facts-only；人话：这次没过线到底是“收益不够”，还是“胜率不够”）。当前正式原因码先只保留 `profitability_below_min / win_rate_below_min`，禁止凭感觉写一堆模糊原因。
+
+    - 最小 smoke（容器内；只写 runtime_data，不改生产交易语义）
+      - 说明：默认 `enable_fundamental=false`（基本面特征需要额外数据与 loader 注入；未配置时只会产生噪声）
+      - 示例（trend；超小步数，只验通路）
+        - `docker compose exec -T scheduler sh -lc "python -c \"import json; from zservices.training.rl_training_runtime import run_scheduled_trader_rl_training_job; meta=dict(trace_id='manual_smoke', device='cpu', enable_fundamental=False, disable_dynamic_risk_scaling=True, stage1_timesteps=128, stage2_timesteps=64, max_broad_symbols=20, max_fine_symbols=20, eval_episodes=1, window_size=20); res=run_scheduled_trader_rl_training_job(trader_type='TrendTrader', window_days=60, trigger_source='manual_smoke', extra_metadata=meta); print(json.dumps(res, ensure_ascii=False, indent=2))\""`
+
+  - I/O 提效（稳妥版）：让长回测读取 ext4 只读快照卷（避免 9p 往返）
+    - 我们想做什么（目标）：让对照回测 / 周更回测 / 部分训练读取 `/app/trad_data/unified` 时走 ext4 只读快照卷，减少 I/O 耗时。
+    - 为什么要做（贴近炒股赚钱）：回测越快，我们越能高频迭代策略质量与门禁证据链，更快找到能赚钱、且更稳的策略。
+    - 做完如何判断有没有用（可执行验收）：同样参数下长回测总体耗时明显下降，且容器内 `/proc/mounts` 显示 `/app/trad_data/unified` 为 ext4 且 ro。
+    - 推荐 runner（冻结约定）：`scheduler_iofast`（等价于 `heavy`，只是名字更明确；后续统一用它，避免新窗口/新人误用 `scheduler` 跑长回测）
+      - 说明：不要把 `scheduler` 服务本身改成只读快照挂载；`scheduler` 跑的是 data_update_scheduler，包含数据下载/更新任务，可能需要写入 unified。
+      - 典型用法：`docker compose run --rm -T scheduler_iofast sh -lc "<cmd>"`
+      - 验收挂载：`docker compose run --rm -T scheduler_iofast sh -lc \"cat /proc/mounts | rg '/app/trad_data/unified'\"`
 
 ## 4) 架构与分层（避免脑裂）
 
@@ -101,15 +730,34 @@
   - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
 - mypy
   - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
+- pytest（全量）
+  - `docker compose exec -T app sh -lc "cd /app && pytest -q"`
+- 周末证据链快速自检（facts-only；用于验证 offline_eval → promotion_evidence → paper lane 建议链路）
+  - `docker compose exec -T app sh -lc "cd /app && python tools/run_weekend_offline_eval_once.py"`
+- 如何确认“分批执行器（rebalance_scheduler）”真的在工作（不要靠猜）
+  - 我们想做什么（目标）：确认 `trading_plan_default.json` 的“目标仓位→今日订单”是按分批/约束生成的，而不是一次性全冲进去。
+  - 为什么要做（贴近炒股赚钱）：分批能显著减少换手与成本、降低追涨杀跌导致的回撤，整体更容易把“扣费后净收益”留住。
+  - 做完如何判断有没有用（可执行验收）：生成当日计划后，打开 `reports/trader_plans/<YYYY-MM-DD>/trading_plan_default.json`，检查：
+    - `diagnostics.rebalance_scheduler.apply_mode_effective == "enforce"`（生效）或 `== "shadow"`（仅落盘证据，不改订单）
+    - `diagnostics.rebalance_scheduler.per_symbol[*].scheduled_delta_today`（今日实际推进多少）
+    - 若请求 enforce 但未生效：必须在 `diagnostics.degradation_events` 里看到原因（避免“悄悄降级你不知情”）
+- TradeGate 离线对照快速自检（facts-only）
+  - `docker compose exec -T app sh -lc "cd /app && python tools/trade_gate/offline_compare.py --window-mode trading_days --window-days 20"`
+- 质量门禁 SSOT（coverage/shadow 等）
+  - 入口：`docs/quality/quality_gates.md`
 
 ## 6) 文档入口
 
 - 最高约束：`DESIGN.md`（仅工作规范）
 - 项目级契约/SSOT 索引：`docs/architecture/PROJECT_CONTRACTS.md`
+- AutoGen 当前正式边界：`README.md` + `docs/architecture/PROJECT_CONTRACTS.md`
 - 下一阶段工作总入口：`my/fix-wanshan.md`
 - 上一阶段闭环归档：`my/fix-liucheng.md`
+- 质量门禁（coverage/shadow baseline）：`docs/quality/quality_gates.md`
+- 多 Trader 公平竞争/投票权重口径（facts-only）：`docs/quality/fair_competition_team_arbitration.md`
 - 技术实现与操作指南（以代码事实为准）：docs/（优先看 docs/architecture/*、docs/implementation/*）
   - MarketEnv→Trader 权重影响（证据闭环校准，monitoring-only）：`docs/rfc/0004-market-env-trader-weight-calibration.md`
+  - 新增数据类型工作清单（防漏频控/漏日更/漏消费者）：`docs/howto/add_new_data_type_checklist.md`
 
 ## 7) 能力索引（按目录）
 
@@ -118,6 +766,8 @@
 - 执行抽象（未来 paper/实盘边界）：`zcore/execution/`
 - UI：`zui/`、`web_ui.py`
 - 数据与 SSOT：`trad_data/`
+  - 统一数据目录 SSOT：`trad_data/unified/raw/DATA_CATALOG.md`
+- 根目录入口与文件职责（避免误删）：`docs/architecture/repo_entrypoints.md`
 
 ---
 

@@ -1,0 +1,174 @@
+"""
+文件路径：tests/services/test_weekly_governance_review_service.py
+文件名：test_weekly_governance_review_service.py
+文件职责：验证 weekly_governance_review_service 的契约稳定（facts-only, monitoring-only）：
+- 能生成 weekly_governance_review_last.json 与 history 回执
+- 不依赖真实外部数据（通过 monkeypatch 依赖服务函数）
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+
+def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, monkeypatch) -> None:
+    # Patch output dirs to tmp (avoid polluting repo runtime_data).
+    import zservices.preflight.weekly_governance_review_service as svc
+
+    monkeypatch.setattr(svc, "RUNTIME_DIR", tmp_path)
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "weekly_governance_review_last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "weekly_governance_review_history")
+
+    # Provide offline_eval_last snapshot input (A4 compare segment).
+    (tmp_path / "trading_plan_offline_eval_last.json").write_text(
+        json.dumps(
+            {
+                "window_end": "2026-02-06",
+                "inputs": {
+                    "team_arbitration_weight_policy_compare": {
+                        "status": "ok",
+                        "as_of_date": "2026-02-06",
+                        "plan_path": "reports/trader_plans/2026-02-06/trading_plan_default.json",
+                        "weights_effective": {"stable": 0.6, "trend": 0.4},
+                        "weights_base": {"stable": 0.6, "trend": 0.4},
+                        "weights_shadow": {"stable": 0.55, "trend": 0.45},
+                        "delta_shadow_minus_base_abs_max": 0.05,
+                        "facts_only": True,
+                    }
+                },
+                "facts_only": True,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Provide PositionSizing compare batch snapshot (fix-RL-1 Phase 1.5/2 evidence).
+    (tmp_path / "position_sizing_mode_offline_compare_batch_last.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "batch_id": "test_batch",
+                "generated_at": "2026-02-06T00:00:00Z",
+                "status": "ok",
+                "inputs_fingerprint": {
+                    "sha1_12": "deadbeefcafe",
+                    "inputs": {
+                        "eval_horizon_trading_days": 60,
+                        "mode_a": "kelly_cap_only",
+                        "mode_b": "bayes_kelly",
+                        "apply_mode": "enforce",
+                        "snapshot_root": "runtime_data/stock_selection_history",
+                        "plan_root_a": "reports/a",
+                        "plan_root_b": "reports/b",
+                        "max_trade_fraction_per_day": 0.5,
+                        "require_evidence": True,
+                    },
+                },
+                "inputs": {"window_ends": ["2026-02-06", "2026-01-30"], "resume": True, "continue_on_error": False},
+                "items": [
+                    {
+                        "window_end": "2026-02-06",
+                        "status": "ok",
+                        "delta_total_return": -0.01,
+                        "delta_max_drawdown": 0.005,
+                        "delta_trade_count": -3,
+                        "duration_sec": 1.0,
+                    },
+                    {
+                        "window_end": "2026-01-30",
+                        "status": "skipped",
+                        "reason": "resume_skip_existing_ok",
+                        "delta_total_return": -0.02,
+                        "delta_max_drawdown": 0.006,
+                        "delta_trade_count": -4,
+                        "duration_sec": 0.0,
+                    },
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Patch PositionSizing mode policy outputs to tmp.
+    import zservices.trading.position_sizing_mode_policy_service as ps
+
+    monkeypatch.setattr(ps, "RUNTIME_DIR", tmp_path)
+    monkeypatch.setattr(ps, "OUT_LAST", tmp_path / "position_sizing_mode_policy_last.json")
+    monkeypatch.setattr(ps, "OUT_HIST_DIR", tmp_path / "position_sizing_mode_policy_history")
+
+    # Patch MarketEnv policy service.
+    import zservices.trading.market_env_trader_weight_calibration_service as me
+
+    monkeypatch.setattr(me, "OUT_LAST", tmp_path / "market_env_trader_weight_policy_last.json")
+
+    def _fake_me_report(*, write: bool = True, **_kw):
+        return {"status": "ok", "window_end_latest": "2026-02-05", "artifacts": {"last": str(me.OUT_LAST)}}
+
+    monkeypatch.setattr(me, "generate_market_env_trader_weight_policy_report", _fake_me_report)
+
+    # Patch walk-forward report module.
+    import tools.diagnostics.walk_forward_governance_report as wf
+
+    monkeypatch.setattr(wf, "OUT_LAST_JSON", tmp_path / "walk_forward_governance_report_last.json")
+    monkeypatch.setattr(wf, "OUT_LAST_MD", tmp_path / "walk_forward_governance_report_last.md")
+
+    def _fake_wf_report(*, max_files: int = 80, write: bool = True, **_kw):
+        return {"status": "ok", "walk_forward": {"windows": [{"window_end": "2026-02-05"}]}}
+
+    monkeypatch.setattr(wf, "generate_walk_forward_governance_report", _fake_wf_report)
+
+    # Patch trading policy tuning.
+    import zservices.trading.trading_plan_offline_evaluation_service as tp
+
+    monkeypatch.setattr(tp, "POLICY_TUNING_OUT_LAST", tmp_path / "trading_policy_tuning_last.json")
+
+    def _fake_tp_tuning(*, horizon_trading_days: int = 60, write: bool = True, **_kw):
+        return {
+            "status": "ok",
+            "window_end": "2026-02-06",
+            "best": {"candidate": {"cash_shift": 0.05, "turnover_scale": 1.0, "entry_delta_shift": 0.0}},
+        }
+
+    monkeypatch.setattr(tp, "generate_trading_policy_tuning_report", _fake_tp_tuning)
+
+    out = svc.generate_weekly_governance_review_report(write=True)
+    assert out.get("status") in {"ok", "partial_error"}
+
+    assert (tmp_path / "weekly_governance_review_last.json").exists()
+    obj = json.loads((tmp_path / "weekly_governance_review_last.json").read_text(encoding="utf-8"))
+    assert obj.get("facts_only") is True
+    assert obj.get("window_end") == "2026-02-06"
+
+    arts = obj.get("artifacts") or {}
+    assert "weekly_governance_review_last" in arts
+    assert "weekly_governance_review_history" in arts
+    assert "trading_plan_offline_eval_last" in arts
+
+    res = obj.get("results") if isinstance(obj.get("results"), dict) else {}
+    snap = res.get("team_arbitration_weight_policy_compare") if isinstance(res, dict) else None
+    assert isinstance(snap, dict)
+    assert snap.get("status") == "ok"
+    assert snap.get("facts_only") is True
+
+    ps = res.get("position_sizing_mode_offline_compare_batch") if isinstance(res, dict) else None
+    assert isinstance(ps, dict)
+    assert ps.get("facts_only") is True
+    assert ps.get("status") in {"ok", "partial", "partial_error", "missing", "error"}  # tolerate future expansions
+    rm = ps.get("reason_metrics") if isinstance(ps.get("reason_metrics"), dict) else {}
+    assert int(rm.get("n_total") or 0) >= 0
+
+    pol = res.get("position_sizing_mode_policy") if isinstance(res, dict) else None
+    assert isinstance(pol, dict)
+    assert pol.get("facts_only") is True
+    assert pol.get("status") in {"ok", "partial_error", "error"}
+
+    hist_dir = tmp_path / "weekly_governance_review_history"
+    assert hist_dir.exists()
+    assert any(p.name.endswith("_weekly_governance_review.json") for p in hist_dir.glob("*.json"))

@@ -53,23 +53,13 @@ class DataLoaderImpl(IDataManager):
         self._cache_manager = cache_manager
         if self._cache_manager is None:
             try:
-                from zinfra.di.service_locator import get_service_locator
-
-                service_locator = get_service_locator()
-
-                def try_get_service(service_type):
-                    try:
-                        return service_locator.get_service(
-                            service_type.__name__.lower().replace("i", "", 1),
-                        )
-                    except Exception:
-                        return None
-
                 if ICacheManager is not None:
-                    self._cache_manager = try_get_service(ICacheManager)
+                    from zinfra.di.bootstrap import get_container
+
+                    self._cache_manager = get_container().try_resolve(ICacheManager)
                 else:
                     self._cache_manager = None
-            except ImportError:
+            except Exception:
                 self._cache_manager = None
 
         # 设置验证服务提供者

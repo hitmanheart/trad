@@ -44,12 +44,22 @@ def test_generate_trading_policy_tuning_report_ok_with_mocked_backtest(tmp_path,
     )
     monkeypatch.setattr(m, "_load_cash_events_by_date", lambda *, start_date, end_date: {})
 
-    class _StubEngine:
-        def run_backtest(self, *args, **kwargs):
-            # Minimal payload consumed by compute_basic_metrics / exec diagnostics
-            return {"portfolio_history": [], "trade_history": [], "order_history": []}
+    def _fake_run_backtest_via_unified(*_a, **_kw):
+        # Minimal EvaluationResult-like object (facts-only).
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
-    monkeypatch.setattr(m, "RealDailyBacktestEngine", _StubEngine)
+        return EvaluationResult(
+            evaluator_type=m.EvaluatorType.BACKTEST,
+            evaluation_mode=m.EvaluationMode.PAPER_TRADING,
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=0.10, max_drawdown=-0.05),
+            portfolio_history=[],
+            trade_history=[],
+            metadata={"engine_facts": {"order_history": []}},
+        )
+
+    monkeypatch.setattr(m, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
     monkeypatch.setattr(
         m,
         "compute_basic_metrics",
@@ -61,6 +71,68 @@ def test_generate_trading_policy_tuning_report_ok_with_mocked_backtest(tmp_path,
     out = m.generate_trading_policy_tuning_report(plan_root=str(plan_root), horizon_trading_days=2, write=False)
     assert out.get("status") == "ok"
     assert (out.get("best") or {}).get("candidate") is not None
+
+
+def test_generate_trading_policy_tuning_report_can_override_window_end(tmp_path, monkeypatch) -> None:
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_plan_day(
+        plan_root,
+        "2026-01-01",
+        {"signals": [{"symbol": "AAA.SZ", "target_position": 1.0}], "diagnostics": {"market_env": {"risk_level": "good"}}},
+    )
+    _write_plan_day(
+        plan_root,
+        "2026-01-02",
+        {"signals": [{"symbol": "AAA.SZ", "target_position": 1.0}], "diagnostics": {"market_env": {"risk_level": "good"}}},
+    )
+    _write_plan_day(
+        plan_root,
+        "2026-01-03",
+        {"signals": [{"symbol": "AAA.SZ", "target_position": 1.0}], "diagnostics": {"market_env": {"risk_level": "good"}}},
+    )
+
+    import zservices.trading.trading_plan_offline_evaluation_service as m
+
+    monkeypatch.setattr(
+        m,
+        "_filter_universe_for_calendar_alignment",
+        lambda *, universe, window_start, window_end, context: (list(universe), []),
+    )
+    monkeypatch.setattr(m, "_load_cash_events_by_date", lambda *, start_date, end_date: {})
+
+    def _fake_run_backtest_via_unified(*_a, **_kw):
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+        return EvaluationResult(
+            evaluator_type=m.EvaluatorType.BACKTEST,
+            evaluation_mode=m.EvaluationMode.PAPER_TRADING,
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=0.10, max_drawdown=-0.05),
+            portfolio_history=[],
+            trade_history=[],
+            metadata={"engine_facts": {"order_history": []}},
+        )
+
+    monkeypatch.setattr(m, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+    monkeypatch.setattr(
+        m,
+        "compute_basic_metrics",
+        lambda *_a, **_kw: {"success": True, "total_return": 0.10, "max_drawdown": -0.05},
+    )
+    monkeypatch.setattr(m, "_extract_execution_diagnostics", lambda **_kw: {"cost": {"turnover": 1000.0}})
+    monkeypatch.setattr(m, "_avg_nav", lambda _ph: 100000.0)
+
+    out = m.generate_trading_policy_tuning_report(
+        plan_root=str(plan_root),
+        horizon_trading_days=2,
+        window_end="2026-01-02",
+        write=False,
+    )
+    assert out.get("status") == "ok"
+    assert out.get("window_end") == "2026-01-02"
+    inp = out.get("inputs") if isinstance(out.get("inputs"), dict) else {}
+    assert inp.get("window_end") == "2026-01-02"
 
 
 def test_generate_trading_policy_tuning_report_fail_fast_too_many_dropped(tmp_path, monkeypatch) -> None:

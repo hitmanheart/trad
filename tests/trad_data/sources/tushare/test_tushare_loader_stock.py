@@ -79,6 +79,10 @@ class TestStockDataFetcher:
         assert self.fetcher._should_retry(0, "rate limit exceeded")
         assert self.fetcher._should_retry(0, "too many requests")
 
+        # Timeout/connection errors should also retry
+        assert self.fetcher._should_retry(0, "Read timed out. (read timeout=30)")
+        assert self.fetcher._should_retry(0, "ConnectionError: connection reset by peer")
+
         # Other errors should not retry
         assert not self.fetcher._should_retry(0, "network error")
 

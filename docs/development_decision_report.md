@@ -397,12 +397,14 @@ class TradingPlanPage(LifecycleHooksMixin, ZBasePage):
 
     def _init_services(self):
         """初始化服务（延迟加载）"""
-        from zinfra.di.service_locator import ServiceLocator
+        from zinfra.di.bootstrap import get_container
+        from share.interfaces import IMarketEnvJudge
 
-        sl = ServiceLocator.get_instance()
-        self.double_layer_arbitrator = sl.try_get("double_layer_arbitrator")
-        self.opponent_analyzer = sl.try_get("opponent_analyzer")
-        self.market_env_judge = sl.try_get("market_env_judge")
+        container = get_container()
+        self.double_layer_arbitrator = container.try_resolve("double_layer_arbitrator")
+        self.opponent_analyzer = container.try_resolve("opponent_analyzer")
+        # Canonical DI key: interface type（避免 string-key 真值源脑裂）
+        self.market_env_judge = container.try_resolve(IMarketEnvJudge)
 
     def render(self):
         """渲染页面"""

@@ -35,7 +35,12 @@ def test_real_daily_backtest_uses_local_ssot_only(monkeypatch, tmp_path: Path) -
     symbol_dir = raw / "stock" / "stock_daily" / "symbol"
     symbol_dir.mkdir(parents=True, exist_ok=True)
 
-    # Minimal daily OHLCV (2 bars) for a single symbol.
+    # Minimal daily OHLCV (>2 bars) for a single symbol.
+    #
+    # Rationale:
+    # - Engine contract requires >=2 bars.
+    # - Using a few bars reduces sensitivity to any upstream row-dropping transforms
+    #   (without changing the semantic goal of this unit test: local SSOT only).
     df = pd.DataFrame(
         [
             {
@@ -58,9 +63,32 @@ def test_real_daily_backtest_uses_local_ssot_only(monkeypatch, tmp_path: Path) -
                 "volume": 1200.0,
                 "amount": 12000.0,
             },
+            {
+                "trade_date": "2026-01-04",
+                "symbol": "000001.SZ",
+                "open": 10.4,
+                "high": 10.7,
+                "low": 10.1,
+                "close": 10.3,
+                "volume": 900.0,
+                "amount": 9000.0,
+            },
+            {
+                "trade_date": "2026-01-05",
+                "symbol": "000001.SZ",
+                "open": 10.3,
+                "high": 10.8,
+                "low": 10.2,
+                "close": 10.6,
+                "volume": 1300.0,
+                "amount": 13000.0,
+            },
         ]
     )
-    df.to_csv(symbol_dir / "000001.SZ_stock_daily.csv", index=False, encoding="utf-8")
+    # Atomic write to avoid any partial-read edge cases under heavy test load.
+    from zinfra.utils.atomic_file_writer import AtomicFileWriter
+
+    AtomicFileWriter.write_csv(df, symbol_dir / "000001.SZ_stock_daily.csv", index=False)
 
     engine = RealDailyBacktestEngine()
     cfg = EvaluationConfig(

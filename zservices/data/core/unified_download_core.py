@@ -10,6 +10,7 @@
 """
 
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -353,6 +354,38 @@ class UnifiedDataDownloadCore(UnifiedManager):
         rel_path = self._get_snapshot_rel_path(data_type=data_type, trade_date=trade_date_yyyymmdd)
         full_path = self.data_root / rel_path
 
+        def _allow_empty_snapshot(dt: DataType) -> bool:
+            # Event-driven snapshots: empty provider result can be a legitimate "no_data" day.
+            return dt in {DataType.DRAGON_TIGER_LIST, DataType.INSTITUTIONAL_FLOW}
+
+        def _empty_snapshot_df(dt: DataType, *, trade_date_yyyymmdd: str):
+            import pandas as pd
+
+            if dt == DataType.DRAGON_TIGER_LIST:
+                cols = [
+                    "trade_date",
+                    "ts_code",
+                    "name",
+                    "close",
+                    "pct_change",
+                    "turnover_rate",
+                    "amount",
+                    "l_sell",
+                    "l_buy",
+                    "l_amount",
+                    "net_amount",
+                    "net_rate",
+                    "amount_rate",
+                    "float_values",
+                    "reason",
+                ]
+                return pd.DataFrame(columns=cols)
+            if dt == DataType.INSTITUTIONAL_FLOW:
+                cols = ["ts_code", "trade_date", "price", "vol", "amount", "buyer", "seller"]
+                return pd.DataFrame(columns=cols)
+            # Fallback: keep it explicit to avoid silent schema drift.
+            return pd.DataFrame()
+
         try:
             # share_capital：不直接请求 API；复用 stock_fundamental 的 daily_basic 快照派生。
             # 约束：必须先存在同日的 fundamental snapshot，否则 fail-fast。
@@ -363,7 +396,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     start_time=start_time,
                 )
 
-            if full_path.exists() and not force:
+            # Treat 0-byte artifacts as missing to avoid "skipped but actually broken" false success.
+            if full_path.exists() and full_path.stat().st_size > 0 and not force:
                 return DownloadResult(
                     status=DownloadStatus.COMPLETED,
                     data_type=data_type.value,
@@ -387,6 +421,24 @@ class UnifiedDataDownloadCore(UnifiedManager):
             # empty file). This avoids downstream parse errors like
             # "No columns to parse from file" and prevents fake success.
             if df_raw is None or getattr(df_raw, "empty", True):
+                if _allow_empty_snapshot(data_type):
+                    # Facts-only: write a header-only snapshot to represent "no_data" explicitly.
+                    df = _empty_snapshot_df(data_type, trade_date_yyyymmdd=trade_date_yyyymmdd)
+                    full_path.parent.mkdir(parents=True, exist_ok=True)
+                    df.to_csv(full_path, index=False, encoding="utf-8")
+                    return DownloadResult(
+                        status=DownloadStatus.COMPLETED,
+                        data_type=data_type.value,
+                        total_symbols=1,
+                        completed_symbols=1,
+                        duration_seconds=(datetime.now() - start_time).total_seconds(),
+                        metadata={
+                            "relative_path": rel_path,
+                            "file_path": str(full_path),
+                            "record_count": 0,
+                            "no_data": True,
+                        },
+                    )
                 try:
                     if full_path.exists() and full_path.stat().st_size == 0:
                         full_path.unlink()
@@ -412,6 +464,23 @@ class UnifiedDataDownloadCore(UnifiedManager):
             if df is None or getattr(df, "empty", True) or len(getattr(df, "columns", [])) == 0:
                 # Normalization yielding no columns/rows is treated as a hard
                 # failure for snapshot SSOT types.
+                if _allow_empty_snapshot(data_type):
+                    df2 = _empty_snapshot_df(data_type, trade_date_yyyymmdd=trade_date_yyyymmdd)
+                    full_path.parent.mkdir(parents=True, exist_ok=True)
+                    df2.to_csv(full_path, index=False, encoding="utf-8")
+                    return DownloadResult(
+                        status=DownloadStatus.COMPLETED,
+                        data_type=data_type.value,
+                        total_symbols=1,
+                        completed_symbols=1,
+                        duration_seconds=(datetime.now() - start_time).total_seconds(),
+                        metadata={
+                            "relative_path": rel_path,
+                            "file_path": str(full_path),
+                            "record_count": 0,
+                            "no_data": True,
+                        },
+                    )
                 try:
                     if full_path.exists() and full_path.stat().st_size == 0:
                         full_path.unlink()
@@ -430,6 +499,101 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 )
             full_path.parent.mkdir(parents=True, exist_ok=True)
             df.to_csv(full_path, index=False, encoding="utf-8")
+
+            return DownloadResult(
+                status=DownloadStatus.COMPLETED,
+                data_type=data_type.value,
+                total_symbols=1,
+                completed_symbols=1,
+                duration_seconds=(datetime.now() - start_time).total_seconds(),
+                metadata={
+                    "relative_path": rel_path,
+                    "file_path": str(full_path),
+                    "record_count": int(len(df)),
+                },
+            )
+        except Exception as e:
+            return DownloadResult(
+                status=DownloadStatus.FAILED,
+                data_type=data_type.value,
+                total_symbols=1,
+                completed_symbols=0,
+                duration_seconds=(datetime.now() - start_time).total_seconds(),
+                error_message=str(e),
+            )
+
+    def download_period_snapshot(
+        self,
+        data_type: DataType,
+        *,
+        period: str,
+        symbols: list[str] | None = None,
+        force: bool = False,
+    ) -> DownloadResult:
+        """按报告期下载 period snapshot（例如季报财务指标）。"""
+        start_time = datetime.now()
+        period_yyyymmdd = str(period).replace("-", "").strip()
+        rel_path = self._get_period_rel_path(data_type=data_type, period=period_yyyymmdd)
+        full_path = self.data_root / rel_path
+
+        try:
+            if full_path.exists() and full_path.stat().st_size > 0 and not force:
+                return DownloadResult(
+                    status=DownloadStatus.COMPLETED,
+                    data_type=data_type.value,
+                    total_symbols=1,
+                    completed_symbols=1,
+                    duration_seconds=(datetime.now() - start_time).total_seconds(),
+                    metadata={
+                        "skipped": True,
+                        "relative_path": rel_path,
+                        "file_path": str(full_path),
+                        "record_count": 0,
+                    },
+                )
+
+            if symbols is None:
+                symbols = self._get_symbols(data_type=data_type, use_full_market=True)
+
+            df_raw = self.tushare_handler.download_period_snapshot(
+                data_type=data_type,
+                period=period_yyyymmdd,
+                symbols=symbols,
+            )
+            df = self._normalize_period_snapshot_df(
+                data_type=data_type,
+                df=df_raw,
+                period_yyyymmdd=period_yyyymmdd,
+            )
+
+            if df.empty:
+                raise RuntimeError(
+                    f"normalized period snapshot is empty/invalid: {data_type.value}/{period_yyyymmdd}"
+                )
+
+            full_path.parent.mkdir(parents=True, exist_ok=True)
+            if full_path.exists() and force:
+                try:
+                    full_path.unlink()
+                except Exception:
+                    pass
+            df.to_csv(full_path, index=False, encoding="utf-8")
+
+            try:
+                file_size_kb = round(full_path.stat().st_size / 1024.0, 2) if full_path.exists() else 0.0
+                self.metadata_manager.update_metadata(
+                    data_type=data_type,
+                    key=period_yyyymmdd,
+                    file_path=rel_path,
+                    start_date=period_yyyymmdd,
+                    end_date=period_yyyymmdd,
+                    record_count=int(len(df)),
+                    file_size_kb=file_size_kb,
+                    downloaded=True,
+                )
+                self.metadata_manager.save(data_type)
+            except Exception:
+                pass
 
             return DownloadResult(
                 status=DownloadStatus.COMPLETED,
@@ -636,7 +800,15 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
             # 删除同日期旧行（覆盖语义）
             if not existing.empty and date_col in existing.columns:
-                existing = existing[existing[date_col].astype(str) != str(date_value)]
+                # Historical symbol store may contain timestamp-like values (e.g. "2026-01-23 00:00:00")
+                # while date snapshots use date-only ("YYYY-MM-DD"). Normalize to date-only when possible
+                # to keep overwrite semantics idempotent and avoid accidental duplicates.
+                dv = str(date_value)
+                s = existing[date_col].astype(str)
+                if "-" in dv and len(dv) == 10:
+                    existing = existing[s.str.slice(0, 10) != dv]
+                else:
+                    existing = existing[s != dv]
 
             combined = pd.concat([existing, grp], ignore_index=True, copy=False)
 
@@ -650,8 +822,18 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
             # 排序：按 date_col（可转 datetime 则按时间排序）
             try:
-                dt = pd.to_datetime(combined[date_col], errors="coerce")
-                combined = combined.assign(_dt=dt).sort_values(by=["_dt"], kind="mergesort").drop(columns=["_dt"])
+                sdt = combined[date_col].astype(str)
+                # Mixed formats are common in historical symbol stores (YYYY-MM-DD vs YYYY-MM-DD HH:MM:SS).
+                # Slice to date-only when a dash-based date is detected to keep sorting stable.
+                if bool(getattr(sdt, "str", None)) and bool(sdt.str.contains("-", regex=False).any()):
+                    dt = pd.to_datetime(sdt.str.slice(0, 10), errors="coerce")
+                else:
+                    dt = pd.to_datetime(sdt, errors="coerce")
+                combined = (
+                    combined.assign(_dt=dt)
+                    .sort_values(by=["_dt"], kind="mergesort")
+                    .drop(columns=["_dt"])
+                )
             except Exception:
                 combined = combined.sort_values(by=[date_col], kind="mergesort")
 
@@ -775,7 +957,13 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     existing = pd.DataFrame()
 
                 if not existing.empty and date_col in existing.columns and batch_date_values:
-                    existing = existing[~existing[date_col].astype(str).isin(batch_date_values)]
+                    s = existing[date_col].astype(str)
+                    # See note in convert_date_snapshot_to_symbol_store: normalize timestamp-like values.
+                    if all(("-" in str(x) and len(str(x)) == 10) for x in batch_date_values):
+                        bv = set(str(x)[:10] for x in batch_date_values)
+                        existing = existing[~s.str.slice(0, 10).isin(bv)]
+                    else:
+                        existing = existing[~s.isin(batch_date_values)]
 
                 combined = pd.concat([existing, grp], ignore_index=True, copy=False)
 
@@ -789,7 +977,12 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
                 # 排序：按 date_col（可转 datetime 则按时间排序）
                 try:
-                    dt = pd.to_datetime(combined[date_col], errors="coerce")
+                    sdt = combined[date_col].astype(str)
+                    # Mixed formats are common in historical symbol stores (YYYY-MM-DD vs YYYY-MM-DD HH:MM:SS).
+                    if bool(getattr(sdt, "str", None)) and bool(sdt.str.contains("-", regex=False).any()):
+                        dt = pd.to_datetime(sdt.str.slice(0, 10), errors="coerce")
+                    else:
+                        dt = pd.to_datetime(sdt, errors="coerce")
                     combined = (
                         combined.assign(_dt=dt)
                         .sort_values(by=["_dt"], kind="mergesort")
@@ -826,17 +1019,39 @@ class UnifiedDataDownloadCore(UnifiedManager):
             return f"dragon_tiger/{trade_date}_dragon_tiger.csv"
         if data_type == DataType.INSTITUTIONAL_FLOW:
             return f"fund/institutional_flow/daily/{trade_date}_institutional_flow.csv"
+        if data_type == DataType.STK_LIMIT:
+            return f"stock/stk_limit/daily/{trade_date}_stk_limit.csv"
+        if data_type == DataType.SUSPEND:
+            return f"stock/suspend/daily/{trade_date}_suspend.csv"
+        if data_type == DataType.ADJ_FACTOR:
+            return f"stock/adj_factor/daily/{trade_date}_adj_factor.csv"
+        if data_type == DataType.MARGIN:
+            return f"stock/margin/daily/{trade_date}_margin.csv"
+        if data_type == DataType.THS_DAILY:
+            # SSOT: 同花顺板块日行情按日快照存储到 sector/ths_daily/daily/{YYYYMMDD}_ths_daily.csv
+            return f"sector/ths_daily/daily/{trade_date}_ths_daily.csv"
+        if data_type == DataType.MONEYFLOW_IND_THS:
+            return f"sector/moneyflow_ind_ths/daily/{trade_date}_moneyflow_ind_ths.csv"
+        if data_type == DataType.MONEYFLOW_CNT_THS:
+            return f"sector/moneyflow_cnt_ths/daily/{trade_date}_moneyflow_cnt_ths.csv"
         raise ValueError(f"unsupported snapshot data_type: {data_type}")
+
+    def _get_period_rel_path(self, *, data_type: DataType, period: str) -> str:
+        """period snapshot 的相对路径（相对于 data_root=/.../unified/raw）。"""
+        if data_type == DataType.FINA_INDICATOR:
+            return f"stock/fina_indicator/quarterly/{period}_fina_indicator.csv"
+        raise ValueError(f"unsupported period snapshot data_type: {data_type}")
 
     def _get_global_versioned_rel_path(self, *, data_type: DataType) -> str:
         version = datetime.now().strftime("%Y%m%d")
-        if data_type == DataType.STOCK_BASIC:
-            return f"stock/basic/stock_basic_{version}.csv"
         if data_type == DataType.MACRO:
             # Historical SSOT: macro snapshots are stored as
             # trad_data/unified/raw/macro/{YYYYMMDD}_macro.csv
             return f"macro/{version}_macro.csv"
-        return f"{data_type.value}/{data_type.value}_{version}.csv"
+
+        # SSOT: for all other global_versioned types, use unified_storage_layout subdir.
+        subdir = self._get_subdir(data_type)
+        return f"{subdir}/{data_type.value}_{version}.csv"
 
     @staticmethod
     def _normalize_snapshot_df(*, data_type: DataType, df, trade_date_yyyymmdd: str):
@@ -968,7 +1183,122 @@ class UnifiedDataDownloadCore(UnifiedManager):
             cols = ["ts_code", "trade_date", "price", "vol", "amount", "buyer", "seller"]
             return df[[c for c in cols if c in df.columns]]
 
+        if data_type == DataType.STK_LIMIT:
+            df = df.rename(columns={"ts_code": "symbol", "trade_date": "date"})
+            cols = ["symbol", "date", "up_limit", "down_limit"]
+            return df[[c for c in cols if c in df.columns]]
+
+        if data_type == DataType.SUSPEND:
+            df = df.rename(columns={"ts_code": "symbol", "trade_date": "date"})
+            cols = ["symbol", "date", "suspend_timing"]
+            return df[[c for c in cols if c in df.columns]]
+
+        if data_type == DataType.ADJ_FACTOR:
+            df = df.rename(columns={"ts_code": "symbol", "trade_date": "date"})
+            cols = ["symbol", "date", "adj_factor"]
+            return df[[c for c in cols if c in df.columns]]
+
+        if data_type == DataType.MARGIN:
+            df = df.rename(columns={
+                "ts_code": "symbol",
+                "trade_date": "date",
+                "rzye": "margin_balance",
+                "rqye": "short_balance",
+                "rzmre": "margin_buy",
+                "rqmcl": "short_sell",
+                "rzrqye": "total_balance",
+                "rqyl": "short_volume",
+            })
+            cols = ["symbol", "date", "margin_balance", "short_balance",
+                    "margin_buy", "short_sell", "total_balance", "short_volume"]
+            return df[[c for c in cols if c in df.columns]]
+
+        if data_type in {DataType.MONEYFLOW_IND_THS, DataType.MONEYFLOW_CNT_THS}:
+            if "trade_date" in df.columns:
+                td = pd.to_datetime(df["trade_date"].astype(str), errors="coerce")
+                df["trade_date"] = td.dt.strftime("%Y-%m-%d")
+            priority = [
+                "trade_date",
+                "ts_code",
+                "name",
+                "pct_change",
+                "close_price",
+                "net_amount",
+                "net_amount_rate",
+                "buy_elg_amount",
+                "sell_elg_amount",
+                "buy_lg_amount",
+                "sell_lg_amount",
+                "buy_md_amount",
+                "sell_md_amount",
+                "buy_sm_amount",
+                "sell_sm_amount",
+            ]
+            remaining = [c for c in df.columns if c not in priority]
+            return df[[c for c in priority if c in df.columns] + remaining]
+
+        if data_type == DataType.CYQ_PERF:
+            if "trade_date" in df.columns:
+                td = pd.to_datetime(df["trade_date"].astype(str), errors="coerce")
+                df["trade_date"] = td.dt.strftime("%Y-%m-%d")
+            priority = [
+                "trade_date",
+                "ts_code",
+                "his_low",
+                "his_high",
+                "cost_5pct",
+                "cost_15pct",
+                "cost_50pct",
+                "cost_85pct",
+                "cost_95pct",
+                "weight_avg",
+                "winner_rate",
+            ]
+            remaining = [c for c in df.columns if c not in priority]
+            return df[[c for c in priority if c in df.columns] + remaining]
+
         return df
+
+    @staticmethod
+    def _normalize_period_snapshot_df(*, data_type: DataType, df, period_yyyymmdd: str):
+        """将 provider 返回的 period snapshot DataFrame 归一到既有落盘口径（列名/列集合）。"""
+        import pandas as pd
+
+        if df is None or getattr(df, "empty", True):
+            return pd.DataFrame()
+
+        df = df.copy()
+
+        if data_type == DataType.FINA_INDICATOR:
+            # 约束：保留用于 PIT 对齐与特征工程的子集字段，避免文件膨胀。
+            df = df.rename(columns={"ts_code": "symbol"})
+            cols = [
+                "symbol",
+                "ann_date",
+                "end_date",
+                "roe",
+                "gross_margin",
+                "debt_to_assets",
+                "ocf_to_or",
+                "current_ratio",
+            ]
+            df = df[[c for c in cols if c in df.columns]]
+            # IMPORTANT: ann_date/end_date must be stable YYYYMMDD strings.
+            # Provider data may contain NaN which makes pandas infer float and write "20230425.0".
+            # Fix it at the source so PIT gating works and files are audit-friendly.
+            def _fmt_yyyymmdd(col: str) -> None:
+                if col not in df.columns:
+                    return
+                s = pd.to_numeric(df[col], errors="coerce").astype("Int64")
+                df[col] = s.map(lambda v: f"{int(v):08d}" if pd.notna(v) else "")
+
+            _fmt_yyyymmdd("ann_date")
+            _fmt_yyyymmdd("end_date")
+            if "symbol" in df.columns:
+                df["symbol"] = df["symbol"].astype(str)
+            return df
+
+        raise ValueError(f"unsupported period snapshot normalize: {data_type} period={period_yyyymmdd}")
 
     def _get_dual_storage_spec(self, data_type: DataType) -> dict[str, Any] | None:
         """双存储（date snapshot -> symbol 派生）规格定义。"""
@@ -1013,6 +1343,14 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 "date_col": "date",
                 "date_value": lambda td: td,
             }
+        if data_type == DataType.ADJ_FACTOR:
+            return {
+                "snapshot_rel_path": lambda td: f"stock/adj_factor/daily/{td}_adj_factor.csv",
+                "symbol_rel_path": lambda sym: f"stock/adj_factor/symbol/{sym}_adj_factor.csv",
+                "symbol_col": "symbol",
+                "date_col": "date",
+                "date_value": lambda td: td,
+            }
         return None
 
     def _list_snapshot_trade_dates(self, *, data_type: DataType, start_date: str, end_date: str) -> list[str]:
@@ -1037,6 +1375,24 @@ class UnifiedDataDownloadCore(UnifiedManager):
         elif data_type == DataType.ENHANCED_MONEY_FLOW:
             rel_dir = "fund/moneyflow"
             pat = re.compile(r"^(\d{8})_moneyflow\.csv$")
+        elif data_type == DataType.STK_LIMIT:
+            rel_dir = "stock/stk_limit/daily"
+            pat = re.compile(r"^(\d{8})_stk_limit\.csv$")
+        elif data_type == DataType.SUSPEND:
+            rel_dir = "stock/suspend/daily"
+            pat = re.compile(r"^(\d{8})_suspend\.csv$")
+        elif data_type == DataType.ADJ_FACTOR:
+            rel_dir = "stock/adj_factor/daily"
+            pat = re.compile(r"^(\d{8})_adj_factor\.csv$")
+        elif data_type == DataType.MARGIN:
+            rel_dir = "stock/margin/daily"
+            pat = re.compile(r"^(\d{8})_margin\.csv$")
+        elif data_type == DataType.MONEYFLOW_IND_THS:
+            rel_dir = "sector/moneyflow_ind_ths/daily"
+            pat = re.compile(r"^(\d{8})_moneyflow_ind_ths\.csv$")
+        elif data_type == DataType.MONEYFLOW_CNT_THS:
+            rel_dir = "sector/moneyflow_cnt_ths/daily"
+            pat = re.compile(r"^(\d{8})_moneyflow_cnt_ths\.csv$")
         else:
             return []
 
@@ -1080,6 +1436,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             start_date = date_range[0].strftime("%Y%m%d") if date_range else None
             end_date = date_range[1].strftime("%Y%m%d") if date_range else None
             trade_date = kwargs.get("trade_date")
+            storage_mode = self.metadata_manager._get_storage_mode(data_type)
 
             # 2. 调用 TushareDownloadHandler 下载数据
             df = self.tushare_handler.download(
@@ -1099,15 +1456,41 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     f"(业务层面无数据，非下载失败)"
                 )
                 # ===== 临时调试日志 END =====
-                self._update_metadata_no_data(data_type, symbol, start_date, end_date)
+                meta_key = self._coerce_metadata_key(
+                    data_type=data_type,
+                    symbol=symbol,
+                    trade_date=trade_date,
+                    file_path=None,
+                    storage_mode=storage_mode,
+                )
+                meta_start, meta_end = self._coerce_metadata_date_range(
+                    key=meta_key,
+                    start_date=start_date,
+                    end_date=end_date,
+                    storage_mode=storage_mode,
+                )
+                self._update_metadata_no_data(data_type, meta_key, meta_start, meta_end)
                 return
 
             # 4. 保存数据到文件
             file_path = self._save_data(data_type, symbol, df, trade_date)
 
             # 5. 更新元数据
+            meta_key = self._coerce_metadata_key(
+                data_type=data_type,
+                symbol=symbol,
+                trade_date=trade_date,
+                file_path=file_path,
+                storage_mode=storage_mode,
+            )
+            meta_start, meta_end = self._coerce_metadata_date_range(
+                key=meta_key,
+                start_date=start_date,
+                end_date=end_date,
+                storage_mode=storage_mode,
+            )
             self._update_metadata_with_data(
-                data_type, symbol, df, file_path, start_date, end_date
+                data_type, meta_key, df, file_path, meta_start, meta_end
             )
 
             # ===== 临时调试日志 START =====
@@ -1152,6 +1535,38 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         # 根据存储模式确定文件路径
         storage_mode = self.metadata_manager._get_storage_mode(data_type)
+
+        # Normalize schema for symbol-based stock daily SSOT:
+        # - Preflight tail-scan assumes the first column is a trade-date-like field and is non-empty.
+        # - Some provider paths may return `date` instead of `trade_date`; unify to `trade_date`.
+        if data_type == DataType.STOCK:
+            try:
+                import pandas as pd
+
+                if isinstance(df, pd.DataFrame) and not df.empty:
+                    if "trade_date" not in df.columns and "date" in df.columns:
+                        df = df.rename(columns={"date": "trade_date"})
+                    if "trade_date" in df.columns and "date" in df.columns:
+                        df["trade_date"] = df["trade_date"].fillna(df["date"])
+                        df = df.drop(columns=["date"])
+                    if "trade_date" in df.columns:
+                        # Provider results may be in descending order. Enforce ascending trade_date order
+                        # to match scheduler preflight assumptions (tail-scan reads the last row).
+                        td = pd.to_datetime(df["trade_date"].astype(str).str.strip(), errors="coerce")
+                        df = df.assign(trade_date=td.dt.strftime("%Y-%m-%d"))
+                        df = df.dropna(subset=["trade_date"])
+                        df = df.drop_duplicates(subset=["trade_date"], keep="last")
+                        df = (
+                            df.assign(_dt=pd.to_datetime(df["trade_date"], errors="coerce"))
+                            .sort_values(by=["_dt"], kind="mergesort")
+                            .drop(columns=["_dt"])
+                            .reset_index(drop=True)
+                        )
+                        cols = ["trade_date"] + [c for c in df.columns if c != "trade_date"]
+                        df = df[cols]
+            except Exception:
+                # Facts-only guardrail: do not fail the download on normalization best-effort.
+                pass
 
         if storage_mode == "symbol_based":
             # Symbol-based: {subdir}/{symbol}_{suffix}.csv
@@ -1217,7 +1632,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         import pandas as pd
 
         if existing_df is None or getattr(existing_df, "empty", True):
-            return new_df
+            existing_df = pd.DataFrame()
         if new_df is None or getattr(new_df, "empty", True):
             return existing_df
 
@@ -1263,30 +1678,85 @@ class UnifiedDataDownloadCore(UnifiedManager):
             return f"fund_flow_{trade_date}.csv"
         return f"{trade_date}_{UnifiedDataDownloadCore._get_file_suffix(data_type)}.csv"
 
+    @staticmethod
+    def _normalize_yyyymmdd(s: str | None) -> str | None:
+        v = str(s or "").strip()
+        if not v:
+            return None
+        v = v.replace("-", "")
+        if len(v) >= 8 and v[:8].isdigit():
+            return v[:8]
+        return None
+
+    @classmethod
+    def _coerce_metadata_key(
+        cls,
+        *,
+        data_type: DataType,
+        symbol: str,
+        trade_date: str | None,
+        file_path: str | None,
+        storage_mode: str,
+    ) -> str:
+        """将“下载调用的 symbol 参数”纠正为“元数据索引 key”。
+
+        约束：不改变业务语义；仅修复元数据索引的正确性与可观测性。
+        """
+        if storage_mode in {"date_based", "period_based"}:
+            td = cls._normalize_yyyymmdd(trade_date)
+            if td:
+                return td
+
+        if storage_mode == "global_versioned":
+            fp = str(file_path or "")
+            m = re.search(r"(\d{8})", fp)
+            if m:
+                return m.group(1)
+
+        return str(symbol)
+
+    @classmethod
+    def _coerce_metadata_date_range(
+        cls,
+        *,
+        key: str,
+        start_date: str | None,
+        end_date: str | None,
+        storage_mode: str,
+    ) -> tuple[str | None, str | None]:
+        """为不同 storage_mode 统一元数据的 start/end 口径。"""
+        if storage_mode in {"date_based", "period_based", "global_versioned"}:
+            k = cls._normalize_yyyymmdd(key)
+            if k:
+                return k, k
+        return start_date, end_date
+
     def _update_metadata_no_data(
         self,
         data_type: DataType,
-        symbol: str,
+        key: str,
         start_date: str | None,
         end_date: str | None
     ):
         """更新元数据（无数据场景）"""
         self.metadata_manager.update_metadata(
             data_type=data_type,
-            key=symbol,
+            key=key,
             file_path=None,
             start_date=start_date,
             end_date=end_date,
             record_count=0,
             file_size_kb=0,
-            downloaded=True
+            # 语义：无落盘文件时，不应标记为 downloaded=True（否则读侧会误以为“应有文件但缺失”）。
+            downloaded=False,
+            note="no_data_or_not_downloaded",
         )
         self.metadata_manager.save(data_type)
 
     def _update_metadata_with_data(
         self,
         data_type: DataType,
-        symbol: str,
+        key: str,
         df,
         file_path: str,
         start_date: str | None,
@@ -1316,7 +1786,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         self.metadata_manager.update_metadata(
             data_type=data_type,
-            key=symbol,
+            key=key,
             file_path=file_path,
             start_date=actual_start,
             end_date=actual_end,
@@ -1328,41 +1798,17 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
     def _get_subdir(self, data_type: DataType) -> str:
         """获取子目录名称"""
-        mapping = {
-            # 既有事实：stock 日线 per-symbol 落在 stock/stock_daily/symbol
-            DataType.STOCK: "stock/stock_daily/symbol",
-            DataType.INDEX_DAILY: "index/daily",
-            DataType.FUND_DATA: "fund/flow",
-            DataType.ENHANCED_MONEY_FLOW: "fund/moneyflow",  # 个股资金流（统一到 SSOT 枚举名）
-            DataType.STOCK_TECHNICAL: "stock/technical",
-            DataType.DRAGON_TIGER_LIST: "dragon_tiger",  # 修复：实际存储在顶级目录
-            # 既有事实：institutional_flow per-symbol 在 fund/institutional_flow/symbol
-            DataType.INSTITUTIONAL_FLOW: "fund/institutional_flow/symbol",
-            DataType.STOCK_FUNDAMENTAL: "stock/fundamental",
-            DataType.STOCK_BASIC: "stock/basic",
-            # share_capital per-symbol 文件落点：stock/share_capital/symbol
-            DataType.SHARE_CAPITAL: "stock/share_capital/symbol",
-            DataType.MACRO: "macro",  # 新增：宏观数据目录
-        }
-        return mapping.get(data_type, "unknown")
+        # SSOT：统一目录布局（避免多处重复 mapping 造成“脑裂路径”）
+        from zservices.data.core.unified_storage_layout import get_raw_subdir
+
+        return get_raw_subdir(data_type)
 
     @staticmethod
     def _get_file_suffix(data_type: DataType) -> str:
         """获取文件后缀名称"""
-        mapping = {
-            DataType.STOCK: "stock_daily",
-            DataType.INDEX_DAILY: "daily",
-            DataType.FUND_DATA: "flow",
-            DataType.ENHANCED_MONEY_FLOW: "moneyflow",  # 个股资金流文件后缀（统一到 SSOT 枚举名）
-            DataType.STOCK_TECHNICAL: "technical",
-            DataType.DRAGON_TIGER_LIST: "dragon_tiger",
-            DataType.INSTITUTIONAL_FLOW: "institutional_flow",  # 修复：实际文件后缀
-            DataType.STOCK_FUNDAMENTAL: "fundamental",
-            DataType.STOCK_BASIC: "basic",
-            DataType.SHARE_CAPITAL: "share_capital",
-            DataType.MACRO: "macro",  # 新增：宏观数据文件后缀
-        }
-        return mapping.get(data_type, "data")
+        from zservices.data.core.unified_storage_layout import get_file_suffix
+
+        return get_file_suffix(data_type)
 
     # ==================== 数据验证 ====================
 

@@ -81,17 +81,16 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
         "use_full_market": False,
         "description": "触发 Trader 级 RL 训练任务",
     },
-    # AutoGen 冠军策略刷新（evidence lane；只写 SSOT，不改变生产交易语义）
-    DataUpdateTaskType.AUTOGEN_CHAMPION_REFRESH: {
-        "data_type": "autogen",
-        "use_full_market": False,
-        "description": "AutoGen 冠军策略刷新（facts-only artifacts）",
-    },
     # MarketEnv 模型训练任务（通过调度触发市场环境模型离线训练）
     DataUpdateTaskType.MARKET_ENV_TRAINING: {
         "data_type": "index_daily",
         "use_full_market": False,
         "description": "触发 MarketEnv 模型离线训练任务",
+    },
+    DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER: {
+        "data_type": "trainer",
+        "use_full_market": False,
+        "description": "触发 training_schedule.json 周训练任务编排",
     },
     # MoE 选股器训练任务（通过调度触发 MoE 训练运行时）
     DataUpdateTaskType.MOE_TRAINING: {
@@ -123,11 +122,42 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
         "use_full_market": False,
         "description": "TradeGate 离线对照证据生成（A/B 历史事实回放）",
     },
+    DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "Team Gate 长窗 apply/off 对照证据生成（sandbox-only, facts-only）",
+    },
+    DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "PositionSizing 模式离线对照证据生成（facts-only）",
+    },
+    DataUpdateTaskType.EXIT_POLICY_OFFLINE_COMPARE: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "ExitPolicy 离线对照证据生成（facts-only）",
+    },
+    DataUpdateTaskType.PHASE0_OFFLINE_COMPARE: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "Phase0 离线对照证据生成（facts-only）",
+    },
+    DataUpdateTaskType.TRADING_POLICY_TUNING_BATCH: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "TradingPolicy 调参批量证据生成（facts-only）",
+    },
     # 选股 MoE shadow 周对照证据任务：补齐历史事实并生成周对照报告（facts-only, offline）
     DataUpdateTaskType.STOCK_SELECTION_MOE_WEEKLY_COMPARE: {
         "data_type": "governance",
         "use_full_market": False,
         "description": "选股 MoE shadow 周对照证据生成（facts-only, offline）",
+    },
+    # 周评审一键治理产物：汇总 MarketEnv 校准策略 + Walk-forward 治理统计 + TradingPolicy tuning（facts-only）
+    DataUpdateTaskType.WEEKLY_GOVERNANCE_REVIEW: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "周评审一键治理产物生成（facts-only, monitoring-only）",
     },
 }
 

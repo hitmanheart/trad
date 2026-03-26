@@ -63,7 +63,7 @@
 **状态：完成**
 
 **修改文件：**
-1. `trad_data/metadata/unified_data_meta_manager.py` - 更新 DataType 导入路径
+1. `trad_data/metadata/unified_data_meta_manager.py` - 更新 DataType 导入路径（历史：该目录已退役删除；现使用 `zservices/data/core/metadata_manager.py`）
 
 **发现问题：**
 - `news/examples/market_state_integration_demo.py` 引用 `MarketRegime`，但该枚举不存在（历史遗留代码）

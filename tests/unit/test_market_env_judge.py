@@ -23,11 +23,17 @@ from share.contracts.market_env_contracts import (
 from share.types.business_types import TraderType
 from share.types.market_environment_types import (
     MarketEnvironment,
+    MarketStateFeatures,
     TrendDirection,
     VolatilityState,
 )
 from tests.base import BaseTestCase
 from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
+from zservices.market_env.model_feature_contract import (
+    MARKET_ENV_ACTIVE_FEATURE_PROFILE,
+    MARKET_ENV_MODEL_FEATURE_NAMES,
+    normalize_market_env_feature_profile,
+)
 
 
 class TestMarketEnvJudgeService(BaseTestCase):
@@ -42,9 +48,8 @@ class TestMarketEnvJudgeService(BaseTestCase):
 
         # 创建测试数据
         self.test_index_data = self._create_test_index_data()
-        self.test_concept_data = self._create_test_concept_data()
+        self.test_sector_daily_data = self._create_test_sector_daily_data()
         self.test_macro_data = self._create_test_macro_data()
-        self.test_industry_data = self._create_test_industry_data()
 
         # 创建简单的测试数据用于基本测试
         self.index_data = pd.DataFrame(
@@ -79,21 +84,21 @@ class TestMarketEnvJudgeService(BaseTestCase):
             index=dates,
         )
 
-    def _create_test_concept_data(self) -> pd.DataFrame:
-        """创建测试概念数据"""
+    def _create_test_sector_daily_data(self) -> pd.DataFrame:
+        """创建测试板块日行情数据（ths_daily 口径）。"""
         dates = pd.date_range("2024-01-01", periods=30, freq="D")
-        concepts = ["AI概念", "新能源", "半导体"]
+        ts_codes = ["885001.TI", "885002.TI", "885003.TI"]
 
         data = []
         for date in dates:
-            for concept in concepts:
+            for ts_code in ts_codes:
                 data.append(
                     {
                         "trade_date": date.strftime("%Y%m%d"),
-                        "concept_name": concept,
+                        "ts_code": ts_code,
                         "close": np.random.uniform(50, 150),
-                        "pct_chg": np.random.normal(0, 3),
-                        "volume": np.random.normal(500000, 100000),
+                        "pct_change": np.random.normal(0, 3),
+                        "vol": np.random.normal(500000, 100000),
                     }
                 )
 
@@ -117,33 +122,12 @@ class TestMarketEnvJudgeService(BaseTestCase):
 
         return pd.DataFrame(data)
 
-    def _create_test_industry_data(self) -> pd.DataFrame:
-        """创建测试行业数据"""
-        dates = pd.date_range("2024-01-01", periods=30, freq="D")
-        industries = ["银行", "地产", "科技"]
-
-        data = []
-        for date in dates:
-            for industry in industries:
-                data.append(
-                    {
-                        "trade_date": date.strftime("%Y%m%d"),
-                        "industry_name": industry,
-                        "close": np.random.uniform(80, 120),
-                        "pct_chg": np.random.normal(0, 2),
-                        "volume": np.random.normal(800000, 150000),
-                    }
-                )
-
-        return pd.DataFrame(data)
-
     def test_judge_market_state_normal_case(self):
         """测试正常情况下的市场状态判断"""
         result = self.service.judge_market_state(
             index_data=self.index_data,
-            concept_data=self.test_concept_data,
+            sector_daily_data=self.test_sector_daily_data,
             macro_data=self.test_macro_data,
-            industry_data=self.test_industry_data,
         )
 
         # 验证返回类型
@@ -168,6 +152,71 @@ class TestMarketEnvJudgeService(BaseTestCase):
         # 验证概率分布
         total_prob = sum(result.probability_distribution.values())
         assert 0.99 <= total_prob <= 1.01  # 允许浮点误差
+
+    def test_normalize_market_env_feature_profile_always_returns_active_profile(self):
+        assert normalize_market_env_feature_profile(None) == str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
+        assert normalize_market_env_feature_profile("baseline_v1") == str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
+        assert normalize_market_env_feature_profile("expanded_v1") == str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
+
+    def test_load_model_sets_active_profile_for_supported_model(self):
+        class _Scaler:
+            n_features_in_ = len(MARKET_ENV_MODEL_FEATURE_NAMES)
+
+        def _fake_load_model(_path: str):
+            self.service.ml_model.feature_names = list(MARKET_ENV_MODEL_FEATURE_NAMES)
+            self.service.ml_model.scaler = _Scaler()
+            self.service.ml_model.is_trained = True
+
+        self.service.config.model_feature_profile = "baseline_v1"
+        self.service.ml_model.load_model = _fake_load_model  # type: ignore[method-assign]
+
+        ok = self.service.load_model("dummy.pkl", version="legacy_v1")
+
+        assert ok is True
+        assert self.service.config.model_feature_profile == str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
+
+    def test_load_model_rejects_legacy_profile_model(self):
+        class _Scaler:
+            n_features_in_ = 7
+
+        def _fake_load_model(_path: str):
+            self.service.ml_model.feature_names = []
+            self.service.ml_model.scaler = _Scaler()
+            self.service.ml_model.is_trained = True
+
+        self.service.ml_model.load_model = _fake_load_model  # type: ignore[method-assign]
+
+        ok = self.service.load_model("legacy_baseline.pkl", version="legacy_v1")
+
+        assert ok is False
+
+    def test_analyze_trend_uses_multiple_signals(self):
+        direction, strength = self.service._analyze_trend(  # noqa: SLF001
+            MarketStateFeatures(
+                rsi=74.0,
+                macd=0.45,
+                bollinger_position=0.08,
+                volume_trend=0.12,
+            )
+        )
+
+        assert direction == TrendDirection.UPWARD
+        assert strength > 0.1
+
+    def test_fallback_prediction_reads_market_state_features_directly(self):
+        out = self.service._fallback_prediction(  # noqa: SLF001
+            MarketStateFeatures(
+                rsi=76.0,
+                macd=0.4,
+                bollinger_position=0.09,
+                volume_trend=0.1,
+                historical_volatility=0.12,
+                parkinson_volatility=0.11,
+            )
+        )
+
+        assert out["trend_direction"] == TrendDirection.UPWARD
+        assert out["volatility_state"] in {VolatilityState.LOW, VolatilityState.MEDIUM}
 
     def test_judge_market_state_with_timestamp(self):
         """测试带时间戳的市场状态判断"""
@@ -370,16 +419,15 @@ class TestMarketEnvJudgeService(BaseTestCase):
         """测试错误处理的健壮性"""
         # 测试各种异常情况
         test_cases = [
-            (None, None, None, None),  # 全部为None
-            (pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame()),  # 空DataFrame
+            (None, None, None),  # 全部为None
+            (pd.DataFrame(), pd.DataFrame(), pd.DataFrame()),  # 空DataFrame
         ]
 
-        for index_data, concept_data, macro_data, industry_data in test_cases:
+        for index_data, sector_daily_data, macro_data in test_cases:
             result = self.service.judge_market_state(
                 index_data=index_data,
-                concept_data=concept_data,
+                sector_daily_data=sector_daily_data,
                 macro_data=macro_data,
-                industry_data=industry_data,
             )
 
             # 所有情况都应该返回有效的默认结果

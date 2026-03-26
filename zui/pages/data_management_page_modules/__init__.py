@@ -15,9 +15,6 @@ from zui.pages.data_management_page_modules.download_business_logic import (
     get_stock_symbols_for_download,
 )
 from zui.pages.data_management_page_modules.news_tab_renderer import render_news_tab
-from zui.pages.data_management_page_modules.overview_tab_renderer import (
-    render_overview_tab,
-)
 from zui.pages.data_management_page_modules.simplified_download_tab import (
     render_simplified_download_tab,
 )
@@ -27,7 +24,6 @@ from zui.pages.data_management_page_modules.statistics_tab_renderer import (
 
 __all__ = [
     "render_simplified_download_tab",
-    "render_overview_tab",
     "render_news_tab",
     "render_statistics_tab",
     "render_config_tab",

@@ -105,7 +105,67 @@ class DynamicParameterAdjuster:
         :param current_data: 当前的市场数据, 用于判断市场环境.
         :return: 建议的策略参数字典.
         """
-        market_state, confidence, _ = self.market_judge.judge_market_state(current_data)
+        # 兼容多版本 MarketEnvJudge 接口：
+        # - 新接口（SSOT）：返回 MarketEnvironmentScore(environment/confidence/probability_distribution/...)
+        # - 旧接口：返回 (market_state, confidence, probability_distribution/extra)
+        raw = self.market_judge.judge_market_state(current_data)
+
+        market_state: str = "unknown"
+        confidence: float = 0.0
+        prob_dist: dict[str, float] = {}
+
+        # 1) tuple/list legacy shape
+        if isinstance(raw, (tuple, list)):
+            if len(raw) >= 1:
+                market_state = str(raw[0])
+            if len(raw) >= 2:
+                try:
+                    confidence = float(raw[1])
+                except Exception:
+                    confidence = 0.0
+            if len(raw) >= 3 and isinstance(raw[2], dict):
+                try:
+                    prob_dist = {str(k): float(v) for k, v in raw[2].items()}
+                except Exception:
+                    prob_dist = {}
+        # 2) dict-like
+        elif isinstance(raw, dict):
+            market_state = str(raw.get("environment") or raw.get("market_state") or market_state)
+            try:
+                confidence = float(raw.get("confidence") or confidence)
+            except Exception:
+                confidence = confidence
+            if isinstance(raw.get("probability_distribution"), dict):
+                try:
+                    prob_dist = {str(k): float(v) for k, v in raw["probability_distribution"].items()}
+                except Exception:
+                    prob_dist = {}
+        # 3) MarketEnvironmentScore-like object
+        else:
+            env = getattr(raw, "environment", None)
+            market_state = str(getattr(env, "value", env) or market_state)
+            try:
+                confidence = float(getattr(raw, "confidence", confidence))
+            except Exception:
+                confidence = confidence
+            dist = getattr(raw, "probability_distribution", None)
+            if isinstance(dist, dict):
+                try:
+                    prob_dist = {str(getattr(k, "value", k)): float(v) for k, v in dist.items()}
+                except Exception:
+                    prob_dist = {}
+
+        # M2: 当有概率分布时，以“最大概率状态”作为主状态（避免丢弃不确定性来源）。
+        if prob_dist:
+            try:
+                top_state = max(prob_dist.items(), key=lambda kv: float(kv[1]))[0]
+                if top_state:
+                    market_state = str(top_state)
+                # 如果 confidence 非法/缺失，则用 top_prob 兜底（facts-only）
+                if not (confidence == confidence) or confidence < 0.0:
+                    confidence = float(prob_dist.get(top_state) or 0.0)
+            except Exception:
+                pass
 
         # 根据市场状态调整风险参数
         if self.risk_manager:

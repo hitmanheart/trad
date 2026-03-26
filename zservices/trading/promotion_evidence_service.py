@@ -96,11 +96,20 @@ def _read_paper_trading_feedback_gate(*, path: Path) -> dict[str, Any]:
         "generated_at": obj.get("generated_at"),
         "window_end": paper.get("window_end"),
         "plan_coverage_ratio": summ.get("plan_coverage_ratio"),
+        "plan_coverage_ratio_recent_60d": summ.get("plan_coverage_ratio_recent_60d"),
         "portfolio_days": summ.get("portfolio_days"),
         "metrics_basic_success": mb.get("success"),
         "paper_last_status": paper.get("paper_status"),
         "paper_last_reasons": paper.get("reasons") if isinstance(paper.get("reasons"), list) else [],
     }
+    cov_recent = out.get("plan_coverage_ratio_recent_60d")
+    cov_full = out.get("plan_coverage_ratio")
+    if cov_recent is not None:
+        out["plan_coverage_ratio_used"] = cov_recent
+        out["plan_coverage_ratio_source"] = "recent_60d"
+    else:
+        out["plan_coverage_ratio_used"] = cov_full
+        out["plan_coverage_ratio_source"] = "full_history"
     return out
 
 
@@ -120,6 +129,29 @@ def _safe_int(x: Any) -> int | None:
         return int(x)
     except Exception:
         return None
+
+
+def _fmt_pct_short(value: Any) -> str:
+    try:
+        if value is None:
+            return "N/A"
+        return f"{float(value) * 100.0:.1f}%"
+    except Exception:
+        return "N/A"
+
+
+def _describe_compare_delta(label: str, value: float | None) -> str:
+    try:
+        if value is None:
+            return f"{label}=N/A"
+        delta = float(value)
+    except Exception:
+        return f"{label}=N/A"
+    if abs(delta) < 1e-12:
+        return f"{label}持平0.0%"
+    if delta > 0.0:
+        return f"{label}多{_fmt_pct_short(delta)}"
+    return f"{label}少{_fmt_pct_short(abs(delta))}"
 
 
 def _sorted_top_counts(d: dict[str, int], *, limit: int = 10) -> list[dict[str, Any]]:
@@ -155,6 +187,33 @@ def _categorize_rejection_reason(reason: str) -> str:
     return "other"
 
 
+def describe_execution_sanity_scope_caption() -> str:
+    return "这里只看离线评估窗口内的执行与拒单事实，不等同于某一天的交易计划事实。"
+
+
+
+def humanize_rejection_reason_category(category: str) -> str:
+    key = str(category or "").strip().lower()
+    if key == "cash":
+        return "资金不足/现金受限"
+    if key == "t_plus_1":
+        return "T+1 锁仓不可卖"
+    if key == "lot_size":
+        return "A 股一手约束"
+    if key == "price_limit":
+        return "涨跌停价格限制"
+    if key == "position":
+        return "持仓不足/不可卖"
+    if key == "invalid_order":
+        return "订单参数无效"
+    if key == "unknown":
+        return "未知拒单原因"
+    if key == "other":
+        return "其他拒单原因"
+    return str(category or "").strip() or "未知拒单原因"
+
+
+
 def _aggregate_rejection_reason_categories(rejection_reasons: dict[str, int]) -> dict[str, int]:
     out: dict[str, int] = {}
     for k, v in (rejection_reasons or {}).items():
@@ -184,23 +243,17 @@ class TraderCompareRow:
     horizon_used: int | None
     cand_ret: float | None
     gov_ret: float | None
-    autogen_preview_ret: float | None
     eq_ret: float | None
     gov_minus_cand_ret: float | None
     gov_minus_eq_ret: float | None
     cand_minus_eq_ret: float | None
-    autogen_preview_minus_cand_ret: float | None
-    autogen_preview_minus_eq_ret: float | None
     # B-line (monitoring-only): unified fitness score derived from evidence metrics.
     cand_fitness: float | None
     gov_fitness: float | None
-    autogen_preview_fitness: float | None
     eq_fitness: float | None
     gov_minus_cand_fitness: float | None
     gov_minus_eq_fitness: float | None
     cand_minus_eq_fitness: float | None
-    autogen_preview_minus_cand_fitness: float | None
-    autogen_preview_minus_eq_fitness: float | None
     reason: str
 
 
@@ -403,6 +456,413 @@ def _compute_execution_sanity(
     }
 
 
+
+def _trader_held_add_label(trader_type: str) -> str:
+    return {
+        "explorer": "探索席位",
+        "trend": "趋势席位",
+        "opportunistic": "机会席位",
+    }.get(str(trader_type or "").strip().lower(), str(trader_type or "未知席位").strip() or "未知席位")
+
+
+def _select_latest_reports_by_window_end(reports: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _sort_key(r: dict[str, Any]) -> tuple[str, str]:
+        return (str(r.get("window_end") or ""), str(r.get("_path") or ""))
+
+    def _try_parse_generated_at(r: dict[str, Any]) -> datetime | None:
+        try:
+            s = str(r.get("generated_at") or "").strip()
+            if not s:
+                return None
+            return datetime.fromisoformat(s.replace("Z", "+00:00"))
+        except Exception:
+            return None
+
+    raw_ordered = sorted([r for r in reports if isinstance(r, dict)], key=_sort_key)
+    by_window_end: dict[str, dict[str, Any]] = {}
+    for rep in raw_ordered:
+        we = str(rep.get("window_end") or "").strip()
+        if not we:
+            continue
+        prev = by_window_end.get(we)
+        if prev is None:
+            by_window_end[we] = rep
+            continue
+        t_new = _try_parse_generated_at(rep)
+        t_old = _try_parse_generated_at(prev)
+        if t_new is not None and t_old is not None:
+            if t_new > t_old:
+                by_window_end[we] = rep
+            continue
+        if t_new is not None and t_old is None:
+            by_window_end[we] = rep
+            continue
+        if t_new is None and t_old is None and str(rep.get("_path") or "") > str(prev.get("_path") or ""):
+            by_window_end[we] = rep
+
+    return sorted(by_window_end.values(), key=_sort_key)
+
+
+def _summarize_held_add_compare_windows(
+    *,
+    reports: list[dict[str, Any]],
+    trader_type: str,
+    preferred_horizon: int,
+) -> dict[str, Any]:
+    required_windows = 3
+    required_positive_windows = 2
+    ordered = _select_latest_reports_by_window_end(reports)
+    compare_ready_windows = 0
+    positive_delta_windows = 0
+    recent_windows: list[dict[str, Any]] = []
+
+    for rep in ordered:
+        results = rep.get("results")
+        if not isinstance(results, dict):
+            continue
+        h_used, item = _pick_metrics(results=results, trader_type=str(trader_type or ""), preferred_horizon=int(preferred_horizon))
+        if not isinstance(item, dict):
+            continue
+
+        cand = _extract_metrics(item, block_key="candidate")
+        eq = _extract_eq_metrics(item)
+        diag = _extract_execution_diagnostics(item, block_key="candidate")
+        cost = diag.get("cost") if isinstance(diag, dict) and isinstance(diag.get("cost"), dict) else {}
+        exp = _extract_metrics(item, block_key="candidate_held_add_experiment")
+        exp_diag = _extract_execution_diagnostics(item, block_key="candidate_held_add_experiment")
+        exp_cost = exp_diag.get("cost") if isinstance(exp_diag, dict) and isinstance(exp_diag.get("cost"), dict) else {}
+
+        current_drawdown = _safe_float(cand.get("max_drawdown")) if isinstance(cand, dict) else None
+        current_turnover = _safe_float(cost.get("turnover")) if isinstance(cost, dict) else None
+        cand_ret = _safe_float(cand.get("total_return")) if isinstance(cand, dict) and bool(cand.get("success")) else None
+        eq_ret = _safe_float(eq.get("total_return")) if isinstance(eq, dict) and bool(eq.get("success")) else None
+        exp_ret = _safe_float(exp.get("total_return")) if isinstance(exp, dict) and bool(exp.get("success")) else None
+        exp_drawdown = _safe_float(exp.get("max_drawdown")) if isinstance(exp, dict) and bool(exp.get("success")) else None
+        exp_turnover = _safe_float(exp_cost.get("turnover")) if isinstance(exp_cost, dict) else None
+
+        compare_ready = all(
+            value is not None
+            for value in (cand_ret, eq_ret, exp_ret, current_drawdown, current_turnover, exp_drawdown, exp_turnover)
+        )
+        row: dict[str, Any] = {
+            "window_end": str(rep.get("window_end") or "").strip() or None,
+            "horizon_used": h_used,
+            "compare_ready": bool(compare_ready),
+        }
+        if compare_ready:
+            delta_vs_equal_weight = float(cand_ret - eq_ret)
+            delta_vs_current = float(exp_ret - cand_ret)
+            max_drawdown_worsen = float(abs(float(exp_drawdown)) - abs(float(current_drawdown)))
+            turnover_worsen = float(float(exp_turnover) - float(current_turnover))
+            risk_gate_status = "risk_within_limits"
+            if float(max_drawdown_worsen) > 0.10 or float(turnover_worsen) > 0.20:
+                risk_gate_status = "risk_limit_breached"
+            business_compare_status = "better_or_equal" if float(exp_ret) + 1e-12 >= float(cand_ret) else "worse_than_current"
+            compare_ready_windows += 1
+            if float(delta_vs_equal_weight) > 0.0:
+                positive_delta_windows += 1
+            row.update(
+                {
+                    "delta_vs_equal_weight": delta_vs_equal_weight,
+                    "delta_vs_current_trader": delta_vs_current,
+                    "max_drawdown_worsen": max_drawdown_worsen,
+                    "turnover_worsen": turnover_worsen,
+                    "risk_gate_status": risk_gate_status,
+                    "business_compare_status": business_compare_status,
+                }
+            )
+        recent_windows.append(row)
+
+    status = "ready"
+    summary = f"多窗口对照已就绪：完整窗口 {int(compare_ready_windows)}/{int(required_windows)}，跑赢 equal_weight 窗口 {int(positive_delta_windows)}/{int(required_windows)}"
+    if int(compare_ready_windows) < int(required_windows):
+        status = "insufficient_compare_windows"
+        summary = f"多窗口对照仍不足：完整窗口 {int(compare_ready_windows)}/{int(required_windows)}"
+    elif int(positive_delta_windows) < int(required_positive_windows):
+        status = "insufficient_positive_windows"
+        summary = f"多窗口胜出仍不足：跑赢 equal_weight 窗口 {int(positive_delta_windows)}/{int(required_windows)}"
+
+    return {
+        "facts_only": True,
+        "project_compare_status": str(status),
+        "project_compare_ready_windows": int(compare_ready_windows),
+        "project_compare_positive_delta_windows": int(positive_delta_windows),
+        "project_compare_required_windows": int(required_windows),
+        "project_compare_required_positive_windows": int(required_positive_windows),
+        "project_compare_summary": str(summary),
+        "project_compare_recent_windows": list(recent_windows[-5:]),
+    }
+
+
+
+def _build_trader_held_add_gate(
+    *,
+    trader_type: str,
+    results: dict[str, Any],
+    preferred_horizon: int,
+    window_end: str | None,
+    weekly_evidence_sources: dict[str, Any],
+    recommendation: dict[str, Any],
+    execution_sanity: dict[str, Any],
+    trader_evidence_window_end: dict[str, Any],
+    history_reports: list[dict[str, Any]],
+) -> dict[str, Any]:
+    trader_key = str(trader_type or "").strip().lower()
+    trader_label = _trader_held_add_label(trader_key)
+    required_windows = 3
+    required_trading_days = 60
+    real_weekly = int(weekly_evidence_sources.get("real_weekly_unique_window_ends") or 0)
+    unique_windows = int(weekly_evidence_sources.get("unique_window_ends_total") or 0)
+    sample_gate_status = "project_level_ready"
+    if real_weekly < required_windows:
+        sample_gate_status = "insufficient_project_windows"
+    elif int(preferred_horizon or 0) < required_trading_days:
+        sample_gate_status = "insufficient_project_horizon"
+
+    h_used, item = _pick_metrics(results=results, trader_type=trader_key, preferred_horizon=int(preferred_horizon))
+    cand = _extract_metrics(item, block_key="candidate") if isinstance(item, dict) else None
+    eq = _extract_eq_metrics(item) if isinstance(item, dict) else None
+    diag = _extract_execution_diagnostics(item, block_key="candidate") if isinstance(item, dict) else None
+    cost = diag.get("cost") if isinstance(diag, dict) and isinstance(diag.get("cost"), dict) else {}
+    exp = _extract_metrics(item, block_key="candidate_held_add_experiment") if isinstance(item, dict) else None
+    exp_diag = _extract_execution_diagnostics(item, block_key="candidate_held_add_experiment") if isinstance(item, dict) else None
+    exp_cost = exp_diag.get("cost") if isinstance(exp_diag, dict) and isinstance(exp_diag.get("cost"), dict) else {}
+    current_drawdown = _safe_float(cand.get("max_drawdown")) if isinstance(cand, dict) else None
+    current_turnover = _safe_float(cost.get("turnover")) if isinstance(cost, dict) else None
+    cand_ret = _safe_float(cand.get("total_return")) if isinstance(cand, dict) and bool(cand.get("success")) else None
+    eq_ret = _safe_float(eq.get("total_return")) if isinstance(eq, dict) and bool(eq.get("success")) else None
+    exp_ret = _safe_float(exp.get("total_return")) if isinstance(exp, dict) and bool(exp.get("success")) else None
+    exp_drawdown = _safe_float(exp.get("max_drawdown")) if isinstance(exp, dict) and bool(exp.get("success")) else None
+    exp_turnover = _safe_float(exp_cost.get("turnover")) if isinstance(exp_cost, dict) else None
+    delta = float(cand_ret - eq_ret) if cand_ret is not None and eq_ret is not None else None
+    delta_vs_current = float(exp_ret - cand_ret) if exp_ret is not None and cand_ret is not None else None
+    max_drawdown_worsen = (
+        float(abs(float(exp_drawdown)) - abs(float(current_drawdown)))
+        if exp_drawdown is not None and current_drawdown is not None
+        else None
+    )
+    turnover_worsen = (
+        float(float(exp_turnover) - float(current_turnover))
+        if exp_turnover is not None and current_turnover is not None
+        else None
+    )
+    exec_by_trader = execution_sanity.get("by_trader") if isinstance(execution_sanity.get("by_trader"), dict) else {}
+    trader_exec_row = exec_by_trader.get(trader_key) if isinstance(exec_by_trader.get(trader_key), dict) else {}
+    trader_evidence = trader_evidence_window_end.get(trader_key) if isinstance(trader_evidence_window_end.get(trader_key), dict) else {}
+    project_compare = _summarize_held_add_compare_windows(
+        reports=history_reports,
+        trader_type=trader_key,
+        preferred_horizon=int(preferred_horizon),
+    )
+
+    risk_gate_status = "baseline_compare_missing"
+    business_compare_status = "baseline_compare_missing"
+    experiment_metrics_status = "missing"
+    if isinstance(item, dict) and isinstance(item.get("candidate_held_add_experiment"), dict) and item.get("candidate_held_add_experiment"):
+        experiment_metrics_status = "incomplete"
+        if exp_ret is not None and exp_drawdown is not None and exp_turnover is not None and current_drawdown is not None and current_turnover is not None and cand_ret is not None:
+            experiment_metrics_status = "ready"
+            risk_gate_status = "risk_within_limits"
+            if (max_drawdown_worsen is not None and float(max_drawdown_worsen) > 0.10) or (turnover_worsen is not None and float(turnover_worsen) > 0.20):
+                risk_gate_status = "risk_limit_breached"
+            business_compare_status = "better_or_equal" if float(exp_ret) + 1e-12 >= float(cand_ret) else "worse_than_current"
+        else:
+            risk_gate_status = "baseline_compare_incomplete"
+            business_compare_status = "compare_metrics_missing"
+
+    compare_summary = f"实验对照缺失：{trader_key} 最小收益对照未齐"
+    if not isinstance(item, dict) or cand_ret is None or eq_ret is None:
+        compare_summary = f"实验对照缺失：{trader_key} 最小收益对照未齐"
+    elif not (
+        isinstance(item, dict)
+        and isinstance(item.get("candidate_held_add_experiment"), dict)
+        and item.get("candidate_held_add_experiment")
+    ):
+        compare_summary = "实验对照缺失：还没有 held_add 基线风险对照"
+    elif experiment_metrics_status != "ready":
+        compare_summary = "实验对照未齐：缺收益/回撤/换手完整对照"
+    else:
+        compare_summary = (
+            f"实验收益={_fmt_pct_short(exp_ret)} | 当前收益={_fmt_pct_short(cand_ret)} | "
+            f"{_describe_compare_delta('回撤', max_drawdown_worsen)} | {_describe_compare_delta('换手', turnover_worsen)}"
+        )
+
+    out = {
+        "facts_only": True,
+        "scope": f"{trader_key}_held_add_c2",
+        "preferred_horizon": int(preferred_horizon),
+        "window_end": str(window_end or "") or None,
+        "required_windows": int(required_windows),
+        "required_trading_days": int(required_trading_days),
+        "observed_project_real_weekly_windows": int(real_weekly),
+        "observed_project_unique_windows": int(unique_windows),
+        "sample_gate_status": str(sample_gate_status),
+        "risk_gate_status": str(risk_gate_status),
+        "business_compare_status": str(business_compare_status),
+        "experiment_metrics_status": str(experiment_metrics_status),
+        "max_drawdown_worsen_limit": 0.10,
+        "turnover_worsen_limit": 0.20,
+        "current_window_max_drawdown": current_drawdown,
+        "current_window_turnover": current_turnover,
+        "candidate_total_return": cand_ret,
+        "equal_weight_total_return": eq_ret,
+        "delta_vs_equal_weight": delta,
+        "experiment_total_return": exp_ret,
+        "experiment_max_drawdown": exp_drawdown,
+        "experiment_turnover": exp_turnover,
+        "delta_vs_current_trader": delta_vs_current,
+        "max_drawdown_worsen": max_drawdown_worsen,
+        "turnover_worsen": turnover_worsen,
+        "compare_summary": compare_summary,
+        "horizon_used": h_used,
+        "governance_decision": recommendation.get("decision"),
+        "governance_reason": recommendation.get("reason"),
+        "profitability_gate_status": recommendation.get("profitability_gate_status"),
+        "execution_sanity_status": recommendation.get("execution_sanity_status"),
+        "execution_by_trader_status": trader_exec_row.get("status"),
+        "execution_by_trader_reason": trader_exec_row.get("reason"),
+        "required_compare_plan": f"candidate_vs_{trader_key}_held_add_experiment",
+        "baseline_plan": f"current_{trader_key}_without_held_add",
+        "experiment_plan": f"future_{trader_key}_with_minimal_held_add",
+        "trader_plan_status": (trader_evidence.get("plan_summary") or {}).get("status") if isinstance(trader_evidence, dict) else None,
+        **dict(project_compare),
+    }
+    if trader_key == "explorer":
+        out["delta_vs_current_explorer"] = delta_vs_current
+
+    gate_decision = "defer"
+    gate_headline = f"{trader_label} 当前可继续观察，不建议立即补 held_add"
+    gate_claim_boundary = "当前还不能宣称加仓值得进入主链"
+    gate_next_focus = "继续补更多完整窗口回放"
+    gate_reason = "gate_incomplete"
+
+    if not isinstance(item, dict) or cand_ret is None or eq_ret is None:
+        gate_decision = "fail"
+        gate_headline = f"{trader_label} 当前不建议补 held_add"
+        gate_claim_boundary = f"当前 {trader_key} 连最小窗口收益对照都不完整，不能进入 held_add 实验"
+        gate_next_focus = f"先补齐 {trader_key} 的最小离线评估结果，再继续观察"
+        gate_reason = f"missing_{trader_key}_eval"
+    elif sample_gate_status != "project_level_ready":
+        gate_reason = "sample_gate_not_ready"
+        gate_claim_boundary = "当前项目级样本仍不足，不能宣称加仓值得进入主链"
+        gate_next_focus = f"先补齐更多完整窗口回放，再继续观察 {trader_key}"
+    elif str(recommendation.get("decision") or "") == "propose_pause_and_investigate" or str(recommendation.get("profitability_gate_status") or "") == "fail" or str(recommendation.get("execution_sanity_status") or "") == "fail":
+        gate_reason = "project_governance_blocked"
+        gate_claim_boundary = f"当前项目级治理仍有 blocker，不能把 {trader_key} 的局部正向窗口外推成可加仓"
+        gate_next_focus = f"先处理治理 blocker，再继续观察 {trader_key} 是否值得进入 held_add 实验"
+    elif trader_key == "opportunistic" and str(out.get("project_compare_status") or "") != "ready":
+        gate_reason = "project_compare_not_ready"
+        gate_claim_boundary = "当前机会席位的多窗口 held_add 对照仍不够稳，不能宣称已可进入最小实验"
+        gate_next_focus = "继续累计至少 3 个完整 compare 窗口，并确保至少 2 个窗口跑赢 equal_weight"
+    elif str(out.get("risk_gate_status") or "") == "baseline_compare_missing":
+        gate_reason = "risk_baseline_missing"
+        gate_claim_boundary = "当前缺少 held_add 实验基线风险对照，不能宣称已可进入最小实验"
+        gate_next_focus = "先补 held_add 实验前基线风险对照，再决定是否进入最小实验"
+    elif str(out.get("risk_gate_status") or "") == "baseline_compare_incomplete":
+        gate_reason = "risk_compare_incomplete"
+        gate_claim_boundary = "当前 held_add 实验对照指标还不完整，不能宣称已可进入最小实验"
+        gate_next_focus = "先补齐 held_add 实验的收益/回撤/换手对照，再决定是否进入最小实验"
+    elif str(out.get("risk_gate_status") or "") == "risk_limit_breached":
+        gate_decision = "fail"
+        gate_headline = f"{trader_label} 当前不建议补 held_add"
+        gate_claim_boundary = "当前 held_add 实验相对基线已明显放大回撤或换手，不能进入主链"
+        gate_next_focus = "先回看 held_add 触发条件与预算边界，再决定是否继续实验"
+        gate_reason = "risk_gate_failed"
+    elif str(out.get("business_compare_status") or "") == "worse_than_current":
+        gate_decision = "fail"
+        gate_headline = f"{trader_label} 当前不建议补 held_add"
+        gate_claim_boundary = "当前 held_add 实验相对无 held_add 基线收益更差，不能进入主链"
+        gate_next_focus = "先回看 held_add 触发条件，确认为什么加仓后反而更差"
+        gate_reason = "business_compare_negative"
+    elif delta is not None and float(delta) > 0.0 and str(out.get("risk_gate_status") or "") == "risk_within_limits" and str(out.get("business_compare_status") or "") == "better_or_equal":
+        gate_decision = "pass"
+        gate_headline = f"{trader_label} 可进入最小 held_add 实验"
+        gate_claim_boundary = "当前仅表示可进入最小实验，不表示已证明长期更赚钱"
+        gate_next_focus = "补 held_add 最小实现与对应 evidence 测试"
+        gate_reason = "ready_for_minimal_experiment"
+
+    out["gate_decision"] = gate_decision
+    out["gate_headline"] = gate_headline
+    out["gate_claim_boundary"] = gate_claim_boundary
+    out["gate_next_focus"] = gate_next_focus
+    out["gate_reason"] = gate_reason
+    return out
+
+
+
+def _build_explorer_held_add_gate(
+    *,
+    results: dict[str, Any],
+    preferred_horizon: int,
+    window_end: str | None,
+    weekly_evidence_sources: dict[str, Any],
+    recommendation: dict[str, Any],
+    execution_sanity: dict[str, Any],
+    trader_evidence_window_end: dict[str, Any],
+    history_reports: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return _build_trader_held_add_gate(
+        trader_type="explorer",
+        results=results,
+        preferred_horizon=preferred_horizon,
+        window_end=window_end,
+        weekly_evidence_sources=weekly_evidence_sources,
+        recommendation=recommendation,
+        execution_sanity=execution_sanity,
+        trader_evidence_window_end=trader_evidence_window_end,
+        history_reports=history_reports,
+    )
+
+
+
+def _build_trend_held_add_gate(
+    *,
+    results: dict[str, Any],
+    preferred_horizon: int,
+    window_end: str | None,
+    weekly_evidence_sources: dict[str, Any],
+    recommendation: dict[str, Any],
+    execution_sanity: dict[str, Any],
+    trader_evidence_window_end: dict[str, Any],
+    history_reports: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return _build_trader_held_add_gate(
+        trader_type="trend",
+        results=results,
+        preferred_horizon=preferred_horizon,
+        window_end=window_end,
+        weekly_evidence_sources=weekly_evidence_sources,
+        recommendation=recommendation,
+        execution_sanity=execution_sanity,
+        trader_evidence_window_end=trader_evidence_window_end,
+        history_reports=history_reports,
+    )
+
+
+def _build_opportunistic_held_add_gate(
+    *,
+    results: dict[str, Any],
+    preferred_horizon: int,
+    window_end: str | None,
+    weekly_evidence_sources: dict[str, Any],
+    recommendation: dict[str, Any],
+    execution_sanity: dict[str, Any],
+    trader_evidence_window_end: dict[str, Any],
+    history_reports: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return _build_trader_held_add_gate(
+        trader_type="opportunistic",
+        results=results,
+        preferred_horizon=preferred_horizon,
+        window_end=window_end,
+        weekly_evidence_sources=weekly_evidence_sources,
+        recommendation=recommendation,
+        execution_sanity=execution_sanity,
+        trader_evidence_window_end=trader_evidence_window_end,
+        history_reports=history_reports,
+    )
+
+
 def _compute_execution_sanity_calibration(
     *,
     reports: list[dict[str, Any]],
@@ -513,6 +973,59 @@ def _iter_offline_eval_history_reports(
     except Exception:
         return out
     return out
+
+
+def _evidence_mode_of_offline_eval_report(rep: dict[str, Any]) -> str:
+    """Best-effort evidence mode marker from offline-eval reports.
+
+    Contract:
+    - backfill tools may write inputs.evidence_mode="backfill"
+    - replay_weekly is treated as governed-safe weekly evidence (like real_weekly, but generated via strict replay tool)
+    - missing/unknown is treated as "real_weekly" (default, production-like)
+    """
+    try:
+        inputs = rep.get("inputs") if isinstance(rep.get("inputs"), dict) else {}
+        mode = str(inputs.get("evidence_mode") or "").strip().lower()
+        return mode or "real_weekly"
+    except Exception:
+        return "real_weekly"
+
+
+def _summarize_weekly_evidence_sources(reports: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize evidence sources by unique window_end (facts-only)."""
+    real_weekly: set[str] = set()
+    backfill: set[str] = set()
+    unknown: set[str] = set()
+
+    for rep in reports or []:
+        try:
+            we = str(rep.get("window_end") or "").strip()
+            if not we:
+                continue
+            mode = _evidence_mode_of_offline_eval_report(rep)
+            if mode == "backfill":
+                backfill.add(we)
+            elif mode in {"real_weekly", "replay_weekly"}:
+                real_weekly.add(we)
+            else:
+                # Future-proof: treat other modes as "unknown", but do NOT count them as backfill.
+                unknown.add(we)
+        except Exception:
+            continue
+
+    # Note: sets may overlap if inconsistent mode markers exist across reruns. We keep it simple:
+    # real_weekly has priority over backfill for conservative "publish readiness" gating.
+    backfill = backfill - real_weekly
+    unknown = unknown - real_weekly - backfill
+
+    return {
+        "facts_only": True,
+        "unique_window_ends_total": int(len({*real_weekly, *backfill, *unknown})),
+        "real_weekly_unique_window_ends": int(len(real_weekly)),
+        "backfill_unique_window_ends": int(len(backfill)),
+        "unknown_mode_unique_window_ends": int(len(unknown)),
+        "mode_rule": "inputs.evidence_mode in {'real_weekly','replay_weekly',''} => governed-safe weekly; 'backfill' => backfill",
+    }
 
 
 def _compute_profitability_gate(
@@ -682,7 +1195,6 @@ def generate_promotion_evidence_report(
     offline_eval_history_dir: str | Path = OFFLINE_EVAL_HIST_DIR,
     preferred_horizon: int = 60,
     min_traders_with_governed: int = 2,
-    min_traders_with_autogen_preview: int = 2,
     profit_gate_min_weeks: int = 4,
     profit_gate_horizons: list[int] | None = None,
     profit_gate_epsilon_ret: float = 0.0,
@@ -762,22 +1274,16 @@ def generate_promotion_evidence_report(
                     horizon_used=h_used,
                     cand_ret=None,
                     gov_ret=None,
-                    autogen_preview_ret=None,
                     eq_ret=None,
                     gov_minus_cand_ret=None,
                     gov_minus_eq_ret=None,
                     cand_minus_eq_ret=None,
-                    autogen_preview_minus_cand_ret=None,
-                    autogen_preview_minus_eq_ret=None,
                     cand_fitness=None,
                     gov_fitness=None,
-                    autogen_preview_fitness=None,
                     eq_fitness=None,
                     gov_minus_cand_fitness=None,
                     gov_minus_eq_fitness=None,
                     cand_minus_eq_fitness=None,
-                    autogen_preview_minus_cand_fitness=None,
-                    autogen_preview_minus_eq_fitness=None,
                     reason="missing_result_item",
                 )
             )
@@ -785,26 +1291,21 @@ def generate_promotion_evidence_report(
 
         cand = _extract_metrics(item, block_key="candidate")
         gov = _extract_metrics(item, block_key="candidate_governed")
-        ap = _extract_metrics(item, block_key="candidate_autogen_preview")
         eq = _extract_eq_metrics(item)
 
         m_cand = cand if isinstance(cand, dict) and bool(cand.get("success")) else None
         m_gov = gov if isinstance(gov, dict) and bool(gov.get("success")) else None
-        m_ap = ap if isinstance(ap, dict) and bool(ap.get("success")) else None
         m_eq = eq if isinstance(eq, dict) and bool(eq.get("success")) else None
 
         cand_ret = _safe_float(m_cand.get("total_return") if m_cand else None)
         gov_ret = _safe_float(m_gov.get("total_return") if m_gov else None)
-        ap_ret = _safe_float(m_ap.get("total_return") if m_ap else None)
         eq_ret = _safe_float(m_eq.get("total_return") if m_eq else None)
 
         cand_fit_res = compute_trading_fitness(m_cand, policy=fitness_policy)
         gov_fit_res = compute_trading_fitness(m_gov, policy=fitness_policy)
-        ap_fit_res = compute_trading_fitness(m_ap, policy=fitness_policy)
         eq_fit_res = compute_trading_fitness(m_eq, policy=fitness_policy)
         cand_fitness = cand_fit_res.score if cand_fit_res.status == "ok" else None
         gov_fitness = gov_fit_res.score if gov_fit_res.status == "ok" else None
-        ap_fitness = ap_fit_res.score if ap_fit_res.status == "ok" else None
         eq_fitness = eq_fit_res.score if eq_fit_res.status == "ok" else None
 
         reason = ""
@@ -816,44 +1317,28 @@ def generate_promotion_evidence_report(
             reason = "governed_missing"
         elif m_gov is None:
             reason = "governed_missing_or_failed"
-        elif ap is None or (isinstance(ap, dict) and (ap.get("metrics") or {}).get("reason") == "autogen_preview_missing_or_insufficient_coverage"):
-            reason = "autogen_preview_missing"
-        elif m_ap is None:
-            reason = "autogen_preview_missing_or_failed"
         else:
             reason = "ok"
 
         gov_minus_cand = None
         gov_minus_eq = None
         cand_minus_eq = None
-        ap_minus_cand = None
-        ap_minus_eq = None
         if cand_ret is not None and gov_ret is not None:
             gov_minus_cand = float(gov_ret - cand_ret)
         if eq_ret is not None and gov_ret is not None:
             gov_minus_eq = float(gov_ret - eq_ret)
         if eq_ret is not None and cand_ret is not None:
             cand_minus_eq = float(cand_ret - eq_ret)
-        if cand_ret is not None and ap_ret is not None:
-            ap_minus_cand = float(ap_ret - cand_ret)
-        if eq_ret is not None and ap_ret is not None:
-            ap_minus_eq = float(ap_ret - eq_ret)
 
         gov_minus_cand_fitness = None
         gov_minus_eq_fitness = None
         cand_minus_eq_fitness = None
-        ap_minus_cand_fitness = None
-        ap_minus_eq_fitness = None
         if cand_fitness is not None and gov_fitness is not None:
             gov_minus_cand_fitness = float(gov_fitness - cand_fitness)
         if eq_fitness is not None and gov_fitness is not None:
             gov_minus_eq_fitness = float(gov_fitness - eq_fitness)
         if eq_fitness is not None and cand_fitness is not None:
             cand_minus_eq_fitness = float(cand_fitness - eq_fitness)
-        if cand_fitness is not None and ap_fitness is not None:
-            ap_minus_cand_fitness = float(ap_fitness - cand_fitness)
-        if eq_fitness is not None and ap_fitness is not None:
-            ap_minus_eq_fitness = float(ap_fitness - eq_fitness)
 
         rows.append(
             TraderCompareRow(
@@ -861,22 +1346,16 @@ def generate_promotion_evidence_report(
                 horizon_used=h_used,
                 cand_ret=cand_ret,
                 gov_ret=gov_ret,
-                autogen_preview_ret=ap_ret,
                 eq_ret=eq_ret,
                 gov_minus_cand_ret=gov_minus_cand,
                 gov_minus_eq_ret=gov_minus_eq,
                 cand_minus_eq_ret=cand_minus_eq,
-                autogen_preview_minus_cand_ret=ap_minus_cand,
-                autogen_preview_minus_eq_ret=ap_minus_eq,
                 cand_fitness=cand_fitness,
                 gov_fitness=gov_fitness,
-                autogen_preview_fitness=ap_fitness,
                 eq_fitness=eq_fitness,
                 gov_minus_cand_fitness=gov_minus_cand_fitness,
                 gov_minus_eq_fitness=gov_minus_eq_fitness,
                 cand_minus_eq_fitness=cand_minus_eq_fitness,
-                autogen_preview_minus_cand_fitness=ap_minus_cand_fitness,
-                autogen_preview_minus_eq_fitness=ap_minus_eq_fitness,
                 reason=reason,
             )
         )
@@ -896,21 +1375,6 @@ def generate_promotion_evidence_report(
         else None
     )
 
-    valid_ap = [r for r in rows if r.autogen_preview_minus_cand_ret is not None]
-    avg_ap_minus_cand = (
-        sum(float(r.autogen_preview_minus_cand_ret or 0.0) for r in valid_ap) / float(len(valid_ap))
-        if valid_ap
-        else None
-    )
-
-    valid_ap_fit = [r for r in rows if r.autogen_preview_minus_cand_fitness is not None]
-    avg_ap_minus_cand_fitness = (
-        sum(float(r.autogen_preview_minus_cand_fitness or 0.0) for r in valid_ap_fit)
-        / float(len(valid_ap_fit))
-        if valid_ap_fit
-        else None
-    )
-
     # Profitability gate (facts-only): prevent "promote governed" when the whole
     # candidate pipeline underperforms equal_weight for multiple weeks/horizons.
     hist_dir = Path(str(offline_eval_history_dir))
@@ -920,6 +1384,11 @@ def generate_promotion_evidence_report(
     if not any(str(r.get("_path") or "") == str(last_rep.get("_path") or "") for r in history_reports):
         history_reports.append(last_rep)
     gate_horizons = profit_gate_horizons if profit_gate_horizons is not None else [20, 60]
+    evidence_sources = _summarize_weekly_evidence_sources(history_reports)
+    publish_min_weeks = int(profit_gate_min_weeks)
+    publish_ready_real_weekly = bool(
+        int(evidence_sources.get("real_weekly_unique_window_ends") or 0) >= publish_min_weeks
+    )
     profitability_gate = _compute_profitability_gate(
         reports=history_reports,
         trader_types=list(trader_types),
@@ -940,25 +1409,6 @@ def generate_promotion_evidence_report(
         min_total_orders_for_ratio=int(execution_sanity_min_total_orders_for_ratio),
     )
 
-    # AutoGen preview lane gates (independent from mainline).
-    autogen_profitability_gate = _compute_profitability_gate(
-        reports=history_reports,
-        trader_types=list(trader_types),
-        horizons=list(gate_horizons),
-        min_weeks=int(profit_gate_min_weeks),
-        epsilon_ret=float(profit_gate_epsilon_ret),
-        block_key="candidate_autogen_preview",
-        mean_key="mean_autogen_preview_minus_eq_ret",
-        reason_prefix="autogen_preview",
-    )
-    autogen_execution_sanity = _compute_execution_sanity(
-        results=results,
-        trader_types=list(trader_types),
-        preferred_horizon=int(preferred_horizon),
-        block_key="candidate_autogen_preview",
-        rejected_ratio_fail=float(execution_sanity_rejected_ratio_fail),
-        min_total_orders_for_ratio=int(execution_sanity_min_total_orders_for_ratio),
-    )
     execution_sanity_calibration = _compute_execution_sanity_calibration(
         reports=history_reports,
         trader_types=list(trader_types),
@@ -986,6 +1436,15 @@ def generate_promotion_evidence_report(
             recommendation["decision"] = "propose_keep_default"
             recommendation["reason"] = "governed_not_better_than_default_on_average"
         recommendation["avg_gov_minus_cand_ret"] = avg_gov_minus_cand
+        # Publish-level readiness (production): backfill evidence can accelerate calibration/paper,
+        # but must not be treated as sufficient for production publish decisions.
+        recommendation["publish_ready_real_weekly"] = bool(publish_ready_real_weekly)
+        recommendation["publish_min_weeks"] = int(publish_min_weeks)
+        recommendation["real_weekly_unique_window_ends"] = int(evidence_sources.get("real_weekly_unique_window_ends") or 0)
+        recommendation["backfill_unique_window_ends"] = int(evidence_sources.get("backfill_unique_window_ends") or 0)
+        if recommendation.get("decision") == "propose_enforce_governed" and not publish_ready_real_weekly:
+            recommendation["decision"] = "propose_keep_default"
+            recommendation["reason"] = "insufficient_real_weekly_weeks_for_publish"
 
     blockers: list[str] = []
     raw_snapshot_coverage_gate = _read_raw_snapshot_coverage_gate(path=Path(str(RAW_SNAPSHOT_COVERAGE_LAST)))
@@ -1036,7 +1495,7 @@ def generate_promotion_evidence_report(
         if pdays < int(pf_min_days):
             blockers.append("paper_trading_feedback_insufficient_days")
 
-        cov = paper_feedback_gate.get("plan_coverage_ratio")
+        cov = paper_feedback_gate.get("plan_coverage_ratio_used")
         try:
             if cov is not None and float(cov) < float(pf_min_cov):
                 blockers.append("paper_plan_chain_gap")
@@ -1065,81 +1524,6 @@ def generate_promotion_evidence_report(
     recommendation["execution_sanity_status"] = str(
         execution_sanity.get("status") if isinstance(execution_sanity, dict) else "unknown"
     )
-
-    blockers_ap: list[str] = []
-    if trader_evidence_complete is False:
-        blockers_ap.append("missing_trader_evidence")
-    if str(raw_snapshot_coverage_gate.get("status") or "") == "success":
-        mrt = raw_snapshot_coverage_gate.get("missing_required_total")
-        try:
-            if mrt is not None and int(mrt) > 0:
-                blockers_ap.append("raw_snapshot_coverage_missing_required")
-        except Exception:
-            blockers_ap.append("raw_snapshot_coverage_error")
-    elif str(raw_snapshot_coverage_gate.get("status") or "") not in {"missing"}:
-        blockers_ap.append("raw_snapshot_coverage_error")
-    p_status = str(paper_feedback_gate.get("status") or "")
-    if p_status in {"missing"} and bool(pf_enforce_missing):
-        blockers_ap.append("paper_trading_feedback_missing")
-    if p_status in {"error"}:
-        blockers_ap.append("paper_trading_feedback_error")
-    elif p_status == "ok":
-        try:
-            pdays = int(paper_feedback_gate.get("portfolio_days") or 0)
-        except Exception:
-            pdays = 0
-        if pdays < int(pf_min_days):
-            blockers_ap.append("paper_trading_feedback_insufficient_days")
-        cov = paper_feedback_gate.get("plan_coverage_ratio")
-        try:
-            if cov is not None and float(cov) < float(pf_min_cov):
-                blockers_ap.append("paper_plan_chain_gap")
-        except Exception:
-            blockers_ap.append("paper_trading_feedback_invalid_coverage")
-    elif p_status not in {"missing", "no_data", ""}:
-        blockers_ap.append("paper_trading_feedback_unknown_status")
-    if isinstance(autogen_profitability_gate, dict) and autogen_profitability_gate.get("status") == "fail":
-        blockers_ap.append("autogen_profitability_gate_failed")
-    if isinstance(autogen_execution_sanity, dict) and autogen_execution_sanity.get("status") == "fail":
-        blockers_ap.append("autogen_execution_sanity_failed")
-
-    # AutoGen preview lane recommendation (shadow consumption; facts-only, no auto switch).
-    autogen_preview_recommendation: dict[str, Any] = {
-        "status": "insufficient_data",
-        "decision": "no_action",
-        "reason": "",
-        "min_traders_with_autogen_preview": int(min_traders_with_autogen_preview),
-        "traders_with_autogen_preview": int(len(valid_ap)),
-    }
-    if len(valid_ap) < int(min_traders_with_autogen_preview):
-        autogen_preview_recommendation["reason"] = "insufficient_autogen_preview_metrics"
-    else:
-        autogen_preview_recommendation["status"] = "pending_review"
-        autogen_preview_recommendation["avg_autogen_preview_minus_cand_ret"] = avg_ap_minus_cand
-        autogen_preview_recommendation["profitability_gate_status"] = str(
-            autogen_profitability_gate.get("status") if isinstance(autogen_profitability_gate, dict) else "unknown"
-        )
-        autogen_preview_recommendation["execution_sanity_status"] = str(
-            autogen_execution_sanity.get("status") if isinstance(autogen_execution_sanity, dict) else "unknown"
-        )
-
-        # Hard gates for promotion (paper-only): require autogen lane profitability gate to PASS.
-        if isinstance(autogen_profitability_gate, dict) and autogen_profitability_gate.get("status") != "pass":
-            autogen_preview_recommendation["decision"] = "propose_keep_default"
-            autogen_preview_recommendation["reason"] = "autogen_profitability_gate_not_pass"
-        elif avg_ap_minus_cand is not None and avg_ap_minus_cand > 0:
-            autogen_preview_recommendation["decision"] = "propose_promote_autogen_preview"
-            autogen_preview_recommendation["reason"] = "autogen_preview_outperforms_default_on_average"
-        else:
-            autogen_preview_recommendation["decision"] = "propose_keep_default"
-            autogen_preview_recommendation["reason"] = "autogen_preview_not_better_than_default_on_average"
-
-    # Apply AutoGen-specific conservative blockers (independent from mainline).
-    if blockers_ap:
-        autogen_preview_recommendation["status"] = "pending_review"
-        autogen_preview_recommendation["decision"] = "propose_pause_and_investigate"
-        autogen_preview_recommendation["reason"] = blockers_ap[0]
-        autogen_preview_recommendation["blockers"] = list(blockers_ap)
 
     out: dict[str, Any] = {
         "run_id": f"promotion_evidence_{run_id or 'last'}",
@@ -1170,21 +1554,15 @@ def generate_promotion_evidence_report(
                 "horizons": list(gate_horizons),
                 "epsilon_ret": float(profit_gate_epsilon_ret),
             },
-            "autogen_profitability_gate": {
-                "min_weeks": int(profit_gate_min_weeks),
-                "horizons": list(gate_horizons),
-                "epsilon_ret": float(profit_gate_epsilon_ret),
+            "weekly_evidence_sources": dict(evidence_sources),
+            "publish_gate": {
+                "min_real_weekly_weeks": int(publish_min_weeks),
+                "ready_real_weekly": bool(publish_ready_real_weekly),
+                "note": "生产发布级决策口径：min_weeks 只认可 real_weekly（非 backfill）的周度样本；backfill 仅用于加速排障与阈值校准。",
             },
             "execution_sanity": {
                 "rejected_ratio_fail": float(execution_sanity_rejected_ratio_fail),
                 "min_total_orders_for_ratio": int(execution_sanity_min_total_orders_for_ratio),
-            },
-            "autogen_execution_sanity": {
-                "rejected_ratio_fail": float(execution_sanity_rejected_ratio_fail),
-                "min_total_orders_for_ratio": int(execution_sanity_min_total_orders_for_ratio),
-            },
-            "autogen_preview": {
-                "min_traders_with_autogen_preview": int(min_traders_with_autogen_preview),
             },
             "raw_snapshot_coverage_audit": raw_snapshot_coverage_gate_with_path,
             "paper_trading_feedback": {
@@ -1198,20 +1576,44 @@ def generate_promotion_evidence_report(
         "profitability_gate": profitability_gate,
         "execution_sanity": execution_sanity,
         "execution_sanity_calibration": execution_sanity_calibration,
-        "autogen_profitability_gate": autogen_profitability_gate,
-        "autogen_execution_sanity": autogen_execution_sanity,
         "summary": {
             "avg_gov_minus_cand_ret": avg_gov_minus_cand,
             "avg_gov_minus_cand_fitness": avg_gov_minus_cand_fitness,
             "traders_with_governed": int(len(valid)),
             "traders_total": int(len(rows)),
-            "avg_autogen_preview_minus_cand_ret": avg_ap_minus_cand,
-            "avg_autogen_preview_minus_cand_fitness": avg_ap_minus_cand_fitness,
-            "traders_with_autogen_preview": int(len(valid_ap)),
         },
         "rows": [r.__dict__ for r in rows],
+        "explorer_held_add_gate": _build_explorer_held_add_gate(
+            results=results,
+            preferred_horizon=int(preferred_horizon),
+            window_end=window_end,
+            weekly_evidence_sources=evidence_sources,
+            recommendation=recommendation,
+            execution_sanity=execution_sanity,
+            trader_evidence_window_end=trader_evidence_window_end,
+            history_reports=history_reports,
+        ),
+        "trend_held_add_gate": _build_trend_held_add_gate(
+            results=results,
+            preferred_horizon=int(preferred_horizon),
+            window_end=window_end,
+            weekly_evidence_sources=evidence_sources,
+            recommendation=recommendation,
+            execution_sanity=execution_sanity,
+            trader_evidence_window_end=trader_evidence_window_end,
+            history_reports=history_reports,
+        ),
+        "opportunistic_held_add_gate": _build_opportunistic_held_add_gate(
+            results=results,
+            preferred_horizon=int(preferred_horizon),
+            window_end=window_end,
+            weekly_evidence_sources=evidence_sources,
+            recommendation=recommendation,
+            execution_sanity=execution_sanity,
+            trader_evidence_window_end=trader_evidence_window_end,
+            history_reports=history_reports,
+        ),
         "recommendation": recommendation,
-        "autogen_preview_recommendation": autogen_preview_recommendation,
     }
 
     if trader_evidence_complete is not None:

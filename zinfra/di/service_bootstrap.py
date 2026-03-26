@@ -39,14 +39,12 @@ class ServiceBootstrap:
         # 跨层装配（组合根）：zinfra 不直接依赖 zservices/zcore
         try:
             from bootstrap_app_services import (
-                register_technical_indicators_service,
-                register_zoned_evolution_runner,
+                register_technical_indicators,
                 register_zservices_adapters,
             )
 
             register_zservices_adapters(self.container)
-            register_zoned_evolution_runner(self.container)
-            register_technical_indicators_service()
+            register_technical_indicators(self.container)
         except Exception:
             # 启动期保持兼容：跨层服务不可用时不在此处中断
             pass
@@ -243,12 +241,23 @@ class ServiceBootstrap:
         # 从Share层导入抽象接口，避免循环依赖
         try:
             from share.interfaces import (
+                IAuditService,
                 ICommandBus,
                 IGapAnalysisService,
                 IIndicatorCalculator,
                 IModelArtifactStore,
                 IModelEvaluator,
                 INewsFeatureProvider,
+            )
+
+            # 审计服务：zinfra 可提供默认实现（不依赖 zservices/share.di）
+            from zinfra.adapters.audit_service_adapter import AuditServiceAdapter
+
+            self.container.register(
+                IAuditService,
+                lambda: AuditServiceAdapter(),
+                scope=LifecycleScope.SINGLETON,
+                allow_override=True,
             )
 
             # 注册缺口分析服务接口（占位符，由zservices层提供实现）
@@ -259,11 +268,25 @@ class ServiceBootstrap:
             )
 
             # 注册指标计算器接口（占位符，由zservices层提供实现）
-            self.container.register(
-                IIndicatorCalculator,
-                lambda: None,  # 占位符实现，由zservices层提供
-                allow_override=True,
-            )
+            try:
+                # 若上游（如 AppConfig/组合根）已注册真实实现，则不覆盖，避免把可用实现误替换为 None。
+                is_registered = getattr(self.container, "is_registered", None)
+                already = False
+                if callable(is_registered):
+                    try:
+                        r = is_registered(IIndicatorCalculator)
+                        already = bool(r) if isinstance(r, bool) else False
+                    except Exception:
+                        already = False
+                if not already:
+                    self.container.register(
+                        IIndicatorCalculator,
+                        lambda: None,  # 占位符实现，由zservices层提供
+                        allow_override=False,
+                    )
+            except Exception:
+                # best-effort placeholder; do not block bootstrap
+                pass
 
             # 注册命令总线接口（占位符，由zservices层提供实现）
             self.container.register(
@@ -384,17 +407,6 @@ class ServiceBootstrap:
         except ImportError:
             # 如果接口不可用，跳过注册
             pass
-
-    def _register_zoned_evolution_services(self) -> None:
-        """注册分区进化运行器，供演示/E2E 流程使用"""
-        # 该注册已迁移到仓库根部组合根模块：bootstrap_app_services.register_zoned_evolution_runner
-        # 这里仅保留占位符，避免 zinfra 层直接 import zservices 造成分层违规。
-        self.container.register(
-            "zoned_evolution_runner",
-            lambda: None,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
 
     def _register_system_services(self) -> None:
         """Register system services."""

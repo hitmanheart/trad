@@ -35,40 +35,30 @@ _EXPECTED_TRADER_TYPES: tuple[str, ...] = ("stable", "trend", "opportunistic", "
 
 
 def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
-    try:
-        if not path.exists():
-            return None
-        raw = path.read_text(encoding="utf-8").strip()
-        if not raw:
-            return None
-        obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
-    except Exception:
-        return None
+    # Delegation shim to keep import surface stable while shrinking this file.
+    from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
+        _try_read_json_dict as _impl,
+    )
+
+    return _impl(path)
 
 
 def _load_latest_stock_selection_snapshot() -> dict[str, Any] | None:
     """读取最近一次 stock_selection_by_trader 的落盘事实（只读）。"""
-    root = Path("runtime_data") / "stock_selection_history"
-    if not root.exists():
-        return None
-    files = sorted([p for p in root.glob("*_stock_selection_by_trader.json") if p.is_file()])
-    if not files:
-        return None
-    latest = files[-1]
-    obj = _try_read_json_dict(latest)
-    if obj is not None:
-        obj["_snapshot_path"] = str(latest.as_posix())
-    return obj
+    from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
+        _load_latest_stock_selection_snapshot as _impl,
+    )
+
+    return _impl()
 
 
 def _load_trade_gate_pre_execution_snapshot() -> dict[str, Any] | None:
     """Read latest TradeGate pre-execution snapshot (facts-only)."""
-    path = Path("runtime_data") / "trade_gate_pre_execution.json"
-    obj = _try_read_json_dict(path)
-    if obj is not None:
-        obj["_snapshot_path"] = str(path.as_posix())
-    return obj
+    from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
+        _load_trade_gate_pre_execution_snapshot as _impl,
+    )
+
+    return _impl()
 
 
 def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
@@ -78,108 +68,11 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
     - neutral = “震荡/无明显趋势”，不是“没数据”
     - 缺数据/未接入/异常：用 status!=success + reason 表达，并展示为“未知”
     """
-    d = diagnostics or {}
-    me_raw = d.get("market_env")
-    me: dict[str, Any] = me_raw if isinstance(me_raw, dict) else {}
+    from zui.pages.trading_plan_page_modules.trading_plan_page_display_adapters import (
+        _market_env_display_from_diagnostics as _impl,
+    )
 
-    status = str(me.get("status") or "").strip().lower()
-    if status != "success":
-        reason = str(me.get("reason") or "").strip()
-        return {
-            "environment": "未知",
-            "volatility": "未知",
-            "trend": "未知",
-            "status": status or "unknown",
-            "reason": reason or None,
-            "warnings": me.get("warnings") if isinstance(me.get("warnings"), list) else None,
-            "input_rows": me.get("input_rows"),
-            "input_trade_date_min": me.get("input_trade_date_min"),
-            "input_trade_date_max": me.get("input_trade_date_max"),
-            "source": "diagnostics.market_env",
-        }
-
-    env_key = str(me.get("environment") or "").strip().lower()
-    vol_key = str(me.get("volatility_state") or "").strip().lower()
-    trend_key = str(me.get("trend_direction") or "").strip().lower()
-
-    env_map = {
-        "bull_market": "牛市",
-        "bear_market": "熊市",
-        "trend_up": "上升趋势",
-        "trend_down": "下降趋势",
-        "range_bound": "震荡市",
-        "sideways": "震荡市",
-        "high_volatility": "高波动",
-        "high_vol": "高波动",
-        "low_volatility": "低波动",
-        "low_vol": "低波动",
-        # neutral 是合法市场状态：表示“震荡/无明显趋势”，不是“缺数据/未接入”。
-        "neutral": "震荡（无明显趋势）",
-    }
-    vol_map = {
-        "high": "高",
-        "medium": "中等",
-        "low": "低",
-        "unknown": "未知",
-    }
-    trend_map = {
-        "upward": "向上",
-        "downward": "向下",
-        "sideways": "横盘/无明显趋势",
-        "unknown": "未知",
-    }
-
-    # 兜底：保留原始 key，避免 UI 静默“看起来像真的”。
-    env_label = env_map.get(env_key, f"未知({env_key})" if env_key else "未知")
-    vol_label = vol_map.get(vol_key, "未知")
-    trend_label = trend_map.get(trend_key, f"未知({trend_key})" if trend_key else "未知")
-
-    confidence = None
-    try:
-        confidence = float(me.get("confidence")) if me.get("confidence") is not None else None
-    except Exception:
-        confidence = None
-
-    prob = me.get("probability_distribution")
-    prob_norm: dict[str, float] | None = None
-    if isinstance(prob, dict) and prob:
-        out_prob: dict[str, float] = {}
-        for k, v in prob.items():
-            key = str(k).strip().lower()
-            if not key:
-                continue
-            try:
-                fv = float(v)
-            except Exception:
-                continue
-            if fv < 0.0:
-                continue
-            out_prob[key] = float(fv)
-        if out_prob:
-            prob_norm = out_prob
-
-    return {
-        "environment": env_label,
-        "volatility": vol_label,
-        "trend": trend_label,
-        "status": "success",
-        "reason": None,
-        "confidence": confidence,
-        "probability_distribution": prob_norm,
-        "as_of_date": me.get("as_of_date"),
-        "index_symbol": me.get("index_symbol"),
-        "model_version": me.get("model_version"),
-        "processing_time_ms": me.get("processing_time_ms"),
-        "lookback_days": me.get("lookback_days"),
-        "start_date": me.get("start_date"),
-        "end_date": me.get("end_date"),
-        "risk_level": me.get("risk_level"),
-        "warnings": me.get("warnings") if isinstance(me.get("warnings"), list) else None,
-        "input_rows": me.get("input_rows"),
-        "input_trade_date_min": me.get("input_trade_date_min"),
-        "input_trade_date_max": me.get("input_trade_date_max"),
-        "source": "diagnostics.market_env",
-    }
+    return _impl(diagnostics)
 
 
 def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
@@ -189,199 +82,27 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
     - 只展示落盘证据，不猜测，不写入任何 SSOT。
     - 重点解决“中性=缺数据？”这类误解。
     """
-    st.markdown("#### 🧾 市场环境解读（证据 + 解释）")
-
-    status = str(market_env.get("status") or "").strip().lower()
-    if status != "success":
-        reason = str(market_env.get("reason") or "").strip() or "未提供"
-        st.caption(
-            f"当前市场环境证据不可用：status={status}；reason={reason}。"
-            "这不是“中性/震荡”，而是“未知/失败”。"
-        )
-        return
-
-    confidence = None
-    try:
-        confidence = float(market_env.get("confidence")) if market_env.get("confidence") is not None else None
-    except Exception:
-        confidence = None
-
-    risk_key = str(market_env.get("risk_level") or "").strip().lower()
-    risk_map = {"low": "低", "medium": "中", "high": "高"}
-    risk_label = risk_map.get(risk_key, f"未知({risk_key})" if risk_key else "未知")
-
-    idx = str(market_env.get("index_symbol") or "").strip() or "N/A"
-    rows = market_env.get("input_rows")
-    try:
-        rows_s = str(int(rows)) if rows is not None else "N/A"
-    except Exception:
-        rows_s = "N/A"
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("模型置信度", f"{confidence:.0%}" if isinstance(confidence, float) else "N/A")
-    c2.metric("风险等级(用于控仓)", risk_label)
-    c3.metric("指数样本", idx)
-    c4.metric("输入行数", rows_s)
-
-    st.info(
-        "解释：这里的“中性/震荡”表示‘趋势不明显’，不是‘缺数据’。"
-        "置信度越低代表模型越不确定；它不等于赚钱概率。"
+    from zui.pages.trading_plan_page_modules.trading_plan_page_interpretation_renderers import (
+        _render_market_env_interpretation as _impl,
     )
 
-    prob = market_env.get("probability_distribution")
-    if isinstance(prob, dict) and prob:
-        items: list[tuple[str, float]] = []
-        try:
-            for k, v in prob.items():
-                key = str(k).strip().lower()
-                if not key:
-                    continue
-                items.append((key, float(v)))
-            items = sorted(items, key=lambda x: -x[1])[:5]
-        except Exception:
-            items = []
-
-        if items:
-            env_map = {
-                "bull_market": "牛市",
-                "bear_market": "熊市",
-                "trend_up": "上升趋势",
-                "trend_down": "下降趋势",
-                "range_bound": "震荡市",
-                "high_volatility": "高波动",
-                "low_volatility": "低波动",
-                "neutral": "震荡（无明显趋势）",
-                "unknown": "未知",
-            }
-            st.caption("环境概率（Top5）：用于表达‘模型倾向’，不是赚钱概率。")
-            df = pd.DataFrame([{"环境": env_map.get(k, k), "概率": f"{v:.1%}"} for (k, v) in items])
-            st.dataframe(df, use_container_width=True, hide_index=True)
-
-    evidence = {
-        "trade_date_min": market_env.get("input_trade_date_min"),
-        "trade_date_max": market_env.get("input_trade_date_max"),
-        "lookback_days": market_env.get("lookback_days"),
-        "model_version": market_env.get("model_version"),
-        "processing_time_ms": market_env.get("processing_time_ms"),
-    }
-    if any(v is not None for v in evidence.values()):
-        with st.expander("查看证据字段（只读）", expanded=False):
-            st.json(evidence)
+    return _impl(market_env=market_env)
 
 
 def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
-    """将 diagnostics.trading_policy（facts-only）转换为交易计划页的展示口径。"""
-    d = diagnostics or {}
-    raw = d.get("trading_policy")
-    pol: dict[str, Any] = raw if isinstance(raw, dict) else {}
-    status = str(pol.get("status") or "").strip().lower()
-    if not pol:
-        # Backward-compat: old plans may not embed trading_policy. For display only,
-        # derive deterministically from market_env + config to avoid operator confusion.
-        me = d.get("market_env") if isinstance(d.get("market_env"), dict) else {}
-        if str(me.get("status") or "").strip().lower() == "success":
-            try:
-                from zservices.trading.trading_policy_service import derive_policy_params
+    from zui.pages.trading_plan_page_modules.trading_plan_page_display_adapters import (
+        _trading_policy_display_from_diagnostics as _impl,
+    )
 
-                params, _diag, _cfg = derive_policy_params(market_env_evidence=dict(me))
-                rl = str(params.risk_level)
-                rl_map = {
-                    "low": "低风险（偏进攻/可更高仓位）",
-                    "medium": "中风险（平衡）",
-                    "high": "高风险（偏防守/可轻仓甚至空仓）",
-                }
-                return {
-                    "status": "success",
-                    "policy_version": str(params.policy_version),
-                    "risk_level": rl_map.get(rl, f"未知({rl})" if rl else "未知"),
-                    "risk_level_raw": rl or "unknown",
-                    "target_cash_ratio": float(params.target_cash_ratio),
-                    "max_daily_turnover_buy": float(params.max_daily_turnover_buy),
-                    "max_daily_turnover_sell": float(params.max_daily_turnover_sell),
-                    "entry_delta_score": float(params.entry_delta_score),
-                    "take_profit_ladder": list(params.take_profit_ladder),
-                    "source": "derived_from_market_env+config(system/trading_policy_config.json)",
-                    "facts_only": True,
-                }
-            except Exception:
-                return {"status": "missing", "source": "diagnostics.trading_policy"}
-        return {"status": "missing", "source": "diagnostics.trading_policy"}
-    if status and status != "success":
-        return {
-            "status": status,
-            "policy_version": pol.get("policy_version"),
-            "risk_level": pol.get("risk_level"),
-            "budgets": pol.get("budgets"),
-            "thresholds": pol.get("thresholds"),
-            "source": "diagnostics.trading_policy",
-        }
-
-    rl = str(pol.get("risk_level") or "").strip().lower() or "unknown"
-    rl_map = {
-        "low": "低风险（偏进攻/可更高仓位）",
-        "medium": "中风险（平衡）",
-        "high": "高风险（偏防守/可轻仓甚至空仓）",
-        "unknown": "未知",
-    }
-    budgets = pol.get("budgets") if isinstance(pol.get("budgets"), dict) else {}
-    thresholds = pol.get("thresholds") if isinstance(pol.get("thresholds"), dict) else {}
-    return {
-        "status": "success",
-        "policy_version": pol.get("policy_version"),
-        "risk_level": rl_map.get(rl, f"未知({rl})" if rl else "未知"),
-        "risk_level_raw": rl,
-        "target_cash_ratio": budgets.get("target_cash_ratio"),
-        "max_daily_turnover_buy": budgets.get("max_daily_turnover_buy"),
-        "max_daily_turnover_sell": budgets.get("max_daily_turnover_sell"),
-        "entry_delta_score": (thresholds.get("entry_delta_score") if isinstance(thresholds, dict) else None),
-        "take_profit_ladder": thresholds.get("take_profit_ladder"),
-        "source": "diagnostics.trading_policy",
-    }
+    return _impl(diagnostics)
 
 
 def _local_market_data_preflight_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
-    """将 diagnostics.local_market_data_preflight（facts-only）转换为交易计划页展示口径。
+    from zui.pages.trading_plan_page_modules.trading_plan_page_display_adapters import (
+        _local_market_data_preflight_display_from_diagnostics as _impl,
+    )
 
-    关键语义（赚钱语义的底座）：
-    - 这是“本地 SSOT 覆盖预检”，用于保证计划生成/离线评估可回放、可解释；不触发任何下载。
-    - status=error 通常意味着：本地数据缺口过大（缺文件/落后/短股超阈值）→ 计划生成链路应 fail-fast。
-    """
-    d = diagnostics or {}
-    raw = d.get("local_market_data_preflight")
-    pf: dict[str, Any] = raw if isinstance(raw, dict) else {}
-    artifacts_raw = d.get("local_market_data_preflight_artifacts")
-    artifacts: dict[str, Any] = artifacts_raw if isinstance(artifacts_raw, dict) else {}
-
-    if not pf:
-        return {
-            "status": "missing",
-            "reason": None,
-            "as_of_date": None,
-            "candidate_symbols_checked": None,
-            "excluded": None,
-            "preflight": None,
-            "preflight_error": None,
-            "artifacts": dict(artifacts),
-            "source": "diagnostics.local_market_data_preflight",
-        }
-
-    status = str(pf.get("status") or "").strip().lower() or "unknown"
-    pre_obj = pf.get("preflight")
-    pre: dict[str, Any] | None = dict(pre_obj) if isinstance(pre_obj, dict) else None
-    pfe_obj = pf.get("preflight_error")
-    pfe: dict[str, Any] | None = dict(pfe_obj) if isinstance(pfe_obj, dict) else None
-
-    return {
-        "status": status,
-        "reason": pf.get("reason"),
-        "as_of_date": pf.get("as_of_date"),
-        "candidate_symbols_checked": pf.get("candidate_symbols_checked"),
-        "excluded": pf.get("excluded") if isinstance(pf.get("excluded"), dict) else None,
-        "preflight": pre,
-        "preflight_error": pfe,
-        "artifacts": dict(artifacts),
-        "source": "diagnostics.local_market_data_preflight",
-    }
+    return _impl(diagnostics)
 
 
 def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, Any]) -> None:
@@ -391,67 +112,11 @@ def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, A
     - 只展示落盘证据，不猜测，不写入任何 SSOT。
     - 重点解决“为什么计划生成失败/为什么数据看起来不够”这类运营问题。
     """
-    st.markdown("#### 🧾 本地行情覆盖预检（证据 + 解释）")
-
-    status = str(preflight.get("status") or "").strip().lower()
-    reason = str(preflight.get("reason") or "").strip() or None
-    as_of = str(preflight.get("as_of_date") or "").strip() or None
-
-    if status in {"missing", "unknown"}:
-        st.caption("当前计划未提供本地行情覆盖预检信息（可能是旧计划或未启用预检）。")
-        return
-
-    if status != "success":
-        st.error(f"本地行情覆盖预检失败：status={status}" + (f"；reason={reason}" if reason else ""))
-        st.caption(
-            "解释：这是为了保证计划/离线评估基于本地 SSOT 可回放。失败通常代表本地数据缺口过大，"
-            "继续生成计划会产生误导性产物，因此链路选择 fail-fast。"
-        )
-    else:
-        st.caption("状态：success（本地 SSOT 覆盖满足计划生成/回放的最小要求；允许小幅可解释降级剔除）。")
-
-    excluded = preflight.get("excluded") if isinstance(preflight.get("excluded"), dict) else {}
-    pre = preflight.get("preflight") if isinstance(preflight.get("preflight"), dict) else {}
-    pfe = preflight.get("preflight_error") if isinstance(preflight.get("preflight_error"), dict) else {}
-
-    c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        st.metric("as_of_date", as_of or "N/A")
-    with c2:
-        st.metric("候选检查数", str(preflight.get("candidate_symbols_checked") or "N/A"))
-    with c3:
-        st.metric("剔除(总)", str((excluded or {}).get("total") or 0))
-    with c4:
-        st.metric("缺文件", str(pre.get("missing_files") or 0))
-
-    c5, c6, c7, c8 = st.columns(4)
-    with c5:
-        st.metric("数据落后", str(pre.get("behind_count") or 0))
-    with c6:
-        st.metric("短股", str(pre.get("insufficient_history") or 0))
-    with c7:
-        st.metric("窗口起点", str(pre.get("window_start") or "N/A"))
-    with c8:
-        st.metric("窗口终点", str(pre.get("window_end_iso") or "N/A"))
-
-    preview = (excluded or {}).get("preview")
-    if isinstance(preview, list) and preview:
-        st.caption("剔除标的预览（最多10只；facts-only）：")
-        st.code(", ".join([str(x) for x in preview[:10]]))
-
-    if status != "success" and pfe:
-        with st.expander("查看失败证据（只读）", expanded=False):
-            st.json(pfe)
-
-    artifacts = preflight.get("artifacts") if isinstance(preflight.get("artifacts"), dict) else {}
-    last_path = str(artifacts.get("last") or "").strip()
-    if last_path:
-        st.caption(f"预检 SSOT 落盘：`{last_path}`（失败也会写，便于排障）")
-
-    st.info(
-        "运营建议：如果你看到缺文件/数据落后/短股超阈值，优先用系统内置的数据初始化/补拉机制补齐，"
-        "避免临时脚本脑裂下载；补齐后再重新跑 daily_workflow。"
+    from zui.pages.trading_plan_page_modules.trading_plan_page_interpretation_renderers import (
+        _render_local_market_data_preflight_interpretation as _impl,
     )
+
+    return _impl(preflight=preflight)
 
 
 def _build_view_plan_from_raw_plan(
@@ -461,23 +126,11 @@ def _build_view_plan_from_raw_plan(
     plan_path: str | None,
 ) -> dict[str, Any]:
     """将 production 落盘计划(trading_plan_default.json)包装成 UI 展示模型。"""
-    diagnostics = raw_plan.get("diagnostics") if isinstance(raw_plan.get("diagnostics"), dict) else {}
-    return {
-        "date": str(as_of_date),
-        # UI 展示用时间戳（不代表 SSOT 字段）；真实生成元信息在 _source.plan_metadata。
-        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "market_env": _market_env_display_from_diagnostics(diagnostics),
-        "trading_policy": _trading_policy_display_from_diagnostics(diagnostics),
-        "local_market_data_preflight": _local_market_data_preflight_display_from_diagnostics(diagnostics),
-        "portfolio": {},
-        "trading_plan": raw_plan.get("trading_plan") or {},
-        "signals": raw_plan.get("signals") or [],
-        "diagnostics": diagnostics,
-        "_source": {
-            "plan_path": str(plan_path or ""),
-            "plan_metadata": raw_plan.get("plan_metadata") or {},
-        },
-    }
+    from zui.pages.trading_plan_page_modules.trading_plan_page_view_models import (
+        _build_view_plan_from_raw_plan as _impl,
+    )
+
+    return _impl(as_of_date=as_of_date, raw_plan=raw_plan, plan_path=plan_path)
 
 
 class TradingPlanPage(ZBasePage):
@@ -502,19 +155,21 @@ class TradingPlanPage(ZBasePage):
     def _init_services(self):
         """延迟初始化服务
 
-        使用ServiceLocator获取所需服务。
+        使用主 DI container 获取所需服务。
         如果服务不可用,使用降级策略。
         """
         if self._services_initialized:
             return
 
         try:
-            from zinfra.di.service_locator import get_service_locator
+            from zinfra.di.bootstrap import get_container
+            from share.interfaces import IMarketEnvJudge
 
-            sl = get_service_locator()
+            container = get_container()
 
             # Resolve optional services for display-only purposes.
-            self._market_env_judge = sl.try_get("market_env_judge")
+            # Canonical DI key: interface type（避免 string-key 真值源脑裂）
+            self._market_env_judge = container.try_resolve(IMarketEnvJudge)
 
             self._services_initialized = True
 
@@ -606,30 +261,18 @@ class TradingPlanPage(ZBasePage):
 
         st.markdown("---")
 
-        # Paper lane 状态（只读事实）：帮助解释“为何资金/参数会变化”以及是否存在 AutoGen 晋升覆盖。
+        # Paper lane 状态（只读事实）：帮助解释“为何资金/参数会变化”。
         with st.expander("🧬 Paper lane 状态（只读事实）", expanded=False):
             pae = _try_read_json_dict(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json") or {}
-            pap = _try_read_json_dict(Path("runtime_data") / "paper_active" / "paper_autogen_promotion_last.json") or {}
-            pov = _try_read_json_dict(Path("runtime_data") / "paper_active" / "trader_model_overrides.json") or {}
 
-            c1, c2, c3 = st.columns(3)
+            c1 = st.columns(1)[0]
             with c1:
                 st.metric("paper_auto_evolution", str(pae.get("status") or "N/A"))
                 if pae.get("window_end"):
                     st.caption(f"window_end: `{pae.get('window_end')}`")
-            with c2:
-                st.metric("paper_autogen_promotion", str(pap.get("decision") or "N/A"))
-                if pap.get("reason"):
-                    st.caption(f"reason: `{pap.get('reason')}`")
-            with c3:
-                enabled = bool(pov.get("enabled")) if isinstance(pov, dict) else False
-                st.metric("paper overrides", "启用" if enabled else "未启用")
-                ov = pov.get("overrides") if isinstance(pov.get("overrides"), dict) else {}
-                if enabled and ov:
-                    st.caption("trader覆盖: " + "、".join(sorted([str(k) for k in ov.keys()])))
 
             st.caption(
-                "说明：paper lane 的自动演进/晋升只影响 runtime_data/paper_active/；"
+                "说明：paper lane 的自动演进只影响 runtime_data/paper_active/；"
                 "不改写 git 跟踪配置，也不影响生产 enforce。"
             )
 
@@ -1112,9 +755,7 @@ class TradingPlanPage(ZBasePage):
             if hasattr(self._market_env_judge, "judge_market_state"):
                 score = self._market_env_judge.judge_market_state(  # type: ignore[attr-defined]
                     index_data=df,
-                    concept_data=None,
                     macro_data=None,
-                    industry_data=None,
                     timestamp=ts,
                 )
                 market_env = getattr(score, "environment", None)
@@ -1329,365 +970,16 @@ class TradingPlanPage(ZBasePage):
     def _render_plan_evidence(self, full_plan: dict[str, Any]) -> None:
         """渲染证据字段(只读展示, 不参与交易语义生成)。
 
-        目标：默认展示“人类可读摘要”，原始 JSON 仅在需要时展开查看，避免用户感知为“代码”。
+        目标：默认展示‘人类可读摘要’，原始 JSON 仅在需要时展开查看，避免用户感知为‘代码’。
+
+        说明：实现已下沉到 trading_plan_page_modules/，此处保留稳定入口。
         """
 
-        src = full_plan.get("_source") or {}
-        diagnostics = full_plan.get("diagnostics") or {}
-        signals = full_plan.get("signals") or []
+        from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
+            render_plan_evidence as _impl,
+        )
 
-        if not isinstance(src, dict):
-            src = {}
-        if not isinstance(diagnostics, dict):
-            diagnostics = {}
-        if not isinstance(signals, list):
-            signals = []
-
-        has_any = bool(src) or bool(diagnostics) or bool(signals)
-        if not has_any:
-            return
-
-        with st.expander("🔎 证据与诊断（只读事实，可回放）", expanded=False):
-            def _fmt_pct(v: Any) -> str:
-                try:
-                    x = float(v)
-                except Exception:
-                    return "未知"
-                return f"{x*100.0:.1f}%"
-
-            # --- Contract validation summary (facts-only)
-            cv = diagnostics.get("contract_validation")
-            if not isinstance(cv, dict):
-                cv = {}
-            ok = bool(cv.get("ok")) if cv else None
-            issues = cv.get("issues") if isinstance(cv.get("issues"), list) else []
-            issue_count = int(len(issues))
-
-            c1, c2, c3 = st.columns(3)
-            with c1:
-                if ok is True:
-                    st.success("契约校验：OK")
-                elif ok is False:
-                    st.error("契约校验：FAIL")
-                else:
-                    st.info("契约校验：未知")
-            with c2:
-                st.metric("契约问题数", issue_count)
-            with c3:
-                st.metric("Signals 条数", int(len(signals)))
-
-            if issues:
-                st.write("契约问题（最多展示前 5 条）：")
-                for it in issues[:5]:
-                    st.write(f"- {it}")
-
-            # --- Source summary
-            plan_path = str(src.get("plan_path") or "").strip()
-            pm = src.get("plan_metadata") if isinstance(src.get("plan_metadata"), dict) else {}
-            generator_id = str(pm.get("generator_id") or "").strip()
-            gate_version_id = str(pm.get("gate_version_id") or "").strip()
-            workflow_id = str(pm.get("workflow_id") or "").strip()
-
-            st.markdown("**计划来源摘要（只读事实）**")
-            if plan_path:
-                st.code(plan_path)
-            meta_rows: list[tuple[str, str]] = []
-            if generator_id:
-                meta_rows.append(("生成器（generator_id）", generator_id))
-            if workflow_id:
-                meta_rows.append(("工作流ID（workflow_id）", workflow_id))
-            if gate_version_id:
-                meta_rows.append(("门禁版本（gate_version_id）", gate_version_id))
-            if meta_rows:
-                st.table([{"字段": k, "值": v} for k, v in meta_rows])
-
-            # --- Signals summary (facts-only)
-            if signals:
-                pos = 0
-                gross = 0.0
-                top: list[tuple[str, float]] = []
-                for s in signals:
-                    if not isinstance(s, dict):
-                        continue
-                    sym = str(s.get("symbol") or "").strip()
-                    try:
-                        tp = float(s.get("target_position") or 0.0)
-                    except Exception:
-                        tp = 0.0
-                    if tp > 0.0:
-                        pos += 1
-                        gross += float(tp)
-                    if sym:
-                        top.append((sym, float(tp)))
-                top.sort(key=lambda x: x[1], reverse=True)
-
-                st.markdown("**Signals 摘要（回放 SSOT 输入）**")
-                st.write(f"正仓位条数：{pos}｜目标总敞口（粗略）：{gross:.3f}")
-                if top:
-                    st.write("Top 5（按 target_position 排序）：")
-                    for sym, tp in top[:5]:
-                        st.write(f"- {sym}: {tp:.4f}")
-
-            # --- Exposure / cash utilization summary (facts-only, human readable)
-            gl = diagnostics.get("generation_limits")
-            if isinstance(gl, dict) and gl:
-                st.markdown("**资金利用率与仓位上限（facts-only）**")
-                st.caption("解释：这里展示的是“本次计划生成使用的有效上限/参数”，不直接等同于最终会下单多少。")
-
-                gl_status = str(gl.get("status") or "").strip().lower()
-                gl_reason = str(gl.get("reason") or "").strip()
-                derived = gl.get("derived") if isinstance(gl.get("derived"), dict) else {}
-
-                if gl_status != "success":
-                    msg = f"generation_limits 状态：{gl_status or 'unknown'}"
-                    if gl_reason:
-                        msg += f"（{gl_reason}）"
-                    st.info(msg)
-                else:
-                    c1, c2, c3 = st.columns(3)
-                    with c1:
-                        st.metric("有效目标总仓位上限", _fmt_pct(derived.get("target_gross_exposure_effective")))
-                    with c2:
-                        st.metric("目标现金比例", _fmt_pct(derived.get("target_cash_ratio")))
-                    with c3:
-                        st.metric(
-                            "单 Trader 最大订单数(有效)",
-                            int(derived.get("max_orders_per_trader_effective") or 0),
-                        )
-
-                    pv = str(derived.get("policy_version") or "").strip()
-                    risk = str(derived.get("risk_level") or "").strip()
-                    if pv or risk:
-                        st.write(f"- policy_version: `{pv or 'unknown'}`；risk_level: `{risk or 'unknown'}`")
-
-            pb = diagnostics.get("position_budget")
-            if isinstance(pb, dict) and pb:
-                # "position_budget" is generated by the position redistributor in plan generation.
-                status = str(pb.get("status") or "").strip().lower()
-                if status == "success":
-                    c1, c2, c3 = st.columns(3)
-                    with c1:
-                        st.metric("目标总仓位(预算)", _fmt_pct(pb.get("target_exposure")))
-                    with c2:
-                        st.metric("预算分配后总仓位", _fmt_pct(pb.get("total_exposure_after")))
-                    with c3:
-                        st.metric("未分配预算", _fmt_pct(pb.get("remaining_unallocated")))
-
-            # --- Team arbitration / contributions (facts-only, human readable)
-            aw = diagnostics.get("arbitration_weights")
-            if isinstance(aw, dict) and aw:
-                st.markdown("**仲裁权重（团队谁说了算）**")
-                mode = str(aw.get("mode") or "").strip()
-                reason = str(aw.get("reason") or "").strip()
-                report_path = str(aw.get("report_path") or "").strip()
-                window_end = str(aw.get("window_end") or "").strip()
-                gap = aw.get("staleness_trading_days")
-                artifacts = aw.get("artifacts") if isinstance(aw.get("artifacts"), dict) else {}
-                carry = aw.get("carry_forward") if isinstance(aw.get("carry_forward"), dict) else {}
-
-                # Prefer explicit timestamps from artifacts/carry-forward payload (facts-only).
-                generated_at = str(artifacts.get("generated_at") or "").strip()
-                if not generated_at:
-                    generated_at = str(carry.get("last_generated_at") or "").strip()
-
-                summary_rows: list[dict[str, Any]] = []
-                if mode:
-                    summary_rows.append({"字段": "mode", "值": mode})
-                if reason:
-                    summary_rows.append({"字段": "reason", "值": reason})
-                if window_end:
-                    summary_rows.append({"字段": "window_end", "值": window_end})
-                if generated_at:
-                    summary_rows.append({"字段": "generated_at", "值": generated_at})
-                if gap is not None:
-                    summary_rows.append({"字段": "staleness_trading_days", "值": str(gap)})
-                if report_path:
-                    summary_rows.append({"字段": "report_path", "值": report_path})
-                if summary_rows:
-                    st.table(summary_rows)
-
-                weights = aw.get("weights") if isinstance(aw.get("weights"), dict) else {}
-                if weights:
-                    # Keep stable order for the known trader types; append unknowns if any.
-                    ordered = [t for t in _EXPECTED_TRADER_TYPES if t in weights]
-                    for k in sorted(weights.keys()):
-                        if k not in ordered:
-                            ordered.append(k)
-                    st.table(
-                        [
-                            {"trader": t, "weight": float(weights.get(t) or 0.0)}
-                            for t in ordered
-                        ]
-                    )
-
-            tc = diagnostics.get("team_contributions")
-            if isinstance(tc, dict) and tc:
-                st.markdown("**Trader 贡献占比（解释为何买这些）**")
-                rows = tc.get("by_trader") if isinstance(tc.get("by_trader"), list) else []
-                if rows:
-                    st.table(
-                        [
-                            {
-                                "trader": str(r.get("trader") or ""),
-                                "weight_used": float(r.get("weight_used") or 0.0),
-                                "contribution_pct": _fmt_pct(r.get("contribution_pct")),
-                                "symbol_count": int(r.get("symbol_count") or 0),
-                            }
-                            for r in rows
-                            if isinstance(r, dict)
-                        ]
-                    )
-
-            sh = diagnostics.get("signal_homogeneity")
-            if isinstance(sh, dict) and sh:
-                st.markdown("**同质化指标（越高越像“大家都在做同一件事”）**")
-                avg_j = sh.get("avg_pairwise_jaccard")
-                max_pair = sh.get("max_pairwise_jaccard") if isinstance(sh.get("max_pairwise_jaccard"), dict) else {}
-                cs = sh.get("consensus_count_stats") if isinstance(sh.get("consensus_count_stats"), dict) else {}
-
-                c1, c2, c3 = st.columns(3)
-                with c1:
-                    st.metric("平均重合度(Jaccard)", f"{float(avg_j):.3f}" if avg_j is not None else "未知")
-                with c2:
-                    if max_pair and max_pair.get("jaccard") is not None:
-                        st.metric("最大重合度", f"{float(max_pair.get('jaccard') or 0.0):.3f}")
-                    else:
-                        st.metric("最大重合度", "未知")
-                with c3:
-                    st.metric(
-                        "平均共识(trader数)",
-                        f"{float(cs.get('avg')):.2f}" if cs.get("avg") is not None else "未知",
-                    )
-                if max_pair and max_pair.get("a") and max_pair.get("b"):
-                    st.write(f"最大重合对：{max_pair.get('a')} vs {max_pair.get('b')}")
-
-                pairs = sh.get("pairwise_jaccard") if isinstance(sh.get("pairwise_jaccard"), list) else []
-                if pairs:
-                    st.table(
-                        [
-                            {
-                                "a": str(p.get("a") or ""),
-                                "b": str(p.get("b") or ""),
-                                "intersection": int(p.get("intersection") or 0),
-                                "union": int(p.get("union") or 0),
-                                "jaccard": f"{float(p.get('jaccard')):.3f}" if p.get("jaccard") is not None else "未知",
-                            }
-                            for p in pairs
-                            if isinstance(p, dict)
-                        ]
-                    )
-
-            # --- Diagnostics highlights (facts-only)
-            st.markdown("**Diagnostics 摘要（只读事实，不改变交易行为）**")
-            highlights: list[tuple[str, Any]] = []
-            for key in (
-                "universe_exclusions",
-                "candidate_pool_exclusions",
-                "generation_limits",
-                "missing_inputs",
-                "arbitration_weights",
-                "executable_orders",
-                "team_contributions",
-                "signal_homogeneity",
-                "position_budget",
-                "position_sizing_preview",
-                "data_freshness",
-                "market_env",
-                "market_env_trader_suggestion",
-                "fallback_mode",
-                "evolution_monitor",
-            ):
-                val = diagnostics.get(key)
-                if val is not None:
-                    highlights.append((key, val))
-            if highlights:
-                cn = {
-                    "universe_exclusions": "选股快照剔除（停牌/不可交易/陈旧）",
-                    "candidate_pool_exclusions": "候选池剔除（短历史等）",
-                    "generation_limits": "生成上限（目标仓位/订单数/现金比例）",
-                    "missing_inputs": "缺失输入",
-                    "arbitration_weights": "仲裁权重（离线评估证据）",
-                    "executable_orders": "可执行订单转换（缺价/成本/资金利用率）",
-                    "team_contributions": "贡献占比（按今日入选标的）",
-                    "signal_homogeneity": "同质化（重合度/共识）",
-                    "position_budget": "仓位预算分配（是否有大量闲置）",
-                    "position_sizing_preview": "仓位/波动率证据预览",
-                    "data_freshness": "本地数据新鲜度/覆盖证据",
-                    "market_env": "市场环境证据",
-                    "market_env_trader_suggestion": "市场环境对 trader 建议",
-                    "fallback_mode": "回退模式",
-                    "evolution_monitor": "进化监控（monitoring-only）",
-                }
-                rows: list[dict[str, Any]] = []
-                for k, v in highlights:
-                    label = cn.get(k, k)
-                    if isinstance(v, dict):
-                        status = str(v.get("status") or "")
-                        reason = str(v.get("reason") or "")
-                        # common count fields (best-effort)
-                        count = None
-                        for ck in (
-                            "count",
-                            "excluded_total",
-                            "excluded_symbols_count",
-                            "issue_count",
-                            "symbol_count",
-                            "order_count",
-                        ):
-                            if ck in v:
-                                count = v.get(ck)
-                                break
-
-                        # Special-case: executable order conversion summary
-                        extra_bits: list[str] = []
-                        if str(k) == "executable_orders":
-                            summ = v.get("summary") if isinstance(v.get("summary"), dict) else {}
-                            if isinstance(summ, dict):
-                                rc = str(summ.get("reason_code") or "")
-                                if rc:
-                                    extra_bits.append(f"reason_code={rc}")
-                                br = summ.get("buy_value_ratio_of_decision_value")
-                                tr = summ.get("gross_turnover_ratio_of_decision_value")
-                                try:
-                                    if br is not None:
-                                        extra_bits.append(f"buy_ratio={float(br):.2%}")
-                                except Exception:
-                                    pass
-                                try:
-                                    if tr is not None:
-                                        extra_bits.append(f"turnover_ratio={float(tr):.2%}")
-                                except Exception:
-                                    pass
-
-                        brief = ", ".join([x for x in [status, reason] if x] + extra_bits) or "（无摘要字段）"
-                        rows.append({"模块": label, "摘要": brief, "数量": count})
-                    else:
-                        rows.append({"模块": label, "摘要": str(v), "数量": None})
-                st.table(rows)
-            else:
-                st.write("（无额外诊断字段）")
-
-            # Optional: show structured details with larger fonts (avoid tiny caption noise).
-            if diagnostics:
-                with st.expander("查看 Diagnostics 详情（按模块）", expanded=False):
-                    for k, v in highlights:
-                        label = str(k)
-                        if isinstance(v, dict):
-                            st.markdown(f"**{label}**")
-                            st.json(v)
-
-            # Raw JSON (opt-in)
-            raw_key = f"tp_show_raw_json::{full_plan.get('date','')}::{plan_path}"
-            if st.checkbox("显示原始 JSON（不建议日常查看）", value=False, key=raw_key):
-                if src:
-                    with st.expander("原始：计划来源", expanded=False):
-                        st.json(src)
-                if signals:
-                    with st.expander("原始：Signals", expanded=False):
-                        st.json(signals)
-                if diagnostics:
-                    with st.expander("原始：Diagnostics", expanded=False):
-                        st.json(diagnostics)
+        return _impl(full_plan=full_plan, expected_trader_types=_EXPECTED_TRADER_TYPES)
 
     def _group_orders_by_action(
         self, orders: list[dict[str, Any]]
@@ -1832,31 +1124,11 @@ class TradingPlanPage(ZBasePage):
         Args:
             full_plan: 完整计划
         """
-        st.subheader("📤 导出计划")
+        from zui.pages.trading_plan_page_modules.trading_plan_page_exporters import (
+            render_export_options as _impl,
+        )
 
-        col1, col2 = st.columns(2)
-
-        with col1:
-            if st.button("📄 导出为文本", use_container_width=True):
-                text_content = self._export_as_text(full_plan)
-                st.download_button(
-                    label="⬇️ 下载文本文件",
-                    data=text_content,
-                    file_name=f"trading_plan_{full_plan['date']}.txt",
-                    mime="text/plain",
-                    use_container_width=True,
-                )
-
-        with col2:
-            if st.button("📊 导出为CSV", use_container_width=True):
-                csv_content = self._export_as_csv(full_plan)
-                st.download_button(
-                    label="⬇️ 下载CSV文件",
-                    data=csv_content,
-                    file_name=f"trading_plan_{full_plan['date']}.csv",
-                    mime="text/csv",
-                    use_container_width=True,
-                )
+        return _impl(full_plan=full_plan)
 
     def _export_as_text(self, full_plan: dict[str, Any]) -> str:
         """导出为文本格式
@@ -1867,52 +1139,11 @@ class TradingPlanPage(ZBasePage):
         Returns:
             文本格式的计划内容
         """
-        lines = []
-        lines.append("=" * 60)
-        lines.append("交易计划")
-        lines.append("=" * 60)
-        lines.append(f"计划日期: {full_plan['date']}")
-        lines.append(f"生成时间: {full_plan['generated_at']}")
-        lines.append("")
+        from zui.pages.trading_plan_page_modules.trading_plan_page_exporters import (
+            export_trading_plan_as_text as _impl,
+        )
 
-        # 市场环境
-        lines.append("【市场环境】")
-        market_env = full_plan.get("market_env", {})
-        for key, value in market_env.items():
-            lines.append(f"  {key}: {value}")
-        lines.append("")
-
-        # 资金状况
-        lines.append("【资金状况】")
-        portfolio = full_plan.get("portfolio", {})
-        lines.append(f"  总资产: ¥{portfolio.get('total_value', 0):,.2f}")
-        lines.append(f"  可用现金: ¥{portfolio.get('available_cash', 0):,.2f}")
-        lines.append(f"  持仓市值: ¥{portfolio.get('position_value', 0):,.2f}")
-        lines.append(f"  当前仓位: {portfolio.get('current_position_ratio', 0):.1%}")
-        lines.append("")
-
-        # 操作建议
-        lines.append("【操作建议】")
-        trading_plan = full_plan.get("trading_plan", {})
-        orders = trading_plan.get("orders", [])
-
-        if orders:
-            for i, order in enumerate(orders, 1):
-                lines.append(f"\n{i}. {order.get('description', '无描述')}")
-                lines.append(f"   止损: {order.get('stop_loss', '待定')}")
-                lines.append(f"   止盈: {order.get('target_profit', '待定')}")
-                lines.append(f"   持仓周期: {order.get('holding_period', '待定')}")
-                if "reason" in order and order["reason"]:
-                    lines.append(f"   理由: {order['reason']}")
-        else:
-            lines.append("  无操作建议")
-
-        lines.append("")
-        lines.append("=" * 60)
-        lines.append("本计划仅供参考,不构成投资建议")
-        lines.append("=" * 60)
-
-        return "\n".join(lines)
+        return _impl(full_plan)
 
     def _export_as_csv(self, full_plan: dict[str, Any]) -> str:
         """导出为CSV格式
@@ -1923,51 +1154,11 @@ class TradingPlanPage(ZBasePage):
         Returns:
             CSV格式的计划内容
         """
-        import io
+        from zui.pages.trading_plan_page_modules.trading_plan_page_exporters import (
+            export_trading_plan_as_csv as _impl,
+        )
 
-        output = io.StringIO()
-
-        # CSV标题
-        headers = [
-            "股票代码",
-            "操作类型",
-            "当前仓位",
-            "目标仓位",
-            "仓位变化",
-            "交易金额",
-            "止损",
-            "止盈",
-            "持仓周期",
-            "操作理由",
-        ]
-        output.write(",".join(headers) + "\n")
-
-        # 数据行
-        trading_plan = full_plan.get("trading_plan", {})
-        orders = trading_plan.get("orders", [])
-
-        for order in orders:
-            action_type = order.get("action_type")
-            if isinstance(action_type, TradingActionType):
-                action_str = action_type.get_description()
-            else:
-                action_str = order.get("action", "unknown")
-
-            row = [
-                order.get("symbol", ""),
-                action_str,
-                f"{order.get('current_position', 0):.2%}",
-                f"{order.get('target_position', 0):.2%}",
-                f"{order.get('position_change', 0):.2%}",
-                f"{order.get('value', 0):.2f}",
-                order.get("stop_loss", "待定"),
-                order.get("target_profit", "待定"),
-                order.get("holding_period", "待定"),
-                order.get("reason", "").replace(",", ";"),  # 避免逗号干扰CSV
-            ]
-            output.write(",".join(row) + "\n")
-
-        return output.getvalue()
+        return _impl(full_plan)
 
     def _save_to_history(self, full_plan: dict[str, Any]) -> None:
         """保存“手动生成”的计划到会话历史（session_state）。

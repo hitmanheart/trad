@@ -1,15 +1,13 @@
 # g:\gp\trad\core\evaluation\feedback_analyzer.py
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from share.di import get_global_registry
-from share.interfaces import ILogger
-
-logger = get_global_registry().get_service(ILogger)
+logger = logging.getLogger(__name__)
 
 
 class FeedbackAnalyzer:

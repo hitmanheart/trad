@@ -23,6 +23,7 @@ from torch import nn
 from config.unified_config_v2 import config_manager as unified_config_manager
 from zcore.market_env.feature_engineering import FeatureConfig, UnifiedMarketFeatureEngineer
 from zinfra.base.audit import AuditLevel, AuditLogger, generate_trace_id
+from share.utils.market_env_gating_adapter import coerce_state_probabilities_4
 
 # 初始化日志和审计
 logger = logging.getLogger(__name__)
@@ -579,7 +580,9 @@ class GatingNetwork(nn.Module):
         features = []
 
         # 市场环境特征
-        market_probs = market_env.get("state_probabilities", [0.25, 0.25, 0.25, 0.25])
+        # Thin adapter: accept either legacy `state_probabilities` (4-d list/dict)
+        # or new `probability_distribution` (MarketEnvironment -> prob).
+        market_probs = coerce_state_probabilities_4(market_env)
         features.extend(market_probs)
 
         # 市场指标

@@ -20,7 +20,6 @@ from zservices.trading.universe_resolver import AssetType, UniverseResolver
 from zservices.trading.calendar_service import CalendarSource, get_calendar_service
 
 from share.types import DataType as GapDataType
-from trad_data.metadata.manager_factory import MetaManagerFactory
 from share.exceptions import (
     GapAnalysisException,
     ValidationError as KernelValidationError,  # noqa: F401

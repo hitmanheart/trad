@@ -1,12 +1,17 @@
-"""StockSelector 配置版本注册表（最小实现）。
+"""StockSelector 配置版本注册表。
 
 该注册表用于选择器配置的渐进治理：按 env_tag 管理“当前生产版本”。
+当前重点能力：
+- 读取当前生效配置；
+- 手工 adopt 已审核的 LGBM manifest，并固定各 trader 的模型路径；
+- 避免 production 因目录里“最新文件”变化而误吃未审核模型。
 """
 
 from __future__ import annotations
 
 import json
 import os
+from datetime import datetime
 from typing import Any
 
 
@@ -43,6 +48,95 @@ class StockSelectorConfigRegistry:
         data = self._load(env_tag)
         current = data.get("current")
         return current if isinstance(current, dict) else None
+
+    def set_current(
+        self,
+        *,
+        env_tag: str,
+        version_id: str,
+        config: dict[str, Any],
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        data = self._load(env_tag)
+        history = data.get("history")
+        if not isinstance(history, list):
+            history = []
+        current = data.get("current")
+        if isinstance(current, dict):
+            history.append(dict(current))
+            if len(history) > 20:
+                history = history[-20:]
+        next_current = {
+            "version_id": str(version_id),
+            "config": dict(config or {}),
+            "updated_at": datetime.now().isoformat(),
+            "metadata": dict(metadata or {}),
+        }
+        data["current"] = next_current
+        data["history"] = history
+        self._save(env_tag, data)
+        return next_current
+
+    def adopt_lgbm_ranker_manifest(
+        self,
+        *,
+        env_tag: str,
+        manifest: dict[str, Any],
+        manifest_path: str | None = None,
+        version_id: str | None = None,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        if not isinstance(manifest, dict):
+            raise ValueError("invalid_manifest")
+        raw_models = manifest.get("models")
+        if not isinstance(raw_models, list):
+            raise ValueError("invalid_manifest:no_models")
+
+        adopted_paths: dict[str, str] = {}
+        label_version_by_trader: dict[str, str] = {}
+        for item in raw_models:
+            if not isinstance(item, dict):
+                continue
+            if not bool(item.get("success")):
+                continue
+            trader_type = str(item.get("trader_type") or "").strip().lower()
+            model_path = str(item.get("model_path") or "").strip()
+            if not trader_type or not model_path:
+                continue
+            adopted_paths[trader_type] = model_path
+            label_version = str(item.get("label_version") or "").strip()
+            if label_version:
+                label_version_by_trader[trader_type] = label_version
+
+        if not adopted_paths:
+            raise ValueError("invalid_manifest:no_successful_model_paths")
+
+        resolved_version_id = str(
+            version_id
+            or manifest.get("version_id")
+            or f"lgbm_ranker__{str(manifest.get('as_of_date') or 'unknown')}__{str(manifest.get('job_id') or 'manual')}"
+        )
+        config = {
+            "lgbm_ranker_enabled": True,
+            "lgbm_ranker_model_paths": dict(adopted_paths),
+        }
+        metadata = {
+            "selector_engine": "lgbm_ranker",
+            "manifest_path": str(manifest_path or ""),
+            "manifest_as_of_date": str(manifest.get("as_of_date") or ""),
+            "manifest_timestamp": str(manifest.get("timestamp") or manifest.get("generated_at") or ""),
+            "design_version": str(manifest.get("design_version") or ""),
+            "feature_set_version": str(manifest.get("feature_set_version") or ""),
+            "label_family_version": str(manifest.get("label_family_version") or ""),
+            "label_version_by_trader": dict(label_version_by_trader),
+            "note": str(note or ""),
+        }
+        return self.set_current(
+            env_tag=env_tag,
+            version_id=resolved_version_id,
+            config=config,
+            metadata=metadata,
+        )
 
 
 _REGISTRY: StockSelectorConfigRegistry | None = None

@@ -1,0 +1,163 @@
+"""
+文件路径：zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_market_env_training.py
+文件名：scheduler_training_mixin_market_env_training.py
+文件职责：从 scheduler_training_mixin.py 拆分：MarketEnv 训练任务执行（facts-only）。
+
+正式产物提醒：
+- MarketEnv 模型训练完成后，会同步刷新 `runtime_data/market_env_daily_facts_last.json`
+- 该指针指向按交易日落盘的市场环境事实文件，供 RL 训练优先复用
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+from ..state_store import DataUpdateTask
+
+logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from ..scheduler_config import DataUpdateSchedulerConfig
+
+def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+    """执行 MarketEnv 环境模型训练任务。
+
+    当前版本：
+    - 通过 zservices.market_env.training_runtime.run_scheduled_market_env_training_job
+      触发一次离线训练 + 简单验证评估；
+    - 训练/评估元数据写入 models/registry 下的 JSON 文件，供内省/监控消费。
+
+    元数据约定 (task.metadata)：
+    - window_days: 训练窗口天数，缺失时使用默认 365；
+    - index_universe: 指数代码列表，如 ["000001.SH", "399001.SZ"]；
+    - sampling_strategy: 可选采样策略标签，仅记录在元数据中；
+    - as_of_date: 业务日期 (YYYY-MM-DD)，缺失时使用当前日期。
+    """
+    try:
+        from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
+        from zservices.market_env.sector_env_training_runtime import run_scheduled_sector_env_training_job
+        from zservices.market_env.training_runtime import run_scheduled_market_env_training_job
+
+        meta: dict[str, Any] = dict(task.metadata or {})
+        if bool(meta.get("facts_refresh_only")):
+            refresh_index_universe = meta.get("index_universe") or ["000001.SH"]
+            if not isinstance(refresh_index_universe, list):
+                if isinstance(refresh_index_universe, str):
+                    refresh_index_universe = [s.strip() for s in refresh_index_universe.split(",") if s.strip()]
+                else:
+                    refresh_index_universe = list(refresh_index_universe)
+            refresh_lookback_days = max(20, int(meta.get("market_env_lookback_days", 120) or 120))
+            refresh_as_of_date = meta.get("as_of_date")
+            result = ensure_active_market_env_daily_facts_ready(
+                index_symbols=list(refresh_index_universe or ["000001.SH"]),
+                as_of_date=str(refresh_as_of_date or "") or None,
+                lookback_days=int(refresh_lookback_days),
+                allow_refresh=True,
+            )
+            task.metadata["market_env_daily_facts_refresh"] = result
+            ok = bool(result.get("success"))
+            task.metadata["market_env_training_handling"] = {
+                "ok": bool(ok),
+                "decision": "completed" if ok else "skipped",
+                "reason": "" if ok else str(result.get("status") or "refresh_failed"),
+            }
+            if not ok:
+                logger.warning("[%s] MarketEnv 日级事实刷新未完成，但不阻断 daily_workflow: %s", trace_id, result)
+                return True
+            logger.info(
+                "[%s] MarketEnv 日级事实刷新完成 [version_id=%s, source=%s]",
+                trace_id,
+                result.get("model_version_id"),
+                result.get("source"),
+            )
+            return True
+        cadence_weeks = max(1, int(meta.get("cadence_weeks", 1) or 1))
+        as_of_date = meta.get("as_of_date")
+        as_of_ts = datetime.strptime(str(as_of_date), "%Y-%m-%d") if isinstance(as_of_date, str) and len(str(as_of_date)) == 10 else datetime.now()
+        if cadence_weeks > 1 and int(as_of_ts.isocalendar().week) % cadence_weeks != 0:
+            result = {
+                "success": True,
+                "status": "skipped",
+                "reason": "cadence_gate",
+                "cadence_weeks": int(cadence_weeks),
+                "iso_week": int(as_of_ts.isocalendar().week),
+            }
+            task.metadata["market_env_training"] = result
+            task.metadata["market_env_training_handling"] = {"ok": True, "decision": "skipped"}
+            logger.info("[%s] 环境训练任务按 cadence_weeks=%s 跳过", trace_id, cadence_weeks)
+            return True
+        window_days = int(meta.get("window_days", 365))
+        index_universe = meta.get("index_universe") or []
+        if not isinstance(index_universe, list):
+            # 容忍逗号分隔字符串等简单形式
+            if isinstance(index_universe, str):
+                index_universe = [s.strip() for s in index_universe.split(",") if s.strip()]
+            else:
+                index_universe = list(index_universe)
+
+        sampling_strategy = meta.get("sampling_strategy")
+        as_of_date = meta.get("as_of_date")
+        model_scope = str(meta.get("model_scope") or "market").strip().lower()
+
+        extra_meta: dict[str, Any] = dict(meta)
+        extra_meta.setdefault("trace_id", trace_id)
+        extra_meta.setdefault("workflow_id", meta.get("workflow_id"))
+        extra_meta.setdefault("data_update_task_id", task.task_id)
+
+        if model_scope == "sector":
+            result = run_scheduled_sector_env_training_job(
+                window_days=window_days,
+                as_of_date=as_of_date,
+                trigger_source="data_update_scheduler.sector_env_training_task",
+                extra_metadata=extra_meta,
+            )
+        else:
+            result = run_scheduled_market_env_training_job(
+                window_days=window_days,
+                index_universe=index_universe or None,
+                as_of_date=as_of_date,
+                sampling_strategy=sampling_strategy,
+                trigger_source="data_update_scheduler.market_env_training_task",
+                extra_metadata=extra_meta,
+            )
+
+        ok = bool(result.get("success"))
+        task.metadata["market_env_training"] = result
+
+        if not ok:
+            msg = result.get("error", "MarketEnv 训练任务失败")
+            skip, reason = self._should_skip_training_failure(error_message=str(msg))
+            task.metadata["market_env_training_handling"] = {
+                "ok": False,
+                "decision": "skipped" if skip else "failed",
+                "reason": reason or "",
+            }
+            if skip:
+                logger.warning(f"[{trace_id}] {msg} -> skipped (facts-only)")
+                self._emit_training_skipped_alert(
+                    trace_id=trace_id,
+                    task=task,
+                    task_name="market_env_training",
+                    error_message=str(msg),
+                    reason=reason or "data_insufficient",
+                )
+                return True
+            logger.error(f"[{trace_id}] {msg}")
+            task.error_message = str(msg)
+        else:
+            task.metadata["market_env_training_handling"] = {"ok": True, "decision": "completed"}
+            logger.info(
+                "[%s] MarketEnv 训练任务已完成 [version_id=%s, job_id=%s]",
+                trace_id,
+                result.get("version_id"),
+                result.get("job_id"),
+            )
+
+        return ok
+
+    except Exception as e:  # pragma: no cover - 防御性兜底
+        logger.error(f"[{trace_id}] MarketEnv 训练任务执行失败: {e}", exc_info=True)
+        task.error_message = str(e)
+        return False

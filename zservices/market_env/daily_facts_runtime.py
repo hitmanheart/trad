@@ -1,0 +1,619 @@
+"""
+文件路径：zservices/market_env/daily_facts_runtime.py
+文件名：daily_facts_runtime.py
+文件职责：
+- 统一生成/读取 MarketEnv 日级事实缓存（按交易日落盘的市场环境事实表）；
+- 供 market_env 训练后刷新正式缓存、供 RL 训练优先复用，避免重复逐日重算。
+
+正式产物路径（后续若要消费 market_env 日级事实，优先看这里）：
+- 最新指针：`runtime_data/market_env_daily_facts_last.json`
+- 数据文件目录：`runtime_data/market_env_daily_facts/`
+- 单文件命名：`market_env_daily_facts__{index_symbol}__{model_version_id}.csv`
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from zservices.market_env.model_feature_contract import MARKET_ENV_ACTIVE_FEATURE_PROFILE
+
+MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION = "market_env_daily_facts_v1"
+MARKET_ENV_DAILY_FACTS_DIR = Path("runtime_data") / "market_env_daily_facts"
+MARKET_ENV_DAILY_FACTS_LAST_PATH = Path("runtime_data") / "market_env_daily_facts_last.json"
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _ensure_dir(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+
+
+def _load_pointer_payload() -> dict[str, Any]:
+    if not MARKET_ENV_DAILY_FACTS_LAST_PATH.exists():
+        return {}
+    try:
+        payload = json.loads(MARKET_ENV_DAILY_FACTS_LAST_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _load_index_daily_csv(symbol: str, *, as_of_date: str | None = None) -> pd.DataFrame:
+    path = Path("trad_data") / "unified" / "raw" / "index" / "daily" / f"{symbol}_daily.csv"
+    if not path.exists():
+        raise FileNotFoundError(f"index daily csv not found: {path}")
+    df = pd.read_csv(path)
+    if "date" not in df.columns:
+        raise ValueError(f"index daily csv missing date column: {path}")
+    df["date"] = pd.to_datetime(df["date"], errors="coerce")
+    df = df.dropna(subset=["date"]).sort_values("date").reset_index(drop=True)
+    if as_of_date:
+        df = df[df["date"] <= pd.Timestamp(str(as_of_date))].reset_index(drop=True)
+    return df
+
+
+def _build_market_env_default_feature_row() -> dict[str, float]:
+    from strategies.ai_traders.trader_stable import (
+        D1_MARKET_ENV_FEATURE_NAMES,
+        build_market_env_observation_features,
+    )
+
+    values = build_market_env_observation_features(
+        market_environment="unknown",
+        market_env_confidence=0.0,
+        market_risk_level="medium",
+        market_trend_direction="sideways",
+        market_trend_strength=0.0,
+        market_volatility_state="medium",
+    )
+    return {
+        str(name): float(values[idx])
+        for idx, name in enumerate(D1_MARKET_ENV_FEATURE_NAMES)
+    }
+
+
+def _build_market_env_default_semantic_row() -> dict[str, Any]:
+    return {
+        "market_environment": "unknown",
+        "market_env_confidence": 0.0,
+        "market_risk_level": "medium",
+        "market_trend_direction": "sideways",
+        "market_trend_strength": 0.0,
+        "market_volatility_state": "medium",
+    }
+
+
+def _predict_market_env_daily_fact_row(
+    *,
+    market_env_service: Any,
+    index_window: pd.DataFrame,
+    timestamp: datetime,
+) -> dict[str, Any]:
+    from share.contracts.market_env_contracts import MarketEnvJudgeOutputContract
+    from strategies.ai_traders.trader_stable import (
+        D1_MARKET_ENV_FEATURE_NAMES,
+        build_market_env_observation_features,
+    )
+
+    default_row = _build_market_env_default_feature_row()
+    default_semantic_row = _build_market_env_default_semantic_row()
+    try:
+        features = market_env_service.extract_market_features(
+            index_data=index_window,
+            timestamp=timestamp,
+        )
+        if bool(getattr(market_env_service, "_is_model_loaded", False)) and bool(
+            market_env_service.is_model_trained()
+        ):
+            prediction_result = market_env_service._predict_with_model(features)  # noqa: SLF001
+        else:
+            prediction_result = market_env_service._fallback_prediction(features)  # noqa: SLF001
+        probability_distribution = market_env_service._normalize_probability_distribution(  # noqa: SLF001
+            prediction_result.get("probability_distribution"),
+            preferred_env=prediction_result.get("environment"),
+        )
+        state = MarketEnvJudgeOutputContract(
+            environment=prediction_result["environment"],
+            confidence=float(prediction_result["confidence"]),
+            probability_distribution=probability_distribution,
+            volatility_state=prediction_result["volatility_state"],
+            trend_direction=prediction_result["trend_direction"],
+            trend_strength=float(prediction_result["trend_strength"]),
+            timestamp=timestamp,
+            processing_time_ms=float(prediction_result.get("processing_time_ms") or 0.0),
+            model_version=getattr(getattr(market_env_service, "config", None), "model_version", None),
+        )
+        risk_level = market_env_service._assess_risk_level(state)  # noqa: SLF001
+        values = build_market_env_observation_features(
+            market_environment=getattr(state.environment, "value", str(state.environment)),
+            market_env_confidence=float(state.confidence),
+            market_risk_level=str(risk_level),
+            market_trend_direction=getattr(state.trend_direction, "value", str(state.trend_direction)),
+            market_trend_strength=float(state.trend_strength),
+            market_volatility_state=getattr(state.volatility_state, "value", str(state.volatility_state)),
+        )
+        feature_row = {
+            str(name): float(values[idx])
+            for idx, name in enumerate(D1_MARKET_ENV_FEATURE_NAMES)
+        }
+        return {
+            "market_environment": getattr(state.environment, "value", str(state.environment)),
+            "market_env_confidence": float(state.confidence),
+            "market_risk_level": str(risk_level),
+            "market_trend_direction": getattr(state.trend_direction, "value", str(state.trend_direction)),
+            "market_trend_strength": float(state.trend_strength),
+            "market_volatility_state": getattr(state.volatility_state, "value", str(state.volatility_state)),
+            **feature_row,
+        }
+    except Exception:
+        return {
+            **dict(default_semantic_row),
+            **dict(default_row),
+        }
+
+
+def build_market_env_daily_facts_frame(
+    *,
+    index_df: pd.DataFrame,
+    market_env_service: Any,
+    lookback_days: int,
+    model_version_id: str,
+) -> pd.DataFrame:
+    work = index_df.copy()
+    if "trade_date" in work.columns:
+        work["trade_date"] = pd.to_datetime(work["trade_date"], errors="coerce").dt.normalize()
+    elif "date" in work.columns:
+        work["trade_date"] = pd.to_datetime(work["date"], errors="coerce").dt.normalize()
+    else:
+        raise ValueError("index_df missing trade_date/date column")
+    work = work.dropna(subset=["trade_date"]).sort_values("trade_date").drop_duplicates(subset=["trade_date"], keep="last")
+    if work.empty:
+        return pd.DataFrame()
+
+    rows: list[dict[str, Any]] = []
+    lookback = max(20, int(lookback_days))
+    default_row = _build_market_env_default_feature_row()
+    for idx in range(len(work)):
+        end_ts = pd.Timestamp(work["trade_date"].iloc[idx]).to_pydatetime()
+        start_idx = max(0, int(idx) - int(lookback) + 1)
+        window = work.iloc[start_idx : idx + 1].copy()
+        window["trade_date"] = pd.to_datetime(window["trade_date"]).dt.strftime("%Y%m%d")
+        fact_row = (
+            _predict_market_env_daily_fact_row(
+                market_env_service=market_env_service,
+                index_window=window,
+                timestamp=end_ts,
+            )
+            if len(window) >= 20
+            else {
+                **_build_market_env_default_semantic_row(),
+                **dict(default_row),
+            }
+        )
+        rows.append(
+            {
+                "trade_date": pd.Timestamp(work["trade_date"].iloc[idx]).date().isoformat(),
+                "market_env_model_version_id": str(model_version_id or ""),
+                **fact_row,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def resolve_active_market_env_model_context() -> dict[str, Any]:
+    from zservices.market_env.model_management import ModelRegistry
+
+    registry = ModelRegistry("models/registry")
+    current = registry.get_current_version("KMeansTransformer")
+    if current is None:
+        return {"status": "missing_active_model"}
+    tags = [str(x) for x in (current.tags or []) if str(x)]
+    if "market_env" not in tags:
+        return {
+            "status": "active_model_not_market_env",
+            "version_id": str(current.version_id or ""),
+            "tags": list(tags),
+        }
+    perf = current.performance_metrics if isinstance(current.performance_metrics, dict) else {}
+    feature_names = perf.get("feature_names") if isinstance(perf.get("feature_names"), list) else []
+    feature_profile = str(perf.get("model_feature_profile") or MARKET_ENV_ACTIVE_FEATURE_PROFILE)
+    model_path = Path("models/registry") / "models" / f"{current.version_id}.pkl"
+    return {
+        "status": "ready",
+        "model_version_id": str(current.version_id or ""),
+        "model_path": str(model_path).replace("\\", "/"),
+        "model_feature_profile": str(feature_profile),
+        "model_feature_count": int(len(feature_names)),
+        "tags": list(tags),
+    }
+
+
+def _load_daily_facts_csv(path: Path) -> pd.DataFrame:
+    frame = pd.read_csv(path)
+    if "trade_date" not in frame.columns:
+        raise ValueError(f"market_env_daily_facts_missing_trade_date:{path}")
+    frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce").dt.normalize()
+    frame = frame.dropna(subset=["trade_date"]).drop_duplicates(subset=["trade_date"], keep="last").sort_values("trade_date")
+    return frame.reset_index(drop=True)
+
+
+def _build_incremental_slice(
+    *,
+    index_df: pd.DataFrame,
+    existing_trade_date_max: str,
+    lookback_days: int,
+) -> pd.DataFrame:
+    work = index_df.copy()
+    if "trade_date" in work.columns:
+        work["trade_date"] = pd.to_datetime(work["trade_date"], errors="coerce").dt.normalize()
+    elif "date" in work.columns:
+        work["trade_date"] = pd.to_datetime(work["date"], errors="coerce").dt.normalize()
+    else:
+        raise ValueError("index_df missing trade_date/date column")
+    work = work.dropna(subset=["trade_date"]).sort_values("trade_date").drop_duplicates(subset=["trade_date"], keep="last").reset_index(drop=True)
+    if work.empty:
+        return work
+    last_ts = pd.Timestamp(str(existing_trade_date_max)).normalize()
+    missing_idx = work.index[work["trade_date"] > last_ts].tolist()
+    if not missing_idx:
+        return pd.DataFrame()
+    start_idx = max(0, int(missing_idx[0]) - max(20, int(lookback_days)) + 1)
+    return work.iloc[start_idx:].reset_index(drop=True)
+
+
+def refresh_market_env_daily_facts_for_model(
+    *,
+    model_version_id: str,
+    model_path: str,
+    index_symbols: list[str],
+    as_of_date: str | None,
+    lookback_days: int,
+    model_feature_profile: str,
+    model_feature_count: int,
+) -> dict[str, Any]:
+    from zservices.market_env.market_env_judge_service import MarketEnvJudgeService, ServiceConfig
+
+    _ensure_dir(MARKET_ENV_DAILY_FACTS_DIR)
+    _ensure_dir(MARKET_ENV_DAILY_FACTS_LAST_PATH.parent)
+
+    svc = MarketEnvJudgeService(config=ServiceConfig(model_version=str(model_version_id)))
+    ok = svc.load_model(str(model_path), version=str(model_version_id))
+    if not ok:
+        raise RuntimeError(f"market_env_daily_facts_load_model_failed:{model_version_id}")
+
+    pointer_payload = _load_pointer_payload()
+    pointer_ready = str(pointer_payload.get("status") or "").lower() == "ready"
+    pointer_same_model = str(pointer_payload.get("model_version_id") or "") == str(model_version_id or "")
+    pointer_same_lookback = int(pointer_payload.get("lookback_days") or 0) == int(lookback_days)
+    files_by_index_symbol_prev = (
+        pointer_payload.get("files_by_index_symbol")
+        if isinstance(pointer_payload.get("files_by_index_symbol"), dict)
+        else {}
+    )
+
+    files_by_index_symbol: dict[str, Any] = {}
+    refreshed_any = False
+    for symbol in [str(x).strip() for x in (index_symbols or []) if str(x).strip()]:
+        idx_df = _load_index_daily_csv(symbol, as_of_date=as_of_date)
+        target_trade_date_max = (
+            str(pd.to_datetime(idx_df["date"], errors="coerce").dropna().max().date())
+            if not idx_df.empty and "date" in idx_df.columns
+            else ""
+        )
+        symbol_prev = files_by_index_symbol_prev.get(str(symbol)) if isinstance(files_by_index_symbol_prev, dict) else None
+        reuse_existing = bool(pointer_ready and pointer_same_model and pointer_same_lookback and isinstance(symbol_prev, dict))
+        frame: pd.DataFrame
+        refresh_mode = "full_rebuild"
+        existing_trade_date_max = ""
+        if reuse_existing:
+            prev_path = Path(str(symbol_prev.get("path") or ""))
+            if prev_path.exists():
+                existing_frame = _load_daily_facts_csv(prev_path)
+                existing_trade_date_max = str(existing_frame["trade_date"].iloc[-1].date()) if not existing_frame.empty else ""
+                if existing_trade_date_max and target_trade_date_max and existing_trade_date_max >= target_trade_date_max:
+                    frame = existing_frame
+                    refresh_mode = "up_to_date"
+                else:
+                    incremental_slice = _build_incremental_slice(
+                        index_df=idx_df,
+                        existing_trade_date_max=str(existing_trade_date_max or ""),
+                        lookback_days=int(lookback_days),
+                    )
+                    if incremental_slice.empty:
+                        frame = existing_frame
+                        refresh_mode = "up_to_date"
+                    else:
+                        delta_frame = build_market_env_daily_facts_frame(
+                            index_df=incremental_slice,
+                            market_env_service=svc,
+                            lookback_days=int(lookback_days),
+                            model_version_id=str(model_version_id),
+                        )
+                        if not delta_frame.empty and existing_trade_date_max:
+                            delta_frame = delta_frame[
+                                pd.to_datetime(delta_frame["trade_date"], errors="coerce").dt.normalize()
+                                > pd.Timestamp(str(existing_trade_date_max)).normalize()
+                            ].reset_index(drop=True)
+                        frame = pd.concat([existing_frame, delta_frame], ignore_index=True)
+                        frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce").dt.normalize()
+                        frame = frame.dropna(subset=["trade_date"]).drop_duplicates(subset=["trade_date"], keep="last").sort_values("trade_date").reset_index(drop=True)
+                        frame["trade_date"] = frame["trade_date"].dt.date.astype(str)
+                        refresh_mode = "incremental_append"
+                        refreshed_any = True
+            else:
+                frame = build_market_env_daily_facts_frame(
+                    index_df=idx_df,
+                    market_env_service=svc,
+                    lookback_days=int(lookback_days),
+                    model_version_id=str(model_version_id),
+                )
+                refreshed_any = True
+        else:
+            frame = build_market_env_daily_facts_frame(
+                index_df=idx_df,
+                market_env_service=svc,
+                lookback_days=int(lookback_days),
+                model_version_id=str(model_version_id),
+            )
+            refreshed_any = True
+
+        if frame.empty:
+            files_by_index_symbol[str(symbol)] = {
+                "status": "empty",
+                "path": "",
+                "row_count": 0,
+                "trade_date_min": "",
+                "trade_date_max": "",
+                "refresh_mode": str(refresh_mode),
+            }
+            continue
+        out_path = MARKET_ENV_DAILY_FACTS_DIR / f"market_env_daily_facts__{symbol}__{model_version_id}.csv"
+        frame.to_csv(out_path, index=False, encoding="utf-8")
+        files_by_index_symbol[str(symbol)] = {
+            "status": "ready",
+            "path": str(out_path).replace("\\", "/"),
+            "row_count": int(len(frame)),
+            "trade_date_min": str(frame["trade_date"].iloc[0]) if len(frame) else "",
+            "trade_date_max": str(frame["trade_date"].iloc[-1]) if len(frame) else "",
+            "refresh_mode": str(refresh_mode),
+            "target_trade_date_max": str(target_trade_date_max or ""),
+        }
+
+    last_payload = {
+        "status": "ready",
+        "schema_version": str(MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION),
+        "generated_at_utc": _utc_now_iso(),
+        "model_version_id": str(model_version_id),
+        "model_feature_profile": str(model_feature_profile),
+        "model_feature_count": int(model_feature_count),
+        "lookback_days": int(lookback_days),
+        "as_of_date": str(as_of_date or ""),
+        "files_by_index_symbol": files_by_index_symbol,
+    }
+    MARKET_ENV_DAILY_FACTS_LAST_PATH.write_text(
+        json.dumps(last_payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return {
+        "status": "ready",
+        "success": True,
+        "schema_version": str(MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION),
+        "pointer_path": str(MARKET_ENV_DAILY_FACTS_LAST_PATH).replace("\\", "/"),
+        "model_version_id": str(model_version_id),
+        "model_feature_profile": str(model_feature_profile),
+        "model_feature_count": int(model_feature_count),
+        "lookback_days": int(lookback_days),
+        "files_by_index_symbol": files_by_index_symbol,
+        "refreshed_any": bool(refreshed_any),
+        "refresh_mode": "incremental_or_rebuild",
+    }
+
+
+def ensure_active_market_env_daily_facts_ready(
+    *,
+    index_symbols: list[str],
+    as_of_date: str | None,
+    lookback_days: int,
+    allow_refresh: bool = True,
+) -> dict[str, Any]:
+    ctx = resolve_active_market_env_model_context()
+    if str(ctx.get("status") or "") != "ready":
+        return {
+            "status": str(ctx.get("status") or "missing_active_model"),
+            "success": False,
+            **dict(ctx),
+        }
+    files_by_index_symbol = {}
+    ready = True
+    target_symbols = [str(x).strip() for x in (index_symbols or []) if str(x).strip()]
+    for symbol in target_symbols:
+        frame, diag = load_market_env_daily_facts_frame(
+            index_symbol=str(symbol),
+            model_version_id=str(ctx.get("model_version_id") or ""),
+            lookback_days=int(lookback_days),
+            required_end_date=str(as_of_date) if as_of_date else None,
+        )
+        files_by_index_symbol[str(symbol)] = dict(diag)
+        if frame.empty or str(diag.get("status") or "") != "ready":
+            ready = False
+    if ready:
+        return {
+            "status": "ready",
+            "success": True,
+            "source": "existing_cache",
+            "index_symbols": list(target_symbols),
+            "as_of_date": str(as_of_date or ""),
+            "lookback_days": int(lookback_days),
+            **dict(ctx),
+            "files_by_index_symbol": files_by_index_symbol,
+        }
+    if not bool(allow_refresh):
+        return {
+            "status": "attention",
+            "success": False,
+            "source": "cache_not_ready_and_refresh_disabled",
+            "index_symbols": list(target_symbols),
+            "as_of_date": str(as_of_date or ""),
+            "lookback_days": int(lookback_days),
+            **dict(ctx),
+            "files_by_index_symbol": files_by_index_symbol,
+        }
+    refreshed = refresh_market_env_daily_facts_for_model(
+        model_version_id=str(ctx.get("model_version_id") or ""),
+        model_path=str(ctx.get("model_path") or ""),
+        index_symbols=list(target_symbols),
+        as_of_date=as_of_date,
+        lookback_days=int(lookback_days),
+        model_feature_profile=str(ctx.get("model_feature_profile") or MARKET_ENV_ACTIVE_FEATURE_PROFILE),
+        model_feature_count=int(ctx.get("model_feature_count") or 0),
+    )
+    return {
+        "status": str(refreshed.get("status") or "ready"),
+        "success": bool(refreshed.get("success")),
+        "source": "refreshed_cache",
+        "index_symbols": list(target_symbols),
+        "as_of_date": str(as_of_date or ""),
+        "lookback_days": int(lookback_days),
+        **dict(ctx),
+        **dict(refreshed),
+    }
+
+
+def load_active_market_env_daily_fact(
+    *,
+    as_of_date: str,
+    index_symbol: str,
+    lookback_days: int,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    ctx = resolve_active_market_env_model_context()
+    if str(ctx.get("status") or "") != "ready":
+        return {}, {"status": str(ctx.get("status") or "missing_active_model"), **dict(ctx)}
+    frame, diag = load_market_env_daily_facts_frame(
+        index_symbol=str(index_symbol),
+        model_version_id=str(ctx.get("model_version_id") or ""),
+        lookback_days=int(lookback_days),
+        required_end_date=str(as_of_date),
+    )
+    if frame.empty:
+        return {}, dict(diag)
+    as_of_ts = pd.Timestamp(str(as_of_date)).normalize()
+    subset = frame.loc[frame.index <= as_of_ts]
+    if subset.empty:
+        return {}, {
+            "status": "as_of_date_missing",
+            "required_as_of_date": str(as_of_ts.date()),
+            **dict(diag),
+        }
+    row = subset.iloc[-1].to_dict()
+    row["trade_date"] = str(pd.Timestamp(subset.index[-1]).date())
+    return row, {
+        "status": "ready",
+        "source": "market_env_daily_facts",
+        "required_as_of_date": str(as_of_ts.date()),
+        "resolved_trade_date": str(pd.Timestamp(subset.index[-1]).date()),
+        **dict(ctx),
+        **dict(diag),
+    }
+
+
+def write_market_env_daily_facts_artifacts(
+    *,
+    model_version_id: str,
+    model_path: str,
+    index_symbols: list[str],
+    as_of_date: str | None,
+    lookback_days: int,
+    model_feature_profile: str,
+    model_feature_count: int,
+) -> dict[str, Any]:
+    return refresh_market_env_daily_facts_for_model(
+        model_version_id=str(model_version_id),
+        model_path=str(model_path),
+        index_symbols=list(index_symbols or []),
+        as_of_date=as_of_date,
+        lookback_days=int(lookback_days),
+        model_feature_profile=str(model_feature_profile),
+        model_feature_count=int(model_feature_count),
+    )
+
+
+def load_market_env_daily_facts_frame(
+    *,
+    index_symbol: str,
+    model_version_id: str,
+    lookback_days: int,
+    required_start_date: str | None = None,
+    required_end_date: str | None = None,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    if not MARKET_ENV_DAILY_FACTS_LAST_PATH.exists():
+        return pd.DataFrame(), {"status": "missing_pointer"}
+    try:
+        payload = json.loads(MARKET_ENV_DAILY_FACTS_LAST_PATH.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return pd.DataFrame(), {"status": "invalid_pointer", "reason": str(exc)}
+    if str(payload.get("status") or "").lower() != "ready":
+        return pd.DataFrame(), {"status": "pointer_not_ready"}
+    if str(payload.get("model_version_id") or "") != str(model_version_id or ""):
+        return pd.DataFrame(), {
+            "status": "model_version_mismatch",
+            "expected_model_version_id": str(model_version_id or ""),
+            "actual_model_version_id": str(payload.get("model_version_id") or ""),
+        }
+    if int(payload.get("lookback_days") or 0) != int(lookback_days):
+        return pd.DataFrame(), {
+            "status": "lookback_days_mismatch",
+            "expected_lookback_days": int(lookback_days),
+            "actual_lookback_days": int(payload.get("lookback_days") or 0),
+        }
+    files_by_index_symbol = payload.get("files_by_index_symbol") if isinstance(payload.get("files_by_index_symbol"), dict) else {}
+    symbol_payload = files_by_index_symbol.get(str(index_symbol)) if isinstance(files_by_index_symbol, dict) else None
+    if not isinstance(symbol_payload, dict):
+        return pd.DataFrame(), {"status": "symbol_missing", "index_symbol": str(index_symbol)}
+    path = Path(str(symbol_payload.get("path") or ""))
+    if not path.exists():
+        return pd.DataFrame(), {"status": "data_file_missing", "path": str(path)}
+    try:
+        frame = pd.read_csv(path)
+    except Exception as exc:
+        return pd.DataFrame(), {"status": "data_file_read_error", "reason": str(exc), "path": str(path)}
+    if "trade_date" not in frame.columns:
+        return pd.DataFrame(), {"status": "data_file_missing_trade_date", "path": str(path)}
+    frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce").dt.normalize()
+    frame = frame.dropna(subset=["trade_date"]).drop_duplicates(subset=["trade_date"], keep="last").set_index("trade_date").sort_index()
+    if frame.empty:
+        return pd.DataFrame(), {"status": "data_file_empty", "path": str(path)}
+    start_ts = pd.Timestamp(str(required_start_date)).normalize() if required_start_date else None
+    end_ts = pd.Timestamp(str(required_end_date)).normalize() if required_end_date else None
+    if start_ts is not None and pd.Timestamp(frame.index.min()).normalize() > start_ts:
+        return pd.DataFrame(), {
+            "status": "range_not_covered_start",
+            "required_start_date": str(start_ts.date()),
+            "actual_start_date": str(pd.Timestamp(frame.index.min()).date()),
+            "path": str(path),
+        }
+    if end_ts is not None and pd.Timestamp(frame.index.max()).normalize() < end_ts:
+        return pd.DataFrame(), {
+            "status": "range_not_covered_end",
+            "required_end_date": str(end_ts.date()),
+            "actual_end_date": str(pd.Timestamp(frame.index.max()).date()),
+            "path": str(path),
+        }
+    return frame, {
+        "status": "ready",
+        "schema_version": str(payload.get("schema_version") or ""),
+        "pointer_path": str(MARKET_ENV_DAILY_FACTS_LAST_PATH).replace("\\", "/"),
+        "path": str(path).replace("\\", "/"),
+        "model_version_id": str(model_version_id or ""),
+        "index_symbol": str(index_symbol),
+        "lookback_days": int(lookback_days),
+        "row_count": int(len(frame)),
+        "trade_date_min": str(pd.Timestamp(frame.index.min()).date()),
+        "trade_date_max": str(pd.Timestamp(frame.index.max()).date()),
+    }

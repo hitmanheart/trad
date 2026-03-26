@@ -8,7 +8,7 @@
 - supervised_enhanced.py: 监督学习增强评估方法，提供监督学习模型的详细评估功能
 
 设计原则：
-- 保持40字段PerformanceMetrics契约不变
+- 保持统一 PerformanceMetrics 契约稳定演进（当前已扩展到更贴近真钱判断的字段）
 - 通过函数式接口提供增强评估功能
 - 确保向后兼容性和API稳定性
 - 支持渐进式迁移策略

@@ -57,7 +57,12 @@ class MoETrainingEngineLifecycleMixin:
             return False
 
         try:
-            cfg = self.config_manager.get_config("moe", {}) if self.config_manager else {}
+            # Contract: if config_manager provides get_moe_config(), prefer it.
+            # Fallback: legacy generic get_config("moe", {}).
+            if self.config_manager and hasattr(self.config_manager, "get_moe_config"):
+                cfg = self.config_manager.get_moe_config()  # type: ignore[attr-defined]
+            else:
+                cfg = self.config_manager.get_config("moe", {}) if self.config_manager else {}
             data = self.data_manager.get_training_data() if self.data_manager else []
             if not data:
                 return False

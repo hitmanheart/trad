@@ -1,0 +1,282 @@
+import zui.pages.system_overview_page as page
+
+
+def test_load_latest_rl_high_budget_training_report_prefers_non_dry_run(tmp_path, monkeypatch) -> None:
+    runtime_root = tmp_path / "runtime_data" / "tmp"
+    history_dir = runtime_root / "rl_high_budget_training"
+    history_dir.mkdir(parents=True)
+    (history_dir / "formal.json").write_text(
+        '{"status":"success","dry_run":false,"batch_id":"formal_1","finished_at_utc":"2026-03-20T08:00:00Z"}\n',
+        encoding="utf-8",
+    )
+    (history_dir / "dry.json").write_text(
+        '{"status":"success","dry_run":true,"batch_id":"dry_1","finished_at_utc":"2026-03-20T09:00:00Z"}\n',
+        encoding="utf-8",
+    )
+    (runtime_root / "rl_high_budget_training_last.json").write_text(
+        '{"status":"success","dry_run":true,"batch_id":"last_pointer","finished_at_utc":"2026-03-20T10:00:00Z"}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    out = page._load_latest_rl_high_budget_training_report()
+
+    assert out is not None
+    assert out["batch_id"] == "formal_1"
+    assert out["_report_path"].endswith("runtime_data/tmp/rl_high_budget_training/formal.json")
+
+
+def test_load_latest_rl_high_budget_training_report_prefers_successful_formal_over_failed_formal(tmp_path, monkeypatch) -> None:
+    runtime_root = tmp_path / "runtime_data" / "tmp"
+    history_dir = runtime_root / "rl_high_budget_training"
+    history_dir.mkdir(parents=True)
+    (history_dir / "formal_success.json").write_text(
+        '{"status":"success","dry_run":false,"batch_id":"formal_success","finished_at_utc":"2026-03-20T08:00:00Z"}\n',
+        encoding="utf-8",
+    )
+    (history_dir / "formal_failed.json").write_text(
+        '{"status":"failed","dry_run":false,"batch_id":"formal_failed","finished_at_utc":"2026-03-20T09:00:00Z"}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    out = page._load_latest_rl_high_budget_training_report()
+
+    assert out is not None
+    assert out["batch_id"] == "formal_success"
+
+
+def test_build_periodic_workbench_rows_includes_high_budget_progress(monkeypatch) -> None:
+    monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
+    monkeypatch.setattr(
+        page,
+        "_load_latest_rl_high_budget_training_report",
+        lambda: {
+            "status": "success",
+            "_report_path": "runtime_data/tmp/rl_high_budget_training_last.json",
+            "acceptance_summary": {
+                "completed_traders": ["stable", "trend"],
+                "quality_gate_passed_traders": ["stable", "trend"],
+                "promoted_traders": ["stable"],
+                "turnover_cost_ratio_mean": 0.00091,
+            },
+        },
+    )
+    monkeypatch.setattr(
+        page,
+        "_load_latest_rl_high_budget_training_progress",
+        lambda: {
+            "status": "running",
+            "progress_pct": 75.0,
+            "eta_seconds": 5400,
+            "started_at_utc": "2026-03-20T00:00:00Z",
+            "_progress_path": "runtime_data/tmp/rl_high_budget_training_progress_last.json",
+        },
+    )
+    monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
+    monkeypatch.setattr(page, "_load_latest_moe_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_market_env_daily_facts_pointer", lambda: {})
+    monkeypatch.setattr(page, "_load_sector_env_calibration_snapshot", lambda: {})
+    monkeypatch.setattr(page, "_try_read_json_dict", lambda _path: {})
+
+    rows = page._build_periodic_workbench_rows(
+        schedule={
+            "market_env_training": "40 3 * * sun",
+            "sector_env_training": "55 3 * * sun",
+            "training_schedule_runner": "0 4 * * *",
+            "trading_plan_offline_eval": "10 4 * * sun",
+            "weekly_governance_review": "40 5 * * sun",
+        }
+    )
+
+    high_budget = next(row for row in rows if row["job_key"] == "rl_high_budget_training")
+    assert high_budget["last_status"] == "running"
+    assert high_budget["progress_pct"] == "75.0%"
+    assert high_budget["eta"] == "1h 30m"
+    assert "stable" in high_budget["last_result_summary"]
+    assert "0.000910" in high_budget["last_result_summary"]
+
+
+def test_build_periodic_workbench_rows_overlays_active_formal_training(monkeypatch) -> None:
+    monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_progress", lambda: {})
+    monkeypatch.setattr(
+        page,
+        "_load_active_training_tasks",
+        lambda: [
+            {
+                "job_key": "rl_formal_training",
+                "status": "running",
+                "targets": ["stable", "trend"],
+                "active_traders": ["trend"],
+                "started_at_utc": "2026-03-22T01:00:00Z",
+                "progress_pct": 50.0,
+                "eta_seconds": 3600,
+                "last_event": "trader_started",
+                "requested_max_parallel_traders": 2,
+                "profile_by_trader": {
+                    "stable": {"stage1_timesteps": 50000, "stage2_timesteps": 20000},
+                },
+                "result_path": "runtime_data/tmp/active_training_tasks.json",
+            }
+        ],
+    )
+    monkeypatch.setattr(page, "_load_latest_moe_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_market_env_daily_facts_pointer", lambda: {})
+    monkeypatch.setattr(page, "_load_sector_env_calibration_snapshot", lambda: {})
+    monkeypatch.setattr(page, "_try_read_json_dict", lambda _path: {})
+
+    rows = page._build_periodic_workbench_rows(schedule={"training_schedule_runner": "0 4 * * *"})
+
+    formal = next(row for row in rows if row["job_key"] == "rl_formal_training")
+    assert formal["last_status"] == "running"
+    assert formal["last_started_at"] == "2026-03-22T01:00:00Z"
+    assert formal["progress_pct"] == "50.0%"
+    assert formal["eta"] == "1h 0m"
+    assert "对象=stable,trend" in formal["last_result_summary"]
+    assert formal["artifact_path"] == "runtime_data/tmp/active_training_tasks.json"
+
+
+def test_build_periodic_workbench_rows_surfaces_market_and_sector_env_status(monkeypatch) -> None:
+    monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_progress", lambda: {})
+    monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
+    monkeypatch.setattr(page, "_load_latest_moe_training_history_entry", lambda: {})
+    monkeypatch.setattr(
+        page,
+        "_load_latest_market_env_training_history_entry",
+        lambda: {"status": "completed", "window_days": 180, "model_version_id": "market_env_train_v1"},
+    )
+    monkeypatch.setattr(
+        page,
+        "_load_latest_sector_env_training_history_entry",
+        lambda: {"status": "completed", "window_days": 120, "model_version_id": "sector_env_train_v1"},
+    )
+    monkeypatch.setattr(
+        page,
+        "_load_market_env_daily_facts_pointer",
+        lambda: {
+            "model_version_id": "market_env_active_v2",
+            "model_feature_profile": "index_core_v2",
+            "model_feature_count": 12,
+            "files_by_index_symbol": {
+                "000001.SH": {"trade_date_max": "2026-03-22"},
+            },
+            "_pointer_path": "runtime_data/market_env_daily_facts_last.json",
+        },
+    )
+    monkeypatch.setattr(
+        page,
+        "_load_sector_env_calibration_snapshot",
+        lambda: {
+            "ready": True,
+            "status": "ready",
+            "model_version_id": "sector_env_active_v3",
+            "_snapshot_path": "runtime_data/sector_env_model_last.json",
+        },
+    )
+    monkeypatch.setattr(page, "_try_read_json_dict", lambda _path: {})
+
+    rows = page._build_periodic_workbench_rows(
+        schedule={
+            "market_env_training": "40 3 * * sun",
+            "sector_env_training": "55 3 * * sun",
+            "training_schedule_runner": "0 4 * * *",
+        }
+    )
+
+    market_env = next(row for row in rows if row["job_key"] == "market_env_training")
+    sector_env = next(row for row in rows if row["job_key"] == "sector_env_training")
+    assert "active_model=market_env_active_v2" in market_env["last_result_summary"]
+    assert "facts_latest=2026-03-22" in market_env["last_result_summary"]
+    assert "profile=index_core_v2/12维" in market_env["last_result_summary"]
+    assert market_env["artifact_path"] == "runtime_data/market_env_daily_facts_last.json"
+    assert "calibration_ready=True" in sector_env["last_result_summary"]
+    assert "model=sector_env_active_v3" in sector_env["last_result_summary"]
+    assert sector_env["artifact_path"] == "runtime_data/sector_env_model_last.json"
+
+
+def test_load_active_training_tasks_prunes_finished_batch(tmp_path, monkeypatch) -> None:
+    runtime_root = tmp_path / "runtime_data" / "tmp"
+    runtime_root.mkdir(parents=True)
+    batch_dir = runtime_root / "rl_training_batch"
+    batch_dir.mkdir(parents=True)
+    (batch_dir / "batch_done.json").write_text(
+        '{"status":"finished","finished_at_utc":"2026-03-23T10:00:00Z"}\n',
+        encoding="utf-8",
+    )
+    (runtime_root / "active_training_tasks.json").write_text(
+        (
+            '{"schema_version":1,"updated_at_utc":"2026-03-23T10:00:00Z","tasks":{'
+            '"rl_formal_training:batch_done":{"job_key":"rl_formal_training","task_id":"batch_done",'
+            '"status":"running","targets":["stable"],"started_at_utc":"2026-03-23T09:00:00Z",'
+            '"result_path":"runtime_data/tmp/rl_training_batch/batch_done.json"}}}\n'
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    rows = page._load_active_training_tasks()
+
+    assert rows == []
+
+
+def test_build_periodic_non_training_workbench_rows_uses_history_facts() -> None:
+    rows = page._build_periodic_non_training_workbench_rows(
+        schedule={
+            "daily_workflow": "30 17 * * mon-fri",
+            "stock_basic_refresh": "0 10 * * sat",
+            "weekly_trading_calendar_update": "50 3 * * sun",
+            "weekly_sector_snapshot_update": "20 3 * * sun",
+            "moe_canary_governance": "20 */6 * * *",
+            "candidate_generation_governance": "0 6 * * sat",
+            "trading_plan_offline_eval": "10 4 * * sun",
+            "trade_gate_offline_compare": "30 4 * * sat",
+            "stock_selection_moe_weekly_compare": "0 5 * * sun",
+            "weekly_governance_review": "40 5 * * sun",
+        },
+        history_entries=[
+            {
+                "task_type": "stock_price",
+                "status": "completed",
+                "started_at": "2026-03-19T17:30:03",
+                "completed_at": "2026-03-19T18:24:56",
+                "task_id": "daily_workflow_20260319_173000_data_collection",
+                "_file": "daily_workflow_20260319_173000_data_collection.json",
+                "metadata": {
+                    "workflow_id": "daily_workflow_20260319_173000",
+                    "step_name": "数据采集",
+                    "download_mode": "daily",
+                    "required_open_day_snapshot_gap_repair": {
+                        "missing_required_total_after": 0,
+                    },
+                },
+            },
+            {
+                "task_type": "trading_plan_offline_eval",
+                "status": "completed",
+                "started_at": "2026-03-15T04:10:05",
+                "completed_at": "2026-03-15T04:54:59",
+                "task_id": "offline_eval_1",
+                "_file": "offline_eval_1.json",
+                "metadata": {
+                    "schedule_job_id": "trading_plan_offline_eval",
+                },
+            },
+        ],
+    )
+
+    daily = next(row for row in rows if row["job_key"] == "daily_data_collection")
+    assert daily["last_status"] == "completed"
+    assert daily["cron"] == "30 17 * * mon-fri"
+    assert "缺口修复后剩余=0" in daily["last_result_summary"]
+
+    offline_eval = next(row for row in rows if row["job_key"] == "trading_plan_offline_eval")
+    assert offline_eval["last_status"] == "completed"
+    assert "schedule_job_id=trading_plan_offline_eval" in offline_eval["last_result_summary"]

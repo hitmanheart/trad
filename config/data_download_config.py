@@ -18,27 +18,66 @@ DEFAULT_INDEX_SYMBOLS = [
 
 # ==================== 数据类型分类 ====================
 
-# 每日更新数据类型（8种）
+# 每日更新数据类型
 DAILY_UPDATE_DATA_TYPES = [
     DataType.STOCK,  # 股票日线
     DataType.STOCK_FUNDAMENTAL,  # 股票基本面
     DataType.SHARE_CAPITAL,  # 股本/市值/估值（复用 daily_basic 快照派生）
-    DataType.FUND_DATA,  # 基金流向
-    DataType.ENHANCED_MONEY_FLOW,  # 资金流向（按日快照，后处理派生 symbol 文件）
+    DataType.FUND_DATA,  # 基金流向（moneyflow 已验证可用 2026-02-09）
+    DataType.ENHANCED_MONEY_FLOW,  # 资金流向（moneyflow 已验证可用 2026-02-09）
     DataType.INDEX_DAILY,  # 指数日线
+    DataType.THS_DAILY,  # 同花顺板块日行情（ths_daily）
+    DataType.MONEYFLOW_IND_THS,  # 同花顺行业板块资金流（日快照）
+    DataType.MONEYFLOW_CNT_THS,  # 同花顺概念板块资金流（日快照）
     DataType.DRAGON_TIGER_LIST,  # 龙虎榜
     DataType.INSTITUTIONAL_FLOW,  # 机构资金流
+    DataType.STK_LIMIT,  # 涨跌停价
+    DataType.SUSPEND,  # 停复牌信息
+    DataType.ADJ_FACTOR,  # 复权因子
+    DataType.MARGIN,  # 融资融券（margin_detail 个股级别；当前仅下载/审计，特征接入需独立回测证据）
+    DataType.CYQ_PERF,  # 筹码分布表现（当前按基础股票池做当日增量更新，不走全市场）
 ]
 
 # 月度更新数据类型（2种）
 MONTHLY_UPDATE_DATA_TYPES = [
     DataType.STOCK_BASIC,  # 股票基本信息
     DataType.MACRO,  # 宏观数据
+    DataType.THS_INDEX,  # 同花顺板块列表（全量快照）
+    DataType.THS_MEMBER,  # 同花顺板块成分股映射（全量快照）
 ]
 
 # 季度更新数据类型（1种）
 QUARTERLY_UPDATE_DATA_TYPES: list[DataType] = [
     # share_capital 已并入每日更新：来源为 stock_fundamental 的 daily_basic 快照派生
+    DataType.FINA_INDICATOR,  # 财务指标（季报频率，按 period 批量下载）
+]
+
+# D 阶段已注册的数据类型总表。
+# 当前正式口径：
+# - `cyq_perf` 已纳入交易日当日增量更新主链，但范围限定为基础股票池；
+# - `moneyflow_ind_ths / moneyflow_cnt_ths` 已完成正式消费接线，并已并入正式每日自动更新；
+#   但历史冷启动覆盖仍依赖初始化下载/专项回填，不能把“已接线”误读成“本地历史已完整”。
+D_STAGE_REGISTERED_DATA_TYPES: list[DataType] = [
+    DataType.MONEYFLOW_IND_THS,
+    DataType.MONEYFLOW_CNT_THS,
+    DataType.CYQ_PERF,
+]
+
+# D 阶段当前适合纳入“通用初始化下载”的安全子集。
+# 说明：
+# - 两类板块资金流是 date_based 日快照，初始化成本低、业务价值高；
+# - cyq_perf 当前仍建议走“候选池/训练样本池定向补齐”，不放入通用全市场初始化默认项。
+D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES: list[DataType] = [
+    DataType.MONEYFLOW_IND_THS,
+    DataType.MONEYFLOW_CNT_THS,
+]
+
+# D 阶段在 UI 中允许“显式勾选”的附加类型。
+# 说明：
+# - 允许用户按页面选择的时间范围发起初始化下载；
+# - 但业务语义限定为“基础股票池（stock_pool_manager）范围”，不是全市场全量。
+D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES: list[DataType] = [
+    DataType.CYQ_PERF,
 ]
 
 # 待删除数据类型 - 【已删除STOCK_MINUTE】
@@ -93,6 +132,72 @@ BATCH_API_CONFIG = {
         "batch": False,  # 需要逐symbol下载
         "desc": "股票技术指标",
     },
+    DataType.STK_LIMIT: {
+        "api": "stk_limit",
+        "params": {"trade_date": "{date}"},
+        "batch": True,
+        "desc": "涨跌停价（全市场按日快照）",
+    },
+    DataType.SUSPEND: {
+        "api": "suspend_d",
+        "params": {"suspend_type": "S", "trade_date": "{date}"},
+        "batch": True,
+        "desc": "停牌信息（全市场按日快照）",
+    },
+    DataType.ADJ_FACTOR: {
+        "api": "adj_factor",
+        "params": {"trade_date": "{date}"},
+        "batch": True,
+        "desc": "复权因子（全市场按日快照）",
+    },
+    DataType.MARGIN: {
+        "api": "margin_detail",
+        "params": {"trade_date": "{date}"},
+        "batch": True,
+        "desc": "融资融券明细（个股级别按日快照）",
+    },
+    DataType.FINA_INDICATOR: {
+        "api": "fina_indicator",
+        "params": {"period": "{period}"},  # 按报告期批量下载（如 20251231）
+        "batch": True,
+        "desc": "财务指标（季报，按报告期全市场批量下载）",
+    },
+    DataType.THS_INDEX: {
+        "api": "ths_index",
+        "params": {"exchange": "A"},
+        "batch": False,  # 一次拉全量（不按日期/不按 symbol 循环）
+        "desc": "同花顺板块列表（全量快照）",
+    },
+    DataType.THS_MEMBER: {
+        "api": "ths_member",
+        "params": {"ts_code": "{ts_code}"},
+        "batch": False,  # 需按板块代码循环调用并聚合
+        "desc": "同花顺板块成分股映射（按板块循环聚合为全量快照）",
+    },
+    DataType.THS_DAILY: {
+        "api": "ths_daily",
+        "params": {"trade_date": "{date}"},
+        "batch": True,  # 按交易日全量快照
+        "desc": "同花顺板块日行情（按交易日全量快照）",
+    },
+    DataType.MONEYFLOW_IND_THS: {
+        "api": "moneyflow_ind_ths",
+        "params": {"trade_date": "{date}"},
+        "batch": True,  # 按交易日全量行业板块资金流快照
+        "desc": "同花顺行业板块资金流（按交易日全量快照）",
+    },
+    DataType.MONEYFLOW_CNT_THS: {
+        "api": "moneyflow_cnt_ths",
+        "params": {"trade_date": "{date}"},
+        "batch": True,  # 按交易日全量概念板块资金流快照
+        "desc": "同花顺概念板块资金流（按交易日全量快照）",
+    },
+    DataType.CYQ_PERF: {
+        "api": "cyq_perf",
+        "params": {"ts_code": "{symbol}", "start_date": "{start_date}", "end_date": "{end_date}"},
+        "batch": False,  # 先按 symbol 定向补齐；避免当前阶段直接放大为全市场日更
+        "desc": "筹码分布表现（按股票历史窗口定向补齐）",
+    },
 }
 
 # ==================== 存储配置 ====================
@@ -109,6 +214,19 @@ STORAGE_MODE_CONFIG = {
     DataType.STOCK_BASIC: "global_versioned",
     DataType.SHARE_CAPITAL: "symbol_based",  # 新增：股本结构存储模式
     DataType.MACRO: "global_versioned",  # 新增：宏观数据存储模式
+    DataType.STK_LIMIT: "date_based",
+    DataType.SUSPEND: "date_based",
+    DataType.ADJ_FACTOR: "date_based",
+    DataType.MARGIN: "date_based",
+    # 季报：按报告期存储（不是交易日频；避免被“按交易日”循环误用）
+    DataType.FINA_INDICATOR: "period_based",
+    # 同花顺板块
+    DataType.THS_INDEX: "global_versioned",
+    DataType.THS_MEMBER: "global_versioned",
+    DataType.THS_DAILY: "date_based",
+    DataType.MONEYFLOW_IND_THS: "date_based",
+    DataType.MONEYFLOW_CNT_THS: "date_based",
+    DataType.CYQ_PERF: "symbol_based",
 }
 
 # 文件命名模板
@@ -116,6 +234,7 @@ FILE_NAMING_TEMPLATE = {
     "symbol_based": "{ts_code}_{type}.csv",
     "date_based": "{type}_{date}.csv",
     "global_versioned": "{type}_{date}.csv",
+    "period_based": "{period}_{type}.csv",
 }
 
 # ==================== 近3年下载配置 ====================

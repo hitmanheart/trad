@@ -1,0 +1,461 @@
+"""
+文件路径：tests/unit/zservices/test_trading_plan_team_gate_policy_modes.py
+文件名：test_trading_plan_team_gate_policy_modes.py
+文件职责：
+- 为 fix-xuangu-3 Phase A 的 team_gate / MarketEnv 权重策略提供回归测试（A5）。
+- 重点验证：
+  - 权重计算的归一化与边界条件（全亏损/全缺失/单 trader 有数据）不崩溃且可解释；
+  - MarketEnv 权重策略的 off/shadow/apply 三种模式语义：
+    - off：不读取/不应用（只记录 diagnostics）
+    - shadow：读取并记录“将如何调整”，但不改写最终权重（不改变业务语义）
+    - apply：在门禁通过时应用；否则自然退化 multiplier=1.0
+- 验证“shadow 不改变 default/team 的 signals”（只增加 diagnostics），避免脑裂/静默降级。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _make_offline_eval_payload(*, window_end: str, results: dict) -> dict:
+    return {
+        "run_id": "offline_eval_unit_test",
+        "generated_at": "2026-02-15T00:00:00Z",
+        "window_end": str(window_end),
+        "results": dict(results),
+    }
+
+
+def _make_ok_metrics(*, total_return: float, max_drawdown: float) -> dict:
+    return {"success": True, "total_return": float(total_return), "max_drawdown": float(max_drawdown)}
+
+
+def _make_policy_payload(*, env_key: str, multipliers: dict[str, float], sample_count: int = 999) -> dict:
+    # Minimal compatible SSOT payload produced by market_env_trader_weight_calibration_service.py
+    traders_meta = {str(k): {"sample_count": int(sample_count)} for k in multipliers.keys()}
+    return {
+        "status": "ok",
+        "generated_at": "2026-02-15T00:00:00Z",
+        "window_end_latest": "2026-02-14",
+        "policy": {
+            "by_environment": {
+                str(env_key): {
+                    "multipliers": {str(k): float(v) for k, v in multipliers.items()},
+                    "traders": traders_meta,
+                }
+            }
+        },
+    }
+
+
+def test_offline_eval_reward_prefers_higher_return_and_lower_drawdown(tmp_path, monkeypatch) -> None:
+    """Reward composition sanity: delta_return up, delta_drawdown down => higher weight."""
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+
+    offline_path = tmp_path / "offline_eval.json"
+    offline = _make_offline_eval_payload(
+        window_end="2026-02-14",
+        results={
+            "stable__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.20, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.20)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+            "trend__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.20)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.20)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+        },
+    )
+    _write_json(offline_path, offline)
+
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(offline_path),
+        offline_eval_horizon=60,
+        offline_eval_max_staleness_trading_days=3650,
+        offline_eval_carry_forward_max_staleness_trading_days=3650,
+        offline_eval_min_evidence_quality=0.0,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.0,
+        offline_eval_max_low_quality_traders=999,
+        offline_eval_weight_ema_alpha=1.0,
+        offline_eval_weight_max_delta_per_update=1.0,
+        market_env_weight_policy_mode="off",
+        enable_local_market_data_preflight=False,
+    )
+
+    weights, diag = m._load_trader_weights_from_offline_eval(  # noqa: SLF001
+        cfg=cfg,
+        trader_types=["stable", "trend"],
+        as_of_date="2026-02-14",
+        market_env_trader_suggestions=None,
+    )
+
+    assert abs(sum(weights.values()) - 1.0) < 1e-12
+    assert float(weights["stable"]) > float(weights["trend"])
+    me = (diag or {}).get("market_env_bias") or {}
+    assert str(me.get("mode") or "") == "off"
+
+
+def test_offline_eval_weights_all_equal_when_metrics_identical(tmp_path, monkeypatch) -> None:
+    """Boundary: all traders identical => equal weights (within tolerance)."""
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+
+    offline_path = tmp_path / "offline_eval.json"
+    offline = _make_offline_eval_payload(
+        window_end="2026-02-14",
+        results={
+            "stable__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.05, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.05, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+            "trend__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.05, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.05, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+        },
+    )
+    _write_json(offline_path, offline)
+
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(offline_path),
+        offline_eval_horizon=60,
+        offline_eval_max_staleness_trading_days=3650,
+        offline_eval_carry_forward_max_staleness_trading_days=3650,
+        offline_eval_min_evidence_quality=0.0,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.0,
+        offline_eval_max_low_quality_traders=999,
+        offline_eval_weight_ema_alpha=1.0,
+        offline_eval_weight_max_delta_per_update=1.0,
+        enable_local_market_data_preflight=False,
+    )
+
+    weights, _diag = m._load_trader_weights_from_offline_eval(  # noqa: SLF001
+        cfg=cfg,
+        trader_types=["stable", "trend"],
+        as_of_date="2026-02-14",
+        market_env_trader_suggestions=None,
+    )
+
+    assert abs(sum(weights.values()) - 1.0) < 1e-12
+    assert abs(float(weights["stable"]) - 0.5) < 1e-9
+    assert abs(float(weights["trend"]) - 0.5) < 1e-9
+
+
+def test_offline_eval_single_trader_data_is_handled(tmp_path, monkeypatch) -> None:
+    """Boundary: only one trader has evidence => still normalized + deterministic (no crash)."""
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+
+    offline_path = tmp_path / "offline_eval.json"
+    offline = _make_offline_eval_payload(
+        window_end="2026-02-14",
+        results={
+            "stable__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.10, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            }
+        },
+    )
+    _write_json(offline_path, offline)
+
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(offline_path),
+        offline_eval_horizon=60,
+        offline_eval_max_staleness_trading_days=3650,
+        offline_eval_carry_forward_max_staleness_trading_days=3650,
+        offline_eval_min_evidence_quality=0.0,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.0,
+        offline_eval_max_low_quality_traders=999,
+        offline_eval_weight_ema_alpha=1.0,
+        offline_eval_weight_max_delta_per_update=1.0,
+        enable_local_market_data_preflight=False,
+    )
+
+    weights, diag = m._load_trader_weights_from_offline_eval(  # noqa: SLF001
+        cfg=cfg,
+        trader_types=["stable", "trend"],
+        as_of_date="2026-02-14",
+        market_env_trader_suggestions=None,
+    )
+
+    assert abs(sum(weights.values()) - 1.0) < 1e-12
+    assert float(weights["stable"]) > 0.90
+    assert float(weights["trend"]) > 0.0
+    # Diagnostics should be explicit about missing trader keys (facts-only).
+    mt = (diag or {}).get("missing_trader_keys")
+    if isinstance(mt, list):
+        assert "trend" in [str(x) for x in mt]
+
+
+def test_market_env_weight_policy_shadow_does_not_change_generated_signals(tmp_path, monkeypatch) -> None:
+    """Integration-ish: shadow mode must not change fused signals vs off (only diagnostics differ)."""
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+
+    # Offline-eval weights to make team signals deterministic + non-equal.
+    offline_path = tmp_path / "offline_eval.json"
+    offline = _make_offline_eval_payload(
+        window_end="2026-02-14",
+        results={
+            "stable__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.10, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+            "trend__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.02, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+        },
+    )
+    _write_json(offline_path, offline)
+
+    # MarketEnv calibrated policy SSOT.
+    policy_path = tmp_path / "market_env_policy.json"
+    _write_json(
+        policy_path,
+        _make_policy_payload(
+            env_key="TREND_UP",
+            multipliers={"stable": 0.8, "trend": 1.2},
+            sample_count=999,
+        ),
+    )
+
+    # Deterministic market_env evidence -> deterministic suggestions.
+    monkeypatch.setattr(
+        m,
+        "_try_get_market_env_evidence",
+        lambda **_kwargs: {"status": "success", "risk_level": "normal", "confidence": 0.9, "environment": "TREND_UP"},
+    )
+    monkeypatch.setattr(
+        m,
+        "_derive_market_env_trader_suggestions_from_evidence",
+        lambda **_kwargs: {"status": "success", "environment": "TREND_UP", "confidence": 0.9, "mapping_version": "ut"},
+    )
+
+    # Deterministic per-trader signals; avoid UDM/OHLCV dependencies.
+    def _fake_trader_signals(snapshot, *, trader_type, **_kwargs):  # noqa: ANN001
+        syms = m._extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
+            snapshot,
+            trader_type=str(trader_type),
+        )
+        out = {s: {"raw_strength": 1.0, "confidence": 0.9} for s in syms}
+        return out, {"reason": "ok", "candidate_count": int(len(syms))}
+
+    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_trader_signals)
+
+    snapshot = {
+        "stock_selection_by_trader": {
+            "stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]},
+            "trend": {"selected_symbols": ["000002.SZ"], "scores": [1.0]},
+        }
+    }
+    snap_path = tmp_path / "snapshot.json"
+    _write_json(snap_path, snapshot)
+    plan_inputs = {"default": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snap_path)}}}}
+
+    cfg_off = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(offline_path),
+        offline_eval_horizon=60,
+        offline_eval_max_staleness_trading_days=3650,
+        offline_eval_carry_forward_max_staleness_trading_days=3650,
+        offline_eval_min_evidence_quality=0.0,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.0,
+        offline_eval_max_low_quality_traders=999,
+        offline_eval_weight_ema_alpha=1.0,
+        offline_eval_weight_max_delta_per_update=1.0,
+        market_env_weight_policy_mode="off",
+        market_env_weight_policy_path=str(policy_path),
+        market_env_weight_policy_min_samples=1,
+        market_env_weight_policy_clip=0.5,
+        enable_local_market_data_preflight=False,
+    )
+    out_off = tmp_path / "plans_off"
+    out_off.mkdir(parents=True, exist_ok=True)
+    m.generate_trading_plan_for_date(
+        as_of_date="2026-02-14",
+        trader_types=None,
+        account_config=None,
+        output_dir=str(out_off),
+        plan_inputs=plan_inputs,
+        config=cfg_off,
+        prefer_governed_output=False,
+    )
+
+    cfg_shadow = m.TradingPlanGenerationConfig(**{**cfg_off.__dict__, "market_env_weight_policy_mode": "shadow"})
+    out_shadow = tmp_path / "plans_shadow"
+    out_shadow.mkdir(parents=True, exist_ok=True)
+    m.generate_trading_plan_for_date(
+        as_of_date="2026-02-14",
+        trader_types=None,
+        account_config=None,
+        output_dir=str(out_shadow),
+        plan_inputs=plan_inputs,
+        config=cfg_shadow,
+        prefer_governed_output=False,
+    )
+
+    p_off = json.loads((out_off / "trading_plan_default.json").read_text(encoding="utf-8"))
+    p_shadow = json.loads((out_shadow / "trading_plan_default.json").read_text(encoding="utf-8"))
+
+    # Signals must be identical between off and shadow.
+    assert (p_off.get("signals") or []) == (p_shadow.get("signals") or [])
+
+    tg_off = ((p_off.get("diagnostics") or {}).get("team_gate") or {})
+    tg_shadow = ((p_shadow.get("diagnostics") or {}).get("team_gate") or {})
+
+    assert (tg_off.get("weights_by_trader") or {}) == (tg_shadow.get("weights_by_trader") or {})
+    assert str(((tg_off.get("market_env_bias") or {}).get("mode") or "")) == "off"
+    assert str(((tg_shadow.get("market_env_bias") or {}).get("mode") or "")) == "shadow"
+
+
+def test_market_env_weight_policy_apply_noops_when_policy_is_stale(tmp_path, monkeypatch) -> None:
+    """B1-3: apply mode must not apply stale evidence; it should behave like off (fail-safe)."""
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+
+    offline_path = tmp_path / "offline_eval.json"
+    offline = _make_offline_eval_payload(
+        window_end="2026-02-14",
+        results={
+            "stable__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.10, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+            "trend__60": {
+                "candidate": {"metrics": _make_ok_metrics(total_return=0.02, max_drawdown=-0.10)},
+                "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+                "universe_drop_ratio": 0.0,
+                "plan_coverage_ratio": 1.0,
+            },
+        },
+    )
+    _write_json(offline_path, offline)
+
+    policy_path = tmp_path / "market_env_policy.json"
+    stale = _make_policy_payload(env_key="TREND_UP", multipliers={"stable": 0.8, "trend": 1.2}, sample_count=999)
+    stale["window_end_latest"] = "2025-01-01"  # stale vs as_of_date
+    stale["generated_at"] = "2025-01-02T00:00:00Z"
+    _write_json(policy_path, stale)
+
+    monkeypatch.setattr(
+        m,
+        "_try_get_market_env_evidence",
+        lambda **_kwargs: {"status": "success", "risk_level": "normal", "confidence": 0.9, "environment": "TREND_UP"},
+    )
+    monkeypatch.setattr(
+        m,
+        "_derive_market_env_trader_suggestions_from_evidence",
+        lambda **_kwargs: {"status": "success", "environment": "TREND_UP", "confidence": 0.9, "mapping_version": "ut"},
+    )
+
+    def _fake_trader_signals(snapshot, *, trader_type, **_kwargs):  # noqa: ANN001
+        syms = m._extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
+            snapshot,
+            trader_type=str(trader_type),
+        )
+        out = {s: {"raw_strength": 1.0, "confidence": 0.9} for s in syms}
+        return out, {"reason": "ok", "candidate_count": int(len(syms))}
+
+    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_trader_signals)
+
+    snapshot = {
+        "stock_selection_by_trader": {
+            "stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]},
+            "trend": {"selected_symbols": ["000002.SZ"], "scores": [1.0]},
+        }
+    }
+    snap_path = tmp_path / "snapshot.json"
+    _write_json(snap_path, snapshot)
+    plan_inputs = {"default": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snap_path)}}}}
+
+    cfg_off = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(offline_path),
+        offline_eval_horizon=60,
+        offline_eval_max_staleness_trading_days=3650,
+        offline_eval_carry_forward_max_staleness_trading_days=3650,
+        offline_eval_min_evidence_quality=0.0,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.0,
+        offline_eval_max_low_quality_traders=999,
+        offline_eval_weight_ema_alpha=1.0,
+        offline_eval_weight_max_delta_per_update=1.0,
+        market_env_weight_policy_mode="off",
+        market_env_weight_policy_path=str(policy_path),
+        market_env_weight_policy_min_samples=1,
+        market_env_weight_policy_clip=0.5,
+        market_env_weight_policy_max_window_end_lag_days=7,
+        enable_local_market_data_preflight=False,
+    )
+    out_off = tmp_path / "plans_off"
+    out_off.mkdir(parents=True, exist_ok=True)
+    m.generate_trading_plan_for_date(
+        as_of_date="2026-02-14",
+        trader_types=None,
+        account_config=None,
+        output_dir=str(out_off),
+        plan_inputs=plan_inputs,
+        config=cfg_off,
+        prefer_governed_output=False,
+    )
+
+    cfg_apply = m.TradingPlanGenerationConfig(**{**cfg_off.__dict__, "market_env_weight_policy_mode": "apply"})
+    out_apply = tmp_path / "plans_apply"
+    out_apply.mkdir(parents=True, exist_ok=True)
+    m.generate_trading_plan_for_date(
+        as_of_date="2026-02-14",
+        trader_types=None,
+        account_config=None,
+        output_dir=str(out_apply),
+        plan_inputs=plan_inputs,
+        config=cfg_apply,
+        prefer_governed_output=False,
+    )
+
+    p_off = json.loads((out_off / "trading_plan_default.json").read_text(encoding="utf-8"))
+    p_apply = json.loads((out_apply / "trading_plan_default.json").read_text(encoding="utf-8"))
+
+    # Stale policy must not change the signals in apply mode (fail-safe).
+    assert (p_off.get("signals") or []) == (p_apply.get("signals") or [])
+
+    tg_apply = ((p_apply.get("diagnostics") or {}).get("team_gate") or {})
+    me = (tg_apply.get("market_env_bias") or {})
+    assert str(me.get("mode") or "") == "apply"
+    assert str(me.get("status") or "") in {"skipped", "ok"}
+    assert bool(me.get("freshness_ok") is False)

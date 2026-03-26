@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/replay_weekly_stock_selection_history.py
+文件名：replay_weekly_stock_selection_history.py
+文件职责：
+- 为 fix-rl-1 的 A1-严格版（ReplayWeekly 证据）补齐“每周 window_end”的选股快照 SSOT：
+  runtime_data/stock_selection_history/<as_of_date>_stock_selection_by_trader.json
+  （人话：把历史每周的“当时会选哪些票、分数多少”落盘，后续才能稳定回放生成 trading_plan）
+  - 也支持按“每日 trading_day”补齐（用于 DataQuality：提高计划覆盖率，避免离线评估因 coverage 过低而无效）。
+
+关键约束（贴近赚钱，防“偷看未来/挑窗口”）：
+- 强制离线（禁止隐式下载）；缺数据会体现在失败统计里，避免“悄悄用未来数据”。
+- 以 trading calendar 为准：按 ISO week 聚合，选择每周“最后一个交易日”作为 window_end 快照日。
+- 默认不覆盖已有快照（overwrite=off），避免误伤已验证过的历史事实。
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import date, datetime
+from typing import Any
+
+
+def _pick_weekly_window_ends_from_trading_days(trading_days: list[str]) -> list[str]:
+    # Group by ISO week and pick the latest (last trading day) in each week.
+    by_week: dict[tuple[int, int], list[str]] = {}
+    for d in [str(x).strip() for x in (trading_days or []) if str(x).strip()]:
+        try:
+            dt = date.fromisoformat(d)
+        except Exception:
+            continue
+        iso = dt.isocalendar()
+        by_week.setdefault((int(iso.year), int(iso.week)), []).append(d)
+
+    out: list[str] = []
+    for _k, ds in sorted(by_week.items(), key=lambda x: x[0]):
+        out.append(sorted(ds)[-1])
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--start-day", required=True, help="Start day inclusive (YYYY-MM-DD)")
+    ap.add_argument("--end-day", required=True, help="End day inclusive (YYYY-MM-DD)")
+    ap.add_argument(
+        "--granularity",
+        default="weekly",
+        choices=["weekly", "daily"],
+        help="weekly=每周最后一个交易日；daily=范围内每个交易日都补齐（default: weekly）",
+    )
+    ap.add_argument(
+        "--trader-types",
+        default="stable,trend,opportunistic,explorer",
+        help="Comma-separated trader types used to generate snapshots (default: stable,trend,opportunistic,explorer)",
+    )
+    ap.add_argument("--overwrite", action="store_true", help="Overwrite existing snapshot files (default: off)")
+    ap.add_argument("--include-moe-shadow", action="store_true", help="Also write moe_shadow_history snapshots (default: off)")
+    ap.add_argument("--dry-run", action="store_true", help="Only print weekly window_ends; do not write")
+    args = ap.parse_args()
+
+    sd = date.fromisoformat(str(args.start_day).strip())
+    ed = date.fromisoformat(str(args.end_day).strip())
+    if ed < sd:
+        raise SystemExit("end_day_must_be_gte_start_day")
+
+    trader_types = [str(x).strip().lower() for x in str(args.trader_types or "").split(",") if str(x).strip()]
+    trader_types = trader_types or ["stable"]
+
+    # --- Calendar (offline) ---
+    from zinfra.utils.offline_mode import enforce_offline_env
+    from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
+
+    with enforce_offline_env(reason="replay_weekly_stock_selection_history_calendar", enabled=True):
+        trading_days = ensure_trading_calendar_ready(
+            start_date=sd.isoformat(),
+            end_date=ed.isoformat(),
+            context={"tool": "replay_weekly_stock_selection_history", "start_day": sd.isoformat(), "end_day": ed.isoformat()},
+        )
+
+    weekly_window_ends = _pick_weekly_window_ends_from_trading_days(list(trading_days))
+    if str(args.granularity) == "daily":
+        picked = list(trading_days)
+    else:
+        picked = list(weekly_window_ends)
+
+    print(
+        f"calendar_days={len(trading_days)} picked_days={len(picked)} granularity={args.granularity} "
+        f"range={sd.isoformat()}..{ed.isoformat()} overwrite={bool(args.overwrite)} include_moe_shadow={bool(args.include_moe_shadow)}"
+    )
+    for d in picked:
+        print(f"as_of_date={d}")
+
+    if bool(args.dry_run):
+        return 0
+
+    # --- Snapshot replay (offline) ---
+    from zservices.trading.stock_selection_moe_weekly_compare_service import _replay_for_trading_days
+
+    trace_id = f"replay_weekly_stock_selection:{datetime.utcnow().isoformat(timespec='seconds')}Z"
+    res: dict[str, Any] = _replay_for_trading_days(
+        trading_days=list(picked),
+        trader_types=list(trader_types),
+        overwrite=bool(args.overwrite),
+        include_moe_shadow=bool(args.include_moe_shadow),
+        trace_id=str(trace_id),
+        extra_summary={"tool": "replay_weekly_stock_selection_history", "range": {"start_day": sd.isoformat(), "end_day": ed.isoformat()}},
+    )
+    ok = bool(res.get("success", False))
+    failed = int(res.get("failed_days") or 0)
+    written = (res.get("written") or {}) if isinstance(res.get("written"), dict) else {}
+    print(f"replay_done success={ok} failed_days={failed} written_sl={written.get('sl')} written_moe_shadow={written.get('moe_shadow')}")
+    return 0 if ok and failed == 0 else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

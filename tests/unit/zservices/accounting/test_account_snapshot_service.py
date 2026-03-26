@@ -11,6 +11,7 @@ from zservices.accounting.account_snapshot_service import (
     AccountSnapshotPaths,
     AccountSnapshotService,
 )
+from zservices.trading.trading_plan_offline_evaluation_service import _append_paper_trade_fills_to_account_ledger
 
 
 def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -66,6 +67,11 @@ def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: py
     assert account_config["timezone"] == "Asia/Shanghai"
     assert account_config["positions"]["AAA"]["shares"] == 100.0
     assert account_config["risk_inputs"]["current_portfolio_value"] > 0.0
+    seat_ledger = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
+    seat_summary = seat_ledger.get("summary") if isinstance(seat_ledger.get("summary"), dict) else {}
+    assert str(seat_ledger.get("path") or "").endswith("seat_ledger_last.json")
+    assert seat_summary.get("legacy_unassigned_symbols") == ["AAA"]
+    assert seat_summary.get("shared_symbols") == []
     assert (
         account_config["risk_inputs"]["intraday_peak_portfolio_value"]
         >= account_config["risk_inputs"]["current_portfolio_value"]
@@ -234,3 +240,156 @@ def test_cash_only_snapshot_does_not_require_data_manager(tmp_path: Path, monkey
     snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
     assert snap_last["status"] == "ok"
     assert float(snap_last["cash"]) == pytest.approx(100000.0)
+
+
+def test_build_account_config_from_manual_ledger_preserves_fill_owner_seat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base_dir = tmp_path / "accounting"
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
+    snapshot_paths = AccountSnapshotPaths(base_dir=base_dir)
+
+    ledger.append_event(
+        {
+            "event_id": "e_deposit_1",
+            "event_time": "2025-01-01T09:00:00",
+            "type": "deposit",
+            "payload": {"amount": 100000.0},
+        }
+    )
+    ledger.append_event(
+        {
+            "event_id": "e_fill_buy_1",
+            "event_time": "2025-01-02T10:00:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "AAA",
+                "side": "buy",
+                "quantity": 100.0,
+                "price": 10.0,
+                "fees_total": 0.12,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "policy_scope": "seat",
+            },
+        }
+    )
+
+    class _DummyDM:
+        def get_stock_data(
+            self,
+            symbol: str,
+            start_date: str,
+            end_date: str,
+            with_indicators: bool = False,
+        ) -> pd.DataFrame:
+            _ = (symbol, start_date, end_date, with_indicators)
+            return pd.DataFrame({"close": pd.Series([10.0], dtype="float64")})
+
+    import zinfra.persistence.unified_data_manager as udm
+
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+
+    svc = AccountSnapshotService(
+        ledger=ledger,
+        snapshot_paths=snapshot_paths,
+        timezone="Asia/Shanghai",
+    )
+
+    account_config = svc.try_build_account_config(as_of_date="2025-01-03")
+    assert isinstance(account_config, dict)
+    seat_summary = account_config.get("seat_ownership_summary") if isinstance(account_config.get("seat_ownership_summary"), dict) else {}
+    assert seat_summary.get("owned_symbols") == ["AAA"]
+    assert seat_summary.get("legacy_unassigned_symbols") == []
+
+    snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
+    holdings = ((((snap_last.get("positions") or {}).get("AAA") or {}).get("seat_holdings")) or [])
+    assert len(holdings) == 1
+    assert str(holdings[0].get("owner_trader") or "") == "stable"
+    assert str(holdings[0].get("seat_id") or "") == "stable"
+    assert float(holdings[0].get("sellable_shares") or 0.0) == 100.0
+    assert float(holdings[0].get("locked_shares_today") or 0.0) == 0.0
+
+
+def test_build_account_config_from_paper_trading_augments_seat_holdings_from_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    runtime_dir = tmp_path / "runtime_data"
+    accounting_dir = runtime_dir / "accounting"
+    accounting_dir.mkdir(parents=True, exist_ok=True)
+    paper_path = runtime_dir / "paper_trading_last.json"
+    paper_path.parent.mkdir(parents=True, exist_ok=True)
+    paper_path.write_text(
+        json.dumps(
+            {
+                "run_id": "paper_run_1",
+                "status": "ok",
+                "window_end": "2025-01-03",
+                "result": {
+                    "portfolio_history": [
+                        {
+                            "date": "2025-01-03",
+                            "cash": 98999.88,
+                            "portfolio_value": 99999.88,
+                            "positions": {"AAA": 100.0},
+                        }
+                    ]
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    ledger_paths = AccountLedgerPaths(base_dir=accounting_dir)
+    ingest = _append_paper_trade_fills_to_account_ledger(
+        trade_history=[
+            {
+                "asset_id": "AAA",
+                "executed_quantity": 100.0,
+                "executed_price": 10.0,
+                "execution_time": "2025-01-02T09:30:00",
+                "fees": 0.12,
+                "action": "buy",
+            }
+        ],
+        owner_snapshots_by_date={
+            "2025-01-02": {
+                "AAA": {
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "policy_scope": "seat",
+                }
+            }
+        },
+        trader_type="default",
+        epoch={"epoch_id": "epoch_paper_1"},
+        ledger_paths=ledger_paths,
+    )
+    assert ingest["appended"] == 1
+
+    svc = AccountSnapshotService(
+        ledger_paths=ledger_paths,
+        snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),
+        timezone="Asia/Shanghai",
+    )
+    account_config = svc.try_build_account_config(as_of_date="2025-01-03")
+
+    assert isinstance(account_config, dict)
+    assert account_config["positions"]["AAA"]["shares"] == 100.0
+    seat_summary = account_config.get("seat_ownership_summary") if isinstance(account_config.get("seat_ownership_summary"), dict) else {}
+    assert seat_summary.get("owned_symbols") == ["AAA"]
+    assert seat_summary.get("legacy_unassigned_symbols") == []
+
+    snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
+    evidence = snap_last.get("evidence") if isinstance(snap_last.get("evidence"), dict) else {}
+    holdings = ((((snap_last.get("positions") or {}).get("AAA") or {}).get("seat_holdings")) or [])
+    assert evidence.get("source") == "ssot(runtime_data/paper_trading_last.json)"
+    assert evidence.get("seat_holdings_source") == "ssot(runtime_data/accounting/account_events.jsonl)"
+    assert evidence.get("seat_holdings_symbols") == ["AAA"]
+    assert len(holdings) == 1
+    assert str(holdings[0].get("owner_trader") or "") == "stable"
+    assert str(holdings[0].get("seat_id") or "") == "stable"
+    assert float(holdings[0].get("shares_total") or 0.0) == 100.0
+    assert float(holdings[0].get("sellable_shares") or 0.0) == 100.0

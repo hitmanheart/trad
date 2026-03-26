@@ -1,0 +1,27 @@
+"""
+文件路径：tests/unit/test_training_schedule_contract.py
+文件名：test_training_schedule_contract.py
+文件职责：验证正式训练 schedule 的关键业务契约，防止 `stable` 常规训练静默恢复自动 shadow reset。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+
+def test_stable_schedule_disables_auto_shadow_reset_by_default() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    stable = schedule.get("stable") if isinstance(schedule, dict) else {}
+    assert isinstance(stable, dict)
+    assert bool(stable.get("shadow_reset_enabled")) is False
+
+
+def test_all_regular_traders_disable_auto_shadow_reset_by_default() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+        assert bool(node.get("shadow_reset_enabled")) is False

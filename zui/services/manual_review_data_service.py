@@ -22,7 +22,6 @@ from zservices.governance.manual_review_ack_service import (
 )
 from zservices.governance.manual_review_item_ids import (
     paper_auto_evolution_item_id,
-    promotion_evidence_autogen_preview_item_id,
     promotion_evidence_item_id,
 )
 
@@ -45,9 +44,24 @@ PROMOTION_EVIDENCE_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
 # ---- Paper lane: TradingPolicy 自动进化（强流程：必须人工 ack 才可 apply） ----
 PAPER_AUTO_EVOLUTION_LAST = RUNTIME_DIR / "paper_active" / "paper_auto_evolution_last.json"
 
+# ---- TradingPlan offline_eval：团队席位反馈（建议复核） ----
+TRADING_PLAN_OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
+
 # ---- 审核确认（避免忘记人工介入） ----
 MANUAL_REVIEW_ACK_PATH = RUNTIME_DIR / "manual_review_ack.json"
 PROMOTION_ACK_HISTORY_JSONL = RUNTIME_DIR / "promotion_ack_history.jsonl"
+
+_TRADER_LABELS: dict[str, str] = {
+    "stable": "稳健席位",
+    "trend": "趋势席位",
+    "opportunistic": "机会席位",
+    "explorer": "探索席位",
+}
+
+
+def _label_trader(trader: Any) -> str:
+    key = str(trader or "").strip()
+    return _TRADER_LABELS.get(key, key or "未知席位")
 
 
 @dataclass(frozen=True)
@@ -60,6 +74,7 @@ class ManualReviewItem:
     page_key: str
     summary: str
     detail_hint: str | None = None
+    action_hint: str | None = None
 
 
 def _utc_now_iso() -> str:
@@ -109,6 +124,28 @@ def is_acknowledged(*, item_id: str) -> bool:
     return bool(_is_acknowledged(item_id=str(item_id)))
 
 
+def format_ack_status_caption(*, acked: bool, ack_at: str | None = None) -> str:
+    """统一 ack 展示文案：只表示已阅/已知悉，不表示已放行或已生效。"""
+    if not bool(acked):
+        return "未确认（仍需人工查看/知悉）"
+    ts = str(ack_at or "").strip()
+    base = "已确认（仅表示已阅/已知悉）"
+    return base + (f"（ack_at={ts}）" if ts else "")
+
+
+def get_ack_info(*, item_id: str) -> dict[str, Any] | None:
+    """Best-effort ack detail for UI display (facts-only; no behavior changes)."""
+    try:
+        obj = _load_ack()
+        ack = obj.get("ack")
+        if not isinstance(ack, dict):
+            return None
+        ent = ack.get(str(item_id))
+        return dict(ent) if isinstance(ent, dict) else None
+    except Exception:
+        return None
+
+
 def acknowledge(*, item_id: str, note: str | None = None) -> bool:
     # Evidence-only ack. No behavior changes should be triggered here.
     return bool(_acknowledge(item_id=str(item_id), note=note, source="ui"))
@@ -154,7 +191,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             item_id = f"market_env_rollback_approval:{event_id}"
             updated = str(me.get("requested_at") or "").strip() or _safe_mtime_iso(MARKET_ENV_ROLLBACK_APPROVAL_LAST)
             reason = str(me.get("reason") or "").strip()
-            summary = reason or "MarketEnv 自动回滚需要人工审批（pending）"
+            summary = (f"原因={reason}" if reason else "MarketEnv 自动回滚需要人工审批")
             items.append(
                 ManualReviewItem(
                     item_id=item_id,
@@ -187,7 +224,8 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             )
             severity = "warning" if decision == "propose_promote" else "error"
             title = "选股 MoE shadow 周对照：建议申请纳入生产" if decision == "propose_promote" else "选股 MoE shadow 周对照：建议考虑废弃/降级"
-            summary = str(rec.get("reason") or "").strip() or "存在新的 MoE 周对照结论（需人工确认）"
+            summary_reason = str(rec.get("reason") or "").strip()
+            summary = (f"原因={summary_reason}" if summary_reason else "存在新的 MoE 周对照结论")
             items.append(
                 ManualReviewItem(
                     item_id=item_id,
@@ -215,9 +253,14 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             item_id = promotion_evidence_item_id(pe)
             updated = str(pe.get("generated_at") or "").strip() or _safe_mtime_iso(PROMOTION_EVIDENCE_LAST)
             reason = str(rec.get("reason") or "").strip()
-            summary = reason or "存在新的晋升/切换证据（需人工确认）"
+            summary = (f"原因={reason}" if reason else "存在新的晋升/切换证据")
+            action_hint = "建议：进入“晋升证据审核详情”查看门禁/证据；确认后仅记录 ack（不会自动切换/晋升）。"
             if decision2 == "propose_pause_and_investigate":
                 severity = "error"
+                action_hint = (
+                    "建议：先排查原因（常见：证据缺失、门禁失败、数据覆盖问题、计划产物缺失）；"
+                    "必要时先补齐数据/计划产物，再复跑证据链。"
+                )
             else:
                 severity = "warning" if decision2 == "propose_enforce_governed" else "info"
             title = (
@@ -237,47 +280,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     page_key="promotion_review",
                     summary=summary,
                     detail_hint=str(PROMOTION_EVIDENCE_LAST).replace("\\", "/"),
-                )
-            )
-
-        # AutoGen preview lane recommendation (shadow consumption)
-        rec_ap = (
-            pe.get("autogen_preview_recommendation")
-            if isinstance(pe.get("autogen_preview_recommendation"), dict)
-            else {}
-        )
-        status3 = str(rec_ap.get("status") or "").strip().lower() or "unknown"
-        decision3 = str(rec_ap.get("decision") or "").strip().lower()
-        if status3 in {"pending_review"} and decision3 in {
-            "propose_promote_autogen_preview",
-            "propose_keep_default",
-            "propose_pause_and_investigate",
-        }:
-            item_id = promotion_evidence_autogen_preview_item_id(pe)
-            updated = str(pe.get("generated_at") or "").strip() or _safe_mtime_iso(PROMOTION_EVIDENCE_LAST)
-            reason = str(rec_ap.get("reason") or "").strip()
-            summary = reason or "存在新的 AutoGen preview 晋升证据（需人工确认）"
-            if decision3 == "propose_pause_and_investigate":
-                severity = "error"
-            else:
-                severity = "warning" if decision3 == "propose_promote_autogen_preview" else "info"
-            title = (
-                "TradingPlan 晋升证据：建议纳入 AutoGen preview"
-                if decision3 == "propose_promote_autogen_preview"
-                else "TradingPlan 晋升证据：AutoGen preview 建议保持默认"
-            )
-            if decision3 == "propose_pause_and_investigate":
-                title = "TradingPlan 晋升证据：AutoGen preview 建议暂停并排查"
-            items.append(
-                ManualReviewItem(
-                    item_id=item_id,
-                    title=title,
-                    status="pending",
-                    severity=severity,
-                    updated_at_utc=updated,
-                    page_key="promotion_review",
-                    summary=summary,
-                    detail_hint=str(PROMOTION_EVIDENCE_LAST).replace("\\", "/"),
+                    action_hint=action_hint,
                 )
             )
 
@@ -300,15 +303,131 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     page_key="promotion_review",
                     summary="存在新的 TradingPolicy paper 自动进化建议（需人工确认后才会落地到 paper_active）。",
                     detail_hint=str(PAPER_AUTO_EVOLUTION_LAST).replace("\\", "/"),
+                    action_hint="建议：进入“晋升证据审核详情”查看 paper_auto_evolution 回执；确认后记录 ack，才允许写入 paper_active。",
                 )
             )
 
     return items
 
 
+def _summarize_team_seat_feedback_snapshot(payload: dict[str, Any] | None) -> str:
+    obj = payload if isinstance(payload, dict) else {}
+    inputs = obj.get("inputs") if isinstance(obj.get("inputs"), dict) else {}
+    plan_diag = inputs.get("plan_diagnostics_window_end") if isinstance(inputs.get("plan_diagnostics_window_end"), dict) else {}
+    by_trader = plan_diag.get("by_trader") if isinstance(plan_diag.get("by_trader"), dict) else {}
+    default_node = by_trader.get("default") if isinstance(by_trader.get("default"), dict) else {}
+    diagnostics = default_node.get("diagnostics") if isinstance(default_node.get("diagnostics"), dict) else {}
+    team_budget = diagnostics.get("team_seat_budget_summary") if isinstance(diagnostics.get("team_seat_budget_summary"), dict) else {}
+    per_trader = diagnostics.get("per_trader_team_seat_feedback_summary") if isinstance(diagnostics.get("per_trader_team_seat_feedback_summary"), dict) else {}
+    limited = int(team_budget.get("limited_seat_count") or 0)
+    frozen = int(team_budget.get("frozen_seat_count") or 0)
+    affected: list[str] = []
+    for trader_key, info in per_trader.items():
+        if not isinstance(info, dict):
+            continue
+        status = str(info.get("status") or "").strip().lower()
+        if status in {"limited", "frozen"}:
+            affected.append(str(trader_key))
+    summary = f"受限={limited}，冻结={frozen}"
+    if affected:
+        affected_labels = [_label_trader(x) for x in affected[:4] if str(x).strip()]
+        if affected_labels:
+            summary += " | 受影响席位=" + "、".join(affected_labels)
+    window_end = str(obj.get("window_end") or "").strip()
+    if window_end:
+        summary += f" | 窗口结束={window_end}"
+    phase25_summary = _summarize_phase25_profitability_snapshot(obj)
+    if phase25_summary:
+        summary += " | " + phase25_summary
+    return summary
+
+
+
+def _summarize_phase25_profitability_snapshot(payload: dict[str, Any] | None) -> str:
+    obj = payload if isinstance(payload, dict) else {}
+    inputs = obj.get("inputs") if isinstance(obj.get("inputs"), dict) else {}
+    plan_diag = inputs.get("plan_diagnostics_window_end") if isinstance(inputs.get("plan_diagnostics_window_end"), dict) else {}
+    by_trader = plan_diag.get("by_trader") if isinstance(plan_diag.get("by_trader"), dict) else {}
+    default_node = by_trader.get("default") if isinstance(by_trader.get("default"), dict) else {}
+    diagnostics = default_node.get("diagnostics") if isinstance(default_node.get("diagnostics"), dict) else {}
+    phase25 = diagnostics.get("phase25_verify_summary") if isinstance(diagnostics.get("phase25_verify_summary"), dict) else {}
+    if not phase25:
+        return ""
+    offline = phase25.get("offline_eval_verify_summary") if isinstance(phase25.get("offline_eval_verify_summary"), dict) else {}
+    readout = phase25.get("business_readout") if isinstance(phase25.get("business_readout"), dict) else {}
+    bits: list[str] = []
+    headline = str(readout.get("headline") or "").strip()
+    if headline:
+        bits.append(f"P2.5={headline}")
+    beat_eq = int(offline.get("traders_beating_equal_weight") or 0)
+    traders_total = int(offline.get("traders_total") or 0)
+    if traders_total > 0:
+        bits.append(f"跑赢基准={beat_eq}/{traders_total}")
+    by_trader_offline = offline.get("by_trader") if isinstance(offline.get("by_trader"), dict) else {}
+    winners: list[str] = []
+    for trader_name in ["stable", "trend", "opportunistic", "explorer"]:
+        item = by_trader_offline.get(trader_name) if isinstance(by_trader_offline.get(trader_name), dict) else {}
+        decision = str(item.get("decision") or "").strip().lower()
+        if decision == "pass":
+            winners.append(str(trader_name))
+    if winners:
+        bits.append("当前跑赢席位=" + "、".join([_label_trader(x) for x in winners[:4]]))
+    return " | ".join(bits)
+
 def list_optional_review_snapshots() -> list[ManualReviewItem]:
     """列出“建议复核”的自动治理快照（不属于必须人工审批）。"""
     items: list[ManualReviewItem] = []
+
+    # D1/D2 证据链完整性（facts-only；daily_workflow 有 fail-fast 护栏，这里只做“建议复核”可视化）
+    d1d2_last = RUNTIME_DIR / "d1d2_evidence_chain_last.json"
+    d1d2 = _read_json(d1d2_last)
+    if d1d2 is not None:
+        try:
+            from zservices.preflight.d1d2_evidence_chain_service import (
+                summarize_d1d2_evidence_chain_issues,
+            )
+
+            issues = summarize_d1d2_evidence_chain_issues(d1d2 if isinstance(d1d2, dict) else {})
+            hard_failed = bool(issues.get("hard_failed"))
+            hard_missing = list(issues.get("hard_missing") or [])
+            warnings = list(issues.get("warnings") or [])
+            as_of = str(issues.get("as_of_date") or "").strip()
+
+            item_id = f"d1d2_evidence_chain_last:{as_of or str(d1d2.get('generated_at') or 'last')}"
+            sev = "warning" if hard_failed else "info"
+            status = "hard_fail" if hard_failed else "ok"
+            summary = "D1/D2 证据链检查通过"
+            if hard_failed:
+                summary = "hard_missing=" + ",".join([str(x) for x in hard_missing])
+            elif warnings:
+                summary = "warnings=" + ",".join([str(x) for x in warnings])
+
+            items.append(
+                ManualReviewItem(
+                    item_id=item_id,
+                    title="D1/D2 证据链完整性（建议复核）",
+                    status=status,
+                    severity=sev,
+                    updated_at_utc=str(d1d2.get("generated_at") or "").strip() or _safe_mtime_iso(d1d2_last),
+                    page_key="system_introspection",
+                    summary=summary,
+                    detail_hint=str(d1d2_last).replace("\\", "/"),
+                )
+            )
+        except Exception:
+            # Best-effort: show the file even if the summarizer import fails.
+            items.append(
+                ManualReviewItem(
+                    item_id="d1d2_evidence_chain_last:last",
+                    title="D1/D2 证据链完整性（建议复核）",
+                    status="info",
+                    severity="info",
+                    updated_at_utc=str(d1d2.get("generated_at") or "").strip() or _safe_mtime_iso(d1d2_last),
+                    page_key="system_introspection",
+                    summary="已生成 d1d2_evidence_chain_last.json（建议复核）",
+                    detail_hint=str(d1d2_last).replace("\\", "/"),
+                )
+            )
 
     # CandidateGeneration 治理快照（自动晋升/不影响生产选股链路）
     cg_last = RUNTIME_DIR / "candidate_generation_governance_last.json"
@@ -324,8 +443,11 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
                 severity="info",
                 updated_at_utc=str(cg.get("generated_at") or "").strip() or _safe_mtime_iso(cg_last),
                 page_key="system_introspection",
-                summary=str((cg.get("decision") or {}).get("reason") or "").strip()
-                or "最近一次 CandidateGeneration 治理快照",
+                summary=(
+                    f"原因={str((cg.get('decision') or {}).get('reason') or '').strip()}"
+                    if str((cg.get("decision") or {}).get("reason") or "").strip()
+                    else "最近一次 CandidateGeneration 治理快照"
+                ),
                 detail_hint=str(cg_last).replace("\\", "/"),
             )
         )
@@ -344,7 +466,11 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
                 severity="info",
                 updated_at_utc=str(moe.get("generated_at") or "").strip() or _safe_mtime_iso(moe_last),
                 page_key="system_introspection",
-                summary=str(moe.get("decision") or "").strip() or "最近一次 MoE Canary 治理快照",
+                summary=(
+                    f"结论={str(moe.get('decision') or '').strip()}"
+                    if str(moe.get("decision") or "").strip()
+                    else "最近一次 MoE Canary 治理快照"
+                ),
                 detail_hint=str(moe_last).replace("\\", "/"),
             )
         )
@@ -356,10 +482,16 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
         item_id = f"stock_selection_moe_weekly_compare_last:{gen or 'last'}"
         rec = ss_cmp.get("recommendation") if isinstance(ss_cmp.get("recommendation"), dict) else {}
         decision = str(rec.get("decision") or "").strip() or "keep_shadow"
-        summary = f"decision={decision}"
+        decision_label = {
+            "keep_shadow": "继续观察",
+            "propose_promote": "建议晋升",
+            "propose_deprecate": "建议下线",
+            "propose_investigate": "建议复查",
+        }.get(decision, decision)
+        summary = f"结论={decision_label}"
         reason = str(rec.get("reason") or "").strip()
         if reason:
-            summary += f" | reason={reason}"
+            summary += f" | 原因={reason}"
         items.append(
             ManualReviewItem(
                 item_id=item_id,
@@ -370,6 +502,24 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
                 page_key="stock_selection_moe_weekly_compare",
                 summary=summary,
                 detail_hint=str(STOCK_SELECTION_MOE_WEEKLY_COMPARE_LAST).replace("\\", "/"),
+            )
+        )
+
+    # 团队席位反馈（离线评估 window_end 只读摘要；建议复核）
+    tp_eval = _read_json(TRADING_PLAN_OFFLINE_EVAL_LAST)
+    if tp_eval is not None:
+        generated_at = str(tp_eval.get("generated_at") or "").strip()
+        item_id = f"team_seat_feedback_last:{str(tp_eval.get('window_end') or generated_at or 'last')}"
+        items.append(
+            ManualReviewItem(
+                item_id=item_id,
+                title="团队席位反馈（建议复核）",
+                status="info",
+                severity="info",
+                updated_at_utc=generated_at or _safe_mtime_iso(TRADING_PLAN_OFFLINE_EVAL_LAST),
+                page_key="promotion_review",
+                summary=_summarize_team_seat_feedback_snapshot(tp_eval),
+                detail_hint=str(TRADING_PLAN_OFFLINE_EVAL_LAST).replace("\\", "/"),
             )
         )
 
@@ -386,29 +536,18 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
                 severity="info",
                 updated_at_utc=str(pae.get("generated_at") or "").strip() or _safe_mtime_iso(pae_last),
                 page_key="promotion_review",
-                summary=str(pae.get("reason") or "").strip()
-                or str(pae.get("decision") or "").strip()
-                or "paper 自动进化回执",
+                summary=(
+                    f"原因={str(pae.get('reason') or '').strip()}"
+                    if str(pae.get("reason") or "").strip()
+                    else (
+                        f"结论={str(pae.get('decision') or '').strip()}"
+                        if str(pae.get("decision") or "").strip()
+                        else "paper 自动进化回执"
+                    )
+                ),
                 detail_hint=str(pae_last).replace("\\", "/"),
             )
         )
 
-    # Paper AutoGen 晋升回执（建议复核）
-    pap_last = RUNTIME_DIR / "paper_active" / "paper_autogen_promotion_last.json"
-    pap = _read_json(pap_last)
-    if pap is not None:
-        item_id = f"paper_autogen_promotion_last:{str(pap.get('window_end') or 'last')}"
-        items.append(
-            ManualReviewItem(
-                item_id=item_id,
-                title="Paper AutoGen 晋升回执（建议复核）",
-                status=str(pap.get("decision") or "N/A"),
-                severity="info",
-                updated_at_utc=str(pap.get("generated_at") or "").strip() or _safe_mtime_iso(pap_last),
-                page_key="promotion_review",
-                summary=str(pap.get("reason") or "").strip() or "paper AutoGen 晋升回执",
-                detail_hint=str(pap_last).replace("\\", "/"),
-            )
-        )
-
     return items
+

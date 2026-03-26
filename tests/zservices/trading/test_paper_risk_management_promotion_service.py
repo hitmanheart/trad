@@ -57,6 +57,18 @@ def test_paper_risk_management_promotion_applies_and_writes_active_overrides(
         _paper_last_stub(run_id="paper_run_1", window_end="2026-02-07", max_drawdown=-0.20, portfolio_days=60),
     )
 
+    # Step-2 strong process: must ack before paper_active overrides can be applied.
+    from zservices.governance.manual_review_ack_service import acknowledge
+    from zservices.governance.manual_review_item_ids import (
+        paper_risk_management_promotion_item_id,
+    )
+
+    assert acknowledge(
+        item_id=paper_risk_management_promotion_item_id(window_end="2026-02-07"),
+        note="test_ack",
+        source="pytest",
+    )
+
     from zservices.trading.paper_risk_management_promotion_service import (
         ACTIVE_OVERRIDE_PATH,
         STATE_LAST_PATH,
@@ -77,6 +89,30 @@ def test_paper_risk_management_promotion_applies_and_writes_active_overrides(
     params = active.get("params")
     assert isinstance(params, dict)
     assert float(params.get("max_position_size")) == pytest.approx(0.08)
+
+
+def test_paper_risk_management_promotion_requires_manual_ack_before_apply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    _write_json(Path("config/system/paper_risk_management_promotion_config.json"), {"enabled": True, "min_portfolio_days": 20})
+    _write_json(
+        Path("runtime_data/paper_trading_last.json"),
+        _paper_last_stub(run_id="paper_run_ack", window_end="2026-02-07", max_drawdown=-0.20, portfolio_days=60),
+    )
+
+    from zservices.trading.paper_risk_management_promotion_service import (
+        ACTIVE_OVERRIDE_PATH,
+        STATE_LAST_PATH,
+        maybe_apply_paper_risk_management_promotion,
+    )
+
+    out = maybe_apply_paper_risk_management_promotion(write=True, base_params={"max_position_size": 0.30})
+    assert out.get("status") == "pending_review"
+    assert (out.get("decision") or {}).get("reason") == "awaiting_manual_ack"
+    assert STATE_LAST_PATH.exists()
+    assert not ACTIVE_OVERRIDE_PATH.exists()
 
 
 def test_paper_risk_management_promotion_skips_when_portfolio_days_insufficient(
@@ -112,6 +148,17 @@ def test_paper_risk_management_promotion_is_idempotent_for_same_paper_run(
     _write_json(
         Path("runtime_data/paper_trading_last.json"),
         _paper_last_stub(run_id="paper_run_3", window_end="2026-02-07", max_drawdown=-0.05, portfolio_days=60),
+    )
+
+    from zservices.governance.manual_review_ack_service import acknowledge
+    from zservices.governance.manual_review_item_ids import (
+        paper_risk_management_promotion_item_id,
+    )
+
+    assert acknowledge(
+        item_id=paper_risk_management_promotion_item_id(window_end="2026-02-07"),
+        note="test_ack",
+        source="pytest",
     )
 
     from zservices.trading.paper_risk_management_promotion_service import maybe_apply_paper_risk_management_promotion

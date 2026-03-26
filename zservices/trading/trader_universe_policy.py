@@ -18,6 +18,9 @@ class TraderUniversePolicyDecision:
     trader_type: str
     score_field: str
     used_fields: list[str]
+    role_contract_version: str
+    role_identity: str
+    divergence_seed_fields: list[str]
     degraded: bool
     degrade_reason: str
 
@@ -34,6 +37,56 @@ def _safe_float(value: Any) -> float | None:
 def _require_columns(df: pd.DataFrame, cols: list[str]) -> tuple[bool, list[str]]:
     missing = [c for c in cols if c not in df.columns]
     return (len(missing) == 0), missing
+
+
+def _role_contract_fields_for_trader(trader_type: str) -> tuple[str, str, list[str]]:
+    tt = str(trader_type or "").strip().lower()
+    if tt == "stable":
+        return (
+            "stable_incumbent_v1",
+            "稳健主线：偏容量、偏流动性、偏低波动，服务长期可续训主线",
+            [
+                "float_mv_billion",
+                "avg_amount_60d",
+                "volatility_20d(negative_bias)",
+                "return_20d(mild_positive)",
+            ],
+        )
+    if tt == "trend":
+        return (
+            "trend_continuation_v1",
+            "趋势延续：偏中期收益延续，允许适度波动，服务主赚钱趋势线",
+            [
+                "return_20d",
+                "avg_amount_60d",
+                "volatility_20d(mild_positive)",
+            ],
+        )
+    if tt == "opportunistic":
+        return (
+            "controlled_offensive_v1",
+            "受控进攻：偏高弹性与高流动性，但不鼓励用持续下跌票硬冲收益",
+            [
+                "volatility_20d",
+                "avg_amount_60d",
+                "return_20d(asymmetric_positive_preference)",
+            ],
+        )
+    if tt == "explorer":
+        return (
+            "explorer_discovery_v1",
+            "探索发现：允许挖掘高波动与异常修复机会，不要求刻意避开主流强票",
+            [
+                "volatility_20d",
+                "return_20d(reversal_bias)",
+                "avg_amount_60d",
+            ],
+        )
+    return (
+        "unknown_role_contract_v1",
+        f"{tt or 'unknown'} trader role contract not explicitly registered",
+        ["avg_amount_60d"],
+    )
 
 
 def _score_row_stable(row: pd.Series) -> float | None:
@@ -89,11 +142,11 @@ def _score_row_explorer(row: pd.Series) -> float | None:
     if avg_amt is None:
         return None
 
-    score = 0.25 * log1p(max(avg_amt, 0.0))
-    if ret is not None:
-        score += 0.9 * ret
+    score = 0.30 * log1p(max(avg_amt, 0.0))
     if vol is not None:
-        score -= 0.15 * max(vol, 0.0)
+        score += 0.60 * max(vol, 0.0)
+    if ret is not None:
+        score -= 0.25 * ret
     return float(score)
 
 
@@ -113,6 +166,9 @@ def rank_universe_for_trader(
             trader_type=tt,
             score_field="",
             used_fields=[],
+            role_contract_version=_role_contract_fields_for_trader(tt)[0],
+            role_identity=_role_contract_fields_for_trader(tt)[1],
+            divergence_seed_fields=_role_contract_fields_for_trader(tt)[2],
             degraded=True,
             degrade_reason="empty input",
         )
@@ -124,11 +180,25 @@ def rank_universe_for_trader(
             trader_type=tt,
             score_field="",
             used_fields=[],
+            role_contract_version=_role_contract_fields_for_trader(tt)[0],
+            role_identity=_role_contract_fields_for_trader(tt)[1],
+            divergence_seed_fields=_role_contract_fields_for_trader(tt)[2],
             degraded=True,
             degrade_reason=f"missing required columns: {missing}",
         )
 
     cfg = policy_config if isinstance(policy_config, dict) else {}
+    role_contract_version, role_identity, divergence_seed_fields = _role_contract_fields_for_trader(tt)
+
+    # 人类友好别名：允许用“万元”口径配置流动性阈值，避免业务侧被底层 amount 单位困扰。
+    # - 约定：min_avg_amount_60d 是“元”；min_avg_amount_60d_wan 是“万元”。
+    # - 若两者同时存在，以 min_avg_amount_60d 为准（更低层/更明确）。
+    if cfg.get("min_avg_amount_60d") is None and cfg.get("min_avg_amount_60d_wan") is not None:
+        try:
+            cfg = dict(cfg)
+            cfg["min_avg_amount_60d"] = float(cfg.get("min_avg_amount_60d_wan")) * 10_000.0
+        except Exception:
+            pass
 
     # 默认权重（保持与旧实现的行为一致/接近；允许通过 config 覆盖）
     weights: dict[str, float] = {
@@ -145,7 +215,7 @@ def rank_universe_for_trader(
         weights = {"avg_amount_60d": 0.35, "volatility_20d": 1.2, "return_20d": 0.2}
         score_field = "policy_score_opportunistic"
     elif tt == "explorer":
-        weights = {"avg_amount_60d": 0.25, "return_20d": 0.9, "volatility_20d": -0.15}
+        weights = {"avg_amount_60d": 0.30, "return_20d": -0.25, "volatility_20d": 0.60}
         score_field = "policy_score_explorer"
 
     user_weights = cfg.get("policy_weights")
@@ -227,6 +297,14 @@ def rank_universe_for_trader(
         score = score + float(weights["volatility_20d"]) * vol.fillna(0.0).clip(lower=0.0)
     if ret is not None and float(weights.get("return_20d", 0.0) or 0.0) != 0.0:
         score = score + float(weights["return_20d"]) * ret.fillna(0.0)
+    if ret is not None and tt == "opportunistic":
+        positive_ret = ret.fillna(0.0).clip(lower=0.0)
+        negative_ret_abs = (-ret.fillna(0.0)).clip(lower=0.0)
+        score = score + 0.55 * positive_ret - 0.95 * negative_ret_abs
+    if ret is not None and tt == "explorer":
+        positive_ret = ret.fillna(0.0).clip(lower=0.0)
+        negative_ret_abs = (-ret.fillna(0.0)).clip(lower=0.0)
+        score = score + 0.55 * negative_ret_abs - 0.15 * positive_ret
 
     scored["_policy_score"] = pd.to_numeric(score, errors="coerce")
 
@@ -249,6 +327,9 @@ def rank_universe_for_trader(
         trader_type=tt,
         score_field=score_field,
         used_fields=used_fields,
+        role_contract_version=role_contract_version,
+        role_identity=role_identity,
+        divergence_seed_fields=divergence_seed_fields,
         degraded=degraded,
         degrade_reason=degrade_reason,
     )

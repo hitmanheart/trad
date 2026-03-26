@@ -240,6 +240,86 @@ def _normalize_max_candidates_by_trader(metadata: dict[str, Any]) -> dict[str, i
     return normalized
 
 
+def _compute_requested_top_k_by_trader(
+    *,
+    trader_types: list[str],
+    metadata: dict[str, Any],
+) -> dict[str, int]:
+    """
+    Resolve per-trader selection quota (`top_k`) from task metadata.
+
+    Business semantics:
+    - `top_k` is a selection quota target (upper bound), not a guarantee.
+    - Explorer has a backward-compatible default (60) when not explicitly configured.
+    """
+
+    max_by_trader_raw = metadata.get("max_selections_by_trader") or {}
+    max_by_trader: dict[str, Any] = {}
+    if isinstance(max_by_trader_raw, dict):
+        # normalize key casing for consistent lookups
+        max_by_trader = {str(k).lower(): v for k, v in max_by_trader_raw.items()}
+
+    default_top_k = int(metadata.get("max_selections", 20) or 20)
+    res: dict[str, int] = {}
+    for tt in trader_types:
+        res[str(tt).lower()] = _resolve_top_k(
+            str(tt).lower(),
+            max_by_trader=max_by_trader,
+            default_top_k=default_top_k,
+        )
+    return res
+
+
+def _adjust_max_candidates_by_trader_for_top_k(
+    *,
+    max_candidates_by_trader: dict[str, int],
+    requested_top_k_by_trader: dict[str, int],
+    buffer_multiplier: int = 3,
+    cap: int = 1200,
+) -> tuple[dict[str, int], dict[str, Any]]:
+    """
+    Contract guardrail (facts-only):
+    Ensure per-trader candidate limits are not obviously smaller than the selection quota.
+
+    - We *do not* fabricate symbols; we only widen the pre-converged candidate pool request.
+    - We keep an upper cap to avoid loading/scanning too much in a single run.
+    """
+
+    before = {str(k).lower(): int(v) for k, v in (max_candidates_by_trader or {}).items()}
+    after = dict(before)
+
+    changes: dict[str, Any] = {}
+    for tt, top_k in (requested_top_k_by_trader or {}).items():
+        t = str(tt).lower()
+        k = int(top_k or 0)
+        if k <= 0:
+            continue
+        min_required = int(max(k, k * int(buffer_multiplier)))
+        min_required = int(min(int(cap), int(min_required)))
+        cur = int(after.get(t, 0) or 0)
+        if cur < min_required:
+            after[t] = int(min_required)
+            changes[t] = {
+                "before": int(cur),
+                "after": int(min_required),
+                "top_k": int(k),
+                "buffer_multiplier": int(buffer_multiplier),
+                "cap": int(cap),
+            }
+
+    diag: dict[str, Any] = {
+        "facts_only": True,
+        "source": "zservices.jobs.data_update_scheduler.scheduler_stock_selection",
+        "buffer_multiplier": int(buffer_multiplier),
+        "cap": int(cap),
+        "max_candidates_by_trader_before": before,
+        "max_candidates_by_trader_after": after,
+        "changes": changes,
+        "status": "changed" if changes else "ok",
+    }
+    return after, diag
+
+
 def _persist_candidate_generation_snapshots(
     *,
     runtime_dir: Path,
@@ -316,6 +396,32 @@ def _try_run_candidate_generation(
             cg_cfg["config_version_id"] = cg_version_id
 
         max_candidates_by_trader = _normalize_max_candidates_by_trader(task.metadata)
+
+        requested_top_k_by_trader = _compute_requested_top_k_by_trader(
+            trader_types=normalized_trader_types,
+            metadata=task.metadata,
+        )
+        max_candidates_by_trader, contract_diag = _adjust_max_candidates_by_trader_for_top_k(
+            max_candidates_by_trader=max_candidates_by_trader,
+            requested_top_k_by_trader=requested_top_k_by_trader,
+        )
+        contract_checks = task.metadata.get("stock_selection_contract_checks")
+        if not isinstance(contract_checks, dict):
+            contract_checks = {}
+        contract_checks["candidate_generation_limits"] = contract_diag
+        task.metadata["stock_selection_contract_checks"] = contract_checks
+        if contract_diag.get("status") == "changed":
+            for tt, ch in (contract_diag.get("changes") or {}).items():
+                logger.warning(
+                    "[%s] contract: raised max_candidates_by_trader[%s] %s -> %s (top_k=%s, buffer=%s, cap=%s)",
+                    trace_id,
+                    str(tt),
+                    ch.get("before"),
+                    ch.get("after"),
+                    ch.get("top_k"),
+                    ch.get("buffer_multiplier"),
+                    ch.get("cap"),
+                )
 
         cg_req = CandidateGenerationRequest(
             as_of_date=as_of_date,
@@ -408,9 +514,18 @@ def _run_selection_for_traders(
     max_by_trader: Any,
     default_top_k: int,
     tradable_symbols: set[str] | None = None,
+    execution_short_history_calendar_lookback_days: int | None = None,
+    enable_execution_short_history_filter: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     by_trader: dict[str, Any] = {}
     shadow_by_trader: dict[str, Any] = {}
+
+    # Execution candidate filter (facts-only): exclude newly listed / short-history symbols early,
+    # so they never enter the plan generation chain.
+    history_gate_enabled = bool(enable_execution_short_history_filter) and bool(
+        execution_short_history_calendar_lookback_days
+    )
+    history_gate_days = int(execution_short_history_calendar_lookback_days or 0)
 
     for tt in normalized_trader_types:
         tt_universe = universe
@@ -426,6 +541,29 @@ def _run_selection_for_traders(
             tt_universe = filtered
         top_k = _resolve_top_k(tt, max_by_trader=max_by_trader, default_top_k=default_top_k)
 
+        history_gate_diag_universe: dict[str, Any] | None = None
+        excluded_short_history_universe = 0
+        # Only apply universe-level filtering when the list is bounded (avoid scanning the whole stock pool).
+        if history_gate_enabled and tt_universe and len(tt_universe) <= 1200:
+            from zservices.preflight.local_data_coverage_service import (
+                classify_symbols_by_local_stock_daily_history_window,
+            )
+
+            history_gate_diag_universe = classify_symbols_by_local_stock_daily_history_window(
+                symbols=[str(s) for s in tt_universe if str(s)],
+                window_end=str(as_of_date),
+                calendar_lookback_days=int(history_gate_days),
+            )
+            excluded = set(
+                str(x)
+                for x in (history_gate_diag_universe.get("excluded_symbols") or [])
+                if str(x)
+            )
+            if excluded:
+                before = int(len(tt_universe))
+                tt_universe = [s for s in tt_universe if str(s) not in excluded]
+                excluded_short_history_universe = int(before - len(tt_universe))
+
         request = build_stock_selection_request(
             trader_type=tt,
             as_of_date=as_of_date,
@@ -437,16 +575,104 @@ def _run_selection_for_traders(
         )
         result = run_stock_selection(selector, request, market_data)
 
-        selected = result.selected_symbols[:top_k]
-        scores = result.scores[: len(selected)] if result.scores else []
+        ranked_symbols = list(getattr(result, "selected_symbols", None) or [])
+        ranked_scores = list(getattr(result, "scores", None) or [])
+
+        fill_target = int(top_k)
+        fill_multiplier = 3
+        fill_max_scan = 1200
+        fill_scanned = min(
+            len(ranked_symbols),
+            max(fill_target, int(fill_target * fill_multiplier)),
+        )
+        fill_iterations = 0
+
+        selected: list[str] = []
+        scores: list[float] = []
         diag = result.diagnostics if isinstance(getattr(result, "diagnostics", None), dict) else {}
         mode = diag.get("mode")
         selection_mode = str(mode) if isinstance(mode, str) and mode else "unknown"
+
+        # Final enforcement: even if universe-level filter was skipped, never allow short-history symbols
+        # into the execution snapshot. If filtering would shrink selection_count, fill from deeper ranks.
+        history_gate_diag_selected: dict[str, Any] | None = None
+        excluded_short_history_selected = 0
+        excluded2: set[str] = set()
+
+        if history_gate_enabled and ranked_symbols:
+            from zservices.preflight.local_data_coverage_service import (
+                classify_symbols_by_local_stock_daily_history_window,
+            )
+
+            while True:
+                fill_iterations += 1
+
+                candidate_symbols = [str(s) for s in ranked_symbols[:fill_scanned] if str(s)]
+                candidate_scores = (
+                    ranked_scores[: len(candidate_symbols)] if ranked_scores else []
+                )
+
+                history_gate_diag_selected = classify_symbols_by_local_stock_daily_history_window(
+                    symbols=candidate_symbols,
+                    window_end=str(as_of_date),
+                    calendar_lookback_days=int(history_gate_days),
+                )
+                excluded2 = set(
+                    str(x)
+                    for x in (history_gate_diag_selected.get("excluded_symbols") or [])
+                    if str(x)
+                )
+
+                kept_syms: list[str] = []
+                kept_scores: list[float] = []
+                if excluded2:
+                    for i, sym in enumerate(candidate_symbols):
+                        if sym in excluded2:
+                            continue
+                        kept_syms.append(sym)
+                        if candidate_scores and i < len(candidate_scores):
+                            kept_scores.append(float(candidate_scores[i]))
+                else:
+                    kept_syms = candidate_symbols
+                    if candidate_scores:
+                        kept_scores = [
+                            float(x) for x in candidate_scores[: len(kept_syms)]
+                        ]
+
+                if fill_target <= 0:
+                    selected, scores = [], []
+                    break
+
+                if len(kept_syms) >= fill_target:
+                    selected = kept_syms[:fill_target]
+                    scores = kept_scores[:fill_target] if kept_scores else []
+                    break
+
+                # Not enough kept symbols: expand scan window (bounded), then retry.
+                cap = min(len(ranked_symbols), int(fill_max_scan))
+                if fill_scanned >= cap:
+                    selected = kept_syms
+                    scores = kept_scores if kept_scores else []
+                    break
+                fill_scanned = min(
+                    cap, max(int(fill_scanned * 2), int(fill_target))
+                )
+
+            # Backward-friendly: count how many in the initial top_k were replaced due to short-history.
+            excluded_short_history_selected = int(
+                sum(1 for s in ranked_symbols[:fill_target] if str(s) in excluded2)
+            )
+        else:
+            selected = [str(s) for s in ranked_symbols[:fill_target] if str(s)]
+            if ranked_scores:
+                scores = [float(x) for x in ranked_scores[: len(selected)]]
+
         by_trader[tt] = {
             "trader_type": tt,
             "universe_size": len(tt_universe),
             "universe_size_raw": raw_universe_size,
             "universe_excluded_not_tradable": int(excluded_not_tradable),
+            "universe_excluded_short_history": int(excluded_short_history_universe),
             "universe_source": tt_universe_source,
             "selection_count": len(selected),
             "selected_symbols": selected,
@@ -454,6 +680,25 @@ def _run_selection_for_traders(
             "used_moe": bool(result.used_moe),
             "selection_mode": selection_mode,
             "diagnostics": diag,
+            "execution_history_gate": {
+                "enabled": bool(history_gate_enabled),
+                "calendar_lookback_days": int(history_gate_days) if history_gate_enabled else 0,
+                "fill_target_top_k": int(fill_target),
+                "fill_multiplier": int(fill_multiplier),
+                "fill_scanned": int(fill_scanned),
+                "fill_max_scan": int(fill_max_scan),
+                "fill_iterations": int(fill_iterations),
+                "fill_status": "full"
+                if fill_target > 0 and len(selected) >= fill_target
+                else "shortfall",
+                "universe": history_gate_diag_universe
+                if isinstance(history_gate_diag_universe, dict)
+                else None,
+                "selected": history_gate_diag_selected
+                if isinstance(history_gate_diag_selected, dict)
+                else None,
+                "selected_excluded_short_history": int(excluded_short_history_selected),
+            },
             "trace_id": result.trace_id,
         }
 
@@ -467,6 +712,31 @@ def _run_selection_for_traders(
                 filtered_shadow = [s for s in shadow_universe if str(s) in tradable_symbols]
                 shadow_excluded_not_tradable = int(shadow_raw_universe_size - len(filtered_shadow))
                 shadow_universe = filtered_shadow
+
+            shadow_excluded_short_history_universe = 0
+            shadow_history_gate_diag_universe: dict[str, Any] | None = None
+            if history_gate_enabled and shadow_universe and len(shadow_universe) <= 1200:
+                from zservices.preflight.local_data_coverage_service import (
+                    classify_symbols_by_local_stock_daily_history_window,
+                )
+
+                shadow_history_gate_diag_universe = (
+                    classify_symbols_by_local_stock_daily_history_window(
+                        symbols=[str(s) for s in shadow_universe if str(s)],
+                        window_end=str(as_of_date),
+                        calendar_lookback_days=int(history_gate_days),
+                    )
+                )
+                excluded = set(
+                    str(x)
+                    for x in (shadow_history_gate_diag_universe.get("excluded_symbols") or [])
+                    if str(x)
+                )
+                if excluded:
+                    before = int(len(shadow_universe))
+                    shadow_universe = [s for s in shadow_universe if str(s) not in excluded]
+                    shadow_excluded_short_history_universe = int(before - len(shadow_universe))
+
             shadow_req = build_stock_selection_request(
                 trader_type=tt,
                 as_of_date=as_of_date,
@@ -477,8 +747,111 @@ def _run_selection_for_traders(
                 trace_id=trace_id,
             )
             shadow_res = run_stock_selection(selector, shadow_req, market_data)
-            shadow_selected = shadow_res.selected_symbols[:top_k]
-            shadow_scores = shadow_res.scores[: len(shadow_selected)] if shadow_res.scores else []
+            shadow_ranked_symbols = list(getattr(shadow_res, "selected_symbols", None) or [])
+            shadow_ranked_scores = list(getattr(shadow_res, "scores", None) or [])
+
+            shadow_fill_target = int(top_k)
+            shadow_fill_multiplier = 3
+            shadow_fill_max_scan = 1200
+            shadow_fill_scanned = min(
+                len(shadow_ranked_symbols),
+                max(shadow_fill_target, int(shadow_fill_target * shadow_fill_multiplier)),
+            )
+            shadow_fill_iterations = 0
+
+            shadow_selected: list[str] = []
+            shadow_scores: list[float] = []
+
+            shadow_history_gate_diag_selected: dict[str, Any] | None = None
+            shadow_excluded_short_history_selected = 0
+            shadow_excluded2: set[str] = set()
+            if history_gate_enabled and shadow_ranked_symbols:
+                from zservices.preflight.local_data_coverage_service import (
+                    classify_symbols_by_local_stock_daily_history_window,
+                )
+
+                while True:
+                    shadow_fill_iterations += 1
+
+                    candidate_symbols = [
+                        str(s)
+                        for s in shadow_ranked_symbols[:shadow_fill_scanned]
+                        if str(s)
+                    ]
+                    candidate_scores = (
+                        shadow_ranked_scores[: len(candidate_symbols)]
+                        if shadow_ranked_scores
+                        else []
+                    )
+
+                    shadow_history_gate_diag_selected = (
+                        classify_symbols_by_local_stock_daily_history_window(
+                            symbols=candidate_symbols,
+                            window_end=str(as_of_date),
+                            calendar_lookback_days=int(history_gate_days),
+                        )
+                    )
+                    shadow_excluded2 = set(
+                        str(x)
+                        for x in (
+                            shadow_history_gate_diag_selected.get("excluded_symbols") or []
+                        )
+                        if str(x)
+                    )
+
+                    kept_syms: list[str] = []
+                    kept_scores: list[float] = []
+                    if shadow_excluded2:
+                        for i, sym in enumerate(candidate_symbols):
+                            if sym in shadow_excluded2:
+                                continue
+                            kept_syms.append(sym)
+                            if candidate_scores and i < len(candidate_scores):
+                                kept_scores.append(float(candidate_scores[i]))
+                    else:
+                        kept_syms = candidate_symbols
+                        if candidate_scores:
+                            kept_scores = [
+                                float(x)
+                                for x in candidate_scores[: len(kept_syms)]
+                            ]
+
+                    if shadow_fill_target <= 0:
+                        shadow_selected, shadow_scores = [], []
+                        break
+
+                    if len(kept_syms) >= shadow_fill_target:
+                        shadow_selected = kept_syms[:shadow_fill_target]
+                        shadow_scores = (
+                            kept_scores[:shadow_fill_target] if kept_scores else []
+                        )
+                        break
+
+                    cap = min(len(shadow_ranked_symbols), int(shadow_fill_max_scan))
+                    if shadow_fill_scanned >= cap:
+                        shadow_selected = kept_syms
+                        shadow_scores = kept_scores if kept_scores else []
+                        break
+                    shadow_fill_scanned = min(
+                        cap,
+                        max(int(shadow_fill_scanned * 2), int(shadow_fill_target)),
+                    )
+
+                shadow_excluded_short_history_selected = int(
+                    sum(
+                        1
+                        for s in shadow_ranked_symbols[:shadow_fill_target]
+                        if str(s) in shadow_excluded2
+                    )
+                )
+            else:
+                shadow_selected = [
+                    str(s) for s in shadow_ranked_symbols[:shadow_fill_target] if str(s)
+                ]
+                if shadow_ranked_scores:
+                    shadow_scores = [
+                        float(x) for x in shadow_ranked_scores[: len(shadow_selected)]
+                    ]
             shadow_diag = (
                 shadow_res.diagnostics
                 if isinstance(getattr(shadow_res, "diagnostics", None), dict)
@@ -493,6 +866,7 @@ def _run_selection_for_traders(
                 "universe_size": len(shadow_universe),
                 "universe_size_raw": shadow_raw_universe_size,
                 "universe_excluded_not_tradable": int(shadow_excluded_not_tradable),
+                "universe_excluded_short_history": int(shadow_excluded_short_history_universe),
                 "universe_source": "candidate_generation_shadow",
                 "selection_count": len(shadow_selected),
                 "selected_symbols": shadow_selected,
@@ -500,6 +874,27 @@ def _run_selection_for_traders(
                 "used_moe": bool(shadow_res.used_moe),
                 "selection_mode": shadow_selection_mode,
                 "diagnostics": shadow_diag,
+                "execution_history_gate": {
+                    "enabled": bool(history_gate_enabled),
+                    "calendar_lookback_days": int(history_gate_days) if history_gate_enabled else 0,
+                    "fill_target_top_k": int(shadow_fill_target),
+                    "fill_multiplier": int(shadow_fill_multiplier),
+                    "fill_scanned": int(shadow_fill_scanned),
+                    "fill_max_scan": int(shadow_fill_max_scan),
+                    "fill_iterations": int(shadow_fill_iterations),
+                    "fill_status": "full"
+                    if shadow_fill_target > 0 and len(shadow_selected) >= shadow_fill_target
+                    else "shortfall",
+                    "universe": shadow_history_gate_diag_universe
+                    if isinstance(shadow_history_gate_diag_universe, dict)
+                    else None,
+                    "selected": shadow_history_gate_diag_selected
+                    if isinstance(shadow_history_gate_diag_selected, dict)
+                    else None,
+                    "selected_excluded_short_history": int(
+                        shadow_excluded_short_history_selected
+                    ),
+                },
                 "trace_id": shadow_res.trace_id,
             }
 
@@ -538,7 +933,13 @@ def _persist_stock_selection_snapshots(
         "universe_source": universe_source,
         "candidate_generation_version_id": candidate_generation_version_id,
         "stock_selector_version_id": selector_version_id,
+        # Facts-only: candidate universe used to load market snapshot (for ranker training / replay).
+        "candidate_universe": task.metadata.get("stock_selection_candidate_universe"),
+        "candidate_universe_tradable": task.metadata.get("stock_selection_candidate_universe_tradable"),
         "stock_selection_by_trader": by_trader,
+        # Contract evidence (facts-only): keep quota/limit consistency checks replayable from SSOT.
+        "requested_top_k_by_trader": task.metadata.get("requested_top_k_by_trader"),
+        "stock_selection_contract_checks": task.metadata.get("stock_selection_contract_checks"),
         "universe_exclusions": task.metadata.get("stock_selection_universe_exclusions"),
         "trade_gate": task.metadata.get("trade_gate"),
         "trace_id": trace_id,
@@ -558,6 +959,8 @@ def _persist_stock_selection_snapshots(
             "candidate_generation_version_id": challenger_candidate_generation_version_id,
             "stock_selector_version_id": selector_version_id,
             "stock_selection_by_trader": shadow_by_trader,
+            "requested_top_k_by_trader": task.metadata.get("requested_top_k_by_trader"),
+            "stock_selection_contract_checks": task.metadata.get("stock_selection_contract_checks"),
             "trace_id": trace_id,
         }
         shadow_path = (
@@ -637,6 +1040,13 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
         risk_profile = task.metadata.get("risk_profile", "neutral")
 
         normalized_trader_types, primary_trader_type = _normalize_trader_types(task.metadata)
+
+        # Resolve selection quota early for contract checks / diagnostics.
+        requested_top_k_by_trader = _compute_requested_top_k_by_trader(
+            trader_types=normalized_trader_types,
+            metadata=task.metadata,
+        )
+        task.metadata["requested_top_k_by_trader"] = dict(requested_top_k_by_trader)
 
         # SSOT universe：通过 UnifiedSymbolService 获取股票池符号。
         # 生产约束：禁止使用 fallback 假数据（若触发则 fail-fast）。
@@ -744,6 +1154,36 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             base_set = set(universe)
             candidate_symbols = [s for s in candidate_symbols if s in base_set]
             max_candidates = int(task.metadata.get("max_candidate_symbols", 200) or 200)
+            # Contract guardrail: if we are about to shrink universe using fundamental_ranked,
+            # ensure the cap is not obviously smaller than the largest requested top_k.
+            try:
+                required = 0
+                if requested_top_k_by_trader:
+                    required = int(max(requested_top_k_by_trader.values()) * 3)
+                required = int(min(1200, max(0, required)))
+                if required and max_candidates < required:
+                    contract_checks = task.metadata.get("stock_selection_contract_checks")
+                    if not isinstance(contract_checks, dict):
+                        contract_checks = {}
+                    contract_checks["fundamental_ranked_universe_cap"] = {
+                        "facts_only": True,
+                        "source": "zservices.jobs.data_update_scheduler.scheduler_stock_selection",
+                        "max_candidate_symbols_before": int(max_candidates),
+                        "max_candidate_symbols_after": int(required),
+                        "required_by_top_k": int(required),
+                        "requested_top_k_by_trader": dict(requested_top_k_by_trader),
+                        "status": "changed",
+                    }
+                    task.metadata["stock_selection_contract_checks"] = contract_checks
+                    logger.warning(
+                        "[%s] contract: raised max_candidate_symbols %s -> %s to cover requested top_k (fundamental_ranked path)",
+                        trace_id,
+                        int(max_candidates),
+                        int(required),
+                    )
+                    max_candidates = int(required)
+            except Exception:  # pragma: no cover
+                pass
             # 仅在未启用 CandidateGeneration 的情况下使用 fundamental_ranked
             if not candidate_universe_by_trader:
                 universe = candidate_symbols[: max(0, max_candidates)]
@@ -760,6 +1200,9 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             candidate_universe_by_trader=candidate_universe_by_trader,
             challenger_candidate_universe_by_trader=challenger_candidate_universe_by_trader,
         )
+        # Facts-only evidence: keep the actual loaded candidate universe replayable for training/debugging.
+        # (This is not a trading decision; it only records what upstream already chose.)
+        task.metadata["stock_selection_candidate_universe"] = list(market_data_universe)
 
         # 基于统一数据管理器 + universe 加载真实行情快照
         try:
@@ -782,15 +1225,27 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
                 coerce_market_snapshot_df,
                 filter_universe_tradable_as_of_snapshot,
             )
+            from share.utils.tradability_snapshot_loaders import (
+                load_stk_limit_snapshot,
+                load_suspend_snapshot,
+            )
 
             snap = coerce_market_snapshot_df(market_data)
+            yyyymmdd = str(as_of_date).replace("-", "")
+            stk_limit = load_stk_limit_snapshot(yyyymmdd)
+            suspended = load_suspend_snapshot(yyyymmdd)
             kept, excl_diag = filter_universe_tradable_as_of_snapshot(
                 as_of_date=str(as_of_date),
                 universe=list(market_data_universe),
                 market_snapshot=snap,
+                stk_limit=stk_limit,
+                suspended=suspended,
+                side="buy",
+                price_field="open",
             )
             task.metadata["stock_selection_universe_exclusions"] = dict(excl_diag)
             tradable_symbols = set(str(s) for s in kept)
+            task.metadata["stock_selection_candidate_universe_tradable"] = list(kept)
         except Exception as exc:  # pragma: no cover - best effort; must not block selection
             task.metadata["stock_selection_universe_exclusions"] = {
                 "status": "error",
@@ -804,6 +1259,19 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
         # 每个 trader_type 运行一次选股并截断到对应配额
         max_by_trader = task.metadata.get("max_selections_by_trader") or {}
         default_top_k = int(task.metadata.get("max_selections", 20) or 20)
+
+        # Execution candidate history gate: exclude short-history/newly-listed symbols early.
+        # Default: enabled (can be disabled per task metadata for controlled experiments).
+        from zservices.trading.trading_plan_generation_service import (
+            TradingPlanGenerationConfig,
+        )
+
+        execution_short_history_days = int(
+            TradingPlanGenerationConfig().candidate_ohlcv_lookback_days
+        )
+        enable_execution_short_history_filter = bool(
+            task.metadata.get("enable_execution_short_history_filter", True)
+        )
 
         by_trader, shadow_by_trader, primary = _run_selection_for_traders(
             normalized_trader_types=normalized_trader_types,
@@ -822,6 +1290,8 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             max_by_trader=max_by_trader,
             default_top_k=default_top_k,
             tradable_symbols=tradable_symbols,
+            execution_short_history_calendar_lookback_days=execution_short_history_days,
+            enable_execution_short_history_filter=enable_execution_short_history_filter,
         )
 
         # MoE shadow（不影响生产结果）：仅用于观测与离线评估对照。
@@ -858,6 +1328,8 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
                     max_by_trader=max_by_trader,
                     default_top_k=default_top_k,
                     tradable_symbols=tradable_symbols,
+                    execution_short_history_calendar_lookback_days=execution_short_history_days,
+                    enable_execution_short_history_filter=enable_execution_short_history_filter,
                 )
                 moe_shadow_by_trader = moe_by_trader
                 task.metadata["stock_selection_moe_shadow_by_trader"] = moe_shadow_by_trader

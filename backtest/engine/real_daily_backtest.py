@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """Real daily backtest engine (T+1 Open execution).
 
 This module provides a deterministic, production-usable backtest loop:
@@ -11,22 +9,27 @@ Core policy (no ambiguity):
 - Long-only by default: negative target_position is treated as 0.0.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from datetime import datetime, time
-from typing import Any, Iterable
+from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
+from config.path_manager import PathManager
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
+from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingVenue
 from zcore.signal_to_order import SignalConverter
 from zinfra.persistence.structures import OrderRequest, OrderSide, Signal
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 from zservices.preflight.data_readiness_service import (
-    DataReadinessIssue,
     DataReadinessError,
-    ensure_trading_calendar_ready,
+    DataReadinessIssue,
     ensure_market_data_ready_for_range,
+    ensure_trading_calendar_ready,
     ensure_universe_ready,
 )
 
@@ -59,14 +62,85 @@ class RealDailyBacktestEngine:
         strategy_instance: Any | None = None,
         market_data: pd.DataFrame | dict[str, pd.DataFrame] | None = None,
     ) -> dict[str, Any]:
-        request: EvaluationRequest | None = None
         if isinstance(request_or_config, EvaluationRequest):
-            request = request_or_config
             config = request_or_config.config
             strategy_instance = strategy_instance or request_or_config.strategy_instance
             market_data = market_data if market_data is not None else request_or_config.market_data
         else:
             config = request_or_config
+
+        # --- Per-run overrides (EvaluationConfig -> engine execution knobs) ---
+        #
+        # B1/B2 from fix-xuangu-1.md:
+        # - Extract hard-coded values to EvaluationConfig via evaluator_specific_config.
+        #
+        # Contract:
+        # - Backward compatible: if no overrides are provided, keep engine defaults.
+        # - Facts-only: no implicit "smart guess".
+        signal_converter = self._signal_converter
+        policy = self._policy
+        esc = getattr(config, "evaluator_specific_config", None)
+        if isinstance(esc, dict) and esc:
+            # SignalConverter overrides
+            sc_cfg = esc.get("signal_converter")
+            if isinstance(sc_cfg, dict):
+                raw_min_trade_value = sc_cfg.get("min_trade_value")
+                raw_price_field = sc_cfg.get("price_field")
+            else:
+                raw_min_trade_value = esc.get("min_trade_value")
+                raw_price_field = esc.get("price_field")
+
+            min_trade_value = None
+            try:
+                if raw_min_trade_value is not None:
+                    min_trade_value = float(raw_min_trade_value)
+            except Exception:
+                min_trade_value = None
+
+            price_field = None
+            if isinstance(raw_price_field, str) and raw_price_field.strip():
+                price_field = str(raw_price_field).strip()
+
+            if min_trade_value is not None or price_field is not None:
+                signal_converter = SignalConverter(
+                    price_field=price_field or str(getattr(signal_converter, "price_field", "") or "close"),
+                    min_trade_value=min_trade_value
+                    if min_trade_value is not None
+                    else float(getattr(signal_converter, "min_trade_value", 200.0) or 200.0),
+                )
+
+            # BacktestRunPolicy overrides
+            pol_cfg = esc.get("backtest_policy") or esc.get("policy") or {}
+            if not isinstance(pol_cfg, dict):
+                pol_cfg = {}
+
+            def _parse_time(v: Any) -> time | None:
+                if v is None:
+                    return None
+                if isinstance(v, time):
+                    return v
+                s = str(v).strip()
+                if not s:
+                    return None
+                parts = s.split(":")
+                if len(parts) < 2:
+                    return None
+                try:
+                    hh = int(parts[0])
+                    mm = int(parts[1])
+                    ss = int(parts[2]) if len(parts) >= 3 and str(parts[2]).strip() else 0
+                except Exception:
+                    return None
+                if hh < 0 or hh > 23 or mm < 0 or mm > 59 or ss < 0 or ss > 59:
+                    return None
+                return time(hh, mm, ss)
+
+            raw_exec = pol_cfg.get("execution_time", esc.get("execution_time"))
+            raw_val = pol_cfg.get("valuation_time", esc.get("valuation_time"))
+            exec_t = _parse_time(raw_exec) or getattr(policy, "execution_time", None)
+            val_t = _parse_time(raw_val) or getattr(policy, "valuation_time", None)
+            if exec_t is not None and val_t is not None:
+                policy = BacktestRunPolicy(execution_time=exec_t, valuation_time=val_t)
 
         # Optional: deterministic cash-flow events applied to the venue portfolio at
         # the start of each trading day (before executing pending orders).
@@ -76,7 +150,6 @@ class RealDailyBacktestEngine:
         #     {YYYY-MM-DD: [{type: deposit|withdraw, amount: float, event_id?: str}, ...]}
         cash_events_by_date: dict[str, list[dict[str, Any]]] = {}
         try:
-            esc = getattr(config, "evaluator_specific_config", None)
             raw = esc.get("cash_events_by_date") if isinstance(esc, dict) else None
             if isinstance(raw, dict):
                 for k, v in raw.items():
@@ -124,7 +197,16 @@ class RealDailyBacktestEngine:
             df = self._normalise_market_data(data, symbol=default_symbol)
             df = self._apply_date_window(df, config=config)
             if df.empty or len(df) < 2:
-                raise ValueError("Backtest requires at least 2 bars of market data")
+                # Fallback: direct local CSV read (still local-only SSOT) to avoid order-dependent
+                # UnifiedDataManager behaviors under heavy test load.
+                direct = self._try_load_market_data_direct_local_csv(symbol=default_symbol)
+                if direct is not None:
+                    df2 = self._normalise_market_data(direct, symbol=default_symbol)
+                    df2 = self._apply_date_window(df2, config=config)
+                    if not df2.empty and len(df2) >= 2:
+                        df = df2
+                if df.empty or len(df) < 2:
+                    raise ValueError("Backtest requires at least 2 bars of market data")
             # 单标的也做交易日历对齐检查：缺交易日数据即显式失败（避免“空洞回测”）。
             start_date = str(getattr(config, "start_date", "") or "").strip()
             end_date = str(getattr(config, "end_date", "") or "").strip()
@@ -155,6 +237,35 @@ class RealDailyBacktestEngine:
         # Ensure determinism in universe ordering for portfolio history.
         universe = ensure_universe_ready(sorted(data_by_symbol.keys()))
 
+        # Apply forward-adjusted prices using adj_factor (前复权).
+        data_by_symbol = self._apply_adj_factor(data_by_symbol)
+
+        # Perf (best-effort): allow strategies to precompute indicator columns on the full window once,
+        # so per-day slices can reuse them (no repeated full-history recompute).
+        #
+        # Contract:
+        # - single-asset only (minimize risk); multi-asset can be added later if needed.
+        # - must not change business semantics; if the hook fails, ignore and proceed.
+        try:
+            if len(universe) == 1 and strategy_instance is not None and hasattr(strategy_instance, "prepare_market_data"):
+                sym0 = universe[0]
+                df0 = data_by_symbol.get(sym0)
+                if isinstance(df0, pd.DataFrame) and not df0.empty:
+                    try:
+                        df1 = strategy_instance.prepare_market_data(df0)
+                        if isinstance(df1, pd.DataFrame) and not df1.empty:
+                            data_by_symbol[sym0] = df1
+                    except TypeError:
+                        # Backward compatibility: some strategies may define prepare_market_data without args.
+                        try:
+                            df1 = strategy_instance.prepare_market_data()
+                            if isinstance(df1, pd.DataFrame) and not df1.empty:
+                                data_by_symbol[sym0] = df1
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+
         trading_dates = self._resolve_trading_dates(
             data_by_symbol=data_by_symbol,
             config=config,
@@ -178,7 +289,7 @@ class RealDailyBacktestEngine:
 
         for idx, dt in enumerate(trading_dates):
             # --- 1) Execute pending orders at today's open (T+1 open from previous signal) ---
-            exec_dt = datetime.combine(dt.date(), self._policy.execution_time)
+            exec_dt = datetime.combine(dt.date(), policy.execution_time)
             venue.set_time(exec_dt)
 
             # Apply cash events for today's trading date (facts-only, deterministic).
@@ -215,6 +326,11 @@ class RealDailyBacktestEngine:
                     prev_bar = data_by_symbol[sym].loc[prev_dt]
                     prev_close_map[sym] = float(prev_bar["close"])
                 venue.set_previous_close_prices(prev_close_map)
+
+            # Inject real price limits and suspension data for today.
+            td_yyyymmdd = dt.strftime("%Y%m%d")
+            venue.update_price_limits(self._load_stk_limit_snapshot(td_yyyymmdd))
+            venue.update_suspended_stocks(self._load_suspend_snapshot(td_yyyymmdd))
 
             # Execute pending orders (per-asset market data context for High/Low check).
             for req in pending_orders:
@@ -273,7 +389,7 @@ class RealDailyBacktestEngine:
             portfolio_history.append(
                 {
                     "date": dt.date().isoformat(),
-                    "timestamp": datetime.combine(dt.date(), self._policy.valuation_time).isoformat(),
+                    "timestamp": datetime.combine(dt.date(), policy.valuation_time).isoformat(),
                     "portfolio_value": value_dt,
                     "cash": venue.portfolio.get_cash(),
                     "positions": {sym: venue.portfolio.get_total_position(sym) for sym in universe},
@@ -357,11 +473,20 @@ class RealDailyBacktestEngine:
                 }
                 for sym in universe
             }
-            pending_orders = self._signal_converter.convert(
+            pending_orders = signal_converter.convert(
                 signals,
                 portfolio=venue.portfolio,
                 latest_market_data=latest_market_data,
             )
+
+        # Facts-only: surface best-effort perf diagnostics for evidence tools.
+        precompute_facts: dict[str, Any] | None = None
+        try:
+            if strategy_instance is not None and callable(getattr(strategy_instance, "get_precompute_perf_facts", None)):
+                pf = strategy_instance.get_precompute_perf_facts()
+                precompute_facts = pf if isinstance(pf, dict) else None
+        except Exception:
+            precompute_facts = None
 
         return {
             "engine": "real_daily_backtest",
@@ -371,17 +496,17 @@ class RealDailyBacktestEngine:
                 "commission": float(getattr(config, "commission", 0.0) or 0.0),
                 "slippage": float(getattr(config, "slippage", 0.0) or 0.0),
                 "signal_converter": {
-                    "price_field": str(getattr(self._signal_converter, "price_field", "") or ""),
+                    "price_field": str(getattr(signal_converter, "price_field", "") or ""),
                     "min_trade_value": float(
-                        getattr(self._signal_converter, "min_trade_value", 0.0) or 0.0
+                        getattr(signal_converter, "min_trade_value", 0.0) or 0.0
                     ),
                 },
                 "policy": {
-                    "execution_time": getattr(self._policy, "execution_time", None).isoformat()
-                    if getattr(self._policy, "execution_time", None) is not None
+                    "execution_time": getattr(policy, "execution_time", None).isoformat()
+                    if getattr(policy, "execution_time", None) is not None
                     else None,
-                    "valuation_time": getattr(self._policy, "valuation_time", None).isoformat()
-                    if getattr(self._policy, "valuation_time", None) is not None
+                    "valuation_time": getattr(policy, "valuation_time", None).isoformat()
+                    if getattr(policy, "valuation_time", None) is not None
                     else None,
                 },
             },
@@ -397,6 +522,9 @@ class RealDailyBacktestEngine:
             "cash_events_applied": cash_events_applied,
             "risk_free_rate": float(getattr(config, "risk_free_rate", 0.0) or 0.0),
             "strategy_name": self._strategy_name(strategy_instance),
+            "engine_facts": {
+                "precompute": precompute_facts,
+            },
         }
 
     # --- Market data loading / normalisation ---
@@ -411,6 +539,31 @@ class RealDailyBacktestEngine:
         if df is None:
             raise ValueError("Failed to load market data via UnifiedDataManager")
         return df
+
+    def _try_load_market_data_direct_local_csv(self, *, symbol: str) -> pd.DataFrame | None:
+        """Best-effort direct local SSOT read for stock_daily CSV.
+
+        Rationale:
+        - Keeps the backtest engine deterministic and local-only.
+        - Avoids rare order-dependent behavior when UnifiedDataManager internals are influenced by other tests.
+        - This is a fallback only; primary path remains UnifiedDataManager(local_ssot).
+        """
+        sym = str(symbol or "").strip()
+        if not sym:
+            return None
+        try:
+            pm = PathManager()
+            raw = pm.get_data_dir("raw")
+            fp = raw / "stock" / "stock_daily" / "symbol" / f"{sym}_stock_daily.csv"
+            if not fp.exists():
+                return None
+            try:
+                df = pd.read_csv(fp, dtype={"trade_date": "string", "symbol": "string"})
+            except Exception:
+                df = pd.read_csv(fp)
+            return df if isinstance(df, pd.DataFrame) and not df.empty else None
+        except Exception:
+            return None
 
     def _normalise_market_data(self, df: pd.DataFrame, *, symbol: str) -> pd.DataFrame:
         if df is None or not isinstance(df, pd.DataFrame) or df.empty:
@@ -691,6 +844,69 @@ class RealDailyBacktestEngine:
         if isinstance(name, str) and name:
             return name
         return strategy_instance.__class__.__name__
+
+    @staticmethod
+    def _load_stk_limit_snapshot(trade_date_yyyymmdd: str) -> dict[str, dict[str, float]]:
+        # SSOT loader lives in share/utils; keep this wrapper to preserve import surface.
+        return load_stk_limit_snapshot(trade_date_yyyymmdd)
+
+    @staticmethod
+    def _load_suspend_snapshot(trade_date_yyyymmdd: str) -> set[str]:
+        # SSOT loader lives in share/utils; keep this wrapper to preserve import surface.
+        return load_suspend_snapshot(trade_date_yyyymmdd)
+
+    @staticmethod
+    def _load_adj_factor_for_symbol(symbol: str) -> pd.DataFrame | None:
+        """Load adj_factor history for a symbol from dual-storage symbol file."""
+        p = Path("trad_data/unified/raw/stock/adj_factor/symbol") / f"{symbol}_adj_factor.csv"
+        if not p.exists():
+            return None
+        try:
+            df = pd.read_csv(p)
+        except Exception:
+            return None
+        if df is None or df.empty:
+            return None
+        if "adj_factor" not in df.columns:
+            return None
+        date_col = "date" if "date" in df.columns else "trade_date"
+        if date_col not in df.columns:
+            return None
+        df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
+        df = df.dropna(subset=[date_col]).set_index(date_col).sort_index()
+        return df
+
+    def _apply_adj_factor(
+        self, data_by_symbol: dict[str, pd.DataFrame]
+    ) -> dict[str, pd.DataFrame]:
+        """Apply forward-adjustment (前复权) to OHLC prices using adj_factor.
+
+        Formula: adj_price = price * (adj_factor / latest_adj_factor)
+        Graceful: if adj_factor data is unavailable for a symbol, keep raw prices.
+        """
+        result: dict[str, pd.DataFrame] = {}
+        for sym, df in data_by_symbol.items():
+            adj_df = self._load_adj_factor_for_symbol(sym)
+            if adj_df is None or adj_df.empty or "adj_factor" not in adj_df.columns:
+                result[sym] = df
+                continue
+
+            latest_factor = float(adj_df["adj_factor"].iloc[-1])
+            if latest_factor <= 0:
+                result[sym] = df
+                continue
+
+            adjusted = df.copy()
+            # Align adj_factor to market data dates via reindex (forward-fill).
+            adj_series = adj_df["adj_factor"].reindex(adjusted.index, method="ffill")
+            ratio = adj_series / latest_factor
+
+            for col in ("open", "high", "low", "close"):
+                if col in adjusted.columns:
+                    adjusted[col] = (adjusted[col] * ratio).round(4)
+
+            result[sym] = adjusted
+        return result
 
 
 __all__ = ["RealDailyBacktestEngine", "BacktestRunPolicy"]

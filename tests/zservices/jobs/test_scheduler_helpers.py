@@ -7,6 +7,8 @@ from zservices.jobs.data_update_scheduler.scheduler_selection_mixin import (
     _build_trade_gate_post_signal_paths,
 )
 from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
+    _adjust_max_candidates_by_trader_for_top_k,
+    _compute_requested_top_k_by_trader,
     _normalize_max_candidates_by_trader,
     _normalize_trader_types,
     _resolve_top_k,
@@ -65,6 +67,45 @@ def test_normalize_max_candidates_by_trader_respects_default_max() -> None:
     res = _normalize_max_candidates_by_trader({"max_candidate_symbols": 600})
     assert res["stable"] == 600
     assert res["explorer"] == 600
+
+
+def test_compute_requested_top_k_by_trader_applies_explorer_default() -> None:
+    res = _compute_requested_top_k_by_trader(
+        trader_types=["stable", "explorer"],
+        metadata={"max_selections": 20, "max_selections_by_trader": {"stable": 15}},
+    )
+    assert res["stable"] == 15
+    # backward-compatible behavior: explorer defaults to 60 when not explicitly configured
+    assert res["explorer"] == 60
+
+
+def test_adjust_max_candidates_by_trader_for_top_k_raises_limits_with_buffer() -> None:
+    after, diag = _adjust_max_candidates_by_trader_for_top_k(
+        max_candidates_by_trader={"stable": 50, "explorer": 450},
+        requested_top_k_by_trader={"stable": 200, "explorer": 200},
+        buffer_multiplier=3,
+        cap=1200,
+    )
+    assert diag["facts_only"] is True
+    assert diag["status"] == "changed"
+    # stable: 200 * 3 => 600
+    assert after["stable"] == 600
+    # explorer: 200 * 3 => 600 (raise from 450)
+    assert after["explorer"] == 600
+    assert "stable" in (diag.get("changes") or {})
+    assert "explorer" in (diag.get("changes") or {})
+
+
+def test_adjust_max_candidates_by_trader_for_top_k_respects_cap() -> None:
+    after, diag = _adjust_max_candidates_by_trader_for_top_k(
+        max_candidates_by_trader={"stable": 200},
+        requested_top_k_by_trader={"stable": 1000},
+        buffer_multiplier=3,
+        cap=1200,
+    )
+    assert diag["status"] == "changed"
+    # 1000 * 3 -> 3000, but capped at 1200
+    assert after["stable"] == 1200
 
 
 def test_trade_gate_post_signal_paths_are_stable() -> None:
@@ -175,6 +216,27 @@ def test_daily_workflow_trader_plan_export_force_regenerate() -> None:
     cfg = plan_tasks[0].metadata.get("plan_generation") or {}
     assert isinstance(cfg, dict)
     assert cfg.get("mode") == "force_regenerate"
+
+
+def test_daily_workflow_includes_market_env_daily_facts_refresh_before_stock_pool() -> None:
+    from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
+
+    s = DataUpdateScheduler()
+    s._create_daily_workflow()
+    pending = list((getattr(s, "pending_workflow_tasks", {}) or {}).values())
+    market_tasks = [
+        t for t in pending
+        if str(getattr(t, "task_id", "")).endswith("_market_env_daily_facts")
+    ]
+    assert len(market_tasks) == 1
+    market_task = market_tasks[0]
+    assert market_task.metadata.get("facts_refresh_only") is True
+    stock_pool_tasks = [
+        t for t in pending
+        if getattr(t, "task_type", None) == DataUpdateTaskType.STOCK_POOL_UPDATE
+    ]
+    assert len(stock_pool_tasks) == 1
+    assert stock_pool_tasks[0].depends_on == [market_task.task_id]
 
 
 def test_aggregate_orders_groups_by_trader_and_action() -> None:

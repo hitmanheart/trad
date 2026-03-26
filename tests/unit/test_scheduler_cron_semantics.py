@@ -67,3 +67,7 @@ def test_default_schedule_config_day_of_week_semantics() -> None:
     assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['trade_gate_offline_compare'], base_fri) == datetime(
         2026, 1, 17, 4, 30, 0, tzinfo=tz
     )
+
+    assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['weekly_governance_review'], base_fri) == datetime(
+        2026, 1, 18, 5, 40, 0, tzinfo=tz
+    )

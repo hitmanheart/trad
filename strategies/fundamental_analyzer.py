@@ -3,11 +3,50 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from sklearn.cluster import KMeans
-from sklearn.preprocessing import StandardScaler
+
+# Optional dependency: scikit-learn wheels may be unavailable for some Python versions.
+# Keep module importable so callers/tests that don't use clustering still work.
+try:  # pragma: no cover
+    from sklearn.cluster import KMeans as _SklearnKMeans
+    from sklearn.preprocessing import StandardScaler as _SklearnStandardScaler
+except Exception:  # noqa: BLE001
+    _SklearnKMeans = None
+    _SklearnStandardScaler = None
 
 logger = logging.getLogger(__name__)
 from strategies.fundamental_analyzer_heavy_mixin import FundamentalAnalyzerHeavyMixin
+
+
+class _IdentityScaler:
+    def fit_transform(self, x):  # noqa: ANN001
+        return x
+
+    def transform(self, x):  # noqa: ANN001
+        return x
+
+
+class _UnavailableClusterModel:
+    def __init__(self, *, reason: str) -> None:
+        self._reason = reason
+
+    def fit(self, _x):  # noqa: ANN001
+        raise RuntimeError(self._reason)
+
+    def predict(self, _x):  # noqa: ANN001
+        raise RuntimeError(self._reason)
+
+
+def _build_scaler_and_cluster_model(*, n_clusters: int):
+    if _SklearnStandardScaler is None or _SklearnKMeans is None:
+        msg = (
+            "scikit-learn 不可用：FundamentalAnalyzer 的聚类能力被禁用。"
+            "如需启用，请在运行环境安装 requirements.txt 中的 scikit-learn。"
+        )
+        return _IdentityScaler(), _UnavailableClusterModel(reason=msg)
+
+    scaler = _SklearnStandardScaler()
+    cluster_model = _SklearnKMeans(n_clusters=int(n_clusters), random_state=42, n_init=10)
+    return scaler, cluster_model
 
 
 
@@ -37,11 +76,8 @@ class FundamentalAnalyzer(FundamentalAnalyzerHeavyMixin):
         if config:
             default_config.update(config)
         self.config = default_config
-        self.scaler = StandardScaler()
-        self.cluster_model = KMeans(
-            n_clusters=self.config["cluster_num"],
-            random_state=42,
-            n_init=10,
+        self.scaler, self.cluster_model = _build_scaler_and_cluster_model(
+            n_clusters=self.config["cluster_num"]
         )
         self.data_processor = data_processor
         self.tushare_loader = tushare_loader
@@ -54,7 +90,7 @@ class FundamentalAnalyzer(FundamentalAnalyzerHeavyMixin):
 
     def get_fundamental_data(
         self,
-        symbols: list[str],
+        symbols: str | list[str],
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> pd.DataFrame:
@@ -64,8 +100,13 @@ class FundamentalAnalyzer(FundamentalAnalyzerHeavyMixin):
         :param end_date: 结束日期，格式YYYYMMDD
         :return: 基本面数据DataFrame
         """
+        # 兼容历史调用：部分模块把 symbols 当作单个字符串传入（例如 TradingEnv）。
+        # 若不做兼容会导致把 '000001' 误当作字符序列循环。
+        sym_list = [str(symbols).strip()] if isinstance(symbols, str) else [str(s).strip() for s in (symbols or [])]
+        sym_list = [s for s in sym_list if s]
+
         local_df = self._try_get_fundamental_data_from_local(
-            symbols=symbols,
+            symbols=sym_list,
             start_date=start_date,
             end_date=end_date,
         )
@@ -79,7 +120,7 @@ class FundamentalAnalyzer(FundamentalAnalyzerHeavyMixin):
         try:
             # 获取股本数据（包含PE、PB、PS等估值指标）
             share_data = self.tushare_loader.get_share_capital_data(
-                symbols=symbols,
+                symbols=sym_list,
                 start_date=start_date,
                 end_date=end_date,
                 data_types=["daily_basic"],
@@ -291,28 +332,42 @@ class FundamentalAnalyzer(FundamentalAnalyzerHeavyMixin):
         :return: 成长能力分析结果
         """
         try:
-            revenue_growth = financial_data["revenue_growth"].iloc[-1]
-            profit_growth = financial_data["profit_growth"].iloc[-1]
-            eps_growth = financial_data["eps_growth"].iloc[-1]
+            # 兼容本地 SSOT 的 fundamental 快照：可能只包含估值/市值字段，不包含成长字段。
+            # 若缺失则返回 None，不抛 KeyError（避免训练时大量报错日志污染与误导）。
+            revenue_growth = (
+                financial_data["revenue_growth"].iloc[-1]
+                if "revenue_growth" in financial_data.columns
+                else None
+            )
+            profit_growth = (
+                financial_data["profit_growth"].iloc[-1]
+                if "profit_growth" in financial_data.columns
+                else None
+            )
+            eps_growth = (
+                financial_data["eps_growth"].iloc[-1]
+                if "eps_growth" in financial_data.columns
+                else None
+            )
 
             growth_score = 0
             metrics_count = 0
 
-            if pd.notna(revenue_growth):
+            if revenue_growth is not None and pd.notna(revenue_growth):
                 growth_score += (
                     min(revenue_growth / self.config["growth_threshold"] * 10, 10)
                     if revenue_growth > 0
                     else 0
                 )
                 metrics_count += 1
-            if pd.notna(profit_growth):
+            if profit_growth is not None and pd.notna(profit_growth):
                 growth_score += (
                     min(profit_growth / self.config["growth_threshold"] * 10, 10)
                     if profit_growth > 0
                     else 0
                 )
                 metrics_count += 1
-            if pd.notna(eps_growth):
+            if eps_growth is not None and pd.notna(eps_growth):
                 growth_score += (
                     min(eps_growth / self.config["growth_threshold"] * 10, 10)
                     if eps_growth > 0
@@ -738,10 +793,8 @@ class FundamentalAnalyzer(FundamentalAnalyzerHeavyMixin):
         :param params: 新的参数字典
         """
         self.config.update(params)
-        self.cluster_model = KMeans(
-            n_clusters=self.config["cluster_num"],
-            random_state=42,
-            n_init=10,
+        self.scaler, self.cluster_model = _build_scaler_and_cluster_model(
+            n_clusters=self.config["cluster_num"]
         )
         logger.info("更新基本面分析模块参数: %s", params)
 

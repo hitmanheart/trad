@@ -1,9 +1,9 @@
 """
 Path: zservices/facade/service_registry_facade.py
-Role: ServiceRegistryFacade - zservices 侧统一服务注册门面（封装 share.di 全局注册表）。
-SSOT: share.di.get_global_registry().
+Role: ServiceRegistryFacade - zservices 侧统一服务注册门面（封装主 DI 容器）。
+SSOT: zinfra.di.container.Container（主 DI）。
 
-中文说明：提供服务注册门面；底层注册表对象从 share 层获取（避免 zservices 反向依赖 zui）。
+中文说明：提供服务注册门面；底层注册表对象存放在主 DI 容器中（避免多套注册机制并存）。
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from share.di.service_registry import ServiceNotFoundError, ServiceRegistry, get_global_registry
+from zinfra.di.container import Container
 from zservices.interfaces.i_unified_service_registry import (
     ServiceLifecycleState,
     ServiceMetadata,
@@ -27,24 +27,24 @@ _REGISTRY_KEY_PREFIX = "zservices.services.unified_service_registry:"
 
 
 class ServiceRegistryFacade:
-    """Unified facade (SSOT: share.di global registry)."""
+    """Unified facade (SSOT: zinfra.di.container.Container)."""
 
     def __init__(self) -> None:
-        self._global_registry: ServiceRegistry = get_global_registry()
+        self._container = Container.get_instance()
 
     def _registry_key(self, service_type: ServiceType) -> str:
         return f"{_REGISTRY_KEY_PREFIX}{service_type.value}"
 
     def _get_or_create_registry(self, service_type: ServiceType) -> UnifiedServiceRegistry:
         key = self._registry_key(service_type)
-        if self._global_registry.has_service(key):
-            reg = self._global_registry.get_service(key)
+        if self._container.has(key):  # type: ignore[arg-type]
+            reg = self._container.resolve(key)  # type: ignore[arg-type]
             if isinstance(reg, UnifiedServiceRegistry):
                 return reg
             raise TypeError(f"global registry key already used: {key} -> {type(reg)}")
 
         reg = UnifiedServiceRegistry(registry_name=key)
-        self._global_registry.register_service(key, reg, singleton=True)
+        self._container.register_instance(key, reg, allow_override=True)  # type: ignore[arg-type]
         return reg
 
     def register_data_service(self, service_id: str, service_instance: Any, **kwargs: Any) -> bool:
@@ -106,10 +106,9 @@ class ServiceRegistryFacade:
         # Compatibility: search across existing registries when service_type is unknown.
         for service_type in ServiceType:
             key = self._registry_key(service_type)
-            try:
-                reg = self._global_registry.get_service(key)
-            except ServiceNotFoundError:
+            if not self._container.has(key):  # type: ignore[arg-type]
                 continue
+            reg = self._container.resolve(key)  # type: ignore[arg-type]
             if not isinstance(reg, UnifiedServiceRegistry):
                 continue
             found = reg.get_service(service_id)
@@ -121,10 +120,9 @@ class ServiceRegistryFacade:
         grouped: dict[ServiceType, list[ServiceRegistration[Any]]] = {}
         for service_type in ServiceType:
             key = self._registry_key(service_type)
-            try:
-                reg = self._global_registry.get_service(key)
-            except ServiceNotFoundError:
+            if not self._container.has(key):  # type: ignore[arg-type]
                 continue
+            reg = self._container.resolve(key)  # type: ignore[arg-type]
             if not isinstance(reg, UnifiedServiceRegistry):
                 continue
             grouped[service_type] = list(reg.list_services())
@@ -153,14 +151,13 @@ class ServiceRegistryFacade:
         ok = True
         for service_type in ServiceType:
             key = self._registry_key(service_type)
-            try:
-                reg = self._global_registry.get_service(key)
-            except ServiceNotFoundError:
+            if not self._container.has(key):  # type: ignore[arg-type]
                 continue
+            reg = self._container.resolve(key)  # type: ignore[arg-type]
             if isinstance(reg, UnifiedServiceRegistry):
                 ok = bool(reg.clear_all()) and ok
         return ok
 
     def get_legacy_registry(self) -> dict[str, Any]:
         # Migration-time compatibility: provide observable structure without importing UI layer objects.
-        return {"ssot": "share.di.get_global_registry", "registries": self.list_all_services()}
+        return {"ssot": "zinfra.di.container.Container", "registries": self.list_all_services()}

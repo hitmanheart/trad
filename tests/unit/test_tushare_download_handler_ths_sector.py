@@ -1,0 +1,201 @@
+"""
+文件路径：tests/unit/test_tushare_download_handler_ths_sector.py
+文件职责：
+- Contract/能力测试：TushareDownloadHandler 对 THS_*（板块）三类数据的下载入口是否可用（不走外网）。
+"""
+
+from __future__ import annotations
+
+import pandas as pd
+
+from share.types import DataType
+from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
+
+
+class _FakePro:
+    def __init__(self):
+        self.cyq_calls = 0
+        self.daily_basic_calls = 0
+
+    def ths_index(self, *, exchange: str = "A"):
+        assert exchange == "A"
+        return pd.DataFrame(
+            [
+                {"ts_code": "885001.TI", "name": "概念A", "count": 2, "exchange": "A", "list_date": "20200101", "type": "N"},
+                {"ts_code": "885002.TI", "name": "行业B", "count": 1, "exchange": "A", "list_date": "20200101", "type": "I"},
+            ]
+        )
+
+    def ths_member(self, *, ts_code: str):
+        if ts_code == "885001.TI":
+            return pd.DataFrame(
+                [
+                    {"ts_code": ts_code, "con_code": "000001.SZ", "con_name": "平安银行", "is_new": "Y"},
+                    {"ts_code": ts_code, "con_code": "000002.SZ", "con_name": "万科A", "is_new": "Y"},
+                ]
+            )
+        if ts_code == "885002.TI":
+            return pd.DataFrame(
+                [
+                    {"ts_code": ts_code, "con_code": "000001.SZ", "con_name": "平安银行", "is_new": "Y"},
+                ]
+            )
+        return pd.DataFrame()
+
+    def ths_daily(self, *, trade_date: str):
+        assert trade_date == "20260228"
+        return pd.DataFrame(
+            [
+                {
+                    "ts_code": "885001.TI",
+                    "trade_date": trade_date,
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.5,
+                    "pre_close": 100.0,
+                    "avg_price": 100.2,
+                    "change": 0.5,
+                    "pct_change": 0.5,
+                    "vol": 12345.0,
+                    "turnover_rate": 1.2,
+                    "total_mv": 1.0e9,
+                    "float_mv": 8.0e8,
+                }
+            ]
+        )
+
+    def cyq_perf(self, *, ts_code: str, start_date: str, end_date: str):
+        assert ts_code == "000001.SZ"
+        assert start_date == "20240101"
+        assert end_date == "20240201"
+        self.cyq_calls += 1
+        if self.cyq_calls == 1:
+            raise RuntimeError("抱歉，您每分钟最多访问该接口400次")
+        return pd.DataFrame(
+            [
+                {
+                    "ts_code": ts_code,
+                    "trade_date": "20240201",
+                    "cost_50pct": 11.2,
+                    "winner_rate": 22.5,
+                }
+            ]
+        )
+
+    def daily_basic(self, *, ts_code: str, start_date: str, end_date: str):
+        assert ts_code == "000001.SZ"
+        assert start_date == "20240101"
+        assert end_date == "20240201"
+        self.daily_basic_calls += 1
+        return pd.DataFrame(
+            [
+                {
+                    "ts_code": ts_code,
+                    "trade_date": "20240201",
+                    "turnover_rate": 1.2,
+                }
+            ]
+        )
+
+
+class _FakeLoader:
+    def __init__(self):
+        self.pro = _FakePro()
+        self.rate_limit_retry_count = 2
+        self.base_retry_delay = 0.01
+        self.max_retry_delay = 0.02
+        self.wait_calls = 0
+
+    def _wait_rate_limit(self):
+        self.wait_calls += 1
+        return None
+
+
+def test_tushare_download_handler_supports_ths_sector_types(monkeypatch) -> None:
+    # Avoid real init (token/config/network).
+    monkeypatch.setattr(TushareDownloadHandler, "_init_tushare_loader", lambda self: None)
+
+    # Avoid sleeps in unit test (ths_member has extra throttling).
+    import zservices.data.extensions.tushare_download_handler as mod
+
+    monkeypatch.setattr(mod.time, "sleep", lambda _x: None)
+
+    h = TushareDownloadHandler()
+    h.tushare_loader = _FakeLoader()
+
+    df_index = h.download(DataType.THS_INDEX)
+    assert isinstance(df_index, pd.DataFrame) and not df_index.empty
+    assert set(["ts_code", "name", "type"]).issubset(set(df_index.columns))
+
+    df_member = h.download(DataType.THS_MEMBER)
+    assert isinstance(df_member, pd.DataFrame) and not df_member.empty
+    assert set(["ts_code", "con_code"]).issubset(set(df_member.columns))
+    assert (df_member["ts_code"] == "885001.TI").any()
+
+    df_daily = h.download(DataType.THS_DAILY, trade_date="20260228")
+    assert isinstance(df_daily, pd.DataFrame) and not df_daily.empty
+    assert set(["ts_code", "trade_date", "pct_change", "vol"]).issubset(set(df_daily.columns))
+
+
+def test_tushare_download_handler_cyq_perf_reuses_shared_rate_limit_and_retry(monkeypatch) -> None:
+    monkeypatch.setattr(TushareDownloadHandler, "_init_tushare_loader", lambda self: None)
+
+    import zservices.data.extensions.tushare_download_handler as mod
+
+    sleep_calls: list[float] = []
+    monkeypatch.setattr(mod.time, "sleep", lambda x: sleep_calls.append(float(x)))
+
+    h = TushareDownloadHandler()
+    loader = _FakeLoader()
+    h.tushare_loader = loader
+
+    df = h.download(
+        DataType.CYQ_PERF,
+        symbol="000001.SZ",
+        start_date="20240101",
+        end_date="20240201",
+    )
+
+    assert isinstance(df, pd.DataFrame) and not df.empty
+    assert loader.wait_calls == 2
+    assert loader.pro.cyq_calls == 2
+    assert len(sleep_calls) >= 1
+    assert any(call >= 0.01 for call in sleep_calls)
+
+
+def test_tushare_download_handler_daily_basic_rate_limit_is_shared_across_instances(monkeypatch) -> None:
+    monkeypatch.setattr(TushareDownloadHandler, "_init_tushare_loader", lambda self: None)
+
+    import zservices.data.extensions.tushare_download_handler as mod
+
+    mod._API_LAST_CALL_TS.clear()
+    sleep_calls: list[float] = []
+    monkeypatch.setattr(mod.time, "sleep", lambda x: sleep_calls.append(float(x)))
+    monkeypatch.setattr(mod.time, "time", lambda: 100.0)
+
+    h1 = TushareDownloadHandler()
+    h2 = TushareDownloadHandler()
+    loader1 = _FakeLoader()
+    loader2 = _FakeLoader()
+    h1.tushare_loader = loader1
+    h2.tushare_loader = loader2
+
+    df1 = h1.download(
+        DataType.STOCK_FUNDAMENTAL,
+        symbol="000001.SZ",
+        start_date="20240101",
+        end_date="20240201",
+    )
+    df2 = h2.download(
+        DataType.STOCK_FUNDAMENTAL,
+        symbol="000001.SZ",
+        start_date="20240101",
+        end_date="20240201",
+    )
+
+    assert isinstance(df1, pd.DataFrame) and not df1.empty
+    assert isinstance(df2, pd.DataFrame) and not df2.empty
+    assert loader1.pro.daily_basic_calls == 1
+    assert loader2.pro.daily_basic_calls == 1
+    assert any(call >= 0.3 for call in sleep_calls)

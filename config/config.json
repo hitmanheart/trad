@@ -122,6 +122,21 @@
     "commission": 0.00012,
     "slippage": 0.0002
   },
+  "trading_plan_generation": {
+    "enable_local_market_data_preflight": true,
+    "local_market_data_max_insufficient_history_symbols": 2,
+    "local_market_data_max_behind_symbols": 2,
+    "market_env_weight_policy_mode": "apply",
+    "position_sizing": {
+      "mode_requested": "auto"
+    },
+    "trade_executability_snapshot_gate": {
+      "required_keys": [
+        "stk_limit_snapshot",
+        "suspend_snapshot"
+      ]
+    }
+  },
   "stock_pool": {
     "st_threshold": true,
     "loss_threshold": 2,
@@ -133,7 +148,8 @@
   },
   "stock_pool_config_path": "config/stock_pool_config.json",
   "stock_selector": {
-    "moe_selection_score_strategy": "weighted_average"
+    "moe_selection_score_strategy": "weighted_average",
+    "lgbm_ranker_enabled": false
   },
   "risk_management": {
     "max_peak_drawdown": 0.1,
@@ -267,27 +283,6 @@
         "roc",
         "cci"
       ]
-    }
-  },
-  "autogen_fitness_weights": {
-    "stable": {
-      "sharpe_ratio": 0.5,
-      "max_drawdown": -0.3,
-      "sortino_ratio": 0.2
-    },
-    "trend": {
-      "total_return": 0.4,
-      "win_rate": 0.3,
-      "calmar_ratio": 0.3
-    },
-    "opportunistic": {
-      "profit_factor": 0.5,
-      "total_trades": 0.2,
-      "contextual_volatile_return": 0.3
-    },
-    "explorer": {
-      "novelty_score": 0.6,
-      "total_return": 0.4
     }
   },
   "minute_data": {
@@ -467,9 +462,10 @@
   "market_env": {
     "feature_cache_ttl": 300,
     "news_optional": true,
-    "concept_optional": true,
+    "concept_optional": false,
     "macro_optional": true,
-    "industry_optional": true,
+    "industry_optional": false,
+    "sector_optional": true,
     "use_unified_features": false,
     "feature_cache_config": {
       "enabled": true,
@@ -483,9 +479,8 @@
         "timestamp"
       ],
       "optional_features": [
-        "concept_data",
+        "sector_daily_data",
         "macro_data",
-        "industry_data",
         "news_data"
       ]
     }

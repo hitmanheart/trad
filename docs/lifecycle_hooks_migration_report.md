@@ -236,7 +236,7 @@ method_pattern = r'    def {method}\(self\) -> None:\n        """.*?"""\n       
 
 ### 元数据管理器 (11 文件)
 
-所有文件位于 `trad_data/metadata/`:
+（历史）所有文件位于 `trad_data/metadata/`（legacy 已退役删除；现统一为 `trad_data/unified/metadata/*.meta.json` + `MetadataManager`）:
 
 1. `dragon_tiger_list_meta_manager.py` - 5 行删除
 2. `fund_data_meta_manager.py` - 5 行删除
@@ -500,7 +500,7 @@ python tools/checks/no_pyc_syntax_gate.py
 ✅ zservices/data/data_operation_service.py: Fixed successfully
 ✅ zservices/data/gap_analysis_service.py: Fixed successfully
 ✅ zinfra/persistence/unified_data_manager.py: Fixed successfully
-✅ trad_data/metadata/share_capital_data_meta_manager.py: Fixed successfully
+✅ trad_data/metadata/share_capital_data_meta_manager.py: Fixed successfully（历史：该目录已退役删除）
 
 === 修复完成 ===
 成功: 6

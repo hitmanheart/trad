@@ -5,6 +5,8 @@
 主要功能/职责：
 - 用本地 SSOT 行情数据跑一条可复现的“真实回测语义”smoke（T+1 open + 成本口径）。
 - 产出 metrics -> FitnessPolicy 的最小证据闭环，便于快速验证“不是假能力”。
+- 重要：本工具不再 direct 调用 backtest 引擎；统一通过 UnifiedTrainingEvaluator(BACKTEST) 路由，
+  避免再造评估入口导致口径脑裂（见 docs/howto/evaluation_entrypoints.md）。
 """
 
 from __future__ import annotations
@@ -15,18 +17,15 @@ from datetime import timedelta
 
 import pandas as pd
 
-from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
 from backtest.strategies.ma_crossover_strategy import (
     MACrossoverParams,
     MovingAverageCrossoverStrategy,
 )
-from share.contracts.evaluation_contracts import EvaluationConfig
+from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from zcore.evaluation import compute_trading_fitness
 from zinfra.persistence.unified_data_manager import get_unified_data_manager
-from zservices.monitoring.performance.performance_utils import (
-    calculate_performance_metrics,
-)
+from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 
 
 def _resolve_date_window_for_symbol(symbol: str, *, lookback_days: int) -> tuple[str, str]:
@@ -77,7 +76,7 @@ def main() -> int:
         )
 
     cfg = EvaluationConfig(
-        evaluator_type=EvaluatorType.SSOT,
+        evaluator_type=EvaluatorType.BACKTEST,
         evaluation_mode=EvaluationMode.BACKTEST,
         symbol=symbol,
         start_date=start_date,
@@ -91,34 +90,53 @@ def main() -> int:
     strategy = MovingAverageCrossoverStrategy(
         MACrossoverParams(symbol=symbol, short_window=5, long_window=20, target_position=1.0)
     )
-    engine = RealDailyBacktestEngine()
-    res = engine.run_backtest(cfg, strategy_instance=strategy)
+    request = EvaluationRequest(config=cfg, strategy_instance=strategy)
 
-    ph = pd.DataFrame(res.get("portfolio_history") or [])
+    ue = UnifiedTrainingEvaluator()
+    resp = ue.evaluate(request)
+    if not hasattr(resp, "is_success") or not callable(getattr(resp, "is_success")):
+        raise TypeError("UnifiedTrainingEvaluator must return EvaluationResponse for EvaluationRequest input")
+    if not resp.is_success():
+        raise ValueError(f"unified backtest failed: {getattr(resp.result, 'error_message', '')}")
+
+    result = resp.result
+    meta = result.metadata or {}
+    snap = meta.get("config_snapshot") or {}
+
+    # Basic sanity: ensure we actually hit the real daily engine semantics.
+    if meta.get("engine") != "real_daily_backtest":
+        raise ValueError(f"unexpected backtest engine: {meta.get('engine')}")
+
+    # Ensure there is enough evidence bars so metrics are meaningful for smoke.
+    ph = pd.DataFrame(result.portfolio_history or [])
     if ph.empty or "portfolio_value" not in ph.columns:
-        raise ValueError("missing portfolio_history/portfolio_value from backtest result")
-    ph = ph.copy()
-    ph["date"] = pd.to_datetime(ph["date"], errors="coerce")
-    ph = ph.dropna(subset=["date"]).sort_values("date")
+        raise ValueError("missing portfolio_history/portfolio_value from unified backtest result")
+    if "date" in ph.columns:
+        dt = pd.to_datetime(ph["date"], errors="coerce")
+    elif "timestamp" in ph.columns:
+        dt = pd.to_datetime(ph["timestamp"], errors="coerce")
+    else:
+        dt = None
+    if dt is not None:
+        ph = ph.assign(_dt=dt).dropna(subset=["_dt"]).sort_values("_dt")
     if len(ph) < 10:
         raise ValueError("insufficient backtest bars (<10)")
 
-    returns = ph["portfolio_value"].pct_change().dropna()
-    metrics = calculate_performance_metrics(returns)
-    if not metrics:
-        raise ValueError("empty performance metrics (unexpected)")
-
-    fitness = compute_trading_fitness(metrics)
+    fitness = compute_trading_fitness(result.performance_metrics)
 
     payload = {
         "symbol": symbol,
         "start_date": start_date,
         "end_date": end_date,
-        "engine": "RealDailyBacktestEngine(T+1 open)",
-        "cost_model": {"commission": cfg.commission, "slippage": cfg.slippage},
-        "orders": len(res.get("order_history") or []),
-        "trades": len(res.get("trade_history") or []),
-        "metrics": {k: float(v) for k, v in metrics.items()},
+        "engine": "UnifiedTrainingEvaluator(BACKTEST) -> RealDailyBacktestEngine(T+1 open)",
+        "cost_model": {
+            "commission": float(snap.get("commission", cfg.commission) or 0.0),
+            "slippage": float(snap.get("slippage", cfg.slippage) or 0.0),
+        },
+        # Note: Unified evaluator currently returns trade_history but not order_history.
+        "orders": None,
+        "trades": len(result.trade_history or []),
+        "metrics": {k: float(v) for k, v in (result.performance_metrics.to_dict() or {}).items()},
         "fitness": {
             "status": str(fitness.status),
             "score": float(fitness.score),

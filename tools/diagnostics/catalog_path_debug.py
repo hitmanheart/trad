@@ -42,7 +42,8 @@ def _safe_exists(p: Path) -> bool:
 
 def build_report(*, data_type: str, scan_catalog: bool) -> dict[str, Any]:
     from config.path_manager import get_path_manager
-    from trad_data.metadata.metadata_config import DATA_TYPE_CONFIGS, get_data_type_config
+    from share.types import DataType
+    from zservices.data.core.unified_storage_layout import get_raw_subdir
 
     pm = get_path_manager()
 
@@ -55,25 +56,27 @@ def build_report(*, data_type: str, scan_catalog: bool) -> dict[str, Any]:
     }
 
     try:
-        cfg = get_data_type_config(data_type)
-        configured = Path(str(cfg.get("data_directory", "")))
-        report["configured"] = {
-            "data_directory": str(configured),
-            "exists": _safe_exists(configured),
-        }
+        dt = DataType(str(data_type))
+        raw_root = pm.get_data_dir("raw")
+        rel = get_raw_subdir(dt)
+        configured = raw_root / rel
+        report["configured"] = {"raw_rel_dir": rel, "raw_dir": str(configured), "exists": _safe_exists(configured)}
     except Exception as e:  # noqa: BLE001 - diagnostics tool
         report["configured"] = {"error": f"{type(e).__name__}: {e}"}
 
     # A couple of common canonical roots.
     report["path_manager"] = {
         "trad_data_root": str(pm.get_trad_data_root()),
-        "raw_stock_daily": str(pm.get_data_dir("raw/stock/daily")),
+        "raw_root": str(pm.get_data_dir("raw")),
+        "metadata_root": str(pm.get_data_dir("metadata")),
     }
 
-    # Summarize all configured data types.
-    for k, v in DATA_TYPE_CONFIGS.items():
-        p = Path(str(v.get("data_directory", "")))
-        report["all_data_types"][k] = {"data_directory": str(p), "exists": _safe_exists(p)}
+    # Summarize all SSOT data types (unified/raw layout).
+    raw_root = pm.get_data_dir("raw")
+    for dt in DataType:
+        rel = get_raw_subdir(dt)
+        p = raw_root / rel
+        report["all_data_types"][dt.value] = {"raw_rel_dir": rel, "raw_dir": str(p), "exists": _safe_exists(p)}
 
     if scan_catalog:
         try:

@@ -6,6 +6,8 @@
 """
 
 import logging
+import threading
+import time
 
 import pandas as pd
 
@@ -16,13 +18,57 @@ from trad_data.sources.tushare.tushare_loader import TushareLoader
 
 logger = logging.getLogger(__name__)
 
+_API_RATE_LIMITS_PER_MINUTE: dict[str, int] = {
+    "cyq_perf": 390,
+    "ths_member": 200,
+    "daily_basic": 200,
+    "moneyflow": 200,
+    "stk_factor": 90,
+    "index_daily": 300,
+    "top_list": 200,
+    "block_trade": 200,
+}
+_API_RATE_LOCKS_GUARD = threading.Lock()
+_API_RATE_LOCKS: dict[str, threading.Lock] = {}
+_API_LAST_CALL_TS: dict[str, float] = {}
+_RETRYABLE_KEYWORDS = (
+    "timed out",
+    "timeout",
+    "connectionerror",
+    "connection reset",
+    "429",
+    "too many requests",
+    "每分钟最多访问",
+    "每分钟最大访问",
+    "频率限制",
+)
+
+
+def _wait_api_slot(api_name: str) -> None:
+    limit = int(_API_RATE_LIMITS_PER_MINUTE.get(api_name) or 0)
+    if limit <= 0:
+        return
+
+    with _API_RATE_LOCKS_GUARD:
+        api_lock = _API_RATE_LOCKS.setdefault(api_name, threading.Lock())
+
+    with api_lock:
+        min_interval_seconds = 60.0 / float(limit)
+        now = time.time()
+        last_call_ts = float(_API_LAST_CALL_TS.get(api_name, 0.0) or 0.0)
+        gap = now - last_call_ts
+        if gap < min_interval_seconds:
+            time.sleep(min_interval_seconds - gap)
+        _API_LAST_CALL_TS[api_name] = time.time()
+
 
 class TushareDownloadHandler:
     """Tushare下载处理器
 
     功能:
-    - 支持10种数据类型的下载
-    - 复用TushareLoader的频率控制（480次/分钟）
+    - 支持14种数据类型的下载
+    - 复用TushareLoader的共享频率控制（450次/分钟）
+    - 对低频接口叠加接口级独立频控（例如 `cyq_perf=390/min`、`daily_basic=200/min`）
     - 复用TushareLoader的重试机制
     """
 
@@ -43,7 +89,7 @@ class TushareDownloadHandler:
             tushare_config = TushareConfig(token=token)
             self.tushare_loader = TushareLoader(tushare_config)
 
-            logger.info("✅ TushareDownloadHandler initialized (480次/分钟频率控制)")
+            logger.info("✅ TushareDownloadHandler initialized (共享450次/分钟；低频接口按独立频控表执行)")
 
         except Exception as e:
             logger.error(f"❌ TushareDownloadHandler初始化失败: {e}")
@@ -86,6 +132,13 @@ class TushareDownloadHandler:
                 DataType.ENHANCED_MONEY_FLOW,
                 DataType.DRAGON_TIGER_LIST,
                 DataType.INSTITUTIONAL_FLOW,
+                DataType.STK_LIMIT,
+                DataType.SUSPEND,
+                DataType.ADJ_FACTOR,
+                DataType.MARGIN,
+                DataType.THS_DAILY,
+                DataType.MONEYFLOW_IND_THS,
+                DataType.MONEYFLOW_CNT_THS,
             }:
                 return self._download_by_trade_date(data_type=data_type, trade_date=trade_date)
 
@@ -109,6 +162,12 @@ class TushareDownloadHandler:
                 return self._download_share_capital(symbol, start_date, end_date)
             elif data_type == DataType.MACRO:
                 return self._download_macro()
+            elif data_type == DataType.THS_INDEX:
+                return self._download_ths_index()
+            elif data_type == DataType.THS_MEMBER:
+                return self._download_ths_member()
+            elif data_type == DataType.CYQ_PERF:
+                return self._download_cyq_perf(symbol, start_date, end_date)
             else:
                 raise ValueError(f"Unknown data type: {data_type}")
 
@@ -134,60 +193,303 @@ class TushareDownloadHandler:
         data_type: DataType,
         trade_date: str,
     ) -> pd.DataFrame | None:
-        """按 trade_date 批量下载（全市场/全量接口）。"""
+        """按 trade_date 批量下载（全市场/全量接口）。
+
+        对超时/连接类错误自动重试（最多 3 次，指数退避）。
+        数据落盘是覆盖写入（幂等），重试不会产生重复。
+        """
         loader = self.tushare_loader
         if loader is None:
             return None
 
-        # 尽量复用 TushareLoader 的限频控制（全局 480 次/分钟）
+        # 尽量复用 TushareLoader 的共享限频控制（全局 450 次/分钟）
         wait = getattr(loader, "_wait_rate_limit", None)
-        if callable(wait):
-            wait()
 
         pro = getattr(loader, "pro", None)
         if pro is None:
             return None
 
-        try:
-            if data_type == DataType.STOCK:
-                df = pro.daily(trade_date=trade_date)
-            elif data_type == DataType.STOCK_FUNDAMENTAL:
-                df = pro.daily_basic(trade_date=trade_date)
-            elif data_type == DataType.INDEX_DAILY:
-                # Tushare index_daily 需要 ts_code，无法仅凭 trade_date 拉取“全市场指数”。
-                # 这里按默认指数列表逐个拉取并拼接，形成 date snapshot（与历史
-                # index/daily/{date}_index_daily.csv 口径一致）。
-                from config.data_download_config import DEFAULT_INDEX_SYMBOLS
+        max_attempts = getattr(loader, "rate_limit_retry_count", 3)
+        base_delay = getattr(loader, "base_retry_delay", 20)
+        max_delay = getattr(loader, "max_retry_delay", 120)
 
-                parts: list[pd.DataFrame] = []
-                for ts_code in DEFAULT_INDEX_SYMBOLS:
+        for attempt in range(max_attempts):
+            try:
+                return self._call_provider(pro=pro, data_type=data_type, trade_date=trade_date, wait=wait)
+            except Exception as e:
+                err_lower = str(e).lower()
+                retryable = any(kw in err_lower for kw in _RETRYABLE_KEYWORDS)
+                if retryable and attempt < max_attempts - 1:
+                    delay = min(base_delay * (2 ** attempt), max_delay)
+                    logger.warning(
+                        "download_by_trade_date %s/%s attempt %d/%d failed (%s), "
+                        "retrying in %.0fs...",
+                        data_type.value, trade_date, attempt + 1, max_attempts, e, delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                raise RuntimeError(
+                    f"download_by_trade_date failed: {data_type.value}/{trade_date}: {e}"
+                ) from e
+
+        return None  # unreachable, satisfies type checker
+
+    def download_period_snapshot(
+        self,
+        *,
+        data_type: DataType,
+        period: str,
+        symbols: list[str] | None = None,
+    ) -> pd.DataFrame | None:
+        """按报告期批量下载（period snapshot）。
+
+        当前仅支持:
+        - DataType.FINA_INDICATOR（季报财务指标）
+        """
+        loader = self.tushare_loader
+        if loader is None:
+            return None
+
+        pro = getattr(loader, "pro", None)
+        if pro is None:
+            return None
+
+        period_yyyymmdd = str(period).replace("-", "").strip()
+        if not period_yyyymmdd or len(period_yyyymmdd) != 8:
+            raise ValueError(f"invalid period: {period!r}")
+
+        if data_type != DataType.FINA_INDICATOR:
+            raise ValueError(f"unsupported period snapshot data_type: {data_type}")
+
+        # 尽量复用 TushareLoader 的共享限频控制（全局 450 次/分钟）
+        wait = getattr(loader, "_wait_rate_limit", None)
+
+        max_attempts = getattr(loader, "rate_limit_retry_count", 3)
+        base_delay = getattr(loader, "base_retry_delay", 20)
+        max_delay = getattr(loader, "max_retry_delay", 120)
+
+        _RETRYABLE_KEYWORDS = (
+            "timed out",
+            "timeout",
+            "connectionerror",
+            "connection reset",
+            "每分钟最多访问",
+            "429",
+            "too many requests",
+        )
+
+        codes = [c for c in (symbols or []) if isinstance(c, str) and c.strip()]
+        if not codes:
+            return pd.DataFrame()
+
+        # Tushare fina_indicator 每次最多返回 100 条左右；按 ts_code 分批可以稳定控制返回行数。
+        batch_size = 50
+        fields = ",".join(
+            [
+                "ts_code",
+                "ann_date",
+                "end_date",
+                "roe",
+                "gross_margin",
+                "debt_to_assets",
+                "ocf_to_or",
+                "current_ratio",
+            ]
+        )
+
+        parts: list[pd.DataFrame] = []
+        for i in range(0, len(codes), batch_size):
+            batch = codes[i : i + batch_size]
+            ts_code = ",".join(batch)
+
+            last_err: Exception | None = None
+            for attempt in range(max_attempts):
+                try:
                     if callable(wait):
                         wait()
-                    df_one = pro.index_daily(ts_code=ts_code, trade_date=trade_date)
+                    df_one = pro.fina_indicator(ts_code=ts_code, period=period_yyyymmdd, fields=fields)
                     if isinstance(df_one, pd.DataFrame) and not df_one.empty:
                         parts.append(df_one)
-                df = pd.concat(parts, ignore_index=True, copy=False) if parts else None
-            elif data_type == DataType.FUND_DATA:
-                df = pro.moneyflow(trade_date=trade_date)
-            elif data_type == DataType.ENHANCED_MONEY_FLOW:
-                df = pro.moneyflow(trade_date=trade_date)
-            elif data_type == DataType.DRAGON_TIGER_LIST:
-                df = pro.top_list(trade_date=trade_date)
-            elif data_type == DataType.INSTITUTIONAL_FLOW:
-                df = pro.block_trade(trade_date=trade_date)
-            else:
-                return None
+                    last_err = None
+                    break
+                except Exception as e:
+                    last_err = e
+                    err_lower = str(e).lower()
+                    retryable = any(kw in err_lower for kw in _RETRYABLE_KEYWORDS)
+                    if retryable and attempt < max_attempts - 1:
+                        delay = min(base_delay * (2 ** attempt), max_delay)
+                        logger.warning(
+                            "download_period_snapshot %s/%s batch=%d attempt %d/%d failed (%s), retrying in %.0fs...",
+                            data_type.value,
+                            period_yyyymmdd,
+                            (i // batch_size) + 1,
+                            attempt + 1,
+                            max_attempts,
+                            e,
+                            delay,
+                        )
+                        time.sleep(delay)
+                        continue
+                    break
 
-            # Keep the raw provider contract: return a DataFrame even if it is empty,
-            # so the caller can decide fail-fast vs allow-empty semantics.
-            if isinstance(df, pd.DataFrame):
-                return df
-            return pd.DataFrame()
-        except Exception as e:
-            # Fail-fast: bubble up for explicit status tracking upstream.
-            raise RuntimeError(
-                f"download_by_trade_date failed: {data_type.value}/{trade_date}: {e}"
-            ) from e
+            if last_err is not None:
+                raise RuntimeError(
+                    f"download_period_snapshot failed: {data_type.value}/{period_yyyymmdd} batch={(i // batch_size) + 1}: {last_err}"
+                ) from last_err
+
+        return pd.concat(parts, ignore_index=True, copy=False) if parts else pd.DataFrame()
+
+    @staticmethod
+    def _wait_loader_rate_limit(wait) -> None:
+        if callable(wait):
+            wait()
+
+    def _call_rate_limited(self, *, api_name: str, call, wait=None):
+        self._wait_loader_rate_limit(wait)
+        _wait_api_slot(api_name)
+        return call()
+
+    def _call_with_retries(
+        self,
+        *,
+        api_name: str,
+        call,
+        wait=None,
+        log_label: str,
+    ):
+        loader = self.tushare_loader
+        max_attempts = int(getattr(loader, "rate_limit_retry_count", 3) or 3)
+        base_delay = float(getattr(loader, "base_retry_delay", 20) or 20)
+        max_delay = float(getattr(loader, "max_retry_delay", 120) or 120)
+
+        for attempt in range(max_attempts):
+            try:
+                return self._call_rate_limited(api_name=api_name, call=call, wait=wait)
+            except Exception as e:
+                err_lower = str(e).lower()
+                retryable = any(kw in err_lower for kw in _RETRYABLE_KEYWORDS)
+                if retryable and attempt < max_attempts - 1:
+                    delay = min(base_delay * (2 ** attempt), max_delay)
+                    logger.warning(
+                        "%s attempt %d/%d failed (%s), retrying in %.0fs...",
+                        log_label,
+                        attempt + 1,
+                        max_attempts,
+                        e,
+                        delay,
+                    )
+                    time.sleep(delay)
+                    continue
+                raise
+
+        raise RuntimeError(f"{log_label} exhausted retries")
+
+    def _call_provider(
+        self,
+        *,
+        pro,
+        data_type: DataType,
+        trade_date: str,
+        wait=None,
+    ) -> pd.DataFrame | None:
+        """Single-attempt provider call (extracted for retry loop clarity)."""
+        if data_type == DataType.STOCK:
+            df = self._call_rate_limited(
+                api_name="daily",
+                call=lambda: pro.daily(trade_date=trade_date),
+                wait=wait,
+            )
+        elif data_type == DataType.STOCK_FUNDAMENTAL:
+            df = self._call_rate_limited(
+                api_name="daily_basic",
+                call=lambda: pro.daily_basic(trade_date=trade_date),
+                wait=wait,
+            )
+        elif data_type == DataType.INDEX_DAILY:
+            from config.data_download_config import DEFAULT_INDEX_SYMBOLS
+
+            parts: list[pd.DataFrame] = []
+            for ts_code in DEFAULT_INDEX_SYMBOLS:
+                df_one = self._call_rate_limited(
+                    api_name="index_daily",
+                    call=lambda ts_code=ts_code: pro.index_daily(ts_code=ts_code, trade_date=trade_date),
+                    wait=wait,
+                )
+                if isinstance(df_one, pd.DataFrame) and not df_one.empty:
+                    parts.append(df_one)
+            df = pd.concat(parts, ignore_index=True, copy=False) if parts else None
+        elif data_type == DataType.FUND_DATA:
+            df = self._call_rate_limited(
+                api_name="moneyflow",
+                call=lambda: pro.moneyflow(trade_date=trade_date),
+                wait=wait,
+            )
+        elif data_type == DataType.ENHANCED_MONEY_FLOW:
+            df = self._call_rate_limited(
+                api_name="moneyflow",
+                call=lambda: pro.moneyflow(trade_date=trade_date),
+                wait=wait,
+            )
+        elif data_type == DataType.DRAGON_TIGER_LIST:
+            df = self._call_rate_limited(
+                api_name="top_list",
+                call=lambda: pro.top_list(trade_date=trade_date),
+                wait=wait,
+            )
+        elif data_type == DataType.INSTITUTIONAL_FLOW:
+            df = self._call_rate_limited(
+                api_name="block_trade",
+                call=lambda: pro.block_trade(trade_date=trade_date),
+                wait=wait,
+            )
+        elif data_type == DataType.STK_LIMIT:
+            df = self._call_rate_limited(
+                api_name="stk_limit",
+                call=lambda: pro.stk_limit(trade_date=trade_date),
+                wait=wait,
+            )
+        elif data_type == DataType.SUSPEND:
+            df = self._call_rate_limited(
+                api_name="suspend_d",
+                call=lambda: pro.suspend_d(suspend_type="S", trade_date=trade_date),
+                wait=wait,
+            )
+        elif data_type == DataType.ADJ_FACTOR:
+            df = self._call_rate_limited(
+                api_name="adj_factor",
+                call=lambda: pro.adj_factor(trade_date=trade_date),
+                wait=wait,
+            )
+        elif data_type == DataType.MARGIN:
+            df = self._call_rate_limited(
+                api_name="margin_detail",
+                call=lambda: pro.margin_detail(trade_date=trade_date),
+                wait=wait,
+            )
+        elif data_type == DataType.THS_DAILY:
+            df = self._call_rate_limited(
+                api_name="ths_daily",
+                call=lambda: pro.ths_daily(trade_date=trade_date),
+                wait=wait,
+            )
+        elif data_type == DataType.MONEYFLOW_IND_THS:
+            df = self._call_rate_limited(
+                api_name="moneyflow_ind_ths",
+                call=lambda: pro.moneyflow_ind_ths(trade_date=trade_date),
+                wait=wait,
+            )
+        elif data_type == DataType.MONEYFLOW_CNT_THS:
+            df = self._call_rate_limited(
+                api_name="moneyflow_cnt_ths",
+                call=lambda: pro.moneyflow_cnt_ths(trade_date=trade_date),
+                wait=wait,
+            )
+        else:
+            return None
+
+        if isinstance(df, pd.DataFrame):
+            return df
+        return pd.DataFrame()
 
     # ========== 具体下载方法 ==========
 
@@ -214,8 +516,14 @@ class TushareDownloadHandler:
         loader = self.tushare_loader
         if loader is None or not trade_date:
             return None
+        wait = getattr(loader, "_wait_rate_limit", None)
         try:
-            df = loader.pro.moneyflow(trade_date=trade_date)
+            df = self._call_with_retries(
+                api_name="moneyflow",
+                call=lambda: loader.pro.moneyflow(trade_date=trade_date),
+                wait=wait,
+                log_label=f"fund_flow {trade_date}",
+            )
             return df if df is not None and not df.empty else None
         except Exception as e:
             logger.warning(f"Download fund flow failed for {trade_date}: {e}")
@@ -228,11 +536,41 @@ class TushareDownloadHandler:
         loader = self.tushare_loader
         if loader is None or not symbol or not start_date or not end_date:
             return None
+        wait = getattr(loader, "_wait_rate_limit", None)
         try:
-            df = loader.pro.stk_factor(ts_code=symbol, start_date=start_date, end_date=end_date)
+            df = self._call_with_retries(
+                api_name="stk_factor",
+                call=lambda: loader.pro.stk_factor(ts_code=symbol, start_date=start_date, end_date=end_date),
+                wait=wait,
+                log_label=f"stk_factor {symbol}",
+            )
             return df if df is not None and not df.empty else None
         except Exception as e:
             logger.warning(f"Download stock technical failed for {symbol}: {e}")
+            return None
+
+    def _download_cyq_perf(
+        self, symbol: str | None, start_date: str | None, end_date: str | None
+    ) -> pd.DataFrame | None:
+        """下载筹码分布表现数据。"""
+        loader = self.tushare_loader
+        if loader is None or not symbol or not start_date or not end_date:
+            return None
+        pro = getattr(loader, "pro", None)
+        if pro is None:
+            return None
+
+        wait = getattr(loader, "_wait_rate_limit", None)
+        try:
+            df = self._call_with_retries(
+                api_name="cyq_perf",
+                call=lambda: pro.cyq_perf(ts_code=symbol, start_date=start_date, end_date=end_date),
+                wait=wait,
+                log_label=f"cyq_perf {symbol}",
+            )
+            return df if df is not None and not df.empty else None
+        except Exception as e:
+            logger.warning(f"Download cyq_perf failed for {symbol}: {e}")
             return None
 
     def _download_dragon_tiger(self, trade_date: str | None) -> pd.DataFrame | None:
@@ -240,8 +578,14 @@ class TushareDownloadHandler:
         loader = self.tushare_loader
         if loader is None or not trade_date:
             return None
+        wait = getattr(loader, "_wait_rate_limit", None)
         try:
-            df = loader.pro.top_list(trade_date=trade_date)
+            df = self._call_with_retries(
+                api_name="top_list",
+                call=lambda: loader.pro.top_list(trade_date=trade_date),
+                wait=wait,
+                log_label=f"top_list {trade_date}",
+            )
             return df if df is not None and not df.empty else None
         except Exception as e:
             logger.warning(f"Download dragon tiger failed for {trade_date}: {e}")
@@ -254,8 +598,14 @@ class TushareDownloadHandler:
         loader = self.tushare_loader
         if loader is None or not symbol or not start_date or not end_date:
             return None
+        wait = getattr(loader, "_wait_rate_limit", None)
         try:
-            df = loader.pro.stk_holdertrade(ts_code=symbol, start_date=start_date, end_date=end_date)
+            df = self._call_with_retries(
+                api_name="stk_holdertrade",
+                call=lambda: loader.pro.stk_holdertrade(ts_code=symbol, start_date=start_date, end_date=end_date),
+                wait=wait,
+                log_label=f"stk_holdertrade {symbol}",
+            )
             return df if df is not None and not df.empty else None
         except Exception as e:
             logger.warning(f"Download institutional flow failed for {symbol}: {e}")
@@ -268,8 +618,14 @@ class TushareDownloadHandler:
         loader = self.tushare_loader
         if loader is None or not symbol or not start_date or not end_date:
             return None
+        wait = getattr(loader, "_wait_rate_limit", None)
         try:
-            df = loader.pro.daily_basic(ts_code=symbol, start_date=start_date, end_date=end_date)
+            df = self._call_with_retries(
+                api_name="daily_basic",
+                call=lambda: loader.pro.daily_basic(ts_code=symbol, start_date=start_date, end_date=end_date),
+                wait=wait,
+                log_label=f"daily_basic {symbol}",
+            )
             return df if df is not None and not df.empty else None
         except Exception as e:
             logger.warning(f"Download stock fundamental failed for {symbol}: {e}")
@@ -364,13 +720,91 @@ class TushareDownloadHandler:
         loader = self.tushare_loader
         if loader is None or not symbol or not start_date or not end_date:
             return None
+        wait = getattr(loader, "_wait_rate_limit", None)
         try:
-            df = loader.pro.daily_basic(
-                ts_code=symbol,
-                start_date=start_date,
-                end_date=end_date,
+            df = self._call_with_retries(
+                api_name="daily_basic",
+                call=lambda: loader.pro.daily_basic(
+                    ts_code=symbol,
+                    start_date=start_date,
+                    end_date=end_date,
+                ),
+                wait=wait,
+                log_label=f"share_capital daily_basic {symbol}",
             )
             return df if df is not None and not df.empty else None
         except Exception as e:
             logger.warning(f"Download share capital failed for {symbol}: {e}")
             return None
+
+    # ==================== THS Sector (同花顺板块) ====================
+
+    def _download_ths_index(self) -> pd.DataFrame | None:
+        """下载同花顺板块列表（ths_index，全量快照）。"""
+        loader = self.tushare_loader
+        if loader is None:
+            return None
+        pro = getattr(loader, "pro", None)
+        if pro is None:
+            return None
+
+        wait = getattr(loader, "_wait_rate_limit", None)
+        df = self._call_rate_limited(
+            api_name="ths_index",
+            call=lambda: pro.ths_index(exchange="A"),
+            wait=wait,
+        )
+        return df if isinstance(df, pd.DataFrame) and not df.empty else None
+
+    def _download_ths_member(self) -> pd.DataFrame | None:
+        """下载同花顺板块成分股映射（ths_member，全量快照）。
+
+        业务语义（不造假）：
+        - ths_member 需要按板块代码循环调用；若循环过程中失败，必须显式失败（fail-fast），
+          避免“写入不完整快照但被标记为成功”的假能力。
+        - API 限频：ths_member 官方限制 200 次/分钟；这里在 Loader 的共享限频（450/min）
+          之外再加保守节流，避免 429/频率限制错误。
+        """
+        loader = self.tushare_loader
+        if loader is None:
+            return None
+        pro = getattr(loader, "pro", None)
+        if pro is None:
+            return None
+
+        wait = getattr(loader, "_wait_rate_limit", None)
+
+        # 1) 先获取板块代码列表（一次调用，成本低）。
+        df_index = self._call_rate_limited(
+            api_name="ths_index",
+            call=lambda: pro.ths_index(exchange="A"),
+            wait=wait,
+        )
+        if (
+            not isinstance(df_index, pd.DataFrame)
+            or df_index.empty
+            or "ts_code" not in df_index.columns
+        ):
+            return None
+        codes = [str(x).strip() for x in df_index["ts_code"].tolist() if str(x).strip()]
+        if not codes:
+            return None
+
+        parts: list[pd.DataFrame] = []
+
+        for code in codes:
+            try:
+                df_one = self._call_with_retries(
+                    api_name="ths_member",
+                    call=lambda code=code: pro.ths_member(ts_code=code),
+                    wait=wait,
+                    log_label=f"ths_member {code}",
+                )
+                if isinstance(df_one, pd.DataFrame) and not df_one.empty:
+                    parts.append(df_one)
+            except Exception as e:
+                raise RuntimeError(f"ths_member failed for ts_code={code}: {e}") from e
+
+        if not parts:
+            return None
+        return pd.concat(parts, ignore_index=True, copy=False)

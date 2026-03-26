@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .account_ledger import AccountLedger, AccountLedgerPaths
+from .seat_ledger_service import LEGACY_UNASSIGNED_SEAT, SeatLedgerPaths, SeatLedgerService
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,175 @@ def _write_json_atomic(path: Path, payload: Any) -> None:
     tmp.replace(path)
 
 
+def _to_float(v: Any, default: float = 0.0) -> float:
+    try:
+        if v is None:
+            return float(default)
+        return float(v)
+    except Exception:
+        return float(default)
+
+
+def _resolve_fill_seat_fields(payload: dict[str, Any]) -> tuple[str, str]:
+    owner_trader = str(payload.get("owner_trader") or payload.get("seat_id") or LEGACY_UNASSIGNED_SEAT)
+    seat_id = str(payload.get("seat_id") or owner_trader or LEGACY_UNASSIGNED_SEAT)
+    return owner_trader, seat_id
+
+
+def _append_seat_buy_lot(
+    seat_lots: dict[str, dict[str, list[dict[str, Any]]]],
+    *,
+    symbol: str,
+    owner_trader: str,
+    seat_id: str,
+    quantity: float,
+    price: float,
+    buy_date: date,
+) -> None:
+    if quantity <= 0.0:
+        return
+    sym_map = seat_lots.setdefault(str(symbol), {})
+    lots = sym_map.setdefault(str(seat_id), [])
+    lots.append(
+        {
+            "owner_trader": str(owner_trader),
+            "seat_id": str(seat_id),
+            "quantity": float(quantity),
+            "cost_price": float(price),
+            "buy_date": str(buy_date.isoformat()),
+        }
+    )
+
+
+def _consume_seat_sell_lots(
+    seat_lots: dict[str, dict[str, list[dict[str, Any]]]],
+    *,
+    symbol: str,
+    seat_id: str,
+    quantity: float,
+) -> None:
+    remaining = float(quantity)
+    sym_map = seat_lots.get(str(symbol)) if isinstance(seat_lots.get(str(symbol)), dict) else {}
+    candidate_seats: list[str] = []
+    if str(seat_id):
+        candidate_seats.append(str(seat_id))
+    if LEGACY_UNASSIGNED_SEAT not in candidate_seats:
+        candidate_seats.append(LEGACY_UNASSIGNED_SEAT)
+    for sid in sorted(sym_map.keys()):
+        if sid not in candidate_seats:
+            candidate_seats.append(str(sid))
+
+    for sid in candidate_seats:
+        lots = sym_map.get(str(sid)) if isinstance(sym_map.get(str(sid)), list) else []
+        idx = 0
+        while remaining > 1e-9 and idx < len(lots):
+            lot = lots[idx]
+            qty = _to_float(lot.get("quantity"))
+            if qty <= 1e-9:
+                idx += 1
+                continue
+            consumed = min(float(qty), float(remaining))
+            lot["quantity"] = float(max(0.0, qty - consumed))
+            remaining -= float(consumed)
+            if _to_float(lot.get("quantity")) <= 1e-9:
+                idx += 1
+        sym_map[str(sid)] = [lot for lot in lots if _to_float(lot.get("quantity")) > 1e-9]
+        if remaining <= 1e-9:
+            break
+
+
+def _build_seat_holdings_from_lots(*, lots_by_symbol: dict[str, dict[str, list[dict[str, Any]]]], as_of_date: date) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {}
+    for symbol, seat_map in (lots_by_symbol or {}).items():
+        rows: list[dict[str, Any]] = []
+        for seat_id, lots in (seat_map or {}).items():
+            if not isinstance(lots, list) or not lots:
+                continue
+            total_shares = 0.0
+            total_cost = 0.0
+            sellable = 0.0
+            locked = 0.0
+            owner_trader = str(seat_id)
+            for lot in lots:
+                qty = _to_float(lot.get("quantity"))
+                cost = _to_float(lot.get("cost_price"))
+                if qty <= 0.0:
+                    continue
+                total_shares += qty
+                total_cost += qty * cost
+                owner_trader = str(lot.get("owner_trader") or owner_trader)
+                buy_date = _try_parse_date(str(lot.get("buy_date") or ""))
+                if buy_date is not None and buy_date >= as_of_date:
+                    locked += qty
+                else:
+                    sellable += qty
+            if total_shares <= 0.0:
+                continue
+            rows.append(
+                {
+                    "owner_trader": str(owner_trader or seat_id or LEGACY_UNASSIGNED_SEAT),
+                    "seat_id": str(seat_id or owner_trader or LEGACY_UNASSIGNED_SEAT),
+                    "shares_total": float(total_shares),
+                    "sellable_shares": float(sellable),
+                    "locked_shares_today": float(locked),
+                    "avg_cost": float(total_cost / total_shares) if total_shares > 0 else 0.0,
+                }
+            )
+        if rows:
+            rows.sort(key=lambda row: (str(row.get("seat_id") or ""), str(row.get("owner_trader") or "")))
+            out[str(symbol)] = rows
+    return out
+
+
+def _build_seat_holdings_from_events(
+    *,
+    events: list[dict[str, Any]],
+    as_of_date: date,
+) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
+    seat_lots_by_symbol: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    missing_fees_event_ids: list[str] = []
+    for ev in events or []:
+        if not isinstance(ev, dict):
+            continue
+        try:
+            dt = datetime.fromisoformat(str(ev.get("event_time")).replace("Z", "+00:00"))
+        except Exception as exc:
+            raise ValueError("invalid_event_time") from exc
+        if dt.date() > as_of_date:
+            continue
+        if str(ev.get("type") or "") != "fill":
+            continue
+        payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+        if payload.get("fees_total") is None:
+            missing_fees_event_ids.append(str(ev.get("event_id") or ""))
+            continue
+        sym = str(payload.get("symbol") or "")
+        side = str(payload.get("side") or "").lower()
+        qty = _to_float(payload.get("quantity"))
+        px = _to_float(payload.get("price"))
+        if not sym or side not in {"buy", "sell"} or qty <= 0.0 or px <= 0.0:
+            continue
+        owner_trader, seat_id = _resolve_fill_seat_fields(payload)
+        if side == "buy":
+            _append_seat_buy_lot(
+                seat_lots_by_symbol,
+                symbol=str(sym),
+                owner_trader=str(owner_trader),
+                seat_id=str(seat_id),
+                quantity=float(qty),
+                price=float(px),
+                buy_date=dt.date(),
+            )
+        else:
+            _consume_seat_sell_lots(
+                seat_lots_by_symbol,
+                symbol=str(sym),
+                seat_id=str(seat_id),
+                quantity=float(qty),
+            )
+    return _build_seat_holdings_from_lots(lots_by_symbol=seat_lots_by_symbol, as_of_date=as_of_date), list(missing_fees_event_ids)
+
+
 def _try_parse_date(s: str) -> date | None:
     try:
         return date.fromisoformat(str(s))
@@ -70,10 +240,15 @@ class AccountSnapshotService:
         ledger: AccountLedger | None = None,
         ledger_paths: AccountLedgerPaths | None = None,
         snapshot_paths: AccountSnapshotPaths | None = None,
+        seat_ledger_service: SeatLedgerService | None = None,
+        seat_ledger_paths: SeatLedgerPaths | None = None,
         timezone: str | None = None,
     ) -> None:
         self.ledger = ledger or AccountLedger(paths=ledger_paths)
         self.paths = snapshot_paths or AccountSnapshotPaths.default()
+        self.seat_ledger = seat_ledger_service or SeatLedgerService(
+            paths=seat_ledger_paths or SeatLedgerPaths(base_dir=self.paths.base_dir)
+        )
         if timezone:
             self.timezone = str(timezone)
         else:
@@ -91,6 +266,21 @@ class AccountSnapshotService:
             snap = self._try_build_snapshot(as_of_date=str(as_of_date))
         if not isinstance(snap, dict):
             return None
+
+        seat_ledger: dict[str, Any] | None = None
+        if str(snap.get("status") or "").lower() == "ok":
+            try:
+                seat_ledger = self.seat_ledger.build_and_persist_from_snapshot(
+                    as_of_date=str(as_of_date),
+                    snapshot=dict(snap),
+                )
+            except Exception:
+                seat_ledger = None
+            if isinstance(seat_ledger, dict):
+                snap = dict(snap)
+                snap["seat_ledger_path"] = str(self.seat_ledger.paths.last_path.as_posix())
+                snap["seat_ownership_summary"] = dict(seat_ledger.get("summary") or {})
+
         _write_json_atomic(self.paths.snapshot_last_path, snap)
         # Per-day history is append-only in concept; we overwrite the same date
         # deterministically to keep day_start stable.
@@ -123,6 +313,12 @@ class AccountSnapshotService:
                 ),
             },
         }
+        if isinstance(seat_ledger, dict):
+            account_config["seat_ledger"] = {
+                "path": str(self.seat_ledger.paths.last_path.as_posix()),
+                "summary": dict(seat_ledger.get("summary") or {}),
+            }
+            account_config["seat_ownership_summary"] = dict(seat_ledger.get("summary") or {})
         return account_config
 
     def _try_build_snapshot_from_paper_trading(self, *, as_of_date: str) -> dict[str, Any] | None:
@@ -187,6 +383,28 @@ class AccountSnapshotService:
             # cost_price is best-effort only; plan sizing uses local close prices.
             positions[str(sym)] = {"shares": float(q), "cost_price": 0.0}
 
+        out_evidence: dict[str, Any] = {}
+        try:
+            ledger_events = self.ledger.load_events()
+        except Exception:
+            ledger_events = []
+        try:
+            seat_holdings_by_symbol, missing_fees_event_ids = _build_seat_holdings_from_events(
+                events=ledger_events,
+                as_of_date=d,
+            )
+        except Exception:
+            seat_holdings_by_symbol, missing_fees_event_ids = {}, []
+        for sym, seat_rows in seat_holdings_by_symbol.items():
+            row = positions.get(str(sym))
+            if isinstance(row, dict) and seat_rows:
+                row["seat_holdings"] = list(seat_rows)
+        if seat_holdings_by_symbol:
+            out_evidence["seat_holdings_source"] = "ssot(runtime_data/accounting/account_events.jsonl)"
+            out_evidence["seat_holdings_symbols"] = sorted([str(x) for x in seat_holdings_by_symbol.keys()])
+        if missing_fees_event_ids:
+            out_evidence["seat_holdings_missing_fees_event_ids"] = list(missing_fees_event_ids[:50])
+
         # day_start / intraday_peak: keep stable within the same as_of_date.
         day_start = current_value
         intraday_peak = current_value
@@ -236,6 +454,10 @@ class AccountSnapshotService:
                 "paper_path": str(paper_path).replace("\\", "/"),
             },
         }
+        if out_evidence:
+            evidence = out.get("evidence") if isinstance(out.get("evidence"), dict) else {}
+            evidence.update(out_evidence)
+            out["evidence"] = evidence
         return out
 
     def _try_build_snapshot(self, *, as_of_date: str) -> dict[str, Any]:
@@ -341,6 +563,15 @@ class AccountSnapshotService:
             avg_cost = (total_cost / total_shares) if total_shares > 0 else 0.0
             positions[str(sym)] = {"shares": float(total_shares), "cost_price": float(avg_cost)}
             holding_symbols.append(str(sym))
+
+        seat_holdings_by_symbol, _ = _build_seat_holdings_from_events(
+            events=events,
+            as_of_date=d,
+        )
+        for sym, seat_rows in seat_holdings_by_symbol.items():
+            row = positions.setdefault(str(sym), {"shares": 0.0, "cost_price": 0.0})
+            if isinstance(row, dict):
+                row["seat_holdings"] = list(seat_rows)
 
         # Fast path: cash-only portfolio does not require market data.
         # This keeps the UI/manual-ledger workflow usable even when local OHLCV

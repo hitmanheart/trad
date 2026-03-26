@@ -1,0 +1,298 @@
+"""
+文件路径：tests/unit/zservices/preflight/test_d1_observation_preflight_service.py
+文件职责：
+- 单测：D1 observation preflight 能选出 latest_complete_trade_date；
+- 单测：若 cyq_perf 或板块映射不齐，必须 fail-closed blocked。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+
+
+def _write_csv(path: Path, df: pd.DataFrame) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(path, index=False, encoding="utf-8")
+
+
+def test_d1_observation_preflight_selects_latest_complete_trade_date(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.d1_observation_preflight_service import run_d1_observation_preflight
+
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    _write_csv(raw_root / "fund/moneyflow/20260227_moneyflow.csv", pd.DataFrame([{"trade_date": "20260227"}]))
+    _write_csv(raw_root / "fund/moneyflow/20260228_moneyflow.csv", pd.DataFrame([{"trade_date": "20260228"}]))
+    _write_csv(raw_root / "sector/ths_daily/daily/20260227_ths_daily.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/ths_daily/daily/20260228_ths_daily.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_ind_ths/daily/20260227_moneyflow_ind_ths.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_ind_ths/daily/20260228_moneyflow_ind_ths.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_cnt_ths/daily/20260227_moneyflow_cnt_ths.csv", pd.DataFrame([{"ts_code": "885002.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_cnt_ths/daily/20260228_moneyflow_cnt_ths.csv", pd.DataFrame([{"ts_code": "885002.TI"}]))
+    _write_csv(
+        raw_root / "sector/ths_index/ths_index_20260228.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885001.TI", "type": "I"},
+                {"ts_code": "885002.TI", "type": "N"},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "stock/cyq_perf/symbol/000001.SZ_cyq_perf.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "000001.SZ", "trade_date": "20260227", "winner_rate": 0.5, "cost_15pct": 9.0, "cost_50pct": 10.0, "cost_85pct": 11.0},
+                {"ts_code": "000001.SZ", "trade_date": "20260228", "winner_rate": 0.6, "cost_15pct": 9.1, "cost_50pct": 10.1, "cost_85pct": 11.1},
+            ]
+        ),
+    )
+
+    out = run_d1_observation_preflight(symbols=["000001.SZ"], as_of_date="20260228", write_report=False)
+    assert str(out.get("status") or "") == "success"
+    assert str(out.get("latest_complete_trade_date") or "") == "20260228"
+
+
+def test_d1_observation_preflight_blocks_when_cyq_missing_for_symbol(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.d1_observation_preflight_service import run_d1_observation_preflight
+
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    _write_csv(raw_root / "fund/moneyflow/20260228_moneyflow.csv", pd.DataFrame([{"trade_date": "20260228"}]))
+    _write_csv(raw_root / "sector/ths_daily/daily/20260228_ths_daily.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_ind_ths/daily/20260228_moneyflow_ind_ths.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_cnt_ths/daily/20260228_moneyflow_cnt_ths.csv", pd.DataFrame([{"ts_code": "885002.TI"}]))
+    _write_csv(
+        raw_root / "stock/stock_daily/symbol/000001.SZ_stock_daily.csv",
+        pd.DataFrame(
+            [
+                {"trade_date": "2026-02-28", "symbol": "000001.SZ", "open": 10, "high": 10, "low": 10, "close": 10, "pct_chg": 0, "volume": 1, "amount": 1},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "sector/ths_index/ths_index_20260228.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885001.TI", "type": "I"},
+                {"ts_code": "885002.TI", "type": "N"},
+            ]
+        ),
+    )
+
+    out = run_d1_observation_preflight(symbols=["000001.SZ"], as_of_date="20260228", write_report=False)
+    assert str(out.get("status") or "") == "blocked"
+    assert str(out.get("reason") or "") == "cyq_perf_not_aligned"
+    hints = out.get("auto_repair_hints") if isinstance(out.get("auto_repair_hints"), dict) else {}
+    cyq_hint = hints.get("cyq_history_bootstrap") if isinstance(hints.get("cyq_history_bootstrap"), dict) else {}
+    assert bool(cyq_hint.get("eligible")) is True
+    assert int(cyq_hint.get("symbols_count") or 0) == 1
+    assert list(cyq_hint.get("symbols_sample") or []) == ["000001.SZ"]
+
+
+def test_d1_observation_preflight_falls_back_to_latest_cyq_aligned_trade_date(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.d1_observation_preflight_service import run_d1_observation_preflight
+
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    _write_csv(raw_root / "fund/moneyflow/20260227_moneyflow.csv", pd.DataFrame([{"trade_date": "20260227"}]))
+    _write_csv(raw_root / "fund/moneyflow/20260228_moneyflow.csv", pd.DataFrame([{"trade_date": "20260228"}]))
+    _write_csv(raw_root / "sector/ths_daily/daily/20260227_ths_daily.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/ths_daily/daily/20260228_ths_daily.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_ind_ths/daily/20260227_moneyflow_ind_ths.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_ind_ths/daily/20260228_moneyflow_ind_ths.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_cnt_ths/daily/20260227_moneyflow_cnt_ths.csv", pd.DataFrame([{"ts_code": "885002.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_cnt_ths/daily/20260228_moneyflow_cnt_ths.csv", pd.DataFrame([{"ts_code": "885002.TI"}]))
+    _write_csv(
+        raw_root / "stock/stock_daily/symbol/000001.SZ_stock_daily.csv",
+        pd.DataFrame(
+            [
+                {"trade_date": "2026-02-27", "symbol": "000001.SZ", "open": 10, "high": 10, "low": 10, "close": 10, "pct_chg": 0, "volume": 1, "amount": 1},
+                {"trade_date": "2026-02-28", "symbol": "000001.SZ", "open": 11, "high": 11, "low": 11, "close": 11, "pct_chg": 0, "volume": 1, "amount": 1},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "sector/ths_index/ths_index_20260228.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885001.TI", "type": "I"},
+                {"ts_code": "885002.TI", "type": "N"},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "stock/cyq_perf/symbol/000001.SZ_cyq_perf.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "000001.SZ", "trade_date": "20260227", "winner_rate": 0.5, "cost_15pct": 9.0, "cost_50pct": 10.0, "cost_85pct": 11.0},
+            ]
+        ),
+    )
+
+    out = run_d1_observation_preflight(symbols=["000001.SZ"], as_of_date="20260228", write_report=False)
+    assert str(out.get("status") or "") == "success"
+    assert str(out.get("latest_date_based_complete_trade_date") or "") == "20260228"
+    assert str(out.get("latest_complete_trade_date") or "") == "20260227"
+
+
+def test_d1_observation_preflight_does_not_let_suspended_symbol_drag_global_latest_complete_trade_date(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.d1_observation_preflight_service import run_d1_observation_preflight
+
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    for td in ("20260227", "20260228"):
+        _write_csv(raw_root / f"fund/moneyflow/{td}_moneyflow.csv", pd.DataFrame([{"trade_date": td}]))
+        _write_csv(raw_root / f"sector/ths_daily/daily/{td}_ths_daily.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+        _write_csv(raw_root / f"sector/moneyflow_ind_ths/daily/{td}_moneyflow_ind_ths.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+        _write_csv(raw_root / f"sector/moneyflow_cnt_ths/daily/{td}_moneyflow_cnt_ths.csv", pd.DataFrame([{"ts_code": "885002.TI"}]))
+    _write_csv(
+        raw_root / "sector/ths_index/ths_index_20260228.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885001.TI", "type": "I"},
+                {"ts_code": "885002.TI", "type": "N"},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "stock/cyq_perf/symbol/000001.SZ_cyq_perf.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "000001.SZ", "trade_date": "20260227", "winner_rate": 0.5, "cost_15pct": 9.0, "cost_50pct": 10.0, "cost_85pct": 11.0},
+                {"ts_code": "000001.SZ", "trade_date": "20260228", "winner_rate": 0.6, "cost_15pct": 9.1, "cost_50pct": 10.1, "cost_85pct": 11.1},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "stock/cyq_perf/symbol/000002.SZ_cyq_perf.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "000002.SZ", "trade_date": "20260227", "winner_rate": 0.7, "cost_15pct": 10.0, "cost_50pct": 11.0, "cost_85pct": 12.0},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "stock/stock_daily/symbol/000001.SZ_stock_daily.csv",
+        pd.DataFrame(
+            [
+                {"trade_date": "2026-02-27", "symbol": "000001.SZ", "open": 10, "high": 10, "low": 10, "close": 10, "pct_chg": 0, "volume": 1, "amount": 1},
+                {"trade_date": "2026-02-28", "symbol": "000001.SZ", "open": 11, "high": 11, "low": 11, "close": 11, "pct_chg": 0, "volume": 1, "amount": 1},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "stock/stock_daily/symbol/000002.SZ_stock_daily.csv",
+        pd.DataFrame(
+            [
+                {"trade_date": "2026-02-27", "symbol": "000002.SZ", "open": 20, "high": 20, "low": 20, "close": 20, "pct_chg": 0, "volume": 1, "amount": 1},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "stock/suspend/daily/20260228_suspend.csv",
+        pd.DataFrame([{"symbol": "000002.SZ"}]),
+    )
+
+    out = run_d1_observation_preflight(
+        symbols=["000001.SZ", "000002.SZ"],
+        as_of_date="20260228",
+        write_report=False,
+    )
+
+    assert str(out.get("status") or "") == "success"
+    assert str(out.get("latest_date_based_complete_trade_date") or "") == "20260228"
+    assert str(out.get("latest_complete_trade_date") or "") == "20260228"
+    assert str(out.get("latest_complete_trade_date_resolution_status") or "") == "exact_date_based_with_suspend_exemption"
+    assert int(out.get("cyq_missing_symbols_count") or 0) == 0
+    assert int(out.get("cyq_suspend_exempt_symbol_count") or 0) == 1
+    assert list(out.get("cyq_suspend_exempt_symbols_sample") or []) == ["000002.SZ"]
+
+
+def test_d1_observation_preflight_blocks_when_cyq_tradability_context_is_missing(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.d1_observation_preflight_service import run_d1_observation_preflight
+
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    _write_csv(raw_root / "fund/moneyflow/20260228_moneyflow.csv", pd.DataFrame([{"trade_date": "20260228"}]))
+    _write_csv(raw_root / "sector/ths_daily/daily/20260228_ths_daily.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_ind_ths/daily/20260228_moneyflow_ind_ths.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_cnt_ths/daily/20260228_moneyflow_cnt_ths.csv", pd.DataFrame([{"ts_code": "885002.TI"}]))
+    _write_csv(
+        raw_root / "sector/ths_index/ths_index_20260228.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885001.TI", "type": "I"},
+                {"ts_code": "885002.TI", "type": "N"},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "stock/cyq_perf/symbol/000001.SZ_cyq_perf.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "000001.SZ", "trade_date": "20260227", "winner_rate": 0.5, "cost_15pct": 9.0, "cost_50pct": 10.0, "cost_85pct": 11.0},
+            ]
+        ),
+    )
+
+    out = run_d1_observation_preflight(symbols=["000001.SZ"], as_of_date="20260228", write_report=False)
+    assert str(out.get("status") or "") == "blocked"
+    assert str(out.get("reason") or "") == "cyq_tradability_context_missing"
+    assert list(out.get("cyq_tradability_context_missing_symbols_sample") or []) == ["000001.SZ"]
+
+
+def test_d1_observation_preflight_marks_required_open_day_repair_hint_when_date_sources_lag(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.d1_observation_preflight_service import run_d1_observation_preflight
+
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    _write_csv(raw_root / "fund/moneyflow/20260228_moneyflow.csv", pd.DataFrame([{"trade_date": "20260228"}]))
+    _write_csv(raw_root / "sector/moneyflow_ind_ths/daily/20260228_moneyflow_ind_ths.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_cnt_ths/daily/20260228_moneyflow_cnt_ths.csv", pd.DataFrame([{"ts_code": "885002.TI"}]))
+    # ths_daily 故意缺 20260228，只给前一天
+    _write_csv(raw_root / "sector/ths_daily/daily/20260227_ths_daily.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+
+    out = run_d1_observation_preflight(symbols=["000001.SZ"], as_of_date="20260228", write_report=False)
+    assert str(out.get("status") or "") == "blocked"
+    assert str(out.get("reason") or "") == "no_latest_complete_trade_date"
+    assert "ths_daily" in list(out.get("date_based_sources_missing_as_of") or [])
+    hints = out.get("auto_repair_hints") if isinstance(out.get("auto_repair_hints"), dict) else {}
+    repair = hints.get("required_open_day_repair") if isinstance(hints.get("required_open_day_repair"), dict) else {}
+    assert bool(repair.get("eligible")) is True
+    assert "ths_daily_snapshot" in list(repair.get("dataset_keys") or [])
+    assert "ths_daily" in list(repair.get("source_names") or [])

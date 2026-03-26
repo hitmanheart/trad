@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from config.unified_config_v2 import get_risk_management_config
+from zservices.governance.manual_review_ack_service import is_acknowledged
+from zservices.governance.manual_review_item_ids import paper_risk_management_promotion_item_id
 
 RUNTIME_DIR = Path("runtime_data")
 ACTIVE_DIR = RUNTIME_DIR / "paper_active"
@@ -32,7 +34,7 @@ CONFIG_PATH = Path("config/system/paper_risk_management_promotion_config.json")
 
 
 def _now_utc_iso() -> str:
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
@@ -273,14 +275,49 @@ def maybe_apply_paper_risk_management_promotion(
     }
 
     out["status"] = "applied" if write else "dry_run"
+    # Step-2 强流程（paper-only）：必须人工 ack 才允许写入 paper_active overrides。
+    window_end = str(out["inputs"].get("window_end") or "unknown")
+    item_id = paper_risk_management_promotion_item_id(window_end=window_end)
+    acked = bool(is_acknowledged(item_id=item_id))
+    out["manual_review"] = {
+        "required": True,
+        "item_id": str(item_id),
+        "acked": bool(acked),
+        "ack_service_ssot": "runtime_data/manual_review_ack.json",
+    }
+    out["proposed"] = {
+        "active_override_path": str(active_p).replace("\\", "/"),
+        "params": dict(params),
+        "tier": tier,
+    }
+    if not acked:
+        out["status"] = "pending_review"
+        out["decision"]["apply"] = False
+        out["decision"]["reason"] = "awaiting_manual_ack"
+        if write:
+            _atomic_write_json(state_p, out)
+            try:
+                HIST_DIR.mkdir(parents=True, exist_ok=True)
+                suffix = window_end.replace(":", "_")
+                hist = HIST_DIR / f"{suffix}_{out['run_id']}_paper_risk_management_promotion_pending.json"
+                hist_payload = dict(out)
+                hist_payload["active_override_snapshot"] = active_payload
+                _atomic_write_json(hist, hist_payload)
+                out["artifacts"]["history"] = str(hist).replace("\\", "/")
+            except Exception:
+                pass
+        return out
+
     if write:
         _atomic_write_json(active_p, active_payload)
         _atomic_write_json(state_p, out)
         try:
             HIST_DIR.mkdir(parents=True, exist_ok=True)
-            suffix = str(out["inputs"].get("window_end") or "unknown")
+            suffix = window_end.replace(":", "_")
             hist = HIST_DIR / f"{suffix}_{out['run_id']}_paper_risk_management_promotion.json"
-            _atomic_write_json(hist, out)
+            hist_payload = dict(out)
+            hist_payload["active_override_snapshot"] = active_payload
+            _atomic_write_json(hist, hist_payload)
             out["artifacts"]["history"] = str(hist).replace("\\", "/")
         except Exception:
             pass

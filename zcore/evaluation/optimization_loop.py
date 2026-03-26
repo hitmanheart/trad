@@ -1,13 +1,12 @@
 # g:\gp\trad\core\evaluation\optimization_loop.py
 
+import logging
 from typing import Any
 
-from share.di import get_global_registry
-from share.interfaces import ILogger
 from zcore.evaluation.dynamic_parameter_adjuster import DynamicParameterAdjuster
 from zcore.evaluation.feedback_analyzer import FeedbackAnalyzer
 
-logger = get_global_registry().get_service(ILogger)
+logger = logging.getLogger(__name__)
 
 
 class OptimizationLoop:

@@ -1,0 +1,143 @@
+"""
+文件路径：tests/unit/test_tradability_snapshot_loaders_cache.py
+文件名：test_tradability_snapshot_loaders_cache.py
+文件职责：
+- 验收 Backlog-1（不并行提速）里的两类低风险优化：
+  1) 交易日快照 loader 的进程内缓存（避免重复读 CSV）
+  2) UnifiedTrainingEvaluator 内 backtest engine 复用（避免热路径反复 new）
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+
+def _write_text(p: Path, text: str) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_tradability_snapshot_loaders_cached(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # Isolate SSOT paths to tmp (avoid touching real trad_data).
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TESTING", "true")
+
+    from share.utils import tradability_snapshot_loaders as l
+
+    l.clear_tradability_snapshot_loader_caches()
+
+    trade_date = "20260102"
+    raw_root = tmp_path / "test_unified" / "raw"
+
+    limit_fp = raw_root / "stock" / "stk_limit" / "daily" / f"{trade_date}_stk_limit.csv"
+    _write_text(limit_fp, "symbol,up_limit,down_limit\n000001.SZ,11.0,9.0\n")
+
+    suspend_fp = raw_root / "stock" / "suspend" / "daily" / f"{trade_date}_suspend.csv"
+    _write_text(suspend_fp, "symbol\n000001.SZ\n")
+
+    # Count pd.read_csv calls to confirm caching works.
+    calls: dict[str, int] = {"n": 0}
+    orig_read_csv = l.pd.read_csv
+
+    def _counting_read_csv(*args, **kwargs):
+        calls["n"] += 1
+        return orig_read_csv(*args, **kwargs)
+
+    monkeypatch.setattr(l.pd, "read_csv", _counting_read_csv)
+
+    out1 = l.load_stk_limit_snapshot(trade_date)
+    out2 = l.load_stk_limit_snapshot(trade_date)
+    assert out1 == out2
+    assert out1.get("000001.SZ", {}).get("up_limit") == 11.0
+
+    sus1 = l.load_suspend_snapshot(trade_date)
+    sus2 = l.load_suspend_snapshot(trade_date)
+    assert sus1 == sus2
+    assert "000001.SZ" in sus1
+
+    # First call reads two CSVs (limit + suspend). Second call hits cache.
+    assert calls["n"] == 2
+
+
+def test_tradability_snapshot_loaders_cache_key_includes_raw_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("TESTING", "true")
+
+    from share.utils import tradability_snapshot_loaders as l
+
+    l.clear_tradability_snapshot_loader_caches()
+
+    trade_date = "20260102"
+
+    calls: dict[str, int] = {"n": 0}
+    orig_read_csv = l.pd.read_csv
+
+    def _counting_read_csv(*args, **kwargs):
+        calls["n"] += 1
+        return orig_read_csv(*args, **kwargs)
+
+    monkeypatch.setattr(l.pd, "read_csv", _counting_read_csv)
+
+    # raw_root A
+    root_a = tmp_path / "A"
+    monkeypatch.setenv("TRAD_DATA_DIR", str(root_a))
+    raw_a = root_a / "test_unified" / "raw"
+    limit_fp_a = raw_a / "stock" / "stk_limit" / "daily" / f"{trade_date}_stk_limit.csv"
+    _write_text(limit_fp_a, "symbol,up_limit,down_limit\n000001.SZ,11.0,9.0\n")
+    out_a = l.load_stk_limit_snapshot(trade_date)
+    assert out_a.get("000001.SZ", {}).get("up_limit") == 11.0
+
+    # raw_root B (same date, different data root) -> must NOT reuse cache from A.
+    root_b = tmp_path / "B"
+    monkeypatch.setenv("TRAD_DATA_DIR", str(root_b))
+    raw_b = root_b / "test_unified" / "raw"
+    limit_fp_b = raw_b / "stock" / "stk_limit" / "daily" / f"{trade_date}_stk_limit.csv"
+    _write_text(limit_fp_b, "symbol,up_limit,down_limit\n000001.SZ,12.0,8.0\n")
+    out_b = l.load_stk_limit_snapshot(trade_date)
+    assert out_b.get("000001.SZ", {}).get("up_limit") == 12.0
+
+    # We read two different files across two roots => two read_csv calls.
+    assert calls["n"] == 2
+
+
+def test_unified_training_evaluator_reuses_backtest_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Patch BacktestEngine to count instantiations without doing any real IO.
+    import backtest.engine.backtest_engine as be
+
+    class _CountingBacktestEngine:
+        created = 0
+
+        def __init__(self) -> None:
+            type(self).created += 1
+
+        def run_backtest(self, *args, **kwargs):
+            return {"engine": "real_daily_backtest", "config_snapshot": {}}
+
+    monkeypatch.setattr(be, "BacktestEngine", _CountingBacktestEngine)
+
+    from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
+    from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
+    from share.contracts.unified_evaluator_schema import PerformanceMetrics
+    from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
+
+    ue = UnifiedTrainingEvaluator()
+
+    # Avoid depending on real metrics computation; we only test engine reuse wiring.
+    monkeypatch.setattr(ue, "_calculate_real_metrics", lambda raw: PerformanceMetrics())
+
+    cfg = EvaluationConfig(
+        evaluator_type=EvaluatorType.BACKTEST,
+        evaluation_mode=EvaluationMode.BACKTEST,
+        symbol="000001.SZ",
+        start_date="2026-01-01",
+        end_date="2026-02-01",
+    )
+    req = EvaluationRequest(config=cfg, strategy_instance=None)
+
+    ue.evaluate(req)
+    ue.evaluate(req)
+
+    assert _CountingBacktestEngine.created == 1

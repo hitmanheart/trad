@@ -9,19 +9,23 @@
 import logging
 from datetime import datetime
 from typing import Any, Protocol
+from uuid import uuid4
 
 import numpy as np
 
-from share.di import get_global_registry
-from share.interfaces import IAuditService, ILogger
+logger = logging.getLogger(__name__)
+
+
+def _generate_trace_id() -> str:
+    # Local trace id generator to avoid hard dependency on share.di (being retired).
+    return uuid4().hex
 
 # 向后兼容导入
 from share.types.performance_types import EvaluationMetric
 from zcore.evaluation import compute_trading_fitness
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
-logger = get_global_registry().get_service(ILogger)
-audit_service = get_global_registry().get_service(IAuditService)
+# NOTE: share.di is being retired. This module must remain usable without global registry lookups.
 
 
 # 注意：EvaluationMetric 已迁移到 share.types.performance_types
@@ -54,7 +58,7 @@ class EvaluationResult:
         self.metrics = metrics
         self.metadata = metadata or {}
         self.timestamp = timestamp or datetime.now()
-        self.trace_id = audit_service.generate_trace_id()
+        self.trace_id = _generate_trace_id()
 
     def get_score(self, metric: str | EvaluationMetric) -> float | None:
         """获取指定指标的分数"""
@@ -151,7 +155,7 @@ class TrainingEvaluator(UnifiedBaseManager):
 
         """
         if model_id is None:
-            model_id = f"model_{audit_service.generate_trace_id()}"
+            model_id = f"model_{_generate_trace_id()}"
 
         if metrics is None:
             metrics = self._default_metrics

@@ -38,3 +38,36 @@ def test_resolve_candidate_generation_config_for_trader_merges_default_and_speci
 
     # 不应修改输入 dict
     assert base["score_field"] == "avg_amount_60d"
+
+
+def test_generate_candidates_by_trader_exposes_role_contract_diagnostics() -> None:
+    import pandas as pd
+
+    from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
+    from zservices.trading.candidate_generation_service import generate_candidates_by_trader
+
+    request = CandidateGenerationRequest(
+        as_of_date="2026-03-24",
+        universe_symbols=["000001.SZ", "000002.SZ"],
+        trader_types=["opportunistic", "explorer"],
+        max_candidates_by_trader={"opportunistic": 2, "explorer": 2},
+    )
+    stock_pool = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ", "000002.SZ"],
+            "avg_amount_60d": [1000.0, 1000.0],
+            "float_mv_billion": [20.0, 20.0],
+            "return_20d": [0.18, -0.12],
+            "volatility_20d": [0.30, 0.30],
+        }
+    )
+
+    result = generate_candidates_by_trader(request, stock_pool=stock_pool, config={})
+    per_trader = result.diagnostics["per_trader"]
+
+    assert per_trader["opportunistic"]["role_contract_version"] == "controlled_offensive_v1"
+    assert "受控进攻" in per_trader["opportunistic"]["role_identity"]
+    assert "return_20d(asymmetric_positive_preference)" in per_trader["opportunistic"]["divergence_seed_fields"]
+    assert per_trader["explorer"]["role_contract_version"] == "explorer_discovery_v1"
+    assert "探索发现" in per_trader["explorer"]["role_identity"]
+    assert "return_20d(reversal_bias)" in per_trader["explorer"]["divergence_seed_fields"]

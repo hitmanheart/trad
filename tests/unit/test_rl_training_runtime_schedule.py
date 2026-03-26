@@ -1,0 +1,127 @@
+from zservices.training.rl_training_runtime_schedule import (
+    build_continue_overrides_from_candidate_reports,
+    build_repeat_candidate_report_from_training_result,
+    build_repeat_search_reuse_diagnostics,
+    build_repeat_search_signature,
+    merge_best_repeat_candidate_reports,
+)
+
+
+def test_build_repeat_candidate_report_from_training_result_reads_compare_fields() -> None:
+    result = {
+        "artifact_id": "artifact_1",
+        "manifest_path": "/tmp/manifest_1.json",
+        "promotion_decision": {
+            "challenger_compare_score": 0.42,
+        },
+        "metrics": {
+            "compare": {
+                "challenger_summary": {
+                    "quality_gate_passed": True,
+                    "evidence_gate_passed": True,
+                    "profitability_mean": 0.12,
+                    "profitability_after_fee": 0.09,
+                    "max_drawdown_mean": -0.08,
+                }
+            }
+        },
+    }
+
+    out = build_repeat_candidate_report_from_training_result(trader_type="stable", result=result)
+
+    assert out["artifact_id"] == "artifact_1"
+    assert out["manifest_path"] == "/tmp/manifest_1.json"
+    assert out["quality_gate_passed"] is True
+    assert out["evidence_gate_passed"] is True
+    assert out["compare_score"] == 0.42
+    assert out["metrics"]["profitability_after_fee"] == 0.09
+
+
+def test_merge_best_repeat_candidate_reports_prefers_higher_score() -> None:
+    current = {
+        "stable": {
+            "artifact_id": "artifact_old",
+            "manifest_path": "/tmp/old.json",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "compare_score": 0.31,
+            "metrics": {"profitability_after_fee": 0.05, "profitability_mean": 0.08, "max_drawdown_mean": -0.10},
+        }
+    }
+    candidate = {
+        "stable": {
+            "artifact_id": "artifact_new",
+            "manifest_path": "/tmp/new.json",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "compare_score": 0.47,
+            "metrics": {"profitability_after_fee": 0.07, "profitability_mean": 0.10, "max_drawdown_mean": -0.09},
+        }
+    }
+
+    merged = merge_best_repeat_candidate_reports(current_best=current, candidate_reports=candidate)
+
+    assert merged["stable"]["artifact_id"] == "artifact_new"
+    assert merged["stable"]["continue_source_label"] == "repeat_best_so_far"
+
+
+def test_build_continue_overrides_from_candidate_reports_reads_artifact_and_manifest() -> None:
+    overrides = build_continue_overrides_from_candidate_reports(
+        trader_reports={
+            "trend": {
+                "run_id": "rl_trend_repeat_1",
+                "artifact_id": "artifact_trend",
+                "manifest_path": "/tmp/trend.json",
+                "continue_source_label": "formal_repeat_best_so_far",
+            }
+        },
+        repeat_selection_mode="same_pool",
+    )
+
+    assert overrides["trend"]["force_continue_artifact_id"] == "artifact_trend"
+    assert overrides["trend"]["force_continue_manifest_path"] == "/tmp/trend.json"
+    assert overrides["trend"]["force_continue_source"] == "formal_repeat_best_so_far"
+    assert overrides["trend"]["repeat_selection_mode"] == "same_pool"
+    assert overrides["trend"]["selection_reuse_run_id"] == "rl_trend_repeat_1"
+    assert overrides["trend"]["selection_reuse_required"] is True
+
+
+def test_build_repeat_search_reuse_diagnostics_flags_duplicate_signature() -> None:
+    signature = build_repeat_search_signature(
+        repeat_seed=42,
+        continue_overrides={
+            "explorer": {
+                "force_continue_artifact_id": "artifact_a",
+                "selection_reuse_run_id": "rl_explorer_repeat_1",
+            }
+        },
+        repeat_selection_mode="same_pool",
+    )
+    out = build_repeat_search_reuse_diagnostics(
+        repeat_reports=[
+            {"repeat_index": 1, "seed": 42, "search_signature": signature},
+            {"repeat_index": 2, "seed": 42, "search_signature": signature},
+        ]
+    )
+
+    assert out["status"] == "warning"
+    assert out["duplicate_signature_count"] == 1
+    assert out["duplicate_signatures"][0]["first_seen_repeat_index"] == 1
+    assert out["duplicate_signatures"][0]["repeated_repeat_index"] == 2
+
+
+def test_build_repeat_search_signature_tracks_selection_mode_and_reuse_run_id() -> None:
+    out = build_repeat_search_signature(
+        repeat_seed=43,
+        continue_overrides={
+            "stable": {
+                "force_continue_artifact_id": "artifact_stable",
+                "selection_reuse_run_id": "rl_stable_repeat_1",
+            }
+        },
+        repeat_selection_mode="same_pool",
+    )
+
+    assert out["repeat_seed"] == 43
+    assert out["repeat_selection_mode"] == "same_pool"
+    assert out["selection_reuse_run_ids"] == {"stable": "rl_stable_repeat_1"}

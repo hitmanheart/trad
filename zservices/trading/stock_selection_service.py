@@ -7,6 +7,7 @@ from typing import Any
 import pandas as pd
 
 from share.contracts.stock_selection_contracts import StockSelectionRequest, StockSelectionResult
+from share.utils.tradability_checks import check_tradability_from_snapshot
 
 
 def build_stock_selection_request(
@@ -172,6 +173,10 @@ def filter_universe_tradable_as_of_snapshot(
     as_of_date: str,
     universe: list[str],
     market_snapshot: pd.DataFrame,
+    suspended: set[str] | None = None,
+    stk_limit: dict[str, dict[str, float]] | None = None,
+    side: str = "buy",
+    price_field: str = "open",
 ) -> tuple[list[str], dict[str, Any]]:
     """Filter out non-tradable symbols on as_of_date based on the local market snapshot.
 
@@ -213,40 +218,19 @@ def filter_universe_tradable_as_of_snapshot(
 
     excluded: dict[str, str] = {}
     for sym in uni:
-        if sym not in market_snapshot.index:
-            excluded[sym] = "missing_bar_as_of"
-            continue
-        try:
-            row = market_snapshot.loc[sym]
-        except Exception:
-            excluded[sym] = "row_access_error"
-            continue
-        # If snapshot provides per-symbol bar_date, require it matches as_of_date.
-        # This prevents stale bars (e.g., last available trade date < as_of_date) from being treated as tradable.
-        try:
-            if "bar_date" in cols:
-                bd = row.get("bar_date") if hasattr(row, "get") else None
-                bd_s = str(bd or "").strip()
-                if bd_s and bd_s != str(as_of_date):
-                    excluded[sym] = "stale_bar_date"
-                    continue
-        except Exception:
-            # Defensive: if bar_date access fails, do not mass-exclude.
-            pass
-        try:
-            vol = float(row.get("volume", 0.0) if hasattr(row, "get") else 0.0)
-        except Exception:
-            vol = 0.0
-        if vol <= 0.0:
-            excluded[sym] = "non_positive_volume"
-            continue
-        try:
-            close = float(row.get("close", 0.0) if hasattr(row, "get") else 0.0)
-        except Exception:
-            close = 0.0
-        if close <= 0.0:
-            excluded[sym] = "non_positive_close"
-            continue
+        chk = check_tradability_from_snapshot(
+            symbol=sym,
+            as_of_date=str(as_of_date),
+            market_snapshot=market_snapshot,
+            suspended=suspended,
+            stk_limit=stk_limit,
+            side="sell" if str(side).lower() == "sell" else "buy",
+            price_field=str(price_field or "open"),
+            require_bar_date_match=True,
+        )
+        if not chk.is_tradable:
+            # 仅记录首个 reason 作为主原因（其余原因仍可通过 details/reasons 落盘复现）。
+            excluded[sym] = str(chk.reasons[0] if chk.reasons else "not_tradable")
 
     kept = [s for s in uni if s not in excluded]
     counts: dict[str, int] = {}

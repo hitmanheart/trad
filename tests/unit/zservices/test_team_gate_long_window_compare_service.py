@@ -1,0 +1,503 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+
+def test_team_gate_long_window_compare_service_preset_enables_opportunistic_held_add_experiment_flag(tmp_path) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    snap = tmp_path / "2026-03-11_stock_selection_by_trader.json"
+    snap.write_text("{}", encoding="utf-8")
+
+    plan_inputs = m._mk_plan_inputs_for_snapshot(
+        snap,
+        trader_type="opportunistic",
+        request_preset="opportunistic_held_add_c2",
+    )
+
+    assert ((plan_inputs.get("opportunistic") or {}).get("candidate_pool") or {}).get("stock_selection_snapshot_paths", {}).get("runtime_history")
+    assert (((plan_inputs.get("default") or {}).get("portfolio_context") or {}).get("experiment_flags") or {}).get("opportunistic_held_add") is True
+
+
+def test_team_gate_long_window_compare_service_writes_final_summary(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.setattr(m, "_resolve_local_stock_daily_end_date", lambda: "2026-03-06")
+    monkeypatch.setattr(
+        m,
+        "_ensure_trading_days",
+        lambda *, start_date, end_date: ["2026-03-03", "2026-03-04", "2026-03-05", "2026-03-06"],
+    )
+    monkeypatch.setattr(m, "_migrate_snapshots_to_v2", lambda **kwargs: {"status": "ok"})
+    monkeypatch.setattr(m, "_replay_stock_selection_history_for_days", lambda **kwargs: {"status": "ok", "days": 4})
+    monkeypatch.setattr(m, "_generate_per_trader_plans", lambda **kwargs: {"status": "ok", "written_days": 4})
+    monkeypatch.setattr(
+        m,
+        "_generate_offline_eval_and_policy",
+        lambda **kwargs: (tmp_path / "offline_eval_last.json", tmp_path / "policy_last.json"),
+    )
+    monkeypatch.setattr(
+        m,
+        "_generate_default_plans_for_days",
+        lambda **kwargs: {"status": "ok", "mode": kwargs.get("mode"), "counts": {"written": 1}},
+    )
+
+    def _fake_paper(**kwargs):
+        out_path = Path(kwargs["out_path"])
+        payload = {
+            "status": "ok",
+            "result": {
+                "metrics_basic": {
+                    "final_value": 101000.0 if "apply" in out_path.name else 100500.0,
+                    "total_return": 0.01 if "apply" in out_path.name else 0.005,
+                    "max_drawdown": -0.03,
+                    "trade_count": 12,
+                }
+            },
+        }
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+        return payload
+
+    monkeypatch.setattr(m, "_paper_trading_replay", _fake_paper)
+
+    summary = m.generate_team_gate_long_window_compare_report(
+        sandbox_root=str(tmp_path / "sandbox"),
+        months=1,
+        end_date="2026-03-06",
+        update_every_trading_days=2,
+        warmup_trading_days=1,
+        trader_types=["stable", "trend"],
+        request_id="req_summary_1",
+        request_source="cli:team_gate_long_window_compare",
+    )
+
+    final_summary_path = tmp_path / "sandbox" / "runtime_data" / "experiments" / "team_gate_apply_18m" / "final_summary.json"
+    assert final_summary_path.exists()
+    assert summary.get("status") == "ok"
+    assert summary.get("results", {}).get("diff", {}).get("total_return_delta") == 0.005
+
+    payload = json.loads(final_summary_path.read_text(encoding="utf-8"))
+    assert payload.get("artifacts", {}).get("final_summary_path")
+    assert payload.get("inputs", {}).get("request_id") == "req_summary_1"
+    assert payload.get("inputs", {}).get("request_source") == "cli:team_gate_long_window_compare"
+    assert payload.get("results", {}).get("apply", {}).get("final_value") == 101000.0
+    assert (((payload.get("results") or {}).get("execution_profile") or {}).get("profile_name") or "") == "publish_compare"
+
+
+def test_team_gate_long_window_compare_service_capability_profile_runs_apply_only(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.setattr(m, "_resolve_local_stock_daily_end_date", lambda: "2026-03-06")
+    monkeypatch.setattr(
+        m,
+        "_ensure_trading_days",
+        lambda *, start_date, end_date: ["2026-03-03", "2026-03-04", "2026-03-05", "2026-03-06"],
+    )
+    monkeypatch.setattr(m, "_migrate_snapshots_to_v2", lambda **kwargs: {"status": "ok"})
+    monkeypatch.setattr(m, "_replay_stock_selection_history_for_days", lambda **kwargs: {"status": "ok", "days": len(kwargs.get("trading_days") or [])})
+    plan_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        m,
+        "_generate_per_trader_plans",
+        lambda **kwargs: plan_calls.append({"trader_types": list(kwargs.get("trader_types") or [])}) or {"status": "ok", "written_days": 4},
+    )
+    window_calls: list[str] = []
+    monkeypatch.setattr(
+        m,
+        "_generate_offline_eval_and_policy",
+        lambda **kwargs: window_calls.append(str(kwargs.get("window_end"))) or (tmp_path / "offline_eval_last.json", tmp_path / "policy_last.json"),
+    )
+    default_modes: list[str] = []
+    monkeypatch.setattr(
+        m,
+        "_generate_default_plans_for_days",
+        lambda **kwargs: default_modes.append(str(kwargs.get("mode"))) or {"status": "ok", "mode": kwargs.get("mode"), "counts": {"written": 1}},
+    )
+
+    def _fake_paper(**kwargs):
+        out_path = Path(kwargs["out_path"])
+        payload = {
+            "status": "ok",
+            "result": {
+                "metrics_basic": {
+                    "final_value": 101000.0,
+                    "total_return": 0.01,
+                    "max_drawdown": -0.03,
+                    "trade_count": 12,
+                }
+            },
+        }
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return payload
+
+    monkeypatch.setattr(m, "_paper_trading_replay", _fake_paper)
+
+    summary = m.generate_team_gate_long_window_compare_report(
+        sandbox_root=str(tmp_path / "sandbox"),
+        months=1,
+        end_date="2026-03-06",
+        update_every_trading_days=2,
+        warmup_trading_days=1,
+        trader_types=["stable", "trend", "opportunistic"],
+        request_purpose="opportunistic_held_add_c2",
+        request_preset="opportunistic_held_add_c2",
+    )
+
+    assert summary.get("status") == "ok"
+    assert plan_calls[0]["trader_types"] == ["opportunistic"]
+    assert window_calls == ["2026-03-06"]
+    assert default_modes == ["apply"]
+    assert (((summary.get("results") or {}).get("execution_profile") or {}).get("profile_name") or "") == "capability_validation"
+    assert (((summary.get("results") or {}).get("diff") or {}).get("compare_mode") or "") == "apply_only"
+    assert (((summary.get("results") or {}).get("off") or {}).get("status") or "") == "skipped_compare_not_requested"
+
+
+def test_team_gate_long_window_compare_service_supports_summary_only_partial(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.chdir(tmp_path)
+    exp_root = tmp_path / "sandbox" / "runtime_data" / "experiments" / "team_gate_apply_18m"
+    progress_dir = exp_root / "progress"
+    snapshot_dir = exp_root / "stock_selection_history"
+    plan_dir = exp_root / "reports" / "trader_plans_traders" / "2026-03-06"
+    progress_dir.mkdir(parents=True, exist_ok=True)
+    snapshot_dir.mkdir(parents=True, exist_ok=True)
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (progress_dir / "01_replay_stock_selection_history.json").write_text(
+        json.dumps({"stage": "replay_stock_selection_history", "generated_at": "2026-03-12T01:00:00Z", "result": {"counts": {"days": 4}, "status": "ok"}}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    (snapshot_dir / "2026-03-06_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+    (plan_dir / "trading_plan_opportunistic.json").write_text("{}", encoding="utf-8")
+
+    summary = m.generate_team_gate_long_window_compare_report(
+        sandbox_root=str(tmp_path / "sandbox"),
+        end_date="2026-03-06",
+        trader_types=["opportunistic"],
+        mode="summary_only",
+        reuse_existing_artifacts=True,
+        request_preset="opportunistic_held_add_c2",
+    )
+
+    final_summary_path = exp_root / "final_summary.json"
+    assert final_summary_path.exists()
+    assert summary.get("status") == "partial"
+    assert summary.get("inputs", {}).get("mode") == "summary_only"
+    partial = ((summary.get("results") or {}).get("summary_only") or {})
+    assert partial.get("stock_selection_snapshot_count") == 1
+    assert partial.get("trader_plan_file_count") == 1
+
+
+def test_team_gate_long_window_compare_service_supports_decision_fast(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.chdir(tmp_path)
+    runtime_dir = tmp_path / "runtime_data"
+    reports_dir = tmp_path / "reports" / "trader_plans" / "2026-03-07"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+
+    (runtime_dir / "trading_plan_offline_eval_last.json").write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-03-12T01:00:00Z",
+                "window_end": "2026-03-07",
+                "results": {
+                    "opportunistic__60": {
+                        "window_end": "2026-03-07",
+                        "plan_coverage_ratio": 1.0,
+                        "candidate": {
+                            "metrics": {
+                                "success": True,
+                                "total_return": 0.08,
+                                "max_drawdown": -0.05,
+                                "sharpe_ratio": 1.2,
+                                "win_rate": 0.6,
+                                "profit_factor": 1.5,
+                            },
+                            "execution_diagnostics": {"cost": {"turnover": 0.2}},
+                        },
+                        "baselines": {
+                            "equal_weight": {
+                                "metrics": {
+                                    "success": True,
+                                    "total_return": 0.03,
+                                }
+                            }
+                        },
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (runtime_dir / "promotion_evidence_last.json").write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-03-12T01:10:00Z",
+                "opportunistic_held_add_gate": {
+                    "gate_decision": "defer",
+                    "project_compare_status": "insufficient_compare_windows",
+                    "project_compare_ready_windows": 2,
+                    "project_compare_positive_delta_windows": 1,
+                    "gate_headline": "机会席位 当前可继续观察",
+                },
+                "recommendation": {
+                    "decision": "propose_pause_and_investigate",
+                    "reason": "profitability_gate_failed",
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (runtime_dir / "paper_trading_last.json").write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "window_end": "2026-03-07",
+                "plan_coverage_ratio": 1.0,
+                "result": {
+                    "metrics_basic": {
+                        "final_value": 108000.0,
+                        "total_return": 0.08,
+                        "max_drawdown": -0.06,
+                        "trade_count": 12,
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (reports_dir / "trading_plan_default.json").write_text(
+        json.dumps(
+            {
+                "diagnostics": {
+                    "phase25_verify_summary": {
+                        "offline_eval_verify_summary": {
+                            "by_trader": {
+                                "opportunistic": {
+                                    "business_readout": {
+                                        "headline": "机会席位 在 60 交易日窗口内暂时跑赢 equal_weight",
+                                        "note": "C2多窗=多窗口对照仍不足，但当前收益为正",
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    summary = m.generate_team_gate_long_window_compare_report(
+        sandbox_root=str(tmp_path / "sandbox"),
+        end_date="2026-03-07",
+        trader_types=["opportunistic"],
+        mode="decision_fast",
+        resume=True,
+        reuse_existing_artifacts=True,
+        request_id="req_fast_1",
+        request_preset="opportunistic_held_add_c2",
+    )
+
+    final_summary_path = tmp_path / "sandbox" / "runtime_data" / "experiments" / "team_gate_apply_18m" / "final_summary.json"
+    assert final_summary_path.exists()
+    assert summary.get("status") == "decision_fast"
+    assert summary.get("inputs", {}).get("request_id") == "req_fast_1"
+    assert summary.get("inputs", {}).get("mode") == "decision_fast"
+    decision_fast = ((summary.get("results") or {}).get("decision_fast") or {})
+    assert decision_fast.get("focus_trader") == "opportunistic"
+    assert decision_fast.get("recommendation") == "continue_observe"
+    assert (((decision_fast.get("offline_eval_verify") or {}).get("business_readout") or {}).get("headline") or "") == "机会席位 在 60 交易日窗口内暂时跑赢 equal_weight"
+    assert (((decision_fast.get("phase25_by_trader") or {}).get("note")) or "") == "C2多窗=多窗口对照仍不足，但当前收益为正"
+    assert ((summary.get("results") or {}).get("summary_headline") or "") == "机会席位 当前可继续观察"
+    assert "C2多窗=多窗口对照仍不足，但当前收益为正" in str((summary.get("results") or {}).get("summary_note") or "")
+    assert ((summary.get("results") or {}).get("decision") or "") == "continue_observe"
+    promotion_compare = (summary.get("results") or {}).get("promotion_compare") or {}
+    assert promotion_compare.get("project_compare_positive_delta_windows") == 1
+    assert promotion_compare.get("project_compare_positive_windows") == 1
+
+
+def test_team_gate_long_window_compare_service_resume_backfills_request_identity_on_existing_full_summary(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.chdir(tmp_path)
+    sandbox = tmp_path / "sandbox"
+    final_summary_path = sandbox / "runtime_data" / "experiments" / "team_gate_apply_18m" / "final_summary.json"
+    final_summary_path.parent.mkdir(parents=True, exist_ok=True)
+    final_summary_path.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "inputs": {
+                    "mode": "full_research",
+                    "resume": False,
+                    "reuse_existing_artifacts": False,
+                    "request_id": None,
+                    "request_source": None,
+                    "request_purpose": None,
+                    "request_preset": None,
+                },
+                "results": {"diff": {"total_return_delta": 0.01}},
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    summary = m.generate_team_gate_long_window_compare_report(
+        sandbox_root=str(sandbox),
+        months=1,
+        end_date="2026-03-07",
+        update_every_trading_days=5,
+        warmup_trading_days=20,
+        trader_types=["opportunistic"],
+        mode="full_research",
+        resume=True,
+        reuse_existing_artifacts=True,
+        request_id="req_resume_1",
+        request_source="cli:team_gate_long_window_compare:opportunistic_held_add_c2",
+        request_purpose="opportunistic_held_add_c2",
+        request_preset="opportunistic_held_add_c2",
+    )
+
+    assert summary.get("inputs", {}).get("request_id") == "req_resume_1"
+    assert summary.get("inputs", {}).get("request_source") == "cli:team_gate_long_window_compare:opportunistic_held_add_c2"
+    assert summary.get("inputs", {}).get("request_purpose") == "opportunistic_held_add_c2"
+    assert summary.get("inputs", {}).get("request_preset") == "opportunistic_held_add_c2"
+
+
+def test_team_gate_long_window_compare_service_resume_reuses_completed_stage_progress(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        m,
+        "_ensure_trading_days",
+        lambda *, start_date, end_date: ["2026-03-05", "2026-03-06"],
+    )
+
+    sandbox = tmp_path / "sandbox"
+    exp_root = sandbox / "runtime_data" / "experiments" / "team_gate_apply_18m"
+    progress_dir = exp_root / "progress"
+    snapshot_dir = exp_root / "stock_selection_history"
+    backup_dir = exp_root / "snapshot_backups"
+    trader_plan_dir = exp_root / "reports" / "trader_plans_traders"
+    offline_eval_dir = exp_root / "runtime_data" / "offline_eval"
+    policy_dir = exp_root / "runtime_data" / "policy"
+    paper_dir = exp_root / "runtime_data" / "paper"
+
+    for day in ["2026-03-05", "2026-03-06"]:
+        (snapshot_dir / f"{day}_stock_selection_by_trader.json").parent.mkdir(parents=True, exist_ok=True)
+        (snapshot_dir / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+        (backup_dir / f"{day}_stock_selection_by_trader.json").parent.mkdir(parents=True, exist_ok=True)
+        (backup_dir / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+        out_dir = trader_plan_dir / day
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "trading_plan_opportunistic.json").write_text("{}", encoding="utf-8")
+        (out_dir / "trading_plan_held_add_experiment_opportunistic.json").write_text("{}", encoding="utf-8")
+
+    replay_fp = m._fingerprint_payload(
+        {
+            "stage": "replay_stock_selection_history",
+            "trading_days": ["2026-03-05", "2026-03-06"],
+            "trader_types": ["opportunistic"],
+            "snapshot_out_dir": str(snapshot_dir).replace("\\", "/"),
+        }
+    )
+    migrate_fp = m._fingerprint_payload(
+        {
+            "stage": "migrate_snapshots_to_v2",
+            "snapshot_count": 2,
+            "snapshot_root": str(snapshot_dir).replace("\\", "/"),
+        }
+    )
+    trader_fp = m._fingerprint_payload(
+        {
+            "stage": "generate_per_trader_plans",
+            "trading_days": ["2026-03-05", "2026-03-06"],
+            "trader_types": ["opportunistic"],
+            "request_preset": "opportunistic_held_add_c2",
+            "plan_root": str(trader_plan_dir).replace("\\", "/"),
+        }
+    )
+
+    m._write_stage_progress(progress_dir / "01_replay_stock_selection_history.json", stage="replay_stock_selection_history", result={"status": "ok"}, stage_input_fingerprint=replay_fp)
+    m._write_stage_progress(progress_dir / "02_migrate_snapshots_to_v2.json", stage="migrate_snapshots_to_v2", result={"status": "ok"}, stage_input_fingerprint=migrate_fp)
+    m._write_stage_progress(progress_dir / "03_generate_per_trader_plans.json", stage="generate_per_trader_plans", result={"status": "ok"}, stage_input_fingerprint=trader_fp)
+
+    offline_eval_dir.mkdir(parents=True, exist_ok=True)
+    policy_dir.mkdir(parents=True, exist_ok=True)
+    offline_last = offline_eval_dir / "trading_plan_offline_eval_last.json"
+    policy_last = policy_dir / "market_env_trader_weight_policy_last.json"
+    offline_last.write_text("{}", encoding="utf-8")
+    policy_last.write_text("{}", encoding="utf-8")
+    offline_fp = m._fingerprint_payload(
+        {
+            "stage": "generate_offline_eval_and_policy",
+            "window_end": "2026-03-06",
+            "trader_types": ["opportunistic"],
+            "horizons": [5, 20, 60],
+            "plan_root_traders": str(trader_plan_dir).replace("\\", "/"),
+        }
+    )
+    m._write_stage_progress(
+        progress_dir / "04_generate_offline_eval_and_policy_2026-03-06.json",
+        stage="generate_offline_eval_and_policy",
+        result={"window_end": "2026-03-06"},
+        stage_input_fingerprint=offline_fp,
+        artifact_summary={
+            "offline_last_path": str(offline_last).replace("\\", "/"),
+            "policy_last_path": str(policy_last).replace("\\", "/"),
+        },
+    )
+
+    def _fake_default(**kwargs):
+        out_dir = Path(kwargs["plan_root_out"]) / "2026-03-06"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "trading_plan_default.json").write_text("{}", encoding="utf-8")
+        return {"status": "ok", "counts": {"written": 1}}
+
+    monkeypatch.setattr(m, "_generate_default_plans_for_days", _fake_default)
+    monkeypatch.setattr(m, "_replay_stock_selection_history_for_days", lambda **kwargs: (_ for _ in ()).throw(AssertionError("replay should be reused")))
+    monkeypatch.setattr(m, "_migrate_snapshots_to_v2", lambda **kwargs: (_ for _ in ()).throw(AssertionError("migrate should be reused")))
+    monkeypatch.setattr(m, "_generate_per_trader_plans", lambda **kwargs: (_ for _ in ()).throw(AssertionError("trader plans should be reused")))
+    monkeypatch.setattr(m, "_generate_offline_eval_and_policy", lambda **kwargs: (_ for _ in ()).throw(AssertionError("offline_eval should be reused")))
+
+    paper_dir.mkdir(parents=True, exist_ok=True)
+    out_apply = paper_dir / "paper_apply.json"
+    out_apply.write_text(json.dumps({"status": "ok", "result": {"metrics_basic": {"final_value": 101000.0, "total_return": 0.01, "max_drawdown": -0.01, "trade_count": 2}}}, ensure_ascii=False), encoding="utf-8")
+    apply_fp = m._fingerprint_payload({"stage": "paper_trading_replay", "mode": "apply", "plan_root": str((exp_root / "reports" / "trader_plans_apply")).replace("\\", "/"), "window_end": "2026-03-06", "horizon_trading_days": 2})
+    m._write_stage_progress(progress_dir / "07_paper_trading_replay_apply.json", stage="paper_trading_replay", result={"status": "ok"}, stage_input_fingerprint=apply_fp, artifact_summary={"out_path": str(out_apply).replace("\\", "/")})
+    monkeypatch.setattr(m, "_paper_trading_replay", lambda **kwargs: (_ for _ in ()).throw(AssertionError("paper replay should be reused")))
+
+    summary = m.generate_team_gate_long_window_compare_report(
+        sandbox_root=str(sandbox),
+        months=1,
+        end_date="2026-03-06",
+        update_every_trading_days=5,
+        warmup_trading_days=20,
+        trader_types=["opportunistic"],
+        mode="full_research",
+        resume=True,
+        reuse_existing_artifacts=True,
+        request_preset="opportunistic_held_add_c2",
+    )
+
+    assert summary.get("status") == "ok"
+    assert summary.get("results", {}).get("diff", {}).get("compare_mode") == "apply_only"
+    assert summary.get("progress", {}).get("replay_stock_selection_history", {}).get("reused_from_progress") is True
+    assert summary.get("progress", {}).get("generate_per_trader_plans", {}).get("reused_from_progress") is True

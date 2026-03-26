@@ -19,7 +19,6 @@ class SingletonResetMixin:
         "zservices.registry.service_registry_manager.ServiceRegistryManager",
         "zservices.system.background_service_manager.BackgroundServiceManager",
         "strategies.strategy_registry.StrategyRegistry",
-        "zinfra.di.service_locator.ServiceLocator",
         "zinfra.di.container.Container",
         "zinfra.mapping.unified_mapper.UnifiedMapper",
         "zservices.data.gap_analysis_service.GapAnalysisService",

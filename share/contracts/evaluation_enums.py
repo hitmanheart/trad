@@ -8,7 +8,6 @@ class EvaluatorType(Enum):
 
     SSOT = "ssot_evaluator"
     BACKTEST = "backtest_engine"
-    AUTOGEN = "autogen_evaluator"
     UNIFIED = "unified_evaluator"
     RL_UNIFIED = "rl_unified_evaluator"
 

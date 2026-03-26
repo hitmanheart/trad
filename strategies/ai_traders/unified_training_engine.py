@@ -16,10 +16,26 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import torch
-from stable_baselines3.common.base_class import BaseAlgorithm
-from torch import nn
-from torch.utils.data import DataLoader
+
+# torch / stable_baselines3 属于训练域可选依赖：
+# - 在“只跑交易计划生成/治理/CI 单测”的环境里可能缺失；
+# - 缺失时允许 import 通过（不阻断非训练链路），真正训练时再显式失败并提示安装依赖。
+try:  # pragma: no cover - optional external dependency
+    import torch  # type: ignore
+except Exception:  # pragma: no cover
+    torch = None  # type: ignore[assignment]
+
+try:  # pragma: no cover - optional external dependency
+    from stable_baselines3.common.base_class import BaseAlgorithm
+except Exception:  # pragma: no cover
+    BaseAlgorithm = Any  # type: ignore[assignment]
+
+try:  # pragma: no cover - optional external dependency
+    from torch import nn  # type: ignore
+    from torch.utils.data import DataLoader  # type: ignore
+except Exception:  # pragma: no cover
+    nn = None  # type: ignore[assignment]
+    DataLoader = Any  # type: ignore[assignment]
 
 from share.contracts.training_contracts import TrainingResult
 
@@ -34,7 +50,7 @@ logger = logging.getLogger(__name__)
 # Supervised training data can be provided either as torch DataLoaders or as
 # pre-split pandas DataFrames (some legacy engines return (features, labels)).
 SupervisedTrainingData = (
-    tuple[DataLoader[Any], DataLoader[Any]] | tuple[pd.DataFrame, pd.DataFrame]
+    tuple[Any, Any] | tuple[pd.DataFrame, pd.DataFrame]
 )
 
 

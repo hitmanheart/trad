@@ -1,0 +1,324 @@
+"""
+文件路径：zservices/training/rl_training_runtime_schedule.py
+文件名：rl_training_runtime_schedule.py
+文件职责：
+- 承载 `rl_training_runtime.py` 中与训练安排/重复轮次有关的纯 helper；
+- 保持主 runtime 文件作为正式入口；
+- 不直接参与模型训练或工件写入。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from share.utils.runtime_parse_utils import normalize_trader_type, safe_int, safe_str
+
+
+def normalize_training_schedule_mode(raw: Any) -> str:
+    mode = str(safe_str(raw)).lower()
+    if mode == "regression":
+        return "formal"
+    if mode in {"formal", "smoke"}:
+        return mode
+    return "formal"
+
+
+def resolve_training_repeat_runs(*, metadata: dict[str, Any] | None, mode: str | None = None) -> int:
+    meta = metadata if isinstance(metadata, dict) else {}
+    normalized_mode = normalize_training_schedule_mode(mode or meta.get("schedule_mode") or meta.get("mode"))
+    mode_key = f"{normalized_mode}_repeat_runs"
+    fallback = int(safe_int(meta.get("repeat_runs"), 1))
+    value = int(safe_int(meta.get(mode_key), fallback))
+    return max(1, min(16, int(value)))
+
+
+def resolve_training_repeat_seed_stride(metadata: dict[str, Any] | None) -> int:
+    meta = metadata if isinstance(metadata, dict) else {}
+    value = int(safe_int(meta.get("repeat_seed_stride"), 1))
+    return max(1, min(100_000, int(value)))
+
+
+def normalize_repeat_selection_mode(raw: Any) -> str:
+    mode = str(safe_str(raw)).strip().lower()
+    if mode in {"same_pool", "new_pool"}:
+        return mode
+    return "new_pool"
+
+
+def resolve_training_repeat_selection_mode(
+    *,
+    metadata: dict[str, Any] | None,
+    mode: str | None = None,
+    repeat_index: int | None = None,
+) -> str:
+    meta = metadata if isinstance(metadata, dict) else {}
+    normalized_mode = normalize_training_schedule_mode(mode or meta.get("schedule_mode") or meta.get("mode"))
+    if int(safe_int(repeat_index, 1)) <= 1:
+        return "new_pool"
+    mode_key = f"{normalized_mode}_repeat_selection_mode"
+    raw = meta.get(mode_key)
+    if raw is None:
+        raw = meta.get("repeat_selection_mode")
+    return normalize_repeat_selection_mode(raw)
+
+
+def build_training_schedule_arrangement_summary(
+    *,
+    trader_type: str,
+    mode: str,
+    repeat_runs: int,
+    repeat_seed_stride: int,
+    goal_summary: str = "",
+) -> str:
+    summary = (
+        f"训练安排={normalize_training_schedule_mode(mode)}×{int(repeat_runs)}轮"
+        f"｜seed步进={int(repeat_seed_stride)}"
+        f"｜trader={normalize_trader_type(trader_type)}"
+    )
+    goal = str(safe_str(goal_summary))
+    if goal:
+        summary = f"{summary}｜目标={goal}"
+    return summary
+
+
+def _coerce_float(v: Any) -> float | None:
+    try:
+        if v is None:
+            return None
+        return float(v)
+    except Exception:
+        return None
+
+
+def _extract_compare_summary(result: dict[str, Any] | None) -> dict[str, Any]:
+    payload = result if isinstance(result, dict) else {}
+    metrics = payload.get("metrics") if isinstance(payload.get("metrics"), dict) else {}
+    compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
+    challenger = compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
+    if challenger:
+        return dict(challenger)
+    promotion = payload.get("promotion_decision") if isinstance(payload.get("promotion_decision"), dict) else {}
+    fallback = (
+        promotion.get("challenger_compare_summary")
+        if isinstance(promotion.get("challenger_compare_summary"), dict)
+        else {}
+    )
+    return dict(fallback)
+
+
+def _read_manifest_metadata(manifest_path: str) -> dict[str, Any]:
+    raw = str(safe_str(manifest_path))
+    if not raw:
+        return {}
+    path = Path(raw)
+    if not path.exists() and raw.startswith("/app/"):
+        path = Path(raw[len("/app/") :])
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    meta = payload.get("metadata")
+    return dict(meta) if isinstance(meta, dict) else {}
+
+
+def build_repeat_candidate_report_from_training_result(
+    *,
+    trader_type: str,
+    result: dict[str, Any] | None,
+    continue_source_label: str = "repeat_previous_result",
+) -> dict[str, Any]:
+    payload = result if isinstance(result, dict) else {}
+    compare_summary = _extract_compare_summary(payload)
+    promotion = payload.get("promotion_decision") if isinstance(payload.get("promotion_decision"), dict) else {}
+    manifest_path = str(payload.get("manifest_path") or "")
+    manifest_meta = _read_manifest_metadata(manifest_path)
+    return {
+        "trader_type": str(normalize_trader_type(trader_type)),
+        "run_id": str(payload.get("run_id") or ""),
+        "artifact_id": str(payload.get("artifact_id") or ""),
+        "manifest_path": str(manifest_path),
+        "selection_artifact_path": str(manifest_meta.get("selection_artifact_path") or ""),
+        "selection_reuse_run_id": str(manifest_meta.get("selection_reuse_run_id") or ""),
+        "selection_reuse_summary_line": str(manifest_meta.get("selection_reuse_summary_line") or ""),
+        "quality_gate_passed": compare_summary.get("quality_gate_passed"),
+        "evidence_gate_passed": compare_summary.get("evidence_gate_passed"),
+        "compare_score": _coerce_float(promotion.get("challenger_compare_score")),
+        "continue_source_label": str(continue_source_label or "repeat_previous_result"),
+        "metrics": {
+            "profitability_mean": _coerce_float(compare_summary.get("profitability_mean")),
+            "risk_adjusted_return_mean": _coerce_float(compare_summary.get("risk_adjusted_return_mean")),
+            "max_drawdown_mean": _coerce_float(compare_summary.get("max_drawdown_mean")),
+            "trade_win_rate_mean": _coerce_float(compare_summary.get("trade_win_rate_mean")),
+            "turnover_cost_ratio": _coerce_float(compare_summary.get("turnover_cost_ratio")),
+            "profitability_after_fee": _coerce_float(compare_summary.get("profitability_after_fee")),
+        },
+    }
+
+
+def _rank_repeat_candidate_report(node: dict[str, Any]) -> tuple[int, int, int, float, float, float, float]:
+    metrics = node.get("metrics") if isinstance(node.get("metrics"), dict) else {}
+    compare_score = _coerce_float(node.get("compare_score"))
+    profitability_after_fee = _coerce_float(metrics.get("profitability_after_fee"))
+    profitability = _coerce_float(metrics.get("profitability_mean"))
+    max_drawdown = _coerce_float(metrics.get("max_drawdown_mean"))
+    return (
+        1 if bool(node.get("artifact_id")) and bool(node.get("manifest_path")) else 0,
+        1 if node.get("quality_gate_passed") is True else 0,
+        1 if node.get("evidence_gate_passed") is True else 0,
+        float(compare_score if compare_score is not None else float("-inf")),
+        float(profitability_after_fee if profitability_after_fee is not None else float("-inf")),
+        float(profitability if profitability is not None else float("-inf")),
+        float(max_drawdown if max_drawdown is not None else float("-inf")),
+    )
+
+
+def merge_best_repeat_candidate_reports(
+    *,
+    current_best: dict[str, dict[str, Any]],
+    candidate_reports: dict[str, dict[str, Any]],
+    best_source_label: str = "repeat_best_so_far",
+) -> dict[str, dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {str(k): dict(v) for k, v in current_best.items() if isinstance(v, dict)}
+    for trader, node in candidate_reports.items():
+        if not isinstance(node, dict):
+            continue
+        existing = merged.get(str(trader))
+        if not isinstance(existing, dict) or _rank_repeat_candidate_report(node) >= _rank_repeat_candidate_report(existing):
+            best_node = dict(node)
+            best_node["continue_source_label"] = str(best_source_label)
+            merged[str(trader)] = best_node
+    return merged
+
+
+def build_continue_overrides_from_candidate_reports(
+    *,
+    trader_reports: dict[str, dict[str, Any]],
+    repeat_selection_mode: str | None = None,
+) -> dict[str, dict[str, Any]]:
+    normalized_selection_mode = normalize_repeat_selection_mode(repeat_selection_mode)
+    overrides: dict[str, dict[str, Any]] = {}
+    for trader, node in trader_reports.items():
+        if not isinstance(node, dict):
+            continue
+        artifact_id = str(node.get("artifact_id") or "").strip()
+        manifest_path = str(node.get("manifest_path") or "").strip()
+        if not artifact_id or not manifest_path:
+            continue
+        overrides[str(trader)] = {
+            "force_continue_artifact_id": str(artifact_id),
+            "force_continue_manifest_path": str(manifest_path),
+            "force_continue_source": str(node.get("continue_source_label") or "repeat_previous_result"),
+            "repeat_selection_mode": str(normalized_selection_mode),
+        }
+        if normalized_selection_mode == "same_pool":
+            selection_artifact_path = str(node.get("selection_artifact_path") or "").strip()
+            selection_reuse_run_id = str(node.get("selection_reuse_run_id") or "").strip()
+            if not selection_reuse_run_id:
+                selection_reuse_run_id = str(node.get("run_id") or "").strip()
+            if selection_artifact_path:
+                overrides[str(trader)]["selection_artifact_path"] = str(selection_artifact_path)
+            if selection_reuse_run_id:
+                overrides[str(trader)]["selection_reuse_run_id"] = str(selection_reuse_run_id)
+            overrides[str(trader)]["selection_reuse_required"] = True
+    return overrides
+
+
+def build_repeat_search_signature(
+    *,
+    repeat_seed: int,
+    continue_overrides: dict[str, dict[str, Any]],
+    repeat_selection_mode: str | None = None,
+) -> dict[str, Any]:
+    artifact_map = {
+        str(trader): str((node or {}).get("force_continue_artifact_id") or "")
+        for trader, node in sorted((continue_overrides or {}).items())
+        if str((node or {}).get("force_continue_artifact_id") or "")
+    }
+    selection_reuse_map = {
+        str(trader): str((node or {}).get("selection_reuse_run_id") or "")
+        for trader, node in sorted((continue_overrides or {}).items())
+        if str((node or {}).get("selection_reuse_run_id") or "")
+    }
+    signature_core = {
+        "repeat_seed": int(repeat_seed),
+        "repeat_selection_mode": normalize_repeat_selection_mode(repeat_selection_mode),
+        "continue_override_artifacts": dict(artifact_map),
+        "selection_reuse_run_ids": dict(selection_reuse_map),
+    }
+    signature_key = json.dumps(signature_core, ensure_ascii=False, sort_keys=True)
+    return {
+        "repeat_seed": int(repeat_seed),
+        "repeat_selection_mode": normalize_repeat_selection_mode(repeat_selection_mode),
+        "continue_override_artifacts": dict(artifact_map),
+        "selection_reuse_run_ids": dict(selection_reuse_map),
+        "signature_key": str(signature_key),
+    }
+
+
+def build_repeat_search_reuse_diagnostics(
+    *,
+    repeat_reports: list[dict[str, Any]],
+) -> dict[str, Any]:
+    if not repeat_reports:
+        return {
+            "duplicate_signature_count": 0,
+            "duplicate_signatures": [],
+            "same_seed_repeat_groups": {},
+            "status": "ok",
+            "summary_line": "当前没有 repeat 级搜索签名可分析。",
+        }
+    seen: dict[str, int] = {}
+    duplicate_signatures: list[dict[str, Any]] = []
+    same_seed_groups: dict[str, list[int]] = {}
+    for node in repeat_reports:
+        signature = node.get("search_signature") if isinstance(node.get("search_signature"), dict) else {}
+        repeat_index = int(node.get("repeat_index") or 0)
+        repeat_seed = int(signature.get("repeat_seed") or node.get("seed") or 0)
+        same_seed_groups.setdefault(str(repeat_seed), []).append(repeat_index)
+        signature_key = str(signature.get("signature_key") or "")
+        if not signature_key:
+            continue
+        previous = seen.get(signature_key)
+        if previous is not None:
+            duplicate_signatures.append(
+                {
+                    "signature_key": str(signature_key),
+                    "first_seen_repeat_index": int(previous),
+                    "repeated_repeat_index": int(repeat_index),
+                    "repeat_seed": int(repeat_seed),
+                    "continue_override_artifacts": dict(signature.get("continue_override_artifacts") or {}),
+                }
+            )
+        else:
+            seen[signature_key] = repeat_index
+    repeated_seed_groups = {
+        seed: repeats
+        for seed, repeats in same_seed_groups.items()
+        if len(repeats) > 1
+    }
+    status = "warning" if duplicate_signatures else "ok"
+    if duplicate_signatures:
+        summary_line = (
+            f"检测到 {len(duplicate_signatures)} 组重复搜索签名；"
+            "人话：至少有若干 repeat 在同 seed + 同续训起点下重复搜索，需警惕结果机械重复。"
+        )
+    elif repeated_seed_groups:
+        summary_line = (
+            "存在重复 seed，但续训起点不完全相同；"
+            "人话：这不一定有问题，但后续分析时要确认是否真的走出了新轨迹。"
+        )
+    else:
+        summary_line = "本轮 repeats 的 seed/续训起点组合未见重复搜索签名。"
+    return {
+        "duplicate_signature_count": int(len(duplicate_signatures)),
+        "duplicate_signatures": list(duplicate_signatures),
+        "same_seed_repeat_groups": dict(repeated_seed_groups),
+        "status": status,
+        "summary_line": summary_line,
+    }

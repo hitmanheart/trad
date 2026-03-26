@@ -1,0 +1,1883 @@
+"""
+文件路径：zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py
+文件名：stock_selection_lgbm_ranker_ssot_dataset_service.py
+文件职责：
+- 从本地 SSOT（trad_data/unified/raw/stock/stock_daily/daily 的“按日快照”）重建历史截面训练样本；
+- 严格对齐阶段一标签口径（K1：open(t+1) -> open(t+1+5)，成本后）与可交易性过滤（filter_universe_tradable_as_of_snapshot）；
+- 输出为“按交易日分组”的 ranker 训练输入（每组一个交易日的截面样本），供 LGBMRanker 训练/验证/测试使用。
+
+设计约束（反脑裂）：
+- 不引入新数据源；只读本地 SSOT；
+ - 训练 split 规则由上游传入（遵守 `MY/fix-xuangu-2-archived-20260217.md` 的 K7 时间切分规则）；
+- relevance 编码策略由上游传入（避免在此处复制/分叉训练语义）。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+import math
+from collections import deque
+import time
+
+import numpy as np
+import pandas as pd
+
+from config.path_manager import PathManager
+from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
+from share.utils.stock_selection_supervised_features import (
+    build_ranker_label_from_window,
+    calc_max_intraday_drawdown,
+    neutralize_labels_by_industry,
+)
+from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
+from zservices.trading.stock_selection_service import filter_universe_tradable_as_of_snapshot
+
+
+def _yyyymmdd_to_iso(yyyymmdd: str) -> str:
+    s = str(yyyymmdd).strip().replace("-", "")
+    if len(s) < 8 or not s[:8].isdigit():
+        raise ValueError(f"invalid yyyymmdd: {yyyymmdd!r}")
+    y = s[:8]
+    return f"{y[:4]}-{y[4:6]}-{y[6:8]}"
+
+
+def _iso_to_yyyymmdd(iso: str) -> str:
+    s = str(iso).strip()
+    if len(s) >= 10 and s[4] == "-" and s[7] == "-":
+        return s.replace("-", "")[:8]
+    if len(s) >= 8 and s[:8].isdigit():
+        return s[:8]
+    raise ValueError(f"invalid iso date: {iso!r}")
+
+
+def _month_yyyymm(iso_date: str) -> int:
+    # e.g. 2024-11-05 -> 202411
+    ymd = _iso_to_yyyymmdd(iso_date)
+    return int(ymd[:6])
+
+
+def _iter_stock_daily_snapshot_paths(
+    *,
+    daily_dir: Path,
+    start_yyyymmdd: str,
+    end_yyyymmdd: str,
+) -> list[Path]:
+    """Return sorted daily snapshot paths within [start,end] by filename prefix YYYYMMDD."""
+    if not daily_dir.exists():
+        return []
+    s0 = str(start_yyyymmdd).replace("-", "")[:8]
+    s1 = str(end_yyyymmdd).replace("-", "")[:8]
+    out: list[Path] = []
+    for p in daily_dir.glob("*_stock_daily.csv"):
+        name = p.name
+        if len(name) < 8 or not name[:8].isdigit():
+            continue
+        td = name[:8]
+        if td < s0 or td > s1:
+            continue
+        out.append(p)
+    out.sort(key=lambda x: x.name)
+    return out
+
+
+def _resolve_stock_daily_daily_snapshot_dir() -> Path:
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    return raw_root / "stock" / "stock_daily" / "daily"
+
+
+def _resolve_fundamental_daily_snapshot_dir() -> Path:
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    return raw_root / "stock" / "fundamental" / "daily"
+
+
+def _resolve_margin_daily_snapshot_dir() -> Path:
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    return raw_root / "stock" / "margin" / "daily"
+
+
+def _resolve_stock_basic_dir() -> Path:
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    return raw_root / "stock" / "basic"
+
+
+def _load_latest_stock_basic_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Load the latest stock_basic snapshot <= as_of_yyyymmdd (global_versioned)."""
+    d = _resolve_stock_basic_dir()
+    diag: dict[str, Any] = {"dir": str(d).replace("\\", "/"), "path": "", "status": "missing"}
+    if not d.exists():
+        return pd.DataFrame(), diag
+
+    best: Path | None = None
+    best_ymd = ""
+    for p in d.glob("stock_basic_*.csv"):
+        name = p.name
+        if not name.startswith("stock_basic_") or not name.endswith(".csv"):
+            continue
+        mid = name[len("stock_basic_") : -len(".csv")]
+        if len(mid) < 8 or not mid[:8].isdigit():
+            continue
+        ymd = mid[:8]
+        if ymd <= str(as_of_yyyymmdd) and ymd >= best_ymd:
+            best_ymd = ymd
+            best = p
+
+    if best is None:
+        return pd.DataFrame(), diag
+
+    try:
+        df = pd.read_csv(best, usecols=["ts_code", "industry"])
+    except Exception:
+        return pd.DataFrame(), diag
+
+    if df is None or df.empty or "ts_code" not in df.columns:
+        return pd.DataFrame(), diag
+
+    df = df.copy()
+    df["ts_code"] = df["ts_code"].astype(str)
+    diag.update(
+        {
+            "path": str(best).replace("\\", "/"),
+            "status": "ok",
+            "as_of_yyyymmdd": str(as_of_yyyymmdd),
+            "snapshot_yyyymmdd": str(best_ymd),
+        }
+    )
+    return df, diag
+
+
+@dataclass(frozen=True)
+class SSOTRankerDatasetConfig:
+    # Label semantics (K1)
+    label_version: str = "label_v2_open_open_h5"
+    label_family: str = "raw_return_v1"
+    entry_delay_days: int = 1
+    horizon_days: int = 5
+    commission: float = 0.0
+    slippage: float = 0.0
+    risk_adjusted_label: bool = False
+    risk_adjusted_epsilon: float = 0.005
+    industry_neutral_label: bool = False
+    tail_risk_threshold: float = 0.08
+
+    # Features semantics (stage-1 v2 features)
+    feature_set_version: str = "stock_selection_features_v2"
+    feature_cols: tuple[str, ...] = (
+        "atr_20d",
+        "avg_amount_60d",
+        "avg_volume_60d",
+        "return_5d",
+        "return_10d",
+        "return_20d",
+        "return_60d",
+        "volatility_20d",
+    )
+
+    # K7 time split windows (month-based, inclusive)
+    train_month_start: int = 202211
+    train_month_end: int = 202410
+    val_month_start: int = 202411
+    val_month_end: int = 202510
+    test_month_start: int = 202511
+    test_month_end: int = 202602  #实际 end 由外部传入（以本地数据 max_date 为准）
+
+    # Purge/embargo around split boundaries (derived from max forward horizon/holding period)
+    embargo_trading_days: int = 6  # default = entry_delay_days + horizon_days
+
+    # Snapshot day window (tight bounds are enforced by caller)
+    start_yyyymmdd: str = "20221101"
+    end_yyyymmdd: str = "20260209"
+
+
+@dataclass(frozen=True)
+class SharedTraderDatasetRequest:
+    trader_type: str
+    cfg: SSOTRankerDatasetConfig
+    encode_relevance: Callable[[list[float]], list[int]]
+    include_splits: tuple[str, ...] = ("train", "val", "test")
+
+
+@dataclass
+class _PendingRow:
+    as_of_date: str
+    is_tradable: bool
+    feats: dict[str, float] | None
+
+
+@dataclass
+class _SymbolState:
+    prev_close: float | None
+    close_hist: deque[float]
+    open_feature_hist: deque[float]
+    vol_hist: deque[float]
+    amt_hist: deque[float]
+    ret1_hist: deque[float]
+    tr_hist: deque[float]
+    margin_buy_hist: deque[float]
+    high_feature_hist: deque[float]
+    low_feature_hist: deque[float]
+    high_hist: deque[float]
+    low_hist: deque[float]
+    # Rolling aggregates (to keep dataset build tractable; avoid per-row list/np conversions)
+    vol_sum_60: float
+    amt_sum_60: float
+    ret_sum_20: float
+    ret_sq_sum_20: float
+    tr_sum_20: float
+    open_hist: deque[float]
+    pending: deque[_PendingRow]
+
+
+def _new_symbol_state(*, lookahead_days: int) -> _SymbolState:
+    return _SymbolState(
+        prev_close=None,
+        close_hist=deque(maxlen=61),
+        open_feature_hist=deque(maxlen=61),
+        vol_hist=deque(maxlen=60),
+        amt_hist=deque(maxlen=60),
+        ret1_hist=deque(maxlen=20),
+        tr_hist=deque(maxlen=20),
+        margin_buy_hist=deque(maxlen=6),
+        high_feature_hist=deque(maxlen=61),
+        low_feature_hist=deque(maxlen=61),
+        vol_sum_60=0.0,
+        amt_sum_60=0.0,
+        ret_sum_20=0.0,
+        ret_sq_sum_20=0.0,
+        tr_sum_20=0.0,
+        open_hist=deque(maxlen=max(1, int(lookahead_days))),
+        high_hist=deque(maxlen=max(1, int(lookahead_days))),
+        low_hist=deque(maxlen=max(1, int(lookahead_days))),
+        pending=deque(maxlen=max(1, int(lookahead_days))),
+    )
+
+
+def _append_roll_sum(q: deque[float], *, x: float, current_sum: float) -> float:
+    """Append into a fixed-size deque and maintain rolling sum (assumes q.maxlen is set)."""
+    if q.maxlen is not None and len(q) >= int(q.maxlen):
+        try:
+            current_sum -= float(q[0])
+        except Exception:
+            pass
+    q.append(float(x))
+    return float(current_sum + float(x))
+
+
+def _append_roll_sum_sq(
+    q: deque[float],
+    *,
+    x: float,
+    current_sum: float,
+    current_sq_sum: float,
+) -> tuple[float, float]:
+    """Append into a fixed-size deque and maintain rolling sum and sum of squares."""
+    if q.maxlen is not None and len(q) >= int(q.maxlen):
+        try:
+            old = float(q[0])
+            current_sum -= old
+            current_sq_sum -= old * old
+        except Exception:
+            pass
+    q.append(float(x))
+    current_sum += float(x)
+    current_sq_sum += float(x) * float(x)
+    return float(current_sum), float(current_sq_sum)
+
+
+def _calc_features_from_state(st: _SymbolState) -> dict[str, float] | None:
+    # Require enough history to compute the full v2 feature set.
+    if len(st.close_hist) < 61:
+        return None
+    if len(st.vol_hist) < 60 or len(st.amt_hist) < 60:
+        return None
+    if len(st.ret1_hist) < 20:
+        return None
+
+    close_now = float(st.close_hist[-1])
+    # Required features
+    avg_amount_60d = float(st.amt_sum_60 / 60.0)
+    avg_volume_60d = float(st.vol_sum_60 / 60.0)
+    # ddof=0 std from rolling sums
+    n = 20.0
+    mu = float(st.ret_sum_20 / n)
+    var = float(st.ret_sq_sum_20 / n - mu * mu)
+    if var < 0.0:
+        var = 0.0
+    volatility_20d = float(math.sqrt(var))
+
+    def _ret(w: int) -> float:
+        w2 = int(w)
+        if w2 <= 0:
+            return float("nan")
+        base = float(st.close_hist[-1 - w2])
+        if base <= 0.0:
+            return float("nan")
+        return float(close_now / base - 1.0)
+
+    r5 = _ret(5)
+    r10 = _ret(10)
+    r20 = _ret(20)
+    r60 = _ret(60)
+
+    feats: dict[str, float] = {
+        "avg_amount_60d": avg_amount_60d,
+        "avg_volume_60d": avg_volume_60d,
+        "volatility_20d": volatility_20d,
+        "return_5d": r5,
+        "return_10d": r10,
+        "return_20d": r20,
+        "return_60d": r60,
+        # Optional in code, but we keep the column for stable training schema.
+        "atr_20d": float(st.tr_sum_20 / 20.0) if len(st.tr_hist) >= 20 else float("nan"),
+    }
+    # Facts-only: if any required feature becomes non-finite, drop the row (do not impute).
+    required = [
+        feats["avg_amount_60d"],
+        feats["avg_volume_60d"],
+        feats["volatility_20d"],
+        feats["return_5d"],
+        feats["return_10d"],
+        feats["return_20d"],
+        feats["return_60d"],
+    ]
+    if not all(math.isfinite(float(x)) for x in required):
+        return None
+    return feats
+
+
+def _safe_float(v: Any) -> float:
+    try:
+        x = float(v)
+    except Exception:
+        return float("nan")
+    return float(x) if math.isfinite(x) else float("nan")
+
+
+def _calc_features_from_state_v3(
+    *,
+    st: _SymbolState,
+    fund_row: dict[str, Any] | None,
+    industry_code: float | None,
+    margin_row: dict[str, Any] | None,
+) -> dict[str, float] | None:
+    """v3 = v2 + (fundamental + industry + margin).
+
+    Facts-only: missing optional sources produce NaN columns, not row drop.
+    """
+    base = _calc_features_from_state(st)
+    if base is None:
+        return None
+    feats: dict[str, float] = dict(base)
+
+    fr = dict(fund_row or {})
+    feats["pe_ttm"] = _safe_float(fr.get("pe_ttm"))
+    feats["pb"] = _safe_float(fr.get("pb"))
+    feats["ps_ttm"] = _safe_float(fr.get("ps_ttm"))
+    feats["dv_ttm"] = _safe_float(fr.get("dv_ttm"))
+    feats["turnover_rate_f"] = _safe_float(fr.get("turnover_rate_f"))
+
+    total_mv = _safe_float(fr.get("total_mv"))
+    circ_mv = _safe_float(fr.get("circ_mv"))
+    feats["total_mv_log"] = float("nan") if not (math.isfinite(total_mv) and total_mv > 0.0) else float(math.log(total_mv))
+    feats["circ_mv_log"] = float("nan") if not (math.isfinite(circ_mv) and circ_mv > 0.0) else float(math.log(circ_mv))
+
+    ind = _safe_float(industry_code)
+    feats["industry_code"] = float(ind) if math.isfinite(ind) else float("nan")
+
+    mr = dict(margin_row or {})
+    mb = _safe_float(mr.get("margin_balance"))
+    feats["margin_balance_ratio"] = (
+        float(mb / circ_mv)
+        if (math.isfinite(mb) and math.isfinite(circ_mv) and circ_mv > 0.0 and mb >= 0.0)
+        else float("nan")
+    )
+
+    chg = float("nan")
+    if st.margin_buy_hist and len(st.margin_buy_hist) >= 6:
+        b0 = _safe_float(st.margin_buy_hist[0])
+        b1 = _safe_float(st.margin_buy_hist[-1])
+        if math.isfinite(b0) and math.isfinite(b1) and b0 > 0.0:
+            chg = float(b1 / b0 - 1.0)
+    feats["margin_buy_chg_5d"] = float(chg) if math.isfinite(chg) else float("nan")
+
+    return feats
+
+
+def _calc_features_from_state_v4(
+    *,
+    st: _SymbolState,
+    fund_row: dict[str, Any] | None,
+    industry_code: float | None,
+    margin_row: dict[str, Any] | None,
+    fina_row: dict[str, Any] | None,
+) -> dict[str, float] | None:
+    """v4 = v3 + fina_indicator(PIT). Missing optional sources produce NaN columns."""
+    feats = _calc_features_from_state_v3(
+        st=st,
+        fund_row=fund_row,
+        industry_code=industry_code,
+        margin_row=margin_row,
+    )
+    if feats is None:
+        return None
+    fr = dict(fina_row or {})
+    feats["roe"] = _safe_float(fr.get("roe"))
+    feats["gross_margin"] = _safe_float(fr.get("gross_margin"))
+    feats["debt_to_assets"] = _safe_float(fr.get("debt_to_assets"))
+    feats["ocf_to_or"] = _safe_float(fr.get("ocf_to_or"))
+    feats["current_ratio"] = _safe_float(fr.get("current_ratio"))
+    return feats
+
+
+def _resolve_market_env_feature_row(market_env_row: dict[str, Any] | None) -> dict[str, float]:
+    from strategies.ai_traders.trader_stable_observation import (
+        D1_MARKET_ENV_FEATURE_NAMES,
+        build_market_env_observation_features,
+    )
+
+    payload = dict(market_env_row or {})
+    direct = [_safe_float(payload.get(col)) for col in D1_MARKET_ENV_FEATURE_NAMES]
+    if any(math.isfinite(v) for v in direct):
+        return {
+            str(name): float(value) if math.isfinite(value) else float("nan")
+            for name, value in zip(D1_MARKET_ENV_FEATURE_NAMES, direct, strict=True)
+        }
+    values = build_market_env_observation_features(
+        market_environment=str(payload.get("market_environment") or ""),
+        market_env_confidence=_safe_float(payload.get("market_env_confidence")),
+        market_risk_level=str(payload.get("market_risk_level") or ""),
+        market_trend_direction=str(payload.get("market_trend_direction") or ""),
+        market_trend_strength=_safe_float(payload.get("market_trend_strength")),
+        market_volatility_state=str(payload.get("market_volatility_state") or ""),
+    )
+    return {
+        str(name): float(values[idx])
+        for idx, name in enumerate(D1_MARKET_ENV_FEATURE_NAMES)
+    }
+
+
+def _calc_features_from_state_v5(
+    *,
+    st: _SymbolState,
+    fund_row: dict[str, Any] | None,
+    industry_code: float | None,
+    margin_row: dict[str, Any] | None,
+    fina_row: dict[str, Any] | None,
+    sector_row: dict[str, Any] | None,
+    market_env_row: dict[str, Any] | None,
+    stock_behavior_row: dict[str, Any] | None,
+) -> dict[str, float] | None:
+    feats = _calc_features_from_state_v4(
+        st=st,
+        fund_row=fund_row,
+        industry_code=industry_code,
+        margin_row=margin_row,
+        fina_row=fina_row,
+    )
+    if feats is None:
+        return None
+    if len(st.close_hist) < 61 or len(st.open_feature_hist) < 60 or len(st.high_feature_hist) < 60 or len(st.low_feature_hist) < 60:
+        return None
+
+    close_series = pd.Series(list(st.close_hist), dtype=float)
+    high_series = pd.Series(list(st.high_feature_hist), dtype=float)
+    ret_series = pd.Series(list(st.ret1_hist), dtype=float)
+
+    ma5 = close_series.tail(5).mean()
+    ma20 = close_series.tail(20).mean()
+    ma60 = close_series.tail(60).mean()
+    feats["ma_spread_5_20"] = float(ma5 / ma20 - 1.0) if math.isfinite(ma5) and math.isfinite(ma20) and ma20 != 0.0 else float("nan")
+    feats["ma_spread_20_60"] = float(ma20 / ma60 - 1.0) if math.isfinite(ma20) and math.isfinite(ma60) and ma60 != 0.0 else float("nan")
+    tail10 = ret_series.tail(10)
+    feats["trend_persistence_10d"] = float((tail10 > 0.0).mean()) if len(tail10) >= 10 else float("nan")
+    high20 = float(high_series.tail(20).max()) if len(high_series) >= 20 else float("nan")
+    close_now = float(close_series.iloc[-1])
+    feats["pullback_from_20d_high"] = (
+        float(close_now / high20 - 1.0)
+        if math.isfinite(high20) and high20 > 0.0
+        else float("nan")
+    )
+
+    tail5 = ret_series.tail(5)
+    feats["upside_capture_5d"] = float(tail5.clip(lower=0.0).mean()) if len(tail5) >= 5 else float("nan")
+    feats["downside_capture_5d"] = float((-tail5.clip(upper=0.0)).mean()) if len(tail5) >= 5 else float("nan")
+    close_tail6 = close_series.tail(6)
+    if len(close_tail6) >= 6 and float(close_tail6.iloc[0]) > 0.0:
+        path_ret = close_tail6 / float(close_tail6.iloc[0]) - 1.0
+        mfe = float(path_ret.iloc[1:].max())
+        mae = abs(float(path_ret.iloc[1:].min()))
+    else:
+        mfe = float("nan")
+        mae = float("nan")
+    feats["mfe_5d"] = float(mfe) if math.isfinite(mfe) else float("nan")
+    feats["mae_5d"] = float(mae) if math.isfinite(mae) else float("nan")
+    feats["profit_loss_asymmetry_5d"] = (
+        float(mfe / (mae + 1e-6))
+        if math.isfinite(mfe) and math.isfinite(mae)
+        else float("nan")
+    )
+
+    sr = dict(sector_row or {})
+    feats["sector_pct_change"] = _safe_float(sr.get("sector_pct_change", feats.get("sector_pct_change")))
+    feats["sector_turnover_rate"] = _safe_float(sr.get("sector_turnover_rate", feats.get("sector_turnover_rate")))
+    feats["sector_count"] = _safe_float(sr.get("sector_count", feats.get("sector_count")))
+    feats["industry_net_amount"] = _safe_float(sr.get("industry_net_amount"))
+    feats["industry_net_amount_rate"] = _safe_float(sr.get("industry_net_amount_rate"))
+    feats["concept_net_amount"] = _safe_float(sr.get("concept_net_amount"))
+    feats["concept_net_amount_rate"] = _safe_float(sr.get("concept_net_amount_rate"))
+    feats["sector_heat_level_code"] = _safe_float(sr.get("sector_heat_level_code"))
+    feats["sector_heat_strength"] = _safe_float(sr.get("sector_heat_strength"))
+    feats["sector_heat_persistence"] = _safe_float(sr.get("sector_heat_persistence"))
+    feats["sector_breadth_ratio"] = _safe_float(sr.get("sector_breadth_ratio"))
+    feats["sector_concentration_hhi"] = _safe_float(sr.get("sector_concentration_hhi"))
+    feats["industry_moneyflow_strength"] = _safe_float(sr.get("industry_moneyflow_strength"))
+    feats["concept_moneyflow_strength"] = _safe_float(sr.get("concept_moneyflow_strength"))
+
+    for key, value in _resolve_market_env_feature_row(market_env_row).items():
+        feats[str(key)] = float(value) if math.isfinite(value) else float("nan")
+
+    sbr = dict(stock_behavior_row or {})
+    for col in (
+        "amplitude_mean_20d",
+        "gap_up_freq_20d",
+        "limit_up_like_freq_60d",
+        "long_upper_shadow_freq_20d",
+        "long_lower_shadow_freq_20d",
+        "turnover_spike_freq_20d",
+        "return_skew_20d",
+        "crash_tail_ratio_20d",
+    ):
+        feats[col] = _safe_float(sbr.get(col))
+    return feats
+
+
+def _calc_open_to_open_label(
+    *,
+    open_entry: float,
+    open_exit: float,
+    commission: float,
+    slippage: float,
+) -> float | None:
+    if open_entry <= 0.0:
+        return None
+    gross = float(open_exit / open_entry - 1.0)
+    y = float(gross - 2.0 * float(commission + slippage))
+    return y if math.isfinite(y) else None
+
+
+def _split_of_as_of_date(cfg: SSOTRankerDatasetConfig, as_of_date: str) -> str | None:
+    m = _month_yyyymm(as_of_date)
+    if cfg.train_month_start <= m <= cfg.train_month_end:
+        return "train"
+    if cfg.val_month_start <= m <= cfg.val_month_end:
+        return "val"
+    if cfg.test_month_start <= m <= cfg.test_month_end:
+        return "test"
+    return None
+
+
+def _build_purge_set(
+    *,
+    calendar_iso: list[str],
+    boundary_month: int,
+    embargo_trading_days: int,
+) -> set[str]:
+    """Purge/embargo days around the first trading day whose YYYYMM >= boundary_month."""
+    if not calendar_iso:
+        return set()
+    idx = None
+    for i, d in enumerate(calendar_iso):
+        if _month_yyyymm(d) >= int(boundary_month):
+            idx = i
+            break
+    if idx is None:
+        return set()
+    k = int(max(0, embargo_trading_days))
+    lo = max(0, idx - k)
+    hi = min(len(calendar_iso), idx + k)  # exclusive
+    return set(calendar_iso[lo:hi])
+
+
+def _init_ranker_dataset_stats(
+    *,
+    cfg: SSOTRankerDatasetConfig,
+    daily_dir: Path,
+    snapshot_days: int,
+    lookahead: int,
+    purge_set_days: int,
+) -> dict[str, Any]:
+    return {
+        "success": True,
+        "error": "",
+        "daily_snapshot_dir": str(daily_dir).replace("\\", "/"),
+        "snapshot_days": int(snapshot_days),
+        "lookahead_trading_days": int(lookahead),
+        "purge_set_days": int(purge_set_days),
+        "splits": {"train": 0, "val": 0, "test": 0},
+        "dropped_groups": {"purged": 0, "unknown_split": 0, "too_small": 0, "max_groups": 0},
+        "dropped_rows": {"not_tradable": 0, "missing_features": 0, "missing_label": 0},
+        "config": {
+            "label_version": str(cfg.label_version),
+            "label_family": str(getattr(cfg, "label_family", "raw_return_v1")),
+            "entry_delay_days": int(cfg.entry_delay_days),
+            "horizon_days": int(cfg.horizon_days),
+            "commission": float(cfg.commission),
+            "slippage": float(cfg.slippage),
+            "risk_adjusted_label": bool(getattr(cfg, "risk_adjusted_label", False)),
+            "risk_adjusted_epsilon": float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005),
+            "industry_neutral_label": bool(getattr(cfg, "industry_neutral_label", False)),
+            "tail_risk_threshold": float(getattr(cfg, "tail_risk_threshold", 0.08) or 0.08),
+            "feature_set_version": str(getattr(cfg, "feature_set_version", "stock_selection_features_v2")),
+            "feature_cols": list(cfg.feature_cols),
+            "train_months": [int(cfg.train_month_start), int(cfg.train_month_end)],
+            "val_months": [int(cfg.val_month_start), int(cfg.val_month_end)],
+            "test_months": [int(cfg.test_month_start), int(cfg.test_month_end)],
+            "start_yyyymmdd": str(cfg.start_yyyymmdd),
+            "end_yyyymmdd": str(cfg.end_yyyymmdd),
+            "embargo_trading_days": int(cfg.embargo_trading_days),
+        },
+    }
+
+
+def build_ssot_ranker_datasets_shared_scan(
+    *,
+    requests: list[SharedTraderDatasetRequest],
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    progress_interval_days: int = 20,
+    max_symbols_per_day: int | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """单次扫描全历史，为多个 trader 同步构建 ranker 数据集。
+
+    人话：共享一次最重的数据读取和滚动特征拼装，避免 4 个 trader 各自重扫整段历史。
+    """
+    reqs = [r for r in list(requests or []) if isinstance(r, SharedTraderDatasetRequest)]
+    if not reqs:
+        return {}, {}
+
+    first_cfg = reqs[0].cfg
+    feature_cols_ref = tuple(first_cfg.feature_cols)
+    feature_set_version_ref = str(first_cfg.feature_set_version)
+    start_ref = str(first_cfg.start_yyyymmdd)
+    end_ref = str(first_cfg.end_yyyymmdd)
+    for req in reqs[1:]:
+        cfg = req.cfg
+        if tuple(cfg.feature_cols) != feature_cols_ref:
+            raise ValueError("shared_scan_requires_same_feature_cols")
+        if str(cfg.feature_set_version) != feature_set_version_ref:
+            raise ValueError("shared_scan_requires_same_feature_set_version")
+        if str(cfg.start_yyyymmdd) != start_ref or str(cfg.end_yyyymmdd) != end_ref:
+            raise ValueError("shared_scan_requires_same_date_window")
+
+    daily_dir = _resolve_stock_daily_daily_snapshot_dir()
+    fundamental_dir = _resolve_fundamental_daily_snapshot_dir()
+    margin_dir = _resolve_margin_daily_snapshot_dir()
+    paths = _iter_stock_daily_snapshot_paths(
+        daily_dir=daily_dir,
+        start_yyyymmdd=start_ref,
+        end_yyyymmdd=end_ref,
+    )
+    if not paths:
+        out_stats: dict[str, Any] = {}
+        for req in reqs:
+            s = _init_ranker_dataset_stats(
+                cfg=req.cfg,
+                daily_dir=daily_dir,
+                snapshot_days=0,
+                lookahead=int(req.cfg.entry_delay_days) + int(req.cfg.horizon_days),
+                purge_set_days=0,
+            )
+            s["success"] = False
+            s["error"] = "no_stock_daily_daily_snapshots"
+            out_stats[str(req.trader_type)] = s
+        return {}, out_stats
+
+    calendar_iso = [_yyyymmdd_to_iso(p.name[:8]) for p in paths]
+    lookahead_by_trader = {
+        str(req.trader_type): int(req.cfg.entry_delay_days) + int(req.cfg.horizon_days)
+        for req in reqs
+    }
+    max_lookahead = max(int(v) for v in lookahead_by_trader.values())
+
+    stock_basic_df, stock_basic_diag = load_latest_stock_basic_snapshot(
+        as_of_yyyymmdd=end_ref,
+        basic_dir=_resolve_stock_basic_dir(),
+    )
+    industry_by_symbol: dict[str, str] = {}
+    if stock_basic_df is not None and not stock_basic_df.empty:
+        try:
+            industry_by_symbol = {
+                str(r.ts_code): normalize_industry_name(getattr(r, "industry", ""))
+                for r in stock_basic_df.itertuples(index=False)
+                if str(getattr(r, "ts_code", "") or "").strip()
+            }
+        except Exception:
+            industry_by_symbol = {}
+    industries = sorted({normalize_industry_name(v) for v in industry_by_symbol.values()})
+    if "unknown" not in industries:
+        industries = ["unknown", *industries]
+    industry_code_map = {name: int(i) for i, name in enumerate(industries)}
+
+    req_by_trader = {str(req.trader_type): req for req in reqs}
+    purge_set_by_trader: dict[str, set[str]] = {}
+    stats_by_trader: dict[str, Any] = {}
+    parts_by_trader: dict[str, Any] = {}
+    for req in reqs:
+        tt = str(req.trader_type)
+        cfg = req.cfg
+        purge1 = _build_purge_set(
+            calendar_iso=calendar_iso,
+            boundary_month=int(cfg.val_month_start),
+            embargo_trading_days=int(cfg.embargo_trading_days),
+        )
+        purge2 = _build_purge_set(
+            calendar_iso=calendar_iso,
+            boundary_month=int(cfg.test_month_start),
+            embargo_trading_days=int(cfg.embargo_trading_days),
+        )
+        purge_set = set(purge1) | set(purge2)
+        purge_set_by_trader[tt] = purge_set
+        stats = _init_ranker_dataset_stats(
+            cfg=cfg,
+            daily_dir=daily_dir,
+            snapshot_days=len(paths),
+            lookahead=lookahead_by_trader[tt],
+            purge_set_days=len(purge_set),
+        )
+        stats["stock_basic_snapshot"] = dict(stock_basic_diag)
+        stats["industry_code_map"] = dict(industry_code_map)
+        stats_by_trader[tt] = stats
+        parts_by_trader[tt] = {
+            "feature_cols": list(cfg.feature_cols),
+            "parts_X": {"train": [], "val": [], "test": []},
+            "parts_y": {"train": [], "val": [], "test": []},
+            "group_sizes": {"train": [], "val": [], "test": []},
+        }
+
+    feat_ver = feature_set_version_ref
+    want_v3 = feat_ver in {"stock_selection_features_v3", "stock_selection_features_v4", "stock_selection_features_v5"}
+    want_v4 = feat_ver in {"stock_selection_features_v4", "stock_selection_features_v5"}
+    want_v5 = feat_ver == "stock_selection_features_v5"
+
+    states: dict[str, _SymbolState] = {}
+    groups_emitted_total = 0
+    build_started_at = time.time()
+    total_snapshot_days = int(len(paths))
+    progress_every = max(1, int(progress_interval_days))
+
+    def _maybe_report_progress(*, day_index: int, snapshot_date: str) -> None:
+        try:
+            should_report = (
+                progress_callback is not None
+                and (
+                    day_index == 0
+                    or (day_index + 1) % progress_every == 0
+                    or (day_index + 1) >= total_snapshot_days
+                )
+            )
+            if not should_report:
+                return
+            elapsed = max(0.0, float(time.time() - build_started_at))
+            done = int(day_index + 1)
+            phase_pct = float(done / max(1, total_snapshot_days) * 100.0)
+            eta = float(elapsed / done * max(0, total_snapshot_days - done)) if done > 0 else None
+            progress_callback(
+                {
+                    "phase": "shared_dataset_build",
+                    "snapshot_day_index": int(done),
+                    "snapshot_day_total": int(total_snapshot_days),
+                    "snapshot_date": str(snapshot_date),
+                    "groups_emitted": int(groups_emitted_total),
+                    "phase_progress_pct": float(phase_pct),
+                    "elapsed_seconds": float(elapsed),
+                    "eta_seconds": float(eta) if eta is not None else None,
+                }
+            )
+        except Exception:
+            pass
+
+    sector_provider = None
+    stock_behavior_provider = None
+    fina_provider = None
+    market_env_frame = pd.DataFrame()
+    sector_summary_frame = pd.DataFrame()
+    if want_v4:
+        try:
+            from share.utils.fina_indicator_pit import FinaIndicatorPitProvider
+
+            fina_provider = FinaIndicatorPitProvider()
+        except Exception:
+            fina_provider = None
+    if want_v5:
+        try:
+            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+            from zservices.market_env.daily_facts_runtime import (
+                load_market_env_daily_facts_frame,
+                resolve_active_market_env_model_context,
+            )
+            from zservices.providers.stock_behavior_provider import StockBehaviorProvider
+            from zservices.sector.sector_feature_provider import SectorFeatureProvider
+
+            udm = get_local_unified_data_manager()
+            sector_provider = SectorFeatureProvider(udm)
+            try:
+                sector_summary_frame = sector_provider.build_global_sector_summary_feature_frame(
+                    start_date=start_ref,
+                    end_date=end_ref,
+                    member_date=end_ref,
+                )
+            except Exception:
+                sector_summary_frame = pd.DataFrame()
+
+            market_ctx = resolve_active_market_env_model_context()
+            if str(market_ctx.get("status") or "") == "ready":
+                market_env_frame, _diag = load_market_env_daily_facts_frame(
+                    index_symbol="000001.SH",
+                    model_version_id=str(market_ctx.get("model_version_id") or ""),
+                    lookback_days=120,
+                    required_start_date=str(_yyyymmdd_to_iso(start_ref)),
+                    required_end_date=str(_yyyymmdd_to_iso(end_ref)),
+                )
+            stock_behavior_provider = StockBehaviorProvider()
+        except Exception:
+            sector_provider = None
+            stock_behavior_provider = None
+            market_env_frame = pd.DataFrame()
+            sector_summary_frame = pd.DataFrame()
+
+    for day_idx, p in enumerate(paths):
+        as_of_date = _yyyymmdd_to_iso(p.name[:8])
+        as_of_yyyymmdd = p.name[:8]
+        try:
+            df_day = pd.read_csv(
+                p,
+                usecols=["trade_date", "symbol", "open", "high", "low", "close", "volume", "amount"],
+            )
+        except Exception:
+            continue
+        if df_day is None or df_day.empty or "symbol" not in df_day.columns:
+            continue
+
+        fund_map: dict[str, dict[str, Any]] = {}
+        if want_v3:
+            try:
+                fp = fundamental_dir / f"{as_of_yyyymmdd}_fundamental.csv"
+                if fp.exists():
+                    df_f = pd.read_csv(
+                        fp,
+                        usecols=[
+                            "ts_code",
+                            "pe_ttm",
+                            "pb",
+                            "ps_ttm",
+                            "dv_ttm",
+                            "total_mv",
+                            "circ_mv",
+                            "turnover_rate_f",
+                        ],
+                    )
+                    if df_f is not None and not df_f.empty:
+                        df_f = df_f.copy()
+                        df_f["ts_code"] = df_f["ts_code"].astype(str)
+                        fund_map = df_f.set_index("ts_code", drop=True).to_dict(orient="index")
+            except Exception:
+                fund_map = {}
+
+        margin_map: dict[str, dict[str, Any]] = {}
+        if want_v3:
+            try:
+                mp = margin_dir / f"{as_of_yyyymmdd}_margin.csv"
+                if mp.exists():
+                    df_m = pd.read_csv(mp, usecols=["symbol", "margin_balance", "margin_buy"])
+                    if df_m is not None and not df_m.empty:
+                        df_m = df_m.copy()
+                        df_m["symbol"] = df_m["symbol"].astype(str)
+                        margin_map = df_m.set_index("symbol", drop=True).to_dict(orient="index")
+            except Exception:
+                margin_map = {}
+
+        fina_map: dict[str, dict[str, Any]] = {}
+        if want_v4:
+            try:
+                if fina_provider is not None:
+                    pit_df = fina_provider.build_snapshot_frame(as_of_date=str(as_of_date))
+                else:
+                    from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot
+
+                    pit_df = build_fina_indicator_pit_snapshot(as_of_date=str(as_of_date))
+                if pit_df is not None and not pit_df.empty and "symbol" in pit_df.columns:
+                    pit_df = pit_df.copy()
+                    pit_df["symbol"] = pit_df["symbol"].astype(str)
+                    fina_map = pit_df.set_index("symbol", drop=True).to_dict(orient="index")
+            except Exception:
+                fina_map = {}
+
+        stock_behavior_map: dict[str, dict[str, Any]] = {}
+        sector_summary_row: dict[str, Any] | None = None
+        if want_v5:
+            try:
+                if sector_provider is not None:
+                    sector_provider.warmup_day(as_of_yyyymmdd)
+                if stock_behavior_provider is not None:
+                    stock_behavior_frame = stock_behavior_provider._load_day(as_of_yyyymmdd)  # noqa: SLF001
+                else:
+                    stock_behavior_frame = pd.DataFrame()
+                if isinstance(stock_behavior_frame, pd.DataFrame) and not stock_behavior_frame.empty and "symbol" in stock_behavior_frame.columns:
+                    stock_behavior_map = stock_behavior_frame.set_index("symbol", drop=True).to_dict(orient="index")
+                if isinstance(sector_summary_frame, pd.DataFrame) and not sector_summary_frame.empty:
+                    exact_summary = sector_summary_frame.loc[sector_summary_frame.index == pd.Timestamp(as_of_date).normalize()]
+                    if not exact_summary.empty:
+                        sector_summary_row = exact_summary.tail(1).iloc[0].to_dict()
+            except Exception:
+                stock_behavior_map = {}
+                sector_summary_row = None
+
+        snap = df_day.copy()
+        snap["symbol"] = snap["symbol"].astype(str)
+        snap["bar_date"] = str(as_of_date)
+        market_snapshot = snap.set_index("symbol", drop=True)
+        universe = [str(s) for s in market_snapshot.index.tolist() if str(s).strip()]
+        if max_symbols_per_day is not None and int(max_symbols_per_day) > 0:
+            universe = universe[: int(max_symbols_per_day)]
+            market_snapshot = market_snapshot.loc[universe]
+
+        suspended = load_suspend_snapshot(as_of_yyyymmdd)
+        stk_limit = load_stk_limit_snapshot(as_of_yyyymmdd)
+        kept, _diag = filter_universe_tradable_as_of_snapshot(
+            as_of_date=str(as_of_date),
+            universe=list(universe),
+            market_snapshot=market_snapshot,
+            suspended=suspended,
+            stk_limit=stk_limit,
+            side="buy",
+            price_field="open",
+        )
+        kept_set = set(str(x) for x in kept if str(x).strip())
+
+        group_rows_by_trader = {tt: [] for tt in req_by_trader}
+        group_y_float_by_trader = {tt: [] for tt in req_by_trader}
+        group_symbols_by_trader = {tt: [] for tt in req_by_trader}
+
+        for row in df_day.itertuples(index=False):
+            try:
+                sym = str(getattr(row, "symbol"))
+            except Exception:
+                continue
+            if not sym:
+                continue
+
+            st = states.get(sym)
+            if st is None:
+                st = _new_symbol_state(lookahead_days=max_lookahead)
+                states[sym] = st
+
+            if want_v3:
+                mr = margin_map.get(sym) or {}
+                mbuy = _safe_float(mr.get("margin_buy"))
+                st.margin_buy_hist.append(float(mbuy) if math.isfinite(mbuy) else float("nan"))
+
+            try:
+                o = float(getattr(row, "open"))
+                h = float(getattr(row, "high"))
+                l = float(getattr(row, "low"))
+                c = float(getattr(row, "close"))
+                v = float(getattr(row, "volume"))
+            except Exception:
+                o = float("nan")
+                h = float("nan")
+                l = float("nan")
+                c = float("nan")
+                v = float("nan")
+
+            try:
+                st.open_hist.append(float(o))
+            except Exception:
+                pass
+            try:
+                st.high_hist.append(float(h))
+            except Exception:
+                st.high_hist.append(float("nan"))
+            try:
+                st.low_hist.append(float(l))
+            except Exception:
+                st.low_hist.append(float("nan"))
+
+            for tt, req in req_by_trader.items():
+                cfg = req.cfg
+                lookahead = lookahead_by_trader[tt]
+                if day_idx < lookahead or len(st.open_hist) < lookahead or len(st.pending) < lookahead:
+                    continue
+                pending = st.pending[-lookahead]
+                try:
+                    open_entry = float(st.open_hist[-lookahead])
+                    open_exit = float(st.open_hist[-1])
+                except Exception:
+                    open_entry = 0.0
+                    open_exit = 0.0
+                highs = [float(x) for x in list(st.high_hist)[-lookahead:]]
+                lows = [float(x) for x in list(st.low_hist)[-lookahead:]]
+                label_family = str(getattr(cfg, "label_family", "raw_return_v1") or "raw_return_v1")
+                if label_family in {"raw_return_v1", "open_open_return_v1"} and bool(getattr(cfg, "risk_adjusted_label", False)):
+                    y = _calc_open_to_open_label(
+                        open_entry=open_entry,
+                        open_exit=open_exit,
+                        commission=float(cfg.commission),
+                        slippage=float(cfg.slippage),
+                    )
+                    if y is not None:
+                        eps = float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005)
+                        try:
+                            max_dd = calc_max_intraday_drawdown(highs=highs, lows=lows)
+                        except Exception:
+                            max_dd = None
+                        if max_dd is not None and math.isfinite(float(max_dd)):
+                            denom = max(float(max_dd), float(eps))
+                            if denom > 0.0:
+                                try:
+                                    y2 = float(float(y) / float(denom))
+                                except Exception:
+                                    y2 = None
+                                y = y2 if (y2 is not None and math.isfinite(float(y2))) else None
+                else:
+                    y = build_ranker_label_from_window(
+                        label_family=label_family,
+                        open_entry=open_entry,
+                        open_exit=open_exit,
+                        highs=highs,
+                        lows=lows,
+                        commission=float(cfg.commission),
+                        slippage=float(cfg.slippage),
+                        epsilon=float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005),
+                        tail_risk_threshold=float(getattr(cfg, "tail_risk_threshold", 0.08) or 0.08),
+                    )
+                stats = stats_by_trader[tt]
+                if y is None:
+                    stats["dropped_rows"]["missing_label"] = int(stats["dropped_rows"]["missing_label"]) + 1
+                elif not bool(pending.is_tradable):
+                    stats["dropped_rows"]["not_tradable"] = int(stats["dropped_rows"]["not_tradable"]) + 1
+                elif pending.feats is None:
+                    stats["dropped_rows"]["missing_features"] = int(stats["dropped_rows"]["missing_features"]) + 1
+                else:
+                    group_rows_by_trader[tt].append(dict(pending.feats))
+                    group_y_float_by_trader[tt].append(float(y))
+                    group_symbols_by_trader[tt].append(str(sym))
+
+            if math.isfinite(c) and c > 0.0:
+                if st.prev_close is not None and float(st.prev_close) > 0.0:
+                    r1 = float(c / float(st.prev_close) - 1.0)
+                    st.ret_sum_20, st.ret_sq_sum_20 = _append_roll_sum_sq(
+                        st.ret1_hist,
+                        x=r1,
+                        current_sum=st.ret_sum_20,
+                        current_sq_sum=st.ret_sq_sum_20,
+                    )
+                    if math.isfinite(h) and math.isfinite(l):
+                        prev = float(st.prev_close)
+                        tr = max(abs(float(h - l)), abs(float(h - prev)), abs(float(l - prev)))
+                        if math.isfinite(tr):
+                            st.tr_sum_20 = _append_roll_sum(st.tr_hist, x=float(tr), current_sum=st.tr_sum_20)
+                st.prev_close = float(c)
+                st.close_hist.append(float(c))
+                if math.isfinite(o):
+                    st.open_feature_hist.append(float(o))
+                if math.isfinite(h):
+                    st.high_feature_hist.append(float(h))
+                if math.isfinite(l):
+                    st.low_feature_hist.append(float(l))
+            if math.isfinite(v):
+                st.vol_sum_60 = _append_roll_sum(st.vol_hist, x=float(v), current_sum=st.vol_sum_60)
+                if math.isfinite(c) and c > 0.0:
+                    st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(c * v), current_sum=st.amt_sum_60)
+
+            if want_v5:
+                fund_row = fund_map.get(sym)
+                industry = normalize_industry_name(industry_by_symbol.get(sym))
+                ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
+                margin_row = margin_map.get(sym)
+                fina_row = fina_map.get(sym)
+                sector_row: dict[str, Any] | None = None
+                if sector_provider is not None:
+                    try:
+                        sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
+                        sector_row = {
+                            "sector_pct_change": sector_feature.sector_pct_change,
+                            "sector_turnover_rate": sector_feature.sector_turnover_rate,
+                            "sector_count": sector_feature.sector_count,
+                            "industry_net_amount": sector_feature.industry_net_amount,
+                            "industry_net_amount_rate": sector_feature.industry_net_amount_rate,
+                            "concept_net_amount": sector_feature.concept_net_amount,
+                            "concept_net_amount_rate": sector_feature.concept_net_amount_rate,
+                        }
+                        if isinstance(sector_summary_row, dict) and sector_summary_row:
+                            sector_row.update(sector_summary_row)
+                    except Exception:
+                        sector_row = None
+                market_env_row: dict[str, Any] | None = None
+                if isinstance(market_env_frame, pd.DataFrame) and not market_env_frame.empty:
+                    try:
+                        exact = market_env_frame.loc[market_env_frame.index == pd.Timestamp(as_of_date).normalize()]
+                        if not exact.empty:
+                            market_env_row = exact.tail(1).iloc[0].to_dict()
+                    except Exception:
+                        market_env_row = None
+                feats_today = _calc_features_from_state_v5(
+                    st=st,
+                    fund_row=fund_row,
+                    industry_code=ind_code,
+                    margin_row=margin_row,
+                    fina_row=fina_row,
+                    sector_row=sector_row,
+                    market_env_row=market_env_row,
+                    stock_behavior_row=stock_behavior_map.get(str(sym)),
+                )
+            elif want_v4:
+                fund_row = fund_map.get(sym)
+                industry = normalize_industry_name(industry_by_symbol.get(sym))
+                ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
+                margin_row = margin_map.get(sym)
+                fina_row = fina_map.get(sym)
+                feats_today = _calc_features_from_state_v4(
+                    st=st,
+                    fund_row=fund_row,
+                    industry_code=ind_code,
+                    margin_row=margin_row,
+                    fina_row=fina_row,
+                )
+            elif want_v3:
+                fund_row = fund_map.get(sym)
+                industry = normalize_industry_name(industry_by_symbol.get(sym))
+                ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
+                margin_row = margin_map.get(sym)
+                feats_today = _calc_features_from_state_v3(
+                    st=st,
+                    fund_row=fund_row,
+                    industry_code=ind_code,
+                    margin_row=margin_row,
+                )
+            else:
+                feats_today = _calc_features_from_state(st)
+            st.pending.append(
+                _PendingRow(
+                    as_of_date=str(as_of_date),
+                    is_tradable=bool(sym in kept_set),
+                    feats=feats_today,
+                )
+            )
+
+        _maybe_report_progress(day_index=day_idx, snapshot_date=as_of_date)
+
+        for tt, req in req_by_trader.items():
+            lookahead = lookahead_by_trader[tt]
+            emit_date = calendar_iso[day_idx - lookahead] if day_idx >= lookahead else None
+            if emit_date is None:
+                continue
+            stats = stats_by_trader[tt]
+            if emit_date in purge_set_by_trader[tt]:
+                stats["dropped_groups"]["purged"] = int(stats["dropped_groups"]["purged"]) + 1
+                continue
+            split = _split_of_as_of_date(req.cfg, emit_date)
+            if split is None:
+                stats["dropped_groups"]["unknown_split"] = int(stats["dropped_groups"]["unknown_split"]) + 1
+                continue
+            if split not in set(req.include_splits):
+                continue
+            group_rows = group_rows_by_trader[tt]
+            group_y_float = group_y_float_by_trader[tt]
+            group_symbols = group_symbols_by_trader[tt]
+            if len(group_rows) < 2:
+                stats["dropped_groups"]["too_small"] = int(stats["dropped_groups"]["too_small"]) + 1
+                continue
+            if bool(getattr(req.cfg, "industry_neutral_label", False)):
+                try:
+                    labels_by_sym = {str(s): float(y) for s, y in zip(group_symbols, group_y_float, strict=True)}
+                    neutral = neutralize_labels_by_industry(labels=labels_by_sym, industry_map=industry_by_symbol)
+                    if neutral:
+                        group_y_float = [float(neutral.get(str(s), float(y))) for s, y in zip(group_symbols, group_y_float, strict=True)]
+                except Exception:
+                    pass
+            y_int = req.encode_relevance(list(group_y_float))
+            if len(y_int) != len(group_rows):
+                stats["dropped_groups"]["too_small"] = int(stats["dropped_groups"]["too_small"]) + 1
+                continue
+            X = pd.DataFrame(group_rows)
+            for c in req.cfg.feature_cols:
+                if c not in X.columns:
+                    X[c] = np.nan
+            X2 = X[list(req.cfg.feature_cols)].to_numpy(dtype=float)
+            y2 = np.asarray([int(x) for x in y_int], dtype=int)
+            parts_by_trader[tt]["parts_X"][split].append(X2)
+            parts_by_trader[tt]["parts_y"][split].append(y2)
+            parts_by_trader[tt]["group_sizes"][split].append(int(X2.shape[0]))
+            stats["splits"][split] = int(stats["splits"][split]) + 1
+            groups_emitted_total += 1
+
+    return parts_by_trader, stats_by_trader
+
+
+def iter_ssot_cross_section_ranker_groups(
+    *,
+    cfg: SSOTRankerDatasetConfig,
+    encode_relevance: Callable[[list[float]], list[int]],
+    include_splits: tuple[str, ...] = ("train", "val", "test"),
+    max_groups: int | None = None,
+    max_symbols_per_day: int | None = None,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    progress_interval_days: int = 20,
+) -> tuple[Iterator[dict[str, Any]], dict[str, Any]]:
+    """Yield per-day cross-section groups with features and encoded relevance labels.
+
+    Returns (iterator, stats). The iterator yields dicts:
+    - as_of_date: YYYY-MM-DD
+    - split: train|val|test
+    - X: np.ndarray shape (n, n_features)
+    - y: np.ndarray shape (n,) int relevance labels
+    - symbols: list[str]
+    """
+    lookahead = int(cfg.entry_delay_days) + int(cfg.horizon_days)
+    if lookahead <= 0:
+        raise ValueError("invalid lookahead (entry_delay_days + horizon_days must be > 0)")
+
+    daily_dir = _resolve_stock_daily_daily_snapshot_dir()
+    fundamental_dir = _resolve_fundamental_daily_snapshot_dir()
+    margin_dir = _resolve_margin_daily_snapshot_dir()
+    paths = _iter_stock_daily_snapshot_paths(
+        daily_dir=daily_dir,
+        start_yyyymmdd=str(cfg.start_yyyymmdd),
+        end_yyyymmdd=str(cfg.end_yyyymmdd),
+    )
+
+    calendar_iso = [_yyyymmdd_to_iso(p.name[:8]) for p in paths]
+    purge1 = _build_purge_set(calendar_iso=calendar_iso, boundary_month=int(cfg.val_month_start), embargo_trading_days=int(cfg.embargo_trading_days))
+    purge2 = _build_purge_set(calendar_iso=calendar_iso, boundary_month=int(cfg.test_month_start), embargo_trading_days=int(cfg.embargo_trading_days))
+    purge_set = set(purge1) | set(purge2)
+
+    stats: dict[str, Any] = {
+        "success": True,
+        "error": "",
+        "daily_snapshot_dir": str(daily_dir).replace("\\", "/"),
+        "snapshot_days": int(len(paths)),
+        "lookahead_trading_days": int(lookahead),
+        "purge_set_days": int(len(purge_set)),
+        "splits": {"train": 0, "val": 0, "test": 0},
+        "dropped_groups": {"purged": 0, "unknown_split": 0, "too_small": 0, "max_groups": 0},
+        "dropped_rows": {"not_tradable": 0, "missing_features": 0, "missing_label": 0},
+        "config": {
+            "label_version": str(cfg.label_version),
+            "label_family": str(getattr(cfg, "label_family", "raw_return_v1")),
+            "entry_delay_days": int(cfg.entry_delay_days),
+            "horizon_days": int(cfg.horizon_days),
+            "commission": float(cfg.commission),
+            "slippage": float(cfg.slippage),
+            "risk_adjusted_label": bool(getattr(cfg, "risk_adjusted_label", False)),
+            "risk_adjusted_epsilon": float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005),
+            "industry_neutral_label": bool(getattr(cfg, "industry_neutral_label", False)),
+            "tail_risk_threshold": float(getattr(cfg, "tail_risk_threshold", 0.08) or 0.08),
+            "feature_set_version": str(getattr(cfg, "feature_set_version", "stock_selection_features_v2")),
+            "feature_cols": list(cfg.feature_cols),
+            "train_months": [int(cfg.train_month_start), int(cfg.train_month_end)],
+            "val_months": [int(cfg.val_month_start), int(cfg.val_month_end)],
+            "test_months": [int(cfg.test_month_start), int(cfg.test_month_end)],
+            "start_yyyymmdd": str(cfg.start_yyyymmdd),
+            "end_yyyymmdd": str(cfg.end_yyyymmdd),
+            "embargo_trading_days": int(cfg.embargo_trading_days),
+        },
+    }
+
+    if not paths:
+        stats["success"] = False
+        stats["error"] = "no_stock_daily_daily_snapshots"
+        return iter(()), stats
+
+    # Industry snapshot (global_versioned): use latest <= end_yyyymmdd for a stable mapping in this build.
+    stock_basic_df, stock_basic_diag = load_latest_stock_basic_snapshot(
+        as_of_yyyymmdd=str(cfg.end_yyyymmdd),
+        basic_dir=_resolve_stock_basic_dir(),
+    )
+    stats["stock_basic_snapshot"] = dict(stock_basic_diag)
+    industry_by_symbol: dict[str, str] = {}
+    if stock_basic_df is not None and not stock_basic_df.empty:
+        try:
+            industry_by_symbol = {
+                str(r.ts_code): normalize_industry_name(getattr(r, "industry", ""))
+                for r in stock_basic_df.itertuples(index=False)
+                if str(getattr(r, "ts_code", "") or "").strip()
+            }
+        except Exception:
+            industry_by_symbol = {}
+    industries = sorted({normalize_industry_name(v) for v in industry_by_symbol.values()})
+    if "unknown" not in industries:
+        industries = ["unknown", *industries]
+    industry_code_map = {name: int(i) for i, name in enumerate(industries)}
+    stats["industry_code_map"] = dict(industry_code_map)
+
+    feat_ver = str(getattr(cfg, "feature_set_version", "stock_selection_features_v2"))
+    want_v3 = feat_ver in {"stock_selection_features_v3", "stock_selection_features_v4", "stock_selection_features_v5"}
+    want_v4 = feat_ver in {"stock_selection_features_v4", "stock_selection_features_v5"}
+    want_v5 = feat_ver == "stock_selection_features_v5"
+
+    def _iter() -> Iterator[dict[str, Any]]:
+        states: dict[str, _SymbolState] = {}
+        groups_emitted = 0
+        build_started_at = time.time()
+        total_snapshot_days = int(len(paths))
+        progress_every = max(1, int(progress_interval_days))
+
+        def _maybe_report_progress(*, day_index: int, snapshot_date: str) -> None:
+            try:
+                should_report = (
+                    progress_callback is not None
+                    and (
+                        day_index == 0
+                        or (day_index + 1) % progress_every == 0
+                        or (day_index + 1) >= total_snapshot_days
+                    )
+                )
+                if not should_report:
+                    return
+                elapsed = max(0.0, float(time.time() - build_started_at))
+                done = int(day_index + 1)
+                phase_pct = float(done / max(1, total_snapshot_days) * 100.0)
+                eta = float(elapsed / done * max(0, total_snapshot_days - done)) if done > 0 else None
+                progress_callback(
+                    {
+                        "phase": "dataset_build",
+                        "snapshot_day_index": int(done),
+                        "snapshot_day_total": int(total_snapshot_days),
+                        "snapshot_date": str(snapshot_date),
+                        "groups_emitted": int(groups_emitted),
+                        "phase_progress_pct": float(phase_pct),
+                        "elapsed_seconds": float(elapsed),
+                        "eta_seconds": float(eta) if eta is not None else None,
+                    }
+                )
+            except Exception:
+                pass
+
+        sector_provider = None
+        stock_behavior_provider = None
+        fina_provider = None
+        market_env_frame = pd.DataFrame()
+        sector_summary_frame = pd.DataFrame()
+        if want_v4:
+            try:
+                from share.utils.fina_indicator_pit import FinaIndicatorPitProvider
+
+                fina_provider = FinaIndicatorPitProvider()
+            except Exception:
+                fina_provider = None
+        if want_v5:
+            try:
+                from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+                from zservices.market_env.daily_facts_runtime import (
+                    load_market_env_daily_facts_frame,
+                    resolve_active_market_env_model_context,
+                )
+                from zservices.providers.stock_behavior_provider import StockBehaviorProvider
+                from zservices.sector.sector_feature_provider import SectorFeatureProvider
+
+                udm = get_local_unified_data_manager()
+                sector_provider = SectorFeatureProvider(udm)
+                try:
+                    sector_summary_frame = sector_provider.build_global_sector_summary_feature_frame(
+                        start_date=str(cfg.start_yyyymmdd),
+                        end_date=str(cfg.end_yyyymmdd),
+                        member_date=str(cfg.end_yyyymmdd),
+                    )
+                except Exception:
+                    sector_summary_frame = pd.DataFrame()
+
+                market_ctx = resolve_active_market_env_model_context()
+                if str(market_ctx.get("status") or "") == "ready":
+                    market_env_frame, _market_diag = load_market_env_daily_facts_frame(
+                        index_symbol="000001.SH",
+                        model_version_id=str(market_ctx.get("model_version_id") or ""),
+                        lookback_days=120,
+                        required_start_date=str(_yyyymmdd_to_iso(str(cfg.start_yyyymmdd))),
+                        required_end_date=str(_yyyymmdd_to_iso(str(cfg.end_yyyymmdd))),
+                    )
+                stock_behavior_provider = StockBehaviorProvider()
+            except Exception:
+                sector_provider = None
+                stock_behavior_provider = None
+                market_env_frame = pd.DataFrame()
+                sector_summary_frame = pd.DataFrame()
+
+        for day_idx, p in enumerate(paths):
+            as_of_date = _yyyymmdd_to_iso(p.name[:8])
+            as_of_yyyymmdd = p.name[:8]
+
+            # Load daily cross-section snapshot (facts-only; local SSOT).
+            try:
+                df_day = pd.read_csv(
+                    p,
+                    usecols=["trade_date", "symbol", "open", "high", "low", "close", "volume", "amount"],
+                )
+            except Exception:
+                # If a snapshot file is corrupted/unreadable, skip the whole day (facts-only degradation).
+                continue
+
+            if df_day is None or df_day.empty or "symbol" not in df_day.columns:
+                continue
+
+            # Optional: load same-day fundamental/margin snapshots (facts-only; missing => empty).
+            fund_map: dict[str, dict[str, Any]] = {}
+            if want_v3:
+                try:
+                    fp = fundamental_dir / f"{as_of_yyyymmdd}_fundamental.csv"
+                    if fp.exists():
+                        df_f = pd.read_csv(
+                            fp,
+                            usecols=[
+                                "ts_code",
+                                "pe_ttm",
+                                "pb",
+                                "ps_ttm",
+                                "dv_ttm",
+                                "total_mv",
+                                "circ_mv",
+                                "turnover_rate_f",
+                            ],
+                        )
+                        if df_f is not None and not df_f.empty:
+                            df_f = df_f.copy()
+                            df_f["ts_code"] = df_f["ts_code"].astype(str)
+                            fund_map = df_f.set_index("ts_code", drop=True).to_dict(orient="index")
+                except Exception:
+                    fund_map = {}
+
+            margin_map: dict[str, dict[str, Any]] = {}
+            if want_v3:
+                try:
+                    mp = margin_dir / f"{as_of_yyyymmdd}_margin.csv"
+                    if mp.exists():
+                        df_m = pd.read_csv(mp, usecols=["symbol", "margin_balance", "margin_buy"])
+                        if df_m is not None and not df_m.empty:
+                            df_m = df_m.copy()
+                            df_m["symbol"] = df_m["symbol"].astype(str)
+                            margin_map = df_m.set_index("symbol", drop=True).to_dict(orient="index")
+                except Exception:
+                    margin_map = {}
+
+            fina_map: dict[str, dict[str, Any]] = {}
+            if want_v4:
+                try:
+                    if fina_provider is not None:
+                        pit_df = fina_provider.build_snapshot_frame(as_of_date=str(as_of_date))
+                    else:
+                        from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot
+
+                        pit_df = build_fina_indicator_pit_snapshot(as_of_date=str(as_of_date))
+                    if pit_df is not None and not pit_df.empty and "symbol" in pit_df.columns:
+                        pit_df = pit_df.copy()
+                        pit_df["symbol"] = pit_df["symbol"].astype(str)
+                        fina_map = pit_df.set_index("symbol", drop=True).to_dict(orient="index")
+                except Exception:
+                    fina_map = {}
+
+            stock_behavior_map: dict[str, dict[str, Any]] = {}
+            sector_summary_row: dict[str, Any] | None = None
+            if want_v5:
+                try:
+                    if sector_provider is not None:
+                        sector_provider.warmup_day(as_of_yyyymmdd)
+                    if stock_behavior_provider is not None:
+                        stock_behavior_frame = stock_behavior_provider._load_day(as_of_yyyymmdd)  # noqa: SLF001
+                    else:
+                        stock_behavior_frame = pd.DataFrame()
+                    if isinstance(stock_behavior_frame, pd.DataFrame) and not stock_behavior_frame.empty and "symbol" in stock_behavior_frame.columns:
+                        stock_behavior_map = stock_behavior_frame.set_index("symbol", drop=True).to_dict(orient="index")
+                    if isinstance(sector_summary_frame, pd.DataFrame) and not sector_summary_frame.empty:
+                        exact_summary = sector_summary_frame.loc[sector_summary_frame.index == pd.Timestamp(as_of_date).normalize()]
+                        if not exact_summary.empty:
+                            sector_summary_row = exact_summary.tail(1).iloc[0].to_dict()
+                except Exception:
+                    stock_behavior_map = {}
+                    sector_summary_row = None
+
+            # Market snapshot for tradability filtering (index=symbol, bar_date=as_of_date).
+            snap = df_day.copy()
+            snap["symbol"] = snap["symbol"].astype(str)
+            snap["bar_date"] = str(as_of_date)
+            market_snapshot = snap.set_index("symbol", drop=True)
+
+            universe = [str(s) for s in market_snapshot.index.tolist() if str(s).strip()]
+            if max_symbols_per_day is not None and int(max_symbols_per_day) > 0:
+                universe = universe[: int(max_symbols_per_day)]
+                market_snapshot = market_snapshot.loc[universe]
+
+            suspended = load_suspend_snapshot(as_of_yyyymmdd)
+            stk_limit = load_stk_limit_snapshot(as_of_yyyymmdd)
+            kept, _diag = filter_universe_tradable_as_of_snapshot(
+                as_of_date=str(as_of_date),
+                universe=list(universe),
+                market_snapshot=market_snapshot,
+                suspended=suspended,
+                stk_limit=stk_limit,
+                side="buy",
+                price_field="open",
+            )
+            kept_set = set(str(x) for x in kept if str(x).strip())
+
+            # Emit group for day_idx - lookahead (label becomes available today).
+            emit_date = calendar_iso[day_idx - lookahead] if day_idx >= lookahead else None
+            group_rows: list[dict[str, Any]] = []
+            group_y_float: list[float] = []
+            group_symbols: list[str] = []
+
+            # Iterate symbols in this day snapshot (facts-only; no external calls).
+            for row in df_day.itertuples(index=False):
+                try:
+                    sym = str(getattr(row, "symbol"))
+                except Exception:
+                    continue
+                if not sym:
+                    continue
+
+                st = states.get(sym)
+                if st is None:
+                    st = _new_symbol_state(lookahead_days=lookahead)
+                    states[sym] = st
+
+                if want_v3:
+                    mr = margin_map.get(sym) or {}
+                    mbuy = _safe_float(mr.get("margin_buy"))
+                    st.margin_buy_hist.append(float(mbuy) if math.isfinite(mbuy) else float("nan"))
+
+                # Extract OHLCV. If schema drifts, treat as missing (facts-only).
+                try:
+                    o = float(getattr(row, "open"))
+                    h = float(getattr(row, "high"))
+                    l = float(getattr(row, "low"))
+                    c = float(getattr(row, "close"))
+                    v = float(getattr(row, "volume"))
+                except Exception:
+                    o = float("nan")
+                    h = float("nan")
+                    l = float("nan")
+                    c = float("nan")
+                    v = float("nan")
+
+                # --- label emission (uses open at t+1 and t+1+H; when at exit day, emit as_of day) ---
+                try:
+                    st.open_hist.append(float(o))
+                except Exception:
+                    # keep moving; label will be treated as missing
+                    pass
+                # Keep high/low windows aligned with open_hist for risk-adjusted labels (facts-only).
+                try:
+                    st.high_hist.append(float(h))
+                except Exception:
+                    st.high_hist.append(float("nan"))
+                try:
+                    st.low_hist.append(float(l))
+                except Exception:
+                    st.low_hist.append(float("nan"))
+
+                if emit_date is not None and len(st.open_hist) >= lookahead and len(st.pending) >= lookahead:
+                    pending = st.pending.popleft()
+                    # entry open is the oldest open in the last `lookahead` days (t+1 for the emitted as_of day).
+                    try:
+                        open_entry = float(st.open_hist[0])
+                        open_exit = float(st.open_hist[-1])
+                    except Exception:
+                        open_entry = 0.0
+                        open_exit = 0.0
+                    label_family = str(getattr(cfg, "label_family", "raw_return_v1") or "raw_return_v1")
+                    highs = [float(x) for x in list(st.high_hist)]
+                    lows = [float(x) for x in list(st.low_hist)]
+                    if label_family in {"raw_return_v1", "open_open_return_v1"} and bool(
+                        getattr(cfg, "risk_adjusted_label", False)
+                    ):
+                        y = _calc_open_to_open_label(
+                            open_entry=open_entry,
+                            open_exit=open_exit,
+                            commission=float(cfg.commission),
+                            slippage=float(cfg.slippage),
+                        )
+                        if y is not None:
+                            eps = float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005)
+                            try:
+                                max_dd = calc_max_intraday_drawdown(highs=highs, lows=lows)
+                            except Exception:
+                                max_dd = None
+                            if max_dd is not None and math.isfinite(float(max_dd)):
+                                denom = max(float(max_dd), float(eps))
+                                if denom > 0.0:
+                                    try:
+                                        y2 = float(float(y) / float(denom))
+                                    except Exception:
+                                        y2 = None
+                                    y = y2 if (y2 is not None and math.isfinite(float(y2))) else None
+                    else:
+                        y = build_ranker_label_from_window(
+                            label_family=label_family,
+                            open_entry=open_entry,
+                            open_exit=open_exit,
+                            highs=highs,
+                            lows=lows,
+                            commission=float(cfg.commission),
+                            slippage=float(cfg.slippage),
+                            epsilon=float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005),
+                            tail_risk_threshold=float(getattr(cfg, "tail_risk_threshold", 0.08) or 0.08),
+                        )
+                    if y is None:
+                        stats["dropped_rows"]["missing_label"] = int(stats["dropped_rows"]["missing_label"]) + 1
+                    elif not bool(pending.is_tradable):
+                        stats["dropped_rows"]["not_tradable"] = int(stats["dropped_rows"]["not_tradable"]) + 1
+                    elif pending.feats is None:
+                        stats["dropped_rows"]["missing_features"] = int(stats["dropped_rows"]["missing_features"]) + 1
+                    else:
+                        group_rows.append(dict(pending.feats))
+                        group_y_float.append(float(y))
+                        group_symbols.append(str(sym))
+
+                # --- update rolling state for features (uses info up to today) ---
+                if math.isfinite(c) and c > 0.0:
+                    if st.prev_close is not None and float(st.prev_close) > 0.0:
+                        r1 = float(c / float(st.prev_close) - 1.0)
+                        st.ret_sum_20, st.ret_sq_sum_20 = _append_roll_sum_sq(
+                            st.ret1_hist,
+                            x=r1,
+                            current_sum=st.ret_sum_20,
+                            current_sq_sum=st.ret_sq_sum_20,
+                        )
+                        if math.isfinite(h) and math.isfinite(l):
+                            prev = float(st.prev_close)
+                            tr = max(abs(float(h - l)), abs(float(h - prev)), abs(float(l - prev)))
+                            if math.isfinite(tr):
+                                st.tr_sum_20 = _append_roll_sum(st.tr_hist, x=float(tr), current_sum=st.tr_sum_20)
+                    st.prev_close = float(c)
+                    st.close_hist.append(float(c))
+                    if math.isfinite(o):
+                        st.open_feature_hist.append(float(o))
+                    if math.isfinite(h):
+                        st.high_feature_hist.append(float(h))
+                    if math.isfinite(l):
+                        st.low_feature_hist.append(float(l))
+                # volume can be 0 for suspended; keep it (features require 60d average, and we prefer facts-only).
+                if math.isfinite(v):
+                    st.vol_sum_60 = _append_roll_sum(st.vol_hist, x=float(v), current_sum=st.vol_sum_60)
+                    if math.isfinite(c) and c > 0.0:
+                        st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(c * v), current_sum=st.amt_sum_60)
+
+                if want_v5:
+                    fund_row = fund_map.get(sym)
+                    industry = normalize_industry_name(industry_by_symbol.get(sym))
+                    ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
+                    margin_row = margin_map.get(sym)
+                    fina_row = fina_map.get(sym)
+                    sector_row: dict[str, Any] | None = None
+                    if sector_provider is not None:
+                        try:
+                            sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
+                            sector_row = {
+                                "sector_pct_change": sector_feature.sector_pct_change,
+                                "sector_turnover_rate": sector_feature.sector_turnover_rate,
+                                "sector_count": sector_feature.sector_count,
+                                "industry_net_amount": sector_feature.industry_net_amount,
+                                "industry_net_amount_rate": sector_feature.industry_net_amount_rate,
+                                "concept_net_amount": sector_feature.concept_net_amount,
+                                "concept_net_amount_rate": sector_feature.concept_net_amount_rate,
+                            }
+                            if isinstance(sector_summary_row, dict) and sector_summary_row:
+                                sector_row.update(sector_summary_row)
+                        except Exception:
+                            sector_row = None
+                    market_env_row: dict[str, Any] | None = None
+                    if isinstance(market_env_frame, pd.DataFrame) and not market_env_frame.empty:
+                        try:
+                            exact = market_env_frame.loc[market_env_frame.index == pd.Timestamp(as_of_date).normalize()]
+                            if not exact.empty:
+                                market_env_row = exact.tail(1).iloc[0].to_dict()
+                        except Exception:
+                            market_env_row = None
+                    feats_today = _calc_features_from_state_v5(
+                        st=st,
+                        fund_row=fund_row,
+                        industry_code=ind_code,
+                        margin_row=margin_row,
+                        fina_row=fina_row,
+                        sector_row=sector_row,
+                        market_env_row=market_env_row,
+                        stock_behavior_row=stock_behavior_map.get(str(sym)),
+                    )
+                elif want_v4:
+                    fund_row = fund_map.get(sym)
+                    industry = normalize_industry_name(industry_by_symbol.get(sym))
+                    ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
+                    margin_row = margin_map.get(sym)
+                    fina_row = fina_map.get(sym)
+                    feats_today = _calc_features_from_state_v4(
+                        st=st,
+                        fund_row=fund_row,
+                        industry_code=ind_code,
+                        margin_row=margin_row,
+                        fina_row=fina_row,
+                    )
+                elif want_v3:
+                    fund_row = fund_map.get(sym)
+                    industry = normalize_industry_name(industry_by_symbol.get(sym))
+                    ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
+                    margin_row = margin_map.get(sym)
+                    feats_today = _calc_features_from_state_v3(
+                        st=st,
+                        fund_row=fund_row,
+                        industry_code=ind_code,
+                        margin_row=margin_row,
+                    )
+                else:
+                    feats_today = _calc_features_from_state(st)
+                st.pending.append(
+                    _PendingRow(
+                        as_of_date=str(as_of_date),
+                        is_tradable=bool(sym in kept_set),
+                        feats=feats_today,
+                    )
+                )
+
+            # Flush the group if applicable.
+            _maybe_report_progress(day_index=day_idx, snapshot_date=as_of_date)
+            if emit_date is None:
+                continue
+
+            # Purge/embargo around split boundaries (Gate TS1).
+            if emit_date in purge_set:
+                stats["dropped_groups"]["purged"] = int(stats["dropped_groups"]["purged"]) + 1
+                continue
+
+            split = _split_of_as_of_date(cfg, emit_date)
+            if split is None:
+                stats["dropped_groups"]["unknown_split"] = int(stats["dropped_groups"]["unknown_split"]) + 1
+                continue
+            if split not in set(include_splits):
+                continue
+
+            if len(group_rows) < 2:
+                stats["dropped_groups"]["too_small"] = int(stats["dropped_groups"]["too_small"]) + 1
+                continue
+
+            # C1: industry-neutral label (best-effort; facts-only). Apply before relevance encoding.
+            if bool(getattr(cfg, "industry_neutral_label", False)):
+                try:
+                    # labels by symbol for this cross-section group
+                    labels_by_sym = {str(s): float(y) for s, y in zip(group_symbols, group_y_float, strict=True)}
+                    neutral = neutralize_labels_by_industry(labels=labels_by_sym, industry_map=industry_by_symbol)
+                    if neutral:
+                        group_y_float = [float(neutral.get(str(s), float(y))) for s, y in zip(group_symbols, group_y_float, strict=True)]
+                except Exception:
+                    # keep original labels if anything goes wrong (facts-only degradation)
+                    pass
+
+            # Encode relevance labels per-group (facts-only encoding supplied by caller).
+            y_int = encode_relevance(list(group_y_float))
+            if len(y_int) != len(group_rows):
+                # Defensive: treat as group drop (avoid silent mismatch).
+                stats["dropped_groups"]["too_small"] = int(stats["dropped_groups"]["too_small"]) + 1
+                continue
+
+            X = pd.DataFrame(group_rows)
+            # Ensure stable feature column order; missing cols -> NaN (LGBM can handle NaN).
+            for c in cfg.feature_cols:
+                if c not in X.columns:
+                    X[c] = np.nan
+            X2 = X[list(cfg.feature_cols)].to_numpy(dtype=float)
+            y2 = np.asarray([int(x) for x in y_int], dtype=int)
+
+            stats["splits"][split] = int(stats["splits"][split]) + 1
+            groups_emitted += 1
+            if max_groups is not None and int(max_groups) > 0 and groups_emitted > int(max_groups):
+                stats["dropped_groups"]["max_groups"] = int(stats["dropped_groups"]["max_groups"]) + 1
+                break
+
+            yield {
+                "as_of_date": str(emit_date),
+                "split": str(split),
+                "X": X2,
+                "y": y2,
+                "symbols": list(group_symbols),
+            }
+
+    return _iter(), stats
+
+
+def calc_feature_non_nan_ratio_by_col(*, X: np.ndarray, feature_cols: tuple[str, ...]) -> dict[str, float]:
+    """Compute per-feature non-NaN ratio for a dense numeric feature matrix.
+
+    Notes:
+    - We treat non-finite (NaN/Inf) as missing.
+    - This function is used for *data quality gates* (fix-xuangu-2 DoD) and for manifest/debug visibility.
+    """
+    if not isinstance(X, np.ndarray):
+        raise TypeError("X must be a numpy array")
+    if X.ndim != 2:
+        raise ValueError("X must be a 2D array")
+    if X.shape[1] != len(feature_cols):
+        raise ValueError("X.shape[1] must match feature_cols length")
+
+    n = int(X.shape[0])
+    if n <= 0:
+        return {str(c): 0.0 for c in feature_cols}
+
+    # np.isfinite handles NaN/Inf together.
+    ok = np.isfinite(X)
+    ratios = ok.sum(axis=0) / float(n)
+    out: dict[str, float] = {}
+    for c, r in zip(feature_cols, ratios.tolist(), strict=True):
+        try:
+            out[str(c)] = float(r)
+        except Exception:
+            out[str(c)] = 0.0
+    return out
+
+
+def evaluate_new_feature_coverage_gate(
+    *,
+    X: np.ndarray,
+    feature_cols: tuple[str, ...],
+    base_feature_cols: tuple[str, ...],
+    min_non_nan_ratio: float = 0.5,
+) -> dict[str, Any]:
+    """Data quality gate: newly introduced features must be sufficiently non-missing.
+
+    This is a *facts-only* gate: it does not impute or fabricate. It only measures coverage.
+
+    Returns a dict suitable for writing into training manifest.
+    """
+    min_ratio = float(min_non_nan_ratio)
+    if not (0.0 <= min_ratio <= 1.0):
+        raise ValueError("min_non_nan_ratio must be in [0, 1]")
+
+    ratios = calc_feature_non_nan_ratio_by_col(X=X, feature_cols=feature_cols)
+    base = {str(c) for c in base_feature_cols}
+    new_cols = [str(c) for c in feature_cols if str(c) not in base]
+
+    failing: list[dict[str, Any]] = []
+    for c in new_cols:
+        r = float(ratios.get(str(c), 0.0))
+        if not (r >= min_ratio):
+            failing.append({"feature": str(c), "non_nan_ratio": float(r), "min_non_nan_ratio": float(min_ratio)})
+
+    return {
+        "passed": (len(failing) == 0),
+        "min_non_nan_ratio": float(min_ratio),
+        "base_feature_cols": list(base_feature_cols),
+        "new_feature_cols": list(new_cols),
+        "non_nan_ratio_by_feature": dict(ratios),
+        "failing_new_features": list(failing),
+    }
+
+
+__all__ = [
+    "SSOTRankerDatasetConfig",
+    "SharedTraderDatasetRequest",
+    "build_ssot_ranker_datasets_shared_scan",
+    "iter_ssot_cross_section_ranker_groups",
+    "calc_feature_non_nan_ratio_by_col",
+    "evaluate_new_feature_coverage_gate",
+]

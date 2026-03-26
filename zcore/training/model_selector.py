@@ -11,15 +11,17 @@ import logging
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Protocol
+from uuid import uuid4
 
 import numpy as np
 
-from share.di import get_global_registry
-from share.interfaces import IAuditService
 from zcore.evaluation import compute_trading_fitness
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
-audit_service = get_global_registry().get_service(IAuditService)
+
+def _generate_trace_id() -> str:
+    # Local trace id generator to avoid hard dependency on share.di (being retired).
+    return uuid4().hex
 
 
 class ModelStatus(Enum):
@@ -64,7 +66,7 @@ class ModelInfo:
         self.created_at = created_at or datetime.now()
         self.last_updated = datetime.now()
         self.selection_count = 0
-        self.trace_id = audit_service.generate_trace_id()
+        self.trace_id = _generate_trace_id()
 
     def update_metrics(self, metrics: dict[str, float]) -> None:
         """更新性能指标"""
@@ -432,7 +434,7 @@ class ModelSelector(UnifiedBaseManager):
                     "criteria": criteria,
                     "selected_model_id": selected_model.model_id,
                     "candidate_count": len(candidates),
-                    "trace_id": audit_service.generate_trace_id(),
+                    "trace_id": _generate_trace_id(),
                 }
                 self._selection_history.append(selection_record)
 

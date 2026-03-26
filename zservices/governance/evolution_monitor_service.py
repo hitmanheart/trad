@@ -15,27 +15,15 @@ from typing import Any
 import pandas as pd
 
 from share.types.business_types import TraderType
+from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict, safe_float
 
 PAPER_FEEDBACK_LAST = Path("runtime_data/paper_trading_feedback_last.json")
-
-
-def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
-    try:
-        if not path.exists():
-            return None
-        raw = path.read_text(encoding="utf-8").strip()
-        if not raw:
-            return None
-        obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
-    except Exception:
-        return None
 
 
 def _extract_paper_feedback_summary() -> dict[str, Any]:
     """Read paper self-feedback SSOT and return a small, UI-safe summary (facts-only)."""
 
-    obj = _safe_read_json_dict(PAPER_FEEDBACK_LAST)
+    obj = read_json_dict(PAPER_FEEDBACK_LAST)
     if not isinstance(obj, dict) or not obj:
         return {"status": "missing", "path": str(PAPER_FEEDBACK_LAST).replace("\\", "/")}
 
@@ -67,21 +55,6 @@ class EvolutionMonitorServiceConfig:
 
 def _now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
-
-
-def _safe_float(x: Any, default: float = 0.0) -> float:
-    try:
-        return float(x)
-    except Exception:
-        return float(default)
-
-
-def _normalize_trader_type(trader_type: TraderType | str) -> str:
-    if isinstance(trader_type, TraderType):
-        return trader_type.value
-    return str(trader_type).strip().lower()
-
-
 class EvolutionMonitorService:
     """进化监控服务（canonical）。
 
@@ -113,7 +86,7 @@ class EvolutionMonitorService:
         performance_record: dict[str, Any],
     ) -> None:
         """记录单条代际表现记录（facts-only）。"""
-        tt = _normalize_trader_type(trader_type)
+        tt = normalize_trader_type(trader_type)
         gen = int(generation)
 
         rec = dict(performance_record or {})

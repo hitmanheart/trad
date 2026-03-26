@@ -28,9 +28,13 @@ class ATR(BaseIndicator):
             pd.DataFrame: DataFrame with ATR column added.
 
         """
-        logging.info(
-            f"ATR: Calculating with period {self.period}. In columns: {list(data.columns)}",
-        )
+        logger = logging.getLogger(__name__)
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "ATR: calculate period=%s in_cols=%s",
+                self.period,
+                list(getattr(data, "columns", [])),
+            )
         if "high" not in data.columns or "low" not in data.columns or "close" not in data.columns:
             raise ValueError("Data must contain 'high', 'low', and 'close' columns.")
 
@@ -41,8 +45,8 @@ class ATR(BaseIndicator):
         tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
         atr = tr.rolling(window=self.period).mean()
 
-        df = pd.DataFrame(data)
-        df["atr"] = atr
-
-        logging.info(f"ATR: Calculation complete. Out columns: {list(df.columns)}")
-        return df
+        # Mutate in-place to avoid copy overhead (consistent with most indicators in this repo).
+        data["atr"] = atr
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug("ATR: done out_cols=%s", list(getattr(data, "columns", [])))
+        return data

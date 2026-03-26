@@ -1,0 +1,58 @@
+"""
+文件路径：tests/unit/zservices/trading/test_stock_selector_config_registry.py
+文件名：test_stock_selector_config_registry.py
+文件职责：验证 stock selector registry 的手工 adopt 逻辑，确保 production 固定到已审核模型路径。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+
+def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    reg.ensure_bootstrap_defaults(env_tag="global")
+    current = reg.adopt_lgbm_ranker_manifest(
+        env_tag="global",
+        manifest={
+            "as_of_date": "2026-03-24",
+            "job_id": "job_001",
+            "design_version": "stock_selection_lgbm_fix_ml_1_v1",
+            "feature_set_version": "stock_selection_features_v4",
+            "label_family_version": "label_v6",
+            "models": [
+                {
+                    "trader_type": "stable",
+                    "success": True,
+                    "model_path": "/app/models/stock_selection_lgbm_ranker/stable__job_001.pkl",
+                    "label_version": "label_v3_industry_neutral_risk_adj_open_open_h12",
+                },
+                {
+                    "trader_type": "trend",
+                    "success": True,
+                    "model_path": "/app/models/stock_selection_lgbm_ranker/trend__job_001.pkl",
+                    "label_version": "label_v3_industry_neutral_risk_adj_open_open_h10",
+                },
+                {
+                    "trader_type": "explorer",
+                    "success": False,
+                    "model_path": "/app/models/stock_selection_lgbm_ranker/explorer__job_001.pkl",
+                },
+            ],
+        },
+        manifest_path="runtime_data/stock_selection_lgbm_ranker/2026-03-24_lgbm_ranker_manifest__job_001.json",
+    )
+
+    assert str(current.get("version_id") or "").startswith("lgbm_ranker__2026-03-24__job_001")
+    cfg = current.get("config") or {}
+    assert bool(cfg.get("lgbm_ranker_enabled")) is True
+    assert (cfg.get("lgbm_ranker_model_paths") or {}).get("stable") == "/app/models/stock_selection_lgbm_ranker/stable__job_001.pkl"
+    assert (cfg.get("lgbm_ranker_model_paths") or {}).get("trend") == "/app/models/stock_selection_lgbm_ranker/trend__job_001.pkl"
+    assert "explorer" not in (cfg.get("lgbm_ranker_model_paths") or {})
+
+    latest = reg.get_current("global") or {}
+    assert ((latest.get("metadata") or {}).get("design_version") or "") == "stock_selection_lgbm_fix_ml_1_v1"
+    assert ((latest.get("metadata") or {}).get("feature_set_version") or "") == "stock_selection_features_v4"
+    assert ((latest.get("metadata") or {}).get("label_family_version") or "") == "label_v6"

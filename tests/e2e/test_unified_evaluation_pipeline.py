@@ -288,104 +288,6 @@ class TestUnifiedEvaluationPipeline:
         assert float(snap.get("commission", 0.0)) == 0.00012
         assert float(snap.get("slippage", 0.0)) == 0.0002
 
-    def test_autogen_evaluation_pipeline(self, evaluator):
-        """Test AutoGen evaluation pipeline"""
-        config = EvaluationConfig(
-            evaluator_type=EvaluatorType.AUTOGEN,
-            evaluation_mode=EvaluationMode.TESTING,
-            symbol="000001.SZ",
-            start_date="2023-01-01",
-            end_date="2023-12-31",
-            initial_capital=100000.0,
-        )
-        request = EvaluationRequest(config=config)
-
-        # Mock AutoGen evaluator returns unified PerformanceMetrics structure
-        mock_autogen_result = {
-            "performance_metrics": {
-                # Basic performance metrics
-                "total_return": 0.20,
-                "annualized_return": 0.20,
-                "volatility": 0.14,
-                "sharpe_ratio": 1.4,
-                "calmar_ratio": 2.5,
-                "max_drawdown": 0.08,
-                "win_rate": 0.70,
-                "total_trades": 150,
-                "winning_trades": 105,
-                "losing_trades": 45,
-                "avg_win": 0.025,
-                "avg_loss": -0.018,
-                "profit_factor": 2.1,
-                "sortino_ratio": 1.8,
-                "information_ratio": 1.1,
-                "beta": 0.85,
-                "alpha": 0.08,
-                "tracking_error": 0.09,
-                "downside_deviation": 0.11,
-                "var_95": -0.025,
-                "cvar_95": -0.038,
-                "skewness": 0.15,
-                "kurtosis": 2.8,
-                "tail_ratio": 0.92,
-                "common_sense_ratio": 1.35,
-                "stability": 0.68,
-                "risk_return_ratio": 1.43,
-                # Contextual performance metrics
-                "market_correlation": 0.75,
-                "sector_performance": 0.80,
-                "volatility_adaptation": 0.75,
-                "regime_consistency": 0.72,
-                "drawdown_recovery": 0.78,
-                # Novelty metrics
-                "diversity_score": 0.75,
-                "novelty_score": 0.82,
-                "innovation_index": 0.88,
-            },
-            "portfolio_history": [],
-            "trade_history": [],
-            "metadata": {},
-        }
-
-        with patch.object(evaluator, "_autogen_evaluator") as mock_autogen:
-            mock_autogen.evaluate.return_value = mock_autogen_result
-
-            # Execute evaluation
-            response = evaluator.evaluate(request)
-
-            # Verify response success
-            assert response.is_success()
-
-            # Verify result structure
-            result = response.result
-            assert result.evaluator_type == EvaluatorType.AUTOGEN
-            assert result.evaluation_mode == EvaluationMode.TESTING
-
-            # Verify unified performance metrics (using reasonable ranges from actual calculation results)
-            performance_metrics = result.performance_metrics
-            # Adjust expected value ranges based on actual AutoGen calculation results
-            assert performance_metrics.total_return > 0.0  # Ensure positive returns
-            assert performance_metrics.sharpe_ratio > 0.0  # Ensure positive Sharpe ratio
-            assert performance_metrics.win_rate >= 0.0  # Win rate should be non-negative
-            assert performance_metrics.total_trades >= 0  # Trade count should be non-negative
-
-            # Verify contextual performance metrics (accessed through performance_metrics, using reasonable ranges)
-            assert result.performance_metrics.alpha >= 0.0  # Alpha should be non-negative
-            assert result.performance_metrics.beta >= 0.0  # Beta should be non-negative
-            assert (
-                result.performance_metrics.volatility_adaptation >= 0.0
-            )  # Volatility adaptation should be non-negative
-            # Verify novelty metrics (accessed through performance_metrics, using reasonable ranges)
-            assert (
-                result.performance_metrics.novelty_score >= 0.0
-            )  # Novelty score should be non-negative
-            assert (
-                result.performance_metrics.diversity_score >= 0.0
-            )  # Diversity score should be non-negative
-            assert (
-                result.performance_metrics.innovation_index >= 0.0
-            )  # Innovation index should be non-negative
-
     def test_error_handling_pipeline(self, evaluator, training_config):
         """Test error handling pipeline"""
         request = EvaluationRequest(config=training_config)
@@ -479,7 +381,7 @@ class TestUnifiedEvaluationPipeline:
             "evaluation_mode": EvaluationMode.TRAINING,
         }
 
-        evaluator_types = [EvaluatorType.SSOT, EvaluatorType.BACKTEST, EvaluatorType.AUTOGEN]
+        evaluator_types = [EvaluatorType.SSOT, EvaluatorType.BACKTEST]
         responses = []
 
         for eval_type in evaluator_types:
@@ -504,59 +406,6 @@ class TestUnifiedEvaluationPipeline:
                 with patch.object(evaluator, "_backtest_engine") as mock:
                     mock.run_backtest.return_value = mock_result
                     response = evaluator.evaluate(request)
-            else:  # AUTOGEN
-                mock_result = {
-                    "performance_metrics": {
-                        # Return metrics
-                        "total_return": mock_result["total_return"],
-                        "annualized_return": mock_result.get("annualized_return", 0.12),
-                        "cumulative_return": mock_result.get("cumulative_return", 0.15),
-                        # Risk metrics
-                        "volatility": mock_result.get("volatility", 0.18),
-                        "max_drawdown": mock_result["max_drawdown"],
-                        "var_95": mock_result.get("var_95", -0.025),
-                        "cvar_95": mock_result.get("cvar_95", -0.038),
-                        "downside_deviation": mock_result.get("downside_deviation", 0.12),
-                        # Efficiency metrics
-                        "sharpe_ratio": mock_result["sharpe_ratio"],
-                        "sortino_ratio": mock_result.get("sortino_ratio", 1.4),
-                        "calmar_ratio": mock_result.get("calmar_ratio", 1.6),
-                        "information_ratio": mock_result.get("information_ratio", 0.8),
-                        # Stability metrics group
-                        "win_rate": mock_result["win_rate"],
-                        "profit_factor": mock_result.get("profit_factor", 1.7),
-                        "recovery_factor": mock_result.get("recovery_factor", 1.1),
-                        "stability_score": mock_result.get("stability_score", 0.82),
-                        "consistency_score": mock_result.get("consistency_score", 0.76),
-                        "overall_fitness": mock_result.get("overall_fitness", 0.83),
-                        # Behavioral metrics
-                        "trade_frequency": mock_result.get("trade_frequency", 2.2),
-                        "avg_holding_period": mock_result.get("avg_holding_period", 4.8),
-                        "turnover_rate": mock_result.get("turnover_rate", 1.5),
-                        # Relative metrics
-                        "alpha": 0.02,
-                        "beta": 0.9,
-                        "tracking_error": mock_result.get("tracking_error", 0.06),
-                        # Trading statistics metrics
-                        "total_trades": mock_result.get("total_trades", 100),
-                        "winning_trades": mock_result.get("winning_trades", 65),
-                        "losing_trades": mock_result.get("losing_trades", 35),
-                        "avg_trade_duration": mock_result.get("avg_trade_duration", 3.8),
-                        # Adaptability metrics group
-                        "volatility_adaptation": mock_result.get("volatility_adaptation", 0.72),
-                        "trend_adaptation": mock_result.get("trend_adaptation", 0.68),
-                        "trade_efficiency": mock_result.get("trade_efficiency", 0.74),
-                        "position_efficiency": mock_result.get("position_efficiency", 0.71),
-                        # Novelty metrics group
-                        "novelty_score": 0.6,
-                        "diversity_score": mock_result.get("diversity_score", 0.58),
-                        "innovation_index": mock_result.get("innovation_index", 0.65),
-                    },
-                }
-                with patch.object(evaluator, "_autogen_evaluator") as mock:
-                    mock.evaluate.return_value = mock_result
-                    response = evaluator.evaluate(request)
-
             responses.append(response)
 
         # Verify all responses succeed

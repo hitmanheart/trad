@@ -1,0 +1,571 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/show_rl_training_batch_summary.py
+文件名：show_rl_training_batch_summary.py
+文件职责：
+- 读取 `runtime_data/tmp/rl_training_batch_last.json`（或指定 batch 文件），用“人话一行/表格”汇总 4-trader RL batch 的关键结论：
+  - 是否完成、run_id、证据门禁（evidence_gate）、核心收益指标、成交情况、真实费用对照（cost_diagnostics）
+  - 同质化摘要（homogeneity：action_rates_cosine）
+
+设计约束：
+- facts-only：只读文件，不触网、不改业务 SSOT。
+- 防脑裂：把“怎么判断这次 batch 是否可用”的口径写死在统一脚本里，避免不同窗口各自拼字段。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
+
+_OFFLINE_EVAL_HISTORY_DIR = Path("runtime_data/trading_plan_offline_eval_history")
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(obj, dict):
+        raise ValueError(f"expected dict json: {path}")
+    return obj
+
+
+def _host_path_from_container_path(s: str) -> Path:
+    p = str(s or "").strip()
+    if p.startswith("/app/"):
+        p = p[len("/app/") :]
+    return Path(p)
+
+
+def _fmt_float(v: Any, nd: int = 4) -> str:
+    try:
+        if v is None:
+            return "-"
+        return f"{float(v):.{nd}f}"
+    except Exception:
+        return "-"
+
+
+def _fmt_int(v: Any) -> str:
+    try:
+        if v is None:
+            return "-"
+        return str(int(v))
+    except Exception:
+        return "-"
+
+
+def _coerce_float(v: Any) -> float | None:
+    try:
+        if v is None:
+            return None
+        return float(v)
+    except Exception:
+        return None
+
+
+def _extract_turnover_cost_ratio(evalm: dict[str, Any]) -> float | None:
+    direct = _coerce_float(evalm.get("turnover_cost_ratio"))
+    if direct is not None:
+        return direct
+    fees = evalm.get("cost_diagnostics") if isinstance(evalm.get("cost_diagnostics"), dict) else {}
+    fee_ratio = fees.get("estimated_fees_ratio_of_notional") if isinstance(fees.get("estimated_fees_ratio_of_notional"), dict) else {}
+    return _coerce_float(fee_ratio.get("realistic_with_min_commission"))
+
+
+def _load_monthly_return_summary_for_trader(*, trader: str, history_dir: Path = _OFFLINE_EVAL_HISTORY_DIR, horizon_days: int = 20) -> dict[str, Any]:
+    trader_key = str(trader or "").strip()
+    if not trader_key or not history_dir.exists():
+        return {}
+    result_key = f"{trader_key}__{int(horizon_days)}"
+    latest_by_window_end: dict[str, dict[str, Any]] = {}
+    for path in sorted(history_dir.glob("*.json")):
+        try:
+            obj = _read_json(path)
+        except Exception:
+            continue
+        results = obj.get("results") if isinstance(obj.get("results"), dict) else {}
+        node = results.get(result_key) if isinstance(results.get(result_key), dict) else {}
+        candidate = node.get("candidate") if isinstance(node.get("candidate"), dict) else {}
+        metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
+        total_return = _coerce_float(metrics.get("total_return"))
+        window_end = str(node.get("window_end") or obj.get("window_end") or "").strip()
+        generated_at = str(obj.get("generated_at") or "")
+        if total_return is None or not window_end:
+            continue
+        row = {
+            "window_end": window_end,
+            "generated_at": generated_at,
+            "total_return": float(total_return),
+            "source_file": str(path.name),
+        }
+        previous = latest_by_window_end.get(window_end)
+        if previous is None or (str(row.get("generated_at") or ""), str(row.get("source_file") or "")) >= (
+            str(previous.get("generated_at") or ""),
+            str(previous.get("source_file") or ""),
+        ):
+            latest_by_window_end[window_end] = row
+    rows = list(latest_by_window_end.values())
+    if not rows:
+        return {}
+    returns = [float(item["total_return"]) for item in rows]
+    positive_count = sum(1 for value in returns if value > 0)
+    return {
+        "avg_monthly_return_20d": round(sum(returns) / float(len(returns)), 6),
+        "profitable_month_ratio_20d": round(positive_count / float(len(returns)), 6),
+        "sample_months_20d": int(len(returns)),
+    }
+
+
+def _safe_get(d: Any, *keys: str) -> Any:
+    cur = d
+    for k in keys:
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(k)
+    return cur
+
+
+def _load_quality_gate_from_progress(run_id: str) -> Any:
+    rid = str(run_id or "").strip()
+    if not rid:
+        return None
+    p = Path("runtime_data/tmp/rl_training_progress") / f"{rid}.json"
+    if not p.exists():
+        return None
+    try:
+        obj = _read_json(p)
+    except Exception:
+        return None
+    return obj.get("quality_gate_passed")
+
+
+def _load_optional_json(path_s: str) -> tuple[dict[str, Any], str]:
+    raw = str(path_s or "").strip()
+    if not raw:
+        return {}, ""
+    p = Path(raw)
+    if not p.exists():
+        p2 = _host_path_from_container_path(raw)
+        p = p2 if p2.exists() else p
+    if not p.exists():
+        return {}, ""
+    try:
+        return _read_json(p), str(p.as_posix())
+    except Exception:
+        return {}, str(p.as_posix())
+
+
+def _fmt_budget_compact(node: Any) -> str:
+    if not isinstance(node, dict) or not node:
+        return "-"
+    preferred = [
+        "population_size",
+        "elite_k",
+        "mutations_per_elite",
+        "max_symbols_per_trader",
+        "window_calendar_days",
+    ]
+    keys = [k for k in preferred if k in node]
+    if not keys:
+        keys = sorted([str(k) for k in node.keys()])[:4]
+    parts: list[str] = []
+    for key in keys[:4]:
+        val = node.get(key)
+        if isinstance(val, float):
+            parts.append(f"{key}={val:.4f}")
+        else:
+            parts.append(f"{key}={val}")
+    return ",".join(parts) if parts else "-"
+
+
+def _load_result_manifest_metadata(result_node: dict[str, Any]) -> dict[str, Any]:
+    manifest_path = str(result_node.get("manifest_path") or "").strip()
+    if not manifest_path:
+        return {}
+    p = Path(manifest_path)
+    if not p.exists():
+        p = _host_path_from_container_path(manifest_path)
+    if not p.exists():
+        return {}
+    try:
+        obj = _read_json(p)
+    except Exception:
+        return {}
+    meta = obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
+    return dict(meta)
+
+
+def _build_role_behavior_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict) or not meta:
+        return "role=- behavior=-"
+    role = str(meta.get("role_contract_version") or "-").strip() or "-"
+    role_identity = str(meta.get("role_identity") or "-").strip() or "-"
+    style = meta.get("style_divergence_report") if isinstance(meta.get("style_divergence_report"), dict) else {}
+    own = style.get("own_metrics") if isinstance(style.get("own_metrics"), dict) else {}
+    behavior = str(own.get("behavior_profile_summary_line") or "-").strip() or "-"
+    return f"role={role} role_note={role_identity} behavior={behavior}"
+
+
+def _build_market_env_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "market=unknown"
+    market_node = meta.get("market_env_features") if isinstance(meta.get("market_env_features"), dict) else {}
+    enabled_effective = bool((market_node or {}).get("enabled_effective"))
+    if not enabled_effective:
+        return "market=off"
+    preflight = (market_node or {}).get("preflight") if isinstance((market_node or {}).get("preflight"), dict) else {}
+    ready = bool((preflight or {}).get("ready"))
+    model_version_id = str(meta.get("market_env_model_version_id") or (preflight or {}).get("model_version_id") or "-")
+    trade_date_max = str(meta.get("market_env_daily_facts_trade_date_max") or (preflight or {}).get("cache_trade_date_max") or "-")
+    feature_profile = str(meta.get("market_env_feature_profile") or (preflight or {}).get("feature_profile") or "-")
+    feature_count = int(meta.get("market_env_feature_count") or (preflight or {}).get("feature_count") or 0)
+    source = "daily_facts" if ready else str((preflight or {}).get("effective_source") or (preflight or {}).get("status") or "degraded")
+    return (
+        f"market={'ready' if ready else 'degraded'}"
+        f"(v={model_version_id},date={trade_date_max},profile={feature_profile}/{feature_count},src={source})"
+    )
+
+
+def _build_sector_env_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "sector=unknown"
+    sector_node = meta.get("sector_features") if isinstance(meta.get("sector_features"), dict) else {}
+    enabled_effective = bool((sector_node or {}).get("enabled_effective"))
+    if not enabled_effective:
+        return "sector=off"
+    ready = bool(meta.get("sector_env_calibration_ready"))
+    model_version_id = str(meta.get("sector_env_model_version_id") or "-")
+    source = str(meta.get("sector_env_calibration_source") or "-")
+    status = "ready" if ready else str(meta.get("sector_env_calibration_status") or "default")
+    return f"sector={'ready' if ready else status}(v={model_version_id},src={source})"
+
+
+@dataclass(frozen=True)
+class _TraderRow:
+    trader: str
+    quality_passed: str
+    run_id: str
+    evidence_passed: str
+    repeats: str
+    repeat_quality: str
+    repeat_evidence: str
+    repeat_promoted: str
+    repeat_search: str
+    action_family: str
+    eval_schema: str
+    epm_n: str
+    profitability: str
+    prof_after_fee_min0: str
+    prof_after_fee_min5: str
+    sharpe_like: str
+    mdd: str
+    turnover_cost_ratio: str
+    buy_rate: str
+    sell_rate: str
+    hold_rate: str
+    executed_buy: str
+    executed_sell: str
+    fee_ratio_min0: str
+    fee_ratio_min5: str
+
+
+def _fmt_repeat_stat(summary: dict[str, Any], *, key: str) -> str:
+    if not isinstance(summary, dict):
+        return "-"
+    planned = summary.get("repeat_runs_planned")
+    value = summary.get(key)
+    try:
+        if planned is None or value is None:
+            return "-"
+        return f"{int(value)}/{int(planned)}"
+    except Exception:
+        return "-"
+
+
+def _extract_trader_row(
+    tt: str,
+    result_node: dict[str, Any],
+    repeat_summary: dict[str, Any],
+    repeat_search_diag: dict[str, Any],
+) -> _TraderRow:
+    run_id = str(result_node.get("run_id") or "")
+    qg = result_node.get("quality_gate_passed")
+    if qg is None:
+        qg = _load_quality_gate_from_progress(run_id)
+    qg_s = "True" if qg is True else ("False" if qg is False else "-")
+    eg = result_node.get("evidence_gate") if isinstance(result_node.get("evidence_gate"), dict) else {}
+    evp = eg.get("passed")
+    evp_s = "True" if evp is True else ("False" if evp is False else "-")
+
+    evalm = _safe_get(result_node, "metrics", "eval")
+    evalm = evalm if isinstance(evalm, dict) else {}
+    schema_v = evalm.get("schema_version")
+    if isinstance(schema_v, int):
+        schema_s = str(schema_v)
+    else:
+        schema_s = "-"
+    epm = evalm.get("episode_metrics")
+    epm_n = str(len(epm)) if isinstance(epm, list) else "-"
+
+    ad = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
+    ar = ad.get("action_rates") if isinstance(ad.get("action_rates"), dict) else {}
+    action_space_summary = ad.get("action_space_summary") if isinstance(ad.get("action_space_summary"), dict) else {}
+    action_family = str(action_space_summary.get("family") or "-")
+    te = ad.get("trade_execution") if isinstance(ad.get("trade_execution"), dict) else {}
+    buy_exec = _safe_get(te, "buy", "executed")
+    sell_exec = _safe_get(te, "sell", "executed")
+
+    fees = evalm.get("cost_diagnostics") if isinstance(evalm.get("cost_diagnostics"), dict) else {}
+    fee_ratio = fees.get("estimated_fees_ratio_of_notional") if isinstance(fees.get("estimated_fees_ratio_of_notional"), dict) else {}
+    repeat_search_status = str(repeat_search_diag.get("status") or "-").strip() if isinstance(repeat_search_diag, dict) else "-"
+    duplicate_count = int(repeat_search_diag.get("duplicate_signature_count") or 0) if isinstance(repeat_search_diag, dict) else 0
+    repeat_search = repeat_search_status if repeat_search_status in {"-", ""} else f"{repeat_search_status}:{duplicate_count}"
+
+    return _TraderRow(
+        trader=str(tt),
+        quality_passed=qg_s,
+        run_id=run_id or "-",
+        evidence_passed=evp_s,
+        repeats=_fmt_repeat_stat(repeat_summary, key="repeat_runs_completed"),
+        repeat_quality=_fmt_repeat_stat(repeat_summary, key="quality_gate_passed_runs"),
+        repeat_evidence=_fmt_repeat_stat(repeat_summary, key="evidence_gate_passed_runs"),
+        repeat_promoted=_fmt_repeat_stat(repeat_summary, key="promoted_runs"),
+        repeat_search=repeat_search,
+        action_family=action_family,
+        eval_schema=schema_s,
+        epm_n=epm_n,
+        profitability=_fmt_float(evalm.get("profitability_mean"), 6),
+        prof_after_fee_min0=_fmt_float(_safe_get(evalm, "profitability_after_fee_estimate", "rate_only_min0"), 6),
+        prof_after_fee_min5=_fmt_float(
+            _safe_get(evalm, "profitability_after_fee_estimate", "realistic_with_min_commission"), 6
+        ),
+        sharpe_like=_fmt_float(evalm.get("risk_adjusted_return_mean"), 6),
+        mdd=_fmt_float(evalm.get("max_drawdown_mean"), 6),
+        turnover_cost_ratio=_fmt_float(_extract_turnover_cost_ratio(evalm), 6),
+        buy_rate=_fmt_float(ar.get("buy"), 4),
+        sell_rate=_fmt_float(ar.get("sell"), 4),
+        hold_rate=_fmt_float(ar.get("hold"), 4),
+        executed_buy=_fmt_int(buy_exec),
+        executed_sell=_fmt_int(sell_exec),
+        fee_ratio_min0=_fmt_float(fee_ratio.get("rate_only_min0"), 6),
+        fee_ratio_min5=_fmt_float(fee_ratio.get("realistic_with_min_commission"), 6),
+    )
+
+
+def _load_homogeneity_summary(batch_obj: dict[str, Any]) -> tuple[str, str]:
+    """
+    Returns:
+      (cosine_avg_str, homogeneity_path_str)
+    """
+    hp = batch_obj.get("homogeneity_report_path") or batch_obj.get("homogeneity_report_last_path") or ""
+    hp_s = str(hp or "").strip()
+    if not hp_s:
+        return "-", "-"
+    p = Path(hp_s)
+    if not p.exists():
+        p2 = _host_path_from_container_path(hp_s)
+        p = p2 if p2.exists() else p
+    if not p.exists():
+        return "-", hp_s
+
+    try:
+        obj = _read_json(p)
+    except Exception:
+        return "-", str(p.as_posix())
+
+    # Preferred (new): summary.action_rates_cosine.avg or avg_cosine_similarity alias.
+    v = _safe_get(obj, "summary", "action_rates_cosine", "avg")
+    if not isinstance(v, (int, float)):
+        v = obj.get("avg_cosine_similarity")
+    if isinstance(v, (int, float)):
+        return _fmt_float(v, 6), str(p.as_posix())
+
+    # Fallback (old): compute from pairwise list.
+    pr = obj.get("pairwise") if isinstance(obj.get("pairwise"), list) else []
+    vals = [float(x.get("action_rates_cosine")) for x in pr if isinstance(x, dict) and isinstance(x.get("action_rates_cosine"), (int, float))]
+    if not vals:
+        return "-", str(p.as_posix())
+    return _fmt_float(sum(vals) / float(len(vals)), 6), str(p.as_posix())
+
+
+def _infer_batch_duration_from_receipts(batch_id: str) -> str:
+    bid = str(batch_id or "").strip()
+    if not bid:
+        return "-"
+    d = Path("runtime_data/tmp/run_receipts")
+    if not d.exists():
+        return "-"
+
+    start = next(iter(sorted(d.glob(f"*__run_rl_training_from_schedule__rl_training_batch__start__{bid}.json"))), None)
+    finish = next(iter(sorted(d.glob(f"*__run_rl_training_from_schedule__rl_training_batch__finish__{bid}.json"))), None)
+    if not start or not finish:
+        return "-"
+    try:
+        a = _read_json(start).get("receipt", {}).get("written_at_utc")
+        b = _read_json(finish).get("receipt", {}).get("written_at_utc")
+        if not (isinstance(a, str) and isinstance(b, str) and a and b):
+            return "-"
+        ta = datetime.fromisoformat(a.replace("Z", "+00:00"))
+        tb = datetime.fromisoformat(b.replace("Z", "+00:00"))
+        sec = max(0, int((tb - ta).total_seconds()))
+        m, s = divmod(sec, 60)
+        h, m = divmod(m, 60)
+        if h > 0:
+            return f"{h}h{m}m{s}s"
+        return f"{m}m{s}s"
+    except Exception:
+        return "-"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--batch",
+        type=str,
+        default="runtime_data/tmp/rl_training_batch_last.json",
+        help="batch json path (default: runtime_data/tmp/rl_training_batch_last.json)",
+    )
+    ap.add_argument(
+        "--auto-mode",
+        type=str,
+        default="",
+        choices=["", "formal", "smoke"],
+        help="auto pick latest batch file under runtime_data/tmp/rl_training_batch/ with this mode; overrides --batch",
+    )
+    args = ap.parse_args()
+
+    if str(args.auto_mode or "").strip():
+        batch_dir = Path("runtime_data/tmp/rl_training_batch")
+        mode = str(args.auto_mode).strip()
+        cands: list[Path] = []
+        if batch_dir.exists():
+            for p in batch_dir.glob("*.json"):
+                try:
+                    obj = _read_json(p)
+                except Exception:
+                    continue
+                if str(obj.get("mode") or "") != mode:
+                    continue
+                # Prefer finished batches; allow others if needed.
+                cands.append(p)
+        if not cands:
+            print(f"未找到 mode={mode} 的 batch 文件：{batch_dir.as_posix()}")
+            return 2
+        cands.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        batch_path = cands[0]
+    else:
+        batch_path = Path(str(args.batch))
+    if not batch_path.exists():
+        print(f"未找到 batch 文件：{batch_path}")
+        return 2
+
+    batch_obj = _read_json(batch_path)
+    batch_id = str(batch_obj.get("batch_id") or "")
+    mode = str(batch_obj.get("mode") or "")
+    status = str(batch_obj.get("status") or "")
+    as_of_date = str(batch_obj.get("as_of_date") or "")
+    traders = batch_obj.get("trader_types") if isinstance(batch_obj.get("trader_types"), list) else []
+
+    dur = _infer_batch_duration_from_receipts(batch_id)
+    homo_avg, homo_path = _load_homogeneity_summary(batch_obj)
+
+    print(f"batch_id={batch_id} mode={mode} status={status} as_of_date={as_of_date} duration={dur}")
+    if homo_path and homo_path != "-":
+        print(f"homogeneity.action_rates_cosine.avg={homo_avg} report={homo_path}")
+
+    rb = batch_obj.get("results_by_trader_type") if isinstance(batch_obj.get("results_by_trader_type"), dict) else {}
+    rows: list[_TraderRow] = []
+    for tt in [str(x) for x in traders]:
+        node = rb.get(tt) if isinstance(rb, dict) else None
+        node = node if isinstance(node, dict) else {}
+        r = node.get("result") if isinstance(node.get("result"), dict) else {}
+        rs = node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {}
+        sd = node.get("repeat_search_reuse_diagnostics") if isinstance(node.get("repeat_search_reuse_diagnostics"), dict) else {}
+        rows.append(_extract_trader_row(tt, r, rs, sd))
+
+    # Simple table (ASCII, stable).
+    header = (
+        "trader         quality  evidence  repeats  q_ok   e_ok   promo  search     action_family              schema  epm  prof     net0     net5     sharpe_like  mdd       turnovr  hold    buy     sell    exe_buy  exe_sell  fee_min0  fee_min5  run_id"
+    )
+    print(header)
+    for r in rows:
+        print(
+            f"{r.trader:<13}  {r.quality_passed:<7}  {r.evidence_passed:<8}  {r.repeats:<7}  {r.repeat_quality:<5}  {r.repeat_evidence:<5}  {r.repeat_promoted:<5}  {r.repeat_search:<9}  {r.action_family:<25}  {r.eval_schema:<6}  {r.epm_n:<3}  {r.profitability:<7}  {r.prof_after_fee_min0:<7}  {r.prof_after_fee_min5:<7}  {r.sharpe_like:<10}  {r.mdd:<8}  {r.turnover_cost_ratio:<7}  "
+            f"{r.hold_rate:<6}  {r.buy_rate:<6}  {r.sell_rate:<6}  {r.executed_buy:<7}  {r.executed_sell:<8}  "
+            f"{r.fee_ratio_min0:<8}  {r.fee_ratio_min5:<8}  {r.run_id}"
+        )
+
+    for tt in [str(x) for x in traders]:
+        node = rb.get(tt) if isinstance(rb, dict) else None
+        node = node if isinstance(node, dict) else {}
+        result_node = node.get("result") if isinstance(node.get("result"), dict) else {}
+        meta = _load_result_manifest_metadata(result_node)
+        monthly = _load_monthly_return_summary_for_trader(trader=tt)
+        if not meta:
+            if monthly:
+                print(
+                    "context."
+                    f"{tt} "
+                    f"month_avg20={_fmt_float(monthly.get('avg_monthly_return_20d'), 6)} "
+                    f"month_win20={_fmt_float(monthly.get('profitable_month_ratio_20d'), 4)} "
+                    f"month_n20={monthly.get('sample_months_20d')}"
+                )
+            continue
+        optimization_summary_line = str(meta.get("optimization_summary_line") or "").strip()
+        selection_reuse_summary_line = str(meta.get("selection_reuse_summary_line") or "").strip()
+        repeat_summary = node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {}
+        repeat_modes = ",".join(
+            str(x).strip() for x in (repeat_summary.get("repeat_selection_modes") or []) if str(x).strip()
+        ) or "-"
+        repeat_digest = (
+            f"primary#{repeat_summary.get('primary_repeat_index') or '-'}"
+            f"/{repeat_summary.get('primary_repeat_selection_mode') or '-'} "
+            f"latest#{repeat_summary.get('latest_repeat_index') or '-'}"
+            f"/{repeat_summary.get('latest_repeat_selection_mode') or '-'} "
+            f"best#{repeat_summary.get('best_repeat_index') or '-'}"
+            f"/net5={_fmt_float(repeat_summary.get('best_repeat_net5'), 6)}"
+        )
+        p1 = build_rl_evaluation_p1_facts(trader=tt, result_node=result_node, manifest_meta=meta)
+        if optimization_summary_line or selection_reuse_summary_line or monthly:
+            print(
+                "context."
+                f"{tt} "
+                f"opt={optimization_summary_line or '-'} "
+                f"selection={selection_reuse_summary_line or '-'} "
+                f"repeat_modes={repeat_modes} "
+                f"repeat_digest={repeat_digest} "
+                f"train_pool=runtime_data/candidate_symbols_by_trader.json "
+                f"prod_pool=runtime_data/stock_selection_by_trader.json "
+                f"month_avg20={_fmt_float(monthly.get('avg_monthly_return_20d'), 6) if monthly else '-'} "
+                f"month_win20={_fmt_float(monthly.get('profitable_month_ratio_20d'), 4) if monthly else '-'} "
+                f"month_n20={monthly.get('sample_months_20d') if monthly else '-'}"
+            )
+        print(
+            "behavior."
+            f"{tt} "
+            f"{_build_role_behavior_summary(meta)}"
+        )
+        print(
+            "env."
+            f"{tt} "
+            f"{_build_market_env_summary(meta)} "
+            f"{_build_sector_env_summary(meta)}"
+        )
+        print(
+            "evalp1."
+            f"{tt} "
+            f"baseline={str((p1.get('baseline_delta') or {}).get('summary_line') or '-')}"
+            f" multi_window={str((p1.get('multi_window_consistency') or {}).get('summary_line') or '-')}"
+            f" cross_seed={str((p1.get('cross_seed_consistency') or {}).get('summary_line') or '-')}"
+            f" stage_fit={str((p1.get('market_stage_fit') or {}).get('summary_line') or '-')}"
+        )
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

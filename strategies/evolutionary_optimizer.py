@@ -6,8 +6,8 @@ from datetime import datetime
 
 import numpy as np
 
+from zcore.utils import get_git_commit_hash
 from zinfra.logging.log_config import get_logger
-from zservices.governance.version_control import get_git_commit_hash
 
 logger = get_logger(__name__)
 

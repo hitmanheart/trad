@@ -204,6 +204,30 @@ def main() -> int:
         "failures_sample": failures[:5],
     }
 
+    # Post-check: recompute coverage *after* downloads.
+    # This prevents users from misreading `stats.missing` (pre-scan) as the current state.
+    present_after = 0
+    missing_after: list[str] = []
+    for day in open_days:
+        rel = core._get_snapshot_rel_path(data_type=dt, trade_date=day)
+        full = core.data_root / rel
+        if full.exists() and full.stat().st_size > 0:
+            present_after += 1
+        else:
+            missing_after.append(day)
+    payload["note"] = (
+        "stats.present/stats.missing reflect the pre-scan before backfill; "
+        "use post_check for the post-backfill state; "
+        "for the SSOT coverage view prefer runtime_data/raw_snapshot_coverage_last.json."
+    )
+    payload["post_check"] = {
+        "checked_at": datetime.now().replace(microsecond=0).isoformat(),
+        "open_days": len(open_days),
+        "present": present_after,
+        "missing": len(missing_after),
+        "missing_tail_sample": missing_after[-10:],
+    }
+
     if args.write_progress:
         out = Path("runtime_data") / f"backfill_{dt.value}_missing_progress.json"
         out.parent.mkdir(parents=True, exist_ok=True)

@@ -18,6 +18,55 @@ def _resolve_gate_version_id(metadata: dict[str, Any]) -> str:
     return str(metadata.get("gate_version_id") or "gate_v1_preview")
 
 
+def _resolve_trade_executability_snapshot_gate_required_keys(*, datasets_default) -> set[str]:
+    """Resolve tradability snapshot gate required keys from UnifiedConfigManagerV2 (SSOT).
+
+    Contract:
+    - SSOT: config/config.json::trading_plan_generation.trade_executability_snapshot_gate.required_keys
+    - Type: list[str]
+    - Keys must be a subset of DatasetSpec.key in
+      zservices.preflight.raw_snapshot_coverage_audit_service.DATASETS_DEFAULT
+    - If not configured: default to {"stk_limit_snapshot", "suspend_snapshot"}.
+    """
+
+    default_required = {"stk_limit_snapshot", "suspend_snapshot"}
+    allowlist = {str(getattr(s, "key", "")).strip() for s in (datasets_default or [])}
+    allowlist = {k for k in allowlist if k}
+
+    # Runtime import to keep module import light and keep tests monkeypatchable.
+    from config.unified_config_v2 import get_config_value
+
+    raw = get_config_value(
+        "trading_plan_generation.trade_executability_snapshot_gate.required_keys",
+        None,
+    )
+    if raw is None:
+        return set(default_required)
+    if not isinstance(raw, list):
+        raise RuntimeError(
+            "invalid_config: trading_plan_generation.trade_executability_snapshot_gate.required_keys "
+            "must be a list[str]"
+        )
+
+    keys: list[str] = []
+    for v in raw:
+        if isinstance(v, str) and v.strip():
+            keys.append(v.strip())
+    if not keys:
+        raise RuntimeError(
+            "invalid_config: trading_plan_generation.trade_executability_snapshot_gate.required_keys is empty"
+        )
+
+    unknown = sorted({k for k in set(keys) if k not in allowlist})
+    if unknown:
+        raise RuntimeError(
+            "invalid_config: tradability snapshot gate required_keys contains unknown keys: "
+            f"{unknown}"
+        )
+
+    return set(keys)
+
+
 def _resolve_prefer_governed_output(metadata: dict[str, Any]) -> bool:
     raw = metadata.get("prefer_governed_output")
     return False if raw is None else bool(raw)
@@ -776,9 +825,31 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         # Build a relevant symbol list for preflight (prefer completed_tasks extraction).
         preflight_symbols: list[str] = []
         if isinstance(selected_symbols_by_trader, dict) and selected_symbols_by_trader:
+            # IMPORTANT:
+            # - Plan generation only evaluates a bounded number of candidates per trader
+            #   (TradingPlanGenerationConfig.max_candidate_eval_per_trader).
+            # - Stock selection may intentionally emit a larger "explorer" list for training/compare lanes.
+            # - Preflight must align with what the planner will actually consume; otherwise we either:
+            #   (a) silently sample (sample_limit=200) and miss real issues, or
+            #   (b) fail-fast due to symbols that are never evaluated by the planner.
+            try:
+                from zservices.trading.trading_plan_generation_service import (
+                    TradingPlanGenerationConfig,
+                )
+
+                per_trader_cap = int(TradingPlanGenerationConfig().max_candidate_eval_per_trader)
+            except Exception:
+                per_trader_cap = 60  # fallback to config default (facts-only)
+
+            task.metadata["local_market_data_preflight_symbol_cap_per_trader"] = int(
+                max(0, per_trader_cap)
+            )
             for _k, syms in selected_symbols_by_trader.items():
                 if isinstance(syms, list):
-                    preflight_symbols.extend([str(x) for x in syms if str(x)])
+                    clipped = [str(x) for x in syms if str(x)]
+                    if per_trader_cap and per_trader_cap > 0:
+                        clipped = clipped[: int(per_trader_cap)]
+                    preflight_symbols.extend(clipped)
         elif isinstance(selected_symbols, list) and selected_symbols:
             preflight_symbols = [str(x) for x in selected_symbols if str(x)]
         elif stock_selection_snapshot_paths:
@@ -865,6 +936,101 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 f"insufficient_history={insufficient_history}. "
                 f"{hint}"
             ) from exc
+
+        # Trade executability snapshot gate (fail-fast; facts-only).
+        # Motivation: avoid generating plans when "non-tradable" evidence is missing.
+        if bool(task.metadata.get("trade_executability_snapshot_gate_enabled")):
+            try:
+                from zservices.preflight.raw_snapshot_coverage_audit_service import (
+                    DATASETS_DEFAULT,
+                    DatasetSpec,
+                    generate_raw_snapshot_coverage_audit_report,
+                )
+
+                required_keys = _resolve_trade_executability_snapshot_gate_required_keys(
+                    datasets_default=DATASETS_DEFAULT,
+                )
+                specs: list[DatasetSpec] = []
+                for s in DATASETS_DEFAULT:
+                    if str(getattr(s, "key", "")) in required_keys:
+                        specs.append(
+                            DatasetSpec(
+                                key=str(s.key),
+                                rel_dir=str(s.rel_dir),
+                                filename_regex=str(s.filename_regex),
+                                required_each_open_day=True,
+                                note=str(s.note),
+                            )
+                        )
+                out_last = Path("runtime_data") / "trade_executability_snapshot_gate_last.json"
+                out_last_posix = out_last.as_posix()
+                rep = generate_raw_snapshot_coverage_audit_report(
+                    end_day=str(as_of_date),
+                    lookback_years=0.0,
+                    write=True,
+                    out_last=out_last,
+                    datasets=specs,
+                )
+                summ = rep.get("summary") if isinstance(rep, dict) else {}
+                missing_total = int((summ.get("missing_required_total") if isinstance(summ, dict) else 0) or 0)
+                missing_keys: list[str] = []
+                dataset_diag_by_key: dict[str, dict] = {}
+                try:
+                    ds = rep.get("datasets") if isinstance(rep, dict) else []
+                    if isinstance(ds, list):
+                        for r in ds:
+                            if not isinstance(r, dict):
+                                continue
+                            if int(r.get("missing_in_window", 0) or 0) > 0:
+                                missing_keys.append(str(r.get("key") or ""))
+                            k = str(r.get("key") or "")
+                            if k:
+                                dataset_diag_by_key[k] = {
+                                    "latest_present_day": r.get("latest_present_day"),
+                                    "open_days_in_window": r.get("open_days_in_window"),
+                                    "present_in_window": r.get("present_in_window"),
+                                    "missing_in_window": r.get("missing_in_window"),
+                                    "missing_sample": r.get("missing_sample"),
+                                    "missing_tail_sample": r.get("missing_tail_sample"),
+                                    "dir": r.get("dir"),
+                                    "note": r.get("note"),
+                                }
+                except Exception:
+                    missing_keys = []
+                missing_keys = sorted([k for k in set(missing_keys) if k])
+                hint = (
+                    "Hint: run UI/data_download(daily) to update local raw snapshots "
+                    "for stk_limit/suspend, then retry TRADER_PLAN_EXPORT. "
+                    f"See report: {out_last_posix}"
+                )
+                task.metadata["trade_executability_snapshot_gate"] = {
+                    "enabled": True,
+                    "output_path": out_last_posix,
+                    "status": str(rep.get("status") or "") if isinstance(rep, dict) else "error",
+                    "missing_required_total": int(missing_total),
+                    "missing_keys": missing_keys,
+                    "required_keys": sorted([k for k in required_keys if k]),
+                    "as_of_date": str(as_of_date),
+                    "dataset_diag_by_key": dataset_diag_by_key,
+                    "hint": hint,
+                }
+                if str(task.metadata["trade_executability_snapshot_gate"].get("status") or "") != "success":
+                    raise RuntimeError("trade_executability_snapshot_gate_error")
+                if missing_total > 0:
+                    raise RuntimeError(
+                        "trade_executability_snapshot_gate_failed: "
+                        f"as_of_date={as_of_date} "
+                        f"missing_required_total={missing_total} "
+                        f"missing_keys={missing_keys}. "
+                        f"{hint}"
+                    )
+            except Exception as exc:
+                if "trade_executability_snapshot_gate" not in (task.metadata or {}):
+                    task.metadata["trade_executability_snapshot_gate"] = {
+                        "enabled": True,
+                        "error": str(exc),
+                    }
+                raise
 
         # Now create output dir based on the final effective as_of_date.
         output_root = task.metadata.get("plan_output_root", "./trader_plans")
@@ -970,50 +1136,6 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             for p in default_files:
                 if p not in plan_files:
                     plan_files.append(p)
-
-        # Shadow lane (facts-only): AutoGen champions -> preview plan signals.
-        # NOTE:
-        # - This must NOT change production trading behavior.
-        # - It writes only `trading_plan_autogen_preview_*.json` for offline compare/evidence.
-        try:
-            from zservices.trading.trading_plan_generation_service import (
-                generate_autogen_preview_plans_for_date,
-            )
-
-            res = generate_autogen_preview_plans_for_date(
-                as_of_date=str(as_of_date),
-                trader_types=list(trader_types) if trader_types else ["stable", "trend", "opportunistic", "explorer"],
-                output_dir=str(plan_dir),
-                overwrite=False,
-            )
-            per = res.get("per_trader") if isinstance(res, dict) else {}
-            summary_per: dict[str, Any] = {}
-            if isinstance(per, dict):
-                for k, v in per.items():
-                    info = v if isinstance(v, dict) else {}
-                    summary_per[str(k)] = {
-                        "status": str(info.get("status") or ""),
-                        "reason": str(info.get("reason") or ""),
-                        "output_path": str(info.get("output_path") or ""),
-                    }
-            task.metadata["autogen_preview_plan"] = {
-                "status": str(res.get("status") if isinstance(res, dict) else ""),
-                "as_of_date": str(as_of_date),
-                "output_dir": str(plan_dir),
-                "per_trader": summary_per,
-            }
-        except Exception as exc:  # pragma: no cover - best-effort only
-            logger.warning(
-                "[%s] AutoGen preview plan 生成失败（将忽略，不影响主流程）: %s",
-                trace_id,
-                exc,
-                exc_info=True,
-            )
-            task.metadata["autogen_preview_plan"] = {
-                "status": "error",
-                "as_of_date": str(as_of_date),
-                "error": str(exc),
-            }
 
         # Monitoring-only: paper_trading replay summary (local SSOT only).
         # - Does NOT affect plan generation or TradeGate decisions.

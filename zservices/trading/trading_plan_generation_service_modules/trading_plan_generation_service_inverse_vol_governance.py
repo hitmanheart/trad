@@ -1,0 +1,227 @@
+# 路径: zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_inverse_vol_governance.py
+# 文件: trading_plan_generation_service_inverse_vol_governance.py
+# 职责: trading_plan_generation_service 的 inverse-vol 治理（governed artifacts 专用）实现。
+#
+# 设计要点:
+# - 主文件 `zservices.trading.trading_plan_generation_service` 保留同名 thin wrapper，
+#   以稳定 import/monkeypatch surface（tests 大量 monkeypatch 该模块内符号）。
+# - 本模块只承载实现，不作为对外入口。
+
+from __future__ import annotations
+
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+
+def _apply_inverse_vol_governance_to_signals(
+    *,
+    signals: dict[str, dict[str, Any]],
+    vol_evidence: dict[str, Any],
+    cfg: "TradingPlanGenerationConfig",
+    cap: float,
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    """Apply a deterministic inverse-vol sizing governance to signals (governed artifacts only).
+
+    This must NOT affect canonical output by itself; caller should only use it for governed artifacts.
+    """
+    try:
+        max_pos_after_cap = float(cfg.max_position_size) * float(cap)
+    except Exception:
+        max_pos_after_cap = float(cfg.max_position_size)
+    try:
+        target_exposure_after_cap = float(cfg.target_gross_exposure) * float(cap)
+    except Exception:
+        target_exposure_after_cap = float(cfg.target_gross_exposure)
+
+    diag: dict[str, Any] = {
+        "status": "skipped",
+        "method": "inverse_vol_preserve_total_exposure",
+        "cap_factor": float(cap),
+        "constraints": {
+            "max_position_size": float(cfg.max_position_size),
+            "max_position_size_after_cap": float(max_pos_after_cap),
+            "target_gross_exposure": float(cfg.target_gross_exposure),
+            "target_gross_exposure_after_cap": float(target_exposure_after_cap),
+            "no_amplify_above_baseline_after_cap": True,
+        },
+        "inputs": {
+            "signal_symbol_count": int(len(signals or {})),
+            "vol_evidence_status": str((vol_evidence or {}).get("status") or ""),
+            "vol_evidence_lookback_days": (vol_evidence or {}).get("lookback_days"),
+        },
+        "annualization": {},
+        "original_target_position_by_symbol": {},
+        "baseline_target_position_by_symbol": {},
+        "final_target_position_by_symbol": {},
+        "volatility_by_symbol": {},
+        "daily_volatility_by_symbol": {},
+        "return_obs_by_symbol": {},
+        "max_date_by_symbol": {},
+        "weights_by_symbol": {},
+        "raw_inverse_vol_score_by_symbol": {},
+        "missing_vol_symbols": [],
+    }
+    if not signals:
+        diag["reason"] = "no_signals"
+        return {}, diag
+
+    try:
+        vols = dict((vol_evidence or {}).get("annualized_volatility_by_symbol") or {})
+    except Exception:
+        vols = {}
+
+    try:
+        daily_vols = dict((vol_evidence or {}).get("daily_volatility_by_symbol") or {})
+    except Exception:
+        daily_vols = {}
+    try:
+        obs = dict((vol_evidence or {}).get("return_obs_by_symbol") or {})
+    except Exception:
+        obs = {}
+    try:
+        max_dt = dict((vol_evidence or {}).get("max_date_by_symbol") or {})
+    except Exception:
+        max_dt = {}
+    try:
+        diag["annualization"] = dict((vol_evidence or {}).get("annualization") or {})
+    except Exception:
+        diag["annualization"] = {}
+
+    # Step 1: baseline scaling by cap + per-symbol max cap (existing behavior).
+    max_pos = float(max_pos_after_cap)
+    baseline: dict[str, float] = {}
+    for sym, sig in (signals or {}).items():
+        try:
+            tp = float((sig or {}).get("target_position") or 0.0)
+        except Exception:
+            tp = 0.0
+        tp2 = min(float(max_pos), max(0.0, float(tp) * float(cap)))
+        if tp2 <= 0.0:
+            continue
+        baseline[str(sym)] = float(tp2)
+        try:
+            orig = diag.get("original_target_position_by_symbol")
+            if isinstance(orig, dict):
+                orig[str(sym)] = float(tp)
+        except Exception:
+            pass
+
+    if not baseline:
+        diag["reason"] = "no_baseline_signals_after_cap"
+        return {}, diag
+
+    diag["baseline_target_position_by_symbol"] = dict(baseline)
+    diag["symbol_count_before"] = int(len(baseline))
+    try:
+        diag["volatility_by_symbol"] = {s: float(vols.get(s)) for s in baseline if s in vols}
+    except Exception:
+        diag["volatility_by_symbol"] = {}
+    try:
+        diag["daily_volatility_by_symbol"] = {
+            s: float(daily_vols.get(s)) for s in baseline if s in daily_vols
+        }
+    except Exception:
+        diag["daily_volatility_by_symbol"] = {}
+    try:
+        diag["return_obs_by_symbol"] = {s: int(obs.get(s)) for s in baseline if s in obs}
+    except Exception:
+        diag["return_obs_by_symbol"] = {}
+    try:
+        diag["max_date_by_symbol"] = {s: str(max_dt.get(s)) for s in baseline if s in max_dt}
+    except Exception:
+        diag["max_date_by_symbol"] = {}
+
+    total_base = float(sum(baseline.values()))
+    budget = min(float(target_exposure_after_cap), float(total_base))
+    diag["total_exposure_before"] = float(total_base)
+    diag["budget"] = float(budget)
+
+    # Step 2: inverse-vol weights if available; otherwise fallback to equal weights.
+    raw_scores: dict[str, float] = {}
+    missing_vol: list[str] = []
+    for sym, tp2 in baseline.items():
+        v = None
+        try:
+            v = float(vols.get(sym)) if sym in vols else None
+        except Exception:
+            v = None
+        if v is None or not (v > 0.0):
+            missing_vol.append(sym)
+            continue
+        raw_scores[sym] = float(tp2) / float(v)
+
+    weights: dict[str, float] = {}
+    if raw_scores and sum(raw_scores.values()) > 0:
+        s = float(sum(raw_scores.values()))
+        for sym, r in raw_scores.items():
+            weights[sym] = float(r) / s
+        diag["vol_mode"] = "inverse_vol"
+    else:
+        # Equal-weight fallback across baseline symbols.
+        n = int(len(baseline))
+        for sym in baseline:
+            weights[sym] = 1.0 / float(n)
+        diag["vol_mode"] = "equal_weight_fallback"
+
+    diag["missing_vol_symbols"] = list(missing_vol)
+    diag["weights_by_symbol"] = dict(weights)
+    diag["raw_inverse_vol_score_by_symbol"] = dict(raw_scores)
+
+    # Step 3: allocate budget and enforce per-symbol caps with redistribution.
+    remaining = float(budget)
+    remaining_syms = set(baseline.keys())
+    final_tp: dict[str, float] = {}
+
+    # Iterate until no cap violations or no remaining symbols.
+    iterations = 0
+    for _ in range(10):
+        iterations += 1
+        if not remaining_syms or remaining <= 0.0:
+            break
+        wsum = float(sum(weights.get(s, 0.0) for s in remaining_syms))
+        if wsum <= 0.0:
+            # fallback equal split for remaining
+            wsum = float(len(remaining_syms))
+            for s in remaining_syms:
+                weights[s] = 1.0 / float(len(remaining_syms))
+        capped_this_round: list[str] = []
+        for sym in list(remaining_syms):
+            w = float(weights.get(sym, 0.0) or 0.0)
+            if w <= 0.0:
+                continue
+            alloc = remaining * (w / wsum)
+            alloc = min(float(max_pos), float(alloc))
+            # Do not exceed baseline preference after cap (avoid amplifying beyond baseline).
+            alloc = min(float(alloc), float(baseline.get(sym, 0.0)))
+            final_tp[sym] = float(alloc)
+            if float(alloc) >= float(max_pos) - 1e-12 or float(alloc) >= float(baseline.get(sym, 0.0)) - 1e-12:
+                capped_this_round.append(sym)
+
+        used = float(sum(final_tp.get(s, 0.0) for s in remaining_syms))
+        if used <= 0.0:
+            break
+        remaining = float(budget) - float(sum(final_tp.values()))
+        if not capped_this_round:
+            break
+        for sym in capped_this_round:
+            remaining_syms.discard(sym)
+
+    diag["iterations"] = int(iterations)
+
+    # Build signals dict with evidence fields.
+    out_signals: dict[str, dict[str, Any]] = {}
+    for sym, tp2 in final_tp.items():
+        base = dict((signals or {}).get(sym) or {})
+        base["original_target_position"] = float((signals or {}).get(sym, {}).get("target_position", 0.0) or 0.0)
+        base["target_position"] = float(tp2)
+        base["position_sizing_governed"] = True
+        base["position_sizing_method"] = str(diag.get("vol_mode") or "unknown")
+        out_signals[str(sym)] = base
+
+    diag["status"] = "success"
+    diag["final_target_position_by_symbol"] = dict(final_tp)
+    diag["total_exposure_after"] = float(sum(float(v) for v in final_tp.values()))
+    diag["symbol_count_after"] = int(len(out_signals))
+    return out_signals, diag

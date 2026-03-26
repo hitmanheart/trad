@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -436,6 +436,98 @@ def _try_read_csv_first_trade_date(path: Path) -> str | None:
         return None
     except Exception:
         return None
+
+
+def classify_symbols_by_local_stock_daily_history_window(
+    *,
+    symbols: list[str],
+    window_end: str,
+    calendar_lookback_days: int,
+) -> dict[str, Any]:
+    """Facts-only classifier for execution candidate filtering (local SSOT only; non-raising).
+
+    It classifies symbols into:
+    - kept: local history starts on/before need_start (window_end - calendar_lookback_days)
+    - excluded_insufficient_history: local history starts after need_start (newly listed / short history)
+    - excluded_missing_file / excluded_unparseable_first_trade_date: local file missing or unreadable
+
+    NOTE:
+    - This does NOT check "behind" (max_date < window_end). That remains the scheduler/plan preflight's job.
+    """
+    out: dict[str, Any] = {
+        "status": "success",
+        "facts_only": True,
+        "window_end": str(window_end or ""),
+        "calendar_lookback_days": int(calendar_lookback_days),
+        "need_start_yyyymmdd": None,
+        "checked": int(len(symbols or [])),
+        "kept": [],
+        "excluded_symbols": [],
+        "excluded_insufficient_history": [],
+        "excluded_missing_file": [],
+        "excluded_unparseable_first_trade_date": [],
+    }
+
+    try:
+        end_raw = str(window_end or "").strip()
+        end_ymd = _normalize_yyyymmdd(end_raw)[:8]
+        if not end_ymd or len(end_ymd) < 8:
+            out["status"] = "error"
+            out["reason"] = "invalid_window_end"
+            return out
+
+        end_dt = datetime.strptime(end_ymd, "%Y%m%d")
+        need_start = (end_dt - timedelta(days=int(calendar_lookback_days))).strftime(
+            "%Y%m%d"
+        )
+        out["need_start_yyyymmdd"] = str(need_start)
+
+        kept: list[str] = []
+        excluded_insuf: list[str] = []
+        excluded_missing: list[str] = []
+        excluded_bad_first: list[str] = []
+
+        for sym in list(symbols or []):
+            s = str(sym or "").strip()
+            if not s:
+                continue
+            fp = _pick_symbol_daily_file(s)
+            if fp is None:
+                excluded_missing.append(s)
+                continue
+            first = _try_read_csv_first_trade_date(fp)
+            if first is None:
+                excluded_bad_first.append(s)
+                continue
+            if str(first) > str(need_start):
+                excluded_insuf.append(s)
+                continue
+            kept.append(s)
+
+        out["kept"] = kept
+        out["kept_count"] = int(len(kept))
+        out["excluded_insufficient_history"] = excluded_insuf
+        out["excluded_insufficient_history_count"] = int(len(excluded_insuf))
+        out["excluded_missing_file"] = excluded_missing
+        out["excluded_missing_file_count"] = int(len(excluded_missing))
+        out["excluded_unparseable_first_trade_date"] = excluded_bad_first
+        out["excluded_unparseable_first_trade_date_count"] = int(len(excluded_bad_first))
+
+        # Stable-ish union (preserve per-category order for explainability)
+        excluded_union: list[str] = []
+        seen: set[str] = set()
+        for x in [*excluded_insuf, *excluded_missing, *excluded_bad_first]:
+            if x and x not in seen:
+                seen.add(x)
+                excluded_union.append(x)
+        out["excluded_symbols"] = excluded_union
+        out["excluded_symbols_count"] = int(len(excluded_union))
+
+        return out
+    except Exception as exc:  # pragma: no cover
+        out["status"] = "error"
+        out["reason"] = f"classifier_error:{exc}"
+        return out
 
 
 def extract_stock_selection_snapshot_symbols_and_as_of_date(
@@ -891,6 +983,7 @@ __all__ = [
     "LocalMarketDataCoverageError",
     "preflight_local_stock_daily_coverage",
     "generate_local_stock_daily_coverage_report",
+    "classify_symbols_by_local_stock_daily_history_window",
     "extract_stock_selection_snapshot_symbols_and_as_of_date",
     "resolve_effective_as_of_date_from_snapshot_paths",
     "ensure_local_stock_daily_covers_as_of_date",

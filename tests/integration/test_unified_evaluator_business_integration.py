@@ -213,7 +213,7 @@ class TestUnifiedEvaluatorBusinessIntegration:
 
     def test_multiple_evaluator_types_compatibility(self):
         """Test multiple evaluator types compatibility"""
-        evaluator_types = [EvaluatorType.SSOT, EvaluatorType.BACKTEST, EvaluatorType.AUTOGEN]
+        evaluator_types = [EvaluatorType.SSOT, EvaluatorType.BACKTEST, EvaluatorType.UNIFIED]
 
         for evaluator_type in evaluator_types:
             result = EvaluationResult(

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import re
 from collections.abc import Callable
@@ -78,6 +79,27 @@ DATASETS_DEFAULT: list[DatasetSpec] = [
         note="增强资金流快照（交易日应有；用于后处理派生 symbol 文件）",
     ),
     DatasetSpec(
+        key="ths_daily_snapshot",
+        rel_dir="trad_data/unified/raw/sector/ths_daily/daily",
+        filename_regex=r"^(\d{8})_ths_daily\.csv$",
+        required_each_open_day=True,
+        note="同花顺板块日行情快照（交易日应有；D 阶段板块上下文基础事实）",
+    ),
+    DatasetSpec(
+        key="ths_industry_moneyflow_snapshot",
+        rel_dir="trad_data/unified/raw/sector/moneyflow_ind_ths/daily",
+        filename_regex=r"^(\d{8})_moneyflow_ind_ths\.csv$",
+        required_each_open_day=True,
+        note="同花顺行业板块资金流（日快照；交易日应有，缺口会影响 D 阶段 observation）",
+    ),
+    DatasetSpec(
+        key="ths_concept_moneyflow_snapshot",
+        rel_dir="trad_data/unified/raw/sector/moneyflow_cnt_ths/daily",
+        filename_regex=r"^(\d{8})_moneyflow_cnt_ths\.csv$",
+        required_each_open_day=True,
+        note="同花顺概念板块资金流（日快照；交易日应有，缺口会影响 D 阶段 observation）",
+    ),
+    DatasetSpec(
         key="dragon_tiger_snapshot",
         rel_dir="trad_data/unified/raw/dragon_tiger",
         filename_regex=r"^(\d{8})_dragon_tiger\.csv$",
@@ -90,6 +112,35 @@ DATASETS_DEFAULT: list[DatasetSpec] = [
         filename_regex=r"^(\d{8})_institutional_flow\.csv$",
         required_each_open_day=False,
         note="大宗交易 block_trade（并非每个交易日必然有记录；缺失可视作 no_data）",
+    ),
+    # ===== 交易可执行性/回测增强快照（先做证据，不作为强门禁） =====
+    DatasetSpec(
+        key="stk_limit_snapshot",
+        rel_dir="trad_data/unified/raw/stock/stk_limit/daily",
+        filename_regex=r"^(\d{8})_stk_limit\.csv$",
+        required_each_open_day=True,
+        note="涨跌停价（交易日应有；缺失时会削弱真实交易可执行性判断）",
+    ),
+    DatasetSpec(
+        key="suspend_snapshot",
+        rel_dir="trad_data/unified/raw/stock/suspend/daily",
+        filename_regex=r"^(\d{8})_suspend\.csv$",
+        required_each_open_day=True,
+        note="停复牌（交易日应有；缺失时可能导致停牌股误入候选/撮合）",
+    ),
+    DatasetSpec(
+        key="adj_factor_snapshot",
+        rel_dir="trad_data/unified/raw/stock/adj_factor/daily",
+        filename_regex=r"^(\d{8})_adj_factor\.csv$",
+        required_each_open_day=True,
+        note="复权因子日快照（交易日应有；缺失时会让前复权价格证据断档）",
+    ),
+    DatasetSpec(
+        key="margin_detail_snapshot",
+        rel_dir="trad_data/unified/raw/stock/margin/daily",
+        filename_regex=r"^(\d{8})_margin\.csv$",
+        required_each_open_day=False,
+        note="融资融券（margin_detail 个股级别日快照；消费端特征接入需独立回测验证）",
     ),
 ]
 
@@ -197,6 +248,80 @@ def _audit_macro(*, root_dir: Path, end_day: str) -> dict[str, Any]:
     }
 
 
+def _audit_adj_factor_dual_storage(*, root_dir: Path, end_day: str) -> dict[str, Any]:
+    """检查 adj_factor 的“日快照 -> symbol 文件”双存储是否具备基本可用性（facts-only）。"""
+    symbol_dir = root_dir / "trad_data" / "unified" / "raw" / "stock" / "adj_factor" / "symbol"
+    snapshot_p = (
+        root_dir
+        / "trad_data"
+        / "unified"
+        / "raw"
+        / "stock"
+        / "adj_factor"
+        / "daily"
+        / f"{end_day}_adj_factor.csv"
+    )
+
+    out: dict[str, Any] = {
+        "status": "unknown",
+        "end_day": str(end_day),
+        "snapshot_path": snapshot_p.as_posix(),
+        "symbol_dir": symbol_dir.as_posix(),
+        "symbol_files_count": 0,
+        "sample_symbols": [],
+        "missing_sample_symbols": [],
+    }
+
+    try:
+        if not snapshot_p.exists():
+            out["status"] = "missing_snapshot"
+            return out
+        if not symbol_dir.exists():
+            out["status"] = "missing_symbol_dir"
+            return out
+        if not symbol_dir.is_dir():
+            out["status"] = "symbol_dir_not_dir"
+            return out
+
+        # Count current symbol files (best-effort).
+        try:
+            out["symbol_files_count"] = int(len(list(symbol_dir.glob("*_adj_factor.csv"))))
+        except Exception:
+            out["symbol_files_count"] = 0
+
+        # Sample a few symbols from snapshot to validate conversion.
+        sample: list[str] = []
+        with snapshot_p.open("r", encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                sym = str(row.get("symbol") or row.get("ts_code") or "").strip()
+                if not sym:
+                    continue
+                sample.append(sym)
+                if len(sample) >= 3:
+                    break
+        out["sample_symbols"] = list(sample)
+
+        missing: list[str] = []
+        for sym in sample:
+            fp = symbol_dir / f"{sym}_adj_factor.csv"
+            if not fp.exists():
+                missing.append(sym)
+        out["missing_sample_symbols"] = list(missing)
+
+        if sample and not missing:
+            out["status"] = "ok"
+        elif sample and missing:
+            out["status"] = "incomplete_symbol_store"
+        else:
+            out["status"] = "snapshot_empty_or_no_symbols"
+        return out
+    except Exception as exc:  # pragma: no cover - best effort
+        out["status"] = "error"
+        out["error"] = str(exc)
+        return out
+
+
 def generate_raw_snapshot_coverage_audit_report(
     *,
     end_day: str | None = None,
@@ -262,6 +387,10 @@ def generate_raw_snapshot_coverage_audit_report(
         },
         "datasets": results,
         "macro": macro,
+        # dual_storage: 指“date snapshot -> symbol 文件”的派生链路可用性证据（facts-only）。
+        "dual_storage": {
+            "adj_factor": _audit_adj_factor_dual_storage(root_dir=root, end_day=end_day_r),
+        },
     }
     if write:
         out_path.parent.mkdir(parents=True, exist_ok=True)

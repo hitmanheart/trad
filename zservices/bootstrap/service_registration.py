@@ -110,25 +110,8 @@ class ZServicesRegistration:
             scope=LifecycleScope.SINGLETON,
             allow_override=True,
         )
-
-        def create_market_env_judge():
-            try:
-                from zservices.market_env.market_env_judge_service import (
-                    MarketEnvJudgeService,
-                    ServiceConfig,
-                )
-
-                # Canonical: service class (no extra factory/shim surface).
-                return MarketEnvJudgeService(config=ServiceConfig())
-            except Exception:
-                return None
-
-        self.container.register(
-            "market_env_judge",
-            create_market_env_judge,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
+        # MarketEnvJudge 属于跨层组合根注册的能力（zinfra 不可直接 import zservices）。
+        # 约束：禁止在这里额外注册/覆盖，避免出现“同名服务多个实例”导致真值源分裂。
 
         # ---- Web UI 进化监控依赖（真实能力；缺失则返回 None，由 UI 空态处理） ----
         def create_evolution_monitor():

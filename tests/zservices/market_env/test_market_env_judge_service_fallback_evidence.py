@@ -17,6 +17,14 @@ from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 def test_market_env_judge_service_records_evidence_on_empty_index_data(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
+    # Ensure deterministic evidence output:
+    # the production code only writes on power-of-two counters to avoid I/O storms.
+    # When running the full test suite, other tests may have already incremented the
+    # module-level counters, so we reset them here.
+    import zservices.market_env.market_env_judge_service_heavy_mixin as heavy
+
+    monkeypatch.setattr(heavy, "_FALLBACK_COUNTERS", {}, raising=False)
+
     svc = MarketEnvJudgeService()
     out = svc.judge_market_state(index_data=pd.DataFrame())
 

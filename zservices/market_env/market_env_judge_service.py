@@ -19,11 +19,11 @@ from share.contracts.market_env_contracts import (
     TraderAdaptationContract,
 )
 from share.types.market_environment_types import (
-    ConceptHeatInfo,
     FeatureCacheConfig,
     MarketEnvTraderStyle,
     MarketEnvironment as ShareMarketEnvironment,
     MarketStateFeatures,
+    SectorHeatInfo,
     TrendDirection,
     UnifiedMarketFeatures,
     VolatilityState,
@@ -34,6 +34,10 @@ from zcore.market_env.feature_engineering import (
     UnifiedMarketFeatureEngineer,
 )
 from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig, ModelMetrics
+from zservices.market_env.model_feature_contract import (
+    MARKET_ENV_ACTIVE_FEATURE_PROFILE,
+    get_market_env_model_feature_names,
+)
 from zservices.market_env.market_env_judge_service_heavy_mixin import MarketEnvJudgeServiceHeavyMixin
 
 
@@ -55,6 +59,7 @@ class ServiceConfig:
     # 统一特征仓库配置
     use_unified_features: bool = True  # 是否使用统一特征仓库
     feature_cache_config: FeatureCacheConfig | None = None
+    model_feature_profile: str = str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
 
     # 缓存配置
     enable_cache: bool = True
@@ -158,60 +163,32 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
         return normalized
 
 
-    def analyze_concept_heat(
+    # NOTE(SSOT): legacy analyze_concept_heat 已被全仓替换为板块口径 analyze_sector_heat。
+
+    # NOTE(SSOT): judge_market_state_v2 已移除；judge_market_state 已统一为“板块口径 + 自动加载本地 SSOT”。
+
+    def analyze_sector_heat(
         self,
-        concept_data: pd.DataFrame,
+        sector_daily_data: pd.DataFrame,
         lookback_period: int = 20,
-    ) -> list[ConceptHeatInfo]:
-        """分析概念板块热度
-
-        Args:
-            concept_data: 概念板块数据
-            lookback_period: 回看期间
-
-        Returns:
-            概念热度信息列表
-
-        """
+    ) -> list[SectorHeatInfo]:
+        """v2：板块热度分析（ths_daily 口径）。"""
         try:
-            if concept_data.empty:
-                logger.warning("概念数据为空")
-                return []
+            from zservices.market_env.data_adapters import SectorHeatAnalyzer
+            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
-            heat_results = []
+            # Best-effort name mapping (display only).
+            udm = get_local_unified_data_manager()
+            idx = udm.load_sector_index()
+            mapping: dict[str, str] = {}
+            if not idx.empty and {"ts_code", "name"}.issubset(set(idx.columns)):
+                mapping = {str(r["ts_code"]): str(r["name"]) for _, r in idx[["ts_code", "name"]].iterrows()}
 
-            for _, row in concept_data.iterrows():
-                # 计算热度得分
-                heat_score = self._calculate_concept_heat_score(row)
-
-                # 确定热度等级
-                heat_level = "medium"  # 默认值
-
-                # 计算成交量排名
-                volume_rank = 0.5  # 默认值
-
-                # 判断趋势信号
-                trend_signal = "neutral"  # 默认值
-
-                heat_info = ConceptHeatInfo(
-                    concept_name=str(row["concept_name"]),
-                    heat_score=heat_score,
-                    heat_level=heat_level,
-                    price_change_pct=float(row["pct_chg"]),
-                    volume_rank=volume_rank,
-                    trend_signal=trend_signal,
-                    macd_signal=None,
-                )
-
-                heat_results.append(heat_info)
-
-            # 按热度得分排序
-            heat_results.sort(key=lambda x: x.heat_score, reverse=True)
-
-            return heat_results
-
+            ana = SectorHeatAnalyzer()
+            _ = lookback_period  # reserved (kept for signature compatibility)
+            return ana.analyze_sector_heat(sector_daily_data, ts_code_to_name=mapping)
         except Exception as e:
-            logger.error(f"概念热度分析失败: {e}")
+            logger.error(f"analyze_sector_heat failed: {e}")
             return []
 
 
@@ -306,6 +283,21 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
         """
         try:
             self.ml_model.load_model(model_path)
+            expected_feature_names = list(get_market_env_model_feature_names())
+            expected_count = int(len(expected_feature_names))
+            actual_count = getattr(getattr(self.ml_model, "scaler", None), "n_features_in_", None)
+            actual_names = list(getattr(self.ml_model, "feature_names", []) or [])
+            if actual_count is not None and int(actual_count) != expected_count:
+                raise ValueError(
+                    f"legacy_market_env_model_profile_not_supported: expected_features={expected_count} got={actual_count}"
+                )
+            if not actual_names:
+                self.ml_model.feature_names = list(expected_feature_names)
+            elif len(actual_names) != expected_count:
+                raise ValueError(
+                    f"legacy_market_env_model_feature_names_not_supported: expected_features={expected_count} got={len(actual_names)}"
+                )
+            self.config.model_feature_profile = str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
             self._is_model_loaded = True
             logger.info(f"模型已从 {model_path} 加载")
             return True
@@ -487,8 +479,8 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
             str(hash(tuple(input_contract.index_data.iloc[-1]))),
         ]
 
-        if input_contract.concept_data is not None:
-            key_parts.append(str(hash(tuple(input_contract.concept_data.iloc[-1]))))
+        if input_contract.sector_daily_data is not None and not input_contract.sector_daily_data.empty:
+            key_parts.append(str(hash(tuple(input_contract.sector_daily_data.iloc[-1]))))
 
         return "_".join(key_parts)
 
@@ -599,28 +591,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
         return max(0.1, min(1.0, final_position))
 
-    def _calculate_concept_heat_score(self, concept_row: pd.Series) -> float:
-        """计算概念热度得分"""
-
-        # 涨跌幅权重
-        price_score = float(concept_row["pct_chg"]) * 0.6
-
-        # 成交量权重（需要相对排名）
-        volume_score = 0.0  # 简化实现
-
-        # 综合得分
-        heat_score = price_score + volume_score
-
-        return max(0.0, float(heat_score))
-
-    def _determine_heat_level(self, heat_score: float) -> str:
-        """确定热度等级"""
-        if float(heat_score) > 5.0:
-            return "high"
-        elif float(heat_score) > 2.0:
-            return "medium"
-        else:
-            return "low"
+    # NOTE(SSOT): legacy “概念热度”逻辑已迁移到 zservices.market_env.data_adapters.SectorHeatAnalyzer。
 
     def _convert_features_for_model(self, features: UnifiedMarketFeatures) -> MarketStateFeatures:
         """将统一特征转换为模型特征"""
@@ -637,20 +608,30 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
         # 复制波动率指标
         if hasattr(features, "volatility_metrics") and features.volatility_metrics:
+            model_features.historical_volatility = features.volatility_metrics.get(
+                "historical_volatility"
+            )
             model_features.parkinson_volatility = features.volatility_metrics.get(
                 "parkinson_volatility"
             )
             model_features.realized_volatility = features.volatility_metrics.get(
                 "realized_volatility"
             )
+            model_features.volatility_ratio = features.volatility_metrics.get("volatility_ratio")
+            model_features.volatility_trend = features.volatility_metrics.get("volatility_trend")
+            model_features.volatility_percentile = features.volatility_metrics.get(
+                "volatility_percentile"
+            )
 
         # 复制成交量指标
         if hasattr(features, "volume_metrics") and features.volume_metrics:
             model_features.volume_ratio = features.volume_metrics.get("volume_ratio")
-            # 确保volume_trend是字符串类型
             volume_trend_value = features.volume_metrics.get("volume_trend")
             model_features.volume_trend = (
-                str(volume_trend_value) if volume_trend_value is not None else None
+                float(volume_trend_value) if volume_trend_value is not None else None
+            )
+            model_features.price_volume_correlation = features.volume_metrics.get(
+                "price_volume_correlation"
             )
 
         return model_features
@@ -673,44 +654,9 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
     def _features_to_array(self, features: MarketStateFeatures) -> np.ndarray:
         """将特征转换为数组"""
-        # 简化的实现，提取主要特征
-        feature_values = []
+        from zservices.market_env.model_feature_contract import market_state_features_to_vector
 
-        # 添加技术指标
-        if hasattr(features, "rsi"):
-            feature_values.append(features.rsi or 0.0)
-        if hasattr(features, "macd"):
-            feature_values.append(features.macd or 0.0)
-        if hasattr(features, "bollinger_position"):
-            feature_values.append(features.bollinger_position or 0.0)
-
-        # 添加波动率指标
-        if hasattr(features, "parkinson_volatility"):
-            feature_values.append(features.parkinson_volatility or 0.0)
-        if hasattr(features, "realized_volatility"):
-            feature_values.append(features.realized_volatility or 0.0)
-
-        # 添加成交量指标
-        if hasattr(features, "volume_ratio"):
-            feature_values.append(features.volume_ratio or 0.0)
-        if hasattr(features, "volume_trend"):
-            # 将字符串转换为数值，这里简单地使用字符串的hash值
-            volume_trend_value = features.volume_trend
-            if volume_trend_value is not None:
-                try:
-                    # 尝试转换为浮点数
-                    feature_values.append(float(volume_trend_value))
-                except (TypeError, ValueError):
-                    # 训练/生产必须可复现：禁止使用 Python hash（进程级随机盐）
-                    feature_values.append(0.0)
-            else:
-                feature_values.append(0.0)
-
-        # 如果没有特征，返回零数组
-        if not feature_values:
-            return np.zeros((1, 1), dtype=float)
-
-        return np.asarray(feature_values, dtype=float).reshape(1, -1)
+        return market_state_features_to_vector(features)
 
     def _map_cluster_to_environment(self, cluster_label: int) -> ShareMarketEnvironment:
         """将聚类标签映射到市场环境"""
@@ -771,20 +717,27 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
     def _analyze_trend(self, features: MarketStateFeatures) -> tuple[TrendDirection, float]:
         """分析趋势"""
-        # 简化的实现
-        trend_direction = TrendDirection.SIDEWAYS
-        trend_strength = 0.0
+        components: list[float] = []
 
-        if hasattr(features, "rsi"):
-            rsi = features.rsi or 50.0
-            if rsi > 70:
-                trend_direction = TrendDirection.UPWARD
-                trend_strength = (rsi - 70) / 30.0
-            elif rsi < 30:
-                trend_direction = TrendDirection.DOWNWARD
-                trend_strength = (30 - rsi) / 30.0
+        rsi = float(features.rsi or 50.0)
+        components.append(float(np.clip((rsi - 50.0) / 25.0, -1.0, 1.0)))
 
-        return trend_direction, float(trend_strength)
+        macd = float(features.macd or 0.0)
+        components.append(float(np.tanh(macd * 4.0)))
+
+        bollinger_position = float(features.bollinger_position or 0.0)
+        components.append(float(np.tanh(bollinger_position * 4.0)))
+
+        volume_trend = float(features.volume_trend or 0.0)
+        components.append(float(np.tanh(volume_trend * 2.0)) * 0.5)
+
+        score = float(sum(components) / max(len(components), 1))
+        trend_strength = float(min(abs(score), 1.0))
+        if score >= 0.15:
+            return TrendDirection.UPWARD, trend_strength
+        if score <= -0.15:
+            return TrendDirection.DOWNWARD, trend_strength
+        return TrendDirection.SIDEWAYS, trend_strength * 0.5
 
     def _features_to_dict(self, features: MarketStateFeatures) -> dict[str, Any]:
         """将特征转换为字典"""

@@ -25,9 +25,9 @@ from typing import Any
 
 import pandas as pd
 
-from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
-from share.contracts.evaluation_contracts import EvaluationConfig
+from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
+from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from zservices.trading.calendar_service import get_calendar_service
 
 logger = logging.getLogger(__name__)
@@ -119,7 +119,46 @@ class ReplaySignalsStrategy:
         return list(self._signals_by_date.get(key, []))
 
 
-def compute_basic_metrics(results: dict[str, Any]) -> dict[str, Any]:
+def compute_basic_metrics(results: Any) -> dict[str, Any]:
+    """Compute a compact metric set for evidence reports (facts-only).
+
+    Migration note:
+    - Historical callers passed the raw backtest dict payload.
+    - New callers may pass EvaluationResult (UnifiedTrainingEvaluator output).
+    - Prefer canonical contract metrics when available to avoid drift.
+    """
+    # 1) Prefer contract metrics if present (UnifiedTrainingEvaluator path).
+    pm = getattr(results, "performance_metrics", None)
+    if pm is not None and hasattr(pm, "to_dict"):
+        try:
+            d = pm.to_dict() or {}
+            trade_count = int(getattr(pm, "total_trades", 0) or d.get("total_trades") or 0)
+            final_value = 0.0
+            ph = getattr(results, "portfolio_history", None)
+            if isinstance(ph, list) and ph:
+                try:
+                    final_value = float((ph[-1] or {}).get("portfolio_value") or 0.0)
+                except Exception:
+                    final_value = 0.0
+            return {
+                "success": True,
+                "total_return": float(d.get("total_return") or 0.0),
+                "sharpe_ratio": float(d.get("sharpe_ratio") or 0.0),
+                "volatility": float(d.get("volatility") or 0.0),
+                "max_drawdown": float(d.get("max_drawdown") or 0.0),
+                "win_rate": (float(d.get("win_rate")) if d.get("win_rate") is not None else None),
+                "profit_factor": (float(d.get("profit_factor")) if d.get("profit_factor") is not None else None),
+                "final_value": float(final_value),
+                "trade_count": int(trade_count),
+            }
+        except Exception:
+            # fall back to payload-derived metrics
+            pass
+
+    # 2) Legacy path: raw backtest dict payload.
+    if not isinstance(results, dict):
+        return {"success": False, "reason": "invalid_results_type"}
+
     ph = results.get("portfolio_history") or []
     if not isinstance(ph, list) or len(ph) < 2:
         return {"success": False, "reason": "insufficient_portfolio_history"}
@@ -149,9 +188,19 @@ def compute_basic_metrics(results: dict[str, Any]) -> dict[str, Any]:
         "sharpe_ratio": float(sharpe),
         "volatility": float(vol),
         "max_drawdown": float(max_drawdown),
+        "win_rate": None,
+        "profit_factor": None,
         "final_value": float(values[-1]),
         "trade_count": int(trade_count),
     }
+
+
+def _extract_engine_facts_from_eval_result(v: Any) -> dict[str, Any]:
+    meta = getattr(v, "metadata", None)
+    if not isinstance(meta, dict) or not meta:
+        return {}
+    ef = meta.get("engine_facts")
+    return ef if isinstance(ef, dict) else {}
 
 
 def _join_days_internal(
@@ -662,7 +711,7 @@ def generate_trade_gate_offline_compare_report(
         },
     )
 
-    engine = RealDailyBacktestEngine()
+    ue = UnifiedTrainingEvaluator()
     run_id = uuid.uuid4().hex[:12]
     generated_at = _utc_now_iso()
 
@@ -709,40 +758,40 @@ def generate_trade_gate_offline_compare_report(
         out["calendar"] = {"error": str(exc)}
 
     try:
-        baseline_res = engine.run_backtest(
-            cfg,
-            strategy_instance=ReplaySignalsStrategy(
-                signals_by_date=baseline_by_date, name="ReplaySignalsBaseline"
-            ),
-        )
-        block_res = engine.run_backtest(
-            cfg,
-            strategy_instance=ReplaySignalsStrategy(
-                signals_by_date=block_by_date, name="ReplaySignalsBlock"
-            ),
-        )
-        governed_res = engine.run_backtest(
-            cfg,
-            strategy_instance=ReplaySignalsStrategy(
-                signals_by_date=governed_by_date, name="ReplaySignalsGoverned"
-            ),
-        )
-        block_governed_res = engine.run_backtest(
-            cfg,
-            strategy_instance=ReplaySignalsStrategy(
-                signals_by_date=block_governed_by_date,
-                name="ReplaySignalsBlockGoverned",
-            ),
-        )
+        def _eval(signals_by_date: dict[str, list[dict[str, Any]]], *, name: str):
+            req = EvaluationRequest(
+                config=cfg,
+                strategy_instance=ReplaySignalsStrategy(signals_by_date=signals_by_date, name=name),
+            )
+            resp = ue.evaluate(req)
+            if not hasattr(resp, "is_success") or not callable(getattr(resp, "is_success")):
+                raise TypeError("UnifiedTrainingEvaluator must return EvaluationResponse for EvaluationRequest input")
+            if not resp.is_success():
+                raise ValueError(getattr(resp.result, "error_message", "") or "unified_backtest_failed")
+            return resp.result
+
+        baseline_res = _eval(baseline_by_date, name="ReplaySignalsBaseline")
+        block_res = _eval(block_by_date, name="ReplaySignalsBlock")
+        governed_res = _eval(governed_by_date, name="ReplaySignalsGoverned")
+        block_governed_res = _eval(block_governed_by_date, name="ReplaySignalsBlockGoverned")
     except Exception as exc:
         out["review_status"] = "error"
-        out["summary"] = f"error: backtest_engine_failed: {exc}"
+        out["summary"] = f"error: unified_backtest_failed: {exc}"
         out["error"] = {"stage": "run_backtest", "message": str(exc)}
         if write:
             hist_path = OUT_HIST_DIR / f"{window_end}_{run_id}_trade_gate_offline_compare.json"
             _safe_write_json(OUT_LAST, out)
             _safe_write_json(hist_path, out)
         return out
+
+    def _raw_fields(res: Any) -> dict[str, Any]:
+        ef = _extract_engine_facts_from_eval_result(res)
+        return {
+            "start_date": getattr(res, "start_date", None) or ef.get("start_date") or str(eval_start),
+            "end_date": getattr(res, "end_date", None) or ef.get("end_date") or str(eval_end),
+            "universe": ef.get("universe") or list(universe_list),
+            "daily_returns": ef.get("daily_returns"),
+        }
 
     bm = compute_basic_metrics(baseline_res)
     cand_metrics: dict[str, dict[str, Any]] = {
@@ -751,24 +800,21 @@ def generate_trade_gate_offline_compare_report(
         "block_governed": compute_basic_metrics(block_governed_res),
     }
     out["baseline"] = {
-        "raw": {k: baseline_res.get(k) for k in ["start_date", "end_date", "universe", "daily_returns"]},
+        "raw": _raw_fields(baseline_res),
         "metrics": bm,
     }
 
     out["candidates"] = {
         "block": {
-            "raw": {k: block_res.get(k) for k in ["start_date", "end_date", "universe", "daily_returns"]},
+            "raw": _raw_fields(block_res),
             "metrics": cand_metrics["block"],
         },
         "governed": {
-            "raw": {k: governed_res.get(k) for k in ["start_date", "end_date", "universe", "daily_returns"]},
+            "raw": _raw_fields(governed_res),
             "metrics": cand_metrics["governed"],
         },
         "block_governed": {
-            "raw": {
-                k: block_governed_res.get(k)
-                for k in ["start_date", "end_date", "universe", "daily_returns"]
-            },
+            "raw": _raw_fields(block_governed_res),
             "metrics": cand_metrics["block_governed"],
         },
     }

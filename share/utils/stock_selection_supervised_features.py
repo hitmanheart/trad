@@ -50,6 +50,10 @@ def normalise_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:
     for col in ("close", "volume"):
         if col in work.columns:
             work[col] = pd.to_numeric(work[col], errors="coerce")
+    # Optional but useful for "可执行口径" labels (open->open).
+    for col in ("open",):
+        if col in work.columns:
+            work[col] = pd.to_numeric(work[col], errors="coerce")
 
     work = work.dropna(subset=["close"])
     work = work.sort_index()
@@ -150,6 +154,532 @@ def build_forward_return_label(
     if not np.isfinite(y):
         return None
     return y
+
+
+def build_open_to_open_return_label(
+    *,
+    ohlcv_df: pd.DataFrame,
+    as_of_date: str,
+    entry_delay_days: int,
+    horizon_days: int,
+    commission: float,
+    slippage: float,
+) -> float | None:
+    """label（可执行口径）：open(t+entry_delay) -> open(t+entry_delay+horizon) - 成本惩罚。
+
+    语义对齐：
+    - 系统回测/执行为 T 日收盘出信号，T+1 开盘成交；
+    - 因此选股离线评估应优先使用 open->open 的可执行价格口径。
+    """
+    df = normalise_ohlcv_df(ohlcv_df)
+    if df.empty or "open" not in df.columns:
+        return None
+
+    base_ts = pd.Timestamp(as_of_date).normalize()
+    try:
+        pos0 = int(df.index.searchsorted(base_ts, side="left"))
+    except Exception:
+        return None
+    if pos0 < 0 or pos0 >= len(df.index):
+        return None
+
+    pos_entry = pos0 + int(entry_delay_days)
+    pos_exit = pos_entry + int(horizon_days)
+    if pos_entry <= pos0 or pos_exit <= pos_entry:
+        return None
+    if pos_exit >= len(df.index):
+        return None
+
+    open0 = float(df.iloc[pos_entry]["open"])
+    open1 = float(df.iloc[pos_exit]["open"])
+    if open0 <= 0.0:
+        return None
+
+    gross = (open1 / open0) - 1.0
+    cost_penalty = 2.0 * float(commission + slippage)
+    y = float(gross - cost_penalty)
+    if not np.isfinite(y):
+        return None
+    return y
+
+
+def calc_max_intraday_drawdown(*, highs: list[float], lows: list[float]) -> float | None:
+    """计算窗口内的最大回撤（使用 high/low 近似，facts-only）。
+
+    口径：
+    - running_max 用 high 的累积最大值；
+    - drawdown = (running_max - low) / running_max；
+    - max_drawdown = max(drawdown)；
+
+    返回 None 表示数据不足/不可用（由上游决定回退逻辑）。
+    """
+    if not highs or not lows:
+        return None
+    n = int(min(len(highs), len(lows)))
+    if n <= 0:
+        return None
+
+    running_max = None
+    max_dd = 0.0
+    saw = False
+    for i in range(n):
+        try:
+            h = float(highs[i])
+        except Exception:
+            h = float("nan")
+        try:
+            l = float(lows[i])
+        except Exception:
+            l = float("nan")
+
+        if np.isfinite(h) and h > 0.0:
+            running_max = h if running_max is None else float(max(float(running_max), float(h)))
+        if running_max is None or not (np.isfinite(float(running_max)) and float(running_max) > 0.0):
+            continue
+        if not np.isfinite(l):
+            continue
+        dd = (float(running_max) - float(l)) / float(running_max)
+        if not np.isfinite(dd):
+            continue
+        saw = True
+        if dd < 0.0:
+            dd = 0.0
+        if float(dd) > float(max_dd):
+            max_dd = float(dd)
+
+    return float(max_dd) if saw and np.isfinite(float(max_dd)) else None
+
+
+def build_risk_adjusted_open_to_open_return_label(
+    *,
+    ohlcv_df: pd.DataFrame,
+    as_of_date: str,
+    entry_delay_days: int,
+    horizon_days: int,
+    commission: float,
+    slippage: float,
+    epsilon: float = 0.005,
+) -> float | None:
+    """风险调整标签：label = forward_return / max(max_intraday_drawdown, epsilon)。
+
+    - forward_return 复用 open->open 可执行口径（含成本惩罚）。
+    - max_intraday_drawdown 使用 high/low 近似；缺 high/low 时回退到 raw forward_return。
+    """
+    y = build_open_to_open_return_label(
+        ohlcv_df=ohlcv_df,
+        as_of_date=as_of_date,
+        entry_delay_days=int(entry_delay_days),
+        horizon_days=int(horizon_days),
+        commission=float(commission),
+        slippage=float(slippage),
+    )
+    if y is None:
+        return None
+
+    df = normalise_ohlcv_df(ohlcv_df)
+    if df.empty or "high" not in df.columns or "low" not in df.columns:
+        # facts-only fallback
+        return float(y)
+
+    base_ts = pd.Timestamp(as_of_date).normalize()
+    try:
+        pos0 = int(df.index.searchsorted(base_ts, side="left"))
+    except Exception:
+        return float(y)
+    if pos0 < 0 or pos0 >= len(df.index):
+        return float(y)
+
+    pos_entry = pos0 + int(entry_delay_days)
+    pos_exit = pos_entry + int(horizon_days)
+    if pos_entry <= pos0 or pos_exit <= pos_entry or pos_exit >= len(df.index):
+        return None
+
+    win = df.iloc[pos_entry : pos_exit + 1].copy()
+    if win.empty:
+        return float(y)
+
+    highs = pd.to_numeric(win.get("high"), errors="coerce").astype(float).tolist()
+    lows = pd.to_numeric(win.get("low"), errors="coerce").astype(float).tolist()
+    max_dd = calc_max_intraday_drawdown(highs=highs, lows=lows)
+    if max_dd is None:
+        return float(y)
+
+    denom = max(float(max_dd), float(epsilon))
+    if denom <= 0.0 or not np.isfinite(denom):
+        return float(y)
+
+    out = float(float(y) / float(denom))
+    return out if np.isfinite(out) else None
+
+
+DEFAULT_LGBM_RANKER_LABEL_FAMILY_BY_TRADER: dict[str, str] = {
+    "stable": "quality_guard_v2",
+    "trend": "trend_retention_v2",
+    "opportunistic": "asymmetric_offense_v2",
+    "explorer": "discovery_balance_v2",
+}
+
+
+def calc_terminal_loss_penalty(*, ret_open_h: float) -> float:
+    """终点亏损惩罚：负收益越大，惩罚越重。"""
+    try:
+        ret_v = float(ret_open_h)
+    except Exception:
+        ret_v = 0.0
+    if not np.isfinite(ret_v):
+        ret_v = 0.0
+    return float(max(-float(ret_v), 0.0))
+
+
+def calc_deep_loss_penalty(*, ret_open_h: float, threshold: float = 0.03) -> float:
+    """终点深亏惩罚：超过阈值后追加更重惩罚。"""
+    try:
+        ret_v = float(ret_open_h)
+    except Exception:
+        ret_v = 0.0
+    if not np.isfinite(ret_v):
+        ret_v = 0.0
+    return float(max(-float(ret_v) - float(threshold), 0.0))
+
+
+def calc_positive_retention_ratio(*, ret_open_h: float, mfe_open_h: float | None, epsilon: float = 0.005) -> float:
+    """正收益保留率：窗口内最好涨幅最后真正留下了多少。"""
+    try:
+        ret_v = float(ret_open_h)
+    except Exception:
+        ret_v = 0.0
+    try:
+        mfe_v = float(mfe_open_h) if mfe_open_h is not None else 0.0
+    except Exception:
+        mfe_v = 0.0
+    if not np.isfinite(ret_v):
+        ret_v = 0.0
+    if not np.isfinite(mfe_v):
+        mfe_v = 0.0
+    kept = max(float(ret_v), 0.0)
+    denom = max(float(mfe_v), float(epsilon))
+    out = float(kept / denom)
+    return float(min(max(out, 0.0), 1.5)) if np.isfinite(out) else 0.0
+
+
+def calc_max_adverse_excursion_rate(*, entry_open: float, lows: list[float]) -> float | None:
+    """最大不利波动（MAE）占 entry_open 的比例，返回正数风险幅度。"""
+    try:
+        entry = float(entry_open)
+    except Exception:
+        return None
+    if not np.isfinite(entry) or entry <= 0.0:
+        return None
+
+    low_values = [float(x) for x in list(lows or []) if safe_float(x) is not None]
+    if not low_values:
+        return None
+    worst_low = min(low_values)
+    out = max((float(entry) - float(worst_low)) / float(entry), 0.0)
+    return float(out) if np.isfinite(out) else None
+
+
+def calc_max_favorable_excursion_rate(*, entry_open: float, highs: list[float]) -> float | None:
+    """最大有利波动（MFE）占 entry_open 的比例，返回正数弹性幅度。"""
+    try:
+        entry = float(entry_open)
+    except Exception:
+        return None
+    if not np.isfinite(entry) or entry <= 0.0:
+        return None
+
+    high_values = [float(x) for x in list(highs or []) if safe_float(x) is not None]
+    if not high_values:
+        return None
+    best_high = max(high_values)
+    out = max((float(best_high) - float(entry)) / float(entry), 0.0)
+    return float(out) if np.isfinite(out) else None
+
+
+def calc_retrace_from_mfe(*, ret_open_h: float, mfe_open_h: float | None) -> float:
+    """计算从窗口内最佳浮盈回落到最终 exit 收益的回吐幅度。"""
+    try:
+        ret_v = float(ret_open_h)
+    except Exception:
+        ret_v = 0.0
+    try:
+        mfe_v = float(mfe_open_h) if mfe_open_h is not None else 0.0
+    except Exception:
+        mfe_v = 0.0
+    if not np.isfinite(ret_v):
+        ret_v = 0.0
+    if not np.isfinite(mfe_v):
+        mfe_v = 0.0
+    return float(max(float(mfe_v) - max(float(ret_v), 0.0), 0.0))
+
+
+def build_ranker_label_from_window(
+    *,
+    label_family: str,
+    open_entry: float,
+    open_exit: float,
+    highs: list[float] | None,
+    lows: list[float] | None,
+    commission: float,
+    slippage: float,
+    epsilon: float = 0.005,
+    tail_risk_threshold: float = 0.08,
+) -> float | None:
+    """从 entry/exit/high/low 窗口构造 LGBMRanker 用的单标量标签。"""
+    try:
+        entry = float(open_entry)
+        exit_ = float(open_exit)
+    except Exception:
+        return None
+    if not (np.isfinite(entry) and np.isfinite(exit_)) or entry <= 0.0:
+        return None
+
+    gross = (float(exit_) / float(entry)) - 1.0
+    ret_open_h = float(gross - 2.0 * float(commission + slippage))
+    if not np.isfinite(ret_open_h):
+        return None
+
+    family = str(label_family or "raw_return_v1").strip().lower()
+    mae_open_h = calc_max_adverse_excursion_rate(entry_open=float(entry), lows=list(lows or []))
+    mfe_open_h = calc_max_favorable_excursion_rate(entry_open=float(entry), highs=list(highs or []))
+    mae = float(mae_open_h) if mae_open_h is not None and np.isfinite(float(mae_open_h)) else None
+    mfe = float(mfe_open_h) if mfe_open_h is not None and np.isfinite(float(mfe_open_h)) else 0.0
+    retrace = calc_retrace_from_mfe(ret_open_h=ret_open_h, mfe_open_h=mfe)
+    big_gain_bonus = max(float(ret_open_h) - 0.03, 0.0)
+    terminal_loss_penalty = calc_terminal_loss_penalty(ret_open_h=ret_open_h)
+    deep_loss_penalty = calc_deep_loss_penalty(ret_open_h=ret_open_h, threshold=0.03)
+    retention_ratio = calc_positive_retention_ratio(ret_open_h=ret_open_h, mfe_open_h=mfe, epsilon=epsilon)
+
+    if family in {"raw_return_v1", "open_open_return_v1"}:
+        out = float(ret_open_h)
+    elif family == "efficiency_v1":
+        if mae is None:
+            out = float(ret_open_h)
+        else:
+            out = float(ret_open_h / max(float(mae), float(epsilon)))
+    elif family == "trend_keep_v1":
+        if mae is None:
+            out = float(ret_open_h)
+        else:
+            tail_excess = max(float(mae) - float(tail_risk_threshold), 0.0)
+            out = float(ret_open_h + 0.15 * float(mfe) - 1.10 * float(mae) - 0.75 * float(tail_excess))
+    elif family == "controlled_offensive_v1":
+        if mae is None:
+            out = float(ret_open_h + 0.25 * float(mfe))
+        else:
+            tail_excess = max(float(mae) - float(tail_risk_threshold), 0.0)
+            out = float(ret_open_h + 0.35 * float(mfe) - 0.60 * float(mae) - 1.50 * float(tail_excess))
+    elif family == "exploration_balance_v1":
+        if mae is None:
+            out = float(ret_open_h + 0.20 * float(mfe))
+        else:
+            tail_excess = max(float(mae) - float(tail_risk_threshold), 0.0)
+            out = float(ret_open_h + 0.25 * float(mfe) - 0.35 * float(mae) - 0.50 * float(tail_excess))
+    elif family == "quality_guard_v1":
+        if mae is None:
+            out = float(ret_open_h + 0.05 * max(float(ret_open_h), 0.0))
+        else:
+            tail_excess = max(float(mae) - float(tail_risk_threshold), 0.0)
+            out = float(
+                ret_open_h
+                + 0.08 * float(max(ret_open_h, 0.0))
+                + 0.08 * float(mfe)
+                - 0.95 * float(mae)
+                - 1.55 * float(tail_excess)
+                - 0.55 * float(retrace)
+            )
+    elif family == "trend_retention_v1":
+        if mae is None:
+            out = float(ret_open_h + 0.18 * float(mfe))
+        else:
+            tail_excess = max(float(mae) - float(tail_risk_threshold), 0.0)
+            out = float(
+                ret_open_h
+                + 0.22 * float(mfe)
+                + 0.10 * float(max(ret_open_h, 0.0))
+                - 0.72 * float(mae)
+                - 0.95 * float(tail_excess)
+                - 0.85 * float(retrace)
+            )
+    elif family == "conviction_offense_v1":
+        if mae is None:
+            out = float(ret_open_h + 0.28 * float(mfe) + 0.45 * float(big_gain_bonus))
+        else:
+            tail_excess = max(float(mae) - float(tail_risk_threshold), 0.0)
+            out = float(
+                ret_open_h
+                + 0.32 * float(mfe)
+                + 0.85 * float(big_gain_bonus)
+                - 0.48 * float(mae)
+                - 1.15 * float(tail_excess)
+                - 0.32 * float(retrace)
+            )
+    elif family == "exploration_quality_v1":
+        if mae is None:
+            out = float(ret_open_h + 0.24 * float(mfe) + 0.30 * float(big_gain_bonus))
+        else:
+            tail_excess = max(float(mae) - float(tail_risk_threshold), 0.0)
+            out = float(
+                ret_open_h
+                + 0.28 * float(mfe)
+                + 0.45 * float(big_gain_bonus)
+                - 0.38 * float(mae)
+                - 0.85 * float(tail_excess)
+                - 0.28 * float(retrace)
+            )
+    elif family == "quality_guard_v2":
+        if mae is None:
+            out = float(
+                ret_open_h
+                + 0.06 * float(max(ret_open_h, 0.0))
+                - 1.20 * float(terminal_loss_penalty)
+                - 1.75 * float(deep_loss_penalty)
+            )
+        else:
+            tail_excess = max(float(mae) - float(tail_risk_threshold), 0.0)
+            out = float(
+                ret_open_h
+                + 0.08 * float(max(ret_open_h, 0.0))
+                + 0.05 * float(mfe)
+                - 1.05 * float(mae)
+                - 1.70 * float(tail_excess)
+                - 0.72 * float(retrace)
+                - 1.20 * float(terminal_loss_penalty)
+                - 1.85 * float(deep_loss_penalty)
+            )
+    elif family == "trend_retention_v2":
+        if mae is None:
+            out = float(
+                ret_open_h
+                + 0.16 * float(mfe)
+                + 0.16 * float(retention_ratio)
+                - 0.95 * float(terminal_loss_penalty)
+                - 1.35 * float(deep_loss_penalty)
+            )
+        else:
+            tail_excess = max(float(mae) - float(tail_risk_threshold), 0.0)
+            out = float(
+                ret_open_h
+                + 0.20 * float(mfe)
+                + 0.18 * float(retention_ratio)
+                - 0.62 * float(mae)
+                - 1.05 * float(tail_excess)
+                - 1.08 * float(retrace)
+                - 0.95 * float(terminal_loss_penalty)
+                - 1.45 * float(deep_loss_penalty)
+            )
+    elif family == "asymmetric_offense_v2":
+        if mae is None:
+            out = float(
+                ret_open_h
+                + 0.42 * float(mfe)
+                + 1.00 * float(big_gain_bonus)
+                - 0.90 * float(terminal_loss_penalty)
+                - 1.90 * float(deep_loss_penalty)
+            )
+        else:
+            tail_excess = max(float(mae) - float(tail_risk_threshold), 0.0)
+            out = float(
+                ret_open_h
+                + 0.40 * float(mfe)
+                + 1.00 * float(big_gain_bonus)
+                + 0.10 * float(retention_ratio)
+                - 0.42 * float(mae)
+                - 1.25 * float(tail_excess)
+                - 0.30 * float(retrace)
+                - 0.95 * float(terminal_loss_penalty)
+                - 1.95 * float(deep_loss_penalty)
+            )
+    elif family == "discovery_balance_v2":
+        if mae is None:
+            out = float(
+                ret_open_h
+                + 0.32 * float(mfe)
+                + 0.55 * float(big_gain_bonus)
+                - 0.82 * float(terminal_loss_penalty)
+                - 1.65 * float(deep_loss_penalty)
+            )
+        else:
+            tail_excess = max(float(mae) - float(tail_risk_threshold), 0.0)
+            out = float(
+                ret_open_h
+                + 0.30 * float(mfe)
+                + 0.55 * float(big_gain_bonus)
+                + 0.08 * float(retention_ratio)
+                - 0.34 * float(mae)
+                - 0.95 * float(tail_excess)
+                - 0.36 * float(retrace)
+                - 0.82 * float(terminal_loss_penalty)
+                - 1.70 * float(deep_loss_penalty)
+            )
+    else:
+        out = float(ret_open_h)
+    return float(out) if np.isfinite(out) else None
+
+
+def get_default_lgbm_ranker_label_spec(
+    *,
+    trader_type: str,
+    horizon_days: int,
+    industry_neutral_label: bool = True,
+    epsilon: float = 0.005,
+) -> dict[str, Any]:
+    """返回 4 类 trader 的默认 LGBM 标签规格。"""
+    tt = str(trader_type or "stable").strip().lower() or "stable"
+    family = str(DEFAULT_LGBM_RANKER_LABEL_FAMILY_BY_TRADER.get(tt, "raw_return_v1"))
+    tail_risk_threshold_map = {
+        "stable": 0.05,
+        "trend": 0.07,
+        "opportunistic": 0.10,
+        "explorer": 0.12,
+    }
+    prefix = "industry_neutral_" if bool(industry_neutral_label) else ""
+    label_version = f"label_v6_{prefix}{family}_h{int(horizon_days)}"
+    return {
+        "trader_type": tt,
+        "label_family": family,
+        "label_version": label_version,
+        "industry_neutral_label": bool(industry_neutral_label),
+        "label_epsilon": float(epsilon),
+        "tail_risk_threshold": float(tail_risk_threshold_map.get(tt, 0.08)),
+    }
+
+
+def neutralize_labels_by_industry(*, labels: dict[str, float], industry_map: dict[str, str]) -> dict[str, float]:
+    """截面标签行业中性化：label_neutral = label - industry_mean。
+
+    Facts-only 约束：
+    - 缺 industry 的股票不参与中性化（保持原 label）。
+    - 某行业只有 1 只股票时不做中性化（避免“单样本=0”造成信号损失）。
+    """
+    if not labels:
+        return {}
+    out = {str(k): float(v) for k, v in labels.items() if str(k).strip() and np.isfinite(float(v))}
+    if not out:
+        return {}
+
+    by_ind: dict[str, list[float]] = {}
+    for sym, y in out.items():
+        ind = str((industry_map or {}).get(str(sym), "") or "").strip()
+        if not ind:
+            continue
+        by_ind.setdefault(ind, []).append(float(y))
+
+    ind_mean: dict[str, float] = {}
+    for ind, ys in by_ind.items():
+        ys2 = [float(x) for x in ys if np.isfinite(float(x))]
+        if len(ys2) < 2:
+            continue
+        ind_mean[str(ind)] = float(sum(ys2) / float(len(ys2)))
+
+    neutral: dict[str, float] = {}
+    for sym, y in out.items():
+        ind = str((industry_map or {}).get(str(sym), "") or "").strip()
+        if not ind or ind not in ind_mean:
+            neutral[str(sym)] = float(y)
+            continue
+        neutral[str(sym)] = float(float(y) - float(ind_mean[ind]))
+    return neutral
 
 
 def parse_date_ymd(s: str) -> datetime | None:

@@ -32,6 +32,18 @@ from zinfra.config.path_settings import resolve_data_dir
 if TYPE_CHECKING:
     from .unified_data_manager import UnifiedDataManager
 
+
+def _normalize_yyyymmdd(value: str | None) -> str | None:
+    s = str(value or "").strip()
+    if not s:
+        return None
+    if len(s) == 10 and s[4] == "-" and s[7] == "-":
+        s = s.replace("-", "")
+    if len(s) == 8 and s.isdigit():
+        return s
+    return None
+
+
 class UnifiedDataManagerLoadStockMixin:
     if TYPE_CHECKING:
         base_path: str
@@ -229,6 +241,54 @@ class UnifiedDataManagerLoadStockMixin:
         except Exception as e:
             self.logger.error(f"加载股票数据失败 {symbol}: {e}")
             return None
+
+    def load_cyq_perf(
+        self,
+        *,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame:
+        """加载单票筹码表现（cyq_perf，symbol_based，本地 SSOT only）。"""
+        from config.path_manager import PathManager
+        from share.types import DataType
+        from zservices.data.core.unified_storage_layout import get_raw_subdir
+
+        sym = str(symbol or "").strip()
+        if not sym:
+            return pd.DataFrame()
+        s = _normalize_yyyymmdd(start_date)
+        e = _normalize_yyyymmdd(end_date)
+        if s and e and s > e:
+            return pd.DataFrame()
+
+        pm = PathManager()
+        raw_root = pm.get_data_dir("raw")
+        subdir = get_raw_subdir(DataType.CYQ_PERF)
+        fp = raw_root / subdir / f"{sym}_cyq_perf.csv"
+        if not fp.exists():
+            return pd.DataFrame()
+
+        try:
+            df = pd.read_csv(fp)
+        except Exception as exc:
+            self.logger.warning(f"load_cyq_perf unreadable file: {fp}: {exc}")
+            return pd.DataFrame()
+        if df.empty:
+            return pd.DataFrame()
+        out = df.copy()
+        if "ts_code" in out.columns:
+            out["ts_code"] = out["ts_code"].astype(str)
+        else:
+            out["ts_code"] = str(sym)
+        if "trade_date" in out.columns:
+            td = pd.to_datetime(out["trade_date"].astype(str), errors="coerce")
+            out["trade_date"] = td.dt.strftime("%Y%m%d")
+        if s and "trade_date" in out.columns:
+            out = out[out["trade_date"] >= s]
+        if e and "trade_date" in out.columns:
+            out = out[out["trade_date"] <= e]
+        return out.reset_index(drop=True)
 
     def get_data(
         self,

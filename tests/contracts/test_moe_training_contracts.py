@@ -320,11 +320,11 @@ class TestMoETrainingEngineIntegrationContracts:
     def test_service_registration_contract(self):
         """Test service registration contract"""
         # Verify MoE training engine can be obtained through DI container
-        from zinfra.di.service_locator import get_service
+        from zinfra.di.bootstrap import get_container
 
         try:
             # Try to get MoE training engine service
-            moe_engine = get_service("moe_training_engine")
+            moe_engine = get_container().try_resolve("moe_training_engine")
 
             if moe_engine is not None:
                 assert isinstance(moe_engine, MoETrainingEngine), (

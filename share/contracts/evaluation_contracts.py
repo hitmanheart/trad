@@ -1,8 +1,8 @@
-"""评估契约数据类定义
+"""评估契约数据类定义（SSOT）
 
-定义UnifiedTrainingEvaluator的标准化配置和结果格式，
-确保3种评估器（SSOTEvaluator、BacktestEngine、zservices/autogen/evaluator.py）
-的接口统一和结果格式一致。
+定义 UnifiedTrainingEvaluator 的标准化输入/输出契约，确保：
+- 不同评估来源（SSOT evaluator / BACKTEST / UNIFIED / RL_UNIFIED）对外暴露同一套 I/O；
+- 所有业务/证据模块都通过 `UnifiedTrainingEvaluator.evaluate(EvaluationRequest)` 进入评估（单入口，防脑裂）。
 
 设计原则：
 1. 接口稳定（迁移期）- 以契约为准，避免隐式“兼容逻辑”长期堆积
@@ -89,7 +89,7 @@ class EvaluationConfig:
 
 @dataclass
 class EvaluationResult:
-    """统一评估结果 - 重构版本（仅使用22字段PerformanceMetrics）"""
+    """统一评估结果（PerformanceMetrics 由 unified_evaluator_schema 定义）。"""
 
     # 基础信息
     evaluator_type: EvaluatorType

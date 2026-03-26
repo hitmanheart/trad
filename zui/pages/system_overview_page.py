@@ -15,6 +15,7 @@ import pandas as pd
 import streamlit as st
 
 from zinfra.logging import get_logger
+from zservices.trading.promotion_evidence_service import describe_execution_sanity_scope_caption, humanize_rejection_reason_category
 from zui.base import ZBasePage
 from zui.services.manual_review_data_service import (
     TRADE_GATE_OFFLINE_COMPARE_LAST,
@@ -27,7 +28,6 @@ from zui.services.system_tools_data_service import (
     get_data_update_schedule_config,
     get_git_info,
     get_runtime_info,
-    get_system_resource_snapshot,
 )
 
 logger = get_logger(__name__)
@@ -100,6 +100,780 @@ def _load_latest_trader_rl_training_entries() -> dict[str, dict[str, Any]]:
         return latest
     except Exception:
         return {}
+
+
+def _load_latest_rl_high_budget_training_report() -> dict[str, Any] | None:
+    """读取最近一次高预算长跑训练报告（正式报告优先；无正式报告时回退 last 指针）。"""
+    latest_path = Path("runtime_data") / "tmp" / "rl_high_budget_training_last.json"
+    candidates: list[tuple[tuple[str, str, str], dict[str, Any]]] = []
+
+    def _append_candidate(path: Path) -> None:
+        obj = _try_read_json_dict(path)
+        if not isinstance(obj, dict):
+            return
+        enriched = dict(obj)
+        enriched["_report_path"] = str(path.as_posix())
+        dry_run = bool(enriched.get("dry_run"))
+        status = str(enriched.get("status") or "").strip().lower()
+        finished_at = str(enriched.get("finished_at_utc") or enriched.get("generated_at") or enriched.get("started_at_utc") or "")
+        started_at = str(enriched.get("started_at_utc") or "")
+        status_rank = "2" if status == "success" else ("1" if status else "0")
+        score = (
+            "1" if not dry_run else "0",
+            status_rank,
+            finished_at or started_at,
+            path.name,
+        )
+        candidates.append((score, enriched))
+
+    root = Path("runtime_data") / "tmp" / "rl_high_budget_training"
+    if root.exists():
+        for path in sorted(root.glob("*.json")):
+            _append_candidate(path)
+    if latest_path.exists():
+        _append_candidate(latest_path)
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
+def _load_latest_rl_high_budget_training_progress() -> dict[str, Any] | None:
+    """读取最近一次高预算长跑训练进度（只读）。"""
+    path = Path("runtime_data") / "tmp" / "rl_high_budget_training_progress_last.json"
+    obj = _try_read_json_dict(path)
+    if isinstance(obj, dict):
+        obj["_progress_path"] = str(path.as_posix())
+    return obj if isinstance(obj, dict) else None
+
+
+def _load_active_training_tasks() -> list[dict[str, Any]]:
+    """读取当前运行中训练事实（只读）。"""
+    from zservices.training.training_activity_runtime import list_active_training_tasks
+
+    return list_active_training_tasks()
+
+
+def _load_latest_market_env_training_history_entry() -> dict[str, Any] | None:
+    path = Path("runtime_data") / "market_env_training_history.json"
+    try:
+        if not path.exists():
+            return None
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, list) or not raw:
+            return None
+        items = [x for x in raw if isinstance(x, dict)]
+        return items[-1] if items else None
+    except Exception:
+        return None
+
+
+def _load_latest_sector_env_training_history_entry() -> dict[str, Any] | None:
+    path = Path("runtime_data") / "sector_env_training_history.json"
+    try:
+        if not path.exists():
+            return None
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, list) or not raw:
+            return None
+        items = [x for x in raw if isinstance(x, dict)]
+        return items[-1] if items else None
+    except Exception:
+        return None
+
+
+def _load_market_env_daily_facts_pointer() -> dict[str, Any] | None:
+    path = Path("runtime_data") / "market_env_daily_facts_last.json"
+    obj = _try_read_json_dict(path)
+    if isinstance(obj, dict):
+        obj["_pointer_path"] = str(path.as_posix())
+    return obj if isinstance(obj, dict) else None
+
+
+def _load_sector_env_calibration_snapshot() -> dict[str, Any] | None:
+    path = Path("runtime_data") / "sector_env_model_last.json"
+    obj = _try_read_json_dict(path)
+    if isinstance(obj, dict):
+        obj["_snapshot_path"] = str(path.as_posix())
+    return obj if isinstance(obj, dict) else None
+
+
+def _extract_market_env_pointer_trade_date_max(pointer: dict[str, Any]) -> str:
+    files_by_index_symbol = (
+        pointer.get("files_by_index_symbol")
+        if isinstance(pointer.get("files_by_index_symbol"), dict)
+        else {}
+    )
+    values = [
+        str((node or {}).get("trade_date_max") or "").strip()
+        for node in files_by_index_symbol.values()
+        if isinstance(node, dict)
+    ]
+    values = [value for value in values if value]
+    return max(values) if values else "-"
+
+
+def _normalize_utc_text(value: Any) -> str:
+    raw = str(value or "").strip()
+    return raw if raw else "-"
+
+
+def _format_eta_compact(seconds: Any) -> str:
+    try:
+        if seconds is None:
+            return "-"
+        total = max(int(float(seconds)), 0)
+    except Exception:
+        return "-"
+    hours, rem = divmod(total, 3600)
+    minutes, _secs = divmod(rem, 60)
+    if hours > 0:
+        return f"{hours}h {minutes}m"
+    return f"{minutes}m"
+
+
+def _format_progress_pct(value: Any) -> str:
+    try:
+        if value is None:
+            return "-"
+        return f"{float(value):.1f}%"
+    except Exception:
+        return "-"
+
+
+def _estimate_started_at_from_finish(*, finished_at_utc: Any, wall_seconds: Any) -> str:
+    raw_finished = str(finished_at_utc or "").strip()
+    if not raw_finished:
+        return "-"
+    try:
+        dt = datetime.fromisoformat(raw_finished.replace("Z", "+00:00"))
+        seconds = float(wall_seconds or 0.0)
+        return (dt - pd.Timedelta(seconds=max(seconds, 0.0))).isoformat().replace("+00:00", "Z")
+    except Exception:
+        return "-"
+
+
+def _load_manifest_summary(manifest_path: Any) -> dict[str, Any]:
+    raw = str(manifest_path or "").strip()
+    if not raw:
+        return {}
+    path = Path(raw)
+    if not path.exists() and raw.startswith("/app/"):
+        path = Path(raw.replace("/app/", "", 1))
+    obj = _try_read_json_dict(path)
+    return obj if isinstance(obj, dict) else {}
+
+
+def _build_rl_regular_training_workbench_row(latest_by_trader: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    items = [node for node in latest_by_trader.values() if isinstance(node, dict)]
+    if not items:
+        return {
+            "job_key": "rl_formal_training",
+            "job_name_en": "RL Formal Training",
+            "job_name_zh": "RL 常规训练",
+            "business_meaning_zh": "按正式训练计划持续给 4 个 trader 做日常补课，维持策略持续进化。",
+            "frequency": "每日/按 schedule",
+            "cron": "0 4 * * *",
+            "last_started_at": "-",
+            "last_finished_at": "-",
+            "last_status": "N/A",
+            "last_result_summary": "暂无训练历史",
+            "progress_pct": "-",
+            "eta": "-",
+            "artifact_path": "runtime_data/training_history.json",
+        }
+    manifests = [_load_manifest_summary(item.get("manifest_path")) for item in items]
+    created_times = [_normalize_utc_text(m.get("created_at_utc")) for m in manifests if isinstance(m, dict) and str(m.get("created_at_utc") or "").strip()]
+    finished_times = [_normalize_utc_text(m.get("finished_at_utc")) for m in manifests if isinstance(m, dict) and str(m.get("finished_at_utc") or "").strip()]
+    statuses = [str(item.get("status") or "") for item in items]
+    as_of_dates = sorted({str(item.get("as_of_date") or "").strip() for item in items if str(item.get("as_of_date") or "").strip()})
+    completed_count = sum(1 for s in statuses if s == "completed")
+    return {
+        "job_key": "rl_formal_training",
+        "job_name_en": "RL Formal Training",
+        "job_name_zh": "RL 常规训练",
+        "business_meaning_zh": "按正式训练计划持续给 4 个 trader 做日常补课，维持策略持续进化。",
+        "frequency": "每日/按 schedule",
+        "cron": "0 4 * * *",
+        "last_started_at": min(created_times) if created_times else "-",
+        "last_finished_at": max(finished_times) if finished_times else _normalize_utc_text(max((item.get("timestamp") for item in items), default="-")),
+        "last_status": "completed" if completed_count == len(items) else "partial",
+        "last_result_summary": f"最近批次 trader 完成 {completed_count}/{len(items)}；as_of_date={as_of_dates[-1] if as_of_dates else '-'}",
+        "progress_pct": "-",
+        "eta": "-",
+        "artifact_path": "runtime_data/training_history.json",
+    }
+
+
+def _coerce_float(value: Any) -> float | None:
+    try:
+        if value is None:
+            return None
+        return float(value)
+    except Exception:
+        return None
+
+
+def _format_metric_float(value: Any, *, digits: int = 6) -> str:
+    coerced = _coerce_float(value)
+    if coerced is None:
+        return "-"
+    return f"{coerced:.{digits}f}"
+
+
+def _extract_turnover_cost_ratio_from_report(node: dict[str, Any]) -> float | None:
+    metrics = node.get("metrics") if isinstance(node.get("metrics"), dict) else {}
+    return _coerce_float(metrics.get("turnover_cost_ratio"))
+
+
+def _history_metadata(entry: dict[str, Any]) -> dict[str, Any]:
+    return entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+
+
+def _find_active_training_task(active_tasks: list[dict[str, Any]], *, job_key: str) -> dict[str, Any] | None:
+    for node in active_tasks:
+        if str(node.get("job_key") or "").strip() == str(job_key):
+            return dict(node)
+    return None
+
+
+def _summarize_active_training_profile(task: dict[str, Any]) -> str:
+    chunks: list[str] = []
+    current_pass = task.get("current_pass_index")
+    sequential_passes = task.get("sequential_passes")
+    if current_pass is not None and sequential_passes is not None:
+        chunks.append(f"pass={current_pass}/{sequential_passes}")
+    requested_parallel = task.get("requested_max_parallel_traders")
+    if requested_parallel is not None:
+        chunks.append(f"并行={requested_parallel}")
+    schema_version = str(task.get("observation_schema_version") or "").strip()
+    if schema_version:
+        chunks.append(f"schema={schema_version}")
+    profile_by_trader = task.get("profile_by_trader") if isinstance(task.get("profile_by_trader"), dict) else {}
+    if profile_by_trader:
+        first_key = next(iter(profile_by_trader.keys()), "")
+        first_profile = profile_by_trader.get(first_key) if isinstance(profile_by_trader.get(first_key), dict) else {}
+        if first_key and first_profile:
+            chunks.append(
+                f"{first_key}:s1={first_profile.get('stage1_timesteps') or 0},s2={first_profile.get('stage2_timesteps') or 0}"
+            )
+    return "；".join(chunks) if chunks else "-"
+
+
+def _build_active_training_summary(task: dict[str, Any], *, fallback: str) -> str:
+    targets = ",".join(list(task.get("targets") or [])) or "-"
+    active = ",".join(list(task.get("active_traders") or [])) or "-"
+    last_event = str(task.get("last_event") or "running")
+    return f"运行中：对象={targets}；当前活跃={active}；事件={last_event}；参数={_summarize_active_training_profile(task) or '-'}"
+
+
+def _overlay_row_with_active_training_task(row: dict[str, Any], task: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(task, dict) or not task:
+        return dict(row)
+    out = dict(row)
+    out["last_started_at"] = _normalize_utc_text(task.get("started_at_utc") or row.get("last_started_at"))
+    out["last_finished_at"] = _normalize_utc_text(task.get("finished_at_utc") or row.get("last_finished_at"))
+    out["last_status"] = str(task.get("status") or row.get("last_status") or "running")
+    out["last_result_summary"] = _build_active_training_summary(task, fallback=str(row.get("last_result_summary") or ""))
+    out["progress_pct"] = _format_progress_pct(task.get("progress_pct"))
+    out["eta"] = _format_eta_compact(task.get("eta_seconds"))
+    out["artifact_path"] = str(task.get("result_path") or row.get("artifact_path") or "-")
+    out["current_targets"] = ",".join(list(task.get("targets") or [])) or "-"
+    out["current_profile_summary"] = _summarize_active_training_profile(task)
+    return out
+
+
+def _match_periodic_history_entries(
+    entries: list[dict[str, Any]],
+    *,
+    task_type: str,
+    schedule_job_id: str | None = None,
+    workflow_prefix: str | None = None,
+    download_mode: str | None = None,
+) -> list[dict[str, Any]]:
+    matched: list[dict[str, Any]] = []
+    for entry in entries:
+        if str(entry.get("task_type") or "") != str(task_type):
+            continue
+        metadata = _history_metadata(entry)
+        if schedule_job_id:
+            entry_schedule_job_id = str(metadata.get("schedule_job_id") or "").strip()
+            if entry_schedule_job_id and entry_schedule_job_id != str(schedule_job_id):
+                continue
+            if not entry_schedule_job_id and str(task_type) != str(schedule_job_id):
+                continue
+        if workflow_prefix and not str(metadata.get("workflow_id") or "").startswith(str(workflow_prefix)):
+            continue
+        if download_mode and str(metadata.get("download_mode") or "").strip() != str(download_mode):
+            continue
+        matched.append(entry)
+    return matched
+
+
+def _build_daily_workflow_summary(entry: dict[str, Any]) -> str:
+    metadata = _history_metadata(entry)
+    workflow_id = str(metadata.get("workflow_id") or "-")
+    step_name = str(metadata.get("step_name") or entry.get("task_type") or "-")
+    if str(entry.get("task_type") or "") == "stock_price":
+        repair = metadata.get("required_open_day_snapshot_gap_repair") if isinstance(metadata.get("required_open_day_snapshot_gap_repair"), dict) else {}
+        remain = repair.get("missing_required_total_after")
+        if remain is not None:
+            return f"workflow={workflow_id}；步骤={step_name}；缺口修复后剩余={remain}"
+    if str(entry.get("task_type") or "") == "d1d2_evidence_check":
+        diag = metadata.get("d1d2_evidence_check") if isinstance(metadata.get("d1d2_evidence_check"), dict) else {}
+        generated = diag.get("generated")
+        if generated is not None:
+            return f"workflow={workflow_id}；步骤={step_name}；证据报告生成={'是' if bool(generated) else '否'}"
+    return f"workflow={workflow_id}；步骤={step_name}"
+
+
+def _summarize_periodic_history_entry(entry: dict[str, Any]) -> str:
+    task_type = str(entry.get("task_type") or "")
+    metadata = _history_metadata(entry)
+    if str(metadata.get("workflow_id") or "").startswith("daily_workflow_"):
+        return _build_daily_workflow_summary(entry)
+    if task_type == "stock_basic":
+        refresh = metadata.get("stock_basic_refresh") if isinstance(metadata.get("stock_basic_refresh"), dict) else {}
+        return f"records={refresh.get('record_count') or '-'}；文件={Path(str(refresh.get('relative_path') or '-')).name}"
+    if task_type == "trading_calendar":
+        refresh = metadata.get("trading_calendar_refresh") if isinstance(metadata.get("trading_calendar_refresh"), dict) else {}
+        return f"version={refresh.get('version_date') or '-'}；rows={refresh.get('row_count') or '-'}"
+    if task_type == "stock_price" and str(metadata.get("download_mode") or "") == "sector_snapshot":
+        types = metadata.get("data_types") if isinstance(metadata.get("data_types"), list) else []
+        return f"板块快照={','.join(str(x) for x in types) or '-'}"
+    schedule_job_id = str(metadata.get("schedule_job_id") or "").strip()
+    if schedule_job_id:
+        return f"schedule_job_id={schedule_job_id}；task_id={entry.get('task_id') or '-'}"
+    return f"task_id={entry.get('task_id') or '-'}；history={entry.get('_file') or '-'}"
+
+
+def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], history_entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    job_specs = [
+        {
+            "job_key": "daily_data_collection",
+            "job_name_en": "Daily Data Collection",
+            "job_name_zh": "每日数据采集",
+            "business_meaning_zh": "先把当日行情和关键缺口补齐，后面的选股、计划、训练才不会用旧数据做判断。",
+            "frequency": "每个交易日",
+            "cron_key": "daily_workflow",
+            "match": {"task_type": "stock_price", "workflow_prefix": "daily_workflow_", "download_mode": "daily"},
+        },
+        {
+            "job_key": "daily_stock_pool_update",
+            "job_name_en": "Daily Stock Pool Update",
+            "job_name_zh": "每日股票池更新",
+            "business_meaning_zh": "先把可交易候选池更新好，交易员和后续风格分工才有正确教材。",
+            "frequency": "每个交易日",
+            "cron_key": "daily_workflow",
+            "match": {"task_type": "stock_pool_update", "workflow_prefix": "daily_workflow_"},
+        },
+        {
+            "job_key": "daily_fundamental_analysis",
+            "job_name_en": "Daily Fundamental Analysis",
+            "job_name_zh": "每日基本面分析",
+            "business_meaning_zh": "补齐基本面证据，减少只看价格噪声导致的错误入场。",
+            "frequency": "每个交易日",
+            "cron_key": "daily_workflow",
+            "match": {"task_type": "fundamental_analysis", "workflow_prefix": "daily_workflow_"},
+        },
+        {
+            "job_key": "daily_opponent_analysis",
+            "job_name_en": "Daily Opponent Analysis",
+            "job_name_zh": "每日对手盘分析",
+            "business_meaning_zh": "补充对手盘与博弈线索，帮助计划层少在不利位置硬上仓位。",
+            "frequency": "每个交易日",
+            "cron_key": "daily_workflow",
+            "match": {"task_type": "opponent_analysis", "workflow_prefix": "daily_workflow_"},
+        },
+        {
+            "job_key": "daily_stock_selection",
+            "job_name_en": "Daily Stock Selection",
+            "job_name_zh": "每日选股",
+            "business_meaning_zh": "给不同 trader 推送更贴风格的候选池，直接影响后续命中率和效率。",
+            "frequency": "每个交易日",
+            "cron_key": "daily_workflow",
+            "match": {"task_type": "stock_selection", "workflow_prefix": "daily_workflow_"},
+        },
+        {
+            "job_key": "daily_trader_plan_export",
+            "job_name_en": "Daily Trader Plan Export",
+            "job_name_zh": "每日交易计划生成",
+            "business_meaning_zh": "把当日多 trader 的计划落盘，供人审阅、回放和后续执行链消费。",
+            "frequency": "每个交易日",
+            "cron_key": "daily_workflow",
+            "match": {"task_type": "trader_plan_export", "workflow_prefix": "daily_workflow_"},
+        },
+        {
+            "job_key": "daily_d1d2_evidence_check",
+            "job_name_en": "Daily D1D2 Evidence Check",
+            "job_name_zh": "每日 D1D2 证据护栏",
+            "business_meaning_zh": "检查计划主链的关键证据是否完整，避免计划生成了但证据链断裂。",
+            "frequency": "每个交易日",
+            "cron_key": "daily_workflow",
+            "match": {"task_type": "d1d2_evidence_check", "workflow_prefix": "daily_workflow_"},
+        },
+        {
+            "job_key": "daily_signal_generation",
+            "job_name_en": "Daily Signal Generation",
+            "job_name_zh": "每日信号生成",
+            "business_meaning_zh": "把交易员计划转成可执行信号，直接影响当天有没有东西可审、可下、可回放。",
+            "frequency": "每个交易日",
+            "cron_key": "daily_workflow",
+            "match": {"task_type": "signal_generation", "workflow_prefix": "daily_workflow_"},
+        },
+        {
+            "job_key": "stock_basic_refresh",
+            "job_name_en": "Stock Basic Refresh",
+            "job_name_zh": "股票基础信息刷新",
+            "business_meaning_zh": "刷新上市、退市、停牌等底层状态，避免把不能交易的票当成可交易。",
+            "frequency": "每周",
+            "cron_key": "stock_basic_refresh",
+            "match": {"task_type": "stock_basic"},
+        },
+        {
+            "job_key": "weekly_trading_calendar_update",
+            "job_name_en": "Trading Calendar Update",
+            "job_name_zh": "交易日历刷新",
+            "business_meaning_zh": "先把交易日历校准好，回测、离线评估和周度任务才不会日期错位。",
+            "frequency": "每周",
+            "cron_key": "weekly_trading_calendar_update",
+            "match": {"task_type": "trading_calendar"},
+        },
+        {
+            "job_key": "weekly_sector_snapshot_update",
+            "job_name_en": "Sector Snapshot Update",
+            "job_name_zh": "板块快照归档",
+            "business_meaning_zh": "沉淀板块列表和成分股快照，保证按历史日期回放时还能拿到当时的板块口径。",
+            "frequency": "每周",
+            "cron_key": "weekly_sector_snapshot_update",
+            "match": {"task_type": "stock_price", "schedule_job_id": "weekly_sector_snapshot_update", "download_mode": "sector_snapshot"},
+        },
+        {
+            "job_key": "candidate_generation_governance",
+            "job_name_en": "Candidate Generation Governance",
+            "job_name_zh": "候选生成治理",
+            "business_meaning_zh": "看候选生成 challenger 是否值得晋升，避免坏候选污染主链。",
+            "frequency": "每周",
+            "cron_key": "candidate_generation_governance",
+            "match": {"task_type": "candidate_generation_governance"},
+        },
+        {
+            "job_key": "moe_canary_governance",
+            "job_name_en": "MoE Canary Governance",
+            "job_name_zh": "MoE Canary 治理",
+            "business_meaning_zh": "持续盯选股 MoE 的灰度健康度，异常时能尽快守住选股质量。",
+            "frequency": "每 6 小时",
+            "cron_key": "moe_canary_governance",
+            "match": {"task_type": "moe_canary_governance"},
+        },
+        {
+            "job_key": "trading_plan_offline_eval",
+            "job_name_en": "Trading Plan Offline Eval",
+            "job_name_zh": "交易计划离线评估",
+            "business_meaning_zh": "用正式回放检查计划到底赚不赚钱、回撤大不大，是周度治理的核心证据。",
+            "frequency": "每周",
+            "cron_key": "trading_plan_offline_eval",
+            "match": {"task_type": "trading_plan_offline_eval", "schedule_job_id": "trading_plan_offline_eval"},
+        },
+        {
+            "job_key": "trade_gate_offline_compare",
+            "job_name_en": "Trade Gate Offline Compare",
+            "job_name_zh": "Trade Gate 离线对照",
+            "business_meaning_zh": "验证交易门禁有没有帮你少踩坑，避免收益只是靠放松风控换来的。",
+            "frequency": "每周",
+            "cron_key": "trade_gate_offline_compare",
+            "match": {"task_type": "trade_gate_offline_compare"},
+        },
+        {
+            "job_key": "stock_selection_moe_weekly_compare",
+            "job_name_en": "Stock Selection MoE Weekly Compare",
+            "job_name_zh": "选股 MoE 周对照",
+            "business_meaning_zh": "检验选股官新旧方案谁更值钱，避免选股层默默退化拖累交易员。",
+            "frequency": "每周",
+            "cron_key": "stock_selection_moe_weekly_compare",
+            "match": {"task_type": "stock_selection_moe_weekly_compare"},
+        },
+        {
+            "job_key": "weekly_governance_review",
+            "job_name_en": "Weekly Governance Review",
+            "job_name_zh": "周治理总复盘",
+            "business_meaning_zh": "把周度关键证据合并成一份总回执，方便判断下周该继续练、该治理，还是该暂停。",
+            "frequency": "每周",
+            "cron_key": "weekly_governance_review",
+            "match": {"task_type": "weekly_governance_review", "schedule_job_id": "weekly_governance_review"},
+        },
+    ]
+
+    rows: list[dict[str, Any]] = []
+    for spec in job_specs:
+        matched = _match_periodic_history_entries(history_entries, **dict(spec["match"]))
+        latest = matched[0] if matched else {}
+        rows.append(
+            {
+                "job_key": str(spec["job_key"]),
+                "job_name_en": str(spec["job_name_en"]),
+                "job_name_zh": str(spec["job_name_zh"]),
+                "business_meaning_zh": str(spec["business_meaning_zh"]),
+                "frequency": str(spec["frequency"]),
+                "cron": str(schedule.get(str(spec["cron_key"])) or "-"),
+                "last_started_at": _normalize_utc_text(latest.get("started_at")),
+                "last_finished_at": _normalize_utc_text(latest.get("completed_at")),
+                "last_status": str(latest.get("status") or "N/A"),
+                "last_result_summary": _summarize_periodic_history_entry(latest) if latest else "暂无自动执行历史",
+                "progress_pct": "-",
+                "eta": "-",
+                "artifact_path": (
+                    f"data_cache/data_update_history/{latest.get('_file')}"
+                    if latest and str(latest.get("_file") or "").strip()
+                    else "data_cache/data_update_history/"
+                ),
+            }
+        )
+    return rows
+
+
+def _build_periodic_workbench_rows(*, schedule: dict[str, str]) -> list[dict[str, Any]]:
+    rl_latest = _load_latest_trader_rl_training_entries()
+    rl_high_budget = _load_latest_rl_high_budget_training_report() or {}
+    rl_high_budget_progress = _load_latest_rl_high_budget_training_progress() or {}
+    active_training_tasks = _load_active_training_tasks()
+    moe_last = _load_latest_moe_training_history_entry() or {}
+    market_env_last = _load_latest_market_env_training_history_entry() or {}
+    sector_env_last = _load_latest_sector_env_training_history_entry() or {}
+    market_env_pointer = _load_market_env_daily_facts_pointer() or {}
+    sector_env_snapshot = _load_sector_env_calibration_snapshot() or {}
+    weekly_evidence = _try_read_json_dict(Path("runtime_data") / "weekly_evidence_progress_last.json") or {}
+    weekly_governance = _try_read_json_dict(Path("runtime_data") / "weekly_governance_review_last.json") or {}
+
+    rows: list[dict[str, Any]] = []
+    rows.append(_build_rl_regular_training_workbench_row(rl_latest))
+
+    hb_acceptance = rl_high_budget.get("acceptance_summary") if isinstance(rl_high_budget.get("acceptance_summary"), dict) else {}
+    hb_execution = rl_high_budget.get("execution") if isinstance(rl_high_budget.get("execution"), dict) else {}
+    hb_status = str((rl_high_budget_progress.get("status") or rl_high_budget.get("status") or "N/A"))
+    hb_turnover_ratio = _format_metric_float(hb_acceptance.get("turnover_cost_ratio_mean"))
+    rows.append(
+        {
+            "job_key": "rl_high_budget_training",
+            "job_name_en": "RL High Budget Training",
+            "job_name_zh": "RL 高预算长训",
+            "business_meaning_zh": "当模型刚建立、Observation 升级或长期不晋升时，给 RL 一次更大训练量，争取更快练出更强冠军。",
+            "frequency": "人工触发",
+            "cron": "-",
+            "last_started_at": _normalize_utc_text(rl_high_budget_progress.get("started_at_utc") or rl_high_budget.get("started_at_utc")),
+            "last_finished_at": _normalize_utc_text(rl_high_budget_progress.get("finished_at_utc") or rl_high_budget.get("finished_at_utc")),
+            "last_status": hb_status,
+            "last_result_summary": (
+                f"完成={len(list(hb_acceptance.get('completed_traders') or []))}；"
+                f"过质量门={len(list(hb_acceptance.get('quality_gate_passed_traders') or []))}；"
+                f"晋升={','.join(list(hb_acceptance.get('promoted_traders') or [])) or '-'}；"
+                f"换手成本比均值={hb_turnover_ratio}"
+            ),
+            "progress_pct": _format_progress_pct(rl_high_budget_progress.get("progress_pct")),
+            "eta": _format_eta_compact(rl_high_budget_progress.get("eta_seconds")),
+            "artifact_path": str(rl_high_budget_progress.get("_progress_path") or rl_high_budget.get("_report_path") or "runtime_data/tmp/rl_high_budget_training_last.json"),
+        }
+    )
+
+    rows.append(
+        {
+            "job_key": "market_env_training",
+            "job_name_en": "Market Env Training",
+            "job_name_zh": "市场环境模型训练",
+            "business_meaning_zh": "持续刷新市场环境识别能力，为 RL 训练和交易计划提供市场阶段/趋势/强度等环境输入，不直接给买卖指令。",
+            "frequency": "每周",
+            "cron": str(schedule.get("market_env_training") or "-"),
+            "last_started_at": _normalize_utc_text(market_env_last.get("created_at_utc")),
+            "last_finished_at": _normalize_utc_text(market_env_last.get("created_at_utc")),
+            "last_status": str(market_env_last.get("status") or "N/A"),
+            "last_result_summary": (
+                f"window={market_env_last.get('window_days') or '-'}d；"
+                f"active_model={market_env_pointer.get('model_version_id') or market_env_last.get('model_version_id') or '-'}；"
+                f"facts_latest={_extract_market_env_pointer_trade_date_max(market_env_pointer)}；"
+                f"profile={market_env_pointer.get('model_feature_profile') or '-'}"
+                f"/{market_env_pointer.get('model_feature_count') or '-'}维"
+            ),
+            "progress_pct": "-",
+            "eta": "-",
+            "artifact_path": str(market_env_pointer.get("_pointer_path") or market_env_last.get("manifest_path") or "runtime_data/market_env_training_history.json"),
+        }
+    )
+
+    rows.append(
+        {
+            "job_key": "sector_env_training",
+            "job_name_en": "Sector Env Training",
+            "job_name_zh": "板块环境模型训练",
+            "business_meaning_zh": "持续刷新板块热点与强度识别能力，为 RL 和计划层提供板块环境输入，不直接给买卖指令。",
+            "frequency": "每周",
+            "cron": str(schedule.get("sector_env_training") or "-"),
+            "last_started_at": _normalize_utc_text(sector_env_last.get("created_at_utc")),
+            "last_finished_at": _normalize_utc_text(sector_env_last.get("created_at_utc")),
+            "last_status": str(sector_env_last.get("status") or "N/A") if sector_env_last else "N/A",
+            "last_result_summary": (
+                f"window={sector_env_last.get('window_days') or '-'}d；"
+                f"model={sector_env_snapshot.get('model_version_id') or sector_env_last.get('model_version_id') or '-'}；"
+                f"calibration_ready={sector_env_snapshot.get('ready') if sector_env_snapshot else '-'}；"
+                f"status={sector_env_snapshot.get('status') or '-'}"
+                if sector_env_last
+                else "暂无板块模型训练历史"
+            ),
+            "progress_pct": "-",
+            "eta": "-",
+            "artifact_path": str(sector_env_snapshot.get("_snapshot_path") or sector_env_last.get("manifest_path") or "runtime_data/sector_env_training_history.json"),
+        }
+    )
+
+    rows.append(
+        {
+            "job_key": "moe_training",
+            "job_name_en": "MoE Training",
+            "job_name_zh": "选股 MoE 训练",
+            "business_meaning_zh": "刷新选股官的候选排序能力，为不同 trader 提供更贴风格的股票池。",
+            "frequency": "按 schedule",
+            "cron": str(schedule.get("training_schedule_runner") or "-"),
+            "last_started_at": _normalize_utc_text(moe_last.get("timestamp")),
+            "last_finished_at": _normalize_utc_text(moe_last.get("timestamp")),
+            "last_status": "success" if bool(((moe_last.get("supervised") or {}).get("success"))) else "N/A",
+            "last_result_summary": f"样本={((moe_last.get('supervised') or {}).get('total_samples') or '-')}；job_id={moe_last.get('job_id') or '-'}",
+            "progress_pct": "-",
+            "eta": "-",
+            "artifact_path": "runtime_data/moe_training_history.json",
+        }
+    )
+
+    rows.append(
+        {
+            "job_key": "weekly_evidence_progress",
+            "job_name_en": "Weekly Evidence Progress",
+            "job_name_zh": "周度证据进度",
+            "business_meaning_zh": "统计周度离线评估证据积累到哪一步，用来判断策略晋升是否已经有足够周数支撑。",
+            "frequency": "每周",
+            "cron": str(schedule.get("trading_plan_offline_eval") or "-"),
+            "last_started_at": "-",
+            "last_finished_at": _normalize_utc_text(weekly_evidence.get("generated_at")),
+            "last_status": str(weekly_evidence.get("status") or "N/A"),
+            "last_result_summary": (
+                f"unique_weeks={((weekly_evidence.get('summary') or {}).get('unique_window_ends') or '-')}; "
+                f"weeks_remaining={((weekly_evidence.get('summary') or {}).get('weeks_remaining') or '-')}"
+            ),
+            "progress_pct": "-",
+            "eta": "-",
+            "artifact_path": "runtime_data/weekly_evidence_progress_last.json",
+        }
+    )
+
+    rows.append(
+        {
+            "job_key": "weekly_governance_review",
+            "job_name_en": "Weekly Governance Review",
+            "job_name_zh": "周评审治理产物",
+            "business_meaning_zh": "把周度治理证据聚合成正式回执，帮助判断权重校准、回放治理、策略门禁是否健康。",
+            "frequency": "每周",
+            "cron": str(schedule.get("weekly_governance_review") or "-"),
+            "last_started_at": "-",
+            "last_finished_at": _normalize_utc_text(weekly_governance.get("generated_at")),
+            "last_status": str(weekly_governance.get("status") or "N/A"),
+            "last_result_summary": f"window_end={weekly_governance.get('window_end') or '-'}",
+            "progress_pct": "-",
+            "eta": "-",
+            "artifact_path": "runtime_data/weekly_governance_review_last.json",
+        }
+    )
+
+    active_by_job = {
+        str(node.get("job_key") or ""): dict(node)
+        for node in active_training_tasks
+        if isinstance(node, dict) and str(node.get("job_key") or "").strip()
+    }
+    return [
+        _overlay_row_with_active_training_task(row, active_by_job.get(str(row.get("job_key") or "")))
+        for row in rows
+    ]
+
+
+def _extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None) -> dict[str, Any] | None:
+    """从 offline-eval 报告中提取团队席位管理的人话摘要（只读）。"""
+    payload = tp_eval if isinstance(tp_eval, dict) else {}
+    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+    plan_diag = inputs.get("plan_diagnostics_window_end") if isinstance(inputs.get("plan_diagnostics_window_end"), dict) else {}
+    by_trader = plan_diag.get("by_trader") if isinstance(plan_diag.get("by_trader"), dict) else {}
+    default_node = by_trader.get("default") if isinstance(by_trader.get("default"), dict) else {}
+    diagnostics = default_node.get("diagnostics") if isinstance(default_node.get("diagnostics"), dict) else {}
+    if not diagnostics:
+        return None
+
+    try:
+        from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
+            _build_team_seat_risk_readout,
+            _build_trader_team_seat_feedback_rows,
+            _build_seat_state_snapshot_readout,
+            _build_learned_fields_verify_readout,
+            _build_phase25_verify_readout,
+            _build_team_trader_seat_state_action_rows,
+            _build_team_trader_held_add_summary_line,
+            _humanize_explicit_sell_execution_reason,
+            _humanize_reduce_execution_reason,
+            _humanize_override_reason_counts,
+        )
+    except Exception:
+        return None
+
+    out = _build_team_seat_risk_readout(diagnostics)
+    if not isinstance(out, dict) or not out:
+        return None
+    out = dict(out)
+    explicit_sell_summary = diagnostics.get("explicit_sell_summary") if isinstance(diagnostics.get("explicit_sell_summary"), dict) else {}
+    if explicit_sell_summary:
+        explicit_sell_summary = dict(explicit_sell_summary)
+        if not str(explicit_sell_summary.get("execution_reason_human") or "").strip():
+            explicit_sell_summary["execution_reason_human"] = _humanize_explicit_sell_execution_reason(
+                reason_code=str(explicit_sell_summary.get("execution_reason_code") or ""),
+                missing_sell_order_count=int(explicit_sell_summary.get("missing_sell_order_count") or 0),
+                explicit_sell_bypass_count=int(explicit_sell_summary.get("explicit_sell_bypass_count") or 0),
+            )
+        out["explicit_sell_summary"] = dict(explicit_sell_summary)
+    reduce_summary = diagnostics.get("reduce_summary") if isinstance(diagnostics.get("reduce_summary"), dict) else {}
+    if reduce_summary:
+        reduce_summary = dict(reduce_summary)
+        if not str(reduce_summary.get("execution_reason_human") or "").strip():
+            reduce_summary["execution_reason_human"] = _humanize_reduce_execution_reason(
+                reason_code=str(reduce_summary.get("execution_reason_code") or ""),
+                missing_reduce_order_count=int(reduce_summary.get("missing_reduce_order_count") or 0),
+            )
+        out["reduce_summary"] = dict(reduce_summary)
+    out["window_end"] = payload.get("window_end")
+    out["generated_at"] = payload.get("generated_at")
+    out["trader_feedback_rows"] = _build_trader_team_seat_feedback_rows(diagnostics)
+    order_policy_scope_summary = diagnostics.get("order_policy_scope_summary") if isinstance(diagnostics.get("order_policy_scope_summary"), dict) else {}
+    if order_policy_scope_summary:
+        order_policy_scope_summary = dict(order_policy_scope_summary)
+        if not isinstance(order_policy_scope_summary.get("override_reason_counts_human"), dict) or not str(order_policy_scope_summary.get("override_reason_summary_line") or "").strip():
+            human_counts, summary_line = _humanize_override_reason_counts(order_policy_scope_summary.get("override_reason_counts"))
+            if human_counts:
+                order_policy_scope_summary["override_reason_counts_human"] = dict(human_counts)
+            if summary_line:
+                order_policy_scope_summary["override_reason_summary_line"] = summary_line
+        out["order_policy_scope_summary"] = dict(order_policy_scope_summary)
+    trader_evidence_window_end = inputs.get("trader_evidence_window_end") if isinstance(inputs.get("trader_evidence_window_end"), dict) else {}
+    default_evidence = trader_evidence_window_end.get("default") if isinstance(trader_evidence_window_end.get("default"), dict) else {}
+    seat_state_readout = _build_seat_state_snapshot_readout(default_evidence)
+    if isinstance(seat_state_readout, dict) and seat_state_readout:
+        out["seat_state_snapshot_rows"] = list(seat_state_readout.get("rows") or [])
+        out["seat_state_snapshot_summary_line"] = str(seat_state_readout.get("summary_line") or "")
+    seat_state_action_rows = _build_team_trader_seat_state_action_rows(by_trader)
+    if seat_state_action_rows:
+        out["seat_state_action_rows"] = list(seat_state_action_rows)
+        held_add_summary_line = _build_team_trader_held_add_summary_line(seat_state_action_rows)
+        if held_add_summary_line:
+            out["held_add_summary_line"] = held_add_summary_line
+    learned_fields_verify_readout = _build_learned_fields_verify_readout(diagnostics)
+    if isinstance(learned_fields_verify_readout, dict) and learned_fields_verify_readout:
+        out["learned_fields_verify_readout"] = dict(learned_fields_verify_readout)
+    phase25_verify_readout = _build_phase25_verify_readout(diagnostics)
+    if isinstance(phase25_verify_readout, dict) and phase25_verify_readout:
+        out["phase25_verify_readout"] = dict(phase25_verify_readout)
+    return out
 
 
 def _load_stock_selector_base_config() -> dict[str, Any]:
@@ -189,13 +963,14 @@ class SystemOverviewPage(ZBasePage):
     def render_content(self) -> None:
         st.markdown("---")
 
-        tabs = st.tabs(["📊 系统状态", "📈 资源监控", "⏰ 定时任务", "🔧 服务管理", "⚙️ 系统配置"])
+        # 去重：资源/磁盘等信息集中到“后台服务”页；本页聚焦“运行状态 + 定时任务 + 配置事实”。
+        tabs = st.tabs(["📊 系统状态", "🗂️ 周期工作台", "⏰ 定时任务", "🔧 服务管理", "⚙️ 系统配置"])
 
         with tabs[0]:
             self._render_system_status()
 
         with tabs[1]:
-            self._render_resource_monitoring()
+            self._render_periodic_workbench()
 
         with tabs[2]:
             self._render_scheduled_tasks()
@@ -282,6 +1057,10 @@ class SystemOverviewPage(ZBasePage):
                 rows = [{"module": str(k), "state": str(v)} for k, v in sorted(service_states.items())]
                 st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
+        if st.button("打开后台服务页（推荐）", use_container_width=True):
+            st.session_state.current_page = "background_service"
+            st.rerun()
+
         st.divider()
         st.subheader("🎯 选股链路摘要（运行态事实）")
         st.caption("说明：仅展示 runtime_data 落盘事实；缺失则空态，不猜测。")
@@ -348,6 +1127,7 @@ class SystemOverviewPage(ZBasePage):
                 st.caption(f"trained_at: `{moe_training_last.get('timestamp')}`")
 
         rl_latest = _load_latest_trader_rl_training_entries()
+        rl_high_budget_last = _load_latest_rl_high_budget_training_report() or {}
         st.caption(
             "Trader RL 训练：只读展示最近一次 per-trader 的训练事实（runtime_data/training_history.json），不在 UI 内发明训练/晋升规则。"
         )
@@ -364,6 +1144,32 @@ class SystemOverviewPage(ZBasePage):
                     st.caption(f"at: `{item.get('timestamp')}`")
                 if item.get("run_id"):
                     st.caption(f"run_id: `{item.get('run_id')}`")
+
+        with st.expander("🌙 RL 高预算长跑入口（人工触发）", expanded=False):
+            st.write("- 目标：当模型刚建立、observation 刚升级、或连续多轮未晋升时，给 RL 一次更大剂量训练。")
+            st.write("- 直接收益：减少‘每周都在练，但始终练不强’的情况，让模型更快形成可续训、可晋升的策略。")
+            st.write("- 如何判断有没有用：看 `quality_gate / promoted / turnover_cost_ratio / profitability_mean / max_drawdown_mean`。")
+            if rl_high_budget_last:
+                profile = rl_high_budget_last.get("profile") if isinstance(rl_high_budget_last.get("profile"), dict) else {}
+                acceptance = rl_high_budget_last.get("acceptance_summary") if isinstance(rl_high_budget_last.get("acceptance_summary"), dict) else {}
+                st.caption(f"最近报告：`{rl_high_budget_last.get('_report_path')}`")
+                st.write(
+                    "- 最近一次配置："
+                    f"stage1={int(profile.get('stage1_timesteps') or 0)} / "
+                    f"stage2={int(profile.get('stage2_timesteps') or 0)} / "
+                    f"eval={int(profile.get('eval_episodes') or 0)} / "
+                    f"repeat={int(profile.get('formal_repeat_runs') or 0)}"
+                )
+                st.write(
+                    "- 最近一次结果："
+                    f"完成={len(list(acceptance.get('completed_traders') or []))} 个 trader；"
+                    f"过质量门={len(list(acceptance.get('quality_gate_passed_traders') or []))}；"
+                    f"晋升={len(list(acceptance.get('promoted_traders') or []))}"
+                )
+            st.code(
+                'docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v4"',
+                language="bash",
+            )
 
         if isinstance(selection_last.get("stock_selection_by_trader"), dict):
             rows: list[dict[str, Any]] = []
@@ -418,6 +1224,170 @@ class SystemOverviewPage(ZBasePage):
                 "说明：cand=交易计划信号回放；gov=governed 并行产物回放；eq=同 universe 等权基线；delta=cand-eq。默认展示 horizon=60（不足则回退 20/5）。"
             )
 
+            team_readout = _extract_team_seat_readout_from_offline_eval(tp_eval)
+            if isinstance(team_readout, dict) and team_readout:
+                st.markdown("**团队协作与仓位风险（window_end 人话总览）**")
+                st.caption("这块用于解释：最近一轮离线评估所对应的默认团队计划，在总账户层面是否已经出现拥挤或席位限制。")
+                c_t1, c_t2, c_t3, c_t4 = st.columns(4)
+                with c_t1:
+                    st.metric("同票拥挤", int(team_readout.get("same_symbol_count") or 0))
+                with c_t2:
+                    st.metric("拥挤行业", int(team_readout.get("crowded_industry_count") or 0))
+                with c_t3:
+                    st.metric("拥挤主题", int(team_readout.get("crowded_theme_count") or 0))
+                with c_t4:
+                    st.metric(
+                        "受限/冻结席位",
+                        int(team_readout.get("limited_count") or 0) + int(team_readout.get("frozen_count") or 0),
+                    )
+                summary_bits: list[str] = []
+                if team_readout.get("same_symbol_preview"):
+                    summary_bits.append("同票=" + "、".join([str(x) for x in (team_readout.get("same_symbol_preview") or [])[:3]]))
+                if team_readout.get("crowded_industry_preview"):
+                    summary_bits.append("行业=" + "、".join([str(x) for x in (team_readout.get("crowded_industry_preview") or [])[:3]]))
+                if team_readout.get("limited_preview") or team_readout.get("frozen_preview"):
+                    seats_preview = [
+                        str(x)
+                        for x in ((team_readout.get("limited_preview") or [])[:2] + (team_readout.get("frozen_preview") or [])[:2])
+                    ]
+                    summary_bits.append("受影响席位=" + "、".join(seats_preview))
+                if summary_bits:
+                    st.write("- " + "；".join(summary_bits))
+                top_constraints = team_readout.get("top_constraints") if isinstance(team_readout.get("top_constraints"), list) else []
+                if top_constraints:
+                    st.write(
+                        "- 主要限制原因：" + "；".join([
+                            f"{str(x.get('reason') or '未知')}（{int(x.get('seat_count') or 0)}席位）"
+                            for x in top_constraints[:3]
+                            if isinstance(x, dict)
+                        ])
+                    )
+                evidence_status_line = str(team_readout.get("evidence_status_line") or "").strip()
+                if evidence_status_line:
+                    st.caption("证据来源：" + evidence_status_line)
+                trader_feedback_rows = team_readout.get("trader_feedback_rows") if isinstance(team_readout.get("trader_feedback_rows"), list) else []
+                if trader_feedback_rows:
+                    st.write("- 分 Trader 席位反馈：" + "；".join([
+                        f"{str(r.get('trader') or '')}={str(r.get('status') or '')}，限制={str(r.get('constraints') or '')}"
+                        for r in trader_feedback_rows[:3]
+                        if isinstance(r, dict)
+                    ]))
+                seat_state_action_rows = team_readout.get("seat_state_action_rows") if isinstance(team_readout.get("seat_state_action_rows"), list) else []
+                if seat_state_action_rows:
+                    st.write("- Trader 席位动作：" + "；".join([
+                        f"{str(r.get('trader') or '')}={str(r.get('headline') or '')}"
+                        + (f"（{str(r.get('summary_line') or '').strip()}）" if str(r.get('summary_line') or '').strip() else "")
+                        for r in seat_state_action_rows[:3]
+                        if isinstance(r, dict)
+                    ]))
+                held_add_summary_line = str(team_readout.get("held_add_summary_line") or "").strip()
+                if held_add_summary_line:
+                    st.write("- 加仓动作摘要：" + held_add_summary_line)
+                phase25_readout = team_readout.get("phase25_verify_readout") if isinstance(team_readout.get("phase25_verify_readout"), dict) else {}
+                if phase25_readout:
+                    st.write("- 学习/赚钱验收：" + str(phase25_readout.get("headline") or ""))
+                    phase25_summary_line = str(phase25_readout.get("summary_line") or "").strip()
+                    if phase25_summary_line:
+                        st.caption("验收摘要：" + phase25_summary_line)
+                    phase25_rows = phase25_readout.get("rows") if isinstance(phase25_readout.get("rows"), list) else []
+                    if phase25_rows:
+                        st.write("- Trader 赚钱验证：" + "；".join([
+                            f"{str(r.get('trader') or '')}={str(r.get('headline') or '')}"
+                            for r in phase25_rows[:3]
+                            if isinstance(r, dict) and str(r.get('headline') or '').strip()
+                        ]))
+                seat_state_rows = team_readout.get("seat_state_snapshot_rows") if isinstance(team_readout.get("seat_state_snapshot_rows"), list) else []
+                if seat_state_rows:
+                    st.write("- 批准后席位状态：" + "；".join([
+                        f"{str(r.get('trader') or '')}={str(r.get('status') or '')}，可批新增={str(r.get('approved_buying_power') or '')}，持仓={str(r.get('positions') or '')}"
+                        for r in seat_state_rows[:3]
+                        if isinstance(r, dict)
+                    ]))
+                seat_state_summary_line = str(team_readout.get("seat_state_snapshot_summary_line") or "").strip()
+                if seat_state_summary_line:
+                    st.caption("批准后席位状态口径：" + seat_state_summary_line)
+                order_policy_scope_summary = team_readout.get("order_policy_scope_summary") if isinstance(team_readout.get("order_policy_scope_summary"), dict) else {}
+                if order_policy_scope_summary:
+                    bits = [
+                        f"seat={int(order_policy_scope_summary.get('seat_count') or 0)}",
+                        f"global={int(order_policy_scope_summary.get('global_count') or 0)}",
+                    ]
+                    if int(order_policy_scope_summary.get('missing_count') or 0) > 0:
+                        bits.append(f"未标作用域={int(order_policy_scope_summary.get('missing_count') or 0)}")
+                    st.write("- 订单动作归因：" + "；".join(bits))
+                    if not override_summary_line:
+                        override_counts_human = order_policy_scope_summary.get("override_reason_counts_human") if isinstance(order_policy_scope_summary.get("override_reason_counts_human"), dict) else {}
+                        override_counts = override_counts_human if override_counts_human else (order_policy_scope_summary.get("override_reason_counts") if isinstance(order_policy_scope_summary.get("override_reason_counts"), dict) else {})
+                        if override_counts:
+                            ordered = sorted(override_counts.items(), key=lambda kv: (-int(kv[1] or 0), str(kv[0] or "")))
+                            override_summary_line = "；".join([f"{str(k)}={int(v or 0)}" for k, v in ordered[:3]])
+                    if override_summary_line:
+                        st.caption("全局覆盖主因：" + override_summary_line)
+                if explicit_sell_summary:
+                    bits = [
+                        f"显式卖出 {int(explicit_sell_summary.get('sell_signal_count') or 0)} 条",
+                        f"已落卖单 {int(explicit_sell_summary.get('sell_order_count') or 0)} 条",
+                    ]
+                    missing_count = int(explicit_sell_summary.get('missing_sell_order_count') or 0)
+                    if missing_count > 0:
+                        bits.append(f"未落卖单 {missing_count} 条")
+                    bypass_count = int(explicit_sell_summary.get('explicit_sell_bypass_count') or 0)
+                    if bypass_count > 0:
+                        bits.append(f"直通清仓 {bypass_count} 条")
+                    st.write("- 卖出执行证据：" + "；".join(bits))
+                    reason_human = str(explicit_sell_summary.get('execution_reason_human') or '').strip()
+                    reason_code = str(explicit_sell_summary.get('execution_reason_code') or '').strip()
+                    if reason_human:
+                        st.caption("卖出执行摘要：" + reason_human)
+                    elif reason_code:
+                        st.caption("卖出执行摘要：" + reason_code)
+                reduce_summary = team_readout.get("reduce_summary") if isinstance(team_readout.get("reduce_summary"), dict) else {}
+                if reduce_summary:
+                    bits = [
+                        f"减仓信号 {int(reduce_summary.get('reduce_signal_count') or 0)} 条",
+                        f"已落减仓卖单 {int(reduce_summary.get('reduce_order_count') or 0)} 条",
+                    ]
+                    missing_count = int(reduce_summary.get('missing_reduce_order_count') or 0)
+                    if missing_count > 0:
+                        bits.append(f"未落减仓卖单 {missing_count} 条")
+                    preview_rows = reduce_summary.get('target_positions_preview') if isinstance(reduce_summary.get('target_positions_preview'), list) else []
+                    preview_bits = []
+                    for row in preview_rows[:2]:
+                        if not isinstance(row, dict):
+                            continue
+                        symbol = str(row.get('symbol') or '').strip()
+                        try:
+                            target_position = float(row.get('target_position') or 0.0)
+                        except Exception:
+                            continue
+                        if symbol:
+                            preview_bits.append(f"{symbol}→{target_position * 100:.1f}%")
+                    if preview_bits:
+                        bits.append("目标=" + ", ".join(preview_bits))
+                    st.write("- 减仓执行证据：" + "；".join(bits))
+                    reason_human = str(reduce_summary.get('execution_reason_human') or '').strip()
+                    reason_code = str(reduce_summary.get('execution_reason_code') or '').strip()
+                    if reason_human:
+                        st.caption("减仓执行摘要：" + reason_human)
+                    elif reason_code:
+                        st.caption("减仓执行摘要：" + reason_code)
+                learned_fields_verify_readout = team_readout.get("learned_fields_verify_readout") if isinstance(team_readout.get("learned_fields_verify_readout"), dict) else {}
+                if learned_fields_verify_readout:
+                    headline = str(learned_fields_verify_readout.get("headline") or "").strip()
+                    if headline:
+                        st.write("- 学习层卖出验收：" + headline)
+                    summary_line = str(learned_fields_verify_readout.get("summary_line") or "").strip()
+                    if summary_line:
+                        st.caption("学习层验收摘要：" + summary_line)
+                    note = str(learned_fields_verify_readout.get("note") or "").strip()
+                    if note:
+                        st.caption("学习层边界提示：" + note)
+                if int(team_readout.get("legacy_unassigned_symbol_count") or 0) > 0:
+                    st.info(
+                        f"还有 {int(team_readout.get('legacy_unassigned_symbol_count') or 0)} 只历史持仓未稳定归属到具体席位；"
+                        "回放归因可以参考，但不要把它误当成完整席位绩效。"
+                    )
+
             rows2: list[dict[str, Any]] = []
             for tt2 in trader_types:
                 picked_h: int | None = None
@@ -450,8 +1420,6 @@ class SystemOverviewPage(ZBasePage):
                 delta_ret = None
                 gov_ret = None
                 delta_gov_ret = None
-                autogen_preview_ret = None
-                delta_autogen_preview_ret = None
                 if picked_h is not None:
                     try:
                         cand_ret = float(picked_cand.get("total_return"))
@@ -468,26 +1436,6 @@ class SystemOverviewPage(ZBasePage):
                     except Exception:
                         gov_ret = None
                         delta_gov_ret = None
-
-                    # AutoGen preview (shadow lane): compare to candidate when present.
-                    try:
-                        ap_blk = (
-                            (picked_item or {}).get("candidate_autogen_preview")
-                            if isinstance(picked_item, dict)
-                            else {}
-                        )
-                        ap_metrics = (
-                            ap_blk.get("metrics")
-                            if isinstance(ap_blk, dict) and isinstance(ap_blk.get("metrics"), dict)
-                            else {}
-                        )
-                        if bool(ap_metrics.get("success")):
-                            autogen_preview_ret = float(ap_metrics.get("total_return"))
-                            if cand_ret is not None:
-                                delta_autogen_preview_ret = float(autogen_preview_ret - float(cand_ret))
-                    except Exception:
-                        autogen_preview_ret = None
-                        delta_autogen_preview_ret = None
 
                         cand_sharpe = None
                         cand_max_dd = None
@@ -534,11 +1482,9 @@ class SystemOverviewPage(ZBasePage):
                                 "horizon_used": picked_h,
                                 "cand_ret": cand_ret,
                                 "gov_ret": gov_ret,
-                                "autogen_preview_ret": autogen_preview_ret,
                                 "eq_ret": eq_ret,
                                 "delta_ret": delta_ret,
                                 "delta_gov_ret": delta_gov_ret,
-                                "delta_autogen_preview_ret": delta_autogen_preview_ret,
                                 "cand_sharpe": cand_sharpe,
                                 "cand_max_dd": cand_max_dd,
                                 "cand_trade_count": cand_trade_count,
@@ -559,8 +1505,6 @@ class SystemOverviewPage(ZBasePage):
                         "delta_ret": "计划-等权",
                         "gov_ret": "governed收益",
                         "delta_gov_ret": "governed-等权",
-                        "autogen_preview_ret": "autogen预览收益",
-                        "delta_autogen_preview_ret": "autogen-计划",
                         "cand_sharpe": "夏普",
                         "cand_max_dd": "最大回撤",
                         "cand_trade_count": "交易次数",
@@ -580,27 +1524,15 @@ class SystemOverviewPage(ZBasePage):
                         item = results.get(f"{tt3}__{h3}") if isinstance(results, dict) else None
                         cand = (item or {}).get("candidate") if isinstance(item, dict) else {}
                         base = (item or {}).get("baselines") if isinstance(item, dict) else {}
-                        ap_blk = (item or {}).get("candidate_autogen_preview") if isinstance(item, dict) else {}
                         m_cand = (cand.get("metrics") if isinstance(cand, dict) else {}) or {}
                         m_eq = ((base.get("equal_weight") or {}).get("metrics") if isinstance(base, dict) else {}) or {}
-                        m_ap = ((ap_blk.get("metrics") if isinstance(ap_blk, dict) else {}) or {})
                         row[f"cand_ret_{h3}"] = float(m_cand.get("total_return")) if m_cand.get("success") else None
                         row[f"eq_ret_{h3}"] = float(m_eq.get("total_return")) if m_eq.get("success") else None
-                        row[f"autogen_preview_ret_{h3}"] = (
-                            float(m_ap.get("total_return")) if m_ap.get("success") else None
-                        )
                         if m_cand.get("success") and m_eq.get("success"):
                             try:
                                 row[f"delta_ret_{h3}"] = float(row[f"cand_ret_{h3}"] - row[f"eq_ret_{h3}"])
                             except Exception:
                                 row[f"delta_ret_{h3}"] = None
-                        if m_ap.get("success") and m_cand.get("success"):
-                            try:
-                                row[f"delta_autogen_preview_{h3}"] = float(
-                                    row[f"autogen_preview_ret_{h3}"] - row[f"cand_ret_{h3}"]
-                                )
-                            except Exception:
-                                row[f"delta_autogen_preview_{h3}"] = None
                     rows3.append(row)
                 if rows3:
                     df3 = pd.DataFrame(rows3)
@@ -611,8 +1543,6 @@ class SystemOverviewPage(ZBasePage):
         st.subheader("🧩 晋升证据 / Paper 自动演进（只读事实）")
         pe = _try_read_json_dict(Path("runtime_data") / "promotion_evidence_last.json") or {}
         pae = _try_read_json_dict(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json") or {}
-        pap = _try_read_json_dict(Path("runtime_data") / "paper_active" / "paper_autogen_promotion_last.json") or {}
-        pov = _try_read_json_dict(Path("runtime_data") / "paper_active" / "trader_model_overrides.json") or {}
         prp = _try_read_json_dict(
             Path("runtime_data") / "paper_active" / "paper_risk_management_promotion_last.json"
         ) or {}
@@ -621,16 +1551,11 @@ class SystemOverviewPage(ZBasePage):
             st.info("暂无晋升证据：runtime_data/promotion_evidence_last.json")
         else:
             rec = pe.get("recommendation") if isinstance(pe.get("recommendation"), dict) else {}
-            ap = pe.get("autogen_preview_recommendation") if isinstance(pe.get("autogen_preview_recommendation"), dict) else {}
-            c1, c2, c3, c4 = st.columns(4)
+            c1, c2 = st.columns(2)
             with c1:
                 st.metric("晋升建议(主线)", str(rec.get("decision") or "N/A"))
             with c2:
                 st.metric("晋升状态", str(rec.get("status") or "N/A"))
-            with c3:
-                st.metric("AutoGen preview 建议", str(ap.get("decision") or "N/A"))
-            with c4:
-                st.metric("AutoGen preview 状态", str(ap.get("status") or "N/A"))
 
             blockers = rec.get("blockers") if isinstance(rec.get("blockers"), list) else []
             if blockers:
@@ -640,20 +1565,10 @@ class SystemOverviewPage(ZBasePage):
                 st.caption("原因: " + reason)
 
         # Paper lane receipts
-        c5, c6, c7, c8 = st.columns(4)
+        c5, c8 = st.columns(2)
         with c5:
             st.metric("paper_auto_evolution", str(pae.get("status") or "N/A"))
             st.caption("只影响 paper：runtime_data/paper_active/trading_policy_config.json")
-        with c6:
-            st.metric("paper_autogen_promotion", str(pap.get("decision") or "N/A"))
-            if pap:
-                st.caption("原因: " + str(pap.get("reason") or ""))
-        with c7:
-            enabled = bool(pov.get("enabled")) if isinstance(pov, dict) else False
-            ov = pov.get("overrides") if isinstance(pov.get("overrides"), dict) else {}
-            st.metric("paper overrides", "启用" if enabled else "未启用")
-            if enabled and ov:
-                st.caption("trader覆盖: " + "、".join(sorted([str(k) for k in ov.keys()])))
         with c8:
             st.metric("paper_risk_promotion", str(prp.get("status") or "N/A"))
             decision = prp.get("decision") if isinstance(prp.get("decision"), dict) else {}
@@ -997,12 +1912,13 @@ class SystemOverviewPage(ZBasePage):
                 )
                 top_cat_txt = ""
                 if top_cat2 and isinstance(top_cat2[0], dict):
-                    top_cat_txt = str(top_cat2[0].get("key") or "")
+                    top_cat_txt = humanize_rejection_reason_category(str(top_cat2[0].get("key") or ""))
                 st.caption(
                     "execution_sanity（只读，可交易性/成本摘要）: "
                     f"status={ex2.get('status')}, rejected={summ_ex2.get('orders_rejected')}, cash_partial={summ_ex2.get('cash_constrained_partial_fill')}"
                     + (f", top_cat={top_cat_txt}" if top_cat_txt else "")
                 )
+                st.caption(describe_execution_sanity_scope_caption())
 
             if st.button("打开晋升证据审核页", use_container_width=True):
                 st.session_state.current_page = "promotion_review"
@@ -1059,6 +1975,31 @@ class SystemOverviewPage(ZBasePage):
                 f"oldest_window_end={summ_p.get('oldest_window_end')}"
             )
             st.caption(f"SSOT: `{prog_path.as_posix()}`")
+
+        st.subheader("🗓️ 周评审一键治理产物（只读事实）")
+        st.caption(
+            "说明：周评审任务会聚合生成 MarketEnv 权重校准策略、Walk-forward 治理统计、TradingPolicy tuning 等产物；"
+            "本页仅展示回执索引与关键状态，不改变交易行为。"
+        )
+        wgr_path = Path("runtime_data") / "weekly_governance_review_last.json"
+        wgr = _try_read_json_dict(wgr_path) or {}
+        if not wgr:
+            st.info(f"暂无周评审治理回执：{wgr_path.as_posix()}")
+        else:
+            status_w = str(wgr.get("status") or "N/A")
+            window_end = str(wgr.get("window_end") or "")
+            p1, p2, p3 = st.columns(3)
+            with p1:
+                st.metric("status", status_w)
+            with p2:
+                st.metric("window_end", window_end or "N/A")
+            with p3:
+                st.metric("generated_at(UTC)", str(wgr.get("generated_at") or "N/A"))
+            arts = wgr.get("artifacts") if isinstance(wgr.get("artifacts"), dict) else {}
+            if arts:
+                # Keep it compact: show a few key pointers.
+                st.code(json.dumps(arts, ensure_ascii=False, indent=2)[:2000])
+            st.caption(f"SSOT: `{wgr_path.as_posix()}`")
 
         st.subheader("🕵️ 隐形主线扫描摘要（只读事实）")
         st.caption(
@@ -1194,40 +2135,6 @@ class SystemOverviewPage(ZBasePage):
         else:
             st.info("暂无模块状态信息（ServiceOrchestrator 未接入或返回空）。")
 
-    def _render_resource_monitoring(self) -> None:
-        st.subheader("📈 资源监控（真实快照）")
-
-        snap = get_system_resource_snapshot(disk_path="/app")
-        st.caption(f"采集时间（UTC）：{snap.collected_at.replace(microsecond=0).isoformat()}")
-
-        rows = [
-            {"指标": "CPU(%)", "值": snap.cpu_percent},
-            {"指标": "内存(%)", "值": snap.memory_percent},
-            {
-                "指标": "LoadAvg(1/5/15)",
-                "值": None
-                if snap.loadavg_1 is None
-                else f"{snap.loadavg_1:.2f}/{snap.loadavg_5:.2f}/{snap.loadavg_15:.2f}",
-            },
-        ]
-        if snap.memory_total_bytes is not None and snap.memory_available_bytes is not None:
-            rows.append(
-                {
-                    "指标": "内存(可用/总)",
-                    "值": f"{snap.memory_available_bytes/(1024**3):.2f}GB / {snap.memory_total_bytes/(1024**3):.2f}GB",
-                }
-            )
-        if snap.disk_total_bytes is not None and snap.disk_used_bytes is not None and snap.disk_free_bytes is not None:
-            rows.append(
-                {
-                    "指标": "磁盘(/app)",
-                    "值": f"{snap.disk_used_bytes/(1024**3):.2f}GB 已用 / {snap.disk_total_bytes/(1024**3):.2f}GB 总 (free {snap.disk_free_bytes/(1024**3):.2f}GB)",
-                }
-            )
-
-        st.table(pd.DataFrame(rows))
-        st.info("说明：该页仅展示可从系统实时采集到的资源信息；不展示任何随机/模拟曲线。")
-
     def _render_scheduled_tasks(self) -> None:
         st.subheader("⏰ 定时任务")
         st.caption("说明：此处展示“配置事实（cron）”与“落盘历史（json）”；不伪造调度器运行状态。")
@@ -1248,6 +2155,132 @@ class SystemOverviewPage(ZBasePage):
             st.dataframe(dfh[show_cols], use_container_width=True)
         else:
             st.info("暂无任务历史文件。")
+
+    def _render_periodic_workbench(self) -> None:
+        st.subheader("🗂️ 周期工作台")
+        st.caption(
+            "说明：拆成“训练任务表”和“其他自动任务表”，统一展示正式 cron / 最近一次落盘结果 / 高预算长训进度。"
+            "只读 facts-only（事实文件），不在 UI 内发明任务状态，也不触发训练。"
+        )
+        schedule = get_data_update_schedule_config()
+        training_rows = _build_periodic_workbench_rows(schedule=schedule)
+        active_training_tasks = [
+            task
+            for task in _load_active_training_tasks()
+            if isinstance(task, dict) and str(task.get("status") or "").strip().lower() == "running"
+        ]
+        history_entries = get_data_update_history_entries(limit=300)
+        automation_rows = _build_periodic_non_training_workbench_rows(schedule=schedule, history_entries=history_entries)
+        if not training_rows and not automation_rows:
+            st.info("暂无周期工作台数据。")
+            return
+
+        training_name_map = {
+            str(row.get("job_key") or ""): {
+                "job_name_en": str(row.get("job_name_en") or "-"),
+                "job_name_zh": str(row.get("job_name_zh") or "-"),
+            }
+            for row in training_rows
+            if isinstance(row, dict)
+        }
+        if active_training_tasks:
+            st.markdown("**当前运行中训练**")
+            active_rows = []
+            for task in active_training_tasks:
+                name_row = training_name_map.get(str(task.get("job_key") or ""), {})
+                active_rows.append(
+                    {
+                        "job_name_en": str(name_row.get("job_name_en") or task.get("job_key") or "-"),
+                        "job_name_zh": str(name_row.get("job_name_zh") or task.get("job_key") or "-"),
+                        "targets": ",".join(list(task.get("targets") or [])) or "-",
+                        "active_traders": ",".join(list(task.get("active_traders") or [])) or "-",
+                        "started_at_utc": _normalize_utc_text(task.get("started_at_utc")),
+                        "progress_pct": _format_progress_pct(task.get("progress_pct")),
+                        "eta": _format_eta_compact(task.get("eta_seconds")),
+                        "last_event": str(task.get("last_event") or "-"),
+                        "profile_summary": _summarize_active_training_profile(task),
+                        "result_path": str(task.get("result_path") or "-"),
+                    }
+                )
+            st.dataframe(
+                pd.DataFrame(active_rows).rename(
+                    columns={
+                        "job_name_en": "英文名",
+                        "job_name_zh": "中文名",
+                        "targets": "训练对象",
+                        "active_traders": "当前活跃对象",
+                        "started_at_utc": "开始时间",
+                        "progress_pct": "整体进度",
+                        "eta": "ETA",
+                        "last_event": "最近事件",
+                        "profile_summary": "关键参数",
+                        "result_path": "结果文件",
+                    }
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+        high_budget_row = next((row for row in training_rows if str(row.get("job_key")) == "rl_high_budget_training"), None)
+        if isinstance(high_budget_row, dict) and str(high_budget_row.get("last_status") or "").lower() == "running":
+            c1, c2, c3, c4 = st.columns(4)
+            with c1:
+                st.metric("高预算长训进度", str(high_budget_row.get("progress_pct") or "-"))
+            with c2:
+                st.metric("高预算长训 ETA", str(high_budget_row.get("eta") or "-"))
+            with c3:
+                st.metric("当前状态", str(high_budget_row.get("last_status") or "-"))
+            with c4:
+                st.metric("最近完成", str(high_budget_row.get("last_result_summary") or "-"))
+
+        preferred = [
+            "job_name_en",
+            "job_name_zh",
+            "business_meaning_zh",
+            "frequency",
+            "cron",
+            "last_started_at",
+            "last_finished_at",
+            "last_status",
+            "last_result_summary",
+            "progress_pct",
+            "eta",
+            "artifact_path",
+        ]
+        rename = {
+            "job_name_en": "英文名",
+            "job_name_zh": "中文名",
+            "business_meaning_zh": "业务意义",
+            "frequency": "周期频率",
+            "cron": "正式 cron",
+            "last_started_at": "上次开始时间",
+            "last_finished_at": "上次结束时间",
+            "last_status": "上次结果",
+            "last_result_summary": "结果摘要",
+            "progress_pct": "整体进度",
+            "eta": "ETA",
+            "artifact_path": "结果文件",
+        }
+        st.markdown("**训练任务表**")
+        if training_rows:
+            df_training = pd.DataFrame(training_rows)
+            show_cols = [c for c in preferred if c in df_training.columns]
+            st.dataframe(df_training[show_cols].rename(columns=rename), use_container_width=True, hide_index=True)
+        else:
+            st.info("暂无训练任务事实。")
+
+        st.markdown("**其他自动任务表**")
+        if automation_rows:
+            df_auto = pd.DataFrame(automation_rows)
+            show_cols = [c for c in preferred if c in df_auto.columns]
+            st.dataframe(df_auto[show_cols].rename(columns=rename), use_container_width=True, hide_index=True)
+        else:
+            st.info("暂无其他自动任务事实。")
+        st.caption(
+            "注：高预算长训的“整体进度/ETA”来自 `runtime_data/tmp/rl_high_budget_training_progress_last.json`；"
+            "当前运行中训练来自 `runtime_data/tmp/active_training_tasks.json`；"
+            "其他自动任务以 `data_cache/data_update_history/` 的最近一次真实落盘为准。"
+        )
 
     def _render_service_management(self) -> None:
         st.subheader("🔧 服务管理")

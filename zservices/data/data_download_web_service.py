@@ -8,13 +8,15 @@
 import logging
 import os
 from datetime import datetime, timedelta
-import calendar as _calendar
+import math
 from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any
 
 from config.data_download_config import (
     DAILY_UPDATE_DATA_TYPES,
+    D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES,
+    D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES,
     MONTHLY_UPDATE_DATA_TYPES,
     QUARTERLY_UPDATE_DATA_TYPES,
     STORAGE_MODE_CONFIG,
@@ -23,9 +25,11 @@ from share.types import DataType
 from zservices.data.download_status_manager import DownloadStatusManager
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.data.download_facade import DataDownloadFacade
+from zservices.data import data_download_web_service_helpers as _helpers
 from zinfra.utils.offline_mode import is_offline_mode
 from zinfra.utils.fallback_evidence import write_fallback_evidence
 from zservices.governance.alerting.alert_ssot import write_alert_fact
+from zservices.data.core.metadata_manager import MetadataManager
 
 logger = logging.getLogger(__name__)
 
@@ -65,22 +69,20 @@ class TradingCalendarRefreshResult:
 class DataDownloadWebService:
     """数据下载WEB服务"""
 
+    _CYQ_HISTORY_BOOTSTRAP_YEARS_DEFAULT = 2.0
+
     def __init__(self):
         """初始化"""
         self.facade = DataDownloadFacade()
         self.calendar = get_calendar_service()
         self.status_manager = DownloadStatusManager()
+        # Read-side SSOT for metadata（B2：不再支持 legacy 扫描器）。
+        self.metadata_manager = MetadataManager(metadata_root="trad_data/unified/metadata")
         logger.info("DataDownloadWebService initialized (using existing services)")
 
     @staticmethod
     def _allow_placeholder_symbols() -> bool:
-        """是否允许用单一 placeholder symbol 继续下载（不推荐；仅用于迁移/排障）。
-
-        默认：False（fail-fast），避免“看起来成功但实际只下载 1 支股票”的假能力。
-        """
-
-        v = str(os.getenv("ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS", "")).strip().lower()
-        return v in {"1", "true", "yes", "on"}
+        return _helpers.allow_placeholder_symbols()
 
     def _resolve_symbols_for_data_type(
         self,
@@ -88,78 +90,121 @@ class DataDownloadWebService:
         *,
         snapshot_first_types: set[DataType],
     ) -> list[str] | None:
-        """为 symbol_based 下载解析 symbols 列表。
-
-        业务语义（fail-fast）：
-        - 无法获得完整 symbol universe 时，默认返回 None，让该 data_type 显式失败；
-        - 仅在显式打开 `ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS=1` 时才允许用 placeholder
-          `000001.SZ` 继续跑（迁移/排障用），并写入治理证据。
-        """
-
-        storage_mode = STORAGE_MODE_CONFIG.get(current_type, "symbol_based")
-        if current_type in snapshot_first_types or storage_mode in ["date_based", "global_versioned"]:
-            return None
-
-        if current_type == DataType.INDEX_DAILY:
-            from config.data_download_config import DEFAULT_INDEX_SYMBOLS
-
-            return list(DEFAULT_INDEX_SYMBOLS)
-
-        # 1) 优先读取本地 stock_basic（全市场 symbol universe）
-        from pathlib import Path
-
-        stock_basic_dir = Path("trad_data/unified/raw/stock/basic")
-        candidates = sorted(stock_basic_dir.glob("stock_basic_*.csv"), reverse=True)
-        if candidates:
-            try:
-                import pandas as pd
-
-                df = pd.read_csv(candidates[0])
-                if "symbol" in df.columns:
-                    symbols_any = df["symbol"].tolist()
-                    if isinstance(symbols_any, list) and all(
-                        isinstance(item, str) for item in symbols_any
-                    ):
-                        return symbols_any
-                _record_fallback("symbol_universe_stock_basic_invalid")
-            except Exception:
-                _record_fallback("symbol_universe_stock_basic_exception")
-
-        # 2) 次选：从 metadata manager 拿到 symbol_index（若存在）
-        try:
-            from trad_data.metadata.manager_factory import MetaManagerFactory
-
-            manager = MetaManagerFactory.get_manager(DataType.STOCK.value)
-            if manager is not None:
-                metadata = manager.get_metadata(force_refresh=False)
-                symbol_index = metadata.get("symbol_index")
-                if isinstance(symbol_index, dict):
-                    keys = [k for k in symbol_index.keys() if isinstance(k, str)]
-                    if keys:
-                        return keys
-        except Exception:
-            _record_fallback("symbol_universe_meta_manager_exception")
-
-        # 3) 最终：默认 fail-fast；仅在显式允许时才使用 placeholder
-        if self._allow_placeholder_symbols():
-            count = _record_fallback("symbol_universe_placeholder_enabled")
-            logger.warning(
-                "symbol universe unavailable for %s; using placeholder 000001.SZ (count=%d, allow=%s)",
-                current_type.value,
-                count,
-                True,
-            )
-            return ["000001.SZ"]
-
-        count = _record_fallback("symbol_universe_missing_failfast")
-        logger.error(
-            "symbol universe unavailable for %s; failing this data_type (count=%d). "
-            "Provide trad_data/unified/raw/stock/basic/stock_basic_*.csv or metadata symbol_index. "
-            "If you must bypass temporarily, set ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS=1.",
-            current_type.value,
-            count,
+        return _helpers.resolve_symbols_for_data_type(
+            service=self,
+            current_type=current_type,
+            snapshot_first_types=snapshot_first_types,
+            record_fallback=_record_fallback,
         )
-        return None
+
+    @staticmethod
+    def _load_base_stock_pool_symbols() -> list[str]:
+        return _helpers.load_base_stock_pool_symbols()
+
+    @classmethod
+    def _get_cyq_history_bootstrap_years(cls) -> float:
+        raw = str(os.getenv("ZSERVICES_CYQ_HISTORY_BOOTSTRAP_YEARS", "")).strip()
+        try:
+            years = float(raw) if raw else float(cls._CYQ_HISTORY_BOOTSTRAP_YEARS_DEFAULT)
+        except Exception:
+            years = float(cls._CYQ_HISTORY_BOOTSTRAP_YEARS_DEFAULT)
+        return max(0.25, min(5.0, years))
+
+    def _plan_cyq_history_bootstrap_symbols(self, symbols: list[str]) -> list[str]:
+        """挑出基础池里本地尚未建立 cyq 文件的标的。
+
+        业务语义：
+        - 只服务“新进基础股票池”的补历史，不重扫全部老股票；
+        - 只要本地已有 symbol 文件，就视为已经建档，不在 daily 主链里重复补全历史。
+        """
+        if not isinstance(symbols, list) or not symbols:
+            return []
+
+        mm = getattr(self, "metadata_manager", None)
+        core = getattr(getattr(getattr(self, "facade", None), "service", None), "core", None)
+        data_root = getattr(core, "data_root", None)
+        from pathlib import Path
+        if not isinstance(data_root, Path):
+            data_root = Path("trad_data") / "unified" / "raw"
+
+        planned: list[str] = []
+        for symbol in symbols:
+            meta = None
+            try:
+                if mm is not None:
+                    meta = mm.get_metadata(DataType.CYQ_PERF, str(symbol))
+            except Exception:
+                meta = None
+
+            rel_path = None
+            if isinstance(meta, dict):
+                rel_path = meta.get("file_path")
+
+            has_local_file = False
+            if isinstance(rel_path, str) and rel_path.strip():
+                try:
+                    has_local_file = (data_root / rel_path).exists()
+                except Exception:
+                    has_local_file = False
+
+            if has_local_file:
+                continue
+            planned.append(str(symbol))
+
+        return planned
+
+    def _bootstrap_cyq_history_for_new_pool_symbols(
+        self,
+        *,
+        trade_date: str,
+        symbols: list[str],
+        force: bool = False,
+    ) -> dict[str, Any]:
+        """对基础池里本地尚未建档的 cyq 标的做一次历史补齐。"""
+        diag: dict[str, Any] = {
+            "status": "skipped",
+            "trade_date": str(trade_date),
+            "scope": "base_stock_pool_missing_local_files",
+            "bootstrap_years": float(self._get_cyq_history_bootstrap_years()),
+            "planned_symbols": [],
+            "planned_symbol_count": 0,
+            "completed_symbols": 0,
+            "failed_symbols": 0,
+            "error": None,
+        }
+
+        plan_symbols = self._plan_cyq_history_bootstrap_symbols(symbols)
+        diag["planned_symbols"] = list(plan_symbols[:20])
+        diag["planned_symbol_count"] = int(len(plan_symbols))
+        if not plan_symbols:
+            diag["status"] = "skipped"
+            return diag
+
+        trade_dt = datetime.strptime(str(trade_date), "%Y-%m-%d")
+        lookback_days = max(30, int(math.ceil(365 * float(diag["bootstrap_years"]))))
+        start_dt = trade_dt - timedelta(days=lookback_days)
+
+        try:
+            result = self.facade.service.core.download_data(
+                data_type=DataType.CYQ_PERF,
+                symbols=list(plan_symbols),
+                date_range=(start_dt, trade_dt),
+                force=force,
+            )
+            raw_status = getattr(getattr(result, "status", None), "value", getattr(result, "status", None))
+            diag["status"] = "success" if str(raw_status) == "completed" else "failed"
+            diag["completed_symbols"] = int(getattr(result, "completed_symbols", 0) or 0)
+            diag["failed_symbols"] = int(len(getattr(result, "failed_symbols", []) or []))
+            diag["error"] = getattr(result, "error_message", None)
+            diag["start_date"] = start_dt.strftime("%Y-%m-%d")
+            diag["end_date"] = trade_dt.strftime("%Y-%m-%d")
+            return diag
+        except Exception as exc:
+            diag["status"] = "failed"
+            diag["error"] = str(exc)
+            diag["start_date"] = start_dt.strftime("%Y-%m-%d")
+            diag["end_date"] = trade_dt.strftime("%Y-%m-%d")
+            return diag
 
     def get_today_status(self) -> dict[str, Any]:
         """获取今日更新状态
@@ -169,6 +214,79 @@ class DataDownloadWebService:
         """
         today = datetime.now().strftime('%Y-%m-%d')
         return self.status_manager.get_today_status(today)
+
+    def get_active_data_download_runtime_status(self) -> dict[str, Any]:
+        """读取当前正式 scheduler 的活跃下载状态（供 UI 置灰/提示使用）。"""
+        try:
+            from zservices.jobs.data_update_scheduler.task_request_inbox import (
+                list_active_data_download_tasks,
+            )
+
+            active_tasks = list_active_data_download_tasks(limit=50)
+            if not active_tasks:
+                return {
+                    "status": "idle",
+                    "has_active_download": False,
+                    "task_count": 0,
+                    "modes": [],
+                    "data_types": [],
+                    "tasks": [],
+                }
+
+            modes: set[str] = set()
+            data_types: set[str] = set()
+            task_rows: list[dict[str, Any]] = []
+            for task in active_tasks:
+                metadata = task.get("metadata")
+                if not isinstance(metadata, dict):
+                    metadata = {}
+                mode = str(metadata.get("download_mode") or "").strip()
+                if mode:
+                    modes.add(mode)
+                raw_types = metadata.get("data_types")
+                if isinstance(raw_types, list) and raw_types:
+                    normalized_types = sorted(
+                        {
+                            str(item).strip()
+                            for item in raw_types
+                            if isinstance(item, str) and str(item).strip()
+                        }
+                    )
+                    data_types.update(normalized_types)
+                else:
+                    normalized_types = None
+
+                task_rows.append(
+                    {
+                        "task_id": str(task.get("task_id") or ""),
+                        "status": str(task.get("status") or ""),
+                        "download_mode": mode,
+                        "data_types": normalized_types,
+                        "request_id": str(metadata.get("request_id") or ""),
+                        "created_at": str(task.get("created_at") or ""),
+                        "started_at": str(task.get("started_at") or ""),
+                    }
+                )
+
+            return {
+                "status": "running",
+                "has_active_download": True,
+                "task_count": len(task_rows),
+                "modes": sorted(modes),
+                "data_types": sorted(data_types),
+                "tasks": task_rows,
+            }
+        except Exception as e:
+            logger.warning("读取活跃下载状态失败: %s", e)
+            return {
+                "status": "error",
+                "has_active_download": False,
+                "task_count": 0,
+                "modes": [],
+                "data_types": [],
+                "tasks": [],
+                "error": str(e),
+            }
 
     def trigger_daily_update(self, data_types: list[DataType] | None = None) -> dict[str, Any]:
         """手动触发当日数据更新
@@ -192,6 +310,14 @@ class DataDownloadWebService:
                 data_types=data_types,
                 force=False
             )
+
+            # 非交易日跳过
+            if result.get("status") == "skipped":
+                return {
+                    "status": "skipped",
+                    "date": today,
+                    "reason": result.get("reason", "non_trading_day"),
+                }
 
             # Plan B: write a facts-only alert SSOT record when daily download has failures.
             # Best-effort only; must not affect the download path.
@@ -316,8 +442,41 @@ class DataDownloadWebService:
                 # 记录失败不影响主流程（只影响可观测性）；保持 best-effort。
                 logger.debug("record global_versioned status failed", exc_info=True)
 
+        def _record_symbol_range_result(
+            *,
+            dt: DataType,
+            status: str,
+            symbol_count: int,
+            completed_symbols: int | None = None,
+            failed_symbols: int | None = None,
+            duration_seconds: float | None = None,
+            error: str | None = None,
+        ) -> None:
+            """把 symbol-based 范围补齐结果写入 download_status.db（摘要级，可观测）。"""
+            try:
+                self.status_manager.record_download_attempt(
+                    date=end_date.strftime("%Y-%m-%d"),
+                    data_type=dt,
+                    status=status,
+                    error_msg=error,
+                    record_count=int(completed_symbols if completed_symbols is not None else symbol_count),
+                    file_size_kb=None,
+                    download_duration=duration_seconds,
+                )
+            except Exception:
+                logger.debug("record symbol_range status failed", exc_info=True)
+
         if data_types is None:
-            data_types = DAILY_UPDATE_DATA_TYPES + MONTHLY_UPDATE_DATA_TYPES + QUARTERLY_UPDATE_DATA_TYPES
+            data_types = list(
+                dict.fromkeys(
+                    (
+                DAILY_UPDATE_DATA_TYPES
+                + MONTHLY_UPDATE_DATA_TYPES
+                + QUARTERLY_UPDATE_DATA_TYPES
+                + D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES
+                    )
+                )
+            )
 
         logger.info(f"开始下载近{years}年初始数据, 数据类型: {[dt.value for dt in data_types]}")
 
@@ -359,8 +518,155 @@ class DataDownloadWebService:
                     global_results.append({"data_type": dt.value, "status": "failed", "error": str(e)})
                     _record_global_result(dt=dt, r={}, status="failed", error=str(e))
 
-            # 2) daily（含 date_based / snapshot_first）：按交易日逐日下载
-            daily_types = [dt for dt in data_types if dt not in global_types]
+            # 2) period_based：按报告期下载（例如季报财务指标），不允许按交易日循环误用
+            period_results: list[dict[str, Any]] = []
+            period_types = [dt for dt in data_types if STORAGE_MODE_CONFIG.get(dt) == "period_based"]
+
+            def _quarter_periods_between(start_dt: datetime, end_dt: datetime) -> list[str]:
+                """生成 [start_dt, end_dt] 覆盖的季度报告期列表（YYYYMMDD，取季末）。"""
+                ends: list[str] = []
+                for y in range(start_dt.year, end_dt.year + 1):
+                    for m, d in ((3, 31), (6, 30), (9, 30), (12, 31)):
+                        dt = datetime(y, m, d)
+                        if dt < start_dt or dt > end_dt:
+                            continue
+                        ends.append(dt.strftime("%Y%m%d"))
+                return ends
+
+            if period_types:
+                periods = _quarter_periods_between(start_date, end_date)
+                for dt in period_types:
+                    for p in periods:
+                        date_s = _format_ymd_dash(p) or datetime.now().strftime("%Y-%m-%d")
+                        try:
+                            r = self.facade.service.core.download_period_snapshot(
+                                data_type=dt,
+                                period=p,
+                                force=True,
+                            )
+                            raw_status = getattr(getattr(r, "status", None), "value", "completed")
+                            norm_status = "success" if str(raw_status) == "completed" else "failed"
+                            err = getattr(r, "error_message", None)
+                            if norm_status != "success" and not err:
+                                err = f"period_based failed: {dt.value}/{p}"
+                            period_results.append(
+                                {"data_type": dt.value, "period": p, "status": norm_status, "error": err}
+                            )
+                            self.status_manager.record_download_attempt(
+                                date=date_s,
+                                data_type=dt,
+                                status=norm_status,
+                                error_msg=err if norm_status != "success" else None,
+                                record_count=getattr(getattr(r, "metadata", None), "get", lambda *_: None)(
+                                    "record_count"
+                                )
+                                if isinstance(getattr(r, "metadata", None), dict)
+                                else None,
+                                file_size_kb=None,
+                                download_duration=getattr(r, "duration_seconds", None),
+                            )
+                        except Exception as e:
+                            period_results.append(
+                                {"data_type": dt.value, "period": p, "status": "failed", "error": str(e)}
+                            )
+                            self.status_manager.record_download_attempt(
+                                date=date_s,
+                                data_type=dt,
+                                status="failed",
+                                error_msg=str(e),
+                            )
+
+            # 2.5) symbol-based 范围补齐：当前用于 cyq_perf 的“基础股票池初始化下载”。
+            symbol_range_results: list[dict[str, Any]] = []
+            symbol_range_types = [
+                dt
+                for dt in data_types
+                if dt not in global_types
+                and dt not in period_types
+                and dt in set(D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES)
+            ]
+            for dt in symbol_range_types:
+                if dt != DataType.CYQ_PERF:
+                    continue
+                symbols = self._load_base_stock_pool_symbols()
+                if not symbols:
+                    err = "base_stock_pool_empty"
+                    symbol_range_results.append(
+                        {
+                            "data_type": dt.value,
+                            "status": "failed",
+                            "scope": "stock_pool",
+                            "symbol_count": 0,
+                            "error": err,
+                        }
+                    )
+                    _record_symbol_range_result(
+                        dt=dt,
+                        status="failed",
+                        symbol_count=0,
+                        completed_symbols=0,
+                        failed_symbols=0,
+                        error=err,
+                    )
+                    continue
+                try:
+                    r = self.facade.service.core.download_data(
+                        data_type=dt,
+                        symbols=list(symbols),
+                        date_range=(start_date, end_date),
+                    )
+                    raw_status = getattr(getattr(r, "status", None), "value", "completed")
+                    norm_status = "success" if str(raw_status) == "completed" else "failed"
+                    err = getattr(r, "error_message", None)
+                    if norm_status != "success" and not err:
+                        err = f"symbol_range failed: {dt.value}"
+                    completed_symbols = getattr(r, "completed_symbols", None)
+                    failed_symbols = getattr(r, "failed_symbols", None)
+                    symbol_range_results.append(
+                        {
+                            "data_type": dt.value,
+                            "status": norm_status,
+                            "scope": "stock_pool",
+                            "symbol_count": int(len(symbols)),
+                            "completed_symbols": int(completed_symbols or 0),
+                            "failed_symbols": int(len(failed_symbols or [])),
+                            "error": err,
+                        }
+                    )
+                    _record_symbol_range_result(
+                        dt=dt,
+                        status=norm_status,
+                        symbol_count=int(len(symbols)),
+                        completed_symbols=int(completed_symbols or 0),
+                        failed_symbols=int(len(failed_symbols or [])),
+                        duration_seconds=getattr(r, "duration_seconds", None),
+                        error=err if norm_status != "success" else None,
+                    )
+                except Exception as e:
+                    symbol_range_results.append(
+                        {
+                            "data_type": dt.value,
+                            "status": "failed",
+                            "scope": "stock_pool",
+                            "symbol_count": int(len(symbols)),
+                            "error": str(e),
+                        }
+                    )
+                    _record_symbol_range_result(
+                        dt=dt,
+                        status="failed",
+                        symbol_count=int(len(symbols)),
+                        completed_symbols=0,
+                        failed_symbols=int(len(symbols)),
+                        error=str(e),
+                    )
+
+            # 3) daily（含 date_based / snapshot_first）：按交易日逐日下载
+            daily_types = [
+                dt
+                for dt in data_types
+                if dt not in global_types and dt not in period_types and dt not in symbol_range_types
+            ]
             # 若用户只选择了 global_versioned 类型（例如仅刷新 stock_basic/macro），
             # 不应继续生成“看起来像成功”的按日结果（避免假能力）。
             if not daily_types:
@@ -369,14 +675,23 @@ class DataDownloadWebService:
                     failed_global = [
                         r for r in global_results if isinstance(r, dict) and r.get("status") != "success"
                     ]
-                    if failed_global:
+                    failed_symbol_range = [
+                        r for r in symbol_range_results if isinstance(r, dict) and r.get("status") != "success"
+                    ]
+                    if failed_global or failed_symbol_range:
                         write_alert_fact(
                             level="error",
                             source="data_download.initial.global",
                             title="\u521d\u59cb\u5168\u5c40\u6570\u636e\u4e0b\u8f7d\u5931\u8d25",
-                            message=f"failed_global={len(failed_global)}",
+                            message=(
+                                f"failed_global={len(failed_global)}; "
+                                f"failed_symbol_range={len(failed_symbol_range)}"
+                            ),
                             dedupe_key=f"initial_global:{datetime.now().strftime('%Y-%m-%d')}",
-                            evidence={"failed_global": failed_global},
+                            evidence={
+                                "failed_global": failed_global,
+                                "failed_symbol_range": failed_symbol_range,
+                            },
                         )
                 except Exception:
                     logger.debug("emit_alert_initial_global_failed", exc_info=True)
@@ -389,6 +704,8 @@ class DataDownloadWebService:
                     "success_rate": 0,
                     "results": [],
                     "global_results": global_results,
+                    "period_results": period_results,
+                    "symbol_range_results": symbol_range_results,
                 }
             total_days = len(trading_days)
             results: list[dict[str, Any]] = []
@@ -421,6 +738,7 @@ class DataDownloadWebService:
                 DataType.SHARE_CAPITAL,
                 DataType.ENHANCED_MONEY_FLOW,
                 DataType.INSTITUTIONAL_FLOW,
+                DataType.ADJ_FACTOR,
             ):
                 if dual_type in daily_types:
                     self.facade.service.core.convert_date_snapshots_to_symbol_store(
@@ -436,14 +754,18 @@ class DataDownloadWebService:
                 failed_global = [
                     r for r in global_results if isinstance(r, dict) and r.get("status") != "success"
                 ]
-                if failed_count > 0 or failed_global:
+                failed_symbol_range = [
+                    r for r in symbol_range_results if isinstance(r, dict) and r.get("status") != "success"
+                ]
+                if failed_count > 0 or failed_global or failed_symbol_range:
                     write_alert_fact(
                         level="error",
                         source="data_download.initial.range",
                         title="\u521d\u59cb\u6570\u636e\u4e0b\u8f7d\u5b58\u5728\u5931\u8d25",
                         message=(
                             f"range={start_s}..{end_s}; total_days={total_days}; "
-                            f"failed_days={failed_count}; failed_global={len(failed_global)}"
+                            f"failed_days={failed_count}; failed_global={len(failed_global)}; "
+                            f"failed_symbol_range={len(failed_symbol_range)}"
                         ),
                         dedupe_key=f"initial_range:{start_s}:{end_s}",
                         evidence={
@@ -452,6 +774,7 @@ class DataDownloadWebService:
                             "success_days": success_count,
                             "failed_days": failed_count,
                             "failed_global": failed_global,
+                            "failed_symbol_range": failed_symbol_range,
                         },
                     )
             except Exception:
@@ -466,6 +789,8 @@ class DataDownloadWebService:
                 "success_rate": success_count / total_days if total_days > 0 else 0,
                 "results": results,
                 "global_results": global_results,
+                "period_results": period_results,
+                "symbol_range_results": symbol_range_results,
             }
 
         except Exception as e:
@@ -477,12 +802,7 @@ class DataDownloadWebService:
 
     @staticmethod
     def _add_months(dt: datetime, months: int) -> datetime:
-        """给定 datetime，按自然月加减 months（不引入额外依赖）。"""
-        year = dt.year + (dt.month - 1 + months) // 12
-        month = (dt.month - 1 + months) % 12 + 1
-        last_day = _calendar.monthrange(year, month)[1]
-        day = min(dt.day, last_day)
-        return dt.replace(year=year, month=month, day=day)
+        return _helpers.add_months(dt, months)
 
     def refresh_trading_calendar(
         self,
@@ -582,74 +902,17 @@ class DataDownloadWebService:
 
     @staticmethod
     def _write_trading_calendar_csv(file_path: str, trading_days: list[str]) -> None:
-        """写入交易日历 SSOT 文件（只写开市日 is_open=1；禁止部分写入）。"""
-        from pathlib import Path
-        import csv
-
-        if not trading_days:
-            raise ValueError("trading_days is empty")
-
-        normalized: list[str] = []
-        for d in trading_days:
-            s = str(d).strip()
-            if not s:
-                continue
-            normalized.append(datetime.strptime(s, "%Y-%m-%d").strftime("%Y%m%d"))
-        normalized = sorted(set(normalized))
-        if not normalized:
-            raise ValueError("no valid trading days after normalization")
-
-        p = Path(file_path)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(p.suffix + ".tmp")
-        with tmp.open("w", encoding="utf-8", newline="\n") as f:
-            w = csv.writer(f)
-            w.writerow(["cal_date", "is_open"])
-            for d in normalized:
-                w.writerow([d, "1"])
-        tmp.replace(p)
+        _helpers.write_trading_calendar_csv(file_path=file_path, trading_days=trading_days)
 
     @staticmethod
     def _derive_trading_days_from_local_index_daily(
         start_date: str,
         end_date: str,
     ) -> list[str]:
-        """从本地 `trad_data/unified/raw/index/daily` 派生交易日（允许按可用范围裁剪）。
-
-        约束：
-        - 不造假：绝不生成本地不存在的未来交易日；
-        - 若请求范围超出本地数据覆盖，则自动裁剪到本地可用范围（用于尽快恢复可用性）。
-        """
-        from pathlib import Path
-        import re
-
-        start_ymd = start_date.replace("-", "")
-        end_ymd = end_date.replace("-", "")
-        dataset_dir = Path("trad_data") / "unified" / "raw" / "index" / "daily"
-        if not dataset_dir.exists():
-            return []
-
-        dates: list[str] = []
-        pat = re.compile(r"^(\d{8})_index_daily\.csv$")
-        for f in dataset_dir.glob("*.csv"):
-            m = pat.match(f.name)
-            if not m:
-                continue
-            d = m.group(1)
-            dates.append(d)
-
-        if not dates:
-            return []
-
-        dates = sorted(set(dates))
-        min_local, max_local = dates[0], dates[-1]
-        start_eff = max(start_ymd, min_local)
-        end_eff = min(end_ymd, max_local)
-        if start_eff > end_eff:
-            return []
-
-        window = [d for d in dates if start_eff <= d <= end_eff]
-        return [datetime.strptime(d, "%Y%m%d").strftime("%Y-%m-%d") for d in window]
+        return _helpers.derive_trading_days_from_local_index_daily(
+            start_date=start_date,
+            end_date=end_date,
+        )
 
     def download_single_day(
         self,
@@ -672,6 +935,16 @@ class DataDownloadWebService:
         if data_types is None:
             data_types = DAILY_UPDATE_DATA_TYPES
 
+        # 非交易日直接跳过，不写入 DB（避免产生虚假 failed 记录）
+        if not self.calendar.is_trading_day(date):
+            logger.info(f"跳过非交易日: {date}")
+            return {
+                "status": "skipped",
+                "date": date,
+                "reason": "non_trading_day",
+                "results": [],
+            }
+
         snapshot_first_types: set[DataType] = {
             DataType.STOCK,
             DataType.STOCK_FUNDAMENTAL,
@@ -680,6 +953,13 @@ class DataDownloadWebService:
             DataType.ENHANCED_MONEY_FLOW,
             DataType.DRAGON_TIGER_LIST,
             DataType.INSTITUTIONAL_FLOW,
+            DataType.STK_LIMIT,
+            DataType.SUSPEND,
+            DataType.ADJ_FACTOR,
+            DataType.MARGIN,
+            DataType.THS_DAILY,
+            DataType.MONEYFLOW_IND_THS,
+            DataType.MONEYFLOW_CNT_THS,
         }
         dual_storage_types: set[DataType] = {
             DataType.STOCK,
@@ -687,6 +967,7 @@ class DataDownloadWebService:
             DataType.SHARE_CAPITAL,
             DataType.ENHANCED_MONEY_FLOW,
             DataType.INSTITUTIONAL_FLOW,
+            DataType.ADJ_FACTOR,
         }
 
         # 开始任务
@@ -704,6 +985,7 @@ class DataDownloadWebService:
                     snapshot_first_types=snapshot_first_types,
                 )
                 trade_date_yyyymmdd = date.replace("-", "")  # YYYY-MM-DD -> YYYYMMDD
+                history_bootstrap_diag: dict[str, Any] | None = None
 
                 if data_type in snapshot_first_types:
                     download_result = self.facade.service.core.download_date_snapshot(
@@ -729,6 +1011,19 @@ class DataDownloadWebService:
                             "symbol universe unavailable for data_type="
                             f"{data_type.value} (see logs; set ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS=1 only for temporary bypass)"
                         )
+                    if data_type == DataType.CYQ_PERF:
+                        try:
+                            history_bootstrap_diag = self._bootstrap_cyq_history_for_new_pool_symbols(
+                                trade_date=str(date),
+                                symbols=list(symbols),
+                                force=force,
+                            )
+                        except Exception as exc:  # pragma: no cover - best effort
+                            history_bootstrap_diag = {
+                                "status": "failed",
+                                "trade_date": str(date),
+                                "error": str(exc),
+                            }
                     download_result = self.facade.service.core.download_data(
                         data_type=data_type,
                         symbols=symbols,
@@ -748,6 +1043,16 @@ class DataDownloadWebService:
                         if getattr(getattr(snap, "status", None), "value", None) == "failed":
                             raise RuntimeError(f"index_daily snapshot failed: {getattr(snap, 'error_message', '')}")
 
+                # IMPORTANT: UnifiedDataDownloadCore returns a DownloadResult object.
+                # Do NOT mark success if the core reports FAILED (even if no exception was thrown).
+                dr_status = getattr(download_result, "status", None)
+                dr_status_value = getattr(dr_status, "value", dr_status)
+                if str(dr_status_value) == "failed":
+                    raise RuntimeError(
+                        f"download_result.failed: data_type={data_type.value} date={date} "
+                        f"error={getattr(download_result, 'error_message', '')}"
+                    )
+
                 record_count = 0
                 meta = getattr(download_result, "metadata", None)
                 if isinstance(meta, dict):
@@ -766,7 +1071,10 @@ class DataDownloadWebService:
                     records=record_count,
                 )
 
-                results.append({"data_type": data_type.value, "status": "success"})
+                row: dict[str, Any] = {"data_type": data_type.value, "status": "success"}
+                if data_type == DataType.CYQ_PERF and isinstance(history_bootstrap_diag, dict):
+                    row["history_bootstrap"] = history_bootstrap_diag
+                results.append(row)
 
             except Exception as e:
                 self.status_manager.record_download_attempt(
@@ -782,21 +1090,551 @@ class DataDownloadWebService:
                     error=str(e),
                 )
 
-                results.append(
-                    {"data_type": data_type.value, "status": "failed", "error": str(e)}
-                )
+                fail_row: dict[str, Any] = {
+                    "data_type": data_type.value,
+                    "status": "failed",
+                    "error": str(e),
+                }
+                if data_type == DataType.CYQ_PERF and isinstance(locals().get("history_bootstrap_diag"), dict):
+                    fail_row["history_bootstrap"] = locals().get("history_bootstrap_diag")
+                results.append(fail_row)
 
         # 完成任务（状态字段仍用 completed，失败信息由 details/failed_types 表达）
         self.status_manager.complete_daily_update(task_id, status="completed")
 
+        # Facts-only: raw snapshot coverage audit (daily, light lookback) for early detection of missing datasets.
+        # Must not block the download flow.
+        raw_cov: dict[str, Any] = {"generated": False}
+        try:
+            from zservices.preflight.raw_snapshot_coverage_audit_service import (
+                OUT_LAST_DEFAULT as RAW_SNAPSHOT_COVERAGE_LAST,
+                generate_raw_snapshot_coverage_audit_report,
+            )
+
+            rep = generate_raw_snapshot_coverage_audit_report(
+                end_day=date.replace("-", "")[:8],
+                lookback_years=0.2,  # ~2-3 months window (cheap) for daily health checks
+                write=True,
+            )
+            summ = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
+            raw_cov = {
+                "generated": True,
+                "status": str(rep.get("status") or ""),
+                "output_path": str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/"),
+                "missing_required_total": int(summ.get("missing_required_total", 0) or 0),
+            }
+        except Exception as exc:  # pragma: no cover - best effort
+            raw_cov = {"generated": False, "error": str(exc)}
+
         return {
             'date': date,
             'status': 'completed',
-            'results': results
+            'results': results,
+            "raw_snapshot_coverage_audit": raw_cov,
         }
 
-    # NOTE: “检测/补充缺失数据（<=10天）”入口已删除。
-    # 统一策略：用「初始数据下载」选择很小时间范围做覆盖式补齐，减少第二套缺口语义导致的复杂度与漂移风险。
+    def repair_recent_stock_daily_snapshot_gaps(
+        self,
+        *,
+        end_date: str,
+        lookback_trading_days: int = 10,
+        max_repair_days: int = 5,
+        force: bool = False,
+        trace_id: str | None = None,
+        write_alerts: bool = True,
+    ) -> dict[str, Any]:
+        """Best-effort: 补齐最近 N 个交易日缺失的 STOCK 日线 date snapshot（不改变落盘口径）。
+
+        业务语义（不造假）：
+        - “缺口日”的判定只依赖交易日历：只有交易日才要求存在本地快照；
+        - 补齐动作复用 UnifiedDataDownloadCore.download_date_snapshot()（核心下载入口），
+          写入路径保持不变：stock/stock_daily/daily/{YYYYMMDD}_stock_daily.csv；
+        - 默认不覆盖已有文件（force=False），确保历史数据格式/排序不受影响；
+        - 若处于 offline mode，则只输出诊断，不做任何写盘/下载。
+
+        说明：
+        - 该能力用于“近期缺口”修复（例如某个交易日当天下载链路失败 / 任务没跑），
+          避免 autogen/eval/backtest 因为单日缺口被迫 clamp end_date；
+        - 不等价于“全量历史回填”，也不引入第二套下载语义（仍走核心下载器）。
+        """
+        from datetime import datetime as _dt
+        from datetime import timedelta as _timedelta
+        from pathlib import Path
+
+        from zinfra.utils.atomic_file_writer import AtomicFileWriter
+
+        diag: dict[str, Any] = {
+            "status": "skipped",
+            "end_date": str(end_date),
+            "lookback_trading_days": int(lookback_trading_days or 0),
+            "max_repair_days": int(max_repair_days or 0),
+            "force": bool(force),
+            "offline_mode": bool(is_offline_mode()),
+            "trading_days_checked": [],
+            "missing_before": [],
+            "attempted_days": [],
+            "repaired_days": [],
+            "still_missing_after": [],
+            "error": None,
+            "trace_id": str(trace_id) if trace_id else None,
+            "facts_only": True,
+            "source": "zservices.data.data_download_web_service",
+        }
+
+        # Guardrails: avoid huge loops.
+        lb = int(lookback_trading_days or 0)
+        lb = max(0, min(60, lb))
+        mr = int(max_repair_days or 0)
+        mr = max(0, min(60, mr))
+        if lb <= 0:
+            diag["status"] = "skipped"
+            return diag
+
+        try:
+            end_iso = str(end_date).strip()
+            end_dt = _dt.strptime(end_iso, "%Y-%m-%d")
+        except Exception as exc:
+            diag["status"] = "failed"
+            diag["error"] = f"invalid end_date: {exc}"
+            return diag
+
+        # To get the last N trading days, we need a reasonable calendar lookback window.
+        # 90 calendar days is enough for N<=60 even across long holidays.
+        start_iso = (end_dt - _timedelta(days=90)).strftime("%Y-%m-%d")
+        trading_days: list[str] = []
+        try:
+            trading_days = self.calendar.get_trading_dates(start_iso, end_iso)
+        except Exception:
+            trading_days = []
+
+        if not trading_days:
+            # Local-only fallback: derive trading days from index_daily snapshots (no network).
+            try:
+                trading_days = self._derive_trading_days_from_local_index_daily(start_iso, end_iso)
+                diag["calendar_fallback"] = "derive_from_local_index_daily"
+            except Exception as exc:  # pragma: no cover - defensive
+                diag["status"] = "failed"
+                diag["error"] = f"trading_days_unavailable: {exc}"
+                return diag
+
+        last_days = trading_days[-lb:] if len(trading_days) >= lb else list(trading_days)
+        diag["trading_days_checked"] = list(last_days)
+
+        # Identify missing snapshot files.
+        core = getattr(getattr(getattr(self, "facade", None), "service", None), "core", None)
+        data_root = getattr(core, "data_root", None)
+        if not isinstance(data_root, Path):
+            data_root = Path("trad_data") / "unified" / "raw"
+
+        def _yyyymmdd(iso: str) -> str:
+            s = str(iso).replace("-", "")
+            return s[:8]
+
+        def _snap_path(iso: str) -> Path:
+            td = _yyyymmdd(iso)
+            return Path(data_root) / "stock" / "stock_daily" / "daily" / f"{td}_stock_daily.csv"
+
+        missing = [d for d in last_days if self.calendar.is_trading_day(d) and not _snap_path(d).exists()]
+        diag["missing_before"] = list(missing)
+
+        if not missing:
+            diag["status"] = "success"
+            return diag
+
+        if write_alerts:
+            try:
+                write_alert_fact(
+                    level="warning",
+                    source="data_gap_repair.stock_daily_snapshot",
+                    title="发现 stock_daily 快照缺口（最近交易日）",
+                    message=f"end_date={end_iso} missing_days={len(missing)} (lookback={lb})",
+                    dedupe_key=f"stock_daily_missing_{end_iso}_{lb}",
+                    evidence={"missing_days": missing[:10], "missing_days_count": len(missing)},
+                )
+            except Exception:  # pragma: no cover - best effort
+                pass
+
+        if bool(diag["offline_mode"]):
+            diag["status"] = "skipped"
+            diag["skip_reason"] = "offline_mode"
+            diag["still_missing_after"] = list(missing)
+            return diag
+
+        if mr <= 0:
+            # Detect-only mode (no repair attempts). Keep diagnostics explicit and avoid
+            # writing a misleading "repair_failed" error alert.
+            diag["status"] = "detected"
+            diag["still_missing_after"] = list(missing)
+            return diag
+
+        # Attempt repair for up to max_repair_days missing days.
+        # Prefer repairing the most recent missing days first (end_date-adjacent gaps are the most harmful).
+        attempted = missing[-mr:] if mr > 0 else []
+        diag["attempted_days"] = list(attempted)
+
+        repaired: list[str] = []
+        for d in attempted:
+            try:
+                td = _yyyymmdd(d)
+                if core is None:
+                    raise RuntimeError("unified_download_core unavailable")
+
+                dr = core.download_date_snapshot(
+                    data_type=DataType.STOCK,
+                    trade_date=td,
+                    force=bool(force),
+                )
+                st = getattr(getattr(dr, "status", None), "value", getattr(dr, "status", None))
+                if str(st) == "failed":
+                    raise RuntimeError(getattr(dr, "error_message", "") or "download_date_snapshot failed")
+
+                # Keep symbol-store derived data aligned with snapshot store.
+                core.convert_date_snapshot_to_symbol_store(DataType.STOCK, trade_date=td)
+
+                if _snap_path(d).exists():
+                    repaired.append(d)
+            except Exception as exc:
+                # Best-effort: record and continue; do not hide failures.
+                diag.setdefault("repair_errors", [])
+                diag["repair_errors"].append({"date": d, "error": str(exc)})
+
+        diag["repaired_days"] = list(repaired)
+
+        still_missing = [d for d in missing if not _snap_path(d).exists()]
+        diag["still_missing_after"] = list(still_missing)
+        diag["status"] = "success" if not still_missing else "partial"
+
+        # Best-effort: write one last SSOT file for audit/debug (not a dependency for business logic).
+        try:
+            import json
+
+            out = Path("runtime_data") / "stock_daily_snapshot_gap_repair_last.json"
+            AtomicFileWriter.write_text(
+                out,
+                json.dumps(diag, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+                backup=False,
+            )
+        except Exception:  # pragma: no cover - best effort
+            pass
+
+        if write_alerts and still_missing:
+            try:
+                write_alert_fact(
+                    level="error",
+                    source="data_gap_repair.stock_daily_snapshot",
+                    title="stock_daily 快照缺口未能自动补齐",
+                    message=f"end_date={end_iso} still_missing={len(still_missing)}",
+                    dedupe_key=f"stock_daily_repair_failed_{end_iso}_{lb}",
+                    evidence={
+                        "still_missing_days": still_missing[:10],
+                        "still_missing_days_count": len(still_missing),
+                        "repair_errors": diag.get("repair_errors", [])[:5],
+                    },
+                )
+            except Exception:  # pragma: no cover - best effort
+                pass
+
+        return diag
+
+    def repair_recent_required_open_day_snapshot_gaps(
+        self,
+        *,
+        end_date: str,
+        lookback_years: float = 0.2,
+        max_repair_days: int = 5,
+        force: bool = False,
+        trace_id: str | None = None,
+        write_alerts: bool = True,
+    ) -> dict[str, Any]:
+        """Best-effort: 基于 raw_snapshot_coverage_audit 修复“required_each_open_day”数据集的近期缺口。
+
+        业务语义（不造假、尽量不引入第二套口径）：
+        - 缺口判定不自己扫盘推断，而是复用 `raw_snapshot_coverage_audit_service` 的事实审计结果；
+        - 修复动作复用 UnifiedDataDownloadCore.download_date_snapshot（核心下载入口），不改落盘路径/格式；
+        - 默认 force=False：只补齐缺口，不覆盖已有历史文件；
+        - offline mode：只输出诊断，不做下载/写盘。
+
+        为什么需要：
+        - promotion_evidence / paper promotion 的 gates 依赖 `raw_snapshot_coverage_last.json`；
+        - 当 required 数据集尾端缺口存在时（例如某天 fundamental/index/moneyflow 缺失），
+          系统应优先自愈，而不是让上游“停在 propose_pause_and_investigate”且没人知道如何修。
+        """
+        import json
+        from pathlib import Path
+
+        from share.types import DataType
+        from zinfra.utils.atomic_file_writer import AtomicFileWriter
+
+        diag: dict[str, Any] = {
+            "status": "skipped",
+            "end_date": str(end_date),
+            "end_day": str(end_date).replace("-", "")[:8],
+            "lookback_years": float(lookback_years or 0.0),
+            "max_repair_days": int(max_repair_days or 0),
+            "force": bool(force),
+            "offline_mode": bool(is_offline_mode()),
+            "trace_id": str(trace_id) if trace_id else None,
+            "facts_only": True,
+            "source": "zservices.data.data_download_web_service",
+            "audit_before": None,
+            "audit_after": None,
+            "missing_required_total_before": None,
+            "missing_required_total_after": None,
+            "missing_required_end_day_keys": [],
+            "planned_repairs": [],
+            "attempted_repairs": [],
+            "repair_errors": [],
+        }
+
+        # Guardrails: avoid huge loops.
+        mr = int(max_repair_days or 0)
+        mr = max(0, min(20, mr))
+        if mr <= 0:
+            diag["status"] = "skipped"
+            return diag
+
+        end_day = str(diag["end_day"])
+        if len(end_day) != 8 or not end_day.isdigit():
+            diag["status"] = "failed"
+            diag["error"] = f"invalid end_date/end_day: {end_date!r}"
+            return diag
+
+        # Required dataset-key -> DataType mapping (SSOT: raw_snapshot_coverage_audit_service keys).
+        key_to_dt: dict[str, DataType] = {
+            "stock_daily_snapshot": DataType.STOCK,
+            "stock_fundamental_snapshot": DataType.STOCK_FUNDAMENTAL,
+            "share_capital_snapshot": DataType.SHARE_CAPITAL,
+            "fund_flow_snapshot": DataType.FUND_DATA,
+            "enhanced_moneyflow_snapshot": DataType.ENHANCED_MONEY_FLOW,
+            "index_daily_snapshot": DataType.INDEX_DAILY,
+            "ths_daily_snapshot": DataType.THS_DAILY,
+            "ths_industry_moneyflow_snapshot": DataType.MONEYFLOW_IND_THS,
+            "ths_concept_moneyflow_snapshot": DataType.MONEYFLOW_CNT_THS,
+            "stk_limit_snapshot": DataType.STK_LIMIT,
+            "suspend_snapshot": DataType.SUSPEND,
+            "adj_factor_snapshot": DataType.ADJ_FACTOR,
+        }
+
+        def _summarize_audit(a: dict[str, Any] | None) -> dict[str, Any] | None:
+            if not isinstance(a, dict) or not a:
+                return None
+            summ = a.get("summary") if isinstance(a.get("summary"), dict) else {}
+            return {
+                "status": str(a.get("status") or ""),
+                "generated_at": a.get("generated_at"),
+                "missing_required_total": summ.get("missing_required_total"),
+            }
+
+        def _extract_required_missing_tail_days(a: dict[str, Any]) -> dict[str, list[str]]:
+            """Return dataset_key -> missing_tail_sample (only for required_each_open_day)."""
+            out: dict[str, list[str]] = {}
+            ds = a.get("datasets")
+            if not isinstance(ds, list):
+                return out
+            for item in ds:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("required_each_open_day") is not True:
+                    continue
+                key = str(item.get("key") or "")
+                if not key:
+                    continue
+                tail = item.get("missing_tail_sample")
+                if isinstance(tail, list) and tail:
+                    out[key] = [str(x) for x in tail if str(x)]
+            return out
+
+        # Step-1: refresh audit (facts-only SSOT).
+        audit: dict[str, Any] | None = None
+        try:
+            from zservices.preflight.raw_snapshot_coverage_audit_service import generate_raw_snapshot_coverage_audit_report
+
+            audit = generate_raw_snapshot_coverage_audit_report(
+                end_day=end_day,
+                lookback_years=float(lookback_years or 0.2),
+                write=True,
+            )
+        except Exception as exc:  # pragma: no cover - best effort
+            diag["status"] = "failed"
+            diag["error"] = f"audit_generation_failed:{exc}"
+            return diag
+
+        diag["audit_before"] = _summarize_audit(audit)
+        try:
+            diag["missing_required_total_before"] = int(
+                ((audit or {}).get("summary") or {}).get("missing_required_total", 0) or 0
+            )
+        except Exception:
+            diag["missing_required_total_before"] = None
+
+        if not isinstance(audit, dict) or not audit:
+            diag["status"] = "failed"
+            diag["error"] = "audit_missing_or_invalid"
+            return diag
+
+        missing_by_key = _extract_required_missing_tail_days(audit)
+        # Focus on "tail" missing days and cap the number of distinct repair days overall.
+        planned: list[tuple[str, str]] = []
+        for key, days in sorted(missing_by_key.items()):
+            dt = key_to_dt.get(key)
+            if dt is None:
+                continue
+            # Take only a few most-recent missing days per dataset to stay bounded.
+            for d in list(days)[-mr:]:
+                if len(d) == 8 and d.isdigit():
+                    planned.append((key, d))
+
+        # De-duplicate while preserving order.
+        seen = set()
+        planned2: list[tuple[str, str]] = []
+        for key, d in planned:
+            k = (key, d)
+            if k in seen:
+                continue
+            seen.add(k)
+            planned2.append((key, d))
+        planned2 = planned2[-(mr * 10) :]  # still bounded (<= 200)
+
+        # Dependency ordering: share_capital snapshot is derived from stock_fundamental snapshot,
+        # so always attempt fundamental first for the same trade day when both are planned.
+        def _prio(dataset_key: str) -> int:
+            if dataset_key == "stock_fundamental_snapshot":
+                return 0
+            if dataset_key == "share_capital_snapshot":
+                return 1
+            return 2
+
+        try:
+            planned2 = sorted(planned2, key=lambda kv: (str(kv[1]), _prio(str(kv[0]))))
+        except Exception:
+            pass
+        diag["planned_repairs"] = [{"dataset_key": k, "day": d, "data_type": key_to_dt[k].value} for k, d in planned2]
+
+        if is_offline_mode():
+            diag["status"] = "skipped"
+            return diag
+
+        # Step-2: attempt repairs via the core downloader.
+        from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+        core = UnifiedDataDownloadCore()
+        for key, d in planned2:
+            dt = key_to_dt.get(key)
+            if dt is None:
+                continue
+            try:
+                res = core.download_date_snapshot(dt, trade_date=str(d), force=bool(force))
+                meta = getattr(res, "metadata", None) or {}
+                attempt: dict[str, Any] = {
+                    "dataset_key": str(key),
+                    "day": str(d),
+                    "data_type": dt.value,
+                    "status": getattr(getattr(res, "status", None), "value", None),
+                    "error": getattr(res, "error_message", None),
+                    "relative_path": meta.get("relative_path") if isinstance(meta, dict) else None,
+                }
+
+                # Keep dual storages consistent when available (same-day overwrite; does not drop history).
+                # This only runs on the rare path when a missing snapshot day is detected.
+                try:
+                    conv = core.convert_date_snapshot_to_symbol_store(dt, trade_date=str(d))
+                    attempt["symbol_store_update"] = conv if isinstance(conv, dict) else {"status": "unknown"}
+                except Exception as exc:  # pragma: no cover - best effort
+                    attempt["symbol_store_update"] = {"status": "failed", "error": str(exc)}
+
+                diag["attempted_repairs"].append(
+                    {
+                        **attempt,
+                    }
+                )
+            except Exception as exc:
+                diag["repair_errors"].append({"dataset_key": str(key), "day": str(d), "data_type": dt.value, "error": str(exc)})
+
+        # Step-3: re-audit to determine if end_day is still missing (hard signal).
+        audit2: dict[str, Any] | None = None
+        try:
+            from zservices.preflight.raw_snapshot_coverage_audit_service import generate_raw_snapshot_coverage_audit_report
+
+            audit2 = generate_raw_snapshot_coverage_audit_report(
+                end_day=end_day,
+                lookback_years=float(lookback_years or 0.2),
+                write=True,
+            )
+        except Exception as exc:  # pragma: no cover - best effort
+            audit2 = None
+            diag.setdefault("warnings", [])
+            diag["warnings"].append(f"audit_after_failed:{exc}")
+
+        diag["audit_after"] = _summarize_audit(audit2) if isinstance(audit2, dict) else None
+        try:
+            diag["missing_required_total_after"] = int(
+                ((audit2 or {}).get("summary") or {}).get("missing_required_total", 0) or 0
+            )
+        except Exception:
+            diag["missing_required_total_after"] = None
+
+        missing_end_keys: list[str] = []
+        if isinstance(audit2, dict) and audit2:
+            missing2 = _extract_required_missing_tail_days(audit2)
+            for key, days in missing2.items():
+                if str(end_day) in set(str(x) for x in (days or [])):
+                    missing_end_keys.append(str(key))
+        diag["missing_required_end_day_keys"] = sorted(list({k for k in missing_end_keys if k}))
+
+        # Best-effort SSOT for audit/debug (not a dependency for business logic).
+        diag.setdefault("ssot_write", {})
+        try:
+            out = Path("runtime_data") / "required_open_day_snapshot_gap_repair_last.json"
+            diag["ssot_write"] = {
+                "attempted": True,
+                "path": str(out).replace("\\", "/"),
+                "ok": False,
+                "error": None,
+            }
+            out.parent.mkdir(parents=True, exist_ok=True)
+            # Diagnostics SSOT must never fail to write due to non-JSON-serializable values
+            # (e.g. numpy scalars inside audit payload). Use default=str as a last-resort.
+            payload = json.dumps(diag, ensure_ascii=False, indent=2, default=str) + "\n"
+            try:
+                AtomicFileWriter.write_text(
+                    out,
+                    payload,
+                    encoding="utf-8",
+                    backup=False,
+                )
+            except Exception:
+                out.write_text(payload, encoding="utf-8")
+            diag["ssot_write"]["ok"] = bool(out.exists() and out.stat().st_size > 0)
+        except Exception as exc:  # pragma: no cover
+            try:
+                diag["ssot_write"]["error"] = str(exc)
+            except Exception:
+                pass
+
+        if write_alerts and diag["missing_required_end_day_keys"]:
+            try:
+                write_alert_fact(
+                    level="error",
+                    source="data_gap_repair.required_open_day",
+                    title="required open-day 快照缺口仍存在（尾端）",
+                    message=f"end_day={end_day} missing_keys={len(diag['missing_required_end_day_keys'])}",
+                    dedupe_key=f"required_open_day_missing_{end_day}",
+                    evidence={
+                        "missing_required_end_day_keys": diag["missing_required_end_day_keys"],
+                        "missing_required_total_after": diag.get("missing_required_total_after"),
+                    },
+                )
+            except Exception:  # pragma: no cover
+                pass
+
+        # Status: success if no end_day required missing; otherwise partial (still actionable).
+        diag["status"] = "success" if not diag["missing_required_end_day_keys"] else "partial"
+        return diag
+
+    # NOTE: 旧的“检测/补充缺失数据（<=10天）”通用入口已删除（避免第二套缺口语义）。
+    # 新增的 repair_recent_stock_daily_snapshot_gaps 只针对 stock_daily 快照的“近期缺口”
+    # 做 best-effort 修复，且始终复用核心下载器（同一路真相源）。
 
     def get_download_history(self, days: int = 7) -> list[dict[str, Any]]:
         """获取下载历史
@@ -856,33 +1694,70 @@ class DataDownloadWebService:
 
             # 检查所有每日数据类型的最早数据日期
             # 使用元数据扫描各数据类型的开始日期
-            from trad_data.metadata.manager_factory import MetaManagerFactory
-
             earliest_dates: list[str] = []
+            ssot_missing_types: list[str] = []
             for data_type in DAILY_UPDATE_DATA_TYPES:
                 try:
-                    manager = MetaManagerFactory.get_manager(data_type)
-                    if manager is None:
-                        continue
-                    metadata = manager.get_metadata(force_refresh=False)
+                    # SSOT-first：从 unified metadata 索引推断最早日期（避免 legacy 扫描器依赖）
+                    try:
+                        dt = DataType.from_string(str(getattr(data_type, "value", data_type)))
+                    except Exception:
+                        dt = data_type
 
-                    date_range = metadata.get("date_range")
-                    if isinstance(date_range, dict):
-                        start_date = date_range.get("start_date")
-                        if isinstance(start_date, str) and start_date:
-                            earliest_dates.append(start_date[:10])
+                    meta_path = self.metadata_manager.metadata_root / f"{dt.value.lower()}.meta.json"
+                    if meta_path.exists():
+                        import json
+
+                        md = json.loads(meta_path.read_text(encoding="utf-8"))
+                        mode = str(md.get("storage_mode") or "")
+
+                        def _iso_from_yyyymmdd(v: str | None) -> str | None:
+                            s = str(v or "").strip().replace("-", "")
+                            if len(s) >= 8 and s[:8].isdigit():
+                                s = s[:8]
+                                return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
+                            return None
+
+                        earliest: str | None = None
+                        if mode in {"symbol_based", "event_based"}:
+                            idx = md.get("symbol_index") or {}
+                            if isinstance(idx, dict):
+                                start_dates = [
+                                    _iso_from_yyyymmdd(v.get("start_date"))
+                                    for v in idx.values()
+                                    if isinstance(v, dict)
+                                ]
+                                start_dates = [d for d in start_dates if isinstance(d, str)]
+                                if start_dates:
+                                    earliest = min(start_dates)
+                        elif mode in {"date_based", "period_based"}:
+                            idx = md.get("date_index") or {}
+                            if isinstance(idx, dict) and idx:
+                                earliest = _iso_from_yyyymmdd(min([k for k in idx.keys() if isinstance(k, str)]))
+                        elif mode == "global_versioned":
+                            idx = md.get("version_index") or {}
+                            if isinstance(idx, dict) and idx:
+                                earliest = _iso_from_yyyymmdd(min([k for k in idx.keys() if isinstance(k, str)]))
+
+                        if earliest:
+                            earliest_dates.append(earliest)
+                        continue
+
+                    # B2：不再 fallback legacy。记录缺失类型，供 UI 显式展示/排障。
+                    ssot_missing_types.append(str(dt.value))
                 except Exception as e:
-                    logger.debug(f"获取 {data_type.value} 最早日期失败: {e}")
+                    logger.debug(f"获取 {getattr(data_type, 'value', data_type)} 最早日期失败: {e}")
                     continue
 
             if not earliest_dates:
                 # 没有任何数据，需要初始下载（显式 no_data，避免误判为“已覆盖”）
                 return {
-                    "status": "no_data",
+                    "status": "error" if ssot_missing_types else "no_data",
                     "need_download": True,
                     "three_years_ago": three_years_ago,
                     "earliest_date": None,
                     "days_diff": 0,
+                    "ssot_missing_types": ssot_missing_types,
                 }
 
             # 找出最早的日期
@@ -901,6 +1776,7 @@ class DataDownloadWebService:
                 "three_years_ago": three_years_ago,
                 "earliest_date": earliest_date,
                 "days_diff": days_diff,
+                "ssot_missing_types": ssot_missing_types,
             }
 
         except Exception as e:

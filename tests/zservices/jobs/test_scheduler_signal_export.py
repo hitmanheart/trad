@@ -43,6 +43,9 @@ def _write_plan(path: Path, *, trader_type: str, as_of_date: str) -> None:
                         "signal_strength": 0.7,
                         "confidence": 0.9,
                         "source_traders": [trader_type],
+                        "owner_trader": trader_type,
+                        "seat_id": trader_type,
+                        "supporting_traders": [],
                     }
                 ],
                 "diagnostics": {"test": True},
@@ -85,8 +88,13 @@ def test_signal_generation_exports_from_trader_plans(tmp_path: Path) -> None:
     assert meta.get("generated") is True
 
     signals_csv = Path(str(meta["output_path"]))
-    assert signals_csv.exists()
-    assert "000001.SZ" in signals_csv.read_text(encoding="utf-8")
+    content = signals_csv.read_text(encoding="utf-8")
+    assert "000001.SZ" in content
+    assert "owner_trader" in content
+    assert "seat_id" in content
+    import pandas as pd
+    df = pd.read_csv(signals_csv)
+    assert set(df.columns) >= {"symbol", "position_size", "signal_strength", "confidence", "analysis_date", "source_traders", "owner_trader", "seat_id", "supporting_traders"}
 
     by_trader = meta.get("signal_generation_by_trader") or {}
     assert "stable" in by_trader

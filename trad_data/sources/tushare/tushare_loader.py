@@ -30,7 +30,8 @@ logger = get_logger(__name__)
 _GLOBAL_RATE_LOCK = threading.Lock()
 _GLOBAL_CALL_COUNT = 0
 _LAST_CALL_TIME = time.time()
-_GLOBAL_CALL_INTERVAL = 60 / 480  # 480 calls per minute
+_GLOBAL_CALL_INTERVAL = 60 / 450  # 450 calls per minute
+_GLOBAL_MAX_CALLS_PER_MINUTE = 450
 _OFFLINE_NOTICE_SENT = False
 
 
@@ -212,7 +213,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                 _GLOBAL_CALL_COUNT = 0
                 logger.debug("Tushare API call count reset.")
 
-            if _GLOBAL_CALL_COUNT >= 480:
+            if _GLOBAL_CALL_COUNT >= _GLOBAL_MAX_CALLS_PER_MINUTE:
                 wait_time = 60 - (current_time - _LAST_CALL_TIME)
                 logger.warning(
                     f"Tushare API rate limit reached. Waiting for {wait_time:.2f} seconds.",
@@ -227,7 +228,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             logger.debug(f"Tushare API calls in last minute: {_GLOBAL_CALL_COUNT}")
 
     def _handle_rate_limit_error(self, attempt: int, max_attempts: int, error_msg: str) -> bool:
-        """处理频率限制错误 - 使用指数退避+确定性抖动策略（避免引入随机污染）
+        """处理频率限制/超时/连接错误 - 使用指数退避+确定性抖动策略（避免引入随机污染）
 
         Args:
             attempt: 当前尝试次数 (0-based)
@@ -238,22 +239,26 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             是否应该继续尝试
 
         """
-        if "每分钟最多访问" in str(error_msg) or "429" in str(error_msg):
-            if attempt < max_attempts:
-                exponential_delay = self.base_retry_delay * (2**attempt)
-                # Deterministic jitter in [0.0, 4.9]s, derived from attempt index.
-                # Purpose: spread retries to reduce thundering herd, without random().
-                jitter = float((attempt * 137) % 50) / 10.0
-                total_delay = min(exponential_delay + jitter, self.max_retry_delay)
-                logger.warning(
-                    f"Rate limit error. Retrying in {total_delay:.1f}s... "
-                    f"(Attempt {attempt + 1}/{max_attempts}, Base Delay: {exponential_delay:.1f}s, "
-                    f"Jitter: {jitter:.1f}s)",
-                )
-                time.sleep(total_delay)
-                return True
+        err_lower = str(error_msg).lower()
+        retryable_keywords = ("每分钟最多访问", "429", "timed out", "timeout",
+                              "connectionerror", "connection reset", "too many requests")
+        is_retryable = any(kw in err_lower for kw in retryable_keywords)
 
-        logger.error(f"Reached max retries ({max_attempts}) or non-rate-limit error occurred.")
+        if is_retryable and attempt < max_attempts:
+            exponential_delay = self.base_retry_delay * (2**attempt)
+            # Deterministic jitter in [0.0, 4.9]s, derived from attempt index.
+            # Purpose: spread retries to reduce thundering herd, without random().
+            jitter = float((attempt * 137) % 50) / 10.0
+            total_delay = min(exponential_delay + jitter, self.max_retry_delay)
+            logger.warning(
+                f"Retryable error detected. Retrying in {total_delay:.1f}s... "
+                f"(Attempt {attempt + 1}/{max_attempts}, Base Delay: {exponential_delay:.1f}s, "
+                f"Jitter: {jitter:.1f}s)",
+            )
+            time.sleep(total_delay)
+            return True
+
+        logger.error(f"Reached max retries ({max_attempts}) or non-retryable error occurred.")
         return False
 
     @staticmethod
@@ -313,43 +318,83 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         start_date = self._normalize_yyyymmdd(start_date) or start_date
         end_date = self._normalize_yyyymmdd(end_date) or end_date
 
+        prefer_local = bool(kwargs.get("prefer_local", True))
+
+        def _standardize_local_daily_df(df_local: pd.DataFrame) -> pd.DataFrame:
+            """Standardize local cache to the trad_data contract: `symbol` + `date` (datetime64).
+
+            Local cache files may use raw fields (trade_date/ts_code) or already-standard fields (date/symbol).
+            """
+            df = df_local.copy()
+
+            if "date" not in df.columns and "trade_date" in df.columns:
+                df = df.rename(columns={"trade_date": "date"})
+
+            if "symbol" not in df.columns and "ts_code" in df.columns:
+                df = df.rename(columns={"ts_code": "symbol"})
+
+            if "date" in df.columns:
+                df["date"] = pd.to_datetime(df["date"], errors="coerce")
+
+            if "symbol" in df.columns:
+                df["symbol"] = df["symbol"].astype(str)
+
+            return df
+
         # 0) 本地优先：读取 unified/raw 的 per-symbol 文件，避免评估/回测链路隐式下载
         ts_code = self._to_ts_symbol(str(symbol))
-        try:
-            sym_path = self._unified_raw_stock_dir() / "stock_daily" / "symbol" / f"{ts_code}_stock_daily.csv"
-            if sym_path.exists():
-                df_local = pd.read_csv(sym_path)
-                if not df_local.empty:
-                    if "trade_date" in df_local.columns:
-                        td = pd.to_datetime(df_local["trade_date"].astype(str), errors="coerce")
-                        df_local = df_local.assign(trade_date=td)
-                        if start_date:
-                            sd = pd.to_datetime(str(start_date), errors="coerce")
-                            df_local = df_local[df_local["trade_date"] >= sd]
-                        if end_date:
-                            ed = pd.to_datetime(str(end_date), errors="coerce")
-                            df_local = df_local[df_local["trade_date"] <= ed]
-                    return df_local
-        except Exception:
-            pass
+        if prefer_local:
+            try:
+                sym_path = (
+                    self._unified_raw_stock_dir()
+                    / "stock_daily"
+                    / "symbol"
+                    / f"{ts_code}_stock_daily.csv"
+                )
+                if sym_path.exists():
+                    df_local = pd.read_csv(sym_path)
+                    if not df_local.empty:
+                        df_local = _standardize_local_daily_df(df_local)
+                        if "date" in df_local.columns:
+                            if start_date:
+                                sd = pd.to_datetime(str(start_date), errors="coerce")
+                                df_local = df_local[df_local["date"] >= sd]
+                            if end_date:
+                                ed = pd.to_datetime(str(end_date), errors="coerce")
+                                df_local = df_local[df_local["date"] <= ed]
+                        return df_local
+            except RuntimeError:
+                # SSOT-only enforcement (legacy detection) must be hard-error.
+                raise
+            except Exception:
+                pass
 
-        try:
-            alt = self._unified_raw_stock_dir() / "daily" / f"{ts_code}_daily.csv"
-            if alt.exists():
-                df_local = pd.read_csv(alt)
-                if not df_local.empty:
-                    if "date" in df_local.columns:
-                        d = pd.to_datetime(df_local["date"], errors="coerce")
-                        df_local = df_local.assign(date=d)
-                        if start_date:
-                            sd = pd.to_datetime(str(start_date), errors="coerce")
-                            df_local = df_local[df_local["date"] >= sd]
-                        if end_date:
-                            ed = pd.to_datetime(str(end_date), errors="coerce")
-                            df_local = df_local[df_local["date"] <= ed]
-                    return df_local
-        except Exception:
-            pass
+            try:
+                # Legacy path (forbidden): unified/raw/stock/daily/{SYMBOL}_daily.csv or {SYMBOL}_*_daily.csv.
+                # Contract: stock daily SSOT must be {SYMBOL}_stock_daily.csv only.
+                legacy_dir = self._unified_raw_stock_dir() / "daily"
+                legacy_exact = legacy_dir / f"{ts_code}_daily.csv"
+                legacy_wild = []
+                try:
+                    legacy_wild = sorted(list(legacy_dir.glob(f"{ts_code}_*_daily.csv")), key=lambda p: p.name)
+                except Exception:
+                    legacy_wild = []
+
+                legacy_found = []
+                if legacy_exact.exists():
+                    legacy_found.append(legacy_exact)
+                legacy_found.extend([p for p in legacy_wild if p.exists()])
+
+                if legacy_found:
+                    raise RuntimeError(
+                        "TushareLoader prefer_local SSOT-only: detected legacy stock daily files under unified/raw/stock/daily "
+                        f"but SSOT file is missing. symbol={ts_code!r}, legacy_found={[p.name for p in legacy_found[:10]]}. "
+                        "请迁移/重命名为 unified/raw/stock/stock_daily/symbol/{SYMBOL}_stock_daily.csv。"
+                    )
+            except RuntimeError:
+                raise
+            except Exception:
+                pass
 
         # 离线模式下禁止网络请求：本地没有则直接返回空
         if getattr(self, "offline_mode", False):
@@ -546,60 +591,65 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             pd.DataFrame: 股票基本信息DataFrame
 
         """
-        _ = kwargs
+        prefer_local = bool(kwargs.get("prefer_local", True))
 
         # 0) 本地优先（强约束：评估/回测链路禁止隐式下载）
         # - 离线模式：仅允许读取本地落盘；
         # - 在线模式：仍优先复用本地，避免不必要的 API 调用。
-        try:
-            basic_dir = self._unified_raw_stock_dir() / "basic"
-            if basic_dir.exists():
-                candidates = sorted(
-                    [p for p in basic_dir.glob("*_stock_basic.csv") if p.is_file() and p.name[:8].isdigit()],
-                    key=lambda p: p.stat().st_mtime,
-                    reverse=True,
-                )
-                if candidates:
-                    local_df = pd.read_csv(candidates[0], dtype=str)
-                    if not local_df.empty:
-                        df = local_df.copy()
-                        if "ts_code" in df.columns:
-                            df["symbol"] = df["ts_code"].astype(str)
-                        elif "symbol" in df.columns:
-                            df["symbol"] = df["symbol"].astype(str)
+        if prefer_local:
+            try:
+                basic_dir = self._unified_raw_stock_dir() / "basic"
+                if basic_dir.exists():
+                    candidates = sorted(
+                        [
+                            p
+                            for p in basic_dir.glob("*_stock_basic.csv")
+                            if p.is_file() and p.name[:8].isdigit()
+                        ],
+                        key=lambda p: p.stat().st_mtime,
+                        reverse=True,
+                    )
+                    if candidates:
+                        local_df = pd.read_csv(candidates[0], dtype=str)
+                        if not local_df.empty:
+                            df = local_df.copy()
+                            if "ts_code" in df.columns:
+                                df["symbol"] = df["ts_code"].astype(str)
+                            elif "symbol" in df.columns:
+                                df["symbol"] = df["symbol"].astype(str)
 
-                        if "exchange" not in df.columns and "symbol" in df.columns:
-                            def _infer_exchange(sym: str) -> str:
-                                s = str(sym or "")
-                                if s.endswith(".SZ"):
-                                    return "SZSE"
-                                if s.endswith(".SH"):
-                                    return "SSE"
-                                return ""
+                            if "exchange" not in df.columns and "symbol" in df.columns:
+                                def _infer_exchange(sym: str) -> str:
+                                    s = str(sym or "")
+                                    if s.endswith(".SZ"):
+                                        return "SZSE"
+                                    if s.endswith(".SH"):
+                                        return "SSE"
+                                    return ""
 
-                            df["exchange"] = df["symbol"].map(_infer_exchange)
+                                df["exchange"] = df["symbol"].map(_infer_exchange)
 
-                        keep = [
-                            c
-                            for c in [
-                                "ts_code",
-                                "symbol",
-                                "name",
-                                "area",
-                                "industry",
-                                "list_date",
-                                "market",
-                                "exchange",
-                                "list_status",
-                                "delist_date",
-                                "is_hs",
+                            keep = [
+                                c
+                                for c in [
+                                    "ts_code",
+                                    "symbol",
+                                    "name",
+                                    "area",
+                                    "industry",
+                                    "list_date",
+                                    "market",
+                                    "exchange",
+                                    "list_status",
+                                    "delist_date",
+                                    "is_hs",
+                                ]
+                                if c in df.columns
                             ]
-                            if c in df.columns
-                        ]
-                        if keep and "symbol" in keep:
-                            return df.loc[:, keep].copy()
-        except Exception:
-            pass
+                            if keep and "symbol" in keep:
+                                return df.loc[:, keep].copy()
+            except Exception:
+                pass
 
         # 离线模式下禁止网络请求：本地没有则直接返回空
         if getattr(self, "offline_mode", False):

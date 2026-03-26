@@ -71,16 +71,17 @@ class MarketEnvironmentScore:
 
 
 @dataclass
-class ConceptHeatInfo:
-    """概念板块热度信息"""
+class SectorHeatInfo:
+    """板块热度信息（同花顺板块口径，SSOT：ths_daily）。"""
 
-    concept_name: str
+    ts_code: str  # 板块代码（如 885760.TI）
     heat_score: float  # 热度得分
     heat_level: str  # 热度等级: high/medium/low
     price_change_pct: float  # 涨跌幅
     volume_rank: float  # 成交量排名 [0, 1]
     trend_signal: str  # 趋势信号: bullish/bearish/neutral
     macd_signal: float | None = None  # MACD信号
+    name: str | None = None  # 板块名称（来自 ths_index.name，展示用）
 
 
 @dataclass
@@ -97,16 +98,31 @@ class MarketStateFeatures:
     new_high_low_ratio: float | None = None
 
     # 波动性特征
+    historical_volatility: float | None = None
     parkinson_volatility: float | None = None
     realized_volatility: float | None = None
+    volatility_ratio: float | None = None
+    volatility_trend: float | None = None
+    volatility_percentile: float | None = None
 
     # 成交量特征
     volume_ratio: float | None = None
-    volume_trend: str | None = None
+    volume_trend: float | None = None
+    volume_surge: float | None = None
+    price_volume_correlation: float | None = None
 
     # 概念板块特征
     concept_heat_avg: float | None = None
     hot_concept_count: int | None = None
+    concept_up_ratio: float | None = None
+    concept_down_ratio: float | None = None
+    concept_avg_change: float | None = None
+    concept_change_std: float | None = None
+    concept_rotation_strength: float | None = None
+    concept_concentration: float | None = None
+    # v2 alias（板块=概念/行业的统一口径），避免旧代码立刻改名导致大范围联动
+    sector_heat_avg: float | None = None
+    hot_sector_count: int | None = None
 
 
 @dataclass

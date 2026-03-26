@@ -1,0 +1,251 @@
+"""模型产物查询工具函数。
+
+提供 IModelArtifactStore 之上的便捷查询，如查找最新 RL 模型。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+from share.interfaces.i_model_artifact_store import IModelArtifactStore
+from share.utils.runtime_parse_utils import read_json_dict, safe_float
+
+logger = logging.getLogger(__name__)
+
+
+def _extract_manifest_payload(entry: dict[str, Any]) -> dict[str, Any] | None:
+    meta = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+    manifest_path = str(meta.get("manifest_path") or "").strip()
+    if not manifest_path:
+        return None
+    return read_json_dict(manifest_path)
+
+
+def _extract_signature(entry: dict[str, Any]) -> dict[str, Any]:
+    meta = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+    manifest = _extract_manifest_payload(entry)
+    manifest_meta = manifest.get("metadata") if isinstance(manifest, dict) and isinstance(manifest.get("metadata"), dict) else {}
+
+    signature = meta.get("model_compatibility_signature")
+    if isinstance(signature, dict) and signature:
+        return dict(signature)
+
+    signature = manifest_meta.get("model_compatibility_signature")
+    if isinstance(signature, dict) and signature:
+        return dict(signature)
+
+    return {
+        "trader_type": str(meta.get("trader_type") or manifest_meta.get("trader_type") or "").strip(),
+        "observation_schema_version": str(
+            meta.get("observation_schema_version") or manifest_meta.get("observation_schema_version") or ""
+        ).strip(),
+        "feature_set_id": str(meta.get("feature_set_id") or manifest_meta.get("feature_set_id") or "").strip(),
+        "observation_feature_count": int(
+            meta.get("observation_feature_count")
+            or manifest_meta.get("observation_feature_count")
+            or ((manifest_meta.get("observation_contract") or {}).get("feature_count") if isinstance(manifest_meta.get("observation_contract"), dict) else 0)
+            or 0
+        ),
+        "env_family": str(meta.get("env_family_effective") or manifest_meta.get("env_family_effective") or "").strip(),
+        "seat_symbol_count": int(
+            meta.get("seat_symbol_count_effective") or manifest_meta.get("seat_symbol_count_effective") or 0
+        ),
+        "action_space_family": str(meta.get("action_space_family") or manifest_meta.get("action_space_family") or "").strip(),
+        "action_space_version": str(meta.get("action_space_version") or manifest_meta.get("action_space_version") or "").strip(),
+        "action_space_projection_mode": str(
+            meta.get("action_space_projection_mode") or manifest_meta.get("action_space_projection_mode") or ""
+        ).strip(),
+        "policy_arch": str(meta.get("policy_arch") or manifest_meta.get("policy_arch") or "").strip(),
+        "algo": str(meta.get("algo") or manifest_meta.get("algo") or "").strip(),
+    }
+
+
+def _extract_eval_summary(entry: dict[str, Any]) -> dict[str, Any]:
+    meta = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+    manifest = _extract_manifest_payload(entry)
+    metrics = manifest.get("metrics") if isinstance(manifest, dict) and isinstance(manifest.get("metrics"), dict) else {}
+    eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
+    quality_gate = meta.get("quality_gate") if isinstance(meta.get("quality_gate"), dict) else {}
+    evidence_gate = meta.get("evidence_gate") if isinstance(meta.get("evidence_gate"), dict) else {}
+    cost_diag = eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics.get("cost_diagnostics"), dict) else {}
+    fee_ratio = cost_diag.get("estimated_fees_ratio_of_notional") if isinstance(cost_diag.get("estimated_fees_ratio_of_notional"), dict) else {}
+
+    return {
+        "profitability_mean": safe_float(
+            eval_metrics.get("profitability_mean"),
+            safe_float(quality_gate.get("profitability_mean"), 0.0),
+        ),
+        "risk_adjusted_return_mean": safe_float(eval_metrics.get("risk_adjusted_return_mean"), 0.0),
+        "max_drawdown_mean": safe_float(eval_metrics.get("max_drawdown_mean"), 0.0),
+        "win_rate_mean": safe_float(
+            eval_metrics.get("win_rate_mean"),
+            safe_float(quality_gate.get("win_rate_mean"), 0.0),
+        ),
+        "turnover_cost_ratio": safe_float(fee_ratio.get("realistic_with_min_commission"), 0.0),
+        "quality_gate_passed": bool(quality_gate.get("passed")),
+        "evidence_gate_passed": bool(evidence_gate.get("passed")),
+    }
+
+
+def _compute_compare_score(
+    summary: dict[str, Any],
+    *,
+    weights: dict[str, float] | None = None,
+) -> float:
+    cfg = {
+        "profitability": 0.35,
+        "risk_adjusted_return": 0.30,
+        "max_drawdown": 0.20,
+        "win_rate": 0.10,
+        "turnover_cost": 0.05,
+    }
+    if isinstance(weights, dict):
+        for key in list(cfg.keys()):
+            if key in weights:
+                cfg[key] = safe_float(weights.get(key), cfg[key])
+
+    return (
+        safe_float(summary.get("profitability_mean"), 0.0) * cfg["profitability"]
+        + safe_float(summary.get("risk_adjusted_return_mean"), 0.0) * cfg["risk_adjusted_return"]
+        + safe_float(summary.get("max_drawdown_mean"), 0.0) * cfg["max_drawdown"]
+        + safe_float(summary.get("win_rate_mean"), 0.0) * cfg["win_rate"]
+        - safe_float(summary.get("turnover_cost_ratio"), 0.0) * cfg["turnover_cost"]
+    )
+
+
+def _signature_matches(candidate: dict[str, Any], required_signature: dict[str, Any] | None) -> bool:
+    if not isinstance(required_signature, dict) or not required_signature:
+        return True
+    for key, expected in required_signature.items():
+        if expected in (None, "", [], {}):
+            continue
+        actual = candidate.get(key)
+        if actual != expected:
+            return False
+    return True
+
+
+def find_latest_rl_model(
+    store: IModelArtifactStore,
+    trader_type: str,
+    *,
+    require_quality_gate: bool = True,
+) -> str | None:
+    """查找指定 trader 类型的最新 RL 模型 artifact_id。
+
+    Args:
+        store: 模型存储实例
+        trader_type: trader 类型（stable/trend/opportunistic/explorer）
+        require_quality_gate: 是否要求 quality_gate.passed=True（默认 True）
+
+    Returns:
+        最新模型的 artifact_id，未找到返回 None
+    """
+    prefix = f"trader_rl_{trader_type}"
+    models = store.list_models(prefix=prefix)
+    if not models:
+        logger.debug("未找到 prefix=%s 的模型", prefix)
+        return None
+
+    candidates: list[dict[str, Any]] = []
+    for m in models:
+        if require_quality_gate:
+            meta = m.get("metadata", {})
+            if isinstance(meta, dict):
+                # 兼容历史产物：早期模型可能没有 quality_gate 字段。
+                # 规则：
+                # - 若明确存在 quality_gate.passed=False → 过滤掉
+                # - 若缺失 quality_gate（或缺失 passed）→ 视为 legacy，允许候选进入
+                qg = meta.get("quality_gate")
+                if isinstance(qg, dict) and "passed" in qg and (not bool(qg.get("passed"))):
+                    continue
+        candidates.append(m)
+
+    if not candidates:
+        logger.debug("prefix=%s 的模型均未通过质量门禁", prefix)
+        return None
+
+    # 按 as_of_date 降序排列，取最新（若缺失则从 model_id/artifact_id 中尽力解析日期）
+    def _sort_key(m: dict[str, Any]) -> str:
+        meta = m.get("metadata", {})
+        if isinstance(meta, dict):
+            as_of = str(meta.get("as_of_date") or "")
+            if as_of:
+                return as_of
+
+        mid = str(m.get("artifact_id") or m.get("model_id") or "")
+        # 典型命名：trader_rl_{type}_YYYY-MM-DD_...
+        # 这里不做严格校验，只做弱解析以提升稳定性。
+        parts = mid.split("_")
+        for p in parts:
+            if len(p) == 10 and p[4] == "-" and p[7] == "-":
+                return p
+        return ""
+
+    candidates.sort(key=_sort_key, reverse=True)
+    best = candidates[0]
+    return str(best.get("artifact_id") or best.get("model_id", ""))
+
+
+def find_best_incumbent_model(
+    store: IModelArtifactStore,
+    trader_type: str,
+    *,
+    required_signature: dict[str, Any] | None = None,
+    require_quality_gate: bool = True,
+    require_evidence_gate: bool = True,
+    compare_score_weights: dict[str, float] | None = None,
+) -> dict[str, Any] | None:
+    """查找指定 trader 的最佳 incumbent 候选。
+
+    语义：
+    - 默认只接受 quality/evidence gate 都通过的模型；
+    - 默认要求与当前训练签名兼容；
+    - 优先按复合 compare score 选最佳；
+    - 若 compare score 全缺失，则回退到 as_of_date 最新。
+    """
+    prefix = f"trader_rl_{trader_type}"
+    models = store.list_models(prefix=prefix)
+    if not models:
+        return None
+
+    candidates: list[dict[str, Any]] = []
+    for entry in models:
+        meta = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+        summary = _extract_eval_summary(entry)
+        signature = _extract_signature(entry)
+        if str(signature.get("trader_type") or meta.get("trader_type") or "").strip().lower() not in {
+            str(trader_type).strip().lower(),
+            "",
+        }:
+            continue
+        if require_quality_gate and not bool(summary.get("quality_gate_passed")):
+            continue
+        if require_evidence_gate and not bool(summary.get("evidence_gate_passed")):
+            continue
+        if not _signature_matches(signature, required_signature):
+            continue
+
+        score = _compute_compare_score(summary, weights=compare_score_weights)
+        candidates.append(
+            {
+                "artifact_id": str(entry.get("artifact_id") or entry.get("model_id") or ""),
+                "metadata": dict(meta),
+                "signature": dict(signature),
+                "summary": dict(summary),
+                "compare_score": float(score),
+                "as_of_date": str(meta.get("as_of_date") or ""),
+            }
+        )
+
+    if not candidates:
+        return None
+
+    def _sort_key(item: dict[str, Any]) -> tuple[float, str]:
+        return (float(item.get("compare_score") or 0.0), str(item.get("as_of_date") or ""))
+
+    candidates.sort(key=_sort_key, reverse=True)
+    return dict(candidates[0])

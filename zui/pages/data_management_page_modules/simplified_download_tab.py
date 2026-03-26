@@ -10,12 +10,31 @@
 """
 
 import logging
+import time
+from typing import Any
 
 import streamlit as st
 
 from zservices.data.data_download_web_service import get_web_service
 
 logger = logging.getLogger(__name__)
+_INITIAL_DOWNLOAD_PENDING_KEY = "initial_download_submit_pending"
+_INITIAL_DOWNLOAD_DISABLE_UNTIL_KEY = "initial_download_disable_until_ts"
+_INITIAL_DOWNLOAD_SUBMIT_LOCK_SECONDS = 30.0
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_check_need_initial_download():
+    """缓存初始下载需求检查结果（遍历 12 个数据类型元数据，5 分钟 TTL）。"""
+    web_service = get_web_service()
+    return web_service.check_need_initial_download()
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _cached_get_download_history(days: int = 7):
+    """缓存下载历史查询结果（2 分钟 TTL）。"""
+    web_service = get_web_service()
+    return web_service.get_download_history(days=days)
 
 
 def _format_date_range(date_range: object) -> str:
@@ -36,6 +55,98 @@ def _format_list(items: object, *, limit: int = 8) -> str:
         return ", ".join(values)
     remain = len(values) - limit
     return ", ".join(values[:limit]) + f", ...(+{remain})"
+
+
+def _format_active_download_hint(status: dict) -> str:
+    modes = _format_list(status.get("modes") or [], limit=4)
+    data_types = _format_list(status.get("data_types") or [], limit=6)
+    task_count = int(status.get("task_count") or 0)
+    return f"后台有 {task_count} 个正式下载任务在跑；模式：{modes}；数据类型：{data_types}"
+
+
+def _compute_initial_download_submit_state(
+    runtime_status: dict[str, Any] | None,
+    *,
+    pending_submit: bool,
+    receipt: dict[str, Any] | None,
+    now_ts: float | None = None,
+    disable_until_ts: float | None = None,
+) -> dict[str, Any]:
+    """计算初始化下载按钮状态。
+
+    业务语义：
+    - 只要后台已有正式活跃下载，按钮必须锁定；
+    - 用户刚点完提交、但 scheduler 还没来得及落 active 快照时，也必须先锁定，避免误点重复提交；
+    - 若收到 skipped/failed 回执，则解除这把“本地锁”，让用户能根据回执重新操作。
+    """
+
+    status = runtime_status if isinstance(runtime_status, dict) else {}
+    receipt_status = ""
+    if isinstance(receipt, dict):
+        receipt_status = str(receipt.get("status") or "").strip().lower()
+    now_value = float(now_ts if now_ts is not None else time.time())
+    submit_disable_until = float(disable_until_ts or 0.0)
+
+    if bool(status.get("has_active_download")):
+        return {
+            "disabled": True,
+            "state": "active_download",
+            "help": "后台已有正式下载任务在跑，先等这一轮完成，避免同类型数据重复下载。",
+        }
+
+    if pending_submit:
+        if receipt_status in {"failed", "skipped"}:
+            if submit_disable_until > now_value:
+                remaining = int((submit_disable_until - now_value) + 0.999)
+                return {
+                    "disabled": True,
+                    "state": f"{receipt_status}_cooldown",
+                    "help": f"上一次提交未进入执行态，但按钮仍保留短暂冷却（约剩 {remaining} 秒），避免连续误点。",
+                }
+            return {
+                "disabled": False,
+                "state": receipt_status,
+                "help": "上一次提交没有进入执行态，可根据回执信息决定是否重新提交。",
+            }
+        if receipt_status == "accepted":
+            return {
+                "disabled": True,
+                "state": "accepted_waiting_start",
+                "help": "请求已被正式受理，正在等待 scheduler 进入运行态。",
+            }
+        if submit_disable_until > now_value:
+            remaining = int((submit_disable_until - now_value) + 0.999)
+            return {
+                "disabled": True,
+                "state": "submit_cooldown",
+                "help": f"请求已提交，按钮先锁定（约剩 {remaining} 秒），避免重复点击。",
+            }
+        return {
+            "disabled": True,
+            "state": "waiting_receipt",
+            "help": "请求已提交，正在等待 scheduler 回执，先不要重复点击。",
+        }
+
+    return {
+        "disabled": False,
+        "state": "idle",
+        "help": "提交正式初始下载请求（由 scheduler 容器后台执行）",
+    }
+
+
+def _read_initial_download_receipt() -> dict[str, Any] | None:
+    rid = str(st.session_state.get("initial_download_request_id") or "").strip()
+    if not rid:
+        return None
+    try:
+        from zservices.jobs.data_update_scheduler.task_request_inbox import (
+            try_read_task_request_receipt,
+        )
+
+        return try_read_task_request_receipt(request_id=rid)
+    except Exception:
+        logger.debug("read initial download receipt failed", exc_info=True)
+        return None
 
 
 def _render_download_batch_summary(*, title: str, summary: dict, show_window_anchor: bool = False) -> None:
@@ -87,6 +198,10 @@ def _render_global_versioned_ssot_status() -> None:
         import json
         from pathlib import Path
 
+        # MetadataManager stores file_path as a raw-relative path (relative to
+        # trad_data/unified/raw). UI must join it to avoid false "missing file".
+        raw_root = Path("trad_data") / "unified" / "raw"
+
         targets = [
             ("stock_basic", Path("trad_data/unified/metadata/stock_basic.meta.json")),
             ("macro", Path("trad_data/unified/metadata/macro.meta.json")),
@@ -124,7 +239,8 @@ def _render_global_versioned_ssot_status() -> None:
             latest_kb = None
             if isinstance(latest_file, str) and latest_file:
                 try:
-                    p = Path(latest_file)
+                    p0 = Path(latest_file)
+                    p = p0 if p0.is_absolute() else (raw_root / p0)
                     latest_exists = p.exists()
                     if latest_exists:
                         latest_kb = round(p.stat().st_size / 1024.0, 2)
@@ -195,6 +311,106 @@ def _render_initial_download_progress_and_completion(web_service) -> None:
     except Exception as e:
         st.caption(f"⚠️ 初始下载状态展示失败（不影响下载功能本身）：{e}")
 
+
+@st.fragment(run_every=15)
+def _render_initial_download_submit_controls(
+    *,
+    web_service,
+    years: float,
+    selected_type_values: list[str] | None,
+) -> None:
+    runtime_status = web_service.get_active_data_download_runtime_status()
+    receipt = _read_initial_download_receipt()
+    now_ts = time.time()
+    pending_submit = bool(st.session_state.get(_INITIAL_DOWNLOAD_PENDING_KEY))
+    disable_until_ts = float(st.session_state.get(_INITIAL_DOWNLOAD_DISABLE_UNTIL_KEY) or 0.0)
+    has_active_download = bool(runtime_status.get("has_active_download"))
+    submit_state = _compute_initial_download_submit_state(
+        runtime_status,
+        pending_submit=pending_submit,
+        receipt=receipt,
+        now_ts=now_ts,
+        disable_until_ts=disable_until_ts,
+    )
+
+    if has_active_download:
+        st.session_state[_INITIAL_DOWNLOAD_PENDING_KEY] = False
+        st.session_state[_INITIAL_DOWNLOAD_DISABLE_UNTIL_KEY] = 0.0
+    elif pending_submit and isinstance(receipt, dict):
+        receipt_status = str(receipt.get("status") or "").strip().lower()
+        if receipt_status in {"failed", "skipped"}:
+            if disable_until_ts <= now_ts:
+                st.session_state[_INITIAL_DOWNLOAD_PENDING_KEY] = False
+                st.session_state[_INITIAL_DOWNLOAD_DISABLE_UNTIL_KEY] = 0.0
+    elif not submit_state.get("disabled"):
+        st.session_state[_INITIAL_DOWNLOAD_PENDING_KEY] = False
+        st.session_state[_INITIAL_DOWNLOAD_DISABLE_UNTIL_KEY] = 0.0
+
+    if runtime_status.get("status") == "error" and runtime_status.get("error"):
+        st.warning(f"⚠️ 活跃下载状态读取失败：{runtime_status.get('error')}")
+    elif has_active_download:
+        st.info(f"⏳ {_format_active_download_hint(runtime_status)}")
+        active_tasks = runtime_status.get("tasks") or []
+        if isinstance(active_tasks, list) and active_tasks:
+            preview = []
+            for item in active_tasks[:3]:
+                if not isinstance(item, dict):
+                    continue
+                preview.append(
+                    {
+                        "task_id": item.get("task_id"),
+                        "status": item.get("status"),
+                        "download_mode": item.get("download_mode"),
+                        "data_types": item.get("data_types"),
+                    }
+                )
+            if preview:
+                st.caption(f"活跃任务预览：{preview}")
+    elif submit_state.get("state") == "waiting_receipt":
+        st.info("⏳ 下载请求已提交，正在等待 scheduler 回执；按钮暂时锁定，避免重复点击。")
+    elif submit_state.get("state") == "accepted_waiting_start":
+        st.info("⏳ 下载请求已被 scheduler 受理，正在等待进入运行态；按钮暂时锁定。")
+    elif submit_state.get("state") == "submit_cooldown":
+        st.info(f"⏳ {submit_state.get('help')}")
+    elif submit_state.get("state") == "skipped" and isinstance(receipt, dict):
+        st.warning(f"⚠️ 上一次提交被跳过：{receipt.get('reasons') or '未知原因'}")
+    elif submit_state.get("state") == "failed" and isinstance(receipt, dict):
+        st.error(f"❌ 上一次提交失败：{receipt.get('reasons') or '未知原因'}")
+
+    button_help = str(submit_state.get("help") or "提交正式初始下载请求（由 scheduler 容器后台执行）")
+
+    if st.button(
+        f"📥 开始下载近{years:.2f}年数据",
+        type="primary",
+        use_container_width=True,
+        key="initial_download",
+        disabled=bool(submit_state.get("disabled")),
+        help=button_help,
+    ):
+        try:
+            from zservices.jobs.data_update_scheduler.task_request_inbox import submit_task_request
+
+            payload: dict = {"download_mode": "initial_download", "years": float(years)}
+            if selected_type_values is not None:
+                payload["data_types"] = selected_type_values
+
+            req = submit_task_request(
+                request_type="data_download",
+                payload=payload,
+                source="ui:data_management",
+            )
+            rid = str(req.get("request_id") or "").strip()
+            st.session_state["initial_download_request_id"] = rid
+            st.session_state[_INITIAL_DOWNLOAD_PENDING_KEY] = True
+            st.session_state[_INITIAL_DOWNLOAD_DISABLE_UNTIL_KEY] = time.time() + _INITIAL_DOWNLOAD_SUBMIT_LOCK_SECONDS
+            st.success(f"✅ 已提交初始下载请求（request_id={rid}）")
+            st.caption("说明：下载在独立 scheduler 容器后台执行；按钮会按正式活跃任务状态自动置灰/恢复。")
+            st.rerun(scope="fragment")
+        except Exception as e:
+            st.session_state[_INITIAL_DOWNLOAD_PENDING_KEY] = False
+            st.session_state[_INITIAL_DOWNLOAD_DISABLE_UNTIL_KEY] = 0.0
+            st.error(f"❌ 提交初始下载请求失败：{e}")
+
 def render_simplified_download_tab() -> None:
     """渲染简化的数据下载标签页"""
     try:
@@ -232,7 +448,7 @@ def render_simplified_download_tab() -> None:
             with col2:
                 if status == "completed":
                     success_types = today_status.get("success_types", 0)
-                    total_types = today_status.get("total_types", 7)
+                    total_types = today_status.get("total_types", 0)
                     st.metric("完成进度", f"{success_types}/{total_types}")
                 else:
                     st.metric("完成进度", "-")
@@ -309,7 +525,7 @@ def render_simplified_download_tab() -> None:
             _render_global_versioned_ssot_status()
 
             # 检查是否需要初始下载
-            need_check = web_service.check_need_initial_download()
+            need_check = _cached_check_need_initial_download()
             need_download = need_check.get("need_download", False)
             check_status = need_check.get("status")
             if check_status == "error" and need_check.get("error"):
@@ -350,32 +566,50 @@ def render_simplified_download_tab() -> None:
                 st.metric("预估交易日", f"{days_count} 天")
                 st.metric("预估时间", f"{estimated_minutes} 分钟")
 
-            # 说明：
-            # - 该页的“后台队列任务”提交入口已禁用（Plan B：单调度器，避免 UI 内嵌 scheduler）。
-            # - 若需精细选择 data_types（例如仅补齐 fund_data），请使用 CLI/容器命令执行下载。
+            # 数据类型选择（可选，用于精确补齐缺口）
+            try:
+                from config.data_download_config import (
+                    DAILY_UPDATE_DATA_TYPES,
+                    D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES,
+                    D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES,
+                    MONTHLY_UPDATE_DATA_TYPES,
+                    QUARTERLY_UPDATE_DATA_TYPES,
+                )
 
-            # 下载按钮（后台任务）
-            if st.button(
-                f"📥 开始下载近{years:.2f}年数据",
-                type="primary",
-                use_container_width=True,
-                key="initial_download",
-            ):
-                try:
-                    from zservices.jobs.data_update_scheduler.task_request_inbox import submit_task_request
+                default_types = (
+                    [dt for dt in DAILY_UPDATE_DATA_TYPES if dt not in D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES]
+                    + MONTHLY_UPDATE_DATA_TYPES
+                    + QUARTERLY_UPDATE_DATA_TYPES
+                    + D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES
+                )
+                all_types = default_types + D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES
+                all_type_values = list(dict.fromkeys([dt.value for dt in all_types]))
+                default_type_values = list(dict.fromkeys([dt.value for dt in default_types]))
+                selected_type_values = st.multiselect(
+                    "选择要下载的数据类型（可选）",
+                    options=all_type_values,
+                    default=default_type_values,
+                    help=(
+                        "用于精确补齐缺口（例如仅补齐 fund_data 或新增的 stk_limit）。"
+                        "默认全选；monthly 的 global_versioned（如 stock_basic/macro）"
+                        "不按交易日循环下载。`cyq_perf` 若勾选，当前按基础股票池初始化下载，"
+                        "不是全市场一键全量。"
+                    ),
+                    key="initial_download_data_types",
+                )
+                st.caption(
+                    "补充说明：当前已开放 `moneyflow_ind_ths / moneyflow_cnt_ths` 的通用初始化下载；"
+                    "`cyq_perf` 现支持在 UI 中显式勾选，但业务语义是“基础股票池 + 你选择的时间范围”"
+                    "的初始化下载，默认不自动全选，也不是全市场一键全量。"
+                )
+            except Exception:
+                selected_type_values = None
 
-                    req = submit_task_request(
-                        request_type="data_download",
-                        payload={"download_mode": "initial_download", "years": float(years)},
-                        source="ui:data_management",
-                    )
-                    rid = str(req.get("request_id") or "").strip()
-                    st.session_state["initial_download_request_id"] = rid
-                    st.success(f"✅ 已提交初始下载请求（request_id={rid}）")
-                    st.caption("说明：下载在独立 scheduler 容器后台执行；本页展示本地 SSOT（download_status.db）进度与完成态。")
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"❌ 提交初始下载请求失败：{e}")
+            _render_initial_download_submit_controls(
+                web_service=web_service,
+                years=float(years),
+                selected_type_values=list(selected_type_values) if selected_type_values is not None else None,
+            )
 
             # 进度/完成态展示已统一收敛到：download_status.db + task_requests receipts（Plan B）。
 
@@ -384,6 +618,7 @@ def render_simplified_download_tab() -> None:
                 "💡 首次运行建议下载近3年数据，后续通过当日更新维护；"
                 "如发现少量缺口，建议用「初始数据下载」选择很小时间范围补齐（避免引入复杂缺口计算）。"
             )
+            st.caption("💡 当前页面会每 5 秒自动同步一次正式下载活跃状态；页面开着时不需要手工刷新按钮可用性。")
 
         st.markdown("---")
 
@@ -392,7 +627,7 @@ def render_simplified_download_tab() -> None:
             st.markdown("### 最近7天的下载历史")
 
             # 获取下载历史
-            history = web_service.get_download_history(days=7)
+            history = _cached_get_download_history(days=7)
 
             if not history:
                 st.info("暂无下载历史记录")

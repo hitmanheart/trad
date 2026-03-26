@@ -1,0 +1,66 @@
+"""
+文件路径：tests/unit/test_unified_download_core_period_snapshot_fina_indicator.py
+文件名：test_unified_download_core_period_snapshot_fina_indicator.py
+文件职责：验证 UnifiedDataDownloadCore 对 period_based 数据（fina_indicator）的落盘路径与归一化逻辑。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+
+
+class _StubMeta:
+    def update_metadata(self, *args, **kwargs):  # noqa: ANN002, ANN003
+        return None
+
+    def save(self, *args, **kwargs):  # noqa: ANN002, ANN003
+        return None
+
+
+class _StubPeriodHandler:
+    def __init__(self, df: pd.DataFrame):
+        self._df = df
+
+    def download_period_snapshot(self, *, data_type, period: str, symbols: list[str] | None = None):  # noqa: ANN001
+        return self._df
+
+
+def test_download_period_snapshot_writes_quarterly_file_and_normalizes_schema(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    core.metadata_manager = _StubMeta()
+    core.tushare_handler = _StubPeriodHandler(
+        pd.DataFrame(
+            [
+                {
+                    "ts_code": "000001.SZ",
+                    "ann_date": "20240401",
+                    "end_date": "20231231",
+                    "roe": 1.0,
+                    "gross_margin": 2.0,
+                }
+            ]
+        )
+    )
+
+    r = core.download_period_snapshot(
+        DataType.FINA_INDICATOR,
+        period="20231231",
+        symbols=["000001.SZ"],
+        force=True,
+    )
+
+    assert str(getattr(r.status, "value", r.status)) == "completed"
+    rel = core._get_period_rel_path(data_type=DataType.FINA_INDICATOR, period="20231231")
+    p = tmp_path / rel
+    assert p.exists()
+    df = pd.read_csv(p)
+    assert "symbol" in df.columns
+    assert "ann_date" in df.columns
+    assert "end_date" in df.columns
+    assert df.loc[0, "symbol"] == "000001.SZ"

@@ -1,25 +1,88 @@
 import logging
+import json
 import time
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
-import gymnasium as gym
+# RL/训练侧依赖是可选项：在“只跑计划生成/治理/CI 单测”的环境里可能缺失。
+# 约束（贴近赚钱/可回放）：
+# - 缺失时：StableTrader 仍需可导入、可实例化，并能基于本地 OHLCV 产生确定性信号（不触网、不隐式下载）。
+# - 真正进入 RL 训练/Env 仿真时：必须显式报错，避免“静默降级”导致训练结论不可控。
+try:  # pragma: no cover - depends on optional external dependency
+    import gymnasium as gym  # type: ignore
+    from gymnasium import spaces  # type: ignore
+except Exception:  # pragma: no cover
+    gym = None  # type: ignore[assignment]
+    spaces = None  # type: ignore[assignment]
+
 import numpy as np
 import pandas as pd
-from gymnasium import spaces
-from sklearn.preprocessing import StandardScaler
-from stable_baselines3 import PPO
-from stable_baselines3.common.evaluation import evaluate_policy
+
+try:  # pragma: no cover - depends on optional external dependency
+    from sklearn.preprocessing import StandardScaler  # type: ignore
+except Exception:  # pragma: no cover
+    StandardScaler = None  # type: ignore[assignment]
+
+try:  # pragma: no cover - depends on optional external dependency
+    from stable_baselines3 import PPO  # type: ignore
+    from stable_baselines3.common.evaluation import evaluate_policy  # type: ignore
+except Exception:  # pragma: no cover
+    PPO = Any  # type: ignore[assignment]
+    evaluate_policy = None  # type: ignore[assignment]
 
 import talib as ta
 from share.interfaces import ICacheManager, INewsFeatureProvider
-from strategies.ai_traders.ai_base_trader import BaseEnvTrader
+from strategies.ai_traders.ai_base_trader import BaseEnvTrader, apply_buy_side_seat_state, attach_named_seat_state_features, build_technical_feature_snapshot, compute_named_seat_current_position_ratio, extract_named_seat_state
+from strategies.ai_traders.trader_stable_observation import (
+    D1_CYQ_FEATURE_NAMES,
+    D1_MARKET_ENV_FEATURE_NAMES,
+    D1_SECTOR_FEATURE_NAMES,
+    D1_STOCK_BEHAVIOR_FEATURE_NAMES,
+    FUNDAMENTAL_FEATURE_NAMES,
+    PORTFOLIO_FEATURE_NAMES,
+    TECHNICAL_FEATURE_NAMES,
+    TRADING_ENV_OBSERVATION_SCHEMA_VERSION,
+    build_market_env_observation_features,
+    build_portfolio_observation_features,
+    build_trading_env_feature_names,
+    build_trading_env_feature_set_id,
+    build_trading_env_observation_contract,
+)
 from strategies.risk.risk_manager import RiskManager
 
 logger = logging.getLogger(__name__)
 
 
-class TradingEnv(gym.Env):
+_LEARNING_FIELDS_SHADOW_FILENAME = "learning_fields_shadow.json"
+def _try_load_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        raw = path.read_text(encoding="utf-8")
+        obj = json.loads(raw) if raw.strip() else None
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _safe_iso_sort_key(manifest: dict[str, Any]) -> str:
+    as_of = ""
+    finished = ""
+    try:
+        as_of = str(manifest.get("as_of_date") or "").strip()
+    except Exception:
+        as_of = ""
+    try:
+        finished = str(manifest.get("finished_at_utc") or "").strip()
+    except Exception:
+        finished = ""
+    if as_of or finished:
+        return f"{as_of}|{finished}"
+    return ""
+
+
+class TradingEnv(gym.Env if gym is not None else object):
     """交易环境类，用于模拟股票交易并提供强化学习所需的状态、动作和奖励
     支持A股T+1交易规则
     """
@@ -33,12 +96,35 @@ class TradingEnv(gym.Env):
         initial_balance: float,
         trader_id: str,
         risk_manager: RiskManager | None = None,
+        # 训练域需要“允许探索”，否则动态风控会在早期把预算越缩越小，导致 RL 学成几乎不交易。
+        # 默认 True 以保持生产/回测既有语义不变；训练域可显式关闭以冻结动态缩放。
+        enable_dynamic_risk_scaling: bool = True,
         enable_fundamental: bool = False,
+        # A5: sector features（同花顺板块；由上游预先合并到 data DataFrame，不在 Env 内隐式读盘/下载）
+        enable_sector_features: bool = False,
+        # D1: cyq features（筹码特征；由上游预先合并到 data DataFrame，不在 Env 内隐式读盘/下载）
+        enable_cyq_features: bool = False,
+        # D1: market env features（大盘事实型状态编码；由上游预先合并到 data DataFrame，不在 Env 内隐式读盘/下载）
+        enable_market_env_features: bool = False,
+        # D1: stock behavior features（股性特征；由上游正式 derived 层提供）
+        enable_stock_behavior_features: bool = False,
         fundamental_analyzer: Any | None = None,
         fundamental_weight: float = 0.15,
         enable_valuation_deviation: bool = False,
         valuation_deviation_detector: Any | None = None,
+        # Training reward shaping (does not change trading rules; only affects RL learning signal).
+        reward_mode: str = "legacy_sharpe_like",
+        turnover_penalty_coef: float = 0.0,
+        invalid_action_penalty: float = 0.0,
+        # Anti-peek: window=use only current window stats; global=legacy global scaler.
+        state_standardization_mode: str = "window",
     ) -> None:
+        # Training-only component: make missing deps a loud error at runtime (NOT at import time).
+        if gym is None or spaces is None:
+            raise RuntimeError(
+                "TradingEnv requires optional dependency `gymnasium` (training-only). "
+                "当前环境缺失 gymnasium；计划生成/回放不应依赖 TradingEnv。"
+            )
         super().__init__()
 
         # 处理多股票数据格式：检测是否为带前缀的列名格式
@@ -53,11 +139,23 @@ class TradingEnv(gym.Env):
         self.purchase_dates: list[tuple[pd.Timestamp, float]] = []
         self.risk_manager = risk_manager or RiskManager()
         self.risk_params = self.risk_manager.get_trader_risk_params(self.trader_id)
+        self.enable_dynamic_risk_scaling = bool(enable_dynamic_risk_scaling)
         self.performance_history: list[float] = []
         self.action_space = spaces.Discrete(3)  # 0: Hold, 1: Buy, 2: Sell
 
+        # Reward config (training-domain knobs).
+        self.reward_mode = str(reward_mode or "legacy_sharpe_like").strip() or "legacy_sharpe_like"
+        self.turnover_penalty_coef = float(turnover_penalty_coef or 0.0)
+        self.invalid_action_penalty = float(invalid_action_penalty or 0.0)
+        self.state_standardization_mode = str(state_standardization_mode or "window").strip() or "window"
+
         # 基本面分析支持（可选启用，确保向后兼容）
         self.enable_fundamental = enable_fundamental
+        # 板块特征（可选启用）：默认关闭以保持向后兼容；训练/选股链路可显式开启。
+        self.enable_sector_features = bool(enable_sector_features)
+        self.enable_cyq_features = bool(enable_cyq_features)
+        self.enable_market_env_features = bool(enable_market_env_features)
+        self.enable_stock_behavior_features = bool(enable_stock_behavior_features)
         self.fundamental_analyzer = fundamental_analyzer
         # `data` 为 DataFrame 时，data.get("symbol") 会返回整列 Series，不能直接作为 symbol。
         # 这里仅用于基本面缓存 key/日志；训练域通常会禁用基本面。
@@ -100,29 +198,7 @@ class TradingEnv(gym.Env):
             )  # 其他交易员默认0.10
 
         # Define feature names（技术指标特征）
-        self.technical_features = [
-            "open",
-            "high",
-            "low",
-            "close",
-            "volume",
-            "ma5",
-            "ma10",
-            "ma20",
-            "ma60",
-            "macd",
-            "macdsignal",
-            "macdhist",
-            "rsi14",
-            "slowk",
-            "slowd",
-            "fastj",
-            "upperband",
-            "middleband",
-            "lowerband",
-            "volume_ma5",
-            "volume_ma10",
-        ]
+        self.technical_features = list(TECHNICAL_FEATURE_NAMES)
 
         # Ensure technical indicator columns exist for standard (non-prefixed) OHLCV inputs.
         # Upstream pipelines may already provide these columns; only compute when missing.
@@ -133,18 +209,53 @@ class TradingEnv(gym.Env):
         # 基本面特征（可选）
         self.fundamental_features: list[str] = []
         if self.enable_fundamental and self.fundamental_analyzer:
-            self.fundamental_features = [
-                "pe_ratio",
-                "pb_ratio",
-                "ps_ratio",
-                "fundamental_score",
-            ]
+            self.fundamental_features = list(FUNDAMENTAL_FEATURE_NAMES)
             # 如果启用估值偏差分析，添加估值偏差评分特征
             if self.enable_valuation_deviation and self.valuation_deviation_detector:
                 self.fundamental_features.append("valuation_deviation_score")
 
-        # 合并所有特征
-        self.feature_names = self.technical_features + self.fundamental_features
+        # 板块特征（可选，best-effort）：缺列时创建 NaN 列避免后续访问报错
+        self.sector_features: list[str] = []
+        if self.enable_sector_features:
+            self.sector_features = list(D1_SECTOR_FEATURE_NAMES)
+            for col in self.sector_features:
+                if col not in self.data.columns:
+                    self.data[col] = float("nan")
+
+        self.cyq_features: list[str] = []
+        if self.enable_cyq_features:
+            self.cyq_features = list(D1_CYQ_FEATURE_NAMES)
+            for col in self.cyq_features:
+                if col not in self.data.columns:
+                    self.data[col] = float("nan")
+
+        self.market_env_features: list[str] = []
+        if self.enable_market_env_features:
+            self.market_env_features = list(D1_MARKET_ENV_FEATURE_NAMES)
+            for col in self.market_env_features:
+                if col not in self.data.columns:
+                    self.data[col] = float("nan")
+
+        self.stock_behavior_features: list[str] = []
+        if self.enable_stock_behavior_features:
+            self.stock_behavior_features = list(D1_STOCK_BEHAVIOR_FEATURE_NAMES)
+            for col in self.stock_behavior_features:
+                if col not in self.data.columns:
+                    self.data[col] = float("nan")
+
+        # 组合状态特征（训练必需，避免模型“空仓也一直 SELL”）：
+        # - 人话：告诉模型自己有没有仓位、仓位占比、现金占比。
+        # - 这些不属于市场数据，不参与 scaler；保持原值即可（0/1 或 0~1）。
+        self.portfolio_features = list(PORTFOLIO_FEATURE_NAMES)
+
+        # 合并所有特征（注意：feature_names 是 observation_space 的契约口径）
+        self.feature_names = build_trading_env_feature_names(
+            fundamental_features=self.fundamental_features,
+            enable_sector_features=self.enable_sector_features,
+            enable_cyq_features=self.enable_cyq_features,
+            enable_market_env_features=self.enable_market_env_features,
+            enable_stock_behavior_features=self.enable_stock_behavior_features,
+        )
 
         self.observation_space = spaces.Box(
             low=-np.inf,
@@ -153,8 +264,15 @@ class TradingEnv(gym.Env):
             dtype=np.float32,
         )
 
+        if StandardScaler is None:
+            raise RuntimeError(
+                "TradingEnv requires optional dependency `scikit-learn` (StandardScaler) (training-only). "
+                "当前环境缺失 sklearn；计划生成/回放不应依赖 TradingEnv。"
+            )
         self.scaler = StandardScaler()
         self._fit_scaler(self.data)
+        self._window_feature_buffers: dict[str, dict[str, np.ndarray]] = {}
+        self._prepare_window_feature_buffers()
         self.last_action = 0
 
     def _process_multi_stock_data(self, data: pd.DataFrame) -> pd.DataFrame:
@@ -257,8 +375,9 @@ class TradingEnv(gym.Env):
             df["volume_ma5"] = ta.SMA(volume, timeperiod=5)
             df["volume_ma10"] = ta.SMA(volume, timeperiod=10)
 
-            # 填充 NaN 值：用 bfill/ffill 明确表达（避免 pandas stubs 对 fillna(method=...) 的误判）
-            df = df.bfill().ffill()
+            # Anti-peek（防偷窥）：禁止 bfill（用未来值填过去），否则 RL 会“看起来很会赚”但实盘必然失效。
+            # 训练域允许在 warmup 期用 0 兜底；上游会通过 min_rows_required/window_size 规避过早 step。
+            df = df.ffill().fillna(0.0)
 
             return df
 
@@ -310,7 +429,11 @@ class TradingEnv(gym.Env):
             fundamental_data = self.fundamental_analyzer.get_fundamental_data(self.symbol)
             if fundamental_data is not None and not fundamental_data.empty:
                 # 获取估值指标
-                valuation_result = self.fundamental_analyzer.analyze_valuation(self.symbol)
+                # NOTE: analyze_valuation 的第一个参数是 financial_data（DataFrame），不能把 symbol 字符串当作 positional 传入。
+                # 否则会触发 `'str' object has no attribute 'empty'` 并导致训练噪声/错误奖励。
+                valuation_result = self.fundamental_analyzer.analyze_valuation(
+                    financial_data=fundamental_data,
+                )
                 fundamental_score_result = self.fundamental_analyzer.comprehensive_analysis(
                     self.symbol,
                 )
@@ -319,11 +442,18 @@ class TradingEnv(gym.Env):
                 pe_ratio = valuation_result.get("pe_ratio", 0.0) if valuation_result else 0.0
                 pb_ratio = valuation_result.get("pb_ratio", 0.0) if valuation_result else 0.0
                 ps_ratio = valuation_result.get("ps_ratio", 0.0) if valuation_result else 0.0
-                fundamental_score = (
-                    fundamental_score_result.get("overall_score", 0.0)
-                    if fundamental_score_result
-                    else 0.0
-                )
+                # comprehensive_analysis 的主评分字段为 comprehensive_score（0~100）。
+                # 兼容历史键 overall_score（若未来存在旧调用方/旧结构）。
+                if fundamental_score_result and isinstance(fundamental_score_result, dict):
+                    fundamental_score = float(
+                        fundamental_score_result.get(
+                            "comprehensive_score",
+                            fundamental_score_result.get("overall_score", 0.0),
+                        )
+                        or 0.0
+                    )
+                else:
+                    fundamental_score = 0.0
 
                 # 基础特征向量
                 features = [pe_ratio, pb_ratio, ps_ratio, fundamental_score]
@@ -381,6 +511,42 @@ class TradingEnv(gym.Env):
             data[self.technical_features].replace([np.inf, -np.inf], np.nan).fillna(0.0)
         )
 
+        sector_features_df: pd.DataFrame | None = None
+        if self.enable_sector_features and len(self.sector_features) > 0:
+            try:
+                sector_features_df = (
+                    data[self.sector_features].replace([np.inf, -np.inf], np.nan).fillna(0.0)
+                )
+            except Exception:
+                sector_features_df = None
+
+        cyq_features_df: pd.DataFrame | None = None
+        if self.enable_cyq_features and len(self.cyq_features) > 0:
+            try:
+                cyq_features_df = (
+                    data[self.cyq_features].replace([np.inf, -np.inf], np.nan).fillna(0.0)
+                )
+            except Exception:
+                cyq_features_df = None
+
+        market_env_features_df: pd.DataFrame | None = None
+        if self.enable_market_env_features and len(self.market_env_features) > 0:
+            try:
+                market_env_features_df = (
+                    data[self.market_env_features].replace([np.inf, -np.inf], np.nan).fillna(0.0)
+                )
+            except Exception:
+                market_env_features_df = None
+
+        stock_behavior_features_df: pd.DataFrame | None = None
+        if self.enable_stock_behavior_features and len(self.stock_behavior_features) > 0:
+            try:
+                stock_behavior_features_df = (
+                    data[self.stock_behavior_features].replace([np.inf, -np.inf], np.nan).fillna(0.0)
+                )
+            except Exception:
+                stock_behavior_features_df = None
+
         # 如果启用基本面分析，需要构建包含基本面特征的完整特征矩阵
         if (
             self.enable_fundamental
@@ -399,19 +565,184 @@ class TradingEnv(gym.Env):
                     index=data.index,
                 )
 
-                # 合并技术指标和基本面特征
-                all_features = pd.concat([technical_features, fundamental_df], axis=1)
+                # 合并技术指标 + 基本面 + （可选）板块特征
+                parts = [technical_features, fundamental_df]
+                if sector_features_df is not None:
+                    parts.append(sector_features_df)
+                if cyq_features_df is not None:
+                    parts.append(cyq_features_df)
+                if market_env_features_df is not None:
+                    parts.append(market_env_features_df)
+                if stock_behavior_features_df is not None:
+                    parts.append(stock_behavior_features_df)
+                all_features = pd.concat(parts, axis=1)
                 # 关键：避免 sklearn 的 “fitted with feature names” warning
                 # - fit/transform 统一用 numpy array，避免 scaler 记录 feature_names_in_
                 self.scaler.fit(np.asarray(all_features, dtype=float))
 
             except Exception as e:
                 logger.error(f"基本面特征标准化器拟合失败: {e}，仅使用技术指标")
-                # 如果基本面特征处理失败，回退到仅使用技术指标
-                self.scaler.fit(np.asarray(technical_features, dtype=float))
+                # 如果基本面特征处理失败，回退到：技术指标 + （可选）板块特征
+                parts = [technical_features]
+                if sector_features_df is not None:
+                    parts.append(sector_features_df)
+                if cyq_features_df is not None:
+                    parts.append(cyq_features_df)
+                if market_env_features_df is not None:
+                    parts.append(market_env_features_df)
+                if stock_behavior_features_df is not None:
+                    parts.append(stock_behavior_features_df)
+                self.scaler.fit(np.asarray(pd.concat(parts, axis=1), dtype=float))
         else:
-            # 仅使用技术指标
-            self.scaler.fit(np.asarray(technical_features, dtype=float))
+            # 技术指标 + （可选）板块特征
+            parts = [technical_features]
+            if sector_features_df is not None:
+                parts.append(sector_features_df)
+            if cyq_features_df is not None:
+                parts.append(cyq_features_df)
+            if market_env_features_df is not None:
+                parts.append(market_env_features_df)
+            if stock_behavior_features_df is not None:
+                parts.append(stock_behavior_features_df)
+            self.scaler.fit(np.asarray(pd.concat(parts, axis=1), dtype=float))
+
+    def _build_feature_buffer(self, cols: list[str] | tuple[str, ...]) -> dict[str, np.ndarray]:
+        if not cols:
+            empty = np.zeros((len(self.data), 0), dtype=float)
+            return {"raw": empty, "window": empty}
+
+        frame = self.data[list(cols)].replace([np.inf, -np.inf], np.nan).astype(float)
+        raw = np.asarray(frame, dtype=float)
+        out = {"raw": raw}
+
+        if str(self.state_standardization_mode).lower() in ("window", "rolling", "per_window"):
+            try:
+                rolling_mean = frame.rolling(window=int(self.window_size), min_periods=1).mean()
+                rolling_std = frame.rolling(window=int(self.window_size), min_periods=1).std(ddof=0)
+                normalized = (frame - rolling_mean) / (rolling_std + 1e-6)
+                out["window"] = np.asarray(normalized, dtype=float)
+            except Exception:
+                out["window"] = np.asarray(raw, dtype=float)
+        else:
+            out["window"] = np.asarray(raw, dtype=float)
+        return out
+
+    def _prepare_window_feature_buffers(self) -> None:
+        self._window_feature_buffers = {
+            "technical": self._build_feature_buffer(self.technical_features),
+            "sector": self._build_feature_buffer(self.sector_features),
+            "cyq": self._build_feature_buffer(self.cyq_features),
+            "stock_behavior": self._build_feature_buffer(self.stock_behavior_features),
+        }
+
+    def _get_buffered_feature_state(self, key: str, *, end: int) -> np.ndarray:
+        buf = self._window_feature_buffers.get(str(key)) if isinstance(self._window_feature_buffers, dict) else None
+        if not isinstance(buf, dict):
+            return np.zeros(0, dtype=float)
+        arr_key = "window" if str(self.state_standardization_mode).lower() in ("window", "rolling", "per_window") else "raw"
+        arr = buf.get(arr_key)
+        if not isinstance(arr, np.ndarray) or arr.size == 0:
+            return np.zeros(0, dtype=float)
+        row_idx = max(0, min(int(end) - 1, int(arr.shape[0]) - 1))
+        row = np.asarray(arr[row_idx], dtype=float)
+        return np.nan_to_num(row, nan=0.0, posinf=0.0, neginf=0.0)
+
+    def _get_sector_features(self, window_data: pd.DataFrame) -> np.ndarray:
+        """获取板块特征向量（训练/选股上游提供列；Env 内不做读盘/下载）。"""
+        if not self.enable_sector_features or len(self.sector_features) == 0:
+            return np.zeros(0, dtype=float)
+        try:
+            cols = self.sector_features
+            v = window_data[cols].iloc[-1].values.astype(float)
+            if str(self.state_standardization_mode).lower() in ("window", "rolling", "per_window"):
+                try:
+                    m = window_data[cols].astype(float).mean(axis=0).values.astype(float)
+                    s = window_data[cols].astype(float).std(axis=0, ddof=0).values.astype(float)
+                    v = (v - m) / (s + 1e-6)
+                except Exception:
+                    v = np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
+            return np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
+        except Exception:
+            return np.zeros(len(self.sector_features), dtype=float)
+
+    def _get_cyq_features(self, window_data: pd.DataFrame) -> np.ndarray:
+        """获取筹码特征向量（训练/计划上游提供列；Env 内不做读盘/下载）。"""
+        if not self.enable_cyq_features or len(self.cyq_features) == 0:
+            return np.zeros(0, dtype=float)
+        try:
+            cols = self.cyq_features
+            v = window_data[cols].iloc[-1].values.astype(float)
+            if str(self.state_standardization_mode).lower() in ("window", "rolling", "per_window"):
+                try:
+                    m = window_data[cols].astype(float).mean(axis=0).values.astype(float)
+                    s = window_data[cols].astype(float).std(axis=0, ddof=0).values.astype(float)
+                    v = (v - m) / (s + 1e-6)
+                except Exception:
+                    v = np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
+            return np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
+        except Exception:
+            return np.zeros(len(self.cyq_features), dtype=float)
+
+    def _get_market_env_features(self, window_data: pd.DataFrame) -> np.ndarray:
+        """获取市场环境事实编码（raw，避免窗口标准化抹掉稳定环境状态）。"""
+        if not self.enable_market_env_features or len(self.market_env_features) == 0:
+            return np.zeros(0, dtype=float)
+        try:
+            cols = self.market_env_features
+            v = window_data[cols].iloc[-1].values.astype(float)
+            return np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
+        except Exception:
+            return np.zeros(len(self.market_env_features), dtype=float)
+
+    def _get_stock_behavior_features(self, window_data: pd.DataFrame) -> np.ndarray:
+        """获取股性特征向量（上游已准备好正式 derived 列；Env 内不做读盘/下载）。"""
+        if not self.enable_stock_behavior_features or len(self.stock_behavior_features) == 0:
+            return np.zeros(0, dtype=float)
+        try:
+            cols = self.stock_behavior_features
+            v = window_data[cols].iloc[-1].values.astype(float)
+            return np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
+        except Exception:
+            return np.zeros(len(self.stock_behavior_features), dtype=float)
+
+    def _get_portfolio_features(self, *, window_data: pd.DataFrame) -> np.ndarray:
+        """组合状态特征（不参与 scaler）。
+
+        语义（人话）：
+        - has_position：当前是否有仓位（0/1）
+        - position_ratio：持仓市值 / 组合总资产（0~1）
+        - cash_ratio：现金 / 组合总资产（0~1）
+        - max_position_size：仓位上限（0~1，来自 risk_params.max_position_size）
+        - position_room_ratio：距离仓位上限还剩多少空间（0~1）
+
+        注意：这里使用 window_data 的最后一个 close 作为“可观测估值价”，避免用未来价。
+        """
+        try:
+            close0 = float(window_data["close"].iloc[-1]) if "close" in window_data.columns else 0.0
+        except Exception:
+            close0 = 0.0
+
+        try:
+            cash = float(self.balance or 0.0)
+        except Exception:
+            cash = 0.0
+        try:
+            sh = float(self.shares_held or 0.0)
+        except Exception:
+            sh = 0.0
+
+        # 与 step() 的风险控制保持一致：默认 0.8，并夹紧到 0~1。
+        try:
+            max_position_size = float(self.risk_params.get("max_position_size", 0.8) or 0.8)
+        except Exception:
+            max_position_size = 0.8
+        max_position_size = float(max(0.0, min(1.0, max_position_size)))
+        return build_portfolio_observation_features(
+            cash=float(cash),
+            shares_held=float(sh),
+            close0=float(close0),
+            max_position_size=float(max_position_size),
+        )
 
     def _get_state(self):
         """获取当前状态（包含技术指标和基本面特征）"""
@@ -419,17 +750,33 @@ class TradingEnv(gym.Env):
         end = start + self.window_size
         window_data = self.data.iloc[start:end]
 
-        # 获取技术指标特征
-        technical_state = window_data[self.technical_features].iloc[-1].values
+        # 获取技术指标特征（Anti-peek：window 标准化仅使用当前窗口统计量）
+        technical_state = self._get_buffered_feature_state("technical", end=end)
 
         # 获取基本面特征（如果启用）
         fundamental_state = self._get_fundamental_features()
+        # 获取板块特征（如果启用）
+        sector_state = self._get_buffered_feature_state("sector", end=end)
+        cyq_state = self._get_buffered_feature_state("cyq", end=end)
+        market_env_state = self._get_market_env_features(window_data)
+        stock_behavior_state = self._get_buffered_feature_state("stock_behavior", end=end)
+        # 组合状态（仓位/现金）：训练必需，避免模型不知道自己是否空仓
+        portfolio_state = self._get_portfolio_features(window_data=window_data)
 
         # 合并技术指标和基本面特征
+        parts: list[np.ndarray] = [technical_state]
         if len(fundamental_state) > 0:
-            state = np.concatenate([technical_state, fundamental_state])
-        else:
-            state = technical_state
+            parts.append(fundamental_state)
+        if len(sector_state) > 0:
+            parts.append(sector_state)
+        if len(cyq_state) > 0:
+            parts.append(cyq_state)
+        if len(market_env_state) > 0:
+            parts.append(market_env_state)
+        if len(stock_behavior_state) > 0:
+            parts.append(stock_behavior_state)
+        market_state = np.concatenate(parts) if len(parts) > 1 else parts[0]
+        state = np.concatenate([market_state, portfolio_state])
 
         # Ensure state is a 1D array with the correct number of features
         if state.ndim > 1:
@@ -447,13 +794,18 @@ class TradingEnv(gym.Env):
         state = np.nan_to_num(state, nan=0.0, posinf=0.0, neginf=0.0)
 
         # Standardize the state
-        try:
-            standardized_state = self.scaler.transform([state])
-            return standardized_state[0]
-        except Exception as e:
-            logger.error(f"Error standardizing state: {e}")
-            # Return a zero vector if scaling fails
-            return np.zeros(len(self.feature_names))
+        if str(self.state_standardization_mode).lower() in ("global", "scaler", "global_scaler", "legacy"):
+            try:
+                standardized_market = self.scaler.transform([market_state])
+                out = np.concatenate([standardized_market[0], portfolio_state])
+                return np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0)
+            except Exception as e:
+                logger.error(f"Error standardizing state: {e}")
+                # Return a zero vector if scaling fails
+                return np.zeros(len(self.feature_names))
+
+        # window-mode already standardized technical_state using current window stats; keep fundamental part as-is.
+        return state
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
@@ -468,11 +820,14 @@ class TradingEnv(gym.Env):
         self.current_step += 1
         current_price = self.data.iloc[self.current_step + self.window_size]["close"]
         current_date = self.data.index[self.current_step + self.window_size]
-        reward = 0
+        reward = 0.0
         done = self.current_step >= self.max_steps
+        info: dict[str, Any] = {}
+        trade: dict[str, Any] | None = None
 
         # Apply action
         if action == 1:  # Buy
+            trade = {"action": "buy", "attempted": True, "executed": False}
             # Risk control: max position size
             max_position_size = self.risk_params.get("max_position_size", 0.8)
             portfolio_value = self.balance + self.shares_held * current_price
@@ -492,41 +847,53 @@ class TradingEnv(gym.Env):
             buy_ratio = float(min(remaining, buy_step_ratio))
             if buy_ratio <= 0.0:
                 logger.debug("风险控制: 已达最大仓位，无法买入")
-                reward -= 0.1
+                trade["reason"] = "max_position_reached"
             else:
                 target_value_to_buy = float(portfolio_value) * float(buy_ratio)
                 value_to_buy = float(min(self.balance, target_value_to_buy))
                 if value_to_buy <= 0.0 or current_price <= 0:
-                    reward -= 0.1
+                    if float(self.balance) <= 0.0:
+                        trade["reason"] = "no_cash"
+                    elif float(target_value_to_buy) <= 0.0 or float(value_to_buy) <= 0.0:
+                        trade["reason"] = "buy_value_zero"
+                    else:
+                        trade["reason"] = "invalid_price"
                 else:
                     shares_to_buy = value_to_buy / current_price
                     self.balance -= shares_to_buy * current_price
                     self.shares_held += shares_to_buy
                     self.purchase_dates.append((current_date, shares_to_buy))
+                    trade["executed"] = True
+                    trade["shares"] = float(shares_to_buy)
+                    trade["price"] = float(current_price)
+                    trade["value"] = float(shares_to_buy * current_price)
                     logger.debug(
                         f"买入: {shares_to_buy:.2f}股, 价格: {current_price:.2f}, "
                         f"余额: {self.balance:.2f}, 日期: {current_date}, "
                         f"buy_ratio: {buy_ratio:.3f}",
                     )
+            info["trade"] = trade
 
-        elif action == 2 and self.shares_held > 0:  # Sell
-            # 检查T+1规则
-            earliest_purchase_date = (
-                min(d[0] for d in self.purchase_dates) if self.purchase_dates else None
-            )
-            if earliest_purchase_date and (current_date - earliest_purchase_date).days >= 1:
-                avg_purchase_price = (
-                    sum(d[1] * self.data.loc[d[0]]["close"] for d in self.purchase_dates)
-                    / self.shares_held
+        elif action == 2:  # Sell (attempted)
+            trade = {"action": "sell", "attempted": True, "executed": False}
+            if float(self.shares_held) <= 0.0:
+                trade["reason"] = "no_position"
+            else:
+                # 检查T+1规则
+                earliest_purchase_date = (
+                    min(d[0] for d in self.purchase_dates) if self.purchase_dates else None
                 )
-
-                # Stop-loss/take-profit
-                if current_price < avg_purchase_price * (
-                    1 - self.risk_params.get("stop_loss_threshold", 0.05)
-                ) or current_price > avg_purchase_price * (
-                    1 + self.risk_params.get("take_profit_threshold", 0.1)
-                ):
+                if earliest_purchase_date and (current_date - earliest_purchase_date).days >= 1:
+                    # 业务语义修订（fix-jiangli-1 / 123.txt）：SELL 不能被“止盈/止损命中”硬门槛拦截。
+                    # 人话：真实交易里你随时可以卖出；止盈止损最多是“自动兜底卖出”，而不是禁止你主动卖。
+                    #
+                    # 训练语义收益：
+                    # - RL 能学到完整的 BUY->HOLD->SELL 链条，避免 SELL 变成“伪动作”导致策略崩塌为无效 SELL。
                     self.balance += self.shares_held * current_price
+                    trade["executed"] = True
+                    trade["shares"] = float(self.shares_held)
+                    trade["price"] = float(current_price)
+                    trade["value"] = float(self.shares_held * current_price)
                     logger.debug(
                         f"卖出: {self.shares_held:.2f}股, 价格: {current_price:.2f}, "
                         f"余额: {self.balance:.2f}, 日期: {current_date}",
@@ -534,33 +901,54 @@ class TradingEnv(gym.Env):
                     self.shares_held = 0
                     self.purchase_dates = []
                 else:
-                    logger.debug("风险控制: 未达到止损或止盈条件")
-                    reward -= 0.1
-            else:
-                logger.debug(
-                    f"T+1规则限制: 无法卖出，最早买入日期: {earliest_purchase_date}, "
-                    f"当前日期: {current_date}",
-                )
-                reward -= 1
+                    trade["reason"] = "t_plus_1_blocked"
+                    logger.debug(
+                        f"T+1规则限制: 无法卖出，最早买入日期: {earliest_purchase_date}, "
+                        f"当前日期: {current_date}",
+                    )
+            info["trade"] = trade
 
         # Update portfolio value and history
         portfolio_value = self.balance + self.shares_held * current_price
         self.performance_history.append(portfolio_value)
 
-        # Calculate reward
-        daily_return = (
-            portfolio_value
-            / (
-                self.performance_history[-2]
-                if len(self.performance_history) > 1
-                else self.initial_balance
-            )
-        ) - 1
+        # ── Reward shaping (training-domain only) ─────────────────────────────
+        # Phase 0 (fix-jiangli-1): prefer "赚到钱" first; avoid step-level Sharpe that induces HOLD collapse.
+        pv_prev = (
+            float(self.performance_history[-2])
+            if len(self.performance_history) > 1
+            else float(self.initial_balance)
+        )
+        pv_curr = float(portfolio_value)
 
-        # Risk-adjusted reward (simplified Sharpe)
-        volatility = np.std(self.performance_history) if len(self.performance_history) > 1 else 0
-        sharpe_ratio = daily_return / (volatility + 1e-6)
-        reward += sharpe_ratio
+        mode = str(self.reward_mode or "legacy_sharpe_like").strip().lower()
+        if mode in ("log_return", "logreturn", "a1"):
+            eps = 1e-12
+            base_reward = float(np.log(max(pv_curr, eps) / max(pv_prev, eps)))
+        else:
+            # Legacy: simplified Sharpe-like reward (kept for backwards compatibility / baselines).
+            daily_return = (pv_curr / (pv_prev if pv_prev != 0.0 else 1.0)) - 1.0
+            volatility = float(np.std(self.performance_history)) if len(self.performance_history) > 1 else 0.0
+            base_reward = float(daily_return / (volatility + 1e-6))
+
+        turnover_proxy = 1.0 if (isinstance(trade, dict) and bool(trade.get("executed"))) else 0.0
+        # 无效动作（人话：点了买/卖，但被规则拦截没成交）给一个可控的小惩罚，避免模型刷“伪动作”。
+        # 这属于训练域 shaping，不改变真实交易规则，只是让 RL 更快学会别做无意义动作。
+        invalid_action_flag = (
+            1.0
+            if (
+                isinstance(trade, dict)
+                and bool(trade.get("attempted"))
+                and (not bool(trade.get("executed")))
+            )
+            else 0.0
+        )
+
+        reward = (
+            float(base_reward)
+            - float(self.turnover_penalty_coef) * float(turnover_proxy)
+            - float(self.invalid_action_penalty) * float(invalid_action_flag)
+        )
 
         # 添加基本面因素到奖励函数（如果启用）
         if self.enable_fundamental and self.fundamental_analyzer:
@@ -568,7 +956,13 @@ class TradingEnv(gym.Env):
                 # 获取基本面评分
                 fundamental_result = self.fundamental_analyzer.comprehensive_analysis(self.symbol)
                 if fundamental_result:
-                    fundamental_score = fundamental_result.get("overall_score", 0.0)
+                    # comprehensive_analysis 的主评分字段为 comprehensive_score（0~100）。
+                    # 兼容历史键 overall_score（若未来存在旧调用方/旧结构）。
+                    fundamental_score = float(
+                        (fundamental_result.get("comprehensive_score") if isinstance(fundamental_result, dict) else None)
+                        or (fundamental_result.get("overall_score") if isinstance(fundamental_result, dict) else None)
+                        or 0.0
+                    )
                     # 使用配置的基本面权重（支持不同交易员类型）
                     fundamental_weight = self.fundamental_weight
 
@@ -576,7 +970,11 @@ class TradingEnv(gym.Env):
                     normalized_fundamental = (fundamental_score - 50) / 50  # 假设评分范围0-100
 
                     # 根据动作调整基本面奖励
-                    if action == 1:  # 买入动作
+                    # NOTE: 仅当交易真正执行（executed）时才给奖励，避免“卖出无仓位/被拦截”这类无效动作拿到正向激励。
+                    executed = bool(isinstance(trade, dict) and bool(trade.get("executed")))
+                    if not executed:
+                        fundamental_reward = 0.0
+                    elif action == 1:  # 买入动作
                         # 基本面好时买入给予正奖励，基本面差时买入给予负奖励
                         fundamental_reward = normalized_fundamental * fundamental_weight
                     elif action == 2:  # 卖出动作
@@ -600,19 +998,21 @@ class TradingEnv(gym.Env):
                 # 基本面计算失败不影响主要奖励
 
         # Update risk manager
-        if self.current_step % 10 == 0:
-            # self.risk_manager.learn_from_performance(
-            #     self.trader_id, reward
-            # )  # 方法不存在，暂时注释
-            # risk_report = self.risk_manager.check_drawdown(
-            #     self.trader_id, pd.Series(self.performance_history)
-            # )  # 方法不存在，暂时注释
-            # if risk_report.get("status") == "breached":
-            #     logger.warning(
-            #         f"风险控制: 超过最大回撤限制，当前回撤: {risk_report['drawdown']:.2%}"
-            #     )
-            #     reward -= 10  # Heavy penalty for breaching max drawdown
-            pass  # 暂时跳过风险管理更新
+        if self.enable_dynamic_risk_scaling and self.current_step % 10 == 0:
+            # 最小落地（T6）：把 env 的真实表现指标回灌 RiskManager，让其动态调整 max_position_size 等阈值，
+            # 并刷新 self.risk_params 影响后续仓位演化。
+            try:
+                metrics = self.get_performance_metrics() or {}
+                sharpe = float(metrics.get("risk_adjusted_return") or 0.0)
+                # env 的 max_drawdown 为负数（从峰值回撤），RiskManager 口径用正数阈值比较。
+                mdd = float(metrics.get("max_drawdown") or 0.0)
+                self.risk_manager.update_trader_performance(
+                    self.trader_id,
+                    {"sharpe_ratio": sharpe, "max_drawdown": abs(mdd)},
+                )
+                self.risk_params = self.risk_manager.get_trader_risk_params(self.trader_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(f"风险管理更新失败（不影响训练主链路）: {exc!s}")
 
         if done:
             self.balance += self.shares_held * current_price
@@ -622,7 +1022,7 @@ class TradingEnv(gym.Env):
                 f"收益率: {(self.balance / self.initial_balance - 1) * 100:.2f}%",
             )
 
-        return self._get_state(), reward, done, False, {}
+        return self._get_state(), reward, done, False, info
 
     def get_performance_metrics(self):
         """计算并返回关键性能指标。"""
@@ -789,8 +1189,141 @@ class StableTrader(BaseEnvTrader):
         self.stock_limit = 10
 
     # Alias for the production-facing contract used by trading_plan_generation_service.
-    def generate_signals(self, ohlcv: pd.DataFrame) -> dict[str, Any]:
-        return self.generate_trading_signals(ohlcv)
+    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
+        return self.generate_trading_signals(ohlcv, **kwargs)
+
+    def _extract_symbol_from_ohlcv(self, ohlcv: pd.DataFrame | None) -> str | None:
+        try:
+            if isinstance(ohlcv, pd.DataFrame) and "symbol" in ohlcv.columns:
+                s = ohlcv["symbol"].dropna()
+                if not s.empty:
+                    sym = str(s.iloc[-1]).strip()
+                    return sym or None
+        except Exception:
+            return None
+        return None
+
+    def _resolve_learning_fields_candidate(self) -> dict[str, Any] | None:
+        cached = getattr(self, "_learning_fields_candidate_cache", None)
+        if isinstance(cached, dict):
+            return dict(cached)
+
+        runtime_dir = Path.cwd() / "runtime_data"
+        runs_dir = runtime_dir / "training_runs"
+        if not runs_dir.exists():
+            setattr(self, "_learning_fields_candidate_cache", {})
+            return None
+
+        best: dict[str, Any] | None = None
+        best_key = ""
+        for manifest_path in runs_dir.glob("*/manifest.json"):
+            manifest = _try_load_json_dict(manifest_path)
+            if not isinstance(manifest, dict):
+                continue
+            if str(manifest.get("status") or "") != "completed":
+                continue
+            if str(manifest.get("trader_type") or "") != "stable":
+                continue
+            metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
+            quality_gate = metrics.get("quality_gate") if isinstance(metrics.get("quality_gate"), dict) else {}
+            evidence_gate = metrics.get("evidence_gate") if isinstance(metrics.get("evidence_gate"), dict) else {}
+            if not bool(quality_gate.get("passed")):
+                continue
+            if not bool(evidence_gate.get("passed")):
+                continue
+
+            meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
+            artifact_hint = str(meta.get("learned_fields_artifact_path") or "").strip() if isinstance(meta, dict) else ""
+            artifact_path = Path(artifact_hint) if artifact_hint else (manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME)
+            if artifact_hint.startswith("/") and not artifact_path.exists():
+                fallback_path = manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME
+                if fallback_path.exists():
+                    artifact_path = fallback_path
+            elif artifact_path.is_absolute() and not artifact_path.exists():
+                fallback_path = manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME
+                if fallback_path.exists():
+                    artifact_path = fallback_path
+            if not artifact_path.is_absolute():
+                artifact_path = Path.cwd() / artifact_path
+            if not artifact_path.exists():
+                continue
+
+            sort_key = _safe_iso_sort_key(manifest)
+            if best is None or sort_key > best_key:
+                best = {
+                    "run_id": str(manifest.get("run_id") or "").strip(),
+                    "manifest_path": str(manifest_path.as_posix()),
+                    "artifact_path": str(artifact_path.as_posix()),
+                }
+                best_key = sort_key
+
+        setattr(self, "_learning_fields_candidate_cache", dict(best or {}))
+        return dict(best) if isinstance(best, dict) else None
+
+    def generate_learning_fields(self, ohlcv: pd.DataFrame, prediction: dict[str, Any] | None = None, portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
+        """读取训练产物提供的 shadow 学习建议（Phase 2.5 Train 最小读取器）。
+
+        说明：
+        - 这里只读训练 run 目录下的 `learning_fields_shadow.json`（或 manifest.metadata 指定路径）；
+        - 只有 manifest 已 completed 且 `quality_gate/evidence_gate` 均通过，才允许输出学习字段；
+        - 同时统一补充一份 facts-only `technical_feature_snapshot`，供训练/回放/诊断复用；
+        - 若缺文件、缺 symbol、门禁未过、或字段非法，shadow 部分 fail-closed，但技术特征快照仍可 best-effort 输出。
+        """
+        _ = prediction
+        out: dict[str, Any] = {}
+        tech_snapshot = build_technical_feature_snapshot(ohlcv, portfolio_context=portfolio_context, trader_id="stable")
+        if tech_snapshot:
+            out["technical_feature_snapshot"] = dict(tech_snapshot)
+
+        symbol = self._extract_symbol_from_ohlcv(ohlcv)
+        if not symbol:
+            return out
+
+        cand = self._resolve_learning_fields_candidate()
+        if not isinstance(cand, dict) or not cand:
+            return out
+
+        artifact_path = Path(str(cand.get("artifact_path") or ""))
+        artifact = _try_load_json_dict(artifact_path)
+        if not isinstance(artifact, dict):
+            return out
+        if str(artifact.get("mode") or "") != "shadow":
+            return out
+        if str(artifact.get("trader_type") or "") not in {"", "stable"}:
+            return out
+
+        by_symbol = artifact.get("symbols") if isinstance(artifact.get("symbols"), dict) else {}
+        row = by_symbol.get(str(symbol)) if isinstance(by_symbol, dict) else None
+        if not isinstance(row, dict):
+            return out
+
+        try:
+            intended = row.get("trader_intended_target_position")
+            if intended is not None:
+                out["trader_intended_target_position"] = float(max(0.0, float(intended)))
+        except Exception:
+            pass
+        try:
+            urgency = row.get("urgency")
+            if urgency is not None:
+                out["urgency"] = float(min(1.0, max(0.0, float(urgency))))
+        except Exception:
+            pass
+
+        run_id = str(cand.get("run_id") or "").strip()
+        manifest_path = str(cand.get("manifest_path") or "").strip()
+        if run_id:
+            out["training_run_id"] = run_id
+        if manifest_path:
+            out["training_manifest_path"] = manifest_path
+        return out
+
+    def _extract_stable_seat_state(self, portfolio_context: dict[str, Any] | None) -> dict[str, Any] | None:
+        seat_state = extract_named_seat_state(portfolio_context, "stable")
+        return dict(seat_state) if isinstance(seat_state, dict) and seat_state else None
+
+    def _apply_seat_state_to_signal(self, signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
+        return apply_buy_side_seat_state(signal, portfolio_context=portfolio_context, seat_id="stable")
 
     def generate_trading_signals(self, data: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
         """生成交易信号（生产可用：纯本地 OHLCV、确定性、A股 long-only）。
@@ -800,7 +1333,8 @@ class StableTrader(BaseEnvTrader):
           OHLCV 产生可解释、可回放的 buy/hold 决策。
         - 不引入 NEWS/POLICY（已按业务约束设为非必要项）。
         """
-        _ = kwargs
+        portfolio_context = kwargs.get("portfolio_context") if isinstance(kwargs.get("portfolio_context"), dict) else {}
+        current_symbol_position = portfolio_context.get("current_symbol_position") if isinstance(portfolio_context.get("current_symbol_position"), dict) else {}
         if data is None or getattr(data, "empty", True):
             return {"action": "hold", "position": 0.0, "confidence": 0.0, "reasoning": "no_ohlcv"}
 
@@ -826,6 +1360,112 @@ class StableTrader(BaseEnvTrader):
 
         trend_ok = bool(last > ma_long and ma_short > ma_long)
         low_vol = bool(vol <= 0.03)
+        trend_strength = (ma_short / ma_long - 1.0) if ma_long > 0 else 0.0
+
+        has_position = bool(float(current_symbol_position.get("shares_total") or 0.0) > 0.0) if isinstance(current_symbol_position, dict) else False
+        shares_total = float(current_symbol_position.get("shares_total") or 0.0) if isinstance(current_symbol_position, dict) else 0.0
+        sellable_shares = float(current_symbol_position.get("sellable_shares") or 0.0) if isinstance(current_symbol_position, dict) else 0.0
+        locked_shares_today = float(current_symbol_position.get("locked_shares_today") or 0.0) if isinstance(current_symbol_position, dict) else 0.0
+        avg_cost = float(current_symbol_position.get("avg_cost") or 0.0) if isinstance(current_symbol_position, dict) else 0.0
+        seat_state = self._extract_stable_seat_state(portfolio_context)
+
+        def _seat_num(value: Any, default: float = 0.0) -> float:
+            try:
+                if value is None or value == "":
+                    return float(default)
+                return float(value)
+            except Exception:
+                return float(default)
+
+        approved_buying_power = float(max(0.0, _seat_num((seat_state or {}).get("approved_buying_power"), 0.0))) if isinstance(seat_state, dict) else 0.0
+        deployable_cash = float(max(0.0, _seat_num((seat_state or {}).get("deployable_cash"), 0.0))) if isinstance(seat_state, dict) else 0.0
+        reserved_cash = float(max(0.0, _seat_num((seat_state or {}).get("reserved_cash"), 0.0))) if isinstance(seat_state, dict) else 0.0
+        committed_capital = float(max(0.0, _seat_num((seat_state or {}).get("committed_capital"), 0.0))) if isinstance(seat_state, dict) else 0.0
+        current_market_value = float(max(0.0, shares_total * last))
+        total_seat_capital = float(max(1.0, committed_capital + deployable_cash + reserved_cash, approved_buying_power, current_market_value))
+        current_position_ratio = compute_named_seat_current_position_ratio(
+            current_symbol_position=dict(current_symbol_position),
+            seat_state=dict(seat_state or {}),
+            last_price=float(last),
+        )
+
+        if has_position:
+            trend_gap = float(max(0.0, (ma_long - last) / ma_long)) if ma_long > 0.0 else 0.0
+            sell_conf = float(min(1.0, max(0.0, (vol - 0.02) * 12.0 + trend_gap * 18.0)))
+            severe_exit = bool((not trend_ok and not low_vol) or vol >= 0.045 or trend_gap >= 0.03)
+            reduce_target = float(max(0.0, min(current_position_ratio * 0.5, current_position_ratio - 0.01)))
+            if sellable_shares > 0.0 and (not trend_ok or not low_vol):
+                if not severe_exit and reduce_target > 0.0:
+                    return attach_named_seat_state_features({
+                        "action": "sell",
+                        "position": float(reduce_target),
+                        "confidence": float(max(0.30, sell_conf)),
+                        "trader_intended_target_position": float(reduce_target),
+                        "source": "stable.generate_signals",
+                        "current_symbol_position": dict(current_symbol_position),
+                        "seat_state_applied": True,
+                        "seat_action_mode": "held_reduce",
+                        "reasoning": f"held_reduce_minimal(trend_ok={trend_ok},low_vol={low_vol},vol={vol:.4f},trend_gap={trend_gap:.4f},sellable={sellable_shares:.0f},locked={locked_shares_today:.0f},current_position_ratio={current_position_ratio:.4f},reduce_target={reduce_target:.4f},avg_cost={avg_cost:.4f})",
+                    }, portfolio_context=portfolio_context, seat_id="stable")
+                return attach_named_seat_state_features({
+                    "action": "sell",
+                    "position": 0.0,
+                    "confidence": float(max(0.35, sell_conf)),
+                    "trader_intended_target_position": 0.0,
+                    "source": "stable.generate_signals",
+                    "current_symbol_position": dict(current_symbol_position),
+                    "seat_state_applied": True,
+                    "seat_action_mode": "held_exit",
+                    "reasoning": f"held_exit_minimal(trend_ok={trend_ok},low_vol={low_vol},vol={vol:.4f},trend_gap={trend_gap:.4f},sellable={sellable_shares:.0f},locked={locked_shares_today:.0f},current_position_ratio={current_position_ratio:.4f},avg_cost={avg_cost:.4f})",
+                }, portfolio_context=portfolio_context, seat_id="stable")
+
+            base_target = float(min(0.08, float(self.config.get("position_size", 0.08))))
+            add_step = float(min(0.02, max(0.01, base_target * 0.25)))
+            max_additional_ratio = float(min(1.0, max(0.0, approved_buying_power / total_seat_capital))) if total_seat_capital > 0.0 else 0.0
+            max_affordable_target = float(min(1.0, current_position_ratio + max_additional_ratio))
+            desired_add_target = float(min(base_target, current_position_ratio + add_step, max_affordable_target))
+            add_conf = float(min(1.0, max(0.0, trend_strength * 18.0 + (0.03 - vol) * 8.0)))
+            if (
+                trend_ok
+                and low_vol
+                and trend_strength >= 0.01
+                and deployable_cash > 0.0
+                and approved_buying_power > 0.0
+                and current_position_ratio <= base_target * 0.75
+                and desired_add_target > current_position_ratio + 0.01
+            ):
+                add_signal = self._apply_seat_state_to_signal(
+                    {
+                        "action": "buy",
+                        "position": float(desired_add_target),
+                        "confidence": float(max(0.35, add_conf)),
+                        "trader_intended_target_position": float(desired_add_target),
+                        "source": "stable.generate_signals",
+                        "current_symbol_position": dict(current_symbol_position),
+                        "last_price": float(last),
+                        "reasoning": (
+                            f"held_add_minimal(trend_ok={trend_ok},low_vol={low_vol},trend_strength={trend_strength:.4f},"
+                            f"vol={vol:.4f},sellable={sellable_shares:.0f},locked={locked_shares_today:.0f},"
+                            f"current_position_ratio={current_position_ratio:.4f},desired_target={desired_add_target:.4f},"
+                            f"approved_buying_power={approved_buying_power:.2f},deployable_cash={deployable_cash:.2f},avg_cost={avg_cost:.4f})"
+                        ),
+                    },
+                    portfolio_context=portfolio_context,
+                )
+                add_signal.pop("last_price", None)
+                return add_signal
+
+            return attach_named_seat_state_features({
+                "action": "hold",
+                "position": 0.0,
+                "confidence": float(min(1.0, max(0.0, trend_strength * 10.0 + 0.3))),
+                "trader_intended_target_position": float(current_position_ratio),
+                "source": "stable.generate_signals",
+                "current_symbol_position": dict(current_symbol_position),
+                "seat_state_applied": True,
+                "seat_action_mode": "held_keep",
+                "reasoning": f"held_keep_minimal(trend_ok={trend_ok},low_vol={low_vol},sellable={sellable_shares:.0f},locked={locked_shares_today:.0f})",
+            }, portfolio_context=portfolio_context, seat_id="stable")
 
         if not (trend_ok and low_vol):
             return {
@@ -836,19 +1476,20 @@ class StableTrader(BaseEnvTrader):
             }
 
         # 置信度：趋势强度越高、波动越低 -> 更高
-        trend_strength = (ma_short / ma_long - 1.0) if ma_long > 0 else 0.0
         conf = float(min(1.0, max(0.0, trend_strength * 20.0 + (0.03 - vol) * 10.0)))
 
         # 仓位：稳定型保守配置
         pos = float(min(0.08, float(self.config.get("position_size", 0.08))))
-        return {
+        signal = {
             "action": "buy",
             "position": float(max(0.0, pos)),
             "confidence": float(conf),
             "expected_return": float(trend_strength),
             "risk_score": float(min(1.0, max(0.0, vol / 0.03))) if 0.03 > 0 else 0.5,
+            "source": "stable.generate_signals",
             "reasoning": f"trend_up_low_vol(trend_strength={trend_strength:.4f},vol={vol:.4f})",
         }
+        return self._apply_seat_state_to_signal(signal, portfolio_context=portfolio_context)
 
     def prepare_data(self, *args: Any, **kwargs: Any) -> pd.DataFrame:
         """准备训练数据，包括获取、计算指标和集成分析，并进行缓存。"""
@@ -1187,18 +1828,40 @@ class StableTrader(BaseEnvTrader):
             self.logger.warning("模型尚未训练，无法进行决策。返回默认动作（持有）。")
             return np.array([0])
 
+        # 兼容性：历史 RL 模型的 observation_space 维度可能与当前推理侧特征拼接不一致。
+        # 为避免 MoE shadow 被“形状不匹配”直接打断，这里做最小的 pad/truncate 适配。
+        try:
+            exp_shape = getattr(getattr(self.model, "observation_space", None), "shape", None)
+            if isinstance(exp_shape, tuple) and len(exp_shape) == 1 and isinstance(exp_shape[0], int):
+                exp_n = int(exp_shape[0])
+                obs = np.asarray(observation, dtype=float).reshape(-1)
+                if obs.size != exp_n:
+                    if not getattr(self, "_warned_obs_shape_mismatch", False):
+                        self.logger.warning(
+                            "observation shape mismatch: got=%s expected=(%s,), applying pad/truncate once",
+                            tuple(obs.shape),
+                            exp_n,
+                        )
+                        setattr(self, "_warned_obs_shape_mismatch", True)
+                    if obs.size < exp_n:
+                        obs = np.pad(obs, (0, exp_n - obs.size), mode="constant")
+                    else:
+                        obs = obs[:exp_n]
+                observation = obs
+        except Exception:
+            # 失败时不影响主流程，交由 SB3 报错或继续运行
+            pass
+
         action, _ = self.model.predict(observation, deterministic=True)
-
-        # This part needs a proper way to get the current date for news analysis
-        # For now, we assume it's handled outside or mocked
-        # current_date = ...
-        # news_impact_score = ...
-        # policy_impact = ...
-
-        # Example of adjustment logic
-        # if news_impact_score > 0.5 and action[0] != 1:
-        #     self.logger.info(f"强烈正面新闻影响 ({news_impact_score}), 调整决策为买入")
-        #     action[0] = 1
+        # SB3 在不同 action space/输入形态下可能返回 int / 0-d array / 1-d array。
+        # 统一成 shape=(1,) 的 np.ndarray，避免上层 action[0] 崩溃。
+        try:
+            a = np.asarray(action).reshape(-1)
+            if a.size <= 0:
+                return np.array([0])
+            return a
+        except Exception:
+            return np.array([0])
 
         return action
 

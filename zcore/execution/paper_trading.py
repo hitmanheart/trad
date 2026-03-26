@@ -260,6 +260,8 @@ class PaperTradingVenue:
         self.now: datetime = datetime(1970, 1, 1)
         self.prev_close: dict[str, float] = {}
         self.market_data: dict[str, Any] = {}
+        self.price_limits: dict[str, dict[str, float]] = {}
+        self.suspended_stocks: set[str] = set()
 
         fee_cfg = self.config.get("fee", {})
         fee_model_name = fee_cfg.get("model", "ConstantFeeModel")
@@ -287,6 +289,14 @@ class PaperTradingVenue:
         """更新撮合所使用的最新行情快照（逐日回测引擎会在撮合前注入）。"""
         self.market_data = dict(market_data or {})
 
+    def update_price_limits(self, limits: dict[str, dict[str, float]]) -> None:
+        """注入当日涨跌停价。limits: {symbol: {"up_limit": x, "down_limit": y}}"""
+        self.price_limits = dict(limits or {})
+
+    def update_suspended_stocks(self, suspended: set[str] | list[str]) -> None:
+        """注入当日停牌股集合。"""
+        self.suspended_stocks = set(suspended or [])
+
     def get_order_status(self, order_id: str) -> PaperTradingOrder | None:
         return self.orders.get(order_id)
 
@@ -308,15 +318,53 @@ class PaperTradingVenue:
         return None
 
     def _check_price_limit(self, order: PaperTradingOrder) -> str | None:
-        prev = self.prev_close.get(order.asset_id)
-        if prev is None:
-            return None
-        upper = prev * 1.1
-        lower = prev * 0.9
-        if order.side == "buy" and order.limit_price is not None and order.limit_price > upper + 1e-8:
+        limit = self.price_limits.get(order.asset_id)
+        if limit:
+            upper = float(limit["up_limit"])
+            lower = float(limit["down_limit"])
+
+            # Defensive consistency check:
+            # In offline tests / injected market_data runs, local SSOT price-limit snapshots may
+            # not correspond to the synthetic/injected OHLCV bars. If today's bar trades
+            # meaningfully beyond the injected limits, treat the snapshot as unreliable and
+            # fall back to prev_close-derived limits (best-effort).
+            try:
+                h = self.market_data.get("high")
+                l = self.market_data.get("low")
+                h = float(h) if h is not None else None
+                l = float(l) if l is not None else None
+                if h is not None and h > upper + 1e-6:
+                    limit = None
+                if l is not None and l < lower - 1e-6:
+                    limit = None
+            except Exception:
+                # If we cannot validate, keep the snapshot limits.
+                pass
+
+        if limit:
+            # use snapshot limits
+            upper = float(limit["up_limit"])
+            lower = float(limit["down_limit"])
+        else:
+            prev = self.prev_close.get(order.asset_id)
+            if prev is None:
+                return None
+            upper = prev * 1.1
+            lower = prev * 0.9
+        # CN A-share practical constraint (conservative):
+        # - limit-up: effectively cannot buy at/above upper (lack of liquidity);
+        # - limit-down: effectively cannot sell at/below lower.
+        #
+        # We treat equality as blocked to avoid "paper fills" that are rarely executable.
+        if order.side == "buy" and order.limit_price is not None and order.limit_price >= upper - 1e-8:
             return "Order price exceeds price limit"
-        if order.side == "sell" and order.limit_price is not None and order.limit_price < lower - 1e-8:
+        if order.side == "sell" and order.limit_price is not None and order.limit_price <= lower + 1e-8:
             return "Order price exceeds price limit"
+        return None
+
+    def _check_suspension(self, order: PaperTradingOrder) -> str | None:
+        if order.asset_id in self.suspended_stocks:
+            return "Stock is suspended"
         return None
 
     def send_order(self, order: PaperTradingOrder) -> str:
@@ -326,7 +374,7 @@ class PaperTradingVenue:
             self.orders[order.order_id] = order
             return order.order_id
 
-        for checker in (self._check_quantity_rules, self._check_t1_rule, self._check_price_limit):
+        for checker in (self._check_suspension, self._check_quantity_rules, self._check_t1_rule, self._check_price_limit):
             reason = checker(order)
             if reason:
                 order.status = OrderStatus.REJECTED

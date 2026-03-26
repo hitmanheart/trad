@@ -24,9 +24,31 @@ from .evaluation_contracts import EvaluationConfig, EvaluationResult
 from .evaluation_enums import EvaluationMode, EvaluatorType, MetricType
 from .evolution_monitoring_contracts import EvolutionSummaryStats, EvolutionTimeRange
 from .market_env_contracts import (
-    ConceptDataContract,
     IndexDataContract,
     MarketEnvJudgeOutputContract,
+)
+from .model_version_contracts import (
+    MARKET_ENV_FEATURE_PROFILE_VERSION,
+    MARKET_ENV_MANIFEST_SCHEMA_VERSION,
+    MARKET_ENV_MODEL_FAMILY_VERSION,
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
+    RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR,
+    SECTOR_ENV_CALIBRATION_VERSION,
+    SECTOR_ENV_MANIFEST_SCHEMA_VERSION,
+    SECTOR_ENV_SUMMARY_FEATURE_SET_VERSION,
+    STOCK_SELECTION_LGBM_DESIGN_VERSION,
+    STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
+    STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION,
+    STOCK_SELECTION_SUPERVISED_DESIGN_VERSION,
+    STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION,
+    STOCK_SELECTION_SUPERVISED_LABEL_VERSION,
+    get_market_env_version_contract,
+    get_model_version_registry,
+    get_rl_observation_version_contract,
+    get_sector_env_version_contract,
+    get_stock_selection_lgbm_version_contract,
+    get_stock_selection_supervised_version_contract,
 )
 from .opponent_analyzer_contract import POSITION_RULES, STOCK_WEIGHT_RULES
 from .progress_renderer_contract import ProgressInfo
@@ -39,6 +61,12 @@ from .rl_environment_contracts import (
 )
 from .rl_evaluation_contracts import EnhancedIndividualConfig, RLEvaluationConfig
 from .symbol_service_contracts import SymbolServiceConfig, SymbolSource
+from .stock_selection_feature_supply_registry import (
+    StockSelectionFeatureSupplySpec,
+    get_stock_selection_feature_supply_registry,
+    get_stock_selection_feature_supply_specs,
+    get_stock_selection_feature_supply_summary,
+)
 from .training_contracts import EvaluationMetrics, TrainingAlgorithm, TrainingConfig, TrainingResult
 from .training_orchestrator_schema import TrainingOrchestratorConfig, TrainingOrchestratorInterface
 from .ui_components import ComponentStatus, ExtendedPageFactory, RenderContext, SubPageComponent
@@ -47,8 +75,32 @@ from .unified_evaluator_schema import IEvaluator, PerformanceMetrics
 __all__ = [
     # 数据契约
     "IndexDataContract",
-    "ConceptDataContract",
     "MarketEnvJudgeOutputContract",
+    "STOCK_SELECTION_LGBM_DESIGN_VERSION",
+    "STOCK_SELECTION_LGBM_FEATURE_SET_VERSION",
+    "STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION",
+    "STOCK_SELECTION_SUPERVISED_DESIGN_VERSION",
+    "STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION",
+    "STOCK_SELECTION_SUPERVISED_LABEL_VERSION",
+    "RL_OBSERVATION_SCHEMA_VERSION_LEGACY",
+    "RL_OBSERVATION_SCHEMA_VERSION_FORMAL",
+    "RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR",
+    "MARKET_ENV_MODEL_FAMILY_VERSION",
+    "MARKET_ENV_FEATURE_PROFILE_VERSION",
+    "MARKET_ENV_MANIFEST_SCHEMA_VERSION",
+    "SECTOR_ENV_CALIBRATION_VERSION",
+    "SECTOR_ENV_SUMMARY_FEATURE_SET_VERSION",
+    "SECTOR_ENV_MANIFEST_SCHEMA_VERSION",
+    "get_stock_selection_lgbm_version_contract",
+    "get_stock_selection_supervised_version_contract",
+    "get_rl_observation_version_contract",
+    "get_market_env_version_contract",
+    "get_sector_env_version_contract",
+    "get_model_version_registry",
+    "StockSelectionFeatureSupplySpec",
+    "get_stock_selection_feature_supply_specs",
+    "get_stock_selection_feature_supply_registry",
+    "get_stock_selection_feature_supply_summary",
     # 评估契约
     "EvaluationConfig",
     "EvaluationResult",

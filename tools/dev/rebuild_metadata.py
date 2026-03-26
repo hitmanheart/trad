@@ -1,71 +1,101 @@
 #!/usr/bin/env python3
-"""手动重建元数据
+"""
+文件路径: tools/dev/rebuild_metadata.py
+文件名: rebuild_metadata.py
+文件职责:
+- 提供“元数据重建”的稳定入口（供人/AI 使用，避免另起炉灶）；
+- fix-metadata-1 B2 后：该入口只允许 unified metadata SSOT（不触发 legacy 扫盘器）。
 
-快速重建所有元数据文件，确保日期格式统一为 YYYY-MM-DD。
+背景说明（避免误解）:
+- legacy 元数据体系：`trad_data/metadata/**`（MetaManagerFactory + DataMetaManager 扫 CSV 推断）
+- 当前 SSOT：`zservices.data.core.metadata_manager.MetadataManager`
+  + 元数据文件: `trad_data/unified/metadata/*.meta.json`
+  + 生成方式: 从 `trad_data/unified/raw/**` facts-only 回填（可重复执行）
+
+用法（容器内推荐）:
+  python tools/dev/rebuild_metadata.py --recent-days 7
+  python tools/dev/rebuild_metadata.py --data-types stock,index_daily --recent-days 0
 """
 
-import logging
+from __future__ import annotations
+
+import argparse
+import subprocess
 import sys
 from pathlib import Path
 
-# 配置日志
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
-logger = logging.getLogger(__name__)
+
+def _repo_root() -> Path:
+    # 兼容: 容器内 /app；本地运行则以脚本路径定位 repo root
+    return Path("/app") if Path("/app").exists() else Path(__file__).resolve().parents[2]
 
 
-def rebuild_metadata():
-    """重建所有元数据"""
-    # 添加项目根目录到路径（脚本工具：避免要求用户手动设置 PYTHONPATH）
-    # tools/dev/rebuild_metadata.py -> tools -> repo root
-    project_root = Path(__file__).resolve().parents[2]
-    sys.path.insert(0, str(project_root))
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--data-types",
+        default="",
+        help="逗号分隔；为空表示回填所有支持的数据类型（推荐留空）。",
+    )
+    ap.add_argument(
+        "--recent-days",
+        type=int,
+        default=7,
+        help="回填后跑一次最近 N 天一致性校验；0 表示跳过校验。",
+    )
+    ap.add_argument(
+        "--sample-n",
+        type=int,
+        default=20,
+        help="回填校验抽样数量（facts-only；用于发现 meta.json 推断错误）。",
+    )
+    args = ap.parse_args()
 
-    # 需要先添加路径再导入项目模块
-    from trad_data.metadata.manager_factory import MetaManagerFactory
+    root = _repo_root()
+    backfill = root / "tools" / "diagnostics" / "backfill_unified_metadata_ssot.py"
+    recent = root / "tools" / "diagnostics" / "unified_metadata_recent_consistency_check.py"
 
-    data_types = ["stock", "index_daily", "fund_data", "stock_technical"]
-
-    print("=" * 80)
-    print("元数据重建任务")
-    print("=" * 80)
-    print()
-
-    for data_type in data_types:
-        print(f"[rebuild_metadata] rebuilding metadata for {data_type} ...")
-
-        try:
-            manager = MetaManagerFactory.get_manager(data_type)
-            if manager is None:
-                print(f"[rebuild_metadata] ERROR: no manager found for {data_type}")
-                continue
-
-            # 强制刷新缓存（重新扫描CSV文件）
-            print("   扫描CSV文件...")
-            manager.refresh_cache()
-
-            # 导出到metadata.json
-            print("   导出元数据...")
-            manager.export_metadata()
-
-            # 获取统计信息
-            metadata = manager.get_metadata()
-            symbol_count = len(metadata.get("symbol_index", {}))
-            total_size_mb = metadata.get("statistics", {}).get("total_size_mb", 0)
-
-            print(f"[rebuild_metadata] OK: {data_type} metadata rebuilt")
-            print(f"   - 标的数量: {symbol_count}")
-            print(f"   - 数据大小: {total_size_mb:.2f} MB")
-            print()
-
-        except Exception as e:
-            print(f"[rebuild_metadata] ERROR: {data_type} rebuild failed: {e}")
-            logger.exception(f"重建 {data_type} 失败")
-            print()
+    if not backfill.exists():
+        raise FileNotFoundError(str(backfill))
 
     print("=" * 80)
-    print("[rebuild_metadata] done")
+    print("🧱 元数据重建（unified metadata SSOT）")
     print("=" * 80)
+
+    cmd = [
+        sys.executable,
+        str(backfill),
+        "--data-types",
+        str(args.data_types),
+        "--sample-n",
+        str(int(args.sample_n)),
+    ]
+    print(f"[rebuild_metadata] run: {' '.join(cmd)}")
+    r = subprocess.run(cmd, cwd=str(root))
+    if r.returncode != 0:
+        print(f"[rebuild_metadata] ERROR: backfill failed: rc={r.returncode}")
+        return int(r.returncode)
+
+    if int(args.recent_days) > 0:
+        if not recent.exists():
+            raise FileNotFoundError(str(recent))
+        cmd2 = [
+            sys.executable,
+            str(recent),
+            "--recent-days",
+            str(int(args.recent_days)),
+        ]
+        print(f"[rebuild_metadata] run: {' '.join(cmd2)}")
+        r2 = subprocess.run(cmd2, cwd=str(root))
+        if r2.returncode != 0:
+            print(f"[rebuild_metadata] ERROR: recent consistency check failed: rc={r2.returncode}")
+            return int(r2.returncode)
+
+    print("=" * 80)
+    print("✅ [rebuild_metadata] done (SSOT-only)")
+    print("=" * 80)
+    return 0
 
 
 if __name__ == "__main__":
-    rebuild_metadata()
+    raise SystemExit(main())

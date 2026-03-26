@@ -1,0 +1,76 @@
+"""
+文件路径：tools/update_position_sizing_posterior_once.py
+文件名：update_position_sizing_posterior_once.py
+文件职责：
+- 一次性生成/更新 position_sizing_posterior SSOT（Phase 1.5 的后验证据层）。
+
+用法示例：
+  python tools/update_position_sizing_posterior_once.py --max-windows 52
+"""
+
+from __future__ import annotations
+
+import argparse
+
+from zcore.position_sizing.bayes_posterior import BayesPosteriorConfig
+from zservices.trading.position_sizing_posterior_service import (
+    PositionSizingPosteriorInputs,
+    generate_position_sizing_posterior_report,
+)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--offline-eval-history-dir", default="runtime_data/trading_plan_offline_eval_history")
+    ap.add_argument("--max-windows", type=int, default=52)
+    ap.add_argument("--retention-days", type=int, default=400)
+    ap.add_argument("--horizons-days", default="5,20,60", help="Comma-separated, e.g. 20 or 5,20,60")
+    ap.add_argument("--trader-types", default="", help="Comma-separated; empty => infer from history")
+    ap.add_argument("--min-windows-per-trader", type=int, default=12)
+    ap.add_argument("--max-age-days", type=int, default=21)
+    ap.add_argument("--z-lcb", type=float, default=1.28, help="Bayes LCB multiplier; 1.28~90%% one-sided; 0.84~84%%; 0.0 means use mean only")
+    ap.add_argument(
+        "--edge-definition",
+        default="excess_vs_equal_weight",
+        choices=["excess_vs_equal_weight", "absolute_total_return"],
+        help="Posterior label definition (business semantics).",
+    )
+    args = ap.parse_args()
+
+    horizons = []
+    try:
+        horizons = [int(x) for x in str(args.horizons_days).split(",") if str(x).strip()]
+    except Exception:
+        horizons = [5, 20, 60]
+
+    trader_types = []
+    if str(args.trader_types).strip():
+        trader_types = [str(x).strip() for x in str(args.trader_types).split(",") if str(x).strip()]
+
+    rep = generate_position_sizing_posterior_report(
+        inputs=PositionSizingPosteriorInputs(
+            offline_eval_history_dir=str(args.offline_eval_history_dir),
+            max_windows=int(args.max_windows),
+            retention_days=int(args.retention_days),
+            horizons_days=list(horizons),
+            trader_types=list(trader_types) if trader_types else None,
+            min_windows_per_trader=int(args.min_windows_per_trader),
+            max_age_days=int(args.max_age_days),
+            edge_definition=str(args.edge_definition),
+            bayes_cfg=BayesPosteriorConfig(z_lcb=float(args.z_lcb)),
+        ),
+        write=True,
+    )
+
+    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    print(
+        "position_sizing_posterior_done",
+        "status=" + str(diag.get("status")),
+        "reason=" + str(diag.get("reason")),
+        "ready_governed=" + str(diag.get("ready_for_governed_enforce")),
+        "ready_paper=" + str(diag.get("ready_for_paper_enforce")),
+    )
+
+
+if __name__ == "__main__":
+    main()

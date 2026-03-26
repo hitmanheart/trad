@@ -151,14 +151,7 @@ class TestStateManager:
         except Exception as e:
             self.logger.debug(f"Failed to reset PathConfig: {e}")
 
-        try:
-            # Reset ServiceLocator
-            from zinfra.di.service_locator import reset_service_locator
-
-            reset_service_locator()
-            reset_list.append("ServiceLocator")
-        except Exception as e:
-            self.logger.debug(f"Failed to reset ServiceLocator: {e}")
+        # ServiceLocator 已退役；容器重置由 reset_container 负责。
 
         try:
             # Reset ModelPersistenceFactory cache

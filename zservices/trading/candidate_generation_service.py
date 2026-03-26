@@ -122,9 +122,15 @@ def generate_candidates_by_trader(
                         "keys": sorted([str(k) for k in (tt_cfg or {}).keys()]),
                         "config_version_id": str((tt_cfg or {}).get("config_version_id") or ""),
                     },
+                    "role_contract_version": str(getattr(decision, "role_contract_version", "") or ""),
+                    "role_identity": str(getattr(decision, "role_identity", "") or ""),
+                    "divergence_seed_fields": list(getattr(decision, "divergence_seed_fields", []) or []),
                     "policy": {
                         "score_field": str(getattr(decision, "score_field", "")),
                         "used_fields": list(getattr(decision, "used_fields", []) or []),
+                        "role_contract_version": str(getattr(decision, "role_contract_version", "") or ""),
+                        "role_identity": str(getattr(decision, "role_identity", "") or ""),
+                        "divergence_seed_fields": list(getattr(decision, "divergence_seed_fields", []) or []),
                         "degraded": bool(getattr(decision, "degraded", False)),
                         "degrade_reason": str(getattr(decision, "degrade_reason", "")),
                     }

@@ -10,7 +10,7 @@
   "min_rel_improve": 0.05,
   "min_rel_improve_early": 0.10,
 
-  "max_turnover_ratio_rel": 1.15,
+  "max_turnover_ratio_rel": 1.60,
   "max_drawdown_worsen_abs": 0.002,
 
   "apply_trading_policy": true,

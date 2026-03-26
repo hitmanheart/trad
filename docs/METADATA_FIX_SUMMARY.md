@@ -369,7 +369,7 @@ ls trad_data/unified/raw/fund/flow/*.csv | wc -l
 
 ### Phase 1: 代码层面修正（P0 - 推荐立即执行）
 
-**文件**: `trad_data/metadata/data_meta_manager.py`
+**文件（历史）**: `trad_data/metadata/data_meta_manager.py`（legacy 已退役删除；当前 SSOT 实现见 `zservices/data/core/metadata_manager.py` 与 `tools/diagnostics/backfill_unified_metadata_ssot.py`）
 
 **添加日期格式标准化方法**:
 ```python

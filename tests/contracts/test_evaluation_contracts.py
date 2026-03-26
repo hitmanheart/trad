@@ -148,7 +148,7 @@ class TestEvaluationResponse:
     def test_basic_initialization(self):
         """测试基础初始化"""
         result = EvaluationResult(
-            evaluator_type=EvaluatorType.AUTOGEN,
+            evaluator_type=EvaluatorType.BACKTEST,
             evaluation_mode=EvaluationMode.PRODUCTION,
         )
 
@@ -208,7 +208,6 @@ class TestContractConsistency:
         expected_types = {
             "ssot_evaluator",
             "backtest_engine",
-            "autogen_evaluator",
             "unified_evaluator",
             "rl_unified_evaluator",
         }

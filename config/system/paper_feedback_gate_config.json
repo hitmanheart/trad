@@ -2,5 +2,10 @@
   "schema_version": 1,
   "enforce_missing_feedback": true,
   "min_plan_coverage_ratio": 0.9,
-  "min_portfolio_days": 20
+  "min_portfolio_days": 20,
+  "notes": [
+    "fix-RL-1：paper lane 灰度推进优先使用“最近 60 个交易日”的计划覆盖率（paper_trading_feedback_last.json.summary.plan_coverage_ratio_recent_60d）。",
+    "原因：长周期（例如 260 天）里早期缺计划会拉低覆盖率，但并不代表近期链路不完整；用近期覆盖更贴近“当前可回放性”。",
+    "该门禁仅影响 paper-only（runtime_data/paper_active/），不影响生产配置。"
+  ]
 }

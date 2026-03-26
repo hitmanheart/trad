@@ -1,0 +1,200 @@
+"""
+文件路径：tests/unit/test_create_backup_v2.py
+文件名：test_create_backup_v2.py
+文件职责：
+- 验证 `tools/create_backup_v2.py` 的关键模型备份能力；
+- 确保默认 code-only 语义扩展后仍可控。
+"""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from pathlib import Path
+
+from tools.create_backup_v2 import ProjectBackupV2
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_collect_key_model_files_reads_current_incumbents_and_env_models(tmp_path: Path) -> None:
+    _write_json(
+        tmp_path / "runtime_data/trader_rl_incumbent_registry.json",
+        {
+            "incumbents": {
+                "stable": {
+                    "artifact_id": "trader_rl_stable_demo",
+                    "manifest_path": "/app/runtime_data/training_runs/rl_stable_demo/manifest.json",
+                },
+                "trend": {
+                    "artifact_id": "trader_rl_trend_demo",
+                    "manifest_path": "/app/runtime_data/training_runs/rl_trend_demo/manifest.json",
+                },
+            }
+        },
+    )
+    _write_json(tmp_path / "runtime_data/market_env_daily_facts_last.json", {"model_version_id": "market_env_demo"})
+    _write_json(
+        tmp_path / "runtime_data/sector_env_model_last.json",
+        {
+            "model_version_id": "sector_env_demo",
+            "artifact_path": "runtime_data/sector_env_training_runs/sector_env_demo/manifest.json",
+        },
+    )
+    _write_json(tmp_path / "runtime_data/market_env_trader_weight_policy_last.json", {"status": "ok"})
+    _write_json(tmp_path / "runtime_data/moe_training_history.json", [{"timestamp": "2026-03-22T09:16:51"}])
+
+    for artifact_id in ("trader_rl_stable_demo", "trader_rl_trend_demo"):
+        (tmp_path / "models/models" / f"{artifact_id}.zip").parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "models/models" / f"{artifact_id}.zip").write_bytes(b"PK\x03\x04demo")
+        _write_json(tmp_path / "models/metadata" / f"{artifact_id}.json", {"artifact_id": artifact_id})
+    _write_json(tmp_path / "runtime_data/training_runs/rl_stable_demo/manifest.json", {"run_id": "rl_stable_demo"})
+    _write_json(tmp_path / "runtime_data/training_runs/rl_trend_demo/manifest.json", {"run_id": "rl_trend_demo"})
+    (tmp_path / "models/registry/models/market_env_demo.pkl").parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "models/registry/models/market_env_demo.pkl").write_bytes(b"demo-model")
+    _write_json(
+        tmp_path / "runtime_data/sector_env_training_runs/sector_env_demo/manifest.json",
+        {"job_id": "sector_env_demo"},
+    )
+    for trader_type in ("stable", "trend", "opportunistic", "explorer"):
+        (tmp_path / "models/stock_selection_supervised" / f"{trader_type}__demo.pkl").parent.mkdir(
+            parents=True, exist_ok=True
+        )
+        (tmp_path / "models/stock_selection_supervised" / f"{trader_type}__demo.pkl").write_bytes(b"demo-supervised")
+        (tmp_path / "models/stock_selection_lgbm_ranker" / f"{trader_type}__demo.pkl").parent.mkdir(
+            parents=True, exist_ok=True
+        )
+        (tmp_path / "models/stock_selection_lgbm_ranker" / f"{trader_type}__demo.pkl").write_bytes(b"demo-lgbm")
+    _write_json(
+        tmp_path / "runtime_data/stock_selection_supervised/2026-03-22_supervised_manifest__demo.json",
+        {
+            "models": [
+                {
+                    "trader_type": trader_type,
+                    "model_path": f"/app/models/stock_selection_supervised/{trader_type}__demo.pkl",
+                }
+                for trader_type in ("stable", "trend", "opportunistic", "explorer")
+            ]
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data/stock_selection_lgbm_ranker/2026-03-22_lgbm_ranker_manifest__demo.json",
+        {
+            "models": [
+                {
+                    "trader_type": trader_type,
+                    "model_path": f"/app/models/stock_selection_lgbm_ranker/{trader_type}__demo.pkl",
+                }
+                for trader_type in ("stable", "trend", "opportunistic", "explorer")
+            ]
+        },
+    )
+
+    tool = ProjectBackupV2(str(tmp_path), include_key_models=True)
+
+    files, groups = tool.collect_key_model_files()
+    rels = {str(p.relative_to(tmp_path)) for p in files}
+
+    assert "runtime_data/trader_rl_incumbent_registry.json" in rels
+    assert "models/models/trader_rl_stable_demo.zip" in rels
+    assert "models/metadata/trader_rl_stable_demo.json" in rels
+    assert "runtime_data/training_runs/rl_stable_demo/manifest.json" in rels
+    assert "models/registry/models/market_env_demo.pkl" in rels
+    assert "runtime_data/market_env_daily_facts_last.json" in rels
+    assert "runtime_data/market_env_trader_weight_policy_last.json" in rels
+    assert "runtime_data/sector_env_model_last.json" in rels
+    assert "runtime_data/sector_env_training_runs/sector_env_demo/manifest.json" in rels
+    assert "models/stock_selection_supervised/stable__demo.pkl" in rels
+    assert "models/stock_selection_supervised/trend__demo.pkl" in rels
+    assert "runtime_data/stock_selection_supervised/2026-03-22_supervised_manifest__demo.json" in rels
+    assert "models/stock_selection_lgbm_ranker/stable__demo.pkl" in rels
+    assert "models/stock_selection_lgbm_ranker/trend__demo.pkl" in rels
+    assert "runtime_data/stock_selection_lgbm_ranker/2026-03-22_lgbm_ranker_manifest__demo.json" in rels
+    assert "runtime_data/moe_training_history.json" in rels
+    assert groups["rl_incumbents"]["traders"]["stable"]["artifact_id"] == "trader_rl_stable_demo"
+    assert groups["market_env"]["model_version_id"] == "market_env_demo"
+    assert groups["sector_env"]["model_version_id"] == "sector_env_demo"
+    assert groups["stock_selection_supervised"]["traders"]["stable"]["model_path"] == (
+        "models/stock_selection_supervised/stable__demo.pkl"
+    )
+    assert groups["stock_selection_lgbm_ranker"]["traders"]["stable"]["model_path"] == (
+        "models/stock_selection_lgbm_ranker/stable__demo.pkl"
+    )
+
+
+def test_create_backup_can_optionally_include_key_models(tmp_path: Path, monkeypatch) -> None:
+    tracked = tmp_path / "README.md"
+    tracked.write_text("demo\n", encoding="utf-8")
+
+    _write_json(
+        tmp_path / "runtime_data/trader_rl_incumbent_registry.json",
+        {
+            "incumbents": {
+                "opportunistic": {
+                    "artifact_id": "trader_rl_opportunistic_demo",
+                    "manifest_path": "/app/runtime_data/training_runs/rl_opportunistic_demo/manifest.json",
+                }
+            }
+        },
+    )
+    (tmp_path / "models/models/trader_rl_opportunistic_demo.zip").parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "models/models/trader_rl_opportunistic_demo.zip").write_bytes(b"PK\x03\x04demo")
+    _write_json(
+        tmp_path / "models/metadata/trader_rl_opportunistic_demo.json",
+        {"artifact_id": "trader_rl_opportunistic_demo"},
+    )
+    _write_json(
+        tmp_path / "runtime_data/training_runs/rl_opportunistic_demo/manifest.json",
+        {"run_id": "rl_opportunistic_demo"},
+    )
+    (tmp_path / "models/stock_selection_supervised/stable__demo.pkl").parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "models/stock_selection_supervised/stable__demo.pkl").write_bytes(b"demo-supervised")
+    (tmp_path / "models/stock_selection_lgbm_ranker/stable__demo.pkl").parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "models/stock_selection_lgbm_ranker/stable__demo.pkl").write_bytes(b"demo-lgbm")
+    _write_json(
+        tmp_path / "runtime_data/stock_selection_supervised/2026-03-22_supervised_manifest__demo.json",
+        {
+            "models": [
+                {
+                    "trader_type": "stable",
+                    "model_path": "/app/models/stock_selection_supervised/stable__demo.pkl",
+                }
+            ]
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data/stock_selection_lgbm_ranker/2026-03-22_lgbm_ranker_manifest__demo.json",
+        {
+            "models": [
+                {
+                    "trader_type": "stable",
+                    "model_path": "/app/models/stock_selection_lgbm_ranker/stable__demo.pkl",
+                }
+            ]
+        },
+    )
+    _write_json(tmp_path / "runtime_data/moe_training_history.json", [{"timestamp": "2026-03-22T09:16:51"}])
+
+    tool = ProjectBackupV2(str(tmp_path), include_key_models=True)
+    monkeypatch.setattr(tool, "_get_git_tracked_files", lambda: [tracked])
+
+    backup_path = Path(tool.create_backup())
+    assert backup_path.exists()
+
+    with zipfile.ZipFile(backup_path) as archive:
+        names = set(archive.namelist())
+        manifest = json.loads(archive.read("BACKUP_MANIFEST.json").decode("utf-8"))
+
+    assert "README.md" in names
+    assert "models/models/trader_rl_opportunistic_demo.zip" in names
+    assert "models/metadata/trader_rl_opportunistic_demo.json" in names
+    assert "runtime_data/training_runs/rl_opportunistic_demo/manifest.json" in names
+    assert "models/stock_selection_supervised/stable__demo.pkl" in names
+    assert "runtime_data/stock_selection_supervised/2026-03-22_supervised_manifest__demo.json" in names
+    assert "models/stock_selection_lgbm_ranker/stable__demo.pkl" in names
+    assert "runtime_data/stock_selection_lgbm_ranker/2026-03-22_lgbm_ranker_manifest__demo.json" in names
+    assert manifest["include_key_models"] is True
+    assert manifest["key_model_files_count"] >= 7

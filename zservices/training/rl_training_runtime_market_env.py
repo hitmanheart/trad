@@ -1,0 +1,338 @@
+"""
+文件路径：zservices/training/rl_training_runtime_market_env.py
+文件名：rl_training_runtime_market_env.py
+文件职责：
+- 收口 `rl_training_runtime.py` 中 market_env 特征帧构建/挂接相关纯 helper；
+- 保持 `zservices/training/rl_training_runtime.py` 作为正式训练入口；
+- 只承载 market_env 事实特征整理逻辑，不直接执行训练。
+
+正式优先读取的 market_env 日级事实缓存：
+- 最新指针：`runtime_data/market_env_daily_facts_last.json`
+- 数据目录：`runtime_data/market_env_daily_facts/`
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+import pandas as pd
+
+from zservices.market_env.daily_facts_runtime import load_market_env_daily_facts_frame
+
+
+def _coerce_trade_date_series(df: pd.DataFrame) -> pd.Series:
+    if "trade_date" in df.columns:
+        return pd.to_datetime(df["trade_date"], errors="coerce").dt.normalize()
+    if "date" in df.columns:
+        return pd.to_datetime(df["date"], errors="coerce").dt.normalize()
+    if isinstance(df.index, pd.DatetimeIndex):
+        return pd.Series(pd.to_datetime(df.index, errors="coerce").normalize(), index=df.index)
+    return pd.Series(pd.NaT, index=df.index)
+
+
+def _build_market_env_default_feature_row() -> dict[str, float]:
+    from strategies.ai_traders.trader_stable import (
+        D1_MARKET_ENV_FEATURE_NAMES,
+        build_market_env_observation_features,
+    )
+
+    values = build_market_env_observation_features(
+        market_environment="unknown",
+        market_env_confidence=0.0,
+        market_risk_level="medium",
+        market_trend_direction="sideways",
+        market_trend_strength=0.0,
+        market_volatility_state="medium",
+    )
+    return {
+        str(name): float(values[idx])
+        for idx, name in enumerate(D1_MARKET_ENV_FEATURE_NAMES)
+    }
+
+
+def _resolve_active_market_env_version_id() -> str:
+    try:
+        from zservices.market_env.model_management import ModelRegistry
+
+        registry = ModelRegistry("models/registry")
+        current = registry.get_current_version("KMeansTransformer")
+        if current is None:
+            return ""
+        tags = [str(x) for x in (current.tags or []) if str(x)]
+        if "market_env" not in tags:
+            return ""
+        return str(current.version_id or "")
+    except Exception:
+        return ""
+
+
+def _load_market_env_service_for_version(
+    *,
+    version_id: str | None,
+    cache: dict[str, Any],
+) -> Any:
+    cache_key = str(version_id or "__fallback__")
+    if cache_key in cache:
+        return cache[cache_key]
+    from zservices.market_env.market_env_judge_service import MarketEnvJudgeService, ServiceConfig
+
+    service = MarketEnvJudgeService(
+        config=ServiceConfig(
+            model_version=str(version_id or "fallback"),
+        )
+    )
+    if version_id:
+        model_path = f"models/registry/models/{version_id}.pkl"
+        try:
+            service.load_model(model_path, version=str(version_id))
+        except Exception:
+            pass
+    cache[cache_key] = service
+    return service
+
+
+def _predict_market_env_feature_row(
+    *,
+    market_env_service: Any,
+    index_window: pd.DataFrame,
+    timestamp: datetime,
+) -> dict[str, float]:
+    from share.contracts.market_env_contracts import MarketEnvJudgeOutputContract
+    from strategies.ai_traders.trader_stable import (
+        D1_MARKET_ENV_FEATURE_NAMES,
+        build_market_env_observation_features,
+    )
+
+    default_row = _build_market_env_default_feature_row()
+    try:
+        features = market_env_service.extract_market_features(
+            index_data=index_window,
+            timestamp=timestamp,
+        )
+        if bool(getattr(market_env_service, "_is_model_loaded", False)) and bool(
+            market_env_service.is_model_trained()
+        ):
+            prediction_result = market_env_service._predict_with_model(features)  # noqa: SLF001
+        else:
+            prediction_result = market_env_service._fallback_prediction(features)  # noqa: SLF001
+        probability_distribution = market_env_service._normalize_probability_distribution(  # noqa: SLF001
+            prediction_result.get("probability_distribution"),
+            preferred_env=prediction_result.get("environment"),
+        )
+        state = MarketEnvJudgeOutputContract(
+            environment=prediction_result["environment"],
+            confidence=float(prediction_result["confidence"]),
+            probability_distribution=probability_distribution,
+            volatility_state=prediction_result["volatility_state"],
+            trend_direction=prediction_result["trend_direction"],
+            trend_strength=float(prediction_result["trend_strength"]),
+            timestamp=timestamp,
+            processing_time_ms=float(prediction_result.get("processing_time_ms") or 0.0),
+            model_version=getattr(getattr(market_env_service, "config", None), "model_version", None),
+        )
+        risk_level = market_env_service._assess_risk_level(state)  # noqa: SLF001
+        values = build_market_env_observation_features(
+            market_environment=getattr(state.environment, "value", str(state.environment)),
+            market_env_confidence=float(state.confidence),
+            market_risk_level=str(risk_level),
+            market_trend_direction=getattr(state.trend_direction, "value", str(state.trend_direction)),
+            market_trend_strength=float(state.trend_strength),
+            market_volatility_state=getattr(state.volatility_state, "value", str(state.volatility_state)),
+        )
+        return {
+            str(name): float(values[idx])
+            for idx, name in enumerate(D1_MARKET_ENV_FEATURE_NAMES)
+        }
+    except Exception:
+        return dict(default_row)
+
+
+def _build_market_env_feature_frame(
+    *,
+    index_df: pd.DataFrame,
+    market_env_service: Any,
+    lookback_days: int,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    work = index_df.copy()
+    trade_dates = _coerce_trade_date_series(work)
+    work = work.assign(__trade_date__=trade_dates.values)
+    work = work.loc[work["__trade_date__"].notna()].copy()
+    if work.empty:
+        return pd.DataFrame(), {
+            "rows_total": 0,
+            "active_model_rows": 0,
+            "fallback_rows": 0,
+            "active_model_version_id": "",
+            "active_model_loaded": False,
+        }
+    work = work.sort_values("__trade_date__").drop_duplicates(subset="__trade_date__", keep="last")
+    rows: list[dict[str, Any]] = []
+    lookback = max(20, int(lookback_days))
+    default_row = _build_market_env_default_feature_row()
+    active_version_id = _resolve_active_market_env_version_id()
+    service_cache: dict[str, Any] = {}
+    active_service = _load_market_env_service_for_version(
+        version_id=active_version_id or None,
+        cache=service_cache,
+    )
+    active_model_rows = 0
+    fallback_rows = 0
+    for idx in range(len(work)):
+        end_ts = pd.Timestamp(work["__trade_date__"].iloc[idx]).to_pydatetime()
+        start_idx = max(0, int(idx) - int(lookback) + 1)
+        window = work.iloc[start_idx : idx + 1].copy()
+        window["trade_date"] = pd.to_datetime(window["__trade_date__"]).dt.strftime("%Y%m%d")
+        trade_date = pd.Timestamp(work["__trade_date__"].iloc[idx]).normalize()
+        feature_row = (
+            _predict_market_env_feature_row(
+                market_env_service=active_service if active_service is not None else market_env_service,
+                index_window=window,
+                timestamp=end_ts,
+            )
+            if len(window) >= 20
+            else dict(default_row)
+        )
+        if len(window) >= 20 and active_version_id:
+            active_model_rows += 1
+        else:
+            fallback_rows += 1
+        rows.append(
+            {
+                "trade_date": trade_date,
+                "market_env_model_version_id": str(active_version_id or ""),
+                **feature_row,
+            }
+        )
+    out = pd.DataFrame(rows)
+    if out.empty:
+        return out, {
+            "rows_total": 0,
+            "active_model_rows": int(active_model_rows),
+            "fallback_rows": int(fallback_rows),
+            "active_model_version_id": str(active_version_id or ""),
+            "active_model_loaded": bool(active_version_id),
+        }
+    out["trade_date"] = pd.to_datetime(out["trade_date"], errors="coerce").dt.normalize()
+    out = out.dropna(subset=["trade_date"]).drop_duplicates(subset="trade_date", keep="last")
+    out = out.set_index("trade_date").sort_index()
+    return out, {
+        "rows_total": int(len(out)),
+        "active_model_rows": int(active_model_rows),
+        "fallback_rows": int(fallback_rows),
+        "active_model_version_id": str(active_version_id or ""),
+        "active_model_loaded": bool(active_version_id),
+    }
+
+
+def _attach_market_env_feature_frame_to_symbol_map(
+    *,
+    symbol_map: dict[str, pd.DataFrame],
+    market_env_frame: pd.DataFrame,
+) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
+    from strategies.ai_traders.trader_stable import D1_MARKET_ENV_FEATURE_NAMES
+
+    out_map: dict[str, pd.DataFrame] = {}
+    total_rows = 0
+    nonnull_rows = 0
+    version_rows = 0
+    for sym, df in list((symbol_map or {}).items()):
+        if df is None or getattr(df, "empty", True):
+            out_map[str(sym)] = df
+            continue
+        aligned = df.copy()
+        row_dates = _coerce_trade_date_series(aligned)
+        feature_block = market_env_frame.reindex(pd.DatetimeIndex(row_dates)).ffill()
+        feature_block.index = aligned.index
+        for col in D1_MARKET_ENV_FEATURE_NAMES:
+            series = feature_block[col] if col in feature_block.columns else pd.Series(0.0, index=aligned.index)
+            aligned[col] = pd.to_numeric(series, errors="coerce").fillna(0.0).astype(float)
+            if col == "market_env_confidence":
+                nonnull_rows += int(pd.to_numeric(series, errors="coerce").notna().sum())
+        if "market_env_model_version_id" in feature_block.columns:
+            version_rows += int(feature_block["market_env_model_version_id"].astype(str).str.len().gt(0).sum())
+        total_rows += int(len(aligned))
+        out_map[str(sym)] = aligned
+    return out_map, {
+        "rows_total": int(total_rows),
+        "confidence_nonnull_ratio": float(nonnull_rows / total_rows) if total_rows > 0 else 0.0,
+        "active_model_version_ratio": float(version_rows / total_rows) if total_rows > 0 else 0.0,
+    }
+
+
+def _build_market_env_feature_frame_for_symbol_map(
+    *,
+    symbol_map: dict[str, pd.DataFrame],
+    data_manager: Any,
+    market_env_service: Any,
+    index_symbol: str,
+    lookback_days: int,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    valid_frames = [
+        df for df in (symbol_map or {}).values() if isinstance(df, pd.DataFrame) and not df.empty
+    ]
+    if not valid_frames:
+        return pd.DataFrame(), {"reason": "symbol_map_empty"}
+    min_dt = min(pd.Timestamp(df.index.min()) for df in valid_frames if isinstance(df.index, pd.DatetimeIndex))
+    max_dt = max(pd.Timestamp(df.index.max()) for df in valid_frames if isinstance(df.index, pd.DatetimeIndex))
+    start_date = (pd.Timestamp(min_dt).normalize() - pd.Timedelta(days=max(90, int(lookback_days) * 2))).strftime("%Y-%m-%d")
+    end_date = pd.Timestamp(max_dt).normalize().strftime("%Y-%m-%d")
+    active_version_id = _resolve_active_market_env_version_id()
+    if active_version_id:
+        cached_frame, cache_diag = load_market_env_daily_facts_frame(
+            index_symbol=str(index_symbol),
+            model_version_id=str(active_version_id),
+            lookback_days=int(lookback_days),
+            required_start_date=str(start_date),
+            required_end_date=str(end_date),
+        )
+        if not cached_frame.empty:
+            return cached_frame, {
+                "cache_source": "market_env_daily_facts",
+                "model_version_id": str(active_version_id),
+                "index_symbol": str(index_symbol),
+                "range_start": str(start_date),
+                "range_end": str(end_date),
+                "feature_rows_built": int(len(cached_frame)),
+                "feature_trade_date_min": str(cached_frame.index.min().date()) if len(cached_frame.index) else "",
+                "feature_trade_date_max": str(cached_frame.index.max().date()) if len(cached_frame.index) else "",
+                **dict(cache_diag),
+            }
+    idx = data_manager.load_index_data(
+        str(index_symbol),
+        start_date=str(start_date),
+        end_date=str(end_date),
+        with_indicators=False,
+    )
+    if idx is None or getattr(idx, "empty", True):
+        return pd.DataFrame(), {
+            "reason": "index_data_missing",
+            "index_symbol": str(index_symbol),
+            "range_start": str(start_date),
+            "range_end": str(end_date),
+        }
+    frame, frame_diag = _build_market_env_feature_frame(
+        index_df=idx,
+        market_env_service=market_env_service,
+        lookback_days=int(lookback_days),
+    )
+    if frame.empty:
+        return frame, {
+            "reason": "market_env_frame_empty",
+            "index_symbol": str(index_symbol),
+            "range_start": str(start_date),
+            "range_end": str(end_date),
+            "index_rows_loaded": int(len(idx)),
+            **dict(frame_diag),
+        }
+    return frame, {
+        "cache_source": "recomputed_runtime",
+        "index_symbol": str(index_symbol),
+        "range_start": str(start_date),
+        "range_end": str(end_date),
+        "index_rows_loaded": int(len(idx)),
+        "feature_rows_built": int(len(frame)),
+        "feature_trade_date_min": str(frame.index.min().date()) if len(frame.index) else "",
+        "feature_trade_date_max": str(frame.index.max().date()) if len(frame.index) else "",
+        **dict(frame_diag),
+    }

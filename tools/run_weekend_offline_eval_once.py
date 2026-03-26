@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import uuid
 from pathlib import Path
@@ -29,6 +30,19 @@ def _safe_read_json(path: Path) -> dict[str, Any] | None:
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--auto-ack-paper-auto-evolution",
+        action="store_true",
+        help="若 paper_auto_evolution 产物为 awaiting_manual_ack，则自动写入 ack 并再次触发一次 apply（仅 paper；不影响生产语义）。",
+    )
+    ap.add_argument(
+        "--ack-note",
+        default="ack by operator (weekend offline eval manual run)",
+        help="写入 manual_review_ack.json 的备注（facts-only 审计信息）。",
+    )
+    args = ap.parse_args()
+
     from share.types.business.data_types import DataUpdateTaskType
     from zinfra.base.audit import generate_trace_id
     from zservices.jobs.data_update_scheduler import DataUpdateScheduler, DataUpdateSchedulerConfig, DataUpdateTask, TaskPriority
@@ -42,7 +56,7 @@ def main() -> int:
         metadata={
             # Ensure it runs even if last window_end already exists.
             "force_rerun": True,
-            # Tag as scheduled so weekly-only auto-apply paths run (paper_auto_evolution / paper_autogen_promotion).
+            # Tag as scheduled so weekly-only auto-apply paths run.
             "schedule_job_id": "trading_plan_offline_eval",
         },
     )
@@ -57,8 +71,6 @@ def main() -> int:
         "offline_eval": Path("runtime_data") / "trading_plan_offline_eval_last.json",
         "promotion_evidence": Path("runtime_data") / "promotion_evidence_last.json",
         "paper_auto_evolution": Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json",
-        "paper_autogen_promotion": Path("runtime_data") / "paper_active" / "paper_autogen_promotion_last.json",
-        "paper_trader_model_overrides": Path("runtime_data") / "paper_active" / "trader_model_overrides.json",
     }
     for k, p in paths.items():
         path_s = str(p).replace("\\", "/")
@@ -72,12 +84,42 @@ def main() -> int:
                 )
             elif k == "promotion_evidence":
                 rec = obj.get("recommendation") if isinstance(obj.get("recommendation"), dict) else {}
-                ap = obj.get("autogen_preview_recommendation") if isinstance(obj.get("autogen_preview_recommendation"), dict) else {}
-                print(
-                    f"artifact.{k}.decision={rec.get('decision')} status={rec.get('status')}; autogen_preview_decision={ap.get('decision')} autogen_preview_status={ap.get('status')}"
-                )
+                print(f"artifact.{k}.decision={rec.get('decision')} status={rec.get('status')}")
             else:
                 print(f"artifact.{k}.decision={obj.get('decision')} status={obj.get('status')} reason={obj.get('reason')}")
+
+    # Optional: auto-ack paper_auto_evolution and re-apply once (paper-only).
+    if bool(args.auto_ack_paper_auto_evolution):
+        try:
+            from zservices.governance.manual_review_ack_service import acknowledge
+            from zservices.trading.paper_auto_evolution_service import maybe_apply_paper_auto_evolution
+
+            evo_p = paths.get("paper_auto_evolution")
+            evo = _safe_read_json(evo_p) if isinstance(evo_p, Path) else None
+            mr = evo.get("manual_review") if isinstance(evo, dict) and isinstance(evo.get("manual_review"), dict) else {}
+            item_id = str(mr.get("item_id") or "").strip()
+            acked = bool(mr.get("acked")) if mr else False
+            reason = str((evo.get("decision") or {}).get("reason") or "") if isinstance(evo, dict) else ""
+
+            if item_id and (not acked) and ("awaiting_manual_ack" in reason):
+                ok_ack = bool(
+                    acknowledge(
+                        item_id=item_id,
+                        note=str(args.ack_note or ""),
+                        source="tools.run_weekend_offline_eval_once",
+                    )
+                )
+                print(f"paper_auto_evolution.auto_ack.ok={ok_ack} item_id={item_id}")
+                # Re-run apply (same window_end is allowed if last_dec.apply was False).
+                ae2 = maybe_apply_paper_auto_evolution(write=True)
+                print(f"paper_auto_evolution.reapply.status={ae2.get('status')} decision={ae2.get('decision')}")
+            else:
+                print(
+                    "paper_auto_evolution.auto_ack.skip"
+                    f" item_id={item_id!r} acked={acked} decision_reason={reason!r}"
+                )
+        except Exception as exc:
+            print(f"paper_auto_evolution.auto_ack.error={exc!r}")
 
     # Print the task metadata summary (may include nested diagnostics and paths).
     try:

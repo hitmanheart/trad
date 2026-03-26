@@ -15,20 +15,44 @@ import pandas as pd
 
 
 class _FakeEngine:
-    def run_backtest(self, cfg, strategy_instance):  # noqa: ANN001
-        _ = (cfg, strategy_instance)
-        # Minimal portfolio history for compute_basic_metrics().
-        return {
-            "start_date": "2026-01-08",
-            "end_date": "2026-01-08",
-            "universe": ["000001.SZ"],
-            "daily_returns": [0.01],
-            "portfolio_history": [
+    def evaluate(self, req):  # noqa: ANN001
+        # Minimal EvaluationResponse payload for compute_basic_metrics() and raw facts extraction.
+        from share.contracts.evaluation_contracts import EvaluationResponse, EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+        _ = req
+        pm = PerformanceMetrics(
+            # Contract says +1%, even if portfolio history implies something else.
+            total_return=0.01,
+            sharpe_ratio=0.0,
+            volatility=0.0,
+            max_drawdown=0.0,
+            total_trades=1,
+        )
+        res = EvaluationResult(
+            evaluator_type=req.config.evaluator_type,
+            evaluation_mode=req.config.evaluation_mode,
+            symbol=str(req.config.symbol or ""),
+            start_date=str(req.config.start_date or ""),
+            end_date=str(req.config.end_date or ""),
+            success=True,
+            performance_metrics=pm,
+            portfolio_history=[
                 {"portfolio_value": 100000.0},
-                {"portfolio_value": 101000.0},
+                # If compute_basic_metrics mistakenly re-derives from portfolio, it would output +50%.
+                {"portfolio_value": 150000.0},
             ],
-            "trade_history": [{"symbol": "000001.SZ", "action": "buy"}],
-        }
+            trade_history=[{"symbol": "000001.SZ", "action": "buy"}],
+            metadata={
+                "engine_facts": {
+                    "start_date": "2026-01-08",
+                    "end_date": "2026-01-08",
+                    "universe": ["000001.SZ"],
+                    "daily_returns": [0.01],
+                }
+            },
+        )
+        return EvaluationResponse(result=res)
 
 
 class _FakeCal:
@@ -105,7 +129,7 @@ def test_trade_gate_offline_compare_prefers_prefix_latest_with_signals(tmp_path,
     monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "trade_gate_offline_compare_history")
     monkeypatch.setattr(m, "A_POST_SIGNAL_HISTORY_DIR", tmp_path / "a_post_hist")
     monkeypatch.setattr(m, "B_PRE_EXEC_HISTORY_DIR", tmp_path / "b_pre_hist")
-    monkeypatch.setattr(m, "RealDailyBacktestEngine", lambda: _FakeEngine())
+    monkeypatch.setattr(m, "UnifiedTrainingEvaluator", lambda: _FakeEngine())
     monkeypatch.setattr(m, "get_calendar_service", lambda: _FakeCal())
 
     m.A_POST_SIGNAL_HISTORY_DIR.mkdir(parents=True, exist_ok=True)
@@ -156,3 +180,7 @@ def test_trade_gate_offline_compare_prefers_prefix_latest_with_signals(tmp_path,
     ew = report.get("evaluation_window") or {}
     assert ew.get("end_date") == as_of
     assert (ew.get("meta") or {}).get("adjusted") is True
+
+    # Convergence-2: evidence metrics must prefer PerformanceMetrics over portfolio re-derivation.
+    base_metrics = (report.get("baseline") or {}).get("metrics") or {}
+    assert abs(float(base_metrics.get("total_return") or 0.0) - 0.01) < 1e-12

@@ -1,0 +1,1978 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/run_rl_training_from_schedule.py
+文件名：run_rl_training_from_schedule.py
+文件职责：
+- 读取 `config/training_schedule.json`，按其中的训练配置顺序执行 trader RL 训练（facts-only）。
+- 目标：减少手工复制粘贴导致的参数漂移/脑裂，并为长跑提供统一的 trace_id / 证据落盘路径。
+
+设计约束：
+- facts-only：只写 runtime_data/ 下训练产物与 runtime_data/tmp/ 下进度/回执；不改变生产交易语义。
+- 不触网：只读本地 SSOT（OHLCV + 日历等）。
+"""
+
+from __future__ import annotations
+
+# Phase 1 diagnostics (facts-only):
+# - per-trader: each `runtime_data/training_runs/<run_id>/manifest.json` contains
+#   `metadata.reward_decomposition_report` (computed in rl_training_runtime)
+# - cross-trader: `runtime_data/tmp/rl_training_homogeneity/<batch_id>.json` and
+#   `runtime_data/tmp/rl_training_homogeneity_last.json`; each manifest includes
+#   `metadata.homogeneity_report` pointing back to the batch file.
+
+import argparse
+import json
+import math
+import os
+import time
+import uuid
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from tools.rl_formal_batch_runner import ResidualTrainingProcessesError, run_trader_batches
+from zinfra.utils.process_lock import try_acquire_process_lock
+from zinfra.utils.run_receipts import best_effort_write_run_receipt
+from zservices.training.training_activity_runtime import (
+    remove_active_training_task,
+    upsert_active_training_task,
+)
+from zservices.training.rl_training_runtime import (
+    _build_training_repeat_plan,
+    _summarize_training_repeat_results,
+    run_scheduled_trader_rl_training_job,
+)
+from zservices.training.rl_training_runtime_schedule import (
+    build_continue_overrides_from_candidate_reports,
+    build_repeat_candidate_report_from_training_result,
+    build_repeat_search_reuse_diagnostics,
+    build_repeat_search_signature,
+    merge_best_repeat_candidate_reports,
+)
+
+
+_DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
+_OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate", "sac_candidate"}
+_ROLE_CONTRACT_FIELDS: dict[str, dict[str, str]] = {
+    "stable": {
+        "role_contract_version": "stable_incumbent_v1",
+        "role_identity": "基于历史冠军续训的稳健主线 trader",
+    },
+    "trend": {
+        "role_contract_version": "trend_continuation_v1",
+        "role_identity": "追求趋势延续与持续盈利提升的主赚钱 trader",
+    },
+    "opportunistic": {
+        "role_contract_version": "controlled_offensive_v1",
+        "role_identity": "在更高弹性标的上进攻、但必须控制回撤尾部的受控进攻型 trader",
+    },
+    "explorer": {
+        "role_contract_version": "explorer_discovery_v1",
+        "role_identity": "负责探索新机会边界、避免简单复制 trend 的探索型 trader",
+    },
+}
+
+
+def _build_trader_lock_paths(traders: list[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for tt in _normalized_trader_list(traders):
+        out[str(tt)] = f"runtime_data/tmp/locks/rl_training_batch__{tt}.lock"
+    return out
+
+
+def _acquire_trader_locks(*, traders: list[str]) -> tuple[list[Any], dict[str, str], str | None]:
+    acquired: list[Any] = []
+    lock_paths = _build_trader_lock_paths(traders)
+    busy_trader: str | None = None
+    try:
+        for tt in sorted(lock_paths):
+            path = str(lock_paths.get(tt) or "").strip()
+            if not path:
+                continue
+            lock = try_acquire_process_lock(path=path)
+            if lock is None:
+                busy_trader = str(tt)
+                break
+            acquired.append(lock)
+        if busy_trader:
+            for lock in reversed(acquired):
+                try:
+                    lock.release()
+                except Exception:
+                    pass
+            return [], lock_paths, busy_trader
+        return acquired, lock_paths, None
+    except Exception:
+        for lock in reversed(acquired):
+            try:
+                lock.release()
+            except Exception:
+                pass
+        raise
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(obj, dict):
+        raise ValueError(f"expected dict json: {path}")
+    return obj
+
+
+def _role_contract_fields_for_trader(trader_type: str) -> dict[str, str]:
+    tt = str(trader_type or "").strip().lower()
+    node = _ROLE_CONTRACT_FIELDS.get(tt)
+    if isinstance(node, dict):
+        return dict(node)
+    return {
+        "role_contract_version": "unknown_role_contract_v1",
+        "role_identity": f"{tt or 'unknown'} trader role contract not explicitly registered",
+    }
+
+
+def _extract_schedule_meta(sched: dict[str, Any]) -> dict[str, Any]:
+    node = sched.get("__schedule_meta__") if isinstance(sched, dict) else {}
+    return dict(node) if isinstance(node, dict) else {}
+
+
+def _schedule_requires_explicit_allow(*, sched_path: Path, sched: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+    path_s = str(sched_path.as_posix())
+    meta = _extract_schedule_meta(sched)
+    is_tmp_schedule = path_s.startswith("runtime_data/tmp/")
+    diagnostic_only = bool(meta.get("diagnostic_only"))
+    warning_flags = {
+        "tmp_runtime_schedule": bool(is_tmp_schedule),
+        "diagnostic_only": bool(diagnostic_only),
+        "diagnostic_kind": str(meta.get("diagnostic_kind") or ""),
+        "do_not_use_for_regular_weekly_training": bool(meta.get("do_not_use_for_regular_weekly_training")),
+    }
+    return bool(is_tmp_schedule or diagnostic_only), warning_flags
+
+
+def _split_csv(s: str) -> list[str]:
+    out: list[str] = []
+    for x in str(s or "").split(","):
+        v = x.strip()
+        if v:
+            out.append(v)
+    return out
+
+
+def _normalized_trader_list(traders: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in traders:
+        tt = str(item or "").strip()
+        if not tt or tt in seen:
+            continue
+        seen.add(tt)
+        out.append(tt)
+    return out
+
+
+def _normalize_optimization_lane(raw: Any) -> str:
+    lane = str(raw or "").strip().lower()
+    if lane in _OPTIMIZATION_LANES:
+        return lane
+    return "baseline"
+
+
+def _selected_schedule_lanes(*, sched: dict[str, Any], traders: list[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for tt in _normalized_trader_list(traders):
+        cfg = sched.get(tt, {})
+        cfg = cfg if isinstance(cfg, dict) else {}
+        out[str(tt)] = _normalize_optimization_lane(cfg.get("optimization_lane"))
+    return out
+
+
+def _selected_shadow_reset_enabled_traders(*, sched: dict[str, Any], traders: list[str]) -> list[str]:
+    out: list[str] = []
+    for tt in _normalized_trader_list(traders):
+        cfg = sched.get(tt, {})
+        cfg = cfg if isinstance(cfg, dict) else {}
+        if bool(cfg.get("shadow_reset_enabled", False)):
+            out.append(str(tt))
+    return out
+
+
+def _schedule_allows_shadow_reset_diagnostic(*, sched: dict[str, Any]) -> bool:
+    meta = _extract_schedule_meta(sched)
+    return bool(meta.get("diagnostic_only")) and bool(meta.get("shadow_reset_diagnostic_allowed")) and str(
+        meta.get("diagnostic_kind") or ""
+    ) == "shadow_reset_diagnostic"
+
+
+def _validate_selected_schedule_entries_for_mode(
+    *,
+    sched: dict[str, Any],
+    traders: list[str],
+    mode: str,
+    dry_run: bool,
+) -> None:
+    lane_by_trader = _selected_schedule_lanes(sched=sched, traders=traders)
+    shadow_reset_enabled_traders = _selected_shadow_reset_enabled_traders(sched=sched, traders=traders)
+    reward_candidate_traders = sorted(
+        str(tt) for tt, lane in lane_by_trader.items() if str(lane) == "reward_candidate"
+    )
+    if shadow_reset_enabled_traders and not _schedule_allows_shadow_reset_diagnostic(sched=sched):
+        joined = ",".join(shadow_reset_enabled_traders)
+        raise ValueError(
+            "shadow_reset_requires_explicit_diagnostic_tool:"
+            f" traders={joined}; regular formal/high_budget lanes must not auto-enter shadow reset; "
+            "use tools/run_rl_shadow_reset_diagnostic.py to run observation-only reset diagnostics"
+        )
+    if reward_candidate_traders and str(mode) != "regression" and not bool(dry_run):
+        joined = ",".join(reward_candidate_traders)
+        raise ValueError(
+            "reward_candidate_requires_regression_mode:"
+            f" traders={joined}; use --mode regression, because reward changes must "
+            "first go through smoke+formal regression evidence instead of direct formal/smoke runs"
+        )
+
+
+def _regression_baseline_file_name(traders: list[str]) -> str:
+    normalized = _normalized_trader_list(traders)
+    suffix = "__".join(normalized) if normalized else "all"
+    return f"baseline__{suffix}.json"
+
+
+def _baseline_trader_types_match(payload: dict[str, Any] | None, traders: list[str]) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    baseline_traders = payload.get("trader_types") if isinstance(payload.get("trader_types"), list) else []
+    return set(str(x).strip() for x in baseline_traders if str(x).strip()) == set(_normalized_trader_list(traders))
+
+
+def _resolve_regression_baseline_path(*, requested_path: str, reg_dir: Path, traders: list[str]) -> Path:
+    raw = str(requested_path or "").strip()
+    if raw:
+        return Path(raw)
+    legacy = reg_dir / "baseline.json"
+    if legacy.exists():
+        try:
+            if _baseline_trader_types_match(_read_json(legacy), traders):
+                return legacy
+        except Exception:
+            pass
+    return reg_dir / _regression_baseline_file_name(traders)
+
+
+def _parse_reuse_selection_mapping(raw: str, traders: list[str]) -> dict[str, str]:
+    s = str(raw or "").strip()
+    if not s:
+        return {}
+    items = [x.strip() for x in s.split(",") if x.strip()]
+    if not items:
+        return {}
+    out: dict[str, str] = {}
+    if all("=" in item for item in items):
+        for item in items:
+            left, right = item.split("=", 1)
+            tt = str(left).strip()
+            run_id = str(right).strip()
+            if tt and run_id:
+                out[tt] = run_id
+        return out
+    if len(traders) != 1:
+        raise ValueError("reuse_selection_from_run_id_requires_single_trader_or_mapping")
+    return {str(traders[0]): items[0]}
+
+
+def _parse_run_id_mapping(raw: str, traders: list[str], *, arg_name: str) -> dict[str, str]:
+    s = str(raw or "").strip()
+    if not s:
+        return {}
+    items = [x.strip() for x in s.split(",") if x.strip()]
+    if not items:
+        return {}
+    out: dict[str, str] = {}
+    if all("=" in item for item in items):
+        for item in items:
+            left, right = item.split("=", 1)
+            tt = str(left).strip()
+            run_id = str(right).strip()
+            if tt and run_id:
+                out[tt] = run_id
+        return out
+    if len(traders) != 1:
+        raise ValueError(f"{arg_name}_requires_single_trader_or_mapping")
+    return {str(traders[0]): items[0]}
+
+
+def _build_selection_reuse_summary_line(*, run_id: str) -> str:
+    rid = str(run_id or "").strip()
+    if not rid:
+        return "选股池=独立采样"
+    return f"选股池=复用 run_id={rid}"
+
+
+def _latest_snapshot_trade_date_ymd_from_receipts(*, receipts_dir: Path) -> str | None:
+    """Best-effort: infer latest_trade_date from snapshot refresh receipts (facts-only)."""
+    try:
+        if not receipts_dir.exists():
+            return None
+        cands = sorted(receipts_dir.glob("*__trad_data_unified_snapshot_refresh__*__finish__*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for p in cands[:10]:
+            obj = json.loads(p.read_text(encoding="utf-8"))
+            payload = obj.get("payload") if isinstance(obj, dict) else None
+            if not isinstance(payload, dict):
+                continue
+            ymd = payload.get("latest_stock_daily_ymd")
+            if isinstance(ymd, int):
+                return f"{ymd:08d}"
+            if isinstance(ymd, str) and ymd.isdigit() and len(ymd) == 8:
+                return ymd
+    except Exception:
+        return None
+    return None
+
+
+def _ymd_to_iso(ymd: str) -> str | None:
+    s = str(ymd or "").strip()
+    if not (len(s) == 8 and s.isdigit()):
+        return None
+    return f"{s[:4]}-{s[4:6]}-{s[6:]}"
+
+
+def _safe_float(v: Any) -> float | None:
+    try:
+        if v is None:
+            return None
+        return float(v)
+    except Exception:
+        return None
+
+
+def _cosine_sim_3(a: dict[str, Any], b: dict[str, Any]) -> float | None:
+    """Cosine similarity for action_rates vectors (hold/buy/sell)."""
+    try:
+        va = [float(a.get("hold") or 0.0), float(a.get("buy") or 0.0), float(a.get("sell") or 0.0)]
+        vb = [float(b.get("hold") or 0.0), float(b.get("buy") or 0.0), float(b.get("sell") or 0.0)]
+        da = math.sqrt(sum(x * x for x in va))
+        db = math.sqrt(sum(x * x for x in vb))
+        if da <= 0.0 or db <= 0.0:
+            return None
+        return float(sum(x * y for x, y in zip(va, vb))) / float(da * db)
+    except Exception:
+        return None
+
+
+def _jaccard(sa: set[str], sb: set[str]) -> float | None:
+    if not sa and not sb:
+        return None
+    inter = len(sa & sb)
+    uni = len(sa | sb)
+    return float(inter) / float(uni) if uni > 0 else None
+
+
+def _topn_jaccard(symbols_a: list[str], symbols_b: list[str], topn: int) -> float | None:
+    limit = max(int(topn), 0)
+    sa = {str(s).strip() for s in list(symbols_a or [])[:limit] if str(s).strip()}
+    sb = {str(s).strip() for s in list(symbols_b or [])[:limit] if str(s).strip()}
+    return _jaccard(sa, sb)
+
+
+def _abs_diff(a: Any, b: Any) -> float | None:
+    fa = _safe_float(a)
+    fb = _safe_float(b)
+    if fa is None or fb is None:
+        return None
+    return abs(float(fa) - float(fb))
+
+
+def _host_path_from_container_path(p: str) -> Path:
+    s = str(p or "").strip()
+    if s.startswith("/app/"):
+        s = s[len("/app/") :]
+    return Path(s)
+
+
+def _load_selection_artifact_fine_symbols(manifest_path: str) -> list[str]:
+    mp = _host_path_from_container_path(manifest_path)
+    if not mp.exists():
+        return []
+    try:
+        manifest = _read_json(mp)
+    except Exception:
+        return []
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    meta = meta if isinstance(meta, dict) else {}
+    art_path_raw = str(meta.get("selection_artifact_path") or "").strip()
+    if not art_path_raw:
+        return []
+    art_path = _host_path_from_container_path(art_path_raw)
+    if not art_path.exists():
+        return []
+    try:
+        art = _read_json(art_path)
+    except Exception:
+        return []
+    fine_symbols = art.get("fine_symbols") if isinstance(art.get("fine_symbols"), list) else []
+    return [str(s).strip() for s in fine_symbols if str(s).strip()]
+
+
+def _extract_style_divergence_metrics_from_result(res: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "profitability_mean": None,
+        "risk_adjusted_return_mean": None,
+        "max_drawdown_mean": None,
+        "win_rate_mean": None,
+        "trade_win_rate_mean": None,
+        "turnover_cost_ratio": None,
+        "avg_target_position_ratio": None,
+        "avg_target_position_delta_abs": None,
+        "boundary_hit_rate": None,
+        "upper_boundary_hit_rate": None,
+        "lower_boundary_hit_rate": None,
+        "action_rates": {},
+        "symbols_traded": [],
+        "fine_symbols": [],
+        "manifest_path": str(res.get("manifest_path") or ""),
+        "behavior_profile": {},
+        "behavior_profile_summary_line": "",
+        "risk_response": {
+            "stop_loss_seen_count_total": None,
+            "stop_loss_de_risk_rate": None,
+            "stop_loss_adding_risk_rate": None,
+            "take_profit_seen_count_total": None,
+            "take_profit_de_risk_rate": None,
+            "take_profit_adding_risk_rate": None,
+        },
+    }
+    m = res.get("metrics") if isinstance(res.get("metrics"), dict) else {}
+    evalm = m.get("eval") if isinstance(m.get("eval"), dict) else {}
+    out["profitability_mean"] = _safe_float(evalm.get("profitability_mean"))
+    out["risk_adjusted_return_mean"] = _safe_float(evalm.get("risk_adjusted_return_mean"))
+    out["max_drawdown_mean"] = _safe_float(evalm.get("max_drawdown_mean"))
+    out["win_rate_mean"] = _safe_float(evalm.get("win_rate_mean"))
+    out["trade_win_rate_mean"] = _safe_float(evalm.get("trade_win_rate_mean"))
+    out["turnover_cost_ratio"] = _safe_float(evalm.get("turnover_cost_ratio"))
+    ad = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
+    ar = ad.get("action_rates") if isinstance(ad.get("action_rates"), dict) else {}
+    out["action_rates"] = dict(ar)
+    symd = ad.get("symbol_diagnostics") if isinstance(ad.get("symbol_diagnostics"), dict) else {}
+    syms_traded = symd.get("symbols_traded") if isinstance(symd.get("symbols_traded"), list) else []
+    out["symbols_traded"] = sorted({str(s).strip() for s in syms_traded if str(s).strip()})
+    action_space_summary = ad.get("action_space_summary") if isinstance(ad.get("action_space_summary"), dict) else {}
+    continuous_usage = (
+        action_space_summary.get("continuous_action_usage")
+        if isinstance(action_space_summary.get("continuous_action_usage"), dict)
+        else {}
+    )
+    out["avg_target_position_ratio"] = _safe_float(
+        continuous_usage.get("avg_target_position_ratio")
+        if continuous_usage
+        else evalm.get("avg_target_position_ratio")
+    )
+    out["avg_target_position_delta_abs"] = _safe_float(action_space_summary.get("avg_target_position_delta_abs"))
+    out["boundary_hit_rate"] = _safe_float(action_space_summary.get("boundary_hit_rate"))
+    out["upper_boundary_hit_rate"] = _safe_float(action_space_summary.get("upper_boundary_hit_rate"))
+    out["lower_boundary_hit_rate"] = _safe_float(action_space_summary.get("lower_boundary_hit_rate"))
+    risk_response = (
+        evalm.get("risk_response_diagnostics")
+        if isinstance(evalm.get("risk_response_diagnostics"), dict)
+        else {}
+    )
+    by_signal = risk_response.get("by_signal") if isinstance(risk_response.get("by_signal"), dict) else {}
+    stop_loss = by_signal.get("stop_loss") if isinstance(by_signal.get("stop_loss"), dict) else {}
+    take_profit = by_signal.get("take_profit") if isinstance(by_signal.get("take_profit"), dict) else {}
+    out["risk_response"] = {
+        "stop_loss_seen_count_total": stop_loss.get("seen_count_total"),
+        "stop_loss_de_risk_rate": _safe_float(stop_loss.get("de_risk_rate")),
+        "stop_loss_adding_risk_rate": _safe_float(stop_loss.get("adding_risk_rate")),
+        "take_profit_seen_count_total": take_profit.get("seen_count_total"),
+        "take_profit_de_risk_rate": _safe_float(take_profit.get("de_risk_rate")),
+        "take_profit_adding_risk_rate": _safe_float(take_profit.get("adding_risk_rate")),
+    }
+    out["fine_symbols"] = _load_selection_artifact_fine_symbols(str(out["manifest_path"]))
+    out["behavior_profile"] = _build_behavior_profile_from_style_metrics(out)
+    out["behavior_profile_summary_line"] = _build_behavior_profile_summary_line(out["behavior_profile"])
+    return out
+
+
+def _build_behavior_profile_from_style_metrics(metrics: dict[str, Any]) -> dict[str, Any]:
+    action_rates = metrics.get("action_rates") if isinstance(metrics.get("action_rates"), dict) else {}
+    hold_rate = _safe_float(action_rates.get("hold")) or 0.0
+    buy_rate = _safe_float(action_rates.get("buy")) or 0.0
+    sell_rate = _safe_float(action_rates.get("sell")) or 0.0
+    avg_pos = _safe_float(metrics.get("avg_target_position_ratio")) or 0.0
+    avg_delta = _safe_float(metrics.get("avg_target_position_delta_abs")) or 0.0
+    upper_hit = _safe_float(metrics.get("upper_boundary_hit_rate")) or 0.0
+    stop_loss_derisk = _safe_float(((metrics.get("risk_response") or {}).get("stop_loss_de_risk_rate"))) or 0.0
+    take_profit_derisk = _safe_float(((metrics.get("risk_response") or {}).get("take_profit_de_risk_rate"))) or 0.0
+    take_profit_add = _safe_float(((metrics.get("risk_response") or {}).get("take_profit_adding_risk_rate"))) or 0.0
+
+    if buy_rate >= 0.42 and avg_delta >= 0.09:
+        entry_mode = "主动进攻"
+    elif hold_rate >= 0.48 and buy_rate <= 0.28:
+        entry_mode = "耐心等待"
+    else:
+        entry_mode = "均衡出手"
+
+    if hold_rate >= 0.45:
+        holding_mode = "耐心持有"
+    elif hold_rate <= 0.32 and sell_rate >= 0.18:
+        holding_mode = "主动轮动"
+    else:
+        holding_mode = "均衡持有"
+
+    if upper_hit >= 0.35 or avg_pos >= 0.17:
+        sizing_mode = "高仓位冲击"
+    elif avg_pos <= 0.12:
+        sizing_mode = "轻仓试探"
+    else:
+        sizing_mode = "中性仓位"
+
+    if stop_loss_derisk >= 0.60:
+        stop_loss_mode = "止损快降风险"
+    elif stop_loss_derisk <= 0.30:
+        stop_loss_mode = "止损降风险偏慢"
+    else:
+        stop_loss_mode = "止损降风险中性"
+
+    if take_profit_add >= 0.15:
+        take_profit_mode = "顺风敢加风险"
+    elif take_profit_derisk >= 0.50:
+        take_profit_mode = "顺风先锁利润"
+    else:
+        take_profit_mode = "顺风持平推进"
+
+    return {
+        "entry_mode": entry_mode,
+        "holding_mode": holding_mode,
+        "sizing_mode": sizing_mode,
+        "stop_loss_mode": stop_loss_mode,
+        "take_profit_mode": take_profit_mode,
+    }
+
+
+def _build_behavior_profile_summary_line(profile: dict[str, Any]) -> str:
+    if not isinstance(profile, dict) or not profile:
+        return ""
+    parts = [
+        str(profile.get("entry_mode") or "").strip(),
+        str(profile.get("holding_mode") or "").strip(),
+        str(profile.get("sizing_mode") or "").strip(),
+        str(profile.get("stop_loss_mode") or "").strip(),
+        str(profile.get("take_profit_mode") or "").strip(),
+    ]
+    parts = [p for p in parts if p]
+    return "｜".join(parts)
+
+
+def _build_style_divergence_report(
+    *,
+    batch_id: str,
+    mode: str,
+    as_of_date: str,
+    results_by_trader_type: dict[str, Any],
+) -> dict[str, Any]:
+    by_tt: dict[str, dict[str, Any]] = {}
+    for tt, node in (results_by_trader_type or {}).items():
+        if not isinstance(node, dict) or node.get("status") != "done":
+            continue
+        result = node.get("result") if isinstance(node.get("result"), dict) else {}
+        role_fields = _role_contract_fields_for_trader(str(tt))
+        metrics = _extract_style_divergence_metrics_from_result(result if isinstance(result, dict) else {})
+        metrics.update(role_fields)
+        by_tt[str(tt)] = metrics
+
+    pairs: list[dict[str, Any]] = []
+    tts = sorted(by_tt.keys())
+    for i, a in enumerate(tts):
+        for b in tts[i + 1 :]:
+            ar_a = (by_tt.get(a) or {}).get("action_rates") or {}
+            ar_b = (by_tt.get(b) or {}).get("action_rates") or {}
+            sa = set((by_tt.get(a) or {}).get("symbols_traded") or [])
+            sb = set((by_tt.get(b) or {}).get("symbols_traded") or [])
+            fa = set((by_tt.get(a) or {}).get("fine_symbols") or [])
+            fb = set((by_tt.get(b) or {}).get("fine_symbols") or [])
+            pairs.append(
+                {
+                    "trader_a": str(a),
+                    "trader_b": str(b),
+                    "a": str(a),
+                    "b": str(b),
+                    "action_rates_cosine": _cosine_sim_3(ar_a, ar_b),
+                    "symbols_traded_jaccard": _jaccard(sa, sb),
+                    "fine_symbols_jaccard": _jaccard(fa, fb),
+                    "fine_top20_jaccard": _topn_jaccard(
+                        (by_tt.get(a) or {}).get("fine_symbols") or [],
+                        (by_tt.get(b) or {}).get("fine_symbols") or [],
+                        20,
+                    ),
+                    "fine_top50_jaccard": _topn_jaccard(
+                        (by_tt.get(a) or {}).get("fine_symbols") or [],
+                        (by_tt.get(b) or {}).get("fine_symbols") or [],
+                        50,
+                    ),
+                    "fine_top100_jaccard": _topn_jaccard(
+                        (by_tt.get(a) or {}).get("fine_symbols") or [],
+                        (by_tt.get(b) or {}).get("fine_symbols") or [],
+                        100,
+                    ),
+                    "profitability_diff": _abs_diff(
+                        (by_tt.get(a) or {}).get("profitability_mean"),
+                        (by_tt.get(b) or {}).get("profitability_mean"),
+                    ),
+                    "max_drawdown_diff": _abs_diff(
+                        (by_tt.get(a) or {}).get("max_drawdown_mean"),
+                        (by_tt.get(b) or {}).get("max_drawdown_mean"),
+                    ),
+                    "turnover_cost_ratio_diff": _abs_diff(
+                        (by_tt.get(a) or {}).get("turnover_cost_ratio"),
+                        (by_tt.get(b) or {}).get("turnover_cost_ratio"),
+                    ),
+                    "trade_win_rate_diff": _abs_diff(
+                        (by_tt.get(a) or {}).get("trade_win_rate_mean"),
+                        (by_tt.get(b) or {}).get("trade_win_rate_mean"),
+                    ),
+                    "avg_target_position_ratio_diff": _abs_diff(
+                        (by_tt.get(a) or {}).get("avg_target_position_ratio"),
+                        (by_tt.get(b) or {}).get("avg_target_position_ratio"),
+                    ),
+                    "stop_loss_de_risk_rate_diff": _abs_diff(
+                        (((by_tt.get(a) or {}).get("risk_response") or {}).get("stop_loss_de_risk_rate")),
+                        (((by_tt.get(b) or {}).get("risk_response") or {}).get("stop_loss_de_risk_rate")),
+                    ),
+                    "stop_loss_adding_risk_rate_diff": _abs_diff(
+                        (((by_tt.get(a) or {}).get("risk_response") or {}).get("stop_loss_adding_risk_rate")),
+                        (((by_tt.get(b) or {}).get("risk_response") or {}).get("stop_loss_adding_risk_rate")),
+                    ),
+                    "take_profit_de_risk_rate_diff": _abs_diff(
+                        (((by_tt.get(a) or {}).get("risk_response") or {}).get("take_profit_de_risk_rate")),
+                        (((by_tt.get(b) or {}).get("risk_response") or {}).get("take_profit_de_risk_rate")),
+                    ),
+                    "take_profit_adding_risk_rate_diff": _abs_diff(
+                        (((by_tt.get(a) or {}).get("risk_response") or {}).get("take_profit_adding_risk_rate")),
+                        (((by_tt.get(b) or {}).get("risk_response") or {}).get("take_profit_adding_risk_rate")),
+                    ),
+                }
+            )
+
+    report = {
+        "report_kind": "rl_trader_style_divergence",
+        "facts_only": True,
+        "computed_at_utc": None,
+        "batch_id": str(batch_id),
+        "mode": str(mode),
+        "as_of_date": str(as_of_date),
+        "traders": tts,
+        "by_trader": by_tt,
+        "pairwise": pairs,
+        "summary": {},
+        "limits": {
+            "note": "facts-only：风格分化报告只复用现有训练结果，不额外发明买卖规则。",
+        },
+    }
+    try:
+        def _summary_block(key: str) -> dict[str, Any] | None:
+            vals = [float(p.get(key)) for p in pairs if isinstance(p, dict) and isinstance(p.get(key), (int, float))]
+            if not vals:
+                return None
+            return {
+                "n_pairs": int(len(vals)),
+                "avg": float(sum(vals) / float(len(vals))),
+                "min": float(min(vals)),
+                "max": float(max(vals)),
+            }
+
+        for key in (
+            "action_rates_cosine",
+            "symbols_traded_jaccard",
+            "fine_symbols_jaccard",
+            "fine_top20_jaccard",
+            "fine_top50_jaccard",
+            "fine_top100_jaccard",
+            "profitability_diff",
+            "max_drawdown_diff",
+            "turnover_cost_ratio_diff",
+            "trade_win_rate_diff",
+            "avg_target_position_ratio_diff",
+            "stop_loss_de_risk_rate_diff",
+            "stop_loss_adding_risk_rate_diff",
+            "take_profit_de_risk_rate_diff",
+            "take_profit_adding_risk_rate_diff",
+        ):
+            block = _summary_block(key)
+            if block is not None:
+                report["summary"][str(key)] = block
+        avg_cos = None
+        avg_symbol_jaccard = None
+        if "action_rates_cosine" in report["summary"]:
+            report["avg_cosine_similarity"] = report["summary"]["action_rates_cosine"]["avg"]
+            report["min_cosine_similarity"] = report["summary"]["action_rates_cosine"]["min"]
+            report["max_cosine_similarity"] = report["summary"]["action_rates_cosine"]["max"]
+            avg_cos = _safe_float(report["summary"]["action_rates_cosine"]["avg"])
+        if "symbols_traded_jaccard" in report["summary"]:
+            avg_symbol_jaccard = _safe_float(report["summary"]["symbols_traded_jaccard"]["avg"])
+
+        critical_reasons: list[str] = []
+        warning_reasons: list[str] = []
+        if isinstance(avg_cos, (int, float)) and float(avg_cos) >= 0.97:
+            critical_reasons.append(f"avg_action_rates_cosine_high:{float(avg_cos):.4f}")
+        elif isinstance(avg_cos, (int, float)) and float(avg_cos) >= 0.94:
+            warning_reasons.append(f"avg_action_rates_cosine_elevated:{float(avg_cos):.4f}")
+
+        if isinstance(avg_symbol_jaccard, (int, float)) and float(avg_symbol_jaccard) >= 0.95:
+            critical_reasons.append(f"avg_symbols_traded_overlap_high:{float(avg_symbol_jaccard):.4f}")
+        elif isinstance(avg_symbol_jaccard, (int, float)) and float(avg_symbol_jaccard) >= 0.85:
+            warning_reasons.append(f"avg_symbols_traded_overlap_elevated:{float(avg_symbol_jaccard):.4f}")
+
+        for pair in pairs:
+            if not isinstance(pair, dict):
+                continue
+            pair_name = f"{pair.get('a')}-{pair.get('b')}"
+            pair_cos = _safe_float(pair.get("action_rates_cosine"))
+            pair_symbol_overlap = _safe_float(pair.get("symbols_traded_jaccard"))
+            if (
+                isinstance(pair_cos, (int, float))
+                and isinstance(pair_symbol_overlap, (int, float))
+                and float(pair_cos) >= 0.995
+                and float(pair_symbol_overlap) >= 0.95
+            ):
+                critical_reasons.append(
+                    f"pairwise_behavior_overlap_critical:{pair_name}:{float(pair_cos):.4f}/{float(pair_symbol_overlap):.4f}"
+                )
+            elif (
+                isinstance(pair_cos, (int, float))
+                and isinstance(pair_symbol_overlap, (int, float))
+                and float(pair_cos) >= 0.98
+                and float(pair_symbol_overlap) >= 0.85
+            ):
+                warning_reasons.append(
+                    f"pairwise_behavior_overlap_warning:{pair_name}:{float(pair_cos):.4f}/{float(pair_symbol_overlap):.4f}"
+                )
+
+        alert_level = "ok"
+        alert_reasons: list[str] = []
+        if critical_reasons:
+            alert_level = "critical"
+            alert_reasons = critical_reasons
+        elif warning_reasons:
+            alert_level = "warning"
+            alert_reasons = warning_reasons
+        report["summary"]["divergence_alert_level"] = alert_level
+        report["summary"]["divergence_alert_reasons"] = alert_reasons
+    except Exception:
+        pass
+    try:
+        from datetime import datetime as _dt
+
+        report["computed_at_utc"] = _dt.utcnow().isoformat() + "Z"
+    except Exception:
+        pass
+    return report
+
+
+def _apply_style_divergence_manifest_metadata(
+    *,
+    manifest_path: Path,
+    trader_type: str,
+    batch_id: str,
+    as_of_date: str,
+    mode: str,
+    homo_path: Path,
+    own_metrics: dict[str, Any],
+    pairs: list[dict[str, Any]],
+) -> bool:
+    if not manifest_path.exists():
+        return False
+    try:
+        mobj = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if not isinstance(mobj, dict):
+        return False
+    meta0 = mobj.get("metadata")
+    if not isinstance(meta0, dict):
+        meta0 = {}
+        mobj["metadata"] = meta0
+
+    role_fields = _role_contract_fields_for_trader(str(trader_type))
+    meta0.update(role_fields)
+    pairwise_vs = [p for p in pairs if p.get("a") == trader_type or p.get("b") == trader_type]
+    meta0["homogeneity_report"] = {
+        "facts_only": True,
+        "batch_id": str(batch_id),
+        "as_of_date": str(as_of_date),
+        "mode": str(mode),
+        "homogeneity_report_path": str(homo_path.as_posix()),
+        "own_metrics": dict(own_metrics or {}),
+        "pairwise_vs": pairwise_vs,
+        **role_fields,
+    }
+    meta0["style_divergence_report"] = {
+        "facts_only": True,
+        "batch_id": str(batch_id),
+        "as_of_date": str(as_of_date),
+        "mode": str(mode),
+        "report_path": str(homo_path.as_posix()),
+        "own_metrics": dict(own_metrics or {}),
+        "pairwise_vs": pairwise_vs,
+        **role_fields,
+    }
+    manifest_path.write_text(
+        json.dumps(mobj, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return True
+
+
+def _extract_regression_metrics_from_result(res: dict[str, Any]) -> dict[str, Any]:
+    """Extract a small, stable set of key metrics for reward regression (facts-only)."""
+    out: dict[str, Any] = {
+        "run_id": res.get("run_id"),
+        "manifest_path": res.get("manifest_path"),
+        "evidence_gate_passed": None,
+        "profitability_mean": None,
+        "profitability_after_fee_estimate": {"net0": None, "net5": None},
+        "buy_rate": None,
+        "sell_rate": None,
+        "executed_buy": None,
+        "executed_sell": None,
+        "executed_total": None,
+    }
+    try:
+        eg = res.get("evidence_gate") if isinstance(res.get("evidence_gate"), dict) else {}
+        out["evidence_gate_passed"] = eg.get("passed") if isinstance(eg.get("passed"), bool) else None
+    except Exception:
+        pass
+
+    m = res.get("metrics") if isinstance(res.get("metrics"), dict) else {}
+    evalm = m.get("eval") if isinstance(m.get("eval"), dict) else {}
+
+    out["profitability_mean"] = _safe_float(evalm.get("profitability_mean"))
+    try:
+        pae = evalm.get("profitability_after_fee_estimate") if isinstance(evalm.get("profitability_after_fee_estimate"), dict) else {}
+        out["profitability_after_fee_estimate"] = {
+            "net0": _safe_float(pae.get("rate_only_min0")),
+            "net5": _safe_float(pae.get("realistic_with_min_commission")),
+        }
+    except Exception:
+        pass
+
+    ad = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
+    ar = ad.get("action_rates") if isinstance(ad.get("action_rates"), dict) else {}
+    out["buy_rate"] = _safe_float(ar.get("buy"))
+    out["sell_rate"] = _safe_float(ar.get("sell"))
+
+    te = ad.get("trade_execution") if isinstance(ad.get("trade_execution"), dict) else {}
+    buy = te.get("buy") if isinstance(te.get("buy"), dict) else {}
+    sell = te.get("sell") if isinstance(te.get("sell"), dict) else {}
+    try:
+        eb = int(buy.get("executed") or 0)
+        es = int(sell.get("executed") or 0)
+        out["executed_buy"] = eb
+        out["executed_sell"] = es
+        out["executed_total"] = int(eb + es)
+    except Exception:
+        pass
+
+    return out
+
+
+def _fmt_pct(v: float | None, *, digits: int = 2) -> str:
+    if v is None:
+        return "-"
+    try:
+        return f"{(float(v) * 100.0):+.{digits}f}%"
+    except Exception:
+        return "-"
+
+
+def _fmt_ratio(v: float | None, *, digits: int = 2) -> str:
+    if v is None:
+        return "-"
+    try:
+        return f"{(float(v) * 100.0):.{digits}f}%"
+    except Exception:
+        return "-"
+
+
+def _diff_num(a: float | None, b: float | None) -> float | None:
+    if a is None or b is None:
+        return None
+    try:
+        return float(a) - float(b)
+    except Exception:
+        return None
+
+
+def _build_planned_repeat_view(repeat_plan: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for item in repeat_plan:
+        if not isinstance(item, dict):
+            continue
+        out.append(
+            {
+                "repeat_index": int(item.get("repeat_index") or 0),
+                "repeat_total": int(item.get("repeat_total") or 0),
+                "seed": int(item.get("seed") or 0),
+                "repeat_seed_offset": int(item.get("repeat_seed_offset") or 0),
+                "repeat_seed_stride": int(item.get("repeat_seed_stride") or 0),
+                "repeat_selection_mode": str(item.get("repeat_selection_mode") or ""),
+                "repeat_group_id": str(item.get("repeat_group_id") or ""),
+                "schedule_execution_context": str(item.get("schedule_execution_context") or ""),
+            }
+        )
+    return out
+
+
+def _extract_child_batch_payload(child_node: dict[str, Any]) -> tuple[dict[str, Any], Path | None]:
+    raw = str(child_node.get("stdout") or "").strip()
+    if not raw:
+        raise ValueError("empty_child_stdout")
+    stdout_json = json.loads(raw)
+    if not isinstance(stdout_json, dict):
+        raise ValueError("child_stdout_not_dict")
+    batch_result_path_raw = str(stdout_json.get("result_path") or "").strip()
+    batch_result_path = Path(batch_result_path_raw) if batch_result_path_raw else None
+    batch_obj = _read_json(batch_result_path) if isinstance(batch_result_path, Path) and batch_result_path.exists() else dict(stdout_json)
+    return batch_obj, batch_result_path
+
+
+def _build_trader_plan_context(
+    *,
+    trader_type: str,
+    cfg: dict[str, Any],
+    args: argparse.Namespace,
+    mode: str,
+    batch_id: str,
+    as_of_date: str,
+    reuse_selection_map: dict[str, str],
+    compare_baseline_map: dict[str, str],
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+    meta: dict[str, Any] = dict(cfg)
+    meta.setdefault("trace_id", f"manual_rl_batch_{batch_id}")
+    meta["device"] = str(args.device)
+    meta["as_of_date"] = str(as_of_date)
+    meta.setdefault("seed", int(args.seed))
+    meta["mode"] = str(mode)
+    meta["schedule_mode"] = str(mode)
+    observation_schema_version = str(
+        args.observation_schema_version
+        or meta.get("observation_schema_version")
+        or args.observation_profile
+        or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    ).strip() or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    meta.setdefault("observation_schema_version", observation_schema_version)
+    meta.setdefault(
+        "observation_profile",
+        str(meta.get("observation_schema_version") or args.observation_profile or RL_OBSERVATION_SCHEMA_VERSION_FORMAL),
+    )
+    if str(trader_type) in reuse_selection_map:
+        selection_reuse_run_id = str(reuse_selection_map[str(trader_type)])
+        meta["selection_reuse_run_id"] = selection_reuse_run_id
+        meta["selection_reuse_required"] = True
+        meta["selection_reuse_summary_line"] = _build_selection_reuse_summary_line(run_id=selection_reuse_run_id)
+    else:
+        meta.setdefault("selection_reuse_required", False)
+        meta.setdefault("selection_reuse_summary_line", _build_selection_reuse_summary_line(run_id=""))
+    if str(trader_type) in compare_baseline_map:
+        meta["compare_baseline_run_id"] = str(compare_baseline_map[str(trader_type)])
+    if bool(args.force_disable_fundamental):
+        meta["enable_fundamental"] = False
+        meta.setdefault("fundamental_config", {})
+        meta.setdefault("fundamental_note", "forced_disable_fundamental_by_cli")
+
+    if str(mode) == "smoke":
+        try:
+            s1 = int(args.smoke_stage1_timesteps)
+        except Exception:
+            s1 = 512
+        try:
+            s2 = int(args.smoke_stage2_timesteps)
+        except Exception:
+            s2 = 256
+        meta["stage1_timesteps"] = int(max(64, min(20000, s1)))
+        meta["stage2_timesteps"] = int(max(64, min(20000, s2)))
+        try:
+            ee = int(args.smoke_eval_episodes)
+        except Exception:
+            ee = 1
+        meta["eval_episodes"] = int(max(1, min(50, ee)))
+        if args.smoke_invalid_action_penalty is not None:
+            try:
+                coef = float(args.smoke_invalid_action_penalty)
+            except Exception:
+                coef = None
+            if coef is not None:
+                coef = float(max(0.0, min(0.05, coef)))
+                meta["invalid_action_penalty"] = float(coef)
+                meta.setdefault("invalid_action_penalty_note", "overridden_by_cli_smoke")
+        meta["max_broad_symbols"] = min(int(meta.get("max_broad_symbols", 20)), 20)
+        meta["max_fine_symbols"] = min(int(meta.get("max_fine_symbols", 20)), 20)
+        meta["window_size"] = 20
+        meta["min_rows_required"] = 70
+
+    repeat_plan = _build_training_repeat_plan(
+        trader_type=str(trader_type),
+        mode=str(mode),
+        base_seed=int(meta.get("seed", args.seed)),
+        metadata=meta,
+        repeat_group_id=f"{batch_id}:{trader_type}:{mode}",
+    )
+    planned = {
+        "trader_type": str(trader_type),
+        "window_days": int(meta.get("window_days", 365)),
+        "meta": meta,
+        "repeat_plan": _build_planned_repeat_view(repeat_plan),
+    }
+    return meta, planned, repeat_plan
+
+
+def _build_parallel_child_command(
+    *,
+    args: argparse.Namespace,
+    sched_path: Path,
+    as_of_date: str,
+    mode: str,
+) -> list[str]:
+    command = [
+        "python",
+        "tools/run_rl_training_from_schedule.py",
+        "--mode",
+        str(mode),
+        "--device",
+        str(args.device),
+        "--schedule-path",
+        str(sched_path.as_posix()),
+        "--seed",
+        str(int(args.seed)),
+        "--max-parallel-traders",
+        "1",
+        "--inner-child-run",
+    ]
+    if str(as_of_date or "").strip():
+        command.extend(["--as-of-date", str(as_of_date).strip()])
+    if str(args.trader_types or "").strip():
+        command.extend(["--trader-types", str(args.trader_types).strip()])
+    if str(args.reuse_selection_from_run_id or "").strip():
+        command.extend(["--reuse-selection-from-run-id", str(args.reuse_selection_from_run_id).strip()])
+    if str(args.compare_baseline_run_id or "").strip():
+        command.extend(["--compare-baseline-run-id", str(args.compare_baseline_run_id).strip()])
+    if bool(args.force_disable_fundamental):
+        command.append("--force-disable-fundamental")
+    if str(args.observation_profile or "").strip():
+        command.extend(["--observation-profile", str(args.observation_profile).strip()])
+    if str(args.observation_schema_version or "").strip():
+        command.extend(["--observation-schema-version", str(args.observation_schema_version).strip()])
+    command.extend(
+        [
+            "--smoke-eval-episodes",
+            str(int(args.smoke_eval_episodes)),
+            "--smoke-stage1-timesteps",
+            str(int(args.smoke_stage1_timesteps)),
+            "--smoke-stage2-timesteps",
+            str(int(args.smoke_stage2_timesteps)),
+        ]
+    )
+    if args.smoke_invalid_action_penalty is not None:
+        command.extend(["--smoke-invalid-action-penalty", str(float(args.smoke_invalid_action_penalty))])
+    if bool(getattr(args, "allow_diagnostic_schedule", False)):
+        command.append("--allow-diagnostic-schedule")
+    return command
+
+
+def _derive_training_job_key(*, mode: str) -> str:
+    current = str(mode or "").strip().lower()
+    if current == "formal":
+        return "rl_formal_training"
+    if current == "smoke":
+        return "rl_smoke_training"
+    if current == "regression":
+        return "rl_regression_training"
+    return "rl_training"
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--trader-types",
+        type=str,
+        default="",
+        help="comma-separated subset like 'stable,trend'; empty=all 4 traders",
+    )
+    ap.add_argument("--device", type=str, default="cpu", help="cpu/cuda")
+    ap.add_argument("--as-of-date", type=str, default="", help="YYYY-MM-DD; empty=auto (snapshot receipt -> today)")
+    ap.add_argument(
+        "--mode",
+        type=str,
+        default="formal",
+        choices=["smoke", "formal", "regression"],
+        help=(
+            "smoke=小步数只验链路；formal=按 training_schedule.json 跑正式配置；"
+            "regression=一次命令跑 smoke + formal，并与 baseline 做对比（facts-only）"
+        ),
+    )
+    ap.add_argument("--seed", type=int, default=42, help="训练/评估随机种子（默认 42；用于可复现回归验收）")
+    ap.add_argument("--reuse-selection-from-run-id", type=str, default="", help="复用旧 run 的 selection_symbols.json 做固定输入对照；支持单 run_id（仅单 trader）或 stable=run1,trend=run2 形式")
+    ap.add_argument(
+        "--compare-baseline-run-id",
+        type=str,
+        default="",
+        help="显式指定正式 compare 基线 run_id；支持单 run_id（仅单 trader）或 stable=run1,trend=run2 形式",
+    )
+    ap.add_argument(
+        "--update-baseline",
+        action="store_true",
+        help="仅 regression 模式：用本次 formal 结果更新 baseline（人话：把当前结果作为新的对照基线）",
+    )
+    ap.add_argument(
+        "--baseline-path",
+        type=str,
+        default="",
+        help=(
+            "仅 regression 模式：baseline 文件路径（默认按 trader_types 自动分流；"
+            "若旧 baseline.json 与本次 trader_types 一致则优先复用旧文件）"
+        ),
+    )
+    ap.add_argument(
+        "--smoke-eval-episodes",
+        type=int,
+        default=1,
+        help="仅 smoke 模式生效：覆盖 eval_episodes（默认 1；用于更稳定的拦截原因/成交统计）",
+    )
+    ap.add_argument(
+        "--smoke-stage1-timesteps",
+        type=int,
+        default=512,
+        help="仅 smoke 模式生效：覆盖 stage1_timesteps（默认 512；用于把诊断跑得更稳定，但仍保持 smoke 轻量）",
+    )
+    ap.add_argument(
+        "--smoke-stage2-timesteps",
+        type=int,
+        default=256,
+        help="仅 smoke 模式生效：覆盖 stage2_timesteps（默认 256；用于把诊断跑得更稳定，但仍保持 smoke 轻量）",
+    )
+    ap.add_argument(
+        "--smoke-invalid-action-penalty",
+        type=float,
+        default=None,
+        help=(
+            "仅 smoke 模式生效：覆盖 invalid_action_penalty（默认沿用 training_schedule.json）。"
+            "人话：对“attempted 但未 executed”的无效 BUY/SELL 给更强一点的惩罚信号，减少撞墙噪声；"
+            "建议 0.003~0.01，小步试验，过大可能导致 HOLD 塌缩"
+        ),
+    )
+    ap.add_argument(
+        "--force-disable-fundamental",
+        action="store_true",
+        help="强制关闭 enable_fundamental（稳妥版：避免基本面数据缺失/脏数据把训练学坏；会在 metadata 里落盘）",
+    )
+    ap.add_argument(
+        "--observation-profile",
+        type=str,
+        default=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        help=(
+            f"统一 observation 输入配方（当前正式默认使用 {RL_OBSERVATION_SCHEMA_VERSION_FORMAL}）。"
+            "人话：先固定训练到底看哪套输入，再谈模型学得好不好。"
+        ),
+    )
+    ap.add_argument(
+        "--observation-schema-version",
+        type=str,
+        default="",
+        help=(
+            "observation 内部版本号（正式推荐）。为空时兼容沿用 --observation-profile。"
+            "人话：以后优先用版本号表达“模型到底看哪套输入”，不再主要靠 profile 名字记忆。"
+        ),
+    )
+    ap.add_argument(
+        "--schedule-path",
+        type=str,
+        default="config/training_schedule.json",
+        help=(
+            "训练计划配置文件路径（默认 config/training_schedule.json）。"
+            "人话：想做桶位实验时，直接换一份 schedule，不用改正式默认配置。"
+        ),
+    )
+    ap.add_argument(
+        "--allow-diagnostic-schedule",
+        action="store_true",
+        help=(
+            "显式允许使用 runtime_data/tmp 下的临时/诊断 schedule。"
+            "人话：防止把 same_pool/new_pool 诊断配置误当成正式周训练入口。"
+        ),
+    )
+    ap.add_argument(
+        "--max-parallel-traders",
+        type=int,
+        default=2,
+        help="外层批次并行度（正式推荐 2；单 trader 或 child-run 会自动退回 1）",
+    )
+    ap.add_argument("--inner-child-run", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--dry-run", action="store_true", help="only print planned meta, do not run")
+    args = ap.parse_args()
+
+    sched_path = Path(str(args.schedule_path or "config/training_schedule.json"))
+    sched = _read_json(sched_path)
+    schedule_requires_allow, schedule_warning_flags = _schedule_requires_explicit_allow(
+        sched_path=sched_path,
+        sched=sched,
+    )
+    if schedule_requires_allow and not bool(args.allow_diagnostic_schedule):
+        print(
+            json.dumps(
+                {
+                    "status": "blocked",
+                    "reason": "diagnostic_schedule_requires_allow_flag",
+                    "schedule_path": str(sched_path.as_posix()),
+                    "schedule_warning_flags": dict(schedule_warning_flags),
+                    "hint": "如确实要运行临时诊断 schedule，请显式加 --allow-diagnostic-schedule",
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 2
+
+    traders = _split_csv(str(args.trader_types))
+    if not traders:
+        traders = list(_DEFAULT_TRADERS)
+    locks: list[Any] = []
+    lock_paths: dict[str, str] = {}
+    busy_trader: str | None = None
+    if not bool(args.inner_child_run):
+        locks, lock_paths, busy_trader = _acquire_trader_locks(traders=traders)
+        if busy_trader:
+            print(
+                json.dumps(
+                    {
+                        "status": "skipped",
+                        "reason": "already_running",
+                        "busy_trader": str(busy_trader),
+                        "lock_path": str((lock_paths or {}).get(str(busy_trader)) or ""),
+                        "lock_paths": dict(lock_paths),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 0
+
+    # Note: keep trader-scoped locks for the entire run (regression mode will run 2 batches).
+    batch_id = uuid.uuid4().hex[:12]
+    try:
+        try:
+            _validate_selected_schedule_entries_for_mode(
+                sched=sched,
+                traders=traders,
+                mode=str(args.mode),
+                dry_run=bool(args.dry_run),
+            )
+        except ValueError as exc:
+            reason = str(exc).split(":", 1)[0] if str(exc) else "schedule_validation_failed"
+            print(
+                json.dumps(
+                    {
+                        "status": "blocked",
+                        "reason": str(reason),
+                        "message": str(exc),
+                        "schedule_path": str(sched_path.as_posix()),
+                        "trader_types": list(traders),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 2
+
+        receipts_dir = Path("runtime_data/tmp/run_receipts")
+        auto_ymd = _latest_snapshot_trade_date_ymd_from_receipts(receipts_dir=receipts_dir)
+        auto_iso = _ymd_to_iso(auto_ymd) if auto_ymd else None
+        as_of_date = str(args.as_of_date or "").strip() or str(auto_iso or date.today().isoformat())
+        reuse_selection_map = _parse_reuse_selection_mapping(str(args.reuse_selection_from_run_id or ""), traders)
+        compare_baseline_map = _parse_run_id_mapping(
+            str(args.compare_baseline_run_id or ""),
+            traders,
+            arg_name="compare_baseline_run_id",
+        )
+
+        def _run_one_batch(*, mode: str, bid: str) -> dict[str, Any]:
+            job_key = _derive_training_job_key(mode=str(mode))
+            batch_started_at = time.monotonic()
+            best_effort_write_run_receipt(
+                tool="run_rl_training_from_schedule",
+                kind="rl_training_batch",
+                stage="start",
+                receipt_id=bid,
+                payload={
+                    "batch_id": bid,
+                    "mode": str(mode),
+                    "trader_types": list(traders),
+                    "device": str(args.device),
+                    "seed": int(args.seed),
+                    "as_of_date": str(as_of_date),
+                    "schedule_path": str(sched_path.as_posix()),
+                    "snapshot_latest_stock_daily_ymd": str(auto_ymd or ""),
+                },
+            )
+
+            results: dict[str, Any] = {
+                "status": "running",
+                "batch_id": bid,
+                "mode": str(mode),
+                "as_of_date": as_of_date,
+                "device": str(args.device),
+                "seed": int(args.seed),
+                "trader_types": list(traders),
+                "results_by_trader_type": {},
+                "is_stub": False,
+                "execution": {
+                    "requested_max_parallel_traders": int(args.max_parallel_traders),
+                    "effective_max_parallel_traders": 1,
+                    "serial_fallback": True,
+                    "parallelized_by_batch_runner": False,
+                    "wave_count": 0,
+                    "waves": [],
+                    "clean_after": True,
+                    "preflight_before": [],
+                    "preflight_after": [],
+                    "child_batches": [],
+                },
+            }
+
+            out_dir = Path("runtime_data/tmp/rl_training_batch")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_path = out_dir / f"{bid}.json"
+            results["result_path"] = str(out_path.as_posix())
+            results["last_path"] = "runtime_data/tmp/rl_training_batch_last.json"
+            should_publish_active_training_task = not bool(args.inner_child_run)
+
+            def _update_active_training_task(
+                *,
+                status: str,
+                completed_units: int,
+                active_traders: list[str],
+                last_event: str,
+                last_event_detail: dict[str, Any] | None = None,
+            ) -> None:
+                if not should_publish_active_training_task:
+                    return
+                total_units = max(len(traders), 1)
+                completed = max(0, min(int(completed_units), total_units))
+                elapsed = max(time.monotonic() - batch_started_at, 0.0)
+                eta_seconds = None
+                if completed > 0 and completed < total_units and elapsed > 0:
+                    eta_seconds = elapsed * (float(total_units - completed) / float(completed))
+                profile_by_trader: dict[str, dict[str, Any]] = {}
+                for tt in traders:
+                    node = (results.get("results_by_trader_type") or {}).get(str(tt))
+                    node = node if isinstance(node, dict) else {}
+                    planned = node.get("planned") if isinstance(node.get("planned"), dict) else {}
+                    meta = planned.get("meta") if isinstance(planned.get("meta"), dict) else {}
+                    repeat_summary = (
+                        node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {}
+                    )
+                    profile_by_trader[str(tt)] = {
+                        "window_days": int(planned.get("window_days") or 0),
+                        "formal_repeat_runs": int(repeat_summary.get("repeat_runs_planned") or 0),
+                        "observation_schema_version": str(meta.get("observation_schema_version") or ""),
+                        "stage1_timesteps": int(meta.get("stage1_timesteps") or 0),
+                        "stage2_timesteps": int(meta.get("stage2_timesteps") or 0),
+                    }
+                upsert_active_training_task(
+                    job_key=job_key,
+                    task_id=str(bid),
+                    payload={
+                        "status": str(status),
+                        "training_kind": str(mode),
+                        "batch_id": str(bid),
+                        "targets": list(traders),
+                        "active_traders": list(active_traders),
+                        "completed_units": int(completed),
+                        "total_units": int(total_units),
+                        "progress_pct": round(float(completed) / float(total_units) * 100.0, 2),
+                        "elapsed_seconds": round(float(elapsed), 3),
+                        "eta_seconds": round(float(eta_seconds), 3) if eta_seconds is not None else None,
+                        "started_at_utc": str(results.get("started_at_utc") or _utc_now_iso()),
+                        "as_of_date": str(as_of_date),
+                        "schedule_path": str(sched_path.as_posix()),
+                        "device": str(args.device),
+                        "requested_max_parallel_traders": int(args.max_parallel_traders),
+                        "effective_max_parallel_traders": int(((results.get("execution") or {}).get("effective_max_parallel_traders")) or (1 if not active_traders else min(int(args.max_parallel_traders), len(traders)))),
+                        "last_event": str(last_event),
+                        "last_event_detail": dict(last_event_detail or {}),
+                        "profile_by_trader": profile_by_trader,
+                        "result_path": str(out_path.as_posix()),
+                    },
+                )
+
+            def _write_results() -> None:
+                tmp = out_path.with_suffix(out_path.suffix + ".tmp")
+                tmp.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+                tmp.replace(out_path)
+                # Stable "last" pointer for handoff (NOTE: regression mode will overwrite it twice).
+                Path("runtime_data/tmp/rl_training_batch_last.json").write_text(
+                    json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+                )
+
+            def _mark_batch_terminal(*, status: str, reason: str | None = None) -> None:
+                results["status"] = str(status)
+                results["finished_at_utc"] = _utc_now_iso()
+                if reason is None:
+                    results.pop("reason", None)
+                else:
+                    results["reason"] = str(reason)
+
+            results["started_at_utc"] = _utc_now_iso()
+            _write_results()
+            _update_active_training_task(
+                status="running",
+                completed_units=0,
+                active_traders=[],
+                last_event="batch_started",
+                last_event_detail={"mode": str(mode)},
+            )
+
+            try:
+                trader_plan_contexts: dict[str, dict[str, Any]] = {}
+                for tt in traders:
+                    cfg = sched.get(tt, {})
+                    cfg = cfg if isinstance(cfg, dict) else {}
+                    meta, planned, repeat_plan = _build_trader_plan_context(
+                        trader_type=str(tt),
+                        cfg=cfg,
+                        args=args,
+                        mode=str(mode),
+                        batch_id=bid,
+                        as_of_date=str(as_of_date),
+                        reuse_selection_map=reuse_selection_map,
+                        compare_baseline_map=compare_baseline_map,
+                    )
+                    trader_plan_contexts[str(tt)] = {
+                        "meta": dict(meta),
+                        "planned": dict(planned),
+                        "repeat_plan": list(repeat_plan),
+                    }
+                    results["results_by_trader_type"][str(tt)] = {
+                        "status": "planned",
+                        "planned": planned,
+                        "repeat_summary": _summarize_training_repeat_results(
+                            repeat_plan=repeat_plan,
+                            repeat_results=[],
+                        ),
+                    }
+                _write_results()
+
+                use_parallel_batch_runner = (
+                    not bool(args.inner_child_run)
+                    and not bool(args.dry_run)
+                    and len(traders) > 1
+                    and int(args.max_parallel_traders) > 1
+                )
+
+                if use_parallel_batch_runner:
+                    child_command = _build_parallel_child_command(
+                        args=args,
+                        sched_path=sched_path,
+                        as_of_date=str(as_of_date),
+                        mode=str(mode),
+                    )
+
+                    try:
+                        execution = run_trader_batches(
+                            traders=traders,
+                            base_command=child_command,
+                            max_parallel_traders=int(args.max_parallel_traders),
+                            progress_callback=None,
+                            ignore_pids={int(os.getpid())},
+                        )
+                    except ResidualTrainingProcessesError as exc:
+                        _mark_batch_terminal(
+                            status="blocked",
+                            reason="residual_training_process_detected",
+                        )
+                        results["execution"] = {
+                            "requested_max_parallel_traders": int(args.max_parallel_traders),
+                            "effective_max_parallel_traders": 0,
+                            "serial_fallback": False,
+                            "parallelized_by_batch_runner": True,
+                            "wave_count": 0,
+                            "waves": [],
+                            "clean_after": False,
+                            "preflight_before": list(exc.residuals),
+                            "preflight_after": list(exc.residuals),
+                            "child_batches": [],
+                        }
+                        _write_results()
+                        raise
+
+                    results["execution"] = {
+                        "requested_max_parallel_traders": int(execution.get("requested_max_parallel_traders") or args.max_parallel_traders),
+                        "effective_max_parallel_traders": int(execution.get("effective_max_parallel_traders") or 1),
+                        "serial_fallback": bool(execution.get("serial_fallback")),
+                        "parallelized_by_batch_runner": True,
+                        "wave_count": int(execution.get("wave_count") or 0),
+                        "waves": list(execution.get("waves") or []),
+                        "clean_after": bool(execution.get("clean_after")),
+                        "preflight_before": list(execution.get("preflight_before") or []),
+                        "preflight_after": list(execution.get("preflight_after") or []),
+                        "child_batches": [],
+                    }
+                    failed_children: dict[str, dict[str, Any]] = {}
+                    for tt in traders:
+                        child_node = (execution.get("results_by_trader") or {}).get(str(tt)) or {}
+                        child_record = {
+                            "trader": str(tt),
+                            "returncode": int(child_node.get("returncode") or 0),
+                            "wall_seconds": float(child_node.get("wall_seconds") or 0.0),
+                            "command": list(child_node.get("command") or []),
+                        }
+                        if int(child_record["returncode"]) != 0:
+                            failed_children[str(tt)] = dict(child_node)
+                            child_record["stderr"] = str(child_node.get("stderr") or "").strip()
+                        try:
+                            batch_obj, batch_result_path = _extract_child_batch_payload(child_node)
+                            batch_nodes = batch_obj.get("results_by_trader_type") if isinstance(batch_obj.get("results_by_trader_type"), dict) else {}
+                            child_record["child_batch_id"] = str(batch_obj.get("batch_id") or "")
+                            child_record["child_result_path"] = str(batch_result_path.as_posix()) if isinstance(batch_result_path, Path) else ""
+                            results["results_by_trader_type"][str(tt)] = (
+                                batch_nodes.get(str(tt)) if isinstance(batch_nodes.get(str(tt)), dict) else results["results_by_trader_type"].get(str(tt), {})
+                            )
+                        except Exception as exc:
+                            child_record["extract_error"] = str(exc)
+                        results["execution"]["child_batches"].append(child_record)
+                        _write_results()
+                    if failed_children:
+                        _mark_batch_terminal(status="failed", reason="child_batch_failed")
+                        _write_results()
+                        return results
+                else:
+                    for idx, tt in enumerate(traders, start=1):
+                        context = trader_plan_contexts.get(str(tt)) if isinstance(trader_plan_contexts.get(str(tt)), dict) else {}
+                        planned = context.get("planned") if isinstance(context.get("planned"), dict) else {}
+                        repeat_plan = context.get("repeat_plan") if isinstance(context.get("repeat_plan"), list) else []
+                        if bool(args.dry_run):
+                            continue
+
+                        repeat_results: list[dict[str, Any]] = []
+                        best_repeat_candidate_reports: dict[str, dict[str, Any]] = {}
+                        primary_result: dict[str, Any] | None = None
+                        for repeat_item in repeat_plan:
+                            repeat_meta = dict(repeat_item.get("extra_metadata") or {})
+                            repeat_index = int(repeat_item.get("repeat_index") or 0)
+                            continue_overrides: dict[str, dict[str, Any]] = {}
+                            if repeat_index > 1:
+                                continue_overrides = build_continue_overrides_from_candidate_reports(
+                                    trader_reports=best_repeat_candidate_reports,
+                                    repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
+                                )
+                                repeat_meta.update(dict(continue_overrides.get(str(tt)) or {}))
+                            repeat_search_signature = build_repeat_search_signature(
+                                repeat_seed=int(repeat_item.get("seed") or 0),
+                                continue_overrides=continue_overrides,
+                                repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
+                            )
+                            res = run_scheduled_trader_rl_training_job(
+                                trader_type=str(tt),
+                                window_days=int(repeat_meta.get("window_days", 365)),
+                                trigger_source="manual_batch.run_rl_training_from_schedule",
+                                extra_metadata=repeat_meta,
+                            )
+                            best_repeat_candidate_reports = merge_best_repeat_candidate_reports(
+                                current_best=best_repeat_candidate_reports,
+                                candidate_reports={
+                                    str(tt): build_repeat_candidate_report_from_training_result(
+                                        trader_type=str(tt),
+                                        result=res,
+                                        continue_source_label="formal_repeat_previous_result",
+                                    )
+                                },
+                                best_source_label="formal_repeat_best_so_far",
+                            )
+                            repeat_results.append(
+                                {
+                                    "repeat_index": int(repeat_index),
+                                    "repeat_total": int(repeat_item.get("repeat_total") or 0),
+                                    "seed": int(repeat_item.get("seed") or 0),
+                                    "repeat_seed_offset": int(repeat_item.get("repeat_seed_offset") or 0),
+                                    "repeat_seed_stride": int(repeat_item.get("repeat_seed_stride") or 0),
+                                    "repeat_selection_mode": str(repeat_item.get("repeat_selection_mode") or ""),
+                                    "repeat_group_id": str(repeat_item.get("repeat_group_id") or ""),
+                                    "schedule_execution_context": str(repeat_item.get("schedule_execution_context") or ""),
+                                    "continue_override_artifact_id": str(
+                                        (continue_overrides.get(str(tt)) or {}).get("force_continue_artifact_id") or ""
+                                    ),
+                                    "continue_override_source": str(
+                                        (continue_overrides.get(str(tt)) or {}).get("force_continue_source") or ""
+                                    ),
+                                    "selection_reuse_run_id": str(
+                                        (continue_overrides.get(str(tt)) or {}).get("selection_reuse_run_id") or ""
+                                    ),
+                                    "selection_artifact_path": str(
+                                        (continue_overrides.get(str(tt)) or {}).get("selection_artifact_path") or ""
+                                    ),
+                                    "search_signature": dict(repeat_search_signature),
+                                    "result": res,
+                                }
+                            )
+                            if primary_result is None and isinstance(res, dict):
+                                primary_result = dict(res)
+                            results["results_by_trader_type"][str(tt)] = {
+                                "status": "done" if len(repeat_results) >= len(repeat_plan) else "running",
+                                "planned": planned,
+                                "result": dict(primary_result or {}),
+                                "repeat_results": list(repeat_results),
+                                "repeat_summary": _summarize_training_repeat_results(
+                                    repeat_plan=repeat_plan,
+                                    repeat_results=repeat_results,
+                                ),
+                                "repeat_search_reuse_diagnostics": build_repeat_search_reuse_diagnostics(
+                                    repeat_reports=repeat_results,
+                                ),
+                            }
+                            _write_results()
+
+                # ── Cross-trader style divergence report (facts-only) ─────────────────
+                try:
+                    homo_report = _build_style_divergence_report(
+                        batch_id=str(bid),
+                        mode=str(mode),
+                        as_of_date=str(as_of_date),
+                        results_by_trader_type=results.get("results_by_trader_type") if isinstance(results, dict) else {},
+                    )
+                    by_tt = homo_report.get("by_trader") if isinstance(homo_report.get("by_trader"), dict) else {}
+                    tts = [str(x) for x in (homo_report.get("traders") or []) if str(x).strip()]
+                    pairs = homo_report.get("pairwise") if isinstance(homo_report.get("pairwise"), list) else []
+
+                    homo_dir = Path("runtime_data/tmp/rl_training_homogeneity")
+                    homo_dir.mkdir(parents=True, exist_ok=True)
+                    homo_path = homo_dir / f"{bid}.json"
+                    tmp = homo_path.with_suffix(homo_path.suffix + ".tmp")
+                    tmp.write_text(
+                        json.dumps(homo_report, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8",
+                        newline="\n",
+                    )
+                    tmp.replace(homo_path)
+                    Path("runtime_data/tmp/rl_training_homogeneity_last.json").write_text(
+                        json.dumps(homo_report, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8",
+                        newline="\n",
+                    )
+
+                    # Write per-trader slice back into each manifest.metadata (facts-only).
+                    for tt in tts:
+                        mp0 = str((by_tt.get(tt) or {}).get("manifest_path") or "")
+                        if not mp0:
+                            continue
+                        mp = _host_path_from_container_path(mp0)
+                        _apply_style_divergence_manifest_metadata(
+                            manifest_path=mp,
+                            trader_type=str(tt),
+                            batch_id=str(bid),
+                            as_of_date=str(as_of_date),
+                            mode=str(mode),
+                            homo_path=homo_path,
+                            own_metrics=dict(by_tt.get(tt) or {}),
+                            pairs=pairs,
+                        )
+
+                    results["homogeneity_report_path"] = str(homo_path.as_posix())
+                    results["homogeneity_report_last_path"] = "runtime_data/tmp/rl_training_homogeneity_last.json"
+                    _write_results()
+                except Exception:
+                    # best-effort only; never break training batch.
+                    pass
+
+                _mark_batch_terminal(status="finished")
+                _write_results()
+
+                # Keep finish receipt payload thin but actionable for handoff (avoid "必须再去翻 batch.json 才知道 run_id" brain-split).
+                receipt_results: dict[str, Any] = {}
+                try:
+                    rb = results.get("results_by_trader_type", {})
+                    rb = rb if isinstance(rb, dict) else {}
+                    for tt in traders:
+                        node = rb.get(str(tt), {})
+                        node = node if isinstance(node, dict) else {}
+                        if node.get("status") != "done":
+                            continue
+                        r = node.get("result") if isinstance(node.get("result"), dict) else {}
+                        eg = r.get("evidence_gate") if isinstance(r.get("evidence_gate"), dict) else {}
+                        receipt_results[str(tt)] = {
+                            "run_id": r.get("run_id"),
+                            "manifest_path": r.get("manifest_path"),
+                            "success": r.get("success"),
+                            "evidence_gate_passed": eg.get("passed"),
+                            "repeat_summary": node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {},
+                        }
+                except Exception:
+                    receipt_results = {}
+
+                best_effort_write_run_receipt(
+                    tool="run_rl_training_from_schedule",
+                    kind="rl_training_batch",
+                    stage="finish",
+                    receipt_id=bid,
+                    payload={
+                        "batch_id": bid,
+                        "status": "finished",
+                        "mode": str(mode),
+                        "as_of_date": str(as_of_date),
+                        "device": str(args.device),
+                        "seed": int(args.seed),
+                        "trader_types": list(traders),
+                        "result_path": str(out_path.as_posix()),
+                        "last_path": "runtime_data/tmp/rl_training_batch_last.json",
+                        "homogeneity_report_last_path": results.get("homogeneity_report_last_path"),
+                        "results_by_trader_type": receipt_results,
+                    },
+                )
+                return results
+            finally:
+                if should_publish_active_training_task:
+                    remove_active_training_task(job_key=job_key, task_id=str(bid))
+
+        if str(args.mode) != "regression":
+            results = _run_one_batch(mode=str(args.mode), bid=batch_id)
+            print(
+                json.dumps(
+                    {"status": "success", "batch_id": batch_id, "result_path": results.get("result_path")},
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 0
+
+        # ── Regression mode: smoke + formal + baseline diff (facts-only) ─────
+        reg_id = uuid.uuid4().hex[:12]
+        reg_dir = Path("runtime_data/tmp/rl_reward_regression")
+        reg_dir.mkdir(parents=True, exist_ok=True)
+        base_path = _resolve_regression_baseline_path(
+            requested_path=str(args.baseline_path or ""),
+            reg_dir=reg_dir,
+            traders=traders,
+        )
+        base_path.parent.mkdir(parents=True, exist_ok=True)
+        reg_out = reg_dir / f"{reg_id}.json"
+
+        best_effort_write_run_receipt(
+            tool="run_rl_training_from_schedule",
+            kind="rl_reward_regression",
+            stage="start",
+            receipt_id=reg_id,
+            payload={
+                "regression_id": reg_id,
+                "as_of_date": str(as_of_date),
+                "device": str(args.device),
+                "seed": int(args.seed),
+                "trader_types": list(traders),
+                "baseline_path": str(base_path.as_posix()),
+            },
+        )
+
+        smoke_id = uuid.uuid4().hex[:12]
+        formal_id = uuid.uuid4().hex[:12]
+        smoke_res = _run_one_batch(mode="smoke", bid=smoke_id)
+        formal_res = _run_one_batch(mode="formal", bid=formal_id)
+
+        # Build summaries (facts-only).
+        new_sum: dict[str, Any] = {}
+        for tt in traders:
+            node = (formal_res.get("results_by_trader_type") or {}).get(str(tt), {})
+            node = node if isinstance(node, dict) else {}
+            r = node.get("result") if isinstance(node.get("result"), dict) else {}
+            new_sum[str(tt)] = _extract_regression_metrics_from_result(r if isinstance(r, dict) else {})
+
+        baseline_obj: dict[str, Any] | None = None
+        baseline_sum: dict[str, Any] | None = None
+        baseline_ok = False
+        baseline_notes: list[str] = []
+        if base_path.exists():
+            try:
+                baseline_obj = _read_json(base_path)
+                baseline_sum = baseline_obj.get("summary_by_trader_type") if isinstance(baseline_obj.get("summary_by_trader_type"), dict) else None
+                if not isinstance(baseline_obj, dict) or not isinstance(baseline_sum, dict):
+                    baseline_notes.append("baseline_invalid_shape")
+                else:
+                    if baseline_obj.get("as_of_date") != str(as_of_date):
+                        baseline_notes.append("as_of_date_mismatch")
+                    if int(baseline_obj.get("seed") or -1) != int(args.seed):
+                        baseline_notes.append("seed_mismatch")
+                    bt = baseline_obj.get("trader_types")
+                    bt = bt if isinstance(bt, list) else []
+                    bt_set = {str(x) for x in bt if str(x).strip()}
+                    cur_set = {str(x) for x in traders if str(x).strip()}
+                    if bt_set and bt_set != cur_set:
+                        baseline_notes.append("trader_types_mismatch")
+                    if not bt_set:
+                        # Backward/compat: baseline may predate trader_types; treat as not comparable to avoid false "comparable=true".
+                        baseline_notes.append("baseline_missing_trader_types")
+
+                    baseline_ok = bool(not baseline_notes)
+            except Exception:
+                baseline_obj = None
+                baseline_sum = None
+                baseline_ok = False
+                baseline_notes.append("baseline_read_failed")
+
+        # Compute deltas (only when comparable).
+        deltas: dict[str, Any] = {}
+        for tt in traders:
+            cur = new_sum.get(str(tt), {}) if isinstance(new_sum.get(str(tt)), dict) else {}
+            base = (baseline_sum or {}).get(str(tt), {}) if baseline_ok else {}
+            base = base if isinstance(base, dict) else {}
+            deltas[str(tt)] = {
+                "profitability_mean": _diff_num(cur.get("profitability_mean"), base.get("profitability_mean") if baseline_ok else None),
+                "net0": _diff_num(
+                    (cur.get("profitability_after_fee_estimate") or {}).get("net0") if isinstance(cur.get("profitability_after_fee_estimate"), dict) else None,
+                    (base.get("profitability_after_fee_estimate") or {}).get("net0") if isinstance(base.get("profitability_after_fee_estimate"), dict) else None,
+                )
+                if baseline_ok
+                else None,
+                "net5": _diff_num(
+                    (cur.get("profitability_after_fee_estimate") or {}).get("net5") if isinstance(cur.get("profitability_after_fee_estimate"), dict) else None,
+                    (base.get("profitability_after_fee_estimate") or {}).get("net5") if isinstance(base.get("profitability_after_fee_estimate"), dict) else None,
+                )
+                if baseline_ok
+                else None,
+                "buy_rate": _diff_num(cur.get("buy_rate"), base.get("buy_rate") if baseline_ok else None),
+                "executed_total": (
+                    int(cur.get("executed_total") or 0) - int(base.get("executed_total") or 0)
+                    if baseline_ok and cur.get("executed_total") is not None and base.get("executed_total") is not None
+                    else None
+                ),
+            }
+
+        report: dict[str, Any] = {
+            "status": "finished",
+            "schema_version": 1,
+            "regression_id": reg_id,
+            "as_of_date": str(as_of_date),
+            "device": str(args.device),
+            "seed": int(args.seed),
+            "trader_types": list(traders),
+            "baseline_path": str(base_path.as_posix()),
+            "baseline_comparable": bool(baseline_ok),
+            "baseline_mismatch_notes": (
+                ([] if baseline_ok else (baseline_notes or ["baseline_missing_or_not_comparable"]))
+            ),
+            "smoke_batch_id": smoke_id,
+            "smoke_result_path": smoke_res.get("result_path"),
+            "formal_batch_id": formal_id,
+            "formal_result_path": formal_res.get("result_path"),
+            "summary_by_trader_type": new_sum,
+            "deltas_vs_baseline": deltas,
+        }
+
+        # Update baseline if requested (or initialize if missing).
+        if bool(args.update_baseline) or (not base_path.exists()):
+            baseline_payload = {
+                "schema_version": 1,
+                "as_of_date": str(as_of_date),
+                "device": str(args.device),
+                "seed": int(args.seed),
+                "trader_types": list(traders),
+                "formal_batch_id": formal_id,
+                "formal_result_path": formal_res.get("result_path"),
+                "summary_by_trader_type": new_sum,
+            }
+            base_path.write_text(json.dumps(baseline_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+            report["baseline_updated"] = True
+        else:
+            report["baseline_updated"] = False
+
+        # Stable pointer (facts-only).
+        tmp = reg_out.with_suffix(reg_out.suffix + ".tmp")
+        tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+        tmp.replace(reg_out)
+        Path("runtime_data/tmp/rl_reward_regression_last.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
+
+        # Human-readable stdout summary (facts-only; avoids digging into JSON).
+        print(
+            f"[REGRESSION] as_of_date={as_of_date} seed={int(args.seed)} "
+            f"comparable={bool(baseline_ok)} baseline_updated={bool(report.get('baseline_updated'))}"
+        )
+        for tt in traders:
+            cur = new_sum.get(str(tt), {}) if isinstance(new_sum.get(str(tt)), dict) else {}
+            d = deltas.get(str(tt), {}) if isinstance(deltas.get(str(tt)), dict) else {}
+            prof = cur.get("profitability_mean")
+            net0 = (
+                (cur.get("profitability_after_fee_estimate") or {}).get("net0")
+                if isinstance(cur.get("profitability_after_fee_estimate"), dict)
+                else None
+            )
+            net5 = (
+                (cur.get("profitability_after_fee_estimate") or {}).get("net5")
+                if isinstance(cur.get("profitability_after_fee_estimate"), dict)
+                else None
+            )
+            br = cur.get("buy_rate")
+            ex = cur.get("executed_total")
+            print(
+                f"[REGRESSION] {tt}: prof={_fmt_pct(prof)} (Δ{_fmt_pct(d.get('profitability_mean'))}) "  # type: ignore[arg-type]
+                f"net0={_fmt_pct(net0)} (Δ{_fmt_pct(d.get('net0')) if isinstance(d.get('net0'), (int, float)) else '-'}) "  # noqa: E501
+                f"net5={_fmt_pct(net5)} (Δ{_fmt_pct(d.get('net5')) if isinstance(d.get('net5'), (int, float)) else '-'}) "  # noqa: E501
+                f"buy_rate={_fmt_ratio(br)} (Δ{_fmt_ratio(d.get('buy_rate')) if isinstance(d.get('buy_rate'), (int, float)) else '-'}) "  # noqa: E501
+                f"executed={ex if ex is not None else '-'} (Δ{d.get('executed_total') if d.get('executed_total') is not None else '-'})"
+            )
+
+        best_effort_write_run_receipt(
+            tool="run_rl_training_from_schedule",
+            kind="rl_reward_regression",
+            stage="finish",
+            receipt_id=reg_id,
+            payload={
+                "regression_id": reg_id,
+                "status": "finished",
+                "as_of_date": str(as_of_date),
+                "device": str(args.device),
+                "seed": int(args.seed),
+                "trader_types": list(traders),
+                "baseline_path": str(base_path.as_posix()),
+                "baseline_comparable": bool(baseline_ok),
+                "regression_result_path": str(reg_out.as_posix()),
+                "regression_last_path": "runtime_data/tmp/rl_reward_regression_last.json",
+                "smoke_batch_id": smoke_id,
+                "formal_batch_id": formal_id,
+            },
+        )
+        print(
+            json.dumps(
+                {
+                    "status": "success",
+                    "mode": "regression",
+                    "regression_id": reg_id,
+                    "result_path": str(reg_out.as_posix()),
+                    "last_path": "runtime_data/tmp/rl_reward_regression_last.json",
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+    except ResidualTrainingProcessesError as exc:
+        print(
+            json.dumps(
+                {
+                    "status": "blocked",
+                    "reason": "residual_training_process_detected",
+                    "residual_training_processes": list(exc.residuals),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 2
+    finally:
+        for lock in reversed(locks):
+            try:
+                lock.release()
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

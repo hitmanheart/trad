@@ -1,0 +1,689 @@
+"""
+文件路径: zservices/preflight/weekly_governance_review_service.py
+文件名: weekly_governance_review_service.py
+主要功能/职责:
+- 生成“周评审一键治理产物”SSOT（facts-only, monitoring-only）：
+  - MarketEnv→Trader 权重影响校准策略（monitoring-only）
+  - Walk-forward 治理统计（基于 trading_plan_offline_eval_history）
+  - TradingPolicy tuning（facts-only 网格扫描；不自动写入生产配置）
+
+重要约束:
+- 不修改生产交易语义：不改写 config/system/*.json，不直接改写生产权重，仅产出事实与建议。
+- 输入只来自本地 SSOT 与落盘计划（reports/trader_plans / runtime_data/*）。
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+RUNTIME_DIR = Path("runtime_data")
+
+OUT_LAST = RUNTIME_DIR / "weekly_governance_review_last.json"
+OUT_HIST_DIR = RUNTIME_DIR / "weekly_governance_review_history"
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _try_read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        raw = path.read_text(encoding="utf-8").strip()
+        if not raw:
+            return None
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _safe_mean(xs: list[float]) -> float | None:
+    try:
+        if not xs:
+            return None
+        return float(sum(xs) / len(xs))
+    except Exception:
+        return None
+
+
+def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> dict[str, Any]:
+    """
+    人话：把仓位模式 A/B 对照的 batch_last.json 做成“周评审可读摘要”。
+    只读本地文件，facts-only，不改生产。
+    """
+
+    items = batch.get("items") if isinstance(batch.get("items"), list) else []
+    ok = [x for x in items if isinstance(x, dict) and x.get("status") in ("ok", "skipped")]
+    err = [x for x in items if isinstance(x, dict) and x.get("status") == "error"]
+
+    def _f(x: Any) -> float | None:
+        try:
+            if x is None:
+                return None
+            return float(x)
+        except Exception:
+            return None
+
+    d_ret_f = [x for x in (_f(it.get("delta_total_return")) for it in ok) if x is not None]
+    d_dd_f = [x for x in (_f(it.get("delta_max_drawdown")) for it in ok) if x is not None]
+    d_tc_f = [x for x in (_f(it.get("delta_trade_count")) for it in ok) if x is not None]
+
+    # DataQuality：把 “delta_* 为 null 的窗口” 的主要原因数字化。
+    # 典型原因是计划覆盖不足（plan_coverage_ratio 低），导致 offline_eval success=False。
+    invalid_items = [it for it in ok if isinstance(it, dict) and _f(it.get("delta_total_return")) is None]
+
+    def _load_hist_metrics_if_needed(it: dict[str, Any]) -> tuple[float | None, float | None, bool | None, bool | None]:
+        """
+        人话：兼容旧 batch（items 里没有 plan_coverage_* 字段）：
+        - 若 out_hist_path 存在且文件可读，则从 history JSON 里补齐 plan_coverage_ratio/success；
+        - 否则返回 None。
+        """
+        cov_a = _f(it.get("plan_coverage_ratio_a"))
+        cov_b = _f(it.get("plan_coverage_ratio_b"))
+        suc_a = it.get("success_a")
+        suc_b = it.get("success_b")
+        if cov_a is not None or cov_b is not None or suc_a is not None or suc_b is not None:
+            return cov_a, cov_b, (bool(suc_a) if suc_a is not None else None), (bool(suc_b) if suc_b is not None else None)
+        p = it.get("out_hist_path")
+        if not isinstance(p, str) or not p.strip():
+            return None, None, None, None
+        hist = _try_read_json(Path(p))
+        if not isinstance(hist, dict):
+            return None, None, None, None
+        m = hist.get("metrics") if isinstance(hist.get("metrics"), dict) else {}
+        a = m.get("a") if isinstance(m.get("a"), dict) else {}
+        b = m.get("b") if isinstance(m.get("b"), dict) else {}
+        cov_a = _f(a.get("plan_coverage_ratio"))
+        cov_b = _f(b.get("plan_coverage_ratio"))
+        suc_a = a.get("success")
+        suc_b = b.get("success")
+        return cov_a, cov_b, (bool(suc_a) if suc_a is not None else None), (bool(suc_b) if suc_b is not None else None)
+
+    cov_buckets = {"lt_30pct": 0, "p30_to_p60": 0, "ge_60pct": 0, "unknown": 0}
+    invalid_cov_min: list[float] = []
+    invalid_examples: list[dict[str, Any]] = []
+    for it in invalid_items:
+        cov_a, cov_b, suc_a, suc_b = _load_hist_metrics_if_needed(it)
+        cov_min = None
+        if cov_a is not None and cov_b is not None:
+            cov_min = float(min(cov_a, cov_b))
+        elif cov_a is not None:
+            cov_min = float(cov_a)
+        elif cov_b is not None:
+            cov_min = float(cov_b)
+        if cov_min is None:
+            cov_buckets["unknown"] += 1
+        else:
+            invalid_cov_min.append(float(cov_min))
+            if cov_min < 0.30:
+                cov_buckets["lt_30pct"] += 1
+            elif cov_min < 0.60:
+                cov_buckets["p30_to_p60"] += 1
+            else:
+                cov_buckets["ge_60pct"] += 1
+        if len(invalid_examples) < 5:
+            invalid_examples.append(
+                {
+                    "window_end": it.get("window_end"),
+                    "plan_coverage_ratio_min": cov_min,
+                    "success_a": suc_a,
+                    "success_b": suc_b,
+                }
+            )
+
+    win_rate = None
+    if d_ret_f:
+        win_rate = float(sum(1 for x in d_ret_f if x > 0) / len(d_ret_f))
+
+    drawdown_improve_rate = None
+    if d_dd_f:
+        # 注意：本项目 max_drawdown 通常为负值；delta=b-a。
+        # 当 b 的回撤“更小”（更接近 0）时，delta 通常为正数，因此这里 >0 表示“回撤改善”。
+        drawdown_improve_rate = float(sum(1 for x in d_dd_f if x > 0) / len(d_dd_f))
+
+    fp = batch.get("inputs_fingerprint") if isinstance(batch.get("inputs_fingerprint"), dict) else {}
+    fp_inputs = fp.get("inputs") if isinstance(fp.get("inputs"), dict) else {}
+    hz = fp_inputs.get("eval_horizon_trading_days")
+    mode_a = fp_inputs.get("mode_a")
+    mode_b = fp_inputs.get("mode_b")
+
+    window_ends = None
+    if isinstance(batch.get("inputs"), dict):
+        window_ends = batch["inputs"].get("window_ends")
+    if not isinstance(window_ends, list):
+        window_ends = []
+
+    reason_metrics = {
+        "n_total": int(len(items)),
+        "n_ok_or_skipped": int(len(ok)),
+        "n_error": int(len(err)),
+        # 有些 window_end 由于计划覆盖不足/离线评估失败，会出现 delta_* 为 null；必须把“有效样本数”写清楚。
+        "n_valid_delta_total_return": int(len(d_ret_f)),
+        "n_valid_delta_max_drawdown": int(len(d_dd_f)),
+        "n_valid_delta_trade_count": int(len(d_tc_f)),
+        "n_invalid_delta_total_return": int(len(invalid_items)),
+        "invalid_reason_guess": {
+            "by_plan_coverage_ratio_min_bucket": dict(cov_buckets),
+            "invalid_plan_coverage_ratio_min_p50": (
+                float(sorted(invalid_cov_min)[len(invalid_cov_min) // 2]) if invalid_cov_min else None
+            ),
+            "examples_top5": list(invalid_examples),
+        },
+        "eval_horizon_trading_days": hz,
+        "mode_a": mode_a,
+        "mode_b": mode_b,
+        "window_end_min": (min([str(x) for x in window_ends]) if window_ends else None),
+        "window_end_max": (max([str(x) for x in window_ends]) if window_ends else None),
+        "mean_delta_total_return": _safe_mean([float(x) for x in d_ret_f]) if d_ret_f else None,
+        "mean_delta_max_drawdown": _safe_mean([float(x) for x in d_dd_f]) if d_dd_f else None,
+        "mean_delta_trade_count": _safe_mean([float(x) for x in d_tc_f]) if d_tc_f else None,
+        "win_rate_by_total_return": win_rate,
+        "drawdown_improve_rate": drawdown_improve_rate,
+    }
+
+    def _pct(x: float | None) -> str:
+        if x is None:
+            return "NA"
+        return f"{x * 100:.2f}%"
+
+    reason = (
+        f"n={reason_metrics['n_ok_or_skipped']}/{reason_metrics['n_total']} windows; "
+        f"valid_metrics={reason_metrics['n_valid_delta_total_return']}/{reason_metrics['n_total']}; "
+        f"invalid_metrics={reason_metrics['n_invalid_delta_total_return']}/{reason_metrics['n_total']} "
+        f"(coverage_min<30%={cov_buckets['lt_30pct']}, 30-60%={cov_buckets['p30_to_p60']}, >=60%={cov_buckets['ge_60pct']}, unknown={cov_buckets['unknown']}); "
+        f"window_end={reason_metrics['window_end_min']}→{reason_metrics['window_end_max']}; "
+        f"horizon_td={reason_metrics['eval_horizon_trading_days']}; "
+        f"modes={reason_metrics['mode_a']}→{reason_metrics['mode_b']}; "
+        f"mean_delta_total_return={_pct(reason_metrics['mean_delta_total_return'])}; "
+        f"mean_delta_max_drawdown={_pct(reason_metrics['mean_delta_max_drawdown'])} (positive=drawdown_improved); "
+        f"win_rate={_pct(reason_metrics['win_rate_by_total_return'])}"
+    )
+
+    return {
+        "status": str(batch.get("status") or "ok"),
+        "reason": reason,
+        "reason_metrics": reason_metrics,
+        "facts_only": True,
+        "source": {
+            "batch_last": "runtime_data/position_sizing_mode_offline_compare_batch_last.json",
+            "batch_generated_at": batch.get("generated_at"),
+        },
+    }
+
+
+def _summarize_exit_policy_offline_compare_batch(*, batch: dict[str, Any]) -> dict[str, Any]:
+    """
+    人话：把 ExitPolicy 离线对照 batch_last.json 做成“周评审可读摘要”。
+    只读本地文件，facts-only，不改生产。
+    """
+
+    fp = batch.get("inputs_fingerprint") if isinstance(batch.get("inputs_fingerprint"), dict) else {}
+    fp_inputs = fp.get("inputs") if isinstance(fp.get("inputs"), dict) else {}
+    hz = fp_inputs.get("eval_horizon_trading_days")
+    ep_hz = fp_inputs.get("exit_policy_horizon_days")
+
+    summary = batch.get("summary") if isinstance(batch.get("summary"), dict) else {}
+    span = summary.get("window_ends_span") if isinstance(summary.get("window_ends_span"), dict) else {}
+
+    reason_metrics = {
+        "eval_horizon_trading_days": hz,
+        "exit_policy_horizon_days": ep_hz,
+        "window_end_min": span.get("min"),
+        "window_end_max": span.get("max"),
+        "n_total": summary.get("n_total"),
+        "n_ok": summary.get("n_ok"),
+        "n_skipped": summary.get("n_skipped"),
+        "n_error": summary.get("n_error"),
+        "n_valid_delta_total_return": summary.get("n_valid_delta_total_return"),
+        "n_valid_delta_max_drawdown": summary.get("n_valid_delta_max_drawdown"),
+        "n_valid_delta_trade_count": summary.get("n_valid_delta_trade_count"),
+        "mean_delta_total_return": summary.get("mean_delta_total_return"),
+        "mean_delta_max_drawdown": summary.get("mean_delta_max_drawdown"),
+        "mean_delta_trade_count": summary.get("mean_delta_trade_count"),
+        "win_rate_total_return": summary.get("win_rate_total_return"),
+        "rate_max_drawdown_not_worse": summary.get("rate_max_drawdown_not_worse"),
+        "rate_both_total_return_up_and_drawdown_not_worse": summary.get("rate_both_total_return_up_and_drawdown_not_worse"),
+    }
+
+    return {
+        "status": str(batch.get("status") or "ok"),
+        # reason 已在 batch 里数字化；周评审这里不再二次拼装，避免口径分叉。
+        "reason": str(batch.get("reason") or ""),
+        "reason_metrics": reason_metrics,
+        "facts_only": True,
+        "source": {
+            "batch_last": "runtime_data/exit_policy_offline_compare_batch_last.json",
+            "batch_generated_at": batch.get("generated_at"),
+        },
+    }
+
+
+def _summarize_trader_style_from_offline_eval_last(*, offline_eval_last: dict[str, Any]) -> dict[str, Any]:
+    """
+    人话：用 offline_eval_last 的“事实指标”做一个最小风格快照，回答：
+    - 谁更稳（回撤小/换手少）
+    - 谁更激进（交易多/仓位更满）
+
+    这是 Phase 2（风格互补）的最小落点：先把差异数字化，后续再谈“如何让风格更互补”。
+    """
+
+    res = offline_eval_last.get("results") if isinstance(offline_eval_last.get("results"), dict) else {}
+
+    def _get_blk(trader: str, hz: int) -> dict[str, Any] | None:
+        key = f"{trader}__{int(hz)}"
+        blk = res.get(key) if isinstance(res.get(key), dict) else None
+        return blk
+
+    def _get_metrics(blk: dict[str, Any] | None) -> dict[str, Any]:
+        if not isinstance(blk, dict):
+            return {}
+        cand = blk.get("candidate") if isinstance(blk.get("candidate"), dict) else {}
+        m = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
+        ed = cand.get("execution_diagnostics") if isinstance(cand.get("execution_diagnostics"), dict) else {}
+        cost = ed.get("cost") if isinstance(ed.get("cost"), dict) else {}
+        cash = ed.get("cash_utilization") if isinstance(ed.get("cash_utilization"), dict) else {}
+        sigw = ed.get("signals_window") if isinstance(ed.get("signals_window"), dict) else {}
+        return {
+            "success": bool(m.get("success")),
+            "total_return": m.get("total_return"),
+            "max_drawdown": m.get("max_drawdown"),
+            "volatility": m.get("volatility"),
+            "sharpe_ratio": m.get("sharpe_ratio"),
+            "trade_count": m.get("trade_count"),
+            "portfolio_days": ed.get("portfolio_days"),
+            "trade_days": ed.get("trade_days"),
+            "idle_days": ed.get("idle_days"),
+            "turnover": cost.get("turnover"),
+            "fees_total": cost.get("fees_total"),
+            "slippage_cost_abs": cost.get("slippage_cost_abs"),
+            "avg_cash_ratio": cash.get("avg_cash_ratio"),
+            "avg_nonzero_signal_count": sigw.get("avg_nonzero_count"),
+            "avg_sum_target_position": sigw.get("avg_sum_target_position"),
+        }
+
+    traders = ["stable", "trend", "opportunistic", "explorer"]
+    horizons = [5, 20, 60]
+    by_trader: dict[str, Any] = {}
+
+    for tr in traders:
+        by_trader[tr] = {}
+        for hz in horizons:
+            blk = _get_blk(tr, hz)
+            by_trader[tr][str(hz)] = _get_metrics(blk)
+
+    # 简单数值化 reason：用 60 日窗口的 trade_count / avg_cash_ratio / avg_sum_target_position 看“激进/保守”。
+    def _as_f(x: Any) -> float | None:
+        try:
+            if x is None:
+                return None
+            return float(x)
+        except Exception:
+            return None
+
+    tc60 = {tr: _as_f(by_trader.get(tr, {}).get("60", {}).get("trade_count")) for tr in traders}
+    cash60 = {tr: _as_f(by_trader.get(tr, {}).get("60", {}).get("avg_cash_ratio")) for tr in traders}
+    pos60 = {tr: _as_f(by_trader.get(tr, {}).get("60", {}).get("avg_sum_target_position")) for tr in traders}
+
+    def _rank_min(d: dict[str, float | None]) -> tuple[str, float] | None:
+        xs = [(k, v) for (k, v) in d.items() if v is not None]
+        if not xs:
+            return None
+        return min(xs, key=lambda x: x[1])
+
+    def _rank_max(d: dict[str, float | None]) -> tuple[str, float] | None:
+        xs = [(k, v) for (k, v) in d.items() if v is not None]
+        if not xs:
+            return None
+        return max(xs, key=lambda x: x[1])
+
+    tc_min = _rank_min(tc60)
+    tc_max = _rank_max(tc60)
+    cash_min = _rank_min(cash60)
+    cash_max = _rank_max(cash60)
+    pos_min = _rank_min(pos60)
+    pos_max = _rank_max(pos60)
+
+    reason_metrics = {
+        "window_end": str(offline_eval_last.get("window_end") or ""),
+        "traders": traders,
+        "horizons": horizons,
+        "trade_count_60": tc60,
+        "avg_cash_ratio_60": cash60,
+        "avg_sum_target_position_60": pos60,
+        "trade_count_60_min": {"trader": tc_min[0], "value": tc_min[1]} if tc_min else None,
+        "trade_count_60_max": {"trader": tc_max[0], "value": tc_max[1]} if tc_max else None,
+        "avg_cash_ratio_60_min": {"trader": cash_min[0], "value": cash_min[1]} if cash_min else None,
+        "avg_cash_ratio_60_max": {"trader": cash_max[0], "value": cash_max[1]} if cash_max else None,
+        "avg_sum_target_position_60_min": {"trader": pos_min[0], "value": pos_min[1]} if pos_min else None,
+        "avg_sum_target_position_60_max": {"trader": pos_max[0], "value": pos_max[1]} if pos_max else None,
+    }
+
+    reason = (
+        f"window_end={reason_metrics['window_end']}; "
+        f"trade_count_60[min={reason_metrics['trade_count_60_min']}, max={reason_metrics['trade_count_60_max']}]; "
+        f"avg_cash_ratio_60[min={reason_metrics['avg_cash_ratio_60_min']}, max={reason_metrics['avg_cash_ratio_60_max']}]; "
+        f"avg_sum_target_position_60[min={reason_metrics['avg_sum_target_position_60_min']}, max={reason_metrics['avg_sum_target_position_60_max']}]"
+    )
+
+    return {
+        "status": "ok" if isinstance(res, dict) and res else "missing",
+        "reason": reason,
+        "reason_metrics": reason_metrics,
+        "by_trader": by_trader,
+        "facts_only": True,
+        "note": "最小风格快照：用于 Phase 2 评审，不作为生产切换依据。",
+    }
+
+
+def generate_weekly_governance_review_report(
+    *,
+    policy_tuning_horizon_trading_days: int = 60,
+    walk_forward_max_files: int = 80,
+    write: bool = True,
+    context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Generate weekly governance review SSOT (facts-only, monitoring-only)."""
+
+    run_id = uuid.uuid4().hex[:12]
+    generated_at = _utc_now_iso()
+    ctx = dict(context or {})
+
+    out: dict[str, Any] = {
+        "run_id": f"weekly_governance_review_{run_id}",
+        "generated_at": generated_at,
+        "status": "ok",
+        "inputs": {
+            "policy_tuning_horizon_trading_days": int(policy_tuning_horizon_trading_days),
+            "walk_forward_max_files": int(walk_forward_max_files),
+            "context": ctx,
+        },
+        "artifacts": {},
+        "results": {},
+        "facts_only": True,
+    }
+    out["results"]["action_items"] = []  # structured reminders; monitoring-only
+
+    # 1) MarketEnv→Trader 权重影响校准策略（monitoring-only）
+    try:
+        from zservices.trading.market_env_trader_weight_calibration_service import (
+            OUT_LAST as POLICY_LAST,
+            generate_market_env_trader_weight_policy_report,
+        )
+
+        pol = generate_market_env_trader_weight_policy_report(write=True)
+        out["results"]["market_env_trader_weight_policy"] = {
+            "status": str(pol.get("status") or ""),
+            "window_end_latest": pol.get("window_end_latest"),
+        }
+        out["artifacts"]["market_env_trader_weight_policy_last"] = str(POLICY_LAST).replace(
+            "\\", "/"
+        )
+
+        # Non-interactive reminder: when the system is in shadow mode and the calibrated policy
+        # suggests a material weight shift for the latest environment bucket, emit an explicit action item.
+        try:
+            from config.unified_config_v2 import get_config_value
+
+            mode_raw = get_config_value("trading_plan_generation.market_env_weight_policy_mode", "shadow")
+            mode = str(mode_raw or "").lower().strip() or "shadow"
+        except Exception:
+            mode = "shadow"
+
+        try:
+            # Re-read the policy SSOT (local only).
+            p_obj = json.loads(Path(str(POLICY_LAST)).read_text(encoding="utf-8"))
+        except Exception:
+            p_obj = None
+
+        try:
+            if (
+                mode == "shadow"
+                and isinstance(p_obj, dict)
+                and str(p_obj.get("status") or "").lower() == "ok"
+                and isinstance((p_obj.get("policy") or {}), dict)
+            ):
+                latest_ev = p_obj.get("market_env_latest") if isinstance(p_obj.get("market_env_latest"), dict) else {}
+                env = str(latest_ev.get("environment") or "").strip() or "unknown"
+                by_env = (p_obj.get("policy") or {}).get("by_environment") or {}
+                bucket = by_env.get(env) if isinstance(by_env, dict) else None
+                mult = (bucket.get("multipliers") if isinstance(bucket, dict) else None) if bucket else None
+                traders = (bucket.get("traders") if isinstance(bucket, dict) else None) if bucket else None
+                if isinstance(mult, dict) and mult:
+                    # Candidate if at least one multiplier differs from 1.0 materially and has evidence.
+                    eff = []
+                    for tr, m in mult.items():
+                        try:
+                            mv = float(m)
+                        except Exception:
+                            continue
+                        try:
+                            sc = int(((traders or {}).get(tr) or {}).get("sample_count") or 0) if isinstance(traders, dict) else 0
+                        except Exception:
+                            sc = 0
+                        if abs(mv - 1.0) >= 0.05 and sc >= 5:
+                            eff.append(str(tr))
+                    if eff:
+                        item = {
+                            "id": "market_env_weight_policy_apply_candidate",
+                            "status": "ready_to_try_apply",
+                            "mode_current": "shadow",
+                            "environment": env,
+                            "effective_traders": eff[:10],
+                            "recommended_change": {
+                                "ssot_key": "trading_plan_generation.market_env_weight_policy_mode",
+                                "set_to": "apply",
+                                "rollback_to": "off",
+                            },
+                            "evidence": {
+                                "policy_last": str(POLICY_LAST).replace("\\", "/"),
+                                "policy_window_end_latest": p_obj.get("window_end_latest"),
+                                "policy_generated_at": p_obj.get("generated_at"),
+                            },
+                            "facts_only": True,
+                            "note": "This is a reminder only. Apply affects default/team fused weights; per-trader plans remain unchanged.",
+                        }
+                        out["results"]["action_items"].append(item)
+        except Exception as exc:
+            # Never fail governance report due to reminder logic.
+            out["results"]["action_items"].append(
+                {"id": "market_env_weight_policy_apply_candidate", "status": "error", "error": str(exc), "facts_only": True}
+            )
+    except Exception as exc:
+        out["status"] = "partial_error"
+        out["results"]["market_env_trader_weight_policy"] = {"status": "error", "error": str(exc)}
+
+    # 2) Walk-forward 治理统计（基于 offline_eval_history）
+    try:
+        from tools.diagnostics.walk_forward_governance_report import (
+            OUT_LAST_JSON as WF_LAST_JSON,
+            OUT_LAST_MD as WF_LAST_MD,
+            generate_walk_forward_governance_report,
+        )
+
+        wf = generate_walk_forward_governance_report(
+            max_files=int(walk_forward_max_files),
+            write=True,
+        )
+        out["results"]["walk_forward_governance_report"] = {
+            "status": str(wf.get("status") or ""),
+            "windows_used": int(
+                len(((wf.get("walk_forward") or {}).get("windows") or []))
+            )
+            if isinstance(wf, dict)
+            else None,
+        }
+        out["artifacts"]["walk_forward_governance_report_last_json"] = str(WF_LAST_JSON).replace(
+            "\\", "/"
+        )
+        out["artifacts"]["walk_forward_governance_report_last_md"] = str(WF_LAST_MD).replace(
+            "\\", "/"
+        )
+    except Exception as exc:
+        out["status"] = "partial_error"
+        out["results"]["walk_forward_governance_report"] = {"status": "error", "error": str(exc)}
+
+    # 3) TradingPolicy tuning（facts-only 网格扫描；不自动落地）
+    window_end = ""
+    try:
+        from zservices.trading.trading_plan_offline_evaluation_service import (
+            POLICY_TUNING_OUT_LAST as TP_TUNING_LAST,
+            generate_trading_policy_tuning_report,
+        )
+
+        tp = generate_trading_policy_tuning_report(
+            horizon_trading_days=int(policy_tuning_horizon_trading_days),
+            write=True,
+        )
+        window_end = str(tp.get("window_end") or "").strip()
+        best = tp.get("best") if isinstance(tp, dict) else None
+        out["results"]["trading_policy_tuning_report"] = {
+            "status": str(tp.get("status") or ""),
+            "window_end": window_end,
+            "best_candidate": (best.get("candidate") if isinstance(best, dict) else None),
+        }
+        out["artifacts"]["trading_policy_tuning_last"] = str(TP_TUNING_LAST).replace("\\", "/")
+    except Exception as exc:
+        out["status"] = "partial_error"
+        out["results"]["trading_policy_tuning_report"] = {"status": "error", "error": str(exc)}
+
+    # 4) Team/default 权重策略对照摘要（A4；facts-only）
+    #
+    # Source-of-truth: trading_plan_offline_eval_last.json 里对 window_end 的计划诊断快照。
+    # 目的：让 UI/人无需再造回测工具，就能看到 off vs shadow/apply 的证据与切换指引。
+    try:
+        off_last = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
+        out["artifacts"]["trading_plan_offline_eval_last"] = str(off_last).replace("\\", "/")
+        snap: dict[str, Any] | None = None
+        if off_last.exists():
+            obj = json.loads(off_last.read_text(encoding="utf-8"))
+            if isinstance(obj, dict):
+                inp = obj.get("inputs") if isinstance(obj.get("inputs"), dict) else {}
+                snap = inp.get("team_arbitration_weight_policy_compare") if isinstance(inp, dict) else None
+        out["results"]["team_arbitration_weight_policy_compare"] = (
+            snap
+            if isinstance(snap, dict)
+            else {"status": "missing", "reason": "offline_eval_last_missing_or_no_snapshot", "facts_only": True}
+        )
+    except Exception as exc:
+        out["status"] = "partial_error"
+        out["results"]["team_arbitration_weight_policy_compare"] = {
+            "status": "error",
+            "error": str(exc),
+            "facts_only": True,
+        }
+
+    # 5) PositionSizing 模式对照摘要（fix-RL-1 Phase 1.5/2 的证据链；facts-only）
+    #    Source-of-truth: runtime_data/position_sizing_mode_offline_compare_batch_last.json
+    try:
+        batch_last = RUNTIME_DIR / "position_sizing_mode_offline_compare_batch_last.json"
+        out["artifacts"]["position_sizing_mode_offline_compare_batch_last"] = str(batch_last).replace("\\", "/")
+        b = _try_read_json(batch_last)
+        if isinstance(b, dict):
+            out["results"]["position_sizing_mode_offline_compare_batch"] = _summarize_position_sizing_mode_compare_batch(batch=b)
+        else:
+            out["results"]["position_sizing_mode_offline_compare_batch"] = {
+                "status": "missing",
+                "reason": "batch_last_missing_or_invalid_json",
+                "facts_only": True,
+            }
+    except Exception as exc:
+        out["status"] = "partial_error"
+        out["results"]["position_sizing_mode_offline_compare_batch"] = {
+            "status": "error",
+            "error": str(exc),
+            "facts_only": True,
+        }
+
+    # 5.1) PositionSizing 模式自动选择策略（fix-RL-1 建议2；facts-only）
+    #      Source-of-truth: compare_batch_last + objective(gate) -> policy SSOT。
+    try:
+        from zservices.trading.position_sizing_mode_policy_service import (
+            OUT_LAST as PS_POLICY_LAST,
+            generate_position_sizing_mode_policy_report,
+        )
+
+        pol = generate_position_sizing_mode_policy_report(
+            compare_batch_last_path=str(batch_last).replace("\\", "/"),
+            # 军师决策（贴近真实炒股赚钱）：
+            # - 赚钱优先：允许“少量回撤变差”来换取更高的扣费后净收益；
+            # - 仍然受上限约束：回撤变差不得超过 0.5%，且平均收益必须有 ≥0.1% 的可见提升。
+            max_drawdown_worsen_allowed=0.005,
+            min_delta_total_return=0.001,
+            min_valid_windows=8,
+            write=True,
+            context={"source": "weekly_governance_review"},
+        )
+        out["results"]["position_sizing_mode_policy"] = {
+            "status": str(pol.get("status") or ""),
+            "mode_selected": ((pol.get("decision") or {}).get("mode_selected") if isinstance(pol.get("decision"), dict) else None),
+            "reason": ((pol.get("decision") or {}).get("reason_human") if isinstance(pol.get("decision"), dict) else None),
+            "reason_metrics": ((pol.get("decision") or {}).get("reason_metrics") if isinstance(pol.get("decision"), dict) else None),
+            "facts_only": True,
+        }
+        out["artifacts"]["position_sizing_mode_policy_last"] = str(PS_POLICY_LAST).replace("\\", "/")
+    except Exception as exc:
+        out["status"] = "partial_error"
+        out["results"]["position_sizing_mode_policy"] = {"status": "error", "error": str(exc), "facts_only": True}
+
+    # 5.2) ExitPolicy 离线对照 batch 摘要（fix-RL-1 Phase 1 验收证据；facts-only）
+    #      Source-of-truth: runtime_data/exit_policy_offline_compare_batch_last.json
+    try:
+        ep_batch_last = RUNTIME_DIR / "exit_policy_offline_compare_batch_last.json"
+        out["artifacts"]["exit_policy_offline_compare_batch_last"] = str(ep_batch_last).replace("\\", "/")
+        b = _try_read_json(ep_batch_last)
+        if isinstance(b, dict):
+            out["results"]["exit_policy_offline_compare_batch"] = _summarize_exit_policy_offline_compare_batch(batch=b)
+        else:
+            out["results"]["exit_policy_offline_compare_batch"] = {
+                "status": "missing",
+                "reason": "batch_last_missing_or_invalid_json",
+                "facts_only": True,
+            }
+    except Exception as exc:
+        out["status"] = "partial_error"
+        out["results"]["exit_policy_offline_compare_batch"] = {"status": "error", "error": str(exc), "facts_only": True}
+
+    # 6) Trader 风格快照（fix-RL-1 Phase 2 证据链；facts-only）
+    #    Source-of-truth: runtime_data/trading_plan_offline_eval_last.json（由 offline_eval 生成）
+    try:
+        off_last = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
+        obj = _try_read_json(off_last)
+        out["results"]["trader_style_snapshot"] = (
+            _summarize_trader_style_from_offline_eval_last(offline_eval_last=obj) if isinstance(obj, dict) else {"status": "missing", "reason": "offline_eval_last_missing", "facts_only": True}
+        )
+    except Exception as exc:
+        out["status"] = "partial_error"
+        out["results"]["trader_style_snapshot"] = {"status": "error", "error": str(exc), "facts_only": True}
+
+    # Stable top-level window_end for indexing/history file name.
+    out["window_end"] = window_end or ""
+
+    if write:
+        OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
+        hist_path = OUT_HIST_DIR / f"{(out.get('window_end') or 'unknown')}_{run_id}_weekly_governance_review.json"
+        out["artifacts"]["weekly_governance_review_last"] = str(OUT_LAST).replace("\\", "/")
+        out["artifacts"]["weekly_governance_review_history"] = str(hist_path).replace("\\", "/")
+        # Ensure the persisted SSOT includes the artifact pointers.
+        _safe_write_json(OUT_LAST, out)
+        _safe_write_json(hist_path, out)
+
+    return out
+
+
+__all__ = [
+    "OUT_LAST",
+    "OUT_HIST_DIR",
+    "generate_weekly_governance_review_report",
+]

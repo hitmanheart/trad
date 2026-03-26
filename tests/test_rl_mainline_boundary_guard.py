@@ -1,0 +1,87 @@
+"""
+文件路径：tests/test_rl_mainline_boundary_guard.py
+文件名：test_rl_mainline_boundary_guard.py
+主要功能/职责：
+- 以“轻锁边界、不锁细节”的方式保护 RL 当前正式主链口径：
+  - 默认训练主链仍是 `config/training_schedule.json` 的 4 trader 连续动作入口；
+  - `stable/explorer` 的 tuning 入口仍是人工研究入口，不是默认主链；
+  - 已删除的历史 probe / 一次性夜跑脚本不应在活跃文档里复活。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+
+_DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
+_DELETED_PATHS = (
+    "config/training_schedule_d2_action_probe_stable.json",
+    "docs/howto/rl_d2_action_probe_stable.md",
+    "tools/dev/run_d2_action_overnight_20260316.sh",
+)
+_ACTIVE_DOCS = (
+    "README.md",
+    "docs/architecture/PROJECT_CONTRACTS.md",
+    "docs/howto/rl_d2_action_tuning_stable_explorer.md",
+)
+
+
+def _read_text(path: str) -> str:
+    return Path(path).read_text(encoding="utf-8")
+
+
+def test_deleted_d2_history_files_are_gone() -> None:
+    for rel in _DELETED_PATHS:
+        assert not Path(rel).exists(), f"deleted historical entry should stay removed: {rel}"
+
+
+def test_deleted_d2_history_files_are_not_referenced_in_active_docs() -> None:
+    deleted_markers = (
+        "training_schedule_d2_action_probe_stable.json",
+        "rl_d2_action_probe_stable.md",
+        "run_d2_action_overnight_20260316.sh",
+    )
+    for doc in _ACTIVE_DOCS:
+        text = _read_text(doc)
+        for marker in deleted_markers:
+            assert marker not in text, f"active doc should not reference deleted historical entry: {doc} -> {marker}"
+
+
+def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
+    readme = _read_text("README.md")
+    contracts = _read_text("docs/architecture/PROJECT_CONTRACTS.md")
+
+    assert "正式默认只认" in readme
+    assert "人工研究入口" in readme
+    assert "默认优化状态也写死为：`baseline`" in contracts
+    assert "不自动触发、不属于正式 scheduler 默认任务" in contracts
+
+
+def test_default_training_schedule_keeps_four_traders_on_continuous_mainline() -> None:
+    obj = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+    for trader in _DEFAULT_TRADERS:
+        node = obj.get(trader)
+        assert isinstance(node, dict), f"missing default trader config: {trader}"
+        assert str(node.get("action_space_family") or "") == "continuous_target_position"
+        assert str(node.get("env_family") or "") == "seat_portfolio_v1"
+        assert "optimization_lane" not in node, f"default schedule should not silently become research lane: {trader}"
+
+
+def test_tuning_schedule_remains_manual_research_entry() -> None:
+    obj = json.loads(
+        Path("config/training_schedule_d2_action_tuning_stable_explorer.json").read_text(encoding="utf-8")
+    )
+    baseline_keys = ("stable_d2_cont_control", "explorer_d2_cont_control")
+    tune_keys = ("stable_d2_cont_tune_v1", "explorer_d2_cont_tune_v1")
+
+    for key in baseline_keys + tune_keys:
+        node = obj.get(key)
+        assert isinstance(node, dict), f"missing tuning schedule entry: {key}"
+        assert str(node.get("frequency") or "") == "manual"
+        assert str(node.get("action_space_family") or "") == "continuous_target_position"
+
+    for key in baseline_keys:
+        assert str((obj.get(key) or {}).get("optimization_lane") or "baseline") == "baseline"
+    for key in tune_keys:
+        assert str((obj.get(key) or {}).get("optimization_lane") or "") == "algo_tune"

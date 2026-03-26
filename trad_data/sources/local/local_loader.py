@@ -12,8 +12,10 @@
 
 from __future__ import annotations
 
+import os
 import logging
 import threading
+from collections import OrderedDict
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,17 @@ from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 logger = logging.getLogger(__name__)
+
+
+def _env_int(name: str, default: int) -> int:
+    """Safely parse an int env var (facts-only; must not change business semantics)."""
+    try:
+        raw = os.getenv(str(name))
+        if raw is None or str(raw).strip() == "":
+            return int(default)
+        return int(str(raw).strip())
+    except Exception:
+        return int(default)
 
 
 class LocalLoader(BaseDataLoader):
@@ -54,7 +67,68 @@ class LocalLoader(BaseDataLoader):
         self._index_rebuild_lock = threading.Lock()
         self._fallback_counters: dict[str, int] = {}
 
-        logger.info("LocalLoader initialized with data_root=%s", self.data_root)
+        # Perf: per-symbol stock_daily CSVs are read extremely frequently in backtests/compare loops.
+        # Local LRU cache reduces repeated pd.read_csv() of the same {SYMBOL}_stock_daily.csv.
+        # - Set LOCAL_LOADER_STOCK_DAILY_LRU_MAX=0 to disable.
+        # - Cache is invalidated by (mtime, size) changes.
+        self._stock_daily_lru_max: int = int(max(0, _env_int("LOCAL_LOADER_STOCK_DAILY_LRU_MAX", 256)))
+        self._stock_daily_lru: "OrderedDict[str, tuple[float, int, pd.DataFrame]]" = OrderedDict()
+        self._stock_daily_lru_lock = threading.Lock()
+
+        # 高频调用时会反复初始化（如回测/对比报告），降为 debug 避免日志噪音。
+        logger.debug("LocalLoader initialized with data_root=%s", self.data_root)
+
+    def _stock_daily_lru_get(self, csv_file: Path) -> pd.DataFrame | None:
+        if self._stock_daily_lru_max <= 0:
+            return None
+        try:
+            st = csv_file.stat()
+            mtime = float(st.st_mtime)
+            size = int(st.st_size)
+        except Exception:
+            return None
+
+        key = str(csv_file)
+        with self._stock_daily_lru_lock:
+            ent = self._stock_daily_lru.get(key)
+            if not ent:
+                return None
+            ent_mtime, ent_size, ent_df = ent
+            if (float(ent_mtime) != float(mtime)) or (int(ent_size) != int(size)):
+                # stale entry; drop it
+                try:
+                    del self._stock_daily_lru[key]
+                except Exception:
+                    pass
+                return None
+            try:
+                self._stock_daily_lru.move_to_end(key)
+            except Exception:
+                pass
+            return ent_df
+
+    def _stock_daily_lru_put(self, csv_file: Path, df_full: pd.DataFrame) -> None:
+        if self._stock_daily_lru_max <= 0:
+            return
+        try:
+            st = csv_file.stat()
+            mtime = float(st.st_mtime)
+            size = int(st.st_size)
+        except Exception:
+            return
+
+        key = str(csv_file)
+        with self._stock_daily_lru_lock:
+            self._stock_daily_lru[key] = (mtime, size, df_full)
+            try:
+                self._stock_daily_lru.move_to_end(key)
+            except Exception:
+                pass
+            while len(self._stock_daily_lru) > int(self._stock_daily_lru_max):
+                try:
+                    self._stock_daily_lru.popitem(last=False)
+                except Exception:
+                    break
 
     def _record_fallback(self, counter_name: str) -> int:
         self._fallback_counters[counter_name] = self._fallback_counters.get(counter_name, 0) + 1
@@ -454,10 +528,17 @@ class LocalLoader(BaseDataLoader):
                 return None
 
             csv_file = candidates[0]
-            df = pd.read_csv(csv_file)
+            # Prefer deterministic dtypes to avoid pandas inference drift under different global settings
+            # (tests can otherwise become order-dependent when dtype inference changes).
+            try:
+                df = pd.read_csv(csv_file, dtype={"trade_date": "string", "symbol": "string"})
+            except Exception:
+                df = pd.read_csv(csv_file)
 
             if "trade_date" in df.columns:
                 df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce")
+                df = df.dropna(subset=["trade_date"])
+                df = df.sort_values("trade_date").drop_duplicates(subset=["trade_date"], keep="last")
                 if start_date:
                     start_dt = pd.to_datetime(start_date)
                     df = df[df["trade_date"] >= start_dt]
@@ -465,7 +546,8 @@ class LocalLoader(BaseDataLoader):
                     end_dt = pd.to_datetime(end_date)
                     df = df[df["trade_date"] <= end_dt]
 
-            logger.info("Loaded %s records for %s from %s", len(df), symbol, csv_file.name)
+            # 高频调用路径（如周度对比/批量选股）会触发大量逐标的加载；这里降为 debug 避免日志风暴。
+            logger.debug("Loaded %s records for %s from %s", len(df), symbol, csv_file.name)
             return df
 
         except Exception as exc:
@@ -584,7 +666,7 @@ class LocalLoader(BaseDataLoader):
                     end_dt = pd.to_datetime(end_date)
                     df = df[df["date"] <= end_dt]
 
-            logger.info("Loaded %s records for index %s from %s", len(df), sym, csv_file.name)
+            logger.debug("Loaded %s records for index %s from %s", len(df), sym, csv_file.name)
             return df
 
         except Exception as exc:
@@ -752,38 +834,127 @@ class LocalLoader(BaseDataLoader):
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> pd.DataFrame:
-        """加载单只股票的日线数据。"""
+        """加载单只股票的日线数据。
+
+        SSOT（唯一允许）：
+        - {SYMBOL}_stock_daily.csv
+
+        legacy（禁止读取）：
+        - {SYMBOL}_daily.csv
+        - {SYMBOL}_*_daily.csv
+
+        若发现 legacy 文件但缺少 SSOT 文件，本方法将 hard-error，
+        以强制全仓仅保留 SSOT 命名口径（避免同类数据多套格式并存）。
+
+        约束：
+        - 必须做到确定性（避免 glob 顺序导致 flaky）
+        - 只做本地 I/O，不触发下载/远端访问
+        """
 
         try:
             if not self.stock_daily_dir.exists():
                 logger.warning("Stock daily directory not found: %s", self.stock_daily_dir)
                 return pd.DataFrame()
 
-            csv_file_new = self.stock_daily_dir / f"{symbol}_daily.csv"
-            if csv_file_new.exists():
-                csv_files = [csv_file_new]
-            else:
-                csv_files = list(self.stock_daily_dir.glob(f"{symbol}_*_daily.csv"))
-
-            if not csv_files:
-                logger.warning("No data file found for symbol %s", symbol)
+            sym = str(symbol).strip()
+            if not sym:
                 return pd.DataFrame()
 
-            csv_file = csv_files[0]
-            df = pd.read_csv(csv_file)
+            # SSOT: exact canonical filename.
+            ssot = self.stock_daily_dir / f"{sym}_stock_daily.csv"
+            csv_file: Path | None = ssot if ssot.exists() else None
+
+            # Best-effort: allow callers to pass "000001" without exchange suffix, but avoid ambiguity.
+            if csv_file is None and "." not in sym:
+                ssot_candidates = sorted(
+                    list(self.stock_daily_dir.glob(f"{sym}.*_stock_daily.csv")),
+                    key=lambda p: p.name,
+                )
+                if len(ssot_candidates) == 1:
+                    csv_file = ssot_candidates[0]
+                elif len(ssot_candidates) > 1:
+                    raise RuntimeError(
+                        "LocalLoader SSOT: ambiguous stock_daily files for symbol without exchange suffix: "
+                        f"symbol={sym!r}, candidates={[p.name for p in ssot_candidates[:10]]}. "
+                        "请传入完整 SYMBOL（如 000001.SZ）。"
+                    )
+
+            # Hard-error on legacy *when SSOT is missing*.
+            if csv_file is None:
+                legacy_exact = self.stock_daily_dir / f"{sym}_daily.csv"
+                legacy_wild = sorted(
+                    list(self.stock_daily_dir.glob(f"{sym}_*_daily.csv")),
+                    key=lambda p: p.name,
+                )
+                legacy_found: list[Path] = []
+                if legacy_exact.exists():
+                    legacy_found.append(legacy_exact)
+                legacy_found.extend([p for p in legacy_wild if p.exists()])
+
+                if legacy_found:
+                    raise RuntimeError(
+                        "LocalLoader SSOT-only: detected legacy local daily files but SSOT file is missing. "
+                        f"symbol={sym!r}, expected={ssot.name!r}, legacy_found={[p.name for p in legacy_found[:10]]}. "
+                        "请将 legacy 文件迁移/重命名为 {SYMBOL}_stock_daily.csv（并确保列/日期口径一致）。"
+                    )
+
+                logger.warning("No SSOT data file found for symbol %s (expected=%s)", sym, ssot.name)
+                return pd.DataFrame()
+
+            # Optional cleanup hint: legacy should not coexist in SSOT directories.
+            try:
+                legacy_exact = self.stock_daily_dir / f"{sym}_daily.csv"
+                # NOTE: `{sym}_stock_daily.csv` also matches the wildcard `{sym}_*_daily.csv`;
+                # treat it as SSOT, not legacy, to avoid noisy false warnings.
+                legacy_wild = [
+                    p for p in self.stock_daily_dir.glob(f"{sym}_*_daily.csv")
+                    if not str(p.name).endswith("_stock_daily.csv")
+                ]
+                if legacy_exact.exists() or legacy_wild:
+                    logger.warning(
+                        "Legacy local daily files detected for %s under %s (SSOT will be used, but please cleanup): %s",
+                        sym,
+                        self.stock_daily_dir,
+                        [p.name for p in ([legacy_exact] if legacy_exact.exists() else []) + legacy_wild][:10],
+                    )
+            except Exception:
+                pass
+
+            cached = self._stock_daily_lru_get(csv_file)
+            if cached is None or getattr(cached, "empty", False):
+                df = pd.read_csv(csv_file)
+                # Normalize the date column once and keep it in cache (semantics unchanged).
+                if "trade_date" in df.columns:
+                    df = df.copy()
+                    df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce")
+                elif "date" in df.columns:
+                    df = df.copy()
+                    df["date"] = pd.to_datetime(df["date"], errors="coerce")
+                self._stock_daily_lru_put(csv_file, df)
+            else:
+                df = cached
 
             if "trade_date" in df.columns:
-                df["trade_date"] = pd.to_datetime(df["trade_date"], errors="coerce")
                 if start_date:
                     start_dt = pd.to_datetime(start_date)
                     df = df[df["trade_date"] >= start_dt]
                 if end_date:
                     end_dt = pd.to_datetime(end_date)
                     df = df[df["trade_date"] <= end_dt]
+            elif "date" in df.columns:
+                if start_date:
+                    start_dt = pd.to_datetime(start_date)
+                    df = df[df["date"] >= start_dt]
+                if end_date:
+                    end_dt = pd.to_datetime(end_date)
+                    df = df[df["date"] <= end_dt]
 
-            logger.info("Loaded %s records for %s", len(df), symbol)
+            logger.debug("Loaded %s records for %s from %s", len(df), sym, csv_file.name)
             return df
 
+        except RuntimeError:
+            # Contract: SSOT-only enforcement must be hard-error so legacy files cannot silently pass through.
+            raise
         except Exception as exc:
             logger.error("Failed to load daily data for %s: %s", symbol, exc)
             return pd.DataFrame()
@@ -818,7 +989,11 @@ class LocalLoader(BaseDataLoader):
         with_indicators: bool = False,
         **kwargs: Any,
     ) -> pd.DataFrame:
-        """兼容性方法：保持与其他数据源接口一致。"""
+        """兼容性方法：保持与其他数据源接口一致。
+
+        注意：必须走确定性的本地文件选择逻辑（见 load_stock_daily），
+        避免在 shared test_unified 下因多候选文件导致的 flaky。
+        """
 
         _ = (with_indicators, kwargs)
         return self.load_stock_daily(symbol, start_date, end_date)

@@ -1,0 +1,438 @@
+"""
+文件路径：zservices/training/rl_training_runtime_observation.py
+文件名：rl_training_runtime_observation.py
+文件职责：
+- 收口 `rl_training_runtime.py` 中 observation/profile/env_family/action_space contract 相关纯 helper；
+- 保持 `zservices/training/rl_training_runtime.py` 作为正式训练入口；
+- 只承载输入契约与留痕说明逻辑，不直接执行训练。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
+    RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR,
+)
+
+_OBS_BUILDER_ID = "stable_trading_env_v5"
+_SEAT_OBS_BUILDER_ID = "seat_portfolio_env_v1"
+_LEGACY_ENV_FAMILY_ID = "single_symbol_episode_v1"
+_SEAT_ENV_FAMILY_ID = "seat_portfolio_v1"
+_LEGACY_ACTION_SPACE_FAMILY_ID = "legacy_discrete_trade"
+_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID = "bucketed_target_position"
+_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID = "continuous_target_position"
+_ACTION_SPACE_VERSION_V1 = "v1"
+_LEGACY_ACTION_SPACE_PROJECTION_MODE = "direct_action_v1"
+_SEAT_ACTION_SPACE_PROJECTION_MODE = "target_position_ratio_v1"
+_CONTINUOUS_ACTION_EDGE_EPSILON = 0.05
+_DEFAULT_SEAT_SYMBOL_COUNT = 8
+_SEAT_TARGET_POSITION_BUCKETS: tuple[float, ...] = (0.0, 0.25, 0.5, 0.75, 1.0)
+_SEAT_SUMMARY_FEATURE_NAMES: tuple[str, ...] = (
+    "seat_cash_ratio",
+    "seat_total_position_ratio",
+    "seat_holding_count_ratio",
+    "seat_tradable_slot_ratio",
+    "seat_sellable_position_ratio",
+    "seat_locked_position_ratio",
+    "seat_top_position_ratio",
+    "seat_position_concentration_hhi",
+    "seat_stop_loss_pressure_ratio",
+    "seat_take_profit_pressure_ratio",
+    "seat_cash_reserve_hint_ratio",
+    "seat_cash_reserve_surplus_ratio",
+    "seat_cash_reserve_gap_ratio",
+)
+_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES: tuple[str, ...] = (
+    "slot_sellable_position_ratio",
+    "slot_locked_position_ratio",
+    "slot_unrealized_pnl_ratio",
+    "slot_stop_loss_flag",
+    "slot_take_profit_flag",
+    "slot_stop_loss_progress_ratio",
+    "slot_take_profit_progress_ratio",
+)
+_OBSERVATION_PROFILE_SWITCH_KEYS = (
+    "enable_fundamental",
+    "enable_sector_features",
+    "enable_cyq_features",
+    "enable_market_env_features",
+    "enable_stock_behavior_features",
+)
+_OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
+    "d1_observation_v1": {
+        "enable_fundamental": False,
+        "enable_sector_features": True,
+        "enable_cyq_features": True,
+        "enable_market_env_features": False,
+    },
+    "d1_observation_v2": {
+        "enable_fundamental": False,
+        "enable_sector_features": True,
+        "enable_cyq_features": True,
+        "enable_market_env_features": True,
+    },
+    RL_OBSERVATION_SCHEMA_VERSION_LEGACY: {
+        "enable_fundamental": False,
+        "enable_sector_features": True,
+        "enable_cyq_features": True,
+        "enable_market_env_features": True,
+        "enable_stock_behavior_features": False,
+    },
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL: {
+        "enable_fundamental": False,
+        "enable_sector_features": True,
+        "enable_cyq_features": True,
+        "enable_market_env_features": True,
+        "enable_stock_behavior_features": False,
+    },
+    RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR: {
+        "enable_fundamental": False,
+        "enable_sector_features": True,
+        "enable_cyq_features": True,
+        "enable_market_env_features": True,
+        "enable_stock_behavior_features": True,
+    },
+}
+_OBSERVATION_PROFILE_ALIASES = {
+    "d1": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    "d1_full": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    "default": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    "d1_legacy": "d1_observation_v1",
+}
+_ENV_FAMILY_ALIASES = {
+    "default": _LEGACY_ENV_FAMILY_ID,
+    "legacy": _LEGACY_ENV_FAMILY_ID,
+    "single": _LEGACY_ENV_FAMILY_ID,
+    "single_symbol": _LEGACY_ENV_FAMILY_ID,
+    "single_symbol_episode": _LEGACY_ENV_FAMILY_ID,
+    "seat": _SEAT_ENV_FAMILY_ID,
+    "seat_portfolio": _SEAT_ENV_FAMILY_ID,
+}
+_ACTION_SPACE_FAMILY_ALIASES = {
+    "default": _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
+    "bucket": _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
+    "bucketed": _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
+    "bucketed_target_position": _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
+    "continuous": _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
+    "continuous_target_position": _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
+    "continuous_target_ratio": _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
+    "target_position_ratio": _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
+    "box": _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
+}
+
+
+def _normalize_seat_target_position_buckets(raw: Any) -> tuple[float, ...]:
+    default_buckets = tuple(float(x) for x in _SEAT_TARGET_POSITION_BUCKETS)
+    if not isinstance(raw, (list, tuple)):
+        return default_buckets
+    vals: list[float] = []
+    for item in raw:
+        try:
+            vals.append(float(item))
+        except Exception:
+            continue
+    vals = [float(max(0.0, min(1.0, v))) for v in vals]
+    if not vals:
+        return default_buckets
+    vals.extend([0.0, 1.0])
+    deduped = sorted({round(float(v), 6) for v in vals})
+    if len(deduped) < 2:
+        return default_buckets
+    return tuple(float(v) for v in deduped)
+
+
+def _normalize_observation_profile_id(raw: Any) -> str:
+    s = str(raw or "").strip().lower()
+    if not s:
+        return ""
+    if s in _OBSERVATION_PROFILE_REGISTRY:
+        return s
+    return str(_OBSERVATION_PROFILE_ALIASES.get(s) or "")
+
+
+def _normalize_env_family_id(raw: Any) -> str:
+    s = str(raw or "").strip().lower()
+    if not s:
+        return _LEGACY_ENV_FAMILY_ID
+    if s in (_LEGACY_ENV_FAMILY_ID, _SEAT_ENV_FAMILY_ID):
+        return s
+    return str(_ENV_FAMILY_ALIASES.get(s) or _LEGACY_ENV_FAMILY_ID)
+
+
+def _normalize_action_space_family_id(
+    raw: Any,
+    *,
+    env_family: str | None,
+) -> str:
+    family = _normalize_env_family_id(env_family)
+    if family != _SEAT_ENV_FAMILY_ID:
+        return str(_LEGACY_ACTION_SPACE_FAMILY_ID)
+    s = str(raw or "").strip().lower()
+    if not s:
+        return str(_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID)
+    if s in (_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID, _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID):
+        return s
+    return str(_ACTION_SPACE_FAMILY_ALIASES.get(s) or _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID)
+
+
+def _build_action_space_identity(
+    *,
+    env_family: str | None,
+    action_space_family: str | None = None,
+    target_position_buckets: list[float] | tuple[float, ...] | None = None,
+    bucket_action_usage: dict[str, Any] | None = None,
+    continuous_action_usage: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    family = _normalize_env_family_id(env_family)
+    usage = bucket_action_usage if isinstance(bucket_action_usage, dict) else {}
+    continuous_usage = continuous_action_usage if isinstance(continuous_action_usage, dict) else {}
+    if family == _SEAT_ENV_FAMILY_ID:
+        action_family = _normalize_action_space_family_id(
+            action_space_family,
+            env_family=family,
+        )
+        if action_family == _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID:
+            boundary_hit_rate = continuous_usage.get("boundary_hit_rate")
+            lower_boundary_hit_rate = continuous_usage.get("lower_boundary_hit_rate")
+            upper_boundary_hit_rate = continuous_usage.get("upper_boundary_hit_rate")
+            non_boundary_rate = continuous_usage.get("non_boundary_rate")
+            avg_target_position_ratio = continuous_usage.get("avg_target_position_ratio")
+            avg_target_position_delta_abs = continuous_usage.get("avg_target_position_delta_abs")
+            summary_bits = [
+                f"动作空间=连续目标仓位({_ACTION_SPACE_VERSION_V1})",
+                f"投影={_SEAT_ACTION_SPACE_PROJECTION_MODE}",
+            ]
+            try:
+                if boundary_hit_rate is not None:
+                    summary_bits.append(f"边界贴边占比={float(boundary_hit_rate) * 100.0:.1f}%")
+            except Exception:
+                pass
+            try:
+                if lower_boundary_hit_rate is not None:
+                    summary_bits.append(f"贴0边占比={float(lower_boundary_hit_rate) * 100.0:.1f}%")
+            except Exception:
+                pass
+            try:
+                if upper_boundary_hit_rate is not None:
+                    summary_bits.append(f"贴1边占比={float(upper_boundary_hit_rate) * 100.0:.1f}%")
+            except Exception:
+                pass
+            try:
+                if non_boundary_rate is not None:
+                    summary_bits.append(f"中间仓位占比={float(non_boundary_rate) * 100.0:.1f}%")
+            except Exception:
+                pass
+            try:
+                if avg_target_position_ratio is not None:
+                    summary_bits.append(f"平均目标仓位={float(avg_target_position_ratio) * 100.0:.1f}%")
+            except Exception:
+                pass
+            try:
+                if avg_target_position_delta_abs is not None:
+                    summary_bits.append(f"平均调仓幅度={float(avg_target_position_delta_abs) * 100.0:.1f}%")
+            except Exception:
+                pass
+            return {
+                "family": str(_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID),
+                "version": str(_ACTION_SPACE_VERSION_V1),
+                "projection_mode": str(_SEAT_ACTION_SPACE_PROJECTION_MODE),
+                "summary_line": "｜".join(summary_bits),
+                "boundary_hit_rate": boundary_hit_rate,
+                "lower_boundary_hit_rate": lower_boundary_hit_rate,
+                "upper_boundary_hit_rate": upper_boundary_hit_rate,
+                "non_boundary_rate": non_boundary_rate,
+                "avg_target_position_ratio": avg_target_position_ratio,
+                "avg_target_position_delta_abs": avg_target_position_delta_abs,
+            }
+        buckets = _normalize_seat_target_position_buckets(target_position_buckets)
+        if not buckets:
+            buckets = _SEAT_TARGET_POSITION_BUCKETS
+        configured_bucket_count = int(usage.get("configured_bucket_count") or len(buckets))
+        edge_bucket_rate = usage.get("edge_bucket_rate")
+        avg_target_position_ratio = usage.get("avg_target_position_ratio")
+        summary_bits = [
+            f"动作空间=目标仓位桶({_ACTION_SPACE_VERSION_V1})",
+            f"投影={_SEAT_ACTION_SPACE_PROJECTION_MODE}",
+            f"档位={configured_bucket_count}",
+        ]
+        try:
+            if edge_bucket_rate is not None:
+                summary_bits.append(f"边缘桶占比={float(edge_bucket_rate) * 100.0:.1f}%")
+        except Exception:
+            pass
+        try:
+            if avg_target_position_ratio is not None:
+                summary_bits.append(f"平均目标仓位={float(avg_target_position_ratio) * 100.0:.1f}%")
+        except Exception:
+            pass
+        return {
+            "family": str(_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID),
+            "version": str(_ACTION_SPACE_VERSION_V1),
+            "projection_mode": str(_SEAT_ACTION_SPACE_PROJECTION_MODE),
+            "summary_line": "｜".join(summary_bits),
+        }
+    return {
+        "family": str(_LEGACY_ACTION_SPACE_FAMILY_ID),
+        "version": str(_ACTION_SPACE_VERSION_V1),
+        "projection_mode": str(_LEGACY_ACTION_SPACE_PROJECTION_MODE),
+        "summary_line": f"动作空间=离散买卖持有({_ACTION_SPACE_VERSION_V1})｜投影={_LEGACY_ACTION_SPACE_PROJECTION_MODE}",
+    }
+
+
+def _resolve_action_space_family(
+    meta: dict[str, Any] | None,
+    *,
+    env_family: str | None,
+) -> dict[str, Any]:
+    meta = meta if isinstance(meta, dict) else {}
+    family = _normalize_action_space_family_id(
+        meta.get("action_space_family"),
+        env_family=env_family,
+    )
+    return {
+        "action_space_family": str(family),
+        "is_bucketed": bool(family == _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID),
+        "is_continuous": bool(family == _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID),
+    }
+
+
+def _build_runtime_observation_contract(
+    *,
+    enable_fundamental: bool,
+    enable_sector_features: bool,
+    enable_cyq_features: bool,
+    enable_market_env_features: bool = False,
+    enable_stock_behavior_features: bool = False,
+    env_family: str | None = None,
+    seat_symbol_count: int | None = None,
+    seat_target_position_buckets: list[float] | tuple[float, ...] | None = None,
+) -> dict[str, Any]:
+    from strategies.ai_traders.trader_stable import (
+        FUNDAMENTAL_FEATURE_NAMES,
+        build_trading_env_observation_contract,
+    )
+
+    env_family_effective = _normalize_env_family_id(env_family)
+    seat_slots = max(1, int(seat_symbol_count or _DEFAULT_SEAT_SYMBOL_COUNT))
+    target_buckets = _normalize_seat_target_position_buckets(seat_target_position_buckets)
+    contract = build_trading_env_observation_contract(
+        fundamental_features=list(FUNDAMENTAL_FEATURE_NAMES) if bool(enable_fundamental) else [],
+        enable_sector_features=bool(enable_sector_features),
+        enable_cyq_features=bool(enable_cyq_features),
+        enable_market_env_features=bool(enable_market_env_features),
+        enable_stock_behavior_features=bool(enable_stock_behavior_features),
+    )
+    out = dict(contract)
+    if env_family_effective == _SEAT_ENV_FAMILY_ID:
+        per_symbol_names = list(out.get("feature_names") or []) + list(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES)
+        expanded_names: list[str] = []
+        for idx in range(seat_slots):
+            expanded_names.extend([f"slot{idx}.{name}" for name in per_symbol_names])
+        expanded_names.extend(list(_SEAT_SUMMARY_FEATURE_NAMES))
+        out["feature_names"] = expanded_names
+        out["feature_count"] = int(len(expanded_names))
+        out["feature_group_counts"] = {
+            **dict(out.get("feature_group_counts") or {}),
+            "seat_position_context": int(len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES)),
+            "seat_summary": int(len(_SEAT_SUMMARY_FEATURE_NAMES)),
+            "seat_slots": int(seat_slots),
+            "per_symbol_feature_count": int(len(per_symbol_names)),
+        }
+        out["feature_set_id"] = (
+            f"{str(out.get('feature_set_id') or '')}"
+            f"__env{_SEAT_ENV_FAMILY_ID}"
+            f"__slots{int(seat_slots)}"
+            f"__slotctx{len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES)}"
+            f"__summary{len(_SEAT_SUMMARY_FEATURE_NAMES)}"
+            f"__tb{len(target_buckets)}"
+        )
+        out["observation_builder_id"] = str(_SEAT_OBS_BUILDER_ID)
+    else:
+        out["observation_builder_id"] = str(_OBS_BUILDER_ID)
+    out["env_family"] = str(env_family_effective)
+    out["seat_symbol_count"] = int(seat_slots)
+    out["seat_target_position_buckets"] = [float(x) for x in target_buckets]
+    out["seat_target_bucket_count"] = int(len(target_buckets))
+    return out
+
+
+def _resolve_env_family(meta: dict[str, Any] | None) -> dict[str, Any]:
+    meta = meta if isinstance(meta, dict) else {}
+    env_family = _normalize_env_family_id(meta.get("env_family"))
+    try:
+        seat_symbol_count = int(meta.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
+    except Exception:
+        seat_symbol_count = _DEFAULT_SEAT_SYMBOL_COUNT
+    seat_symbol_count = max(1, int(seat_symbol_count))
+    return {
+        "env_family": str(env_family),
+        "seat_symbol_count": int(seat_symbol_count),
+        "is_seat_env": bool(env_family == _SEAT_ENV_FAMILY_ID),
+    }
+
+
+def _build_observation_profile_effective_id(
+    *,
+    base_profile: str,
+    switches: dict[str, bool],
+) -> str:
+    normalized = {
+        key: bool(switches.get(key, False))
+        for key in _OBSERVATION_PROFILE_SWITCH_KEYS
+    }
+    base_profile_normalized = _normalize_observation_profile_id(base_profile)
+    if base_profile_normalized:
+        expected_base = dict(_OBSERVATION_PROFILE_REGISTRY.get(base_profile_normalized) or {})
+        if expected_base and all(
+            bool(expected_base.get(key, False)) == bool(normalized.get(key, False))
+            for key in _OBSERVATION_PROFILE_SWITCH_KEYS
+        ):
+            return str(base_profile_normalized)
+    for profile_id, expected in _OBSERVATION_PROFILE_REGISTRY.items():
+        if all(bool(expected.get(key, False)) == bool(normalized.get(key, False)) for key in _OBSERVATION_PROFILE_SWITCH_KEYS):
+            return str(profile_id)
+    return f"custom_from_{str(base_profile or 'unknown')}"
+
+
+def _resolve_observation_profile(meta: dict[str, Any] | None) -> dict[str, Any]:
+    meta = meta if isinstance(meta, dict) else {}
+    requested_schema = _normalize_observation_profile_id(meta.get("observation_schema_version"))
+    requested_profile = _normalize_observation_profile_id(meta.get("observation_profile"))
+    requested = str(requested_schema or requested_profile or RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    selector_source = "observation_schema_version" if requested_schema else "observation_profile"
+    profile_alias_status = "exact"
+    if requested_schema and requested_profile and requested_schema != requested_profile:
+        profile_alias_status = "profile_alias_mismatch"
+    elif requested_schema and requested_profile and requested_schema == requested_profile:
+        profile_alias_status = "profile_alias_exact"
+    elif requested_schema and not requested_profile:
+        profile_alias_status = "profile_alias_filled_from_schema"
+    elif requested_profile and not requested_schema:
+        profile_alias_status = "schema_filled_from_profile"
+    expected_switches = dict(_OBSERVATION_PROFILE_REGISTRY.get(requested) or {})
+    requested_switches: dict[str, bool] = {}
+    explicit_override_keys: list[str] = []
+    for key in _OBSERVATION_PROFILE_SWITCH_KEYS:
+        if key in meta:
+            requested_switches[key] = bool(meta.get(key))
+            if bool(requested_switches[key]) != bool(expected_switches.get(key, False)):
+                explicit_override_keys.append(str(key))
+        else:
+            requested_switches[key] = bool(expected_switches.get(key, False))
+    return {
+        "observation_profile": str(requested),
+        "observation_schema_version": str(requested),
+        "selector_source": str(selector_source),
+        "profile_alias_status": str(profile_alias_status),
+        "expected_switches": dict(expected_switches),
+        "requested_switches": dict(requested_switches),
+        "explicit_override_keys": list(explicit_override_keys),
+        "status": "explicit_flag_override" if explicit_override_keys else "exact",
+        "effective_profile": _build_observation_profile_effective_id(
+            base_profile=str(requested),
+            switches=requested_switches,
+        ),
+    }

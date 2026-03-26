@@ -494,3 +494,284 @@ class UnifiedDataManagerLoadFundIndexMixin:
         except Exception as e:
             self.logger.error(f"导入 CSV 失败 {file_path}: {e}")
             return pd.DataFrame()
+
+    # ==================== THS Sector (同花顺板块，SSOT) ====================
+
+    @staticmethod
+    def _normalize_yyyymmdd(value: str | None) -> str | None:
+        if value is None:
+            return None
+        s = str(value).strip()
+        if not s:
+            return None
+        # Allow YYYY-MM-DD
+        if len(s) == 10 and s[4] == "-" and s[7] == "-":
+            return s.replace("-", "")
+        # Allow YYYYMMDD
+        if len(s) == 8 and s.isdigit():
+            return s
+        return None
+
+    @staticmethod
+    def _pick_global_versioned_file(dir_path: Path, *, prefix: str, date_upper: str | None = None) -> Path | None:
+        """Pick latest prefix_YYYYMMDD.csv within optional date_upper (inclusive)."""
+        import re
+
+        if not dir_path.exists():
+            return None
+        # Note: in regex, `\.csv` matches the literal dot before csv.
+        # Using `\\.csv` would match a literal backslash then any char, and would never
+        # match real file names like `ths_index_20260228.csv`.
+        pat = re.compile(rf"^{re.escape(prefix)}_(\d{{8}})\.csv$")
+        best: tuple[str, Path] | None = None
+        for p in dir_path.iterdir():
+            if not p.is_file():
+                continue
+            m = pat.match(p.name)
+            if not m:
+                continue
+            d = m.group(1)
+            if date_upper and d > date_upper:
+                continue
+            if best is None or d > best[0]:
+                best = (d, p)
+        return best[1] if best else None
+
+    def load_sector_index(self) -> pd.DataFrame:
+        """Load latest THS sector index snapshot (ths_index, global_versioned)."""
+        from config.path_manager import PathManager
+        from share.types import DataType
+        from zservices.data.core.unified_storage_layout import get_raw_subdir
+
+        pm = PathManager()
+        raw_root = pm.get_data_dir("raw")
+        subdir = get_raw_subdir(DataType.THS_INDEX)
+        dir_path = raw_root / subdir
+        fp = self._pick_global_versioned_file(dir_path, prefix=DataType.THS_INDEX.value)
+        if fp is None:
+            return pd.DataFrame()
+        try:
+            return pd.read_csv(fp)
+        except Exception as e:
+            self.logger.error(f"load_sector_index failed: {fp}: {e}")
+            return pd.DataFrame()
+
+    def load_sector_member(self, date: str | None = None) -> pd.DataFrame:
+        """Load THS sector member snapshot (ths_member, global_versioned).
+
+        date: optional YYYYMMDD or YYYY-MM-DD; selects the latest snapshot whose version <= date.
+        """
+        from config.path_manager import PathManager
+        from share.types import DataType
+        from zservices.data.core.unified_storage_layout import get_raw_subdir
+
+        pm = PathManager()
+        raw_root = pm.get_data_dir("raw")
+        subdir = get_raw_subdir(DataType.THS_MEMBER)
+        dir_path = raw_root / subdir
+        upper = self._normalize_yyyymmdd(date)
+        fp = self._pick_global_versioned_file(dir_path, prefix=DataType.THS_MEMBER.value, date_upper=upper)
+        if fp is None:
+            return pd.DataFrame()
+        try:
+            return pd.read_csv(fp)
+        except Exception as e:
+            self.logger.error(f"load_sector_member failed: {fp}: {e}")
+            return pd.DataFrame()
+
+    def get_sector_member_snapshot_dates(self) -> list[str]:
+        """Return available local THS member snapshot dates (ascending)."""
+        from config.path_manager import PathManager
+        from share.types import DataType
+        from zservices.data.core.unified_storage_layout import get_raw_subdir
+
+        pm = PathManager()
+        raw_root = pm.get_data_dir("raw")
+        subdir = get_raw_subdir(DataType.THS_MEMBER)
+        dir_path = raw_root / subdir
+        if not dir_path.exists():
+            return []
+
+        dates: list[str] = []
+        prefix = f"{DataType.THS_MEMBER.value}_"
+        suffix = ".csv"
+        for p in sorted(dir_path.iterdir()):
+            if not p.is_file():
+                continue
+            name = p.name
+            if not name.startswith(prefix) or not name.endswith(suffix):
+                continue
+            day = name[len(prefix) : -len(suffix)]
+            if len(day) == 8 and day.isdigit():
+                dates.append(day)
+        return sorted(set(dates))
+
+    def load_sector_member_earliest(self) -> pd.DataFrame:
+        """Load earliest local THS sector member snapshot."""
+        dates = self.get_sector_member_snapshot_dates()
+        if not dates:
+            return pd.DataFrame()
+        return self.load_sector_member(date=str(dates[0]))
+
+    def load_sector_daily(
+        self,
+        *,
+        ts_code: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame:
+        """Load THS sector daily snapshots (ths_daily, date_based).
+
+        - start_date/end_date: YYYYMMDD or YYYY-MM-DD; inclusive.
+        - If start/end omitted, returns empty DF (caller must be explicit to avoid accidental large scans).
+        """
+        from config.path_manager import PathManager
+        from share.types import DataType
+        from zservices.data.core.unified_storage_layout import get_raw_subdir
+
+        s = self._normalize_yyyymmdd(start_date)
+        e = self._normalize_yyyymmdd(end_date)
+        if not s or not e:
+            return pd.DataFrame()
+        if s > e:
+            return pd.DataFrame()
+
+        pm = PathManager()
+        raw_root = pm.get_data_dir("raw")
+        subdir = get_raw_subdir(DataType.THS_DAILY)
+        dir_path = raw_root / subdir
+        if not dir_path.exists():
+            return pd.DataFrame()
+
+        parts: list[pd.DataFrame] = []
+        # Iterate only existing files, avoid generating trading calendar here.
+        for p in sorted(dir_path.iterdir()):
+            if not p.is_file():
+                continue
+            name = p.name
+            if not name.endswith("_ths_daily.csv"):
+                continue
+            day = name[:8]
+            if len(day) != 8 or not day.isdigit():
+                continue
+            if day < s or day > e:
+                continue
+            try:
+                df = pd.read_csv(p)
+                if isinstance(df, pd.DataFrame) and not df.empty:
+                    parts.append(df)
+            except Exception as exc:
+                self.logger.warning(f"load_sector_daily skip unreadable file: {p}: {exc}")
+                continue
+
+        if not parts:
+            return pd.DataFrame()
+        out = pd.concat(parts, ignore_index=True, copy=False)
+        if ts_code:
+            out = out[out.get("ts_code") == ts_code] if "ts_code" in out.columns else out
+        return out.reset_index(drop=True)
+
+    def _load_sector_date_based_snapshots(
+        self,
+        *,
+        data_type,
+        suffix: str,
+        ts_code: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame:
+        from config.path_manager import PathManager
+        from zservices.data.core.unified_storage_layout import get_raw_subdir
+
+        s = self._normalize_yyyymmdd(start_date)
+        e = self._normalize_yyyymmdd(end_date)
+        if not s or not e:
+            return pd.DataFrame()
+        if s > e:
+            return pd.DataFrame()
+
+        pm = PathManager()
+        raw_root = pm.get_data_dir("raw")
+        subdir = get_raw_subdir(data_type)
+        dir_path = raw_root / subdir
+        if not dir_path.exists():
+            return pd.DataFrame()
+
+        parts: list[pd.DataFrame] = []
+        expected_tail = f"_{suffix}.csv"
+        for p in sorted(dir_path.iterdir()):
+            if not p.is_file():
+                continue
+            name = p.name
+            if not name.endswith(expected_tail):
+                continue
+            day = name[:8]
+            if len(day) != 8 or not day.isdigit():
+                continue
+            if day < s or day > e:
+                continue
+            try:
+                df = pd.read_csv(p)
+                if isinstance(df, pd.DataFrame) and not df.empty:
+                    parts.append(df)
+            except Exception as exc:
+                self.logger.warning(f"_load_sector_date_based_snapshots skip unreadable file: {p}: {exc}")
+                continue
+
+        if not parts:
+            return pd.DataFrame()
+        out = pd.concat(parts, ignore_index=True, copy=False)
+        if ts_code:
+            out = out[out.get("ts_code") == ts_code] if "ts_code" in out.columns else out
+        return out.reset_index(drop=True)
+
+    def load_sector_moneyflow_ind(
+        self,
+        *,
+        ts_code: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame:
+        """Load THS industry sector moneyflow snapshots (moneyflow_ind_ths, date_based)."""
+        from share.types import DataType
+
+        return self._load_sector_date_based_snapshots(
+            data_type=DataType.MONEYFLOW_IND_THS,
+            suffix="moneyflow_ind_ths",
+            ts_code=ts_code,
+            start_date=start_date,
+            end_date=end_date,
+        )
+
+    def load_sector_moneyflow_cnt(
+        self,
+        *,
+        ts_code: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame:
+        """Load THS concept sector moneyflow snapshots (moneyflow_cnt_ths, date_based)."""
+        from share.types import DataType
+
+        return self._load_sector_date_based_snapshots(
+            data_type=DataType.MONEYFLOW_CNT_THS,
+            suffix="moneyflow_cnt_ths",
+            ts_code=ts_code,
+            start_date=start_date,
+            end_date=end_date,
+        )
+
+    def get_stock_sectors(self, con_code: str, date: str | None = None) -> list[str]:
+        """Reverse lookup: for a stock code (e.g., 000001.SZ), return sector ts_codes."""
+        if not str(con_code or "").strip():
+            return []
+        df = self.load_sector_member(date)
+        if df.empty or "con_code" not in df.columns or "ts_code" not in df.columns:
+            return []
+        try:
+            sub = df[df["con_code"].astype(str) == str(con_code)]
+            codes = [str(x).strip() for x in sub["ts_code"].tolist() if str(x).strip()]
+            # Stable order for callers/tests.
+            return sorted(set(codes))
+        except Exception:
+            return []

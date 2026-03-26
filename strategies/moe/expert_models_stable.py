@@ -60,13 +60,38 @@ class StableExpert(BaseExpert):
         }
 
     def _initialize_trader(self):
-        """初始化底层交易员"""
+        """初始化底层交易员并尝试加载最新 RL 模型。
+
+        临时方案：fix-xuangu-1 阶段 2B 会将 Expert 重构为因子截面排序，届时本方法会被替换。
+        """
         try:
             # 延迟导入避免循环依赖
             from strategies.ai_traders.trader_stable import StableTrader
 
             self.stable_trader = StableTrader(self.trader_config)
             logger.info("StableTrader初始化成功")
+
+            # 注入 artifact store 并加载最新 RL 模型
+            try:
+                from zinfra.persistence.model_artifact_store import ModelArtifactStore
+                from zinfra.persistence.model_artifact_utils import find_latest_rl_model
+
+                store = ModelArtifactStore()
+                if hasattr(self.stable_trader, "set_model_artifact_store"):
+                    self.stable_trader.set_model_artifact_store(store)
+                else:
+                    logger.warning("StableTrader 不支持注入 IModelArtifactStore，跳过模型加载")
+                    return
+                latest_id = find_latest_rl_model(store, "stable")
+                if latest_id:
+                    loaded = self.stable_trader.load_model(model_id=latest_id)
+                    if not loaded:
+                        logger.warning("StableTrader RL 模型加载失败，将使用默认 HOLD 策略")
+                else:
+                    logger.warning("未找到 StableTrader RL 模型，将使用默认 HOLD 策略")
+            except Exception as e:
+                logger.warning(f"StableTrader RL 模型加载跳过: {e}")
+
         except Exception as e:
             logger.error(f"StableTrader初始化失败: {e}")
             self.stable_trader = None

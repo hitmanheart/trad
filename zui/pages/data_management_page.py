@@ -14,7 +14,6 @@ from typing import Any
 
 import streamlit as st
 
-from zinfra.web_performance.optimization_engine import get_unified_optimization_engine
 from zui.base import BasePage
 from zui.mixins import DownloadMixin
 
@@ -90,17 +89,7 @@ class DataManagementPage(BasePage, DownloadMixin):
 
         base_page.st = st
         self.metadata = metadata or {}
-        self.optimizer = get_unified_optimization_engine()
         self.data_adapter: _UIDataAdapter | None = None
-
-        # 初始化状态检查器
-        try:
-            from zservices.monitoring.data_status_checker import DataStatusChecker
-
-            self.data_status_checker: DataStatusChecker | None = DataStatusChecker()
-        except Exception as e:
-            _module_logger.warning(f"初始化状态检查器失败: {e}")
-            self.data_status_checker = None
 
         _module_logger.info("数据管理页面初始化完成")
 
@@ -332,11 +321,15 @@ class DataManagementPage(BasePage, DownloadMixin):
 
         ✅ 完全模块化：所有标签页渲染逻辑已分离到独立模块
         """
+        # 立即输出 loading 占位，替换 Streamlit 的 stale DOM（解决页面切换残影）
+        _loading_placeholder = st.empty()
+        with _loading_placeholder.container():
+            st.info("⏳ 正在加载数据管理页面...")
+
         try:
             from zui.pages.data_management_page_modules import (
                 render_config_tab,
                 render_news_tab,
-                render_overview_tab,
                 render_simplified_download_tab,
                 render_statistics_tab,
             )
@@ -345,33 +338,33 @@ class DataManagementPage(BasePage, DownloadMixin):
             tabs = st.tabs(
                 [
                     "📥 数据下载",
-                    "📊 数据概览",
                     "📰 新闻管理",
                     "📊 统计分析",
                     "⚙️ 数据配置",
                 ]
             )
-            if not isinstance(tabs, (list, tuple)) or len(tabs) != 5:
+            if not isinstance(tabs, (list, tuple)) or len(tabs) != 4:
+                _loading_placeholder.empty()
                 return
 
-            tab1, tab2, tab3, tab4, tab5 = tabs
+            tab1, tab2, tab3, tab4 = tabs
 
             with tab1:
                 render_simplified_download_tab()
 
             with tab2:
-                render_overview_tab(self)
-
-            with tab3:
                 render_news_tab(self)
 
-            with tab4:
+            with tab3:
                 render_statistics_tab(self)
 
-            with tab5:
+            with tab4:
                 render_config_tab(self)
 
+            _loading_placeholder.empty()
+
         except Exception as e:
+            _loading_placeholder.empty()
             import logging
 
             logging.getLogger(__name__).error(f"渲染数据管理页面失败: {e}", exc_info=True)

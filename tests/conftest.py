@@ -24,6 +24,13 @@ from _pytest.warning_types import PytestReturnNotNoneWarning, PytestUnknownMarkW
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+# Ensure coverage output dir exists when coverage is enabled.
+# Note: coverage data/xml paths are configured under reports/coverage (see .coveragerc / CI).
+try:
+    (PROJECT_ROOT / "reports" / "coverage").mkdir(parents=True, exist_ok=True)
+except Exception:
+    pass
+
 # Default test data root (disposable, non-SSOT).
 #
 # Goal: keep pytest/toolchain downloads and generated artifacts out of /app/trad_data
@@ -81,25 +88,23 @@ except ImportError:
 
 
 # Import project modules (optional, tests should not hard-fail on missing modules)
-UnifiedDataMetaManager: Any
+MetadataManager: Any
 ErrorStatusHandler: Any
 DataTypeSpecificHandler: Any
 
 try:
-    from trad_data.metadata.unified_data_meta_manager import (
-        UnifiedDataMetaManager as _UnifiedDataMetaManager,
-    )
+    from zservices.data.core.metadata_manager import MetadataManager as _MetadataManager
     from zservices.data.error_status_handler import ErrorStatusHandler as _ErrorStatusHandler
     from zservices.data.data_type_specific_handler import (
         DataTypeSpecificHandler as _DataTypeSpecificHandler,
     )
 
-    UnifiedDataMetaManager = _UnifiedDataMetaManager
+    MetadataManager = _MetadataManager
     ErrorStatusHandler = _ErrorStatusHandler
     DataTypeSpecificHandler = _DataTypeSpecificHandler
 except ImportError as e:
     logging.warning("Could not import project modules for tests: %s", e)
-    UnifiedDataMetaManager = Mock()
+    MetadataManager = Mock()
     ErrorStatusHandler = Mock()
     DataTypeSpecificHandler = Mock()
 

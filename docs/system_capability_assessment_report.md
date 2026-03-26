@@ -1464,7 +1464,6 @@ class EvaluatorType(Enum):
     SUPERVISED_UNIFIED = "supervised_unified"  # SL统一评估
     SSOT = "ssot"                          # SSOT评估
     BACKTEST = "backtest"                  # 回测评估
-    AUTOGEN = "autogen"                    # AutoGen评估
 
 class UnifiedTrainingEvaluator:
     """统一训练评估器"""

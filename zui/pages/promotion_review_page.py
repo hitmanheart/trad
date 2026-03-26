@@ -17,16 +17,16 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from zservices.trading.promotion_evidence_service import OUT_LAST
+from zservices.trading.promotion_evidence_service import OUT_LAST, describe_execution_sanity_scope_caption, humanize_rejection_reason_category
 from zservices.governance.manual_review_item_ids import (
     paper_auto_evolution_item_id,
-    promotion_evidence_autogen_preview_item_id,
     promotion_evidence_item_id,
 )
 from zui.base import ZBasePage
-from zui.services.manual_review_data_service import acknowledge, is_acknowledged
+from zui.services.manual_review_data_service import acknowledge, format_ack_status_caption, get_ack_info, is_acknowledged
 
 PAPER_AUTO_EVOLUTION_LAST = Path("runtime_data/paper_active/paper_auto_evolution_last.json")
+TRADING_PLAN_OFFLINE_EVAL_LAST = Path("runtime_data/trading_plan_offline_eval_last.json")
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -38,6 +38,18 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return obj if isinstance(obj, dict) else None
     except Exception:
         return None
+
+
+def _load_team_seat_feedback_review() -> dict[str, Any] | None:
+    payload = _read_json(TRADING_PLAN_OFFLINE_EVAL_LAST)
+    if not isinstance(payload, dict) or not payload:
+        return None
+    try:
+        from zui.pages.system_overview_page import _extract_team_seat_readout_from_offline_eval
+    except Exception:
+        return None
+    out = _extract_team_seat_readout_from_offline_eval(payload)
+    return dict(out) if isinstance(out, dict) and out else None
 
 
 def _fmt_float(x: Any) -> str:
@@ -55,6 +67,7 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
         return
 
     st.subheader("执行可交易性/成本（只读摘要）")
+    st.caption(describe_execution_sanity_scope_caption())
     status = str(ex.get("status") or "N/A")
     summ = ex.get("summary") if isinstance(ex.get("summary"), dict) else {}
     orders_total = summ.get("orders_total")
@@ -76,7 +89,7 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
 
     top_cat = summ.get("top_rejection_reason_categories") if isinstance(summ.get("top_rejection_reason_categories"), list) else []
     if top_cat:
-        txt = ", ".join(f"{str((it or {}).get('key') or '')}:{int((it or {}).get('count') or 0)}" for it in top_cat if isinstance(it, dict))
+        txt = ", ".join(f"{humanize_rejection_reason_category(str((it or {}).get('key') or ''))}:{int((it or {}).get('count') or 0)}" for it in top_cat if isinstance(it, dict))
         if txt.strip():
             st.caption(f"拒单原因分类（汇总，top）：{txt}")
 
@@ -94,7 +107,7 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
             top_cats = orders.get("top_rejection_reason_categories") if isinstance(orders.get("top_rejection_reason_categories"), list) else []
             top_cat = ""
             if top_cats and isinstance(top_cats[0], dict):
-                top_cat = str(top_cats[0].get("key") or "")
+                top_cat = humanize_rejection_reason_category(str(top_cats[0].get("key") or ""))
             rows.append(
                 {
                     "trader": tt,
@@ -149,18 +162,11 @@ def _render_fitness_summary(payload: dict[str, Any]) -> None:
     st.subheader("统一评分（FitnessPolicy，monitoring-only）")
     avg_ret = summary.get("avg_gov_minus_cand_ret")
     avg_fit = summary.get("avg_gov_minus_cand_fitness")
-    avg_ap_ret = summary.get("avg_autogen_preview_minus_cand_ret")
-    avg_ap_fit = summary.get("avg_autogen_preview_minus_cand_fitness")
-
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2 = st.columns(2)
     with c1:
         st.metric("avg_gov_minus_cand_ret", _fmt_float(avg_ret))
     with c2:
         st.metric("avg_gov_minus_cand_fitness", _fmt_float(avg_fit))
-    with c3:
-        st.metric("avg_autogen_preview_minus_cand_ret", _fmt_float(avg_ap_ret))
-    with c4:
-        st.metric("avg_autogen_preview_minus_cand_fitness", _fmt_float(avg_ap_fit))
 
     inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
     fp = inputs.get("fitness_policy") if isinstance(inputs.get("fitness_policy"), dict) else {}
@@ -184,8 +190,6 @@ def _render_fitness_summary(payload: dict[str, Any]) -> None:
                 "horizon_used": r.get("horizon_used"),
                 "gov_minus_cand_ret": r.get("gov_minus_cand_ret"),
                 "gov_minus_cand_fitness": r.get("gov_minus_cand_fitness"),
-                "autogen_preview_minus_cand_ret": r.get("autogen_preview_minus_cand_ret"),
-                "autogen_preview_minus_cand_fitness": r.get("autogen_preview_minus_cand_fitness"),
                 "reason": r.get("reason"),
             }
         )
@@ -226,28 +230,15 @@ class PromotionReviewPage(ZBasePage):
 
         # Contract: keep item_id generation aligned with zservices consumers.
         item_id = promotion_evidence_item_id(payload)
-        item_id_ap = promotion_evidence_autogen_preview_item_id(payload)
-
         st.subheader("摘要（只读）")
         cols = st.columns(3)
         rec = payload.get("recommendation") if isinstance(payload.get("recommendation"), dict) else {}
-        rec_ap = (
-            payload.get("autogen_preview_recommendation")
-            if isinstance(payload.get("autogen_preview_recommendation"), dict)
-            else {}
-        )
         cols[0].metric("decision", str(rec.get("decision") or "N/A"))
         cols[1].metric("status", str(rec.get("status") or "N/A"))
         cols[2].metric("generated_at(UTC)", str(payload.get("generated_at") or "N/A"))
 
         if rec.get("reason"):
             st.write(f"reason: `{rec.get('reason')}`")
-
-        if rec_ap:
-            st.caption(
-                "AutoGen preview（shadow lane）: "
-                f"decision={rec_ap.get('decision')}, status={rec_ap.get('status')}, reason={rec_ap.get('reason')}"
-            )
 
         inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
         pg = inputs.get("profitability_gate") if isinstance(inputs.get("profitability_gate"), dict) else {}
@@ -274,41 +265,194 @@ class PromotionReviewPage(ZBasePage):
 
         _render_execution_sanity_summary(payload)
 
-        st.subheader("Paper lane 自动演进/AutoGen 晋升回执（只读）")
+        team_review = _load_team_seat_feedback_review()
+        if isinstance(team_review, dict) and team_review:
+            st.subheader("团队席位反馈（只读验收卡片）")
+            st.caption("这块用于辅助晋升/切换复核：最近一轮离线评估对应的团队计划里，哪些 trader 当天已受限、原因是什么。")
+            rows = team_review.get("trader_feedback_rows") if isinstance(team_review.get("trader_feedback_rows"), list) else []
+            if rows:
+                st.dataframe(
+                    pd.DataFrame([
+                        {
+                            "trader": str(r.get("trader") or ""),
+                            "今日状态": str(r.get("status") or ""),
+                            "限制原因": str(r.get("constraints") or ""),
+                            "可动现金": str(r.get("deployable_cash") or ""),
+                            "表现证据": str(r.get("performance") or ""),
+                        }
+                        for r in rows
+                        if isinstance(r, dict)
+                    ]),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+            action_rows = team_review.get("seat_state_action_rows") if isinstance(team_review.get("seat_state_action_rows"), list) else []
+            if action_rows:
+                st.caption("这块补充回答：今天少买/不买，到底是 trader 自己过滤，还是席位预算/冻结在起作用。")
+                st.dataframe(
+                    pd.DataFrame([
+                        {
+                            "trader": str(r.get("trader") or ""),
+                            "今日动作结论": str(r.get("headline") or ""),
+                            "动作摘要": str(r.get("summary_line") or ""),
+                            "非买入主因": str(r.get("note") or ""),
+                        }
+                        for r in action_rows
+                        if isinstance(r, dict)
+                    ]),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+            seat_state_rows = team_review.get("seat_state_snapshot_rows") if isinstance(team_review.get("seat_state_snapshot_rows"), list) else []
+            if seat_state_rows:
+                st.caption("这块补充回答：团队批准后，每个席位今天理论上还能动多少、已占用多少资本。")
+                st.dataframe(
+                    pd.DataFrame([
+                        {
+                            "trader": str(r.get("trader") or ""),
+                            "今日状态": str(r.get("status") or ""),
+                            "今日可批新增": str(r.get("approved_buying_power") or ""),
+                            "可动现金": str(r.get("deployable_cash") or ""),
+                            "已占用资本": str(r.get("committed_capital") or ""),
+                            "持仓摘要": str(r.get("positions") or ""),
+                        }
+                        for r in seat_state_rows
+                        if isinstance(r, dict)
+                    ]),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+            seat_state_action_rows = team_review.get("seat_state_action_rows") if isinstance(team_review.get("seat_state_action_rows"), list) else []
+            if seat_state_action_rows:
+                st.write("- Trader 席位动作：" + "；".join([
+                    f"{str(r.get('trader') or '')}={str(r.get('headline') or '')}"
+                    + (f"（{str(r.get('summary_line') or '').strip()}）" if str(r.get('summary_line') or '').strip() else "")
+                    for r in seat_state_action_rows[:3]
+                    if isinstance(r, dict)
+                ]))
+            held_add_summary_line = str(team_review.get("held_add_summary_line") or "").strip()
+            if held_add_summary_line:
+                st.write("- 加仓动作摘要：" + held_add_summary_line)
+            phase25_readout = team_review.get("phase25_verify_readout") if isinstance(team_review.get("phase25_verify_readout"), dict) else {}
+            if phase25_readout:
+                st.write("- 学习/赚钱验收：" + str(phase25_readout.get("headline") or ""))
+                phase25_summary_line = str(phase25_readout.get("summary_line") or "").strip()
+                if phase25_summary_line:
+                    st.caption("验收摘要：" + phase25_summary_line)
+                phase25_rows = phase25_readout.get("rows") if isinstance(phase25_readout.get("rows"), list) else []
+                if phase25_rows:
+                    st.write("- Trader 赚钱验证：" + "；".join([
+                        f"{str(r.get('trader') or '')}={str(r.get('headline') or '')}"
+                        for r in phase25_rows[:3]
+                        if isinstance(r, dict) and str(r.get('headline') or '').strip()
+                    ]))
+            evidence_status_line = str(team_review.get("evidence_status_line") or "").strip()
+            if evidence_status_line:
+                st.caption("证据来源：" + evidence_status_line)
+            order_policy_scope_summary = team_review.get("order_policy_scope_summary") if isinstance(team_review.get("order_policy_scope_summary"), dict) else {}
+            if order_policy_scope_summary:
+                st.caption("这块补充回答：今天下单到底主要是 trader 自主，还是被全局护栏/覆盖改过。")
+                bits = [
+                    f"seat={int(order_policy_scope_summary.get('seat_count') or 0)}",
+                    f"global={int(order_policy_scope_summary.get('global_count') or 0)}",
+                ]
+                if int(order_policy_scope_summary.get('missing_count') or 0) > 0:
+                    bits.append(f"未标作用域={int(order_policy_scope_summary.get('missing_count') or 0)}")
+                st.write("- 订单动作归因：" + "；".join(bits))
+                override_summary_line = str(order_policy_scope_summary.get("override_reason_summary_line") or "").strip()
+                if not override_summary_line:
+                    override_counts_human = order_policy_scope_summary.get("override_reason_counts_human") if isinstance(order_policy_scope_summary.get("override_reason_counts_human"), dict) else {}
+                    override_counts = override_counts_human if override_counts_human else (order_policy_scope_summary.get("override_reason_counts") if isinstance(order_policy_scope_summary.get("override_reason_counts"), dict) else {})
+                    if override_counts:
+                        ordered = sorted(override_counts.items(), key=lambda kv: (-int(kv[1] or 0), str(kv[0] or "")))
+                        override_summary_line = "；".join([f"{str(k)}={int(v or 0)}" for k, v in ordered[:3]])
+                if override_summary_line:
+                    st.caption("全局覆盖主因：" + override_summary_line)
+            explicit_sell_summary = team_review.get("explicit_sell_summary") if isinstance(team_review.get("explicit_sell_summary"), dict) else {}
+            if explicit_sell_summary:
+                st.caption("这块补充回答：最近一轮团队计划里，显式清仓有没有真正落成卖单。")
+                bits = [
+                    f"显式卖出 {int(explicit_sell_summary.get('sell_signal_count') or 0)} 条",
+                    f"已落卖单 {int(explicit_sell_summary.get('sell_order_count') or 0)} 条",
+                ]
+                missing_count = int(explicit_sell_summary.get('missing_sell_order_count') or 0)
+                if missing_count > 0:
+                    bits.append(f"未落卖单 {missing_count} 条")
+                bypass_count = int(explicit_sell_summary.get('explicit_sell_bypass_count') or 0)
+                if bypass_count > 0:
+                    bits.append(f"直通清仓 {bypass_count} 条")
+                st.write("- 卖出执行证据：" + "；".join(bits))
+                reason_human = str(explicit_sell_summary.get('execution_reason_human') or '').strip()
+                reason_code = str(explicit_sell_summary.get('execution_reason_code') or '').strip()
+                if reason_human:
+                    st.caption("卖出执行摘要：" + reason_human)
+                elif reason_code:
+                    st.caption("卖出执行摘要：" + reason_code)
+            reduce_summary = team_review.get("reduce_summary") if isinstance(team_review.get("reduce_summary"), dict) else {}
+            if reduce_summary:
+                st.caption("这块补充回答：最近一轮团队计划里，减仓建议有没有真正落成卖单。")
+                bits = [
+                    f"减仓信号 {int(reduce_summary.get('reduce_signal_count') or 0)} 条",
+                    f"已落减仓卖单 {int(reduce_summary.get('reduce_order_count') or 0)} 条",
+                ]
+                missing_count = int(reduce_summary.get('missing_reduce_order_count') or 0)
+                if missing_count > 0:
+                    bits.append(f"未落减仓卖单 {missing_count} 条")
+                preview_rows = reduce_summary.get('target_positions_preview') if isinstance(reduce_summary.get('target_positions_preview'), list) else []
+                preview_bits = []
+                for row in preview_rows[:2]:
+                    if not isinstance(row, dict):
+                        continue
+                    symbol = str(row.get('symbol') or '').strip()
+                    try:
+                        target_position = float(row.get('target_position') or 0.0)
+                    except Exception:
+                        continue
+                    if symbol:
+                        preview_bits.append(f"{symbol}→{target_position * 100:.1f}%")
+                if preview_bits:
+                    bits.append("目标=" + ", ".join(preview_bits))
+                st.write("- 减仓执行证据：" + "；".join(bits))
+                reason_human = str(reduce_summary.get('execution_reason_human') or '').strip()
+                reason_code = str(reduce_summary.get('execution_reason_code') or '').strip()
+                if reason_human:
+                    st.caption("减仓执行摘要：" + reason_human)
+                elif reason_code:
+                    st.caption("减仓执行摘要：" + reason_code)
+            learned_fields_verify_readout = team_review.get("learned_fields_verify_readout") if isinstance(team_review.get("learned_fields_verify_readout"), dict) else {}
+            if learned_fields_verify_readout:
+                st.caption("这块补充回答：卖出影子快照没出现 sell 时，是否只是 snapshot 口径偏保守。")
+                headline = str(learned_fields_verify_readout.get("headline") or "").strip()
+                if headline:
+                    st.write("- 学习层卖出验收：" + headline)
+                summary_line = str(learned_fields_verify_readout.get("summary_line") or "").strip()
+                if summary_line:
+                    st.caption("学习层验收摘要：" + summary_line)
+                note = str(learned_fields_verify_readout.get("note") or "").strip()
+                if note:
+                    st.caption("学习层边界提示：" + note)
+            seat_state_summary_line = str(team_review.get("seat_state_snapshot_summary_line") or "").strip()
+            if seat_state_summary_line:
+                st.caption("批准后席位状态口径：" + seat_state_summary_line)
+            if team_review.get("window_end"):
+                st.caption(f"window_end: `{team_review.get('window_end')}`")
+
+        st.subheader("Paper lane 自动演进回执（只读）")
         pae = _read_json(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json") or {}
-        pap = _read_json(Path("runtime_data") / "paper_active" / "paper_autogen_promotion_last.json") or {}
-        pov = _read_json(Path("runtime_data") / "paper_active" / "trader_model_overrides.json") or {}
-        c5, c6, c7 = st.columns(3)
+        c5 = st.columns(1)[0]
         with c5:
             st.metric("paper_auto_evolution", str(pae.get("status") or "N/A"))
             if pae.get("window_end"):
                 st.caption(f"window_end: `{pae.get('window_end')}`")
-        with c6:
-            st.metric("paper_autogen_promotion", str(pap.get("decision") or "N/A"))
-            if pap.get("reason"):
-                st.caption(f"reason: `{pap.get('reason')}`")
-        with c7:
-            enabled = bool(pov.get("enabled")) if isinstance(pov, dict) else False
-            st.metric("paper overrides", "启用" if enabled else "未启用")
-            if enabled:
-                ov = pov.get("overrides") if isinstance(pov.get("overrides"), dict) else {}
-                if ov:
-                    st.caption("trader覆盖: " + "、".join(sorted([str(k) for k in ov.keys()])))
 
-        with st.expander("查看 paper 回执/覆盖全文（facts-only）", expanded=False):
+        with st.expander("查看 paper 回执全文（facts-only）", expanded=False):
             st.write(
                 {
                     "paper_auto_evolution_last": str(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json"),
-                    "paper_autogen_promotion_last": str(Path("runtime_data") / "paper_active" / "paper_autogen_promotion_last.json"),
-                    "trader_model_overrides": str(Path("runtime_data") / "paper_active" / "trader_model_overrides.json"),
                 }
             )
             if pae:
                 st.json(pae)
-            if pap:
-                st.json(pap)
-            if pov:
-                st.json(pov)
 
         st.subheader("证据正文(只读)")
         st.json(payload)
@@ -319,10 +463,12 @@ class PromotionReviewPage(ZBasePage):
         c1, c2 = st.columns(2)
         with c1:
             acked = bool(is_acknowledged(item_id=item_id))
+            ack_info = get_ack_info(item_id=item_id) or {}
+            ack_at = str(ack_info.get("ack_at") or "").strip()
             st.write(f"主线晋升证据 item_id: `{item_id}`")
-            st.caption("已确认" if acked else "未确认")
+            st.caption(format_ack_status_caption(acked=acked, ack_at=ack_at))
             note = st.text_input("备注(可选)-主线", value="", key="ack_note_promotion_main")
-            if st.button("标记主线为已审核", type="primary", use_container_width=True, key="ack_btn_promotion_main"):
+            if st.button("记录主线为已审核", type="primary", use_container_width=True, key="ack_btn_promotion_main"):
                 ok = acknowledge(item_id=item_id, note=note)
                 if ok:
                     st.success("已记录主线审核确认。")
@@ -330,30 +476,7 @@ class PromotionReviewPage(ZBasePage):
                     st.error("写入审核确认失败(请检查 runtime_data 是否可写)。")
 
         with c2:
-            rec_ap = (
-                payload.get("autogen_preview_recommendation")
-                if isinstance(payload.get("autogen_preview_recommendation"), dict)
-                else {}
-            )
-            # 仅当存在 autogen preview recommendation 时提供独立 ack（避免“无法 ack”的脑裂）。
-            if rec_ap:
-                acked_ap = bool(is_acknowledged(item_id=item_id_ap))
-                st.write(f"AutoGen preview item_id: `{item_id_ap}`")
-                st.caption("已确认" if acked_ap else "未确认")
-                note_ap = st.text_input("备注(可选)-AutoGen preview", value="", key="ack_note_promotion_ap")
-                if st.button(
-                    "标记 AutoGen preview 为已审核",
-                    type="primary",
-                    use_container_width=True,
-                    key="ack_btn_promotion_ap",
-                ):
-                    ok = acknowledge(item_id=item_id_ap, note=note_ap)
-                    if ok:
-                        st.success("已记录 AutoGen preview 审核确认。")
-                    else:
-                        st.error("写入审核确认失败(请检查 runtime_data 是否可写)。")
-            else:
-                st.info("本次证据不包含 AutoGen preview recommendation。")
+            st.info("本次仅保留主线晋升证据审核。")
 
         # Paper lane: TradingPolicy 自动进化需要独立 ack（强流程）。
         st.divider()
@@ -366,12 +489,14 @@ class PromotionReviewPage(ZBasePage):
             if status_pae == "pending_review" and str(decision_pae.get("reason") or "") == "awaiting_manual_ack":
                 pae_item_id = paper_auto_evolution_item_id(window_end=window_end)
                 acked_pae = bool(is_acknowledged(item_id=pae_item_id))
+                ack_info_pae = get_ack_info(item_id=pae_item_id) or {}
+                ack_at_pae = str(ack_info_pae.get("ack_at") or "").strip()
                 st.write(f"item_id: `{pae_item_id}`")
-                st.caption("已确认" if acked_pae else "未确认")
+                st.caption(format_ack_status_caption(acked=acked_pae, ack_at=ack_at_pae))
                 st.caption(f"事实文件: `{PAPER_AUTO_EVOLUTION_LAST.as_posix()}`")
                 note_pae = st.text_input("备注(可选)-Paper 自动进化", value="", key="ack_note_paper_auto_evolution")
                 if st.button(
-                    "标记 Paper 自动进化为已审核",
+                    "记录 Paper 自动进化为已审核",
                     type="primary",
                     use_container_width=True,
                     key="ack_btn_paper_auto_evolution",

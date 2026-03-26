@@ -162,7 +162,7 @@ class TestRLEvaluationConfigIntegration:
         """Test 40-field performance metrics compatibility"""
         metrics = PerformanceMetrics()
 
-        # Verify 40 fields exist (based on previous research results)
+        # Verify unified metrics fields exist（当前契约已扩展，不再固定 40 字段）
         expected_fields = [
             "total_return",
             "annualized_return",

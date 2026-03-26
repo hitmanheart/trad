@@ -45,14 +45,15 @@ class MACD(BaseIndicator):
 
         # Calculate DIF (MACD Line)
         dif_col = f"dif_{self.fast_period}_{self.slow_period}"
-        data[dif_col] = ema_fast - ema_slow
+        # Use .loc to avoid pandas SettingWithCopyWarning when `data` is a slice.
+        data.loc[:, dif_col] = ema_fast - ema_slow
 
         # Calculate DEA (Signal Line)
         dea_col = f"dea_{self.fast_period}_{self.slow_period}_{self.signal_period}"
-        data[dea_col] = data[dif_col].ewm(span=self.signal_period, adjust=False).mean()
+        data.loc[:, dea_col] = data[dif_col].ewm(span=self.signal_period, adjust=False).mean()
 
         # Calculate MACD (Histogram)
         macd_col = f"macd_{self.fast_period}_{self.slow_period}_{self.signal_period}"
-        data[macd_col] = (data[dif_col] - data[dea_col]) * 2
+        data.loc[:, macd_col] = (data[dif_col] - data[dea_col]) * 2
 
         return data

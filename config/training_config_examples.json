@@ -343,14 +343,14 @@
     "code_example": {
       "python": [
         "from config.unified_config_v2 import get_training_config",
-        "from zinfra.di.service_locator import ServiceLocator",
+        "from zinfra.di.bootstrap import get_container",
         "",
         "# 获取训练配置",
         "training_config = get_training_config()",
         "",
         "# 获取训练服务",
-        "service_locator = ServiceLocator.get_instance()",
-        "training_engine = service_locator.get_service('opportunistic_training_engine')",
+        "container = get_container()",
+        "training_engine = container.try_resolve('opportunistic_training_engine')",
         "",
         "# 启动训练",
         "training_engine.train(training_config)"

@@ -66,9 +66,9 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
             container: 容器实例，如果为None则使用默认容器
         """
         if container is None:
-            from zinfra.di.service_locator import ServiceLocator
+            from zinfra.di.bootstrap import get_container
 
-            container = ServiceLocator.get_instance()
+            container = get_container()
 
         self.assertTrue(container.is_registered(service_name), f"服务 '{service_name}' 未注册")
 
@@ -79,9 +79,9 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
             container: 容器实例，如果为None则使用默认容器
         """
         if container is None:
-            from zinfra.di.service_locator import ServiceLocator
+            from zinfra.di.bootstrap import get_container
 
-            container = ServiceLocator.get_instance()
+            container = get_container()
 
         self.assertFalse(
             container.is_registered(service_name),

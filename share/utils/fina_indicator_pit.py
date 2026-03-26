@@ -1,0 +1,256 @@
+"""
+文件路径：share/utils/fina_indicator_pit.py
+文件名：fina_indicator_pit.py
+文件职责：
+- 为 `fina_indicator`（季报财务指标）提供 Point-in-Time (PIT) 对齐快照生成与读取；
+- 业务语义：截止某个 as_of_date（交易日）只能使用 ann_date <= as_of_date 已公告的数据，避免未来信息泄露；
+- 产物落盘到 SSOT 派生目录：trad_data/unified/raw/stock/fina_indicator/pit/{YYYYMMDD}_fina_pit.csv
+
+注意：
+- 该模块不负责下载原始季报文件；下载由 UnifiedDataDownloadCore + TushareDownloadHandler 完成。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import logging
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from config.path_manager import PathManager
+
+logger = logging.getLogger(__name__)
+
+
+def _to_yyyymmdd(s: str) -> str:
+    t = str(s).strip()
+    if not t:
+        raise ValueError("date is empty")
+    if len(t) == 8 and t.isdigit():
+        return t
+    # Accept YYYY-MM-DD (and similar) via pandas parser.
+    ts = pd.Timestamp(t).normalize()
+    return ts.strftime("%Y%m%d")
+
+
+def _is_yyyymmdd(s: object) -> bool:
+    if not isinstance(s, str):
+        return False
+    return len(s) == 8 and s.isdigit()
+
+
+def _normalize_yyyymmdd_series(x: pd.Series) -> pd.Series:
+    """将日期列归一为严格的 YYYYMMDD 字符串（处理 float 写盘导致的 '20230425.0'）。"""
+    s = pd.to_numeric(x, errors="coerce").astype("Int64")
+    return s.map(lambda v: f"{int(v):08d}" if pd.notna(v) else "")
+
+
+@dataclass(frozen=True)
+class FinaIndicatorPitSpec:
+    quarterly_rel_dir: str = "stock/fina_indicator/quarterly"
+    pit_rel_dir: str = "stock/fina_indicator/pit"
+    pit_filename_template: str = "{as_of_yyyymmdd}_fina_pit.csv"
+    quarterly_glob: str = "*_fina_indicator.csv"
+
+
+_FINA_PIT_KEEP_COLS: tuple[str, ...] = (
+    "symbol",
+    "ann_date",
+    "end_date",
+    "roe",
+    "gross_margin",
+    "debt_to_assets",
+    "ocf_to_or",
+    "current_ratio",
+)
+
+
+def _get_legacy_pit_path(*, as_of_date: str, data_root: Path | None = None) -> Path:
+    spec = FinaIndicatorPitSpec()
+    as_of_yyyymmdd = _to_yyyymmdd(as_of_date)
+    root = data_root or PathManager().get_data_dir("raw")
+    return root / spec.pit_rel_dir / spec.pit_filename_template.format(as_of_yyyymmdd=as_of_yyyymmdd)
+
+
+def get_fina_indicator_pit_path(*, as_of_date: str, data_root: Path | None = None) -> Path:
+    spec = FinaIndicatorPitSpec()
+    as_of_yyyymmdd = _to_yyyymmdd(as_of_date)
+    if data_root is not None:
+        return _get_legacy_pit_path(as_of_date=as_of_yyyymmdd, data_root=data_root)
+    cache_root = PathManager().get_cache_dir("fina_indicator_pit")
+    return cache_root / spec.pit_filename_template.format(as_of_yyyymmdd=as_of_yyyymmdd)
+
+
+def load_fina_indicator_quarterly_frame(*, data_root: Path | None = None) -> pd.DataFrame:
+    """一次性加载并规范化季度财务原始表，供 PIT provider / builder 复用。"""
+    spec = FinaIndicatorPitSpec()
+    root = data_root or PathManager().get_data_dir("raw")
+    quarterly_dir = root / spec.quarterly_rel_dir
+    files = sorted(quarterly_dir.glob(spec.quarterly_glob))
+    if not files:
+        return pd.DataFrame()
+
+    parts: list[pd.DataFrame] = []
+    for fp in files:
+        try:
+            df = pd.read_csv(fp)
+        except Exception:
+            continue
+        if isinstance(df, pd.DataFrame) and not df.empty:
+            parts.append(df)
+
+    if not parts:
+        return pd.DataFrame()
+
+    all_df = pd.concat(parts, ignore_index=True, copy=False)
+    if all_df.empty:
+        return pd.DataFrame()
+
+    if "symbol" not in all_df.columns and "ts_code" in all_df.columns:
+        all_df = all_df.rename(columns={"ts_code": "symbol"})
+    if "symbol" not in all_df.columns:
+        return pd.DataFrame()
+
+    all_df["symbol"] = all_df["symbol"].astype(str)
+    for c in ("ann_date", "end_date"):
+        if c in all_df.columns:
+            all_df[c] = _normalize_yyyymmdd_series(all_df[c])
+
+    if "ann_date" not in all_df.columns or "end_date" not in all_df.columns:
+        return pd.DataFrame()
+
+    ok_ann = all_df["ann_date"].astype(str).map(_is_yyyymmdd)
+    ok_end = all_df["end_date"].astype(str).map(_is_yyyymmdd)
+    all_df = all_df.loc[ok_ann & ok_end].copy()
+    if all_df.empty:
+        return pd.DataFrame()
+
+    keep_cols = [c for c in _FINA_PIT_KEEP_COLS if c in all_df.columns]
+    if "symbol" not in keep_cols or "ann_date" not in keep_cols or "end_date" not in keep_cols:
+        return pd.DataFrame()
+    return all_df[keep_cols].sort_values(by=["ann_date", "end_date", "symbol"], kind="mergesort").reset_index(drop=True)
+
+
+class FinaIndicatorPitProvider:
+    """按递增日期增量维护 PIT 快照，避免训练中每天反复全量重建。"""
+
+    def __init__(
+        self,
+        *,
+        data_root: Path | None = None,
+        quarterly_df: pd.DataFrame | None = None,
+    ) -> None:
+        base = quarterly_df if isinstance(quarterly_df, pd.DataFrame) else load_fina_indicator_quarterly_frame(data_root=data_root)
+        self._base = base if isinstance(base, pd.DataFrame) else pd.DataFrame()
+        self._rows: list[dict[str, Any]] = (
+            self._base.to_dict(orient="records")
+            if isinstance(self._base, pd.DataFrame) and not self._base.empty
+            else []
+        )
+        self._cursor = 0
+        self._last_as_of_yyyymmdd = ""
+        self._best_key_by_symbol: dict[str, tuple[str, str]] = {}
+        self._snapshot_by_symbol: dict[str, dict[str, Any]] = {}
+
+    def reset(self) -> None:
+        self._cursor = 0
+        self._last_as_of_yyyymmdd = ""
+        self._best_key_by_symbol = {}
+        self._snapshot_by_symbol = {}
+
+    def get_snapshot_map(self, *, as_of_date: str) -> dict[str, dict[str, Any]]:
+        target = _to_yyyymmdd(as_of_date)
+        if not self._rows:
+            return {}
+        if self._last_as_of_yyyymmdd and target < self._last_as_of_yyyymmdd:
+            self.reset()
+
+        n = len(self._rows)
+        while self._cursor < n:
+            row = self._rows[self._cursor]
+            ann_date = str(row.get("ann_date") or "")
+            if not ann_date or ann_date > target:
+                break
+            symbol = str(row.get("symbol") or "").strip()
+            end_date = str(row.get("end_date") or "")
+            if symbol and end_date:
+                current_key = (end_date, ann_date)
+                prev_key = self._best_key_by_symbol.get(symbol)
+                if prev_key is None or current_key >= prev_key:
+                    self._best_key_by_symbol[symbol] = current_key
+                    self._snapshot_by_symbol[symbol] = dict(row)
+            self._cursor += 1
+
+        self._last_as_of_yyyymmdd = target
+        return self._snapshot_by_symbol
+
+    def build_snapshot_frame(self, *, as_of_date: str) -> pd.DataFrame:
+        snapshot = self.get_snapshot_map(as_of_date=as_of_date)
+        if not snapshot:
+            return pd.DataFrame()
+        out = pd.DataFrame(list(snapshot.values()))
+        if out.empty:
+            return pd.DataFrame()
+        as_of_yyyymmdd = _to_yyyymmdd(as_of_date)
+        out = out.copy()
+        if "pit_date" in out.columns:
+            out["pit_date"] = as_of_yyyymmdd
+        else:
+            out.insert(1, "pit_date", as_of_yyyymmdd)
+        keep_cols = ["symbol", "pit_date", "ann_date", "end_date", "roe", "gross_margin", "debt_to_assets", "ocf_to_or", "current_ratio"]
+        return out[[c for c in keep_cols if c in out.columns]].copy()
+
+
+def build_fina_indicator_pit_snapshot(
+    *,
+    as_of_date: str,
+    data_root: Path | None = None,
+    force: bool = False,
+) -> pd.DataFrame:
+    """构建/读取 PIT 快照。
+
+    选择逻辑（核心语义）：
+    - 仅使用 ann_date <= as_of_date 的行；
+    - 每个 symbol 取 end_date 最大；若 end_date 相同取 ann_date 最大（应对同一期修订/补充披露）。
+    """
+    spec = FinaIndicatorPitSpec()
+    as_of_yyyymmdd = _to_yyyymmdd(as_of_date)
+    root = data_root or PathManager().get_data_dir("raw")
+
+    pit_path = get_fina_indicator_pit_path(as_of_date=as_of_yyyymmdd, data_root=data_root)
+    cache_candidates = [pit_path]
+    legacy_pit_path = _get_legacy_pit_path(as_of_date=as_of_yyyymmdd, data_root=data_root)
+    if legacy_pit_path != pit_path:
+        cache_candidates.append(legacy_pit_path)
+    if not force:
+        for existing in cache_candidates:
+            if existing.exists() and existing.stat().st_size > 0:
+                return pd.read_csv(existing)
+
+    provider = FinaIndicatorPitProvider(data_root=root)
+    out = provider.build_snapshot_frame(as_of_date=as_of_yyyymmdd)
+    if out.empty:
+        return pd.DataFrame()
+
+    try:
+        pit_path.parent.mkdir(parents=True, exist_ok=True)
+        out.to_csv(pit_path, index=False, encoding="utf-8")
+    except OSError as exc:
+        logger.warning(
+            "fina_indicator PIT 缓存写盘失败，改用内存结果继续返回 [as_of_date=%s, path=%s, error=%s]",
+            as_of_yyyymmdd,
+            str(pit_path).replace("\\", "/"),
+            exc,
+        )
+    return out
+
+
+__all__ = [
+    "build_fina_indicator_pit_snapshot",
+    "load_fina_indicator_quarterly_frame",
+    "FinaIndicatorPitProvider",
+    "get_fina_indicator_pit_path",
+    "FinaIndicatorPitSpec",
+]

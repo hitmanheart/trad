@@ -1,0 +1,83 @@
+{
+  "file_path": "docs/quality/shadow_baseline.json",
+  "file_name": "shadow_baseline.json",
+  "purpose": "Shadow window quality baseline gate (no-regression). Primary=C(sharpe_ratio), Constraints=stability(empty_plan_days/max_drawdown/daily_win_rate).",
+  "schema_version": 1,
+  "generated_at": "2026-02-06",
+  "baseline_run": {
+    "window": {
+      "start": "2026-01-09",
+      "end": "2026-02-05",
+      "trading_days": 20
+    },
+    "sources": {
+      "shadow_summary": "runtime_data/shadow_runs/window_2026-01-09_2026-02-05/policyfix_plan_only/summary.json",
+      "offline_eval_shadow": "runtime_data/shadow_runs/window_2026-01-09_2026-02-05/policyfix_plan_only/offline_eval_shadow.json"
+    }
+  },
+  "eps": {
+    "metric": 1e-06
+  },
+  "required_series": [
+    "stable__20",
+    "trend__20",
+    "opportunistic__20",
+    "explorer__20",
+    "default__20"
+  ],
+  "summary_stats_baseline": {
+    "ok_days": 20,
+    "failed_days": 0,
+    "empty_plan_days": 7,
+    "error_plan_days": 0,
+    "shortfall_days": 0,
+    "total_orders": 385
+  },
+  "series_metrics_baseline": {
+    "stable__20": {
+      "key": "stable__20",
+      "sharpe_ratio": -3.36618338545528,
+      "total_return": -0.04623163699999988,
+      "max_drawdown": -0.053730934542541145,
+      "volatility": 0.011440135718706187,
+      "trade_count": 11,
+      "daily_win_rate": 0.3684210526315789
+    },
+    "trend__20": {
+      "key": "trend__20",
+      "sharpe_ratio": 0.32772300614113076,
+      "total_return": 0.0026508960000000137,
+      "max_drawdown": -0.08233769373049864,
+      "volatility": 0.035916355626671316,
+      "trade_count": 14,
+      "daily_win_rate": 0.47368421052631576
+    },
+    "opportunistic__20": {
+      "key": "opportunistic__20",
+      "sharpe_ratio": 0.8790540434295909,
+      "total_return": 0.021360186000000114,
+      "max_drawdown": -0.06589754823840643,
+      "volatility": 0.02564217990067733,
+      "trade_count": 13,
+      "daily_win_rate": 0.47368421052631576
+    },
+    "explorer__20": {
+      "key": "explorer__20",
+      "sharpe_ratio": -1.1581198370449879,
+      "total_return": -0.06270724599999988,
+      "max_drawdown": -0.12191695734600948,
+      "volatility": 0.037590029365330055,
+      "trade_count": 14,
+      "daily_win_rate": 0.47368421052631576
+    },
+    "default__20": {
+      "key": "default__20",
+      "sharpe_ratio": 0.7992942564996518,
+      "total_return": 0.012626849999999967,
+      "max_drawdown": -0.05829244268578804,
+      "volatility": 0.015323045803888014,
+      "trade_count": 36,
+      "daily_win_rate": 0.5263157894736842
+    }
+  }
+}

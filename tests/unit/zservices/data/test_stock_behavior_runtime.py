@@ -1,0 +1,92 @@
+"""
+文件路径：tests/unit/zservices/data/test_stock_behavior_runtime.py
+文件名：test_stock_behavior_runtime.py
+文件职责：验证 stock_behavior 正式派生层可生成 daily / manifest / pointer，并能被 provider 正常读取。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pandas as pd
+
+from zservices.data.stock_behavior_runtime import (
+    backfill_stock_behavior_range,
+    ensure_stock_behavior_ready,
+    load_stock_behavior_daily_frame,
+)
+from zservices.providers.stock_behavior_provider import StockBehaviorProvider
+
+
+def _write_snapshot(root: Path, ymd: str, prices: list[float]) -> None:
+    rows = []
+    for idx, price in enumerate(prices, start=1):
+        rows.append(
+            {
+                "trade_date": int(ymd),
+                "symbol": f"S{idx:03d}",
+                "open": price,
+                "high": price * 1.02,
+                "low": price * 0.98,
+                "close": price * 1.01,
+                "volume": 1000 + idx * 10,
+            }
+        )
+    pd.DataFrame(rows).to_csv(root / f"{ymd}_stock_daily.csv", index=False)
+
+
+def test_stock_behavior_runtime_writes_daily_manifest_and_pointer(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    daily_root = Path("trad_data/unified/raw/stock/stock_daily/daily")
+    daily_root.mkdir(parents=True, exist_ok=True)
+    days = pd.date_range("2026-01-01", periods=70, freq="D")
+    for i, day in enumerate(days):
+        _write_snapshot(
+            daily_root,
+            day.strftime("%Y%m%d"),
+            [10.0 + i * 0.1, 20.0 + i * 0.1],
+        )
+
+    out = ensure_stock_behavior_ready(
+        required_end_date="2026-03-11",
+        allow_refresh=True,
+        refresh_reason="unit_test",
+    )
+    assert out.get("status") == "ready"
+    assert out.get("success") is True
+
+    pointer = json.loads(Path("runtime_data/stock_behavior_last.json").read_text(encoding="utf-8"))
+    assert pointer["trade_date"] == "20260311"
+
+    frame, diag = load_stock_behavior_daily_frame(trade_date="20260311")
+    assert diag["status"] == "ready"
+    assert not frame.empty
+    assert "amplitude_mean_20d" in frame.columns
+
+
+def test_stock_behavior_provider_attachs_features(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    daily_root = Path("trad_data/unified/raw/stock/stock_daily/daily")
+    daily_root.mkdir(parents=True, exist_ok=True)
+    days = pd.date_range("2026-01-01", periods=70, freq="D")
+    for i, day in enumerate(days):
+        _write_snapshot(
+            daily_root,
+            day.strftime("%Y%m%d"),
+            [10.0 + i * 0.1],
+        )
+    backfill = backfill_stock_behavior_range(start_date="20260101", end_date="20260311")
+    assert backfill["total_days"] >= 1
+
+    provider = StockBehaviorProvider()
+    stock_df = pd.DataFrame(
+        {
+            "close": [10.0, 10.2, 10.4],
+        },
+        index=pd.to_datetime(["2026-03-09", "2026-03-10", "2026-03-11"]),
+    )
+    out = provider.attach_stock_behavior_features_to_stock_df(stock_df=stock_df, symbol="S001")
+    assert "amplitude_mean_20d" in out.columns
+    feat = provider.get_stock_behavior_features(symbol="S001", trade_date="2026-03-11")
+    assert feat.ready_flag in {0, 1}

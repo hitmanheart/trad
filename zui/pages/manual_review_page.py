@@ -10,6 +10,8 @@ import streamlit as st
 
 from zui.base import ZBasePage
 from zui.services.manual_review_data_service import (
+    format_ack_status_caption,
+    get_ack_info,
     is_acknowledged,
     list_optional_review_snapshots,
     list_pending_manual_reviews,
@@ -37,7 +39,7 @@ class ManualReviewPage(ZBasePage):
             "所有行为影响必须先有离线对照证据, 再走发布级版本演进."
         )
 
-        show_ack = st.checkbox("显示已确认(已人工审核/已知悉)", value=False)
+        show_ack = st.checkbox("显示已确认（仅表示已阅/已知悉）", value=False)
 
         pending = list_pending_manual_reviews()
         visible: list[tuple[object, bool]] = []
@@ -54,7 +56,9 @@ class ManualReviewPage(ZBasePage):
             for it, acked in visible:
                 header = f"{it.title} | 状态={it.status}"
                 if acked:
-                    header += " | 已确认"
+                    ack_info = get_ack_info(item_id=it.item_id) or {}
+                    ack_at = str(ack_info.get("ack_at") or "").strip()
+                    header += " | " + format_ack_status_caption(acked=True, ack_at=ack_at)
 
                 if it.severity == "error":
                     st.error(header)
@@ -66,6 +70,8 @@ class ManualReviewPage(ZBasePage):
                 cols = st.columns([3, 2, 2])
                 with cols[0]:
                     st.write(it.summary)
+                    if it.action_hint:
+                        st.caption(f"建议：{it.action_hint}")
                     if it.updated_at_utc:
                         st.caption(f"更新时间(UTC): {it.updated_at_utc}")
                     if it.detail_hint:
@@ -77,7 +83,7 @@ class ManualReviewPage(ZBasePage):
                         st.session_state.current_page = it.page_key
                         st.rerun()
                 with cols[2]:
-                    st.caption("在详情页完成确认/记录。")
+                    st.caption("在详情页完成确认/记录；确认仅表示人已查看/知悉，不代表系统自动切换。")
 
                 st.divider()
 

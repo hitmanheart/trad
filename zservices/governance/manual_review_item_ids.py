@@ -28,19 +28,20 @@ def promotion_evidence_item_id(payload: dict[str, Any]) -> str:
     return f"promotion_evidence:{_report_id_from_payload(payload)}"
 
 
-def promotion_evidence_autogen_preview_item_id(payload: dict[str, Any]) -> str:
-    """AutoGen preview lane manual review item (same report_id as promotion evidence)."""
-    return f"promotion_evidence:autogen_preview:{_report_id_from_payload(payload)}"
-
-
 def paper_auto_evolution_item_id(*, window_end: str) -> str:
     """Paper lane auto evolution (TradingPolicy) manual review item."""
     we = str(window_end or "").strip() or "unknown"
     return f"paper_auto_evolution:{we}"
 
 
+def paper_risk_management_promotion_item_id(*, window_end: str) -> str:
+    """Paper lane risk-management overrides promotion manual review item."""
+    we = str(window_end or "").strip() or "unknown"
+    return f"paper_risk_management_promotion:{we}"
+
+
 __all__ = [
     "promotion_evidence_item_id",
-    "promotion_evidence_autogen_preview_item_id",
     "paper_auto_evolution_item_id",
+    "paper_risk_management_promotion_item_id",
 ]

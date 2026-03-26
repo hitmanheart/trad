@@ -1,0 +1,110 @@
+"""
+文件路径：tests/unit/zservices/jobs/test_scheduler_stock_selection_short_history_fill.py
+文件名：test_scheduler_stock_selection_short_history_fill.py
+文件职责：
+- 验证“短历史新股过滤 + 从更深排名补齐 top_k”的执行语义：
+  即使 top_k 前缀含短历史标的，最终落盘 selected_symbols 仍尽量保持固定 top_k（可补齐时）。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+
+@dataclass
+class _DummySelectionResult:
+    selected_symbols: list[str]
+    scores: list[float]
+    diagnostics: dict
+    used_moe: bool = False
+    trace_id: str = "dummy-trace"
+
+
+def _write_symbol_daily(sym_dir: Path, symbol: str, first_day: str, last_day: str) -> None:
+    p = sym_dir / f"{symbol}_stock_daily.csv"
+    p.write_text(
+        "trade_date,symbol,open,high,low,close,volume\n"
+        f"{first_day},{symbol},1,1,1,1,1\n"
+        f"{last_day},{symbol},1,1,1,1,1\n",
+        encoding="utf-8",
+    )
+
+
+def test_short_history_filter_fills_to_top_k(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
+        _run_selection_for_traders,
+    )
+
+    pm = PathManager()
+    raw = pm.get_data_dir("raw")
+    sym_dir = raw / "stock" / "stock_daily" / "symbol"
+    sym_dir.mkdir(parents=True, exist_ok=True)
+
+    # as_of=2026-02-04, lookback=180 calendar days -> need_start=2025-08-08
+    long_ok = ["000001.SZ", "000002.SZ", "000004.SZ"]
+    short_bad = ["688809.SH", "301638.SZ"]
+
+    for s in long_ok:
+        _write_symbol_daily(sym_dir, s, first_day="2025-08-08", last_day="2026-02-04")
+    for s in short_bad:
+        _write_symbol_daily(sym_dir, s, first_day="2025-12-30", last_day="2026-02-04")
+
+    ranked = [short_bad[0], short_bad[1], *long_ok]
+    scores = [5.0, 4.0, 3.0, 2.0, 1.0]
+
+    def _build_req(**kwargs):  # noqa: ANN001
+        return kwargs
+
+    def _run_selector(_selector, _req, _market_data):  # noqa: ANN001
+        return _DummySelectionResult(
+            selected_symbols=ranked,
+            scores=scores,
+            diagnostics={"mode": "dummy"},
+            used_moe=False,
+            trace_id="t1",
+        )
+
+    # Use >1200 universe to force "universe-level" history gate to be skipped; we rely on the
+    # final enforcement + fill logic on ranked results.
+    big_universe = [f"X{i:04d}.SZ" for i in range(1201)]
+
+    by_trader, _shadow, _primary = _run_selection_for_traders(
+        normalized_trader_types=["stable"],
+        primary_trader_type="stable",
+        universe=big_universe,
+        universe_source="stock_pool",
+        candidate_universe_by_trader=None,
+        challenger_candidate_universe_by_trader=None,
+        selector=None,
+        build_stock_selection_request=_build_req,
+        run_stock_selection=_run_selector,
+        as_of_date="2026-02-04",
+        risk_profile="neutral",
+        trace_id="trace",
+        market_data=None,
+        max_by_trader={},
+        default_top_k=3,
+        tradable_symbols=None,
+        execution_short_history_calendar_lookback_days=180,
+        enable_execution_short_history_filter=True,
+    )
+
+    stable = by_trader.get("stable") or {}
+    selected = stable.get("selected_symbols") or []
+    out_scores = stable.get("scores") or []
+
+    assert selected == long_ok
+    assert len(selected) == 3
+    assert len(out_scores) == 3
+    assert out_scores == [3.0, 2.0, 1.0]
+
+    gate = stable.get("execution_history_gate") or {}
+    assert gate.get("enabled") is True
+    assert int(gate.get("fill_target_top_k") or 0) == 3
+    assert gate.get("fill_status") == "full"

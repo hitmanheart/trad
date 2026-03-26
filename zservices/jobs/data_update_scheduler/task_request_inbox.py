@@ -17,6 +17,7 @@ import json
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +56,15 @@ _ALLOWED_REQUEST_TYPES: set[str] = {
     "trader_plan_export",
     "trading_plan_offline_eval",
     "trade_gate_offline_compare",
+    "team_gate_long_window_compare",
+    "position_sizing_mode_offline_compare",
+    "exit_policy_offline_compare",
+    "phase0_offline_compare",
+    "trading_policy_tuning_batch",
+    "weekly_governance_review",
 }
+
+_DATA_DOWNLOAD_MODES: set[str] = {"daily", "initial_download", "weekly_redownload"}
 
 
 def submit_task_request(
@@ -113,6 +122,99 @@ def try_read_task_request_receipt(
     if not rid:
         return None
     return _safe_read_json_dict(_receipt_path(p, rid))
+
+
+def _parse_iso_datetime(value: object) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        raw = raw.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def _read_scheduler_started_at_utc() -> datetime | None:
+    data = _safe_read_json_dict(Path("runtime_data") / "background_services" / "scheduler.json")
+    if not isinstance(data, dict):
+        return None
+    return _parse_iso_datetime(data.get("started_at_utc"))
+
+
+def _normalize_data_type_values(data_types: object) -> set[str] | None:
+    if not isinstance(data_types, list) or not data_types:
+        return None
+    values = {
+        str(item).strip()
+        for item in data_types
+        if isinstance(item, str) and str(item).strip()
+    }
+    return values or None
+
+
+def _has_data_type_overlap(
+    requested: set[str] | None,
+    active: set[str] | None,
+) -> bool:
+    if requested is None or active is None:
+        return True
+    return bool(requested & active)
+
+
+def list_active_data_download_tasks(
+    *,
+    history_dir: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """读取当前 scheduler 进程下仍活跃的数据下载任务快照。"""
+
+    from .defaults import resolve_history_dir
+
+    history_path = Path(resolve_history_dir(history_dir=history_dir))
+    if not history_path.exists():
+        return []
+
+    scheduler_started_at = _read_scheduler_started_at_utc()
+    snapshots: list[dict[str, Any]] = []
+
+    for file in sorted(history_path.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        data = _safe_read_json_dict(file)
+        if not isinstance(data, dict):
+            continue
+
+        if str(data.get("task_type") or "").strip() != "stock_price":
+            continue
+
+        status = str(data.get("status") or "").strip().lower()
+        if status not in {"pending", "running"}:
+            continue
+
+        metadata = data.get("metadata")
+        if not isinstance(metadata, dict):
+            metadata = {}
+        mode = str(metadata.get("download_mode") or "").strip()
+        if mode not in _DATA_DOWNLOAD_MODES:
+            continue
+
+        snapshot_time = (
+            _parse_iso_datetime(data.get("started_at"))
+            or _parse_iso_datetime(data.get("created_at"))
+        )
+        if scheduler_started_at is not None and snapshot_time is not None and snapshot_time < scheduler_started_at:
+            continue
+
+        item = dict(data)
+        item["metadata"] = metadata
+        item["snapshot_file"] = str(file).replace("\\", "/")
+        snapshots.append(item)
+        if limit > 0 and len(snapshots) >= int(limit):
+            break
+
+    return snapshots
 
 
 def _utc_now_iso() -> str:
@@ -362,6 +464,47 @@ def process_task_request_inbox(
                 if isinstance(data_types, list):
                     md["data_types"] = data_types
 
+                requested_types = _normalize_data_type_values(data_types)
+                active_downloads = list_active_data_download_tasks(limit=50)
+                conflicting_downloads: list[dict[str, Any]] = []
+                for active in active_downloads:
+                    active_md = active.get("metadata")
+                    if not isinstance(active_md, dict):
+                        active_md = {}
+                    active_types = _normalize_data_type_values(active_md.get("data_types"))
+                    if not _has_data_type_overlap(requested_types, active_types):
+                        continue
+                    conflicting_downloads.append(
+                        {
+                            "task_id": str(active.get("task_id") or ""),
+                            "status": str(active.get("status") or ""),
+                            "download_mode": str(active_md.get("download_mode") or ""),
+                            "data_types": sorted(active_types) if active_types is not None else None,
+                            "request_id": str(active_md.get("request_id") or ""),
+                        }
+                    )
+
+                if conflicting_downloads:
+                    skipped += 1
+                    _write_receipt(
+                        p,
+                        rid,
+                        {
+                            **norm,
+                            "status": "skipped",
+                            "reasons": ["active_data_download_conflict"],
+                            "resolved": {
+                                "requested_download_mode": mode,
+                                "requested_data_types": sorted(requested_types) if requested_types is not None else None,
+                                "active_conflicts": conflicting_downloads,
+                            },
+                            "processed_at": _utc_now_iso(),
+                            "processed_at_ts": now_ts,
+                        },
+                    )
+                    _move_file_best_effort(req_path, _processed_marker_path(p, rid))
+                    continue
+
                 created_task_ids.append(
                     scheduler.create_task(
                         DataUpdateTaskType.STOCK_PRICE,
@@ -502,6 +645,187 @@ def process_task_request_inbox(
                         DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE,
                         priority=TaskPriority.LOW,
                         metadata=md4,
+                    )
+                )
+
+            elif rtype == "team_gate_long_window_compare":
+                md5: dict[str, Any] = {
+                    "sandbox_root": str(payload.get("sandbox_root") or "temp/team_gate_apply_18m"),
+                    "months": int(payload.get("months", 18) or 18),
+                    "update_every_trading_days": int(payload.get("update_every_trading_days", 5) or 5),
+                    "warmup_trading_days": int(payload.get("warmup_trading_days", 60) or 60),
+                    "mode": str(payload.get("mode") or "full_research").strip() or "full_research",
+                    "resume": bool(payload.get("resume", False)),
+                    "reuse_existing_artifacts": bool(payload.get("reuse_existing_artifacts", False)),
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                }
+                request_purpose = str(payload.get("request_purpose") or "").strip()
+                request_preset = str(payload.get("request_preset") or "").strip()
+                if request_purpose:
+                    md5["request_purpose"] = request_purpose
+                if request_preset:
+                    md5["request_preset"] = request_preset
+                end_date = payload.get("end_date")
+                if end_date is not None and str(end_date).strip():
+                    md5["end_date"] = str(end_date).strip()
+                stop_after_stage = payload.get("stop_after_stage")
+                if stop_after_stage is not None and str(stop_after_stage).strip():
+                    md5["stop_after_stage"] = str(stop_after_stage).strip()
+                trader_types = payload.get("trader_types")
+                if isinstance(trader_types, list) and trader_types:
+                    md5["trader_types"] = [str(x) for x in trader_types if str(x).strip()]
+                created_task_ids.append(
+                    scheduler.create_task(
+                        DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
+                        priority=TaskPriority.LOW,
+                        metadata=md5,
+                    )
+                )
+
+            elif rtype == "position_sizing_mode_offline_compare":
+                md5: dict[str, Any] = {
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                    "eval_horizon_trading_days": int(payload.get("eval_horizon_trading_days", 60) or 60),
+                    "snapshot_root": str(payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
+                    "plan_root_a": str(payload.get("plan_root_a") or "reports/position_sizing_mode_compare/plans_a"),
+                    "plan_root_b": str(payload.get("plan_root_b") or "reports/position_sizing_mode_compare/plans_b"),
+                    "mode_a": str(payload.get("mode_a") or "kelly_cap_only"),
+                    "mode_b": str(payload.get("mode_b") or "bayes_kelly"),
+                    "apply_mode": str(payload.get("apply_mode") or "enforce"),
+                    "overwrite_plans": bool(payload.get("overwrite_plans", False)),
+                    "resume": bool(payload.get("resume", False)),
+                    "continue_on_error": bool(payload.get("continue_on_error", False)),
+                    "max_trade_fraction_per_day": float(payload.get("max_trade_fraction_per_day", 0.5) or 0.5),
+                    "require_evidence": bool(payload.get("require_evidence", False)),
+                }
+                window_end = payload.get("window_end")
+                window_ends = payload.get("window_ends")
+                window_ends_file = payload.get("window_ends_file")
+                if window_end is not None and str(window_end).strip():
+                    md5["window_end"] = str(window_end).strip()
+                if window_ends is not None and str(window_ends).strip():
+                    md5["window_ends"] = str(window_ends).strip()
+                if window_ends_file is not None and str(window_ends_file).strip():
+                    md5["window_ends_file"] = str(window_ends_file).strip()
+                if not any(md5.get(k) for k in ("window_end", "window_ends", "window_ends_file")):
+                    raise RuntimeError("position_sizing_mode_offline_compare_requires_window_selector")
+
+                created_task_ids.append(
+                    scheduler.create_task(
+                        DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE,
+                        priority=TaskPriority.LOW,
+                        metadata=md5,
+                    )
+                )
+
+            elif rtype == "exit_policy_offline_compare":
+                md5: dict[str, Any] = {
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                    "eval_horizon_trading_days": int(payload.get("eval_horizon_trading_days", 60) or 60),
+                    "exit_policy_horizon_days": int(payload.get("exit_policy_horizon_days", 5) or 5),
+                    "calib_min_samples_per_bucket": int(payload.get("calib_min_samples_per_bucket", 20) or 20),
+                    "snapshot_root": str(payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
+                    "plan_root_off": str(payload.get("plan_root_off") or "reports/exit_policy_compare/plans_off"),
+                    "plan_root_on": str(payload.get("plan_root_on") or "reports/exit_policy_compare/plans_on"),
+                    "overwrite_plans": bool(payload.get("overwrite_plans", False)),
+                    "resume": bool(payload.get("resume", False)),
+                    "continue_on_error": bool(payload.get("continue_on_error", False)),
+                }
+                window_end = payload.get("window_end")
+                window_ends = payload.get("window_ends")
+                window_ends_file = payload.get("window_ends_file")
+                if window_end is not None and str(window_end).strip():
+                    md5["window_end"] = str(window_end).strip()
+                if window_ends is not None and str(window_ends).strip():
+                    md5["window_ends"] = str(window_ends).strip()
+                if window_ends_file is not None and str(window_ends_file).strip():
+                    md5["window_ends_file"] = str(window_ends_file).strip()
+                if not any(md5.get(k) for k in ("window_end", "window_ends", "window_ends_file")):
+                    raise RuntimeError("exit_policy_offline_compare_requires_window_selector")
+
+                created_task_ids.append(
+                    scheduler.create_task(
+                        DataUpdateTaskType.EXIT_POLICY_OFFLINE_COMPARE,
+                        priority=TaskPriority.LOW,
+                        metadata=md5,
+                    )
+                )
+
+            elif rtype == "phase0_offline_compare":
+                md5: dict[str, Any] = {
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                    "window_end": str(payload.get("window_end") or "").strip(),
+                    "eval_horizon_trading_days": int(payload.get("eval_horizon_trading_days", 60) or 60),
+                    "snapshot_root": str(payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
+                    "plan_root_off": str(payload.get("plan_root_off") or "reports/phase0_compare/plans_off"),
+                    "plan_root_on": str(payload.get("plan_root_on") or "reports/phase0_compare/plans_on"),
+                    "overwrite_plans": bool(payload.get("overwrite_plans", False)),
+                    "max_trade_fraction_per_day": float(payload.get("max_trade_fraction_per_day", 0.5) or 0.5),
+                }
+                if not md5["window_end"]:
+                    raise RuntimeError("phase0_offline_compare_requires_window_end")
+                created_task_ids.append(
+                    scheduler.create_task(
+                        DataUpdateTaskType.PHASE0_OFFLINE_COMPARE,
+                        priority=TaskPriority.LOW,
+                        metadata=md5,
+                    )
+                )
+
+            elif rtype == "trading_policy_tuning_batch":
+                md5: dict[str, Any] = {
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                    "plan_root": str(payload.get("plan_root") or "reports/position_sizing_mode_compare/plans_b"),
+                    "window_ends_file": str(payload.get("window_ends_file") or "").strip(),
+                    "horizon_trading_days": int(payload.get("horizon_trading_days", 60) or 60),
+                    "cash_shift_options": str(payload.get("cash_shift_options") or "-0.05,0.0,0.05"),
+                    "turnover_scale_options": str(payload.get("turnover_scale_options") or "0.8,1.0,1.2"),
+                    "entry_delta_shift_options": str(payload.get("entry_delta_shift_options") or "-0.03,0.0,0.03"),
+                    "max_candidates": int(payload.get("max_candidates", 27) or 27),
+                    "out_last": str(payload.get("out_last") or "runtime_data/trading_policy_tuning_batch_last.json"),
+                    "out_hist_dir": str(payload.get("out_hist_dir") or "runtime_data/trading_policy_tuning_batch_history"),
+                    "out_one_dir": str(payload.get("out_one_dir") or "runtime_data/trading_policy_tuning_one_history"),
+                    "resume": bool(payload.get("resume", False)),
+                    "continue_on_error": bool(payload.get("continue_on_error", False)),
+                }
+                if not md5["window_ends_file"]:
+                    raise RuntimeError("trading_policy_tuning_batch_requires_window_ends_file")
+                created_task_ids.append(
+                    scheduler.create_task(
+                        DataUpdateTaskType.TRADING_POLICY_TUNING_BATCH,
+                        priority=TaskPriority.LOW,
+                        metadata=md5,
+                    )
+                )
+
+            elif rtype == "weekly_governance_review":
+                hz = payload.get("policy_tuning_horizon_trading_days")
+                max_files = payload.get("walk_forward_max_files")
+                md5: dict[str, Any] = {
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                }
+                try:
+                    if hz is not None:
+                        md5["policy_tuning_horizon_trading_days"] = int(hz)
+                except Exception:
+                    pass
+                try:
+                    if max_files is not None:
+                        md5["walk_forward_max_files"] = int(max_files)
+                except Exception:
+                    pass
+
+                created_task_ids.append(
+                    scheduler.create_task(
+                        DataUpdateTaskType.WEEKLY_GOVERNANCE_REVIEW,
+                        priority=TaskPriority.LOW,
+                        metadata=md5,
                     )
                 )
 

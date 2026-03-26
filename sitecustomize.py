@@ -27,6 +27,27 @@ def _ensure_repo_root_on_syspath(repo_root: Path) -> None:
     insert_at = 1 if sys.path else 0
     sys.path.insert(insert_at, repo_str)
 
+    # Guard against "double import" of in-repo modules under two different roots.
+    # Example (Docker):
+    # - repo_root: /app
+    # - parent (/): if inserted before /app, Python may resolve `import app` as the
+    #   package "/app" (because /app/__init__.py exists) instead of "/app/app.py".
+    # That can lead to importing the same codebase as both `config.*` and `app.config.*`,
+    # breaking `isinstance(...)` checks on dataclasses.
+    parent_str = str(repo_root.parent)
+    try:
+        repo_idx = sys.path.index(repo_str)
+    except ValueError:
+        return
+    # Move the parent path behind repo_root if it appears earlier.
+    while parent_str in sys.path:
+        parent_idx = sys.path.index(parent_str)
+        if parent_idx >= repo_idx:
+            break
+        sys.path.pop(parent_idx)
+        repo_idx = sys.path.index(repo_str)
+        sys.path.insert(repo_idx + 1, parent_str)
+
 
 def _stabilize_config_import(repo_root: Path) -> None:
     expected_cfg = str((repo_root / "config" / "__init__.py").resolve())

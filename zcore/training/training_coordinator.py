@@ -10,15 +10,16 @@
 import logging
 from datetime import datetime
 from typing import Any, Protocol
-
-from share.di import get_global_registry
-from share.interfaces import IAuditService
+from uuid import uuid4
 
 # Migrated to share.types.training_types - 2024-12-19
 from share.types.training_types import TrainingStatus
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
-audit_service = get_global_registry().get_service(IAuditService)
+
+def _generate_trace_id() -> str:
+    # Local trace id generator to avoid hard dependency on share.di (being retired).
+    return uuid4().hex
 
 
 class TrainingTask(Protocol):
@@ -118,7 +119,7 @@ class TrainingCoordinator(UnifiedBaseManager):
 
         """
         if task_id is None:
-            task_id = f"task_{audit_service.generate_trace_id()}"
+            task_id = f"task_{_generate_trace_id()}"
 
         # 检查并发限制
         active_count = len([s for s in self._task_status.values() if s == TrainingStatus.RUNNING])
@@ -133,7 +134,7 @@ class TrainingCoordinator(UnifiedBaseManager):
             "priority": priority,
             "submitted_at": datetime.now().isoformat(),
             "metadata": metadata or {},
-            "trace_id": audit_service.generate_trace_id(),
+            "trace_id": _generate_trace_id(),
         }
 
         self._logger.info(f"训练任务已提交: {task_id}, 状态: {self._task_status[task_id]}")

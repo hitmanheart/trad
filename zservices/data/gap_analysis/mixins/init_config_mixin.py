@@ -20,7 +20,6 @@ from zservices.trading.universe_resolver import AssetType, UniverseResolver
 from zservices.trading.calendar_service import CalendarSource, get_calendar_service
 
 from share.types import DataType as GapDataType
-from trad_data.metadata.manager_factory import MetaManagerFactory
 from share.exceptions import (
     GapAnalysisException,
     ValidationError as KernelValidationError,  # noqa: F401
@@ -53,7 +52,9 @@ class GapAnalysisInitConfigMixin:
     data_baseline_service: DataBaselineService | None
     data_consistency_manager: Any | None
     cache_manager: Any | None
-    meta_factory: MetaManagerFactory
+    # B2（元数据统一 SSOT）后：不再支持 legacy MetaManagerFactory。
+    # 为避免脑裂，保留该字段名但固定为 None，方便旧调用点快速暴露问题（fail-fast）。
+    meta_factory: Any | None
 
     def __init__(self, name: str = "GapAnalysisService", config: dict[str, Any] | None = None, **kwargs):
         """初始化缺口分析服务"""
@@ -95,9 +96,26 @@ class GapAnalysisInitConfigMixin:
                 self.data_root = Path(self.get_config_value("data_directory", "/app/trad_data/unified/raw"))
                 self.logger.warning(f"PathManager初始化失败，使用默认路径: {self.data_root}, 错误: {e}")
 
-            # 元数据管理器
-            self.meta_factory = MetaManagerFactory()
-            self.logger.info("✅ MetaManagerFactory初始化成功")
+            # legacy 元数据管理器（仅 fallback/诊断）
+            self.meta_factory = None
+            self.logger.info("✅ legacy MetaManagerFactory 已退役（B2）；gap analysis 使用 unified metadata SSOT")
+
+            # unified metadata SSOT（优先读侧使用；legacy 仅作为 fallback）
+            try:
+                from zservices.data.core.metadata_manager import MetadataManager
+
+                self.metadata_manager = MetadataManager(metadata_root=str(path_manager.get_data_dir("metadata")))
+                self.logger.info("✅ MetadataManager(SSOT) 初始化成功")
+            except Exception as e:
+                # B2：SSOT 是唯一元数据来源；不可用时必须 fail-fast，避免“看似可用但口径漂移”。
+                self.metadata_manager = None
+                raise BusinessLogicError(
+                    "metadata_ssot_unavailable: GapAnalysisService requires unified metadata SSOT. "
+                    f"error={e}. "
+                    "建议先运行索引回填/校验："
+                    "python tools/diagnostics/backfill_unified_metadata_ssot.py --sample-n 50 "
+                    "或 recent check：python tools/diagnostics/unified_metadata_recent_consistency_check.py --recent-days 7"
+                ) from e
 
             # StockPoolManager, DataBaselineService初始化
             try:
@@ -274,31 +292,24 @@ class GapAnalysisInitConfigMixin:
             GapDataType.INSTITUTIONAL_FLOW, # 机构资金流
         ]
 
-        self.logger.info("开始预加载元数据...")
+        mm = getattr(self, "metadata_manager", None)
+        if mm is None:
+            raise BusinessLogicError("metadata_ssot_unavailable: can not preload metadata without MetadataManager")
+
+        self.logger.info("开始预加载 unified metadata SSOT ...")
         success_count = 0
         failed_types = []
 
         for data_type in preload_types:
             try:
-                meta_manager = self.meta_factory.get_manager(data_type.value)
-                if meta_manager:
-                    # 强制刷新元数据，确保 symbol_index 已构建
-                    metadata = meta_manager.get_metadata(force_refresh=True)
-
-                    if metadata:
-                        symbol_count = len(metadata.get("symbol_index", {}))
-                        file_count = len(metadata.get("files", []))
-                        self.logger.info(
-                            f"✅ 预加载 {data_type.value} 元数据成功: "
-                            f"{symbol_count} 个标的, {file_count} 个文件"
-                        )
-                        success_count += 1
-                    else:
-                        self.logger.warning(f"⚠️ {data_type.value} 元数据为空")
-                        failed_types.append(data_type.value)
-                else:
-                    self.logger.warning(f"⚠️ 未找到 {data_type.value} 的 MetaManager")
-                    failed_types.append(data_type.value)
+                # SSOT-only：只读 meta.json 进入内存缓存；不扫盘、不触发 legacy 刷新。
+                mm.load(data_type)
+                stats = mm.get_statistics(data_type) or {}
+                self.logger.info(
+                    f"✅ 预加载 {data_type.value} SSOT 成功: "
+                    f"total_files={stats.get('total_files')}, latest={stats.get('latest_version_date') or stats.get('latest_date')}"
+                )
+                success_count += 1
 
             except Exception as e:
                 self.logger.warning(f"⚠️ 预加载 {data_type.value} 元数据失败: {e}")

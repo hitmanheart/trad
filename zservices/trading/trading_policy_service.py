@@ -23,6 +23,8 @@ def _safe_float(value: Any, default: float) -> float:
 
 
 def _safe_str(value: Any, default: str = "") -> str:
+    if value is None:
+        return default
     try:
         s = str(value)
     except Exception:
@@ -34,7 +36,9 @@ def _safe_str(value: Any, default: str = "") -> str:
 def _pick_score(meta: dict[str, Any] | None) -> float:
     """Pick a deterministic, comparable score from signal metadata."""
     m = meta or {}
-    for k in ("team_score", "score", "selection_score", "signal_strength", "confidence"):
+    # Contract: `policy_entry_score` is the canonical score for TradingPolicy entry threshold
+    # (expected to be comparable across signals, typically in [0, 1]).
+    for k in ("policy_entry_score", "team_score", "score", "selection_score", "signal_strength", "confidence"):
         if k in m:
             v = _safe_float(m.get(k), 0.0)
             return float(max(0.0, v))
@@ -325,16 +329,23 @@ def apply_trading_policy(
     # Build desired target weights: hold-by-default for current holdings, overlay accepted targets.
     desired: dict[str, float] = dict(cur_w)
     entry_rejected = 0
+    explicit_force_sell_symbols: set[str] = set()
     for sym, meta in (signals or {}).items():
         s = _safe_str(sym)
         if not s:
             continue
-        raw_tp = _safe_float((meta or {}).get("target_position"), 0.0)
+        row = meta if isinstance(meta, dict) else {}
+        raw_tp = _safe_float((row or {}).get("target_position"), 0.0)
+        signal_action = _safe_str((row or {}).get("signal_action"), "").lower()
+        is_held = s in cur_w and cur_w.get(s, 0.0) > 0.0
+        if signal_action == "sell":
+            desired[s] = 0.0
+            explicit_force_sell_symbols.add(str(s))
+            continue
         if raw_tp <= 0.0:
             continue
 
         cand_score = float(scores.get(s, 0.0))
-        is_held = s in cur_w and cur_w.get(s, 0.0) > 0.0
         if (not is_held) and cand_score < entry_threshold:
             entry_rejected += 1
             continue
@@ -387,7 +398,7 @@ def apply_trading_policy(
     # Stop-loss ladder (rule-based, deterministic). Stop-loss sells are treated as
     # "forced sells" and are NOT limited by the max_daily_turnover_sell budget.
     stop_loss_diag: dict[str, Any] = {"status": "skipped", "reason": "disabled"}
-    forced_sell_symbols: set[str] = set()
+    forced_sell_symbols: set[str] = set(explicit_force_sell_symbols)
     try:
         sl_raw = raw_cfg.get("stop_loss_policy") if isinstance(raw_cfg, dict) else None
         if isinstance(sl_raw, dict) and bool(sl_raw.get("enabled", False)):
@@ -589,10 +600,23 @@ def apply_trading_policy(
         base = dict((signals or {}).get(s2) or {})
         if not base:
             base = {"source_traders": ["policy_hold_carry_forward"]}
-        base["policy_original_target_position"] = float(_safe_float(base.get("target_position"), 0.0))
-        base["target_position"] = float(target.get(s2, cur_w.get(s2, 0.0)))
+        original_target = float(_safe_float(base.get("target_position"), 0.0))
+        adjusted_target = float(target.get(s2, desired.get(s2, cur_w.get(s2, 0.0))))
+        base["policy_original_target_position"] = float(original_target)
+        base["target_position"] = float(adjusted_target)
         base["policy_applied"] = True
         base["policy_version"] = str(params.policy_version)
+        existing_scope = _safe_str(base.get("policy_scope"), "").lower()
+        changed_by_policy = abs(float(adjusted_target) - float(original_target)) > 1e-12
+        if changed_by_policy and existing_scope != "global":
+            base["policy_scope"] = "global"
+            if not _safe_str(base.get("override_reason"), ""):
+                if adjusted_target <= 0.0 < original_target:
+                    base["override_reason"] = "trading_policy_target_zeroed"
+                elif adjusted_target < original_target:
+                    base["override_reason"] = "trading_policy_target_reduced"
+                elif adjusted_target > original_target:
+                    base["override_reason"] = "trading_policy_target_raised"
         out_signals[s2] = base
 
     # Satisfy static type checkers (currently unused in this function):

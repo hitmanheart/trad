@@ -20,7 +20,6 @@ from zservices.trading.universe_resolver import AssetType, UniverseResolver
 from zservices.trading.calendar_service import CalendarSource, get_calendar_service
 
 from share.types import DataType as GapDataType
-from trad_data.metadata.manager_factory import MetaManagerFactory
 from share.exceptions import (
     GapAnalysisException,
     ValidationError as KernelValidationError,  # noqa: F401
@@ -42,7 +41,6 @@ from zservices.data.gap_analysis.defaults import (
     _clone_default_gate_thresholds,
 )
 from zservices.data.gap_analysis.types import GateDecision, GapAnalysisResult, GapInfo
-
 _module_logger = logging.getLogger(__name__)
 
 
@@ -149,128 +147,108 @@ class GapAnalysisDetectionMixin:
             self.logger.warning(f"检测标的{symbol}缺口时出错: {e}", extra={"trace_id": trace_id})
         return gaps
 
-    def _get_existing_dates(self, symbol: str, data_type: GapDataType, start_date: str, end_date: str) -> list[str] | None:
-        """获取已有数据的日期列表 (优化版 - 使用symbol索引)
+    def _get_existing_dates(
+        self, symbol: str, data_type: GapDataType, start_date: str, end_date: str
+    ) -> list[str] | None:
+        """获取已有数据的日期列表（SSOT-only）
 
-        通过MetaManager获取元数据,优先使用symbol_index进行O(1)查询。
-        如果索引不可用,则回退到遍历所有文件的传统方法。
+        约束：
+        - 仅读取 unified metadata SSOT（`trad_data/unified/metadata/*.meta.json`），避免扫盘/重复日期转换；
+        - B2 后不再支持 legacy `MetaManagerFactory`（禁止动态导入旧扫描器）。
 
         ✅ Phase 1.2: 元数据不可用时返回 None，而非空列表
-
-        Args:
-            symbol: 标的代码
-            data_type: 数据类型
-            start_date: 开始日期 (YYYY-MM-DD)
-            end_date: 结束日期 (YYYY-MM-DD)
-
-        Returns:
-            已有数据的日期列表 (YYYY-MM-DD格式)，或 None（元数据不可用时）
         """
-        try:
-            # ✅ 确保服务已初始化
-            if not hasattr(self, 'meta_factory') or self.meta_factory is None:
-                self.logger.warning(f"🔍 [DEBUG-EXISTING] [{symbol}] meta_factory 未初始化")
+
+        def _to_iso(v: str | None) -> str | None:
+            s = str(v or "").strip()
+            if not s:
                 return None
+            if "-" in s and len(s) >= 10:
+                return s[:10]
+            s = s.replace("-", "")
+            if len(s) >= 8 and s[:8].isdigit():
+                s = s[:8]
+                return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
+            return None
 
-            # 🔍 临时调试日志
-            self.logger.debug(f"🔍 [DEBUG-EXISTING] [{symbol}] 开始获取已有日期，meta_factory={type(self.meta_factory).__name__}")
+        mm = getattr(self, "metadata_manager", None)
+        if mm is None:
+            return None
 
-            # 1. 获取对应数据类型的MetaManager
-            meta_manager = self.meta_factory.get_manager(data_type.value)
-            if not meta_manager:
-                self.logger.warning(f"未找到 {data_type.value} 的MetaManager")
-                return None  # ✅ 返回 None 表示元数据管理器不可用
+        try:
+            # MetadataManager 的“存储模式”分类是内部接口；此处只用于读侧诊断与缺口判断分支。
+            mode = getattr(mm, "_get_storage_mode")(data_type)
 
-            # 2. 获取元数据(使用缓存)
-            metadata = meta_manager.get_metadata(force_refresh=False)
-            if not metadata:
-                self.logger.debug(f"[{symbol}] 未获取到 {data_type.value} 的元数据")
-                return None  # ✅ 返回 None 表示元数据未初始化
+            if mode in {"symbol_based", "event_based"}:
+                entry = mm.get_metadata(data_type, symbol)
+                if not entry or entry.get("downloaded") is False:
+                    return []
 
-            # 3. ✅ 优化：优先使用symbol_index进行O(1)查询
-            symbol_index = metadata.get("symbol_index", {})
-            if symbol_index and symbol in symbol_index:
-                # 使用symbol索引，直接获取该标的的所有文件
-                symbol_data = symbol_index[symbol]
+                s0 = _to_iso(entry.get("start_date"))
+                s1 = _to_iso(entry.get("end_date"))
+                if not s0 or not s1:
+                    return []
 
-                # ✅ 修复：支持两种元数据格式
-                # 格式1：symbol_index[symbol] = {file_info}  (单文件字典)
-                # 格式2：symbol_index[symbol] = [file_info1, file_info2, ...]  (文件列表)
-                if isinstance(symbol_data, dict):
-                    # 格式1：直接是字典，包装成列表
-                    symbol_files = [symbol_data]
-                elif isinstance(symbol_data, list):
-                    # 格式2：已经是列表
-                    symbol_files = symbol_data
-                else:
-                    self.logger.warning(
-                        f"[{symbol}] symbol_index 数据格式异常: {type(symbol_data).__name__}"
-                    )
-                    symbol_files = []
+                eff_start = max(start_date, s0)
+                eff_end = min(end_date, s1)
+                if eff_start > eff_end:
+                    return []
+                # 语义与旧实现一致：假设区间内连续存在（无法感知 CSV 内部孔洞）
+                return self._get_expected_dates(data_type, eff_start, eff_end)
 
-                self.logger.debug(
-                    f"[{symbol}] 使用symbol索引查询，找到 {len(symbol_files)} 个文件"
-                )
-            else:
-                # 降级：symbol_index不可用或该标的不在索引中，使用传统遍历方法
-                self.logger.debug(
-                    f"[{symbol}] symbol索引不可用，使用传统遍历方法"
-                )
-                symbol_files = self._get_symbol_files_legacy(metadata, symbol, data_type)
+            # date_based/period_based/global_versioned：existing_dates 对所有 symbol 相同；用实例缓存避免重复构建。
+            cache_key = (data_type.value, start_date, end_date, mode)
+            cache = getattr(self, "_ssot_date_existing_dates_cache", None)
+            if not isinstance(cache, dict):
+                cache = {}
+                setattr(self, "_ssot_date_existing_dates_cache", cache)
+            if cache_key in cache:
+                return list(cache[cache_key])
 
-            # 4. 从文件信息中提取日期范围
-            existing_dates = []
-            for file_info in symbol_files:
-                # ✅ 修复：支持两种日期字段格式
-                # 格式1：直接的 start_date/end_date 字段 (YYYYMMDD格式)
-                # 格式2：嵌套的 date_range.start/date_range.end (ISO格式)
-                start_str = None
-                end_str = None
+            mm.load(data_type)
+            md = getattr(mm, "_cache", {}).get(data_type.value, {}) or {}
 
-                # 尝试格式1：直接字段
-                if "start_date" in file_info and "end_date" in file_info:
-                    start_str = file_info["start_date"]
-                    end_str = file_info["end_date"]
+            if mode in {"date_based", "period_based"}:
+                idx = md.get("date_index", {}) or {}
+                keys = [
+                    k
+                    for k, v in idx.items()
+                    if isinstance(k, str) and not (isinstance(v, dict) and v.get("downloaded") is False)
+                ]
+                out = sorted({iso for k in keys if (iso := _to_iso(k)) and start_date <= iso <= end_date})
+                cache[cache_key] = out
+                return list(out)
 
-                    # 转换 YYYYMMDD 为 YYYY-MM-DD
-                    if start_str and len(start_str) == 8 and start_str.isdigit():
-                        start_str = f"{start_str[:4]}-{start_str[4:6]}-{start_str[6:8]}"
-                    if end_str and len(end_str) == 8 and end_str.isdigit():
-                        end_str = f"{end_str[:4]}-{end_str[4:6]}-{end_str[6:8]}"
+            if mode == "global_versioned":
+                # 语义约束：
+                # - MACRO：按日期版本（YYYYMMDD）视作“日快照”，可做交易日缺口判断；
+                # - STOCK_BASIC：变化慢，缺口分析只关心“是否存在任一版本”，不按交易日判缺口，避免产生虚假缺口。
+                idx = md.get("version_index", {}) or {}
 
-                # 尝试格式2：嵌套字段
-                if not start_str or not end_str:
-                    date_range = file_info.get("date_range", {})
-                    start_str = date_range.get("start")
-                    end_str = date_range.get("end")
+                if data_type == GapDataType.MACRO:
+                    keys = [
+                        k
+                        for k, v in idx.items()
+                        if isinstance(k, str) and not (isinstance(v, dict) and v.get("downloaded") is False)
+                    ]
+                    out = sorted({iso for k in keys if (iso := _to_iso(k)) and start_date <= iso <= end_date})
+                    cache[cache_key] = out
+                    return list(out)
 
-                if start_str and end_str:
-                    # 将日期范围扩展为日期列表
-                    dates = self._expand_date_range(start_str, end_str)
-                    existing_dates.extend(dates)
+                has_any = False
+                if isinstance(idx, dict):
+                    for v in idx.values():
+                        if isinstance(v, dict) and v.get("downloaded") is False:
+                            continue
+                        has_any = True
+                        break
+                out = self._get_expected_dates(data_type, start_date, end_date) if has_any else []
+                cache[cache_key] = out
+                return list(out)
 
-            # 5. 过滤到指定日期范围内的日期
-            start_dt = datetime.strptime(start_date, "%Y-%m-%d")
-            end_dt = datetime.strptime(end_date, "%Y-%m-%d")
-
-            filtered_dates = []
-            for date_str in existing_dates:
-                date_dt = datetime.strptime(date_str, "%Y-%m-%d")
-                if start_dt <= date_dt <= end_dt:
-                    filtered_dates.append(date_str)
-
-            # 6. 去重并排序
-            unique_dates = sorted(list(set(filtered_dates)))
-
-            self.logger.debug(
-                f"[{symbol}] {data_type.value} 在 {start_date}~{end_date} 范围内找到 {len(unique_dates)} 个已有日期"
-            )
-
-            return unique_dates  # ✅ 返回实际日期列表（可能为空列表，表示确实没有数据）
-
+            return None
         except Exception as e:
-            self.logger.warning(f"获取 {symbol} 的已有日期失败: {e}")
-            # ✅ 失败时返回 None，表示无法确定元数据状态
+            self.logger.warning(f"SSOT 获取已有日期失败: {e}")
             return None
 
     def _get_symbol_files_legacy(

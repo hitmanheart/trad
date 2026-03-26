@@ -1,0 +1,101 @@
+"""
+文件路径：tests/zservices/data/test_unified_download_core_dual_storage_date_normalization.py
+文件名：test_unified_download_core_dual_storage_date_normalization.py
+文件职责：验证 dual-storage（date snapshot -> symbol store）在 trade_date 字段存在时间戳格式时的“同日覆盖”去重语义。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from share.types.business.data_types import DataType
+
+# UnifiedDataDownloadCore imports Tushare handlers transitively. In minimal local envs
+# (e.g. without `pip install -r requirements.txt`), tushare may be missing.
+try:
+    import tushare  # type: ignore[import-not-found]  # noqa: F401
+except Exception:  # pragma: no cover
+    tushare = None
+
+
+def _write_csv(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows).to_csv(path, index=False, encoding="utf-8")
+
+
+@pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
+def test_convert_date_snapshot_to_symbol_store_overwrite_normalizes_timestamp_like_trade_date(tmp_path: Path) -> None:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    # Arrange: existing symbol store uses timestamp-like trade_date; snapshot is date-only.
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+
+    td = "20260202"
+    snapshot_path = tmp_path / f"stock/stock_daily/daily/{td}_stock_daily.csv"
+    symbol_path = tmp_path / "stock/stock_daily/symbol/000001.SZ_stock_daily.csv"
+
+    _write_csv(
+        symbol_path,
+        [
+            {"trade_date": "2026-02-01 00:00:00", "symbol": "000001.SZ", "open": 1, "high": 1, "low": 1, "close": 1},
+            # The row below must be overwritten (same day, different formatting).
+            {"trade_date": "2026-02-02 00:00:00", "symbol": "000001.SZ", "open": 9, "high": 9, "low": 9, "close": 9},
+        ],
+    )
+    _write_csv(
+        snapshot_path,
+        [
+            {"trade_date": "2026-02-02", "symbol": "000001.SZ", "open": 2, "high": 3, "low": 1, "close": 2},
+        ],
+    )
+
+    # Act
+    core.convert_date_snapshot_to_symbol_store(DataType.STOCK, trade_date=td)
+
+    # Assert: only one row remains for 2026-02-02 (no accidental duplicates).
+    out = pd.read_csv(symbol_path)
+    dates = out["trade_date"].astype(str).str.slice(0, 10).tolist()
+    assert dates.count("2026-02-02") == 1
+
+
+@pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
+def test_convert_date_snapshots_to_symbol_store_batch_overwrite_normalizes_timestamp_like_trade_date(
+    tmp_path: Path,
+) -> None:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+
+    # 2-day snapshots
+    _write_csv(
+        tmp_path / "stock/stock_daily/daily/20260202_stock_daily.csv",
+        [{"trade_date": "2026-02-02", "symbol": "000001.SZ", "open": 1, "high": 1, "low": 1, "close": 1}],
+    )
+    _write_csv(
+        tmp_path / "stock/stock_daily/daily/20260203_stock_daily.csv",
+        [{"trade_date": "2026-02-03", "symbol": "000001.SZ", "open": 2, "high": 2, "low": 2, "close": 2}],
+    )
+
+    symbol_path = tmp_path / "stock/stock_daily/symbol/000001.SZ_stock_daily.csv"
+    _write_csv(
+        symbol_path,
+        [
+            {"trade_date": "2026-02-02 00:00:00", "symbol": "000001.SZ", "open": 9, "high": 9, "low": 9, "close": 9},
+        ],
+    )
+
+    core.convert_date_snapshots_to_symbol_store(
+        DataType.STOCK,
+        start_date="2026-02-02",
+        end_date="2026-02-03",
+    )
+
+    out = pd.read_csv(symbol_path)
+    dates = out["trade_date"].astype(str).str.slice(0, 10).tolist()
+    assert dates.count("2026-02-02") == 1
+    assert dates.count("2026-02-03") == 1

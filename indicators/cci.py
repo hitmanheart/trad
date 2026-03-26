@@ -35,7 +35,12 @@ class CCI(BaseIndicator):
         if not all(col in data.columns for col in ["high", "low", "close"]):
             raise ValueError("Data must contain 'high', 'low', and 'close' columns.")
 
-        logger.info(f"CCI: Calculating with period {self.period}. In columns: {list(data.columns)}")
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "CCI: calculate period=%s in_cols=%s",
+                self.period,
+                list(getattr(data, "columns", [])),
+            )
 
         typical_price = (data["high"] + data["low"] + data["close"]) / 3
         mean_deviation = typical_price.rolling(window=self.period).apply(
@@ -50,8 +55,8 @@ class CCI(BaseIndicator):
             0.015 * mean_deviation
         )
 
-        df = data.copy()
-        df[f"cci_{self.period}"] = cci
-
-        logger.info(f"CCI: Calculation complete. Out columns: {list(df.columns)}")
-        return df
+        # Mutate in-place to avoid copy overhead (consistent with RSI/BB/MACD/WR).
+        data[f"cci_{self.period}"] = cci
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug("CCI: done out_cols=%s", list(getattr(data, "columns", [])))
+        return data

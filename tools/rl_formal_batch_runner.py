@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/rl_formal_batch_runner.py
+文件名：rl_formal_batch_runner.py
+文件职责：
+- 为 RL 标准工具提供“净房检查 + 按 trader 分波次执行 + 子批次结果汇总”的薄执行层。
+- 只负责编排，不改变训练业务语义；真实训练仍复用 `tools/run_rl_training_from_schedule.py`。
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+@dataclass
+class ResidualTrainingProcessesError(RuntimeError):
+    residuals: list[dict[str, Any]]
+
+    def __str__(self) -> str:
+        return f"residual_training_process_detected:{len(self.residuals)}"
+
+
+def _split_traders_into_waves(*, traders: list[str], wave_size: int) -> list[list[str]]:
+    if wave_size <= 1:
+        return [[trader] for trader in traders]
+    return [list(traders[idx : idx + wave_size]) for idx in range(0, len(traders), wave_size)]
+
+
+def _normalize_max_parallel_traders(*, requested: int, trader_count: int) -> int:
+    if trader_count <= 1:
+        return 1
+    if requested <= 1:
+        return 1
+    return max(1, min(int(requested), int(trader_count)))
+
+
+def _replace_trader_types_arg(*, base_command: list[str], trader: str) -> list[str]:
+    command = list(base_command)
+    for idx, token in enumerate(command):
+        if token == "--trader-types" and idx + 1 < len(command):
+            command[idx + 1] = str(trader)
+            return command
+    command.extend(["--trader-types", str(trader)])
+    return command
+
+
+def _ensure_allow_diagnostic_schedule_flag(*, base_command: list[str]) -> list[str]:
+    command = list(base_command)
+    if "--allow-diagnostic-schedule" not in command:
+        command.append("--allow-diagnostic-schedule")
+    return command
+
+
+def list_residual_training_processes(
+    *,
+    proc_root: Path = Path("/proc"),
+    ignore_pids: set[int] | None = None,
+) -> list[dict[str, Any]]:
+    residuals: list[dict[str, Any]] = []
+    ignored = set(ignore_pids or set())
+    if not proc_root.exists():
+        return residuals
+    for item in proc_root.iterdir():
+        if not item.name.isdigit():
+            continue
+        if int(item.name) in ignored:
+            continue
+        cmdline_path = item / "cmdline"
+        try:
+            raw = cmdline_path.read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore").strip()
+        except Exception:
+            continue
+        if raw.startswith("python tools/run_rl_training_from_schedule.py"):
+            residuals.append({"pid": int(item.name), "cmdline": raw})
+    return sorted(residuals, key=lambda node: int(node.get("pid") or 0))
+
+
+def ensure_clean_training_room(
+    *,
+    proc_root: Path = Path("/proc"),
+    ignore_pids: set[int] | None = None,
+) -> list[dict[str, Any]]:
+    residuals = list_residual_training_processes(proc_root=proc_root, ignore_pids=ignore_pids)
+    if residuals:
+        raise ResidualTrainingProcessesError(residuals=residuals)
+    return residuals
+
+
+def _emit_progress_event(
+    *,
+    progress_callback: Any,
+    payload: dict[str, Any],
+) -> None:
+    if progress_callback is None:
+        return
+    try:
+        progress_callback(dict(payload))
+    except Exception:
+        return
+
+
+def run_trader_batches(
+    *,
+    traders: list[str],
+    base_command: list[str],
+    max_parallel_traders: int,
+    progress_callback: Any = None,
+    ignore_pids: set[int] | None = None,
+) -> dict[str, Any]:
+    normalized_parallel = _normalize_max_parallel_traders(
+        requested=int(max_parallel_traders),
+        trader_count=len(list(traders or [])),
+    )
+    residuals_before = ensure_clean_training_room(ignore_pids=ignore_pids)
+    started = time.monotonic()
+    waves: list[dict[str, Any]] = []
+    results_by_trader: dict[str, dict[str, Any]] = {}
+
+    for wave_index, wave_traders in enumerate(
+        _split_traders_into_waves(traders=list(traders or []), wave_size=normalized_parallel),
+        start=1,
+    ):
+        wave_started = time.monotonic()
+        _emit_progress_event(
+            progress_callback=progress_callback,
+            payload={
+                "event": "wave_started",
+                "wave_index": int(wave_index),
+                "wave_traders": list(wave_traders),
+                "completed_traders": sorted(results_by_trader.keys()),
+                "remaining_traders": [str(x) for x in traders if str(x) not in results_by_trader],
+                "effective_max_parallel_traders": int(normalized_parallel),
+            },
+        )
+        running: list[dict[str, Any]] = []
+        for trader in wave_traders:
+            command = _replace_trader_types_arg(base_command=base_command, trader=trader)
+            if normalized_parallel <= 1:
+                proc = subprocess.run(command, capture_output=True, text=True, check=False)
+                results_by_trader[str(trader)] = {
+                    "trader": str(trader),
+                    "command": list(command),
+                    "returncode": int(proc.returncode),
+                    "stdout": str(proc.stdout or ""),
+                    "stderr": str(proc.stderr or ""),
+                    "wall_seconds": round(time.monotonic() - wave_started, 3),
+                    "wave_index": int(wave_index),
+                }
+                _emit_progress_event(
+                    progress_callback=progress_callback,
+                    payload={
+                        "event": "trader_completed",
+                        "wave_index": int(wave_index),
+                        "trader": str(trader),
+                        "wave_traders": list(wave_traders),
+                        "completed_traders": sorted(results_by_trader.keys()),
+                        "remaining_traders": [str(x) for x in traders if str(x) not in results_by_trader],
+                        "returncode": int(proc.returncode),
+                        "wall_seconds": round(time.monotonic() - wave_started, 3),
+                        "effective_max_parallel_traders": int(normalized_parallel),
+                    },
+                )
+                running = []
+            else:
+                proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                running.append(
+                    {
+                        "trader": str(trader),
+                        "command": list(command),
+                        "proc": proc,
+                        "started_at": time.monotonic(),
+                    }
+                )
+
+        if normalized_parallel > 1:
+            for node in running:
+                proc = node["proc"]
+                stdout, stderr = proc.communicate()
+                results_by_trader[str(node["trader"])] = {
+                    "trader": str(node["trader"]),
+                    "command": list(node["command"]),
+                    "returncode": int(proc.returncode),
+                    "stdout": str(stdout or ""),
+                    "stderr": str(stderr or ""),
+                    "wall_seconds": round(time.monotonic() - float(node["started_at"]), 3),
+                    "wave_index": int(wave_index),
+                }
+                _emit_progress_event(
+                    progress_callback=progress_callback,
+                    payload={
+                        "event": "trader_completed",
+                        "wave_index": int(wave_index),
+                        "trader": str(node["trader"]),
+                        "wave_traders": list(wave_traders),
+                        "completed_traders": sorted(results_by_trader.keys()),
+                        "remaining_traders": [str(x) for x in traders if str(x) not in results_by_trader],
+                        "returncode": int(proc.returncode),
+                        "wall_seconds": round(time.monotonic() - float(node["started_at"]), 3),
+                        "effective_max_parallel_traders": int(normalized_parallel),
+                    },
+                )
+
+        wave_result = {
+            "wave_index": int(wave_index),
+            "traders": list(wave_traders),
+            "wall_seconds": round(time.monotonic() - wave_started, 3),
+            "returncodes": {
+                str(trader): int((results_by_trader.get(str(trader)) or {}).get("returncode") or 0)
+                for trader in wave_traders
+            },
+        }
+        waves.append(wave_result)
+        _emit_progress_event(
+            progress_callback=progress_callback,
+            payload={
+                "event": "wave_completed",
+                "wave_index": int(wave_index),
+                "wave_traders": list(wave_traders),
+                "completed_traders": sorted(results_by_trader.keys()),
+                "remaining_traders": [str(x) for x in traders if str(x) not in results_by_trader],
+                "wave_wall_seconds": float(wave_result.get("wall_seconds") or 0.0),
+                "effective_max_parallel_traders": int(normalized_parallel),
+            },
+        )
+        if any(int((results_by_trader.get(str(trader)) or {}).get("returncode") or 0) != 0 for trader in wave_traders):
+            break
+
+    residuals_after = list_residual_training_processes(ignore_pids=ignore_pids)
+    return {
+        "requested_max_parallel_traders": int(max_parallel_traders),
+        "effective_max_parallel_traders": int(normalized_parallel),
+        "serial_fallback": bool(normalized_parallel <= 1),
+        "wave_count": int(len(waves)),
+        "waves": list(waves),
+        "results_by_trader": dict(results_by_trader),
+        "preflight_before": list(residuals_before),
+        "preflight_after": list(residuals_after),
+        "clean_after": not bool(residuals_after),
+        "wall_seconds": round(time.monotonic() - started, 3),
+    }

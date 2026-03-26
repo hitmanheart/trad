@@ -52,6 +52,16 @@ class IUnifiedDataManager(ABC):
         """
 
     @abstractmethod
+    def load_cyq_perf(
+        self,
+        *,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame:
+        """加载单票筹码分布表现（cyq_perf，symbol_based）。"""
+
+    @abstractmethod
     def get_loader(self) -> Any:
         """Compatibility helper: expose underlying data loader when present."""
 
@@ -95,6 +105,52 @@ class IUnifiedDataManager(ABC):
             指数数据DataFrame
 
         """
+
+    @abstractmethod
+    def load_sector_index(self) -> pd.DataFrame:
+        """加载同花顺板块列表（ths_index，global_versioned 最新快照）。"""
+
+    @abstractmethod
+    def load_sector_member(self, date: str | None = None) -> pd.DataFrame:
+        """加载同花顺板块成分股映射（ths_member，global_versioned 快照）。
+
+        Args:
+            date: 可选（YYYYMMDD 或 YYYY-MM-DD），用于选择 <= date 的最近快照（降级 PIT 口径）。
+        """
+
+    @abstractmethod
+    def load_sector_daily(
+        self,
+        *,
+        ts_code: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame:
+        """加载同花顺板块日行情（ths_daily，date_based，按日快照）。"""
+
+    @abstractmethod
+    def load_sector_moneyflow_ind(
+        self,
+        *,
+        ts_code: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame:
+        """加载同花顺行业板块资金流（日快照，moneyflow_ind_ths）。"""
+
+    @abstractmethod
+    def load_sector_moneyflow_cnt(
+        self,
+        *,
+        ts_code: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame:
+        """加载同花顺概念板块资金流（日快照，moneyflow_cnt_ths）。"""
+
+    @abstractmethod
+    def get_stock_sectors(self, con_code: str, date: str | None = None) -> list[str]:
+        """反向查询：给定股票代码（000001.SZ），返回其所属板块 ts_code 列表。"""
 
     @abstractmethod
     def get_fund_data(

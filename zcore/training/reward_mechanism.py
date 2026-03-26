@@ -10,17 +10,18 @@
 import logging
 from datetime import datetime
 from typing import Any, Protocol
+from uuid import uuid4
 
 import numpy as np
-
-from share.di import get_global_registry
-from share.interfaces import IAuditService
 
 # Migrated to share.types.training_types - 2024-12-19
 from share.types.training_types import RewardType
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
-audit_service = get_global_registry().get_service(IAuditService)
+
+def _generate_trace_id() -> str:
+    # Local trace id generator to avoid hard dependency on share.di (being retired).
+    return uuid4().hex
 
 
 class RewardSignal:
@@ -39,7 +40,7 @@ class RewardSignal:
         self.timestamp = timestamp or datetime.now()
         self.metadata = metadata or {}
         self.context = context or {}
-        self.trace_id = audit_service.generate_trace_id()
+        self.trace_id = _generate_trace_id()
 
     def to_dict(self) -> dict[str, Any]:
         """转换为字典格式"""

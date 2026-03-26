@@ -1,0 +1,291 @@
+"""
+文件路径：tests/unit/test_score_return_calibration_service.py
+文件名：test_score_return_calibration_service.py
+文件职责：Score→Return 校准服务的轻量单测（不依赖真实行情 CSV）。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+
+class _FakeCalendar:
+    def get_trading_dates(self, start_date: str, end_date: str):  # noqa: ANN001
+        # Treat every day as a trading day to keep tests deterministic.
+        days = pd.date_range(start=str(start_date), end=str(end_date), freq="D")
+        return [d.strftime("%Y-%m-%d") for d in days]
+
+
+class _FakeDM:
+    def __init__(self, *, by_symbol: dict[str, tuple[float, float]]):
+        # by_symbol[symbol] = (exit_close_multiplier_for_high_horizon, base_open)
+        self._by_symbol = dict(by_symbol)
+
+    def load_stock_data(self, symbol: str, start_date: str, end_date: str):  # noqa: ANN001
+        sym = str(symbol)
+        open0 = float(self._by_symbol.get(sym, (1.0, 100.0))[1])
+        # Encode end_date-specific close via symbol mapping (simple enough for unit tests).
+        mult = float(self._by_symbol.get(sym, (1.0, 100.0))[0])
+        rows = [
+            {"date": pd.to_datetime(str(start_date)), "open": open0, "close": open0},
+            {"date": pd.to_datetime(str(end_date)), "open": open0, "close": open0 * mult},
+        ]
+        return pd.DataFrame(rows)
+
+
+class _FakeDMIndex:
+    """Return a DataFrame with DatetimeIndex (trade_date) and no explicit date column (matches SSOT manager)."""
+
+    def __init__(self, *, by_symbol: dict[str, tuple[float, float]]):
+        self._by_symbol = dict(by_symbol)
+
+    def load_stock_data(self, symbol: str, start_date: str, end_date: str):  # noqa: ANN001
+        sym = str(symbol)
+        open0 = float(self._by_symbol.get(sym, (1.0, 100.0))[1])
+        mult = float(self._by_symbol.get(sym, (1.0, 100.0))[0])
+        idx = [pd.to_datetime(str(start_date)), pd.to_datetime(str(end_date))]
+        df = pd.DataFrame(
+            [
+                {"symbol": sym, "open": open0, "close": open0},
+                {"symbol": sym, "open": open0, "close": open0 * mult},
+            ],
+            index=idx,
+        )
+        df.index.name = "trade_date"
+        return df
+
+
+def _write_offline_eval_history_stub(hist_dir: Path, *, window_end: str) -> None:
+    hist_dir.mkdir(parents=True, exist_ok=True)
+    p = hist_dir / f"{window_end}_demo_trading_plan_offline_eval.json"
+    p.write_text(
+        json.dumps(
+            {
+                "window_end": str(window_end),
+                "inputs": {"evidence_mode": "real_weekly"},
+                "results": {},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def _write_default_plan(plan_root: Path, *, window_end: str) -> None:
+    d = plan_root / str(window_end)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "trading_plan_default.json").write_text(
+        json.dumps(
+            {
+                "signals": [
+                    {"symbol": "AAA.SZ", "policy_entry_score": 0.90},
+                    {"symbol": "BBB.SZ", "policy_entry_score": 0.10},
+                ]
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def test_score_return_calibration_success_minimal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from zservices.trading import score_return_calibration_service as m
+
+    # Redirect SSOT outputs into tmp_path (avoid polluting runtime_data).
+    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
+    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
+
+    # Stub input dirs.
+    hist_dir = tmp_path / "offline_eval_history"
+    plan_root = tmp_path / "plans"
+    _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01")
+    _write_default_plan(plan_root, window_end="2026-02-01")
+
+    # No cost to simplify assertions.
+    import config.unified_config_v2 as uc
+
+    class _BT:
+        commission = 0.0
+        slippage = 0.0
+
+    monkeypatch.setattr(uc, "get_backtest_config", lambda: _BT())
+
+    rep = m.generate_score_return_calibration_report(
+        inputs=m.ScoreReturnCalibrationInputs(
+            offline_eval_history_dir=str(hist_dir),
+            plan_root=str(plan_root),
+            trader_types=["default"],
+            horizons_days=[5],
+            max_windows=4,
+            retention_days=365,
+            min_total_samples=2,
+            min_samples_per_bucket=1,
+            max_age_days=9999,
+        ),
+        write=True,
+        calendar=_FakeCalendar(),
+        data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
+    )
+
+    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    assert str(diag.get("status")) == "success"
+    assert bool(diag.get("ready_for_governed_enforce")) is True
+    assert int(diag.get("n_samples_total") or 0) == 2
+
+    # Check bucketed means: AAA in [0.8,1.0], BBB in [0.0,0.2)
+    r = rep.get("results") if isinstance(rep.get("results"), dict) else {}
+    d = r.get("default") if isinstance(r.get("default"), dict) else {}
+    h5 = d.get("5") if isinstance(d.get("5"), dict) else {}
+    buckets = h5.get("buckets") if isinstance(h5.get("buckets"), list) else []
+    by_id = {str(b.get("bucket_id")): b for b in buckets if isinstance(b, dict)}
+
+    b_hi = by_id.get("[0.80,1.00]")
+    b_lo = by_id.get("[0.00,0.20)")
+    assert b_hi and int(b_hi.get("n_samples") or 0) == 1
+    assert b_lo and int(b_lo.get("n_samples") or 0) == 1
+    assert abs(float(b_hi.get("expected_net_return_mean")) - 0.10) < 1e-9
+    assert abs(float(b_lo.get("expected_net_return_mean")) - (-0.10)) < 1e-9
+
+    # SSOT writes: last + history.
+    assert (tmp_path / "score_return_calibration_last.json").exists()
+    assert (tmp_path / "score_return_calibration_history").exists()
+
+
+def test_score_return_calibration_as_of_date_excludes_future_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """防偷看未来：当 as_of_date 提前时，不得把更晚的 window_end 证据混进校准。"""
+    from zservices.trading import score_return_calibration_service as m
+
+    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
+    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
+
+    hist_dir = tmp_path / "offline_eval_history"
+    plan_root = tmp_path / "plans"
+    _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01")
+    _write_default_plan(plan_root, window_end="2026-02-01")
+    _write_offline_eval_history_stub(hist_dir, window_end="2026-03-01")
+    _write_default_plan(plan_root, window_end="2026-03-01")
+
+    import config.unified_config_v2 as uc
+
+    class _BT:
+        commission = 0.0
+        slippage = 0.0
+
+    monkeypatch.setattr(uc, "get_backtest_config", lambda: _BT())
+
+    rep = m.generate_score_return_calibration_report(
+        inputs=m.ScoreReturnCalibrationInputs(
+            offline_eval_history_dir=str(hist_dir),
+            plan_root=str(plan_root),
+            trader_types=["default"],
+            horizons_days=[5],
+            as_of_date="2026-02-15",
+            max_windows=10,
+            retention_days=365,
+            min_total_samples=2,
+            min_samples_per_bucket=1,
+            max_age_days=9999,
+        ),
+        write=False,
+        calendar=_FakeCalendar(),
+        data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
+    )
+
+    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    assert str(diag.get("status")) == "success"
+    assert int(diag.get("n_samples_total") or 0) == 2
+
+    assert str(rep.get("window_end")) == "2026-02-01"
+    inp = rep.get("inputs") if isinstance(rep.get("inputs"), dict) else {}
+    assert str(inp.get("as_of_date")) == "2026-02-15"
+    used = inp.get("window_ends_used") if isinstance(inp.get("window_ends_used"), list) else []
+    assert "2026-03-01" not in [str(x) for x in used]
+
+
+def test_score_return_calibration_supports_datetime_index_df(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: unified data manager often returns DatetimeIndex(trade_date) without a date column."""
+    from zservices.trading import score_return_calibration_service as m
+
+    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
+    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
+
+    hist_dir = tmp_path / "offline_eval_history"
+    plan_root = tmp_path / "plans"
+    _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01")
+    _write_default_plan(plan_root, window_end="2026-02-01")
+
+    import config.unified_config_v2 as uc
+
+    class _BT:
+        commission = 0.0
+        slippage = 0.0
+
+    monkeypatch.setattr(uc, "get_backtest_config", lambda: _BT())
+
+    rep = m.generate_score_return_calibration_report(
+        inputs=m.ScoreReturnCalibrationInputs(
+            offline_eval_history_dir=str(hist_dir),
+            plan_root=str(plan_root),
+            trader_types=["default"],
+            horizons_days=[5],
+            retention_days=365,
+            min_total_samples=2,
+            min_samples_per_bucket=1,
+            max_age_days=9999,
+        ),
+        write=False,
+        calendar=_FakeCalendar(),
+        data_manager=_FakeDMIndex(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
+    )
+
+    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    assert str(diag.get("status")) == "success"
+    assert int(diag.get("n_samples_total") or 0) == 2
+
+
+def test_score_return_calibration_fail_closed_when_insufficient(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from zservices.trading import score_return_calibration_service as m
+
+    monkeypatch.setattr(m, "OUT_LAST", tmp_path / "score_return_calibration_last.json")
+    monkeypatch.setattr(m, "OUT_HIST_DIR", tmp_path / "score_return_calibration_history")
+
+    hist_dir = tmp_path / "offline_eval_history"
+    plan_root = tmp_path / "plans"
+    _write_offline_eval_history_stub(hist_dir, window_end="2026-02-01")
+    _write_default_plan(plan_root, window_end="2026-02-01")
+
+    import config.unified_config_v2 as uc
+
+    class _BT:
+        commission = 0.0
+        slippage = 0.0
+
+    monkeypatch.setattr(uc, "get_backtest_config", lambda: _BT())
+
+    rep = m.generate_score_return_calibration_report(
+        inputs=m.ScoreReturnCalibrationInputs(
+            offline_eval_history_dir=str(hist_dir),
+            plan_root=str(plan_root),
+            trader_types=["default"],
+            horizons_days=[5],
+            retention_days=365,
+            min_total_samples=10,  # force insufficient
+            min_samples_per_bucket=1,
+            max_age_days=9999,
+        ),
+        write=False,
+        calendar=_FakeCalendar(),
+        data_manager=_FakeDM(by_symbol={"AAA.SZ": (1.10, 100.0), "BBB.SZ": (0.90, 100.0)}),
+    )
+
+    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    assert str(diag.get("status")) == "insufficient_calibration_data"
+    assert bool(diag.get("ready_for_governed_enforce")) is False

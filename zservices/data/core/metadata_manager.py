@@ -7,6 +7,7 @@
 
 import json
 import logging
+import os
 from datetime import datetime
 from typing import Any
 from pathlib import Path
@@ -73,7 +74,7 @@ class MetadataManager:
         result = None
         if storage_mode == "symbol_based":
             result = metadata.get("symbol_index", {}).get(key)
-        elif storage_mode == "date_based":
+        elif storage_mode in {"date_based", "period_based"}:
             result = metadata.get("date_index", {}).get(key)
         elif storage_mode == "global_versioned":
             result = metadata.get("version_index", {}).get(key)
@@ -108,7 +109,7 @@ class MetadataManager:
 
         if storage_mode == "symbol_based" or storage_mode == "event_based":
             return list(metadata.get("symbol_index", {}).keys())
-        elif storage_mode == "date_based":
+        elif storage_mode in {"date_based", "period_based"}:
             return list(metadata.get("date_index", {}).keys())
         elif storage_mode == "global_versioned":
             return list(metadata.get("version_index", {}).keys())
@@ -155,7 +156,7 @@ class MetadataManager:
 
         if storage_mode == "symbol_based" or storage_mode == "event_based":
             index_key = "symbol_index"
-        elif storage_mode == "date_based":
+        elif storage_mode in {"date_based", "period_based"}:
             index_key = "date_index"
         elif storage_mode == "global_versioned":
             index_key = "version_index"
@@ -196,7 +197,7 @@ class MetadataManager:
 
         if storage_mode == "symbol_based" or storage_mode == "event_based":
             index_key = "symbol_index"
-        elif storage_mode == "date_based":
+        elif storage_mode in {"date_based", "period_based"}:
             index_key = "date_index"
         elif storage_mode == "global_versioned":
             index_key = "version_index"
@@ -220,13 +221,29 @@ class MetadataManager:
             return
 
         file_path = self.metadata_root / f"{data_type.value.lower()}.meta.json"
+        tmp_path = file_path.with_suffix(file_path.suffix + ".tmp")
 
         try:
-            with open(file_path, "w", encoding="utf-8") as f:
-                json.dump(self._cache[data_type.value], f, indent=2, ensure_ascii=False)
-            logger.debug(f"✅ Saved metadata: {file_path}")
+            # Atomic write: write a temp file then replace.
+            # This reduces "data written but metadata missing" inconsistencies on crashes.
+            payload = json.dumps(self._cache[data_type.value], indent=2, ensure_ascii=False)
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(payload)
+                f.flush()
+                try:
+                    os.fsync(f.fileno())
+                except Exception:
+                    # Best-effort: some FS/drivers do not support fsync.
+                    pass
+            os.replace(tmp_path, file_path)
+            logger.debug(f"✅ Saved metadata (atomic): {file_path}")
         except Exception as e:
             logger.error(f"❌ Failed to save metadata {file_path}: {e}")
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except Exception:
+                pass
 
     def load(self, data_type: DataType, force_reload: bool = False):
         """从磁盘加载元数据
@@ -296,7 +313,7 @@ class MetadataManager:
         # 添加索引字段
         if storage_mode == "symbol_based":
             metadata["symbol_index"] = {}
-        elif storage_mode == "date_based":
+        elif storage_mode in {"date_based", "period_based"}:
             metadata["date_index"] = {}
         elif storage_mode == "global_versioned":
             metadata["version_index"] = {}
@@ -318,10 +335,21 @@ class MetadataManager:
         symbol_based = [
             DataType.STOCK,
             DataType.INDEX_DAILY,
+            DataType.ENHANCED_MONEY_FLOW,
             DataType.STOCK_TECHNICAL,
             DataType.STOCK_FUNDAMENTAL,
+            DataType.CYQ_PERF,
         ]
-        date_based = [DataType.FUND_DATA, DataType.DRAGON_TIGER_LIST]
+        date_based = [
+            DataType.FUND_DATA,
+            DataType.DRAGON_TIGER_LIST,
+            DataType.STK_LIMIT,
+            DataType.SUSPEND,
+            DataType.ADJ_FACTOR,
+            DataType.MARGIN,
+            DataType.MONEYFLOW_IND_THS,
+            DataType.MONEYFLOW_CNT_THS,
+        ]
         # SSOT (historical): macro is stored as date-versioned snapshots under
         # trad_data/unified/raw/macro/{YYYYMMDD}_macro.csv and tracked via
         # metadata version_index, i.e. global_versioned semantics.
@@ -330,6 +358,7 @@ class MetadataManager:
             DataType.INSTITUTIONAL_FLOW,
             DataType.SHARE_CAPITAL,
         ]
+        period_based = [DataType.FINA_INDICATOR]
 
         if data_type in symbol_based:
             return "symbol_based"
@@ -339,8 +368,95 @@ class MetadataManager:
             return "global_versioned"
         elif data_type in event_based:
             return "event_based"
+        elif data_type in period_based:
+            return "period_based"
         else:
             return "unknown"
+
+    # ========== 向后兼容（读侧）辅助接口 ==========
+
+    @staticmethod
+    def _parse_date_str(date_str: str) -> datetime | None:
+        s = str(date_str or "").strip()
+        if not s:
+            return None
+        try:
+            if "-" in s and len(s) >= 10:
+                return datetime.strptime(s[:10], "%Y-%m-%d")
+            if len(s) >= 8 and s[:8].isdigit():
+                return datetime.strptime(s[:8], "%Y%m%d")
+        except Exception:
+            return None
+        return None
+
+    def get_file_count(self, data_type: DataType) -> int:
+        """兼容 legacy MetaManagerFactory.get_manager(...).get_file_count() 语义。
+
+        约束：该接口仅用于读侧事实查询（UI/状态页/治理），不得成为写侧业务语义依赖。
+        """
+        stats = self.get_statistics(data_type)
+        if isinstance(stats, dict):
+            v = stats.get("total_files")
+            try:
+                if v is not None:
+                    return int(v)
+            except Exception:
+                pass
+
+        if data_type.value not in self._cache:
+            self.load(data_type)
+        md = self._cache.get(data_type.value, {})
+        storage_mode = md.get("storage_mode")
+        if storage_mode in {"symbol_based", "event_based"}:
+            return int(len(md.get("symbol_index", {}) or {}))
+        if storage_mode in {"date_based", "period_based"}:
+            idx = md.get("date_index", {}) or {}
+            return int(
+                len([1 for _, v in idx.items() if isinstance(v, dict) and bool(v.get("downloaded"))])
+            )
+        if storage_mode == "global_versioned":
+            return int(len(md.get("version_index", {}) or {}))
+        return 0
+
+    def get_latest_data_date(self, data_type: DataType) -> datetime | None:
+        """兼容 legacy get_latest_data_date()，返回最新 end_date / key 的 datetime。"""
+        if data_type.value not in self._cache:
+            self.load(data_type)
+        md = self._cache.get(data_type.value, {})
+        storage_mode = md.get("storage_mode")
+
+        latest: datetime | None = None
+        if storage_mode in {"symbol_based", "event_based"}:
+            idx = md.get("symbol_index", {}) or {}
+            for v in idx.values():
+                if not isinstance(v, dict):
+                    continue
+                dt = self._parse_date_str(str(v.get("end_date") or "")) or self._parse_date_str(
+                    str(v.get("start_date") or "")
+                )
+                if dt and (latest is None or dt > latest):
+                    latest = dt
+            return latest
+
+        if storage_mode in {"date_based", "period_based"}:
+            idx = md.get("date_index", {}) or {}
+            keys = [
+                k
+                for k, v in idx.items()
+                if isinstance(k, str) and isinstance(v, dict) and bool(v.get("downloaded"))
+            ]
+            if not keys:
+                return None
+            return self._parse_date_str(max(keys))
+
+        if storage_mode == "global_versioned":
+            idx = md.get("version_index", {}) or {}
+            keys = [k for k in idx.keys() if isinstance(k, str)]
+            if not keys:
+                return None
+            return self._parse_date_str(max(keys))
+
+        return None
 
     def _update_statistics(self, data_type: DataType):
         """更新统计信息
@@ -362,7 +478,7 @@ class MetadataManager:
                 ),
                 "total_records": sum(item.get("record_count", 0) for item in index.values()),
             }
-        elif storage_mode == "date_based":
+        elif storage_mode in {"date_based", "period_based"}:
             index = metadata.get("date_index", {})
             metadata["statistics"] = {
                 "total_dates": len(index),

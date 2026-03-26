@@ -340,12 +340,12 @@ class UnifiedDataManagerConfigMixin:
         """延迟初始化技术指标管理器"""
         try:
             # 分层强约束：zinfra 禁止通过动态导入/字符串导入绕过 Import Linter。
-            # 指标能力应由上层通过 share.di 的 technical_indicators_service 提供。
+            # 指标能力应由上层通过主 DI 容器注册 `technical_indicators_service` 提供。
             try:
-                from share.di import get_global_registry
+                from zinfra.di.bootstrap import get_container
 
-                registry = get_global_registry()
-                indicators_service = registry.get_service("technical_indicators_service")
+                container = get_container()
+                indicators_service = container.try_resolve("technical_indicators_service")
             except Exception:
                 indicators_service = None
 

@@ -1,0 +1,680 @@
+"""
+文件路径：tests/unit/zservices/test_phase0_position_sizing_and_rebalance_scheduler.py
+文件名：test_phase0_position_sizing_and_rebalance_scheduler.py
+文件职责：
+- 验证 Phase 0 的两个纯算法模块：
+  - PositionSizer（kelly_cap_only：波动率 cap）
+  - RebalanceScheduler（static_urgency_v1：分批推进）
+
+注意（测试语义优先）：
+- 这些测试只验证确定性与契约字段，不验证“是否更赚钱”。赚钱需 offline_eval 统一口径评估。
+"""
+
+from __future__ import annotations
+
+
+class _DummyCfg:
+    def __init__(self, *, max_position_size: float = 0.1, target_gross_exposure: float = 1.0) -> None:
+        self.max_position_size = float(max_position_size)
+        self.target_gross_exposure = float(target_gross_exposure)
+
+
+def test_position_sizer_off_is_noop() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    cfg = _DummyCfg(max_position_size=0.1)
+    signals = {"000001.SZ": {"target_position": 0.1}}
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=cfg,
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="off",
+        apply_mode_requested="enforce",
+    )
+    assert out == signals
+    assert diag["status"] == "disabled"
+    assert diag["mode_effective"] == "off"
+
+
+def test_position_sizer_kelly_cap_only_caps_high_vol_when_enforce() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    cfg = _DummyCfg(max_position_size=0.1)
+    signals = {
+        "AAA": {"target_position": 0.1},
+        "BBB": {"target_position": 0.1},
+    }
+    vol_evidence = {
+        "status": "success",
+        "annualized_volatility_by_symbol": {"AAA": 0.2, "BBB": 0.4},  # median=0.3
+    }
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=cfg,
+        signals=signals,
+        vol_evidence=vol_evidence,
+        mode_requested="kelly_cap_only",
+        apply_mode_requested="enforce",
+    )
+    # AAA vol below median -> multiplier clipped to 1.0 -> no cap beyond cfg.max_position_size
+    assert abs(out["AAA"]["target_position"] - 0.1) < 1e-9
+    # BBB vol above median -> cap to 0.1*(0.3/0.4)=0.075
+    assert abs(out["BBB"]["target_position"] - 0.075) < 1e-9
+    assert diag["status"] == "success"
+    assert diag["apply_mode_effective"] == "enforce"
+    assert "BBB" in diag["per_symbol"]
+
+
+def test_position_sizer_shadow_does_not_change_targets_but_emits_diagnostics() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    cfg = _DummyCfg(max_position_size=0.1)
+    signals = {"BBB": {"target_position": 0.1}}
+    vol_evidence = {
+        "status": "success",
+        "annualized_volatility_by_symbol": {"BBB": 0.4},
+    }
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=cfg,
+        signals=signals,
+        vol_evidence=vol_evidence,
+        mode_requested="kelly_cap_only",
+        apply_mode_requested="shadow",
+    )
+    assert abs(out["BBB"]["target_position"] - 0.1) < 1e-9
+    assert diag["apply_mode_effective"] == "shadow"
+    assert "BBB" in diag["per_symbol"]
+
+
+def test_position_sizer_auto_policy_from_future_fail_closed_to_kelly() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    cfg = _DummyCfg(max_position_size=0.1)
+    signals = {"BBB": {"target_position": 0.1}}
+    vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.4}}
+    policy = {
+        "status": "ok",
+        "inputs": {"max_age_days": 21},
+        "evidence": {"window_end_max": "2026-03-02"},
+        "diagnostics": {"ready_for_governed_enforce": True},
+        "decision": {"mode_selected": "bayes_kelly", "reason": "test"},
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-02-01",  # earlier than window_end_max -> future vs as_of_date
+        cfg=cfg,
+        signals=signals,
+        vol_evidence=vol_evidence,
+        mode_requested="auto",
+        apply_mode_requested="enforce",
+        mode_policy_evidence=policy,
+    )
+    # Fail-closed: must fall back to safe baseline without using future evidence.
+    assert diag["mode_requested"] == "auto"
+    assert diag["mode_effective"] == "kelly_cap_only"
+    assert diag["status"] == "degraded"
+    assert "auto_policy_from_future_default_kelly_cap_only" in str(diag.get("reason") or "")
+    assert abs(out["BBB"]["target_position"] - 0.1) < 1e-9
+
+
+def test_position_sizer_auto_policy_stale_fail_closed_to_kelly() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    cfg = _DummyCfg(max_position_size=0.1)
+    signals = {"BBB": {"target_position": 0.1}}
+    vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.4}}
+    policy = {
+        "status": "ok",
+        "inputs": {"max_age_days": 21},
+        "evidence": {"window_end_max": "2026-03-02"},
+        "diagnostics": {"ready_for_governed_enforce": True},
+        "decision": {"mode_selected": "kelly_cap_only", "reason": "test"},
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-04-01",  # age_days=30 > max_age_days
+        cfg=cfg,
+        signals=signals,
+        vol_evidence=vol_evidence,
+        mode_requested="auto",
+        apply_mode_requested="enforce",
+        mode_policy_evidence=policy,
+    )
+    assert diag["mode_effective"] == "kelly_cap_only"
+    assert diag["status"] == "degraded"
+    assert "auto_policy_stale_default_kelly_cap_only" in str(diag.get("reason") or "")
+    assert abs(out["BBB"]["target_position"] - 0.1) < 1e-9
+
+
+def test_position_sizer_auto_policy_not_ready_fail_closed_to_kelly() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    cfg = _DummyCfg(max_position_size=0.1)
+    signals = {"BBB": {"target_position": 0.1}}
+    vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.4}}
+    policy = {
+        "status": "partial_error",
+        "inputs": {"max_age_days": 21},
+        "evidence": {"window_end_max": "2026-03-02"},
+        "diagnostics": {"ready_for_governed_enforce": False},
+        "decision": {"mode_selected": "bayes_kelly", "reason": "test"},
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-03-02",
+        cfg=cfg,
+        signals=signals,
+        vol_evidence=vol_evidence,
+        mode_requested="auto",
+        apply_mode_requested="enforce",
+        mode_policy_evidence=policy,
+    )
+    assert diag["mode_effective"] == "kelly_cap_only"
+    assert diag["status"] == "degraded"
+    assert "auto_policy_not_ready_default_kelly_cap_only" in str(diag.get("reason") or "")
+    assert abs(out["BBB"]["target_position"] - 0.1) < 1e-9
+
+
+def test_rebalance_scheduler_enforce_moves_towards_target_with_fraction() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        _apply_rebalance_scheduler_static_urgency_v1,
+    )
+
+    # Use team keys to pass scope guard.
+    signals = {
+        "AAA": {"target_position": 0.10, "policy_entry_score": 1.0, "team_score": 1.0},
+        "BBB": {"target_position": 0.00, "team_score": 1.0},
+    }
+    current = {"AAA": 0.00, "BBB": 0.10}
+    out, diag = _apply_rebalance_scheduler_static_urgency_v1(
+        as_of_date="2026-03-02",
+        signals=signals,
+        current_position_by_symbol=current,
+        mode_requested="static_urgency_v1",
+        apply_mode_requested="enforce",
+        max_trade_fraction_per_day=0.5,
+    )
+    # AAA: buy/increase, urgency=1.0, move=0.5 -> 0.05
+    assert abs(out["AAA"]["target_position"] - 0.05) < 1e-9
+    # BBB: sell/decrease, urgency=0.5, move=0.25 -> 0.075
+    assert abs(out["BBB"]["target_position"] - 0.075) < 1e-9
+    assert diag["status"] == "success"
+    assert diag["apply_mode_effective"] == "enforce"
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position_fallback"
+    assert diag["per_symbol"]["AAA"]["urgency_source"] == "static_urgency_v1_fallback"
+    assert abs(diag["per_symbol"]["AAA"]["desired_delta_position"] - 0.10) < 1e-9
+    assert abs(diag["per_symbol"]["AAA"]["desired_delta"] - diag["per_symbol"]["AAA"]["desired_delta_position"]) < 1e-9
+
+
+
+
+def test_rebalance_scheduler_enforce_bypasses_fraction_for_explicit_sell() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        _apply_rebalance_scheduler_static_urgency_v1,
+    )
+
+    signals = {
+        "BBB": {"target_position": 0.00, "team_score": 1.0, "signal_action": "sell"},
+    }
+    current = {"BBB": 0.10}
+    out, diag = _apply_rebalance_scheduler_static_urgency_v1(
+        as_of_date="2026-03-02",
+        signals=signals,
+        current_position_by_symbol=current,
+        mode_requested="static_urgency_v1",
+        apply_mode_requested="enforce",
+        max_trade_fraction_per_day=0.5,
+    )
+    assert abs(out["BBB"]["target_position"] - 0.0) < 1e-12
+    assert diag["status"] == "success"
+    assert diag["apply_mode_effective"] == "enforce"
+    assert str(diag["per_symbol"]["BBB"]["urgency_source"] or "") == "explicit_sell_bypass"
+    assert abs(float(diag["per_symbol"]["BBB"]["scheduled_target_today"]) - 0.0) < 1e-12
+
+
+def test_trading_plan_contract_accepts_rebalance_scheduler_canonical_fields() -> None:
+    from zservices.trading.contracts import TradingPlanArtifact
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        _apply_rebalance_scheduler_static_urgency_v1,
+    )
+
+    signals = {
+        "AAA": {"target_position": 0.10, "policy_entry_score": 1.0, "team_score": 1.0},
+    }
+    _out, diag = _apply_rebalance_scheduler_static_urgency_v1(
+        as_of_date="2026-03-02",
+        signals=signals,
+        current_position_by_symbol={"AAA": 0.00},
+        mode_requested="static_urgency_v1",
+        apply_mode_requested="shadow",
+        max_trade_fraction_per_day=0.5,
+    )
+
+    artifact = TradingPlanArtifact.from_dict(
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-03-02",
+                "trader_type": "default",
+                "generator_id": "unit-test",
+            },
+            "trading_plan": {"orders": [], "status": "ok"},
+            "signals": [{"symbol": "AAA", "target_position": 0.10}],
+            "diagnostics": {"rebalance_scheduler": diag},
+        }
+    )
+
+    assert artifact.validate_minimal() == []
+
+
+def test_trading_plan_contract_requires_training_reference_when_learning_fields_present() -> None:
+    from zservices.trading.contracts import TradingPlanArtifact
+
+    artifact = TradingPlanArtifact.from_dict(
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-03-02",
+                "trader_type": "stable",
+                "generator_id": "unit-test",
+            },
+            "trading_plan": {"orders": [], "status": "ok"},
+            "signals": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.10,
+                    "trader_intended_target_position": 0.20,
+                    "urgency": 0.8,
+                }
+            ],
+        }
+    )
+
+    issues = artifact.validate_minimal()
+    assert "signals_learning_fields_missing_training_reference:0" in issues
+
+
+def test_trading_plan_contract_accepts_learning_fields_with_training_evidence() -> None:
+    from zservices.trading.contracts import TradingPlanArtifact
+
+    artifact = TradingPlanArtifact.from_dict(
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-03-02",
+                "trader_type": "stable",
+                "generator_id": "unit-test",
+            },
+            "trading_plan": {"orders": [], "status": "ok"},
+            "signals": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.10,
+                    "trader_intended_target_position": 0.20,
+                    "urgency": 0.8,
+                    "training_run_id": "rl_stable_shadow_001",
+                    "training_manifest_path": "runtime_data/training_runs/rl_stable_shadow_001/manifest.json",
+                    "training_evidence": {
+                        "ready_for_learned_fields": False,
+                        "blocked_reasons": ["shadow_only"],
+                    },
+                }
+            ],
+        }
+    )
+
+    assert artifact.validate_minimal() == []
+
+
+def test_trading_plan_contract_accepts_phase25_and_learned_fields_team_summaries() -> None:
+    from zservices.trading.contracts import TradingPlanArtifact
+
+    artifact = TradingPlanArtifact.from_dict(
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-03-02",
+                "trader_type": "default",
+                "generator_id": "unit-test",
+            },
+            "trading_plan": {"orders": [], "status": "ok"},
+            "signals": [{"symbol": "AAA", "target_position": 0.10}],
+            "diagnostics": {
+                "learned_fields_team_summary": {
+                    "facts_only": True,
+                    "traders_total": 2,
+                    "traders_with_hook": 2,
+                    "traders_with_learning_fields_emitted": 1,
+                    "by_trader": {
+                        "stable": {
+                            "hook_present": True,
+                            "learning_fields_emitted_symbol_count": 1,
+                            "trader_intended_target_position_count": 1,
+                            "urgency_count": 1,
+                            "training_reference_count": 1,
+                            "training_evidence_ready_count": 1,
+                            "shadow_symbol_count": 1,
+                            "technical_feature_snapshot_count": 1,
+                            "sector_feature_snapshot_count": 1,
+                            "sector_feature_snapshot_missing_count": 0,
+                            "d1_sector_moneyflow_snapshot_count": 1,
+                            "d1_sector_moneyflow_snapshot_missing_count": 0,
+                            "d1_cyq_feature_snapshot_count": 1,
+                            "d1_cyq_feature_snapshot_missing_count": 0,
+                            "d1_observation_context_ready_count": 1,
+                        }
+                    },
+                },
+                "phase25_verify_summary": {
+                    "facts_only": True,
+                    "training_sufficiency_summary": {"status": "ok"},
+                    "shadow_verify_summary": {"status": "ok"},
+                    "offline_eval_verify_summary": {"status": "minimum_only"},
+                    "promotion_verify_summary": {"status": "report_missing"},
+                    "business_readout": {
+                        "headline": "P2.5 当前先卡在训练充分性证据",
+                        "claim_boundary": "当前只是最小验证闭环",
+                        "next_focus": "继续补 opportunistic 训练证据",
+                    },
+                },
+            },
+        }
+    )
+
+    assert artifact.validate_minimal() == []
+
+
+
+def test_trading_plan_contract_flags_incomplete_phase25_and_team_summary_schema() -> None:
+    from zservices.trading.contracts import TradingPlanArtifact
+
+    artifact = TradingPlanArtifact.from_dict(
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-03-02",
+                "trader_type": "default",
+                "generator_id": "unit-test",
+            },
+            "trading_plan": {"orders": [], "status": "ok"},
+            "signals": [{"symbol": "AAA", "target_position": 0.10}],
+            "diagnostics": {
+                "learned_fields_team_summary": {
+                    "facts_only": True,
+                    "traders_total": 1,
+                    "by_trader": {"stable": {"hook_present": True}},
+                },
+                "phase25_verify_summary": {
+                    "facts_only": True,
+                    "training_sufficiency_summary": {"status": "ok"},
+                    "shadow_verify_summary": {"status": "ok"},
+                    "offline_eval_verify_summary": {"status": "ok"},
+                    "promotion_verify_summary": {"status": "ok"},
+                    "business_readout": {"headline": "only-headline"},
+                },
+            },
+        }
+    )
+
+    issues = artifact.validate_minimal()
+    assert "learned_fields_team_summary_missing:traders_with_hook" in issues
+    assert "learned_fields_team_summary_missing:traders_with_learning_fields_emitted" in issues
+    assert "learned_fields_team_summary_row_missing:stable:learning_fields_emitted_symbol_count" in issues
+    assert "learned_fields_team_summary_row_missing:stable:technical_feature_snapshot_count" in issues
+    assert "learned_fields_team_summary_row_missing:stable:sector_feature_snapshot_count" in issues
+    assert "learned_fields_team_summary_row_missing:stable:sector_feature_snapshot_missing_count" in issues
+    assert "learned_fields_team_summary_row_missing:stable:d1_sector_moneyflow_snapshot_count" in issues
+    assert "learned_fields_team_summary_row_missing:stable:d1_sector_moneyflow_snapshot_missing_count" in issues
+    assert "learned_fields_team_summary_row_missing:stable:d1_cyq_feature_snapshot_count" in issues
+    assert "learned_fields_team_summary_row_missing:stable:d1_cyq_feature_snapshot_missing_count" in issues
+    assert "learned_fields_team_summary_row_missing:stable:d1_observation_context_ready_count" in issues
+    assert "phase25_verify_summary_business_readout_missing:claim_boundary" in issues
+    assert "phase25_verify_summary_business_readout_missing:next_focus" in issues
+
+
+def test_trading_plan_contract_accepts_seat_ownership_fields() -> None:
+    from zservices.trading.contracts import TradingPlanArtifact
+
+    artifact = TradingPlanArtifact.from_dict(
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-03-02",
+                "trader_type": "default",
+                "generator_id": "unit-test",
+            },
+            "trading_plan": {
+                "orders": [
+                    {
+                        "symbol": "AAA",
+                        "action": "buy",
+                        "value": 10000.0,
+                        "owner_trader": "stable",
+                        "seat_id": "stable",
+                        "policy_scope": "seat",
+                    }
+                ],
+                "status": "ok",
+            },
+            "signals": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.10,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "supporting_traders": ["trend"],
+                }
+            ],
+            "diagnostics": {
+                "seat_ownership_summary": {
+                    "owned_symbols": ["AAA"],
+                    "shared_symbols": [],
+                    "legacy_unassigned_symbols": [],
+                    "owner_assignment_method": "team_contribution_max",
+                }
+            },
+        }
+    )
+
+    assert artifact.validate_minimal() == []
+
+
+
+def test_trading_plan_contract_flags_incomplete_seat_ownership_fields() -> None:
+    from zservices.trading.contracts import TradingPlanArtifact
+
+    artifact = TradingPlanArtifact.from_dict(
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-03-02",
+                "trader_type": "default",
+                "generator_id": "unit-test",
+            },
+            "trading_plan": {
+                "orders": [
+                    {
+                        "symbol": "AAA",
+                        "action": "sell",
+                        "value": 5000.0,
+                        "owner_trader": "stable",
+                        "policy_scope": "global",
+                    }
+                ],
+                "status": "ok",
+            },
+            "signals": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.10,
+                    "owner_trader": "stable",
+                    "supporting_traders": "trend",
+                }
+            ],
+            "diagnostics": {
+                "seat_ownership_summary": {
+                    "owned_symbols": ["AAA"],
+                    "shared_symbols": [],
+                }
+            },
+        }
+    )
+
+    issues = artifact.validate_minimal()
+    assert "signals_missing:seat_id:0" in issues
+    assert "signals_invalid:supporting_traders:0" in issues
+    assert "orders_missing:seat_id:0" in issues
+    assert "orders_missing:override_reason:0" in issues
+    assert "seat_ownership_summary_missing:legacy_unassigned_symbols" in issues
+    assert "seat_ownership_summary_missing:owner_assignment_method" in issues
+
+
+
+def test_rebalance_scheduler_dispatcher_learned_mode_fails_closed_without_fields() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        apply_rebalance_scheduler,
+    )
+
+    signals = {
+        "AAA": {"target_position": 0.10, "policy_entry_score": 1.0, "team_score": 1.0},
+    }
+    out, diag = apply_rebalance_scheduler(
+        as_of_date="2026-03-02",
+        signals=signals,
+        current_position_by_symbol={"AAA": 0.00},
+        mode_requested="learned_urgency_v1",
+        apply_mode_requested="enforce",
+        max_trade_fraction_per_day=0.5,
+    )
+    assert out == signals
+    assert diag["status"] == "degraded"
+    assert diag["mode_effective"] == "static_urgency_v1"
+    assert diag["apply_mode_effective"] == "shadow"
+    assert "missing_trader_intended_target_position" in diag["degradation_events"]
+    assert "missing_learned_urgency" in diag["degradation_events"]
+
+
+def test_rebalance_scheduler_dispatcher_learned_mode_uses_upstream_fields_when_ready() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        apply_rebalance_scheduler,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.10,
+            "trader_intended_target_position": 0.20,
+            "urgency": 0.8,
+            "policy_entry_score": 0.1,
+            "team_score": 1.0,
+        },
+    }
+    out, diag = apply_rebalance_scheduler(
+        as_of_date="2026-03-02",
+        signals=signals,
+        current_position_by_symbol={"AAA": 0.00},
+        mode_requested="learned_urgency_v1",
+        apply_mode_requested="enforce",
+        max_trade_fraction_per_day=0.5,
+    )
+    assert diag["status"] == "success"
+    assert diag["mode_effective"] == "learned_urgency_v1"
+    assert diag["apply_mode_effective"] == "enforce"
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "learned_trader_intent"
+    assert diag["per_symbol"]["AAA"]["urgency_source"] == "learned_urgency_v1"
+    assert abs(diag["per_symbol"]["AAA"]["desired_delta_position"] - 0.10) < 1e-9
+    assert abs(diag["per_symbol"]["AAA"]["intended_delta_position"] - 0.20) < 1e-9
+    assert abs(out["AAA"]["target_position"] - 0.04) < 1e-9
+
+def test_rebalance_scheduler_not_team_plan_is_disabled() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        _apply_rebalance_scheduler_static_urgency_v1,
+    )
+
+    # No team_score/score_by_trader -> treated as non-team plan.
+    signals = {"AAA": {"target_position": 0.10, "policy_entry_score": 1.0}}
+    out, diag = _apply_rebalance_scheduler_static_urgency_v1(
+        as_of_date="2026-03-02",
+        signals=signals,
+        current_position_by_symbol={"AAA": 0.00},
+        mode_requested="static_urgency_v1",
+        apply_mode_requested="enforce",
+        max_trade_fraction_per_day=0.5,
+    )
+    assert out == signals
+    assert diag["status"] == "disabled"
+    assert diag["reason"] == "not_team_plan_signals"
+
+
+def test_rebalance_scheduler_learned_mode_reduce_signal_with_intended_target_only_keeps_intent_diagnostic() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        apply_rebalance_scheduler,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.03,
+            "trader_intended_target_position": 0.03,
+            "signal_action": "reduce",
+            "policy_entry_score": 0.6,
+            "team_score": 1.0,
+        },
+    }
+    out, diag = apply_rebalance_scheduler(
+        as_of_date="2026-03-02",
+        signals=signals,
+        current_position_by_symbol={"AAA": 0.10},
+        mode_requested="learned_urgency_v1",
+        apply_mode_requested="enforce",
+        max_trade_fraction_per_day=0.5,
+    )
+
+    assert out == signals
+    assert diag["status"] == "degraded"
+    assert diag["mode_effective"] == "static_urgency_v1"
+    assert diag["apply_mode_effective"] == "shadow"
+    assert "missing_learned_urgency" in diag["degradation_events"]
+    assert "missing_trader_intended_target_position" not in diag["degradation_events"]
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "learned_trader_intent"
+    assert abs(float(diag["per_symbol"]["AAA"]["trader_intended_target_position"] or 0.0) - 0.03) < 1e-9
+    assert abs(float(diag["per_symbol"]["AAA"]["intended_delta_position"] or 0.0) + 0.07) < 1e-9
+
+
+def test_rebalance_scheduler_learned_mode_sell_to_zero_with_intended_target_only_keeps_intent_diagnostic() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        apply_rebalance_scheduler,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.0,
+            "trader_intended_target_position": 0.0,
+            "signal_action": "sell",
+            "policy_entry_score": 0.9,
+            "team_score": 1.0,
+        },
+    }
+    out, diag = apply_rebalance_scheduler(
+        as_of_date="2026-03-02",
+        signals=signals,
+        current_position_by_symbol={"AAA": 0.10},
+        mode_requested="learned_urgency_v1",
+        apply_mode_requested="enforce",
+        max_trade_fraction_per_day=0.5,
+    )
+
+    assert out == signals
+    assert diag["status"] == "degraded"
+    assert diag["mode_effective"] == "static_urgency_v1"
+    assert diag["apply_mode_effective"] == "shadow"
+    assert "missing_learned_urgency" in diag["degradation_events"]
+    assert "missing_trader_intended_target_position" not in diag["degradation_events"]
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "learned_trader_intent"
+    assert float(diag["per_symbol"]["AAA"]["trader_intended_target_position"] or 0.0) == 0.0
+    assert abs(float(diag["per_symbol"]["AAA"]["intended_delta_position"] or 0.0) + 0.10) < 1e-9

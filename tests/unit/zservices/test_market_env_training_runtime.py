@@ -3,6 +3,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
+
+from zservices.market_env.model_feature_contract import (
+    MARKET_ENV_ACTIVE_FEATURE_PROFILE,
+    MARKET_ENV_MODEL_FEATURE_NAMES,
+)
+
 
 def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatch) -> None:
     # Arrange: run in isolated cwd so we don't pollute repo runtime_data/models
@@ -45,3 +53,163 @@ def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatc
     assert versions_path.exists()
     versions = json.loads(versions_path.read_text(encoding="utf-8"))
     assert version_id in versions
+    version_meta = (versions[version_id] or {}).get("metadata") if isinstance(versions[version_id], dict) else {}
+    assert str((version_meta or {}).get("trigger_source") or "") == "pytest"
+    assert "effective_as_of_date" not in (version_meta or {})
+    assert "historical_backfill" not in (version_meta or {})
+    assert "backfill_batch_id" not in (version_meta or {})
+    facts_last_path = tmp_path / "runtime_data" / "market_env_daily_facts_last.json"
+    assert facts_last_path.exists()
+    facts_last = json.loads(facts_last_path.read_text(encoding="utf-8"))
+    assert str(facts_last.get("status") or "") == "ready"
+    assert str(facts_last.get("model_version_id") or "") == str(version_id)
+    assert str(facts_last.get("model_feature_profile") or "") == str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
+    assert int(facts_last.get("model_feature_count") or 0) == int(len(MARKET_ENV_MODEL_FEATURE_NAMES))
+    assert int(facts_last.get("lookback_days") or 0) == 120
+    files_by_index_symbol = facts_last.get("files_by_index_symbol") if isinstance(facts_last.get("files_by_index_symbol"), dict) else {}
+    symbol_payload = files_by_index_symbol.get("000300.SH") if isinstance(files_by_index_symbol, dict) else None
+    assert isinstance(symbol_payload, dict)
+    facts_csv = tmp_path / str(symbol_payload.get("path") or "")
+    assert facts_csv.exists()
+    facts_df = pd.read_csv(facts_csv)
+    assert "market_environment" in facts_df.columns
+    assert "market_risk_level" in facts_df.columns
+    assert "market_trend_direction" in facts_df.columns
+    assert "market_volatility_state" in facts_df.columns
+
+
+def test_market_env_training_runtime_sanitizes_nonfinite_feature_values(tmp_path: Path, monkeypatch) -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
+    assert src.exists(), f"missing local SSOT sample: {src}"
+
+    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    dest.mkdir(parents=True, exist_ok=True)
+    df = pd.read_csv(src)
+    df.to_csv(dest / src.name, index=False)
+
+    monkeypatch.chdir(tmp_path)
+
+    import zservices.market_env.training_runtime as runtime
+
+    original_vector_builder = runtime.market_state_features_to_vector
+    call_state = {"count": 0}
+
+    def _patched_vector_builder(fs, profile):  # noqa: ANN001
+        vec = np.asarray(original_vector_builder(fs, profile=profile), dtype=float).reshape(-1)
+        out = np.array(vec, copy=True)
+        call_state["count"] += 1
+        if out.size >= 1 and call_state["count"] == 1:
+            out[0] = np.nan
+        if out.size >= 2 and call_state["count"] == 2:
+            out[1] = np.inf
+        return out
+
+    monkeypatch.setattr(runtime, "market_state_features_to_vector", _patched_vector_builder)
+
+    res = runtime.run_scheduled_market_env_training_job(
+        window_days=180,
+        index_universe=["000300.SH"],
+        trigger_source="pytest",
+        extra_metadata={"num_epochs": 1, "early_stopping_patience": 1},
+    )
+
+    assert res["success"] is True
+    manifest = json.loads(Path(res["manifest_path"]).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    sanitization = meta.get("training_matrix_sanitization") if isinstance(meta, dict) else {}
+    assert isinstance(sanitization, dict)
+    assert int(sanitization.get("nonfinite_total_before") or 0) > 0
+    assert int(sanitization.get("nonfinite_total_after") or 0) == 0
+
+
+def test_sector_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    from zservices.market_env.sector_env_training_runtime import run_scheduled_sector_env_training_job
+    from zservices.sector.sector_feature_provider import SectorFeatureProvider
+
+    def _fake_summary_frame(self, *, start_date, end_date, member_date):  # noqa: ANN001
+        _ = self, start_date, end_date, member_date
+        idx = pd.to_datetime(["2026-03-10", "2026-03-11", "2026-03-12"])
+        return pd.DataFrame(
+            {
+                "sector_heat_strength": [0.1, 0.3, 0.5],
+                "sector_breadth_ratio": [0.4, 0.55, 0.7],
+                "sector_concentration_hhi": [0.11, 0.18, 0.24],
+                "industry_moneyflow_strength": [0.2, 0.4, 0.6],
+                "concept_moneyflow_strength": [0.15, 0.35, 0.55],
+            },
+            index=idx,
+        )
+
+    monkeypatch.setattr(
+        SectorFeatureProvider,
+        "build_global_sector_summary_feature_frame",
+        _fake_summary_frame,
+    )
+
+    res = run_scheduled_sector_env_training_job(
+        window_days=180,
+        as_of_date="2026-03-18",
+        trigger_source="pytest",
+        extra_metadata={"cadence_weeks": 2},
+    )
+
+    assert res["success"] is True
+    model_version_id = str(res["model_version_id"] or "")
+    assert model_version_id
+    assert int(res["summary_rows"] or 0) == 3
+
+    artifact_path = tmp_path / str(res["artifact_path"])
+    assert artifact_path.exists()
+    manifest = json.loads(artifact_path.read_text(encoding="utf-8"))
+    assert manifest["status"] == "completed"
+    assert manifest["trigger_source"] == "pytest"
+    assert int(manifest["summary_rows"]) == 3
+    assert isinstance(manifest.get("calibration"), dict)
+    assert "heat_strength_high" in manifest["calibration"]
+
+    last_payload = json.loads((tmp_path / "runtime_data" / "sector_env_model_last.json").read_text(encoding="utf-8"))
+    assert last_payload["model_version_id"] == model_version_id
+    assert last_payload["artifact_path"] == str(res["artifact_path"])
+    assert bool(last_payload["ready"]) is True
+    assert last_payload["status"] == "ready"
+
+    history_payload = json.loads((tmp_path / "runtime_data" / "sector_env_training_history.json").read_text(encoding="utf-8"))
+    assert isinstance(history_payload, list)
+    assert history_payload
+    assert history_payload[-1]["model_version_id"] == model_version_id
+
+
+def test_ensure_active_market_env_daily_facts_ready_refreshes_missing_pointer(tmp_path: Path, monkeypatch) -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
+    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
+    from zservices.market_env.training_runtime import run_scheduled_market_env_training_job
+
+    res = run_scheduled_market_env_training_job(
+        window_days=180,
+        index_universe=["000300.SH"],
+        trigger_source="pytest",
+        extra_metadata={"num_epochs": 1, "early_stopping_patience": 1},
+    )
+    assert res["success"] is True
+    facts_last = tmp_path / "runtime_data" / "market_env_daily_facts_last.json"
+    facts_last.unlink()
+
+    diag = ensure_active_market_env_daily_facts_ready(
+        index_symbols=["000300.SH"],
+        as_of_date=None,
+        lookback_days=120,
+        allow_refresh=True,
+    )
+
+    assert diag["success"] is True
+    assert diag["source"] == "refreshed_cache"
+    assert facts_last.exists()

@@ -19,9 +19,13 @@ from zinfra.logging.log_config import get_logger
 if TYPE_CHECKING:
     from strategies.base_trader import BaseTrader
     from strategies.capital.canary_manager import CanaryManager
-    from zservices.events import MarketEvent, SignalEvent
 
 logger = get_logger(__name__)
+
+# 兼容类型：事件契约目前位于上层（zservices）；strategies 层禁止反向依赖。
+# 这里用 Any 保持注解可读且不引入双向依赖。
+MarketEvent = Any
+SignalEvent = Any
 
 
 class StrategyManager(UnifiedBaseManager):

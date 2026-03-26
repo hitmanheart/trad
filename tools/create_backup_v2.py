@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """改进版项目备份工具（仅 code 模式）
-以 Git 跟踪文件为 SSOT，生成代码/配置备份包并附带清单。
+以 Git 跟踪文件为 SSOT，生成代码/配置备份包并可按需附带关键模型。
 Usage:
     python create_backup_v2.py --mode code --auto
 """
@@ -25,6 +25,7 @@ class ProjectBackupV2:
         mode: str = "code",
         *,
         include_dotenv: bool = False,
+        include_key_models: bool = False,
     ):
         self.project_root = Path(project_root).resolve()
         self.backup_dir = self.project_root / "backups"
@@ -33,6 +34,7 @@ class ProjectBackupV2:
         # Optional: include untracked .env for local restore convenience.
         # Intentionally opt-in because it may contain secrets.
         self.include_dotenv = bool(include_dotenv)
+        self.include_key_models = bool(include_key_models)
 
     def _get_porcelain_status(self) -> dict[str, str]:
         try:
@@ -115,13 +117,275 @@ class ProjectBackupV2:
             return None
         return dotenv
 
-    def create_backup_manifest(self, files: list[Path]) -> dict[str, Any]:
+    def _read_json_if_exists(self, path: Path) -> dict[str, Any]:
+        if not path.exists() or path.is_dir():
+            return {}
+        try:
+            obj = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+        return obj if isinstance(obj, dict) else {}
+
+    def _resolve_project_path(self, raw_path: str | Path | None) -> Path | None:
+        raw = str(raw_path or "").strip()
+        if not raw:
+            return None
+        path = Path(raw)
+        if path.is_absolute():
+            try:
+                if str(path).startswith("/app/"):
+                    rel = str(path).removeprefix("/app/")
+                    path = self.project_root / rel
+                else:
+                    return None
+            except Exception:
+                return None
+        else:
+            path = self.project_root / path
+        try:
+            path = path.resolve()
+        except Exception:
+            path = path.absolute()
+        try:
+            path.relative_to(self.project_root)
+        except Exception:
+            return None
+        return path
+
+    def _append_existing_file(
+        self,
+        out_files: list[Path],
+        seen: set[Path],
+        candidate: Path | None,
+        *,
+        group_entries: list[str] | None = None,
+    ) -> None:
+        if candidate is None or not candidate.exists() or candidate.is_dir():
+            return
+        try:
+            candidate = candidate.resolve()
+        except Exception:
+            candidate = candidate.absolute()
+        try:
+            rel = candidate.relative_to(self.project_root)
+        except Exception:
+            return
+        if candidate not in seen:
+            out_files.append(candidate)
+            seen.add(candidate)
+        if group_entries is not None:
+            rel_s = str(rel)
+            if rel_s not in group_entries:
+                group_entries.append(rel_s)
+
+    def _collect_rl_incumbent_files(self) -> tuple[list[Path], dict[str, Any]]:
+        registry_path = self.project_root / "runtime_data" / "trader_rl_incumbent_registry.json"
+        files: list[Path] = []
+        seen: set[Path] = set()
+        groups: dict[str, Any] = {"registry": [], "traders": {}}
+        self._append_existing_file(files, seen, registry_path, group_entries=groups["registry"])
+
+        registry = self._read_json_if_exists(registry_path)
+        incumbents = registry.get("incumbents") if isinstance(registry.get("incumbents"), dict) else {}
+        for trader_type, node in sorted(incumbents.items()):
+            node = node if isinstance(node, dict) else {}
+            trader_group: list[str] = []
+            artifact_id = str(node.get("artifact_id") or "").strip()
+            manifest_path = self._resolve_project_path(node.get("manifest_path"))
+            model_path = self._resolve_project_path(f"models/models/{artifact_id}.zip") if artifact_id else None
+            metadata_path = self._resolve_project_path(f"models/metadata/{artifact_id}.json") if artifact_id else None
+            self._append_existing_file(files, seen, model_path, group_entries=trader_group)
+            self._append_existing_file(files, seen, metadata_path, group_entries=trader_group)
+            self._append_existing_file(files, seen, manifest_path, group_entries=trader_group)
+            groups["traders"][str(trader_type)] = {
+                "artifact_id": artifact_id,
+                "paths": trader_group,
+            }
+
+        return files, groups
+
+    def _collect_market_env_files(self) -> tuple[list[Path], dict[str, Any]]:
+        pointer_path = self.project_root / "runtime_data" / "market_env_daily_facts_last.json"
+        weight_policy_path = self.project_root / "runtime_data" / "market_env_trader_weight_policy_last.json"
+        files: list[Path] = []
+        seen: set[Path] = set()
+        groups: dict[str, Any] = {"paths": []}
+        self._append_existing_file(files, seen, pointer_path, group_entries=groups["paths"])
+        self._append_existing_file(files, seen, weight_policy_path, group_entries=groups["paths"])
+
+        pointer = self._read_json_if_exists(pointer_path)
+        model_version_id = str(pointer.get("model_version_id") or "").strip()
+        if model_version_id:
+            self._append_existing_file(
+                files,
+                seen,
+                self._resolve_project_path(f"models/registry/models/{model_version_id}.pkl"),
+                group_entries=groups["paths"],
+            )
+
+        return files, {
+            "model_version_id": model_version_id,
+            "paths": groups["paths"],
+        }
+
+    def _collect_sector_env_files(self) -> tuple[list[Path], dict[str, Any]]:
+        pointer_path = self.project_root / "runtime_data" / "sector_env_model_last.json"
+        files: list[Path] = []
+        seen: set[Path] = set()
+        groups: dict[str, Any] = {"paths": []}
+        self._append_existing_file(files, seen, pointer_path, group_entries=groups["paths"])
+
+        pointer = self._read_json_if_exists(pointer_path)
+        artifact_path = self._resolve_project_path(pointer.get("artifact_path"))
+        model_version_id = str(pointer.get("model_version_id") or "").strip()
+        self._append_existing_file(files, seen, artifact_path, group_entries=groups["paths"])
+
+        return files, {
+            "model_version_id": model_version_id,
+            "paths": groups["paths"],
+        }
+
+    def _collect_supervised_selection_files(self) -> tuple[list[Path], dict[str, Any]]:
+        model_dir = self.project_root / "models" / "stock_selection_supervised"
+        manifest_dir = self.project_root / "runtime_data" / "stock_selection_supervised"
+        history_path = self.project_root / "runtime_data" / "moe_training_history.json"
+        files: list[Path] = []
+        seen: set[Path] = set()
+        groups: dict[str, Any] = {"traders": {}, "manifests": [], "history": []}
+
+        manifest_payloads: list[tuple[Path, dict[str, Any]]] = []
+        if manifest_dir.exists() and manifest_dir.is_dir():
+            for path in sorted(manifest_dir.glob("*_supervised_manifest__*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+                payload = self._read_json_if_exists(path)
+                manifest_payloads.append((path, payload))
+
+        manifest_by_model_path: dict[str, Path] = {}
+        for manifest_path, payload in manifest_payloads:
+            models = payload.get("models")
+            if not isinstance(models, list):
+                continue
+            for node in models:
+                if not isinstance(node, dict):
+                    continue
+                model_path = self._resolve_project_path(node.get("model_path"))
+                if model_path is None:
+                    continue
+                key = str(model_path)
+                manifest_by_model_path.setdefault(key, manifest_path)
+
+        for trader_type in ("stable", "trend", "opportunistic", "explorer"):
+            trader_group: list[str] = []
+            model_path: Path | None = None
+            if model_dir.exists() and model_dir.is_dir():
+                candidates = sorted(model_dir.glob(f"{trader_type}__*.pkl"), key=lambda p: p.stat().st_mtime, reverse=True)
+                if candidates:
+                    model_path = candidates[0]
+            self._append_existing_file(files, seen, model_path, group_entries=trader_group)
+            manifest_path = manifest_by_model_path.get(str(model_path.resolve())) if model_path is not None else None
+            self._append_existing_file(files, seen, manifest_path, group_entries=groups["manifests"])
+            groups["traders"][trader_type] = {
+                "model_path": str(model_path.relative_to(self.project_root)) if model_path is not None and model_path.exists() else "",
+                "paths": trader_group,
+            }
+
+        self._append_existing_file(files, seen, history_path, group_entries=groups["history"])
+        return files, groups
+
+    def _collect_lgbm_ranker_selection_files(self) -> tuple[list[Path], dict[str, Any]]:
+        model_dir = self.project_root / "models" / "stock_selection_lgbm_ranker"
+        manifest_dir = self.project_root / "runtime_data" / "stock_selection_lgbm_ranker"
+        history_path = self.project_root / "runtime_data" / "moe_training_history.json"
+        files: list[Path] = []
+        seen: set[Path] = set()
+        groups: dict[str, Any] = {"traders": {}, "manifests": [], "history": []}
+
+        manifest_payloads: list[tuple[Path, dict[str, Any]]] = []
+        if manifest_dir.exists() and manifest_dir.is_dir():
+            for path in sorted(
+                manifest_dir.glob("*_lgbm_ranker_manifest__*.json"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            ):
+                payload = self._read_json_if_exists(path)
+                manifest_payloads.append((path, payload))
+
+        manifest_by_model_path: dict[str, Path] = {}
+        for manifest_path, payload in manifest_payloads:
+            models = payload.get("models")
+            if not isinstance(models, list):
+                continue
+            for node in models:
+                if not isinstance(node, dict):
+                    continue
+                model_path = self._resolve_project_path(node.get("model_path"))
+                if model_path is None:
+                    continue
+                manifest_by_model_path.setdefault(str(model_path), manifest_path)
+
+        for trader_type in ("stable", "trend", "opportunistic", "explorer"):
+            trader_group: list[str] = []
+            model_path: Path | None = None
+            if model_dir.exists() and model_dir.is_dir():
+                candidates = sorted(model_dir.glob(f"{trader_type}__*.pkl"), key=lambda p: p.stat().st_mtime, reverse=True)
+                if candidates:
+                    model_path = candidates[0]
+            self._append_existing_file(files, seen, model_path, group_entries=trader_group)
+            manifest_path = manifest_by_model_path.get(str(model_path.resolve())) if model_path is not None else None
+            self._append_existing_file(files, seen, manifest_path, group_entries=groups["manifests"])
+            groups["traders"][trader_type] = {
+                "model_path": str(model_path.relative_to(self.project_root)) if model_path is not None and model_path.exists() else "",
+                "paths": trader_group,
+            }
+
+        self._append_existing_file(files, seen, history_path, group_entries=groups["history"])
+        return files, groups
+
+    def collect_key_model_files(self) -> tuple[list[Path], dict[str, Any]]:
+        files: list[Path] = []
+        seen: set[Path] = set()
+        groups: dict[str, Any] = {}
+
+        rl_files, rl_group = self._collect_rl_incumbent_files()
+        for item in rl_files:
+            self._append_existing_file(files, seen, item)
+        groups["rl_incumbents"] = rl_group
+
+        market_files, market_group = self._collect_market_env_files()
+        for item in market_files:
+            self._append_existing_file(files, seen, item)
+        groups["market_env"] = market_group
+
+        sector_files, sector_group = self._collect_sector_env_files()
+        for item in sector_files:
+            self._append_existing_file(files, seen, item)
+        groups["sector_env"] = sector_group
+
+        supervised_files, supervised_group = self._collect_supervised_selection_files()
+        for item in supervised_files:
+            self._append_existing_file(files, seen, item)
+        groups["stock_selection_supervised"] = supervised_group
+
+        lgbm_files, lgbm_group = self._collect_lgbm_ranker_selection_files()
+        for item in lgbm_files:
+            self._append_existing_file(files, seen, item)
+        groups["stock_selection_lgbm_ranker"] = lgbm_group
+
+        return files, groups
+
+    def create_backup_manifest(
+        self,
+        files: list[Path],
+        *,
+        key_model_groups: dict[str, Any] | None = None,
+        key_model_files: list[Path] | None = None,
+    ) -> dict[str, Any]:
         """创建备份清单"""
         by_ext: dict[str, int] = {}
         for fp in files:
             ext = fp.suffix.lower() or "<no-ext>"
             by_ext[ext] = by_ext.get(ext, 0) + 1
 
+        key_model_files = list(key_model_files or [])
         return {
             "backup_date": datetime.datetime.now().isoformat(),
             "backup_mode": self.mode,
@@ -130,6 +394,12 @@ class ProjectBackupV2:
             "total_size_mb": sum(f.stat().st_size for f in files) / 1024 / 1024,
             "files_by_type": by_ext,
             "include_dotenv": bool(self.include_dotenv),
+            "include_key_models": bool(self.include_key_models),
+            "key_model_files_count": int(len(key_model_files)),
+            "key_model_total_size_mb": (
+                sum(f.stat().st_size for f in key_model_files if f.exists()) / 1024 / 1024 if key_model_files else 0.0
+            ),
+            "key_model_groups": dict(key_model_groups or {}),
         }
 
     def create_backup(self) -> str:
@@ -139,6 +409,18 @@ class ProjectBackupV2:
         if dotenv is not None:
             files_to_backup.append(dotenv)
             files_to_backup.sort(key=lambda p: str(p.relative_to(self.project_root)))
+        key_model_files: list[Path] = []
+        key_model_groups: dict[str, Any] = {}
+        if self.include_key_models:
+            key_model_files, key_model_groups = self.collect_key_model_files()
+            existing = {p.resolve() for p in files_to_backup}
+            for path in key_model_files:
+                resolved = path.resolve()
+                if resolved in existing:
+                    continue
+                files_to_backup.append(path)
+                existing.add(resolved)
+            files_to_backup.sort(key=lambda p: str(p.relative_to(self.project_root)))
         if not files_to_backup:
             print("❌ 没有文件需要备份")
             return ""
@@ -147,7 +429,11 @@ class ProjectBackupV2:
         backup_filename = f"trad_{self.mode}_{timestamp}.zip"
         backup_path = self.backup_dir / backup_filename
 
-        manifest = self.create_backup_manifest(files_to_backup)
+        manifest = self.create_backup_manifest(
+            files_to_backup,
+            key_model_groups=key_model_groups,
+            key_model_files=key_model_files,
+        )
 
         print(f"开始创建备份: {backup_filename}")
         try:
@@ -187,6 +473,8 @@ class ProjectBackupV2:
 ⚠️ 数据/模型需按业务流程单独恢复或重新下载。
 """
         )
+        if self.include_key_models:
+            print("- 本次已附带关键模型：正式冠军 RL + 当前 market_env + 当前 sector_env + 当前 supervised / LGBM 选股模型")
 
 
 def main() -> None:
@@ -203,6 +491,11 @@ def main() -> None:
         action="store_true",
         help="可选：将未跟踪的 .env 一并打包（可能包含敏感信息；仅建议本地私有备份）",
     )
+    parser.add_argument(
+        "--include-key-models",
+        action="store_true",
+        help="可选：额外打包当前正式冠军 RL 模型，以及当前 market_env / sector_env / supervised / LGBM 选股关键产物",
+    )
     args = parser.parse_args()
 
     project_root = Path(__file__).resolve().parent.parent
@@ -217,12 +510,20 @@ def main() -> None:
     backup_tool = ProjectBackupV2(
         str(project_root),
         include_dotenv=bool(args.include_dotenv),
+        include_key_models=bool(args.include_key_models),
     )
 
     if not args.auto:
         if args.include_dotenv:
             answer = input(
                 "⚠️ include-dotenv 会将 .env 打包进备份（可能包含密钥）。确认继续? [y/N]: "
+            ).strip().lower()
+            if answer != "y":
+                print("备份已取消")
+                return
+        if args.include_key_models:
+            answer = input(
+                "⚠️ include-key-models 会把当前关键训练模型一并打包。确认继续? [y/N]: "
             ).strip().lower()
             if answer != "y":
                 print("备份已取消")

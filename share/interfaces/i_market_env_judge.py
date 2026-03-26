@@ -3,18 +3,17 @@
 提供MarketEnvJudge的统一抽象接口，确保跨模块接口一致性
 """
 
-from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any, Protocol
 
 import pandas as pd
 
 from share.types.market_environment_types import (
-    ConceptHeatInfo,
     MarketEnvTraderStyle,
     MarketEnvironment,
     MarketEnvironmentScore,
     MarketStateFeatures,
+    SectorHeatInfo,
     TraderEnvironmentAdaptation,
 )
 
@@ -25,24 +24,14 @@ class IMarketEnvJudge(Protocol):
     def judge_market_state(
         self,
         index_data: pd.DataFrame,
-        concept_data: pd.DataFrame | None = None,
+        *,
+        sector_daily_data: pd.DataFrame | None = None,
+        sector_index: pd.DataFrame | None = None,
+        sector_member: pd.DataFrame | None = None,
         macro_data: pd.DataFrame | None = None,
-        industry_data: pd.DataFrame | None = None,
         timestamp: datetime | None = None,
     ) -> MarketEnvironmentScore:
-        """判断市场状态
-
-        Args:
-            index_data: 指数数据
-            concept_data: 概念板块数据
-            macro_data: 宏观数据
-            industry_data: 行业数据
-            timestamp: 时间戳
-
-        Returns:
-            市场环境评分结果
-
-        """
+        """判断市场状态（板块统一口径，SSOT：ths_daily/ths_index/ths_member）。"""
         ...
 
     def get_trader_environment_score(
@@ -64,35 +53,28 @@ class IMarketEnvJudge(Protocol):
         """
         ...
 
-    def analyze_concept_heat(
+    def analyze_sector_heat(
         self,
-        concept_data: pd.DataFrame,
+        sector_daily_data: pd.DataFrame,
         lookback_period: int = 20,
-    ) -> list[ConceptHeatInfo]:
-        """分析概念板块热度
-
-        Args:
-            concept_data: 概念板块数据
-            lookback_period: 回看期间
-
-        Returns:
-            概念热度信息列表
-
-        """
+    ) -> list[SectorHeatInfo]:
+        """分析板块热度（ths_daily 口径）。"""
         ...
 
     def extract_market_features(
         self,
         index_data: pd.DataFrame,
-        concept_data: pd.DataFrame | None = None,
+        sector_daily_data: pd.DataFrame | None = None,
         macro_data: pd.DataFrame | None = None,
+        sector_index: pd.DataFrame | None = None,
     ) -> MarketStateFeatures:
         """提取市场状态特征
 
         Args:
             index_data: 指数数据
-            concept_data: 概念板块数据
+            sector_daily_data: 板块日行情数据（ths_daily）
             macro_data: 宏观数据
+            sector_index: 板块列表（ths_index，可用于类型/名称映射）
 
         Returns:
             市场状态特征
@@ -226,61 +208,4 @@ class IMarketStateProvider(Protocol):
         """
         ...
 
-    def get_concept_heat_ranking(
-        self,
-        top_n: int = 10,
-        timestamp: datetime | None = None,
-    ) -> list[ConceptHeatInfo]:
-        """获取概念热度排行
-
-        Args:
-            top_n: 返回前N个
-            timestamp: 时间戳
-
-        Returns:
-            概念热度信息列表
-
-        """
-        ...
-
-
-# 向后兼容的抽象基类
-class MarketEnvJudgeBase(ABC):
-    """市场环境判断器抽象基类（向后兼容）"""
-
-    @abstractmethod
-    def judge_market_state(
-        self,
-        index_data: pd.DataFrame,
-        concept_data: pd.DataFrame | None = None,
-        macro_data: pd.DataFrame | None = None,
-        industry_data: pd.DataFrame | None = None,
-        timestamp: datetime | None = None,
-    ) -> MarketEnvironmentScore:
-        """判断市场状态"""
-
-    @abstractmethod
-    def get_trader_environment_score(
-        self,
-        trader_type: MarketEnvTraderStyle,
-        environment: MarketEnvironment | None = None,
-        timestamp: datetime | None = None,
-    ) -> TraderEnvironmentAdaptation:
-        """获取交易员环境适应性评分"""
-
-    @abstractmethod
-    def train(
-        self,
-        training_data: pd.DataFrame,
-        features: list[str] | None = None,
-        **kwargs,
-    ) -> bool:
-        """训练模型"""
-
-    @abstractmethod
-    def save_model(self, model_path: str, version: str | None = None) -> bool:
-        """保存模型"""
-
-    @abstractmethod
-    def load_model(self, model_path: str, version: str | None = None) -> bool:
-        """加载模型"""
+    # NOTE(SSOT): legacy “concept heat ranking / MarketEnvJudgeBase” 已移除，避免旧口径继续流入新链路。

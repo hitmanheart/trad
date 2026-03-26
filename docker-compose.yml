@@ -23,6 +23,8 @@ services:
       - NVIDIA_VISIBLE_DEVICES=all
     working_dir: /app
     command: ["streamlit", "run", "web_ui.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    # 让 UI 容器在 Docker Desktop 重启后自动恢复，避免每次手工启动导致“容器不可用”。
+    restart: unless-stopped
     networks:
       - trad-net
     # 健康检查配置
@@ -32,15 +34,15 @@ services:
       timeout: 10s
       retries: 3
       start_period: 60s
-    # 资源限制配置（96G内存环境优化）
+    # 资源限制配置（Docker Desktop 10 CPU / 47G 内存；A/B 任务走 scheduler）
     deploy:
       resources:
         limits:
-          cpus: '6.0'       # 主应用分配6核（兼容 6 CPU 主机）
-          memory: 24G       # 主应用分配24G内存
+          cpus: '3.0'       # UI 为主，3 核足够
+          memory: 8G        # Streamlit UI 日常 2-4G，留余量
         reservations:
-          cpus: '4.0'       # 保证最小4核
-          memory: 8G        # 保证最小8G内存
+          cpus: '1.0'       # 保证最小 1 核
+          memory: 2G        # 保证最小 2G
     # GPU支持配置（需要NVIDIA Docker Runtime）
     runtime: nvidia
     # Watch模式配置（开发时热重载）
@@ -71,6 +73,7 @@ services:
     volumes:
       - .:/app
       - ./docker_data:/app/docker_data
+      - trad_data_unified_snapshot:/snapshot_unified
     depends_on:
       mongo:
         condition: service_healthy
@@ -92,6 +95,117 @@ services:
     restart: unless-stopped
     healthcheck:
       disable: true
+    # 资源限制（autogen 回测/shadow/A/B 主力容器，给最多资源）
+    deploy:
+      resources:
+        limits:
+          cpus: '10.0'      # 回测计算密集，给满 10 核（Docker Desktop 上限）
+          memory: 24G       # autogen 多标的回测内存需求大
+        reservations:
+          cpus: '4.0'       # 保证最小 4 核
+          memory: 8G        # 保证最小 8G
+    # GPU 支持（autogen 训练层可能用到）
+    runtime: nvidia
+
+
+  # 重任务 runner（可选）：用于 shadow/A-B/周更回测等长跑，读取“冻结的数据快照卷”，避免 9p I/O 拖慢与输入漂移。
+  # 重要：只覆盖 /app/trad_data/unified（数据目录），不覆盖 /app/trad_data（Python 包目录），避免隐藏代码导致 import 漂移。
+  heavy:
+    # 默认不启用（人话：避免 `docker compose up -d` 时多起容器）；需要时显式：`docker compose --profile tools up -d heavy`
+    profiles: ["tools"]
+    # 复用现有镜像，避免每次 docker compose run 触发一次“巨大的 build context 传输”。
+    image: trad-scheduler:latest
+    command: ["sh", "-lc", "sleep infinity"]
+    volumes:
+      - .:/app
+      - ./docker_data:/app/docker_data
+      - trad_data_unified_snapshot:/app/trad_data/unified:ro
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+      - PYTHONPATH=/app
+      - PYTHONIOENCODING=utf-8
+      - LANG=zh_CN.UTF-8
+      - LC_ALL=zh_CN.UTF-8
+      - NVIDIA_VISIBLE_DEVICES=all
+    working_dir: /app
+    networks:
+      - trad-net
+    restart: "no"
+    healthcheck:
+      disable: true
+    # GPU 支持（如需）
+    runtime: nvidia
+
+  # I/O 快跑 runner（推荐）：与 heavy 等价，仅提供一个更“语义化”的名字，
+  # 用于替代直接在 scheduler（数据更新调度器，可能需要写入 unified）里跑长回测。
+  # 说明：不修改 scheduler 服务本身，避免把数据下载/更新任务意外跑在只读快照上。
+  scheduler_iofast:
+    image: trad-scheduler:latest
+    command: ["sh", "-lc", "sleep infinity"]
+    volumes:
+      - .:/app
+      - ./docker_data:/app/docker_data
+      - trad_data_unified_snapshot:/app/trad_data/unified:ro
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+      - PYTHONPATH=/app
+      - PYTHONIOENCODING=utf-8
+      - LANG=zh_CN.UTF-8
+      - LC_ALL=zh_CN.UTF-8
+      - NVIDIA_VISIBLE_DEVICES=all
+    working_dir: /app
+    networks:
+      - trad-net
+    # 作为“常驻脚本 runner”（人话：随时可 exec 跑回测/诊断，不新建临时容器）。
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    runtime: nvidia
+
+  # 快照生成器（一次性工具容器）：把宿主机 /app/trad_data/unified 复制到快照卷。
+  # 重要：它是“显式复制”，不是自动同步；用于稳妥版提效，避免脑裂。
+  snapshotter:
+    # 默认不启用（人话：避免 `docker compose up -d` 时多起容器）；需要时显式：`docker compose --profile tools up -d snapshotter`
+    profiles: ["tools"]
+    # 同上：复用现有镜像，避免反复 build。
+    image: trad-scheduler:latest
+    command: ["sh", "-lc", "sleep infinity"]
+    volumes:
+      - .:/app
+      - trad_data_unified_snapshot:/snapshot_unified
+    env_file:
+      - .env
+    environment:
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+      - PYTHONPATH=/app
+      - PYTHONIOENCODING=utf-8
+      - LANG=zh_CN.UTF-8
+      - LC_ALL=zh_CN.UTF-8
+      - NVIDIA_VISIBLE_DEVICES=all
+    working_dir: /app
+    networks:
+      - trad-net
+    restart: "no"
+    healthcheck:
+      disable: true
+    runtime: nvidia
 
 
   api:
@@ -113,6 +227,8 @@ services:
         condition: service_healthy
     networks:
       - trad-net
+    # API 是日常脚本/联调高频入口，建议常驻可用（Docker 重启后自动恢复）。
+    restart: unless-stopped
     # API健康检查
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -124,11 +240,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '6.0'       # API服务分配6核
-          memory: 16G       # API服务分配16G内存
+          cpus: '2.0'       # API 当前负载轻，2 核足够
+          memory: 4G        # API 4G 足够
         reservations:
-          cpus: '2.0'       # 保证最小2核
-          memory: 4G        # 保证最小4G内存
+          cpus: '0.5'       # 保证最小 0.5 核
+          memory: 1G        # 保证最小 1G
     # GPU支持配置
     runtime: nvidia
     # API Watch模式
@@ -168,11 +284,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '4.0'       # MongoDB分配4核
-          memory: 8G        # MongoDB分配8G内存
+          cpus: '2.0'       # MongoDB 2 核足够（非 OLAP 场景）
+          memory: 6G        # 索引 + 缓存
         reservations:
-          cpus: '1.0'       # 保证最小1核
-          memory: 2G        # 保证最小2G内存
+          cpus: '1.0'       # 保证最小 1 核
+          memory: 2G        # 保证最小 2G
 
   # Redis服务
   redis:
@@ -194,11 +310,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '2.0'       # Redis分配2核
-          memory: 4G        # Redis分配4G内存
+          cpus: '1.0'       # Redis 1 核足够（纯缓存用途）
+          memory: 2G        # Redis 2G 足够
         reservations:
-          cpus: '0.5'       # 保证最小0.5核
-          memory: 1G        # 保证最小1G内存
+          cpus: '0.5'       # 保证最小 0.5 核
+          memory: 512M      # 保证最小 512M
 
 # 数据卷配置
 volumes:
@@ -212,6 +328,7 @@ volumes:
       o: bind
       # 使用相对路径而不是硬编码的绝对路径
       device: ${PIP_CACHE_DIR:-./.pip_cache}
+  trad_data_unified_snapshot:
 
 # 网络配置
 networks:

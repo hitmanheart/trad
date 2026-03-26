@@ -33,7 +33,10 @@ class TestDataSourceUnified:
             # Create TushareConfig
             config = TushareConfig(token="test_token")
             loader = TushareLoader(config)
+            # 单测要验证接口映射/异常处理：应走 mock API 路径，而不是被本地缓存/自动离线模式短路
+            loader.offline_mode = False
             loader.pro = mock_api
+            loader.pro_api = mock_api
             yield loader, mock_api
 
     @pytest.fixture
@@ -88,7 +91,10 @@ class TestDataSourceUnified:
 
         # Call unified interface
         result = loader.load_stock_daily(
-            symbol=self.test_symbol, start_date=self.test_start_date, end_date=self.test_end_date
+            symbol=self.test_symbol,
+            start_date=self.test_start_date,
+            end_date=self.test_end_date,
+            prefer_local=False,
         )
 
         # Verify interface call
@@ -152,6 +158,7 @@ class TestDataSourceUnified:
                 start_date=self.test_start_date,
                 end_date=self.test_end_date,
                 freq="5min",
+                prefer_local=False,
             )
 
             # Verify interface call
@@ -193,10 +200,11 @@ class TestDataSourceUnified:
                 "list_date": ["19910403", "19991110"],
             }
         )
-        mock_api.stock_basic.return_value = mock_df
+        # production path will fetch multiple list_status (L/P/D); unit test uses deterministic side_effect
+        mock_api.stock_basic.side_effect = [mock_df, pd.DataFrame(), pd.DataFrame()]
 
         # Call unified interface
-        result = loader.load_stock_basic()
+        result = loader.load_stock_basic(prefer_local=False)
 
         # Verify interface call
         assert result is not None
@@ -292,7 +300,7 @@ class TestDataSourceUnified:
 
         # Test TushareLoader error handling
         tushare_api.daily.side_effect = Exception("API Error")
-        result = tushare_loader.load_stock_daily("000001", "20240101", "20240131")
+        result = tushare_loader.load_stock_daily("000001", "20240101", "20240131", prefer_local=False)
         assert result is None
 
         # Test BaostockLoader error handling
@@ -337,7 +345,12 @@ class TestDataSourceUnified:
         baostock_query.return_value = mock_baostock_result
 
         # Get results from both data sources
-        tushare_result = tushare_loader.load_stock_daily("000001", "20240101", "20240131")
+        tushare_result = tushare_loader.load_stock_daily(
+            "000001",
+            "20240101",
+            "20240131",
+            prefer_local=False,
+        )
         baostock_result = baostock_loader.load_stock_daily("000001", "20240101", "20240131")
 
         # Verify return format consistency (column names consistent)

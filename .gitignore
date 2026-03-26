@@ -80,6 +80,11 @@ data_cache/
 runtime_data/
 evaluation_results/
 .reports/
+!/serving_model_snapshots/
+!/serving_model_snapshots/rl_trader/
+!/serving_model_snapshots/rl_trader/**
+!/serving_model_snapshots/**/*.json
+!/serving_model_snapshots/**/*.zip
 
 # Local caches
 .syntax_check_cache.json
@@ -87,6 +92,10 @@ evaluation_results/
 # Local-only docs (must not be committed)
 my/fix-xuangu-1.md
 my/fix-liucheng-1.md
+fix-autogenrl.md
+
+# Old backup directory (never import/depends on this in runtime; kept as local reference only)
+trad-old-backup/
 
 # ---------------------------
 # Data & Temporary Files
@@ -249,6 +258,9 @@ tatus
 # 其他可能的临时文件
 *.orig
 *.rej
+
+# Windows 保留设备名误生成的文件（会导致 rg 等工具报错）
+nul
 
 # ---------------------------
 # Secrets & Configuration
@@ -427,6 +439,7 @@ trad_data/environment_partitions/
 !/Agents.md
 !/DESIGN.md
 !/fix-*.md
+/fix-autogenrl.md
 
 # Personal notes (must never be tracked)
 /my/

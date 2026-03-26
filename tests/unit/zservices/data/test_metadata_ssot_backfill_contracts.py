@@ -1,0 +1,152 @@
+"""
+文件路径：tests/unit/zservices/data/test_metadata_ssot_backfill_contracts.py
+文件名：test_metadata_ssot_backfill_contracts.py
+文件职责：
+- 验证 unified metadata SSOT 的关键“读侧契约”不回归（B0/B1）
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from share.types import DataType
+from config.data_download_config import (
+    DAILY_UPDATE_DATA_TYPES,
+    D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES,
+    D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES,
+)
+from zservices.data.core.metadata_fallback_logger import record_metadata_fallback
+from zservices.data.core.metadata_manager import MetadataManager
+from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+from zservices.data.core.unified_storage_layout import get_file_suffix, get_raw_subdir
+
+
+def test_metadata_manager_storage_modes_cover_key_types(tmp_path: Path) -> None:
+    mm = MetadataManager(metadata_root=str(tmp_path / "meta"))
+    assert mm._get_storage_mode(DataType.STOCK) == "symbol_based"
+    assert mm._get_storage_mode(DataType.ENHANCED_MONEY_FLOW) == "symbol_based"
+    assert mm._get_storage_mode(DataType.CYQ_PERF) == "symbol_based"
+    assert mm._get_storage_mode(DataType.FUND_DATA) == "date_based"
+    assert mm._get_storage_mode(DataType.MARGIN) == "date_based"
+    assert mm._get_storage_mode(DataType.MONEYFLOW_IND_THS) == "date_based"
+    assert mm._get_storage_mode(DataType.MONEYFLOW_CNT_THS) == "date_based"
+    assert mm._get_storage_mode(DataType.FINA_INDICATOR) == "period_based"
+    assert mm._get_storage_mode(DataType.MACRO) == "global_versioned"
+
+
+def test_new_d_stage_data_types_have_registered_raw_paths() -> None:
+    assert get_raw_subdir(DataType.MONEYFLOW_IND_THS) == "sector/moneyflow_ind_ths/daily"
+    assert get_raw_subdir(DataType.MONEYFLOW_CNT_THS) == "sector/moneyflow_cnt_ths/daily"
+    assert get_raw_subdir(DataType.CYQ_PERF) == "stock/cyq_perf/symbol"
+    assert get_file_suffix(DataType.MONEYFLOW_IND_THS) == "moneyflow_ind_ths"
+    assert get_file_suffix(DataType.MONEYFLOW_CNT_THS) == "moneyflow_cnt_ths"
+    assert get_file_suffix(DataType.CYQ_PERF) == "cyq_perf"
+
+
+def test_d_stage_safe_initial_download_types_keep_cyq_perf_outside_default_full_market() -> None:
+    assert D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES == [
+        DataType.MONEYFLOW_IND_THS,
+        DataType.MONEYFLOW_CNT_THS,
+    ]
+
+
+def test_d_stage_optional_initial_download_types_expose_cyq_perf_with_base_pool_semantics() -> None:
+    assert D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES == [
+        DataType.CYQ_PERF,
+    ]
+
+
+def test_cyq_perf_is_in_daily_update_types_for_base_pool_incremental_refresh() -> None:
+    assert DataType.CYQ_PERF in DAILY_UPDATE_DATA_TYPES
+
+
+def test_metadata_manager_compat_file_count_and_latest_date(tmp_path: Path) -> None:
+    mm = MetadataManager(metadata_root=str(tmp_path))
+
+    # Symbol-based
+    mm.update_metadata(
+        data_type=DataType.STOCK,
+        key="000001.SZ",
+        file_path="stock/stock_daily/symbol/000001.SZ_stock_daily.csv",
+        start_date="20240101",
+        end_date="20240103",
+        record_count=3,
+        file_size_kb=1.0,
+        downloaded=True,
+    )
+    mm.save(DataType.STOCK)
+    assert mm.get_file_count(DataType.STOCK) == 1
+    latest = mm.get_latest_data_date(DataType.STOCK)
+    assert latest is not None
+    assert latest.strftime("%Y%m%d") == "20240103"
+
+    # Date-based: only downloaded=true counts as file
+    mm.update_metadata(
+        data_type=DataType.MARGIN,
+        key="20240102",
+        file_path="stock/margin/daily/20240102_margin.csv",
+        start_date="20240102",
+        end_date="20240102",
+        record_count=10,
+        file_size_kb=1.0,
+        downloaded=True,
+    )
+    mm.update_metadata(
+        data_type=DataType.MARGIN,
+        key="20240103",
+        file_path="stock/margin/daily/20240103_margin.csv",
+        start_date="20240103",
+        end_date="20240103",
+        record_count=0,
+        file_size_kb=0.0,
+        downloaded=False,
+    )
+    mm.save(DataType.MARGIN)
+    assert mm.get_file_count(DataType.MARGIN) == 1
+    latest2 = mm.get_latest_data_date(DataType.MARGIN)
+    assert latest2 is not None
+    assert latest2.strftime("%Y%m%d") == "20240102"
+
+
+def test_unified_download_core_metadata_key_coercion() -> None:
+    # date_based / period_based => key should be trade_date (normalized to YYYYMMDD)
+    k = UnifiedDataDownloadCore._coerce_metadata_key(
+        data_type=DataType.FUND_DATA,
+        symbol="ALL",
+        trade_date="2026-02-11",
+        file_path="fund/flow/fund_flow_20260211.csv",
+        storage_mode="date_based",
+    )
+    assert k == "20260211"
+
+    start, end = UnifiedDataDownloadCore._coerce_metadata_date_range(
+        key=k, start_date=None, end_date=None, storage_mode="date_based"
+    )
+    assert start == "20260211"
+    assert end == "20260211"
+
+    # global_versioned => parse from file name when possible
+    k2 = UnifiedDataDownloadCore._coerce_metadata_key(
+        data_type=DataType.MACRO,
+        symbol="macro",
+        trade_date=None,
+        file_path="macro/20260209_macro.csv",
+        storage_mode="global_versioned",
+    )
+    assert k2 == "20260209"
+
+
+def test_record_metadata_fallback_writes_ssot(tmp_path: Path) -> None:
+    out = tmp_path / "fallback.json"
+    record_metadata_fallback(
+        consumer="test",
+        data_type="stock",
+        reason="fallback_to_legacy",
+        trace_id="t1",
+        details={"x": 1},
+        path=out,
+        max_events=10,
+    )
+    assert out.exists()
+    text = out.read_text(encoding="utf-8")
+    assert "fallback_to_legacy" in text

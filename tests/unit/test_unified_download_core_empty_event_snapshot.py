@@ -1,0 +1,65 @@
+"""
+文件路径：tests/unit/test_unified_download_core_empty_event_snapshot.py
+文件名：test_unified_download_core_empty_event_snapshot.py
+文件职责：验证事件型快照（龙虎榜/大宗）在 provider 返回空表时允许落盘 no_data 快照；而 required 快照仍应 fail-fast。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+
+
+class _StubTushareHandler:
+    def __init__(self, df: pd.DataFrame | None):
+        self._df = df
+
+    def download(self, *, data_type, trade_date: str):  # noqa: ANN001
+        return self._df
+
+
+def test_download_date_snapshot_allows_empty_for_dragon_tiger_and_writes_header_only(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    core.tushare_handler = _StubTushareHandler(pd.DataFrame())
+
+    td = "2026-02-02"
+    rel = core._get_snapshot_rel_path(data_type=DataType.DRAGON_TIGER_LIST, trade_date=td.replace("-", ""))
+    full = tmp_path / rel
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_bytes(b"")  # 0-byte artifact must not be treated as "already done".
+
+    r = core.download_date_snapshot(DataType.DRAGON_TIGER_LIST, trade_date=td, force=False)
+
+    assert str(getattr(r.status, "value", r.status)) == "completed"
+    assert full.exists()
+    assert full.stat().st_size > 0
+    df = pd.read_csv(full)
+    # Schema contract: header-only snapshot still has stable columns.
+    assert "trade_date" in df.columns
+    assert "ts_code" in df.columns
+
+
+def test_download_date_snapshot_empty_required_snapshot_is_failed_and_does_not_leave_zero_byte_artifact(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    core.tushare_handler = _StubTushareHandler(pd.DataFrame())
+
+    td = "2026-02-02"
+    rel = core._get_snapshot_rel_path(data_type=DataType.FUND_DATA, trade_date=td.replace("-", ""))
+    full = tmp_path / rel
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_bytes(b"")  # simulate a broken prior run
+
+    r = core.download_date_snapshot(DataType.FUND_DATA, trade_date=td, force=False)
+
+    assert str(getattr(r.status, "value", r.status)) == "failed"
+    # Empty required snapshots must not be left behind as 0-byte files.
+    assert not full.exists() or full.stat().st_size > 0

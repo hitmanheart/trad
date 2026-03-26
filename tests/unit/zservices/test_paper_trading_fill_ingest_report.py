@@ -1,0 +1,148 @@
+"""
+文件路径：tests/unit/zservices/test_paper_trading_fill_ingest_report.py
+文件名：test_paper_trading_fill_ingest_report.py
+文件职责：验证 paper trading 报告生成时，会把真实成交事实回写到账户账本，并保留席位归属与去重摘要。
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+
+from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
+from zservices.trading.trading_plan_offline_evaluation_service import generate_paper_trading_last_report
+
+
+class _DummyCalendarResult:
+    def __init__(self, trading_days: list[str]) -> None:
+        self.trading_days = list(trading_days)
+        self.source = SimpleNamespace(value="dummy")
+        self.cache_hit = True
+        self.error_message = None
+
+
+class _DummyCalendarService:
+    def __init__(self, trading_days: list[str]) -> None:
+        self._trading_days = list(trading_days)
+
+    def get_trading_days(self, start_date: str, end_date: str) -> _DummyCalendarResult:
+        _ = (start_date, end_date)
+        return _DummyCalendarResult(self._trading_days)
+
+
+class _DummyResult:
+    def __init__(self) -> None:
+        self.start_date = "2025-01-02"
+        self.end_date = "2025-01-03"
+        self.portfolio_history = [
+            {
+                "date": "2025-01-03",
+                "cash": 98999.88,
+                "portfolio_value": 99999.88,
+                "positions": {"AAA": 100.0},
+            }
+        ]
+        self.trade_history = [
+            {
+                "asset_id": "AAA",
+                "executed_quantity": 100.0,
+                "executed_price": 10.0,
+                "execution_time": "2025-01-02T09:30:00",
+                "fees": 0.12,
+                "action": "buy",
+            }
+        ]
+        self.metadata = {
+            "engine_facts": {
+                "order_history": [
+                    {
+                        "asset_id": "AAA",
+                        "status": "FILLED",
+                        "side": "buy",
+                        "executed_quantity": 100.0,
+                        "executed_price": 10.0,
+                        "fee": 0.12,
+                        "timestamp": "2025-01-02T09:30:00",
+                        "tags": {},
+                    }
+                ],
+                "daily_returns": [0.0],
+                "start_date": "2025-01-02",
+                "end_date": "2025-01-03",
+            }
+        }
+
+
+@contextmanager
+def _noop_offline_env(reason: str, enabled: bool = True):
+    _ = (reason, enabled)
+    yield
+
+
+def test_generate_paper_trading_last_report_writes_fill_into_account_ledger(tmp_path: Path, monkeypatch) -> None:
+    import zservices.trading.trading_plan_offline_evaluation_service as svc
+    from config import unified_config_v2 as cfg_mod
+    from zinfra.utils import offline_mode as offline_mode_mod
+
+    monkeypatch.chdir(tmp_path)
+
+    plan_root = tmp_path / "reports" / "trader_plans"
+    (plan_root / "2025-01-02").mkdir(parents=True, exist_ok=True)
+    (plan_root / "2025-01-03").mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
+    monkeypatch.setattr(
+        svc,
+        "_resolve_cost_model_for_report",
+        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+    )
+    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
+    monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
+    monkeypatch.setattr(svc, "_plan_path_for", lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_default.json")
+    monkeypatch.setattr(
+        svc,
+        "_try_read_json_dict",
+        lambda _p: {
+            "signals": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.1,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                }
+            ]
+        },
+    )
+    monkeypatch.setattr(svc, "_filter_universe_for_calendar_alignment", lambda **_kw: (["AAA"], []))
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", lambda *args, **kwargs: _DummyResult())
+    monkeypatch.setattr(svc, "compute_basic_metrics", lambda _res: {"success": True})
+    monkeypatch.setattr(svc, "_compute_periodic_return_summaries_from_portfolio_history", lambda _ph: {"facts_only": True})
+    monkeypatch.setattr(svc, "_extract_execution_diagnostics", lambda **_kw: {"facts_only": True, "hints": []})
+    monkeypatch.setattr(svc, "_build_plan_fs_diagnostics", lambda **_kw: {"facts_only": True, "counts": {}})
+    monkeypatch.setattr(svc, "_build_trader_plan_export_history_diagnostics", lambda **_kw: {"facts_only": True})
+    monkeypatch.setattr(offline_mode_mod, "enforce_offline_env", _noop_offline_env)
+
+    out = generate_paper_trading_last_report(
+        plan_root=str(plan_root),
+        trader_type="default",
+        window_end="2025-01-03",
+        horizon=2,
+        retention_days=3,
+        write=True,
+    )
+
+    ingest = (out.get("accounting") or {}).get("paper_fill_ingest") if isinstance(out.get("accounting"), dict) else {}
+    assert ingest.get("status") == "ok"
+    assert ingest.get("appended") == 1
+    assert ingest.get("skipped_existing") == 0
+
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
+    events = ledger.load_events()
+    assert len(events) == 1
+    payload = events[0]["payload"]
+    assert payload["symbol"] == "AAA"
+    assert payload["owner_trader"] == "stable"
+    assert payload["seat_id"] == "stable"
+    assert payload["source"] == "paper_trading_replay"

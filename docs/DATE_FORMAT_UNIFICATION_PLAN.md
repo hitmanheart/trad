@@ -92,64 +92,21 @@ ls trad_data/unified/metadata/
 python -m zservices.jobs.unified_data_download_job
 ```
 
-**工作原理**:
-1. 下载任务完成后（即使无缺口）
-2. 自动调用 `manager.refresh_cache()`
-3. 扫描所有CSV文件
-4. 提取start_date/end_date（统一转换为YYYY-MM-DD格式）
-5. 导出到metadata.json
+**工作原理（当前 SSOT）**:
+1. 下载任务通过 `UnifiedDataDownloadCore + MetadataManager` 直接更新 unified metadata SSOT；
+2. SSOT 元数据文件落盘：`trad_data/unified/metadata/*.meta.json`（原子写入）；
+3. 若需要“从 raw 全量重建索引”，使用 facts-only 回填工具（可重复执行）：`python tools/dev/rebuild_metadata.py`。
 
 ---
 
-**方式B: 手动刷新元数据（更快）**
+**方式B: 手动回填 unified metadata SSOT（facts-only，更快且不会触发 legacy 扫盘器）**
 
 ```bash
-# 创建临时脚本
-cat > /tmp/rebuild_metadata.py << 'EOF'
-#!/usr/bin/env python3
-"""手动重建元数据"""
-
-from trad_data.metadata.manager_factory import MetaManagerFactory
-
-data_types = ["stock", "index_daily", "fund_data", "stock_technical"]
-
-for data_type in data_types:
-    print(f"\n🔄 重建 {data_type} 元数据...")
-
-    manager = MetaManagerFactory.get_manager(data_type)
-    if manager is None:
-        print(f"❌ 未找到 {data_type} 的元数据管理器")
-        continue
-
-    # 强制刷新缓存（重新扫描CSV文件）
-    manager.refresh_cache()
-
-    # 导出到metadata.json
-    manager.export_metadata()
-
-    print(f"✅ {data_type} 元数据已重建")
-
-print("\n✅ 所有元数据重建完成！")
-EOF
-
-# 执行脚本
-python /tmp/rebuild_metadata.py
+# 直接使用仓库内工具入口（同时会跑 recent consistency 校验）
+python tools/dev/rebuild_metadata.py --recent-days 7
 ```
 
-**预期输出**:
-```
-🔄 重建 stock 元数据...
-扫描目录: trad_data/unified/raw/stock/daily
-扫描文件数: 5260
-✅ stock 元数据已重建
-
-🔄 重建 index_daily 元数据...
-扫描目录: trad_data/unified/raw/index/daily
-扫描文件数: 7
-✅ index_daily 元数据已重建
-
-...
-```
+**预期输出**: 输出 json 形式的 facts-only 报告摘要（run_id / duration / findings）。
 
 ---
 
@@ -299,7 +256,7 @@ else:
 
 ## 🔧 代码修正（确保未来格式统一）
 
-**文件**: `trad_data/metadata/data_meta_manager.py`
+**文件（历史）**: `trad_data/metadata/data_meta_manager.py`（legacy 已退役删除；当前 SSOT 实现见 `zservices/data/core/metadata_manager.py` 与 `tools/diagnostics/backfill_unified_metadata_ssot.py`）
 
 **问题代码定位**: `_calculate_metadata()` 方法中的日期提取逻辑
 

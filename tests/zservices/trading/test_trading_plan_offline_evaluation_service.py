@@ -18,25 +18,35 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
     # Make the calendar fail to force directory-day fallback.
     monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
 
-    class _FakeEngine:
-        def run_backtest(self, cfg, strategy_instance):  # type: ignore[no-untyped-def]
-            name = getattr(strategy_instance, "name", "")
-            if name == "CashBaseline":
-                values = [100_000.0, 100_000.0]
-            elif name == "EqualWeightBaseline":
-                values = [100_000.0, 110_000.0]
-            elif name == "TradingPlanSignalsGoverned":
-                values = [100_000.0, 115_000.0]
-            else:
-                values = [100_000.0, 120_000.0]
-            return {
-                "start_date": cfg.start_date,
-                "end_date": cfg.end_date,
-                "portfolio_history": [{"portfolio_value": v} for v in values],
-                "trade_history": [],
-            }
+    def _fake_run_backtest_via_unified(*_a, config, strategy_instance, **_kw):  # noqa: ANN001
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
-    monkeypatch.setattr(svc, "RealDailyBacktestEngine", _FakeEngine)
+        name = getattr(strategy_instance, "name", "")
+        if name == "CashBaseline":
+            values = [100_000.0, 100_000.0]
+        elif name == "EqualWeightBaseline":
+            values = [100_000.0, 110_000.0]
+        elif name == "TradingPlanSignalsGoverned":
+            values = [100_000.0, 115_000.0]
+        else:
+            values = [100_000.0, 120_000.0]
+
+        total_return = (values[-1] / values[0]) - 1.0 if values and values[0] > 0 else 0.0
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=float(total_return)),
+            portfolio_history=[{"portfolio_value": float(v)} for v in values],
+            trade_history=[],
+            metadata={"engine_facts": {"daily_returns": [float(total_return)], "order_history": []}},
+        )
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
 
     plan_root = tmp_path / "plans"
     _write_json(
@@ -90,3 +100,298 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
     eq = row["baselines"]["equal_weight"]["metrics"]
     assert eq["success"] is True
     assert eq["total_return"] == pytest.approx(0.1)
+
+
+def test_trading_plan_offline_eval_supports_window_end_and_history_only_write(monkeypatch, tmp_path: Path) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    # Make the calendar fail to force directory-day fallback.
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
+
+    def _fake_run_backtest_via_unified(*_a, config, strategy_instance, **_kw):  # noqa: ANN001
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+        _ = strategy_instance
+        values = [100_000.0, 110_000.0]
+        total_return = (values[-1] / values[0]) - 1.0
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=float(total_return)),
+            portfolio_history=[{"portfolio_value": float(v)} for v in values],
+            trade_history=[],
+            metadata={"engine_facts": {"daily_returns": [float(total_return)], "order_history": []}},
+        )
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+
+    plan_root = tmp_path / "plans"
+    _write_json(
+        plan_root / "2026-01-02" / "trading_plan_stable.json",
+        {"signals": [{"symbol": "000001.SZ", "target_position": 0.5}]},
+    )
+    _write_json(
+        plan_root / "2026-01-03" / "trading_plan_stable.json",
+        {"signals": [{"symbol": "000001.SZ", "target_position": 0.4}]},
+    )
+
+    # When requesting an explicit window_end, the report must respect it (or fall back explicitly).
+    rep = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        window_end="2026-01-02",
+        trader_types=["stable"],
+        horizons=[1],
+        write=False,
+        index_symbol=None,
+    )
+    assert rep["window_end"] == "2026-01-02"
+    assert rep["inputs"]["window_end_resolution"]["reason"] == "requested_day_exists"
+    assert rep["inputs"]["available_days"] == ["2026-01-02"]
+
+    rep2 = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        window_end="2026-01-04",
+        trader_types=["stable"],
+        horizons=[1],
+        write=False,
+        index_symbol=None,
+    )
+    assert rep2["window_end"] == "2026-01-03"
+    assert rep2["inputs"]["window_end_resolution"]["reason"] == "fallback_to_latest_available_leq"
+    assert rep2["inputs"]["available_days"] == ["2026-01-02", "2026-01-03"]
+
+    # Verify history-only write does not overwrite OUT_LAST (important for backfill).
+    out_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    out_hist = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    monkeypatch.setattr(svc, "OUT_LAST", out_last)
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", out_hist)
+
+    rep3 = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        window_end="2026-01-03",
+        trader_types=["stable"],
+        horizons=[1],
+        write=True,
+        write_last=False,
+        write_history=True,
+        cleanup_history=False,
+        evidence_mode="backfill",
+        index_symbol=None,
+    )
+    assert out_last.exists() is False
+    assert out_hist.exists() is True
+    hist_files = list(out_hist.glob("*_trading_plan_offline_eval.json"))
+    assert len(hist_files) == 1
+    assert rep3["inputs"]["evidence_mode"] == "backfill"
+
+
+def test_offline_eval_metrics_prefer_performance_metrics_contract(monkeypatch, tmp_path: Path) -> None:
+    """Convergence-2: evidence metrics must prefer PerformanceMetrics over re-derived portfolio returns."""
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    # Make the calendar fail to force directory-day fallback.
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
+
+    def _fake_run_backtest_via_unified(*_a, config, strategy_instance, **_kw):  # noqa: ANN001
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+        _ = (strategy_instance, _kw)
+        # Portfolio implies +50% if re-derived, but contract says +1%.
+        values = [100_000.0, 150_000.0]
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=0.01, total_trades=0),
+            portfolio_history=[{"portfolio_value": float(v)} for v in values],
+            trade_history=[],
+            metadata={"engine_facts": {"daily_returns": [0.01], "order_history": []}},
+        )
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+
+    plan_root = tmp_path / "plans"
+    _write_json(
+        plan_root / "2026-01-02" / "trading_plan_stable.json",
+        {"signals": [{"symbol": "000001.SZ", "target_position": 0.5}]},
+    )
+    _write_json(
+        plan_root / "2026-01-03" / "trading_plan_stable.json",
+        {"signals": [{"symbol": "000001.SZ", "target_position": 0.4}]},
+    )
+
+    rep = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        trader_types=["stable"],
+        horizons=[1],
+        write=False,
+        index_symbol=None,
+    )
+    row = rep["results"]["stable__1"]
+    # Must reflect contract total_return=+1%, not re-derived +50%.
+    assert abs(float(row["candidate"]["metrics"]["total_return"]) - 0.01) < 1e-12
+
+
+def test_trading_plan_offline_eval_report_includes_trend_held_add_experiment_when_present(monkeypatch, tmp_path: Path) -> None:
+    import zservices.trading.trading_plan_offline_evaluation_service as svc
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
+
+    def _fake_run_backtest_via_unified(ue, *, config, strategy_instance):
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+        name = getattr(strategy_instance, "name", "")
+        if name == "TradingPlanSignalsTrendHeldAddExperiment":
+            values = [100_000.0, 108_000.0]
+        elif name == "EqualWeightBaseline":
+            values = [100_000.0, 104_000.0]
+        else:
+            values = [100_000.0, 106_000.0]
+
+        total_return = (values[-1] / values[0]) - 1.0 if values and values[0] > 0 else 0.0
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=float(total_return)),
+            portfolio_history=[{"portfolio_value": float(v)} for v in values],
+            trade_history=[],
+            metadata={"engine_facts": {"daily_returns": [float(total_return)], "order_history": []}},
+        )
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+
+    plan_root = tmp_path / "plans"
+    for d in ["2026-01-02", "2026-01-03"]:
+        _write_json(
+            plan_root / d / "trading_plan_trend.json",
+            {"signals": [{"symbol": "000001.SZ", "target_position": 0.5}]},
+        )
+        _write_json(
+            plan_root / d / "trading_plan_held_add_experiment_trend.json",
+            {
+                "signals": [{"symbol": "000001.SZ", "target_position": 0.62}],
+                "diagnostics": {
+                    "held_add_experiment": {
+                        "target_position_compare_preview": [
+                            {
+                                "symbol": "000001.SZ",
+                                "baseline_action": "hold",
+                                "experiment_action": "buy",
+                                "baseline_target_position": 0.50,
+                                "experiment_target_position": 0.62,
+                                "delta_target_position": 0.12,
+                            }
+                        ]
+                    }
+                },
+            },
+        )
+
+    report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        trader_types=["trend"],
+        horizons=[2],
+        write=False,
+        index_symbol=None,
+    )
+
+    row = report["results"]["trend__2"]
+    assert row["held_add_experiment_days_present"] == 2
+    assert row["held_add_experiment_coverage_ratio"] == pytest.approx(1.0)
+    exp_metrics = row["candidate_held_add_experiment"]["metrics"]
+    assert exp_metrics["success"] is True
+    assert exp_metrics["total_return"] == pytest.approx(0.08)
+    compare_preview = row["candidate_held_add_experiment"].get("target_position_compare_preview")
+    assert compare_preview == [{"symbol": "000001.SZ", "baseline_action": "hold", "experiment_action": "buy", "baseline_target_position": 0.50, "experiment_target_position": 0.62, "delta_target_position": 0.12}]
+
+
+def test_trading_plan_offline_eval_report_includes_explorer_held_add_experiment_when_present(monkeypatch, tmp_path: Path) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
+
+    def _fake_run_backtest_via_unified(*_a, config, strategy_instance, **_kw):  # noqa: ANN001
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+        name = getattr(strategy_instance, "name", "")
+        if name == "TradingPlanSignalsExplorerHeldAddExperiment":
+            values = [100_000.0, 109_000.0]
+        elif name == "EqualWeightBaseline":
+            values = [100_000.0, 104_000.0]
+        else:
+            values = [100_000.0, 107_000.0]
+
+        total_return = (values[-1] / values[0]) - 1.0 if values and values[0] > 0 else 0.0
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=float(total_return)),
+            portfolio_history=[{"portfolio_value": float(v)} for v in values],
+            trade_history=[],
+            metadata={"engine_facts": {"daily_returns": [float(total_return)], "order_history": []}},
+        )
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+
+    plan_root = tmp_path / "plans"
+    for d in ["2026-01-02", "2026-01-03"]:
+        _write_json(
+            plan_root / d / "trading_plan_explorer.json",
+            {"signals": [{"symbol": "000001.SZ", "target_position": 0.5}]},
+        )
+        _write_json(
+            plan_root / d / "trading_plan_held_add_experiment_explorer.json",
+            {
+                "signals": [{"symbol": "000001.SZ", "target_position": 0.65}],
+                "diagnostics": {
+                    "held_add_experiment": {
+                        "target_position_compare_preview": [
+                            {
+                                "symbol": "000001.SZ",
+                                "baseline_action": "hold",
+                                "experiment_action": "buy",
+                                "baseline_target_position": 0.50,
+                                "experiment_target_position": 0.65,
+                                "delta_target_position": 0.15,
+                            }
+                        ]
+                    }
+                },
+            },
+        )
+
+    report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        trader_types=["explorer"],
+        horizons=[2],
+        write=False,
+        index_symbol=None,
+    )
+
+    row = report["results"]["explorer__2"]
+    assert row["held_add_experiment_days_present"] == 2
+    assert row["held_add_experiment_coverage_ratio"] == pytest.approx(1.0)
+    exp_metrics = row["candidate_held_add_experiment"]["metrics"]
+    assert exp_metrics["success"] is True
+    assert exp_metrics["total_return"] == pytest.approx(0.09)
+    compare_preview = row["candidate_held_add_experiment"].get("target_position_compare_preview")
+    assert compare_preview == [{"symbol": "000001.SZ", "baseline_action": "hold", "experiment_action": "buy", "baseline_target_position": 0.50, "experiment_target_position": 0.65, "delta_target_position": 0.15}]

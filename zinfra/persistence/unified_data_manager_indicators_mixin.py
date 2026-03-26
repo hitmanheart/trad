@@ -278,17 +278,25 @@ class UnifiedDataManagerIndicatorsMixin:
 
             # 优先使用服务注册机制（如可用）
             try:
-                from share.di import get_global_registry
+                from zinfra.di.bootstrap import get_container
 
-                registry = get_global_registry()
-                indicators_service = registry.get_service("technical_indicators_service")
+                container = get_container()
+                indicators_service = container.try_resolve("technical_indicators_service")
                 if indicators_service and hasattr(indicators_service, "get_technical_indicators"):
                     return indicators_service.get_technical_indicators(data, configs)
             except Exception:
                 pass
 
-            # 不再回退导入 zcore（zinfra -> zcore 分层违规）；由上层注册
-            # share.di 的 `technical_indicators_service` 来提供实现。
+            # 兜底：若 `technical_indicators_service` 未注册，则尝试使用容器内的 IIndicatorCalculator（若实现可用）。
+            # 说明：该路径不触达 zservices，不引入分层违规。
+            try:
+                calculator = self._get_indicator_calculator()
+                if calculator and hasattr(calculator, "calculate_indicators"):
+                    return calculator.calculate_indicators(data, configs)
+            except Exception:
+                pass
+
+            # 不再回退导入 zcore（zinfra -> zcore 分层违规）；由上层通过 container 注册提供实现。
             self.logger.warning(
                 "technical_indicators_service 未注册，返回原始数据",
             )

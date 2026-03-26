@@ -92,7 +92,6 @@ class TestUnifiedTrainingEvaluator:
         assert evaluator is not None
         assert hasattr(evaluator, "_ssot_evaluator")
         assert hasattr(evaluator, "_backtest_engine")
-        assert hasattr(evaluator, "_autogen_evaluator")
 
     def test_calculate_performance_metrics_normal_case(
         self, evaluator, sample_portfolio_history, sample_trade_history
@@ -358,55 +357,6 @@ class TestUnifiedTrainingEvaluator:
         assert "evaluation_mode" in response.result.metadata
         assert response.result.metadata["evaluation_mode"] == "backtest"
 
-    def test_evaluate_with_autogen_evaluator(self, evaluator, sample_config):
-        """测试AutoGen评估器路由"""
-        sample_config.evaluator_type = EvaluatorType.AUTOGEN
-        request = EvaluationRequest(config=sample_config)
-
-        # 注入 stub evaluator，禁止走“随机/模拟数据兜底”路径
-        stub = Mock()
-        stub.evaluate.return_value = {
-            "success": True,
-            "performance_metrics": PerformanceMetrics().to_dict(),
-            "portfolio_history": [{"timestamp": "2023-01-01T00:00:00", "equity": 100000.0}],
-            "trade_history": [
-                {"timestamp": "2023-01-02T09:30:00", "symbol": "000001.SZ", "side": "buy", "qty": 1, "price": 10.0}
-            ],
-        }
-        evaluator._autogen_evaluator = stub
-
-        response = evaluator.evaluate(request)
-
-        # 验证响应结构
-        assert response.is_success()
-        assert response.result.evaluator_type == EvaluatorType.AUTOGEN
-
-        # 验证统一性能指标存在且合理
-        metrics = response.result.performance_metrics
-        assert hasattr(metrics, "total_return")
-        assert hasattr(metrics, "annualized_return")
-        assert hasattr(metrics, "sharpe_ratio")
-        assert hasattr(metrics, "max_drawdown")
-        assert hasattr(metrics, "win_rate")
-        assert hasattr(metrics, "total_trades")
-
-        # 验证指标值在合理范围
-        assert isinstance(metrics.total_return, (int, float))
-        assert isinstance(metrics.sharpe_ratio, (int, float))
-        assert isinstance(metrics.max_drawdown, (int, float))
-        assert 0 <= metrics.win_rate <= 1
-        assert metrics.total_trades >= 0
-
-        # 验证投资组合历史和交易历史存在
-        assert response.result.portfolio_history is not None
-        assert response.result.trade_history is not None
-        assert len(response.result.trade_history) > 0
-
-        # 验证元数据
-        assert response.result.metadata is not None
-        assert "evaluation_mode" in response.result.metadata
-        assert response.result.metadata["evaluation_mode"] == "autogen"
-
     def test_invalid_evaluator_type(self, evaluator, sample_config):
         """测试无效评估器类型"""
         # 创建无效的评估器类型（通过直接修改枚举值）
@@ -446,22 +396,6 @@ class TestUnifiedTrainingEvaluator:
             # 验证异常处理
             assert not response.is_success()
             assert response.result.error_message == "回测失败"
-
-    def test_autogen_evaluator_exception(self, evaluator, sample_config):
-        """测试AutoGen评估器异常处理"""
-        sample_config.evaluator_type = EvaluatorType.AUTOGEN
-        request = EvaluationRequest(config=sample_config)
-
-        # 模拟在_evaluate_with_autogen方法中抛出异常
-        with patch.object(evaluator, "_evaluate_with_autogen") as mock_autogen:
-            mock_autogen.side_effect = Exception("AutoGen评估失败")
-
-            response = evaluator.evaluate(request)
-
-            # 验证异常处理
-            assert not response.is_success()
-            assert response.result.error_message == "AutoGen评估失败"
-
 
 class TestRequestNormalization:
     """请求标准化测试"""
@@ -516,31 +450,6 @@ class TestRequestNormalization:
         assert hasattr(normalized.config, "slippage")
         assert normalized.config.initial_capital == 200000.0
         assert normalized.config.commission == 0.002
-
-    def test_normalize_autogen_request(self, evaluator):
-        """测试AutoGen请求标准化"""
-        config = EvaluationConfig(
-            evaluator_type=EvaluatorType.AUTOGEN,
-            evaluation_mode=EvaluationMode.TESTING,
-            symbol="000003.SZ",
-            start_date="2023-01-01",
-            end_date="2023-12-31",
-            evaluator_specific_config={"autogen_param": "value"},
-        )
-        request = EvaluationRequest(
-            config=config, population_phenotypes=[{"gene1": 0.5, "gene2": 0.8}]
-        )
-
-        normalized = evaluator._normalize_request(request)
-
-        # 验证返回的是EvaluationRequest对象
-        assert isinstance(normalized, EvaluationRequest)
-        # 验证AutoGen特定字段
-        assert hasattr(normalized, "population_phenotypes")
-        assert hasattr(normalized.config, "evaluator_specific_config")
-        assert len(normalized.population_phenotypes) == 1
-        assert normalized.config.evaluator_specific_config["autogen_param"] == "value"
-
 
 class TestResultFormatting:
     """结果格式化测试"""
@@ -630,95 +539,6 @@ class TestResultFormatting:
         # 验证历史数据
         assert len(formatted.portfolio_history) == 1
         assert len(formatted.trade_history) == 1
-
-    def test_format_autogen_result(self, evaluator):
-        """测试AutoGen结果格式化"""
-        # 使用统一的PerformanceMetrics 35字段结构
-        raw_result = {
-            "performance_metrics": {
-                # 收益指标组 (3字段)
-                "total_return": 0.18,
-                "annualized_return": 0.18,
-                "cumulative_return": 0.20,
-                # 风险指标组 (5字段)
-                "volatility": 0.16,
-                "max_drawdown": 0.09,
-                "var_95": -0.022,
-                "cvar_95": -0.035,
-                "downside_deviation": 0.10,
-                # 效率指标组 (4字段)
-                "sharpe_ratio": 1.3,
-                "sortino_ratio": 1.6,
-                "calmar_ratio": 2.0,
-                "information_ratio": 1.0,
-                # 稳定性指标组 (6字段)
-                "win_rate": 0.68,
-                "profit_factor": 1.9,
-                "recovery_factor": 1.2,
-                "stability_score": 0.85,
-                "consistency_score": 0.75,
-                "overall_fitness": 0.80,
-                # 行为指标组 (3字段)
-                "trade_frequency": 2.5,
-                "avg_holding_period": 5.2,
-                "turnover_rate": 1.8,
-                # 相对指标组 (3字段)
-                "alpha": 0.05,
-                "beta": 0.9,
-                "tracking_error": 0.08,
-                # 交易统计指标组 (5字段)
-                "total_trades": 120,
-                "winning_trades": 82,
-                "losing_trades": 38,
-                "avg_trade_duration": 4.5,
-                # 适应性指标组 (4字段)
-                "volatility_adaptation": 0.7,
-                "trend_adaptation": 0.68,
-                "trade_efficiency": 0.75,
-                "position_efficiency": 0.72,
-                # 新颖性指标组 (3字段)
-                "novelty_score": 0.75,
-                "diversity_score": 0.6,
-                "innovation_index": 0.8,
-            },
-            "portfolio_history": [],
-            "trade_history": [],
-            "metadata": {},
-            "fitness": 0.85,
-        }
-
-        config = EvaluationConfig(
-            evaluator_type=EvaluatorType.AUTOGEN,
-            evaluation_mode=EvaluationMode.TESTING,
-            symbol="000003.SZ",
-            start_date="2023-01-01",
-            end_date="2023-12-31",
-        )
-
-        formatted = evaluator._format_autogen_result(raw_result, config)
-
-        # 验证基础字段
-        assert formatted.evaluator_type == EvaluatorType.AUTOGEN
-        assert formatted.evaluation_mode == EvaluationMode.TESTING
-        assert formatted.success is True
-
-        # 验证统一性能指标（从35个字段中验证关键字段）
-        assert formatted.performance_metrics.total_return == 0.18
-        assert formatted.performance_metrics.sharpe_ratio == 1.3
-        assert formatted.performance_metrics.win_rate == 0.68
-        assert formatted.performance_metrics.max_drawdown == 0.09
-        assert formatted.performance_metrics.total_trades == 120
-
-        # 验证上下文性能指标（直接通过performance_metrics访问）
-        assert formatted.performance_metrics.alpha == 0.05
-        assert formatted.performance_metrics.beta == 0.9
-        assert formatted.performance_metrics.volatility_adaptation == 0.7
-
-        # 验证新颖性指标（直接通过performance_metrics访问）
-        assert formatted.performance_metrics.novelty_score == 0.75
-        assert formatted.performance_metrics.diversity_score == 0.6
-        assert formatted.performance_metrics.innovation_index == 0.8
-
 
 class TestEdgeCases:
     """边界情况测试"""

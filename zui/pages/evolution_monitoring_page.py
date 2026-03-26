@@ -21,7 +21,7 @@ from zui.base import ZBasePage
 
 # 延迟导入避免循环依赖
 try:
-    from zinfra.di.service_locator import get_service_locator
+    from zinfra.di.bootstrap import get_container
     from zui.components.evolution_visualization_enhanced import EvolutionVisualizationEnhanced
 
     ENHANCED_FEATURES_AVAILABLE = True
@@ -44,8 +44,8 @@ class EvolutionMonitoringPage(ZBasePage):
         self.enhanced_features_available = False
 
         try:
-            service_locator = get_service_locator()
-            self.evolution_monitor = service_locator.try_get("evolution_monitor")
+            container = get_container()
+            self.evolution_monitor = container.try_resolve("evolution_monitor")
             if self.evolution_monitor:
                 self.visualization_enhanced = EvolutionVisualizationEnhanced(self.evolution_monitor)
                 self.enhanced_features_available = True
@@ -178,11 +178,36 @@ class EvolutionMonitoringPage(ZBasePage):
             active_tribes = summary.get("active_tribes") or []
             active_tribes_count = len(active_tribes) if isinstance(active_tribes, (list, tuple, set)) else 0
 
+            # Data-driven metrics (no random/demo values). Delta is optional; keep it explicit for UI contracts.
             overview_metrics_data = [
-                {"label": "总代数", "value": str(total_generations), "help": "累计追踪的进化代数"},
-                {"label": "活跃部落", "value": str(active_tribes_count), "help": "当前有记录的部落数量"},
-                {"label": "最佳适应度", "value": (f"{float(best_overall_fitness):.4f}" if best_overall_fitness is not None else "N/A"), "help": "历史最佳适应度"},
-                {"label": "收敛状态", "value": (convergence_status or "N/A"), "help": "进化收敛判断"},
+                {
+                    "label": "总代数",
+                    "value": str(total_generations),
+                    "delta": None,
+                    "help": "累计进化代数（从首次记录到当前），用于衡量进化推进进度。",
+                },
+                {
+                    "label": "活跃部落",
+                    "value": str(active_tribes_count),
+                    "delta": None,
+                    "help": "当前活跃部落数量（参与进化的族群），用于观察多样性与覆盖面。",
+                },
+                {
+                    "label": "最佳适应度",
+                    "value": (
+                        f"{float(best_overall_fitness):.4f}"
+                        if best_overall_fitness is not None
+                        else "N/A"
+                    ),
+                    "delta": None,
+                    "help": "历史最佳适应度（越高通常代表策略更优），用于评估优化效果。",
+                },
+                {
+                    "label": "收敛状态",
+                    "value": (convergence_status or "N/A"),
+                    "delta": None,
+                    "help": "进化收敛状态（用于判断是否继续优化或调整算法/参数）。",
+                },
             ]
 
             self._render_metrics_grid(title=None, metrics_data=overview_metrics_data, num_columns=4)

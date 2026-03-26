@@ -1,0 +1,250 @@
+"""
+文件路径：zservices/training/training_activity_runtime.py
+文件名：training_activity_runtime.py
+文件职责：
+- 统一维护“当前正在运行的训练任务”事实文件，供 UI / CLI / 调度器只读消费。
+- 只写 runtime_data/tmp 下的运行期文件，不改变业务 SSOT 与训练语义。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from zinfra.utils.process_lock import try_acquire_process_lock
+
+_ACTIVE_TASKS_PATH = Path("runtime_data/tmp/active_training_tasks.json")
+_RL_BATCH_JOB_KEYS = {
+    "rl_formal_training",
+    "rl_smoke_training",
+    "rl_regression_training",
+}
+_RL_TERMINAL_STATUSES = {"finished", "failed", "blocked", "success", "completed"}
+_STALE_RUNNING_GRACE_SECONDS = 15 * 60
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    try:
+        if not path.exists():
+            return {}
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else {}
+    except Exception:
+        return {}
+
+
+def _write_json_dict(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f"{path.name}.{os.getpid()}.{uuid4().hex}.tmp"
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+        tmp.replace(path)
+    finally:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+
+
+def _parse_utc_timestamp(raw: Any) -> datetime | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def _read_result_runtime_status(path_s: str) -> dict[str, Any]:
+    raw = str(path_s or "").strip()
+    if not raw:
+        return {}
+    path = Path(raw)
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    return {
+        "status": str(payload.get("status") or "").strip().lower(),
+        "finished_at_utc": str(payload.get("finished_at_utc") or "").strip(),
+    }
+
+
+def _build_rl_trader_lock_paths(targets: list[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in targets:
+        trader = str(item or "").strip()
+        if not trader or trader in seen:
+            continue
+        seen.add(trader)
+        out.append(f"runtime_data/tmp/locks/rl_training_batch__{trader}.lock")
+    return out
+
+
+def _are_all_rl_batch_locks_free(targets: list[str]) -> bool:
+    locks = []
+    try:
+        for path in _build_rl_trader_lock_paths(targets):
+            lock = try_acquire_process_lock(path=path)
+            if lock is None:
+                return False
+            locks.append(lock)
+        return True
+    finally:
+        for lock in reversed(locks):
+            try:
+                lock.release()
+            except Exception:
+                pass
+
+
+def _load_active_tasks_payload(path: Path = _ACTIVE_TASKS_PATH) -> dict[str, Any]:
+    payload = _read_json_dict(path)
+    payload.setdefault("schema_version", 1)
+    payload.setdefault("updated_at_utc", "")
+    payload.setdefault("tasks", {})
+    tasks = payload.get("tasks")
+    payload["tasks"] = dict(tasks) if isinstance(tasks, dict) else {}
+    return payload
+
+
+def prune_stale_active_training_tasks(
+    *,
+    path: Path = _ACTIVE_TASKS_PATH,
+    stale_running_grace_seconds: int = _STALE_RUNNING_GRACE_SECONDS,
+) -> dict[str, Any]:
+    state = _load_active_tasks_payload(path)
+    tasks = state.get("tasks") if isinstance(state.get("tasks"), dict) else {}
+    now = datetime.now(tz=timezone.utc)
+    kept: dict[str, dict[str, Any]] = {}
+    removed: list[dict[str, Any]] = []
+
+    for key, node in tasks.items():
+        item = dict(node) if isinstance(node, dict) else {}
+        job_key = str(item.get("job_key") or "").strip()
+        task_status = str(item.get("status") or "").strip().lower()
+        result_status = _read_result_runtime_status(str(item.get("result_path") or ""))
+        result_terminal = str(result_status.get("status") or "").strip().lower() in _RL_TERMINAL_STATUSES
+        finished_at_utc = str(result_status.get("finished_at_utc") or "").strip()
+        remove_reason = ""
+
+        if task_status and task_status != "running":
+            remove_reason = f"task_status_{task_status}"
+        elif result_terminal or finished_at_utc:
+            remove_reason = f"result_status_{str(result_status.get('status') or 'finished')}"
+        elif job_key in _RL_BATCH_JOB_KEYS:
+            targets = [str(x).strip() for x in (item.get("targets") or []) if str(x).strip()]
+            started_at = _parse_utc_timestamp(item.get("started_at_utc")) or _parse_utc_timestamp(item.get("updated_at_utc"))
+            age_seconds = (now - started_at).total_seconds() if started_at is not None else None
+            if targets and age_seconds is not None and age_seconds >= float(stale_running_grace_seconds):
+                if _are_all_rl_batch_locks_free(targets):
+                    remove_reason = "rl_batch_orphan_without_lock"
+
+        if remove_reason:
+            removed.append(
+                {
+                    "task_key": str(key),
+                    "job_key": str(job_key),
+                    "task_id": str(item.get("task_id") or ""),
+                    "reason": str(remove_reason),
+                }
+            )
+            continue
+        kept[str(key)] = dict(item)
+
+    changed = kept != tasks
+    if changed:
+        state["tasks"] = dict(kept)
+        state["updated_at_utc"] = _utc_now_iso()
+        _write_json_dict(path, state)
+    return {
+        "changed": bool(changed),
+        "removed_count": int(len(removed)),
+        "removed": list(removed),
+    }
+
+
+def _normalize_task_payload(
+    *,
+    job_key: str,
+    task_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    out = dict(payload or {})
+    out["job_key"] = str(job_key)
+    out["task_id"] = str(task_id)
+    out.setdefault("status", "running")
+    out.setdefault("updated_at_utc", _utc_now_iso())
+    return out
+
+
+def upsert_active_training_task(
+    *,
+    job_key: str,
+    task_id: str,
+    payload: dict[str, Any],
+    path: Path = _ACTIVE_TASKS_PATH,
+) -> dict[str, Any]:
+    prune_stale_active_training_tasks(path=path)
+    state = _load_active_tasks_payload(path)
+    tasks = state.get("tasks") if isinstance(state.get("tasks"), dict) else {}
+    normalized = _normalize_task_payload(job_key=job_key, task_id=task_id, payload=payload)
+    tasks[f"{job_key}:{task_id}"] = normalized
+    state["tasks"] = dict(tasks)
+    state["updated_at_utc"] = _utc_now_iso()
+    _write_json_dict(path, state)
+    return normalized
+
+
+def remove_active_training_task(
+    *,
+    job_key: str,
+    task_id: str,
+    path: Path = _ACTIVE_TASKS_PATH,
+) -> None:
+    prune_stale_active_training_tasks(path=path)
+    state = _load_active_tasks_payload(path)
+    tasks = state.get("tasks") if isinstance(state.get("tasks"), dict) else {}
+    tasks.pop(f"{job_key}:{task_id}", None)
+    state["tasks"] = dict(tasks)
+    state["updated_at_utc"] = _utc_now_iso()
+    _write_json_dict(path, state)
+
+
+def list_active_training_tasks(*, path: Path = _ACTIVE_TASKS_PATH) -> list[dict[str, Any]]:
+    prune_stale_active_training_tasks(path=path)
+    state = _load_active_tasks_payload(path)
+    tasks = state.get("tasks") if isinstance(state.get("tasks"), dict) else {}
+    rows = [dict(node) for node in tasks.values() if isinstance(node, dict)]
+    rows.sort(
+        key=lambda item: (
+            str(item.get("started_at_utc") or ""),
+            str(item.get("job_key") or ""),
+            str(item.get("task_id") or ""),
+        ),
+        reverse=True,
+    )
+    return rows
+
+
+__all__ = [
+    "list_active_training_tasks",
+    "prune_stale_active_training_tasks",
+    "remove_active_training_task",
+    "upsert_active_training_task",
+]

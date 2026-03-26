@@ -397,7 +397,9 @@ class TestFeatureBuilder:
         for col in features.columns:
             if (
                 not features[col].isna().all()
-                and features[col].std() > 1e-10
+                # Treat near-zero variance features as invalid (noise / constant-like).
+                # Use a conservative floor to make this check stable across random samples.
+                and features[col].std() > 1e-8
                 and features[col].nunique() > 1
             ):
                 valid_features += 1

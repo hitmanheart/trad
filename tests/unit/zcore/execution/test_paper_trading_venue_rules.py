@@ -125,3 +125,83 @@ def test_selects_fee_and_slippage_models_by_config() -> None:
     venue2 = PaperTradingVenue(name="t2", config={"initial_capital": 1_000_000.0})
     assert isinstance(venue2.fee_model, ConstantFeeModel)
     assert isinstance(venue2.slippage_model, ConstantSlippageModel)
+
+
+# ===== 新增：涨跌停真实数据 + 停牌检查 =====
+
+
+def test_price_limit_uses_real_stk_limit_data() -> None:
+    """真实涨跌停价优先于 ±10% fallback（覆盖创业板 ±20% 场景）。"""
+    venue = PaperTradingVenue(name="t", config={"initial_capital": 1_000_000.0})
+    venue.set_time(datetime(2026, 1, 2, 9, 30))
+    venue.set_previous_close_prices({"300001.SZ": 10.0})
+    # 创业板 ±20%：up_limit=12.0, down_limit=8.0
+    venue.update_price_limits({"300001.SZ": {"up_limit": 12.0, "down_limit": 8.0}})
+
+    # 11.5 超过 ±10% 的 11.0，但在 ±20% 的 12.0 以内 → 应通过
+    oid = venue.send_order(_mk_order(symbol="300001.SZ", qty=100, price=11.5, side="buy"))
+    order = venue.get_order_status(oid)
+    assert order is not None
+    assert order.status == OrderStatus.FILLED
+
+    # 12.5 超过 ±20% 的 12.0 → 应拒绝
+    oid2 = venue.send_order(_mk_order(symbol="300001.SZ", qty=100, price=12.5, side="buy"))
+    order2 = venue.get_order_status(oid2)
+    assert order2 is not None
+    assert order2.status == OrderStatus.REJECTED
+    assert order2.tags.get("rejection_reason") == "Order price exceeds price limit"
+
+
+def test_price_limit_blocks_at_exact_limits_conservative() -> None:
+    """保守语义：涨停价不可买、跌停价不可卖（避免回测“纸面成交”）。"""
+    venue = PaperTradingVenue(name="t", config={"initial_capital": 1_000_000.0})
+    venue.set_previous_close_prices({"000001.SZ": 10.0})
+    venue.update_price_limits({"000001.SZ": {"up_limit": 11.0, "down_limit": 9.0}})
+
+    venue.set_time(datetime(2026, 1, 2, 9, 30))
+    oid = venue.send_order(_mk_order(symbol="000001.SZ", qty=100, price=11.0, side="buy"))
+    order = venue.get_order_status(oid)
+    assert order is not None
+    assert order.status == OrderStatus.REJECTED
+    assert order.tags.get("rejection_reason") == "Order price exceeds price limit"
+
+    # For sell orders, ensure we have a sellable position (purchase_date < today).
+    venue2 = PaperTradingVenue(name="t2", config={"initial_capital": 1_000_000.0})
+    venue2.update_price_limits({"000001.SZ": {"up_limit": 11.0, "down_limit": 9.0}})
+    venue2.portfolio.add_position_lot(
+        asset_id="000001.SZ",
+        quantity=100.0,
+        cost_price=10.0,
+        purchase_date=date(2026, 1, 2),
+    )
+    venue2.set_time(datetime(2026, 1, 3, 9, 30))
+    oid2 = venue2.send_order(_mk_order(symbol="000001.SZ", qty=100, price=9.0, side="sell"))
+    order2 = venue2.get_order_status(oid2)
+    assert order2 is not None
+    assert order2.status == OrderStatus.REJECTED
+    assert order2.tags.get("rejection_reason") == "Order price exceeds price limit"
+
+
+def test_suspended_stock_order_rejected() -> None:
+    """停牌股订单直接 REJECTED。"""
+    venue = PaperTradingVenue(name="t", config={"initial_capital": 1_000_000.0})
+    venue.set_time(datetime(2026, 1, 2, 9, 30))
+    venue.update_suspended_stocks({"600000.SH"})
+
+    oid = venue.send_order(_mk_order(symbol="600000.SH", qty=100, price=10.0, side="buy"))
+    order = venue.get_order_status(oid)
+    assert order is not None
+    assert order.status == OrderStatus.REJECTED
+    assert order.tags.get("rejection_reason") == "Stock is suspended"
+
+
+def test_non_suspended_stock_not_blocked() -> None:
+    """非停牌股不受停牌检查影响。"""
+    venue = PaperTradingVenue(name="t", config={"initial_capital": 1_000_000.0})
+    venue.set_time(datetime(2026, 1, 2, 9, 30))
+    venue.update_suspended_stocks({"600000.SH"})
+
+    oid = venue.send_order(_mk_order(symbol="000001.SZ", qty=100, price=10.0, side="buy"))
+    order = venue.get_order_status(oid)
+    assert order is not None
+    assert order.status == OrderStatus.FILLED

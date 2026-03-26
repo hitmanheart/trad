@@ -2,7 +2,8 @@
 
 负责创建、配置和管理符合治理标准的服务。
 继承BaseFactory提供标准的工厂模式。
-基于share层接口，支持直接导入模式，避免循环依赖。
+说明：该模块属于 zcore.rules.governance 的历史实现，当前仅保留最小可用形态。
+为避免与 share.di 的“全局注册表”耦合（share.di 逐步退役中），这里使用本地内存注册表。
 """
 
 from datetime import datetime
@@ -19,6 +20,48 @@ from zinfra.base.factory_base import BaseFactory
 T = TypeVar("T")
 
 
+class _LocalServiceRegistry:
+    """本地服务注册表（仅供 zcore.rules.governance 内部使用）。
+
+    目的：
+    - 避免依赖 share.di 的全局注册表（逐步退役中）
+    - 维持 ServiceGovernanceFactory 的最小可用能力
+    """
+
+    def __init__(self) -> None:
+        self._services: dict[str, Any] = {}
+
+    def register_service(self, service_name: str, service: Any, singleton: bool = True) -> None:  # noqa: ARG002
+        self._services[service_name] = service
+
+    def unregister_service(self, service_name: str) -> None:
+        del self._services[service_name]
+
+    def get_service(self, service_name: str) -> Any:
+        return self._services[service_name]
+
+    def get_registered_services(self) -> list[str]:
+        return list(self._services.keys())
+
+    def list_services(self) -> list[str]:
+        return self.get_registered_services()
+
+    def health_check(self, service_name: str | None = None) -> dict[str, Any]:
+        if service_name is not None:
+            svc = self._services[service_name]
+            if hasattr(svc, "check_health") and callable(getattr(svc, "check_health")):
+                return {service_name: svc.check_health()}
+            return {service_name: {"status": "unknown"}}
+
+        summary: dict[str, Any] = {}
+        for name, svc in self._services.items():
+            if hasattr(svc, "check_health") and callable(getattr(svc, "check_health")):
+                summary[name] = svc.check_health()
+            else:
+                summary[name] = {"status": "unknown"}
+        return summary
+
+
 class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
     """服务治理工厂
 
@@ -33,13 +76,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         """
         super().__init__(name="ServiceGovernanceFactory")
         self.config_manager = config_manager or _unified_config_manager
-        # 使用share层的ServiceRegistry，避免循环依赖
-        try:
-            from share.di import ServiceRegistry
-
-            self.registry = ServiceRegistry()
-        except ImportError:
-            self.registry = None
+        self.registry = _LocalServiceRegistry()
         self._factory_trace_id = generate_trace_id()
 
         # 记录工厂初始化
@@ -227,13 +264,12 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
             是否注销成功
 
         """
-        if self.registry is not None:
-            try:
-                self.registry.unregister_service(service_name)
-                return True
-            except Exception as e:
-                self._logger.warning(f"服务注销失败: {e}")
-                return False
+        try:
+            self.registry.unregister_service(service_name)
+            return True
+        except Exception as e:
+            self._logger.warning(f"服务注销失败: {e}")
+            return False
         return False
 
     def _merge_service_config(
@@ -277,11 +313,10 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
             服务实例或None（如果不存在）
 
         """
-        if self.registry is not None:
-            try:
-                return self.registry.get_service(service_name)
-            except Exception as e:
-                self._logger.warning(f"获取服务失败: {e}")
+        try:
+            return self.registry.get_service(service_name)
+        except Exception as e:
+            self._logger.warning(f"获取服务失败: {e}")
         return None
 
     def list_services(self) -> list[str]:
@@ -290,11 +325,10 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
             服务名称列表
 
         """
-        if self.registry is not None:
-            try:
-                return self.registry.get_registered_services()
-            except Exception as e:
-                self._logger.warning(f"列出服务失败: {e}")
+        try:
+            return self.registry.get_registered_services()
+        except Exception as e:
+            self._logger.warning(f"列出服务失败: {e}")
         return []
 
     def get_health_summary(self) -> dict[str, Any]:
@@ -302,11 +336,10 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         Returns:
             健康状态摘要
         """
-        if self.registry is not None:
-            try:
-                return self.registry.health_check()
-            except Exception as e:
-                self._logger.warning(f"获取健康摘要失败: {e}")
+        try:
+            return self.registry.health_check()
+        except Exception as e:
+            self._logger.warning(f"获取健康摘要失败: {e}")
         return {}
 
     def perform_health_checks(self) -> dict[str, Any]:
@@ -314,11 +347,10 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         Returns:
             健康检查结果
         """
-        if self.registry is not None:
-            try:
-                return self.registry.health_check()
-            except Exception as e:
-                self._logger.warning(f"执行健康检查失败: {e}")
+        try:
+            return self.registry.health_check()
+        except Exception as e:
+            self._logger.warning(f"执行健康检查失败: {e}")
         return {}
 
     def create_unified_data_downloader_adapter(

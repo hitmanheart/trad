@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import uuid
 from collections.abc import Iterable
@@ -17,13 +18,18 @@ from typing import Any
 
 import pandas as pd
 
-from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
-from share.contracts.evaluation_contracts import EvaluationConfig
+from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
+from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trade_gate_offline_compare_service import (
     ReplaySignalsStrategy,
     compute_basic_metrics,
+)
+from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_policy_tuning_support import (
+    TradingPolicyTuningConfig,
+    avg_nav as _avg_nav_impl,
+    try_load_trading_policy_config_ssot as _try_load_trading_policy_config_ssot_impl,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,6 +43,39 @@ PAPER_OUT_LAST = RUNTIME_DIR / "paper_trading_last.json"
 PAPER_OUT_HIST_DIR = RUNTIME_DIR / "paper_trading_history"
 ACCOUNTING_DIR = RUNTIME_DIR / "accounting"
 ACCOUNT_EPOCH_PATH = ACCOUNTING_DIR / "account_epoch.json"
+
+
+def _run_backtest_via_unified(
+    ue: UnifiedTrainingEvaluator,
+    *,
+    config: EvaluationConfig,
+    strategy_instance: Any,
+    market_data: pd.DataFrame | None = None,
+) -> Any:
+    """Run a backtest through UnifiedTrainingEvaluator (single evaluation entrypoint).
+
+    This helper exists to keep report generator modules free from direct engine imports,
+    while preserving the same execution semantics (RealDailyBacktestEngine via BacktestEngine).
+    """
+    req = EvaluationRequest(
+        config=config,
+        strategy_instance=strategy_instance,
+        market_data=market_data,
+    )
+    resp = ue.evaluate(req)
+    if not hasattr(resp, "is_success") or not callable(getattr(resp, "is_success")):
+        raise TypeError("UnifiedTrainingEvaluator must return EvaluationResponse for EvaluationRequest input")
+    if not resp.is_success():
+        raise ValueError(getattr(resp.result, "error_message", "") or "unified_backtest_failed")
+    return resp.result
+
+
+def _extract_engine_facts(v: Any) -> dict[str, Any]:
+    meta = getattr(v, "metadata", None)
+    if not isinstance(meta, dict) or not meta:
+        return {}
+    ef = meta.get("engine_facts")
+    return ef if isinstance(ef, dict) else {}
 
 
 def _try_parse_iso_date(value: Any) -> date | None:
@@ -180,6 +219,185 @@ def _shrink_candidate_pool_exclusions(v: Any) -> dict[str, Any] | None:
     return out if out else None
 
 
+def _humanize_explicit_sell_execution_reason(*, reason_code: str | None, missing_sell_order_count: int, explicit_sell_bypass_count: int) -> str | None:
+    code = str(reason_code or "").strip().lower()
+    missing = int(max(0, int(missing_sell_order_count or 0)))
+    bypass = int(max(0, int(explicit_sell_bypass_count or 0)))
+    if missing <= 0:
+        if code == "sell_only":
+            return "显式卖出已真正落成卖单"
+        if code == "buy_and_sell":
+            return "当天同时生成了买卖单，显式卖出已进入执行"
+        return None
+    if code == "no_orders_missing_price":
+        return "缺少价格，今天无法生成卖单"
+    if code == "no_orders_no_cash":
+        return "执行快照未形成可卖单，请优先检查持仓/价格口径"
+    if code == "no_orders" and bypass <= 0:
+        return "当前仍按日内分批推进，今天可能因 A 股一手凑整未落单"
+    if code == "no_orders":
+        return "执行层今天没有形成卖单，请继续检查订单转换摘要"
+    if code == "buy_only":
+        return "当天只生成了买单，显式卖出尚未真正落地"
+    return f"执行摘要={code}" if code else None
+
+
+
+def _humanize_reduce_execution_reason(*, reason_code: str | None, missing_reduce_order_count: int) -> str | None:
+    code = str(reason_code or "").strip().lower()
+    missing = int(max(0, int(missing_reduce_order_count or 0)))
+    if missing <= 0:
+        if code == "sell_only":
+            return "减仓信号已真正落成卖单"
+        if code == "buy_and_sell":
+            return "当天同时生成了买卖单，减仓已进入执行"
+        return None
+    if code == "no_orders_missing_price":
+        return "缺少价格，今天无法生成减仓卖单"
+    if code == "no_orders_no_cash":
+        return "执行快照未形成可卖单，请优先检查持仓/价格口径"
+    if code == "no_orders":
+        return "当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
+    if code == "buy_only":
+        return "当天只生成了买单，减仓尚未真正落地"
+    return f"执行摘要={code}" if code else None
+
+
+
+def _build_reduce_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Extract a compact reduce execution summary from a plan artifact."""
+    obj = payload if isinstance(payload, dict) else {}
+    signals = obj.get("signals") if isinstance(obj.get("signals"), list) else []
+    plan = obj.get("trading_plan") if isinstance(obj.get("trading_plan"), dict) else {}
+    orders = plan.get("orders") if isinstance(plan.get("orders"), list) else []
+    diagnostics = obj.get("diagnostics") if isinstance(obj.get("diagnostics"), dict) else {}
+    exec_diag = diagnostics.get("executable_orders") if isinstance(diagnostics.get("executable_orders"), dict) else {}
+    exec_summary = exec_diag.get("summary") if isinstance(exec_diag.get("summary"), dict) else {}
+    sched = exec_diag.get("rebalance_scheduler") if isinstance(exec_diag.get("rebalance_scheduler"), dict) else {}
+    sched_per_symbol = sched.get("per_symbol") if isinstance(sched.get("per_symbol"), dict) else {}
+
+    reduce_signals = [
+        row for row in signals
+        if isinstance(row, dict) and str(row.get("signal_action") or "").strip().lower() == "reduce"
+    ]
+    if not reduce_signals:
+        return None
+
+    reduce_signal_symbols = []
+    owner_preview = []
+    target_positions_preview: list[dict[str, Any]] = []
+    for row in reduce_signals:
+        sym = str(row.get("symbol") or "").strip()
+        owner = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
+        target_position = None
+        try:
+            if row.get("trader_intended_target_position") is not None:
+                target_position = float(row.get("trader_intended_target_position"))
+            else:
+                target_position = float(row.get("target_position") or 0.0)
+        except Exception:
+            target_position = None
+        if sym:
+            reduce_signal_symbols.append(sym)
+            _ = sched_per_symbol.get(sym) if isinstance(sched_per_symbol.get(sym), dict) else {}
+            if target_position is not None:
+                target_positions_preview.append({"symbol": str(sym), "target_position": float(target_position)})
+        if owner:
+            owner_preview.append(owner)
+
+    sell_order_rows = [
+        row for row in orders
+        if isinstance(row, dict) and str(row.get("action") or "").strip().lower() == "sell"
+    ]
+    sell_order_symbols = [str(row.get("symbol") or "").strip() for row in sell_order_rows if str(row.get("symbol") or "").strip()]
+    reduce_signal_count = int(len(reduce_signal_symbols))
+    reduce_order_count = int(sum(1 for sym in reduce_signal_symbols if sym in sell_order_symbols))
+    missing_reduce_order_count = int(max(0, reduce_signal_count - reduce_order_count))
+    execution_reason_code = str(exec_summary.get("reason_code") or "").strip() or None
+    execution_reason_human = _humanize_reduce_execution_reason(
+        reason_code=execution_reason_code,
+        missing_reduce_order_count=missing_reduce_order_count,
+    )
+
+    return {
+        "facts_only": True,
+        "reduce_signal_count": reduce_signal_count,
+        "reduce_signal_symbols_preview": list(dict.fromkeys([x for x in reduce_signal_symbols if x]))[:5],
+        "reduce_order_count": reduce_order_count,
+        "reduce_order_symbols_preview": list(dict.fromkeys([x for x in sell_order_symbols if x in reduce_signal_symbols]))[:5],
+        "owner_traders_preview": list(dict.fromkeys([x for x in owner_preview if x]))[:5],
+        "target_positions_preview": list(target_positions_preview)[:5],
+        "missing_reduce_order_count": missing_reduce_order_count,
+        "execution_reason_code": execution_reason_code,
+        "execution_reason_human": execution_reason_human,
+    }
+
+
+
+def _build_explicit_sell_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Extract a compact explicit-sell execution summary from a plan artifact."""
+    obj = payload if isinstance(payload, dict) else {}
+    signals = obj.get("signals") if isinstance(obj.get("signals"), list) else []
+    plan = obj.get("trading_plan") if isinstance(obj.get("trading_plan"), dict) else {}
+    orders = plan.get("orders") if isinstance(plan.get("orders"), list) else []
+    diagnostics = obj.get("diagnostics") if isinstance(obj.get("diagnostics"), dict) else {}
+    exec_diag = diagnostics.get("executable_orders") if isinstance(diagnostics.get("executable_orders"), dict) else {}
+    exec_summary = exec_diag.get("summary") if isinstance(exec_diag.get("summary"), dict) else {}
+    sched = exec_diag.get("rebalance_scheduler") if isinstance(exec_diag.get("rebalance_scheduler"), dict) else {}
+    sched_per_symbol = sched.get("per_symbol") if isinstance(sched.get("per_symbol"), dict) else {}
+
+    sell_signals = [
+        row for row in signals
+        if isinstance(row, dict) and str(row.get("signal_action") or "").strip().lower() == "sell"
+    ]
+    if not sell_signals:
+        return None
+
+    sell_signal_symbols = []
+    owner_preview = []
+    explicit_sell_bypass_count = 0
+    for row in sell_signals:
+        sym = str(row.get("symbol") or "").strip()
+        owner = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
+        if sym:
+            sell_signal_symbols.append(sym)
+            sched_row = sched_per_symbol.get(sym) if isinstance(sched_per_symbol.get(sym), dict) else {}
+            if str(sched_row.get("urgency_source") or "").strip() == "explicit_sell_bypass":
+                explicit_sell_bypass_count += 1
+        if owner:
+            owner_preview.append(owner)
+
+    sell_order_rows = [
+        row for row in orders
+        if isinstance(row, dict) and str(row.get("action") or "").strip().lower() == "sell"
+    ]
+    sell_order_symbols = [str(row.get("symbol") or "").strip() for row in sell_order_rows if str(row.get("symbol") or "").strip()]
+    sell_signal_count = int(len(sell_signal_symbols))
+    matched_sell_order_symbols = [sym for sym in sell_order_symbols if sym in sell_signal_symbols]
+    sell_order_count = int(len(matched_sell_order_symbols))
+    missing_sell_order_count = int(max(0, sell_signal_count - sell_order_count))
+    execution_reason_code = str(exec_summary.get("reason_code") or "").strip() or None
+    execution_reason_human = _humanize_explicit_sell_execution_reason(
+        reason_code=execution_reason_code,
+        missing_sell_order_count=missing_sell_order_count,
+        explicit_sell_bypass_count=int(explicit_sell_bypass_count),
+    )
+
+    return {
+        "facts_only": True,
+        "sell_signal_count": sell_signal_count,
+        "sell_signal_symbols_preview": list(dict.fromkeys([x for x in sell_signal_symbols if x]))[:5],
+        "sell_order_count": sell_order_count,
+        "sell_order_symbols_preview": list(dict.fromkeys([x for x in matched_sell_order_symbols if x]))[:5],
+        "owner_traders_preview": list(dict.fromkeys([x for x in owner_preview if x]))[:5],
+        "missing_sell_order_count": missing_sell_order_count,
+        "explicit_sell_bypass_count": int(explicit_sell_bypass_count),
+        "execution_reason_code": execution_reason_code,
+        "execution_reason_human": execution_reason_human,
+    }
+
+
+
 def _shrink_executable_orders(v: Any) -> dict[str, Any] | None:
     """Reduce executable_orders diagnostics to a compact facts-only payload.
 
@@ -207,6 +425,250 @@ def _shrink_executable_orders(v: Any) -> dict[str, Any] | None:
         if k in v:
             out[k] = v.get(k)
     return out if out else None
+
+
+def _shrink_seat_state_action_summary(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    src = payload if isinstance(payload, dict) else {}
+    if not src:
+        return None
+    out: dict[str, Any] = {}
+    for key in (
+        "action_counts",
+        "seat_action_mode_counts",
+        "non_buy_reason_counts",
+        "non_buy_reason_examples",
+    ):
+        value = src.get(key)
+        if isinstance(value, dict) and value:
+            out[key] = dict(value)
+        elif isinstance(value, list) and value:
+            out[key] = list(value[:5])
+    for key in (
+        "sell_signal_symbol_count",
+        "seat_state_applied_eval_count",
+        "seat_blocked_count",
+        "sellable_symbol_count_max",
+        "locked_symbol_count_max",
+        "held_add_count",
+        "cash_reserve_ratio_avg",
+        "cash_reserve_ratio_max",
+    ):
+        value = src.get(key)
+        if value is not None:
+            out[key] = value
+    return out or None
+
+
+
+
+def _build_order_policy_scope_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    src = payload if isinstance(payload, dict) else {}
+    orders = ((src.get("trading_plan") or {}).get("orders") if isinstance(src.get("trading_plan"), dict) else []) or []
+    rows = [dict(x) for x in orders if isinstance(x, dict)]
+    if not rows:
+        return None
+    seat_count = 0
+    global_count = 0
+    missing_count = 0
+    reason_counts: dict[str, int] = {}
+    for row in rows:
+        scope = str(row.get("policy_scope") or "").strip().lower()
+        if scope == "seat":
+            seat_count += 1
+        elif scope == "global":
+            global_count += 1
+            reason = str(row.get("override_reason") or "").strip()
+            if reason:
+                reason_counts[reason] = int(reason_counts.get(reason, 0) or 0) + 1
+        else:
+            missing_count += 1
+    return {
+        "seat_count": int(seat_count),
+        "global_count": int(global_count),
+        "missing_count": int(missing_count),
+        "override_reason_counts": dict(reason_counts),
+    }
+
+
+def _shrink_team_account_exposure(v: Any) -> dict[str, Any] | None:
+    """Reduce team_account_exposure diagnostics to a compact report summary."""
+    if not isinstance(v, dict) or not v:
+        return None
+
+    summary = v.get("summary") if isinstance(v.get("summary"), dict) else {}
+    same_symbol = v.get("same_symbol") if isinstance(v.get("same_symbol"), dict) else {}
+    industry = v.get("industry_exposure") if isinstance(v.get("industry_exposure"), dict) else {}
+    theme = v.get("theme_exposure") if isinstance(v.get("theme_exposure"), dict) else {}
+
+    out: dict[str, Any] = {
+        "facts_only": True,
+        "status": str(v.get("status") or ""),
+        "reason": v.get("reason"),
+        "exposure_version": v.get("exposure_version"),
+        "same_symbol_multi_seat_count": int(
+            summary.get("same_symbol_multi_seat_count")
+            or same_symbol.get("multi_seat_symbol_count")
+            or 0
+        ),
+        "same_symbol_multi_seat_preview": [
+            str(x) for x in (same_symbol.get("multi_seat_symbols") or [])[:5] if str(x)
+        ],
+        "same_symbol_shared_signal_count": int(
+            summary.get("same_symbol_shared_signal_count")
+            or same_symbol.get("shared_signal_symbol_count")
+            or 0
+        ),
+        "same_symbol_shared_signal_preview": [
+            str(x) for x in (same_symbol.get("shared_signal_symbols") or [])[:5] if str(x)
+        ],
+        "crowded_industry_count": int(
+            summary.get("crowded_industry_count") or len(industry.get("crowded") or [])
+        ),
+        "crowded_industry_preview": [str(x) for x in (industry.get("crowded") or [])[:5] if str(x)],
+        "crowded_theme_count": int(
+            summary.get("crowded_theme_count") or len(theme.get("crowded") or [])
+        ),
+        "crowded_theme_preview": [str(x) for x in (theme.get("crowded") or [])[:5] if str(x)],
+        "industry_status": str(industry.get("status") or ""),
+        "theme_status": str(theme.get("status") or ""),
+    }
+    return out
+
+
+def _shrink_team_seat_budget(v: Any) -> dict[str, Any] | None:
+    """Reduce team_seat_budget diagnostics to a compact report summary."""
+    if not isinstance(v, dict) or not v:
+        return None
+
+    seats = v.get("seats") if isinstance(v.get("seats"), dict) else {}
+    global_budget = v.get("global_budget") if isinstance(v.get("global_budget"), dict) else {}
+    perf = v.get("performance_evidence") if isinstance(v.get("performance_evidence"), dict) else {}
+    perf_by_trader = perf.get("by_trader") if isinstance(perf.get("by_trader"), dict) else {}
+    evidence_source_summary = v.get("evidence_source_summary") if isinstance(v.get("evidence_source_summary"), dict) else {}
+    change_reason_summary = v.get("change_reason_summary") if isinstance(v.get("change_reason_summary"), dict) else {}
+
+    active_seats: list[str] = []
+    limited_seats: list[str] = []
+    frozen_seats: list[str] = []
+    constraint_counts: dict[str, int] = {}
+    perf_ready_seats: list[str] = []
+    perf_horizon_union: list[int] = []
+    positive_delta_20_count = 0
+    positive_delta_60_count = 0
+    for seat_id, row in seats.items():
+        if not isinstance(row, dict):
+            continue
+        seat_name = str(seat_id)
+        status = str(row.get("status") or "")
+        if status == "active":
+            active_seats.append(seat_name)
+        elif status == "frozen":
+            frozen_seats.append(seat_name)
+        else:
+            limited_seats.append(seat_name)
+        for reason in row.get("constraints_applied") or []:
+            reason_s = str(reason or "").strip()
+            if not reason_s:
+                continue
+            constraint_counts[reason_s] = int(constraint_counts.get(reason_s, 0) or 0) + 1
+
+        seat_perf = row.get("performance_evidence") if isinstance(row.get("performance_evidence"), dict) else {}
+        if not seat_perf and isinstance(perf_by_trader.get(seat_name), dict):
+            seat_perf = dict(perf_by_trader.get(seat_name) or {})
+        if str(seat_perf.get("status") or "") == "ok":
+            perf_ready_seats.append(seat_name)
+        available = [int(x) for x in (seat_perf.get("available_horizons") or []) if str(x)]
+        for h in available:
+            if int(h) not in perf_horizon_union:
+                perf_horizon_union.append(int(h))
+        horizons_map = seat_perf.get("horizons") if isinstance(seat_perf.get("horizons"), dict) else {}
+        try:
+            d20 = ((horizons_map.get("20") or {}).get("delta_vs_equal_weight"))
+            if d20 is not None and float(d20) > 0:
+                positive_delta_20_count += 1
+        except Exception:
+            pass
+        try:
+            d60 = ((horizons_map.get("60") or {}).get("delta_vs_equal_weight"))
+            if d60 is not None and float(d60) > 0:
+                positive_delta_60_count += 1
+        except Exception:
+            pass
+
+    top_constraints = sorted(
+        ({"reason": str(k), "seat_count": int(vv)} for k, vv in constraint_counts.items()),
+        key=lambda item: (-int(item.get("seat_count") or 0), str(item.get("reason") or "")),
+    )[:5]
+
+    out: dict[str, Any] = {
+        "facts_only": True,
+        "status": str(v.get("status") or ""),
+        "reason": v.get("reason"),
+        "budget_version": v.get("budget_version"),
+        "mode": v.get("mode"),
+        "apply_mode_effective": v.get("apply_mode_effective"),
+        "seat_count": int(len(seats)),
+        "active_seat_count": int(len(active_seats)),
+        "limited_seat_count": int(len(limited_seats)),
+        "frozen_seat_count": int(len(frozen_seats)),
+        "active_seats_preview": active_seats[:5],
+        "limited_seats_preview": limited_seats[:5],
+        "frozen_seats_preview": frozen_seats[:5],
+        "top_constraints": top_constraints,
+        "shared_symbol_count": int(global_budget.get("shared_symbol_count") or 0),
+        "legacy_unassigned_symbol_count": int(global_budget.get("legacy_unassigned_symbol_count") or 0),
+        "same_symbol_multi_seat_count": int(global_budget.get("same_symbol_multi_seat_count") or 0),
+        "crowded_industry_symbol_count": int(global_budget.get("crowded_industry_symbol_count") or 0),
+        "crowded_theme_symbol_count": int(global_budget.get("crowded_theme_symbol_count") or 0),
+        "performance_evidence_status": str(perf.get("status") or ""),
+        "performance_evidence_window_end": perf.get("window_end"),
+        "performance_ready_seat_count": int(len(perf_ready_seats)),
+        "performance_ready_seats_preview": perf_ready_seats[:5],
+        "performance_horizons_covered": perf_horizon_union,
+        "positive_delta_20_seat_count": int(positive_delta_20_count),
+        "positive_delta_60_seat_count": int(positive_delta_60_count),
+        "change_reason_summary": {
+            "status_reason_counts": dict(change_reason_summary.get("status_reason_counts") or {}),
+            "top_constraint_reasons": list(change_reason_summary.get("top_constraint_reasons") or [])[:5],
+            "legacy_unassigned_present": bool(change_reason_summary.get("legacy_unassigned_present") is True),
+        },
+        "evidence_source_summary": {
+            "seat_ledger_status": ((evidence_source_summary.get("seat_ledger") or {}).get("status") if isinstance(evidence_source_summary.get("seat_ledger"), dict) else None),
+            "account_exposure_status": ((evidence_source_summary.get("account_exposure") or {}).get("status") if isinstance(evidence_source_summary.get("account_exposure"), dict) else None),
+            "performance_evidence_status": ((evidence_source_summary.get("performance_evidence") or {}).get("status") if isinstance(evidence_source_summary.get("performance_evidence"), dict) else None),
+            "risk_hard_limits_status": ((evidence_source_summary.get("risk_hard_limits") or {}).get("status") if isinstance(evidence_source_summary.get("risk_hard_limits"), dict) else None),
+        },
+    }
+    return out
+
+
+def _shrink_per_trader_team_seat_feedback(v: Any) -> dict[str, Any] | None:
+    if not isinstance(v, dict) or not v:
+        return None
+    out: dict[str, Any] = {}
+    for trader_key, node in v.items():
+        trader_name = str(trader_key or "").strip()
+        if not trader_name or trader_name == "data_manager" or not isinstance(node, dict):
+            continue
+        feedback = node.get("team_seat_budget_feedback") if isinstance(node.get("team_seat_budget_feedback"), dict) else {}
+        if not feedback:
+            continue
+        evidence = feedback.get("evidence_source_summary") if isinstance(feedback.get("evidence_source_summary"), dict) else {}
+        out[trader_name] = {
+            "status": feedback.get("status"),
+            "constraints_applied": list(feedback.get("constraints_applied") or [])[:5],
+            "deployable_cash": feedback.get("deployable_cash"),
+            "current_position_count": int(feedback.get("current_position_count") or 0),
+            "performance_evidence_status": feedback.get("performance_evidence_status"),
+            "performance_available_horizons": [int(x) for x in (feedback.get("performance_available_horizons") or []) if str(x)],
+            "evidence_source_summary": {
+                "seat_ledger_status": evidence.get("seat_ledger_status"),
+                "account_exposure_status": evidence.get("account_exposure_status"),
+                "performance_evidence_status": evidence.get("performance_evidence_status"),
+                "risk_hard_limits_status": evidence.get("risk_hard_limits_status"),
+            },
+        }
+    return out or None
 
 
 def _build_window_end_plan_diagnostics_snapshot(
@@ -242,6 +704,30 @@ def _build_window_end_plan_diagnostics_snapshot(
         eo = _shrink_executable_orders(diag.get("executable_orders"))
         if eo is not None:
             kept_diag["executable_orders"] = eo
+        explicit_sell_summary = _build_explicit_sell_summary_from_plan_payload(payload)
+        if explicit_sell_summary is not None:
+            kept_diag["explicit_sell_summary"] = explicit_sell_summary
+        reduce_summary = _build_reduce_summary_from_plan_payload(payload)
+        if reduce_summary is not None:
+            kept_diag["reduce_summary"] = reduce_summary
+        order_policy_scope_summary = _build_order_policy_scope_summary_from_plan_payload(payload)
+        if order_policy_scope_summary is not None:
+            kept_diag["order_policy_scope_summary"] = order_policy_scope_summary
+        trader_diag = diag.get("trader") if isinstance(diag.get("trader"), dict) else {}
+        seat_state_action_summary = _shrink_seat_state_action_summary(
+            trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else None
+        )
+        if seat_state_action_summary is not None:
+            kept_diag["trader"] = {"seat_state_action_summary": seat_state_action_summary}
+        tae = _shrink_team_account_exposure(diag.get("team_account_exposure"))
+        if tae is not None:
+            kept_diag["team_account_exposure_summary"] = tae
+        tsb = _shrink_team_seat_budget(diag.get("team_seat_budget"))
+        if tsb is not None:
+            kept_diag["team_seat_budget_summary"] = tsb
+        ptf = _shrink_per_trader_team_seat_feedback(diag.get("per_trader"))
+        if ptf is not None:
+            kept_diag["per_trader_team_seat_feedback_summary"] = ptf
         for k in ("data_freshness", "market_env", "risk_recommendations", "position_budget"):
             v = diag.get(k)
             if isinstance(v, dict) and v:
@@ -456,16 +942,16 @@ def _governed_plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -
     return dirname / f"trading_plan_governed_{trader_type}.json"
 
 
-def _autogen_preview_plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
-    """Shadow lane: AutoGen champions preview plan (signals-only).
+def _held_add_experiment_plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
+    """Explorer C2 lane: optional minimal held_add experiment plan (signals-only).
 
     Contract: this file may be missing; missing MUST be treated as insufficient data,
-    and the offline-eval report must not fabricate metrics.
+    and the offline-eval report must not fabricate held_add experiment metrics.
     """
     dirname = plan_root / as_of.isoformat()
     if trader_type == "default":
-        return dirname / "trading_plan_autogen_preview_default.json"
-    return dirname / f"trading_plan_autogen_preview_{trader_type}.json"
+        return dirname / "trading_plan_held_add_experiment_default.json"
+    return dirname / f"trading_plan_held_add_experiment_{trader_type}.json"
 
 
 def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
@@ -873,233 +1359,25 @@ def _signals_summary_for_window(signals_by_date: dict[str, list[dict[str, Any]]]
 
 def _extract_execution_diagnostics(
     *,
-    result: dict[str, Any],
+    result: Any,
     signals_by_date: dict[str, list[dict[str, Any]]],
     window_end: str,
 ) -> dict[str, Any]:
-    """Extract execution diagnostics from engine output + input signals (facts-only)."""
-    portfolio_history = result.get("portfolio_history")
-    portfolio_days = int(len(portfolio_history)) if isinstance(portfolio_history, list) else 0
+    """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
+    from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_execution_diagnostics import (
+        extract_execution_diagnostics as _impl,
+    )
 
-    trade_history = result.get("trade_history")
-    trade_count = int(len(trade_history)) if isinstance(trade_history, list) else 0
+    # Backward compatible: allow callers to pass EvaluationResult (UnifiedTrainingEvaluator output).
+    if not isinstance(result, dict):
+        ef = _extract_engine_facts(result)
+        result = {
+            "portfolio_history": getattr(result, "portfolio_history", []) or [],
+            "trade_history": getattr(result, "trade_history", []) or [],
+            "order_history": ef.get("order_history") or [],
+        }
 
-    # Orders (attempts + rejections) are crucial for "tradeability" evidence.
-    order_history = result.get("order_history")
-    orders_total = int(len(order_history)) if isinstance(order_history, list) else 0
-    orders_filled = 0
-    orders_partial = 0
-    orders_rejected = 0
-    cash_constrained_partial = 0
-    rejection_reason_counts: dict[str, int] = {}
-    rejected_sample: list[dict[str, Any]] = []
-
-    if isinstance(order_history, list):
-        for row in order_history:
-            if not isinstance(row, dict):
-                continue
-            status = str(row.get("status") or "").upper()
-            if status == "REJECTED":
-                orders_rejected += 1
-                tags = row.get("tags") if isinstance(row.get("tags"), dict) else {}
-                reason = str(tags.get("rejection_reason") or "unknown").strip() or "unknown"
-                rejection_reason_counts[reason] = int(rejection_reason_counts.get(reason, 0)) + 1
-                if len(rejected_sample) < 5:
-                    rejected_sample.append(
-                        {
-                            "asset_id": row.get("asset_id"),
-                            "side": row.get("side"),
-                            "quantity": row.get("quantity"),
-                            "limit_price": row.get("limit_price"),
-                            "reason": reason,
-                        }
-                    )
-            elif status == "PARTIALLY_FILLED":
-                orders_partial += 1
-            elif status == "FILLED":
-                orders_filled += 1
-
-            tags = row.get("tags") if isinstance(row.get("tags"), dict) else {}
-            if bool(tags.get("cash_constrained_partial_fill")):
-                cash_constrained_partial += 1
-
-    # Trade cost/turnover evidence (computed from executed trades).
-    buy_trades = 0
-    sell_trades = 0
-    turnover = 0.0
-    fee_total = 0.0
-    slippage_cost_abs = 0.0
-    if isinstance(trade_history, list):
-        for row in trade_history:
-            if not isinstance(row, dict):
-                continue
-            side = str(row.get("action") or row.get("side") or "").lower()
-            if side == "buy":
-                buy_trades += 1
-            elif side == "sell":
-                sell_trades += 1
-            try:
-                qty = float(row.get("executed_quantity") or 0.0)
-                px = float(row.get("executed_price") or 0.0)
-                turnover += abs(qty * px)
-            except Exception:
-                pass
-            try:
-                fee_total += float(row.get("fees") or 0.0)
-            except Exception:
-                pass
-            try:
-                slip = float(row.get("slippage") or 0.0)
-                qty = float(row.get("executed_quantity") or 0.0)
-                slippage_cost_abs += abs(slip) * abs(qty)
-            except Exception:
-                pass
-
-    trade_days: set[str] = set()
-    if isinstance(trade_history, list):
-        for row in trade_history:
-            if not isinstance(row, dict):
-                continue
-            ts = row.get("execution_time") or row.get("timestamp") or row.get("ts")
-            if ts is None:
-                continue
-            # best-effort: ISO string -> YYYY-MM-DD
-            day = str(ts)[:10]
-            if len(day) == 10:
-                trade_days.add(day)
-
-    trade_days_count = int(len(trade_days))
-    idle_days = int(max(0, portfolio_days - trade_days_count))
-
-    last_day_signals = signals_by_date.get(str(window_end), [])
-
-    # Cash utilization (execution-derived, facts-only).
-    cash_ratios: list[float] = []
-    holdings_counts: list[int] = []
-    if isinstance(portfolio_history, list):
-        for row in portfolio_history:
-            if not isinstance(row, dict):
-                continue
-            try:
-                pv = float(row.get("portfolio_value") or 0.0)
-            except Exception:
-                pv = 0.0
-            try:
-                cash = float(row.get("cash") or 0.0)
-            except Exception:
-                cash = 0.0
-            if pv > 0.0:
-                cr = float(cash / pv)
-                if cr < 0.0:
-                    cr = 0.0
-                if cr > 1.0:
-                    cr = 1.0
-                cash_ratios.append(float(cr))
-
-            pos = row.get("positions")
-            if isinstance(pos, dict):
-                cnt = 0
-                for _sym, v in pos.items():
-                    try:
-                        vv = float(v or 0.0)
-                    except Exception:
-                        vv = 0.0
-                    if vv > 0.0:
-                        cnt += 1
-                holdings_counts.append(int(cnt))
-
-    def _avg(xs: list[float]) -> float | None:
-        if not xs:
-            return None
-        return float(sum(xs) / float(len(xs)))
-
-    def _avg_int(xs: list[int]) -> float | None:
-        if not xs:
-            return None
-        return float(sum(int(x) for x in xs) / float(len(xs)))
-
-    avg_cr = _avg(cash_ratios)
-    cash_util = {
-        "avg_cash_ratio": avg_cr,
-        "min_cash_ratio": float(min(cash_ratios)) if cash_ratios else None,
-        "max_cash_ratio": float(max(cash_ratios)) if cash_ratios else None,
-        "avg_invested_ratio": (1.0 - float(avg_cr)) if avg_cr is not None else None,
-        "avg_holdings_count": _avg_int(holdings_counts),
-        "max_holdings_count": int(max(holdings_counts)) if holdings_counts else None,
-        "facts_only": True,
-    }
-
-    # Human-readable hints (facts-only, avoid guessing).
-    hints: list[str] = []
-    sw = _signals_summary_for_window(signals_by_date)
-    try:
-        days_total = int(sw.get("days_total") or 0)
-        days_any = int(sw.get("days_with_any_signal") or 0)
-    except Exception:
-        days_total, days_any = 0, 0
-    try:
-        avg_sum_w = float(sw.get("avg_sum_target_position") or 0.0)
-    except Exception:
-        avg_sum_w = 0.0
-
-    if days_total > 0 and days_any < int(days_total * 0.6):
-        hints.append(
-            f"信号稀疏：窗口内有信号的交易日={days_any}/{days_total}。若长期如此，资金会自然闲置（不是执行层问题）。"
-        )
-    if avg_sum_w < 0.30:
-        hints.append(
-            f"计划明显轻仓/空仓：平均目标总仓位≈{avg_sum_w:.3f}（<0.30）。"
-            "这在熊市/高风险/缺好标的时可能是正确行为；若你期望更满仓，需要提升信号覆盖或放宽风控/现金目标。"
-        )
-    elif avg_sum_w < 0.80:
-        hints.append(
-            f"计划偏轻仓：平均目标总仓位≈{avg_sum_w:.3f}（<0.80）。"
-            "若现金占比偏高，常见原因是“计划信号总和不足/权重被剪裁/候选不足”。"
-        )
-    if int(orders_rejected) > 0:
-        hints.append(
-            f"存在订单拒绝：rejected={orders_rejected}（可查看 rejection_reasons/rejected_sample 判断是否为手数/最小成交额/缺数据等）。"
-        )
-    if isinstance(avg_cr, float) and avg_cr > 0.40:
-        # Avoid implying "cash is wrong": only flag as an efficiency issue when the plan intends to be invested.
-        if float(avg_sum_w) >= 0.60:
-            hints.append(
-                f"资金使用效率偏低：平均现金占比≈{avg_cr:.2%}，但计划目标总仓位不低（avg≈{avg_sum_w:.3f}）。"
-                "这更像执行层未能达到计划（常见原因：订单拒绝/成交限制/风控上限）。"
-            )
-        else:
-            hints.append(
-                f"现金占比偏高：平均现金占比≈{avg_cr:.2%}。"
-                "这更可能是“计划本身轻仓/空仓”的结果（不必然是问题）。"
-            )
-
-    return {
-        "portfolio_days": portfolio_days,
-        "trade_count": trade_count,
-        "trade_days": trade_days_count,
-        "idle_days": idle_days,
-        "orders": {
-            "total": int(orders_total),
-            "filled": int(orders_filled),
-            "partially_filled": int(orders_partial),
-            "rejected": int(orders_rejected),
-            "cash_constrained_partial_fill": int(cash_constrained_partial),
-            "rejection_reasons": dict(sorted(rejection_reason_counts.items(), key=lambda kv: kv[1], reverse=True)),
-            "rejected_sample": list(rejected_sample),
-        },
-        "cost": {
-            "turnover": float(turnover),
-            "fees_total": float(fee_total),
-            "slippage_cost_abs": float(slippage_cost_abs),
-            "buy_trades": int(buy_trades),
-            "sell_trades": int(sell_trades),
-        },
-        "signals_window": dict(sw),
-        "signals_last_day": _signals_summary_for_day(list(last_day_signals) if isinstance(last_day_signals, list) else []),
-        "cash_utilization": cash_util,
-        "hints": list(hints),
-        "facts_only": True,
-    }
+    return _impl(result=result, signals_by_date=signals_by_date, window_end=window_end)
 
 
 def _extract_signals_list(plan_payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1152,6 +1430,149 @@ def _signals_to_engine_format(signals_list: list[dict[str, Any]]) -> list[dict[s
             continue
         out.append({"symbol": sym, "target_position": w})
     return out
+
+
+def _build_signal_owner_snapshots(
+    *,
+    raw_signals_by_date: dict[str, list[dict[str, Any]]],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    state: dict[str, dict[str, Any]] = {}
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for day in sorted(str(k) for k in (raw_signals_by_date or {}).keys() if str(k)):
+        rows = raw_signals_by_date.get(day) if isinstance(raw_signals_by_date.get(day), list) else []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            sym = str(row.get("symbol") or "").strip()
+            if not sym:
+                continue
+            owner_trader = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
+            seat_id = str(row.get("seat_id") or owner_trader or "").strip()
+            if not owner_trader and not seat_id:
+                continue
+            meta: dict[str, Any] = {
+                "owner_trader": str(owner_trader or seat_id),
+                "seat_id": str(seat_id or owner_trader),
+            }
+            policy_scope = str(row.get("policy_scope") or "").strip()
+            override_reason = str(row.get("override_reason") or "").strip()
+            if policy_scope:
+                meta["policy_scope"] = policy_scope
+            if override_reason:
+                meta["override_reason"] = override_reason
+            state[sym] = meta
+        out[day] = {sym: dict(meta) for sym, meta in state.items()}
+    return out
+
+
+def _append_paper_trade_fills_to_account_ledger(
+    *,
+    trade_history: list[dict[str, Any]],
+    owner_snapshots_by_date: dict[str, dict[str, dict[str, Any]]],
+    trader_type: str,
+    epoch: dict[str, Any] | None = None,
+    ledger_paths: Any | None = None,
+) -> dict[str, Any]:
+    try:
+        from zservices.accounting.account_ledger import AccountLedger
+    except Exception as exc:  # pragma: no cover
+        return {"status": "error", "reason": f"account_ledger_import_error:{exc}"}
+
+    ledger = AccountLedger(paths=ledger_paths)
+    try:
+        existing_ids = {str(ev.get("event_id") or "") for ev in ledger.load_events() if isinstance(ev, dict)}
+    except Exception:
+        existing_ids = set()
+
+    epoch_id = str((epoch or {}).get("epoch_id") or "legacy")
+    appended = 0
+    skipped_existing = 0
+    invalid_rows = 0
+    seen_occurrence: dict[str, int] = {}
+
+    for row in trade_history or []:
+        if not isinstance(row, dict):
+            invalid_rows += 1
+            continue
+        symbol = str(row.get("asset_id") or row.get("symbol") or "").strip()
+        side = str(row.get("action") or row.get("side") or "").strip().lower()
+        event_time = str(row.get("execution_time") or row.get("timestamp") or "").strip()
+        try:
+            quantity = float(row.get("executed_quantity") or row.get("quantity") or 0.0)
+            price = float(row.get("executed_price") or row.get("price") or 0.0)
+        except Exception:
+            invalid_rows += 1
+            continue
+        if not symbol or side not in {"buy", "sell"} or not event_time or quantity <= 0.0 or price <= 0.0:
+            invalid_rows += 1
+            continue
+
+        trade_day = event_time[:10]
+        owner_meta = (owner_snapshots_by_date.get(trade_day) or {}).get(symbol) if isinstance(owner_snapshots_by_date.get(trade_day), dict) else None
+        owner_trader = str((owner_meta or {}).get("owner_trader") or trader_type or "legacy_unassigned")
+        seat_id = str((owner_meta or {}).get("seat_id") or owner_trader or "legacy_unassigned")
+        policy_scope = str((owner_meta or {}).get("policy_scope") or "seat").strip() or "seat"
+        override_reason = str((owner_meta or {}).get("override_reason") or "").strip()
+
+        signature = "|".join([
+            epoch_id,
+            str(trader_type),
+            str(trade_day),
+            str(event_time),
+            str(symbol),
+            str(side),
+            f"{float(quantity):.8f}",
+            f"{float(price):.8f}",
+        ])
+        occ = int(seen_occurrence.get(signature, 0)) + 1
+        seen_occurrence[signature] = occ
+        event_id = "paper_fill:" + hashlib.sha1(f"{signature}|{occ}".encode("utf-8")).hexdigest()[:24]
+        if event_id in existing_ids:
+            skipped_existing += 1
+            continue
+
+        fees_total = row.get("fees")
+        if fees_total is None:
+            fees_total = row.get("fee")
+        payload: dict[str, Any] = {
+            "symbol": symbol,
+            "side": side,
+            "quantity": float(quantity),
+            "price": float(price),
+            "owner_trader": owner_trader,
+            "seat_id": seat_id,
+            "policy_scope": policy_scope,
+            "source": "paper_trading_replay",
+            "source_trader_type": str(trader_type),
+            "source_epoch_id": epoch_id,
+        }
+        try:
+            payload["fees_total"] = float(fees_total or 0.0)
+        except Exception:
+            payload["fees_total"] = 0.0
+        if override_reason:
+            payload["override_reason"] = override_reason
+
+        ledger.append_event(
+            {
+                "event_id": event_id,
+                "event_time": event_time,
+                "type": "fill",
+                "payload": payload,
+            }
+        )
+        existing_ids.add(event_id)
+        appended += 1
+
+    return {
+        "status": "ok",
+        "epoch_id": epoch_id,
+        "trader_type": str(trader_type),
+        "appended": int(appended),
+        "skipped_existing": int(skipped_existing),
+        "invalid_rows": int(invalid_rows),
+        "facts_only": True,
+    }
 
 
 def _dedup_keep_order(items: Iterable[str]) -> list[str]:
@@ -1566,574 +1987,18 @@ def generate_paper_trading_last_report(
     retention_days: int = 90,
     write: bool = True,
 ) -> dict[str, Any]:
-    """Generate paper_trading replay artifacts from trading plans (monitoring-only).
-
-    This is a *local SSOT only* replay:
-    - input: recorded trading_plan signals (per day)
-    - execution: RealDailyBacktestEngine (T+1 open) -> PaperTradingVenue
-    - valuation: close (stable default for UI metrics)
-
-    Output:
-    - runtime_data/paper_trading_last.json (+ history)
-    """
-    plan_root_path = Path(plan_root)
-    days = _list_plan_days(plan_root_path)
-    if window_end is not None:
-        wed = _try_parse_iso_date(window_end)
-        if wed is None:
-            return {
-                "generated_at": _utc_now_iso(),
-                "status": "error",
-                "reasons": ["invalid_window_end"],
-                "inputs": {"plan_root": str(plan_root_path).replace("\\", "/"), "window_end": str(window_end)},
-            }
-        window_end_day = wed
-    else:
-        if not days:
-            return {
-                "generated_at": _utc_now_iso(),
-                "status": "no_data",
-                "reasons": ["no_plan_days"],
-                "inputs": {"plan_root": str(plan_root_path).replace("\\", "/")},
-            }
-        window_end_day = days[-1]
-
-    window_end = window_end_day.isoformat()
-
-    hz = int(horizon)
-    if hz <= 0:
-        hz = 60
-
-    # Resolve cost model and initial capital from SSOT config (consistent defaults).
-    from config.unified_config_v2 import get_backtest_config
-
-    bt = get_backtest_config()
-    cost = _resolve_cost_model_for_report(
-        plan_root=plan_root_path,
-        window_end_day=window_end_day,
-        commission=None,
-        slippage=None,
+    """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
+    from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_report_generators import (
+        generate_paper_trading_last_report as _impl,
     )
 
-    engine = RealDailyBacktestEngine()
-    run_id = uuid.uuid4().hex[:12]
-    generated_at = _utc_now_iso()
-
-    out: dict[str, Any] = {
-        "run_id": run_id,
-        "generated_at": generated_at,
-        "status": "no_data",
-        "reasons": [],
-        "window_end": window_end,
-        "inputs": {
-            "plan_root": str(plan_root_path).replace("\\", "/"),
-            "trader_type": str(trader_type),
-            "horizon": int(hz),
-            "initial_capital": float(getattr(bt, "initial_capital", 0.0) or 0.0),
-            "commission": float(cost.commission),
-            "slippage": float(cost.slippage),
-            "cost_model_source": str(cost.source),
-        },
-        "result": {},
-    }
-
-    # Use calendar service when possible to avoid weekend gaps; fallback to directories.
-    trading_days: list[str] = []
-    calendar_meta: dict[str, Any] = {}
-    try:
-        cal = get_calendar_service()
-        start_guess = (window_end_day - timedelta(days=400)).isoformat()
-        cal_result = cal.get_trading_days(start_date=start_guess, end_date=window_end)
-        calendar_meta = {
-            "source": getattr(cal_result.source, "value", str(cal_result.source)),
-            "cache_hit": bool(cal_result.cache_hit),
-            "error_message": cal_result.error_message,
-        }
-        if isinstance(cal_result.trading_days, list) and cal_result.trading_days:
-            trading_days = [str(x) for x in cal_result.trading_days if str(x)]
-    except Exception as exc:  # pragma: no cover
-        calendar_meta = {"error": str(exc)}
-        trading_days = []
-
-    if not trading_days:
-        trading_days = [d.isoformat() for d in days] or [str(window_end)]
-        calendar_meta.setdefault("fallback", "directory_days")
-
-    out["calendar"] = calendar_meta
-
-    days2 = [d for d in trading_days if d <= window_end]
-    if not days2:
-        out["reasons"].append("calendar_empty_for_window_end")
-        return out
-    days2 = days2[-hz:] if len(days2) > hz else list(days2)
-
-    # If the system has fewer plan-day directories than the requested horizon,
-    # fall back to plan-day window to avoid "pre-system-start" cash dilution.
-    # We keep calendar_meta for observability, but the effective evaluation window becomes plan-based.
-    plan_days_iso = [d.isoformat() for d in days if d.isoformat() <= window_end]
-    if plan_days_iso and len(plan_days_iso) < hz:
-        out["inputs"]["window_mode"] = "plan_days_fallback"
-        out["inputs"]["plan_days_available"] = int(len(plan_days_iso))
-        out["inputs"]["calendar_days_available"] = int(len(days2))
-        if isinstance(out.get("calendar"), dict):
-            out["calendar"]["effective_window_mode"] = "plan_days_fallback"
-        days2 = list(plan_days_iso)
-    else:
-        out["inputs"]["window_mode"] = "calendar_trading_days"
-
-    window_start = days2[0]
-    window_end2 = days2[-1]
-    out["window_start"] = window_start
-    out["window_end"] = window_end2
-
-    # Apply epoch reset marker (facts-only): start the replay from reset_day with a new initial capital.
-    epoch = _load_account_epoch()
-    reset_day = _resolve_epoch_reset_day(epoch)
-    if reset_day:
-        if reset_day > window_end2:
-            out["status"] = "no_data"
-            out["reasons"].append("epoch_reset_after_window_end")
-            out["epoch"] = {"epoch_id": epoch.get("epoch_id"), "reset_day": reset_day}
-            return out
-        days2 = [d for d in days2 if d >= reset_day]
-        if not days2:
-            out["status"] = "no_data"
-            out["reasons"].append("epoch_window_empty_after_reset")
-            out["epoch"] = {"epoch_id": epoch.get("epoch_id"), "reset_day": reset_day}
-            return out
-        window_start = days2[0]
-        out["window_start"] = window_start
-        out["epoch"] = {"epoch_id": epoch.get("epoch_id"), "reset_day": reset_day}
-        try:
-            ic = float(epoch.get("initial_capital") or 0.0)
-        except Exception:
-            ic = 0.0
-        if ic > 0.0:
-            out["inputs"]["initial_capital"] = float(ic)
-
-    # Build signals_by_date and universe from recorded plan files.
-    #
-    # Important monitoring semantics:
-    # - Missing plan file != "all cash" in reality. Most operators would keep holdings if no new plan is generated.
-    # - For monitoring correctness, we carry-forward the most recent available plan signals on missing days.
-    # - We still record missing_days as a *decision-chain gap* (needs operator action), and expose coverage stats.
-    signals_by_date: dict[str, list[dict[str, Any]]] = {}
-    uni_syms: list[str] = []
-    missing_days: list[str] = []
-    carried_forward_days: list[str] = []
-    # Track symbols across the effective window so we can express "dropped" targets as 0.0
-    # and allow the replay engine to generate sell orders. Without this, holdings can only grow
-    # because absent symbols would never be sold (signals are target positions, not buy-only hints).
-    tracked_symbols: set[str] = set()
-    last_known_signals: list[dict[str, Any]] | None = None
-    for d in days2:
-        p = _plan_path_for(plan_root=plan_root_path, as_of=date.fromisoformat(d), trader_type=str(trader_type))
-        payload = _try_read_json_dict(p)
-        if payload is None:
-            missing_days.append(d)
-            # Carry-forward the last known plan signals (monitoring-friendly); if none, stay cash-only.
-            if last_known_signals is not None:
-                signals_by_date[d] = list(last_known_signals)
-                carried_forward_days.append(d)
-                uni_syms.extend([str(x.get("symbol") or "") for x in last_known_signals])
-            else:
-                signals_by_date[d] = []
-            continue
-        sig_list = _extract_signals_list(payload)
-        s_engine = _signals_to_engine_format(sig_list)
-        full_signals, tracked_symbols = _expand_replay_signals_with_zero_targets(
-            engine_signals=s_engine,
-            tracked_symbols=tracked_symbols,
-        )
-        signals_by_date[d] = full_signals
-        uni_syms.extend([str(x.get("symbol") or "") for x in full_signals])
-        last_known_signals = list(full_signals)
-
-    universe = _dedup_keep_order([s for s in uni_syms if s])
-    out["missing_days"] = list(missing_days)
-    # Plan coverage (facts-only): missing_days here means missing *plan files*,
-    # not missing market data. This is critical for interpreting metrics.
-    expected_days = int(len(days2))
-    missing_cnt = int(len(missing_days))
-    present_days = int(max(0, expected_days - missing_cnt))
-    out["plan_days_expected"] = expected_days
-    out["plan_days_present"] = present_days
-    out["plan_missing_days_count"] = missing_cnt
-    out["plan_coverage_ratio"] = (
-        float(present_days) / float(expected_days) if expected_days > 0 else 0.0
-    )
-    out["universe"] = universe
-    out["universe_size"] = int(len(universe))
-    if not universe:
-        # Cash-only report: still useful as an account SSOT (e.g., right after reset).
-        cash_events_by_date = _load_cash_events_by_date(start_date=str(window_start), end_date=str(window_end2))
-        cash = float(out["inputs"].get("initial_capital") or 0.0)
-        portfolio_history: list[dict[str, Any]] = []
-        prev_value: float | None = None
-        daily_returns: list[float] = []
-        for d in days2:
-            for ev in cash_events_by_date.get(d, []) if cash_events_by_date else []:
-                typ = str(ev.get("type") or "").strip().lower()
-                amt = float(ev.get("amount") or 0.0)
-                if amt <= 0.0:
-                    continue
-                cash = cash + amt if typ == "deposit" else cash - amt
-            value_dt = float(cash)
-            if prev_value is not None and prev_value > 0.0:
-                daily_returns.append((value_dt / prev_value) - 1.0)
-            prev_value = value_dt
-            portfolio_history.append(
-                {
-                    "date": str(d),
-                    "timestamp": f"{d}T15:00:00",
-                    "portfolio_value": float(value_dt),
-                    "cash": float(cash),
-                    "positions": {},
-                }
-            )
-        res = {
-            "start_date": str(window_start),
-            "end_date": str(window_end2),
-            "daily_returns": daily_returns,
-            "portfolio_history": portfolio_history,
-            "trade_history": [],
-            "order_history": [],
-            "cash_events_applied": [
-                {"date": k, "events": v} for k, v in sorted(cash_events_by_date.items())
-            ]
-            if cash_events_by_date
-            else [],
-        }
-        out["status"] = "ok"
-        out["result"] = {
-            "raw": {k: res.get(k) for k in ["start_date", "end_date", "daily_returns"]},
-            "metrics_basic": compute_basic_metrics(res),
-            "metrics_periodic": _compute_periodic_return_summaries_from_portfolio_history(portfolio_history),
-            "portfolio_history": portfolio_history,
-            "trade_history": [],
-            "order_history": [],
-            "facts_only": True,
-        }
-        if write:
-            _cleanup_paper_history(retention_days=int(retention_days))
-            _safe_write_json(PAPER_OUT_LAST, out)
-            PAPER_OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
-            hist_path = PAPER_OUT_HIST_DIR / f"{window_end}_{run_id}_paper_trading.json"
-            _safe_write_json(hist_path, out)
-            out.setdefault("artifacts", {})
-            if isinstance(out["artifacts"], dict):
-                out["artifacts"]["last"] = str(PAPER_OUT_LAST).replace("\\", "/")
-                out["artifacts"]["history"] = str(hist_path).replace("\\", "/")
-        return out
-
-    # Optional pre-filter: drop symbols that do not fully cover the trading calendar
-    # for the evaluation window. This keeps the report usable in the presence of
-    # partial local data, while still being explicit (status=partial_data).
-    #
-    # Important: we do NOT silently fill gaps; dropped symbols are recorded in SSOT.
-    dropped: list[dict[str, Any]] = []
-    try:
-        from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
-        from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-
-        ctx = {"engine": "paper_trading_replay", "universe_size": int(len(universe))}
-        cal_days = ensure_trading_calendar_ready(
-            start_date=str(window_start),
-            end_date=str(window_end2),
-            context=ctx,
-        )
-        cal_set = set(str(x) for x in cal_days)
-
-        mgr = get_local_unified_data_manager()
-        kept: set[str] = set(str(s) for s in universe)
-        for sym in list(universe):
-            try:
-                df = mgr.get_stock_data(symbol=str(sym), start_date=str(window_start), end_date=str(window_end2))
-            except Exception:
-                df = None
-            if df is None or not isinstance(df, pd.DataFrame) or df.empty:
-                kept.discard(str(sym))
-                dropped.append({"symbol": str(sym), "reason": "market_data_missing"})
-                continue
-
-            d = df.copy()
-            if "date" in d.columns:
-                d["date"] = pd.to_datetime(d["date"], errors="coerce")
-                d = d.dropna(subset=["date"]).set_index("date")
-            elif "trade_date" in d.columns:
-                d["trade_date"] = pd.to_datetime(d["trade_date"], errors="coerce")
-                d = d.dropna(subset=["trade_date"]).set_index("trade_date")
-            elif not isinstance(d.index, pd.DatetimeIndex):
-                kept.discard(str(sym))
-                dropped.append({"symbol": str(sym), "reason": "missing_date_index"})
-                continue
-
-            try:
-                d.index = pd.to_datetime(d.index, errors="coerce").normalize()
-                d = d[~d.index.isna()]
-            except Exception:
-                pass
-
-            available = {x.strftime("%Y-%m-%d") for x in d.index.to_list()}
-            missing = sorted([x for x in cal_set if x not in available])
-            if missing:
-                kept.discard(str(sym))
-                dropped.append(
-                    {
-                        "symbol": str(sym),
-                        "reason": "market_data_missing_trading_days",
-                        "missing_count": int(len(missing)),
-                        "missing_sample": missing[:10],
-                    }
-                )
-
-        if dropped:
-            out["universe_dropped"] = list(dropped)
-            out["universe_dropped_count"] = int(len(dropped))
-
-            # Filter signals and universe.
-            for k, sigs in list(signals_by_date.items()):
-                if not isinstance(sigs, list) or not sigs:
-                    continue
-                signals_by_date[k] = [row for row in sigs if str(row.get("symbol") or "") in kept]
-
-            universe = [s for s in universe if str(s) in kept]
-            out["universe"] = universe
-            out["universe_size"] = int(len(universe))
-            if not universe:
-                out["reasons"].append("universe_empty_after_drop_missing_data")
-                return out
-    except Exception as exc:
-        # Best-effort: do not block report generation due to filter issues;
-        # the engine will fail-fast later if needed.
-        out["universe_filter_error"] = str(exc)
-
-    cfg = EvaluationConfig(
-        evaluator_type=EvaluatorType.BACKTEST,
-        evaluation_mode=EvaluationMode.PAPER_TRADING,
-        symbol=universe[0],
-        start_date=window_start,
-        end_date=window_end2,
-        initial_capital=float(out["inputs"].get("initial_capital") or 0.0),
-        commission=float(cost.commission),
-        slippage=float(cost.slippage),
-        evaluator_specific_config={
-            "universe": universe,
-            "cash_events_by_date": _load_cash_events_by_date(
-                start_date=str(window_start),
-                end_date=str(window_end2),
-            ),
-        },
-        metadata={
-            "source": "zservices.trading.trading_plan_offline_evaluation_service",
-            "purpose": "paper_trading_monitoring_only",
-            "trader_type": str(trader_type),
-            "horizon": int(hz),
-            "universe_size": int(len(universe)),
-            "valuation": "close",
-        },
-    )
-
-    try:
-        from zinfra.utils.offline_mode import enforce_offline_env
-
-        with enforce_offline_env(reason="paper_trading_replay", enabled=True):
-            res = engine.run_backtest(
-                cfg,
-                strategy_instance=ReplaySignalsStrategy(signals_by_date=signals_by_date, name="PaperTradingReplay"),
-            )
-    except Exception as exc:
-        out["status"] = "error"
-        # Make data readiness errors actionable (facts-only).
-        try:
-            from zservices.preflight.data_readiness_service import DataReadinessError
-
-            if isinstance(exc, DataReadinessError):
-                out["reasons"].append(f"data_readiness:{exc.issue.code}")
-                out["data_readiness_issue"] = {
-                    "code": str(exc.issue.code),
-                    "message": str(exc.issue.message),
-                    "details": dict(exc.issue.details or {}),
-                }
-            else:
-                out["reasons"].append(f"paper_trading_error:{exc}")
-        except Exception:
-            out["reasons"].append(f"paper_trading_error:{exc}")
-
-        out["result"] = {"metrics": {"success": False, "reason": str(exc)}}
-        if write:
-            _cleanup_paper_history(retention_days=int(retention_days))
-            _safe_write_json(PAPER_OUT_LAST, out)
-        return out
-
-    ph = res.get("portfolio_history") if isinstance(res, dict) else None
-    th = res.get("trade_history") if isinstance(res, dict) else None
-    oh = res.get("order_history") if isinstance(res, dict) else None
-
-    portfolio_history = ph if isinstance(ph, list) else []
-    trade_history = th if isinstance(th, list) else []
-    order_history = oh if isinstance(oh, list) else []
-
-    out["status"] = "partial_data" if dropped else "ok"
-    out["result"] = {
-        "raw": {k: res.get(k) for k in ["start_date", "end_date", "daily_returns"]} if isinstance(res, dict) else {},
-        "metrics_basic": compute_basic_metrics(res if isinstance(res, dict) else {}),
-        "metrics_periodic": _compute_periodic_return_summaries_from_portfolio_history(portfolio_history),
-        "portfolio_history": portfolio_history,
-        "trade_history": trade_history,
-        "order_history": order_history,
-        "facts_only": True,
-    }
-
-    # Add explainable diagnostics for UI (facts-only): why cash is idle, whether signals are sparse,
-    # whether orders were rejected, etc.
-    try:
-        diag = _extract_execution_diagnostics(
-            result=out["result"] if isinstance(out.get("result"), dict) else {},
-            signals_by_date=signals_by_date,
-            window_end=str(window_end2),
-        )
-        if isinstance(diag, dict):
-            diag["plan_coverage"] = {
-                "horizon_requested": int(hz),
-                "window_start": str(window_start),
-                "window_end": str(window_end2),
-                "plan_days_expected": int(expected_days),
-                "plan_days_present": int(present_days),
-                "plan_missing_days_count": int(missing_cnt),
-                "plan_coverage_ratio": float(out.get("plan_coverage_ratio") or 0.0),
-                "missing_days_sample": list(missing_days[:10]),
-                "missing_days_handling": "carry_forward_last_plan",
-                "carried_forward_days_count": int(len(carried_forward_days)),
-                "carried_forward_days_sample": list(carried_forward_days[:10]),
-                "window_mode": str((out.get("inputs") or {}).get("window_mode") or ""),
-                "facts_only": True,
-            }
-            # Attach last-day market/policy context (facts-only) so UI can explain "why light/cash is ok".
-            try:
-                last_plan_path = _plan_path_for(
-                    plan_root=plan_root_path,
-                    as_of=date.fromisoformat(str(window_end2)),
-                    trader_type=str(trader_type),
-                )
-                last_payload = _try_read_json_dict(last_plan_path)
-                if isinstance(last_payload, dict):
-                    last_diag = (
-                        last_payload.get("diagnostics")
-                        if isinstance(last_payload.get("diagnostics"), dict)
-                        else {}
-                    )
-                    me = last_diag.get("market_env") if isinstance(last_diag.get("market_env"), dict) else {}
-                    pol = (
-                        last_diag.get("trading_policy")
-                        if isinstance(last_diag.get("trading_policy"), dict)
-                        else {}
-                    )
-                    budgets = pol.get("budgets") if isinstance(pol.get("budgets"), dict) else {}
-                    diag["plan_context_last_day"] = {
-                        "facts_only": True,
-                        "as_of_date": str(window_end2),
-                        "plan_path": str(last_plan_path).replace("\\", "/"),
-                        "market_env": {
-                            "status": str(me.get("status") or "").strip().lower(),
-                            "environment": me.get("environment"),
-                            "trend_direction": me.get("trend_direction"),
-                            "volatility_state": me.get("volatility_state"),
-                            "confidence": me.get("confidence"),
-                            "risk_level": me.get("risk_level"),
-                            "index_symbol": me.get("index_symbol"),
-                        },
-                        "trading_policy": {
-                            "status": str(pol.get("status") or "").strip().lower(),
-                            "policy_version": pol.get("policy_version"),
-                            "risk_level": pol.get("risk_level"),
-                            "target_cash_ratio": budgets.get("target_cash_ratio"),
-                            "max_daily_turnover_buy": budgets.get("max_daily_turnover_buy"),
-                            "max_daily_turnover_sell": budgets.get("max_daily_turnover_sell"),
-                        },
-                    }
-            except Exception:  # pragma: no cover
-                pass
-            # Make plan coverage actionable: filesystem buckets + scheduler history correlation.
-            try:
-                pc = diag.get("plan_coverage")
-                if isinstance(pc, dict):
-                    pc["fs_diagnostics"] = _build_plan_fs_diagnostics(
-                        plan_root=plan_root_path,
-                        expected_days=list(days2),
-                        trader_type=str(trader_type),
-                    )
-                    try:
-                        from zservices.jobs.data_update_scheduler.defaults import resolve_history_dir
-
-                        hist_dir = Path(resolve_history_dir())
-                        pc["scheduler_history"] = _build_trader_plan_export_history_diagnostics(
-                            history_dir=hist_dir,
-                            expected_days=list(days2),
-                        )
-                    except Exception:  # pragma: no cover
-                        pass
-            except Exception:  # pragma: no cover
-                pass
-
-            # Prepend a clear hint so operators don't misread "missing plan days" as "strategy is idle".
-            hints = diag.get("hints") if isinstance(diag.get("hints"), list) else []
-            if int(missing_cnt) > 0:
-                hints = list(hints)
-                hints.insert(
-                    0,
-                    (
-                        f"计划缺失：{present_days}/{expected_days} 天有落盘计划（缺失 {missing_cnt} 天）。"
-                        "为避免把指标稀释成“默认全现金”，回放在缺计划日会沿用上一交易日计划（如有）。"
-                        "但缺计划本身仍是决策链路缺口：指标可能代表“沿用旧计划”而非最新计划。"
-                        "建议：确保每个交易日都生成 team plan；必要时回填缺失日期的 default 计划文件。"
-                    ),
-                )
-                # If directories exist but default plan is missing, call it out explicitly (operator actionable).
-                try:
-                    pc2 = diag.get("plan_coverage")
-                    fsd = pc2.get("fs_diagnostics") if isinstance(pc2, dict) else None
-                    if isinstance(fsd, dict):
-                        counts = fsd.get("counts") if isinstance(fsd.get("counts"), dict) else {}
-                        missing_file = int(counts.get("missing_plan_file") or 0)
-                        if missing_file > 0:
-                            samples = fsd.get("samples") if isinstance(fsd.get("samples"), dict) else {}
-                            s = samples.get("missing_plan_file") if isinstance(samples.get("missing_plan_file"), list) else []
-                            s2 = "、".join([str(x) for x in s[:5] if str(x)])
-                            hints.insert(
-                                1,
-                                (
-                                    f"存在日期目录但缺少 trading_plan_default.json：{missing_file} 天。"
-                                    "这通常表示旧版本只生成 per-trader 计划文件，team default 计划缺失，导致计划覆盖统计偏低。"
-                                    + (f"样例: {s2}。" if s2 else "")
-                                    + "建议：对这些日期重新执行 TRADER_PLAN_EXPORT 回填 default 计划文件（不改变真实交易语义）。"
-                                ),
-                            )
-                except Exception:  # pragma: no cover
-                    pass
-            diag["hints"] = hints
-        if isinstance(out.get("result"), dict):
-            out["result"]["execution_diagnostics"] = dict(diag)
-    except Exception:  # pragma: no cover
-        pass
-
-    if write:
-        _cleanup_paper_history(retention_days=int(retention_days))
-        _safe_write_json(PAPER_OUT_LAST, out)
-        PAPER_OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
-        hist_path = PAPER_OUT_HIST_DIR / f"{window_end}_{run_id}_paper_trading.json"
-        _safe_write_json(hist_path, out)
-        out.setdefault("artifacts", {})
-        if isinstance(out["artifacts"], dict):
-            out["artifacts"]["last"] = str(PAPER_OUT_LAST).replace("\\", "/")
-            out["artifacts"]["history"] = str(hist_path).replace("\\", "/")
-
-    return out
+    return _impl(plan_root=plan_root, trader_type=trader_type, window_end=window_end, horizon=horizon, retention_days=retention_days, write=write)
 
 
 def generate_trading_plan_offline_evaluation_report(
     *,
     plan_root: str = "reports/trader_plans",
+    window_end: str | None = None,
     trader_types: list[str] | None = None,
     horizons: list[int] | None = None,
     initial_capital: float = 100000.0,
@@ -2143,438 +2008,25 @@ def generate_trading_plan_offline_evaluation_report(
     index_symbol: str | None = "000300.SH",
     retention_days: int = 90,
     write: bool = True,
+    write_last: bool = True,
+    write_history: bool = True,
+    cleanup_history: bool = True,
+    evidence_mode: str | None = None,
 ) -> dict[str, Any]:
-    plan_root_path = Path(plan_root)
-    days = _list_plan_days(plan_root_path)
-    if not days:
-        raise RuntimeError(f"No plan day directories found under: {plan_root_path}")
-
-    window_end_day, window_end_resolution = _resolve_window_end_day_from_plan_dirs(days=days)
-    window_end = window_end_day.isoformat()
-
-    tt = trader_types or ["stable", "trend", "opportunistic", "explorer"]
-    # keep deterministic
-    trader_types_norm = _dedup_keep_order([str(x) for x in tt if str(x)]) or ["default"]
-
-    hz = horizons or [5, 20, 60]
-    horizons_norm = [int(x) for x in hz if int(x) > 0]
-    if not horizons_norm:
-        horizons_norm = [20]
-
-    ew_cfg = equal_weight or EqualWeightConfig()
-
-    engine = RealDailyBacktestEngine()
-    run_id = uuid.uuid4().hex[:12]
-    generated_at = _utc_now_iso()
-    cost = _resolve_cost_model_for_report(
-        plan_root=plan_root_path,
-        window_end_day=window_end_day,
-        commission=commission,
-        slippage=slippage,
+    """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
+    from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_report_generators import (
+        generate_trading_plan_offline_evaluation_report as _impl,
     )
 
-    out: dict[str, Any] = {
-        "run_id": run_id,
-        "generated_at": generated_at,
-        "window_end": window_end,
-        "inputs": {
-            "plan_root": str(plan_root_path).replace("\\", "/"),
-            "available_days": [d.isoformat() for d in days],
-            "window_end_resolution": dict(window_end_resolution),
-        },
-        "config": {
-            "initial_capital": float(initial_capital),
-            "commission": float(cost.commission),
-            "slippage": float(cost.slippage),
-            "cost_model_source": str(cost.source),
-            "execution_snapshot": _build_execution_snapshot(
-                commission=float(cost.commission),
-                slippage=float(cost.slippage),
-            ),
-            "equal_weight": {
-                "target_gross_exposure": float(ew_cfg.target_gross_exposure),
-                "max_position_size": float(ew_cfg.max_position_size),
-            },
-            "horizons": horizons_norm,
-            "trader_types": trader_types_norm,
-            "retention_days": int(retention_days),
-        },
-        "results": {},
-    }
-
-    # Trader evidence snapshot (facts-only): record window_end day's per-trader evidence
-    # for governance and to prevent "invisible mainline" drift. Missing evidence is a
-    # strong signal that offline metrics may not be replayable.
-    missing_evidence: list[str] = []
-    ev_by_trader: dict[str, Any] = {}
-    for tr in trader_types_norm:
-        try:
-            p = _plan_path_for(plan_root=plan_root_path, as_of=window_end_day, trader_type=str(tr))
-            payload = _try_read_json_dict(p)
-            if payload is None:
-                missing_evidence.append(str(tr))
-                continue
-            ev = _extract_trader_evidence(payload)
-            if not isinstance(ev, dict) or not ev:
-                missing_evidence.append(str(tr))
-                continue
-            ev_by_trader[str(tr)] = ev
-        except Exception:
-            missing_evidence.append(str(tr))
-
-    if isinstance(out.get("inputs"), dict):
-        out["inputs"]["trader_evidence_window_end"] = ev_by_trader
-        out["inputs"]["trader_evidence_missing_traders"] = missing_evidence
-        out["inputs"]["trader_evidence_complete"] = bool(not missing_evidence)
-
-        # Plan diagnostics snapshot (facts-only): keep a compact, operator-readable evidence
-        # of exclusions/executable conversion on window_end (helps interpret under-exposure).
-        out["inputs"]["plan_diagnostics_window_end"] = _build_window_end_plan_diagnostics_snapshot(
-            plan_root=plan_root_path,
-            window_end_day=window_end_day,
-            trader_types=trader_types_norm,
-        )
-
-    # calendar: use trading day calendar to avoid holiday drift; fallback to directory days.
-    trading_days: list[str] = []
-    calendar_meta: dict[str, Any] = {}
-    try:
-        cal = get_calendar_service()
-        # ask for more than needed to guarantee coverage
-        start_guess = (window_end_day - timedelta(days=400)).isoformat()
-        cal_result = cal.get_trading_days(start_date=start_guess, end_date=window_end)
-        calendar_meta = {
-            "source": getattr(cal_result.source, "value", str(cal_result.source)),
-            "cache_hit": bool(cal_result.cache_hit),
-            "error_message": cal_result.error_message,
-        }
-        if isinstance(cal_result.trading_days, list) and cal_result.trading_days:
-            trading_days = [str(x) for x in cal_result.trading_days if str(x)]
-    except Exception as exc:  # pragma: no cover
-        calendar_meta = {"error": str(exc)}
-        trading_days = []
-
-    if not trading_days:
-        trading_days = [d.isoformat() for d in days]
-        calendar_meta.setdefault("fallback", "directory_days")
-
-    out["calendar"] = calendar_meta
-
-    for horizon in horizons_norm:
-        # pick last N trading days ending at window_end
-        days2 = [d for d in trading_days if d <= window_end]
-        if not days2:
-            continue
-        days2 = days2[-horizon:] if len(days2) > horizon else list(days2)
-        window_start = days2[0]
-        window_end2 = days2[-1]
-
-        for trader_type in trader_types_norm:
-            key = f"{trader_type}__{horizon}"
-            per: dict[str, Any] = {
-                "trader_type": trader_type,
-                "horizon": int(horizon),
-                "window_start": window_start,
-                "window_end": window_end2,
-                "missing_days": [],
-                # Facts-only plan coverage: missing_days means missing *plan files*
-                # under plan_root, not missing market data.
-                "plan_days_expected": int(len(days2)),
-                "plan_days_present": 0,
-                "plan_missing_days_count": 0,
-                "plan_coverage_ratio": 0.0,
-                "universe": [],
-                "universe_size": 0,
-                "baselines": {},
-                "candidate": {},
-                # Optional governed artifacts replay (cap_factor/position_sizing evidence).
-                "candidate_governed": {},
-                "governed_days_present": 0,
-                # Optional autogen preview replay (shadow lane; signals-only).
-                "candidate_autogen_preview": {},
-                "autogen_preview_days_present": 0,
-            }
-
-            signals_by_date: dict[str, list[dict[str, Any]]] = {}
-            signals_by_date_governed: dict[str, list[dict[str, Any]]] = {}
-            signals_by_date_autogen_preview: dict[str, list[dict[str, Any]]] = {}
-            uni_syms: list[str] = []
-            for d in days2:
-                p = _plan_path_for(plan_root=plan_root_path, as_of=date.fromisoformat(d), trader_type=trader_type)
-                payload = _try_read_json_dict(p)
-                if payload is None:
-                    per["missing_days"].append(d)
-                    signals_by_date[d] = []
-                    signals_by_date_governed[d] = []
-                    signals_by_date_autogen_preview[d] = []
-                    continue
-                sig_list = _extract_signals_list(payload)
-                s_engine = _signals_to_engine_format(sig_list)
-                signals_by_date[d] = s_engine
-                uni_syms.extend([str(x.get("symbol") or "") for x in s_engine])
-
-                gov_payload = _try_read_json_dict(
-                    _governed_plan_path_for(
-                        plan_root=plan_root_path,
-                        as_of=date.fromisoformat(d),
-                        trader_type=trader_type,
-                    )
-                )
-                if gov_payload is None:
-                    signals_by_date_governed[d] = []
-                else:
-                    per["governed_days_present"] = int(per.get("governed_days_present") or 0) + 1
-                    gov_sig_list = _extract_signals_list(gov_payload)
-                    gov_engine = _signals_to_engine_format(gov_sig_list)
-                    signals_by_date_governed[d] = gov_engine
-                    uni_syms.extend([str(x.get("symbol") or "") for x in gov_engine])
-
-                ap_payload = _try_read_json_dict(
-                    _autogen_preview_plan_path_for(
-                        plan_root=plan_root_path,
-                        as_of=date.fromisoformat(d),
-                        trader_type=trader_type,
-                    )
-                )
-                if ap_payload is None:
-                    signals_by_date_autogen_preview[d] = []
-                else:
-                    per["autogen_preview_days_present"] = int(
-                        per.get("autogen_preview_days_present") or 0
-                    ) + 1
-                    ap_sig_list = _extract_signals_list(ap_payload)
-                    ap_engine = _signals_to_engine_format(ap_sig_list)
-                    signals_by_date_autogen_preview[d] = ap_engine
-                    uni_syms.extend([str(x.get("symbol") or "") for x in ap_engine])
-
-            expected_days = int(len(days2))
-            missing_cnt = int(len(per.get("missing_days") or []))
-            present_days = int(max(0, expected_days - missing_cnt))
-            per["plan_days_present"] = present_days
-            per["plan_missing_days_count"] = missing_cnt
-            per["plan_coverage_ratio"] = (
-                float(present_days) / float(expected_days) if expected_days > 0 else 0.0
-            )
-
-            universe = _dedup_keep_order([s for s in uni_syms if s])
-            per["universe_original"] = list(universe)
-
-            # Filter non-tradable symbols for strict calendar alignment.
-            # This avoids a single suspended/missing-bar symbol invalidating the whole window.
-            filtered_universe, dropped = _filter_universe_for_calendar_alignment(
-                universe=universe,
-                window_start=str(window_start),
-                window_end=str(window_end2),
-                context={
-                    "service": "trading_plan_offline_eval",
-                    "trader_type": str(trader_type),
-                    "horizon": int(horizon),
-                },
-            )
-            kept = set(str(s) for s in filtered_universe)
-            if dropped:
-                per["universe_dropped"] = list(dropped)
-                per["universe_dropped_count"] = int(len([x for x in dropped if isinstance(x, dict) and x.get("symbol")]))
-            else:
-                per["universe_dropped"] = []
-                per["universe_dropped_count"] = 0
-            base_n = int(len(universe))
-            drop_n = int(per.get("universe_dropped_count") or 0)
-            per["universe_drop_ratio"] = float(drop_n) / float(max(1, base_n))
-
-            if kept and (signals_by_date or signals_by_date_governed or signals_by_date_autogen_preview):
-                for k_day, sigs in list(signals_by_date.items()):
-                    if not isinstance(sigs, list) or not sigs:
-                        continue
-                    signals_by_date[k_day] = [row for row in sigs if str(row.get("symbol") or "") in kept]
-                for k_day, sigs in list(signals_by_date_governed.items()):
-                    if not isinstance(sigs, list) or not sigs:
-                        continue
-                    signals_by_date_governed[k_day] = [row for row in sigs if str(row.get("symbol") or "") in kept]
-                for k_day, sigs in list(signals_by_date_autogen_preview.items()):
-                    if not isinstance(sigs, list) or not sigs:
-                        continue
-                    signals_by_date_autogen_preview[k_day] = [
-                        row for row in sigs if str(row.get("symbol") or "") in kept
-                    ]
-
-            universe = list(filtered_universe)
-            per["universe"] = universe
-            per["universe_size"] = int(len(universe))
-
-            if not universe:
-                per["baselines"] = {
-                    "cash": {"metrics": {"success": False, "reason": "empty_universe"}},
-                    "equal_weight": {"metrics": {"success": False, "reason": "empty_universe"}},
-                }
-                per["candidate"] = {"metrics": {"success": False, "reason": "empty_universe"}}
-                out["results"][key] = per
-                continue
-
-            cfg = EvaluationConfig(
-                evaluator_type=EvaluatorType.BACKTEST,
-                evaluation_mode=EvaluationMode.BACKTEST,
-                symbol=universe[0],
-                start_date=window_start,
-                end_date=window_end2,
-                initial_capital=float(initial_capital),
-                commission=float(cost.commission),
-                slippage=float(cost.slippage),
-                evaluator_specific_config={"universe": universe},
-                metadata={
-                    "source": "zservices.trading.trading_plan_offline_evaluation_service",
-                    "trader_type": str(trader_type),
-                    "horizon": int(horizon),
-                    "universe_size": int(len(universe)),
-                },
-            )
-
-            cash_by_date = {d: [] for d in days2}
-            eq_one_day = _build_equal_weight_signals(universe=universe, cfg=ew_cfg)
-            eq_by_date = {d: list(eq_one_day) for d in days2}
-
-            def _run_safe(
-                name: str,
-                sbd: dict[str, list[dict[str, Any]]],
-                *,
-                cfg_local: EvaluationConfig = cfg,
-            ) -> dict[str, Any]:
-                try:
-                    res = engine.run_backtest(
-                        cfg_local,
-                        strategy_instance=ReplaySignalsStrategy(
-                            signals_by_date=sbd,
-                            name=name,
-                        ),
-                    )
-                    return {
-                        "raw": {k: res.get(k) for k in ["start_date", "end_date", "daily_returns"]},
-                        "metrics": compute_basic_metrics(res),
-                        "execution_diagnostics": _extract_execution_diagnostics(
-                            result=res if isinstance(res, dict) else {},
-                            signals_by_date=sbd,
-                            window_end=window_end2,
-                        ),
-                    }
-                except Exception as exc:  # pragma: no cover
-                    return {
-                        "raw": {},
-                        "metrics": {"success": False, "reason": str(exc)},
-                        "execution_diagnostics": {"success": False, "reason": str(exc), "facts_only": True},
-                    }
-
-            per["baselines"]["cash"] = _run_safe("CashBaseline", cash_by_date)
-            per["baselines"]["equal_weight"] = _run_safe("EqualWeightBaseline", eq_by_date)
-            per["candidate"] = _run_safe("TradingPlanSignals", signals_by_date)
-
-            if int(per.get("governed_days_present") or 0) > 0:
-                per["candidate_governed"] = _run_safe(
-                    "TradingPlanSignalsGoverned",
-                    signals_by_date_governed,
-                )
-            else:
-                per["candidate_governed"] = {
-                    "raw": {},
-                    "metrics": {"success": False, "reason": "governed_missing"},
-                }
-
-            # AutoGen preview (shadow lane): require sufficient per-day coverage, otherwise mark as missing.
-            ap_present = int(per.get("autogen_preview_days_present") or 0)
-            ap_expected = int(per.get("plan_days_expected") or 0)
-            ap_ratio = float(ap_present) / float(ap_expected) if ap_expected > 0 else 0.0
-            per["autogen_preview_coverage_ratio"] = float(ap_ratio)
-            min_ratio = 0.8  # keep conservative: avoid mixing empty-signal days into replay silently
-            if ap_present > 0 and ap_ratio >= float(min_ratio):
-                per["candidate_autogen_preview"] = _run_safe(
-                    "TradingPlanSignalsAutogenPreview",
-                    signals_by_date_autogen_preview,
-                )
-            else:
-                per["candidate_autogen_preview"] = {
-                    "raw": {},
-                    "metrics": {
-                        "success": False,
-                        "reason": "autogen_preview_missing_or_insufficient_coverage",
-                        "coverage_ratio": float(ap_ratio),
-                        "days_present": int(ap_present),
-                        "days_expected": int(ap_expected),
-                        "min_ratio": float(min_ratio),
-                    },
-                }
-
-            # optional index baseline (no cost model)
-            if index_symbol:
-                idx_path = Path("trad_data") / "unified" / "raw" / "index" / "daily" / f"{index_symbol}_daily.csv"
-                per["baselines"]["index"] = {
-                    "path": str(idx_path).replace("\\", "/"),
-                    "metrics": _compute_index_baseline_metrics(
-                        index_daily_csv=idx_path,
-                        window_start=window_start,
-                        window_end=window_end2,
-                    ),
-                }
-
-            out["results"][key] = per
-
-    out["summary"] = f"trading_plan_offline_eval: window_end={window_end}, results={len(out.get('results') or {})}"
-
-    if write:
-        _cleanup_history(retention_days=int(retention_days))
-        _safe_write_json(OUT_LAST, out)
-        OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
-        hist_path = OUT_HIST_DIR / f"{window_end}_{run_id}_trading_plan_offline_eval.json"
-        _safe_write_json(hist_path, out)
-        out.setdefault("artifacts", {})
-        if isinstance(out["artifacts"], dict):
-            out["artifacts"]["last"] = str(OUT_LAST).replace("\\", "/")
-            out["artifacts"]["history"] = str(hist_path).replace("\\", "/")
-
-    return out
-
-
-@dataclass(frozen=True)
-class TradingPolicyTuningConfig:
-    horizon_trading_days: int = 60
-    cash_shift_options: tuple[float, ...] = (0.0, 0.05)
-    turnover_scale_options: tuple[float, ...] = (0.8, 1.0)
-    entry_delta_shift_options: tuple[float, ...] = (0.0, 0.03)
-    drawdown_penalty: float = 0.5
-    turnover_penalty: float = 0.02
-    max_candidates: int = 12
+    return _impl(plan_root=plan_root, window_end=window_end, trader_types=trader_types, horizons=horizons, initial_capital=initial_capital, commission=commission, slippage=slippage, equal_weight=equal_weight, index_symbol=index_symbol, retention_days=retention_days, write=write, write_last=write_last, write_history=write_history, cleanup_history=cleanup_history, evidence_mode=evidence_mode)
 
 
 def _avg_nav(portfolio_history: list[dict[str, Any]]) -> float | None:
-    vals: list[float] = []
-    for row in portfolio_history or []:
-        if not isinstance(row, dict):
-            continue
-        try:
-            vals.append(float(row.get("portfolio_value") or 0.0))
-        except Exception:
-            continue
-    vals = [v for v in vals if v > 0.0]
-    if not vals:
-        return None
-    return float(sum(vals) / float(len(vals)))
+    return _avg_nav_impl(portfolio_history)
 
 
 def _try_load_trading_policy_config_ssot() -> dict[str, Any]:
-    p = Path("config") / "system" / "trading_policy_config.json"
-    raw = _try_read_json_dict(p)
-    if isinstance(raw, dict) and raw:
-        return dict(raw)
-    # Keep a deterministic fallback aligned with trading_policy_service.py
-    return {
-        "schema_version": 1,
-        "policy_version": "tp_policy_v1",
-        "turnover_definition": "daily_turnover = trade_value / nav",
-        "risk_level_defaults": {
-            "low": {"target_cash_ratio": 0.10, "max_daily_turnover_buy": 0.20, "max_daily_turnover_sell": 0.25, "entry_delta_score": 0.05},
-            "medium": {"target_cash_ratio": 0.20, "max_daily_turnover_buy": 0.15, "max_daily_turnover_sell": 0.20, "entry_delta_score": 0.07},
-            "high": {"target_cash_ratio": 0.35, "max_daily_turnover_buy": 0.10, "max_daily_turnover_sell": 0.15, "entry_delta_score": 0.10},
-        },
-        "take_profit_ladder": [{"profit_pct": 0.15, "sell_fraction": 0.3333333333}, {"profit_pct": 0.30, "sell_fraction": 0.5}],
-    }
+    return _try_load_trading_policy_config_ssot_impl(read_json_dict=_try_read_json_dict)
 
 
 def _build_policy_override_from_base(
@@ -2749,283 +2201,22 @@ def generate_trading_policy_tuning_report(
     *,
     plan_root: str = "reports/trader_plans",
     horizon_trading_days: int = 60,
+    window_end: str | None = None,
     write: bool = True,
     tuning: TradingPolicyTuningConfig | None = None,
 ) -> dict[str, Any]:
-    """Generate a facts-only TradingPolicy tuning report (composite score grid scan).
-
-    The report does NOT automatically modify production parameters.
-    """
-    plan_root_path = Path(plan_root)
-    days = _list_plan_days(plan_root_path)
-    if not days:
-        raise RuntimeError(f"No plan day directories found under: {plan_root_path}")
-
-    cfg_t = tuning or TradingPolicyTuningConfig(horizon_trading_days=int(horizon_trading_days))
-    hz = int(cfg_t.horizon_trading_days)
-    window_end_day = days[-1]
-    window_end = window_end_day.isoformat()
-    window_days = days[-hz:] if len(days) >= hz else list(days)
-    window_start = window_days[0].isoformat()
-
-    run_id = uuid.uuid4().hex[:12]
-    out: dict[str, Any] = {
-        "run_id": run_id,
-        "generated_at": _utc_now_iso(),
-        "window_end": window_end,
-        "inputs": {
-            "plan_root": str(plan_root),
-            "window_start": str(window_start),
-            "window_end": str(window_end),
-            "horizon_trading_days": int(hz),
-        },
-        "scoring": {
-            "objective": "composite",
-            "score_formula": "total_return - drawdown_penalty*abs(max_drawdown) - turnover_penalty*(turnover/avg_nav)",
-            "drawdown_penalty": float(cfg_t.drawdown_penalty),
-            "turnover_penalty": float(cfg_t.turnover_penalty),
-        },
-        "results": [],
-        "best": None,
-        "facts_only": True,
-    }
-
-    # Load per-day raw signals and market_env evidence from plan SSOT.
-    signals_by_date: dict[str, list[dict[str, Any]]] = {}
-    market_env_by_date: dict[str, dict[str, Any]] = {}
-    universe_set: set[str] = set()
-
-    for d in window_days:
-        key = d.isoformat()
-        p_plan = _plan_path_for(plan_root=plan_root_path, as_of=d, trader_type="default")
-        payload = _try_read_json_dict(p_plan)
-        if not isinstance(payload, dict):
-            continue
-        diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-        me = diag.get("market_env") if isinstance(diag.get("market_env"), dict) else {}
-        market_env_by_date[key] = dict(me)
-
-        pre = None
-        tp_diag = diag.get("trading_policy") if isinstance(diag.get("trading_policy"), dict) else None
-        if isinstance(tp_diag, dict):
-            pre_obj = tp_diag.get("pre_policy_signals")
-            if isinstance(pre_obj, list):
-                rows: list[dict[str, Any]] = []
-                for it in pre_obj:
-                    if isinstance(it, dict):
-                        rows.append(dict(it))
-                pre = rows if rows else None
-
-        rows2 = pre if isinstance(pre, list) else _extract_signals_list(payload)
-        if not rows2:
-            continue
-        rows3: list[dict[str, Any]] = []
-        for row in rows2:
-            if not isinstance(row, dict):
-                continue
-            sym = str(row.get("symbol") or "").strip()
-            if not sym:
-                continue
-            try:
-                tp = float(row.get("target_position") or 0.0)
-            except Exception:
-                tp = 0.0
-            if tp < 0.0:
-                tp = 0.0
-            r = dict(row)
-            r["symbol"] = sym
-            r["target_position"] = float(tp)
-            rows3.append(r)
-            universe_set.add(sym)
-        signals_by_date[key] = rows3
-
-    universe = sorted(universe_set)
-    out["inputs"]["universe_size_raw"] = int(len(universe))
-    if not universe:
-        out["status"] = "error"
-        out["reason"] = "no_universe_from_plans"
-        if write:
-            _safe_write_json(POLICY_TUNING_OUT_LAST, out)
-        return out
-
-    # Filter universe for calendar alignment & market data readiness (fail-fast if systematic missing).
-    filtered_universe, dropped = _filter_universe_for_calendar_alignment(
-        universe=universe,
-        window_start=str(window_start),
-        window_end=str(window_end),
-        context={"service": "trading_policy_tuning"},
+    """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
+    from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_report_generators import (
+        generate_trading_policy_tuning_report as _impl,
     )
-    dropped_sym = [x for x in (dropped or []) if isinstance(x, dict) and x.get("symbol")]
-    # NOTE: tuning report is a diagnostic artifact (facts-only). We allow a bounded
-    # drop ratio so that a few suspended/newly-listed symbols won't block the whole
-    # report, while still failing fast if data issues are systematic.
-    base_n = int(len(universe))
-    # Default threshold: max(2, ceil(25% of universe)).
-    max_drop = max(2, (base_n + 3) // 4)
-    out["universe_filter"] = {
-        "universe_original_size": base_n,
-        "universe_filtered_size": int(len(filtered_universe)),
-        "dropped": list(dropped or []),
-        "dropped_count": int(len(dropped_sym)),
-        "max_dropped_symbols": int(max_drop),
-    }
-    if any(str(x.get("reason") or "").startswith("universe_filter_error") for x in (dropped or []) if isinstance(x, dict)):
-        out["status"] = "error"
-        out["reason"] = "universe_filter_error"
-        if write:
-            _safe_write_json(POLICY_TUNING_OUT_LAST, out)
-        return out
-    if int(out["universe_filter"]["dropped_count"] or 0) > int(out["universe_filter"]["max_dropped_symbols"] or 0):
-        out["status"] = "error"
-        out["reason"] = "universe_dropped_too_many"
-        if write:
-            _safe_write_json(POLICY_TUNING_OUT_LAST, out)
-        return out
 
-    universe2 = list(filtered_universe)
-    out["inputs"]["universe"] = universe2
-    out["inputs"]["universe_size"] = int(len(universe2))
-    if not universe2:
-        out["status"] = "error"
-        out["reason"] = "universe_empty_after_filter"
-        if write:
-            _safe_write_json(POLICY_TUNING_OUT_LAST, out)
-        return out
-
-    # Keep signals aligned with filtered universe.
-    kept = set(str(s) for s in universe2)
-    if signals_by_date:
-        for k_day, sigs in list(signals_by_date.items()):
-            if not isinstance(sigs, list) or not sigs:
-                continue
-            signals_by_date[k_day] = [row for row in sigs if str(row.get("symbol") or "") in kept]
-    # Use SSOT cost model defaults.
-    cost = _get_ssot_default_cost_model()
-    engine = RealDailyBacktestEngine()
-
-    base_cfg = _try_load_trading_policy_config_ssot()
-    candidates: list[tuple[float, float, float]] = []
-    for cs in cfg_t.cash_shift_options:
-        for ts in cfg_t.turnover_scale_options:
-            for ds in cfg_t.entry_delta_shift_options:
-                candidates.append((float(cs), float(ts), float(ds)))
-    candidates = candidates[: int(max(1, cfg_t.max_candidates))]
-
-    best_row: dict[str, Any] | None = None
-    best_score: float | None = None
-
-    for cash_shift, turn_scale, delta_shift in candidates:
-        override_cfg = _build_policy_override_from_base(
-            base_cfg=base_cfg,
-            cash_shift=float(cash_shift),
-            turnover_scale=float(turn_scale),
-            entry_delta_shift=float(delta_shift),
-        )
-
-        eval_cfg = EvaluationConfig(
-            evaluator_type=EvaluatorType.BACKTEST,
-            evaluation_mode=EvaluationMode.PAPER_TRADING,
-            symbol=universe2[0],
-            start_date=str(window_start),
-            end_date=str(window_end),
-            initial_capital=float(100000.0),
-            commission=float(cost.commission),
-            slippage=float(cost.slippage),
-            evaluator_specific_config={
-                "universe": list(universe2),
-                "cash_events_by_date": _load_cash_events_by_date(start_date=str(window_start), end_date=str(window_end)),
-            },
-            metadata={
-                "source": "zservices.trading.trading_plan_offline_evaluation_service",
-                "purpose": "trading_policy_tuning_facts_only",
-                "horizon": int(hz),
-                "universe_size": int(len(universe2)),
-            },
-        )
-
-        try:
-            from zinfra.utils.offline_mode import enforce_offline_env
-
-            with enforce_offline_env(reason="trading_policy_tuning", enabled=True):
-                res = engine.run_backtest(
-                    eval_cfg,
-                    strategy_instance=ReplaySignalsWithTradingPolicyStrategy(
-                        signals_by_date=signals_by_date,
-                        market_env_by_date=market_env_by_date,
-                        policy_cfg_override=override_cfg,
-                        name="TradingPolicyTuningReplay",
-                    ),
-                )
-        except Exception as exc:
-            row = {
-                "candidate": {"cash_shift": cash_shift, "turnover_scale": turn_scale, "entry_delta_shift": delta_shift},
-                "status": "error",
-                "reason": str(exc),
-            }
-            out["results"].append(row)
-            continue
-
-        ph = res.get("portfolio_history") if isinstance(res, dict) else None
-        portfolio_history = ph if isinstance(ph, list) else []
-
-        metrics = compute_basic_metrics(res if isinstance(res, dict) else {})
-        exec_diag = _extract_execution_diagnostics(
-            result=res if isinstance(res, dict) else {},
-            signals_by_date=signals_by_date,
-            window_end=window_end,
-        )
-        avg_nav = _avg_nav(portfolio_history) or 0.0
-        turnover = 0.0
-        try:
-            cost_obj = exec_diag.get("cost") if isinstance(exec_diag.get("cost"), dict) else {}
-            turnover = float(cost_obj.get("turnover") or 0.0)
-        except Exception:
-            turnover = 0.0
-        turnover_ratio = float(turnover / avg_nav) if avg_nav > 0.0 else None
-
-        score: float | None = None
-        if bool(metrics.get("success")):
-            try:
-                total_return = float(metrics.get("total_return") or 0.0)
-                max_dd = float(metrics.get("max_drawdown") or 0.0)
-                dd_pen = float(cfg_t.drawdown_penalty)
-                to_pen = float(cfg_t.turnover_penalty)
-                tr = float(turnover_ratio) if turnover_ratio is not None else 0.0
-                score = float(total_return) - dd_pen * abs(float(max_dd)) - to_pen * float(tr)
-            except Exception:
-                score = None
-
-        row = {
-            "candidate": {"cash_shift": cash_shift, "turnover_scale": turn_scale, "entry_delta_shift": delta_shift},
-            "status": "ok",
-            "score": score,
-            "metrics_basic": dict(metrics),
-            "execution_diagnostics": dict(exec_diag),
-            "avg_nav": float(avg_nav) if avg_nav > 0.0 else None,
-            "turnover_ratio": float(turnover_ratio) if turnover_ratio is not None else None,
-            "facts_only": True,
-        }
-        out["results"].append(row)
-
-        if score is not None and (best_score is None or score > best_score):
-            best_score = float(score)
-            best_row = row
-
-    out["best"] = dict(best_row) if isinstance(best_row, dict) else None
-    out["status"] = "ok"
-    out["summary"] = f"trading_policy_tuning: window_end={window_end}, candidates={len(out.get('results') or [])}"
-
-    if write:
-        POLICY_TUNING_OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
-        _safe_write_json(POLICY_TUNING_OUT_LAST, out)
-        hist_path = POLICY_TUNING_OUT_HIST_DIR / f"{window_end}_{run_id}_trading_policy_tuning.json"
-        _safe_write_json(hist_path, out)
-        out.setdefault("artifacts", {})
-        if isinstance(out["artifacts"], dict):
-            out["artifacts"]["last"] = str(POLICY_TUNING_OUT_LAST).replace("\\\\", "/")
-            out["artifacts"]["history"] = str(hist_path).replace("\\\\", "/")
-
-    return out
+    return _impl(
+        plan_root=plan_root,
+        horizon_trading_days=horizon_trading_days,
+        window_end=window_end,
+        write=write,
+        tuning=tuning,
+    )
 
 
 __all__ = [

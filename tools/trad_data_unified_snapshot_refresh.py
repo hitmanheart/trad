@@ -1,0 +1,60 @@
+"""
+文件路径：tools/trad_data_unified_snapshot_refresh.py
+文件名：trad_data_unified_snapshot_refresh.py
+文件职责：稳妥版“快照 runner”能力：把宿主机挂载进容器的 /app/trad_data/unified 显式复制到 Docker volume
+        挂载点 /snapshot_unified，并写入开跑/结束回执（runtime_data/tmp/run_receipts，facts-only）。
+
+设计约束（必须遵守）：
+- 不改变业务语义：只做工程层 I/O 提效准备，不改回测/评估口径，不改任何交易逻辑。
+- facts-only：回执属于运行期证据，不作为 SSOT，不参与任何训练/交易决策。
+- 显式快照：禁止“暗同步”。长跑前必须人为触发，避免跑到一半输入数据更新导致结果漂移。
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+from zservices.data.trad_data_snapshot_runtime import refresh_unified_snapshot
+
+
+def _parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser()
+    p.add_argument(
+        "--source",
+        type=str,
+        default="/app/trad_data/unified",
+        help="宿主机数据（bind mount）在容器内的路径（默认：/app/trad_data/unified）。",
+    )
+    p.add_argument(
+        "--dest",
+        type=str,
+        default="/snapshot_unified",
+        help="快照卷挂载点（默认：/snapshot_unified；由 docker-compose snapshotter 提供）。",
+    )
+    p.add_argument(
+        "--force",
+        action="store_true",
+        help="允许清空 dest 后重建快照（只影响快照卷，不影响宿主机 SSOT）。",
+    )
+    return p.parse_args()
+
+
+def main() -> int:
+    args = _parse_args()
+    src = Path(str(args.source))
+    dst = Path(str(args.dest))
+    if not bool(args.force) and dst.exists() and any(dst.iterdir()):
+        raise SystemExit("dest_not_empty: snapshot volume already has data; re-run with --force to rebuild snapshot")
+    out = refresh_unified_snapshot(
+        source_root=src,
+        snapshot_root=dst,
+        required_end_date=None,
+        refresh_reason="manual_cli_refresh",
+    )
+    latest_ymd = str((((out.get("snapshot") or {}).get("stock_daily") or {}).get("latest_trade_date")) or "")
+    print(f"ok: refreshed unified snapshot (latest_stock_daily_ymd={latest_ymd}) elapsed={float(out.get('elapsed_sec') or 0.0):.1f}s receipt_id={str(out.get('receipt_id') or '')}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

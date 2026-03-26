@@ -23,6 +23,8 @@ from share.contracts.training_orchestrator_schema import (
     TrainingTaskStatus,
     TrainingTaskType,
 )
+from share.interfaces import IMarketEnvJudge
+from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 from strategies.ai_traders.unified_training_coordinator import (
@@ -32,11 +34,9 @@ from strategies.ai_traders.unified_training_coordinator import (
 from strategies.risk.risk_manager import RiskManager
 from strategies.training_orchestrator import TrainingOrchestrator
 from trad_data.stock_pool_manager import StockPoolManager
-from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from zinfra.config.data_source_helper import DataSourceHelper
 from zinfra.logging.log_config import get_logger
 from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
-from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 if TYPE_CHECKING:
     from trad_data.loader.data_loader import DataLoader
@@ -70,7 +70,9 @@ class TrainingManager(TrainingOrchestratorInterface):
         # 保留原有属性以支持向后兼容
         self.data_loader: DataLoader | None = None
         self.stock_pool_manager: StockPoolManager | None = None
-        self.market_judge: MarketEnvJudgeService | None = None
+        # 约束：strategies 层禁止反向依赖 zservices。若需要 MarketEnvJudge，
+        # 必须通过“接口+显式注入”或从主 DI（SSOT: zinfra.di.container.Container）解析。
+        self.market_judge: IMarketEnvJudge | None = None
         self.risk_manager: RiskManager | None = None
         self.traders: dict[str, StableTrader | TrendTrader | OpportunisticTrader] = {}
         # 选出的最佳交易员（用于评估/对外接口）
@@ -148,7 +150,14 @@ class TrainingManager(TrainingOrchestratorInterface):
 
         _ = (news_loader, entity_extractor)
 
-        self.market_judge = MarketEnvJudgeService()
+        # MarketEnvJudge 必须通过主 DI（SSOT: zinfra.di.container.Container）提供。
+        # 禁止从 share.di 全局注册表读取（share.di 逐步退役，避免脑裂真值源）。
+        try:
+            from zinfra.di.container import Container
+
+            self.market_judge = Container.get_instance().try_resolve(IMarketEnvJudge)
+        except Exception:
+            self.market_judge = None
         self.risk_manager = RiskManager()
         unified_config = get_raw_config_data()
 

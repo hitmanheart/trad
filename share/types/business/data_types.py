@@ -26,6 +26,7 @@ class DataType(Enum):
     # STOCK_MINUTE = "stock_minute"  # 【已删除】股票分钟数据 - 数据量巨大(60GB/年)且无消费者
     STOCK_FUNDAMENTAL = "stock_fundamental"  # 股票基本面数据
     STOCK_TECHNICAL = "stock_technical"  # 股票技术指标数据
+    CYQ_PERF = "cyq_perf"  # 每日筹码平均成本与胜率
 
     # 基金相关数据
     FUND_DATA = "fund_data"  # 基金数据（统一类型）
@@ -33,6 +34,13 @@ class DataType(Enum):
 
     # 指数相关数据
     INDEX_DAILY = "index_daily"  # 指数日线数据
+
+    # 板块相关数据（同花顺 THS，SSOT：ths_index / ths_member / ths_daily）
+    THS_INDEX = "ths_index"  # 同花顺板块列表
+    THS_MEMBER = "ths_member"  # 同花顺板块成分股映射
+    THS_DAILY = "ths_daily"  # 同花顺板块日行情
+    MONEYFLOW_IND_THS = "moneyflow_ind_ths"  # 同花顺行业板块资金流
+    MONEYFLOW_CNT_THS = "moneyflow_cnt_ths"  # 同花顺概念板块资金流
 
     # 其他数据类型
     NEWS = "news"  # 新闻数据
@@ -43,6 +51,14 @@ class DataType(Enum):
     # AI角色数据增强类型
     DRAGON_TIGER_LIST = "dragon_tiger_list"  # 龙虎榜数据
     INSTITUTIONAL_FLOW = "institutional_flow"  # 机构资金流（大宗交易）
+
+    # 回测增强数据类型
+    STK_LIMIT = "stk_limit"  # 涨跌停价（每日）
+    SUSPEND = "suspend"  # 停复牌信息（每日）
+    ADJ_FACTOR = "adj_factor"  # 复权因子（每日）
+    MARGIN = "margin"  # 融资融券（每日）
+    # 季报财务指标（Point-in-Time 对齐后用于选股/特征工程）
+    FINA_INDICATOR = "fina_indicator"  # 财务指标（季报频率，ROE/毛利率/负债率等）
 
     @classmethod
     def is_macro_related(cls, data_type: "DataType") -> bool:
@@ -68,7 +84,13 @@ class DataType(Enum):
             # cls.STOCK_MINUTE,  # 已删除
             cls.STOCK_FUNDAMENTAL,
             cls.STOCK_TECHNICAL,
+            cls.CYQ_PERF,
             cls.SHARE_CAPITAL,  # 股本数据也属于股票相关
+            cls.STK_LIMIT,
+            cls.SUSPEND,
+            cls.ADJ_FACTOR,
+            cls.MARGIN,
+            cls.FINA_INDICATOR,
         ]
 
     @classmethod
@@ -85,6 +107,17 @@ class DataType(Enum):
     def is_index_related(cls, data_type: "DataType") -> bool:
         """判断是否为指数相关数据类型"""
         return data_type in [cls.INDEX_DAILY]
+
+    @classmethod
+    def is_sector_related(cls, data_type: "DataType") -> bool:
+        """判断是否为板块相关数据类型（同花顺 THS）。"""
+        return data_type in [
+            cls.THS_INDEX,
+            cls.THS_MEMBER,
+            cls.THS_DAILY,
+            cls.MONEYFLOW_IND_THS,
+            cls.MONEYFLOW_CNT_THS,
+        ]
 
     @classmethod
     def from_string(cls, value: str) -> "DataType":
@@ -107,7 +140,7 @@ class DataType(Enum):
 
     @classmethod
     def get_metadata_config_keys(cls) -> list[str]:
-        """获取所有与metadata_config.py中DATA_TYPE_CONFIGS对应的键列表"""
+        """获取所有数据类型值列表（与 unified metadata SSOT 的 DataType 口径一致）"""
         return cls.get_all_types()
 
     def __str__(self) -> str:
@@ -406,14 +439,20 @@ class DataUpdateTaskType(Enum):
     TRADER_PLAN_EXPORT = "trader_plan_export"  # 导出 Trader 交易计划
     D1D2_EVIDENCE_CHECK = "d1d2_evidence_check"  # D1/D2 证据链护栏（facts-only，fail-fast）
     RL_TRAINING = "rl_training"  # 触发 Trader/RL 训练任务
-    AUTOGEN_CHAMPION_REFRESH = "autogen_champion_refresh"  # AutoGen 冠军策略刷新（evidence lane）
     MARKET_ENV_TRAINING = "market_env_training"  # 触发 MarketEnv 模型训练
+    TRAINING_SCHEDULE_RUNNER = "training_schedule_runner"  # 触发 training_schedule.json 周训练任务编排
     MOE_TRAINING = "moe_training"  # 触发 MoE 训练任务
     MOE_CANARY_GOVERNANCE = "moe_canary_governance"  # MoE Canary 治理评估
     CANDIDATE_GENERATION_GOVERNANCE = "candidate_generation_governance"  # 候选集治理评估/晋升
     STOCK_SELECTION_MOE_WEEKLY_COMPARE = "stock_selection_moe_weekly_compare"  # 选股 MoE shadow 周对照证据生成
     TRADE_GATE_OFFLINE_COMPARE = "trade_gate_offline_compare"  # TradeGate 离线对照证据生成
+    TEAM_GATE_LONG_WINDOW_COMPARE = "team_gate_long_window_compare"  # Team Gate 长窗 apply/off 对照证据生成
+    POSITION_SIZING_MODE_OFFLINE_COMPARE = "position_sizing_mode_offline_compare"  # PositionSizing 模式离线对照证据生成
+    EXIT_POLICY_OFFLINE_COMPARE = "exit_policy_offline_compare"  # ExitPolicy 离线对照证据生成
+    PHASE0_OFFLINE_COMPARE = "phase0_offline_compare"  # Phase0 离线对照证据生成
+    TRADING_POLICY_TUNING_BATCH = "trading_policy_tuning_batch"  # TradingPolicy 调参批量证据生成
     TRADING_PLAN_OFFLINE_EVAL = "trading_plan_offline_eval"  # TradingPlan 离线评估证据生成
+    WEEKLY_GOVERNANCE_REVIEW = "weekly_governance_review"  # 周评审一键治理产物（facts-only, monitoring-only）
 
     # ✅ 每日工作流业务任务（2025-10-20新增）
     STOCK_POOL_UPDATE = "stock_pool_update"  # 股票池更新

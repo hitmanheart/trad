@@ -8,12 +8,16 @@
 
 from __future__ import annotations
 
+import logging
+
 from .role_training.config import RoleSpecificConfig
 from .role_training.factory import create_role_training_engine
 from .role_training.opportunistic_engine import OpportunisticTrainingEngine
 from .role_training.stable_engine import StableTrainingEngine
 from .role_training.trend_engine import TrendTrainingEngine
 from .role_training.types import RoleType
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "OpportunisticTrainingEngine",

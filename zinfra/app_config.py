@@ -65,12 +65,13 @@ class AppConfig:
             # 注册技术指标计算器（使用延迟导入避免架构违规）
             self._register_indicator_calculators(config.get("indicators", {}))
 
-            # Cross-layer share.di registration (composition root).
+            # Cross-layer composition root registration (zinfra must not import zservices directly).
             # Best-effort: do not block startup if optional services fail to register.
             try:
-                from bootstrap_app_services import register_market_env_judge_service
+                from bootstrap_app_services import register_market_env_judge
 
-                register_market_env_judge_service()
+                # 主 DI（SSOT）：zinfra.di.container.Container
+                register_market_env_judge(self._container)
             except Exception as e:
                 logger.warning("market_env_judge_service registration failed: %s", e)
 

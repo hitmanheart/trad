@@ -53,10 +53,13 @@ DEFAULT_SCHEDULE_CONFIG = {
     # 交易日历：weekly 刷新，避免“计划日期>日历覆盖”导致离线评估/回测链路失败
     #（建议安排在 trading_plan_offline_eval 之前）。
     "weekly_trading_calendar_update": "50 3 * * sun",
-    # MarketEnv 环境模型训练：weekly 刷新（纯本地指数 SSOT），为 cap_factor/governed artifacts 提供证据来源
+    # 板块快照（ths_index/ths_member）：weekly 归档一次，降低“按历史 as_of 回放时取不到 <= 快照”
+    # 导致板块成分口径 fallback（近似）概率。该任务只写 unified/raw 的 global_versioned 快照，不改变业务语义。
+    "weekly_sector_snapshot_update": "20 3 * * sun",
+    # MarketEnv 环境模型训练：每周触发、默认双周执行（由 handler 按 cadence_weeks 门禁），为 RL/trader 环境事实提供可回放证据
     "market_env_training": "40 3 * * sun",
-    # AutoGen 冠军策略刷新：weekly 刷新（evidence lane；仅写 SSOT，不改变生产交易行为）
-    "autogen_champion_refresh": "20 5 * * sun",
+    # SectorEnv 环境校准：每周触发、默认双周执行（由 handler 按 cadence_weeks 门禁）
+    "sector_env_training": "55 3 * * sun",
     # RL / MoE 训练计划执行器：每天 04:00 读取 config/training_schedule.json，按其中的
     # enabled / frequency / day_of_week 创建当日需要执行的训练任务。
     "training_schedule_runner": "0 4 * * *",
@@ -71,4 +74,6 @@ DEFAULT_SCHEDULE_CONFIG = {
     "trade_gate_offline_compare": "30 4 * * sat",
     # 选股 MoE shadow 周对照证据：每周日 05:00 生成（不改变交易行为；只写 runtime_data SSOT）
     "stock_selection_moe_weekly_compare": "0 5 * * sun",
+    # 周评审一键治理产物：每周日 05:40 生成（facts-only, monitoring-only；不自动改生产配置/权重）
+    "weekly_governance_review": "40 5 * * sun",
 }

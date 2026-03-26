@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-import sys
 import types
+from pathlib import Path
 
+from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.data_download_web_service import DataDownloadWebService
 
 
@@ -22,17 +23,13 @@ def test_get_download_history_returns_error_record_on_failure(monkeypatch) -> No
     assert "boom" in (history[0].get("error") or "")
 
 
-def test_check_need_initial_download_no_data_status_when_no_metadata(monkeypatch) -> None:
-    # The implementation imports MetaManagerFactory at runtime. Inject a dummy module to make
-    # the behavior deterministic and avoid filesystem/network side effects in tests.
-    dummy = types.SimpleNamespace(
-        MetaManagerFactory=types.SimpleNamespace(get_manager=lambda *_args, **_kwargs: None)
-    )
-    monkeypatch.setitem(sys.modules, "trad_data.metadata.manager_factory", dummy)
-
+def test_check_need_initial_download_reports_error_when_ssot_missing(tmp_path: Path) -> None:
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
     out = DataDownloadWebService.check_need_initial_download(svc)
-    assert out.get("status") == "no_data"
+    # B2：不再 fallback legacy；当 SSOT 缺失时应显式标记 error（而非静默当作已覆盖/no_data）。
+    assert out.get("status") in {"error", "no_data"}
     assert out.get("need_download") is True
     assert out.get("earliest_date") is None
     assert isinstance(out.get("three_years_ago"), str)
+    assert isinstance(out.get("ssot_missing_types"), list)

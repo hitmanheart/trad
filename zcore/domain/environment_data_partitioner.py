@@ -14,8 +14,6 @@ from typing import Any
 import pandas as pd
 
 from config.unified_config_v2 import UnifiedConfigManagerV2
-from share.di import get_global_registry
-from share.interfaces import IDataManager
 from share.types.business_types import TraderType
 from share.types.market_environment_types import MarketEnvironment
 
@@ -48,13 +46,17 @@ class EnvironmentDataPartitioner:
         except Exception:
             self.data_manager = None
 
-        # 回退：从全局 registry 获取
         if self.data_manager is None:
-            registry = get_global_registry()
+            # Migration fallback: resolve via primary DI container (SSOT) instead of share.di.
             try:
-                self.data_manager = registry.get_service(IDataManager)
+                from zinfra.di.bootstrap import get_container
+
+                self.data_manager = get_container().try_resolve("IDataManager")
             except Exception:
                 self.data_manager = None
+
+        # 回退：从全局 registry 获取
+        # data_manager 已尽力从 container 解析；缺失时保持 None（仅影响持久化路径）。
 
         # 获取配置管理器
         self.config_manager = UnifiedConfigManagerV2()
@@ -89,15 +91,23 @@ class EnvironmentDataPartitioner:
 
     def _create_market_judge(self):
         """创建市场环境判断器实例，使用服务注册机制避免循环依赖"""
-        registry = get_global_registry()
-        if registry.has_service("market_env_judge_service"):
-            return registry.get_service("market_env_judge_service")
+        try:
+            from zinfra.di.bootstrap import get_container
+            from share.interfaces import IMarketEnvJudge
 
-        # Canonical registration lives in the composition root (bootstrap_app_services).
-        # zcore must not import zservices directly.
+            container = get_container()
+            # Canonical DI key: interface type (避免 string-key 真值源脑裂)
+            mj = container.try_resolve(IMarketEnvJudge)
+            if mj is not None:
+                return mj
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning(f"无法从 DI container 获取 market_env_judge: {exc}")
+
+        # Canonical registration lives in the composition root.
+        # zcore must NOT import zservices directly.
         raise RuntimeError(
-            "market_env_judge_service 未注册：请在 composition root 调用 "
-            "bootstrap_app_services.register_market_env_judge_service()"
+            "market_env_judge 未注册：请在应用启动时初始化 AppConfig（zinfra.app_config），"
+            "bootstrap_app_services.register_market_env_judge(container)。"
         )
 
     def create_environment_partitions(

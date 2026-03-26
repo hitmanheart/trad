@@ -170,10 +170,10 @@ class UnifiedDataManagerTransformMixin:
         """
         try:
             # 使用服务注册机制获取技术指标服务
-            from share.di import get_global_registry
+            from zinfra.di.bootstrap import get_container
 
-            registry = get_global_registry()
-            indicators_service = registry.get_service("technical_indicators_service")
+            container = get_container()
+            indicators_service = container.try_resolve("technical_indicators_service")
             if indicators_service and hasattr(indicators_service, "get_available_indicators"):
                 return indicators_service.get_available_indicators()
         except Exception as e:

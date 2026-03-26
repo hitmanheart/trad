@@ -1,3 +1,5 @@
+import logging
+
 import pandas as pd
 
 from zinfra.persistence.unified_data_manager import get_unified_data_manager
@@ -9,6 +11,8 @@ class MarketDataProvider:
     """市场数据提供者，包括K线和市场环境数据"""
 
     def __init__(self, data_manager=None):
+        self.logger = logging.getLogger(__name__)
+
         # 如果没有提供data_manager，使用统一数据管理器
         if data_manager is None:
             self.data_manager = get_unified_data_manager()
@@ -19,18 +23,20 @@ class MarketDataProvider:
         self.market_env_judge = self._create_market_env_judge()
 
     def _create_market_env_judge(self):
-        """创建市场环境判断器实例，使用服务注册机制避免循环依赖"""
+        """创建市场环境判断器实例。
+
+        迁移说明：
+        - 主 DI（SSOT）已收敛为 `zinfra.di.container.Container`；
+        - share.di 逐步退役：zinfra.persistence 不再通过 share.di 全局注册表取服务。
+        """
         try:
-            from share.di import get_global_registry
+            from share.interfaces import IMarketEnvJudge
+            from zinfra.di.container import Container
 
-            registry = get_global_registry()
-            market_judge_service = registry.get_service("market_env_judge_service")
-            if market_judge_service:
-                return market_judge_service
+            return Container.get_instance().try_resolve(IMarketEnvJudge)
         except Exception as e:
-            self.logger.warning(f"无法获取MarketEnvJudge服务: {e}")
-
-        return None
+            self.logger.warning("无法解析 IMarketEnvJudge: %s", e)
+            return None
 
     def get_all_data(self, symbols, start_date, end_date):
         """获取指定代码和时间范围内的K线数据

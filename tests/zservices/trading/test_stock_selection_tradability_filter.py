@@ -30,7 +30,32 @@ def test_filter_universe_tradable_as_of_snapshot_excludes_missing_and_non_tradab
     by_reason = diag.get("excluded_by_reason") or {}
     assert int(by_reason.get("missing_bar_as_of") or 0) == 1
     assert int(by_reason.get("non_positive_volume") or 0) == 1
-    assert int(by_reason.get("non_positive_close") or 0) == 1
+    assert int(by_reason.get("non_positive_price") or 0) == 1
+
+
+def test_filter_universe_tradable_as_of_snapshot_excludes_limit_up_for_buy() -> None:
+    # Use open price as tradability check for buy side.
+    df = pd.DataFrame(
+        [
+            {"symbol": "AAA", "volume": 100.0, "close": 10.0, "open": 11.0},
+            {"symbol": "BBB", "volume": 100.0, "close": 10.0, "open": 10.5},
+        ]
+    ).set_index("symbol")
+    snap = coerce_market_snapshot_df(df)
+
+    kept, diag = filter_universe_tradable_as_of_snapshot(
+        as_of_date="2026-01-26",
+        universe=["AAA", "BBB"],
+        market_snapshot=snap,
+        stk_limit={"AAA": {"up_limit": 11.0, "down_limit": 9.0}, "BBB": {"up_limit": 11.0, "down_limit": 9.0}},
+        side="buy",
+        price_field="open",
+    )
+
+    assert kept == ["BBB"]
+    assert diag["status"] == "success"
+    by_reason = diag.get("excluded_by_reason") or {}
+    assert int(by_reason.get("limit_up_block_buy") or 0) == 1
 
 
 def test_filter_universe_tradable_as_of_snapshot_skips_on_missing_columns() -> None:

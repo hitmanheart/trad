@@ -200,6 +200,12 @@ class Container:
             allow_override=allow_override,
         )
 
+    def is_registered(self, interface: type | str, name: str | None = None) -> bool:
+        """Return True if a registration exists for the given key (no instantiation)."""
+        key = self._get_key(interface, name)
+        with self._lock:
+            return key in self._registrations
+
     def resolve(self, interface: type[T] | str, name: str | None = None) -> T:
         """解析组件"""
         # 处理字符串类型的interface
@@ -263,12 +269,18 @@ class Container:
                 # 从解析栈移除
                 self._resolution_stack.remove(key)
 
-    def is_registered(self, interface: type, name: str | None = None) -> bool:
-        """检查组件是否已注册"""
-        key = self._get_key(interface, name)
-        return key in self._registrations
+    def try_resolve(self, interface: type[T] | str, name: str | None = None) -> T | None:
+        """Best-effort resolve.
 
-    def has(self, interface: type, name: str | None = None) -> bool:
+        语义：仅在“未注册组件”时返回 None；其余错误（循环依赖、工厂异常等）保持 fail-fast。
+        用于替代历史上的 `service_locator.try_get`（后者会吞掉所有异常，容易隐藏真实问题）。
+        """
+        try:
+            return self.resolve(interface, name)
+        except DependencyResolutionError:
+            return None
+
+    def has(self, interface: type | str, name: str | None = None) -> bool:
         """检查组件是否已注册（别名方法）"""
         return self.is_registered(interface, name)
 
@@ -383,23 +395,32 @@ class Container:
         if registration.factory:
             try:
                 result = registration.factory(self)
-                # 验证工厂方法返回的实例类型
-                interface_type = (
-                    registration.interface
-                    if isinstance(registration.interface, type)
-                    else type(registration.interface)
-                )
-                if not isinstance(result, interface_type):
-                    # 获取接口名称
-                    interface_name = getattr(
-                        registration.interface,
-                        "__name__",
-                        str(registration.interface),
+                # 验证工厂方法返回的实例类型（best-effort）。
+                #
+                # 约束：
+                # - 对于 str key：无法用 isinstance 做有意义的校验（type(str_key)=str），跳过；
+                # - 对于非 @runtime_checkable 的 Protocol：isinstance 会抛 TypeError，跳过；
+                # - 其他情况：尽量做类型校验，尽早暴露 wiring 错误。
+                if not isinstance(registration.interface, str):
+                    interface_type = (
+                        registration.interface
+                        if isinstance(registration.interface, type)
+                        else type(registration.interface)
                     )
-                    raise ValueError(
-                        f"工厂方法返回的实例类型{type(result).__name__} "
-                        f"不匹配接口类型{interface_name}",
-                    )
+                    try:
+                        if not isinstance(result, interface_type):
+                            interface_name = getattr(
+                                registration.interface,
+                                "__name__",
+                                str(registration.interface),
+                            )
+                            raise ValueError(
+                                f"工厂方法返回的实例类型{type(result).__name__} "
+                                f"不匹配接口类型{interface_name}",
+                            )
+                    except TypeError:
+                        # Protocol without @runtime_checkable (or other typing constructs)
+                        pass
                 return result
             except Exception as e:
                 if isinstance(e, ValueError):

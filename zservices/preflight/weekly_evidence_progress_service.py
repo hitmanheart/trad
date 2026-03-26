@@ -112,6 +112,33 @@ def _iter_offline_eval_window_ends(*, hist_dir: Path) -> list[str]:
     return out
 
 
+def _iter_offline_eval_window_ends_with_mode(*, hist_dir: Path) -> list[tuple[str, str]]:
+    """Return [(window_end, evidence_mode)] from offline-eval history (facts-only).
+
+    evidence_mode discipline:
+    - missing/blank => real_weekly（历史 scheduled 任务可能不写该字段）
+    - backfill 脚本必须写 evidence_mode=backfill
+    - replay_weekly => 严格历史重放（连续周，无挑窗口），可用于 governed-safe 统计
+    """
+    out: list[tuple[str, str]] = []
+    try:
+        if not hist_dir.exists() or not hist_dir.is_dir():
+            return []
+        for p in sorted(hist_dir.glob("*.json")):
+            obj = _try_read_json_dict(p)
+            if not isinstance(obj, dict):
+                continue
+            we = str(obj.get("window_end") or "").strip()
+            if not we or _parse_iso_date(we) is None:
+                continue
+            md = obj.get("inputs") if isinstance(obj.get("inputs"), dict) else {}
+            em = str(md.get("evidence_mode") or "").strip() or "real_weekly"
+            out.append((we, em))
+    except Exception:
+        return out
+    return out
+
+
 def generate_weekly_evidence_progress_report(
     *,
     min_weeks_target: int = 4,
@@ -128,8 +155,49 @@ def generate_weekly_evidence_progress_report(
     run_id = uuid.uuid4().hex[:12]
     generated_at = datetime.now().isoformat(timespec="seconds")
 
-    window_ends_raw = _iter_offline_eval_window_ends(hist_dir=Path(offline_eval_history_dir))
+    rows = _iter_offline_eval_window_ends_with_mode(hist_dir=Path(offline_eval_history_dir))
+    window_ends_raw = [we for we, _em in rows]
     unique_window_ends = sorted(set(window_ends_raw))
+
+    # Per-window_end mode (facts-only):
+    # - mixed: both real_weekly and backfill exist for the same window_end (often caused by later dev backfill);
+    # - governed-safe definition: a window_end is considered usable for governed evidence as long as it has ANY real_weekly record.
+    modes_seen: dict[str, set[str]] = {}
+    for we, em in rows:
+        modes_seen.setdefault(str(we), set()).add(str(em))
+
+    def _we_mode(we: str) -> str:
+        ms = modes_seen.get(str(we), set())
+        governed_safe = ("real_weekly" in ms) or ("replay_weekly" in ms)
+        if governed_safe and "backfill" in ms:
+            return "mixed"
+        if "real_weekly" in ms:
+            return "real_weekly"
+        if "replay_weekly" in ms:
+            return "replay_weekly"
+        if "backfill" in ms:
+            return "backfill"
+        if len(ms) == 1:
+            try:
+                return list(ms)[0]
+            except Exception:
+                return "unknown"
+        if ms:
+            return "mixed"
+        return "unknown"
+
+    unique_window_ends_by_mode: dict[str, list[str]] = {
+        "real_weekly": [],
+        "replay_weekly": [],
+        "backfill": [],
+        "mixed": [],
+        "unknown": [],
+    }
+    for we in unique_window_ends:
+        m = _we_mode(we)
+        if m not in unique_window_ends_by_mode:
+            unique_window_ends_by_mode.setdefault(m, [])
+        unique_window_ends_by_mode[m].append(we)
 
     keys: list[EvidenceKey] = []
     for we in unique_window_ends:
@@ -159,8 +227,19 @@ def generate_weekly_evidence_progress_report(
             "weeks_remaining": int(remaining),
             "latest_window_end": unique_window_ends[-1] if unique_window_ends else None,
             "oldest_window_end": unique_window_ends[0] if unique_window_ends else None,
+            # Extra explainability: which part is "governed-safe" (has any real_weekly or replay_weekly evidence).
+            "unique_window_ends_real_weekly": int(
+                len(unique_window_ends_by_mode.get("real_weekly") or [])
+                + len(unique_window_ends_by_mode.get("replay_weekly") or [])
+                + len(unique_window_ends_by_mode.get("mixed") or [])
+            ),
+            "unique_window_ends_backfill": int(len(unique_window_ends_by_mode.get("backfill") or [])),
+            "unique_window_ends_mixed": int(len(unique_window_ends_by_mode.get("mixed") or [])),
         },
         "unique_window_ends": list(unique_window_ends[-50:]),
+        "unique_window_ends_by_mode": {
+            k: list(v[-50:]) for k, v in unique_window_ends_by_mode.items() if isinstance(v, list) and v
+        },
         "unique_iso_weeks": [{"iso_year": y, "iso_week": w} for (y, w) in unique_iso_weeks[-50:]],
         "status": "ok",
     }

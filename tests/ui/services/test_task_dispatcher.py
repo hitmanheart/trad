@@ -1,6 +1,11 @@
-"""Unit tests for ui.services.task_dispatcher."""
+"""Unit tests for ui.services.task_dispatcher.
 
-import sys
+Important: do not mutate sys.modules["streamlit"] at import time.
+That leaks a minimal stub into the whole pytest process and breaks other tests
+that patch streamlit APIs (subheader/columns/metric/...). We only stub the
+streamlit handle used by task_dispatcher within this module.
+"""
+
 import types
 from datetime import datetime
 
@@ -9,20 +14,22 @@ import pytest
 from zui.services import task_dispatcher
 
 
-def _ensure_streamlit_stub():
-    def _cache_resource(*args, **kwargs):
+@pytest.fixture(autouse=True)
+def stub_task_dispatcher_streamlit(monkeypatch):
+    """Provide a minimal streamlit-like object for task_dispatcher only."""
+
+    def _cache_resource(*_args, **_kwargs):
         def decorator(func):
             return func
 
         return decorator
 
-    sys.modules["streamlit"] = types.SimpleNamespace(
+    st_stub = types.SimpleNamespace(
         cache_resource=_cache_resource,
+        cache_data=_cache_resource,
         session_state={},
     )
-
-
-_ensure_streamlit_stub()
+    monkeypatch.setattr(task_dispatcher, "st", st_stub, raising=True)
 
 
 class ImmediateFuture:

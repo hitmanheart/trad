@@ -1,0 +1,1361 @@
+"""
+文件路径：tests/unit/test_trading_plan_page_team_seat_readout.py
+文件名：test_trading_plan_page_team_seat_readout.py
+文件职责：验证交易计划页对团队席位预算/拥挤度 diagnostics 的人话读板转换，避免 UI 继续沿用“只看 trader 贡献就能解释最终交易”的旧口径。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
+    _build_d1_observation_contract_brief,
+    _build_signal_observation_brief,
+    _build_team_seat_risk_readout,
+    _build_trader_team_seat_feedback_rows,
+    _build_seat_state_snapshot_readout,
+    _build_explicit_sell_readout,
+    _build_reduce_readout,
+    _humanize_executable_orders_reason,
+    _humanize_explicit_sell_execution_reason,
+    _sell_readout_scope_caption,
+    _build_learned_fields_verify_readout,
+    _build_phase25_verify_readout,
+    _build_single_trader_seat_state_action_readout,
+    _build_team_trader_held_add_summary_line,
+    _build_order_policy_scope_readout,
+    _build_signal_top_line,
+)
+
+
+def test_humanize_explicit_sell_execution_reason_prefers_human_readout_for_partial_sell() -> None:
+    assert _humanize_explicit_sell_execution_reason(
+        reason_code="sell_only",
+        missing_sell_order_count=1,
+        explicit_sell_bypass_count=1,
+    ) == "存在显式卖出信号，但今天只有部分真正落成卖单"
+
+
+def test_humanize_executable_orders_reason_prefers_human_readout() -> None:
+    assert _humanize_executable_orders_reason("sell_only") == "当天只生成了卖单"
+    assert _humanize_executable_orders_reason("no_orders") == "今天未形成可执行订单"
+    assert _humanize_executable_orders_reason("mystery_code") == "执行摘要=mystery_code"
+
+
+
+def test_sell_readout_scope_caption_distinguishes_today_plan_from_window_execution() -> None:
+    text = _sell_readout_scope_caption()
+    assert "当天交易计划" in text
+    assert "execution_sanity" in text
+
+def test_build_order_policy_scope_readout_distinguishes_seat_vs_global() -> None:
+    out = _build_order_policy_scope_readout([
+        {"symbol": "000001.SZ", "policy_scope": "seat", "owner_trader": "stable"},
+        {"symbol": "000002.SZ", "policy_scope": "global", "override_reason": "industry_crowding"},
+        {"symbol": "000003.SZ", "policy_scope": "global", "override_reason": "industry_crowding"},
+    ])
+    assert isinstance(out, dict)
+    assert out.get("headline") == "今天有 2 条全局覆盖订单，不能全部算 trader 自主动作"
+    assert "seat=1" in str(out.get("summary_line") or "")
+    assert "global=2" in str(out.get("summary_line") or "")
+    assert "行业过于集中=2" in str(out.get("note") or "")
+    assert int(((out.get("override_reason_counts_human") or {}).get("行业过于集中") or 0)) == 2
+    assert str(out.get("override_reason_summary_line") or "") == "行业过于集中=2"
+
+
+
+def test_build_single_trader_seat_state_action_readout_surfaces_blocked_vs_sellable() -> None:
+    out = _build_single_trader_seat_state_action_readout(
+        "stable",
+        {
+            "action_counts": {"buy": 0, "hold": 3, "sell": 1},
+            "seat_action_mode_counts": {"blocked": 2},
+            "sell_signal_symbol_count": 1,
+            "seat_blocked_count": 2,
+            "cash_reserve_ratio_avg": 0.3,
+            "cash_reserve_ratio_max": 0.5,
+            "sellable_symbol_count_max": 1,
+            "locked_symbol_count_max": 1,
+            "non_buy_reason_counts": {"seat_blocked": 2, "held_exit_minimal": 1},
+        },
+    )
+    assert isinstance(out, dict)
+    assert out.get("trader") == "稳健席位"
+    assert out.get("headline") == "席位限制阻断新买入 2 次"
+    assert "保留现金均值=30.0%" in str(out.get("summary_line") or "")
+    assert "可卖仓位最多=1" in str(out.get("summary_line") or "")
+    assert "席位限制阻断新买入=2" in str(out.get("note") or "")
+
+
+@pytest.mark.parametrize(
+    "trader_name,expected_label",
+    [
+        ("stable", "稳健席位"),
+        ("trend", "趋势席位"),
+        ("opportunistic", "机会席位"),
+        ("explorer", "探索席位"),
+    ],
+)
+def test_build_single_trader_seat_state_action_readout_keeps_shared_reduce_contract_for_core_traders(
+    trader_name: str,
+    expected_label: str,
+) -> None:
+    out = _build_single_trader_seat_state_action_readout(
+        trader_name,
+        {
+            "action_counts": {"buy": 0, "hold": 2, "sell": 1},
+            "seat_action_mode_counts": {"held_reduce": 1, "held_keep": 1},
+            "sell_signal_symbol_count": 1,
+            "seat_blocked_count": 0,
+            "sellable_symbol_count_max": 1,
+            "non_buy_reason_counts": {"held_reduce_minimal": 1, "held_keep_minimal": 1},
+        },
+    )
+    assert isinstance(out, dict)
+    assert out.get("trader") == expected_label
+    assert out.get("headline") == "已出现最小减仓判断 1 次"
+    assert "hold=2" in str(out.get("summary_line") or "")
+    assert "sell=1" in str(out.get("summary_line") or "")
+    assert "可卖仓位最多=1" in str(out.get("summary_line") or "")
+    assert "持仓减仓判断=1" in str(out.get("summary_line") or "")
+    assert "持仓继续观察=1" in str(out.get("summary_line") or "")
+    assert "已有持仓触发最小减仓判断=1" in str(out.get("note") or "")
+
+
+def test_build_single_trader_seat_state_action_readout_surfaces_reduce_separately() -> None:
+    out = _build_single_trader_seat_state_action_readout(
+        "stable",
+        {
+            "action_counts": {"buy": 0, "hold": 2, "sell": 1},
+            "seat_action_mode_counts": {"held_reduce": 1, "held_keep": 1},
+            "sell_signal_symbol_count": 1,
+            "seat_blocked_count": 0,
+            "non_buy_reason_counts": {"held_reduce_minimal": 1, "held_keep_minimal": 1},
+        },
+    )
+    assert isinstance(out, dict)
+    assert out.get("headline") == "已出现最小减仓判断 1 次"
+    assert "持仓减仓判断=1" in str(out.get("summary_line") or "")
+    assert "已有持仓触发最小减仓判断=1" in str(out.get("note") or "")
+
+
+def test_build_learned_fields_verify_readout_surfaces_snapshot_conservative_note() -> None:
+    diagnostics = {
+        "learned_fields_team_summary": {
+            "traders_total": 2,
+            "traders_with_observation_contract": 2,
+            "d1_observation_context_ready_count_total": 1,
+            "dominant_observation_schema_version": "d1_observation_v1",
+            "dominant_feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5",
+            "dominant_shadow_observation_builder_id": "stable_env_v4",
+            "observation_schema_version_counts_total": {"d1_observation_v1": 2},
+            "feature_set_id_counts_total": {
+                "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5": 1,
+                "d1_observation_v1__tech21__fund0__sector7__cyq0__portfolio5": 1,
+            },
+            "by_trader": {
+                "stable": {
+                    "dominant_observation_schema_version": "d1_observation_v1",
+                    "dominant_feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5",
+                    "d1_observation_context_ready_count": 1,
+                },
+                "trend": {
+                    "dominant_observation_schema_version": "d1_observation_v1",
+                    "dominant_feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq0__portfolio5",
+                    "d1_observation_context_ready_count": 0,
+                },
+            },
+        },
+        "learned_fields_verify_summary": {
+            "traders_total": 2,
+            "traders_ready_for_min_shadow_verify": 2,
+            "traders_with_shadow_sell_path_observed": 1,
+            "traders_with_risk_response_observed": ["stable"],
+            "traders_with_risk_response_observed_count": 1,
+            "traders_with_buy_reallocation_observed": ["stable"],
+            "traders_with_buy_reallocation_observed_count": 1,
+            "traders_with_cash_reserve_observed": ["stable"],
+            "traders_with_cash_reserve_observed_count": 1,
+            "traders_with_stop_loss_adding_risk": ["stable"],
+            "traders_with_stop_loss_adding_risk_count": 1,
+            "traders_missing_sell_side_evidence": ["stable"],
+            "traders_with_eval_sell_but_shadow_snapshot_missing": ["stable"],
+            "traders_with_eval_sell_but_shadow_snapshot_missing_count": 1,
+            "traders_with_bucket_saturation_suspected": ["stable"],
+            "traders_with_bucket_saturation_suspected_count": 1,
+            "business_readout": {
+                "headline": "部分 trader 已观察到卖出路径，团队验收仍未完成",
+                "claim_boundary": "当前只能按 trader 分开宣称能力，不能把少数 trader 的卖出证据外推到全队",
+                "next_focus": "先补齐卖出证据缺口的 trader，再做 baseline 业务验收",
+                "note": "其中 1 个 trader 已观察到 eval 卖出执行，但 latest shadow snapshot 仍未出现 sell；这更像 snapshot 口径偏保守，不能直接等价为完全不会卖。疑似桶位贴边的 trader=stable；可优先评估是否进入 D1-V2 更细桶位。",
+            },
+            "by_trader": {
+                "stable": {
+                    "stage": "shadow_target_position_only",
+                        "business_readout": {
+                            "headline": "最小目标仓位闭环已跑通，但卖出证据仍不足",
+                            "note": "当前 learning_fields_shadow 只记录 latest snapshot，且由 env.reset() 后的空仓视角生成；shadow 未出现 sell，不等于训练期完全不会卖。动作桶=5档｜边缘桶占比=100.0%｜已用档位=2｜平均目标仓位=65.0%｜主用=bucket_4｜疑似桶位已贴边。止损响应=3次｜主动降仓=66.7%｜逆势加仓=33.3%｜平均降仓=70.0%。买入满足率=62.5%｜成交请求=1.0/2.0｜部分成交均值=1.0｜二次回填=1.0次｜回填金额=100.0。现金保留提示=20.0%｜目标留现=2000.0｜可动用提示=8000.0｜留现压力步数=2.0。卖出执行=2.0笔｜信号=止损=1.0/止盈=1.0｜平均已实现盈亏=-5.0%",
+                        },
+                    },
+                "trend": {
+                    "stage": "shadow_sell_path_observed",
+                    "business_readout": {
+                        "headline": "已观察到卖出路径，但仍未到成熟交易员验收",
+                    },
+                },
+            },
+        }
+    }
+
+    out = _build_learned_fields_verify_readout(diagnostics)
+    assert isinstance(out, dict)
+    assert out.get("headline") == "部分 trader 已观察到卖出路径，团队验收仍未完成"
+    assert "snapshot偏保守=1" in str(out.get("summary_line") or "")
+    assert "风险响应=1" in str(out.get("summary_line") or "")
+    assert "买入回填=1" in str(out.get("summary_line") or "")
+    assert "现金留存=1" in str(out.get("summary_line") or "")
+    assert "止损逆加仓=1" in str(out.get("summary_line") or "")
+    assert "桶位贴边=1" in str(out.get("summary_line") or "")
+    assert "schema=d1_observation_v1" in str(out.get("summary_line") or "")
+    assert "feature_set=d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5" in str(out.get("summary_line") or "")
+    assert "feature_set 出现 2 套" in str(out.get("note") or "")
+    assert "完全不会卖" in str(out.get("note") or "")
+    assert "疑似桶位贴边的 trader=stable" in str(out.get("note") or "")
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["trader"] == "稳健席位"
+    assert "空仓视角生成" in str(rows[0]["note"] or "")
+    assert "动作桶=5档" in str(rows[0]["note"] or "")
+    assert "止损响应=3次" in str(rows[0]["note"] or "")
+    assert "二次回填=1.0次" in str(rows[0]["note"] or "")
+    assert "现金保留提示=20.0%" in str(rows[0]["note"] or "")
+    assert "卖出执行=2.0笔" in str(rows[0]["note"] or "")
+    assert rows[2]["trader"] == "稳健席位"
+    assert rows[2]["stage"] == "d1_observation_contract"
+    assert "feature_set=d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5" in str(rows[2]["headline"] or "")
+
+
+def test_build_d1_observation_contract_brief_surfaces_schema_and_mixed_feature_sets() -> None:
+    out = _build_d1_observation_contract_brief(
+        {
+            "learned_fields_team_summary": {
+                "traders_total": 2,
+                "traders_with_observation_contract": 2,
+                "d1_observation_context_ready_count_total": 1,
+                "dominant_observation_schema_version": "d1_observation_v1",
+                "dominant_feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5",
+                "dominant_shadow_observation_builder_id": "stable_env_v4",
+                "dominant_seat_target_bucket_count": "5",
+                "dominant_bucket_experiment_label": "stable_b5_default",
+                "observation_schema_version_counts_total": {"d1_observation_v1": 2},
+                "feature_set_id_counts_total": {
+                    "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5": 1,
+                    "d1_observation_v1__tech21__fund0__sector7__cyq0__portfolio5": 1,
+                },
+                "seat_target_bucket_count_counts_total": {"5": 1, "6": 1},
+                "bucket_experiment_label_counts_total": {"stable_b5_default": 1, "trend_b6_even": 1},
+                "by_trader": {
+                    "stable": {
+                        "dominant_observation_schema_version": "d1_observation_v1",
+                        "dominant_feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5",
+                        "dominant_seat_target_bucket_count": "5",
+                        "dominant_bucket_experiment_label": "stable_b5_default",
+                        "d1_observation_context_ready_count": 1,
+                    },
+                    "trend": {
+                        "dominant_observation_schema_version": "d1_observation_v1",
+                        "dominant_feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq0__portfolio5",
+                        "dominant_seat_target_bucket_count": "6",
+                        "dominant_bucket_experiment_label": "trend_b6_even",
+                        "d1_observation_context_ready_count": 0,
+                    },
+                },
+            }
+        }
+    )
+    assert isinstance(out, dict)
+    assert out.get("headline") == "D1 输入配方已进入 1 只候选的正式 observation"
+    assert "schema=d1_observation_v1" in str(out.get("summary_line") or "")
+    assert "动作桶=5档" in str(out.get("summary_line") or "")
+    assert "实验=stable_b5_default" in str(out.get("summary_line") or "")
+    assert "trader覆盖=2/2" in str(out.get("summary_line") or "")
+    assert "feature_set 出现 2 套" in str(out.get("note") or "")
+    assert "动作桶出现 2 套" in str(out.get("note") or "")
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["trader"] == "稳健席位"
+    assert "动作桶=5档" in str(rows[0]["headline"] or "")
+    assert "实验=stable_b5_default" in str(rows[0]["headline"] or "")
+
+
+
+def test_build_phase25_verify_readout_surfaces_explorer_profitability_row() -> None:
+    diagnostics = {
+        "phase25_verify_summary": {
+            "business_readout": {
+                "headline": "P2.5 当前已有学习证据，但赚钱性仍未证明不回退",
+                "claim_boundary": "当前不能宣称 RL 已在业务上证明更赚钱",
+                "next_focus": "继续补 preferred horizon 下的收益对照",
+                "note": "当前 shadow 验收输入配方出现 2 套，请不要把不同 observation 结果混读",
+            },
+            "training_sufficiency_summary": {"status": "ok"},
+            "offline_eval_verify_summary": {
+                "status": "ok",
+                "traders_total": 4,
+                "traders_beating_equal_weight": 1,
+                "by_trader": {
+                    "explorer": {
+                        "decision": "pass",
+                        "evidence_snapshot": {
+                            "sharpe_ratio": 1.25,
+                            "win_rate": 0.60,
+                            "profit_factor": 1.70,
+                            "delta_vs_equal_weight": 0.05,
+                        },
+                        "business_readout": {
+                            "headline": "探索席位 在 60 交易日窗口内暂时跑赢 equal_weight",
+                            "note": "窗口=60TD；window_end=2026-03-07；计划覆盖=100.0%；candidate=7.0%；equal_weight=2.0%；delta=5.0%；输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码0 / 仓位5）｜齐日=20260306",
+                        }
+                    },
+                    "stable": {
+                        "business_readout": {
+                            "headline": "稳健席位 在 60 交易日窗口内仍未跑赢 equal_weight",
+                            "note": "窗口=60TD；window_end=2026-03-07；计划覆盖=100.0%；candidate=1.0%；equal_weight=3.0%；delta=-2.0%；输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260306；动作桶=5档（stable_b5_default）",
+                        }
+                    },
+                },
+            },
+            "promotion_verify_summary": {"decision": "propose_pause_and_investigate"},
+        }
+    }
+
+    out = _build_phase25_verify_readout(diagnostics)
+    assert isinstance(out, dict)
+    assert out.get("headline") == "P2.5 当前已有学习证据，但赚钱性仍未证明不回退"
+    assert out.get("claim_boundary") == "当前不能宣称 RL 已在业务上证明更赚钱"
+    assert out.get("next_focus") == "继续补 preferred horizon 下的收益对照"
+    assert "跑赢基准=1/4" in str(out.get("summary_line") or "")
+    assert "领先指标=探索席位 sharpe=1.25 win_rate=60.0% profit_factor=1.70" in str(out.get("summary_line") or "")
+    assert "不要把不同 observation 结果混读" in str(out.get("summary_line") or "")
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["trader"] == "稳健席位"
+    assert rows[1]["trader"] == "探索席位"
+    assert "动作桶=5档（stable_b5_default）" in str(rows[0]["note"] or "")
+    assert rows[1]["headline"] == "探索席位 在 60 交易日窗口内暂时跑赢 equal_weight"
+    assert "delta=5.0%" in str(rows[1]["note"] or "")
+    assert "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码0 / 仓位5）｜齐日=20260306" in str(rows[1]["note"] or "")
+
+
+def test_build_phase25_verify_readout_surfaces_explorer_c2_pass_note() -> None:
+    diagnostics = {
+        "phase25_verify_summary": {
+            "business_readout": {
+                "headline": "P2.5 当前已有学习证据，但赚钱性仍未证明不回退",
+                "claim_boundary": "当前不能宣称 RL 已在业务上证明更赚钱",
+                "next_focus": "继续补 preferred horizon 下的收益对照",
+            },
+            "training_sufficiency_summary": {"status": "ok"},
+            "offline_eval_verify_summary": {
+                "status": "ok",
+                "traders_total": 4,
+                "traders_beating_equal_weight": 1,
+                "by_trader": {
+                    "explorer": {
+                        "decision": "pass",
+                        "business_readout": {
+                            "headline": "探索席位 在 60 交易日窗口内暂时跑赢 equal_weight",
+                            "note": "窗口=60TD；window_end=2026-03-07；计划覆盖=100.0%；candidate=7.0%；equal_weight=2.0%；delta=5.0%；C2对照=实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%；C2结论=可进入最小 held_add 实验",
+                        }
+                    }
+                },
+            },
+            "promotion_verify_summary": {"decision": "propose_pause_and_investigate"},
+        }
+    }
+
+    out = _build_phase25_verify_readout(diagnostics)
+    assert isinstance(out, dict)
+    assert out.get("claim_boundary") == "当前不能宣称 RL 已在业务上证明更赚钱"
+    assert out.get("next_focus") == "继续补 preferred horizon 下的收益对照"
+    assert "跑赢基准=1/4" in str(out.get("summary_line") or "")
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["trader"] == "探索席位"
+    assert rows[0]["headline"] == "探索席位 在 60 交易日窗口内暂时跑赢 equal_weight"
+    assert "C2对照=实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%" in str(rows[0]["note"] or "")
+    assert "C2结论=可进入最小 held_add 实验" in str(rows[0]["note"] or "")
+
+
+def test_build_team_seat_risk_readout_from_full_diagnostics() -> None:
+    diagnostics = {
+        "team_account_exposure": {
+            "status": "success",
+            "same_symbol": {
+                "multi_seat_symbol_count": 2,
+                "multi_seat_symbols": ["000001.SZ", "000002.SZ"],
+            },
+            "industry_exposure": {"crowded": ["银行", "科技"]},
+            "theme_exposure": {"crowded": ["THS_A"]},
+            "summary": {
+                "same_symbol_multi_seat_count": 2,
+                "crowded_industry_count": 2,
+                "crowded_theme_count": 1,
+            },
+        },
+        "team_seat_budget": {
+            "status": "success",
+            "evidence_source_summary": {
+                "seat_ledger_status": "missing",
+                "account_exposure_status": "ok",
+                "performance_evidence_status": "ok",
+                "risk_hard_limits_status": "unknown",
+            },
+            "global_budget": {
+                "legacy_unassigned_symbol_count": 1,
+                "shared_symbol_count": 2,
+            },
+            "seats": {
+                "stable": {"status": "active", "constraints_applied": ["industry_crowding"]},
+                "trend": {"status": "limited", "constraints_applied": ["same_symbol_multi_seat_crowding"]},
+                "explorer": {"status": "frozen", "constraints_applied": ["no_owned_signals_today"]},
+            },
+        },
+    }
+
+    out = _build_team_seat_risk_readout(diagnostics)
+    assert isinstance(out, dict)
+    assert out.get("same_symbol_count") == 2
+    assert out.get("crowded_industry_count") == 2
+    assert out.get("crowded_theme_count") == 1
+    assert out.get("limited_count") == 1
+    assert out.get("frozen_count") == 1
+    assert out.get("legacy_unassigned_symbol_count") == 1
+    assert out.get("same_symbol_preview") == ["000001.SZ", "000002.SZ"]
+    assert out.get("limited_preview") == ["趋势席位（受限）"]
+    assert out.get("frozen_preview") == ["探索席位（冻结）"]
+    top = out.get("top_constraints")
+    assert isinstance(top, list)
+    reasons = [str(x.get("reason") or "") for x in top if isinstance(x, dict)]
+    assert "行业过于集中" in reasons
+    assert "同一只股票被多个席位同时盯上" in reasons
+    assert "今天没有新的自有信号" in reasons
+    assert out.get("evidence_status_line") == "席位账本=缺失；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知"
+
+
+def test_build_team_seat_risk_readout_supports_summary_only_payload() -> None:
+    diagnostics = {
+        "team_account_exposure_summary": {
+            "same_symbol_multi_seat_count": 1,
+            "same_symbol_multi_seat_preview": ["000003.SZ"],
+            "crowded_industry_count": 1,
+            "crowded_industry_preview": ["消费"],
+            "crowded_theme_count": 0,
+        },
+        "team_seat_budget_summary": {
+            "seat_count": 4,
+            "active_seat_count": 2,
+            "limited_seat_count": 1,
+            "frozen_seat_count": 1,
+            "limited_seats_preview": ["trend"],
+            "frozen_seats_preview": ["opportunistic"],
+            "legacy_unassigned_symbol_count": 2,
+            "evidence_source_summary": {
+                "seat_ledger_status": "missing",
+                "account_exposure_status": "ok",
+                "performance_evidence_status": "ok",
+                "risk_hard_limits_status": "unknown",
+            },
+            "top_constraints": [
+                {"reason": "industry_crowding", "seat_count": 1},
+                {"reason": "theme_crowding", "seat_count": 1},
+            ],
+        },
+    }
+
+    out = _build_team_seat_risk_readout(diagnostics)
+    assert isinstance(out, dict)
+    assert out.get("same_symbol_count") == 1
+    assert out.get("crowded_industry_preview") == ["消费"]
+    assert out.get("limited_preview") == ["趋势席位（受限）"]
+    assert out.get("frozen_preview") == ["机会席位（冻结）"]
+    assert out.get("legacy_unassigned_symbol_count") == 2
+    assert out.get("evidence_status_line") == "席位账本=缺失；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知"
+    top = out.get("top_constraints")
+    assert top == [
+        {"reason": "行业过于集中", "seat_count": 1},
+        {"reason": "题材过于集中", "seat_count": 1},
+    ]
+
+
+
+def test_build_trader_team_seat_feedback_rows_from_per_trader_feedback() -> None:
+    diagnostics = {
+        "per_trader": {
+            "stable": {
+                "team_seat_budget_feedback": {
+                    "facts_only": True,
+                    "seat_id": "stable",
+                    "status": "active",
+                    "constraints_applied": [],
+                    "deployable_cash": 12345.67,
+                    "current_position_count": 2,
+                    "performance_evidence_status": "ok",
+                    "performance_available_horizons": [5, 20],
+                    "evidence_source_summary": {
+                        "seat_ledger_status": "ok",
+                        "account_exposure_status": "success",
+                        "performance_evidence_status": "ok",
+                        "risk_hard_limits_status": "unknown",
+                    },
+                }
+            },
+            "trend": {
+                "team_seat_budget_feedback": {
+                    "facts_only": True,
+                    "seat_id": "trend",
+                    "status": "limited",
+                    "constraints_applied": ["industry_crowding", "same_symbol_multi_seat_crowding"],
+                    "deployable_cash": 2000.0,
+                    "current_position_count": 1,
+                    "performance_evidence_status": "missing",
+                    "performance_available_horizons": [],
+                    "evidence_source_summary": {
+                        "seat_ledger_status": "missing",
+                        "account_exposure_status": "ok",
+                        "performance_evidence_status": "missing",
+                        "risk_hard_limits_status": "unknown",
+                    },
+                }
+            },
+        }
+    }
+
+    rows = _build_trader_team_seat_feedback_rows(diagnostics)
+    assert isinstance(rows, list)
+    assert len(rows) == 2
+    assert rows[0] == {
+        "trader": "稳健席位",
+        "status": "正常",
+        "constraints": "无明显限制",
+        "deployable_cash": "12,345.67",
+        "positions": 2,
+        "performance": "已加载（5/20日）",
+        "evidence": "席位账本=已加载；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知",
+    }
+    assert rows[1]["trader"] == "趋势席位"
+    assert rows[1]["status"] == "受限"
+    assert rows[1]["constraints"] == "行业过于集中；同一只股票被多个席位同时盯上"
+    assert rows[1]["performance"] == "缺失"
+
+
+def test_build_explicit_sell_readout_summarizes_owner_reason_and_execution() -> None:
+    signals = [
+        {
+            "symbol": "000001.SZ",
+            "signal_action": "sell",
+            "target_position": 0.0,
+            "owner_trader": "stable",
+            "seat_id": "stable",
+            "rank_reason": "team_force_sell(owner_sell_signal_preserved)",
+            "reasoning": "held_exit_minimal(trend_ok=False,low_vol=True)",
+            "training_evidence": {
+                "observation_schema_version": "d1_observation_v1",
+                "feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5",
+                "latest_complete_trade_date": "20260311",
+            },
+        }
+    ]
+    diagnostics = {
+        "executable_orders": {
+            "summary": {"reason_code": "sell_only"},
+            "rebalance_scheduler": {
+                "per_symbol": {
+                    "000001.SZ": {
+                        "urgency_source": "explicit_sell_bypass",
+                    }
+                }
+            },
+        }
+    }
+    orders = [
+        {"symbol": "000001.SZ", "action": "sell", "owner_trader": "stable"},
+    ]
+
+    out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=orders)
+    assert isinstance(out, dict)
+    assert out.get("summary_line") == (
+        "显式卖出 1 条；已落卖单 1 条；直通清仓 1 条；原因=显式卖出已真正落成卖单；"
+        "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260311"
+    )
+    assert out.get("with_order_count") == 1
+    assert out.get("no_order_count") == 0
+    assert out.get("bypass_count") == 1
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows == [
+        {
+            "symbol": "000001.SZ",
+            "trader": "稳健席位",
+            "plan_action": "清仓卖出",
+            "reason": "持仓趋势/波动转弱，触发最小清仓",
+            "execution": "已生成卖单",
+            "scheduler": "显式清仓直通，不做日内分批",
+            "输入配方": "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260311",
+        }
+    ]
+
+
+
+def test_build_explicit_sell_readout_marks_missing_order_with_human_reason() -> None:
+    signals = [
+        {
+            "symbol": "000002.SZ",
+            "signal_action": "sell",
+            "target_position": 0.0,
+            "owner_trader": "trend",
+            "seat_id": "trend",
+            "rank_reason": "team_force_sell(owner_sell_signal_preserved)",
+        }
+    ]
+    diagnostics = {
+        "executable_orders": {
+            "summary": {"reason_code": "no_orders"},
+            "rebalance_scheduler": {
+                "per_symbol": {
+                    "000002.SZ": {
+                        "urgency_source": "static_urgency_v1_fallback",
+                    }
+                }
+            },
+        }
+    }
+
+    out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    assert isinstance(out, dict)
+    assert out.get("summary_line") == "显式卖出 1 条；已落卖单 0 条；未落卖单 1 条；原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落单"
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["trader"] == "趋势席位"
+    assert rows[0]["reason"] == "团队层保留了席位显式清仓意图"
+    assert rows[0]["execution"] == "今天未生成卖单"
+    assert rows[0]["scheduler"] == "按调度推进（static_urgency_v1_fallback）"
+    assert rows[0]["未落原因"] == "今天仍按日内分批推进，今天可能因 A 股一手凑整未落单"
+
+
+
+
+
+def test_build_explicit_sell_readout_marks_missing_price_with_human_reason() -> None:
+    signals = [
+        {
+            "symbol": "000003.SZ",
+            "signal_action": "sell",
+            "target_position": 0.0,
+            "owner_trader": "stable",
+            "seat_id": "stable",
+            "reasoning": "held_exit_minimal(trend_ok=False,low_vol=True)",
+        }
+    ]
+    diagnostics = {
+        "executable_orders": {
+            "summary": {"reason_code": "no_orders_missing_price"},
+            "rebalance_scheduler": {
+                "per_symbol": {
+                    "000003.SZ": {
+                        "urgency_source": "explicit_sell_bypass",
+                    }
+                }
+            },
+        }
+    }
+
+    out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    assert isinstance(out, dict)
+    assert out.get("summary_line") == "显式卖出 1 条；已落卖单 0 条；未落卖单 1 条；直通清仓 1 条；原因=缺少价格，今天无法生成卖单"
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["execution"] == "今天未生成卖单"
+    assert rows[0]["scheduler"] == "显式清仓直通，不做日内分批"
+    assert rows[0]["未落原因"] == "缺少价格，今天无法生成卖单"
+
+
+
+def test_build_explicit_sell_readout_marks_locked_position_with_human_reason() -> None:
+    signals = [
+        {
+            "symbol": "000004.SZ",
+            "signal_action": "sell",
+            "target_position": 0.0,
+            "owner_trader": "stable",
+            "seat_id": "stable",
+            "sellable_shares": 0.0,
+            "locked_shares_today": 100.0,
+            "reasoning": "held_exit_minimal(trend_ok=False,low_vol=True)",
+        }
+    ]
+    diagnostics = {
+        "executable_orders": {
+            "summary": {"reason_code": "no_orders"},
+            "rebalance_scheduler": {
+                "per_symbol": {
+                    "000004.SZ": {
+                        "urgency_source": "explicit_sell_bypass",
+                    }
+                }
+            },
+        }
+    }
+
+    out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    assert isinstance(out, dict)
+    assert out.get("summary_line") == "显式卖出 1 条；已落卖单 0 条；未落卖单 1 条；直通清仓 1 条；原因=执行层今天没有形成卖单，请继续检查订单转换摘要"
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["execution"] == "今天未生成卖单"
+    assert rows[0]["scheduler"] == "显式清仓直通，不做日内分批"
+    assert rows[0]["未落原因"] == "今天不可卖，新增仓位仍在锁定中（T+1）"
+
+
+def test_build_reduce_readout_summarizes_owner_reason_and_execution() -> None:
+    signals = [
+        {
+            "symbol": "000005.SZ",
+            "signal_action": "reduce",
+            "target_position": 0.03,
+            "owner_trader": "stable",
+            "seat_id": "stable",
+            "rank_reason": "team_reduce(owner_reduce_signal_preserved)",
+            "reasoning": "held_reduce_minimal(trend_ok=True,low_vol=True)",
+            "training_evidence": {
+                "observation_schema_version": "d1_observation_v1",
+                "feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5",
+                "latest_complete_trade_date": "20260311",
+            },
+        }
+    ]
+    diagnostics = {
+        "executable_orders": {
+            "summary": {"reason_code": "sell_only"},
+            "rebalance_scheduler": {
+                "per_symbol": {
+                    "000005.SZ": {
+                        "urgency_source": "static_urgency_v1_fallback",
+                        "current_position": 0.08,
+                        "final_target_position": 0.03,
+                        "scheduled_target_today": 0.05,
+                    }
+                }
+            },
+        }
+    }
+    orders = [
+        {"symbol": "000005.SZ", "action": "sell", "owner_trader": "stable"},
+    ]
+
+    out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=orders)
+    assert isinstance(out, dict)
+    assert out.get("summary_line") == (
+        "减仓信号 1 条；已落减仓卖单 1 条；目标=000005.SZ→3.0%；原因=减仓信号已真正落成卖单；"
+        "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260311"
+    )
+    assert out.get("with_order_count") == 1
+    assert out.get("no_order_count") == 0
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows == [
+        {
+            "symbol": "000005.SZ",
+            "trader": "稳健席位",
+            "plan_action": "减仓到目标仓位",
+            "reason": "持仓轻度走弱，先减仓保护利润",
+            "execution": "已生成卖单",
+            "scheduler": "按调度推进（static_urgency_v1_fallback）",
+            "目标仓位": "3.0%",
+            "输入配方": "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260311",
+        }
+    ]
+
+
+
+def test_build_reduce_readout_marks_missing_order_with_human_reason() -> None:
+    signals = [
+        {
+            "symbol": "000006.SZ",
+            "signal_action": "reduce",
+            "target_position": 0.03,
+            "owner_trader": "trend",
+            "seat_id": "trend",
+            "rank_reason": "team_reduce(owner_reduce_signal_preserved)",
+            "training_evidence": {
+                "observation_schema_version": "d1_observation_v1",
+                "feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq0__portfolio5",
+                "latest_complete_trade_date": "20260311",
+            },
+        }
+    ]
+    diagnostics = {
+        "executable_orders": {
+            "summary": {"reason_code": "no_orders"},
+            "rebalance_scheduler": {
+                "per_symbol": {
+                    "000006.SZ": {
+                        "urgency_source": "static_urgency_v1_fallback",
+                        "current_position": 0.08,
+                        "final_target_position": 0.03,
+                        "scheduled_target_today": 0.05,
+                    }
+                }
+            },
+        }
+    }
+
+    out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    assert isinstance(out, dict)
+    assert out.get("summary_line") == (
+        "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；目标=000006.SZ→3.0%；"
+        "原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单；"
+        "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码0 / 仓位5）｜齐日=20260311"
+    )
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["trader"] == "趋势席位"
+    assert rows[0]["reason"] == "团队层保留了席位减仓意图"
+    assert rows[0]["execution"] == "今天未生成卖单"
+    assert rows[0]["scheduler"] == "按调度推进（static_urgency_v1_fallback）"
+    assert rows[0]["目标仓位"] == "3.0%"
+    assert rows[0]["未落原因"] == "今天仍按日内分批推进，减仓只先推进一部分，A 股一手凑整下可能未落单"
+    assert rows[0]["输入配方"] == "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码0 / 仓位5）｜齐日=20260311"
+
+def test_build_seat_state_snapshot_readout_from_trader_evidence() -> None:
+    trader_evidence = {
+        "seat_state_snapshot_summary": {
+            "as_of_date": "2026-03-07",
+            "facts_only": True,
+            "read_only": True,
+            "seat_count": 2,
+            "source_versions": {"budget_version": "team_seat_budget_v1"},
+        },
+        "seat_state_snapshot_summary_by_trader": {
+            "stable": {
+                "seat_id": "stable",
+                "owner_trader": "stable",
+                "status": "active",
+                "approved_buying_power": 6000.0,
+                "deployable_cash": 12345.67,
+                "committed_capital": 45678.9,
+                "constraints_applied": ["industry_crowding"],
+                "performance_evidence_status": "ok",
+                "positions_summary": {"symbol_count": 2, "sellable_symbol_count": 1, "locked_symbol_count": 1},
+                "evidence_source_summary": {
+                    "seat_ledger_status": "ok",
+                    "account_exposure_status": "success",
+                    "performance_evidence_status": "ok",
+                    "risk_hard_limits_status": "unknown",
+                },
+            }
+        },
+    }
+
+    out = _build_seat_state_snapshot_readout(trader_evidence)
+    assert isinstance(out, dict)
+    assert out.get("summary_line") == "as_of=2026-03-07；seat_count=2；budget=team_seat_budget_v1"
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["trader"] == "稳健席位"
+    assert rows[0]["approved_buying_power"] == "6,000.00"
+    assert rows[0]["deployable_cash"] == "12,345.67"
+    assert rows[0]["committed_capital"] == "45,678.90"
+    assert rows[0]["positions"] == "总2 / 可卖1 / 锁定1"
+    assert rows[0]["constraints"] == "行业过于集中"
+
+
+def test_build_single_trader_seat_state_action_readout_surfaces_limited_buy() -> None:
+    out = _build_single_trader_seat_state_action_readout(
+        "trend",
+        {
+            "action_counts": {"buy": 2, "hold": 1, "sell": 0},
+            "seat_action_mode_counts": {"limited_buy": 2},
+            "seat_blocked_count": 0,
+            "cash_reserve_ratio_avg": 0.2,
+            "cash_reserve_ratio_max": 0.3,
+            "non_buy_reason_counts": {"seat_blocked": 1},
+        },
+    )
+    assert isinstance(out, dict)
+    assert out.get("trader") == "趋势席位"
+    assert out.get("headline") == "席位限制缩买 2 次"
+    assert "buy=2" in str(out.get("summary_line") or "")
+    assert "缩买=2" in str(out.get("summary_line") or "")
+    assert "保留现金均值=20.0%" in str(out.get("summary_line") or "")
+    assert "席位限制阻断新买入=1" in str(out.get("note") or "")
+
+
+def test_build_single_trader_seat_state_action_readout_surfaces_held_add_separately() -> None:
+    out = _build_single_trader_seat_state_action_readout(
+        "stable",
+        {
+            "action_counts": {"buy": 1, "hold": 0, "sell": 0},
+            "seat_action_mode_counts": {"active_buy": 1},
+            "held_add_count": 1,
+            "seat_blocked_count": 0,
+            "cash_reserve_ratio_avg": 0.15,
+            "cash_reserve_ratio_max": 0.2,
+            "non_buy_reason_counts": {},
+        },
+    )
+    assert isinstance(out, dict)
+    assert out.get("trader") == "稳健席位"
+    assert out.get("headline") == "已出现已持仓后保守加仓 1 次"
+    assert "buy=1" in str(out.get("summary_line") or "")
+    assert "持仓保守加仓=1" in str(out.get("summary_line") or "")
+    assert "保留现金均值=15.0%" in str(out.get("summary_line") or "")
+
+
+def test_build_team_trader_held_add_summary_line_surfaces_business_sentence() -> None:
+    text = _build_team_trader_held_add_summary_line([
+        {
+            "trader": "稳健席位",
+            "held_add_count": 1,
+            "summary_line": "buy=1；hold=0；sell=0；持仓保守加仓=1；保留现金均值=15.0%",
+        },
+        {
+            "trader": "趋势席位",
+            "held_add_count": 0,
+        },
+    ])
+    assert text == "本轮已观察到持仓后保守加仓：稳健席位 1 次"
+
+
+def test_build_single_trader_seat_state_action_readout_surfaces_active_buy() -> None:
+    out = _build_single_trader_seat_state_action_readout(
+        "opportunistic",
+        {
+            "action_counts": {"buy": 3, "hold": 1, "sell": 0},
+            "seat_action_mode_counts": {"active_buy": 3},
+            "seat_blocked_count": 0,
+            "cash_reserve_ratio_avg": 0.1,
+            "cash_reserve_ratio_max": 0.15,
+            "non_buy_reason_counts": {},
+        },
+    )
+    assert isinstance(out, dict)
+    assert out.get("trader") == "机会席位"
+    assert out.get("headline") == "今天以正常新增买入为主（3 次）"
+    assert "buy=3" in str(out.get("summary_line") or "")
+    assert "hold=1" in str(out.get("summary_line") or "")
+    assert "保留现金均值=10.0%" in str(out.get("summary_line") or "")
+
+
+def test_build_reduce_readout_prefers_trader_intended_target_position_over_final_target() -> None:
+    signals = [
+        {
+            "symbol": "000007.SZ",
+            "signal_action": "reduce",
+            "target_position": 0.05,
+            "trader_intended_target_position": 0.03,
+            "owner_trader": "trend",
+            "seat_id": "trend",
+            "rank_reason": "team_reduce(owner_reduce_signal_preserved)",
+        }
+    ]
+    diagnostics = {
+        "executable_orders": {
+            "summary": {"reason_code": "sell_only"},
+            "rebalance_scheduler": {
+                "per_symbol": {
+                    "000007.SZ": {
+                        "urgency_source": "static_urgency_v1_fallback",
+                        "current_position": 0.08,
+                        "final_target_position": 0.05,
+                        "scheduled_target_today": 0.06,
+                    }
+                }
+            },
+        }
+    }
+
+    out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    assert isinstance(out, dict)
+    assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；目标=000007.SZ→3.0%；原因=存在显式卖出信号，但今天只有部分真正落成卖单"
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["目标仓位"] == "3.0%"
+
+
+def test_build_signal_top_line_marks_held_add_not_new_buy() -> None:
+    out = _build_signal_top_line(
+        {
+            "symbol": "000001.SZ",
+            "target_position": 0.05,
+            "trader_intended_target_position": 0.05,
+            "owner_trader": "stable",
+            "seat_id": "stable",
+            "seat_action_mode": "active_buy",
+            "has_position": True,
+            "reasoning": "held_add_minimal(trend_ok=True,low_vol=True)",
+        }
+    )
+    assert out == "000001.SZ：稳健席位｜已持仓后保守加仓｜目标=5.0%｜原因=已有持仓且趋势继续稳健，先保守加仓"
+
+
+def test_build_signal_top_line_marks_plain_buy_as_new_position() -> None:
+    out = _build_signal_top_line(
+        {
+            "symbol": "000002.SZ",
+            "target_position": 0.08,
+            "owner_trader": "trend",
+            "seat_id": "trend",
+            "seat_action_mode": "active_buy",
+            "has_position": False,
+            "reasoning": "trend_up_low_vol(trend_strength=0.03,vol=0.01)",
+        }
+    )
+    assert out == "000002.SZ：趋势席位｜正常新买入｜目标=8.0%｜原因=趋势向上且波动较低，正常新买入"
+
+
+def test_build_signal_observation_brief_humanizes_schema_feature_set_and_trade_date() -> None:
+    out = _build_signal_observation_brief(
+        {
+            "training_evidence": {
+                "observation_schema_version": "d1_observation_v1",
+                "feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5",
+                "latest_complete_trade_date": "20260311",
+            }
+        }
+    )
+    assert out == "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260311"
+
+
+def test_build_signal_observation_brief_surfaces_suspend_exemption_reason() -> None:
+    out = _build_signal_observation_brief(
+        {
+            "training_evidence": {
+                "observation_schema_version": "d1_observation_v1",
+                "feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5",
+                "latest_complete_trade_date": "20260306",
+                "latest_date_based_complete_trade_date": "20260306",
+                "observation_latest_complete_trade_date_resolution_status": "exact_date_based_with_suspend_exemption",
+                "observation_cyq_suspend_exempt_symbol_count": 1,
+                "observation_cyq_suspend_exempt_symbols_sample": ["600673.SH"],
+            }
+        }
+    )
+    assert out == "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260306｜停牌豁免=1只（样本=600673.SH）"
+
+
+def test_build_signal_observation_brief_surfaces_roll_back_reason() -> None:
+    out = _build_signal_observation_brief(
+        {
+            "training_evidence": {
+                "observation_schema_version": "d1_observation_v1",
+                "feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5",
+                "latest_complete_trade_date": "20260213",
+                "latest_date_based_complete_trade_date": "20260306",
+                "observation_latest_complete_trade_date_resolution_status": "rolled_back_for_cyq_gap",
+            }
+        }
+    )
+    assert out == "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260213｜日期快照齐日=20260306；筹码对齐后回退到=20260213"
+
+
+def test_build_signal_top_line_appends_observation_brief_when_training_evidence_exists() -> None:
+    out = _build_signal_top_line(
+        {
+            "symbol": "000003.SZ",
+            "target_position": 0.08,
+            "owner_trader": "trend",
+            "seat_id": "trend",
+            "seat_action_mode": "active_buy",
+            "has_position": False,
+            "reasoning": "trend_up_low_vol(trend_strength=0.03,vol=0.01)",
+            "training_evidence": {
+                "observation_schema_version": "d1_observation_v1",
+                "feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5",
+                "latest_complete_trade_date": "20260311",
+            },
+        }
+    )
+    assert out == (
+        "000003.SZ：趋势席位｜正常新买入｜目标=8.0%｜原因=趋势向上且波动较低，正常新买入"
+        "｜输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260311"
+    )
+
+
+def test_build_signal_observation_brief_appends_bucket_profile_when_present() -> None:
+    out = _build_signal_observation_brief(
+        {
+            "training_evidence": {
+                "observation_schema_version": "d1_observation_v1",
+                "feature_set_id": "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5",
+                "latest_complete_trade_date": "20260311",
+                "seat_target_bucket_count_effective": 6,
+                "bucket_experiment_label": "trend_b6_even",
+            }
+        }
+    )
+    assert out == (
+        "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260311"
+        "｜动作档位=6档（trend_b6_even）"
+    )
+
+
+def test_build_single_trader_seat_state_action_readout_surfaces_explorer_exit_human_readout() -> None:
+    out = _build_single_trader_seat_state_action_readout(
+        "explorer",
+        {
+            "action_counts": {"buy": 0, "hold": 0, "sell": 1},
+            "seat_action_mode_counts": {"held_exit": 1},
+            "sell_signal_symbol_count": 1,
+            "seat_blocked_count": 0,
+            "sellable_symbol_count_max": 1,
+            "non_buy_reason_counts": {"held_exit_minimal": 1},
+        },
+    )
+    assert isinstance(out, dict)
+    assert out.get("trader") == "探索席位"
+    assert out.get("headline") == "已出现最小卖出信号 1 只"
+    assert "sell=1" in str(out.get("summary_line") or "")
+    assert "卖出信号=1" in str(out.get("summary_line") or "")
+    assert "持仓卖出判断=1" in str(out.get("summary_line") or "")
+    assert "已有持仓触发最小卖出判断=1" in str(out.get("note") or "")
+
+
+def test_build_single_trader_seat_state_action_readout_surfaces_explorer_keep_human_readout() -> None:
+    out = _build_single_trader_seat_state_action_readout(
+        "explorer",
+        {
+            "action_counts": {"buy": 0, "hold": 2, "sell": 0},
+            "seat_action_mode_counts": {"held_keep": 2},
+            "sell_signal_symbol_count": 0,
+            "seat_blocked_count": 0,
+            "non_buy_reason_counts": {"held_keep_minimal": 2},
+        },
+    )
+    assert isinstance(out, dict)
+    assert out.get("trader") == "探索席位"
+    assert out.get("headline") == "今天以持仓观察为主（2 次）"
+    assert "hold=2" in str(out.get("summary_line") or "")
+    assert "持仓继续观察=2" in str(out.get("summary_line") or "")
+    assert "已有持仓继续观察=2" in str(out.get("note") or "")
+
+
+def test_build_explicit_sell_readout_supports_explorer_owner_and_execution_readout() -> None:
+    signals = [
+        {
+            "symbol": "000009.SZ",
+            "signal_action": "sell",
+            "target_position": 0.0,
+            "owner_trader": "explorer",
+            "seat_id": "explorer",
+            "rank_reason": "team_force_sell(owner_sell_signal_preserved)",
+            "reasoning": "held_exit_minimal(anomaly_broken=True)",
+        }
+    ]
+    diagnostics = {
+        "executable_orders": {
+            "summary": {"reason_code": "sell_only"},
+            "rebalance_scheduler": {
+                "per_symbol": {
+                    "000009.SZ": {
+                        "urgency_source": "explicit_sell_bypass",
+                    }
+                }
+            },
+        }
+    }
+    orders = [
+        {"symbol": "000009.SZ", "action": "sell", "owner_trader": "explorer"},
+    ]
+
+    out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=orders)
+    assert isinstance(out, dict)
+    assert out.get("summary_line") == "显式卖出 1 条；已落卖单 1 条；直通清仓 1 条；原因=显式卖出已真正落成卖单"
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows == [
+        {
+            "symbol": "000009.SZ",
+            "trader": "探索席位",
+            "plan_action": "清仓卖出",
+            "reason": "持仓趋势/波动转弱，触发最小清仓",
+            "execution": "已生成卖单",
+            "scheduler": "显式清仓直通，不做日内分批",
+        }
+    ]
+
+
+def test_build_reduce_readout_supports_explorer_owner_and_missing_execution_readout() -> None:
+    signals = [
+        {
+            "symbol": "000010.SZ",
+            "signal_action": "reduce",
+            "target_position": 0.02,
+            "owner_trader": "explorer",
+            "seat_id": "explorer",
+            "rank_reason": "team_reduce(owner_reduce_signal_preserved)",
+            "reasoning": "held_reduce_minimal(anomaly_fading=True)",
+        }
+    ]
+    diagnostics = {
+        "executable_orders": {
+            "summary": {"reason_code": "no_orders"},
+            "rebalance_scheduler": {
+                "per_symbol": {
+                    "000010.SZ": {
+                        "urgency_source": "static_urgency_v1_fallback",
+                        "current_position": 0.08,
+                        "final_target_position": 0.02,
+                        "scheduled_target_today": 0.05,
+                    }
+                }
+            },
+        }
+    }
+
+    out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    assert isinstance(out, dict)
+    assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；目标=000010.SZ→2.0%；原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows == [
+        {
+            "symbol": "000010.SZ",
+            "trader": "探索席位",
+            "plan_action": "减仓到目标仓位",
+            "reason": "持仓轻度走弱，先减仓保护利润",
+            "execution": "今天未生成卖单",
+            "scheduler": "按调度推进（static_urgency_v1_fallback）",
+            "目标仓位": "2.0%",
+            "未落原因": "今天仍按日内分批推进，减仓只先推进一部分，A 股一手凑整下可能未落单",
+        }
+    ]
+
+def test_build_phase25_verify_readout_surfaces_explorer_defer_row() -> None:
+    diagnostics = {
+        "phase25_verify_summary": {
+            "business_readout": {
+                "headline": "P2.5 当前已有学习证据，但赚钱性仍未证明不回退",
+                "claim_boundary": "当前不能宣称 RL 已在业务上证明更赚钱",
+                "next_focus": "继续补 preferred horizon 下的收益对照",
+            },
+            "training_sufficiency_summary": {"status": "ok"},
+            "offline_eval_verify_summary": {
+                "status": "ok",
+                "traders_total": 4,
+                "traders_beating_equal_weight": 0,
+                "by_trader": {
+                    "explorer": {
+                        "decision": "defer",
+                        "business_readout": {
+                            "headline": "探索席位 在 60 交易日窗口内仍未跑赢 equal_weight，当前不建议立即补 held_add",
+                            "note": "窗口=60TD；window_end=2026-03-07；计划覆盖=100.0%；candidate=1.0%；equal_weight=3.0%；delta=-2.0%",
+                        }
+                    }
+                },
+            },
+            "promotion_verify_summary": {"decision": "propose_pause_and_investigate"},
+        }
+    }
+
+    out = _build_phase25_verify_readout(diagnostics)
+    assert isinstance(out, dict)
+    assert "跑赢基准=0/4" in str(out.get("summary_line") or "")
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["trader"] == "探索席位"
+    assert rows[0]["headline"] == "探索席位 在 60 交易日窗口内仍未跑赢 equal_weight，当前不建议立即补 held_add"
+    assert "delta=-2.0%" in str(rows[0]["note"] or "")
+
+
+def test_build_phase25_verify_readout_surfaces_explorer_c2_defer_note() -> None:
+    diagnostics = {
+        "phase25_verify_summary": {
+            "business_readout": {
+                "headline": "P2.5 当前已有学习证据，但赚钱性仍未证明不回退",
+                "claim_boundary": "当前不能宣称 RL 已在业务上证明更赚钱",
+                "next_focus": "继续补 preferred horizon 下的收益对照",
+            },
+            "training_sufficiency_summary": {"status": "ok"},
+            "offline_eval_verify_summary": {
+                "status": "ok",
+                "traders_total": 4,
+                "traders_beating_equal_weight": 1,
+                "by_trader": {
+                    "explorer": {
+                        "decision": "pass",
+                        "business_readout": {
+                            "headline": "探索席位 在 60 交易日窗口内暂时跑赢 equal_weight，可继续推进 held_add 准入评估",
+                            "note": "窗口=60TD；window_end=2026-03-07；计划覆盖=100.0%；candidate=7.0%；equal_weight=2.0%；delta=5.0%；C2对照=实验对照未齐：缺收益/回撤/换手完整对照；C2结论=当前可继续观察，不建议立即补 held_add",
+                        }
+                    }
+                },
+            },
+            "promotion_verify_summary": {"decision": "propose_pause_and_investigate"},
+        }
+    }
+
+    out = _build_phase25_verify_readout(diagnostics)
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["trader"] == "探索席位"
+    assert "C2对照=实验对照未齐：缺收益/回撤/换手完整对照" in str(rows[0]["note"] or "")
+    assert "C2结论=当前可继续观察，不建议立即补 held_add" in str(rows[0]["note"] or "")
+
+
+def test_build_phase25_verify_readout_surfaces_explorer_fail_row() -> None:
+    diagnostics = {
+        "phase25_verify_summary": {
+            "business_readout": {
+                "headline": "P2.5 验收当前先卡在本地数据覆盖",
+                "claim_boundary": "当前不能根据 scheduled offline_eval 对赚钱性做正负结论",
+                "next_focus": "先补齐本地行情覆盖，再继续业务验收",
+            },
+            "training_sufficiency_summary": {"status": "ok"},
+            "offline_eval_verify_summary": {
+                "status": "data_blocked_empty_universe",
+                "traders_total": 4,
+                "traders_beating_equal_weight": 0,
+                "by_trader": {
+                    "explorer": {
+                        "decision": "fail",
+                        "business_readout": {
+                            "headline": "探索席位 当前先卡在本地数据覆盖，当前不建议补 held_add",
+                            "note": "窗口=60TD；window_end=2026-03-07；计划覆盖=100.0%",
+                        }
+                    }
+                },
+            },
+            "promotion_verify_summary": {"decision": "propose_pause_and_investigate"},
+        }
+    }
+
+    out = _build_phase25_verify_readout(diagnostics)
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["trader"] == "探索席位"
+    assert rows[0]["headline"] == "探索席位 当前先卡在本地数据覆盖，当前不建议补 held_add"
+    assert "计划覆盖=100.0%" in str(rows[0]["note"] or "")
+    assert "C2对照=" not in str(rows[0]["note"] or "")
+
+
+
+
+def test_build_phase25_verify_readout_fail_closed_when_business_fields_missing() -> None:
+    diagnostics = {
+        "phase25_verify_summary": {
+            "business_readout": {
+                "headline": "",
+                "claim_boundary": "",
+                "next_focus": "",
+            },
+            "training_sufficiency_summary": {"status": "ok"},
+            "offline_eval_verify_summary": {
+                "status": "ok",
+                "traders_total": 1,
+                "traders_beating_equal_weight": 0,
+                "by_trader": {
+                    "explorer": {
+                        "business_readout": {
+                            "headline": "",
+                            "note": "",
+                        }
+                    }
+                },
+            },
+            "promotion_verify_summary": {"decision": "propose_pause_and_investigate"},
+        }
+    }
+
+    out = _build_phase25_verify_readout(diagnostics)
+    assert isinstance(out, dict)
+    assert out.get("headline") == "P2.5 证据不足，当前仅供人工复核"
+    assert out.get("claim_boundary") == "当前缺少完整业务结论字段，不能宣称已证明更赚钱"
+    assert out.get("next_focus") == "先补齐 headline / claim_boundary / next_focus 后，再继续业务验收"
+    assert "结论字段缺失=headline/claim_boundary/next_focus" in str(out.get("summary_line") or "")
+    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    assert rows[0]["headline"] == "探索席位 指标摘要缺失，当前仅供人工复核"
+    assert rows[0]["note"] == "指标摘要缺失，仅供人工复核"

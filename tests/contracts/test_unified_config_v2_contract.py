@@ -1,30 +1,19 @@
-"""UnifiedConfigManagerV2 contract tests
+"""UnifiedConfigManagerV2 contract tests.
 
-Verify functional integrity and interface compatibility after configuration system migration."""
+Verify functional integrity and interface compatibility after configuration system migration.
+
+Important Python semantics note:
+- Another unit test intentionally calls `importlib.reload(config.unified_config_v2)` to verify lazy import.
+- After reload, any `from config.unified_config_v2 import BacktestConfig` style imports become stale
+  (class identity changes), causing `isinstance()` to fail spuriously.
+
+Contract tests therefore reference classes/functions via the module object (`m.X`) to always use the
+current definitions.
+"""
 
 import importlib
 
-from config.unified_config_v2 import (
-    BacktestConfig,
-    DatabaseConfig,
-    DataSourceConfig,
-    RedisConfig,
-    RiskManagementConfig,
-    StrategyConfig,
-    SystemConfig,
-    TrainingConfig,
-    UnifiedConfigManagerV2,
-    _unified_config_manager,
-    get_backtest_config,
-    get_config_value,
-    get_data_source_config,
-    get_database_config,
-    get_redis_config,
-    get_risk_management_config,
-    get_strategy_config,
-    get_system_config,
-    get_training_config,
-)
+import config.unified_config_v2 as m
 
 
 class TestUnifiedConfigManagerV2Contract:
@@ -38,21 +27,21 @@ class TestUnifiedConfigManagerV2Contract:
 
     def test_singleton_pattern(self):
         """Test singleton pattern"""
-        manager1 = _unified_config_manager
-        manager2 = _unified_config_manager
+        manager1 = m._unified_config_manager
+        manager2 = m._unified_config_manager
         assert manager1 is manager2
 
     def test_config_manager_initialization(self):
         """Test configuration manager initialization"""
-        manager = _unified_config_manager
-        assert isinstance(manager, UnifiedConfigManagerV2)
+        manager = m._unified_config_manager
+        assert isinstance(manager, m.UnifiedConfigManagerV2)
         assert hasattr(manager, "get_config")
         assert hasattr(manager, "get_data_source_config")
 
     def test_data_source_config_contract(self):
         """Test data source configuration contract"""
-        config = get_data_source_config()
-        assert isinstance(config, DataSourceConfig)
+        config = m.get_data_source_config()
+        assert isinstance(config, m.DataSourceConfig)
         assert hasattr(config, "source_priority")
         assert hasattr(config, "tushare")
         assert hasattr(config, "akshare")
@@ -62,8 +51,8 @@ class TestUnifiedConfigManagerV2Contract:
 
     def test_database_config_contract(self):
         """Test database configuration contract"""
-        config = get_database_config()
-        assert isinstance(config, DatabaseConfig)
+        config = m.get_database_config()
+        assert isinstance(config, m.DatabaseConfig)
         assert hasattr(config, "host")
         assert hasattr(config, "port")
         assert hasattr(config, "database")
@@ -74,8 +63,8 @@ class TestUnifiedConfigManagerV2Contract:
 
     def test_redis_config_contract(self):
         """Test Redis configuration contract"""
-        config = get_redis_config()
-        assert isinstance(config, RedisConfig)
+        config = m.get_redis_config()
+        assert isinstance(config, m.RedisConfig)
         assert hasattr(config, "host")
         assert hasattr(config, "port")
         assert hasattr(config, "db")
@@ -87,8 +76,8 @@ class TestUnifiedConfigManagerV2Contract:
 
     def test_strategy_config_contract(self):
         """Test strategy configuration contract"""
-        config = get_strategy_config()
-        assert isinstance(config, StrategyConfig)
+        config = m.get_strategy_config()
+        assert isinstance(config, m.StrategyConfig)
         assert hasattr(config, "available")
         assert hasattr(config, "default")
         assert isinstance(config.available, list)
@@ -96,8 +85,8 @@ class TestUnifiedConfigManagerV2Contract:
 
     def test_system_config_contract(self):
         """Test system configuration contract"""
-        config = get_system_config()
-        assert isinstance(config, SystemConfig)
+        config = m.get_system_config()
+        assert isinstance(config, m.SystemConfig)
         assert hasattr(config, "log_level")
         assert hasattr(config, "timezone")
         assert hasattr(config, "random_seed")
@@ -107,8 +96,8 @@ class TestUnifiedConfigManagerV2Contract:
 
     def test_training_config_contract(self):
         """Test training configuration contract"""
-        config = get_training_config()
-        assert isinstance(config, TrainingConfig)
+        config = m.get_training_config()
+        assert isinstance(config, m.TrainingConfig)
         assert hasattr(config, "epochs")
         assert hasattr(config, "batch_size")
         assert hasattr(config, "learning_rate")
@@ -118,8 +107,8 @@ class TestUnifiedConfigManagerV2Contract:
 
     def test_backtest_config_contract(self):
         """Test backtest configuration contract"""
-        config = get_backtest_config()
-        assert isinstance(config, BacktestConfig)
+        config = m.get_backtest_config()
+        assert isinstance(config, m.BacktestConfig)
         assert hasattr(config, "default_duration")
         assert hasattr(config, "max_workers")
         assert hasattr(config, "initial_capital")
@@ -129,8 +118,8 @@ class TestUnifiedConfigManagerV2Contract:
 
     def test_risk_management_config_contract(self):
         """Test risk management configuration contract"""
-        config = get_risk_management_config()
-        assert isinstance(config, RiskManagementConfig)
+        config = m.get_risk_management_config()
+        assert isinstance(config, m.RiskManagementConfig)
         assert hasattr(config, "max_peak_drawdown")
         assert hasattr(config, "max_daily_drawdown")
         assert hasattr(config, "max_daily_loss")
@@ -145,11 +134,11 @@ class TestUnifiedConfigManagerV2Contract:
     def test_config_value_access(self):
         """Test configuration access via path"""
         # Test existing configuration path
-        log_level = get_config_value("system.log_level", "INFO")
+        log_level = m.get_config_value("system.log_level", "INFO")
         assert isinstance(log_level, str)
 
         # Test non-existent configuration path should return default value
-        non_existent = get_config_value("non.existent.path", "default")
+        non_existent = m.get_config_value("non.existent.path", "default")
         assert non_existent == "default"
 
     def test_environment_variable_override(self):
@@ -160,7 +149,7 @@ class TestUnifiedConfigManagerV2Contract:
         os.environ["TRADING_SYSTEM_LOG_LEVEL"] = "DEBUG"
 
         # Reload configuration manager
-        manager = UnifiedConfigManagerV2()
+        manager = m.UnifiedConfigManagerV2()
         manager._config = None  # Clear cache
 
         manager.get_system_config()

@@ -195,3 +195,49 @@ forbidden_modules = [
     "trad_data",
     "news"
 ]
+
+[[tool.importlinter.contracts]]
+name = "No Strategies Reverse Dependency"
+type = "forbidden"
+source_modules = [
+    "strategies"
+]
+forbidden_modules = [
+    "zservices"
+]
+
+[[tool.importlinter.contracts]]
+name = "No Service Locator (Retired)"
+type = "forbidden"
+source_modules = [
+    "zui",
+    "zservices",
+    "zcore",
+    "zinfra",
+    "strategies",
+    "share",
+    "config",
+    "trad_data",
+    "news"
+]
+forbidden_modules = [
+    "zinfra.di.service_locator"
+]
+
+[[tool.importlinter.contracts]]
+name = "No share.di (Retired)"
+type = "forbidden"
+source_modules = [
+    "zui",
+    "zservices",
+    "zcore",
+    "zinfra",
+    "strategies",
+    "share",
+    "config",
+    "trad_data",
+    "news"
+]
+forbidden_modules = [
+    "share.di"
+]

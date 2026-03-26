@@ -1,0 +1,121 @@
+# Team Gate 回放对比入口（给新 AI/新人用，避免再造回测工具）
+
+- 目标
+  - 复用现有 SSOT（plans/offline_eval/weekly_review）跑一遍“交易团队融合（default/team）”的回放证据链
+  - 验证 `market_env_weight_policy_mode=off|shadow|apply` 的语义与回退路径
+  - 默认不引入新口径、不再造回测工具（防脑裂）
+
+- 产物（SSOT）
+  - 计划输出（按日）
+    - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_default.json`
+    - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_{stable,trend,opportunistic,explorer}.json`
+  - 离线评估（周度证据）
+    - `runtime_data/trading_plan_offline_eval_last.json`（+ `runtime_data/trading_plan_offline_eval_history/*`）
+  - 周评审聚合回执（facts-only）
+    - `runtime_data/weekly_governance_review_last.json`（+ `runtime_data/weekly_governance_review_history/*`）
+
+- 关键观测字段（避免“看了但不知道看什么”）
+  - default/team 计划的 diagnostics：
+    - `trading_plan_default.json.diagnostics.team_gate`
+      - `scope=default_team_only`（只影响 default/team 融合；不改 per-trader 计划）
+      - `weights_by_trader`（最终融合权重）
+      - `weights_source_mode`（权重来源：disabled/carry_forward/offline_eval_applied/...）
+      - `market_env_bias.mode=off|shadow|apply`
+      - `market_env_bias.apply_candidate=true|false`（shadow 时的“是否值得尝试 apply”的系统提醒信号）
+  - 离线评估报告：
+    - `trading_plan_offline_eval_last.json.inputs.team_arbitration_weight_policy_compare`
+  - 周评审报告：
+    - `weekly_governance_review_last.json.results.team_arbitration_weight_policy_compare`
+
+- 一键运行（推荐，用容器；不会启动常驻 scheduler）
+  - Step 1：生成/导出当天计划（会写入 `reports/` + `runtime_data/`，不要提交到 git）
+    - `docker compose exec -T app sh -lc "cd /app && python tools/run_trader_plan_export_once.py --as-of-date 2026-02-14 --plan-mode force_regenerate"`
+  - Step 2：跑一次“周末离线评估”同路径（生成 offline_eval SSOT）
+    - `docker compose exec -T app sh -lc "cd /app && python tools/run_weekend_offline_eval_once.py"`
+  - Step 3：生成周评审聚合回执（把 off/shadow/apply 对照摘要写入 SSOT）
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/weekly_governance_review.py"`
+
+- 长窗对比（研究/决策用；只写 sandbox，不污染主线运行产物）
+  - 当前定位：这是“重大决策研究入口”，不是日常主线；canonical 入口已是 `team_gate_long_window_compare` task/request + `zservices/trading/team_gate_long_window_compare_service.py`。
+  - 用途：当你要做“是否将 shadow/off 升级为 apply”的重大决策，需要更长窗口的可复现对照证据。
+  - 重型护栏（新增硬约束）：`full_research` 启动前，必须先明确告诉用户“为什么现在要启动这次重型研究、预计要跑多久”；正式提交时必须带 `--full-research-reason` + `--confirm-full-research`，否则脚本拒绝写入请求。人话：以后不能再一条命令悄悄开 1–2 天长跑。
+  - 推荐提交命令（正式入口；正式 request 仍由 `scheduler` 统一消费，`scheduler_iofast` 只是推荐执行环境）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --sandbox-root temp/team_gate_apply_18m/18m_run1 --months 18 --end-date 2026-02-13 --update-every-trading-days 5 --warmup-trading-days 60 --full-research-reason '发布前需要一次正式长窗研究' --confirm-full-research"`
+  - `full_research` 新正式优化（2026-03-12 起）：默认强制复用已有阶段缓存；对 `opportunistic_held_add_c2` 这类 D0 能力复核请求，默认切到 `apply-only + 单窗口 + 单路 paper_apply`，不再默认双跑 `off/apply`。人话：正式入口没变，但会优先省掉不必要的重步骤。
+  - 若使用 `--preset opportunistic_held_add_c2`，长窗 per-trader 计划生成会自动补 `opportunistic_held_add` 实验开关（人话：同一天会额外产出 `trading_plan_held_add_experiment_opportunistic.json`，只给离线评估/晋升证据用，不会改生产交易行为）。
+  - 对账建议：先记下 receipt 的 `request_id`；对应 sandbox 的 `final_summary.json.inputs.request_id` 应与之相同（人话：用同一个 ID 把“这次请求”和“这次结果”绑在一起，避免旧结果混淆）。
+  - 增量复用建议：同一 sandbox 二次重跑时优先加 `--resume --reuse-existing-artifacts`；当前已支持按阶段指纹跳过已完成且输入未变的 `replay / migrate / per-trader plans / offline_eval+policy / paper replay`，适合减少天级别重研究的重复耗时。
+  - 推荐轻量决策命令（当前机会席位 held_add 研究更常用）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --preset opportunistic_held_add_c2 --sandbox-root temp/opportunistic_held_add_c2/decision_fast_run1 --mode decision_fast --reuse-existing-artifacts --resume --end-date 2026-02-13"`
+  - 推荐阶段汇总命令（不再继续等重研究跑完）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --preset opportunistic_held_add_c2 --sandbox-root temp/opportunistic_held_add_c2/18m_run1 --mode summary_only --reuse-existing-artifacts --end-date 2026-02-13"`
+  - 模式说明
+    - `full_research`：完整长窗研究链，适合正式研究场景，但要分两档理解时间口径。
+      - D0 / 能力复核型（如 `opportunistic_held_add_c2`）：当前正式优化后通常为小时级到半天级；若命中已有 sandbox 缓存，常见可继续压缩到几十分钟到数小时。
+      - 发布级 compare 型（需要 `off/apply` + 多窗口 + 双路 paper replay）：首次冷跑最坏情况仍按 1–2 天级看待，不能按小时级承诺；若命中同一 sandbox 的阶段缓存，续跑/重跑通常可明显缩短。
+      - 正式优化后保留的能力：阶段缓存复用、缺失快照增量补齐、快照 schema 预检查、按研究目的裁剪 `off/apply` / 多窗口 / paper replay。
+    - `decision_fast`：快速看“当前这版实现还值不值得继续做”，更贴近炒股赚钱的日常推进。
+    - `summary_only`：只整理当前 sandbox 已有进度；即便重链未跑完，也能输出 `status=partial` 的阶段总结，避免继续等待超重后处理。
+  - `opportunistic_held_add_c2` 补 compare 样本的最短执行路径（2026-03-12 固定口径）
+    - 我们想做什么（目标）：尽快把 `opportunistic_held_add` 从“实验文件已存在但 compare 证据不够”推进到“有正式 compare 结果、能做真钱包判断”。
+    - 为什么要做（贴近赚钱）：当前真正卡住的不是缺数据，而是 `candidate_held_add_experiment` 在 60 交易日窗口里覆盖率不够、收益/回撤/换手三件套不完整；不补这一步，就只能一直停留在“继续观察”。
+    - 做完如何判断有没有用（验收）：至少要看到 `candidate_held_add_experiment` 的正式结果块稳定出现，且 `promotion_evidence_last.json::opportunistic_held_add_gate` 不再长期停在 `compare_metrics_missing / insufficient_compare_windows`。
+    - 推荐顺序（最省心）
+      - 第 1 步：先看轻量结论，不急着重跑
+        - 命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --preset opportunistic_held_add_c2 --sandbox-root temp/opportunistic_held_add_c2/decision_fast_run1 --mode decision_fast --reuse-existing-artifacts --resume --end-date 2026-02-13"`
+        - 人话：先确认“当前为什么还不能下结论”，不要一上来就再跑 1–2 天。
+      - 第 2 步：再看阶段汇总，确认当前 sandbox 到底补到了哪一段
+        - 命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --preset opportunistic_held_add_c2 --sandbox-root temp/opportunistic_held_add_c2/18m_run1 --mode summary_only --reuse-existing-artifacts --end-date 2026-02-13"`
+        - 人话：如果旧重 run 中途停了，这一步会先告诉你“卡在样本、卡在后处理，还是卡在结果整理”。
+      - 第 3 步：只有在确认值得继续补样本时，再走正式长窗补样本
+        - 命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --preset opportunistic_held_add_c2 --sandbox-root temp/opportunistic_held_add_c2/18m_compare_fill_run1 --months 18 --end-date 2026-02-13 --update-every-trading-days 5 --warmup-trading-days 60 --full-research-reason '只有在确认值得继续补 compare 样本时才启动正式长窗研究' --confirm-full-research"`
+        - 人话：这一步才是真正补 compare 窗口，不要和前两步轻量读板混在一起。
+    - 正式回看顺序（固定按这个顺序）
+      - 第 1 看：`temp/opportunistic_held_add_c2/<run>/runtime_data/experiments/team_gate_apply_18m/final_summary.json`
+        - 重点看：`inputs.request_preset`、`inputs.request_purpose`、`results.summary_headline`、`results.decision`、`results.next_focus`
+        - 人话：先确认这次跑的就是机会席位 held_add C2，不要把旧结果认成新结果。
+      - 第 2 看：`runtime_data/trading_plan_offline_eval_last.json::results.opportunistic__60.candidate_held_add_experiment`
+        - 重点看：`metrics.total_return / max_drawdown / execution_diagnostics.cost.turnover`
+        - 人话：这是正式 compare 三件套，缺任何一项都不能算 compare 成立。
+      - 第 3 看：`runtime_data/promotion_evidence_last.json::opportunistic_held_add_gate`
+        - 重点看：`gate_decision / business_compare_status / project_compare_status / project_compare_ready_windows / project_compare_positive_delta_windows`
+        - 人话：这里回答“现在是不是样本够了、是不是多数窗口真更好”。
+      - 第 4 看：`phase25.by_trader.opportunistic.business_readout.note`
+        - 重点看：是否仍长期提示 `C2多窗=多窗口对照仍不足...`
+        - 人话：给非研发快速看一句话结论用。
+    - 当前正式阈值（写死，别临场放宽）
+      - `candidate_held_add_experiment` 必须与 baseline 在**同窗口、同成本、同计划根目录**下共存
+      - `project_compare_ready_windows >= 3`
+      - `project_compare_positive_delta_windows >= 2`
+      - 若收益/回撤/换手三件套缺任一项，正式口径一律记为 `baseline_compare_incomplete / compare_metrics_missing`
+      - 若只是单窗口正收益、但多窗口仍不足，一律继续 `defer`
+    - 当前已知卡点（2026-03-12 最新事实）
+      - `candidate_held_add_experiment` 当前在 held_add validation 样本中只有 `days_present=20 / days_expected=60`
+      - `coverage_ratio=0.3333333333333333`
+      - `reason=held_add_experiment_missing_or_insufficient_coverage`
+      - `execution_diagnostics=None`
+      - 人话：不是“已经证明机会席位加仓没用”，而是“实验覆盖太薄，正式 compare 还没站住”。
+    - 超短验收卡（每补完一轮 compare 样本后，按这张卡走）
+      - 第 1 个文件：`temp/opportunistic_held_add_c2/<run>/runtime_data/experiments/team_gate_apply_18m/final_summary.json`
+        - 第 1 个字段：`results.decision`
+        - 怎么看：先确认这轮结果到底是 `continue / continue_observe / pause_for_performance / observe_only`
+      - 第 2 个文件：`runtime_data/trading_plan_offline_eval_last.json`
+        - 第 2 个字段：`results.opportunistic__60.candidate_held_add_experiment.metrics.total_return`
+        - 怎么看：先确认实验版收益字段终于落出来了，不再是空壳
+      - 第 3 个文件：`runtime_data/trading_plan_offline_eval_last.json`
+        - 第 3 个字段：`results.opportunistic__60.candidate_held_add_experiment.execution_diagnostics.cost.turnover`
+        - 怎么看：确认换手正式入账；如果这里还缺，compare 仍不算完整
+      - 第 4 个文件：`runtime_data/promotion_evidence_last.json`
+        - 第 4 个字段：`opportunistic_held_add_gate.project_compare_ready_windows`
+        - 怎么看：要先过 `>= 3`，否则仍是样本不足
+      - 第 5 个文件：`runtime_data/promotion_evidence_last.json`
+        - 第 5 个字段：`opportunistic_held_add_gate.project_compare_positive_delta_windows`
+        - 怎么看：要先过 `>= 2`，否则不能说“大多数窗口真的更优”
+      - 一句话判定
+        - 若第 2/3 个字段还缺：先补 compare 指标
+        - 若第 4/5 个字段不达标：先补 compare 样本
+        - 若 5 个字段都达标：才进入“是否继续 held_add 最小正式实现”的下一轮业务讨论
+  - 请求写入 `runtime_data/task_requests/inbox/` 后，正式收件与排队仍由常驻 `scheduler`（`DataUpdateScheduler`）负责；`scheduler_iofast` 统一用于长跑/长测/重 I/O 的提交与执行环境，不把它写成正式 request 消费者。
+  - 结果位置：
+    - `temp/team_gate_apply_18m/18m_run1/runtime_data/experiments/team_gate_apply_18m/final_summary.json`
+- 常见坑（事实约束）
+  - `runtime_data/` 与 `reports/` 是运行产物，不应提交到 git（除非你明确要把证据 JSON 固化为测试夹具）
+  - `shadow` 必须“不改变权重/信号”（只写 diagnostics）；若看到 signals 变化，视为 P0 回归
+  - `apply` 只能在证据门禁通过后使用；且必须可回退到 `off`

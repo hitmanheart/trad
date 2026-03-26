@@ -27,8 +27,9 @@ DEFAULT_DATA_CONFIG = {
     "fundamental_data_root": "/app/trad_data/unified/raw/stock/fundamental",
     "minute_data_root": "/app/trad_data/unified/raw/stock/minute",
     # 元数据存储配置
-    "metadata_root": "/app/trad_data/metadata",
-    "metadata_storage_root": "/app/trad_data/metadata/storage",
+    # B2：legacy trad_data/metadata/** 已退役；统一使用 unified metadata SSOT
+    "metadata_root": "/app/trad_data/unified/metadata",
+    "metadata_storage_root": "/app/trad_data/unified/metadata/storage",
     # 缓存配置
     "cache_root": "/app/cache",
     "cache_enabled": True,
@@ -169,8 +170,8 @@ class DataConfigManager:
                 "technical_data_root": f"{trad_data_root}/unified/raw/stock/technical",
                 "fundamental_data_root": f"{trad_data_root}/unified/raw/stock/fundamental",
                 "minute_data_root": f"{trad_data_root}/unified/raw/stock/minute",
-                "metadata_root": f"{trad_data_root}/metadata",
-                "metadata_storage_root": f"{trad_data_root}/metadata/storage",
+                "metadata_root": f"{trad_data_root}/unified/metadata",
+                "metadata_storage_root": f"{trad_data_root}/unified/metadata/storage",
             }
             for key, value in derived_defaults.items():
                 current_value = config.get(key)
@@ -251,7 +252,7 @@ class DataConfigManager:
         try:
             return str(get_path_manager().get_metadata_dir())
         except Exception:
-            return config.get("metadata_root", "/app/trad_data/metadata")
+            return config.get("metadata_root", "/app/trad_data/unified/metadata")
 
     def is_cache_enabled(self) -> bool:
         """检查缓存是否启用"""

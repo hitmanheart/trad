@@ -1,0 +1,109 @@
+"""
+文件路径：tests/unit/zservices/accounting/test_seat_ledger_service.py
+文件名：test_seat_ledger_service.py
+主要职责：保护 Phase A 最小席位账本语义：legacy_unassigned、T+1 可卖/锁定、同票多席位分账。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from zservices.accounting.seat_ledger_service import (
+    LEGACY_UNASSIGNED_SEAT,
+    SeatLedgerPaths,
+    SeatLedgerService,
+)
+
+
+def test_build_seat_ledger_from_plain_snapshot_defaults_to_legacy_unassigned(tmp_path: Path) -> None:
+    paths = SeatLedgerPaths(base_dir=tmp_path / "accounting")
+    svc = SeatLedgerService(paths=paths)
+
+    ledger = svc.build_and_persist_from_snapshot(
+        as_of_date="2025-01-03",
+        snapshot={
+            "status": "ok",
+            "cash": 100000.0,
+            "positions": {
+                "AAA": {"shares": 100.0, "cost_price": 10.0},
+            },
+        },
+    )
+
+    assert paths.last_path.exists()
+    last = json.loads(paths.last_path.read_text(encoding="utf-8"))
+    legacy = (last.get("seats") or {}).get(LEGACY_UNASSIGNED_SEAT) or {}
+    pos = (legacy.get("positions") or {}).get("AAA") or {}
+    summary = last.get("summary") or {}
+
+    assert float(legacy.get("cash") or 0.0) == 100000.0
+    assert float(legacy.get("deployable_cash") or 0.0) == 100000.0
+    assert float(pos.get("shares_total") or 0.0) == 100.0
+    assert float(pos.get("sellable_shares") or 0.0) == 100.0
+    assert float(pos.get("locked_shares_today") or 0.0) == 0.0
+    assert summary.get("legacy_unassigned_symbols") == ["AAA"]
+    assert summary.get("shared_symbols") == []
+    assert summary.get("owned_symbols") == []
+    assert ledger.get("summary") == summary
+
+
+def test_build_seat_ledger_preserves_t1_and_multi_seat_symbol(tmp_path: Path) -> None:
+    paths = SeatLedgerPaths(base_dir=tmp_path / "accounting")
+    svc = SeatLedgerService(paths=paths)
+
+    ledger = svc.build_from_snapshot(
+        as_of_date="2025-01-03",
+        snapshot={
+            "status": "ok",
+            "cash": 20000.0,
+            "seat_cash_by_id": {"stable": 12000.0, "trend": 8000.0},
+            "positions": {
+                "AAA": {
+                    "seat_holdings": [
+                        {
+                            "owner_trader": "stable",
+                            "seat_id": "stable",
+                            "shares_total": 100.0,
+                            "sellable_shares": 0.0,
+                            "locked_shares_today": 100.0,
+                            "avg_cost": 10.0,
+                        },
+                        {
+                            "owner_trader": "trend",
+                            "seat_id": "trend",
+                            "shares_total": 200.0,
+                            "sellable_shares": 200.0,
+                            "locked_shares_today": 0.0,
+                            "avg_cost": 11.0,
+                        },
+                    ]
+                },
+                "BBB": {
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "shares": 50.0,
+                    "sellable_shares": 30.0,
+                    "locked_shares_today": 20.0,
+                    "cost_price": 12.0,
+                },
+            },
+        },
+    )
+
+    seats = ledger.get("seats") or {}
+    stable = seats.get("stable") or {}
+    trend = seats.get("trend") or {}
+    summary = ledger.get("summary") or {}
+    symbol_ownership = ledger.get("symbol_ownership") or {}
+
+    assert float(stable.get("cash") or 0.0) == 12000.0
+    assert float(trend.get("cash") or 0.0) == 8000.0
+    assert float((((stable.get("positions") or {}).get("AAA") or {}).get("locked_shares_today") or 0.0)) == 100.0
+    assert float((((trend.get("positions") or {}).get("AAA") or {}).get("sellable_shares") or 0.0)) == 200.0
+    assert float((((stable.get("positions") or {}).get("BBB") or {}).get("sellable_shares") or 0.0)) == 30.0
+    assert float((((stable.get("positions") or {}).get("BBB") or {}).get("locked_shares_today") or 0.0)) == 20.0
+    assert summary.get("shared_symbols") == ["AAA"]
+    assert summary.get("owned_symbols") == ["BBB"]
+    assert summary.get("legacy_unassigned_symbols") == []
+    assert set((symbol_ownership.get("AAA") or {}).keys()) == {"stable", "trend"}

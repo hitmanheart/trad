@@ -12,8 +12,97 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+
+# Optional dependency: scikit-learn may be unavailable in some runtimes (e.g. newer Python versions).
+# Provide small compatible fallbacks so core utilities/tests can still run.
+try:  # pragma: no cover
+    from sklearn.model_selection import train_test_split as train_test_split  # type: ignore[no-redef]
+    from sklearn.preprocessing import MinMaxScaler as MinMaxScaler  # type: ignore[no-redef]
+    from sklearn.preprocessing import StandardScaler as StandardScaler  # type: ignore[no-redef]
+except Exception:  # noqa: BLE001
+
+    class StandardScaler:  # noqa: D101
+        def __init__(self) -> None:
+            self.mean_: np.ndarray | None = None
+            self.scale_: np.ndarray | None = None
+
+        def fit(self, x):  # noqa: ANN001
+            arr = _as_2d_float(x)
+            self.mean_ = np.nanmean(arr, axis=0)
+            self.scale_ = np.nanstd(arr, axis=0)
+            self.scale_ = np.where(self.scale_ == 0, 1.0, self.scale_)
+            return self
+
+        def transform(self, x):  # noqa: ANN001
+            arr = _as_2d_float(x)
+            if self.mean_ is None or self.scale_ is None:
+                raise RuntimeError("StandardScaler 未 fit。")
+            return (arr - self.mean_) / self.scale_
+
+        def fit_transform(self, x):  # noqa: ANN001
+            return self.fit(x).transform(x)
+
+    class MinMaxScaler:  # noqa: D101
+        def __init__(self, feature_range: tuple[float, float] = (0.0, 1.0)) -> None:
+            self.feature_range = feature_range
+            self.data_min_: np.ndarray | None = None
+            self.data_max_: np.ndarray | None = None
+
+        def fit(self, x):  # noqa: ANN001
+            arr = _as_2d_float(x)
+            self.data_min_ = np.nanmin(arr, axis=0)
+            self.data_max_ = np.nanmax(arr, axis=0)
+            return self
+
+        def transform(self, x):  # noqa: ANN001
+            arr = _as_2d_float(x)
+            if self.data_min_ is None or self.data_max_ is None:
+                raise RuntimeError("MinMaxScaler 未 fit。")
+            denom = np.where((self.data_max_ - self.data_min_) == 0, 1.0, (self.data_max_ - self.data_min_))
+            scaled = (arr - self.data_min_) / denom
+            lo, hi = self.feature_range
+            return scaled * (hi - lo) + lo
+
+        def fit_transform(self, x):  # noqa: ANN001
+            return self.fit(x).transform(x)
+
+    def _as_2d_float(x):  # noqa: ANN001
+        if isinstance(x, pd.DataFrame):
+            return x.to_numpy(dtype=float, copy=False)
+        if isinstance(x, pd.Series):
+            return x.to_numpy(dtype=float, copy=False).reshape(-1, 1)
+        arr = np.asarray(x, dtype=float)
+        if arr.ndim == 1:
+            arr = arr.reshape(-1, 1)
+        return arr
+
+    def train_test_split(X, y, *, test_size: float = 0.2, random_state: int = 42):  # noqa: N802, ANN001
+        # Minimal pandas-friendly split (shuffle=True) for this project's training utils.
+        n = len(X)
+        if n == 0:
+            return X, X, y, y
+        rs = np.random.RandomState(int(random_state))
+        idx = np.arange(n)
+        rs.shuffle(idx)
+        n_test = int(round(n * float(test_size)))
+        n_test = min(max(n_test, 1), n - 1) if n >= 2 else 0
+        test_idx = idx[:n_test]
+        train_idx = idx[n_test:]
+        if isinstance(X, (pd.DataFrame, pd.Series)):
+            X_train = X.iloc[train_idx]
+            X_test = X.iloc[test_idx]
+        else:
+            X_arr = np.asarray(X)
+            X_train = X_arr[train_idx]
+            X_test = X_arr[test_idx]
+        if isinstance(y, (pd.Series, pd.DataFrame)):
+            y_train = y.iloc[train_idx]
+            y_test = y.iloc[test_idx]
+        else:
+            y_arr = np.asarray(y)
+            y_train = y_arr[train_idx]
+            y_test = y_arr[test_idx]
+        return X_train, X_test, y_train, y_test
 
 from zinfra.utils.fallback_evidence import write_fallback_evidence
 

@@ -30,6 +30,62 @@ class AuditServiceAdapter(IAuditService):
         """Generate unique trace ID."""
         return str(uuid.uuid4())
 
+    # ---- Legacy compatibility (zcore.rules.governance.ServiceGovernanceBase expects these) ----
+    def log(
+        self,
+        stage: str,
+        event: str,
+        data: dict[str, Any],
+        trace_id: str | None = None,
+        level: Any = None,
+    ) -> str:
+        """兼容接口：以 (stage, event, data, trace_id, level) 记录审计事件，并返回 trace_id。"""
+        from zinfra.base.audit import AuditLevel as InfraAuditLevel
+
+        trace = trace_id or self.generate_trace_id()
+        payload: dict[str, Any] = {**(data or {}), "trace_id": trace}
+
+        # share.types.AuditLevel 既包含 LOW/MEDIUM/HIGH，也包含 INFO/WARNING/ERROR；统一映射为 infra 日志级别。
+        level_name = getattr(level, "name", None)
+        if level_name in {"ERROR", "HIGH", "CRITICAL"}:
+            self._audit_logger.error(stage=stage, event=event, data=payload, trace_id=trace)
+        elif level_name in {"WARNING", "MEDIUM"}:
+            self._audit_logger.warning(stage=stage, event=event, data=payload, trace_id=trace)
+        elif level_name in {"INFO", "LOW"}:
+            self._audit_logger.info(stage=stage, event=event, data=payload, trace_id=trace)
+        elif isinstance(level, str):
+            if level.lower() in {"error", "critical"}:
+                self._audit_logger.error(stage=stage, event=event, data=payload, trace_id=trace)
+            elif level.lower() in {"warning"}:
+                self._audit_logger.warning(stage=stage, event=event, data=payload, trace_id=trace)
+            else:
+                self._audit_logger.info(stage=stage, event=event, data=payload, trace_id=trace)
+        else:
+            # 默认 INFO，避免因级别类型不一致导致审计链路崩溃
+            _ = InfraAuditLevel  # keep import for clarity
+            self._audit_logger.info(stage=stage, event=event, data=payload, trace_id=trace)
+
+        return trace
+
+    def log_exception(
+        self,
+        stage: str,
+        exception: Exception,
+        operation: str,
+        module: str,
+        trace_id: str | None = None,
+        additional_data: dict[str, Any] | None = None,
+    ) -> str:
+        """兼容接口：记录异常事件并返回 trace_id。"""
+        trace = trace_id or self.generate_trace_id()
+        context: dict[str, Any] = {
+            "operation": operation,
+            "module": module,
+            **(additional_data or {}),
+        }
+        # 复用 infra 的结构化异常审计（内部会记录 ERROR 级别）
+        return self._audit_logger.audit_exception(exception, context=context, trace_id=trace, stage=stage)
+
     def log_audit(
         self,
         action: AuditAction,

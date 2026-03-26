@@ -43,7 +43,8 @@ logger = get_logger(__name__)
 _GLOBAL_RATE_LOCK = threading.Lock()
 _GLOBAL_CALL_COUNT = 0
 _LAST_CALL_TIME = time.time()
-_GLOBAL_CALL_INTERVAL = 60 / 480  # 480 calls per minute
+_GLOBAL_CALL_INTERVAL = 60 / 450  # 450 calls per minute
+_GLOBAL_MAX_CALLS_PER_MINUTE = 450
 _OFFLINE_NOTICE_SENT = False
 
 

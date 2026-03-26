@@ -81,6 +81,8 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         )
         # 新增: 交易计划页面
         self._register_lazy_page("trading_plan", "zui.pages.page_renders", "render_trading_plan")
+        # 新增: 交易关键开关面板（只读展示，避免靠人记开关）
+        self._register_lazy_page("trade_switches", "zui.pages.page_renders", "render_trade_switches")
         # 新增: 人工审核中心（聚合页 + 详情页通过内部跳转访问）
         self._register_lazy_page(
             "manual_review", "zui.pages.page_renders", "render_manual_review"
@@ -272,6 +274,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         return {
             # 交易业务
             "trading_plan": {"title": "交易计划", "icon": "📋", "category": "交易"},
+            "trade_switches": {"title": "交易开关", "icon": "🎛️", "category": "交易"},
             # 数据
             "data_management": {"title": "数据管理", "icon": "📊", "category": "数据"},
             "stock_pool_stats": {"title": "基础股票池", "icon": "📈", "category": "数据"},

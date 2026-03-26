@@ -91,8 +91,8 @@ class TradeGateReviewPage(ZBasePage):
 
         st.subheader("阶段5(A) 状态与快捷对比（只读）")
         st.caption(
-            "说明: 阶段5(A) 选择的是“默认消费者切换到 governed artifacts(限仓/降权)”，"
-            "不做 BLOCK 拦截；本区仅展示落盘事实并提供跳转对比。"
+            "说明: 阶段5(A) 选择的是“默认团队计划读取 governed artifacts(限仓/降权)”，"
+            "不做 BLOCK 拦截；这会影响默认计划口径，但不等于整个交易结果只由 gate 决定，本区仅展示落盘事实并提供跳转对比。"
         )
 
         latest_date = _latest_workflow_plan_date_dir()
@@ -125,13 +125,13 @@ class TradeGateReviewPage(ZBasePage):
 
             c1, c2 = st.columns(2)
             with c1:
-                if st.button("打开 canonical（当前默认消费者）", use_container_width=True):
+                if st.button("打开 canonical（当前默认计划）", use_container_width=True):
                     st.session_state["workflow_plan_selected_date"] = latest_date
                     st.session_state["workflow_plan_selected_file"] = canonical_path.name
                     st.session_state.current_page = "trading_plan"
                     st.rerun()
             with c2:
-                if st.button("打开 baseline 备份（对照证据）", use_container_width=True, disabled=not baseline_path.exists()):
+                if st.button("打开 baseline 备份（仅做对照证据）", use_container_width=True, disabled=not baseline_path.exists()):
                     st.session_state["workflow_plan_selected_date"] = latest_date
                     st.session_state["workflow_plan_selected_file"] = baseline_path.name
                     st.session_state.current_page = "trading_plan"

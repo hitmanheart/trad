@@ -1,0 +1,105 @@
+# 路径: zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_portfolio_for_planner.py
+# 文件: trading_plan_generation_service_portfolio_for_planner.py
+# 职责: planner-friendly portfolio snapshot 构建实现下沉。
+
+from __future__ import annotations
+
+from typing import Any
+
+
+def _build_portfolio_for_planner(
+    *,
+    cfg: TradingPlanGenerationConfig,
+    as_of_date: str,
+    account_config: Any | None,
+) -> tuple[dict[str, Any], dict[str, float], dict[str, Any]]:
+    """Build a planner-friendly portfolio snapshot.
+
+    Returns:
+    - portfolio_for_planner: {cash,total_value,positions(weights)}
+    - shares_by_symbol: raw share quantities (if provided), used for executable order annotation
+    - diagnostics: facts-only
+    """
+    import zservices.trading.trading_plan_generation_service as svc
+
+    _get_unified_data_manager = svc._get_unified_data_manager
+    _try_get_last_close_price = svc._try_get_last_close_price
+
+    diag: dict[str, Any] = {"source": "default_empty"}
+    total_value = float(cfg.total_value_default)
+    cash = float(cfg.total_value_default)
+    shares_by_symbol: dict[str, float] = {}
+    cost_by_symbol: dict[str, float] = {}
+
+    if isinstance(account_config, dict):
+        diag["source"] = "account_config"
+        try:
+            total_value_raw = account_config.get("total_value")
+            total_value = float(total_value if total_value_raw is None else total_value_raw)
+        except Exception:
+            total_value = float(cfg.total_value_default)
+        try:
+            cash_raw = account_config.get("available_cash")
+            if cash_raw is None:
+                cash_raw = account_config.get("cash")
+            cash = float(cash if cash_raw is None else cash_raw)
+        except Exception:
+            cash = float(cfg.total_value_default)
+
+        pos = account_config.get("positions")
+        if isinstance(pos, dict):
+            for sym, row in pos.items():
+                if not sym:
+                    continue
+                if isinstance(row, dict):
+                    if "shares" in row:
+                        try:
+                            shares_by_symbol[str(sym)] = float(row.get("shares") or 0.0)
+                        except Exception:
+                            shares_by_symbol[str(sym)] = 0.0
+                    if "cost_price" in row:
+                        try:
+                            cost_by_symbol[str(sym)] = float(row.get("cost_price") or 0.0)
+                        except Exception:
+                            pass
+                elif isinstance(row, (int, float)):
+                    # Backward-compatible: if someone passes a float here, treat it as share count.
+                    shares_by_symbol[str(sym)] = float(row)
+
+    # Convert shares -> weights using local prices when possible (fallback to cost_price).
+    positions: dict[str, float] = {}
+    prices: dict[str, float] = {}
+    try:
+        dm = _get_unified_data_manager()
+        dm_reason = "ok"
+    except Exception as exc:
+        dm = None
+        dm_reason = f"data_manager_load_error: {exc}"
+    diag["data_manager"] = {"reason": dm_reason}
+
+    for sym, shares in shares_by_symbol.items():
+        try:
+            qty = float(shares or 0.0)
+        except Exception:
+            qty = 0.0
+        if qty <= 0.0:
+            continue
+        price = _try_get_last_close_price(data_manager=dm, symbol=str(sym), as_of_date=str(as_of_date))
+        if price is None or price <= 0.0:
+            price = float(cost_by_symbol.get(sym, 0.0) or 0.0)
+        if price <= 0.0:
+            continue
+        prices[str(sym)] = float(price)
+        mv = float(qty) * float(price)
+        if total_value > 0.0:
+            positions[str(sym)] = float(mv) / float(total_value)
+
+    portfolio_for_planner = {
+        "cash": float(cash),
+        "total_value": float(total_value),
+        "positions": dict(positions),
+        # facts-only: last close snapshot used for sizing/annotation
+        "market_data": {sym: {"last_price": float(p), "close": float(p)} for sym, p in prices.items()},
+    }
+    diag["positions_symbol_count"] = int(len(positions))
+    return portfolio_for_planner, shares_by_symbol, diag

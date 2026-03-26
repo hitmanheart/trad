@@ -141,6 +141,19 @@ def render_trading_plan() -> None:
     page.render()
 
 
+def render_trade_switches() -> None:
+    """渲染交易固定策略状态（只读面板）页面"""
+    from zui.pages.trade_switches_page import TradeSwitchesPage
+
+    cache_key = "page_instance_trade_switches"
+    if cache_key not in st.session_state:
+        logger.info("初始化 交易固定策略状态 面板页面实例")
+        st.session_state[cache_key] = TradeSwitchesPage()
+
+    page = st.session_state[cache_key]
+    page.render()
+
+
 def render_manual_review() -> None:
     """渲染人工审核中心（提示聚合页）"""
     from zui.pages.manual_review_page import ManualReviewPage

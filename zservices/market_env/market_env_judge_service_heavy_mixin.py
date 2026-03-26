@@ -23,7 +23,6 @@ from share.contracts.market_env_contracts import (
     TraderAdaptationContract,
 )
 from share.types.market_environment_types import (
-    ConceptHeatInfo,
     FeatureCacheConfig,
     MarketEnvTraderStyle,
     MarketEnvironment as ShareMarketEnvironment,
@@ -97,18 +96,21 @@ class MarketEnvJudgeServiceHeavyMixin:
     def judge_market_state(
         self,
         index_data: pd.DataFrame,
-        concept_data: pd.DataFrame | None = None,
+        *,
+        sector_daily_data: pd.DataFrame | None = None,
+        sector_index: pd.DataFrame | None = None,
+        sector_member: pd.DataFrame | None = None,
         macro_data: pd.DataFrame | None = None,
-        industry_data: pd.DataFrame | None = None,
         timestamp: datetime | None = None,
     ) -> MarketEnvJudgeOutputContract:
         """判断市场状态，支持多维度数据融合分析
 
         Args:
             index_data: 指数数据
-            concept_data: 概念板块数据
+            sector_daily_data: 板块日行情（ths_daily）
+            sector_index: 板块列表（ths_index，可用于类型/名称映射）
+            sector_member: 板块成分（ths_member，当前不参与特征工程，但作为未来扩展输入保留）
             macro_data: 宏观数据
-            industry_data: 行业数据
             timestamp: 时间戳
 
         Returns:
@@ -147,10 +149,35 @@ class MarketEnvJudgeServiceHeavyMixin:
             _record_fallback("index_data_missing_required_columns")
             return _return_default(f"index_data missing required columns: {sorted(required_cols - set(index_data.columns))}")
 
+        # SSOT 默认启用：若调用方未显式提供板块数据，则按 trade_date 从本地 unified/raw 加载。
+        try:
+            if sector_daily_data is None or getattr(sector_daily_data, "empty", True):
+                from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+
+                trade_date = None
+                if "trade_date" in index_data.columns:
+                    try:
+                        v = index_data["trade_date"].iloc[-1]
+                        s = str(v).strip()
+                        trade_date = s.replace("-", "") if len(s) >= 8 else None
+                    except Exception:
+                        trade_date = None
+                udm = get_local_unified_data_manager()
+                if trade_date:
+                    sector_daily_data = udm.load_sector_daily(start_date=trade_date, end_date=trade_date)
+                    sector_index = sector_index if sector_index is not None else udm.load_sector_index()
+                    sector_member = sector_member if sector_member is not None else udm.load_sector_member(date=trade_date)
+        except Exception as e:
+            logger.debug("sector ssot autoload skipped: %s", e)
+
         try:
             # 1. 特征提取
             features = self.extract_market_features(
-                index_data, concept_data, macro_data, industry_data
+                index_data=index_data,
+                sector_daily_data=sector_daily_data,
+                sector_index=sector_index,
+                macro_data=macro_data,
+                timestamp=ts,
             )
 
             # 特征提取失败/无产出时：回退默认（避免“无数据 => 假预测”）
@@ -331,18 +358,19 @@ class MarketEnvJudgeServiceHeavyMixin:
     def extract_market_features(
         self,
         index_data: pd.DataFrame,
-        concept_data: pd.DataFrame | None = None,
+        *,
+        sector_daily_data: pd.DataFrame | None = None,
+        sector_index: pd.DataFrame | None = None,
         macro_data: pd.DataFrame | None = None,
-        industry_data: pd.DataFrame | None = None,
         timestamp: datetime | None = None,
     ) -> MarketStateFeatures:
         """提取市场状态特征，支持多维度数据融合
 
         Args:
             index_data: 指数数据
-            concept_data: 概念板块数据
+            sector_daily_data: 板块日行情（ths_daily）
             macro_data: 宏观数据
-            industry_data: 行业数据
+            sector_index: 板块列表（ths_index）
             timestamp: 时间戳
 
         Returns:
@@ -354,9 +382,9 @@ class MarketEnvJudgeServiceHeavyMixin:
                 # 使用统一特征仓库
                 unified_features = self.unified_feature_engineer.extract_unified_features(
                     index_data=index_data,
-                    concept_data=concept_data,
+                    sector_daily_data=sector_daily_data,
                     macro_data=macro_data,
-                    industry_data=industry_data,
+                    sector_index=sector_index,
                     timestamp=timestamp,
                 )
 
@@ -372,26 +400,43 @@ class MarketEnvJudgeServiceHeavyMixin:
                     )
 
                 if unified_features.volatility_metrics:
+                    market_features.historical_volatility = unified_features.volatility_metrics.get(
+                        "historical_volatility"
+                    )
                     market_features.parkinson_volatility = unified_features.volatility_metrics.get(
                         "parkinson_volatility"
                     )
                     market_features.realized_volatility = unified_features.volatility_metrics.get(
                         "realized_volatility"
                     )
+                    market_features.volatility_ratio = unified_features.volatility_metrics.get(
+                        "volatility_ratio"
+                    )
+                    market_features.volatility_trend = unified_features.volatility_metrics.get(
+                        "volatility_trend"
+                    )
+                    market_features.volatility_percentile = unified_features.volatility_metrics.get(
+                        "volatility_percentile"
+                    )
 
                 if unified_features.volume_metrics:
                     market_features.volume_ratio = unified_features.volume_metrics.get(
                         "volume_ratio"
                     )
-                    # 确保volume_trend是字符串类型
                     volume_trend_value = unified_features.volume_metrics.get("volume_trend")
                     market_features.volume_trend = (
-                        str(volume_trend_value) if volume_trend_value is not None else None
+                        float(volume_trend_value) if volume_trend_value is not None else None
+                    )
+                    market_features.volume_surge = unified_features.volume_metrics.get(
+                        "volume_surge"
+                    )
+                    market_features.price_volume_correlation = unified_features.volume_metrics.get(
+                        "price_volume_correlation"
                     )
 
                 if unified_features.concept_heat_metrics:
                     market_features.concept_heat_avg = unified_features.concept_heat_metrics.get(
-                        "concept_heat_avg"
+                        "concept_avg_change"
                     )
                     # 确保hot_concept_count是整数类型
                     hot_concept_count_value = unified_features.concept_heat_metrics.get(
@@ -402,20 +447,43 @@ class MarketEnvJudgeServiceHeavyMixin:
                         if hot_concept_count_value is not None
                         else None
                     )
+                    market_features.concept_up_ratio = unified_features.concept_heat_metrics.get(
+                        "concept_up_ratio"
+                    )
+                    market_features.concept_down_ratio = unified_features.concept_heat_metrics.get(
+                        "concept_down_ratio"
+                    )
+                    market_features.concept_avg_change = unified_features.concept_heat_metrics.get(
+                        "concept_avg_change"
+                    )
+                    market_features.concept_change_std = unified_features.concept_heat_metrics.get(
+                        "concept_change_std"
+                    )
+                    market_features.concept_rotation_strength = unified_features.concept_heat_metrics.get(
+                        "concept_rotation_strength"
+                    )
+                    market_features.concept_concentration = unified_features.concept_heat_metrics.get(
+                        "concept_concentration"
+                    )
+                    market_features.sector_heat_avg = market_features.concept_avg_change
+                    market_features.hot_sector_count = market_features.hot_concept_count
 
                 # 复制市场广度特征
-                market_features.advance_decline_ratio = unified_features.technical_indicators.get(
+                market_features.advance_decline_ratio = unified_features.concept_heat_metrics.get(
                     "advance_decline_ratio"
                 )
-                market_features.new_high_low_ratio = unified_features.technical_indicators.get(
+                market_features.new_high_low_ratio = unified_features.concept_heat_metrics.get(
                     "new_high_low_ratio"
                 )
 
                 return market_features
             elif self.feature_engineer:
-                # 使用传统特征工程
+                # 使用传统特征工程（板块统一口径）
                 return self.feature_engineer.extract_all_features(
-                    index_data, concept_data, macro_data, industry_data
+                    index_data=index_data,
+                    sector_daily_data=sector_daily_data,
+                    sector_index=sector_index,
+                    macro_data=macro_data,
                 )
             else:
                 # 返回空的特征对象
@@ -499,33 +567,8 @@ class MarketEnvJudgeServiceHeavyMixin:
     def _fallback_prediction(self, features: MarketStateFeatures) -> dict[str, Any]:
         """回退预测策略"""
         logger.warning("使用回退预测策略")
-
-        # 基于技术指标的简单规则
-        # 确保tech_indicators已定义
-        tech_indicators = getattr(features, "technical_indicators", {})
-        vol_metrics = getattr(features, "volatility_metrics", {})
-
-        # 判断趋势
-        trend_direction = TrendDirection.SIDEWAYS
-        trend_strength = 0.0
-
-        if "ma_cross_signal" in tech_indicators:
-            if tech_indicators["ma_cross_signal"] > 0:
-                trend_direction = TrendDirection.UPWARD
-                trend_strength = min(abs(tech_indicators.get("ma_divergence", 0)) * 10, 1.0)
-            elif tech_indicators["ma_cross_signal"] < 0:
-                trend_direction = TrendDirection.DOWNWARD
-                trend_strength = min(abs(tech_indicators.get("ma_divergence", 0)) * 10, 1.0)
-
-        # 判断波动性
-        volatility_state = VolatilityState.MEDIUM
-
-        if "historical_volatility" in vol_metrics:
-            vol = vol_metrics["historical_volatility"]
-            if vol > 0.3:
-                volatility_state = VolatilityState.HIGH
-            elif vol < 0.1:
-                volatility_state = VolatilityState.LOW
+        trend_direction, trend_strength = self._analyze_trend(features)
+        volatility_state = self._analyze_volatility_state(features)
 
         # 判断市场环境
         environment = ShareMarketEnvironment.NEUTRAL

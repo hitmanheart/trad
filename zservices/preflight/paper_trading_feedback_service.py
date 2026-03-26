@@ -63,6 +63,71 @@ def _safe_int(x: Any) -> int | None:
         return None
 
 
+def _try_compute_recent_plan_coverage(
+    *,
+    plan_root: str | None,
+    window_end: str | None,
+    recent_horizon_trading_days: int = 60,
+) -> dict[str, Any] | None:
+    """Compute plan coverage for the most recent N trading days (best-effort).
+
+    人话：长周期（例如 260 天）里早期缺计划会把 plan_coverage_ratio 拉低，
+    但我们更关心“最近一段时间是否链路完整”，用于 paper-only 的自反馈门禁更合理。
+    """
+
+    pr = str(plan_root or "").strip()
+    we = str(window_end or "").strip()
+    hz = int(recent_horizon_trading_days)
+    if (not pr) or (not we) or hz <= 0:
+        return None
+
+    try:
+        from datetime import date, timedelta
+
+        try:
+            end_d = date.fromisoformat(we)
+        except Exception:
+            return None
+
+        # calendar_service 仅用于“交易日列表”（本地、确定性）；若不可用则直接降级不计算。
+        try:
+            from zservices.trading.calendar_service import get_calendar_service
+        except Exception:
+            return None
+
+        cal = get_calendar_service()
+        start_guess = (end_d - timedelta(days=500)).isoformat()
+        res = cal.get_trading_days(start_date=start_guess, end_date=we)
+        days = [str(x) for x in (res.trading_days or []) if str(x)]
+        if not days:
+            return None
+
+        tail = days[-hz:] if len(days) >= hz else list(days)
+        expected = int(len(tail))
+        present = 0
+        missing = 0
+        root = Path(pr)
+        for d in tail:
+            p = root / str(d) / "trading_plan_default.json"
+            if p.exists():
+                present += 1
+            else:
+                missing += 1
+
+        cov = float(present / expected) if expected > 0 else 0.0
+        return {
+            "recent_horizon_trading_days": int(hz),
+            "plan_root": str(pr).replace("\\", "/"),
+            "window_end": str(we),
+            "plan_days_expected_recent": int(expected),
+            "plan_days_present_recent": int(present),
+            "plan_missing_days_count_recent": int(missing),
+            "plan_coverage_ratio_recent": float(cov),
+        }
+    except Exception:
+        return None
+
+
 def load_paper_feedback_gate_config(*, config_path: str | Path | None = None) -> dict[str, Any]:
     """Load paper self-feedback gate config (git-tracked). Missing file is allowed.
 
@@ -137,6 +202,12 @@ def generate_paper_trading_feedback_report(
     plan_present = _safe_int(paper_last.get("plan_days_present"))
     plan_missing_cnt = _safe_int(paper_last.get("plan_missing_days_count"))
     universe_size = _safe_int(paper_last.get("universe_size"))
+    plan_root = None
+    try:
+        inputs = paper_last.get("inputs") if isinstance(paper_last.get("inputs"), dict) else {}
+        plan_root = str(inputs.get("plan_root") or "").strip() or None
+    except Exception:
+        plan_root = None
 
     mb_success = bool(mb.get("success")) if isinstance(mb, dict) else False
 
@@ -167,6 +238,7 @@ def generate_paper_trading_feedback_report(
         "reasons": list(reasons),
         "window_start": window_start,
         "window_end": window_end,
+        "plan_root": str(plan_root or ""),
         "plan_coverage_ratio": plan_cov,
         "plan_days_expected": plan_expected,
         "plan_days_present": plan_present,
@@ -208,6 +280,19 @@ def generate_paper_trading_feedback_report(
         "total_return": _safe_float(base["metrics_basic"].get("total_return")),
         "max_drawdown_abs": abs(float(base["metrics_basic"].get("max_drawdown") or 0.0)),
     }
+
+    recent = _try_compute_recent_plan_coverage(
+        plan_root=plan_root,
+        window_end=window_end,
+        recent_horizon_trading_days=60,
+    )
+    if isinstance(recent, dict) and recent:
+        # Keep keys stable and explicit; avoid breaking existing consumers.
+        base["summary"]["plan_coverage_ratio_recent_60d"] = recent.get("plan_coverage_ratio_recent")
+        base["summary"]["plan_days_expected_recent_60d"] = recent.get("plan_days_expected_recent")
+        base["summary"]["plan_days_present_recent_60d"] = recent.get("plan_days_present_recent")
+        base["summary"]["plan_missing_days_count_recent_60d"] = recent.get("plan_missing_days_count_recent")
+        base["summary"]["recent_horizon_trading_days"] = recent.get("recent_horizon_trading_days")
 
     if write:
         _safe_write_json(out_p, base)

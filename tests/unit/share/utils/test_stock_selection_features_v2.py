@@ -1,0 +1,181 @@
+"""
+文件路径：tests/unit/share/utils/test_stock_selection_features_v2.py
+文件名：test_stock_selection_features_v2.py
+文件职责：契约/回归测试：验证 stock_selection_features_v2 的输出字段齐全、数值有限、缺字段时返回 None。
+"""
+
+from __future__ import annotations
+
+import pandas as pd
+
+from share.utils.stock_selection_features_v2 import (
+    build_stock_selection_features_v2,
+    build_stock_selection_features_v3,
+    build_stock_selection_features_v5,
+)
+
+
+def _mk_df() -> pd.DataFrame:
+    idx = pd.date_range("2025-01-01", periods=80, freq="D")
+    df = pd.DataFrame(
+        {
+            "open": [10.0 + i * 0.01 for i in range(len(idx))],
+            "high": [10.1 + i * 0.01 for i in range(len(idx))],
+            "low": [9.9 + i * 0.01 for i in range(len(idx))],
+            "close": [10.0 + i * 0.01 for i in range(len(idx))],
+            "volume": [1000.0 + (i % 5) * 10.0 for i in range(len(idx))],
+        },
+        index=idx,
+    )
+    return df
+
+
+def test_build_stock_selection_features_v2_returns_none_on_missing_required_fields() -> None:
+    df = _mk_df().drop(columns=["volume"])
+    out = build_stock_selection_features_v2(ohlcv_df=df, as_of_date="2025-02-15")
+    assert out is None
+
+
+def test_build_stock_selection_features_v2_happy_path_has_expected_keys() -> None:
+    df = _mk_df()
+    # Ensure enough history for default ret_windows (includes 60d).
+    out = build_stock_selection_features_v2(ohlcv_df=df, as_of_date="2025-03-20")
+    assert isinstance(out, dict)
+
+    # v1 compatibility keys
+    for k in ["avg_amount_60d", "avg_volume_60d", "volatility_20d", "return_20d"]:
+        assert k in out
+
+    # v2 extra return windows default includes 5/10/20/60
+    for k in ["return_5d", "return_10d", "return_60d"]:
+        assert k in out
+
+    # ATR is optional; if present, must be finite
+    if "atr_20d" in out:
+        assert float(out["atr_20d"]) == out["atr_20d"]
+
+
+def test_build_stock_selection_features_v3_has_expected_keys_and_allows_missing_optional_sources() -> None:
+    df = _mk_df()
+    out = build_stock_selection_features_v3(ohlcv_df=df, as_of_date="2025-03-20", fundamental_row=None, industry_code=None)
+    assert isinstance(out, dict)
+    # v2 keys still present
+    for k in ["avg_amount_60d", "avg_volume_60d", "volatility_20d", "return_20d"]:
+        assert k in out
+    # v3 extra keys always present (may be NaN)
+    for k in [
+        "pe_ttm",
+        "pb",
+        "ps_ttm",
+        "dv_ttm",
+        "turnover_rate_f",
+        "total_mv_log",
+        "circ_mv_log",
+        "industry_code",
+        "sector_pct_change",
+        "sector_turnover_rate",
+        "sector_count",
+        "margin_balance_ratio",
+        "margin_buy_chg_5d",
+    ]:
+        assert k in out
+
+
+def test_build_stock_selection_features_v3_allows_sector_code_fallback_to_industry_code() -> None:
+    df = _mk_df()
+    out = build_stock_selection_features_v3(
+        ohlcv_df=df,
+        as_of_date="2025-03-20",
+        fundamental_row=None,
+        industry_code=None,
+        sector_code=9,
+        sector_pct_change=1.2,
+        sector_turnover_rate=0.8,
+        sector_count=123,
+    )
+    assert isinstance(out, dict)
+    assert out["industry_code"] == 9.0
+    assert out["sector_pct_change"] == 1.2
+    assert out["sector_turnover_rate"] == 0.8
+    assert out["sector_count"] == 123.0
+
+
+def test_build_stock_selection_features_v3_computes_fundamental_industry_and_margin_features() -> None:
+    df = _mk_df()
+    out = build_stock_selection_features_v3(
+        ohlcv_df=df,
+        as_of_date="2025-03-20",
+        fundamental_row={
+            "pe_ttm": 10.0,
+            "pb": 1.2,
+            "ps_ttm": 2.3,
+            "dv_ttm": 0.5,
+            "total_mv": 1000.0,
+            "circ_mv": 100.0,
+            "turnover_rate_f": 3.0,
+        },
+        industry_code=7,
+        margin_balance=10.0,
+        circ_mv=100.0,
+        # 5d-ago=20 -> today=30 => 50%
+        margin_buy_hist=[20.0, 21.0, 22.0, 23.0, 24.0, 30.0],
+    )
+    assert isinstance(out, dict)
+    assert out["pe_ttm"] == 10.0
+    assert out["pb"] == 1.2
+    assert out["industry_code"] == 7.0
+    assert out["margin_balance_ratio"] == 0.1
+    assert abs(out["margin_buy_chg_5d"] - 0.5) < 1e-9
+
+
+def test_build_stock_selection_features_v5_emits_market_behavior_and_risk_features() -> None:
+    df = _mk_df()
+    out = build_stock_selection_features_v5(
+        ohlcv_df=df,
+        as_of_date="2025-03-20",
+        fundamental_row={
+            "pe_ttm": 10.0,
+            "pb": 1.2,
+            "ps_ttm": 2.3,
+            "dv_ttm": 0.5,
+            "total_mv": 1000.0,
+            "circ_mv": 100.0,
+            "turnover_rate_f": 3.0,
+        },
+        industry_code=7,
+        margin_balance=10.0,
+        circ_mv=100.0,
+        margin_buy_hist=[20.0, 21.0, 22.0, 23.0, 24.0, 30.0],
+        market_env_row={
+            "market_environment": "bull_market",
+            "market_env_confidence": 0.8,
+            "market_risk_level": "low",
+            "market_trend_direction": "upward",
+            "market_trend_strength": 0.6,
+            "market_volatility_state": "low",
+        },
+        stock_behavior_row={
+            "amplitude_mean_20d": 0.03,
+            "gap_up_freq_20d": 0.2,
+            "limit_up_like_freq_60d": 0.05,
+            "long_upper_shadow_freq_20d": 0.1,
+            "long_lower_shadow_freq_20d": 0.15,
+            "turnover_spike_freq_20d": 0.25,
+            "return_skew_20d": 0.3,
+            "crash_tail_ratio_20d": 0.05,
+        },
+    )
+    assert isinstance(out, dict)
+    for k in [
+        "ma_spread_5_20",
+        "trend_persistence_10d",
+        "pullback_from_20d_high",
+        "upside_capture_5d",
+        "mfe_5d",
+        "profit_loss_asymmetry_5d",
+        "market_environment_code",
+        "market_risk_level_code",
+        "amplitude_mean_20d",
+        "crash_tail_ratio_20d",
+    ]:
+        assert k in out

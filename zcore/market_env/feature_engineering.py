@@ -160,10 +160,10 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
         close = data["close"]
 
         # Different periods' returns
-        returns_1d = close.pct_change(1).iloc[-1]
-        returns_3d = close.pct_change(3).iloc[-1] if len(close) > 3 else 0
-        returns_5d = close.pct_change(5).iloc[-1] if len(close) > 5 else 0
-        returns_10d = close.pct_change(10).iloc[-1] if len(close) > 10 else 0
+        returns_1d = close.pct_change(1, fill_method=None).iloc[-1]
+        returns_3d = close.pct_change(3, fill_method=None).iloc[-1] if len(close) > 3 else 0
+        returns_5d = close.pct_change(5, fill_method=None).iloc[-1] if len(close) > 5 else 0
+        returns_10d = close.pct_change(10, fill_method=None).iloc[-1] if len(close) > 10 else 0
 
         return {
             "returns_1d": returns_1d,
@@ -223,8 +223,12 @@ class VolatilityExtractor(IFeatureExtractor):
             parkinson_vol = self._calculate_parkinson_volatility(data)
             features["parkinson_volatility"] = parkinson_vol
 
+            # Realized volatility（与 historical_volatility 分离，避免重复特征）
+            realized_vol = self._calculate_realized_volatility(data)
+            features["realized_volatility"] = realized_vol
+
             # Volatility ratio
-            features["volatility ratio"] = (
+            features["volatility_ratio"] = (
                 parkinson_vol / historical_vol if historical_vol > 0 else 1
             )
 
@@ -244,7 +248,7 @@ class VolatilityExtractor(IFeatureExtractor):
 
     def _calculate_historical_volatility(self, data: pd.DataFrame) -> float:
         """Calculate historical volatility"""
-        returns = data["close"].pct_change().dropna()
+        returns = data["close"].pct_change(fill_method=None).dropna()
         return returns.rolling(window=self.config.volatility_window).std().iloc[-1] * np.sqrt(252)
 
     def _calculate_parkinson_volatility(self, data: pd.DataFrame) -> float:
@@ -261,9 +265,18 @@ class VolatilityExtractor(IFeatureExtractor):
 
         return parkinson_vol
 
+    def _calculate_realized_volatility(self, data: pd.DataFrame) -> float:
+        """Calculate realized volatility"""
+        returns = data["close"].pct_change(fill_method=None).dropna()
+        if len(returns) < self.config.volatility_window:
+            return 0.0
+        window_returns = returns.iloc[-self.config.volatility_window :]
+        squared_sum = float(np.square(window_returns).sum())
+        return float(np.sqrt((252.0 / float(self.config.volatility_window)) * squared_sum))
+
     def _calculate_volatility_trend(self, data: pd.DataFrame) -> float:
         """Calculate volatility trend"""
-        returns = data["close"].pct_change().dropna()
+        returns = data["close"].pct_change(fill_method=None).dropna()
         vol_series = returns.rolling(window=self.config.volatility_window).std()
 
         if len(vol_series) < 2:
@@ -273,7 +286,7 @@ class VolatilityExtractor(IFeatureExtractor):
 
     def _calculate_volatility_percentile(self, data: pd.DataFrame) -> float:
         """Calculate volatility percentile"""
-        returns = data["close"].pct_change().dropna()
+        returns = data["close"].pct_change(fill_method=None).dropna()
         vol_series = returns.rolling(window=self.config.volatility_window).std()
 
         current_vol = vol_series.iloc[-1]
@@ -354,8 +367,8 @@ class VolumeExtractor(IFeatureExtractor):
 
     def _calculate_price_volume_correlation(self, data: pd.DataFrame) -> float:
         """Calculate price volume correlation"""
-        returns = data["close"].pct_change()
-        volume_change = data["volume"].pct_change()
+        returns = data["close"].pct_change(fill_method=None)
+        volume_change = data["volume"].pct_change(fill_method=None)
 
         correlation = (
             returns.rolling(window=self.config.volume_ma_period).corr(volume_change).iloc[-1]
@@ -377,56 +390,61 @@ class VolumeExtractor(IFeatureExtractor):
         ]
 
 
-class ConceptHeatExtractor(IFeatureExtractor):
-    """Concept heat feature extractor"""
+class SectorHeatExtractor(IFeatureExtractor):
+    """板块热度特征提取器（输入口径：ths_daily）。"""
 
     def __init__(self, config: FeatureConfig):
         self.config = config
 
     def extract_features(self, data: pd.DataFrame) -> dict[str, float]:
-        """Extract concept heat features"""
-        # Rename parameters to match base class method signature
-        concept_data = data
+        """Extract sector heat features (feature keys kept for model compatibility)."""
+        sector_daily_data = data
         features = {}
 
-        if concept_data is None or concept_data.empty:
-            logger.warning("Concept data is empty, cannot calculate concept heat features")
+        if sector_daily_data is None or sector_daily_data.empty:
+            logger.warning("Sector daily data is empty, cannot calculate sector heat features")
             return self._get_default_features()
 
         try:
-            # Hot concepts count
-            hot_concepts = self._count_hot_concepts(concept_data)
-            features["hot_concept_count"] = hot_concepts
+            # Hot sectors count (feature key kept as hot_concept_count for model compatibility)
+            hot_sectors = self._count_hot_sectors(sector_daily_data)
+            features["hot_concept_count"] = hot_sectors
 
-            # Concept change distribution
-            concept_distribution = self._calculate_concept_distribution(concept_data)
-            features.update(concept_distribution)
+            # Sector change distribution (feature keys kept for model compatibility)
+            sector_distribution = self._calculate_sector_distribution(sector_daily_data)
+            features.update(sector_distribution)
 
-            # Concept rotation strength
-            rotation_strength = self._calculate_rotation_strength(concept_data)
+            # Sector rotation strength (feature key kept for model compatibility)
+            rotation_strength = self._calculate_sector_rotation_strength(sector_daily_data)
             features["concept_rotation_strength"] = rotation_strength
 
-            # Concept concentration
-            concentration = self._calculate_concept_concentration(concept_data)
+            # Sector concentration (feature key kept for model compatibility)
+            concentration = self._calculate_sector_concentration(sector_daily_data)
             features["concept_concentration"] = concentration
 
         except Exception as e:
-            logger.error(f"Concept heat feature extraction failed: {e}")
+            logger.error(f"Sector heat feature extraction failed: {e}")
             return self._get_default_features()
 
         return features
 
-    def _count_hot_concepts(self, concept_data: pd.DataFrame) -> float:
-        """Count hot concepts"""
-        # Sort by change in pct_chg, take top N as hot concepts
-        hot_threshold = concept_data["pct_chg"].quantile(0.8)
-        hot_count = (concept_data["pct_chg"] > hot_threshold).sum()
+    def _count_hot_sectors(self, sector_daily_data: pd.DataFrame) -> float:
+        """Count hot sectors (based on pct_change quantile)."""
+        # Support both legacy pct_chg and THS pct_change.
+        pct_col = "pct_chg" if "pct_chg" in sector_daily_data.columns else ("pct_change" if "pct_change" in sector_daily_data.columns else None)
+        if not pct_col:
+            return 0.0
+        hot_threshold = sector_daily_data[pct_col].quantile(0.8)
+        hot_count = (sector_daily_data[pct_col] > hot_threshold).sum()
 
         return min(hot_count, self.config.concept_top_n)
 
-    def _calculate_concept_distribution(self, concept_data: pd.DataFrame) -> dict[str, float]:
-        """Calculate concept change distribution"""
-        pct_chg = concept_data["pct_chg"]
+    def _calculate_sector_distribution(self, sector_daily_data: pd.DataFrame) -> dict[str, float]:
+        """Calculate sector change distribution."""
+        pct_col = "pct_chg" if "pct_chg" in sector_daily_data.columns else ("pct_change" if "pct_change" in sector_daily_data.columns else None)
+        if not pct_col:
+            return self._get_default_features()
+        pct_chg = sector_daily_data[pct_col]
 
         return {
             "concept_up_ratio": (pct_chg > 0).mean(),
@@ -435,14 +453,20 @@ class ConceptHeatExtractor(IFeatureExtractor):
             "concept_change_std": pct_chg.std(),
         }
 
-    def _calculate_rotation_strength(self, concept_data: pd.DataFrame) -> float:
-        """Calculate concept rotation strength"""
+    def _calculate_sector_rotation_strength(self, sector_daily_data: pd.DataFrame) -> float:
+        """Calculate sector rotation strength."""
         # Use change in pct_chg as a proxy for rotation strength
-        return concept_data["pct_chg"].std()
+        pct_col = "pct_chg" if "pct_chg" in sector_daily_data.columns else ("pct_change" if "pct_change" in sector_daily_data.columns else None)
+        if not pct_col:
+            return 0.0
+        return sector_daily_data[pct_col].std()
 
-    def _calculate_concept_concentration(self, concept_data: pd.DataFrame) -> float:
-        """Calculate concept concentration (Gini coefficient)"""
-        pct_chg = concept_data["pct_chg"].abs().sort_values()
+    def _calculate_sector_concentration(self, sector_daily_data: pd.DataFrame) -> float:
+        """Calculate sector concentration (Gini coefficient)."""
+        pct_col = "pct_chg" if "pct_chg" in sector_daily_data.columns else ("pct_change" if "pct_change" in sector_daily_data.columns else None)
+        if not pct_col:
+            return 0.0
+        pct_chg = sector_daily_data[pct_col].abs().sort_values()
         n = len(pct_chg)
 
         if n == 0:
@@ -484,7 +508,7 @@ class UnifiedMarketFeatureEngineer:
         self.technical_extractor = TechnicalIndicatorExtractor(self.config)
         self.volatility_extractor = VolatilityExtractor(self.config)
         self.volume_extractor = VolumeExtractor(self.config)
-        self.concept_extractor = ConceptHeatExtractor(self.config)
+        self.sector_extractor = SectorHeatExtractor(self.config)
         # Note: here has no macro_extractor and industry_extractor
         # because they are implemented internally
 
@@ -495,22 +519,25 @@ class UnifiedMarketFeatureEngineer:
     def extract_unified_features(
         self,
         index_data: pd.DataFrame,
-        concept_data: pd.DataFrame | None = None,
+        *,
+        sector_daily_data: pd.DataFrame | None = None,
+        sector_index: pd.DataFrame | None = None,
         macro_data: pd.DataFrame | None = None,
-        industry_data: pd.DataFrame | None = None,
         news_sentiment_score: float | None = None,
         policy_impact_score: float | None = None,
         timestamp: datetime | None = None,
     ) -> UnifiedMarketFeatures:
         """Extract unified standardized features"""
         timestamp = timestamp or datetime.now()
+        _ = sector_index  # reserved for future use (e.g., type-based split)
+        _ = news_sentiment_score
+        _ = policy_impact_score
 
         # Check cache
         cache_key = self._generate_cache_key(
             index_data,
-            concept_data,
+            sector_daily_data,
             macro_data,
-            industry_data,
             timestamp,
         )
         if self.cache_config.enable_cache and cache_key in self._feature_cache:
@@ -533,16 +560,12 @@ class UnifiedMarketFeatureEngineer:
         industry_features = {}
 
         # Extract concept features (if any)
-        if concept_data is not None and not concept_data.empty:
-            concept_features = self.concept_extractor.extract_features(concept_data)
+        if sector_daily_data is not None and not sector_daily_data.empty:
+            concept_features = self.sector_extractor.extract_features(sector_daily_data)
 
-        # Extract macro features (if any)
+        # Extract macro features (if any) - kept as-is (historical behavior used empty dict output).
         if macro_data is not None and not macro_data.empty:
             self._extract_macro_features(macro_data)
-
-        # Extract industry features (if any)
-        if industry_data is not None and not industry_data.empty:
-            self._extract_industry_features(industry_data)
 
         return UnifiedMarketFeatures(
             technical_indicators=technical_features,
@@ -556,26 +579,25 @@ class UnifiedMarketFeatureEngineer:
                 "technical": True,
                 "volatility": True,
                 "volume": True,
-                "concept": concept_data is not None,
+                "concept": sector_daily_data is not None,
                 "macro": macro_data is not None,
-                "industry": industry_data is not None,
+                "industry": False,
             },
         )
 
     def _generate_cache_key(
         self,
         index_data: pd.DataFrame,
-        concept_data: pd.DataFrame | None,
+        sector_daily_data: pd.DataFrame | None,
         macro_data: pd.DataFrame | None,
-        industry_data: pd.DataFrame | None,
         timestamp: datetime,
     ) -> str:
         """Generate cache key"""
         # Use data's hash value and timestamp to generate cache key
         index_hash = hash(str(index_data.iloc[-1].to_dict()) if not index_data.empty else "empty")
         concept_hash = hash(
-            str(concept_data.iloc[-1].to_dict())
-            if concept_data is not None and not concept_data.empty
+            str(sector_daily_data.iloc[-1].to_dict())
+            if sector_daily_data is not None and not sector_daily_data.empty
             else "empty",
         )
 
@@ -611,32 +633,6 @@ class UnifiedMarketFeatureEngineer:
             del self._feature_cache[key]
             del self._cache_timestamps[key]
 
-    def _calculate_rotation_strength(self, concept_data: pd.DataFrame) -> float:
-        """Calculate concept rotation strength"""
-        try:
-            return concept_data["pct_chg"].std()
-        except Exception as e:
-            logger.error(f"Calculate rotation strength failed: {e}")
-            return 0.0
-
-    def _calculate_concept_concentration(self, concept_data: pd.DataFrame) -> float:
-        """Calculate concept concentration (Gini coefficient)"""
-        try:
-            pct_chg = concept_data["pct_chg"].abs().sort_values()
-            n = len(pct_chg)
-
-            if n == 0:
-                return 0
-
-            cumsum = pct_chg.cumsum()
-            gini = (2 * np.arange(1, n + 1) - n - 1) * pct_chg
-            gini = gini.sum() / (n * cumsum.iloc[-1])
-
-            return gini if not np.isnan(gini) else 0
-        except Exception as e:
-            logger.error(f"Calculate concept concentration failed: {e}")
-            return 0.0
-
     def _extract_macro_features(self, macro_data: pd.DataFrame) -> dict[str, float]:
         """Extract macro features"""
         features = {}
@@ -652,21 +648,6 @@ class UnifiedMarketFeatureEngineer:
 
         return features
 
-    def _extract_industry_features(self, industry_data: pd.DataFrame) -> dict[str, float]:
-        """Extract industry features"""
-        features = {}
-
-        try:
-            # Industry change distribution
-            pct_chg = industry_data["pct_chg"]
-            features["industry_up_ratio"] = (pct_chg > 0).mean()
-            features["industry_avg_change"] = pct_chg.mean()
-            features["industry_change_std"] = pct_chg.std()
-
-        except Exception as e:
-            logger.error(f"Industry feature extraction failed: {e}")
-
-        return features
 
     def get_cache_stats(self) -> dict[str, object]:
         """Get cache statistics"""
@@ -693,7 +674,7 @@ class MarketFeatureEngineer:
         self.technical_extractor = TechnicalIndicatorExtractor(self.config)
         self.volatility_extractor = VolatilityExtractor(self.config)
         self.volume_extractor = VolumeExtractor(self.config)
-        self.concept_extractor = ConceptHeatExtractor(self.config)
+        self.sector_extractor = SectorHeatExtractor(self.config)
 
     def _convert_to_int(self, value: float | None) -> int | None:
         """Convert float to integer"""
@@ -704,11 +685,13 @@ class MarketFeatureEngineer:
     def extract_all_features(
         self,
         index_data: pd.DataFrame,
-        concept_data: pd.DataFrame | None = None,
+        *,
+        sector_daily_data: pd.DataFrame | None = None,
+        sector_index: pd.DataFrame | None = None,
         macro_data: pd.DataFrame | None = None,
-        industry_data: pd.DataFrame | None = None,
     ) -> MarketStateFeatures:
         """Extract all features"""
+        _ = sector_index  # reserved for future use
         # Initialize feature variables
         technical_features = {}
         volatility_features = {}
@@ -727,39 +710,77 @@ class MarketFeatureEngineer:
         if index_data is not None and not index_data.empty:
             volume_features = self.volume_extractor.extract_features(index_data)
 
-        # Extract concept heat features
-        if concept_data is not None and not concept_data.empty:
-            concept_features = self.concept_extractor.extract_features(concept_data)
+        # Extract sector(concept_heat_metrics) features
+        if sector_daily_data is not None and not sector_daily_data.empty:
+            concept_features = self.sector_extractor.extract_features(sector_daily_data)
 
         # Extract macro features (if any)
         if macro_data is not None and not macro_data.empty:
             self._extract_macro_features(macro_data)
 
-        # Extract industry features (if any)
-        if industry_data is not None and not industry_data.empty:
-            self._extract_industry_features(industry_data)
+        # NOTE: industry_features 口径暂不从 ths_daily 派生，避免引入额外语义变化。
 
         # Break line to avoid line overflow
         market_state_features = MarketStateFeatures(
             rsi=technical_features.get("rsi"),
             macd=technical_features.get("macd_line"),
             bollinger_position=technical_features.get("ma_divergence"),
-            advance_decline_ratio=volatility_features.get("advance_decline_ratio"),
-            new_high_low_ratio=volatility_features.get("new_high_low_ratio"),
-            parkinson_volatility=volatility_features.get("parkinson_volatility"),
-            realized_volatility=volatility_features.get("realized_volatility"),
-            volume_ratio=volume_features.get("volume_ratio"),
-            volume_trend=(
-                str(volume_features.get("volume_trend"))
-                if volume_features.get("volume_trend") is not None
+            advance_decline_ratio=(
+                (
+                    float(concept_features.get("concept_up_ratio", 0.0))
+                    / max(float(concept_features.get("concept_down_ratio", 0.0)), 1e-6)
+                )
+                if sector_daily_data is not None and concept_features
                 else None
             ),
+            new_high_low_ratio=(
+                float(concept_features.get("hot_concept_count", 0.0))
+                / max(float(len(sector_daily_data) if sector_daily_data is not None else 0), 1.0)
+                if sector_daily_data is not None and concept_features
+                else None
+            ),
+            historical_volatility=volatility_features.get("historical_volatility"),
+            parkinson_volatility=volatility_features.get("parkinson_volatility"),
+            realized_volatility=volatility_features.get("realized_volatility"),
+            volatility_ratio=volatility_features.get("volatility_ratio"),
+            volatility_trend=volatility_features.get("volatility_trend"),
+            volatility_percentile=volatility_features.get("volatility_percentile"),
+            volume_ratio=volume_features.get("volume_ratio"),
+            volume_trend=volume_features.get("volume_trend"),
+            volume_surge=volume_features.get("volume_surge"),
+            price_volume_correlation=volume_features.get("price_volume_correlation"),
             concept_heat_avg=(
-                concept_features.get("concept_heat_avg") if concept_data is not None else None
+                concept_features.get("concept_avg_change") if sector_daily_data is not None else None
             ),
             hot_concept_count=(
                 self._convert_to_int(concept_features.get("hot_concept_count"))
-                if concept_data is not None
+                if sector_daily_data is not None
+                else None
+            ),
+            concept_up_ratio=(
+                concept_features.get("concept_up_ratio") if sector_daily_data is not None else None
+            ),
+            concept_down_ratio=(
+                concept_features.get("concept_down_ratio") if sector_daily_data is not None else None
+            ),
+            concept_avg_change=(
+                concept_features.get("concept_avg_change") if sector_daily_data is not None else None
+            ),
+            concept_change_std=(
+                concept_features.get("concept_change_std") if sector_daily_data is not None else None
+            ),
+            concept_rotation_strength=(
+                concept_features.get("concept_rotation_strength") if sector_daily_data is not None else None
+            ),
+            concept_concentration=(
+                concept_features.get("concept_concentration") if sector_daily_data is not None else None
+            ),
+            sector_heat_avg=(
+                concept_features.get("concept_avg_change") if sector_daily_data is not None else None
+            ),
+            hot_sector_count=(
+                self._convert_to_int(concept_features.get("hot_concept_count"))
+                if sector_daily_data is not None
                 else None
             ),
         )
@@ -782,30 +803,13 @@ class MarketFeatureEngineer:
 
         return features
 
-    def _extract_industry_features(self, industry_data: pd.DataFrame) -> dict[str, float]:
-        """Extract industry features"""
-        # Simplified implementation, to be extended
-        features = {}
-
-        try:
-            # Industry change distribution
-            pct_chg = industry_data["pct_chg"]
-            features["industry_up_ratio"] = (pct_chg > 0).mean()
-            features["industry_avg_change"] = pct_chg.mean()
-            features["industry_change_std"] = pct_chg.std()
-
-        except Exception as e:
-            logger.error(f"Industry feature extraction failed: {e}")
-
-        return features
-
     def get_all_feature_names(self) -> list[str]:
         """Get all feature names"""
         all_names = []
         all_names.extend(self.technical_extractor.get_feature_names())
         all_names.extend(self.volatility_extractor.get_feature_names())
         all_names.extend(self.volume_extractor.get_feature_names())
-        all_names.extend(self.concept_extractor.get_feature_names())
+        all_names.extend(self.sector_extractor.get_feature_names())
 
         return all_names
 

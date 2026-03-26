@@ -1,0 +1,535 @@
+"""
+文件路径：strategies/stock_selector_lgbm_ranker.py
+文件名：stock_selector_lgbm_ranker.py
+文件职责：
+- 提供 LGBMRanker（截面排序）选股的最小封装：模型解析、特征构造、评分排序；
+- 由 strategies/stock_selector_moe.py 作为稳定入口调用（避免新增对外 import surface）。
+"""
+
+from __future__ import annotations
+
+import pickle
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
+from share.utils.stock_selection_features_v2 import (
+    build_stock_selection_features_v2,
+    build_stock_selection_features_v3,
+    build_stock_selection_features_v4,
+    build_stock_selection_features_v5,
+)
+from share.utils.stock_selection_supervised_features import parse_date_ymd
+
+
+def resolve_lgbm_ranker_model_path(*, config: dict[str, Any], trader_type: str) -> Path | None:
+    """Resolve model path for LGBMRanker payload (pickle dict)."""
+    raw_path = config.get("lgbm_ranker_model_path")
+    if isinstance(raw_path, str) and raw_path.strip():
+        p = Path(raw_path.strip())
+        return p if p.exists() and p.is_file() else None
+
+    raw_paths = config.get("lgbm_ranker_model_paths")
+    if isinstance(raw_paths, dict):
+        key = str(trader_type).lower()
+        for k in (key, "default", "*"):
+            v = raw_paths.get(k)
+            if isinstance(v, str) and v.strip():
+                p = Path(v.strip())
+                if p.exists() and p.is_file():
+                    return p
+
+    model_dir = config.get("lgbm_ranker_model_dir")
+    if isinstance(model_dir, str) and model_dir.strip():
+        base = Path(model_dir.strip())
+    else:
+        try:
+            from config.path_manager import get_path_manager
+
+            base = Path(get_path_manager().get_model_dir()) / "stock_selection_lgbm_ranker"
+        except Exception:
+            return None
+
+    if not base.exists() or not base.is_dir():
+        return None
+
+    key = str(trader_type).lower()
+    candidates = list(base.glob(f"{key}__*.pkl"))
+    if not candidates:
+        candidates = list(base.glob("default__*.pkl"))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return candidates[0]
+
+
+def load_lgbm_ranker_payload(*, config: dict[str, Any], trader_type: str) -> dict[str, Any] | None:
+    path = resolve_lgbm_ranker_model_path(config=config, trader_type=trader_type)
+    if path is None:
+        return None
+    try:
+        payload = pickle.loads(path.read_bytes())
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    model = payload.get("model")
+    cols = payload.get("feature_cols")
+    if model is None or not callable(getattr(model, "predict", None)):
+        return None
+    if not isinstance(cols, list) or not all(isinstance(c, str) for c in cols):
+        return None
+    out = dict(payload)
+    out["_model_path"] = str(path)
+    return out
+
+
+def score_candidates_with_lgbm_ranker(
+    *,
+    data_manager: Any,
+    candidates: list[str],
+    as_of_date: str,
+    payload: dict[str, Any],
+    trader_type: str | None = None,
+    lookback_days: int = 120,
+) -> tuple[list[tuple[str, float]], dict[str, Any]]:
+    """Score candidates using an LGBMRanker payload.
+
+    Returns (scored_sorted, diagnostics).
+    """
+    diag: dict[str, Any] = {
+        "mode": "lgbm_ranker",
+        "as_of_date": str(as_of_date),
+        "candidate_count": int(len(candidates or [])),
+        "dropped_count": 0,
+        "drop_reasons": {},
+        "model_path": str(payload.get("_model_path") or ""),
+        "design_version": str(payload.get("design_version") or ""),
+        "label_version": str(payload.get("label_version") or ""),
+        "feature_set_version": str(payload.get("feature_set_version") or "stock_selection_features_v2"),
+        "feature_cols": list(payload.get("feature_cols") or []),
+        "trader_type": str(trader_type or ""),
+    }
+
+    if data_manager is None or not callable(getattr(data_manager, "get_stock_data", None)):
+        return [], {"status": "error", "reason": "data_manager_unavailable", **diag}
+
+    as_of_dt = parse_date_ymd(as_of_date)
+    if as_of_dt is None:
+        return [], {"status": "error", "reason": "invalid_as_of_date", **diag}
+
+    model = payload["model"]
+    feature_cols: list[str] = list(payload["feature_cols"])
+    feature_set_version = str(payload.get("feature_set_version") or "stock_selection_features_v2")
+
+    # v3/v4 需要 SSOT 快照数据（facts-only）。在一次评分调用内只加载一次，避免按 symbol 重复 IO。
+    as_of_yyyymmdd = str(as_of_date).replace("-", "")[:8]
+    fund_map: dict[str, dict[str, Any]] = {}
+    industry_map: dict[str, str] = {}
+    industry_code_map: dict[str, int] = {}
+    margin_today: dict[str, dict[str, Any]] = {}
+    margin_buy_by_day: dict[str, dict[str, float]] = {}
+    market_env_row: dict[str, Any] = {}
+    sector_summary_row: dict[str, Any] = {}
+    stock_behavior_provider = None
+    # A5: sector（同花顺板块；默认启用 best-effort，不依赖“开关”被记住）
+    sector_provider = None
+    sector_diag = {"sector_count_nonzero": 0, "sector_pct_nonnull": 0, "sector_turnover_nonnull": 0}
+    if feature_set_version in {"stock_selection_features_v3", "stock_selection_features_v4", "stock_selection_features_v5"}:
+        try:
+            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+            from zservices.sector.sector_feature_provider import SectorFeatureProvider
+
+            udm = get_local_unified_data_manager()
+            sector_provider = SectorFeatureProvider(udm)
+            sector_provider.warmup_day(as_of_date)
+            if feature_set_version == "stock_selection_features_v5":
+                summary = sector_provider.build_global_sector_summary_feature_frame(
+                    start_date=as_of_yyyymmdd,
+                    end_date=as_of_yyyymmdd,
+                    member_date=as_of_yyyymmdd,
+                )
+                if isinstance(summary, pd.DataFrame) and not summary.empty:
+                    sector_summary_row = summary.tail(1).iloc[0].to_dict()
+        except Exception:
+            sector_provider = None
+
+    def _try_load_csv(path: Path, usecols: list[str]) -> pd.DataFrame:
+        if not path.exists():
+            return pd.DataFrame()
+        try:
+            return pd.read_csv(path, usecols=usecols)
+        except Exception:
+            return pd.DataFrame()
+
+    def _resolve_last_n_trading_days_yyyymmdd(*, n: int) -> list[str]:
+        daily_dir = Path("trad_data") / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+        if not daily_dir.exists():
+            return []
+        days: list[str] = []
+        for p in daily_dir.glob("*_stock_daily.csv"):
+            name = p.name
+            if len(name) < 8 or not name[:8].isdigit():
+                continue
+            ymd = name[:8]
+            if ymd <= as_of_yyyymmdd:
+                days.append(ymd)
+        days = sorted(set(days))
+        return days[-int(n) :] if days else []
+
+    if feature_set_version in {"stock_selection_features_v3", "stock_selection_features_v4", "stock_selection_features_v5"}:
+        # Fundamental snapshot (daily_basic)
+        fpath = Path("trad_data") / "unified" / "raw" / "stock" / "fundamental" / "daily" / f"{as_of_yyyymmdd}_fundamental.csv"
+        df_f = _try_load_csv(
+            fpath,
+            usecols=["ts_code", "pe_ttm", "pb", "ps_ttm", "dv_ttm", "total_mv", "circ_mv", "turnover_rate_f"],
+        )
+        if not df_f.empty and "ts_code" in df_f.columns:
+            df_f = df_f.copy()
+            df_f["ts_code"] = df_f["ts_code"].astype(str)
+            fund_map = df_f.set_index("ts_code", drop=True).to_dict(orient="index")
+
+        basic_dir = Path("trad_data") / "unified" / "raw" / "stock" / "basic"
+        df_b, basic_diag = load_latest_stock_basic_snapshot(
+            as_of_yyyymmdd=as_of_yyyymmdd,
+            basic_dir=basic_dir,
+        )
+        diag["stock_basic_snapshot"] = dict(basic_diag)
+        if not df_b.empty and "ts_code" in df_b.columns:
+            try:
+                industry_map = {
+                    str(r.ts_code): normalize_industry_name(getattr(r, "industry", ""))
+                    for r in df_b.itertuples(index=False)
+                    if str(getattr(r, "ts_code", "") or "").strip()
+                }
+            except Exception:
+                industry_map = {}
+
+        # Industry encoding must come from the training payload (SSOT for encoding).
+        raw_map = payload.get("industry_code_map")
+        if isinstance(raw_map, dict):
+            for k, v in raw_map.items():
+                if isinstance(k, str) and isinstance(v, int):
+                    industry_code_map[k] = v
+
+        # Margin snapshots: today balance + 5d change of margin_buy (6 trading days).
+        margin_dir = Path("trad_data") / "unified" / "raw" / "stock" / "margin" / "daily"
+        if margin_dir.exists():
+            mpath = margin_dir / f"{as_of_yyyymmdd}_margin.csv"
+            df_m0 = _try_load_csv(mpath, usecols=["symbol", "margin_balance", "margin_buy"])
+            if not df_m0.empty and "symbol" in df_m0.columns:
+                df_m0 = df_m0.copy()
+                df_m0["symbol"] = df_m0["symbol"].astype(str)
+                margin_today = df_m0.set_index("symbol", drop=True).to_dict(orient="index")
+
+            hist_days = _resolve_last_n_trading_days_yyyymmdd(n=6)
+            for ymd in hist_days:
+                mp = margin_dir / f"{ymd}_margin.csv"
+                df_m = _try_load_csv(mp, usecols=["symbol", "margin_buy"])
+                if df_m.empty or "symbol" not in df_m.columns:
+                    continue
+                df_m = df_m.copy()
+                df_m["symbol"] = df_m["symbol"].astype(str)
+                try:
+                    mb_map = df_m.set_index("symbol", drop=True)["margin_buy"].astype(float).to_dict()  # type: ignore[assignment]
+                except Exception:
+                    mb_map = {}
+                margin_buy_by_day[str(ymd)] = {str(k): float(v) for k, v in (mb_map or {}).items() if str(k).strip()}
+
+    fina_pit_map: dict[str, dict[str, Any]] = {}
+    if feature_set_version in {"stock_selection_features_v4", "stock_selection_features_v5"}:
+        try:
+            from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot
+
+            pit_df = build_fina_indicator_pit_snapshot(as_of_date=as_of_date)
+            if not pit_df.empty and "symbol" in pit_df.columns:
+                pit_df = pit_df.copy()
+                pit_df["symbol"] = pit_df["symbol"].astype(str)
+                fina_pit_map = pit_df.set_index("symbol", drop=True).to_dict(orient="index")  # type: ignore[assignment]
+        except Exception:
+            fina_pit_map = {}
+
+    if feature_set_version == "stock_selection_features_v5":
+        try:
+            from zservices.market_env.daily_facts_runtime import load_active_market_env_daily_fact
+
+            market_env_row, market_env_diag = load_active_market_env_daily_fact(
+                as_of_date=str(as_of_date),
+                index_symbol=str(payload.get("market_env_index_symbol") or "000001.SH"),
+                lookback_days=int(payload.get("market_env_lookback_days") or 120),
+            )
+            diag["market_env_daily_facts"] = dict(market_env_diag or {})
+        except Exception as exc:
+            diag["market_env_daily_facts"] = {"status": "load_failed", "reason": str(exc)}
+            market_env_row = {}
+        try:
+            from zservices.providers.stock_behavior_provider import StockBehaviorProvider
+
+            stock_behavior_provider = StockBehaviorProvider()
+        except Exception as exc:
+            diag["stock_behavior"] = {"status": "provider_init_failed", "reason": str(exc)}
+            stock_behavior_provider = None
+
+    start = (as_of_dt.date() - timedelta(days=int(lookback_days) + 30)).isoformat()
+    end = (as_of_dt.date() + timedelta(days=1)).isoformat()
+
+    rows: list[dict[str, Any]] = []
+    syms: list[str] = []
+    drop_reasons: dict[str, int] = {}
+    for sym in [str(s).strip() for s in (candidates or []) if str(s).strip()]:
+        try:
+            raw = data_manager.get_stock_data(symbol=str(sym), start_date=start, end_date=end)
+        except Exception:
+            raw = None
+        if raw is None or getattr(raw, "empty", True):
+            drop_reasons["missing_data"] = drop_reasons.get("missing_data", 0) + 1
+            continue
+        if feature_set_version == "stock_selection_features_v5":
+            fr = fund_map.get(str(sym))
+            ind_str = normalize_industry_name(industry_map.get(str(sym)))
+            ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
+            mr = margin_today.get(str(sym)) or {}
+            mb_hist: list[float] = []
+            for ymd in sorted(margin_buy_by_day.keys()):
+                mb_hist.append(float(margin_buy_by_day.get(str(ymd), {}).get(str(sym), float("nan"))))
+
+            sf = None
+            if sector_provider is not None:
+                try:
+                    sf = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_date)
+                except Exception:
+                    sf = None
+            if sf is not None:
+                if int(sf.sector_count) > 0:
+                    sector_diag["sector_count_nonzero"] += 1
+                if sf.sector_pct_change is not None:
+                    sector_diag["sector_pct_nonnull"] += 1
+                if sf.sector_turnover_rate is not None:
+                    sector_diag["sector_turnover_nonnull"] += 1
+            stock_behavior_row = {}
+            if stock_behavior_provider is not None:
+                try:
+                    stock_behavior_row = stock_behavior_provider.get_stock_behavior_features(
+                        symbol=str(sym),
+                        trade_date=as_of_date,
+                    ).__dict__
+                except Exception:
+                    stock_behavior_row = {}
+
+            feats = build_stock_selection_features_v5(
+                ohlcv_df=raw,
+                as_of_date=as_of_date,
+                fundamental_row=fr,
+                industry_code=ind_code,
+                margin_balance=float(mr.get("margin_balance")) if mr else None,
+                circ_mv=float((fr or {}).get("circ_mv")) if fr else None,
+                margin_buy_hist=mb_hist if mb_hist else None,
+                fina_indicator_row=fina_pit_map.get(str(sym)),
+                sector_pct_change=(sf.sector_pct_change if sf is not None else None),
+                sector_turnover_rate=(sf.sector_turnover_rate if sf is not None else None),
+                sector_count=(sf.sector_count if sf is not None else None),
+                industry_net_amount=(sf.industry_net_amount if sf is not None else None),
+                industry_net_amount_rate=(sf.industry_net_amount_rate if sf is not None else None),
+                concept_net_amount=(sf.concept_net_amount if sf is not None else None),
+                concept_net_amount_rate=(sf.concept_net_amount_rate if sf is not None else None),
+                sector_heat_level_code=sector_summary_row.get("sector_heat_level_code"),
+                sector_heat_strength=sector_summary_row.get("sector_heat_strength"),
+                sector_heat_persistence=sector_summary_row.get("sector_heat_persistence"),
+                sector_breadth_ratio=sector_summary_row.get("sector_breadth_ratio"),
+                sector_concentration_hhi=sector_summary_row.get("sector_concentration_hhi"),
+                industry_moneyflow_strength=sector_summary_row.get("industry_moneyflow_strength"),
+                concept_moneyflow_strength=sector_summary_row.get("concept_moneyflow_strength"),
+                market_env_row=market_env_row,
+                stock_behavior_row=stock_behavior_row,
+            )
+        elif feature_set_version == "stock_selection_features_v4":
+            fr = fund_map.get(str(sym))
+            ind_str = normalize_industry_name(industry_map.get(str(sym)))
+            ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
+            mr = margin_today.get(str(sym)) or {}
+
+            mb_hist: list[float] = []
+            for ymd in sorted(margin_buy_by_day.keys()):
+                mb_hist.append(float(margin_buy_by_day.get(str(ymd), {}).get(str(sym), float("nan"))))
+
+            sf = None
+            if sector_provider is not None:
+                try:
+                    sf = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_date)
+                except Exception:
+                    sf = None
+            if sf is not None:
+                if int(sf.sector_count) > 0:
+                    sector_diag["sector_count_nonzero"] += 1
+                if sf.sector_pct_change is not None:
+                    sector_diag["sector_pct_nonnull"] += 1
+                if sf.sector_turnover_rate is not None:
+                    sector_diag["sector_turnover_nonnull"] += 1
+
+            feats = build_stock_selection_features_v4(
+                ohlcv_df=raw,
+                as_of_date=as_of_date,
+                fundamental_row=fr,
+                industry_code=ind_code,
+                margin_balance=float(mr.get("margin_balance")) if mr else None,
+                circ_mv=float((fr or {}).get("circ_mv")) if fr else None,
+                margin_buy_hist=mb_hist if mb_hist else None,
+                fina_indicator_row=fina_pit_map.get(str(sym)),
+                sector_pct_change=(sf.sector_pct_change if sf is not None else None),
+                sector_turnover_rate=(sf.sector_turnover_rate if sf is not None else None),
+                sector_count=(sf.sector_count if sf is not None else None),
+            )
+        elif feature_set_version == "stock_selection_features_v3":
+            fr = fund_map.get(str(sym))
+            ind_str = normalize_industry_name(industry_map.get(str(sym)))
+            ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
+            mr = margin_today.get(str(sym)) or {}
+
+            # Build margin_buy_hist aligned by SSOT trading days (best-effort; missing => NaN).
+            mb_hist: list[float] = []
+            for ymd in sorted(margin_buy_by_day.keys()):
+                mb_hist.append(float(margin_buy_by_day.get(str(ymd), {}).get(str(sym), float("nan"))))
+
+            sf = None
+            if sector_provider is not None:
+                try:
+                    sf = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_date)
+                except Exception:
+                    sf = None
+            if sf is not None:
+                if int(sf.sector_count) > 0:
+                    sector_diag["sector_count_nonzero"] += 1
+                if sf.sector_pct_change is not None:
+                    sector_diag["sector_pct_nonnull"] += 1
+                if sf.sector_turnover_rate is not None:
+                    sector_diag["sector_turnover_nonnull"] += 1
+
+            feats = build_stock_selection_features_v3(
+                ohlcv_df=raw,
+                as_of_date=as_of_date,
+                fundamental_row=fr,
+                industry_code=ind_code,
+                margin_balance=float(mr.get("margin_balance")) if mr else None,
+                circ_mv=float((fr or {}).get("circ_mv")) if fr else None,
+                margin_buy_hist=mb_hist if mb_hist else None,
+                sector_pct_change=(sf.sector_pct_change if sf is not None else None),
+                sector_turnover_rate=(sf.sector_turnover_rate if sf is not None else None),
+                sector_count=(sf.sector_count if sf is not None else None),
+            )
+        else:
+            feats = build_stock_selection_features_v2(ohlcv_df=raw, as_of_date=as_of_date)
+        if feats is None:
+            drop_reasons["missing_features"] = drop_reasons.get("missing_features", 0) + 1
+            continue
+        row = dict(feats)
+        rows.append(row)
+        syms.append(str(sym))
+
+    if not rows:
+        diag["drop_reasons"] = drop_reasons
+        diag["dropped_count"] = int(sum(drop_reasons.values()))
+        return [], {"status": "success", "reason": "no_scoreable_rows", **diag}
+
+    df = pd.DataFrame(rows)
+    # Ensure missing feature cols are present (facts-only: fill with NaN; LGBM can handle NaN).
+    for c in feature_cols:
+        if c not in df.columns:
+            df[c] = np.nan
+    X = df[feature_cols].to_numpy(dtype=float)
+
+    try:
+        scores = model.predict(X)
+    except Exception as exc:
+        return [], {"status": "error", "reason": f"predict_failed:{exc}", **diag}
+
+    scored: list[tuple[str, float]] = []
+    for sym, sc in zip(syms, scores, strict=True):
+        try:
+            scored.append((str(sym), float(sc)))
+        except Exception:
+            continue
+    scored.sort(key=lambda x: x[1], reverse=True)
+
+    if scored:
+        score_map = {str(sym): float(sc) for sym, sc in scored}
+        ordered_scores = np.asarray([float(x[1]) for x in scored], dtype=float)
+        lo = float(np.nanmin(ordered_scores))
+        hi = float(np.nanmax(ordered_scores))
+
+        def _score_percentile(v: float) -> float:
+            if not np.isfinite(v):
+                return 0.0
+            if hi - lo <= 1e-12:
+                return 0.5
+            return float((v - lo) / (hi - lo))
+
+        def _style_fit(row: pd.Series) -> float:
+            trader = str(trader_type or "").lower().strip()
+            amplitude = float(pd.to_numeric(row.get("amplitude_mean_20d"), errors="coerce")) if "amplitude_mean_20d" in row else float("nan")
+            crash = float(pd.to_numeric(row.get("crash_tail_ratio_20d"), errors="coerce")) if "crash_tail_ratio_20d" in row else float("nan")
+            trend = float(pd.to_numeric(row.get("trend_persistence_10d"), errors="coerce")) if "trend_persistence_10d" in row else float("nan")
+            heat = float(pd.to_numeric(row.get("sector_heat_strength"), errors="coerce")) if "sector_heat_strength" in row else float("nan")
+            spike = float(pd.to_numeric(row.get("turnover_spike_freq_20d"), errors="coerce")) if "turnover_spike_freq_20d" in row else float("nan")
+            gap = float(pd.to_numeric(row.get("gap_up_freq_20d"), errors="coerce")) if "gap_up_freq_20d" in row else float("nan")
+            parts: list[float] = []
+            if trader == "stable":
+                parts.extend([1.0 - max(0.0, min(1.0, amplitude if np.isfinite(amplitude) else 0.5)), 1.0 - max(0.0, min(1.0, crash if np.isfinite(crash) else 0.5)), max(0.0, min(1.0, trend if np.isfinite(trend) else 0.5))])
+            elif trader == "trend":
+                parts.extend([max(0.0, min(1.0, trend if np.isfinite(trend) else 0.5)), max(0.0, min(1.0, (heat + 1.0) / 2.0 if np.isfinite(heat) else 0.5)), 1.0 - max(0.0, min(1.0, crash if np.isfinite(crash) else 0.5))])
+            elif trader == "opportunistic":
+                parts.extend([max(0.0, min(1.0, spike if np.isfinite(spike) else 0.5)), max(0.0, min(1.0, gap if np.isfinite(gap) else 0.5)), max(0.0, min(1.0, (heat + 1.0) / 2.0 if np.isfinite(heat) else 0.5))])
+            elif trader == "explorer":
+                parts.extend([max(0.0, min(1.0, spike if np.isfinite(spike) else 0.5)), max(0.0, min(1.0, amplitude if np.isfinite(amplitude) else 0.5)), 1.0 - max(0.0, min(1.0, crash if np.isfinite(crash) else 0.5))])
+            else:
+                parts.extend([max(0.0, min(1.0, trend if np.isfinite(trend) else 0.5)), 1.0 - max(0.0, min(1.0, crash if np.isfinite(crash) else 0.5))])
+            return float(np.mean(parts)) if parts else 0.0
+
+        diagnostics_rows: list[dict[str, Any]] = []
+        feature_df = pd.DataFrame(rows)
+        feature_df["symbol"] = syms
+        for row in feature_df.to_dict(orient="records"):
+            sym = str(row.get("symbol") or "")
+            score = score_map.get(sym)
+            if score is None:
+                continue
+            crash = float(pd.to_numeric(row.get("crash_tail_ratio_20d"), errors="coerce")) if "crash_tail_ratio_20d" in row else float("nan")
+            amplitude = float(pd.to_numeric(row.get("amplitude_mean_20d"), errors="coerce")) if "amplitude_mean_20d" in row else float("nan")
+            skew = float(pd.to_numeric(row.get("return_skew_20d"), errors="coerce")) if "return_skew_20d" in row else float("nan")
+            downside_risk = np.nanmean(
+                [
+                    crash if np.isfinite(crash) else np.nan,
+                    amplitude if np.isfinite(amplitude) else np.nan,
+                    max(0.0, -skew) if np.isfinite(skew) else np.nan,
+                ]
+            )
+            style_fit = _style_fit(pd.Series(row))
+            diagnostics_rows.append(
+                {
+                    "symbol": sym,
+                    "score_composite": float(score),
+                    "score_up_prob": float(_score_percentile(float(score))),
+                    "score_downside_risk": float(np.clip(downside_risk if np.isfinite(downside_risk) else 0.0, 0.0, 1.0)),
+                    "score_style_fit": float(np.clip(style_fit, 0.0, 1.0)),
+                }
+            )
+        diagnostics_rows.sort(key=lambda item: float(item.get("score_composite") or 0.0), reverse=True)
+        diag["top_candidate_diagnostics"] = diagnostics_rows[:10]
+
+    diag["status"] = "success"
+    diag["sector_features"] = dict(sector_diag)
+    if feature_set_version == "stock_selection_features_v5":
+        diag["market_env_row"] = dict(market_env_row or {})
+    diag["drop_reasons"] = drop_reasons
+    diag["dropped_count"] = int(sum(drop_reasons.values()))
+    return scored, diag
+
+
+__all__ = [
+    "resolve_lgbm_ranker_model_path",
+    "load_lgbm_ranker_payload",
+    "score_candidates_with_lgbm_ranker",
+]

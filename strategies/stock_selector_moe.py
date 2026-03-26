@@ -15,6 +15,13 @@ from typing import Any
 
 import pandas as pd
 
+from share.interfaces import IMarketEnvJudge
+from share.types.market_environment_types import (
+    MarketEnvironment,
+    MarketEnvironmentScore,
+    TrendDirection,
+    VolatilityState,
+)
 from share.utils.stock_selection_supervised_features import (
     build_supervised_features,
     parse_date_ymd,
@@ -22,7 +29,6 @@ from share.utils.stock_selection_supervised_features import (
 from strategies.fundamental_analyzer import FundamentalAnalyzer
 from zcore.indicators.technical_indicator_calculator import TechnicalIndicatorCalculator
 from zinfra.logging.log_config import get_logger
-from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 # MoE组件导入
 try:
@@ -50,7 +56,13 @@ class StockSelector:
     MoE模式下使用专家模型和门控网络进行智能选股
     """
 
-    def __init__(self, config: dict[str, Any] | None = None, *, data_manager: Any | None = None):
+    def __init__(
+        self,
+        config: dict[str, Any] | None = None,
+        *,
+        data_manager: Any | None = None,
+        market_judge: IMarketEnvJudge | None = None,
+    ):
         """初始化股票选择器
 
         Args:
@@ -75,10 +87,23 @@ class StockSelector:
                 self.tech_calculator.set_data_manager(data_manager)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(f"技术指标计算器注入 data_manager 失败，将使用默认数据源: {exc}")
-        self.market_judge = MarketEnvJudgeService()
+        # 约束：strategies 层禁止反向依赖 zservices（避免双向依赖）。
+        # MarketEnvJudge 必须通过主 DI（SSOT: zinfra.di.container.Container）提供；
+        # 禁止从 share.di 全局注册表读取（share.di 逐步退役，避免脑裂真值源）。
+        self.market_judge: IMarketEnvJudge | None = market_judge
+        if self.market_judge is None:
+            try:
+                from zinfra.di.container import Container
+
+                mj = Container.get_instance().try_resolve(IMarketEnvJudge)
+                if mj is not None:
+                    self.market_judge = mj
+            except Exception:
+                self.market_judge = None
         self.data_manager = data_manager
         self._as_of_date: str | None = None
         self._supervised_model_cache: dict[str, dict[str, Any] | None] = {}
+        self._lgbm_ranker_model_cache: dict[str, dict[str, Any] | None] = {}
         self._last_selection_payload: dict[str, Any] | None = None
         self._pending_scores: list[float] | None = None
         self._pending_diagnostics: dict[str, Any] | None = None
@@ -121,6 +146,20 @@ class StockSelector:
         }
 
         logger.info(f"股票选择器初始化完成 [MoE模式: {self.use_moe}]")
+
+    def _build_market_env_score_fallback(self) -> MarketEnvironmentScore:
+        """在缺失 MarketEnvJudge 时返回稳定默认（避免在 MoE 研究链路里硬崩）。"""
+        from datetime import datetime
+
+        return MarketEnvironmentScore(
+            environment=MarketEnvironment.NEUTRAL,
+            confidence=0.5,
+            probability_distribution={MarketEnvironment.NEUTRAL: 1.0},
+            volatility_state=VolatilityState.MEDIUM,
+            trend_direction=TrendDirection.SIDEWAYS,
+            trend_strength=0.0,
+            timestamp=datetime.now(),
+        )
 
     def _initialize_moe_coordinator(self):
         """初始化MoE协调器"""
@@ -507,7 +546,10 @@ class StockSelector:
                 return []
 
             # 生成市场环境（真实数据；缺失则由上游/报告显式暴露，不造假）
-            market_env_result = self.market_judge.judge_market_state(market_data)
+            mj = self.market_judge
+            market_env_result = (
+                mj.judge_market_state(market_data) if mj is not None else self._build_market_env_score_fallback()
+            )
             market_env = {
                 "environment": market_env_result.environment.value,
                 "confidence": market_env_result.confidence,
@@ -520,7 +562,8 @@ class StockSelector:
 
             as_of_date = self._as_of_date or datetime.now().strftime("%Y-%m-%d")
 
-            scored: list[tuple[str, float]] = []
+            scored_selected: list[tuple[str, float]] = []
+            scored_all: list[tuple[str, float]] = []
             drop_reasons: dict[str, int] = {}
 
             # 对每只候选股票进行 MoE 决策（真实特征；缺失则丢弃并计数）
@@ -559,15 +602,34 @@ class StockSelector:
                         drop_reasons["non_finite_score"] = drop_reasons.get("non_finite_score", 0) + 1
                         continue
 
+                    scored_all.append((str(stock_code), float(score)))
                     if self._should_select_stock(moe_decision, trader_type):
-                        scored.append((str(stock_code), score))
+                        scored_selected.append((str(stock_code), float(score)))
                 except Exception:
                     drop_reasons["exception"] = drop_reasons.get("exception", 0) + 1
                     continue
 
-            scored.sort(key=lambda x: x[1], reverse=True)
-            selected_stocks = [s for s, _ in scored]
-            score_list = [float(v) for _s, v in scored]
+            scored_selected.sort(key=lambda x: x[1], reverse=True)
+            scored_all.sort(key=lambda x: x[1], reverse=True)
+            selected_stocks = [s for s, _ in scored_selected]
+            score_list = [float(v) for _s, v in scored_selected]
+
+            # moe_shadow：若模型/专家全部给出 HOLD，历史会出现“长期 0 只选出”，
+            # 这会让 shadow 数据链路失去观测价值。为阶段一研究目的提供一个最小 fallback：
+            # 当没有任何标的满足 action gate 时，按 score 取 TopK（仅 shadow 模式启用）。
+            if (
+                not selected_stocks
+                and bool(self.config.get("moe_shadow_mode"))
+                and scored_all
+            ):
+                try:
+                    topk = int(self.config.get("moe_shadow_fallback_topk", 20) or 20)
+                except Exception:
+                    topk = 20
+                topk = max(1, min(topk, len(scored_all)))
+                selected_stocks = [s for s, _ in scored_all[:topk]]
+                score_list = [float(v) for _s, v in scored_all[:topk]]
+                drop_reasons["shadow_fallback_topk"] = int(topk)
 
             diagnostics = {
                 "mode": "moe",
@@ -575,6 +637,7 @@ class StockSelector:
                 "candidate_count": int(len(candidate_stocks)),
                 "selected_count": int(len(selected_stocks)),
                 "moe_selection_score_strategy": str(score_strategy),
+                "moe_shadow_mode": bool(self.config.get("moe_shadow_mode")),
                 "drop_reasons": drop_reasons,
             }
             self._pending_scores = score_list
@@ -705,6 +768,11 @@ class StockSelector:
 
         """
         try:
+            # LGBMRanker 优先（若启用并可用）：截面 TopK 任务更贴合排序模型。
+            lgbm_ranker = self._select_stocks_lgbm_ranker(market_data, trader_type, trace_id)
+            if lgbm_ranker is not None:
+                return lgbm_ranker
+
             # 监督学习优先（真实数据 + 可追溯模型），缺数据/缺模型时显式降级到规则。
             if bool(self.config.get("supervised_enabled", True)):
                 supervised = self._select_stocks_supervised(market_data, trader_type, trace_id)
@@ -712,7 +780,10 @@ class StockSelector:
                     return supervised
 
             # 判断市场环境
-            market_env_result = self.market_judge.judge_market_state(market_data)
+            mj = self.market_judge
+            market_env_result = (
+                mj.judge_market_state(market_data) if mj is not None else self._build_market_env_score_fallback()
+            )
 
             # 将新版接口结果转换为旧版格式
             market_env = {
@@ -752,171 +823,12 @@ class StockSelector:
         market_data: pd.DataFrame,
         trace_id: str,
     ) -> list[str]:
-        """探索型选股（最小可用基线）。
+        """Thin wrapper: implementation moved to stock_selector_moe_modules/stock_selector_moe_trader_lane_selectors.py (avoid drift)."""
+        from .stock_selector_moe_modules.stock_selector_moe_trader_lane_selectors import (
+            _select_explorer_stocks as _impl,
+        )
 
-        目标：
-        - 先能稳定产出（不返回空），并落盘可回放事实；
-        - 不使用随机/假数据兜底；
-        - 初期质量不追求最优，但必须“不过差”。
-        """
-        if self.stock_pool is None:
-            logger.warning(f"股票池未设置 [trace_id={trace_id}]")
-            return []
-
-        candidate_stocks = self._get_candidate_stocks(market_data, trace_id)
-        if not candidate_stocks:
-            self._pending_scores = []
-            self._pending_diagnostics = {
-                "mode": "explorer",
-                "selection_kind": "empty_candidate_pool",
-                "market_env": dict(market_env) if isinstance(market_env, dict) else {},
-            }
-            self._pending_used_supervised = False
-            return []
-
-        try:
-            min_score = float(self.config.get("explorer_min_score", 55.0) or 55.0)
-        except Exception:  # noqa: BLE001
-            min_score = 55.0
-        try:
-            candidate_limit = int(self.config.get("explorer_candidate_limit", 200) or 200)
-        except Exception:  # noqa: BLE001
-            candidate_limit = 200
-        candidate_limit = max(20, candidate_limit)
-
-        base_scored: list[tuple[str, float]] = []
-        drop_reasons: dict[str, int] = {}
-        for sym in candidate_stocks:
-            try:
-                analysis = self._fundamental_filter(
-                    str(sym),
-                    min_score=float(min_score),
-                    min_rating="C",
-                    trace_id=trace_id,
-                )
-            except Exception:  # noqa: BLE001
-                drop_reasons["fundamental_exception"] = drop_reasons.get(
-                    "fundamental_exception", 0
-                ) + 1
-                continue
-
-            if analysis is None:
-                drop_reasons["fundamental_filtered"] = drop_reasons.get(
-                    "fundamental_filtered", 0
-                ) + 1
-                continue
-
-            try:
-                score = float(analysis.get("comprehensive_score", 0.0) or 0.0)
-            except Exception:  # noqa: BLE001
-                drop_reasons["fundamental_non_finite"] = drop_reasons.get(
-                    "fundamental_non_finite", 0
-                ) + 1
-                continue
-
-            if not math.isfinite(score):
-                drop_reasons["fundamental_non_finite"] = drop_reasons.get(
-                    "fundamental_non_finite", 0
-                ) + 1
-                continue
-
-            base_scored.append((str(sym), float(score)))
-
-        base_scored.sort(key=lambda x: x[1], reverse=True)
-        pre_candidates = [s for s, _ in base_scored[:candidate_limit]]
-        if not pre_candidates:
-            # 降级策略：当基本面数据缺失/全被过滤时，仍然产出可回放的候选。
-            # 选择逻辑：按当日快照成交量排序（不造假、不额外拉取历史），确保“可交易性/流动性”作为下限。
-            ranked: list[tuple[str, float]] = []
-            for sym in candidate_stocks:
-                try:
-                    row = market_data.loc[str(sym)]
-                    v = float(row.get("volume", 0.0) or 0.0) if hasattr(row, "get") else 0.0
-                except Exception:  # noqa: BLE001
-                    v = 0.0
-                if math.isfinite(v):
-                    ranked.append((str(sym), v))
-            ranked.sort(key=lambda x: x[1], reverse=True)
-
-            try:
-                top_n = int(self.config.get("explorer_top_n", 120) or 120)
-            except Exception:  # noqa: BLE001
-                top_n = 120
-            top_n = max(20, top_n)
-
-            selected = [s for s, _ in ranked[:top_n]]
-            score_list = [float(sc) for _s, sc in ranked[:top_n]]
-
-            self._pending_scores = score_list
-            self._pending_diagnostics = {
-                "mode": "explorer",
-                "selection_kind": "fallback_volume_rank",
-                "candidate_count": int(len(candidate_stocks)),
-                "drop_reasons": drop_reasons,
-                "market_env": dict(market_env) if isinstance(market_env, dict) else {},
-            }
-            self._pending_used_supervised = False
-            return selected
-
-        try:
-            top_n = int(self.config.get("explorer_top_n", 120) or 120)
-        except Exception:  # noqa: BLE001
-            top_n = 120
-        top_n = max(20, top_n)
-
-        base_map = {s: sc for s, sc in base_scored}
-        final_scored: list[tuple[str, float]] = []
-        for sym in pre_candidates:
-            base_score = float(base_map.get(str(sym), 0.0) or 0.0)
-
-            bonus = 0.0
-            try:
-                ti = self._get_basic_technical_indicators(str(sym))
-                ma_trend = str(ti.get("ma_trend") or "")
-                rsi = float(ti.get("rsi", 50.0) or 50.0)
-                macd_sig = float(ti.get("macd_signal", 0.0) or 0.0)
-
-                if ma_trend == "up":
-                    bonus += 3.0
-                if macd_sig > 0:
-                    bonus += 1.0
-                if 40.0 <= rsi <= 70.0:
-                    bonus += 1.0
-                if rsi >= 80.0:
-                    bonus -= 2.0
-            except Exception:  # noqa: BLE001
-                drop_reasons["technical_unavailable"] = drop_reasons.get(
-                    "technical_unavailable", 0
-                ) + 1
-
-            final = float(base_score) + float(bonus)
-            if math.isfinite(final):
-                final_scored.append((str(sym), final))
-            else:
-                drop_reasons["final_non_finite"] = drop_reasons.get(
-                    "final_non_finite", 0
-                ) + 1
-
-        final_scored.sort(key=lambda x: x[1], reverse=True)
-        selected = [s for s, _ in final_scored[:top_n]]
-        score_list = [float(sc) for _s, sc in final_scored[:top_n]]
-
-        diagnostics = {
-            "mode": "explorer",
-            "selection_kind": "fundamental_then_light_technical",
-            "candidate_count": int(len(candidate_stocks)),
-            "fundamental_scored_count": int(len(base_scored)),
-            "pre_candidate_limit": int(candidate_limit),
-            "pre_candidates_count": int(len(pre_candidates)),
-            "selected_count": int(len(selected)),
-            "drop_reasons": drop_reasons,
-            "market_env": dict(market_env) if isinstance(market_env, dict) else {},
-        }
-
-        self._pending_scores = score_list
-        self._pending_diagnostics = diagnostics
-        self._pending_used_supervised = False
-        return selected
+        return _impl(self, market_env=market_env, market_data=market_data, trace_id=trace_id)
 
     def _resolve_supervised_model_path(self, trader_type: str) -> Path | None:
         # 显式路径（便于测试/回放）
@@ -993,6 +905,70 @@ class StockSelector:
         payload["_model_path"] = str(path)
         self._supervised_model_cache[key] = payload
         return payload
+
+    def _load_lgbm_ranker_model(self, trader_type: str) -> dict[str, Any] | None:
+        key = str(trader_type).lower()
+        if key in self._lgbm_ranker_model_cache:
+            return self._lgbm_ranker_model_cache[key]
+
+        try:
+            from .stock_selector_lgbm_ranker import load_lgbm_ranker_payload
+
+            payload = load_lgbm_ranker_payload(config=dict(self.config or {}), trader_type=key)
+        except Exception:
+            payload = None
+
+        self._lgbm_ranker_model_cache[key] = payload if isinstance(payload, dict) else None
+        return self._lgbm_ranker_model_cache[key]
+
+    def _select_stocks_lgbm_ranker(
+        self,
+        market_data: pd.DataFrame,
+        trader_type: str,
+        trace_id: str,
+    ) -> list[str] | None:
+        """LGBMRanker 截面排序选股（可选路径）。"""
+        if self.stock_pool is None:
+            return None
+        if not bool(self.config.get("lgbm_ranker_enabled", False)):
+            return None
+        if self.data_manager is None or not callable(getattr(self.data_manager, "get_stock_data", None)):
+            logger.info(f"LGBMRanker 不可用：data_manager 缺失 [trace_id={trace_id}]")
+            return None
+        if not self._as_of_date:
+            logger.info(f"LGBMRanker 不可用：as_of_date 未设置 [trace_id={trace_id}]")
+            return None
+
+        payload = self._load_lgbm_ranker_model(trader_type)
+        if payload is None:
+            logger.info(f"LGBMRanker 不可用：未找到可用模型 [trader_type={trader_type}, trace_id={trace_id}]")
+            return None
+
+        candidate_stocks = self._get_candidate_stocks(market_data, trace_id)
+        if not candidate_stocks:
+            return []
+
+        try:
+            from .stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+            scored, diag = score_candidates_with_lgbm_ranker(
+                data_manager=self.data_manager,
+                candidates=[str(s) for s in candidate_stocks],
+                as_of_date=str(self._as_of_date),
+                payload=payload,
+                trader_type=str(trader_type),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.info(f"LGBMRanker 评分失败: {exc} [trace_id={trace_id}]")
+            return None
+
+        selections = [s for s, _ in scored]
+        scores = [float(v) for _s, v in scored]
+        self._pending_scores = list(scores)
+        self._pending_diagnostics = dict(diag or {})
+        self._pending_used_supervised = False
+
+        return selections
 
     def _select_stocks_supervised(
         self,
@@ -1094,18 +1070,35 @@ class StockSelector:
             logger.warning(f"股票池未设置 [trace_id={trace_id}]")
             return []
 
+        # 重要约束（防脑裂 + 可测试性）：
+        # - strategies 层不直接读取本地 SSOT 快照文件（suspend/stk_limit），避免单元测试依赖外部数据；
+        # - 统一的快照加载与可交易性 gate 由 zservices/scheduler 层负责（并将必要的事实注入 market_snapshot）。
+        # - 这里仅基于传入的 market_snapshot 做最小事实过滤，并复用共享的 TradabilityCheck 语义。
+        from share.utils.tradability_checks import check_tradability_from_snapshot
+
+        suspended: set[str] | None = None
+        stk_limit: dict[str, dict[str, float]] | None = None
+
         # 基础筛选：剔除停牌、ST等股票
         candidate_stocks = []
         for stock_code in self.stock_pool:
-            if stock_code in market_data.index:
-                stock_info = market_data.loc[stock_code]
-                # 简单筛选逻辑
-                if (
-                    stock_info.get("volume", 0) > 0
-                    and not stock_code.startswith("ST")
-                    and stock_info.get("close", 0) > 0
-                ):
-                    candidate_stocks.append(stock_code)
+            if stock_code not in market_data.index:
+                continue
+            if str(stock_code).startswith("ST"):
+                continue
+
+            chk = check_tradability_from_snapshot(
+                symbol=str(stock_code),
+                as_of_date=str(self._as_of_date or ""),
+                market_snapshot=market_data,
+                suspended=suspended,
+                stk_limit=stk_limit,
+                side="buy",
+                price_field="open",
+                require_bar_date_match=False,
+            )
+            if chk.is_tradable:
+                candidate_stocks.append(str(stock_code))
 
         logger.debug(f"候选股票池: {len(candidate_stocks)}只 [trace_id={trace_id}]")
         return candidate_stocks
@@ -1267,395 +1260,24 @@ class StockSelector:
         market_env: dict[str, Any],
         trace_id: str | None = None,
     ) -> list[str]:
-        """选择稳健型股票（增强版：使用综合财务分析）"""
-        if not self.stock_pool:
-            logger.warning(f"股票池未设置 [trace_id={trace_id}]")
-            return []
+        """Thin wrapper: implementation moved to stock_selector_moe_modules/stock_selector_moe_trader_lane_selectors.py (avoid drift)."""
+        from .stock_selector_moe_modules.stock_selector_moe_trader_lane_selectors import (
+            _select_stable_stocks as _impl,
+        )
 
-        try:
-            selected_stocks = []
-            stock_scores = []  # 用于排序
-
-            as_of_yyyymmdd = self._get_as_of_yyyymmdd()
-            offline_mode = not bool(getattr(self.fundamental_analyzer, "tushare_loader", None))
-            local_feats = self._compute_local_market_features_from_snapshots(
-                symbols=[str(s) for s in self.stock_pool],
-                as_of_yyyymmdd=as_of_yyyymmdd,
-            )
-            if not local_feats.empty and "symbol" in local_feats.columns:
-                local_feats = local_feats.copy()
-                local_feats["symbol"] = local_feats["symbol"].astype(str)
-                local_feats = local_feats.set_index("symbol", drop=False)
-
-            for symbol in self.stock_pool:
-                try:
-                    sym = str(symbol)
-
-                    # 使用综合财务筛选（稳健型要求：综合评分≥70，评级≥B）
-                    # 离线(daily_basic-only)时：降低门槛，避免“字段缺失→全过滤”。
-                    min_score = 50.0 if offline_mode else 70.0
-                    min_rating = "C" if offline_mode else "B"
-                    analysis = self._fundamental_filter(
-                        sym,
-                        min_score=float(min_score),
-                        min_rating=str(min_rating),
-                        trace_id=trace_id,
-                    )
-
-                    if analysis is None:
-                        continue
-
-                    data_mode = str(
-                        analysis.get("data_mode")
-                        or ("daily_basic" if offline_mode else "comprehensive")
-                    )
-                    if data_mode == "daily_basic":
-                        feat_row = None
-                        if (
-                            isinstance(local_feats, pd.DataFrame)
-                            and (not local_feats.empty)
-                            and (sym in local_feats.index)
-                        ):
-                            feat_row = local_feats.loc[sym]
-
-                        def _get_float(name: str, *, _row=feat_row) -> float | None:
-                            if _row is None or not hasattr(_row, "get"):
-                                return None
-                            try:
-                                v = pd.to_numeric(_row.get(name), errors="coerce")
-                                if pd.isna(v):
-                                    return None
-                                return float(v)
-                            except Exception:
-                                return None
-
-                        avg_amount_60d = _get_float("avg_amount_60d")
-                        close_latest = _get_float("close_latest")
-                        vol_20d = _get_float("volatility_20d")
-                        float_mv_billion = _get_float("float_mv_billion")
-
-                        if avg_amount_60d is not None and avg_amount_60d < 5000.0:
-                            continue
-                        if close_latest is not None and close_latest < 1.0:
-                            continue
-
-                        bonus_score = 0.0
-                        advanced_val = analysis.get("advanced_valuation", {}) or {}
-                        dividend_rating = advanced_val.get("dividend_rating", "unknown")
-                        if dividend_rating == "high":
-                            bonus_score += 5.0
-                        elif dividend_rating == "medium":
-                            bonus_score += 2.0
-
-                        if vol_20d is not None and vol_20d >= 0:
-                            bonus_score += max(0.0, (0.06 - vol_20d) / 0.06) * 5.0
-
-                        if float_mv_billion is not None and float_mv_billion > 0:
-                            bonus_score += min(float_mv_billion / 200.0, 1.0) * 2.0
-
-                        comp = float(analysis.get("comprehensive_score", 0.0) or 0.0)
-                        final_score = comp + float(bonus_score)
-                        stock_scores.append(
-                            {
-                                "symbol": sym,
-                                "score": final_score,
-                                "comprehensive_score": comp,
-                                "rating": analysis.get("rating", "D"),
-                                "health_score": 0.0,
-                                "health_rating": "N/A",
-                                "profitability_rating": "N/A",
-                                "risk_level": "unknown",
-                                "dividend_rating": dividend_rating,
-                                "data_mode": data_mode,
-                            }
-                        )
-                        continue
-
-                    # 稳健型偏好：财务健康、盈利质量、费用控制
-                    scores = analysis.get("scores", {})
-                    ratings = analysis.get("ratings", {})
-                    risk_assessment = analysis.get("risk_assessment", {})
-
-                    # 检查财务健康
-                    health_score = scores.get("health", 0)
-                    health_rating = ratings.get("health", "D")
-
-                    # 检查盈利质量
-                    profitability_rating = ratings.get("profitability", "D")
-
-                    # 检查风险等级
-                    risk_level = risk_assessment.get("risk_level", "high")
-
-                    # 稳健型严格要求
-                    # 1. 财务健康评分>80 或 健康评级≥A
-                    # 2. 盈利质量评级≥A
-                    # 3. 风险等级=low
-                    is_stable = (
-                        (health_score > 80 or health_rating in ["A+", "A"])
-                        and (profitability_rating in ["A+", "A"])
-                        and (risk_level == "low")
-                    )
-
-                    if not is_stable:
-                        logger.debug(
-                            f"[{symbol}] 不符合稳健型标准 - "
-                            f"健康:{health_score:.1f}/{health_rating}, "
-                            f"盈利:{profitability_rating}, 风险:{risk_level} [trace_id={trace_id}]"
-                        )
-                        continue
-
-                    # 稳健型评分加成
-                    bonus_score = 0
-
-                    # 财务健康A+奖励
-                    if health_rating == "A+":
-                        bonus_score += 5
-
-                    # 盈利质量A+奖励
-                    if profitability_rating == "A+":
-                        bonus_score += 5
-
-                    # 股息率奖励
-                    advanced_val = analysis.get("advanced_valuation", {})
-                    dividend_rating = advanced_val.get("dividend_rating", "low")
-                    if dividend_rating == "high":  # >3%
-                        bonus_score += 5
-                    elif dividend_rating == "medium":  # 1-3%
-                        bonus_score += 2
-
-                    # 综合评分 + 稳健奖励
-                    final_score = analysis["comprehensive_score"] + bonus_score
-
-                    stock_scores.append(
-                        {
-                            "symbol": sym,
-                            "score": final_score,
-                            "comprehensive_score": analysis["comprehensive_score"],
-                            "rating": analysis["rating"],
-                            "health_score": health_score,
-                            "health_rating": health_rating,
-                            "profitability_rating": profitability_rating,
-                            "risk_level": risk_level,
-                            "dividend_rating": dividend_rating,
-                            "data_mode": data_mode,
-                        }
-                    )
-
-                except Exception as e:
-                    logger.debug(f"处理股票 {symbol} 时发生错误 [trace_id={trace_id}]: {e}")
-                    continue
-
-            # 按最终评分排序
-            stock_scores.sort(key=lambda x: x["score"], reverse=True)
-            selected_stocks = [item["symbol"] for item in stock_scores[:20]]
-
-            score_list = [float(item["score"]) for item in stock_scores[: len(selected_stocks)]]
-            self._pending_scores = score_list
-            self._pending_diagnostics = {
-                "mode": "traditional",
-                "selection_kind": "stable",
-                "as_of_yyyymmdd": str(as_of_yyyymmdd),
-                "candidate_count": int(len(self.stock_pool)),
-                "scored_count": int(len(stock_scores)),
-                "fundamental_data_mode": "daily_basic" if offline_mode else "comprehensive",
-            }
-            self._pending_used_supervised = False
-
-            logger.info(
-                f"稳健型股票选择完成，共选出 {len(selected_stocks)} 只股票 "
-                f"（候选{len(stock_scores)}只） [trace_id={trace_id}]",
-            )
-
-            if stock_scores:
-                top_stock = stock_scores[0]
-                logger.info(
-                    f"Top稳健股: {top_stock['symbol']} - 评分{top_stock['score']:.1f} "
-                    f"(综合{top_stock['comprehensive_score']:.1f} + 稳健奖励), "
-                    f"评级{top_stock['rating']}, 健康{top_stock['health_rating']}, "
-                    f"盈利{top_stock['profitability_rating']}, 风险{top_stock['risk_level']} "
-                    f"[trace_id={trace_id}]"
-                )
-
-            return selected_stocks
-
-        except Exception as e:
-            logger.error(f"选择稳健型股票时发生错误 [trace_id={trace_id}]: {e}")
-            return []
+        return _impl(self, market_env=market_env, trace_id=trace_id)
 
     def _select_trend_stocks(
         self,
         market_env: dict[str, Any],
         trace_id: str | None = None,
     ) -> list[str]:
-        """选择趋势型股票（增强版：使用综合财务分析+技术指标）"""
-        if not self.stock_pool:
-            logger.warning(f"股票池未设置 [trace_id={trace_id}]")
-            return []
+        """Thin wrapper: implementation moved to stock_selector_moe_modules/stock_selector_moe_trader_lane_selectors.py (avoid drift)."""
+        from .stock_selector_moe_modules.stock_selector_moe_trader_lane_selectors import (
+            _select_trend_stocks as _impl,
+        )
 
-        try:
-            selected_stocks = []
-            stock_scores = []  # 用于排序
-
-            as_of_yyyymmdd = self._get_as_of_yyyymmdd()
-            offline_mode = not bool(getattr(self.fundamental_analyzer, "tushare_loader", None))
-            local_feats = self._compute_local_market_features_from_snapshots(
-                symbols=[str(s) for s in self.stock_pool],
-                as_of_yyyymmdd=as_of_yyyymmdd,
-            )
-            if not local_feats.empty and "symbol" in local_feats.columns:
-                local_feats = local_feats.copy()
-                local_feats["symbol"] = local_feats["symbol"].astype(str)
-                local_feats = local_feats.set_index("symbol", drop=False)
-
-            for symbol in self.stock_pool:
-                try:
-                    # 使用综合财务筛选（趋势型要求：综合评分≥65，成长评分>70）
-                    sym = str(symbol)
-                    min_score = 40.0 if offline_mode else 65.0
-                    analysis = self._fundamental_filter(
-                        sym, min_score=float(min_score), min_rating="C", trace_id=trace_id
-                    )
-
-                    if analysis is None:
-                        continue
-
-                    # 趋势型偏好：成长性、技术趋势
-                    scores = analysis.get("scores", {})
-                    growth_score = scores.get("growth", 0)
-
-                    data_mode = str(
-                        analysis.get("data_mode")
-                        or ("daily_basic" if offline_mode else "comprehensive")
-                    )
-
-                    # 成长性要求：仅在 comprehensive 可用时启用；daily_basic-only 用技术趋势兜底
-                    if data_mode != "daily_basic" and growth_score <= 70:
-                        logger.debug(
-                            f"[{symbol}] 成长性不足 - 成长评分:{growth_score:.1f} (要求>70) "
-                            f"[trace_id={trace_id}]"
-                        )
-                        continue
-
-                    # 获取技术指标
-                    try:
-                        indicators = self._get_basic_technical_indicators(symbol)
-
-                        # 趋势型技术筛选：上升趋势+动量指标
-                        rsi = indicators.get("rsi", 50)
-                        macd_signal = indicators.get("macd_signal", 0)
-                        ma_trend = indicators.get("ma_trend", "neutral")
-
-                        # 技术条件：RSI在30-70区间，MACD金叉，均线上升
-                        tech_confirmed = 30 < rsi < 70 and macd_signal > 0 and ma_trend == "up"
-
-                        if not tech_confirmed:
-                            logger.debug(
-                                f"[{symbol}] 技术趋势不确认 - "
-                                f"RSI:{rsi:.1f}, MACD:{macd_signal:.2f}, "
-                                f"MA趋势:{ma_trend} [trace_id={trace_id}]"
-                            )
-                            continue
-
-                    except Exception as tech_error:
-                        logger.debug(
-                            f"[{symbol}] 技术指标计算失败: {tech_error} [trace_id={trace_id}]"
-                        )
-                        continue
-
-                    # 趋势型评分加成
-                    bonus_score = 0
-
-                    # 成长评分>80奖励
-                    if data_mode != "daily_basic" and growth_score > 80:
-                        bonus_score += 5
-
-                    # 高级估值合理性检查
-                    advanced_val = analysis.get("advanced_valuation", {})
-                    peg = advanced_val.get("peg")
-                    peg_rating = advanced_val.get("peg_rating", "N/A")
-
-                    # PEG<2.0奖励（成长股估值合理）
-                    if peg is not None and peg < 2.0:
-                        bonus_score += 5
-
-                    # 强劲动量奖励
-                    if rsi > 60:  # 强势区间
-                        bonus_score += 3
-
-                    # 本地派生收益加成（可选：缺失则跳过）
-                    try:
-                        if (
-                            isinstance(local_feats, pd.DataFrame)
-                            and (not local_feats.empty)
-                            and (sym in local_feats.index)
-                        ):
-                            rr = pd.to_numeric(
-                                local_feats.loc[sym].get("return_20d"),
-                                errors="coerce",
-                            )
-                            if pd.notna(rr):
-                                bonus_score += max(0.0, float(rr)) * 50.0
-                    except Exception:
-                        pass
-
-                    # 综合评分 + 趋势奖励
-                    final_score = analysis["comprehensive_score"] + bonus_score
-
-                    stock_scores.append(
-                        {
-                            "symbol": sym,
-                            "score": final_score,
-                            "comprehensive_score": analysis["comprehensive_score"],
-                            "rating": analysis["rating"],
-                            "growth_score": growth_score,
-                            "peg": peg,
-                            "peg_rating": peg_rating,
-                            "rsi": rsi,
-                            "ma_trend": ma_trend,
-                            "data_mode": data_mode,
-                        }
-                    )
-
-                except Exception as e:
-                    logger.error(f"计算股票 {symbol} 时出错 [trace_id={trace_id}]: {e}")
-                    continue
-
-            # 按最终评分排序
-            stock_scores.sort(key=lambda x: x["score"], reverse=True)
-            selected_stocks = [item["symbol"] for item in stock_scores[:20]]
-
-            score_list = [float(item["score"]) for item in stock_scores[: len(selected_stocks)]]
-            self._pending_scores = score_list
-            self._pending_diagnostics = {
-                "mode": "traditional",
-                "selection_kind": "trend",
-                "as_of_yyyymmdd": str(as_of_yyyymmdd),
-                "candidate_count": int(len(self.stock_pool)),
-                "scored_count": int(len(stock_scores)),
-                "fundamental_data_mode": "daily_basic" if offline_mode else "comprehensive",
-            }
-            self._pending_used_supervised = False
-
-            logger.info(
-                f"趋势型选股完成，选中 {len(selected_stocks)} 只股票 "
-                f"（候选{len(stock_scores)}只） [trace_id={trace_id}]"
-            )
-
-            if stock_scores:
-                top_stock = stock_scores[0]
-                logger.info(
-                    f"Top趋势股: {top_stock['symbol']} - 评分{top_stock['score']:.1f} "
-                    f"(综合{top_stock['comprehensive_score']:.1f} + 趋势奖励), "
-                    f"评级{top_stock['rating']}, 成长{top_stock['growth_score']:.1f}, "
-                    f"PEG:{top_stock['peg_rating']}, RSI:{top_stock['rsi']:.1f} "
-                    f"[trace_id={trace_id}]"
-                )
-
-            return selected_stocks
-
-        except Exception as e:
-            logger.error(f"选择趋势型股票时发生错误 [trace_id={trace_id}]: {e}")
-            return []
+        return _impl(self, market_env=market_env, trace_id=trace_id)
 
     def _get_market_adaptive_thresholds(self, market_env: dict[str, Any]) -> dict[str, Any]:
         """根据市场环境动态调整筛选阈值
@@ -1738,267 +1360,24 @@ class StockSelector:
         min_rating: str = "C",
         trace_id: str | None = None,
     ) -> dict[str, Any] | None:
-        """综合财务筛选（使用FundamentalAnalyzer的comprehensive_analysis）
+        """Thin wrapper: implementation moved to stock_selector_moe_modules/stock_selector_moe_fundamental_filters.py (avoid drift)."""
+        from .stock_selector_moe_modules.stock_selector_moe_fundamental_filters import (
+            _fundamental_filter as _impl,
+        )
 
-        Args:
-            symbol: 股票代码
-            min_score: 最低综合评分（0-100）
-            min_rating: 最低评级（A+/A/B/C/D）
-            trace_id: 追踪ID
-
-        Returns:
-            如果通过筛选，返回综合分析结果；否则返回None
-        """
-        try:
-            as_of_yyyymmdd = self._get_as_of_yyyymmdd()
-
-            # 离线优先：当前本地 SSOT 仅覆盖 daily_basic（日频快照）。若强依赖
-            # “成长/盈利/健康”等财报字段，会导致筛选链路产空。
-            daily_basic = self._load_daily_basic_snapshot(as_of_yyyymmdd)
-            has_daily_basic = (daily_basic is not None) and (not daily_basic.empty)
-
-            # 在线/全量基本面：仅在明确注入 loader 时启用；否则使用 daily_basic-only。
-            use_comprehensive = bool(
-                getattr(self.fundamental_analyzer, "tushare_loader", None)
-            )
-            if use_comprehensive:
-                analysis = self.fundamental_analyzer.comprehensive_analysis(symbol)
-                if isinstance(analysis, dict) and "data_mode" not in analysis:
-                    analysis["data_mode"] = "comprehensive"
-            else:
-                if (not has_daily_basic) or (str(symbol) not in daily_basic.index):
-                    return None
-
-                row = daily_basic.loc[str(symbol)]
-                pe = pd.to_numeric(row.get("pe"), errors="coerce")
-                pb = pd.to_numeric(row.get("pb"), errors="coerce")
-                ps = pd.to_numeric(row.get("ps"), errors="coerce")
-                dv_ttm = pd.to_numeric(row.get("dv_ttm"), errors="coerce")
-
-                dividend_yield = None
-                try:
-                    if pd.notna(dv_ttm):
-                        v = float(dv_ttm)
-                        if v >= 0:
-                            dividend_yield = v / 100.0
-                except Exception:
-                    dividend_yield = None
-
-                score = 0.0
-                try:
-                    if pd.notna(pe):
-                        v = float(pe)
-                        if v > 0:
-                            score += max(0.0, 30.0 - v) * 2.0  # 0..60
-                except Exception:
-                    pass
-                try:
-                    if pd.notna(pb):
-                        v = float(pb)
-                        if v > 0:
-                            score += max(0.0, 5.0 - v) * 10.0  # 0..50
-                except Exception:
-                    pass
-                try:
-                    if dividend_yield is not None:
-                        score += min(float(dividend_yield), 0.05) / 0.05 * 10.0
-                except Exception:
-                    pass
-                score = float(max(0.0, min(100.0, score)))
-
-                if score >= 90:
-                    rating = "A+"
-                    recommendation = "强烈推荐"
-                elif score >= 80:
-                    rating = "A"
-                    recommendation = "推荐"
-                elif score >= 70:
-                    rating = "B"
-                    recommendation = "谨慎推荐"
-                elif score >= 60:
-                    rating = "C"
-                    recommendation = "观望"
-                else:
-                    rating = "D"
-                    recommendation = "不推荐"
-
-                def _dividend_rating(y: float | None) -> str:
-                    if y is None:
-                        return "unknown"
-                    if y >= 0.03:
-                        return "high"
-                    if y >= 0.01:
-                        return "medium"
-                    return "low"
-
-                analysis = {
-                    "symbol": str(symbol),
-                    "data_mode": "daily_basic",
-                    "comprehensive_score": score,
-                    "rating": rating,
-                    "recommendation": recommendation,
-                    "scores": {
-                        "valuation": score,
-                        "growth": 0.0,
-                        "profitability": 0.0,
-                        "health": 0.0,
-                    },
-                    "ratings": {"profitability": "N/A", "health": "N/A"},
-                    "advanced_valuation": {
-                        "peg": None,
-                        "peg_rating": "N/A",
-                        "ev_ebitda": None,
-                        "ev_ebitda_rating": "N/A",
-                        "dividend_yield": dividend_yield,
-                        "dividend_rating": _dividend_rating(dividend_yield),
-                    },
-                    "risk_assessment": {
-                        "risk_level": "unknown",
-                        "risk_count": 0,
-                        "risks": [],
-                        "summary": "本地仅有 daily_basic 快照，缺少财报健康/偿债口径",
-                    },
-                    "raw_daily_basic": {
-                        "pe": None if pd.isna(pe) else float(pe),
-                        "pb": None if pd.isna(pb) else float(pb),
-                        "ps": None if pd.isna(ps) else float(ps),
-                        "dv_ttm": None if pd.isna(dv_ttm) else float(dv_ttm),
-                    },
-                }
-
-            if "error" in analysis:
-                logger.debug(f"[{symbol}] 财务分析失败: {analysis['error']} [trace_id={trace_id}]")
-                return None
-
-            # 获取综合评分和评级
-            comprehensive_score = analysis.get("comprehensive_score", 0)
-            rating = analysis.get("rating", "D")
-
-            # 评级映射
-            rating_map = {"A+": 5, "A": 4, "B": 3, "C": 2, "D": 1}
-            min_rating_value = rating_map.get(min_rating, 2)
-            current_rating_value = rating_map.get(rating, 1)
-
-            # 评分和评级筛选
-            if comprehensive_score >= min_score and current_rating_value >= min_rating_value:
-                logger.debug(
-                    f"[{symbol}] 通过财务筛选 - 评分:{comprehensive_score:.1f}, 评级:{rating} "
-                    f"[trace_id={trace_id}]"
-                )
-                return analysis
-            else:
-                logger.debug(
-                    f"[{symbol}] 未通过财务筛选 - "
-                    f"评分:{comprehensive_score:.1f}(要求≥{min_score}), "
-                    f"评级:{rating}(要求≥{min_rating}) [trace_id={trace_id}]"
-                )
-                return None
-
-        except Exception as e:
-            logger.error(f"[{symbol}] 财务筛选异常: {e} [trace_id={trace_id}]")
-            return None
+        return _impl(self, symbol=symbol, min_score=min_score, min_rating=min_rating, trace_id=trace_id)
 
     def _select_opportunistic_stocks(
         self,
         market_env: dict[str, Any],
         trace_id: str | None = None,
     ) -> list[str]:
-        """选择机会型股票（增强版：使用综合财务分析）"""
-        if not self.stock_pool:
-            logger.warning(f"股票池未设置 [trace_id={trace_id}]")
-            return []
+        """Thin wrapper: implementation moved to stock_selector_moe_modules/stock_selector_moe_trader_lane_selectors.py (avoid drift)."""
+        from .stock_selector_moe_modules.stock_selector_moe_trader_lane_selectors import (
+            _select_opportunistic_stocks as _impl,
+        )
 
-        try:
-            selected_stocks = []
-            stock_scores = []  # 用于排序
-
-            as_of_yyyymmdd = self._get_as_of_yyyymmdd()
-            offline_mode = not bool(getattr(self.fundamental_analyzer, "tushare_loader", None))
-
-            for symbol in self.stock_pool:
-                try:
-                    # 使用综合财务筛选（机会型要求：综合评分≥60）
-                    sym = str(symbol)
-                    min_score = 45.0 if offline_mode else 60.0
-                    analysis = self._fundamental_filter(
-                        sym, min_score=float(min_score), min_rating="C", trace_id=trace_id
-                    )
-
-                    if analysis is None:
-                        continue
-
-                    data_mode = str(
-                        analysis.get("data_mode")
-                        or ("daily_basic" if offline_mode else "comprehensive")
-                    )
-
-                    # 机会型偏好：低估股票
-                    advanced_val = analysis.get("advanced_valuation", {})
-                    peg = advanced_val.get("peg")
-                    peg_rating = advanced_val.get("peg_rating", "N/A")
-                    ev_rating = advanced_val.get("ev_ebitda_rating", "N/A")
-
-                    # 优先选择：PEG<1.0（低估）或 EV/EBITDA<8（合理）
-                    bonus_score = 0
-                    if peg_rating == "undervalued":
-                        bonus_score += 10
-                    if ev_rating == "undervalued":
-                        bonus_score += 10
-
-                    # 综合评分 + 低估奖励
-                    final_score = analysis["comprehensive_score"] + bonus_score
-
-                    stock_scores.append(
-                        {
-                            "symbol": sym,
-                            "score": final_score,
-                            "comprehensive_score": analysis["comprehensive_score"],
-                            "rating": analysis["rating"],
-                            "peg": peg,
-                            "peg_rating": peg_rating,
-                            "data_mode": data_mode,
-                        }
-                    )
-
-                except Exception as e:
-                    logger.error(f"分析股票 {symbol} 基本面时出错 [trace_id={trace_id}]: {e}")
-                    continue
-
-            # 按最终评分排序
-            stock_scores.sort(key=lambda x: x["score"], reverse=True)
-            selected_stocks = [item["symbol"] for item in stock_scores[:20]]
-
-            score_list = [float(item["score"]) for item in stock_scores[: len(selected_stocks)]]
-            self._pending_scores = score_list
-            self._pending_diagnostics = {
-                "mode": "traditional",
-                "selection_kind": "opportunistic",
-                "as_of_yyyymmdd": str(as_of_yyyymmdd),
-                "candidate_count": int(len(self.stock_pool)),
-                "scored_count": int(len(stock_scores)),
-                "fundamental_data_mode": "daily_basic" if offline_mode else "comprehensive",
-            }
-            self._pending_used_supervised = False
-
-            logger.info(
-                f"机会型选股完成，选中 {len(selected_stocks)} 只股票 "
-                f"（候选{len(stock_scores)}只） [trace_id={trace_id}]"
-            )
-
-            if stock_scores:
-                top_stock = stock_scores[0]
-                logger.info(
-                    f"Top机会股: {top_stock['symbol']} - 评分{top_stock['score']:.1f} "
-                    f"(综合{top_stock['comprehensive_score']:.1f} + 低估奖励), "
-                    f"评级{top_stock['rating']}, PEG:{top_stock['peg_rating']} "
-                    f"[trace_id={trace_id}]"
-                )
-
-            return selected_stocks
-
-        except Exception as e:
-            logger.error(f"选择机会型股票时发生错误 [trace_id={trace_id}]: {e}")
-            return []
+        return _impl(self, market_env=market_env, trace_id=trace_id)
 
     def get_performance_report(self) -> dict[str, Any]:
         """获取选股性能报告"""
@@ -2047,6 +1426,7 @@ def create_stock_selector(
     config: dict[str, Any] | None = None,
     *,
     data_manager: Any | None = None,
+    market_judge: IMarketEnvJudge | None = None,
 ) -> StockSelector:
     """创建股票选择器实例的工厂函数"""
-    return StockSelector(config, data_manager=data_manager)
+    return StockSelector(config, data_manager=data_manager, market_judge=market_judge)

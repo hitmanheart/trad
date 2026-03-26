@@ -20,7 +20,6 @@ from zservices.trading.universe_resolver import AssetType, UniverseResolver
 from zservices.trading.calendar_service import CalendarSource, get_calendar_service
 
 from share.types import DataType as GapDataType
-from trad_data.metadata.manager_factory import MetaManagerFactory
 from share.exceptions import (
     GapAnalysisException,
     ValidationError as KernelValidationError,  # noqa: F401
@@ -42,7 +41,6 @@ from zservices.data.gap_analysis.defaults import (
     _clone_default_gate_thresholds,
 )
 from zservices.data.gap_analysis.types import GateDecision, GapAnalysisResult, GapInfo
-
 _module_logger = logging.getLogger(__name__)
 
 
@@ -56,7 +54,8 @@ class GapAnalysisCacheMixin:
     else:
         cache_manager: Any | None
 
-    meta_factory: MetaManagerFactory
+    # B2（元数据统一 SSOT）后：不再支持 legacy MetaManagerFactory。
+    meta_factory: Any | None
 
     def _get_cached_result(
         self,
@@ -147,33 +146,42 @@ class GapAnalysisCacheMixin:
 
         # 计算/刷新元数据
         try:
-            meta_manager = self.meta_factory.get_manager(data_type.value)
-            if not meta_manager:
-                result = {
+            # SSOT-only（unified metadata）
+            mm = getattr(self, "metadata_manager", None)
+            if mm is None:
+                return {
                     "status": "unknown",
                     "cache_used": False,
-                    "reason": f"meta_manager_not_found:{data_type.value}",
+                    "reason": "metadata_manager_missing",
                 }
+
+            # MetadataManager 的“存储模式”分类是内部接口；此处只用于读侧诊断与健康度判断。
+            mode = getattr(mm, "_get_storage_mode")(data_type)
+            file_count = int(mm.get_file_count(data_type) or 0)
+
+            # symbol_based/event_based 才做“missing_symbols”判定；date_based/global_versioned 无 symbol 维度
+            missing_symbols: list[str] = []
+            if mode in {"symbol_based", "event_based"}:
+                for s in symbols:
+                    if mm.get_metadata(data_type, s) is None:
+                        missing_symbols.append(s)
+
+            if file_count == 0:
+                status = "unknown"
+            elif missing_symbols:
+                status = "warning"
             else:
-                metadata = meta_manager.get_metadata(force_refresh=force_refresh)
-                symbol_index = (metadata or {}).get("symbol_index", {}) or {}
-                missing_symbols = [s for s in symbols if s not in symbol_index]
+                status = "healthy"
 
-                if not metadata or (metadata.get("file_count", 0) == 0 and not symbol_index):
-                    status = "unknown"
-                elif missing_symbols:
-                    status = "warning"
-                else:
-                    status = "healthy"
-
-                result = {
-                    "status": status,
-                    "cache_used": False,
-                    "data_type": data_type.value,
-                    "file_count": int((metadata or {}).get("file_count", 0) or 0),
-                    "missing_symbols": missing_symbols,
-                    "missing_symbols_count": len(missing_symbols),
-                }
+            result = {
+                "status": status,
+                "cache_used": False,
+                "data_type": data_type.value,
+                "file_count": file_count,
+                "missing_symbols": missing_symbols,
+                "missing_symbols_count": len(missing_symbols),
+                "metadata_mode": mode,
+            }
         except Exception as e:
             self.logger.warning(f"元数据完整性检查失败: {e}", extra={"trace_id": trace_id})
             result = {"status": "unknown", "cache_used": False, "reason": "exception"}

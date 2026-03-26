@@ -108,6 +108,37 @@ class TestRLEnhancedEvaluator:
         assert result.success is False
         assert result.error_message is not None
 
+    def test_evaluate_rl_enhanced_supports_metric_overrides(self, mock_rl_model, mock_env):
+        """Test RL enhanced evaluation can carry facts-only metric overrides"""
+        config = EvaluationConfig(
+            evaluator_type=EvaluatorType.RL_UNIFIED,
+            evaluation_mode=EvaluationMode.TRAINING,
+            symbol="AAPL",
+            start_date="2023-01-01",
+            end_date="2023-12-31",
+            metadata={
+                "metric_overrides": {
+                    "profitability_after_fee": 0.031,
+                    "turnover_cost_ratio": 0.0012,
+                    "avg_monthly_return_20d": 0.015,
+                    "profitable_month_ratio_20d": 0.55,
+                }
+            },
+        )
+
+        with patch(
+            "strategies.ai_traders.evaluators.rl_enhanced._collect_episode_data_enhanced"
+        ) as mock_collect:
+            mock_collect.return_value = (pd.DataFrame(), [])
+            result = evaluate_rl_enhanced(mock_rl_model, mock_env, config, {"n_episodes": 1})
+
+        metrics = result.performance_metrics
+        assert metrics is not None
+        assert metrics.profitability_after_fee == pytest.approx(0.031)
+        assert metrics.turnover_cost_ratio == pytest.approx(0.0012)
+        assert metrics.avg_monthly_return_20d == pytest.approx(0.015)
+        assert metrics.profitable_month_ratio_20d == pytest.approx(0.55)
+
 
 class TestSupervisedEnhancedEvaluator:
     """Supervised learning enhanced evaluation functionality tests"""

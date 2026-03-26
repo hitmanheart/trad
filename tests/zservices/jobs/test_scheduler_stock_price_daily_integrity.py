@@ -89,6 +89,10 @@ def test_daily_stock_price_skips_non_trading_day(monkeypatch: pytest.MonkeyPatch
     import zservices.data.download_status_manager as status_mod
 
     monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
+    monkeypatch.setattr(
+        "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
+        lambda **kwargs: {"status": "ready"},
+    )
 
     task = _make_task(mode="daily", date="2026-01-18")  # weekend (non-trading in stub)
     _Handlers()._handle_stock_price_update(task, context=None)
@@ -115,6 +119,10 @@ def test_daily_stock_price_retries_prev_trading_day_when_failed(monkeypatch: pyt
         status_mod,
         "DownloadStatusManager",
         lambda: _StubStatusManager({"2026-01-19": {"failed_types": 1}}),
+    )
+    monkeypatch.setattr(
+        "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
+        lambda **kwargs: {"status": "ready"},
     )
 
     task = _make_task(mode="daily", date="2026-01-20")
@@ -165,6 +173,10 @@ def test_daily_stock_price_auto_weekly_redownload_after_two_consecutive_failures
                 "2026-01-16": {"failed_types": 1},
             }
         ),
+    )
+    monkeypatch.setattr(
+        "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
+        lambda **kwargs: {"status": "ready"},
     )
 
     task = _make_task(mode="daily", date="2026-01-20")

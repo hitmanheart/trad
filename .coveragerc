@@ -1,6 +1,7 @@
 # 兼容配置 - 解决torch/scipy冲突
 [run]
 source = .
+data_file = reports/coverage/.coverage
 omit =
     */tests/*
     */venv/*
@@ -21,8 +22,8 @@ exclude_lines =
     scipy.*
 
 [html]
-directory = htmlcov
+directory = reports/coverage/htmlcov
 title = Trading System Coverage Report
 
 [xml]
-output = coverage.xml
+output = reports/coverage/coverage.xml

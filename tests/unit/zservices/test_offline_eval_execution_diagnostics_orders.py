@@ -6,7 +6,11 @@
 
 from __future__ import annotations
 
-from zservices.trading.trading_plan_offline_evaluation_service import _extract_execution_diagnostics
+from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
+from zservices.trading.trading_plan_offline_evaluation_service import (
+    _append_paper_trade_fills_to_account_ledger,
+    _extract_execution_diagnostics,
+)
 
 
 def test_execution_diagnostics_includes_orders_summary_and_cost() -> None:
@@ -72,3 +76,60 @@ def test_execution_diagnostics_includes_orders_summary_and_cost() -> None:
     assert diag["signals_window"]["days_with_any_signal"] == 1
     assert diag["signals_window"]["avg_nonzero_count"] == 1.0
     assert diag["signals_window"]["avg_sum_target_position"] == 0.1
+
+
+def test_append_paper_trade_fills_to_account_ledger_preserves_owner_seat_and_is_idempotent(tmp_path: Path) -> None:
+    base_dir = tmp_path / "runtime_data" / "accounting"
+    ledger_paths = AccountLedgerPaths(base_dir=base_dir)
+
+    trade_history = [
+        {
+            "asset_id": "000001.SZ",
+            "executed_quantity": 100.0,
+            "executed_price": 10.0,
+            "execution_time": "2026-01-02T09:30:00",
+            "fees": 0.12,
+            "action": "buy",
+        }
+    ]
+    owner_snapshots_by_date = {
+        "2026-01-02": {
+            "000001.SZ": {
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "policy_scope": "seat",
+            }
+        }
+    }
+
+    first = _append_paper_trade_fills_to_account_ledger(
+        trade_history=trade_history,
+        owner_snapshots_by_date=owner_snapshots_by_date,
+        trader_type="default",
+        epoch={"epoch_id": "epoch_a"},
+        ledger_paths=ledger_paths,
+    )
+    second = _append_paper_trade_fills_to_account_ledger(
+        trade_history=trade_history,
+        owner_snapshots_by_date=owner_snapshots_by_date,
+        trader_type="default",
+        epoch={"epoch_id": "epoch_a"},
+        ledger_paths=ledger_paths,
+    )
+
+    ledger = AccountLedger(paths=ledger_paths)
+    events = ledger.load_events()
+
+    assert first["appended"] == 1
+    assert first["skipped_existing"] == 0
+    assert second["appended"] == 0
+    assert second["skipped_existing"] == 1
+    assert len(events) == 1
+    payload = events[0]["payload"]
+    assert payload["symbol"] == "000001.SZ"
+    assert payload["side"] == "buy"
+    assert payload["owner_trader"] == "stable"
+    assert payload["seat_id"] == "stable"
+    assert payload["policy_scope"] == "seat"
+    assert payload["source"] == "paper_trading_replay"
+    assert payload["source_epoch_id"] == "epoch_a"

@@ -1,0 +1,166 @@
+"""
+文件路径：tests/unit/test_scheduler_training_schedule_tasks.py
+文件名：test_scheduler_training_schedule_tasks.py
+文件职责：验证 training_schedule 创建正式 RL 训练任务时，会显式写入 formal 模式与 observation 版本字段，避免正式链路口径漂移。
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from zservices.jobs.data_update_scheduler.scheduler_core_mixin import DataUpdateSchedulerCoreMixin
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+
+
+class _Scheduler(DataUpdateSchedulerCoreMixin):
+    def __init__(self) -> None:
+        self.created: list[dict[str, object]] = []
+        self.queued: list[DataUpdateTask] = []
+        self.pending_workflow_tasks: dict[str, DataUpdateTask] = {}
+        self.lock = threading.Lock()
+
+    def create_task(self, task_type, *, priority, metadata=None, **kwargs):
+        self.created.append(
+            {
+                "task_type": task_type,
+                "priority": priority,
+                "metadata": dict(metadata or {}),
+            }
+        )
+        return "task-1"
+
+    def _queue_task(self, task: DataUpdateTask) -> None:
+        self.queued.append(task)
+
+
+def test_create_training_schedule_tasks_sets_formal_observation_schema_version(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("config").mkdir(parents=True, exist_ok=True)
+    Path("config/training_schedule.json").write_text(
+        json.dumps(
+            {
+                "stable": {
+                    "enabled": True,
+                    "frequency": "daily",
+                    "window_days": 90,
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    scheduler = _Scheduler()
+    scheduler._create_training_schedule_tasks()
+
+    assert len(scheduler.created) == 1
+    created = scheduler.created[0]
+    assert created["task_type"] == DataUpdateTaskType.RL_TRAINING
+    assert created["priority"] == TaskPriority.NORMAL
+
+    meta = created["metadata"]
+    assert isinstance(meta, dict)
+    assert meta["trader_type"] == "stable"
+    assert meta["schedule_source"] == "training_schedule.json"
+    assert meta["schedule_mode"] == "formal"
+    assert meta["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert meta["training_schedule_trigger_source"] == "training_schedule_runner"
+    assert "observation_profile" not in meta
+
+
+def test_create_training_schedule_tasks_promotes_legacy_observation_profile_to_schema_version(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("config").mkdir(parents=True, exist_ok=True)
+    Path("config/training_schedule.json").write_text(
+        json.dumps(
+            {
+                "stable": {
+                    "enabled": True,
+                    "frequency": "daily",
+                    "window_days": 90,
+                    "observation_profile": "d1_observation_v1",
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    scheduler = _Scheduler()
+    scheduler._create_training_schedule_tasks()
+
+    assert len(scheduler.created) == 1
+    meta = scheduler.created[0]["metadata"]
+    assert isinstance(meta, dict)
+    assert meta["observation_schema_version"] == "d1_observation_v1"
+    assert meta["observation_profile"] == "d1_observation_v1"
+
+
+def test_create_training_schedule_tasks_supports_as_of_and_base_metadata(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("config").mkdir(parents=True, exist_ok=True)
+    Path("config/training_schedule.json").write_text(
+        json.dumps(
+            {
+                "stable": {
+                    "enabled": True,
+                    "frequency": "weekly",
+                    "day_of_week": "SUN",
+                    "window_days": 730,
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    scheduler = _Scheduler()
+    created = scheduler._create_training_schedule_tasks(
+        as_of_date="2026-03-22",
+        trigger_source="weekly_env_training_workflow",
+        base_metadata={"workflow_id": "wf-1", "training_chain_source": "weekly_env_training_workflow"},
+    )
+
+    assert created == 1
+    meta = scheduler.created[0]["metadata"]
+    assert isinstance(meta, dict)
+    assert meta["as_of_date"] == "2026-03-22"
+    assert meta["schedule_date"] == "2026-03-22"
+    assert meta["training_schedule_trigger_source"] == "weekly_env_training_workflow"
+    assert meta["workflow_id"] == "wf-1"
+    assert meta["training_chain_source"] == "weekly_env_training_workflow"
+
+
+def test_create_weekly_env_training_workflow_is_serialized() -> None:
+    scheduler = _Scheduler()
+    scheduler._create_weekly_env_training_workflow()
+
+    assert len(scheduler.queued) == 1
+    root_task = scheduler.queued[0]
+    assert root_task.task_type == DataUpdateTaskType.MARKET_ENV_TRAINING
+    assert str(root_task.metadata.get("model_scope") or "") == "market"
+
+    pending = scheduler.pending_workflow_tasks
+    assert len(pending) == 2
+    task_types = {str(task.task_type) for task in pending.values()}
+    assert str(DataUpdateTaskType.MARKET_ENV_TRAINING) in task_types
+    assert str(DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER) in task_types
+
+    sector_task = next(task for task in pending.values() if str(task.metadata.get("model_scope") or "") == "sector")
+    runner_task = next(task for task in pending.values() if task.task_type == DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER)
+    assert sector_task.depends_on == [root_task.task_id]
+    assert runner_task.depends_on == [sector_task.task_id]
+    assert bool(runner_task.metadata.get("require_sector_env_calibration_ready")) is True

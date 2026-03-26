@@ -11,6 +11,10 @@
 # - 输入严格限制为本地指数 OHLCV；缺失则 fail-fast；
 # - 训练随机性允许存在但必须可追溯（seed 落盘到 manifest/history）；
 # - 产物写入 `models/registry/models/*.pkl` 并注册版本；label_mapping 必须可解释且写入产物与 manifest。
+#
+# 正式 market_env 日级事实缓存说明（供 RL 训练优先复用，避免每次逐日重算）：
+# - 最新指针：`runtime_data/market_env_daily_facts_last.json`
+# - 数据目录：`runtime_data/market_env_daily_facts/`
 
 from __future__ import annotations
 
@@ -27,9 +31,21 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from share.contracts.model_version_contracts import (
+    MARKET_ENV_FEATURE_PROFILE_VERSION,
+    MARKET_ENV_MANIFEST_SCHEMA_VERSION,
+    MARKET_ENV_MODEL_FAMILY_VERSION,
+)
 from share.types.market_environment_types import MarketEnvironment
 from zcore.market_env.feature_engineering import FeatureConfig, MarketFeatureEngineer
 from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig
+from zservices.market_env.model_feature_contract import (
+    build_market_env_feature_inventory,
+    get_market_env_model_feature_names,
+    market_state_features_to_vector,
+    normalize_market_env_feature_profile,
+)
+from zservices.market_env.daily_facts_runtime import write_market_env_daily_facts_artifacts
 from zservices.market_env.model_management import ModelRegistry, ModelVersion
 
 logger = logging.getLogger(__name__)
@@ -156,6 +172,7 @@ def _build_feature_matrix(
     df: pd.DataFrame,
     *,
     feature_engineer: MarketFeatureEngineer,
+    feature_profile: str | None = None,
     trailing_rows: int = 80,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
     """将指数日线转成训练矩阵 + mapping 所需的 return/vol 统计。"""
@@ -163,8 +180,8 @@ def _build_feature_matrix(
         raise ValueError("empty index data for training")
 
     close = df["close"].astype(float)
-    ret_20d = close.pct_change(20)
-    vol_20d = close.pct_change().rolling(20).std()
+    ret_20d = close.pct_change(20, fill_method=None)
+    vol_20d = close.pct_change(fill_method=None).rolling(20).std()
 
     min_required = max(
         FeatureConfig().ma_long_period,
@@ -187,17 +204,7 @@ def _build_feature_matrix(
             continue
 
         fs = feature_engineer.extract_all_features(index_data=window_df)
-        xs.append(
-            [
-                float(fs.rsi or 0.0),
-                float(fs.macd or 0.0),
-                float(fs.bollinger_position or 0.0),
-                float(fs.parkinson_volatility or 0.0),
-                float(fs.realized_volatility or 0.0),
-                float(fs.volume_ratio or 0.0),
-                float(fs.volume_trend or 0.0),
-            ]
-        )
+        xs.append(list(market_state_features_to_vector(fs, profile=feature_profile).reshape(-1)))
 
         r = ret_20d.iloc[i]
         v = vol_20d.iloc[i]
@@ -209,6 +216,48 @@ def _build_feature_matrix(
         raise ValueError(f"insufficient index data for features (min_required={min_required})")
 
     return np.asarray(xs, dtype=float), np.asarray(rets, dtype=float), np.asarray(vols, dtype=float), dates
+
+
+def _sanitize_feature_matrix(X: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
+    """清洗训练矩阵里的 NaN/inf，避免自动训练因脏数据中断。"""
+    arr = np.asarray(X, dtype=float)
+    if arr.ndim != 2:
+        raise ValueError(f"feature matrix must be 2d, got ndim={arr.ndim}")
+    finite_mask = np.isfinite(arr)
+    diag = {
+        "strategy": "column_median_then_zero_fallback",
+        "rows": int(arr.shape[0]),
+        "cols": int(arr.shape[1]),
+        "nonfinite_total_before": int(arr.size - int(finite_mask.sum())),
+        "rows_with_nonfinite": int((~finite_mask.all(axis=1)).sum()) if arr.size else 0,
+        "cols_with_nonfinite": int((~finite_mask.all(axis=0)).sum()) if arr.size else 0,
+        "fully_nonfinite_columns": 0,
+        "nonfinite_total_after": 0,
+    }
+    if bool(finite_mask.all()):
+        return arr, diag
+    if not bool(finite_mask.any()):
+        raise ValueError("feature_matrix_all_nonfinite")
+
+    out = np.array(arr, copy=True)
+    fully_nonfinite_columns = 0
+    for idx in range(int(out.shape[1])):
+        col = out[:, idx]
+        valid = col[np.isfinite(col)]
+        if valid.size <= 0:
+            fill_value = 0.0
+            fully_nonfinite_columns += 1
+        else:
+            fill_value = float(np.median(valid))
+        bad_mask = ~np.isfinite(col)
+        if bool(bad_mask.any()):
+            out[bad_mask, idx] = float(fill_value)
+    residual_bad_mask = ~np.isfinite(out)
+    if bool(residual_bad_mask.any()):
+        out[residual_bad_mask] = 0.0
+    diag["fully_nonfinite_columns"] = int(fully_nonfinite_columns)
+    diag["nonfinite_total_after"] = int(out.size - int(np.isfinite(out).sum()))
+    return out, diag
 
 
 def _derive_label_mapping(
@@ -270,6 +319,9 @@ def run_scheduled_market_env_training_job(
     """触发一次 MarketEnv 离线训练任务（真实训练：本地指数 SSOT → 版本化模型产物）。"""
 
     meta = dict(extra_metadata or {})
+    meta.setdefault("model_family_version", MARKET_ENV_MODEL_FAMILY_VERSION)
+    meta.setdefault("feature_profile_version", MARKET_ENV_FEATURE_PROFILE_VERSION)
+    meta.setdefault("manifest_schema_version", MARKET_ENV_MANIFEST_SCHEMA_VERSION)
     seed = int(meta.get("seed", 42))
 
     job_id = f"market_env_{datetime.utcnow().strftime('%Y%m%d_%H%M%S_%f')}_{os.getpid()}"
@@ -336,8 +388,24 @@ def run_scheduled_market_env_training_job(
         manifest.actual_window_days = int((df["date"].max() - df["date"].min()).days)
 
         feature_engineer = MarketFeatureEngineer(FeatureConfig())
-        X, ret20, vol20, sample_dates = _build_feature_matrix(df, feature_engineer=feature_engineer)
+        feature_profile = normalize_market_env_feature_profile(meta.get("model_feature_profile"))
+        X_raw, ret20, vol20, sample_dates = _build_feature_matrix(
+            df,
+            feature_engineer=feature_engineer,
+            feature_profile=feature_profile,
+        )
+        X, matrix_sanitization = _sanitize_feature_matrix(X_raw)
         manifest.training_sample_count = int(X.shape[0])
+        meta.setdefault("model_feature_contract", {})
+        meta["model_feature_contract"].update(
+            {
+                "profile": str(feature_profile),
+                "feature_names": list(get_market_env_model_feature_names(profile=feature_profile)),
+                "feature_count": int(len(get_market_env_model_feature_names(profile=feature_profile))),
+                "feature_inventory": build_market_env_feature_inventory(),
+            }
+        )
+        meta["training_matrix_sanitization"] = dict(matrix_sanitization)
 
         model_config = ModelConfig(
             n_clusters=5,
@@ -346,6 +414,7 @@ def run_scheduled_market_env_training_job(
             early_stopping_patience=int(meta.get("early_stopping_patience", 5)),
         )
         model = KMeansTransformerModel(model_config)
+        model.feature_names = list(get_market_env_model_feature_names(profile=feature_profile))
 
         started = time.time()
         metrics = model.train(X)
@@ -389,10 +458,18 @@ def run_scheduled_market_env_training_job(
                 "cluster_stats": cluster_stats,
                 "primary_index": primary_index,
                 "sample_dates": {"start": sample_dates[0], "end": sample_dates[-1]},
+                "model_feature_profile": str(feature_profile),
+                "feature_names": list(get_market_env_model_feature_names(profile=feature_profile)),
             },
             model_size_mb=size_mb,
             description="MarketEnv index-only training (local SSOT)",
             tags=["market_env", "index_only", "local_ssot"],
+            metadata={
+                "trigger_source": str(trigger_source),
+                "model_family_version": MARKET_ENV_MODEL_FAMILY_VERSION,
+                "feature_profile_version": MARKET_ENV_FEATURE_PROFILE_VERSION,
+                "manifest_schema_version": MARKET_ENV_MANIFEST_SCHEMA_VERSION,
+            },
         )
         registry.register_version(version)
 
@@ -403,6 +480,21 @@ def run_scheduled_market_env_training_job(
         manifest.label_mapping = {str(k): v.value for k, v in mapping.items()}
         manifest.cluster_stats = cluster_stats
         manifest.metrics = asdict(metrics)
+        manifest.metadata["model_version_registration"] = {
+            "model_version_id": str(version_id),
+            "mode": "single_active_model",
+        }
+        daily_facts_lookback_days = max(20, int(meta.get("market_env_lookback_days", 120) or 120))
+        daily_facts_cache = write_market_env_daily_facts_artifacts(
+            model_version_id=str(version_id),
+            model_path=str(model_path),
+            index_symbols=list(index_universe or [primary_index]),
+            as_of_date=as_of_date,
+            lookback_days=int(daily_facts_lookback_days),
+            model_feature_profile=str(feature_profile),
+            model_feature_count=int(len(get_market_env_model_feature_names(profile=feature_profile))),
+        )
+        manifest.metadata["daily_facts_cache"] = dict(daily_facts_cache)
         _flush_manifest()
 
         _append_history(
@@ -433,6 +525,7 @@ def run_scheduled_market_env_training_job(
             "version_id": version_id,
             "run_dir": str(base_dir),
             "manifest_path": str(manifest_path),
+            "daily_facts_cache": dict(daily_facts_cache),
         }
 
     except Exception as exc:

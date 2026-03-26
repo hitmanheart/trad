@@ -1,0 +1,257 @@
+"""
+文件路径：zservices/accounting/seat_ledger_service.py
+文件名：seat_ledger_service.py
+主要功能/职责：最小席位账本（seat ledger）SSOT 服务；负责由账户快照派生席位持仓、legacy_unassigned、T+1 可卖/锁定数量与同票多席位分账事实。
+
+设计约束：
+- 只做 accounting facts-only 账务整理；禁止在此做交易决策、团队信号融合或 owner 猜测。
+- owner/seat 仅来自已有字段；缺失时统一落到 legacy_unassigned。
+- 兼容期允许总账户快照仍保持原结构；seat ledger 作为旁路 SSOT 增量落地。
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+LEGACY_UNASSIGNED_SEAT = "legacy_unassigned"
+
+
+@dataclass(frozen=True)
+class SeatLedgerPaths:
+    base_dir: Path
+
+    @staticmethod
+    def default() -> "SeatLedgerPaths":
+        return SeatLedgerPaths(base_dir=Path("runtime_data") / "accounting")
+
+    @property
+    def last_path(self) -> Path:
+        return self.base_dir / "seat_ledger_last.json"
+
+    @property
+    def history_dir(self) -> Path:
+        return self.base_dir / "seat_ledger_history"
+
+    def history_path(self, *, as_of_date: str) -> Path:
+        return self.history_dir / f"{as_of_date}_seat_ledger.json"
+
+
+def _write_json_atomic(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    tmp.replace(path)
+
+
+def _json_load(path: Path) -> Any:
+    try:
+        with path.open("r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _to_float(v: Any, default: float = 0.0) -> float:
+    try:
+        if v is None or v == "":
+            return float(default)
+        return float(v)
+    except Exception:
+        return float(default)
+
+
+class SeatLedgerService:
+    def __init__(self, *, paths: SeatLedgerPaths | None = None) -> None:
+        self.paths = paths or SeatLedgerPaths.default()
+
+    def load_last(self) -> dict[str, Any] | None:
+        raw = _json_load(self.paths.last_path)
+        return dict(raw) if isinstance(raw, dict) else None
+
+    def build_from_snapshot(self, *, as_of_date: str, snapshot: dict[str, Any]) -> dict[str, Any]:
+        cash = _to_float(snapshot.get("cash"))
+        positions_raw = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+        seat_cash_by_id = snapshot.get("seat_cash_by_id") if isinstance(snapshot.get("seat_cash_by_id"), dict) else {}
+        seat_reserved_cash_by_id = snapshot.get("seat_reserved_cash_by_id") if isinstance(snapshot.get("seat_reserved_cash_by_id"), dict) else {}
+        seat_deployable_cash_by_id = snapshot.get("seat_deployable_cash_by_id") if isinstance(snapshot.get("seat_deployable_cash_by_id"), dict) else {}
+
+        seats: dict[str, Any] = {}
+        symbol_ownership: dict[str, dict[str, Any]] = {}
+
+        for sym, row in positions_raw.items():
+            symbol = str(sym)
+            for holding in self._expand_position_holding_rows(symbol=symbol, row=row):
+                seat_id = str(holding.get("seat_id") or LEGACY_UNASSIGNED_SEAT)
+                owner_trader = str(holding.get("owner_trader") or seat_id)
+                shares_total = _to_float(holding.get("shares_total"))
+                sellable_shares = _to_float(holding.get("sellable_shares"), shares_total)
+                locked_shares_today = _to_float(
+                    holding.get("locked_shares_today"),
+                    max(0.0, shares_total - sellable_shares),
+                )
+                avg_cost = _to_float(holding.get("avg_cost"))
+                if shares_total <= 0.0:
+                    continue
+
+                seat_row = self._ensure_seat(seats, seat_id=seat_id)
+                pos_row = seat_row["positions"].setdefault(
+                    symbol,
+                    {
+                        "owner_trader": str(owner_trader),
+                        "shares_total": 0.0,
+                        "sellable_shares": 0.0,
+                        "locked_shares_today": 0.0,
+                        "avg_cost": 0.0,
+                    },
+                )
+                prev_shares = _to_float(pos_row.get("shares_total"))
+                new_total_shares = float(prev_shares + shares_total)
+                prev_cost = _to_float(pos_row.get("avg_cost"))
+                weighted_cost = float(prev_shares * prev_cost + shares_total * avg_cost)
+                pos_row["shares_total"] = float(new_total_shares)
+                pos_row["sellable_shares"] = float(_to_float(pos_row.get("sellable_shares")) + sellable_shares)
+                pos_row["locked_shares_today"] = float(
+                    _to_float(pos_row.get("locked_shares_today")) + locked_shares_today
+                )
+                pos_row["avg_cost"] = float(weighted_cost / new_total_shares) if new_total_shares > 0 else 0.0
+
+                symbol_ownership.setdefault(symbol, {})[seat_id] = {
+                    "owner_trader": str(owner_trader),
+                    "shares_total": float(pos_row["shares_total"]),
+                    "sellable_shares": float(pos_row["sellable_shares"]),
+                    "locked_shares_today": float(pos_row["locked_shares_today"]),
+                }
+
+        all_cash_seats = {str(k) for k in seat_cash_by_id.keys()} | {str(k) for k in seat_reserved_cash_by_id.keys()} | {str(k) for k in seat_deployable_cash_by_id.keys()}
+        explicit_cash_total = 0.0
+        for seat_id in sorted(all_cash_seats):
+            seat_row = self._ensure_seat(seats, seat_id=seat_id)
+            if seat_id in seat_cash_by_id:
+                seat_row["cash"] = float(_to_float(seat_cash_by_id.get(seat_id)))
+            if seat_id in seat_reserved_cash_by_id:
+                seat_row["reserved_cash"] = float(_to_float(seat_reserved_cash_by_id.get(seat_id)))
+            if seat_id in seat_deployable_cash_by_id:
+                seat_row["deployable_cash"] = float(_to_float(seat_deployable_cash_by_id.get(seat_id)))
+            explicit_cash_total += float(_to_float(seat_row.get("cash")))
+
+        remaining_cash = float(max(0.0, cash - explicit_cash_total))
+        if remaining_cash > 0.0 or not seats:
+            legacy_row = self._ensure_seat(seats, seat_id=LEGACY_UNASSIGNED_SEAT)
+            legacy_row["cash"] = float(_to_float(legacy_row.get("cash")) + remaining_cash)
+            if _to_float(legacy_row.get("deployable_cash")) <= 0.0:
+                legacy_row["deployable_cash"] = float(legacy_row.get("cash") or 0.0)
+
+        for seat_id, seat_row in seats.items():
+            if _to_float(seat_row.get("deployable_cash")) <= 0.0 and _to_float(seat_row.get("cash")) > 0.0:
+                seat_row["deployable_cash"] = float(_to_float(seat_row.get("cash")) - _to_float(seat_row.get("reserved_cash")))
+            if _to_float(seat_row.get("deployable_cash")) < 0.0:
+                seat_row["deployable_cash"] = 0.0
+
+        ledger = {
+            "schema_version": 1,
+            "as_of_date": str(as_of_date),
+            "status": "ok",
+            "seats": seats,
+            "symbol_ownership": symbol_ownership,
+        }
+        ledger["summary"] = self.build_summary(ledger)
+        return ledger
+
+    def build_and_persist_from_snapshot(self, *, as_of_date: str, snapshot: dict[str, Any]) -> dict[str, Any]:
+        ledger = self.build_from_snapshot(as_of_date=str(as_of_date), snapshot=dict(snapshot or {}))
+        _write_json_atomic(self.paths.last_path, ledger)
+        _write_json_atomic(self.paths.history_path(as_of_date=str(as_of_date)), ledger)
+        return ledger
+
+    def build_summary(self, ledger: dict[str, Any]) -> dict[str, Any]:
+        symbol_ownership = ledger.get("symbol_ownership") if isinstance(ledger.get("symbol_ownership"), dict) else {}
+        owned_symbols: list[str] = []
+        shared_symbols: list[str] = []
+        legacy_symbols: list[str] = []
+        for symbol, ownership in symbol_ownership.items():
+            if not isinstance(ownership, dict) or not ownership:
+                continue
+            active_seats = [str(seat_id) for seat_id, row in ownership.items() if isinstance(row, dict) and _to_float(row.get("shares_total")) > 0.0]
+            if not active_seats:
+                continue
+            if LEGACY_UNASSIGNED_SEAT in active_seats:
+                legacy_symbols.append(str(symbol))
+            elif len(active_seats) > 1:
+                shared_symbols.append(str(symbol))
+            else:
+                owned_symbols.append(str(symbol))
+        seats = ledger.get("seats") if isinstance(ledger.get("seats"), dict) else {}
+        return {
+            "facts_only": True,
+            "seat_count": int(len(seats)),
+            "owned_symbols": list(dict.fromkeys(owned_symbols)),
+            "shared_symbols": list(dict.fromkeys(shared_symbols)),
+            "legacy_unassigned_symbols": list(dict.fromkeys(legacy_symbols)),
+            "owner_assignment_method": "snapshot_position_rows_v1",
+        }
+
+    def _ensure_seat(self, seats: dict[str, Any], *, seat_id: str) -> dict[str, Any]:
+        return seats.setdefault(
+            str(seat_id),
+            {
+                "cash": 0.0,
+                "reserved_cash": 0.0,
+                "deployable_cash": 0.0,
+                "positions": {},
+            },
+        )
+
+    def _expand_position_holding_rows(self, *, symbol: str, row: Any) -> list[dict[str, Any]]:
+        if isinstance(row, dict):
+            seat_holdings = row.get("seat_holdings")
+            if isinstance(seat_holdings, list) and seat_holdings:
+                out: list[dict[str, Any]] = []
+                for item in seat_holdings:
+                    if not isinstance(item, dict):
+                        continue
+                    normalized = self._normalize_holding_row(row=item)
+                    if normalized is not None:
+                        out.append(normalized)
+                return out
+            normalized = self._normalize_holding_row(row=row)
+            return [normalized] if normalized is not None else []
+        if isinstance(row, (int, float)):
+            return [
+                {
+                    "symbol": str(symbol),
+                    "owner_trader": LEGACY_UNASSIGNED_SEAT,
+                    "seat_id": LEGACY_UNASSIGNED_SEAT,
+                    "shares_total": float(row),
+                    "sellable_shares": float(row),
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                }
+            ]
+        return []
+
+    def _normalize_holding_row(self, *, row: dict[str, Any]) -> dict[str, Any] | None:
+        shares_total = _to_float(row.get("shares_total"), _to_float(row.get("shares")))
+        if shares_total <= 0.0:
+            return None
+        owner_trader = str(row.get("owner_trader") or row.get("seat_id") or LEGACY_UNASSIGNED_SEAT)
+        seat_id = str(row.get("seat_id") or owner_trader or LEGACY_UNASSIGNED_SEAT)
+        sellable_shares = _to_float(row.get("sellable_shares"), shares_total)
+        locked_default = max(0.0, shares_total - sellable_shares)
+        locked_shares_today = _to_float(row.get("locked_shares_today"), locked_default)
+        avg_cost = _to_float(row.get("avg_cost"), _to_float(row.get("cost_price")))
+        return {
+            "owner_trader": str(owner_trader or LEGACY_UNASSIGNED_SEAT),
+            "seat_id": str(seat_id or LEGACY_UNASSIGNED_SEAT),
+            "shares_total": float(shares_total),
+            "sellable_shares": float(max(0.0, min(shares_total, sellable_shares))),
+            "locked_shares_today": float(max(0.0, locked_shares_today)),
+            "avg_cost": float(avg_cost),
+        }
+
+
+__all__ = ["LEGACY_UNASSIGNED_SEAT", "SeatLedgerPaths", "SeatLedgerService"]

@@ -1,4 +1,5 @@
 import logging
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -8,7 +9,6 @@ import torch
 from stable_baselines3.common.base_class import BaseAlgorithm
 from torch import nn
 
-from share.di import ServiceNotFoundError, get_global_registry
 from share.interfaces import IModelArtifactStore
 
 logger = logging.getLogger(__name__)
@@ -545,11 +545,9 @@ def get_model_persistence_manager() -> ModelPersistenceManager:
     """
     global _global_persistence_manager
     if _global_persistence_manager is None:
-        try:
-            store = get_global_registry().get_service(IModelArtifactStore)
-        except ServiceNotFoundError:
-            store = None
-        _global_persistence_manager = ModelPersistenceManager(artifact_store=store)
+        # 训练域（strategies.ai_traders）禁止依赖 share.di/zinfra 等实现层；
+        # artifact_store 必须由上层（zservices/zinfra/composition root）显式注入。
+        _global_persistence_manager = ModelPersistenceManager(artifact_store=None)
     return _global_persistence_manager
 
 

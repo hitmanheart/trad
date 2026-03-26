@@ -40,6 +40,7 @@
 |---------|---------|-----------|---------|---------|------|
 | **STOCK** | Symbol-based | ✅ stock.meta.json | ✅ 25年 | 缺口分析 + 增量更新 | 🟢 完整 |
 | **INDEX_DAILY** | Symbol-based | ✅ index_daily.meta.json | ✅ 支持 | 缺口分析 + 增量更新 | 🟢 完整 |
+| **THS_DAILY** | Date-based | ✅ ths_daily.meta.json | ✅ 支持 | 缺口分析 + 增量更新 | 🟡 新增 |
 | **FUND_DATA** | Symbol-based | ✅ fund_data.meta.json | ✅ 支持 | 缺口分析 + 增量更新 | 🟢 完整 |
 | **STOCK_TECHNICAL** | Symbol-based | ✅ stock_technical.meta.json | ✅ 支持 | 缺口分析 + 增量更新 | 🟢 完整 |
 
@@ -73,11 +74,14 @@
 | **DRAGON_TIGER_LIST** | Date-based | 有数据，无元数据 | 17KB (2天样本) | 全量+增量 |
 | **INSTITUTIONAL_FLOW** | Symbol-based | 有数据，无元数据 | 小 | 全量+增量 |
 | **STOCK_FUNDAMENTAL** | Symbol-based | 有数据，无元数据 | 60条/股 | 全量+增量 |
+| **FINA_INDICATOR** | Period-based | 新增（季报，需 PIT 对齐） | 小（每期~5000行） | 按报告期全量 + 缺口补齐（不按交易日循环） |
 | **NEWS** | Event-based | 有目录，无元数据 | 未知 | 全量+增量 |
 | **POLICY** | Event-based | 有目录，无元数据 | 未知 | 全量+增量 |
 | **SHARE_CAPITAL** | Symbol-based | 有数据，稀疏 | 小 | 全量+增量 |
 | **STOCK_BASIC** | Global Versioned | 有数据 | 334-457KB | 每日全量 |
 | **MACRO** | ❓ 未定义 | 无数据 | 0 | 暂不实施 |
+| **THS_INDEX** | Global Versioned | 新增 | 小（<100KB） | 月度全量（或手动触发） |
+| **THS_MEMBER** | Global Versioned | 新增 | 小（~2MB） | 月度全量（或手动触发） |
 | **STOCK_MINUTE** | Symbol-based | 数据稀疏 | 小 | 按需实施 |
 
 ---
@@ -279,9 +283,9 @@ start_date = "2010-05-26"  # ✅ 正确
 start_date = "20100526"    # ❌ 错误
 ```
 
-**代码修正点**:
-1. `trad_data/metadata/data_meta_manager.py` - `_calculate_metadata()` 方法
-2. CSV文件解析时统一转换格式
+**代码修正点（当前 SSOT）**:
+1. `zservices/data/core/metadata_manager.py` - 统一元数据 SSOT 的日期解析/规范
+2. `tools/diagnostics/backfill_unified_metadata_ssot.py` - 从 raw 回填时的日期抽样校验（facts-only）
 
 ---
 

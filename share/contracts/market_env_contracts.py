@@ -42,30 +42,10 @@ class IndexDataContract:
             raise ValueError("成交量不能为负数")
 
 
-@dataclass
-class ConceptDataContract:
-    """概念板块数据契约"""
-
-    # 必需字段
-    concept_name: str  # 概念名称
-    trade_date: str  # 交易日期 YYYYMMDD
-    close: float  # 收盘价
-    pct_chg: float  # 涨跌幅
-    volume: float  # 成交量
-
-    # 可选字段
-    open: float | None = None  # 开盘价
-    high: float | None = None  # 最高价
-    low: float | None = None  # 最低价
-    amount: float | None = None  # 成交额
-    turnover_rate: float | None = None  # 换手率
-
-    def __post_init__(self):
-        """数据验证"""
-        if not self.concept_name.strip():
-            raise ValueError("概念名称不能为空")
-        if self.close <= 0:
-            raise ValueError("收盘价必须大于0")
+#
+# NOTE(SSOT):
+# - 板块维度统一以 THS_*（ths_daily/ths_index/ths_member）为事实源；
+# - legacy 概念/行业 DataFrame 口径已被全仓替换为“板块口径”，旧契约已删除（避免口径漂移）。
 
 
 @dataclass
@@ -88,28 +68,72 @@ class MacroDataContract:
             raise ValueError("指标名称不能为空")
 
 
+# ==================== THS Sector (同花顺板块，SSOT) ====================
+
+
 @dataclass
-class IndustryDataContract:
-    """行业数据契约"""
+class ThsSectorDailyContract:
+    """同花顺板块日行情契约（SSOT：ths_daily 原始字段）"""
 
-    # 必需字段
-    industry_name: str  # 行业名称
+    ts_code: str  # 板块代码（如 885760.TI）
     trade_date: str  # 交易日期 YYYYMMDD
-    close: float  # 收盘价
-    pct_chg: float  # 涨跌幅
-    volume: float  # 成交量
-
-    # 可选字段
-    market_cap: float | None = None  # 市值
-    pe_ratio: float | None = None  # 市盈率
-    pb_ratio: float | None = None  # 市净率
+    open: float
+    high: float
+    low: float
+    close: float
+    pre_close: float | None = None
+    avg_price: float | None = None
+    change: float | None = None
+    pct_change: float | None = None
+    vol: float | None = None
+    turnover_rate: float | None = None
+    total_mv: float | None = None
+    float_mv: float | None = None
 
     def __post_init__(self):
-        """数据验证"""
-        if not self.industry_name.strip():
-            raise ValueError("行业名称不能为空")
+        if not str(self.ts_code or "").strip():
+            raise ValueError("ts_code 不能为空")
+        if not str(self.trade_date or "").strip():
+            raise ValueError("trade_date 不能为空")
         if self.close <= 0:
-            raise ValueError("收盘价必须大于0")
+            raise ValueError("close 必须大于 0")
+
+
+@dataclass
+class ThsSectorIndexContract:
+    """同花顺板块列表契约（SSOT：ths_index 原始字段）"""
+
+    ts_code: str  # 板块代码
+    name: str  # 板块名称
+    count: int | None = None  # 成分股数量
+    exchange: str | None = None
+    list_date: str | None = None
+    type: str | None = None  # 板块类型（N/I/TH/BB 等）
+
+    def __post_init__(self):
+        if not str(self.ts_code or "").strip():
+            raise ValueError("ts_code 不能为空")
+        if not str(self.name or "").strip():
+            raise ValueError("name 不能为空")
+
+
+@dataclass
+class ThsSectorMemberContract:
+    """同花顺板块成分股映射契约（SSOT：ths_member 原始字段）"""
+
+    ts_code: str  # 板块代码
+    con_code: str  # 成分股代码（如 000001.SZ）
+    con_name: str | None = None
+    is_new: str | None = None  # Y/N
+    weight: float | None = None
+    in_date: str | None = None
+    out_date: str | None = None
+
+    def __post_init__(self):
+        if not str(self.ts_code or "").strip():
+            raise ValueError("ts_code 不能为空")
+        if not str(self.con_code or "").strip():
+            raise ValueError("con_code 不能为空")
 
 
 @dataclass
@@ -117,9 +141,10 @@ class MarketEnvJudgeInputContract:
     """MarketEnvJudge输入数据契约"""
 
     index_data: pd.DataFrame  # 指数数据
-    concept_data: pd.DataFrame | None = None  # 概念数据
+    sector_daily_data: pd.DataFrame | None = None  # 板块日行情（ths_daily）
+    sector_index: pd.DataFrame | None = None  # 板块列表（ths_index）
+    sector_member: pd.DataFrame | None = None  # 板块成分（ths_member）
     macro_data: pd.DataFrame | None = None  # 宏观数据
-    industry_data: pd.DataFrame | None = None  # 行业数据
     timestamp: datetime | None = None  # 时间戳
 
     def __post_init__(self):
@@ -135,14 +160,12 @@ class MarketEnvJudgeInputContract:
         if missing_columns:
             raise ValueError(f"指数数据缺少必需列: {missing_columns}")
 
-        # 验证概念数据（如果提供）
-        if self.concept_data is not None and not self.concept_data.empty:
-            required_concept_columns = ["concept_name", "trade_date", "close", "pct_chg", "volume"]
-            missing_columns = [
-                col for col in required_concept_columns if col not in self.concept_data.columns
-            ]
-            if missing_columns:
-                raise ValueError(f"概念数据缺少必需列: {missing_columns}")
+        # 验证板块数据（如果提供）
+        if self.sector_daily_data is not None and not self.sector_daily_data.empty:
+            required_sector_cols = ["ts_code", "trade_date", "close"]
+            missing = [c for c in required_sector_cols if c not in self.sector_daily_data.columns]
+            if missing:
+                raise ValueError(f"板块日行情缺少必需列: {missing}")
 
 
 @dataclass
@@ -205,10 +228,10 @@ class TraderAdaptationContract:
 
 
 @dataclass
-class ConceptHeatContract:
-    """概念热度契约"""
+class SectorHeatContract:
+    """板块热度契约（SSOT：ths_daily）。"""
 
-    concept_name: str  # 概念名称
+    ts_code: str  # 板块代码（ths_daily.ts_code）
     heat_score: float  # 热度得分
     heat_level: str  # 热度等级
     price_change_pct: float  # 涨跌幅
@@ -220,11 +243,12 @@ class ConceptHeatContract:
     macd_signal: float | None = None  # MACD信号
     ma_short: float | None = None  # 短期均线
     ma_long: float | None = None  # 长期均线
+    name: str | None = None  # 板块名称（展示用）
 
     def __post_init__(self):
         """数据验证"""
-        if not self.concept_name.strip():
-            raise ValueError("概念名称不能为空")
+        if not str(self.ts_code or "").strip():
+            raise ValueError("ts_code 不能为空")
 
         if not (0 <= self.volume_rank <= 1):
             raise ValueError("成交量排名必须在[0, 1]范围内")
@@ -260,23 +284,41 @@ class IOAlignmentMatrix:
                     "pre_close": "float",
                 },
             },
-            "concept_data": {
+            "sector_daily_data": {
                 "type": "DataFrame",
                 "required": False,
-                "required_columns": ["concept_name", "trade_date", "close", "pct_chg", "volume"],
-                "optional_columns": ["open", "high", "low", "amount", "turnover_rate"],
+                "required_columns": ["ts_code", "trade_date", "close"],
+                "optional_columns": [
+                    "open",
+                    "high",
+                    "low",
+                    "pre_close",
+                    "avg_price",
+                    "change",
+                    "pct_change",
+                    "vol",
+                    "turnover_rate",
+                    "total_mv",
+                    "float_mv",
+                ],
+            },
+            "sector_index": {
+                "type": "DataFrame",
+                "required": False,
+                "required_columns": ["ts_code", "name"],
+                "optional_columns": ["count", "exchange", "list_date", "type"],
+            },
+            "sector_member": {
+                "type": "DataFrame",
+                "required": False,
+                "required_columns": ["ts_code", "con_code"],
+                "optional_columns": ["con_name", "is_new", "weight", "in_date", "out_date"],
             },
             "macro_data": {
                 "type": "DataFrame",
                 "required": False,
                 "required_columns": ["trade_date", "indicator_name", "value"],
                 "optional_columns": ["unit", "source", "frequency"],
-            },
-            "industry_data": {
-                "type": "DataFrame",
-                "required": False,
-                "required_columns": ["industry_name", "trade_date", "close", "pct_chg", "volume"],
-                "optional_columns": ["market_cap", "pe_ratio", "pb_ratio"],
             },
         }
 

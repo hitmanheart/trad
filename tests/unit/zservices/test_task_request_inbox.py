@@ -97,6 +97,53 @@ def test_task_request_inbox_dedupes_recent_payload(tmp_path: Path, monkeypatch: 
     assert receipt2 and receipt2.get('status') == 'skipped'
 
 
+def test_task_request_inbox_skips_conflicting_active_data_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path('runtime_data') / 'task_requests')
+    scheduler = _FakeScheduler()
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.list_active_data_download_tasks",
+        lambda **_: [
+            {
+                "task_id": "task_running_1",
+                "status": "running",
+                "metadata": {
+                    "download_mode": "initial_download",
+                    "data_types": ["cyq_perf", "moneyflow_ind_ths"],
+                    "request_id": "req_running_1",
+                },
+            }
+        ],
+    )
+
+    req = submit_task_request(
+        request_type='data_download',
+        payload={
+            'download_mode': 'initial_download',
+            'years': 1.5,
+            'data_types': ['cyq_perf'],
+        },
+        source='test',
+        paths=paths,
+    )
+
+    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0)
+
+    assert summary['skipped'] == 1
+    assert len(scheduler.created) == 0
+
+    receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
+    assert receipt and receipt.get('status') == 'skipped'
+    assert receipt.get('reasons') == ['active_data_download_conflict']
+    resolved = receipt.get('resolved') or {}
+    assert resolved.get('requested_data_types') == ['cyq_perf']
+    conflicts = resolved.get('active_conflicts') or []
+    assert len(conflicts) == 1
+    assert conflicts[0].get('task_id') == 'task_running_1'
+
+
 def test_task_request_inbox_trader_plan_export_idempotent_when_plan_exists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -178,3 +225,208 @@ def test_task_request_inbox_trader_plan_export_idempotent_when_all_plans_exist(t
     resolved = receipt.get('resolved') or {}
     assert resolved.get('already_satisfied') is True
     assert resolved.get('already_satisfied_reason') == 'plans_exist'
+
+
+def test_task_request_inbox_accepts_team_gate_long_window_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path('runtime_data') / 'task_requests')
+
+    req = submit_task_request(
+        request_type='team_gate_long_window_compare',
+        payload={
+            'sandbox_root': 'temp/team_gate_compare/run1',
+            'months': 18,
+            'end_date': '2026-03-06',
+            'update_every_trading_days': 5,
+            'warmup_trading_days': 60,
+            'trader_types': ['stable', 'trend'],
+            'mode': 'decision_fast',
+            'resume': True,
+            'reuse_existing_artifacts': True,
+            'stop_after_stage': 'generate_per_trader_plans',
+            'request_purpose': 'opportunistic_held_add_c2',
+            'request_preset': 'opportunistic_held_add_c2',
+        },
+        source='test',
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0)
+
+    assert summary['accepted'] == 1
+    assert len(scheduler.created) == 1
+
+    task_type, priority, md = scheduler.created[0]
+    assert task_type == DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE
+    assert priority == TaskPriority.LOW
+    assert md.get('sandbox_root') == 'temp/team_gate_compare/run1'
+    assert md.get('months') == 18
+    assert md.get('end_date') == '2026-03-06'
+    assert md.get('update_every_trading_days') == 5
+    assert md.get('warmup_trading_days') == 60
+    assert md.get('trader_types') == ['stable', 'trend']
+    assert md.get('mode') == 'decision_fast'
+    assert md.get('resume') is True
+    assert md.get('reuse_existing_artifacts') is True
+    assert md.get('stop_after_stage') == 'generate_per_trader_plans'
+    assert md.get('request_purpose') == 'opportunistic_held_add_c2'
+    assert md.get('request_preset') == 'opportunistic_held_add_c2'
+
+    receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
+    assert receipt and receipt.get('status') == 'accepted'
+    assert receipt.get('created_task_ids') == ['task_1']
+
+
+
+def test_task_request_inbox_accepts_position_sizing_mode_offline_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path('runtime_data') / 'task_requests')
+
+    req = submit_task_request(
+        request_type='position_sizing_mode_offline_compare',
+        payload={
+            'window_ends_file': 'runtime_data/window_ends_position_sizing_52.txt',
+            'eval_horizon_trading_days': 60,
+            'mode_a': 'kelly_cap_only',
+            'mode_b': 'bayes_kelly',
+            'apply_mode': 'enforce',
+            'resume': True,
+            'continue_on_error': True,
+        },
+        source='test',
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0)
+
+    assert summary['accepted'] == 1
+    assert len(scheduler.created) == 1
+
+    task_type, priority, md = scheduler.created[0]
+    assert task_type == DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE
+    assert priority == TaskPriority.LOW
+    assert md.get('window_ends_file') == 'runtime_data/window_ends_position_sizing_52.txt'
+    assert md.get('eval_horizon_trading_days') == 60
+    assert md.get('mode_a') == 'kelly_cap_only'
+    assert md.get('mode_b') == 'bayes_kelly'
+    assert md.get('resume') is True
+    assert md.get('continue_on_error') is True
+
+    receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
+    assert receipt and receipt.get('status') == 'accepted'
+    assert receipt.get('created_task_ids') == ['task_1']
+
+
+
+def test_task_request_inbox_accepts_exit_policy_offline_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path('runtime_data') / 'task_requests')
+
+    req = submit_task_request(
+        request_type='exit_policy_offline_compare',
+        payload={
+            'window_ends_file': 'runtime_data/window_ends_position_sizing_52.txt',
+            'eval_horizon_trading_days': 60,
+            'exit_policy_horizon_days': 5,
+            'resume': True,
+            'continue_on_error': True,
+        },
+        source='test',
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0)
+
+    assert summary['accepted'] == 1
+    assert len(scheduler.created) == 1
+
+    task_type, priority, md = scheduler.created[0]
+    assert task_type == DataUpdateTaskType.EXIT_POLICY_OFFLINE_COMPARE
+    assert priority == TaskPriority.LOW
+    assert md.get('window_ends_file') == 'runtime_data/window_ends_position_sizing_52.txt'
+    assert md.get('eval_horizon_trading_days') == 60
+    assert md.get('exit_policy_horizon_days') == 5
+    assert md.get('resume') is True
+    assert md.get('continue_on_error') is True
+
+    receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
+    assert receipt and receipt.get('status') == 'accepted'
+    assert receipt.get('created_task_ids') == ['task_1']
+
+
+
+def test_task_request_inbox_accepts_phase0_offline_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path('runtime_data') / 'task_requests')
+
+    req = submit_task_request(
+        request_type='phase0_offline_compare',
+        payload={
+            'window_end': '2026-03-06',
+            'eval_horizon_trading_days': 60,
+            'max_trade_fraction_per_day': 0.5,
+        },
+        source='test',
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0)
+
+    assert summary['accepted'] == 1
+    assert len(scheduler.created) == 1
+
+    task_type, priority, md = scheduler.created[0]
+    assert task_type == DataUpdateTaskType.PHASE0_OFFLINE_COMPARE
+    assert priority == TaskPriority.LOW
+    assert md.get('window_end') == '2026-03-06'
+    assert md.get('eval_horizon_trading_days') == 60
+    assert md.get('max_trade_fraction_per_day') == 0.5
+
+    receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
+    assert receipt and receipt.get('status') == 'accepted'
+    assert receipt.get('created_task_ids') == ['task_1']
+
+
+
+def test_task_request_inbox_accepts_trading_policy_tuning_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path('runtime_data') / 'task_requests')
+
+    req = submit_task_request(
+        request_type='trading_policy_tuning_batch',
+        payload={
+            'window_ends_file': 'runtime_data/window_ends_position_sizing_last12.txt',
+            'horizon_trading_days': 60,
+            'resume': True,
+            'continue_on_error': True,
+        },
+        source='test',
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0)
+
+    assert summary['accepted'] == 1
+    assert len(scheduler.created) == 1
+
+    task_type, priority, md = scheduler.created[0]
+    assert task_type == DataUpdateTaskType.TRADING_POLICY_TUNING_BATCH
+    assert priority == TaskPriority.LOW
+    assert md.get('window_ends_file') == 'runtime_data/window_ends_position_sizing_last12.txt'
+    assert md.get('horizon_trading_days') == 60
+    assert md.get('resume') is True
+    assert md.get('continue_on_error') is True
+
+    receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
+    assert receipt and receipt.get('status') == 'accepted'
+    assert receipt.get('created_task_ids') == ['task_1']

@@ -1,0 +1,214 @@
+"""
+Path: tests/zinfra/persistence/test_model_artifact_utils.py
+Role: Test find_latest_rl_model utility function.
+"""
+
+from __future__ import annotations
+
+import json
+from unittest.mock import MagicMock
+
+from zinfra.persistence.model_artifact_utils import find_best_incumbent_model, find_latest_rl_model
+
+
+def _make_model_entry(
+    artifact_id: str,
+    trader_type: str,
+    as_of_date: str,
+    passed: bool | None = True,
+    *,
+    evidence_passed: bool | None = True,
+    profitability_mean: float | None = None,
+    risk_adjusted_return_mean: float | None = None,
+    max_drawdown_mean: float | None = None,
+    win_rate_mean: float | None = None,
+    turnover_cost_ratio: float | None = None,
+    signature: dict | None = None,
+    manifest_path: str | None = None,
+) -> dict:
+    meta = {
+        "trader_type": trader_type,
+        "as_of_date": as_of_date,
+    }
+    if passed is not None:
+        meta["quality_gate"] = {
+            "passed": passed,
+            "profitability_mean": profitability_mean if profitability_mean is not None else 0.0,
+            "win_rate_mean": win_rate_mean if win_rate_mean is not None else 0.0,
+        }
+    if evidence_passed is not None:
+        meta["evidence_gate"] = {"passed": evidence_passed}
+    if signature is not None:
+        meta["model_compatibility_signature"] = dict(signature)
+    if manifest_path is not None:
+        meta["manifest_path"] = str(manifest_path)
+    return {
+        "artifact_id": artifact_id,
+        "metadata": meta,
+    }
+
+
+def test_returns_latest_by_date() -> None:
+    store = MagicMock()
+    store.list_models.return_value = [
+        _make_model_entry("m1", "stable", "2026-01-01"),
+        _make_model_entry("m2", "stable", "2026-02-01"),
+        _make_model_entry("m3", "stable", "2026-01-15"),
+    ]
+    result = find_latest_rl_model(store, "stable")
+    assert result == "m2"
+    store.list_models.assert_called_once_with(prefix="trader_rl_stable")
+
+
+def test_filters_failed_quality_gate() -> None:
+    store = MagicMock()
+    store.list_models.return_value = [
+        _make_model_entry("m1", "stable", "2026-02-01", passed=False),
+        _make_model_entry("m2", "stable", "2026-01-01", passed=True),
+    ]
+    result = find_latest_rl_model(store, "stable", require_quality_gate=True)
+    assert result == "m2"
+
+
+def test_all_failed_returns_none() -> None:
+    store = MagicMock()
+    store.list_models.return_value = [
+        _make_model_entry("m1", "stable", "2026-02-01", passed=False),
+    ]
+    result = find_latest_rl_model(store, "stable", require_quality_gate=True)
+    assert result is None
+
+
+def test_skip_quality_gate_returns_latest() -> None:
+    store = MagicMock()
+    store.list_models.return_value = [
+        _make_model_entry("m1", "stable", "2026-02-01", passed=False),
+        _make_model_entry("m2", "stable", "2026-01-01", passed=True),
+    ]
+    result = find_latest_rl_model(store, "stable", require_quality_gate=False)
+    assert result == "m1"
+
+
+def test_empty_store_returns_none() -> None:
+    store = MagicMock()
+    store.list_models.return_value = []
+    result = find_latest_rl_model(store, "stable")
+    assert result is None
+
+
+def test_legacy_missing_quality_gate_is_allowed() -> None:
+    """Legacy artifacts without quality_gate should still be eligible when require_quality_gate=True."""
+    store = MagicMock()
+    store.list_models.return_value = [
+        _make_model_entry("m_old", "stable", "2026-01-01", passed=None),  # legacy metadata
+        _make_model_entry("m_new", "stable", "2026-02-01", passed=False),  # explicitly failed
+    ]
+    result = find_latest_rl_model(store, "stable", require_quality_gate=True)
+    assert result == "m_old"
+
+
+def test_find_best_incumbent_model_prefers_higher_compare_score(tmp_path) -> None:
+    store = MagicMock()
+    sig = {
+        "trader_type": "stable",
+        "observation_schema_version": "d1_observation_v1",
+        "feature_set_id": "fs1",
+        "env_family": "seat_portfolio_v1",
+        "seat_symbol_count": 8,
+        "action_space_family": "continuous_target_position",
+        "action_space_version": "v1",
+        "policy_arch": "MlpPolicy",
+    }
+
+    manifest_a = tmp_path / "m_a.json"
+    manifest_a.write_text(
+        json.dumps(
+            {
+                "metrics": {
+                    "eval": {
+                        "profitability_mean": 0.04,
+                        "risk_adjusted_return_mean": 0.12,
+                        "max_drawdown_mean": -0.10,
+                        "win_rate_mean": 0.52,
+                        "cost_diagnostics": {
+                            "estimated_fees_ratio_of_notional": {
+                                "realistic_with_min_commission": 0.002
+                            }
+                        },
+                    }
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    manifest_b = tmp_path / "m_b.json"
+    manifest_b.write_text(
+        json.dumps(
+            {
+                "metrics": {
+                    "eval": {
+                        "profitability_mean": 0.01,
+                        "risk_adjusted_return_mean": 0.03,
+                        "max_drawdown_mean": -0.25,
+                        "win_rate_mean": 0.49,
+                        "cost_diagnostics": {
+                            "estimated_fees_ratio_of_notional": {
+                                "realistic_with_min_commission": 0.004
+                            }
+                        },
+                    }
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    store.list_models.return_value = [
+        _make_model_entry(
+            "m_old_better",
+            "stable",
+            "2026-01-01",
+            passed=True,
+            evidence_passed=True,
+            signature=sig,
+            manifest_path=str(manifest_a),
+        ),
+        _make_model_entry(
+            "m_newer_worse",
+            "stable",
+            "2026-02-01",
+            passed=True,
+            evidence_passed=True,
+            signature=sig,
+            manifest_path=str(manifest_b),
+        ),
+    ]
+    result = find_best_incumbent_model(store, "stable", required_signature=sig)
+    assert isinstance(result, dict)
+    assert result.get("artifact_id") == "m_old_better"
+
+
+def test_find_best_incumbent_model_filters_signature_and_evidence() -> None:
+    store = MagicMock()
+    good_sig = {
+        "trader_type": "stable",
+        "observation_schema_version": "d1_observation_v1",
+        "feature_set_id": "fs1",
+        "env_family": "seat_portfolio_v1",
+        "seat_symbol_count": 8,
+        "action_space_family": "continuous_target_position",
+        "action_space_version": "v1",
+        "policy_arch": "MlpPolicy",
+    }
+    bad_sig = {**good_sig, "action_space_family": "bucketed_target_position"}
+
+    store.list_models.return_value = [
+        _make_model_entry("bad_evidence", "stable", "2026-02-01", passed=True, evidence_passed=False, signature=good_sig),
+        _make_model_entry("bad_signature", "stable", "2026-02-02", passed=True, evidence_passed=True, signature=bad_sig),
+        _make_model_entry("good_one", "stable", "2026-01-15", passed=True, evidence_passed=True, signature=good_sig),
+    ]
+    result = find_best_incumbent_model(store, "stable", required_signature=good_sig)
+    assert isinstance(result, dict)
+    assert result.get("artifact_id") == "good_one"

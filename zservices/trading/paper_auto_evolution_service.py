@@ -225,11 +225,85 @@ def _passes_gates(*, cfg: dict[str, Any], g: _GateInputs) -> tuple[bool, dict[st
     return bool(ok), diag
 
 
+def _build_decision_evidence(*, window_end: str, gates: dict[str, Any] | None) -> dict[str, Any]:
+    """把“为什么建议切换/不切换”数字化，便于 UI 展示与人工复核。
+
+    人话：你需要能一眼看到“回测用了多久的数据 + 提升了多少 + 风险是否变差 + 换手是否失控”。
+    """
+    g = dict(gates or {})
+    m = g.get("metrics") if isinstance(g.get("metrics"), dict) else {}
+    t = g.get("thresholds") if isinstance(g.get("thresholds"), dict) else {}
+    return {
+        "window_end": str(window_end or "").strip() or None,
+        "portfolio_days": int(m.get("portfolio_days") or 0) if str(m.get("portfolio_days") or "").strip() else None,
+        "baseline_score": m.get("baseline_score"),
+        "best_score": m.get("best_score"),
+        "rel_improve": m.get("rel_improve"),
+        "baseline_max_drawdown": m.get("baseline_max_drawdown"),
+        "best_max_drawdown": m.get("best_max_drawdown"),
+        "drawdown_worsen_abs": m.get("drawdown_worsen_abs"),
+        "baseline_turnover_ratio": m.get("baseline_turnover_ratio"),
+        "best_turnover_ratio": m.get("best_turnover_ratio"),
+        "turnover_ratio_rel": m.get("turnover_ratio_rel"),
+        "tier": m.get("tier"),
+        "thresholds": dict(t) if isinstance(t, dict) else {},
+        "gate_reasons": list(g.get("reasons") or []) if isinstance(g.get("reasons"), list) else [],
+        "gate_ok": bool(g.get("ok")) if "ok" in g else None,
+    }
+
+
+def _format_reason_human(*, decision_reason: str, evidence: dict[str, Any]) -> str:
+    """尽量用“带数字的人话”描述，不依赖外部 UI 格式化。"""
+    we = str(evidence.get("window_end") or "unknown")
+    pdays = evidence.get("portfolio_days")
+    base = evidence.get("baseline_score")
+    best = evidence.get("best_score")
+    rel = evidence.get("rel_improve")
+    dd_base = evidence.get("baseline_max_drawdown")
+    dd_best = evidence.get("best_max_drawdown")
+    dd_w = evidence.get("drawdown_worsen_abs")
+    to_base = evidence.get("baseline_turnover_ratio")
+    to_best = evidence.get("best_turnover_ratio")
+    to_rel = evidence.get("turnover_ratio_rel")
+    tier = evidence.get("tier")
+
+    parts: list[str] = []
+    parts.append(f"证据窗口_end={we}")
+    if isinstance(pdays, int) and pdays > 0:
+        parts.append(f"样本天数={pdays}")
+    if base is not None and best is not None and rel is not None:
+        try:
+            parts.append(f"score: {float(base):.6f}->{float(best):.6f} (相对提升={float(rel)*100:.2f}%)")
+        except Exception:
+            pass
+    if dd_base is not None and dd_best is not None and dd_w is not None:
+        # drawdown_worsen_abs>0 表示更差；<=0 表示更好/不变
+        try:
+            parts.append(
+                f"最大回撤: {float(dd_base)*100:.2f}%->{float(dd_best)*100:.2f}% (恶化_abs={float(dd_w)*100:.2f}%)"
+            )
+        except Exception:
+            pass
+    if to_base is not None and to_best is not None and to_rel is not None:
+        try:
+            parts.append(
+                f"换手比: {float(to_base):.3f}->{float(to_best):.3f} (倍率={float(to_rel):.3f}x)"
+            )
+        except Exception:
+            pass
+    if tier:
+        parts.append(f"门禁层级={tier}")
+    if decision_reason:
+        parts.append(f"decision={decision_reason}")
+    return "；".join(parts)
+
+
 def maybe_apply_paper_auto_evolution(
     *,
     tuning_path: str | None = None,
     active_policy_path: str | None = None,
     state_last_path: str | None = None,
+    force_rerun: bool = False,
     write: bool = True,
 ) -> dict[str, Any]:
     """Weekly paper auto-evolution entry.
@@ -253,6 +327,7 @@ def maybe_apply_paper_auto_evolution(
             "tuning_path": str(tuning_p).replace("\\", "/"),
             "active_policy_path": str(active_p).replace("\\", "/"),
             "state_last_path": str(state_p).replace("\\", "/"),
+            "force_rerun": bool(force_rerun),
         },
         "decision": {},
         "artifacts": {},
@@ -314,8 +389,14 @@ def maybe_apply_paper_auto_evolution(
             p_status = str(pf.get("status") or "")
             out["inputs"]["paper_trading_feedback_status"] = p_status
             summ = pf.get("summary") if isinstance(pf.get("summary"), dict) else {}
-            cov_ratio = summ.get("plan_coverage_ratio")
-            out["inputs"]["paper_trading_plan_coverage_ratio"] = cov_ratio
+            cov_ratio_full = summ.get("plan_coverage_ratio")
+            cov_ratio_recent = summ.get("plan_coverage_ratio_recent_60d")
+            cov_ratio = cov_ratio_recent if cov_ratio_recent is not None else cov_ratio_full
+            cov_src = "recent_60d" if cov_ratio_recent is not None else "full_window"
+            out["inputs"]["paper_trading_plan_coverage_ratio_used"] = cov_ratio
+            out["inputs"]["paper_trading_plan_coverage_ratio_source"] = cov_src
+            out["inputs"]["paper_trading_plan_coverage_ratio_full"] = cov_ratio_full
+            out["inputs"]["paper_trading_plan_coverage_ratio_recent_60d"] = cov_ratio_recent
             pdays = int(summ.get("portfolio_days", 0) or 0)
             out["inputs"]["paper_trading_portfolio_days"] = pdays
             out["inputs"]["paper_trading_feedback_min_plan_coverage_ratio"] = float(pf_min_cov)
@@ -332,7 +413,7 @@ def maybe_apply_paper_auto_evolution(
                 if cov_ratio is not None and float(cov_ratio) < float(pf_min_cov):
                     out["decision"] = {
                         "apply": False,
-                        "reason": f"paper_plan_chain_gap:{float(cov_ratio):.6f}<{float(pf_min_cov):.6f}",
+                        "reason": f"paper_plan_chain_gap:{float(cov_ratio):.6f}<{float(pf_min_cov):.6f} (cov_src={cov_src})",
                     }
                     out["status"] = "skipped"
                     if write:
@@ -377,7 +458,7 @@ def maybe_apply_paper_auto_evolution(
 
     # Idempotency: do not apply twice for the same window_end.
     last_state = _safe_read_json_dict(state_p)
-    if isinstance(last_state, dict) and str(last_state.get("window_end") or "").strip() == window_end:
+    if (not bool(force_rerun)) and isinstance(last_state, dict) and str(last_state.get("window_end") or "").strip() == window_end:
         last_dec = last_state.get("decision") if isinstance(last_state.get("decision"), dict) else {}
         if bool(last_dec.get("apply")):
             out["status"] = "skipped"
@@ -411,7 +492,13 @@ def maybe_apply_paper_auto_evolution(
 
     if not ok:
         out["status"] = "skipped"
-        out["decision"] = {"apply": False, "reason": "gates_failed"}
+        evidence = _build_decision_evidence(window_end=window_end, gates=gates)
+        out["decision"] = {
+            "apply": False,
+            "reason": "gates_failed",
+            "reason_human": _format_reason_human(decision_reason="gates_failed", evidence=evidence),
+            "evidence": evidence,
+        }
         if write:
             _atomic_write_json(state_p, out)
         return out
@@ -479,7 +566,13 @@ def maybe_apply_paper_auto_evolution(
     }
     if not acked:
         out["status"] = "pending_review"
-        out["decision"] = {"apply": False, "reason": "awaiting_manual_ack"}
+        evidence = _build_decision_evidence(window_end=window_end, gates=gates)
+        out["decision"] = {
+            "apply": False,
+            "reason": "awaiting_manual_ack",
+            "reason_human": _format_reason_human(decision_reason="awaiting_manual_ack", evidence=evidence),
+            "evidence": evidence,
+        }
         if write:
             _atomic_write_json(state_p, out)
             try:
@@ -495,8 +588,12 @@ def maybe_apply_paper_auto_evolution(
         return out
 
     out["status"] = "applied"
+    evidence = _build_decision_evidence(window_end=window_end, gates=gates)
     out["decision"] = {
         "apply": True,
+        "reason": "applied",
+        "reason_human": _format_reason_human(decision_reason="applied", evidence=evidence),
+        "evidence": evidence,
         "policy": {
             "cash_shift": float(cash_shift),
             "turnover_scale": float(turnover_scale),

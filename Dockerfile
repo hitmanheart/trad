@@ -56,6 +56,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     git \
     unzip \
+    libgomp1 \
     locales \
     && rm -rf /var/lib/apt/lists/*
 

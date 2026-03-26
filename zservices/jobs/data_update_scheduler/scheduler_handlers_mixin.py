@@ -15,6 +15,69 @@ logger = logging.getLogger(__name__)
 
 
 class DataUpdateSchedulerHandlersMixin:
+    def _refresh_stock_behavior_after_stock_price_update(
+        self,
+        *,
+        task: DataUpdateTask,
+        today: str,
+    ) -> dict[str, Any]:
+        from zservices.data.stock_behavior_runtime import ensure_stock_behavior_ready
+
+        refresh_result = ensure_stock_behavior_ready(
+            required_end_date=str(today),
+            allow_refresh=True,
+            refresh_reason="post_stock_price_update",
+        )
+        refresh_meta = dict(refresh_result) if isinstance(refresh_result, dict) else {"status": "invalid_stock_behavior_refresh_result"}
+        task.metadata["stock_behavior_refresh"] = refresh_meta
+        status = str(refresh_meta.get("status") or "").strip()
+        if status != "ready" or not bool(refresh_meta.get("success")):
+            raise RuntimeError(
+                f"stock_behavior not ready after stock price update for today={today}: {status or 'unknown'}"
+            )
+        return refresh_meta
+
+    def _sync_trad_data_snapshot_after_stock_price_update(
+        self,
+        *,
+        task: DataUpdateTask,
+        today: str,
+    ) -> dict[str, Any]:
+        from zservices.data.trad_data_snapshot_runtime import ensure_snapshot_ready
+
+        sync_result = ensure_snapshot_ready(
+            required_end_date=str(today),
+            refresh_reason="post_stock_price_update",
+        )
+        sync_meta = dict(sync_result) if isinstance(sync_result, dict) else {"status": "invalid_snapshot_sync_result"}
+        task.metadata["trad_data_snapshot_sync"] = sync_meta
+        status = str(sync_meta.get("status") or "").strip()
+        if status not in {"ready", "ready_after_refresh", "ready_after_wait"}:
+            raise RuntimeError(
+                f"trad_data snapshot not ready after stock price update for today={today}: {status or 'unknown'}"
+            )
+        return sync_meta
+
+    def _sync_trad_data_snapshot_after_trading_calendar_update(
+        self,
+        *,
+        task: DataUpdateTask,
+    ) -> dict[str, Any]:
+        from zservices.data.trad_data_snapshot_runtime import ensure_snapshot_ready
+
+        sync_result = ensure_snapshot_ready(
+            required_end_date=None,
+            refresh_reason="post_trading_calendar_update",
+        )
+        sync_meta = dict(sync_result) if isinstance(sync_result, dict) else {"status": "invalid_snapshot_sync_result"}
+        task.metadata["trad_data_snapshot_sync"] = sync_meta
+        status = str(sync_meta.get("status") or "").strip()
+        if status not in {"ready", "ready_after_refresh", "ready_after_wait"}:
+            raise RuntimeError(
+                f"trad_data snapshot not ready after trading calendar update: {status or 'unknown'}"
+            )
+        return sync_meta
+
     def _handle_stock_price_update(self, task: DataUpdateTask, context):
         logger.info(f"处理股票价格更新任务: {task.task_id}")
         # Align scheduler download behavior with UI button flow:
@@ -28,6 +91,59 @@ class DataUpdateSchedulerHandlersMixin:
 
             svc = DataDownloadWebService()
             mode = str(task.metadata.get("download_mode", "daily"))
+
+            # Global-versioned snapshot archival (non-trading-day safe).
+            # Rationale (人话): ths_index/ths_member 是 global_versioned，文件名按“下载当天版本”落盘，
+            # 不应被“是否交易日”拦住。该模式用于 weekly 归档，降低历史 as_of 回放时取不到 <= 快照的概率。
+            if mode in ("sector_snapshot", "global_snapshot"):
+                from share.types import DataType
+
+                data_types_raw = task.metadata.get("data_types")
+                if mode == "sector_snapshot" and (not isinstance(data_types_raw, list) or not data_types_raw):
+                    data_types_raw = [DataType.THS_INDEX.value, DataType.THS_MEMBER.value]
+
+                if not isinstance(data_types_raw, list) or not data_types_raw:
+                    raise ValueError("global_snapshot requires metadata.data_types (list[str])")
+
+                selected_types: list[DataType] = []
+                for v in data_types_raw:
+                    if not isinstance(v, str) or not v.strip():
+                        continue
+                    try:
+                        selected_types.append(DataType(v.strip()))
+                    except Exception as e:
+                        raise ValueError(f"unknown data type for global_snapshot: {v!r}") from e
+                if not selected_types:
+                    raise ValueError("global_snapshot has no valid data types")
+
+                years = float(task.metadata.get("years", 0.01) or 0.01)
+                if years <= 0:
+                    years = 0.01
+
+                trace_id = None
+                try:
+                    trace_id = getattr(context, "metadata", {}).get("trace_id")
+                except Exception:
+                    trace_id = None
+
+                result = svc.download_initial_data(years=years, data_types=selected_types)
+
+                task.metadata.setdefault("data_collection", {})
+                task.metadata["data_collection"].update(
+                    {
+                        "mode": mode,
+                        "years": years,
+                        "selected_data_types": [dt.value for dt in selected_types],
+                        "status": result.get("status"),
+                        # Only global_versioned types are expected; keep evidence explicit.
+                        "global_results": result.get("global_results"),
+                        "trace_id": trace_id,
+                    }
+                )
+
+                if result.get("status") != "success":
+                    raise RuntimeError(f"global_snapshot failed: {result.get('error') or 'unknown'}")
+                return
 
             # 初始下载（后台任务）：复用与 UI 按钮一致的 download_initial_data，
             # 但运行在 DataUpdateScheduler 的线程池中，页面切换/脚本 rerun 不会中断。
@@ -177,6 +293,9 @@ class DataUpdateSchedulerHandlersMixin:
                         "success": True,
                     }
                 )
+                # daily_workflow 不应在非交易日继续运行下游任务（否则会在后续 consumer 阶段
+                # 触发大量“缺数据”的伪失败，并污染 SSOT）。runner 会识别该标志并阻断下游。
+                task.metadata["skip_downstream"] = True
                 return
 
             # If the previous trading day had any failures for DAILY_UPDATE_DATA_TYPES,
@@ -316,6 +435,117 @@ class DataUpdateSchedulerHandlersMixin:
             day_ok = r.get("status") == "completed" and all(
                 x.get("status") == "success" for x in r.get("results", [])
             )
+
+            # Facts-only: detect and best-effort repair recent stock_daily snapshot gaps.
+            # Why: a single missing trading day snapshot (e.g. scheduler downtime) can break
+            # autogen/eval windows and force clamping end_date, even if most data is present.
+            # Guardrails:
+            # - Always uses the core downloader (no second truth source).
+            # - Default is bounded to recent trading days only.
+            try:
+                trace_id = None
+                try:
+                    trace_id = getattr(context, "metadata", {}).get("trace_id")
+                except Exception:
+                    trace_id = None
+
+                lookback_td = int(task.metadata.get("auto_repair_stock_daily_lookback_trading_days", 10) or 10)
+                max_repair = int(task.metadata.get("auto_repair_stock_daily_max_repair_days", 5) or 5)
+                enabled = task.metadata.get("auto_repair_stock_daily_enabled")
+                if enabled is None:
+                    enabled = True
+                enabled = bool(enabled)
+
+                gap_diag = svc.repair_recent_stock_daily_snapshot_gaps(
+                    end_date=str(today),
+                    lookback_trading_days=int(lookback_td),
+                    max_repair_days=int(max_repair) if enabled else 0,
+                    force=False,
+                    trace_id=str(trace_id) if trace_id else None,
+                    write_alerts=True,
+                )
+                task.metadata["stock_daily_snapshot_gap_repair"] = gap_diag
+
+                # If today's snapshot is still missing after repair, do not proceed with a "successful" data day.
+                # This avoids downstream consumers running on incomplete market data.
+                if enabled and isinstance(gap_diag, dict) and str(today) in set(gap_diag.get("still_missing_after") or []):
+                    day_ok = False
+                    raise RuntimeError(f"stock_daily snapshot still missing for today={today}")
+            except Exception as exc:
+                # Best-effort: do not crash daily workflow solely because the gap repair logic failed.
+                # But if today's snapshot is truly missing, the explicit failure above will stop the handler.
+                task.metadata["stock_daily_snapshot_gap_repair"] = {
+                    "status": "failed",
+                    "error": str(exc),
+                }
+
+            # Facts-only: detect/repair tail gaps for required open-day datasets
+            # (fundamental/share_capital/index/moneyflow, etc.) using the SSOT audit.
+            # This helps evidence/promotion chains avoid getting stuck in "pause" due to a single missing day.
+            try:
+                enabled = task.metadata.get("auto_repair_required_open_day_enabled")
+                if enabled is None:
+                    enabled = True
+                enabled = bool(enabled)
+                max_repair = int(task.metadata.get("auto_repair_required_open_day_max_repair_days", 3) or 3)
+                lookback_years = float(task.metadata.get("auto_repair_required_open_day_lookback_years", 0.2) or 0.2)
+
+                req_diag = svc.repair_recent_required_open_day_snapshot_gaps(
+                    end_date=str(today),
+                    lookback_years=float(lookback_years),
+                    max_repair_days=int(max_repair) if enabled else 0,
+                    force=False,
+                    trace_id=str(trace_id) if trace_id else None,
+                    write_alerts=True,
+                )
+                task.metadata["required_open_day_snapshot_gap_repair"] = req_diag
+
+                # If required datasets are still missing for *today*, stop the handler to avoid downstream fake results.
+                miss_keys = set((req_diag or {}).get("missing_required_end_day_keys") or [])
+                if enabled and miss_keys:
+                    day_ok = False
+                    raise RuntimeError(f"required open-day snapshots still missing for today={today}: {sorted(list(miss_keys))}")
+            except Exception as exc:
+                task.metadata["required_open_day_snapshot_gap_repair"] = {
+                    "status": "failed",
+                    "error": str(exc),
+                }
+
+            # Best-effort: quarterly data refresh (period_based). This must NOT
+            # block daily workflow. Default semantics: download if missing; do not
+            # force overwrite to avoid daily network churn.
+            try:
+                from share.types import DataType
+
+                # last quarter end <= today (YYYYMMDD)
+                dt0 = datetime.strptime(today, "%Y-%m-%d")
+                q_ends = [
+                    datetime(dt0.year, 3, 31),
+                    datetime(dt0.year, 6, 30),
+                    datetime(dt0.year, 9, 30),
+                    datetime(dt0.year, 12, 31),
+                ]
+                last_q = max([d for d in q_ends if d <= dt0] or [datetime(dt0.year - 1, 12, 31)])
+                period = last_q.strftime("%Y%m%d")
+
+                q_res = svc.facade.service.core.download_period_snapshot(
+                    data_type=DataType.FINA_INDICATOR,
+                    period=period,
+                    force=False,
+                )
+                task.metadata.setdefault("quarterly_refresh", {})
+                task.metadata["quarterly_refresh"].update(
+                    {
+                        "data_type": DataType.FINA_INDICATOR.value,
+                        "period": period,
+                        "status": getattr(getattr(q_res, "status", None), "value", None),
+                        "error": getattr(q_res, "error_message", None),
+                    }
+                )
+            except Exception as exc:  # pragma: no cover - best-effort
+                task.metadata.setdefault("quarterly_refresh", {})
+                task.metadata["quarterly_refresh"].update({"error": str(exc)})
+
             task.metadata.setdefault("data_collection", {})
             task.metadata["data_collection"].update(
                 {
@@ -327,6 +557,15 @@ class DataUpdateSchedulerHandlersMixin:
                     "auto_weekly_redownload": auto_weekly,
                 }
             )
+            if bool(day_ok):
+                self._refresh_stock_behavior_after_stock_price_update(
+                    task=task,
+                    today=str(today),
+                )
+                self._sync_trad_data_snapshot_after_stock_price_update(
+                    task=task,
+                    today=str(today),
+                )
         except Exception as e:  # pragma: no cover - depends on external services
             logger.error("STOCK_PRICE download failed: %s", e, exc_info=True)
             task.error_message = str(e)
@@ -434,6 +673,7 @@ class DataUpdateSchedulerHandlersMixin:
                 task.error_message = msg
                 # 抛出异常交由调度器错误处理/重试
                 raise RuntimeError(msg)
+            self._sync_trad_data_snapshot_after_trading_calendar_update(task=task)
             logger.info(
                 "[%s] 交易日历刷新成功: rows=%s, version=%s, range=%s",
                 trace_id,

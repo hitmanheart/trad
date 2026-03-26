@@ -54,9 +54,13 @@ class CoverageAnalyzer:
         """解析覆盖率XML报告"""
         logger.info("📊 解析覆盖率报告...")
 
-        coverage_file = self.project_root / "coverage.xml"
+        # Prefer the repo convention: reports/coverage/coverage.xml
+        coverage_file = self.project_root / "reports" / "coverage" / "coverage.xml"
         if not coverage_file.exists():
-            logger.error("❌ 覆盖率报告文件不存在")
+            # Backward-compatible fallback: legacy root coverage.xml
+            coverage_file = self.project_root / "coverage.xml"
+        if not coverage_file.exists():
+            logger.error("❌ 覆盖率报告文件不存在（reports/coverage/coverage.xml 或 coverage.xml）")
             return {}
 
         try:

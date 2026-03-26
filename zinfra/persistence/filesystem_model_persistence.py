@@ -6,6 +6,7 @@
 import json
 import pickle
 import shutil
+import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -115,6 +116,30 @@ class FileSystemModelPersistence(IModelPersistence):
 
     def _save_compressed_model(self, model: Any, model_path: Path) -> None:
         """保存压缩模型"""
+        # stable-baselines3 的模型序列化是“原生 .zip”，强行 pickle 会导致加载失败。
+        # 因此对 SB3 模型：直接保存其原生 zip 到目标路径（不再二次压缩）。
+        try:
+            from stable_baselines3.common.base_class import BaseAlgorithm
+
+            if isinstance(model, BaseAlgorithm):
+                tmp_dir = model_path.parent / f"tmp_{model_path.stem}"
+                tmp_dir.mkdir(parents=True, exist_ok=True)
+                tmp_base = tmp_dir / model_path.stem
+                try:
+                    model.save(tmp_base)
+                    candidate = tmp_base.with_suffix(".zip")
+                    if not candidate.exists() and tmp_base.exists():
+                        candidate = tmp_base
+                    if not candidate.exists():
+                        raise ModelPersistenceError("SB3 save() did not produce an output file")
+                    shutil.move(str(candidate), str(model_path))
+                    return
+                finally:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+        except Exception:
+            # SB3 不可用/或不是 SB3 模型：走 pickle 兼容路径
+            pass
+
         temp_pkl_path = model_path.with_suffix(".tmp.pkl")
 
         try:
@@ -164,14 +189,35 @@ class FileSystemModelPersistence(IModelPersistence):
             pkl_path = pkl_files[0]
 
             # 加载模型
+            # 兼容旧实现：SB3 的原生 zip 可能被错误地当作 .pkl 再二次压缩，
+            # 导致 pickle.load 报 "persistent id" 之类错误。
+            try:
+                head4 = pkl_path.read_bytes()[:4]
+            except Exception:
+                head4 = b""
+
+            if head4 == b"PK\x03\x04":
+                algo_name = None
+                try:
+                    meta = self.get_model_metadata(model_path.stem)
+                    if isinstance(meta, dict):
+                        algo_name = meta.get("algo")
+                except Exception:
+                    algo_name = None
+
+                if not algo_name:
+                    raise ModelPersistenceError(
+                        "SB3 zip payload detected but metadata.algo missing; cannot load",
+                    )
+                return _load_sb3_model_from_bytes(pkl_path.read_bytes(), str(algo_name))
+
             if model_class and hasattr(model_class, "load"):
                 # 对于支持load方法的模型类
-                model = model_class.load(pkl_path.with_suffix(""))
-            else:
-                # 使用pickle反序列化
-                with open(pkl_path, "rb") as f:
-                    model = pickle.load(f)  # noqa: S301 # 加载内部保存的可信模型文件
-            return model
+                return model_class.load(pkl_path.with_suffix(""))
+
+            # 使用pickle反序列化
+            with open(pkl_path, "rb") as f:
+                return pickle.load(f)  # noqa: S301 # 加载内部保存的可信模型文件
 
         except Exception as e:
             raise ModelPersistenceError(f"压缩模型加载失败: {e}") from e
@@ -237,6 +283,28 @@ class FileSystemModelPersistence(IModelPersistence):
 
             if not model_path.exists():
                 raise ModelNotFoundError(f"模型文件不存在: {model_path}")
+
+            # 新格式（SB3）：模型文件本身就是 SB3 的 zip（不包含 *.pkl/*.tmp.pkl payload）。
+            if self.compress_models and model_path.suffix == ".zip":
+                try:
+                    with zipfile.ZipFile(model_path, "r") as zf:
+                        names = zf.namelist()
+                    has_pickled_payload = any(
+                        n.endswith(".pkl") or n.endswith(".tmp.pkl") for n in names
+                    )
+                    if not has_pickled_payload:
+                        meta = self.get_model_metadata(model_id)
+                        algo_name = meta.get("algo") if isinstance(meta, dict) else None
+                        if not algo_name:
+                            raise ModelPersistenceError(
+                                "SB3 zip detected but metadata.algo missing; cannot load",
+                            )
+                        model = _load_sb3_model_from_path(model_path, str(algo_name))
+                        logger.info(f"模型 {model_id} 加载成功")
+                        return model
+                except zipfile.BadZipFile:
+                    # 非 zip 文件：继续走旧分支
+                    pass
 
             # 加载模型
             if self.compress_models:
@@ -401,3 +469,35 @@ class FileSystemModelPersistence(IModelPersistence):
             except Exception as e:
                 logger.warning(f"清理模型版本 {model_id} 失败: {e}")
         return deleted_count
+
+
+def _resolve_sb3_algo_class(algo_name: str):
+    """将元数据中的 algo 字段映射到 stable-baselines3 的算法类。"""
+    name = str(algo_name).upper()
+    from stable_baselines3 import A2C, DQN, PPO, SAC  # type: ignore
+
+    mapping = {
+        "PPO": PPO,
+        "A2C": A2C,
+        "SAC": SAC,
+        "DQN": DQN,
+    }
+    if name not in mapping:
+        raise ModelPersistenceError(f"unsupported SB3 algo: {algo_name!r}")
+    return mapping[name]
+
+
+def _load_sb3_model_from_path(model_zip_path: Path, algo_name: str) -> Any:
+    """从磁盘上的 SB3 zip 直接加载模型。"""
+    algo_cls = _resolve_sb3_algo_class(algo_name)
+    # 固定 device=cpu，避免本地 GPU/驱动差异导致加载失败
+    return algo_cls.load(model_zip_path, device="cpu")
+
+
+def _load_sb3_model_from_bytes(zip_bytes: bytes, algo_name: str) -> Any:
+    """从内存中的 SB3 zip bytes 加载模型（兼容历史的二次压缩格式）。"""
+    algo_cls = _resolve_sb3_algo_class(algo_name)
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "model.zip"
+        p.write_bytes(zip_bytes)
+        return algo_cls.load(p, device="cpu")

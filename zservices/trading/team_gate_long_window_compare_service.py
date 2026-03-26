@@ -1,0 +1,1650 @@
+"""
+文件路径：zservices/trading/team_gate_long_window_compare_service.py
+文件名：team_gate_long_window_compare_service.py
+文件职责：
+- 用“18 个月历史窗口”的本地数据，离线验证 Team Gate 的 MarketEnv 权重策略是否值得从 shadow 提升到 apply。
+- 目标是回答一个业务问题：开启 apply（会影响 default/team 计划融合权重）后，长期是否更赚钱/更稳。
+
+设计约束（防脑裂/语义优先）：
+- 全程本地离线：禁止隐式下载；
+- 复用现有 canonical 能力：stock_selection replay / trading_plan_generation / paper_trading replay；
+- 不引入第二套回测口径：复用 UnifiedTrainingEvaluator(T+1 open)；
+- 不写入/覆盖主线 reports/runtime_data：默认在传入的 `--sandbox-root` 下工作（包含自己的 runtime_data/reports）。
+
+当前定位（必须遵守）：
+- 这是“长窗研究能力”的 canonical service，不是日常默认 cron 主线。
+- 禁止在这里发明第二套回测口径；只允许编排已有 canonical 能力。
+- 使用方式：由 scheduler manual task / CLI thin wrapper 调用；默认只写 sandbox。
+
+模式说明（当前 fix-rl-2 正式口径）：
+- `full_research`：完整长窗 apply/off 研究链；适合重大发布级研究。
+- `decision_fast`：只读现有正式 SSOT，快速判断“当前实现值不值得继续做”。
+- `summary_only`：只整理当前 sandbox 已有产物；若重 run 未完成，可输出 `status=partial` 阶段总结。
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+
+def _utc_now_iso() -> str:
+    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _json_dumps_stable(payload: dict[str, Any]) -> str:
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _fingerprint_payload(payload: dict[str, Any]) -> str:
+    raw = _json_dumps_stable(payload).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _write_stage_progress(
+    path: Path,
+    *,
+    stage: str,
+    result: dict[str, Any],
+    stage_input_fingerprint: str | None = None,
+    artifact_summary: dict[str, Any] | None = None,
+) -> None:
+    payload: dict[str, Any] = {
+        "stage": str(stage),
+        "result": dict(result or {}),
+        "generated_at": _utc_now_iso(),
+    }
+    if stage_input_fingerprint:
+        payload["stage_input_fingerprint"] = str(stage_input_fingerprint)
+    if isinstance(artifact_summary, dict) and artifact_summary:
+        payload["artifact_summary"] = dict(artifact_summary)
+    _safe_write_json(path, payload)
+
+
+def _load_stage_progress(path: Path) -> dict[str, Any] | None:
+    payload = _load_json(path)
+    return payload if isinstance(payload, dict) else None
+
+
+def _is_stage_progress_reusable(
+    path: Path,
+    *,
+    stage: str,
+    stage_input_fingerprint: str,
+) -> dict[str, Any] | None:
+    payload = _load_stage_progress(path)
+    if not isinstance(payload, dict):
+        return None
+    if str(payload.get("stage") or "") != str(stage):
+        return None
+    if str(payload.get("stage_input_fingerprint") or "") != str(stage_input_fingerprint):
+        return None
+    return payload
+
+
+def _expected_extra_experiment_traders(*, trader_types: list[str], request_preset: str | None) -> int:
+    preset_key = str(request_preset or "").strip().lower()
+    extra = 0
+    traders = [str(x).strip().lower() for x in trader_types if str(x).strip()]
+    if "explorer" in traders:
+        extra += 1
+    if preset_key == "opportunistic_held_add_c2" and "opportunistic" in traders:
+        extra += 1
+    return int(extra)
+
+
+def _parse_ymd(s: str) -> date:
+    return date.fromisoformat(str(s)[:10])
+
+
+def _ymd(d: date) -> str:
+    return d.isoformat()
+
+
+def _load_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _resolve_local_stock_daily_end_date() -> str:
+    """Prefer local max_date from existing preflight SSOT; fallback to scanning raw daily snapshots."""
+    from zservices.trading.stock_selection_moe_weekly_compare_service import (
+        _try_get_local_stock_daily_max_date_yyyymmdd,
+    )
+
+    mx = _try_get_local_stock_daily_max_date_yyyymmdd()
+    if not mx or len(mx) < 8:
+        raise RuntimeError("cannot_resolve_local_stock_daily_max_date")
+    return f"{mx[:4]}-{mx[4:6]}-{mx[6:8]}"
+
+
+def _ensure_trading_days(*, start_date: str, end_date: str) -> list[str]:
+    from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
+    from zinfra.utils.offline_mode import enforce_offline_env
+
+    with enforce_offline_env(reason="team_gate_apply_18m_calendar", enabled=True):
+        days = ensure_trading_calendar_ready(
+            start_date=str(start_date),
+            end_date=str(end_date),
+            context={"tool": "run_team_gate_apply_compare_18m"},
+        )
+    out = [str(d) for d in (days or []) if isinstance(d, str) and str(d)]
+    if not out:
+        raise RuntimeError("trading_calendar_empty")
+    return out
+
+
+def _replay_stock_selection_history_for_days(
+    *,
+    trading_days: list[str],
+    trader_types: list[str],
+    snapshot_out_dir: Path,
+    overwrite: bool,
+    progress_path: Path,
+    stage_input_fingerprint: str | None = None,
+) -> dict[str, Any]:
+    """Use existing replay implementation, but drive it with an explicit trading_days list."""
+    from zservices.trading.stock_selection_moe_weekly_compare_service import _replay_for_trading_days
+
+    t0 = time.perf_counter()
+    res = _replay_for_trading_days(
+        trading_days=list(trading_days),
+        trader_types=list(trader_types),
+        overwrite=bool(overwrite),
+        include_moe_shadow=False,
+        trace_id=f"team_gate_apply_18m:{_utc_now_iso()}",
+        out_sl_dir=snapshot_out_dir,
+        summary_last_path=None,
+        extra_summary={
+            "stage": "replay_stock_selection_history",
+            "snapshot_out_dir": str(snapshot_out_dir).replace("\\\\", "/"),
+        },
+    )
+    res["elapsed_sec"] = float(time.perf_counter() - t0)
+    _write_stage_progress(
+        progress_path,
+        stage="replay_stock_selection_history",
+        result=res,
+        stage_input_fingerprint=stage_input_fingerprint,
+        artifact_summary={
+            "snapshot_count": _count_existing_paths(snapshot_out_dir, "*_stock_selection_by_trader.json"),
+            "snapshot_out_dir": str(snapshot_out_dir).replace("\\", "/"),
+        },
+    )
+    return res
+
+
+def _migrate_snapshots_to_v2(
+    *,
+    snapshot_root: Path,
+    backup_dir: Path,
+    progress_path: Path,
+    stage_input_fingerprint: str | None = None,
+) -> dict[str, Any]:
+    """Ensure snapshot schema matches what tp_v2_team_pipeline expects.
+
+    If snapshots remain in legacy score-row schema, plan generation will fail-fast and emit no_signals,
+    making any off/apply compare meaningless (paper trading trade_count=0).
+
+    We reuse the canonical migration tool rather than re-implementing logic here (防脑裂).
+    """
+    t0 = time.perf_counter()
+    cmd = [
+        sys.executable,
+        "tools/migrate_stock_selection_snapshots_to_v2.py",
+        "--snapshot-root",
+        str(snapshot_root).replace("\\\\", "/"),
+        "--backup-dir",
+        str(backup_dir).replace("\\\\", "/"),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603,S607
+    out = {
+        "cmd": cmd,
+        "returncode": int(proc.returncode),
+        "stdout_tail": (proc.stdout or "")[-2000:],
+        "stderr_tail": (proc.stderr or "")[-2000:],
+        "elapsed_sec": float(time.perf_counter() - t0),
+        "facts_only": True,
+    }
+    if proc.returncode != 0:
+        _write_stage_progress(
+            progress_path,
+            stage="migrate_snapshots_to_v2",
+            result=out,
+            stage_input_fingerprint=stage_input_fingerprint,
+            artifact_summary={
+                "snapshot_count": _count_existing_paths(snapshot_root, "*_stock_selection_by_trader.json"),
+                "backup_count": _count_existing_paths(backup_dir, "*.json"),
+            },
+        )
+        raise RuntimeError(f"snapshot_migration_failed: rc={proc.returncode}")
+    _write_stage_progress(
+        progress_path,
+        stage="migrate_snapshots_to_v2",
+        result=out,
+        stage_input_fingerprint=stage_input_fingerprint,
+        artifact_summary={
+            "snapshot_count": _count_existing_paths(snapshot_root, "*_stock_selection_by_trader.json"),
+            "backup_count": _count_existing_paths(backup_dir, "*.json"),
+        },
+    )
+    return out
+
+
+def _snapshot_path(snapshot_dir: Path, *, day: str) -> Path:
+    return snapshot_dir / f"{str(day)}_stock_selection_by_trader.json"
+
+
+def _plan_dir(plan_root: Path, *, day: str) -> Path:
+    return plan_root / str(day)
+
+
+def _plan_path(plan_root: Path, *, day: str, trader_type: str) -> Path:
+    if str(trader_type) == "default":
+        return _plan_dir(plan_root, day=day) / "trading_plan_default.json"
+    return _plan_dir(plan_root, day=day) / f"trading_plan_{trader_type}.json"
+
+
+def _mk_plan_inputs_for_snapshot(
+    snapshot_path: Path,
+    *,
+    trader_type: str,
+    request_preset: str | None = None,
+) -> dict[str, Any]:
+    payload = {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_history": str(snapshot_path).replace("\\\\", "/")}}}
+    out = {str(trader_type): dict(payload)}
+    preset_key = str(request_preset or "").strip().lower()
+    trader_key = str(trader_type or "").strip().lower()
+    if preset_key == "opportunistic_held_add_c2" and trader_key == "opportunistic":
+        out["default"] = {
+            "portfolio_context": {
+                "experiment_flags": {
+                    "opportunistic_held_add": True,
+                }
+            }
+        }
+    return out
+
+
+def _generate_per_trader_plans(
+    *,
+    trading_days: list[str],
+    trader_types: list[str],
+    snapshot_dir: Path,
+    plan_root: Path,
+    overwrite: bool,
+    progress_path: Path,
+    request_preset: str | None = None,
+    stage_input_fingerprint: str | None = None,
+) -> dict[str, Any]:
+    """Generate trading_plan_{trader}.json for each day, using the per-day snapshot as candidate pool input."""
+    from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
+
+    started = _utc_now_iso()
+    counts: dict[str, Any] = {"days": 0, "written": 0, "skipped": 0, "errors": 0, "written_by_trader": {}}
+    errors: list[dict[str, Any]] = []
+
+    for d in [str(x) for x in trading_days if str(x)]:
+        counts["days"] = int(counts["days"]) + 1
+        snap = _snapshot_path(snapshot_dir, day=d)
+        if not snap.exists():
+            counts["errors"] = int(counts["errors"]) + 1
+            errors.append({"as_of_date": d, "error": "missing_snapshot", "path": str(snap).replace("\\\\", "/")})
+            continue
+
+        for tr in trader_types:
+            out_dir = _plan_dir(plan_root, day=d)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_path = _plan_path(plan_root, day=d, trader_type=str(tr))
+            if out_path.exists() and not overwrite:
+                counts["skipped"] = int(counts["skipped"]) + 1
+                continue
+
+            try:
+                plan_inputs = _mk_plan_inputs_for_snapshot(
+                    snap,
+                    trader_type=str(tr),
+                    request_preset=request_preset,
+                )
+                generate_trading_plan_for_date(
+                    as_of_date=str(d),
+                    trader_types=[str(tr)],
+                    account_config=None,
+                    output_dir=str(out_dir).replace("\\\\", "/"),
+                    plan_inputs=plan_inputs,
+                    prefer_governed_output=False,
+                )
+                if out_path.exists():
+                    counts["written"] = int(counts["written"]) + 1
+                    counts["written_by_trader"][str(tr)] = int(counts["written_by_trader"].get(str(tr), 0)) + 1
+                else:
+                    counts["errors"] = int(counts["errors"]) + 1
+                    errors.append({"as_of_date": d, "trader_type": str(tr), "error": "plan_not_written"})
+            except Exception as exc:  # noqa: BLE001
+                counts["errors"] = int(counts["errors"]) + 1
+                errors.append({"as_of_date": d, "trader_type": str(tr), "error": f"exception:{exc!s}"})
+        if int(counts["days"]) == 1 or int(counts["days"]) % 10 == 0 or str(d) == str(trading_days[-1]):
+            _write_stage_progress(
+                progress_path,
+                stage="generate_per_trader_plans",
+                result={
+                    "started_at": started,
+                    "status": "running",
+                    "latest_day": str(d),
+                    "counts": dict(counts),
+                    "errors_tail": errors[-20:],
+                    "facts_only": True,
+                },
+                stage_input_fingerprint=stage_input_fingerprint,
+                artifact_summary={
+                    "trader_plan_file_count": _count_existing_paths(plan_root, "*/*trading_plan_*.json"),
+                    "plan_root": str(plan_root).replace("\\", "/"),
+                },
+            )
+
+    out = {"started_at": started, "finished_at": _utc_now_iso(), "counts": counts, "errors_tail": errors[-50:], "facts_only": True}
+    _write_stage_progress(
+        progress_path,
+        stage="generate_per_trader_plans",
+        result=out,
+        stage_input_fingerprint=stage_input_fingerprint,
+        artifact_summary={
+            "trader_plan_file_count": _count_existing_paths(plan_root, "*/*trading_plan_*.json"),
+            "plan_root": str(plan_root).replace("\\", "/"),
+        },
+    )
+    return out
+
+
+_ALLOWED_MODES = {"full_research", "decision_fast", "summary_only"}
+_PRESET_OPPORTUNISTIC_HELD_ADD_C2 = "opportunistic_held_add_c2"
+
+
+def _normalize_mode(mode: str | None) -> str:
+    raw = str(mode or "").strip().lower() or "full_research"
+    if raw not in _ALLOWED_MODES:
+        raise ValueError(f"unsupported_mode:{raw}")
+    return raw
+
+
+@dataclass(frozen=True)
+class FullResearchExecutionProfile:
+    profile_name: str
+    compare_required: bool
+    multi_window_compare: bool
+    paper_off_required: bool
+    force_trader_types: tuple[str, ...]
+    acceptance_profile: str
+    headline: str
+    note: str
+
+
+def _build_full_research_execution_profile(
+    *,
+    trader_types: list[str],
+    request_purpose: str | None,
+    request_preset: str | None,
+) -> FullResearchExecutionProfile:
+    preset_key = str(request_preset or "").strip().lower()
+    purpose_key = str(request_purpose or "").strip().lower()
+    if preset_key == _PRESET_OPPORTUNISTIC_HELD_ADD_C2 or purpose_key == _PRESET_OPPORTUNISTIC_HELD_ADD_C2:
+        return FullResearchExecutionProfile(
+            profile_name="capability_validation",
+            compare_required=False,
+            multi_window_compare=False,
+            paper_off_required=False,
+            force_trader_types=("opportunistic",),
+            acceptance_profile="capability_validation",
+            headline="当前 full_research 按 D0 能力复核执行",
+            note="重点先看动作表达、目标仓位、收益/回撤/换手三件套是否完整，不默认要求 off/apply 多窗口对照。",
+        )
+    traders = tuple(str(x).strip() for x in trader_types if str(x).strip())
+    return FullResearchExecutionProfile(
+        profile_name="publish_compare",
+        compare_required=True,
+        multi_window_compare=True,
+        paper_off_required=True,
+        force_trader_types=traders,
+        acceptance_profile="publish_compare",
+        headline="当前 full_research 按发布级长窗对照执行",
+        note="保留 off/apply 与多窗口 compare，用于回答市场状态权重是否值得正式升级。",
+    )
+
+
+def _effective_full_research_flags(*, mode: str, resume: bool, reuse_existing_artifacts: bool) -> tuple[bool, bool]:
+    if str(mode) != "full_research":
+        return bool(resume), bool(reuse_existing_artifacts)
+    return True, True
+
+
+def _build_acceptance_focus(profile: FullResearchExecutionProfile) -> dict[str, Any]:
+    if profile.acceptance_profile == "capability_validation":
+        return {
+            "profile": profile.acceptance_profile,
+            "must_have": [
+                "动作表达字段完整（held_add / held_reduce / held_exit）",
+                "目标仓位字段已贯通到计划产物",
+                "收益/回撤/换手三件套能稳定落到正式结果",
+            ],
+            "stop_rule": "若动作或三件套缺任一项，先修链路，不拿多窗口赚钱阈值卡 D0。",
+        }
+    return {
+        "profile": profile.acceptance_profile,
+        "must_have": [
+            "off/apply 同口径长窗结果可复现",
+            "project_compare_ready_windows >= 3",
+            "project_compare_positive_delta_windows >= 2",
+        ],
+        "stop_rule": "若多窗口大多不占优或 compare 指标不完整，不升级发布级 apply 决策。",
+    }
+
+
+def _collect_missing_snapshot_days(*, snapshot_dir: Path, trading_days: list[str]) -> list[str]:
+    return [str(day) for day in trading_days if not _snapshot_path(snapshot_dir, day=str(day)).exists()]
+
+
+def _inspect_snapshot_migration_status(snapshot_root: Path) -> dict[str, Any]:
+    from tools.migrate_stock_selection_snapshots_to_v2 import _convert_trader_payload_scores_to_v2, _safe_read_json
+
+    files = sorted([p for p in snapshot_root.glob("*_stock_selection_by_trader.json") if p.is_file()])
+    if not files:
+        return {"all_v2": False, "scanned_files": 0, "needs_migration_files": 0, "invalid_files": 0}
+
+    needs_migration = 0
+    invalid_files = 0
+    for p in files:
+        obj = _safe_read_json(p)
+        sst = obj.get("stock_selection_by_trader") if isinstance(obj, dict) else None
+        if not isinstance(sst, dict) or not sst:
+            continue
+        file_invalid = False
+        file_changed = False
+        for payload in sst.values():
+            if not isinstance(payload, dict):
+                continue
+            try:
+                _, payload_changed = _convert_trader_payload_scores_to_v2(payload)
+            except ValueError:
+                file_invalid = True
+                break
+            if payload_changed:
+                file_changed = True
+        if file_invalid:
+            invalid_files += 1
+            continue
+        if file_changed:
+            needs_migration += 1
+    return {
+        "all_v2": int(needs_migration) == 0 and int(invalid_files) == 0,
+        "scanned_files": int(len(files)),
+        "needs_migration_files": int(needs_migration),
+        "invalid_files": int(invalid_files),
+    }
+
+
+def _write_loop_progress(
+    path: Path,
+    *,
+    stage: str,
+    profile: FullResearchExecutionProfile,
+    completed: int,
+    total: int,
+    current_item: str | None,
+    extra: dict[str, Any] | None = None,
+) -> None:
+    payload = {
+        "stage": str(stage),
+        "generated_at": _utc_now_iso(),
+        "result": {
+            "profile": profile.profile_name,
+            "acceptance_profile": profile.acceptance_profile,
+            "completed": int(completed),
+            "total": int(total),
+            "current_item": str(current_item or "") or None,
+            "facts_only": True,
+        },
+    }
+    if isinstance(extra, dict) and extra:
+        payload["result"].update(dict(extra))
+    _safe_write_json(path, payload)
+
+
+def _build_skipped_report(*, status: str, reason: str) -> dict[str, Any]:
+    return {
+        "status": str(status),
+        "reason": str(reason),
+        "result": {"metrics_basic": {}},
+        "facts_only": True,
+    }
+
+
+def _build_inputs_payload(
+    *,
+    sandbox: Path,
+    months: int,
+    end_date_resolved: str,
+    update_every_trading_days: int,
+    warmup_trading_days: int,
+    traders: list[str],
+    mode: str,
+    resume: bool,
+    reuse_existing_artifacts: bool,
+    stop_after_stage: str | None,
+    request_id: str | None,
+    request_source: str | None,
+    request_purpose: str | None,
+    request_preset: str | None,
+) -> dict[str, Any]:
+    return {
+        "sandbox_root": str(sandbox),
+        "months": int(months),
+        "end_date": str(end_date_resolved),
+        "update_every_trading_days": int(update_every_trading_days),
+        "warmup_trading_days": int(warmup_trading_days),
+        "trader_types": list(traders),
+        "mode": str(mode),
+        "resume": bool(resume),
+        "reuse_existing_artifacts": bool(reuse_existing_artifacts),
+        "stop_after_stage": str(stop_after_stage or "").strip() or None,
+        "request_id": str(request_id or "").strip() or None,
+        "request_source": str(request_source or "").strip() or None,
+        "request_purpose": str(request_purpose or "").strip() or None,
+        "request_preset": str(request_preset or "").strip() or None,
+        "facts_only": True,
+    }
+
+
+def _extract_progress_entry(path: Path) -> dict[str, Any]:
+    payload = _load_json(path)
+    result = payload.get("result") if isinstance(payload, dict) and isinstance(payload.get("result"), dict) else {}
+    counts = result.get("counts") if isinstance(result.get("counts"), dict) else {}
+    return {
+        "file": str(path).replace("\\", "/"),
+        "stage": str((payload or {}).get("stage") or path.stem),
+        "generated_at": (payload or {}).get("generated_at"),
+        "status": result.get("status"),
+        "counts": dict(counts),
+    }
+
+
+def _latest_existing_path(root: Path, pattern: str) -> str | None:
+    try:
+        matches = sorted(root.glob(pattern))
+    except Exception:
+        matches = []
+    if not matches:
+        return None
+    return str(matches[-1]).replace("\\", "/")
+
+
+def _count_existing_paths(root: Path, pattern: str) -> int:
+    try:
+        return int(sum(1 for _ in root.glob(pattern)))
+    except Exception:
+        return 0
+
+
+def _build_summary_only_report(
+    *,
+    exp_root: Path,
+    final_summary_path: Path,
+    inputs_payload: dict[str, Any],
+    mode: str,
+) -> dict[str, Any]:
+    progress_dir = exp_root / "progress"
+    snapshot_dir = exp_root / "stock_selection_history"
+    backups_dir = exp_root / "snapshot_backups"
+    plan_root_traders = exp_root / "reports" / "trader_plans_traders"
+    plan_root_off = exp_root / "reports" / "trader_plans_off"
+    plan_root_apply = exp_root / "reports" / "trader_plans_apply"
+    existing_final = _load_json(final_summary_path)
+    progress_files = sorted(progress_dir.glob("*.json")) if progress_dir.exists() else []
+    progress_entries = [_extract_progress_entry(p) for p in progress_files[-12:]]
+    summary_status = "ok" if isinstance(existing_final, dict) and str(existing_final.get("status") or "").strip() else "partial"
+    if not isinstance(existing_final, dict):
+        summary_status = "partial"
+    summary = {
+        "status": summary_status if summary_status == "ok" else "partial",
+        "generated_at": _utc_now_iso(),
+        "started_at": (existing_final or {}).get("started_at") if isinstance(existing_final, dict) else None,
+        "window_start": (existing_final or {}).get("window_start") if isinstance(existing_final, dict) else None,
+        "window_end": (existing_final or {}).get("window_end") if isinstance(existing_final, dict) else None,
+        "inputs": dict(inputs_payload),
+        "artifacts": {
+            "final_summary_path": str(final_summary_path).replace("\\", "/"),
+            "progress_dir": str(progress_dir).replace("\\", "/"),
+            "existing_final_summary_found": bool(isinstance(existing_final, dict)),
+            "latest_progress_path": str(progress_files[-1]).replace("\\", "/") if progress_files else None,
+            "latest_snapshot_path": _latest_existing_path(snapshot_dir, "*_stock_selection_by_trader.json"),
+            "latest_trader_plan_path": _latest_existing_path(plan_root_traders, "*/*trading_plan_*.json"),
+            "latest_off_plan_path": _latest_existing_path(plan_root_off, "*/*trading_plan_default.json"),
+            "latest_apply_plan_path": _latest_existing_path(plan_root_apply, "*/*trading_plan_default.json"),
+        },
+        "results": {
+            "summary_only": {
+                "mode": str(mode),
+                "progress_file_count": int(len(progress_files)),
+                "stock_selection_snapshot_count": _count_existing_paths(snapshot_dir, "*_stock_selection_by_trader.json"),
+                "snapshot_backup_count": _count_existing_paths(backups_dir, "*.json"),
+                "trader_plan_file_count": _count_existing_paths(plan_root_traders, "*/*trading_plan_*.json"),
+                "default_plan_off_count": _count_existing_paths(plan_root_off, "*/*trading_plan_default.json"),
+                "default_plan_apply_count": _count_existing_paths(plan_root_apply, "*/*trading_plan_default.json"),
+                "progress_tail": progress_entries,
+                "existing_final_summary_excerpt": {
+                    "status": existing_final.get("status"),
+                    "generated_at": existing_final.get("generated_at"),
+                    "mode": ((existing_final.get("inputs") or {}).get("mode") if isinstance(existing_final.get("inputs"), dict) else None),
+                    "total_return_delta": ((((existing_final.get("results") or {}).get("diff") or {}).get("total_return_delta")) if isinstance(existing_final.get("results"), dict) else None),
+                } if isinstance(existing_final, dict) else None,
+                "note": "当前仅整理已有 sandbox 阶段产物；若完整长窗仍在跑，这份结论只能视为 partial。",
+            }
+        },
+        "facts_only": True,
+    }
+    _safe_write_json(final_summary_path, summary)
+    return summary
+
+
+def _load_latest_phase25_note(*, trader_type: str) -> dict[str, Any]:
+    candidates = sorted((Path("reports") / "trader_plans").glob("*/trading_plan_default.json"))
+    if not candidates:
+        return {
+            "found": False,
+            "path": None,
+            "latest_plan_date": None,
+            "headline": None,
+            "note": None,
+        }
+    latest = candidates[-1]
+    payload = _load_json(latest)
+    diagnostics = payload.get("diagnostics") if isinstance(payload, dict) and isinstance(payload.get("diagnostics"), dict) else {}
+    phase25 = diagnostics.get("phase25_verify_summary") if isinstance(diagnostics.get("phase25_verify_summary"), dict) else {}
+    offline_verify = phase25.get("offline_eval_verify_summary") if isinstance(phase25.get("offline_eval_verify_summary"), dict) else {}
+    by_trader = offline_verify.get("by_trader") if isinstance(offline_verify.get("by_trader"), dict) else {}
+    trader_item = by_trader.get(str(trader_type)) if isinstance(by_trader.get(str(trader_type)), dict) else {}
+    readout = trader_item.get("business_readout") if isinstance(trader_item.get("business_readout"), dict) else {}
+    return {
+        "found": bool(payload),
+        "path": str(latest).replace("\\", "/"),
+        "latest_plan_date": latest.parent.name,
+        "headline": readout.get("headline"),
+        "note": readout.get("note"),
+    }
+
+
+def _load_paper_trading_summary() -> dict[str, Any]:
+    payload = _load_json(Path("runtime_data") / "paper_trading_last.json")
+    result = payload.get("result") if isinstance(payload, dict) and isinstance(payload.get("result"), dict) else {}
+    metrics = result.get("metrics_basic") if isinstance(result.get("metrics_basic"), dict) else {}
+    return {
+        "report_found": bool(isinstance(payload, dict)),
+        "report_path": "runtime_data/paper_trading_last.json",
+        "status": payload.get("status") if isinstance(payload, dict) else "report_missing",
+        "window_end": payload.get("window_end") if isinstance(payload, dict) else None,
+        "final_value": metrics.get("final_value"),
+        "total_return": metrics.get("total_return"),
+        "max_drawdown": metrics.get("max_drawdown"),
+        "trade_count": metrics.get("trade_count"),
+        "plan_coverage_ratio": payload.get("plan_coverage_ratio") if isinstance(payload, dict) else None,
+    }
+
+
+def _resolve_focus_trader(*, trader_types: list[str], request_preset: str | None) -> str:
+    preset_key = str(request_preset or "").strip().lower()
+    if preset_key == "opportunistic_held_add_c2":
+        return "opportunistic"
+    traders = [str(x).strip() for x in trader_types if str(x).strip()]
+    return traders[0] if traders else "opportunistic"
+
+
+def _extract_focus_promotion_gate(*, focus_trader: str) -> dict[str, Any]:
+    payload = _load_json(Path("runtime_data") / "promotion_evidence_last.json")
+    gate_key = f"{str(focus_trader).strip()}_held_add_gate"
+    gate = payload.get(gate_key) if isinstance(payload, dict) and isinstance(payload.get(gate_key), dict) else {}
+    recommendation = payload.get("recommendation") if isinstance(payload, dict) and isinstance(payload.get("recommendation"), dict) else {}
+    positive_delta_windows = gate.get("project_compare_positive_delta_windows")
+    if positive_delta_windows is None:
+        positive_delta_windows = gate.get("project_compare_positive_windows")
+    return {
+        "report_found": bool(isinstance(payload, dict)),
+        "report_path": "runtime_data/promotion_evidence_last.json",
+        "generated_at": payload.get("generated_at") if isinstance(payload, dict) else None,
+        "gate_key": gate_key,
+        "gate_decision": gate.get("gate_decision"),
+        "project_compare_status": gate.get("project_compare_status"),
+        "project_compare_ready_windows": gate.get("project_compare_ready_windows"),
+        "project_compare_positive_delta_windows": positive_delta_windows,
+        "project_compare_positive_windows": positive_delta_windows,
+        "gate_headline": gate.get("gate_headline"),
+        "gate_claim_boundary": gate.get("gate_claim_boundary"),
+        "gate_next_focus": gate.get("gate_next_focus"),
+        "recommendation_decision": recommendation.get("decision"),
+        "recommendation_reason": recommendation.get("reason"),
+    }
+
+
+def _derive_decision_fast_conclusion(*, offline_item: dict[str, Any], promotion_gate: dict[str, Any]) -> tuple[str, str]:
+    decision = str(offline_item.get("decision") or "").strip()
+    reason = str(offline_item.get("candidate_reason") or "").strip()
+    delta = offline_item.get("candidate_minus_equal_weight_total_return")
+    gate_decision = str(promotion_gate.get("gate_decision") or "").strip()
+    compare_status = str(promotion_gate.get("project_compare_status") or "").strip()
+    if decision == "pass":
+        if gate_decision == "pass":
+            return "continue", "offline_eval已跑赢equal_weight，且promotion gate已通过"
+        if gate_decision == "defer" or compare_status:
+            return "continue_observe", "offline_eval已给出正向证据，但promotion gate仍在补多窗口样本"
+        return "continue_observe", "offline_eval已给出正向证据，可继续推进但仍需更多治理证据"
+    if decision == "fail" and reason == "empty_universe":
+        return "blocked_by_data", "当前先卡在本地数据覆盖，不宜把缺数据误判成策略无效"
+    if decision == "defer":
+        try:
+            if delta is not None and float(delta) <= 0.0:
+                return "pause_for_performance", "当前收益没有跑赢equal_weight，继续重研究性价比不高"
+        except Exception:
+            pass
+    return "observe_only", "当前证据不足以支持继续加大投入，建议先看轻量读板再决定"
+
+
+def _build_decision_fast_report(
+    *,
+    sandbox: Path,
+    exp_root: Path,
+    final_summary_path: Path,
+    inputs_payload: dict[str, Any],
+    trader_types: list[str],
+    request_preset: str | None,
+) -> dict[str, Any]:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals import (
+        _load_team_offline_eval_verify_summary,
+        _load_team_promotion_verify_summary,
+    )
+
+    focus_trader = _resolve_focus_trader(trader_types=trader_types, request_preset=request_preset)
+    cfg = SimpleNamespace(
+        offline_eval_report_path="runtime_data/trading_plan_offline_eval_last.json",
+        offline_eval_horizon=60,
+    )
+    offline_verify = _load_team_offline_eval_verify_summary(
+        cfg=cfg,
+        per_trader_diag={str(tt): {} for tt in trader_types},
+    )
+    offline_by_trader = offline_verify.get("by_trader") if isinstance(offline_verify.get("by_trader"), dict) else {}
+    focus_offline = offline_by_trader.get(str(focus_trader)) if isinstance(offline_by_trader.get(str(focus_trader)), dict) else {}
+    promotion_verify = _load_team_promotion_verify_summary()
+    focus_promotion_gate = _extract_focus_promotion_gate(focus_trader=focus_trader)
+    phase25_note = _load_latest_phase25_note(trader_type=focus_trader)
+    paper_summary = _load_paper_trading_summary()
+    recommendation, recommendation_reason = _derive_decision_fast_conclusion(
+        offline_item=focus_offline,
+        promotion_gate=focus_promotion_gate,
+    )
+    business_readout = focus_offline.get("business_readout") if isinstance(focus_offline.get("business_readout"), dict) else {}
+    summary_headline = (
+        str(focus_promotion_gate.get("gate_headline") or "").strip()
+        or str(business_readout.get("headline") or "").strip()
+        or str(phase25_note.get("headline") or "").strip()
+        or f"{str(focus_trader)} decision_fast 结果"
+    )
+    summary_note = (
+        str(phase25_note.get("note") or "").strip()
+        or str(business_readout.get("note") or "").strip()
+        or str(focus_promotion_gate.get("gate_claim_boundary") or "").strip()
+        or str(recommendation_reason or "").strip()
+    )
+    next_focus = (
+        str(focus_promotion_gate.get("gate_next_focus") or "").strip()
+        or str(business_readout.get("next_focus") or "").strip()
+        or str(recommendation_reason or "").strip()
+    )
+    summary = {
+        "status": "decision_fast",
+        "generated_at": _utc_now_iso(),
+        "started_at": _utc_now_iso(),
+        "window_start": None,
+        "window_end": offline_verify.get("window_end") if isinstance(offline_verify, dict) else None,
+        "inputs": dict(inputs_payload),
+        "artifacts": {
+            "final_summary_path": str(final_summary_path).replace("\\", "/"),
+            "offline_eval_report_path": "runtime_data/trading_plan_offline_eval_last.json",
+            "promotion_evidence_path": "runtime_data/promotion_evidence_last.json",
+            "paper_trading_path": "runtime_data/paper_trading_last.json",
+            "phase25_source_path": phase25_note.get("path"),
+            "sandbox_root": str(sandbox).replace("\\", "/"),
+            "experiment_root": str(exp_root).replace("\\", "/"),
+        },
+        "results": {
+            "summary_headline": summary_headline,
+            "summary_note": summary_note,
+            "decision": str(recommendation),
+            "next_focus": next_focus,
+            "promotion_compare": {
+                "gate_decision": focus_promotion_gate.get("gate_decision"),
+                "project_compare_status": focus_promotion_gate.get("project_compare_status"),
+                "project_compare_ready_windows": focus_promotion_gate.get("project_compare_ready_windows"),
+                "project_compare_positive_delta_windows": focus_promotion_gate.get("project_compare_positive_delta_windows"),
+                "project_compare_positive_windows": focus_promotion_gate.get("project_compare_positive_windows"),
+            },
+            "decision_fast": {
+                "focus_trader": str(focus_trader),
+                "recommendation": str(recommendation),
+                "recommendation_reason": str(recommendation_reason),
+                "offline_eval_verify": {
+                    "status": offline_verify.get("status") if isinstance(offline_verify, dict) else "report_missing",
+                    "window_end": offline_verify.get("window_end") if isinstance(offline_verify, dict) else None,
+                    "business_readout": business_readout if isinstance(business_readout, dict) else None,
+                    "evidence_snapshot": focus_offline.get("evidence_snapshot") if isinstance(focus_offline.get("evidence_snapshot"), dict) else None,
+                    "decision": focus_offline.get("decision"),
+                    "candidate_reason": focus_offline.get("candidate_reason"),
+                },
+                "promotion_verify": {
+                    "status": promotion_verify.get("status") if isinstance(promotion_verify, dict) else "report_missing",
+                    "decision": promotion_verify.get("decision") if isinstance(promotion_verify, dict) else None,
+                    "reason": promotion_verify.get("reason") if isinstance(promotion_verify, dict) else None,
+                    "business_readout": promotion_verify.get("business_readout") if isinstance(promotion_verify, dict) else None,
+                },
+                "promotion_gate": dict(focus_promotion_gate),
+                "paper_trading": dict(paper_summary),
+                "phase25_by_trader": dict(phase25_note),
+                "note": "这份轻量报告只回答“当前值不值得继续推进”，不替代 full_research 的发布级长窗研究。",
+            }
+        },
+        "facts_only": True,
+    }
+    _safe_write_json(final_summary_path, summary)
+    return summary
+
+
+def generate_team_gate_long_window_compare_report(
+    *,
+    sandbox_root: str = "temp/team_gate_apply_18m",
+    months: int = 18,
+    end_date: str | None = None,
+    update_every_trading_days: int = 5,
+    warmup_trading_days: int = 60,
+    trader_types: list[str] | None = None,
+    mode: str = "full_research",
+    resume: bool = False,
+    reuse_existing_artifacts: bool = False,
+    stop_after_stage: str | None = None,
+    request_id: str | None = None,
+    request_source: str | None = None,
+    request_purpose: str | None = None,
+    request_preset: str | None = None,
+) -> dict[str, Any]:
+    sandbox = Path(str(sandbox_root)).resolve()
+    sandbox.mkdir(parents=True, exist_ok=True)
+    resolved_mode = _normalize_mode(mode)
+    raw_traders = list(trader_types or ["stable", "trend", "opportunistic", "explorer"])
+    full_research_profile = _build_full_research_execution_profile(
+        trader_types=list(raw_traders),
+        request_purpose=request_purpose,
+        request_preset=request_preset,
+    )
+    traders = list(full_research_profile.force_trader_types or tuple(raw_traders))
+    effective_resume, effective_reuse_existing_artifacts = _effective_full_research_flags(
+        mode=resolved_mode,
+        resume=bool(resume),
+        reuse_existing_artifacts=bool(reuse_existing_artifacts),
+    )
+    exp_root = sandbox / "runtime_data" / "experiments" / "team_gate_apply_18m"
+    progress_dir = exp_root / "progress"
+    snapshot_dir = exp_root / "stock_selection_history"
+    backups_dir = exp_root / "snapshot_backups"
+    plan_root_traders = exp_root / "reports" / "trader_plans_traders"
+    plan_root_off = exp_root / "reports" / "trader_plans_off"
+    plan_root_apply = exp_root / "reports" / "trader_plans_apply"
+    offline_eval_out_dir = exp_root / "runtime_data" / "offline_eval"
+    policy_out_dir = exp_root / "runtime_data" / "policy"
+    paper_out_dir = exp_root / "runtime_data" / "paper"
+    final_summary_path = exp_root / "final_summary.json"
+    progress_dir.mkdir(parents=True, exist_ok=True)
+
+    if end_date:
+        end_date_resolved = str(end_date)
+    else:
+        end_date_resolved = _resolve_local_stock_daily_end_date()
+    inputs_payload = _build_inputs_payload(
+        sandbox=sandbox,
+        months=int(months),
+        end_date_resolved=end_date_resolved,
+        update_every_trading_days=int(update_every_trading_days),
+        warmup_trading_days=int(warmup_trading_days),
+        traders=list(traders),
+        mode=resolved_mode,
+        resume=bool(effective_resume),
+        reuse_existing_artifacts=bool(effective_reuse_existing_artifacts),
+        stop_after_stage=stop_after_stage,
+        request_id=request_id,
+        request_source=request_source,
+        request_purpose=request_purpose,
+        request_preset=request_preset,
+    )
+
+    if resolved_mode == "summary_only":
+        return _build_summary_only_report(
+            exp_root=exp_root,
+            final_summary_path=final_summary_path,
+            inputs_payload=inputs_payload,
+            mode=resolved_mode,
+        )
+    if resolved_mode == "decision_fast":
+        return _build_decision_fast_report(
+            sandbox=sandbox,
+            exp_root=exp_root,
+            final_summary_path=final_summary_path,
+            inputs_payload=inputs_payload,
+            trader_types=list(traders),
+            request_preset=request_preset,
+        )
+    if bool(effective_resume or effective_reuse_existing_artifacts):
+        existing_final = _load_json(final_summary_path)
+        existing_mode = ((existing_final.get("inputs") or {}).get("mode") if isinstance(existing_final, dict) and isinstance(existing_final.get("inputs"), dict) else None)
+        if isinstance(existing_final, dict) and str(existing_mode or "full_research") == "full_research" and not str(stop_after_stage or "").strip():
+            if not isinstance(existing_final.get("inputs"), dict):
+                existing_final["inputs"] = {}
+            if isinstance(existing_final.get("inputs"), dict):
+                existing_final["inputs"].setdefault("mode", "full_research")
+                existing_final["inputs"].setdefault("resume", bool(effective_resume))
+                existing_final["inputs"].setdefault("reuse_existing_artifacts", bool(effective_reuse_existing_artifacts))
+                existing_final["inputs"].setdefault("stop_after_stage", str(stop_after_stage or "").strip() or None)
+                for field in ("request_id", "request_source", "request_purpose", "request_preset"):
+                    incoming = inputs_payload.get(field)
+                    current = existing_final["inputs"].get(field)
+                    if incoming is not None and not str(current or "").strip():
+                        existing_final["inputs"][field] = incoming
+                existing_final["inputs"]["execution_profile"] = {
+                    "profile_name": full_research_profile.profile_name,
+                    "compare_required": bool(full_research_profile.compare_required),
+                    "multi_window_compare": bool(full_research_profile.multi_window_compare),
+                    "paper_off_required": bool(full_research_profile.paper_off_required),
+                    "forced_trader_types": list(full_research_profile.force_trader_types),
+                    "acceptance_profile": full_research_profile.acceptance_profile,
+                }
+            _safe_write_json(final_summary_path, existing_final)
+            return existing_final
+
+    end_d = _parse_ymd(end_date_resolved)
+    start_guess = end_d - timedelta(days=int(max(30, int(months) * 35)))
+    trading_days = _ensure_trading_days(start_date=_ymd(start_guess), end_date=end_date_resolved)
+    approx_days = max(1, int(months) * 21)
+    trading_days = trading_days[-approx_days:] if len(trading_days) > approx_days else list(trading_days)
+    if not trading_days:
+        raise RuntimeError("no_trading_days_in_window")
+
+    horizons = [5, 20, 60]
+    horizon_days = int(min(max(len(trading_days), 1), 260))
+
+    started = _utc_now_iso()
+    replay_progress_path = progress_dir / "01_replay_stock_selection_history.json"
+    replay_stage_fingerprint = _fingerprint_payload(
+        {
+            "stage": "replay_stock_selection_history",
+            "trading_days": list(trading_days),
+            "trader_types": list(traders),
+            "snapshot_out_dir": str(snapshot_dir).replace("\\", "/"),
+        }
+    )
+    replay_cached = None
+    if bool(effective_resume or effective_reuse_existing_artifacts):
+        replay_cached = _is_stage_progress_reusable(
+            replay_progress_path,
+            stage="replay_stock_selection_history",
+            stage_input_fingerprint=replay_stage_fingerprint,
+        )
+        if replay_cached and _count_existing_paths(snapshot_dir, "*_stock_selection_by_trader.json") < int(len(trading_days)):
+            replay_cached = None
+    if replay_cached:
+        replay_res = dict(replay_cached.get("result") or {})
+        replay_res["reused_from_progress"] = True
+    else:
+        missing_snapshot_days = _collect_missing_snapshot_days(snapshot_dir=snapshot_dir, trading_days=list(trading_days))
+        if bool(effective_resume or effective_reuse_existing_artifacts) and not missing_snapshot_days:
+            replay_res = {
+                "status": "ok",
+                "trading_days": {"count": int(len(trading_days))},
+                "reused_from_existing_snapshots": True,
+                "missing_days_requested": 0,
+                "existing_days_reused": int(len(trading_days)),
+                "facts_only": True,
+            }
+            _write_stage_progress(
+                replay_progress_path,
+                stage="replay_stock_selection_history",
+                result=replay_res,
+                stage_input_fingerprint=replay_stage_fingerprint,
+                artifact_summary={
+                    "snapshot_count": _count_existing_paths(snapshot_dir, "*_stock_selection_by_trader.json"),
+                    "snapshot_out_dir": str(snapshot_dir).replace("\\", "/"),
+                },
+            )
+        else:
+            replay_res = _replay_stock_selection_history_for_days(
+                trading_days=list(missing_snapshot_days or trading_days),
+                trader_types=list(traders),
+                snapshot_out_dir=snapshot_dir,
+                overwrite=not bool(effective_resume or effective_reuse_existing_artifacts),
+                progress_path=replay_progress_path,
+                stage_input_fingerprint=replay_stage_fingerprint,
+            )
+            if bool(missing_snapshot_days):
+                replay_res["missing_days_requested"] = int(len(missing_snapshot_days))
+                replay_res["existing_days_reused"] = int(len(trading_days) - len(missing_snapshot_days))
+    if str(stop_after_stage or "").strip() == "replay_stock_selection_history":
+        return _build_summary_only_report(
+            exp_root=exp_root,
+            final_summary_path=final_summary_path,
+            inputs_payload=inputs_payload,
+            mode="summary_only",
+        )
+    migrate_progress_path = progress_dir / "02_migrate_snapshots_to_v2.json"
+    migrate_stage_fingerprint = _fingerprint_payload(
+        {
+            "stage": "migrate_snapshots_to_v2",
+            "snapshot_count": _count_existing_paths(snapshot_dir, "*_stock_selection_by_trader.json"),
+            "snapshot_root": str(snapshot_dir).replace("\\", "/"),
+        }
+    )
+    migrate_cached = None
+    migration_inspection = _inspect_snapshot_migration_status(snapshot_dir)
+    if bool(effective_resume or effective_reuse_existing_artifacts):
+        migrate_cached = _is_stage_progress_reusable(
+            migrate_progress_path,
+            stage="migrate_snapshots_to_v2",
+            stage_input_fingerprint=migrate_stage_fingerprint,
+        )
+        if migrate_cached and migration_inspection.get("all_v2") is not True and _count_existing_paths(backups_dir, "*.json") < _count_existing_paths(snapshot_dir, "*_stock_selection_by_trader.json"):
+            migrate_cached = None
+    if migrate_cached:
+        pass
+    elif migration_inspection.get("all_v2") is True:
+        _write_stage_progress(
+            migrate_progress_path,
+            stage="migrate_snapshots_to_v2",
+            result={
+                "status": "ok",
+                "reason": "snapshots_already_v2",
+                "scanned_files": migration_inspection.get("scanned_files"),
+                "needs_migration_files": 0,
+                "invalid_files": migration_inspection.get("invalid_files"),
+                "facts_only": True,
+            },
+            stage_input_fingerprint=migrate_stage_fingerprint,
+            artifact_summary={
+                "snapshot_count": _count_existing_paths(snapshot_dir, "*_stock_selection_by_trader.json"),
+                "backup_count": _count_existing_paths(backups_dir, "*.json"),
+            },
+        )
+    else:
+        _migrate_snapshots_to_v2(
+            snapshot_root=snapshot_dir,
+            backup_dir=backups_dir,
+            progress_path=migrate_progress_path,
+            stage_input_fingerprint=migrate_stage_fingerprint,
+        )
+    if str(stop_after_stage or "").strip() == "migrate_snapshots_to_v2":
+        return _build_summary_only_report(
+            exp_root=exp_root,
+            final_summary_path=final_summary_path,
+            inputs_payload=inputs_payload,
+            mode="summary_only",
+        )
+    trader_plan_progress_path = progress_dir / "03_generate_per_trader_plans.json"
+    trader_plan_stage_fingerprint = _fingerprint_payload(
+        {
+            "stage": "generate_per_trader_plans",
+            "trading_days": list(trading_days),
+            "trader_types": list(traders),
+            "request_preset": str(request_preset or "").strip() or None,
+            "plan_root": str(plan_root_traders).replace("\\", "/"),
+        }
+    )
+    trader_plan_cached = None
+    expected_plan_count = int(len(trading_days) * (len(traders) + _expected_extra_experiment_traders(trader_types=list(traders), request_preset=request_preset)))
+    if bool(effective_resume or effective_reuse_existing_artifacts):
+        trader_plan_cached = _is_stage_progress_reusable(
+            trader_plan_progress_path,
+            stage="generate_per_trader_plans",
+            stage_input_fingerprint=trader_plan_stage_fingerprint,
+        )
+        if trader_plan_cached and _count_existing_paths(plan_root_traders, "*/*trading_plan_*.json") < expected_plan_count:
+            trader_plan_cached = None
+    if trader_plan_cached:
+        trader_plan_res = dict(trader_plan_cached.get("result") or {})
+        trader_plan_res["reused_from_progress"] = True
+    else:
+        trader_plan_res = _generate_per_trader_plans(
+            trading_days=list(trading_days),
+            trader_types=list(traders),
+            snapshot_dir=snapshot_dir,
+            plan_root=plan_root_traders,
+            overwrite=not bool(effective_resume or effective_reuse_existing_artifacts),
+            progress_path=trader_plan_progress_path,
+            request_preset=request_preset,
+            stage_input_fingerprint=trader_plan_stage_fingerprint,
+        )
+    if str(stop_after_stage or "").strip() == "generate_per_trader_plans":
+        return _build_summary_only_report(
+            exp_root=exp_root,
+            final_summary_path=final_summary_path,
+            inputs_payload=inputs_payload,
+            mode="summary_only",
+        )
+
+    idxs = sorted(_make_update_indices(n_days=len(trading_days), sched=UpdateSchedule(update_every_trading_days=int(update_every_trading_days), warmup_trading_days=int(warmup_trading_days))))
+    if not idxs:
+        idxs = [max(0, len(trading_days) - 1)]
+    if not full_research_profile.multi_window_compare:
+        idxs = [max(0, len(trading_days) - 1)]
+
+    last_offline_last: Path | None = None
+    last_policy_last: Path | None = None
+    off_runs: list[dict[str, Any]] = []
+    apply_runs: list[dict[str, Any]] = []
+
+    prev_idx = 0
+    windows_progress_path = progress_dir / "04_window_loop_progress.json"
+    for idx_u in idxs:
+        window_end = str(trading_days[int(idx_u)])
+        _write_loop_progress(
+            windows_progress_path,
+            stage="window_loop",
+            profile=full_research_profile,
+            completed=int(len(off_runs) if full_research_profile.compare_required else len(apply_runs)),
+            total=int(len(idxs)),
+            current_item=str(window_end),
+            extra={"compare_required": bool(full_research_profile.compare_required)},
+        )
+        offline_policy_progress_path = progress_dir / f"04_generate_offline_eval_and_policy_{window_end}.json"
+        offline_policy_stage_fingerprint = _fingerprint_payload(
+            {
+                "stage": "generate_offline_eval_and_policy",
+                "window_end": str(window_end),
+                "trader_types": list(traders),
+                "horizons": list(horizons),
+                "plan_root_traders": str(plan_root_traders).replace("\\", "/"),
+            }
+        )
+        offline_policy_cached = None
+        if bool(effective_resume or effective_reuse_existing_artifacts):
+            offline_policy_cached = _is_stage_progress_reusable(
+                offline_policy_progress_path,
+                stage="generate_offline_eval_and_policy",
+                stage_input_fingerprint=offline_policy_stage_fingerprint,
+            )
+        if offline_policy_cached:
+            artifact_summary = offline_policy_cached.get("artifact_summary") if isinstance(offline_policy_cached.get("artifact_summary"), dict) else {}
+            offline_last_candidate = Path(str(artifact_summary.get("offline_last_path") or ""))
+            policy_last_candidate = Path(str(artifact_summary.get("policy_last_path") or ""))
+            if offline_last_candidate.exists() and policy_last_candidate.exists():
+                offline_last, policy_last = offline_last_candidate, policy_last_candidate
+            else:
+                offline_last, policy_last = _generate_offline_eval_and_policy(
+                    plan_root_traders=plan_root_traders,
+                    window_end=window_end,
+                    trader_types=list(traders),
+                    horizons=list(horizons),
+                    offline_eval_out_dir=offline_eval_out_dir,
+                    policy_out_dir=policy_out_dir,
+                    progress_path=offline_policy_progress_path,
+                    stage_input_fingerprint=offline_policy_stage_fingerprint,
+                )
+        else:
+            offline_last, policy_last = _generate_offline_eval_and_policy(
+                plan_root_traders=plan_root_traders,
+                window_end=window_end,
+                trader_types=list(traders),
+                horizons=list(horizons),
+                offline_eval_out_dir=offline_eval_out_dir,
+                policy_out_dir=policy_out_dir,
+                progress_path=offline_policy_progress_path,
+                stage_input_fingerprint=offline_policy_stage_fingerprint,
+            )
+        last_offline_last = offline_last
+        last_policy_last = policy_last
+        end_exclusive = min(int(idx_u) + 1, len(trading_days))
+        if full_research_profile.compare_required:
+            off_runs.append(
+                _generate_default_plans_for_days(
+                    trading_days=list(trading_days),
+                    start_idx=int(prev_idx),
+                    end_idx_exclusive=int(end_exclusive),
+                    snapshot_dir=snapshot_dir,
+                    plan_root_out=plan_root_off,
+                    mode="off",
+                    offline_eval_last_path=offline_last,
+                    policy_last_path=policy_last,
+                    progress_path=progress_dir / f"04_generate_default_plans_off_{window_end}.json",
+                )
+            )
+        apply_runs.append(
+            _generate_default_plans_for_days(
+                trading_days=list(trading_days),
+                start_idx=int(prev_idx),
+                end_idx_exclusive=int(end_exclusive),
+                snapshot_dir=snapshot_dir,
+                plan_root_out=plan_root_apply,
+                mode="apply",
+                offline_eval_last_path=offline_last,
+                policy_last_path=policy_last,
+                progress_path=progress_dir / f"05_generate_default_plans_apply_{window_end}.json",
+            )
+        )
+        prev_idx = end_exclusive
+
+    out_off = paper_out_dir / "paper_off.json"
+    out_apply = paper_out_dir / "paper_apply.json"
+    paper_out_dir.mkdir(parents=True, exist_ok=True)
+    paper_off_progress_path = progress_dir / "06_paper_trading_replay_off.json"
+    paper_off_stage_fingerprint = _fingerprint_payload(
+        {
+            "stage": "paper_trading_replay",
+            "mode": "off",
+            "plan_root": str(plan_root_off).replace("\\", "/"),
+            "window_end": str(end_date_resolved),
+            "horizon_trading_days": int(horizon_days),
+        }
+    )
+    paper_off_cached = None
+    if bool(effective_resume or effective_reuse_existing_artifacts):
+        paper_off_cached = _is_stage_progress_reusable(
+            paper_off_progress_path,
+            stage="paper_trading_replay",
+            stage_input_fingerprint=paper_off_stage_fingerprint,
+        )
+    if not full_research_profile.paper_off_required:
+        rep_off = _build_skipped_report(status="skipped_compare_not_requested", reason="current_full_research_profile_is_apply_only")
+        _write_stage_progress(
+            paper_off_progress_path,
+            stage="paper_trading_replay",
+            result={"status": "skipped_compare_not_requested", "facts_only": True},
+            stage_input_fingerprint=paper_off_stage_fingerprint,
+            artifact_summary={"out_path": str(out_off).replace("\\", "/")},
+        )
+    elif paper_off_cached and out_off.exists():
+        rep_off = _load_json(out_off) or {"status": "error", "reason": "paper_off_cached_output_invalid"}
+    else:
+        rep_off = _paper_trading_replay(
+            plan_root=plan_root_off,
+            window_end=end_date_resolved,
+            horizon_trading_days=horizon_days,
+            out_path=out_off,
+            progress_path=paper_off_progress_path,
+            stage_input_fingerprint=paper_off_stage_fingerprint,
+        )
+
+    paper_apply_progress_path = progress_dir / "07_paper_trading_replay_apply.json"
+    paper_apply_stage_fingerprint = _fingerprint_payload(
+        {
+            "stage": "paper_trading_replay",
+            "mode": "apply",
+            "plan_root": str(plan_root_apply).replace("\\", "/"),
+            "window_end": str(end_date_resolved),
+            "horizon_trading_days": int(horizon_days),
+        }
+    )
+    paper_apply_cached = None
+    if bool(effective_resume or effective_reuse_existing_artifacts):
+        paper_apply_cached = _is_stage_progress_reusable(
+            paper_apply_progress_path,
+            stage="paper_trading_replay",
+            stage_input_fingerprint=paper_apply_stage_fingerprint,
+        )
+    if paper_apply_cached and out_apply.exists():
+        rep_apply = _load_json(out_apply) or {"status": "error", "reason": "paper_apply_cached_output_invalid"}
+    else:
+        rep_apply = _paper_trading_replay(
+            plan_root=plan_root_apply,
+            window_end=end_date_resolved,
+            horizon_trading_days=horizon_days,
+            out_path=out_apply,
+            progress_path=paper_apply_progress_path,
+            stage_input_fingerprint=paper_apply_stage_fingerprint,
+        )
+
+    def _extract_metric(report: dict[str, Any], *path_keys: str, default: float | None = None) -> float | None:
+        cur: Any = report
+        for k in path_keys:
+            if not isinstance(cur, dict):
+                return default
+            cur = cur.get(k)
+        try:
+            return float(cur)
+        except Exception:
+            return default
+
+    summary = {
+        "status": "ok",
+        "generated_at": _utc_now_iso(),
+        "started_at": started,
+        "window_start": str(trading_days[0]),
+        "window_end": str(trading_days[-1]),
+        "inputs": dict(inputs_payload),
+        "artifacts": {
+            "final_summary_path": str(final_summary_path).replace("\\", "/"),
+            "paper_off_path": str(out_off).replace("\\", "/"),
+            "paper_apply_path": str(out_apply).replace("\\", "/"),
+            "offline_eval_last_path": str(last_offline_last).replace("\\", "/") if last_offline_last else None,
+            "policy_last_path": str(last_policy_last).replace("\\", "/") if last_policy_last else None,
+        },
+        "results": {
+            "execution_profile": {
+                "profile_name": full_research_profile.profile_name,
+                "compare_required": bool(full_research_profile.compare_required),
+                "multi_window_compare": bool(full_research_profile.multi_window_compare),
+                "paper_off_required": bool(full_research_profile.paper_off_required),
+                "forced_trader_types": list(full_research_profile.force_trader_types),
+                "headline": full_research_profile.headline,
+                "note": full_research_profile.note,
+            },
+            "acceptance_focus": _build_acceptance_focus(full_research_profile),
+            "off": {
+                "status": str(rep_off.get("status") or ""),
+                "reason": rep_off.get("reason") if isinstance(rep_off, dict) else None,
+                "final_value": _extract_metric(rep_off, "result", "metrics_basic", "final_value"),
+                "total_return": _extract_metric(rep_off, "result", "metrics_basic", "total_return"),
+                "max_drawdown": _extract_metric(rep_off, "result", "metrics_basic", "max_drawdown"),
+                "trade_count": _extract_metric(rep_off, "result", "metrics_basic", "trade_count"),
+            },
+            "apply": {
+                "status": str(rep_apply.get("status") or ""),
+                "final_value": _extract_metric(rep_apply, "result", "metrics_basic", "final_value"),
+                "total_return": _extract_metric(rep_apply, "result", "metrics_basic", "total_return"),
+                "max_drawdown": _extract_metric(rep_apply, "result", "metrics_basic", "max_drawdown"),
+                "trade_count": _extract_metric(rep_apply, "result", "metrics_basic", "trade_count"),
+            },
+        },
+        "progress": {
+            "replay_stock_selection_history": dict(replay_res or {}),
+            "generate_per_trader_plans": dict(trader_plan_res or {}),
+            "generate_default_plans_off_runs": list(off_runs),
+            "generate_default_plans_apply_runs": list(apply_runs),
+            "window_count": int(len(idxs)),
+            "compare_required": bool(full_research_profile.compare_required),
+            "facts_only": True,
+        },
+        "facts_only": True,
+    }
+    if full_research_profile.compare_required:
+        summary["results"]["diff"] = {
+            "compare_mode": "off_apply_compare",
+            "final_value_delta": float((summary["results"]["apply"]["final_value"] or 0.0) - (summary["results"]["off"]["final_value"] or 0.0)),
+            "total_return_delta": float((summary["results"]["apply"]["total_return"] or 0.0) - (summary["results"]["off"]["total_return"] or 0.0)),
+            "max_drawdown_delta": float((summary["results"]["apply"]["max_drawdown"] or 0.0) - (summary["results"]["off"]["max_drawdown"] or 0.0)),
+            "trade_count_delta": float((summary["results"]["apply"]["trade_count"] or 0.0) - (summary["results"]["off"]["trade_count"] or 0.0)),
+        }
+    else:
+        summary["results"]["diff"] = {
+            "compare_mode": "apply_only",
+            "status": "not_requested_for_current_research_profile",
+            "final_value_delta": None,
+            "total_return_delta": None,
+            "max_drawdown_delta": None,
+            "trade_count_delta": None,
+        }
+    _safe_write_json(final_summary_path, summary)
+    return summary
+
+
+@dataclass(frozen=True)
+class UpdateSchedule:
+    update_every_trading_days: int
+    warmup_trading_days: int
+
+
+def _make_update_indices(*, n_days: int, sched: UpdateSchedule) -> set[int]:
+    out: set[int] = set()
+    step = max(1, int(sched.update_every_trading_days))
+    warm = max(0, int(sched.warmup_trading_days))
+    # update at warm, warm+step, ... ; each update uses evidence up to day-1 (no lookahead)
+    i = warm
+    while i < int(n_days):
+        out.add(int(i))
+        i += step
+    return out
+
+
+def _generate_offline_eval_and_policy(
+    *,
+    plan_root_traders: Path,
+    window_end: str,
+    trader_types: list[str],
+    horizons: list[int],
+    offline_eval_out_dir: Path,
+    policy_out_dir: Path,
+    progress_path: Path | None = None,
+    stage_input_fingerprint: str | None = None,
+) -> tuple[Path, Path]:
+    """Generate offline_eval_last + market_env_policy_last for this window_end (no lookahead, local-only)."""
+    from zservices.trading.trading_plan_offline_evaluation_service import (
+        generate_trading_plan_offline_evaluation_report,
+    )
+    from zservices.trading.market_env_trader_weight_calibration_service import (
+        generate_market_env_trader_weight_policy_report,
+    )
+
+    offline_eval_out_dir.mkdir(parents=True, exist_ok=True)
+    policy_out_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1) offline_eval (write=False; we write to our sandbox paths explicitly)
+    rep = generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root_traders).replace("\\\\", "/"),
+        window_end=str(window_end),
+        trader_types=list(trader_types),
+        horizons=list(horizons),
+        retention_days=9999,
+        write=False,
+        write_last=False,
+        write_history=False,
+        cleanup_history=False,
+        evidence_mode="backfill",
+    )
+    offline_last = offline_eval_out_dir / "trading_plan_offline_eval_last.json"
+    hist_dir = offline_eval_out_dir / "trading_plan_offline_eval_history"
+    hist_dir.mkdir(parents=True, exist_ok=True)
+    run_id = str(rep.get("run_id") or "unknown")
+    hist_path = hist_dir / f"{window_end}_{run_id}_trading_plan_offline_eval.json"
+    _safe_write_json(offline_last, rep if isinstance(rep, dict) else {"status": "error", "reason": "invalid_report"})
+    _safe_write_json(hist_path, rep if isinstance(rep, dict) else {"status": "error", "reason": "invalid_report"})
+
+    # 2) market_env policy from offline_eval_history_dir (only includes what we generated so far)
+    pol = generate_market_env_trader_weight_policy_report(
+        offline_eval_history_dir=str(hist_dir).replace("\\\\", "/"),
+        trader_types=list(trader_types),
+        horizons=list(horizons),
+        retention_days=540,
+        write=False,
+    )
+    policy_last = policy_out_dir / "market_env_trader_weight_policy_last.json"
+    p_hist_dir = policy_out_dir / "market_env_trader_weight_policy_history"
+    p_hist_dir.mkdir(parents=True, exist_ok=True)
+    p_run_id = str(pol.get("run_id") or "unknown")
+    p_hist_path = p_hist_dir / f"{window_end}_{p_run_id}_market_env_trader_weight_policy.json"
+    _safe_write_json(policy_last, pol if isinstance(pol, dict) else {"status": "error", "reason": "invalid_policy"})
+    _safe_write_json(p_hist_path, pol if isinstance(pol, dict) else {"status": "error", "reason": "invalid_policy"})
+
+    if progress_path is not None:
+        _write_stage_progress(
+            progress_path,
+            stage="generate_offline_eval_and_policy",
+            result={
+                "window_end": str(window_end),
+                "offline_eval_run_id": str(run_id),
+                "policy_run_id": str(p_run_id),
+                "facts_only": True,
+            },
+            stage_input_fingerprint=stage_input_fingerprint,
+            artifact_summary={
+                "offline_last_path": str(offline_last).replace("\\", "/"),
+                "offline_hist_path": str(hist_path).replace("\\", "/"),
+                "policy_last_path": str(policy_last).replace("\\", "/"),
+                "policy_hist_path": str(p_hist_path).replace("\\", "/"),
+            },
+        )
+
+    return offline_last, policy_last
+
+
+def _generate_default_plans_for_days(
+    *,
+    trading_days: list[str],
+    start_idx: int,
+    end_idx_exclusive: int,
+    snapshot_dir: Path,
+    plan_root_out: Path,
+    mode: str,
+    offline_eval_last_path: Path,
+    policy_last_path: Path,
+    progress_path: Path,
+) -> dict[str, Any]:
+    from zservices.trading.trading_plan_generation_service import (
+        TradingPlanGenerationConfig,
+        generate_trading_plan_for_date,
+    )
+
+    started = _utc_now_iso()
+    counts = {"days": 0, "written": 0, "skipped": 0, "errors": 0}
+    errors: list[dict[str, Any]] = []
+
+    cfg = TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(offline_eval_last_path).replace("\\\\", "/"),
+        offline_eval_horizon=60,
+        # keep defaults for evidence gates / smoothing; do NOT relax silently
+        market_env_weight_policy_mode=str(mode),
+        market_env_weight_policy_path=str(policy_last_path).replace("\\\\", "/"),
+    )
+
+    for i in range(int(start_idx), int(end_idx_exclusive)):
+        d = str(trading_days[i])
+        counts["days"] = int(counts["days"]) + 1
+        out_dir = _plan_dir(plan_root_out, day=d)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = _plan_path(plan_root_out, day=d, trader_type="default")
+        if out_path.exists():
+            counts["skipped"] = int(counts["skipped"]) + 1
+            continue
+
+        snap = _snapshot_path(snapshot_dir, day=d)
+        if not snap.exists():
+            counts["errors"] = int(counts["errors"]) + 1
+            errors.append({"as_of_date": d, "error": "missing_snapshot"})
+            continue
+
+        try:
+            plan_inputs = {
+                "default": {
+                    "candidate_pool": {
+                        "stock_selection_snapshot_paths": {"runtime_history": str(snap).replace("\\\\", "/")}
+                    }
+                }
+            }
+            generate_trading_plan_for_date(
+                as_of_date=str(d),
+                trader_types=None,
+                account_config=None,
+                output_dir=str(out_dir).replace("\\\\", "/"),
+                plan_inputs=plan_inputs,
+                config=cfg,
+                prefer_governed_output=False,
+            )
+            if out_path.exists():
+                counts["written"] = int(counts["written"]) + 1
+            else:
+                counts["errors"] = int(counts["errors"]) + 1
+                errors.append({"as_of_date": d, "error": "default_plan_not_written"})
+        except Exception as exc:  # noqa: BLE001
+            counts["errors"] = int(counts["errors"]) + 1
+            errors.append({"as_of_date": d, "error": f"exception:{exc!s}"})
+
+    out = {"started_at": started, "finished_at": _utc_now_iso(), "counts": counts, "errors_tail": errors[-50:], "facts_only": True}
+    _safe_write_json(progress_path, {"stage": f"generate_default_plans:{mode}", "result": out, "generated_at": _utc_now_iso()})
+    return out
+
+
+def _paper_trading_replay(
+    *,
+    plan_root: Path,
+    window_end: str,
+    horizon_trading_days: int,
+    out_path: Path,
+    progress_path: Path | None = None,
+    stage_input_fingerprint: str | None = None,
+) -> dict[str, Any]:
+    from zservices.trading.trading_plan_offline_evaluation_service import generate_paper_trading_last_report
+
+    rep = generate_paper_trading_last_report(
+        plan_root=str(plan_root).replace("\\\\", "/"),
+        trader_type="default",
+        window_end=str(window_end),
+        horizon=int(horizon_trading_days),
+        retention_days=9999,
+        write=False,
+    )
+    _safe_write_json(out_path, rep if isinstance(rep, dict) else {"status": "error", "reason": "invalid_report"})
+    if progress_path is not None:
+        _write_stage_progress(
+            progress_path,
+            stage="paper_trading_replay",
+            result={
+                "window_end": str(window_end),
+                "horizon_trading_days": int(horizon_trading_days),
+                "status": str((rep or {}).get("status") or "unknown") if isinstance(rep, dict) else "error",
+                "facts_only": True,
+            },
+            stage_input_fingerprint=stage_input_fingerprint,
+            artifact_summary={"out_path": str(out_path).replace("\\", "/")},
+        )
+    return rep if isinstance(rep, dict) else {"status": "error", "reason": "invalid_report"}
+
+
+def main_cli() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sandbox-root", default="temp/team_gate_apply_18m", help="workspace-relative sandbox root")
+    parser.add_argument("--months", type=int, default=18)
+    parser.add_argument("--end-date", default=None, help="YYYY-MM-DD (default: local stock_daily max)")
+    parser.add_argument("--update-every-trading-days", type=int, default=5, help="offline_eval/policy refresh cadence")
+    parser.add_argument("--warmup-trading-days", type=int, default=60, help="warmup before first refresh (avoid noisy early)")
+    parser.add_argument("--traders", default="stable,trend,opportunistic,explorer")
+    parser.add_argument("--mode", default="full_research", help="full_research / decision_fast / summary_only")
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--reuse-existing-artifacts", action="store_true")
+    parser.add_argument("--stop-after-stage", default=None)
+    args = parser.parse_args()
+
+    traders = [x.strip() for x in str(args.traders).split(",") if x.strip()]
+    summary = generate_team_gate_long_window_compare_report(
+        sandbox_root=str(args.sandbox_root),
+        months=int(args.months),
+        end_date=str(args.end_date) if args.end_date else None,
+        update_every_trading_days=int(args.update_every_trading_days),
+        warmup_trading_days=int(args.warmup_trading_days),
+        trader_types=list(traders),
+        mode=str(args.mode),
+        resume=bool(args.resume),
+        reuse_existing_artifacts=bool(args.reuse_existing_artifacts),
+        stop_after_stage=str(args.stop_after_stage) if args.stop_after_stage else None,
+    )
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+
+
+__all__ = ["generate_team_gate_long_window_compare_report", "main_cli"]

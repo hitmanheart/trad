@@ -21,7 +21,10 @@ def test_export_signals_dataframe_from_trading_plan_has_stable_contract() -> Non
                 "target_position": 0.2,
                 "signal_strength": 0.7,
                 "confidence": 0.9,
-                "source_traders": ["stable"],
+                "source_traders": ["stable", "trend"],
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "supporting_traders": ["trend"],
             }
         ],
     }
@@ -35,7 +38,24 @@ def test_export_signals_dataframe_from_trading_plan_has_stable_contract() -> Non
         "signal_strength",
         "confidence",
         "analysis_date",
+        "owner_trader",
+        "seat_id",
+        "supporting_traders",
     }
     row = df.iloc[0].to_dict()
     assert row["symbol"] == "000001.SZ"
     assert float(row["position_size"]) == 0.2
+    assert row["owner_trader"] == "stable"
+    assert row["seat_id"] == "stable"
+    assert row["supporting_traders"] == ["trend"]
+    assert row["source_traders"] == ["stable", "trend"]
+
+
+def test_export_signals_dataframe_from_trading_plan_keeps_empty_seat_columns() -> None:
+    plan = {"signals": [{"symbol": "000002.SZ", "target_position": 0.15, "signal_strength": 0.8, "confidence": 0.6}]}
+    df = export_signals_dataframe_from_trading_plan(full_plan=plan, analysis_date="2026-01-08")
+
+    assert set(df.columns) >= {"owner_trader", "seat_id", "supporting_traders"}
+    row = df.iloc[0].to_dict()
+    assert row["owner_trader"] is None
+    assert row["seat_id"] is None

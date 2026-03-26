@@ -107,6 +107,7 @@ class DataTypeCategory(Enum):
     STOCK = "stock"  # Stock data
     FUND_DATA = "fund_data"  # Fund data (margin trading, etc.)
     INDEX = "index"  # Index data
+    SECTOR = "sector"  # Sector/board data (THS)
     NEWS = "news"  # News data
     TECHNICAL = "technical"  # Technical indicators
 @dataclass
@@ -681,6 +682,10 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
             DataType.STOCK_TECHNICAL: DataTypeCategory.STOCK,
             DataType.FUND_DATA: DataTypeCategory.FUND_DATA,
             DataType.INDEX_DAILY: DataTypeCategory.INDEX,
+            # THS sector datasets: currently no category-specific handler needed.
+            DataType.THS_INDEX: DataTypeCategory.SECTOR,
+            DataType.THS_MEMBER: DataTypeCategory.SECTOR,
+            DataType.THS_DAILY: DataTypeCategory.SECTOR,
         }
         self.logger.info("Data type specific handler initialized successfully")
 

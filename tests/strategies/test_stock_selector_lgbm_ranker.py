@@ -1,0 +1,412 @@
+from __future__ import annotations
+
+import pickle
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from strategies.stock_selector_moe import create_stock_selector
+
+
+class _DummyRanker:
+    def predict(self, X: Any) -> np.ndarray:  # noqa: ANN401
+        # Higher score for earlier rows
+        n = int(getattr(X, "shape", [0])[0])
+        return np.asarray(list(reversed(range(n))), dtype=float)
+
+
+class _StubDataManager:
+    def __init__(self, data_by_symbol: dict[str, pd.DataFrame]) -> None:
+        self._data = dict(data_by_symbol)
+
+    def get_stock_data(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame:
+        return self._data.get(str(symbol), pd.DataFrame())
+
+
+def test_lgbm_ranker_path_scores_and_orders_symbols(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    as_of = "2026-01-26"
+    dates = pd.date_range("2025-09-01", periods=160, freq="D")
+
+    def _mk_df(base: float) -> pd.DataFrame:
+        df = pd.DataFrame(
+            {
+                "open": base + np.linspace(0, 1, len(dates)),
+                "high": base + 1.0,
+                "low": base - 1.0,
+                "close": base + np.linspace(0, 1, len(dates)),
+                "volume": np.full(len(dates), 1000.0),
+            },
+            index=dates,
+        )
+        return df
+
+    dm = _StubDataManager({"AAA": _mk_df(10.0), "BBB": _mk_df(20.0), "CCC": _mk_df(30.0)})
+
+    # Write dummy model payload
+    model_path = Path("model.pkl")
+    payload = {
+        "model": _DummyRanker(),
+        "feature_cols": [
+            "avg_amount_60d",
+            "avg_volume_60d",
+            "volatility_20d",
+            "return_20d",
+            "return_5d",
+        ],
+        "trained_at": datetime.now().isoformat(),
+        "label_version": "label_v2_open_open_h5",
+    }
+    model_path.write_bytes(pickle.dumps(payload))
+
+    selector = create_stock_selector(
+        {
+            "use_moe": False,
+            "supervised_enabled": False,
+            "lgbm_ranker_enabled": True,
+            "lgbm_ranker_model_path": str(model_path),
+        },
+        data_manager=dm,
+        market_judge=None,
+    )
+    selector.set_stock_pool(["AAA", "BBB", "CCC"])
+    selector.set_as_of_date(as_of)
+
+    # market_snapshot is a minimal snapshot (index=symbol) used only for candidate screening.
+    snap = pd.DataFrame(
+        [
+            {"symbol": "AAA", "open": 10.0, "close": 10.0, "volume": 100.0},
+            {"symbol": "BBB", "open": 20.0, "close": 20.0, "volume": 100.0},
+            {"symbol": "CCC", "open": 30.0, "close": 30.0, "volume": 100.0},
+        ]
+    ).set_index("symbol")
+
+    out = selector.select_stocks(snap, trader_type="stable")
+    assert out == ["AAA", "BBB", "CCC"]
+
+    last = selector.get_last_selection_payload() or {}
+    assert str(last.get("used_moe")) == "False"
+    assert last.get("selections") == ["AAA", "BBB", "CCC"]
+    assert isinstance(last.get("scores"), list)
+
+
+def test_lgbm_ranker_v3_loads_ssot_snapshots_best_effort(tmp_path, monkeypatch) -> None:
+    """v3 特征需要额外 SSOT 快照；该测试验证不会因为缺/有快照而崩溃。"""
+    monkeypatch.chdir(tmp_path)
+
+    as_of = "2026-01-26"
+    as_of_ymd = "20260126"
+    dates = pd.date_range("2025-09-01", periods=160, freq="D")
+
+    def _mk_df(base: float) -> pd.DataFrame:
+        df = pd.DataFrame(
+            {
+                "open": base + np.linspace(0, 1, len(dates)),
+                "high": base + 1.0,
+                "low": base - 1.0,
+                "close": base + np.linspace(0, 1, len(dates)),
+                "volume": np.full(len(dates), 1000.0),
+            },
+            index=dates,
+        )
+        return df
+
+    dm = _StubDataManager({"AAA": _mk_df(10.0), "BBB": _mk_df(20.0), "CCC": _mk_df(30.0)})
+
+    # Minimal SSOT snapshots needed by v3 (best-effort paths; symbols are arbitrary in this unit test).
+    root = Path("trad_data") / "unified" / "raw" / "stock"
+    (root / "fundamental" / "daily").mkdir(parents=True, exist_ok=True)
+    (root / "margin" / "daily").mkdir(parents=True, exist_ok=True)
+    (root / "basic").mkdir(parents=True, exist_ok=True)
+    (root / "stock_daily" / "daily").mkdir(parents=True, exist_ok=True)
+
+    pd.DataFrame(
+        [
+            {"ts_code": "AAA", "industry": "银行"},
+            {"ts_code": "BBB", "industry": "银行"},
+            {"ts_code": "CCC", "industry": "银行"},
+        ]
+    ).to_csv(root / "basic" / f"stock_basic_{as_of_ymd}.csv", index=False)
+
+    pd.DataFrame(
+        [
+            {"ts_code": "AAA", "pe_ttm": 10.0, "pb": 1.2, "ps_ttm": 2.3, "dv_ttm": 0.5, "total_mv": 1000.0, "circ_mv": 100.0, "turnover_rate_f": 3.0},
+            {"ts_code": "BBB", "pe_ttm": 11.0, "pb": 1.3, "ps_ttm": 2.4, "dv_ttm": 0.6, "total_mv": 1100.0, "circ_mv": 110.0, "turnover_rate_f": 3.1},
+            {"ts_code": "CCC", "pe_ttm": 12.0, "pb": 1.4, "ps_ttm": 2.5, "dv_ttm": 0.7, "total_mv": 1200.0, "circ_mv": 120.0, "turnover_rate_f": 3.2},
+        ]
+    ).to_csv(root / "fundamental" / "daily" / f"{as_of_ymd}_fundamental.csv", index=False)
+
+    # Create 6 trading-day markers for margin_buy history and margin snapshots.
+    hist_days = ["20260119", "20260120", "20260121", "20260122", "20260123", "20260126"]
+    for i, ymd in enumerate(hist_days):
+        pd.DataFrame([{"trade_date": int(ymd), "symbol": "AAA", "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1, "amount": 1}]).to_csv(
+            root / "stock_daily" / "daily" / f"{ymd}_stock_daily.csv",
+            index=False,
+        )
+        pd.DataFrame(
+            [
+                {"symbol": "AAA", "margin_balance": 10.0, "margin_buy": 100.0 + i},
+                {"symbol": "BBB", "margin_balance": 10.0, "margin_buy": 100.0 + i},
+                {"symbol": "CCC", "margin_balance": 10.0, "margin_buy": 100.0 + i},
+            ]
+        ).to_csv(root / "margin" / "daily" / f"{ymd}_margin.csv", index=False)
+
+    # Write dummy model payload with v3 metadata
+    model_path = Path("model_v3.pkl")
+    payload = {
+        "model": _DummyRanker(),
+        "feature_cols": [
+            "avg_amount_60d",
+            "avg_volume_60d",
+            "volatility_20d",
+            "return_20d",
+            "pe_ttm",
+            "industry_code",
+            "margin_balance_ratio",
+        ],
+        "feature_set_version": "stock_selection_features_v3",
+        "industry_code_map": {"银行": 0},
+        "trained_at": datetime.now().isoformat(),
+        "label_version": "label_v2_open_open_h5",
+    }
+    model_path.write_bytes(pickle.dumps(payload))
+
+    selector = create_stock_selector(
+        {
+            "use_moe": False,
+            "supervised_enabled": False,
+            "lgbm_ranker_enabled": True,
+            "lgbm_ranker_model_path": str(model_path),
+        },
+        data_manager=dm,
+        market_judge=None,
+    )
+    selector.set_stock_pool(["AAA", "BBB", "CCC"])
+    selector.set_as_of_date(as_of)
+
+    snap = pd.DataFrame(
+        [
+            {"symbol": "AAA", "open": 10.0, "close": 10.0, "volume": 100.0},
+            {"symbol": "BBB", "open": 20.0, "close": 20.0, "volume": 100.0},
+            {"symbol": "CCC", "open": 30.0, "close": 30.0, "volume": 100.0},
+        ]
+    ).set_index("symbol")
+
+    out = selector.select_stocks(snap, trader_type="stable")
+    assert out == ["AAA", "BBB", "CCC"]
+
+
+def test_lgbm_ranker_v3_train_predict_smoke(tmp_path, monkeypatch) -> None:
+    """A-T2（最小闭环）：训练一个小 LGBMRanker(v3 schema) -> 用 v3 推理侧评分不报错。"""
+    try:
+        import pytest
+        from lightgbm.sklearn import LGBMRanker
+    except Exception:
+        # lightgbm 在某些最小环境下可能不可用；该测试作为 smoke，不应阻断其余单测。
+        return
+
+    monkeypatch.chdir(tmp_path)
+
+    feature_cols = [
+        "atr_20d",
+        "avg_amount_60d",
+        "avg_volume_60d",
+        "return_5d",
+        "return_10d",
+        "return_20d",
+        "return_60d",
+        "volatility_20d",
+        "pe_ttm",
+        "pb",
+        "ps_ttm",
+        "dv_ttm",
+        "turnover_rate_f",
+        "total_mv_log",
+        "circ_mv_log",
+        "industry_code",
+        "margin_balance_ratio",
+        "margin_buy_chg_5d",
+    ]
+    rng = np.random.default_rng(0)
+    X_train = rng.normal(size=(6, len(feature_cols))).astype(float)
+    y_train = np.asarray([0, 1, 2, 3, 4, 0], dtype=int)
+    g_train = [3, 3]
+
+    model = LGBMRanker(
+        n_estimators=10,
+        learning_rate=0.1,
+        random_state=0,
+        n_jobs=1,
+    )
+    model.fit(X_train, y_train, group=g_train)
+
+    # Prepare SSOT snapshots for v3 inference
+    as_of = "2026-01-26"
+    as_of_ymd = "20260126"
+    root = Path("trad_data") / "unified" / "raw" / "stock"
+    (root / "fundamental" / "daily").mkdir(parents=True, exist_ok=True)
+    (root / "margin" / "daily").mkdir(parents=True, exist_ok=True)
+    (root / "basic").mkdir(parents=True, exist_ok=True)
+    (root / "stock_daily" / "daily").mkdir(parents=True, exist_ok=True)
+
+    pd.DataFrame([{"ts_code": "AAA", "industry": "银行"}]).to_csv(root / "basic" / f"stock_basic_{as_of_ymd}.csv", index=False)
+    pd.DataFrame(
+        [{"ts_code": "AAA", "pe_ttm": 10.0, "pb": 1.2, "ps_ttm": 2.3, "dv_ttm": 0.5, "total_mv": 1000.0, "circ_mv": 100.0, "turnover_rate_f": 3.0}]
+    ).to_csv(root / "fundamental" / "daily" / f"{as_of_ymd}_fundamental.csv", index=False)
+    hist_days = ["20260119", "20260120", "20260121", "20260122", "20260123", "20260126"]
+    for i, ymd in enumerate(hist_days):
+        pd.DataFrame([{"trade_date": int(ymd), "symbol": "AAA", "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1, "amount": 1}]).to_csv(
+            root / "stock_daily" / "daily" / f"{ymd}_stock_daily.csv",
+            index=False,
+        )
+        pd.DataFrame([{"symbol": "AAA", "margin_balance": 10.0, "margin_buy": 100.0 + i}]).to_csv(root / "margin" / "daily" / f"{ymd}_margin.csv", index=False)
+
+    # Data manager returns enough OHLCV history to build v2/v3 base features
+    dates = pd.date_range("2025-09-01", periods=160, freq="D")
+    dm = _StubDataManager(
+        {
+            "AAA": pd.DataFrame(
+                {
+                    "open": 10.0 + np.linspace(0, 1, len(dates)),
+                    "high": 11.0,
+                    "low": 9.0,
+                    "close": 10.0 + np.linspace(0, 1, len(dates)),
+                    "volume": np.full(len(dates), 1000.0),
+                },
+                index=dates,
+            )
+        }
+    )
+
+    from strategies.stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+    payload = {
+        "model": model,
+        "feature_cols": feature_cols,
+        "feature_set_version": "stock_selection_features_v3",
+        "industry_code_map": {"银行": 0},
+        "label_version": "label_v2_open_open_h5",
+    }
+    scored, diag = score_candidates_with_lgbm_ranker(
+        data_manager=dm,
+        candidates=["AAA"],
+        as_of_date=as_of,
+        payload=payload,
+    )
+    assert diag.get("status") == "success"
+    assert len(scored) == 1
+
+
+def test_lgbm_ranker_v5_uses_stock_behavior_and_market_env(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    as_of = "2026-01-26"
+    as_of_ymd = "20260126"
+    root = Path("trad_data") / "unified"
+    (root / "raw" / "stock" / "fundamental" / "daily").mkdir(parents=True, exist_ok=True)
+    (root / "raw" / "stock" / "margin" / "daily").mkdir(parents=True, exist_ok=True)
+    (root / "raw" / "stock" / "basic").mkdir(parents=True, exist_ok=True)
+    (root / "raw" / "stock" / "stock_daily" / "daily").mkdir(parents=True, exist_ok=True)
+    (root / "derived" / "stock_behavior" / "daily").mkdir(parents=True, exist_ok=True)
+
+    pd.DataFrame([{"ts_code": "AAA", "industry": "银行"}]).to_csv(
+        root / "raw" / "stock" / "basic" / f"stock_basic_{as_of_ymd}.csv",
+        index=False,
+    )
+    pd.DataFrame(
+        [{"ts_code": "AAA", "pe_ttm": 10.0, "pb": 1.2, "ps_ttm": 2.3, "dv_ttm": 0.5, "total_mv": 1000.0, "circ_mv": 100.0, "turnover_rate_f": 3.0}]
+    ).to_csv(root / "raw" / "stock" / "fundamental" / "daily" / f"{as_of_ymd}_fundamental.csv", index=False)
+    hist_days = ["20260119", "20260120", "20260121", "20260122", "20260123", "20260126"]
+    for i, ymd in enumerate(hist_days):
+        pd.DataFrame([{"trade_date": int(ymd), "symbol": "AAA", "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1, "amount": 1}]).to_csv(
+            root / "raw" / "stock" / "stock_daily" / "daily" / f"{ymd}_stock_daily.csv",
+            index=False,
+        )
+        pd.DataFrame([{"symbol": "AAA", "margin_balance": 10.0, "margin_buy": 100.0 + i}]).to_csv(
+            root / "raw" / "stock" / "margin" / "daily" / f"{ymd}_margin.csv",
+            index=False,
+        )
+    pd.DataFrame(
+        [
+            {
+                "trade_date": as_of,
+                "symbol": "AAA",
+                "feature_version": "stock_behavior_features_v1",
+                "amplitude_mean_20d": 0.03,
+                "gap_up_freq_20d": 0.2,
+                "limit_up_like_freq_60d": 0.05,
+                "long_upper_shadow_freq_20d": 0.1,
+                "long_lower_shadow_freq_20d": 0.15,
+                "turnover_spike_freq_20d": 0.25,
+                "return_skew_20d": 0.3,
+                "crash_tail_ratio_20d": 0.05,
+                "ready_flag": 1,
+                "missing_reason": "",
+                "source_window_start": "2025-10-01",
+                "source_window_end": as_of,
+            }
+        ]
+    ).to_csv(root / "derived" / "stock_behavior" / "daily" / f"{as_of_ymd}_stock_behavior.csv", index=False)
+
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.load_active_market_env_daily_fact",
+        lambda **kwargs: (
+            {
+                "market_environment": "bull_market",
+                "market_env_confidence": 0.8,
+                "market_risk_level": "low",
+                "market_trend_direction": "upward",
+                "market_trend_strength": 0.6,
+                "market_volatility_state": "low",
+            },
+            {"status": "ready"},
+        ),
+    )
+
+    dates = pd.date_range("2025-09-01", periods=160, freq="D")
+    dm = _StubDataManager(
+        {
+            "AAA": pd.DataFrame(
+                {
+                    "open": 10.0 + np.linspace(0, 1, len(dates)),
+                    "high": 11.0 + np.linspace(0, 1, len(dates)),
+                    "low": 9.0 + np.linspace(0, 1, len(dates)),
+                    "close": 10.0 + np.linspace(0, 1, len(dates)),
+                    "volume": np.full(len(dates), 1000.0),
+                },
+                index=dates,
+            )
+        }
+    )
+
+    from strategies.stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+    payload = {
+        "model": _DummyRanker(),
+        "feature_cols": [
+            "avg_amount_60d",
+            "return_20d",
+            "market_environment_code",
+            "amplitude_mean_20d",
+            "crash_tail_ratio_20d",
+        ],
+        "design_version": "stock_selection_lgbm_fix_ml_1_v1",
+        "feature_set_version": "stock_selection_features_v5",
+        "industry_code_map": {"银行": 0},
+        "label_version": "label_v2_open_open_h5",
+    }
+    scored, diag = score_candidates_with_lgbm_ranker(
+        data_manager=dm,
+        candidates=["AAA"],
+        as_of_date=as_of,
+        payload=payload,
+        trader_type="stable",
+    )
+    assert diag.get("status") == "success"
+    assert diag.get("design_version") == "stock_selection_lgbm_fix_ml_1_v1"
+    assert len(scored) == 1
+    assert diag.get("top_candidate_diagnostics")

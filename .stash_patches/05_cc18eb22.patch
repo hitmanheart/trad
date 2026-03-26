@@ -1,0 +1,22 @@
+commit cc18eb225c607738d57f29e25b2ceeb249e9bcf4
+Merge: f6454dc0 3903d5a0
+Author: hitmanheart <3146025@qq.com>
+Date:   Sat Sep 27 22:15:19 2025 +0800
+
+    WIP on master: f6454dc style: 最终优化测试断言格式
+
+diff --cc mutants/tests/contracts/test_training_engine_contracts.py
+index 64fd9598,64fd9598..10920be4
+--- a/mutants/tests/contracts/test_training_engine_contracts.py
++++ b/mutants/tests/contracts/test_training_engine_contracts.py
+@@@ -359,7 -359,7 +359,9 @@@ class TestFactoryFunctionContract
+  
+          for role_type, expected_class in role_engine_map.items():
+              engine = create_role_training_engine(role_type, config)
+--            assert isinstance(engine, expected_class), f"工厂函数应返回 {expected_class.__name__} 实例"
+++            assert isinstance(engine, expected_class), (
+++                f"工厂函数应返回 {expected_class.__name__} 实例"
+++            )
+              assert engine.role_type == role_type
+  
+      def test_factory_invalid_role_type(self):

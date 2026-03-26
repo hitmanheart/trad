@@ -1,0 +1,124 @@
+"""
+文件路径：tests/unit/zinfra/persistence/test_unified_data_manager_sector_loaders.py
+文件职责：
+- 回归测试：UnifiedDataManager 的 THS 板块数据读取接口（load_sector_* / get_stock_sectors）。
+"""
+
+from __future__ import annotations
+
+import pandas as pd
+
+
+def _write_csv(path, df: pd.DataFrame) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(path, index=False, encoding="utf-8")
+
+
+def test_unified_data_manager_loads_ths_sector_snapshots(monkeypatch, tmp_path) -> None:
+    # Isolate SSOT root for this test (avoid reading real /app/trad_data).
+    monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+
+    # global_versioned snapshots
+    _write_csv(
+        raw_root / "sector/ths_index/ths_index_20260228.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885001.TI", "name": "概念A", "type": "N"},
+                {"ts_code": "885002.TI", "name": "行业B", "type": "I"},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "sector/ths_member/ths_member_20260201.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885001.TI", "con_code": "000001.SZ", "is_new": "Y"},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "sector/ths_member/ths_member_20260228.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885001.TI", "con_code": "000001.SZ", "is_new": "Y"},
+                {"ts_code": "885002.TI", "con_code": "000001.SZ", "is_new": "Y"},
+            ]
+        ),
+    )
+
+    # date_based snapshots
+    _write_csv(
+        raw_root / "sector/ths_daily/daily/20260227_ths_daily.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885001.TI", "trade_date": "20260227", "close": 100.0, "pct_change": 1.0, "vol": 10.0},
+                {"ts_code": "885002.TI", "trade_date": "20260227", "close": 90.0, "pct_change": -1.0, "vol": 12.0},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "sector/ths_daily/daily/20260228_ths_daily.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885001.TI", "trade_date": "20260228", "close": 101.0, "pct_change": 0.5, "vol": 11.0},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "sector/moneyflow_ind_ths/daily/20260227_moneyflow_ind_ths.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885002.TI", "trade_date": "20260227", "net_amount": 200.0, "net_amount_rate": 0.2},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "sector/moneyflow_cnt_ths/daily/20260227_moneyflow_cnt_ths.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885001.TI", "trade_date": "20260227", "net_amount": 100.0, "net_amount_rate": 0.1},
+            ]
+        ),
+    )
+
+    udm = get_local_unified_data_manager(force_new=True)
+
+    idx = udm.load_sector_index()
+    assert not idx.empty
+    assert set(["ts_code", "name"]).issubset(set(idx.columns))
+
+    # member: pick latest <= 20260215 -> 20260201
+    mem_old = udm.load_sector_member(date="20260215")
+    assert not mem_old.empty
+    assert mem_old["con_code"].iloc[0] == "000001.SZ"
+    assert mem_old["ts_code"].iloc[0] == "885001.TI"
+
+    mem_latest = udm.load_sector_member()
+    assert not mem_latest.empty
+    assert (mem_latest["ts_code"] == "885002.TI").any()
+
+    daily = udm.load_sector_daily(start_date="2026-02-27", end_date="20260228")
+    assert not daily.empty
+    assert set(["ts_code", "trade_date", "pct_change", "vol"]).issubset(set(daily.columns))
+
+    daily_one = udm.load_sector_daily(ts_code="885001.TI", start_date="20260227", end_date="20260228")
+    assert (daily_one["ts_code"] == "885001.TI").all()
+
+    ind_flow = udm.load_sector_moneyflow_ind(start_date="20260227", end_date="20260227")
+    assert not ind_flow.empty
+    assert float(ind_flow["net_amount"].iloc[0]) == 200.0
+
+    cnt_flow = udm.load_sector_moneyflow_cnt(start_date="20260227", end_date="20260227")
+    assert not cnt_flow.empty
+    assert float(cnt_flow["net_amount_rate"].iloc[0]) == 0.1
+
+    sectors = udm.get_stock_sectors("000001.SZ")
+    assert sectors == ["885001.TI", "885002.TI"]

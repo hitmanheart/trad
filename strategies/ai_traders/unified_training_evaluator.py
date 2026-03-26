@@ -60,22 +60,47 @@ class UnifiedTrainingEvaluator:
         self._backtest_evaluator: Any | None = None
         # 兼容旧命名：部分 E2E 测试会 patch `_backtest_engine`
         self._backtest_engine: Any | None = None
-        self._autogen_evaluator: Any | None = None
         # 增强评估占位（兼容增强契约）
         self.rl_evaluator: Any | None = _EnhancedRLEvaluatorStub()
         self.supervised_evaluator: Any | None = _EnhancedSupervisedEvaluatorStub()
         self.model_comparator: Any | None = _ModelComparatorStub(self)
 
     def health_check(self) -> dict[str, Any]:
-        """健康检查：对外暴露组件可用性状态，满足契约测试。"""
+        """健康检查：对外暴露组件可用性状态（facts-only）。
+
+        说明：
+        - 这里的 ssot/backtest 仅反映“是否已 wiring/可用”，不代表评估结果质量。
+        - 统一评估器禁止“假装可用”：缺依赖/缺 wiring 的组件必须显示为 False。
+        """
+        diag: dict[str, Any] = {}
+
+        ssot_ok = bool(
+            self._ssot_evaluator is not None and callable(getattr(self._ssot_evaluator, "evaluate", None))
+        )
+
+        # Backtest: prefer injected engine/evaluator; otherwise check if BacktestEngine is importable.
+        backtest_ok = False
+        injected = self._backtest_evaluator or self._backtest_engine
+        if injected is not None and callable(getattr(injected, "run_backtest", None)):
+            backtest_ok = True
+        else:
+            try:
+                from backtest.engine.backtest_engine import BacktestEngine  # noqa: F401
+
+                backtest_ok = True
+            except Exception as exc:  # pragma: no cover
+                diag["backtest_import_error"] = str(exc)
+
         components = {
-            "rl_enhanced": True,
-            "supervised_enhanced": True,
-            "ssot": True,
-            "backtest": True,
-            "autogen": True,
+            "rl_enhanced": bool(self.rl_evaluator is not None),
+            "supervised_enhanced": bool(self.supervised_evaluator is not None),
+            "ssot": bool(ssot_ok),
+            "backtest": bool(backtest_ok),
         }
-        return {"status": "healthy", "components": components}
+        out: dict[str, Any] = {"status": "healthy", "components": components}
+        if diag:
+            out["diagnostics"] = diag
+        return out
 
     def _performance_metrics_from_dict(self, payload: dict[str, Any]) -> PerformanceMetrics:
         """从 dict 构造 PerformanceMetrics（忽略未知字段）。"""
@@ -89,11 +114,61 @@ class UnifiedTrainingEvaluator:
             return PerformanceMetrics()
 
     def _calculate_real_metrics(self, payload: dict[str, Any]) -> PerformanceMetrics:
-        """Backtest 路径的真实指标计算入口（迁移期可被 E2E patch）。"""
+        """Backtest 路径的真实指标计算入口（facts-only）。
+
+        Contract:
+        - If evaluator already returns a `performance_metrics` dict, trust it.
+        - Otherwise, derive metrics from engine facts (daily_returns / portfolio_history / trade_history).
+        - Never fabricate data: if no usable facts are present, return empty metrics (all zeros).
+
+        Note:
+        - This keeps UnifiedTrainingEvaluator as a thin router + formatter, but avoids the
+          historical pitfall where RealDailyBacktestEngine results looked "successful" while
+          metrics stayed all-zero due to missing `performance_metrics` payload.
+        """
+        if not isinstance(payload, dict):
+            return PerformanceMetrics()
+
         metrics_payload = payload.get("performance_metrics")
-        if not isinstance(metrics_payload, dict):
-            metrics_payload = payload
-        return self._performance_metrics_from_dict(metrics_payload)
+        if isinstance(metrics_payload, dict) and metrics_payload:
+            return self._performance_metrics_from_dict(metrics_payload)
+
+        # Compatibility: some evaluators (and tests) return a flat dict containing
+        # metric fields at the top-level (no `performance_metrics` wrapper).
+        allowed = set(PerformanceMetrics.__dataclass_fields__.keys())
+        if any(k in payload for k in allowed):
+            return self._performance_metrics_from_dict(payload)
+
+        # 1) Prefer explicit daily_returns facts from the engine.
+        daily_returns = payload.get("daily_returns")
+        if isinstance(daily_returns, list) and daily_returns:
+            try:
+                s = pd.Series(pd.to_numeric(pd.Series(daily_returns), errors="coerce"), dtype=float).dropna()
+            except Exception:
+                s = pd.Series([], dtype=float)
+            if not s.empty:
+                d = self.calculate_performance_metrics(s)
+                # Trade stats from facts (best-effort)
+                trades = payload.get("trade_history")
+                if isinstance(trades, list):
+                    d["total_trades"] = int(len(trades))
+                return self._performance_metrics_from_dict(d)
+
+        # 2) Fallback: derive returns from portfolio_history facts.
+        ph = payload.get("portfolio_history")
+        if isinstance(ph, list) and ph:
+            try:
+                df = pd.DataFrame(ph)
+                if "portfolio_value" in df.columns and len(df) >= 2:
+                    d = self.calculate_performance_metrics(df[["portfolio_value"]].copy())
+                    trades = payload.get("trade_history")
+                    if isinstance(trades, list):
+                        d["total_trades"] = int(len(trades))
+                    return self._performance_metrics_from_dict(d)
+            except Exception:
+                pass
+
+        return PerformanceMetrics()
 
     def _result_from_evaluator_payload(
         self,
@@ -151,12 +226,33 @@ class UnifiedTrainingEvaluator:
 
     def _initialize_evaluators(self) -> None:
         """兼容旧调用链/测试：初始化内部评估组件（幂等）。"""
-        if getattr(self, "_reward_mechanism", None) is None:
-            self._reward_mechanism = _SimpleRewardMechanism()
+        # 历史兼容：曾经这里会创建 `_reward_mechanism`（适配层最小 reward 计算）。
+        # 但该对象非常容易被误用/误解为“长期标准”，导致口径漂移与脑裂。
+        # 现保留方法仅用于兼容旧测试调用点（幂等），不再创建额外机制对象。
+        self.config.setdefault("_legacy_adapter_initialized", True)
 
     def _ensure_evaluator_initialized(self) -> None:
         """兼容旧调用链/测试：确保内部组件已初始化（幂等）。"""
         self._initialize_evaluators()
+
+    @staticmethod
+    def _legacy_overall_fitness_from_metrics(metrics_dict: dict[str, Any]) -> float:
+        """Legacy adapter fitness (facts-only).
+
+        约束：
+        - 仅用于兼容旧的 evaluate(performance_dict, EvaluationConfig) 调用方式；
+        - 不引入新的“隐藏评分规则”（避免脑裂）；
+        - 若未提供 fitness/overall_fitness，则返回 0.0。
+        """
+        if not isinstance(metrics_dict, dict):
+            return 0.0
+        v = metrics_dict.get("fitness")
+        if isinstance(v, (int, float)):
+            return float(v)
+        v2 = metrics_dict.get("overall_fitness")
+        if isinstance(v2, (int, float)):
+            return float(v2)
+        return 0.0
 
     def calculate_performance_metrics(self, performance_data: Any) -> dict[str, float]:
         """兼容旧调用链/测试：从收益序列或 dict 生成指标字典。"""
@@ -530,7 +626,14 @@ class UnifiedTrainingEvaluator:
             try:
                 from backtest.engine.backtest_engine import BacktestEngine
 
-                evaluator = BacktestEngine()
+                # Perf: reuse the same backtest engine instance within this evaluator instance.
+                # - runtime-only optimization (no business semantic changes)
+                # - avoids repeated engine initialization in long autogen/shadow runs
+                if getattr(self, "_backtest_engine", None) is None or not callable(
+                    getattr(getattr(self, "_backtest_engine", None), "run_backtest", None)
+                ):
+                    self._backtest_engine = BacktestEngine()
+                evaluator = self._backtest_engine
             except Exception as exc:  # noqa: BLE001
                 return self._build_failure_result(
                     request,
@@ -553,6 +656,47 @@ class UnifiedTrainingEvaluator:
             if not isinstance(raw, dict):
                 raise TypeError("backtest engine must return dict payload")
             metrics = self._calculate_real_metrics(raw)
+
+            # Evidence facts SSOT:
+            # - Keep a compact copy of engine facts for evidence reports.
+            # - Always include a stable key set so downstream code can rely on presence
+            #   (values may be empty lists if the engine did not produce them).
+            cfg = request.config
+            ef_start = raw.get("start_date") or getattr(cfg, "start_date", None) or ""
+            ef_end = raw.get("end_date") or getattr(cfg, "end_date", None) or ""
+            ef_universe = raw.get("universe")
+            if not isinstance(ef_universe, list):
+                # Best-effort fallback to config hints.
+                uni2 = None
+                try:
+                    uni2 = (cfg.strategy_config or {}).get("universe")
+                except Exception:
+                    uni2 = None
+                if not isinstance(uni2, list):
+                    try:
+                        uni2 = (cfg.evaluator_specific_config or {}).get("universe")
+                    except Exception:
+                        uni2 = None
+                ef_universe = uni2 if isinstance(uni2, list) else []
+                if not ef_universe and getattr(cfg, "symbol", None):
+                    ef_universe = [str(getattr(cfg, "symbol"))]
+            ef_daily_returns = raw.get("daily_returns")
+            ef_daily_returns = ef_daily_returns if isinstance(ef_daily_returns, list) else []
+            ef_order_history = raw.get("order_history")
+            ef_order_history = ef_order_history if isinstance(ef_order_history, list) else []
+
+            # Best-effort: merge extra engine facts emitted by the underlying engine (e.g., perf diagnostics).
+            ef_extra: dict[str, Any] = {}
+            try:
+                raw_ef = raw.get("engine_facts")
+                if isinstance(raw_ef, dict) and raw_ef:
+                    # Do not override the stable minimum keys required by Convergence-2 contract.
+                    for k, v in raw_ef.items():
+                        if k in ("start_date", "end_date", "universe", "daily_returns", "order_history"):
+                            continue
+                        ef_extra[str(k)] = v
+            except Exception:
+                ef_extra = {}
             payload = {
                 "success": True,
                 "performance_metrics": metrics.to_dict(),
@@ -561,6 +705,14 @@ class UnifiedTrainingEvaluator:
                 "metadata": {
                     "engine": raw.get("engine"),
                     "config_snapshot": raw.get("config_snapshot"),
+                    "engine_facts": {
+                        "start_date": str(ef_start),
+                        "end_date": str(ef_end),
+                        "universe": [str(x) for x in ef_universe if str(x)],
+                        "daily_returns": list(ef_daily_returns),
+                        "order_history": list(ef_order_history),
+                        **ef_extra,
+                    },
                 },
             }
             return self._result_from_evaluator_payload(request, payload, evaluator_mode="backtest")
@@ -571,17 +723,6 @@ class UnifiedTrainingEvaluator:
             request,
             evaluator_mode="backtest",
             error_message="Backtest evaluator 未配置（禁止使用模拟/随机数据兜底）",
-        )
-
-    def _evaluate_with_autogen(self, request: EvaluationRequest, **kwargs: Any) -> EvaluationResult:
-        evaluator = getattr(self, "_autogen_evaluator", None)
-        if evaluator is not None and callable(getattr(evaluator, "evaluate", None)):
-            payload = evaluator.evaluate(request, **kwargs)
-            return self._result_from_evaluator_payload(request, payload, evaluator_mode="autogen")
-        return self._build_failure_result(
-            request,
-            evaluator_mode="autogen",
-            error_message="AutoGen evaluator 未配置（禁止使用模拟/随机数据兜底）",
         )
 
     def _build_failure_result(
@@ -621,7 +762,7 @@ class UnifiedTrainingEvaluator:
             self._ensure_evaluator_initialized()
             metrics_dict = self.calculate_performance_metrics(request)
             perf = self._performance_metrics_from_dict(metrics_dict)
-            overall_fitness = float(self._reward_mechanism.calculate_reward(metrics_dict))
+            overall_fitness = float(self._legacy_overall_fitness_from_metrics(metrics_dict))
             return EvaluationResult(
                 evaluator_type=model_or_engine.evaluator_type,
                 evaluation_mode=model_or_engine.evaluation_mode,
@@ -707,10 +848,6 @@ class UnifiedTrainingEvaluator:
                 result = self._evaluate_with_backtest(
                     normalized, model_or_engine=model_or_engine, test_data=test_data, **kwargs
                 )
-            elif evaluator_type == EvaluatorType.AUTOGEN:
-                result = self._evaluate_with_autogen(
-                    normalized, model_or_engine=model_or_engine, test_data=test_data, **kwargs
-                )
             elif evaluator_type == EvaluatorType.RL_UNIFIED:
                 result = evaluate_rl_enhanced(
                     model_or_engine,
@@ -790,16 +927,6 @@ class UnifiedTrainingEvaluator:
         payload.setdefault("performance_metrics", raw_result.get("performance_metrics", raw_result))
         return self._result_from_evaluator_payload(
             EvaluationRequest(config=config), payload, evaluator_mode="backtest"
-        )
-
-    def _format_autogen_result(
-        self, raw_result: dict[str, Any], config: EvaluationConfig
-    ) -> EvaluationResult:
-        payload = dict(raw_result or {})
-        payload.setdefault("success", True)
-        payload.setdefault("performance_metrics", raw_result.get("performance_metrics", raw_result))
-        return self._result_from_evaluator_payload(
-            EvaluationRequest(config=config), payload, evaluator_mode="autogen"
         )
 
     def _evaluate_rl_model(self, model: Any, env: Any, config: dict[str, Any]) -> dict[str, Any]:
@@ -902,112 +1029,8 @@ class UnifiedTrainingEvaluator:
             }
 
 
-class _SimpleRewardMechanism:
-    """最小 reward mechanism（仅用于兼容测试/适配层）。"""
-
-    def __init__(self) -> None:
-        self.reward_functions = [
-            self._reward_by_return,
-            self._reward_by_sharpe,
-            self._reward_by_drawdown,
-        ]
-
-    @staticmethod
-    def _clamp(value: float, lo: float = 0.0, hi: float = 10.0) -> float:
-        return max(lo, min(hi, float(value)))
-
-    def _reward_by_return(self, perf: dict[str, Any]) -> float:
-        total_return = float(perf.get("total_return", 0.0) or 0.0)
-        # [-0.1, 0.3] -> [0, 8] roughly, clamp to [0,10]
-        return self._clamp((total_return + 0.1) * 20.0)
-
-    def _reward_by_sharpe(self, perf: dict[str, Any]) -> float:
-        sharpe = float(perf.get("sharpe_ratio", 0.0) or 0.0)
-        return self._clamp(sharpe * 2.0 + 2.0)
-
-    def _reward_by_drawdown(self, perf: dict[str, Any]) -> float:
-        dd = float(perf.get("max_drawdown", 0.0) or 0.0)
-        dd_abs = abs(dd)
-        return self._clamp(10.0 - dd_abs * 100.0)
-
-    def calculate_reward(self, performance_data: dict[str, Any]) -> float:
-        values = [float(fn(performance_data)) for fn in self.reward_functions]
-        if not values:
-            return 0.0
-        return self._clamp(sum(values) / len(values))
-
-    def evaluate_rl_model(self, model: Any, env: Any, episodes: int = 10) -> dict[str, Any]:
-        """最小 RL 评估接口（用于单测契约；不依赖 RL 运行时）。"""
-        if model is None or env is None or episodes is None or episodes <= 0:
-            return {"model_type": "rl", "episodes": episodes, "performance_metrics": {}}
-        if not globals().get("HAS_RL_SUPPORT", True):
-            return {"model_type": "rl", "episodes": episodes, "performance_metrics": {}}
-
-        return self._evaluate_rl_model(model, env, {"episodes": episodes})
-
-    def _evaluate_rl_model(self, model: Any, env: Any, config: dict[str, Any]) -> dict[str, Any]:
-        """内部 RL 评估实现（供测试 patch / 契约调用点使用）。
-
-        约束：训练域最小实现，不依赖真实 RL 运行时。
-        """
-        _ = model
-        _ = env
-        episodes = int(config.get("episodes", 10)) if isinstance(config, dict) else 10
-        return {
-            "total_return": 0.0,
-            "sharpe_ratio": 0.0,
-            "max_drawdown": 0.0,
-            "portfolio_history": {},
-            "trade_history": [],
-            "evaluation_time": datetime.now().isoformat(),
-            "episodes": episodes,
-        }
-
-    def evaluate_rl_model_enhanced(self, model: Any, env: Any, config: Any) -> dict[str, Any]:
-        """Enhanced RL evaluation API (contract-facing).
-
-        Training-domain note:
-        - Keeps dependencies inside `share.contracts` and this directory.
-        - When runtime components are missing, returns a structured failure
-        - Instead of mutating production code paths.
-        """
-        try:
-            algorithm = getattr(config, "algorithm", None)
-            training_mode = getattr(config, "training_mode", None)
-            symbol = getattr(config, "symbol", None)
-        except Exception:
-            algorithm = None
-            training_mode = None
-            symbol = None
-
-        if model is None or env is None:
-            return {
-                "success": False,
-                "evaluator_type": "rl_unified",
-                "evaluation_mode": "training",
-                "performance_metrics": {},
-                "metadata": {
-                    "reason": "missing_model_or_env",
-                    "algorithm": str(algorithm) if algorithm is not None else None,
-                    "training_mode": str(training_mode) if training_mode is not None else None,
-                    "symbol": symbol,
-                },
-            }
-
-        # Training-domain stub: keep a structured payload but do not pretend it is a
-        # real evidence-backed evaluation.
-        return {
-            "success": False,
-            "evaluator_type": "rl_unified",
-            "evaluation_mode": "training",
-            "performance_metrics": {},
-            "metadata": {
-                "reason": "training_domain_stub_no_evidence",
-                "algorithm": str(algorithm) if algorithm is not None else None,
-                "training_mode": str(training_mode) if training_mode is not None else None,
-                "symbol": symbol,
-            },
-        }
+## NOTE: 历史兼容类 `_SimpleRewardMechanism` 已删除。
+## 理由：它会让新人误以为“这是长期 reward/fitness 标准”，从而在训练/评估链路里就地加逻辑，造成口径漂移与脑裂。
 
 
 class _EnhancedRLEvaluatorStub:

@@ -1,0 +1,903 @@
+"""
+文件路径：zservices/sector/sector_feature_provider.py
+文件名：sector_feature_provider.py
+文件职责：
+- 从本地 SSOT（ths_member + ths_daily）为“股票在某日”的选股/训练构建板块特征；
+- 只读 unified/raw，不触发隐式下载，避免口径漂移；
+- 提供轻量缓存，避免每只股票重复扫描 DataFrame。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from config.path_manager import get_path_manager
+from share.interfaces.i_unified_data_manager import IUnifiedDataManager
+
+logger = logging.getLogger(__name__)
+
+_SECTOR_FEATURE_PROVIDER_CACHE_SCHEMA_VERSION = 1
+
+
+def _get_sector_feature_provider_cache_dir(kind: str) -> Path:
+    try:
+        root = get_path_manager().get_cache_dir("sector_feature_provider")
+    except Exception:
+        root = Path("runtime_data/cache/sector_feature_provider")
+    out = root / str(kind or "default").strip().replace("\\", "/").strip("/")
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def _build_sector_feature_provider_cache_path(
+    *,
+    kind: str,
+    payload: dict[str, Any],
+    cache_root: Path | None = None,
+) -> Path:
+    root = Path(cache_root) if cache_root is not None else _get_sector_feature_provider_cache_dir(kind)
+    root.mkdir(parents=True, exist_ok=True)
+    key = hashlib.md5(
+        json.dumps(
+            {
+                "schema_version": int(_SECTOR_FEATURE_PROVIDER_CACHE_SCHEMA_VERSION),
+                **dict(payload or {}),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+    return root / f"{key}.pkl"
+
+
+def _try_read_cached_frame(path: Path | None) -> pd.DataFrame | None:
+    if path is None or not path.exists():
+        return None
+    try:
+        obj = pd.read_pickle(path)
+    except Exception:
+        return None
+    return obj if isinstance(obj, pd.DataFrame) and not obj.empty else None
+
+
+def _best_effort_write_cached_frame(path: Path | None, df: pd.DataFrame | None) -> None:
+    if path is None or not isinstance(df, pd.DataFrame) or df.empty:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        df.to_pickle(tmp)
+        tmp.replace(path)
+    except Exception:
+        return
+
+
+def load_sector_env_calibration_snapshot(*, last_path: Path | None = None) -> dict[str, Any]:
+    """读取 sector_env latest 校准快照（facts-only）。"""
+
+    path = last_path or (Path("runtime_data") / "sector_env_model_last.json")
+    default_payload = {
+        "ready": False,
+        "status": "default",
+        "reason": "sector_env_model_last_missing",
+        "model_version_id": "",
+        "artifact_path": "",
+        "calibration": {},
+        "source": str(path).replace("\\", "/"),
+    }
+    if not path.exists():
+        return dict(default_payload)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return {
+            **default_payload,
+            "status": "error",
+            "reason": f"sector_env_model_last_read_failed:{exc}",
+        }
+    if not isinstance(payload, dict):
+        return {
+            **default_payload,
+            "status": "error",
+            "reason": "sector_env_model_last_invalid_payload",
+        }
+    calibration = payload.get("calibration") if isinstance(payload.get("calibration"), dict) else {}
+    ready = bool(calibration)
+    return {
+        "ready": bool(ready),
+        "status": "ready" if ready else "default",
+        "reason": "" if ready else "sector_env_calibration_missing",
+        "model_version_id": str(payload.get("model_version_id") or ""),
+        "artifact_path": str(payload.get("artifact_path") or ""),
+        "calibration": dict(calibration),
+        "source": str(path).replace("\\", "/"),
+    }
+
+
+def _normalize_yyyymmdd(date: str | None) -> str | None:
+    s = str(date or "").strip()
+    if not s:
+        return None
+    if len(s) == 10 and s[4] == "-" and s[7] == "-":
+        s = s.replace("-", "")
+    if len(s) == 8 and s.isdigit():
+        return s
+    return None
+
+
+@dataclass(frozen=True)
+class StockSectorFeatures:
+    """单只股票在某交易日的板块特征（可直接喂给 build_stock_selection_features_v3/v4）。"""
+
+    sector_count: int
+    sector_pct_change: float | None
+    sector_turnover_rate: float | None
+    industry_net_amount: float | None = None
+    industry_net_amount_rate: float | None = None
+    concept_net_amount: float | None = None
+    concept_net_amount_rate: float | None = None
+
+
+SECTOR_SUMMARY_FEATURE_NAMES: tuple[str, ...] = (
+    "sector_heat_level_code",
+    "sector_heat_strength",
+    "sector_heat_persistence",
+    "sector_breadth_ratio",
+    "sector_concentration_hhi",
+    "industry_moneyflow_strength",
+    "concept_moneyflow_strength",
+)
+
+
+def _clip_unit(value: float | None) -> float:
+    try:
+        v = float(value or 0.0)
+    except Exception:
+        v = 0.0
+    if not np.isfinite(v):
+        return 0.0
+    return float(max(-1.0, min(1.0, v)))
+
+
+def _build_sector_summary_frame(
+    *,
+    daily_df: pd.DataFrame | None,
+    industry_moneyflow_df: pd.DataFrame | None,
+    concept_moneyflow_df: pd.DataFrame | None,
+) -> pd.DataFrame:
+    calibration = dict((load_sector_env_calibration_snapshot().get("calibration") or {}))
+    if not isinstance(daily_df, pd.DataFrame) or daily_df.empty:
+        return pd.DataFrame()
+    df = daily_df.copy()
+    if "trade_date" in df.columns:
+        df["date"] = pd.to_datetime(df["trade_date"], errors="coerce")
+    elif "date" in df.columns:
+        df["date"] = pd.to_datetime(df["date"], errors="coerce")
+    else:
+        return pd.DataFrame()
+    pct_col = "pct_change" if "pct_change" in df.columns else ("pct_chg" if "pct_chg" in df.columns else None)
+    if not pct_col:
+        return pd.DataFrame()
+    df[pct_col] = pd.to_numeric(df[pct_col], errors="coerce")
+    df = df.dropna(subset=["date", pct_col])
+    if df.empty:
+        return pd.DataFrame()
+
+    def _summarize_day(group: pd.DataFrame) -> pd.Series:
+        pct = pd.to_numeric(group[pct_col], errors="coerce").dropna()
+        if pct.empty:
+            return pd.Series(dtype=float)
+        breadth_ratio = float((pct > 0).mean())
+        strength_raw = float(pct.mean() / 3.0)
+        strength = _clip_unit(np.tanh(strength_raw))
+        abs_pct = pct.abs()
+        denom = float(abs_pct.sum())
+        if denom <= 1e-12:
+            concentration = 0.0
+        else:
+            weights = np.asarray(abs_pct / denom, dtype=float)
+            concentration = float(np.sum(np.square(weights)))
+        high_thr = float(calibration.get("heat_strength_high", 0.2) or 0.2)
+        low_thr = float(calibration.get("heat_strength_low", -0.2) or -0.2)
+        heat_level = 1.0 if strength >= high_thr else (-1.0 if strength <= low_thr else 0.0)
+        return pd.Series(
+            {
+                "sector_heat_level_code": heat_level,
+                "sector_heat_strength": float(strength),
+                "sector_breadth_ratio": float(breadth_ratio),
+                "sector_concentration_hhi": float(max(0.0, min(1.0, concentration))),
+            }
+        )
+
+    out = df.groupby("date", sort=True).apply(_summarize_day).sort_index()
+    if out.empty:
+        return pd.DataFrame()
+    out["sector_heat_persistence"] = (
+        out["sector_heat_strength"].rolling(window=5, min_periods=1).mean().clip(-1.0, 1.0)
+    )
+
+    def _moneyflow_strength_frame(src: pd.DataFrame | None, col_name: str) -> pd.Series:
+        payload = _normalize_sector_moneyflow_df(src)
+        if payload.empty:
+            return pd.Series(dtype=float)
+        if "trade_date" in payload.columns:
+            payload["date"] = pd.to_datetime(payload["trade_date"], errors="coerce")
+        elif "date" in payload.columns:
+            payload["date"] = pd.to_datetime(payload["date"], errors="coerce")
+        else:
+            return pd.Series(dtype=float)
+        payload = payload.dropna(subset=["date"])
+        if payload.empty or "net_amount_rate" not in payload.columns:
+            return pd.Series(dtype=float)
+        series = payload.groupby("date")["net_amount_rate"].mean(numeric_only=True).sort_index()
+        if series.empty:
+            return pd.Series(dtype=float)
+        scale_key = "industry_moneyflow_scale" if col_name == "industry_moneyflow_strength" else "concept_moneyflow_scale"
+        scale = float(calibration.get(scale_key, 0.1) or 0.1)
+        scale = max(abs(scale), 0.1)
+        return series.astype(float).map(lambda v: _clip_unit(np.tanh(float(v) / scale)))
+
+    industry_strength = _moneyflow_strength_frame(industry_moneyflow_df, "industry_moneyflow_strength")
+    concept_strength = _moneyflow_strength_frame(concept_moneyflow_df, "concept_moneyflow_strength")
+    if not industry_strength.empty:
+        out["industry_moneyflow_strength"] = industry_strength
+    if not concept_strength.empty:
+        out["concept_moneyflow_strength"] = concept_strength
+    for col in SECTOR_SUMMARY_FEATURE_NAMES:
+        if col not in out.columns:
+            out[col] = 0.0
+    return out[list(SECTOR_SUMMARY_FEATURE_NAMES)].sort_index()
+
+
+def _build_sector_type_map(index_df: pd.DataFrame | None) -> dict[str, str]:
+    if not isinstance(index_df, pd.DataFrame) or index_df.empty:
+        return {}
+    if not {"ts_code", "type"}.issubset(set(index_df.columns)):
+        return {}
+    try:
+        rows = index_df[["ts_code", "type"]].dropna().copy()
+        rows["ts_code"] = rows["ts_code"].astype(str)
+        rows["type"] = rows["type"].astype(str).str.upper()
+        return {
+            str(row["ts_code"]).strip(): str(row["type"]).strip()
+            for _, row in rows.iterrows()
+            if str(row["ts_code"]).strip() and str(row["type"]).strip()
+        }
+    except Exception:
+        return {}
+
+
+def _normalize_sector_moneyflow_df(df: pd.DataFrame | None) -> pd.DataFrame:
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return pd.DataFrame()
+    out = df.copy()
+    if "ts_code" in out.columns:
+        out["ts_code"] = out["ts_code"].astype(str)
+    if "trade_date" in out.columns:
+        out["trade_date"] = out["trade_date"].astype(str)
+    for col in ("net_amount", "net_amount_rate"):
+        if col in out.columns:
+            out[col] = pd.to_numeric(out[col], errors="coerce")
+    return out
+
+
+def _build_moneyflow_metrics(df: pd.DataFrame | None) -> dict[str, dict[str, float]]:
+    if not isinstance(df, pd.DataFrame) or df.empty or "ts_code" not in df.columns:
+        return {}
+    cols = [c for c in ("net_amount", "net_amount_rate") if c in df.columns]
+    if not cols:
+        return {}
+    try:
+        last = df.dropna(subset=["ts_code"]).groupby("ts_code").tail(1)
+    except Exception:
+        return {}
+    out: dict[str, dict[str, float]] = {}
+    for _, row in last.iterrows():
+        ts_code = str(row.get("ts_code") or "").strip()
+        if not ts_code:
+            continue
+        out[ts_code] = {
+            "net_amount": float(row["net_amount"]) if "net_amount" in row and np.isfinite(row.get("net_amount", np.nan)) else float("nan"),
+            "net_amount_rate": float(row["net_amount_rate"]) if "net_amount_rate" in row and np.isfinite(row.get("net_amount_rate", np.nan)) else float("nan"),
+        }
+    return out
+
+
+def _aggregate_moneyflow_frame(df: pd.DataFrame | None, *, sector_codes: list[str], prefix: str) -> pd.DataFrame:
+    if not isinstance(df, pd.DataFrame) or df.empty or not sector_codes or "ts_code" not in df.columns:
+        return pd.DataFrame()
+    payload = df[df["ts_code"].isin(sector_codes)].copy()
+    if payload.empty:
+        return pd.DataFrame()
+    if "trade_date" in payload.columns:
+        payload["date"] = pd.to_datetime(payload["trade_date"], errors="coerce")
+    elif "date" in payload.columns:
+        payload["date"] = pd.to_datetime(payload["date"], errors="coerce")
+    else:
+        return pd.DataFrame()
+    payload = payload.dropna(subset=["date"])
+    if payload.empty:
+        return pd.DataFrame()
+    cols = [c for c in ("net_amount", "net_amount_rate") if c in payload.columns]
+    if not cols:
+        return pd.DataFrame()
+    agg = payload.groupby("date")[cols].mean(numeric_only=True).sort_index()
+    out = pd.DataFrame(index=agg.index)
+    if "net_amount" in agg.columns:
+        out[f"{prefix}_net_amount"] = agg["net_amount"]
+    if "net_amount_rate" in agg.columns:
+        out[f"{prefix}_net_amount_rate"] = agg["net_amount_rate"]
+    return out
+
+
+def _mean_metric(sector_codes: list[str], metrics: dict[str, dict[str, float]], key: str) -> float | None:
+    vals: list[float] = []
+    for ts_code in sector_codes:
+        row = metrics.get(ts_code) or {}
+        value = float(row.get(key, float("nan")))
+        if np.isfinite(value):
+            vals.append(value)
+    return float(np.mean(vals)) if vals else None
+
+
+class SectorFeatureProvider:
+    """板块特征提供器（股票 -> 板块集合 -> 板块日行情聚合）。"""
+
+    def __init__(self, udm: IUnifiedDataManager, cache_root: Path | None = None):
+        self._udm = udm
+        self._cache_root = Path(cache_root) if cache_root is not None else _get_sector_feature_provider_cache_dir("default")
+        self._cache_root.mkdir(parents=True, exist_ok=True)
+        # Per-day caches
+        self._cached_day: str | None = None
+        self._stock_to_sectors: dict[str, list[str]] = {}
+        self._sector_metrics: dict[str, dict[str, float]] = {}
+        self._sector_type_map: dict[str, str] = {}
+        self._industry_moneyflow_metrics: dict[str, dict[str, float]] = {}
+        self._concept_moneyflow_metrics: dict[str, dict[str, float]] = {}
+        # Range caches (training/batch use)
+        self._range_start: str | None = None
+        self._range_end: str | None = None
+        self._range_member_date: str | None = None
+        self._member_df: pd.DataFrame | None = None
+        self._daily_df: pd.DataFrame | None = None
+        self._sector_index_df: pd.DataFrame | None = None
+        self._industry_moneyflow_df: pd.DataFrame | None = None
+        self._concept_moneyflow_df: pd.DataFrame | None = None
+        self._range_summary_frame: pd.DataFrame | None = None
+        self._range_summary_cache_path: Path | None = None
+        self._stock_feature_frame_mem_cache: dict[tuple[str, str, str, str], pd.DataFrame] = {}
+        # Facts-only diagnostics (not SSOT): record whether we had to fallback to the latest member snapshot.
+        # Rationale: THS_MEMBER is effectively "current membership" (historical membership may be unavailable),
+        # but training can request member_date<=as_of_date; if no <= snapshot exists, we must fail-open to avoid
+        # silently producing all-NaN sector features.
+        self._member_snapshot_fallback_used: bool = False
+        self._member_snapshot_earliest_anchor_used: bool = False
+        self._member_snapshot_effective_date: str | None = None
+        self._member_snapshot_requested_date: str | None = None
+
+    def _get_member_snapshot_dates(self) -> list[str]:
+        getter = getattr(self._udm, "get_sector_member_snapshot_dates", None)
+        if not callable(getter):
+            return []
+        try:
+            out = getter()
+        except Exception:
+            return []
+        if not isinstance(out, list):
+            return []
+        dates = [str(x).strip() for x in out if str(x).strip()]
+        return [d for d in dates if len(d) == 8 and d.isdigit()]
+
+    def _best_effective_snapshot_date(self, requested_date: str | None) -> str | None:
+        day = _normalize_yyyymmdd(requested_date)
+        dates = self._get_member_snapshot_dates()
+        if not dates:
+            return None
+        if not day:
+            return str(dates[-1])
+        eligible = [d for d in dates if d <= day]
+        if eligible:
+            return str(eligible[-1])
+        return None
+
+    def _load_member_snapshot_with_policy(self, requested_date: str | None) -> pd.DataFrame:
+        day = _normalize_yyyymmdd(requested_date)
+        self._member_snapshot_requested_date = day
+        self._member_snapshot_effective_date = self._best_effective_snapshot_date(day)
+        self._member_snapshot_fallback_used = False
+        self._member_snapshot_earliest_anchor_used = False
+
+        try:
+            member = self._udm.load_sector_member(date=day)
+        except Exception as exc:
+            logger.debug("load_sector_member failed: %s", exc)
+            member = pd.DataFrame()
+        if isinstance(member, pd.DataFrame) and not member.empty:
+            return member
+
+        dates = self._get_member_snapshot_dates()
+        earliest_date = str(dates[0]) if dates else None
+        if day and earliest_date and day < earliest_date:
+            loader = getattr(self._udm, "load_sector_member_earliest", None)
+            try:
+                anchored = loader() if callable(loader) else pd.DataFrame()
+            except Exception as exc:
+                logger.debug("load_sector_member_earliest failed: %s", exc)
+                anchored = pd.DataFrame()
+            if isinstance(anchored, pd.DataFrame) and not anchored.empty:
+                self._member_snapshot_earliest_anchor_used = True
+                self._member_snapshot_effective_date = earliest_date
+                return anchored
+
+        try:
+            latest = self._udm.load_sector_member(date=None)
+        except Exception as exc:
+            logger.debug("load_sector_member(latest) failed: %s", exc)
+            latest = pd.DataFrame()
+        if isinstance(latest, pd.DataFrame) and not latest.empty:
+            self._member_snapshot_fallback_used = True
+            self._member_snapshot_effective_date = str(dates[-1]) if dates else None
+            return latest
+        return pd.DataFrame()
+
+    def diagnostics(self) -> dict[str, Any]:
+        """仅用于诊断/证据输出，不作为 SSOT。
+
+        - member_snapshot_fallback_used：是否发生“取不到 <=member_date 的快照 -> 退化到最新快照”的 fail-open。
+        """
+        return {
+            "member_snapshot_fallback_used": bool(self._member_snapshot_fallback_used),
+            "member_snapshot_earliest_anchor_used": bool(self._member_snapshot_earliest_anchor_used),
+            "member_snapshot_requested_date": str(self._member_snapshot_requested_date or ""),
+            "member_snapshot_effective_date": str(self._member_snapshot_effective_date or ""),
+        }
+
+    def warmup_day(self, trade_date: str) -> None:
+        """预热某日缓存（可选，但建议在批量选股/训练前调用）。"""
+        day = _normalize_yyyymmdd(trade_date)
+        if not day:
+            return
+        if self._cached_day == day:
+            return
+
+        self._cached_day = day
+        self._stock_to_sectors = {}
+        self._sector_metrics = {}
+        self._sector_type_map = {}
+        self._industry_moneyflow_metrics = {}
+        self._concept_moneyflow_metrics = {}
+        member = self._load_member_snapshot_with_policy(day)
+
+        if not member.empty and {"con_code", "ts_code"}.issubset(set(member.columns)):
+            try:
+                m = member[["con_code", "ts_code"]].dropna().copy()
+                m["con_code"] = m["con_code"].astype(str)
+                m["ts_code"] = m["ts_code"].astype(str)
+                grouped = m.groupby("con_code")["ts_code"].apply(list)
+                self._stock_to_sectors = {str(k): [str(x) for x in v if str(x).strip()] for k, v in grouped.items()}
+            except Exception as exc:
+                logger.debug("warmup_day build stock_to_sectors failed: %s", exc)
+
+        try:
+            sector_index = self._udm.load_sector_index()
+        except Exception as exc:
+            logger.debug("warmup_day load_sector_index failed: %s", exc)
+            sector_index = pd.DataFrame()
+        self._sector_type_map = _build_sector_type_map(sector_index)
+
+        try:
+            daily = self._udm.load_sector_daily(start_date=day, end_date=day)
+        except Exception as exc:
+            logger.debug("warmup_day load_sector_daily failed: %s", exc)
+            daily = pd.DataFrame()
+
+        if not daily.empty and "ts_code" in daily.columns:
+            try:
+                df = daily.copy()
+                df["ts_code"] = df["ts_code"].astype(str)
+                pct_col = "pct_change" if "pct_change" in df.columns else None
+                to_col = "turnover_rate" if "turnover_rate" in df.columns else None
+                if pct_col:
+                    df[pct_col] = pd.to_numeric(df[pct_col], errors="coerce")
+                if to_col:
+                    df[to_col] = pd.to_numeric(df[to_col], errors="coerce")
+
+                # Use last row per ts_code (should be unique per day anyway).
+                last = df.dropna(subset=["ts_code"]).groupby("ts_code").tail(1)
+                for _, r in last.iterrows():
+                    ts = str(r.get("ts_code") or "").strip()
+                    if not ts:
+                        continue
+                    self._sector_metrics[ts] = {
+                        "pct_change": float(r[pct_col]) if pct_col and np.isfinite(r.get(pct_col, np.nan)) else float("nan"),
+                        "turnover_rate": float(r[to_col]) if to_col and np.isfinite(r.get(to_col, np.nan)) else float("nan"),
+                    }
+            except Exception as exc:
+                logger.debug("warmup_day build sector_metrics failed: %s", exc)
+
+        try:
+            load_ind = getattr(self._udm, "load_sector_moneyflow_ind", None)
+            ind_df = load_ind(start_date=day, end_date=day) if callable(load_ind) else pd.DataFrame()
+        except Exception as exc:
+            logger.debug("warmup_day load_sector_moneyflow_ind failed: %s", exc)
+            ind_df = pd.DataFrame()
+        self._industry_moneyflow_metrics = _build_moneyflow_metrics(_normalize_sector_moneyflow_df(ind_df))
+
+        try:
+            load_cnt = getattr(self._udm, "load_sector_moneyflow_cnt", None)
+            cnt_df = load_cnt(start_date=day, end_date=day) if callable(load_cnt) else pd.DataFrame()
+        except Exception as exc:
+            logger.debug("warmup_day load_sector_moneyflow_cnt failed: %s", exc)
+            cnt_df = pd.DataFrame()
+        self._concept_moneyflow_metrics = _build_moneyflow_metrics(_normalize_sector_moneyflow_df(cnt_df))
+
+    def prepare_range(self, *, start_date: str, end_date: str, member_date: str | None = None) -> None:
+        """为批量场景（训练/批量选股）预加载一个日期范围内的 member + daily。
+
+        语义约束：
+        - 只读本地 SSOT（ths_member + ths_daily），不触发隐式下载；
+        - member_date 用于选择成分股快照日期（默认用 end_date），属于“工程近似”，会写入上游 manifest。
+        """
+        start = _normalize_yyyymmdd(start_date)
+        end = _normalize_yyyymmdd(end_date)
+        md = _normalize_yyyymmdd(member_date) or end
+        if not start or not end or not md:
+            return
+        if (self._range_start, self._range_end, self._range_member_date) == (start, end, md):
+            return
+
+        self._range_start, self._range_end, self._range_member_date = start, end, md
+        self._member_df = None
+        self._daily_df = None
+        self._sector_index_df = None
+        self._industry_moneyflow_df = None
+        self._concept_moneyflow_df = None
+        self._range_summary_frame = None
+        self._stock_feature_frame_mem_cache = {}
+        self._range_summary_cache_path = _build_sector_feature_provider_cache_path(
+            kind="range_summary",
+            payload={
+                "start_date": str(start),
+                "end_date": str(end),
+                "member_date": str(md),
+            },
+            cache_root=self._cache_root / "range_summary",
+        )
+        cached_summary = _try_read_cached_frame(self._range_summary_cache_path)
+        if isinstance(cached_summary, pd.DataFrame) and not cached_summary.empty:
+            self._range_summary_frame = cached_summary
+        self._member_df = self._load_member_snapshot_with_policy(md)
+
+        try:
+            self._daily_df = self._udm.load_sector_daily(start_date=start, end_date=end)
+        except Exception as exc:
+            logger.debug("prepare_range load_sector_daily failed: %s", exc)
+            self._daily_df = pd.DataFrame()
+
+        try:
+            self._sector_index_df = self._udm.load_sector_index()
+        except Exception as exc:
+            logger.debug("prepare_range load_sector_index failed: %s", exc)
+            self._sector_index_df = pd.DataFrame()
+
+        try:
+            load_ind = getattr(self._udm, "load_sector_moneyflow_ind", None)
+            self._industry_moneyflow_df = load_ind(start_date=start, end_date=end) if callable(load_ind) else pd.DataFrame()
+        except Exception as exc:
+            logger.debug("prepare_range load_sector_moneyflow_ind failed: %s", exc)
+            self._industry_moneyflow_df = pd.DataFrame()
+
+        try:
+            load_cnt = getattr(self._udm, "load_sector_moneyflow_cnt", None)
+            self._concept_moneyflow_df = load_cnt(start_date=start, end_date=end) if callable(load_cnt) else pd.DataFrame()
+        except Exception as exc:
+            logger.debug("prepare_range load_sector_moneyflow_cnt failed: %s", exc)
+            self._concept_moneyflow_df = pd.DataFrame()
+
+        # Normalize common columns (best-effort; keep raw columns otherwise).
+        if isinstance(self._member_df, pd.DataFrame) and not self._member_df.empty:
+            for c in ("con_code", "ts_code"):
+                if c in self._member_df.columns:
+                    self._member_df[c] = self._member_df[c].astype(str)
+
+        if isinstance(self._daily_df, pd.DataFrame) and not self._daily_df.empty:
+            df = self._daily_df
+            if "ts_code" in df.columns:
+                df["ts_code"] = df["ts_code"].astype(str)
+            if "trade_date" in df.columns:
+                df["trade_date"] = df["trade_date"].astype(str)
+            if "pct_change" in df.columns:
+                df["pct_change"] = pd.to_numeric(df["pct_change"], errors="coerce")
+            if "turnover_rate" in df.columns:
+                df["turnover_rate"] = pd.to_numeric(df["turnover_rate"], errors="coerce")
+            self._daily_df = df
+        self._sector_type_map = _build_sector_type_map(self._sector_index_df)
+        self._industry_moneyflow_df = _normalize_sector_moneyflow_df(self._industry_moneyflow_df)
+        self._concept_moneyflow_df = _normalize_sector_moneyflow_df(self._concept_moneyflow_df)
+
+    def _get_or_build_range_summary_frame(self) -> pd.DataFrame:
+        if isinstance(self._range_summary_frame, pd.DataFrame) and not self._range_summary_frame.empty:
+            return self._range_summary_frame
+        cached = _try_read_cached_frame(self._range_summary_cache_path)
+        if isinstance(cached, pd.DataFrame) and not cached.empty:
+            self._range_summary_frame = cached
+            return cached
+        built = _build_sector_summary_frame(
+            daily_df=self._daily_df,
+            industry_moneyflow_df=self._industry_moneyflow_df,
+            concept_moneyflow_df=self._concept_moneyflow_df,
+        )
+        if isinstance(built, pd.DataFrame) and not built.empty:
+            self._range_summary_frame = built
+            _best_effort_write_cached_frame(self._range_summary_cache_path, built)
+            return built
+        self._range_summary_frame = pd.DataFrame()
+        return self._range_summary_frame
+
+    def _build_stock_feature_cache_path(
+        self,
+        *,
+        con_code: str,
+        start_date: str,
+        end_date: str,
+        member_date: str,
+    ) -> Path:
+        return _build_sector_feature_provider_cache_path(
+            kind="stock_feature_frame",
+            payload={
+                "con_code": str(con_code or "").strip(),
+                "start_date": str(start_date or "").strip(),
+                "end_date": str(end_date or "").strip(),
+                "member_date": str(member_date or "").strip(),
+            },
+            cache_root=self._cache_root / "stock_feature_frame",
+        )
+
+    def build_stock_sector_feature_frame(
+        self,
+        *,
+        con_code: str,
+        start_date: str,
+        end_date: str,
+        member_date: str | None = None,
+    ) -> pd.DataFrame:
+        """返回某股票在 [start_date, end_date] 的板块聚合特征（index=日期）。"""
+        start = _normalize_yyyymmdd(start_date)
+        end = _normalize_yyyymmdd(end_date)
+        md = _normalize_yyyymmdd(member_date) or end
+        code = str(con_code or "").strip()
+        if not start or not end or not md or not code:
+            return pd.DataFrame()
+
+        mem_key = (str(code), str(start), str(end), str(md))
+        cached_mem = self._stock_feature_frame_mem_cache.get(mem_key)
+        if isinstance(cached_mem, pd.DataFrame) and not cached_mem.empty:
+            return cached_mem.copy()
+
+        cache_path = self._build_stock_feature_cache_path(
+            con_code=code,
+            start_date=start,
+            end_date=end,
+            member_date=md,
+        )
+        cached_disk = _try_read_cached_frame(cache_path)
+        if isinstance(cached_disk, pd.DataFrame) and not cached_disk.empty:
+            try:
+                self._load_member_snapshot_with_policy(md)
+            except Exception:
+                pass
+            self._stock_feature_frame_mem_cache[mem_key] = cached_disk
+            return cached_disk.copy()
+
+        self.prepare_range(start_date=start, end_date=end, member_date=md)
+        member = self._member_df if isinstance(self._member_df, pd.DataFrame) else pd.DataFrame()
+        daily = self._daily_df if isinstance(self._daily_df, pd.DataFrame) else pd.DataFrame()
+        if member.empty or daily.empty:
+            return pd.DataFrame()
+
+        if not {"con_code", "ts_code"}.issubset(set(member.columns)):
+            return pd.DataFrame()
+        if not {"ts_code"}.issubset(set(daily.columns)):
+            return pd.DataFrame()
+
+        sectors = member.loc[member["con_code"] == code, "ts_code"].dropna().astype(str).tolist()
+        sectors = [s for s in sectors if str(s).strip()]
+        if not sectors:
+            return pd.DataFrame()
+
+        df = daily[daily["ts_code"].isin(sectors)].copy()
+        if df.empty:
+            return pd.DataFrame()
+
+        if "trade_date" in df.columns:
+            df["date"] = pd.to_datetime(df["trade_date"], errors="coerce")
+        elif "date" in df.columns:
+            df["date"] = pd.to_datetime(df["date"], errors="coerce")
+        else:
+            return pd.DataFrame()
+
+        df = df.dropna(subset=["date"])
+        if df.empty:
+            return pd.DataFrame()
+
+        cols = []
+        if "pct_change" in df.columns:
+            cols.append("pct_change")
+        if "turnover_rate" in df.columns:
+            cols.append("turnover_rate")
+        if not cols:
+            return pd.DataFrame()
+
+        agg = df.groupby("date")[cols].mean(numeric_only=True).sort_index()
+        out = pd.DataFrame(index=agg.index)
+        out["sector_pct_change"] = agg["pct_change"] if "pct_change" in agg.columns else np.nan
+        out["sector_turnover_rate"] = agg["turnover_rate"] if "turnover_rate" in agg.columns else np.nan
+        out["sector_count"] = float(len(sectors))
+
+        industry_sectors = [s for s in sectors if self._sector_type_map.get(s, "").upper() == "I"]
+        if not industry_sectors and isinstance(self._industry_moneyflow_df, pd.DataFrame) and not self._industry_moneyflow_df.empty:
+            available = set(self._industry_moneyflow_df["ts_code"].astype(str).tolist()) if "ts_code" in self._industry_moneyflow_df.columns else set()
+            industry_sectors = [s for s in sectors if s in available]
+        concept_sectors = [s for s in sectors if self._sector_type_map.get(s, "").upper() == "N"]
+        if not concept_sectors and isinstance(self._concept_moneyflow_df, pd.DataFrame) and not self._concept_moneyflow_df.empty:
+            available = set(self._concept_moneyflow_df["ts_code"].astype(str).tolist()) if "ts_code" in self._concept_moneyflow_df.columns else set()
+            concept_sectors = [s for s in sectors if s in available]
+
+        ind_feat = _aggregate_moneyflow_frame(self._industry_moneyflow_df, sector_codes=industry_sectors, prefix="industry")
+        if not ind_feat.empty:
+            out = out.join(ind_feat, how="left")
+        cnt_feat = _aggregate_moneyflow_frame(self._concept_moneyflow_df, sector_codes=concept_sectors, prefix="concept")
+        if not cnt_feat.empty:
+            out = out.join(cnt_feat, how="left")
+        summary_feat = self._get_or_build_range_summary_frame()
+        if not summary_feat.empty:
+            out = out.join(summary_feat, how="left")
+        self._stock_feature_frame_mem_cache[mem_key] = out.copy()
+        _best_effort_write_cached_frame(cache_path, out)
+        return out
+
+    def build_global_sector_summary_feature_frame(
+        self,
+        *,
+        start_date: str,
+        end_date: str,
+        member_date: str | None = None,
+    ) -> pd.DataFrame:
+        start = _normalize_yyyymmdd(start_date)
+        end = _normalize_yyyymmdd(end_date)
+        md = _normalize_yyyymmdd(member_date) or end
+        if not start or not end or not md:
+            return pd.DataFrame()
+        self.prepare_range(start_date=start, end_date=end, member_date=md)
+        out = self._get_or_build_range_summary_frame()
+        return out.copy() if isinstance(out, pd.DataFrame) and not out.empty else pd.DataFrame()
+
+    def attach_sector_features_to_stock_df(
+        self,
+        *,
+        stock_df: pd.DataFrame,
+        con_code: str,
+        member_date: str | None = None,
+    ) -> pd.DataFrame:
+        """把板块特征合并进个股 OHLCV DataFrame（不改变原 index；缺失则补 NaN/0）。"""
+        if stock_df is None or stock_df.empty:
+            return stock_df
+        if not isinstance(stock_df.index, pd.DatetimeIndex):
+            # Best-effort: try convert index to datetime.
+            try:
+                df0 = stock_df.copy()
+                df0.index = pd.to_datetime(df0.index, errors="coerce")
+                df0 = df0[~df0.index.isna()]
+                stock_df = df0
+            except Exception:
+                return stock_df
+
+        orig_index = stock_df.index
+        start = stock_df.index.min()
+        end = stock_df.index.max()
+        if pd.isna(start) or pd.isna(end):
+            return stock_df
+
+        start_s = pd.Timestamp(start).strftime("%Y%m%d")
+        end_s = pd.Timestamp(end).strftime("%Y%m%d")
+        feat = self.build_stock_sector_feature_frame(
+            con_code=str(con_code),
+            start_date=start_s,
+            end_date=end_s,
+            member_date=member_date or end_s,
+        )
+        df = stock_df.copy()
+        if feat is None or feat.empty:
+            # Ensure columns exist to stabilize observation schema.
+            for c in (
+                "sector_pct_change",
+                "sector_turnover_rate",
+                "industry_net_amount",
+                "industry_net_amount_rate",
+                "concept_net_amount",
+                "concept_net_amount_rate",
+                *SECTOR_SUMMARY_FEATURE_NAMES,
+            ):
+                if c not in df.columns:
+                    df[c] = float("nan")
+            if "sector_count" not in df.columns:
+                df["sector_count"] = 0.0
+            return df
+
+        # Align on date-only index to avoid time-of-day mismatch.
+        df_idx = df.index.normalize()
+        df = df.copy()
+        df.index = df_idx
+        feat2 = feat.copy()
+        feat2.index = pd.to_datetime(feat2.index, errors="coerce").normalize()
+        cols = [
+            "sector_pct_change",
+            "sector_turnover_rate",
+            "sector_count",
+            "industry_net_amount",
+            "industry_net_amount_rate",
+            "concept_net_amount",
+            "concept_net_amount_rate",
+            *list(SECTOR_SUMMARY_FEATURE_NAMES),
+        ]
+        join_cols = [c for c in cols if c in feat2.columns]
+        out = df.join(feat2[join_cols], how="left")
+        # Restore original index values to keep caller invariants.
+        try:
+            if len(out.index) == len(orig_index):
+                out.index = orig_index
+        except Exception:
+            pass
+        return out
+
+    def get_stock_sector_features(self, *, con_code: str, trade_date: str) -> StockSectorFeatures:
+        """获取某股票在某日的板块特征（best-effort，缺失则返回 None/0）。"""
+        day = _normalize_yyyymmdd(trade_date)
+        code = str(con_code or "").strip()
+        if not day or not code:
+            return StockSectorFeatures(sector_count=0, sector_pct_change=None, sector_turnover_rate=None)
+
+        if self._cached_day != day:
+            self.warmup_day(day)
+
+        sectors = self._stock_to_sectors.get(code) or []
+        sectors = [s for s in sectors if str(s).strip()]
+        if not sectors:
+            return StockSectorFeatures(sector_count=0, sector_pct_change=None, sector_turnover_rate=None)
+
+        pct_vals: list[float] = []
+        to_vals: list[float] = []
+        for ts in sectors:
+            m = self._sector_metrics.get(ts) or {}
+            p = float(m.get("pct_change", float("nan")))
+            t = float(m.get("turnover_rate", float("nan")))
+            if np.isfinite(p):
+                pct_vals.append(p)
+            if np.isfinite(t):
+                to_vals.append(t)
+
+        pct = float(np.mean(pct_vals)) if pct_vals else None
+        turnover = float(np.mean(to_vals)) if to_vals else None
+        industry_sectors = [s for s in sectors if self._sector_type_map.get(s, "").upper() == "I"]
+        if not industry_sectors:
+            industry_sectors = [s for s in sectors if s in self._industry_moneyflow_metrics]
+        concept_sectors = [s for s in sectors if self._sector_type_map.get(s, "").upper() == "N"]
+        if not concept_sectors:
+            concept_sectors = [s for s in sectors if s in self._concept_moneyflow_metrics]
+        return StockSectorFeatures(
+            sector_count=int(len(sectors)),
+            sector_pct_change=pct,
+            sector_turnover_rate=turnover,
+            industry_net_amount=_mean_metric(industry_sectors, self._industry_moneyflow_metrics, "net_amount"),
+            industry_net_amount_rate=_mean_metric(industry_sectors, self._industry_moneyflow_metrics, "net_amount_rate"),
+            concept_net_amount=_mean_metric(concept_sectors, self._concept_moneyflow_metrics, "net_amount"),
+            concept_net_amount_rate=_mean_metric(concept_sectors, self._concept_moneyflow_metrics, "net_amount_rate"),
+        )

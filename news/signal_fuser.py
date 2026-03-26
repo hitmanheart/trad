@@ -37,17 +37,13 @@ class SignalFuser:
     def _get_market_regime_auto(
         self,
         index_data: pd.DataFrame | None = None,
-        concept_data: pd.DataFrame | None = None,
         macro_data: pd.DataFrame | None = None,
-        industry_data: pd.DataFrame | None = None,
         fallback_regime: str = "choppy",
     ) -> str:
         """自动获取市场状态
         Args:
             index_data: 指数数据
-            concept_data: 概念板块数据
             macro_data: 宏观经济数据
-            industry_data: 行业数据
             fallback_regime: 默认市场状态
         Returns:
             str: 推断得出的市场状态
@@ -61,15 +57,18 @@ class SignalFuser:
             return fallback_regime
 
         try:
-            # 使用统一市场状态提供器获取状态
-            # 注意：需要根据MarketStateProvider 的实际接口来调整
-            market_state = self.market_state_provider.get_market_state(
+            # 使用统一市场状态提供器获取状态（返回新闻模块口径：trending/volatile/stable/no_data）。
+            s = self.market_state_provider.get_current_market_state(
                 index_data=index_data,
-                concept_data=concept_data,
                 macro_data=macro_data,
-                industry_data=industry_data,
+                use_cache=True,
             )
-            return market_state.regime
+            # 兼容旧配置：把 stable 映射为 choppy（人话：震荡市）。
+            if s == "stable":
+                return "choppy"
+            if s == "no_data":
+                return fallback_regime
+            return str(s)
         except Exception as e:
             logger.error(f"获取市场状态失败: {e}")
             return fallback_regime
@@ -143,17 +142,13 @@ class SignalFuser:
         news_signal: float,
         signal_type: str = "news",
         index_data: pd.DataFrame | None = None,
-        concept_data: pd.DataFrame | None = None,
         macro_data: pd.DataFrame | None = None,
-        industry_data: pd.DataFrame | None = None,
         fallback_regime: str = "choppy",
     ) -> dict[str, Any]:
         """自动融合信号，自动获取市场状态"""
         market_regime = self._get_market_regime_auto(
             index_data,
-            concept_data,
             macro_data,
-            industry_data,
             fallback_regime,
         )
         return self.fuse_signals(base_signal, news_signal, signal_type, market_regime)

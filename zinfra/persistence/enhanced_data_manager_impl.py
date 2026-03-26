@@ -56,9 +56,9 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         else:
             # 通过DI容器获取UnifiedDataManager实例
             try:
-                from zinfra.di.service_locator import try_get_service
+                from zinfra.di.bootstrap import get_container
 
-                resolved = try_get_service(UnifiedDataManager)
+                resolved = get_container().try_resolve(UnifiedDataManager)
                 self._enhanced_manager = resolved or UnifiedDataManager(**kwargs)
             except Exception as e:
                 self.logger.warning(f"通过DI容器获取UnifiedDataManager失败: {e}")
@@ -69,9 +69,9 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             self._cache_manager = cache_manager
         else:
             try:
-                from zinfra.di.service_locator import try_get_service
+                from zinfra.di.bootstrap import get_container
 
-                self._cache_manager = try_get_service(ICacheManager)
+                self._cache_manager = get_container().try_resolve(ICacheManager)
             except Exception as e:
                 self.logger.warning(f"通过DI容器获取缓存管理器失败: {e}")
                 self._cache_manager = None

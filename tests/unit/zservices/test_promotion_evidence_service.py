@@ -9,6 +9,22 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+def test_humanize_rejection_reason_category_labels_are_business_readable() -> None:
+    from zservices.trading.promotion_evidence_service import humanize_rejection_reason_category
+
+    assert humanize_rejection_reason_category("price_limit") == "涨跌停价格限制"
+    assert humanize_rejection_reason_category("t_plus_1") == "T+1 锁仓不可卖"
+    assert humanize_rejection_reason_category("cash") == "资金不足/现金受限"
+
+
+
+def test_describe_execution_sanity_scope_caption_distinguishes_window_execution_from_daily_plan() -> None:
+    from zservices.trading.promotion_evidence_service import describe_execution_sanity_scope_caption
+
+    text = describe_execution_sanity_scope_caption()
+    assert "离线评估窗口" in text
+    assert "交易计划事实" in text
+
 import pytest
 
 
@@ -17,17 +33,21 @@ def _write_json(path: Path, obj: dict) -> None:
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _mk_offline_eval_report(*, window_end: str, cand: float, eq: float, gov: float, ap: float | None = None) -> dict:
+def _mk_offline_eval_report(
+    *,
+    window_end: str,
+    cand: float,
+    eq: float,
+    gov: float,
+    evidence_mode: str | None = None,
+) -> dict:
     # Minimal shape required by PromotionEvidence (results + window_end).
     def _row() -> dict:
-        base = {
+        return {
             "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": eq}}},
             "candidate": {"metrics": {"success": True, "total_return": cand}},
             "candidate_governed": {"metrics": {"success": True, "total_return": gov}},
         }
-        if ap is not None:
-            base["candidate_autogen_preview"] = {"metrics": {"success": True, "total_return": float(ap)}}
-        return base
 
     out: dict = {
         "run_id": f"offline_eval_{window_end}",
@@ -35,9 +55,44 @@ def _mk_offline_eval_report(*, window_end: str, cand: float, eq: float, gov: flo
         "window_end": window_end,
         "results": {},
     }
+    if evidence_mode is not None:
+        out["inputs"] = {"evidence_mode": str(evidence_mode)}
     for h in (20, 60):
         out["results"][f"stable__{h}"] = _row()
         out["results"][f"trend__{h}"] = _row()
+    return out
+
+
+def _mk_opportunistic_held_add_compare_report(
+    *,
+    window_end: str,
+    cand: float,
+    eq: float,
+    exp: float,
+    horizon: int = 60,
+    current_drawdown: float = -0.06,
+    current_turnover: float = 0.18,
+    exp_drawdown: float = -0.07,
+    exp_turnover: float = 0.22,
+) -> dict:
+    out = _mk_offline_eval_report(window_end=window_end, cand=0.12, eq=0.10, gov=0.15)
+    out["results"][f"opportunistic__{int(horizon)}"] = {
+        "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": float(eq)}}},
+        "candidate": {
+            "metrics": {"success": True, "total_return": float(cand), "max_drawdown": float(current_drawdown)},
+            "execution_diagnostics": {
+                "orders": {"total": 12, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                "cost": {"turnover": float(current_turnover), "fees_total": 1.0, "slippage_cost_abs": 0.2},
+            },
+        },
+        "candidate_held_add_experiment": {
+            "metrics": {"success": True, "total_return": float(exp), "max_drawdown": float(exp_drawdown)},
+            "execution_diagnostics": {
+                "orders": {"total": 14, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                "cost": {"turnover": float(exp_turnover), "fees_total": 1.2, "slippage_cost_abs": 0.25},
+            },
+        },
+    }
     return out
 
 
@@ -110,7 +165,43 @@ def test_generate_promotion_evidence_smoke(tmp_path: Path, monkeypatch) -> None:
     assert any(getattr(it, "page_key", "") == "promotion_review" for it in pending)
 
 
-@pytest.mark.parametrize("decision", ["propose_keep_default", "propose_enforce_governed"])
+def test_backfill_evidence_is_not_sufficient_for_publish_recommendation(tmp_path: Path, monkeypatch) -> None:
+    """回填证据可用于加速积累，但不应单独触发“建议生产发布级纳入/enforce”。"""
+
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        _mk_offline_eval_report(
+            window_end="2026-01-10",
+            cand=0.12,
+            eq=0.10,
+            gov=0.15,
+            evidence_mode="backfill",
+        ),
+    )
+
+    # Provide ONLY backfill history to satisfy profitability gate, but publish readiness must remain false.
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(
+            hist_dir / f"{d}_offline_eval.json",
+            _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15, evidence_mode="backfill"),
+        )
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    rec = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+    assert rec.get("status") == "pending_review"
+    assert rec.get("publish_ready_real_weekly") is False
+    assert rec.get("decision") == "propose_keep_default"
+    assert rec.get("reason") == "insufficient_real_weekly_weeks_for_publish"
+
+
+@pytest.mark.parametrize("decision", ["propose_keep_default", "propose_governed"])
 def test_manual_review_ack_roundtrip(tmp_path: Path, monkeypatch, decision: str) -> None:
     from zui.services.manual_review_data_service import acknowledge, is_acknowledged
 
@@ -256,6 +347,43 @@ def test_paper_trading_feedback_plan_chain_gap_overrides_recommendation(tmp_path
     assert rec["reason"] == "paper_plan_chain_gap"
 
 
+def test_promotion_evidence_prefers_recent_60d_plan_coverage_for_paper_gate(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(offline_eval_last, _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15))
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    _write_json(
+        tmp_path / "runtime_data" / "paper_trading_feedback_last.json",
+        {
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "facts_only": True,
+            "status": "ok",
+            "paper": {"window_end": "2026-01-10", "paper_status": "ok", "reasons": []},
+            "summary": {
+                "plan_coverage_ratio": 0.5,
+                "plan_coverage_ratio_recent_60d": 1.0,
+                "portfolio_days": 60,
+            },
+            "metrics_basic": {"success": True, "total_return": 0.01, "max_drawdown": -0.20},
+        },
+    )
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    rec = out["recommendation"]
+    paper_gate = ((out.get("inputs") or {}).get("paper_trading_feedback") or {})
+    assert rec["decision"] != "propose_pause_and_investigate"
+    assert paper_gate.get("plan_coverage_ratio_source") == "recent_60d"
+    assert paper_gate.get("plan_coverage_ratio_used") == 1.0
+
+
 def test_paper_trading_feedback_missing_does_not_block_by_default(tmp_path: Path, monkeypatch) -> None:
     """回归保护：默认情况下 paper_trading_feedback 缺失不应阻断晋升建议（避免业务被卡住）。"""
 
@@ -322,7 +450,74 @@ def test_paper_trading_feedback_missing_blocks_when_enforced(tmp_path: Path, mon
     assert out["execution_sanity"]["by_trader"]["stable"]["reason"] != "rejected_count_too_high"
 
 
-def test_autogen_preview_recommendation_smoke(tmp_path: Path, monkeypatch) -> None:
+def test_promotion_evidence_does_not_recompute_metrics_from_portfolio_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """回归保护：PromotionEvidence 必须只读 offline_eval SSOT 的 metrics 字段。
+
+    即使 results 中包含 portfolio_history，也不应在此处“兜底重算 metrics”，否则会造成：
+    - 指标口径漂移（与 UnifiedTrainingEvaluator / PerformanceMetrics 不一致）
+    - 晋升建议被“隐式重算”污染（难以审计/复现）
+    """
+
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    # offline_eval_last：stable/trend 的 candidate metrics 故意缺失，但塞入“看起来很赚钱”的 portfolio_history。
+    # 如果未来有人在 PromotionEvidence 里从 portfolio_history 兜底重算 total_return，
+    # 这里就可能错误地把 governed 评为“显著优于 candidate”，从而给出 propose_enforce_governed。
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        {
+            "run_id": "abc",
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "window_end": "2026-01-10",
+            "results": {
+                "stable__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
+                    "candidate": {
+                        # Intentionally missing: "metrics"
+                        "portfolio_history": [100.0, 110.0, 130.0],
+                    },
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.40}},
+                },
+                "trend__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}},
+                    "candidate": {
+                        # Intentionally missing: "metrics"
+                        "portfolio_history": [100.0, 120.0, 160.0],
+                    },
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.30}},
+                },
+            },
+        },
+    )
+
+    # Provide minimal offline-eval history so "publish_ready_real_weekly" can be true if needed.
+    # (Gate must not be the reason we don't propose enforce.)
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    _write_json(
+        hist_dir / "2026-01-03_offline_eval.json",
+        _mk_offline_eval_report(window_end="2026-01-03", cand=0.12, eq=0.10, gov=0.15),
+    )
+
+    out = generate_promotion_evidence_report(
+        offline_eval_last_path=offline_eval_last,
+        preferred_horizon=60,
+        min_traders_with_governed=2,
+        profit_gate_min_weeks=1,
+        paper_feedback_enforce_missing=False,
+        write=False,
+    )
+    rec = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+    assert rec.get("status") == "insufficient_data"
+    assert rec.get("decision") == "no_action"
+    assert rec.get("reason") == "insufficient_governed_metrics"
+
+def test_promotion_evidence_emits_explorer_held_add_gate_defer_until_risk_baseline_ready(tmp_path: Path, monkeypatch) -> None:
     from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
 
     monkeypatch.chdir(tmp_path)
@@ -335,40 +530,591 @@ def test_autogen_preview_recommendation_smoke(tmp_path: Path, monkeypatch) -> No
             "run_id": "abc",
             "generated_at": "2026-01-11T00:00:00+00:00",
             "window_end": "2026-01-10",
+            "inputs": {
+                "trader_evidence_window_end": {
+                    "explorer": {"plan_summary": {"status": "success", "order_count": 3}}
+                }
+            },
             "results": {
+                "explorer__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.03}}},
+                    "candidate": {
+                        "metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.06},
+                        "execution_diagnostics": {
+                            "orders": {"total": 12, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.18, "fees_total": 1.0, "slippage_cost_abs": 0.2}
+                        }
+                    },
+                },
                 "stable__60": {
                     "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
                     "candidate": {"metrics": {"success": True, "total_return": 0.12}},
                     "candidate_governed": {"metrics": {"success": True, "total_return": 0.15}},
-                    "candidate_autogen_preview": {"metrics": {"success": True, "total_return": 0.20}},
                 },
                 "trend__60": {
                     "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}},
                     "candidate": {"metrics": {"success": True, "total_return": 0.06}},
                     "candidate_governed": {"metrics": {"success": True, "total_return": 0.09}},
-                    "candidate_autogen_preview": {"metrics": {"success": True, "total_return": 0.12}},
                 },
             },
         },
     )
 
-    # Provide offline-eval history to satisfy BOTH:
-    # - candidate profitability gate
-    # - autogen preview profitability gate
     hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
     for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
-        _write_json(
-            hist_dir / f"{d}_offline_eval.json",
-            _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15, ap=0.14),
-        )
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
 
-    out = generate_promotion_evidence_report(
-        offline_eval_last_path=offline_eval_last,
-        preferred_horizon=60,
-        min_traders_with_governed=2,
-        min_traders_with_autogen_preview=2,
-        write=False,
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
+    gate = out.get("explorer_held_add_gate") if isinstance(out.get("explorer_held_add_gate"), dict) else {}
+    assert gate.get("scope") == "explorer_held_add_c2"
+    assert gate.get("sample_gate_status") == "project_level_ready"
+    assert gate.get("risk_gate_status") == "baseline_compare_missing"
+    assert gate.get("gate_decision") == "defer"
+    assert gate.get("gate_headline") == "探索席位 当前可继续观察，不建议立即补 held_add"
+    assert gate.get("compare_summary") == "实验对照缺失：还没有 held_add 基线风险对照"
+    assert abs(float(gate.get("delta_vs_equal_weight") or 0.0) - 0.05) < 1e-12
+    assert abs(float(gate.get("current_window_max_drawdown") or 0.0) - (-0.06)) < 1e-12
+    assert abs(float(gate.get("current_window_turnover") or 0.0) - 0.18) < 1e-12
+
+
+
+def test_promotion_evidence_emits_explorer_held_add_gate_defer_when_compare_incomplete(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        {
+            "run_id": "abc",
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "window_end": "2026-01-10",
+            "inputs": {
+                "trader_evidence_window_end": {
+                    "explorer": {"plan_summary": {"status": "success", "order_count": 4}}
+                }
+            },
+            "results": {
+                "explorer__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.03}}},
+                    "candidate": {
+                        "metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.06},
+                        "execution_diagnostics": {
+                            "orders": {"total": 12, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.18, "fees_total": 1.0, "slippage_cost_abs": 0.2}
+                        }
+                    },
+                    "candidate_held_add_experiment": {
+                        "metrics": {"success": True, "total_return": 0.09},
+                        "execution_diagnostics": {
+                            "orders": {"total": 14, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"fees_total": 1.2, "slippage_cost_abs": 0.25}
+                        }
+                    },
+                },
+                "stable__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.12}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.15}},
+                },
+                "trend__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.06}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.09}},
+                },
+            },
+        },
     )
-    rec_ap = out.get("autogen_preview_recommendation") if isinstance(out.get("autogen_preview_recommendation"), dict) else {}
-    assert rec_ap.get("status") == "pending_review"
-    assert rec_ap.get("decision") == "propose_promote_autogen_preview"
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
+    gate = out.get("explorer_held_add_gate") if isinstance(out.get("explorer_held_add_gate"), dict) else {}
+    assert gate.get("scope") == "explorer_held_add_c2"
+    assert gate.get("sample_gate_status") == "project_level_ready"
+    assert gate.get("risk_gate_status") == "baseline_compare_incomplete"
+    assert gate.get("business_compare_status") == "compare_metrics_missing"
+    assert gate.get("experiment_metrics_status") == "incomplete"
+    assert gate.get("gate_decision") == "defer"
+    assert gate.get("gate_headline") == "探索席位 当前可继续观察，不建议立即补 held_add"
+    assert gate.get("compare_summary") == "实验对照未齐：缺收益/回撤/换手完整对照"
+    assert "对照指标还不完整" in str(gate.get("gate_claim_boundary") or "")
+    assert "收益/回撤/换手对照" in str(gate.get("gate_next_focus") or "")
+
+
+def test_promotion_evidence_emits_explorer_held_add_gate_pass_when_compare_ready(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        {
+            "run_id": "abc",
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "window_end": "2026-01-10",
+            "inputs": {
+                "trader_evidence_window_end": {
+                    "explorer": {"plan_summary": {"status": "success", "order_count": 4}}
+                }
+            },
+            "results": {
+                "explorer__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.03}}},
+                    "candidate": {
+                        "metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.06},
+                        "execution_diagnostics": {
+                            "orders": {"total": 12, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.18, "fees_total": 1.0, "slippage_cost_abs": 0.2}
+                        }
+                    },
+                    "candidate_held_add_experiment": {
+                        "metrics": {"success": True, "total_return": 0.09, "max_drawdown": -0.07},
+                        "execution_diagnostics": {
+                            "orders": {"total": 14, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.22, "fees_total": 1.2, "slippage_cost_abs": 0.25}
+                        }
+                    },
+                },
+                "stable__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.12}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.15}},
+                },
+                "trend__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.06}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.09}},
+                },
+            },
+        },
+    )
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
+    gate = out.get("explorer_held_add_gate") if isinstance(out.get("explorer_held_add_gate"), dict) else {}
+    assert gate.get("scope") == "explorer_held_add_c2"
+    assert gate.get("risk_gate_status") == "risk_within_limits"
+    assert gate.get("business_compare_status") == "better_or_equal"
+    assert gate.get("gate_decision") == "pass"
+    assert gate.get("gate_headline") == "探索席位 可进入最小 held_add 实验"
+    assert gate.get("compare_summary") == "实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%"
+    assert abs(float(gate.get("delta_vs_current_explorer") or 0.0) - 0.01) < 1e-12
+    assert abs(float(gate.get("max_drawdown_worsen") or 0.0) - 0.01) < 1e-12
+    assert abs(float(gate.get("turnover_worsen") or 0.0) - 0.04) < 1e-12
+
+
+
+
+def test_promotion_evidence_emits_opportunistic_held_add_gate_defer_when_project_windows_insufficient(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        {
+            "run_id": "abc",
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "window_end": "2026-01-10",
+            "inputs": {
+                "trader_evidence_window_end": {
+                    "opportunistic": {"plan_summary": {"status": "success", "order_count": 4}}
+                }
+            },
+            "results": {
+                "opportunistic__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.03}}},
+                    "candidate": {
+                        "metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.06},
+                        "execution_diagnostics": {
+                            "orders": {"total": 12, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.18, "fees_total": 1.0, "slippage_cost_abs": 0.2}
+                        }
+                    },
+                    "candidate_held_add_experiment": {
+                        "metrics": {"success": True, "total_return": 0.09, "max_drawdown": -0.07},
+                        "execution_diagnostics": {
+                            "orders": {"total": 14, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.22, "fees_total": 1.2, "slippage_cost_abs": 0.25}
+                        }
+                    },
+                },
+                "stable__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.12}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.15}},
+                },
+                "explorer__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.06}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.09}},
+                },
+            },
+        },
+    )
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    _write_json(hist_dir / "2026-01-06_offline_eval.json", _mk_offline_eval_report(window_end="2026-01-06", cand=0.12, eq=0.10, gov=0.15))
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
+    gate = out.get("opportunistic_held_add_gate") if isinstance(out.get("opportunistic_held_add_gate"), dict) else {}
+    assert gate.get("scope") == "opportunistic_held_add_c2"
+    assert gate.get("sample_gate_status") == "insufficient_project_windows"
+    assert gate.get("observed_project_real_weekly_windows") == 2
+    assert gate.get("required_windows") == 3
+    assert gate.get("gate_decision") == "defer"
+    assert gate.get("gate_reason") == "sample_gate_not_ready"
+
+
+def test_promotion_evidence_emits_opportunistic_held_add_gate_defer_when_project_horizon_insufficient(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        {
+            "run_id": "abc",
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "window_end": "2026-01-10",
+            "inputs": {
+                "trader_evidence_window_end": {
+                    "opportunistic": {"plan_summary": {"status": "success", "order_count": 4}}
+                }
+            },
+            "results": {
+                "opportunistic__20": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.02}}},
+                    "candidate": {
+                        "metrics": {"success": True, "total_return": 0.06, "max_drawdown": -0.05},
+                        "execution_diagnostics": {
+                            "orders": {"total": 10, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.16, "fees_total": 1.0, "slippage_cost_abs": 0.2}
+                        }
+                    },
+                    "candidate_held_add_experiment": {
+                        "metrics": {"success": True, "total_return": 0.07, "max_drawdown": -0.055},
+                        "execution_diagnostics": {
+                            "orders": {"total": 11, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.19, "fees_total": 1.1, "slippage_cost_abs": 0.22}
+                        }
+                    },
+                },
+                "stable__20": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.08}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.10}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.12}},
+                },
+                "explorer__20": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.04}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.05}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.06}},
+                },
+            },
+        },
+    )
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=20, write=False)
+    gate = out.get("opportunistic_held_add_gate") if isinstance(out.get("opportunistic_held_add_gate"), dict) else {}
+    assert gate.get("scope") == "opportunistic_held_add_c2"
+    assert gate.get("sample_gate_status") == "insufficient_project_horizon"
+    assert gate.get("observed_project_real_weekly_windows") == 3
+    assert gate.get("preferred_horizon") == 20
+    assert gate.get("required_trading_days") == 60
+    assert gate.get("gate_decision") == "defer"
+    assert gate.get("gate_reason") == "sample_gate_not_ready"
+
+
+def test_promotion_evidence_emits_opportunistic_held_add_gate_defer_when_project_compare_windows_insufficient(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        {
+            "run_id": "abc",
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "window_end": "2026-01-10",
+            "inputs": {
+                "trader_evidence_window_end": {
+                    "opportunistic": {"plan_summary": {"status": "success", "order_count": 4}}
+                }
+            },
+            "results": {
+                "opportunistic__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.03}}},
+                    "candidate": {
+                        "metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.06},
+                        "execution_diagnostics": {
+                            "orders": {"total": 12, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.18, "fees_total": 1.0, "slippage_cost_abs": 0.2}
+                        }
+                    },
+                    "candidate_held_add_experiment": {
+                        "metrics": {"success": True, "total_return": 0.09, "max_drawdown": -0.07},
+                        "execution_diagnostics": {
+                            "orders": {"total": 14, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.22, "fees_total": 1.2, "slippage_cost_abs": 0.25}
+                        }
+                    },
+                },
+                "stable__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.12}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.15}},
+                },
+                "explorer__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.06}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.09}},
+                },
+            },
+        },
+    )
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    _write_json(hist_dir / "2026-01-06_offline_eval.json", _mk_offline_eval_report(window_end="2026-01-06", cand=0.12, eq=0.10, gov=0.15))
+    _write_json(hist_dir / "2026-01-05_offline_eval.json", _mk_offline_eval_report(window_end="2026-01-05", cand=0.12, eq=0.10, gov=0.15))
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
+    gate = out.get("opportunistic_held_add_gate") if isinstance(out.get("opportunistic_held_add_gate"), dict) else {}
+    assert gate.get("sample_gate_status") == "project_level_ready"
+    assert gate.get("project_compare_status") == "insufficient_compare_windows"
+    assert gate.get("project_compare_ready_windows") == 1
+    assert gate.get("project_compare_positive_delta_windows") == 1
+    assert gate.get("gate_decision") == "defer"
+    assert gate.get("gate_reason") == "project_compare_not_ready"
+
+
+def test_promotion_evidence_emits_opportunistic_held_add_gate_defer_when_project_compare_positive_windows_insufficient(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        {
+            "run_id": "abc",
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "window_end": "2026-01-10",
+            "inputs": {
+                "trader_evidence_window_end": {
+                    "opportunistic": {"plan_summary": {"status": "success", "order_count": 4}}
+                }
+            },
+            "results": {
+                "opportunistic__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.03}}},
+                    "candidate": {
+                        "metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.06},
+                        "execution_diagnostics": {
+                            "orders": {"total": 12, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.18, "fees_total": 1.0, "slippage_cost_abs": 0.2}
+                        }
+                    },
+                    "candidate_held_add_experiment": {
+                        "metrics": {"success": True, "total_return": 0.09, "max_drawdown": -0.07},
+                        "execution_diagnostics": {
+                            "orders": {"total": 14, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.22, "fees_total": 1.2, "slippage_cost_abs": 0.25}
+                        }
+                    },
+                },
+                "stable__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.12}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.15}},
+                },
+                "explorer__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.06}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.09}},
+                },
+            },
+        },
+    )
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    _write_json(
+        hist_dir / "2026-01-06_offline_eval.json",
+        _mk_opportunistic_held_add_compare_report(window_end="2026-01-06", cand=0.01, eq=0.03, exp=0.02),
+    )
+    _write_json(
+        hist_dir / "2026-01-05_offline_eval.json",
+        _mk_opportunistic_held_add_compare_report(window_end="2026-01-05", cand=0.02, eq=0.02, exp=0.03),
+    )
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
+    gate = out.get("opportunistic_held_add_gate") if isinstance(out.get("opportunistic_held_add_gate"), dict) else {}
+    assert gate.get("sample_gate_status") == "project_level_ready"
+    assert gate.get("project_compare_status") == "insufficient_positive_windows"
+    assert gate.get("project_compare_ready_windows") == 3
+    assert gate.get("project_compare_positive_delta_windows") == 1
+    assert gate.get("gate_decision") == "defer"
+    assert gate.get("gate_reason") == "project_compare_not_ready"
+
+
+def test_promotion_evidence_emits_opportunistic_held_add_gate_pass_when_compare_ready(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        {
+            "run_id": "abc",
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "window_end": "2026-01-10",
+            "inputs": {
+                "trader_evidence_window_end": {
+                    "opportunistic": {"plan_summary": {"status": "success", "order_count": 4}}
+                }
+            },
+            "results": {
+                "opportunistic__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.03}}},
+                    "candidate": {
+                        "metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.06},
+                        "execution_diagnostics": {
+                            "orders": {"total": 12, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.18, "fees_total": 1.0, "slippage_cost_abs": 0.2}
+                        }
+                    },
+                    "candidate_held_add_experiment": {
+                        "metrics": {"success": True, "total_return": 0.09, "max_drawdown": -0.07},
+                        "execution_diagnostics": {
+                            "orders": {"total": 14, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.22, "fees_total": 1.2, "slippage_cost_abs": 0.25}
+                        }
+                    },
+                },
+                "stable__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.12}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.15}},
+                },
+                "explorer__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.06}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.09}},
+                },
+            },
+        },
+    )
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    _write_json(
+        hist_dir / "2026-01-06_offline_eval.json",
+        _mk_opportunistic_held_add_compare_report(window_end="2026-01-06", cand=0.07, eq=0.03, exp=0.08),
+    )
+    _write_json(
+        hist_dir / "2026-01-05_offline_eval.json",
+        _mk_opportunistic_held_add_compare_report(window_end="2026-01-05", cand=0.06, eq=0.02, exp=0.07),
+    )
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
+    gate = out.get("opportunistic_held_add_gate") if isinstance(out.get("opportunistic_held_add_gate"), dict) else {}
+    assert gate.get("scope") == "opportunistic_held_add_c2"
+    assert gate.get("sample_gate_status") == "project_level_ready"
+    assert gate.get("project_compare_status") == "ready"
+    assert gate.get("project_compare_ready_windows") == 3
+    assert gate.get("project_compare_positive_delta_windows") == 3
+    assert gate.get("risk_gate_status") == "risk_within_limits"
+    assert gate.get("business_compare_status") == "better_or_equal"
+    assert gate.get("gate_decision") == "pass"
+    assert gate.get("gate_headline") == "机会席位 可进入最小 held_add 实验"
+    assert gate.get("compare_summary") == "实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%"
+    assert abs(float(gate.get("delta_vs_current_trader") or 0.0) - 0.01) < 1e-12
+    assert abs(float(gate.get("max_drawdown_worsen") or 0.0) - 0.01) < 1e-12
+    assert abs(float(gate.get("turnover_worsen") or 0.0) - 0.04) < 1e-12
+
+def test_promotion_evidence_emits_trend_held_add_gate_pass_when_compare_ready(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        {
+            "run_id": "abc",
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "window_end": "2026-01-10",
+            "inputs": {
+                "trader_evidence_window_end": {
+                    "trend": {"plan_summary": {"status": "success", "order_count": 4}}
+                }
+            },
+            "results": {
+                "trend__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.03}}},
+                    "candidate": {
+                        "metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.06},
+                        "execution_diagnostics": {
+                            "orders": {"total": 12, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.18, "fees_total": 1.0, "slippage_cost_abs": 0.2}
+                        }
+                    },
+                    "candidate_held_add_experiment": {
+                        "metrics": {"success": True, "total_return": 0.09, "max_drawdown": -0.07},
+                        "execution_diagnostics": {
+                            "orders": {"total": 14, "rejected": 0, "cash_constrained_partial_fill": 0, "rejection_reasons": {}},
+                            "cost": {"turnover": 0.22, "fees_total": 1.2, "slippage_cost_abs": 0.25}
+                        }
+                    },
+                },
+                "stable__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.12}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.15}},
+                },
+                "explorer__60": {
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}},
+                    "candidate": {"metrics": {"success": True, "total_return": 0.06}},
+                    "candidate_governed": {"metrics": {"success": True, "total_return": 0.09}},
+                },
+            },
+        },
+    )
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
+    gate = out.get("trend_held_add_gate") if isinstance(out.get("trend_held_add_gate"), dict) else {}
+    assert gate.get("scope") == "trend_held_add_c2"
+    assert gate.get("risk_gate_status") == "risk_within_limits"
+    assert gate.get("business_compare_status") == "better_or_equal"
+    assert gate.get("gate_decision") == "pass"
+    assert gate.get("gate_headline") == "趋势席位 可进入最小 held_add 实验"
+    assert gate.get("compare_summary") == "实验收益=9.0% | 当前收益=8.0% | 回撤多1.0% | 换手多4.0%"
+    assert abs(float(gate.get("delta_vs_current_trader") or 0.0) - 0.01) < 1e-12
+    assert abs(float(gate.get("max_drawdown_worsen") or 0.0) - 0.01) < 1e-12
+    assert abs(float(gate.get("turnover_worsen") or 0.0) - 0.04) < 1e-12

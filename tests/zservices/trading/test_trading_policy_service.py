@@ -74,9 +74,63 @@ def test_policy_carry_forward_holdings_and_entry_threshold() -> None:
     assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) > 0.0
     assert float(adjusted.get('CCC', {}).get('target_position') or 0.0) == 0.0
     assert float(adjusted.get('DDD', {}).get('target_position') or 0.0) > 0.0
+    assert str((adjusted.get('CCC') or {}).get('policy_scope') or '') == 'global'
+    assert str((adjusted.get('CCC') or {}).get('override_reason') or '') == 'trading_policy_target_zeroed'
 
     bud = diag.get('budgets') if isinstance(diag.get('budgets'), dict) else {}
     assert float(bud.get('max_daily_turnover_buy') or 0.0) <= float(bud.get('max_daily_turnover_sell') or 0.0)
+
+
+def test_policy_entry_threshold_prefers_policy_entry_score_contract() -> None:
+    cfg = _Cfg()
+
+    portfolio = {
+        'cash': 100000.0,
+        'total_value': 100000.0,
+        'positions': {},  # no holdings => q20=0, entry_threshold=entry_delta_score
+        'market_data': {
+            'AAA': {'close': 10.0, 'last_price': 10.0},
+            'BBB': {'close': 10.0, 'last_price': 10.0},
+        },
+    }
+
+    # Both have tiny team_score (selection_score/raw_strength scale), but policy_entry_score is comparable ([0,1]).
+    signals = {
+        'AAA': {'target_position': 0.1, 'team_score': 0.002, 'policy_entry_score': 0.80},
+        'BBB': {'target_position': 0.1, 'team_score': 0.003, 'policy_entry_score': 0.01},
+    }
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'medium': {
+                'target_cash_ratio': 0.20,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.07,
+            }
+        },
+        'take_profit_ladder': [],
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'medium'},
+        portfolio=portfolio,
+        shares_by_symbol={},
+        cost_price_by_symbol={},
+        policy_config_override=policy_override,
+    )
+
+    assert diag.get('status') == 'success'
+    assert float(((diag.get('thresholds') or {}).get('entry_threshold_effective') or 0.0)) == 0.07
+
+    assert float(adjusted.get('AAA', {}).get('target_position') or 0.0) > 0.0
+    assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) == 0.0
 
 
 def test_policy_take_profit_ladder_reduces_target() -> None:
@@ -121,6 +175,8 @@ def test_policy_take_profit_ladder_reduces_target() -> None:
 
     tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
     assert tgt < 0.6
+    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
+    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_target_reduced'
 
 
 def test_policy_stop_loss_caps_to_mild_without_trend_evidence() -> None:
@@ -180,6 +236,8 @@ def test_policy_stop_loss_caps_to_mild_without_trend_evidence() -> None:
     # Loss is 10%, but without trend evidence we cap to "mild" (1/3 sell).
     tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
     assert abs(tgt - (0.5 * (1.0 - 1.0 / 3.0))) < 1e-6
+    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
+    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_target_reduced'
 
 
 def test_policy_stop_loss_allows_stronger_reduction_with_downtrend_evidence() -> None:
@@ -241,3 +299,34 @@ def test_policy_stop_loss_allows_stronger_reduction_with_downtrend_evidence() ->
     # With downtrend evidence, the 10% loss can trigger "medium" (1/2 sell).
     tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
     assert abs(tgt - (0.5 * (1.0 - 0.5))) < 1e-6
+
+
+def test_policy_preserves_trader_sell_as_seat_scope_when_target_unchanged() -> None:
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+    portfolio = {
+        'cash': 10000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.5},
+        'market_data': {'AAA': {'close': 9.0, 'last_price': 9.0}},
+    }
+    signals = {'AAA': {'target_position': 0.0, 'signal_action': 'sell', 'owner_trader': 'stable', 'seat_id': 'stable'}}
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {'low': {'target_cash_ratio': 0.10, 'max_daily_turnover_buy': 1.0, 'max_daily_turnover_sell': 1.0, 'entry_delta_score': 0.0}},
+        'take_profit_ladder': [],
+    }
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0},
+        policy_config_override=policy_override,
+    )
+    assert diag.get('status') == 'success'
+    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.0
+    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'

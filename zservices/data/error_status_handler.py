@@ -15,7 +15,7 @@ from datetime import datetime
 from typing import Any
 
 from share.types import DataType
-from trad_data.metadata.manager_factory import MetaManagerFactory
+from zservices.data.core.metadata_manager import MetadataManager
 
 # 导入统一的错误枚举定义
 from zcore.error_response import ErrorCategory, ErrorSeverity
@@ -53,6 +53,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
     def _initialize(self, **kwargs) -> None:
         """初始化错误状态处理服务"""
         # 不需要重新设置logger，UnifiedBaseManager已经提供了logger
+        self.metadata_manager = MetadataManager(metadata_root="trad_data/unified/metadata")
         self.logger.info("ERROR 状态处理服务初始化完成")
 
     def analyze_error_status(
@@ -170,14 +171,19 @@ class ErrorStatusHandler(UnifiedBaseManager):
         """
         errors = []
         try:
-            # 获取对应的数据管理器
-            manager = MetaManagerFactory.get_manager(data_type.value)
-            if manager is None:
-                self.logger.warning(f"未找到数据类型 {data_type.value} 的管理器")
-                return errors
-
-            # 获取文件状态信息
-            file_status = manager.get_file_count()
+            # SSOT-only：错误状态统计仅用于 UI/诊断；B2 后不再支持 legacy 扫描器。
+            file_status = 0
+            try:
+                meta_path = self.metadata_manager.metadata_root / f"{data_type.value.lower()}.meta.json"
+                if meta_path.exists():
+                    file_status = int(self.metadata_manager.get_file_count(data_type))
+                else:
+                    raise FileNotFoundError(str(meta_path))
+            except Exception as e:
+                self.logger.warning(
+                    f"[{trace_id}] SSOT 读取 file_count 失败: data_type={data_type.value}, error={e}"
+                )
+                file_status = 0
 
             # 分析文件状态中的错误
             # 这里简化处理，实际应该调用具体的检查方法

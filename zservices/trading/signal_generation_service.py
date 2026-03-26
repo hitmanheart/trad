@@ -122,6 +122,9 @@ def export_signals_dataframe_from_trading_plan(
                     "confidence": float(min(1.0, max(0.0, conf))),
                     "analysis_date": str(analysis_date),
                     "source_traders": item.get("source_traders"),
+                    "owner_trader": item.get("owner_trader"),
+                    "seat_id": item.get("seat_id"),
+                    "supporting_traders": item.get("supporting_traders"),
                 }
             )
 
@@ -135,6 +138,9 @@ def export_signals_dataframe_from_trading_plan(
             "confidence",
             "analysis_date",
             "source_traders",
+            "owner_trader",
+            "seat_id",
+            "supporting_traders",
         ]
     )
 

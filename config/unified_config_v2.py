@@ -254,7 +254,6 @@ class UnifiedConfig:
     data_quality: dict[str, Any] = field(default_factory=dict)
     minute_data: dict[str, Any] = field(default_factory=dict)
     canary_config: dict[str, Any] = field(default_factory=dict)
-    autogen_fitness_weights: dict[str, Any] = field(default_factory=dict)
     performance_db_config: dict[str, Any] = field(default_factory=dict)
     stock_pool: dict[str, Any] = field(default_factory=dict)
     fund_behavior: dict[str, Any] = field(default_factory=dict)
@@ -666,7 +665,6 @@ class UnifiedConfigManagerV2:
             data_quality=config_data.get("data_quality", {}),
             minute_data=config_data.get("minute_data", {}),
             canary_config=config_data.get("canary_config", {}),
-            autogen_fitness_weights=config_data.get("autogen_fitness_weights", {}),
             performance_db_config=config_data.get("performance_db_config", {}),
             stock_pool=config_data.get("stock_pool", {}),
             fund_behavior=config_data.get("fund_behavior", {}),
@@ -967,11 +965,99 @@ class UnifiedConfigManagerV2:
         return True
 
     def get_evolution_enhancement_config(self, section: str | None = None) -> dict[str, Any]:
-        """获取进化增强配置"""
+        """获取进化增强配置。
+
+        业务语义：进化增强属于“可选增强能力”，即便系统配置根目录被测试临时隔离/重置，
+        也不应导致调用方拿到空配置而出现大量“功能不可用/字段缺失”的连锁问题。
+
+        因此这里提供一个最小可运行的 defaults（与 `config/system/evolution_enhancement_config.yaml`
+        的默认语义保持一致）：
+        - visualization: 默认启用（仅影响展示层）
+        - zoned_evolution: 默认启用（增强型演化开关）
+        - parameter_optimization: 默认关闭（高成本可选能力）
+
+        当真实配置存在且非空时，以真实配置为准。
+        """
+
         base_config = self.get_value("evolution_enhancement", {})
+
+        # Keep defaults aligned with config/system/evolution_enhancement_config.yaml so that:
+        # - callers get a stable, minimally runnable config even when system config is missing/reset in tests;
+        # - reload_config() does not "grow" new keys compared to the initial call (deterministic contract).
+        defaults: dict[str, Any] = {
+            "visualization": {
+                "enabled": True,
+                "chart_config": {
+                    "default_height": 400,
+                    "color_palette": [
+                        "#1f77b4",
+                        "#ff7f0e",
+                        "#2ca02c",
+                        "#d62728",
+                        "#9467bd",
+                    ],
+                    "animation_duration": 500,
+                },
+                "cache_config": {"ttl_seconds": 30, "max_cache_size": 100},
+                "refresh_config": {
+                    "auto_refresh_enabled": True,
+                    "refresh_interval_seconds": 30,
+                },
+            },
+            "zoned_evolution": {
+                "enabled": True,
+                "market_environment": {
+                    "bull_market_threshold": 0.05,
+                    "bear_market_threshold": -0.05,
+                    "volatility_threshold": 0.02,
+                    "window_size": 20,
+                },
+                "parallel_execution": {
+                    "enabled": True,
+                    "max_workers": 4,
+                    "timeout_seconds": 3600,
+                },
+            },
+            "parameter_optimization": {
+                "enabled": False,
+                "default_config": {
+                    "population_size": 50,
+                    "generations": 100,
+                    "mutation_rate": 0.1,
+                    "crossover_rate": 0.8,
+                    "elite_ratio": 0.1,
+                    "early_stopping_patience": 20,
+                },
+                "reward_mechanism": {
+                    "default_weights": {
+                        "sharpe_ratio": 0.4,
+                        "max_drawdown": 0.3,
+                        "win_rate": 0.3,
+                    }
+                },
+            },
+        }
+
+        def _deep_merge(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+            out: dict[str, Any] = dict(a)
+            for k, v in (b or {}).items():
+                if isinstance(v, dict) and isinstance(out.get(k), dict):
+                    out[k] = _deep_merge(out[k], v)  # type: ignore[arg-type]
+                else:
+                    out[k] = v
+            return out
+
+        effective = (
+            _deep_merge(defaults, base_config)
+            if isinstance(base_config, dict) and base_config
+            else defaults
+        )
+
         if section:
-            return base_config.get(section, {})
-        return base_config
+            if not isinstance(effective, dict):
+                return {}
+            return effective.get(section, {})
+        return effective if isinstance(effective, dict) else {}
 
     def validate_evolution_enhancement_config(self) -> bool:
         """验证进化增强配置"""
@@ -1119,7 +1205,6 @@ class UnifiedConfigManagerV2:
             "data_quality": self._config.data_quality,
             "minute_data": self._config.minute_data,
             "canary_config": self._config.canary_config,
-            "autogen_fitness_weights": self._config.autogen_fitness_weights,
             "performance_db_config": self._config.performance_db_config,
             "stock_pool": self._config.stock_pool,
             "fund_behavior": self._config.fund_behavior,

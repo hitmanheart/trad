@@ -13,12 +13,13 @@ from enum import Enum
 from typing import Any
 
 from config.data_validation_config import get_validation_config
-from trad_data.metadata.manager_factory import MetaManagerFactory
+from zservices.data.core.metadata_manager import MetadataManager
 from zinfra.base.audit import generate_trace_id
 from zservices.data.gap_analysis_service import get_gap_analysis_service
 
 # 向后兼容导入
 from share.types import DataStatusLevel
+from share.types import DataType
 
 
 @dataclass
@@ -200,6 +201,8 @@ class UnifiedDataStatusService:
         self.logger = logging.getLogger(__name__)
         # 使用传入的GapAnalysisService或获取单例实例
         self.gap_analysis_service = gap_analysis_service or get_gap_analysis_service()
+        # Read-side SSOT: unified metadata only（B2：不再支持 legacy 扫描器）。
+        self.metadata_manager = MetadataManager(metadata_root="trad_data/unified/metadata")
         # 使用统一缓存策略管理器
         try:
             from zinfra.web_performance.unified_cache_engine.cache_strategy_manager import (
@@ -215,6 +218,24 @@ class UnifiedDataStatusService:
         except Exception:
             self.cache_manager = None
         self.logger.info("统一数据状态服务初始化完成")
+
+    def _get_file_count_and_latest_date(
+        self,
+        *,
+        data_type_str: str,
+        trace_id: str,
+    ) -> tuple[int, Any]:
+        """SSOT-only：返回 file_count 与 latest_date（用于状态页/诊断，不参与业务语义）。"""
+        try:
+            dt = DataType.from_string(str(data_type_str))
+            meta_path = self.metadata_manager.metadata_root / f"{dt.value.lower()}.meta.json"
+            if meta_path.exists():
+                return self.metadata_manager.get_file_count(dt), self.metadata_manager.get_latest_data_date(dt)
+        except Exception as e:
+            self.logger.warning(
+                f"[{trace_id}] SSOT 读取 file_count/latest_date 失败: data_type={data_type_str}, error={e}"
+            )
+        return 0, None
 
     def analyze_data_status_and_gaps(
         self,
@@ -696,13 +717,14 @@ class UnifiedDataStatusService:
             Dict 包含is_valid和message字段
         """
         try:
-            # 使用MetaManagerFactory获取对应的管理器
-            manager = MetaManagerFactory.get_manager(data_type)
-            if not manager:
-                return {"is_valid": False, "message": f"无法获取{data_type}数据管理器"}
-
-            # 检查文件状态数据覆盖率
-            file_count = manager.get_file_count()
+            # 检查文件状态数据覆盖率（优先 unified metadata SSOT）
+            trace_id = generate_trace_id()
+            file_count, latest_date = self._get_file_count_and_latest_date(
+                data_type_str=data_type,
+                trace_id=trace_id,
+            )
+            if file_count <= 0:
+                return {"is_valid": False, "message": f"{data_type} 没有数据文件"}
             expected_count = len(symbols)
             coverage_ratio = file_count / expected_count if expected_count > 0 else 0
 
@@ -718,7 +740,6 @@ class UnifiedDataStatusService:
                 }
 
             # 检查数据新鲜度
-            latest_date = manager.get_latest_data_date()
             if latest_date:
                 from datetime import date as _date, datetime as _datetime
                 days_old: int | None
@@ -743,32 +764,22 @@ class UnifiedDataStatusService:
     def _quick_status_check(self, symbols: list[str], data_type: str) -> DataStatusInfo:
         """快速状态检查（不进行完整缺口分析）"""
         try:
-            # 使用MetaManagerFactory获取对应的管理器
-            manager = MetaManagerFactory.get_manager(data_type)
-            if not manager:
+            trace_id = generate_trace_id()
+            file_count, latest_date = self._get_file_count_and_latest_date(
+                data_type_str=data_type,
+                trace_id=trace_id,
+            )
+            if file_count <= 0:
                 return DataStatusInfo(
                     status_level=DataStatusLevel.ERROR,
-                    message=f"无法获取{data_type}数据管理器",
+                    message=f"{data_type} 没有找到数据文件",
                     total_symbols=len(symbols),
                     last_check_time=datetime.now(),
                 )
-
-            # 获取文件数量
-            file_count = manager.get_file_count()
             expected_count = len(symbols)
 
-            # 获取最新日期
-            latest_date = manager.get_latest_data_date()
-
             # 检查文件状态数量
-            if file_count == 0:
-                return DataStatusInfo(
-                    status_level=DataStatusLevel.ERROR,
-                    message="没有找到数据文件",
-                    total_symbols=len(symbols),
-                    last_check_time=datetime.now(),
-                )
-            elif file_count < expected_count * 0.8:  # 少于80%认为有问题
+            if file_count < expected_count * 0.8:  # 少于80%认为有问题
                 return DataStatusInfo(
                     status_level=DataStatusLevel.ERROR,
                     message=f"数据文件不完整，期望{expected_count}个，实际{file_count}个",
@@ -827,10 +838,12 @@ class UnifiedDataStatusService:
             文件数量
         """
         try:
-            # 使用MetaManagerFactory获取对应的管理器
-            manager = MetaManagerFactory.get_manager(data_type)
-            if manager:
-                return manager.get_file_count()
+            trace_id = generate_trace_id()
+            file_count, _ = self._get_file_count_and_latest_date(
+                data_type_str=data_type,
+                trace_id=trace_id,
+            )
+            return int(file_count)
         except Exception as e:
             self.logger.warning(f"获取{data_type}文件数量失败: {e}")
         return 0
@@ -845,12 +858,13 @@ class UnifiedDataStatusService:
             最新日期字符串或None
         """
         try:
-            # 使用MetaManagerFactory获取对应的管理器
-            manager = MetaManagerFactory.get_manager(data_type)
-            if manager:
-                latest_date = manager.get_latest_data_date()
-                if latest_date:
-                    return latest_date.strftime("%Y-%m-%d") if hasattr(latest_date, 'strftime') else str(latest_date)
+            trace_id = generate_trace_id()
+            _, latest_date = self._get_file_count_and_latest_date(
+                data_type_str=data_type,
+                trace_id=trace_id,
+            )
+            if latest_date:
+                return latest_date.strftime("%Y-%m-%d") if hasattr(latest_date, "strftime") else str(latest_date)
         except Exception as e:
             self.logger.warning(f"获取{data_type}最新日期失败: {e}")
         return None

@@ -36,10 +36,13 @@ class ModelVersion:
     model_size_mb: float
     description: str = ""
     tags: list[str] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self):
         if self.tags is None:
             self.tags = []
+        if self.metadata is None:
+            self.metadata = {}
 
 
 @dataclass

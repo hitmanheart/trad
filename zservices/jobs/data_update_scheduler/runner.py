@@ -29,6 +29,7 @@ def start_task_execution(scheduler, task) -> None:
     task.status = scheduler.TaskStatus.RUNNING
     task.started_at = datetime.datetime.now()
     scheduler.running_tasks[task.task_id] = task
+    scheduler._persist_task_history(task)
     scheduler.executor.submit(execute_task, scheduler, task)
 
 
@@ -143,9 +144,18 @@ def _retry_task(scheduler, task) -> None:
         task.error_message = None
         enqueue_task(scheduler, task)
         scheduler.logger.info(f"任务已重新入队: {task.task_id}")
+    scheduler._persist_task_history(task)
 
 
 def _process_dependent_tasks(scheduler, task) -> None:
+    # Allow upstream tasks to explicitly abort downstream execution (e.g. daily_workflow
+    # data_collection on non-trading days). This prevents noisy failures and SSOT pollution.
+    try:
+        md = getattr(task, "metadata", None) or {}
+        if isinstance(md, dict) and bool(md.get("skip_downstream")):
+            return
+    except Exception:
+        pass
     for dependent_task_id in task.dependent_tasks:
         dependent_task = scheduler.pending_workflow_tasks.get(dependent_task_id)
         if dependent_task and _are_dependencies_met(scheduler, dependent_task):

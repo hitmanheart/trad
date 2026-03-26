@@ -115,8 +115,6 @@ def _refresh_metadata_for_downloaded_types(
     download_details: dict[str, Any],
     trace_id: str,
 ) -> None:
-    from trad_data.metadata.manager_factory import MetaManagerFactory
-
     downloaded_types = [
         dt
         for dt, details in download_details.items()
@@ -126,47 +124,26 @@ def _refresh_metadata_for_downloaded_types(
         logger.info("[%s] 无成功下载的数据，跳过元数据刷新", trace_id)
         return
 
-    logger.info("[%s] 需要刷新元数据的数据类型: %s", trace_id, ", ".join(downloaded_types))
+    logger.info("[%s] 成功下载的数据类型: %s", trace_id, ", ".join(downloaded_types))
 
-    for data_type_str in downloaded_types:
-        normalized_type = _normalize_metadata_type(data_type_str)
-        try:
-            manager = MetaManagerFactory.get_manager(normalized_type)
-            if manager is None:
-                logger.warning("[%s] 未找到 %s 的元数据管理器，跳过", trace_id, data_type_str)
-                continue
-
-            logger.info("[%s] 正在刷新 %s 元数据...", trace_id, data_type_str)
-            manager.refresh_cache()
-            manager.export_metadata()
-
-            audit_logger.log(
-                action=AuditAction.EXECUTE,
-                resource=f"metadata/{normalized_type}",
-                level=AuditLevel.INFO,
-                details={
-                    "event": "metadata_refreshed",
-                    "data_type": data_type_str,
-                    "trace_id": trace_id,
-                },
-            )
-            logger.info("[%s] ✅ %s 元数据已更新", trace_id, data_type_str)
-
-        except Exception as exc:
-            logger.error("[%s] 刷新 %s 元数据失败: %s", trace_id, data_type_str, exc, exc_info=True)
-            audit_logger.log(
-                action=AuditAction.EXECUTE,
-                resource=f"metadata/{data_type_str}",
-                level=AuditLevel.ERROR,
-                details={
-                    "event": "metadata_refresh_failed",
-                    "data_type": data_type_str,
-                    "error": str(exc),
-                    "trace_id": trace_id,
-                },
-            )
-
-    logger.info("[%s] 元数据刷新完成，共处理 %d 种数据类型", trace_id, len(downloaded_types))
+    # B2：legacy 元数据扫描器退役。
+    # 元数据 SSOT 由 UnifiedDataDownloadCore 在下载完成时增量写入 `unified/metadata/*.meta.json`。
+    audit_logger.log(
+        action=AuditAction.EXECUTE,
+        resource="metadata/ssot",
+        level=AuditLevel.INFO,
+        details={
+            "event": "metadata_ssot_refresh_noop",
+            "downloaded_types": list(downloaded_types),
+            "trace_id": trace_id,
+            "note": "legacy scanner retired; SSOT updated by UnifiedDataDownloadCore",
+        },
+    )
+    logger.info(
+        "[%s] 元数据刷新：SSOT-only（legacy 已退役）。如怀疑索引不一致，可运行 recent check/backfill 工具。",
+        trace_id,
+    )
+    return
 
 
 def execute_daily_data_update(

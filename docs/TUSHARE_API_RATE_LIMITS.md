@@ -169,7 +169,31 @@ _GLOBAL_CALL_INTERVAL = 60 / 480  # 0.125秒
 
 ---
 
-## 四、后续优化建议
+## 四、重试策略（2026-02-11 更新）
+
+### 可重试错误类型
+除频率限制（`每分钟最多访问`、`429`）外，以下错误也会自动重试：
+- HTTP 超时（`timed out`、`timeout`）
+- 连接错误（`ConnectionError`、`connection reset`）
+
+### 重试参数
+- 最大重试次数：3
+- 退避策略：指数退避 + 确定性抖动
+- 基础延迟：20s，最大延迟：120s
+
+### 覆盖范围
+| 模块 | 方法 | 重试范围 |
+|------|------|----------|
+| `tushare_download_handler.py` | `_download_by_trade_date` | 频率限制 + 超时 + 连接错误 |
+| `tushare_loader.py` | `_handle_rate_limit_error` | 频率限制 + 超时 + 连接错误 |
+| `tushare_loader_stock.py` | `_should_retry` | 频率限制 + 超时 + 连接错误 |
+
+### 幂等性保证
+数据落盘采用覆盖写入（date snapshot 整文件 `to_csv`，per-symbol store 先删同日旧行再 concat），重试不会产生重复数据。
+
+---
+
+## 五、后续优化建议
 
 1. **监控实际调用情况**
    - 记录每个接口的调用频率

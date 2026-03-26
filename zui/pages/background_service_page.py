@@ -22,6 +22,16 @@ from zui.services.system_tools_data_service import (
 logger = get_logger(__name__)
 
 
+def get_service_manager():
+    """UI 侧仅做“可用性探测/只读展示”的入口。
+
+    测试会 monkeypatch 该函数来模拟 manager 不可用场景。
+    """
+    from zservices.services.background_service_manager import get_service_manager as _get
+
+    return _get()
+
+
 class BackgroundServicePage(BasePage):
     """后台服务管理页面（真实状态优先）。"""
 
@@ -45,9 +55,7 @@ class BackgroundServicePage(BasePage):
 
         # 约束：本页只展示真实状态（SSOT/探活）；不提供“启动/停止/重启”等操作按钮，
         # 避免对 docker 容器/调度器产生“可控幻觉”。
-        tab_status, tab_system, tab_logs = st.tabs(
-            ["🔍 状态", "🖥️ 系统资源", "📄 日志"],
-        )
+        tab_status, tab_system, tab_logs = st.tabs(["🔍 状态", "💾 磁盘(/app)", "📄 日志"])
 
         with tab_status:
             self._render_status_tab()
@@ -86,28 +94,36 @@ class BackgroundServicePage(BasePage):
             st.rerun()
 
     def _render_system_tab(self) -> None:
-        st.subheader("🖥️ 系统资源（实时快照）")
+        st.subheader("💾 磁盘(/app)（实时快照）")
 
         snap = get_system_resource_snapshot(disk_path="/app")
         st.caption(f"采集时间（UTC）：{snap.collected_at.replace(microsecond=0).isoformat()}")
 
-        metrics = []
-        metrics.append({"label": "CPU(%)", "value": snap.cpu_percent if snap.cpu_percent is not None else "N/A"})
-        metrics.append({"label": "内存(%)", "value": snap.memory_percent if snap.memory_percent is not None else "N/A"})
-        metrics.append({"label": "LoadAvg(1/5/15)", "value": "N/A" if snap.loadavg_1 is None else f"{snap.loadavg_1:.2f}/{snap.loadavg_5:.2f}/{snap.loadavg_15:.2f}"})
         if snap.disk_total_bytes is not None and snap.disk_used_bytes is not None:
             used_gb = snap.disk_used_bytes / (1024**3)
             total_gb = snap.disk_total_bytes / (1024**3)
-            metrics.append({"label": "磁盘(/app)", "value": f"{used_gb:.2f}GB / {total_gb:.2f}GB"})
+            disk_value = f"{used_gb:.2f}GB / {total_gb:.2f}GB"
         else:
-            metrics.append({"label": "磁盘(/app)", "value": "N/A"})
+            disk_value = "N/A"
 
-        cols = st.columns(4)
-        for i, m in enumerate(metrics):
-            with cols[i % 4]:
-                st.metric(m["label"], str(m["value"]))
+        st.metric("磁盘(/app)", str(disk_value))
 
         st.info("说明：这里只展示可从系统实时采集到的指标；不展示任何随机/模拟曲线。")
+
+    def _render_ops_tab(self) -> None:
+        """运维操作（只读）。
+
+        语义：不提供“启动/停止/重启”按钮，避免产生可控幻觉；仅做依赖可用性提示。
+        """
+        st.subheader("🛠️ 运维操作（只读）")
+        try:
+            _ = get_service_manager()
+        except Exception as e:
+            st.error(f"服务管理器不可用: {e!s}")
+            st.caption("提示：请先确认 scheduler / docker 服务已启动，或检查 DI/注册流程。")
+            return
+
+        st.info("说明：本页不提供启停按钮，请使用 scheduler 或 docker compose 管理进程。")
 
     def _render_logs_tab(self) -> None:
         st.subheader("📄 日志（只读）")

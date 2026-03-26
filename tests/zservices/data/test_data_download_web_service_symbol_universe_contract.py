@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import pathlib
 import sys
 import types
+from pathlib import Path
 
-import pathlib
+import pandas as pd
 
+import trad_data.stock_pool_factory as stock_pool_factory_mod
 from share.types import DataType
+from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.data_download_web_service import DataDownloadWebService
 
 
@@ -13,16 +17,12 @@ def _empty_glob(self: pathlib.Path, _pattern: str):
     return []
 
 
-def test_resolve_symbols_failfast_when_universe_unavailable(monkeypatch) -> None:
+def test_resolve_symbols_failfast_when_universe_unavailable(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS", raising=False)
     monkeypatch.setattr(pathlib.Path, "glob", _empty_glob, raising=True)
 
-    dummy_factory_mod = types.SimpleNamespace(
-        MetaManagerFactory=types.SimpleNamespace(get_manager=lambda *_a, **_k: None)
-    )
-    monkeypatch.setitem(sys.modules, "trad_data.metadata.manager_factory", dummy_factory_mod)
-
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
     snapshot_first = {DataType.STOCK, DataType.STOCK_FUNDAMENTAL, DataType.SHARE_CAPITAL}
 
     # A symbol_based type that is not snapshot-first and not global/date based.
@@ -33,16 +33,12 @@ def test_resolve_symbols_failfast_when_universe_unavailable(monkeypatch) -> None
     assert out is None
 
 
-def test_resolve_symbols_allows_placeholder_when_enabled(monkeypatch) -> None:
+def test_resolve_symbols_allows_placeholder_when_enabled(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS", "1")
     monkeypatch.setattr(pathlib.Path, "glob", _empty_glob, raising=True)
 
-    dummy_factory_mod = types.SimpleNamespace(
-        MetaManagerFactory=types.SimpleNamespace(get_manager=lambda *_a, **_k: None)
-    )
-    monkeypatch.setitem(sys.modules, "trad_data.metadata.manager_factory", dummy_factory_mod)
-
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
     snapshot_first = {DataType.STOCK, DataType.STOCK_FUNDAMENTAL, DataType.SHARE_CAPITAL}
 
     out = svc._resolve_symbols_for_data_type(
@@ -50,3 +46,288 @@ def test_resolve_symbols_allows_placeholder_when_enabled(monkeypatch) -> None:
         snapshot_first_types=snapshot_first,
     )
     assert out == ["000001.SZ"]
+
+
+def test_resolve_symbols_for_cyq_perf_uses_base_stock_pool(monkeypatch) -> None:
+    monkeypatch.setattr(
+        DataDownloadWebService,
+        "_load_base_stock_pool_symbols",
+        staticmethod(lambda: ["000001.SZ", "000002.SZ"]),
+    )
+
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.metadata_manager = None
+    snapshot_first = {DataType.STOCK, DataType.STOCK_FUNDAMENTAL, DataType.SHARE_CAPITAL}
+
+    out = svc._resolve_symbols_for_data_type(
+        DataType.CYQ_PERF,
+        snapshot_first_types=snapshot_first,
+    )
+    assert out == ["000001.SZ", "000002.SZ"]
+
+
+class _DummyCalendar:
+    def is_trading_day(self, day: str) -> bool:  # noqa: ARG002 - stub
+        return True
+
+
+class _DummyStatusManager:
+    def start_daily_update(self, *, date: str, trigger_type: str, data_types):  # noqa: ARG002 - stub
+        return "task-1"
+
+    def record_download_attempt(self, **kwargs):  # noqa: D401, ANN003 - stub
+        return None
+
+    def update_daily_progress(self, *args, **kwargs):  # noqa: ANN002, ANN003 - stub
+        return None
+
+    def complete_daily_update(self, *args, **kwargs):  # noqa: ANN002, ANN003 - stub
+        return None
+
+
+class _DummyStatus:
+    def __init__(self, value: str):
+        self.value = value
+
+
+class _DummyResult:
+    def __init__(self):
+        self.status = _DummyStatus("completed")
+        self.metadata = {"record_count": 3}
+
+
+class _DummyCore:
+    def __init__(self):
+        self.calls: list[tuple[str, str]] = []
+
+    def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool):  # noqa: ARG002 - stub
+        self.calls.append((data_type.value, trade_date))
+        return _DummyResult()
+
+
+class _DummyService:
+    def __init__(self, core: _DummyCore):
+        self.core = core
+
+
+class _DummyFacade:
+    def __init__(self, core: _DummyCore):
+        self.service = _DummyService(core)
+
+
+def test_download_single_day_treats_d_stage_sector_moneyflow_as_snapshot_first(monkeypatch) -> None:
+    raw_cov_mod = types.SimpleNamespace(
+        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
+        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
+            "status": "success",
+            "summary": {"missing_required_total": 0},
+        },
+    )
+    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+
+    core = _DummyCore()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = _DummyStatusManager()
+    svc.facade = _DummyFacade(core)
+
+    out = DataDownloadWebService.download_single_day(
+        svc,
+        date="2026-03-12",
+        data_types=[DataType.MONEYFLOW_IND_THS, DataType.MONEYFLOW_CNT_THS],
+        force=True,
+        post_process_symbol=False,
+    )
+
+    assert out["status"] == "completed"
+    assert core.calls == [
+        ("moneyflow_ind_ths", "20260312"),
+        ("moneyflow_cnt_ths", "20260312"),
+    ]
+    assert all(item.get("status") == "success" for item in out["results"])
+
+
+class _DummyCalendarForInitial:
+    def get_trading_dates(self, start: str, end: str):  # noqa: ARG002 - stub
+        return []
+
+
+class _DummyStatusManagerForInitial:
+    def record_download_attempt(self, **kwargs):  # noqa: ANN003 - stub
+        return None
+
+
+class _DummyCoreForInitial:
+    def __init__(self):
+        self.range_calls: list[tuple[str, list[str], object]] = []
+
+    def download_data(self, *, data_type: DataType, symbols: list[str], date_range=None, **kwargs):  # noqa: ANN003
+        self.range_calls.append((data_type.value, list(symbols), date_range))
+        return types.SimpleNamespace(
+            status=_DummyStatus("completed"),
+            completed_symbols=len(symbols),
+            failed_symbols=[],
+            duration_seconds=1.0,
+            error_message=None,
+        )
+
+
+class _DummyFacadeForInitial:
+    def __init__(self, core: _DummyCoreForInitial):
+        self.service = types.SimpleNamespace(core=core)
+
+
+def test_download_initial_data_routes_cyq_perf_to_base_stock_pool(monkeypatch) -> None:
+    class _DummySpm:
+        is_initialized = True
+
+        def get_stock_pool(self):
+            return pd.DataFrame({"symbol": ["000001.SZ", "000002.SZ"]})
+
+    class _DummyFactory:
+        def get_stock_pool_manager(self, config_manager=None):  # noqa: ARG002 - stub
+            return _DummySpm()
+
+    monkeypatch.setattr(
+        stock_pool_factory_mod.StockPoolManagerFactory,
+        "get_instance",
+        classmethod(lambda cls: _DummyFactory()),
+    )
+
+    core = _DummyCoreForInitial()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendarForInitial()
+    svc.status_manager = _DummyStatusManagerForInitial()
+    svc.facade = _DummyFacadeForInitial(core)
+
+    out = DataDownloadWebService.download_initial_data(
+        svc,
+        years=0.08,
+        data_types=[DataType.CYQ_PERF],
+    )
+
+    assert out["status"] == "success"
+    assert out["total_days"] == 0
+    assert len(core.range_calls) == 1
+    call_type, symbols, date_range = core.range_calls[0]
+    assert call_type == "cyq_perf"
+    assert symbols == ["000001.SZ", "000002.SZ"]
+    assert isinstance(date_range, tuple)
+    assert len(date_range) == 2
+    assert date_range[0] <= date_range[1]
+    assert out["symbol_range_results"] == [
+        {
+            "data_type": "cyq_perf",
+            "status": "success",
+            "scope": "stock_pool",
+            "symbol_count": 2,
+            "completed_symbols": 2,
+            "failed_symbols": 0,
+            "error": None,
+        }
+    ]
+
+
+class _DummyCoreForCyqDaily:
+    def __init__(self, data_root: Path):
+        self.data_root = data_root
+        self.range_calls: list[tuple[str, list[str], tuple[str, str]]] = []
+
+    def download_data(self, *, data_type: DataType, symbols: list[str], date_range=None, force: bool = False, **kwargs):  # noqa: ANN003
+        start_s = date_range[0].strftime("%Y-%m-%d") if date_range else ""
+        end_s = date_range[1].strftime("%Y-%m-%d") if date_range else ""
+        self.range_calls.append((data_type.value, list(symbols), (start_s, end_s)))
+        return types.SimpleNamespace(
+            status=_DummyStatus("completed"),
+            completed_symbols=len(symbols),
+            failed_symbols=[],
+            duration_seconds=1.0,
+            error_message=None,
+            metadata={"record_count": len(symbols)},
+        )
+
+
+def test_download_single_day_bootstraps_cyq_history_for_new_base_pool_symbols(tmp_path: Path, monkeypatch) -> None:
+    raw_cov_mod = types.SimpleNamespace(
+        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
+        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
+            "status": "success",
+            "summary": {"missing_required_total": 0},
+        },
+    )
+    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+
+    core = _DummyCoreForCyqDaily(tmp_path / "trad_data" / "unified" / "raw")
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = _DummyStatusManager()
+    svc.facade = _DummyFacadeForInitial(core)
+    svc.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+
+    existing_rel = "stock/cyq_perf/symbol/000001.SZ_cyq_perf.csv"
+    existing_fp = core.data_root / existing_rel
+    existing_fp.parent.mkdir(parents=True, exist_ok=True)
+    existing_fp.write_text("trade_date,ts_code\n2026-03-12,000001.SZ\n", encoding="utf-8")
+    svc.metadata_manager.update_metadata(
+        data_type=DataType.CYQ_PERF,
+        key="000001.SZ",
+        file_path=existing_rel,
+        start_date="20250313",
+        end_date="20260312",
+        record_count=1,
+        file_size_kb=1,
+        downloaded=True,
+    )
+    svc.metadata_manager.save(DataType.CYQ_PERF)
+
+    monkeypatch.setattr(
+        DataDownloadWebService,
+        "_load_base_stock_pool_symbols",
+        staticmethod(lambda: ["000001.SZ", "000002.SZ"]),
+    )
+
+    out = DataDownloadWebService.download_single_day(
+        svc,
+        date="2026-03-13",
+        data_types=[DataType.CYQ_PERF],
+        force=False,
+        post_process_symbol=False,
+    )
+
+    assert out["status"] == "completed"
+    assert len(core.range_calls) == 2
+    assert core.range_calls[0][0] == "cyq_perf"
+    assert core.range_calls[0][1] == ["000002.SZ"]
+    assert core.range_calls[0][2][1] == "2026-03-13"
+    assert core.range_calls[1] == ("cyq_perf", ["000001.SZ", "000002.SZ"], ("2026-03-13", "2026-03-13"))
+    assert out["results"][0]["history_bootstrap"]["planned_symbol_count"] == 1
+    assert out["results"][0]["history_bootstrap"]["status"] == "success"
+
+
+def test_get_active_data_download_runtime_status_reads_scheduler_activity(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.list_active_data_download_tasks",
+        lambda **_: [
+            {
+                "task_id": "task_1",
+                "status": "running",
+                "created_at": "2026-03-13T10:00:00+00:00",
+                "started_at": "2026-03-13T10:00:05+00:00",
+                "metadata": {
+                    "download_mode": "initial_download",
+                    "data_types": ["cyq_perf", "moneyflow_cnt_ths"],
+                    "request_id": "req_1",
+                },
+            }
+        ],
+    )
+
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    out = DataDownloadWebService.get_active_data_download_runtime_status(svc)
+
+    assert out["status"] == "running"
+    assert out["has_active_download"] is True
+    assert out["task_count"] == 1
+    assert out["modes"] == ["initial_download"]
+    assert out["data_types"] == ["cyq_perf", "moneyflow_cnt_ths"]
+    assert out["tasks"][0]["task_id"] == "task_1"

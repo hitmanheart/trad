@@ -141,6 +141,22 @@ class AccountLedger:
                 except Exception as exc:  # noqa: BLE001
                     raise ValueError("payload.fees_total must be a number") from exc
 
+            # Phase A seat fields (optional during compatibility period).
+            owner_trader = str(payload.get("owner_trader") or "").strip()
+            seat_id = str(payload.get("seat_id") or "").strip()
+            policy_scope = str(payload.get("policy_scope") or "").strip()
+            override_reason = str(payload.get("override_reason") or "").strip()
+            if owner_trader:
+                normalized["payload"]["owner_trader"] = owner_trader
+            if seat_id:
+                normalized["payload"]["seat_id"] = seat_id
+            if policy_scope:
+                if policy_scope not in {"seat", "global"}:
+                    raise ValueError("payload.policy_scope must be seat/global")
+                normalized["payload"]["policy_scope"] = policy_scope
+            if override_reason:
+                normalized["payload"]["override_reason"] = override_reason
+
         return normalized
 
 

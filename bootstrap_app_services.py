@@ -1,5 +1,5 @@
 # File: bootstrap_app_services.py
-# Purpose: Cross-layer composition root helpers (register zcore/zservices into DI + share.di) without violating import-linter layer rules.
+# Purpose: Cross-layer composition root helpers (register zcore/zservices into primary DI container) without violating import-linter layer rules.
 # NOTE: Keep this module outside layer packages (zui/zservices/zcore/zinfra) to avoid reverse-dependency contracts.
 
 from __future__ import annotations
@@ -28,46 +28,46 @@ def register_zoned_evolution_runner(container: Any) -> None:
     )
 
 
-def register_technical_indicators_service() -> None:
-    """Register `technical_indicators_service` into share.di global registry.
-
-    The registry contract is consumed by zinfra.persistence.unified_data_manager.
-    """
-
-    from zservices.indicators.technical_indicators_service import (
-        TechnicalIndicatorsService,
-    )
-
-    from share.di import get_global_registry
-
-    registry = get_global_registry()
-
-    # Register as singleton service instance (safe & simple).
-    registry.register_service(
-        "technical_indicators_service",
-        TechnicalIndicatorsService(),
-        singleton=True,
-    )
-
-
-def register_market_env_judge_service() -> None:
-    """Register `market_env_judge_service` into share.di global registry.
-
-    Consumers:
-    - zcore.domain.environment_data_partitioner
-    - zcore.market_state.* providers
+def register_technical_indicators(container: Any) -> None:
+    """Register `technical_indicators_service` into the primary DI container (SSOT).
 
     NOTE:
-    - This must live in the composition root (outside layer packages) because it
-      needs to import zservices while registering into share.di.
+    - 历史上该能力曾通过 share.di 提供（已退役并删除，禁止回流）。
+    - 这里使用轻量 adapter，把 zcore.indicators 的计算能力注册为可被 zinfra 解析的服务，
+      避免 zinfra -> zcore 的反向依赖。
     """
 
-    from share.di import get_global_registry
+    from zcore.indicators import TechnicalIndicatorCalculator
 
-    registry = get_global_registry()
+    class _TechnicalIndicatorsServiceAdapter:
+        def __init__(self) -> None:
+            self._calculator = TechnicalIndicatorCalculator()
 
-    # Register as a lazy singleton factory to keep startup light.
-    def _factory():
+        def get_technical_indicators(self, data: Any, indicator_configs: Any) -> Any:  # noqa: ANN401
+            try:
+                return self._calculator.calculate_indicators(data, indicator_configs)
+            except Exception:
+                return data
+
+        def get_available_indicators(self) -> list[str]:
+            # Minimal, stable list used by fallback callers.
+            return ["sma", "ema", "rsi", "macd", "bollinger_bands"]
+
+    svc = _TechnicalIndicatorsServiceAdapter()
+    container.register_instance("technical_indicators_service", svc, allow_override=True)
+
+
+def register_market_env_judge(container: Any) -> None:
+    """Register MarketEnvJudge into the primary DI container (zinfra.di.container).
+
+    约束：主 DI（SSOT）= zinfra.di.container.Container。
+    """
+
+    from share.interfaces import IMarketEnvJudge
+    from zinfra.di.container import LifecycleScope
+
+    # 1) container: register canonical interface + a legacy string key.
+    def _create_service():
         from zservices.market_env.market_env_judge_service import (
             MarketEnvJudgeService,
             ServiceConfig,
@@ -75,7 +75,16 @@ def register_market_env_judge_service() -> None:
 
         return MarketEnvJudgeService(config=ServiceConfig())
 
-    registry.register_factory("market_env_judge_service", _factory, singleton=True)
+    def _factory(_c: Any):  # noqa: ANN001,ARG001
+        return _create_service()
+
+    # Interface registration (preferred).
+    container.register_factory(
+        IMarketEnvJudge,
+        _factory,
+        scope=LifecycleScope.SINGLETON,
+        allow_override=True,
+    )
 
 
 def register_indicator_calculator(container: Any, config: dict[str, Any] | None = None) -> None:
@@ -83,6 +92,8 @@ def register_indicator_calculator(container: Any, config: dict[str, Any] | None 
 
     This preserves the legacy behavior of zinfra.app_config without letting zinfra import zcore.
     """
+
+    from zinfra.di.container import LifecycleScope
 
     # Canonical indicator calculators live under zcore.indicators.
     from zcore.indicators import CachedIndicatorCalculator, TechnicalIndicatorCalculator
@@ -107,10 +118,20 @@ def register_indicator_calculator(container: Any, config: dict[str, Any] | None 
             )
         return base_calc
 
-    # Container supports string interface keys.
+    from share.interfaces import IIndicatorCalculator
+
+    # Canonical registration by interface type (preferred).
     container.register_factory(
-        "IIndicatorCalculator",
+        IIndicatorCalculator,
         _factory,
+        allow_override=True,
+    )
+
+    # String key registration (compat for legacy call sites).
+    container.register(
+        "IIndicatorCalculator",
+        lambda: container.resolve(IIndicatorCalculator),
+        scope=LifecycleScope.SINGLETON,
         allow_override=True,
     )
 
@@ -128,6 +149,6 @@ def register_all_cross_layer_services(container: Any, *, indicator_config: dict[
 
     register_zservices_adapters(container)
     register_zoned_evolution_runner(container)
-    register_technical_indicators_service()
-    register_market_env_judge_service()
+    register_technical_indicators(container)
+    register_market_env_judge(container)
     register_indicator_calculator(container, indicator_config)

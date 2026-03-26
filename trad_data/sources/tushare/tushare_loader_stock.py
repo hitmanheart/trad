@@ -74,14 +74,15 @@ class StockDataFetcher:
         return None
 
     def _should_retry(self, attempt: int, error_msg: str) -> bool:
-        """判断是否应该重试"""
+        """判断是否应该重试（频率限制 + 超时/连接错误）"""
         if attempt >= self.max_attempts - 1:
             return False
 
-        # 频率限制错误需要重试
-        rate_limit_keywords = ["频率", "rate", "limit", "too many", "请求过于频繁"]
-        if any(keyword in error_msg.lower() for keyword in rate_limit_keywords):
-            logger.warning(f"Rate limit detected, retrying... ({error_msg})")
+        err_lower = error_msg.lower()
+        retryable_keywords = ["频率", "rate", "limit", "too many", "请求过于频繁",
+                              "timed out", "timeout", "connectionerror", "connection reset"]
+        if any(keyword in err_lower for keyword in retryable_keywords):
+            logger.warning(f"Retryable error detected, retrying... ({error_msg})")
             return True
 
         return False

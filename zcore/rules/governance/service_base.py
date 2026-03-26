@@ -20,13 +20,11 @@ from functools import wraps
 from typing import Any
 
 from config.unified_config_v2 import UnifiedConfigManagerV2, _unified_config_manager
-from share.di import get_global_registry
 from share.interfaces import AuditLevel, IAuditService
+from zinfra.di.container import Container
 
 # 从统一类型包导入枚举
 from share.types import ServiceHealthStatus
-
-audit_service = get_global_registry().get_service(IAuditService)
 
 
 class _NullAuditService:
@@ -57,15 +55,24 @@ class _NullAuditService:
         return trace_id or self.generate_trace_id()
 
 
-# 兼容：在测试环境下允许使用 NullAuditService，避免“导入/初始化即失败”阻断契约/单测收集。
-if audit_service is None or not all(
-    hasattr(audit_service, name) for name in ("generate_trace_id", "log", "log_exception")
-):
+def _resolve_audit_service() -> Any:
+    """运行时解析审计服务。
+
+    - 主路径：从 DI 容器解析 IAuditService（SSOT: zinfra.di.container.Container）
+    - 降级：缺失时使用 _NullAuditService（避免在开发/测试阶段因审计组件缺失阻断核心业务链路）
+    """
+    audit = Container.get_instance().try_resolve(IAuditService)
+    if audit is not None and all(
+        hasattr(audit, name) for name in ("generate_trace_id", "log", "log_exception")
+    ):
+        return audit
+
+    logger = logging.getLogger(__name__)
     if os.getenv("PYTEST_CURRENT_TEST"):
-        logging.getLogger(__name__).warning(
-            "IAuditService 不可用，pytest 环境下使用 _NullAuditService 以避免初始化失败"
-        )
-        audit_service = _NullAuditService()
+        logger.warning("IAuditService 不可用，pytest 环境下使用 _NullAuditService 以避免初始化失败")
+    else:
+        logger.warning("IAuditService 未注册或不兼容，使用 _NullAuditService（审计将被降级）")
+    return _NullAuditService()
 
 
 class ServiceGovernanceBase(ABC):
@@ -88,8 +95,9 @@ class ServiceGovernanceBase(ABC):
         self._health_status = ServiceHealthStatus.UNKNOWN
         self._last_health_check = None
         self._service_start_time = datetime.now()
+        self._audit_service = _resolve_audit_service()
         # 初始化审计
-        self._init_trace_id = audit_service.generate_trace_id()
+        self._init_trace_id = self._audit_service.generate_trace_id()
         self._initialized = False
         self._audit_service_lifecycle(
             "service_initialized",
@@ -147,7 +155,7 @@ class ServiceGovernanceBase(ABC):
         audit_data = {"service_name": self.service_name, "operation": operation, "result": result}
         if data:
             audit_data.update(data)
-        return audit_service.log(
+        return self._audit_service.log(
             stage=f"{self.service_name}_operation",
             event="operation_completed",
             data=audit_data,
@@ -177,7 +185,7 @@ class ServiceGovernanceBase(ABC):
         exception_data = {"service_name": self.service_name, "operation": operation}
         if additional_data:
             exception_data.update(additional_data)
-        return audit_service.log_exception(
+        return self._audit_service.log_exception(
             stage=f"{self.service_name}_exception",
             exception=exception,
             operation=operation,
@@ -200,7 +208,7 @@ class ServiceGovernanceBase(ABC):
         lifecycle_data = {"service_name": self.service_name, "event": event}
         if data:
             lifecycle_data.update(data)
-        return audit_service.log(
+        return self._audit_service.log(
             stage="service_lifecycle",
             event=event,
             data=lifecycle_data,
@@ -220,7 +228,7 @@ class ServiceGovernanceBase(ABC):
             @wraps(func)
             def wrapper(*args, **kwargs):
                 op_name = operation_name or func.__name__
-                trace_id = audit_service.generate_trace_id()
+                trace_id = self._audit_service.generate_trace_id()
                 start_time = time.time()
                 try:
                     # 记录操作开始

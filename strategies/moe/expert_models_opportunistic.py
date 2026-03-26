@@ -57,12 +57,43 @@ class OpportunisticExpert(BaseExpert):
         }
 
     def _initialize_trader(self):
-        """初始化底层交易员"""
+        """初始化底层交易员并尝试加载最新 RL 模型。
+
+        临时方案：fix-xuangu-1 阶段 2B 会将 Expert 重构为因子截面排序，届时本方法会被替换。
+        """
         try:
             from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
             self.opportunistic_trader = OpportunisticTrader(self.trader_config)
             logger.info("OpportunisticTrader初始化成功")
+
+            # 注入 artifact store 并加载最新 RL 模型
+            try:
+                if (
+                    hasattr(self.opportunistic_trader, "set_model_artifact_store")
+                    and hasattr(self.opportunistic_trader, "load_model")
+                ):
+                    from zinfra.persistence.model_artifact_store import ModelArtifactStore
+                    from zinfra.persistence.model_artifact_utils import find_latest_rl_model
+
+                    store = ModelArtifactStore()
+                    self.opportunistic_trader.set_model_artifact_store(store)
+                    latest_id = find_latest_rl_model(store, "opportunistic")
+                    if latest_id:
+                        loaded = self.opportunistic_trader.load_model(model_id=latest_id)
+                        if not loaded:
+                            logger.warning(
+                                "OpportunisticTrader RL 模型加载失败，将使用默认 HOLD 策略",
+                            )
+                    else:
+                        logger.warning("未找到 OpportunisticTrader RL 模型，将使用默认 HOLD 策略")
+                else:
+                    logger.info(
+                        "OpportunisticTrader 不支持模型持久化接口（非 BaseEnvTrader），跳过 RL 模型加载",
+                    )
+            except Exception as e:
+                logger.warning(f"OpportunisticTrader RL 模型加载跳过: {e}")
+
         except ImportError as e:
             logger.warning(f"无法导入OpportunisticTrader: {e}")
             self.opportunistic_trader = None

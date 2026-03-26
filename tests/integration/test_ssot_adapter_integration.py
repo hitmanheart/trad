@@ -50,8 +50,8 @@ class TestSSOTAdapterIntegration:
         assert hasattr(self.adapter, "config")
         assert hasattr(self.adapter, "evaluation_cache")
 
-    def test_reward_mechanism_setup(self):
-        """Test reward mechanism setup"""
+    def test_legacy_adapter_setup(self):
+        """Test legacy adapter setup (compat-only)"""
         self.adapter._initialize_evaluators()
 
         # Verify configuration is set correctly
@@ -60,17 +60,6 @@ class TestSSOTAdapterIntegration:
         # Verify evaluator has necessary methods
         assert hasattr(self.adapter, "evaluate")
         assert hasattr(self.adapter, "calculate_performance_metrics")
-
-    def test_reward_calculation_with_new_functions(self):
-        """Test reward calculation using new reward functions"""
-        self.adapter._initialize_evaluators()
-
-        # Calculate reward
-        reward = self.adapter._reward_mechanism.calculate_reward(self.mock_performance_data)
-
-        # Verify result is within reasonable range
-        assert 0 <= reward <= 10, f"Reward value out of expected range: {reward}"
-        assert isinstance(reward, (int, float)), f"Reward value type error: {type(reward)}"
 
     @patch("zcore.evaluation.ssot_evaluator.SSOTEvaluator")
     def test_ssot_evaluation_integration(self, mock_ssot_evaluator):
@@ -207,32 +196,18 @@ class TestSSOTAdapterIntegration:
             "Multiple initializations should maintain instance consistency"
         )
 
-    def test_reward_function_types(self):
-        """Test reward function type correctness"""
+    def test_performance_data_variations(self):
+        """Test handling of different performance data variations (legacy dict+config path)"""
         self.adapter._ensure_evaluator_initialized()
-
-        # Verify types by calling reward functions
-        reward_mechanism = self.adapter._reward_mechanism
-
-        # Verify number of reward functions
-        assert len(reward_mechanism.reward_functions) == 3, (
-            f"Should have 3 reward functions, actual: {len(reward_mechanism.reward_functions)}"
+        from share.contracts.evaluation_contracts import (
+            EvaluationConfig,
+            EvaluationMode,
+            EvaluatorType,
         )
 
-        # Verify each function can be called normally
-        for reward_func in reward_mechanism.reward_functions:
-            try:
-                result = reward_func(self.mock_performance_data)
-                assert isinstance(result, (int, float)), (
-                    f"Reward function return type error: {type(result)}"
-                )
-                assert result >= 0, f"Reward function returned negative value: {result}"
-            except Exception as e:
-                pytest.fail(f"Reward function call failed: {e}")
-
-    def test_performance_data_variations(self):
-        """Test handling of different performance data variations"""
-        self.adapter._ensure_evaluator_initialized()
+        config = EvaluationConfig(
+            evaluator_type=EvaluatorType.SSOT, evaluation_mode=EvaluationMode.TRAINING
+        )
 
         # Test different performance data combinations
         test_cases = [
@@ -247,6 +222,7 @@ class TestSSOTAdapterIntegration:
         ]
 
         for i, test_data in enumerate(test_cases):
-            reward = self.adapter._reward_mechanism.calculate_reward(test_data)
-            assert isinstance(reward, (int, float)), f"Test case {i}: Reward type error"
-            assert reward >= 0, f"Test case {i}: Reward value negative: {reward}"
+            result = self.adapter.evaluate(test_data, config)
+            assert hasattr(result, "overall_fitness"), f"Test case {i}: missing overall_fitness"
+            assert isinstance(result.overall_fitness, (int, float)), f"Test case {i}: fitness type error"
+            assert result.overall_fitness >= 0, f"Test case {i}: fitness negative"
