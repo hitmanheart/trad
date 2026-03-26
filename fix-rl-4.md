@@ -363,12 +363,12 @@
         - `tools/dev/run_d2_action_tuning_stable_explorer_pair.sh`
         - `tools/write_d2_action_pair_closure_report.py`
       - **已删除（历史包袱已清理）**
-        - `config/training_schedule_d2_action_probe_stable.json`
-        - `docs/howto/rl_d2_action_probe_stable.md`
-        - `tools/dev/run_d2_action_overnight_20260316.sh`
-    - 删除标准（非时间标准，避免“没人执行”）
-      - 不在 `README.md / docs/architecture/PROJECT_CONTRACTS.md / 当前 howto` 里作为正式或推荐入口被引用
-      - 不被 `scheduler`、默认 `training_schedule.json`、正式验证主链直接调用
+      - `config/training_schedule_d2_action_probe_stable.json`
+      - `docs/howto/rl_d2_action_probe_stable.md`
+        - 历史临时脚本 `tools/dev/run_d2_action_overnight_20260316.sh` 已不在当前仓库中；不得将其视为正式恢复入口或当前必需资产
+      - 删除标准（非时间标准，避免“没人执行”）
+        - 不在 `README.md / docs/architecture/PROJECT_CONTRACTS.md / 当前 howto` 里作为正式或推荐入口被引用
+        - 不被 `scheduler`、默认 `training_schedule.json`、正式验证主链直接调用
       - 仅服务已冻结或已结束的历史实验，且已有保留中的等价/更干净入口可替代
       - 对应测试若仍引用，必须先去引用或改成正式保留入口，防止测试把旧实验实现带回主链
     - 当前执行策略

@@ -898,6 +898,25 @@ def get_stock_selection_feature_supply_registry(
     return out
 
 
+def get_stock_selection_formal_coverage_gate_feature_names(
+    *,
+    feature_set_version: str = _V5,
+    consumer: str = "lgbm",
+) -> list[str]:
+    target_consumer = str(consumer or "").strip().lower()
+    out: list[str] = []
+    for spec in get_stock_selection_feature_supply_specs(feature_set_version=feature_set_version):
+        consumers = tuple(str(x).strip().lower() for x in tuple(spec.consumers or ()))
+        if target_consumer and target_consumer not in consumers:
+            continue
+        if not bool(spec.coverage_gate_required):
+            continue
+        if str(spec.status or "") != "active":
+            continue
+        out.append(str(spec.feature_name))
+    return out
+
+
 def get_stock_selection_feature_supply_summary(
     *,
     feature_set_version: str = _V5,
@@ -925,6 +944,7 @@ def get_stock_selection_feature_supply_summary(
 
 __all__ = [
     "StockSelectionFeatureSupplySpec",
+    "get_stock_selection_formal_coverage_gate_feature_names",
     "get_stock_selection_feature_supply_specs",
     "get_stock_selection_feature_supply_registry",
     "get_stock_selection_feature_supply_summary",

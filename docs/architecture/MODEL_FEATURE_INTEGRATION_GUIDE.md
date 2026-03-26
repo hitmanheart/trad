@@ -208,6 +208,7 @@
   - 第一优先：先把 `stock_behavior` 派生层补齐并纳入训练前 preflight
   - 第二优先：把 `sector` 特征标成 `candidate/partial`
   - 第三优先：后续单独补 `ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths` 全历史
+  - 第四优先：正式训练门禁只读取注册表里 `active + coverage_gate_required=true` 的特征；`candidate` 特征允许继续观察，但不准再直接卡死正式训练
 
 ## 7. LGBM 专章
 
@@ -228,6 +229,17 @@
     - 差异主要在标签、持有期、相关性编码
   - 什么时候不要硬用
     - 不同 `trader` 需要完全不同的特征列
+
+- 训练前置纪律（2026-03-26 起正式收口）
+  - `stock_behavior` 不再允许“等 provider 读取时才发现没文件”
+    - 正式入口会先做 `stock_behavior` 区间 preflight
+    - 范围：按本轮训练 `start_yyyymmdd -> end_yyyymmdd`
+    - 行为：仅补缺失的派生日文件，不重刷已存在日期
+    - 人话：先把股性日文件备好，再训练，避免模型因为缺股性文件被大量 `NaN` 拖慢或直接被门禁挡住
+  - `coverage gate` 不再简单把“所有 v2 之后的新列”一刀切硬卡
+    - 现在只 gate：注册表中 `active + coverage_gate_required=true` 的特征
+    - 当前 `sector` 热度/资金流已标为 `candidate/partial`，因此不会再因为这批历史缺口直接拦住正式训练
+    - 人话：把“正式特征必须齐”和“候选特征还在补数中”分开，避免赚钱主链被试验特征拖住
     - 不同 `trader` 需要不同历史时间窗
     - 模型不是“按日截面 ranker”这类组织方式
   - 人话解释

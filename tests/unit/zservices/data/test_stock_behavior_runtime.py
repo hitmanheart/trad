@@ -14,6 +14,7 @@ import pandas as pd
 from zservices.data.stock_behavior_runtime import (
     backfill_stock_behavior_range,
     ensure_stock_behavior_ready,
+    ensure_stock_behavior_range_ready,
     load_stock_behavior_daily_frame,
 )
 from zservices.providers.stock_behavior_provider import StockBehaviorProvider
@@ -90,3 +91,40 @@ def test_stock_behavior_provider_attachs_features(tmp_path, monkeypatch) -> None
     assert "amplitude_mean_20d" in out.columns
     feat = provider.get_stock_behavior_features(symbol="S001", trade_date="2026-03-11")
     assert feat.ready_flag in {0, 1}
+
+
+def test_stock_behavior_range_ready_only_refreshes_missing_days(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    daily_root = Path("trad_data/unified/raw/stock/stock_daily/daily")
+    daily_root.mkdir(parents=True, exist_ok=True)
+    days = pd.date_range("2026-01-01", periods=80, freq="D")
+    for i, day in enumerate(days):
+        _write_snapshot(
+            daily_root,
+            day.strftime("%Y%m%d"),
+            [10.0 + i * 0.1, 20.0 + i * 0.1],
+        )
+
+    out_first = ensure_stock_behavior_range_ready(
+        start_date="2026-03-01",
+        end_date="2026-03-05",
+        allow_refresh=True,
+        refresh_reason="unit_test_range_first",
+    )
+    assert out_first["success"] is True
+    assert out_first["expected_days"] == 5
+    assert out_first["ready_days"] == 5
+
+    missing_path = Path("trad_data/unified/derived/stock_behavior/daily/20260303_stock_behavior.csv")
+    missing_path.unlink()
+
+    out_second = ensure_stock_behavior_range_ready(
+        start_date="2026-03-01",
+        end_date="2026-03-05",
+        allow_refresh=True,
+        refresh_reason="unit_test_range_second",
+    )
+    assert out_second["success"] is True
+    assert out_second["missing_days"] == 0
+    assert out_second["refreshed_days"] == 1
+    assert missing_path.exists() is True

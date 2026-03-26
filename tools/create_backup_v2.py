@@ -130,17 +130,20 @@ class ProjectBackupV2:
         raw = str(raw_path or "").strip()
         if not raw:
             return None
-        path = Path(raw)
-        if path.is_absolute():
-            try:
-                if str(path).startswith("/app/"):
-                    rel = str(path).removeprefix("/app/")
-                    path = self.project_root / rel
-                else:
-                    return None
-            except Exception:
-                return None
+        if raw.startswith("/app/"):
+            path = self.project_root / raw.removeprefix("/app/")
         else:
+            path = Path(raw)
+            if path.is_absolute():
+                try:
+                    path = path.resolve()
+                except Exception:
+                    path = path.absolute()
+                try:
+                    path.relative_to(self.project_root)
+                except Exception:
+                    return None
+                return path
             path = self.project_root / path
         try:
             path = path.resolve()
@@ -151,6 +154,16 @@ class ProjectBackupV2:
         except Exception:
             return None
         return path
+
+    def _project_path_key(self, raw_path: str | Path | None) -> str:
+        resolved = self._resolve_project_path(raw_path)
+        if resolved is None:
+            return ""
+        try:
+            rel = resolved.relative_to(self.project_root)
+        except Exception:
+            return ""
+        return rel.as_posix()
 
     def _append_existing_file(
         self,
@@ -267,11 +280,10 @@ class ProjectBackupV2:
             for node in models:
                 if not isinstance(node, dict):
                     continue
-                model_path = self._resolve_project_path(node.get("model_path"))
-                if model_path is None:
+                model_key = self._project_path_key(node.get("model_path"))
+                if not model_key:
                     continue
-                key = str(model_path)
-                manifest_by_model_path.setdefault(key, manifest_path)
+                manifest_by_model_path.setdefault(model_key, manifest_path)
 
         for trader_type in ("stable", "trend", "opportunistic", "explorer"):
             trader_group: list[str] = []
@@ -281,7 +293,11 @@ class ProjectBackupV2:
                 if candidates:
                     model_path = candidates[0]
             self._append_existing_file(files, seen, model_path, group_entries=trader_group)
-            manifest_path = manifest_by_model_path.get(str(model_path.resolve())) if model_path is not None else None
+            manifest_path = (
+                manifest_by_model_path.get(self._project_path_key(model_path))
+                if model_path is not None
+                else None
+            )
             self._append_existing_file(files, seen, manifest_path, group_entries=groups["manifests"])
             groups["traders"][trader_type] = {
                 "model_path": str(model_path.relative_to(self.project_root)) if model_path is not None and model_path.exists() else "",
@@ -317,10 +333,10 @@ class ProjectBackupV2:
             for node in models:
                 if not isinstance(node, dict):
                     continue
-                model_path = self._resolve_project_path(node.get("model_path"))
-                if model_path is None:
+                model_key = self._project_path_key(node.get("model_path"))
+                if not model_key:
                     continue
-                manifest_by_model_path.setdefault(str(model_path), manifest_path)
+                manifest_by_model_path.setdefault(model_key, manifest_path)
 
         for trader_type in ("stable", "trend", "opportunistic", "explorer"):
             trader_group: list[str] = []
@@ -330,7 +346,11 @@ class ProjectBackupV2:
                 if candidates:
                     model_path = candidates[0]
             self._append_existing_file(files, seen, model_path, group_entries=trader_group)
-            manifest_path = manifest_by_model_path.get(str(model_path.resolve())) if model_path is not None else None
+            manifest_path = (
+                manifest_by_model_path.get(self._project_path_key(model_path))
+                if model_path is not None
+                else None
+            )
             self._append_existing_file(files, seen, manifest_path, group_entries=groups["manifests"])
             groups["traders"][trader_type] = {
                 "model_path": str(model_path.relative_to(self.project_root)) if model_path is not None and model_path.exists() else "",

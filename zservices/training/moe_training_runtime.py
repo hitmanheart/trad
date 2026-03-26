@@ -195,6 +195,11 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         return {"success": False, "error": f"lightgbm_unavailable:{exc}", "models": []}
 
     try:
+        from share.contracts.stock_selection_feature_supply_registry import get_stock_selection_feature_supply_registry
+        from zservices.data.stock_behavior_runtime import (
+            STOCK_BEHAVIOR_FEATURE_COLUMNS,
+            ensure_stock_behavior_range_ready,
+        )
         from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
             SharedTraderDatasetRequest,
             SSOTRankerDatasetConfig,
@@ -334,6 +339,9 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     out_dir.mkdir(parents=True, exist_ok=True)
     total_traders = int(len(trader_types))
     total_started_at = time.time()
+    feature_supply_registry = get_stock_selection_feature_supply_registry(
+        feature_set_version=feature_set_version,
+    )
 
     trader_runtime_specs: dict[str, dict[str, Any]] = {}
     shared_requests: list[SharedTraderDatasetRequest] = []
@@ -394,6 +402,64 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 encode_relevance=_encode_rank_labels_0_4,
             )
         )
+
+    stock_behavior_feature_set = set(STOCK_BEHAVIOR_FEATURE_COLUMNS)
+    stock_behavior_preflight: dict[str, Any] = {}
+    if any(str(col) in stock_behavior_feature_set for col in feature_cols):
+        range_start = min(str(spec["cfg"].start_yyyymmdd) for spec in trader_runtime_specs.values())
+        range_end = max(str(spec["cfg"].end_yyyymmdd) for spec in trader_runtime_specs.values())
+        _emit_lgbm_ranker_progress(
+            {
+                "job_id": str(job_id),
+                "as_of_date": str(as_of_date),
+                "trader_type": "shared",
+                "trader_index": 0,
+                "trader_total": int(total_traders),
+                "phase": "stock_behavior_preflight_start",
+                "phase_progress_pct": 0.0,
+                "overall_progress_pct_est": 0.0,
+                "elapsed_min": 0.0,
+                "eta_min_est": None,
+                "required_start_date": str(range_start),
+                "required_end_date": str(range_end),
+            }
+        )
+        stock_behavior_preflight = ensure_stock_behavior_range_ready(
+            start_date=str(range_start),
+            end_date=str(range_end),
+            allow_refresh=True,
+            refresh_reason="lgbm_training_preflight",
+        )
+        _emit_lgbm_ranker_progress(
+            {
+                "job_id": str(job_id),
+                "as_of_date": str(as_of_date),
+                "trader_type": "shared",
+                "trader_index": 0,
+                "trader_total": int(total_traders),
+                "phase": "stock_behavior_preflight_done",
+                "phase_progress_pct": 100.0,
+                "overall_progress_pct_est": 2.0,
+                "elapsed_min": round(float(max(0.0, time.time() - total_started_at) / 60.0), 2),
+                "eta_min_est": None,
+                "required_start_date": str(range_start),
+                "required_end_date": str(range_end),
+                "expected_days": int(stock_behavior_preflight.get("expected_days") or 0),
+                "ready_days": int(stock_behavior_preflight.get("ready_days") or 0),
+                "missing_days": int(stock_behavior_preflight.get("missing_days") or 0),
+                "refreshed_days": int(stock_behavior_preflight.get("refreshed_days") or 0),
+            }
+        )
+        if not bool(stock_behavior_preflight.get("success")):
+            return {
+                "success": False,
+                "error": "stock_behavior_preflight_failed",
+                "models": [],
+                "design_version": design_version,
+                "feature_set_version": feature_set_version,
+                "label_family_version": label_family_version,
+                "stock_behavior_preflight": dict(stock_behavior_preflight),
+            }
 
     def _shared_progress_cb(evt: dict[str, Any]) -> None:
         phase_pct = float(evt.get("phase_progress_pct") or 0.0)
@@ -503,12 +569,14 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 feature_cols=tuple(cfg.feature_cols),
                 base_feature_cols=tuple(_BASE_V2_FEATURE_COLS),
                 min_non_nan_ratio=float(_MIN_NEW_FEATURE_NON_NAN_RATIO),
+                feature_supply_registry=feature_supply_registry,
             )
             dq_val = evaluate_new_feature_coverage_gate(
                 X=X_val,
                 feature_cols=tuple(cfg.feature_cols),
                 base_feature_cols=tuple(_BASE_V2_FEATURE_COLS),
                 min_non_nan_ratio=float(_MIN_NEW_FEATURE_NON_NAN_RATIO),
+                feature_supply_registry=feature_supply_registry,
             )
             data_quality = {"train": dict(dq_train), "val": dict(dq_val)}
         except Exception as exc:
@@ -733,6 +801,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "risk_adjusted_label": bool(risk_adjusted_label),
                 "risk_adjusted_epsilon": float(risk_adjusted_epsilon),
                 "industry_neutral_label": bool(industry_neutral_label),
+                "stock_behavior_preflight": dict(stock_behavior_preflight),
                 "label_family_by_trader": {
                     str(m.get("trader_type") or ""): str(m.get("label_family") or "")
                     for m in models
@@ -775,6 +844,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "feature_set_version": feature_set_version,
         "label_family_version": label_family_version,
         "dataset_stats_by_trader": ds_by_trader,
+        "stock_behavior_preflight": dict(stock_behavior_preflight),
     }
 
 

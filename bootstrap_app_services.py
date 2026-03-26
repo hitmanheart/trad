@@ -4,7 +4,11 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+
+logger = logging.getLogger(__name__)
 
 
 def register_zoned_evolution_runner(container: Any) -> None:
@@ -15,7 +19,11 @@ def register_zoned_evolution_runner(container: Any) -> None:
 
     # Local imports to keep startup light and avoid circular import risks.
     from zinfra.di.container import LifecycleScope
-    from zservices.autogen.zoned_evolution_runner import ZonedEvolutionRunner
+    try:
+        from zservices.autogen.zoned_evolution_runner import ZonedEvolutionRunner
+    except ModuleNotFoundError:
+        logger.warning("跳过 zoned_evolution_runner 注册：旧 autogen 运行器已不在当前正式恢复基线中。")
+        return
 
     def _create_runner():
         return ZonedEvolutionRunner()

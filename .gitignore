@@ -234,6 +234,7 @@ Thumbs.db
 # ---------------------------
 # Temporary and Backup Files
 # ---------------------------
+/.stash_patches/
 *.bak
 *.backup
 *.tmp
@@ -304,6 +305,7 @@ diagnose_*.py
 # Text and log files
 *.txt
 *.log
+!requirements-dev.txt
 
 # ---------------------------
 # Large Files & Archives

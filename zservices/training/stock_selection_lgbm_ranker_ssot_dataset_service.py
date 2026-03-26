@@ -1842,6 +1842,7 @@ def evaluate_new_feature_coverage_gate(
     feature_cols: tuple[str, ...],
     base_feature_cols: tuple[str, ...],
     min_non_nan_ratio: float = 0.5,
+    feature_supply_registry: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Data quality gate: newly introduced features must be sufficiently non-missing.
 
@@ -1856,9 +1857,32 @@ def evaluate_new_feature_coverage_gate(
     ratios = calc_feature_non_nan_ratio_by_col(X=X, feature_cols=feature_cols)
     base = {str(c) for c in base_feature_cols}
     new_cols = [str(c) for c in feature_cols if str(c) not in base]
+    gated_new_cols: list[str] = []
+    skipped_new_features: list[dict[str, Any]] = []
+    unregistered_new_features: list[str] = []
+    if isinstance(feature_supply_registry, dict) and feature_supply_registry:
+        for c in new_cols:
+            spec = feature_supply_registry.get(str(c))
+            if not isinstance(spec, dict):
+                gated_new_cols.append(str(c))
+                unregistered_new_features.append(str(c))
+                continue
+            if bool(spec.get("coverage_gate_required")) and str(spec.get("status") or "") == "active":
+                gated_new_cols.append(str(c))
+                continue
+            skipped_new_features.append(
+                {
+                    "feature": str(c),
+                    "status": str(spec.get("status") or ""),
+                    "readiness_status": str(spec.get("readiness_status") or ""),
+                    "coverage_gate_required": bool(spec.get("coverage_gate_required")),
+                }
+            )
+    else:
+        gated_new_cols = list(new_cols)
 
     failing: list[dict[str, Any]] = []
-    for c in new_cols:
+    for c in gated_new_cols:
         r = float(ratios.get(str(c), 0.0))
         if not (r >= min_ratio):
             failing.append({"feature": str(c), "non_nan_ratio": float(r), "min_non_nan_ratio": float(min_ratio)})
@@ -1868,6 +1892,9 @@ def evaluate_new_feature_coverage_gate(
         "min_non_nan_ratio": float(min_ratio),
         "base_feature_cols": list(base_feature_cols),
         "new_feature_cols": list(new_cols),
+        "gated_new_feature_cols": list(gated_new_cols),
+        "skipped_new_features": list(skipped_new_features),
+        "unregistered_new_features": list(unregistered_new_features),
         "non_nan_ratio_by_feature": dict(ratios),
         "failing_new_features": list(failing),
     }

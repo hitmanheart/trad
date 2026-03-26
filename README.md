@@ -21,6 +21,7 @@
     - 升级纪律：任何模型版本号变更，必须同步更新 `share/contracts/model_version_contracts.py`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、对应 README/脚本/测试。人话：以后先改“总说明书”，再改训练代码，避免又拿旧模型冒充新模型。
     - 特征纪律：任何模型输入新增或调整，必须同步检查并按需更新 `docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`。人话：以后先判断“这是共享数据、日级数据还是票级数据”，再决定怎么接入，避免训练再次慢到爆炸。
     - 供给纪律：任何 `LGBM/RL` 新特征接入前，必须先检查 `share/contracts/stock_selection_feature_supply_registry.py`。人话：以后先看“这个特征是提前派生、共享历史，还是只能临时算”，并同步更新其 `status/readiness`，避免再次出现“字段加进去了，但训练时本地数据根本没准备好”。
+    - 训练前置纪律：`LGBM` 正式入口现在必须先做 `stock_behavior` 区间 preflight，再进入共享历史扫描；正式 `coverage gate` 只 gate 注册表里 `active + coverage_gate_required=true` 的特征。人话：先把股性文件备齐，再训练；候选板块特征先观察，不再直接拖死正式训练。
     - 当前已确认的数据就绪事实（2026-03-26）
       - `stock_behavior`：原始 `stock_daily` 足够，但 `derived/stock_behavior` 当前未物化；训练前必须先补历史派生层。
       - `sector` 热度/资金流：`ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths` 当前本地历史缺口很大，因此先按 `candidate/partial` 管理，不直接阻断正式主链训练。

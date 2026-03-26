@@ -63,6 +63,7 @@ from .rl_evaluation_contracts import EnhancedIndividualConfig, RLEvaluationConfi
 from .symbol_service_contracts import SymbolServiceConfig, SymbolSource
 from .stock_selection_feature_supply_registry import (
     StockSelectionFeatureSupplySpec,
+    get_stock_selection_formal_coverage_gate_feature_names,
     get_stock_selection_feature_supply_registry,
     get_stock_selection_feature_supply_specs,
     get_stock_selection_feature_supply_summary,
@@ -98,6 +99,7 @@ __all__ = [
     "get_sector_env_version_contract",
     "get_model_version_registry",
     "StockSelectionFeatureSupplySpec",
+    "get_stock_selection_formal_coverage_gate_feature_names",
     "get_stock_selection_feature_supply_specs",
     "get_stock_selection_feature_supply_registry",
     "get_stock_selection_feature_supply_summary",

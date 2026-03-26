@@ -91,6 +91,36 @@ def _list_snapshot_days(*, end_date: str, lookback_days: int) -> list[str]:
     return days[-max(1, int(lookback_days)) :]
 
 
+def _list_snapshot_days_in_range(*, start_date: str, end_date: str) -> list[str]:
+    daily_dir = _stock_daily_dir()
+    if not daily_dir.exists():
+        return []
+    start_ymd = _normalize_yyyymmdd(start_date)
+    end_ymd = _normalize_yyyymmdd(end_date)
+    return sorted(
+        {
+            p.name[:8]
+            for p in daily_dir.glob("*_stock_daily.csv")
+            if len(p.name) >= 8 and p.name[:8].isdigit() and start_ymd <= p.name[:8] <= end_ymd
+        }
+    )
+
+
+def _list_stock_behavior_days_in_range(*, start_date: str, end_date: str) -> list[str]:
+    daily_dir = _stock_behavior_daily_dir()
+    if not daily_dir.exists():
+        return []
+    start_ymd = _normalize_yyyymmdd(start_date)
+    end_ymd = _normalize_yyyymmdd(end_date)
+    return sorted(
+        {
+            p.name[:8]
+            for p in daily_dir.glob("*_stock_behavior.csv")
+            if len(p.name) >= 8 and p.name[:8].isdigit() and start_ymd <= p.name[:8] <= end_ymd
+        }
+    )
+
+
 def _load_stock_daily_snapshot(yyyymmdd: str) -> pd.DataFrame:
     path = _stock_daily_dir() / f"{_normalize_yyyymmdd(yyyymmdd)}_stock_daily.csv"
     if not path.exists():
@@ -455,6 +485,94 @@ def ensure_stock_behavior_ready(
     }
 
 
+def ensure_stock_behavior_range_ready(
+    *,
+    start_date: str,
+    end_date: str,
+    allow_refresh: bool = True,
+    refresh_reason: str = "",
+    lookback_days: int = _DEFAULT_LOOKBACK_DAYS,
+) -> dict[str, Any]:
+    start_ymd = _normalize_yyyymmdd(start_date)
+    end_ymd = _normalize_yyyymmdd(end_date)
+    if start_ymd > end_ymd:
+        raise ValueError(f"invalid_stock_behavior_range:{start_ymd}>{end_ymd}")
+
+    expected_days = _list_snapshot_days_in_range(start_date=start_ymd, end_date=end_ymd)
+    if not expected_days:
+        return {
+            "status": "missing_stock_daily_snapshot",
+            "success": False,
+            "requested_start_date": str(start_ymd),
+            "requested_end_date": str(end_ymd),
+            "expected_days": 0,
+            "ready_days": 0,
+            "missing_days": 0,
+        }
+
+    ready_days = set(_list_stock_behavior_days_in_range(start_date=start_ymd, end_date=end_ymd))
+    missing_days = [ymd for ymd in expected_days if ymd not in ready_days]
+    if not missing_days:
+        return {
+            "status": "ready",
+            "success": True,
+            "source": "existing_range_cache",
+            "requested_start_date": str(start_ymd),
+            "requested_end_date": str(end_ymd),
+            "expected_days": int(len(expected_days)),
+            "ready_days": int(len(expected_days)),
+            "missing_days": 0,
+            "refreshed_days": 0,
+        }
+
+    if not bool(allow_refresh):
+        return {
+            "status": "attention",
+            "success": False,
+            "source": "range_cache_not_ready_and_refresh_disabled",
+            "requested_start_date": str(start_ymd),
+            "requested_end_date": str(end_ymd),
+            "expected_days": int(len(expected_days)),
+            "ready_days": int(len(expected_days) - len(missing_days)),
+            "missing_days": int(len(missing_days)),
+            "missing_day_examples": list(missing_days[:20]),
+        }
+
+    refresh_success_days = 0
+    refresh_failed_days = 0
+    failed_day_examples: list[str] = []
+    for ymd in missing_days:
+        out = refresh_stock_behavior_for_date(
+            trade_date=ymd,
+            lookback_days=int(lookback_days),
+            refresh_reason=str(refresh_reason or "ensure_stock_behavior_range_ready"),
+        )
+        if bool(out.get("success")):
+            refresh_success_days += 1
+        else:
+            refresh_failed_days += 1
+            if len(failed_day_examples) < 20:
+                failed_day_examples.append(str(ymd))
+
+    ready_days_after_refresh = set(_list_stock_behavior_days_in_range(start_date=start_ymd, end_date=end_ymd))
+    remaining_missing_days = [ymd for ymd in expected_days if ymd not in ready_days_after_refresh]
+    return {
+        "status": "ready" if not remaining_missing_days else "partial",
+        "success": len(remaining_missing_days) == 0,
+        "source": "range_refresh",
+        "requested_start_date": str(start_ymd),
+        "requested_end_date": str(end_ymd),
+        "expected_days": int(len(expected_days)),
+        "ready_days": int(len(ready_days_after_refresh)),
+        "missing_days": int(len(remaining_missing_days)),
+        "missing_day_examples": list(remaining_missing_days[:20]),
+        "refreshed_days": int(len(missing_days)),
+        "refresh_success_days": int(refresh_success_days),
+        "refresh_failed_days": int(refresh_failed_days),
+        "refresh_failed_day_examples": failed_day_examples,
+    }
+
+
 def backfill_stock_behavior_range(
     *,
     start_date: str,
@@ -506,5 +624,6 @@ __all__ = [
     "refresh_stock_behavior_for_date",
     "load_stock_behavior_daily_frame",
     "ensure_stock_behavior_ready",
+    "ensure_stock_behavior_range_ready",
     "backfill_stock_behavior_range",
 ]
