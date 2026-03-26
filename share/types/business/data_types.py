@@ -440,6 +440,8 @@ class DataUpdateTaskType(Enum):
     D1D2_EVIDENCE_CHECK = "d1d2_evidence_check"  # D1/D2 证据链护栏（facts-only，fail-fast）
     RL_TRAINING = "rl_training"  # 触发 Trader/RL 训练任务
     MARKET_ENV_TRAINING = "market_env_training"  # 触发 MarketEnv 模型训练
+    STOCK_BEHAVIOR_WEEKLY_PREPARE = "stock_behavior_weekly_prepare"  # 周训前股性补缺/就绪检查
+    LGBM_WEEKLY_TRAINING = "lgbm_weekly_training"  # 周度正式 LGBM 选股训练
     TRAINING_SCHEDULE_RUNNER = "training_schedule_runner"  # 触发 training_schedule.json 周训练任务编排
     MOE_TRAINING = "moe_training"  # 触发 MoE 训练任务
     MOE_CANARY_GOVERNANCE = "moe_canary_governance"  # MoE Canary 治理评估

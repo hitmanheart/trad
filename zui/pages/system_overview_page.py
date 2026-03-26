@@ -441,6 +441,22 @@ def _summarize_periodic_history_entry(entry: dict[str, Any]) -> str:
     if task_type == "stock_price" and str(metadata.get("download_mode") or "") == "sector_snapshot":
         types = metadata.get("data_types") if isinstance(metadata.get("data_types"), list) else []
         return f"板块快照={','.join(str(x) for x in types) or '-'}"
+    if task_type == "stock_behavior_weekly_prepare":
+        prep = metadata.get("stock_behavior_weekly_prepare") if isinstance(metadata.get("stock_behavior_weekly_prepare"), dict) else {}
+        return (
+            f"latest_trade_date={prep.get('latest_trade_date') or '-'}；"
+            f"窗口={prep.get('prepared_start_date') or '-'}~{prep.get('prepared_end_date') or '-'}；"
+            f"补齐={prep.get('refreshed_days') or 0}；"
+            f"剩余缺口={prep.get('missing_days') or 0}"
+        )
+    if task_type == "lgbm_weekly_training":
+        train = metadata.get("lgbm_weekly_training") if isinstance(metadata.get("lgbm_weekly_training"), dict) else {}
+        return (
+            f"design={train.get('design_version') or '-'}；"
+            f"feature={train.get('feature_set_version') or '-'}；"
+            f"traders={train.get('success_trader_count') or 0}/{train.get('trader_count') or 0}；"
+            f"manifest={Path(str(train.get('manifest_path') or '-')).name}"
+        )
     schedule_job_id = str(metadata.get("schedule_job_id") or "").strip()
     if schedule_job_id:
         return f"schedule_job_id={schedule_job_id}；task_id={entry.get('task_id') or '-'}"
@@ -549,6 +565,15 @@ def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], his
             "match": {"task_type": "stock_price", "schedule_job_id": "weekly_sector_snapshot_update", "download_mode": "sector_snapshot"},
         },
         {
+            "job_key": "stock_behavior_weekly_prepare",
+            "job_name_en": "Stock Behavior Weekly Prepare",
+            "job_name_zh": "股性周训前补缺",
+            "business_meaning_zh": "在正式周训前把最近窗口的股性文件补齐，避免选股模型吃到缺列或旧列，误判哪版更赚钱。",
+            "frequency": "每周",
+            "cron_key": "stock_selection_lgbm_weekly_workflow",
+            "match": {"task_type": "stock_behavior_weekly_prepare", "workflow_prefix": "weekly_lgbm_training_"},
+        },
+        {
             "job_key": "candidate_generation_governance",
             "job_name_en": "Candidate Generation Governance",
             "job_name_zh": "候选生成治理",
@@ -632,7 +657,7 @@ def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], his
     return rows
 
 
-def _build_periodic_workbench_rows(*, schedule: dict[str, str]) -> list[dict[str, Any]]:
+def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rl_latest = _load_latest_trader_rl_training_entries()
     rl_high_budget = _load_latest_rl_high_budget_training_report() or {}
     rl_high_budget_progress = _load_latest_rl_high_budget_training_progress() or {}
@@ -721,6 +746,39 @@ def _build_periodic_workbench_rows(*, schedule: dict[str, str]) -> list[dict[str
             "progress_pct": "-",
             "eta": "-",
             "artifact_path": str(sector_env_snapshot.get("_snapshot_path") or sector_env_last.get("manifest_path") or "runtime_data/sector_env_training_history.json"),
+        }
+    )
+
+    lgbm_histories = _match_periodic_history_entries(
+        history_entries,
+        task_type="lgbm_weekly_training",
+        workflow_prefix="weekly_lgbm_training_",
+    )
+    latest_lgbm = lgbm_histories[0] if lgbm_histories else {}
+    lgbm_meta = _history_metadata(latest_lgbm)
+    lgbm_train = lgbm_meta.get("lgbm_weekly_training") if isinstance(lgbm_meta.get("lgbm_weekly_training"), dict) else {}
+    rows.append(
+        {
+            "job_key": "lgbm_weekly_training",
+            "job_name_en": "LGBM Weekly Training",
+            "job_name_zh": "LGBM 周度正式训练",
+            "business_meaning_zh": "周度刷新正式选股排序模型，直接影响下周候选股票排序质量，目标是更快筛出更值得买的票。",
+            "frequency": "每周",
+            "cron": str(schedule.get("stock_selection_lgbm_weekly_workflow") or "-"),
+            "last_started_at": _normalize_utc_text(latest_lgbm.get("started_at")),
+            "last_finished_at": _normalize_utc_text(latest_lgbm.get("completed_at")),
+            "last_status": str(latest_lgbm.get("status") or "N/A"),
+            "last_result_summary": _summarize_periodic_history_entry(latest_lgbm) if latest_lgbm else "暂无自动执行历史",
+            "progress_pct": "-",
+            "eta": "-",
+            "artifact_path": str(
+                lgbm_train.get("manifest_path")
+                or (
+                    f"data_cache/data_update_history/{latest_lgbm.get('_file')}"
+                    if latest_lgbm and str(latest_lgbm.get("_file") or "").strip()
+                    else "data_cache/data_update_history/"
+                )
+            ),
         }
     )
 
@@ -2163,7 +2221,7 @@ class SystemOverviewPage(ZBasePage):
             "只读 facts-only（事实文件），不在 UI 内发明任务状态，也不触发训练。"
         )
         schedule = get_data_update_schedule_config()
-        training_rows = _build_periodic_workbench_rows(schedule=schedule)
+        training_rows = _build_periodic_workbench_rows(schedule=schedule, history_entries=history_entries)
         active_training_tasks = [
             task
             for task in _load_active_training_tasks()

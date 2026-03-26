@@ -197,15 +197,15 @@
 - 当前已确认的真实状态（2026-03-26）
   - `stock_behavior` 8 维
     - 业务定位：正式主链 `active`
-    - 当前就绪状态：`missing`
-    - 人话：原始 `stock_daily` 足够，但正式 `derived/stock_behavior` 派生层当前没有物化文件，训练前必须先补齐
+    - 当前就绪状态：`partial`
+    - 人话：原始 `stock_daily` 足够；当前正式口径是“每日股价更新后刷新当天股性 + 周六周训前补最近窗口缺口”，全历史补齐可独立推进，但不再阻塞正式周训
   - `sector` 热度 / 资金流 13 维
     - 业务定位：先降为 `candidate`
     - 当前就绪状态：`partial / missing`
     - 人话：Tushare 接口能力在，但本地历史源基本没落下来，先别让它继续卡死正式训练
 
 - 当前推荐执行顺序
-  - 第一优先：先把 `stock_behavior` 派生层补齐并纳入训练前 preflight
+  - 第一优先：先把 `stock_behavior` 纳入“每日刷新 + 周六补缺 + 训练前 preflight”
   - 第二优先：把 `sector` 特征标成 `candidate/partial`
   - 第三优先：后续单独补 `ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths` 全历史
   - 第四优先：正式训练门禁只读取注册表里 `active + coverage_gate_required=true` 的特征；`candidate` 特征允许继续观察，但不准再直接卡死正式训练
@@ -236,6 +236,13 @@
     - 范围：按本轮训练 `start_yyyymmdd -> end_yyyymmdd`
     - 行为：仅补缺失的派生日文件，不重刷已存在日期
     - 人话：先把股性日文件备好，再训练，避免模型因为缺股性文件被大量 `NaN` 拖慢或直接被门禁挡住
+  - 周度排程纪律（2026-03-26 起正式收口）
+    - 周六 `01:30` 只负责 kick off：`stock_selection_lgbm_weekly_workflow`
+    - 串行步骤：
+      - `stock_behavior_weekly_prepare`
+      - `lgbm_weekly_training`
+    - 不设置硬截止时间
+    - 人话：先补最近窗口股性，再训练；前一步没完，后一步不抢跑，避免周度资源打架
   - `coverage gate` 不再简单把“所有 v2 之后的新列”一刀切硬卡
     - 现在只 gate：注册表中 `active + coverage_gate_required=true` 的特征
     - 当前 `sector` 热度/资金流已标为 `candidate/partial`，因此不会再因为这批历史缺口直接拦住正式训练
@@ -277,11 +284,11 @@
 
 - 当前覆盖率事故复盘（2026-03-26）
   - 结论
-    - 本次 `V5` 训练失败，不是老特征坏了，而是两类新增特征的供给状态不同：
-      - `stock_behavior`：原始数据够，但未物化
+    - 本次 `V5` 初次训练失败，不是老特征坏了，而是两类新增特征的供给状态不同：
+      - `stock_behavior`：原始数据够，但当时还没形成“日更 + 周六补缺 + 训练前 preflight”的正式供给链
       - `sector` 热度/资金流：本地历史源只有部分覆盖，不足以支撑全历史正式训练
   - 直接后果
-    - `stock_behavior` 8 维训练覆盖率为 `0`
+    - 初次失败时，`stock_behavior` 8 维训练覆盖率一度为 `0`
     - `sector` 热度/资金流 13 维覆盖率大多低于 `0.5`
     - 截至 `2026-03-26` 当天补数前的本地真实覆盖：
       - `ths_daily`：已有 `518` 个交易日文件（`20240125 -> 20260323`）

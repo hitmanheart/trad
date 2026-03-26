@@ -106,6 +106,22 @@ class DataUpdateSchedulerTrainingMixin:
 
         return _impl(self, task=task, trace_id=trace_id)
 
+    def _execute_stock_behavior_weekly_prepare(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py (avoid drift)."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+            _execute_stock_behavior_weekly_prepare as _impl,
+        )
+
+        return _impl(self, task=task, trace_id=trace_id)
+
+    def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py (avoid drift)."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+            _execute_lgbm_weekly_training as _impl,
+        )
+
+        return _impl(self, task=task, trace_id=trace_id)
+
     def _execute_training_schedule_runner_task(self, task: DataUpdateTask, trace_id: str) -> bool:
         """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_rl_training.py (avoid drift)."""
         from .scheduler_training_mixin_modules.scheduler_training_mixin_rl_training import (

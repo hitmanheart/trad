@@ -128,6 +128,8 @@ class DataUpdateSchedulerCoreMixin:
         def _execute_opponent_analysis(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_stock_behavior_weekly_prepare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_d1d2_evidence_check(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
@@ -205,6 +207,12 @@ class DataUpdateSchedulerCoreMixin:
         )
         handlers[DataUpdateTaskType.SIGNAL_GENERATION] = _make_business_handler(
             self._execute_signal_generation
+        )
+        handlers[DataUpdateTaskType.STOCK_BEHAVIOR_WEEKLY_PREPARE] = _make_business_handler(
+            self._execute_stock_behavior_weekly_prepare
+        )
+        handlers[DataUpdateTaskType.LGBM_WEEKLY_TRAINING] = _make_business_handler(
+            self._execute_lgbm_weekly_training
         )
         # Trader 计划导出任务: 调用统一计划生成入口并输出汇总报表
         handlers[DataUpdateTaskType.TRADER_PLAN_EXPORT] = _make_business_handler(
@@ -376,6 +384,10 @@ class DataUpdateSchedulerCoreMixin:
 
         if job_id == "market_env_training":
             self._create_weekly_env_training_workflow()
+            return
+
+        if job_id == "stock_selection_lgbm_weekly_workflow":
+            self._create_weekly_lgbm_training_workflow()
             return
 
         # 训练计划执行器: 按 training_schedule.json 创建当日需要执行的 RL_TRAINING 任务
@@ -1093,6 +1105,63 @@ class DataUpdateSchedulerCoreMixin:
                 self.pending_workflow_tasks = {}
             self.pending_workflow_tasks[task_sector_env.task_id] = task_sector_env
             self.pending_workflow_tasks[task_training_runner.task_id] = task_training_runner
+
+    def _create_weekly_lgbm_training_workflow(self) -> None:
+        """创建周度 LGBM 串行工作流：先补股性，再触发正式 LGBM 周训。"""
+        logger.info("=" * 60)
+        logger.info("创建周度 LGBM 训练工作流")
+        logger.info("=" * 60)
+
+        workflow_id = f"weekly_lgbm_training_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        as_of_date = datetime.date.today().isoformat()
+        schedule_job_id = "stock_selection_lgbm_weekly_workflow"
+
+        task_stock_behavior = DataUpdateTask(
+            task_id=f"{workflow_id}_stock_behavior_weekly_prepare",
+            task_type=DataUpdateTaskType.STOCK_BEHAVIOR_WEEKLY_PREPARE,
+            priority=TaskPriority.NORMAL,
+            max_retries=1,
+            metadata={
+                "workflow_id": workflow_id,
+                "schedule_job_id": schedule_job_id,
+                "step": 1,
+                "step_name": "周训前股性补缺",
+                "estimated_duration_minutes": 8,
+                "lookback_trading_days": 14,
+                "as_of_date": as_of_date,
+                "training_chain_source": "stock_selection_lgbm_weekly_workflow",
+            },
+            depends_on=[],
+            dependent_tasks=[],
+        )
+
+        task_lgbm_training = DataUpdateTask(
+            task_id=f"{workflow_id}_lgbm_weekly_training",
+            task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+            priority=TaskPriority.NORMAL,
+            max_retries=1,
+            metadata={
+                "workflow_id": workflow_id,
+                "schedule_job_id": schedule_job_id,
+                "step": 2,
+                "step_name": "正式 LGBM 周训",
+                "estimated_duration_minutes": 30,
+                "as_of_date": as_of_date,
+                "training_chain_source": "stock_selection_lgbm_weekly_workflow",
+                "risk_adjusted_label": True,
+                "industry_neutral_label": True,
+            },
+            depends_on=[task_stock_behavior.task_id],
+            dependent_tasks=[],
+        )
+
+        task_stock_behavior.dependent_tasks = [task_lgbm_training.task_id]
+
+        self._queue_task(task_stock_behavior)
+        with self.lock:
+            if not hasattr(self, "pending_workflow_tasks"):
+                self.pending_workflow_tasks = {}
+            self.pending_workflow_tasks[task_lgbm_training.task_id] = task_lgbm_training
 
         logger.info("周度环境训练工作流已创建: %s", workflow_id)
         logger.info("  - 任务1: MarketEnv训练（起点）")

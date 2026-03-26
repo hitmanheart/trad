@@ -87,6 +87,16 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
         "use_full_market": False,
         "description": "触发 MarketEnv 模型离线训练任务",
     },
+    DataUpdateTaskType.STOCK_BEHAVIOR_WEEKLY_PREPARE: {
+        "data_type": "stock",
+        "use_full_market": False,
+        "description": "周训前补齐股性派生层并确认训练窗口可用",
+    },
+    DataUpdateTaskType.LGBM_WEEKLY_TRAINING: {
+        "data_type": "trainer",
+        "use_full_market": False,
+        "description": "触发正式 LGBM 周度选股训练任务",
+    },
     DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER: {
         "data_type": "trainer",
         "use_full_market": False,

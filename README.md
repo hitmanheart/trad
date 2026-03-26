@@ -23,7 +23,7 @@
     - 供给纪律：任何 `LGBM/RL` 新特征接入前，必须先检查 `share/contracts/stock_selection_feature_supply_registry.py`。人话：以后先看“这个特征是提前派生、共享历史，还是只能临时算”，并同步更新其 `status/readiness`，避免再次出现“字段加进去了，但训练时本地数据根本没准备好”。
     - 训练前置纪律：`LGBM` 正式入口现在必须先做 `stock_behavior` 区间 preflight，再进入共享历史扫描；正式 `coverage gate` 只 gate 注册表里 `active + coverage_gate_required=true` 的特征。人话：先把股性文件备齐，再训练；候选板块特征先观察，不再直接拖死正式训练。
     - 当前已确认的数据就绪事实（2026-03-26）
-      - `stock_behavior`：原始 `stock_daily` 足够，但 `derived/stock_behavior` 当前未物化；训练前必须先补历史派生层。
+      - `stock_behavior`：原始 `stock_daily` 足够；正式口径改为“日常随 `stock_price` 更新当日股性 + 周六周训前补最近窗口缺口”，不再要求每周重跑全历史。
       - `sector` 热度/资金流：`ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths` 当前本地历史缺口很大，因此先按 `candidate/partial` 管理，不直接阻断正式主链训练。
   - 当前 RL 主线入口（重要）：`fix-rl-3.md`、`fix-rl-4.md`
   - 当前 ML/LGBM + 股性输入主线（重要）：`fix-ml-1.md`
@@ -108,6 +108,7 @@
     - manifest 路径：`trad_data/unified/derived/stock_behavior/manifest/<YYYYMMDD>_stock_behavior_manifest.json`
     - 最新指针：`runtime_data/stock_behavior_last.json`
     - 刷新时机：`stock_price_update` 成功后、`trad_data snapshot` 同步前刷新当天股性文件
+    - 周度准备：周六 `01:30` 的 `stock_selection_lgbm_weekly_workflow` 会先做 `stock_behavior_weekly_prepare`，只补最近训练窗口缺口，再串行触发 `lgbm_weekly_training`
     - 共用约束：`LGBM` 训练/推理、`RL observation`、后续 compare 诊断必须优先消费这份正式派生层，禁止各端临时各算一套
 - canonical 入口（以代码事实为准）
   - 交易计划生成：`zservices/trading/trading_plan_generation_service.py`

@@ -164,3 +164,20 @@ def test_create_weekly_env_training_workflow_is_serialized() -> None:
     assert sector_task.depends_on == [root_task.task_id]
     assert runner_task.depends_on == [sector_task.task_id]
     assert bool(runner_task.metadata.get("require_sector_env_calibration_ready")) is True
+
+
+def test_create_weekly_lgbm_training_workflow_is_serialized() -> None:
+    scheduler = _Scheduler()
+    scheduler._create_weekly_lgbm_training_workflow()
+
+    assert len(scheduler.queued) == 1
+    root_task = scheduler.queued[0]
+    assert root_task.task_type == DataUpdateTaskType.STOCK_BEHAVIOR_WEEKLY_PREPARE
+    assert str(root_task.metadata.get("schedule_job_id") or "") == "stock_selection_lgbm_weekly_workflow"
+
+    pending = scheduler.pending_workflow_tasks
+    assert len(pending) == 1
+    lgbm_task = next(iter(pending.values()))
+    assert lgbm_task.task_type == DataUpdateTaskType.LGBM_WEEKLY_TRAINING
+    assert lgbm_task.depends_on == [root_task.task_id]
+    assert str(lgbm_task.metadata.get("training_chain_source") or "") == "stock_selection_lgbm_weekly_workflow"

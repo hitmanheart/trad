@@ -60,6 +60,8 @@ DEFAULT_SCHEDULE_CONFIG = {
     "market_env_training": "40 3 * * sun",
     # SectorEnv 环境校准：每周触发、默认双周执行（由 handler 按 cadence_weeks 门禁）
     "sector_env_training": "55 3 * * sun",
+    # LGBM 周度正式训练工作流：周六先补股性，再串行触发 LGBM；不设置硬截止时间。
+    "stock_selection_lgbm_weekly_workflow": "30 1 * * sat",
     # RL / MoE 训练计划执行器：每天 04:00 读取 config/training_schedule.json，按其中的
     # enabled / frequency / day_of_week 创建当日需要执行的训练任务。
     "training_schedule_runner": "0 4 * * *",
