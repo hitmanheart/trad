@@ -149,7 +149,7 @@
   "stock_pool_config_path": "config/stock_pool_config.json",
   "stock_selector": {
     "moe_selection_score_strategy": "weighted_average",
-    "lgbm_ranker_enabled": false
+    "lgbm_ranker_enabled": true
   },
   "risk_management": {
     "max_peak_drawdown": 0.1,

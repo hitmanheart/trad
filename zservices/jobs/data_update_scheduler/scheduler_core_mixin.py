@@ -144,7 +144,6 @@ class DataUpdateSchedulerCoreMixin:
         def _execute_exit_policy_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_phase0_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_trading_policy_tuning_batch(self, task: DataUpdateTask, trace_id: str) -> bool: ...
-        def _execute_stock_selection_moe_weekly_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_weekly_governance_review(self, task: DataUpdateTask, trace_id: str) -> bool: ...
 
     def _init_executor(self, max_workers: int):
@@ -268,10 +267,6 @@ class DataUpdateSchedulerCoreMixin:
         )
         handlers[DataUpdateTaskType.TRADING_POLICY_TUNING_BATCH] = _make_business_handler(
             self._execute_trading_policy_tuning_batch
-        )
-        # 选股 MoE shadow 周对照证据任务（facts-only, offline；不改变交易行为）
-        handlers[DataUpdateTaskType.STOCK_SELECTION_MOE_WEEKLY_COMPARE] = _make_business_handler(
-            self._execute_stock_selection_moe_weekly_compare
         )
         # 周评审一键治理产物（facts-only, monitoring-only；不改变交易语义）
         handlers[DataUpdateTaskType.WEEKLY_GOVERNANCE_REVIEW] = _make_business_handler(
@@ -423,7 +418,6 @@ class DataUpdateSchedulerCoreMixin:
             "exit_policy_offline_compare": DataUpdateTaskType.EXIT_POLICY_OFFLINE_COMPARE,
             "phase0_offline_compare": DataUpdateTaskType.PHASE0_OFFLINE_COMPARE,
             "trading_policy_tuning_batch": DataUpdateTaskType.TRADING_POLICY_TUNING_BATCH,
-            "stock_selection_moe_weekly_compare": DataUpdateTaskType.STOCK_SELECTION_MOE_WEEKLY_COMPARE,
             "weekly_governance_review": DataUpdateTaskType.WEEKLY_GOVERNANCE_REVIEW,
         }
         task_type = job_mapping.get(job_id)
@@ -478,18 +472,6 @@ class DataUpdateSchedulerCoreMixin:
                         "window_days": 365,
                         "cadence_weeks": 2,
                         "model_scope": "sector",
-                    },
-                    **params,
-                )
-            elif job_id == "stock_selection_moe_weekly_compare":
-                # 选股 MoE shadow 周对照证据：补齐历史事实（facts-only）并生成周对照报告（offline）
-                self.create_task(
-                    task_type,
-                    metadata={
-                        "window_calendar_days": 90,
-                        "include_moe_shadow": True,
-                        "overwrite": False,
-                        "recompute": False,
                     },
                     **params,
                 )

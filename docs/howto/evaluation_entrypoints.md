@@ -80,17 +80,16 @@
   - TradingPlan 离线评估/纸面交易/策略调参报告：已统一通过 `UnifiedTrainingEvaluator(BACKTEST)` 路由回测（不再 direct import `RealDailyBacktestEngine`）。
   - 选股周对比（deep backtest 证据）：已统一通过 `UnifiedTrainingEvaluator(BACKTEST)` 路由回测（不再 direct import `RealDailyBacktestEngine`）。
 
-## 1. 选股：SL vs LGBM 周度对比（冻结分支的证据来源）
+## 1. 选股：历史周对比证据（归档，不再作为正式主链入口）
 
-- 稳定入口（复用，不再造）：
-  - 服务：`zservices/trading/stock_selection_moe_weekly_compare_service.py`
-  - 工具脚本：`tools/run_stock_selection_weekly_compare_p0.py`
-- 产物（SSOT）：
-  - last：`runtime_data/stock_selection_moe_weekly_compare_last.json`
-  - history：`runtime_data/stock_selection_moe_weekly_compare_history/*.json`
-- 口径边界：
-  - 只比较 SL vs LGBM；MoE 必须 `excluded_from_comparison`
-  - deep backtest 只是“评估证据”，不直接进入生产推荐（见 `MY/fix-xuangu-2-archived-20260217.md`）
+- 历史服务：
+  - `zservices/trading/stock_selection_moe_weekly_compare_service.py`
+- 历史产物（只读归档）：
+  - `runtime_data/stock_selection_moe_weekly_compare_last.json`
+  - `runtime_data/stock_selection_moe_weekly_compare_history/*.json`
+- 当前正式口径：
+  - 正式主线已切到 `18m LGBM ranker`
+  - 不再保留 `SL vs LGBM` 自动 compare 脚本与自动调度入口
 
 ## 2. 交易计划：离线评估（Offline Eval）与治理报告
 

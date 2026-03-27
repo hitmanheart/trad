@@ -10,11 +10,14 @@
     - 项目级契约/SSOT 索引（项目特定）：`docs/architecture/PROJECT_CONTRACTS.md`
     - 当前训练模型版本总表（重要）：`docs/architecture/MODEL_VERSION_REGISTRY.md`
     - 模型特征接入总纪律（重要，LGBM/RL/未来模型都看）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
+    - 周期任务/训练容器路由 SSOT（重要，先看这个再选容器）：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`
     - 选股特征供给注册表（重要，先看这个再加特征）：`share/contracts/stock_selection_feature_supply_registry.py`
     - 当前训练模型版本查看脚本（重要）：`python3 tools/report_model_versions.py`
     - 历史阶段归档参考：`my/fix-RL-1.md`、`my/fix-rl-2.md`
   - 当前正式模型版本入口（给新窗口 / 新 AI 先看）
-    - `LGBM` 当前 fix-ml-1 下午新版锚点：`design_version=stock_selection_lgbm_fix_ml_1_v1`、`feature_set_version=stock_selection_features_v5`、`label_family_version=label_v6`
+    - `LGBM` 当前 fix-lgbm-2 锚点：`design_version=stock_selection_lgbm_fix_lgbm_2_v1`、`feature_set_version=stock_selection_features_v5`、`label_family_version=label_v6`
+    - `LGBM` 当前正式训练 profile：`training_profile_id=stock_selection_lgbm_profile_18m_td84_msw_soft_v1`（人话：18 个月窗口 + 时间衰减 + 市场状态软加权这套正式训练参数）
+    - `LGBM` 正式训练 runner：当前默认用 `scheduler`；推荐命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/train_stock_selection_lgbm_ranker_ssot_p0.py --as-of-date <YYYY-MM-DD>"`。人话：这条训练主链会先补 `stock_behavior` 派生文件，当前需要一个“既有 `lightgbm`、又能写派生层”的容器。
     - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`当前正式=d1_observation_v4`、`股性最全候选=d1_observation_v5`
     - `market_env` 当前正式语义族：`market_env_kmeans_transformer_v1 / market_env_feature_profile_v1 / market_env_training_manifest_v1`
     - `sector_env` 当前正式语义族：`sector_env_calibration_v1 / sector_summary_features_v1 / sector_env_training_manifest_v1`
@@ -27,6 +30,7 @@
       - `sector` 热度/资金流：`ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths` 当前本地历史缺口很大，因此先按 `candidate/partial` 管理，不直接阻断正式主链训练。
   - 当前 RL 主线入口（重要）：`fix-rl-3.md`、`fix-rl-4.md`
   - 当前 ML/LGBM + 股性输入主线（重要）：`fix-ml-1.md`
+  - 当前 LGBM 第二阶段优化设计（重要）：`fix-lgbm-2.md`
   - 当前 RL 角色契约与去同质化设计（重要）：`docs/howto/rl_role_contracts_and_style_divergence.md`
     - 当前 RL 核心训练加速规范（重要）：`docs/howto/rl_core_training_acceleration_norms.md`
     - `shadow reset` 显式诊断入口（重要）：`docs/howto/rl_self_bootstrap_shadow_reset.md`
@@ -122,14 +126,12 @@
         - 若 app 未启动：`docker compose run --rm -T app sh -lc "python tools/update_position_sizing_posterior_once.py --max-windows 52 --retention-days 400 --horizons-days 20"`
       - 验收（看哪些字段）：`diagnostics.ready_for_governed_enforce=true` + `governed.window_start/window_end_latest`（人话：用了多久数据）
   - 门禁对照（facts-only）：`zservices/trading/trade_gate_offline_compare_service.py`
-  - 选股周度对照报告（facts-only；用于回答“哪种选股更赚钱/是否强于随机”）
-    - SSOT 服务：`zservices/trading/stock_selection_moe_weekly_compare_service.py`
-    - 一键运行脚本：`tools/run_stock_selection_weekly_compare_p0.py`
-    - 产物（SSOT）：`runtime_data/stock_selection_moe_weekly_compare_last.json`（+ `runtime_data/stock_selection_moe_weekly_compare_history/`）
-    - 正式证据规则：若要验证某一批 `LGBM` 训练结果，compare 应显式传入同批 manifest，例如 `--lgbm-manifest-path runtime_data/stock_selection_lgbm_ranker/2026-03-25_lgbm_ranker_manifest__<job_id>.json`。人话：这样能保证 `stable/trend/opportunistic/explorer` 四个 trader 都吃同一批模型，不会误把“目录里各自最新”的旧新模型混在一起。
-    - 示例（容器内）：
-      - 6 个月窗口 + 两批随机基线（输出 10 万资金盈亏/回撤等）：`docker compose exec -T app sh -lc "python tools/run_stock_selection_weekly_compare_p0.py --months 6 --end-date 2026-02-11 --baseline-random --baseline-random-runs 2 --baseline-deep"`
-      - 24 个月窗口（稳定型为主；可能较慢）：`docker compose exec -T app sh -lc "python tools/run_stock_selection_weekly_compare_p0.py --months 24 --end-date 2026-02-11 --trader-types stable --deep-backtest-trader-types stable --recompute"`
+  - 选股正式主链（facts-only）
+    - 当前正式主线：`18m LGBM ranker`
+    - 当前正式训练 manifest：`runtime_data/stock_selection_lgbm_ranker/2026-03-26_lgbm_ranker_manifest__fix_lgbm2_18m_20260326.json`
+    - 当前正式绑定注册表：`runtime_data/stock_selector_registry__global.json`
+    - 正式切换工具：`tools/adopt_stock_selector_lgbm_candidate.py`
+    - 人话：以后默认只围绕正式 `LGBM` 主链工作，不再保留 `SL vs LGBM` 自动 compare 主链，也不再把 `24m` 当作正式默认方案。
   - 晋升证据（facts-only）：`zservices/trading/promotion_evidence_service.py`
   - 当前 `promotion_evidence_last.json` 已继续补最小 `explorer_held_add_gate`（人话：专门整理 explorer 进入 held_add 实验前，样本/治理/风险对照还差什么），仍是 facts-only，不会自动改交易行为。
   - 若 `runtime_data/trading_plan_offline_eval_last.json::results.explorer__{h}.candidate_held_add_experiment` 已存在，`explorer_held_add_gate` 会继续读取“当前 explorer vs held_add 实验版”的收益/回撤/换手对照；缺失时仍明确标成 `baseline_compare_missing`，禁止假装已完成风险验证。
@@ -155,6 +157,7 @@
 - 当前固定路线（不是临时偏好，是当前阶段共识）
   - 止损护栏优先，止盈后置；先把“别亏大钱”的底线做稳，再让 RL 逐步学会更好的仓位与分批节奏。
   - 交易员 RL 当前推荐语义：学习层输出 `trader_intended_target_position + urgency`，执行层只负责落地，护栏只做保命。
+  - 训练/周期任务容器路由先看：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`。人话：以后先确认“这个任务会不会写正式数据”，再决定跑 `scheduler` 还是 `scheduler_iofast`，避免又拿错容器把收益证据跑偏。
   - 长跑统一走 `scheduler_iofast`，避免 9p I/O 慢和容器切换导致耗时口径不一致。
   - `scheduler_iofast` 的 `trad_data/unified` 必须保持只读快照；人话：它负责“稳定读冻结输入做长跑”，不负责写数据。所有数据刷新（如交易日历、行情、快照同步）统一走 `scheduler` / `snapshotter`，避免长跑过程中输入漂移、快照与宿主机脑裂、最终把赚钱证据跑偏。
   - 交易计划关键配置当前固定路线：`trading_plan_generation.market_env_weight_policy_mode=apply`、`trading_plan_generation.enable_local_market_data_preflight=True`。

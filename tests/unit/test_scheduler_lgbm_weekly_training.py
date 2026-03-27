@@ -91,9 +91,10 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
         captured.update(kwargs)
         return {
             "success": True,
-            "design_version": "stock_selection_lgbm_fix_ml_1_v1",
+            "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
             "feature_set_version": "stock_selection_features_v5",
             "label_family_version": "label_v6",
+            "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
             "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
             "models": [
                 {"trader_type": "stable", "success": True},
@@ -121,4 +122,3 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
     assert meta["requested_as_of_date"] == "2026-03-26"
     assert meta["success_trader_count"] == 2
     assert meta["trader_count"] == 3
-

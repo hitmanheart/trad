@@ -109,8 +109,12 @@ def score_candidates_with_lgbm_ranker(
         "drop_reasons": {},
         "model_path": str(payload.get("_model_path") or ""),
         "design_version": str(payload.get("design_version") or ""),
+        "training_profile_id": str(payload.get("training_profile_id") or ""),
         "label_version": str(payload.get("label_version") or ""),
         "feature_set_version": str(payload.get("feature_set_version") or "stock_selection_features_v2"),
+        "train_window_months": payload.get("train_window_months"),
+        "sample_time_decay_enabled": bool(payload.get("sample_time_decay_enabled", False)),
+        "market_state_weight_enabled": bool(payload.get("market_state_weight_enabled", False)),
         "feature_cols": list(payload.get("feature_cols") or []),
         "trader_type": str(trader_type or ""),
     }

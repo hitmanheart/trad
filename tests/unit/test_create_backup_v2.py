@@ -60,26 +60,10 @@ def test_collect_key_model_files_reads_current_incumbents_and_env_models(tmp_pat
         {"job_id": "sector_env_demo"},
     )
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
-        (tmp_path / "models/stock_selection_supervised" / f"{trader_type}__demo.pkl").parent.mkdir(
-            parents=True, exist_ok=True
-        )
-        (tmp_path / "models/stock_selection_supervised" / f"{trader_type}__demo.pkl").write_bytes(b"demo-supervised")
         (tmp_path / "models/stock_selection_lgbm_ranker" / f"{trader_type}__demo.pkl").parent.mkdir(
             parents=True, exist_ok=True
         )
         (tmp_path / "models/stock_selection_lgbm_ranker" / f"{trader_type}__demo.pkl").write_bytes(b"demo-lgbm")
-    _write_json(
-        tmp_path / "runtime_data/stock_selection_supervised/2026-03-22_supervised_manifest__demo.json",
-        {
-            "models": [
-                {
-                    "trader_type": trader_type,
-                    "model_path": f"/app/models/stock_selection_supervised/{trader_type}__demo.pkl",
-                }
-                for trader_type in ("stable", "trend", "opportunistic", "explorer")
-            ]
-        },
-    )
     _write_json(
         tmp_path / "runtime_data/stock_selection_lgbm_ranker/2026-03-22_lgbm_ranker_manifest__demo.json",
         {
@@ -107,9 +91,6 @@ def test_collect_key_model_files_reads_current_incumbents_and_env_models(tmp_pat
     assert "runtime_data/market_env_trader_weight_policy_last.json" in rels
     assert "runtime_data/sector_env_model_last.json" in rels
     assert "runtime_data/sector_env_training_runs/sector_env_demo/manifest.json" in rels
-    assert "models/stock_selection_supervised/stable__demo.pkl" in rels
-    assert "models/stock_selection_supervised/trend__demo.pkl" in rels
-    assert "runtime_data/stock_selection_supervised/2026-03-22_supervised_manifest__demo.json" in rels
     assert "models/stock_selection_lgbm_ranker/stable__demo.pkl" in rels
     assert "models/stock_selection_lgbm_ranker/trend__demo.pkl" in rels
     assert "runtime_data/stock_selection_lgbm_ranker/2026-03-22_lgbm_ranker_manifest__demo.json" in rels
@@ -117,9 +98,6 @@ def test_collect_key_model_files_reads_current_incumbents_and_env_models(tmp_pat
     assert groups["rl_incumbents"]["traders"]["stable"]["artifact_id"] == "trader_rl_stable_demo"
     assert groups["market_env"]["model_version_id"] == "market_env_demo"
     assert groups["sector_env"]["model_version_id"] == "sector_env_demo"
-    assert groups["stock_selection_supervised"]["traders"]["stable"]["model_path"] == (
-        "models/stock_selection_supervised/stable__demo.pkl"
-    )
     assert groups["stock_selection_lgbm_ranker"]["traders"]["stable"]["model_path"] == (
         "models/stock_selection_lgbm_ranker/stable__demo.pkl"
     )
@@ -150,21 +128,8 @@ def test_create_backup_can_optionally_include_key_models(tmp_path: Path, monkeyp
         tmp_path / "runtime_data/training_runs/rl_opportunistic_demo/manifest.json",
         {"run_id": "rl_opportunistic_demo"},
     )
-    (tmp_path / "models/stock_selection_supervised/stable__demo.pkl").parent.mkdir(parents=True, exist_ok=True)
-    (tmp_path / "models/stock_selection_supervised/stable__demo.pkl").write_bytes(b"demo-supervised")
     (tmp_path / "models/stock_selection_lgbm_ranker/stable__demo.pkl").parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / "models/stock_selection_lgbm_ranker/stable__demo.pkl").write_bytes(b"demo-lgbm")
-    _write_json(
-        tmp_path / "runtime_data/stock_selection_supervised/2026-03-22_supervised_manifest__demo.json",
-        {
-            "models": [
-                {
-                    "trader_type": "stable",
-                    "model_path": "/app/models/stock_selection_supervised/stable__demo.pkl",
-                }
-            ]
-        },
-    )
     _write_json(
         tmp_path / "runtime_data/stock_selection_lgbm_ranker/2026-03-22_lgbm_ranker_manifest__demo.json",
         {
@@ -192,9 +157,7 @@ def test_create_backup_can_optionally_include_key_models(tmp_path: Path, monkeyp
     assert "models/models/trader_rl_opportunistic_demo.zip" in names
     assert "models/metadata/trader_rl_opportunistic_demo.json" in names
     assert "runtime_data/training_runs/rl_opportunistic_demo/manifest.json" in names
-    assert "models/stock_selection_supervised/stable__demo.pkl" in names
-    assert "runtime_data/stock_selection_supervised/2026-03-22_supervised_manifest__demo.json" in names
     assert "models/stock_selection_lgbm_ranker/stable__demo.pkl" in names
     assert "runtime_data/stock_selection_lgbm_ranker/2026-03-22_lgbm_ranker_manifest__demo.json" in names
     assert manifest["include_key_models"] is True
-    assert manifest["key_model_files_count"] >= 7
+    assert manifest["key_model_files_count"] >= 5

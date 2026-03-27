@@ -202,14 +202,6 @@ class DataUpdateSchedulerTrainingMixin:
 
         return _impl(self, task=task, trace_id=trace_id)
 
-    def _execute_stock_selection_moe_weekly_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
-        """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_moe_training.py (avoid drift)."""
-        from .scheduler_training_mixin_modules.scheduler_training_mixin_moe_training import (
-            _execute_stock_selection_moe_weekly_compare as _impl,
-        )
-
-        return _impl(self, task=task, trace_id=trace_id)
-
     def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str) -> bool:
         """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py (avoid drift)."""
         from .scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (

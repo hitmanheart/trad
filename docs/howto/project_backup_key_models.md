@@ -40,15 +40,7 @@
   - 收集：
     - `runtime_data/sector_env_model_last.json`
     - `runtime_data/sector_env_training_runs/<job_id>/manifest.json`
-- 正式 `supervised` 选股模型（人话：当前默认生产选股主链）
-  - 来源：
-    - `models/stock_selection_supervised/`
-    - `runtime_data/stock_selection_supervised/`
-  - 收集：
-    - 每个 trader（`stable / trend / opportunistic / explorer`）当前最新的 `models/stock_selection_supervised/<trader>__*.pkl`
-    - 对应的最近 `runtime_data/stock_selection_supervised/*_supervised_manifest__*.json`
-    - `runtime_data/moe_training_history.json`（便于恢复后追溯最近一次训练成功与否）
-- `LGBM ranker` 选股模型（人话：当前更有希望成为正式主链的选股候选）
+- `LGBM ranker` 选股模型（人话：当前正式生产选股主链）
   - 来源：
     - `models/stock_selection_lgbm_ranker/`
     - `runtime_data/stock_selection_lgbm_ranker/`
@@ -74,13 +66,11 @@
   - RL 正式冠军注册表是否指向存在的 `artifact_id`
   - `models/models/` 与 `models/metadata/` 是否成对存在
   - `market_env` / `sector_env` 指针文件是否能指到实际产物
-- 若恢复了 `supervised / LGBM` 选股模型，还应补核对：
-  - `models/stock_selection_supervised/` 下 4 个 trader 是否都有可用 `.pkl`
-  - `runtime_data/stock_selection_supervised/` 最近 manifest 里记录的 `model_path` 是否指向真实文件
-  - 生产选股快照里的 `diagnostics.mode` 是否仍能落成 `supervised`（避免恢复后静默退回规则选股）
+- 若恢复了 `LGBM` 选股模型，还应补核对：
   - `models/stock_selection_lgbm_ranker/` 下 4 个 trader 是否都有可用 `.pkl`
   - `runtime_data/stock_selection_lgbm_ranker/` 最近 manifest 里记录的 `model_path` 是否指向真实文件
-  - 若当前配置启用了 `LGBM ranker`，生产选股快照里的 `diagnostics.mode` 是否仍能落成 `lgbm_ranker`（避免恢复后静默退回旧基线）
+  - 当前正式注册表 `runtime_data/stock_selector_registry__global.json` 是否仍指向预期正式 manifest / profile
+  - 生产选股快照里的 `diagnostics.mode` 是否仍能落成 `lgbm_ranker`（避免恢复后静默退回规则选股）
 
 ## 6）设计原则
 

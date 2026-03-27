@@ -394,7 +394,8 @@ def test_lgbm_ranker_v5_uses_stock_behavior_and_market_env(tmp_path, monkeypatch
             "amplitude_mean_20d",
             "crash_tail_ratio_20d",
         ],
-        "design_version": "stock_selection_lgbm_fix_ml_1_v1",
+        "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
+        "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
         "feature_set_version": "stock_selection_features_v5",
         "industry_code_map": {"银行": 0},
         "label_version": "label_v2_open_open_h5",
@@ -407,6 +408,7 @@ def test_lgbm_ranker_v5_uses_stock_behavior_and_market_env(tmp_path, monkeypatch
         trader_type="stable",
     )
     assert diag.get("status") == "success"
-    assert diag.get("design_version") == "stock_selection_lgbm_fix_ml_1_v1"
+    assert diag.get("design_version") == "stock_selection_lgbm_fix_lgbm_2_v1"
+    assert diag.get("training_profile_id") == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
     assert len(scored) == 1
     assert diag.get("top_candidate_diagnostics")

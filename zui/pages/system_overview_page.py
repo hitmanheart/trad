@@ -610,15 +610,6 @@ def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], his
             "match": {"task_type": "trade_gate_offline_compare"},
         },
         {
-            "job_key": "stock_selection_moe_weekly_compare",
-            "job_name_en": "Stock Selection MoE Weekly Compare",
-            "job_name_zh": "选股 MoE 周对照",
-            "business_meaning_zh": "检验选股官新旧方案谁更值钱，避免选股层默默退化拖累交易员。",
-            "frequency": "每周",
-            "cron_key": "stock_selection_moe_weekly_compare",
-            "match": {"task_type": "stock_selection_moe_weekly_compare"},
-        },
-        {
             "job_key": "weekly_governance_review",
             "job_name_en": "Weekly Governance Review",
             "job_name_zh": "周治理总复盘",
@@ -782,18 +773,25 @@ def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries:
         }
     )
 
+    lgbm_legacy = moe_last.get("lgbm_ranker") if isinstance(moe_last.get("lgbm_ranker"), dict) else {}
+    lgbm_legacy_models = list(lgbm_legacy.get("models") or []) if isinstance(lgbm_legacy, dict) else []
+    lgbm_legacy_success = sum(1 for item in lgbm_legacy_models if isinstance(item, dict) and bool(item.get("success")))
     rows.append(
         {
             "job_key": "moe_training",
-            "job_name_en": "MoE Training",
-            "job_name_zh": "选股 MoE 训练",
-            "business_meaning_zh": "刷新选股官的候选排序能力，为不同 trader 提供更贴风格的股票池。",
+            "job_name_en": "Selector Training Legacy Feed",
+            "job_name_zh": "选股训练历史（兼容）",
+            "business_meaning_zh": "兼容展示旧训练历史文件中的 LGBM 结果，方便追溯，不再代表旧 SL baseline 主链。",
             "frequency": "按 schedule",
             "cron": str(schedule.get("training_schedule_runner") or "-"),
             "last_started_at": _normalize_utc_text(moe_last.get("timestamp")),
             "last_finished_at": _normalize_utc_text(moe_last.get("timestamp")),
-            "last_status": "success" if bool(((moe_last.get("supervised") or {}).get("success"))) else "N/A",
-            "last_result_summary": f"样本={((moe_last.get('supervised') or {}).get('total_samples') or '-')}；job_id={moe_last.get('job_id') or '-'}",
+            "last_status": "success" if bool(lgbm_legacy.get("success")) else "N/A",
+            "last_result_summary": (
+                f"profile={lgbm_legacy.get('training_profile_id') or '-'}；"
+                f"traders={lgbm_legacy_success}/{len(lgbm_legacy_models) if lgbm_legacy_models else '-'}；"
+                f"job_id={moe_last.get('job_id') or '-'}"
+            ),
             "progress_pct": "-",
             "eta": "-",
             "artifact_path": "runtime_data/moe_training_history.json",
@@ -970,7 +968,7 @@ def _resolve_effective_stock_selector_config(*, env_tag: str = "global") -> dict
     eff = dict(base)
     eff.update(overlay)
     eff["_env_tag"] = str(env_tag)
-    eff["_version_id"] = str(current.get("version_id") or "baseline")
+    eff["_version_id"] = str(current.get("version_id") or "lgbm_ranker_formal_default")
     return eff
 
 
@@ -1124,16 +1122,16 @@ class SystemOverviewPage(ZBasePage):
         st.caption("说明：仅展示 runtime_data 落盘事实；缺失则空态，不猜测。")
 
         meta_universe = _try_read_json_dict(Path("runtime_data") / "stock_pool_last.json") or {}
-        compare_last = (
-            _try_read_json_dict(Path("runtime_data") / "stock_selection_moe_weekly_compare_last.json") or {}
-        )
         selection_last = _load_latest_stock_selection_snapshot() or {}
         moe_training_last = _load_latest_moe_training_history_entry() or {}
-        supervised_last = (
-            moe_training_last.get("supervised") if isinstance(moe_training_last.get("supervised"), dict) else {}
+        lgbm_training_last = (
+            moe_training_last.get("lgbm_ranker") if isinstance(moe_training_last.get("lgbm_ranker"), dict) else {}
         )
-        sl_total_samples = supervised_last.get("total_samples") if isinstance(supervised_last, dict) else None
-        sl_success = supervised_last.get("success") if isinstance(supervised_last, dict) else None
+        lgbm_training_models = list(lgbm_training_last.get("models") or []) if isinstance(lgbm_training_last, dict) else []
+        lgbm_success_count = sum(
+            1 for item in lgbm_training_models if isinstance(item, dict) and bool(item.get("success"))
+        )
+        eff_selector_cfg = _resolve_effective_stock_selector_config(env_tag="global")
 
         moe_task_last: dict[str, Any] | None = None
         try:
@@ -1154,10 +1152,12 @@ class SystemOverviewPage(ZBasePage):
             snap = str(meta_universe.get("local_stock_daily_snapshot_yyyymmdd") or "N/A") if meta_universe else "N/A"
             st.metric("Universe 快照日", snap)
         with c3:
-            rec = compare_last.get("recommendation") if isinstance(compare_last.get("recommendation"), dict) else {}
-            st.metric("MoE 周对照决策", str(rec.get("decision") or "N/A"))
-            if compare_last.get("generated_at"):
-                st.caption(f"generated_at: `{compare_last.get('generated_at')}`")
+            st.metric("正式选股版本", str(eff_selector_cfg.get("_version_id") or "N/A"))
+            reg = _load_stock_selector_registry(env_tag="global")
+            current = reg.get("current") if isinstance(reg.get("current"), dict) else {}
+            updated_at = str(current.get("updated_at") or "").strip()
+            if updated_at:
+                st.caption(f"updated_at: `{updated_at}`")
         with c4:
             stock_by_trader = selection_last.get("stock_selection_by_trader")
             tt_count = len(stock_by_trader) if isinstance(stock_by_trader, dict) else 0
@@ -1176,11 +1176,16 @@ class SystemOverviewPage(ZBasePage):
             if moe_task_last and moe_task_last.get("error_message"):
                 st.caption(f"error: `{moe_task_last.get('error_message')}`")
         with t3:
-            st.metric("监督学习样本数", str(sl_total_samples) if sl_total_samples is not None else "N/A")
+            st.metric("LGBM训练profile", str(lgbm_training_last.get("training_profile_id") or "N/A"))
             if moe_training_last.get("job_id"):
                 st.caption(f"job_id: `{moe_training_last.get('job_id')}`")
         with t4:
-            st.metric("监督学习结果", "success" if sl_success is True else ("failed" if sl_success is False else "N/A"))
+            st.metric(
+                "LGBM训练结果",
+                f"success({lgbm_success_count}/{len(lgbm_training_models)})"
+                if lgbm_training_models
+                else ("success" if bool(lgbm_training_last.get("success")) else "N/A"),
+            )
             if moe_training_last.get("timestamp"):
                 st.caption(f"trained_at: `{moe_training_last.get('timestamp')}`")
 
@@ -1252,7 +1257,7 @@ class SystemOverviewPage(ZBasePage):
         with c_cfg1:
             st.metric("env_tag", str(eff_cfg.get("_env_tag") or "global"))
         with c_cfg2:
-            st.metric("version_id", str(eff_cfg.get("_version_id") or "baseline"))
+            st.metric("version_id", str(eff_cfg.get("_version_id") or "lgbm_ranker_formal_default"))
         with c_cfg3:
             st.metric(
                 "MoE 选股排序策略",

@@ -187,6 +187,9 @@ class SSOTRankerDatasetConfig:
     val_month_end: int = 202510
     test_month_start: int = 202511
     test_month_end: int = 202602  #实际 end 由外部传入（以本地数据 max_date 为准）
+    train_window_months: int | None = None
+    val_window_months: int | None = None
+    test_window_months: int | None = None
 
     # Purge/embargo around split boundaries (derived from max forward horizon/holding period)
     embargo_trading_days: int = 6  # default = entry_delay_days + horizon_days
@@ -639,6 +642,9 @@ def _init_ranker_dataset_stats(
             "train_months": [int(cfg.train_month_start), int(cfg.train_month_end)],
             "val_months": [int(cfg.val_month_start), int(cfg.val_month_end)],
             "test_months": [int(cfg.test_month_start), int(cfg.test_month_end)],
+            "train_window_months": int(cfg.train_window_months) if cfg.train_window_months is not None else None,
+            "val_window_months": int(cfg.val_window_months) if cfg.val_window_months is not None else None,
+            "test_window_months": int(cfg.test_window_months) if cfg.test_window_months is not None else None,
             "start_yyyymmdd": str(cfg.start_yyyymmdd),
             "end_yyyymmdd": str(cfg.end_yyyymmdd),
             "embargo_trading_days": int(cfg.embargo_trading_days),
@@ -758,6 +764,7 @@ def build_ssot_ranker_datasets_shared_scan(
             "parts_X": {"train": [], "val": [], "test": []},
             "parts_y": {"train": [], "val": [], "test": []},
             "group_sizes": {"train": [], "val": [], "test": []},
+            "group_as_of_dates": {"train": [], "val": [], "test": []},
         }
 
     feat_ver = feature_set_version_ref
@@ -1214,6 +1221,7 @@ def build_ssot_ranker_datasets_shared_scan(
             parts_by_trader[tt]["parts_X"][split].append(X2)
             parts_by_trader[tt]["parts_y"][split].append(y2)
             parts_by_trader[tt]["group_sizes"][split].append(int(X2.shape[0]))
+            parts_by_trader[tt]["group_as_of_dates"][split].append(str(emit_date))
             stats["splits"][split] = int(stats["splits"][split]) + 1
             groups_emitted_total += 1
 

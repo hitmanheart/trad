@@ -12,9 +12,19 @@ from __future__ import annotations
 from typing import Any
 
 
-STOCK_SELECTION_LGBM_DESIGN_VERSION = "stock_selection_lgbm_fix_ml_1_v1"
+STOCK_SELECTION_LGBM_DESIGN_VERSION = "stock_selection_lgbm_fix_lgbm_2_v1"
 STOCK_SELECTION_LGBM_FEATURE_SET_VERSION = "stock_selection_features_v5"
 STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION = "label_v6"
+STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID = "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS = 18
+STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS = 4
+STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS = 4
+STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED = True
+STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS = 84
+STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MIN = 0.35
+STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX = 2.00
+STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED = True
+STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE = "market_state_soft_v1"
 
 STOCK_SELECTION_SUPERVISED_DESIGN_VERSION = "stock_selection_supervised_baseline_v1"
 STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION = "stock_selection_supervised_features_v1"
@@ -35,26 +45,41 @@ SECTOR_ENV_MANIFEST_SCHEMA_VERSION = "sector_env_training_manifest_v1"
 
 def get_stock_selection_lgbm_version_contract() -> dict[str, Any]:
     return {
-        "status": "shadow_candidate",
+        "status": "formal",
         "design_version": STOCK_SELECTION_LGBM_DESIGN_VERSION,
         "feature_set_version": STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
         "label_family_version": STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION,
+        "training_profile_id": STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
+        "train_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),
+        "val_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS),
+        "test_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS),
+        "sample_time_decay": {
+            "enabled": bool(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED),
+            "half_life_days": int(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS),
+            "weight_min": float(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MIN),
+            "weight_max": float(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX),
+        },
+        "market_state_weight": {
+            "enabled": bool(STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED),
+            "profile": STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE,
+        },
         "notes": [
-            "fix-ml-1 下午新版 LGBM 证据必须同时带出这组版本锚点。",
-            "若 compare / manifest / adopt 未显式写出该 design_version，则不能当作 fix-ml-1 最新设计正式证据。",
+            "fix-lgbm-2 起，18m 是当前正式主线训练窗口；24m 不再作为正式默认口径。",
+            "训练模型必须同时留痕 design_version + training_profile_id + 参数快照。",
+            "若 manifest / adopt 未显式写出该 design_version 与 training_profile_id，则不能当作 fix-lgbm-2 正式证据。",
         ],
     }
 
 
 def get_stock_selection_supervised_version_contract() -> dict[str, Any]:
     return {
-        "status": "formal_baseline",
+        "status": "retired_history_only",
         "design_version": STOCK_SELECTION_SUPERVISED_DESIGN_VERSION,
         "feature_set_version": STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION,
         "label_version": STOCK_SELECTION_SUPERVISED_LABEL_VERSION,
         "notes": [
-            "这是保底基线，不是长期主链。",
-            "后续只允许做小幅稳健演进，不能偷偷替代 LGBM / RL 主链。",
+            "旧 SL baseline 已退出正式选股主链，不再参与自动训练、自动 compare、正式部署。",
+            "仅保留历史产物与历史文档语义，避免旧结果无法解释。",
         ],
     }
 
@@ -105,13 +130,14 @@ def get_model_version_registry() -> dict[str, Any]:
             "sync_files": [
                 "README.md",
                 "fix-ml-1.md",
+                "fix-lgbm-2.md",
                 "docs/architecture/MODEL_VERSION_REGISTRY.md",
                 "docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md",
                 "share/contracts/stock_selection_feature_supply_registry.py",
                 "zservices/training/moe_training_runtime.py",
                 "tools/train_stock_selection_lgbm_ranker_ssot_p0.py",
+                "tools/adopt_stock_selector_lgbm_candidate.py",
                 "tools/report_model_versions.py",
-                "zservices/trading/stock_selection_moe_weekly_compare_service.py",
                 "zservices/trading/stock_selector_config_registry.py",
             ],
         },
@@ -168,6 +194,16 @@ __all__ = [
     "STOCK_SELECTION_LGBM_DESIGN_VERSION",
     "STOCK_SELECTION_LGBM_FEATURE_SET_VERSION",
     "STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION",
+    "STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID",
+    "STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS",
+    "STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS",
+    "STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS",
+    "STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED",
+    "STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS",
+    "STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MIN",
+    "STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX",
+    "STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED",
+    "STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE",
     "STOCK_SELECTION_SUPERVISED_DESIGN_VERSION",
     "STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION",
     "STOCK_SELECTION_SUPERVISED_LABEL_VERSION",

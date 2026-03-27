@@ -33,11 +33,6 @@ TRADE_GATE_OFFLINE_COMPARE_LAST = RUNTIME_DIR / "trade_gate_offline_compare_last
 # ---- MarketEnv: 自动回滚需要人工审批的事件（pending） ----
 MARKET_ENV_ROLLBACK_APPROVAL_LAST = RUNTIME_DIR / "market_env_auto_rollback_last.json"
 
-# ---- StockSelection: MoE shadow 周对照报告（建议纳入/建议废弃提示） ----
-STOCK_SELECTION_MOE_WEEKLY_COMPARE_LAST = (
-    RUNTIME_DIR / "stock_selection_moe_weekly_compare_last.json"
-)
-
 # ---- TradingPlan: 晋升/切换证据（例如 cap_factor governed artifacts 是否值得进入下一阶段） ----
 PROMOTION_EVIDENCE_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
 
@@ -207,39 +202,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
 
     # 只返回“待审核”；已 ack 的由 UI 决定是否隐藏（避免在数据未更新时误删提醒）
 
-    # 3) StockSelection: MoE shadow 周对照报告（仅当建议“纳入生产/废弃”时提示需要人工介入）
-    ss_cmp = _read_json(STOCK_SELECTION_MOE_WEEKLY_COMPARE_LAST)
-    if ss_cmp is not None:
-        rec = ss_cmp.get("recommendation") if isinstance(ss_cmp.get("recommendation"), dict) else {}
-        decision = str(rec.get("decision") or "").strip().lower()
-        if decision in {"propose_promote", "propose_deprecate"}:
-            report_id = (
-                str(ss_cmp.get("generated_at") or "").strip()
-                or _safe_mtime_iso(STOCK_SELECTION_MOE_WEEKLY_COMPARE_LAST)
-                or "last"
-            )
-            item_id = f"stock_selection_moe_weekly_compare:{report_id}"
-            updated = str(ss_cmp.get("generated_at") or "").strip() or _safe_mtime_iso(
-                STOCK_SELECTION_MOE_WEEKLY_COMPARE_LAST
-            )
-            severity = "warning" if decision == "propose_promote" else "error"
-            title = "选股 MoE shadow 周对照：建议申请纳入生产" if decision == "propose_promote" else "选股 MoE shadow 周对照：建议考虑废弃/降级"
-            summary_reason = str(rec.get("reason") or "").strip()
-            summary = (f"原因={summary_reason}" if summary_reason else "存在新的 MoE 周对照结论")
-            items.append(
-                ManualReviewItem(
-                    item_id=item_id,
-                    title=title,
-                    status="pending",
-                    severity=severity,
-                    updated_at_utc=updated,
-                    page_key="stock_selection_moe_weekly_compare",
-                    summary=summary,
-                    detail_hint=str(STOCK_SELECTION_MOE_WEEKLY_COMPARE_LAST).replace("\\", "/"),
-                )
-            )
-
-    # 4) TradingPlan: 晋升/切换证据（facts-only；需要人工确认 ack，不触发自动切换）
+    # 3) TradingPlan: 晋升/切换证据（facts-only；需要人工确认 ack，不触发自动切换）
     pe = _read_json(PROMOTION_EVIDENCE_LAST)
     if pe is not None:
         rec = pe.get("recommendation") if isinstance(pe.get("recommendation"), dict) else {}
@@ -472,36 +435,6 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
                     else "最近一次 MoE Canary 治理快照"
                 ),
                 detail_hint=str(moe_last).replace("\\", "/"),
-            )
-        )
-
-    # StockSelection MoE shadow 周对照报告（常态为“建议复核”，仅当推荐动作触发时才进入待审核）
-    ss_cmp = _read_json(STOCK_SELECTION_MOE_WEEKLY_COMPARE_LAST)
-    if ss_cmp is not None:
-        gen = str(ss_cmp.get("generated_at") or "").strip()
-        item_id = f"stock_selection_moe_weekly_compare_last:{gen or 'last'}"
-        rec = ss_cmp.get("recommendation") if isinstance(ss_cmp.get("recommendation"), dict) else {}
-        decision = str(rec.get("decision") or "").strip() or "keep_shadow"
-        decision_label = {
-            "keep_shadow": "继续观察",
-            "propose_promote": "建议晋升",
-            "propose_deprecate": "建议下线",
-            "propose_investigate": "建议复查",
-        }.get(decision, decision)
-        summary = f"结论={decision_label}"
-        reason = str(rec.get("reason") or "").strip()
-        if reason:
-            summary += f" | 原因={reason}"
-        items.append(
-            ManualReviewItem(
-                item_id=item_id,
-                title="选股 MoE shadow 周对照（建议复核）",
-                status="info",
-                severity="info",
-                updated_at_utc=gen or _safe_mtime_iso(STOCK_SELECTION_MOE_WEEKLY_COMPARE_LAST),
-                page_key="stock_selection_moe_weekly_compare",
-                summary=summary,
-                detail_hint=str(STOCK_SELECTION_MOE_WEEKLY_COMPARE_LAST).replace("\\", "/"),
             )
         )
 

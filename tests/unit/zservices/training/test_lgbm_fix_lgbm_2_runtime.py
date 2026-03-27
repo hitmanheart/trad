@@ -1,0 +1,209 @@
+"""
+文件路径：tests/unit/zservices/training/test_lgbm_fix_lgbm_2_runtime.py
+文件名：test_lgbm_fix_lgbm_2_runtime.py
+文件职责：验证 fix-lgbm-2 的窗口参数、训练 profile 留痕与样本权重不会回退。
+"""
+
+from __future__ import annotations
+
+import json
+import pickle
+import sys
+import types
+from pathlib import Path
+
+import numpy as np
+
+
+class _PickleableDummyRanker:
+    last_fit_kwargs: dict[str, object] = {}
+
+    def __init__(self, *args, **kwargs):  # noqa: ANN002, ANN003
+        self.evals_result_ = {"valid_0": {"ndcg@10": [0.66]}}
+
+    def fit(self, *args, **kwargs):  # noqa: ANN002, ANN003
+        _PickleableDummyRanker.last_fit_kwargs = dict(kwargs)
+        return self
+
+    def predict(self, X):  # noqa: N803
+        return np.arange(len(X), dtype=float)
+
+
+def test_resolve_lgbm_train_window_uses_single_training_entrypoint() -> None:
+    from zservices.training.moe_training_runtime import _resolve_lgbm_train_window
+
+    out = _resolve_lgbm_train_window(
+        max_month=202603,
+        max_date_yyyymmdd="20260320",
+        train_window_months=18,
+        val_window_months=4,
+        test_window_months=4,
+    )
+
+    assert out["train_month_start"] == 202410
+    assert out["train_month_end"] == 202507
+    assert out["val_month_start"] == 202508
+    assert out["val_month_end"] == 202511
+    assert out["test_month_start"] == 202512
+    assert out["test_month_end"] == 202603
+    assert out["start_yyyymmdd"] == "20241001"
+
+
+def test_build_sample_weights_prefers_recent_and_same_market_state() -> None:
+    from zservices.training.moe_training_runtime import _build_sample_weights_for_ranker
+
+    feature_cols = [
+        "market_environment_code",
+        "market_env_confidence",
+        "market_risk_level_code",
+        "market_trend_direction_code",
+    ]
+    parts_X = {
+        "train": [
+            np.asarray([[1.0, 1.0, 1.0, 1.0]]),
+            np.asarray([[3.0, 1.0, 3.0, -1.0]]),
+        ],
+        "val": [],
+        "test": [
+            np.asarray([[1.0, 1.0, 1.0, 1.0]]),
+        ],
+    }
+    group_sizes = {"train": [1, 1], "val": [], "test": [1]}
+    group_as_of_dates = {
+        "train": ["2026-02-03", "2025-02-03"],
+        "val": [],
+        "test": ["2026-03-03"],
+    }
+
+    weights, summary = _build_sample_weights_for_ranker(
+        group_as_of_dates=group_as_of_dates,
+        parts_X=parts_X,
+        group_sizes=group_sizes,
+        feature_cols=feature_cols,
+        sample_time_decay_enabled=True,
+        sample_time_decay_half_life_days=84,
+        sample_time_decay_weight_min=0.35,
+        sample_time_decay_weight_max=2.0,
+        market_state_weight_enabled=True,
+        market_state_weight_profile="market_state_soft_v1",
+    )
+
+    assert summary["anchor_market_state"]["anchor_as_of_date"] == "2026-03-03"
+    assert weights["train"].shape == (2,)
+    assert float(weights["train"][0]) > float(weights["train"][1])
+
+
+def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path, monkeypatch) -> None:
+    import share.contracts.stock_selection_feature_supply_registry as feature_reg
+    import zservices.data.stock_behavior_runtime as stock_behavior_runtime
+    import zservices.training.moe_training_runtime as runtime_mod
+    import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
+
+    runtime_dir = tmp_path / "runtime"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    lightgbm_mod = types.ModuleType("lightgbm")
+    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
+    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+
+    monkeypatch.setattr(feature_reg, "get_stock_selection_feature_supply_registry", lambda **kwargs: {})
+    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
+    monkeypatch.setattr(
+        runtime_mod,
+        "get_default_lgbm_ranker_label_spec",
+        lambda **kwargs: {
+            "label_version": "label_v6_stable",
+            "label_family": "quality_guard_v2",
+            "label_epsilon": 0.005,
+            "tail_risk_threshold": 0.08,
+            "industry_neutral_label": True,
+        },
+    )
+    monkeypatch.setattr(
+        stock_behavior_runtime,
+        "ensure_stock_behavior_range_ready",
+        lambda **kwargs: {"success": True, "expected_days": 10, "ready_days": 10, "missing_days": 0, "refreshed_days": 0},
+    )
+    monkeypatch.setattr(
+        dataset_service,
+        "evaluate_new_feature_coverage_gate",
+        lambda **kwargs: {"passed": True, "failing_features": [], "min_non_nan_ratio": 0.5},
+    )
+
+    def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
+        feature_cols = list((kwargs["requests"][0].cfg.feature_cols))
+        idx_env = feature_cols.index("market_environment_code")
+        idx_conf = feature_cols.index("market_env_confidence")
+        idx_risk = feature_cols.index("market_risk_level_code")
+        idx_trend = feature_cols.index("market_trend_direction_code")
+
+        def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
+            arr = np.zeros((2, len(feature_cols)), dtype=float)
+            arr[:, idx_env] = env
+            arr[:, idx_conf] = conf
+            arr[:, idx_risk] = risk
+            arr[:, idx_trend] = trend
+            return arr
+
+        shared_parts = {
+            "stable": {
+                "parts_X": {
+                    "train": [_group(1.0, 1.0, 1.0, 1.0), _group(3.0, 1.0, 3.0, -1.0)],
+                    "val": [_group(1.0, 1.0, 1.0, 1.0)],
+                    "test": [_group(1.0, 1.0, 1.0, 1.0)],
+                },
+                "parts_y": {
+                    "train": [np.asarray([4, 1], dtype=int), np.asarray([3, 0], dtype=int)],
+                    "val": [np.asarray([4, 1], dtype=int)],
+                    "test": [np.asarray([4, 1], dtype=int)],
+                },
+                "group_sizes": {"train": [2, 2], "val": [2], "test": [2]},
+                "group_as_of_dates": {
+                    "train": ["2026-02-03", "2025-02-03"],
+                    "val": ["2026-03-03"],
+                    "test": ["2026-03-10"],
+                },
+            }
+        }
+        shared_stats = {
+            "stable": {
+                "success": True,
+                "industry_code_map": {},
+                "config": {},
+            }
+        }
+        return shared_parts, shared_stats
+
+    monkeypatch.setattr(dataset_service, "build_ssot_ranker_datasets_shared_scan", _fake_build_shared_scan)
+
+    res = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-03-26",
+        job_id="demo_job",
+        trader_types=["stable"],
+    )
+
+    assert res["success"] is True
+    assert res["design_version"] == "stock_selection_lgbm_fix_lgbm_2_v1"
+    assert res["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+    fit_sample_weight = _PickleableDummyRanker.last_fit_kwargs.get("sample_weight")
+    assert fit_sample_weight is not None
+    assert float(fit_sample_weight[0]) > float(fit_sample_weight[-1])
+
+    manifest_path = Path(str(res["manifest_path"]))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+    assert manifest["train_window_months"] == 18
+    assert manifest["sample_time_decay_enabled"] is True
+    assert manifest["market_state_weight_enabled"] is True
+    assert manifest["training_parameter_snapshot"]["sample_time_decay_half_life_days"] == 84
+
+    model_path = Path(str(manifest["models"][0]["model_path"]))
+    payload = pickle.loads(model_path.read_bytes())
+    assert payload["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+    assert payload["dataset_weight_summary"]["split_summary"]["train"]["groups"] == 2

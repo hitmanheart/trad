@@ -19,9 +19,11 @@ def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None
         manifest={
             "as_of_date": "2026-03-24",
             "job_id": "job_001",
-            "design_version": "stock_selection_lgbm_fix_ml_1_v1",
+            "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
             "feature_set_version": "stock_selection_features_v4",
             "label_family_version": "label_v6",
+            "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+            "train_window_months": 18,
             "models": [
                 {
                     "trader_type": "stable",
@@ -53,6 +55,7 @@ def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None
     assert "explorer" not in (cfg.get("lgbm_ranker_model_paths") or {})
 
     latest = reg.get_current("global") or {}
-    assert ((latest.get("metadata") or {}).get("design_version") or "") == "stock_selection_lgbm_fix_ml_1_v1"
+    assert ((latest.get("metadata") or {}).get("design_version") or "") == "stock_selection_lgbm_fix_lgbm_2_v1"
+    assert ((latest.get("metadata") or {}).get("training_profile_id") or "") == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
     assert ((latest.get("metadata") or {}).get("feature_set_version") or "") == "stock_selection_features_v4"
     assert ((latest.get("metadata") or {}).get("label_family_version") or "") == "label_v6"

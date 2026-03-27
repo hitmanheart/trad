@@ -205,16 +205,3 @@ def render_promotion_review() -> None:
     page.render_content()
 
 
-def render_stock_selection_moe_weekly_compare() -> None:
-    """渲染 选股 MoE shadow 周对照 页面"""
-    from zui.pages.stock_selection_moe_weekly_compare_page import (
-        StockSelectionMoEWeeklyComparePage,
-    )
-
-    cache_key = "page_instance_stock_selection_moe_weekly_compare"
-    if cache_key not in st.session_state:
-        logger.info("初始化 选股 MoE shadow 周对照 页面实例")
-        st.session_state[cache_key] = StockSelectionMoEWeeklyComparePage()
-
-    page = st.session_state[cache_key]
-    page.render_content()

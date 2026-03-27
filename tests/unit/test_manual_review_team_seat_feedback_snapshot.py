@@ -120,29 +120,6 @@ def test_manual_review_optional_snapshots_prefers_phase25_decision_over_headline
     assert "跑赢基准=1/4" in item.summary
     assert "当前跑赢席位=探索席位" in item.summary
 
-
-
-
-def test_manual_review_optional_snapshots_humanizes_moe_shadow_summary(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    runtime_dir = tmp_path / "runtime_data"
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "generated_at": "2026-03-08T15:00:00Z",
-        "recommendation": {
-            "decision": "keep_shadow",
-            "reason": "weekly_evidence_not_enough",
-        },
-    }
-    (runtime_dir / "stock_selection_moe_weekly_compare_last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    items = list_optional_review_snapshots()
-    matched = [it for it in items if "选股 MoE shadow 周对照" in getattr(it, "title", "")]
-    assert matched
-    item = matched[0]
-    assert item.summary == "结论=继续观察 | 原因=weekly_evidence_not_enough"
-
-
 def test_manual_review_pending_items_use_short_reason_summary(tmp_path: Path, monkeypatch) -> None:
     from zui.services.manual_review_data_service import list_pending_manual_reviews
 
@@ -163,26 +140,9 @@ def test_manual_review_pending_items_use_short_reason_summary(tmp_path: Path, mo
         ),
         encoding="utf-8",
     )
-    (runtime_dir / "stock_selection_moe_weekly_compare_last.json").write_text(
-        json.dumps(
-            {
-                "generated_at": "2026-03-08T15:00:00Z",
-                "recommendation": {
-                    "decision": "propose_promote",
-                    "reason": "weekly_compare_positive",
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
     items = list_pending_manual_reviews()
     market_env = next(it for it in items if getattr(it, "title", "") == "MarketEnv 回滚人工审批")
-    moe = next(it for it in items if "选股 MoE shadow 周对照：建议申请纳入生产" in getattr(it, "title", ""))
     assert market_env.summary == "原因=risk_gate_failed"
-    assert moe.summary == "原因=weekly_compare_positive"
 
 
 def test_manual_review_optional_snapshots_use_short_summary_for_governance_and_receipts(tmp_path: Path, monkeypatch) -> None:

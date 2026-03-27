@@ -30,27 +30,34 @@
 - 升级版本时必须同步的内容
   - 文档：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、当前 fix 文档
   - 配置：正式 `config/*.json`
-  - 代码：训练入口 / manifest 落盘 / compare 或 adopt
+  - 代码：训练入口 / manifest 落盘 / adopt
   - 测试：契约测试 / 默认值测试 / manifest 留痕测试
 
 ## 2）当前正式版本入口
 
 - `stock_selection_lgbm_ranker`
-  - 状态：`shadow_candidate`
-  - 当前设计版本：`stock_selection_lgbm_fix_ml_1_v1`
+  - 状态：`formal`
+  - 当前设计版本：`stock_selection_lgbm_fix_lgbm_2_v1`
   - 当前特征版本：`stock_selection_features_v5`
   - 当前标签族版本：`label_v6`
-  - 人话：这是下午新版 LGBM 设计，但还要靠 compare 证据决定能不能晋升正式主链。
+  - 当前训练 profile：`stock_selection_lgbm_profile_18m_td84_msw_soft_v1`
+  - 当前正式训练参数：
+    - `train_window_months=18`
+    - `val_window_months=4`
+    - `test_window_months=4`
+    - `sample_time_decay=enabled(half_life_days=84, weight_min=0.35, weight_max=2.0)`
+    - `market_state_weight=enabled(profile=market_state_soft_v1)`
+  - 人话：这是 fix-lgbm-2 的当前正式设计；以后先认 `design_version + training_profile_id`，当前默认正式口径固定是 `18m`。
   - 当前供给状态提醒（2026-03-26）
     - `stock_behavior`：业务上属正式主链，但当前本地派生层需先补物化
     - `sector` 热度/资金流：当前先按 `candidate/partial` 管理，不直接作为 formal gate 硬依赖
 
 - `stock_selection_supervised`
-  - 状态：`formal_baseline`
+  - 状态：`retired_history_only`
   - 当前设计版本：`stock_selection_supervised_baseline_v1`
   - 当前特征版本：`stock_selection_supervised_features_v1`
   - 当前标签版本：`label_v2_open_open_h5`
-  - 人话：这是保底基线，用来对照，不是长期主链。
+  - 人话：这是历史基线，只保留解释旧结果，不再参与正式选股主链。
 
 - `rl_trader_training`
   - 状态：`formal_plus_candidate`
@@ -121,7 +128,7 @@
     - `gap_up_freq_20d`
   - 人话：这是当前最全 observation。
 
-### 3.3 `stock_selection_supervised`
+### 3.3 `stock_selection_supervised`（历史）
 
 - `stock_selection_supervised_features_v1`
   - 当前 4 个基础特征：
@@ -129,7 +136,7 @@
     - `avg_volume_60d`
     - `volatility_20d`
     - `return_20d`
-  - 人话：只做最简单、最稳定的 baseline。
+  - 人话：只用于解释旧产物，不再用于正式主链。
 
 ### 3.4 `market_env_training`
 
@@ -165,8 +172,8 @@
   - `docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
   - `zservices/training/moe_training_runtime.py`
   - `tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
+  - `tools/adopt_stock_selector_lgbm_candidate.py`
   - `share/contracts/stock_selection_feature_supply_registry.py`
-  - `zservices/trading/stock_selection_moe_weekly_compare_service.py`
   - `zservices/trading/stock_selector_config_registry.py`
   - 相关测试
 

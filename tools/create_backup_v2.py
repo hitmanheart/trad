@@ -258,55 +258,6 @@ class ProjectBackupV2:
             "paths": groups["paths"],
         }
 
-    def _collect_supervised_selection_files(self) -> tuple[list[Path], dict[str, Any]]:
-        model_dir = self.project_root / "models" / "stock_selection_supervised"
-        manifest_dir = self.project_root / "runtime_data" / "stock_selection_supervised"
-        history_path = self.project_root / "runtime_data" / "moe_training_history.json"
-        files: list[Path] = []
-        seen: set[Path] = set()
-        groups: dict[str, Any] = {"traders": {}, "manifests": [], "history": []}
-
-        manifest_payloads: list[tuple[Path, dict[str, Any]]] = []
-        if manifest_dir.exists() and manifest_dir.is_dir():
-            for path in sorted(manifest_dir.glob("*_supervised_manifest__*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-                payload = self._read_json_if_exists(path)
-                manifest_payloads.append((path, payload))
-
-        manifest_by_model_path: dict[str, Path] = {}
-        for manifest_path, payload in manifest_payloads:
-            models = payload.get("models")
-            if not isinstance(models, list):
-                continue
-            for node in models:
-                if not isinstance(node, dict):
-                    continue
-                model_key = self._project_path_key(node.get("model_path"))
-                if not model_key:
-                    continue
-                manifest_by_model_path.setdefault(model_key, manifest_path)
-
-        for trader_type in ("stable", "trend", "opportunistic", "explorer"):
-            trader_group: list[str] = []
-            model_path: Path | None = None
-            if model_dir.exists() and model_dir.is_dir():
-                candidates = sorted(model_dir.glob(f"{trader_type}__*.pkl"), key=lambda p: p.stat().st_mtime, reverse=True)
-                if candidates:
-                    model_path = candidates[0]
-            self._append_existing_file(files, seen, model_path, group_entries=trader_group)
-            manifest_path = (
-                manifest_by_model_path.get(self._project_path_key(model_path))
-                if model_path is not None
-                else None
-            )
-            self._append_existing_file(files, seen, manifest_path, group_entries=groups["manifests"])
-            groups["traders"][trader_type] = {
-                "model_path": str(model_path.relative_to(self.project_root)) if model_path is not None and model_path.exists() else "",
-                "paths": trader_group,
-            }
-
-        self._append_existing_file(files, seen, history_path, group_entries=groups["history"])
-        return files, groups
-
     def _collect_lgbm_ranker_selection_files(self) -> tuple[list[Path], dict[str, Any]]:
         model_dir = self.project_root / "models" / "stock_selection_lgbm_ranker"
         manifest_dir = self.project_root / "runtime_data" / "stock_selection_lgbm_ranker"
@@ -379,11 +330,6 @@ class ProjectBackupV2:
         for item in sector_files:
             self._append_existing_file(files, seen, item)
         groups["sector_env"] = sector_group
-
-        supervised_files, supervised_group = self._collect_supervised_selection_files()
-        for item in supervised_files:
-            self._append_existing_file(files, seen, item)
-        groups["stock_selection_supervised"] = supervised_group
 
         lgbm_files, lgbm_group = self._collect_lgbm_ranker_selection_files()
         for item in lgbm_files:
@@ -494,7 +440,7 @@ class ProjectBackupV2:
 """
         )
         if self.include_key_models:
-            print("- 本次已附带关键模型：正式冠军 RL + 当前 market_env + 当前 sector_env + 当前 supervised / LGBM 选股模型")
+            print("- 本次已附带关键模型：正式冠军 RL + 当前 market_env + 当前 sector_env + 当前正式 LGBM 选股模型")
 
 
 def main() -> None:
@@ -514,7 +460,7 @@ def main() -> None:
     parser.add_argument(
         "--include-key-models",
         action="store_true",
-        help="可选：额外打包当前正式冠军 RL 模型，以及当前 market_env / sector_env / supervised / LGBM 选股关键产物",
+        help="可选：额外打包当前正式冠军 RL 模型，以及当前 market_env / sector_env / 正式 LGBM 选股关键产物",
     )
     args = parser.parse_args()
 

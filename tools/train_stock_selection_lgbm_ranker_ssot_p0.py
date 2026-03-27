@@ -11,8 +11,13 @@
 - 输出模型与 manifest 落盘到 SSOT 约定目录（models/stock_selection_lgbm_ranker + runtime_data/stock_selection_lgbm_ranker）；
 - 不改生产配置；不隐式下载数据。
 
-用法（容器内）：
-  docker compose exec -T app sh -lc "python tools/train_stock_selection_lgbm_ranker_ssot_p0.py --as-of-date 2026-02-11"
+用法（容器内，当前正式可跑口径）：
+  docker compose exec -T scheduler sh -lc "cd /app && python tools/train_stock_selection_lgbm_ranker_ssot_p0.py --as-of-date 2026-02-11"
+
+说明：
+- 当前这条 `LGBM` 训练主链会先做 `stock_behavior` 区间 preflight，并可能补写 `trad_data/unified/derived/stock_behavior/`；
+- 因此当前正式可跑容器应是 `scheduler`：它既有 `lightgbm`，又能写派生层；
+- `scheduler_iofast` 目前更适合纯只读长跑；若后续把 `stock_behavior` preflight 与训练彻底拆开，再考虑把纯训练段迁回 `scheduler_iofast`。
 """
 
 from __future__ import annotations
@@ -22,7 +27,23 @@ import json
 from datetime import date
 
 
+def _as_bool(value: str | bool | None) -> bool:
+    return str(value or "false").strip().lower() not in {"0", "false", "no", "off"}
+
+
 def main() -> int:
+    from share.contracts.model_version_contracts import (
+        STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED,
+        STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE,
+        STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED,
+        STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS,
+        STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX,
+        STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MIN,
+        STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS,
+        STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
+        STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
+    )
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--as-of-date", type=str, default="")
     ap.add_argument("--job-id", type=str, default="")
@@ -34,6 +55,47 @@ def main() -> int:
     )
     ap.add_argument("--risk-adjusted-label", type=str, default="true", help="true/false")
     ap.add_argument("--industry-neutral-label", type=str, default="true", help="true/false")
+    ap.add_argument("--train-window-months", type=int, default=int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS))
+    ap.add_argument("--val-window-months", type=int, default=int(STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS))
+    ap.add_argument("--test-window-months", type=int, default=int(STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS))
+    ap.add_argument(
+        "--sample-time-decay-enabled",
+        type=str,
+        default="true" if bool(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED) else "false",
+        help="true/false",
+    )
+    ap.add_argument(
+        "--sample-time-decay-half-life-days",
+        type=int,
+        default=int(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS),
+    )
+    ap.add_argument(
+        "--sample-time-decay-weight-min",
+        type=float,
+        default=float(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MIN),
+    )
+    ap.add_argument(
+        "--sample-time-decay-weight-max",
+        type=float,
+        default=float(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX),
+    )
+    ap.add_argument(
+        "--market-state-weight-enabled",
+        type=str,
+        default="true" if bool(STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED) else "false",
+        help="true/false",
+    )
+    ap.add_argument(
+        "--market-state-weight-profile",
+        type=str,
+        default=str(STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE),
+    )
+    ap.add_argument(
+        "--training-profile-id",
+        type=str,
+        default="",
+        help="留痕 ID；留空时按 contracts 默认值或按当前参数自动派生。",
+    )
     args = ap.parse_args()
 
     # Import inside main to keep tool import surface minimal.
@@ -47,8 +109,11 @@ def main() -> int:
     as_of = str(args.as_of_date).strip() or date.today().isoformat()
     job_id = str(args.job_id).strip() or f"p0_lgbm_ssot__{_new_job_id()}"
     trader_types = [x.strip().lower() for x in str(args.trader_types or "").split(",") if x.strip()]
-    risk_adj = str(args.risk_adjusted_label or "true").strip().lower() not in {"0", "false", "no", "off"}
-    ind_neu = str(args.industry_neutral_label or "true").strip().lower() not in {"0", "false", "no", "off"}
+    risk_adj = _as_bool(args.risk_adjusted_label or "true")
+    ind_neu = _as_bool(args.industry_neutral_label or "true")
+    sample_time_decay_enabled = _as_bool(args.sample_time_decay_enabled)
+    market_state_weight_enabled = _as_bool(args.market_state_weight_enabled)
+    training_profile_id = str(args.training_profile_id or "").strip() or None
 
     res = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         runtime_dir=runtime_dir,
@@ -58,6 +123,16 @@ def main() -> int:
         trader_types=list(trader_types),
         risk_adjusted_label=bool(risk_adj),
         industry_neutral_label=bool(ind_neu),
+        train_window_months=int(args.train_window_months),
+        val_window_months=int(args.val_window_months),
+        test_window_months=int(args.test_window_months),
+        sample_time_decay_enabled=bool(sample_time_decay_enabled),
+        sample_time_decay_half_life_days=int(args.sample_time_decay_half_life_days),
+        sample_time_decay_weight_min=float(args.sample_time_decay_weight_min),
+        sample_time_decay_weight_max=float(args.sample_time_decay_weight_max),
+        market_state_weight_enabled=bool(market_state_weight_enabled),
+        market_state_weight_profile=str(args.market_state_weight_profile or ""),
+        training_profile_id=training_profile_id,
     )
 
     # Print a compact, decision-friendly summary (avoid dumping full dataset_stats).
@@ -71,6 +146,9 @@ def main() -> int:
         "design_version": res.get("design_version") if isinstance(res, dict) else None,
         "feature_set_version": res.get("feature_set_version") if isinstance(res, dict) else None,
         "label_family_version": res.get("label_family_version") if isinstance(res, dict) else None,
+        "training_profile_id": res.get("training_profile_id") if isinstance(res, dict) else None,
+        "training_profile_source": res.get("training_profile_source") if isinstance(res, dict) else None,
+        "training_parameter_snapshot": res.get("training_parameter_snapshot") if isinstance(res, dict) else None,
         "trader_types": list(trader_types),
         "risk_adjusted_label": bool(risk_adj),
         "industry_neutral_label": bool(ind_neu),

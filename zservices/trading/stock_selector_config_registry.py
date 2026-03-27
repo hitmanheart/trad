@@ -14,6 +14,11 @@ import os
 from datetime import datetime
 from typing import Any
 
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_DESIGN_VERSION,
+    STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
+)
+
 
 class StockSelectorConfigRegistry:
     def __init__(self, *, base_dir: str = "runtime_data") -> None:
@@ -41,7 +46,16 @@ class StockSelectorConfigRegistry:
     def ensure_bootstrap_defaults(self, *, env_tag: str) -> None:
         data = self._load(env_tag)
         if "current" not in data:
-            data["current"] = {"version_id": "baseline", "config": {}}
+            data["current"] = {
+                "version_id": "lgbm_ranker_formal_default",
+                "config": {"lgbm_ranker_enabled": True},
+                "metadata": {
+                    "selector_engine": "lgbm_ranker",
+                    "design_version": STOCK_SELECTION_LGBM_DESIGN_VERSION,
+                    "training_profile_id": STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
+                    "note": "bootstrap_default_formal_lgbm_18m",
+                },
+            }
         self._save(env_tag, data)
 
     def get_current(self, env_tag: str) -> dict[str, Any] | None:
@@ -128,6 +142,10 @@ class StockSelectorConfigRegistry:
             "design_version": str(manifest.get("design_version") or ""),
             "feature_set_version": str(manifest.get("feature_set_version") or ""),
             "label_family_version": str(manifest.get("label_family_version") or ""),
+            "training_profile_id": str(manifest.get("training_profile_id") or ""),
+            "train_window_months": manifest.get("train_window_months"),
+            "sample_time_decay_enabled": bool(manifest.get("sample_time_decay_enabled", False)),
+            "market_state_weight_enabled": bool(manifest.get("market_state_weight_enabled", False)),
             "label_version_by_trader": dict(label_version_by_trader),
             "note": str(note or ""),
         }

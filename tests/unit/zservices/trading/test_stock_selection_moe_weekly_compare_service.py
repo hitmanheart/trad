@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from share.contracts.evaluation_contracts import EvaluationResult
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from share.utils.stock_selection_moe_weekly_compare_service_helpers import (
@@ -15,6 +17,7 @@ from share.utils.stock_selection_moe_weekly_compare_service_helpers import (
 )
 from zservices.trading.stock_selection_moe_weekly_compare_service import (
     ComparePolicy,
+    _attach_equal_weight_excess_metrics,
     _build_lgbm_selector_override_from_manifest,
     _recommend,
     _resolve_deep_backtest_start_date,
@@ -160,6 +163,9 @@ def test_summarize_carries_lgbm_selection_diagnostics_means() -> None:
                 "lgbm": [
                     {
                         "avg_forward_return": 0.01,
+                        "future_return_5d": 0.011,
+                        "future_return_10d": 0.015,
+                        "future_return_20d": 0.021,
                         "hit_rate": 0.5,
                         "forward_return_q10": -0.02,
                         "forward_return_q50": 0.01,
@@ -193,15 +199,56 @@ def test_summarize_carries_lgbm_selection_diagnostics_means() -> None:
     assert stable_lgbm.get("score_up_prob_mean") == 0.7
     assert stable_lgbm.get("score_downside_risk_mean") == 0.25
     assert stable_lgbm.get("score_style_fit_mean") == 0.8
+    assert stable_lgbm.get("future_return_5d_mean") == 0.011
+    assert stable_lgbm.get("future_return_10d_mean") == 0.015
+    assert stable_lgbm.get("future_return_20d_mean") == 0.021
+
+
+def test_attach_equal_weight_excess_metrics_adds_future_excess_fields() -> None:
+    summary = {
+        "trader": {
+            "stable": {
+                "signal_lgbm": {
+                    "future_return_5d_mean": 0.030,
+                    "future_return_10d_mean": 0.040,
+                    "future_return_20d_mean": 0.060,
+                }
+            }
+        }
+    }
+    experiments = {
+        "baseline_equal_weight_candidate_pool": {
+            "summary": {
+                "trader": {
+                    "stable": {
+                        "signal": {
+                            "future_return_5d_mean": 0.020,
+                            "future_return_10d_mean": 0.025,
+                            "future_return_20d_mean": 0.035,
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    _attach_equal_weight_excess_metrics(summary=summary, experiments=experiments)
+
+    signal = ((summary.get("trader") or {}).get("stable") or {}).get("signal_lgbm") or {}
+    assert signal.get("future_excess_return_vs_equal_weight_5d_mean") == pytest.approx(0.01)
+    assert signal.get("future_excess_return_vs_equal_weight_10d_mean") == pytest.approx(0.015)
+    assert signal.get("future_excess_return_vs_equal_weight_20d_mean") == pytest.approx(0.025)
 
 
 def test_build_lgbm_selector_override_from_manifest_keeps_same_batch_paths() -> None:
     manifest = {
         "_resolved_manifest_path": "runtime_data/stock_selection_lgbm_ranker/2026-03-25_lgbm_ranker_manifest__job_v5.json",
         "job_id": "job_v5",
-        "design_version": "stock_selection_lgbm_fix_ml_1_v1",
+        "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
         "feature_set_version": "stock_selection_features_v5",
         "label_family_version": "label_v6",
+        "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+        "train_window_months": 18,
         "models": [
             {"trader_type": "stable", "success": True, "model_path": "models/stock_selection_lgbm_ranker/stable__job_v5.pkl"},
             {"trader_type": "trend", "success": True, "model_path": "models/stock_selection_lgbm_ranker/trend__job_v5.pkl"},
@@ -214,7 +261,9 @@ def test_build_lgbm_selector_override_from_manifest_keeps_same_batch_paths() -> 
     assert cfg["lgbm_ranker_enabled"] is True
     assert cfg["lgbm_ranker_manifest_path"].endswith("job_v5.json")
     assert cfg["lgbm_ranker_binding_job_id"] == "job_v5"
-    assert cfg["lgbm_ranker_binding_design_version"] == "stock_selection_lgbm_fix_ml_1_v1"
+    assert cfg["lgbm_ranker_binding_design_version"] == "stock_selection_lgbm_fix_lgbm_2_v1"
+    assert cfg["lgbm_ranker_binding_training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+    assert cfg["lgbm_ranker_binding_train_window_months"] == 18
     assert cfg["lgbm_ranker_model_paths"] == {
         "stable": "models/stock_selection_lgbm_ranker/stable__job_v5.pkl",
         "trend": "models/stock_selection_lgbm_ranker/trend__job_v5.pkl",

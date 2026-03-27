@@ -26,9 +26,19 @@ import pandas as pd
 
 from config.path_manager import get_path_manager
 from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED,
+    STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE,
+    STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED,
+    STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS,
+    STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX,
+    STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MIN,
+    STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS,
+    STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
+    STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DESIGN_VERSION,
     STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
     STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION,
+    STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
     STOCK_SELECTION_SUPERVISED_DESIGN_VERSION,
     STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION,
     STOCK_SELECTION_SUPERVISED_LABEL_VERSION,
@@ -49,6 +59,307 @@ def _emit_lgbm_ranker_progress(payload: dict[str, Any]) -> None:
         print("lgbm_ranker_progress", json.dumps(payload, ensure_ascii=False, sort_keys=True), flush=True)
     except Exception:
         return
+
+
+def _shift_yyyymm(yyyymm: int, delta_months: int) -> int:
+    year = int(yyyymm) // 100
+    month = int(yyyymm) % 100
+    month_index = year * 12 + (month - 1) + int(delta_months)
+    new_year = month_index // 12
+    new_month = month_index % 12 + 1
+    return int(new_year * 100 + new_month)
+
+
+def _yyyymm_to_first_day(yyyymm: int) -> str:
+    year = int(yyyymm) // 100
+    month = int(yyyymm) % 100
+    return f"{year:04d}{month:02d}01"
+
+
+def _resolve_lgbm_train_window(
+    *,
+    max_month: int,
+    max_date_yyyymmdd: str,
+    train_window_months: int,
+    val_window_months: int,
+    test_window_months: int,
+) -> dict[str, Any]:
+    train_window = int(train_window_months)
+    val_window = int(val_window_months)
+    test_window = int(test_window_months)
+    if train_window < int(val_window + test_window + 2):
+        raise ValueError("train_window_months_too_small_for_val_test")
+    train_span = int(train_window - val_window - test_window)
+    test_end = int(max_month)
+    test_start = _shift_yyyymm(test_end, -(test_window - 1))
+    val_end = _shift_yyyymm(test_start, -1)
+    val_start = _shift_yyyymm(val_end, -(val_window - 1))
+    train_end = _shift_yyyymm(val_start, -1)
+    train_start = _shift_yyyymm(train_end, -(train_span - 1))
+    return {
+        "train_month_start": int(train_start),
+        "train_month_end": int(train_end),
+        "val_month_start": int(val_start),
+        "val_month_end": int(val_end),
+        "test_month_start": int(test_start),
+        "test_month_end": int(test_end),
+        "train_window_months": int(train_window),
+        "val_window_months": int(val_window),
+        "test_window_months": int(test_window),
+        "start_yyyymmdd": _yyyymm_to_first_day(train_start),
+        "end_yyyymmdd": str(max_date_yyyymmdd),
+    }
+
+
+def _safe_market_code(value: Any) -> int | None:
+    try:
+        if value is None:
+            return None
+        x = float(value)
+        if not math.isfinite(x):
+            return None
+        return int(round(x))
+    except Exception:
+        return None
+
+
+def _extract_group_market_state(*, X_group: np.ndarray, feature_index: dict[str, int]) -> dict[str, Any] | None:
+    try:
+        if X_group is None or getattr(X_group, "shape", (0, 0))[0] <= 0:
+            return None
+        row = X_group[0]
+        env_code = _safe_market_code(row[feature_index["market_environment_code"]]) if "market_environment_code" in feature_index else None
+        risk_code = _safe_market_code(row[feature_index["market_risk_level_code"]]) if "market_risk_level_code" in feature_index else None
+        trend_code = _safe_market_code(row[feature_index["market_trend_direction_code"]]) if "market_trend_direction_code" in feature_index else None
+        confidence = None
+        if "market_env_confidence" in feature_index:
+            try:
+                cf = float(row[feature_index["market_env_confidence"]])
+                if math.isfinite(cf):
+                    confidence = float(max(0.0, min(1.0, cf)))
+            except Exception:
+                confidence = None
+        if env_code is None and risk_code is None and trend_code is None:
+            return None
+        return {
+            "market_environment_code": env_code,
+            "market_risk_level_code": risk_code,
+            "market_trend_direction_code": trend_code,
+            "market_env_confidence": confidence,
+        }
+    except Exception:
+        return None
+
+
+def _resolve_anchor_market_state(
+    *,
+    group_as_of_dates: dict[str, list[str]],
+    parts_X: dict[str, list[np.ndarray]],
+    feature_cols: list[str],
+) -> dict[str, Any] | None:
+    feature_index = {str(col): idx for idx, col in enumerate(list(feature_cols or []))}
+    latest_date = ""
+    latest_state: dict[str, Any] | None = None
+    for split in ("train", "val", "test"):
+        dates = list((group_as_of_dates or {}).get(split) or [])
+        groups = list((parts_X or {}).get(split) or [])
+        for as_of_date, X_group in zip(dates, groups, strict=False):
+            day = str(as_of_date or "")
+            if not day or day < latest_date:
+                continue
+            state = _extract_group_market_state(X_group=X_group, feature_index=feature_index)
+            if state is None:
+                continue
+            latest_date = day
+            latest_state = {"anchor_as_of_date": day, **state}
+    return latest_state
+
+
+def _calc_time_decay_multiplier(
+    *,
+    as_of_date: str,
+    anchor_as_of_date: str,
+    enabled: bool,
+    half_life_days: int,
+    weight_min: float,
+    weight_max: float,
+) -> float:
+    if not bool(enabled):
+        return 1.0
+    try:
+        base_dt = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
+        anchor_dt = datetime.strptime(str(anchor_as_of_date), "%Y-%m-%d").date()
+        age_days = max(0, int((anchor_dt - base_dt).days))
+    except Exception:
+        return 1.0
+    hl = max(1, int(half_life_days))
+    raw = float(2.0 * math.exp(-math.log(2.0) * float(age_days) / float(hl)))
+    return float(min(float(weight_max), max(float(weight_min), raw)))
+
+
+def _calc_market_state_multiplier(
+    *,
+    sample_state: dict[str, Any] | None,
+    anchor_state: dict[str, Any] | None,
+    enabled: bool,
+    profile: str,
+) -> tuple[float, str]:
+    if not bool(enabled):
+        return 1.0, "disabled"
+    if str(profile or "") != "market_state_soft_v1":
+        return 1.0, "unsupported_profile"
+    if not isinstance(sample_state, dict) or not isinstance(anchor_state, dict):
+        return 1.0, "missing_state"
+
+    def _cmp(lhs: int | None, rhs: int | None) -> float:
+        if lhs is None or rhs is None:
+            return 0.5
+        if lhs == rhs:
+            return 1.0
+        if abs(int(lhs) - int(rhs)) == 1:
+            return 0.5
+        return 0.0
+
+    sim = (
+        _cmp(sample_state.get("market_environment_code"), anchor_state.get("market_environment_code"))
+        + _cmp(sample_state.get("market_risk_level_code"), anchor_state.get("market_risk_level_code"))
+        + _cmp(sample_state.get("market_trend_direction_code"), anchor_state.get("market_trend_direction_code"))
+    ) / 3.0
+    confidence = min(
+        float(sample_state.get("market_env_confidence") or 0.0),
+        float(anchor_state.get("market_env_confidence") or 0.0),
+    )
+    confidence = float(max(0.0, min(1.0, confidence)))
+    if sim >= 0.84:
+        base = 1.22
+        bucket = "high"
+    elif sim >= 0.55:
+        base = 1.08
+        bucket = "mid"
+    else:
+        base = 0.92
+        bucket = "low"
+    weight = float(1.0 + (float(base) - 1.0) * confidence)
+    return weight, bucket
+
+
+def _build_sample_weights_for_ranker(
+    *,
+    group_as_of_dates: dict[str, list[str]],
+    parts_X: dict[str, list[np.ndarray]],
+    group_sizes: dict[str, list[int]],
+    feature_cols: list[str],
+    sample_time_decay_enabled: bool,
+    sample_time_decay_half_life_days: int,
+    sample_time_decay_weight_min: float,
+    sample_time_decay_weight_max: float,
+    market_state_weight_enabled: bool,
+    market_state_weight_profile: str,
+) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
+    anchor_state = _resolve_anchor_market_state(
+        group_as_of_dates=group_as_of_dates,
+        parts_X=parts_X,
+        feature_cols=feature_cols,
+    )
+    anchor_as_of_date = str((anchor_state or {}).get("anchor_as_of_date") or "")
+    feature_index = {str(col): idx for idx, col in enumerate(list(feature_cols or []))}
+    weights_by_split: dict[str, np.ndarray] = {}
+    split_summary: dict[str, Any] = {}
+    for split in ("train", "val", "test"):
+        split_weights: list[np.ndarray] = []
+        time_terms: list[float] = []
+        market_terms: list[float] = []
+        bucket_counts = {"high": 0, "mid": 0, "low": 0, "disabled": 0, "missing_state": 0, "unsupported_profile": 0}
+        dates = list((group_as_of_dates or {}).get(split) or [])
+        groups = list((parts_X or {}).get(split) or [])
+        sizes = list((group_sizes or {}).get(split) or [])
+        for as_of_date, X_group, sz in zip(dates, groups, sizes, strict=False):
+            group_size = int(sz or 0)
+            if group_size <= 0:
+                continue
+            time_mult = _calc_time_decay_multiplier(
+                as_of_date=str(as_of_date or ""),
+                anchor_as_of_date=str(anchor_as_of_date or as_of_date or ""),
+                enabled=bool(sample_time_decay_enabled),
+                half_life_days=int(sample_time_decay_half_life_days),
+                weight_min=float(sample_time_decay_weight_min),
+                weight_max=float(sample_time_decay_weight_max),
+            )
+            sample_state = _extract_group_market_state(X_group=X_group, feature_index=feature_index)
+            market_mult, bucket = _calc_market_state_multiplier(
+                sample_state=sample_state,
+                anchor_state=anchor_state,
+                enabled=bool(market_state_weight_enabled),
+                profile=str(market_state_weight_profile or ""),
+            )
+            bucket_counts[str(bucket)] = int(bucket_counts.get(str(bucket), 0)) + 1
+            final_weight = float(time_mult * market_mult)
+            split_weights.append(np.full(group_size, final_weight, dtype=float))
+            time_terms.append(float(time_mult))
+            market_terms.append(float(market_mult))
+        weights = np.concatenate(split_weights) if split_weights else np.asarray([], dtype=float)
+        weights_by_split[split] = weights
+        split_summary[split] = {
+            "rows": int(weights.size),
+            "groups": int(len(split_weights)),
+            "weight_min": float(weights.min()) if weights.size > 0 else None,
+            "weight_mean": float(weights.mean()) if weights.size > 0 else None,
+            "weight_max": float(weights.max()) if weights.size > 0 else None,
+            "time_decay_mean": float(sum(time_terms) / len(time_terms)) if time_terms else None,
+            "market_state_weight_mean": float(sum(market_terms) / len(market_terms)) if market_terms else None,
+            "market_state_bucket_counts": {k: int(v) for k, v in bucket_counts.items() if int(v) > 0},
+        }
+    return weights_by_split, {
+        "anchor_market_state": dict(anchor_state or {}),
+        "sample_time_decay_enabled": bool(sample_time_decay_enabled),
+        "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
+        "sample_time_decay_weight_min": float(sample_time_decay_weight_min),
+        "sample_time_decay_weight_max": float(sample_time_decay_weight_max),
+        "market_state_weight_enabled": bool(market_state_weight_enabled),
+        "market_state_weight_profile": str(market_state_weight_profile or ""),
+        "split_summary": split_summary,
+    }
+
+
+def _resolve_lgbm_training_profile_id(
+    *,
+    explicit_profile_id: str | None,
+    design_version: str,
+    train_window_months: int,
+    val_window_months: int,
+    test_window_months: int,
+    sample_time_decay_enabled: bool,
+    sample_time_decay_half_life_days: int,
+    sample_time_decay_weight_min: float,
+    sample_time_decay_weight_max: float,
+    market_state_weight_enabled: bool,
+    market_state_weight_profile: str,
+) -> tuple[str, str]:
+    explicit = str(explicit_profile_id or "").strip()
+    if explicit:
+        return explicit, "cli_explicit"
+    is_default = (
+        str(design_version) == STOCK_SELECTION_LGBM_DESIGN_VERSION
+        and int(train_window_months) == int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS)
+        and int(val_window_months) == int(STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS)
+        and int(test_window_months) == int(STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS)
+        and bool(sample_time_decay_enabled) == bool(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED)
+        and int(sample_time_decay_half_life_days) == int(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS)
+        and abs(float(sample_time_decay_weight_min) - float(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MIN)) <= 1e-9
+        and abs(float(sample_time_decay_weight_max) - float(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX)) <= 1e-9
+        and bool(market_state_weight_enabled) == bool(STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED)
+        and str(market_state_weight_profile or "") == str(STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE)
+    )
+    if is_default:
+        return STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID, "contract_default"
+    derived = (
+        f"{str(design_version)}__"
+        f"tw{int(train_window_months)}_vw{int(val_window_months)}_te{int(test_window_months)}__"
+        f"td{'on' if sample_time_decay_enabled else 'off'}_{int(sample_time_decay_half_life_days)}_"
+        f"{float(sample_time_decay_weight_min):.2f}_{float(sample_time_decay_weight_max):.2f}__"
+        f"msw{'on' if market_state_weight_enabled else 'off'}_{str(market_state_weight_profile or 'none')}"
+    )
+    return derived, "derived_from_params"
 
 
 @dataclass(frozen=True)
@@ -87,13 +398,14 @@ def run_scheduled_moe_training_job(
         window_days=window,
     )
 
-    # 监督学习 baseline（真实标签/真实特征）
-    sl_result = _train_supervised_baseline_models(
-        samples=selection_samples,
-        model_dir=model_dir,
-        as_of_date=as_of_date,
-        job_id=str(job_id),
-    )
+    # 旧监督学习 baseline 已退出正式选股主链；这里只保留历史字段兼容，避免下游读历史崩溃。
+    sl_result = {
+        "success": False,
+        "status": "retired_history_only",
+        "error": "retired_supervised_baseline",
+        "total_samples": 0,
+        "models": [],
+    }
     lgbm_result_ssot = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         runtime_dir=runtime_dir,
         model_dir=model_dir,
@@ -131,15 +443,14 @@ def run_scheduled_moe_training_job(
 
     _append_history(runtime_dir=runtime_dir, entry=history_entry)
 
-    ok = bool(sl_result.get("success"))
-    ok = bool(sl_result.get("success")) and bool(lgbm_result.get("success"))
-    error = str(sl_result.get("error") or "") if not bool(sl_result.get("success")) else str(lgbm_result.get("error") or "")
+    ok = bool(lgbm_result.get("success"))
+    error = str(lgbm_result.get("error") or "") if not ok else ""
     return {
         "success": ok,
         "error": error if not ok else "",
         "window_days": window,
         "selection_record_count": history_entry["selection_record_count"],
-        "sample_count": int(sl_result.get("total_samples", 0) or 0),
+        "sample_count": int(sum(1 for _ in selection_samples)),
         "job_id": str(job_id),
         "as_of_date": as_of_date,
         "trigger_source": trigger,
@@ -187,6 +498,16 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     risk_adjusted_label: bool = False,
     risk_adjusted_epsilon: float = 0.005,
     industry_neutral_label: bool = True,
+    train_window_months: int = STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
+    val_window_months: int = STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
+    test_window_months: int = STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS,
+    sample_time_decay_enabled: bool = STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED,
+    sample_time_decay_half_life_days: int = STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS,
+    sample_time_decay_weight_min: float = STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MIN,
+    sample_time_decay_weight_max: float = STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX,
+    market_state_weight_enabled: bool = STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED,
+    market_state_weight_profile: str = STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE,
+    training_profile_id: str | None = None,
 ) -> dict[str, Any]:
     """从 stock_daily/daily SSOT 重建历史截面，按 K7 切分训练 LGBMRanker（阶段一）。"""
     try:
@@ -334,6 +655,42 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     mx = _try_get_local_stock_daily_max_date_yyyymmdd(runtime_dir=runtime_dir)
     if mx is None:
         return {"success": False, "error": "local_max_date_unknown", "models": []}
+    try:
+        window_cfg = _resolve_lgbm_train_window(
+            max_month=int(mx[:6]),
+            max_date_yyyymmdd=str(mx),
+            train_window_months=int(train_window_months),
+            val_window_months=int(val_window_months),
+            test_window_months=int(test_window_months),
+        )
+    except Exception as exc:
+        return {"success": False, "error": f"invalid_train_window:{exc}", "models": []}
+    resolved_training_profile_id, training_profile_source = _resolve_lgbm_training_profile_id(
+        explicit_profile_id=training_profile_id,
+        design_version=design_version,
+        train_window_months=int(train_window_months),
+        val_window_months=int(val_window_months),
+        test_window_months=int(test_window_months),
+        sample_time_decay_enabled=bool(sample_time_decay_enabled),
+        sample_time_decay_half_life_days=int(sample_time_decay_half_life_days),
+        sample_time_decay_weight_min=float(sample_time_decay_weight_min),
+        sample_time_decay_weight_max=float(sample_time_decay_weight_max),
+        market_state_weight_enabled=bool(market_state_weight_enabled),
+        market_state_weight_profile=str(market_state_weight_profile or ""),
+    )
+    training_parameter_snapshot = {
+        "training_profile_id": str(resolved_training_profile_id),
+        "training_profile_source": str(training_profile_source),
+        "train_window_months": int(train_window_months),
+        "val_window_months": int(val_window_months),
+        "test_window_months": int(test_window_months),
+        "sample_time_decay_enabled": bool(sample_time_decay_enabled),
+        "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
+        "sample_time_decay_weight_min": float(sample_time_decay_weight_min),
+        "sample_time_decay_weight_max": float(sample_time_decay_weight_max),
+        "market_state_weight_enabled": bool(market_state_weight_enabled),
+        "market_state_weight_profile": str(market_state_weight_profile or ""),
+    }
 
     out_dir = model_dir / "stock_selection_lgbm_ranker"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -376,15 +733,18 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             tail_risk_threshold=float(tail_risk_threshold),
             feature_set_version=feature_set_version,
             feature_cols=tuple(feature_cols),
-            train_month_start=202211,
-            train_month_end=202410,
-            val_month_start=202411,
-            val_month_end=202510,
-            test_month_start=202511,
-            test_month_end=int(mx[:6]),
+            train_month_start=int(window_cfg["train_month_start"]),
+            train_month_end=int(window_cfg["train_month_end"]),
+            val_month_start=int(window_cfg["val_month_start"]),
+            val_month_end=int(window_cfg["val_month_end"]),
+            test_month_start=int(window_cfg["test_month_start"]),
+            test_month_end=int(window_cfg["test_month_end"]),
+            train_window_months=int(window_cfg["train_window_months"]),
+            val_window_months=int(window_cfg["val_window_months"]),
+            test_window_months=int(window_cfg["test_window_months"]),
             embargo_trading_days=int(embargo_days),
-            start_yyyymmdd="20221101",
-            end_yyyymmdd=str(mx),
+            start_yyyymmdd=str(window_cfg["start_yyyymmdd"]),
+            end_yyyymmdd=str(window_cfg["end_yyyymmdd"]),
         )
         trader_runtime_specs[tt] = {
             "cfg": cfg,
@@ -524,6 +884,11 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         parts_X = shared_parts.get("parts_X") if isinstance(shared_parts.get("parts_X"), dict) else {"train": [], "val": [], "test": []}
         parts_y = shared_parts.get("parts_y") if isinstance(shared_parts.get("parts_y"), dict) else {"train": [], "val": [], "test": []}
         group_sizes = shared_parts.get("group_sizes") if isinstance(shared_parts.get("group_sizes"), dict) else {"train": [], "val": [], "test": []}
+        group_as_of_dates = (
+            shared_parts.get("group_as_of_dates")
+            if isinstance(shared_parts.get("group_as_of_dates"), dict)
+            else {"train": [], "val": [], "test": []}
+        )
         if not bool((ds_stats or {}).get("success", True)):
             return (
                 {
@@ -560,6 +925,20 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         X_val = np.vstack(parts_X["val"]).astype(float, copy=False)
         y_val = np.concatenate(parts_y["val"]).astype(int, copy=False)
         g_val = list(group_sizes["val"])
+        weights_by_split, dataset_weight_summary = _build_sample_weights_for_ranker(
+            group_as_of_dates=group_as_of_dates,
+            parts_X=parts_X,
+            group_sizes=group_sizes,
+            feature_cols=list(cfg.feature_cols),
+            sample_time_decay_enabled=bool(sample_time_decay_enabled),
+            sample_time_decay_half_life_days=int(sample_time_decay_half_life_days),
+            sample_time_decay_weight_min=float(sample_time_decay_weight_min),
+            sample_time_decay_weight_max=float(sample_time_decay_weight_max),
+            market_state_weight_enabled=bool(market_state_weight_enabled),
+            market_state_weight_profile=str(market_state_weight_profile or ""),
+        )
+        w_train = weights_by_split.get("train")
+        w_val = weights_by_split.get("val")
 
         # Data quality gate (fix-xuangu-2): new features must have enough coverage,
         # otherwise the training signal is dominated by missing values.
@@ -639,8 +1018,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             X_train,
             y_train,
             group=g_train,
+            sample_weight=w_train if isinstance(w_train, np.ndarray) and w_train.size == y_train.size else None,
             eval_set=[(X_val, y_val)],
             eval_group=[g_val],
+            eval_sample_weight=[w_val] if isinstance(w_val, np.ndarray) and w_val.size == y_val.size else None,
             eval_at=[5, 10],
         )
         fit_elapsed = max(0.0, float(time.time() - fit_started_at))
@@ -722,6 +1103,9 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     "design_version": design_version,
                     "feature_set_version": feature_set_version,
                     "label_family_version": label_family_version,
+                    "training_profile_id": str(resolved_training_profile_id),
+                    "training_profile_source": str(training_profile_source),
+                    "training_parameter_snapshot": dict(training_parameter_snapshot),
                     "industry_code_map": (ds_stats or {}).get("industry_code_map", {}),
                     "trained_at": datetime.now().isoformat(),
                     "label_version": label_version,
@@ -742,6 +1126,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     "test_group_count": int(len(group_sizes["test"])),
                     "ranking_metrics": dict(ranking_metrics),
                     "data_quality": dict(data_quality) if isinstance(data_quality, dict) else {},
+                    "dataset_weight_summary": dict(dataset_weight_summary),
                 },
                 f,
             )
@@ -766,13 +1151,26 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "target_encoding": target_encoding,
                 "group_key": "as_of_date",
                 "design_version": design_version,
+                "feature_set_version": feature_set_version,
                 "label_family_version": label_family_version,
+                "training_profile_id": str(resolved_training_profile_id),
+                "training_profile_source": str(training_profile_source),
+                "train_window_months": int(train_window_months),
+                "val_window_months": int(val_window_months),
+                "test_window_months": int(test_window_months),
+                "sample_time_decay_enabled": bool(sample_time_decay_enabled),
+                "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
+                "sample_time_decay_weight_min": float(sample_time_decay_weight_min),
+                "sample_time_decay_weight_max": float(sample_time_decay_weight_max),
+                "market_state_weight_enabled": bool(market_state_weight_enabled),
+                "market_state_weight_profile": str(market_state_weight_profile or ""),
                 "train_group_count": int(len(g_train)),
                 "val_group_count": int(len(g_val)),
                 "test_group_count": int(len(group_sizes["test"])),
                 "dataset_source": "ssot_stock_daily_daily_snapshots",
                 "ranking_metrics": dict(ranking_metrics),
                 "data_quality": dict(data_quality) if isinstance(data_quality, dict) else {},
+                "dataset_weight_summary": dict(dataset_weight_summary),
             },
             ds_stats if isinstance(ds_stats, dict) else None,
         )
@@ -797,10 +1195,32 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "design_version": design_version,
                 "feature_set_version": feature_set_version,
                 "label_family_version": label_family_version,
+                "training_profile_id": str(resolved_training_profile_id),
+                "training_profile_source": str(training_profile_source),
+                "training_parameter_snapshot": dict(training_parameter_snapshot),
                 "feature_cols": list(feature_cols),
                 "risk_adjusted_label": bool(risk_adjusted_label),
                 "risk_adjusted_epsilon": float(risk_adjusted_epsilon),
                 "industry_neutral_label": bool(industry_neutral_label),
+                "train_window_months": int(train_window_months),
+                "val_window_months": int(val_window_months),
+                "test_window_months": int(test_window_months),
+                "sample_time_decay_enabled": bool(sample_time_decay_enabled),
+                "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
+                "sample_time_decay_weight_min": float(sample_time_decay_weight_min),
+                "sample_time_decay_weight_max": float(sample_time_decay_weight_max),
+                "market_state_weight_enabled": bool(market_state_weight_enabled),
+                "market_state_weight_profile": str(market_state_weight_profile or ""),
+                "train_window_bounds": {
+                    "train_month_start": int(window_cfg["train_month_start"]),
+                    "train_month_end": int(window_cfg["train_month_end"]),
+                    "val_month_start": int(window_cfg["val_month_start"]),
+                    "val_month_end": int(window_cfg["val_month_end"]),
+                    "test_month_start": int(window_cfg["test_month_start"]),
+                    "test_month_end": int(window_cfg["test_month_end"]),
+                    "start_yyyymmdd": str(window_cfg["start_yyyymmdd"]),
+                    "end_yyyymmdd": str(window_cfg["end_yyyymmdd"]),
+                },
                 "stock_behavior_preflight": dict(stock_behavior_preflight),
                 "label_family_by_trader": {
                     str(m.get("trader_type") or ""): str(m.get("label_family") or "")
@@ -843,6 +1263,9 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "design_version": design_version,
         "feature_set_version": feature_set_version,
         "label_family_version": label_family_version,
+        "training_profile_id": str(resolved_training_profile_id),
+        "training_profile_source": str(training_profile_source),
+        "training_parameter_snapshot": dict(training_parameter_snapshot),
         "dataset_stats_by_trader": ds_by_trader,
         "stock_behavior_preflight": dict(stock_behavior_preflight),
     }

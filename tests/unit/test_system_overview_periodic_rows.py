@@ -48,8 +48,9 @@ def test_periodic_rows_include_stock_behavior_prepare_and_lgbm_weekly(monkeypatc
             "metadata": {
                 "workflow_id": "weekly_lgbm_training_20260328_013000",
                 "lgbm_weekly_training": {
-                    "design_version": "stock_selection_lgbm_fix_ml_1_v1",
+                    "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
                     "feature_set_version": "stock_selection_features_v5",
+                    "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
                     "success_trader_count": 4,
                     "trader_count": 4,
                     "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",

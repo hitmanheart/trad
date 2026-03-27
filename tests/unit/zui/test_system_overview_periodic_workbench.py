@@ -88,7 +88,8 @@ def test_build_periodic_workbench_rows_includes_high_budget_progress(monkeypatch
             "training_schedule_runner": "0 4 * * *",
             "trading_plan_offline_eval": "10 4 * * sun",
             "weekly_governance_review": "40 5 * * sun",
-        }
+        },
+        history_entries=[],
     )
 
     high_budget = next(row for row in rows if row["job_key"] == "rl_high_budget_training")
@@ -131,7 +132,10 @@ def test_build_periodic_workbench_rows_overlays_active_formal_training(monkeypat
     monkeypatch.setattr(page, "_load_sector_env_calibration_snapshot", lambda: {})
     monkeypatch.setattr(page, "_try_read_json_dict", lambda _path: {})
 
-    rows = page._build_periodic_workbench_rows(schedule={"training_schedule_runner": "0 4 * * *"})
+    rows = page._build_periodic_workbench_rows(
+        schedule={"training_schedule_runner": "0 4 * * *"},
+        history_entries=[],
+    )
 
     formal = next(row for row in rows if row["job_key"] == "rl_formal_training")
     assert formal["last_status"] == "running"
@@ -188,7 +192,8 @@ def test_build_periodic_workbench_rows_surfaces_market_and_sector_env_status(mon
             "market_env_training": "40 3 * * sun",
             "sector_env_training": "55 3 * * sun",
             "training_schedule_runner": "0 4 * * *",
-        }
+        },
+        history_entries=[],
     )
 
     market_env = next(row for row in rows if row["job_key"] == "market_env_training")
@@ -238,7 +243,6 @@ def test_build_periodic_non_training_workbench_rows_uses_history_facts() -> None
             "candidate_generation_governance": "0 6 * * sat",
             "trading_plan_offline_eval": "10 4 * * sun",
             "trade_gate_offline_compare": "30 4 * * sat",
-            "stock_selection_moe_weekly_compare": "0 5 * * sun",
             "weekly_governance_review": "40 5 * * sun",
         },
         history_entries=[

@@ -570,36 +570,36 @@ def generate_stock_selection_moe_weekly_compare_report(
                 )
 
             # C2 baselines (evidence-only; excluded from recommendation)
-            if str(tt) == str(baseline_primary_trader):
-                # Equal-weight baseline over the tradability-filtered candidate pool
+            # 等权候选池应按 trader 全覆盖，后续超额收益才能统一看，不再只剩 primary_trader 有基线。
+            cand = []
+            try:
+                cand = list(sel_lgbm.get("candidate_universe_tradable") or [])
+            except Exception:
                 cand = []
+            if not cand:
                 try:
-                    cand = list(sel_lgbm.get("candidate_universe_tradable") or [])
+                    cand = list(sel_sl.get("candidate_universe_tradable") or [])
                 except Exception:
                     cand = []
-                if not cand:
-                    try:
-                        cand = list(sel_sl.get("candidate_universe_tradable") or [])
-                    except Exception:
-                        cand = []
-                if cand:
-                    sig_eq = _calc_signal_quality(
-                        as_of_date=week_start,
-                        selected_symbols=[str(x) for x in cand],
-                        entry_delay_days=int(pol.signal_entry_delay_days),
-                        horizon_days=int(horizon_td),
-                        commission=float(commission),
-                        slippage=float(slippage),
-                    )
-                    baseline_equal_weight_weekly.setdefault(str(tt), []).append(
-                        {
-                            "week": week_key,
-                            "as_of_date": week_start,
-                            "baseline": {"kind": "equal_weight_candidate_pool", "candidate_count": int(len(cand))},
-                            **(sig_eq or {}),
-                        }
-                    )
+            if cand:
+                sig_eq = _calc_signal_quality(
+                    as_of_date=week_start,
+                    selected_symbols=[str(x) for x in cand],
+                    entry_delay_days=int(pol.signal_entry_delay_days),
+                    horizon_days=int(horizon_td),
+                    commission=float(commission),
+                    slippage=float(slippage),
+                )
+                baseline_equal_weight_weekly.setdefault(str(tt), []).append(
+                    {
+                        "week": week_key,
+                        "as_of_date": week_start,
+                        "baseline": {"kind": "equal_weight_candidate_pool", "candidate_count": int(len(cand))},
+                        **(sig_eq or {}),
+                    }
+                )
 
+            if str(tt) == str(baseline_primary_trader):
                 # CSI300 baseline (open-to-open, aligned with signal horizon)
                 if csi300_df is not None and hasattr(csi300_df, "empty") and not bool(csi300_df.empty):
                     try:
@@ -1126,6 +1126,7 @@ def generate_stock_selection_moe_weekly_compare_report(
                 "deep_backtest_weekly": {},
                 "summary": {"weeks_evaluated": int(len(vals)), "mean_forward_return": float(sum(vals) / max(1, len(vals)))} if vals else {},
             }
+    _attach_equal_weight_excess_metrics(summary=summary, experiments=experiments)
     latest_training_entry = _try_load_latest_moe_training_entry()
     label_version_by_trader: dict[str, str] = {}
     label_family_by_trader: dict[str, str] = {}
@@ -1191,6 +1192,7 @@ def generate_stock_selection_moe_weekly_compare_report(
         "lgbm_ranker_manifest": lgbm_manifest,
         "lgbm_ranker_manifest_path": str((lgbm_manifest or {}).get("_resolved_manifest_path") or ""),
         "design_version": str((lgbm_manifest or {}).get("design_version") or ""),
+        "training_profile_id": str((lgbm_manifest or {}).get("training_profile_id") or ""),
         "label_version": "per_trader" if label_version_by_trader else str((lgbm_manifest or {}).get("label_version") or "label_v2_open_open_h5"),
         "label_version_by_trader": dict(label_version_by_trader),
         "label_family_by_trader": dict(label_family_by_trader),
@@ -1884,6 +1886,8 @@ def _build_lgbm_selector_override_from_manifest(manifest: dict[str, Any] | None)
         "lgbm_ranker_binding_design_version": str(manifest.get("design_version") or ""),
         "lgbm_ranker_binding_feature_set_version": str(manifest.get("feature_set_version") or ""),
         "lgbm_ranker_binding_label_family_version": str(manifest.get("label_family_version") or ""),
+        "lgbm_ranker_binding_training_profile_id": str(manifest.get("training_profile_id") or ""),
+        "lgbm_ranker_binding_train_window_months": manifest.get("train_window_months"),
     }
 
 
@@ -2383,6 +2387,7 @@ def _calc_signal_quality(
     mgr = get_local_unified_data_manager()
     labeled: list[float] = []
     labeled_amount: list[float | None] = []
+    labeled_by_horizon: dict[int, list[float]] = {5: [], 10: [], 20: []}
     dropped = 0
     for sym in list(selected_symbols or []):
         try:
@@ -2406,6 +2411,20 @@ def _calc_signal_quality(
                 dropped += 1
                 continue
             labeled.append(float(y))
+            for hz in (5, 10, 20):
+                try:
+                    y_h = build_open_to_open_return_label(
+                        ohlcv_df=df,
+                        as_of_date=str(as_of_date),
+                        entry_delay_days=int(entry_delay_days),
+                        horizon_days=int(hz),
+                        commission=float(commission),
+                        slippage=float(slippage),
+                    )
+                    if y_h is not None and math.isfinite(float(y_h)):
+                        labeled_by_horizon[int(hz)].append(float(y_h))
+                except Exception:
+                    continue
             # Liquidity proxy: avg_amount_60d from v2 features (best-effort; used for bucketing).
             try:
                 from share.utils.stock_selection_features_v2 import build_stock_selection_features_v2
@@ -2472,6 +2491,9 @@ def _calc_signal_quality(
         "labeled_count": int(len(labeled)),
         "dropped_count": int(dropped),
         "avg_forward_return": float(avg),
+        "future_return_5d": float(sum(labeled_by_horizon[5]) / len(labeled_by_horizon[5])) if labeled_by_horizon[5] else None,
+        "future_return_10d": float(sum(labeled_by_horizon[10]) / len(labeled_by_horizon[10])) if labeled_by_horizon[10] else None,
+        "future_return_20d": float(sum(labeled_by_horizon[20]) / len(labeled_by_horizon[20])) if labeled_by_horizon[20] else None,
         "hit_rate": float(hit / len(labeled)) if labeled else 0.0,
         "forward_return_q10": q10,
         "forward_return_q50": q50,
@@ -2577,6 +2599,9 @@ def _summarize(*, signal_weekly: dict[str, Any], deep_bt: dict[str, Any], policy
             q10s = [float(x.get("forward_return_q10", 0.0) or 0.0) for x in series if isinstance(x, dict) and x.get("forward_return_q10") is not None]
             q50s = [float(x.get("forward_return_q50", 0.0) or 0.0) for x in series if isinstance(x, dict) and x.get("forward_return_q50") is not None]
             q90s = [float(x.get("forward_return_q90", 0.0) or 0.0) for x in series if isinstance(x, dict) and x.get("forward_return_q90") is not None]
+            future_5d = [float(x.get("future_return_5d", 0.0) or 0.0) for x in series if isinstance(x, dict) and x.get("future_return_5d") is not None]
+            future_10d = [float(x.get("future_return_10d", 0.0) or 0.0) for x in series if isinstance(x, dict) and x.get("future_return_10d") is not None]
+            future_20d = [float(x.get("future_return_20d", 0.0) or 0.0) for x in series if isinstance(x, dict) and x.get("future_return_20d") is not None]
             turns: list[float] = []
             for x in series:
                 if not isinstance(x, dict):
@@ -2641,6 +2666,9 @@ def _summarize(*, signal_weekly: dict[str, Any], deep_bt: dict[str, Any], policy
             t[f"signal_{key}"] = {
                 "weeks": int(len(series)),
                 "avg_forward_return_mean": float(sum(vals) / len(vals)) if vals else 0.0,
+                "future_return_5d_mean": float(sum(future_5d) / len(future_5d)) if future_5d else None,
+                "future_return_10d_mean": float(sum(future_10d) / len(future_10d)) if future_10d else None,
+                "future_return_20d_mean": float(sum(future_20d) / len(future_20d)) if future_20d else None,
                 "hit_rate_mean": float(sum(hits) / len(hits)) if hits else 0.0,
                 "forward_return_q10_mean": float(sum(q10s) / len(q10s)) if q10s else None,
                 "forward_return_q50_mean": float(sum(q50s) / len(q50s)) if q50s else None,
@@ -2783,6 +2811,9 @@ def _summarize_experiment(
         q10s = [float(x.get("forward_return_q10", 0.0) or 0.0) for x in series if isinstance(x, dict) and x.get("forward_return_q10") is not None]
         q50s = [float(x.get("forward_return_q50", 0.0) or 0.0) for x in series if isinstance(x, dict) and x.get("forward_return_q50") is not None]
         q90s = [float(x.get("forward_return_q90", 0.0) or 0.0) for x in series if isinstance(x, dict) and x.get("forward_return_q90") is not None]
+        future_5d = [float(x.get("future_return_5d", 0.0) or 0.0) for x in series if isinstance(x, dict) and x.get("future_return_5d") is not None]
+        future_10d = [float(x.get("future_return_10d", 0.0) or 0.0) for x in series if isinstance(x, dict) and x.get("future_return_10d") is not None]
+        future_20d = [float(x.get("future_return_20d", 0.0) or 0.0) for x in series if isinstance(x, dict) and x.get("future_return_20d") is not None]
         turns: list[float] = []
         for x in series:
             if not isinstance(x, dict):
@@ -2812,6 +2843,9 @@ def _summarize_experiment(
         return {
             "weeks": int(len(series)),
             "avg_forward_return_mean": float(sum(vals) / len(vals)) if vals else 0.0,
+            "future_return_5d_mean": float(sum(future_5d) / len(future_5d)) if future_5d else None,
+            "future_return_10d_mean": float(sum(future_10d) / len(future_10d)) if future_10d else None,
+            "future_return_20d_mean": float(sum(future_20d) / len(future_20d)) if future_20d else None,
             "hit_rate_mean": float(sum(hits) / len(hits)) if hits else 0.0,
             "forward_return_q10_mean": float(sum(q10s) / len(q10s)) if q10s else None,
             "forward_return_q50_mean": float(sum(q50s) / len(q50s)) if q50s else None,
@@ -2922,6 +2956,54 @@ def _summarize_experiment(
         "deep_backtest_trader_types": list(policy.deep_backtest_trader_types),
     }
     return out
+
+
+def _attach_equal_weight_excess_metrics(*, summary: dict[str, Any], experiments: dict[str, Any] | None) -> None:
+    baseline_summary = (
+        (((experiments or {}).get("baseline_equal_weight_candidate_pool") or {}).get("summary") or {}).get("trader")
+        if isinstance(experiments, dict)
+        else None
+    )
+    if not isinstance(baseline_summary, dict):
+        return
+
+    def _apply(target_signal: dict[str, Any] | None, baseline_signal: dict[str, Any] | None) -> None:
+        if not isinstance(target_signal, dict) or not isinstance(baseline_signal, dict):
+            return
+        for hz in (5, 10, 20):
+            target_key = f"future_return_{hz}d_mean"
+            base_val = baseline_signal.get(target_key)
+            cur_val = target_signal.get(target_key)
+            if base_val is None or cur_val is None:
+                continue
+            try:
+                target_signal[f"future_excess_return_vs_equal_weight_{hz}d_mean"] = float(cur_val) - float(base_val)
+                target_signal[f"equal_weight_candidate_pool_future_return_{hz}d_mean"] = float(base_val)
+            except Exception:
+                continue
+
+    trader_summary = (summary or {}).get("trader")
+    if isinstance(trader_summary, dict):
+        for tt, payload in trader_summary.items():
+            if not isinstance(payload, dict):
+                continue
+            baseline_signal = ((baseline_summary.get(str(tt)) or {}).get("signal")) if isinstance(baseline_summary.get(str(tt)), dict) else None
+            for key in ("signal_sl", "signal_lgbm", "signal_moe"):
+                _apply(payload.get(key), baseline_signal)
+
+    if not isinstance(experiments, dict):
+        return
+    for name, exp in experiments.items():
+        if str(name) == "baseline_equal_weight_candidate_pool" or not isinstance(exp, dict):
+            continue
+        exp_trader = ((exp.get("summary") or {}).get("trader")) if isinstance(exp.get("summary"), dict) else None
+        if not isinstance(exp_trader, dict):
+            continue
+        for tt, payload in exp_trader.items():
+            if not isinstance(payload, dict):
+                continue
+            baseline_signal = ((baseline_summary.get(str(tt)) or {}).get("signal")) if isinstance(baseline_summary.get(str(tt)), dict) else None
+            _apply(payload.get("signal"), baseline_signal)
 
 
 def _recommend(
