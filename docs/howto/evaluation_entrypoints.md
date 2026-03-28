@@ -80,6 +80,65 @@
   - TradingPlan 离线评估/纸面交易/策略调参报告：已统一通过 `UnifiedTrainingEvaluator(BACKTEST)` 路由回测（不再 direct import `RealDailyBacktestEngine`）。
   - 选股周对比（deep backtest 证据）：已统一通过 `UnifiedTrainingEvaluator(BACKTEST)` 路由回测（不再 direct import `RealDailyBacktestEngine`）。
 
+## 0.6 新人固定入口索引（5 分钟版）
+
+- 我们想做什么（目标）
+  - 让新人或新开窗口的 AI，先用一张最小地图知道“训练看哪里、赚钱看哪里、风格看哪里、为什么会这样看哪里”，避免到处翻 JSON 和脚本。
+- 为什么要做（贴近炒股赚钱）
+  - 如果把训练收益、正式赚钱证据、风格差异、解释性报告混着看，最容易把“训练里看着不错”误当成“正式更会赚钱”，或者把一次偶发好结果误判成可晋级。
+- 做完如何判断有没有用（可执行验收）
+  - 新人只看本节，就应能在 5–10 分钟内回答 4 个问题：
+    - 这轮训练有没有变强？
+    - 当前计划相对基线是否更赚钱？
+    - 4 个 trader 有没有越来越像？
+    - `opportunistic / trend / stable / explorer` 到底为什么表现成这样？
+
+- 先看顺序（强推荐）
+  - **第 1 看：训练批量结论**
+    - 命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/show_rl_training_batch_summary.py --auto-mode formal"`
+    - 回答什么：这轮 `quality_gate / evidence_gate / promo / profitability / profitability_after_fee / max_drawdown / turnover_cost_ratio` 怎么样。
+    - 人话：先判断“训练成绩单”是否像样，尤其要看手续费后收益和回撤，别只看表面收益。
+  - **第 2 看：正式赚钱证据**
+    - 文件：`runtime_data/trading_plan_offline_eval_last.json`
+    - 回答什么：当前交易计划相对 `equal_weight`（等权基线）是否真的更赚钱，回撤和换手是不是也更值钱。
+    - 人话：这是离“真实赚钱”最近的一层，正式业务结论优先看这里，不要先看训练 episode。
+  - **第 3 看：是否允许晋级**
+    - 文件：`runtime_data/promotion_evidence_last.json`
+    - 回答什么：系统为什么建议晋级、延后、继续观察，缺的是收益证据、样本窗口，还是治理证据。
+    - 人话：这层回答“能不能上正式线”，不是回答“训练时开心不开心”。
+  - **第 4 看：风格/同质化**
+    - 文件：`runtime_data/tmp/rl_training_homogeneity_last.json`
+    - 参考 howto：`docs/howto/rl_role_contracts_and_style_divergence.md`
+    - 回答什么：不同 trader 的候选前排、动作分布、风险响应是否越来越像。
+    - 人话：如果大家越练越像，就谈不上风格互补，也很难从不同来源赚钱。
+  - **第 5 看：为什么会这样（解释性）**
+    - 文件：`runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
+    - 命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/write_rl_learning_fields_shadow_report.py"`
+    - 回答什么：覆盖了多少 symbol、动作是否塌缩、止损/止盈时是在降风险还是反而加风险、目标仓位是否乱跳。
+    - 人话：这层最适合回答“为什么不赚钱”，尤其是 `opportunistic` 这种看起来会动、但可能越动越亏的角色。
+
+- 问题 → 入口速查
+  - **这轮训练是不是比上轮更强？**
+    - 先看：`tools/show_rl_training_batch_summary.py`
+    - 再看：`traders.<trader>.evaluation_p1`、`evalp1.<trader>`
+  - **当前计划相对基线是不是更赚钱？**
+    - 先看：`runtime_data/trading_plan_offline_eval_last.json`
+    - 再看：`runtime_data/trading_plan_offline_eval_history/*.json`
+  - **这轮结果为什么不能晋级？**
+    - 先看：`promotion_decision.reason`
+    - 再看：`runtime_data/promotion_evidence_last.json`
+  - **这个 trader 为什么会学成这样？**
+    - 先看：`runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
+    - 再看：`action_diagnostics / risk_response_diagnostics / turnover_cost_ratio`
+  - **4 个 trader 有没有跑成一个样？**
+    - 先看：`runtime_data/tmp/rl_training_homogeneity_last.json`
+    - 再看：`docs/howto/rl_role_contracts_and_style_divergence.md`
+
+- 统一纪律（必须记住）
+  - **正式赚钱结论**：优先看 `offline_eval + promotion_evidence + phase25`，不要拿训练分数直接替代正式赚钱证据。
+  - **训练解释性结论**：优先看 `batch_summary + homogeneity + learning_fields_shadow`，不要靠肉眼翻单个 manifest 拼故事。
+  - **新增评估/解释入口**：必须把稳定入口补到本文档，否则视为脑裂风险。
+
 ## 1. 选股：历史周对比证据（归档，不再作为正式主链入口）
 
 - 历史服务：

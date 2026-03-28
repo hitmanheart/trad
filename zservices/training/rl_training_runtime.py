@@ -4496,7 +4496,7 @@ def _build_trader_style_profile(
     style_goal = {
         "stable": "偏稳健，优先控制回撤与无效换手",
         "trend": "偏趋势，优先在更清晰的主线里持续持有",
-        "opportunistic": "偏机会，允许更大波动去抓短中期弹性",
+        "opportunistic": "偏机会，优先前排高赔率弹性，逆风更快降风险",
         "explorer": "偏探索，保留更宽松的试错空间",
     }.get(tt, "未定义")
     turnover_bias = "high"
@@ -6159,7 +6159,7 @@ def run_scheduled_trader_rl_training_job(
         if tt == "stable":
             risk_params_override["buy_step_ratio"] = 0.10
         elif tt == "opportunistic":
-            risk_params_override["buy_step_ratio"] = 0.20
+            risk_params_override["buy_step_ratio"] = 0.16
         elif tt == "trend":
             risk_params_override["buy_step_ratio"] = 0.15
         elif tt == "explorer":

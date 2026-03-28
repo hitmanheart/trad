@@ -502,8 +502,9 @@ def test_build_style_divergence_report_sets_critical_alert_when_overlap_too_high
 
 def test_role_contract_fields_for_trader_returns_documented_identity() -> None:
     opp = _role_contract_fields_for_trader("opportunistic")
-    assert opp["role_contract_version"] == "controlled_offensive_v1"
+    assert opp["role_contract_version"] == "controlled_offensive_v2"
     assert "受控进攻型" in opp["role_identity"]
+    assert "逆风更快收手" in opp["role_identity"]
 
 
 def test_apply_style_divergence_manifest_metadata_writes_role_contract_fields(tmp_path) -> None:
@@ -526,9 +527,9 @@ def test_apply_style_divergence_manifest_metadata_writes_role_contract_fields(tm
     assert ok is True
     payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     meta = payload["metadata"]
-    assert meta["role_contract_version"] == "controlled_offensive_v1"
+    assert meta["role_contract_version"] == "controlled_offensive_v2"
     assert "受控进攻型" in meta["role_identity"]
-    assert meta["homogeneity_report"]["role_contract_version"] == "controlled_offensive_v1"
+    assert meta["homogeneity_report"]["role_contract_version"] == "controlled_offensive_v2"
     assert meta["style_divergence_report"]["report_path"] == homo_path.as_posix()
 
 

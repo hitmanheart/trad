@@ -64,8 +64,8 @@ _ROLE_CONTRACT_FIELDS: dict[str, dict[str, str]] = {
         "role_identity": "追求趋势延续与持续盈利提升的主赚钱 trader",
     },
     "opportunistic": {
-        "role_contract_version": "controlled_offensive_v1",
-        "role_identity": "在更高弹性标的上进攻、但必须控制回撤尾部的受控进攻型 trader",
+        "role_contract_version": "controlled_offensive_v2",
+        "role_identity": "优先高赔率弹性前排候选，顺风敢拿、逆风更快收手的受控进攻型 trader",
     },
     "explorer": {
         "role_contract_version": "explorer_discovery_v1",

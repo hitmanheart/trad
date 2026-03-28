@@ -54,6 +54,7 @@
     "algo_overrides": {
       "ent_coef": 0.004
     },
+    "min_improvement_threshold": 0.012,
     "eval_episodes": 6
   },
   "trend": {
@@ -105,6 +106,7 @@
     "algo_overrides": {
       "ent_coef": 0.012
     },
+    "min_improvement_threshold": 0.012,
     "eval_episodes": 6
   },
   "opportunistic": {
@@ -128,7 +130,7 @@
     "disable_dynamic_risk_scaling": true,
     "window_days": 730,
     "reward_mode": "log_return",
-    "turnover_penalty_coef": 9e-05,
+    "turnover_penalty_coef": 0.00012,
     "invalid_action_penalty": 0.001,
     "risk_pressure_reward_scale": 0.25,
     "state_standardization_mode": "window",
@@ -150,11 +152,11 @@
     "max_broad_symbols": 240,
     "max_fine_symbols": 360,
     "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
-    "fine_selection_priority_ratio": 0.3,
-    "fine_selection_min_ordered_count": 64,
-    "fine_selection_backfill_shuffle": true,
+    "fine_selection_priority_ratio": 0.55,
+    "fine_selection_min_ordered_count": 120,
+    "fine_selection_backfill_shuffle": false,
     "algo_overrides": {
-      "ent_coef": 0.025
+      "ent_coef": 0.015
     },
     "compare_score_weights": {
       "profitability": 0.4,
@@ -216,6 +218,7 @@
     "algo_overrides": {
       "ent_coef": 0.04
     },
+    "min_improvement_threshold": 0.012,
     "eval_episodes": 6
   }
 }

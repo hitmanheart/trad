@@ -4,7 +4,7 @@
 
 - 结论小结（面向赚钱闭环，最小必要）
   - 该链路的定位是“证据 + 人工审核”，默认不自动改变生产交易行为；真正影响生产计划生成的仅是“离线评估派生的仲裁权重 SSOT”（但它也有 carry-forward 上限与显式 diagnostics）。
-  - 权威事实口径：全部基于本地 SSOT 文件（`runtime_data/*`、`reports/trader_plans/*`、`trad_data/unified/raw/*`）；链路中不应触网取数。
+  - 权威事实口径：全部基于本地 SSOT 文件（`runtime_data/*`、`reports/trader_plans/*`、`trad_data/unified/raw/*`）；本链路（离线评估/promotion_evidence/门禁对照）属于红线层，不得触网取数；复盘归因、经验提炼等绿线层不受此约束，但不得反向影响本链路输入。
   - 当前实现整体符合分层约束：scheduler 负责编排；zservices 产出 evidence SSOT；zui 只做展示/ack；ack 独立 SSOT；paper lane publish 仅写 `runtime_data/paper_active/*` 并可回滚。
 
 - Step 1 需求理解

@@ -605,6 +605,9 @@
           - 正式只保留两类训练入口：周期性正式训练 + 人工激活高预算训练。
           - 如果角色定位、reward、observation、候选池主链发生大变化，可由人工指定某次“首轮合格结果”成为新的 `incumbent`，后续训练沿该 `incumbent` 继续。
           - 人话：不再保留长期旁路工具；要么沿正式冠军续训，要么人工切到新的冠军链，再继续练。
+        - 截至 `2026-03-28`，`opportunistic` 的正式角色合同统一收口为 `controlled_offensive_v2`
+          - CandidateGeneration 与 RL 训练统一按“高赔率受控进攻”理解：优先前排弹性候选，减少后排回填试探，逆风时更快降风险。
+          - 人话：它以后不是“多试一点碰碰运气”，而是“少打一点乱枪，把子弹更多打在更靠前的强机会票上”。
         - 截至 `2026-03-24`，`shadow reset` 已进一步收口为显式诊断工具：`tools/run_rl_shadow_reset_diagnostic.py`
           - 人话：常规 formal / 高预算主线，不再允许自动进入 `shadow_reset_candidate`；如果真要排查“旧冠军是不是把训练锁死了”，只能走这条专项诊断入口。
           - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_shadow_reset_diagnostic.py --trader-type trend --observation-schema-version d1_observation_v4"`
@@ -648,6 +651,8 @@
           - 典型用法（推荐用 runner：避免 9p I/O 慢）：`docker compose exec -T scheduler_iofast sh -lc "python tools/show_rl_training_batch_summary.py"`
           - 指定某次 batch：`docker compose exec -T scheduler_iofast sh -lc "python tools/show_rl_training_batch_summary.py --batch runtime_data/tmp/rl_training_batch/<batch_id>.json"`
           - 只看最新 formal：`docker compose exec -T scheduler_iofast sh -lc "python tools/show_rl_training_batch_summary.py --auto-mode formal"`
+          - 新人/新窗口固定入口地图：`docs/howto/evaluation_entrypoints.md` 的“`0.6 新人固定入口索引（5 分钟版）`”
+            - 人话：先按“训练批量结论 → offline_eval → promotion_evidence → homogeneity → learning_fields_shadow”这个顺序看，避免把训练指标和正式赚钱证据混着读。
           - 新增月度人话读板：`month_avg20 / month_win20 / month_n20`
             - `month_avg20`：近似月平均收益（人话：平均每个月大概赚多少）
             - `month_win20`：盈利月份占比（人话：多少个月是赚钱的）

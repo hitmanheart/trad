@@ -161,7 +161,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - `plan_metadata.cost_model` 必须记录本次计划生成所使用的成本口径快照（至少包含 `commission` 与 `slippage`）。
         - `runtime_data/trading_plan_offline_eval_last.json` 的回放/评估必须优先复用该 `cost_model`，避免“线上计划 vs 离线评估/回测”口径不一致的脑裂。
         - 若缺失 cost_model：允许回退默认费率，但必须在评估报告中记录 `cost_model_source`（例如 defaults）。
-      - 证据字段允许扩展 `diagnostics`（dict）：必须为本地 SSOT 可回放事实；不得触网取数。
+      - 证据字段允许扩展 `diagnostics`（dict）：红线层（回测/离线评估/门禁/promotion_evidence）必须为本地 SSOT 可回放事实，不得触网取数；黄线层（计划生成中的 LLM 增强）允许触网，但触网结果必须先落盘为 SSOT 后才能被下游消费。
         - 推荐包含：`diagnostics.market_env`（MarketEnvJudge 概率输出摘要）与 `diagnostics.data_freshness`（本地 OHLCV 覆盖/最新日期）。
         - 行为变更只允许通过显式 policy 字段驱动（例如 `diagnostics.trading_policy`），并且必须落盘：`version` + 参数快照 + 触发原因；禁止隐式“兜底/猜测”改变 orders。
         - `diagnostics.market_env` 可以作为 TradingPolicy 的输入证据之一；其映射必须 deterministic 且可回放，避免“中性=缺数据”的误解。
@@ -967,7 +967,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
 
   - Trader RL 训练闭环（Phase C1，契约优先）
     - canonical 入口：`zservices/training/rl_training_runtime.py`
-      - 只允许读取本地 SSOT（最小：本地 OHLCV + 交易日历）；禁止触网取数。
+      - 只允许读取本地 SSOT（最小：本地 OHLCV + 交易日历）；禁止触网取数（RL 训练属于红线层，必须确定性可回放）。
       - 必须以“两级火箭”的思想落地二级火箭：先 broad（多股票泛化训练）→ 再 fine（按 trader 候选池/风格适配微调）。
       - 必须落盘可回放事实：run manifest/history + 模型产物指针 + 评估摘要（多 horizon 指标）。
       - warm-start（历史兼容留痕；当前正式主链固定停用）：

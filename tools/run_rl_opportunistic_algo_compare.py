@@ -117,8 +117,9 @@ def _run_training_command(*, command: list[str]) -> dict[str, Any]:
 def _summarize_result(*, batch: dict[str, Any], batch_result_path: Path | None = None) -> dict[str, Any]:
     node = ((batch.get("results_by_trader_type") or {}).get("opportunistic") if isinstance(batch.get("results_by_trader_type"), dict) else None) or {}
     result = node.get("result") if isinstance(node.get("result"), dict) else {}
-    manifest_path = Path(str(result.get("manifest_path") or ""))
-    manifest = _read_json(manifest_path) if manifest_path.exists() else {}
+    manifest_path_raw = str(result.get("manifest_path") or "").strip()
+    manifest_path = Path(manifest_path_raw) if manifest_path_raw else None
+    manifest = _read_json(manifest_path) if isinstance(manifest_path, Path) and manifest_path.is_file() else {}
     meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
     metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
     eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
@@ -132,7 +133,11 @@ def _summarize_result(*, batch: dict[str, Any], batch_result_path: Path | None =
         "run_id": str(manifest.get("run_id") or result.get("run_id") or ""),
         "artifact_id": str(result.get("artifact_id") or ""),
         "batch_result_path": str(batch_result_path.as_posix()) if isinstance(batch_result_path, Path) else "",
-        "manifest_path": str(manifest_path.as_posix()) if manifest_path.exists() else str(result.get("manifest_path") or ""),
+        "manifest_path": (
+            str(manifest_path.as_posix())
+            if isinstance(manifest_path, Path) and manifest_path.is_file()
+            else str(result.get("manifest_path") or "")
+        ),
         "algo": str(meta.get("algo") or ""),
         "training_mode": str(meta.get("training_mode") or ""),
         "registry_write_enabled": bool(meta.get("registry_write_enabled", True)),
