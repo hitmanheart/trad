@@ -116,7 +116,7 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
         runtime_mod,
         "get_default_lgbm_ranker_label_spec",
         lambda **kwargs: {
-            "label_version": "label_v6_stable",
+            "label_version": "label_v7_stable",
             "label_family": "quality_guard_v2",
             "label_epsilon": 0.005,
             "tail_risk_threshold": 0.08,

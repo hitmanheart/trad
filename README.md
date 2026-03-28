@@ -15,8 +15,11 @@
     - 当前训练模型版本查看脚本（重要）：`python3 tools/report_model_versions.py`
     - 历史阶段归档参考：`my/fix-RL-1.md`、`my/fix-rl-2.md`
   - 当前正式模型版本入口（给新窗口 / 新 AI 先看）
-    - `LGBM` 当前 fix-lgbm-2 锚点：`design_version=stock_selection_lgbm_fix_lgbm_2_v1`、`feature_set_version=stock_selection_features_v5`、`label_family_version=label_v6`
+    - `LGBM` 当前训练主线锚点：`design_version=stock_selection_lgbm_fix_lgbm_2_v1`、`feature_set_version=stock_selection_features_v5`、`label_family_version=label_v7`
     - `LGBM` 当前正式训练 profile：`training_profile_id=stock_selection_lgbm_profile_18m_td84_msw_soft_v1`（人话：18 个月窗口 + 时间衰减 + 市场状态软加权这套正式训练参数）
+    - `LGBM` 当前运行时正式 selector 仍以 `runtime_data/stock_selector_registry__global.json` 为准；自 `2026-03-27` 起，周度正式训练成功后应自动把新 manifest 写入 registry，并在 `runtime_data/stock_selector_auto_promotion_last.json` 留下“已生效、待人工知悉”的通知快照。人话：以后不再靠人手工切正式版本，但 UI 仍会提醒你“这周已经换了哪版模型”。
+    - `LGBM` 自动晋级主门禁口径：优先看最近 `8` 周上下文；跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须给出 UI 告知。人话：重点是让模型跟上当下市场，而不是被很长历史窗口绑死。
+    - `stock_selection_moe_weekly_compare_service` 的 `12` 个月 compare 现在只保留为研究/临时工具，不再作为 `LGBM` 正式自动晋级主门禁。人话：长窗对照还能拿来研究，但不会阻止这周的新模型进入正式链路。
     - `LGBM` 正式训练 runner：当前默认用 `scheduler`；推荐命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/train_stock_selection_lgbm_ranker_ssot_p0.py --as-of-date <YYYY-MM-DD>"`。人话：这条训练主链会先补 `stock_behavior` 派生文件，当前需要一个“既有 `lightgbm`、又能写派生层”的容器。
     - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`当前正式=d1_observation_v4`、`股性最全候选=d1_observation_v5`
     - `market_env` 当前正式语义族：`market_env_kmeans_transformer_v1 / market_env_feature_profile_v1 / market_env_training_manifest_v1`
@@ -63,7 +66,7 @@
       - `stable`：稳健持有 / 低波动趋势型；当前已进入最小持仓管理语义，负责“持有后继续稳健管理”，在仓位明显偏轻且预算允许时可做保守加仓。
       - `trend`：中期顺势波段型；当前已进入最小持仓卖出语义，负责“顺势持有、转弱减仓、明显破位退出”。
       - `opportunistic`：中短线机会捕捉型；当前已进入最小持仓卖出语义，负责“机会票买入后继续跟踪短线转弱/破位”。
-      - `explorer`：当前保持“生产闭环优先”的确定性探索代理；人话：它仍像侦察兵/异常发现器，但已经进入最小持仓管理语义，能对自己已持仓的异常机会给出 `held_keep / held_reduce / held_exit`，只是暂不急着补 `held_add`。
+      - `explorer`：当前收口为“结构修复型探索 trader”；人话：它主要找“从没人信到开始有人信”的修复机会，不再默认维持超宽探索面，但已经进入最小持仓管理语义，能对自己已持仓的修复机会给出 `held_keep / held_reduce / held_exit`，只是暂不急着补 `held_add`。
     - 新人最容易误解的点（必须牢记）
       - `stable` 已开始对“自己持有且趋势继续走强的票”给出最小 held add；但这一步是给后续 RL 学完整交易动作打底，不是说未来长期由规则替代 RL 决定加仓。`trend / opportunistic / explorer` 当前仍先聚焦 `held_keep / held_reduce / held_exit`，不急着补加仓。这仍不是成熟分批止盈/止损或完整仓位管理系统。
       - `explorer` 现在不是漏做，也不是继续搁置；业务上已经明确纳入“4 个 trader 最终都要具备完整交易动作能力”的主线，只是当前先把探索型仓位的 keep/reduce/exit 做稳，再看历史回放证据决定是否补 `held_add`，避免把探索做成高风险乱试。
@@ -313,19 +316,21 @@
       - 入口：`strategies/stock_selector_lgbm_ranker.py`
       - 板块特征提供器：`zservices/sector/sector_feature_provider.py`（从 ths_member + ths_daily 聚合得到 `sector_pct_change/sector_turnover_rate/sector_count`）
       - 证据：ranker 返回的 `diag[\"sector_features\"]` 会统计覆盖情况（防止“写了代码但没喂进去”）
-      - 自 `2026-03-25` 起，`fix-ml-1` 下午新版 LGBM 的统一版本锚点写死为：`design_version=stock_selection_lgbm_fix_ml_1_v1`、`feature_set_version=stock_selection_features_v5`、`label_family_version=label_v6`。人话：以后只要 compare 报告、训练 manifest、人工 adopt 记录里没看到这 3 个值，就不能把那份结果说成“下午新版 LGBM”的正式证据。
+      - 自 `2026-03-25` 起，`fix-ml-1` 下午新版 LGBM 的统一版本锚点写死为：`design_version=stock_selection_lgbm_fix_ml_1_v1`、`feature_set_version=stock_selection_features_v5`、`label_family_version=label_v7`。人话：以后只要 compare 报告、训练 manifest、人工 adopt 记录里没看到这 3 个值，就不能把那份结果说成“下午新版 LGBM”的正式证据。
       - 自 `2026-03-25` 起，`v4` 的 `fina_indicator(PIT)` 口径明确为：季度原始快照由数据更新链路 best-effort 刷新，PIT 文件只是派生缓存，不得反过来成为训练可用性的单点依赖。人话：真正值钱的是“季报原始数据齐不齐”，不是“PIT 缓存文件有没有提前落到磁盘”。
       - 自 `2026-03-25` 起，SSOT LGBM 默认把 `PIT` 派生缓存写到 `cache/fina_indicator_pit/`，不再依赖 `trad_data/unified/raw/stock/fina_indicator/pit/` 可写。人话：`scheduler_iofast` 保持只读快照也没关系，训练还能稳定复用可写缓存，不会反复撞“只读文件系统”。
       - 自 `2026-03-25` 起，即使 `PIT` 缓存仍然临时写盘失败，也允许继续使用内存中的 PIT 结果训练，并把“缓存能否写盘”与“原始财务特征是否覆盖足够”分开判断。人话：不能因为缓存写不进去，就把本来能用的历史财务信息误判成“模型没数据”。
       - 自 `2026-03-25` 起，`industry_code` 若在 `stock_basic` 中为空、`NaN`、`None`、`null` 等空语义，会统一归到 `unknown` 类别，而不是记成缺失值。人话：有些票只是“行业资料没填全”，不等于这只票完全不能训练；我们把它当成“未知行业”处理，避免白白丢掉可赚钱样本。
       - 自 `2026-03-25` 起，`stock_basic` 作为 `global_versioned`（全局版本快照，意思是“每周归档一份，不是每个交易日一份”）数据，若训练/推理日取不到 `<= as_of_date` 的快照，允许在小窗口内退化到最近未来版本，并把 `fallback_used` 写入诊断。人话：周五训练不该因为周六才归档文件名，就误以为“行业数据不存在”；但如果真的用了近未来归档，也必须留痕，避免假装严格对齐。
       - 自 `2026-03-25` 起，SSOT LGBM 的默认 trader 范围统一为 `stable / trend / opportunistic / explorer`。人话：训练和周对照以后默认都看 4 类交易员，避免训练是 3 个、评估是 4 个，造成赚钱口径偏差。
-      - 自 `2026-03-25` 起，LGBM 默认标签族升级到 `label_v6`：
+      - 自 `2026-03-27` 起，LGBM 默认标签族升级到 `label_v7`：
         - `stable=quality_guard_v2`：更强惩罚终点亏损、深回撤、冲高回落。人话：稳健 trader 的第一原则不是“多猜对几次”，而是少吃大亏、赚得稳。
         - `trend=trend_retention_v2`：更重视趋势真正保留到终点，惩罚假突破、回吐、终点转负。人话：趋势 trader 不想看到盘中很强、最后没留下钱。
         - `opportunistic=asymmetric_offense_v2`：更强奖励高赔率大肉，同时更重惩罚终点大亏。人话：机会型可以追求高收益，但不能靠经常大亏去换。
-        - `explorer=discovery_balance_v2`：允许探索新模式，但亏损底线不能失控。人话：探索不是为了不同，而是为了找到更赚钱的新套路。
-      - 自 `2026-03-25` 起，`label_v6` 仍只依赖本地稳定可得数据（OHLCV / 行业 / 融资融券 / 财务 PIT 等），不把新增 Tushare 字段当作前置依赖。人话：先把现有可靠数据的真钱语义做对，再决定哪些新数据真值得补。
+        - `explorer=structural_repair_v1`：改成“结构修复型探索”，偏好修复成功、尾部风险可控、不是最高位追涨也不是深跌接飞刀。人话：这轮让 explorer 真正学“修复赚钱”，不是继续学泛探索。
+      - 自 `2026-03-27` 起，`label_v7` 仍只依赖本地稳定可得数据（OHLCV / 行业 / 融资融券 / 财务 PIT 等），不把新增 Tushare 字段当作前置依赖。人话：这轮只改标签语义，不脑裂出第二套数据工程。
+      - 自 `2026-03-27` 起，explorer 风格改动**不改变** `stock_behavior` 派生层和共享历史扫描的供给方式：股性仍按原正式 preflight 自动补齐，共享历史扫描仍按 v5 特征一次扫描复用。人话：这轮不会因为改 explorer 风格，额外拖慢训练或新增准备环节。
+      - 自 `2026-03-27` 起，正式默认候选池/最终池配额统一为 `stable=200/20`、`trend=200/20`、`opportunistic=200/20`、`explorer=200/20`。人话：explorer 不再默认比别人多拿一大截股票池，后续 RL 和周度任务直接吃这一版正式快照。
       - 自 `2026-03-25` 起，LGBM 周对照的 `signal-only` 证据会补充 `forward_return_q10_mean / forward_return_q90_mean`。人话：以后不仅看平均收益和命中率，也看“大亏尾巴”和“抓大肉能力”。
       - 自 `2026-03-25` 起，LGBM 周对照默认给 `stable / trend / opportunistic / explorer` 4 个 trader 都跑 `deep backtest`。人话：不再只看稳健 trader 的真实周调仓结果，其它 trader 也要看真钱账户层证据。
     - RL 训练（默认启用板块特征）

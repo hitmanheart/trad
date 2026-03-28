@@ -246,7 +246,7 @@ def test_build_lgbm_selector_override_from_manifest_keeps_same_batch_paths() -> 
         "job_id": "job_v5",
         "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
         "feature_set_version": "stock_selection_features_v5",
-        "label_family_version": "label_v6",
+        "label_family_version": "label_v7",
         "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
         "train_window_months": 18,
         "models": [

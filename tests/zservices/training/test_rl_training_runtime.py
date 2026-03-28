@@ -2014,6 +2014,72 @@ def test_rl_training_runtime_prioritizes_trader_candidate_order_for_stage2(tmp_p
     assert (selection.get("fine_selection_policy") or {}).get("mode") == "candidate_order_prefix_then_seeded_backfill"
 
 
+def test_rl_training_runtime_manifest_records_candidate_snapshot_facts(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    candidate_path = runtime_dir / "candidate_symbols_by_trader__partial_stable__demo.json"
+    candidate_path.write_text(
+        json.dumps(
+            {
+                "request": {
+                    "as_of_date": "2026-03-26",
+                    "trader_types": ["stable"],
+                },
+                "diagnostics": {
+                    "config": {
+                        "config_version_id": "baseline",
+                    }
+                },
+                "candidate_symbols_by_trader": {
+                    "stable": ["000001.SZ", "000002.SZ"],
+                },
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "candidate_snapshot_path": str(candidate_path),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 32,
+            "stage2_timesteps": 16,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    selection = manifest.get("selection") if isinstance(manifest, dict) else {}
+
+    assert str(selection.get("candidate_snapshot_name") or "") == candidate_path.name
+    assert str(selection.get("candidate_snapshot_as_of_date") or "") == "2026-03-26"
+    assert str(selection.get("candidate_generation_version_id") or "") == "baseline"
+    assert bool(selection.get("candidate_snapshot_is_partial")) is True
+    assert str(selection.get("candidate_snapshot_history_suffix") or "") == "partial_stable__demo"
+    assert (selection.get("candidate_snapshot_trader_counts") or {}).get("stable") == 2
+
+
 def test_multi_symbol_trading_env_reuses_cached_symbol_envs(monkeypatch) -> None:
     import numpy as np
     import pandas as pd

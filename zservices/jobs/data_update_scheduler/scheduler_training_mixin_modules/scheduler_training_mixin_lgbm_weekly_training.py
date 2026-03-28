@@ -103,6 +103,10 @@ def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> 
             _new_job_id,
             _train_lgbm_ranker_models_from_ssot_daily_snapshots,
         )
+        from zservices.trading.stock_selector_auto_promotion_service import (
+            REQUIRED_TRADERS,
+            auto_promote_stock_selector_manifest,
+        )
 
         pm = get_path_manager()
         runtime_dir = pm.get_runtime_dir()
@@ -147,11 +151,39 @@ def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> 
             "success_trader_count": int(success_trader_count),
             "stock_behavior_preflight": dict(result.get("stock_behavior_preflight") or {}),
         }
+        auto_promotion_meta: dict[str, Any] | None = None
+        requested_trader_scope = sorted(trader_list) if trader_list else list(REQUIRED_TRADERS)
+        is_full_formal_scope = sorted(requested_trader_scope) == sorted(REQUIRED_TRADERS)
+        if bool(result.get("success")) and str(train_meta.get("manifest_path") or "").strip():
+            if is_full_formal_scope:
+                auto_promotion_meta = auto_promote_stock_selector_manifest(
+                    manifest=dict(result),
+                    manifest_path=str(train_meta.get("manifest_path") or ""),
+                    runtime_dir=runtime_dir,
+                    model_dir=model_dir,
+                    env_tag="global",
+                    recent_weeks=8,
+                )
+            else:
+                auto_promotion_meta = {
+                    "status": "skipped",
+                    "reason": "partial_trader_scope",
+                    "requested_traders": requested_trader_scope,
+                    "required_traders": list(REQUIRED_TRADERS),
+                }
+        if auto_promotion_meta is not None:
+            train_meta["auto_promotion"] = auto_promotion_meta
         task.metadata["lgbm_weekly_training"] = train_meta
         if not bool(result.get("success")):
             task.error_message = str(result.get("error") or "lgbm_weekly_training_failed")
             logger.error("[%s] LGBM 周训失败: %s", trace_id, task.error_message)
             return False
+        if is_full_formal_scope and isinstance(auto_promotion_meta, dict):
+            decision = auto_promotion_meta.get("decision") if isinstance(auto_promotion_meta.get("decision"), dict) else {}
+            if not bool(decision.get("auto_adopted")):
+                task.error_message = str(decision.get("reason") or auto_promotion_meta.get("reason") or "lgbm_auto_promotion_failed")
+                logger.error("[%s] LGBM 周训自动晋级失败: %s", trace_id, task.error_message)
+                return False
         logger.info(
             "[%s] LGBM 周训完成: as_of=%s traders=%s/%s manifest=%s",
             trace_id,

@@ -755,7 +755,9 @@ class DataUpdateSchedulerCoreMixin:
                 "estimated_duration_minutes": 5,
                 "as_of_date": datetime.date.today().isoformat(),
                 "max_selections": 20,
-                # 生产主线：一次输出 4 个 Trader 的候选列表（explorer 配额更大）
+                # 生产主线：一次输出 4 个 Trader 的候选列表。
+                # 自 2026-03-27 起，explorer 默认配额也收敛到与其他 trader 一致的 200/20，
+                # 避免“结构修复型”仍沿用旧的超宽探索配额。
                 "trader_types": [
                     "stable",
                     "trend",
@@ -766,11 +768,7 @@ class DataUpdateSchedulerCoreMixin:
                     "stable": 20,
                     "trend": 20,
                     "opportunistic": 20,
-                    # explorer（探索面优先）：默认给更大的候选集合，供后续评估/对照/训练使用。
-                    # 注意：当前阶段 signals/plan 仍偏“可验证闭环基线”，explorer 过大集合会增大
-                    # 落盘 plans 的订单数量与可读性负担；后续可在“整体业务流程”中把 explorer
-                    # 产物与“执行候选”解耦（不在此处做跨层改造）。
-                    "explorer": 200,
+                    "explorer": 20,
                 },
                 # 候选预收敛：默认使用 fundamental_summary.ranked_symbols 的前 200 个
                 "max_candidate_symbols": 200,

@@ -4,6 +4,7 @@
 主要功能/职责：
 - 生成“监督学习(SL) vs MoE shadow”的周对照报告（自然周；信号层=可执行 open->open(H=5, T+1 entry)；组合层周调仓B）。
 - 报告只写 SSOT（runtime_data/*.json），不自动切换生产配置；纳入生产必须走人工审核中心确认。
+- 自 `2026-03-27` 起，本服务仅保留为研究/临时工具；不再作为 LGBM 正式自动晋级主门禁。
 """
 
 from __future__ import annotations
@@ -93,6 +94,7 @@ def _topk_ssot_stage1(*, trader_type: str) -> int:
 @dataclass(frozen=True)
 class ComparePolicy:
     months: int = 12
+    # 说明：12m 长窗当前只用于研究/临时证据，不再作为正式自动晋级主门禁。
     # 信号层：与阶段一 SSOT 对齐（K1）：T 日出信号，T+1 开盘进场，持有 H=5 个交易日后开盘出场
     signal_entry_delay_days: int = 1
     signal_horizon_trading_days: int = 5

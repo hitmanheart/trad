@@ -14,7 +14,7 @@ from typing import Any
 
 STOCK_SELECTION_LGBM_DESIGN_VERSION = "stock_selection_lgbm_fix_lgbm_2_v1"
 STOCK_SELECTION_LGBM_FEATURE_SET_VERSION = "stock_selection_features_v5"
-STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION = "label_v6"
+STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION = "label_v7"
 STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID = "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
 STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS = 18
 STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS = 4
@@ -67,6 +67,9 @@ def get_stock_selection_lgbm_version_contract() -> dict[str, Any]:
             "fix-lgbm-2 起，18m 是当前正式主线训练窗口；24m 不再作为正式默认口径。",
             "训练模型必须同时留痕 design_version + training_profile_id + 参数快照。",
             "若 manifest / adopt 未显式写出该 design_version 与 training_profile_id，则不能当作 fix-lgbm-2 正式证据。",
+            "label_v7 起，explorer 默认标签族从 discovery_balance_v2 升级为 structural_repair_v1。",
+            "这轮只改 explorer 学习目标，不改 18m 训练窗口、时间衰减、市场状态加权，也不改 v5 特征供给链。",
+            "运行时已 adopted 的 selector_version_id 仍可能指向旧 label_v6 产物；必须重训并 adopt 新 manifest 后，生产才会吃到 label_v7。",
         ],
     }
 

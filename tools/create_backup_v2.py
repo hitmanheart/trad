@@ -262,9 +262,25 @@ class ProjectBackupV2:
         model_dir = self.project_root / "models" / "stock_selection_lgbm_ranker"
         manifest_dir = self.project_root / "runtime_data" / "stock_selection_lgbm_ranker"
         history_path = self.project_root / "runtime_data" / "moe_training_history.json"
+        registry_path = self.project_root / "runtime_data" / "stock_selector_registry__global.json"
+        auto_promotion_last_path = self.project_root / "runtime_data" / "stock_selector_auto_promotion_last.json"
         files: list[Path] = []
         seen: set[Path] = set()
-        groups: dict[str, Any] = {"traders": {}, "manifests": [], "history": []}
+        groups: dict[str, Any] = {
+            "traders": {},
+            "manifests": [],
+            "history": [],
+            "registry": [],
+            "auto_promotion": [],
+        }
+
+        self._append_existing_file(files, seen, registry_path, group_entries=groups["registry"])
+        self._append_existing_file(
+            files,
+            seen,
+            auto_promotion_last_path,
+            group_entries=groups["auto_promotion"],
+        )
 
         manifest_payloads: list[tuple[Path, dict[str, Any]]] = []
         if manifest_dir.exists() and manifest_dir.is_dir():

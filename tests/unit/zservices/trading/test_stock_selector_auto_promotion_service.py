@@ -1,0 +1,127 @@
+"""
+文件路径：tests/unit/zservices/trading/test_stock_selector_auto_promotion_service.py
+文件名：test_stock_selector_auto_promotion_service.py
+文件职责：验证 LGBM 周训自动晋级服务会绑定 registry、输出通知快照，并做最小旧模型清理。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+
+def test_auto_promote_manifest_updates_registry_and_cleanup(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    from zservices.trading.stock_selector_auto_promotion_service import (
+        OUT_LAST,
+        auto_promote_stock_selector_manifest,
+    )
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    model_subdir = model_dir / "stock_selection_lgbm_ranker"
+    model_subdir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "stock_selection_history").mkdir(parents=True, exist_ok=True)
+    for as_of in ("2026-03-10", "2026-03-17", "2026-03-24", "2026-03-25", "2026-03-26", "2026-03-27"):
+        (runtime_dir / "stock_selection_history" / f"{as_of}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+
+    old_paths = {
+        "stable": "/app/models/stock_selection_lgbm_ranker/stable__old.pkl",
+        "trend": "/app/models/stock_selection_lgbm_ranker/trend__old.pkl",
+        "opportunistic": "/app/models/stock_selection_lgbm_ranker/opportunistic__old.pkl",
+        "explorer": "/app/models/stock_selection_lgbm_ranker/explorer__old.pkl",
+    }
+    for name in list(old_paths.values()) + ["/app/models/stock_selection_lgbm_ranker/stale_unused.pkl"]:
+        (model_subdir / Path(name).name).write_text("demo", encoding="utf-8")
+
+    reg = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
+    reg.set_current(
+        env_tag="global",
+        version_id="lgbm_ranker__old",
+        config={"lgbm_ranker_enabled": True, "lgbm_ranker_model_paths": old_paths},
+        metadata={
+            "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
+            "feature_set_version": "stock_selection_features_v5",
+            "label_family_version": "label_v6",
+            "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+        },
+    )
+
+    manifest = {
+        "as_of_date": "2026-03-27",
+        "job_id": "job_new",
+        "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
+        "feature_set_version": "stock_selection_features_v5",
+        "label_family_version": "label_v7",
+        "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+        "models": [
+            {"trader_type": "stable", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/stable__new.pkl"},
+            {"trader_type": "trend", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/trend__new.pkl"},
+            {"trader_type": "opportunistic", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/opportunistic__new.pkl"},
+            {"trader_type": "explorer", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/explorer__new.pkl"},
+        ],
+    }
+    for item in manifest["models"]:
+        (model_subdir / Path(str(item["model_path"])).name).write_text("new", encoding="utf-8")
+
+    report = auto_promote_stock_selector_manifest(
+        manifest=manifest,
+        manifest_path="runtime_data/stock_selection_lgbm_ranker/2026-03-27_demo.json",
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        env_tag="global",
+        recent_weeks=8,
+    )
+
+    assert report["status"] == "success"
+    assert report["decision"]["auto_adopted"] is True
+    assert "label_family_version" in (report["version_change"]["changed_fields"] or [])
+    assert OUT_LAST.exists()
+
+    current = reg.get_current("global") or {}
+    assert current.get("version_id") == "lgbm_ranker__2026-03-27__job_new"
+    assert (model_subdir / "stale_unused.pkl").exists() is False
+    assert (model_subdir / "stable__old.pkl").exists() is True
+    assert (model_subdir / "stable__new.pkl").exists() is True
+
+
+def test_auto_promote_manifest_blocks_when_trader_missing(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    from zservices.trading.stock_selector_auto_promotion_service import auto_promote_stock_selector_manifest
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (model_dir / "stock_selection_lgbm_ranker").mkdir(parents=True, exist_ok=True)
+
+    reg = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
+    reg.set_current(
+        env_tag="global",
+        version_id="lgbm_ranker__old",
+        config={"lgbm_ranker_enabled": True, "lgbm_ranker_model_paths": {"stable": "/app/models/stock_selection_lgbm_ranker/stable__old.pkl"}},
+        metadata={"label_family_version": "label_v6"},
+    )
+
+    report = auto_promote_stock_selector_manifest(
+        manifest={
+            "as_of_date": "2026-03-27",
+            "job_id": "job_partial",
+            "models": [
+                {"trader_type": "stable", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/stable__new.pkl"},
+            ],
+        },
+        manifest_path="runtime_data/stock_selection_lgbm_ranker/partial.json",
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        env_tag="global",
+        recent_weeks=8,
+    )
+
+    assert report["status"] == "blocked"
+    assert report["decision"]["auto_adopted"] is False
+    assert "trend" in (report["gate"]["missing_traders"] or [])
+    current = reg.get_current("global") or {}
+    assert current.get("version_id") == "lgbm_ranker__old"

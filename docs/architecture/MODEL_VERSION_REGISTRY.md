@@ -39,7 +39,7 @@
   - 状态：`formal`
   - 当前设计版本：`stock_selection_lgbm_fix_lgbm_2_v1`
   - 当前特征版本：`stock_selection_features_v5`
-  - 当前标签族版本：`label_v6`
+  - 当前训练标签族版本：`label_v7`
   - 当前训练 profile：`stock_selection_lgbm_profile_18m_td84_msw_soft_v1`
   - 当前正式训练参数：
     - `train_window_months=18`
@@ -47,7 +47,17 @@
     - `test_window_months=4`
     - `sample_time_decay=enabled(half_life_days=84, weight_min=0.35, weight_max=2.0)`
     - `market_state_weight=enabled(profile=market_state_soft_v1)`
-  - 人话：这是 fix-lgbm-2 的当前正式设计；以后先认 `design_version + training_profile_id`，当前默认正式口径固定是 `18m`。
+  - 人话：这是 fix-lgbm-2 的当前训练主线设计；以后先认 `design_version + label_family_version + training_profile_id`，当前默认正式口径固定是 `18m`。
+  - 运行时提醒（2026-03-27）
+    - 训练契约已经升级到 `label_v7`
+    - 但当前运行时已 adopted 的 selector 是否已经吃到 `label_v7`，仍要看 `runtime_data/stock_selector_registry__global.json`
+    - 如果 registry 里还是 `2026-03-26` 那批 LGBM manifest，对应的仍是旧 `label_v6` 产物
+    - 正式周训成功后，应自动更新 `runtime_data/stock_selector_registry__global.json`
+    - 同时会生成 `runtime_data/stock_selector_auto_promotion_last.json`，用于 UI “已知悉”通知，不阻塞已生效版本
+  - `label_v7` 的新增语义
+    - `explorer` 默认标签族从 `discovery_balance_v2` 升级为 `structural_repair_v1`
+    - 这次只改 explorer 标签语义，不改 `v5` 特征集、不改 `stock_behavior` 前置派生规则、不改共享历史扫描机制
+    - 人话：这轮是“学什么更像修复赚钱”，不是“多接一堆新数据”
   - 当前供给状态提醒（2026-03-26）
     - `stock_behavior`：业务上属正式主链，但当前本地派生层需先补物化
     - `sector` 热度/资金流：当前先按 `candidate/partial` 管理，不直接作为 formal gate 硬依赖
@@ -97,6 +107,20 @@
     - 股性
     - 风险收益比
   - 人话：更贴近“少吃大亏、抓住大肉”的真钱语义。
+
+- `label_v6`
+  - `stable=quality_guard_v2`
+  - `trend=trend_retention_v2`
+  - `opportunistic=asymmetric_offense_v2`
+  - `explorer=discovery_balance_v2`
+  - 人话：这是 explorer 仍偏“泛探索平衡”的旧一版。
+
+- `label_v7`
+  - `stable=quality_guard_v2`
+  - `trend=trend_retention_v2`
+  - `opportunistic=asymmetric_offense_v2`
+  - `explorer=structural_repair_v1`
+  - 人话：只有 explorer 从“探索发现”收口到“结构修复”，其余 3 个 trader 标签族保持不变。
 
 ### 3.2 `rl_trader_training`
 

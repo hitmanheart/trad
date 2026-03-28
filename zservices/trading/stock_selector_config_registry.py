@@ -63,6 +63,13 @@ class StockSelectorConfigRegistry:
         current = data.get("current")
         return current if isinstance(current, dict) else None
 
+    def get_history(self, env_tag: str) -> list[dict[str, Any]]:
+        data = self._load(env_tag)
+        history = data.get("history")
+        if not isinstance(history, list):
+            return []
+        return [dict(item) for item in history if isinstance(item, dict)]
+
     def set_current(
         self,
         *,

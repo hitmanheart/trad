@@ -1371,6 +1371,76 @@ def _load_candidate_pool(
     return uniq
 
 
+def _load_candidate_snapshot_facts(
+    *,
+    runtime_dir: Path,
+    explicit_path: str | Path | None = None,
+) -> dict[str, Any]:
+    path = Path(explicit_path) if explicit_path is not None else (runtime_dir / "candidate_symbols_by_trader.json")
+    payload = _read_json_dict(path) or {}
+    request = payload.get("request") if isinstance(payload.get("request"), dict) else {}
+    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+    by_trader = (
+        payload.get("candidate_symbols_by_trader")
+        if isinstance(payload.get("candidate_symbols_by_trader"), dict)
+        else {}
+    )
+    per_trader_diag = (
+        diagnostics.get("per_trader") if isinstance(diagnostics.get("per_trader"), dict) else {}
+    )
+
+    candidate_generation_version_id = safe_str(payload.get("candidate_generation_version_id"))
+    if not candidate_generation_version_id:
+        candidate_generation_version_id = safe_str(
+            ((diagnostics.get("config") or {}).get("config_version_id") if isinstance(diagnostics, dict) else "")
+        )
+    if not candidate_generation_version_id and isinstance(per_trader_diag, dict):
+        versions: set[str] = set()
+        for trader_diag in per_trader_diag.values():
+            if not isinstance(trader_diag, dict):
+                continue
+            effective = (
+                trader_diag.get("effective_config")
+                if isinstance(trader_diag.get("effective_config"), dict)
+                else {}
+            )
+            version = safe_str(effective.get("config_version_id"))
+            if version:
+                versions.add(version)
+        if len(versions) == 1:
+            candidate_generation_version_id = next(iter(versions))
+
+    trader_counts: dict[str, int] = {}
+    for trader, symbols in by_trader.items():
+        if isinstance(symbols, list):
+            trader_counts[str(trader)] = int(
+                len([str(symbol).strip() for symbol in symbols if str(symbol).strip()])
+            )
+
+    path_name = str(path.name)
+    history_suffix = ""
+    marker = "_candidate_symbols_by_trader__"
+    direct_marker = "candidate_symbols_by_trader__"
+    if marker in path_name:
+        history_suffix = path_name.split(marker, 1)[1].rsplit(".json", 1)[0]
+    elif path_name.startswith(direct_marker):
+        history_suffix = path_name[len(direct_marker) :].rsplit(".json", 1)[0]
+    is_partial = bool(history_suffix.startswith("partial_"))
+
+    return {
+        "candidate_snapshot_path": str(path.as_posix()),
+        "candidate_snapshot_name": str(path.name),
+        "candidate_snapshot_as_of_date": safe_str(request.get("as_of_date")),
+        "candidate_snapshot_requested_traders": list(request.get("trader_types") or [])
+        if isinstance(request.get("trader_types"), list)
+        else [],
+        "candidate_snapshot_trader_counts": trader_counts,
+        "candidate_generation_version_id": candidate_generation_version_id,
+        "candidate_snapshot_history_suffix": history_suffix,
+        "candidate_snapshot_is_partial": bool(is_partial),
+    }
+
+
 def _load_universe_symbols_from_stock_pool() -> list[str]:
     # Reuse existing Universe generation to avoid brainsplit.
     try:
@@ -5002,6 +5072,10 @@ def run_scheduled_trader_rl_training_job(
             universe_source = "local_daily_dir_fallback"
 
     candidate_path = meta.get("candidate_snapshot_path")
+    candidate_snapshot_facts = _load_candidate_snapshot_facts(
+        runtime_dir=runtime_dir,
+        explicit_path=candidate_path,
+    )
     candidate_symbols_full = _load_candidate_pool(runtime_dir=runtime_dir, trader_type=tt, explicit_path=candidate_path)
     pool_filters: dict[str, Any] = {}
     if stock_pool_symbols:
@@ -5754,9 +5828,24 @@ def run_scheduled_trader_rl_training_job(
         "fine_symbols_hash": _hash_symbols(fine_symbols),
         "broad_data_stats": broad_stats,
         "fine_data_stats": fine_stats,
-        "candidate_snapshot_path": str(Path(candidate_path).as_posix())
-        if candidate_path
-        else str((runtime_dir / "candidate_symbols_by_trader.json").as_posix()),
+        "candidate_snapshot_path": str(candidate_snapshot_facts.get("candidate_snapshot_path") or ""),
+        "candidate_snapshot_name": str(candidate_snapshot_facts.get("candidate_snapshot_name") or ""),
+        "candidate_snapshot_as_of_date": str(candidate_snapshot_facts.get("candidate_snapshot_as_of_date") or ""),
+        "candidate_snapshot_requested_traders": list(
+            candidate_snapshot_facts.get("candidate_snapshot_requested_traders") or []
+        ),
+        "candidate_snapshot_trader_counts": dict(
+            candidate_snapshot_facts.get("candidate_snapshot_trader_counts") or {}
+        ),
+        "candidate_snapshot_history_suffix": str(
+            candidate_snapshot_facts.get("candidate_snapshot_history_suffix") or ""
+        ),
+        "candidate_snapshot_is_partial": bool(
+            candidate_snapshot_facts.get("candidate_snapshot_is_partial")
+        ),
+        "candidate_generation_version_id": str(
+            candidate_snapshot_facts.get("candidate_generation_version_id") or ""
+        ),
         "fine_fallback_reason": fine_fallback_reason,
         "selection_mode": selection_mode,
         "selection_reuse_run_id": selection_reuse_run_id or None,

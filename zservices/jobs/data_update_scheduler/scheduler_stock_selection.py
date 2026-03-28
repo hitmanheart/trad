@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from share.utils.runtime_parse_utils import _TRADER_CANONICAL
+
 from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .snapshot_utils import get_runtime_dir, write_json
 from .state_store import DataUpdateTask
@@ -21,6 +23,44 @@ def _normalize_trader_types(metadata: dict[str, Any]) -> tuple[list[str], str]:
         normalized = [str(metadata.get("trader_type", "stable")).lower()]
     primary = "stable" if "stable" in normalized else normalized[0]
     return normalized, primary
+
+
+def _should_refresh_canonical_latest(
+    *,
+    requested_trader_types: list[str] | tuple[str, ...] | None,
+    produced_by_trader: dict[str, Any] | None,
+) -> tuple[bool, dict[str, Any]]:
+    canonical = {str(x).lower() for x in _TRADER_CANONICAL}
+    requested = {str(x).lower() for x in (requested_trader_types or []) if str(x).strip()}
+    produced = {
+        str(k).lower()
+        for k, v in (produced_by_trader or {}).items()
+        if str(k).strip() and v is not None
+    }
+    requested_complete = canonical.issubset(requested)
+    produced_complete = canonical.issubset(produced)
+    allow = bool(requested_complete and produced_complete)
+    return allow, {
+        "canonical_traders": sorted(canonical),
+        "requested_trader_types": sorted(requested),
+        "produced_trader_types": sorted(produced),
+        "requested_complete": requested_complete,
+        "produced_complete": produced_complete,
+        "latest_update_allowed": allow,
+    }
+
+
+def _build_partial_snapshot_suffix(
+    *,
+    requested_trader_types: list[str] | tuple[str, ...] | None,
+    trace_id: str | None,
+) -> str:
+    trader_part = "_".join(
+        sorted({str(x).lower() for x in (requested_trader_types or []) if str(x).strip()})
+    ) or "unknown"
+    raw_trace = str(trace_id or "run")
+    safe_trace = "".join(ch if ch.isalnum() else "_" for ch in raw_trace).strip("_") or "run"
+    return f"partial_{trader_part}__{safe_trace}"
 
 
 def _resolve_effective_as_of_date_for_local_market_data(
@@ -206,10 +246,6 @@ def _resolve_top_k(
             top_k = int(max_by_trader[trader_type])
         except Exception:  # pragma: no cover
             top_k = default_top_k
-    if trader_type == "explorer" and (
-        not isinstance(max_by_trader, dict) or trader_type not in max_by_trader
-    ):
-        top_k = 60
     return max(0, top_k)
 
 
@@ -236,7 +272,7 @@ def _normalize_max_candidates_by_trader(metadata: dict[str, Any]) -> dict[str, i
     normalized.setdefault("stable", default_max)
     normalized.setdefault("trend", default_max)
     normalized.setdefault("opportunistic", default_max)
-    normalized.setdefault("explorer", max(default_max, 450))
+    normalized.setdefault("explorer", default_max)
     return normalized
 
 
@@ -327,17 +363,28 @@ def _persist_candidate_generation_snapshots(
     version_id: str | None,
     candidate_generation_result: Any,
     write_candidate_generation_snapshot: Any,
+    write_root_latest: bool = True,
+    history_suffix: str | None = None,
 ) -> None:
     root_snapshot_path = runtime_dir / "candidate_symbols_by_trader.json"
-    root_snapshot_path.parent.mkdir(parents=True, exist_ok=True)
-    write_candidate_generation_snapshot(candidate_generation_result, str(root_snapshot_path))
+    if write_root_latest:
+        root_snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+        write_candidate_generation_snapshot(candidate_generation_result, str(root_snapshot_path))
 
     history_dir = runtime_dir / "candidate_history"
     history_dir.mkdir(parents=True, exist_ok=True)
-    dated = history_dir / f"{as_of_date}_candidate_symbols_by_trader.json"
+    history_filename = f"{as_of_date}_candidate_symbols_by_trader.json"
+    if history_suffix:
+        history_filename = f"{as_of_date}_candidate_symbols_by_trader__{history_suffix}.json"
+    dated = history_dir / history_filename
     write_candidate_generation_snapshot(candidate_generation_result, str(dated))
     if version_id:
-        versioned = history_dir / f"{as_of_date}_candidate_symbols_by_trader__{version_id}.json"
+        versioned_filename = f"{as_of_date}_candidate_symbols_by_trader__{version_id}.json"
+        if history_suffix:
+            versioned_filename = (
+                f"{as_of_date}_candidate_symbols_by_trader__{history_suffix}__{version_id}.json"
+            )
+        versioned = history_dir / versioned_filename
         write_candidate_generation_snapshot(candidate_generation_result, str(versioned))
 
 
@@ -437,12 +484,26 @@ def _try_run_candidate_generation(
 
         runtime_dir = get_runtime_dir(scheduler.config.history_dir)
         if universe_by_trader:
+            write_root_latest, latest_policy = _should_refresh_canonical_latest(
+                requested_trader_types=normalized_trader_types,
+                produced_by_trader=universe_by_trader,
+            )
+            history_suffix = None
+            if not write_root_latest:
+                history_suffix = _build_partial_snapshot_suffix(
+                    requested_trader_types=normalized_trader_types,
+                    trace_id=trace_id,
+                )
+            latest_policy["history_suffix"] = str(history_suffix or "")
+            task.metadata["candidate_generation_latest_policy"] = latest_policy
             _persist_candidate_generation_snapshots(
                 runtime_dir=runtime_dir,
                 as_of_date=as_of_date,
                 version_id=version_id,
                 candidate_generation_result=cg_res,
                 write_candidate_generation_snapshot=write_candidate_generation_snapshot,
+                write_root_latest=write_root_latest,
+                history_suffix=history_suffix,
             )
 
         challenger_universe_by_trader = None
@@ -915,6 +976,7 @@ def _persist_stock_selection_snapshots(
     by_trader: dict[str, Any],
     shadow_by_trader: dict[str, Any],
     challenger_candidate_generation_version_id: str | None,
+    requested_trader_types: list[str],
 ) -> None:
     report = selector.get_performance_report()
     status_snapshot = {
@@ -945,12 +1007,27 @@ def _persist_stock_selection_snapshots(
         "trace_id": trace_id,
     }
 
+    update_latest, latest_policy = _should_refresh_canonical_latest(
+        requested_trader_types=requested_trader_types,
+        produced_by_trader=by_trader,
+    )
+    history_suffix = None
+    if not update_latest:
+        history_suffix = _build_partial_snapshot_suffix(
+            requested_trader_types=requested_trader_types,
+            trace_id=trace_id,
+        )
+    latest_policy["history_suffix"] = str(history_suffix or "")
+    selection_payload["latest_policy"] = latest_policy
     snapshot_paths = scheduler._persist_stock_selection_snapshot(
         runtime_dir=runtime_dir,
         as_of_date=as_of_date,
         payload=selection_payload,
+        update_latest=update_latest,
+        history_suffix=history_suffix,
     )
     task.metadata["stock_selection_snapshot_paths"] = snapshot_paths
+    task.metadata["stock_selection_latest_policy"] = latest_policy
 
     if shadow_by_trader:
         shadow_payload = {
@@ -1394,6 +1471,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
                 by_trader=by_trader,
                 shadow_by_trader=shadow_by_trader,
                 challenger_candidate_generation_version_id=challenger_candidate_generation_version_id,
+                requested_trader_types=normalized_trader_types,
             )
         except Exception as exc:  # pragma: no cover - 观测增强兜底
             logger.warning(f"[{trace_id}] 写入 StockSelector 状态快照失败: {exc}", exc_info=True)

@@ -9,13 +9,13 @@
 ## 0）文档使用说明（防脑裂必读）
 
 - 当前文档状态
-  - 状态：`已实施，待正式绑定与旧链路清理验收`
-  - 当前阶段：`Stage E：18m 正式化与旧链路清理`
-  - 当前主目标：在不破坏 `fix-ml-1` 已完成输入主线的前提下，把 `18m LGBM` 固化为正式主链，并清掉旧 `SL baseline / compare / 24m 正式口径` 的误导入口。
+  - 状态：`已实施，待自动晋级绑定与旧链路清理验收`
+  - 当前阶段：`Stage E：18m 正式化、自动晋级与旧链路清理`
+  - 当前主目标：在不破坏 `fix-ml-1` 已完成输入主线的前提下，把 `18m LGBM` 固化为正式主链，补上“周训成功后自动晋级 + UI 只做已知悉提醒”，并清掉旧 `SL baseline / compare / 24m 正式口径` 的误导入口。
   - 当前版本锚点（实施前必须认清）
     - 当前正式候选设计版本：`stock_selection_lgbm_fix_lgbm_2_v1`
     - 当前正式候选特征版本：`stock_selection_features_v5`
-    - 当前标签族版本：`label_v6`
+    - 当前标签族版本：`label_v7`
     - 当前正式训练 profile：`stock_selection_lgbm_profile_18m_td84_msw_soft_v1`
     - 当前不是“一个模型服务全部 trader”，而是“共享一次历史扫描 + 每个 trader 单独训练一套 LGBM 模型”
 
@@ -61,6 +61,8 @@
   - 正式注册表、训练 manifest、UI、README 里都能稳定看到：
     - 当前正式主线=`18m LGBM`
     - 当前训练 profile=`stock_selection_lgbm_profile_18m_td84_msw_soft_v1`
+    - 周训完成后自动把新 manifest 写入 `stock_selector_registry`
+    - `runtime_data/stock_selector_auto_promotion_last.json` 会落下“已生效、待知悉”的通知
     - 旧 `SL baseline / compare` 不再被当成正式主链入口
 
 ## 2）Step 1：需求理解

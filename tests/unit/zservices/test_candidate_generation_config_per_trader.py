@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 from zservices.trading.candidate_generation_config_registry import (
+    CandidateGenerationConfigRegistry,
+    DEFAULT_CANDIDATE_GENERATION_VERSION_ID,
     resolve_candidate_generation_config_for_trader,
 )
 
@@ -65,9 +67,16 @@ def test_generate_candidates_by_trader_exposes_role_contract_diagnostics() -> No
     result = generate_candidates_by_trader(request, stock_pool=stock_pool, config={})
     per_trader = result.diagnostics["per_trader"]
 
-    assert per_trader["opportunistic"]["role_contract_version"] == "controlled_offensive_v1"
+    assert per_trader["opportunistic"]["role_contract_version"] == "controlled_offensive_v2"
     assert "受控进攻" in per_trader["opportunistic"]["role_identity"]
-    assert "return_20d(asymmetric_positive_preference)" in per_trader["opportunistic"]["divergence_seed_fields"]
-    assert per_trader["explorer"]["role_contract_version"] == "explorer_discovery_v1"
-    assert "探索发现" in per_trader["explorer"]["role_identity"]
-    assert "return_20d(reversal_bias)" in per_trader["explorer"]["divergence_seed_fields"]
+    assert "return_20d(asymmetric_positive_preference_v2)" in per_trader["opportunistic"]["divergence_seed_fields"]
+    assert per_trader["explorer"]["role_contract_version"] == "explorer_repair_v1"
+    assert "结构修复" in per_trader["explorer"]["role_identity"]
+    assert "return_20d(repair_zone_preference)" in per_trader["explorer"]["divergence_seed_fields"]
+
+
+def test_candidate_generation_registry_bootstrap_uses_fix_fengge1_version(tmp_path) -> None:
+    reg = CandidateGenerationConfigRegistry(base_dir=str(tmp_path / "runtime_data"))
+    reg.ensure_bootstrap_defaults(env_tag="global")
+    current = reg.get_current("global") or {}
+    assert str(current.get("version_id") or "") == DEFAULT_CANDIDATE_GENERATION_VERSION_ID

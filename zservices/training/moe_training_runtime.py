@@ -711,7 +711,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             industry_neutral_label=bool(industry_neutral_label),
             epsilon=float(risk_adjusted_epsilon),
         )
-        label_version = str(label_spec.get("label_version") or f"label_v6_raw_return_v1_h{horizon_days}")
+        label_version = str(
+            label_spec.get("label_version")
+            or f"{STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION}_raw_return_v1_h{horizon_days}"
+        )
         label_family = str(label_spec.get("label_family") or "raw_return_v1")
         label_epsilon = float(label_spec.get("label_epsilon") or risk_adjusted_epsilon)
         tail_risk_threshold = float(label_spec.get("tail_risk_threshold") or 0.08)

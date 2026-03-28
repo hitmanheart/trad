@@ -54,32 +54,32 @@ def _role_contract_fields_for_trader(trader_type: str) -> tuple[str, str, list[s
         )
     if tt == "trend":
         return (
-            "trend_continuation_v1",
-            "趋势延续：偏中期收益延续，允许适度波动，服务主赚钱趋势线",
+            "trend_continuation_v2",
+            "趋势延续：偏中期收益延续、惩罚过热波动，服务顺势赚钱主线",
             [
                 "return_20d",
                 "avg_amount_60d",
-                "volatility_20d(mild_positive)",
+                "volatility_20d(controlled)",
             ],
         )
     if tt == "opportunistic":
         return (
-            "controlled_offensive_v1",
-            "受控进攻：偏高弹性与高流动性，但不鼓励用持续下跌票硬冲收益",
+            "controlled_offensive_v2",
+            "受控进攻：偏高赔率弹性与高流动性，奖励正向爆发、惩罚持续下跌硬冲",
             [
                 "volatility_20d",
                 "avg_amount_60d",
-                "return_20d(asymmetric_positive_preference)",
+                "return_20d(asymmetric_positive_preference_v2)",
             ],
         )
     if tt == "explorer":
         return (
-            "explorer_discovery_v1",
-            "探索发现：允许挖掘高波动与异常修复机会，不要求刻意避开主流强票",
+            "explorer_repair_v1",
+            "结构修复：偏流动性充足、波动可交易、收益从弱转稳的修复机会，避免最高位追涨与深跌接刀",
             [
-                "volatility_20d",
-                "return_20d(reversal_bias)",
                 "avg_amount_60d",
+                "volatility_20d",
+                "return_20d(repair_zone_preference)",
             ],
         )
     return (
@@ -114,9 +114,9 @@ def _score_row_trend(row: pd.Series) -> float | None:
     if avg_amt is None or ret is None:
         return None
 
-    score = 1.6 * ret + 0.35 * log1p(max(avg_amt, 0.0))
+    score = 1.8 * ret + 0.35 * log1p(max(avg_amt, 0.0))
     if vol is not None:
-        score += 0.25 * max(vol, 0.0)
+        score -= 0.35 * max(vol, 0.0)
     return float(score)
 
 
@@ -128,9 +128,10 @@ def _score_row_opportunistic(row: pd.Series) -> float | None:
     if avg_amt is None or vol is None:
         return None
 
-    score = 1.2 * max(vol, 0.0) + 0.35 * log1p(max(avg_amt, 0.0))
+    score = 0.95 * max(vol, 0.0) + 0.35 * log1p(max(avg_amt, 0.0))
     if ret is not None:
-        score += 0.2 * ret
+        score += 0.75 * max(ret, 0.0)
+        score -= 0.35 * max(-ret, 0.0)
     return float(score)
 
 
@@ -142,11 +143,14 @@ def _score_row_explorer(row: pd.Series) -> float | None:
     if avg_amt is None:
         return None
 
-    score = 0.30 * log1p(max(avg_amt, 0.0))
+    score = 0.32 * log1p(max(avg_amt, 0.0))
     if vol is not None:
-        score += 0.60 * max(vol, 0.0)
+        score += 0.35 * max(vol, 0.0)
     if ret is not None:
-        score -= 0.25 * ret
+        score += 0.45 * max(ret, 0.0)
+        score -= 0.15 * max(-ret, 0.0)
+        score -= 1.10 * max(ret - 0.12, 0.0)
+        score -= 1.25 * max(-ret - 0.10, 0.0)
     return float(score)
 
 

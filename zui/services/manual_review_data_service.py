@@ -23,6 +23,7 @@ from zservices.governance.manual_review_ack_service import (
 from zservices.governance.manual_review_item_ids import (
     paper_auto_evolution_item_id,
     promotion_evidence_item_id,
+    stock_selector_auto_promotion_item_id,
 )
 
 RUNTIME_DIR = Path("runtime_data")
@@ -35,6 +36,9 @@ MARKET_ENV_ROLLBACK_APPROVAL_LAST = RUNTIME_DIR / "market_env_auto_rollback_last
 
 # ---- TradingPlan: 晋升/切换证据（例如 cap_factor governed artifacts 是否值得进入下一阶段） ----
 PROMOTION_EVIDENCE_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
+
+# ---- LGBM: 正式周训自动晋级通知（已生效，仅需人工知悉） ----
+STOCK_SELECTOR_AUTO_PROMOTION_LAST = RUNTIME_DIR / "stock_selector_auto_promotion_last.json"
 
 # ---- Paper lane: TradingPolicy 自动进化（强流程：必须人工 ack 才可 apply） ----
 PAPER_AUTO_EVOLUTION_LAST = RUNTIME_DIR / "paper_active" / "paper_auto_evolution_last.json"
@@ -267,6 +271,34 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     summary="存在新的 TradingPolicy paper 自动进化建议（需人工确认后才会落地到 paper_active）。",
                     detail_hint=str(PAPER_AUTO_EVOLUTION_LAST).replace("\\", "/"),
                     action_hint="建议：进入“晋升证据审核详情”查看 paper_auto_evolution 回执；确认后记录 ack，才允许写入 paper_active。",
+                )
+            )
+
+    # 6) LGBM 自动晋级通知（已生效，只要求已知悉）
+    auto_promotion = _read_json(STOCK_SELECTOR_AUTO_PROMOTION_LAST)
+    if isinstance(auto_promotion, dict) and auto_promotion:
+        decision = auto_promotion.get("decision") if isinstance(auto_promotion.get("decision"), dict) else {}
+        if bool(decision.get("auto_adopted")) and bool(decision.get("notice_ack_required", True)):
+            item_id = stock_selector_auto_promotion_item_id(auto_promotion)
+            updated = str(auto_promotion.get("generated_at") or "").strip() or _safe_mtime_iso(STOCK_SELECTOR_AUTO_PROMOTION_LAST)
+            notice = auto_promotion.get("notice") if isinstance(auto_promotion.get("notice"), dict) else {}
+            summary = str(notice.get("summary") or "").strip()
+            if not summary:
+                summary = (
+                    f"LGBM 已自动晋级到 {str(decision.get('version_id_after') or '').strip() or 'unknown'}，"
+                    "当前只需人工已知悉。"
+                )
+            items.append(
+                ManualReviewItem(
+                    item_id=item_id,
+                    title="LGBM 自动晋级通知",
+                    status="pending",
+                    severity="info",
+                    updated_at_utc=updated,
+                    page_key="promotion_review",
+                    summary=summary,
+                    detail_hint=str(STOCK_SELECTOR_AUTO_PROMOTION_LAST).replace("\\", "/"),
+                    action_hint="建议：进入“晋升证据审核详情”查看已生效版本；确认后仅记录已知悉，不会阻塞或回退当前正式模型。",
                 )
             )
 

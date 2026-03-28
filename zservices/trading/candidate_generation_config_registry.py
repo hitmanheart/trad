@@ -13,6 +13,8 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
+DEFAULT_CANDIDATE_GENERATION_VERSION_ID = "cg_fix_fengge1_v1"
+
 
 @dataclass(frozen=True)
 class CandidateGenerationConfigVersion:
@@ -46,7 +48,7 @@ class CandidateGenerationConfigRegistry:
     def ensure_bootstrap_defaults(self, *, env_tag: str) -> None:
         data = self._load(env_tag)
         if "current" not in data:
-            data["current"] = {"version_id": "baseline", "config": {}}
+            data["current"] = {"version_id": DEFAULT_CANDIDATE_GENERATION_VERSION_ID, "config": {}}
         if "challenger" not in data:
             data["challenger"] = {"version_id": "challenger", "config": {}}
         self._save(env_tag, data)
@@ -117,6 +119,7 @@ def resolve_candidate_generation_config_for_trader(
 
 
 __all__ = [
+    "DEFAULT_CANDIDATE_GENERATION_VERSION_ID",
     "CandidateGenerationConfigRegistry",
     "CandidateGenerationConfigVersion",
     "get_candidate_generation_config_registry",

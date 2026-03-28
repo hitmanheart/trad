@@ -28,6 +28,18 @@ def promotion_evidence_item_id(payload: dict[str, Any]) -> str:
     return f"promotion_evidence:{_report_id_from_payload(payload)}"
 
 
+def stock_selector_auto_promotion_item_id(payload: dict[str, Any]) -> str:
+    """LGBM stock selector auto-promotion notice item."""
+    decision = payload.get("decision") if isinstance(payload.get("decision"), dict) else {}
+    current_after = payload.get("current_after") if isinstance(payload.get("current_after"), dict) else {}
+    version_id = (
+        str(decision.get("version_id_after") or "").strip()
+        or str(current_after.get("version_id") or "").strip()
+        or _report_id_from_payload(payload)
+    )
+    return f"stock_selector_auto_promotion:{version_id}"
+
+
 def paper_auto_evolution_item_id(*, window_end: str) -> str:
     """Paper lane auto evolution (TradingPolicy) manual review item."""
     we = str(window_end or "").strip() or "unknown"
@@ -42,6 +54,7 @@ def paper_risk_management_promotion_item_id(*, window_end: str) -> str:
 
 __all__ = [
     "promotion_evidence_item_id",
+    "stock_selector_auto_promotion_item_id",
     "paper_auto_evolution_item_id",
     "paper_risk_management_promotion_item_id",
 ]

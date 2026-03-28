@@ -12,6 +12,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION
+
 
 def normalise_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:
     """把多来源 OHLCV 统一为以日期为 index 的 DataFrame。
@@ -316,7 +318,7 @@ DEFAULT_LGBM_RANKER_LABEL_FAMILY_BY_TRADER: dict[str, str] = {
     "stable": "quality_guard_v2",
     "trend": "trend_retention_v2",
     "opportunistic": "asymmetric_offense_v2",
-    "explorer": "discovery_balance_v2",
+    "explorer": "structural_repair_v1",
 }
 
 
@@ -612,6 +614,29 @@ def build_ranker_label_from_window(
                 - 0.82 * float(terminal_loss_penalty)
                 - 1.70 * float(deep_loss_penalty)
             )
+    elif family == "structural_repair_v1":
+        if mae is None:
+            out = float(
+                ret_open_h
+                + 0.18 * float(mfe)
+                + 0.12 * float(retention_ratio)
+                + 0.10 * float(big_gain_bonus)
+                - 1.05 * float(terminal_loss_penalty)
+                - 2.05 * float(deep_loss_penalty)
+            )
+        else:
+            tail_excess = max(float(mae) - float(tail_risk_threshold), 0.0)
+            out = float(
+                ret_open_h
+                + 0.16 * float(mfe)
+                + 0.18 * float(retention_ratio)
+                + 0.10 * float(big_gain_bonus)
+                - 0.58 * float(mae)
+                - 1.45 * float(tail_excess)
+                - 0.62 * float(retrace)
+                - 1.05 * float(terminal_loss_penalty)
+                - 2.10 * float(deep_loss_penalty)
+            )
     else:
         out = float(ret_open_h)
     return float(out) if np.isfinite(out) else None
@@ -634,7 +659,7 @@ def get_default_lgbm_ranker_label_spec(
         "explorer": 0.12,
     }
     prefix = "industry_neutral_" if bool(industry_neutral_label) else ""
-    label_version = f"label_v6_{prefix}{family}_h{int(horizon_days)}"
+    label_version = f"{STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION}_{prefix}{family}_h{int(horizon_days)}"
     return {
         "trader_type": tt,
         "label_family": family,

@@ -113,6 +113,26 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `final_summary.json.inputs.mode` 必须保留本次模式
       - `final_summary.json.status=partial` 只能表示“阶段产物已汇总，但完整研究尚未完成”，禁止伪装成完整结论
 
+2.1 `LGBM` 周度自动晋级（强约束）
+
+- 我们想做什么
+  - 让 `LGBM` 周度正式训练成功后，自动把新 manifest 绑定进 `stock_selector_registry`，避免每周还要人工进开发环境 adopt。
+- 为什么要做
+  - 对炒股赚钱来说，如果训练完的新模型没有自动进入正式链路，后面的候选池、RL 训练、正式计划生成就吃不到新股票池红利，等于白跑一轮训练。
+- 做完如何判断有没有用
+  - 周训任务 metadata 里能看到 `auto_promotion`
+  - `runtime_data/stock_selector_registry__global.json` 指向最新正式 manifest
+  - `runtime_data/stock_selector_auto_promotion_last.json` 留下“已生效、待人工知悉”的通知快照
+
+- 业务语义
+  - 只要是覆盖 `stable / trend / opportunistic / explorer` 四个 trader 的正式周训，并且四个 trader 都成功产出模型，就允许自动晋级。
+  - 跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须在 UI 给出“已知悉”通知。
+  - UI 的 ack 仅表示“人已看到”，不阻塞已生效版本，也不回退已生效版本。
+
+- 主门禁
+  - 正式自动晋级主门禁优先看最近 `8` 周上下文。
+  - `stock_selection_moe_weekly_compare_service` 的 `12` 个月 compare 只保留为研究/临时工具，不再作为正式自动晋级主门禁。
+
 
 - 信号生成（Signals）
   - canonical：`zservices/trading/signal_generation_service.py`
@@ -221,6 +241,11 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - `trading_plan_default.json` MUST be the team final plan artifact (primary consumer).
         - Team fusion MUST be deterministic and based on local SSOT only:
           - Candidate/score SSOT: `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
+          - Root latest contract（强约束，防止 smoke 污染正式快照）：
+            - `runtime_data/candidate_symbols_by_trader.json`
+            - `runtime_data/stock_selection_by_trader.json`
+            - 以上两个 root latest 只允许“覆盖 stable/trend/opportunistic/explorer 全量 trader 的正式任务”刷新。
+            - 单 trader / 部分 trader 的 smoke、排障、定向验证任务，只允许写对应 `*_history/` 的 partial 后缀历史快照，不得覆盖 root latest，也不得覆盖同日期 canonical history。
           - optional facts-only field: `universe_exclusions`（选股阶段“停牌/不可交易”过滤摘要；生产快照通常是全局摘要，replay/backfill 可能是按 trader 分桶；仅用于诊断/解释，不得改变交易语义；计划生成会在 `diagnostics.universe_exclusions` 中透传）
           - Weight evidence SSOT: `runtime_data/trading_plan_offline_eval_last.json` (+ history)
         - Weighting rule (minimal, stable):
@@ -485,6 +510,10 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - 当 `selection_count < top_k`（shortfall）时：允许继续产物链，但必须把原因与规模写入 SSOT（facts-only）以便回放/治理。
   - 候选上限契约：`max_candidates_by_trader` 不应明显小于 `top_k * buffer_multiplier`；若配置冲突，允许自动抬高候选上限（有 cap）并记录 `stock_selection_contract_checks` 证据。
   - SSOT 证据字段：`runtime_data/stock_selection_history/*_stock_selection_by_trader.json -> stock_selection_contract_checks`
+  - 当前正式默认口径（2026-03-27 起）：
+    - 候选池：`stable=200`、`trend=200`、`opportunistic=200`、`explorer=200`
+    - 最终池：`stable=20`、`trend=20`、`opportunistic=20`、`explorer=20`
+    - 人话：`explorer` 已收口为“结构修复型探索 trader”，默认配额不再保留旧的 `450/60` 超宽探索口径。
 
 - 数据真实性红线（强约束）
   - 禁止：随机收益率/模拟基本面/默认值伪造特征（例如“缺数据就填 PE=15”）进入训练样本或生产选股。

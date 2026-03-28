@@ -21,8 +21,8 @@ def test_default_lgbm_ranker_label_spec_binds_traders_to_distinct_families() -> 
     assert stable["label_family"] == "quality_guard_v2"
     assert trend["label_family"] == "trend_retention_v2"
     assert opportunistic["label_family"] == "asymmetric_offense_v2"
-    assert explorer["label_family"] == "discovery_balance_v2"
-    assert str(stable["label_version"]) == "label_v6_industry_neutral_quality_guard_v2_h12"
+    assert explorer["label_family"] == "structural_repair_v1"
+    assert str(stable["label_version"]) == "label_v7_industry_neutral_quality_guard_v2_h12"
 
 
 def test_quality_guard_penalizes_same_return_with_higher_drawdown() -> None:
@@ -98,9 +98,9 @@ def test_conviction_offense_rewards_big_terminal_winner() -> None:
     assert float(y_big) > float(y_small)
 
 
-def test_exploration_quality_keeps_tail_risk_floor() -> None:
+def test_structural_repair_keeps_tail_risk_floor() -> None:
     y_ok = build_ranker_label_from_window(
-        label_family="discovery_balance_v2",
+        label_family="structural_repair_v1",
         open_entry=100.0,
         open_exit=108.0,
         highs=[112.0, 114.0],
@@ -110,7 +110,7 @@ def test_exploration_quality_keeps_tail_risk_floor() -> None:
         tail_risk_threshold=0.12,
     )
     y_bad = build_ranker_label_from_window(
-        label_family="discovery_balance_v2",
+        label_family="structural_repair_v1",
         open_entry=100.0,
         open_exit=108.0,
         highs=[112.0, 114.0],
@@ -121,6 +121,31 @@ def test_exploration_quality_keeps_tail_risk_floor() -> None:
     )
     assert y_ok is not None and y_bad is not None
     assert float(y_ok) > float(y_bad)
+
+
+def test_structural_repair_penalizes_big_giveback_after_repair() -> None:
+    y_retained = build_ranker_label_from_window(
+        label_family="structural_repair_v1",
+        open_entry=100.0,
+        open_exit=108.0,
+        highs=[109.0, 110.0],
+        lows=[95.0, 96.0],
+        commission=0.0,
+        slippage=0.0,
+        tail_risk_threshold=0.12,
+    )
+    y_giveback = build_ranker_label_from_window(
+        label_family="structural_repair_v1",
+        open_entry=100.0,
+        open_exit=108.0,
+        highs=[123.0, 124.0],
+        lows=[95.0, 96.0],
+        commission=0.0,
+        slippage=0.0,
+        tail_risk_threshold=0.12,
+    )
+    assert y_retained is not None and y_giveback is not None
+    assert float(y_retained) > float(y_giveback)
 
 
 def test_quality_guard_v2_penalizes_terminal_losses_more_than_small_wins() -> None:

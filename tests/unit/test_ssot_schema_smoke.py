@@ -66,13 +66,22 @@ def test_promotion_evidence_ssot_minimal_schema_smoke() -> None:
 
 
 def test_manual_review_item_id_contract_smoke() -> None:
-    from zservices.governance.manual_review_item_ids import promotion_evidence_item_id
+    from zservices.governance.manual_review_item_ids import (
+        promotion_evidence_item_id,
+        stock_selector_auto_promotion_item_id,
+    )
 
     payload = {"run_id": "abc", "generated_at": "2026-02-04T00:00:00Z"}
     assert promotion_evidence_item_id(payload) == "promotion_evidence:abc"
 
     payload2 = {"generated_at": "2026-02-04T00:00:00Z"}
     assert promotion_evidence_item_id(payload2) == "promotion_evidence:2026-02-04T00:00:00Z"
+
+    payload3 = {
+        "generated_at": "2026-03-27T12:00:00Z",
+        "decision": {"version_id_after": "lgbm_ranker__2026-03-27__job_new"},
+    }
+    assert stock_selector_auto_promotion_item_id(payload3) == "stock_selector_auto_promotion:lgbm_ranker__2026-03-27__job_new"
 
 
 def test_manual_review_optional_snapshots_includes_d1d2_when_present(tmp_path: Path, monkeypatch) -> None:

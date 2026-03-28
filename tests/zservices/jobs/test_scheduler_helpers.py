@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 from zservices.jobs.data_update_scheduler.context_utils import dedup_keep_order
 from zservices.jobs.data_update_scheduler.scheduler_selection_mixin import (
+    DataUpdateSchedulerSelectionMixin,
     _build_trade_gate_post_signal_paths,
 )
 from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
@@ -11,7 +13,9 @@ from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
     _compute_requested_top_k_by_trader,
     _normalize_max_candidates_by_trader,
     _normalize_trader_types,
+    _persist_candidate_generation_snapshots,
     _resolve_top_k,
+    _should_refresh_canonical_latest,
 )
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
     _aggregate_orders,
@@ -37,8 +41,8 @@ def test_normalize_trader_types_prefers_stable_as_primary() -> None:
     assert primary == "stable"
 
 
-def test_resolve_top_k_explorer_default_is_60() -> None:
-    assert _resolve_top_k("explorer", max_by_trader={}, default_top_k=20) == 60
+def test_resolve_top_k_explorer_default_matches_global_default() -> None:
+    assert _resolve_top_k("explorer", max_by_trader={}, default_top_k=20) == 20
 
 
 def test_dedup_keep_order_is_stable() -> None:
@@ -60,7 +64,7 @@ def test_normalize_max_candidates_by_trader_defaults() -> None:
     assert res["stable"] == 200
     assert res["trend"] == 200
     assert res["opportunistic"] == 200
-    assert res["explorer"] == 450
+    assert res["explorer"] == 200
 
 
 def test_normalize_max_candidates_by_trader_respects_default_max() -> None:
@@ -75,13 +79,74 @@ def test_compute_requested_top_k_by_trader_applies_explorer_default() -> None:
         metadata={"max_selections": 20, "max_selections_by_trader": {"stable": 15}},
     )
     assert res["stable"] == 15
-    # backward-compatible behavior: explorer defaults to 60 when not explicitly configured
-    assert res["explorer"] == 60
+    assert res["explorer"] == 20
+
+
+def test_should_refresh_canonical_latest_requires_all_four_traders() -> None:
+    allow, diag = _should_refresh_canonical_latest(
+        requested_trader_types=["stable", "trend", "opportunistic", "explorer"],
+        produced_by_trader={
+            "stable": ["000001.SZ"],
+            "trend": ["000002.SZ"],
+            "opportunistic": ["000004.SZ"],
+            "explorer": ["000005.SZ"],
+        },
+    )
+    assert allow is True
+    assert diag["requested_complete"] is True
+    assert diag["produced_complete"] is True
+
+
+def test_should_refresh_canonical_latest_rejects_partial_trader_smoke() -> None:
+    allow, diag = _should_refresh_canonical_latest(
+        requested_trader_types=["stable"],
+        produced_by_trader={"stable": ["000001.SZ"]},
+    )
+    assert allow is False
+    assert diag["requested_complete"] is False
+    assert diag["produced_complete"] is False
+
+
+def test_persist_candidate_generation_snapshots_skips_root_latest_when_partial(
+    tmp_path,
+) -> None:
+    written: list[str] = []
+
+    def _writer(result: object, path: str) -> None:
+        del result
+        written.append(path.replace("\\", "/"))
+
+    _persist_candidate_generation_snapshots(
+        runtime_dir=tmp_path / "runtime_data",
+        as_of_date="2026-03-27",
+        version_id="v1",
+        candidate_generation_result=object(),
+        write_candidate_generation_snapshot=_writer,
+        write_root_latest=False,
+        history_suffix="partial_stable__trace1",
+    )
+
+    assert not any(
+        path.endswith("/candidate_symbols_by_trader.json") and "/candidate_history/" not in path
+        for path in written
+    )
+    assert any(
+        path.endswith(
+            "/candidate_history/2026-03-27_candidate_symbols_by_trader__partial_stable__trace1.json"
+        )
+        for path in written
+    )
+    assert any(
+        path.endswith(
+            "/candidate_history/2026-03-27_candidate_symbols_by_trader__partial_stable__trace1__v1.json"
+        )
+        for path in written
+    )
 
 
 def test_adjust_max_candidates_by_trader_for_top_k_raises_limits_with_buffer() -> None:
     after, diag = _adjust_max_candidates_by_trader_for_top_k(
-        max_candidates_by_trader={"stable": 50, "explorer": 450},
+        max_candidates_by_trader={"stable": 50, "explorer": 200},
         requested_top_k_by_trader={"stable": 200, "explorer": 200},
         buffer_multiplier=3,
         cap=1200,
@@ -123,6 +188,36 @@ def test_trade_gate_post_signal_paths_are_stable() -> None:
     assert str(paths["cache_latest"]).replace("\\", "/").endswith(
         "cache/runtime_data/daily_signals/wf1_trade_gate_post_signal.json"
     )
+
+
+def test_persist_stock_selection_snapshot_can_skip_latest(tmp_path) -> None:
+    class _Dummy(DataUpdateSchedulerSelectionMixin):
+        def _json_safe(self, payload):
+            return payload
+
+        def _write_json(self, path, payload):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    dummy = _Dummy()
+    runtime_dir = tmp_path / "runtime_data"
+    payload = {"as_of_date": "2026-03-27", "stock_selection_by_trader": {"stable": {}}}
+    paths = dummy._persist_stock_selection_snapshot(
+        runtime_dir=runtime_dir,
+        as_of_date="2026-03-27",
+        payload=payload,
+        update_latest=False,
+        history_suffix="partial_stable__trace1",
+    )
+
+    assert (
+        runtime_dir
+        / "stock_selection_history"
+        / "2026-03-27_stock_selection_by_trader__partial_stable__trace1.json"
+    ).exists()
+    assert not (runtime_dir / "stock_selection_by_trader.json").exists()
+    assert paths["latest_updated"] == "false"
+    assert paths["history_suffix"] == "partial_stable__trace1"
 
 
 def test_trade_gate_pre_execution_paths_are_stable() -> None:
