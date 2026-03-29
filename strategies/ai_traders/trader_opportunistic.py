@@ -354,6 +354,13 @@ class OpportunisticTrader:
                 continue
             if str(manifest.get("trader_type") or "") != "opportunistic":
                 continue
+            signature = (
+                ((manifest.get("metadata") or {}).get("model_compatibility_signature"))
+                if isinstance((manifest.get("metadata") or {}).get("model_compatibility_signature"), dict)
+                else {}
+            )
+            if str((signature or {}).get("algo") or "").strip().upper() != "PPO":
+                continue
             metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
             quality_gate = metrics.get("quality_gate") if isinstance(metrics.get("quality_gate"), dict) else {}
             evidence_gate = metrics.get("evidence_gate") if isinstance(metrics.get("evidence_gate"), dict) else {}

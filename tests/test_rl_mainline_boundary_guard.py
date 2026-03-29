@@ -19,6 +19,8 @@ _DELETED_PATHS = (
     "config/training_schedule_d2_action_probe_stable.json",
     "docs/howto/rl_d2_action_probe_stable.md",
     "tools/dev/run_d2_action_overnight_20260316.sh",
+    "docs/howto/rl_opportunistic_algo_compare.md",
+    "tools/run_rl_opportunistic_algo_compare.py",
 )
 _ACTIVE_DOCS = (
     "README.md",
@@ -41,6 +43,8 @@ def test_deleted_d2_history_files_are_not_referenced_in_active_docs() -> None:
         "training_schedule_d2_action_probe_stable.json",
         "rl_d2_action_probe_stable.md",
         "run_d2_action_overnight_20260316.sh",
+        "run_rl_opportunistic_algo_compare.py",
+        "rl_opportunistic_algo_compare.md",
     )
     for doc in _ACTIVE_DOCS:
         text = _read_text(doc)
@@ -66,6 +70,22 @@ def test_default_training_schedule_keeps_four_traders_on_continuous_mainline() -
         assert str(node.get("action_space_family") or "") == "continuous_target_position"
         assert str(node.get("env_family") or "") == "seat_portfolio_v1"
         assert "optimization_lane" not in node, f"default schedule should not silently become research lane: {trader}"
+
+
+def test_opportunistic_rl_mainline_is_locked_to_ppo() -> None:
+    from zservices.training.rl_training_runtime import _select_algo
+
+    meta: dict[str, object] = {}
+    algo_cls, _ = _select_algo("opportunistic", meta)
+    assert algo_cls.__name__ == "PPO"
+    assert str(meta.get("algo_family_effective") or "") == "ppo"
+
+    meta_override: dict[str, object] = {"algo_family_override": "a2c"}
+    algo_cls_override, _ = _select_algo("opportunistic", meta_override)
+    assert algo_cls_override.__name__ == "PPO"
+    rejected = ((meta_override.get("algo_override_contract") or {}).get("rejected_overrides") or {})
+    assert "algo_family_override" in rejected
+    assert str(((rejected.get("algo_family_override") or {}).get("reason")) or "") == "opportunistic_locked_to_ppo"
 
 
 def test_tuning_schedule_remains_manual_research_entry() -> None:

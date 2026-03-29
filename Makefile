@@ -9,8 +9,8 @@ help:
 	@echo "Available targets:"
 	@echo "  make smoke           # 快速冒烟：语法检查 + 2 个 contracts"
 	@echo "  make safe            # safe pytest 配置跑一遍"
-	@echo "  make governance       # 治理 runner（容器内执行）"
-	@echo "  make governance-quick # 治理 runner quick（容器内执行）"
+	@echo "  make governance      # 周治理正式入口（容器内执行）"
+	@echo "  make governance-quick # 周治理轻量入口（容器内执行）"
 
 smoke:
 	python -m py_compile zservices/portfolio/position_repository.py zui/pages/system_overview_page.py
@@ -21,7 +21,7 @@ safe:
 	pytest -c pytest.safe.ini --maxfail=1 --disable-warnings
 
 governance:
-	docker compose exec app sh -lc "cd /app && python tools/architecture/governance_runner.py"
+	docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/weekly_governance_review.py"
 
 governance-quick:
-	docker compose exec app sh -lc "cd /app && python tools/architecture/governance_runner.py --quick"
+	docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/weekly_governance_review.py --skip-policy-tuning --walk-forward-max-files 20"

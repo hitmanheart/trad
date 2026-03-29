@@ -145,6 +145,51 @@
   - 数据下载（SSOT）：`zservices/data/download_facade.py`（对外 facade）→ `zservices/data/unified_download_service.py`（组合层）→ `zservices/data/core/unified_download_core.py`（Core）
     - 历史 shim：`zservices/data/data_download_service_impl.py` 已删除，禁止引用。
 
+## 2.0) 计划中的只读认知层扩展（未实现，先写正式口径）
+
+- 我们想做什么（目标）
+  - 后续在不改正式交易主链的前提下，补 3 类只读产物：
+    - `runtime_data/market_env_regime_similarity_last.json`
+    - `runtime_data/trading_plan_brief_last.json`
+    - `runtime_data/review/review_case_pack_last.json`
+  - 若后续再上云端增强，也只能额外写：
+    - `runtime_data/review/cloud_review_last.json`
+  - 若后续补长期记忆，也只允许走只读认知层：
+    - `runtime_data/review/review_memory_last.json`
+    - `runtime_data/review/strategy_quality_last.json`
+
+- 为什么要做（贴近炒股赚钱）
+  - 直接收益不是“再造一套交易系统”，而是把现有 `plan / offline_eval / promotion_evidence / market_env` 这些正式事实，更快收口成“明天怎么打、这次为什么对错”的可读结果。
+  - 这样能减少人工翻多份 JSON 的时间，也能减少“报告说一套、正式评估是另一套”的误判。
+
+- 做完如何判断有没有用（验收）
+  - 每个新增产物都必须只读复用现有 SSOT（单一事实源，人话：正式唯一事实来源），不能再长出第二套评估链。
+  - 每个新增产物都必须遵守 `*_last.json + history/`。
+  - 测试环境若写运行时文件，必须写入 `runtime_data/test/*`，禁止覆盖正式 `runtime_data/*_last.json`。
+  - 历史回放/纸面交易若参与经验积累，只能用于加速发现 lesson / pattern 候选，不能自动改正式交易配置。
+
+- 当前实现边界（防脑裂）
+  - `runtime_data/market_env_daily_facts_last.json` 是 pointer 文件；真实逐日明细要从 `files_by_index_symbol.*.path` 指向的 CSV 读取。
+  - `trading_plan_default.json` / `trading_plan_governed_default.json` 的真实订单列表在 `trading_plan.orders`；`signals` 是并列证据字段，不是订单列表。
+  - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 的 trader 主数据字段是 `stock_selection_by_trader`，后续实现不要再发明第二套字段名。
+
+- 人和 AI 的使用方式（先定口径，后续照此实现）
+  - 人看 UI 的顺序：
+    - 开盘前先看简报页
+    - 有疑问再看交易计划页
+    - 收盘后看复盘归因页
+  - AI 做分析的顺序：
+    - 先读 `review_case_pack_last.json`
+    - 再读 `review_memory_last.json`
+    - 再读 `strategy_quality_last.json`
+  - 回测 / 纸面交易如何参与积累：
+    - `backfill/replay`：加速发现经验候选
+    - `paper`：验证经验是否更接近真实执行
+    - `real`：最终确认哪些经验值得长期保留
+  - 强约束：
+    - `backfill/replay` 经验只能当“研究候选”
+    - 不能直接自动改正式交易配置或正式计划行为
+
 ## 2.1) `fix-RL-1` / `fix-rl-2` 历史归档提醒（重要）
 
 - 这部分文档想解决什么
@@ -328,6 +373,7 @@
         - `trend=trend_retention_v2`：更重视趋势真正保留到终点，惩罚假突破、回吐、终点转负。人话：趋势 trader 不想看到盘中很强、最后没留下钱。
         - `opportunistic=asymmetric_offense_v2`：更强奖励高赔率大肉，同时更重惩罚终点大亏。人话：机会型可以追求高收益，但不能靠经常大亏去换。
         - `explorer=structural_repair_v1`：改成“结构修复型探索”，偏好修复成功、尾部风险可控、不是最高位追涨也不是深跌接飞刀。人话：这轮让 explorer 真正学“修复赚钱”，不是继续学泛探索。
+        - 这里要特别区分两层名字：`asymmetric_offense_v2` 是 **LGBM 标签族**（人话：监督学习里给机会型样本打分的规则名），不是 RL / CandidateGeneration 的正式**角色合同**名字；后者自 `2026-03-28` 起统一收口为 `controlled_offensive_v2`。人话：一个名字回答“训练样本怎么打标签”，另一个名字回答“这个 trader 想赚什么钱”，两者相关但不是同一个概念，禁止混写。
       - 自 `2026-03-27` 起，`label_v7` 仍只依赖本地稳定可得数据（OHLCV / 行业 / 融资融券 / 财务 PIT 等），不把新增 Tushare 字段当作前置依赖。人话：这轮只改标签语义，不脑裂出第二套数据工程。
       - 自 `2026-03-27` 起，explorer 风格改动**不改变** `stock_behavior` 派生层和共享历史扫描的供给方式：股性仍按原正式 preflight 自动补齐，共享历史扫描仍按 v5 特征一次扫描复用。人话：这轮不会因为改 explorer 风格，额外拖慢训练或新增准备环节。
       - 自 `2026-03-27` 起，正式默认候选池/最终池配额统一为 `stable=200/20`、`trend=200/20`、`opportunistic=200/20`、`explorer=200/20`。人话：explorer 不再默认比别人多拿一大截股票池，后续 RL 和周度任务直接吃这一版正式快照。
@@ -507,6 +553,7 @@
     - `runtime_data/paper_active/*`（如 trading_policy_config / trader_model_overrides / risk_management_overrides）
     - 人工触发（手工调试/回放；不属于生产每日默认）：
       - shadow 回放：`runtime_data/tmp/run_shadow_paper_window.py`、`runtime_data/shadow_runs/*`
+        - 人话：这是诊断/高级排查入口，不是新人或 AI 做日常算法对照时的默认入口；默认先看对应 `tools/` 下是否已有正式工具。
 
   - 长跑前共通检查（最省心）
     - 第 1 步：看 `run_receipt`（运行回执，意思是“这次任务有没有真的启动/结束、是不是重复开跑”）
@@ -589,16 +636,13 @@
             - 人话：后一轮不再机械续“上一轮最后一次结果”，而是优先续“这一轮里目前表现最好的那个 challenger”，更接近真正搜索，而不是重复打磨同一个局部最优点。
           - 默认防呆：若 `index_daily` 不 ready，工具会直接停止并把原因写进固定报告，避免白白跑掉一整夜。
           - 使用边界：这是人工触发的大训练入口，不进每天/每周自动任务；适合夜跑、周末加练、重大 observation 升级后补强。人话：平时周常训练继续按默认 schedule 跑，想显著补训练量时才用这条，不把系统默认训练拖得太重。
-        - 截至 `2026-03-21`，新增 `opportunistic` 算法小样本对照标准工具：`tools/run_rl_opportunistic_algo_compare.py`
-          - 人话：这不是正式长训入口，而是先用同一股票池、同一 seed、同一 observation 口径，公平比较 `A2C` 和 `PPO` 哪个更适合机会型 trader。
-          - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_opportunistic_algo_compare.py --observation-schema-version d1_observation_v4"`
-          - 固定报告：`runtime_data/tmp/rl_opportunistic_algo_compare_last.json`
-          - 固定边界：
-            - 不写正式 `incumbent registry`
-            - 不写 `bootstrap incumbent registry`
-            - 不续正式 incumbent
-            - `candidate` 复用 `control` 的 `selection_symbols` 做同池对照
-          - 人话：这条工具只负责“方向判断”，不负责改正式冠军，避免把实验偶发结果误写进真钱主线。
+        - 截至 `2026-03-29`，`opportunistic` 的 RL 正式口径已收口为 `PPO-only`
+          - 人话：机会型 trader 以后正式训练、续训、冠军链都统一按 `PPO` 走，不再继续维护 `A2C` 平行模式，避免把时间花在低价值分叉上。
+          - 直接收益：后续训练主链更单纯，冠军切换、复盘解释、AI 接手分析都会更省心，更接近“集中火力把机会型赚钱能力做深”。
+          - 验收方式：看 `runtime_data/trader_rl_incumbent_registry.json -> incumbents.opportunistic.signature.algo == "PPO"`，以及后续新 run 的 `metadata.model_compatibility_signature.algo == "PPO"`。
+          - 治理边界：
+            - 已退役旧算法对照入口与一次性长对照外壳
+            - 若未来真要重新引入算法对照，必须先重写契约/README/docs，再允许恢复，不得直接从历史脚本里复活
         - 截至 `2026-03-24`，RL 核心训练低风险加速规范已单独固化：`docs/howto/rl_core_training_acceleration_norms.md`
           - 人话：当前主线默认只固定 3 件事——跑前预热缓存、长跑统一走 `scheduler_iofast`、报告/交接尽量后置；GPU 因为尚无实测提速，暂不纳入正式默认口径。
         - 截至 `2026-03-24`，`opportunistic` 新参数/新语义切换口径已收敛：

@@ -4288,7 +4288,7 @@ def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[
     algo_family_override = str(((meta or {}).get("algo_family_override") if isinstance(meta, dict) else "") or "").strip().lower()
     if tt == "opportunistic":
         algo_cfg: dict[str, Any] = {"gamma": 0.99, "ent_coef": 0.02}
-        algo_cls: type[BaseAlgorithm] = PPO if algo_family_override == "ppo" else A2C
+        algo_cls = PPO
     elif tt == "explorer":
         algo_cls = A2C if algo_family_override == "a2c" else PPO
         algo_cfg = {"gamma": 0.99, "ent_coef": 0.03}
@@ -4320,6 +4320,13 @@ def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[
     for key, value in overrides.items():
         if str(key) not in _ALGO_OVERRIDE_ALLOWED_KEYS:
             _reject_override(str(key), reason="not_in_formal_allowlist", requested_value=value)
+
+    if tt == "opportunistic" and algo_family_override and algo_family_override != "ppo":
+        _reject_override(
+            "algo_family_override",
+            reason="opportunistic_locked_to_ppo",
+            requested_value=algo_family_override,
+        )
 
     def _apply_float_override(
         key: str,

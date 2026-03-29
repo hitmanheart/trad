@@ -266,6 +266,72 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - governed 标记：`plan_metadata.governed=true` 且 `plan_metadata.generator_id` 标识为 `tp_v1_governed`。
     - 一致性约束（你已确认）：当同一工作流存在 `cap_factor` 治理建议时，默认消费者对全部 trader 采用一致的治理口径（缺失 per-trader governance 时回退到 default）。
 
+2.0 认知层只读扩展产物（规划契约，强约束）
+
+- 目标
+  - 在不改正式交易主链的前提下，补充“相似环境 / 每日简报 / 复盘案卷 / 云端只读归因”这类认知层产物。
+  - 这些产物的职责是“解释和汇总”，不是“新建第二套交易/评估系统”。
+
+- 正式产物路径（规划口径，未实现时也不得改名）
+  - `runtime_data/market_env_regime_similarity_last.json`（+ history）
+  - `runtime_data/trading_plan_brief_last.json`（+ history）
+  - `runtime_data/review/review_case_pack_last.json`（+ history）
+  - `runtime_data/review/cloud_review_last.json`（+ history；可选；只读）
+  - `runtime_data/review/review_memory_last.json`（+ history；可选；只读）
+  - `runtime_data/review/strategy_quality_last.json`（+ history；可选；只读）
+
+- 只读复用现有 SSOT（强约束）
+  - 新增产物只能读取现有正式 SSOT，禁止自己再算一套 `offline_eval / promotion_evidence / market_env`。
+  - `runtime_data/market_env_daily_facts_last.json` 是 pointer 文件；真实逐日明细必须从 `files_by_index_symbol.*.path` 解引用到 CSV。
+  - 计划侧输入必须遵守既有口径：
+    - `trading_plan_default.json` / `trading_plan_governed_default.json` 的订单列表在 `trading_plan.orders`
+    - `signals` 是并列证据字段，不得误当真实订单列表
+    - 选股 trader 主数据来自 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json -> stock_selection_by_trader`
+  - `trading_plan_governed_default.json` 自 `2026-01-08` 起已存在正式样本；实现时必须视为“可选输入”，禁止假设“永远存在”或“根本不存在”。
+
+- 测试隔离（强约束）
+  - 所有认知层新增测试/工具写盘，必须写入 `runtime_data/test/*`。
+  - 禁止任何测试、smoke、临时脚本覆盖正式 `runtime_data/*_last.json`。
+
+- Stage 3 云端只读归因最小契约（先 contract-first）
+  - 最小字段：
+    - `primary_cause`
+    - `attribution_breakdown`
+    - `guard_grade`
+    - `read_only`
+  - 约束：
+    - `attribution_breakdown` 各项权重和必须为 `1.0`
+    - `read_only=true`
+    - 只能引用本地 `review_case_pack` 及其上游 SSOT，禁止直接写回配置/计划/晋级结果
+
+- 长期记忆 / 历史回放加速（规划契约，强约束）
+  - 目标：
+    - 让复盘结果可以日积月累形成经验，但不得让“历史回放经验”直接越权改变正式交易行为
+  - 最小分层：
+    - `case memory`：单次 lesson 记录
+    - `pattern memory`：多次重复后形成的长期模式
+    - `strategy quality`：滚动窗口错误分布与主因趋势统计
+  - 来源 lane（字段语义一旦发布不得改写）：
+    - `real`
+    - `paper`
+    - `backfill`
+    - `replay`
+  - 约束：
+    - `paper/backfill/replay` 只允许用于“经验积累 / 研究对照 / 人工复核”
+    - 不得因为 `paper/backfill/replay` 样本变多，就自动写回正式生产配置
+    - 若某条经验未来要影响正式行为，必须经过人工 ack 或发布级收口
+  - UI / AI 消费边界：
+    - 可以展示在简报/复盘/监控页
+    - 可以作为 AI 分析项目问题的输入
+    - 不得直接成为 `trading_plan`、`offline_eval`、`promotion` 的自动 publish 输入
+  - UI 最小可见要求：
+    - 若展示记忆/经验，必须显式展示 `source_lane`
+    - 最小值集合：`real | paper | backfill | replay`
+    - 仅来自 `backfill/replay` 的经验，UI 必须标记为“研究候选”，禁止伪装成正式真实经验
+  - AI 最小使用要求：
+    - 默认证据优先级：`real > paper > backfill/replay`
+    - 若某条经验只在 `backfill/replay` 成立，AI 只能建议“继续 paper/真实验证”，不得直接建议发布级上线
+
 2.1 账户资金 SSOT（PaperTrading 模拟盘，强约束）
 
 目标：让“次日计划的金额/仓位”与“纸面交易回放的资金/持仓”统一使用同一套可回放 SSOT，避免 UI 默认值（例如 100000）造成误判。
@@ -829,9 +895,14 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
     - seed/超参/数据窗口/特征版本/代码版本（git hash）必须写入训练 run 的 manifest（SSOT）。
     - 任何随机性不得渗透到生产计划生成链路（production plan 必须确定性，除非显式以 SSOT 记录的 governed 产物输入）。
 
-- 训练与评估 SSOT（强约束）
+  - 训练与评估 SSOT（强约束）
   - 训练历史：`runtime_data/training_history.json`（事实汇总）+ 可选 history。
   - 训练 run 产物目录：`runtime_data/training_runs/<run_id>/`（manifest/metrics/artifacts 指针）。
+  - `opportunistic` RL 正式口径（自 `2026-03-29` 起收口）
+    - 正式主链固定为 `PPO-only`
+    - 边界：不得再把 `A2C` 作为 `opportunistic` 的正式训练/续训/冠军来源；若未来要重开算法选型，必须先更新 README + 契约文档，再恢复入口。
+    - `runtime_data/tmp/run_shadow_paper_window.py` 仅视为诊断/高级回放工具，不是机会型算法选型入口。
+    - `runtime_data/tmp/opportunistic_algo_longcmp_*/` 下的一次性 `.sh / pid / nohup.log / 临时 schedule / final_report` 等，仅属 D 类一次性调试产物（人话：这类实验壳和过程文件跑完就该清掉），不得在 README/howto 中登记为正式入口。
   - RL 训练安排统一契约（自 `2026-03-17` 起）
     - `config/training_schedule.json` 可按 trader 配置：`formal_repeat_runs / smoke_repeat_runs / repeat_seed_stride`
     - repeat 诊断模式允许按 mode 写：`formal_repeat_selection_mode / smoke_repeat_selection_mode`
