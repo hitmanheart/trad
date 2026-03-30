@@ -1,0 +1,116 @@
+"""
+文件路径：tests/unit/test_regime_similarity_service.py
+文件名：test_regime_similarity_service.py
+文件职责：验证历史相似环境服务复用 12 维特征、稳定写入测试隔离路径，并按距离排序输出。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pandas as pd
+
+from zservices.market_env.model_feature_contract import get_market_env_model_feature_names
+from zservices.market_env.regime_similarity_service import generate_market_env_regime_similarity_report
+
+
+class _IdentityScaler:
+    def transform(self, values):  # noqa: ANN001
+        return values
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_regime_similarity_report_reads_model_feature_columns_and_writes_test_root(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    feature_names = list(get_market_env_model_feature_names())
+    frame = pd.DataFrame(
+        [
+            {
+                "trade_date": "2026-03-01",
+                "market_env_model_version_id": "demo_v1",
+                "market_environment": "sideways",
+                "market_risk_level": "medium",
+                "market_trend_direction": "sideways",
+                "market_trend_strength": 0.1,
+                "market_volatility_state": "medium",
+                **{name: 0.1 for name in feature_names},
+            },
+            {
+                "trade_date": "2026-03-02",
+                "market_env_model_version_id": "demo_v1",
+                "market_environment": "bull",
+                "market_risk_level": "low",
+                "market_trend_direction": "up",
+                "market_trend_strength": 0.6,
+                "market_volatility_state": "low",
+                **{name: 0.2 for name in feature_names},
+            },
+            {
+                "trade_date": "2026-03-03",
+                "market_env_model_version_id": "demo_v1",
+                "market_environment": "bull",
+                "market_risk_level": "low",
+                "market_trend_direction": "up",
+                "market_trend_strength": 0.62,
+                "market_volatility_state": "low",
+                **{name: 0.21 for name in feature_names},
+            },
+        ]
+    )
+    csv_path = tmp_path / "runtime_data" / "market_env_daily_facts" / "demo.csv"
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    frame.to_csv(csv_path, index=False)
+    _write_json(
+        tmp_path / "runtime_data" / "market_env_daily_facts_last.json",
+        {
+            "model_feature_profile": "index_core_v2",
+            "model_feature_count": len(feature_names),
+            "files_by_index_symbol": {"000001.SH": {"path": "runtime_data/market_env_daily_facts/demo.csv"}},
+        },
+    )
+    monkeypatch.setattr("zservices.market_env.regime_similarity_service._load_scaler", lambda *_args, **_kwargs: (_IdentityScaler(), "identity"))
+
+    out = generate_market_env_regime_similarity_report(as_of_date="2026-03-03", write=True, top_k=2)
+
+    assert out["status"] == "ok"
+    assert out["model_feature_count"] == len(feature_names)
+    assert out["feature_names"] == feature_names
+    assert out["similar_days"][0]["trade_date"] == "2026-03-02"
+    assert (tmp_path / "runtime_data" / "test" / "market_env_regime_similarity_last.json").exists()
+    assert not (tmp_path / "runtime_data" / "market_env_regime_similarity_last.json").exists()
+
+
+def test_regime_similarity_report_fail_closed_when_feature_columns_missing(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    csv_path = tmp_path / "runtime_data" / "market_env_daily_facts" / "demo.csv"
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        [
+            {
+                "trade_date": "2026-03-03",
+                "market_env_model_version_id": "demo_v1",
+                "market_environment": "bull",
+            }
+        ]
+    ).to_csv(csv_path, index=False)
+    _write_json(
+        tmp_path / "runtime_data" / "market_env_daily_facts_last.json",
+        {
+            "model_feature_profile": "index_core_v2",
+            "model_feature_count": len(get_market_env_model_feature_names()),
+            "files_by_index_symbol": {"000001.SH": {"path": "runtime_data/market_env_daily_facts/demo.csv"}},
+        },
+    )
+
+    out = generate_market_env_regime_similarity_report(as_of_date="2026-03-03", write=True)
+
+    assert out["status"] == "missing_feature_columns"
+    assert out["missing_feature_names"]
+    assert (tmp_path / "runtime_data" / "test" / "market_env_regime_similarity_last.json").exists()
+    history_files = list((tmp_path / "runtime_data" / "test" / "market_env_regime_similarity_history").glob("2026-03-03__000001.SH__*.json"))
+    assert history_files

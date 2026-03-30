@@ -1,0 +1,73 @@
+"""
+文件路径：tests/unit/test_build_cognitive_asset_manifest_cli.py
+文件名：test_build_cognitive_asset_manifest_cli.py
+文件职责：保护认知资产清单 CLI 的默认读写口径与返回码。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+
+def _load_module():
+    path = Path("tools/diagnostics/build_cognitive_asset_manifest.py")
+    spec = importlib.util.spec_from_file_location("build_cognitive_asset_manifest", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_build_cognitive_asset_manifest_cli_defaults_and_output(capsys, monkeypatch) -> None:
+    module = _load_module()
+    calls: list[tuple[str, str, bool]] = []
+
+    def _fake_generate(*, input_root=None, output_root=None, write=False, **_kwargs):
+        calls.append((Path(input_root).as_posix(), Path(output_root).as_posix(), bool(write)))
+        return {
+            "status": "ok",
+            "as_of_date": "2026-03-29",
+            "assets": [
+                {
+                    "key": "review_case_pack",
+                    "required": True,
+                    "exists": True,
+                    "snapshot_path": "runtime_data/review/review_case_pack_last.json",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(module, "generate_cognitive_asset_manifest", _fake_generate)
+
+    code = module.main([])
+    captured = capsys.readouterr().out
+
+    assert code == 0
+    assert "build_cognitive_asset_manifest ok" in captured
+    assert "input_root runtime_data" in captured
+    assert "output_root runtime_data/test" in captured
+    assert "只生成索引清单，不新增第二套事实" in captured
+    assert "不得冒充正式财富" in captured
+    assert calls == [("runtime_data", "runtime_data/test", True)]
+
+
+def test_build_cognitive_asset_manifest_cli_returns_nonzero_when_required_missing(capsys, monkeypatch) -> None:
+    module = _load_module()
+
+    def _fake_generate(**_kwargs):
+        return {
+            "status": "missing_required_assets",
+            "as_of_date": "",
+            "assets": [],
+            "missing_required_assets": ["review_memory"],
+        }
+
+    monkeypatch.setattr(module, "generate_cognitive_asset_manifest", _fake_generate)
+
+    code = module.main([])
+    captured = capsys.readouterr().out
+
+    assert code == 1
+    assert "build_cognitive_asset_manifest missing_required_assets" in captured
+    assert "missing_required=['review_memory']" in captured

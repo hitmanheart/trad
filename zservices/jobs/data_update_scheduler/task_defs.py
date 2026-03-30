@@ -163,6 +163,21 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
         "use_full_market": False,
         "description": "周评审一键治理产物生成（facts-only, monitoring-only）",
     },
+    DataUpdateTaskType.MARKET_ENV_REGIME_SIMILARITY: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "认知层历史相似环境检索（facts-only）",
+    },
+    DataUpdateTaskType.TRADING_PLAN_BRIEFING: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "认知层每日交易简报生成（facts-only）",
+    },
+    DataUpdateTaskType.REVIEW_CASE_PACK: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "认知层统一复盘案卷生成（facts-only）",
+    },
 }
 
 __all__ = [

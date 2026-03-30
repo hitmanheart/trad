@@ -14,6 +14,7 @@ from typing import Any
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
+    RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE,
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR,
 )
 
@@ -59,6 +60,7 @@ _OBSERVATION_PROFILE_SWITCH_KEYS = (
     "enable_sector_features",
     "enable_cyq_features",
     "enable_market_env_features",
+    "enable_market_env_probe_features",
     "enable_stock_behavior_features",
 )
 _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
@@ -93,7 +95,16 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_sector_features": True,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
+        "enable_market_env_probe_features": False,
         "enable_stock_behavior_features": True,
+    },
+    RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE: {
+        "enable_fundamental": False,
+        "enable_sector_features": True,
+        "enable_cyq_features": True,
+        "enable_market_env_features": True,
+        "enable_market_env_probe_features": True,
+        "enable_stock_behavior_features": False,
     },
 }
 _OBSERVATION_PROFILE_ALIASES = {
@@ -305,6 +316,7 @@ def _build_runtime_observation_contract(
     enable_sector_features: bool,
     enable_cyq_features: bool,
     enable_market_env_features: bool = False,
+    enable_market_env_probe_features: bool = False,
     enable_stock_behavior_features: bool = False,
     env_family: str | None = None,
     seat_symbol_count: int | None = None,
@@ -323,6 +335,7 @@ def _build_runtime_observation_contract(
         enable_sector_features=bool(enable_sector_features),
         enable_cyq_features=bool(enable_cyq_features),
         enable_market_env_features=bool(enable_market_env_features),
+        enable_market_env_probe_features=bool(enable_market_env_probe_features),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
     )
     out = dict(contract)

@@ -61,6 +61,106 @@ def _load_trade_gate_pre_execution_snapshot() -> dict[str, Any] | None:
     return _impl()
 
 
+def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+    """读取长期记忆快照（优先同日 history，其次 latest；只读）。"""
+    from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
+        _load_review_memory_snapshot as _impl,
+    )
+
+    return _impl(as_of_date=as_of_date)
+
+
+def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+    """读取策略质量摘要（优先同日 history，其次 latest；只读）。"""
+    from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
+        _load_strategy_quality_snapshot as _impl,
+    )
+
+    return _impl(as_of_date=as_of_date)
+
+
+def _format_trading_plan_warning_line(item: dict[str, Any]) -> str:
+    summary_text = str(item.get("summary") or "暂无摘要")
+    scope = str(item.get("scope") or "scope=unknown")
+    source_lane = str(item.get("source_lane") or "unknown")
+    hit_count = int(item.get("hit_count") or 0)
+    last_hit_date = str(item.get("last_hit_date") or "")
+    research_candidate = bool(item.get("research_candidate"))
+    return (
+        f"  - {summary_text}｜范围={scope}｜来源={_humanize_cognitive_source_lane(source_lane)}"
+        f"｜性质={'研究候选' if research_candidate else '正式优先'}｜命中={hit_count}"
+        + (f"｜最近={last_hit_date}" if last_hit_date else "")
+    )
+
+
+def _humanize_cognitive_source_lane(source_lane: str) -> str:
+    lane = str(source_lane or "").strip().lower()
+    if lane == "real":
+        return "正式真实(real)"
+    if lane == "paper":
+        return "纸面验证(paper)"
+    if lane == "backfill":
+        return "历史回放(backfill)"
+    if lane == "replay":
+        return "历史回放(replay)"
+    return f"未知({lane or 'unknown'})"
+
+
+def _build_cognitive_lane_priority_line(priority_order: list[str]) -> str:
+    normalized = [str(item or "").strip().lower() for item in priority_order if str(item or "").strip()]
+    if not normalized:
+        return ""
+    return "- 经验优先级：正式真实(real) > 纸面验证(paper) > 历史回放(backfill/replay，研究候选)"
+
+
+def _build_trading_plan_experience_display(full_plan: dict[str, Any]) -> dict[str, Any]:
+    warnings = (
+        full_plan.get("active_experience_warnings")
+        if isinstance(full_plan.get("active_experience_warnings"), list)
+        else []
+    )
+    strategy_quality = (
+        full_plan.get("strategy_quality")
+        if isinstance(full_plan.get("strategy_quality"), dict)
+        else {}
+    )
+    summary = (
+        strategy_quality.get("summary")
+        if isinstance(strategy_quality.get("summary"), dict)
+        else {}
+    )
+    review_memory_summary = (
+        full_plan.get("review_memory_summary")
+        if isinstance(full_plan.get("review_memory_summary"), dict)
+        else {}
+    )
+    source = full_plan.get("_source") if isinstance(full_plan.get("_source"), dict) else {}
+    path_bits: list[str] = []
+    review_memory_path = str(source.get("review_memory_path") or "").strip()
+    strategy_quality_path = str(source.get("strategy_quality_path") or "").strip()
+    if review_memory_path:
+        path_bits.append(f"memory=`{review_memory_path}`")
+    if strategy_quality_path:
+        path_bits.append(f"quality=`{strategy_quality_path}`")
+    primary_focus_summary = str(summary.get("primary_focus_summary") or "").strip()
+    priority_order = (
+        review_memory_summary.get("source_lane_priority_order")
+        if isinstance(review_memory_summary.get("source_lane_priority_order"), list)
+        else summary.get("source_lane_priority_order")
+    )
+    return {
+        "lane_priority_line": _build_cognitive_lane_priority_line(priority_order if isinstance(priority_order, list) else []),
+        "primary_focus_line": f"- 当前最该优先修： {primary_focus_summary}" if primary_focus_summary else "",
+        "warning_header": "- 开盘前优先提醒：" if warnings else "",
+        "warning_lines": [
+            _format_trading_plan_warning_line(item)
+            for item in warnings[:3]
+            if isinstance(item, dict)
+        ],
+        "source_caption": "来源：" + "；".join(path_bits) if path_bits else "",
+    }
+
+
 def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
     """将 diagnostics.market_env（SSOT证据）转换为交易计划页的展示口径。
 
@@ -904,6 +1004,8 @@ class TradingPlanPage(ZBasePage):
         if isinstance(local_pf, dict) and local_pf:
             _render_local_market_data_preflight_interpretation(preflight=local_pf)
 
+        self._render_experience_readout(full_plan)
+
         st.markdown("---")
 
         # 资金状况
@@ -966,6 +1068,48 @@ class TradingPlanPage(ZBasePage):
 
         # 导出功能
         self._render_export_options(full_plan)
+
+    def _render_experience_readout(self, full_plan: dict[str, Any]) -> None:
+        """渲染长期记忆提醒与滚动质量摘要（只读）。"""
+        warnings = (
+            full_plan.get("active_experience_warnings")
+            if isinstance(full_plan.get("active_experience_warnings"), list)
+            else []
+        )
+        strategy_quality = (
+            full_plan.get("strategy_quality")
+            if isinstance(full_plan.get("strategy_quality"), dict)
+            else {}
+        )
+        summary = (
+            strategy_quality.get("summary")
+            if isinstance(strategy_quality.get("summary"), dict)
+            else {}
+        )
+        if not warnings and not strategy_quality:
+            return
+
+        st.markdown("### 🧠 经验与复盘提醒")
+        st.caption("说明：这里只读展示 `review_memory / strategy_quality` 的长期记忆结果，不会自动改今日交易计划。")
+        display = _build_trading_plan_experience_display(full_plan)
+        if summary:
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                st.metric("样本案卷数", int(summary.get("case_count") or 0))
+            with c2:
+                st.metric("高频问题类型", int(summary.get("issue_type_count") or 0))
+            with c3:
+                st.metric("当前首要修复点", str(summary.get("primary_focus_code") or "N/A"))
+        if str(display.get("lane_priority_line") or "").strip():
+            st.write(str(display.get("lane_priority_line") or ""))
+        if str(display.get("primary_focus_line") or "").strip():
+            st.write(str(display.get("primary_focus_line") or ""))
+        if str(display.get("warning_header") or "").strip():
+            st.write(str(display.get("warning_header") or ""))
+            for line in display.get("warning_lines") or []:
+                st.write(str(line))
+        if str(display.get("source_caption") or "").strip():
+            st.caption(str(display.get("source_caption") or ""))
 
     def _render_plan_evidence(self, full_plan: dict[str, Any]) -> None:
         """渲染证据字段(只读展示, 不参与交易语义生成)。

@@ -1,0 +1,105 @@
+"""
+文件路径：zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_cognitive.py
+文件名：scheduler_training_mixin_cognitive.py
+文件职责：
+- 承载认知层只读任务执行：P0 相似环境、P1 每日简报、P2 复盘案卷；
+- 保持 scheduler_training_mixin.py 为唯一对外稳定入口。
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING
+
+from ..state_store import DataUpdateTask
+
+logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from ..scheduler_config import DataUpdateSchedulerConfig
+
+
+def _execute_market_env_regime_similarity(self, task: DataUpdateTask, trace_id: str) -> bool:
+    try:
+        from zservices.market_env.regime_similarity_service import generate_market_env_regime_similarity_report
+
+        report = generate_market_env_regime_similarity_report(
+            as_of_date=str(task.metadata.get("as_of_date") or "") or None,
+            index_symbol=str(task.metadata.get("index_symbol") or "") or None,
+            top_k=int(task.metadata.get("top_k", 5) or 5),
+            write=True,
+        )
+        task.metadata["market_env_regime_similarity"] = {
+            "generated": True,
+            "status": str(report.get("status") or ""),
+            "as_of_date": str(report.get("as_of_date") or ""),
+        }
+        return True
+    except Exception as exc:  # pragma: no cover
+        logger.warning("[%s] market_env_regime_similarity 生成失败（不阻断主链）: %s", trace_id, exc, exc_info=True)
+        task.metadata["market_env_regime_similarity"] = {"generated": False, "error": str(exc)}
+        return True
+
+
+def _execute_trading_plan_briefing(self, task: DataUpdateTask, trace_id: str) -> bool:
+    try:
+        from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
+
+        report = generate_trading_plan_briefing_report(
+            as_of_date=str(task.metadata.get("as_of_date") or "") or None,
+            top_n=int(task.metadata.get("top_n", 3) or 3),
+            write=True,
+        )
+        task.metadata["trading_plan_briefing"] = {
+            "generated": True,
+            "status": str(report.get("status") or ""),
+            "as_of_date": str(report.get("as_of_date") or ""),
+        }
+        return True
+    except Exception as exc:  # pragma: no cover
+        logger.warning("[%s] trading_plan_briefing 生成失败（不阻断主链）: %s", trace_id, exc, exc_info=True)
+        task.metadata["trading_plan_briefing"] = {"generated": False, "error": str(exc)}
+        return True
+
+
+def _execute_review_case_pack(self, task: DataUpdateTask, trace_id: str) -> bool:
+    try:
+        from zservices.preflight.review_case_pack_service import generate_review_case_pack_report
+        from zservices.preflight.review_memory_service import generate_review_memory_report
+        from zservices.preflight.strategy_quality_service import generate_strategy_quality_report
+
+        report = generate_review_case_pack_report(
+            as_of_date=str(task.metadata.get("as_of_date") or "") or None,
+            source_lane=str(task.metadata.get("source_lane") or "real"),
+            write=True,
+        )
+        memory = generate_review_memory_report(
+            as_of_date=str(task.metadata.get("as_of_date") or "") or None,
+            write=True,
+        )
+        quality = generate_strategy_quality_report(
+            as_of_date=str(task.metadata.get("as_of_date") or "") or None,
+            write=True,
+        )
+        task.metadata["review_case_pack"] = {
+            "generated": True,
+            "status": str(report.get("status") or ""),
+            "case_id": str(((report.get("case_meta") or {}) if isinstance(report.get("case_meta"), dict) else {}).get("case_id") or ""),
+        }
+        task.metadata["review_memory"] = {
+            "generated": True,
+            "status": str(memory.get("status") or ""),
+            "warning_count": int(len(memory.get("active_experience_warnings") or [])) if isinstance(memory.get("active_experience_warnings"), list) else 0,
+        }
+        task.metadata["strategy_quality"] = {
+            "generated": True,
+            "status": str(quality.get("status") or ""),
+            "primary_focus_code": str(((quality.get("summary") or {}) if isinstance(quality.get("summary"), dict) else {}).get("primary_focus_code") or ""),
+        }
+        return True
+    except Exception as exc:  # pragma: no cover
+        logger.warning("[%s] review_case_pack 生成失败（不阻断主链）: %s", trace_id, exc, exc_info=True)
+        task.metadata["review_case_pack"] = {"generated": False, "error": str(exc)}
+        task.metadata["review_memory"] = {"generated": False, "error": str(exc)}
+        task.metadata["strategy_quality"] = {"generated": False, "error": str(exc)}
+        return True

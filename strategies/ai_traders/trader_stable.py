@@ -37,6 +37,7 @@ from strategies.ai_traders.ai_base_trader import BaseEnvTrader, apply_buy_side_s
 from strategies.ai_traders.trader_stable_observation import (
     D1_CYQ_FEATURE_NAMES,
     D1_MARKET_ENV_FEATURE_NAMES,
+    D1_MARKET_ENV_PROBE_FEATURE_NAMES,
     D1_SECTOR_FEATURE_NAMES,
     D1_STOCK_BEHAVIOR_FEATURE_NAMES,
     FUNDAMENTAL_FEATURE_NAMES,
@@ -106,6 +107,8 @@ class TradingEnv(gym.Env if gym is not None else object):
         enable_cyq_features: bool = False,
         # D1: market env features（大盘事实型状态编码；由上游预先合并到 data DataFrame，不在 Env 内隐式读盘/下载）
         enable_market_env_features: bool = False,
+        # fix-rl-6: market12 高价值四因子 probe（隔离实验，不改正式默认主链）
+        enable_market_env_probe_features: bool = False,
         # D1: stock behavior features（股性特征；由上游正式 derived 层提供）
         enable_stock_behavior_features: bool = False,
         fundamental_analyzer: Any | None = None,
@@ -155,6 +158,7 @@ class TradingEnv(gym.Env if gym is not None else object):
         self.enable_sector_features = bool(enable_sector_features)
         self.enable_cyq_features = bool(enable_cyq_features)
         self.enable_market_env_features = bool(enable_market_env_features)
+        self.enable_market_env_probe_features = bool(enable_market_env_probe_features)
         self.enable_stock_behavior_features = bool(enable_stock_behavior_features)
         self.fundamental_analyzer = fundamental_analyzer
         # `data` 为 DataFrame 时，data.get("symbol") 会返回整列 Series，不能直接作为 symbol。
@@ -236,6 +240,13 @@ class TradingEnv(gym.Env if gym is not None else object):
                 if col not in self.data.columns:
                     self.data[col] = float("nan")
 
+        self.market_env_probe_features: list[str] = []
+        if self.enable_market_env_probe_features:
+            self.market_env_probe_features = list(D1_MARKET_ENV_PROBE_FEATURE_NAMES)
+            for col in self.market_env_probe_features:
+                if col not in self.data.columns:
+                    self.data[col] = float("nan")
+
         self.stock_behavior_features: list[str] = []
         if self.enable_stock_behavior_features:
             self.stock_behavior_features = list(D1_STOCK_BEHAVIOR_FEATURE_NAMES)
@@ -254,6 +265,7 @@ class TradingEnv(gym.Env if gym is not None else object):
             enable_sector_features=self.enable_sector_features,
             enable_cyq_features=self.enable_cyq_features,
             enable_market_env_features=self.enable_market_env_features,
+            enable_market_env_probe_features=self.enable_market_env_probe_features,
             enable_stock_behavior_features=self.enable_stock_behavior_features,
         )
 
@@ -538,6 +550,15 @@ class TradingEnv(gym.Env if gym is not None else object):
             except Exception:
                 market_env_features_df = None
 
+        market_env_probe_features_df: pd.DataFrame | None = None
+        if self.enable_market_env_probe_features and len(self.market_env_probe_features) > 0:
+            try:
+                market_env_probe_features_df = (
+                    data[self.market_env_probe_features].replace([np.inf, -np.inf], np.nan).fillna(0.0)
+                )
+            except Exception:
+                market_env_probe_features_df = None
+
         stock_behavior_features_df: pd.DataFrame | None = None
         if self.enable_stock_behavior_features and len(self.stock_behavior_features) > 0:
             try:
@@ -573,6 +594,8 @@ class TradingEnv(gym.Env if gym is not None else object):
                     parts.append(cyq_features_df)
                 if market_env_features_df is not None:
                     parts.append(market_env_features_df)
+                if market_env_probe_features_df is not None:
+                    parts.append(market_env_probe_features_df)
                 if stock_behavior_features_df is not None:
                     parts.append(stock_behavior_features_df)
                 all_features = pd.concat(parts, axis=1)
@@ -590,6 +613,8 @@ class TradingEnv(gym.Env if gym is not None else object):
                     parts.append(cyq_features_df)
                 if market_env_features_df is not None:
                     parts.append(market_env_features_df)
+                if market_env_probe_features_df is not None:
+                    parts.append(market_env_probe_features_df)
                 if stock_behavior_features_df is not None:
                     parts.append(stock_behavior_features_df)
                 self.scaler.fit(np.asarray(pd.concat(parts, axis=1), dtype=float))
@@ -602,6 +627,8 @@ class TradingEnv(gym.Env if gym is not None else object):
                 parts.append(cyq_features_df)
             if market_env_features_df is not None:
                 parts.append(market_env_features_df)
+            if market_env_probe_features_df is not None:
+                parts.append(market_env_probe_features_df)
             if stock_behavior_features_df is not None:
                 parts.append(stock_behavior_features_df)
             self.scaler.fit(np.asarray(pd.concat(parts, axis=1), dtype=float))
@@ -694,6 +721,17 @@ class TradingEnv(gym.Env if gym is not None else object):
         except Exception:
             return np.zeros(len(self.market_env_features), dtype=float)
 
+    def _get_market_env_probe_features(self, window_data: pd.DataFrame) -> np.ndarray:
+        """获取 market12 高价值四因子（raw，隔离 probe 专用）。"""
+        if not self.enable_market_env_probe_features or len(self.market_env_probe_features) == 0:
+            return np.zeros(0, dtype=float)
+        try:
+            cols = self.market_env_probe_features
+            v = window_data[cols].iloc[-1].values.astype(float)
+            return np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
+        except Exception:
+            return np.zeros(len(self.market_env_probe_features), dtype=float)
+
     def _get_stock_behavior_features(self, window_data: pd.DataFrame) -> np.ndarray:
         """获取股性特征向量（上游已准备好正式 derived 列；Env 内不做读盘/下载）。"""
         if not self.enable_stock_behavior_features or len(self.stock_behavior_features) == 0:
@@ -759,6 +797,7 @@ class TradingEnv(gym.Env if gym is not None else object):
         sector_state = self._get_buffered_feature_state("sector", end=end)
         cyq_state = self._get_buffered_feature_state("cyq", end=end)
         market_env_state = self._get_market_env_features(window_data)
+        market_env_probe_state = self._get_market_env_probe_features(window_data)
         stock_behavior_state = self._get_buffered_feature_state("stock_behavior", end=end)
         # 组合状态（仓位/现金）：训练必需，避免模型不知道自己是否空仓
         portfolio_state = self._get_portfolio_features(window_data=window_data)
@@ -773,6 +812,8 @@ class TradingEnv(gym.Env if gym is not None else object):
             parts.append(cyq_state)
         if len(market_env_state) > 0:
             parts.append(market_env_state)
+        if len(market_env_probe_state) > 0:
+            parts.append(market_env_probe_state)
         if len(stock_behavior_state) > 0:
             parts.append(stock_behavior_state)
         market_state = np.concatenate(parts) if len(parts) > 1 else parts[0]

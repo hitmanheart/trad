@@ -229,6 +229,7 @@ def _attach_market_env_feature_frame_to_symbol_map(
     *,
     symbol_map: dict[str, pd.DataFrame],
     market_env_frame: pd.DataFrame,
+    probe_feature_names: list[str] | tuple[str, ...] | None = None,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
     from strategies.ai_traders.trader_stable import D1_MARKET_ENV_FEATURE_NAMES
 
@@ -236,6 +237,8 @@ def _attach_market_env_feature_frame_to_symbol_map(
     total_rows = 0
     nonnull_rows = 0
     version_rows = 0
+    probe_nonnull_rows = 0
+    probe_cols = [str(x) for x in list(probe_feature_names or []) if str(x).strip()]
     for sym, df in list((symbol_map or {}).items()):
         if df is None or getattr(df, "empty", True):
             out_map[str(sym)] = df
@@ -249,6 +252,10 @@ def _attach_market_env_feature_frame_to_symbol_map(
             aligned[col] = pd.to_numeric(series, errors="coerce").fillna(0.0).astype(float)
             if col == "market_env_confidence":
                 nonnull_rows += int(pd.to_numeric(series, errors="coerce").notna().sum())
+        for col in probe_cols:
+            series = feature_block[col] if col in feature_block.columns else pd.Series(0.0, index=aligned.index)
+            aligned[str(col)] = pd.to_numeric(series, errors="coerce").fillna(0.0).astype(float)
+            probe_nonnull_rows += int(pd.to_numeric(series, errors="coerce").notna().sum())
         if "market_env_model_version_id" in feature_block.columns:
             version_rows += int(feature_block["market_env_model_version_id"].astype(str).str.len().gt(0).sum())
         total_rows += int(len(aligned))
@@ -257,6 +264,8 @@ def _attach_market_env_feature_frame_to_symbol_map(
         "rows_total": int(total_rows),
         "confidence_nonnull_ratio": float(nonnull_rows / total_rows) if total_rows > 0 else 0.0,
         "active_model_version_ratio": float(version_rows / total_rows) if total_rows > 0 else 0.0,
+        "probe_feature_count": int(len(probe_cols)),
+        "probe_nonnull_ratio": float(probe_nonnull_rows / (total_rows * len(probe_cols))) if total_rows > 0 and probe_cols else 0.0,
     }
 
 

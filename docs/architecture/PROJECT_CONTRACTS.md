@@ -266,11 +266,12 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - governed 标记：`plan_metadata.governed=true` 且 `plan_metadata.generator_id` 标识为 `tp_v1_governed`。
     - 一致性约束（你已确认）：当同一工作流存在 `cap_factor` 治理建议时，默认消费者对全部 trader 采用一致的治理口径（缺失 per-trader governance 时回退到 default）。
 
-2.0 认知层只读扩展产物（规划契约，强约束）
+2.0 认知层只读扩展产物（正式契约，强约束）
 
 - 目标
   - 在不改正式交易主链的前提下，补充“相似环境 / 每日简报 / 复盘案卷 / 云端只读归因”这类认知层产物。
   - 这些产物的职责是“解释和汇总”，不是“新建第二套交易/评估系统”。
+  - 若补长期记忆，只允许以 `review_case_pack` 为唯一上游，产出提醒与质量统计，不得直接自动改正式交易行为。
 
 - 正式产物路径（规划口径，未实现时也不得改名）
   - `runtime_data/market_env_regime_similarity_last.json`（+ history）
@@ -280,20 +281,131 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - `runtime_data/review/review_memory_last.json`（+ history；可选；只读）
   - `runtime_data/review/strategy_quality_last.json`（+ history；可选；只读）
 
+- 认知资产固定目录与命名纪律（强约束）
+  - 正式财富根目录：`runtime_data/`
+  - 正式复盘资产目录：`runtime_data/review/`
+    - 固定文件：
+      - `runtime_data/review/review_case_pack_last.json` + `runtime_data/review/review_case_pack_history/*.json`
+      - `runtime_data/review/review_memory_last.json` + `runtime_data/review/review_memory_history/*.json`
+      - `runtime_data/review/strategy_quality_last.json` + `runtime_data/review/strategy_quality_history/*.json`
+      - `cloud_review_last.json` + `runtime_data/review/cloud_review_history/*.json`
+  - 正式日级认知资产：
+    - `runtime_data/market_env_regime_similarity_last.json`
+    - `runtime_data/trading_plan_brief_last.json`
+  - 测试态镜像根目录：`runtime_data/test/`
+    - 规则：目录结构尽量镜像正式目录；测试/临时工具不得发明第二套命名风格
+  - 命名纪律：
+    - `*_last.json` = 最新正式快照
+    - `*_history/*.json` = 历史快照
+    - 禁止出现同义漂移文件名，例如“final / latest_v2 / backup_latest / review_memory_new”
+  - 新窗口 AI 固定访问顺序：
+    - 先读 `runtime_data/review/review_case_pack_last.json`
+    - 再读 `runtime_data/review/review_memory_last.json`
+    - 再读 `runtime_data/review/strategy_quality_last.json`
+    - 再看 `runtime_data/review/cloud_review_last.json`
+    - 最后补 `runtime_data/trading_plan_brief_last.json` 与 `runtime_data/market_env_regime_similarity_last.json`
+  - 强约束：
+    - `runtime_data/test/*` 只用于临时验证和新窗口分析输入，不得冒充正式财富
+    - 若需追历史样本，只允许从对应 `*_history/*.json` 读取
+
 - 只读复用现有 SSOT（强约束）
   - 新增产物只能读取现有正式 SSOT，禁止自己再算一套 `offline_eval / promotion_evidence / market_env`。
   - `runtime_data/market_env_daily_facts_last.json` 是 pointer 文件；真实逐日明细必须从 `files_by_index_symbol.*.path` 解引用到 CSV。
+  - `runtime_data/market_env_daily_facts/*.csv` 已允许附带 MarketEnv 模型真实 `12` 维特征列；`P0` 必须优先复用这些列，并写出：
+    - `feature_profile`
+    - `feature_names`
+    - `model_feature_count`
+    - `scaler_source`
+    - `feature_source_version`
   - 计划侧输入必须遵守既有口径：
     - `trading_plan_default.json` / `trading_plan_governed_default.json` 的订单列表在 `trading_plan.orders`
     - `signals` 是并列证据字段，不得误当真实订单列表
     - 选股 trader 主数据来自 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json -> stock_selection_by_trader`
   - `trading_plan_governed_default.json` 自 `2026-01-08` 起已存在正式样本；实现时必须视为“可选输入”，禁止假设“永远存在”或“根本不存在”。
+  - 当前正式调度接入位置：
+    - `market_env_regime_similarity`：daily workflow 中 `market_env_daily_facts` 之后
+    - `trading_plan_brief`：`TRADER_PLAN_EXPORT` 之后
+  - `review_case_pack`：`TRADING_PLAN_OFFLINE_EVAL` 之后
+  - `review_memory / strategy_quality`：`review_case_pack` 之后（可由同一认知层任务内串行生成，或以后再独立成 sidecar task；但上游不得改变）
+  - `review_case_pack` 允许在 `governance_summary` 下追加只读 `analysis_appendix_references` / `analysis_appendix_missing`
+    - 作用：给人和 AI 标记“哪些训练解释资产与本案卷相关、哪些当前缺失”
+    - 允许字段：
+      - `key`
+      - `category`
+      - `snapshot_path`
+      - `as_of_date`
+      - `summary`
+      - `usage_boundary`
+    - 强约束：
+      - 只允许做路径引用与时间窗口说明
+      - 不得把训练解释资产直接并成新的顶层案卷区块
+      - 不得把训练解释资产直接写成 `local_hypothesis_candidates`
+
+- `trading_plan_brief_last.json` 的长期记忆提醒字段（最小稳定契约）
+  - 固定字段名：`active_experience_warnings`
+  - 固定定位：只读提醒，不影响订单生成
+  - 允许字段：
+    - `code`
+    - `summary`
+    - `scope`
+    - `source_lane`
+    - `hit_count`
+    - `last_hit_date`
+  - 强约束：
+    - 只能读取 `review_memory / strategy_quality`
+    - 禁止 `trading_plan_brief` 服务自行从 plan/eval 重新推导第二套经验结论
 
 - 测试隔离（强约束）
   - 所有认知层新增测试/工具写盘，必须写入 `runtime_data/test/*`。
   - 禁止任何测试、smoke、临时脚本覆盖正式 `runtime_data/*_last.json`。
+  - 小批量子集 pytest 验收，推荐统一入口：`docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/unit/..."`
+    - 若环境里装了 `make`，允许使用等价别名：`make unit-fast TESTS='tests/unit/...'`
+    - 人话说明：这不是第二套测试框架，只是给“小改动快速验收”关闭覆盖率总账，避免被损坏/残留的 `reports/coverage/.coverage*` 分片拖住。
+    - 禁止误用：全量质量闸门、覆盖率基线、CI 总体验收仍使用默认 `pytest -q`
+    - 页面认知层推荐样例：`docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_conftest_coverage_fragment_guard.py tests/unit/test_trading_plan_page_cognitive_readout.py tests/unit/test_system_overview_cognitive_readout.py tests/unit/test_promotion_review_cognitive_readout.py"`
+  - 推荐统一入口：`tools/diagnostics/cognitive_review_smoke.py`
+    - 默认只读正式 SSOT，但输出根目录固定默认 `runtime_data/test`
+    - 允许临时生成人类/AI 分析所需的 `review_case_pack / review_memory / strategy_quality / trading_plan_brief`
+    - 不得被包装成第二套正式调度入口
+  - 若只是想统一查看“正式赚钱结论 / 训练解释资产 / 长期记忆入口地图”，推荐统一入口：`tools/diagnostics/build_evaluation_asset_manifest.py`
+    - 默认读取正式 `runtime_data/*`
+    - 默认写入 `runtime_data/test/evaluation/evaluation_asset_manifest_last.json`
+    - 只负责说明：
+      - 正式赚钱结论看哪几份
+      - 训练解释资产看哪几份
+      - 长期记忆看哪几份
+      - 每个问题卡片应按什么顺序阅读，以及为什么先看这层再看下一层
+    - 不重算任何指标，不新增第二套评估事实
+  - 若只是想给新人 / 新 AI 一份固定资产目录索引，推荐统一入口：`tools/diagnostics/build_cognitive_asset_manifest.py`
+    - 默认读取正式 `runtime_data/*`
+    - 默认写入 `runtime_data/test/review/cognitive_asset_manifest_last.json`
+    - 只负责说明“哪些正式财富存在、该按什么顺序读取、当前缺哪份资产”
+    - 该文件不是正式交易事实，不得冒充正式财富
+  - 若只是准备云端 AI / 新窗口分析输入，推荐统一入口：`tools/diagnostics/build_cloud_review_payload.py`
+    - 默认读取正式 `runtime_data/*`
+    - 默认写入 `runtime_data/test/review/cloud_review_payload_last.json`
+    - 默认复用 `config/prompts/cloud_review_reasoning_v1.json` 生成提示词契约
+    - 不触网、不依赖 API key、不改变任何正式业务语义
+  - 云端桥接层最小契约（强约束）
+    - 项目内固定输入：`runtime_data/test/review/cloud_review_payload_last.json`
+    - 项目内固定输出验收入口：`tools/diagnostics/materialize_cloud_review_result.py`
+    - 桥接层实现不限定 API / CLI
+      - 允许未来接正式 HTTP API
+      - 也允许未来接 `codex exec` / `claude -p` 这类非交互 CLI
+    - 但项目正式契约不依赖人工登录终端
+      - 人话：正式主链只认“给定 payload，桥接层返回结构化 JSON”，不把管理员怎么登录、CLI 怎么续期写进 scheduler 主链
+    - 推荐边界：
+      - 桥接层放项目外部系统或独立 worker
+      - 本项目继续只负责事实打包、结果校验、安全落盘
+      - 审计 / 费用控制继续由外部系统负责，不作为当前项目内前置
+    - 正式验收标准：
+      - 无人工交互
+      - 输出可被 `materialize_cloud_review_result.py` 验收通过
+      - 失败不污染正式 `runtime_data/*`
+      - 任何返回都不得自动改正式交易计划 / 晋级 / 参数
+      - Stage 3 默认不启动；只有主链稳定且用户再次明确确认，才允许从本地壳层推进到真正触网
 
-- Stage 3 云端只读归因最小契约（先 contract-first）
+  - Stage 3 云端只读归因最小契约（先 contract-first）
   - 最小字段：
     - `primary_cause`
     - `attribution_breakdown`
@@ -303,6 +415,14 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - `attribution_breakdown` 各项权重和必须为 `1.0`
     - `read_only=true`
     - 只能引用本地 `review_case_pack` 及其上游 SSOT，禁止直接写回配置/计划/晋级结果
+  - 本地验收入口（推荐）
+    - `tools/diagnostics/materialize_cloud_review_result.py`
+    - 默认只写 `runtime_data/test/review/cloud_review_last.json`
+    - 当前职责仅是“结果验收与安全落盘”，不是触网客户端
+  - 当前边界：
+    - 只读建议
+    - 云端或 LLM 不可用时不影响主链
+    - 不得长成第二套 SSOT（单一事实源，人话：第二套正式事实链）
 
 - 长期记忆 / 历史回放加速（规划契约，强约束）
   - 目标：
@@ -311,15 +431,46 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - `case memory`：单次 lesson 记录
     - `pattern memory`：多次重复后形成的长期模式
     - `strategy quality`：滚动窗口错误分布与主因趋势统计
+  - 当前实施边界：
+    - 当前已落地的轻量长期记忆：`review_memory / strategy_quality`
+    - 更重的 `pattern memory / 自动经验写回 / 自动改参` 当前不进实施
+    - 当前正式允许的经验落地位置，只允许进入 `experience_warnings` 提醒
+    - `P4` 的正式定位是决策支持，不是自动调参
   - 来源 lane（字段语义一旦发布不得改写）：
     - `real`
     - `paper`
     - `backfill`
     - `replay`
+  - 经验来源场景（推荐稳定集合；用于解释“经验最先从哪里冒出来”）
+    - `plan_generation`
+    - `offline_eval`
+    - `paper_feedback`
+    - `review`
+    - `rl_training`
+    - `cloud_review`
+    - `human_review`
   - 约束：
     - `paper/backfill/replay` 只允许用于“经验积累 / 研究对照 / 人工复核”
     - 不得因为 `paper/backfill/replay` 样本变多，就自动写回正式生产配置
     - 若某条经验未来要影响正式行为，必须经过人工 ack 或发布级收口
+    - `review_case_pack` 是 `review_memory / strategy_quality` 的唯一上游输入；禁止 `real / paper / backfill / replay` 直接各自写 memory
+    - `review_memory` 至少要能回答“哪些 lesson 在重复出现”；`strategy_quality` 至少要能回答“最近窗口最该优先修的错误类型”
+    - 当前允许的 `P4-lite` 只读增强，只能扩展 `review_memory.pattern_memory[*]`，不得新增第二套 memory/promotion SSOT
+    - `review_memory.pattern_memory[*]` 当前正式允许新增字段：
+      - `first_hit_date`
+      - `real_hit_count`
+      - `paper_hit_count`
+      - `research_hit_count`
+      - `evidence_strength`
+      - `promotion_status`
+    - `evidence_strength` 合法值固定为：`research_only | paper_supported | real_supported`
+    - `promotion_status` 合法值固定为：`candidate | paper_validated | real_validated | promoted_warning`
+    - `promotion_status` 只允许进入提醒与分析，不得自动写回正式 `trading_plan` / 参数 / trader 配置
+    - `source_lane` 与 `experience_origin` 不得混成一个字段；前者表示证据强弱，后者表示经验产生场景
+    - RL 训练、云端归因、人工复核可以贡献研究线索，但若没有统一案卷或明确上游事实，不得直接写入正式 `review_memory / strategy_quality`
+    - 正式长期记忆主链固定为：`facts -> review_case_pack -> review_memory / strategy_quality`
+    - 允许存在 `paper_trading_last.json`、`paper_trading_feedback_last.json` 等上游事实文件，但它们默认是上游证据，不是平行长期记忆出口
+    - 任一长期记忆条目若缺少时间窗口、来源 lane、上游事实路径三者之一，视为数据不完整，不得冒充正式经验结论
   - UI / AI 消费边界：
     - 可以展示在简报/复盘/监控页
     - 可以作为 AI 分析项目问题的输入
@@ -331,6 +482,36 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - AI 最小使用要求：
     - 默认证据优先级：`real > paper > backfill/replay`
     - 若某条经验只在 `backfill/replay` 成立，AI 只能建议“继续 paper/真实验证”，不得直接建议发布级上线
+    - 云端 AI 若做只读复盘分析，最小输入建议固定为：
+      - `review_case_pack_last.json`
+      - `review_memory_last.json`
+      - `strategy_quality_last.json`
+    - 若要补“次日如何行动/今天像哪种盘面”的上下文，可追加：
+      - `trading_plan_brief_last.json`
+      - `market_env_regime_similarity_last.json`
+    - 上述输入只允许生成建议、归因、候选改进方向；不得直接自动落回正式交易/晋级/参数
+    - 若需要统一输入载荷，允许使用 `runtime_data/test/review/cloud_review_payload_last.json` 作为提交前打包结果；该文件当前定位是临时打包产物，不是正式 scheduler SSOT
+    - 当前项目内不强制内建云端审计/费用控制；若未来真实调用链路需要这两层，允许由项目外部系统负责
+
+- 新人 / 新 AI 固定交接清单（强推荐）
+  - 固定先读：
+    - `README.md`
+    - `docs/architecture/PROJECT_CONTRACTS.md`
+    - `fix-new-3.md`
+  - 先看 4 份事实：
+    - `runtime_data/review/review_case_pack_last.json`
+    - `runtime_data/review/review_memory_last.json`
+    - `runtime_data/review/strategy_quality_last.json`
+    - `runtime_data/review/cloud_review_last.json`
+  - 固定理解顺序：
+    - 先由本地正式事实回答“发生了什么、重复错在哪、最该修什么”
+    - 再由 `cloud_review_last.json` 补“云端只读归因怎么看”
+  - 若只是验证三张页面认知层显示是否仍符合当前契约：
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_conftest_coverage_fragment_guard.py tests/unit/test_trading_plan_page_cognitive_readout.py tests/unit/test_system_overview_cognitive_readout.py tests/unit/test_promotion_review_cognitive_readout.py"`
+    - 适用范围：`trading_plan_page`、`system_overview_page`、`promotion_review_page`
+    - 说明：这是小改动快速验收入口；全量质量闸门仍使用默认 `pytest -q`
+  - 若云端结论与本地正式事实冲突：
+    - 以本地正式事实为准
 
 2.1 账户资金 SSOT（PaperTrading 模拟盘，强约束）
 

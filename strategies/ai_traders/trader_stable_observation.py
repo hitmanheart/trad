@@ -14,13 +14,21 @@ from typing import Any
 import numpy as np
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE,
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR,
 )
+from zservices.market_env.model_feature_contract import get_market_env_probe_feature_names
 
 TRADING_ENV_OBSERVATION_SCHEMA_VERSION = RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 
 
-def resolve_trading_env_schema_version(*, enable_stock_behavior_features: bool = False) -> str:
+def resolve_trading_env_schema_version(
+    *,
+    enable_stock_behavior_features: bool = False,
+    enable_market_env_probe_features: bool = False,
+) -> str:
+    if bool(enable_market_env_probe_features):
+        return str(RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE)
     if bool(enable_stock_behavior_features):
         return str(RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR)
     return str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
@@ -77,6 +85,7 @@ D1_MARKET_ENV_FEATURE_NAMES: tuple[str, ...] = (
     "market_trend_strength",
     "market_volatility_state_code",
 )
+D1_MARKET_ENV_PROBE_FEATURE_NAMES: tuple[str, ...] = get_market_env_probe_feature_names()
 D1_STOCK_BEHAVIOR_FEATURE_NAMES: tuple[str, ...] = (
     "amplitude_mean_20d",
     "turnover_spike_freq_20d",
@@ -134,6 +143,7 @@ def build_trading_env_feature_names(
     enable_sector_features: bool = False,
     enable_cyq_features: bool = False,
     enable_market_env_features: bool = False,
+    enable_market_env_probe_features: bool = False,
     enable_stock_behavior_features: bool = False,
 ) -> list[str]:
     feature_names = list(TECHNICAL_FEATURE_NAMES)
@@ -145,6 +155,8 @@ def build_trading_env_feature_names(
         feature_names.extend(list(D1_CYQ_FEATURE_NAMES))
     if enable_market_env_features:
         feature_names.extend(list(D1_MARKET_ENV_FEATURE_NAMES))
+    if enable_market_env_probe_features:
+        feature_names.extend(list(D1_MARKET_ENV_PROBE_FEATURE_NAMES))
     if enable_stock_behavior_features:
         feature_names.extend(list(D1_STOCK_BEHAVIOR_FEATURE_NAMES))
     feature_names.extend(list(PORTFOLIO_FEATURE_NAMES))
@@ -157,10 +169,12 @@ def build_trading_env_feature_set_id(
     enable_sector_features: bool = False,
     enable_cyq_features: bool = False,
     enable_market_env_features: bool = False,
+    enable_market_env_probe_features: bool = False,
     enable_stock_behavior_features: bool = False,
 ) -> str:
     schema_version = resolve_trading_env_schema_version(
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        enable_market_env_probe_features=bool(enable_market_env_probe_features),
     )
     fundamental_count = len(list(fundamental_features or []))
     sector_count = len(D1_SECTOR_FEATURE_NAMES) if enable_sector_features else 0
@@ -176,6 +190,11 @@ def build_trading_env_feature_set_id(
         f"__market{market_env_count}"
         f"__portfolio{len(PORTFOLIO_FEATURE_NAMES)}"
     )
+    if enable_market_env_probe_features:
+        feature_set_id = feature_set_id.replace(
+            f"__portfolio{len(PORTFOLIO_FEATURE_NAMES)}",
+            f"__marketprobe{len(D1_MARKET_ENV_PROBE_FEATURE_NAMES)}__portfolio{len(PORTFOLIO_FEATURE_NAMES)}",
+        )
     if enable_stock_behavior_features:
         feature_set_id = feature_set_id.replace(
             f"__portfolio{len(PORTFOLIO_FEATURE_NAMES)}",
@@ -190,6 +209,7 @@ def build_trading_env_observation_contract(
     enable_sector_features: bool = False,
     enable_cyq_features: bool = False,
     enable_market_env_features: bool = False,
+    enable_market_env_probe_features: bool = False,
     enable_stock_behavior_features: bool = False,
 ) -> dict[str, Any]:
     feature_names = build_trading_env_feature_names(
@@ -197,6 +217,7 @@ def build_trading_env_observation_contract(
         enable_sector_features=enable_sector_features,
         enable_cyq_features=enable_cyq_features,
         enable_market_env_features=enable_market_env_features,
+        enable_market_env_probe_features=enable_market_env_probe_features,
         enable_stock_behavior_features=enable_stock_behavior_features,
     )
     groups = {
@@ -208,10 +229,13 @@ def build_trading_env_observation_contract(
         "stock_behavior": list(D1_STOCK_BEHAVIOR_FEATURE_NAMES) if enable_stock_behavior_features else [],
         "portfolio": list(PORTFOLIO_FEATURE_NAMES),
     }
-    return {
+    if enable_market_env_probe_features:
+        groups["market_env_probe"] = list(D1_MARKET_ENV_PROBE_FEATURE_NAMES)
+    contract = {
         "schema_version": str(
             resolve_trading_env_schema_version(
                 enable_stock_behavior_features=bool(enable_stock_behavior_features),
+                enable_market_env_probe_features=bool(enable_market_env_probe_features),
             )
         ),
         "feature_set_id": build_trading_env_feature_set_id(
@@ -219,6 +243,7 @@ def build_trading_env_observation_contract(
             enable_sector_features=enable_sector_features,
             enable_cyq_features=enable_cyq_features,
             enable_market_env_features=enable_market_env_features,
+            enable_market_env_probe_features=enable_market_env_probe_features,
             enable_stock_behavior_features=enable_stock_behavior_features,
         ),
         "feature_names": list(feature_names),
@@ -230,6 +255,9 @@ def build_trading_env_observation_contract(
         "enable_market_env_features": bool(enable_market_env_features),
         "enable_stock_behavior_features": bool(enable_stock_behavior_features),
     }
+    if enable_market_env_probe_features:
+        contract["enable_market_env_probe_features"] = True
+    return contract
 
 
 def build_market_env_observation_features(

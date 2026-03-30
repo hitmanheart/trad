@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..defaults import DEFAULT_MAX_FUNDAMENTAL_SYMBOLS, DEFAULT_TOP_N_SELECTIONS
 from ..state_store import DataUpdateTask
+from ..task_defs import DataUpdateTaskType, TaskPriority
 
 logger = logging.getLogger(__name__)
 
@@ -569,6 +570,26 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
         except Exception as exc:  # pragma: no cover
             task.metadata["weekly_evidence_progress"] = {
                 "generated": False,
+                "error": str(exc),
+            }
+        try:
+            review_case_pack_task_id = self.create_task(
+                DataUpdateTaskType.REVIEW_CASE_PACK,
+                priority=TaskPriority.LOW,
+                metadata={
+                    "as_of_date": str(report.get("window_end") or ""),
+                    "source_lane": "real",
+                    "trigger_source": "trading_plan_offline_eval",
+                    "upstream_offline_eval_task_id": str(task.task_id),
+                },
+            )
+            task.metadata["review_case_pack_followup"] = {
+                "created": True,
+                "task_id": str(review_case_pack_task_id),
+            }
+        except Exception as exc:  # pragma: no cover
+            task.metadata["review_case_pack_followup"] = {
+                "created": False,
                 "error": str(exc),
             }
         logger.info(

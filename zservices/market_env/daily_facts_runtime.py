@@ -21,6 +21,7 @@ from typing import Any
 import pandas as pd
 
 from zservices.market_env.model_feature_contract import MARKET_ENV_ACTIVE_FEATURE_PROFILE
+from zservices.market_env.model_feature_contract import get_market_env_model_feature_names
 
 MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION = "market_env_daily_facts_v1"
 MARKET_ENV_DAILY_FACTS_DIR = Path("runtime_data") / "market_env_daily_facts"
@@ -79,6 +80,13 @@ def _build_market_env_default_feature_row() -> dict[str, float]:
     }
 
 
+def _build_market_env_default_model_feature_row() -> dict[str, float]:
+    return {
+        str(name): 0.0
+        for name in get_market_env_model_feature_names(profile=MARKET_ENV_ACTIVE_FEATURE_PROFILE)
+    }
+
+
 def _build_market_env_default_semantic_row() -> dict[str, Any]:
     return {
         "market_environment": "unknown",
@@ -103,12 +111,21 @@ def _predict_market_env_daily_fact_row(
     )
 
     default_row = _build_market_env_default_feature_row()
+    default_model_feature_row = _build_market_env_default_model_feature_row()
     default_semantic_row = _build_market_env_default_semantic_row()
     try:
         features = market_env_service.extract_market_features(
             index_data=index_window,
             timestamp=timestamp,
         )
+        model_feature_names = get_market_env_model_feature_names(
+            profile=getattr(getattr(market_env_service, "config", None), "model_feature_profile", None)
+            or MARKET_ENV_ACTIVE_FEATURE_PROFILE
+        )
+        model_feature_row = {
+            str(name): float(getattr(features, str(name), 0.0) or 0.0)
+            for name in model_feature_names
+        }
         if bool(getattr(market_env_service, "_is_model_loaded", False)) and bool(
             market_env_service.is_model_trained()
         ):
@@ -151,11 +168,13 @@ def _predict_market_env_daily_fact_row(
             "market_trend_strength": float(state.trend_strength),
             "market_volatility_state": getattr(state.volatility_state, "value", str(state.volatility_state)),
             **feature_row,
+            **model_feature_row,
         }
     except Exception:
         return {
             **dict(default_semantic_row),
             **dict(default_row),
+            **dict(default_model_feature_row),
         }
 
 
@@ -300,6 +319,9 @@ def refresh_market_env_daily_facts_for_model(
 
     files_by_index_symbol: dict[str, Any] = {}
     refreshed_any = False
+    expected_feature_names = list(
+        get_market_env_model_feature_names(profile=str(model_feature_profile or MARKET_ENV_ACTIVE_FEATURE_PROFILE))
+    )
     for symbol in [str(x).strip() for x in (index_symbols or []) if str(x).strip()]:
         idx_df = _load_index_daily_csv(symbol, as_of_date=as_of_date)
         target_trade_date_max = (
@@ -316,8 +338,20 @@ def refresh_market_env_daily_facts_for_model(
             prev_path = Path(str(symbol_prev.get("path") or ""))
             if prev_path.exists():
                 existing_frame = _load_daily_facts_csv(prev_path)
+                missing_feature_columns = [
+                    name for name in expected_feature_names if str(name) not in set(existing_frame.columns)
+                ]
                 existing_trade_date_max = str(existing_frame["trade_date"].iloc[-1].date()) if not existing_frame.empty else ""
-                if existing_trade_date_max and target_trade_date_max and existing_trade_date_max >= target_trade_date_max:
+                if missing_feature_columns:
+                    frame = build_market_env_daily_facts_frame(
+                        index_df=idx_df,
+                        market_env_service=svc,
+                        lookback_days=int(lookback_days),
+                        model_version_id=str(model_version_id),
+                    )
+                    refresh_mode = "full_rebuild_missing_feature_columns"
+                    refreshed_any = True
+                elif existing_trade_date_max and target_trade_date_max and existing_trade_date_max >= target_trade_date_max:
                     frame = existing_frame
                     refresh_mode = "up_to_date"
                 else:

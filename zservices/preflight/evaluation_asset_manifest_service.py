@@ -1,0 +1,465 @@
+"""
+文件路径：zservices/preflight/evaluation_asset_manifest_service.py
+文件名：evaluation_asset_manifest_service.py
+文件职责：
+- 只读复用正式 `runtime_data/*` 的统一评价主链、训练解释资产、认知层资产；
+- 生成一份给人和 AI 使用的“评价资产入口地图”；
+- 默认只写到 `runtime_data/test/*`，不污染正式 latest。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+SCHEMA_VERSION = "evaluation_asset_manifest_v1"
+DEFAULT_INPUT_ROOT = Path("runtime_data")
+DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
+
+_ASSET_SPECS: tuple[dict[str, Any], ...] = (
+    {
+        "key": "trading_plan_offline_eval",
+        "snapshot_path": Path("trading_plan_offline_eval_last.json"),
+        "required": True,
+        "category": "formal_evaluation",
+        "summary": "正式赚钱证据；先看当前计划相对基线是否更赚钱。",
+    },
+    {
+        "key": "promotion_evidence",
+        "snapshot_path": Path("promotion_evidence_last.json"),
+        "required": True,
+        "category": "formal_evaluation",
+        "summary": "正式晋级证据；看为什么建议晋级、延后或继续观察。",
+    },
+    {
+        "key": "weekly_governance_review",
+        "snapshot_path": Path("weekly_governance_review_last.json"),
+        "required": False,
+        "category": "formal_evaluation_optional",
+        "summary": "周度治理聚合；看最近是否值得继续投入或调整优先级。",
+    },
+    {
+        "key": "walk_forward_governance_report",
+        "snapshot_path": Path("governance") / "walk_forward_governance_report_last.json",
+        "required": False,
+        "category": "formal_evaluation_optional",
+        "summary": "walk-forward 治理摘要；看跨窗口稳定性是否足够。",
+    },
+    {
+        "key": "rl_training_homogeneity",
+        "snapshot_path": Path("tmp") / "rl_training_homogeneity_last.json",
+        "required": False,
+        "category": "training_explainer",
+        "summary": "训练同质化摘要；看 4 个 trader 是否越练越像。",
+    },
+    {
+        "key": "rl_learning_fields_shadow_report",
+        "snapshot_path": Path("tmp") / "rl_learning_fields_shadow_report_last.json",
+        "required": False,
+        "category": "training_explainer",
+        "summary": "训练解释报告；看动作、风险响应、学习字段是否真的有用。",
+    },
+    {
+        "key": "score_return_calibration",
+        "snapshot_path": Path("score_return_calibration_last.json"),
+        "required": False,
+        "category": "training_explainer",
+        "summary": "Score→Return 校准；看分数与真实收益是否仍对得上。",
+    },
+    {
+        "key": "position_sizing_posterior",
+        "snapshot_path": Path("position_sizing_posterior_last.json"),
+        "required": False,
+        "category": "training_explainer",
+        "summary": "仓位后验摘要；看各类 trader 的仓位缩放证据是否稳定。",
+    },
+    {
+        "key": "paper_trading_last",
+        "snapshot_path": Path("paper_trading_last.json"),
+        "required": False,
+        "category": "training_explainer",
+        "summary": "纸面交易回放事实；看计划到执行是否接近真实链路。",
+    },
+    {
+        "key": "paper_trading_feedback",
+        "snapshot_path": Path("paper_trading_feedback_last.json"),
+        "required": False,
+        "category": "training_explainer",
+        "summary": "纸面交易反馈摘要；看 paper 样本是否支持继续验证某类经验。",
+    },
+    {
+        "key": "review_case_pack",
+        "snapshot_path": Path("review") / "review_case_pack_last.json",
+        "required": True,
+        "category": "cognitive_review",
+        "summary": "统一复盘案卷；看这次到底发生了什么。",
+    },
+    {
+        "key": "review_memory",
+        "snapshot_path": Path("review") / "review_memory_last.json",
+        "required": True,
+        "category": "cognitive_review",
+        "summary": "长期记忆摘要；看最近是否反复犯同一种错。",
+    },
+    {
+        "key": "strategy_quality",
+        "snapshot_path": Path("review") / "strategy_quality_last.json",
+        "required": True,
+        "category": "cognitive_review",
+        "summary": "最近窗口质量趋势；看最该优先修的错误类型。",
+    },
+    {
+        "key": "cloud_review",
+        "snapshot_path": Path("review") / "cloud_review_last.json",
+        "required": False,
+        "category": "cognitive_review_optional",
+        "summary": "云端只读归因；只作候选分析，不是正式裁决。",
+    },
+)
+
+_READ_ORDER = (
+    "trading_plan_offline_eval",
+    "promotion_evidence",
+    "weekly_governance_review",
+    "walk_forward_governance_report",
+    "review_case_pack",
+    "review_memory",
+    "strategy_quality",
+    "rl_training_homogeneity",
+    "rl_learning_fields_shadow_report",
+    "paper_trading_feedback",
+    "paper_trading_last",
+    "score_return_calibration",
+    "position_sizing_posterior",
+    "cloud_review",
+)
+
+_QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
+    {
+        "question": "当前计划相对基线是否更赚钱？",
+        "read_first": ["trading_plan_offline_eval", "promotion_evidence"],
+        "then_read": ["weekly_governance_review", "review_case_pack"],
+        "appendix_keys": [],
+        "why_this_order": "先确认正式赚钱证据，再补看周度治理与统一案卷，避免把解释性材料误当放行结论。",
+        "explain_order": [
+            {
+                "stage": "formal_evaluation",
+                "label": "先看正式赚钱结论",
+                "asset_keys": ["trading_plan_offline_eval", "promotion_evidence"],
+                "reason": "先确认候选计划相对基线是否真的更赚钱，这是最直接关系真钱去留的结论。",
+            },
+            {
+                "stage": "formal_context",
+                "label": "再看治理与案卷上下文",
+                "asset_keys": ["weekly_governance_review", "review_case_pack"],
+                "reason": "再确认最近治理判断和本次案卷事实，避免只凭单一指标下结论。",
+            },
+        ],
+    },
+    {
+        "question": "为什么这轮训练看起来没进步或越来越像？",
+        "read_first": ["rl_training_homogeneity", "rl_learning_fields_shadow_report"],
+        "then_read": ["review_case_pack", "paper_trading_feedback"],
+        "appendix_keys": [
+            "rl_training_homogeneity",
+            "rl_learning_fields_shadow_report",
+            "score_return_calibration",
+            "position_sizing_posterior",
+            "paper_trading_last",
+        ],
+        "why_this_order": "先看训练侧直接证据，再回到统一案卷核对是否已影响正式业务，最后把附录当补充研究线索。",
+        "explain_order": [
+            {
+                "stage": "training_signal",
+                "label": "先看训练侧直接信号",
+                "asset_keys": ["rl_training_homogeneity", "rl_learning_fields_shadow_report"],
+                "reason": "先确认是不是 trader 同质化、动作学习空转或风险响应退化，这一步最接近“为什么越练越像”。",
+            },
+            {
+                "stage": "case_pack_cross_check",
+                "label": "再看案卷与纸面反馈",
+                "asset_keys": ["review_case_pack", "paper_trading_feedback"],
+                "reason": "再核对这些训练迹象是否已经反映到计划、执行或纸面交易反馈里，避免把纯研究噪音当成真实业务问题。",
+            },
+            {
+                "stage": "appendix_research",
+                "label": "最后看训练解释附录",
+                "asset_keys": [
+                    "rl_training_homogeneity",
+                    "rl_learning_fields_shadow_report",
+                    "score_return_calibration",
+                    "position_sizing_posterior",
+                    "paper_trading_last",
+                ],
+                "reason": "这些附录用于补细节和找线索，不直接决定是否放行或晋级。",
+            },
+        ],
+    },
+    {
+        "question": "最近到底在重复犯什么错？",
+        "read_first": ["review_case_pack", "review_memory", "strategy_quality"],
+        "then_read": ["promotion_evidence", "paper_trading_feedback"],
+        "appendix_keys": [
+            "paper_trading_last",
+            "rl_training_homogeneity",
+            "rl_learning_fields_shadow_report",
+        ],
+        "why_this_order": "先看统一案卷和长期记忆，再回头核对正式晋级证据与纸面反馈，最后才把训练附录当旁证。",
+        "explain_order": [
+            {
+                "stage": "cognitive_review",
+                "label": "先看案卷与长期记忆",
+                "asset_keys": ["review_case_pack", "review_memory", "strategy_quality"],
+                "reason": "要判断是不是重复犯错，最先要看统一案卷、长期记忆和最近窗口质量趋势。",
+            },
+            {
+                "stage": "formal_cross_check",
+                "label": "再看正式证据与纸面反馈",
+                "asset_keys": ["promotion_evidence", "paper_trading_feedback"],
+                "reason": "再确认这些错误是否已经影响正式晋级判断，或在更贴近真实执行的纸面链路里复现。",
+            },
+            {
+                "stage": "appendix_research",
+                "label": "最后看训练解释附录",
+                "asset_keys": ["paper_trading_last", "rl_training_homogeneity", "rl_learning_fields_shadow_report"],
+                "reason": "训练附录只作为补充旁证，帮助继续调研，不直接替代长期记忆结论。",
+            },
+        ],
+    },
+)
+
+_REDLINES = (
+    "该清单只是入口地图，不是正式交易事实，也不是第二套评估系统。",
+    "正式赚钱结论优先只认 offline_eval / promotion_evidence / weekly_governance_review。",
+    "训练解释资产只能帮助开发调参与研究，不得直接替代正式放行结论。",
+    "长期记忆主链固定为 facts -> review_case_pack -> review_memory / strategy_quality。",
+)
+
+_RECOMMENDED_COMMANDS: tuple[dict[str, str], ...] = (
+    {
+        "name": "build_evaluation_asset_manifest",
+        "purpose": "生成统一评价 / 解释 / 长期记忆入口地图。",
+        "command": 'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_evaluation_asset_manifest.py"',
+    },
+    {
+        "name": "show_rl_training_batch_summary",
+        "purpose": "快速查看训练批量结论与同质化摘要。",
+        "command": 'docker compose exec -T scheduler_iofast sh -lc "python tools/show_rl_training_batch_summary.py --auto-mode formal"',
+    },
+    {
+        "name": "build_cognitive_asset_manifest",
+        "purpose": "快速查看认知层正式财富入口。",
+        "command": 'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_cognitive_asset_manifest.py"',
+    },
+)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _try_read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _extract_as_of_date(payload: dict[str, Any] | None) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    case_meta = payload.get("case_meta")
+    if isinstance(case_meta, dict) and case_meta.get("as_of_date"):
+        return str(case_meta.get("as_of_date") or "")
+    review_request = payload.get("review_request")
+    if isinstance(review_request, dict) and review_request.get("as_of_date"):
+        return str(review_request.get("as_of_date") or "")
+    paper = payload.get("paper")
+    if isinstance(paper, dict) and paper.get("window_end"):
+        return str(paper.get("window_end") or "")
+    return str(
+        payload.get("as_of_date")
+        or payload.get("window_end")
+        or payload.get("batch_as_of_date")
+        or ""
+    )
+
+
+def _extract_case_pack_appendix_refs(review_case_pack: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(review_case_pack, dict):
+        return []
+    governance_summary = (
+        review_case_pack.get("governance_summary")
+        if isinstance(review_case_pack.get("governance_summary"), dict)
+        else {}
+    )
+    refs = (
+        governance_summary.get("analysis_appendix_references")
+        if isinstance(governance_summary.get("analysis_appendix_references"), list)
+        else []
+    )
+    out: list[dict[str, Any]] = []
+    for item in refs:
+        if not isinstance(item, dict):
+            continue
+        out.append(
+            {
+                "key": str(item.get("key") or ""),
+                "category": str(item.get("category") or ""),
+                "snapshot_path": str(item.get("snapshot_path") or ""),
+                "as_of_date": str(item.get("as_of_date") or ""),
+                "summary": str(item.get("summary") or ""),
+                "usage_boundary": str(item.get("usage_boundary") or ""),
+            }
+        )
+    return [item for item in out if item["key"]]
+
+
+def _build_question_guides(
+    *,
+    assets: list[dict[str, Any]],
+    review_case_pack_payload: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    assets_by_key = {
+        str(item.get("key") or ""): item
+        for item in assets
+        if isinstance(item, dict) and str(item.get("key") or "")
+    }
+    existing_assets_by_key = {
+        key: item
+        for key, item in assets_by_key.items()
+        if bool(item.get("exists"))
+    }
+    appendix_refs = _extract_case_pack_appendix_refs(review_case_pack_payload)
+    appendix_by_key = {str(item["key"]): item for item in appendix_refs}
+
+    guides: list[dict[str, Any]] = []
+    for spec in _QUESTION_GUIDES:
+        read_first = [key for key in spec.get("read_first") or [] if key in assets_by_key]
+        then_read = [key for key in spec.get("then_read") or [] if key in assets_by_key]
+        appendix_keys = [key for key in spec.get("appendix_keys") or [] if key in appendix_by_key]
+        explain_order_specs = spec.get("explain_order") or []
+        explain_order: list[dict[str, Any]] = []
+        for order_index, order_spec in enumerate(explain_order_specs, start=1):
+            if not isinstance(order_spec, dict):
+                continue
+            asset_keys = [
+                key
+                for key in order_spec.get("asset_keys") or []
+                if key in existing_assets_by_key or key in appendix_by_key
+            ]
+            if not asset_keys:
+                continue
+            explain_order.append(
+                {
+                    "step": order_index,
+                    "stage": str(order_spec.get("stage") or ""),
+                    "label": str(order_spec.get("label") or ""),
+                    "asset_keys": asset_keys,
+                    "reason": str(order_spec.get("reason") or ""),
+                }
+            )
+        guides.append(
+            {
+                "question": str(spec.get("question") or ""),
+                "read_first": read_first,
+                "then_read": then_read,
+                "why_this_order": str(spec.get("why_this_order") or ""),
+                "explain_order": explain_order,
+                "resolved_assets": [
+                    {
+                        "key": key,
+                        "snapshot_path": str((assets_by_key.get(key) or {}).get("snapshot_path") or ""),
+                        "category": str((assets_by_key.get(key) or {}).get("category") or ""),
+                        "summary": str((assets_by_key.get(key) or {}).get("summary") or ""),
+                    }
+                    for key in read_first + [key for key in then_read if key not in read_first]
+                ],
+                "case_pack_appendix_references": [appendix_by_key[key] for key in appendix_keys],
+            }
+        )
+    return guides
+
+
+def generate_evaluation_asset_manifest(
+    *,
+    input_root: str | Path = DEFAULT_INPUT_ROOT,
+    output_root: str | Path = DEFAULT_OUTPUT_ROOT,
+    write: bool = False,
+) -> dict[str, Any]:
+    input_root_path = Path(input_root)
+    output_root_path = Path(output_root)
+    out_last = output_root_path / "evaluation" / "evaluation_asset_manifest_last.json"
+    out_hist_dir = output_root_path / "evaluation" / "evaluation_asset_manifest_history"
+
+    assets: list[dict[str, Any]] = []
+    input_sources: dict[str, str | None] = {}
+    missing_required_assets: list[str] = []
+    resolved_as_of_date = ""
+    review_case_pack_payload: dict[str, Any] | None = None
+
+    for order, spec in enumerate(_ASSET_SPECS, start=1):
+        snapshot_path = input_root_path / spec["snapshot_path"]
+        payload = _try_read_json(snapshot_path)
+        exists = isinstance(payload, dict)
+        if str(spec["key"]) == "review_case_pack" and isinstance(payload, dict):
+            review_case_pack_payload = payload
+        as_of_date = _extract_as_of_date(payload)
+        if not resolved_as_of_date and as_of_date:
+            resolved_as_of_date = as_of_date
+        assets.append(
+            {
+                "key": spec["key"],
+                "read_order": order,
+                "category": spec["category"],
+                "required": bool(spec["required"]),
+                "exists": exists,
+                "snapshot_path": snapshot_path.as_posix(),
+                "summary": spec["summary"],
+                "as_of_date": as_of_date,
+            }
+        )
+        input_sources[str(spec["key"])] = snapshot_path.as_posix() if exists else None
+        if bool(spec["required"]) and not exists:
+            missing_required_assets.append(str(spec["key"]))
+
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _utc_now_iso(),
+        "status": "ok" if not missing_required_assets else "missing_required_assets",
+        "read_only": True,
+        "input_root": input_root_path.as_posix(),
+        "output_root": output_root_path.as_posix(),
+        "as_of_date": resolved_as_of_date,
+        "recommended_read_order": list(_READ_ORDER),
+        "missing_required_assets": missing_required_assets,
+        "input_sources": input_sources,
+        "assets": assets,
+        "question_guides": _build_question_guides(
+            assets=assets,
+            review_case_pack_payload=review_case_pack_payload,
+        ),
+        "recommended_commands": list(_RECOMMENDED_COMMANDS),
+        "redlines": list(_REDLINES),
+        "note": "该清单本身不是正式评估结论，只是帮助人和 AI 快速定位统一评价、训练解释与长期记忆入口。",
+    }
+
+    if write:
+        _safe_write_json(out_last, payload)
+        stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        _safe_write_json(out_hist_dir / f"{resolved_as_of_date or 'unknown'}__{stamp}.json", payload)
+    return payload
+
+
+__all__ = ["DEFAULT_INPUT_ROOT", "DEFAULT_OUTPUT_ROOT", "generate_evaluation_asset_manifest"]

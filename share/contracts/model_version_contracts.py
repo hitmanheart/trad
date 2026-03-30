@@ -33,6 +33,7 @@ STOCK_SELECTION_SUPERVISED_LABEL_VERSION = "label_v2_open_open_h5"
 RL_OBSERVATION_SCHEMA_VERSION_LEGACY = "d1_observation_v3"
 RL_OBSERVATION_SCHEMA_VERSION_FORMAL = "d1_observation_v4"
 RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR = "d1_observation_v5"
+RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE = "d1_observation_v6_market4_probe"
 
 MARKET_ENV_MODEL_FAMILY_VERSION = "market_env_kmeans_transformer_v1"
 MARKET_ENV_FEATURE_PROFILE_VERSION = "market_env_feature_profile_v1"
@@ -93,9 +94,11 @@ def get_rl_observation_version_contract() -> dict[str, Any]:
         "legacy_schema_version": RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
         "formal_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
         "stock_behavior_candidate_schema_version": RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR,
+        "market12_probe_candidate_schema_version": RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE,
         "notes": [
             "从 2026-03-25 起，旧正式 v3 作为历史兼容保留；当前正式主线重命名为 v4。",
             "当前最全 observation 版本是 v5（v4 + stock_behavior 5 维）；未完成正式验证前，它仍保留为 candidate。",
+            "v6_market4_probe 是 market12 四因子隔离实验口径，只允许用于 probe / regression / isolated formal，不得直接冒充正式赚钱主链。",
         ],
     }
 
@@ -213,6 +216,7 @@ __all__ = [
     "RL_OBSERVATION_SCHEMA_VERSION_LEGACY",
     "RL_OBSERVATION_SCHEMA_VERSION_FORMAL",
     "RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR",
+    "RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE",
     "MARKET_ENV_MODEL_FAMILY_VERSION",
     "MARKET_ENV_FEATURE_PROFILE_VERSION",
     "MARKET_ENV_MANIFEST_SCHEMA_VERSION",

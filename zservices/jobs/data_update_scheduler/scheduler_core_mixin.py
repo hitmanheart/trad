@@ -145,6 +145,9 @@ class DataUpdateSchedulerCoreMixin:
         def _execute_phase0_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_trading_policy_tuning_batch(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_weekly_governance_review(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_market_env_regime_similarity(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_trading_plan_briefing(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_review_case_pack(self, task: DataUpdateTask, trace_id: str) -> bool: ...
 
     def _init_executor(self, max_workers: int):
         from concurrent.futures import ThreadPoolExecutor
@@ -271,6 +274,15 @@ class DataUpdateSchedulerCoreMixin:
         # 周评审一键治理产物（facts-only, monitoring-only；不改变交易语义）
         handlers[DataUpdateTaskType.WEEKLY_GOVERNANCE_REVIEW] = _make_business_handler(
             self._execute_weekly_governance_review
+        )
+        handlers[DataUpdateTaskType.MARKET_ENV_REGIME_SIMILARITY] = _make_business_handler(
+            self._execute_market_env_regime_similarity
+        )
+        handlers[DataUpdateTaskType.TRADING_PLAN_BRIEFING] = _make_business_handler(
+            self._execute_trading_plan_briefing
+        )
+        handlers[DataUpdateTaskType.REVIEW_CASE_PACK] = _make_business_handler(
+            self._execute_review_case_pack
         )
 
         return handlers
@@ -691,6 +703,24 @@ class DataUpdateSchedulerCoreMixin:
             dependent_tasks=[],
         )
 
+        task_market_env_regime_similarity = DataUpdateTask(
+            task_id=f"{workflow_id}_market_env_regime_similarity",
+            task_type=DataUpdateTaskType.MARKET_ENV_REGIME_SIMILARITY,
+            priority=TaskPriority.NORMAL,
+            max_retries=1,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 21,
+                "step_name": "历史相似环境检索",
+                "estimated_duration_minutes": 1,
+                "as_of_date": datetime.date.today().isoformat(),
+                "index_symbol": "000001.SH",
+                "top_k": 5,
+            },
+            depends_on=[task_market_env_daily_facts.task_id],
+            dependent_tasks=[],
+        )
+
         # 任务3: 股票池更新（17:40）
         task_stock_pool = DataUpdateTask(
             task_id=f"{workflow_id}_stock_pool",
@@ -815,6 +845,23 @@ class DataUpdateSchedulerCoreMixin:
             dependent_tasks=[],
         )
 
+        task_trading_plan_brief = DataUpdateTask(
+            task_id=f"{workflow_id}_trading_plan_briefing",
+            task_type=DataUpdateTaskType.TRADING_PLAN_BRIEFING,
+            priority=TaskPriority.NORMAL,
+            max_retries=1,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 71,
+                "step_name": "每日交易简报",
+                "estimated_duration_minutes": 1,
+                "as_of_date": datetime.date.today().isoformat(),
+                "top_n": 3,
+            },
+            depends_on=[task_trader_plan.task_id],
+            dependent_tasks=[],
+        )
+
         # 任务8: D1/D2 证据链护栏（18:18, TRADER_PLAN_EXPORT 之后）
         task_d1d2_evidence_check = DataUpdateTask(
             task_id=f"{workflow_id}_d1d2_evidence_check",
@@ -860,12 +907,12 @@ class DataUpdateSchedulerCoreMixin:
 
         # 设置下游任务依赖（反向链接）
         task_data_collection.dependent_tasks = [task_market_env_daily_facts.task_id]
-        task_market_env_daily_facts.dependent_tasks = [task_stock_pool.task_id]
+        task_market_env_daily_facts.dependent_tasks = [task_stock_pool.task_id, task_market_env_regime_similarity.task_id]
         task_stock_pool.dependent_tasks = [task_fundamental.task_id]
         # 基本面分析完成后并行触发：对手盘验证（监控） + 智能选股（决策）
         task_fundamental.dependent_tasks = [task_opponent.task_id, task_selection.task_id]
         task_selection.dependent_tasks = [task_trader_plan.task_id]
-        task_trader_plan.dependent_tasks = [task_d1d2_evidence_check.task_id]
+        task_trader_plan.dependent_tasks = [task_d1d2_evidence_check.task_id, task_trading_plan_brief.task_id]
         task_d1d2_evidence_check.dependent_tasks = [task_signal.task_id]
 
         # 将起点任务添加到队列（其他任务由DAG自动触发）
@@ -877,22 +924,26 @@ class DataUpdateSchedulerCoreMixin:
                 self.pending_workflow_tasks = {}
 
             self.pending_workflow_tasks[task_market_env_daily_facts.task_id] = task_market_env_daily_facts
+            self.pending_workflow_tasks[task_market_env_regime_similarity.task_id] = task_market_env_regime_similarity
             self.pending_workflow_tasks[task_stock_pool.task_id] = task_stock_pool
             self.pending_workflow_tasks[task_fundamental.task_id] = task_fundamental
             self.pending_workflow_tasks[task_opponent.task_id] = task_opponent
             self.pending_workflow_tasks[task_selection.task_id] = task_selection
             self.pending_workflow_tasks[task_trader_plan.task_id] = task_trader_plan
+            self.pending_workflow_tasks[task_trading_plan_brief.task_id] = task_trading_plan_brief
             self.pending_workflow_tasks[task_d1d2_evidence_check.task_id] = task_d1d2_evidence_check
             self.pending_workflow_tasks[task_signal.task_id] = task_signal
 
         logger.info(f"每日工作流已创建: {workflow_id}")
         logger.info("  - 任务1: 数据采集（起点）")
         logger.info("  - 任务2: 市场环境日级缓存刷新 [依赖: 数据采集]")
+        logger.info("  - 任务2.1: 历史相似环境检索 [依赖: 市场环境日级缓存刷新]")
         logger.info("  - 任务3: 股票池更新 [依赖: 市场环境日级缓存刷新]")
         logger.info("  - 任务4: 基本面分析 [依赖: 股票池更新]")
         logger.info("  - 任务5: 对手盘分析 [依赖: 基本面分析]")
         logger.info("  - 任务6: 智能选股 [依赖: 基本面分析]（与对手盘分析并行）")
         logger.info("  - 任务7: Trader计划导出 [依赖: 智能选股]")
+        logger.info("  - 任务7.1: 每日交易简报 [依赖: Trader计划导出]")
         logger.info("  - 任务8: D1/D2证据链护栏 [依赖: Trader计划导出]")
         logger.info("  - 任务9: 信号导出(基于计划) [依赖: D1/D2证据链护栏]")
         logger.info("=" * 60)

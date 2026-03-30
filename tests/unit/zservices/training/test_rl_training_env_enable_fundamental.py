@@ -7,6 +7,7 @@ import pandas as pd
 
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE,
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR,
 )
 
@@ -377,3 +378,29 @@ def test_trading_env_feature_contract_includes_stock_behavior_when_enabled() -> 
     assert contract["feature_group_counts"]["stock_behavior"] == len(D1_STOCK_BEHAVIOR_FEATURE_NAMES)
     assert contract["feature_groups"]["stock_behavior"] == list(D1_STOCK_BEHAVIOR_FEATURE_NAMES)
     assert contract["enable_stock_behavior_features"] is True
+
+
+def test_trading_env_feature_contract_includes_market12_probe_when_enabled() -> None:
+    from strategies.ai_traders.trader_stable import (
+        D1_MARKET_ENV_PROBE_FEATURE_NAMES,
+        build_trading_env_feature_set_id,
+        build_trading_env_observation_contract,
+    )
+
+    contract = build_trading_env_observation_contract(
+        enable_sector_features=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+        enable_market_env_probe_features=True,
+    )
+
+    assert build_trading_env_feature_set_id(
+        enable_sector_features=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+        enable_market_env_probe_features=True,
+    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE}__tech21__fund0__sector14__cyq4__market6__marketprobe4__portfolio5"
+    assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE
+    assert contract["feature_group_counts"]["market_env_probe"] == len(D1_MARKET_ENV_PROBE_FEATURE_NAMES)
+    assert contract["feature_groups"]["market_env_probe"] == list(D1_MARKET_ENV_PROBE_FEATURE_NAMES)
+    assert contract["enable_market_env_probe_features"] is True

@@ -27,6 +27,9 @@
   - `scheduler_training_mixin_trading_plan_offline_eval.py`
   - `scheduler_training_mixin_trade_gate_offline_compare.py`
 
+- Cognitive layer（facts-only / read-only）
+  - `scheduler_training_mixin_cognitive.py`
+
 ## 依赖方向与禁止事项（强约束）
 
 - 对外稳定入口（唯一）：`zservices/jobs/data_update_scheduler/scheduler_training_mixin.py`

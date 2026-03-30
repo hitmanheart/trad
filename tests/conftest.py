@@ -7,6 +7,7 @@ import asyncio
 import logging
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import warnings
@@ -30,6 +31,36 @@ try:
     (PROJECT_ROOT / "reports" / "coverage").mkdir(parents=True, exist_ok=True)
 except Exception:
     pass
+
+
+def _cleanup_invalid_coverage_fragments() -> None:
+    """清理已损坏的 coverage 临时分片，避免 pytest-cov 在收尾阶段因空文件炸掉。
+
+    仅处理 `reports/coverage/.coverage.*` 这类临时分片：
+    - 0 字节文件：判定为中断残留，直接删除；
+    - 非 0 字节但不是有效 sqlite：判定为损坏分片，直接删除。
+
+    不触碰主文件 `reports/coverage/.coverage`，避免误删正式覆盖率总账。
+    """
+    coverage_dir = PROJECT_ROOT / "reports" / "coverage"
+    for path in coverage_dir.glob(".coverage.*"):
+        try:
+            if not path.is_file():
+                continue
+            if path.stat().st_size == 0:
+                path.unlink(missing_ok=True)
+                continue
+            with sqlite3.connect(path) as conn:
+                row = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='file'"
+                ).fetchone()
+            if row is None:
+                path.unlink(missing_ok=True)
+        except Exception:
+            try:
+                path.unlink(missing_ok=True)
+            except Exception:
+                pass
 
 # Default test data root (disposable, non-SSOT).
 #
@@ -161,6 +192,8 @@ TEST_CONFIG = {
 
 def pytest_configure(config: pytest.Config) -> None:
     """Register markers并统一告警过滤（测试层降噪，不影响生产逻辑）"""
+    _cleanup_invalid_coverage_fragments()
+
     for marker in (
         "unit: marks tests as unit tests",
         "integration: marks tests as integration tests",

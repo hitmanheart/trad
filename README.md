@@ -21,7 +21,7 @@
     - `LGBM` 自动晋级主门禁口径：优先看最近 `8` 周上下文；跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须给出 UI 告知。人话：重点是让模型跟上当下市场，而不是被很长历史窗口绑死。
     - `stock_selection_moe_weekly_compare_service` 的 `12` 个月 compare 现在只保留为研究/临时工具，不再作为 `LGBM` 正式自动晋级主门禁。人话：长窗对照还能拿来研究，但不会阻止这周的新模型进入正式链路。
     - `LGBM` 正式训练 runner：当前默认用 `scheduler`；推荐命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/train_stock_selection_lgbm_ranker_ssot_p0.py --as-of-date <YYYY-MM-DD>"`。人话：这条训练主链会先补 `stock_behavior` 派生文件，当前需要一个“既有 `lightgbm`、又能写派生层”的容器。
-    - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`当前正式=d1_observation_v4`、`股性最全候选=d1_observation_v5`
+    - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`当前正式=d1_observation_v4`、`股性最全候选=d1_observation_v5`、`market12_probe 候选=d1_observation_v6_market4_probe`
     - `market_env` 当前正式语义族：`market_env_kmeans_transformer_v1 / market_env_feature_profile_v1 / market_env_training_manifest_v1`
     - `sector_env` 当前正式语义族：`sector_env_calibration_v1 / sector_summary_features_v1 / sector_env_training_manifest_v1`
     - 升级纪律：任何模型版本号变更，必须同步更新 `share/contracts/model_version_contracts.py`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、对应 README/脚本/测试。人话：以后先改“总说明书”，再改训练代码，避免又拿旧模型冒充新模型。
@@ -32,6 +32,7 @@
       - `stock_behavior`：原始 `stock_daily` 足够；正式口径改为“日常随 `stock_price` 更新当日股性 + 周六周训前补最近窗口缺口”，不再要求每周重跑全历史。
       - `sector` 热度/资金流：`ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths` 当前本地历史缺口很大，因此先按 `candidate/partial` 管理，不直接阻断正式主链训练。
   - 当前 RL 主线入口（重要）：`fix-rl-3.md`、`fix-rl-4.md`
+  - 当前 `market12 -> RL/选股 probe` 主线（重要）：`fix-rl-6.md`
   - 当前 ML/LGBM + 股性输入主线（重要）：`fix-ml-1.md`
   - 当前 LGBM 第二阶段优化设计（重要）：`fix-lgbm-2.md`
   - 当前 RL 角色契约与去同质化设计（重要）：`docs/howto/rl_role_contracts_and_style_divergence.md`
@@ -145,18 +146,58 @@
   - 数据下载（SSOT）：`zservices/data/download_facade.py`（对外 facade）→ `zservices/data/unified_download_service.py`（组合层）→ `zservices/data/core/unified_download_core.py`（Core）
     - 历史 shim：`zservices/data/data_download_service_impl.py` 已删除，禁止引用。
 
-## 2.0) 计划中的只读认知层扩展（未实现，先写正式口径）
+## 2.0) 已实现的只读认知层扩展（正式口径）
 
 - 我们想做什么（目标）
-  - 后续在不改正式交易主链的前提下，补 3 类只读产物：
+  - 当前已经在不改正式交易主链的前提下，落地 5 类只读产物：
     - `runtime_data/market_env_regime_similarity_last.json`
     - `runtime_data/trading_plan_brief_last.json`
     - `runtime_data/review/review_case_pack_last.json`
-  - 若后续再上云端增强，也只能额外写：
-    - `runtime_data/review/cloud_review_last.json`
-  - 若后续补长期记忆，也只允许走只读认知层：
     - `runtime_data/review/review_memory_last.json`
     - `runtime_data/review/strategy_quality_last.json`
+  - 若后续再上云端增强，也只能额外写：
+    - `runtime_data/review/cloud_review_last.json`
+
+- 认知资产固定目录（很重要）
+  - 正式财富根目录：`runtime_data/`
+    - 人话：这里存的是后续真正要反复复盘、反复引用的正式认知资产
+  - 正式复盘资产目录：`runtime_data/review/`
+    - 固定资产：
+      - `runtime_data/review/review_case_pack_last.json`
+      - `runtime_data/review/review_case_pack_history/*.json`
+      - `runtime_data/review/review_memory_last.json`
+      - `runtime_data/review/review_memory_history/*.json`
+      - `runtime_data/review/strategy_quality_last.json`
+      - `runtime_data/review/strategy_quality_history/*.json`
+      - `runtime_data/review/cloud_review_last.json`
+      - `runtime_data/review/cloud_review_history/*.json`
+    - 人话：凡是“这次发生了什么、最近老错什么、AI 只读归因怎么看”，以后统一都先来这里找
+  - 正式日级认知资产：
+    - `runtime_data/market_env_regime_similarity_last.json`
+    - `runtime_data/trading_plan_brief_last.json`
+    - 人话：这两份更偏“今天像谁、明天怎么打”的日级只读摘要
+  - 测试态镜像根目录：`runtime_data/test/`
+    - 固定规则：目录结构必须尽量镜像正式目录
+    - 示例：
+      - `runtime_data/test/review/review_case_pack_last.json`
+      - `runtime_data/test/review/review_memory_last.json`
+      - `runtime_data/test/review/strategy_quality_last.json`
+      - `runtime_data/test/review/cloud_review_payload_last.json`
+      - `runtime_data/test/review/cloud_review_last.json`
+    - 人话：这层只给 smoke、临时验证、新窗口分析准备输入，不能冒充正式财富
+
+- 认知资产命名纪律（固定，不要乱改）
+  - `*_last.json`
+    - 人话：当前最新正式快照；新窗口 AI 默认先读它
+  - `*_history/*.json`
+    - 人话：历史快照；用于回放、对账、追查某一天到底发生了什么
+  - 文件名保持业务语义直白，不要再发明同义别名
+    - `review_case_pack` = 统一复盘案卷
+    - `review_memory` = 长期记忆摘要
+    - `strategy_quality` = 最近窗口错误趋势
+    - `cloud_review` = 云端只读归因
+    - `market_env_regime_similarity` = 今日像哪种历史盘面
+    - `trading_plan_brief` = 明天怎么打的结构化简报
 
 - 为什么要做（贴近炒股赚钱）
   - 直接收益不是“再造一套交易系统”，而是把现有 `plan / offline_eval / promotion_evidence / market_env` 这些正式事实，更快收口成“明天怎么打、这次为什么对错”的可读结果。
@@ -167,21 +208,96 @@
   - 每个新增产物都必须遵守 `*_last.json + history/`。
   - 测试环境若写运行时文件，必须写入 `runtime_data/test/*`，禁止覆盖正式 `runtime_data/*_last.json`。
   - 历史回放/纸面交易若参与经验积累，只能用于加速发现 lesson / pattern 候选，不能自动改正式交易配置。
+  - `P1` 若展示长期记忆提醒，字段名固定为 `active_experience_warnings`（人话：开盘前最该先看到的经验提醒），且只能读取 `review_memory / strategy_quality`，不能自行重算经验结论。
+  - 当前正式落地位置：
+    - `P0`：daily workflow 的 `market_env_daily_facts` 之后生成 `market_env_regime_similarity`
+    - `P1`：`TRADER_PLAN_EXPORT` 之后生成 `trading_plan_brief`
+    - `P2`：`TRADING_PLAN_OFFLINE_EVAL` 之后生成 `review_case_pack`
+    - `P4`：`review_case_pack` 之后生成 `review_memory / strategy_quality`，并回挂到 `P1.active_experience_warnings`
 
-- 当前实现边界（防脑裂）
+  - 当前实现边界（防脑裂）
   - `runtime_data/market_env_daily_facts_last.json` 是 pointer 文件；真实逐日明细要从 `files_by_index_symbol.*.path` 指向的 CSV 读取。
+  - `runtime_data/market_env_daily_facts/*.csv` 现已额外落盘 MarketEnv 模型真实 `12` 维特征，供 `P0` 复用；禁止另算第二套相似环境特征。
   - `trading_plan_default.json` / `trading_plan_governed_default.json` 的真实订单列表在 `trading_plan.orders`；`signals` 是并列证据字段，不是订单列表。
   - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 的 trader 主数据字段是 `stock_selection_by_trader`，后续实现不要再发明第二套字段名。
+  - `review_case_pack` 是后续长期记忆唯一上游；`real / paper / backfill / replay` 禁止绕过它直接写 `review_memory / strategy_quality`。
+  - `review_memory / strategy_quality` 当前定位是“提醒与统计”，不是“自动改策略参数”；任何正式行为变更仍必须走人工确认或发布级变更。
+  - Stage 3 默认不启动；当前只保留 `P1b / P3` 的契约、CLI 与显示边界，不进入真正实现或触网。
+  - 当前已落地的轻量长期记忆：`review_memory / strategy_quality`；更重的 `pattern memory / 自动经验写回 / 自动改参` 当前不进实施。
+  - 当前正式允许的经验落地位置，只允许进入 `experience_warnings` 提醒，不允许自动改计划、自动改参数、自动改 trader 配置。
+  - `P4` 的正式定位是决策支持，不是自动调参（人话：给人和 AI 更多线索，不替你自动改策略）。
+  - 当前允许的 `P4-lite` 只读增强，只能长在 `review_memory.pattern_memory[*]` 内部；正式允许新增字段：
+    - `first_hit_date`
+    - `real_hit_count`
+    - `paper_hit_count`
+    - `research_hit_count`
+    - `evidence_strength`
+    - `promotion_status`
+  - 上述字段的人话含义：
+    - `first_hit_date` = 这类问题第一次出现的日期
+    - `real_hit_count / paper_hit_count / research_hit_count` = 真实 / 纸面 / 历史回放研究样本各命中过几次
+    - `evidence_strength` = 当前证据强度，只允许：`research_only | paper_supported | real_supported`
+    - `promotion_status` = 当前经验成熟度，只允许：`candidate | paper_validated | real_validated | promoted_warning`
+  - `promotion_status` 只允许作为人和 AI 的提醒依据，不允许自动改 `trading_plan`、自动改参数、自动改 trader 配置。
+  - 后续若继续扩长期记忆，统一遵守“双维解释”：
+    - `source_lane`（人话：证据强弱来自哪里）固定为：`real | paper | backfill | replay`
+    - `experience_origin`（人话：经验最先从哪个业务环节冒出来）推荐固定为：
+      - `plan_generation`
+      - `offline_eval`
+      - `paper_feedback`
+      - `review`
+      - `rl_training`
+      - `cloud_review`
+      - `human_review`
+  - 统一主链固定为：`facts -> review_case_pack -> review_memory / strategy_quality`
+  - `paper_trading_last.json`、`paper_trading_feedback_last.json`、RL 训练摘要、云端归因结果都可以作为上游线索或证据，但不能各自长成平行长期记忆出口。
+  - 任一经验若没有时间窗口、来源 lane、上游事实路径，就只能当临时线索，不能冒充正式长期记忆。
+  - 若要统一查看“正式赚钱结论 / 训练解释资产 / 长期记忆入口地图”，统一入口为：
+    - `tools/diagnostics/build_evaluation_asset_manifest.py`
+    - 输出：`runtime_data/test/evaluation/evaluation_asset_manifest_last.json`
+  - 该入口只负责索引和阅读顺序，不重算任何指标，不新增第二套评估事实。
+  - 若后续需要把训练解释资产挂到统一案卷，只允许作为 `governance_summary.analysis_appendix_references` 这类只读引用附录存在，不得改写正式复盘结论。
+  - 若未来要启动 `P1b / P3`，必须在主链稳定后由用户再次明确确认；且云端或 LLM 不可用时不影响主链。
+
+- 当前 3 个产物的最小消费顺序
+  - `market_env_regime_similarity_last.json`
+    - 看今天更像历史哪些天
+    - 看相似环境下当时的 `market_environment / risk / trend`
+  - `trading_plan_brief_last.json`
+    - 看明天主打哪类 trader
+    - 看 1–3 个重点票、订单摘要、当前风险边界
+    - 看 `active_experience_warnings` 是否提示“这类错最近在重复发生”
+  - `review_case_pack_last.json`
+    - 看这次计划、离线评估、晋升证据、paper 反馈、治理摘要是否指向同一个结论
+  - `review_memory_last.json / strategy_quality_last.json`
+    - 看哪些 lesson 在反复出现
+    - 看最近窗口最该优先修的错误类型
 
 - 人和 AI 的使用方式（先定口径，后续照此实现）
   - 人看 UI 的顺序：
     - 开盘前先看简报页
     - 有疑问再看交易计划页
-    - 收盘后看复盘归因页
+    - 收盘后看复盘归因页（当前最小落地已接到晋升审核/复盘读板入口，可集中看 `review_case_pack / review_memory / strategy_quality`）
   - AI 做分析的顺序：
     - 先读 `review_case_pack_last.json`
     - 再读 `review_memory_last.json`
     - 再读 `strategy_quality_last.json`
+    - 若要补“第二天怎么打”的上下文，再读 `trading_plan_brief_last.json`
+    - 若要补“今天像历史哪种盘面”的上下文，再读 `market_env_regime_similarity_last.json`
+  - 云端 AI 的推荐输入（当前口径）
+    - 必带：`review_case_pack_last.json + review_memory_last.json + strategy_quality_last.json`
+    - 推荐加：`trading_plan_brief_last.json + market_env_regime_similarity_last.json`
+    - 现在还不应直接把这些结果写回正式计划、晋级结论或参数配置；当前只允许做只读分析与建议
+    - 若只是先准备一份稳定输入给云端 AI / 新窗口，不触网也能先用：
+      - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_cloud_review_payload.py"`
+    - 上面这条命令默认：
+      - 读取正式 `runtime_data/*`
+      - 写入 `runtime_data/test/review/cloud_review_payload_last.json`
+      - 复用 `config/prompts/cloud_review_reasoning_v1.json` 生成稳定提示词契约
+      - 不需要 `OPENAI_API_KEY`
+    - 审计 / 费用控制：
+      - 当前项目内不内建这两层
+      - 边界前提：由外部系统负责控制；本项目只负责准备稳定事实与提示词契约
   - 回测 / 纸面交易如何参与积累：
     - `backfill/replay`：加速发现经验候选
     - `paper`：验证经验是否更接近真实执行
@@ -189,6 +305,140 @@
   - 强约束：
     - `backfill/replay` 经验只能当“研究候选”
     - 不能直接自动改正式交易配置或正式计划行为
+    - 当前正式主链只允许把经验显示为 `experience_warnings` 提醒，不能自动写回参数或交易动作
+  - 临时认知层验证统一入口（推荐）
+    - 命令：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/cognitive_review_smoke.py --as-of-date 2026-03-03"`
+    - 默认行为：只读取正式 SSOT（单一事实源，人话：正式唯一事实来源），但只写 `runtime_data/test/*`
+    - 适用场景：新 AI / 新窗口想快速看“复盘案卷 + 长期记忆 + 质量趋势 + 可选简报”，又不想污染你平时看的正式 latest
+    - 正式链路仍以 scheduler 产物为准；这个脚本只是安全外壳，不是第二套主链
+  - 认知资产固定清单入口（推荐）
+    - 命令：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_cognitive_asset_manifest.py"`
+    - 输出位置：`runtime_data/test/review/cognitive_asset_manifest_last.json`
+    - 适用场景：新 AI / 新窗口先快速知道“该读哪些正式财富、当前缺哪份资产、哪些只是测试态”
+    - 强约束：它只是索引清单，不是正式交易事实，不得冒充正式财富
+  - 统一评价 / 解释 / 长期记忆入口地图（推荐）
+    - 命令：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_evaluation_asset_manifest.py"`
+    - 输出位置：`runtime_data/test/evaluation/evaluation_asset_manifest_last.json`
+    - 适用场景：新 AI / 新窗口先知道“正式赚钱证据看哪几份、训练解释看哪几份、长期记忆看哪几份”
+    - 强约束：它只是索引清单，不重算任何指标，不新增第二套评估事实
+    - 当前增强：问题卡片已可继续指向 `review_case_pack.governance_summary.analysis_appendix_references`
+    - 当前增强：问题卡片已补“先看什么 / 再看什么 / 为什么这样看”的阅读顺序说明，避免把训练研究线索误当正式赚钱结论
+  - 云端 AI 输入打包入口（推荐）
+    - 命令：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_cloud_review_payload.py"`
+    - 适用场景：准备把本地正式事实交给云端 AI，或给新窗口 AI 一次性提供稳定上下文
+    - 输出位置：`runtime_data/test/review/cloud_review_payload_last.json`
+    - 强约束：它只是“打包事实 + 提示词契约”，不是“调用云端服务”；不应伪装成正式调度任务
+  - 云端桥接协议（推荐）
+    - 项目内固定职责：
+      - 只负责生成 `runtime_data/test/review/cloud_review_payload_last.json`
+      - 只负责验收外部返回结果并安全落盘
+    - 项目外桥接层固定职责：
+      - 读取 `cloud_review_payload_last.json`
+      - 调用云端 AI
+      - 返回结构化 JSON 给 `materialize_cloud_review_result.py`
+    - 桥接层实现不限定 API / CLI
+      - 人话：以后可以接正式 API，也可以接 `codex exec` / `claude -p` 这类非交互 CLI，只要最终满足同一份输入输出契约
+    - 强约束：
+      - 项目正式契约不依赖人工登录终端
+      - 若未来采用 CLI 桥接，也应由项目外 worker / 外部系统承接，不把交互式登录细节写进正式 scheduler 主链
+      - 当前项目内不内建审计 / 费用控制，继续由外部系统负责
+      - Stage 3 默认不启动；只有你再次明确确认，才允许把 `P3` 从“本地壳层”推进到真正触网
+  - 云端结果本地验收入口（推荐）
+    - 命令：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/materialize_cloud_review_result.py --response-json /tmp/cloud_review_response.json --payload-json runtime_data/test/review/cloud_review_payload_last.json"`
+    - 适用场景：外部系统已经给出云端 AI 结果，本项目只负责验收格式和安全落盘
+    - 输出位置：`runtime_data/test/review/cloud_review_last.json`
+    - 验收重点：
+      - `primary_cause` 必须完整
+      - `attribution_breakdown` 权重和必须等于 `1.0`
+      - `guard_grade` 只能是 `A/B/C`
+      - `read_only` 必须为 `true`
+    - 当前定位：
+      - 只读建议
+      - 云端或 LLM 不可用时不影响主链
+      - 不得长成第二套 SSOT（单一事实源，人话：第二套正式事实链）
+
+## 2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）
+
+- 我们想做什么（目标）
+  - 让任何新人或新开窗口的 AI，一上来就知道先看什么、先跑什么、哪些结论最值得信。
+- 为什么要做（贴近炒股赚钱）
+  - 如果一开始看错文件、跑错命令、把临时结果当正式事实，就会浪费大量时间，甚至把“该修哪里”的判断带偏，直接拖慢赚钱能力提升。
+- 做完如何判断有没有用（验收）
+  - 新人只按下面顺序操作，就能在 5 分钟内说清：这次为什么没赚钱、重复错误是什么、云端只读归因怎么看、下一步先改哪里。
+
+- 固定先读（不要跳步）
+  - 第 1 个：`README.md`
+  - 第 2 个：`docs/architecture/PROJECT_CONTRACTS.md`
+  - 第 3 个：`fix-new-3.md`
+
+- 固定先看 4 份事实
+  - 第 1 份：`runtime_data/review/review_case_pack_last.json`
+    - 人话：先看“这次到底发生了什么”
+  - 第 2 份：`runtime_data/review/review_memory_last.json`
+    - 人话：再看“是不是最近老在犯同一种错”
+    - 长期记忆最值得先看的字段：
+      - `pattern_memory[*].first_hit_date`：这类问题第一次出现是什么时候
+      - `pattern_memory[*].real_hit_count / paper_hit_count / research_hit_count`：真实 / 纸面 / 历史研究样本各命中过几次
+      - `pattern_memory[*].evidence_strength`：当前证据强度，固定只允许 `research_only | paper_supported | real_supported`
+      - `pattern_memory[*].promotion_status`：当前成熟度，固定只允许 `candidate | paper_validated | real_validated | promoted_warning`
+    - 固定解释顺序：
+      - 先看是不是 `real_supported`
+      - 再看有没有 `paper_supported`
+      - 最后才把 `research_only` 当研究候选
+  - 第 3 份：`runtime_data/review/strategy_quality_last.json`
+    - 人话：再看“最近窗口最该优先修什么”
+  - 第 4 份：`runtime_data/review/cloud_review_last.json`
+    - 人话：最后看“云端只读归因把主因和建议怎么排序”
+
+- 固定补充上下文（需要时再看）
+  - `runtime_data/trading_plan_brief_last.json`
+    - 人话：看“第二天怎么打”
+  - `runtime_data/market_env_regime_similarity_last.json`
+    - 人话：看“今天像历史哪种盘面”
+
+- 新开窗口固定访问方式（防止 AI 找错）
+  - 先看正式财富：
+    - `runtime_data/review/review_case_pack_last.json`
+    - `runtime_data/review/review_memory_last.json`
+    - `runtime_data/review/strategy_quality_last.json`
+    - `runtime_data/review/cloud_review_last.json`
+  - 再补日级上下文：
+    - `runtime_data/trading_plan_brief_last.json`
+    - `runtime_data/market_env_regime_similarity_last.json`
+  - 若只是临时验证 / 新窗口试分析：
+    - 只看 `runtime_data/test/*`
+    - 禁止把 `runtime_data/test/*` 当正式财富
+  - 若需要追旧样本：
+    - 优先去对应 `*_history/*.json`
+    - 不要自己在别的目录新存“备份版”“最终版”“最新版2”这类歧义文件
+
+- 固定命令顺序（默认安全）
+  - 第 1 步：若要快速补齐认知层测试态产物
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/cognitive_review_smoke.py --skip-regime"`
+  - 第 2 步：若要先给人或 AI 一份固定资产目录索引
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_cognitive_asset_manifest.py"`
+    - 先读输出：`runtime_data/test/review/cognitive_asset_manifest_last.json`
+    - 人话：先让新人或 AI 知道正式财富是否存在、该优先读哪几份、缺的是哪一份
+  - 第 3 步：若要给云端 AI / 新窗口准备稳定输入
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_cloud_review_payload.py --input-root runtime_data/test"`
+  - 第 4 步：若外部系统已返回云端结果
+    - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/materialize_cloud_review_result.py --response-json /tmp/cloud_review_response.json --payload-json runtime_data/test/review/cloud_review_payload_last.json"`
+  - 第 5 步：若只是验证三张页面的认知层显示有没有被改坏（推荐小改动先用）
+    - `docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_conftest_coverage_fragment_guard.py tests/unit/test_trading_plan_page_cognitive_readout.py tests/unit/test_system_overview_cognitive_readout.py tests/unit/test_promotion_review_cognitive_readout.py"`
+    - 人话：这是“交易计划页 / 系统总览页 / 晋升审核页”的最小稳定验收，不跑覆盖率总账，速度更快，也更不容易被历史 coverage 残留拖住。
+
+- 固定判断顺序（最重要）
+  - 先信本地正式事实：`review_case_pack / review_memory / strategy_quality`
+  - 再看云端只读归因：`cloud_review_last.json`
+  - 若云端结论和本地事实冲突：
+    - 以本地正式事实为准
+    - 把云端结论当“候选分析”，不是正式裁决
+
+  - 固定红线
+  - `runtime_data/test/*` 里的产物不能冒充正式最新结果
+  - `cloud_review_last.json` 只能帮助分析，不自动改正式计划/晋级/参数
+  - 若某条结论只来自 `backfill/replay`，只能当研究候选，不能直接上线
+  - 云端桥接层实现不限定 API / CLI，但项目内固定只认 `payload -> 结构化结果 -> 本地验收落盘` 这条链
 
 ## 2.1) `fix-RL-1` / `fix-rl-2` 历史归档提醒（重要）
 
@@ -791,6 +1041,12 @@
   - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
 - pytest（全量）
   - `docker compose exec -T app sh -lc "cd /app && pytest -q"`
+- pytest（子集快速验收，推荐小改动先用）
+  - 直接命令：`docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_conftest_coverage_fragment_guard.py tests/unit/test_trading_plan_page_cognitive_readout.py tests/unit/test_system_overview_cognitive_readout.py tests/unit/test_promotion_review_cognitive_readout.py"`
+  - 可选别名：若环境里装了 `make`，也可用 `make unit-fast TESTS='tests/unit/test_conftest_coverage_fragment_guard.py tests/unit/test_trading_plan_page_cognitive_readout.py tests/unit/test_system_overview_cognitive_readout.py tests/unit/test_promotion_review_cognitive_readout.py'`
+  - 人话说明：这条命令仍在 Docker 容器里跑正式 pytest，只是对“小批量子集验证”关闭覆盖率总账，避免被 `reports/coverage/.coverage*` 收尾拖慢或卡住。
+  - 适用场景：交易计划页 / 系统总览 / 晋升审核页的页面文案、契约 helper、局部服务的小步修改验证。
+  - 不适用场景：全量质量闸门、覆盖率基线验收、CI 级总体验收。
 - 周末证据链快速自检（facts-only；用于验证 offline_eval → promotion_evidence → paper lane 建议链路）
   - `docker compose exec -T app sh -lc "cd /app && python tools/run_weekend_offline_eval_once.py"`
 - 如何确认“分批执行器（rebalance_scheduler）”真的在工作（不要靠猜）

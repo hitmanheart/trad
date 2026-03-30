@@ -28,6 +28,13 @@ MARKET_ENV_MODEL_FEATURE_NAMES: tuple[str, ...] = (
     "price_volume_correlation",
 )
 
+MARKET_ENV_PROBE_FEATURE_NAMES: tuple[str, ...] = (
+    "volume_ratio",
+    "volatility_percentile",
+    "volatility_trend",
+    "volume_trend",
+)
+
 
 def normalize_market_env_feature_profile(raw: Any) -> str:
     _ = raw
@@ -37,6 +44,11 @@ def normalize_market_env_feature_profile(raw: Any) -> str:
 def get_market_env_model_feature_names(*, profile: str | None = None) -> tuple[str, ...]:
     _ = profile
     return tuple(MARKET_ENV_MODEL_FEATURE_NAMES)
+
+
+def get_market_env_probe_feature_names(*, profile: str | None = None) -> tuple[str, ...]:
+    _ = profile
+    return tuple(MARKET_ENV_PROBE_FEATURE_NAMES)
 
 
 def _coerce_float(value: Any) -> float:

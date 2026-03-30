@@ -198,6 +198,179 @@ def _load_sector_env_calibration_snapshot() -> dict[str, Any] | None:
     return obj if isinstance(obj, dict) else None
 
 
+def _load_review_artifact_snapshot(
+    *,
+    file_name: str,
+    history_dir_name: str,
+    as_of_date: str | None = None,
+) -> dict[str, Any] | None:
+    review_root = Path("runtime_data") / "review"
+    if as_of_date:
+        hist_dir = review_root / history_dir_name
+        candidates = sorted(hist_dir.glob(f"{str(as_of_date)}__*.json")) if hist_dir.exists() else []
+        if candidates:
+            latest = candidates[-1]
+            obj = _try_read_json_dict(latest)
+            if isinstance(obj, dict):
+                obj["_snapshot_path"] = str(latest.as_posix())
+                return obj
+    path = review_root / file_name
+    obj = _try_read_json_dict(path)
+    if isinstance(obj, dict):
+        obj["_snapshot_path"] = str(path.as_posix())
+    return obj if isinstance(obj, dict) else None
+
+
+def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+    return _load_review_artifact_snapshot(
+        file_name="review_memory_last.json",
+        history_dir_name="review_memory_history",
+        as_of_date=as_of_date,
+    )
+
+
+def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+    return _load_review_artifact_snapshot(
+        file_name="strategy_quality_last.json",
+        history_dir_name="strategy_quality_history",
+        as_of_date=as_of_date,
+    )
+
+
+def _load_cloud_review_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+    return _load_review_artifact_snapshot(
+        file_name="cloud_review_last.json",
+        history_dir_name="cloud_review_history",
+        as_of_date=as_of_date,
+    )
+
+
+def _build_cognitive_readout_summary(
+    *,
+    review_memory: dict[str, Any] | None,
+    strategy_quality: dict[str, Any] | None,
+    cloud_review: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    warnings = (
+        list(review_memory.get("active_experience_warnings") or [])[:3]
+        if isinstance(review_memory, dict)
+        else []
+    )
+    quality_summary = (
+        strategy_quality.get("summary")
+        if isinstance(strategy_quality, dict) and isinstance(strategy_quality.get("summary"), dict)
+        else {}
+    )
+    memory_summary = (
+        review_memory.get("summary")
+        if isinstance(review_memory, dict) and isinstance(review_memory.get("summary"), dict)
+        else {}
+    )
+    primary_cause = (
+        cloud_review.get("primary_cause")
+        if isinstance(cloud_review, dict) and isinstance(cloud_review.get("primary_cause"), dict)
+        else {}
+    )
+    return {
+        "warning_count": int(len(warnings)),
+        "warnings": warnings,
+        "case_count": int(quality_summary.get("case_count") or 0),
+        "issue_type_count": int(quality_summary.get("issue_type_count") or 0),
+        "primary_focus_code": str(quality_summary.get("primary_focus_code") or ""),
+        "primary_focus_summary": str(quality_summary.get("primary_focus_summary") or ""),
+        "source_lane_priority_order": (
+            list(memory_summary.get("source_lane_priority_order") or [])
+            if isinstance(memory_summary.get("source_lane_priority_order"), list)
+            else list(quality_summary.get("source_lane_priority_order") or [])
+        ),
+        "cloud_guard_grade": str(cloud_review.get("guard_grade") or "") if isinstance(cloud_review, dict) else "",
+        "cloud_primary_cause_code": str(primary_cause.get("code") or ""),
+        "cloud_primary_cause_summary": str(primary_cause.get("summary") or ""),
+        "cloud_recommendations": (
+            [str(x) for x in (cloud_review.get("recommendations") or []) if str(x)][:3]
+            if isinstance(cloud_review, dict)
+            else []
+        ),
+        "review_memory_path": str(review_memory.get("_snapshot_path") or "") if isinstance(review_memory, dict) else "",
+        "strategy_quality_path": str(strategy_quality.get("_snapshot_path") or "") if isinstance(strategy_quality, dict) else "",
+        "cloud_review_path": str(cloud_review.get("_snapshot_path") or "") if isinstance(cloud_review, dict) else "",
+    }
+
+
+def _format_cognitive_warning_line(item: dict[str, Any]) -> str:
+    source_lane = str(item.get("source_lane") or "unknown")
+    research_candidate = bool(item.get("research_candidate"))
+    return (
+        f"  - {str(item.get('summary') or '暂无摘要')}｜范围={str(item.get('scope') or 'scope=unknown')}"
+        f"｜来源={_humanize_cognitive_source_lane(source_lane)}｜性质={'研究候选' if research_candidate else '正式优先'}｜命中={int(item.get('hit_count') or 0)}"
+        + (f"｜最近={str(item.get('last_hit_date') or '')}" if str(item.get('last_hit_date') or '').strip() else "")
+    )
+
+
+def _humanize_cognitive_source_lane(source_lane: str) -> str:
+    lane = str(source_lane or "").strip().lower()
+    if lane == "real":
+        return "正式真实(real)"
+    if lane == "paper":
+        return "纸面验证(paper)"
+    if lane == "backfill":
+        return "历史回放(backfill)"
+    if lane == "replay":
+        return "历史回放(replay)"
+    return f"未知({lane or 'unknown'})"
+
+
+def _build_cognitive_lane_priority_line(priority_order: list[str]) -> str:
+    normalized = [str(item or "").strip().lower() for item in priority_order if str(item or "").strip()]
+    if not normalized:
+        return ""
+    return "- 经验优先级：正式真实(real) > 纸面验证(paper) > 历史回放(backfill/replay，研究候选)"
+
+
+def _build_cognitive_readout_display_blocks(cognitive: dict[str, Any]) -> dict[str, Any]:
+    primary_focus_summary = str(cognitive.get("primary_focus_summary") or "").strip()
+    cloud_primary_cause_summary = str(cognitive.get("cloud_primary_cause_summary") or "").strip()
+    warnings = cognitive.get("warnings") if isinstance(cognitive.get("warnings"), list) else []
+    cloud_recommendations = cognitive.get("cloud_recommendations") if isinstance(cognitive.get("cloud_recommendations"), list) else []
+
+    blocks: dict[str, Any] = {
+        "lane_priority_line": _build_cognitive_lane_priority_line(
+            cognitive.get("source_lane_priority_order")
+            if isinstance(cognitive.get("source_lane_priority_order"), list)
+            else []
+        ),
+        "primary_focus_line": f"- 当前最该优先修： {primary_focus_summary}" if primary_focus_summary else "",
+        "cloud_primary_cause_line": f"- 云端主因判断： {cloud_primary_cause_summary}" if cloud_primary_cause_summary else "",
+        "warning_header": "- 开盘前经验提醒：" if warnings else "",
+        "warning_lines": [
+            _format_cognitive_warning_line(item)
+            for item in warnings[:3]
+            if isinstance(item, dict)
+        ],
+        "cloud_recommendation_header": "- 云端建议（只读）："
+        if any(str(item).strip() for item in cloud_recommendations[:3])
+        else "",
+        "cloud_recommendation_lines": [
+            f"  - {str(item)}"
+            for item in cloud_recommendations[:3]
+            if str(item).strip()
+        ],
+        "source_caption": "",
+    }
+
+    path_bits = []
+    if str(cognitive.get("review_memory_path") or "").strip():
+        path_bits.append(f"memory=`{str(cognitive.get('review_memory_path') or '')}`")
+    if str(cognitive.get("strategy_quality_path") or "").strip():
+        path_bits.append(f"quality=`{str(cognitive.get('strategy_quality_path') or '')}`")
+    if str(cognitive.get("cloud_review_path") or "").strip():
+        path_bits.append(f"cloud=`{str(cognitive.get('cloud_review_path') or '')}`")
+    if path_bits:
+        blocks["source_caption"] = "来源：" + "；".join(path_bits)
+
+    return blocks
+
+
 def _extract_market_env_pointer_trade_date_max(pointer: dict[str, Any]) -> str:
     files_by_index_symbol = (
         pointer.get("files_by_index_symbol")
@@ -1601,6 +1774,46 @@ class SystemOverviewPage(ZBasePage):
                     df3 = pd.DataFrame(rows3)
                     df3 = df3.rename(columns={"trader_type": "交易员"})
                     st.dataframe(df3, use_container_width=True, hide_index=True)
+
+        # Promotion evidence + paper lane auto actions (facts-only).
+        st.subheader("🧠 经验与复盘摘要（只读事实）")
+        review_memory = _load_review_memory_snapshot()
+        strategy_quality = _load_strategy_quality_snapshot()
+        cloud_review = _load_cloud_review_snapshot()
+        cognitive = _build_cognitive_readout_summary(
+            review_memory=review_memory,
+            strategy_quality=strategy_quality,
+            cloud_review=cloud_review,
+        )
+        if not review_memory and not strategy_quality and not cloud_review:
+            st.info("暂无长期记忆/质量摘要：runtime_data/review/review_memory_last.json / strategy_quality_last.json / cloud_review_last.json")
+        else:
+            c1, c2, c3, c4 = st.columns(4)
+            with c1:
+                st.metric("活跃经验提醒", int(cognitive.get("warning_count") or 0))
+            with c2:
+                st.metric("案卷样本数", int(cognitive.get("case_count") or 0))
+            with c3:
+                st.metric("当前首要修复点", str(cognitive.get("primary_focus_code") or "N/A"))
+            with c4:
+                st.metric("云端结论等级", str(cognitive.get("cloud_guard_grade") or "N/A"))
+            display_blocks = _build_cognitive_readout_display_blocks(cognitive)
+            if str(display_blocks.get("lane_priority_line") or "").strip():
+                st.write(str(display_blocks.get("lane_priority_line") or ""))
+            if str(display_blocks.get("primary_focus_line") or "").strip():
+                st.write(str(display_blocks.get("primary_focus_line") or ""))
+            if str(display_blocks.get("cloud_primary_cause_line") or "").strip():
+                st.write(str(display_blocks.get("cloud_primary_cause_line") or ""))
+            if str(display_blocks.get("warning_header") or "").strip():
+                st.write(str(display_blocks.get("warning_header") or ""))
+                for line in display_blocks.get("warning_lines") or []:
+                    st.write(str(line))
+            if str(display_blocks.get("cloud_recommendation_header") or "").strip():
+                st.write(str(display_blocks.get("cloud_recommendation_header") or ""))
+                for line in display_blocks.get("cloud_recommendation_lines") or []:
+                    st.write(str(line))
+            if str(display_blocks.get("source_caption") or "").strip():
+                st.caption(str(display_blocks.get("source_caption") or ""))
 
         # Promotion evidence + paper lane auto actions (facts-only).
         st.subheader("🧩 晋升证据 / Paper 自动演进（只读事实）")

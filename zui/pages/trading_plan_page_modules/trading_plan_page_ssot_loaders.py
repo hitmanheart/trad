@@ -48,3 +48,42 @@ def _load_trade_gate_pre_execution_snapshot() -> dict[str, Any] | None:
     if obj is not None:
         obj["_snapshot_path"] = str(path.as_posix())
     return obj
+
+
+def _load_review_artifact_snapshot(
+    *,
+    file_name: str,
+    history_dir_name: str,
+    as_of_date: str | None = None,
+) -> dict[str, Any] | None:
+    review_root = Path("runtime_data") / "review"
+    if as_of_date:
+        hist_dir = review_root / history_dir_name
+        candidates = sorted(hist_dir.glob(f"{str(as_of_date)}__*.json")) if hist_dir.exists() else []
+        if candidates:
+            latest = candidates[-1]
+            obj = _try_read_json_dict(latest)
+            if obj is not None:
+                obj["_snapshot_path"] = str(latest.as_posix())
+                return obj
+    path = review_root / file_name
+    obj = _try_read_json_dict(path)
+    if obj is not None:
+        obj["_snapshot_path"] = str(path.as_posix())
+    return obj
+
+
+def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+    return _load_review_artifact_snapshot(
+        file_name="review_memory_last.json",
+        history_dir_name="review_memory_history",
+        as_of_date=as_of_date,
+    )
+
+
+def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+    return _load_review_artifact_snapshot(
+        file_name="strategy_quality_last.json",
+        history_dir_name="strategy_quality_history",
+        as_of_date=as_of_date,
+    )

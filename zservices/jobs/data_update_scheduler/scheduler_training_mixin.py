@@ -218,6 +218,30 @@ class DataUpdateSchedulerTrainingMixin:
 
         return _impl(self, task=task, trace_id=trace_id)
 
+    def _execute_market_env_regime_similarity(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_cognitive.py (avoid drift)."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_cognitive import (
+            _execute_market_env_regime_similarity as _impl,
+        )
+
+        return _impl(self, task=task, trace_id=trace_id)
+
+    def _execute_trading_plan_briefing(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_cognitive.py (avoid drift)."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_cognitive import (
+            _execute_trading_plan_briefing as _impl,
+        )
+
+        return _impl(self, task=task, trace_id=trace_id)
+
+    def _execute_review_case_pack(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_cognitive.py (avoid drift)."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_cognitive import (
+            _execute_review_case_pack as _impl,
+        )
+
+        return _impl(self, task=task, trace_id=trace_id)
+
     def _try_record_offline_eval_to_evolution_monitor(
         self,
         *,

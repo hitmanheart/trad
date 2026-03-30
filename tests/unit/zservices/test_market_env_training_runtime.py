@@ -213,3 +213,45 @@ def test_ensure_active_market_env_daily_facts_ready_refreshes_missing_pointer(tm
     assert diag["success"] is True
     assert diag["source"] == "refreshed_cache"
     assert facts_last.exists()
+
+
+def test_refresh_market_env_daily_facts_rebuilds_when_existing_csv_missing_model_features(tmp_path: Path, monkeypatch) -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
+    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    from zservices.market_env.daily_facts_runtime import refresh_market_env_daily_facts_for_model
+    from zservices.market_env.training_runtime import run_scheduled_market_env_training_job
+
+    res = run_scheduled_market_env_training_job(
+        window_days=180,
+        index_universe=["000300.SH"],
+        trigger_source="pytest",
+        extra_metadata={"num_epochs": 1, "early_stopping_patience": 1},
+    )
+    assert res["success"] is True
+
+    facts_last = json.loads((tmp_path / "runtime_data" / "market_env_daily_facts_last.json").read_text(encoding="utf-8"))
+    csv_path = tmp_path / str(facts_last["files_by_index_symbol"]["000300.SH"]["path"])
+    old_df = pd.read_csv(csv_path)
+    old_columns = [c for c in old_df.columns if c not in set(MARKET_ENV_MODEL_FEATURE_NAMES)]
+    pd.DataFrame(old_df[old_columns]).to_csv(csv_path, index=False)
+
+    rebuilt = refresh_market_env_daily_facts_for_model(
+        model_version_id=str(res["version_id"]),
+        model_path=str(tmp_path / "models" / "registry" / "models" / f"{res['version_id']}.pkl"),
+        index_symbols=["000300.SH"],
+        as_of_date=None,
+        lookback_days=120,
+        model_feature_profile=str(MARKET_ENV_ACTIVE_FEATURE_PROFILE),
+        model_feature_count=int(len(MARKET_ENV_MODEL_FEATURE_NAMES)),
+    )
+
+    assert rebuilt["success"] is True
+    assert rebuilt["files_by_index_symbol"]["000300.SH"]["refresh_mode"] == "full_rebuild_missing_feature_columns"
+    new_df = pd.read_csv(csv_path)
+    for col in MARKET_ENV_MODEL_FEATURE_NAMES:
+        assert col in new_df.columns

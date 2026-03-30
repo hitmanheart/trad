@@ -138,6 +138,102 @@
   - **正式赚钱结论**：优先看 `offline_eval + promotion_evidence + phase25`，不要拿训练分数直接替代正式赚钱证据。
   - **训练解释性结论**：优先看 `batch_summary + homogeneity + learning_fields_shadow`，不要靠肉眼翻单个 manifest 拼故事。
   - **新增评估/解释入口**：必须把稳定入口补到本文档，否则视为脑裂风险。
+  - **统一入口地图**：若新人或 AI 容易混淆三层资产，先跑 `tools/diagnostics/build_evaluation_asset_manifest.py`；它只做索引，不重算任何指标。
+  - **阅读顺序纪律**：看问题卡片时，先按卡片给出的“先看什么 / 再看什么 / 为什么这样看”走，先确认正式赚钱证据，再看案卷与长期记忆，最后才把训练解释附录当研究线索。
+
+## 0.7 统一评价主链 vs 解释性资产 vs 认知层（必须区分）
+
+- 我们想做什么（目标）
+  - 把项目里“正式业务评估”“训练/研究解释数据”“复盘长期记忆”三类东西的职责边界写清楚，避免后续 AI 或新人把它们混着看。
+- 为什么要做（贴近炒股赚钱）
+  - 如果把训练里的好看数字、正式赚钱证据、长期复盘提醒混成一锅，最容易把“研究里像样”误判成“真钱里可靠”，最终会把改进方向带偏。
+- 做完如何判断有没有用（可执行验收）
+  - 对任何一份报告或 JSON，AI / 新人都能先回答：
+    - 它是在回答“更赚钱吗”
+    - 还是在回答“为什么会这样”
+    - 还是在回答“最近重复错什么”
+
+- 第 1 层：统一评价主链（正式业务结论）
+  - 作用：
+    - 回答“当前计划/策略相对基线是否更赚钱、是否值得晋级、治理是否建议继续投入”
+  - 代表入口：
+    - `runtime_data/trading_plan_offline_eval_last.json`
+    - `runtime_data/promotion_evidence_last.json`
+    - `runtime_data/weekly_governance_review_last.json`
+    - `runtime_data/governance/walk_forward_governance_report_last.json`
+  - 强约束：
+    - 正式赚钱结论优先只认这层
+    - UI / AI 禁止拿训练期 episode 指标替代这层
+
+- 第 2 层：训练 / 研究解释资产（帮助开发调参，不直接给正式结论）
+  - 作用：
+    - 回答“为什么这个 trader 练成这样”“4 个 trader 有没有越来越像”“参数/特征/动作有没有塌缩”
+  - 代表入口：
+    - `tools/show_rl_training_batch_summary.py`
+    - `runtime_data/tmp/rl_training_homogeneity_last.json`
+    - `runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
+    - `runtime_data/score_return_calibration_last.json`
+    - `runtime_data/position_sizing_posterior_last.json`
+    - `runtime_data/paper_trading_last.json`
+    - `runtime_data/paper_trading_feedback_last.json`
+  - 当前定位：
+    - 它们是“研究/解释资产”，不是“正式赚钱结论”
+    - 可以帮助人和 AI 做开发判断，但不能直接替代 `offline_eval / promotion_evidence`
+
+- 第 3 层：认知层复盘资产（帮助长期积累与复盘）
+  - 作用：
+    - 回答“这次发生了什么”“最近重复错什么”“哪类经验只是候选、哪类经验更值得长期提醒”
+  - 代表入口：
+    - `runtime_data/review/review_case_pack_last.json`
+    - `runtime_data/review/review_memory_last.json`
+    - `runtime_data/review/strategy_quality_last.json`
+    - `runtime_data/review/cloud_review_last.json`
+  - 当前定位：
+    - 这层是“复盘与长期记忆”，不是“重新做一套评估器”
+    - 正式上游固定只允许来自统一案卷与现有 SSOT
+
+- 三层之间的关系（固定，不要脑裂）
+  - 正式主链：
+    - `plan / eval / evidence / paper_feedback / governance facts -> review_case_pack -> review_memory / strategy_quality`
+  - 训练解释层：
+    - 可以补“为什么会这样”的研究线索
+    - 但默认不直接进入正式长期记忆，除非后续通过统一案卷口径收口
+  - 云端只读归因：
+    - 只能基于本地正式事实与认知资产做只读总结
+    - 不能反向改写正式结论
+
+- 当前不是无意义重复的部分（应保留）
+  - `offline_eval` vs `promotion_evidence`
+    - 前者回答“赚不赚钱”
+    - 后者回答“能不能晋级/放行”
+  - `review_memory / strategy_quality`
+    - 不是重新评估赚钱能力
+    - 而是回答“最近重复错什么、该先修什么”
+  - `rl_training_homogeneity` / `learning_fields_shadow_report`
+    - 不是正式业务评估
+    - 而是训练解释资产，帮助开发调参和风格分化分析
+
+- 当前值得后续收口的部分（高价值，但不要乱并）
+  - 训练解释资产目前偏散：
+    - 有的在 `runtime_data/tmp/*`
+    - 有的是 CLI 摘要
+    - 有的是单独 JSON
+  - 推荐后续只做“统一索引”，不做“强行合并成一个大 JSON”
+    - 推荐方向：
+      - 固定一份 `evaluation_asset_manifest`（人话：统一评价/解释资产地图）
+      - 只负责告诉人和 AI：
+        - 正式赚钱结论看哪几份
+        - 训练解释看哪几份
+        - 长期记忆看哪几份
+      - 不负责重算任何指标
+
+- 明确不建议的收口方式
+  - 把 `offline_eval / promotion_evidence / review_memory / rl_training_homogeneity` 强行揉成一个“大而全报告”
+  - 让 `review_memory` 自己重新解释训练同质化
+  - 让训练解释工具自己输出“正式可晋级”结论
+  - 人话：
+    - 可以统一入口
+    - 不能统一成一锅
 
 ## 1. 选股：历史周对比证据（归档，不再作为正式主链入口）
 

@@ -27,8 +27,12 @@ def _build_view_plan_from_raw_plan(
     _local_market_data_preflight_display_from_diagnostics = (
         svc._local_market_data_preflight_display_from_diagnostics
     )
+    _load_review_memory_snapshot = svc._load_review_memory_snapshot
+    _load_strategy_quality_snapshot = svc._load_strategy_quality_snapshot
 
     diagnostics = raw_plan.get("diagnostics") if isinstance(raw_plan.get("diagnostics"), dict) else {}
+    review_memory = _load_review_memory_snapshot(as_of_date=str(as_of_date))
+    strategy_quality = _load_strategy_quality_snapshot(as_of_date=str(as_of_date))
     return {
         "date": str(as_of_date),
         # UI 展示用时间戳（不代表 SSOT 字段）；真实生成元信息在 _source.plan_metadata。
@@ -40,8 +44,21 @@ def _build_view_plan_from_raw_plan(
         "trading_plan": raw_plan.get("trading_plan") or {},
         "signals": raw_plan.get("signals") or [],
         "diagnostics": diagnostics,
+        "active_experience_warnings": (
+            list(review_memory.get("active_experience_warnings") or [])[:3]
+            if isinstance(review_memory, dict)
+            else []
+        ),
+        "review_memory_summary": (
+            review_memory.get("summary")
+            if isinstance(review_memory, dict) and isinstance(review_memory.get("summary"), dict)
+            else {}
+        ),
+        "strategy_quality": strategy_quality if isinstance(strategy_quality, dict) else {},
         "_source": {
             "plan_path": str(plan_path or ""),
             "plan_metadata": raw_plan.get("plan_metadata") or {},
+            "review_memory_path": str(review_memory.get("_snapshot_path") or "") if isinstance(review_memory, dict) else "",
+            "strategy_quality_path": str(strategy_quality.get("_snapshot_path") or "") if isinstance(strategy_quality, dict) else "",
         },
     }

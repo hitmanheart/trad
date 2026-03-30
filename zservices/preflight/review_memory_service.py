@@ -1,0 +1,381 @@
+"""
+文件路径：zservices/preflight/review_memory_service.py
+文件名：review_memory_service.py
+文件职责：
+- 只读聚合 `review_case_pack` 历史案卷，生成长期记忆快照；
+- 输出 `runtime_data/review/review_memory_last.json`（+ history）；
+- 仅作为提醒与经验积累输入，不直接改变正式交易行为。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+SCHEMA_VERSION = "review_memory_v1"
+_LANE_PRIORITY = {"real": 4, "paper": 3, "backfill": 2, "replay": 1}
+_RESEARCH_ONLY_LANES = {"backfill", "replay"}
+_CODE_SUMMARY = {
+    "trade_gate_blocked": "风控或门禁阻断较多，先确认是否属于该出手环境。",
+    "low_conviction_or_no_valid_order": "计划层信号偏弱，说明当前更像观望而不是强行出手。",
+    "edge_not_proven_by_offline_eval": "离线评估对优势支持不足，说明打法可能还没真正跑出边际。",
+    "paper_execution_gap": "纸面执行与预期存在落差，说明想法到执行之间仍有断层。",
+    "similar_history_regime_high_risk": "历史相似环境风险偏高，说明这类时候更容易吃回撤。",
+}
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _default_output_root() -> Path:
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return Path("runtime_data") / "test"
+    return Path("runtime_data")
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _write_last_and_history(*, out_last: Path, out_hist_dir: Path, payload: dict[str, Any], as_of_date: str) -> None:
+    _safe_write_json(out_last, payload)
+    stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    _safe_write_json(out_hist_dir / f"{as_of_date or 'unknown'}__{stamp}.json", payload)
+
+
+def _try_read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _summary_for_code(code: str) -> str:
+    if code in _CODE_SUMMARY:
+        return _CODE_SUMMARY[code]
+    return f"需要持续观察 `{code}` 是否反复出现。"
+
+
+def _lane_priority_order() -> list[str]:
+    return sorted(_LANE_PRIORITY.keys(), key=lambda lane: (-int(_LANE_PRIORITY.get(lane, 0)), lane))
+
+
+def _is_research_candidate_lane(lane: str) -> bool:
+    return str(lane or "").strip() in _RESEARCH_ONLY_LANES
+
+
+def _is_research_candidate_lanes(lanes: list[str]) -> bool:
+    normalized = [str(lane or "").strip() for lane in lanes if str(lane or "").strip()]
+    return bool(normalized) and all(_is_research_candidate_lane(lane) for lane in normalized)
+
+
+def _evidence_strength(*, real_hit_count: int, paper_hit_count: int) -> str:
+    if int(real_hit_count) > 0:
+        return "real_supported"
+    if int(paper_hit_count) > 0:
+        return "paper_supported"
+    return "research_only"
+
+
+def _promotion_status(*, hit_count: int, real_hit_count: int, paper_hit_count: int) -> str:
+    if int(real_hit_count) > 0 and int(hit_count) >= 2:
+        return "promoted_warning"
+    if int(real_hit_count) > 0:
+        return "real_validated"
+    if int(paper_hit_count) > 0:
+        return "paper_validated"
+    return "candidate"
+
+
+def _resolve_review_inputs(review_root: Path) -> tuple[Path, Path]:
+    return review_root / "review_case_pack_last.json", review_root / "review_case_pack_history"
+
+
+def _load_case_packs(*, review_root: Path, as_of_date: str | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    last_path, hist_dir = _resolve_review_inputs(review_root)
+    seen_case_ids: set[str] = set()
+    hist_files = sorted(hist_dir.glob("*.json")) if hist_dir.exists() else []
+    for path in hist_files:
+        payload = _try_read_json(path)
+        if not isinstance(payload, dict):
+            continue
+        meta = payload.get("case_meta") if isinstance(payload.get("case_meta"), dict) else {}
+        case_id = str(meta.get("case_id") or "")
+        case_as_of = str(meta.get("as_of_date") or "")
+        if not case_id:
+            continue
+        if as_of_date and case_as_of and case_as_of > str(as_of_date):
+            continue
+        seen_case_ids.add(case_id)
+        out.append(payload)
+    last_payload = _try_read_json(last_path)
+    if isinstance(last_payload, dict):
+        meta = last_payload.get("case_meta") if isinstance(last_payload.get("case_meta"), dict) else {}
+        case_id = str(meta.get("case_id") or "")
+        case_as_of = str(meta.get("as_of_date") or "")
+        if case_id and case_id not in seen_case_ids:
+            if not as_of_date or not case_as_of or case_as_of <= str(as_of_date):
+                out.append(last_payload)
+    out.sort(
+        key=lambda item: (
+            str(((item.get("case_meta") or {}) if isinstance(item.get("case_meta"), dict) else {}).get("as_of_date") or ""),
+            str(item.get("generated_at") or ""),
+        )
+    )
+    return out
+
+
+def _extract_case_lessons(case_pack: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    meta = case_pack.get("case_meta") if isinstance(case_pack.get("case_meta"), dict) else {}
+    market_plan_summary = (
+        case_pack.get("market_plan_summary") if isinstance(case_pack.get("market_plan_summary"), dict) else {}
+    )
+    market_env = market_plan_summary.get("market_env") if isinstance(market_plan_summary.get("market_env"), dict) else {}
+    market_environment = str(
+        market_env.get("environment")
+        or market_env.get("market_environment")
+        or "unknown"
+    )
+    source_lane = str(meta.get("source_lane") or "real")
+    hypotheses = (
+        case_pack.get("local_hypothesis_candidates")
+        if isinstance(case_pack.get("local_hypothesis_candidates"), list)
+        else []
+    )
+    lessons: list[dict[str, Any]] = []
+    for item in hypotheses:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("code") or "").strip()
+        if not code:
+            continue
+        evidence = item.get("evidence") if isinstance(item.get("evidence"), list) else []
+        lessons.append(
+            {
+                "code": code,
+                "summary": _summary_for_code(code),
+                "confidence": str(item.get("confidence") or "unknown"),
+                "evidence": [str(x) for x in evidence if str(x)],
+                "scope": f"market_environment={market_environment}",
+                "source_lane": source_lane,
+                "case_id": str(meta.get("case_id") or ""),
+                "as_of_date": str(meta.get("as_of_date") or ""),
+            }
+        )
+    case_digest = {
+        "case_id": str(meta.get("case_id") or ""),
+        "as_of_date": str(meta.get("as_of_date") or ""),
+        "source_lane": source_lane,
+        "is_research_candidate": bool(_is_research_candidate_lane(source_lane)),
+        "market_environment": market_environment,
+        "lesson_codes": [str(item.get("code") or "") for item in lessons],
+    }
+    return case_digest, lessons
+
+
+def _build_pattern_memory(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[str, dict[str, Any]] = {}
+    for lesson in lessons:
+        code = str(lesson.get("code") or "")
+        if not code:
+            continue
+        current = grouped.setdefault(
+            code,
+            {
+                "code": code,
+                "summary": str(lesson.get("summary") or _summary_for_code(code)),
+                "hit_count": 0,
+                "weighted_hit_score": 0,
+                "source_lanes": set(),
+                "real_hit_count": 0,
+                "paper_hit_count": 0,
+                "research_hit_count": 0,
+                "scopes": set(),
+                "first_hit_date": "",
+                "last_hit_date": "",
+                "recent_case_ids": [],
+                "recent_evidence": [],
+            },
+        )
+        lane = str(lesson.get("source_lane") or "real")
+        current["hit_count"] = int(current["hit_count"]) + 1
+        current["weighted_hit_score"] = int(current["weighted_hit_score"]) + int(_LANE_PRIORITY.get(lane, 1))
+        current["source_lanes"].add(lane)
+        if lane == "real":
+            current["real_hit_count"] = int(current.get("real_hit_count") or 0) + 1
+        elif lane == "paper":
+            current["paper_hit_count"] = int(current.get("paper_hit_count") or 0) + 1
+        else:
+            current["research_hit_count"] = int(current.get("research_hit_count") or 0) + 1
+        current["scopes"].add(str(lesson.get("scope") or ""))
+        current["recent_case_ids"] = list((current.get("recent_case_ids") or [])[:2]) + [str(lesson.get("case_id") or "")]
+        if lesson.get("evidence"):
+            evidence_items = [str(x) for x in (lesson.get("evidence") or [])[:2] if str(x)]
+            current["recent_evidence"] = list((current.get("recent_evidence") or [])[:2]) + evidence_items
+        first_hit_date = str(lesson.get("as_of_date") or "")
+        if first_hit_date and (not str(current.get("first_hit_date") or "") or first_hit_date <= str(current.get("first_hit_date") or "")):
+            current["first_hit_date"] = first_hit_date
+        last_hit_date = str(lesson.get("as_of_date") or "")
+        if last_hit_date and last_hit_date >= str(current.get("last_hit_date") or ""):
+            current["last_hit_date"] = last_hit_date
+    rows: list[dict[str, Any]] = []
+    for item in grouped.values():
+        source_lanes = sorted(
+            [str(x) for x in item.get("source_lanes") or [] if str(x)],
+            key=lambda x: (-int(_LANE_PRIORITY.get(x, 0)), x),
+        )
+        scopes = sorted([str(x) for x in item.get("scopes") or [] if str(x)])
+        real_hit_count = int(item.get("real_hit_count") or 0)
+        paper_hit_count = int(item.get("paper_hit_count") or 0)
+        research_hit_count = int(item.get("research_hit_count") or 0)
+        hit_count = int(item.get("hit_count") or 0)
+        rows.append(
+            {
+                "code": str(item.get("code") or ""),
+                "summary": str(item.get("summary") or ""),
+                "hit_count": hit_count,
+                "weighted_hit_score": int(item.get("weighted_hit_score") or 0),
+                "source_lanes": source_lanes,
+                "dominant_source_lane": str(source_lanes[0] or "real") if source_lanes else "real",
+                "research_candidate": bool(_is_research_candidate_lanes(source_lanes)),
+                "first_hit_date": str(item.get("first_hit_date") or ""),
+                "last_hit_date": str(item.get("last_hit_date") or ""),
+                "real_hit_count": real_hit_count,
+                "paper_hit_count": paper_hit_count,
+                "research_hit_count": research_hit_count,
+                "evidence_strength": _evidence_strength(
+                    real_hit_count=real_hit_count,
+                    paper_hit_count=paper_hit_count,
+                ),
+                "promotion_status": _promotion_status(
+                    hit_count=hit_count,
+                    real_hit_count=real_hit_count,
+                    paper_hit_count=paper_hit_count,
+                ),
+                "scope_preview": scopes[:3],
+                "recent_case_ids": [str(x) for x in (item.get("recent_case_ids") or [])[-3:] if str(x)],
+                "recent_evidence_preview": [str(x) for x in (item.get("recent_evidence") or [])[-3:] if str(x)],
+            }
+        )
+    rows.sort(
+        key=lambda item: (
+            -int(item.get("weighted_hit_score") or 0),
+            -int(item.get("hit_count") or 0),
+            str(item.get("last_hit_date") or ""),
+            str(item.get("code") or ""),
+        ),
+        reverse=False,
+    )
+    rows = sorted(
+        rows,
+        key=lambda item: (
+            -int(item.get("weighted_hit_score") or 0),
+            -int(item.get("hit_count") or 0),
+            str(item.get("last_hit_date") or ""),
+            str(item.get("code") or ""),
+        ),
+    )
+    return rows
+
+
+def _build_active_warnings(pattern_memory: list[dict[str, Any]], *, top_n: int) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in pattern_memory[: max(1, int(top_n))]:
+        source_lanes = item.get("source_lanes") if isinstance(item.get("source_lanes"), list) else []
+        source_lane = str(source_lanes[0] or "real") if source_lanes else "real"
+        scope_preview = item.get("scope_preview") if isinstance(item.get("scope_preview"), list) else []
+        rows.append(
+            {
+                "code": str(item.get("code") or ""),
+                "summary": str(item.get("summary") or ""),
+                "scope": str(scope_preview[0] if scope_preview else "market_environment=unknown"),
+                "source_lane": source_lane,
+                "source_lanes": [str(x) for x in source_lanes if str(x)],
+                "research_candidate": bool(item.get("research_candidate")),
+                "hit_count": int(item.get("hit_count") or 0),
+                "last_hit_date": str(item.get("last_hit_date") or ""),
+            }
+        )
+    return rows
+
+
+def generate_review_memory_report(
+    *,
+    as_of_date: str | None = None,
+    write: bool = False,
+    top_n: int = 3,
+    output_root: str | Path | None = None,
+) -> dict[str, Any]:
+    out_root = Path(output_root) if output_root is not None else _default_output_root()
+    review_root = out_root / "review"
+    out_last = review_root / "review_memory_last.json"
+    out_hist_dir = review_root / "review_memory_history"
+
+    case_packs = _load_case_packs(review_root=review_root, as_of_date=as_of_date)
+    if not case_packs:
+        out = {
+            "schema_version": SCHEMA_VERSION,
+            "generated_at": _utc_now_iso(),
+            "status": "missing_review_case_pack",
+            "as_of_date": str(as_of_date or ""),
+            "input_sources": {
+                "review_case_pack_last": (review_root / "review_case_pack_last.json").as_posix(),
+                "review_case_pack_history_dir": (review_root / "review_case_pack_history").as_posix(),
+            },
+            "summary": {"case_count": 0, "pattern_count": 0, "source_lane_counts": {}},
+            "case_memory_recent": [],
+            "pattern_memory": [],
+            "active_experience_warnings": [],
+        }
+        if write:
+            _write_last_and_history(out_last=out_last, out_hist_dir=out_hist_dir, payload=out, as_of_date=str(as_of_date or ""))
+        return out
+
+    case_digests: list[dict[str, Any]] = []
+    lessons: list[dict[str, Any]] = []
+    for item in case_packs:
+        digest, extracted_lessons = _extract_case_lessons(item)
+        case_digests.append(digest)
+        lessons.extend(extracted_lessons)
+
+    source_lane_counts = Counter(str(item.get("source_lane") or "real") for item in case_digests)
+    pattern_memory = _build_pattern_memory(lessons)
+    research_candidate_pattern_count = sum(1 for item in pattern_memory if bool(item.get("research_candidate")))
+    resolved_as_of = str(as_of_date or case_digests[-1].get("as_of_date") or "")
+    out = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _utc_now_iso(),
+        "status": "ok",
+        "as_of_date": resolved_as_of,
+        "input_sources": {
+            "review_case_pack_last": (review_root / "review_case_pack_last.json").as_posix(),
+            "review_case_pack_history_dir": (review_root / "review_case_pack_history").as_posix(),
+        },
+        "summary": {
+            "case_count": int(len(case_digests)),
+            "pattern_count": int(len(pattern_memory)),
+            "source_lane_counts": {str(k): int(v) for k, v in source_lane_counts.items()},
+            "source_lane_priority_order": _lane_priority_order(),
+            "research_candidate_pattern_count": int(research_candidate_pattern_count),
+        },
+        "case_memory_recent": case_digests[-10:],
+        "pattern_memory": pattern_memory,
+        "active_experience_warnings": _build_active_warnings(pattern_memory, top_n=top_n),
+    }
+    if write:
+        _write_last_and_history(out_last=out_last, out_hist_dir=out_hist_dir, payload=out, as_of_date=resolved_as_of)
+    return out
+
+
+__all__ = ["generate_review_memory_report"]
