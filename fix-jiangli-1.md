@@ -320,7 +320,7 @@
 ## Step 5 契约优先（Contract First：接口/配置/落盘字段）
 
 - 拟新增 SSOT 配置（建议落在 `config/training_schedule.json` 的每个 trader 下）
-  - `reward_mode`（字符串）：`"legacy_sharpe_like"`（现状）| `"log_return"`（推荐）
+  - `reward_mode`（字符串）：`"log_return"`（现状）
   - `turnover_penalty_coef`（浮点）：默认 0.0~1e-3 量级（先小，避免逼迫不交易）
   - `invalid_action_penalty`（浮点）：默认很小（例如 0.001~0.01），用于减少“无效 BUY/SELL（尝试了但没成交）”的撞墙噪声
   - 说明：这些配置仅用于训练域；必须在 manifest.metadata 中记录 effective 值。

@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 
 from config.path_manager import PathManager
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 from share.utils.stock_selection_supervised_features import (
     build_ranker_label_from_window,
@@ -167,8 +168,8 @@ class SSOTRankerDatasetConfig:
     industry_neutral_label: bool = False
     tail_risk_threshold: float = 0.08
 
-    # Features semantics (stage-1 v2 features)
-    feature_set_version: str = "stock_selection_features_v2"
+    # Features semantics（默认必须对齐当前正式 SSOT，而不是历史 v2）
+    feature_set_version: str = STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
     feature_cols: tuple[str, ...] = (
         "atr_20d",
         "avg_amount_60d",
@@ -637,7 +638,7 @@ def _init_ranker_dataset_stats(
             "risk_adjusted_epsilon": float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005),
             "industry_neutral_label": bool(getattr(cfg, "industry_neutral_label", False)),
             "tail_risk_threshold": float(getattr(cfg, "tail_risk_threshold", 0.08) or 0.08),
-            "feature_set_version": str(getattr(cfg, "feature_set_version", "stock_selection_features_v2")),
+            "feature_set_version": str(getattr(cfg, "feature_set_version", STOCK_SELECTION_LGBM_FEATURE_SET_VERSION)),
             "feature_cols": list(cfg.feature_cols),
             "train_months": [int(cfg.train_month_start), int(cfg.train_month_end)],
             "val_months": [int(cfg.val_month_start), int(cfg.val_month_end)],
@@ -1286,7 +1287,7 @@ def iter_ssot_cross_section_ranker_groups(
             "risk_adjusted_epsilon": float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005),
             "industry_neutral_label": bool(getattr(cfg, "industry_neutral_label", False)),
             "tail_risk_threshold": float(getattr(cfg, "tail_risk_threshold", 0.08) or 0.08),
-            "feature_set_version": str(getattr(cfg, "feature_set_version", "stock_selection_features_v2")),
+            "feature_set_version": str(getattr(cfg, "feature_set_version", STOCK_SELECTION_LGBM_FEATURE_SET_VERSION)),
             "feature_cols": list(cfg.feature_cols),
             "train_months": [int(cfg.train_month_start), int(cfg.train_month_end)],
             "val_months": [int(cfg.val_month_start), int(cfg.val_month_end)],
@@ -1324,7 +1325,7 @@ def iter_ssot_cross_section_ranker_groups(
     industry_code_map = {name: int(i) for i, name in enumerate(industries)}
     stats["industry_code_map"] = dict(industry_code_map)
 
-    feat_ver = str(getattr(cfg, "feature_set_version", "stock_selection_features_v2"))
+    feat_ver = str(getattr(cfg, "feature_set_version", STOCK_SELECTION_LGBM_FEATURE_SET_VERSION))
     want_v3 = feat_ver in {"stock_selection_features_v3", "stock_selection_features_v4", "stock_selection_features_v5"}
     want_v4 = feat_ver in {"stock_selection_features_v4", "stock_selection_features_v5"}
     want_v5 = feat_ver == "stock_selection_features_v5"

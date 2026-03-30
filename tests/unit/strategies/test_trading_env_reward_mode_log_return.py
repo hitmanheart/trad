@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 import pandas as pd
+import pytest
 
 
 def _make_flat_ohlcv_df(n: int = 120, price: float = 100.0) -> pd.DataFrame:
@@ -52,6 +53,44 @@ def test_reward_mode_switch_does_not_change_observation_or_action_contract() -> 
 
     assert tuple(env0.observation_space.shape) == tuple(env1.observation_space.shape)
     assert int(getattr(env0.action_space, "n", 0)) == int(getattr(env1.action_space, "n", 0))
+
+
+def test_default_reward_mode_is_log_return() -> None:
+    """默认口径必须对齐正式训练配置，避免漏传参数时悄悄回旧奖励。"""
+
+    from strategies.ai_traders.trader_stable import TradingEnv
+
+    df = _make_flat_ohlcv_df()
+    env = TradingEnv(
+        data=df,
+        window_size=30,
+        initial_balance=100000.0,
+        trader_id="stable_rl_trainer",
+        enable_fundamental=False,
+        fundamental_analyzer=None,
+        state_standardization_mode="window",
+    )
+
+    assert str(getattr(env, "reward_mode", "")) == "log_return"
+
+
+def test_invalid_reward_mode_raises_error() -> None:
+    """未知奖励模式必须尽早阻断，不能静默回退到旧逻辑。"""
+
+    from strategies.ai_traders.trader_stable import TradingEnv
+
+    df = _make_flat_ohlcv_df()
+    with pytest.raises(ValueError, match="unsupported_reward_mode"):
+        TradingEnv(
+            data=df,
+            window_size=30,
+            initial_balance=100000.0,
+            trader_id="stable_rl_trainer",
+            enable_fundamental=False,
+            fundamental_analyzer=None,
+            reward_mode="mystery_reward",
+            state_standardization_mode="window",
+        )
 
 
 def test_log_return_reward_is_zero_when_portfolio_value_unchanged() -> None:

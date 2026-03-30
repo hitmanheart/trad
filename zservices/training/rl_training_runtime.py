@@ -48,7 +48,11 @@ from stable_baselines3.common.base_class import BaseAlgorithm
 
 from config.path_manager import get_path_manager
 from share.contracts.cost_assumptions_contract import build_env_cost_proxy_snapshot
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+    RL_REWARD_MODE_FORMAL,
+    RL_REWARD_MODE_LEGACY,
+)
 from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict, safe_float, safe_int, safe_str
 from share.utils.tradability_checks import check_tradability_from_snapshot
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
@@ -117,6 +121,20 @@ _ALGO_OVERRIDE_ALLOWED_KEYS = (
     "batch_size",
     "clip_range",
 )
+
+
+def _normalize_reward_mode(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return RL_REWARD_MODE_FORMAL
+    low = raw.lower()
+    if low in ("log_return", "logreturn", "a1"):
+        return RL_REWARD_MODE_FORMAL
+    if low in ("legacy_sharpe_like", "legacy", "sharpe_like", "sharpe"):
+        return RL_REWARD_MODE_LEGACY
+    raise ValueError(f"unsupported_reward_mode:{raw}")
+
+
 def _safe_int(v: Any, default: int) -> int:
     return int(safe_int(v, default))
 
@@ -2188,7 +2206,7 @@ class _SeatPortfolioEnv(gym.Env):
         enable_stock_behavior_features: bool = False,
         fundamental_analyzer: Any | None = None,
         fundamental_config: dict[str, Any] | None = None,
-        reward_mode: str = "legacy_sharpe_like",
+        reward_mode: str = RL_REWARD_MODE_FORMAL,
         turnover_penalty_coef: float = 0.0,
         invalid_action_penalty: float = 0.0,
         risk_pressure_reward_scale: float = 0.0,
@@ -2222,7 +2240,7 @@ class _SeatPortfolioEnv(gym.Env):
         self._risk_params_override = dict(risk_params_override or {})
         self._risk_manager = risk_manager or RiskManager()
         self._disable_dynamic_risk_scaling = bool(disable_dynamic_risk_scaling)
-        self._reward_mode = str(reward_mode or "legacy_sharpe_like").strip() or "legacy_sharpe_like"
+        self._reward_mode = _normalize_reward_mode(reward_mode)
         self._turnover_penalty_coef = float(turnover_penalty_coef or 0.0)
         self._invalid_action_penalty = float(invalid_action_penalty or 0.0)
         self._risk_pressure_reward_scale = float(max(0.0, float(risk_pressure_reward_scale or 0.0)))
@@ -3918,8 +3936,8 @@ class _SeatPortfolioEnv(gym.Env):
             else float(self._initial_balance)
         )
         pv_curr = float(portfolio_value)
-        mode = str(self._reward_mode or "legacy_sharpe_like").strip().lower()
-        if mode in ("log_return", "logreturn", "a1"):
+        mode = _normalize_reward_mode(self._reward_mode)
+        if mode == RL_REWARD_MODE_FORMAL:
             eps = 1e-12
             reward = float(np.log(max(pv_curr, eps) / max(pv_prev, eps)))
         else:
@@ -4097,7 +4115,7 @@ def _build_training_env(
     enable_stock_behavior_features: bool = False,
     fundamental_analyzer: Any | None = None,
     fundamental_config: dict[str, Any] | None = None,
-    reward_mode: str = "legacy_sharpe_like",
+    reward_mode: str = RL_REWARD_MODE_FORMAL,
     turnover_penalty_coef: float = 0.0,
     invalid_action_penalty: float = 0.0,
     risk_pressure_reward_scale: float = 0.0,
@@ -4122,7 +4140,7 @@ def _build_training_env(
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         fundamental_analyzer=fundamental_analyzer,
         fundamental_config=fundamental_config,
-        reward_mode=str(reward_mode or "legacy_sharpe_like"),
+        reward_mode=_normalize_reward_mode(reward_mode),
         turnover_penalty_coef=float(turnover_penalty_coef or 0.0),
         invalid_action_penalty=float(invalid_action_penalty or 0.0),
         risk_pressure_reward_scale=float(risk_pressure_reward_scale or 0.0),
@@ -4165,7 +4183,7 @@ class _MultiSymbolTradingEnv(gym.Env):
         fundamental_analyzer: Any | None = None,
         fundamental_config: dict[str, Any] | None = None,
         # Reward shaping knobs (training-domain only; see fix-jiangli-1).
-        reward_mode: str = "legacy_sharpe_like",
+        reward_mode: str = RL_REWARD_MODE_FORMAL,
         turnover_penalty_coef: float = 0.0,
         invalid_action_penalty: float = 0.0,
         risk_pressure_reward_scale: float = 0.0,
@@ -4185,7 +4203,7 @@ class _MultiSymbolTradingEnv(gym.Env):
         self._episode_count = 0
         self._risk_manager = risk_manager
         self._disable_dynamic_risk_scaling = bool(disable_dynamic_risk_scaling)
-        self._reward_mode = str(reward_mode or "legacy_sharpe_like").strip() or "legacy_sharpe_like"
+        self._reward_mode = _normalize_reward_mode(reward_mode)
         self._turnover_penalty_coef = float(turnover_penalty_coef or 0.0)
         self._invalid_action_penalty = float(invalid_action_penalty or 0.0)
         self._risk_pressure_reward_scale = float(max(0.0, float(risk_pressure_reward_scale or 0.0)))
@@ -4907,15 +4925,19 @@ def run_scheduled_trader_rl_training_job(
     # Contract-first: persist "effective" values for replayability and to prevent brain-split.
     # Long-term boundary: formal reward may optimize economic outcomes, but must not
     # smuggle in runtime buy/sell/add/reduce rules that replace RL exploration.
-    reward_mode_req = str(meta.get("reward_mode") or "legacy_sharpe_like").strip()
-    reward_mode_low = reward_mode_req.lower()
-    if reward_mode_low in ("log_return", "logreturn", "a1"):
-        reward_mode_eff = "log_return"
-    elif reward_mode_low in ("legacy_sharpe_like", "legacy", "sharpe_like", "sharpe"):
-        reward_mode_eff = "legacy_sharpe_like"
-    else:
-        reward_mode_eff = "legacy_sharpe_like"
+    reward_mode_req = str(meta.get("reward_mode") or "").strip()
+    try:
+        reward_mode_eff = _normalize_reward_mode(reward_mode_req)
+    except ValueError as exc:
         meta.setdefault("reward_mode_invalid_requested", reward_mode_req)
+        return {
+            "success": False,
+            "error": str(exc),
+            "trader_type": str(tt),
+            "trigger_source": str(trigger),
+            "as_of_date": str(as_of_date),
+            "metadata": dict(meta),
+        }
 
     turnover_penalty_coef_eff = max(0.0, _safe_float(meta.get("turnover_penalty_coef"), 0.0))
     invalid_action_penalty_eff = max(0.0, _safe_float(meta.get("invalid_action_penalty"), 0.0))

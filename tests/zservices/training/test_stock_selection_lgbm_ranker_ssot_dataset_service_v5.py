@@ -14,6 +14,14 @@ import numpy as np
 import pandas as pd
 
 
+def test_ssot_ranker_dataset_config_default_feature_version_matches_formal_contract() -> None:
+    from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import SSOTRankerDatasetConfig
+
+    cfg = SSOTRankerDatasetConfig()
+    assert str(cfg.feature_set_version) == str(STOCK_SELECTION_LGBM_FEATURE_SET_VERSION)
+
+
 def _write_csv(path: Path, df: pd.DataFrame) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False)

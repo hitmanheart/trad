@@ -58,6 +58,7 @@ def test_lgbm_ranker_path_scores_and_orders_symbols(tmp_path, monkeypatch) -> No
             "return_20d",
             "return_5d",
         ],
+        "feature_set_version": "stock_selection_features_v2",
         "trained_at": datetime.now().isoformat(),
         "label_version": "label_v2_open_open_h5",
     }
@@ -412,3 +413,82 @@ def test_lgbm_ranker_v5_uses_stock_behavior_and_market_env(tmp_path, monkeypatch
     assert diag.get("training_profile_id") == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
     assert len(scored) == 1
     assert diag.get("top_candidate_diagnostics")
+
+
+def test_lgbm_ranker_infers_v5_from_unique_marker_cols_when_version_missing(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    as_of = "2026-01-26"
+    dates = pd.date_range("2025-09-01", periods=160, freq="D")
+    dm = _StubDataManager(
+        {
+            "AAA": pd.DataFrame(
+                {
+                    "open": 10.0 + np.linspace(0, 1, len(dates)),
+                    "high": 11.0 + np.linspace(0, 1, len(dates)),
+                    "low": 9.0 + np.linspace(0, 1, len(dates)),
+                    "close": 10.0 + np.linspace(0, 1, len(dates)),
+                    "volume": np.full(len(dates), 1000.0),
+                },
+                index=dates,
+            )
+        }
+    )
+
+    from strategies.stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+    scored, diag = score_candidates_with_lgbm_ranker(
+        data_manager=dm,
+        candidates=["AAA"],
+        as_of_date=as_of,
+        payload={
+            "model": _DummyRanker(),
+            "feature_cols": ["avg_amount_60d", "return_20d", "market_environment_code"],
+            "label_version": "label_v2_open_open_h5",
+        },
+        trader_type="stable",
+    )
+
+    assert diag.get("status") == "success"
+    assert diag.get("feature_set_version") == "stock_selection_features_v5"
+    assert diag.get("feature_set_version_source") == "inferred_from_v5_marker_cols"
+    assert len(scored) == 1
+
+
+def test_lgbm_ranker_rejects_missing_feature_set_version_when_no_unique_marker_cols(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    as_of = "2026-01-26"
+    dates = pd.date_range("2025-09-01", periods=160, freq="D")
+    dm = _StubDataManager(
+        {
+            "AAA": pd.DataFrame(
+                {
+                    "open": 10.0 + np.linspace(0, 1, len(dates)),
+                    "high": 11.0 + np.linspace(0, 1, len(dates)),
+                    "low": 9.0 + np.linspace(0, 1, len(dates)),
+                    "close": 10.0 + np.linspace(0, 1, len(dates)),
+                    "volume": np.full(len(dates), 1000.0),
+                },
+                index=dates,
+            )
+        }
+    )
+
+    from strategies.stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+
+    scored, diag = score_candidates_with_lgbm_ranker(
+        data_manager=dm,
+        candidates=["AAA"],
+        as_of_date=as_of,
+        payload={
+            "model": _DummyRanker(),
+            "feature_cols": ["avg_amount_60d", "avg_volume_60d", "return_20d"],
+            "label_version": "label_v2_open_open_h5",
+        },
+        trader_type="stable",
+    )
+
+    assert scored == []
+    assert diag.get("status") == "error"
+    assert diag.get("reason") == "missing_feature_set_version_no_unique_marker_cols"

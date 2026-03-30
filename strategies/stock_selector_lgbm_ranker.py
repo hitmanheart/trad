@@ -16,6 +16,65 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+_V3_MARKER_FEATURES = {
+    "pe_ttm",
+    "pb",
+    "ps_ttm",
+    "dv_ttm",
+    "turnover_rate_f",
+    "total_mv_log",
+    "circ_mv_log",
+    "industry_code",
+    "sector_pct_change",
+    "sector_turnover_rate",
+    "sector_count",
+    "margin_balance_ratio",
+    "margin_buy_chg_5d",
+}
+_V4_MARKER_FEATURES = {
+    "roe",
+    "gross_margin",
+    "debt_to_assets",
+    "ocf_to_or",
+    "current_ratio",
+}
+_V5_MARKER_FEATURES = {
+    "ma_spread_5_20",
+    "ma_spread_20_60",
+    "trend_persistence_10d",
+    "pullback_from_20d_high",
+    "upside_capture_5d",
+    "downside_capture_5d",
+    "mfe_5d",
+    "mae_5d",
+    "profit_loss_asymmetry_5d",
+    "industry_net_amount",
+    "industry_net_amount_rate",
+    "concept_net_amount",
+    "concept_net_amount_rate",
+    "sector_heat_level_code",
+    "sector_heat_strength",
+    "sector_heat_persistence",
+    "sector_breadth_ratio",
+    "sector_concentration_hhi",
+    "industry_moneyflow_strength",
+    "concept_moneyflow_strength",
+    "market_environment_code",
+    "market_env_confidence",
+    "market_risk_level_code",
+    "market_trend_direction_code",
+    "market_trend_strength",
+    "market_volatility_state_code",
+    "amplitude_mean_20d",
+    "gap_up_freq_20d",
+    "limit_up_like_freq_60d",
+    "long_upper_shadow_freq_20d",
+    "long_lower_shadow_freq_20d",
+    "turnover_spike_freq_20d",
+    "return_skew_20d",
+    "crash_tail_ratio_20d",
+}
+
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 from share.utils.stock_selection_features_v2 import (
     build_stock_selection_features_v2,
@@ -24,6 +83,34 @@ from share.utils.stock_selection_features_v2 import (
     build_stock_selection_features_v5,
 )
 from share.utils.stock_selection_supervised_features import parse_date_ymd
+
+
+def _resolve_feature_set_version_from_payload(payload: dict[str, Any]) -> tuple[str | None, str]:
+    explicit = str(payload.get("feature_set_version") or "").strip()
+    if explicit:
+        if explicit in {
+            "stock_selection_features_v2",
+            "stock_selection_features_v3",
+            "stock_selection_features_v4",
+            "stock_selection_features_v5",
+        }:
+            return explicit, "payload_explicit"
+        return None, f"unsupported_feature_set_version:{explicit}"
+
+    cols = {
+        str(col).strip()
+        for col in list(payload.get("feature_cols") or [])
+        if isinstance(col, str) and str(col).strip()
+    }
+    if not cols:
+        return None, "missing_feature_set_version_and_feature_cols"
+    if cols & _V5_MARKER_FEATURES:
+        return "stock_selection_features_v5", "inferred_from_v5_marker_cols"
+    if cols & _V4_MARKER_FEATURES:
+        return "stock_selection_features_v4", "inferred_from_v4_marker_cols"
+    if cols & _V3_MARKER_FEATURES:
+        return "stock_selection_features_v3", "inferred_from_v3_marker_cols"
+    return None, "missing_feature_set_version_no_unique_marker_cols"
 
 
 def resolve_lgbm_ranker_model_path(*, config: dict[str, Any], trader_type: str) -> Path | None:
@@ -101,6 +188,7 @@ def score_candidates_with_lgbm_ranker(
 
     Returns (scored_sorted, diagnostics).
     """
+    feature_set_version, feature_set_version_source = _resolve_feature_set_version_from_payload(payload)
     diag: dict[str, Any] = {
         "mode": "lgbm_ranker",
         "as_of_date": str(as_of_date),
@@ -111,7 +199,8 @@ def score_candidates_with_lgbm_ranker(
         "design_version": str(payload.get("design_version") or ""),
         "training_profile_id": str(payload.get("training_profile_id") or ""),
         "label_version": str(payload.get("label_version") or ""),
-        "feature_set_version": str(payload.get("feature_set_version") or "stock_selection_features_v2"),
+        "feature_set_version": str(feature_set_version or ""),
+        "feature_set_version_source": str(feature_set_version_source),
         "train_window_months": payload.get("train_window_months"),
         "sample_time_decay_enabled": bool(payload.get("sample_time_decay_enabled", False)),
         "market_state_weight_enabled": bool(payload.get("market_state_weight_enabled", False)),
@@ -125,10 +214,11 @@ def score_candidates_with_lgbm_ranker(
     as_of_dt = parse_date_ymd(as_of_date)
     if as_of_dt is None:
         return [], {"status": "error", "reason": "invalid_as_of_date", **diag}
+    if feature_set_version is None:
+        return [], {"status": "error", "reason": str(feature_set_version_source), **diag}
 
     model = payload["model"]
     feature_cols: list[str] = list(payload["feature_cols"])
-    feature_set_version = str(payload.get("feature_set_version") or "stock_selection_features_v2")
 
     # v3/v4 需要 SSOT 快照数据（facts-only）。在一次评分调用内只加载一次，避免按 symbol 重复 IO。
     as_of_yyyymmdd = str(as_of_date).replace("-", "")[:8]

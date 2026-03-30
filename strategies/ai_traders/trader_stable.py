@@ -32,6 +32,7 @@ except Exception:  # pragma: no cover
     evaluate_policy = None  # type: ignore[assignment]
 
 import talib as ta
+from share.contracts.model_version_contracts import RL_REWARD_MODE_FORMAL, RL_REWARD_MODE_LEGACY
 from share.interfaces import ICacheManager, INewsFeatureProvider
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader, apply_buy_side_seat_state, attach_named_seat_state_features, build_technical_feature_snapshot, compute_named_seat_current_position_ratio, extract_named_seat_state
 from strategies.ai_traders.trader_stable_observation import (
@@ -56,6 +57,18 @@ logger = logging.getLogger(__name__)
 
 
 _LEARNING_FIELDS_SHADOW_FILENAME = "learning_fields_shadow.json"
+def _normalize_reward_mode(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return RL_REWARD_MODE_FORMAL
+    low = raw.lower()
+    if low in ("log_return", "logreturn", "a1"):
+        return RL_REWARD_MODE_FORMAL
+    if low in ("legacy_sharpe_like", "legacy", "sharpe_like", "sharpe"):
+        return RL_REWARD_MODE_LEGACY
+    raise ValueError(f"unsupported_reward_mode:{raw}")
+
+
 def _try_load_json_dict(path: Path) -> dict[str, Any] | None:
     try:
         if not path.exists():
@@ -116,7 +129,7 @@ class TradingEnv(gym.Env if gym is not None else object):
         enable_valuation_deviation: bool = False,
         valuation_deviation_detector: Any | None = None,
         # Training reward shaping (does not change trading rules; only affects RL learning signal).
-        reward_mode: str = "legacy_sharpe_like",
+        reward_mode: str = RL_REWARD_MODE_FORMAL,
         turnover_penalty_coef: float = 0.0,
         invalid_action_penalty: float = 0.0,
         # Anti-peek: window=use only current window stats; global=legacy global scaler.
@@ -147,7 +160,7 @@ class TradingEnv(gym.Env if gym is not None else object):
         self.action_space = spaces.Discrete(3)  # 0: Hold, 1: Buy, 2: Sell
 
         # Reward config (training-domain knobs).
-        self.reward_mode = str(reward_mode or "legacy_sharpe_like").strip() or "legacy_sharpe_like"
+        self.reward_mode = _normalize_reward_mode(reward_mode)
         self.turnover_penalty_coef = float(turnover_penalty_coef or 0.0)
         self.invalid_action_penalty = float(invalid_action_penalty or 0.0)
         self.state_standardization_mode = str(state_standardization_mode or "window").strip() or "window"
@@ -962,8 +975,8 @@ class TradingEnv(gym.Env if gym is not None else object):
         )
         pv_curr = float(portfolio_value)
 
-        mode = str(self.reward_mode or "legacy_sharpe_like").strip().lower()
-        if mode in ("log_return", "logreturn", "a1"):
+        mode = _normalize_reward_mode(self.reward_mode)
+        if mode == RL_REWARD_MODE_FORMAL:
             eps = 1e-12
             base_reward = float(np.log(max(pv_curr, eps) / max(pv_prev, eps)))
         else:

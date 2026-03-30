@@ -15,11 +15,13 @@ import pytest
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
+    RL_REWARD_MODE_FORMAL,
 )
 from zservices.training.rl_training_runtime import (
     _acquire_runtime_process_lock_with_retry,
     _build_bootstrap_incumbent_registry_lock_path,
     _build_market_env_preflight_summary,
+    _normalize_reward_mode,
     _filter_symbols_for_local_d1_features,
     _build_action_space_identity,
     _build_bootstrap_incumbent_registry_path,
@@ -79,6 +81,13 @@ def _write_stock_daily_csv(path: Path, symbol: str, *, n: int = 220) -> None:
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False)
+
+
+def test_normalize_reward_mode_defaults_to_formal_and_rejects_unknown() -> None:
+    assert _normalize_reward_mode("") == RL_REWARD_MODE_FORMAL
+    assert _normalize_reward_mode(None) == RL_REWARD_MODE_FORMAL
+    with pytest.raises(ValueError, match="unsupported_reward_mode"):
+        _normalize_reward_mode("bad_reward_mode")
 
 
 def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None:
@@ -1698,13 +1707,13 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
         'opportunistic',
         meta=meta4,
     )
-    assert algo_cls4.__name__ == 'A2C'
-    assert 'clip_range' not in algo_cfg4
+    assert algo_cls4.__name__ == 'PPO'
+    assert abs(float(algo_cfg4['clip_range']) - 0.1) < 1e-9
     assert int(algo_cfg4['n_steps']) == 64
     assert abs(float(algo_cfg4['learning_rate']) - 0.0003) < 1e-12
     contract4 = meta4.get("algo_override_contract") if isinstance(meta4.get("algo_override_contract"), dict) else {}
-    assert str(contract4.get("status") or "") == "partially_rejected"
-    assert str(((contract4.get("rejected_overrides") or {}).get("clip_range") or {}).get("reason") or "") == "algo_not_supported"
+    assert str(contract4.get("status") or "") == "all_accepted"
+    assert "clip_range" in list(contract4.get("accepted_keys") or [])
 
     meta5 = {"algo_family_override": "ppo"}
     algo_cls5, algo_cfg5 = _select_algo(
@@ -1775,6 +1784,7 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_sector_features": True,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
+        "enable_market_env_probe_features": False,
         "enable_stock_behavior_features": False,
     }
 
@@ -1797,6 +1807,7 @@ def test_resolve_observation_profile_marks_explicit_flag_override() -> None:
         "enable_sector_features": True,
         "enable_cyq_features": True,
         "enable_market_env_features": False,
+        "enable_market_env_probe_features": False,
         "enable_stock_behavior_features": False,
     }
 
@@ -2102,7 +2113,7 @@ def test_multi_symbol_trading_env_reuses_cached_symbol_envs(monkeypatch) -> None
             enable_cyq_features: bool = False,
             enable_market_env_features: bool = False,
             fundamental_analyzer=None,
-            reward_mode: str = "legacy_sharpe_like",
+            reward_mode: str = "log_return",
             turnover_penalty_coef: float = 0.0,
             invalid_action_penalty: float = 0.0,
             state_standardization_mode: str = "window",

@@ -1200,7 +1200,7 @@ def generate_stock_selection_moe_weekly_compare_report(
         "label_family_by_trader": dict(label_family_by_trader),
         "horizon_days_by_trader": dict(horizon_days_by_trader),
         "compare_scope_by_trader": dict(compare_scope_by_trader),
-        "feature_set_version": str((lgbm_manifest or {}).get("feature_set_version") or "stock_selection_features_v2"),
+        "feature_set_version": str((lgbm_manifest or {}).get("feature_set_version") or ""),
         "training_env_ready": compare_fairness_gate.get("training_env_ready"),
         "training_env_status": str(compare_fairness_gate.get("training_env_status") or ""),
         "training_env_error": str(compare_fairness_gate.get("training_env_error") or ""),

@@ -36,6 +36,11 @@
 
 ## 3）正式入口（唯一推荐）
 
+- 先记住这 3 句话（给新 AI / 新窗口）
+  - 真的训练主链是 `tools/run_rl_training_from_schedule.py`
+  - `tools/run_rl_high_budget_training.py` 是统一“高预算参数外壳”（人话：同一套训练方法，只调整预算、pass、并发、续训护栏）
+  - 后续若要比较 `d1_observation_v4 / v5 / v6...`，默认先改 `--observation-schema-version`，不要再新造版本专用 runner
+
 - 推荐命令
   - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v4"`
   - 如需强制单 trader 串行：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable --max-parallel-traders 1 --observation-schema-version d1_observation_v4"`
@@ -73,6 +78,10 @@
     - `cold_start_stage1/2`
     - `shadow_reset_stage1/2`
   - 目的是避免同一轮长跑里，不同训练模式吃到不同强度预算
+  - 版本 compare 纪律：
+    - 允许：继续走这条高预算入口，只切 observation 版本、trader 范围、pass、预算
+    - 不允许：因为今晚要比 `v5`、`v6`，就额外长出 `run_rl_v5_probe.py`、`run_rl_v6_compare.py` 这类脚本
+    - 验收方式：看命令是否仍是 `run_rl_high_budget_training.py -> run_rl_training_from_schedule.py` 这条链，而不是出现第三套训练主链
 
 ## 4）固定报告
 
