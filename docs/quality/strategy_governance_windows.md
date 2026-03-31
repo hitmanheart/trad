@@ -11,7 +11,7 @@
     - 周级：以每周最后一个交易日为 window_end（ISO week），用于“晋升/淘汰建议”的稳定性判断（避免单周偶然性）。
 
 - 1) 适用范围与边界（强约束）
-  - 适用：MoE 选股排序策略对照、TradingPolicy 调参候选、candidate_generation 治理候选等。
+  - 适用：历史选股排序参数对照、TradingPolicy 调参候选、candidate_generation 治理候选等。
   - 不适用：任何“自动切换生产交易语义”的动作（生产切换必须发布级：代码+git）。
   - 本文件仅定义“建议与证据口径”，不要求系统自动 enforce；paper lane 的 apply 也必须先人工 ack。
 

@@ -6,14 +6,12 @@
 
 from __future__ import annotations
 
-from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_team_gate_long_window_compare import (
-    _execute_team_gate_long_window_compare,
-)
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 
 
-class _Host:
+class _Host(DataUpdateSchedulerTrainingMixin):
     pass
 
 
@@ -65,7 +63,7 @@ def test_scheduler_team_gate_long_window_compare_task_writes_metadata(monkeypatc
         },
     )
 
-    ok = _execute_team_gate_long_window_compare(_Host(), task, trace_id="t1")
+    ok = _Host()._execute_team_gate_long_window_compare(task, trace_id="t1")
     assert ok is True
     meta = task.metadata.get("team_gate_long_window_compare") or {}
     assert meta.get("generated") is True

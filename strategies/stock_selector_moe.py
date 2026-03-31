@@ -21,8 +21,10 @@ from share.types.market_environment_types import (
     TrendDirection,
     VolatilityState,
 )
+from share.utils.daily_basic_fundamental_service import (
+    LocalDailyBasicFundamentalService,
+)
 from share.utils.stock_selection_supervised_features import parse_date_ymd
-from strategies.fundamental_analyzer import FundamentalAnalyzer
 from zcore.indicators.technical_indicator_calculator import TechnicalIndicatorCalculator
 from zinfra.logging.log_config import get_logger
 
@@ -71,8 +73,6 @@ class StockSelector:
         self.min_roe = self.config.get("min_roe", 0.1)  # 10%
         self.min_dividend_yield = self.config.get("min_dividend_yield", 0.02)  # 2%
 
-        # 初始化分析器
-        self.fundamental_analyzer = FundamentalAnalyzer()
         # 技术指标计算器可选注入数据管理器（用于复用上层已加载的数据/缓存策略）。
         # 不强制依赖具体接口，避免在选股模块引入跨层耦合；如果不兼容则退化为默认行为。
         self.tech_calculator = TechnicalIndicatorCalculator()
@@ -102,7 +102,7 @@ class StockSelector:
         self._last_selection_payload: dict[str, Any] | None = None
         self._pending_scores: list[float] | None = None
         self._pending_diagnostics: dict[str, Any] | None = None
-        self._daily_basic_snapshot_cache: dict[str, pd.DataFrame] = {}
+        self._daily_basic_fundamental_service = LocalDailyBasicFundamentalService()
 
         # MoE配置
         self.use_moe = self.config.get("use_moe", False) and MOE_AVAILABLE
@@ -245,45 +245,23 @@ class StockSelector:
         - 路径：trad_data/unified/raw/stock/fundamental/daily/{YYYYMMDD}_fundamental.csv
         - 字段：ts_code/trade_date/pe/pb/ps/dv_ttm/total_mv/circ_mv...
         """
-        key = str(as_of_yyyymmdd)
-        cached = self._daily_basic_snapshot_cache.get(key)
-        if cached is not None:
-            return cached
+        return self._daily_basic_fundamental_service.load_snapshot(str(as_of_yyyymmdd))
 
-        p = (
-            Path("trad_data")
-            / "unified"
-            / "raw"
-            / "stock"
-            / "fundamental"
-            / "daily"
-            / f"{key}_fundamental.csv"
+    def _uses_daily_basic_fundamental_only(self) -> bool:
+        """当前正式选股主线仅使用本地 daily_basic 口径。"""
+        return True
+
+    def _build_fundamental_analysis_from_daily_basic(
+        self,
+        *,
+        symbol: str,
+        row: pd.Series,
+    ) -> dict[str, Any]:
+        """把本地 daily_basic 快照统一映射为选股侧稳定消费契约。"""
+        return self._daily_basic_fundamental_service.build_analysis_from_row(
+            symbol=str(symbol),
+            row=row,
         )
-        if not p.exists():
-            df = pd.DataFrame()
-            self._daily_basic_snapshot_cache[key] = df
-            return df
-
-        try:
-            df = pd.read_csv(p)
-        except Exception:
-            df = pd.DataFrame()
-            self._daily_basic_snapshot_cache[key] = df
-            return df
-
-        if df is None or df.empty:
-            df = pd.DataFrame()
-            self._daily_basic_snapshot_cache[key] = df
-            return df
-
-        df = df.copy()
-        if "ts_code" in df.columns and "symbol" not in df.columns:
-            df["symbol"] = df["ts_code"].astype(str)
-        if "symbol" in df.columns:
-            df["symbol"] = df["symbol"].astype(str)
-            df = df.set_index("symbol", drop=False)
-        self._daily_basic_snapshot_cache[key] = df
-        return df
 
     def _compute_local_market_features_from_snapshots(
         self,

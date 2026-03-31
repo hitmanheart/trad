@@ -99,7 +99,7 @@ def _execute_stock_behavior_weekly_prepare(self, task: DataUpdateTask, trace_id:
 
 def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> bool:
     try:
-        from zservices.training.moe_training_runtime import (
+        from zservices.training.lgbm_training_runtime import (
             _new_job_id,
             _train_lgbm_ranker_models_from_ssot_daily_snapshots,
         )

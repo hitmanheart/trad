@@ -30,7 +30,7 @@ class _PickleableDummyRanker:
 
 
 def test_resolve_lgbm_train_window_uses_single_training_entrypoint() -> None:
-    from zservices.training.moe_training_runtime import _resolve_lgbm_train_window
+    from zservices.training.lgbm_training_runtime import _resolve_lgbm_train_window
 
     out = _resolve_lgbm_train_window(
         max_month=202603,
@@ -50,7 +50,7 @@ def test_resolve_lgbm_train_window_uses_single_training_entrypoint() -> None:
 
 
 def test_build_sample_weights_prefers_recent_and_same_market_state() -> None:
-    from zservices.training.moe_training_runtime import _build_sample_weights_for_ranker
+    from zservices.training.lgbm_training_runtime import _build_sample_weights_for_ranker
 
     feature_cols = [
         "market_environment_code",
@@ -96,7 +96,7 @@ def test_build_sample_weights_prefers_recent_and_same_market_state() -> None:
 def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path, monkeypatch) -> None:
     import share.contracts.stock_selection_feature_supply_registry as feature_reg
     import zservices.data.stock_behavior_runtime as stock_behavior_runtime
-    import zservices.training.moe_training_runtime as runtime_mod
+    import zservices.training.lgbm_training_runtime as runtime_mod
     import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
 
     runtime_dir = tmp_path / "runtime"

@@ -43,6 +43,21 @@ class _DummyFundamentalAnalyzer:
         return {"overall_score": 80.0}
 
 
+def test_resolve_optional_fundamental_analyzer_marks_legacy_injected_mode() -> None:
+    from zservices.training.rl_training_runtime import _resolve_optional_fundamental_analyzer
+
+    enabled, analyzer, disabled_reason, resolution_mode = _resolve_optional_fundamental_analyzer(
+        enable_requested=True,
+        fundamental_analyzer=_DummyFundamentalAnalyzer(),
+        fundamental_config=None,
+    )
+
+    assert enabled is True
+    assert analyzer is not None
+    assert disabled_reason is None
+    assert resolution_mode == "legacy_injected_analyzer"
+
+
 def test_multi_symbol_env_fundamental_flag_changes_observation_dim() -> None:
     from zservices.training.rl_training_runtime import _MultiSymbolTradingEnv
 

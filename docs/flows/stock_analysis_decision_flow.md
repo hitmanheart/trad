@@ -30,14 +30,14 @@
     - 提供统一的数据访问接口（如统一数据管理器）供上层特征与策略调用。
 
 - **特征与分析层（参与决策过程的 AI/算法组件）**
-  - `strategies/fundamental_analyzer.FundamentalAnalyzer`：综合财务与基本面评分。
+  - `strategies/fundamental_analyzer.FundamentalAnalyzer`：历史基本面分析器（已退役为正式主链默认输入）。
   - `zcore.indicators.technical_indicator_calculator.TechnicalIndicatorCalculator`：技术指标统一计算入口（封装 `indicators/*`）。
   - `zservices/market_env/market_env_judge_service.MarketEnvJudgeService`：市场环境判断（趋势、波动、风格等）。
   - `strategies/opponent_analyzer_impl.OpponentAnalyzer`：对手盘与资金行为分析（在部分策略中作为辅助决策信号）。
 
 - **选股决策层（历史总览说明，不等于当前正式主链）**
   - `strategies/stock_selector_moe.StockSelector`：
-    - 传统规则 + MoE 智能选股；
+    - 统一选股入口（历史文件名保留）；
     - 对每只股票综合基本面、技术面、环境信号，生成候选池。
 
 - **下游消费层**
@@ -74,8 +74,8 @@
 
 4. **基本面与资金行为特征**
   - `FundamentalAnalyzer`：
-    - 历史上用于综合财务与基本面评分；
-    - 当前不应被误读为正式 `RL` 主链的默认基本面输入器；
+    - 历史流程里用于综合财务与基本面评分；
+    - 当前不应被误读为正式 `RL` 主链或正式选股主链的默认基本面输入器；
    - `OpponentAnalyzer`（可选输入）：
      - 基于资金行为日志与价格形态，给出对手盘模式与风险提示。
 
@@ -88,10 +88,10 @@
 - 构造：
   - `StockSelector(config: dict | None)`：
     - 内部创建：
-      - `FundamentalAnalyzer`；
+      - 历史兼容基本面分析器 `FundamentalAnalyzer`；
       - `TechnicalIndicatorCalculator`（需要在系统初始化阶段注入统一数据管理器）；
       - `MarketEnvJudgeService`。
-    - 可选：MoE 协调器、审计日志器。
+    - 可选：历史兼容协调组件、审计日志器。
 
 - 股票池：
   - 通过 `set_stock_pool(stock_pool: list[str])` 设置可选股票列表；
@@ -115,7 +115,7 @@
        - `trend` → `_select_trend_stocks`；
        - `opportunistic` → `_select_opportunistic_stocks`；
     3. 每条路径都会：
-       - 使用 `FundamentalAnalyzer` 做基本面筛选（不同 Trader 类型阈值不同）；
+       - 历史兼容流程里会使用 `FundamentalAnalyzer` 做基本面筛选（不同 Trader 类型阈值不同）；
        - 对于趋势型，会调用 `TechnicalIndicatorCalculator` 的高层接口（如 `get_trend_indicators_for_symbol`）获取技术趋势摘要；
        - 根据综合评分与技术确认条件，生成候选股列表。
 

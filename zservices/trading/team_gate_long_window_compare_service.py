@@ -36,6 +36,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from zinfra.logging import get_logger
+
+logger = get_logger(__name__)
+
 
 def _utc_now_iso() -> str:
     return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
@@ -125,12 +129,238 @@ def _load_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _resolve_local_stock_daily_end_date() -> str:
-    """Prefer local max_date from existing preflight SSOT; fallback to scanning raw daily snapshots."""
-    from zservices.trading.stock_selection_moe_weekly_compare_service import (
-        _try_get_local_stock_daily_max_date_yyyymmdd,
+@dataclass
+class _SelectionRunnerContext:
+    """仅为 Team Gate sandbox 回放复用重对象，避免长窗阶段重复初始化。"""
+
+    universe: list[str]
+    data_manager: Any
+    stock_pool: Any | None
+    selector_cache: dict[str, Any]
+
+
+def _build_selection_runner_context(*, trace_id: str) -> _SelectionRunnerContext:
+    from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
+    from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
+    from zservices.data.unified_symbol_service import UnifiedSymbolService
+
+    symbol_service = UnifiedSymbolService()
+    if hasattr(symbol_service, "is_initialized") and not symbol_service.is_initialized:
+        symbol_service.initialize()
+    cfg = SymbolServiceConfig(
+        source=SymbolSource.STOCK_POOL_MANAGER,
+        filter_st_stocks=True,
+        config_manager=None,
+    )
+    res = symbol_service.get_stock_symbols(cfg)
+    universe = [str(x) for x in list(res.symbols or []) if str(x).strip()]
+
+    dm_factory = get_unified_data_manager_factory()
+    data_manager = dm_factory.get_instance(source="local")
+
+    stock_pool = None
+    try:
+        from trad_data.stock_pool_factory import StockPoolManagerFactory
+
+        factory = StockPoolManagerFactory.get_instance()
+        spm = factory.get_stock_pool_manager(config_manager=None)
+        if not spm.is_initialized:
+            spm.initialize()
+        stock_pool = spm.get_stock_pool()
+    except Exception as exc:  # pragma: no cover
+        logger.warning("Team Gate stock pool 初始化失败，回退到 SSOT universe 截断: %s [trace_id=%s]", exc, trace_id)
+
+    return _SelectionRunnerContext(
+        universe=universe,
+        data_manager=data_manager,
+        stock_pool=stock_pool,
+        selector_cache={},
     )
 
+
+def _topk_ssot_stage1(*, trader_type: str) -> int:
+    tt = str(trader_type or "").lower().strip()
+    if tt == "stable":
+        return 12
+    if tt == "trend":
+        return 18
+    if tt == "opportunistic":
+        return 25
+    if tt == "explorer":
+        return 30
+    return 20
+
+
+def _try_get_local_stock_daily_max_date_yyyymmdd() -> str | None:
+    """优先读本地 preflight 事实；缺失时再扫描本地 raw 日线。"""
+    p = Path("runtime_data") / "local_market_data_preflight_last.json"
+    if p.exists():
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                mx = raw.get("max_date_global")
+                if isinstance(mx, str) and len(mx) >= 8 and mx[:8].isdigit():
+                    return mx[:8]
+        except Exception:
+            pass
+
+    try:
+        from config.path_manager import PathManager
+
+        pm = PathManager()
+        raw_root = pm.get_data_dir("raw")
+        daily_dir = Path(raw_root) / "stock" / "stock_daily" / "daily"
+        if not daily_dir.exists():
+            return None
+        snaps = sorted([p for p in daily_dir.glob("*_stock_daily.csv") if p.name[:8].isdigit()], key=lambda x: x.name)
+        if not snaps:
+            return None
+        return snaps[-1].name[:8]
+    except Exception:
+        return None
+
+
+def _run_sl_selection(
+    *,
+    as_of_date: str,
+    trader_type: str,
+    trace_id: str,
+    runner_ctx: _SelectionRunnerContext | None = None,
+) -> dict[str, Any]:
+    """复用正式 SL 选股链生成可回放快照，避免 Team Gate 继续依赖退役 MOE service。"""
+    try:
+        from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
+        from strategies.stock_selector_moe import create_stock_selector
+        from zservices.trading.candidate_generation_service import generate_candidates_by_trader
+        from zservices.trading.stock_selection_service import (
+            build_stock_selection_request,
+            coerce_market_snapshot_df,
+            filter_universe_tradable_as_of_snapshot,
+            run_stock_selection,
+        )
+    except Exception as exc:  # pragma: no cover
+        return {"success": False, "error": f"import_error:{exc}", "selected_symbols": []}
+
+    ctx = runner_ctx or _build_selection_runner_context(trace_id=str(trace_id))
+    universe = list(ctx.universe or [])
+    if not universe:
+        return {"success": False, "error": "empty_universe", "selected_symbols": []}
+
+    candidate_universe: list[str] = []
+    try:
+        req_cg = CandidateGenerationRequest(
+            as_of_date=str(as_of_date),
+            universe_symbols=list(universe),
+            trader_types=[str(trader_type)],
+            max_candidates_by_trader={str(trader_type): 200},
+            market_env=None,
+            trace_id=str(trace_id),
+        )
+        if ctx.stock_pool is not None:
+            cg_res = generate_candidates_by_trader(req_cg, stock_pool=ctx.stock_pool, config={})
+        else:
+            cg_res = None
+        by_tt = cg_res.candidate_symbols_by_trader if cg_res is not None else None
+        if isinstance(by_tt, dict):
+            cand = by_tt.get(str(trader_type)) or by_tt.get(str(trader_type).lower())
+            if isinstance(cand, list):
+                candidate_universe = [str(x) for x in cand if str(x).strip()]
+    except Exception:
+        candidate_universe = []
+
+    if not candidate_universe:
+        candidate_universe = universe[:200]
+
+    try:
+        market_data = ctx.data_manager.load_equity_market_data(
+            as_of_date=str(as_of_date),
+            universe=list(candidate_universe),
+        )
+    except Exception as exc:
+        return {"success": False, "error": f"load_market_data_failed:{exc}", "selected_symbols": []}
+
+    candidate_universe_raw = [str(x) for x in list(candidate_universe or []) if str(x).strip()]
+    raw_universe_size = int(len(candidate_universe))
+    universe_exclusions: dict[str, Any] | None = None
+
+    try:
+        snap = coerce_market_snapshot_df(market_data)
+        from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
+
+        yyyymmdd = str(as_of_date).replace("-", "")
+        kept, excl_diag = filter_universe_tradable_as_of_snapshot(
+            as_of_date=str(as_of_date),
+            universe=list(candidate_universe),
+            market_snapshot=snap,
+            stk_limit=load_stk_limit_snapshot(yyyymmdd),
+            suspended=load_suspend_snapshot(yyyymmdd),
+            side="buy",
+            price_field="open",
+        )
+        candidate_universe = list(kept)
+        universe_exclusions = dict(excl_diag)
+    except Exception as exc:  # pragma: no cover
+        universe_exclusions = {
+            "status": "error",
+            "as_of_date": str(as_of_date),
+            "reason": f"tradability_filter_error:{exc}",
+            "facts_only": True,
+            "source": "zservices.trading.team_gate_long_window_compare_service",
+        }
+
+    candidate_universe_tradable = [str(x) for x in list(candidate_universe or []) if str(x).strip()]
+
+    selector = ctx.selector_cache.get("sl")
+    if selector is None:
+        selector = create_stock_selector({"use_moe": False, "supervised_enabled": True}, data_manager=ctx.data_manager)
+        ctx.selector_cache["sl"] = selector
+
+    req = build_stock_selection_request(
+        trader_type=str(trader_type),
+        as_of_date=str(as_of_date),
+        risk_profile="neutral",
+        universe=list(candidate_universe),
+        trace_id=str(trace_id),
+    )
+    try:
+        res = run_stock_selection(selector, req, market_data)
+    except Exception as exc:  # noqa: BLE001
+        return {"success": False, "error": f"run_stock_selection_failed:{exc}", "selected_symbols": []}
+
+    full_syms = list(res.selected_symbols or [])
+    full_scores = list(res.scores or [])
+    topk = max(1, min(_topk_ssot_stage1(trader_type=str(trader_type)), len(full_syms)))
+    selected = full_syms[:topk]
+    scores: list[float] = []
+    if full_scores and len(full_scores) == len(full_syms):
+        try:
+            scores = [float(x) for x in full_scores[:topk]]
+        except Exception:
+            scores = []
+
+    diagnostics = dict(res.diagnostics or {})
+    diagnostics.setdefault("topk_policy", {"source": "fix-xuangu-1.K3", "topk": int(topk), "selected_full": int(len(full_syms))})
+
+    return {
+        "success": True,
+        "as_of_date": str(as_of_date),
+        "trader_type": str(trader_type),
+        "mode": "sl",
+        "universe_size_raw": int(raw_universe_size),
+        "universe_excluded_not_tradable": int(max(0, raw_universe_size - len(candidate_universe))),
+        "universe_exclusions": dict(universe_exclusions or {}),
+        "candidate_universe": list(candidate_universe_raw),
+        "candidate_universe_tradable": list(candidate_universe_tradable),
+        "selected_symbols": list(selected),
+        "scores": list(scores),
+        "used_moe": bool(getattr(res, "used_moe", False)),
+        "trace_id": str(trace_id),
+        "diagnostics": diagnostics,
+    }
+
+
+def _resolve_local_stock_daily_end_date() -> str:
+    """Prefer local max_date from existing preflight SSOT; fallback to scanning raw daily snapshots."""
     mx = _try_get_local_stock_daily_max_date_yyyymmdd()
     if not mx or len(mx) < 8:
         raise RuntimeError("cannot_resolve_local_stock_daily_max_date")
@@ -159,37 +389,169 @@ def _replay_stock_selection_history_for_days(
     trader_types: list[str],
     snapshot_out_dir: Path,
     overwrite: bool,
-    progress_path: Path,
+    progress_path: Path | None,
     stage_input_fingerprint: str | None = None,
 ) -> dict[str, Any]:
-    """Use existing replay implementation, but drive it with an explicit trading_days list."""
-    from zservices.trading.stock_selection_moe_weekly_compare_service import _replay_for_trading_days
-
+    """在 Team Gate 内部复用正式 SL 选股链写历史快照，避免继续依赖退役 MOE service。"""
     t0 = time.perf_counter()
-    res = _replay_for_trading_days(
-        trading_days=list(trading_days),
-        trader_types=list(trader_types),
-        overwrite=bool(overwrite),
-        include_moe_shadow=False,
-        trace_id=f"team_gate_apply_18m:{_utc_now_iso()}",
-        out_sl_dir=snapshot_out_dir,
-        summary_last_path=None,
-        extra_summary={
-            "stage": "replay_stock_selection_history",
-            "snapshot_out_dir": str(snapshot_out_dir).replace("\\\\", "/"),
-        },
-    )
+    trace_id = f"team_gate_apply_18m:{_utc_now_iso()}"
+    snapshot_out_dir.mkdir(parents=True, exist_ok=True)
+    runner_ctx = _build_selection_runner_context(trace_id=trace_id)
+    res: dict[str, Any] = {
+        "success": True,
+        "generated_at": datetime.now().isoformat(),
+        "trace_id": str(trace_id),
+        "trading_days": {"count": int(len(trading_days))},
+        "trader_types": list(trader_types),
+        "overwrite": bool(overwrite),
+        "include_moe_shadow": False,
+        "written": {"sl": 0, "moe_shadow": 0},
+        "skipped": {"sl": 0, "moe_shadow": 0},
+        "failed_days": 0,
+        "errors": [],
+        "stage": "replay_stock_selection_history",
+        "snapshot_out_dir": str(snapshot_out_dir).replace("\\", "/"),
+    }
+
+    def _score_records(selected: list[str], scores: list[float]) -> list[dict[str, Any]]:
+        if not selected or not scores or len(selected) != len(scores):
+            return []
+        out: list[dict[str, Any]] = []
+        for idx, (sym, score) in enumerate(zip(selected, scores, strict=False), start=1):
+            try:
+                out.append({"symbol": str(sym), "score": float(score), "rank": int(idx), "metric": "model_score"})
+            except Exception:
+                continue
+        return out
+
+    def _dedup_keep_order(items: list[str], *, cap: int | None = None) -> list[str]:
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in [str(x).strip() for x in (items or []) if str(x).strip()]:
+            if item in seen:
+                continue
+            seen.add(item)
+            out.append(item)
+            if cap is not None and len(out) >= int(cap):
+                break
+        return out
+
+    for day in [str(x) for x in trading_days if str(x).strip()]:
+        sl_path = snapshot_out_dir / f"{day}_stock_selection_by_trader.json"
+        if sl_path.exists() and not overwrite:
+            res["skipped"]["sl"] = int((res.get("skipped") or {}).get("sl") or 0) + 1
+            continue
+
+        by_trader_sl: dict[str, Any] = {}
+        cand_union_raw: list[str] = []
+        cand_union_tradable: list[str] = []
+        day_ok = True
+
+        for trader_type in trader_types:
+            try:
+                trader_res = _run_sl_selection(
+                    as_of_date=str(day),
+                    trader_type=str(trader_type),
+                    trace_id=f"{trace_id}:{day}:{trader_type}:sl",
+                    runner_ctx=runner_ctx,
+                )
+            except Exception as exc:  # noqa: BLE001
+                trader_res = {"success": False, "error": f"runner_exception:{exc}", "selected_symbols": []}
+
+            if not isinstance(trader_res, dict) or not bool(trader_res.get("success", False)):
+                day_ok = False
+                res["errors"].append(
+                    {
+                        "as_of_date": str(day),
+                        "trader_type": str(trader_type),
+                        "mode": "sl",
+                        "error": str((trader_res or {}).get("error") if isinstance(trader_res, dict) else "runner_failed"),
+                    }
+                )
+                continue
+
+            selected = [str(x) for x in (trader_res.get("selected_symbols") or []) if str(x).strip()]
+            raw_scores = trader_res.get("scores") or []
+            scores = [float(x) for x in raw_scores] if isinstance(raw_scores, list) else []
+            row: dict[str, Any] = {
+                "trader_type": str(trader_type),
+                "selection_count": int(len(selected)),
+                "selected_symbols": selected,
+                "scores": _score_records(selected, scores),
+                "diagnostics": dict(trader_res.get("diagnostics") or {}) if isinstance(trader_res.get("diagnostics"), dict) else {},
+                "used_moe": bool(trader_res.get("used_moe", False)),
+                "trace_id": str(trader_res.get("trace_id") or f"{trace_id}:{day}:{trader_type}"),
+            }
+            if isinstance(trader_res.get("candidate_universe"), list):
+                cand = [str(x) for x in (trader_res.get("candidate_universe") or []) if str(x).strip()]
+                row["candidate_universe"] = cand
+                cand_union_raw.extend(cand)
+            if isinstance(trader_res.get("candidate_universe_tradable"), list):
+                kept = [str(x) for x in (trader_res.get("candidate_universe_tradable") or []) if str(x).strip()]
+                row["candidate_universe_tradable"] = kept
+                cand_union_tradable.extend(kept)
+            if "universe_size_raw" in trader_res:
+                try:
+                    row["universe_size_raw"] = int(trader_res.get("universe_size_raw") or 0)
+                except Exception:
+                    pass
+            if "universe_excluded_not_tradable" in trader_res:
+                try:
+                    row["universe_excluded_not_tradable"] = int(trader_res.get("universe_excluded_not_tradable") or 0)
+                except Exception:
+                    pass
+            if "universe_exclusions" in trader_res and isinstance(trader_res.get("universe_exclusions"), dict):
+                row["universe_exclusions"] = dict(trader_res.get("universe_exclusions") or {})
+
+            by_trader_sl[str(trader_type)] = row
+
+        if by_trader_sl:
+            payload: dict[str, Any] = {
+                "as_of_date": str(day),
+                "generated_at": datetime.now().isoformat(),
+                "trace_id": str(trace_id),
+                "candidate_universe": _dedup_keep_order(cand_union_raw, cap=600),
+                "candidate_universe_tradable": _dedup_keep_order(cand_union_tradable, cap=600),
+                "stock_selection_by_trader": by_trader_sl,
+                "replay": {"mode": "sl", "trader_types": list(trader_types)},
+            }
+            try:
+                ue_by_trader: dict[str, Any] = {}
+                for trader_type, row in dict(by_trader_sl).items():
+                    if not isinstance(row, dict):
+                        continue
+                    universe_exclusions = row.get("universe_exclusions")
+                    if isinstance(universe_exclusions, dict) and universe_exclusions:
+                        ue_by_trader[str(trader_type)] = dict(universe_exclusions)
+                if ue_by_trader:
+                    payload["universe_exclusions"] = {
+                        "status": "by_trader",
+                        "facts_only": True,
+                        "by_trader": ue_by_trader,
+                        "source": "zservices.trading.team_gate_long_window_compare_service",
+                    }
+            except Exception:
+                pass
+            sl_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            res["written"]["sl"] = int((res.get("written") or {}).get("sl") or 0) + 1
+        else:
+            day_ok = False
+
+        if not day_ok:
+            res["failed_days"] = int(res.get("failed_days") or 0) + 1
+
     res["elapsed_sec"] = float(time.perf_counter() - t0)
-    _write_stage_progress(
-        progress_path,
-        stage="replay_stock_selection_history",
-        result=res,
-        stage_input_fingerprint=stage_input_fingerprint,
-        artifact_summary={
-            "snapshot_count": _count_existing_paths(snapshot_out_dir, "*_stock_selection_by_trader.json"),
-            "snapshot_out_dir": str(snapshot_out_dir).replace("\\", "/"),
-        },
-    )
+    if progress_path is not None:
+        _write_stage_progress(
+            progress_path,
+            stage="replay_stock_selection_history",
+            result=res,
+            stage_input_fingerprint=stage_input_fingerprint,
+            artifact_summary={
+                "snapshot_count": _count_existing_paths(snapshot_out_dir, "*_stock_selection_by_trader.json"),
+                "snapshot_out_dir": str(snapshot_out_dir).replace("\\", "/"),
+            },
+        )
     return res
 
 

@@ -69,6 +69,11 @@
   - 当前标签版本：`label_v2_open_open_h5`
   - 人话：这是历史基线，只保留解释旧结果，不再参与正式选股主链。
 
+- 训练入口命名收口（2026-03-31）
+  - 正式 `LGBM / supervised baseline` 训练实现已统一迁到 `zservices/training/lgbm_training_runtime.py`
+  - 旧 `MOE` 命名训练入口已删除，后续所有正式说明、脚本、测试都只能使用新路径
+  - 人话：以后看到旧 `MOE` 训练入口名称，只能把它当历史痕迹，不能再当可用代码入口
+
 - `rl_trader_training`
   - 状态：`formal_plus_candidate`
   - 历史兼容版本：`d1_observation_v3`
@@ -215,7 +220,7 @@
   - `README.md`
   - `fix-ml-1.md`
   - `docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
-  - `zservices/training/moe_training_runtime.py`
+  - `zservices/training/lgbm_training_runtime.py`
   - `tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
   - `tools/adopt_stock_selector_lgbm_candidate.py`
   - `share/contracts/stock_selection_feature_supply_registry.py`
@@ -234,7 +239,7 @@
 
 - `stock_selection_supervised`
   - `README.md`
-  - `zservices/training/moe_training_runtime.py`
+  - `zservices/training/lgbm_training_runtime.py`
   - 相关备份与 manifest 说明
 
 - `market_env_training`

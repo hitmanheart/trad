@@ -20,7 +20,7 @@ def _fundamental_filter(
     min_rating: str = "C",
     trace_id: str | None = None,
 ) -> dict[str, Any] | None:
-    """综合财务筛选（使用FundamentalAnalyzer的comprehensive_analysis）
+    """综合财务筛选（统一使用本地 daily_basic 结果契约）
 
     Args:
         symbol: 股票代码
@@ -34,119 +34,18 @@ def _fundamental_filter(
     try:
         as_of_yyyymmdd = self._get_as_of_yyyymmdd()
 
-        # 离线优先：当前本地 SSOT 仅覆盖 daily_basic（日频快照）。若强依赖
-        # “成长/盈利/健康”等财报字段，会导致筛选链路产空。
         daily_basic = self._load_daily_basic_snapshot(as_of_yyyymmdd)
         has_daily_basic = (daily_basic is not None) and (not daily_basic.empty)
+        if (not has_daily_basic) or (str(symbol) not in daily_basic.index):
+            return None
 
-        # 在线/全量基本面：仅在明确注入 loader 时启用；否则使用 daily_basic-only。
-        use_comprehensive = bool(
-            getattr(self.fundamental_analyzer, "tushare_loader", None)
+        row = daily_basic.loc[str(symbol)]
+        if isinstance(row, pd.DataFrame):
+            row = row.iloc[-1]
+        analysis = self._build_fundamental_analysis_from_daily_basic(
+            symbol=str(symbol),
+            row=row,
         )
-        if use_comprehensive:
-            analysis = self.fundamental_analyzer.comprehensive_analysis(symbol)
-            if isinstance(analysis, dict) and "data_mode" not in analysis:
-                analysis["data_mode"] = "comprehensive"
-        else:
-            if (not has_daily_basic) or (str(symbol) not in daily_basic.index):
-                return None
-
-            row = daily_basic.loc[str(symbol)]
-            pe = pd.to_numeric(row.get("pe"), errors="coerce")
-            pb = pd.to_numeric(row.get("pb"), errors="coerce")
-            ps = pd.to_numeric(row.get("ps"), errors="coerce")
-            dv_ttm = pd.to_numeric(row.get("dv_ttm"), errors="coerce")
-
-            dividend_yield = None
-            try:
-                if pd.notna(dv_ttm):
-                    v = float(dv_ttm)
-                    if v >= 0:
-                        dividend_yield = v / 100.0
-            except Exception:
-                dividend_yield = None
-
-            score = 0.0
-            try:
-                if pd.notna(pe):
-                    v = float(pe)
-                    if v > 0:
-                        score += max(0.0, 30.0 - v) * 2.0  # 0..60
-            except Exception:
-                pass
-            try:
-                if pd.notna(pb):
-                    v = float(pb)
-                    if v > 0:
-                        score += max(0.0, 5.0 - v) * 10.0  # 0..50
-            except Exception:
-                pass
-            try:
-                if dividend_yield is not None:
-                    score += min(float(dividend_yield), 0.05) / 0.05 * 10.0
-            except Exception:
-                pass
-            score = float(max(0.0, min(100.0, score)))
-
-            if score >= 90:
-                rating = "A+"
-                recommendation = "强烈推荐"
-            elif score >= 80:
-                rating = "A"
-                recommendation = "推荐"
-            elif score >= 70:
-                rating = "B"
-                recommendation = "谨慎推荐"
-            elif score >= 60:
-                rating = "C"
-                recommendation = "观望"
-            else:
-                rating = "D"
-                recommendation = "不推荐"
-
-            def _dividend_rating(y: float | None) -> str:
-                if y is None:
-                    return "unknown"
-                if y >= 0.03:
-                    return "high"
-                if y >= 0.01:
-                    return "medium"
-                return "low"
-
-            analysis = {
-                "symbol": str(symbol),
-                "data_mode": "daily_basic",
-                "comprehensive_score": score,
-                "rating": rating,
-                "recommendation": recommendation,
-                "scores": {
-                    "valuation": score,
-                    "growth": 0.0,
-                    "profitability": 0.0,
-                    "health": 0.0,
-                },
-                "ratings": {"profitability": "N/A", "health": "N/A"},
-                "advanced_valuation": {
-                    "peg": None,
-                    "peg_rating": "N/A",
-                    "ev_ebitda": None,
-                    "ev_ebitda_rating": "N/A",
-                    "dividend_yield": dividend_yield,
-                    "dividend_rating": _dividend_rating(dividend_yield),
-                },
-                "risk_assessment": {
-                    "risk_level": "unknown",
-                    "risk_count": 0,
-                    "risks": [],
-                    "summary": "本地仅有 daily_basic 快照，缺少财报健康/偿债口径",
-                },
-                "raw_daily_basic": {
-                    "pe": None if pd.isna(pe) else float(pe),
-                    "pb": None if pd.isna(pb) else float(pb),
-                    "ps": None if pd.isna(ps) else float(ps),
-                    "dv_ttm": None if pd.isna(dv_ttm) else float(dv_ttm),
-                },
-            }
 
         if "error" in analysis:
             logger.debug(f"[{symbol}] 财务分析失败: {analysis['error']} [trace_id={trace_id}]")

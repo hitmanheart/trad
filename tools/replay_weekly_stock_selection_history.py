@@ -17,7 +17,8 @@
 from __future__ import annotations
 
 import argparse
-from datetime import date, datetime
+from datetime import date
+from pathlib import Path
 from typing import Any
 
 
@@ -54,7 +55,6 @@ def main() -> int:
         help="Comma-separated trader types used to generate snapshots (default: stable,trend,opportunistic,explorer)",
     )
     ap.add_argument("--overwrite", action="store_true", help="Overwrite existing snapshot files (default: off)")
-    ap.add_argument("--include-moe-shadow", action="store_true", help="Also write moe_shadow_history snapshots (default: off)")
     ap.add_argument("--dry-run", action="store_true", help="Only print weekly window_ends; do not write")
     args = ap.parse_args()
 
@@ -85,7 +85,7 @@ def main() -> int:
 
     print(
         f"calendar_days={len(trading_days)} picked_days={len(picked)} granularity={args.granularity} "
-        f"range={sd.isoformat()}..{ed.isoformat()} overwrite={bool(args.overwrite)} include_moe_shadow={bool(args.include_moe_shadow)}"
+        f"range={sd.isoformat()}..{ed.isoformat()} overwrite={bool(args.overwrite)}"
     )
     for d in picked:
         print(f"as_of_date={d}")
@@ -94,21 +94,19 @@ def main() -> int:
         return 0
 
     # --- Snapshot replay (offline) ---
-    from zservices.trading.stock_selection_moe_weekly_compare_service import _replay_for_trading_days
+    from zservices.trading.team_gate_long_window_compare_service import _replay_stock_selection_history_for_days
 
-    trace_id = f"replay_weekly_stock_selection:{datetime.utcnow().isoformat(timespec='seconds')}Z"
-    res: dict[str, Any] = _replay_for_trading_days(
+    res: dict[str, Any] = _replay_stock_selection_history_for_days(
         trading_days=list(picked),
         trader_types=list(trader_types),
+        snapshot_out_dir=Path("runtime_data") / "stock_selection_history",
         overwrite=bool(args.overwrite),
-        include_moe_shadow=bool(args.include_moe_shadow),
-        trace_id=str(trace_id),
-        extra_summary={"tool": "replay_weekly_stock_selection_history", "range": {"start_day": sd.isoformat(), "end_day": ed.isoformat()}},
+        progress_path=None,
     )
     ok = bool(res.get("success", False))
     failed = int(res.get("failed_days") or 0)
     written = (res.get("written") or {}) if isinstance(res.get("written"), dict) else {}
-    print(f"replay_done success={ok} failed_days={failed} written_sl={written.get('sl')} written_moe_shadow={written.get('moe_shadow')}")
+    print(f"replay_done success={ok} failed_days={failed} written_sl={written.get('sl')}")
     return 0 if ok and failed == 0 else 2
 
 

@@ -1740,11 +1740,11 @@ def compare_models(
 
 ---
 
-### 2.5 MoE架构
+### 2.5 历史混合专家架构
 
 **核心文件**: `strategies/moe/expert_models.py`
 
-#### MoE架构设计
+#### 历史混合专家架构设计
 
 ```python
 class MixtureOfExperts:

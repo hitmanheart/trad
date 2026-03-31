@@ -131,7 +131,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
 - 主门禁
   - 正式自动晋级主门禁优先看最近 `8` 周上下文。
-  - `stock_selection_moe_weekly_compare_service` 的 `12` 个月 compare 只保留为研究/临时工具，不再作为正式自动晋级主门禁。
+  - 旧 `stock_selection_moe_weekly_compare` 服务已退役并删除；禁止再把 `12` 个月 compare 恢复成正式自动晋级主门禁或研究入口。
 
 
 - 信号生成（Signals）
@@ -624,10 +624,10 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
 目标：确保选股链路不会因“本地 SSOT 字段缺失”而产空，且禁止造假数据。
 
-- MoE 选股排序策略（职责边界，强约束）
-  - `MoECoordinator` 只负责“单标的决策融合”（门控+专家→动作/置信度/收益/风险），不提供选股 API（避免脑裂）。
+- 历史选股排序兼容参数（职责边界，强约束）
+  - 历史协调组件只负责“单标的决策融合”（门控+专家→动作/置信度/收益/风险），不提供选股 API（避免脑裂）。
   - “从候选股票里选 TopK”的排序策略属于 `StockSelector`（选股层）的职责：
-    - 配置入口：`config/config.json -> stock_selector.moe_selection_score_strategy`（可被 runtime registry 覆盖）
+    - 配置入口：`config/config.json -> stock_selector.moe_selection_score_strategy`（历史兼容键名，可被 runtime registry 覆盖）
     - 允许值：`weighted_average`（默认）/ `max_confidence` / `majority_vote`
     - 约束：策略仅影响“排序分数/TopK”，不得引入任何假数据字段；缺失数据必须丢弃/降级并在 diagnostics/facts-only 中显式暴露。
 
@@ -638,6 +638,14 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 允许复用本地行情 date snapshot 派生特征（avg_amount_60d/return_20d/volatility_20d/close_latest）；
     - 禁止生成随机/假字段作为兜底；
     - 必须在 diagnostics 中显式标记 fundamental_data_mode（例如 daily_basic/comprehensive）。
+    - `strategies/moe/feature_builder.py` 这类历史研究链若仍启用基本面特征，也必须复用同一本地 `daily_basic` 共享口径；禁止再隐式初始化 `FundamentalAnalyzer` 或伪造 `roe / debt_ratio / revenue_growth` 等缺失字段。
+  - `scheduler` 中的 `DataUpdateTaskType.FUNDAMENTAL_ANALYSIS` 当前只视为独立历史分析/监控任务（facts-only）：
+    - 当前底层分析口径已切换为本地 `daily_basic` 共享服务，`task.metadata["fundamental_summary"]` 中必须显式写明 `fundamental_data_mode=daily_basic` 与 `analysis_backend=local_daily_basic_fundamental_service`；
+    - 禁止把该任务重新当成正式选股链、正式 RL 训练链、或正式交易计划生成链的前置主门；
+    - 如未来要继续收口，优先继续压缩剩余 legacy `FundamentalAnalyzer` 兼容面；禁止把该历史任务重新反向接回旧 analyzer 默认主路。
+  - `strategies/ai_role_registry.py` 中的 `FundamentalAnalyzer` 角色元数据只允许以 `DEPRECATED` 状态存在：
+    - 目的仅是保留历史可发现性与兼容检索；
+    - 禁止把 registry 中仍可见误读为“正式现役角色”。
   - 概念边界（必须，避免脑裂）：
     - `StockPoolManager` = Universe 垃圾股过滤（字段少、可本地稳定覆盖），其结果与诊断以 `runtime_data/stock_pool_last.json` 为准；
     - `StockSelector` = 在 Universe 内做候选评分/排序（可更丰富，但必须遵守本节的 SSOT 覆盖/降级规则）。
@@ -741,7 +749,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - 任何拆分必须附带最小回归验证（至少跑一次 lint-imports + 关键路径 pytest 子集）。
 
 
-10. 选股官（监督学习 / MoE）边界（强约束）
+10. 选股官（监督学习 / 历史研究链）边界（强约束）
 
 目标：让选股官逐步具备“可交易语义一致、可复现、可评估、可演进”的真实能力；同时严禁任何
 “模拟/假数据/硬编码兜底”混入训练、评估与生产选股决策。
@@ -749,7 +757,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
 - 分层职责（强约束）
   - Layer-1（CandidateGeneration）：只负责 universe 尊重 + 低成本过滤/粗排序 + 按 trader_type
     分流；不得引入学习/模型推理。
-  - Layer-2（StockSelection）：负责最终排序/选股决策；监督学习（SL）优先落在此层；MoE 仅作为
+  - Layer-2（StockSelection）：负责最终排序/选股决策；监督学习（SL）优先落在此层；历史研究链仅作为
     Layer-2 的可选实现细节（允许 shadow/灰度）。
 
 - 选股配额契约（强约束，赚钱语义优先）
@@ -1226,6 +1234,10 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 只允许读取本地 SSOT（最小：本地 OHLCV + 交易日历）；禁止触网取数（RL 训练属于红线层，必须确定性可回放）。
       - 必须以“两级火箭”的思想落地二级火箭：先 broad（多股票泛化训练）→ 再 fine（按 trader 候选池/风格适配微调）。
       - 必须落盘可回放事实：run manifest/history + 模型产物指针 + 评估摘要（多 horizon 指标）。
+      - `stable / trend / opportunistic / explorer` trader 类若仍保留历史 `prepare_data / create_environment / train_model / predict_action`，一律只视为 legacy 兼容链；不得再把这些方法当正式 scheduler / CLI 训练入口。
+      - 人话：以后正式训练只认 runtime；trader 类里剩下的旧训练方法，只是为了兼容历史研究链和旧测试，不代表现在夜跑会走那里。
+      - `strategies/ai_traders/ai_base_trader.py::BaseEnvTrader.coordinate_training(...)` 也只允许视为 legacy 兼容协调壳；禁止把它重新包装成正式 scheduler / CLI 训练入口。
+      - `trend / opportunistic / explorer` 当前正式 runtime 职责固定为 `generate_signals(...)` 与 `generate_learning_fields(...)`；若类内仍保留 `train / predict / generate_trading_signals / prepare_data / create_environment / train_model` 等旧方法或别名，只允许服务历史兼容/研究链，不得重新接回正式 scheduler / CLI / 冠军登记主链。
       - warm-start（历史兼容留痕；当前正式主链固定停用）：
         - 当前口径：manifest 仍保留 `warm_start` 字段，专门用来写清“当前没启用”，避免误判为老师仍在生效。
         - 当前固定事实：`warm_start.enabled=false`、`warm_start.source="none"`、`warm_start.disabled_reason="removed_from_mainline"`
@@ -1286,6 +1298,9 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
           - 当前状态：`runtime_data/trader_rl_bootstrap_incumbent_registry.json` 不再参与正式续训读取顺序。
           - 当前保留原因：只用于兼容旧 manifest / 旧报表字段，避免历史结果解释断裂。
           - 当前正式语义：`metadata.bootstrap_incumbent_decision` 只能说明“为什么没走旧旁路”，不能再决定下一轮续训来源。
+        - legacy 训练骨架（当前兼容边界）：
+          - `StableTrader.prepare_data / create_environment / train_model` 等旧方法允许继续保留，但只可服务历史兼容/影子链。
+          - 禁止把这类旧方法重新接回正式调度任务、正式 CLI、或冠军登记主链；若未来确需恢复，必须先更新 README / 契约文档，再补 Docker 验证。
         - shadow reset（影子重置，正式低频机制）：
           - 人话：当模型连续多轮没有进步、明显退化，或当前候选池和旧冠军当年的候选池差太多时，允许低频派一个“从零训练的新挑战者”出来试试
           - 当前正式触发条件只允许来自以下量化证据：

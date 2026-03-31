@@ -727,24 +727,7 @@ class DataUpdateSchedulerCoreMixin:
             dependent_tasks=[],
         )
 
-        # 任务4: 基本面分析（17:45）
-        task_fundamental = DataUpdateTask(
-            task_id=f"{workflow_id}_fundamental",
-            task_type=DataUpdateTaskType.FUNDAMENTAL_ANALYSIS,
-            priority=TaskPriority.HIGH,
-            max_retries=3,
-            metadata={
-                "workflow_id": workflow_id,
-                "step": 4,
-                "step_name": "基本面分析",
-                "estimated_duration_minutes": 10,
-                "trader_types": ["stable", "trend", "opportunistic"],
-            },
-            depends_on=[task_stock_pool.task_id],
-            dependent_tasks=[],
-        )
-
-        # 任务5: 对手盘分析（17:55）⭐ 核心
+        # 任务4: 对手盘分析（17:55）⭐ 核心
         task_opponent = DataUpdateTask(
             task_id=f"{workflow_id}_opponent",
             task_type=DataUpdateTaskType.OPPONENT_ANALYSIS,
@@ -752,16 +735,16 @@ class DataUpdateSchedulerCoreMixin:
             max_retries=3,
             metadata={
                 "workflow_id": workflow_id,
-                "step": 5,
+                "step": 4,
                 "step_name": "对手盘分析",
                 "estimated_duration_minutes": 15,
                 "min_confidence": 0.6,
             },
-            depends_on=[task_fundamental.task_id],
+            depends_on=[task_stock_pool.task_id],
             dependent_tasks=[],
         )
 
-        # 任务6: 智能选股（18:10）
+        # 任务5: 智能选股（18:10）
         task_selection = DataUpdateTask(
             task_id=f"{workflow_id}_selection",
             task_type=DataUpdateTaskType.STOCK_SELECTION,
@@ -769,7 +752,7 @@ class DataUpdateSchedulerCoreMixin:
             max_retries=3,
             metadata={
                 "workflow_id": workflow_id,
-                "step": 6,
+                "step": 5,
                 "step_name": "智能选股",
                 "estimated_duration_minutes": 5,
                 "as_of_date": datetime.date.today().isoformat(),
@@ -789,16 +772,17 @@ class DataUpdateSchedulerCoreMixin:
                     "opportunistic": 20,
                     "explorer": 20,
                 },
-                # 候选预收敛：默认使用 fundamental_summary.ranked_symbols 的前 200 个
+                # 候选预收敛配额：默认由 CandidateGeneration 按 trader 产出候选池；
+                # 这里仅保留每个 trader 的候选上限，用于调度 contract guardrail。
                 "max_candidate_symbols": 200,
             },
             # 生产主线：选股属于决策任务，不应被“对手盘验证/监控任务”阻断；
             # 对手盘验证改为并行任务，失败不影响当日选股/信号/计划产出。
-            depends_on=[task_fundamental.task_id],
+            depends_on=[task_stock_pool.task_id],
             dependent_tasks=[],
         )
 
-        # 任务7: Trader 计划导出（18:15, 可在配置中调整业务时间）
+        # 任务6: Trader 计划导出（18:15, 可在配置中调整业务时间）
         task_trader_plan = DataUpdateTask(
             task_id=f"{workflow_id}_trader_plan_export",
             task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
@@ -808,7 +792,7 @@ class DataUpdateSchedulerCoreMixin:
                 "workflow_id": workflow_id,
                 "gate_version_id": "gate_v1_preview",
                 "prefer_governed_output": False,
-                "step": 7,
+                "step": 6,
                 "step_name": "Trader计划导出",
                 "estimated_duration_minutes": 5,
                 # 默认按当天日期生成计划, 输出路径与 handler 中保持一致
@@ -841,7 +825,7 @@ class DataUpdateSchedulerCoreMixin:
             max_retries=1,
             metadata={
                 "workflow_id": workflow_id,
-                "step": 71,
+                "step": 61,
                 "step_name": "每日交易简报",
                 "estimated_duration_minutes": 1,
                 "as_of_date": datetime.date.today().isoformat(),
@@ -851,7 +835,7 @@ class DataUpdateSchedulerCoreMixin:
             dependent_tasks=[],
         )
 
-        # 任务8: D1/D2 证据链护栏（18:18, TRADER_PLAN_EXPORT 之后）
+        # 任务7: D1/D2 证据链护栏（18:18, TRADER_PLAN_EXPORT 之后）
         task_d1d2_evidence_check = DataUpdateTask(
             task_id=f"{workflow_id}_d1d2_evidence_check",
             task_type=DataUpdateTaskType.D1D2_EVIDENCE_CHECK,
@@ -859,7 +843,7 @@ class DataUpdateSchedulerCoreMixin:
             max_retries=1,  # 护栏任务：失败应尽快显式暴露，避免无意义重试堆积
             metadata={
                 "workflow_id": workflow_id,
-                "step": 8,
+                "step": 7,
                 "step_name": "D1/D2证据链护栏",
                 "estimated_duration_minutes": 1,
                 # 与计划导出保持一致：默认按当天日期；但护栏内部会按计划目录/交易日历做安全对齐
@@ -871,7 +855,7 @@ class DataUpdateSchedulerCoreMixin:
             dependent_tasks=[],
         )
 
-        # 任务9: 信号导出（基于计划, 18:20）
+        # 任务8: 信号导出（基于计划, 18:20）
         # 说明：
         # - 只导出“可回放证据文件”（CSV + gate preview facts）供 UI/审计；
         # - 禁止在此任务内把候选列表等权变交易语义（交易语义必须来自 TraderPlan）。
@@ -882,7 +866,7 @@ class DataUpdateSchedulerCoreMixin:
             max_retries=3,
             metadata={
                 "workflow_id": workflow_id,
-                "step": 9,
+                "step": 8,
                 "step_name": "信号导出(基于计划)",
                 "estimated_duration_minutes": 5,
                 "as_of_date": datetime.date.today().isoformat(),
@@ -897,9 +881,8 @@ class DataUpdateSchedulerCoreMixin:
         # 设置下游任务依赖（反向链接）
         task_data_collection.dependent_tasks = [task_market_env_daily_facts.task_id]
         task_market_env_daily_facts.dependent_tasks = [task_stock_pool.task_id, task_market_env_regime_similarity.task_id]
-        task_stock_pool.dependent_tasks = [task_fundamental.task_id]
-        # 基本面分析完成后并行触发：对手盘验证（监控） + 智能选股（决策）
-        task_fundamental.dependent_tasks = [task_opponent.task_id, task_selection.task_id]
+        # 股票池更新完成后并行触发：对手盘验证（监控） + 智能选股（决策）
+        task_stock_pool.dependent_tasks = [task_opponent.task_id, task_selection.task_id]
         task_selection.dependent_tasks = [task_trader_plan.task_id]
         task_trader_plan.dependent_tasks = [task_d1d2_evidence_check.task_id, task_trading_plan_brief.task_id]
         task_d1d2_evidence_check.dependent_tasks = [task_signal.task_id]
@@ -915,7 +898,6 @@ class DataUpdateSchedulerCoreMixin:
             self.pending_workflow_tasks[task_market_env_daily_facts.task_id] = task_market_env_daily_facts
             self.pending_workflow_tasks[task_market_env_regime_similarity.task_id] = task_market_env_regime_similarity
             self.pending_workflow_tasks[task_stock_pool.task_id] = task_stock_pool
-            self.pending_workflow_tasks[task_fundamental.task_id] = task_fundamental
             self.pending_workflow_tasks[task_opponent.task_id] = task_opponent
             self.pending_workflow_tasks[task_selection.task_id] = task_selection
             self.pending_workflow_tasks[task_trader_plan.task_id] = task_trader_plan
@@ -928,13 +910,12 @@ class DataUpdateSchedulerCoreMixin:
         logger.info("  - 任务2: 市场环境日级缓存刷新 [依赖: 数据采集]")
         logger.info("  - 任务2.1: 历史相似环境检索 [依赖: 市场环境日级缓存刷新]")
         logger.info("  - 任务3: 股票池更新 [依赖: 市场环境日级缓存刷新]")
-        logger.info("  - 任务4: 基本面分析 [依赖: 股票池更新]")
-        logger.info("  - 任务5: 对手盘分析 [依赖: 基本面分析]")
-        logger.info("  - 任务6: 智能选股 [依赖: 基本面分析]（与对手盘分析并行）")
-        logger.info("  - 任务7: Trader计划导出 [依赖: 智能选股]")
-        logger.info("  - 任务7.1: 每日交易简报 [依赖: Trader计划导出]")
-        logger.info("  - 任务8: D1/D2证据链护栏 [依赖: Trader计划导出]")
-        logger.info("  - 任务9: 信号导出(基于计划) [依赖: D1/D2证据链护栏]")
+        logger.info("  - 任务4: 对手盘分析 [依赖: 股票池更新]")
+        logger.info("  - 任务5: 智能选股 [依赖: 股票池更新]（与对手盘分析并行）")
+        logger.info("  - 任务6: Trader计划导出 [依赖: 智能选股]")
+        logger.info("  - 任务6.1: 每日交易简报 [依赖: Trader计划导出]")
+        logger.info("  - 任务7: D1/D2证据链护栏 [依赖: Trader计划导出]")
+        logger.info("  - 任务8: 信号导出(基于计划) [依赖: D1/D2证据链护栏]")
         logger.info("=" * 60)
 
     def _create_training_schedule_tasks(

@@ -642,15 +642,6 @@ def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], his
             "match": {"task_type": "stock_pool_update", "workflow_prefix": "daily_workflow_"},
         },
         {
-            "job_key": "daily_fundamental_analysis",
-            "job_name_en": "Daily Fundamental Analysis",
-            "job_name_zh": "每日基本面分析",
-            "business_meaning_zh": "补齐基本面证据，减少只看价格噪声导致的错误入场。",
-            "frequency": "每个交易日",
-            "cron_key": "daily_workflow",
-            "match": {"task_type": "fundamental_analysis", "workflow_prefix": "daily_workflow_"},
-        },
-        {
             "job_key": "daily_opponent_analysis",
             "job_name_en": "Daily Opponent Analysis",
             "job_name_zh": "每日对手盘分析",
@@ -983,7 +974,7 @@ def _extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None)
         return None
 
     try:
-        from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
+        from zui.pages.trading_plan_page import (
             _build_team_seat_risk_readout,
             _build_trader_team_seat_feedback_rows,
             _build_seat_state_snapshot_readout,

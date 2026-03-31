@@ -281,6 +281,7 @@ def test_build_periodic_non_training_workbench_rows_uses_history_facts() -> None
     assert offline_eval["last_status"] == "completed"
     assert "schedule_job_id=trading_plan_offline_eval" in offline_eval["last_result_summary"]
     assert all(row["job_key"] != "moe_canary_governance" for row in rows)
+    assert all(row["job_key"] != "daily_fundamental_analysis" for row in rows)
 
 
 def test_build_periodic_workbench_rows_hides_legacy_moe_entries(monkeypatch) -> None:

@@ -16,6 +16,16 @@ except Exception:  # pragma: no cover
 
 from share.interfaces import IModelArtifactStore
 from share.utils.trace_utils import generate_trace_id
+from strategies.ai_traders.trader_runtime_support import (
+    apply_buy_side_seat_state,
+    attach_named_seat_state_features,
+    build_runtime_status_summary,
+    build_seat_state_feature_snapshot,
+    build_technical_feature_snapshot,
+    compute_named_seat_current_position_ratio,
+    extract_named_seat_feature_snapshot,
+    extract_named_seat_state,
+)
 from strategies.ai_traders.unified_training_engine import TrainingResult
 from strategies.moe.interfaces import (
     ActionType,
@@ -29,319 +39,8 @@ from strategies.moe.interfaces import (
 
 logger = logging.getLogger(__name__)
 
-
-def _seat_safe_float(value: Any, default: float = 0.0) -> float:
-    try:
-        if value in {None, ""}:
-            return float(default)
-        return float(value)
-    except Exception:
-        return float(default)
-
-
-def extract_named_seat_state(portfolio_context: dict[str, Any] | None, seat_id: str) -> dict[str, Any]:
-    payload = portfolio_context if isinstance(portfolio_context, dict) else {}
-    snapshot = payload.get("seat_state_snapshot") if isinstance(payload.get("seat_state_snapshot"), dict) else {}
-    seats = snapshot.get("seats") if isinstance(snapshot.get("seats"), dict) else {}
-    row = seats.get(str(seat_id)) if isinstance(seats.get(str(seat_id)), dict) else {}
-    return dict(row) if isinstance(row, dict) else {}
-
-
-def build_seat_state_feature_snapshot(seat_state: dict[str, Any] | None) -> dict[str, Any]:
-    payload = seat_state if isinstance(seat_state, dict) else {}
-    if not payload:
-        return {}
-    positions_summary = payload.get("positions_summary") if isinstance(payload.get("positions_summary"), dict) else {}
-    deployable_cash = float(max(0.0, _seat_safe_float(payload.get("deployable_cash"), 0.0)))
-    reserved_cash = float(max(0.0, _seat_safe_float(payload.get("reserved_cash"), 0.0)))
-    committed_capital = float(max(0.0, _seat_safe_float(payload.get("committed_capital"), 0.0)))
-    approved_buying_power = float(max(0.0, _seat_safe_float(payload.get("approved_buying_power"), 0.0)))
-    total_capital_estimate = float(max(1.0, deployable_cash + reserved_cash + committed_capital, approved_buying_power))
-    return {
-        "status": str(payload.get("status") or "missing"),
-        "total_capital_estimate": float(total_capital_estimate),
-        "deployable_cash_ratio": float(min(1.0, max(0.0, deployable_cash / total_capital_estimate))),
-        "reserved_cash_ratio": float(min(1.0, max(0.0, reserved_cash / total_capital_estimate))),
-        "committed_capital_ratio": float(min(1.0, max(0.0, committed_capital / total_capital_estimate))),
-        "approved_buying_power_ratio": float(min(1.0, max(0.0, approved_buying_power / total_capital_estimate))),
-        "symbol_count": int(_seat_safe_float(positions_summary.get("symbol_count"), 0.0)),
-        "sellable_symbol_count": int(_seat_safe_float(positions_summary.get("sellable_symbol_count"), 0.0)),
-        "locked_symbol_count": int(_seat_safe_float(positions_summary.get("locked_symbol_count"), 0.0)),
-    }
-
-
-def extract_named_seat_feature_snapshot(portfolio_context: dict[str, Any] | None, seat_id: str) -> dict[str, Any]:
-    seat_state = extract_named_seat_state(portfolio_context, seat_id)
-    if not seat_state:
-        return {}
-    row = seat_state.get("feature_snapshot") if isinstance(seat_state.get("feature_snapshot"), dict) else {}
-    if isinstance(row, dict) and row:
-        return dict(row)
-    return build_seat_state_feature_snapshot(seat_state)
-
-
-def compute_named_seat_current_position_ratio(*, current_symbol_position: dict[str, Any] | None, seat_state: dict[str, Any] | None, last_price: float) -> float:
-    def _safe_float(value: Any, default: float = 0.0) -> float:
-        try:
-            if value in {None, ""}:
-                return float(default)
-            return float(value)
-        except Exception:
-            return float(default)
-
-    pos = current_symbol_position if isinstance(current_symbol_position, dict) else {}
-    seat = seat_state if isinstance(seat_state, dict) else {}
-    shares_total = float(max(0.0, _safe_float(pos.get("shares_total"), 0.0)))
-    deployable_cash = float(max(0.0, _safe_float(seat.get("deployable_cash"), 0.0)))
-    reserved_cash = float(max(0.0, _safe_float(seat.get("reserved_cash"), 0.0)))
-    committed_capital = float(max(0.0, _safe_float(seat.get("committed_capital"), 0.0)))
-    approved_buying_power = float(max(0.0, _safe_float(seat.get("approved_buying_power"), 0.0)))
-    current_market_value = float(max(0.0, shares_total * max(0.0, float(last_price or 0.0))))
-    total_seat_capital = float(max(1.0, committed_capital + deployable_cash + reserved_cash, approved_buying_power, current_market_value))
-    return float(min(1.0, max(0.0, current_market_value / total_seat_capital)))
-
-
-def attach_named_seat_state_features(signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None, seat_id: str) -> dict[str, Any]:
-    out = dict(signal or {}) if isinstance(signal, dict) else {}
-    if not out:
-        return signal if isinstance(signal, dict) else {}
-    features = extract_named_seat_feature_snapshot(portfolio_context, seat_id)
-    if features:
-        out["seat_state_features"] = dict(features)
-    return out
-
-
-def apply_buy_side_seat_state(signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None, seat_id: str) -> dict[str, Any]:
-    seat_state = extract_named_seat_state(portfolio_context, seat_id)
-    if not isinstance(signal, dict) or not isinstance(seat_state, dict) or not seat_state:
-        return signal
-
-    action = str(signal.get("action") or "hold").lower()
-    if action != "buy":
-        return signal
-
-    status = str(seat_state.get("status") or "").strip().lower()
-    constraints = [str(x) for x in (seat_state.get("constraints_applied") or []) if str(x)]
-    approved_buying_power = float(max(0.0, _seat_safe_float(seat_state.get("approved_buying_power"), 0.0)))
-    deployable_cash = float(max(0.0, _seat_safe_float(seat_state.get("deployable_cash"), 0.0)))
-    reserved_cash = float(max(0.0, _seat_safe_float(seat_state.get("reserved_cash"), 0.0)))
-    committed_capital = float(max(0.0, _seat_safe_float(seat_state.get("committed_capital"), 0.0)))
-    total_seat_capital = max(1.0, committed_capital + deployable_cash + reserved_cash, approved_buying_power)
-    buy_power_ratio = float(min(1.0, max(0.0, approved_buying_power / total_seat_capital)))
-
-    out = dict(signal)
-    features = extract_named_seat_feature_snapshot(portfolio_context, seat_id)
-    if features:
-        out["seat_state_features"] = dict(features)
-    reason_prefix = str(out.get("reasoning") or out.get("reason") or "").strip()
-    positions_summary = seat_state.get("positions_summary") if isinstance(seat_state.get("positions_summary"), dict) else {}
-    sellable_symbol_count = int(_seat_safe_float(positions_summary.get("sellable_symbol_count"), 0.0))
-    locked_symbol_count = int(_seat_safe_float(positions_summary.get("locked_symbol_count"), 0.0))
-    cash_reserve_ratio = float(min(1.0, max(0.0, reserved_cash / total_seat_capital)))
-
-    if status == "frozen" or approved_buying_power <= 0.0:
-        out["action"] = "hold"
-        out["position"] = 0.0
-        out["confidence"] = 0.0
-        out["reason"] = "seat_blocked"
-        out["reasoning"] = (
-            f"seat_blocked(status={status or 'missing'},approved_buying_power={approved_buying_power:.2f},"
-            f"sellable={sellable_symbol_count},locked={locked_symbol_count},constraints={','.join(constraints) or 'none'})"
-        )
-        out["seat_state_applied"] = True
-        out["seat_action_mode"] = "blocked"
-        out["cash_reserve_ratio_hint"] = float(cash_reserve_ratio)
-        out["approved_buying_power"] = float(approved_buying_power)
-        out["sellable_symbol_count"] = int(sellable_symbol_count)
-        out["locked_symbol_count"] = int(locked_symbol_count)
-        return out
-
-    current_symbol_position = out.get("current_symbol_position") if isinstance(out.get("current_symbol_position"), dict) else {}
-    current_position_ratio = 0.0
-    current_last_price = float(max(0.0, _seat_safe_float(out.get("last_price"), 0.0)))
-    if current_symbol_position and current_last_price > 0.0:
-        current_position_ratio = compute_named_seat_current_position_ratio(
-            current_symbol_position=dict(current_symbol_position),
-            seat_state=dict(seat_state),
-            last_price=float(current_last_price),
-        )
-
-    base_position = float(max(0.0, _seat_safe_float(out.get("position"), 0.0)))
-    max_affordable_target = float(buy_power_ratio)
-    if current_symbol_position and current_last_price > 0.0:
-        max_affordable_target = float(min(1.0, max(0.0, current_position_ratio + buy_power_ratio)))
-    adjusted_position = float(min(base_position, max_affordable_target))
-    if current_symbol_position and current_last_price > 0.0:
-        adjusted_position = float(max(current_position_ratio, adjusted_position))
-    if adjusted_position <= 0.0:
-        out["action"] = "hold"
-        out["position"] = 0.0
-        out["confidence"] = 0.0
-        out["reason"] = "seat_blocked"
-        out["reasoning"] = (
-            f"seat_blocked(ratio_zero,status={status or 'missing'},approved_buying_power={approved_buying_power:.2f},"
-            f"constraints={','.join(constraints) or 'none'})"
-        )
-        out["seat_state_applied"] = True
-        out["seat_action_mode"] = "blocked"
-        out["cash_reserve_ratio_hint"] = float(cash_reserve_ratio)
-        out["approved_buying_power"] = float(approved_buying_power)
-        out["sellable_symbol_count"] = int(sellable_symbol_count)
-        out["locked_symbol_count"] = int(locked_symbol_count)
-        return out
-
-    base_confidence = float(max(0.0, min(1.0, _seat_safe_float(out.get("confidence"), 0.0))))
-    confidence_scale = 1.0 if status == "active" else float(0.65 + 0.35 * buy_power_ratio)
-    out["position"] = float(adjusted_position)
-    out["confidence"] = float(max(0.0, min(1.0, base_confidence * confidence_scale)))
-    out["reasoning"] = (
-        f"{reason_prefix};seat_state(status={status or 'missing'},approved_buying_power={approved_buying_power:.2f},"
-        f"ratio={buy_power_ratio:.4f},sellable={sellable_symbol_count},locked={locked_symbol_count},"
-        f"constraints={','.join(constraints) or 'none'})"
-    ) if reason_prefix else (
-        f"seat_state(status={status or 'missing'},approved_buying_power={approved_buying_power:.2f},ratio={buy_power_ratio:.4f},"
-        f"sellable={sellable_symbol_count},locked={locked_symbol_count},constraints={','.join(constraints) or 'none'})"
-    )
-    out["seat_state_applied"] = True
-    out["seat_action_mode"] = "limited_buy" if status != "active" or adjusted_position + 1e-12 < base_position else "active_buy"
-    out["cash_reserve_ratio_hint"] = float(cash_reserve_ratio)
-    out["approved_buying_power"] = float(approved_buying_power)
-    out["sellable_symbol_count"] = int(sellable_symbol_count)
-    out["locked_symbol_count"] = int(locked_symbol_count)
-    out.pop("last_price", None)
-    return out
-
-
-def _safe_last_scalar(series: pd.Series | None, default: float = 0.0) -> float:
-    if series is None:
-        return float(default)
-    try:
-        cleaned = pd.to_numeric(series, errors="coerce").replace([float("inf"), float("-inf")], pd.NA).dropna()
-        if cleaned.empty:
-            return float(default)
-        return float(cleaned.iloc[-1])
-    except Exception:
-        return float(default)
-
-
-def _safe_ratio(numerator: float, denominator: float, default: float = 0.0) -> float:
-    try:
-        if abs(float(denominator)) <= 1e-12:
-            return float(default)
-        return float(numerator) / float(denominator)
-    except Exception:
-        return float(default)
-
-
-def build_technical_feature_snapshot(
-    ohlcv: pd.DataFrame | None,
-    *,
-    portfolio_context: dict[str, Any] | None = None,
-    trader_id: str | None = None,
-) -> dict[str, Any]:
-    payload = ohlcv if isinstance(ohlcv, pd.DataFrame) else None
-    if payload is None or payload.empty or "close" not in payload.columns:
-        return {}
-
-    df = payload.copy()
-    close = pd.to_numeric(df.get("close"), errors="coerce")
-    if close.dropna().empty:
-        return {}
-    volume = pd.to_numeric(df.get("volume"), errors="coerce") if "volume" in df.columns else pd.Series([0.0] * len(df), index=df.index, dtype=float)
-    volume = volume.fillna(0.0)
-
-    ma5 = close.rolling(window=5, min_periods=1).mean()
-    ma10 = close.rolling(window=10, min_periods=1).mean()
-    ma20 = close.rolling(window=20, min_periods=1).mean()
-    ma60 = close.rolling(window=60, min_periods=1).mean()
-    volume_ma5 = volume.rolling(window=5, min_periods=1).mean()
-    volume_ma10 = volume.rolling(window=10, min_periods=1).mean()
-
-    ema12 = close.ewm(span=12, adjust=False, min_periods=1).mean()
-    ema26 = close.ewm(span=26, adjust=False, min_periods=1).mean()
-    macd = ema12 - ema26
-    macdsignal = macd.ewm(span=9, adjust=False, min_periods=1).mean()
-    macdhist = macd - macdsignal
-
-    delta = close.diff().fillna(0.0)
-    gain = delta.clip(lower=0.0)
-    loss = (-delta.clip(upper=0.0))
-    avg_gain = gain.rolling(window=14, min_periods=1).mean()
-    avg_loss = loss.rolling(window=14, min_periods=1).mean()
-    safe_avg_loss = avg_loss.where(avg_loss.abs() > 1e-12, other=float("nan"))
-    rs = avg_gain / safe_avg_loss
-    rsi14 = 100.0 - (100.0 / (1.0 + rs))
-    rsi14 = rsi14.fillna(100.0).astype(float).clip(lower=0.0, upper=100.0)
-
-    last_close = _safe_last_scalar(close)
-    last_volume = _safe_last_scalar(volume)
-    last_ma5 = _safe_last_scalar(ma5)
-    last_ma10 = _safe_last_scalar(ma10)
-    last_ma20 = _safe_last_scalar(ma20)
-    last_ma60 = _safe_last_scalar(ma60)
-    last_volume_ma5 = _safe_last_scalar(volume_ma5)
-    last_volume_ma10 = _safe_last_scalar(volume_ma10)
-
-    out = {
-        "feature_version": "technical_feature_snapshot_v1",
-        "bar_count": int(len(df)),
-        "close": float(last_close),
-        "ma5": float(last_ma5),
-        "ma10": float(last_ma10),
-        "ma20": float(last_ma20),
-        "ma60": float(last_ma60),
-        "close_vs_ma5_ratio": float(_safe_ratio(last_close, last_ma5, 0.0) - 1.0),
-        "close_vs_ma20_ratio": float(_safe_ratio(last_close, last_ma20, 0.0) - 1.0),
-        "close_vs_ma60_ratio": float(_safe_ratio(last_close, last_ma60, 0.0) - 1.0),
-        "ma5_vs_ma20_ratio": float(_safe_ratio(last_ma5, last_ma20, 0.0) - 1.0),
-        "ma20_vs_ma60_ratio": float(_safe_ratio(last_ma20, last_ma60, 0.0) - 1.0),
-        "macd": float(_safe_last_scalar(macd)),
-        "macdsignal": float(_safe_last_scalar(macdsignal)),
-        "macdhist": float(_safe_last_scalar(macdhist)),
-        "rsi14": float(_safe_last_scalar(rsi14, 50.0)),
-        "volume_ma5": float(last_volume_ma5),
-        "volume_ma10": float(last_volume_ma10),
-        "volume_vs_ma5_ratio": float(_safe_ratio(last_volume, last_volume_ma5, 0.0) - 1.0),
-        "volume_vs_ma10_ratio": float(_safe_ratio(last_volume, last_volume_ma10, 0.0) - 1.0),
-    }
-
-    last_row = df.iloc[-1] if len(df.index) > 0 else None
-    if last_row is not None:
-        if "sector_pct_change" in df.columns:
-            out["sector_pct_change"] = float(_seat_safe_float(last_row.get("sector_pct_change"), 0.0))
-        if "sector_turnover_rate" in df.columns:
-            out["sector_turnover_rate"] = float(_seat_safe_float(last_row.get("sector_turnover_rate"), 0.0))
-        if "sector_count" in df.columns:
-            out["sector_count"] = int(_seat_safe_float(last_row.get("sector_count"), 0.0))
-        if "industry_net_amount" in df.columns:
-            out["industry_net_amount"] = float(_seat_safe_float(last_row.get("industry_net_amount"), 0.0))
-        if "industry_net_amount_rate" in df.columns:
-            out["industry_net_amount_rate"] = float(_seat_safe_float(last_row.get("industry_net_amount_rate"), 0.0))
-        if "concept_net_amount" in df.columns:
-            out["concept_net_amount"] = float(_seat_safe_float(last_row.get("concept_net_amount"), 0.0))
-        if "concept_net_amount_rate" in df.columns:
-            out["concept_net_amount_rate"] = float(_seat_safe_float(last_row.get("concept_net_amount_rate"), 0.0))
-        if "cyq_winner_rate" in df.columns:
-            out["cyq_winner_rate"] = float(_seat_safe_float(last_row.get("cyq_winner_rate"), 0.0))
-        if "cyq_cost_50pct" in df.columns:
-            out["cyq_cost_50pct"] = float(_seat_safe_float(last_row.get("cyq_cost_50pct"), 0.0))
-        if "cyq_cost_band_width" in df.columns:
-            out["cyq_cost_band_width"] = float(_seat_safe_float(last_row.get("cyq_cost_band_width"), 0.0))
-        if "cyq_price_to_cost50" in df.columns:
-            out["cyq_price_to_cost50"] = float(_seat_safe_float(last_row.get("cyq_price_to_cost50"), 0.0))
-
-    ctx = portfolio_context if isinstance(portfolio_context, dict) else {}
-    market_env_snapshot = ctx.get("market_env_snapshot") if isinstance(ctx.get("market_env_snapshot"), dict) else {}
-    if market_env_snapshot:
-        out["market_env_status"] = str(market_env_snapshot.get("status") or "missing")
-        out["market_environment"] = str(market_env_snapshot.get("environment") or "")
-        out["market_risk_level"] = str(market_env_snapshot.get("risk_level") or "")
-        out["market_trend_direction"] = str(market_env_snapshot.get("trend_direction") or "")
-        out["market_volatility_state"] = str(market_env_snapshot.get("volatility_state") or "")
-        out["market_env_confidence"] = float(_seat_safe_float(market_env_snapshot.get("confidence"), 0.0))
-        out["market_trend_strength"] = float(_seat_safe_float(market_env_snapshot.get("trend_strength"), 0.0))
-
-    return out
+FORMAL_RL_TRAINING_ENTRYPOINT = "zservices/training/rl_training_runtime.py"
+LEGACY_TRAINING_BOUNDARY = "legacy_compatibility_only"
 
 
 class ModelPersistenceError(RuntimeError):
@@ -410,6 +109,11 @@ class EvaluationMetrics:
 class BaseEnvTrader(IExpertModel):
     """AI交易器的抽象基类，定义了统一接口和功能。
     现在实现IExpertModel接口，可作为MoE专家模型使用。
+
+    边界说明：
+    - 当前正式 4 trader 训练入口固定为 `zservices/training/rl_training_runtime.py`；
+    - 本基类保留的 `prepare_data / create_environment / train_model / coordinate_training`
+      只视为 legacy 兼容/研究链协调壳，不得误当正式 scheduler / CLI 训练入口。
     """
 
     def __init__(self, config: dict[str, Any]):
@@ -423,28 +127,18 @@ class BaseEnvTrader(IExpertModel):
         self.trader_id = config.get("trader_id", self.__class__.__name__)
         self.version = config.get("version", "1.0.0")
         self._artifact_store: IModelArtifactStore | None = None
+        self.training_entry_boundary = LEGACY_TRAINING_BOUNDARY
+        self.formal_training_entrypoint = FORMAL_RL_TRAINING_ENTRYPOINT
 
         # 缓存模型ID
         self._model_id = f"{self.trader_id}_{self.version}"
 
-        # 基本面分析开关，可复用，异常安全
-        self.enable_fundamental = config.get("enable_fundamental", False)
+        # 历史基本面兼容开关：
+        # - 这里只保留“是否启用”的状态留痕，避免旧配置/诊断断裂；
+        # - 正式 RL 训练主链的基本面初始化与有效开关，统一由 rl_training_runtime.py 负责。
+        self.enable_fundamental = bool(config.get("enable_fundamental", False))
         self.fundamental_analyzer = None
         self._fundamental_cache: dict[str, Any] = {}  # 基本面数据缓存
-        if self.enable_fundamental:
-            try:
-                # 初始化基本面分析器
-                fundamental_config = config.get("fundamental_config", {})
-                from strategies.fundamental_analyzer import FundamentalAnalyzer
-
-                self.fundamental_analyzer = FundamentalAnalyzer(fundamental_config)
-                logger.info(f"交易器 {self.trader_id} 已启用基本面分析功能")
-            except Exception as e:
-                logger.warning(
-                    f"交易器 {self.trader_id} 基本面分析器初始化失败: {e}，将禁用基本面分析",
-                )
-                self.enable_fundamental = False
-                self.fundamental_analyzer = None
 
     def set_model_artifact_store(self, store: IModelArtifactStore | None) -> None:
         self._artifact_store = store
@@ -681,31 +375,48 @@ class BaseEnvTrader(IExpertModel):
 
     @abstractmethod
     def prepare_data(self, **kwargs) -> pd.DataFrame:
-        """准备训练或预测所需的数据。
+        """Legacy 兼容：准备训练或预测所需的数据。
+
         子类必须实现此方法以加载、预处理各种数据。
+        约束：这只是历史兼容训练骨架的一部分，不代表正式 scheduler / CLI 训练入口。
         """
 
     @abstractmethod
     def create_environment(self, data: pd.DataFrame, **kwargs):
-        """根据准备好的数据创建交易环境。
+        """Legacy 兼容：根据准备好的数据创建交易环境。
+
         子类必须实现此方法以定义特定交易环境。
+        约束：正式训练环境构造仍应由 `rl_training_runtime.py` 负责。
         """
 
     @abstractmethod
     def train_model(self, data: pd.DataFrame, **kwargs) -> BaseAlgorithm | None:
-        """训练交易模型。
+        """Legacy 兼容：训练交易模型。
+
         子类必须实现此方法以定义模型的训练流程。
+        约束：这不是正式冠军登记/正式 scheduler 训练入口。
         Returns:
             Union[BaseAlgorithm, None]: 训练好的强化学习模型，如果训练失败则返回None
         """
 
     # ==================== 新增训练协调和评估方法 ====================
 
-    def coordinate_training(self, training_config: TrainingConfig) -> TrainingResult:
-        """协调训练流程 - 统一入口，使用标准化参数结构
+    def _build_legacy_training_boundary_metadata(self) -> dict[str, Any]:
+        return {
+            "training_entry_boundary": str(self.training_entry_boundary),
+            "formal_training_entrypoint": str(self.formal_training_entrypoint),
+            "entry_boundary_note": (
+                "base_env_trader_coordinate_training_is_legacy_only"
+            ),
+        }
 
-        这是新增的训练协调方法，提供统一的训练入口点。
-        支持参数渐进统一，兼容现有训练流程。
+    def coordinate_training(self, training_config: TrainingConfig) -> TrainingResult:
+        """Legacy 兼容：协调训练流程，使用标准化参数结构。
+
+        说明：
+        - 该方法只服务历史研究链/旧测试的兼容协调；
+        - 当前正式 scheduler / CLI 训练入口仍只有 `zservices/training/rl_training_runtime.py`；
+        - 禁止把这里重新包装成正式夜跑入口。
 
         Args:
             training_config: 统一的训练配置结构
@@ -714,7 +425,13 @@ class BaseEnvTrader(IExpertModel):
             TrainingResult: 标准化的训练结果
 
         """
-        logger.info(f"开始协调训练流程: {self.trader_id}, trace_id: {training_config.trace_id}")
+        boundary_meta = self._build_legacy_training_boundary_metadata()
+        logger.info(
+            "开始 legacy 兼容训练协调流程: %s, trace_id=%s, formal_entry=%s",
+            self.trader_id,
+            training_config.trace_id,
+            FORMAL_RL_TRAINING_ENTRYPOINT,
+        )
 
         try:
             # 准备训练数据
@@ -751,12 +468,13 @@ class BaseEnvTrader(IExpertModel):
                         "training_config": training_config.__dict__,
                         "trace_id": training_config.trace_id,
                         "evaluation_metrics": evaluation_metrics.__dict__,
+                        **boundary_meta,
                     },
                 )
 
-                logger.info(f"训练协调完成: {self.trader_id}, 成功: {result.success}")
+                logger.info(f"legacy 训练协调完成: {self.trader_id}, 成功: {result.success}")
                 return result
-            error_msg = f"训练失败: {self.trader_id} - train_model返回None"
+            error_msg = f"legacy 训练失败: {self.trader_id} - train_model返回None"
             logger.error(error_msg)
             return TrainingResult(
                 success=False,
@@ -764,11 +482,12 @@ class BaseEnvTrader(IExpertModel):
                 metadata={
                     "trader_id": self.trader_id,
                     "trace_id": training_config.trace_id,
+                    **boundary_meta,
                 },
             )
 
         except Exception as e:
-            error_msg = f"训练协调异常: {self.trader_id} - {e!s}"
+            error_msg = f"legacy 训练协调异常: {self.trader_id} - {e!s}"
             logger.error(error_msg, exc_info=True)
             return TrainingResult(
                 success=False,
@@ -777,11 +496,12 @@ class BaseEnvTrader(IExpertModel):
                     "trader_id": self.trader_id,
                     "trace_id": training_config.trace_id,
                     "exception": str(e),
+                    **boundary_meta,
                 },
             )
 
     def evaluate_training_result(self, model, validation_data) -> EvaluationMetrics:
-        """评估训练结果 - 统一评估
+        """Legacy 兼容：评估历史训练结果的统一评估壳。
 
         默认实现不允许返回任何“占位/模拟”指标。
         若未接入可回放输入 + 已验证的评估/成本口径，则返回 status=no_data 的空指标，
@@ -796,7 +516,7 @@ class BaseEnvTrader(IExpertModel):
 
         """
         _ = model
-        logger.info(f"开始评估训练结果: {self.trader_id}")
+        logger.info(f"开始 legacy 兼容训练结果评估: {self.trader_id}")
 
         metrics = EvaluationMetrics()
         sample_len = len(validation_data) if hasattr(validation_data, "__len__") else 0
@@ -806,11 +526,11 @@ class BaseEnvTrader(IExpertModel):
             "trader_id": self.trader_id,
             "reason": "default_evaluation_not_wired",
         }
-        logger.warning("训练评估未接入真实评估管线: %s (status=no_data)", self.trader_id)
+        logger.warning("legacy 训练评估未接入真实评估管线: %s (status=no_data)", self.trader_id)
         return metrics
 
     def select_best_model(self, models: list[Any]) -> tuple[Any, dict[str, Any]]:
-        """模型选择 - 智能选择最优模型
+        """Legacy 兼容：在历史训练候选里选择最优兼容模型。
 
         从多个模型中选择最优模型，基于评估指标进行智能选择。
 
@@ -821,14 +541,14 @@ class BaseEnvTrader(IExpertModel):
             Tuple[Any, Dict[str, Any]]: (最优模型, 选择详情)
 
         """
-        logger.info(f"开始模型选择: {self.trader_id}, 候选模型数量: {len(models)}")
+        logger.info(f"开始 legacy 兼容模型选择: {self.trader_id}, 候选模型数量: {len(models)}")
 
         if not models:
-            logger.warning(f"没有候选模型可供选择: {self.trader_id}")
+            logger.warning(f"legacy 兼容模型选择时没有候选模型: {self.trader_id}")
             return None, {"error": "没有候选模型", "selection_method": "none"}
 
         if len(models) == 1:
-            logger.info(f"只有一个候选模型，直接选择: {self.trader_id}")
+            logger.info(f"legacy 兼容模型选择只有一个候选模型，直接选择: {self.trader_id}")
             return models[0], {
                 "selected_index": 0,
                 "selection_method": "single_candidate",
@@ -891,10 +611,10 @@ class BaseEnvTrader(IExpertModel):
                         }
                     )
 
-                    logger.debug(f"模型 {i} 评估完成: 综合评分 {composite_score:.3f}")
+                    logger.debug(f"legacy 候选模型 {i} 评估完成: 综合评分 {composite_score:.3f}")
 
                 except Exception as eval_e:
-                    logger.warning(f"模型 {i} 评估失败: {eval_e}")
+                    logger.warning(f"legacy 候选模型 {i} 评估失败: {eval_e}")
                     model_evaluations.append(
                         {
                             "index": i,
@@ -948,14 +668,14 @@ class BaseEnvTrader(IExpertModel):
             }
 
             logger.info(
-                f"模型选择完成: {self.trader_id}, 选择模型 {best_evaluation['index']}, "
+                f"legacy 模型选择完成: {self.trader_id}, 选择模型 {best_evaluation['index']}, "
                 f"method={selection_method}, score={best_score:.3f}"
             )
 
             return best_model, selection_details
 
         except Exception as e:
-            logger.error(f"模型选择异常: {self.trader_id} - {e!s}", exc_info=True)
+            logger.error(f"legacy 模型选择异常: {self.trader_id} - {e!s}", exc_info=True)
             # 异常情况下选择第一个模型
             return models[0], {
                 "selected_index": 0,
@@ -1127,7 +847,26 @@ class BaseEnvTrader(IExpertModel):
             "model_id": self._model_id if self.is_trained else None,
             "enable_fundamental": self.enable_fundamental,
             "fundamental_analyzer_available": self.fundamental_analyzer is not None,
+            "training_entry_boundary": str(self.training_entry_boundary),
+            "formal_training_entrypoint": str(self.formal_training_entrypoint),
         }
+
+    def get_status(self) -> dict[str, Any]:
+        """获取统一状态摘要。
+
+        说明：
+        - 这里只暴露运行时摘要与入口边界事实；
+        - 不改变正式交易/训练语义，只避免不同 trader 的状态口径继续分叉。
+        """
+        return build_runtime_status_summary(
+            strategy_name=str(self.__class__.__name__),
+            trader_id=self.trader_id,
+            version=self.version,
+            is_trained=self.is_trained,
+            enable_fundamental=self.enable_fundamental,
+            training_entry_boundary=str(self.training_entry_boundary),
+            formal_training_entrypoint=str(self.formal_training_entrypoint),
+        )
 
     def get_config_summary(self) -> dict[str, Any]:
         """获取配置摘要信息。
@@ -1140,4 +879,6 @@ class BaseEnvTrader(IExpertModel):
             "model_id": self._model_id,
             "enable_fundamental": self.enable_fundamental,
             "config_keys": list(self.config.keys()),
+            "training_entry_boundary": str(self.training_entry_boundary),
+            "formal_training_entrypoint": str(self.formal_training_entrypoint),
         }

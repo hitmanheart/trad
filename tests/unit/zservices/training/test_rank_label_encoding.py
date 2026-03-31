@@ -8,7 +8,7 @@ from __future__ import annotations
 
 
 def test_encode_rank_labels_0_4_is_monotonic_and_bounded() -> None:
-    from zservices.training.moe_training_runtime import _encode_rank_labels_0_4
+    from zservices.training.lgbm_training_runtime import _encode_rank_labels_0_4
 
     vals = [-0.2, -0.1, 0.0, 0.1, 0.2]
     labels = _encode_rank_labels_0_4(vals)

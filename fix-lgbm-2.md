@@ -71,7 +71,7 @@
   - 让 LGBM 更像一个“给不同 trader 提供更合适股票”的选股官，而不是只会给统一分数的黑箱排序器。
 
 - 影响模块
-  - 训练入口：`zservices/training/moe_training_runtime.py`
+  - 训练入口：`zservices/training/lgbm_training_runtime.py`
   - 数据集构建：`zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py`
   - 标签定义：`share/utils/stock_selection_supervised_features.py`
   - 生产评分：`strategies/stock_selector_lgbm_ranker.py`
@@ -152,7 +152,7 @@
   - `MODEL_VERSION_REGISTRY`
 
 - 关键命中摘要
-  - `zservices/training/moe_training_runtime.py`
+  - `zservices/training/lgbm_training_runtime.py`
     - 当前 `TRADER_HORIZON={"stable":12,"trend":10,"opportunistic":5,"explorer":5}`
     - 当前已经按 trader 循环分别训练
     - 当前 `model.fit(...)` 没有传 `sample_weight`

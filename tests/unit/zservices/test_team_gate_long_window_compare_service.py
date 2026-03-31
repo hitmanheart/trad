@@ -4,6 +4,56 @@ import json
 from pathlib import Path
 
 
+def test_team_gate_long_window_compare_service_no_longer_imports_moe_weekly_compare_service() -> None:
+    src = Path("zservices/trading/team_gate_long_window_compare_service.py").read_text(encoding="utf-8")
+    assert "stock_selection_moe_weekly_compare_service" not in src
+
+
+def test_team_gate_long_window_compare_service_replay_writes_snapshots_without_moe_service(tmp_path, monkeypatch) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.setattr(m, "_build_selection_runner_context", lambda **kwargs: object())
+
+    def _fake_run_sl_selection(**kwargs):
+        return {
+            "success": True,
+            "trace_id": f"trace:{kwargs['as_of_date']}:{kwargs['trader_type']}",
+            "selected_symbols": ["000001.SZ", "000002.SZ"],
+            "scores": [0.9, 0.8],
+            "diagnostics": {"topk_policy": {"topk": 2}},
+            "used_moe": False,
+            "candidate_universe": ["000001.SZ", "000002.SZ", "000003.SZ"],
+            "candidate_universe_tradable": ["000001.SZ", "000002.SZ"],
+            "universe_size_raw": 3,
+            "universe_excluded_not_tradable": 1,
+            "universe_exclusions": {"status": "ok", "excluded": ["000003.SZ"]},
+        }
+
+    monkeypatch.setattr(m, "_run_sl_selection", _fake_run_sl_selection)
+
+    snapshot_dir = tmp_path / "snapshots"
+    progress_path = tmp_path / "progress" / "01_replay.json"
+    res = m._replay_stock_selection_history_for_days(
+        trading_days=["2026-03-05", "2026-03-06"],
+        trader_types=["stable", "trend"],
+        snapshot_out_dir=snapshot_dir,
+        overwrite=False,
+        progress_path=progress_path,
+        stage_input_fingerprint="fp_team_gate_replay",
+    )
+
+    assert res.get("success") is True
+    assert ((res.get("written") or {}).get("sl")) == 2
+    payload = json.loads((snapshot_dir / "2026-03-05_stock_selection_by_trader.json").read_text(encoding="utf-8"))
+    assert payload.get("replay", {}).get("mode") == "sl"
+    assert set((payload.get("stock_selection_by_trader") or {}).keys()) == {"stable", "trend"}
+    assert payload.get("candidate_universe") == ["000001.SZ", "000002.SZ", "000003.SZ"]
+    assert payload.get("universe_exclusions", {}).get("status") == "by_trader"
+    progress = json.loads(progress_path.read_text(encoding="utf-8"))
+    assert progress.get("stage") == "replay_stock_selection_history"
+    assert progress.get("stage_input_fingerprint") == "fp_team_gate_replay"
+
+
 def test_team_gate_long_window_compare_service_preset_enables_opportunistic_held_add_experiment_flag(tmp_path) -> None:
     from zservices.trading import team_gate_long_window_compare_service as m
 

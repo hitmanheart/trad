@@ -10,14 +10,12 @@ import json
 import subprocess
 from pathlib import Path
 
-from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_rl_training import (
-    _execute_training_schedule_runner_task,
-)
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
 
-class _Scheduler:
+class _Scheduler(DataUpdateSchedulerTrainingMixin):
     pass
 
 
@@ -68,7 +66,7 @@ def test_execute_training_schedule_runner_task_runs_unified_batch(tmp_path, monk
         metadata={"as_of_date": "2026-03-22", "max_parallel_traders": 2},
     )
 
-    ok = _execute_training_schedule_runner_task(_Scheduler(), task, "trace-1")
+    ok = _Scheduler()._execute_training_schedule_runner_task(task, "trace-1")
 
     assert ok is True
     assert captured["command"] == [
@@ -100,7 +98,7 @@ def test_execute_training_schedule_runner_task_blocks_when_sector_not_ready(monk
         metadata={"require_sector_env_calibration_ready": True},
     )
 
-    ok = _execute_training_schedule_runner_task(_Scheduler(), task, "trace-2")
+    ok = _Scheduler()._execute_training_schedule_runner_task(task, "trace-2")
 
     assert ok is False
     assert task.error_message == "training_schedule_runner_blocked:sector_missing"

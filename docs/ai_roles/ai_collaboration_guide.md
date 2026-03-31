@@ -18,7 +18,7 @@
 
 - **范围**：
   - 覆盖“从股票数据到交易决策”的**核心 AI 交易/分析角色**：
-    - 选股 AI（StockSelector/MoE）；
+    - 选股 AI（StockSelector）；
     - 对手盘分析官（OpponentAnalyzer）；
     - 环境判断官（MarketEnvJudgeService）；
     - 各类 AI Trader（Stable/Trend/Opportunistic/Explorer/Genetic 等）；
@@ -53,15 +53,15 @@
   - 不直接做个股选股决策；
   - 不管理资金仓位，只提供环境标签。
 
-### 2.2 选股智能体（StockSelector / MoE）
+### 2.2 选股智能体（StockSelector）
 
 - **代表模块**：
   - `strategies/stock_selector_moe.py::StockSelector`；
 - **主要职责**：
   - 在给定股票池和市场数据的前提下，根据 Trader 类型输出候选股票列表；
-  - 在传统规则与 MoE 智能选股之间做灰度切换；
-  - 历史上可结合基本面（FundamentalAnalyzer）、技术指标（TechnicalIndicatorCalculator）、市场环境（MarketEnvJudgeService）综合打分；
-  - 但这不代表当前正式 `RL` 主链通过 `FundamentalAnalyzer` 默认接入基本面。
+  - 作为统一选股入口承接历史兼容逻辑；当前正式默认不把历史研究链当作选股主链；
+  - 历史兼容路径里仍能看到基本面分析器（`FundamentalAnalyzer`）、技术指标（`TechnicalIndicatorCalculator`）、市场环境（`MarketEnvJudgeService`）等组件；
+  - 但这不代表当前正式 `RL` 主链或正式选股主链仍默认通过 `FundamentalAnalyzer` 接入基本面。
 - **不负责**：
   - 不直接决定最终仓位和下单，只负责“候选池 + 选股打分”层面的决策；
   - 不拉取原始数据（数据应从 `trad_data`/`unified_data_manager` 而来）。

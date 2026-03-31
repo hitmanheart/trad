@@ -47,7 +47,7 @@
   - 收集：
     - 每个 trader（`stable / trend / opportunistic / explorer`）当前最新的 `models/stock_selection_lgbm_ranker/<trader>__*.pkl`
     - 对应的最近 `runtime_data/stock_selection_lgbm_ranker/*_lgbm_ranker_manifest__*.json`
-    - `runtime_data/moe_training_history.json`（便于恢复后追溯最近一次训练成功与否）
+    - `runtime_data/moe_training_history.json`（历史命名文件；当前便于恢复后追溯最近一次 LGBM 周训成功与否）
 
 ## 4）当前不默认包含什么
 

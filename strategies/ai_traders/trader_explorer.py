@@ -16,45 +16,22 @@
 from __future__ import annotations
 
 import logging
-import json
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from strategies.ai_traders.ai_base_trader import BaseEnvTrader, apply_buy_side_seat_state, attach_named_seat_state_features, build_technical_feature_snapshot, compute_named_seat_current_position_ratio, extract_named_seat_state
+from strategies.ai_traders.ai_base_trader import BaseEnvTrader
+from strategies.ai_traders.trader_runtime_support import (
+    apply_buy_side_seat_state,
+    attach_named_seat_state_features,
+    build_learning_fields_output,
+    compute_named_seat_current_position_ratio,
+    extract_named_seat_state,
+    extract_symbol_from_ohlcv,
+    resolve_learning_fields_candidate_cached,
+)
 
 logger = logging.getLogger(__name__)
-
-
-_LEARNING_FIELDS_SHADOW_FILENAME = "learning_fields_shadow.json"
-
-
-def _try_load_json_dict(path: Path) -> dict[str, Any] | None:
-    try:
-        if not path.exists():
-            return None
-        raw = path.read_text(encoding="utf-8")
-        obj = json.loads(raw) if raw.strip() else None
-        return obj if isinstance(obj, dict) else None
-    except Exception:
-        return None
-
-
-def _safe_iso_sort_key(manifest: dict[str, Any]) -> str:
-    as_of = ""
-    finished = ""
-    try:
-        as_of = str(manifest.get("as_of_date") or "").strip()
-    except Exception:
-        as_of = ""
-    try:
-        finished = str(manifest.get("finished_at_utc") or "").strip()
-    except Exception:
-        finished = ""
-    if as_of or finished:
-        return f"{as_of}|{finished}"
-    return ""
 
 
 def _safe_float(v: Any, default: float = 0.0) -> float:
@@ -88,7 +65,13 @@ def _normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame | None:
 
 
 class ExplorerTrader(BaseEnvTrader):
-    """探索型交易员（生产化 v0，确定性、仅本地 OHLCV）。"""
+    """探索型交易员（生产化 v0，确定性、仅本地 OHLCV）。
+
+    边界说明：
+    - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)`；
+    - 保留的 `prepare_data / create_environment / train_model / generate_trading_signals`
+      只服务 legacy 兼容/研究链，不代表正式 scheduler / CLI 训练入口。
+    """
 
     def __init__(self, config: dict[str, Any]):
         super().__init__(config)
@@ -340,124 +323,27 @@ class ExplorerTrader(BaseEnvTrader):
         )
 
     def _extract_symbol_from_ohlcv(self, ohlcv: pd.DataFrame | None) -> str | None:
-        try:
-            if isinstance(ohlcv, pd.DataFrame) and "symbol" in ohlcv.columns:
-                s = ohlcv["symbol"].dropna()
-                if not s.empty:
-                    sym = str(s.iloc[-1]).strip()
-                    return sym or None
-        except Exception:
-            return None
-        return None
+        return extract_symbol_from_ohlcv(ohlcv)
 
     def _resolve_learning_fields_candidate(self) -> dict[str, Any] | None:
-        cached = getattr(self, "_learning_fields_candidate_cache", None)
-        if isinstance(cached, dict):
-            return dict(cached)
-
-        runtime_dir = Path.cwd() / "runtime_data"
-        runs_dir = runtime_dir / "training_runs"
-        if not runs_dir.exists():
-            setattr(self, "_learning_fields_candidate_cache", {})
-            return None
-
-        best: dict[str, Any] | None = None
-        best_key = ""
-        for manifest_path in runs_dir.glob("*/manifest.json"):
-            manifest = _try_load_json_dict(manifest_path)
-            if not isinstance(manifest, dict):
-                continue
-            if str(manifest.get("status") or "") != "completed":
-                continue
-            if str(manifest.get("trader_type") or "") != "explorer":
-                continue
-            metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-            quality_gate = metrics.get("quality_gate") if isinstance(metrics.get("quality_gate"), dict) else {}
-            evidence_gate = metrics.get("evidence_gate") if isinstance(metrics.get("evidence_gate"), dict) else {}
-            if not bool(quality_gate.get("passed")):
-                continue
-            if not bool(evidence_gate.get("passed")):
-                continue
-
-            meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-            artifact_hint = str(meta.get("learned_fields_artifact_path") or "").strip() if isinstance(meta, dict) else ""
-            artifact_path = Path(artifact_hint) if artifact_hint else (manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME)
-            if artifact_hint.startswith("/") and not artifact_path.exists():
-                fallback_path = manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME
-                if fallback_path.exists():
-                    artifact_path = fallback_path
-            elif artifact_path.is_absolute() and not artifact_path.exists():
-                fallback_path = manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME
-                if fallback_path.exists():
-                    artifact_path = fallback_path
-            if not artifact_path.is_absolute():
-                artifact_path = Path.cwd() / artifact_path
-            if not artifact_path.exists():
-                continue
-
-            sort_key = _safe_iso_sort_key(manifest)
-            if best is None or sort_key > best_key:
-                best = {
-                    "run_id": str(manifest.get("run_id") or "").strip(),
-                    "manifest_path": str(manifest_path.as_posix()),
-                    "artifact_path": str(artifact_path.as_posix()),
-                }
-                best_key = sort_key
-
-        setattr(self, "_learning_fields_candidate_cache", dict(best or {}))
-        return dict(best) if isinstance(best, dict) else None
+        return resolve_learning_fields_candidate_cached(self, trader_type="explorer")
 
     def generate_learning_fields(self, ohlcv: pd.DataFrame, prediction: dict[str, Any] | None = None, portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
-        """读取 explorer 训练产物提供的 shadow 学习建议（Phase 2.5 最小读取器）。"""
+        """读取 explorer 训练产物提供的 shadow 学习建议（Phase 2.5 最小读取器）。
+
+        说明：
+        - 正式 learning-fields 证据只认 `rl_training_runtime.py` 落盘的 shadow artifact；
+        - 这里是生产 runtime 的只读消费口，不是训练入口。
+        """
         _ = prediction
-        out: dict[str, Any] = {}
-        tech_snapshot = build_technical_feature_snapshot(ohlcv, portfolio_context=portfolio_context, trader_id="explorer")
-        if tech_snapshot:
-            out["technical_feature_snapshot"] = dict(tech_snapshot)
-
-        symbol = self._extract_symbol_from_ohlcv(ohlcv)
-        if not symbol:
-            return out
-
         cand = self._resolve_learning_fields_candidate()
-        if not isinstance(cand, dict) or not cand:
-            return out
-
-        artifact_path = Path(str(cand.get("artifact_path") or ""))
-        artifact = _try_load_json_dict(artifact_path)
-        if not isinstance(artifact, dict):
-            return out
-        if str(artifact.get("mode") or "") != "shadow":
-            return out
-        if str(artifact.get("trader_type") or "") not in {"", "explorer"}:
-            return out
-
-        by_symbol = artifact.get("symbols") if isinstance(artifact.get("symbols"), dict) else {}
-        row = by_symbol.get(str(symbol)) if isinstance(by_symbol, dict) else None
-        if not isinstance(row, dict):
-            return out
-
-        try:
-            intended = row.get("trader_intended_target_position")
-            if intended is not None:
-                out["trader_intended_target_position"] = float(max(0.0, float(intended)))
-        except Exception:
-            pass
-        try:
-            urgency = row.get("urgency")
-            if urgency is not None:
-                out["urgency"] = float(min(1.0, max(0.0, float(urgency))))
-        except Exception:
-            pass
-
-        run_id = str(cand.get("run_id") or "").strip()
-        manifest_path = str(cand.get("manifest_path") or "").strip()
-        if run_id:
-            out["training_run_id"] = run_id
-        if manifest_path:
-            out["training_manifest_path"] = manifest_path
-        return out
+        return build_learning_fields_output(
+            trader_type="explorer",
+            ohlcv=ohlcv,
+            portfolio_context=portfolio_context,
+            candidate=cand,
+        )
 
     def generate_trading_signals(self, data: pd.DataFrame) -> dict[str, Any]:
-        """兼容 BaseEnvTrader.predict：传入 DataFrame 直接返回单次决策。"""
+        """Legacy 兼容别名：传入 DataFrame 直接返回单次决策。"""
         return self.generate_signals(data)

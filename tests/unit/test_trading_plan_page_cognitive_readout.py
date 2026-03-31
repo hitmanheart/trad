@@ -9,9 +9,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from zui.pages.trading_plan_page import _build_trading_plan_experience_display
-from zui.pages.trading_plan_page_modules.trading_plan_page_view_models import (
+from zui.pages.trading_plan_page import (
     _build_view_plan_from_raw_plan,
+    _build_trading_plan_experience_display,
 )
 
 

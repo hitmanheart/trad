@@ -8,12 +8,18 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
+
+
+class _DummyScheduler(DataUpdateSchedulerTrainingMixin):
+    def _should_skip_training_failure(self, error_message: str):
+        return False, ""
+
+    def _emit_training_skipped_alert(self, **kwargs):
+        raise AssertionError("unexpected skip alert")
+
 
 def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch) -> None:
-    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
-        scheduler_training_mixin_rl_training as mod,
-    )
-
     calls: list[dict[str, object]] = []
 
     def _fake_run(
@@ -41,13 +47,6 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch) -> None:
         _fake_run,
     )
 
-    class _DummyScheduler:
-        def _should_skip_training_failure(self, error_message: str):
-            return False, ""
-
-        def _emit_training_skipped_alert(self, **kwargs):
-            raise AssertionError("unexpected skip alert")
-
     task = SimpleNamespace(
         metadata={
             "trader_type": "stable",
@@ -62,7 +61,7 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch) -> None:
         error_message="",
     )
 
-    ok = mod._execute_rl_training_task(_DummyScheduler(), task, "trace-repeat-1")
+    ok = _DummyScheduler()._execute_rl_training_task(task, "trace-repeat-1")
 
     assert ok is True
     assert [int(item.get("seed") or 0) for item in calls] == [7, 9]

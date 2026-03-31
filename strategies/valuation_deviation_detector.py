@@ -1,11 +1,11 @@
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
-from strategies.fundamental_analyzer import FundamentalAnalyzer
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
@@ -53,11 +53,13 @@ class ValuationDeviationDetector:
     def __init__(
         self,
         config: ValuationDeviationConfig | None = None,
-        fundamental_analyzer: FundamentalAnalyzer | None = None,
+        fundamental_analyzer: Any | None = None,
         fund_behavior_analyzer: FundBehaviorAnalyzer | None = None,
     ):
         self.config = config or ValuationDeviationConfig()
-        self.fundamental_analyzer = fundamental_analyzer or FundamentalAnalyzer()
+        # 当前估值偏差计算只依赖 valuation_data / fund_flow_data；
+        # 保留属性仅为兼容旧调用方，避免再隐式初始化已退役的基本面大模块。
+        self.fundamental_analyzer = fundamental_analyzer
         self.fund_behavior_analyzer = fund_behavior_analyzer or FundBehaviorAnalyzer()
 
         logger.info("估值偏差检测器初始化完成")

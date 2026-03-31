@@ -29,7 +29,7 @@
   - 把 LGBM 做成真正能服务“股市赚钱”的选股主链，而不是只做一个学术上更高级、但对实际收益没有稳定帮助的模型。
 
 - 影响模块
-  - 训练入口：`zservices/training/moe_training_runtime.py`
+  - 训练入口：`zservices/training/lgbm_training_runtime.py`
   - LGBM 数据集构建：`zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py`
   - 生产选股入口：`strategies/stock_selector_moe.py`
   - 周对照事实服务：`zservices/trading/stock_selection_moe_weekly_compare_service.py`
@@ -459,7 +459,7 @@
 
 - 优先修改范围
   - `fix-lgbm-1.MD`
-  - `zservices/training/moe_training_runtime.py`
+  - `zservices/training/lgbm_training_runtime.py`
   - `zservices/trading/stock_selection_moe_weekly_compare_service.py`
   - `zservices/trading/stock_selector_config_registry.py`
   - `tools/adopt_stock_selector_lgbm_candidate.py`

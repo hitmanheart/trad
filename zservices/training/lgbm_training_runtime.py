@@ -1,7 +1,7 @@
 """
-文件路径：zservices/training/moe_training_runtime.py
-文件名：moe_training_runtime.py
-主要功能/职责：调度器 MoE 训练任务的 canonical 入口（同时产出“监督学习 baseline”的真实训练工件）。
+文件路径：zservices/training/lgbm_training_runtime.py
+文件名：lgbm_training_runtime.py
+主要功能/职责：LGBM / supervised baseline 训练 runtime 的 canonical 入口（供正式周训与手动工具复用）。
 
 约束：
 - 严禁任何模拟/假数据进入训练样本、评估与落盘事实；

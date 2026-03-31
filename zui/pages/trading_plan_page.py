@@ -233,6 +233,138 @@ def _build_view_plan_from_raw_plan(
     return _impl(as_of_date=as_of_date, raw_plan=raw_plan, plan_path=plan_path)
 
 
+def _call_trading_plan_evidence_renderer(name: str, /, *args: Any, **kwargs: Any) -> Any:
+    """Canonical thin wrapper: keep external imports on trading_plan_page.py."""
+    from zui.pages.trading_plan_page_modules import trading_plan_page_evidence_renderers as _mod
+
+    return getattr(_mod, name)(*args, **kwargs)
+
+
+def _build_d1_observation_contract_brief(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
+    return _call_trading_plan_evidence_renderer("_build_d1_observation_contract_brief", diagnostics)
+
+
+def _build_signal_observation_brief(row: dict[str, Any] | None) -> str:
+    return _call_trading_plan_evidence_renderer("_build_signal_observation_brief", row)
+
+
+def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
+    return _call_trading_plan_evidence_renderer("_build_team_seat_risk_readout", diagnostics)
+
+
+def _build_trader_team_seat_feedback_rows(diagnostics: dict[str, Any] | None) -> list[dict[str, Any]]:
+    return _call_trading_plan_evidence_renderer("_build_trader_team_seat_feedback_rows", diagnostics)
+
+
+def _build_seat_state_snapshot_readout(evidence: dict[str, Any] | None) -> dict[str, Any] | None:
+    return _call_trading_plan_evidence_renderer("_build_seat_state_snapshot_readout", evidence)
+
+
+def _build_explicit_sell_readout(
+    *,
+    signals: list[dict[str, Any]] | None,
+    diagnostics: dict[str, Any] | None,
+    orders: list[dict[str, Any]] | None,
+) -> dict[str, Any] | None:
+    return _call_trading_plan_evidence_renderer(
+        "_build_explicit_sell_readout",
+        signals=signals,
+        diagnostics=diagnostics,
+        orders=orders,
+    )
+
+
+def _build_reduce_readout(
+    *,
+    signals: list[dict[str, Any]] | None,
+    diagnostics: dict[str, Any] | None,
+    orders: list[dict[str, Any]] | None,
+) -> dict[str, Any] | None:
+    return _call_trading_plan_evidence_renderer(
+        "_build_reduce_readout",
+        signals=signals,
+        diagnostics=diagnostics,
+        orders=orders,
+    )
+
+
+def _humanize_executable_orders_reason(reason_code: str | None) -> str:
+    return _call_trading_plan_evidence_renderer("_humanize_executable_orders_reason", reason_code)
+
+
+def _humanize_explicit_sell_execution_reason(
+    *,
+    reason_code: str | None,
+    missing_sell_order_count: int,
+    explicit_sell_bypass_count: int,
+) -> str | None:
+    return _call_trading_plan_evidence_renderer(
+        "_humanize_explicit_sell_execution_reason",
+        reason_code=reason_code,
+        missing_sell_order_count=missing_sell_order_count,
+        explicit_sell_bypass_count=explicit_sell_bypass_count,
+    )
+
+
+def _humanize_reduce_execution_reason(
+    *,
+    reason_code: str | None,
+    missing_reduce_order_count: int,
+) -> str | None:
+    return _call_trading_plan_evidence_renderer(
+        "_humanize_reduce_execution_reason",
+        reason_code=reason_code,
+        missing_reduce_order_count=missing_reduce_order_count,
+    )
+
+
+def _humanize_override_reason_counts(
+    reason_counts: dict[str, Any] | None,
+) -> tuple[dict[str, int], str]:
+    return _call_trading_plan_evidence_renderer("_humanize_override_reason_counts", reason_counts)
+
+
+def _sell_readout_scope_caption() -> str:
+    return _call_trading_plan_evidence_renderer("_sell_readout_scope_caption")
+
+
+def _build_learned_fields_verify_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
+    return _call_trading_plan_evidence_renderer("_build_learned_fields_verify_readout", diagnostics)
+
+
+def _build_phase25_verify_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
+    return _call_trading_plan_evidence_renderer("_build_phase25_verify_readout", diagnostics)
+
+
+def _build_single_trader_seat_state_action_readout(
+    trader_name: str,
+    row: dict[str, Any] | None,
+) -> dict[str, Any]:
+    return _call_trading_plan_evidence_renderer(
+        "_build_single_trader_seat_state_action_readout",
+        trader_name,
+        row,
+    )
+
+
+def _build_team_trader_seat_state_action_rows(
+    window_by_trader: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    return _call_trading_plan_evidence_renderer("_build_team_trader_seat_state_action_rows", window_by_trader)
+
+
+def _build_team_trader_held_add_summary_line(action_rows: list[dict[str, Any]] | None) -> str:
+    return _call_trading_plan_evidence_renderer("_build_team_trader_held_add_summary_line", action_rows)
+
+
+def _build_order_policy_scope_readout(orders: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    return _call_trading_plan_evidence_renderer("_build_order_policy_scope_readout", orders)
+
+
+def _build_signal_top_line(row: dict[str, Any] | None) -> str:
+    return _call_trading_plan_evidence_renderer("_build_signal_top_line", row)
+
+
 class TradingPlanPage(ZBasePage):
     """交易计划页面
 

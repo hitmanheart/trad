@@ -203,7 +203,7 @@ def _select_stable_stocks(
         stock_scores = []  # 用于排序
 
         as_of_yyyymmdd = self._get_as_of_yyyymmdd()
-        offline_mode = not bool(getattr(self.fundamental_analyzer, "tushare_loader", None))
+        offline_mode = bool(self._uses_daily_basic_fundamental_only())
         local_feats = self._compute_local_market_features_from_snapshots(
             symbols=[str(s) for s in self.stock_pool],
             as_of_yyyymmdd=as_of_yyyymmdd,
@@ -424,7 +424,7 @@ def _select_trend_stocks(
         stock_scores = []  # 用于排序
 
         as_of_yyyymmdd = self._get_as_of_yyyymmdd()
-        offline_mode = not bool(getattr(self.fundamental_analyzer, "tushare_loader", None))
+        offline_mode = bool(self._uses_daily_basic_fundamental_only())
         local_feats = self._compute_local_market_features_from_snapshots(
             symbols=[str(s) for s in self.stock_pool],
             as_of_yyyymmdd=as_of_yyyymmdd,
@@ -600,7 +600,7 @@ def _select_opportunistic_stocks(
         stock_scores = []  # 用于排序
 
         as_of_yyyymmdd = self._get_as_of_yyyymmdd()
-        offline_mode = not bool(getattr(self.fundamental_analyzer, "tushare_loader", None))
+        offline_mode = bool(self._uses_daily_basic_fundamental_only())
 
         for symbol in self.stock_pool:
             try:

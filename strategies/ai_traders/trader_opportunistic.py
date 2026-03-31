@@ -3,50 +3,32 @@
 from __future__ import annotations
 
 import logging
-import json
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from strategies.ai_traders.ai_base_trader import apply_buy_side_seat_state, attach_named_seat_state_features, build_technical_feature_snapshot, extract_named_seat_state
+from strategies.ai_traders.trader_runtime_support import (
+    apply_buy_side_seat_state,
+    attach_named_seat_state_features,
+    build_learning_fields_output,
+    build_runtime_status_summary,
+    extract_named_seat_state,
+    extract_symbol_from_ohlcv,
+    resolve_learning_fields_candidate_cached,
+)
 
 logger = logging.getLogger(__name__)
 
 
-_LEARNING_FIELDS_SHADOW_FILENAME = "learning_fields_shadow.json"
-
-
-def _try_load_json_dict(path: Path) -> dict[str, Any] | None:
-    try:
-        if not path.exists():
-            return None
-        raw = path.read_text(encoding="utf-8")
-        obj = json.loads(raw) if raw.strip() else None
-        return obj if isinstance(obj, dict) else None
-    except Exception:
-        return None
-
-
-def _safe_iso_sort_key(manifest: dict[str, Any]) -> str:
-    as_of = ""
-    finished = ""
-    try:
-        as_of = str(manifest.get("as_of_date") or "").strip()
-    except Exception:
-        as_of = ""
-    try:
-        finished = str(manifest.get("finished_at_utc") or "").strip()
-    except Exception:
-        finished = ""
-    if as_of or finished:
-        return f"{as_of}|{finished}"
-    return ""
-
-
 class OpportunisticTrader:
-    """轻量级机会型交易员实现，保证训练/预测/评估契约可用。"""
+    """轻量级机会型交易员实现，保证训练/预测/评估契约可用。
+
+    边界说明：
+    - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)`；
+    - 保留的 `train / predict / generate_trading_signals` 只服务 legacy 兼容/研究链，
+      不代表正式 scheduler / CLI 训练入口。
+    """
 
     def __init__(self, config: dict[str, Any] | None = None, data_loader: Any | None = None, **kwargs: Any):
         cfg = config or {}
@@ -55,6 +37,8 @@ class OpportunisticTrader:
         self.version = cfg.get("version", "1.0.0")
         self.model = None
         self.is_trained = False
+        self.training_entry_boundary = "legacy_compatibility_only"
+        self.formal_training_entrypoint = "zservices/training/rl_training_runtime.py"
         self.training_engine = None
         self._data_loader = data_loader
         try:
@@ -107,7 +91,7 @@ class OpportunisticTrader:
             return
         logger.debug("opportunistic_performance_updated", extra={"metrics": dict(self.performance_metrics)})
 
-    # 训练：记录简单统计，标记训练完成
+    # Legacy 兼容训练壳：记录简单统计，标记训练完成。
     def train(self, data: pd.DataFrame | None = None, force_retrain: bool = False, **kwargs: Any) -> None:
         if self.is_trained and not force_retrain:
             return
@@ -128,7 +112,7 @@ class OpportunisticTrader:
         self.training_history.append({"close_mean": close_mean})
         self.performance_metrics["training_duration"] = kwargs.get("training_duration", 0.0)
 
-    # 预测：基于最后一行close变动生成简单动作
+    # Legacy 兼容预测壳：基于最后一行 close 变动生成简单动作。
     def predict(self, data: pd.DataFrame | None = None, **kwargs: Any):
         if not self.is_trained:
             self.train(data=data, force_retrain=True)
@@ -323,132 +307,28 @@ class OpportunisticTrader:
         }
 
     def _extract_symbol_from_ohlcv(self, ohlcv: pd.DataFrame | None) -> str | None:
-        try:
-            if isinstance(ohlcv, pd.DataFrame) and "symbol" in ohlcv.columns:
-                s = ohlcv["symbol"].dropna()
-                if not s.empty:
-                    sym = str(s.iloc[-1]).strip()
-                    return sym or None
-        except Exception:
-            return None
-        return None
+        return extract_symbol_from_ohlcv(ohlcv)
 
     def _resolve_learning_fields_candidate(self) -> dict[str, Any] | None:
-        cached = getattr(self, "_learning_fields_candidate_cache", None)
-        if isinstance(cached, dict):
-            return dict(cached)
-
-        runtime_dir = Path.cwd() / "runtime_data"
-        runs_dir = runtime_dir / "training_runs"
-        if not runs_dir.exists():
-            setattr(self, "_learning_fields_candidate_cache", {})
-            return None
-
-        best: dict[str, Any] | None = None
-        best_key = ""
-        for manifest_path in runs_dir.glob("*/manifest.json"):
-            manifest = _try_load_json_dict(manifest_path)
-            if not isinstance(manifest, dict):
-                continue
-            if str(manifest.get("status") or "") != "completed":
-                continue
-            if str(manifest.get("trader_type") or "") != "opportunistic":
-                continue
-            signature = (
-                ((manifest.get("metadata") or {}).get("model_compatibility_signature"))
-                if isinstance((manifest.get("metadata") or {}).get("model_compatibility_signature"), dict)
-                else {}
-            )
-            if str((signature or {}).get("algo") or "").strip().upper() != "PPO":
-                continue
-            metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-            quality_gate = metrics.get("quality_gate") if isinstance(metrics.get("quality_gate"), dict) else {}
-            evidence_gate = metrics.get("evidence_gate") if isinstance(metrics.get("evidence_gate"), dict) else {}
-            if not bool(quality_gate.get("passed")):
-                continue
-            if not bool(evidence_gate.get("passed")):
-                continue
-
-            meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-            artifact_hint = str(meta.get("learned_fields_artifact_path") or "").strip() if isinstance(meta, dict) else ""
-            artifact_path = Path(artifact_hint) if artifact_hint else (manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME)
-            if artifact_hint.startswith("/") and not artifact_path.exists():
-                fallback_path = manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME
-                if fallback_path.exists():
-                    artifact_path = fallback_path
-            elif artifact_path.is_absolute() and not artifact_path.exists():
-                fallback_path = manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME
-                if fallback_path.exists():
-                    artifact_path = fallback_path
-            if not artifact_path.is_absolute():
-                artifact_path = Path.cwd() / artifact_path
-            if not artifact_path.exists():
-                continue
-
-            sort_key = _safe_iso_sort_key(manifest)
-            if best is None or sort_key > best_key:
-                best = {
-                    "run_id": str(manifest.get("run_id") or "").strip(),
-                    "manifest_path": str(manifest_path.as_posix()),
-                    "artifact_path": str(artifact_path.as_posix()),
-                }
-                best_key = sort_key
-
-        setattr(self, "_learning_fields_candidate_cache", dict(best or {}))
-        return dict(best) if isinstance(best, dict) else None
+        return resolve_learning_fields_candidate_cached(self, trader_type="opportunistic")
 
     def generate_learning_fields(self, ohlcv: pd.DataFrame, prediction: dict[str, Any] | None = None, portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
-        """读取 opportunistic 训练产物提供的 shadow 学习建议（Phase 2.5 最小读取器）。"""
+        """读取 opportunistic 训练产物提供的 shadow 学习建议（Phase 2.5 最小读取器）。
+
+        说明：
+        - 正式 learning-fields 证据只认 `rl_training_runtime.py` 落盘的 shadow artifact；
+        - 这里是生产 runtime 的只读消费口，不是训练入口。
+        """
         _ = prediction
-        out: dict[str, Any] = {}
-        tech_snapshot = build_technical_feature_snapshot(ohlcv, portfolio_context=portfolio_context, trader_id="opportunistic")
-        if tech_snapshot:
-            out["technical_feature_snapshot"] = dict(tech_snapshot)
-
-        symbol = self._extract_symbol_from_ohlcv(ohlcv)
-        if not symbol:
-            return out
-
         cand = self._resolve_learning_fields_candidate()
-        if not isinstance(cand, dict) or not cand:
-            return out
+        return build_learning_fields_output(
+            trader_type="opportunistic",
+            ohlcv=ohlcv,
+            portfolio_context=portfolio_context,
+            candidate=cand,
+        )
 
-        artifact_path = Path(str(cand.get("artifact_path") or ""))
-        artifact = _try_load_json_dict(artifact_path)
-        if not isinstance(artifact, dict):
-            return out
-        if str(artifact.get("mode") or "") != "shadow":
-            return out
-        if str(artifact.get("trader_type") or "") not in {"", "opportunistic"}:
-            return out
-
-        by_symbol = artifact.get("symbols") if isinstance(artifact.get("symbols"), dict) else {}
-        row = by_symbol.get(str(symbol)) if isinstance(by_symbol, dict) else None
-        if not isinstance(row, dict):
-            return out
-
-        try:
-            intended = row.get("trader_intended_target_position")
-            if intended is not None:
-                out["trader_intended_target_position"] = float(max(0.0, float(intended)))
-        except Exception:
-            pass
-        try:
-            urgency = row.get("urgency")
-            if urgency is not None:
-                out["urgency"] = float(min(1.0, max(0.0, float(urgency))))
-        except Exception:
-            pass
-
-        run_id = str(cand.get("run_id") or "").strip()
-        manifest_path = str(cand.get("manifest_path") or "").strip()
-        if run_id:
-            out["training_run_id"] = run_id
-        if manifest_path:
-            out["training_manifest_path"] = manifest_path
-        return out
-
-    # 兼容旧接口名
+    # Legacy 兼容旧接口名：不是第二套正式信号/runtime 入口。
     def generate_trading_signals(self, data: pd.DataFrame | None = None, **kwargs: Any):
         return self.predict(data=data, **kwargs)
 
@@ -474,6 +354,19 @@ class OpportunisticTrader:
             self.is_trained = True
             return True
         return False
+
+    def get_status(self) -> dict[str, Any]:
+        return build_runtime_status_summary(
+            strategy_name="OpportunisticTrader",
+            trader_id=self.trader_id,
+            version=self.version,
+            is_trained=bool(self.is_trained),
+            training_entry_boundary=str(self.training_entry_boundary),
+            formal_training_entrypoint=str(self.formal_training_entrypoint),
+            extras={
+                "position_size": float(self.position_size),
+            },
+        )
 
 
 __all__ = ["OpportunisticTrader"]

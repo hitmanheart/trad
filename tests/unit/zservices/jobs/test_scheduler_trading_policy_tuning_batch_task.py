@@ -6,14 +6,12 @@
 
 from __future__ import annotations
 
-from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_policy_tuning_batch import (
-    _execute_trading_policy_tuning_batch,
-)
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 
 
-class _Host:
+class _Host(DataUpdateSchedulerTrainingMixin):
     pass
 
 
@@ -33,7 +31,7 @@ def test_scheduler_trading_policy_tuning_batch_task_writes_metadata(monkeypatch)
         metadata={'window_ends_file': 'runtime_data/window_ends_position_sizing_last12.txt'},
     )
 
-    ok = _execute_trading_policy_tuning_batch(_Host(), task, trace_id='t1')
+    ok = _Host()._execute_trading_policy_tuning_batch(task, trace_id='t1')
     assert ok is True
     meta = task.metadata.get('trading_policy_tuning_batch') or {}
     assert meta.get('generated') is True

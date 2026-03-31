@@ -1,5 +1,4 @@
 import logging
-import json
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -34,7 +33,18 @@ except Exception:  # pragma: no cover
 import talib as ta
 from share.contracts.model_version_contracts import RL_REWARD_MODE_FORMAL, RL_REWARD_MODE_LEGACY
 from share.interfaces import ICacheManager, INewsFeatureProvider
-from strategies.ai_traders.ai_base_trader import BaseEnvTrader, apply_buy_side_seat_state, attach_named_seat_state_features, build_technical_feature_snapshot, compute_named_seat_current_position_ratio, extract_named_seat_state
+from share.utils.daily_basic_fundamental_service import (
+    LocalDailyBasicFundamentalService,
+)
+from strategies.ai_traders.ai_base_trader import BaseEnvTrader
+from strategies.ai_traders.trader_runtime_support import (
+    apply_buy_side_seat_state,
+    attach_named_seat_state_features,
+    build_learning_fields_output,
+    compute_named_seat_current_position_ratio,
+    extract_named_seat_state,
+    resolve_learning_fields_candidate_cached,
+)
 from strategies.ai_traders.trader_stable_observation import (
     D1_CYQ_FEATURE_NAMES,
     D1_MARKET_ENV_FEATURE_NAMES,
@@ -56,7 +66,6 @@ from strategies.risk.risk_manager import RiskManager
 logger = logging.getLogger(__name__)
 
 
-_LEARNING_FIELDS_SHADOW_FILENAME = "learning_fields_shadow.json"
 def _normalize_reward_mode(value: Any) -> str:
     raw = str(value or "").strip()
     if not raw:
@@ -67,34 +76,6 @@ def _normalize_reward_mode(value: Any) -> str:
     if low in ("legacy_sharpe_like", "legacy", "sharpe_like", "sharpe"):
         return RL_REWARD_MODE_LEGACY
     raise ValueError(f"unsupported_reward_mode:{raw}")
-
-
-def _try_load_json_dict(path: Path) -> dict[str, Any] | None:
-    try:
-        if not path.exists():
-            return None
-        raw = path.read_text(encoding="utf-8")
-        obj = json.loads(raw) if raw.strip() else None
-        return obj if isinstance(obj, dict) else None
-    except Exception:
-        return None
-
-
-def _safe_iso_sort_key(manifest: dict[str, Any]) -> str:
-    as_of = ""
-    finished = ""
-    try:
-        as_of = str(manifest.get("as_of_date") or "").strip()
-    except Exception:
-        as_of = ""
-    try:
-        finished = str(manifest.get("finished_at_utc") or "").strip()
-    except Exception:
-        finished = ""
-    if as_of or finished:
-        return f"{as_of}|{finished}"
-    return ""
-
 
 class TradingEnv(gym.Env if gym is not None else object):
     """交易环境类，用于模拟股票交易并提供强化学习所需的状态、动作和奖励
@@ -124,6 +105,7 @@ class TradingEnv(gym.Env if gym is not None else object):
         enable_market_env_probe_features: bool = False,
         # D1: stock behavior features（股性特征；由上游正式 derived 层提供）
         enable_stock_behavior_features: bool = False,
+        fundamental_service: LocalDailyBasicFundamentalService | None = None,
         fundamental_analyzer: Any | None = None,
         fundamental_weight: float = 0.15,
         enable_valuation_deviation: bool = False,
@@ -173,6 +155,11 @@ class TradingEnv(gym.Env if gym is not None else object):
         self.enable_market_env_features = bool(enable_market_env_features)
         self.enable_market_env_probe_features = bool(enable_market_env_probe_features)
         self.enable_stock_behavior_features = bool(enable_stock_behavior_features)
+        self.fundamental_service = (
+            fundamental_service
+            if isinstance(fundamental_service, LocalDailyBasicFundamentalService)
+            else (LocalDailyBasicFundamentalService() if self.enable_fundamental else None)
+        )
         self.fundamental_analyzer = fundamental_analyzer
         # `data` 为 DataFrame 时，data.get("symbol") 会返回整列 Series，不能直接作为 symbol。
         # 这里仅用于基本面缓存 key/日志；训练域通常会禁用基本面。
@@ -225,7 +212,9 @@ class TradingEnv(gym.Env if gym is not None else object):
 
         # 基本面特征（可选）
         self.fundamental_features: list[str] = []
-        if self.enable_fundamental and self.fundamental_analyzer:
+        if self.enable_fundamental and (
+            self.fundamental_service is not None or self.fundamental_analyzer is not None
+        ):
             self.fundamental_features = list(FUNDAMENTAL_FEATURE_NAMES)
             # 如果启用估值偏差分析，添加估值偏差评分特征
             if self.enable_valuation_deviation and self.valuation_deviation_detector:
@@ -439,12 +428,62 @@ class TradingEnv(gym.Env if gym is not None else object):
 
     def _get_fundamental_features(self):
         """获取基本面特征向量（带缓存机制）"""
-        if not self.enable_fundamental or not self.fundamental_analyzer:
+        return self._get_fundamental_features_for_trade_date()
+
+    def _get_fundamental_analysis_for_trade_date(
+        self,
+        trade_date: Any | None = None,
+    ) -> dict[str, Any] | None:
+        """Legacy 兼容：读取历史基本面增强输入。
+
+        约束：
+        - 这里只服务 StableTrader 历史自训练 / 兼容环境；
+        - 当前正式 RL 训练主链不走这里决定 observation；
+        - 若同时存在 analyzer 与 local daily_basic，优先保持 analyzer 兼容读取顺序，避免误改旧研究链行为。
+        """
+        if not self.enable_fundamental:
+            return None
+
+        if self.fundamental_analyzer is not None:
+            try:
+                if trade_date is not None:
+                    return self.fundamental_analyzer.comprehensive_analysis(
+                        self.symbol,
+                        pd.Timestamp(trade_date).strftime("%Y-%m-%d"),
+                    )
+                return self.fundamental_analyzer.comprehensive_analysis(self.symbol)
+            except Exception as exc:
+                logger.warning("兼容 basic fundamental analyzer 读取失败: %s", exc)
+
+        if self.fundamental_service is not None:
+            try:
+                analysis = self.fundamental_service.get_analysis_for_trade_date(
+                    symbol=str(self.symbol),
+                    trade_date=trade_date,
+                )
+                if isinstance(analysis, dict) and analysis:
+                    return dict(analysis)
+            except Exception as exc:
+                logger.warning("本地 daily_basic 基本面读取失败: %s", exc)
+        return None
+
+    def _get_fundamental_features_for_trade_date(
+        self,
+        trade_date: Any | None = None,
+    ) -> np.ndarray:
+        """获取基本面特征向量（优先本地 daily_basic 契约，兼容旧 analyzer）。"""
+        if not self.enable_fundamental:
             return np.zeros(len(self.fundamental_features))
 
         # 检查缓存（5分钟有效期）
         current_time = time.time()
-        cache_key = f"fundamental_{self.symbol}"
+        cache_date = "latest"
+        if trade_date is not None:
+            try:
+                cache_date = pd.Timestamp(trade_date).strftime("%Y%m%d")
+            except Exception:
+                cache_date = "latest"
+        cache_key = f"fundamental_{self.symbol}_{cache_date}"
 
         if hasattr(self, "_fundamental_cache") and cache_key in self._fundamental_cache:
             cached_data, cache_time = self._fundamental_cache[cache_key]
@@ -452,37 +491,24 @@ class TradingEnv(gym.Env if gym is not None else object):
                 return cached_data
 
         try:
-            # 获取基本面数据
-            fundamental_data = self.fundamental_analyzer.get_fundamental_data(self.symbol)
-            if fundamental_data is not None and not fundamental_data.empty:
-                # 获取估值指标
-                # NOTE: analyze_valuation 的第一个参数是 financial_data（DataFrame），不能把 symbol 字符串当作 positional 传入。
-                # 否则会触发 `'str' object has no attribute 'empty'` 并导致训练噪声/错误奖励。
-                valuation_result = self.fundamental_analyzer.analyze_valuation(
-                    financial_data=fundamental_data,
+            analysis = self._get_fundamental_analysis_for_trade_date(trade_date)
+            if analysis and isinstance(analysis, dict):
+                raw_daily_basic = (
+                    analysis.get("raw_daily_basic")
+                    if isinstance(analysis.get("raw_daily_basic"), dict)
+                    else {}
                 )
-                fundamental_score_result = self.fundamental_analyzer.comprehensive_analysis(
-                    self.symbol,
-                )
-
-                # 构建基本面特征向量
-                pe_ratio = valuation_result.get("pe_ratio", 0.0) if valuation_result else 0.0
-                pb_ratio = valuation_result.get("pb_ratio", 0.0) if valuation_result else 0.0
-                ps_ratio = valuation_result.get("ps_ratio", 0.0) if valuation_result else 0.0
-                # comprehensive_analysis 的主评分字段为 comprehensive_score（0~100）。
-                # 兼容历史键 overall_score（若未来存在旧调用方/旧结构）。
-                if fundamental_score_result and isinstance(fundamental_score_result, dict):
-                    fundamental_score = float(
-                        fundamental_score_result.get(
-                            "comprehensive_score",
-                            fundamental_score_result.get("overall_score", 0.0),
-                        )
-                        or 0.0
+                pe_ratio = float(raw_daily_basic.get("pe") or 0.0)
+                pb_ratio = float(raw_daily_basic.get("pb") or 0.0)
+                ps_ratio = float(raw_daily_basic.get("ps") or 0.0)
+                fundamental_score = float(
+                    analysis.get(
+                        "comprehensive_score",
+                        analysis.get("overall_score", 0.0),
                     )
-                else:
-                    fundamental_score = 0.0
+                    or 0.0
+                )
 
-                # 基础特征向量
                 features = [pe_ratio, pb_ratio, ps_ratio, fundamental_score]
 
                 # 如果启用估值偏差分析，添加估值偏差评分
@@ -584,14 +610,16 @@ class TradingEnv(gym.Env if gym is not None else object):
                 stock_behavior_features_df = None
 
         # 如果启用基本面分析，需要构建包含基本面特征的完整特征矩阵
-        if (
-            self.enable_fundamental
-            and self.fundamental_analyzer
-            and len(self.fundamental_features) > 0
-        ):
+        # 兼容边界：
+        # - 历史自训练链现在允许 analyzer / daily_basic service 任一来源提供基本面；
+        # - 这里不能再把 scaler 拟合错误地绑定到 analyzer 是否存在，否则 service-only + global scaler
+        #   会把 observation 维度拟合少 4 维，最终导致 legacy 状态全零回退。
+        if self.enable_fundamental and len(self.fundamental_features) > 0:
             try:
-                # 获取基本面特征（所有时间点使用相同的基本面数据）
-                fundamental_row = self._get_fundamental_features()
+                # 获取基本面特征（历史自训练路径统一改为本地 daily_basic 契约）
+                fundamental_row = self._get_fundamental_features_for_trade_date(
+                    data.index[-1] if len(data.index) > 0 else None,
+                )
 
                 # 创建基本面特征DataFrame（所有行相同）
                 fundamental_data_list = [fundamental_row.tolist()] * len(data)
@@ -882,7 +910,9 @@ class TradingEnv(gym.Env if gym is not None else object):
         technical_state = self._get_buffered_feature_state("technical", end=end)
 
         # 获取基本面特征（如果启用）
-        fundamental_state = self._get_fundamental_features()
+        fundamental_state = self._get_fundamental_features_for_trade_date(
+            self._get_cached_trade_date(row_idx),
+        )
         # 获取板块特征（如果启用）
         sector_state = self._get_buffered_feature_state("sector", end=end)
         cyq_state = self._get_buffered_feature_state("cyq", end=end)
@@ -1083,10 +1113,9 @@ class TradingEnv(gym.Env if gym is not None else object):
         )
 
         # 添加基本面因素到奖励函数（如果启用）
-        if self.enable_fundamental and self.fundamental_analyzer:
+        if self.enable_fundamental:
             try:
-                # 获取基本面评分
-                fundamental_result = self.fundamental_analyzer.comprehensive_analysis(self.symbol)
+                fundamental_result = self._get_fundamental_analysis_for_trade_date(current_date)
                 if fundamental_result:
                     # comprehensive_analysis 的主评分字段为 comprehensive_score（0~100）。
                     # 兼容历史键 overall_score（若未来存在旧调用方/旧结构）。
@@ -1278,13 +1307,15 @@ class _DictCacheManager(ICacheManager):
 
 class StableTrader(BaseEnvTrader):
     """保守型AI交易员，优先考虑风险控制和资本保值。
-    - 利用多种模型（PPO, SAC）进行训练，选择表现最稳健的模型。
-    - 结合新闻和政策分析，避免在高风险时期进行交易。
-    - 采用保守的止损策略，严格控制回撤。
+    - 当前正式生产职责：基于本地 OHLCV 生成稳定型交易信号，并消费 formal run 的 shadow learning-fields。
+    - 历史兼容职责：保留 PPO 系列自训练骨架，供旧研究链、旧测试与少量兼容调用面使用。
+    - 运行风格：保持偏保守的风险控制语义，避免把历史兼容壳误读成正式训练入口。
 
     边界说明：
     - 当前正式 RL 夜跑主链不通过 `StableTrader` 这条历史自训练路径接入 `FundamentalAnalyzer`；
     - 本类保留的基本面相关逻辑只应视为历史研究/兼容路径，不代表当前正式 observation 口径。
+    - 当前正式训练入口固定为 `zservices/training/rl_training_runtime.py`；
+    - 本类的 `prepare_data / create_environment / train_model / predict_action` 仅保留给 legacy 兼容/影子链，不得再当作正式 scheduler 训练入口。
     """
 
     def __init__(
@@ -1298,6 +1329,7 @@ class StableTrader(BaseEnvTrader):
         """初始化保守型交易员。"""
         super().__init__(config)
         self.logger = logger
+        self._local_daily_basic_fundamental_service = LocalDailyBasicFundamentalService()
         self.cache_manager: ICacheManager = cache_manager or _DictCacheManager()
         self._data_loader = data_loader
         self.risk_manager = RiskManager()
@@ -1340,61 +1372,7 @@ class StableTrader(BaseEnvTrader):
         return None
 
     def _resolve_learning_fields_candidate(self) -> dict[str, Any] | None:
-        cached = getattr(self, "_learning_fields_candidate_cache", None)
-        if isinstance(cached, dict):
-            return dict(cached)
-
-        runtime_dir = Path.cwd() / "runtime_data"
-        runs_dir = runtime_dir / "training_runs"
-        if not runs_dir.exists():
-            setattr(self, "_learning_fields_candidate_cache", {})
-            return None
-
-        best: dict[str, Any] | None = None
-        best_key = ""
-        for manifest_path in runs_dir.glob("*/manifest.json"):
-            manifest = _try_load_json_dict(manifest_path)
-            if not isinstance(manifest, dict):
-                continue
-            if str(manifest.get("status") or "") != "completed":
-                continue
-            if str(manifest.get("trader_type") or "") != "stable":
-                continue
-            metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-            quality_gate = metrics.get("quality_gate") if isinstance(metrics.get("quality_gate"), dict) else {}
-            evidence_gate = metrics.get("evidence_gate") if isinstance(metrics.get("evidence_gate"), dict) else {}
-            if not bool(quality_gate.get("passed")):
-                continue
-            if not bool(evidence_gate.get("passed")):
-                continue
-
-            meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-            artifact_hint = str(meta.get("learned_fields_artifact_path") or "").strip() if isinstance(meta, dict) else ""
-            artifact_path = Path(artifact_hint) if artifact_hint else (manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME)
-            if artifact_hint.startswith("/") and not artifact_path.exists():
-                fallback_path = manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME
-                if fallback_path.exists():
-                    artifact_path = fallback_path
-            elif artifact_path.is_absolute() and not artifact_path.exists():
-                fallback_path = manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME
-                if fallback_path.exists():
-                    artifact_path = fallback_path
-            if not artifact_path.is_absolute():
-                artifact_path = Path.cwd() / artifact_path
-            if not artifact_path.exists():
-                continue
-
-            sort_key = _safe_iso_sort_key(manifest)
-            if best is None or sort_key > best_key:
-                best = {
-                    "run_id": str(manifest.get("run_id") or "").strip(),
-                    "manifest_path": str(manifest_path.as_posix()),
-                    "artifact_path": str(artifact_path.as_posix()),
-                }
-                best_key = sort_key
-
-        setattr(self, "_learning_fields_candidate_cache", dict(best or {}))
-        return dict(best) if isinstance(best, dict) else None
+        return resolve_learning_fields_candidate_cached(self, trader_type="stable")
 
     def generate_learning_fields(self, ohlcv: pd.DataFrame, prediction: dict[str, Any] | None = None, portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
         """读取训练产物提供的 shadow 学习建议（Phase 2.5 Train 最小读取器）。
@@ -1406,53 +1384,13 @@ class StableTrader(BaseEnvTrader):
         - 若缺文件、缺 symbol、门禁未过、或字段非法，shadow 部分 fail-closed，但技术特征快照仍可 best-effort 输出。
         """
         _ = prediction
-        out: dict[str, Any] = {}
-        tech_snapshot = build_technical_feature_snapshot(ohlcv, portfolio_context=portfolio_context, trader_id="stable")
-        if tech_snapshot:
-            out["technical_feature_snapshot"] = dict(tech_snapshot)
-
-        symbol = self._extract_symbol_from_ohlcv(ohlcv)
-        if not symbol:
-            return out
-
         cand = self._resolve_learning_fields_candidate()
-        if not isinstance(cand, dict) or not cand:
-            return out
-
-        artifact_path = Path(str(cand.get("artifact_path") or ""))
-        artifact = _try_load_json_dict(artifact_path)
-        if not isinstance(artifact, dict):
-            return out
-        if str(artifact.get("mode") or "") != "shadow":
-            return out
-        if str(artifact.get("trader_type") or "") not in {"", "stable"}:
-            return out
-
-        by_symbol = artifact.get("symbols") if isinstance(artifact.get("symbols"), dict) else {}
-        row = by_symbol.get(str(symbol)) if isinstance(by_symbol, dict) else None
-        if not isinstance(row, dict):
-            return out
-
-        try:
-            intended = row.get("trader_intended_target_position")
-            if intended is not None:
-                out["trader_intended_target_position"] = float(max(0.0, float(intended)))
-        except Exception:
-            pass
-        try:
-            urgency = row.get("urgency")
-            if urgency is not None:
-                out["urgency"] = float(min(1.0, max(0.0, float(urgency))))
-        except Exception:
-            pass
-
-        run_id = str(cand.get("run_id") or "").strip()
-        manifest_path = str(cand.get("manifest_path") or "").strip()
-        if run_id:
-            out["training_run_id"] = run_id
-        if manifest_path:
-            out["training_manifest_path"] = manifest_path
-        return out
+        return build_learning_fields_output(
+            trader_type="stable",
+            ohlcv=ohlcv,
+            portfolio_context=portfolio_context,
+            candidate=cand,
+        )
 
     def _extract_stable_seat_state(self, portfolio_context: dict[str, Any] | None) -> dict[str, Any] | None:
         seat_state = extract_named_seat_state(portfolio_context, "stable")
@@ -1628,7 +1566,13 @@ class StableTrader(BaseEnvTrader):
         return self._apply_seat_state_to_signal(signal, portfolio_context=portfolio_context)
 
     def prepare_data(self, *args: Any, **kwargs: Any) -> pd.DataFrame:
-        """准备训练数据，包括获取、计算指标和集成分析，并进行缓存。"""
+        """Legacy 兼容：准备历史自训练路径的数据。
+
+        说明：
+        - 当前正式 RL 夜跑不走这里；
+        - 保留原因：兼容历史研究链、旧测试、以及少量影子/回放调用面；
+        - 约束：不得生成随机/模拟 OHLCV，必须由外部注入真实 loader。
+        """
         stock_code = kwargs.get("stock_code") or kwargs.get("symbol")
         start_date = kwargs.get("start_date")
         end_date = kwargs.get("end_date")
@@ -1644,19 +1588,21 @@ class StableTrader(BaseEnvTrader):
         ):
             raise ValueError("StableTrader.prepare_data requires stock_code/start_date/end_date")
 
-        self.logger.info(f"为股票 {stock_code} 准备数据，时间范围: {start_date} 到 {end_date}")
+        self.logger.info(
+            f"legacy StableTrader 为股票 {stock_code} 准备历史自训练数据，时间范围: {start_date} 到 {end_date}"
+        )
 
         # 检查是否启用基本面分析来调整缓存键
-        enable_fundamental = self.config.get("enable_fundamental", False)
+        enable_fundamental = bool(self.enable_fundamental)
         cache_suffix = "_with_fundamental" if enable_fundamental else "_no_fundamental"
         cache_key = f"stable_trader_data_{stock_code}_{start_date}_{end_date}{cache_suffix}"
 
         cached_df = self.cache_manager.get(cache_key)
         if cached_df is not None:
-            self.logger.info(f"成功从缓存加载股票 {stock_code} 的数据。")
+            self.logger.info(f"成功从缓存加载股票 {stock_code} 的 legacy 自训练数据。")
             return cached_df
 
-        self.logger.info(f"缓存未命中，开始从 DataLoader 获取股票 {stock_code} 的数据。")
+        self.logger.info(f"缓存未命中，开始从 DataLoader 获取股票 {stock_code} 的 legacy 自训练数据。")
         if self._data_loader is None:
             raise ValueError("StableTrader.prepare_data requires injected data_loader (no random/mock OHLCV allowed)")
 
@@ -1684,12 +1630,12 @@ class StableTrader(BaseEnvTrader):
         df = self._integrate_news_policy_analysis(df, stock_code)
 
         # 集成基本面分析（如果启用）
-        if enable_fundamental and self.fundamental_analyzer:
+        if enable_fundamental:
             df = self._integrate_fundamental_analysis(df, stock_code)
-            self.logger.info(f"已为股票 {stock_code} 集成基本面分析特征")
+            self.logger.info(f"已为股票 {stock_code} 集成 legacy daily_basic 增强特征")
 
         self.cache_manager.set(cache_key, df)
-        self.logger.info(f"已将股票 {stock_code} 的处理后数据存入缓存。")
+        self.logger.info(f"已将股票 {stock_code} 的 legacy 自训练处理后数据存入缓存。")
         return df
 
     def _calculate_technical_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -1749,9 +1695,9 @@ class StableTrader(BaseEnvTrader):
         return df_copy
 
     def _integrate_fundamental_analysis(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
-        """Optionally enrich df with fundamental features."""
-        enable_fundamental = bool(self.config.get("enable_fundamental", False))
-        if not enable_fundamental or self.fundamental_analyzer is None:
+        """Legacy 兼容：用本地 daily_basic 正式口径补充历史训练增强字段。"""
+        enable_fundamental = bool(self.enable_fundamental)
+        if not enable_fundamental:
             return df
 
         df_copy = df.copy()
@@ -1778,42 +1724,41 @@ class StableTrader(BaseEnvTrader):
 
         for date in df_copy.index:
             try:
-                fundamental_data = self.fundamental_analyzer.comprehensive_analysis(
-                    stock_code,
-                    date.strftime("%Y-%m-%d"),
+                fundamental_data = self._local_daily_basic_fundamental_service.get_analysis_for_trade_date(
+                    symbol=str(stock_code),
+                    trade_date=date,
                 )
                 if not fundamental_data:
                     continue
 
-                valuation = fundamental_data.get("valuation", {})
-                df_copy.at[date, "pe_ratio"] = float(valuation.get("pe_ratio", 0.0) or 0.0)
-                df_copy.at[date, "pb_ratio"] = float(valuation.get("pb_ratio", 0.0) or 0.0)
-                df_copy.at[date, "ps_ratio"] = float(valuation.get("ps_ratio", 0.0) or 0.0)
-
-                financial = fundamental_data.get("financial_health", {})
-                df_copy.at[date, "roe"] = float(financial.get("roe", 0.0) or 0.0)
-                df_copy.at[date, "roa"] = float(financial.get("roa", 0.0) or 0.0)
-                df_copy.at[date, "debt_ratio"] = float(financial.get("debt_ratio", 0.0) or 0.0)
-                df_copy.at[date, "current_ratio"] = float(
-                    financial.get("current_ratio", 0.0) or 0.0
+                raw_daily_basic = (
+                    fundamental_data.get("raw_daily_basic")
+                    if isinstance(fundamental_data.get("raw_daily_basic"), dict)
+                    else {}
                 )
-                df_copy.at[date, "quick_ratio"] = float(financial.get("quick_ratio", 0.0) or 0.0)
-
-                profitability = fundamental_data.get("profitability", {})
-                df_copy.at[date, "gross_margin"] = float(
-                    profitability.get("gross_margin", 0.0) or 0.0
-                )
-                df_copy.at[date, "net_margin"] = float(profitability.get("net_margin", 0.0) or 0.0)
-
-                growth = fundamental_data.get("growth", {})
-                df_copy.at[date, "revenue_growth"] = float(growth.get("revenue_growth", 0.0) or 0.0)
-                df_copy.at[date, "profit_growth"] = float(growth.get("profit_growth", 0.0) or 0.0)
-
+                df_copy.at[date, "pe_ratio"] = float(raw_daily_basic.get("pe") or 0.0)
+                df_copy.at[date, "pb_ratio"] = float(raw_daily_basic.get("pb") or 0.0)
+                df_copy.at[date, "ps_ratio"] = float(raw_daily_basic.get("ps") or 0.0)
+                df_copy.at[date, "roe"] = 0.0
+                df_copy.at[date, "roa"] = 0.0
+                df_copy.at[date, "debt_ratio"] = 0.0
+                df_copy.at[date, "current_ratio"] = 0.0
+                df_copy.at[date, "quick_ratio"] = 0.0
+                df_copy.at[date, "gross_margin"] = 0.0
+                df_copy.at[date, "net_margin"] = 0.0
+                df_copy.at[date, "revenue_growth"] = 0.0
+                df_copy.at[date, "profit_growth"] = 0.0
                 df_copy.at[date, "overall_score"] = float(
-                    fundamental_data.get("overall_score", 0.0) or 0.0
+                    fundamental_data.get(
+                        "comprehensive_score",
+                        fundamental_data.get("overall_score", 0.0),
+                    )
+                    or 0.0
                 )
             except Exception as exc:  # noqa: BLE001
-                self.logger.warning(f"fundamental analyzer failed for {stock_code} @ {date}: {exc}")
+                self.logger.warning(
+                    f"daily_basic fundamental enrichment failed for {stock_code} @ {date}: {exc}",
+                )
                 pos = int(df_copy.index.get_indexer(pd.Index([date]))[0])
                 if pos > 0:
                     prev_date = df_copy.index.to_list()[pos - 1]
@@ -1821,24 +1766,30 @@ class StableTrader(BaseEnvTrader):
                         df_copy.at[date, feature] = df_copy.at[prev_date, feature]
 
         self.logger.info(
-            f"fundamental features added for {stock_code}: {len(fundamental_features)}"
+            f"legacy daily_basic fundamental features added for {stock_code}: {len(fundamental_features)}"
         )
         return df_copy
 
     def create_environment(self, data: pd.DataFrame, **kwargs: Any) -> Any:
-        """根据提供的数据创建交易环境（支持基本面分析）。"""
+        """Legacy 兼容：为历史自训练路径创建单标的 TradingEnv。
+
+        说明：
+        - 当前正式训练环境由 `rl_training_runtime.py` 构造；
+        - 这里保留是为了兼容旧测试与历史研究链，不代表正式 scheduler 会走到这里。
+        """
         symbol = kwargs.get("symbol") or kwargs.get("stock_code")
         # 获取基本面分析配置
-        enable_fundamental = self.config.get(
-            "enable_fundamental",
-            False,
-        )  # 历史自训练路径默认关闭基本面，避免误读为正式 RL 主链配置
+        enable_fundamental = bool(self.enable_fundamental)
         fundamental_weight = self.config.get(
             "fundamental_weight",
             0.15,
         )  # StableTrader默认权重0.15
 
         # 创建交易环境，传入基本面分析支持
+        # 兼容说明：
+        # - 这里仍透传 `fundamental_analyzer`，只为保护旧研究链/旧测试；
+        # - 当前正式 RL 主链不会经过 `StableTrader.create_environment(...)`；
+        # - 因此这里不能被误读为正式 runtime 的 analyzer 接入入口。
         env = TradingEnv(
             data=data,
             window_size=self.window_size,
@@ -1846,27 +1797,33 @@ class StableTrader(BaseEnvTrader):
             trader_id=self.config.get("trader_id", "stable_trader_01"),
             risk_manager=self.risk_manager,
             enable_fundamental=enable_fundamental,
+            fundamental_service=self._local_daily_basic_fundamental_service,
             fundamental_analyzer=self.fundamental_analyzer if enable_fundamental else None,
             fundamental_weight=fundamental_weight,
         )
         self.env = env
 
-        if enable_fundamental and self.fundamental_analyzer:
-            self.logger.info(f"交易环境创建成功（已启用基本面分析，股票代码: {symbol}）。")
+        if enable_fundamental:
+            self.logger.info(f"legacy 自训练环境创建成功（已启用 daily_basic 增强，股票代码: {symbol}）。")
         else:
-            self.logger.info("交易环境创建成功（未启用基本面分析）。")
+            self.logger.info("legacy 自训练环境创建成功（未启用 daily_basic 增强）。")
 
         return env
 
     def train_model(self, data: pd.DataFrame, **kwargs: Any) -> PPO | None:
-        """训练模型，并选择最佳模型（针对基本面特征优化）。"""
+        """Legacy 兼容：历史 StableTrader 自训练入口。
+
+        说明：
+        - 当前正式训练、冠军登记、门禁与 learning-fields 产物，统一由 `rl_training_runtime.py` 负责；
+        - 这里仅保留给旧研究链/兼容测试，避免把 trader 类误读成正式训练主入口。
+        """
         symbol = kwargs.get("symbol") or kwargs.get("stock_code")
         if self.env is None:
             self.create_environment(data, symbol=symbol)
         assert self.env is not None
 
         # 检查是否启用基本面分析来调整训练参数
-        enable_fundamental = self.config.get("enable_fundamental", False)
+        enable_fundamental = bool(getattr(self.env, "enable_fundamental", False))
 
         # 基于基本面特征调整训练参数
         if enable_fundamental:
@@ -1874,16 +1831,16 @@ class StableTrader(BaseEnvTrader):
             base_timesteps = self.config.get("total_timesteps", 150000)  # 增加到15万步
             learning_rate = 3e-4  # 稍微降低学习率以更好学习基本面特征
             self.logger.info(
-                f"启用基本面分析，使用增强训练参数: {base_timesteps} 步数, 学习率 {learning_rate}",
+                f"legacy 自训练启用 daily_basic 增强，使用增强训练参数: {base_timesteps} 步数, 学习率 {learning_rate}",
             )
         else:
             base_timesteps = self.config.get("total_timesteps", 100000)  # 标准10万步
             learning_rate = 3e-4
             self.logger.info(
-                f"未启用基本面分析，使用标准训练参数: {base_timesteps} 步数",
+                f"legacy 自训练未启用 daily_basic 增强，使用标准训练参数: {base_timesteps} 步数",
             )
 
-        self.logger.info("开始训练 PPO 模型...")
+        self.logger.info("开始 legacy PPO 自训练模型...")
         ppo_model = PPO(
             "MlpPolicy",
             self.env,
@@ -1900,7 +1857,7 @@ class StableTrader(BaseEnvTrader):
         ppo_model.learn(total_timesteps=base_timesteps)
         self.models["ppo"] = ppo_model
 
-        self.logger.info("开始训练第二个PPO模型作为备选...")
+        self.logger.info("开始 legacy 第二个 PPO 候选模型训练...")
         ppo2_model = PPO(
             "MlpPolicy",
             self.env,
@@ -1917,7 +1874,7 @@ class StableTrader(BaseEnvTrader):
         ppo2_model.learn(total_timesteps=base_timesteps)
         self.models["ppo2"] = ppo2_model
 
-        self.logger.info("评估模型以选择最佳模型...")
+        self.logger.info("评估 legacy 候选模型以选择最佳兼容模型...")
         # 增加评估轮数以更准确评估基本面模型
         eval_episodes = 10 if enable_fundamental else 5
         ppo_mean_reward, ppo_std_reward = evaluate_policy(
@@ -1933,8 +1890,8 @@ class StableTrader(BaseEnvTrader):
             return_episode_rewards=False,
         )
 
-        self.logger.info(f"PPO 模型平均奖励: {ppo_mean_reward:.2f} ± {ppo_std_reward:.2f}")
-        self.logger.info(f"PPO2 模型平均奖励: {ppo2_mean_reward:.2f} ± {ppo2_std_reward:.2f}")
+        self.logger.info(f"legacy PPO 模型平均奖励: {ppo_mean_reward:.2f} ± {ppo_std_reward:.2f}")
+        self.logger.info(f"legacy PPO2 模型平均奖励: {ppo2_mean_reward:.2f} ± {ppo2_std_reward:.2f}")
 
         # 选择最佳模型，考虑稳定性（标准差）
         if ppo_mean_reward > ppo2_mean_reward or (
@@ -1942,24 +1899,29 @@ class StableTrader(BaseEnvTrader):
         ):
             self.best_model = self.models["ppo"]
             self.model = self.best_model  # 同步到BaseEnvTrader的model属性
-            self.logger.info("选择 PPO 作为最佳模型。")
+            self.logger.info("legacy 路径选择 PPO 作为最佳兼容模型。")
         else:
             self.best_model = self.models["ppo2"]
             self.model = self.best_model  # 同步到BaseEnvTrader的model属性
-            self.logger.info("选择 PPO2 作为最佳模型。")
+            self.logger.info("legacy 路径选择 PPO2 作为最佳兼容模型。")
 
         # 记录训练完成信息
         if enable_fundamental:
             self.logger.info(
-                f"基本面增强的StableTrader训练完成，"
-                f"最佳模型平均奖励: {max(ppo_mean_reward, ppo2_mean_reward):.2f}",
+                f"legacy StableTrader 自训练完成（daily_basic 增强已启用），"
+                f"最佳兼容模型平均奖励: {max(ppo_mean_reward, ppo2_mean_reward):.2f}",
             )
 
         self.is_trained = True
         return self.best_model
 
     def predict_action(self, observation: np.ndarray) -> np.ndarray:
-        """使用训练好的模型对 observation 预测动作。"""
+        """Legacy 兼容：使用已加载历史 RL 模型做动作推理。
+
+        说明：
+        - 当前保留原因：仍被历史 MoE 稳健专家等兼容路径复用；
+        - 这不是正式 team trader 的生产信号入口，正式入口是 `generate_signals(...)`。
+        """
         if not self.is_trained or self.model is None:
             self.logger.warning("模型尚未训练，无法进行决策。返回默认动作（持有）。")
             return np.array([0])

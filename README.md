@@ -31,11 +31,16 @@
     - `LGBM` 当前正式训练 profile：`training_profile_id=stock_selection_lgbm_profile_18m_td84_msw_soft_v1`（人话：18 个月窗口 + 时间衰减 + 市场状态软加权这套正式训练参数）
     - `LGBM` 当前运行时正式 selector 仍以 `runtime_data/stock_selector_registry__global.json` 为准；自 `2026-03-27` 起，周度正式训练成功后应自动把新 manifest 写入 registry，并在 `runtime_data/stock_selector_auto_promotion_last.json` 留下“已生效、待人工知悉”的通知快照。人话：以后不再靠人手工切正式版本，但 UI 仍会提醒你“这周已经换了哪版模型”。
     - `LGBM` 自动晋级主门禁口径：优先看最近 `8` 周上下文；跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须给出 UI 告知。人话：重点是让模型跟上当下市场，而不是被很长历史窗口绑死。
-    - `stock_selection_moe_weekly_compare_service` 的 `12` 个月 compare 现在只保留为研究/临时工具，不再作为 `LGBM` 正式自动晋级主门禁。人话：长窗对照还能拿来研究，但不会阻止这周的新模型进入正式链路。
     - `LGBM` 正式训练 runner：当前默认用 `scheduler`；推荐命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/train_stock_selection_lgbm_ranker_ssot_p0.py --as-of-date <YYYY-MM-DD>"`。人话：这条训练主链会先补 `stock_behavior` 派生文件，当前需要一个“既有 `lightgbm`、又能写派生层”的容器。
     - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`基础冻结=d1_observation_v4`、`股性增强=d1_observation_v5`、`缺陷历史 probe=d1_observation_v6_market4_probe`、`当前正式=d1_observation_v7_behavior5_market4`
     - `RL` 当前正式奖励口径：`reward_mode=log_return`；`legacy_sharpe_like` 仅保留给显式历史对照，不再作为缺省/兜底值。人话：以后漏传 `reward_mode`，也必须默认按当前正式赚钱口径训练，不能悄悄回旧奖励函数。
     - `RL` 当前基本面边界：正式主链**不通过** `FundamentalAnalyzer` 接入基本面；旧 `StableTrader / role_training` 历史研究链已完成收口/退役，不代表当前正式夜跑口径。人话：以后不要再把旧基本面研究骨架误当成现在正式 RL 默认输入链。
+    - `RL` 当前训练入口边界：正式 scheduler / CLI 训练入口仍只有 `zservices/training/rl_training_runtime.py`；`StableTrader.prepare_data / create_environment / train_model` 只算 legacy 兼容链。人话：以后不要看见 trader 类里还有训练方法，就误以为它还是正式夜跑入口。
+    - `BaseEnvTrader.coordinate_training(...)` 当前也只算 legacy 兼容协调壳；它可以继续服务旧测试/旧研究链，但不得被当成正式 scheduler / CLI 训练入口。人话：基类里这个“统一训练协调”名字看起来很像正式入口，但现在它只是老接口兼容层，真正赚钱夜跑还是只认 runtime。
+    - `Trend / Opportunistic / Explorer` 当前统一边界：正式生产职责只认 `generate_signals(...) + generate_learning_fields(...)`；若仍保留 `prepare_data / create_environment / train_model / train / predict / generate_trading_signals` 等旧方法或别名，一律只视为 legacy 兼容链，不得重新接回正式 scheduler / CLI 训练入口。人话：这 3 个 trader 现在真正对外赚钱的职责，是“给信号、给学习字段”；类里剩余的旧训练/旧别名只是为了不断历史兼容，不代表正式夜跑会走那里。
+    - `MOE` 当前历史特征链基本面边界：`strategies/moe/feature_builder.py` 若启用基本面，只允许读取本地 `daily_basic` 共享服务；不得再隐式初始化 `FundamentalAnalyzer`。人话：历史研究链现在最多只能吃本地日频基本面快照，不能又偷偷拉起旧分析器，避免把已退役的旧链重新接回去。
+    - `scheduler` 当前 `fundamental_analysis` 任务边界：它仍是独立历史分析任务（facts-only），不是正式选股链、正式 RL 训练链、也不是正式交易计划生成链。人话：就算它还会跑旧分析器，也只是给历史分析/监控看，不会直接决定今天赚钱主链怎么跑。
+    - `AI role registry` 当前 `FundamentalAnalyzer` 口径：只保留为已退役角色元数据（`DEPRECATED`），用于历史可发现性，不代表它仍是正式现役模块。人话：注册表里还能看见它，不等于系统今天还靠它赚钱。
     - `market_env` 当前正式语义族：`market_env_kmeans_transformer_v1 / market_env_feature_profile_v1 / market_env_training_manifest_v1`
     - `sector_env` 当前正式语义族：`sector_env_calibration_v1 / sector_summary_features_v1 / sector_env_training_manifest_v1`
     - 升级纪律：任何模型版本号变更，必须同步更新 `share/contracts/model_version_contracts.py`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、对应 README/脚本/测试。人话：以后先改“总说明书”，再改训练代码，避免又拿旧模型冒充新模型。
@@ -111,13 +116,6 @@
 ## 2) 赚钱闭环（最小可验证链路）
 
 - 核心链路：本地数据（SSOT）→ 选股快照（SSOT）→ 交易计划落盘（SSOT）→ 离线评估/对照报告（SSOT）→ 晋升证据（SSOT）→ 人工审核确认（ack：强流程闸门；对 paper 可触发写入 paper_active，但不触发生产自动切换）
-- MoE 选股排序策略的“证据驱动”纪律（避免拍脑袋 / 避免技术债）
-  - 生产默认：`weighted_average`（使用 MoE 融合后的 `expected_return * final_confidence` 做 TopK 排序；最稳健、口径最一致）
-  - shadow/研究：允许 `max_confidence` / `majority_vote` 作为对照组参与周对照与离线评估；不得直接改变生产默认行为
-  - 淘汰/晋升窗口（治理建议，当前不由系统自动 enforce）：
-    - 淘汰建议：对照策略若在“成本后净收益/回撤/换手”等综合评分上无稳定优势（或明显更差），进入“可删除候选”（到期清理，保持干净统一）
-    - 晋升建议：仅当对照策略在一段持续窗口内稳定占优，才允许讨论晋升为生产默认（发布级变更，可回滚）
-    - 口径入口：`docs/quality/strategy_governance_windows.md`（只定义建议与证据，不做自动切换/自动删除）
 - 交易计划赚钱语义基线（发布级，确定性）
   - default/team plan 会在 signals 的基础上应用 TradingPolicy（现金比例/最大换手/入场阈值/止盈分批卖/止损分级减仓等），并把证据与参数快照写入 diagnostics.trading_policy（facts-only，可回放、可审计）。
   - 换手率口径（统一）：单日换手率 = 当日成交额 / 组合净值；买入更严格、卖出稍宽松。
@@ -491,6 +489,7 @@
   - canonical prediction adapter 支持可选 hook `generate_learning_fields(ohlcv, prediction, portfolio_context=...)`；该 hook 当前只允许补充 `trader_intended_target_position / urgency / training_run_id / training_manifest_path / technical_feature_snapshot`，异常时必须 fail-closed，不得改原有 `action / position / confidence`。其中 `portfolio_context` 只用于读取统一的席位/市场/板块只读事实，不得私自发明第二套上下文字段。
   - 4 个 trader 当前统一口径：`stable / trend / opportunistic / explorer` 已接同一契约下的 learning-fields shadow 最小读取器（人话：现在 4 个 trader 都有同一条真实读取链；但“读取器已接通”仍不等于“4 个 trader 都已通过真实业务验收”）。
   - `StableTrader.generate_learning_fields(...)` 当前会只读最近一个通过 `quality_gate/evidence_gate` 的训练 run，并尝试读取 `runtime_data/training_runs/<run_id>/learning_fields_shadow.json`；只有训练侧明确产出该 shadow 建议文件时，才会输出 per-symbol 学习字段。
+  - `StableTrader` 当前仍保留 `prepare_data / create_environment / train_model / predict_action`，但这组方法只用于 legacy 兼容/影子链；正式 4 trader 训练、冠军登记与 learning-fields 产物仍只认 `zservices/training/rl_training_runtime.py`。人话：类里还留着旧训练骨架，是为了不把历史兼容路径一下打断，不代表正式赚钱主链走这里。
   - `TrendTrader.generate_learning_fields(...)` 已按同一契约接通真实 formal run 的 shadow artifact 读取（含 `/app/...` 路径兼容与同日 smoke/formal 按 `finished_at_utc` 排序）；这表示第 2 个 trader 已进入同一条最小闭环，不允许另起一套实现。
   - `OpportunisticTrader.generate_learning_fields(...)` 现已按与 `stable / trend` 相同的契约接通 opportunistic shadow artifact 读取（同样只读 `completed + quality_gate/evidence_gate passed` 的最新 run，并回填 `training_run_id / training_manifest_path`）；最近一次 fresh formal run `rl_opportunistic_20260307_171728_3756` 已真实写出 `selection_symbols.json + learning_fields_shadow.json`，但因 `quality_gate=false`，当前仍是 `ready_for_learned_fields=false`，只能算“真实 shadow 链路已跑通”，不能算业务验收通过。
   - `ExplorerTrader.generate_learning_fields(...)` 现也已按同一契约接通 explorer shadow artifact 读取（同样只读 `completed + quality_gate/evidence_gate passed` 的最新 run，并回填 `training_run_id / training_manifest_path`）；最近一次 fresh formal run `rl_explorer_20260307_172521_3908` 已真实写出 `selection_symbols.json + learning_fields_shadow.json`，当前 `ready_for_learned_fields=true`、`eval_profitability_mean≈0.3849%`，但这仍只代表“最小 shadow/门禁证据已落盘”，不等于 explorer 已完成赚钱业务验收。
@@ -722,9 +721,6 @@
 - StockSelector 配置（生产读取入口；只读展示于系统概览页）
   - 基础配置（SSOT）：`config/config.json`（字段：`stock_selector`）
   - 版本覆盖（runtime SSOT，供灰度/治理）：`runtime_data/stock_selector_registry__{env_tag}.json`（字段：`current.config`）
-  - MoE 选股排序策略（只影响 MoE 模式下的 TopK 排序，不改变单标的 MoE 决策融合）
-    - `stock_selector.moe_selection_score_strategy`
-    - 支持：`weighted_average`（默认；expected_return*confidence）/ `max_confidence` / `majority_vote`
   - 交易计划落盘（T+1 执行计划；次日执行）
     - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
     - `reports/trader_plans/{YYYY-MM-DD}/trading_plan_held_add_experiment_explorer.json`（explorer C2 实验 lane：只用于 held_add 风险对照，不影响生产交易语义）
@@ -942,7 +938,7 @@
           - 遗留字段说明：`runtime_data/trader_rl_bootstrap_incumbent_registry.json` 与 `metadata.bootstrap_incumbent_decision` 仅保留兼容留痕，不再作为正式续训依据。
         - 系统概览页新增“周期工作台”（只读事实聚合）
           - 入口：`系统概览 -> 周期工作台`
-          - 人话：现已拆成两张表——`训练任务表` 和 `其他自动任务表`。前者集中看 RL 常规训练 / 首个 incumbent / 高预算长训 / MarketEnv / SectorEnv / MoE 训练；后者集中看每日数据采集、选股、计划生成、周度治理等自动任务。
+          - 人话：现已拆成两张表——`训练任务表` 和 `其他自动任务表`。前者集中看 RL 常规训练 / 首个 incumbent / 高预算长训 / MarketEnv / SectorEnv；后者集中看每日数据采集、选股、计划生成、周度治理等自动任务。
           - 统一字段：英文名、中文名、业务意义、周期频率、正式 cron、最近开始/结束、最近结果；其中高预算长训额外展示进度百分比 / ETA（预计完成时间）。
           - 截至 `2026-03-22`，工作台顶部还会单独显示“当前运行中训练”，事实来源：`runtime_data/tmp/active_training_tasks.json`
             - 当前正式批量训练默认只在“批次开始”和“批次完整结束清理”时更新这份文件；中途不再频繁改写，优先保证训练稳定。
@@ -1055,7 +1051,6 @@
 - 分层依赖方向以 Import Linter 合约为准（见 `pyproject.toml`）：`zui -> zservices -> zcore -> zinfra`
 - 跨层装配（Composition Root）唯一合法位置：`bootstrap_app_services.py`（必须保持“薄”，禁止在组合根里发明业务规则）
 - 兼容面清单（非迁移 shim）
-  - `strategies/moe/expert_models.py`（稳定 re-export）
   - `trad_data/loader/data_loader.py`（生产仍在用）
 
 ## 5) 质量闸门（容器内执行）

@@ -7,7 +7,7 @@
 - 目标是为 SL vs LGBM 的周度对比提供一个“样本量足够大”的 LGBM 基线，避免因 candidate_history 太短而看不出差异。
 
 设计约束（反脑裂）：
-- 训练逻辑复用 SSOT：zservices/training/moe_training_runtime.py 内的实现；
+- 训练逻辑复用 SSOT：zservices/training/lgbm_training_runtime.py 内的实现；
 - 输出模型与 manifest 落盘到 SSOT 约定目录（models/stock_selection_lgbm_ranker + runtime_data/stock_selection_lgbm_ranker）；
 - 不改生产配置；不隐式下载数据。
 
@@ -100,7 +100,7 @@ def main() -> int:
 
     # Import inside main to keep tool import surface minimal.
     from config.path_manager import get_path_manager
-    from zservices.training.moe_training_runtime import _new_job_id, _train_lgbm_ranker_models_from_ssot_daily_snapshots
+    from zservices.training.lgbm_training_runtime import _new_job_id, _train_lgbm_ranker_models_from_ssot_daily_snapshots
 
     pm = get_path_manager()
     runtime_dir = pm.get_runtime_dir()

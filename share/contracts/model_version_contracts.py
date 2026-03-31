@@ -75,6 +75,7 @@ def get_stock_selection_lgbm_version_contract() -> dict[str, Any]:
             "label_v7 起，explorer 默认标签族从 discovery_balance_v2 升级为 structural_repair_v1。",
             "这轮只改 explorer 学习目标，不改 18m 训练窗口、时间衰减、市场状态加权，也不改 v5 特征供给链。",
             "运行时已 adopted 的 selector_version_id 仍可能指向旧 label_v6 产物；必须重训并 adopt 新 manifest 后，生产才会吃到 label_v7。",
+            "自 2026-03-31 起，正式训练实现入口固定为 zservices/training/lgbm_training_runtime.py；旧 MOE 命名训练入口已删除，不得再作为正式实现说明。",
         ],
     }
 
@@ -88,6 +89,7 @@ def get_stock_selection_supervised_version_contract() -> dict[str, Any]:
         "notes": [
             "旧 SL baseline 已退出正式选股主链，不再参与自动训练、自动 compare、正式部署。",
             "仅保留历史产物与历史文档语义，避免旧结果无法解释。",
+            "相关历史训练 helper 已并入 zservices/training/lgbm_training_runtime.py；旧 MOE 命名训练入口已删除。",
         ],
     }
 
@@ -148,7 +150,7 @@ def get_model_version_registry() -> dict[str, Any]:
                 "docs/architecture/MODEL_VERSION_REGISTRY.md",
                 "docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md",
                 "share/contracts/stock_selection_feature_supply_registry.py",
-                "zservices/training/moe_training_runtime.py",
+                "zservices/training/lgbm_training_runtime.py",
                 "tools/train_stock_selection_lgbm_ranker_ssot_p0.py",
                 "tools/adopt_stock_selector_lgbm_candidate.py",
                 "tools/report_model_versions.py",
@@ -160,7 +162,7 @@ def get_model_version_registry() -> dict[str, Any]:
             "sync_files": [
                 "README.md",
                 "docs/architecture/MODEL_VERSION_REGISTRY.md",
-                "zservices/training/moe_training_runtime.py",
+                "zservices/training/lgbm_training_runtime.py",
                 "tools/report_model_versions.py",
                 "models/stock_selection_supervised/",
                 "runtime_data/stock_selection_supervised/",

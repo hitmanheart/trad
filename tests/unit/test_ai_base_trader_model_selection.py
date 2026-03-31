@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from strategies.ai_traders.ai_base_trader import BaseEnvTrader, EvaluationMetrics
+from strategies.ai_traders.ai_base_trader import BaseEnvTrader, EvaluationMetrics, TrainingConfig
 
 
 class _DummyTrader(BaseEnvTrader):
@@ -34,6 +34,38 @@ class _DummyTrader(BaseEnvTrader):
     ) -> EvaluationMetrics:
         _ = validation_data
         return self._evaluations[model]
+
+
+class _CoordinateDummyTrader(BaseEnvTrader):
+    def __init__(self) -> None:
+        super().__init__({"trader_id": "coordinate_dummy"})
+
+    def create_environment(self, data: Any | None = None, **kwargs: Any) -> Any:
+        _ = (data, kwargs)
+        return {"env": "ok"}
+
+    def train_model(self, data: Any | None = None, **kwargs: Any) -> Any:
+        _ = (data, kwargs)
+        return {"model": "ok"}
+
+    def prepare_data(self, **kwargs: Any) -> Any:
+        _ = kwargs
+        return {"data": "ok"}
+
+    def evaluate_training_result(
+        self,
+        model: Any,
+        validation_data: Any | None = None,
+    ) -> EvaluationMetrics:
+        _ = (model, validation_data)
+        return EvaluationMetrics(
+            accuracy=0.6,
+            loss=0.1,
+            sharpe_ratio=0.8,
+            max_drawdown=-0.05,
+            total_return=0.12,
+            win_rate=0.55,
+        )
 
 
 def test_select_best_model_prefers_fitness_score() -> None:
@@ -65,3 +97,20 @@ def test_select_best_model_prefers_fitness_score() -> None:
     assert best_model is m2
     assert details["selection_method"] == "fitness_score"
     assert details["selected_index"] == 1
+
+
+def test_coordinate_training_marks_legacy_boundary_metadata() -> None:
+    trader = _CoordinateDummyTrader()
+
+    result = trader.coordinate_training(
+        TrainingConfig(
+            model_params={"symbol": "000001.SZ"},
+        )
+    )
+
+    assert result.success is True
+    assert result.metadata["training_entry_boundary"] == "legacy_compatibility_only"
+    assert (
+        result.metadata["formal_training_entrypoint"]
+        == "zservices/training/rl_training_runtime.py"
+    )

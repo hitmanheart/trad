@@ -6,14 +6,12 @@
 
 from __future__ import annotations
 
-from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_exit_policy_offline_compare import (
-    _execute_exit_policy_offline_compare,
-)
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 
 
-class _Host:
+class _Host(DataUpdateSchedulerTrainingMixin):
     pass
 
 
@@ -41,7 +39,7 @@ def test_scheduler_exit_policy_offline_compare_task_writes_metadata(monkeypatch)
         },
     )
 
-    ok = _execute_exit_policy_offline_compare(_Host(), task, trace_id='t1')
+    ok = _Host()._execute_exit_policy_offline_compare(task, trace_id='t1')
     assert ok is True
     meta = task.metadata.get('exit_policy_offline_compare') or {}
     assert meta.get('generated') is True

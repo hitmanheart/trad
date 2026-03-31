@@ -261,7 +261,7 @@ class ProjectBackupV2:
     def _collect_lgbm_ranker_selection_files(self) -> tuple[list[Path], dict[str, Any]]:
         model_dir = self.project_root / "models" / "stock_selection_lgbm_ranker"
         manifest_dir = self.project_root / "runtime_data" / "stock_selection_lgbm_ranker"
-        history_path = self.project_root / "runtime_data" / "moe_training_history.json"
+        training_history_archive_path = self.project_root / "runtime_data" / "moe_training_history.json"
         registry_path = self.project_root / "runtime_data" / "stock_selector_registry__global.json"
         auto_promotion_last_path = self.project_root / "runtime_data" / "stock_selector_auto_promotion_last.json"
         files: list[Path] = []
@@ -324,7 +324,7 @@ class ProjectBackupV2:
                 "paths": trader_group,
             }
 
-        self._append_existing_file(files, seen, history_path, group_entries=groups["history"])
+        self._append_existing_file(files, seen, training_history_archive_path, group_entries=groups["history"])
         return files, groups
 
     def collect_key_model_files(self) -> tuple[list[Path], dict[str, Any]]:

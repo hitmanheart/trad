@@ -31,6 +31,10 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from strategies.ai_traders.trader_runtime_contracts import (
+    TraderLearningFieldsRuntimeContract,
+    TraderSignalRuntimeContract,
+)
 
 
 @dataclass(frozen=True)
@@ -1325,7 +1329,7 @@ def _normalize_trader_prediction(pred: Any) -> dict[str, Any]:
     return {"action": "hold", "position": 0.0, "confidence": 0.0, "raw": pred}
 
 
-def _extract_trader_learning_fields(*, trader: Any, ohlcv: Any, prediction: dict[str, Any], portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
+def _extract_trader_learning_fields(*, trader: TraderLearningFieldsRuntimeContract | Any, ohlcv: Any, prediction: dict[str, Any], portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
     """可选学习字段 hook（Phase 2.5 Train 最小接线）。
 
     约束：
@@ -1395,7 +1399,7 @@ def _extract_trader_learning_fields(*, trader: Any, ohlcv: Any, prediction: dict
     return out
 
 
-def _predict_trader_decision(*, trader: Any, trader_type: str, ohlcv: Any, portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
+def _predict_trader_decision(*, trader: TraderSignalRuntimeContract | Any, trader_type: str, ohlcv: Any, portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
     """Patchable prediction adapter.
 
     This function must be deterministic given the same local OHLCV input.

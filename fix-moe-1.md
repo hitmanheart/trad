@@ -81,7 +81,7 @@
 
 ### Phase 1：文档纠偏
 
-- [已完成] 修正 `123moxing.md` 当前口径
+- [已完成] 清理 `MOE` 退役过程审计文档口径，并将仍需保留的正式说明迁入 `docs/architecture/`
 - [待做] 在 `README.md` 或 `docs/` 增加一句“正式选股主链=LGBM，MoE=研究链”
 
 ### Phase 2：入口收口

@@ -10,9 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
-    scheduler_training_mixin_lgbm_weekly_training as mod,
-)
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 
@@ -31,13 +29,20 @@ class _PathManagerStub:
         return self._root / "models"
 
 
+class _Host(DataUpdateSchedulerTrainingMixin):
+    pass
+
+
 def test_execute_stock_behavior_weekly_prepare_uses_recent_snapshot_window(tmp_path, monkeypatch) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
     for ymd in ("20260319", "20260320", "20260323", "20260324", "20260325"):
         (daily_dir / f"{ymd}_stock_daily.csv").write_text("symbol,trade_date\n000001.SZ,20260325\n", encoding="utf-8")
 
-    monkeypatch.setattr(mod, "get_path_manager", lambda: _PathManagerStub(tmp_path))
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
+        lambda: _PathManagerStub(tmp_path),
+    )
 
     captured: dict[str, object] = {}
 
@@ -64,7 +69,7 @@ def test_execute_stock_behavior_weekly_prepare_uses_recent_snapshot_window(tmp_p
         metadata={"lookback_trading_days": 5},
     )
 
-    assert mod._execute_stock_behavior_weekly_prepare(object(), task, "trace-1") is True
+    assert _Host()._execute_stock_behavior_weekly_prepare(task, "trace-1") is True
     assert captured["start_date"] == "20260319"
     assert captured["end_date"] == "20260325"
     prep = task.metadata["stock_behavior_weekly_prepare"]
@@ -79,9 +84,12 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
     for ymd in ("20260324", "20260325"):
         (daily_dir / f"{ymd}_stock_daily.csv").write_text("symbol,trade_date\n000001.SZ,20260325\n", encoding="utf-8")
 
-    monkeypatch.setattr(mod, "get_path_manager", lambda: _PathManagerStub(tmp_path))
     monkeypatch.setattr(
-        "zservices.training.moe_training_runtime._new_job_id",
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
+        lambda: _PathManagerStub(tmp_path),
+    )
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime._new_job_id",
         lambda: "job123",
     )
 
@@ -104,7 +112,7 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
         }
 
     monkeypatch.setattr(
-        "zservices.training.moe_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
+        "zservices.training.lgbm_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
         _fake_train,
     )
     auto_promotion_captured: dict[str, object] = {}
@@ -131,7 +139,7 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
         metadata={"as_of_date": "2026-03-26"},
     )
 
-    assert mod._execute_lgbm_weekly_training(object(), task, "trace-2") is True
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-2") is True
     assert captured["as_of_date"] == "2026-03-25"
     meta = task.metadata["lgbm_weekly_training"]
     assert meta["as_of_date"] == "2026-03-25"
@@ -148,8 +156,11 @@ def test_execute_lgbm_weekly_training_partial_scope_skips_auto_promotion(tmp_pat
     for ymd in ("20260324", "20260325"):
         (daily_dir / f"{ymd}_stock_daily.csv").write_text("symbol,trade_date\n000001.SZ,20260325\n", encoding="utf-8")
 
-    monkeypatch.setattr(mod, "get_path_manager", lambda: _PathManagerStub(tmp_path))
-    monkeypatch.setattr("zservices.training.moe_training_runtime._new_job_id", lambda: "job123")
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
+        lambda: _PathManagerStub(tmp_path),
+    )
+    monkeypatch.setattr("zservices.training.lgbm_training_runtime._new_job_id", lambda: "job123")
 
     def _fake_train(**kwargs):  # noqa: ANN003
         return {
@@ -163,7 +174,7 @@ def test_execute_lgbm_weekly_training_partial_scope_skips_auto_promotion(tmp_pat
         }
 
     monkeypatch.setattr(
-        "zservices.training.moe_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
+        "zservices.training.lgbm_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
         _fake_train,
     )
 
@@ -174,7 +185,7 @@ def test_execute_lgbm_weekly_training_partial_scope_skips_auto_promotion(tmp_pat
         metadata={"trader_types": ["stable"]},
     )
 
-    assert mod._execute_lgbm_weekly_training(object(), task, "trace-3") is True
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-3") is True
     auto_meta = (task.metadata.get("lgbm_weekly_training") or {}).get("auto_promotion") or {}
     assert auto_meta.get("status") == "skipped"
     assert auto_meta.get("reason") == "partial_trader_scope"

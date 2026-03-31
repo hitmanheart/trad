@@ -24,21 +24,28 @@ def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> 
     """执行基本面分析任务。
 
     当前版本：
+    - 这是 scheduler 的独立历史分析/监控任务（facts-only），不是正式赚钱主链；
+    - 不参与正式选股、正式 RL 训练、正式交易计划生成的默认输入闭环；
     - 通过 StockPoolManager 获取股票池；
-    - 使用 FundamentalAnalyzer 对部分股票进行综合基本面评分；
+    - 使用本地 `daily_basic` 共享服务对部分股票做 facts-only 基本面评分；
     - 将评分摘要写入 task.metadata['fundamental_summary']。
     """
     try:
         from share.contracts.candidate_generation_contracts import (
             CandidateGenerationRequest,
         )
-        from strategies.fundamental_analyzer import FundamentalAnalyzer
+        from share.utils.daily_basic_fundamental_service import (
+            LocalDailyBasicFundamentalService,
+        )
         from trad_data.stock_pool_factory import StockPoolManagerFactory
         from zservices.trading.candidate_generation_service import (
             generate_candidates_by_trader,
         )
 
-        logger.info(f"[{trace_id}] 开始基本面分析任务...")
+        logger.info(
+            "[%s] 开始独立历史基本面分析任务（facts-only，非正式赚钱主链）...",
+            trace_id,
+        )
 
         # 获取股票池（与股票池更新步骤使用相同的 SSOT）
         factory = StockPoolManagerFactory.get_instance()
@@ -114,7 +121,19 @@ def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> 
             logger.error(f"[{trace_id}] {msg}")
             return False
 
-        analyzer = FundamentalAnalyzer()
+        analysis_as_of_date = str(task.metadata.get("as_of_date") or "").strip()
+        if not analysis_as_of_date:
+            analysis_as_of_date = datetime.date.today().isoformat()
+        analysis_as_of_yyyymmdd = analysis_as_of_date.replace("-", "")[:8]
+
+        fundamental_service = LocalDailyBasicFundamentalService()
+        snapshot = fundamental_service.load_snapshot(analysis_as_of_yyyymmdd)
+        if snapshot.empty:
+            logger.warning(
+                "[%s] 本地 daily_basic 快照缺失或为空，将输出 facts-only 空分析结果: as_of=%s",
+                trace_id,
+                analysis_as_of_yyyymmdd,
+            )
 
         summary: dict[str, dict[str, object]] = {}
         analyzed = 0
@@ -122,29 +141,31 @@ def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> 
         selected_for_analysis = symbols[:max_symbols]
         for symbol in selected_for_analysis:
             candidate_score = candidate_score_by_symbol.get(str(symbol))
+            result: dict[str, Any] | None = None
             try:
-                result = analyzer.comprehensive_analysis(symbol)
+                result = fundamental_service.get_analysis(
+                    symbol=str(symbol),
+                    as_of_yyyymmdd=analysis_as_of_yyyymmdd,
+                )
             except Exception as e:  # pragma: no cover - 保留兜底
                 logger.warning(
-                    f"[{trace_id}] 基本面分析失败: {symbol}, 错误: {e}",
+                    f"[{trace_id}] 本地 daily_basic 基本面分析失败: {symbol}, 错误: {e}",
                     exc_info=True,
                 )
                 summary[str(symbol)] = {
                     "score": None,
                     "rating": None,
                     "candidate_score": candidate_score,
-                    "error": str(e),
+                    "error": f"daily_basic_analysis_failed:{e}",
                 }
                 continue
 
-            if not isinstance(result, dict) or result.get("error"):
+            if not isinstance(result, dict) or not result:
                 summary[str(symbol)] = {
                     "score": None,
                     "rating": None,
                     "candidate_score": candidate_score,
-                    "error": result.get("error")
-                    if isinstance(result, dict)
-                    else "invalid_result",
+                    "error": f"daily_basic_snapshot_missing:{analysis_as_of_yyyymmdd}",
                 }
                 continue
 
@@ -171,6 +192,13 @@ def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> 
         top_items = ranked_items[:top_n]
 
         task.metadata["fundamental_summary"] = {
+            "chain_boundary": "historical_analysis_only",
+            "mainline_affects_formal_selection": False,
+            "mainline_affects_formal_rl_training": False,
+            "mainline_affects_formal_trading_plan": False,
+            "fundamental_data_mode": "daily_basic",
+            "analysis_backend": "local_daily_basic_fundamental_service",
+            "analysis_as_of_date": analysis_as_of_date,
             "workflow_id": task.metadata.get("workflow_id"),
             "universe_size": len(symbols),
             "candidate_selection": {
@@ -206,8 +234,8 @@ def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> 
         }
 
         logger.info(
-            f"[{trace_id}] 基本面分析完成: 总股票数={len(symbols)}, 已分析={analyzed}, "
-            f"Top{top_n} 已写入 metadata"
+            f"[{trace_id}] 独立历史基本面分析完成: 总股票数={len(symbols)}, 已分析={analyzed}, "
+            f"Top{top_n} 已写入 metadata（facts-only，非正式赚钱主链）"
         )
         return True
 

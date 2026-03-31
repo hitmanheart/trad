@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from share.utils.runtime_parse_utils import _TRADER_CANONICAL
 
-from .context_utils import dedup_keep_order, find_completed_task_metadata
+from .context_utils import dedup_keep_order
 from .snapshot_utils import get_runtime_dir, write_json
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType
@@ -184,28 +184,6 @@ def _resolve_effective_as_of_date_for_local_market_data(
     diagnostics["candidates_checked"] = checked
     diagnostics["resolution"] = "unresolved_keep_requested"
     return req, diagnostics
-
-
-def _extract_ranked_symbols_from_completed_tasks(
-    completed_tasks: dict[Any, Any],
-    workflow_id: str,
-) -> list[str]:
-    candidate_symbols: list[str] = []
-    meta = find_completed_task_metadata(
-        completed_tasks,
-        workflow_id=workflow_id,
-        task_type=DataUpdateTaskType.FUNDAMENTAL_ANALYSIS,
-    )
-    if not meta:
-        return candidate_symbols
-
-    summary = meta.get("fundamental_summary", {}) or {}
-    ranked = summary.get("ranked_symbols") or []
-    for item in ranked:
-        sym = (item or {}).get("symbol")
-        if sym:
-            candidate_symbols.append(str(sym))
-    return candidate_symbols
 
 
 def _build_market_data_universe(
@@ -1208,64 +1186,6 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
 
         if candidate_universe_by_trader:
             universe_source = "candidate_generation"
-
-        # 候选预收敛（可选）：若同一 workflow 已执行
-        # fundamental_analysis，则优先使用其 ranked_symbols
-        workflow_id = task.metadata.get("workflow_id")
-        candidate_symbols: list[str] = []
-        if workflow_id:
-            try:
-                candidate_symbols = _extract_ranked_symbols_from_completed_tasks(
-                    scheduler.completed_tasks,
-                    str(workflow_id),
-                )
-            except Exception as exc:  # pragma: no cover - 防御性兜底
-                logger.warning(
-                    "[%s] 读取 fundamental_summary.ranked_symbols 失败，将回退到 SSOT universe: %s",
-                    trace_id,
-                    exc,
-                )
-
-        if candidate_symbols:
-            # 交集约束：确保候选必须属于当前 SSOT universe
-            base_set = set(universe)
-            candidate_symbols = [s for s in candidate_symbols if s in base_set]
-            max_candidates = int(task.metadata.get("max_candidate_symbols", 200) or 200)
-            # Contract guardrail: if we are about to shrink universe using fundamental_ranked,
-            # ensure the cap is not obviously smaller than the largest requested top_k.
-            try:
-                required = 0
-                if requested_top_k_by_trader:
-                    required = int(max(requested_top_k_by_trader.values()) * 3)
-                required = int(min(1200, max(0, required)))
-                if required and max_candidates < required:
-                    contract_checks = task.metadata.get("stock_selection_contract_checks")
-                    if not isinstance(contract_checks, dict):
-                        contract_checks = {}
-                    contract_checks["fundamental_ranked_universe_cap"] = {
-                        "facts_only": True,
-                        "source": "zservices.jobs.data_update_scheduler.scheduler_stock_selection",
-                        "max_candidate_symbols_before": int(max_candidates),
-                        "max_candidate_symbols_after": int(required),
-                        "required_by_top_k": int(required),
-                        "requested_top_k_by_trader": dict(requested_top_k_by_trader),
-                        "status": "changed",
-                    }
-                    task.metadata["stock_selection_contract_checks"] = contract_checks
-                    logger.warning(
-                        "[%s] contract: raised max_candidate_symbols %s -> %s to cover requested top_k (fundamental_ranked path)",
-                        trace_id,
-                        int(max_candidates),
-                        int(required),
-                    )
-                    max_candidates = int(required)
-            except Exception:  # pragma: no cover
-                pass
-            # 仅在未启用 CandidateGeneration 的情况下使用 fundamental_ranked
-            if not candidate_universe_by_trader:
-                universe = candidate_symbols[: max(0, max_candidates)]
-                if universe:
-                    universe_source = "fundamental_ranked"
 
         if not universe:
             # 理论上不应发生（SSOT universe 非空），但候选过滤可能导致空集：回退到 SSOT

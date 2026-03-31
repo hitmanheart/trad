@@ -334,6 +334,27 @@ def test_daily_workflow_includes_market_env_daily_facts_refresh_before_stock_poo
     assert stock_pool_tasks[0].depends_on == [market_task.task_id]
 
 
+def test_daily_workflow_no_longer_includes_fundamental_analysis() -> None:
+    from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
+
+    s = DataUpdateScheduler()
+    s._create_daily_workflow()
+    pending = list((getattr(s, "pending_workflow_tasks", {}) or {}).values())
+    assert all(getattr(t, "task_type", None) != DataUpdateTaskType.FUNDAMENTAL_ANALYSIS for t in pending)
+
+    stock_pool = next(
+        t for t in pending if getattr(t, "task_type", None) == DataUpdateTaskType.STOCK_POOL_UPDATE
+    )
+    opponent = next(
+        t for t in pending if getattr(t, "task_type", None) == DataUpdateTaskType.OPPONENT_ANALYSIS
+    )
+    selection = next(
+        t for t in pending if getattr(t, "task_type", None) == DataUpdateTaskType.STOCK_SELECTION
+    )
+    assert opponent.depends_on == [stock_pool.task_id]
+    assert selection.depends_on == [stock_pool.task_id]
+
+
 def test_aggregate_orders_groups_by_trader_and_action() -> None:
     class _ActionType:
         value = "sell"

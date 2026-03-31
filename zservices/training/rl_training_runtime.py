@@ -135,6 +135,36 @@ def _normalize_reward_mode(value: Any) -> str:
     raise ValueError(f"unsupported_reward_mode:{raw}")
 
 
+def _resolve_optional_fundamental_analyzer(
+    *,
+    enable_requested: bool,
+    fundamental_analyzer: Any | None = None,
+    fundamental_config: dict[str, Any] | None = None,
+) -> tuple[bool, Any | None, str | None, str]:
+    """统一解析训练域可选 FundamentalAnalyzer。
+
+    约束：
+    - 正式 RL 训练入口仍由本 runtime 负责决定是否启用 legacy 基本面分析器；
+    - 初始化失败时必须显式回退到 `enable_fundamental=False`，避免 observation 维度与训练证据漂移；
+    - 这里只做训练域兼容解析，不改变正式主链“默认不通过 FundamentalAnalyzer 接入基本面”的结论。
+    """
+    enabled = bool(enable_requested)
+    analyzer = fundamental_analyzer
+    disabled_reason: str | None = None
+    if not enabled:
+        return False, analyzer, None, "disabled_by_request"
+    if analyzer is not None:
+        return True, analyzer, None, "legacy_injected_analyzer"
+    try:
+        from strategies.fundamental_analyzer import FundamentalAnalyzer
+
+        analyzer = FundamentalAnalyzer(dict(fundamental_config or {}))
+        return True, analyzer, None, "legacy_runtime_initialized_analyzer"
+    except Exception as exc:
+        disabled_reason = f"fundamental_analyzer_init_failed:{exc}"
+        return False, None, disabled_reason, "legacy_runtime_init_failed"
+
+
 def _safe_int(v: Any, default: int) -> int:
     return int(safe_int(v, default))
 
@@ -2252,15 +2282,16 @@ class _SeatPortfolioEnv(gym.Env):
         self._enable_market_env_features = bool(enable_market_env_features)
         self._enable_market_env_probe_features = bool(enable_market_env_probe_features)
         self._enable_stock_behavior_features = bool(enable_stock_behavior_features)
-        self._fundamental_analyzer = fundamental_analyzer
-        if self._enable_fundamental and self._fundamental_analyzer is None:
-            try:
-                from strategies.fundamental_analyzer import FundamentalAnalyzer
-
-                self._fundamental_analyzer = FundamentalAnalyzer(dict(fundamental_config or {}))
-            except Exception:
-                self._enable_fundamental = False
-                self._fundamental_analyzer = None
+        (
+            self._enable_fundamental,
+            self._fundamental_analyzer,
+            _disabled_reason,
+            _resolution_mode,
+        ) = _resolve_optional_fundamental_analyzer(
+            enable_requested=bool(self._enable_fundamental),
+            fundamental_analyzer=fundamental_analyzer,
+            fundamental_config=fundamental_config,
+        )
 
         self._trading_env_cls = TradingEnv
         self._env_cache: dict[str, Any] = {}
@@ -4216,16 +4247,16 @@ class _MultiSymbolTradingEnv(gym.Env):
         self._enable_market_env_features = bool(enable_market_env_features)
         self._enable_market_env_probe_features = bool(enable_market_env_probe_features)
         self._enable_stock_behavior_features = bool(enable_stock_behavior_features)
-        self._fundamental_analyzer = fundamental_analyzer
-        if self._enable_fundamental and self._fundamental_analyzer is None:
-            try:
-                from strategies.fundamental_analyzer import FundamentalAnalyzer
-
-                self._fundamental_analyzer = FundamentalAnalyzer(dict(fundamental_config or {}))
-            except Exception:
-                # best-effort: 不因基本面初始化失败阻塞训练
-                self._enable_fundamental = False
-                self._fundamental_analyzer = None
+        (
+            self._enable_fundamental,
+            self._fundamental_analyzer,
+            _disabled_reason,
+            _resolution_mode,
+        ) = _resolve_optional_fundamental_analyzer(
+            enable_requested=bool(self._enable_fundamental),
+            fundamental_analyzer=fundamental_analyzer,
+            fundamental_config=fundamental_config,
+        )
 
         from strategies.ai_traders.trader_stable import TradingEnv
         from strategies.risk.risk_manager import RiskManager
@@ -4684,19 +4715,16 @@ def run_scheduled_trader_rl_training_job(
     enable_fundamental = bool(enable_fundamental_requested)
     fundamental_config = meta.get("fundamental_config")
     fundamental_config = fundamental_config if isinstance(fundamental_config, dict) else None
-    fundamental_analyzer: Any | None = None
-    fundamental_disabled_reason: str | None = None
-    if enable_fundamental:
-        try:
-            from strategies.fundamental_analyzer import FundamentalAnalyzer
-
-            fundamental_analyzer = FundamentalAnalyzer(dict(fundamental_config or {}))
-        except Exception as exc:
-            # Do not silently keep "enable_fundamental=True" while analyzer is missing;
-            # that would cause warm-start dataset / RL env observation mismatch.
-            enable_fundamental = False
-            fundamental_analyzer = None
-            fundamental_disabled_reason = f"fundamental_analyzer_init_failed:{exc}"
+    (
+        enable_fundamental,
+        fundamental_analyzer,
+        fundamental_disabled_reason,
+        fundamental_resolution_mode,
+    ) = _resolve_optional_fundamental_analyzer(
+        enable_requested=bool(enable_fundamental),
+        fundamental_analyzer=None,
+        fundamental_config=fundamental_config,
+    )
 
     # Persist the effective fundamental toggle into metadata for replayability (facts-only).
     meta.setdefault(
@@ -4705,6 +4733,8 @@ def run_scheduled_trader_rl_training_job(
             "enabled_requested": bool(enable_fundamental_requested),
             "enabled_effective": bool(enable_fundamental),
             "disabled_reason": fundamental_disabled_reason,
+            "mode": str(fundamental_resolution_mode or "disabled_by_request"),
+            "mainline_policy": "default_off_legacy_opt_in",
         },
     )
 

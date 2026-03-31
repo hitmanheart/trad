@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
+from zui.pages.trading_plan_page import (
     _build_d1_observation_contract_brief,
     _build_signal_observation_brief,
     _build_team_seat_risk_readout,

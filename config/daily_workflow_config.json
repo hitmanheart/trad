@@ -36,24 +36,13 @@
       "estimated_duration_minutes": 5
     },
     {
-      "task_id": "fundamental_analysis",
-      "task_type": "fundamental_analysis",
-      "description": "基本面分析（25+财务指标）",
-      "priority": "high",
-      "max_retries": 3,
-      "depends_on": [
-        "stock_pool_update"
-      ],
-      "estimated_duration_minutes": 10
-    },
-    {
       "task_id": "opponent_analysis",
       "task_type": "opponent_analysis",
       "description": "对手盘分析（监控任务：不阻断当日选股/计划产出）",
       "priority": "high",
       "max_retries": 3,
       "depends_on": [
-        "fundamental_analysis"
+        "stock_pool_update"
       ],
       "estimated_duration_minutes": 15
     },
@@ -64,7 +53,7 @@
       "priority": "high",
       "max_retries": 3,
       "depends_on": [
-        "fundamental_analysis"
+        "stock_pool_update"
       ],
       "estimated_duration_minutes": 5
     },
@@ -95,16 +84,6 @@
     "stock_pool_update": {
       "min_stock_count": 2000,
       "alert_if_below": 1500
-    },
-    "fundamental_analysis": {
-      "trader_types": [
-        "stable",
-        "trend",
-        "opportunistic"
-      ],
-      "min_score": 60,
-      "use_parallel": true,
-      "max_workers": 4
     },
     "opponent_analysis": {
       "min_confidence": 0.6,

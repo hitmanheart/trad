@@ -2,49 +2,31 @@
 """趋势交易者策略模块"""
 
 import logging
-import json
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from strategies.ai_traders.ai_base_trader import apply_buy_side_seat_state, attach_named_seat_state_features, build_technical_feature_snapshot, extract_named_seat_state
+from strategies.ai_traders.trader_runtime_support import (
+    apply_buy_side_seat_state,
+    attach_named_seat_state_features,
+    build_learning_fields_output,
+    build_runtime_status_summary,
+    extract_named_seat_state,
+    extract_symbol_from_ohlcv,
+    resolve_learning_fields_candidate_cached,
+)
 
 logger = logging.getLogger(__name__)
 
 
-_LEARNING_FIELDS_SHADOW_FILENAME = "learning_fields_shadow.json"
-
-
-def _try_load_json_dict(path: Path) -> dict[str, Any] | None:
-    try:
-        if not path.exists():
-            return None
-        raw = path.read_text(encoding="utf-8")
-        obj = json.loads(raw) if raw.strip() else None
-        return obj if isinstance(obj, dict) else None
-    except Exception:
-        return None
-
-
-def _safe_iso_sort_key(manifest: dict[str, Any]) -> str:
-    as_of = ""
-    finished = ""
-    try:
-        as_of = str(manifest.get("as_of_date") or "").strip()
-    except Exception:
-        as_of = ""
-    try:
-        finished = str(manifest.get("finished_at_utc") or "").strip()
-    except Exception:
-        finished = ""
-    if as_of or finished:
-        return f"{as_of}|{finished}"
-    return ""
-
-
 class TraderTrend:
-    """趋势交易者策略类"""
+    """趋势交易者策略类。
+
+    边界说明：
+    - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)`；
+    - 本类不承担正式 scheduler / CLI 训练入口职责；
+    - `TrendTrader` 仅是历史兼容别名，不代表第二套正式 runtime。
+    """
 
     def __init__(self, config: dict[str, Any] | None = None):
         """初始化趋势交易者策略
@@ -54,9 +36,13 @@ class TraderTrend:
 
         """
         self.config = config or {}
+        self.trader_id = self.config.get("trader_id", self.__class__.__name__)
+        self.version = self.config.get("version", "1.0.0")
         self.trend_window = self.config.get("trend_window", 20)
         self.momentum_threshold = self.config.get("momentum_threshold", 0.02)
         self.position_size = self.config.get("position_size", 0.15)
+        self.training_entry_boundary = "legacy_compatibility_only"
+        self.formal_training_entrypoint = "zservices/training/rl_training_runtime.py"
 
         logger.info(f"趋势交易者策略初始化完成，趋势窗口: {self.trend_window}天")
 
@@ -449,123 +435,26 @@ class TraderTrend:
             return {"action": "hold", "position": 0.0, "confidence": 0.0}
 
     def _extract_symbol_from_ohlcv(self, ohlcv: pd.DataFrame | None) -> str | None:
-        try:
-            if isinstance(ohlcv, pd.DataFrame) and "symbol" in ohlcv.columns:
-                s = ohlcv["symbol"].dropna()
-                if not s.empty:
-                    sym = str(s.iloc[-1]).strip()
-                    return sym or None
-        except Exception:
-            return None
-        return None
+        return extract_symbol_from_ohlcv(ohlcv)
 
     def _resolve_learning_fields_candidate(self) -> dict[str, Any] | None:
-        cached = getattr(self, "_learning_fields_candidate_cache", None)
-        if isinstance(cached, dict):
-            return dict(cached)
-
-        runtime_dir = Path.cwd() / "runtime_data"
-        runs_dir = runtime_dir / "training_runs"
-        if not runs_dir.exists():
-            setattr(self, "_learning_fields_candidate_cache", {})
-            return None
-
-        best: dict[str, Any] | None = None
-        best_key = ""
-        for manifest_path in runs_dir.glob("*/manifest.json"):
-            manifest = _try_load_json_dict(manifest_path)
-            if not isinstance(manifest, dict):
-                continue
-            if str(manifest.get("status") or "") != "completed":
-                continue
-            if str(manifest.get("trader_type") or "") != "trend":
-                continue
-            metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-            quality_gate = metrics.get("quality_gate") if isinstance(metrics.get("quality_gate"), dict) else {}
-            evidence_gate = metrics.get("evidence_gate") if isinstance(metrics.get("evidence_gate"), dict) else {}
-            if not bool(quality_gate.get("passed")):
-                continue
-            if not bool(evidence_gate.get("passed")):
-                continue
-
-            meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-            artifact_hint = str(meta.get("learned_fields_artifact_path") or "").strip() if isinstance(meta, dict) else ""
-            artifact_path = Path(artifact_hint) if artifact_hint else (manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME)
-            if artifact_hint.startswith("/") and not artifact_path.exists():
-                fallback_path = manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME
-                if fallback_path.exists():
-                    artifact_path = fallback_path
-            elif artifact_path.is_absolute() and not artifact_path.exists():
-                fallback_path = manifest_path.parent / _LEARNING_FIELDS_SHADOW_FILENAME
-                if fallback_path.exists():
-                    artifact_path = fallback_path
-            if not artifact_path.is_absolute():
-                artifact_path = Path.cwd() / artifact_path
-            if not artifact_path.exists():
-                continue
-
-            sort_key = _safe_iso_sort_key(manifest)
-            if best is None or sort_key > best_key:
-                best = {
-                    "run_id": str(manifest.get("run_id") or "").strip(),
-                    "manifest_path": str(manifest_path.as_posix()),
-                    "artifact_path": str(artifact_path.as_posix()),
-                }
-                best_key = sort_key
-
-        setattr(self, "_learning_fields_candidate_cache", dict(best or {}))
-        return dict(best) if isinstance(best, dict) else None
+        return resolve_learning_fields_candidate_cached(self, trader_type="trend")
 
     def generate_learning_fields(self, ohlcv: pd.DataFrame, prediction: dict[str, Any] | None = None, portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
-        """读取趋势型训练产物提供的 shadow 学习建议（Phase 2.5 最小读取器）。"""
+        """读取趋势型训练产物提供的 shadow 学习建议（Phase 2.5 最小读取器）。
+
+        说明：
+        - 正式 learning-fields 证据只认 `rl_training_runtime.py` 落盘的 shadow artifact；
+        - 这里是生产 runtime 的只读消费口，不是训练入口。
+        """
         _ = prediction
-        out: dict[str, Any] = {}
-        tech_snapshot = build_technical_feature_snapshot(ohlcv, portfolio_context=portfolio_context, trader_id="trend")
-        if tech_snapshot:
-            out["technical_feature_snapshot"] = dict(tech_snapshot)
-
-        symbol = self._extract_symbol_from_ohlcv(ohlcv)
-        if not symbol:
-            return out
-
         cand = self._resolve_learning_fields_candidate()
-        if not isinstance(cand, dict) or not cand:
-            return out
-
-        artifact_path = Path(str(cand.get("artifact_path") or ""))
-        artifact = _try_load_json_dict(artifact_path)
-        if not isinstance(artifact, dict):
-            return out
-        if str(artifact.get("mode") or "") != "shadow":
-            return out
-        if str(artifact.get("trader_type") or "") not in {"", "trend"}:
-            return out
-
-        by_symbol = artifact.get("symbols") if isinstance(artifact.get("symbols"), dict) else {}
-        row = by_symbol.get(str(symbol)) if isinstance(by_symbol, dict) else None
-        if not isinstance(row, dict):
-            return out
-
-        try:
-            intended = row.get("trader_intended_target_position")
-            if intended is not None:
-                out["trader_intended_target_position"] = float(max(0.0, float(intended)))
-        except Exception:
-            pass
-        try:
-            urgency = row.get("urgency")
-            if urgency is not None:
-                out["urgency"] = float(min(1.0, max(0.0, float(urgency))))
-        except Exception:
-            pass
-
-        run_id = str(cand.get("run_id") or "").strip()
-        manifest_path = str(cand.get("manifest_path") or "").strip()
-        if run_id:
-            out["training_run_id"] = run_id
-        if manifest_path:
-            out["training_manifest_path"] = manifest_path
-        return out
+        return build_learning_fields_output(
+            trader_type="trend",
+            ohlcv=ohlcv,
+            portfolio_context=portfolio_context,
+            candidate=cand,
+        )
 
     def update_config(self, new_config: dict[str, Any]):
         """更新配置参数"""
@@ -578,13 +467,19 @@ class TraderTrend:
 
     def get_status(self) -> dict[str, Any]:
         """获取策略状态"""
-        return {
-            "strategy_name": "TraderTrend",
-            "config": self.config,
-            "trend_window": self.trend_window,
-            "momentum_threshold": self.momentum_threshold,
-            "position_size": self.position_size,
-        }
+        return build_runtime_status_summary(
+            strategy_name="TraderTrend",
+            trader_id=self.trader_id,
+            version=self.version,
+            training_entry_boundary=str(self.training_entry_boundary),
+            formal_training_entrypoint=str(self.formal_training_entrypoint),
+            extras={
+                "config": self.config,
+                "trend_window": self.trend_window,
+                "momentum_threshold": self.momentum_threshold,
+                "position_size": self.position_size,
+            },
+        )
 
 
 def create_trader_trend(config: dict[str, Any] | None = None) -> TraderTrend:
@@ -600,5 +495,5 @@ def create_trader_trend(config: dict[str, Any] | None = None) -> TraderTrend:
     return TraderTrend(config)
 
 
-# 向后兼容性别名
+# 向后兼容性别名（不是第二套正式 runtime 入口）
 TrendTrader = TraderTrend

@@ -235,16 +235,12 @@
     - 可以统一入口
     - 不能统一成一锅
 
-## 1. 选股：历史周对比证据（归档，不再作为正式主链入口）
+## 1. 选股：旧周对比产物已归档
 
-- 历史服务：
-  - `zservices/trading/stock_selection_moe_weekly_compare_service.py`
-- 历史产物（只读归档）：
-  - `runtime_data/stock_selection_moe_weekly_compare_last.json`
-  - `runtime_data/stock_selection_moe_weekly_compare_history/*.json`
+- 历史 `runtime_data/stock_selection_moe_weekly_compare*.json` 若仍存在，只作只读归档，不再作为任何正式入口、门禁或晋级证据。
 - 当前正式口径：
   - 正式主线已切到 `18m LGBM ranker`
-  - 不再保留 `SL vs LGBM` 自动 compare 脚本与自动调度入口
+  - 不再保留 `SL vs LGBM` 自动 compare 脚本、自动调度入口或同名研究服务
 
 ## 2. 交易计划：离线评估（Offline Eval）与治理报告
 
@@ -335,7 +331,7 @@
     - 人话：以后看正式训练结果，不只知道“这轮是续训还是冷启动”，还要知道“这轮到底属于哪组优化实验、拿谁做对照、是否与 control 复用了同一批候选股票”
   - `shadow_reset_candidate` 只做观察 challenger，不直接覆盖 incumbent registry，且自 `2026-03-24` 起仅允许通过显式诊断工具触发
   - `stable / trend / opportunistic / explorer` 当前正式默认：只要存在兼容 incumbent，就优先按历史冠军继续训练；若要做 `shadow_reset_candidate`，必须显式使用 `tools/run_rl_shadow_reset_diagnostic.py`
-  - MoE expert 加载只用于 shadow 诊断（选股 recommendation 不接 MoE）
+  - 历史专家链加载只用于 shadow 诊断（正式选股 recommendation 不接历史专家链）
   - 运行 howto：`docs/howto/rl_self_bootstrap_shadow_reset.md`
 
 ## 5. 如何运行（容器标准命令）

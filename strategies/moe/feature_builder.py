@@ -19,7 +19,7 @@ import pandas as pd
 import torch
 
 from config.unified_config_v2 import get_moe_detailed_config
-from strategies.fundamental_analyzer import FundamentalAnalyzer
+from share.utils.daily_basic_fundamental_service import LocalDailyBasicFundamentalService
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
@@ -227,16 +227,23 @@ class FeatureBuilder:
         # 初始化特征注册表
         self._register_default_features()
 
-        # 初始化基本面分析器
+        # 初始化基本面服务（历史研究链兼容：统一复用本地 daily_basic 共享口径）
         self.fundamental_analyzer = None
+        self.fundamental_service: LocalDailyBasicFundamentalService | None = None
         if self.enable_fundamental:
             try:
                 fundamental_config = self.config.get("fundamental_config", {})
-                self.fundamental_analyzer = FundamentalAnalyzer(fundamental_config)
-                logger.info("基本面分析器初始化成功")
+                root_dir = None
+                if isinstance(fundamental_config, dict):
+                    root_dir = (
+                        fundamental_config.get("daily_basic_root_dir")
+                        or fundamental_config.get("root_dir")
+                    )
+                self.fundamental_service = LocalDailyBasicFundamentalService(root_dir=root_dir)
+                logger.info("本地 daily_basic 基本面服务初始化成功")
             except Exception as e:
-                logger.warning(f"基本面分析器初始化失败: {e}，将跳过基本面特征")
-                self.fundamental_analyzer = None
+                logger.warning(f"本地 daily_basic 基本面服务初始化失败: {e}，将跳过基本面特征")
+                self.fundamental_service = None
 
         # 初始化情绪特征缓存相关组件
         self._sentiment_cache: dict[str, dict] = {}
@@ -854,46 +861,37 @@ class FeatureBuilder:
         metadata = {}
 
         try:
-            if self.fundamental_analyzer is not None:
-                # 使用真实的基本面数据
-                fundamental_data = self.fundamental_analyzer.get_fundamental_data([stock_code])
+            if self.fundamental_service is not None:
+                fundamental_result = self._load_daily_basic_analysis(
+                    market_data=market_data,
+                    stock_code=stock_code,
+                )
+                raw_daily_basic = (
+                    fundamental_result.get("raw_daily_basic")
+                    if isinstance(fundamental_result, dict)
+                    and isinstance(fundamental_result.get("raw_daily_basic"), dict)
+                    else {}
+                )
 
-                if not fundamental_data.empty:
-                    # 获取最新数据
-                    latest_data = fundamental_data.iloc[-1]
+                pe_ratio = pd.to_numeric(raw_daily_basic.get("pe"), errors="coerce")
+                pb_ratio = pd.to_numeric(raw_daily_basic.get("pb"), errors="coerce")
 
-                    # 估值指标
-                    if "pe_ratio" in latest_data and not pd.isna(latest_data["pe_ratio"]):
-                        features["pe_ratio"] = float(latest_data["pe_ratio"])
+                if pd.notna(pe_ratio):
+                    features["pe_ratio"] = float(pe_ratio)
+                if pd.notna(pb_ratio):
+                    features["pb_ratio"] = float(pb_ratio)
 
-                    if "pb_ratio" in latest_data and not pd.isna(latest_data["pb_ratio"]):
-                        features["pb_ratio"] = float(latest_data["pb_ratio"])
-
-                    # 盈利能力指标
-                    if "roe" in latest_data and not pd.isna(latest_data["roe"]):
-                        features["roe"] = float(latest_data["roe"]) / 100.0  # 转换为小数
-
-                    if "profit_margin" in latest_data and not pd.isna(latest_data["profit_margin"]):
-                        features["profit_margin"] = float(latest_data["profit_margin"]) / 100.0
-
-                    # 偿债能力指标
-                    if "debt_ratio" in latest_data and not pd.isna(latest_data["debt_ratio"]):
-                        features["debt_ratio"] = float(latest_data["debt_ratio"]) / 100.0
-
-                    # 成长性指标
-                    if "revenue_growth" in latest_data and not pd.isna(
-                        latest_data["revenue_growth"]
-                    ):
-                        features["revenue_growth"] = float(latest_data["revenue_growth"]) / 100.0
-
-                    logger.debug(f"获取到基本面特征 [{stock_code}]: {list(features.keys())}")
+                if features:
+                    logger.debug(
+                        f"获取到 daily_basic 基本面特征 [{stock_code}]: {list(features.keys())}"
+                    )
                 else:
-                    logger.warning(f"基本面数据为空 [{stock_code}]")
+                    logger.warning(f"daily_basic 基本面数据为空或缺关键字段 [{stock_code}]")
 
             else:
-                # 基本面分析器不可用时：禁止使用任何模拟/硬编码数值兜底。
+                # 本地基本面服务不可用时：禁止使用任何模拟/硬编码数值兜底。
                 # 允许缺失（由 completeness_score/quality_score 反映），供上游决定是否丢弃样本。
-                logger.warning(f"基本面分析器不可用，跳过基本面特征 [{stock_code}]")
+                logger.warning(f"本地 daily_basic 基本面服务不可用，跳过基本面特征 [{stock_code}]")
 
             # 应用特征注册表中的有效范围限制和元数据
             for feature_name, value in list(features.items()):
@@ -922,6 +920,78 @@ class FeatureBuilder:
             metadata = {}
 
         return features, metadata
+
+    @staticmethod
+    def _resolve_feature_trade_date(market_data: pd.DataFrame) -> pd.Timestamp | None:
+        if not isinstance(market_data, pd.DataFrame) or market_data.empty:
+            return None
+
+        for col in ("timestamp", "trade_date", "date"):
+            if col in market_data.columns:
+                series = pd.to_datetime(market_data[col], errors="coerce").dropna()
+                if not series.empty:
+                    return pd.Timestamp(series.iloc[-1])
+
+        try:
+            idx = pd.to_datetime(market_data.index, errors="coerce")
+        except Exception:
+            idx = None
+        if idx is not None and len(idx) > 0:
+            valid = pd.Series(idx).dropna()
+            if not valid.empty:
+                return pd.Timestamp(valid.iloc[-1])
+        return None
+
+    @staticmethod
+    def _build_symbol_candidates(stock_code: str) -> list[str]:
+        raw = str(stock_code or "").strip().upper()
+        if not raw:
+            return []
+
+        base = raw.split(".")[0].strip()
+        if not base:
+            return []
+        code = base.zfill(6)
+
+        preferred_suffix = (
+            "BJ" if code.startswith(("4", "8")) else ("SH" if code.startswith(("5", "6", "9")) else "SZ")
+        )
+        ordered = [raw, code, f"{code}.{preferred_suffix}"]
+        for suffix in ("SZ", "SH", "BJ"):
+            ordered.append(f"{code}.{suffix}")
+
+        seen: set[str] = set()
+        out: list[str] = []
+        for candidate in ordered:
+            key = str(candidate or "").strip().upper()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            out.append(key)
+        return out
+
+    def _load_daily_basic_analysis(
+        self,
+        *,
+        market_data: pd.DataFrame,
+        stock_code: str,
+    ) -> dict[str, Any] | None:
+        if self.fundamental_service is None:
+            return None
+
+        trade_date = self._resolve_feature_trade_date(market_data)
+        if trade_date is None:
+            logger.warning(f"无法从行情窗口解析 trade_date，跳过 daily_basic 基本面特征 [{stock_code}]")
+            return None
+
+        for candidate_symbol in self._build_symbol_candidates(stock_code):
+            result = self.fundamental_service.get_analysis_for_trade_date(
+                symbol=candidate_symbol,
+                trade_date=trade_date,
+            )
+            if isinstance(result, dict) and result:
+                return result
+        return None
 
     def _build_market_env_features(
         self,
