@@ -1,3 +1,9 @@
+<!--
+文件路径: share/README-share-layer.md
+文件名: README-share-layer.md
+文件职责: 说明共享层的边界、设计原则、迁移纪律与验证方式
+-->
+
 # 共享层 (Share Layer)
 
 ## 概述
@@ -26,7 +32,7 @@
 ```
 share/
 ├── __init__.py              # 共享层入口
-├── README.md               # 本文档
+├── README-share-layer.md   # 本文档
 ├── interfaces/             # 抽象接口定义
 │   └── __init__.py
 ├── types/                  # 基础类型和枚举

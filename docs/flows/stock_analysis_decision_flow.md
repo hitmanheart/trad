@@ -1,5 +1,11 @@
 # StockSelector 数据→决策主流程说明（第一版）
 
+> 历史说明（2026-03-31）：
+> - 本文档主要解释早期 `StockSelector + FundamentalAnalyzer + AI Trader` 协作思路；
+> - 不代表当前正式 `RL` 训练主链，也不代表当前正式选股主链；
+> - 当前正式口径请优先查看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、`fix-fundamental.md`；
+> - 若本文与正式契约冲突，以正式契约为准。
+
 ## 1. 范围与定位
 
 - **用途**：给“参与股票分析与决策的 AI 角色 / 开发者”提供统一的参考，说明：
@@ -28,7 +34,7 @@
   - `zservices/market_env/market_env_judge_service.MarketEnvJudgeService`：市场环境判断（趋势、波动、风格等）。
   - `strategies/opponent_analyzer_impl.OpponentAnalyzer`：对手盘与资金行为分析（在部分策略中作为辅助决策信号）。
 
-- **选股决策层（核心 AI 角色之一）**
+- **选股决策层（历史总览说明，不等于当前正式主链）**
   - `strategies/stock_selector_moe.StockSelector`：
     - 传统规则 + MoE 智能选股；
     - 对每只股票综合基本面、技术面、环境信号，生成候选池。
@@ -65,8 +71,9 @@
      - 概率分布与置信度。
 
 4. **基本面与资金行为特征**
-   - `FundamentalAnalyzer`：
-     - 基于财务与基本面字段，生成综合评分与评级（如综合评分、成长评分、估值评分）；
+  - `FundamentalAnalyzer`：
+    - 历史上用于综合财务与基本面评分；
+    - 当前不应被误读为正式 `RL` 主链的默认基本面输入器；
    - `OpponentAnalyzer`（可选输入）：
      - 基于资金行为日志与价格形态，给出对手盘模式与风险提示。
 

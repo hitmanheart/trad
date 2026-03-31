@@ -113,6 +113,13 @@ def _resolve_feature_set_version_from_payload(payload: dict[str, Any]) -> tuple[
     return None, "missing_feature_set_version_no_unique_marker_cols"
 
 
+def _nanmean_or_nan(values: list[float]) -> float:
+    finite = [float(v) for v in values if np.isfinite(v)]
+    if not finite:
+        return float("nan")
+    return float(np.mean(finite))
+
+
 def resolve_lgbm_ranker_model_path(*, config: dict[str, Any], trader_type: str) -> Path | None:
     """Resolve model path for LGBMRanker payload (pickle dict)."""
     raw_path = config.get("lgbm_ranker_model_path")
@@ -593,7 +600,7 @@ def score_candidates_with_lgbm_ranker(
             crash = float(pd.to_numeric(row.get("crash_tail_ratio_20d"), errors="coerce")) if "crash_tail_ratio_20d" in row else float("nan")
             amplitude = float(pd.to_numeric(row.get("amplitude_mean_20d"), errors="coerce")) if "amplitude_mean_20d" in row else float("nan")
             skew = float(pd.to_numeric(row.get("return_skew_20d"), errors="coerce")) if "return_skew_20d" in row else float("nan")
-            downside_risk = np.nanmean(
+            downside_risk = _nanmean_or_nan(
                 [
                     crash if np.isfinite(crash) else np.nan,
                     amplitude if np.isfinite(amplitude) else np.nan,

@@ -64,7 +64,12 @@ class TrainingStatus(TypedDict):
 
 
 class TrainingManager(TrainingOrchestratorInterface):
-    """训练管理器 - 重构为编排器模式"""
+    """训练管理器 - 重构为编排器模式
+
+    边界说明：
+    - 当前正式 RL 夜跑主链不通过本管理器触发；
+    - 本类主要保留给历史统一训练引擎/兼容编排场景，避免新开发误当成正式入口。
+    """
 
     def __init__(self, legacy_mode: bool = False) -> None:
         # 保留原有属性以支持向后兼容

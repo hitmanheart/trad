@@ -887,12 +887,16 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - 当前版本总表入口固定为：`docs/architecture/MODEL_VERSION_REGISTRY.md`
           - 人话：以后模型版本规范先看这张总表，不要再靠零散 README 句子或旧记忆判断。
         - 训练入口的 canonical 选择器改为 `extra_metadata.observation_schema_version`
-          - 当前正式允许值先只保留一个：`d1_observation_v4`
+          - 当前正式允许值先只保留一个：`d1_observation_v7_behavior5_market4`
           - 人话：以后要表达“训练到底吃哪套输入”，先看这个内部版本号，再看实际落盘的 `feature_set_id`，不再靠脚本名或零散开关猜。
-        - `d1_observation_v4` 当前正式含义写死为：`enable_fundamental=false`、`enable_sector_features=true`、`enable_cyq_features=true`、`enable_market_env_features=true`
-          - 人话：D1 这轮正式统一成“技术面 + 股票关联板块事实 + 全市场板块 summary facts + 筹码 + 市场环境事实 + 组合状态”，让 RL 在训练里真实看见大盘和板块状态，但不把建议型规则混进去。
+        - `d1_observation_v7_behavior5_market4` 当前正式含义写死为：`enable_fundamental=false`、`enable_sector_features=true`、`enable_cyq_features=true`、`enable_market_env_features=true`、`enable_market_env_probe_features=true`、`enable_stock_behavior_features=true`
+          - 人话：D1 正式主线现在统一成“股性 5 维 + market4 探针 4 维 + 原有市场/板块/筹码/组合状态”，让 RL 同时看见股票自身脾气和市场环境。
+        - `d1_observation_v4` 当前保留为历史基础版本：`enable_fundamental=false`、`enable_sector_features=true`、`enable_cyq_features=true`、`enable_market_env_features=true`
+          - 人话：这是旧正式主线，继续保留给历史 artifact 解释，不再作为新训练默认。
         - `d1_observation_v5` 当前保留给：`d1_observation_v4 + enable_stock_behavior_features=true`
-          - 人话：代码已经支持“再看见股性”，但在 README、schedule、正式 compare 证据没一起切过去前，它还只是候选正式版本，不能把 `v5` 实验结果冒充成 `v4` 正式结果。
+          - 人话：这是进入正式 v7 之前的中间候选版本，仍可用于历史 compare，但不再是当前默认正式。
+        - `d1_observation_v6_market4_probe` 当前明确标记为有缺陷的 probe 历史版本：`d1_observation_v4 + enable_market_env_probe_features=true`，且**缺少** `enable_stock_behavior_features=true`
+          - 人话：以后复盘时必须记住，旧 v6 不是“v5 再加 4 维”，而是“去掉股性、换成 market4”，它的结论只能当历史实验结论。
         - `d1_observation_v3` 只保留为历史兼容语义：`enable_fundamental=false`、`enable_sector_features=true`、`enable_cyq_features=true`、`enable_market_env_features=true`
           - 人话：老 run 还能读，但当前正式训练不再把它当主线版本。
         - 兼容期规则（强约束）

@@ -322,8 +322,10 @@
 
 - 当前 observation 版本口径
   - `历史兼容 = d1_observation_v3`
-  - `当前正式 = d1_observation_v4`
-  - `股性最全候选 = d1_observation_v5`
+  - `历史基础 = d1_observation_v4`
+  - `股性中间候选 = d1_observation_v5`
+  - `缺陷历史 probe = d1_observation_v6_market4_probe（缺少 v5 的股性 5 维）`
+  - `当前正式 = d1_observation_v7_behavior5_market4`
 
 - RL 新输入接入纪律
   - 只要新增 observation 字段，就必须同步：

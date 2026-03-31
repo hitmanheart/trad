@@ -162,3 +162,54 @@ def test_trading_env_get_state_window_cache_keeps_same_observation_semantics() -
     actual = np.asarray(env._get_state(), dtype=float)
     assert actual.shape == expected.shape
     assert np.allclose(actual, expected, atol=1e-8, rtol=0.0)
+
+
+def test_trading_env_get_state_keeps_market_env_probe_semantics() -> None:
+    """market12 probe 加速不能改 observation 语义。
+
+    人话：哪怕我们把 market_env 的读取从 DataFrame 切片改成缓存数组，
+    模型看到的 4 个 probe 因子也必须和旧口径完全一致。
+    """
+
+    from strategies.ai_traders.trader_stable import TradingEnv
+    from strategies.ai_traders.trader_stable_observation import D1_MARKET_ENV_PROBE_FEATURE_NAMES
+
+    df = _make_ohlcv_df(n=260)
+    for idx, col in enumerate(D1_MARKET_ENV_PROBE_FEATURE_NAMES):
+        df[col] = np.linspace(-0.2 + idx * 0.1, 0.3 + idx * 0.1, len(df), dtype=float)
+
+    env = TradingEnv(
+        data=df,
+        window_size=30,
+        initial_balance=100000.0,
+        trader_id="stable_rl_trainer",
+        enable_fundamental=False,
+        enable_market_env_probe_features=True,
+        fundamental_analyzer=None,
+        state_standardization_mode="window",
+    )
+
+    _obs, _info = env.reset(seed=11)
+    env.current_step = 35
+
+    start = env.current_step
+    end = start + env.window_size
+    window_data = env.data.iloc[start:end]
+
+    technical_cols = env.technical_features
+    technical_state = window_data[technical_cols].iloc[-1].values.astype(float)
+    tech_mean = window_data[technical_cols].astype(float).mean(axis=0).values.astype(float)
+    tech_std = window_data[technical_cols].astype(float).std(axis=0, ddof=0).values.astype(float)
+    technical_state = (technical_state - tech_mean) / (tech_std + 1e-6)
+
+    probe_cols = env.market_env_probe_features
+    probe_state = window_data[probe_cols].iloc[-1].values.astype(float)
+
+    fundamental_state = env._get_fundamental_features()
+    portfolio_state = env._get_portfolio_features(window_data=window_data)
+    expected = np.concatenate([technical_state, fundamental_state, probe_state, portfolio_state])
+    expected = np.nan_to_num(expected, nan=0.0, posinf=0.0, neginf=0.0)
+
+    actual = np.asarray(env._get_state(), dtype=float)
+    assert actual.shape == expected.shape
+    assert np.allclose(actual, expected, atol=1e-8, rtol=0.0)

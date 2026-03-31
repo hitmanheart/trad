@@ -1,5 +1,16 @@
 # QUANT 系统（A股 long-only）
 
+- 快速入口（新窗口 / 新 AI 先看这些）
+  - 项目总契约：`docs/architecture/PROJECT_CONTRACTS.md`
+  - 当前模型版本总表：`docs/architecture/MODEL_VERSION_REGISTRY.md`
+  - 模型特征接入纪律：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
+  - RL 高预算统一外壳：`docs/howto/rl_high_budget_training.md`
+  - RL `shadow reset` 显式诊断：`docs/howto/rl_self_bootstrap_shadow_reset.md`
+  - LGBM 正式训练入口：`tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
+  - RL 正式训练主链：`tools/run_rl_training_from_schedule.py`
+  - 共享层边界说明：`share/README-share-layer.md`
+  - 5 分钟固定交接清单：`README.md` 中的 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`
+
 - 结论小结
   - 本仓库的目标不是“预测”，而是把“能否交易/为何交易/证据是什么”固化为可回放事实（SSOT），并通过离线对照/回测驱动可验证的迭代。
   - 当前生产语义：只生成以 `as_of_date` 为基准的 T+1 执行计划（落盘为 SSOT），不自动下单；任何会改变“生产交易语义”的升级必须走发布级（代码+git，可回滚）。
@@ -22,8 +33,10 @@
     - `LGBM` 自动晋级主门禁口径：优先看最近 `8` 周上下文；跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须给出 UI 告知。人话：重点是让模型跟上当下市场，而不是被很长历史窗口绑死。
     - `stock_selection_moe_weekly_compare_service` 的 `12` 个月 compare 现在只保留为研究/临时工具，不再作为 `LGBM` 正式自动晋级主门禁。人话：长窗对照还能拿来研究，但不会阻止这周的新模型进入正式链路。
     - `LGBM` 正式训练 runner：当前默认用 `scheduler`；推荐命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/train_stock_selection_lgbm_ranker_ssot_p0.py --as-of-date <YYYY-MM-DD>"`。人话：这条训练主链会先补 `stock_behavior` 派生文件，当前需要一个“既有 `lightgbm`、又能写派生层”的容器。
-    - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`当前正式=d1_observation_v4`、`股性最全候选=d1_observation_v5`、`market12_probe 候选=d1_observation_v6_market4_probe`
+    - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`基础冻结=d1_observation_v4`、`股性增强=d1_observation_v5`、`缺陷历史 probe=d1_observation_v6_market4_probe`、`当前正式=d1_observation_v7_behavior5_market4`
     - `RL` 当前正式奖励口径：`reward_mode=log_return`；`legacy_sharpe_like` 仅保留给显式历史对照，不再作为缺省/兜底值。人话：以后漏传 `reward_mode`，也必须默认按当前正式赚钱口径训练，不能悄悄回旧奖励函数。
+    - `RL` 当前基本面边界：正式主链**不通过** `FundamentalAnalyzer` 接入基本面；旧 `StableTrader / role_training` 里的基本面默认值只视为历史研究链，不代表当前正式夜跑口径。人话：以后看到旧代码里还有 `enable_fundamental=True`，不能误以为现在正式 RL 已默认吃基本面。
+    - `RL` 当前基本面边界：正式主链**不通过** `FundamentalAnalyzer` 接入基本面；旧 `StableTrader / role_training` 里的基本面默认值只视为历史研究链，不代表当前正式夜跑口径。人话：以后看到旧代码里还有 `enable_fundamental=True`，不能误以为现在正式 RL 已默认吃基本面。
     - `market_env` 当前正式语义族：`market_env_kmeans_transformer_v1 / market_env_feature_profile_v1 / market_env_training_manifest_v1`
     - `sector_env` 当前正式语义族：`sector_env_calibration_v1 / sector_summary_features_v1 / sector_env_training_manifest_v1`
     - 升级纪律：任何模型版本号变更，必须同步更新 `share/contracts/model_version_contracts.py`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、对应 README/脚本/测试。人话：以后先改“总说明书”，再改训练代码，避免又拿旧模型冒充新模型。
@@ -35,6 +48,7 @@
       - `sector` 热度/资金流：`ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths` 当前本地历史缺口很大，因此先按 `candidate/partial` 管理，不直接阻断正式主链训练。
   - 当前 RL 主线入口（重要）：`fix-rl-3.md`、`fix-rl-4.md`
   - 当前 `market12 -> RL/选股 probe` 主线（重要）：`fix-rl-6.md`
+  - 当前 RL 基本面旧研究链收口（重要）：`fix-fundamental.md`
   - 当前 ML/LGBM + 股性输入主线（重要）：`fix-ml-1.md`
   - 当前 LGBM 第二阶段优化设计（重要）：`fix-lgbm-2.md`
   - 当前 RL 角色契约与去同质化设计（重要）：`docs/howto/rl_role_contracts_and_style_divergence.md`
@@ -633,8 +647,8 @@
       - 自 `2026-03-25` 起，LGBM 周对照的 `signal-only` 证据会补充 `forward_return_q10_mean / forward_return_q90_mean`。人话：以后不仅看平均收益和命中率，也看“大亏尾巴”和“抓大肉能力”。
       - 自 `2026-03-25` 起，LGBM 周对照默认给 `stable / trend / opportunistic / explorer` 4 个 trader 都跑 `deep backtest`。人话：不再只看稳健 trader 的真实周调仓结果，其它 trader 也要看真钱账户层证据。
     - RL 训练（默认启用板块特征）
-      - 入口：`zservices/training/rl_training_runtime.py`（当前正式主语义优先看 `observation_schema_version=d1_observation_v4`，`observation_profile` 仅保留兼容别名；训练前把 `sector_* / cyq_* / market_environment_code*` 合并进 OHLCV，并把覆盖率写入 run manifest）
-      - 自 `2026-03-25` 起，RL observation 版本锚点固定为“三层看法”：`历史兼容=d1_observation_v3`，`当前正式=d1_observation_v4`，`股性最全候选=d1_observation_v5`。人话：以后先分清“老 run 是不是历史 v3”“现在默认是不是正式 v4”“这轮是否用了最全股性 v5”，避免把不同输入结果混读成同一能力。
+      - 入口：`zservices/training/rl_training_runtime.py`（当前正式主语义优先看 `observation_schema_version=d1_observation_v7_behavior5_market4`，`observation_profile` 仅保留兼容别名；训练前把 `sector_* / cyq_* / market_environment_code*` 合并进 OHLCV，并把覆盖率写入 run manifest）
+      - 自 `2026-03-31` 起，RL observation 版本锚点固定为“五层看法”：`历史兼容=d1_observation_v3`，`基础冻结=d1_observation_v4`，`股性增强=d1_observation_v5`，`缺陷历史 probe=d1_observation_v6_market4_probe`，`当前正式=d1_observation_v7_behavior5_market4`。人话：以后先分清“老 run 是不是历史 v3”“是不是只用了基础冻结 v4”“是不是只补了股性 v5”“是不是误用了缺陷版 v6”“正式主链是不是完整的 v7”，避免把不同输入结果混读成同一能力。
       - 自 `2026-03-30` 起，RL 训练默认 `reward_mode` 写死为 `log_return`；只有显式传 `legacy_sharpe_like` 才允许走历史奖励，对未知 `reward_mode` 必须直接阻断，不能静默回退。人话：以后训练奖励口径要么是正式赚钱口径，要么是你明确要求做历史对照，不能因为少写参数就练偏。
       - 自 `2026-03-15` 起，正式训练配置与调度任务只要求显式声明 `observation_schema_version`；如果历史配置还只写了 `observation_profile`，统一在训练入口折算成 `observation_schema_version`，`observation_profile` 只在运行时 manifest 里回填兼容留痕。人话：以后正式入口只认一个内部版本号，老字段不再到处重复写，避免同一轮训练看起来像有两套输入名字。
       - Env：`strategies/ai_traders/trader_stable.py`（`TradingEnv(enable_sector_features=true / enable_cyq_features=true / enable_market_env_features=true)` 时 observation 会追加 `sector_* / cyq_* / market_environment_code / market_env_confidence / market_risk_level_code / market_trend_direction_code / market_trend_strength / market_volatility_state_code`；其中 `sector_*` 当前已包含“股票关联板块事实 7 个 + 全市场板块 summary facts 7 个”。同时会追加组合/风险预算特征：`has_position/position_ratio/cash_ratio/max_position_size/position_room_ratio`（人话：是否持仓/仓位占比/现金占比/仓位上限/距离上限还剩多少空间），避免 RL 在空仓状态下刷无效 SELL、在满仓状态下刷无效 BUY；Env 内不读盘/下载）
@@ -676,8 +690,8 @@
       - 自 `2026-03-19` 起，正式训练配置把 `risk_pressure_reward_scale` 默认写成 `0.25`；训练 runtime 在 `formal` 口径下不再强制清零，而是把该值限制在很小的护栏上限 `0.25` 内，并继续在 manifest 里落盘请求值、实际生效值和护栏原因。人话：正式训练现在允许“极轻的风险提醒”，帮助模型更快感觉到“止损信号来了还加仓通常更差”，但仍不允许把规则打分开得过大，避免偷换成“规则在教模型表演”。
       - 自 `2026-03-15` 起，D1-2e observation 默认进入 `observation_freeze`：除文档/留痕/测试补齐和真实语义修正外，不再默认继续加 RL 输入维度；后续只有同时满足“高必要性 + 高业务价值 + 不替 RL 决策”三条，才允许新增。人话：这版输入先封口，先把 observation 正式口径封稳，不再无限加料。
       - 自 `2026-03-15` 起，`feature_set_id` 与 `observation_schema_version` 的分工也写死：前者负责区分“这一轮实际吃了哪套 observation 配方”，只要维度或字段变了就必须变；后者只在 observation 主语义发生结构性变化时升级。人话：以后看训练结果变化，先分清是“模型更会赚钱了”，还是“输入配方换了”，但也别因为每补一个派生特征就把大版本号改得一团乱。
-      - 自 `2026-03-25` 起，D1 observation 当前正式主线统一为 `d1_observation_v4`：技术特征 `21` 个、板块特征 `14` 个、筹码特征 `4` 个、市场环境事实特征 `6` 个、组合状态 `5` 个；当前正式 profile 写死为 `enable_fundamental=false / enable_sector_features=true / enable_cyq_features=true / enable_market_env_features=true`。其中市场环境这 6 个字段只提供“盘面事实编码”，不提供“建议买卖规则”，并且按本地 `index_daily + MarketEnvJudgeService` 的历史窗口生成。人话：以后如果训练赚钱结果变了，我们能分清到底是模型学得更好，还是输入配方升级到了“真正看见大盘和板块状态”的新版本。
-      - 自 `2026-03-25` 起，`d1_observation_v5` 只在 `d1_observation_v4` 基础上再加 `stock_behavior` 5 维事实特征。人话：这是“看得更全”的候选版，不等于已经自动成为正式默认版。
+      - 自 `2026-03-31` 起，D1 observation 当前正式主线统一为 `d1_observation_v7_behavior5_market4`：技术特征 `21` 个、市场环境事实特征 `6` 个、`market4 probe` 特征 `4` 个、`stock_behavior` 特征 `5` 个、组合状态 `5` 个，总计 `41` 维；当前正式 profile 写死为 `enable_fundamental=false / enable_sector_features=true / enable_cyq_features=true / enable_market_env_features=true / enable_market_env_probe_features=true / enable_stock_behavior_features=true`。其中市场环境字段只提供“盘面事实编码”，不提供“建议买卖规则”，并且按本地窗口生成。人话：以后如果训练赚钱结果变了，我们能分清到底是模型学得更好，还是输入配方已经升级成“股性 + 盘面 probe”都一起看见的正式版。
+      - 自 `2026-03-31` 起，`d1_observation_v5` 表示 `d1_observation_v4 + stock_behavior 5 维`；`d1_observation_v6_market4_probe` 表示 `d1_observation_v4 + market4 probe 4 维`，且它明确**缺少** `v5` 的股性 5 维；`d1_observation_v7_behavior5_market4` 才是 `v5 + market4 probe` 的完整正式版。人话：以后看到 `v6` 不能再误以为“它比 v5 更全”，它其实是有缺口的历史实验版。
       - 自 `2026-03-18` 起，市场/板块环境输入增强的后续正式规划统一收口到 `fix-market-1.md`：目标是继续给 trader RL 补“市场阶段 + 板块热度/强度/持续性”的 facts-only 输入，而不是恢复 `market_env_trader_suggestion / market_recommended_position_size / market_suggested_cap_factor` 这类建议型字段。人话：以后增强 market_env，不是让外部模块替 RL 决策，而是让 RL 自己看清盘面后自己学。
       - 自 `2026-03-19` 起，环境训练正式改成单一周度串行工作流：scheduler 先跑 `market_env_training`，再跑 `sector_env_training`，最后才创建本周 RL 训练任务；不再让三类重任务并发抢 CPU / 磁盘。人话：先把“盘面环境模型”更新好，再开训练，能减少单机卡顿，也避免 RL 训练吃到半更新状态。
       - 自 `2026-03-19` 起，`config/training_schedule.json` 的 4 个 trader 正式统一到 `window_days=730 / recent_adaptation_window_days=300 / current_market_window_days=120`。人话：训练主要看近两年，但近期 `300` 天和当前 `120` 天会被单独保留，帮助模型更贴近当下市场，而不是被更早的老行情拖偏。
@@ -835,6 +849,11 @@
       - 进度文件：`runtime_data/tmp/rl_training_progress/<run_id>.json`
       - 人话摘要（一行）：`docker compose exec -T scheduler sh -lc "python tools/show_rl_training_progress.py"`
       - 持续刷新（每 60 秒）：`docker compose exec -T scheduler sh -lc "python tools/show_rl_training_progress.py --watch 60"`
+      - 当前是否真的还在训练，优先看：`runtime_data/tmp/active_training_tasks.json`
+      - 人话：`rl_training_progress/*.json` 是运行期进度快照，训练结束后文件可能还留着；它能回答“最近一次大概跑到哪”，但不能单独证明“后台此刻还在继续训练”。
+      - 截至 `2026-03-30`，`tools/show_rl_training_progress.py` 已补“活跃训练事实提示”：
+        - 若当前没有活跃 RL 训练，它会明确标注“以下是最近一次历史进度”或“该 running 进度疑似历史残留”，避免把旧文件误看成后台还在偷偷跑。
+        - 若当前存在活跃 RL 训练，它会明确提示“当前有活跃训练，但下面展示的是所选进度文件”，避免把手工指定的旧文件误当成当前主链。
       - 批量按 schedule 跑 4 trader（减少手工参数漂移/脑裂；facts-only）
         - 结果汇总：`runtime_data/tmp/rl_training_batch_last.json`
         - 历史汇总：`runtime_data/tmp/rl_training_batch/<batch_id>.json`
@@ -858,7 +877,7 @@
           - 新 AI / 新窗口先记住：
             - 真正训练主链始终是 `tools/run_rl_training_from_schedule.py`
             - `tools/run_rl_high_budget_training.py` 只是统一“高预算参数外壳”（人话：同一套训练方法，只换预算、pass、并发、续训护栏）
-            - 以后比较 `d1_observation_v4 / v5 / v6...` 这类 observation 版本时，默认先改 `--observation-schema-version`，不要再新造版本专用 runner
+            - 以后比较 `d1_observation_v4 / v5 / v6 / v7...` 这类 observation 版本时，默认先改 `--observation-schema-version`，不要再新造版本专用 runner
             - 若看到历史的一次性训练脚本，先按“已退役上下文”处理；未写进 README / docs 的专用入口，一律不视为正式口径
         - 截至 `2026-03-19`，后续高预算长跑训练也已收口为标准工具：`tools/run_rl_high_budget_training.py`
           - 人话：当模型刚建立、observation 刚升级、或连续多轮没晋升时，不用再口头拼一套临时命令；直接用这条统一入口做“大训练”。
@@ -866,7 +885,7 @@
           - 截至 `2026-03-22`，高预算与常规周训已开始共享同一套 repeat 编排 helper；后续继续收口时，优先保持“同方法、不同预算”，避免 RL 训练脑裂。
           - 截至 `2026-03-22`，高预算也不再建议自带另一套 trader 并行内核；统一由 `run_rl_training_from_schedule.py` 执行真实 batch，高预算入口只负责 pass / 预算 / continue 护栏。
           - 版本切换纪律：若今晚要比较 `v4 / v5 / v6`，优先继续用这条统一外壳，只改 observation 参数与批次护栏；不要因为版本不同就复制出 `run_rl_v5_compare.py`、`run_market12_probe.py` 一类专用脚本。
-          - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v4"`
+          - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v7_behavior5_market4"`
           - 固定报告：`runtime_data/tmp/rl_high_budget_training_last.json`
           - 截至 `2026-03-21`，`opportunistic` 的正式续训口径已同步放大：
             - `continue_stage1_scale: 0.30 -> 0.40`
@@ -914,7 +933,7 @@
           - 人话：它以后不是“多试一点碰碰运气”，而是“少打一点乱枪，把子弹更多打在更靠前的强机会票上”。
         - 截至 `2026-03-24`，`shadow reset` 已进一步收口为显式诊断工具：`tools/run_rl_shadow_reset_diagnostic.py`
           - 人话：常规 formal / 高预算主线，不再允许自动进入 `shadow_reset_candidate`；如果真要排查“旧冠军是不是把训练锁死了”，只能走这条专项诊断入口。
-          - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_shadow_reset_diagnostic.py --trader-type trend --observation-schema-version d1_observation_v4"`
+          - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_shadow_reset_diagnostic.py --trader-type trend --observation-schema-version d1_observation_v7_behavior5_market4"`
           - 固定边界：
             - 不写正式 `incumbent registry`
             - 不写 `bootstrap incumbent registry`

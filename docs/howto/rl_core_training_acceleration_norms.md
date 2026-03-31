@@ -44,6 +44,55 @@
   - 常规长跑 / 高预算 / 语义重建，都优先使用：
     - `docker compose exec -T scheduler_iofast sh -lc "cd /app && <正式命令>"`
 
+## 2.1）Phase 1 测速基线（正式验收口径）
+
+- 我们想做什么（目标）
+  - 给 RL 训练建立一套“看得见、可复核、能横向比较”的耗时读法，避免以后做了优化却只能靠感觉说“应该更快了”。
+
+- 为什么要做（贴近炒股赚钱）
+  - 如果不知道时间花在哪一段，就很容易把开发时间花在低收益位置；真正该优化的是最慢的训练段，而不是看起来最显眼的地方。
+
+- 做完如何判断有没有用（可执行验收）
+  - 统一从训练产物里看：
+    - `manifest.metadata.runtime_timing.segments.stage1_learn`
+    - `manifest.metadata.runtime_timing.segments.stage2_learn`
+    - `manifest.metadata.runtime_timing.segments.eval_total`
+    - `duration_sec`
+
+- 正式读取位置
+  - 单次 run：
+    - `runtime_data/training_runs/<run_id>/manifest.json`
+  - 最近一次高预算批次可继续结合：
+    - `runtime_data/tmp/rl_high_budget_training_last.json`
+
+- 推荐读法
+  - 查看最近一次 run 的 timing：
+    - `docker compose exec -T app sh -lc "cd /app && python - <<'PY'\nimport json\nfrom pathlib import Path\np=Path('runtime_data/training_runs')\nitems=sorted([x/'manifest.json' for x in p.iterdir() if x.is_dir() and (x/'manifest.json').exists()], key=lambda x: x.stat().st_mtime, reverse=True)\nobj=json.loads(items[0].read_text(encoding='utf-8'))\nmeta=obj.get('metadata') or {}\nrt=meta.get('runtime_timing') or {}\nprint(json.dumps({'manifest_path': str(items[0]), 'runtime_timing': rt, 'duration_sec': obj.get('duration_sec')}, ensure_ascii=False, indent=2))\nPY"`
+
+- 当前 Phase 1 的对比纪律
+  - 只在**同 trader、同 observation、同训练预算、同容器口径**下比较耗时
+  - 不允许把：
+    - CPU vs GPU
+    - 不同 budget
+    - 不同 observation 版本
+    混成一组说“优化后更快”
+
+## 2.2）Phase 1 当前首选优化项
+
+- 首选项
+  - `_get_state()` 中 `market_env / market_env_probe / portfolio` 的剩余切片减负
+
+- 人话
+  - 当前技术特征的大头缓存已经有了，但状态构建里还残留了一些每步都切 DataFrame 的动作。
+  - 这类优化的特点是：改动小、风险低、不改训练业务语义，最适合先拿“确定性小提速”。
+
+- 验收方式
+  - 至少同时看：
+    - `_get_state()` 语义单测不变
+    - `TradingEnv.step()` 行为单测不变
+    - Docker 下关键测试通过
+    - micro-benchmark（微基准，人话：只测热点小片段的耗时）有稳定下降
+
 ## 3）备选方案（更强但更复杂）
 
 - 备选方案

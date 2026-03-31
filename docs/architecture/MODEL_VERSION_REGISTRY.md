@@ -72,9 +72,10 @@
 - `rl_trader_training`
   - 状态：`formal_plus_candidate`
   - 历史兼容版本：`d1_observation_v3`
-  - 当前正式版本：`d1_observation_v4`
-  - 当前最全候选版本：`d1_observation_v5`
-  - 人话：`v4` 是当前正式主线；`v5` 在 `v4` 基础上增加股性 5 维，是当前最全输入版本。
+  - 当前正式版本：`d1_observation_v7_behavior5_market4`
+  - 当前中间候选版本：`d1_observation_v5`
+  - 当前缺陷历史 probe：`d1_observation_v6_market4_probe`
+  - 人话：`v7` 才是“股性 5 维 + market4 4 维”的正式主线；旧 `v6` 明确缺少 `v5` 的股性字段，只保留给历史回顾。
 
 - `market_env_training`
   - 状态：`formal`
@@ -133,7 +134,7 @@
   - 历史兼容命名，旧正式主线名称
   - 现保留为“历史 artifact 兼容”用，不再作为新默认版本号
 - `d1_observation_v4`
-  - 当前正式主线
+  - 历史基础主线（旧正式）
   - 固定包含：
     - `technical=21`
     - `sector=14`
@@ -150,7 +151,27 @@
     - `return_skew_20d`
     - `crash_tail_ratio_20d`
     - `gap_up_freq_20d`
-  - 人话：这是当前最全 observation。
+  - 人话：这是进入正式 `v7` 前的中间候选版本。
+- `d1_observation_v6_market4_probe`
+  - `v4 + marketprobe4`
+  - 新增：
+    - `market_env_probe=4`
+  - 明确缺陷：
+    - **不包含** `v5` 的 `stock_behavior=5`
+  - 人话：这是历史隔离实验版本，不是 `v5` 再加 4 维，复盘时不能误读。
+- `d1_observation_v7_behavior5_market4`
+  - `v5 + marketprobe4`
+  - 固定包含：
+    - `technical=21`
+    - `sector=14`
+    - `cyq=4`
+    - `market_env=6`
+    - `market_env_probe=4`
+    - `stock_behavior=5`
+    - `portfolio=5`
+    - `seat_position_context=7`
+    - `seat_summary=13`
+  - 人话：这是当前正式 RL observation 主线，也是“股性 + 市场探针”合并后的版本。
 
 ### 3.3 `stock_selection_supervised`（历史）
 

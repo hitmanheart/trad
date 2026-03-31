@@ -3,6 +3,9 @@
 
 负责训练任务的调度、队列管理和执行协调。
 支持优先级队列、并发控制和任务状态跟踪。
+
+边界说明：
+- 这是历史统一训练引擎协调器，不是当前 `RL schedule + observation_schema_version` 正式夜跑主链。
 """
 
 import datetime

@@ -39,11 +39,11 @@
 - 先记住这 3 句话（给新 AI / 新窗口）
   - 真的训练主链是 `tools/run_rl_training_from_schedule.py`
   - `tools/run_rl_high_budget_training.py` 是统一“高预算参数外壳”（人话：同一套训练方法，只调整预算、pass、并发、续训护栏）
-  - 后续若要比较 `d1_observation_v4 / v5 / v6...`，默认先改 `--observation-schema-version`，不要再新造版本专用 runner
+  - 后续若要比较 `d1_observation_v5 / v6 / v7...`，默认先改 `--observation-schema-version`，不要再新造版本专用 runner
 
 - 推荐命令
-  - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v4"`
-  - 如需强制单 trader 串行：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable --max-parallel-traders 1 --observation-schema-version d1_observation_v4"`
+  - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v7_behavior5_market4"`
+  - 如需强制单 trader 串行：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable --max-parallel-traders 1 --observation-schema-version d1_observation_v7_behavior5_market4"`
 
 - 当前默认高预算口径
   - `formal_repeat_runs=1`
@@ -82,6 +82,41 @@
     - 允许：继续走这条高预算入口，只切 observation 版本、trader 范围、pass、预算
     - 不允许：因为今晚要比 `v5`、`v6`，就额外长出 `run_rl_v5_probe.py`、`run_rl_v6_compare.py` 这类脚本
     - 验收方式：看命令是否仍是 `run_rl_high_budget_training.py -> run_rl_training_from_schedule.py` 这条链，而不是出现第三套训练主链
+  - 已知历史缺陷提醒：
+    - `d1_observation_v6_market4_probe` 明确**不包含** `d1_observation_v5` 的股性 5 维
+    - 人话：旧 `v6` 不是“v5 再加 4 维”，历史复盘不能把它误读成更全输入
+
+## 3.1）隔离 compare 正式机制（保留机制，不保留一次性脚本）
+
+- 我们想做什么（目标）
+  - 在不污染正式冠军表的前提下，对 `v5 / v6 / v7...` 做公平高预算 compare。
+- 为什么要做（贴近炒股赚钱）
+  - 新输入版本没隔离就直接写正式冠军，容易把真钱主线误切到未验证模型；先隔离 compare，才能先拿证据再决定是否接班。
+- 做完如何判断有没有用（验收）
+  - 必须同时满足：
+    - compare 结果不写 `runtime_data/trader_rl_incumbent_registry.json`
+    - schedule 通过 `--allow-diagnostic-schedule --dry-run` 验证
+    - 最终仍按正式业务指标比较：`profitability_after_fee / risk_adjusted_return_mean / max_drawdown_mean`
+
+- 正式步骤
+  - 第 1 步：用统一高预算入口生成目标版本 schedule  
+    - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version <TARGET_SCHEMA> --dry-run"`
+  - 第 2 步：把生成的 schedule 复制为 isolated compare schedule，并加护栏
+    - 每个 trader 节点写：`registry_write_enabled=false`
+    - `__schedule_meta__` 里写：
+      - `diagnostic_only=true`
+      - `diagnostic_kind=rl_observation_compare_isolated`
+      - `do_not_use_for_regular_weekly_training=true`
+      - `registry_write_enabled=false`
+  - 第 3 步：正式入口先做 dry-run 验证
+    - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_training_from_schedule.py --mode formal --schedule-path <ISOLATED_SCHEDULE> --allow-diagnostic-schedule --dry-run"`
+  - 第 4 步：通过后再开跑 isolated compare
+    - 允许顺序跑多个 observation 版本
+    - 但不允许再提交一次性版本专用 runner 进仓库
+
+- 治理纪律
+  - 允许长期保留：compare 机制与 howto
+  - 不允许长期保留：某一晚专用的硬编码时间戳脚本、receipt、临时 schedule、专用 launcher
 
 ## 4）固定报告
 
@@ -112,6 +147,11 @@
 
 - 训练进度
   - `docker compose exec -T scheduler sh -lc "python tools/show_rl_training_progress.py --watch 60"`
+  - 判断“现在是不是真的还在训练”，优先看：`runtime_data/tmp/active_training_tasks.json`
+  - 人话：`runtime_data/tmp/rl_training_progress/*.json` 与 `runtime_data/tmp/rl_high_budget_training_progress_last.json` 都属于运行期快照，旧文件可能保留；它们适合盯进度，不适合单独当作“后台仍在跑”的唯一证据。
+  - 截至 `2026-03-30`，`tools/show_rl_training_progress.py` 会先结合 `active_training_tasks.json` 给出事实提示：
+    - 没有活跃 RL 训练时：明确提示“最近一次历史进度”或“疑似历史残留”
+    - 有活跃 RL 训练时：明确提示“当前存在活跃训练，但以下为所选进度文件”
 
   - 系统概览工作台
   - `系统概览 -> 周期工作台`

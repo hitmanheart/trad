@@ -1,5 +1,10 @@
 # AI 角色协同指南（第一版草案）
 
+> 历史说明（2026-03-31）：
+> - 本文档偏系统能力总览，不等于当前正式训练/选股主链说明；
+> - 若涉及正式 `RL` 训练入口、observation 版本、基本面正式边界，请优先看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、`fix-fundamental.md`；
+> - 若本文与正式契约冲突，以正式契约为准。
+
 ## 结论小结
 
 - 本指南只关注**代码层面的 AI 角色协作**，不重复 AGENT.md 中的人机协作规则。
@@ -54,7 +59,8 @@
 - **主要职责**：
   - 在给定股票池和市场数据的前提下，根据 Trader 类型输出候选股票列表；
   - 在传统规则与 MoE 智能选股之间做灰度切换；
-  - 结合基本面（FundamentalAnalyzer）、技术指标（TechnicalIndicatorCalculator）、市场环境（MarketEnvJudgeService）综合打分。
+  - 历史上可结合基本面（FundamentalAnalyzer）、技术指标（TechnicalIndicatorCalculator）、市场环境（MarketEnvJudgeService）综合打分；
+  - 但这不代表当前正式 `RL` 主链通过 `FundamentalAnalyzer` 默认接入基本面。
 - **不负责**：
   - 不直接决定最终仓位和下单，只负责“候选池 + 选股打分”层面的决策；
   - 不拉取原始数据（数据应从 `trad_data`/`unified_data_manager` 而来）。

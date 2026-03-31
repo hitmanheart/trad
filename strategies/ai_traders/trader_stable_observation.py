@@ -13,6 +13,8 @@ from typing import Any
 
 import numpy as np
 from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_BASE,
+    RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE,
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR,
@@ -27,11 +29,13 @@ def resolve_trading_env_schema_version(
     enable_stock_behavior_features: bool = False,
     enable_market_env_probe_features: bool = False,
 ) -> str:
+    if bool(enable_market_env_probe_features) and bool(enable_stock_behavior_features):
+        return str(RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4)
     if bool(enable_market_env_probe_features):
         return str(RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE)
     if bool(enable_stock_behavior_features):
         return str(RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR)
-    return str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    return str(RL_OBSERVATION_SCHEMA_VERSION_BASE)
 TECHNICAL_FEATURE_NAMES: tuple[str, ...] = (
     "open",
     "high",

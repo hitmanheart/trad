@@ -22,6 +22,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+from zservices.training.training_activity_runtime import list_active_training_tasks
+
+_TERMINAL_STATUSES = {"finished", "failed", "blocked", "success", "completed"}
+
 
 def _fmt_eta(sec: Any) -> str:
     try:
@@ -59,6 +63,57 @@ def _auto_pick_path(run_id_contains: str) -> Path | None:
     return cands[0]
 
 
+def _list_active_rl_training_tasks() -> list[dict[str, Any]]:
+    try:
+        rows = list_active_training_tasks()
+    except Exception:
+        return []
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        job_key = str(row.get("job_key") or "").strip().lower()
+        status = str(row.get("status") or "").strip().lower()
+        if not job_key.startswith("rl_"):
+            continue
+        if status != "running":
+            continue
+        out.append(dict(row))
+    return out
+
+
+def _render_active_jobs(active_rows: list[dict[str, Any]]) -> str:
+    parts: list[str] = []
+    for row in active_rows:
+        job_key = str(row.get("job_key") or "").strip()
+        targets = [str(x).strip() for x in (row.get("targets") or []) if str(x).strip()]
+        active_traders = [str(x).strip() for x in (row.get("active_traders") or []) if str(x).strip()]
+        fields = [f"job={job_key}"]
+        if targets:
+            fields.append(f"targets={','.join(targets)}")
+        if active_traders:
+            fields.append(f"active={','.join(active_traders)}")
+        parts.append("|".join(fields))
+    return "; ".join(parts) if parts else "-"
+
+
+def _render_runtime_fact_prefix(*, obj: dict[str, Any], path: Path) -> str:
+    active_rows = _list_active_rl_training_tasks()
+    progress_path = str(path.as_posix())
+    status = str(obj.get("status") or "").strip().lower()
+    if active_rows:
+        return (
+            "事实判断=当前存在活跃RL训练 "
+            f"active_jobs={_render_active_jobs(active_rows)} "
+            f"progress_path={progress_path}"
+        )
+    if status in _TERMINAL_STATUSES:
+        return f"事实判断=当前无活跃RL训练 以下为最近一次历史进度 progress_path={progress_path}"
+    if status == "running":
+        return f"事实判断=当前无活跃RL训练 该progress文件疑似历史残留 progress_path={progress_path}"
+    return f"事实判断=当前无活跃RL训练 progress_path={progress_path}"
+
+
 def _render_one(obj: dict[str, Any]) -> str:
     status = obj.get("status")
     run_id = obj.get("run_id")
@@ -92,6 +147,10 @@ def _render_one(obj: dict[str, Any]) -> str:
     )
 
 
+def _render_with_runtime_context(*, obj: dict[str, Any], path: Path) -> str:
+    return f"{_render_runtime_fact_prefix(obj=obj, path=path)} {_render_one(obj)}"
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--path", type=str, default="", help="explicit progress json path; empty=auto pick latest")
@@ -108,7 +167,7 @@ def main() -> int:
         if not isinstance(obj, dict):
             print("进度文件不是 dict JSON")
             return 2
-        print(_render_one(obj))
+        print(_render_with_runtime_context(obj=obj, path=path))
         return 0
 
     interval = max(1, int(args.watch))
@@ -117,7 +176,7 @@ def main() -> int:
             try:
                 obj = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(obj, dict):
-                    print(_render_one(obj))
+                    print(_render_with_runtime_context(obj=obj, path=path))
                 else:
                     print("进度文件不是 dict JSON")
             except Exception as exc:

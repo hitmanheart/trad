@@ -163,12 +163,16 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     assert str((meta or {}).get("observation_profile_effective") or "") == f"custom_from_{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"
     assert str((meta or {}).get("observation_profile_status") or "") == "explicit_flag_override"
     assert str((meta or {}).get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    assert str((meta or {}).get("feature_set_id") or "") == f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__portfolio5"
+    assert str((meta or {}).get("feature_set_id") or "") == (
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__marketprobe4__behavior5__portfolio5"
+    )
     assert str((meta or {}).get("observation_builder_id") or "") == "stable_trading_env_v5"
     assert isinstance(observation_contract, dict)
-    assert int(observation_contract.get("feature_count") or 0) == 32
+    assert int(observation_contract.get("feature_count") or 0) == 41
     assert int(((observation_contract.get("feature_group_counts") or {}).get("technical") or 0)) == 21
     assert int(((observation_contract.get("feature_group_counts") or {}).get("market_env") or 0)) == 6
+    assert int(((observation_contract.get("feature_group_counts") or {}).get("market_env_probe") or 0)) == 4
+    assert int(((observation_contract.get("feature_group_counts") or {}).get("stock_behavior") or 0)) == 5
     assert int(((observation_contract.get("feature_group_counts") or {}).get("portfolio") or 0)) == 5
     runtime_timing = (meta or {}).get("runtime_timing") if isinstance(meta, dict) else {}
     segments = (runtime_timing or {}).get("segments") if isinstance(runtime_timing, dict) else {}
@@ -202,7 +206,9 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     assert "trader_intended_target_position" in first
     assert "urgency" in first
     assert str(first.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    assert str(first.get("feature_set_id") or "") == f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__portfolio5"
+    assert str(first.get("feature_set_id") or "") == (
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__marketprobe4__behavior5__portfolio5"
+    )
 
 
 def test_rl_training_runtime_manifest_records_sector_env_calibration_snapshot(tmp_path: Path, monkeypatch) -> None:
@@ -1777,15 +1783,16 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_sector_features": True,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
-        "enable_stock_behavior_features": False,
+        "enable_market_env_probe_features": True,
+        "enable_stock_behavior_features": True,
     }
     assert dict(out.get("requested_switches") or {}) == {
         "enable_fundamental": False,
         "enable_sector_features": True,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
-        "enable_market_env_probe_features": False,
-        "enable_stock_behavior_features": False,
+        "enable_market_env_probe_features": True,
+        "enable_stock_behavior_features": True,
     }
 
 

@@ -116,7 +116,7 @@ def test_build_continue_source_snapshot_reads_registry_and_bootstrap() -> None:
 def test_build_continue_overrides_from_trader_reports_reads_manifest_signature(tmp_path: Path) -> None:
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(
-        '{"metadata":{"model_compatibility_signature":{"observation_schema_version":"d1_observation_v4"}}}\n',
+        f'{{"metadata":{{"model_compatibility_signature":{{"observation_schema_version":"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"}}}}}}\n',
         encoding="utf-8",
     )
 
@@ -137,7 +137,7 @@ def test_build_continue_overrides_from_trader_reports_reads_manifest_signature(t
 def test_build_continue_overrides_from_trader_reports_preserves_best_so_far_source(tmp_path: Path) -> None:
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(
-        '{"metadata":{"model_compatibility_signature":{"observation_schema_version":"d1_observation_v4"}}}\n',
+        f'{{"metadata":{{"model_compatibility_signature":{{"observation_schema_version":"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"}}}}}}\n',
         encoding="utf-8",
     )
 

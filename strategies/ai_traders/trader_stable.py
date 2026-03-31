@@ -298,6 +298,8 @@ class TradingEnv(gym.Env if gym is not None else object):
         self._fit_scaler(self.data)
         self._window_feature_buffers: dict[str, dict[str, np.ndarray]] = {}
         self._prepare_window_feature_buffers()
+        self._runtime_fast_paths: dict[str, Any] = {}
+        self._prepare_runtime_fast_paths()
         self.last_action = 0
 
     def _process_multi_stock_data(self, data: pd.DataFrame) -> pd.DataFrame:
@@ -675,6 +677,45 @@ class TradingEnv(gym.Env if gym is not None else object):
             "stock_behavior": self._build_feature_buffer(self.stock_behavior_features),
         }
 
+    def _build_raw_feature_array(self, cols: list[str] | tuple[str, ...]) -> np.ndarray:
+        if not cols:
+            return np.zeros((len(self.data), 0), dtype=float)
+        try:
+            frame = (
+                self.data[list(cols)]
+                .replace([np.inf, -np.inf], np.nan)
+                .fillna(0.0)
+                .astype(float)
+            )
+            return np.asarray(frame, dtype=float)
+        except Exception:
+            return np.zeros((len(self.data), len(cols)), dtype=float)
+
+    def _prepare_runtime_fast_paths(self) -> None:
+        close_values = np.zeros(len(self.data), dtype=float)
+        try:
+            if "close" in self.data.columns:
+                close_series = (
+                    pd.to_numeric(self.data["close"], errors="coerce")
+                    .replace([np.inf, -np.inf], np.nan)
+                    .fillna(0.0)
+                )
+                close_values = np.asarray(close_series, dtype=float)
+        except Exception:
+            close_values = np.zeros(len(self.data), dtype=float)
+
+        try:
+            date_values = list(self.data.index)
+        except Exception:
+            date_values = [pd.Timestamp.min] * int(len(self.data))
+
+        self._runtime_fast_paths = {
+            "close": close_values,
+            "dates": date_values,
+            "market_env": self._build_raw_feature_array(self.market_env_features),
+            "market_env_probe": self._build_raw_feature_array(self.market_env_probe_features),
+        }
+
     def _get_buffered_feature_state(self, key: str, *, end: int) -> np.ndarray:
         buf = self._window_feature_buffers.get(str(key)) if isinstance(self._window_feature_buffers, dict) else None
         if not isinstance(buf, dict):
@@ -686,6 +727,34 @@ class TradingEnv(gym.Env if gym is not None else object):
         row_idx = max(0, min(int(end) - 1, int(arr.shape[0]) - 1))
         row = np.asarray(arr[row_idx], dtype=float)
         return np.nan_to_num(row, nan=0.0, posinf=0.0, neginf=0.0)
+
+    def _get_cached_raw_feature_state(self, key: str, *, row_idx: int) -> np.ndarray:
+        cache = self._runtime_fast_paths.get(str(key)) if isinstance(self._runtime_fast_paths, dict) else None
+        if not isinstance(cache, np.ndarray) or cache.size == 0:
+            return np.zeros(0, dtype=float)
+        idx = max(0, min(int(row_idx), int(cache.shape[0]) - 1))
+        row = np.asarray(cache[idx], dtype=float)
+        return np.nan_to_num(row, nan=0.0, posinf=0.0, neginf=0.0)
+
+    def _get_cached_close(self, row_idx: int) -> float:
+        cache = self._runtime_fast_paths.get("close") if isinstance(self._runtime_fast_paths, dict) else None
+        if isinstance(cache, np.ndarray) and cache.size > 0:
+            idx = max(0, min(int(row_idx), int(cache.shape[0]) - 1))
+            try:
+                return float(cache[idx])
+            except Exception:
+                return 0.0
+        return 0.0
+
+    def _get_cached_trade_date(self, row_idx: int) -> pd.Timestamp:
+        cache = self._runtime_fast_paths.get("dates") if isinstance(self._runtime_fast_paths, dict) else None
+        if isinstance(cache, list) and cache:
+            idx = max(0, min(int(row_idx), int(len(cache)) - 1))
+            try:
+                return pd.Timestamp(cache[idx])
+            except Exception:
+                return pd.Timestamp.min
+        return pd.Timestamp.min
 
     def _get_sector_features(self, window_data: pd.DataFrame) -> np.ndarray:
         """获取板块特征向量（训练/选股上游提供列；Env 内不做读盘/下载）。"""
@@ -756,7 +825,12 @@ class TradingEnv(gym.Env if gym is not None else object):
         except Exception:
             return np.zeros(len(self.stock_behavior_features), dtype=float)
 
-    def _get_portfolio_features(self, *, window_data: pd.DataFrame) -> np.ndarray:
+    def _get_portfolio_features(
+        self,
+        *,
+        window_data: pd.DataFrame | None = None,
+        close0: float | None = None,
+    ) -> np.ndarray:
         """组合状态特征（不参与 scaler）。
 
         语义（人话）：
@@ -768,10 +842,14 @@ class TradingEnv(gym.Env if gym is not None else object):
 
         注意：这里使用 window_data 的最后一个 close 作为“可观测估值价”，避免用未来价。
         """
-        try:
-            close0 = float(window_data["close"].iloc[-1]) if "close" in window_data.columns else 0.0
-        except Exception:
-            close0 = 0.0
+        if close0 is None:
+            if isinstance(window_data, pd.DataFrame):
+                try:
+                    close0 = float(window_data["close"].iloc[-1]) if "close" in window_data.columns else 0.0
+                except Exception:
+                    close0 = 0.0
+            else:
+                close0 = self._get_cached_close(int(self.current_step) + int(self.window_size) - 1)
 
         try:
             cash = float(self.balance or 0.0)
@@ -797,9 +875,8 @@ class TradingEnv(gym.Env if gym is not None else object):
 
     def _get_state(self):
         """获取当前状态（包含技术指标和基本面特征）"""
-        start = self.current_step
-        end = start + self.window_size
-        window_data = self.data.iloc[start:end]
+        end = int(self.current_step) + int(self.window_size)
+        row_idx = int(end) - 1
 
         # 获取技术指标特征（Anti-peek：window 标准化仅使用当前窗口统计量）
         technical_state = self._get_buffered_feature_state("technical", end=end)
@@ -809,11 +886,11 @@ class TradingEnv(gym.Env if gym is not None else object):
         # 获取板块特征（如果启用）
         sector_state = self._get_buffered_feature_state("sector", end=end)
         cyq_state = self._get_buffered_feature_state("cyq", end=end)
-        market_env_state = self._get_market_env_features(window_data)
-        market_env_probe_state = self._get_market_env_probe_features(window_data)
+        market_env_state = self._get_cached_raw_feature_state("market_env", row_idx=row_idx)
+        market_env_probe_state = self._get_cached_raw_feature_state("market_env_probe", row_idx=row_idx)
         stock_behavior_state = self._get_buffered_feature_state("stock_behavior", end=end)
         # 组合状态（仓位/现金）：训练必需，避免模型不知道自己是否空仓
-        portfolio_state = self._get_portfolio_features(window_data=window_data)
+        portfolio_state = self._get_portfolio_features(close0=self._get_cached_close(row_idx))
 
         # 合并技术指标和基本面特征
         parts: list[np.ndarray] = [technical_state]
@@ -872,8 +949,9 @@ class TradingEnv(gym.Env if gym is not None else object):
 
     def step(self, action):
         self.current_step += 1
-        current_price = self.data.iloc[self.current_step + self.window_size]["close"]
-        current_date = self.data.index[self.current_step + self.window_size]
+        row_idx = int(self.current_step) + int(self.window_size)
+        current_price = self._get_cached_close(row_idx)
+        current_date = self._get_cached_trade_date(row_idx)
         reward = 0.0
         done = self.current_step >= self.max_steps
         info: dict[str, Any] = {}
@@ -1203,6 +1281,10 @@ class StableTrader(BaseEnvTrader):
     - 利用多种模型（PPO, SAC）进行训练，选择表现最稳健的模型。
     - 结合新闻和政策分析，避免在高风险时期进行交易。
     - 采用保守的止损策略，严格控制回撤。
+
+    边界说明：
+    - 当前正式 RL 夜跑主链不通过 `StableTrader` 这条历史自训练路径接入 `FundamentalAnalyzer`；
+    - 本类保留的基本面相关逻辑只应视为历史研究/兼容路径，不代表当前正式 observation 口径。
     """
 
     def __init__(
@@ -1565,7 +1647,7 @@ class StableTrader(BaseEnvTrader):
         self.logger.info(f"为股票 {stock_code} 准备数据，时间范围: {start_date} 到 {end_date}")
 
         # 检查是否启用基本面分析来调整缓存键
-        enable_fundamental = self.config.get("enable_fundamental", True)
+        enable_fundamental = self.config.get("enable_fundamental", False)
         cache_suffix = "_with_fundamental" if enable_fundamental else "_no_fundamental"
         cache_key = f"stable_trader_data_{stock_code}_{start_date}_{end_date}{cache_suffix}"
 
@@ -1668,7 +1750,7 @@ class StableTrader(BaseEnvTrader):
 
     def _integrate_fundamental_analysis(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
         """Optionally enrich df with fundamental features."""
-        enable_fundamental = bool(self.config.get("enable_fundamental", True))
+        enable_fundamental = bool(self.config.get("enable_fundamental", False))
         if not enable_fundamental or self.fundamental_analyzer is None:
             return df
 
@@ -1749,8 +1831,8 @@ class StableTrader(BaseEnvTrader):
         # 获取基本面分析配置
         enable_fundamental = self.config.get(
             "enable_fundamental",
-            True,
-        )  # StableTrader默认启用基本面
+            False,
+        )  # 历史自训练路径默认关闭基本面，避免误读为正式 RL 主链配置
         fundamental_weight = self.config.get(
             "fundamental_weight",
             0.15,
@@ -1784,7 +1866,7 @@ class StableTrader(BaseEnvTrader):
         assert self.env is not None
 
         # 检查是否启用基本面分析来调整训练参数
-        enable_fundamental = self.config.get("enable_fundamental", True)
+        enable_fundamental = self.config.get("enable_fundamental", False)
 
         # 基于基本面特征调整训练参数
         if enable_fundamental:

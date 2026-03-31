@@ -12,6 +12,8 @@ from __future__ import annotations
 from typing import Any
 
 from share.contracts.model_version_contracts import (
+    RL_OBSERVATION_SCHEMA_VERSION_BASE,
+    RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4,
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
     RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE,
@@ -83,12 +85,20 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_features": True,
         "enable_stock_behavior_features": False,
     },
-    RL_OBSERVATION_SCHEMA_VERSION_FORMAL: {
+    RL_OBSERVATION_SCHEMA_VERSION_BASE: {
         "enable_fundamental": False,
         "enable_sector_features": True,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_stock_behavior_features": False,
+    },
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL: {
+        "enable_fundamental": False,
+        "enable_sector_features": True,
+        "enable_cyq_features": True,
+        "enable_market_env_features": True,
+        "enable_market_env_probe_features": True,
+        "enable_stock_behavior_features": True,
     },
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR: {
         "enable_fundamental": False,
@@ -105,6 +115,14 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_features": True,
         "enable_market_env_probe_features": True,
         "enable_stock_behavior_features": False,
+    },
+    RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4: {
+        "enable_fundamental": False,
+        "enable_sector_features": True,
+        "enable_cyq_features": True,
+        "enable_market_env_features": True,
+        "enable_market_env_probe_features": True,
+        "enable_stock_behavior_features": True,
     },
 }
 _OBSERVATION_PROFILE_ALIASES = {
