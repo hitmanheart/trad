@@ -2,7 +2,8 @@
 
 > 历史说明（2026-03-31）：
 > - 本文档偏系统能力总览，不等于当前正式训练/选股主链说明；
-> - 若涉及正式 `RL` 训练入口、observation 版本、基本面正式边界，请优先看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、`fix-fundamental.md`；
+> - 若涉及正式 `RL` 训练入口、observation 版本、基本面正式边界，请优先看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`；
+> - 若只是想追旧基本面研究链收口过程，可补看 `fix-fundamental.md`，但不要把它当正式主导航；
 > - 若本文与正式契约冲突，以正式契约为准。
 
 ## 结论小结
@@ -116,9 +117,12 @@
 ### 3.2 训练/评估引擎
 
 - **代表模块**：
+  - 正式 `RL` 训练主链：`tools/run_rl_training_from_schedule.py`；
   - 训练与协调：`strategies/ai_traders/unified_*`、`zservices/training/training_service.py` 等；
   - 回测：`backtest/engine/real_daily_backtest.py`（逐日回测，T+1 开盘成交，强防 lookahead）；
   - 评估：`zcore/evaluation/*`（RewardFactory、TraderEvaluator、ModelComparator 等）。
+- **边界提醒**：
+  - `TrainingManager / UnifiedTrainingCoordinator / role_training / TrainingOrchestrator` 已退役，不代表正式 `RL` 夜跑入口。
 - **主要职责**：
   - 提供统一的训练/回测/评估流水线，把不同 Trader/策略接入同一套评估框架；
   - 产生用于指标计算和自进化决策的“唯一事实源”——回测/实盘执行结果；

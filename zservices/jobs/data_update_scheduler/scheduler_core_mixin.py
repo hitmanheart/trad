@@ -134,8 +134,6 @@ class DataUpdateSchedulerCoreMixin:
         def _execute_d1d2_evidence_check(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
-        def _execute_moe_training_task(self, task: DataUpdateTask, trace_id: str) -> bool: ...
-        def _execute_moe_canary_governance(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_trade_gate_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool: ...
@@ -234,14 +232,6 @@ class DataUpdateSchedulerCoreMixin:
         )
         handlers[DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER] = _make_business_handler(
             self._execute_training_schedule_runner_task
-        )
-        # MoE 选股器训练任务: 触发 MoE 训练运行时
-        handlers[DataUpdateTaskType.MOE_TRAINING] = _make_business_handler(
-            self._execute_moe_training_task
-        )
-        # MoE Canary 治理任务: 周期性执行门禁评估（必要时自动回滚）
-        handlers[DataUpdateTaskType.MOE_CANARY_GOVERNANCE] = _make_business_handler(
-            self._execute_moe_canary_governance
         )
         # CandidateGeneration 治理任务: 评估 shadow challenger 并自动晋升
         handlers[DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE] = _make_business_handler(
@@ -422,7 +412,6 @@ class DataUpdateSchedulerCoreMixin:
             "weekly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "monthly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "candidate_generation_governance": DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE,
-            "moe_canary_governance": DataUpdateTaskType.MOE_CANARY_GOVERNANCE,
             "trading_plan_offline_eval": DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
             "trade_gate_offline_compare": DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE,
             "team_gate_long_window_compare": DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
@@ -1016,30 +1005,25 @@ class DataUpdateSchedulerCoreMixin:
                     metadata[str(k)] = v
                 metadata["as_of_date"] = as_of_day.isoformat()
 
-                # MoESelector 使用专门的 MOE_TRAINING 任务类型，其余 Trader 仍走 RL_TRAINING 主线
                 if trader_type == "MoESelector":
-                    metadata["trainer_type"] = "MoESelector"
-                    self.create_task(
-                        DataUpdateTaskType.MOE_TRAINING,
-                        priority=TaskPriority.NORMAL,
-                        metadata=metadata,
-                    )
-                else:
-                    metadata["trader_type"] = trader_type
-                    metadata.setdefault("schedule_mode", "formal")
-                    metadata.setdefault(
-                        "observation_schema_version",
-                        str(
-                            metadata.get("observation_schema_version")
-                            or metadata.get("observation_profile")
-                            or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-                        ),
-                    )
-                    self.create_task(
-                        DataUpdateTaskType.RL_TRAINING,
-                        priority=TaskPriority.NORMAL,
-                        metadata=metadata,
-                    )
+                    logger.info("training_schedule_runner 已跳过退役条目: %s", trader_type)
+                    continue
+
+                metadata["trader_type"] = trader_type
+                metadata.setdefault("schedule_mode", "formal")
+                metadata.setdefault(
+                    "observation_schema_version",
+                    str(
+                        metadata.get("observation_schema_version")
+                        or metadata.get("observation_profile")
+                        or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+                    ),
+                )
+                self.create_task(
+                    DataUpdateTaskType.RL_TRAINING,
+                    priority=TaskPriority.NORMAL,
+                    metadata=metadata,
+                )
                 created += 1
 
             logger.info(

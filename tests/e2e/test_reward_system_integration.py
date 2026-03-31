@@ -13,8 +13,6 @@ from share.contracts.reward_function_contracts import (
     RewardCalculationContext,
 )
 from share.types.business_types import TraderType
-from strategies.training_evaluator_selector import TrainingEvaluatorSelector
-from strategies.training_manager import TrainingManager
 from zcore.evaluation import (
     EnhancedRewardMechanism,
     RewardFunctionFactory,
@@ -31,8 +29,8 @@ class TestRewardSystemE2EIntegration:
         # Create temporary directory
         self.temp_dir = tempfile.mkdtemp()
 
-        # Mock training manager
-        self.mock_training_manager = Mock(spec=TrainingManager)
+        # Mock legacy training holder
+        self.mock_training_manager = Mock()
         self.mock_training_manager.models_path = self.temp_dir
         self.mock_training_manager.data_loader = Mock()
         self.mock_training_manager.stock_pool_manager = Mock()
@@ -138,58 +136,6 @@ class TestRewardSystemE2EIntegration:
             assert isinstance(details.get("value"), (int, float))
             assert not np.isnan(details["value"])
             assert not np.isinf(details["value"])
-
-    def test_training_evaluator_selector_integration(self, setup_test_environment):
-        """Test integration with TrainingEvaluatorSelector"""
-        # Create TrainingEvaluatorSelector instance
-        selector = TrainingEvaluatorSelector(self.mock_training_manager)
-
-        # Verify enhanced reward mechanism is used
-        assert hasattr(selector, "reward_mechanism")
-        assert selector.reward_mechanism is not None
-
-        # Mock evaluation data
-        mock_evaluation_data = {
-            "stable_trader": {
-                "returns": [0.05, 0.03, -0.02, 0.08, 0.01],
-                "total_return": 0.15,
-                "sharpe_ratio": 1.2,
-                "max_drawdown": -0.05,
-                "win_rate": 0.8,
-                "profit_factor": 2.5,
-            },
-            "trend_trader": {
-                "returns": [0.08, -0.01, 0.12, -0.03, 0.06],
-                "total_return": 0.22,
-                "sharpe_ratio": 1.5,
-                "max_drawdown": -0.08,
-                "win_rate": 0.6,
-                "profit_factor": 3.2,
-            },
-            "opportunistic_trader": {
-                "returns": [0.15, -0.05, 0.20, -0.08, 0.12],
-                "total_return": 0.34,
-                "sharpe_ratio": 1.8,
-                "max_drawdown": -0.12,
-                "win_rate": 0.6,
-                "profit_factor": 2.8,
-            },
-        }
-
-        # Test model selection
-        best_models = selector.select_best_models(mock_evaluation_data)
-
-        # Verify selection results
-        assert isinstance(best_models, dict)
-        if best_models:  # If there are results
-            assert "overall" in best_models
-            assert "performance" in best_models
-            assert "ranking" in best_models
-
-            # Verify ranking is sorted by score in descending order
-            ranking = best_models["ranking"]
-            scores = list(ranking.values())
-            assert scores == sorted(scores, reverse=True)
 
     def test_multi_trader_type_reward_calculation(self, setup_test_environment):
         """Test reward calculation for multiple trader types"""

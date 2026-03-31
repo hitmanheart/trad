@@ -73,27 +73,6 @@ def test_persistence_manager():
         return False
 
 
-def test_coordinator():
-    """Test training coordinator"""
-    try:
-        from strategies.ai_traders.unified_training_coordinator import UnifiedTrainingCoordinator
-
-        coordinator = UnifiedTrainingCoordinator()
-
-        # Verify basic methods exist (correction: actual interface is add_task, not add_training_task)
-        assert hasattr(coordinator, "add_task")
-        assert hasattr(coordinator, "get_status")
-
-        logger.info("Training coordinator creation successful")
-        return True
-    except Exception as e:
-        import traceback
-
-        logger.error(f"Training coordinator test failed: {e}")
-        logger.error(f"Detailed error: {traceback.format_exc()}")
-        return False
-
-
 def test_evaluator():
     """Test evaluator"""
     try:
@@ -124,7 +103,6 @@ def main():
         ("Basic imports", test_basic_imports),
         ("Configuration creation", test_config_creation),
         ("Persistence manager", test_persistence_manager),
-        ("Training coordinator", test_coordinator),
         ("Evaluator", test_evaluator),
     ]
 

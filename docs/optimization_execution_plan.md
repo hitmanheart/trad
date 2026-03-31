@@ -57,7 +57,7 @@ strategies/signal_fusion/
 
 **融合现有系统**:
 - 扩展 canonical `zservices/trading/trading_plan_generation_service.py`（team pipeline）
-- 注入到 `strategies/training_orchestrator.py`
+- 历史上曾计划注入 `strategies/training_orchestrator.py`，但该旧训练编排器已退役；当前应接入正式 team pipeline / 训练运行时主链
 - 与 `strategies/opponent_analyzer.py` 和 `strategies/fund_behavior_analyzer.py` 集成
 
 **预期收益**:

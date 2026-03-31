@@ -17,10 +17,10 @@
     "ENABLE_REAL_TIME_UPDATES": true
   },
   "moe_selector": {
-    "use_moe_v2": true,
-    "moe_rollout_percentage": 10,
-    "enable_moe_debug_logging": true,
-    "enable_moe_performance_metrics": true,
+    "use_moe_v2": false,
+    "moe_rollout_percentage": 0,
+    "enable_moe_debug_logging": false,
+    "enable_moe_performance_metrics": false,
     "canary_config": {
       "enable_intelligent_rollout": true,
       "rollout_stages": {

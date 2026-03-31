@@ -1,6 +1,6 @@
 {
   "MoESelector": {
-    "enabled": true,
+    "enabled": false,
     "frequency": "weekly",
     "day_of_week": "SUN",
     "window_days": 90

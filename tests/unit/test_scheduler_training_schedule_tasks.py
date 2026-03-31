@@ -144,6 +144,42 @@ def test_create_training_schedule_tasks_supports_as_of_and_base_metadata(tmp_pat
     assert meta["training_chain_source"] == "weekly_env_training_workflow"
 
 
+def test_create_training_schedule_tasks_skips_retired_moe_selector(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("config").mkdir(parents=True, exist_ok=True)
+    Path("config/training_schedule.json").write_text(
+        json.dumps(
+            {
+                "MoESelector": {
+                    "enabled": True,
+                    "frequency": "daily",
+                    "window_days": 90,
+                },
+                "stable": {
+                    "enabled": True,
+                    "frequency": "daily",
+                    "window_days": 90,
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    scheduler = _Scheduler()
+    created = scheduler._create_training_schedule_tasks()
+
+    assert created == 1
+    assert len(scheduler.created) == 1
+    only = scheduler.created[0]
+    assert only["task_type"] == DataUpdateTaskType.RL_TRAINING
+    meta = only["metadata"]
+    assert isinstance(meta, dict)
+    assert meta["trader_type"] == "stable"
+
+
 def test_create_weekly_env_training_workflow_is_serialized() -> None:
     scheduler = _Scheduler()
     scheduler._create_weekly_env_training_workflow()

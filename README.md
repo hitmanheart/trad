@@ -35,8 +35,7 @@
     - `LGBM` 正式训练 runner：当前默认用 `scheduler`；推荐命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/train_stock_selection_lgbm_ranker_ssot_p0.py --as-of-date <YYYY-MM-DD>"`。人话：这条训练主链会先补 `stock_behavior` 派生文件，当前需要一个“既有 `lightgbm`、又能写派生层”的容器。
     - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`基础冻结=d1_observation_v4`、`股性增强=d1_observation_v5`、`缺陷历史 probe=d1_observation_v6_market4_probe`、`当前正式=d1_observation_v7_behavior5_market4`
     - `RL` 当前正式奖励口径：`reward_mode=log_return`；`legacy_sharpe_like` 仅保留给显式历史对照，不再作为缺省/兜底值。人话：以后漏传 `reward_mode`，也必须默认按当前正式赚钱口径训练，不能悄悄回旧奖励函数。
-    - `RL` 当前基本面边界：正式主链**不通过** `FundamentalAnalyzer` 接入基本面；旧 `StableTrader / role_training` 里的基本面默认值只视为历史研究链，不代表当前正式夜跑口径。人话：以后看到旧代码里还有 `enable_fundamental=True`，不能误以为现在正式 RL 已默认吃基本面。
-    - `RL` 当前基本面边界：正式主链**不通过** `FundamentalAnalyzer` 接入基本面；旧 `StableTrader / role_training` 里的基本面默认值只视为历史研究链，不代表当前正式夜跑口径。人话：以后看到旧代码里还有 `enable_fundamental=True`，不能误以为现在正式 RL 已默认吃基本面。
+    - `RL` 当前基本面边界：正式主链**不通过** `FundamentalAnalyzer` 接入基本面；旧 `StableTrader / role_training` 历史研究链已完成收口/退役，不代表当前正式夜跑口径。人话：以后不要再把旧基本面研究骨架误当成现在正式 RL 默认输入链。
     - `market_env` 当前正式语义族：`market_env_kmeans_transformer_v1 / market_env_feature_profile_v1 / market_env_training_manifest_v1`
     - `sector_env` 当前正式语义族：`sector_env_calibration_v1 / sector_summary_features_v1 / sector_env_training_manifest_v1`
     - 升级纪律：任何模型版本号变更，必须同步更新 `share/contracts/model_version_contracts.py`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、对应 README/脚本/测试。人话：以后先改“总说明书”，再改训练代码，避免又拿旧模型冒充新模型。
@@ -48,7 +47,6 @@
       - `sector` 热度/资金流：`ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths` 当前本地历史缺口很大，因此先按 `candidate/partial` 管理，不直接阻断正式主链训练。
   - 当前 RL 主线入口（重要）：`fix-rl-3.md`、`fix-rl-4.md`
   - 当前 `market12 -> RL/选股 probe` 主线（重要）：`fix-rl-6.md`
-  - 当前 RL 基本面旧研究链收口（重要）：`fix-fundamental.md`
   - 当前 ML/LGBM + 股性输入主线（重要）：`fix-ml-1.md`
   - 当前 LGBM 第二阶段优化设计（重要）：`fix-lgbm-2.md`
   - 当前 RL 角色契约与去同质化设计（重要）：`docs/howto/rl_role_contracts_and_style_divergence.md`

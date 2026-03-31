@@ -1,5 +1,5 @@
 """
-TrainingManager增强功能单元测试
+历史训练控制 Mock 行为单元测试
 
 测试覆盖范围:
 - 任务状态同步机制
@@ -15,7 +15,7 @@ import pytest
 
 
 class TestTrainingManagerEnhanced:
-    """增强训练管理器测试类"""
+    """历史训练控制 Mock 测试类"""
 
     def setup_method(self):
         """设置测试方法"""

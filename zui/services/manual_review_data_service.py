@@ -447,29 +447,6 @@ def list_optional_review_snapshots() -> list[ManualReviewItem]:
             )
         )
 
-    # MoE Canary 治理快照（自动回滚 champion）
-    moe_last = RUNTIME_DIR / "moe_canary_last.json"
-    moe = _read_json(moe_last)
-    if moe is not None:
-        as_of_date = str(moe.get("as_of_date") or "").strip()
-        item_id = f"moe_canary_last:{as_of_date or 'last'}"
-        items.append(
-            ManualReviewItem(
-                item_id=item_id,
-                title="MoE Canary 治理（建议复核）",
-                status="info",
-                severity="info",
-                updated_at_utc=str(moe.get("generated_at") or "").strip() or _safe_mtime_iso(moe_last),
-                page_key="system_introspection",
-                summary=(
-                    f"结论={str(moe.get('decision') or '').strip()}"
-                    if str(moe.get("decision") or "").strip()
-                    else "最近一次 MoE Canary 治理快照"
-                ),
-                detail_hint=str(moe_last).replace("\\", "/"),
-            )
-        )
-
     # 团队席位反馈（离线评估 window_end 只读摘要；建议复核）
     tp_eval = _read_json(TRADING_PLAN_OFFLINE_EVAL_LAST)
     if tp_eval is not None:

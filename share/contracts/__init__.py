@@ -82,7 +82,6 @@ from .stock_selection_feature_supply_registry import (
     get_stock_selection_feature_supply_summary,
 )
 from .training_contracts import EvaluationMetrics, TrainingAlgorithm, TrainingConfig, TrainingResult
-from .training_orchestrator_schema import TrainingOrchestratorConfig, TrainingOrchestratorInterface
 from .ui_components import ComponentStatus, ExtendedPageFactory, RenderContext, SubPageComponent
 from .unified_evaluator_schema import IEvaluator, PerformanceMetrics
 
@@ -143,8 +142,6 @@ __all__ = [
     "TrainingAlgorithm",
     "TrainingMode",
     "EvaluationMetrics",
-    "TrainingOrchestratorInterface",
-    "TrainingOrchestratorConfig",
     # RL契约
     "RLEnvironmentConfig",
     "RLEnvironmentType",

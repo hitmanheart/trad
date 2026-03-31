@@ -1529,7 +1529,7 @@ class TradingPlanPage(ZBasePage):
         for tt in _EXPECTED_TRADER_TYPES:
             item = by_trader.get(tt)
             if not isinstance(item, dict):
-                rows.append({"trader_type": tt, "selected_count": 0, "used_moe": False, "selection_kind": ""})
+                rows.append({"trader_type": tt, "selected_count": 0, "selection_kind": ""})
                 continue
 
             sel = item.get("selected_symbols")
@@ -1545,7 +1545,6 @@ class TradingPlanPage(ZBasePage):
                 {
                     "trader_type": str(item.get("trader_type") or tt),
                     "selected_count": int(selected_count),
-                    "used_moe": bool(item.get("used_moe", False)),
                     "selection_kind": selection_kind,
                 }
             )
@@ -1556,7 +1555,6 @@ class TradingPlanPage(ZBasePage):
                 st.metric(label=str(row.get("trader_type") or ""), value=str(row.get("selected_count") or 0))
                 if row.get("selection_kind"):
                     st.caption(f"选股口径：{row['selection_kind']}")
-                st.caption(f"是否使用 MoE：{row.get('used_moe', False)}")
 
         if all(int(r.get("selected_count") or 0) == 0 for r in rows):
             st.warning("本次快照中所有 trader 的选股结果均为空（可能是数据缺失/过滤过严/尚未跑通该日期数据链路）。")

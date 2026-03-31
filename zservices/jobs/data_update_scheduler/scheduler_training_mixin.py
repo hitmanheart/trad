@@ -130,26 +130,10 @@ class DataUpdateSchedulerTrainingMixin:
 
         return _impl(self, task=task, trace_id=trace_id)
 
-    def _execute_moe_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
-        """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_moe_training.py (avoid drift)."""
-        from .scheduler_training_mixin_modules.scheduler_training_mixin_moe_training import (
-            _execute_moe_training_task as _impl,
-        )
-
-        return _impl(self, task=task, trace_id=trace_id)
-
     def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_id: str) -> bool:
         """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_moe_training.py (avoid drift)."""
         from .scheduler_training_mixin_modules.scheduler_training_mixin_moe_training import (
             _execute_candidate_generation_governance as _impl,
-        )
-
-        return _impl(self, task=task, trace_id=trace_id)
-
-    def _execute_moe_canary_governance(self, task: DataUpdateTask, trace_id: str) -> bool:
-        """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_moe_training.py (avoid drift)."""
-        from .scheduler_training_mixin_modules.scheduler_training_mixin_moe_training import (
-            _execute_moe_canary_governance as _impl,
         )
 
         return _impl(self, task=task, trace_id=trace_id)

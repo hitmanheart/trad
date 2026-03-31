@@ -74,7 +74,6 @@ def test_build_periodic_workbench_rows_includes_high_budget_progress(monkeypatch
         },
     )
     monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
-    monkeypatch.setattr(page, "_load_latest_moe_training_history_entry", lambda: {})
     monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
     monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})
     monkeypatch.setattr(page, "_load_market_env_daily_facts_pointer", lambda: {})
@@ -125,7 +124,6 @@ def test_build_periodic_workbench_rows_overlays_active_formal_training(monkeypat
             }
         ],
     )
-    monkeypatch.setattr(page, "_load_latest_moe_training_history_entry", lambda: {})
     monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
     monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})
     monkeypatch.setattr(page, "_load_market_env_daily_facts_pointer", lambda: {})
@@ -151,7 +149,6 @@ def test_build_periodic_workbench_rows_surfaces_market_and_sector_env_status(mon
     monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})
     monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_progress", lambda: {})
     monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
-    monkeypatch.setattr(page, "_load_latest_moe_training_history_entry", lambda: {})
     monkeypatch.setattr(
         page,
         "_load_latest_market_env_training_history_entry",
@@ -239,7 +236,6 @@ def test_build_periodic_non_training_workbench_rows_uses_history_facts() -> None
             "stock_basic_refresh": "0 10 * * sat",
             "weekly_trading_calendar_update": "50 3 * * sun",
             "weekly_sector_snapshot_update": "20 3 * * sun",
-            "moe_canary_governance": "20 */6 * * *",
             "candidate_generation_governance": "0 6 * * sat",
             "trading_plan_offline_eval": "10 4 * * sun",
             "trade_gate_offline_compare": "30 4 * * sat",
@@ -284,3 +280,23 @@ def test_build_periodic_non_training_workbench_rows_uses_history_facts() -> None
     offline_eval = next(row for row in rows if row["job_key"] == "trading_plan_offline_eval")
     assert offline_eval["last_status"] == "completed"
     assert "schedule_job_id=trading_plan_offline_eval" in offline_eval["last_result_summary"]
+    assert all(row["job_key"] != "moe_canary_governance" for row in rows)
+
+
+def test_build_periodic_workbench_rows_hides_legacy_moe_entries(monkeypatch) -> None:
+    monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_progress", lambda: {})
+    monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
+    monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_market_env_daily_facts_pointer", lambda: {})
+    monkeypatch.setattr(page, "_load_sector_env_calibration_snapshot", lambda: {})
+    monkeypatch.setattr(page, "_try_read_json_dict", lambda _path: {})
+
+    rows = page._build_periodic_workbench_rows(
+        schedule={"training_schedule_runner": "0 4 * * *"},
+        history_entries=[],
+    )
+
+    assert all(row["job_key"] != "moe_training" for row in rows)

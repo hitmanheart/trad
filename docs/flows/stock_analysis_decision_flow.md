@@ -3,7 +3,8 @@
 > 历史说明（2026-03-31）：
 > - 本文档主要解释早期 `StockSelector + FundamentalAnalyzer + AI Trader` 协作思路；
 > - 不代表当前正式 `RL` 训练主链，也不代表当前正式选股主链；
-> - 当前正式口径请优先查看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、`fix-fundamental.md`；
+> - 当前正式口径请优先查看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`；
+> - 若只是追旧基本面研究链收口背景，可补看 `fix-fundamental.md`，但不要把它当正式主导航；
 > - 若本文与正式契约冲突，以正式契约为准。
 
 ## 1. 范围与定位
@@ -42,6 +43,7 @@
 - **下游消费层**
   - `traders/trader_manager.TraderManager` + `strategies/ai_traders/*`：
     - 消费候选池与打分，结合各 Trader 风格与风险偏好给出具体交易决策；
+    - 这里只是历史总览，不等于当前正式 `RL` 训练是从这条链直接发车；
   - 回测 / 评估：
     - `backtest/engine/real_daily_backtest.RealDailyBacktestEngine`；
     - `zcore/evaluation/*` 与 `zservices.metrics.performance_metrics_service.PerformanceMetricsService`。
@@ -150,6 +152,7 @@
 
 - `traders/trader_manager.TraderManager`：
   - 管理各种 Trader 实例（稳健/趋势/机会等），决定使用哪个 Trader 执行策略；
+  - 当前更多承担历史兼容/研究编排职责，不等于正式 `RL` 夜跑入口；
   - 未来与 StockSelector 的协作方式（规划中）：
     - 通过某个协作组件/接口获取 `StockSelectionResult`；
     - 将候选池与评分交给对应 Trader，结合风控与资金管理决策仓位与交易行为。

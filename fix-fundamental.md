@@ -43,7 +43,7 @@
   - `strategies/ai_traders/trader_stable.py` 的部分历史自训练路径
   - `strategies/ai_traders/role_training/stable_engine.py`
   - `strategies/ai_traders/role_training/opportunistic_engine.py`
-  - 这些路径仍残留默认 `enable_fundamental=True` 的旧口径，容易误导新 AI。
+  - 这些路径历史上曾残留默认 `enable_fundamental=True` 的旧口径，容易误导新 AI；本轮继续把本体默认值与兼容入口一起收口到 `False`。
 
 ## 3. 架构判断
 
@@ -85,15 +85,21 @@
 - [x] 改写旧默认值，避免继续误导
 - [x] 增加最小测试护栏
 - [x] README / 文档补充正式边界说明
-- [x] 通过兼容入口包装历史 `role_training` 引擎默认值，避免因目录权限限制无法直接改写子目录文件
+- [x] 通过兼容入口包装历史 `role_training` 引擎默认值，防止后续回归
+- [x] 直接改写 `role_training` 子目录本体默认值，消除“根代码仍写 True”的误导
 
 ### Phase B：旧研究链显式边界（后续）
 
 - [x] 盘点 `TrainingManager / UnifiedTrainingCoordinator / role_training` 是否仍有真实生产消费者
+- [x] 盘点历史训练骨架真实调用方：当时非测试代码侧仅见 `training_evaluator_selector.py` 与骨架内部互相引用，未发现正式 `RL` 夜跑主链消费者
 - [x] 对仍需保留的历史入口加“非正式主链”标识
 - [x] 对无价值入口做安全退役（当前 `docs/` 目录不可删文件，因此以“退役说明替换内容”方式收口）
 - [x] 同步清理无意义文档描述与测试（已补充总览文档的历史说明）
-- [ ] 继续盘点是否还有更多可安全删除的旧训练骨架/文档
+- [x] 退役 `training_evaluator_selector.py`：无正式主链消费者，仅残留测试与分析索引后已清理
+- [x] 退役 `TrainingManager / UnifiedTrainingCoordinator`：无正式主链消费者，仅残留测试、自执行入口与分析索引后已清理
+- [x] 退役 `TrainingOrchestrator / role_training / role_training_engines`：无正式主链消费者，仅残留测试、文档与日志借口后已清理
+- [x] 收口旧共享/包级导出面：删除 `share/contracts/training_orchestrator_schema.py`，并取消 `share.contracts`、`zservices.training` 对历史 orchestrator 名称的继续导出
+- [x] 补充历史文档退役口径，避免把旧编排器路径继续当成当前正式训练入口
 
 ### Phase C：正式基本面 facts 接入 RL（后续独立阶段）
 
@@ -112,7 +118,7 @@
   - 把 `FundamentalAnalyzer` 直接接回正式 RL 主链
   - 新增正式 observation 基本面维度
   - 删除仍被历史协调器和测试引用的大块训练骨架
-  - 在当前权限约束下直接改写 `strategies/ai_traders/role_training/*.py` 本体文件；改为通过可写兼容入口 `strategies/ai_traders/role_training_engines.py` 做统一降噪包装
+  - 删除 `fix-fundamental.md` 这类仍有审计价值的收口记录；但不再把它当 README 主导航入口
 
 ## 7. 验收方式
 

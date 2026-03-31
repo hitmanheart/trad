@@ -75,14 +75,7 @@ class MoETrainingEngineLifecycleMixin:
             return True
 
         except Exception as e:
-            # 按单测契约：用 role_training_engines.logger 记录错误
-            try:
-                from strategies.ai_traders import role_training_engines
-
-                role_logger = getattr(role_training_engines, "logger", logger)
-                role_logger.error("MoE training failed: %s", e)
-            except Exception:
-                logger.error("MoE training failed: %s", e)
+            logger.error("MoE training failed: %s", e)
             self.is_training = False
             return False
 

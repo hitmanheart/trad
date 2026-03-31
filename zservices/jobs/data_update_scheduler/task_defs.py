@@ -102,18 +102,6 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
         "use_full_market": False,
         "description": "触发 training_schedule.json 周训练任务编排",
     },
-    # MoE 选股器训练任务（通过调度触发 MoE 训练运行时）
-    DataUpdateTaskType.MOE_TRAINING: {
-        "data_type": "trainer",
-        "use_full_market": False,
-        "description": "触发 MoE 选股器训练任务",
-    },
-    # MoE Canary 治理任务：定期执行门禁评估并在需要时自动回滚
-    DataUpdateTaskType.MOE_CANARY_GOVERNANCE: {
-        "data_type": "governance",
-        "use_full_market": False,
-        "description": "MoE Canary 治理评估（必要时回滚 champion）",
-    },
     # CandidateGeneration 治理任务：评估 shadow challenger 并自动晋升
     DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE: {
         "data_type": "governance",

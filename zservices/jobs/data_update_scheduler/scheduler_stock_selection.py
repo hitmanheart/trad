@@ -1371,48 +1371,6 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             enable_execution_short_history_filter=enable_execution_short_history_filter,
         )
 
-        # MoE shadow（不影响生产结果）：仅用于观测与离线评估对照。
-        moe_shadow_by_trader: dict[str, Any] = {}
-        enable_moe_shadow = bool(task.metadata.get("enable_moe_shadow", False)) or bool(
-            (selector_cfg or {}).get("enable_moe_shadow", False)
-        )
-        if enable_moe_shadow:
-            try:
-                moe_cfg = dict(selector_cfg or {})
-                moe_cfg.update(
-                    {
-                        "use_moe": True,
-                        "moe_rollout_percentage": 100.0,
-                        # shadow 仅观测 MoE，不与监督学习路径混淆
-                        "supervised_enabled": False,
-                    }
-                )
-                moe_selector = create_stock_selector(moe_cfg, data_manager=data_manager)
-                moe_by_trader, _unused_shadow, _unused_primary = _run_selection_for_traders(
-                    normalized_trader_types=normalized_trader_types,
-                    primary_trader_type=primary_trader_type,
-                    universe=universe,
-                    universe_source=universe_source,
-                    candidate_universe_by_trader=candidate_universe_by_trader,
-                    challenger_candidate_universe_by_trader=None,
-                    selector=moe_selector,
-                    build_stock_selection_request=build_stock_selection_request,
-                    run_stock_selection=run_stock_selection,
-                    as_of_date=as_of_date,
-                    risk_profile=risk_profile,
-                    trace_id=trace_id,
-                    market_data=market_data,
-                    max_by_trader=max_by_trader,
-                    default_top_k=default_top_k,
-                    tradable_symbols=tradable_symbols,
-                    execution_short_history_calendar_lookback_days=execution_short_history_days,
-                    enable_execution_short_history_filter=enable_execution_short_history_filter,
-                )
-                moe_shadow_by_trader = moe_by_trader
-                task.metadata["stock_selection_moe_shadow_by_trader"] = moe_shadow_by_trader
-            except Exception as exc:  # pragma: no cover - 观测增强兜底
-                logger.warning(f"[{trace_id}] MoE shadow 生成失败: {exc}", exc_info=True)
-
         task.metadata["stock_selection"] = {
             "workflow_id": task.metadata.get("workflow_id"),
             "trader_type": primary.get("trader_type"),

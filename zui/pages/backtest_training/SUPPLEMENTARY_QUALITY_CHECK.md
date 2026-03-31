@@ -96,7 +96,7 @@ grep -r "from zui.pages.backtest_training" --include="*.py"
 | 1 | data_management_page.py | 1,932 | zui/pages | ⚠️ 高 |
 | 2 | moe_training_engine.py | 1,840 | strategies/moe | ⚠️ 高 |
 | 3 | unified_data_manager.py | 1,689 | zinfra/persistence | ⚠️ 高 |
-| 4 | role_training_engines.py | 1,611 | strategies/ai_traders | ⚠️ 高 |
+| 4 | role_training_engines.py（已退役删除） | — | strategies/ai_traders | ✅ 已清零 |
 | 5 | fund_behavior_analyzer.py | 1,549 | strategies | ⚠️ 高 |
 | 6 | expert_models.py | 1,463 | strategies/moe | ⚠️ 高 |
 | 7 | fundamental_analyzer.py | 1,262 | strategies | ⚠️ 中 |
@@ -207,7 +207,7 @@ grep -r "from zui.pages.backtest_training" --include="*.py"
 ---
 
 #### 2.2 其他中风险文件
-- role_training_engines.py (1,611 行) - 按角色类型拆分
+- role_training_engines.py 已于 2026-03-31 退役删除，不再进入拆分清单
 - fund_behavior_analyzer.py (1,549 行) - 按分析维度拆分
 - expert_models.py (1,463 行) - 按专家类型拆分
 
@@ -229,7 +229,7 @@ grep -r "from zui.pages.backtest_training" --include="*.py"
 | data_management_page.py | 1,932 | 中 | UI 层 | 低 | 🔴 P0 | 本周 |
 | moe_training_engine.py | 1,840 | 高 | 训练核心 | 中 | 🔴 P0 | 下周 |
 | unified_data_manager.py | 1,689 | 高 | 基础设施 | 高 | 🟡 P1 | 2 周后 |
-| role_training_engines.py | 1,611 | 高 | 训练引擎 | 中 | 🟡 P1 | 3 周后 |
+| role_training_engines.py（已退役删除） | — | — | 旧训练骨架 | — | ✅ 已清零 | 不再排期 |
 | fund_behavior_analyzer.py | 1,549 | 中 | 分析逻辑 | 中 | 🟡 P1 | 4 周后 |
 | expert_models.py | 1,463 | 高 | 模型定义 | 中 | 🟢 P2 | 评估后 |
 

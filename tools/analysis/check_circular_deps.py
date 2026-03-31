@@ -10,8 +10,6 @@ def check_circular_dependencies():
     modules_to_check = [
         "zinfra.persistence.data_loader_factory",
         "zcore.evaluation.rl_environment_factory",
-        "strategies.training_manager",
-        "strategies.training_evaluator_selector",
     ]
 
     print("=== 循环依赖检测 ===")

@@ -486,8 +486,8 @@
     }
   },
   "moe": {
-    "use_moe_v2": true,
-    "moe_rollout_percentage": 100,
+    "use_moe_v2": false,
+    "moe_rollout_percentage": 0,
     "role_configs": {
       "stable": {
         "role_type": "stable",

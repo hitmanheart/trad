@@ -70,23 +70,6 @@ class TestDataMigrationContract(BaseTestCase):
             # 如果模块不存在，跳过测试
             pytest.skip("StockPoolManagerFactory not available")
 
-    def test_training_manager_contract(self):
-        """测试TrainingManager契约"""
-        try:
-            from strategies.training_manager import TrainingManager
-
-            # 验证类存在性
-            assert TrainingManager is not None
-
-            # 验证核心方法存在
-            manager = TrainingManager()
-            assert hasattr(manager, "train")
-            assert callable(manager.train)
-
-        except ImportError:
-            # 如果模块不存在，跳过测试
-            pytest.skip("TrainingManager not available")
-
     def test_trader_opportunistic_contract(self):
         """测试OpportunisticTrader契约"""
         try:

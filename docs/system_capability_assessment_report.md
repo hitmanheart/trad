@@ -758,9 +758,11 @@ class ConsistencyValidator:
 
 ## 二、AI训练层能力评估 (90分)
 
-### 2.1 训练编排系统
+### 2.1 历史训练编排系统（已退役）
 
-**核心文件**: `strategies/training_orchestrator.py` (535行)
+> 口径更新（2026-03-31）：本节描述的是历史评估快照；`strategies/training_orchestrator.py` 已退役，不再代表当前正式训练主链。
+
+**历史核心文件**: `strategies/training_orchestrator.py`（已退役）
 
 #### 能力矩阵
 
@@ -771,11 +773,11 @@ class ConsistencyValidator:
 | 容错能力 | 85% | 错误回滚、健康检查 |
 | 扩展性 | 95% | 插件化引擎注册机制 |
 
-#### 核心架构
+#### 历史核心架构（归档留痕）
 
 ```python
-class TrainingOrchestrator(ServiceGovernanceBase):
-    """训练编排器 - 统一管理所有训练流程"""
+class LegacyTrainingCoordinatorArchive(ServiceGovernanceBase):
+    """历史训练编排器归档示意，不代表当前正式训练主链"""
 
     def __init__(self):
         self.engine_registry = TrainingEngineRegistry()

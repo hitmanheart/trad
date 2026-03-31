@@ -154,18 +154,13 @@ def test_manual_review_optional_snapshots_use_short_summary_for_governance_and_r
         json.dumps({"generated_at": "2026-03-08T15:00:00Z", "decision": {"reason": "sample_not_ready"}}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    (runtime_dir / "moe_canary_last.json").write_text(
-        json.dumps({"generated_at": "2026-03-08T15:00:00Z", "decision": "rollback_to_champion"}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
     (runtime_dir / "paper_active" / "paper_auto_evolution_last.json").write_text(
         json.dumps({"generated_at": "2026-03-08T15:00:00Z", "status": "applied", "decision": "apply", "reason": "paper_ready"}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     items = list_optional_review_snapshots()
     cg = next(it for it in items if getattr(it, "title", "") == "CandidateGeneration 治理（建议复核）")
-    moe = next(it for it in items if getattr(it, "title", "") == "MoE Canary 治理（建议复核）")
     pae = next(it for it in items if getattr(it, "title", "") == "Paper 自动进化（TradingPolicy）回执（建议复核）")
     assert cg.summary == "原因=sample_not_ready"
-    assert moe.summary == "结论=rollback_to_champion"
+    assert all(getattr(it, "title", "") != "MoE Canary 治理（建议复核）" for it in items)
     assert pae.summary == "原因=paper_ready"
