@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 
-MIN_TRAINING_EVAL_EPISODES = 6
+MIN_TRAINING_EVAL_EPISODES = 15
 MIN_TRAINING_EPISODE_METRICS = 1
 _OPTIMIZATION_LANE_LABELS = {
     "baseline": "基线续训",

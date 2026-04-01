@@ -1,4 +1,9 @@
-"""OpportunisticTrader simplified implementation for training/eval contracts."""
+"""OpportunisticTrader 轻量实现。
+
+边界：
+- 正式 runtime 职责只认 `generate_signals(...)` / `generate_learning_fields(...)`；
+- 其余 `train / predict / generate_trading_signals` 仅保留为历史残留壳留痕。
+"""
 
 from __future__ import annotations
 
@@ -26,8 +31,10 @@ class OpportunisticTrader:
 
     边界说明：
     - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)`；
-    - 保留的 `train / predict / generate_trading_signals` 只服务 legacy 兼容/研究链，
-      不代表正式 scheduler / CLI 训练入口。
+    - 保留的 `train / predict / generate_trading_signals` 仅是历史残留壳，
+      不代表正式 scheduler / CLI 训练入口；
+    - `training_entry_boundary / formal_training_entrypoint` 字段名保留旧命名，
+      只为兼容既有状态摘要与测试留痕。
     """
 
     def __init__(self, config: dict[str, Any] | None = None, data_loader: Any | None = None, **kwargs: Any):
@@ -91,7 +98,7 @@ class OpportunisticTrader:
             return
         logger.debug("opportunistic_performance_updated", extra={"metrics": dict(self.performance_metrics)})
 
-    # Legacy 兼容训练壳：记录简单统计，标记训练完成。
+    # 历史残留训练壳：记录简单统计，标记训练完成。
     def train(self, data: pd.DataFrame | None = None, force_retrain: bool = False, **kwargs: Any) -> None:
         if self.is_trained and not force_retrain:
             return
@@ -112,7 +119,7 @@ class OpportunisticTrader:
         self.training_history.append({"close_mean": close_mean})
         self.performance_metrics["training_duration"] = kwargs.get("training_duration", 0.0)
 
-    # Legacy 兼容预测壳：基于最后一行 close 变动生成简单动作。
+    # 历史残留预测壳：基于最后一行 close 变动生成简单动作。
     def predict(self, data: pd.DataFrame | None = None, **kwargs: Any):
         if not self.is_trained:
             self.train(data=data, force_retrain=True)
@@ -328,7 +335,7 @@ class OpportunisticTrader:
             candidate=cand,
         )
 
-    # Legacy 兼容旧接口名：不是第二套正式信号/runtime 入口。
+    # 历史残留旧接口名：不是第二套正式信号/runtime 入口。
     def generate_trading_signals(self, data: pd.DataFrame | None = None, **kwargs: Any):
         return self.predict(data=data, **kwargs)
 

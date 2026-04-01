@@ -12,7 +12,7 @@
     "formal_repeat_runs": 2,
     "smoke_repeat_runs": 1,
     "repeat_seed_stride": 1,
-    "observation_schema_version": "d1_observation_v7_behavior5_market4",
+    "observation_schema_version": "d1_observation_v5",
     "env_family": "seat_portfolio_v1",
     "action_space_family": "continuous_target_position",
     "seat_symbol_count": 8,
@@ -55,7 +55,7 @@
       "ent_coef": 0.004
     },
     "min_improvement_threshold": 0.012,
-    "eval_episodes": 6
+    "eval_episodes": 15
   },
   "trend": {
     "enabled": true,
@@ -64,7 +64,7 @@
     "formal_repeat_runs": 2,
     "smoke_repeat_runs": 1,
     "repeat_seed_stride": 1,
-    "observation_schema_version": "d1_observation_v7_behavior5_market4",
+    "observation_schema_version": "d1_observation_v5",
     "env_family": "seat_portfolio_v1",
     "action_space_family": "continuous_target_position",
     "seat_symbol_count": 8,
@@ -107,7 +107,7 @@
       "ent_coef": 0.012
     },
     "min_improvement_threshold": 0.012,
-    "eval_episodes": 6
+    "eval_episodes": 15
   },
   "opportunistic": {
     "enabled": true,
@@ -116,7 +116,7 @@
     "formal_repeat_runs": 2,
     "smoke_repeat_runs": 1,
     "repeat_seed_stride": 1,
-    "observation_schema_version": "d1_observation_v7_behavior5_market4",
+    "observation_schema_version": "d1_observation_v5",
     "env_family": "seat_portfolio_v1",
     "action_space_family": "continuous_target_position",
     "seat_symbol_count": 8,
@@ -167,7 +167,7 @@
       "turnover_cost": 0.02
     },
     "min_improvement_threshold": 0.01,
-    "eval_episodes": 6
+    "eval_episodes": 15
   },
   "explorer": {
     "enabled": true,
@@ -176,7 +176,7 @@
     "formal_repeat_runs": 2,
     "smoke_repeat_runs": 1,
     "repeat_seed_stride": 1,
-    "observation_schema_version": "d1_observation_v7_behavior5_market4",
+    "observation_schema_version": "d1_observation_v5",
     "env_family": "seat_portfolio_v1",
     "action_space_family": "continuous_target_position",
     "seat_symbol_count": 8,
@@ -219,6 +219,6 @@
       "ent_coef": 0.04
     },
     "min_improvement_threshold": 0.012,
-    "eval_episodes": 6
+    "eval_episodes": 15
   }
 }

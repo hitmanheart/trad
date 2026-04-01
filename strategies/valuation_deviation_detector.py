@@ -48,6 +48,11 @@ class ValuationDeviationDetector:
     2. 识别短期估值偏差信号
     3. 结合资金行为判断是否修正预期
     4. 综合估值偏差评估
+
+    边界说明：
+    - 当前主计算只依赖调用方显式传入的 `valuation_data / fund_flow_data`；
+    - 不会在内部隐式初始化 `FundamentalAnalyzer`，也不把它当行为必需；
+    - `fundamental_analyzer` 属性仅为兼容历史对象结构保留，不代表当前正式主链仍依赖它。
     """
 
     def __init__(
@@ -193,6 +198,11 @@ class ValuationDeviationDetector:
 
         Returns:
             估值偏差分析结果
+
+        约束：
+            - 必须由调用方显式传入估值数据；
+            - 当前不会通过 `fundamental_analyzer` 回补或构造估值输入；
+            - 因此该检测器是否可运行，取决于 `valuation_data / fund_flow_data` 是否齐备，而不是旧基本面分析器是否存在。
 
         """
         try:

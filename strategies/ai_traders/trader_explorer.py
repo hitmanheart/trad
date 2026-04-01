@@ -70,7 +70,8 @@ class ExplorerTrader(BaseEnvTrader):
     边界说明：
     - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)`；
     - 保留的 `prepare_data / create_environment / train_model / generate_trading_signals`
-      只服务 legacy 兼容/研究链，不代表正式 scheduler / CLI 训练入口。
+      仅是历史残留壳，不代表正式 scheduler / CLI 训练入口；
+    - 继承自 `BaseEnvTrader` 的入口边界字段只用于兼容留痕，不代表此类仍承担正式训练主链。
     """
 
     def __init__(self, config: dict[str, Any]):
@@ -92,7 +93,7 @@ class ExplorerTrader(BaseEnvTrader):
     # --------------------
 
     def prepare_data(self, **kwargs: Any) -> pd.DataFrame:
-        """训练域兼容：ExplorerTrader 的生产化 v0 不在此处拉取数据。
+        """历史残留训练壳：ExplorerTrader 的生产化 v0 不在此处拉取数据。
 
         约束：不得生成随机/模拟数据；若未显式提供 DataFrame，则返回空 DataFrame。
         """
@@ -102,12 +103,12 @@ class ExplorerTrader(BaseEnvTrader):
         return pd.DataFrame()
 
     def create_environment(self, data: pd.DataFrame, **kwargs: Any) -> Any:
-        """训练域占位：本阶段不提供 RL 环境。"""
+        """历史残留训练壳占位：本阶段不提供 RL 环境。"""
         _ = (data, kwargs)
         raise NotImplementedError("ExplorerTrader v0 does not provide an RL environment")
 
     def train_model(self, data: pd.DataFrame, **kwargs: Any) -> Any | None:
-        """训练域占位：本阶段不提供 RL 训练。"""
+        """历史残留训练壳占位：本阶段不提供 RL 训练。"""
         _ = (data, kwargs)
         raise NotImplementedError("ExplorerTrader v0 does not provide RL training")
 
@@ -345,5 +346,5 @@ class ExplorerTrader(BaseEnvTrader):
         )
 
     def generate_trading_signals(self, data: pd.DataFrame) -> dict[str, Any]:
-        """Legacy 兼容别名：传入 DataFrame 直接返回单次决策。"""
+        """历史残留别名：传入 DataFrame 直接返回单次决策。"""
         return self.generate_signals(data)

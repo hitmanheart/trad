@@ -718,7 +718,7 @@ def main() -> int:
     parser.add_argument("--formal-repeat-runs", type=int, default=1)
     parser.add_argument("--stage1-timesteps", type=int, default=200000)
     parser.add_argument("--stage2-timesteps", type=int, default=80000)
-    parser.add_argument("--eval-episodes", type=int, default=8)
+    parser.add_argument("--eval-episodes", type=int, default=20)
     parser.add_argument("--max-parallel-traders", type=int, default=2)
     parser.add_argument("--sequential-passes", type=int, default=1)
     parser.add_argument("--base-seed", type=int, default=42)

@@ -4,7 +4,7 @@
 > - 本文档主要解释早期 `StockSelector + FundamentalAnalyzer + AI Trader` 协作思路；
 > - 不代表当前正式 `RL` 训练主链，也不代表当前正式选股主链；
 > - 当前正式口径请优先查看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`；
-> - 若只是追旧基本面研究链收口背景，可补看 `fix-fundamental.md`，但不要把它当正式主导航；
+> - 若只是追旧基本面历史残留壳收口背景，可补看 `fix-fundamental.md`，但不要把它当正式主导航；
 > - 若本文与正式契约冲突，以正式契约为准。
 
 ## 1. 范围与定位
@@ -30,7 +30,7 @@
     - 提供统一的数据访问接口（如统一数据管理器）供上层特征与策略调用。
 
 - **特征与分析层（参与决策过程的 AI/算法组件）**
-  - `strategies/fundamental_analyzer.FundamentalAnalyzer`：历史基本面分析器（已退役为正式主链默认输入）。
+  - `strategies/fundamental_analyzer.FundamentalAnalyzer`：历史基本面分析器（已退出正式主链默认输入）。
   - `zcore.indicators.technical_indicator_calculator.TechnicalIndicatorCalculator`：技术指标统一计算入口（封装 `indicators/*`）。
   - `zservices/market_env/market_env_judge_service.MarketEnvJudgeService`：市场环境判断（趋势、波动、风格等）。
   - `strategies/opponent_analyzer_impl.OpponentAnalyzer`：对手盘与资金行为分析（在部分策略中作为辅助决策信号）。
@@ -38,7 +38,7 @@
 - **选股决策层（历史总览说明，不等于当前正式主链）**
   - `strategies/stock_selector_moe.StockSelector`：
     - 统一选股入口（历史文件名保留）；
-    - 对每只股票综合基本面、技术面、环境信号，生成候选池。
+    - 当前正式基本面输入默认来自本地 `daily_basic` 共享服务，再结合技术面、环境信号生成候选池。
 
 - **下游消费层**
   - `traders/trader_manager.TraderManager` + `strategies/ai_traders/*`：
@@ -73,11 +73,14 @@
      - 概率分布与置信度。
 
 4. **基本面与资金行为特征**
+  - `daily_basic` 共享基本面：
+    - 当前正式选股主线优先使用本地 `daily_basic` 快照构造稳定基本面输入；
+    - 这样做的直接好处是输入更可回放，避免旧分析器链路再次混回正式主链；
   - `FundamentalAnalyzer`：
-    - 历史流程里用于综合财务与基本面评分；
+    - 只应按历史残留背景理解；
     - 当前不应被误读为正式 `RL` 主链或正式选股主链的默认基本面输入器；
-   - `OpponentAnalyzer`（可选输入）：
-     - 基于资金行为日志与价格形态，给出对手盘模式与风险提示。
+  - `OpponentAnalyzer`（可选输入）：
+    - 基于资金行为日志与价格形态，给出对手盘模式与风险提示。
 
 ---
 
@@ -87,11 +90,11 @@
 
 - 构造：
   - `StockSelector(config: dict | None)`：
-    - 内部创建：
-      - 历史兼容基本面分析器 `FundamentalAnalyzer`；
+    - 当前正式口径重点依赖：
+      - 本地 `daily_basic` 共享服务；
       - `TechnicalIndicatorCalculator`（需要在系统初始化阶段注入统一数据管理器）；
       - `MarketEnvJudgeService`。
-    - 可选：历史兼容协调组件、审计日志器。
+    - 若历史资料里仍出现 `FundamentalAnalyzer`，只应按历史残留背景理解，不应误读为当前正式默认依赖。
 
 - 股票池：
   - 通过 `set_stock_pool(stock_pool: list[str])` 设置可选股票列表；
@@ -115,7 +118,8 @@
        - `trend` → `_select_trend_stocks`；
        - `opportunistic` → `_select_opportunistic_stocks`；
     3. 每条路径都会：
-       - 历史兼容流程里会使用 `FundamentalAnalyzer` 做基本面筛选（不同 Trader 类型阈值不同）；
+       - 当前正式口径会消费本地 `daily_basic` 基本面输入做候选筛选；
+       - 若历史资料里出现 `FundamentalAnalyzer`，只按历史残留背景理解，不应把它当当前正式默认筛选器；
        - 对于趋势型，会调用 `TechnicalIndicatorCalculator` 的高层接口（如 `get_trend_indicators_for_symbol`）获取技术趋势摘要；
        - 根据综合评分与技术确认条件，生成候选股列表。
 
@@ -152,7 +156,7 @@
 
 - `traders/trader_manager.TraderManager`：
   - 管理各种 Trader 实例（稳健/趋势/机会等），决定使用哪个 Trader 执行策略；
-  - 当前更多承担历史兼容/研究编排职责，不等于正式 `RL` 夜跑入口；
+  - 当前更多承担历史残留/研究编排职责，不等于正式 `RL` 夜跑入口；
   - 未来与 StockSelector 的协作方式（规划中）：
     - 通过某个协作组件/接口获取 `StockSelectionResult`；
     - 将候选池与评分交给对应 Trader，结合风控与资金管理决策仓位与交易行为。

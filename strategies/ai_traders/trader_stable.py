@@ -173,6 +173,10 @@ class TradingEnv(gym.Env if gym is not None else object):
             self.symbol = "000001.SZ"
 
         # 估值偏差分析支持（可选启用）
+        # 边界说明：
+        # - `ValuationDeviationDetector` 当前主计算只依赖显式传入的 valuation_data / fund_flow_data；
+        # - 它不是 `FundamentalAnalyzer` 的必需下游；
+        # - 这里只在“已显式注入 detector”的情况下才允许追加 valuation_deviation_score。
         self.enable_valuation_deviation = enable_valuation_deviation
         self.valuation_deviation_detector = valuation_deviation_detector
         if (
@@ -181,7 +185,7 @@ class TradingEnv(gym.Env if gym is not None else object):
             and self.valuation_deviation_detector is None
         ):
             raise ValueError(
-                "enable_valuation_deviation requires valuation_deviation_detector injected"
+                "enable_valuation_deviation requires explicit valuation_deviation_detector when historical analyzer path is enabled"
             )
 
         # 基本面权重配置（支持不同交易员类型使用不同权重）
@@ -434,12 +438,13 @@ class TradingEnv(gym.Env if gym is not None else object):
         self,
         trade_date: Any | None = None,
     ) -> dict[str, Any] | None:
-        """Legacy 兼容：读取历史基本面增强输入。
+        """历史残留增强：读取历史基本面增强输入。
 
         约束：
-        - 这里只服务 StableTrader 历史自训练 / 兼容环境；
+        - 这里只服务 StableTrader 历史残留自训练环境；
         - 当前正式 RL 训练主链不走这里决定 observation；
-        - 若同时存在 analyzer 与 local daily_basic，优先保持 analyzer 兼容读取顺序，避免误改旧研究链行为。
+        - 若同时存在 analyzer 与 local daily_basic，继续保持 analyzer 在前的历史读取顺序，
+          只为避免改坏旧 run 回放语义；这不代表正式主链默认依赖 analyzer。
         """
         if not self.enable_fundamental:
             return None
@@ -453,7 +458,7 @@ class TradingEnv(gym.Env if gym is not None else object):
                     )
                 return self.fundamental_analyzer.comprehensive_analysis(self.symbol)
             except Exception as exc:
-                logger.warning("兼容 basic fundamental analyzer 读取失败: %s", exc)
+                logger.warning("历史残留 analyzer 基本面读取失败: %s", exc)
 
         if self.fundamental_service is not None:
             try:
@@ -471,7 +476,13 @@ class TradingEnv(gym.Env if gym is not None else object):
         self,
         trade_date: Any | None = None,
     ) -> np.ndarray:
-        """获取基本面特征向量（优先本地 daily_basic 契约，兼容旧 analyzer）。"""
+        """获取基本面特征向量。
+
+        边界：
+        - 当前只服务 StableTrader 历史残留 observation 增强；
+        - 读取顺序保持“历史 analyzer 优先、daily_basic 兜底”，只为兼容旧回放；
+        - 不代表当前正式 RL observation 主链依赖 `FundamentalAnalyzer`。
+        """
         if not self.enable_fundamental:
             return np.zeros(len(self.fundamental_features))
 
@@ -613,7 +624,7 @@ class TradingEnv(gym.Env if gym is not None else object):
         # 兼容边界：
         # - 历史自训练链现在允许 analyzer / daily_basic service 任一来源提供基本面；
         # - 这里不能再把 scaler 拟合错误地绑定到 analyzer 是否存在，否则 service-only + global scaler
-        #   会把 observation 维度拟合少 4 维，最终导致 legacy 状态全零回退。
+        #   会把 observation 维度拟合少 4 维，最终导致历史残留路径的状态向量全零回退。
         if self.enable_fundamental and len(self.fundamental_features) > 0:
             try:
                 # 获取基本面特征（历史自训练路径统一改为本地 daily_basic 契约）
@@ -1308,14 +1319,14 @@ class _DictCacheManager(ICacheManager):
 class StableTrader(BaseEnvTrader):
     """保守型AI交易员，优先考虑风险控制和资本保值。
     - 当前正式生产职责：基于本地 OHLCV 生成稳定型交易信号，并消费 formal run 的 shadow learning-fields。
-    - 历史兼容职责：保留 PPO 系列自训练骨架，供旧研究链、旧测试与少量兼容调用面使用。
-    - 运行风格：保持偏保守的风险控制语义，避免把历史兼容壳误读成正式训练入口。
+    - 历史残留职责：仍保留 PPO 系列自训练骨架，但不代表它具备当前业务价值。
+    - 运行风格：保持偏保守的风险控制语义，避免把这层历史残留壳误读成正式训练入口。
 
     边界说明：
     - 当前正式 RL 夜跑主链不通过 `StableTrader` 这条历史自训练路径接入 `FundamentalAnalyzer`；
-    - 本类保留的基本面相关逻辑只应视为历史研究/兼容路径，不代表当前正式 observation 口径。
+    - 本类保留的基本面相关逻辑只应视为历史残留路径，不代表当前正式 observation 口径。
     - 当前正式训练入口固定为 `zservices/training/rl_training_runtime.py`；
-    - 本类的 `prepare_data / create_environment / train_model / predict_action` 仅保留给 legacy 兼容/影子链，不得再当作正式 scheduler 训练入口。
+    - 本类的 `prepare_data / create_environment / train_model / predict_action` 仅保留为历史残留/影子链，不得再当作正式 scheduler 训练入口。
     """
 
     def __init__(
@@ -1356,7 +1367,7 @@ class StableTrader(BaseEnvTrader):
         self.is_trained = False
         self.stock_limit = 10
 
-    # Alias for the production-facing contract used by trading_plan_generation_service.
+    # 正式生产信号入口别名：供 `trading_plan_generation_service` 统一消费。
     def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
         return self.generate_trading_signals(ohlcv, **kwargs)
 
@@ -1566,11 +1577,11 @@ class StableTrader(BaseEnvTrader):
         return self._apply_seat_state_to_signal(signal, portfolio_context=portfolio_context)
 
     def prepare_data(self, *args: Any, **kwargs: Any) -> pd.DataFrame:
-        """Legacy 兼容：准备历史自训练路径的数据。
+        """历史残留训练壳：准备历史自训练路径的数据。
 
         说明：
         - 当前正式 RL 夜跑不走这里；
-        - 保留原因：兼容历史研究链、旧测试、以及少量影子/回放调用面；
+        - 保留原因：历史残留尚未清零，仍需承接少量影子/回放调用面；
         - 约束：不得生成随机/模拟 OHLCV，必须由外部注入真实 loader。
         """
         stock_code = kwargs.get("stock_code") or kwargs.get("symbol")
@@ -1589,7 +1600,7 @@ class StableTrader(BaseEnvTrader):
             raise ValueError("StableTrader.prepare_data requires stock_code/start_date/end_date")
 
         self.logger.info(
-            f"legacy StableTrader 为股票 {stock_code} 准备历史自训练数据，时间范围: {start_date} 到 {end_date}"
+            f"历史残留 StableTrader 为股票 {stock_code} 准备历史自训练数据，时间范围: {start_date} 到 {end_date}"
         )
 
         # 检查是否启用基本面分析来调整缓存键
@@ -1599,10 +1610,10 @@ class StableTrader(BaseEnvTrader):
 
         cached_df = self.cache_manager.get(cache_key)
         if cached_df is not None:
-            self.logger.info(f"成功从缓存加载股票 {stock_code} 的 legacy 自训练数据。")
+            self.logger.info(f"成功从缓存加载股票 {stock_code} 的历史残留自训练数据。")
             return cached_df
 
-        self.logger.info(f"缓存未命中，开始从 DataLoader 获取股票 {stock_code} 的 legacy 自训练数据。")
+        self.logger.info(f"缓存未命中，开始从 DataLoader 获取股票 {stock_code} 的历史残留自训练数据。")
         if self._data_loader is None:
             raise ValueError("StableTrader.prepare_data requires injected data_loader (no random/mock OHLCV allowed)")
 
@@ -1632,10 +1643,10 @@ class StableTrader(BaseEnvTrader):
         # 集成基本面分析（如果启用）
         if enable_fundamental:
             df = self._integrate_fundamental_analysis(df, stock_code)
-            self.logger.info(f"已为股票 {stock_code} 集成 legacy daily_basic 增强特征")
+            self.logger.info(f"已为股票 {stock_code} 集成历史残留 daily_basic 增强特征")
 
         self.cache_manager.set(cache_key, df)
-        self.logger.info(f"已将股票 {stock_code} 的 legacy 自训练处理后数据存入缓存。")
+        self.logger.info(f"已将股票 {stock_code} 的历史残留自训练处理后数据存入缓存。")
         return df
 
     def _calculate_technical_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -1695,7 +1706,7 @@ class StableTrader(BaseEnvTrader):
         return df_copy
 
     def _integrate_fundamental_analysis(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
-        """Legacy 兼容：用本地 daily_basic 正式口径补充历史训练增强字段。"""
+        """历史残留增强：用本地 daily_basic 正式口径补充历史训练增强字段。"""
         enable_fundamental = bool(self.enable_fundamental)
         if not enable_fundamental:
             return df
@@ -1766,16 +1777,16 @@ class StableTrader(BaseEnvTrader):
                         df_copy.at[date, feature] = df_copy.at[prev_date, feature]
 
         self.logger.info(
-            f"legacy daily_basic fundamental features added for {stock_code}: {len(fundamental_features)}"
+            f"历史残留 daily_basic fundamental features added for {stock_code}: {len(fundamental_features)}"
         )
         return df_copy
 
     def create_environment(self, data: pd.DataFrame, **kwargs: Any) -> Any:
-        """Legacy 兼容：为历史自训练路径创建单标的 TradingEnv。
+        """历史残留训练壳：为历史自训练路径创建单标的 TradingEnv。
 
         说明：
         - 当前正式训练环境由 `rl_training_runtime.py` 构造；
-        - 这里保留是为了兼容旧测试与历史研究链，不代表正式 scheduler 会走到这里。
+        - 这里仍保留只是因为历史残留尚未清零，不代表正式 scheduler 会走到这里。
         """
         symbol = kwargs.get("symbol") or kwargs.get("stock_code")
         # 获取基本面分析配置
@@ -1787,7 +1798,7 @@ class StableTrader(BaseEnvTrader):
 
         # 创建交易环境，传入基本面分析支持
         # 兼容说明：
-        # - 这里仍透传 `fundamental_analyzer`，只为保护旧研究链/旧测试；
+        # - 这里仍透传 `fundamental_analyzer`，只为维持历史残留路径可回放；
         # - 当前正式 RL 主链不会经过 `StableTrader.create_environment(...)`；
         # - 因此这里不能被误读为正式 runtime 的 analyzer 接入入口。
         env = TradingEnv(
@@ -1804,18 +1815,18 @@ class StableTrader(BaseEnvTrader):
         self.env = env
 
         if enable_fundamental:
-            self.logger.info(f"legacy 自训练环境创建成功（已启用 daily_basic 增强，股票代码: {symbol}）。")
+            self.logger.info(f"历史残留自训练环境创建成功（已启用 daily_basic 增强，股票代码: {symbol}）。")
         else:
-            self.logger.info("legacy 自训练环境创建成功（未启用 daily_basic 增强）。")
+            self.logger.info("历史残留自训练环境创建成功（未启用 daily_basic 增强）。")
 
         return env
 
     def train_model(self, data: pd.DataFrame, **kwargs: Any) -> PPO | None:
-        """Legacy 兼容：历史 StableTrader 自训练入口。
+        """历史残留训练壳：StableTrader 的历史自训练入口。
 
         说明：
         - 当前正式训练、冠军登记、门禁与 learning-fields 产物，统一由 `rl_training_runtime.py` 负责；
-        - 这里仅保留给旧研究链/兼容测试，避免把 trader 类误读成正式训练主入口。
+        - 这里仅保留为历史残留路径，避免把 trader 类误读成正式训练主入口。
         """
         symbol = kwargs.get("symbol") or kwargs.get("stock_code")
         if self.env is None:
@@ -1831,16 +1842,16 @@ class StableTrader(BaseEnvTrader):
             base_timesteps = self.config.get("total_timesteps", 150000)  # 增加到15万步
             learning_rate = 3e-4  # 稍微降低学习率以更好学习基本面特征
             self.logger.info(
-                f"legacy 自训练启用 daily_basic 增强，使用增强训练参数: {base_timesteps} 步数, 学习率 {learning_rate}",
+                f"历史残留自训练启用 daily_basic 增强，使用增强训练参数: {base_timesteps} 步数, 学习率 {learning_rate}",
             )
         else:
             base_timesteps = self.config.get("total_timesteps", 100000)  # 标准10万步
             learning_rate = 3e-4
             self.logger.info(
-                f"legacy 自训练未启用 daily_basic 增强，使用标准训练参数: {base_timesteps} 步数",
+                f"历史残留自训练未启用 daily_basic 增强，使用标准训练参数: {base_timesteps} 步数",
             )
 
-        self.logger.info("开始 legacy PPO 自训练模型...")
+        self.logger.info("开始历史残留 PPO 自训练模型...")
         ppo_model = PPO(
             "MlpPolicy",
             self.env,
@@ -1857,7 +1868,7 @@ class StableTrader(BaseEnvTrader):
         ppo_model.learn(total_timesteps=base_timesteps)
         self.models["ppo"] = ppo_model
 
-        self.logger.info("开始 legacy 第二个 PPO 候选模型训练...")
+        self.logger.info("开始历史残留第二个 PPO 候选模型训练...")
         ppo2_model = PPO(
             "MlpPolicy",
             self.env,
@@ -1874,7 +1885,7 @@ class StableTrader(BaseEnvTrader):
         ppo2_model.learn(total_timesteps=base_timesteps)
         self.models["ppo2"] = ppo2_model
 
-        self.logger.info("评估 legacy 候选模型以选择最佳兼容模型...")
+        self.logger.info("评估历史残留候选模型以选择最佳兼容模型...")
         # 增加评估轮数以更准确评估基本面模型
         eval_episodes = 10 if enable_fundamental else 5
         ppo_mean_reward, ppo_std_reward = evaluate_policy(
@@ -1890,8 +1901,8 @@ class StableTrader(BaseEnvTrader):
             return_episode_rewards=False,
         )
 
-        self.logger.info(f"legacy PPO 模型平均奖励: {ppo_mean_reward:.2f} ± {ppo_std_reward:.2f}")
-        self.logger.info(f"legacy PPO2 模型平均奖励: {ppo2_mean_reward:.2f} ± {ppo2_std_reward:.2f}")
+        self.logger.info(f"历史残留 PPO 模型平均奖励: {ppo_mean_reward:.2f} ± {ppo_std_reward:.2f}")
+        self.logger.info(f"历史残留 PPO2 模型平均奖励: {ppo2_mean_reward:.2f} ± {ppo2_std_reward:.2f}")
 
         # 选择最佳模型，考虑稳定性（标准差）
         if ppo_mean_reward > ppo2_mean_reward or (
@@ -1899,16 +1910,16 @@ class StableTrader(BaseEnvTrader):
         ):
             self.best_model = self.models["ppo"]
             self.model = self.best_model  # 同步到BaseEnvTrader的model属性
-            self.logger.info("legacy 路径选择 PPO 作为最佳兼容模型。")
+            self.logger.info("历史残留路径选择 PPO 作为最佳兼容模型。")
         else:
             self.best_model = self.models["ppo2"]
             self.model = self.best_model  # 同步到BaseEnvTrader的model属性
-            self.logger.info("legacy 路径选择 PPO2 作为最佳兼容模型。")
+            self.logger.info("历史残留路径选择 PPO2 作为最佳兼容模型。")
 
         # 记录训练完成信息
         if enable_fundamental:
             self.logger.info(
-                f"legacy StableTrader 自训练完成（daily_basic 增强已启用），"
+                f"历史残留 StableTrader 自训练完成（daily_basic 增强已启用），"
                 f"最佳兼容模型平均奖励: {max(ppo_mean_reward, ppo2_mean_reward):.2f}",
             )
 
@@ -1916,11 +1927,12 @@ class StableTrader(BaseEnvTrader):
         return self.best_model
 
     def predict_action(self, observation: np.ndarray) -> np.ndarray:
-        """Legacy 兼容：使用已加载历史 RL 模型做动作推理。
+        """历史残留推理壳：使用已加载历史 RL 模型做动作推理。
 
         说明：
         - 当前保留原因：仍被历史 MoE 稳健专家等兼容路径复用；
-        - 这不是正式 team trader 的生产信号入口，正式入口是 `generate_signals(...)`。
+        - 这不是正式 team trader 的生产信号入口，正式入口是 `generate_signals(...)`；
+        - 这里的 pad/truncate 只用于维持历史兼容调用不断，不代表正式 observation 契约允许随意漂移。
         """
         if not self.is_trained or self.model is None:
             self.logger.warning("模型尚未训练，无法进行决策。返回默认动作（持有）。")

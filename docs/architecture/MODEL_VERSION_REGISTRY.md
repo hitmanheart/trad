@@ -77,10 +77,10 @@
 - `rl_trader_training`
   - 状态：`formal_plus_candidate`
   - 历史兼容版本：`d1_observation_v3`
-  - 当前正式版本：`d1_observation_v7_behavior5_market4`
-  - 当前中间候选版本：`d1_observation_v5`
+  - 当前正式版本：`d1_observation_v5`
+  - 当前中间候选版本：`d1_observation_v7_behavior5_market4`
   - 当前缺陷历史 probe：`d1_observation_v6_market4_probe`
-  - 人话：`v7` 才是“股性 5 维 + market4 4 维”的正式主线；旧 `v6` 明确缺少 `v5` 的股性字段，只保留给历史回顾。
+  - 人话：`v5` 现在是正式主线；`v7` 保留给“股性 5 维 + market4 4 维”的历史实验回放；旧 `v6` 明确缺少 `v5` 的股性字段，只保留给历史回顾。
 
 - `market_env_training`
   - 状态：`formal`
@@ -156,7 +156,7 @@
     - `return_skew_20d`
     - `crash_tail_ratio_20d`
     - `gap_up_freq_20d`
-  - 人话：这是进入正式 `v7` 前的中间候选版本。
+  - 人话：这是当前正式主线，也是去掉 `marketprobe4` 后的最小入侵正式 observation。
 - `d1_observation_v6_market4_probe`
   - `v4 + marketprobe4`
   - 新增：
@@ -176,7 +176,7 @@
     - `portfolio=5`
     - `seat_position_context=7`
     - `seat_summary=13`
-  - 人话：这是当前正式 RL observation 主线，也是“股性 + 市场探针”合并后的版本。
+  - 人话：这是历史实验 observation 版本，保留给已存在 run 的解释、回放和回归对照，不再是当前正式主线。
 
 ### 3.3 `stock_selection_supervised`（历史）
 

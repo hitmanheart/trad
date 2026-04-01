@@ -13,7 +13,6 @@
 - **执行口径 SSOT**：T+1 开盘执行，参考 `backtest/engine/real_daily_backtest.py`
 - **统一评估契约 SSOT**：`share/contracts/evaluation_contracts.py`
 - **统一评估器（训练域）**：`strategies/ai_traders/unified_training_evaluator.py`
-- **统一评估 P1 设计稿**：`docs/howto/unified_evaluation_p1_design.md`
 - **禁止静默降级**：缺依赖/缺数据必须显式失败或输出 facts-only diagnostics（见 `docs/architecture/PROJECT_CONTRACTS.md`）
 
 ## 0.2 现状 → 目标（避免把“统一评估器”误解为又一套评估体系）
@@ -315,7 +314,7 @@
   - 当前正式冠军选择口径：优先读 `trader_rl_incumbent_registry.json`，缺失时才允许从历史 artifact 兜底挑兼容冠军；不再按“最新模型”理解正式加载口径
   - 当前常规正式训练模式：`scratch / self_bootstrap_continue`
   - 当前正式训练安排：`config/training_schedule.json` 允许按 trader 写 `formal_repeat_runs / smoke_repeat_runs / repeat_seed_stride`
-    - runner 入口：`tools/run_rl_training_from_schedule.py`
+    - runner 编排外壳：`tools/run_rl_training_from_schedule.py`
     - scheduler 入口：`scheduler_training_mixin_rl_training._execute_rl_training_task()`
     - 两者必须共用同一 repeat 语义；若只改其中一侧，视为训练口径脑裂
     - 截至 `2026-03-22`，常规 formal repeats 也会优先续当前 batch 内 best-so-far challenger，并补 `repeat_search_reuse_diagnostics`（人话：直接提醒有没有机械重复搜索）

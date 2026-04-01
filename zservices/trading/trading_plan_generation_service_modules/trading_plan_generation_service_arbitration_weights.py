@@ -538,7 +538,7 @@ def _load_trader_weights_from_offline_eval(
     # Long-term weights: blend multi-horizon evidence when available.
     # Rationale:
     # - 单一 horizon 容易被短期噪音/节假日扰动；
-    # - 5/20/60 是项目约束的最小集合（fix-liucheng.md 已固化），做加权融合更稳。
+    # - 5/20/60 是项目当前正式约束的最小集合（README / PROJECT_CONTRACTS 已固化），做加权融合更稳。
     horizon_weights: dict[int, float] = {60: 0.5, 20: 0.3, 5: 0.2}
     try:
         preferred_h = int(cfg.offline_eval_horizon)

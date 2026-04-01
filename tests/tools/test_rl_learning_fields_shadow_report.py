@@ -480,12 +480,19 @@ def test_build_shadow_report_exposes_same_input_and_design_flags(tmp_path, monke
                     'homogeneity_report': {'mode': 'formal'},
                     'seed': seed,
                     'window_days': 730,
-                    'eval_episodes': 6,
+                    'eval_episodes': 15,
                     'reward_mode_effective': 'log_return',
                     'turnover_penalty_coef': 0.00025,
                     'invalid_action_penalty': 0.001,
                     'state_standardization_mode_effective': 'window',
                     'enable_fundamental': False,
+                    'fundamental': {
+                        'enabled_requested': False,
+                        'enabled_effective': False,
+                        'mode': 'disabled_by_request',
+                        'compatibility_boundary': 'historical_optional_only',
+                        'formal_mainline_dependency': 'not_required',
+                    },
                     'sector_features': {'coverage': {'member_snapshot_fallback_used': False}},
                 },
             },
@@ -514,6 +521,9 @@ def test_build_shadow_report_exposes_same_input_and_design_flags(tmp_path, monke
     assert cross_seed['same_design_signature'] is True
     assert 'same_selection_signature' in cross_seed['zero_diff_context_flags']
     assert 'same_design_signature' in cross_seed['zero_diff_context_flags']
+    assert node['latest']['fundamental_runtime_summary'] == (
+        'req=0 eff=0 mode=disabled_by_request boundary=historical_optional_only dep=not_required'
+    )
 
 
 def test_build_shadow_report_exposes_eval_and_warm_start_profiles(tmp_path, monkeypatch) -> None:
@@ -534,8 +544,8 @@ def test_build_shadow_report_exposes_eval_and_warm_start_profiles(tmp_path, monk
                 'eval': {
                     'action_diagnostics': {
                         'action_rates': {'hold': 0.55, 'buy': 0.35, 'sell': 0.10},
-                        'episodes_total': 6,
-                        'episodes_with_non_hold': 6,
+                        'episodes_total': 15,
+                        'episodes_with_non_hold': 15,
                         'symbol_diagnostics': {'episodes_with_executed_trade': 5},
                         'hold_collapse_suspected': False,
                         'action_collapse_suspected': False,
@@ -639,7 +649,7 @@ def test_build_shadow_report_exposes_cross_seed_transition_and_top_movers(tmp_pa
                     'homogeneity_report': {'mode': 'formal'},
                     'seed': seed,
                     'window_days': 730,
-                    'eval_episodes': 6,
+                    'eval_episodes': 15,
                     'reward_mode_effective': 'log_return',
                     'turnover_penalty_coef': 0.00025,
                     'invalid_action_penalty': 0.001,
@@ -767,8 +777,8 @@ def test_build_shadow_report_exposes_business_acceptance_summary_for_min_shadow_
                 'eval': {
                     'action_diagnostics': {
                         'action_rates': {'hold': 0.60, 'buy': 0.40, 'sell': 0.10},
-                        'episodes_total': 6,
-                        'episodes_with_non_hold': 6,
+                        'episodes_total': 15,
+                        'episodes_with_non_hold': 15,
                         'symbol_diagnostics': {'episodes_with_executed_trade': 5},
                         'hold_collapse_suspected': False,
                         'action_collapse_suspected': False,
@@ -889,8 +899,8 @@ def test_build_shadow_report_exposes_business_acceptance_summary_for_shadow_sell
                 'eval': {
                     'action_diagnostics': {
                         'action_rates': {'hold': 0.50, 'buy': 0.30, 'sell': 0.20},
-                        'episodes_total': 6,
-                        'episodes_with_non_hold': 6,
+                        'episodes_total': 15,
+                        'episodes_with_non_hold': 15,
                         'symbol_diagnostics': {'episodes_with_executed_trade': 6},
                         'hold_collapse_suspected': False,
                         'action_collapse_suspected': False,

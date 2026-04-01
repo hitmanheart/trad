@@ -113,7 +113,9 @@ class BaseEnvTrader(IExpertModel):
     边界说明：
     - 当前正式 4 trader 训练入口固定为 `zservices/training/rl_training_runtime.py`；
     - 本基类保留的 `prepare_data / create_environment / train_model / coordinate_training`
-      只视为 legacy 兼容/研究链协调壳，不得误当正式 scheduler / CLI 训练入口。
+      只视为历史残留训练壳/协调壳，不得误当正式 scheduler / CLI 训练入口；
+    - `training_entry_boundary / formal_training_entrypoint` 这类字段名继续保留，
+      仅为兼容既有 manifest、状态摘要与测试留痕，不代表这里仍是正式入口。
     """
 
     def __init__(self, config: dict[str, Any]):
@@ -157,7 +159,7 @@ class BaseEnvTrader(IExpertModel):
 
         """
         try:
-            # 调用现有的交易信号生成逻辑
+            # 历史别名兼容：这里只消费 trader 已暴露的信号方法，不改变正式训练入口边界。
             if hasattr(self, "generate_trading_signals"):
                 # 如果features包含DataFrame数据，直接使用
                 if "data" in features and isinstance(features["data"], pd.DataFrame):
@@ -375,15 +377,15 @@ class BaseEnvTrader(IExpertModel):
 
     @abstractmethod
     def prepare_data(self, **kwargs) -> pd.DataFrame:
-        """Legacy 兼容：准备训练或预测所需的数据。
+        """历史残留训练壳：准备训练或预测所需的数据。
 
         子类必须实现此方法以加载、预处理各种数据。
-        约束：这只是历史兼容训练骨架的一部分，不代表正式 scheduler / CLI 训练入口。
+        约束：这只是历史残留训练骨架的一部分，不代表正式 scheduler / CLI 训练入口。
         """
 
     @abstractmethod
     def create_environment(self, data: pd.DataFrame, **kwargs):
-        """Legacy 兼容：根据准备好的数据创建交易环境。
+        """历史残留训练壳：根据准备好的数据创建交易环境。
 
         子类必须实现此方法以定义特定交易环境。
         约束：正式训练环境构造仍应由 `rl_training_runtime.py` 负责。
@@ -391,7 +393,7 @@ class BaseEnvTrader(IExpertModel):
 
     @abstractmethod
     def train_model(self, data: pd.DataFrame, **kwargs) -> BaseAlgorithm | None:
-        """Legacy 兼容：训练交易模型。
+        """历史残留训练壳：训练交易模型。
 
         子类必须实现此方法以定义模型的训练流程。
         约束：这不是正式冠军登记/正式 scheduler 训练入口。
@@ -411,10 +413,10 @@ class BaseEnvTrader(IExpertModel):
         }
 
     def coordinate_training(self, training_config: TrainingConfig) -> TrainingResult:
-        """Legacy 兼容：协调训练流程，使用标准化参数结构。
+        """历史残留协调壳：协调训练流程，使用标准化参数结构。
 
         说明：
-        - 该方法只服务历史研究链/旧测试的兼容协调；
+        - 该方法只服务历史残留训练壳的兼容协调；
         - 当前正式 scheduler / CLI 训练入口仍只有 `zservices/training/rl_training_runtime.py`；
         - 禁止把这里重新包装成正式夜跑入口。
 
@@ -427,7 +429,7 @@ class BaseEnvTrader(IExpertModel):
         """
         boundary_meta = self._build_legacy_training_boundary_metadata()
         logger.info(
-            "开始 legacy 兼容训练协调流程: %s, trace_id=%s, formal_entry=%s",
+            "开始历史残留训练协调流程: %s, trace_id=%s, formal_entry=%s",
             self.trader_id,
             training_config.trace_id,
             FORMAL_RL_TRAINING_ENTRYPOINT,
@@ -472,9 +474,9 @@ class BaseEnvTrader(IExpertModel):
                     },
                 )
 
-                logger.info(f"legacy 训练协调完成: {self.trader_id}, 成功: {result.success}")
+                logger.info(f"历史残留训练协调完成: {self.trader_id}, 成功: {result.success}")
                 return result
-            error_msg = f"legacy 训练失败: {self.trader_id} - train_model返回None"
+            error_msg = f"历史残留训练失败: {self.trader_id} - train_model返回None"
             logger.error(error_msg)
             return TrainingResult(
                 success=False,
@@ -487,7 +489,7 @@ class BaseEnvTrader(IExpertModel):
             )
 
         except Exception as e:
-            error_msg = f"legacy 训练协调异常: {self.trader_id} - {e!s}"
+            error_msg = f"历史残留训练协调异常: {self.trader_id} - {e!s}"
             logger.error(error_msg, exc_info=True)
             return TrainingResult(
                 success=False,
@@ -501,7 +503,7 @@ class BaseEnvTrader(IExpertModel):
             )
 
     def evaluate_training_result(self, model, validation_data) -> EvaluationMetrics:
-        """Legacy 兼容：评估历史训练结果的统一评估壳。
+        """历史残留评估壳：评估历史训练结果的统一评估入口。
 
         默认实现不允许返回任何“占位/模拟”指标。
         若未接入可回放输入 + 已验证的评估/成本口径，则返回 status=no_data 的空指标，
@@ -516,7 +518,7 @@ class BaseEnvTrader(IExpertModel):
 
         """
         _ = model
-        logger.info(f"开始 legacy 兼容训练结果评估: {self.trader_id}")
+        logger.info(f"开始历史残留训练结果评估: {self.trader_id}")
 
         metrics = EvaluationMetrics()
         sample_len = len(validation_data) if hasattr(validation_data, "__len__") else 0
@@ -526,11 +528,11 @@ class BaseEnvTrader(IExpertModel):
             "trader_id": self.trader_id,
             "reason": "default_evaluation_not_wired",
         }
-        logger.warning("legacy 训练评估未接入真实评估管线: %s (status=no_data)", self.trader_id)
+        logger.warning("历史残留训练评估未接入真实评估管线: %s (status=no_data)", self.trader_id)
         return metrics
 
     def select_best_model(self, models: list[Any]) -> tuple[Any, dict[str, Any]]:
-        """Legacy 兼容：在历史训练候选里选择最优兼容模型。
+        """历史残留选择壳：在历史训练候选里选择最优兼容模型。
 
         从多个模型中选择最优模型，基于评估指标进行智能选择。
 
@@ -541,14 +543,14 @@ class BaseEnvTrader(IExpertModel):
             Tuple[Any, Dict[str, Any]]: (最优模型, 选择详情)
 
         """
-        logger.info(f"开始 legacy 兼容模型选择: {self.trader_id}, 候选模型数量: {len(models)}")
+        logger.info(f"开始历史残留模型选择: {self.trader_id}, 候选模型数量: {len(models)}")
 
         if not models:
-            logger.warning(f"legacy 兼容模型选择时没有候选模型: {self.trader_id}")
+            logger.warning(f"历史残留模型选择时没有候选模型: {self.trader_id}")
             return None, {"error": "没有候选模型", "selection_method": "none"}
 
         if len(models) == 1:
-            logger.info(f"legacy 兼容模型选择只有一个候选模型，直接选择: {self.trader_id}")
+            logger.info(f"历史残留模型选择只有一个候选模型，直接选择: {self.trader_id}")
             return models[0], {
                 "selected_index": 0,
                 "selection_method": "single_candidate",
@@ -611,10 +613,10 @@ class BaseEnvTrader(IExpertModel):
                         }
                     )
 
-                    logger.debug(f"legacy 候选模型 {i} 评估完成: 综合评分 {composite_score:.3f}")
+                    logger.debug(f"历史残留候选模型 {i} 评估完成: 综合评分 {composite_score:.3f}")
 
                 except Exception as eval_e:
-                    logger.warning(f"legacy 候选模型 {i} 评估失败: {eval_e}")
+                    logger.warning(f"历史残留候选模型 {i} 评估失败: {eval_e}")
                     model_evaluations.append(
                         {
                             "index": i,
@@ -629,7 +631,7 @@ class BaseEnvTrader(IExpertModel):
                     )
 
             # Phase-2: 优先使用 unified FitnessPolicy 作为“最终选择依据”（ok-first）。
-            # 若全部 no_data/error，则显式降级到 legacy composite_score（避免假装“已基于证据选择”）。
+            # 若全部 no_data/error，则显式降级到历史残留 composite_score（避免假装“已基于证据选择”）。
             ok_evaluations = [
                 e for e in model_evaluations if str(e.get("fitness_status", "")) == "ok"
             ]
@@ -668,14 +670,14 @@ class BaseEnvTrader(IExpertModel):
             }
 
             logger.info(
-                f"legacy 模型选择完成: {self.trader_id}, 选择模型 {best_evaluation['index']}, "
+                f"历史残留模型选择完成: {self.trader_id}, 选择模型 {best_evaluation['index']}, "
                 f"method={selection_method}, score={best_score:.3f}"
             )
 
             return best_model, selection_details
 
         except Exception as e:
-            logger.error(f"legacy 模型选择异常: {self.trader_id} - {e!s}", exc_info=True)
+            logger.error(f"历史残留模型选择异常: {self.trader_id} - {e!s}", exc_info=True)
             # 异常情况下选择第一个模型
             return models[0], {
                 "selected_index": 0,

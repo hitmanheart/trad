@@ -58,6 +58,27 @@ def test_resolve_optional_fundamental_analyzer_marks_legacy_injected_mode() -> N
     assert resolution_mode == "legacy_injected_analyzer"
 
 
+def test_build_fundamental_runtime_metadata_marks_historical_optional_boundary() -> None:
+    from zservices.training.rl_training_runtime import _build_fundamental_runtime_metadata
+
+    out = _build_fundamental_runtime_metadata(
+        enabled_requested=True,
+        enabled_effective=True,
+        disabled_reason=None,
+        resolution_mode="legacy_injected_analyzer",
+    )
+
+    assert out["enabled_requested"] is True
+    assert out["enabled_effective"] is True
+    assert out["mode"] == "legacy_injected_analyzer"
+    assert out["mode_note"] == "legacy_mode_name_retained_for_manifest_compatibility"
+    assert out["analyzer_source"] == "historical_injected_analyzer"
+    assert out["compatibility_boundary"] == "historical_optional_only"
+    assert out["formal_mainline_dependency"] == "not_required"
+    assert out["formal_mainline_default"] == "disabled"
+    assert out["mainline_policy"] == "default_off_legacy_opt_in"
+
+
 def test_multi_symbol_env_fundamental_flag_changes_observation_dim() -> None:
     from zservices.training.rl_training_runtime import _MultiSymbolTradingEnv
 

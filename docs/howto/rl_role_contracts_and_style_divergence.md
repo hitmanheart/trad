@@ -360,7 +360,7 @@
 
 - 单 run manifest metadata
   - `metadata.role_contract_version`
-    - 推荐首版：`controlled_offensive_v1`、`trend_continuation_v1`、`stable_incumbent_v1`、`explorer_discovery_v1`
+    - 当前训练 manifest 口径：`stable_incumbent_v1`、`trend_continuation_v1`、`controlled_offensive_v2`、`explorer_discovery_v1`
     - 人话：这轮训练到底按哪种角色定义在练
   - `metadata.role_identity`
     - 推荐内容：角色人话解释短句
@@ -370,6 +370,9 @@
   - `diagnostics.per_trader.<tt>.role_contract_version`
   - `diagnostics.per_trader.<tt>.role_identity`
   - `diagnostics.per_trader.<tt>.divergence_seed_fields`
+    - 补充边界：
+      - 这里允许与训练 manifest 不是同一个字面版本号。
+      - 人话：训练侧记录“这个 trader 训练时被要求赚什么钱”；候选池侧记录“上游是按什么候选偏好把票池拉开的”，两者要语义对齐，但不要求字符串完全一样。
     - 人话：当前候选差异主要是由哪些字段和规则拉开的
   - 风格分化 / 行为画像读板
     - `by_trader.<tt>.behavior_profile`

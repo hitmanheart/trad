@@ -3,7 +3,7 @@
 > 历史说明（2026-03-31）：
 > - 本文档偏系统能力总览，不等于当前正式训练/选股主链说明；
 > - 若涉及正式 `RL` 训练入口、observation 版本、基本面正式边界，请优先看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`；
-> - 若只是想追旧基本面研究链收口过程，可补看 `fix-fundamental.md`，但不要把它当正式主导航；
+> - 若只是想追旧基本面历史残留壳的收口过程，可补看 `fix-fundamental.md`，但不要把它当正式主导航；
 > - 若本文与正式契约冲突，以正式契约为准。
 
 ## 结论小结
@@ -59,9 +59,9 @@
   - `strategies/stock_selector_moe.py::StockSelector`；
 - **主要职责**：
   - 在给定股票池和市场数据的前提下，根据 Trader 类型输出候选股票列表；
-  - 作为统一选股入口承接历史兼容逻辑；当前正式默认不把历史研究链当作选股主链；
-  - 历史兼容路径里仍能看到基本面分析器（`FundamentalAnalyzer`）、技术指标（`TechnicalIndicatorCalculator`）、市场环境（`MarketEnvJudgeService`）等组件；
-  - 但这不代表当前正式 `RL` 主链或正式选股主链仍默认通过 `FundamentalAnalyzer` 接入基本面。
+  - 当前正式选股主链的基本面输入默认走本地 `daily_basic` 共享口径；
+  - 技术指标与市场环境仍由 `TechnicalIndicatorCalculator`、`MarketEnvJudgeService` 等组件提供；
+  - 若历史文档/历史类说明里仍出现 `FundamentalAnalyzer`，只应视为历史残留背景，不代表当前正式 `RL` 主链或正式选股主链仍默认通过它接入基本面。
 - **不负责**：
   - 不直接决定最终仓位和下单，只负责“候选池 + 选股打分”层面的决策；
   - 不拉取原始数据（数据应从 `trad_data`/`unified_data_manager` 而来）。
@@ -117,7 +117,8 @@
 ### 3.2 训练/评估引擎
 
 - **代表模块**：
-  - 正式 `RL` 训练主链：`tools/run_rl_training_from_schedule.py`；
+  - 正式 `RL` 训练主链：`zservices/training/rl_training_runtime.py`；
+  - 周期性训练编排外壳：`tools/run_rl_training_from_schedule.py`；
   - 训练与协调：`strategies/ai_traders/unified_*`、`zservices/training/training_service.py` 等；
   - 回测：`backtest/engine/real_daily_backtest.py`（逐日回测，T+1 开盘成交，强防 lookahead）；
   - 评估：`zcore/evaluation/*`（RewardFactory、TraderEvaluator、ModelComparator 等）。

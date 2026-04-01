@@ -194,6 +194,29 @@ def _build_sector_env_summary(meta: dict[str, Any]) -> str:
     return f"{status}｜v={model_version_id}｜src={source}"
 
 
+def _build_fundamental_runtime_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "unknown"
+    node = meta.get("fundamental") if isinstance(meta.get("fundamental"), dict) else {}
+    if not node:
+        enabled = bool(meta.get("enable_fundamental"))
+        return f"req={1 if enabled else 0} eff={1 if enabled else 0}"
+    req = bool(node.get("enabled_requested"))
+    eff = bool(node.get("enabled_effective"))
+    mode = str(node.get("mode") or "disabled_by_request").strip() or "disabled_by_request"
+    boundary = str(node.get("compatibility_boundary") or "-").strip() or "-"
+    dep = str(node.get("formal_mainline_dependency") or "-").strip() or "-"
+    src = str(node.get("analyzer_source") or "-").strip() or "-"
+    return (
+        f"req={1 if req else 0}"
+        f" eff={1 if eff else 0}"
+        f" mode={mode}"
+        f" boundary={boundary}"
+        f" dep={dep}"
+        f" src={src}"
+    )
+
+
 def _infer_batch_duration_from_receipts(batch_id: str) -> tuple[str, str, str]:
     """
     Returns: (duration_human, start_utc, finish_utc)
@@ -250,6 +273,7 @@ class _TraderFacts:
     observation_summary: str
     market_env_summary: str
     sector_env_summary: str
+    fundamental_runtime_summary: str
 
 
 def _extract_trader_facts(tt: str, result_node: dict[str, Any]) -> _TraderFacts:
@@ -312,6 +336,7 @@ def _extract_trader_facts(tt: str, result_node: dict[str, Any]) -> _TraderFacts:
         observation_summary=observation_summary,
         market_env_summary=_build_market_env_summary(meta),
         sector_env_summary=_build_sector_env_summary(meta),
+        fundamental_runtime_summary=_build_fundamental_runtime_summary(meta),
     )
 
 
@@ -527,10 +552,10 @@ def main() -> int:
             + " |"
         )
     lines.append("")
-    lines.append("## 环境输入健康摘要（本轮训练到底吃了哪版市场/板块环境）")
+    lines.append("## 环境输入健康摘要（本轮训练到底吃了哪版环境 / 基本面兼容边界）")
     lines.append("")
-    lines.append("| trader | market_env | sector_env |")
-    lines.append("|---|---|---|")
+    lines.append("| trader | market_env | sector_env | fundamental_runtime |")
+    lines.append("|---|---|---|---|")
     for f in facts:
         lines.append(
             "| "
@@ -539,6 +564,7 @@ def main() -> int:
                     f.trader,
                     f.market_env_summary,
                     f.sector_env_summary,
+                    f.fundamental_runtime_summary,
                 ]
             )
             + " |"

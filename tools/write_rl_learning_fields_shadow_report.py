@@ -120,6 +120,7 @@ def _design_signature(manifest: dict[str, Any]) -> dict[str, Any]:
     meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
     sector_features = meta.get("sector_features") if isinstance(meta.get("sector_features"), dict) else {}
     coverage = sector_features.get("coverage") if isinstance(sector_features.get("coverage"), dict) else {}
+    fundamental = meta.get("fundamental") if isinstance(meta.get("fundamental"), dict) else {}
     return {
         "window_days": meta.get("window_days", manifest.get("window_days")),
         "eval_episodes": meta.get("eval_episodes"),
@@ -128,8 +129,29 @@ def _design_signature(manifest: dict[str, Any]) -> dict[str, Any]:
         "invalid_action_penalty": meta.get("invalid_action_penalty"),
         "state_standardization_mode_effective": str(meta.get("state_standardization_mode_effective") or meta.get("state_standardization_mode") or "").strip() or None,
         "enable_fundamental": bool(meta.get("enable_fundamental")),
+        "fundamental_enabled_requested": bool(fundamental.get("enabled_requested")),
+        "fundamental_enabled_effective": bool(fundamental.get("enabled_effective")),
+        "fundamental_mode": str(fundamental.get("mode") or "").strip() or None,
+        "fundamental_compatibility_boundary": str(fundamental.get("compatibility_boundary") or "").strip() or None,
+        "fundamental_formal_mainline_dependency": str(fundamental.get("formal_mainline_dependency") or "").strip() or None,
         "sector_member_snapshot_fallback_used": bool(coverage.get("member_snapshot_fallback_used", False)),
     }
+
+
+def _build_fundamental_runtime_summary(run: dict[str, Any]) -> str:
+    design = run.get("design_signature") if isinstance(run.get("design_signature"), dict) else {}
+    req = bool(design.get("fundamental_enabled_requested"))
+    eff = bool(design.get("fundamental_enabled_effective"))
+    mode = str(design.get("fundamental_mode") or "disabled_by_request").strip() or "disabled_by_request"
+    boundary = str(design.get("fundamental_compatibility_boundary") or "-").strip() or "-"
+    dep = str(design.get("fundamental_formal_mainline_dependency") or "-").strip() or "-"
+    return (
+        f"req={1 if req else 0}"
+        f" eff={1 if eff else 0}"
+        f" mode={mode}"
+        f" boundary={boundary}"
+        f" dep={dep}"
+    )
 
 
 def _same_keys(a: dict[str, Any], b: dict[str, Any], keys: list[str]) -> bool:
@@ -283,6 +305,7 @@ def _summarize_shadow_run(run: dict[str, Any]) -> dict[str, Any]:
             observation_cyq_suspend_exempt_symbols_sample=run.get("observation_cyq_suspend_exempt_symbols_sample"),
         )
         or None,
+        "fundamental_runtime_summary": _build_fundamental_runtime_summary(run) or None,
         "selection_signature": run.get("selection_signature") if isinstance(run.get("selection_signature"), dict) else {},
         "design_signature": run.get("design_signature") if isinstance(run.get("design_signature"), dict) else {},
         "eval_action_profile": run.get("eval_action_profile") if isinstance(run.get("eval_action_profile"), dict) else {},
@@ -924,7 +947,25 @@ def _compare_runs(latest: dict[str, Any], previous: dict[str, Any]) -> dict[str,
         "same_seed": latest.get("seed") == previous.get("seed"),
         "same_as_of_date": str(latest.get("as_of_date") or "") == str(previous.get("as_of_date") or ""),
         "same_selection_signature": _same_keys(selection_a, selection_b, ["broad_symbols_hash", "fine_symbols_hash", "broad_symbol_count", "fine_symbol_count", "holdout_count", "candidate_snapshot_name", "universe_source"]),
-        "same_design_signature": _same_keys(design_a, design_b, ["window_days", "eval_episodes", "reward_mode_effective", "turnover_penalty_coef", "invalid_action_penalty", "state_standardization_mode_effective", "enable_fundamental", "sector_member_snapshot_fallback_used"]),
+        "same_design_signature": _same_keys(
+            design_a,
+            design_b,
+            [
+                "window_days",
+                "eval_episodes",
+                "reward_mode_effective",
+                "turnover_penalty_coef",
+                "invalid_action_penalty",
+                "state_standardization_mode_effective",
+                "enable_fundamental",
+                "fundamental_enabled_requested",
+                "fundamental_enabled_effective",
+                "fundamental_mode",
+                "fundamental_compatibility_boundary",
+                "fundamental_formal_mainline_dependency",
+                "sector_member_snapshot_fallback_used",
+            ],
+        ),
         "selection_signature_latest": selection_a,
         "selection_signature_previous": selection_b,
         "design_signature_latest": design_a,

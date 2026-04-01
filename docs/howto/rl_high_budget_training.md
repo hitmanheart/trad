@@ -37,19 +37,20 @@
 ## 3）正式入口（唯一推荐）
 
 - 先记住这 3 句话（给新 AI / 新窗口）
-  - 真的训练主链是 `tools/run_rl_training_from_schedule.py`
+  - 真正训练主链是 `zservices/training/rl_training_runtime.py`
+  - `tools/run_rl_training_from_schedule.py` 是统一编排外壳，负责把 schedule/参数整理后交给 runtime
   - `tools/run_rl_high_budget_training.py` 是统一“高预算参数外壳”（人话：同一套训练方法，只调整预算、pass、并发、续训护栏）
   - 后续若要比较 `d1_observation_v5 / v6 / v7...`，默认先改 `--observation-schema-version`，不要再新造版本专用 runner
 
 - 推荐命令
-  - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v7_behavior5_market4"`
-  - 如需强制单 trader 串行：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable --max-parallel-traders 1 --observation-schema-version d1_observation_v7_behavior5_market4"`
+  - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v5"`
+  - 如需强制单 trader 串行：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable --max-parallel-traders 1 --observation-schema-version d1_observation_v5"`
 
 - 当前默认高预算口径
   - `formal_repeat_runs=1`
   - `stage1_timesteps=200000`
   - `stage2_timesteps=80000`
-  - `eval_episodes=8`
+  - `eval_episodes=20`
   - `base_seed=42`
   - `pass_seed_stride=1000`
   - 默认要求：`index_daily` ready；否则工具会直接阻断长跑，避免拿旧指数数据空跑
@@ -81,7 +82,7 @@
   - 版本 compare 纪律：
     - 允许：继续走这条高预算入口，只切 observation 版本、trader 范围、pass、预算
     - 不允许：因为今晚要比 `v5`、`v6`，就额外长出 `run_rl_v5_probe.py`、`run_rl_v6_compare.py` 这类脚本
-    - 验收方式：看命令是否仍是 `run_rl_high_budget_training.py -> run_rl_training_from_schedule.py` 这条链，而不是出现第三套训练主链
+    - 验收方式：看命令是否仍是 `run_rl_high_budget_training.py -> run_rl_training_from_schedule.py -> rl_training_runtime.py` 这条链，而不是出现第三套训练主链
   - 已知历史缺陷提醒：
     - `d1_observation_v6_market4_probe` 明确**不包含** `d1_observation_v5` 的股性 5 维
     - 人话：旧 `v6` 不是“v5 再加 4 维”，历史复盘不能把它误读成更全输入

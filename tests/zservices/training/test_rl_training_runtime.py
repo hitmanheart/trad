@@ -22,6 +22,8 @@ from zservices.training.rl_training_runtime import (
     _build_bootstrap_incumbent_registry_lock_path,
     _build_market_env_preflight_summary,
     _normalize_reward_mode,
+    _assert_env_matches_observation_contract,
+    _assert_observation_vector_matches_contract,
     _filter_symbols_for_local_d1_features,
     _build_action_space_identity,
     _build_bootstrap_incumbent_registry_path,
@@ -139,6 +141,9 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     quality_gate = metrics.get("quality_gate") if isinstance(metrics, dict) else {}
     eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
     observation_contract = (meta or {}).get("observation_contract") if isinstance(meta, dict) else {}
+    observation_runtime_consistency = (
+        (meta or {}).get("observation_runtime_consistency") if isinstance(meta, dict) else {}
+    )
     shadow_path = Path(str((meta or {}).get("learned_fields_artifact_path") or ""))
     assert shadow_path.exists()
     assert isinstance(quality_gate, dict)
@@ -164,16 +169,22 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     assert str((meta or {}).get("observation_profile_status") or "") == "explicit_flag_override"
     assert str((meta or {}).get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert str((meta or {}).get("feature_set_id") or "") == (
-        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__marketprobe4__behavior5__portfolio5"
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__behavior5__portfolio5"
     )
     assert str((meta or {}).get("observation_builder_id") or "") == "stable_trading_env_v5"
     assert isinstance(observation_contract, dict)
-    assert int(observation_contract.get("feature_count") or 0) == 41
+    assert int(observation_contract.get("feature_count") or 0) == 37
     assert int(((observation_contract.get("feature_group_counts") or {}).get("technical") or 0)) == 21
     assert int(((observation_contract.get("feature_group_counts") or {}).get("market_env") or 0)) == 6
-    assert int(((observation_contract.get("feature_group_counts") or {}).get("market_env_probe") or 0)) == 4
+    assert int(((observation_contract.get("feature_group_counts") or {}).get("market_env_probe") or 0)) == 0
     assert int(((observation_contract.get("feature_group_counts") or {}).get("stock_behavior") or 0)) == 5
     assert int(((observation_contract.get("feature_group_counts") or {}).get("portfolio") or 0)) == 5
+    assert isinstance(observation_runtime_consistency, dict)
+    assert observation_runtime_consistency.get("status") == "ok"
+    entries = observation_runtime_consistency.get("entries")
+    assert isinstance(entries, list)
+    assert len(entries) >= 3
+    assert {str(item.get("stage") or "") for item in entries} >= {"stage1_train_env", "stage2_train_env", "eval_env"}
     runtime_timing = (meta or {}).get("runtime_timing") if isinstance(meta, dict) else {}
     segments = (runtime_timing or {}).get("segments") if isinstance(runtime_timing, dict) else {}
     assert isinstance(runtime_timing, dict)
@@ -207,7 +218,7 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     assert "urgency" in first
     assert str(first.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert str(first.get("feature_set_id") or "") == (
-        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__marketprobe4__behavior5__portfolio5"
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__behavior5__portfolio5"
     )
 
 
@@ -1783,7 +1794,7 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_sector_features": True,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
-        "enable_market_env_probe_features": True,
+        "enable_market_env_probe_features": False,
         "enable_stock_behavior_features": True,
     }
     assert dict(out.get("requested_switches") or {}) == {
@@ -1791,9 +1802,37 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_sector_features": True,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
-        "enable_market_env_probe_features": True,
+        "enable_market_env_probe_features": False,
         "enable_stock_behavior_features": True,
     }
+
+
+def test_assert_env_matches_observation_contract_rejects_feature_count_mismatch() -> None:
+    import numpy as np
+    from gymnasium import spaces
+
+    class _StubEnv:
+        def __init__(self) -> None:
+            self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(32,), dtype=np.float32)
+
+    with pytest.raises(RuntimeError, match="observation_contract_env_mismatch"):
+        _assert_env_matches_observation_contract(
+            stage="stage1_train_env",
+            observation_contract={"feature_count": 37},
+            env=_StubEnv(),
+        )
+
+
+def test_assert_observation_vector_matches_contract_rejects_feature_count_mismatch() -> None:
+    import numpy as np
+
+    with pytest.raises(RuntimeError, match="observation_contract_vector_mismatch"):
+        _assert_observation_vector_matches_contract(
+            stage="learning_fields_shadow:000001.SZ",
+            observation_contract={"feature_count": 37},
+            observation=np.zeros(32, dtype=np.float32),
+            source="shadow_observation_builder",
+        )
 
 
 def test_resolve_observation_profile_marks_explicit_flag_override() -> None:
@@ -4075,7 +4114,7 @@ def test_summarize_training_evidence_surfaces_d1_observation_context(tmp_path: P
                     "quality_gate": {"passed": True, "reasons": []},
                     "evidence_gate": {"passed": True},
                     "eval": {
-                        "episodes": 6,
+                        "episodes": 15,
                         "episode_metrics": [{"episode": 1}],
                         "action_diagnostics": {
                             "action_space_summary": {
@@ -4346,7 +4385,7 @@ def test_summarize_training_evidence_surfaces_suspend_exemption_and_resolution_s
                 "metrics": {
                     "quality_gate": {"passed": True, "reasons": []},
                     "evidence_gate": {"passed": True},
-                    "eval": {"episodes": 6, "episode_metrics": [{"episode": 1}]},
+                    "eval": {"episodes": 15, "episode_metrics": [{"episode": 1}]},
                 },
                 "stages": {"stage1": {"timesteps": 64}, "stage2": {"timesteps": 32}},
                 "metadata": {
@@ -4437,7 +4476,7 @@ def test_summarize_training_evidence_compares_required_open_day_repair_last_with
                 "metrics": {
                     "quality_gate": {"passed": True, "reasons": []},
                     "evidence_gate": {"passed": True},
-                    "eval": {"episodes": 6, "episode_metrics": [{"episode": 1}]},
+                    "eval": {"episodes": 15, "episode_metrics": [{"episode": 1}]},
                 },
                 "stages": {"stage1": {"timesteps": 64}, "stage2": {"timesteps": 32}},
                 "metadata": {
@@ -4522,7 +4561,7 @@ def test_summarize_training_evidence_surfaces_continuous_action_space_identity(t
                     "quality_gate": {"passed": True, "reasons": []},
                     "evidence_gate": {"passed": True},
                     "eval": {
-                        "episodes": 6,
+                        "episodes": 15,
                         "episode_metrics": [{"episode": 1}],
                         "action_diagnostics": {
                             "action_space_summary": {
@@ -4599,7 +4638,7 @@ def test_summarize_training_evidence_surfaces_quality_gate_reasons(tmp_path: Pat
                 "metrics": {
                     "quality_gate": {"passed": False, "reasons": ["profitability_below_min", "win_rate_below_min"]},
                     "evidence_gate": {"passed": True},
-                    "eval": {"episodes": 6, "episode_metrics": [{"episode": 1}]},
+                    "eval": {"episodes": 15, "episode_metrics": [{"episode": 1}]},
                 },
                 "stages": {"stage1": {"timesteps": 64}, "stage2": {"timesteps": 32}},
                 "metadata": {

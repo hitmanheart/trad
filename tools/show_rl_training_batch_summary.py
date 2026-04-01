@@ -244,6 +244,25 @@ def _build_sector_env_summary(meta: dict[str, Any]) -> str:
     return f"sector={'ready' if ready else status}(v={model_version_id},src={source})"
 
 
+def _build_fundamental_runtime_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "fund=unknown"
+    node = meta.get("fundamental") if isinstance(meta.get("fundamental"), dict) else {}
+    if not node:
+        enabled = bool(meta.get("enable_fundamental"))
+        return f"fund(req={1 if enabled else 0},eff={1 if enabled else 0})"
+    req = bool(node.get("enabled_requested"))
+    eff = bool(node.get("enabled_effective"))
+    mode = str(node.get("mode") or "disabled_by_request").strip() or "disabled_by_request"
+    boundary = str(node.get("compatibility_boundary") or "-").strip() or "-"
+    dep = str(node.get("formal_mainline_dependency") or "-").strip() or "-"
+    src = str(node.get("analyzer_source") or "-").strip() or "-"
+    return (
+        f"fund(req={1 if req else 0},eff={1 if eff else 0},mode={mode},"
+        f"boundary={boundary},dep={dep},src={src})"
+    )
+
+
 @dataclass(frozen=True)
 class _TraderRow:
     trader: str
@@ -553,7 +572,8 @@ def main() -> int:
             "env."
             f"{tt} "
             f"{_build_market_env_summary(meta)} "
-            f"{_build_sector_env_summary(meta)}"
+            f"{_build_sector_env_summary(meta)} "
+            f"{_build_fundamental_runtime_summary(meta)}"
         )
         print(
             "evalp1."

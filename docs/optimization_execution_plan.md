@@ -1,7 +1,7 @@
 # 系统优化执行计划
 
 > 口径更新（2026-01-08）：DoubleLayerArbitrator（legacy）已删除；双层仲裁能力已迁移到 TradingPlanGenerationService（team pipeline）。
-> 本文档为历史优化设想，实施以 my/fix-liucheng.md 与代码事实为准。
+> 本文档为历史优化设想，实施以 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与代码事实为准。
 
 
 **执行日期**: 2025-10-18

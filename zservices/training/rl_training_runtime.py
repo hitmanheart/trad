@@ -144,9 +144,11 @@ def _resolve_optional_fundamental_analyzer(
     """统一解析训练域可选 FundamentalAnalyzer。
 
     约束：
-    - 正式 RL 训练入口仍由本 runtime 负责决定是否启用 legacy 基本面分析器；
+    - 正式 RL 训练入口仍由本 runtime 负责决定是否启用历史残留基本面分析器；
     - 初始化失败时必须显式回退到 `enable_fundamental=False`，避免 observation 维度与训练证据漂移；
-    - 这里只做训练域兼容解析，不改变正式主链“默认不通过 FundamentalAnalyzer 接入基本面”的结论。
+    - 这里只做训练域兼容解析，不改变正式主链“默认不通过 FundamentalAnalyzer 接入基本面”的结论；
+    - 保留这个 helper 的目的，是把历史残留 opt-in 解析集中在 runtime 一处，避免散落多点后再次误接正式主链；
+    - 返回的 `resolution_mode` 仍保留 `legacy_*` 命名，只为兼容既有测试与历史 manifest 字段。
     """
     enabled = bool(enable_requested)
     analyzer = fundamental_analyzer
@@ -163,6 +165,43 @@ def _resolve_optional_fundamental_analyzer(
     except Exception as exc:
         disabled_reason = f"fundamental_analyzer_init_failed:{exc}"
         return False, None, disabled_reason, "legacy_runtime_init_failed"
+
+
+def _build_fundamental_runtime_metadata(
+    *,
+    enabled_requested: bool,
+    enabled_effective: bool,
+    disabled_reason: str | None,
+    resolution_mode: str | None,
+) -> dict[str, Any]:
+    """构建训练 runtime 的基本面留痕摘要。
+
+    说明：
+    - 不改变任何训练行为，只把“正式主链默认关闭、这里只是历史残留可选兼容”的事实写清楚；
+    - 这些字段首先服务 manifest / handoff / shadow report 的可解释性，不是第二套训练控制入口；
+    - `mode` 继续保留旧 `legacy_*` 命名，避免打断既有 manifest / 测试 / 报表读取。
+    """
+    mode = str(resolution_mode or "disabled_by_request")
+    analyzer_source = "disabled"
+    if mode == "legacy_injected_analyzer":
+        analyzer_source = "historical_injected_analyzer"
+    elif mode == "legacy_runtime_initialized_analyzer":
+        analyzer_source = "historical_runtime_initialized_analyzer"
+    elif mode == "legacy_runtime_init_failed":
+        analyzer_source = "historical_runtime_init_failed"
+
+    return {
+        "enabled_requested": bool(enabled_requested),
+        "enabled_effective": bool(enabled_effective),
+        "disabled_reason": disabled_reason,
+        "mode": mode,
+        "mode_note": "legacy_mode_name_retained_for_manifest_compatibility",
+        "analyzer_source": analyzer_source,
+        "compatibility_boundary": "historical_optional_only",
+        "formal_mainline_dependency": "not_required",
+        "formal_mainline_default": "disabled",
+        "mainline_policy": "default_off_legacy_opt_in",
+    }
 
 
 def _safe_int(v: Any, default: int) -> int:
@@ -538,6 +577,81 @@ def _build_model_compatibility_signature(
         "policy_arch": str(policy_arch),
         "algo": str(getattr(algo_cls, "__name__", "")),
     }
+
+
+def _build_observation_runtime_consistency_entry(
+    *,
+    stage: str,
+    observation_contract: dict[str, Any],
+    observation_shape: Any,
+    source: str,
+) -> dict[str, Any]:
+    expected_feature_count = int(observation_contract.get("feature_count") or 0)
+    shape_tuple = tuple(int(x) for x in (tuple(observation_shape) if observation_shape is not None else ()))
+    actual_feature_count = int(shape_tuple[0]) if len(shape_tuple) == 1 else None
+    status = "ok" if expected_feature_count > 0 and actual_feature_count == expected_feature_count else "mismatch"
+    return {
+        "stage": str(stage),
+        "source": str(source),
+        "status": str(status),
+        "expected_feature_count": int(expected_feature_count),
+        "actual_feature_count": int(actual_feature_count) if actual_feature_count is not None else None,
+        "actual_observation_shape": list(shape_tuple),
+    }
+
+
+def _assert_env_matches_observation_contract(
+    *,
+    stage: str,
+    observation_contract: dict[str, Any],
+    env: Any,
+) -> dict[str, Any]:
+    observation_space = getattr(env, "observation_space", None)
+    observation_shape = tuple(getattr(observation_space, "shape", ()) or ())
+    diag = _build_observation_runtime_consistency_entry(
+        stage=str(stage),
+        observation_contract=observation_contract,
+        observation_shape=observation_shape,
+        source="env.observation_space",
+    )
+    if str(diag.get("status") or "") != "ok":
+        raise RuntimeError(
+            "observation_contract_env_mismatch:"
+            f"stage={stage}:"
+            f"expected_feature_count={diag.get('expected_feature_count')}:"
+            f"actual_observation_shape={tuple(diag.get('actual_observation_shape') or [])}"
+        )
+    return diag
+
+
+def _assert_observation_vector_matches_contract(
+    *,
+    stage: str,
+    observation_contract: dict[str, Any],
+    observation: Any,
+    source: str,
+) -> dict[str, Any]:
+    arr = np.asarray(observation)
+    observation_shape = tuple(int(x) for x in tuple(arr.shape))
+    expected_feature_count = int(observation_contract.get("feature_count") or 0)
+    actual_feature_count = int(observation_shape[-1]) if len(observation_shape) >= 1 else None
+    status = "ok" if expected_feature_count > 0 and actual_feature_count == expected_feature_count else "mismatch"
+    diag = {
+        "stage": str(stage),
+        "source": str(source),
+        "status": str(status),
+        "expected_feature_count": int(expected_feature_count),
+        "actual_feature_count": int(actual_feature_count) if actual_feature_count is not None else None,
+        "actual_observation_shape": list(observation_shape),
+    }
+    if str(status) != "ok":
+        raise RuntimeError(
+            "observation_contract_vector_mismatch:"
+            f"stage={stage}:"
+            f"expected_feature_count={expected_feature_count}:"
+            f"actual_observation_shape={observation_shape}"
+        )
+    return diag
 
 
 def _build_incumbent_registry_path(runtime_dir: Path) -> Path:
@@ -2076,6 +2190,12 @@ def _build_learning_fields_shadow_artifact(
             )
         if obs is None:
             continue
+        _assert_observation_vector_matches_contract(
+            stage=f"learning_fields_shadow:{str(symbol)}",
+            observation_contract=observation_contract,
+            observation=obs,
+            source="shadow_observation_builder",
+        )
         action, _ = model.predict(obs, deterministic=True)
         if env_family_effective == _SEAT_ENV_FAMILY_ID:
             if action_space_family_effective == _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID:
@@ -4691,7 +4811,7 @@ def run_scheduled_trader_rl_training_job(
     window_size = _safe_int(meta.get("window_size"), 30)
     # 最小所需行数：至少覆盖 ma60 + window_size。缺失时 fallback 会扩窗到该行数（见 _load_ohlcv_df）。
     min_rows_required = _safe_int(meta.get("min_rows_required"), max(int(window_size) + 2, 70))
-    eval_episodes = _safe_int(meta.get("eval_episodes"), 6)
+    eval_episodes = _safe_int(meta.get("eval_episodes"), 15)
     initial_balance = _safe_float(meta.get("initial_balance"), 100000.0)
     device = str(meta.get("device") or "cpu")
     meta.setdefault("schedule_mode", "formal")
@@ -4729,13 +4849,12 @@ def run_scheduled_trader_rl_training_job(
     # Persist the effective fundamental toggle into metadata for replayability (facts-only).
     meta.setdefault(
         "fundamental",
-        {
-            "enabled_requested": bool(enable_fundamental_requested),
-            "enabled_effective": bool(enable_fundamental),
-            "disabled_reason": fundamental_disabled_reason,
-            "mode": str(fundamental_resolution_mode or "disabled_by_request"),
-            "mainline_policy": "default_off_legacy_opt_in",
-        },
+        _build_fundamental_runtime_metadata(
+            enabled_requested=bool(enable_fundamental_requested),
+            enabled_effective=bool(enable_fundamental),
+            disabled_reason=fundamental_disabled_reason,
+            resolution_mode=fundamental_resolution_mode,
+        ),
     )
 
     # ── Sector features (SSOT: ths_member + ths_daily) ──
@@ -6026,6 +6145,11 @@ def run_scheduled_trader_rl_training_job(
     meta["seat_symbol_count_effective"] = int(observation_contract.get("seat_symbol_count") or seat_symbol_count)
     meta["seat_target_position_buckets_effective"] = list(observation_contract.get("seat_target_position_buckets") or [])
     meta["seat_target_bucket_count_effective"] = int(observation_contract.get("seat_target_bucket_count") or 0)
+    meta["observation_runtime_consistency"] = {
+        "status": "pending",
+        "failure_reason": None,
+        "entries": [],
+    }
     action_space_identity = _build_action_space_identity(
         env_family=str(observation_contract.get("env_family") or env_family),
         action_space_family=str(action_space_family),
@@ -6316,6 +6440,7 @@ def run_scheduled_trader_rl_training_job(
             enable_cyq_features=bool(enable_cyq_features),
             enable_market_env_features=bool(enable_market_env_features),
             enable_market_env_probe_features=bool(enable_market_env_probe_features),
+            enable_stock_behavior_features=bool(enable_stock_behavior_features),
             fundamental_analyzer=fundamental_analyzer,
             fundamental_config=fundamental_config,
             reward_mode=reward_mode_eff,
@@ -6325,6 +6450,17 @@ def run_scheduled_trader_rl_training_job(
             target_position_buckets=list(seat_target_position_buckets_eff),
             state_standardization_mode=state_std_eff,
         )
+        env1_consistency = _assert_env_matches_observation_contract(
+            stage="stage1_train_env",
+            observation_contract=observation_contract,
+            env=env1,
+        )
+        observation_runtime_consistency = meta.setdefault(
+            "observation_runtime_consistency",
+            {"status": "pending", "failure_reason": None, "entries": []},
+        )
+        observation_runtime_consistency.setdefault("entries", []).append(dict(env1_consistency))
+        observation_runtime_consistency["status"] = "ok"
         model: BaseAlgorithm | None = None
 
         warm_start: dict[str, Any] = {
@@ -6495,6 +6631,7 @@ def run_scheduled_trader_rl_training_job(
             enable_cyq_features=bool(enable_cyq_features),
             enable_market_env_features=bool(enable_market_env_features),
             enable_market_env_probe_features=bool(enable_market_env_probe_features),
+            enable_stock_behavior_features=bool(enable_stock_behavior_features),
             fundamental_analyzer=fundamental_analyzer,
             fundamental_config=fundamental_config,
             reward_mode=reward_mode_eff,
@@ -6504,6 +6641,17 @@ def run_scheduled_trader_rl_training_job(
             target_position_buckets=list(seat_target_position_buckets_eff),
             state_standardization_mode=state_std_eff,
         )
+        env2_consistency = _assert_env_matches_observation_contract(
+            stage="stage2_train_env",
+            observation_contract=observation_contract,
+            env=env2,
+        )
+        observation_runtime_consistency = meta.setdefault(
+            "observation_runtime_consistency",
+            {"status": "pending", "failure_reason": None, "entries": []},
+        )
+        observation_runtime_consistency.setdefault("entries", []).append(dict(env2_consistency))
+        observation_runtime_consistency["status"] = "ok"
         model.set_env(env2)
         _best_effort_write_progress({"status": "running", "stage": "stage2", "updated_at_utc": _utc_now_iso()})
         stage2_started = time.perf_counter()
@@ -6537,6 +6685,7 @@ def run_scheduled_trader_rl_training_job(
                 enable_cyq_features=bool(enable_cyq_features),
                 enable_market_env_features=bool(enable_market_env_features),
                 enable_market_env_probe_features=bool(enable_market_env_probe_features),
+                enable_stock_behavior_features=bool(enable_stock_behavior_features),
                 fundamental_analyzer=fundamental_analyzer,
                 fundamental_config=fundamental_config,
                 reward_mode=reward_mode_eff,
@@ -6546,6 +6695,17 @@ def run_scheduled_trader_rl_training_job(
                 target_position_buckets=list(seat_target_position_buckets_eff),
                 state_standardization_mode=state_std_eff,
             )
+            env_eval_consistency = _assert_env_matches_observation_contract(
+                stage="eval_env",
+                observation_contract=observation_contract,
+                env=env_eval,
+            )
+            observation_runtime_consistency = meta.setdefault(
+                "observation_runtime_consistency",
+                {"status": "pending", "failure_reason": None, "entries": []},
+            )
+            observation_runtime_consistency.setdefault("entries", []).append(dict(env_eval_consistency))
+            observation_runtime_consistency["status"] = "ok"
             metrics_list: list[dict[str, Any]] = []
             # Facts-only diagnostics: action distribution and a "hold collapse" hint.
             # This does NOT change training semantics; it only helps answer "是不是全 HOLD 导致收益全 0".
@@ -7549,6 +7709,13 @@ def run_scheduled_trader_rl_training_job(
             shadow_started,
             status=str((learning_fields_shadow_summary or {}).get("status") or "unknown"),
         )
+        if str((learning_fields_shadow_summary or {}).get("status") or "") == "error":
+            meta["learning_fields_shadow"] = dict(learning_fields_shadow_summary or {})
+            manifest.metadata = dict(meta)
+            raise RuntimeError(
+                "learning_fields_shadow_build_failed:"
+                f"{str((learning_fields_shadow_summary or {}).get('error') or 'unknown_error')}"
+            )
 
         manifest.status = "completed"
         manifest.finished_at_utc = _utc_now_iso()
@@ -7573,6 +7740,10 @@ def run_scheduled_trader_rl_training_job(
         _record_timing("total_runtime", run_total_started)
         manifest.metadata["learned_fields_artifact_path"] = str(learning_fields_shadow_path.as_posix())
         manifest.metadata["learning_fields_shadow"] = dict(learning_fields_shadow_summary or {})
+        observation_runtime_consistency = manifest.metadata.get("observation_runtime_consistency")
+        if isinstance(observation_runtime_consistency, dict):
+            observation_runtime_consistency["status"] = "ok"
+            observation_runtime_consistency["failure_reason"] = None
         manifest.metadata["training_mode"] = str(training_mode)
         manifest.metadata["parent_artifact_id"] = str(parent_artifact_id or "")
         manifest.metadata["parent_trader_type"] = str(parent_trader_type or "")
@@ -7786,11 +7957,19 @@ def run_scheduled_trader_rl_training_job(
         }
 
     except Exception as exc:
+        observation_runtime_consistency = meta.setdefault(
+            "observation_runtime_consistency",
+            {"status": "pending", "failure_reason": None, "entries": []},
+        )
+        if isinstance(observation_runtime_consistency, dict):
+            observation_runtime_consistency["status"] = "failed"
+            observation_runtime_consistency["failure_reason"] = str(exc)
         runtime_timing["failed_at_utc"] = _utc_now_iso()
         _record_timing("total_runtime", run_total_started)
         manifest.status = "failed"
         manifest.finished_at_utc = _utc_now_iso()
         manifest.error = str(exc)
+        manifest.metadata = dict(meta)
         (run_dir / "manifest.json").write_text(
             json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",

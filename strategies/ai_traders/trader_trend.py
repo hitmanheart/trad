@@ -25,7 +25,8 @@ class TraderTrend:
     边界说明：
     - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)`；
     - 本类不承担正式 scheduler / CLI 训练入口职责；
-    - `TrendTrader` 仅是历史兼容别名，不代表第二套正式 runtime。
+    - `TrendTrader` 仅是历史兼容别名，不代表第二套正式 runtime；
+    - `training_entry_boundary / formal_training_entrypoint` 仅为状态留痕字段，不代表这里仍承担正式训练主链。
     """
 
     def __init__(self, config: dict[str, Any] | None = None):

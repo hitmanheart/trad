@@ -11,14 +11,25 @@
 - 做完如何判断有没有用（验收）：训练完成后看 `manifest.json` 的 `training_mode / shadow_reset_policy / training_budget_effective / curriculum_window_plan / promotion_decision`，要能一眼回答“这轮是怎么训练的、为什么这样训练、有没有替换冠军”。
 - 当前补充纪律：`stable / trend / opportunistic / explorer` 的常规 formal / 高预算主线，都不再允许自动进入 `shadow_reset_candidate`；若真要做 reset，只能显式发起专项诊断工具。`stable` 还额外要求 `allow_stable_shadow_reset=true`。
 
-## 1. 当前正式训练模式（常规正式主线只认前 2 种）
+## 1. 当前正式训练模式（常规正式主线只认“续训”或“scratch 等价冷启动”）
 
 - `scratch`
-  - 人话：从零训练。
+  - 人话：这轮没有沿兼容 incumbent 继续学，按冷启动口径开新 run。
   - 何时出现：
     - 当前没有可用 incumbent（当前冠军模型）；
     - 当前冠军和这轮训练签名不兼容；
     - 续训加载失败后显式回退。
+  - 补充提醒：
+    - 它更接近“scratch 等价语义”，不是字面意义上的“仓库里从来没有旧模型”。
+    - 人话：可能只是这轮找不到能直接接着学的兼容冠军，所以训练 runtime 只能按冷启动处理。
+
+- `scratch_no_continue`
+  - 人话：也是冷启动语义，但会额外明确留痕“这轮没有尝试继续沿 incumbent 续训”。
+  - 何时出现：
+    - 调度或实验口径明确关闭 continue；
+    - 本轮要刻意做“不续冠军”的对照。
+  - 当前验收口径：
+    - 正式读板时应与 `scratch` 一起理解成“scratch 等价冷启动”，而不是分裂成第二套训练主链。
 
 - `self_bootstrap_continue`
   - 人话：站在自己历史最佳模型上继续学。
@@ -32,12 +43,12 @@
 
 - 第 1 步：先读 `runtime_data/trader_rl_incumbent_registry.json`
 - 第 2 步：如果 registry 没有兼容 incumbent，再从历史 artifact 中兜底挑一个合格旧冠军
-- 第 3 步：如果历史兼容冠军也没有，就显式走 `scratch`
+- 第 3 步：如果历史兼容冠军也没有，就显式走 `scratch` / `scratch_no_continue`
 
 - 人话：
   - 先认“上轮正式冠军”；
   - 没冠军再去历史里找；
-  - 历史正式冠军也没有时，就老老实实从零学；
+  - 历史正式冠军也没有时，就按 scratch 等价冷启动去学；
   - 禁止静默假装自己在续训。
 
 ## 3. 什么时候允许触发 shadow reset
@@ -106,10 +117,18 @@
 - 训练清单：`runtime_data/training_runs/<run_id>/manifest.json`
 - 冠军登记：`runtime_data/trader_rl_incumbent_registry.json`
 - 训练历史：`runtime_data/training_history.json`
+- 正式训练 runtime：`zservices/training/rl_training_runtime.py`
+- 外壳入口：
+  - `tools/run_rl_training_from_schedule.py`
+  - `tools/run_rl_high_budget_training.py`
+
+- 人话：
+  - 真正决定“这轮是不是续训、是不是冷启动、冠军怎么登记”的，是 `rl_training_runtime.py`。
+  - `tools/` 里的命令更像正式编排外壳，不应被误读成第二套训练业务实现。
 
 - 正式读取顺序（当前口径）
-  - `trader_rl_incumbent_registry.json` → 历史兼容兜底 `find_best_incumbent_model(...)` → 无兼容冠军则显式 `scratch`
-  - 人话：先认正式冠军；没有正式冠军时，再去找历史兼容冠军；再找不到就从零训练，并把首轮成功结果直接写成正式冠军。
+  - `trader_rl_incumbent_registry.json` → 历史兼容兜底 `find_best_incumbent_model(...)` → 无兼容冠军则显式 `scratch` / `scratch_no_continue`
+  - 人话：先认正式冠军；没有正式冠军时，再去找历史兼容冠军；再找不到就按 scratch 等价冷启动训练，并把首轮成功结果直接写成正式冠军。
 
 - 本轮最该看的字段：
   - `metadata.training_mode`
@@ -131,7 +150,7 @@
   - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_training_from_schedule.py --as-of-date 2026-03-01"`
 
 - 显式 `shadow reset` 诊断：
-  - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_shadow_reset_diagnostic.py --trader-type trend --observation-schema-version d1_observation_v7_behavior5_market4"`
+  - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_shadow_reset_diagnostic.py --trader-type trend --observation-schema-version d1_observation_v5"`
 
 - 看训练进度（一行）：
   - `docker compose exec -T scheduler sh -lc "python tools/show_rl_training_progress.py"`
@@ -167,6 +186,7 @@
 - 为什么会从零：
   - 看 `metadata.self_bootstrap.disabled_reason`
   - 或 `metadata.shadow_reset_policy.reasons`
+  - 若 `metadata.training_mode` 是 `scratch_no_continue`，也按“scratch 等价冷启动”解读
 
 - 为什么这轮会不会继续冷启动：
   - 先看 `metrics.compare.promotion_decision.decision`

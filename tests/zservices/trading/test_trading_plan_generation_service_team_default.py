@@ -67,7 +67,7 @@ def test_load_team_phase25_verify_summary_combines_shadow_offline_and_promotion(
                     "stable": {
                         "ready_run_count": 2,
                         "blocked_run_count": 1,
-                        "latest": {"symbol_count": 20, "eval_action_profile": {"episodes_total": 6}},
+                        "latest": {"symbol_count": 20, "eval_action_profile": {"episodes_total": 15}},
                         "business_acceptance_summary": {
                             "facts_only": True,
                             "stage": "shadow_target_position_only",
@@ -78,7 +78,7 @@ def test_load_team_phase25_verify_summary_combines_shadow_offline_and_promotion(
                     "trend": {
                         "ready_run_count": 2,
                         "blocked_run_count": 0,
-                        "latest": {"symbol_count": 20, "eval_action_profile": {"episodes_total": 6}},
+                        "latest": {"symbol_count": 20, "eval_action_profile": {"episodes_total": 15}},
                         "business_acceptance_summary": {
                             "facts_only": True,
                             "stage": "shadow_sell_path_observed",
@@ -422,7 +422,7 @@ def test_summarize_training_evidence_surfaces_bucket_contract_identity(tmp_path:
                     "quality_gate": {"passed": True, "reasons": []},
                     "evidence_gate": {"passed": True},
                     "eval": {
-                        "episodes": 6,
+                        "episodes": 15,
                         "episode_metrics": [{}],
                         "action_diagnostics": {
                             "bucket_action_usage": {

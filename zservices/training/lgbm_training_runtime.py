@@ -1695,7 +1695,7 @@ def _train_lgbm_ranker_models_from_selection_history(
     # then encode per-day (group) into small integer bins [0..4] (facts-only encoding).
     target_encoding = "per_group_quantile_0_4"
 
-    # 近似 embargo（按 group 数做薄保护；更严格的 purged split/embargo 口径见 `MY/fix-xuangu-2-archived-20260217.md` 的 K7 说明）
+    # 近似 embargo（按 group 数做薄保护；更严格的 purged split/embargo 口径见 `my/fix-xuangu-2-archived-20260217.md` 的 K7 说明）
     embargo_groups = int(entry_delay_days + horizon_days)
 
     cutoff = date.today() - timedelta(days=int(window_days))
