@@ -7,19 +7,19 @@ import pandas as pd
 import pytest
 
 
-def _make_flat_ohlcv_df(n: int = 120, price: float = 100.0) -> pd.DataFrame:
+def _make_flat_ohlcv_df(n: int = 120, price: float = 100.0, symbol: str | None = None) -> pd.DataFrame:
     idx = pd.date_range("2026-01-01", periods=int(n), freq="D")
     base = np.full(int(n), float(price), dtype=float)
-    df = pd.DataFrame(
-        {
-            "open": base,
-            "high": base,
-            "low": base,
-            "close": base,
-            "volume": np.full(int(n), 1_000_000.0, dtype=float),
-        },
-        index=idx,
-    )
+    payload: dict[str, Any] = {
+        "open": base,
+        "high": base,
+        "low": base,
+        "close": base,
+        "volume": np.full(int(n), 1_000_000.0, dtype=float),
+    }
+    if symbol:
+        payload["symbol"] = [str(symbol)] * int(n)
+    df = pd.DataFrame(payload, index=idx)
     df.index.name = "date"
     return df
 
@@ -91,6 +91,35 @@ def test_invalid_reward_mode_raises_error() -> None:
             reward_mode="mystery_reward",
             state_standardization_mode="window",
         )
+
+
+def test_log_return_net_fee_reward_subtracts_rate_only_fee() -> None:
+    """费后奖励语义：成交后应显式扣费，而不是只在报告里估算。"""
+
+    from strategies.ai_traders.trader_stable import TradingEnv
+
+    df = _make_flat_ohlcv_df(price=100.0, symbol="000001.SZ")
+    env = TradingEnv(
+        data=df,
+        window_size=30,
+        initial_balance=100000.0,
+        trader_id="stable_rl_trainer",
+        enable_fundamental=False,
+        fundamental_analyzer=None,
+        reward_mode="log_return_net_fee",
+        turnover_penalty_coef=0.0,
+        invalid_action_penalty=0.0,
+        state_standardization_mode="window",
+    )
+    _obs, _info = env.reset(seed=0)
+    env.risk_params.update({"max_position_size": 0.8, "buy_step_ratio": 0.2})
+    _obs2, reward, _done, _trunc, info2 = env.step(1)
+
+    assert bool((info2.get("trade") or {}).get("executed")) is True
+    assert str(info2.get("fee_reward_model") or "") == "rate_only_min0"
+    assert abs(float(info2.get("estimated_fee_value") or 0.0) - 2.4) < 1e-9
+    assert abs(float(info2.get("estimated_fee_ratio") or 0.0) - (2.4 / 100000.0)) < 1e-12
+    assert abs(float(reward) - (-(2.4 / 100000.0))) < 1e-12
 
 
 def test_log_return_reward_is_zero_when_portfolio_value_unchanged() -> None:

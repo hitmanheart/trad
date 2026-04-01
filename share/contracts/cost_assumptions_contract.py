@@ -26,6 +26,16 @@ class EnvCostProxySnapshot(TypedDict):
     notes: str
 
 
+class AShareRateOnlyFeeAssumptions(TypedDict):
+    """A股 rate-only 成本假设（不含最低佣金）。"""
+
+    model_name: Literal["rate_only_min0"]
+    commission: float
+    stamp_duty_rate: float
+    transfer_fee_rate: float
+    min_commission: float
+
+
 def build_env_cost_proxy_snapshot(
     *,
     reward_mode_effective: str,
@@ -56,3 +66,44 @@ def build_env_cost_proxy_snapshot(
         "slippage_model_enabled": False,
         "notes": str(notes),
     }
+
+
+def build_a_share_rate_only_fee_assumptions() -> AShareRateOnlyFeeAssumptions:
+    """构造训练域 fee-aware reward 的默认费率口径。"""
+
+    return {
+        "model_name": "rate_only_min0",
+        "commission": 0.00012,
+        "stamp_duty_rate": 0.001,
+        "transfer_fee_rate": 0.00002,
+        "min_commission": 0.0,
+    }
+
+
+def estimate_a_share_trade_fee_rate_only(
+    *,
+    symbol: str,
+    side: str,
+    trade_value: float,
+    assumptions: AShareRateOnlyFeeAssumptions | None = None,
+) -> float:
+    """按 A 股 rate-only 口径估算单笔费用。
+
+    规则：
+    - 佣金：买卖双边收取；
+    - 印花税：仅卖出收取；
+    - 过户费：仅沪市收取；
+    - 最低佣金固定为 0，避免当前 fractional shares 训练环境被额外放大。
+    """
+
+    ass = assumptions or build_a_share_rate_only_fee_assumptions()
+    value = float(max(0.0, float(trade_value or 0.0)))
+    if value <= 0.0:
+        return 0.0
+
+    symbol_up = str(symbol or "").upper()
+    side_low = str(side or "").strip().lower()
+    commission = float(value * float(ass["commission"]))
+    stamp_duty = float(value * float(ass["stamp_duty_rate"])) if side_low == "sell" else 0.0
+    transfer_fee = float(value * float(ass["transfer_fee_rate"])) if "SH" in symbol_up else 0.0
+    return float(round(commission + stamp_duty + transfer_fee, 4))

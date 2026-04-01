@@ -424,23 +424,23 @@ def test_runtime_fundamental_summary_surfaces_optional_historical_boundary() -> 
         "fundamental": {
             "enabled_requested": True,
             "enabled_effective": False,
-            "mode": "legacy_runtime_init_failed",
+            "mode": "legacy_runtime_auto_init_disabled",
             "compatibility_boundary": "historical_optional_only",
             "formal_mainline_dependency": "not_required",
-            "analyzer_source": "historical_runtime_init_failed",
+            "analyzer_source": "historical_runtime_auto_init_disabled",
         }
     }
 
     batch_summary = build_batch_fundamental_runtime_summary(meta)
     handoff_summary = build_handoff_fundamental_runtime_summary(meta)
 
-    assert "mode=legacy_runtime_init_failed" in batch_summary
+    assert "mode=legacy_runtime_auto_init_disabled" in batch_summary
     assert "boundary=historical_optional_only" in batch_summary
     assert "dep=not_required" in batch_summary
-    assert "src=historical_runtime_init_failed" in batch_summary
+    assert "src=historical_runtime_auto_init_disabled" in batch_summary
     assert "req=1" in handoff_summary
     assert "eff=0" in handoff_summary
-    assert "mode=legacy_runtime_init_failed" in handoff_summary
+    assert "mode=legacy_runtime_auto_init_disabled" in handoff_summary
 
 
 def json_dumps(payload: dict) -> str:

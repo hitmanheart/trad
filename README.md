@@ -35,11 +35,11 @@
     - `LGBM` 自动晋级主门禁口径：优先看最近 `8` 周上下文；跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须给出 UI 告知。人话：重点是让模型跟上当下市场，而不是被很长历史窗口绑死。
     - `LGBM` 正式训练 runner：当前默认用 `scheduler`；推荐命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/train_stock_selection_lgbm_ranker_ssot_p0.py --as-of-date <YYYY-MM-DD>"`。人话：这条训练主链会先补 `stock_behavior` 派生文件，当前需要一个“既有 `lightgbm`、又能写派生层”的容器。
     - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`基础冻结=d1_observation_v4`、`当前正式=d1_observation_v5`、`缺陷历史 probe=d1_observation_v6_market4_probe`、`历史实验=d1_observation_v7_behavior5_market4`
-    - `RL` 当前正式奖励口径：`reward_mode=log_return`；`legacy_sharpe_like` 仅保留给显式历史对照，不再作为缺省/兜底值。人话：以后漏传 `reward_mode`，也必须默认按当前正式赚钱口径训练，不能悄悄回旧奖励函数。
+    - `RL` 当前正式默认奖励口径：`reward_mode=log_return`；`legacy_sharpe_like` 仅保留给显式历史对照；`log_return_net_fee` 已接入为 reward candidate（人话：训练时会显式扣 rate-only 手续费），但只允许走 `reward_candidate/regression`，不能直接冒充 baseline 默认口径。
     - `RL` 当前基本面边界：正式主链**不通过** `FundamentalAnalyzer` 接入基本面；旧 `StableTrader / role_training` 历史残留壳已完成收口/退役，不代表当前正式夜跑口径。人话：以后不要再把旧基本面骨架误当成现在正式 RL 默认输入链。
     - `ValuationDeviationDetector` 当前边界：主计算只依赖调用方显式提供的 `valuation_data / fund_flow_data`，不把 `FundamentalAnalyzer` 当行为必需；`StableTrader` 只有在显式注入 detector 时，才会在历史残留路径追加 `valuation_deviation_score`。人话：估值偏差这条支路现在更像“拿现成估值数据做判断”，不是“必须先拉起旧基本面大模块”。
-    - `RL runtime metadata.fundamental` 当前边界：`mode` 字段里的 `legacy_*` 只是历史命名兼容，不代表正式训练主链默认依赖旧 analyzer；真实判断应同时看 `enabled_requested / enabled_effective / compatibility_boundary / formal_mainline_dependency`。人话：以后看到 manifest 里写了 `legacy_injected_analyzer`，不要慌，这更像“这次有人手动打开了历史兼容开关”，不是“系统平时就靠它赚钱”。
-    - `RL` 当前训练入口边界：正式 scheduler / CLI 训练入口仍只有 `zservices/training/rl_training_runtime.py`；`StableTrader.prepare_data / create_environment / train_model` 只算历史残留训练壳。人话：以后不要看见 trader 类里还有训练方法，就误以为它还是正式夜跑入口。
+    - `RL runtime metadata.fundamental` 当前边界：`mode` 字段里的 `legacy_*` 只是历史命名兼容，不代表正式训练主链默认依赖旧 analyzer；真实判断应同时看 `enabled_requested / enabled_effective / compatibility_boundary / formal_mainline_dependency`。另外，runtime 已不再根据 `fundamental_config` 自动初始化旧 analyzer；若没有显式注入旧 analyzer，就按关闭处理并留痕。人话：以后看到 manifest 里写了 `legacy_injected_analyzer`，不要慌，这更像“这次有人手动打开了历史兼容开关”，不是“系统平时就靠它赚钱”。
+    - `RL` 当前训练入口边界：正式 scheduler / CLI 训练入口仍只有 `zservices/training/rl_training_runtime.py`；`StableTrader.prepare_data / create_environment / train_model` 只算历史残留训练壳。并且 `StableTrader.create_environment(...)` 若启用基本面，也固定优先本地 `daily_basic` service，不再向历史环境透传 injected analyzer。人话：以后不要看见 trader 类里还有训练方法，就误以为它还是正式夜跑入口。
     - `BaseEnvTrader.coordinate_training(...)` 当前也只算历史残留协调壳；不得被当成正式 scheduler / CLI 训练入口。人话：基类里这个“统一训练协调”名字看起来很像正式入口，但现在它只是待清理旧壳，真正赚钱夜跑还是只认 runtime。
     - `Trend / Opportunistic / Explorer` 当前统一边界：正式生产职责只认 `generate_signals(...) + generate_learning_fields(...)`；若仍保留 `prepare_data / create_environment / train_model / train / predict / generate_trading_signals` 等旧方法或别名，一律只视为历史残留壳，不得重新接回正式 scheduler / CLI 训练入口。人话：这 3 个 trader 现在真正对外赚钱的职责，是“给信号、给学习字段”；类里剩余的旧训练/旧别名不具当前业务价值，只是待后续清零的历史遗留。
     - `MOE` 当前历史残留特征壳基本面边界：`strategies/moe/feature_builder.py` 若启用基本面，只允许读取本地 `daily_basic` 共享服务；不得再隐式初始化 `FundamentalAnalyzer`。人话：这条残留特征壳现在最多只能吃本地日频基本面快照，不能又偷偷拉起旧分析器，避免把已退役的旧链重新接回去。
@@ -650,7 +650,7 @@
     - RL 训练（默认启用板块特征）
       - 入口：`zservices/training/rl_training_runtime.py`（当前正式主语义优先看 `observation_schema_version=d1_observation_v5`，`observation_profile` 仅保留兼容别名；训练前把 `sector_* / cyq_* / market_environment_code*` 合并进 OHLCV，并把覆盖率写入 run manifest）
       - 自 `2026-04-01` 起，RL observation 版本锚点固定为“五层看法”：`历史兼容=d1_observation_v3`，`基础冻结=d1_observation_v4`，`当前正式=d1_observation_v5`，`缺陷历史 probe=d1_observation_v6_market4_probe`，`历史实验=d1_observation_v7_behavior5_market4`。人话：以后先分清“老 run 是不是历史 v3”“是不是基础冻结 v4”“是不是当前正式 v5”“是不是误用了缺陷版 v6”“是不是只用于回放对照的 v7”，避免把不同输入结果混读成同一能力。
-      - 自 `2026-03-30` 起，RL 训练默认 `reward_mode` 写死为 `log_return`；只有显式传 `legacy_sharpe_like` 才允许走历史奖励，对未知 `reward_mode` 必须直接阻断，不能静默回退。人话：以后训练奖励口径要么是正式赚钱口径，要么是你明确要求做历史对照，不能因为少写参数就练偏。
+      - 自 `2026-03-30` 起，RL 训练默认 `reward_mode` 写死为 `log_return`；`legacy_sharpe_like` 只允许显式历史对照；自 `2026-04-01` 起，`log_return_net_fee` 允许作为 fee-aware reward candidate 接入 regression，但仍不是 baseline 默认。人话：以后训练奖励口径要么是正式默认口径，要么是你明确要求做历史对照/费用候选，不能因为少写参数就练偏。
       - 自 `2026-03-15` 起，正式训练配置与调度任务只要求显式声明 `observation_schema_version`；如果历史配置还只写了 `observation_profile`，统一在训练入口折算成 `observation_schema_version`，`observation_profile` 只在运行时 manifest 里回填兼容留痕。人话：以后正式入口只认一个内部版本号，老字段不再到处重复写，避免同一轮训练看起来像有两套输入名字。
       - Env：`strategies/ai_traders/trader_stable.py`（`TradingEnv(enable_sector_features=true / enable_cyq_features=true / enable_market_env_features=true)` 时 observation 会追加 `sector_* / cyq_* / market_environment_code / market_env_confidence / market_risk_level_code / market_trend_direction_code / market_trend_strength / market_volatility_state_code`；其中 `sector_*` 当前已包含“股票关联板块事实 7 个 + 全市场板块 summary facts 7 个”。同时会追加组合/风险预算特征：`has_position/position_ratio/cash_ratio/max_position_size/position_room_ratio`（人话：是否持仓/仓位占比/现金占比/仓位上限/距离上限还剩多少空间），避免 RL 在空仓状态下刷无效 SELL、在满仓状态下刷无效 BUY；Env 内不读盘/下载）
       - 自 `2026-03-15` 起，正式训练配置还会显式写出 `env_family=seat_portfolio_v1` 与 `seat_symbol_count=8`。人话：D1-1 第一版训练不再是“每轮只练 1 只票”，而是“同一个席位里同时看 8 只候选票，再统一学怎么调仓”。
@@ -959,7 +959,7 @@
           - 我们想做什么（目标）：用 1 条命令跑 smoke+formal，并把关键指标（prof/net0/net5/成交）对比 baseline，避免靠感觉。
           - 为什么要做（贴近炒股赚钱）：奖励函数/成本口径一漂移，回测可能虚高；回归验收能尽早发现“手续费吃掉收益/不交易塌缩”。
           - 做完如何判断有没有用（可执行验收）：stdout 出现 `[REGRESSION]` 行，且生成稳定指针 `runtime_data/tmp/rl_reward_regression_last.json`。
-          - 正式纪律：若某条训练计划显式标记 `optimization_lane=reward_candidate`，真实执行时必须用 `--mode regression`；不能直接把 reward 改动当普通 `formal/smoke` 跑。例外说明：当前已正式并入 baseline 的“风险响应弱引导（`risk_pressure_reward_scale<=0.25`）”不再属于 reward_candidate。人话：新的奖励改动还是先走证据链，但这条已经确认进入正式默认口径，不需要再记两套训练脑子。
+          - 正式纪律：若某条训练计划显式标记 `optimization_lane=reward_candidate`，真实执行时必须用 `--mode regression`；不能直接把 reward 改动当普通 `formal/smoke` 跑。当前 `log_return_net_fee` 也属于这类候选；例外说明：当前已正式并入 baseline 的“风险响应弱引导（`risk_pressure_reward_scale<=0.25`）”不再属于 reward_candidate。人话：新的奖励改动还是先走证据链，不能直接偷偷替换默认训练。
           - 当前已放弃 / 不再优先的 reward 候选登记：先看 `fix-rl-4.md` 的 `P4-5`；若后续阶段文档迁移，以 `docs/architecture/PROJECT_CONTRACTS.md` 指向的新位置为准。
           - 什么时候才值得把 reward 抬成更高优先级：先看 `fix-rl-4.md` 的 `P4-4`；只有当学法侧新增价值已变弱，或正式证据持续显示“短亏长赚被压制 / 大亏控制不足”时，才值得往前提。
           - 推荐用法（固定日期，避免 baseline 失真）：

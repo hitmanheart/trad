@@ -919,6 +919,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - 兼容期规则（强约束）
           - `enable_fundamental / enable_sector_features / enable_cyq_features / enable_market_env_features` 暂时仍允许保留，但只作为测试/沙盒兼容字段。
           - 训练 manifest 中的 `metadata.fundamental.mode` 若出现 `legacy_*`，只允许解释为“历史命名兼容下的可选留痕”；不得把它误读成“正式训练主链默认依赖旧 analyzer”。
+          - 正式训练 runtime 不再根据 `fundamental_config` 自动初始化旧 analyzer；若未显式注入旧 analyzer，则应按关闭处理并在 metadata 中留痕，避免后续误把历史兼容开关看成正式主链默认能力。
           - 如需判断正式主链是否真的依赖旧 analyzer，必须同时看 `metadata.fundamental.enabled_requested / enabled_effective / compatibility_boundary / formal_mainline_dependency`。
           - 正式训练入口、CLI、`config/training_schedule.json` 必须优先声明 `observation_schema_version`；`observation_profile` 仅作兼容别名，不得再把这三个布尔开关当成正式主语义。
           - 正式配置文件与调度任务 metadata 不再要求重复写 `observation_profile`；若历史配置仍只提供旧字段，统一由训练入口折算成 `observation_schema_version`，禁止在多个入口各自补一遍别名。
@@ -1015,6 +1016,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
             - 市场阶段奖励、选股提示奖励、显式仓位建议奖励。
             - 直接把 `win_rate / sharpe / max_drawdown` 这类整段统计指标硬塞进单步奖励。
           - `市场阶段/行情环境` 的正式归属是 observation，不是 reward。人话：让模型看见现在是顺风还是逆风，但不要系统直接告诉它“顺风就该加仓”。
+          - 自 `2026-04-01` 起，`log_return_net_fee` 允许作为 reward candidate：它在 `log_return` 基础上显式扣除逐步 `rate_only_min0` 费用（佣金 + 卖出印花税 + 沪市过户费，不含最低佣金），用于让训练更早感受到真实成本；但它仍不是 baseline 默认口径。
           - 若未来新增 reward 候选，必须同步补 4 件事：`PROJECT_CONTRACTS.md` 长期边界、阶段实施文档状态、training runtime 留痕、Docker 正式回归验证；缺任一项都视为未正式接入。
           - 若某个训练条目显式标记为 `optimization_lane=reward_candidate`，真实执行时必须走 `tools/run_rl_training_from_schedule.py --mode regression`；禁止直接用 `smoke/formal` 把 reward 变更当普通训练跑掉。`dry-run` 只做计划预览，可例外。例外说明：当前已经正式纳入 baseline 的 `risk_pressure_reward_scale<=0.25` 不再按 reward_candidate 分流。人话：新的奖励点子还是要先过证据链，但这条“风险响应弱引导”已经是正式默认配置，不再拆第二训练口径。
           - 若某类 reward 候选已被明确判定为“设计边界不允许”或“现阶段不再优先”，必须继续写回当前 reward 登记表（当前是 `fix-rl-4.md / P4-5`，后续若文档迁移则迁到 successor 文档），避免后面换人后重复踩坑。人话：不是聊过就算记住，必须落到可查表的位置。
@@ -1246,6 +1248,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 必须以“两级火箭”的思想落地二级火箭：先 broad（多股票泛化训练）→ 再 fine（按 trader 候选池/风格适配微调）。
       - 必须落盘可回放事实：run manifest/history + 模型产物指针 + 评估摘要（多 horizon 指标）。
       - `stable / trend / opportunistic / explorer` trader 类若仍保留历史 `prepare_data / create_environment / train_model / predict_action`，一律只视为历史残留训练壳；不得再把这些方法当正式 scheduler / CLI 训练入口。
+      - `StableTrader.create_environment(...)` 若启用基本面增强，也固定优先本地 `daily_basic` 共享服务；不得再把 injected `FundamentalAnalyzer` 透传逻辑误读为正式训练 runtime 的 analyzer 接入口。
       - 人话：以后正式训练只认 runtime；trader 类里剩下的旧训练方法不具当前业务价值，只是待后续清零的历史遗留，不代表现在夜跑会走那里。
       - `strategies/ai_traders/ai_base_trader.py::BaseEnvTrader.coordinate_training(...)` 也只允许视为历史残留协调壳；禁止把它重新包装成正式 scheduler / CLI 训练入口。
       - `trend / opportunistic / explorer` 当前正式 runtime 职责固定为 `generate_signals(...)` 与 `generate_learning_fields(...)`；若类内仍保留 `train / predict / generate_trading_signals / prepare_data / create_environment / train_model` 等旧方法或别名，只允许作为历史遗留待清理，不得重新接回正式 scheduler / CLI / 冠军登记主链。

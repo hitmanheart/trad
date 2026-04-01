@@ -31,7 +31,11 @@ except Exception:  # pragma: no cover
     evaluate_policy = None  # type: ignore[assignment]
 
 import talib as ta
-from share.contracts.model_version_contracts import RL_REWARD_MODE_FORMAL, RL_REWARD_MODE_LEGACY
+from share.contracts.cost_assumptions_contract import (
+    build_a_share_rate_only_fee_assumptions,
+    estimate_a_share_trade_fee_rate_only,
+)
+from share.contracts.model_version_contracts import RL_REWARD_MODE_FORMAL, RL_REWARD_MODE_LEGACY, RL_REWARD_MODE_NET_FEE
 from share.interfaces import ICacheManager, INewsFeatureProvider
 from share.utils.daily_basic_fundamental_service import (
     LocalDailyBasicFundamentalService,
@@ -73,6 +77,8 @@ def _normalize_reward_mode(value: Any) -> str:
     low = raw.lower()
     if low in ("log_return", "logreturn", "a1"):
         return RL_REWARD_MODE_FORMAL
+    if low in ("log_return_net_fee", "logreturn_net_fee", "net_fee", "net_of_fee", "net-of-fee", "a2"):
+        return RL_REWARD_MODE_NET_FEE
     if low in ("legacy_sharpe_like", "legacy", "sharpe_like", "sharpe"):
         return RL_REWARD_MODE_LEGACY
     raise ValueError(f"unsupported_reward_mode:{raw}")
@@ -1095,7 +1101,7 @@ class TradingEnv(gym.Env if gym is not None else object):
         pv_curr = float(portfolio_value)
 
         mode = _normalize_reward_mode(self.reward_mode)
-        if mode == RL_REWARD_MODE_FORMAL:
+        if mode in (RL_REWARD_MODE_FORMAL, RL_REWARD_MODE_NET_FEE):
             eps = 1e-12
             base_reward = float(np.log(max(pv_curr, eps) / max(pv_prev, eps)))
         else:
@@ -1103,6 +1109,22 @@ class TradingEnv(gym.Env if gym is not None else object):
             daily_return = (pv_curr / (pv_prev if pv_prev != 0.0 else 1.0)) - 1.0
             volatility = float(np.std(self.performance_history)) if len(self.performance_history) > 1 else 0.0
             base_reward = float(daily_return / (volatility + 1e-6))
+
+        fee_reward_model = "disabled"
+        estimated_fee_value = 0.0
+        estimated_fee_ratio = 0.0
+        if mode == RL_REWARD_MODE_NET_FEE and pv_prev > 0.0:
+            fee_reward_model = "rate_only_min0"
+            if isinstance(trade, dict) and bool(trade.get("executed")):
+                estimated_fee_value = float(
+                    estimate_a_share_trade_fee_rate_only(
+                        symbol=str(self.symbol or ""),
+                        side=str(trade.get("action") or ""),
+                        trade_value=float(trade.get("value") or 0.0),
+                        assumptions=build_a_share_rate_only_fee_assumptions(),
+                    )
+                )
+            estimated_fee_ratio = float(estimated_fee_value / pv_prev)
 
         turnover_proxy = 1.0 if (isinstance(trade, dict) and bool(trade.get("executed"))) else 0.0
         # 无效动作（人话：点了买/卖，但被规则拦截没成交）给一个可控的小惩罚，避免模型刷“伪动作”。
@@ -1119,9 +1141,13 @@ class TradingEnv(gym.Env if gym is not None else object):
 
         reward = (
             float(base_reward)
+            - float(estimated_fee_ratio)
             - float(self.turnover_penalty_coef) * float(turnover_proxy)
             - float(self.invalid_action_penalty) * float(invalid_action_flag)
         )
+        info["estimated_fee_value"] = float(estimated_fee_value)
+        info["estimated_fee_ratio"] = float(estimated_fee_ratio)
+        info["fee_reward_model"] = str(fee_reward_model)
 
         # 添加基本面因素到奖励函数（如果启用）
         if self.enable_fundamental:
@@ -1786,7 +1812,9 @@ class StableTrader(BaseEnvTrader):
 
         说明：
         - 当前正式训练环境由 `rl_training_runtime.py` 构造；
-        - 这里仍保留只是因为历史残留尚未清零，不代表正式 scheduler 会走到这里。
+        - 这里仍保留只是因为历史残留尚未清零，不代表正式 scheduler 会走到这里；
+        - 当前 StableTrader 历史环境若启用基本面，也固定优先走本地 `daily_basic` 共享服务，
+          不再把手工注入的旧 `FundamentalAnalyzer` 继续透传给环境。
         """
         symbol = kwargs.get("symbol") or kwargs.get("stock_code")
         # 获取基本面分析配置
@@ -1796,10 +1824,15 @@ class StableTrader(BaseEnvTrader):
             0.15,
         )  # StableTrader默认权重0.15
 
+        if enable_fundamental and self.fundamental_analyzer is not None:
+            self.logger.info(
+                "StableTrader 历史环境检测到 injected analyzer；当前固定优先使用 local daily_basic service，不再透传旧 analyzer。"
+            )
+
         # 创建交易环境，传入基本面分析支持
-        # 兼容说明：
-        # - 这里仍透传 `fundamental_analyzer`，只为维持历史残留路径可回放；
+        # 边界说明：
         # - 当前正式 RL 主链不会经过 `StableTrader.create_environment(...)`；
+        # - StableTrader 历史环境若启用基本面，固定优先使用 local daily_basic service；
         # - 因此这里不能被误读为正式 runtime 的 analyzer 接入入口。
         env = TradingEnv(
             data=data,
@@ -1809,7 +1842,7 @@ class StableTrader(BaseEnvTrader):
             risk_manager=self.risk_manager,
             enable_fundamental=enable_fundamental,
             fundamental_service=self._local_daily_basic_fundamental_service,
-            fundamental_analyzer=self.fundamental_analyzer if enable_fundamental else None,
+            fundamental_analyzer=None,
             fundamental_weight=fundamental_weight,
         )
         self.env = env

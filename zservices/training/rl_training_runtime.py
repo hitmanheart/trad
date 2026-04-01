@@ -47,11 +47,16 @@ from stable_baselines3 import A2C, PPO
 from stable_baselines3.common.base_class import BaseAlgorithm
 
 from config.path_manager import get_path_manager
-from share.contracts.cost_assumptions_contract import build_env_cost_proxy_snapshot
+from share.contracts.cost_assumptions_contract import (
+    build_a_share_rate_only_fee_assumptions,
+    build_env_cost_proxy_snapshot,
+    estimate_a_share_trade_fee_rate_only,
+)
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_REWARD_MODE_FORMAL,
     RL_REWARD_MODE_LEGACY,
+    RL_REWARD_MODE_NET_FEE,
 )
 from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict, safe_float, safe_int, safe_str
 from share.utils.tradability_checks import check_tradability_from_snapshot
@@ -130,9 +135,42 @@ def _normalize_reward_mode(value: Any) -> str:
     low = raw.lower()
     if low in ("log_return", "logreturn", "a1"):
         return RL_REWARD_MODE_FORMAL
+    if low in ("log_return_net_fee", "logreturn_net_fee", "net_fee", "net_of_fee", "net-of-fee", "a2"):
+        return RL_REWARD_MODE_NET_FEE
     if low in ("legacy_sharpe_like", "legacy", "sharpe_like", "sharpe"):
         return RL_REWARD_MODE_LEGACY
     raise ValueError(f"unsupported_reward_mode:{raw}")
+
+
+def _reward_mode_uses_rate_only_fee_reward(reward_mode: str) -> bool:
+    return _normalize_reward_mode(reward_mode) == RL_REWARD_MODE_NET_FEE
+
+
+def _estimate_executed_trade_fees_rate_only(trades: list[dict[str, Any]]) -> float:
+    assumptions = build_a_share_rate_only_fee_assumptions()
+    fee_total = 0.0
+    for trade in list(trades or []):
+        if not isinstance(trade, dict) or not bool(trade.get("executed")):
+            continue
+        fee_total += float(
+            estimate_a_share_trade_fee_rate_only(
+                symbol=str(trade.get("symbol") or ""),
+                side=str(trade.get("action") or ""),
+                trade_value=float(trade.get("value") or 0.0),
+                assumptions=assumptions,
+            )
+        )
+    return float(round(fee_total, 4))
+
+
+def _build_env_cost_proxy_notes(*, reward_mode: str) -> str:
+    mode = _normalize_reward_mode(reward_mode)
+    if mode == RL_REWARD_MODE_NET_FEE:
+        return (
+            "RL env uses fee-aware reward (rate_only_min0) plus turnover/invalid_action proxy; "
+            "realistic fee model with min commission remains diagnostics-only"
+        )
+    return "RL env uses proxy costs (turnover/invalid_action); realistic fee model below is diagnostics-only"
 
 
 def _resolve_optional_fundamental_analyzer(
@@ -140,6 +178,7 @@ def _resolve_optional_fundamental_analyzer(
     enable_requested: bool,
     fundamental_analyzer: Any | None = None,
     fundamental_config: dict[str, Any] | None = None,
+    allow_runtime_auto_init: bool = False,
 ) -> tuple[bool, Any | None, str | None, str]:
     """统一解析训练域可选 FundamentalAnalyzer。
 
@@ -148,6 +187,7 @@ def _resolve_optional_fundamental_analyzer(
     - 初始化失败时必须显式回退到 `enable_fundamental=False`，避免 observation 维度与训练证据漂移；
     - 这里只做训练域兼容解析，不改变正式主链“默认不通过 FundamentalAnalyzer 接入基本面”的结论；
     - 保留这个 helper 的目的，是把历史残留 opt-in 解析集中在 runtime 一处，避免散落多点后再次误接正式主链；
+    - 默认不再根据 `fundamental_config` 自动初始化旧 analyzer；只有显式允许的历史回放兼容路径才可开启；
     - 返回的 `resolution_mode` 仍保留 `legacy_*` 命名，只为兼容既有测试与历史 manifest 字段。
     """
     enabled = bool(enable_requested)
@@ -157,6 +197,9 @@ def _resolve_optional_fundamental_analyzer(
         return False, analyzer, None, "disabled_by_request"
     if analyzer is not None:
         return True, analyzer, None, "legacy_injected_analyzer"
+    if not bool(allow_runtime_auto_init):
+        disabled_reason = "fundamental_analyzer_runtime_auto_init_disabled"
+        return False, None, disabled_reason, "legacy_runtime_auto_init_disabled"
     try:
         from strategies.fundamental_analyzer import FundamentalAnalyzer
 
@@ -185,6 +228,8 @@ def _build_fundamental_runtime_metadata(
     analyzer_source = "disabled"
     if mode == "legacy_injected_analyzer":
         analyzer_source = "historical_injected_analyzer"
+    elif mode == "legacy_runtime_auto_init_disabled":
+        analyzer_source = "historical_runtime_auto_init_disabled"
     elif mode == "legacy_runtime_initialized_analyzer":
         analyzer_source = "historical_runtime_initialized_analyzer"
     elif mode == "legacy_runtime_init_failed":
@@ -201,6 +246,18 @@ def _build_fundamental_runtime_metadata(
         "formal_mainline_dependency": "not_required",
         "formal_mainline_default": "disabled",
         "mainline_policy": "default_off_legacy_opt_in",
+    }
+
+
+def _should_allow_legacy_runtime_auto_init_for_replay(meta: dict[str, Any]) -> bool:
+    """仅对历史 manifest 回放开放旧 analyzer 自动初始化兼容。"""
+    fundamental_meta = meta.get("fundamental")
+    if not isinstance(fundamental_meta, dict):
+        return False
+    mode = str(fundamental_meta.get("mode") or "").strip()
+    return mode in {
+        "legacy_runtime_initialized_analyzer",
+        "legacy_runtime_init_failed",
     }
 
 
@@ -2411,6 +2468,7 @@ class _SeatPortfolioEnv(gym.Env):
             enable_requested=bool(self._enable_fundamental),
             fundamental_analyzer=fundamental_analyzer,
             fundamental_config=fundamental_config,
+            allow_runtime_auto_init=False,
         )
 
         self._trading_env_cls = TradingEnv
@@ -4088,13 +4146,21 @@ class _SeatPortfolioEnv(gym.Env):
         )
         pv_curr = float(portfolio_value)
         mode = _normalize_reward_mode(self._reward_mode)
-        if mode == RL_REWARD_MODE_FORMAL:
+        if mode in (RL_REWARD_MODE_FORMAL, RL_REWARD_MODE_NET_FEE):
             eps = 1e-12
             reward = float(np.log(max(pv_curr, eps) / max(pv_prev, eps)))
         else:
             daily_return = (pv_curr / (pv_prev if pv_prev != 0.0 else 1.0)) - 1.0
             volatility = float(np.std(self._performance_history)) if len(self._performance_history) > 1 else 0.0
             reward = float(daily_return / (volatility + 1e-6))
+        estimated_fee_value = 0.0
+        estimated_fee_ratio = 0.0
+        fee_reward_model = "disabled"
+        if mode == RL_REWARD_MODE_NET_FEE and pv_prev > 0.0:
+            estimated_fee_value = float(_estimate_executed_trade_fees_rate_only(trades))
+            estimated_fee_ratio = float(estimated_fee_value / pv_prev)
+            fee_reward_model = "rate_only_min0"
+            reward -= float(estimated_fee_ratio)
         if float(self._turnover_penalty_coef) > 0.0 and pv_prev > 0.0:
             reward -= float(self._turnover_penalty_coef) * float(turnover_value / pv_prev)
         if float(self._invalid_action_penalty) > 0.0 and int(invalid_count) > 0:
@@ -4120,6 +4186,9 @@ class _SeatPortfolioEnv(gym.Env):
             "trade_count": int(len(trades)),
             "invalid_action_count": int(invalid_count),
             "turnover_value": float(turnover_value),
+            "estimated_fee_value": float(estimated_fee_value),
+            "estimated_fee_ratio": float(estimated_fee_ratio),
+            "fee_reward_model": str(fee_reward_model),
             "env_family": _SEAT_ENV_FAMILY_ID,
             "action_space_family": str(self._action_space_family),
             "slot_action_kinds": [
@@ -4376,6 +4445,7 @@ class _MultiSymbolTradingEnv(gym.Env):
             enable_requested=bool(self._enable_fundamental),
             fundamental_analyzer=fundamental_analyzer,
             fundamental_config=fundamental_config,
+            allow_runtime_auto_init=False,
         )
 
         from strategies.ai_traders.trader_stable import TradingEnv
@@ -4844,6 +4914,7 @@ def run_scheduled_trader_rl_training_job(
         enable_requested=bool(enable_fundamental),
         fundamental_analyzer=None,
         fundamental_config=fundamental_config,
+        allow_runtime_auto_init=_should_allow_legacy_runtime_auto_init_for_replay(meta),
     )
 
     # Persist the effective fundamental toggle into metadata for replayability (facts-only).
@@ -5165,6 +5236,7 @@ def run_scheduled_trader_rl_training_job(
         "turnover_penalty_coef": float(turnover_penalty_coef_eff),
         "invalid_action_penalty": float(invalid_action_penalty_eff),
         "risk_pressure_reward_scale": float(risk_pressure_reward_scale_eff),
+        "fee_reward_model": "rate_only_min0" if _reward_mode_uses_rate_only_fee_reward(reward_mode_eff) else "disabled",
         "seat_target_position_buckets": [float(x) for x in seat_target_position_buckets_eff],
     }
     meta["state_standardization_mode_effective"] = str(state_std_eff)
@@ -6738,6 +6810,7 @@ def run_scheduled_trader_rl_training_job(
             # - RL env 当前使用 turnover_proxy 作为成本 proxy；这里额外给一个“真实费用模型”的对照估算，
             #   用于回答“如果按 A 股较真实费率扣费，会不会把收益吃没”。
             # - 仅诊断落盘，不影响训练/评估语义。
+            _fee_assumptions_rate_only = build_a_share_rate_only_fee_assumptions()
             fee_diag: dict[str, Any] = {
                 # Training/eval env cost semantics snapshot (facts-only).
                 # Keep these fields close to fee diagnostics so later adding slippage/order lifecycle
@@ -6749,7 +6822,7 @@ def run_scheduled_trader_rl_training_job(
                         turnover_penalty_coef=float(turnover_penalty_coef_eff),
                         invalid_action_penalty=float(invalid_action_penalty_eff),
                         slippage_model="none",
-                        notes="RL env uses proxy costs (turnover/invalid_action); realistic fee model below is diagnostics-only",
+                        notes=_build_env_cost_proxy_notes(reward_mode=reward_mode_eff),
                     )
                 },
                 # Facts-only: explicit “slippage enabled?” flag to avoid misreading fee-only as “with slippage”.
@@ -6758,10 +6831,10 @@ def run_scheduled_trader_rl_training_job(
                 "assumptions": {
                     # NOTE: env 允许 fractional shares；真实市场成交最小单位/最低佣金可能导致更高费用。
                     # 为避免 min_commission 对小额/分数股交易夸大，我们同时给出“min_commission=0”与“默认 min_commission”两套估算。
-                    "commission": 0.00012,
-                    "stamp_duty_rate": 0.001,
-                    "transfer_fee_rate": 0.00002,
-                    "min_commission_rate_only": 0.0,
+                    "commission": float(_fee_assumptions_rate_only["commission"]),
+                    "stamp_duty_rate": float(_fee_assumptions_rate_only["stamp_duty_rate"]),
+                    "transfer_fee_rate": float(_fee_assumptions_rate_only["transfer_fee_rate"]),
+                    "min_commission_rate_only": float(_fee_assumptions_rate_only["min_commission"]),
                     "min_commission_default": 5.0,
                     "notes": "facts-only estimate; RL env uses fractional shares; treat this as a diagnostic upper/lower bound",
                 },
@@ -7446,6 +7519,10 @@ def run_scheduled_trader_rl_training_job(
                         "executed_total": int((te0.get("buy") or {}).get("executed", 0) or 0)
                         + int((te0.get("sell") or {}).get("executed", 0) or 0),
                         "coef": float(turnover_penalty_coef_eff),
+                    },
+                    "fee_proxy": {
+                        "enabled": bool(_reward_mode_uses_rate_only_fee_reward(reward_mode_eff)),
+                        "model": "rate_only_min0" if _reward_mode_uses_rate_only_fee_reward(reward_mode_eff) else "disabled",
                     },
                     "invalid_action": {
                         # NOTE: invalid_action_penalty 在 TradingEnv 里会作用于“attempted 且未 executed”的动作，

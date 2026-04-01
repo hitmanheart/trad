@@ -16,6 +16,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
     RL_REWARD_MODE_FORMAL,
+    RL_REWARD_MODE_NET_FEE,
 )
 from zservices.training.rl_training_runtime import (
     _acquire_runtime_process_lock_with_retry,
@@ -88,8 +89,70 @@ def _write_stock_daily_csv(path: Path, symbol: str, *, n: int = 220) -> None:
 def test_normalize_reward_mode_defaults_to_formal_and_rejects_unknown() -> None:
     assert _normalize_reward_mode("") == RL_REWARD_MODE_FORMAL
     assert _normalize_reward_mode(None) == RL_REWARD_MODE_FORMAL
+    assert _normalize_reward_mode("log_return_net_fee") == RL_REWARD_MODE_NET_FEE
     with pytest.raises(ValueError, match="unsupported_reward_mode"):
         _normalize_reward_mode("bad_reward_mode")
+
+
+def test_seat_portfolio_env_net_fee_reward_subtracts_rate_only_fee() -> None:
+    import numpy as np
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close = np.full(len(dates), 10.0)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        reward_mode="log_return_net_fee",
+        turnover_penalty_coef=0.0,
+        invalid_action_penalty=0.0,
+    )
+
+    _obs, info = env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    assert list(info.get("symbols") or []) == ["000001.SZ"]
+    _obs2, reward, _terminated, _truncated, step_info = env.step(np.asarray([1], dtype=int))
+
+    trades = [t for t in list(step_info.get("trades") or []) if isinstance(t, dict) and bool(t.get("executed"))]
+    assert len(trades) == 1
+    assert str(step_info.get("fee_reward_model") or "") == "rate_only_min0"
+    assert abs(float(step_info.get("estimated_fee_value") or 0.0) - 0.24) < 1e-9
+    assert abs(float(step_info.get("estimated_fee_ratio") or 0.0) - (0.24 / 10_000.0)) < 1e-12
+    assert abs(float(reward) - (-(0.24 / 10_000.0))) < 1e-12
 
 
 def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None:

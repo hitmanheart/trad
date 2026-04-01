@@ -58,6 +58,21 @@ def test_resolve_optional_fundamental_analyzer_marks_legacy_injected_mode() -> N
     assert resolution_mode == "legacy_injected_analyzer"
 
 
+def test_resolve_optional_fundamental_analyzer_disables_runtime_auto_init_by_default() -> None:
+    from zservices.training.rl_training_runtime import _resolve_optional_fundamental_analyzer
+
+    enabled, analyzer, disabled_reason, resolution_mode = _resolve_optional_fundamental_analyzer(
+        enable_requested=True,
+        fundamental_analyzer=None,
+        fundamental_config={"mode": "legacy"},
+    )
+
+    assert enabled is False
+    assert analyzer is None
+    assert disabled_reason == "fundamental_analyzer_runtime_auto_init_disabled"
+    assert resolution_mode == "legacy_runtime_auto_init_disabled"
+
+
 def test_build_fundamental_runtime_metadata_marks_historical_optional_boundary() -> None:
     from zservices.training.rl_training_runtime import _build_fundamental_runtime_metadata
 
@@ -77,6 +92,41 @@ def test_build_fundamental_runtime_metadata_marks_historical_optional_boundary()
     assert out["formal_mainline_dependency"] == "not_required"
     assert out["formal_mainline_default"] == "disabled"
     assert out["mainline_policy"] == "default_off_legacy_opt_in"
+
+
+def test_build_fundamental_runtime_metadata_marks_runtime_auto_init_disabled_source() -> None:
+    from zservices.training.rl_training_runtime import _build_fundamental_runtime_metadata
+
+    out = _build_fundamental_runtime_metadata(
+        enabled_requested=True,
+        enabled_effective=False,
+        disabled_reason="fundamental_analyzer_runtime_auto_init_disabled",
+        resolution_mode="legacy_runtime_auto_init_disabled",
+    )
+
+    assert out["enabled_requested"] is True
+    assert out["enabled_effective"] is False
+    assert out["mode"] == "legacy_runtime_auto_init_disabled"
+    assert out["analyzer_source"] == "historical_runtime_auto_init_disabled"
+    assert out["compatibility_boundary"] == "historical_optional_only"
+
+
+def test_should_allow_legacy_runtime_auto_init_for_replay_only_for_old_manifest_modes() -> None:
+    from zservices.training.rl_training_runtime import _should_allow_legacy_runtime_auto_init_for_replay
+
+    assert _should_allow_legacy_runtime_auto_init_for_replay({}) is False
+    assert (
+        _should_allow_legacy_runtime_auto_init_for_replay(
+            {"fundamental": {"mode": "legacy_runtime_auto_init_disabled"}}
+        )
+        is False
+    )
+    assert (
+        _should_allow_legacy_runtime_auto_init_for_replay(
+            {"fundamental": {"mode": "legacy_runtime_initialized_analyzer"}}
+        )
+        is True
+    )
 
 
 def test_multi_symbol_env_fundamental_flag_changes_observation_dim() -> None:

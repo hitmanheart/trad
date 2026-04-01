@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import pytest
 
-from share.contracts.cost_assumptions_contract import build_env_cost_proxy_snapshot
+from share.contracts.cost_assumptions_contract import (
+    build_a_share_rate_only_fee_assumptions,
+    build_env_cost_proxy_snapshot,
+    estimate_a_share_trade_fee_rate_only,
+)
 
 
 def test_build_env_cost_proxy_snapshot_shape_and_defaults() -> None:
@@ -42,3 +46,32 @@ def test_build_env_cost_proxy_snapshot_rejects_unknown_slippage_model() -> None:
             slippage_model="vwap",
             notes="x",
         )
+
+
+def test_build_a_share_rate_only_fee_assumptions_defaults() -> None:
+    ass = build_a_share_rate_only_fee_assumptions()
+    assert ass == {
+        "model_name": "rate_only_min0",
+        "commission": 0.00012,
+        "stamp_duty_rate": 0.001,
+        "transfer_fee_rate": 0.00002,
+        "min_commission": 0.0,
+    }
+
+
+def test_estimate_a_share_trade_fee_rate_only_matches_expected_rules() -> None:
+    ass = build_a_share_rate_only_fee_assumptions()
+    buy_sz = estimate_a_share_trade_fee_rate_only(
+        symbol="000001.SZ",
+        side="buy",
+        trade_value=20_000.0,
+        assumptions=ass,
+    )
+    sell_sh = estimate_a_share_trade_fee_rate_only(
+        symbol="600000.SH",
+        side="sell",
+        trade_value=20_000.0,
+        assumptions=ass,
+    )
+    assert abs(float(buy_sz) - 2.4) < 1e-9
+    assert abs(float(sell_sh) - 22.8) < 1e-9

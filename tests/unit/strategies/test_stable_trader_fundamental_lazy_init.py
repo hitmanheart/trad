@@ -65,3 +65,15 @@ def test_stable_trader_create_environment_uses_local_daily_basic_service_without
     assert env.fundamental_analyzer is None
     assert env.fundamental_service is not None
     assert calls == []
+
+
+def test_stable_trader_create_environment_ignores_manually_injected_legacy_analyzer() -> None:
+    trader = StableTrader({"enable_fundamental": True, "fundamental_config": {"profile": "legacy"}})
+    trader.fundamental_analyzer = object()
+
+    env = trader.create_environment(_build_ohlcv())
+
+    assert trader.fundamental_analyzer is not None
+    assert bool(env.enable_fundamental) is True
+    assert env.fundamental_service is not None
+    assert env.fundamental_analyzer is None
