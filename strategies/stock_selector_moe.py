@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """股票选择器模块
 
-基于多种因子和策略选择合适的股票进行投资
-支持传统规则选股和MoE智能选股两种模式
+基于多种因子和策略选择合适的股票进行投资。
+当前正式运行面只保留传统规则 / 监督学习 / LGBMRanker 选股分支。
 """
 
-import math
 import uuid
-import zlib
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,17 +22,8 @@ from share.types.market_environment_types import (
 from share.utils.daily_basic_fundamental_service import (
     LocalDailyBasicFundamentalService,
 )
-from share.utils.stock_selection_supervised_features import parse_date_ymd
 from zcore.indicators.technical_indicator_calculator import TechnicalIndicatorCalculator
 from zinfra.logging.log_config import get_logger
-
-# MoE组件导入
-try:
-    from .moe.moe_coordinator import MoECoordinator, MoEDecision
-
-    MOE_AVAILABLE = True
-except ImportError:
-    MOE_AVAILABLE = False
 
 # 审计追踪
 try:
@@ -50,8 +39,7 @@ logger = get_logger(__name__)
 class StockSelector:
     """股票选择器类
 
-    支持传统规则选股和MoE智能选股两种模式
-    MoE模式下使用专家模型和门控网络进行智能选股
+    当前正式运行面只保留传统规则 / 监督学习 / LGBMRanker 选股分支。
     """
 
     def __init__(
@@ -104,17 +92,12 @@ class StockSelector:
         self._pending_diagnostics: dict[str, Any] | None = None
         self._daily_basic_fundamental_service = LocalDailyBasicFundamentalService()
 
-        # MoE配置
-        self.use_moe = self.config.get("use_moe", False) and MOE_AVAILABLE
+        requested_use_moe = bool(self.config.get("use_moe", False))
+        if requested_use_moe:
+            logger.info("StockSelector 已忽略退役的 use_moe 配置，正式选股固定不走 MoE 分支")
+        self.config["use_moe"] = False
+        self.use_moe = False
         self.moe_coordinator: Any | None = None
-        self.moe_rollout_percentage = self.config.get(
-            "moe_rollout_percentage",
-            0.0,
-        )  # 灰度发布百分比
-
-        # 初始化MoE协调器
-        if self.use_moe:
-            self._initialize_moe_coordinator()
 
         # 审计日志
         self.audit_logger = None
@@ -139,7 +122,7 @@ class StockSelector:
             "last_selection_count": 0,
         }
 
-        logger.info(f"股票选择器初始化完成 [MoE模式: {self.use_moe}]")
+        logger.info("股票选择器初始化完成 [formal_selection_mode=traditional_or_model_ranker_only]")
 
     def _build_market_env_score_fallback(self) -> MarketEnvironmentScore:
         """在缺失 MarketEnvJudge 时返回稳定默认（避免在 MoE 研究链路里硬崩）。"""
@@ -154,41 +137,6 @@ class StockSelector:
             trend_strength=0.0,
             timestamp=datetime.now(),
         )
-
-    def _initialize_moe_coordinator(self):
-        """初始化MoE协调器"""
-        try:
-            if not MOE_AVAILABLE:
-                logger.warning("MoE模块不可用，无法初始化MoE协调器")
-                return
-
-            moe_config = self.config.get("moe_config", {})
-            if not isinstance(moe_config, dict):
-                moe_config = {}
-
-            experts_config = moe_config.get("experts", {})
-            if not isinstance(experts_config, dict):
-                experts_config = {}
-
-            moe_config.update(
-                {
-                    "gating_strategy": self.config.get("gating_strategy", "attention"),
-                    "enable_audit": True,
-                    "model_version": "1.0",
-                    "experts": {
-                        **experts_config,
-                        "expert_types": ["stable", "trend", "opportunistic"],
-                    },
-                }
-            )
-
-            self.moe_coordinator = MoECoordinator(moe_config)
-            logger.info("MoE协调器初始化成功")
-
-        except Exception as e:
-            logger.error(f"MoE协调器初始化失败: {e}")
-            self.moe_coordinator = None
-            self.use_moe = False
 
     def _get_basic_technical_indicators(self, symbol: str) -> dict[str, Any]:
         """获取轻量技术指标（用于选股过滤）。
@@ -432,21 +380,9 @@ class StockSelector:
                 logger.warning("股票池未设置")
                 return []
 
-            # 判断是否使用MoE模式（支持灰度发布）
-            should_use_moe = self._should_use_moe_for_selection(trace_id)
-            # explorer：先保证“可用且不低质”的可回放产出，不在此处强行走 MoE 灰度。
-            # MoE 扩展到 explorer 需要独立的专家/训练证据（后续阶段推进）。
-            if str(trader_type).lower() == "explorer":
-                should_use_moe = False
-
-            if should_use_moe and self.moe_coordinator:
-                logger.info(f"使用MoE架构选择股票 [trace_id={trace_id}]")
-                selections = self._select_stocks_with_moe(market_data, trader_type, trace_id)
-                self.performance_stats["moe_selections"] += 1
-            else:
-                logger.info(f"使用传统架构选择股票 [trace_id={trace_id}]")
-                selections = self._select_stocks_traditional(market_data, trader_type, trace_id)
-                self.performance_stats["traditional_selections"] += 1
+            logger.info(f"使用正式选股主链选择股票 [trace_id={trace_id}]")
+            selections = self._select_stocks_traditional(market_data, trader_type, trace_id)
+            self.performance_stats["traditional_selections"] += 1
 
             # 更新性能统计
             self._update_performance_stats(start_time, len(selections))
@@ -455,7 +391,7 @@ class StockSelector:
             self._record_selection_history(
                 trader_type,
                 selections,
-                should_use_moe,
+                False,
                 trace_id,
                 start_time,
                 scores=self._pending_scores,
@@ -467,7 +403,7 @@ class StockSelector:
                 trader_type,
                 selections,
                 market_data,
-                should_use_moe,
+                False,
                 trace_id,
             )
 
@@ -477,256 +413,6 @@ class StockSelector:
             logger.error(f"选择股票时发生错误 [trace_id={trace_id}]: {e}")
             self.performance_stats["error_count"] += 1
             return []
-
-    def _should_use_moe_for_selection(self, trace_id: str) -> bool:
-        """判断是否应该使用MoE进行选股（灰度发布）"""
-        if not self.use_moe or not self.moe_coordinator:
-            return False
-
-        if self.moe_rollout_percentage >= 100.0:
-            return True
-
-        if self.moe_rollout_percentage <= 0.0:
-            return False
-
-        # 基于trace_id的哈希进行灰度发布
-        h = zlib.crc32(str(trace_id).encode("utf-8")) % 100
-        return float(h) < float(self.moe_rollout_percentage)
-
-    def _select_stocks_with_moe(
-        self,
-        market_data: pd.DataFrame,
-        trader_type: str,
-        trace_id: str,
-    ) -> list[str]:
-        """使用MoE架构选择股票
-
-        Args:
-            market_data: 市场数据
-            trader_type: 交易员类型
-            trace_id: 追踪ID
-
-        Returns:
-            List[str]: 选中的股票代码列表
-
-        """
-        try:
-            coordinator = self.moe_coordinator
-            if coordinator is None:
-                logger.warning(f"MoE协调器不可用，无法执行MoE选股 [trace_id={trace_id}]")
-                return []
-
-            # 选股评分策略（SSOT 在 StockSelector；MoECoordinator 只负责单标的决策融合）
-            score_strategy = self._get_moe_selection_score_strategy()
-
-            # 获取候选股票池
-            candidate_stocks = self._get_candidate_stocks(market_data, trace_id)
-            if not candidate_stocks:
-                logger.warning(f"没有候选股票 [trace_id={trace_id}]")
-                return []
-
-            # 生成市场环境（真实数据；缺失则由上游/报告显式暴露，不造假）
-            mj = self.market_judge
-            market_env_result = (
-                mj.judge_market_state(market_data) if mj is not None else self._build_market_env_score_fallback()
-            )
-            market_env = {
-                "environment": market_env_result.environment.value,
-                "confidence": market_env_result.confidence,
-                "trend_direction": market_env_result.trend_direction.value,
-                "volatility_state": market_env_result.volatility_state.value,
-                "probability_distribution": {
-                    k.value: v for k, v in market_env_result.probability_distribution.items()
-                },
-            }
-
-            as_of_date = self._as_of_date or datetime.now().strftime("%Y-%m-%d")
-
-            scored_selected: list[tuple[str, float]] = []
-            scored_all: list[tuple[str, float]] = []
-            drop_reasons: dict[str, int] = {}
-
-            # 对每只候选股票进行 MoE 决策（真实特征；缺失则丢弃并计数）
-            for stock_code in candidate_stocks:
-                try:
-                    stock_features = self._build_moe_stock_features(
-                        str(stock_code),
-                        as_of_date=str(as_of_date),
-                    )
-                    if stock_features is None:
-                        drop_reasons["missing_stock_features"] = drop_reasons.get(
-                            "missing_stock_features", 0
-                        ) + 1
-                        continue
-
-                    # 补充快照字段（若存在；不强制要求）
-                    try:
-                        row = market_data.loc[str(stock_code)]
-                        if hasattr(row, "get"):
-                            if "close" in row.index:
-                                stock_features["snapshot_close"] = float(row.get("close"))
-                            if "volume" in row.index:
-                                stock_features["snapshot_volume"] = float(row.get("volume"))
-                    except Exception:
-                        pass
-
-                    moe_decision = coordinator.make_decision(
-                        market_data=market_data,
-                        market_env=market_env,
-                        stock_features=stock_features,
-                        trace_id=f"{trace_id}_{stock_code}",
-                    )
-
-                    score = self._score_moe_decision_for_selection(moe_decision, score_strategy)
-                    if not math.isfinite(score):
-                        drop_reasons["non_finite_score"] = drop_reasons.get("non_finite_score", 0) + 1
-                        continue
-
-                    scored_all.append((str(stock_code), float(score)))
-                    if self._should_select_stock(moe_decision, trader_type):
-                        scored_selected.append((str(stock_code), float(score)))
-                except Exception:
-                    drop_reasons["exception"] = drop_reasons.get("exception", 0) + 1
-                    continue
-
-            scored_selected.sort(key=lambda x: x[1], reverse=True)
-            scored_all.sort(key=lambda x: x[1], reverse=True)
-            selected_stocks = [s for s, _ in scored_selected]
-            score_list = [float(v) for _s, v in scored_selected]
-
-            # moe_shadow：若模型/专家全部给出 HOLD，历史会出现“长期 0 只选出”，
-            # 这会让 shadow 数据链路失去观测价值。为阶段一研究目的提供一个最小 fallback：
-            # 当没有任何标的满足 action gate 时，按 score 取 TopK（仅 shadow 模式启用）。
-            if (
-                not selected_stocks
-                and bool(self.config.get("moe_shadow_mode"))
-                and scored_all
-            ):
-                try:
-                    topk = int(self.config.get("moe_shadow_fallback_topk", 20) or 20)
-                except Exception:
-                    topk = 20
-                topk = max(1, min(topk, len(scored_all)))
-                selected_stocks = [s for s, _ in scored_all[:topk]]
-                score_list = [float(v) for _s, v in scored_all[:topk]]
-                drop_reasons["shadow_fallback_topk"] = int(topk)
-
-            diagnostics = {
-                "mode": "moe",
-                "as_of_date": str(as_of_date),
-                "candidate_count": int(len(candidate_stocks)),
-                "selected_count": int(len(selected_stocks)),
-                "moe_selection_score_strategy": str(score_strategy),
-                "moe_shadow_mode": bool(self.config.get("moe_shadow_mode")),
-                "drop_reasons": drop_reasons,
-            }
-            self._pending_scores = score_list
-            self._pending_diagnostics = diagnostics
-            logger.info(
-                f"MoE选股完成: 候选{len(candidate_stocks)}只，选中{len(selected_stocks)}只 "
-                f"[trader_type={trader_type}, trace_id={trace_id}]",
-            )
-            return selected_stocks
-
-        except Exception as e:
-            logger.error(f"MoE选股过程出错 [trace_id={trace_id}]: {e}")
-            return []
-
-    def _get_moe_selection_score_strategy(self) -> str:
-        """读取 MoE 选股评分策略（仅影响 StockSelector 的 TopK 排序，不改变 MoE 决策融合本身）。
-
-        支持值（约定）：
-        - weighted_average（默认）：final_expected_return * final_confidence
-        - max_confidence：max(expert.expected_return * expert.confidence)
-        - majority_vote：按专家动作多数票分组，对“多数派”计算平均(expected_return*confidence)*majority_fraction
-
-        说明：
-        - 该策略属于“选股层”概念，而不是 MoECoordinator 的职责；
-        - 未配置/配置非法时，必须回退为 weighted_average（保持生产语义稳定）。
-        """
-        raw: Any = self.config.get("moe_selection_score_strategy")
-        if raw is None:
-            moe_sel = self.config.get("moe_selection")
-            if isinstance(moe_sel, dict):
-                raw = moe_sel.get("aggregation_strategy")
-        if not isinstance(raw, str):
-            return "weighted_average"
-        v = raw.strip().lower()
-        allowed = {"weighted_average", "max_confidence", "majority_vote"}
-        return v if v in allowed else "weighted_average"
-
-    @staticmethod
-    def _normalize_action_to_int(action: Any) -> int:
-        """将多种动作表示收敛为 0/1/2（三态：hold/buy/sell）。"""
-        if isinstance(action, int):
-            return action if action in (0, 1, 2) else 0
-        s = action.value if hasattr(action, "value") else str(action)
-        s = str(s).lower().strip()
-        if s in {"buy", "strong_buy", "1"}:
-            return 1
-        if s in {"sell", "strong_sell", "2"}:
-            return 2
-        return 0
-
-    @staticmethod
-    def _safe_pred_get(pred: Any, key: str, default: float) -> float:
-        if isinstance(pred, dict):
-            try:
-                return float(pred.get(key, default) if pred.get(key, default) is not None else default)
-            except Exception:
-                return float(default)
-        if hasattr(pred, key):
-            try:
-                val = getattr(pred, key)
-                return float(val if val is not None else default)
-            except Exception:
-                return float(default)
-        return float(default)
-
-    def _score_moe_decision_for_selection(self, moe_decision: Any, strategy: str) -> float:
-        """将单标的 MoE 决策结果映射为“选股排序分数”（仅用于 TopK 排序）。"""
-        # 默认/回退策略：与历史实现保持一致，避免引入隐形行为变化
-        base_score = self._safe_pred_get(moe_decision, "expected_return", 0.0) * self._safe_pred_get(
-            moe_decision, "final_confidence", 0.0
-        )
-        if strategy == "weighted_average":
-            return float(base_score)
-
-        preds = getattr(moe_decision, "expert_predictions", None)
-        if not isinstance(preds, dict) or not preds:
-            return float(base_score)
-
-        if strategy == "max_confidence":
-            best = None
-            for pred in preds.values():
-                score = self._safe_pred_get(pred, "expected_return", 0.0) * self._safe_pred_get(
-                    pred, "confidence", 0.0
-                )
-                if best is None or score > best:
-                    best = score
-            return float(best if best is not None else base_score)
-
-        if strategy == "majority_vote":
-            # 按 action 多数票聚合，强调“共识”而非门控权重（仅用于排序）
-            buckets: dict[int, list[Any]] = {0: [], 1: [], 2: []}
-            for pred in preds.values():
-                act = self._normalize_action_to_int(getattr(pred, "action", pred.get("action") if isinstance(pred, dict) else None))
-                buckets[act].append(pred)
-            total = sum(len(v) for v in buckets.values())
-            if total <= 0:
-                return float(base_score)
-            majority_act = max(buckets.keys(), key=lambda k: len(buckets[k]))
-            majority_preds = buckets.get(majority_act, [])
-            majority_fraction = float(len(majority_preds)) / float(total) if total else 0.0
-            if not majority_preds:
-                return float(base_score)
-            avg = sum(
-                self._safe_pred_get(p, "expected_return", 0.0) * self._safe_pred_get(p, "confidence", 0.0)
-                for p in majority_preds
-            ) / float(len(majority_preds))
-            return float(avg * majority_fraction)
-
-        return float(base_score)
 
     def _select_stocks_traditional(
         self,
@@ -912,74 +598,6 @@ class StockSelector:
         # 提取单只股票的数据
         stock_data = market_data.loc[[stock_code]].copy()
         return stock_data
-
-    def _build_moe_stock_features(self, stock_code: str, *, as_of_date: str) -> dict[str, Any] | None:
-        """为 MoE 构造单只股票特征（真实数据；缺失则返回 None）。
-
-        说明：当前 MoE 迁移期优先复用监督学习特征（训练/生产共用的真实口径），避免引入假数据。
-        """
-        dt = parse_date_ymd(as_of_date)
-        if dt is None:
-            return None
-
-        if self.data_manager is None:
-            return None
-
-        start_date = (dt - timedelta(days=200)).strftime("%Y-%m-%d")
-        end_date = dt.strftime("%Y-%m-%d")
-
-        raw: pd.DataFrame | None = None
-        try:
-            if hasattr(self.data_manager, "get_stock_data"):
-                raw = self.data_manager.get_stock_data(
-                    symbol=str(stock_code),
-                    start_date=start_date,
-                    end_date=end_date,
-                )
-            elif hasattr(self.data_manager, "load_stock_data"):
-                raw = self.data_manager.load_stock_data(
-                    symbol=str(stock_code),
-                    start_date=start_date,
-                    end_date=end_date,
-                )
-        except TypeError:
-            try:
-                raw = self.data_manager.get_stock_data(str(stock_code), start_date, end_date)
-            except Exception:
-                raw = None
-        except Exception:
-            raw = None
-
-        if raw is None or not isinstance(raw, pd.DataFrame) or raw.empty:
-            return None
-
-        feats = build_supervised_features(ohlcv_df=raw, as_of_date=str(as_of_date))
-        if feats is None:
-            return None
-
-        out: dict[str, Any] = dict(feats)
-        out["symbol"] = str(stock_code)
-        return out
-
-    def _should_select_stock(self, moe_decision: "MoEDecision", trader_type: str) -> bool:
-        """根据MoE决策判断是否选择股票"""
-        # 基本条件：动作为买入且置信度足够高
-        try:
-            action_int = int(moe_decision.final_action)
-        except Exception:
-            action_int = 0
-        if action_int != 1:
-            return False
-
-        # 根据交易员类型设置不同的置信度阈值
-        confidence_thresholds = {
-            "stable": 0.6,  # 稳定型要求较高置信度
-            "trend": 0.5,  # 趋势型中等置信度
-            "opportunistic": 0.4,  # 机会型较低置信度
-        }
-
-        threshold = confidence_thresholds.get(trader_type, 0.5)
-        return moe_decision.final_confidence >= threshold
 
     def _update_performance_stats(self, start_time: datetime, selection_count: int):
         """更新性能统计"""
@@ -1181,29 +799,21 @@ class StockSelector:
     def get_performance_report(self) -> dict[str, Any]:
         """获取选股性能报告"""
         return {
+            "moe_enabled": False,
             "performance_stats": self.performance_stats.copy(),
             "recent_selections": self.selection_history[-10:] if self.selection_history else [],
-            "moe_coordinator_stats": (
-                self.moe_coordinator.get_performance_report() if self.moe_coordinator else None
-            ),
+            "moe_coordinator_stats": None,
         }
-
-    def update_moe_rollout_percentage(self, percentage: float):
-        """更新MoE灰度发布比例"""
-        if 0.0 <= percentage <= 100.0:
-            self.moe_rollout_percentage = percentage
-            logger.info(f"MoE灰度发布比例更新为: {percentage}%")
-        else:
-            logger.error(f"无效的灰度发布比例: {percentage}")
 
     def update_config(self, new_config: dict[str, Any]):
         """更新配置参数"""
         self.config.update(new_config)
+        self.config["use_moe"] = False
         self.min_market_cap = self.config.get("min_market_cap", self.min_market_cap)
         self.max_pe_ratio = self.config.get("max_pe_ratio", self.max_pe_ratio)
         self.min_roe = self.config.get("min_roe", self.min_roe)
         self.min_dividend_yield = self.config.get("min_dividend_yield", self.min_dividend_yield)
-        self.use_moe = self.config.get("use_moe", self.use_moe)
+        self.use_moe = False
         logger.info(f"配置已更新: {new_config}")
 
     def get_status(self) -> dict[str, Any]:

@@ -62,7 +62,7 @@ def test_explorer_returns_non_empty_and_diagnostics(monkeypatch) -> None:
 
     selector = StockSelector(
         {
-            "use_moe": True,  # explorer 会被强制走传统路径，确保不返回空
+            "use_moe": True,  # use_moe 已退役忽略；正式选股固定走传统路径
             "supervised_enabled": False,
             "explorer_min_score": 0.0,
             "explorer_candidate_limit": 200,

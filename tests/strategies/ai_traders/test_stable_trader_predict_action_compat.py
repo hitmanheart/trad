@@ -1,43 +1,17 @@
 """
 Path: tests/strategies/ai_traders/test_stable_trader_predict_action_compat.py
-Role: Regression test for StableTrader.predict_action() compatibility shims.
-
-Guarantees:
-- observation dim mismatch should not crash (pad/truncate)
-- action output should be normalized to shape=(1,)
+Role: StableTrader formal signal / learning-fields regression pack.
 """
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 import json
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from strategies.ai_traders.trader_stable import StableTrader
-
-
-def test_predict_action_pads_and_normalizes_action_shape() -> None:
-    # Build a lightweight instance without invoking heavy __init__ side effects
-    t = StableTrader.__new__(StableTrader)
-    t.is_trained = True
-    t.logger = MagicMock()
-
-    mock_model = MagicMock()
-    mock_model.observation_space = SimpleNamespace(shape=(21,))
-    # Simulate SB3 returning a scalar action
-    mock_model.predict.return_value = (1, None)
-    t.model = mock_model
-
-    obs = np.zeros(20, dtype=float)  # mismatched
-    a = StableTrader.predict_action(t, obs)
-
-    assert isinstance(a, np.ndarray)
-    assert a.shape == (1,)
-    mock_model.predict.assert_called_once()
 
 
 def _write_json(path: Path, payload: dict) -> None:

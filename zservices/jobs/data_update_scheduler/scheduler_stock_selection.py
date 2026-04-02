@@ -1354,29 +1354,6 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
         except Exception as exc:  # pragma: no cover - 观测增强兜底
             logger.warning(f"[{trace_id}] 写入 StockSelector 状态快照失败: {exc}", exc_info=True)
 
-        # 独立落盘 MoE shadow（避免与 candidate_generation_shadow 混淆）
-        if moe_shadow_by_trader:
-            try:
-                runtime_dir = get_runtime_dir(scheduler.config.history_dir)
-                moe_payload = {
-                    "as_of_date": as_of_date,
-                    "universe_source": universe_source,
-                    "candidate_generation_version_id": candidate_generation_version_id,
-                    "stock_selector_version_id": selector_version_id,
-                    "stock_selection_by_trader": moe_shadow_by_trader,
-                    "trace_id": trace_id,
-                    "shadow_kind": "moe",
-                }
-                moe_path = (
-                    runtime_dir
-                    / "stock_selection_moe_shadow_history"
-                    / f"{as_of_date}_stock_selection_by_trader.json"
-                )
-                write_json(moe_path, moe_payload)
-                task.metadata["stock_selection_moe_shadow_snapshot_path"] = str(moe_path.as_posix())
-            except Exception as exc:  # pragma: no cover - 观测增强兜底
-                logger.warning(f"[{trace_id}] 写入 MoE shadow 快照失败: {exc}", exc_info=True)
-
         return True
 
     except Exception as e:  # pragma: no cover

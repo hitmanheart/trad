@@ -1256,10 +1256,14 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 只允许读取本地 SSOT（最小：本地 OHLCV + 交易日历）；禁止触网取数（RL 训练属于红线层，必须确定性可回放）。
       - 必须以“两级火箭”的思想落地二级火箭：先 broad（多股票泛化训练）→ 再 fine（按 trader 候选池/风格适配微调）。
       - 必须落盘可回放事实：run manifest/history + 模型产物指针 + 评估摘要（多 horizon 指标）。
-      - `stable / trend / opportunistic / explorer` trader 类的正式职责统一只认 `generate_signals(...) + generate_learning_fields(...)`；`StableTrader` 当前额外保留的 `predict_action(...)` 也只属于历史兼容推理壳，不得再把它误读为正式训练入口；当前生产侧允许调用方仅剩 `strategies/moe/expert_models_stable.py`。
-      - `StockSelector` 当前默认 `MoE` 专家集合只认 `stable / trend / opportunistic`；若未显式声明 `expert_types`，禁止默认再偷偷创建 `custom / explorer / value / momentum / volatility` 这类占位专家并混入正式运行时权重。人话：正式默认只上 3 个专家，别再让占位专家稀释真实专家信号。
-      - `strategies/moe/expert_models_factory.py` 中，`ExpertType.CUSTOM` 不再静默回退到 `StableExpert`；当前统一显式回退到 `CompatibilityExpert`，避免继续扩大 stable legacy 兼容面。人话：`custom` 专家现在只是轻量占位，不再偷偷走 stable 旧推理链。
-      - `strategies/moe/expert_models_factory.py` 中，`ExpertType.EXPLORER` 也不再静默回退到 `TrendExpert`；当前统一显式回退到 `CompatibilityExpert`。人话：`explorer` 专家现在也只是轻量占位，不再借 trend 壳伪装成独立专家能力。
+      - `stable / trend / opportunistic / explorer` trader 类的正式职责统一只认 `generate_signals(...) + generate_learning_fields(...)`；`StableTrader` 的历史 `predict_action(...)` 兼容壳已退役删除，不得再把 trader 类误读为还保留第二套推理入口。
+      - `strategies/moe/interfaces.py` 当前只允许保留最小类型契约；`strategies/moe/expert_models.py`、`strategies/moe/expert_models_base.py`、`strategies/moe/expert_models_factory.py`、`strategies/moe/expert_models_stable.py`、`strategies/moe/expert_models_trend.py` 与 `strategies/moe/expert_models_opportunistic.py` 当前已物理删除。若未来确需恢复任何 expert 运行壳，必须先更新 README / 契约文档，再补 Docker 验收。人话：现在别再从 `strategies/moe` 里找“还能创建专家对象”的旧入口。
+      - `strategies/moe/gating_network.py`、`strategies/moe/moe_coordinator.py` 与 `strategies/moe/moe_metrics_collector.py` 当前已物理删除；`create_moe_coordinator / make_moe_decision / run_moe_ab_test` 这组便捷 helper 与 `strategies/stock_selector_moe.py::update_moe_rollout_percentage` 也已退役删除。更精确地说，便捷 helper 与 `strategies/stock_selector_moe.py::update_moe_rollout_percentage` 当前已退役删除，而 coordinator/gating/metrics 模块本体也已随之物理删除。人话：以后别再从这些历史 coordinator/gating/metrics 入口接回 MoE。
+      - `strategies/moe/__init__.py` 当前只允许保留轻量包元数据，不再从包根导出 `ExpertModelFactory / GatingNetwork / MoECoordinator` 等运行时对象。人话：以后看到 `import strategies.moe`，不要再以为这里面藏着正式运行入口。
+      - `config/config.json` 当前不再保留 `moe / moe_detailed`，`config/feature_flags.json` 当前不再保留 `moe_selector`，`config/unified_config_v2.py` 也不再暴露 `get_moe_config / get_moe_detailed_config / update_moe_role_config` 这类历史 typed 配置面。人话：以后不要再从配置层找“还能把 MoE 打开”的正式开关。
+      - `scheduler_stock_selection.py` 当前不再写独立 `stock_selection_moe_shadow_history` / `stock_selection_moe_shadow_snapshot_path` 留痕；默认关闭的 `moe_shadow` 只允许继续作为历史归档事实理解，不得再把它恢复成默认调度证据链、正式 compare 输入或晋级门禁。人话：`moe_shadow` 现在既不决定赚钱，也不该再占一个正式调度快照位置。
+      - `strategies/stock_selector_moe.py` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链，类内不再走 `MoE` 选股分支；`use_moe` 配置只能按退役参数理解，不得再恢复成默认选股调度、Team Gate 长窗研究或 compare 主链入口。人话：`StockSelector` 现在负责正式选股，不再额外藏一条 `MoE` 选股路。
+      - `StockSelector` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链；`MoE` expert/factory 这一层既不参与默认选股，也不保留兼容占位专家。人话：正式选股不再靠“多放几个旧专家名字”来制造能力错觉。
       - `StableTrader` 类内不提供训练入口；正式 runtime 若仍需引用旧单标的 `TradingEnv`，统一只能通过 `strategies/ai_traders/trader_stable_legacy_env.py` 这个显式 legacy 模块名导入。
       - 人话：以后正式训练只认 runtime；trader 类里不保留第二条“还能自己训练”的入口。
       - 自 `2026-04-01` 起，凡是 `training_schedule.json` 驱动的正式训练任务，runtime 必须硬拒绝 `single_symbol_episode_v1` 这类 legacy 单票环境；若调度 metadata 仍把 `env_family` 写成 legacy，训练入口必须直接报错 `legacy_env_family_not_allowed_for_formal_schedule`。人话：正式调度以后不能再静默掉回老单票环境，必须当场拦下。
@@ -1332,7 +1336,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
           - 当前保留原因：只用于兼容旧 manifest / 旧报表字段，避免历史结果解释断裂。
           - 当前正式语义：`metadata.bootstrap_incumbent_decision` 只能说明“为什么没走旧旁路”，不能再决定下一轮续训来源。
         - trader 类兼容推理边界：
-          - `StableTrader` 当前只保留 `predict_action(...)` 兼容壳，供历史 MoE 稳健专家等旧推理路径复用；它不承担任何 trader 类内训练职责，也不得恢复“双候选比较/最佳模型选择/冠军登记”语义。人话：旧壳现在只剩“把已加载模型拿来推一下动作”，没有训练主线了。
+          - `StableTrader` 当前不再保留 `predict_action(...)` 兼容壳；它不承担任何 trader 类内训练或旧推理职责，也不得恢复“双候选比较/最佳模型选择/冠军登记”语义。人话：现在 trader 类里没有第二套旧推理入口了。
           - 旧单标的训练环境若仍需被正式 runtime 引用，只允许经由 `trader_stable_legacy_env.py` 显式导入。
           - 禁止把 trader 类训练方法重新接回正式调度任务、正式 CLI、或冠军登记主链；若未来确需恢复，必须先更新 README / 契约文档，再补 Docker 验证。
         - shadow reset（影子重置，正式低频机制）：

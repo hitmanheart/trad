@@ -95,11 +95,11 @@ def test_legacy_compatibility_base_is_not_formal_runtime_unification_center() ->
     assert trend.get_status()["legacy_training_shell_present"] is False
     assert opportunistic.get_status()["legacy_training_shell_present"] is False
     assert explorer.get_status()["legacy_training_shell_present"] is False
-    assert stable.get_status()["legacy_prediction_shell_present"] is True
+    assert stable.get_status()["legacy_prediction_shell_present"] is False
     assert trend.get_status()["legacy_prediction_shell_present"] is False
     assert opportunistic.get_status()["legacy_prediction_shell_present"] is False
     assert explorer.get_status()["legacy_prediction_shell_present"] is False
-    assert stable.get_status()["legacy_prediction_entrypoint"] == "predict_action_compat_only"
+    assert stable.get_status()["legacy_prediction_entrypoint"] == "none"
     assert trend.get_status()["legacy_prediction_entrypoint"] == "none"
     assert opportunistic.get_status()["legacy_prediction_entrypoint"] == "none"
     assert explorer.get_status()["legacy_prediction_entrypoint"] == "none"
@@ -111,7 +111,7 @@ def test_stable_no_longer_exposes_legacy_training_shell_methods() -> None:
     assert not hasattr(trader, "prepare_data")
     assert not hasattr(trader, "create_environment")
     assert not hasattr(trader, "train_model")
-    assert hasattr(trader, "predict_action")
+    assert not hasattr(trader, "predict_action")
     assert not hasattr(trader, "generate_trading_signals")
 
 

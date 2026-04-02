@@ -1257,14 +1257,14 @@ class TradingEnv(gym.Env if gym is not None else object):
 class StableTrader(BaseEnvTrader):
     """保守型AI交易员，优先考虑风险控制和资本保值。
     - 当前正式生产职责：基于本地 OHLCV 生成稳定型交易信号，并消费 formal run 的 shadow learning-fields。
-    - 当前兼容职责：仅保留 `predict_action(...)` 给历史 MoE 稳健专家等兼容路径复用。
-    - 运行风格：保持偏保守的风险控制语义，避免把这层兼容壳误读成正式训练入口。
+    - 当前兼容职责：不再保留额外历史推理入口，兼容面只剩 `BaseEnvTrader` 与 legacy 单标的 Env 壳。
+    - 运行风格：保持偏保守的风险控制语义，避免把历史兼容基类误读成正式训练入口。
 
     边界说明：
     - 当前正式训练入口固定为 `zservices/training/rl_training_runtime.py`；
     - 本类已删除 `prepare_data / create_environment / train_model` 这组旧训练壳；
     - 当前单标的 legacy Env 若仍需被正式 runtime 显式引用，统一经由 `trader_stable_legacy_env.py`；
-    - `predict_action(...)` 仅保留为历史兼容推理壳，不得再当作正式 scheduler / CLI 训练入口。
+    - 本类不再保留额外历史推理壳，不得再从 trader 类身上寻找第二套推理入口。
     """
 
     def __init__(self, config: dict):
@@ -1272,8 +1272,8 @@ class StableTrader(BaseEnvTrader):
         super().__init__(config)
         self.logger = logger
         self.risk_manager = RiskManager()
-        self.legacy_prediction_shell_present = True
-        self.legacy_prediction_entrypoint = "predict_action_compat_only"
+        self.legacy_prediction_shell_present = False
+        self.legacy_prediction_entrypoint = "none"
 
     def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
         """生成交易信号（生产可用：纯本地 OHLCV、确定性、A股 long-only）。
@@ -1479,55 +1479,6 @@ class StableTrader(BaseEnvTrader):
 
     def _apply_seat_state_to_signal(self, signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
         return apply_buy_side_seat_state(signal, portfolio_context=portfolio_context, seat_id="stable")
-
-    def predict_action(self, observation: np.ndarray) -> np.ndarray:
-        """历史残留推理壳：使用已加载历史 RL 模型做动作推理。
-
-        说明：
-        - 当前保留原因：仍被历史 MoE 稳健专家等兼容路径复用；
-        - 这不是正式 team trader 的生产信号入口，正式入口是 `generate_signals(...)`；
-        - 这里的 pad/truncate 只用于维持历史兼容调用不断，不代表正式 observation 契约允许随意漂移。
-        """
-        if not self.is_trained or self.model is None:
-            self.logger.warning("模型尚未训练，无法进行决策。返回默认动作（持有）。")
-            return np.array([0])
-
-        # 兼容性：历史 RL 模型的 observation_space 维度可能与当前推理侧特征拼接不一致。
-        # 为避免 MoE shadow 被“形状不匹配”直接打断，这里做最小的 pad/truncate 适配。
-        try:
-            exp_shape = getattr(getattr(self.model, "observation_space", None), "shape", None)
-            if isinstance(exp_shape, tuple) and len(exp_shape) == 1 and isinstance(exp_shape[0], int):
-                exp_n = int(exp_shape[0])
-                obs = np.asarray(observation, dtype=float).reshape(-1)
-                if obs.size != exp_n:
-                    if not getattr(self, "_warned_obs_shape_mismatch", False):
-                        self.logger.warning(
-                            "observation shape mismatch: got=%s expected=(%s,), applying pad/truncate once",
-                            tuple(obs.shape),
-                            exp_n,
-                        )
-                        setattr(self, "_warned_obs_shape_mismatch", True)
-                    if obs.size < exp_n:
-                        obs = np.pad(obs, (0, exp_n - obs.size), mode="constant")
-                    else:
-                        obs = obs[:exp_n]
-                observation = obs
-        except Exception:
-            # 失败时不影响主流程，交由 SB3 报错或继续运行
-            pass
-
-        action, _ = self.model.predict(observation, deterministic=True)
-        # SB3 在不同 action space/输入形态下可能返回 int / 0-d array / 1-d array。
-        # 统一成 shape=(1,) 的 np.ndarray，避免上层 action[0] 崩溃。
-        try:
-            a = np.asarray(action).reshape(-1)
-            if a.size <= 0:
-                return np.array([0])
-            return a
-        except Exception:
-            return np.array([0])
-
-        return action
 
     # 注意：save_model 和 load_model 方法已迁移到 BaseEnvTrader
     # 使用统一的持久化接口，支持多种存储后端（文件系统、MongoDB等）

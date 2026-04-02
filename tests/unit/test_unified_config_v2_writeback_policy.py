@@ -51,8 +51,8 @@ def test_save_config_persists_main_ssot_keys(
     from config.unified_config_v2 import config_manager
 
     config_manager.reload_config()
-    config_manager.set_config("moe.use_moe_v2", True)
+    config_manager.set_config("risk_management.max_daily_loss", 0.07)
     config_manager.save_config()
 
     saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
-    assert saved["moe"]["use_moe_v2"] is True
+    assert saved["risk_management"]["max_daily_loss"] == 0.07

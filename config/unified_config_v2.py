@@ -187,48 +187,6 @@ class RiskManagementConfig:
 
 
 @dataclass
-class MoEConfig:
-    """MoE选股器配置"""
-
-    use_moe_v2: bool = False  # MoE v2开关
-    moe_rollout_percentage: int = 0  # 灰度比例
-    gating_network_params: dict = field(
-        default_factory=lambda: {
-            "hidden_layers": [64, 32],
-            "dropout_rate": 0.2,
-            "learning_rate": 0.001,
-            "activation": "relu",
-        }
-    )  # 门控网络参数
-    expert_weights: dict = field(
-        default_factory=lambda: {
-            "stable": 0.33,
-            "trend": 0.33,
-            "opportunistic": 0.34,
-        }
-    )  # 专家模型权重
-    feature_cache_enabled: bool = True  # 特征缓存开关
-    model_update_interval: int = 24  # 模型更新间隔（小时）
-    trace_audit_enabled: bool = True  # 审计追踪开关
-
-
-@dataclass
-class EnhancedMoEConfig(MoEConfig):
-    """增强版MoE配置"""
-
-    # 角色特定配置 - 使用字典存储，避免循环导入
-    role_configs: dict[str, dict[str, Any]] = field(default_factory=dict)
-
-    # 配置热更新开关
-    enable_config_hot_reload: bool = True
-    config_update_interval: int = 300  # 5分钟检查一次
-
-    # 特征重要性配置
-    feature_importance_update_frequency: str = "daily"  # daily, hourly, realtime
-    feature_importance_smoothing_factor: float = 0.1  # 平滑因子
-
-
-@dataclass
 class UnifiedConfig:
     """统一配置数据类"""
 
@@ -240,9 +198,6 @@ class UnifiedConfig:
     training: TrainingConfig = field(default_factory=TrainingConfig)
     backtest: BacktestConfig = field(default_factory=BacktestConfig)
     risk_management: RiskManagementConfig = field(default_factory=RiskManagementConfig)
-    # Long-term SSOT: MoE config (including role_configs) lives in main
-    # `config.json` under key `moe`. Use EnhancedMoEConfig as the typed surface.
-    moe: EnhancedMoEConfig = field(default_factory=EnhancedMoEConfig)
 
     # 路径配置
     model_save_path: str = "models"
@@ -448,7 +403,6 @@ class UnifiedConfigManagerV2:
                 config_data.setdefault("strategies", {})["configs"] = strategy_configs
 
         # NOTE (legacy cleanup): `config/strategies/moe_config.json` has been removed.
-        # MoE detailed config SSOT is now `config/config.json` -> key `moe_detailed`.
 
     def _apply_env_overrides(self, config_data: dict[str, Any]) -> None:
         """应用环境变量覆盖"""
@@ -606,48 +560,6 @@ class UnifiedConfigManagerV2:
             max_consecutive_losses=int(rm_raw.get("max_consecutive_losses", 3)),
         )
 
-        # MoE config SSOT: main config.json -> key "moe"
-        moe_raw = config_data.get("moe", {})
-        if not isinstance(moe_raw, dict):
-            moe_raw = {}
-        moe_defaults = EnhancedMoEConfig()
-        role_cfgs = moe_raw.get("role_configs", {})
-        if not isinstance(role_cfgs, dict):
-            role_cfgs = {}
-        gating_params = moe_raw.get("gating_network_params", moe_defaults.gating_network_params)
-        if not isinstance(gating_params, dict):
-            gating_params = moe_defaults.gating_network_params
-        expert_weights = moe_raw.get("expert_weights", moe_defaults.expert_weights)
-        if not isinstance(expert_weights, dict):
-            expert_weights = moe_defaults.expert_weights
-
-        moe = EnhancedMoEConfig(
-            use_moe_v2=bool(moe_raw.get("use_moe_v2", moe_defaults.use_moe_v2)),
-            moe_rollout_percentage=int(moe_raw.get("moe_rollout_percentage", moe_defaults.moe_rollout_percentage)),
-            gating_network_params=copy.deepcopy(gating_params),
-            expert_weights=copy.deepcopy(expert_weights),
-            feature_cache_enabled=bool(moe_raw.get("feature_cache_enabled", moe_defaults.feature_cache_enabled)),
-            model_update_interval=int(moe_raw.get("model_update_interval", moe_defaults.model_update_interval)),
-            trace_audit_enabled=bool(moe_raw.get("trace_audit_enabled", moe_defaults.trace_audit_enabled)),
-            role_configs=copy.deepcopy(role_cfgs),
-            enable_config_hot_reload=bool(
-                moe_raw.get("enable_config_hot_reload", moe_defaults.enable_config_hot_reload)
-            ),
-            config_update_interval=int(moe_raw.get("config_update_interval", moe_defaults.config_update_interval)),
-            feature_importance_update_frequency=str(
-                moe_raw.get(
-                    "feature_importance_update_frequency",
-                    moe_defaults.feature_importance_update_frequency,
-                )
-            ),
-            feature_importance_smoothing_factor=float(
-                moe_raw.get(
-                    "feature_importance_smoothing_factor",
-                    moe_defaults.feature_importance_smoothing_factor,
-                )
-            ),
-        )
-
         return UnifiedConfig(
             data_sources=data_sources,
             mongodb=mongodb,
@@ -657,7 +569,6 @@ class UnifiedConfigManagerV2:
             training=training,
             backtest=backtest,
             risk_management=risk_management,
-            moe=moe,
             model_save_path=config_data.get("model_save_path", "models"),
             data_cache_path=config_data.get("data_cache_path", "cache"),
             news_sources=config_data.get("news_sources", {}),
@@ -786,25 +697,6 @@ class UnifiedConfigManagerV2:
                 "max_position_size": 0.3,
                 "max_consecutive_losses": 3,
             },
-            "moe": {
-                "use_moe_v2": False,
-                "moe_rollout_percentage": 0,
-                "gating_network_params": {
-                    "hidden_layers": [64, 32],
-                    "dropout_rate": 0.2,
-                    "learning_rate": 0.001,
-                    "activation": "relu",
-                },
-                "expert_weights": {
-                    "stable": 0.33,
-                    "trend": 0.33,
-                    "opportunistic": 0.34,
-                },
-                "role_configs": {},
-                "feature_cache_enabled": True,
-                "model_update_interval": 24,
-                "trace_audit_enabled": True,
-            },
             "fund_behavior": {"large_order_threshold": 0.005},
             "stock_pool_config_path": "config/stock_pool_config.json",
             "model_save_path": "models",
@@ -850,16 +742,6 @@ class UnifiedConfigManagerV2:
     def get_risk_management_config(self) -> RiskManagementConfig:
         """获取风险管理配置"""
         return self.get_unified_config().risk_management
-
-    def get_moe_config(self) -> MoEConfig:
-        """获取MoE配置"""
-        return self.get_unified_config().moe
-
-    def get_moe_detailed_config(self) -> dict[str, Any]:
-        """获取详细MoE配置"""
-        if self._config_data is None:
-            self._load_config()
-        return (self._config_data or {}).get("moe_detailed", {})
 
     # IConfigManager-compatible API (dict/value view)
     #
@@ -1173,16 +1055,6 @@ class UnifiedConfigManagerV2:
                 "parameter_conversion": self._config.training.parameter_conversion,
                 "environment": self._config.training.environment,
             },
-            "moe": {
-                "use_moe_v2": self._config.moe.use_moe_v2,
-                "moe_rollout_percentage": self._config.moe.moe_rollout_percentage,
-                "role_configs": self._config.moe.role_configs,
-                "gating_network_params": self._config.moe.gating_network_params,
-                "expert_weights": self._config.moe.expert_weights,
-                "feature_cache_enabled": self._config.moe.feature_cache_enabled,
-                "trace_audit_enabled": self._config.moe.trace_audit_enabled,
-            },
-            "moe_detailed": (self._config_data or {}).get("moe_detailed", {}),
             "_consolidation_info": (self._config_data or {}).get("_consolidation_info", {}),
             "backtest": {
                 "default_duration": self._config.backtest.default_duration,
@@ -1251,97 +1123,6 @@ class UnifiedConfigManagerV2:
         assert self._main_config_path is not None
         self._write_json_atomic(self._main_config_path, self._main_config_data)
 
-    @staticmethod
-    def _validate_weights(weights: dict[str, Any], *, tolerance: float = 0.01) -> bool:
-        total = 0.0
-        for v in weights.values():
-            if not isinstance(v, (int, float)):
-                return False
-            if v < 0:
-                return False
-            total += float(v)
-        return abs(total - 1.0) <= tolerance
-
-    def update_moe_role_config(
-        self,
-        role_type: str,
-        config_updates: dict[str, Any],
-        *,
-        persist: bool = True,
-    ) -> bool:
-        """Update MoE role config.
-
-        SSOT (when persist=True): config/config.json -> moe.role_configs
-        """
-        allowed_roles = {"stable", "trend", "opportunistic"}
-        if role_type not in allowed_roles:
-            return False
-
-        if self._config_data is None or self._main_config_data is None:
-            self._load_config()
-        assert self._config_data is not None
-        assert self._main_config_data is not None
-
-        moe_effective = self._config_data.setdefault("moe", {})
-        moe_main = self._main_config_data.setdefault("moe", {})
-        if not isinstance(moe_effective, dict) or not isinstance(moe_main, dict):
-            return False
-
-        role_configs_effective = moe_effective.setdefault("role_configs", {})
-        role_configs_main = moe_main.setdefault("role_configs", {})
-        if not isinstance(role_configs_effective, dict) or not isinstance(role_configs_main, dict):
-            return False
-
-        default_role_config: dict[str, Any] = {
-            "role_type": role_type,
-            "risk_tolerance": 0.5,
-            "holding_period_preference": "30",
-            "feature_importance_weights": {},
-            "evaluation_metrics_weights": {},
-            "model_complexity_preference": "medium",
-        }
-
-        role_cfg = role_configs_effective.get(role_type)
-        if not isinstance(role_cfg, dict):
-            role_cfg = copy.deepcopy(default_role_config)
-            role_configs_effective[role_type] = role_cfg
-
-        for key, value in config_updates.items():
-            if key not in default_role_config and key != "role_type":
-                continue
-            if key == "holding_period_preference":
-                role_cfg[key] = str(value)
-            elif key == "role_type":
-                role_cfg[key] = role_type
-            else:
-                role_cfg[key] = value
-
-        if role_cfg.get("role_type") != role_type:
-            role_cfg["role_type"] = role_type
-
-        risk = role_cfg.get("risk_tolerance")
-        if not isinstance(risk, (int, float)) or not (0.0 <= float(risk) <= 1.0):
-            return False
-
-        fiw = role_cfg.get("feature_importance_weights")
-        if isinstance(fiw, dict) and fiw and not self._validate_weights(fiw):
-            return False
-
-        emw = role_cfg.get("evaluation_metrics_weights")
-        if isinstance(emw, dict) and emw and not self._validate_weights(emw):
-            return False
-
-        role_configs_main[role_type] = copy.deepcopy(role_cfg)
-
-        self._config = self._create_config_object(self._config_data)
-        if persist:
-            try:
-                self.save_main_config()
-            except Exception:
-                return False
-        return True
-
-
 # 全局配置管理器实例
 _unified_config_manager = UnifiedConfigManagerV2()
 
@@ -1394,16 +1175,6 @@ def get_backtest_config() -> BacktestConfig:
 def get_risk_management_config() -> RiskManagementConfig:
     """获取风险管理配置"""
     return _unified_config_manager.get_risk_management_config()
-
-
-def get_moe_config() -> MoEConfig:
-    """获取MoE配置"""
-    return _unified_config_manager.get_moe_config()
-
-
-def get_moe_detailed_config() -> dict[str, Any]:
-    """获取详细MoE配置"""
-    return _unified_config_manager.get_moe_detailed_config()
 
 
 def get_evolution_enhancement_config(section: str | None = None) -> dict[str, Any]:
