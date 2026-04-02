@@ -643,11 +643,18 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 允许复用本地行情 date snapshot 派生特征（avg_amount_60d/return_20d/volatility_20d/close_latest）；
     - 禁止生成随机/假字段作为兜底；
     - 必须在 diagnostics 中显式标记 fundamental_data_mode（例如 daily_basic/comprehensive）。
-    - `strategies/moe/feature_builder.py` 若启用基本面特征，也必须复用同一本地 `daily_basic` 共享口径；禁止再隐式初始化 `FundamentalAnalyzer` 或伪造 `roe / debt_ratio / revenue_growth` 等缺失字段。
-  - `scheduler` 中的 `DataUpdateTaskType.FUNDAMENTAL_ANALYSIS` 当前只视为独立历史分析/监控任务（facts-only）：
-    - 当前底层分析口径已切换为本地 `daily_basic` 共享服务，`task.metadata["fundamental_summary"]` 中必须显式写明 `fundamental_data_mode=daily_basic` 与 `analysis_backend=local_daily_basic_fundamental_service`；
+    - `strategies/moe/feature_builder.py` 及 `strategies/moe/moe_training_engine*` 旧训练残留已退役删除，不再作为项目当前运行依赖；若历史文档仍出现这些路径，只能按历史背景理解，不得反向恢复为正式主链依赖。
+  - `StockSelector` 的 explorer 传统选股 lane 当前契约：
+    - 必须服务 `explorer=structural_repair_v1` 语义，默认候选池/最终池配额对齐 `200/20`；
+    - 允许使用“基本面先筛 + 轻量技术加减分”作为最小正式实现；
+    - 轻量技术打分必须显式抑制“高位过热追涨”和“弱势继续下跌接飞刀”两类标的，避免 explorer 退化回宽撒网泛探索。
+  - `scheduler` 中的 `DataUpdateTaskType.FUNDAMENTAL_ANALYSIS` 当前已退役为历史 tombstone 任务：
+    - 若历史请求仍手工触发，`task.metadata["fundamental_summary"]` 只允许写入 `historical_task_retired / retired_tombstone / retired_noop` 这类留痕字段，不得再执行真实分析；
     - 禁止把该任务重新当成正式选股链、正式 RL 训练链、或正式交易计划生成链的前置主门；
-    - 如未来要继续收口，优先继续压缩剩余 legacy `FundamentalAnalyzer` 兼容面；禁止把该历史任务重新反向接回旧 analyzer 默认主路。
+    - 如未来确需恢复，必须先更新 README / 契约文档，再补 Docker 验收。
+  - `strategies/fundamental_analyzer.py` 当前不得再作为项目运行依赖：
+    - 正式选股、正式 RL 训练、正式交易计划生成、scheduler 历史任务都不得再 import 或实例化该旧分析器；
+    - 若历史文档仍出现该类名或旧文件路径，只能按历史背景理解，不得反向恢复为当前代码依赖。
   - `strategies/valuation_deviation_detector.py` 当前契约：
     - 主计算只允许消费调用方显式提供的 `valuation_data / fund_flow_data`；
     - 禁止在检测器内部隐式初始化 `FundamentalAnalyzer` 或把它当必需输入；
@@ -1249,14 +1256,17 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 只允许读取本地 SSOT（最小：本地 OHLCV + 交易日历）；禁止触网取数（RL 训练属于红线层，必须确定性可回放）。
       - 必须以“两级火箭”的思想落地二级火箭：先 broad（多股票泛化训练）→ 再 fine（按 trader 候选池/风格适配微调）。
       - 必须落盘可回放事实：run manifest/history + 模型产物指针 + 评估摘要（多 horizon 指标）。
-      - `stable / trend / opportunistic / explorer` trader 类的正式职责统一只认 `generate_signals(...) + generate_learning_fields(...)`；`StableTrader` 当前额外保留的 `predict_action(...)` 也只属于历史兼容推理壳，不得再把它误读为正式训练入口。
+      - `stable / trend / opportunistic / explorer` trader 类的正式职责统一只认 `generate_signals(...) + generate_learning_fields(...)`；`StableTrader` 当前额外保留的 `predict_action(...)` 也只属于历史兼容推理壳，不得再把它误读为正式训练入口；当前生产侧允许调用方仅剩 `strategies/moe/expert_models_stable.py`。
+      - `StockSelector` 当前默认 `MoE` 专家集合只认 `stable / trend / opportunistic`；若未显式声明 `expert_types`，禁止默认再偷偷创建 `custom / explorer / value / momentum / volatility` 这类占位专家并混入正式运行时权重。人话：正式默认只上 3 个专家，别再让占位专家稀释真实专家信号。
+      - `strategies/moe/expert_models_factory.py` 中，`ExpertType.CUSTOM` 不再静默回退到 `StableExpert`；当前统一显式回退到 `CompatibilityExpert`，避免继续扩大 stable legacy 兼容面。人话：`custom` 专家现在只是轻量占位，不再偷偷走 stable 旧推理链。
+      - `strategies/moe/expert_models_factory.py` 中，`ExpertType.EXPLORER` 也不再静默回退到 `TrendExpert`；当前统一显式回退到 `CompatibilityExpert`。人话：`explorer` 专家现在也只是轻量占位，不再借 trend 壳伪装成独立专家能力。
       - `StableTrader` 类内不提供训练入口；正式 runtime 若仍需引用旧单标的 `TradingEnv`，统一只能通过 `strategies/ai_traders/trader_stable_legacy_env.py` 这个显式 legacy 模块名导入。
       - 人话：以后正式训练只认 runtime；trader 类里不保留第二条“还能自己训练”的入口。
       - 自 `2026-04-01` 起，凡是 `training_schedule.json` 驱动的正式训练任务，runtime 必须硬拒绝 `single_symbol_episode_v1` 这类 legacy 单票环境；若调度 metadata 仍把 `env_family` 写成 legacy，训练入口必须直接报错 `legacy_env_family_not_allowed_for_formal_schedule`。人话：正式调度以后不能再静默掉回老单票环境，必须当场拦下。
       - `strategies/ai_traders/ai_base_trader.py::BaseEnvTrader` 不承担正式训练协调职责；正式 scheduler / CLI 训练入口仍固定为 `zservices/training/rl_training_runtime.py`。
       - `strategies/ai_traders/ai_base_trader.py::BaseEnvTrader` 当前统一状态摘要只允许走 `get_status()`，避免再次形成第二套 trader 状态口径。
       - `strategies/ai_traders/reinforcement_learning.py` 当前已退役为 tombstone 占位；`strategies.__init__` 也已停止导出 `EvolutionManager`。这条历史随机演化训练壳不再提供正式业务能力，只保留最小路径锚点给治理/审计使用，禁止再把它恢复成正式训练入口或通用 strategies 导出。人话：仓里还留这个文件名，不等于系统还在靠它训练赚钱。
-      - `trend / opportunistic / explorer` 当前正式 runtime 职责固定为 `generate_signals(...)` 与 `generate_learning_fields(...)`；`BaseEnvTrader.predict(...)` 也必须优先消费 `generate_signals(...)`。`generate_trading_signals(...)` 只允许存在于仍有真实兼容面的历史类里兜底；其中 `opportunistic / explorer` 已删除该旧别名，不得再恢复第二套信号方法名。
+      - `stable / trend / opportunistic / explorer` 当前正式 runtime 职责固定为 `generate_signals(...)` 与 `generate_learning_fields(...)`；`BaseEnvTrader.predict(...)` 也必须优先消费 `generate_signals(...)`。自 `2026-04-02` 起，`StableTrader` 也已删除 `generate_trading_signals(...)` 旧别名；4 个 trader 都不得再恢复第二套正式信号方法名。
       - 4 个 trader 的正式统一中心固定为 `strategies/ai_traders/trader_runtime_contracts.py`、`strategies/ai_traders/trader_runtime_support.py` 与 `zservices/training/rl_training_runtime.py`；不得把“是否继承 `BaseEnvTrader`”当成正式主链成员资格判断。自 `2026-04-01` 起，`ExplorerTrader` 已不再继承 `BaseEnvTrader`；`BaseEnvTrader` 仅允许继续充当 `legacy_compatibility_base`（历史兼容基类），供 `StableTrader` 等尚未完全退役 legacy 壳的方法复用；`trend / opportunistic / explorer` 不继承它都不构成契约缺失。人话：正式统一看 contract，不看旧基类血统。
       - 4 个 trader 的状态摘要应统一暴露 `formal_runtime_surface=signal_and_learning_fields_only`；`legacy_training_shell_present` 统一固定为 `false`，不得被任何正式 scheduler / CLI / champion registry 当作训练入口发现机制。人话：状态里不承认 trader 类身上还挂着正式训练壳。
       - `ExplorerTrader` 与 `StableTrader` 都不得再在 trader 类里恢复训练入口；若未来确需恢复，必须先更新 README/契约文档，再补 Docker 验证，并明确为什么 runtime 主链不能满足需求。人话：trader 类训练岔路不允许悄悄回潮。

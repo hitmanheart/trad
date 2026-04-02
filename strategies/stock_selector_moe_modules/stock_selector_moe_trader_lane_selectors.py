@@ -21,12 +21,13 @@ def _select_explorer_stocks(
     market_data: pd.DataFrame,
     trace_id: str,
 ) -> list[str]:
-    """探索型选股（最小可用基线）。
+    """结构修复型探索选股（最小正式基线）。
 
     目标：
     - 先能稳定产出（不返回空），并落盘可回放事实；
     - 不使用随机/假数据兜底；
-    - 初期质量不追求最优，但必须“不过差”。
+    - 风格上贴近 `structural_repair_v1`：更像“修复中”的票，
+      而不是最高位追涨或深跌接飞刀。
     """
     if self.stock_pool is None:
         logger.warning(f"股票池未设置 [trace_id={trace_id}]")
@@ -44,9 +45,9 @@ def _select_explorer_stocks(
         return []
 
     try:
-        min_score = float(self.config.get("explorer_min_score", 55.0) or 55.0)
+        min_score = float(self.config.get("explorer_min_score", 60.0) or 60.0)
     except Exception:  # noqa: BLE001
-        min_score = 55.0
+        min_score = 60.0
     try:
         candidate_limit = int(self.config.get("explorer_candidate_limit", 200) or 200)
     except Exception:  # noqa: BLE001
@@ -108,9 +109,9 @@ def _select_explorer_stocks(
         ranked.sort(key=lambda x: x[1], reverse=True)
 
         try:
-            top_n = int(self.config.get("explorer_top_n", 120) or 120)
+            top_n = int(self.config.get("explorer_top_n", 20) or 20)
         except Exception:  # noqa: BLE001
-            top_n = 120
+            top_n = 20
         top_n = max(20, top_n)
 
         selected = [s for s, _ in ranked[:top_n]]
@@ -128,9 +129,9 @@ def _select_explorer_stocks(
         return selected
 
     try:
-        top_n = int(self.config.get("explorer_top_n", 120) or 120)
+        top_n = int(self.config.get("explorer_top_n", 20) or 20)
     except Exception:  # noqa: BLE001
-        top_n = 120
+        top_n = 20
     top_n = max(20, top_n)
 
     base_map = {s: sc for s, sc in base_scored}
@@ -146,13 +147,17 @@ def _select_explorer_stocks(
             macd_sig = float(ti.get("macd_signal", 0.0) or 0.0)
 
             if ma_trend == "up":
-                bonus += 3.0
+                bonus += 2.0
             if macd_sig > 0:
-                bonus += 1.0
-            if 40.0 <= rsi <= 70.0:
-                bonus += 1.0
-            if rsi >= 80.0:
-                bonus -= 2.0
+                bonus += 1.5
+            if 45.0 <= rsi <= 68.0:
+                bonus += 2.0
+            elif 35.0 <= rsi < 45.0:
+                bonus += 0.5
+            elif rsi >= 78.0:
+                bonus -= 4.0
+            elif rsi < 32.0 and macd_sig <= 0 and ma_trend != "up":
+                bonus -= 3.0
         except Exception:  # noqa: BLE001
             drop_reasons["technical_unavailable"] = drop_reasons.get(
                 "technical_unavailable", 0
@@ -172,7 +177,7 @@ def _select_explorer_stocks(
 
     diagnostics = {
         "mode": "explorer",
-        "selection_kind": "fundamental_then_light_technical",
+        "selection_kind": "structural_repair_fundamental_then_light_technical",
         "candidate_count": int(len(candidate_stocks)),
         "fundamental_scored_count": int(len(base_scored)),
         "pre_candidate_limit": int(candidate_limit),

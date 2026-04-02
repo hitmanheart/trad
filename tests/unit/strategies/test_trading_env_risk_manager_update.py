@@ -38,7 +38,7 @@ def _make_ohlcv_df(n: int = 120) -> pd.DataFrame:
 
 
 def test_trading_env_updates_risk_manager_and_refreshes_risk_params() -> None:
-    from strategies.ai_traders.trader_stable import TradingEnv
+    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 
     rm = _FakeRiskManager()
     env = TradingEnv(
@@ -64,7 +64,7 @@ def test_trading_env_updates_risk_manager_and_refreshes_risk_params() -> None:
 
 def test_trading_env_can_disable_dynamic_risk_scaling() -> None:
     """训练域可冻结动态风控缩放，避免早期把 RL 压成几乎不交易。"""
-    from strategies.ai_traders.trader_stable import TradingEnv
+    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 
     rm = _FakeRiskManager()
     env = TradingEnv(

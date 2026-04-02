@@ -121,8 +121,8 @@ class SystemIntrospectionPage(ZBasePage):
             st.caption(
                 "补充说明：这里展示的是 DEFAULT_SCHEDULE_CONFIG 的配置事实。"
                 "未出现在这里的任务，不代表系统完全没有对应 handler，"
-                "只代表它不是当前默认周期任务；像 `fundamental_analysis` 这类独立历史任务，"
-                "不属于默认 daily_workflow / 周训 / 正式交易计划主链。"
+                "只代表它不是当前默认周期任务；像 `fundamental_analysis` 这类历史退役任务，"
+                "当前只保留 tombstone 留痕，不属于默认 daily_workflow / 周训 / 正式交易计划主链。"
             )
         else:
             st.info("暂无 cron 配置。")

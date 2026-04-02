@@ -1272,51 +1272,10 @@ class StableTrader(BaseEnvTrader):
         super().__init__(config)
         self.logger = logger
         self.risk_manager = RiskManager()
+        self.legacy_prediction_shell_present = True
+        self.legacy_prediction_entrypoint = "predict_action_compat_only"
 
-    # 正式生产信号入口别名：供 `trading_plan_generation_service` 统一消费。
     def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
-        return self.generate_trading_signals(ohlcv, **kwargs)
-
-    def _extract_symbol_from_ohlcv(self, ohlcv: pd.DataFrame | None) -> str | None:
-        try:
-            if isinstance(ohlcv, pd.DataFrame) and "symbol" in ohlcv.columns:
-                s = ohlcv["symbol"].dropna()
-                if not s.empty:
-                    sym = str(s.iloc[-1]).strip()
-                    return sym or None
-        except Exception:
-            return None
-        return None
-
-    def _resolve_learning_fields_candidate(self) -> dict[str, Any] | None:
-        return resolve_learning_fields_candidate_cached(self, trader_type="stable")
-
-    def generate_learning_fields(self, ohlcv: pd.DataFrame, prediction: dict[str, Any] | None = None, portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
-        """读取训练产物提供的 shadow 学习建议（Phase 2.5 Train 最小读取器）。
-
-        说明：
-        - 这里只读训练 run 目录下的 `learning_fields_shadow.json`（或 manifest.metadata 指定路径）；
-        - 只有 manifest 已 completed 且 `quality_gate/evidence_gate` 均通过，才允许输出学习字段；
-        - 同时统一补充一份 facts-only `technical_feature_snapshot`，供训练/回放/诊断复用；
-        - 若缺文件、缺 symbol、门禁未过、或字段非法，shadow 部分 fail-closed，但技术特征快照仍可 best-effort 输出。
-        """
-        _ = prediction
-        cand = self._resolve_learning_fields_candidate()
-        return build_learning_fields_output(
-            trader_type="stable",
-            ohlcv=ohlcv,
-            portfolio_context=portfolio_context,
-            candidate=cand,
-        )
-
-    def _extract_stable_seat_state(self, portfolio_context: dict[str, Any] | None) -> dict[str, Any] | None:
-        seat_state = extract_named_seat_state(portfolio_context, "stable")
-        return dict(seat_state) if isinstance(seat_state, dict) and seat_state else None
-
-    def _apply_seat_state_to_signal(self, signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
-        return apply_buy_side_seat_state(signal, portfolio_context=portfolio_context, seat_id="stable")
-
-    def generate_trading_signals(self, data: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
         """生成交易信号（生产可用：纯本地 OHLCV、确定性、A股 long-only）。
 
         说明：
@@ -1326,14 +1285,14 @@ class StableTrader(BaseEnvTrader):
         """
         portfolio_context = kwargs.get("portfolio_context") if isinstance(kwargs.get("portfolio_context"), dict) else {}
         current_symbol_position = portfolio_context.get("current_symbol_position") if isinstance(portfolio_context.get("current_symbol_position"), dict) else {}
-        if data is None or getattr(data, "empty", True):
+        if ohlcv is None or getattr(ohlcv, "empty", True):
             return {"action": "hold", "position": 0.0, "confidence": 0.0, "reasoning": "no_ohlcv"}
 
-        if "close" not in data.columns:
+        if "close" not in ohlcv.columns:
             return {"action": "hold", "position": 0.0, "confidence": 0.0, "reasoning": "missing_close"}
 
         try:
-            close = data["close"].astype(float)
+            close = ohlcv["close"].astype(float)
         except Exception:
             return {"action": "hold", "position": 0.0, "confidence": 0.0, "reasoning": "close_cast_failed"}
 
@@ -1481,6 +1440,45 @@ class StableTrader(BaseEnvTrader):
             "reasoning": f"trend_up_low_vol(trend_strength={trend_strength:.4f},vol={vol:.4f})",
         }
         return self._apply_seat_state_to_signal(signal, portfolio_context=portfolio_context)
+
+    def _extract_symbol_from_ohlcv(self, ohlcv: pd.DataFrame | None) -> str | None:
+        try:
+            if isinstance(ohlcv, pd.DataFrame) and "symbol" in ohlcv.columns:
+                s = ohlcv["symbol"].dropna()
+                if not s.empty:
+                    sym = str(s.iloc[-1]).strip()
+                    return sym or None
+        except Exception:
+            return None
+        return None
+
+    def _resolve_learning_fields_candidate(self) -> dict[str, Any] | None:
+        return resolve_learning_fields_candidate_cached(self, trader_type="stable")
+
+    def generate_learning_fields(self, ohlcv: pd.DataFrame, prediction: dict[str, Any] | None = None, portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
+        """读取训练产物提供的 shadow 学习建议（Phase 2.5 Train 最小读取器）。
+
+        说明：
+        - 这里只读训练 run 目录下的 `learning_fields_shadow.json`（或 manifest.metadata 指定路径）；
+        - 只有 manifest 已 completed 且 `quality_gate/evidence_gate` 均通过，才允许输出学习字段；
+        - 同时统一补充一份 facts-only `technical_feature_snapshot`，供训练/回放/诊断复用；
+        - 若缺文件、缺 symbol、门禁未过、或字段非法，shadow 部分 fail-closed，但技术特征快照仍可 best-effort 输出。
+        """
+        _ = prediction
+        cand = self._resolve_learning_fields_candidate()
+        return build_learning_fields_output(
+            trader_type="stable",
+            ohlcv=ohlcv,
+            portfolio_context=portfolio_context,
+            candidate=cand,
+        )
+
+    def _extract_stable_seat_state(self, portfolio_context: dict[str, Any] | None) -> dict[str, Any] | None:
+        seat_state = extract_named_seat_state(portfolio_context, "stable")
+        return dict(seat_state) if isinstance(seat_state, dict) and seat_state else None
+
+    def _apply_seat_state_to_signal(self, signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
+        return apply_buy_side_seat_state(signal, portfolio_context=portfolio_context, seat_id="stable")
 
     def predict_action(self, observation: np.ndarray) -> np.ndarray:
         """历史残留推理壳：使用已加载历史 RL 模型做动作推理。

@@ -16,7 +16,7 @@
 - MarketEnv training
   - `scheduler_training_mixin_market_env_training.py`
 
-- Fundamental analysis / data update
+- Historical tombstone / data update
   - `scheduler_training_mixin_fundamental_analysis.py`
   - `scheduler_training_mixin_stock_pool_update.py`
 

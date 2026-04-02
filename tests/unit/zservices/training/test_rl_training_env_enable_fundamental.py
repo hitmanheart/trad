@@ -111,24 +111,6 @@ def test_build_fundamental_runtime_metadata_marks_runtime_auto_init_disabled_sou
     assert out["compatibility_boundary"] == "historical_optional_only"
 
 
-def test_should_allow_legacy_runtime_auto_init_for_replay_only_for_old_manifest_modes() -> None:
-    from zservices.training.rl_training_runtime import _should_allow_legacy_runtime_auto_init_for_replay
-
-    assert _should_allow_legacy_runtime_auto_init_for_replay({}) is False
-    assert (
-        _should_allow_legacy_runtime_auto_init_for_replay(
-            {"fundamental": {"mode": "legacy_runtime_auto_init_disabled"}}
-        )
-        is False
-    )
-    assert (
-        _should_allow_legacy_runtime_auto_init_for_replay(
-            {"fundamental": {"mode": "legacy_runtime_initialized_analyzer"}}
-        )
-        is True
-    )
-
-
 def test_multi_symbol_env_fundamental_flag_changes_observation_dim() -> None:
     from zservices.training.rl_training_runtime import _MultiSymbolTradingEnv
 
@@ -256,7 +238,7 @@ def test_multi_symbol_env_market_env_flag_changes_observation_dim() -> None:
 
 
 def test_trading_env_sector_feature_names_include_d_stage_moneyflow_dims() -> None:
-    from strategies.ai_traders.trader_stable import TradingEnv
+    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 
     df = _make_ohlcv_df()
     df["sector_pct_change"] = 0.01
@@ -292,11 +274,11 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
         PORTFOLIO_FEATURE_NAMES,
         TRADING_ENV_OBSERVATION_SCHEMA_VERSION,
         TECHNICAL_FEATURE_NAMES,
-        TradingEnv,
         build_trading_env_feature_set_id,
         build_trading_env_feature_names,
         build_trading_env_observation_contract,
     )
+    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 
     df = _make_ohlcv_df()
     df["sector_pct_change"] = 0.01

@@ -2,12 +2,12 @@
 """MoE选股器模块 (Mixture of Experts Stock Selector)
 
 重要说明（为“交易计划生成/治理链路”减依赖）：
-- 本包包含训练/深度学习相关模块，可能依赖 torch / stable-baselines3 等重依赖；
+- 本包包含 MoE 融合相关模块，可能依赖 torch / stable-baselines3 等重依赖；
 - 但交易计划生成（team pipeline）在多数情况下只需要 `strategies.moe.interfaces` 的类型定义；
 - 因此本 __init__ 必须保持“轻量可导入”，避免在无 torch 环境下把非训练链路直接打断。
 
 做法：
-- 不在 import-time 直接导入 feature_builder / gating_network / expert_models / moe_coordinator；
+- 不在 import-time 直接导入 gating_network / expert_models / moe_coordinator；
 - 通过 __getattr__ 延迟加载（真正使用 MoE 功能时才触发依赖导入）。
 """
 
@@ -33,14 +33,6 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "TrendExpert": (".expert_models", "TrendExpert"),
     "create_expert_ensemble": (".expert_models", "create_expert_ensemble"),
     "get_expert_predictions": (".expert_models", "get_expert_predictions"),
-    # feature_builder
-    "FeatureBuilder": (".feature_builder", "FeatureBuilder"),
-    "FeatureMetadata": (".feature_builder", "FeatureMetadata"),
-    "FeatureSet": (".feature_builder", "FeatureSet"),
-    "FeatureType": (".feature_builder", "FeatureType"),
-    "build_stock_features": (".feature_builder", "build_stock_features"),
-    "create_feature_builder": (".feature_builder", "create_feature_builder"),
-    "get_feature_importance_ranking": (".feature_builder", "get_feature_importance_ranking"),
     # gating_network
     "GatingDecision": (".gating_network", "GatingDecision"),
     "GatingNetwork": (".gating_network", "GatingNetwork"),

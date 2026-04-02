@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from strategies.ai_traders.trader_stable import TradingEnv
+from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 from strategies.risk.risk_manager import RiskManager
 
 

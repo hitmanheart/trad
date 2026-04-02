@@ -23,8 +23,12 @@ logger = get_logger(__name__)
 class StableExpert(BaseExpert):
     """稳健型专家
 
-    基于StableTrader，专注于低风险、稳定收益的投资策略
-    适合震荡市和熊市环境
+    基于 StableTrader 的历史兼容推理壳，专注于低风险、稳定收益的投资策略。
+
+    边界说明：
+    - 这里只是历史 MoE 稳健专家的兼容复用面，不是正式 4 trader runtime 主链；
+    - 当前允许它继续存在的唯一原因，是复用 `StableTrader.predict_action(...)` 历史推理壳；
+    - 若未来继续退役 legacy 兼容链，应优先从这里收口，而不是把正式 trader/runtime 再接回旧 MoE 路径。
     """
 
     def __init__(self, config: dict[str, Any]):
@@ -63,6 +67,7 @@ class StableExpert(BaseExpert):
         """初始化底层交易员并尝试加载最新 RL 模型。
 
         临时方案：fix-xuangu-1 阶段 2B 会将 Expert 重构为因子截面排序，届时本方法会被替换。
+        当前这里只允许作为历史 MoE 兼容面复用 `StableTrader.predict_action(...)`。
         """
         try:
             # 延迟导入避免循环依赖

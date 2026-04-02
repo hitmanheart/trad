@@ -163,12 +163,22 @@ class StockSelector:
                 return
 
             moe_config = self.config.get("moe_config", {})
+            if not isinstance(moe_config, dict):
+                moe_config = {}
+
+            experts_config = moe_config.get("experts", {})
+            if not isinstance(experts_config, dict):
+                experts_config = {}
+
             moe_config.update(
                 {
-                    "expert_types": ["stable", "trend", "opportunistic"],
                     "gating_strategy": self.config.get("gating_strategy", "attention"),
                     "enable_audit": True,
                     "model_version": "1.0",
+                    "experts": {
+                        **experts_config,
+                        "expert_types": ["stable", "trend", "opportunistic"],
+                    },
                 }
             )
 

@@ -36,17 +36,17 @@
     - `LGBM` 正式训练 runner：当前默认用 `scheduler`；推荐命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/train_stock_selection_lgbm_ranker_ssot_p0.py --as-of-date <YYYY-MM-DD>"`。人话：这条训练主链会先补 `stock_behavior` 派生文件，当前需要一个“既有 `lightgbm`、又能写派生层”的容器。
     - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`基础冻结=d1_observation_v4`、`当前正式=d1_observation_v5`、`缺陷历史 probe=d1_observation_v6_market4_probe`、`历史实验=d1_observation_v7_behavior5_market4`
     - `RL` 当前正式默认奖励口径：`reward_mode=log_return_net_fee`；它会在 `log_return` 基础上显式扣 `rate-only` 手续费（佣金 + 卖出印花税 + 沪市过户费，不含最低佣金）；`legacy_sharpe_like` 仅保留给显式历史对照，`log_return` 仅保留给历史兼容可选口径。人话：以后正常训练默认就按费后更真实的口径来学，不再额外分一条“费用候选训练线”。
-    - `RL` 当前基本面边界：正式主链**不通过** `FundamentalAnalyzer` 接入基本面。人话：以后不要再把旧基本面骨架误当成现在正式 RL 默认输入链。
+    - `RL` 当前基本面边界：正式主链**不通过** `FundamentalAnalyzer` 接入基本面，项目运行也不再依赖 `strategies/fundamental_analyzer.py` 本体。人话：以后不要再把旧基本面骨架或旧文件路径误当成现在正式 RL 默认输入链。
     - `ValuationDeviationDetector` 当前边界：主计算只依赖调用方显式提供的 `valuation_data / fund_flow_data`，不把 `FundamentalAnalyzer` 当行为必需；`StableTrader` 只有在显式注入 detector 时，才会在历史残留路径追加 `valuation_deviation_score`。人话：估值偏差这条支路现在更像“拿现成估值数据做判断”，不是“必须先拉起旧基本面大模块”。
     - `RL runtime metadata.fundamental` 当前边界：`mode` 字段里的 `legacy_*` 只是历史命名兼容，不代表正式训练主链默认依赖旧 analyzer；真实判断应同时看 `enabled_requested / enabled_effective / compatibility_boundary / formal_mainline_dependency`。另外，runtime 已不再根据 `fundamental_config` 自动初始化旧 analyzer；若没有显式注入旧 analyzer，就按关闭处理并留痕。人话：以后看到 manifest 里写了 `legacy_injected_analyzer`，不要慌，这更像“这次有人手动打开了历史兼容开关”，不是“系统平时就靠它赚钱”。
     - `RL` 当前训练入口边界：正式 scheduler / CLI 训练入口仍只有 `zservices/training/rl_training_runtime.py`；`StableTrader` 类内不提供训练入口。正式 runtime 若仍需引用旧单标的 Env，只允许走 `strategies/ai_traders/trader_stable_legacy_env.py`。人话：以后不要看见 `StableTrader` 还能生成信号，就误以为它还能自己承担正式训练。
     - `RL` 当前正式调度护栏：凡是 `training_schedule.json` 驱动的正式训练任务，runtime 会硬拒绝 `single_symbol_episode_v1` 这类 legacy 单票环境，只允许走 `seat_portfolio_v1`。人话：以后正式调度就算有人手滑把 env 改回旧单票环境，系统也会直接拦下，不会偷偷练偏。
     - `BaseEnvTrader` 当前边界：不承担正式训练协调职责，状态摘要统一只保留 `get_status()`。人话：以后不要再从基类里找“统一训练入口”或第二套状态口径，真正赚钱夜跑还是只认 runtime。
     - `strategies/ai_traders/reinforcement_learning.py` 当前已退役为 tombstone 占位；`strategies.__init__` 也不再导出 `EvolutionManager`。人话：这条历史随机演化训练壳现在只剩“退役告示牌”，不能再被误当成项目里还有另一套正式 RL 入口。
-    - `Trend / Opportunistic / Explorer` 当前统一边界：正式生产职责只认 `generate_signals(...) + generate_learning_fields(...)`；基类 `BaseEnvTrader.predict(...)` 现在也优先消费 `generate_signals(...)`，旧 `generate_trading_signals(...)` 只允许留在仍有真实兼容面的历史类里兜底。当前 `opportunistic / explorer` 已删除该旧别名，不再暴露第二套信号方法名；其中 `OpportunisticTrader` 也已删除类内 `train / predict / evaluate / save_model / load_model` 历史训练壳，不再伪装成还能在 trader 类里自训练。人话：这 3 个 trader 现在真正对外赚钱的职责，是“给信号、给学习字段”；其中 opportunistic 已进一步去掉旧训练假入口，减少后续误接旧门。
+    - `4 trader` 当前统一边界：正式生产职责只认 `generate_signals(...) + generate_learning_fields(...)`；基类 `BaseEnvTrader.predict(...)` 也优先消费 `generate_signals(...)`。自 `2026-04-02` 起，`StableTrader` 也已删除 `generate_trading_signals(...)` 旧别名；当前 4 个 trader 都不再暴露第二套正式信号方法名。人话：以后看 trader 是否对齐正式主链，就看它有没有 `generate_signals + generate_learning_fields`，不要再找旧名字。
     - `4 trader` 当前正式统一中心：统一靠 `strategies/ai_traders/trader_runtime_contracts.py`、`strategies/ai_traders/trader_runtime_support.py` 与 `zservices/training/rl_training_runtime.py`，不靠 4 个 trader 共同继承 `BaseEnvTrader`。自 `2026-04-01` 起，`ExplorerTrader` 也已从 `BaseEnvTrader` 脱钩，当前只剩 `StableTrader` 仍复用这条历史兼容基类；`BaseEnvTrader` 不再是未来正式 runtime 的统一中心。人话：以后判断某个 trader 算不算正式主链成员，要看它有没有对齐正式 contract，不要只看它有没有继承旧基类。
-    - `MOE` 当前特征基本面边界：`strategies/moe/feature_builder.py` 若启用基本面，只允许读取本地 `daily_basic` 共享服务；不得隐式初始化 `FundamentalAnalyzer`。人话：这条特征链现在最多只能吃本地日频基本面快照，不能又偷偷拉起旧分析器。
-    - `scheduler` 当前 `fundamental_analysis` 任务边界：它仍是独立历史分析任务（facts-only），不是正式选股链、正式 RL 训练链、也不是正式交易计划生成链。人话：就算它还会跑旧分析器，也只是给历史分析/监控看，不会直接决定今天赚钱主链怎么跑。
+    - `MOE` 当前运行边界：仓库已删除旧 `feature_builder / moe_training_engine*` 训练残留；当前保留的运行面只围绕 `stock_selector_moe.py -> moe_coordinator.py -> gating/expert`。人话：以后别再把那套旧特征工程/旧训练壳当成现在还在正式赚钱的链路。
+    - `scheduler` 当前 `fundamental_analysis` 任务边界：它已退役为 tombstone 留痕任务；若历史请求仍手工触发，只会写 retired metadata，不再执行真实分析。它不是正式选股链、正式 RL 训练链、也不是正式交易计划生成链。人话：以后就算有人手工点到这条旧任务，它也不会再偷偷跑一套旧基本面流程。
     - `AI role registry` 当前 `FundamentalAnalyzer` 口径：已不再注册为当前角色；若历史文档仍出现该名字，只能按历史背景理解，不代表系统今天仍靠它参与正式赚钱主链。人话：以后不要再从 registry 里找这个旧角色，更不要把历史文档里的名字误当成现役模块。
     - `market_env` 当前正式语义族：`market_env_kmeans_transformer_v1 / market_env_feature_profile_v1 / market_env_training_manifest_v1`
     - `sector_env` 当前正式语义族：`sector_env_calibration_v1 / sector_summary_features_v1 / sector_env_training_manifest_v1`
@@ -496,7 +496,10 @@
   - canonical prediction adapter 支持可选 hook `generate_learning_fields(ohlcv, prediction, portfolio_context=...)`；该 hook 当前只允许补充 `trader_intended_target_position / urgency / training_run_id / training_manifest_path / technical_feature_snapshot`，异常时必须 fail-closed，不得改原有 `action / position / confidence`。其中 `portfolio_context` 只用于读取统一的席位/市场/板块只读事实，不得私自发明第二套上下文字段。
   - 4 个 trader 当前统一口径：`stable / trend / opportunistic / explorer` 已接同一契约下的 learning-fields shadow 最小读取器（人话：现在 4 个 trader 都有同一条真实读取链；但“读取器已接通”仍不等于“4 个 trader 都已通过真实业务验收”）。
   - `StableTrader.generate_learning_fields(...)` 当前会只读最近一个通过 `quality_gate/evidence_gate` 的训练 run，并尝试读取 `runtime_data/training_runs/<run_id>/learning_fields_shadow.json`；只有训练侧明确产出该 shadow 建议文件时，才会输出 per-symbol 学习字段。
-  - `StableTrader` 当前类内只保留 `generate_signals(...) / generate_learning_fields(...) / predict_action(...)`；其中 `predict_action(...)` 仅供历史 MoE 稳健专家等兼容路径复用。正式 4 trader 训练、冠军登记与 learning-fields 产物仍只认 `zservices/training/rl_training_runtime.py`。人话：`StableTrader` 现在只负责正式信号 + learning-fields + 少量旧推理兼容。
+  - `StableTrader` 当前类内只保留 `generate_signals(...) / generate_learning_fields(...) / predict_action(...)`；其中 `predict_action(...)` 仅供历史 MoE 稳健专家等兼容路径复用，当前生产侧允许调用方仅剩 `strategies/moe/expert_models_stable.py`。正式 4 trader 训练、冠军登记与 learning-fields 产物仍只认 `zservices/training/rl_training_runtime.py`。人话：`StableTrader` 现在只负责正式信号 + learning-fields + 少量旧推理兼容。
+  - `StockSelector` 当前默认 `MoE` 专家集合只认 `stable / trend / opportunistic`；`custom / explorer / value / momentum / volatility` 这些类型若未被显式点名，不得再被默认偷偷创建成运行时占位专家。人话：选股侧默认就是 3 个正式专家，不再混进 4 个“看起来很多、实际只是占位”的噪声专家。
+  - `strategies/moe/expert_models_factory.py` 中，`ExpertType.CUSTOM` 不再静默回退到 `StableExpert`；当前会显式回退到 `CompatibilityExpert`。人话：以后看到 `custom` 专家，不要再以为它会偷偷借用 stable 的旧 RL 推理壳。
+  - `strategies/moe/expert_models_factory.py` 中，`ExpertType.EXPLORER` 也不再静默回退到 `TrendExpert`；当前同样显式回退到 `CompatibilityExpert`。人话：以后看到 `explorer` 专家，不要再以为它其实只是 trend 的换皮壳。
   - 4 个 trader 的状态摘要统一补充 `formal_runtime_surface=signal_and_learning_fields_only`，且 `legacy_training_shell_present` 全部固定为 `false`。人话：以后看状态时，不再需要猜“这个 trader 身上是不是还藏着一套旧训练壳”；正式训练中心已经彻底收回 runtime。
   - `ExplorerTrader` 当前正式职责只剩 `generate_signals(...) + generate_learning_fields(...) + get_status()`。人话：explorer 这条线现在不再伪装成还能在 trader 类里训练，后续阅读成本会更低。
   - `TrendTrader.generate_learning_fields(...)` 已按同一契约接通真实 formal run 的 shadow artifact 读取（含 `/app/...` 路径兼容与同日 smoke/formal 按 `finished_at_utc` 排序）；这表示第 2 个 trader 已进入同一条最小闭环，不允许另起一套实现。
@@ -650,6 +653,7 @@
       - 自 `2026-03-27` 起，`label_v7` 仍只依赖本地稳定可得数据（OHLCV / 行业 / 融资融券 / 财务 PIT 等），不把新增 Tushare 字段当作前置依赖。人话：这轮只改标签语义，不脑裂出第二套数据工程。
       - 自 `2026-03-27` 起，explorer 风格改动**不改变** `stock_behavior` 派生层和共享历史扫描的供给方式：股性仍按原正式 preflight 自动补齐，共享历史扫描仍按 v5 特征一次扫描复用。人话：这轮不会因为改 explorer 风格，额外拖慢训练或新增准备环节。
       - 自 `2026-03-27` 起，正式默认候选池/最终池配额统一为 `stable=200/20`、`trend=200/20`、`opportunistic=200/20`、`explorer=200/20`。人话：explorer 不再默认比别人多拿一大截股票池，后续 RL 和周度任务直接吃这一版正式快照。
+      - `explorer` 当前传统选股 lane 的默认口径也必须和 `structural_repair_v1` 对齐：候选池保持 `200`，最终池默认 `20`，并在轻量技术打分里显式压低“高位过热追涨”和“弱势下跌接飞刀”两类标的。人话：先广看，再少选；优先挑“正在修复”的，不去追最热，也不去捡还在下坠的刀。
       - 自 `2026-03-25` 起，LGBM 周对照的 `signal-only` 证据会补充 `forward_return_q10_mean / forward_return_q90_mean`。人话：以后不仅看平均收益和命中率，也看“大亏尾巴”和“抓大肉能力”。
       - 自 `2026-03-25` 起，LGBM 周对照默认给 `stable / trend / opportunistic / explorer` 4 个 trader 都跑 `deep backtest`。人话：不再只看稳健 trader 的真实周调仓结果，其它 trader 也要看真钱账户层证据。
     - RL 训练（默认启用板块特征）

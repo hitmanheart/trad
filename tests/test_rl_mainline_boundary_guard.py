@@ -80,6 +80,76 @@ def test_rl_runtime_imports_legacy_single_symbol_env_via_explicit_legacy_module(
     ) not in import_from_hits
 
 
+def test_tests_prefer_explicit_legacy_env_module_for_trading_env() -> None:
+    for path in Path("tests").rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            module = str(node.module or "")
+            names = {str(alias.name or "") for alias in (node.names or [])}
+            assert not (
+                module == "strategies.ai_traders.trader_stable" and "TradingEnv" in names
+            ), f"tests should use explicit legacy env module: {path}"
+
+
+def test_production_code_keeps_stable_predict_action_as_legacy_moe_only() -> None:
+    allowed_call_sites = {
+        Path("strategies/moe/expert_models_stable.py"),
+    }
+    for path in list(Path("strategies").rglob("*.py")) + list(Path("zservices").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        has_predict_action_call = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if str(node.func.attr or "") == "predict_action":
+                    has_predict_action_call = True
+                    break
+        if has_predict_action_call:
+            assert path in allowed_call_sites, f"predict_action should stay legacy-moe-only: {path}"
+
+
+def test_moe_package_keeps_stable_trader_import_only_in_stable_compat_expert() -> None:
+    allowed_import_sites = {
+        Path("strategies/moe/expert_models_stable.py"),
+    }
+    for path in Path("strategies/moe").rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        has_stable_trader_import = False
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            module = str(node.module or "")
+            names = {str(alias.name or "") for alias in (node.names or [])}
+            if module == "strategies.ai_traders.trader_stable" and "StableTrader" in names:
+                has_stable_trader_import = True
+                break
+        if has_stable_trader_import:
+            assert path in allowed_import_sites, f"StableTrader import should stay moe-stable-only: {path}"
+
+
+def test_moe_custom_expert_no_longer_falls_back_to_stable_compat_shell() -> None:
+    from strategies.moe.expert_models_factory import CompatibilityExpert, ExpertModelFactory
+    from strategies.moe.interfaces import ExpertType
+
+    expert = ExpertModelFactory.create_expert(ExpertType.CUSTOM, {})
+
+    assert isinstance(expert, CompatibilityExpert)
+    assert not hasattr(expert, "stable_trader")
+    assert str(expert.get_model_info().model_id) == "custom_compat"
+
+
+def test_moe_explorer_expert_no_longer_falls_back_to_trend_shell() -> None:
+    from strategies.moe.expert_models_factory import CompatibilityExpert, ExpertModelFactory
+    from strategies.moe.interfaces import ExpertType
+
+    expert = ExpertModelFactory.create_expert(ExpertType.EXPLORER, {})
+
+    assert isinstance(expert, CompatibilityExpert)
+    assert not hasattr(expert, "trend_window")
+    assert str(expert.get_model_info().model_id) == "explorer_compat"
+
+
 def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     readme = _read_text("README.md")
     contracts = _read_text("docs/architecture/PROJECT_CONTRACTS.md")
@@ -99,6 +169,12 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     assert "`ExplorerTrader` 已不再继承 `BaseEnvTrader`" in contracts
     assert "`StableTrader` 类内不提供训练入口" in readme
     assert "`StableTrader` 类内不提供训练入口" in contracts
+    assert "当前生产侧允许调用方仅剩 `strategies/moe/expert_models_stable.py`" in readme
+    assert "当前生产侧允许调用方仅剩 `strategies/moe/expert_models_stable.py`" in contracts
+    assert "`ExpertType.CUSTOM` 不再静默回退到 `StableExpert`" in readme
+    assert "`ExpertType.CUSTOM` 不再静默回退到 `StableExpert`" in contracts
+    assert "ExpertType.EXPLORER` 也不再静默回退到 `TrendExpert" in readme
+    assert "`ExpertType.EXPLORER` 也不再静默回退到 `TrendExpert`" in contracts
     assert "默认优化状态也写死为：`baseline`" in contracts
     assert "不自动触发、不属于正式 scheduler 默认任务" in contracts
 

@@ -105,6 +105,8 @@ class BaseEnvTrader(IExpertModel):
         self.formal_runtime_surface = FORMAL_RUNTIME_SURFACE
         self.compatibility_role = LEGACY_COMPATIBILITY_BASE_ROLE
         self.legacy_training_shell_present = False
+        self.legacy_prediction_shell_present = False
+        self.legacy_prediction_entrypoint = "none"
 
         # 缓存模型ID
         self._model_id = f"{self.trader_id}_{self.version}"
@@ -710,5 +712,7 @@ class BaseEnvTrader(IExpertModel):
                 "formal_runtime_surface": str(self.formal_runtime_surface),
                 "compatibility_role": str(self.compatibility_role),
                 "legacy_training_shell_present": bool(self.legacy_training_shell_present),
+                "legacy_prediction_shell_present": bool(self.legacy_prediction_shell_present),
+                "legacy_prediction_entrypoint": str(self.legacy_prediction_entrypoint),
             },
         )

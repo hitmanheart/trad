@@ -179,7 +179,6 @@ def _resolve_optional_fundamental_analyzer(
     enable_requested: bool,
     fundamental_analyzer: Any | None = None,
     fundamental_config: dict[str, Any] | None = None,
-    allow_runtime_auto_init: bool = False,
 ) -> tuple[bool, Any | None, str | None, str]:
     """统一解析训练域可选 FundamentalAnalyzer。
 
@@ -188,7 +187,7 @@ def _resolve_optional_fundamental_analyzer(
     - 初始化失败时必须显式回退到 `enable_fundamental=False`，避免 observation 维度与训练证据漂移；
     - 这里只做训练域兼容解析，不改变正式主链“默认不通过 FundamentalAnalyzer 接入基本面”的结论；
     - 保留这个 helper 的目的，是把历史残留 opt-in 解析集中在 runtime 一处，避免散落多点后再次误接正式主链；
-    - 默认不再根据 `fundamental_config` 自动初始化旧 analyzer；只有显式允许的历史回放兼容路径才可开启；
+    - 当前已不再保留“runtime 自动初始化旧 analyzer”的任何兼容入口；
     - 返回的 `resolution_mode` 仍保留 `legacy_*` 命名，只为兼容既有测试与历史 manifest 字段。
     """
     enabled = bool(enable_requested)
@@ -198,17 +197,9 @@ def _resolve_optional_fundamental_analyzer(
         return False, analyzer, None, "disabled_by_request"
     if analyzer is not None:
         return True, analyzer, None, "legacy_injected_analyzer"
-    if not bool(allow_runtime_auto_init):
-        disabled_reason = "fundamental_analyzer_runtime_auto_init_disabled"
-        return False, None, disabled_reason, "legacy_runtime_auto_init_disabled"
-    try:
-        from strategies.fundamental_analyzer import FundamentalAnalyzer
-
-        analyzer = FundamentalAnalyzer(dict(fundamental_config or {}))
-        return True, analyzer, None, "legacy_runtime_initialized_analyzer"
-    except Exception as exc:
-        disabled_reason = f"fundamental_analyzer_init_failed:{exc}"
-        return False, None, disabled_reason, "legacy_runtime_init_failed"
+    _ = fundamental_config
+    disabled_reason = "fundamental_analyzer_runtime_auto_init_disabled"
+    return False, None, disabled_reason, "legacy_runtime_auto_init_disabled"
 
 
 def _build_fundamental_runtime_metadata(
@@ -231,10 +222,6 @@ def _build_fundamental_runtime_metadata(
         analyzer_source = "historical_injected_analyzer"
     elif mode == "legacy_runtime_auto_init_disabled":
         analyzer_source = "historical_runtime_auto_init_disabled"
-    elif mode == "legacy_runtime_initialized_analyzer":
-        analyzer_source = "historical_runtime_initialized_analyzer"
-    elif mode == "legacy_runtime_init_failed":
-        analyzer_source = "historical_runtime_init_failed"
 
     return {
         "enabled_requested": bool(enabled_requested),
@@ -247,18 +234,6 @@ def _build_fundamental_runtime_metadata(
         "formal_mainline_dependency": "not_required",
         "formal_mainline_default": "disabled",
         "mainline_policy": "default_off_legacy_opt_in",
-    }
-
-
-def _should_allow_legacy_runtime_auto_init_for_replay(meta: dict[str, Any]) -> bool:
-    """仅对历史 manifest 回放开放旧 analyzer 自动初始化兼容。"""
-    fundamental_meta = meta.get("fundamental")
-    if not isinstance(fundamental_meta, dict):
-        return False
-    mode = str(fundamental_meta.get("mode") or "").strip()
-    return mode in {
-        "legacy_runtime_initialized_analyzer",
-        "legacy_runtime_init_failed",
     }
 
 
@@ -2506,7 +2481,6 @@ class _SeatPortfolioEnv(gym.Env):
             enable_requested=bool(self._enable_fundamental),
             fundamental_analyzer=fundamental_analyzer,
             fundamental_config=fundamental_config,
-            allow_runtime_auto_init=False,
         )
 
         self._trading_env_cls = TradingEnv
@@ -4483,7 +4457,6 @@ class _MultiSymbolTradingEnv(gym.Env):
             enable_requested=bool(self._enable_fundamental),
             fundamental_analyzer=fundamental_analyzer,
             fundamental_config=fundamental_config,
-            allow_runtime_auto_init=False,
         )
 
         from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
@@ -4956,7 +4929,6 @@ def run_scheduled_trader_rl_training_job(
         enable_requested=bool(enable_fundamental),
         fundamental_analyzer=None,
         fundamental_config=fundamental_config,
-        allow_runtime_auto_init=_should_allow_legacy_runtime_auto_init_for_replay(meta),
     )
 
     # Persist the effective fundamental toggle into metadata for replayability (facts-only).

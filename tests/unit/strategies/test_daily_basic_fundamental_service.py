@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from share.utils.daily_basic_fundamental_service import LocalDailyBasicFundamentalService
-from strategies.ai_traders.trader_stable import TradingEnv
+from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 
 
 def _write_daily_basic_snapshot(

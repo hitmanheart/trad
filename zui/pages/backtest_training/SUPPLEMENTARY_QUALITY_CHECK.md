@@ -94,7 +94,7 @@ grep -r "from zui.pages.backtest_training" --include="*.py"
 | 排名 | 文件 | 行数 | 模块 | 严重度 |
 |------|------|------|------|--------|
 | 1 | data_management_page.py | 1,932 | zui/pages | ⚠️ 高 |
-| 2 | moe_training_engine.py | 1,840 | strategies/moe | ⚠️ 高 |
+| 2 | moe_training_engine.py（历史 MoE 训练残留，已退役删除） | — | strategies/moe | ✅ 已清零 |
 | 3 | unified_data_manager.py | 1,689 | zinfra/persistence | ⚠️ 高 |
 | 4 | role_training_engines.py（已退役删除） | — | strategies/ai_traders | ✅ 已清零 |
 | 5 | fund_behavior_analyzer.py | 1,549 | strategies | ⚠️ 高 |
@@ -160,19 +160,14 @@ grep -r "from zui.pages.backtest_training" --include="*.py"
 
 ---
 
-#### 1.2 moe_training_engine.py (1,840 行)
-**建议方案**：
+#### 1.2 moe_training_engine.py（历史 MoE 训练残留，已退役删除）
+**当前状态**：
 ```
-按训练阶段拆分：
-- moe_data_preparation.py (~300 行)
-- moe_model_architecture.py (~350 行)
-- moe_training_loop.py (~350 行)
-- moe_evaluation.py (~300 行)
-- moe_expert_selector.py (~250 行)
-- moe_main.py (~290 行)
+该文件所属旧 MoE 训练子系统已确认不在当前正式主链使用，
+现已从仓库删除，不再作为重构对象排期。
 ```
 
-**预期收益**：
+**说明**：
 - 可维护性 +65%
 - 训练流程清晰度 +80%
 - 模块复用性 +50%
@@ -227,7 +222,7 @@ grep -r "from zui.pages.backtest_training" --include="*.py"
 | 文件 | 行数 | 复杂度 | 影响面 | 重构成本 | 优先级 | 建议时间 |
 |------|------|--------|--------|---------|--------|---------|
 | data_management_page.py | 1,932 | 中 | UI 层 | 低 | 🔴 P0 | 本周 |
-| moe_training_engine.py | 1,840 | 高 | 训练核心 | 中 | 🔴 P0 | 下周 |
+| moe_training_engine.py（历史 MoE 训练残留，已退役删除） | — | — | 已清理残留 | — | ✅ 已清零 | 不再排期 |
 | unified_data_manager.py | 1,689 | 高 | 基础设施 | 高 | 🟡 P1 | 2 周后 |
 | role_training_engines.py（已退役删除） | — | — | 旧训练骨架 | — | ✅ 已清零 | 不再排期 |
 | fund_behavior_analyzer.py | 1,549 | 中 | 分析逻辑 | 中 | 🟡 P1 | 4 周后 |

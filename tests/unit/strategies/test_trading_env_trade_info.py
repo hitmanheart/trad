@@ -22,7 +22,7 @@ def _make_ohlcv_df(n: int = 120) -> pd.DataFrame:
 
 
 def test_trading_env_step_includes_trade_info_for_buy_and_sell() -> None:
-    from strategies.ai_traders.trader_stable import TradingEnv
+    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 
     env = TradingEnv(
         data=_make_ohlcv_df(),
@@ -65,7 +65,7 @@ def test_trading_env_step_includes_trade_info_for_buy_and_sell() -> None:
 
 
 def test_trading_env_buy_block_reason_no_cash() -> None:
-    from strategies.ai_traders.trader_stable import TradingEnv
+    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 
     env = TradingEnv(
         data=_make_ohlcv_df(),

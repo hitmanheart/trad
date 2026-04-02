@@ -167,3 +167,97 @@ def test_explorer_falls_back_when_fundamental_missing(monkeypatch) -> None:
     assert (res.diagnostics or {}).get("selection_kind") == "fallback_volume_rank"
     assert len(res.scores) == len(res.selected_symbols)
     assert res.selected_symbols[0] == "000002.SZ"
+
+
+def test_explorer_default_top_n_aligns_with_formal_200_20_contract(monkeypatch) -> None:
+    as_of_date = "2025-01-10"
+    start = date(2024, 10, 1)
+
+    symbols = [f"{i:06d}.SZ" for i in range(1, 26)]
+    by_symbol = {sym: _make_ohlcv(sym, start=start, days=120, volume=1000.0 + idx) for idx, sym in enumerate(symbols)}
+    mgr = _DummyDataManager(by_symbol)
+
+    selector = StockSelector(
+        {
+            "use_moe": False,
+            "supervised_enabled": False,
+            "explorer_min_score": 0.0,
+            "explorer_candidate_limit": 200,
+        },
+        data_manager=mgr,
+    )
+
+    score_map = {sym: float(100 - idx) for idx, sym in enumerate(symbols)}
+
+    def _fake_fundamental_filter(self: StockSelector, symbol: str, **kwargs: Any) -> dict[str, Any] | None:
+        _ = self
+        _ = kwargs
+        return {"comprehensive_score": float(score_map[str(symbol)])}
+
+    def _flat_ti(self: StockSelector, symbol: str) -> dict[str, Any]:
+        _ = self
+        _ = symbol
+        return {"rsi": 55.0, "macd_signal": 1.0, "ma_trend": "up"}
+
+    monkeypatch.setattr(StockSelector, "_fundamental_filter", _fake_fundamental_filter)
+    monkeypatch.setattr(StockSelector, "_get_basic_technical_indicators", _flat_ti)
+
+    req = build_stock_selection_request(
+        trader_type="explorer",
+        as_of_date=as_of_date,
+        universe=symbols,
+        trace_id="t",
+    )
+    md = {sym: df[df["date"] == as_of_date].copy() for sym, df in by_symbol.items()}
+    res = run_stock_selection(selector, req, md)
+
+    assert len(res.selected_symbols) == 20
+    assert (res.diagnostics or {}).get("selected_count") == 20
+
+
+def test_explorer_structural_repair_penalizes_overheated_chase(monkeypatch) -> None:
+    as_of_date = "2025-01-10"
+    start = date(2024, 10, 1)
+    df_a = _make_ohlcv("000001.SZ", start=start, days=120, volume=1000.0)
+    df_b = _make_ohlcv("000002.SZ", start=start, days=120, volume=900.0)
+    mgr = _DummyDataManager({"000001.SZ": df_a, "000002.SZ": df_b})
+
+    selector = StockSelector(
+        {
+            "use_moe": False,
+            "supervised_enabled": False,
+            "explorer_min_score": 0.0,
+            "explorer_top_n": 20,
+        },
+        data_manager=mgr,
+    )
+
+    def _same_fundamental(self: StockSelector, symbol: str, **kwargs: Any) -> dict[str, Any] | None:
+        _ = self
+        _ = symbol
+        _ = kwargs
+        return {"comprehensive_score": 70.0}
+
+    def _repair_style_ti(self: StockSelector, symbol: str) -> dict[str, Any]:
+        _ = self
+        if str(symbol) == "000001.SZ":
+            return {"rsi": 82.0, "macd_signal": 1.0, "ma_trend": "up"}
+        return {"rsi": 55.0, "macd_signal": 1.0, "ma_trend": "up"}
+
+    monkeypatch.setattr(StockSelector, "_fundamental_filter", _same_fundamental)
+    monkeypatch.setattr(StockSelector, "_get_basic_technical_indicators", _repair_style_ti)
+
+    req = build_stock_selection_request(
+        trader_type="explorer",
+        as_of_date=as_of_date,
+        universe=["000001.SZ", "000002.SZ"],
+        trace_id="t",
+    )
+    md = {
+        "000001.SZ": df_a[df_a["date"] == as_of_date].copy(),
+        "000002.SZ": df_b[df_b["date"] == as_of_date].copy(),
+    }
+    res = run_stock_selection(selector, req, md)
+
+    assert res.selected_symbols[0] == "000002.SZ"
+    assert (res.diagnostics or {}).get("selection_kind") == "structural_repair_fundamental_then_light_technical"

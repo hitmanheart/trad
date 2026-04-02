@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+import strategies.stock_selector_moe as stock_selector_moe_module
+from strategies.moe.expert_models_factory import ExpertModelFactory
 from strategies.stock_selector_moe import StockSelector
 from strategies.moe.gating_network import GatingDecision
 from strategies.moe.interfaces import ActionType, ExpertPrediction, ExpertType
@@ -126,3 +128,30 @@ def test_majority_vote_scores_by_majority_bucket_mean_times_majority_fraction() 
     expected = 0.029 * (2.0 / 3.0)
     got = selector._score_moe_decision_for_selection(d, "majority_vote")
     assert abs(got - expected) < 1e-12
+
+
+def test_create_all_experts_honors_explicit_expert_types() -> None:
+    experts = ExpertModelFactory.create_all_experts(
+        {"expert_types": ["stable", "trend", "opportunistic"]}
+    )
+
+    assert set(experts.keys()) == {"stable", "trend", "opportunistic"}
+
+
+def test_stock_selector_initializes_moe_with_only_formal_three_experts(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    class _DummyCoordinator:
+        def __init__(self, config):
+            captured["config"] = dict(config)
+
+    monkeypatch.setattr(stock_selector_moe_module, "MOE_AVAILABLE", True)
+    monkeypatch.setattr(stock_selector_moe_module, "MoECoordinator", _DummyCoordinator)
+
+    selector = StockSelector({"use_moe": True, "moe_config": {}})
+
+    assert selector.use_moe is True
+    assert isinstance(selector.moe_coordinator, _DummyCoordinator)
+    assert captured["config"]["experts"] == {
+        "expert_types": ["stable", "trend", "opportunistic"]
+    }

@@ -12,7 +12,7 @@ from unittest.mock import Mock
 import numpy as np
 import pandas as pd
 
-from strategies.ai_traders.trader_stable import TradingEnv
+from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 
 
 def create_test_data() -> pd.DataFrame:

@@ -340,6 +340,8 @@ class ExplorerTrader:
                 "formal_runtime_surface": str(self.formal_runtime_surface),
                 "compatibility_role": str(self.compatibility_role),
                 "legacy_training_shell_present": bool(self.legacy_training_shell_present),
+                "legacy_prediction_shell_present": bool(getattr(self, "legacy_prediction_shell_present", False)),
+                "legacy_prediction_entrypoint": str(getattr(self, "legacy_prediction_entrypoint", "none")),
                 "position_size": float(self.position_size),
                 "short_window": int(self.short_window),
                 "mid_window": int(self.mid_window),

@@ -82,6 +82,36 @@ class ExpertModelFactory:
     """专家模型工厂"""
 
     @staticmethod
+    def _resolve_requested_expert_types(config: dict[str, Any]) -> list[ExpertType]:
+        """解析本次需要创建的专家集合。
+
+        规则：
+        - 若显式给了 `expert_types`，优先按其创建；
+        - 否则退回当前正式默认集合：stable / trend / opportunistic；
+        - 非法值忽略，避免把历史/脏配置直接扩散成运行时异常。
+        """
+        default_types = [
+            ExpertType.STABLE,
+            ExpertType.TREND,
+            ExpertType.OPPORTUNISTIC,
+        ]
+
+        raw_types = config.get("expert_types")
+        if not isinstance(raw_types, list):
+            return default_types
+
+        resolved: list[ExpertType] = []
+        for raw in raw_types:
+            try:
+                resolved_type = raw if isinstance(raw, ExpertType) else ExpertType(str(raw))
+            except Exception:
+                continue
+            if resolved_type not in resolved:
+                resolved.append(resolved_type)
+
+        return resolved or default_types
+
+    @staticmethod
     def create_expert(expert_type: ExpertType | str, config: dict[str, Any]) -> BaseExpert | IExpertModel:
         """创建专家模型实例
 
@@ -114,6 +144,7 @@ class ExpertModelFactory:
 
             cfg = dict(config)
             cfg.setdefault("enable_news_policy_features", False)
+            # 边界说明：这里复用的是历史 MoE 稳健专家兼容壳，不是正式 4 trader runtime 主链。
             return StableExpert(cfg)
         if expert_type == ExpertType.OPPORTUNISTIC:
             from .expert_models_opportunistic import OpportunisticExpert
@@ -124,17 +155,13 @@ class ExpertModelFactory:
 
             return TrendExpert(config)
         if expert_type == ExpertType.EXPLORER:
-            # 暂时使用TrendTrader作为Explorer的实现
-            from .expert_models_trend import TrendExpert
-
-            return TrendExpert(config)
+            # `EXPLORER` 当前不属于正式默认 MoE 专家有效能力；避免继续静默借用 trend 专家壳。
+            # 这里显式回退到轻量 CompatibilityExpert，减少“类型很多、实际都借同一个壳”的误导。
+            return CompatibilityExpert(ExpertType.EXPLORER)
         if expert_type == ExpertType.CUSTOM:
-            # 自定义专家类型，使用StableTrader作为默认实现
-            from .expert_models_stable import StableExpert
-
-            cfg = dict(config)
-            cfg.setdefault("enable_news_policy_features", False)
-            return StableExpert(cfg)
+            # `CUSTOM` 不属于正式默认专家集合，也不应再静默借道 stable legacy 兼容壳。
+            # 这里改为显式返回轻量 CompatibilityExpert，避免继续扩大 StableTrader 的历史兼容面。
+            return CompatibilityExpert(ExpertType.CUSTOM)
         raise ValueError(f"不支持的专家类型: {getattr(expert_type, 'value', expert_type)}")
 
     @staticmethod
@@ -163,15 +190,7 @@ class ExpertModelFactory:
             expert_configs = {}
 
         experts = {}
-        expert_types = [
-            ExpertType.STABLE,
-            ExpertType.TREND,
-            ExpertType.OPPORTUNISTIC,
-            ExpertType.EXPLORER,
-            ExpertType.VALUE,
-            ExpertType.MOMENTUM,
-            ExpertType.VOLATILITY,
-        ]
+        expert_types = ExpertModelFactory._resolve_requested_expert_types(config)
 
         for expert_type in expert_types:
             try:

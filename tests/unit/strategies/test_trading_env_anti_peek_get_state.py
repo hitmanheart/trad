@@ -29,7 +29,7 @@ def test_trading_env_get_state_is_not_affected_by_future_data_window_mode() -> N
     失败后果（贴近赚钱）：训练会“回测看起来很赚钱”，但因为用到了未来信息，实盘必然失效。
     """
 
-    from strategies.ai_traders.trader_stable import TradingEnv
+    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 
     df1 = _make_ohlcv_df(n=260)
     df2 = df1.copy(deep=True)
@@ -83,7 +83,7 @@ def test_trading_env_get_state_window_cache_keeps_same_observation_semantics() -
     否则虽然跑得快了，但训练结果可能变味，影响后面判断谁更会赚钱。
     """
 
-    from strategies.ai_traders.trader_stable import TradingEnv
+    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 
     df = _make_ohlcv_df(n=260)
     df["sector_pct_change"] = np.linspace(-0.03, 0.05, len(df), dtype=float)
@@ -171,7 +171,7 @@ def test_trading_env_get_state_keeps_market_env_probe_semantics() -> None:
     模型看到的 4 个 probe 因子也必须和旧口径完全一致。
     """
 
-    from strategies.ai_traders.trader_stable import TradingEnv
+    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
     from strategies.ai_traders.trader_stable_observation import D1_MARKET_ENV_PROBE_FEATURE_NAMES
 
     df = _make_ohlcv_df(n=260)
