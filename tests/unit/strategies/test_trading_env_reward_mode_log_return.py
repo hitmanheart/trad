@@ -55,7 +55,7 @@ def test_reward_mode_switch_does_not_change_observation_or_action_contract() -> 
     assert int(getattr(env0.action_space, "n", 0)) == int(getattr(env1.action_space, "n", 0))
 
 
-def test_default_reward_mode_is_log_return() -> None:
+def test_default_reward_mode_is_log_return_net_fee() -> None:
     """默认口径必须对齐正式训练配置，避免漏传参数时悄悄回旧奖励。"""
 
     from strategies.ai_traders.trader_stable import TradingEnv
@@ -71,7 +71,7 @@ def test_default_reward_mode_is_log_return() -> None:
         state_standardization_mode="window",
     )
 
-    assert str(getattr(env, "reward_mode", "")) == "log_return"
+    assert str(getattr(env, "reward_mode", "")) == "log_return_net_fee"
 
 
 def test_invalid_reward_mode_raises_error() -> None:

@@ -1,5 +1,4 @@
 import logging
-from abc import abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,7 +14,6 @@ except Exception:  # pragma: no cover
     BaseAlgorithm = Any  # type: ignore[assignment]
 
 from share.interfaces import IModelArtifactStore
-from share.utils.trace_utils import generate_trace_id
 from strategies.ai_traders.trader_runtime_support import (
     apply_buy_side_seat_state,
     attach_named_seat_state_features,
@@ -26,7 +24,6 @@ from strategies.ai_traders.trader_runtime_support import (
     extract_named_seat_feature_snapshot,
     extract_named_seat_state,
 )
-from strategies.ai_traders.unified_training_engine import TrainingResult
 from strategies.moe.interfaces import (
     ActionType,
     ExpertPrediction,
@@ -41,6 +38,8 @@ logger = logging.getLogger(__name__)
 
 FORMAL_RL_TRAINING_ENTRYPOINT = "zservices/training/rl_training_runtime.py"
 LEGACY_TRAINING_BOUNDARY = "legacy_compatibility_only"
+FORMAL_RUNTIME_SURFACE = "signal_and_learning_fields_only"
+LEGACY_COMPATIBILITY_BASE_ROLE = "legacy_compatibility_base"
 
 
 class ModelPersistenceError(RuntimeError):
@@ -49,33 +48,6 @@ class ModelPersistenceError(RuntimeError):
 
 class ModelNotFoundError(FileNotFoundError):
     pass
-
-
-@dataclass
-class TrainingConfig:
-    """统一训练配置结构 - 支持参数渐进统一"""
-
-    # 基础训练参数
-    training_mode: str = "supervised"  # "supervised", "reinforcement", "hybrid"
-    epochs: int = 100
-    batch_size: int = 32
-    learning_rate: float = 0.001
-    validation_split: float = 0.2
-
-    # 模型参数
-    model_type: str = "neural_network"
-    model_params: dict[str, Any] = field(default_factory=dict)
-
-    # 评估参数
-    evaluation_metrics: list[str] = field(default_factory=lambda: ["accuracy", "loss"])
-    early_stopping: bool = True
-    patience: int = 10
-
-    # 兼容性参数转换
-    legacy_params: dict[str, Any] | None = field(default=None)
-
-    # 审计字段
-    trace_id: str = field(default_factory=generate_trace_id)
 
 
 @dataclass
@@ -112,8 +84,7 @@ class BaseEnvTrader(IExpertModel):
 
     边界说明：
     - 当前正式 4 trader 训练入口固定为 `zservices/training/rl_training_runtime.py`；
-    - 本基类保留的 `prepare_data / create_environment / train_model / coordinate_training`
-      只视为历史残留训练壳/协调壳，不得误当正式 scheduler / CLI 训练入口；
+    - 本基类不再承载 `prepare_data / create_environment / train_model` 这类旧训练壳；
     - `training_entry_boundary / formal_training_entrypoint` 这类字段名继续保留，
       仅为兼容既有 manifest、状态摘要与测试留痕，不代表这里仍是正式入口。
     """
@@ -131,6 +102,9 @@ class BaseEnvTrader(IExpertModel):
         self._artifact_store: IModelArtifactStore | None = None
         self.training_entry_boundary = LEGACY_TRAINING_BOUNDARY
         self.formal_training_entrypoint = FORMAL_RL_TRAINING_ENTRYPOINT
+        self.formal_runtime_surface = FORMAL_RUNTIME_SURFACE
+        self.compatibility_role = LEGACY_COMPATIBILITY_BASE_ROLE
+        self.legacy_training_shell_present = False
 
         # 缓存模型ID
         self._model_id = f"{self.trader_id}_{self.version}"
@@ -140,7 +114,6 @@ class BaseEnvTrader(IExpertModel):
         # - 正式 RL 训练主链的基本面初始化与有效开关，统一由 rl_training_runtime.py 负责。
         self.enable_fundamental = bool(config.get("enable_fundamental", False))
         self.fundamental_analyzer = None
-        self._fundamental_cache: dict[str, Any] = {}  # 基本面数据缓存
 
     def set_model_artifact_store(self, store: IModelArtifactStore | None) -> None:
         self._artifact_store = store
@@ -159,8 +132,16 @@ class BaseEnvTrader(IExpertModel):
 
         """
         try:
-            # 历史别名兼容：这里只消费 trader 已暴露的信号方法，不改变正式训练入口边界。
-            if hasattr(self, "generate_trading_signals"):
+            # 正式信号方法优先，历史别名仅做兜底兼容。
+            if hasattr(self, "generate_signals"):
+                # 如果features包含DataFrame数据，直接使用
+                if "data" in features and isinstance(features["data"], pd.DataFrame):
+                    prediction_result = self.generate_signals(features["data"], **kwargs)
+                else:
+                    # 否则尝试从features构建DataFrame
+                    data = pd.DataFrame([features]) if features else pd.DataFrame()
+                    prediction_result = self.generate_signals(data, **kwargs)
+            elif hasattr(self, "generate_trading_signals"):
                 # 如果features包含DataFrame数据，直接使用
                 if "data" in features and isinstance(features["data"], pd.DataFrame):
                     prediction_result = self.generate_trading_signals(features["data"])
@@ -298,7 +279,7 @@ class BaseEnvTrader(IExpertModel):
         return ExpertType.CUSTOM
 
     def _basic_predict(self, features: dict[str, Any]) -> dict[str, Any]:
-        """基础预测方法，当没有generate_trading_signals时使用"""
+        """基础预测方法，当正式/历史信号方法都不存在时使用"""
         return {
             "action": "hold",
             "confidence": 0.5,
@@ -372,135 +353,6 @@ class BaseEnvTrader(IExpertModel):
         """获取特征名称列表"""
         # 可以从配置或模型中提取特征名称
         return self.config.get("feature_names", [])
-
-    # ==================== 现有抽象方法保持不变 ====================
-
-    @abstractmethod
-    def prepare_data(self, **kwargs) -> pd.DataFrame:
-        """历史残留训练壳：准备训练或预测所需的数据。
-
-        子类必须实现此方法以加载、预处理各种数据。
-        约束：这只是历史残留训练骨架的一部分，不代表正式 scheduler / CLI 训练入口。
-        """
-
-    @abstractmethod
-    def create_environment(self, data: pd.DataFrame, **kwargs):
-        """历史残留训练壳：根据准备好的数据创建交易环境。
-
-        子类必须实现此方法以定义特定交易环境。
-        约束：正式训练环境构造仍应由 `rl_training_runtime.py` 负责。
-        """
-
-    @abstractmethod
-    def train_model(self, data: pd.DataFrame, **kwargs) -> BaseAlgorithm | None:
-        """历史残留训练壳：训练交易模型。
-
-        子类必须实现此方法以定义模型的训练流程。
-        约束：这不是正式冠军登记/正式 scheduler 训练入口。
-        Returns:
-            Union[BaseAlgorithm, None]: 训练好的强化学习模型，如果训练失败则返回None
-        """
-
-    # ==================== 新增训练协调和评估方法 ====================
-
-    def _build_legacy_training_boundary_metadata(self) -> dict[str, Any]:
-        return {
-            "training_entry_boundary": str(self.training_entry_boundary),
-            "formal_training_entrypoint": str(self.formal_training_entrypoint),
-            "entry_boundary_note": (
-                "base_env_trader_coordinate_training_is_legacy_only"
-            ),
-        }
-
-    def coordinate_training(self, training_config: TrainingConfig) -> TrainingResult:
-        """历史残留协调壳：协调训练流程，使用标准化参数结构。
-
-        说明：
-        - 该方法只服务历史残留训练壳的兼容协调；
-        - 当前正式 scheduler / CLI 训练入口仍只有 `zservices/training/rl_training_runtime.py`；
-        - 禁止把这里重新包装成正式夜跑入口。
-
-        Args:
-            training_config: 统一的训练配置结构
-
-        Returns:
-            TrainingResult: 标准化的训练结果
-
-        """
-        boundary_meta = self._build_legacy_training_boundary_metadata()
-        logger.info(
-            "开始历史残留训练协调流程: %s, trace_id=%s, formal_entry=%s",
-            self.trader_id,
-            training_config.trace_id,
-            FORMAL_RL_TRAINING_ENTRYPOINT,
-        )
-
-        try:
-            # 准备训练数据
-            data = self.prepare_data(**training_config.model_params)
-
-            # 创建环境
-            self.create_environment(data, **training_config.model_params)
-
-            # 执行训练 - 调用现有的train_model方法保持兼容性
-            trained_model = self.train_model(data, **training_config.model_params)
-
-            if trained_model is not None:
-                self.model = trained_model
-                self.is_trained = True
-
-                # 评估训练结果
-                evaluation_metrics = self.evaluate_training_result(trained_model, data)
-
-                # 构建训练结果
-                result = TrainingResult(
-                    success=True,
-                    model=trained_model,
-                    metrics={
-                        "accuracy": evaluation_metrics.accuracy,
-                        "loss": evaluation_metrics.loss,
-                        "sharpe_ratio": evaluation_metrics.sharpe_ratio,
-                        "max_drawdown": evaluation_metrics.max_drawdown,
-                        "total_return": evaluation_metrics.total_return,
-                        "win_rate": evaluation_metrics.win_rate,
-                    },
-                    history={},  # 子类可以在train_model中填充
-                    metadata={
-                        "trader_id": self.trader_id,
-                        "training_config": training_config.__dict__,
-                        "trace_id": training_config.trace_id,
-                        "evaluation_metrics": evaluation_metrics.__dict__,
-                        **boundary_meta,
-                    },
-                )
-
-                logger.info(f"历史残留训练协调完成: {self.trader_id}, 成功: {result.success}")
-                return result
-            error_msg = f"历史残留训练失败: {self.trader_id} - train_model返回None"
-            logger.error(error_msg)
-            return TrainingResult(
-                success=False,
-                error_message=error_msg,
-                metadata={
-                    "trader_id": self.trader_id,
-                    "trace_id": training_config.trace_id,
-                    **boundary_meta,
-                },
-            )
-
-        except Exception as e:
-            error_msg = f"历史残留训练协调异常: {self.trader_id} - {e!s}"
-            logger.error(error_msg, exc_info=True)
-            return TrainingResult(
-                success=False,
-                error_message=error_msg,
-                metadata={
-                    "trader_id": self.trader_id,
-                    "trace_id": training_config.trace_id,
-                    "exception": str(e),
-                    **boundary_meta,
-                },
-            )
 
     def evaluate_training_result(self, model, validation_data) -> EvaluationMetrics:
         """历史残留评估壳：评估历史训练结果的统一评估入口。
@@ -838,26 +690,12 @@ class BaseEnvTrader(IExpertModel):
             logger.error(f"交易器 {self.trader_id} 模型删除失败: {e}")
             return False
 
-    def get_training_status(self) -> dict[str, Any]:
-        """获取训练状态信息。
-        Returns:
-            Dict[str, Any]: 训练状态信息
-        """
-        return {
-            "trader_id": self.trader_id,
-            "is_trained": self.is_trained,
-            "model_id": self._model_id if self.is_trained else None,
-            "enable_fundamental": self.enable_fundamental,
-            "fundamental_analyzer_available": self.fundamental_analyzer is not None,
-            "training_entry_boundary": str(self.training_entry_boundary),
-            "formal_training_entrypoint": str(self.formal_training_entrypoint),
-        }
-
     def get_status(self) -> dict[str, Any]:
         """获取统一状态摘要。
 
         说明：
         - 这里只暴露运行时摘要与入口边界事实；
+        - 当前正式统一中心是 contract/runtime，不是 `BaseEnvTrader` 继承关系；
         - 不改变正式交易/训练语义，只避免不同 trader 的状态口径继续分叉。
         """
         return build_runtime_status_summary(
@@ -868,19 +706,9 @@ class BaseEnvTrader(IExpertModel):
             enable_fundamental=self.enable_fundamental,
             training_entry_boundary=str(self.training_entry_boundary),
             formal_training_entrypoint=str(self.formal_training_entrypoint),
+            extras={
+                "formal_runtime_surface": str(self.formal_runtime_surface),
+                "compatibility_role": str(self.compatibility_role),
+                "legacy_training_shell_present": bool(self.legacy_training_shell_present),
+            },
         )
-
-    def get_config_summary(self) -> dict[str, Any]:
-        """获取配置摘要信息。
-        Returns:
-            Dict[str, Any]: 配置摘要信息
-        """
-        return {
-            "trader_id": self.trader_id,
-            "version": self.version,
-            "model_id": self._model_id,
-            "enable_fundamental": self.enable_fundamental,
-            "config_keys": list(self.config.keys()),
-            "training_entry_boundary": str(self.training_entry_boundary),
-            "formal_training_entrypoint": str(self.formal_training_entrypoint),
-        }

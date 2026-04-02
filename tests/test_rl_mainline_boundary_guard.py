@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 
@@ -52,12 +53,52 @@ def test_deleted_d2_history_files_are_not_referenced_in_active_docs() -> None:
             assert marker not in text, f"active doc should not reference deleted historical entry: {doc} -> {marker}"
 
 
+def test_strategies_package_no_longer_exports_evolution_manager() -> None:
+    import strategies
+
+    assert not hasattr(strategies, "EvolutionManager")
+    assert "EvolutionManager" not in getattr(strategies, "__all__", [])
+
+
+def test_rl_runtime_imports_legacy_single_symbol_env_via_explicit_legacy_module() -> None:
+    tree = ast.parse(_read_text("zservices/training/rl_training_runtime.py"))
+
+    import_from_hits: list[tuple[str, tuple[str, ...]]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = str(node.module or "")
+            names = tuple(str(alias.name or "") for alias in (node.names or []))
+            import_from_hits.append((module, names))
+
+    assert (
+        "strategies.ai_traders.trader_stable_legacy_env",
+        ("TradingEnv",),
+    ) in import_from_hits
+    assert (
+        "strategies.ai_traders.trader_stable",
+        ("TradingEnv",),
+    ) not in import_from_hits
+
+
 def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     readme = _read_text("README.md")
     contracts = _read_text("docs/architecture/PROJECT_CONTRACTS.md")
 
     assert "正式默认只认" in readme
     assert "人工研究入口" in readme
+    assert "硬拒绝 `single_symbol_episode_v1`" in readme
+    assert "legacy_env_family_not_allowed_for_formal_schedule" in contracts
+    assert "trader_stable_legacy_env.py" in readme
+    assert "trader_stable_legacy_env.py" in contracts
+    assert "不再导出 `EvolutionManager`" in readme
+    assert "停止导出 `EvolutionManager`" in contracts
+    assert "不靠 4 个 trader 共同继承 `BaseEnvTrader`" in readme
+    assert "BaseEnvTrader` 仅允许继续充当 `legacy_compatibility_base`" in contracts
+    assert "formal_runtime_surface=signal_and_learning_fields_only" in contracts
+    assert "ExplorerTrader` 也已从 `BaseEnvTrader` 脱钩" in readme
+    assert "`ExplorerTrader` 已不再继承 `BaseEnvTrader`" in contracts
+    assert "`StableTrader` 类内不提供训练入口" in readme
+    assert "`StableTrader` 类内不提供训练入口" in contracts
     assert "默认优化状态也写死为：`baseline`" in contracts
     assert "不自动触发、不属于正式 scheduler 默认任务" in contracts
 

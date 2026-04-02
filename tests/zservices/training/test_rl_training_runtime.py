@@ -16,6 +16,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
     RL_REWARD_MODE_FORMAL,
+    RL_REWARD_MODE_LOG_RETURN,
     RL_REWARD_MODE_NET_FEE,
 )
 from zservices.training.rl_training_runtime import (
@@ -89,9 +90,24 @@ def _write_stock_daily_csv(path: Path, symbol: str, *, n: int = 220) -> None:
 def test_normalize_reward_mode_defaults_to_formal_and_rejects_unknown() -> None:
     assert _normalize_reward_mode("") == RL_REWARD_MODE_FORMAL
     assert _normalize_reward_mode(None) == RL_REWARD_MODE_FORMAL
+    assert _normalize_reward_mode("log_return") == RL_REWARD_MODE_LOG_RETURN
     assert _normalize_reward_mode("log_return_net_fee") == RL_REWARD_MODE_NET_FEE
     with pytest.raises(ValueError, match="unsupported_reward_mode"):
         _normalize_reward_mode("bad_reward_mode")
+
+
+def test_formal_schedule_runtime_rejects_legacy_single_symbol_env_family() -> None:
+    with pytest.raises(ValueError, match="legacy_env_family_not_allowed_for_formal_schedule"):
+        run_scheduled_trader_rl_training_job(
+            trader_type="stable",
+            window_days=90,
+            trigger_source="training_schedule_runner",
+            extra_metadata={
+                "schedule_source": "training_schedule.json",
+                "training_schedule_trigger_source": "training_schedule_runner",
+                "env_family": "single_symbol_episode_v1",
+            },
+        )
 
 
 def test_seat_portfolio_env_net_fee_reward_subtracts_rate_only_fee() -> None:
@@ -149,10 +165,12 @@ def test_seat_portfolio_env_net_fee_reward_subtracts_rate_only_fee() -> None:
 
     trades = [t for t in list(step_info.get("trades") or []) if isinstance(t, dict) and bool(t.get("executed"))]
     assert len(trades) == 1
+    executed_value = float(trades[0].get("value") or 0.0)
+    expected_fee = executed_value * 0.00012
     assert str(step_info.get("fee_reward_model") or "") == "rate_only_min0"
-    assert abs(float(step_info.get("estimated_fee_value") or 0.0) - 0.24) < 1e-9
-    assert abs(float(step_info.get("estimated_fee_ratio") or 0.0) - (0.24 / 10_000.0)) < 1e-12
-    assert abs(float(reward) - (-(0.24 / 10_000.0))) < 1e-12
+    assert abs(float(step_info.get("estimated_fee_value") or 0.0) - expected_fee) < 1e-9
+    assert abs(float(step_info.get("estimated_fee_ratio") or 0.0) - (expected_fee / 10_000.0)) < 1e-12
+    assert abs(float(reward) - (-(expected_fee / 10_000.0))) < 1e-12
 
 
 def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None:
@@ -2260,7 +2278,7 @@ def test_multi_symbol_trading_env_reuses_cached_symbol_envs(monkeypatch) -> None
         def get_performance_metrics(self):
             return {}
 
-    monkeypatch.setattr("strategies.ai_traders.trader_stable.TradingEnv", StubTradingEnv)
+    monkeypatch.setattr("strategies.ai_traders.trader_stable_legacy_env.TradingEnv", StubTradingEnv)
 
     dates = pd.date_range("2025-01-01", periods=40, freq="D")
     df = pd.DataFrame(

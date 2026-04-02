@@ -227,8 +227,7 @@ class FeatureBuilder:
         # 初始化特征注册表
         self._register_default_features()
 
-        # 初始化基本面服务（历史研究链兼容：统一复用本地 daily_basic 共享口径）
-        self.fundamental_analyzer = None
+        # 初始化基本面服务：统一复用本地 daily_basic 共享口径
         self.fundamental_service: LocalDailyBasicFundamentalService | None = None
         if self.enable_fundamental:
             try:

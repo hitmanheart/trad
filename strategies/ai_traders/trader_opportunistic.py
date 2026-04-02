@@ -2,7 +2,7 @@
 
 边界：
 - 正式 runtime 职责只认 `generate_signals(...)` / `generate_learning_fields(...)`；
-- 其余 `train / predict / generate_trading_signals` 仅保留为历史残留壳留痕。
+- 不再保留类内 `train / predict / evaluate / save_model / load_model` 历史训练壳。
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
 from strategies.ai_traders.trader_runtime_support import (
@@ -27,12 +26,12 @@ logger = logging.getLogger(__name__)
 
 
 class OpportunisticTrader:
-    """轻量级机会型交易员实现，保证训练/预测/评估契约可用。
+    """轻量级机会型交易员实现，保证正式 runtime 信号契约可用。
 
     边界说明：
     - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)`；
-    - 保留的 `train / predict / generate_trading_signals` 仅是历史残留壳，
-      不代表正式 scheduler / CLI 训练入口；
+    - 不再保留类内 `train / predict / evaluate / save_model / load_model` 历史训练壳，
+      避免被误读成正式 scheduler / CLI 训练入口；
     - `training_entry_boundary / formal_training_entrypoint` 字段名保留旧命名，
       只为兼容既有状态摘要与测试留痕。
     """
@@ -46,7 +45,9 @@ class OpportunisticTrader:
         self.is_trained = False
         self.training_entry_boundary = "legacy_compatibility_only"
         self.formal_training_entrypoint = "zservices/training/rl_training_runtime.py"
-        self.training_engine = None
+        self.formal_runtime_surface = "signal_and_learning_fields_only"
+        self.compatibility_role = "contract_runtime_only"
+        self.legacy_training_shell_present = False
         self._data_loader = data_loader
         try:
             self.position_size = float(cfg.get("position_size", 0.1) or 0.1)
@@ -61,7 +62,6 @@ class OpportunisticTrader:
         self.risk_manager = kwargs.get("risk_manager")
         self.portfolio_manager = kwargs.get("portfolio_manager")
         self.performance_metrics: dict[str, Any] = {}
-        self.models: dict[str, Any] = {}
 
     # 数据加载器获取：训练域（strategies.ai_traders）禁止依赖 zinfra/config/trad_data 等基础设施。
     # 规则：必须通过构造参数注入 data_loader；本类不再进行“隐式回退导入”。
@@ -70,7 +70,7 @@ class OpportunisticTrader:
         if self._data_loader is None:
             raise ValueError(
                 "OpportunisticTrader.data_loader 未注入：请在构造时传入 `data_loader=`，"
-                "或在调用 `train()`/`predict()` 时显式传入 `data=`。"
+                "禁止在 trader 内部隐式回退到基础设施数据加载器。"
             )
         return self._data_loader
 
@@ -98,39 +98,17 @@ class OpportunisticTrader:
             return
         logger.debug("opportunistic_performance_updated", extra={"metrics": dict(self.performance_metrics)})
 
-    # 历史残留训练壳：记录简单统计，标记训练完成。
-    def train(self, data: pd.DataFrame | None = None, force_retrain: bool = False, **kwargs: Any) -> None:
-        if self.is_trained and not force_retrain:
-            return
-
-        df = data if data is not None else None
-        if df is None and self._data_loader is not None:
-            try:
-                df = self._data_loader.load_stock_data()
-            except Exception:
-                df = None
-
-        if df is None:
-            df = pd.DataFrame()
-
-        close_mean = float(df["close"].mean()) if not df.empty and "close" in df.columns else 0.0
-        self.model = {"algorithm": self.config.get("model", {}).get("algorithm", "stub"), "close_mean": close_mean}
-        self.is_trained = True
-        self.training_history.append({"close_mean": close_mean})
-        self.performance_metrics["training_duration"] = kwargs.get("training_duration", 0.0)
-
-    # 历史残留预测壳：基于最后一行 close 变动生成简单动作。
-    def predict(self, data: pd.DataFrame | None = None, **kwargs: Any):
-        if not self.is_trained:
-            self.train(data=data, force_retrain=True)
-
+    def _infer_signal_direction(self, data: pd.DataFrame | None = None) -> int:
         df = data if data is not None else pd.DataFrame()
-        action = 0
-        if not df.empty and "close" in df.columns:
-            close_series = df["close"].astype(float)
-            diff = close_series.diff().iloc[-1] if len(close_series) > 1 else 0.0
-            action = int(np.sign(diff))
-        return action
+        if df.empty or "close" not in df.columns:
+            return 0
+        close_series = df["close"].astype(float)
+        diff = float(close_series.diff().iloc[-1]) if len(close_series) > 1 else 0.0
+        if diff > 0.0:
+            return 1
+        if diff < 0.0:
+            return -1
+        return 0
 
     def _extract_opportunistic_seat_state(self, portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
         return extract_named_seat_state(portfolio_context, "opportunistic")
@@ -163,7 +141,7 @@ class OpportunisticTrader:
     # Keep it deterministic and long-only.
     def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
         portfolio_context = kwargs.get("portfolio_context") if isinstance(kwargs.get("portfolio_context"), dict) else {}
-        a_raw = self.predict(data=ohlcv)
+        a_raw = self._infer_signal_direction(ohlcv)
         try:
             a = int(a_raw)
         except Exception:
@@ -335,33 +313,6 @@ class OpportunisticTrader:
             candidate=cand,
         )
 
-    # 历史残留旧接口名：不是第二套正式信号/runtime 入口。
-    def generate_trading_signals(self, data: pd.DataFrame | None = None, **kwargs: Any):
-        return self.predict(data=data, **kwargs)
-
-    # 评估：返回简单指标字典
-    def evaluate(self, data: pd.DataFrame | None = None, n_eval_episodes: int = 1, **kwargs: Any) -> dict[str, Any]:
-        if not self.is_trained:
-            raise RuntimeError("Model not trained")
-
-        df = data if data is not None else pd.DataFrame()
-        avg_close = float(df["close"].mean()) if not df.empty and "close" in df.columns else 0.0
-        metrics = {"episodes": n_eval_episodes, "avg_close": avg_close}
-        self.performance_metrics.update(metrics)
-        return metrics
-
-    # 模型持久化占位
-    def save_model(self, path: str | None = None) -> None:
-        self.model_version = self.version
-        self.models[self.model_version] = self.model
-
-    def load_model(self, path: str | None = None) -> bool:
-        if self.models:
-            self.model = next(iter(self.models.values()))
-            self.is_trained = True
-            return True
-        return False
-
     def get_status(self) -> dict[str, Any]:
         return build_runtime_status_summary(
             strategy_name="OpportunisticTrader",
@@ -372,6 +323,9 @@ class OpportunisticTrader:
             formal_training_entrypoint=str(self.formal_training_entrypoint),
             extras={
                 "position_size": float(self.position_size),
+                "formal_runtime_surface": str(self.formal_runtime_surface),
+                "compatibility_role": str(self.compatibility_role),
+                "legacy_training_shell_present": bool(self.legacy_training_shell_present),
             },
         )
 

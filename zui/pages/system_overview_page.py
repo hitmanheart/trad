@@ -2324,6 +2324,11 @@ class SystemOverviewPage(ZBasePage):
     def _render_scheduled_tasks(self) -> None:
         st.subheader("⏰ 定时任务")
         st.caption("说明：此处展示“配置事实（cron）”与“落盘历史（json）”；不伪造调度器运行状态。")
+        st.caption(
+            "补充说明：未出现在这里的任务，不代表系统完全没有对应 handler；"
+            "只代表它不是当前默认周期任务。像 `fundamental_analysis` 这类独立历史任务，"
+            "不属于默认 daily_workflow / 周训 / 正式交易计划主链。"
+        )
 
         schedule = get_data_update_schedule_config()
         if schedule:
@@ -2349,13 +2354,13 @@ class SystemOverviewPage(ZBasePage):
             "只读 facts-only（事实文件），不在 UI 内发明任务状态，也不触发训练。"
         )
         schedule = get_data_update_schedule_config()
+        history_entries = get_data_update_history_entries(limit=300)
         training_rows = _build_periodic_workbench_rows(schedule=schedule, history_entries=history_entries)
         active_training_tasks = [
             task
             for task in _load_active_training_tasks()
             if isinstance(task, dict) and str(task.get("status") or "").strip().lower() == "running"
         ]
-        history_entries = get_data_update_history_entries(limit=300)
         automation_rows = _build_periodic_non_training_workbench_rows(schedule=schedule, history_entries=history_entries)
         if not training_rows and not automation_rows:
             st.info("暂无周期工作台数据。")

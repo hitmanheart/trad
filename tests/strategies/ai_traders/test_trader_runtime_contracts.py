@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from strategies.ai_traders.ai_base_trader import BaseEnvTrader
 from strategies.ai_traders.trader_explorer import ExplorerTrader
 from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from strategies.ai_traders.trader_runtime_contracts import (
@@ -71,3 +72,57 @@ def test_all_production_traders_expose_boundary_in_status_summary() -> None:
             status["formal_training_entrypoint"]
             == "zservices/training/rl_training_runtime.py"
         )
+        assert status["formal_runtime_surface"] == "signal_and_learning_fields_only"
+
+
+def test_legacy_compatibility_base_is_not_formal_runtime_unification_center() -> None:
+    stable = StableTrader({})
+    trend = TraderTrend({})
+    opportunistic = OpportunisticTrader({})
+    explorer = ExplorerTrader({})
+
+    assert isinstance(stable, BaseEnvTrader)
+    assert not isinstance(trend, BaseEnvTrader)
+    assert not isinstance(opportunistic, BaseEnvTrader)
+    assert not isinstance(explorer, BaseEnvTrader)
+
+    assert stable.get_status()["compatibility_role"] == "legacy_compatibility_base"
+    assert trend.get_status()["compatibility_role"] == "contract_runtime_only"
+    assert opportunistic.get_status()["compatibility_role"] == "contract_runtime_only"
+    assert explorer.get_status()["compatibility_role"] == "contract_runtime_only"
+
+    assert stable.get_status()["legacy_training_shell_present"] is False
+    assert trend.get_status()["legacy_training_shell_present"] is False
+    assert opportunistic.get_status()["legacy_training_shell_present"] is False
+    assert explorer.get_status()["legacy_training_shell_present"] is False
+
+
+def test_stable_no_longer_exposes_legacy_training_shell_methods() -> None:
+    trader = StableTrader({})
+
+    assert not hasattr(trader, "prepare_data")
+    assert not hasattr(trader, "create_environment")
+    assert not hasattr(trader, "train_model")
+    assert hasattr(trader, "predict_action")
+
+
+def test_opportunistic_and_explorer_no_longer_expose_legacy_signal_alias() -> None:
+    assert not hasattr(OpportunisticTrader({}), "generate_trading_signals")
+    assert not hasattr(ExplorerTrader({}), "generate_trading_signals")
+
+
+def test_opportunistic_no_longer_exposes_legacy_training_shell_methods() -> None:
+    trader = OpportunisticTrader({})
+    assert not hasattr(trader, "train")
+    assert not hasattr(trader, "predict")
+    assert not hasattr(trader, "evaluate")
+    assert not hasattr(trader, "save_model")
+    assert not hasattr(trader, "load_model")
+    assert not hasattr(trader, "training_engine")
+
+
+def test_explorer_no_longer_exposes_legacy_training_shell_methods() -> None:
+    trader = ExplorerTrader({})
+    assert not hasattr(trader, "prepare_data")
+    assert not hasattr(trader, "create_environment")
+    assert not hasattr(trader, "train_model")

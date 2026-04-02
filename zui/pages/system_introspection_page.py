@@ -110,11 +110,20 @@ class SystemIntrospectionPage(ZBasePage):
 
         st.divider()
         st.markdown("#### DataUpdateScheduler（配置与落盘历史）")
-        st.caption("说明：此处只展示 cron 配置与 data_update_history 目录中的落盘记录；不伪造“正在运行/已执行”。")
+        st.caption(
+            "说明：此处只展示 cron 配置与 data_update_history 目录中的落盘记录；"
+            "不伪造“正在运行/已执行”，也不把独立历史任务误读成正式赚钱主链。"
+        )
 
         schedule = get_data_update_schedule_config()
         if schedule:
             st.dataframe(pd.DataFrame([{"task": k, "cron": v} for k, v in schedule.items()]), use_container_width=True)
+            st.caption(
+                "补充说明：这里展示的是 DEFAULT_SCHEDULE_CONFIG 的配置事实。"
+                "未出现在这里的任务，不代表系统完全没有对应 handler，"
+                "只代表它不是当前默认周期任务；像 `fundamental_analysis` 这类独立历史任务，"
+                "不属于默认 daily_workflow / 周训 / 正式交易计划主链。"
+            )
         else:
             st.info("暂无 cron 配置。")
 
@@ -222,7 +231,21 @@ class SystemIntrospectionPage(ZBasePage):
             "impl_exists",
         ]
         cols = [c for c in preferred if c in df.columns]
-        st.dataframe(df[cols], use_container_width=True)
+        active_df = df[df["status"] != "deprecated"].copy() if "status" in df.columns else df.copy()
+        deprecated_df = df[df["status"] == "deprecated"].copy() if "status" in df.columns else pd.DataFrame()
+
+        if not active_df.empty:
+            st.markdown("#### 当前角色")
+            st.dataframe(active_df[cols], use_container_width=True)
+        else:
+            st.info("未发现当前角色条目。")
+
+        if not deprecated_df.empty:
+            st.markdown("#### 历史兼容角色")
+            st.caption(
+                "这些条目只用于历史可发现性 / 兼容检索，不代表当前正式现役模块。"
+            )
+            st.dataframe(deprecated_df[cols], use_container_width=True)
 
         try:
             summary = ai_role_registry.get_registry_summary()

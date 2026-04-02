@@ -20,11 +20,11 @@ from typing import Any
 
 import pandas as pd
 
-from strategies.ai_traders.ai_base_trader import BaseEnvTrader
 from strategies.ai_traders.trader_runtime_support import (
     apply_buy_side_seat_state,
     attach_named_seat_state_features,
     build_learning_fields_output,
+    build_runtime_status_summary,
     compute_named_seat_current_position_ratio,
     extract_named_seat_state,
     extract_symbol_from_ohlcv,
@@ -64,53 +64,37 @@ def _normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame | None:
     return out
 
 
-class ExplorerTrader(BaseEnvTrader):
+class ExplorerTrader:
     """探索型交易员（生产化 v0，确定性、仅本地 OHLCV）。
 
     边界说明：
     - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)`；
-    - 保留的 `prepare_data / create_environment / train_model / generate_trading_signals`
-      仅是历史残留壳，不代表正式 scheduler / CLI 训练入口；
-    - 继承自 `BaseEnvTrader` 的入口边界字段只用于兼容留痕，不代表此类仍承担正式训练主链。
+    - 自 `2026-04-01` 起，本类不再继承 `BaseEnvTrader`，也不再保留
+      `prepare_data / create_environment / train_model` 占位壳；
+    - 正式运行时只认 `generate_signals(...)`、`generate_learning_fields(...)` 与 `get_status()`。
     """
 
     def __init__(self, config: dict[str, Any]):
-        super().__init__(config)
+        self.config = dict(config or {})
+        self.trader_id = self.config.get("trader_id", self.__class__.__name__)
+        self.version = self.config.get("version", "1.0.0")
         self.position_size = _safe_float(config.get("position_size", 0.15), 0.15)
         self.short_window = int(config.get("short_window", 5) or 5)
         self.mid_window = int(config.get("mid_window", 20) or 20)
         self.long_window = int(config.get("long_window", 60) or 60)
         self.volume_window = int(config.get("volume_window", 20) or 20)
+        self.training_entry_boundary = "legacy_compatibility_only"
+        self.formal_training_entrypoint = "zservices/training/rl_training_runtime.py"
+        self.formal_runtime_surface = "signal_and_learning_fields_only"
+        self.compatibility_role = "contract_runtime_only"
+        self.legacy_training_shell_present = False
         # 默认阈值偏“容易触发一点”，否则在 A 股日频下 5 日窗口过于苛刻容易长期全空，
         # 导致 explorer 永远退化为 b1_scores fallback。
         self.buy_threshold = _safe_float(config.get("buy_threshold", 0.03), 0.03)
+
     def _extract_explorer_seat_state(self, portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
         seat_state = extract_named_seat_state(portfolio_context, "explorer")
         return dict(seat_state) if isinstance(seat_state, dict) and seat_state else {}
-
-    # --------------------
-    # BaseEnvTrader 抽象方法（生产计划生成阶段不使用，但必须提供实现以允许实例化）
-    # --------------------
-
-    def prepare_data(self, **kwargs: Any) -> pd.DataFrame:
-        """历史残留训练壳：ExplorerTrader 的生产化 v0 不在此处拉取数据。
-
-        约束：不得生成随机/模拟数据；若未显式提供 DataFrame，则返回空 DataFrame。
-        """
-        data = kwargs.get("data")
-        if isinstance(data, pd.DataFrame):
-            return data
-        return pd.DataFrame()
-
-    def create_environment(self, data: pd.DataFrame, **kwargs: Any) -> Any:
-        """历史残留训练壳占位：本阶段不提供 RL 环境。"""
-        _ = (data, kwargs)
-        raise NotImplementedError("ExplorerTrader v0 does not provide an RL environment")
-
-    def train_model(self, data: pd.DataFrame, **kwargs: Any) -> Any | None:
-        """历史残留训练壳占位：本阶段不提供 RL 训练。"""
-        _ = (data, kwargs)
-        raise NotImplementedError("ExplorerTrader v0 does not provide RL training")
 
     def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
         """生成单标的决策（供 team pipeline 批量评估）。"""
@@ -345,6 +329,20 @@ class ExplorerTrader(BaseEnvTrader):
             candidate=cand,
         )
 
-    def generate_trading_signals(self, data: pd.DataFrame) -> dict[str, Any]:
-        """历史残留别名：传入 DataFrame 直接返回单次决策。"""
-        return self.generate_signals(data)
+    def get_status(self) -> dict[str, Any]:
+        return build_runtime_status_summary(
+            strategy_name="ExplorerTrader",
+            trader_id=self.trader_id,
+            version=self.version,
+            training_entry_boundary=str(self.training_entry_boundary),
+            formal_training_entrypoint=str(self.formal_training_entrypoint),
+            extras={
+                "formal_runtime_surface": str(self.formal_runtime_surface),
+                "compatibility_role": str(self.compatibility_role),
+                "legacy_training_shell_present": bool(self.legacy_training_shell_present),
+                "position_size": float(self.position_size),
+                "short_window": int(self.short_window),
+                "mid_window": int(self.mid_window),
+                "long_window": int(self.long_window),
+            },
+        )

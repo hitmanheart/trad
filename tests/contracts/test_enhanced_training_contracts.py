@@ -70,19 +70,10 @@ class TestEnhancedTrainingContracts(BaseTestCase):
             f"BaseEnvTrader 缺少必需的抽象方法: {expected_methods - abstract_methods}"
         )
 
-        # 验证 coordinate_training 方法存在且可调用
-        assert hasattr(BaseEnvTrader, "coordinate_training"), (
-            "BaseEnvTrader 应该有 coordinate_training 方法"
+        # 验证历史 coordinate_training 协调壳已退役，避免被误接回正式主链
+        assert not hasattr(BaseEnvTrader, "coordinate_training"), (
+            "BaseEnvTrader 不应再暴露 coordinate_training 历史协调壳"
         )
-        assert callable(BaseEnvTrader.coordinate_training), "coordinate_training 方法应该可调用"
-
-        # 验证方法签名
-        coord_sig = inspect.signature(BaseEnvTrader.coordinate_training)
-        coord_params = list(coord_sig.parameters.keys())
-
-        # 验证基本参数结构（self + 配置参数）
-        assert "self" in coord_params, "coordinate_training 缺少 self 参数"
-        assert len(coord_params) >= 2, "coordinate_training 应该接受配置参数"
 
     def test_unified_evaluator_enhanced_methods(self):
         """测试 UnifiedTrainingEvaluator 增强方法的契约"""
@@ -443,8 +434,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         assert hasattr(BaseEnvTrader, "__abstractmethods__")
         assert "train_model" in BaseEnvTrader.__abstractmethods__
 
-        # 验证新增的方法不会影响现有的抽象方法要求
-        # coordinate_training 应该是具体实现，不是抽象方法
+        # 验证已退役的 coordinate_training 没有以抽象方法形式残留
         assert "coordinate_training" not in BaseEnvTrader.__abstractmethods__
 
     def test_configuration_service_integration(self):

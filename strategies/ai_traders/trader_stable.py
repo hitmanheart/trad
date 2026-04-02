@@ -1,7 +1,5 @@
 import logging
 import time
-from datetime import timedelta
-from pathlib import Path
 from typing import Any
 
 # RL/训练侧依赖是可选项：在“只跑计划生成/治理/CI 单测”的环境里可能缺失。
@@ -23,20 +21,17 @@ try:  # pragma: no cover - depends on optional external dependency
 except Exception:  # pragma: no cover
     StandardScaler = None  # type: ignore[assignment]
 
-try:  # pragma: no cover - depends on optional external dependency
-    from stable_baselines3 import PPO  # type: ignore
-    from stable_baselines3.common.evaluation import evaluate_policy  # type: ignore
-except Exception:  # pragma: no cover
-    PPO = Any  # type: ignore[assignment]
-    evaluate_policy = None  # type: ignore[assignment]
-
 import talib as ta
 from share.contracts.cost_assumptions_contract import (
     build_a_share_rate_only_fee_assumptions,
     estimate_a_share_trade_fee_rate_only,
 )
-from share.contracts.model_version_contracts import RL_REWARD_MODE_FORMAL, RL_REWARD_MODE_LEGACY, RL_REWARD_MODE_NET_FEE
-from share.interfaces import ICacheManager, INewsFeatureProvider
+from share.contracts.model_version_contracts import (
+    RL_REWARD_MODE_FORMAL,
+    RL_REWARD_MODE_LEGACY,
+    RL_REWARD_MODE_LOG_RETURN,
+    RL_REWARD_MODE_NET_FEE,
+)
 from share.utils.daily_basic_fundamental_service import (
     LocalDailyBasicFundamentalService,
 )
@@ -76,7 +71,7 @@ def _normalize_reward_mode(value: Any) -> str:
         return RL_REWARD_MODE_FORMAL
     low = raw.lower()
     if low in ("log_return", "logreturn", "a1"):
-        return RL_REWARD_MODE_FORMAL
+        return RL_REWARD_MODE_LOG_RETURN
     if low in ("log_return_net_fee", "logreturn_net_fee", "net_fee", "net_of_fee", "net-of-fee", "a2"):
         return RL_REWARD_MODE_NET_FEE
     if low in ("legacy_sharpe_like", "legacy", "sharpe_like", "sharpe"):
@@ -84,8 +79,14 @@ def _normalize_reward_mode(value: Any) -> str:
     raise ValueError(f"unsupported_reward_mode:{raw}")
 
 class TradingEnv(gym.Env if gym is not None else object):
-    """交易环境类，用于模拟股票交易并提供强化学习所需的状态、动作和奖励
-    支持A股T+1交易规则
+    """历史兼容单标的交易环境。
+
+    说明：
+    - 当前动作空间仍是 `Discrete(3)`：`0=hold / 1=buy / 2=sell`；
+    - 它保留给历史 `single_symbol_episode_v1` 兼容路径、少量旧研究模块与回归测试；
+    - 当前正式 RL 默认训练主链不直接使用这个动作语义，正式默认入口已切到
+      `rl_training_runtime.py` 的 `seat_portfolio_v1 + continuous_target_position`；
+    - 因此这里不能被误读为 StableTrader 当前正式训练/回测/产线信号的动作合同。
     """
 
     metadata = {"render_modes": ["human"]}
@@ -1101,7 +1102,7 @@ class TradingEnv(gym.Env if gym is not None else object):
         pv_curr = float(portfolio_value)
 
         mode = _normalize_reward_mode(self.reward_mode)
-        if mode in (RL_REWARD_MODE_FORMAL, RL_REWARD_MODE_NET_FEE):
+        if mode in (RL_REWARD_MODE_FORMAL, RL_REWARD_MODE_NET_FEE, RL_REWARD_MODE_LOG_RETURN):
             eps = 1e-12
             base_reward = float(np.log(max(pv_curr, eps) / max(pv_prev, eps)))
         else:
@@ -1253,145 +1254,24 @@ class TradingEnv(gym.Env if gym is not None else object):
         }
 
 
-class _DictCacheManager(ICacheManager):
-    """最小可用的内存缓存实现（仅用于训练域隔离）。"""
-
-    def __init__(self) -> None:
-        self._data: dict[str, Any] = {}
-        self._hits = 0
-        self._misses = 0
-
-    def get(self, key: str, default: Any = None) -> Any:
-        if key in self._data:
-            self._hits += 1
-            return self._data[key]
-        self._misses += 1
-        return default
-
-    def set(
-        self, key: str, value: Any, ttl: int | timedelta | None = None
-    ) -> bool:
-        _ = ttl  # Dict cache ignores TTL; it is for training isolation only.
-        self._data[key] = value
-        return True
-
-    def delete(self, key: str) -> bool:
-        return self._data.pop(key, None) is not None
-
-    def exists(self, key: str) -> bool:
-        return key in self._data
-
-    def clear(self, pattern: str | None = None) -> int:
-        if pattern is None:
-            count = len(self._data)
-            self._data.clear()
-            return count
-        return self.clear_pattern(pattern)
-
-    def get_many(self, keys: list[str]) -> dict[str, Any]:
-        return {k: self.get(k) for k in keys}
-
-    def set_many(self, mapping: dict[str, Any], ttl: int | timedelta | None = None) -> bool:
-        _ = ttl
-        for k, v in mapping.items():
-            self._data[k] = v
-        return True
-
-    def delete_many(self, keys: list[str]) -> int:
-        deleted = 0
-        for k in keys:
-            if self.delete(k):
-                deleted += 1
-        return deleted
-
-    def get_ttl(self, key: str) -> int | None:
-        if key not in self._data:
-            return None
-        return -1  # never expires
-
-    def set_ttl(self, key: str, ttl: int | timedelta) -> bool:
-        _ = ttl
-        return key in self._data
-
-    def get_stats(self) -> dict[str, Any]:
-        total = self._hits + self._misses
-        hit_rate = (self._hits / total) if total > 0 else 0.0
-        return {
-            "hits": int(self._hits),
-            "misses": int(self._misses),
-            "hit_rate": float(hit_rate),
-            "total_keys": int(len(self._data)),
-            "memory_usage": 0,
-            "evictions": 0,
-        }
-
-    def get_size(self) -> int:
-        return int(len(self._data))
-
-    def health_check(self) -> dict[str, Any]:
-        return {"status": "healthy", "total_keys": int(len(self._data))}
-
-    def clear_pattern(self, pattern: str) -> int:
-        import fnmatch
-
-        keys = [k for k in self._data.keys() if fnmatch.fnmatch(k, pattern)]
-        for k in keys:
-            self._data.pop(k, None)
-        return int(len(keys))
-
-    def get_keys(self) -> list[str]:
-        return list(self._data.keys())
-
 class StableTrader(BaseEnvTrader):
     """保守型AI交易员，优先考虑风险控制和资本保值。
     - 当前正式生产职责：基于本地 OHLCV 生成稳定型交易信号，并消费 formal run 的 shadow learning-fields。
-    - 历史残留职责：仍保留 PPO 系列自训练骨架，但不代表它具备当前业务价值。
-    - 运行风格：保持偏保守的风险控制语义，避免把这层历史残留壳误读成正式训练入口。
+    - 当前兼容职责：仅保留 `predict_action(...)` 给历史 MoE 稳健专家等兼容路径复用。
+    - 运行风格：保持偏保守的风险控制语义，避免把这层兼容壳误读成正式训练入口。
 
     边界说明：
-    - 当前正式 RL 夜跑主链不通过 `StableTrader` 这条历史自训练路径接入 `FundamentalAnalyzer`；
-    - 本类保留的基本面相关逻辑只应视为历史残留路径，不代表当前正式 observation 口径。
     - 当前正式训练入口固定为 `zservices/training/rl_training_runtime.py`；
-    - 本类的 `prepare_data / create_environment / train_model / predict_action` 仅保留为历史残留/影子链，不得再当作正式 scheduler 训练入口。
+    - 本类已删除 `prepare_data / create_environment / train_model` 这组旧训练壳；
+    - 当前单标的 legacy Env 若仍需被正式 runtime 显式引用，统一经由 `trader_stable_legacy_env.py`；
+    - `predict_action(...)` 仅保留为历史兼容推理壳，不得再当作正式 scheduler / CLI 训练入口。
     """
 
-    def __init__(
-        self,
-        config: dict,
-        *,
-        news_feature_provider: INewsFeatureProvider | None = None,
-        cache_manager: ICacheManager | None = None,
-        data_loader: Any | None = None,
-    ):
+    def __init__(self, config: dict):
         """初始化保守型交易员。"""
         super().__init__(config)
         self.logger = logger
-        self._local_daily_basic_fundamental_service = LocalDailyBasicFundamentalService()
-        self.cache_manager: ICacheManager = cache_manager or _DictCacheManager()
-        self._data_loader = data_loader
         self.risk_manager = RiskManager()
-        self.news_feature_provider = news_feature_provider
-        self.enable_news_policy_features = bool(
-            self.config.get("enable_news_policy_features", False)
-        )
-        if self.enable_news_policy_features and self.news_feature_provider is None:
-            raise ValueError(
-                "StableTrader requires news_feature_provider when "
-                "enable_news_policy_features is True"
-            )
-
-        self.cache_dir = (self.config.get("cache", {}) or {}).get("dir", "cache")
-
-        self.window_size = self.config.get("window_size", 30)
-        self.total_timesteps = self.config.get("total_timesteps", 100000)
-        self.improve_timesteps = self.config.get("improve_timesteps", 50000)
-        self.risk_aversion = self.config.get("risk_aversion", 1.5)
-
-        self.models: dict[str, PPO] = {}
-        self.best_model: PPO | None = None
-        self.env: TradingEnv | None = None
-        self.is_trained = False
-        self.stock_limit = 10
 
     # 正式生产信号入口别名：供 `trading_plan_generation_service` 统一消费。
     def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
@@ -1601,363 +1481,6 @@ class StableTrader(BaseEnvTrader):
             "reasoning": f"trend_up_low_vol(trend_strength={trend_strength:.4f},vol={vol:.4f})",
         }
         return self._apply_seat_state_to_signal(signal, portfolio_context=portfolio_context)
-
-    def prepare_data(self, *args: Any, **kwargs: Any) -> pd.DataFrame:
-        """历史残留训练壳：准备历史自训练路径的数据。
-
-        说明：
-        - 当前正式 RL 夜跑不走这里；
-        - 保留原因：历史残留尚未清零，仍需承接少量影子/回放调用面；
-        - 约束：不得生成随机/模拟 OHLCV，必须由外部注入真实 loader。
-        """
-        stock_code = kwargs.get("stock_code") or kwargs.get("symbol")
-        start_date = kwargs.get("start_date")
-        end_date = kwargs.get("end_date")
-        if len(args) >= 3:
-            stock_code = args[0]
-            start_date = args[1]
-            end_date = args[2]
-
-        if (
-            not isinstance(stock_code, str)
-            or not isinstance(start_date, str)
-            or not isinstance(end_date, str)
-        ):
-            raise ValueError("StableTrader.prepare_data requires stock_code/start_date/end_date")
-
-        self.logger.info(
-            f"历史残留 StableTrader 为股票 {stock_code} 准备历史自训练数据，时间范围: {start_date} 到 {end_date}"
-        )
-
-        # 检查是否启用基本面分析来调整缓存键
-        enable_fundamental = bool(self.enable_fundamental)
-        cache_suffix = "_with_fundamental" if enable_fundamental else "_no_fundamental"
-        cache_key = f"stable_trader_data_{stock_code}_{start_date}_{end_date}{cache_suffix}"
-
-        cached_df = self.cache_manager.get(cache_key)
-        if cached_df is not None:
-            self.logger.info(f"成功从缓存加载股票 {stock_code} 的历史残留自训练数据。")
-            return cached_df
-
-        self.logger.info(f"缓存未命中，开始从 DataLoader 获取股票 {stock_code} 的历史残留自训练数据。")
-        if self._data_loader is None:
-            raise ValueError("StableTrader.prepare_data requires injected data_loader (no random/mock OHLCV allowed)")
-
-        df = None
-        # Prefer common loader method names, but do not import zinfra here.
-        if hasattr(self._data_loader, "load_stock_data"):
-            try:
-                df = self._data_loader.load_stock_data(stock_code, start_date, end_date)
-            except TypeError:
-                df = self._data_loader.load_stock_data(symbol=stock_code, start_date=start_date, end_date=end_date)
-        elif hasattr(self._data_loader, "get_stock_data"):
-            try:
-                df = self._data_loader.get_stock_data(stock_code, start_date, end_date)
-            except TypeError:
-                df = self._data_loader.get_stock_data(symbol=stock_code, start_date=start_date, end_date=end_date)
-
-        if df is None:
-            raise ValueError("StableTrader.prepare_data data_loader returned None")
-
-        if df.empty:
-            self.logger.error(f"无法获取股票 {stock_code} 的数据。")
-            raise ValueError(f"无法获取股票数据: {stock_code}")
-
-        df = self._calculate_technical_indicators(df)
-        df = self._integrate_news_policy_analysis(df, stock_code)
-
-        # 集成基本面分析（如果启用）
-        if enable_fundamental:
-            df = self._integrate_fundamental_analysis(df, stock_code)
-            self.logger.info(f"已为股票 {stock_code} 集成历史残留 daily_basic 增强特征")
-
-        self.cache_manager.set(cache_key, df)
-        self.logger.info(f"已将股票 {stock_code} 的历史残留自训练处理后数据存入缓存。")
-        return df
-
-    def _calculate_technical_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
-        """计算技术指标。"""
-        df_copy = df.copy()
-        close = df_copy["close"].to_numpy(dtype=float)
-        high = df_copy["high"].to_numpy(dtype=float)
-        low = df_copy["low"].to_numpy(dtype=float)
-        volume = df_copy["volume"].to_numpy(dtype=float)
-
-        df_copy["ma5"] = ta.SMA(close, timeperiod=5)
-        df_copy["ma10"] = ta.SMA(close, timeperiod=10)
-        df_copy["ma20"] = ta.SMA(close, timeperiod=20)
-        df_copy["ma60"] = ta.SMA(close, timeperiod=60)
-        df_copy["macd"], df_copy["macdsignal"], df_copy["macdhist"] = ta.MACD(
-            close,
-            fastperiod=12,
-            slowperiod=26,
-            signalperiod=9,
-        )
-        df_copy["rsi14"] = ta.RSI(close, timeperiod=14)
-        df_copy["slowk"], df_copy["slowd"] = ta.STOCH(
-            high,
-            low,
-            close,
-        )
-        df_copy["upperband"], df_copy["middleband"], df_copy["lowerband"] = ta.BBANDS(close)
-        df_copy["fastj"] = 3 * df_copy["slowk"] - 2 * df_copy["slowd"]
-        df_copy["volume_ma5"] = ta.SMA(volume, timeperiod=5)
-        df_copy["volume_ma10"] = ta.SMA(volume, timeperiod=10)
-        return df_copy.dropna()
-
-    def _integrate_news_policy_analysis(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
-        """集成新闻和政策分析。"""
-        if not self.enable_news_policy_features:
-            # 业务约束：新闻/政策暂不参与股票分析。禁用时不生成占位字段，避免误导下游。
-            return df
-
-        provider = self.news_feature_provider
-        if provider is None:
-            raise RuntimeError("news_feature_provider is required but missing")
-
-        df_copy = df.copy()
-        df_copy["news_impact"] = 0.0
-        df_copy["policy_impact"] = 0.0
-
-        # fail-fast：若 provider 侧未接入真实数据/计算口径，应显式失败并暴露问题。
-        start = df_copy.index.min().strftime("%Y-%m-%d")
-        end = df_copy.index.max().strftime("%Y-%m-%d")
-        impacts = provider.get_news_policy_impact(stock_code, start, end) or {}
-
-        for date in df_copy.index:
-            key = date.strftime("%Y-%m-%d")
-            row = impacts.get(key) or {}
-            df_copy.at[date, "news_impact"] = float(row.get("news_impact", 0.0) or 0.0)
-            df_copy.at[date, "policy_impact"] = float(row.get("policy_impact", 0.0) or 0.0)
-        return df_copy
-
-    def _integrate_fundamental_analysis(self, df: pd.DataFrame, stock_code: str) -> pd.DataFrame:
-        """历史残留增强：用本地 daily_basic 正式口径补充历史训练增强字段。"""
-        enable_fundamental = bool(self.enable_fundamental)
-        if not enable_fundamental:
-            return df
-
-        df_copy = df.copy()
-
-        fundamental_features = [
-            "pe_ratio",
-            "pb_ratio",
-            "ps_ratio",
-            "roe",
-            "roa",
-            "debt_ratio",
-            "current_ratio",
-            "quick_ratio",
-            "gross_margin",
-            "net_margin",
-            "revenue_growth",
-            "profit_growth",
-            "overall_score",
-        ]
-
-        for feature in fundamental_features:
-            if feature not in df_copy.columns:
-                df_copy[feature] = 0.0
-
-        for date in df_copy.index:
-            try:
-                fundamental_data = self._local_daily_basic_fundamental_service.get_analysis_for_trade_date(
-                    symbol=str(stock_code),
-                    trade_date=date,
-                )
-                if not fundamental_data:
-                    continue
-
-                raw_daily_basic = (
-                    fundamental_data.get("raw_daily_basic")
-                    if isinstance(fundamental_data.get("raw_daily_basic"), dict)
-                    else {}
-                )
-                df_copy.at[date, "pe_ratio"] = float(raw_daily_basic.get("pe") or 0.0)
-                df_copy.at[date, "pb_ratio"] = float(raw_daily_basic.get("pb") or 0.0)
-                df_copy.at[date, "ps_ratio"] = float(raw_daily_basic.get("ps") or 0.0)
-                df_copy.at[date, "roe"] = 0.0
-                df_copy.at[date, "roa"] = 0.0
-                df_copy.at[date, "debt_ratio"] = 0.0
-                df_copy.at[date, "current_ratio"] = 0.0
-                df_copy.at[date, "quick_ratio"] = 0.0
-                df_copy.at[date, "gross_margin"] = 0.0
-                df_copy.at[date, "net_margin"] = 0.0
-                df_copy.at[date, "revenue_growth"] = 0.0
-                df_copy.at[date, "profit_growth"] = 0.0
-                df_copy.at[date, "overall_score"] = float(
-                    fundamental_data.get(
-                        "comprehensive_score",
-                        fundamental_data.get("overall_score", 0.0),
-                    )
-                    or 0.0
-                )
-            except Exception as exc:  # noqa: BLE001
-                self.logger.warning(
-                    f"daily_basic fundamental enrichment failed for {stock_code} @ {date}: {exc}",
-                )
-                pos = int(df_copy.index.get_indexer(pd.Index([date]))[0])
-                if pos > 0:
-                    prev_date = df_copy.index.to_list()[pos - 1]
-                    for feature in fundamental_features:
-                        df_copy.at[date, feature] = df_copy.at[prev_date, feature]
-
-        self.logger.info(
-            f"历史残留 daily_basic fundamental features added for {stock_code}: {len(fundamental_features)}"
-        )
-        return df_copy
-
-    def create_environment(self, data: pd.DataFrame, **kwargs: Any) -> Any:
-        """历史残留训练壳：为历史自训练路径创建单标的 TradingEnv。
-
-        说明：
-        - 当前正式训练环境由 `rl_training_runtime.py` 构造；
-        - 这里仍保留只是因为历史残留尚未清零，不代表正式 scheduler 会走到这里；
-        - 当前 StableTrader 历史环境若启用基本面，也固定优先走本地 `daily_basic` 共享服务，
-          不再把手工注入的旧 `FundamentalAnalyzer` 继续透传给环境。
-        """
-        symbol = kwargs.get("symbol") or kwargs.get("stock_code")
-        # 获取基本面分析配置
-        enable_fundamental = bool(self.enable_fundamental)
-        fundamental_weight = self.config.get(
-            "fundamental_weight",
-            0.15,
-        )  # StableTrader默认权重0.15
-
-        if enable_fundamental and self.fundamental_analyzer is not None:
-            self.logger.info(
-                "StableTrader 历史环境检测到 injected analyzer；当前固定优先使用 local daily_basic service，不再透传旧 analyzer。"
-            )
-
-        # 创建交易环境，传入基本面分析支持
-        # 边界说明：
-        # - 当前正式 RL 主链不会经过 `StableTrader.create_environment(...)`；
-        # - StableTrader 历史环境若启用基本面，固定优先使用 local daily_basic service；
-        # - 因此这里不能被误读为正式 runtime 的 analyzer 接入入口。
-        env = TradingEnv(
-            data=data,
-            window_size=self.window_size,
-            initial_balance=self.config.get("initial_balance", 1000000),
-            trader_id=self.config.get("trader_id", "stable_trader_01"),
-            risk_manager=self.risk_manager,
-            enable_fundamental=enable_fundamental,
-            fundamental_service=self._local_daily_basic_fundamental_service,
-            fundamental_analyzer=None,
-            fundamental_weight=fundamental_weight,
-        )
-        self.env = env
-
-        if enable_fundamental:
-            self.logger.info(f"历史残留自训练环境创建成功（已启用 daily_basic 增强，股票代码: {symbol}）。")
-        else:
-            self.logger.info("历史残留自训练环境创建成功（未启用 daily_basic 增强）。")
-
-        return env
-
-    def train_model(self, data: pd.DataFrame, **kwargs: Any) -> PPO | None:
-        """历史残留训练壳：StableTrader 的历史自训练入口。
-
-        说明：
-        - 当前正式训练、冠军登记、门禁与 learning-fields 产物，统一由 `rl_training_runtime.py` 负责；
-        - 这里仅保留为历史残留路径，避免把 trader 类误读成正式训练主入口。
-        """
-        symbol = kwargs.get("symbol") or kwargs.get("stock_code")
-        if self.env is None:
-            self.create_environment(data, symbol=symbol)
-        assert self.env is not None
-
-        # 检查是否启用基本面分析来调整训练参数
-        enable_fundamental = bool(getattr(self.env, "enable_fundamental", False))
-
-        # 基于基本面特征调整训练参数
-        if enable_fundamental:
-            # 基本面特征需要更多训练步数来学习复杂模式
-            base_timesteps = self.config.get("total_timesteps", 150000)  # 增加到15万步
-            learning_rate = 3e-4  # 稍微降低学习率以更好学习基本面特征
-            self.logger.info(
-                f"历史残留自训练启用 daily_basic 增强，使用增强训练参数: {base_timesteps} 步数, 学习率 {learning_rate}",
-            )
-        else:
-            base_timesteps = self.config.get("total_timesteps", 100000)  # 标准10万步
-            learning_rate = 3e-4
-            self.logger.info(
-                f"历史残留自训练未启用 daily_basic 增强，使用标准训练参数: {base_timesteps} 步数",
-            )
-
-        self.logger.info("开始历史残留 PPO 自训练模型...")
-        ppo_model = PPO(
-            "MlpPolicy",
-            self.env,
-            verbose=0,
-            learning_rate=learning_rate,
-            n_steps=2048,  # 保守型交易员使用较大的批次
-            batch_size=64,
-            n_epochs=10,
-            gamma=0.99,  # 重视长期回报
-            gae_lambda=0.95,
-            clip_range=0.2,
-            ent_coef=0.01,  # 适度探索
-        )
-        ppo_model.learn(total_timesteps=base_timesteps)
-        self.models["ppo"] = ppo_model
-
-        self.logger.info("开始历史残留第二个 PPO 候选模型训练...")
-        ppo2_model = PPO(
-            "MlpPolicy",
-            self.env,
-            verbose=0,
-            learning_rate=learning_rate * 0.8,  # 稍微不同的学习率
-            n_steps=2048,
-            batch_size=64,
-            n_epochs=10,
-            gamma=0.99,
-            gae_lambda=0.95,
-            clip_range=0.2,
-            ent_coef=0.005,  # 更保守的探索
-        )
-        ppo2_model.learn(total_timesteps=base_timesteps)
-        self.models["ppo2"] = ppo2_model
-
-        self.logger.info("评估历史残留候选模型以选择最佳兼容模型...")
-        # 增加评估轮数以更准确评估基本面模型
-        eval_episodes = 10 if enable_fundamental else 5
-        ppo_mean_reward, ppo_std_reward = evaluate_policy(
-            self.models["ppo"],
-            self.env,
-            n_eval_episodes=eval_episodes,
-            return_episode_rewards=False,
-        )
-        ppo2_mean_reward, ppo2_std_reward = evaluate_policy(
-            self.models["ppo2"],
-            self.env,
-            n_eval_episodes=eval_episodes,
-            return_episode_rewards=False,
-        )
-
-        self.logger.info(f"历史残留 PPO 模型平均奖励: {ppo_mean_reward:.2f} ± {ppo_std_reward:.2f}")
-        self.logger.info(f"历史残留 PPO2 模型平均奖励: {ppo2_mean_reward:.2f} ± {ppo2_std_reward:.2f}")
-
-        # 选择最佳模型，考虑稳定性（标准差）
-        if ppo_mean_reward > ppo2_mean_reward or (
-            abs(ppo_mean_reward - ppo2_mean_reward) < 0.01 and ppo_std_reward < ppo2_std_reward
-        ):
-            self.best_model = self.models["ppo"]
-            self.model = self.best_model  # 同步到BaseEnvTrader的model属性
-            self.logger.info("历史残留路径选择 PPO 作为最佳兼容模型。")
-        else:
-            self.best_model = self.models["ppo2"]
-            self.model = self.best_model  # 同步到BaseEnvTrader的model属性
-            self.logger.info("历史残留路径选择 PPO2 作为最佳兼容模型。")
-
-        # 记录训练完成信息
-        if enable_fundamental:
-            self.logger.info(
-                f"历史残留 StableTrader 自训练完成（daily_basic 增强已启用），"
-                f"最佳兼容模型平均奖励: {max(ppo_mean_reward, ppo2_mean_reward):.2f}",
-            )
-
-        self.is_trained = True
-        return self.best_model
 
     def predict_action(self, observation: np.ndarray) -> np.ndarray:
         """历史残留推理壳：使用已加载历史 RL 模型做动作推理。

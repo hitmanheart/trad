@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/strategies/test_daily_basic_fundamental_service.py
 文件名：test_daily_basic_fundamental_service.py
-文件职责：保护本地 daily_basic 基本面共享服务契约，并验证 StableTrader 历史训练增强已切到这套正式口径。
+文件职责：保护本地 daily_basic 基本面共享服务契约，并验证单标的 legacy Env 仍能消费这套正式口径。
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from share.utils.daily_basic_fundamental_service import LocalDailyBasicFundamentalService
-from strategies.ai_traders.trader_stable import StableTrader, TradingEnv
+from strategies.ai_traders.trader_stable import TradingEnv
 
 
 def _write_daily_basic_snapshot(
@@ -62,46 +62,6 @@ def test_local_daily_basic_fundamental_service_returns_stable_contract(tmp_path:
         "ps": 2.0,
         "dv_ttm": 3.0,
     }
-
-
-def test_stable_trader_integrates_daily_basic_service_without_fundamental_analyzer(tmp_path: Path) -> None:
-    _write_daily_basic_snapshot(
-        tmp_path,
-        as_of_yyyymmdd="20240105",
-        rows=[
-            {
-                "ts_code": "000001.SZ",
-                "trade_date": "20240105",
-                "pe": 10.0,
-                "pb": 1.0,
-                "ps": 2.0,
-                "dv_ttm": 2.5,
-            }
-        ],
-    )
-
-    trader = StableTrader({"enable_fundamental": True, "enable_news_policy_features": False})
-    trader._local_daily_basic_fundamental_service = LocalDailyBasicFundamentalService(
-        tmp_path / "trad_data" / "unified" / "raw" / "stock" / "fundamental" / "daily"
-    )
-    df = pd.DataFrame(
-        {
-            "open": np.linspace(10.0, 11.0, 3),
-            "high": np.linspace(10.2, 11.2, 3),
-            "low": np.linspace(9.8, 10.8, 3),
-            "close": np.linspace(10.1, 11.1, 3),
-            "volume": np.linspace(1000.0, 1100.0, 3),
-        },
-        index=pd.to_datetime(["2024-01-03", "2024-01-04", "2024-01-05"]),
-    )
-
-    out = trader._integrate_fundamental_analysis(df, "000001.SZ")
-
-    assert trader.fundamental_analyzer is None
-    assert "overall_score" in out.columns
-    assert float(out.iloc[-1]["overall_score"]) > 0.0
-    assert float(out.iloc[-1]["pe_ratio"]) == 10.0
-    assert float(out.iloc[-1]["pb_ratio"]) == 1.0
 
 
 def test_trading_env_global_scaler_accepts_daily_basic_service_without_analyzer(

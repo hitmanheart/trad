@@ -44,6 +44,9 @@ class TraderTrend:
         self.position_size = self.config.get("position_size", 0.15)
         self.training_entry_boundary = "legacy_compatibility_only"
         self.formal_training_entrypoint = "zservices/training/rl_training_runtime.py"
+        self.formal_runtime_surface = "signal_and_learning_fields_only"
+        self.compatibility_role = "contract_runtime_only"
+        self.legacy_training_shell_present = False
 
         logger.info(f"趋势交易者策略初始化完成，趋势窗口: {self.trend_window}天")
 
@@ -479,6 +482,9 @@ class TraderTrend:
                 "trend_window": self.trend_window,
                 "momentum_threshold": self.momentum_threshold,
                 "position_size": self.position_size,
+                "formal_runtime_surface": str(self.formal_runtime_surface),
+                "compatibility_role": str(self.compatibility_role),
+                "legacy_training_shell_present": bool(self.legacy_training_shell_present),
             },
         )
 

@@ -1,6 +1,37 @@
 import zui.pages.system_overview_page as page
 
 
+class _DummyBlock:
+    def __enter__(self):  # noqa: ANN204
+        return self
+
+    def __exit__(self, exc_type, exc, tb):  # noqa: ANN001, ANN204
+        return False
+
+
+class _DummyStreamlit:
+    def subheader(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        return None
+
+    def caption(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        return None
+
+    def info(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        return None
+
+    def markdown(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        return None
+
+    def dataframe(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        return None
+
+    def metric(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        return None
+
+    def columns(self, count: int):  # noqa: ANN201
+        return [_DummyBlock() for _ in range(count)]
+
+
 def test_load_latest_rl_high_budget_training_report_prefers_non_dry_run(tmp_path, monkeypatch) -> None:
     runtime_root = tmp_path / "runtime_data" / "tmp"
     history_dir = runtime_root / "rl_high_budget_training"
@@ -301,3 +332,33 @@ def test_build_periodic_workbench_rows_hides_legacy_moe_entries(monkeypatch) -> 
     )
 
     assert all(row["job_key"] != "moe_training" for row in rows)
+
+
+def test_render_periodic_workbench_reads_history_before_build(monkeypatch) -> None:
+    recorded: dict[str, object] = {}
+
+    monkeypatch.setattr(page, "st", _DummyStreamlit())
+    monkeypatch.setattr(page, "get_data_update_schedule_config", lambda: {"training_schedule_runner": "0 4 * * *"})
+    monkeypatch.setattr(
+        page,
+        "get_data_update_history_entries",
+        lambda limit=300: [{"task_type": "stock_price", "status": "completed"}],
+    )
+    monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
+
+    def _fake_build_training(*, schedule, history_entries):  # noqa: ANN001, ANN202
+        recorded["training_history_entries"] = history_entries
+        return []
+
+    def _fake_build_automation(*, schedule, history_entries):  # noqa: ANN001, ANN202
+        recorded["automation_history_entries"] = history_entries
+        return []
+
+    monkeypatch.setattr(page, "_build_periodic_workbench_rows", _fake_build_training)
+    monkeypatch.setattr(page, "_build_periodic_non_training_workbench_rows", _fake_build_automation)
+
+    view = page.SystemOverviewPage.__new__(page.SystemOverviewPage)
+    view._render_periodic_workbench()
+
+    assert recorded["training_history_entries"] == [{"task_type": "stock_price", "status": "completed"}]
+    assert recorded["automation_history_entries"] == [{"task_type": "stock_price", "status": "completed"}]

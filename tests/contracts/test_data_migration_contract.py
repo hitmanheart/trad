@@ -81,8 +81,8 @@ class TestDataMigrationContract(BaseTestCase):
             # 验证核心方法存在
             config = {"trader_id": "test", "version": "1.0"}
             trader = OpportunisticTrader(config=config)
-            assert hasattr(trader, "generate_trading_signals")
-            assert callable(trader.generate_trading_signals)
+            assert hasattr(trader, "generate_signals")
+            assert callable(trader.generate_signals)
 
         except ImportError:
             # 如果模块不存在，跳过测试
@@ -240,19 +240,18 @@ class TestDataMigrationContract(BaseTestCase):
             pytest.skip("OpportunisticTrader not available")
 
     def test_backward_compatibility_interface(self):
-        """测试向后兼容性接口"""
+        """测试当前最小正式接口"""
         try:
             from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
             config = {"trader_id": "test", "version": "1.0"}
             trader = OpportunisticTrader(config=config)
 
-            # 向后兼容性接口
-            assert hasattr(trader, "generate_trading_signals")
-            assert callable(trader.generate_trading_signals)
+            # 当前正式信号接口
+            assert hasattr(trader, "generate_signals")
+            assert callable(trader.generate_signals)
 
-            # 向后兼容性接口
-            # 这里只测试方法存在，不测试具体逻辑
+            # 当前最小正式对象状态
             assert trader.trader_id is not None
             assert trader.version is not None
 

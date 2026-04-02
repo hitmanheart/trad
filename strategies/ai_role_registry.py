@@ -371,19 +371,6 @@ class AIRoleRegistry:
                 ),
                 # 分析师角色
                 AIRoleMetadata(
-                    name="FundamentalAnalyzer",
-                    role_type=AIRoleType.ANALYZER,
-                    description="历史基本面分析师（已退役元数据，仅保留兼容检索与历史可发现性）",
-                    implementation_file="strategies/fundamental_analyzer.py",
-                    class_name="FundamentalAnalyzer",
-                    status=AIRoleStatus.DEPRECATED,
-                    capabilities=["财务分析", "估值评估", "成长性分析", "盈利能力分析"],
-                    data_requirements=["财务数据", "股东数据", "行业数据"],
-                    evolution_support=False,
-                    ml_enabled=False,
-                    tags=["基本面", "财务", "估值", "deprecated", "legacy_only"],
-                ),
-                AIRoleMetadata(
                     name="OpponentAnalyzer",
                     role_type=AIRoleType.ANALYZER,
                     description="对手盘分析师，识别主力行为和市场阶段",

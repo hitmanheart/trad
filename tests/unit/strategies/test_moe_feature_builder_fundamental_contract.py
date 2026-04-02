@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/strategies/test_moe_feature_builder_fundamental_contract.py
 文件名：test_moe_feature_builder_fundamental_contract.py
-文件职责：验证历史 MoE FeatureBuilder 在退役 FundamentalAnalyzer 后，改为使用本地 daily_basic 共享服务承接基本面特征。
+文件职责：验证 MoE FeatureBuilder 的基本面特征统一使用本地 daily_basic 共享服务。
 """
 
 from pathlib import Path
@@ -60,7 +60,7 @@ def test_feature_builder_uses_local_daily_basic_service_only(tmp_path: Path) -> 
         use_cache=False,
     )
 
-    assert builder.fundamental_analyzer is None
+    assert not hasattr(builder, "fundamental_analyzer")
     assert builder.fundamental_service is not None
     assert feature_set.features["pe_ratio"] == 11.5
     assert feature_set.features["pb_ratio"] == 1.2

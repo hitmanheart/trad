@@ -56,6 +56,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_REWARD_MODE_FORMAL,
     RL_REWARD_MODE_LEGACY,
+    RL_REWARD_MODE_LOG_RETURN,
     RL_REWARD_MODE_NET_FEE,
 )
 from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict, safe_float, safe_int, safe_str
@@ -134,7 +135,7 @@ def _normalize_reward_mode(value: Any) -> str:
         return RL_REWARD_MODE_FORMAL
     low = raw.lower()
     if low in ("log_return", "logreturn", "a1"):
-        return RL_REWARD_MODE_FORMAL
+        return RL_REWARD_MODE_LOG_RETURN
     if low in ("log_return_net_fee", "logreturn_net_fee", "net_fee", "net_of_fee", "net-of-fee", "a2"):
         return RL_REWARD_MODE_NET_FEE
     if low in ("legacy_sharpe_like", "legacy", "sharpe_like", "sharpe"):
@@ -459,6 +460,43 @@ def _build_training_repeat_plan(
             }
         )
     return plan
+
+
+def _assert_formal_schedule_does_not_use_legacy_env_family(
+    *,
+    meta: dict[str, Any],
+    trigger: str,
+) -> None:
+    """正式 training_schedule 调度禁止回退到 legacy 单票环境。
+
+    说明：
+    - 当前正式默认训练主链已经固定为 `seat_portfolio_v1`；
+    - `single_symbol_episode_v1` 只允许继续承担历史兼容/回归/旧研究职责；
+    - 因此只要是正式 schedule 驱动的训练任务，就不能静默掉回 legacy env family。
+    """
+    env_family = _normalize_env_family_id(meta.get("env_family"))
+    if str(env_family) != _LEGACY_ENV_FAMILY_ID:
+        return
+
+    schedule_source = str(meta.get("schedule_source") or "").strip().lower()
+    schedule_trigger = str(meta.get("training_schedule_trigger_source") or "").strip().lower()
+    trigger_effective = str(trigger or "").strip().lower()
+    formal_schedule_triggers = {
+        "training_schedule_runner",
+        "weekly_env_training_workflow",
+    }
+    is_formal_schedule = bool(
+        schedule_source == "training_schedule.json"
+        or schedule_trigger in formal_schedule_triggers
+        or trigger_effective in formal_schedule_triggers
+    )
+    if not is_formal_schedule:
+        return
+
+    raise ValueError(
+        "legacy_env_family_not_allowed_for_formal_schedule:"
+        f"{env_family}"
+    )
 
 
 def _extract_repeat_quality_gate_passed(result: dict[str, Any] | None) -> bool | None:
@@ -2039,7 +2077,7 @@ def _build_latest_shadow_observation(
     fundamental_analyzer: Any | None,
     state_standardization_mode: str,
 ) -> tuple[np.ndarray | None, dict[str, float]]:
-    from strategies.ai_traders.trader_stable import TradingEnv
+    from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 
     env = _instantiate_with_supported_kwargs(
         TradingEnv,
@@ -4146,7 +4184,7 @@ class _SeatPortfolioEnv(gym.Env):
         )
         pv_curr = float(portfolio_value)
         mode = _normalize_reward_mode(self._reward_mode)
-        if mode in (RL_REWARD_MODE_FORMAL, RL_REWARD_MODE_NET_FEE):
+        if mode in (RL_REWARD_MODE_FORMAL, RL_REWARD_MODE_NET_FEE, RL_REWARD_MODE_LOG_RETURN):
             eps = 1e-12
             reward = float(np.log(max(pv_curr, eps) / max(pv_prev, eps)))
         else:
@@ -4448,7 +4486,7 @@ class _MultiSymbolTradingEnv(gym.Env):
             allow_runtime_auto_init=False,
         )
 
-        from strategies.ai_traders.trader_stable import TradingEnv
+        from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
         from strategies.risk.risk_manager import RiskManager
         self._risk_manager = self._risk_manager or RiskManager()
         self._trading_env_cls = TradingEnv
@@ -4871,6 +4909,10 @@ def run_scheduled_trader_rl_training_job(
     tt = _normalize_trader_type(trader_type)
     window = int(window_days) if window_days is not None else _safe_int(meta.get("window_days"), 365)
     trigger = str(trigger_source or meta.get("trigger_source") or "manual")
+    _assert_formal_schedule_does_not_use_legacy_env_family(
+        meta=meta,
+        trigger=trigger,
+    )
     seed = _safe_int(meta.get("seed"), 42)
     as_of_date = str(meta.get("as_of_date") or date.today().isoformat())
 

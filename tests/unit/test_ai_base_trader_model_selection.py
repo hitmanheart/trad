@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from strategies.ai_traders.ai_base_trader import BaseEnvTrader, EvaluationMetrics, TrainingConfig
+from strategies.ai_traders.ai_base_trader import BaseEnvTrader, EvaluationMetrics
 
 
 class _DummyTrader(BaseEnvTrader):
@@ -34,38 +34,6 @@ class _DummyTrader(BaseEnvTrader):
     ) -> EvaluationMetrics:
         _ = validation_data
         return self._evaluations[model]
-
-
-class _CoordinateDummyTrader(BaseEnvTrader):
-    def __init__(self) -> None:
-        super().__init__({"trader_id": "coordinate_dummy"})
-
-    def create_environment(self, data: Any | None = None, **kwargs: Any) -> Any:
-        _ = (data, kwargs)
-        return {"env": "ok"}
-
-    def train_model(self, data: Any | None = None, **kwargs: Any) -> Any:
-        _ = (data, kwargs)
-        return {"model": "ok"}
-
-    def prepare_data(self, **kwargs: Any) -> Any:
-        _ = kwargs
-        return {"data": "ok"}
-
-    def evaluate_training_result(
-        self,
-        model: Any,
-        validation_data: Any | None = None,
-    ) -> EvaluationMetrics:
-        _ = (model, validation_data)
-        return EvaluationMetrics(
-            accuracy=0.6,
-            loss=0.1,
-            sharpe_ratio=0.8,
-            max_drawdown=-0.05,
-            total_return=0.12,
-            win_rate=0.55,
-        )
 
 
 def test_select_best_model_prefers_fitness_score() -> None:
@@ -99,18 +67,27 @@ def test_select_best_model_prefers_fitness_score() -> None:
     assert details["selected_index"] == 1
 
 
-def test_coordinate_training_marks_legacy_boundary_metadata() -> None:
-    trader = _CoordinateDummyTrader()
+def test_base_env_trader_predict_prefers_generate_signals_over_legacy_alias() -> None:
+    class _PriorityTrader(_DummyTrader):
+        def generate_signals(self, ohlcv: Any, **kwargs: Any) -> dict[str, Any]:
+            _ = (ohlcv, kwargs)
+            return {"action": "buy", "confidence": 0.8, "reasoning": "formal"}
 
-    result = trader.coordinate_training(
-        TrainingConfig(
-            model_params={"symbol": "000001.SZ"},
-        )
-    )
+        def generate_trading_signals(self, data: Any) -> dict[str, Any]:
+            _ = data
+            return {"action": "sell", "confidence": 0.2, "reasoning": "legacy"}
 
-    assert result.success is True
-    assert result.metadata["training_entry_boundary"] == "legacy_compatibility_only"
-    assert (
-        result.metadata["formal_training_entrypoint"]
-        == "zservices/training/rl_training_runtime.py"
-    )
+    trader = _PriorityTrader({})
+    out = trader.predict({"data": None})
+
+    assert out.action.value == "buy"
+    assert out.reasoning == "formal"
+
+
+def test_base_env_trader_no_longer_exposes_coordinate_training_method() -> None:
+    assert not hasattr(BaseEnvTrader, "coordinate_training")
+
+
+def test_base_env_trader_no_longer_exposes_legacy_status_summary_shells() -> None:
+    assert not hasattr(BaseEnvTrader, "get_training_status")
+    assert not hasattr(BaseEnvTrader, "get_config_summary")
