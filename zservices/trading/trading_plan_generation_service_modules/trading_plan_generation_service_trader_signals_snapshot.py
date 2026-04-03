@@ -1024,6 +1024,8 @@ def _build_trader_signals_from_stock_selection_snapshot(
     non_buy_reason_counts: dict[str, int] = {}
     non_buy_reason_examples: list[str] = []
     seat_action_mode_counts: dict[str, int] = {}
+    held_reasoning_snapshot_reason_counts: dict[str, int] = {}
+    held_reasoning_snapshot_examples: list[dict[str, Any]] = []
     seat_state_applied_eval_count = 0
     seat_blocked_count = 0
     cash_reserve_ratio_values: list[float] = []
@@ -1070,11 +1072,34 @@ def _build_trader_signals_from_stock_selection_snapshot(
         raw_payload = pred.get("raw") if isinstance(pred.get("raw"), dict) else {}
         reasoning = str((raw_payload.get("reasoning") if isinstance(raw_payload, dict) else "") or raw_payload.get("reason") or "").strip() if isinstance(raw_payload, dict) else ""
         seat_action_mode = str((raw_payload.get("seat_action_mode") if isinstance(raw_payload, dict) else "") or "").strip()
+        held_reasoning_snapshot = raw_payload.get("held_reasoning_snapshot") if isinstance(raw_payload.get("held_reasoning_snapshot"), dict) else {}
         if seat_action_mode:
             seat_action_mode_counts[seat_action_mode] = int(seat_action_mode_counts.get(seat_action_mode, 0) or 0) + 1
             seat_state_applied_eval_count += 1
             if seat_action_mode == "blocked":
                 seat_blocked_count += 1
+        if held_reasoning_snapshot:
+            reasoning_key = str(held_reasoning_snapshot.get("reasoning_key") or "").strip() or "unknown"
+            held_reasoning_snapshot_reason_counts[reasoning_key] = int(
+                held_reasoning_snapshot_reason_counts.get(reasoning_key, 0) or 0
+            ) + 1
+            if len(held_reasoning_snapshot_examples) < 5:
+                held_reasoning_snapshot_examples.append(
+                    {
+                        "symbol": str(sym),
+                        "action": str(action),
+                        "seat_action_mode": str(seat_action_mode or "") or None,
+                        "reasoning_key": reasoning_key,
+                        "style_metrics": dict(held_reasoning_snapshot.get("style_metrics") or {})
+                        if isinstance(held_reasoning_snapshot.get("style_metrics"), dict)
+                        else {},
+                        "current_position_ratio": _try_float_or_none(held_reasoning_snapshot.get("current_position_ratio")),
+                        "target_position_label": str(held_reasoning_snapshot.get("target_position_label") or "") or None,
+                        "target_position": _try_float_or_none(held_reasoning_snapshot.get("target_position")),
+                        "approved_buying_power": _try_float_or_none(held_reasoning_snapshot.get("approved_buying_power")),
+                        "deployable_cash": _try_float_or_none(held_reasoning_snapshot.get("deployable_cash")),
+                    }
+                )
         try:
             cash_reserve_ratio = raw_payload.get("cash_reserve_ratio_hint") if isinstance(raw_payload, dict) else None
             if cash_reserve_ratio is not None:
@@ -1135,6 +1160,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
                             "trader_intended_target_position": _try_float_or_none(pred.get("trader_intended_target_position")),
                             "current_symbol_position": dict(symbol_position) if isinstance(symbol_position, dict) else None,
                             "reasoning": str(reasoning or ""),
+                            "held_reasoning_snapshot": dict(held_reasoning_snapshot) if held_reasoning_snapshot else None,
                         },
                     )
                 )
@@ -1170,6 +1196,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
                     "seat_action_mode": str(seat_action_mode or "") or None,
                     "seat_state_applied": bool(raw_payload.get("seat_state_applied")) if isinstance(raw_payload, dict) else None,
                     "current_symbol_position": dict(symbol_position) if isinstance(symbol_position, dict) else None,
+                    "held_reasoning_snapshot": dict(held_reasoning_snapshot) if held_reasoning_snapshot else None,
                 },
             )
         )
@@ -1194,6 +1221,8 @@ def _build_trader_signals_from_stock_selection_snapshot(
                 "held_add_count": int(held_add_count),
                 "non_buy_reason_counts": dict(non_buy_reason_counts),
                 "non_buy_reason_examples": list(non_buy_reason_examples),
+                "held_reasoning_snapshot_reason_counts": dict(held_reasoning_snapshot_reason_counts),
+                "held_reasoning_snapshot_examples": list(held_reasoning_snapshot_examples),
             },
             "learned_fields_summary": {
                 **_zero_learned_fields_summary(),
@@ -1265,6 +1294,8 @@ def _build_trader_signals_from_stock_selection_snapshot(
                 "held_add_count": int(held_add_count),
                 "non_buy_reason_counts": dict(non_buy_reason_counts),
                 "non_buy_reason_examples": list(non_buy_reason_examples),
+                "held_reasoning_snapshot_reason_counts": dict(held_reasoning_snapshot_reason_counts),
+                "held_reasoning_snapshot_examples": list(held_reasoning_snapshot_examples),
             },
             "learned_fields_summary": {
                 **_zero_learned_fields_summary(),
@@ -1318,6 +1349,8 @@ def _build_trader_signals_from_stock_selection_snapshot(
             out[sym]["training_evidence"] = dict(meta.get("training_evidence") or {})
         if meta.get("reasoning"):
             out[sym]["reasoning"] = str(meta.get("reasoning") or "") or None
+        if isinstance(meta.get("held_reasoning_snapshot"), dict):
+            out[sym]["held_reasoning_snapshot"] = dict(meta.get("held_reasoning_snapshot") or {})
         if meta.get("seat_action_mode"):
             out[sym]["seat_action_mode"] = str(meta.get("seat_action_mode") or "") or None
         if meta.get("seat_state_applied") is not None:
@@ -1359,6 +1392,8 @@ def _build_trader_signals_from_stock_selection_snapshot(
             "reasoning": str(row.get("reasoning") or "") or None,
             "trader_intended_target_position": float(row.get("trader_intended_target_position")) if row.get("trader_intended_target_position") is not None else None,
         }
+        if isinstance(row.get("held_reasoning_snapshot"), dict):
+            out[str(sym)]["held_reasoning_snapshot"] = dict(row.get("held_reasoning_snapshot") or {})
 
     learning_fields_emitted_symbol_count = int(
         sum(
@@ -1520,6 +1555,8 @@ def _build_trader_signals_from_stock_selection_snapshot(
             "held_add_count": int(held_add_count),
             "non_buy_reason_counts": dict(non_buy_reason_counts),
             "non_buy_reason_examples": list(non_buy_reason_examples),
+            "held_reasoning_snapshot_reason_counts": dict(held_reasoning_snapshot_reason_counts),
+            "held_reasoning_snapshot_examples": list(held_reasoning_snapshot_examples),
         },
         "seat_ownership_summary": {
             "owned_symbols": [str(sym) for sym, _strength, _meta in top if str(sym)],

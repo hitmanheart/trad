@@ -62,7 +62,6 @@ def test_explorer_returns_non_empty_and_diagnostics(monkeypatch) -> None:
 
     selector = StockSelector(
         {
-            "use_moe": True,  # use_moe 已退役忽略；正式选股固定走传统路径
             "supervised_enabled": False,
             "explorer_min_score": 0.0,
             "explorer_candidate_limit": 200,
@@ -124,7 +123,6 @@ def test_explorer_falls_back_when_fundamental_missing(monkeypatch) -> None:
 
     selector = StockSelector(
         {
-            "use_moe": False,
             "supervised_enabled": False,
             "explorer_min_score": 80.0,  # 刻意提高阈值，触发“基本面为空”的降级
             "explorer_top_n": 50,
@@ -179,7 +177,6 @@ def test_explorer_default_top_n_aligns_with_formal_200_20_contract(monkeypatch) 
 
     selector = StockSelector(
         {
-            "use_moe": False,
             "supervised_enabled": False,
             "explorer_min_score": 0.0,
             "explorer_candidate_limit": 200,
@@ -224,7 +221,6 @@ def test_explorer_structural_repair_penalizes_overheated_chase(monkeypatch) -> N
 
     selector = StockSelector(
         {
-            "use_moe": False,
             "supervised_enabled": False,
             "explorer_min_score": 0.0,
             "explorer_top_n": 20,

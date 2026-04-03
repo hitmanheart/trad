@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -161,3 +162,53 @@ def test_create_backup_can_optionally_include_key_models(tmp_path: Path, monkeyp
     assert "runtime_data/stock_selection_lgbm_ranker/2026-03-22_lgbm_ranker_manifest__demo.json" in names
     assert manifest["include_key_models"] is True
     assert manifest["key_model_files_count"] >= 5
+
+
+def test_get_git_tracked_files_skips_paths_marked_deleted_in_git_status(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    tracked = tmp_path / "README.md"
+    tracked.write_text("demo\n", encoding="utf-8")
+    tool = ProjectBackupV2(str(tmp_path))
+
+    def _fake_run(cmd, cwd=None, capture_output=False, check=False):
+        assert cwd == tmp_path
+        if cmd[:2] == ["git", "ls-files"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"README.md\x00strategies/moe/__init__.py\x00", stderr=b"")
+        if cmd[:3] == ["git", "status", "--porcelain=v1"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=b" D strategies/moe/__init__.py\n", stderr=b"")
+        raise AssertionError(cmd)
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    files = tool._get_git_tracked_files()
+    captured = capsys.readouterr().out
+
+    assert [str(p.relative_to(tmp_path)) for p in files] == ["README.md"]
+    assert tool.skipped_deleted_tracked_files == ["strategies/moe/__init__.py"]
+    assert "跳过已被 Git 标记删除的跟踪文件" in captured
+
+
+def test_get_git_tracked_files_still_fails_for_missing_unmarked_paths(tmp_path: Path, monkeypatch) -> None:
+    tracked = tmp_path / "README.md"
+    tracked.write_text("demo\n", encoding="utf-8")
+    tool = ProjectBackupV2(str(tmp_path))
+
+    def _fake_run(cmd, cwd=None, capture_output=False, check=False):
+        assert cwd == tmp_path
+        if cmd[:2] == ["git", "ls-files"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"README.md\x00missing.txt\x00", stderr=b"")
+        if cmd[:3] == ["git", "status", "--porcelain=v1"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+        raise AssertionError(cmd)
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    try:
+        tool._get_git_tracked_files()
+    except RuntimeError as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("expected RuntimeError")
+
+    assert "missing=1 (missing.txt)" in message

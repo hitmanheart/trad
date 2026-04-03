@@ -357,6 +357,30 @@ def _build_team_trader_held_add_summary_line(action_rows: list[dict[str, Any]] |
     return _call_trading_plan_evidence_renderer("_build_team_trader_held_add_summary_line", action_rows)
 
 
+def _build_team_trader_seat_state_action_evidence_rows(
+    action_rows: list[dict[str, Any]] | None,
+) -> list[dict[str, str]]:
+    return _call_trading_plan_evidence_renderer("_build_team_trader_seat_state_action_evidence_rows", action_rows)
+
+
+def _build_team_trader_held_reasoning_comparison_rows(
+    action_rows: list[dict[str, Any]] | None,
+) -> list[dict[str, str]]:
+    return _call_trading_plan_evidence_renderer("_build_team_trader_held_reasoning_comparison_rows", action_rows)
+
+
+def _build_team_trader_held_reasoning_comparison_summary_line(
+    rows: list[dict[str, Any]] | None,
+) -> str:
+    return _call_trading_plan_evidence_renderer("_build_team_trader_held_reasoning_comparison_summary_line", rows)
+
+
+def _build_team_trader_held_reasoning_alert_summary_line(
+    rows: list[dict[str, Any]] | None,
+) -> str:
+    return _call_trading_plan_evidence_renderer("_build_team_trader_held_reasoning_alert_summary_line", rows)
+
+
 def _build_order_policy_scope_readout(orders: list[dict[str, Any]] | None) -> dict[str, Any] | None:
     return _call_trading_plan_evidence_renderer("_build_order_policy_scope_readout", orders)
 

@@ -1,0 +1,139 @@
+"""
+文件路径：tests/unit/test_context_hub_manifest_service.py
+文件名：test_context_hub_manifest_service.py
+文件职责：保护 AI 统一资料总目录服务的最小契约，避免后续退化成复制正文或平行正式事实。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+from zservices.preflight.context_hub_manifest_service import generate_context_hub_manifest
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _write_payload(path: Path, payload) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    output_root = input_root / "context_hub"
+    reports_root = tmp_path / "reports" / "trader_plans"
+    reports_root.mkdir(parents=True, exist_ok=True)
+    (input_root / "training_runs").mkdir(parents=True, exist_ok=True)
+
+    _write_json(input_root / "trading_plan_offline_eval_last.json", {"as_of_date": "2026-04-03"})
+    _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": "2026-04-03"})
+    _write_json(
+        input_root / "review" / "review_case_pack_last.json",
+        {"case_meta": {"as_of_date": "2026-04-03"}},
+    )
+    _write_json(input_root / "review" / "review_memory_last.json", {"as_of_date": "2026-04-03"})
+    _write_json(input_root / "review" / "strategy_quality_last.json", {"as_of_date": "2026-04-03"})
+    _write_json(input_root / "paper_trading_last.json", {"review_request": {"as_of_date": "2026-04-03"}})
+    _write_json(
+        input_root / "trading_policy_tuning_last.json",
+        {"window_end": "2026-04-03", "generated_at": "2026-04-03T10:00:00+00:00"},
+    )
+    _write_json(
+        input_root / "local_market_data_preflight_last.json",
+        {"window_end": "2026-04-03", "generated_at": "2026-04-03T11:00:00+00:00"},
+    )
+    _write_json(
+        input_root / "stock_selector_registry__global.json",
+        {
+            "current": {
+                "updated_at": "2026-04-03T12:00:00+00:00",
+                "metadata": {"manifest_as_of_date": "2026-04-03"},
+            }
+        },
+    )
+    _write_payload(
+        input_root / "training_history.json",
+        [
+            {
+                "as_of_date": "2026-04-03",
+                "run_id": "rl_stable_001",
+                "status": "finished",
+            }
+        ],
+    )
+
+    cwd = Path.cwd()
+    try:
+        os.chdir(tmp_path)
+        manifest = generate_context_hub_manifest(
+            input_root=input_root.relative_to(tmp_path),
+            output_root=output_root.relative_to(tmp_path),
+            write=True,
+        )
+    finally:
+        os.chdir(cwd)
+
+    assert manifest["status"] == "ok"
+    assert manifest["read_only"] is True
+    assert manifest["as_of_date"] == "2026-04-03"
+    assert manifest["topic_order"][:4] == ["evaluation", "governance", "policy", "review"]
+    assert manifest["missing_required_assets"] == []
+    assert manifest["topic_indexes"][0]["topic"] == "evaluation"
+    assert manifest["topic_indexes"][2]["topic"] == "policy"
+    assert manifest["topic_indexes"][3]["topic"] == "review"
+    assert manifest["reference_roots"][0]["exists"] is True
+    assert manifest["reference_roots"][1]["exists"] is True
+    assert "question_guides" not in manifest
+    training_index = next(item for item in manifest["topic_indexes"] if item["topic"] == "training")
+    policy_index = next(item for item in manifest["topic_indexes"] if item["topic"] == "policy")
+    selector_index = next(item for item in manifest["topic_indexes"] if item["topic"] == "selector")
+    data_quality_index = next(item for item in manifest["topic_indexes"] if item["topic"] == "data_quality")
+    assert training_index["available_asset_count"] == 1
+    assert policy_index["available_asset_count"] == 1
+    assert selector_index["available_asset_count"] == 1
+    assert data_quality_index["available_asset_count"] == 1
+    assert training_index["latest_asset_updated_at"]
+    training_asset = next(item for item in manifest["assets"] if item["key"] == "training_history")
+    selector_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selector_registry")
+    policy_asset = next(item for item in manifest["assets"] if item["key"] == "trading_policy_tuning")
+    assert training_asset["payload_kind"] == "list"
+    assert training_asset["file_size_bytes"] > 0
+    assert training_asset["updated_at"]
+    assert training_asset["window_end"] == "2026-04-03"
+    assert selector_asset["as_of_date"] == "2026-04-03"
+    assert policy_asset["window_end"] == "2026-04-03"
+    assert (output_root / "manifest" / "context_hub_last.json").exists()
+    assert (output_root / "review" / "review_index_last.json").exists()
+    assert (output_root / "training" / "training_index_last.json").exists()
+    assert (output_root / "policy" / "policy_index_last.json").exists()
+    assert (output_root / "selector" / "selector_index_last.json").exists()
+    assert (output_root / "data_quality" / "data_quality_index_last.json").exists()
+    assert not (input_root / "manifest" / "context_hub_last.json").exists()
+
+
+def test_generate_context_hub_manifest_marks_missing_required_assets(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    output_root = input_root / "context_hub"
+
+    _write_json(input_root / "trading_plan_offline_eval_last.json", {"as_of_date": "2026-04-03"})
+
+    manifest = generate_context_hub_manifest(
+        input_root=input_root,
+        output_root=output_root,
+        write=True,
+    )
+
+    assert manifest["status"] == "missing_required_assets"
+    assert manifest["missing_required_assets"] == [
+        "review_case_pack",
+        "review_memory",
+        "strategy_quality",
+        "promotion_evidence",
+    ]
+    assert (output_root / "manifest" / "context_hub_last.json").exists()
+    assert (output_root / "evaluation" / "evaluation_index_last.json").exists()

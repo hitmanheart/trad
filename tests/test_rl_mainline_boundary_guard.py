@@ -105,45 +105,14 @@ def test_production_code_no_longer_calls_stable_predict_action() -> None:
         assert not has_predict_action_call, f"predict_action call should stay removed from production code: {path}"
 
 
-def test_moe_package_no_longer_imports_stable_trader() -> None:
-    for path in Path("strategies/moe").rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        has_stable_trader_import = False
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.ImportFrom):
-                continue
-            module = str(node.module or "")
-            names = {str(alias.name or "") for alias in (node.names or [])}
-            if module == "strategies.ai_traders.trader_stable" and "StableTrader" in names:
-                has_stable_trader_import = True
-                break
-        assert not has_stable_trader_import, f"StableTrader import should stay removed from MoE package: {path}"
+def test_production_code_no_longer_imports_strategies_moe() -> None:
+    for path in list(Path("strategies").rglob("*.py")) + list(Path("zservices").rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        assert "strategies.moe" not in text, f"production code should stay detached from strategies.moe: {path}"
 
 
-def test_moe_orphan_helper_exports_stay_removed() -> None:
-    import strategies.moe as moe
-
-    removed = {
-        "create_moe_coordinator",
-        "make_moe_decision",
-        "run_moe_ab_test",
-    }
-    for name in removed:
-        assert name not in getattr(moe, "__all__", [])
-        assert not hasattr(moe, name)
-
-
-def test_moe_package_root_no_longer_exports_runtime_surfaces() -> None:
-    import strategies.moe as moe
-
-    removed = {
-        "ExpertModelFactory",
-        "GatingNetwork",
-        "MoECoordinator",
-    }
-    for name in removed:
-        assert name not in getattr(moe, "__all__", [])
-        assert not hasattr(moe, name)
+def test_moe_package_directory_stays_removed() -> None:
+    assert not Path("strategies/moe").exists()
 
 
 def test_moe_dead_runtime_modules_stay_deleted() -> None:
@@ -154,6 +123,14 @@ def test_moe_dead_runtime_modules_stay_deleted() -> None:
     )
     for rel in removed:
         assert not Path(rel).exists(), f"deleted MoE runtime module should stay removed: {rel}"
+
+
+def test_moe_dead_training_modules_stay_deleted() -> None:
+    explicit_removed = ("strategies/moe/feature_builder.py",)
+    for rel in explicit_removed:
+        assert not Path(rel).exists(), f"deleted MoE training residual should stay removed: {rel}"
+
+    assert not list(Path("strategies").glob("moe/moe_training_engine*.py")), "deleted MoE training engine modules should stay removed"
 
 
 def test_moe_expert_compat_modules_stay_deleted() -> None:
@@ -169,14 +146,23 @@ def test_moe_expert_compat_modules_stay_deleted() -> None:
         assert not Path(rel).exists(), f"deleted MoE expert compat module should stay removed: {rel}"
 
 
+def test_trader_expert_contracts_stay_local_to_ai_traders() -> None:
+    assert Path("strategies/ai_traders/expert_contracts.py").exists()
+    ai_base_trader_text = _read_text("strategies/ai_traders/ai_base_trader.py")
+    assert "from strategies.ai_traders.expert_contracts import (" in ai_base_trader_text
+    assert "from strategies.moe.interfaces import (" not in ai_base_trader_text
+
+
 def test_moe_config_surfaces_stay_removed() -> None:
     config_obj = json.loads(Path("config/config.json").read_text(encoding="utf-8"))
     feature_flags = json.loads(Path("config/feature_flags.json").read_text(encoding="utf-8"))
+    daily_workflow = json.loads(Path("config/daily_workflow_config.json").read_text(encoding="utf-8"))
     unified_src = _read_text("config/unified_config_v2.py")
 
     assert "moe" not in config_obj
     assert "moe_detailed" not in config_obj
     assert "moe_selector" not in feature_flags
+    assert "use_moe" not in ((daily_workflow.get("task_execution_config") or {}).get("stock_selection") or {})
     assert "def get_moe_config(" not in unified_src
     assert "def get_moe_detailed_config(" not in unified_src
     assert "def update_moe_role_config(" not in unified_src
@@ -204,25 +190,25 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     assert "不靠 4 个 trader 共同继承 `BaseEnvTrader`" in readme
     assert "BaseEnvTrader` 仅允许继续充当 `legacy_compatibility_base`" in contracts
     assert "formal_runtime_surface=signal_and_learning_fields_only" in contracts
-    assert "ExplorerTrader` 也已从 `BaseEnvTrader` 脱钩" in readme
-    assert "`ExplorerTrader` 已不再继承 `BaseEnvTrader`" in contracts
+    assert "StableTrader` 也已从 `BaseEnvTrader` 脱钩" in readme
+    assert "`StableTrader` 也已不再继承 `BaseEnvTrader`" in contracts
     assert "`StableTrader` 类内不提供训练入口" in readme
     assert "`StableTrader` 类内不提供训练入口" in contracts
     assert "predict_action(...)` 兼容壳已退役删除" in readme
     assert "predict_action(...)` 兼容壳已退役删除" in contracts
     assert "便捷 helper 与 `strategies/stock_selector_moe.py::update_moe_rollout_percentage` 当前已退役删除" in contracts
-    assert "包根当前也不再导出 `ExpertModelFactory / GatingNetwork / MoECoordinator`" in readme
-    assert "历史 `gating_network.py / moe_coordinator.py / moe_metrics_collector.py` 已物理删除" in readme
-    assert "`expert_models*.py / expert_models_factory.py / expert_models_base.py` 这组 expert 兼容壳也已物理删除" in readme
-    assert "`strategies/moe/interfaces.py` 当前只允许保留最小类型契约" in contracts
-    assert "`strategies/moe/expert_models.py`、`strategies/moe/expert_models_base.py`、`strategies/moe/expert_models_factory.py`" in contracts
+    assert "不再暴露 `use_moe` 这类配置开关" in readme
+    assert "历史 `strategies/moe` 目录也已彻底退出正式代码面" in readme
+    assert "`strategies/ai_traders/expert_contracts.py`" in readme
+    assert "`strategies/moe` 目录当前已完全退出正式代码面" in contracts
+    assert "`strategies/ai_traders/expert_contracts.py`" in contracts
     assert "`config/config.json` 不再保留 `moe / moe_detailed`" in readme
     assert "`strategies/moe/gating_network.py`、`strategies/moe/moe_coordinator.py` 与 `strategies/moe/moe_metrics_collector.py` 当前已物理删除" in contracts
-    assert "`strategies/moe/__init__.py` 当前只允许保留轻量包元数据" in contracts
+    assert "`strategies/moe/__init__.py` 与 `strategies/moe/interfaces.py` 当前也已物理删除" in contracts
     assert "`config/config.json` 当前不再保留 `moe / moe_detailed`" in contracts
-    assert "不再写独立 `stock_selection_moe_shadow_history`" in readme
+    assert "`scheduler` 也不再写独立 `stock_selection_moe_shadow_history / stock_selection_moe_shadow_snapshot_path` 留痕" in readme
     assert "不再写独立 `stock_selection_moe_shadow_history` / `stock_selection_moe_shadow_snapshot_path` 留痕" in contracts
-    assert "`StockSelector` 当前正式只走传统规则 / 监督学习 / `LGBMRanker` 选股主链" in readme
+    assert "正式只走传统规则 / 监督学习 / `LGBMRanker` 选股主链" in readme
     assert "`strategies/stock_selector_moe.py` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链" in contracts
     assert "默认优化状态也写死为：`baseline`" in contracts
     assert "不自动触发、不属于正式 scheduler 默认任务" in contracts

@@ -55,7 +55,7 @@ class StockSelector:
             config: 配置参数字典
 
         """
-        self.config = config or {}
+        self.config = dict(config or {})
         self.min_market_cap = self.config.get("min_market_cap", 1000000000)  # 10亿
         self.max_pe_ratio = self.config.get("max_pe_ratio", 30)
         self.min_roe = self.config.get("min_roe", 0.1)  # 10%
@@ -92,12 +92,9 @@ class StockSelector:
         self._pending_diagnostics: dict[str, Any] | None = None
         self._daily_basic_fundamental_service = LocalDailyBasicFundamentalService()
 
-        requested_use_moe = bool(self.config.get("use_moe", False))
-        if requested_use_moe:
-            logger.info("StockSelector 已忽略退役的 use_moe 配置，正式选股固定不走 MoE 分支")
-        self.config["use_moe"] = False
-        self.use_moe = False
-        self.moe_coordinator: Any | None = None
+        if "use_moe" in self.config:
+            logger.info("StockSelector 已移除退役的 use_moe 配置，正式选股不再暴露 MoE 开关")
+            self.config.pop("use_moe", None)
 
         # 审计日志
         self.audit_logger = None
@@ -114,7 +111,6 @@ class StockSelector:
         self.selection_history: list[dict[str, Any]] = []
         self.performance_stats = {
             "total_selections": 0,
-            "moe_selections": 0,
             "traditional_selections": 0,
             "total_duration": 0.0,
             "avg_duration": 0.0,
@@ -799,21 +795,18 @@ class StockSelector:
     def get_performance_report(self) -> dict[str, Any]:
         """获取选股性能报告"""
         return {
-            "moe_enabled": False,
             "performance_stats": self.performance_stats.copy(),
             "recent_selections": self.selection_history[-10:] if self.selection_history else [],
-            "moe_coordinator_stats": None,
         }
 
     def update_config(self, new_config: dict[str, Any]):
         """更新配置参数"""
         self.config.update(new_config)
-        self.config["use_moe"] = False
+        self.config.pop("use_moe", None)
         self.min_market_cap = self.config.get("min_market_cap", self.min_market_cap)
         self.max_pe_ratio = self.config.get("max_pe_ratio", self.max_pe_ratio)
         self.min_roe = self.config.get("min_roe", self.min_roe)
         self.min_dividend_yield = self.config.get("min_dividend_yield", self.min_dividend_yield)
-        self.use_moe = False
         logger.info(f"配置已更新: {new_config}")
 
     def get_status(self) -> dict[str, Any]:
@@ -822,7 +815,6 @@ class StockSelector:
             "selector_name": "StockSelector",
             "config": self.config,
             "stock_pool_size": len(self.stock_pool) if self.stock_pool else 0,
-            "use_moe": self.use_moe,
         }
 
 

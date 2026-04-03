@@ -334,3 +334,38 @@ def test_explorer_currently_only_allows_held_add_under_experiment_flag() -> None
     assert str(experiment.get("seat_action_mode") or "") in {"active_buy", "limited_buy"}
     assert "held_add_minimal" in str(experiment.get("reasoning") or "")
     assert str(experiment.get("source") or "") == "explorer.generate_signals"
+
+
+def test_explorer_held_add_experiment_still_respects_runtime_budget_cap() -> None:
+    trader = ExplorerTrader({"position_size": 0.12})
+    context = {
+        "seat_state_snapshot": {
+            "seats": {
+                "explorer": {
+                    "status": "active",
+                    "approved_buying_power": 0.0,
+                    "deployable_cash": 50_000.0,
+                    "reserved_cash": 0.0,
+                    "committed_capital": 10_000.0,
+                }
+            }
+        },
+        "current_symbol_position": {
+            "symbol": "000004.SZ",
+            "owner_trader": "explorer",
+            "seat_id": "explorer",
+            "shares_total": 1_000.0,
+            "sellable_shares": 1_000.0,
+            "locked_shares_today": 0.0,
+            "avg_cost": 9.8,
+            "has_position": True,
+        },
+        "experiment_flags": {"explorer_held_add": True},
+    }
+
+    out = trader.generate_signals(_make_explorer_experiment_rows(), portfolio_context=context)
+
+    assert str(out.get("action") or "") == "hold"
+    assert str(out.get("seat_action_mode") or "") == "held_keep"
+    assert "held_add_minimal" not in str(out.get("reasoning") or "")
+    assert "held_keep_minimal" in str(out.get("reasoning") or "")

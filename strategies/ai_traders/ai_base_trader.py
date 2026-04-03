@@ -14,6 +14,15 @@ except Exception:  # pragma: no cover
     BaseAlgorithm = Any  # type: ignore[assignment]
 
 from share.interfaces import IModelArtifactStore
+from strategies.ai_traders.expert_contracts import (
+    ActionType,
+    ExpertPrediction,
+    ExpertType,
+    IExpertModel,
+    ModelInfo,
+    PerformanceFeedback,
+    create_expert_prediction,
+)
 from strategies.ai_traders.trader_runtime_support import (
     apply_buy_side_seat_state,
     attach_named_seat_state_features,
@@ -23,15 +32,6 @@ from strategies.ai_traders.trader_runtime_support import (
     compute_named_seat_current_position_ratio,
     extract_named_seat_feature_snapshot,
     extract_named_seat_state,
-)
-from strategies.moe.interfaces import (
-    ActionType,
-    ExpertPrediction,
-    ExpertType,
-    IExpertModel,
-    ModelInfo,
-    PerformanceFeedback,
-    create_expert_prediction,
 )
 
 logger = logging.getLogger(__name__)
@@ -80,7 +80,7 @@ class EvaluationMetrics:
 
 class BaseEnvTrader(IExpertModel):
     """AI交易器的抽象基类，定义了统一接口和功能。
-    现在实现IExpertModel接口，可作为MoE专家模型使用。
+    现在实现统一专家预测契约，可供历史兼容预测面复用。
 
     边界说明：
     - 当前正式 4 trader 训练入口固定为 `zservices/training/rl_training_runtime.py`；

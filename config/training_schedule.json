@@ -15,6 +15,10 @@
     "observation_schema_version": "d1_observation_v5",
     "env_family": "seat_portfolio_v1",
     "action_space_family": "continuous_target_position",
+    "vector_env_enabled": false,
+    "vector_env_backend": "dummy",
+    "vector_env_num_envs": 1,
+    "vector_env_mode": "disabled",
     "seat_symbol_count": 8,
     "seat_target_position_buckets": [
       0.0,
@@ -67,6 +71,10 @@
     "observation_schema_version": "d1_observation_v5",
     "env_family": "seat_portfolio_v1",
     "action_space_family": "continuous_target_position",
+    "vector_env_enabled": false,
+    "vector_env_backend": "dummy",
+    "vector_env_num_envs": 1,
+    "vector_env_mode": "disabled",
     "seat_symbol_count": 8,
     "seat_target_position_buckets": [
       0.0,
@@ -119,6 +127,10 @@
     "observation_schema_version": "d1_observation_v5",
     "env_family": "seat_portfolio_v1",
     "action_space_family": "continuous_target_position",
+    "vector_env_enabled": false,
+    "vector_env_backend": "dummy",
+    "vector_env_num_envs": 1,
+    "vector_env_mode": "disabled",
     "seat_symbol_count": 8,
     "seat_target_position_buckets": [
       0.0,
@@ -179,6 +191,10 @@
     "observation_schema_version": "d1_observation_v5",
     "env_family": "seat_portfolio_v1",
     "action_space_family": "continuous_target_position",
+    "vector_env_enabled": false,
+    "vector_env_backend": "dummy",
+    "vector_env_num_envs": 1,
+    "vector_env_mode": "disabled",
     "seat_symbol_count": 8,
     "seat_target_position_buckets": [
       0.0,

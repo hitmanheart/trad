@@ -11,16 +11,15 @@ import pandas as pd
 from strategies.stock_selector_moe import StockSelector
 
 
-def test_stock_selector_forces_use_moe_false_even_if_config_requests_true() -> None:
+def test_stock_selector_removes_retired_use_moe_config_and_status_surface() -> None:
     selector = StockSelector({"use_moe": True, "moe_rollout_percentage": 100})
 
-    assert selector.use_moe is False
-    assert selector.moe_coordinator is None
-    assert selector.get_status()["use_moe"] is False
+    assert "use_moe" not in selector.config
+    assert "use_moe" not in selector.get_status()
 
     report = selector.get_performance_report()
-    assert report["moe_enabled"] is False
-    assert report["moe_coordinator_stats"] is None
+    assert "moe_enabled" not in report
+    assert "moe_coordinator_stats" not in report
 
 
 def test_stock_selector_no_longer_exposes_moe_selection_methods() -> None:

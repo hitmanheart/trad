@@ -16,7 +16,6 @@ from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
 
-
 TraderFactory = Callable[[], object]
 
 
@@ -282,7 +281,31 @@ def test_held_position_traders_emit_shared_core_contract(
     expected_reason_prefix = "held_add" if expected_action == "buy" else expected_mode
     if expected_reason_prefix in {"active_buy", "limited_buy", "blocked"}:
         expected_reason_prefix = "held_add"
-    assert f"{expected_reason_prefix}_minimal" in str(out.get("reasoning") or "")
+    reasoning = str(out.get("reasoning") or "")
+    assert f"{expected_reason_prefix}_minimal" in reasoning
+    assert "sellable=" in reasoning
+    assert "locked=" in reasoning
+    assert "current_position_ratio=" in reasoning
+    assert "avg_cost=" in reasoning
+    if expected_action == "buy":
+        assert "approved_buying_power=" in reasoning
+        assert "deployable_cash=" in reasoning
+    snapshot = out.get("held_reasoning_snapshot") if isinstance(out.get("held_reasoning_snapshot"), dict) else {}
+    assert str(snapshot.get("reasoning_key") or "") == f"{expected_reason_prefix}_minimal"
+    style_metrics = snapshot.get("style_metrics") if isinstance(snapshot.get("style_metrics"), dict) else {}
+    assert style_metrics
+    assert float(snapshot.get("sellable_shares") or 0.0) >= 0.0
+    assert float(snapshot.get("locked_shares_today") or 0.0) >= 0.0
+    assert float(snapshot.get("current_position_ratio") or 0.0) >= 0.0
+    assert float(snapshot.get("avg_cost") or 0.0) >= 0.0
+    if expected_mode == "held_reduce":
+        assert str(snapshot.get("target_position_label") or "") == "reduce_target"
+        assert float(snapshot.get("target_position") or 0.0) > 0.0
+    if expected_action == "buy":
+        assert str(snapshot.get("target_position_label") or "") == "desired_target"
+        assert float(snapshot.get("target_position") or 0.0) > 0.0
+        assert float(snapshot.get("approved_buying_power") or 0.0) >= 0.0
+        assert float(snapshot.get("deployable_cash") or 0.0) >= 0.0
 
     pos = out.get("current_symbol_position") if isinstance(out.get("current_symbol_position"), dict) else {}
     expected_pos = context.get("current_symbol_position") if isinstance(context.get("current_symbol_position"), dict) else {}

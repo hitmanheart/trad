@@ -93,7 +93,6 @@
     },
     "stock_selection": {
       "max_selections": 20,
-      "use_moe": false,
       "enable_opponent_boost": true
     },
     "trader_plan_export": {

@@ -66,7 +66,6 @@ def test_lgbm_ranker_path_scores_and_orders_symbols(tmp_path, monkeypatch) -> No
 
     selector = create_stock_selector(
         {
-            "use_moe": False,
             "supervised_enabled": False,
             "lgbm_ranker_enabled": True,
             "lgbm_ranker_model_path": str(model_path),
@@ -178,7 +177,6 @@ def test_lgbm_ranker_v3_loads_ssot_snapshots_best_effort(tmp_path, monkeypatch) 
 
     selector = create_stock_selector(
         {
-            "use_moe": False,
             "supervised_enabled": False,
             "lgbm_ranker_enabled": True,
             "lgbm_ranker_model_path": str(model_path),

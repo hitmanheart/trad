@@ -436,7 +436,9 @@ def _shrink_seat_state_action_summary(payload: dict[str, Any] | None) -> dict[st
         "action_counts",
         "seat_action_mode_counts",
         "non_buy_reason_counts",
+        "held_reasoning_snapshot_reason_counts",
         "non_buy_reason_examples",
+        "held_reasoning_snapshot_examples",
     ):
         value = src.get(key)
         if isinstance(value, dict) and value:

@@ -39,13 +39,14 @@
     - `RL` 当前基本面边界：正式主链**不通过** `FundamentalAnalyzer` 接入基本面，项目运行也不再依赖 `strategies/fundamental_analyzer.py` 本体。人话：以后不要再把旧基本面骨架或旧文件路径误当成现在正式 RL 默认输入链。
     - `ValuationDeviationDetector` 当前边界：主计算只依赖调用方显式提供的 `valuation_data / fund_flow_data`，不把 `FundamentalAnalyzer` 当行为必需；`StableTrader` 只有在显式注入 detector 时，才会在历史残留路径追加 `valuation_deviation_score`。人话：估值偏差这条支路现在更像“拿现成估值数据做判断”，不是“必须先拉起旧基本面大模块”。
     - `RL runtime metadata.fundamental` 当前边界：`mode` 字段里的 `legacy_*` 只是历史命名兼容，不代表正式训练主链默认依赖旧 analyzer；真实判断应同时看 `enabled_requested / enabled_effective / compatibility_boundary / formal_mainline_dependency`。另外，runtime 已不再根据 `fundamental_config` 自动初始化旧 analyzer；若没有显式注入旧 analyzer，就按关闭处理并留痕。人话：以后看到 manifest 里写了 `legacy_injected_analyzer`，不要慌，这更像“这次有人手动打开了历史兼容开关”，不是“系统平时就靠它赚钱”。
-    - `RL` 当前训练入口边界：正式 scheduler / CLI 训练入口仍只有 `zservices/training/rl_training_runtime.py`；`StableTrader` 类内不提供训练入口。正式 runtime 若仍需引用旧单标的 Env，只允许走 `strategies/ai_traders/trader_stable_legacy_env.py`。人话：以后不要看见 `StableTrader` 还能生成信号，就误以为它还能自己承担正式训练。
+    - `RL` 当前训练入口边界：正式 scheduler / CLI 训练入口仍只有 `zservices/training/rl_training_runtime.py`；`StableTrader` 类内不提供训练入口。正式 runtime 若仍需引用旧单标的 Env，只允许走 `strategies/ai_traders/trader_stable_legacy_env.py`，且 `TradingEnv` 真身也已收口在这个显式 legacy 模块里。人话：以后不要看见 `StableTrader` 还能生成信号，就误以为它还能自己承担正式训练。
     - `RL` 当前正式调度护栏：凡是 `training_schedule.json` 驱动的正式训练任务，runtime 会硬拒绝 `single_symbol_episode_v1` 这类 legacy 单票环境，只允许走 `seat_portfolio_v1`。人话：以后正式调度就算有人手滑把 env 改回旧单票环境，系统也会直接拦下，不会偷偷练偏。
     - `BaseEnvTrader` 当前边界：不承担正式训练协调职责，状态摘要统一只保留 `get_status()`。人话：以后不要再从基类里找“统一训练入口”或第二套状态口径，真正赚钱夜跑还是只认 runtime。
     - `strategies/ai_traders/reinforcement_learning.py` 当前已退役为 tombstone 占位；`strategies.__init__` 也不再导出 `EvolutionManager`。人话：这条历史随机演化训练壳现在只剩“退役告示牌”，不能再被误当成项目里还有另一套正式 RL 入口。
     - `4 trader` 当前统一边界：正式生产职责只认 `generate_signals(...) + generate_learning_fields(...)`；基类 `BaseEnvTrader.predict(...)` 也优先消费 `generate_signals(...)`。自 `2026-04-02` 起，`StableTrader` 也已删除 `generate_trading_signals(...)` 旧别名；当前 4 个 trader 都不再暴露第二套正式信号方法名。人话：以后看 trader 是否对齐正式主链，就看它有没有 `generate_signals + generate_learning_fields`，不要再找旧名字。
-    - `4 trader` 当前正式统一中心：统一靠 `strategies/ai_traders/trader_runtime_contracts.py`、`strategies/ai_traders/trader_runtime_support.py` 与 `zservices/training/rl_training_runtime.py`，不靠 4 个 trader 共同继承 `BaseEnvTrader`。自 `2026-04-01` 起，`ExplorerTrader` 也已从 `BaseEnvTrader` 脱钩，当前只剩 `StableTrader` 仍复用这条历史兼容基类；`BaseEnvTrader` 不再是未来正式 runtime 的统一中心。人话：以后判断某个 trader 算不算正式主链成员，要看它有没有对齐正式 contract，不要只看它有没有继承旧基类。
-    - `MOE` 当前运行边界：仓库已删除旧 `feature_builder / moe_training_engine*` 训练残留；`StockSelector` 当前正式只走传统规则 / 监督学习 / `LGBMRanker` 选股主链，已不再走 `MoE` 选股分支。自 `2026-04-02` 起，历史 `expert_models*.py / expert_models_factory.py / expert_models_base.py` 这组 expert 兼容壳也已物理删除；`strategies.moe` 当前只保留轻量包元数据与 `interfaces.py` 类型契约（Contract，人话：跨模块最小共识接口），不再保留任何看起来还能直接跑的 expert/runtime 入口。同时 `create_moe_coordinator / make_moe_decision / run_moe_ab_test` 这组包级便捷导出与 `update_moe_rollout_percentage` 这类仓内零调用 helper 也已退役出正式导出面；`strategies.moe` 包根当前也不再导出 `ExpertModelFactory / GatingNetwork / MoECoordinator` 这类运行时对象。更进一步，历史 `gating_network.py / moe_coordinator.py / moe_metrics_collector.py` 已物理删除，不再保留“看起来还能直接跑”的仓内死入口。配置层也已同步收口：`config/config.json` 不再保留 `moe / moe_detailed`，`config/feature_flags.json` 不再保留 `moe_selector`，`config/unified_config_v2.py` 也不再暴露 `get_moe_config / get_moe_detailed_config` 这类 typed 配置接口。`scheduler` 也不再写独立 `stock_selection_moe_shadow_history` / `stock_selection_moe_shadow_snapshot_path` 留痕；历史 `moe_shadow` 只按只读归档事实理解，不再作为默认选股调度证据链。人话：以后别再把这些 expert、便捷 helper、包根导出、旧配置开关或旧 `moe_shadow` 快照误当成正式运行入口。
+    - `4 trader` 当前正式统一中心：统一靠 `strategies/ai_traders/trader_runtime_contracts.py`、`strategies/ai_traders/trader_runtime_support.py` 与 `zservices/training/rl_training_runtime.py`，不靠 4 个 trader 共同继承 `BaseEnvTrader`。自 `2026-04-02` 起，`StableTrader` 也已从 `BaseEnvTrader` 脱钩；现在 `stable / trend / opportunistic / explorer` 都只复用同一套轻量 runtime 基座留痕，`BaseEnvTrader` 不再服务 4 个正式 trader。人话：以后判断某个 trader 算不算正式主链成员，要看它有没有对齐正式 contract，不要只看它有没有继承旧基类。
+    - `4 trader` 当前命名与厚度治理：主类名统一按 `角色名 + Trader`，因此趋势类当前以 `TrendTrader` 作为正式类名，`TraderTrend` 只保留历史别名；同时共用的 runtime 身份字段、状态摘要、seat 仓位比例 helper 已统一收口。人话：这样以后看代码会更省心，少掉“名字像两套、状态像两套、重复逻辑改漏一半”的亏钱风险。
+    - `MOE` 当前运行边界：`StockSelector` 正式只走传统规则 / 监督学习 / `LGBMRanker` 选股主链，不再暴露 `use_moe` 这类配置开关；历史 `strategies/moe` 目录也已彻底退出正式代码面。若 `BaseEnvTrader` 仍需标准化预测结构，统一只复用 `strategies/ai_traders/expert_contracts.py` 这组 trader 本地契约。配置层也已同步收口：`config/config.json` 不再保留 `moe / moe_detailed`，`config/feature_flags.json` 不再保留 `moe_selector`，`config/unified_config_v2.py` 也不再暴露 `get_moe_config / get_moe_detailed_config` 这类 typed 配置接口。`scheduler` 也不再写独立 `stock_selection_moe_shadow_history / stock_selection_moe_shadow_snapshot_path` 留痕；`moe_shadow` 只按只读归档事实理解。人话：以后不要再从配置、状态、目录名或旧模块名里找“还能把 MoE 打开”的入口。
     - `scheduler` 当前 `fundamental_analysis` 任务边界：它已退役为 tombstone 留痕任务；若历史请求仍手工触发，只会写 retired metadata，不再执行真实分析。它不是正式选股链、正式 RL 训练链、也不是正式交易计划生成链。人话：以后就算有人手工点到这条旧任务，它也不会再偷偷跑一套旧基本面流程。
     - `AI role registry` 当前 `FundamentalAnalyzer` 口径：已不再注册为当前角色；若历史文档仍出现该名字，只能按历史背景理解，不代表系统今天仍靠它参与正式赚钱主链。人话：以后不要再从 registry 里找这个旧角色，更不要把历史文档里的名字误当成现役模块。
     - `market_env` 当前正式语义族：`market_env_kmeans_transformer_v1 / market_env_feature_profile_v1 / market_env_training_manifest_v1`
@@ -107,6 +108,13 @@
     - 4 个 trader 当前统一性验收准绳（2026-03-10，SSOT）
       - 必须一致的核心方法：统一入口 `generate_signals(ohlcv, portfolio_context=...)`；统一支持 `portfolio_context.current_symbol_position` 入参；统一使用同名学习字段 hook `generate_learning_fields(...)`；当原始决策为 `buy` 且存在 `seat_state_snapshot.seats.{trader}` 时，4 个 trader 都必须沿同一买入侧约束口径输出 `seat_state_applied / seat_action_mode / approved_buying_power / cash_reserve_ratio_hint`；进入最小持仓卖出语义的 trader 必须继续沿同一核心字段输出 `action / position / confidence / current_symbol_position / seat_action_mode / reasoning`。
       - 当前已达成：`stable / trend / opportunistic / explorer` 4 个 trader 已统一接受同一套 `portfolio_context`，且 4 个 trader 已统一买入侧 `blocked / limited_buy / active_buy` 最小预算语义；4 个 trader 也已统一最小 held 卖出核心契约，并在 `held_keep / held_reduce / held_exit` 路径补齐 `trader_intended_target_position`（人话：不仅会说减仓/清仓/继续拿，还会明确说想把仓位调到多少）；其中 `stable` 还已沿同一买入侧约束补上最小 held add，并把 `reasoning / seat_action_mode / has_position` 等证据保到 trader snapshot 与 team/default 融合层，避免“本来是加仓”到了团队层又被看成普通新买入。这里的 held add 先是“让系统允许表达加仓目标”，不是“宣布长期由规则接管加仓决策”；后续仍应优先推进 RL/学习层输出更完整的目标仓位意图。`plan_inputs.default.portfolio_context.seat_state_snapshot.seats.{seat_id}` 已稳定携带 `feature_snapshot`，而 trader 输出在消费席位状态时也会同步暴露 `seat_state_features`；`team/default` 主链已保护 `reduce / explicit sell` 不被静默抹平。
+      - 自 `2026-04-02` 起，4 个 trader 的统一骨架继续下沉到 `strategies/ai_traders/trader_runtime_base.py`：统一类级身份字段 `TRADER_TYPE / SEAT_ID / PRIMARY_CLASS_NAME`，统一 seat-state 入口 `_extract_seat_state(...)`，统一买入侧约束入口 `_apply_buy_side_signal(...)`，统一 learning-fields 读取入口 `generate_learning_fields(...)`。人话：以后改“这个 trader 属于谁、坐哪个席位、怎么读学习建议、怎么买前先过预算门”，只需要改一套骨架，不用怕 4 个 trader 慢慢写出 4 套口径，最后把真钱执行搞乱。
+      - 自 `2026-04-02` 起，4 个 trader 的最小 held 输出骨架也统一收口到 `trader_runtime_base.py`：统一提取 `current_symbol_position / seat_state / current_position_ratio`，统一输出 `held_keep / held_reduce / held_exit / held_add` 的核心字段模板。人话：以后改“持仓后怎么表达继续拿、减一点、清掉、还是加一点”时，公共字段只改一套，更不容易把真钱持仓管理改乱。
+      - 自 `2026-04-02` 起，held add（人话：已持仓后继续小幅加仓）的公共预算判读也统一收口到基座：统一读取 `approved_buying_power / deployable_cash / reserved_cash / committed_capital`，统一换算“理论还能再加多少仓位”和实验开关读取。人话：以后改“还有多少钱能加仓”或“实验开关怎么开”，只改一处就行，不容易 4 个 trader 出现不同口径。
+      - 自 `2026-04-02` 起，4 个 trader 的 held add 还必须继续沿同一骨架做“意图与预算分离”：各 trader 只负责表达“自己想把仓位加到多少”，`trader_runtime_base.py` 统一负责“预算最多允许加到多少”和“这次增量小到不值得下单时要不要拦住”。人话：这样以后调仓位节奏时，不会有人改了趋势席位却忘了保守席位，最后把真钱仓位加得忽大忽小。
+      - 自 `2026-04-02` 起，4 个 trader 的 held `reasoning`（人话：给人看“为什么这么操作”的解释串）也必须继续沿同一模板生成：各 trader 只补自己的风格信号字段，共享基座统一追加 `sellable / locked / current_position_ratio / avg_cost` 这组公共持仓事实；若是 held add，再统一追加 `approved_buying_power / deployable_cash`。人话：以后看诊断或回放时，不会再出现“同样是减仓，4 个人说法顺序和内容都不一样”，更方便判断哪条规则真在帮你赚钱、哪条规则在制造噪音。
+      - 自 `2026-04-02` 起，held 动作还允许并要求并行输出 `held_reasoning_snapshot`（人话：机器更容易读的结构化解释），至少统一包含 `reasoning_key / style_metrics / sellable_shares / locked_shares_today / current_position_ratio / avg_cost`；若是 held add，再补 `approved_buying_power / deployable_cash`。人话：这样以后页面、报告、验收脚本不用再靠拆字符串猜原因，能更稳地判断“这次减仓/加仓到底是不是按我们想要的规则发生的”。
+      - 自 `2026-04-02` 起，team/default 诊断层也必须只读透传 held 结构化证据：`diagnostics.trader.seat_state_action_summary` 与 `trader_evidence.diagnostics.trader.seat_state_action_summary` 允许继续补 `held_reasoning_snapshot_examples / held_reasoning_snapshot_reason_counts`；单条计划信号也允许 best-effort 带 `held_reasoning_snapshot`。人话：以后你看计划页、系统概览、离线验收时，不只知道“发生了减仓”，还知道“它是按哪组风格指标触发的减仓”。
       - 当前刻意保留的差异：4 个 trader 已统一核心输入、买入侧预算约束、最小 held 卖出核心契约；当前只保留“该差异的差异”——`stable` 额外具备最小 `held_add`，`explorer` 暂不补 `held_add`，并继续通过更严格预算上限、触发条件和失效阈值维持探索型边界。
       - UI/读板当前验收口径：交易计划页 / 系统概览 / 晋升审核页现在都必须能把 `seat_action_mode` 读成人话——`blocked=冻结阻断新买入`、`limited_buy=席位限制缩买`、`active_buy=今天以正常新增买入为主`；禁止继续只显示“buy/hold/sell”而不解释预算原因。
       - 禁止误读：当前仍不能宣称“4 个 trader 已在买入/加仓/持有/减仓/卖出三侧完全同构”；更准确的口径是“4 个 trader 输入契约统一、买入侧预算约束统一、最小 held 卖出核心统一，但目前只有 `stable` 额外进入最小 `held_add`”。
@@ -178,6 +186,9 @@
     - `runtime_data/review/cloud_review_last.json`
 
 - 认知资产固定目录（很重要）
+  - 新人 / AI 默认入口（强推荐）
+    - 若目标是“先知道系统里有哪些可用资料、分别在哪、哪些已经生成”，默认先看：`runtime_data/context_hub/manifest/context_hub_last.json`
+    - 人话：先看总目录，再按主题去找具体文件；不要一上来就在 `runtime_data/` 里盲翻
   - 正式财富根目录：`runtime_data/`
     - 人话：这里存的是后续真正要反复复盘、反复引用的正式认知资产
   - 正式复盘资产目录：`runtime_data/review/`
@@ -275,6 +286,37 @@
     - `tools/diagnostics/build_evaluation_asset_manifest.py`
     - 输出：`runtime_data/test/evaluation/evaluation_asset_manifest_last.json`
   - 该入口只负责索引和阅读顺序，不重算任何指标，不新增第二套评估事实。
+  - 若要把“训练 / paper / review / 治理 / 账户 / 市场”这些对项目调试与进化有用的数据集中收口，正式入口为：
+    - `tools/diagnostics/build_context_hub_manifest.py`
+    - 输出：`runtime_data/context_hub/manifest/context_hub_last.json`
+    - 主题子目录：
+      - `runtime_data/context_hub/review/review_index_last.json`
+      - `runtime_data/context_hub/evaluation/evaluation_index_last.json`
+      - `runtime_data/context_hub/policy/policy_index_last.json`
+      - `runtime_data/context_hub/training/training_index_last.json`
+      - `runtime_data/context_hub/paper/paper_index_last.json`
+      - `runtime_data/context_hub/selector/selector_index_last.json`
+      - `runtime_data/context_hub/governance/governance_index_last.json`
+      - `runtime_data/context_hub/accounting/accounting_index_last.json`
+      - `runtime_data/context_hub/market/market_index_last.json`
+      - `runtime_data/context_hub/data_quality/data_quality_index_last.json`
+  - `context_hub` 的正式定位：
+    - 只做“统一索引 + 元数据汇总 + 指针式汇总”
+    - 不复制已有正文
+    - 不重算任何指标
+    - 不新增第二套 memory / promotion / evaluation SSOT
+    - 不负责分析决策；后续若要分析，交由云端 AI 基于这里的资料再处理
+    - 当前建议优先收口的主题：
+      - `evaluation`：正式离线评估、晋级证据
+      - `governance`：周度治理、证据推进
+      - `policy`：调参、权重策略、仓位模式策略
+      - `review`：复盘案卷、长期记忆、质量趋势
+      - `training`：训练历史、冠军登记、同质化、学习影子
+      - `paper`：纸面交易事实与反馈
+      - `selector`：选股注册表、自动晋升、候选生成
+      - `accounting`：账户、席位、预算、暴露
+      - `market`：盘面环境、简报、日级事实
+      - `data_quality`：预检、覆盖率、执行门禁、一致性校验
   - 若后续需要把训练解释资产挂到统一案卷，只允许作为 `governance_summary.analysis_appendix_references` 这类只读引用附录存在，不得改写正式复盘结论。
   - 若未来要启动 `P1b / P3`，必须在主链稳定后由用户再次明确确认；且云端或 LLM 不可用时不影响主链。
 
@@ -342,6 +384,26 @@
     - 强约束：它只是索引清单，不重算任何指标，不新增第二套评估事实
     - 当前增强：问题卡片已可继续指向 `review_case_pack.governance_summary.analysis_appendix_references`
     - 当前增强：问题卡片已补“先看什么 / 再看什么 / 为什么这样看”的阅读顺序说明，避免把训练研究线索误当正式赚钱结论
+  - 统一资料总目录（推荐）
+    - 命令：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_context_hub_manifest.py"`
+    - 输出位置：`runtime_data/context_hub/manifest/context_hub_last.json`
+    - 主题子目录：
+      - `runtime_data/context_hub/review/review_index_last.json`
+      - `runtime_data/context_hub/evaluation/evaluation_index_last.json`
+      - `runtime_data/context_hub/policy/policy_index_last.json`
+      - `runtime_data/context_hub/training/training_index_last.json`
+      - `runtime_data/context_hub/paper/paper_index_last.json`
+      - `runtime_data/context_hub/selector/selector_index_last.json`
+      - `runtime_data/context_hub/governance/governance_index_last.json`
+      - `runtime_data/context_hub/accounting/accounting_index_last.json`
+      - `runtime_data/context_hub/market/market_index_last.json`
+      - `runtime_data/context_hub/data_quality/data_quality_index_last.json`
+    - 适用场景：后续云端 AI 或人工先从一个总目录拿到完整资料路径，再做调试、复盘和进化分析
+    - 强约束：
+      - 它只是资料目录，不是正式交易事实
+      - 它只引用正式 SSOT，不复制正文
+      - 它不能冒充第二套评估链或第二套长期记忆
+      - 它不输出“该怎么改”的本地分析结论
   - 云端 AI 输入打包入口（推荐）
     - 命令：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_cloud_review_payload.py"`
     - 适用场景：准备把本地正式事实交给云端 AI，或给新窗口 AI 一次性提供稳定上下文
@@ -497,7 +559,7 @@
   - 4 个 trader 当前统一口径：`stable / trend / opportunistic / explorer` 已接同一契约下的 learning-fields shadow 最小读取器（人话：现在 4 个 trader 都有同一条真实读取链；但“读取器已接通”仍不等于“4 个 trader 都已通过真实业务验收”）。
   - `StableTrader.generate_learning_fields(...)` 当前会只读最近一个通过 `quality_gate/evidence_gate` 的训练 run，并尝试读取 `runtime_data/training_runs/<run_id>/learning_fields_shadow.json`；只有训练侧明确产出该 shadow 建议文件时，才会输出 per-symbol 学习字段。
   - `StableTrader` 当前类内只保留 `generate_signals(...) / generate_learning_fields(...)`；历史 `predict_action(...)` 兼容壳已退役删除。正式 4 trader 训练、冠军登记与 learning-fields 产物仍只认 `zservices/training/rl_training_runtime.py`。人话：`StableTrader` 现在只负责正式信号 + learning-fields，不再藏第二套旧推理入口。
-  - `strategies/moe` 当前仅保留 `interfaces.py` 类型契约；`expert_models*.py / expert_models_factory.py / expert_models_base.py` 已物理删除。人话：`MoE` 这层现在只剩最小接口定义，不再保留任何“还能创建专家对象”的旧壳。
+  - `strategies/moe` 目录当前已完全退出正式代码面；若 trader 仍需标准化预测契约，统一只复用 `strategies/ai_traders/expert_contracts.py`。人话：以后不要再把 `MoE` 目录当成仍在服役的能力层。
   - 4 个 trader 的状态摘要统一补充 `formal_runtime_surface=signal_and_learning_fields_only`，且 `legacy_training_shell_present` 全部固定为 `false`。人话：以后看状态时，不再需要猜“这个 trader 身上是不是还藏着一套旧训练壳”；正式训练中心已经彻底收回 runtime。
   - `ExplorerTrader` 当前正式职责只剩 `generate_signals(...) + generate_learning_fields(...) + get_status()`。人话：explorer 这条线现在不再伪装成还能在 trader 类里训练，后续阅读成本会更低。
   - `TrendTrader.generate_learning_fields(...)` 已按同一契约接通真实 formal run 的 shadow artifact 读取（含 `/app/...` 路径兼容与同日 smoke/formal 按 `finished_at_utc` 排序）；这表示第 2 个 trader 已进入同一条最小闭环，不允许另起一套实现。
@@ -659,7 +721,7 @@
       - 自 `2026-04-01` 起，RL observation 版本锚点固定为“五层看法”：`历史兼容=d1_observation_v3`，`基础冻结=d1_observation_v4`，`当前正式=d1_observation_v5`，`缺陷历史 probe=d1_observation_v6_market4_probe`，`历史实验=d1_observation_v7_behavior5_market4`。人话：以后先分清“老 run 是不是历史 v3”“是不是基础冻结 v4”“是不是当前正式 v5”“是不是误用了缺陷版 v6”“是不是只用于回放对照的 v7”，避免把不同输入结果混读成同一能力。
       - 自 `2026-04-01` 起，RL 训练默认 `reward_mode` 升级为 `log_return_net_fee`；`legacy_sharpe_like` 只允许显式历史对照，`log_return` 仅保留给历史兼容可选口径。人话：以后正常夜跑默认就会把手续费压力算进训练，不需要再额外记一条“费用候选训练入口”。
       - 自 `2026-03-15` 起，正式训练配置与调度任务只要求显式声明 `observation_schema_version`；如果历史配置还只写了 `observation_profile`，统一在训练入口折算成 `observation_schema_version`，`observation_profile` 只在运行时 manifest 里回填兼容留痕。人话：以后正式入口只认一个内部版本号，老字段不再到处重复写，避免同一轮训练看起来像有两套输入名字。
-      - Env 边界：当前正式默认训练环境是 `zservices/training/rl_training_runtime.py` 内的 `seat_portfolio_v1`（多资产席位环境，默认 `continuous_target_position`）；runtime 内若仍需复用旧单标的 Env，也只允许经 `strategies/ai_traders/trader_stable_legacy_env.py` 这个显式 legacy 模块导入 `TradingEnv`，而不应再把它当作 `StableTrader` 正式职责的一部分来理解。`TradingEnv` 本体当前仍位于 `strategies/ai_traders/trader_stable.py`，动作空间还是 `Discrete(3)`，主要服务 `single_symbol_episode_v1` 兼容路径、旧研究模块与回归测试，不代表正式夜跑默认还在用“买/卖/持有”三挡按钮训练。`TradingEnv(enable_sector_features=true / enable_cyq_features=true / enable_market_env_features=true)` 时 observation 仍会追加 `sector_* / cyq_* / market_environment_code / market_env_confidence / market_risk_level_code / market_trend_direction_code / market_trend_strength / market_volatility_state_code`；其中 `sector_*` 当前已包含“股票关联板块事实 7 个 + 全市场板块 summary facts 7 个”。同时会追加组合/风险预算特征：`has_position/position_ratio/cash_ratio/max_position_size/position_room_ratio`（人话：是否持仓/仓位占比/现金占比/仓位上限/距离上限还剩多少空间），避免历史单票 Env 在空仓状态下刷无效 SELL、在满仓状态下刷无效 BUY；Env 内不读盘/下载）
+      - Env 边界：当前正式默认训练环境是 `zservices/training/rl_training_runtime.py` 内的 `seat_portfolio_v1`（多资产席位环境，默认 `continuous_target_position`）；runtime 内若仍需复用旧单标的 Env，也只允许经 `strategies/ai_traders/trader_stable_legacy_env.py` 这个显式 legacy 模块导入 `TradingEnv`，而不应再把它当作 `StableTrader` 正式职责的一部分来理解。`TradingEnv` 真身当前已位于 `strategies/ai_traders/trader_stable_legacy_env.py`，动作空间还是 `Discrete(3)`，主要服务 `single_symbol_episode_v1` 兼容路径、旧研究模块与回归测试，不代表正式夜跑默认还在用“买/卖/持有”三挡按钮训练。`TradingEnv(enable_sector_features=true / enable_cyq_features=true / enable_market_env_features=true)` 时 observation 仍会追加 `sector_* / cyq_* / market_environment_code / market_env_confidence / market_risk_level_code / market_trend_direction_code / market_trend_strength / market_volatility_state_code`；其中 `sector_*` 当前已包含“股票关联板块事实 7 个 + 全市场板块 summary facts 7 个”。同时会追加组合/风险预算特征：`has_position/position_ratio/cash_ratio/max_position_size/position_room_ratio`（人话：是否持仓/仓位占比/现金占比/仓位上限/距离上限还剩多少空间），避免历史单票 Env 在空仓状态下刷无效 SELL、在满仓状态下刷无效 BUY；Env 内不读盘/下载）
       - 自 `2026-03-15` 起，正式训练配置还会显式写出 `env_family=seat_portfolio_v1` 与 `seat_symbol_count=8`。人话：D1-1 第一版训练不再是“每轮只练 1 只票”，而是“同一个席位里同时看 8 只候选票，再统一学怎么调仓”。
       - 自 `2026-03-15` 起，`seat_portfolio_v1` 内部动作已升级成“目标仓位桶”而不是粗糙按钮；当前按 `0% / 25% / 50% / 75% / 100%` 的单票上限仓位桶表达席位内调仓意图，再由环境根据现金、单票上限、T+1 规则落成真实买卖。人话：模型开始学“这只票该调到几成仓”，不再只是会点一下买或卖。
       - 自 `2026-03-16` 起，`stable / trend / opportunistic / explorer` 4 个 trader 的默认训练配置已统一切到 `continuous_target_position`。`seat_target_position_buckets` 继续保留在配置里，但当前主要承担投影兼容、历史对照和必要回退作用，不再是默认训练主路。人话：以后默认就让 RL 直接学“0.00~1.00 连续目标仓位”，不再默认先塞回 5 桶动作。

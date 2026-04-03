@@ -961,7 +961,6 @@ def _persist_stock_selection_snapshots(
         "as_of_date": as_of_date,
         "env_tag": task.metadata.get("stock_selector_env_tag") or "global",
         "selector_version_id": selector_version_id,
-        "moe_enabled": bool(report.get("moe_enabled", False)),
         "performance_stats": report.get("performance_stats", {}),
     }
 

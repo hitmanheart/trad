@@ -361,6 +361,18 @@ def test_load_team_seat_feedback_review_surfaces_held_add_row(tmp_path: Path, mo
                                     "held_add_count": 1,
                                     "cash_reserve_ratio_avg": 0.15,
                                     "cash_reserve_ratio_max": 0.2,
+                                    "held_reasoning_snapshot_reason_counts": {"held_add_minimal": 1},
+                                    "held_reasoning_snapshot_examples": [
+                                        {
+                                            "symbol": "000001.SZ",
+                                            "reasoning_key": "held_add_minimal",
+                                            "current_position_ratio": 0.09,
+                                            "target_position": 0.12,
+                                            "approved_buying_power": 0.0,
+                                            "deployable_cash": 0.0,
+                                            "style_metrics": {"trend_strength": 0.01},
+                                        }
+                                    ],
                                     "non_buy_reason_counts": {},
                                 }
                             }
@@ -378,6 +390,21 @@ def test_load_team_seat_feedback_review_surfaces_held_add_row(tmp_path: Path, mo
     rows = out.get("seat_state_action_rows") if isinstance(out.get("seat_state_action_rows"), list) else []
     assert rows[0]["headline"] == "已出现已持仓后保守加仓 1 次"
     assert "持仓保守加仓=1" in str(rows[0].get("summary_line") or "")
+    assert "held原因=保守加仓1次" in str(rows[0].get("summary_line") or "")
+    assert "结构化样例=000001.SZ 保守加仓" in str(rows[0].get("note") or "")
+    evidence_rows = out.get("seat_state_action_evidence_rows") if isinstance(out.get("seat_state_action_evidence_rows"), list) else []
+    assert evidence_rows[0]["席位"] == "稳健席位"
+    assert evidence_rows[0]["标的"] == "000001.SZ"
+    assert evidence_rows[0]["动作原因"] == "保守加仓"
+    assert evidence_rows[0]["当前仓位"] == "9.0%"
+    assert evidence_rows[0]["目标仓位"] == "12.0%"
+    comparison_rows = out.get("seat_state_action_comparison_rows") if isinstance(out.get("seat_state_action_comparison_rows"), list) else []
+    assert comparison_rows[0]["席位"] == "稳健席位"
+    assert comparison_rows[0]["主动作"] == "保守加仓"
+    assert comparison_rows[0]["动作摘要"] == "已出现已持仓后保守加仓 1 次"
+    assert comparison_rows[0]["异常提示"] == "高仓位仍想加仓；趋势偏弱仍想加仓；预算已接近用尽"
+    assert out.get("seat_state_action_comparison_summary_line") == "4席位 held 对比：稳健席位=保守加仓"
+    assert out.get("seat_state_action_alert_summary_line") == "重点盯盘：稳健席位=高仓位仍想加仓；趋势偏弱仍想加仓；预算已接近用尽"
     assert out.get("held_add_summary_line") == "本轮已观察到持仓后保守加仓：稳健席位 1 次"
 
 

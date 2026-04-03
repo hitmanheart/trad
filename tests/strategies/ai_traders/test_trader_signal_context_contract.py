@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import inspect
+
 import pandas as pd
 
 from strategies.ai_traders.trader_explorer import ExplorerTrader
@@ -153,3 +154,5 @@ def test_explorer_switches_to_held_semantics_when_current_symbol_position_is_pre
     assert str(out_base.get("action") or "hold") == "hold"
     assert str(out_pos.get("seat_action_mode") or "") in {"held_keep", "held_reduce", "held_exit"}
     assert "held_" in str(out_pos.get("reasoning") or "")
+    snapshot = out_pos.get("held_reasoning_snapshot") if isinstance(out_pos.get("held_reasoning_snapshot"), dict) else {}
+    assert str(snapshot.get("reasoning_key") or "").startswith("held_")

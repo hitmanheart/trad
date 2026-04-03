@@ -312,7 +312,7 @@ def _run_sl_selection(
 
     selector = ctx.selector_cache.get("sl")
     if selector is None:
-        selector = create_stock_selector({"use_moe": False, "supervised_enabled": True}, data_manager=ctx.data_manager)
+        selector = create_stock_selector({"supervised_enabled": True}, data_manager=ctx.data_manager)
         ctx.selector_cache["sl"] = selector
 
     req = build_stock_selection_request(

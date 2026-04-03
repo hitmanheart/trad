@@ -58,8 +58,8 @@ def run_stock_selection(
             or []
         )
 
-    # used_moe 必须反映“本次是否真的走 MoE 路径”，而不是仅配置开关。
-    used_moe = bool(getattr(selector, "use_moe", False))
+    # used_moe 只保留给结果契约兼容；正式选股已不再暴露 use_moe 配置或状态开关。
+    used_moe = False
     hist = getattr(selector, "selection_history", None)
     if isinstance(hist, list) and hist:
         last = hist[-1]

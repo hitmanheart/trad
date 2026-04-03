@@ -24,6 +24,7 @@ from zservices.training.rl_training_runtime import (
     _build_bootstrap_incumbent_registry_lock_path,
     _build_market_env_preflight_summary,
     _normalize_reward_mode,
+    _resolve_vector_env_runtime_config,
     _assert_env_matches_observation_contract,
     _assert_observation_vector_matches_contract,
     _filter_symbols_for_local_d1_features,
@@ -94,6 +95,61 @@ def test_normalize_reward_mode_defaults_to_formal_and_rejects_unknown() -> None:
     assert _normalize_reward_mode("log_return_net_fee") == RL_REWARD_MODE_NET_FEE
     with pytest.raises(ValueError, match="unsupported_reward_mode"):
         _normalize_reward_mode("bad_reward_mode")
+
+
+def test_resolve_vector_env_runtime_config_defaults_to_disabled() -> None:
+    cfg = _resolve_vector_env_runtime_config(
+        meta={},
+        env_family="seat_portfolio_v1",
+        enable_fundamental=False,
+        fundamental_analyzer=None,
+    )
+
+    assert cfg["enabled_requested"] is False
+    assert cfg["enabled_effective"] is False
+    assert cfg["backend_effective"] == "disabled"
+    assert cfg["num_envs_effective"] == 1
+    assert cfg["mode"] == "disabled"
+
+
+def test_resolve_vector_env_runtime_config_enables_dummy_for_seat_env() -> None:
+    cfg = _resolve_vector_env_runtime_config(
+        meta={
+            "vector_env_enabled": True,
+            "vector_env_backend": "dummy",
+            "vector_env_num_envs": 3,
+            "vector_env_mode": "diagnostic_only",
+        },
+        env_family="seat_portfolio_v1",
+        enable_fundamental=False,
+        fundamental_analyzer=None,
+    )
+
+    assert cfg["enabled_requested"] is True
+    assert cfg["enabled_effective"] is True
+    assert cfg["backend_effective"] == "dummy"
+    assert cfg["num_envs_effective"] == 3
+    assert cfg["mode"] == "diagnostic_only"
+    assert cfg["compatibility_status"] == "enabled_dummy"
+
+
+def test_resolve_vector_env_runtime_config_falls_back_subproc_to_dummy_when_fundamental_enabled() -> None:
+    cfg = _resolve_vector_env_runtime_config(
+        meta={
+            "vector_env_enabled": True,
+            "vector_env_backend": "subproc",
+            "vector_env_num_envs": 2,
+            "vector_env_mode": "active",
+        },
+        env_family="seat_portfolio_v1",
+        enable_fundamental=True,
+        fundamental_analyzer=object(),
+    )
+
+    assert cfg["enabled_effective"] is True
+    assert cfg["backend_effective"] == "dummy"
+    assert cfg["fallback_reason"] == "subproc_backend_incompatible_with_fundamental_phase_a"
+    assert cfg["compatibility_status"] == "fallback_subproc_to_dummy_phase_a"
 
 
 def test_formal_schedule_runtime_rejects_legacy_single_symbol_env_family() -> None:
@@ -285,7 +341,6 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
         seg = segments.get(key)
         assert isinstance(seg, dict)
         assert float(seg.get("seconds") or 0.0) >= 0.0
-
     shadow = json.loads(shadow_path.read_text(encoding="utf-8"))
     assert shadow.get("mode") == "shadow"
     assert shadow.get("trader_type") == "stable"
@@ -301,6 +356,83 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     assert str(first.get("feature_set_id") or "") == (
         f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__behavior5__portfolio5"
     )
+
+
+def test_rl_training_runtime_records_dummy_vector_env_manifest(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 64,
+            "stage2_timesteps": 32,
+            "eval_episodes": 2,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+            "env_family": "seat_portfolio_v1",
+            "action_space_family": "continuous_target_position",
+            "seat_symbol_count": 2,
+            "vector_env_enabled": True,
+            "vector_env_backend": "dummy",
+            "vector_env_num_envs": 2,
+            "vector_env_mode": "diagnostic_only",
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    assert isinstance(meta, dict)
+
+    vector_env = meta.get("vector_env")
+    assert isinstance(vector_env, dict)
+    assert vector_env.get("enabled_requested") is True
+    assert vector_env.get("enabled_effective") is True
+    assert str(vector_env.get("backend_effective") or "") == "dummy"
+    assert int(vector_env.get("num_envs_effective") or 0) == 2
+    assert str(vector_env.get("mode") or "") == "diagnostic_only"
+
+    vector_consistency = meta.get("vector_env_consistency")
+    assert isinstance(vector_consistency, dict)
+    assert vector_consistency.get("observation_contract_check_passed") is True
+    assert vector_consistency.get("action_space_contract_check_passed") is True
+
+    runtime_timing = meta.get("runtime_timing")
+    assert isinstance(runtime_timing, dict)
+    vector_timing = runtime_timing.get("vector_env")
+    assert isinstance(vector_timing, dict)
+    assert float(vector_timing.get("env_build_sec") or 0.0) >= 0.0
+    assert float(vector_timing.get("learn_wall_time_sec") or 0.0) > 0.0
+    assert float(vector_timing.get("eval_wall_time_sec") or 0.0) >= 0.0
+    assert float(vector_timing.get("steps_per_sec") or 0.0) > 0.0
+
+    stage_breakdown = vector_timing.get("stage_breakdown")
+    assert isinstance(stage_breakdown, dict)
+    assert str(((stage_breakdown.get("stage1") or {}).get("env_class")) or "") == "DummyVecEnv"
+    assert int(((stage_breakdown.get("stage1") or {}).get("num_envs")) or 0) == 2
+    assert str(((stage_breakdown.get("stage2") or {}).get("env_class")) or "") == "DummyVecEnv"
+    assert int(((stage_breakdown.get("stage2") or {}).get("num_envs")) or 0) == 2
 
 
 def test_rl_training_runtime_manifest_records_sector_env_calibration_snapshot(tmp_path: Path, monkeypatch) -> None:

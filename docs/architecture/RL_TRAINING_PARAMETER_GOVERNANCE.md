@@ -70,6 +70,11 @@
   - `invalid_action_penalty`
   - `risk_pressure_reward_scale`
   - `state_standardization_mode_effective`
+  - `vector_env.enabled_effective`
+  - `vector_env.backend_effective`
+  - `vector_env.num_envs_effective`
+  - `vector_env.mode`
+  - `vector_env.fallback_reason`
   - `disable_dynamic_risk_scaling`
   - `training_mode`
   - `parent_artifact_id`
@@ -77,6 +82,7 @@
 
 - 当前要求
   - manifest 必须能回答“这一轮实际按什么奖励 / 惩罚 / 风控冻结方式训练”
+  - manifest 还必须能回答“这一轮 learn 阶段是否真的启用了向量环境、开了几份、为何回退”
   - 不允许只在 schedule 里声明，不在 manifest 里落有效值
 
 ## 5）C 类：暂不纳入机制化治理
@@ -90,6 +96,7 @@
     - `stage2_timesteps`
     - `eval_episodes`
     - `formal_repeat_runs`
+    - `vector_env_num_envs`
   - 纯运行调度参数：
     - `device`
     - `max_parallel_traders`

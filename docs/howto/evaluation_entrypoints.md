@@ -134,10 +134,12 @@
     - 再看：`docs/howto/rl_role_contracts_and_style_divergence.md`
 
 - 统一纪律（必须记住）
+  - **新人 / AI 默认入口**：若还不知道系统里到底有哪些正式资料、入口分几类、该去哪个目录找，先读 `runtime_data/context_hub/manifest/context_hub_last.json`，再按主题进入对应 `runtime_data/context_hub/<topic>/<topic>_index_last.json`。
   - **正式赚钱结论**：优先看 `offline_eval + promotion_evidence + phase25`，不要拿训练分数直接替代正式赚钱证据。
   - **训练解释性结论**：优先看 `batch_summary + homogeneity + learning_fields_shadow`，不要靠肉眼翻单个 manifest 拼故事。
   - **新增评估/解释入口**：必须把稳定入口补到本文档，否则视为脑裂风险。
   - **统一入口地图**：若新人或 AI 容易混淆三层资产，先跑 `tools/diagnostics/build_evaluation_asset_manifest.py`；它只做索引，不重算任何指标。
+  - **资料总目录**：若后续云端 AI 或人工需要统一收集“训练 / paper / review / 治理 / 账户 / 市场”入口，先跑 `tools/diagnostics/build_context_hub_manifest.py`；它只做统一目录与元数据汇总，不复制正文，也不负责分析。
   - **阅读顺序纪律**：看问题卡片时，先按卡片给出的“先看什么 / 再看什么 / 为什么这样看”走，先确认正式赚钱证据，再看案卷与长期记忆，最后才把训练解释附录当研究线索。
 
 ## 0.7 统一评价主链 vs 解释性资产 vs 认知层（必须区分）
@@ -225,6 +227,25 @@
         - 训练解释看哪几份
         - 长期记忆看哪几份
       - 不负责重算任何指标
+      - 若要把 training / paper / governance / accounting / market 也集中到一个大目录，固定走 `context_hub`
+        - 主入口：`runtime_data/context_hub/manifest/context_hub_last.json`
+        - 子入口：`runtime_data/context_hub/<topic>/<topic>_index_last.json`
+        - 固定规则：
+          - 只登记路径、主题、时间、标签、阅读优先级
+          - 不复制正式正文
+          - 不新增第二套评估 / 复盘 / 晋级结论
+          - 不在本地目录层输出优化建议或调参结论
+        - 当前推荐至少覆盖这些主题：
+          - `evaluation`：正式离线评估、晋级证据
+          - `governance`：周度治理、周度证据推进
+          - `policy`：调参、权重策略、仓位模式策略
+          - `review`：复盘案卷、长期记忆
+          - `training`：训练历史、冠军登记、同质化、学习影子
+          - `paper`：纸面交易事实与反馈
+          - `selector`：选股注册表、自动晋升、候选生成
+          - `accounting`：账户、席位、预算、暴露
+          - `market`：盘面环境、简报、日级事实
+          - `data_quality`：预检、覆盖率、执行门禁、一致性校验
 
 - 明确不建议的收口方式
   - 把 `offline_eval / promotion_evidence / review_memory / rl_training_homogeneity` 强行揉成一个“大而全报告”

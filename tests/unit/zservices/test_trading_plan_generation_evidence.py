@@ -372,12 +372,16 @@ def test_stable_plan_emits_sell_signal_for_owned_sellable_holding_when_trend_bre
     assert int((summary.get("sell_signal_symbol_count") or 0)) >= 1
     assert int(((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0)) >= 1
     assert int(((summary.get("non_buy_reason_counts") or {}).get("held_exit_minimal") or 0)) >= 1
+    assert int(((summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_exit_minimal") or 0)) >= 1
+    examples = summary.get("held_reasoning_snapshot_examples") if isinstance(summary.get("held_reasoning_snapshot_examples"), list) else []
+    assert any(str((row or {}).get("reasoning_key") or "") == "held_exit_minimal" for row in examples if isinstance(row, dict))
 
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
     ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
     ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
     assert int((ev_summary.get("sell_signal_symbol_count") or 0)) >= 1
     assert int(((ev_summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0)) >= 1
+    assert int(((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_exit_minimal") or 0)) >= 1
 
 
 def test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_path, monkeypatch) -> None:
@@ -638,6 +642,9 @@ def test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tm
     assert float(row.get("trader_intended_target_position") or 0.0) > 0.0
     assert str(row.get("seat_action_mode") or "") == "active_buy"
     assert "held_add_minimal" in str(row.get("reasoning") or "")
+    signal_snapshot = row.get("held_reasoning_snapshot") if isinstance(row.get("held_reasoning_snapshot"), dict) else {}
+    assert str(signal_snapshot.get("reasoning_key") or "") == "held_add_minimal"
+    assert float(signal_snapshot.get("target_position") or 0.0) > 0.0
 
     orders = ((payload.get("trading_plan") or {}).get("orders") if isinstance(payload.get("trading_plan"), dict) else []) or []
     buy_orders = [entry for entry in orders if isinstance(entry, dict) and str(entry.get("action") or "") == "buy" and str(entry.get("symbol") or "") == "000001.SZ"]
@@ -647,11 +654,13 @@ def test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tm
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
     assert int((summary.get("held_add_count") or 0)) >= 1
     assert int(((summary.get("seat_action_mode_counts") or {}).get("active_buy") or 0)) >= 1
+    assert int(((summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_add_minimal") or 0)) >= 1
 
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
     ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
     ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
     assert int((ev_summary.get("held_add_count") or 0)) >= 1
+    assert int(((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_add_minimal") or 0)) >= 1
 
 
 def test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_sufficient(tmp_path, monkeypatch) -> None:
@@ -775,12 +784,14 @@ def test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_suff
     assert int(((summary.get("action_counts") or {}).get("hold") or 0)) >= 1
     assert int(((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0)) >= 1
     assert int((summary.get("sell_signal_symbol_count") or 0)) == 0
+    assert int(((summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_keep_minimal") or 0)) >= 1
 
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
     ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
     ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
     assert int(((ev_summary.get("action_counts") or {}).get("hold") or 0)) >= 1
     assert int(((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0)) >= 1
+    assert int(((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_keep_minimal") or 0)) >= 1
 
 
 def test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_path, monkeypatch) -> None:

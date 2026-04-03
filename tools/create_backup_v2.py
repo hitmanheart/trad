@@ -35,6 +35,7 @@ class ProjectBackupV2:
         # Intentionally opt-in because it may contain secrets.
         self.include_dotenv = bool(include_dotenv)
         self.include_key_models = bool(include_key_models)
+        self.skipped_deleted_tracked_files: list[str] = []
 
     def _get_porcelain_status(self) -> dict[str, str]:
         try:
@@ -84,25 +85,31 @@ class ProjectBackupV2:
 
         files: list[Path] = []
         missing: list[str] = []
+        skipped_deleted: list[str] = []
         for rel_b in rel_paths:
             rel = rel_b.decode("utf-8", errors="surrogateescape")
             file_path = self.project_root / rel
             if not file_path.exists():
+                if "D" in status.get(rel, ""):
+                    skipped_deleted.append(rel)
+                    continue
                 missing.append(rel)
                 continue
             files.append(file_path)
 
+        self.skipped_deleted_tracked_files = skipped_deleted
         if missing:
-            deleted = [p for p in missing if "D" in status.get(p, "")]
             preview = ", ".join(missing[:10])
-            deleted_preview = ", ".join(deleted[:10])
-            deleted_part = f" deleted={len(deleted)} ({deleted_preview})" if deleted else ""
             raise RuntimeError(
                 "Tracked files are missing in the working tree; cannot build a consistent backup: "
-                f"missing={len(missing)} ({preview}){deleted_part}. "
+                f"missing={len(missing)} ({preview}). "
                 "This tool never restores files. If the missing files were intentionally deleted, "
                 "remove them via Git (git rm) and commit, then rerun backup."
             )
+
+        if skipped_deleted:
+            preview = ", ".join(skipped_deleted[:10])
+            print(f"⚠️ 跳过已被 Git 标记删除的跟踪文件: count={len(skipped_deleted)} ({preview})")
 
         files.sort(key=lambda p: str(p.relative_to(self.project_root)))
         return files
@@ -377,6 +384,8 @@ class ProjectBackupV2:
             "files_by_type": by_ext,
             "include_dotenv": bool(self.include_dotenv),
             "include_key_models": bool(self.include_key_models),
+            "skipped_deleted_tracked_files_count": int(len(self.skipped_deleted_tracked_files)),
+            "skipped_deleted_tracked_files": list(self.skipped_deleted_tracked_files),
             "key_model_files_count": int(len(key_model_files)),
             "key_model_total_size_mb": (
                 sum(f.stat().st_size for f in key_model_files if f.exists()) / 1024 / 1024 if key_model_files else 0.0

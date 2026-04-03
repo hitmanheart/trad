@@ -23,6 +23,10 @@ from zui.pages.trading_plan_page import (
     _build_phase25_verify_readout,
     _build_single_trader_seat_state_action_readout,
     _build_team_trader_held_add_summary_line,
+    _build_team_trader_held_reasoning_comparison_rows,
+    _build_team_trader_held_reasoning_comparison_summary_line,
+    _build_team_trader_held_reasoning_alert_summary_line,
+    _build_team_trader_seat_state_action_evidence_rows,
     _build_order_policy_scope_readout,
     _build_signal_top_line,
 )
@@ -901,6 +905,199 @@ def test_build_single_trader_seat_state_action_readout_surfaces_held_add_separat
     assert "保留现金均值=15.0%" in str(out.get("summary_line") or "")
 
 
+def test_build_single_trader_seat_state_action_readout_surfaces_structured_held_snapshot_readout() -> None:
+    out = _build_single_trader_seat_state_action_readout(
+        "stable",
+        {
+            "action_counts": {"buy": 1, "hold": 0, "sell": 0},
+            "seat_action_mode_counts": {"active_buy": 1},
+            "held_add_count": 1,
+            "cash_reserve_ratio_avg": 0.15,
+            "held_reasoning_snapshot_reason_counts": {"held_add_minimal": 1},
+            "held_reasoning_snapshot_examples": [
+                {
+                    "symbol": "000001.SZ",
+                    "reasoning_key": "held_add_minimal",
+                    "current_position_ratio": 0.02,
+                    "target_position": 0.05,
+                    "approved_buying_power": 2000.0,
+                    "deployable_cash": 8000.0,
+                    "style_metrics": {"trend_strength": 0.03},
+                }
+            ],
+        },
+    )
+    assert isinstance(out, dict)
+    assert "held原因=保守加仓1次" in str(out.get("summary_line") or "")
+    assert "结构化样例=000001.SZ 保守加仓" in str(out.get("note") or "")
+    assert "当前仓位=2.0%→目标=5.0%" in str(out.get("note") or "")
+    assert "可批资金=2,000.00" in str(out.get("note") or "")
+    assert "可动用=8,000.00" in str(out.get("note") or "")
+    assert "趋势强度=3.0%" in str(out.get("note") or "")
+    held_rows = out.get("held_reasoning_rows") if isinstance(out.get("held_reasoning_rows"), list) else []
+    assert held_rows[0]["标的"] == "000001.SZ"
+    assert held_rows[0]["动作原因"] == "保守加仓"
+    assert held_rows[0]["当前仓位"] == "2.0%"
+    assert held_rows[0]["目标仓位"] == "5.0%"
+    assert held_rows[0]["可批资金"] == "2,000.00"
+    assert held_rows[0]["可动用"] == "8,000.00"
+    assert held_rows[0]["趋势强度"] == "3.0%"
+
+
+def test_build_team_trader_seat_state_action_evidence_rows_flattens_examples() -> None:
+    rows = _build_team_trader_seat_state_action_evidence_rows(
+        [
+            {
+                "trader": "稳健席位",
+                "held_reasoning_rows": [
+                    {
+                        "标的": "000001.SZ",
+                        "动作原因": "保守加仓",
+                        "当前仓位": "2.0%",
+                        "目标仓位": "5.0%",
+                        "可批资金": "2,000.00",
+                        "可动用": "8,000.00",
+                        "趋势强度": "3.0%",
+                    }
+                ],
+            }
+        ]
+    )
+    assert rows == [
+        {
+            "席位": "稳健席位",
+            "标的": "000001.SZ",
+            "动作原因": "保守加仓",
+            "当前仓位": "2.0%",
+            "目标仓位": "5.0%",
+            "可批资金": "2,000.00",
+            "可动用": "8,000.00",
+            "趋势强度": "3.0%",
+        }
+    ]
+
+
+def test_build_team_trader_held_reasoning_comparison_rows_keeps_one_row_per_trader() -> None:
+    rows = _build_team_trader_held_reasoning_comparison_rows(
+        [
+            {
+                "trader": "稳健席位",
+                "headline": "已出现已持仓后保守加仓 1 次",
+                "held_reasoning_rows": [
+                    {
+                        "标的": "000001.SZ",
+                        "动作原因": "保守加仓",
+                        "当前仓位": "2.0%",
+                        "目标仓位": "5.0%",
+                        "可批资金": "2,000.00",
+                        "可动用": "8,000.00",
+                        "趋势强度": "3.0%",
+                    }
+                ],
+            },
+            {
+                "trader": "趋势席位",
+                "headline": "已出现最小减仓判断 1 次",
+                "held_reasoning_rows": [
+                    {
+                        "标的": "000002.SZ",
+                        "动作原因": "减仓保护",
+                        "当前仓位": "8.0%",
+                        "目标仓位": "3.0%",
+                        "可批资金": "-",
+                        "可动用": "-",
+                        "趋势强度": "1.0%",
+                    }
+                ],
+            },
+        ]
+    )
+    assert rows == [
+        {
+            "席位": "稳健席位",
+            "主动作": "保守加仓",
+            "当前仓位": "2.0%",
+            "目标仓位": "5.0%",
+            "可批资金": "2,000.00",
+            "可动用": "8,000.00",
+            "趋势强度": "3.0%",
+            "异常提示": "-",
+            "动作摘要": "已出现已持仓后保守加仓 1 次",
+        },
+        {
+            "席位": "趋势席位",
+            "主动作": "减仓保护",
+            "当前仓位": "8.0%",
+            "目标仓位": "3.0%",
+            "可批资金": "-",
+            "可动用": "-",
+            "趋势强度": "1.0%",
+            "异常提示": "-",
+            "动作摘要": "已出现最小减仓判断 1 次",
+        },
+    ]
+
+
+def test_build_team_trader_held_reasoning_comparison_summary_line_humanizes_core_actions() -> None:
+    text = _build_team_trader_held_reasoning_comparison_summary_line(
+        [
+            {"席位": "稳健席位", "主动作": "保守加仓"},
+            {"席位": "趋势席位", "主动作": "减仓保护"},
+        ]
+    )
+    assert text == "4席位 held 对比：稳健席位=保守加仓；趋势席位=减仓保护"
+
+
+def test_build_team_trader_held_reasoning_comparison_rows_marks_anomalies() -> None:
+    rows = _build_team_trader_held_reasoning_comparison_rows(
+        [
+            {
+                "trader": "稳健席位",
+                "headline": "已出现已持仓后保守加仓 1 次",
+                "held_reasoning_rows": [
+                    {
+                        "标的": "000001.SZ",
+                        "动作原因": "保守加仓",
+                        "当前仓位": "9.0%",
+                        "目标仓位": "12.0%",
+                        "可批资金": "0.00",
+                        "可动用": "0.00",
+                        "趋势强度": "1.0%",
+                    }
+                ],
+            },
+            {
+                "trader": "探索席位",
+                "headline": "今天以持仓观察为主（1 次）",
+                "held_reasoning_rows": [
+                    {
+                        "标的": "000003.SZ",
+                        "动作原因": "继续观察",
+                        "当前仓位": "8.0%",
+                        "目标仓位": "8.0%",
+                        "可批资金": "-",
+                        "可动用": "-",
+                        "趋势强度": "1.0%",
+                    }
+                ],
+            },
+        ]
+    )
+    assert rows[0]["异常提示"] == "高仓位仍想加仓；趋势偏弱仍想加仓；预算已接近用尽"
+    assert rows[1]["异常提示"] == "高仓位继续观察；趋势偏弱仍未减仓"
+
+
+def test_build_team_trader_held_reasoning_alert_summary_line_surfaces_flagged_traders() -> None:
+    text = _build_team_trader_held_reasoning_alert_summary_line(
+        [
+            {"席位": "稳健席位", "异常提示": "高仓位仍想加仓"},
+            {"席位": "趋势席位", "异常提示": "-"},
+            {"席位": "探索席位", "异常提示": "趋势偏弱仍未减仓"},
+        ]
+    )
+    assert text == "重点盯盘：稳健席位=高仓位仍想加仓；探索席位=趋势偏弱仍未减仓"
+
+
 def test_build_team_trader_held_add_summary_line_surfaces_business_sentence() -> None:
     text = _build_team_trader_held_add_summary_line([
         {
@@ -985,6 +1182,33 @@ def test_build_signal_top_line_marks_held_add_not_new_buy() -> None:
         }
     )
     assert out == "000001.SZ：稳健席位｜已持仓后保守加仓｜目标=5.0%｜原因=已有持仓且趋势继续稳健，先保守加仓"
+
+
+def test_build_signal_top_line_appends_structured_held_snapshot_brief() -> None:
+    out = _build_signal_top_line(
+        {
+            "symbol": "000001.SZ",
+            "target_position": 0.05,
+            "trader_intended_target_position": 0.05,
+            "owner_trader": "stable",
+            "seat_id": "stable",
+            "seat_action_mode": "active_buy",
+            "has_position": True,
+            "reasoning": "held_add_minimal(trend_ok=True,low_vol=True)",
+            "held_reasoning_snapshot": {
+                "reasoning_key": "held_add_minimal",
+                "current_position_ratio": 0.02,
+                "target_position": 0.05,
+                "approved_buying_power": 2000.0,
+                "deployable_cash": 8000.0,
+                "style_metrics": {"trend_strength": 0.03},
+            },
+        }
+    )
+    assert out == (
+        "000001.SZ：稳健席位｜已持仓后保守加仓｜目标=5.0%｜原因=已有持仓且趋势继续稳健，先保守加仓"
+        "｜结构化证据=当前仓位=2.0%→目标=5.0%；可批资金=2,000.00；可动用=8,000.00；趋势强度=3.0%"
+    )
 
 
 def test_build_signal_top_line_marks_plain_buy_as_new_position() -> None:

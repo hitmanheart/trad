@@ -25,3 +25,15 @@ def test_all_regular_traders_disable_auto_shadow_reset_by_default() -> None:
         node = schedule.get(trader) if isinstance(schedule, dict) else {}
         assert isinstance(node, dict)
         assert bool(node.get("shadow_reset_enabled")) is False
+
+
+def test_all_regular_traders_keep_vector_env_disabled_by_default() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+        assert bool(node.get("vector_env_enabled")) is False
+        assert str(node.get("vector_env_backend") or "") == "dummy"
+        assert int(node.get("vector_env_num_envs") or 0) == 1
+        assert str(node.get("vector_env_mode") or "") == "disabled"

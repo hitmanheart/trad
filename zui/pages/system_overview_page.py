@@ -981,6 +981,10 @@ def _extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None)
             _build_learned_fields_verify_readout,
             _build_phase25_verify_readout,
             _build_team_trader_seat_state_action_rows,
+            _build_team_trader_seat_state_action_evidence_rows,
+            _build_team_trader_held_reasoning_comparison_rows,
+            _build_team_trader_held_reasoning_comparison_summary_line,
+            _build_team_trader_held_reasoning_alert_summary_line,
             _build_team_trader_held_add_summary_line,
             _humanize_explicit_sell_execution_reason,
             _humanize_reduce_execution_reason,
@@ -1034,6 +1038,18 @@ def _extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None)
     seat_state_action_rows = _build_team_trader_seat_state_action_rows(by_trader)
     if seat_state_action_rows:
         out["seat_state_action_rows"] = list(seat_state_action_rows)
+        action_evidence_rows = _build_team_trader_seat_state_action_evidence_rows(seat_state_action_rows)
+        if action_evidence_rows:
+            out["seat_state_action_evidence_rows"] = list(action_evidence_rows)
+        comparison_rows = _build_team_trader_held_reasoning_comparison_rows(seat_state_action_rows)
+        if comparison_rows:
+            out["seat_state_action_comparison_rows"] = list(comparison_rows)
+            comparison_summary_line = _build_team_trader_held_reasoning_comparison_summary_line(comparison_rows)
+            if comparison_summary_line:
+                out["seat_state_action_comparison_summary_line"] = comparison_summary_line
+            alert_summary_line = _build_team_trader_held_reasoning_alert_summary_line(comparison_rows)
+            if alert_summary_line:
+                out["seat_state_action_alert_summary_line"] = alert_summary_line
         held_add_summary_line = _build_team_trader_held_add_summary_line(seat_state_action_rows)
         if held_add_summary_line:
             out["held_add_summary_line"] = held_add_summary_line
@@ -1426,6 +1442,20 @@ class SystemOverviewPage(ZBasePage):
                         for r in seat_state_action_rows[:3]
                         if isinstance(r, dict)
                     ]))
+                action_evidence_rows = team_readout.get("seat_state_action_evidence_rows") if isinstance(team_readout.get("seat_state_action_evidence_rows"), list) else []
+                if action_evidence_rows:
+                    st.caption("结构化 held 证据：这能直接看出各席位当前仓位、目标仓位和预算事实。")
+                    st.table(action_evidence_rows[:6])
+                comparison_rows = team_readout.get("seat_state_action_comparison_rows") if isinstance(team_readout.get("seat_state_action_comparison_rows"), list) else []
+                comparison_summary_line = str(team_readout.get("seat_state_action_comparison_summary_line") or "").strip()
+                alert_summary_line = str(team_readout.get("seat_state_action_alert_summary_line") or "").strip()
+                if comparison_rows:
+                    st.caption("4 个 trader 并排对比：更适合一眼判断谁偏保守、谁更激进。")
+                    if comparison_summary_line:
+                        st.write("- Held 动作对比：" + comparison_summary_line)
+                    if alert_summary_line:
+                        st.write("- 异常高亮：" + alert_summary_line)
+                    st.table(comparison_rows[:4])
                 held_add_summary_line = str(team_readout.get("held_add_summary_line") or "").strip()
                 if held_add_summary_line:
                     st.write("- 加仓动作摘要：" + held_add_summary_line)

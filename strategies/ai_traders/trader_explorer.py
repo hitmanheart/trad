@@ -20,16 +20,7 @@ from typing import Any
 
 import pandas as pd
 
-from strategies.ai_traders.trader_runtime_support import (
-    apply_buy_side_seat_state,
-    attach_named_seat_state_features,
-    build_learning_fields_output,
-    build_runtime_status_summary,
-    compute_named_seat_current_position_ratio,
-    extract_named_seat_state,
-    extract_symbol_from_ohlcv,
-    resolve_learning_fields_candidate_cached,
-)
+from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +55,7 @@ def _normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame | None:
     return out
 
 
-class ExplorerTrader:
+class ExplorerTrader(TraderRuntimeBase):
     """探索型交易员（生产化 v0，确定性、仅本地 OHLCV）。
 
     边界说明：
@@ -74,32 +65,25 @@ class ExplorerTrader:
     - 正式运行时只认 `generate_signals(...)`、`generate_learning_fields(...)` 与 `get_status()`。
     """
 
+    TRADER_TYPE = "explorer"
+    SEAT_ID = "explorer"
+    PRIMARY_CLASS_NAME = "ExplorerTrader"
+
     def __init__(self, config: dict[str, Any]):
-        self.config = dict(config or {})
-        self.trader_id = self.config.get("trader_id", self.__class__.__name__)
-        self.version = self.config.get("version", "1.0.0")
-        self.position_size = _safe_float(config.get("position_size", 0.15), 0.15)
-        self.short_window = int(config.get("short_window", 5) or 5)
-        self.mid_window = int(config.get("mid_window", 20) or 20)
-        self.long_window = int(config.get("long_window", 60) or 60)
-        self.volume_window = int(config.get("volume_window", 20) or 20)
-        self.training_entry_boundary = "legacy_compatibility_only"
-        self.formal_training_entrypoint = "zservices/training/rl_training_runtime.py"
-        self.formal_runtime_surface = "signal_and_learning_fields_only"
-        self.compatibility_role = "contract_runtime_only"
-        self.legacy_training_shell_present = False
+        super().__init__(config)
+        self.position_size = _safe_float(self.config.get("position_size", 0.15), 0.15)
+        self.short_window = int(self.config.get("short_window", 5) or 5)
+        self.mid_window = int(self.config.get("mid_window", 20) or 20)
+        self.long_window = int(self.config.get("long_window", 60) or 60)
+        self.volume_window = int(self.config.get("volume_window", 20) or 20)
         # 默认阈值偏“容易触发一点”，否则在 A 股日频下 5 日窗口过于苛刻容易长期全空，
         # 导致 explorer 永远退化为 b1_scores fallback。
-        self.buy_threshold = _safe_float(config.get("buy_threshold", 0.03), 0.03)
-
-    def _extract_explorer_seat_state(self, portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
-        seat_state = extract_named_seat_state(portfolio_context, "explorer")
-        return dict(seat_state) if isinstance(seat_state, dict) and seat_state else {}
+        self.buy_threshold = _safe_float(self.config.get("buy_threshold", 0.03), 0.03)
 
     def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
         """生成单标的决策（供 team pipeline 批量评估）。"""
         portfolio_context = kwargs.get("portfolio_context") if isinstance(kwargs.get("portfolio_context"), dict) else {}
-        current_symbol_position = portfolio_context.get("current_symbol_position") if isinstance(portfolio_context.get("current_symbol_position"), dict) else {}
+        current_symbol_position = self._extract_current_symbol_position(portfolio_context)
         df = _normalize_ohlcv(ohlcv)
         if df is None:
             return {"action": "hold", "position": 0.0, "confidence": 0.0, "reason": "invalid_ohlcv"}
@@ -173,19 +157,18 @@ class ExplorerTrader:
             "last_vs_short_ma": float(last_vs_short_ma),
         }
 
-        experiment_flags = portfolio_context.get("experiment_flags") if isinstance(portfolio_context, dict) and isinstance(portfolio_context.get("experiment_flags"), dict) else {}
-        enable_held_add_experiment = bool(experiment_flags.get("explorer_held_add")) if isinstance(experiment_flags, dict) else False
-        has_position = bool(float(current_symbol_position.get("shares_total") or 0.0) > 0.0) if isinstance(current_symbol_position, dict) else False
+        enable_held_add_experiment = self._experiment_enabled(portfolio_context, "explorer_held_add")
+        has_position = self._has_current_position(current_symbol_position)
         if has_position:
-            sellable_shares = float(current_symbol_position.get("sellable_shares") or 0.0) if isinstance(current_symbol_position, dict) else 0.0
-            locked_shares_today = float(current_symbol_position.get("locked_shares_today") or 0.0) if isinstance(current_symbol_position, dict) else 0.0
-            avg_cost = float(current_symbol_position.get("avg_cost") or 0.0) if isinstance(current_symbol_position, dict) else 0.0
-            seat_state = self._extract_explorer_seat_state(portfolio_context)
-            current_position_ratio = compute_named_seat_current_position_ratio(
-                current_symbol_position=current_symbol_position,
-                seat_state=seat_state,
+            held_context = self._build_held_position_context(
+                portfolio_context=portfolio_context,
                 last_price=last_price,
             )
+            sellable_shares = float(held_context["sellable_shares"])
+            locked_shares_today = float(held_context["locked_shares_today"])
+            avg_cost = float(held_context["avg_cost"])
+            seat_state = dict(held_context["seat_state"])
+            current_position_ratio = float(held_context["current_position_ratio"])
             anomaly_fade = bool(strength < float(self.buy_threshold) * 0.75)
             weakening = bool(r_short <= 0.0 or r_mid < 0.0 or last_vs_short_ma < 0.0 or anomaly_fade)
             severe_exit = bool(
@@ -198,92 +181,133 @@ class ExplorerTrader:
             reduce_target = float(max(0.0, min(current_position_ratio * 0.5, current_position_ratio - 0.01, self.position_size)))
             if sellable_shares > 0.0 and weakening:
                 if not severe_exit and reduce_target > 0.0:
-                    return attach_named_seat_state_features(
-                        {
-                            "action": "sell",
-                            "position": float(reduce_target),
-                            "confidence": float(max(0.30, sell_conf)),
-                            "trader_intended_target_position": float(reduce_target),
-                            "raw": raw,
-                            "reason": "anomaly_reduce",
-                            "source": "explorer.generate_signals",
-                            "current_symbol_position": dict(current_symbol_position),
-                            "seat_state_applied": True,
-                            "seat_action_mode": "held_reduce",
-                            "reasoning": (
-                                f"held_reduce_minimal(r_short={r_short:.4f},r_mid={r_mid:.4f},r_long={r_long:.4f},"
-                                f"strength={strength:.4f},last_vs_ma_short={last_vs_short_ma:.4f},sellable={sellable_shares:.0f},"
-                                f"locked={locked_shares_today:.0f},current_position_ratio={current_position_ratio:.4f},"
-                                f"reduce_target={reduce_target:.4f},avg_cost={avg_cost:.4f})"
-                            ),
-                        },
-                        portfolio_context=portfolio_context,
-                        seat_id="explorer",
+                    reasoning_snapshot = self._build_held_reasoning_snapshot(
+                        "held_reduce_minimal",
+                        metric_items=[
+                            ("r_short", r_short, ".4f"),
+                            ("r_mid", r_mid, ".4f"),
+                            ("r_long", r_long, ".4f"),
+                            ("strength", strength, ".4f"),
+                            ("last_vs_ma_short", last_vs_short_ma, ".4f"),
+                        ],
+                        sellable_shares=float(sellable_shares),
+                        locked_shares_today=float(locked_shares_today),
+                        current_position_ratio=float(current_position_ratio),
+                        target_label="reduce_target",
+                        target_position=float(reduce_target),
+                        avg_cost=float(avg_cost),
                     )
-                return attach_named_seat_state_features(
-                    {
-                        "action": "sell",
-                        "position": 0.0,
-                        "confidence": float(max(0.35, sell_conf)),
-                        "trader_intended_target_position": 0.0,
-                        "raw": raw,
-                        "reason": "anomaly_exit",
-                        "source": "explorer.generate_signals",
-                        "current_symbol_position": dict(current_symbol_position),
-                        "seat_state_applied": True,
-                        "seat_action_mode": "held_exit",
-                        "reasoning": (
-                            f"held_exit_minimal(r_short={r_short:.4f},r_mid={r_mid:.4f},r_long={r_long:.4f},"
-                            f"strength={strength:.4f},last_vs_ma_short={last_vs_short_ma:.4f},sellable={sellable_shares:.0f},"
-                            f"locked={locked_shares_today:.0f},current_position_ratio={current_position_ratio:.4f},avg_cost={avg_cost:.4f})"
-                        ),
-                    },
-                    portfolio_context=portfolio_context,
-                    seat_id="explorer",
+                    return self._build_held_reduce_signal(
+                        position=float(reduce_target),
+                        confidence=float(max(0.30, sell_conf)),
+                        source="explorer.generate_signals",
+                        current_symbol_position=current_symbol_position,
+                        portfolio_context=portfolio_context,
+                        reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
+                        reasoning_snapshot=reasoning_snapshot,
+                        extra_fields={"raw": raw, "reason": "anomaly_reduce"},
+                    )
+                reasoning_snapshot = self._build_held_reasoning_snapshot(
+                    "held_exit_minimal",
+                    metric_items=[
+                        ("r_short", r_short, ".4f"),
+                        ("r_mid", r_mid, ".4f"),
+                        ("r_long", r_long, ".4f"),
+                        ("strength", strength, ".4f"),
+                        ("last_vs_ma_short", last_vs_short_ma, ".4f"),
+                    ],
+                    sellable_shares=float(sellable_shares),
+                    locked_shares_today=float(locked_shares_today),
+                    current_position_ratio=float(current_position_ratio),
+                    avg_cost=float(avg_cost),
                 )
+                return self._build_held_exit_signal(
+                    confidence=float(max(0.35, sell_conf)),
+                    source="explorer.generate_signals",
+                    current_symbol_position=current_symbol_position,
+                    portfolio_context=portfolio_context,
+                    reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
+                    reasoning_snapshot=reasoning_snapshot,
+                    extra_fields={"raw": raw, "reason": "anomaly_exit"},
+                )
+            seat_budget = self._build_held_add_budget_context(
+                current_position_ratio=float(current_position_ratio),
+                current_symbol_position=current_symbol_position,
+                seat_state=seat_state,
+                last_price=last_price,
+            )
+            approved_buying_power = float(seat_budget["approved_buying_power"])
+            deployable_cash = float(seat_budget["deployable_cash"])
             if enable_held_add_experiment and not weakening:
                 desired_target = float(min(1.0, max(current_position_ratio + 0.03, current_position_ratio)))
-                add_conf = float(max(0.35, min(0.85, 0.45 + max(0.0, strength - float(self.buy_threshold)) * 4.0)))
-                return apply_buy_side_seat_state(
-                    {
-                        "action": "buy",
-                        "position": float(desired_target),
-                        "confidence": float(add_conf),
-                        "trader_intended_target_position": float(desired_target),
-                        "raw": raw,
-                        "reason": "anomaly_held_add_experiment",
-                        "source": "explorer.generate_signals",
-                        "current_symbol_position": dict(current_symbol_position),
-                        "seat_state_applied": True,
-                        "reasoning": (
-                            f"held_add_minimal(r_short={r_short:.4f},r_mid={r_mid:.4f},r_long={r_long:.4f},"
-                            f"strength={strength:.4f},last_vs_ma_short={last_vs_short_ma:.4f},sellable={sellable_shares:.0f},"
-                            f"locked={locked_shares_today:.0f},current_position_ratio={current_position_ratio:.4f},"
-                            f"desired_target={desired_target:.4f},experiment=explorer_held_add)"
-                        ),
-                    },
-                    portfolio_context=portfolio_context,
-                    seat_id="explorer",
+                capped_target = float(
+                    self._cap_held_add_target(
+                        desired_target=desired_target,
+                        current_position_ratio=float(current_position_ratio),
+                        budget_context=seat_budget,
+                    )
                 )
-            return attach_named_seat_state_features(
-                {
-                    "action": "hold",
-                    "position": 0.0,
-                    "confidence": 0.5,
-                    "trader_intended_target_position": float(current_position_ratio),
-                    "raw": raw,
-                    "reason": "anomaly_keep",
-                    "source": "explorer.generate_signals",
-                    "current_symbol_position": dict(current_symbol_position),
-                    "seat_state_applied": True,
-                    "seat_action_mode": "held_keep",
-                    "reasoning": (
-                        f"held_keep_minimal(r_short={r_short:.4f},r_mid={r_mid:.4f},r_long={r_long:.4f},"
-                        f"strength={strength:.4f},last_vs_ma_short={last_vs_short_ma:.4f},sellable={sellable_shares:.0f},locked={locked_shares_today:.0f})"
-                    ),
-                },
+                add_conf = float(max(0.35, min(0.85, 0.45 + max(0.0, strength - float(self.buy_threshold)) * 4.0)))
+                if self._has_held_add_budget(
+                    budget_context=seat_budget,
+                    current_position_ratio=float(current_position_ratio),
+                ) and self._min_increment_satisfied(
+                    target_position=float(capped_target),
+                    current_position_ratio=float(current_position_ratio),
+                    min_increment=0.005,
+                ):
+                    reasoning_snapshot = self._build_held_reasoning_snapshot(
+                        "held_add_minimal",
+                        metric_items=[
+                            ("r_short", r_short, ".4f"),
+                            ("r_mid", r_mid, ".4f"),
+                            ("r_long", r_long, ".4f"),
+                            ("strength", strength, ".4f"),
+                            ("last_vs_ma_short", last_vs_short_ma, ".4f"),
+                            ("experiment", "explorer_held_add", None),
+                        ],
+                        sellable_shares=float(sellable_shares),
+                        locked_shares_today=float(locked_shares_today),
+                        current_position_ratio=float(current_position_ratio),
+                        target_label="desired_target",
+                        target_position=float(capped_target),
+                        avg_cost=float(avg_cost),
+                        approved_buying_power=float(approved_buying_power),
+                        deployable_cash=float(deployable_cash),
+                    )
+                    return self._build_held_add_signal(
+                        position=float(capped_target),
+                        confidence=float(add_conf),
+                        source="explorer.generate_signals",
+                        current_symbol_position=current_symbol_position,
+                        portfolio_context=portfolio_context,
+                        reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
+                        reasoning_snapshot=reasoning_snapshot,
+                        extra_fields={"raw": raw, "reason": "anomaly_held_add_experiment"},
+                    )
+            reasoning_snapshot = self._build_held_reasoning_snapshot(
+                "held_keep_minimal",
+                metric_items=[
+                    ("r_short", r_short, ".4f"),
+                    ("r_mid", r_mid, ".4f"),
+                    ("r_long", r_long, ".4f"),
+                    ("strength", strength, ".4f"),
+                    ("last_vs_ma_short", last_vs_short_ma, ".4f"),
+                ],
+                sellable_shares=float(sellable_shares),
+                locked_shares_today=float(locked_shares_today),
+                current_position_ratio=float(current_position_ratio),
+                avg_cost=float(avg_cost),
+            )
+            return self._build_held_keep_signal(
+                confidence=0.5,
+                current_position_ratio=float(current_position_ratio),
+                source="explorer.generate_signals",
+                current_symbol_position=current_symbol_position,
                 portfolio_context=portfolio_context,
-                seat_id="explorer",
+                reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
+                reasoning_snapshot=reasoning_snapshot,
+                extra_fields={"raw": raw, "reason": "anomaly_keep"},
             )
 
         # A 股 long-only：不做空；短线为负直接 hold
@@ -301,50 +325,15 @@ class ExplorerTrader:
 
         pos = max(0.0, min(1.0, float(self.position_size)))
         conf = max(0.0, min(1.0, 0.5 + min(0.5, (strength - float(self.buy_threshold)) * 5.0)))
-        return apply_buy_side_seat_state(
+        return self._apply_buy_side_signal(
             {"action": "buy", "position": float(pos), "confidence": float(conf), "raw": raw, "reason": "anomaly_buy", "source": "explorer.generate_signals"},
             portfolio_context=portfolio_context,
-            seat_id="explorer",
         )
 
-    def _extract_symbol_from_ohlcv(self, ohlcv: pd.DataFrame | None) -> str | None:
-        return extract_symbol_from_ohlcv(ohlcv)
-
-    def _resolve_learning_fields_candidate(self) -> dict[str, Any] | None:
-        return resolve_learning_fields_candidate_cached(self, trader_type="explorer")
-
-    def generate_learning_fields(self, ohlcv: pd.DataFrame, prediction: dict[str, Any] | None = None, portfolio_context: dict[str, Any] | None = None) -> dict[str, Any]:
-        """读取 explorer 训练产物提供的 shadow 学习建议（Phase 2.5 最小读取器）。
-
-        说明：
-        - 正式 learning-fields 证据只认 `rl_training_runtime.py` 落盘的 shadow artifact；
-        - 这里是生产 runtime 的只读消费口，不是训练入口。
-        """
-        _ = prediction
-        cand = self._resolve_learning_fields_candidate()
-        return build_learning_fields_output(
-            trader_type="explorer",
-            ohlcv=ohlcv,
-            portfolio_context=portfolio_context,
-            candidate=cand,
-        )
-
-    def get_status(self) -> dict[str, Any]:
-        return build_runtime_status_summary(
-            strategy_name="ExplorerTrader",
-            trader_id=self.trader_id,
-            version=self.version,
-            training_entry_boundary=str(self.training_entry_boundary),
-            formal_training_entrypoint=str(self.formal_training_entrypoint),
-            extras={
-                "formal_runtime_surface": str(self.formal_runtime_surface),
-                "compatibility_role": str(self.compatibility_role),
-                "legacy_training_shell_present": bool(self.legacy_training_shell_present),
-                "legacy_prediction_shell_present": bool(getattr(self, "legacy_prediction_shell_present", False)),
-                "legacy_prediction_entrypoint": str(getattr(self, "legacy_prediction_entrypoint", "none")),
-                "position_size": float(self.position_size),
-                "short_window": int(self.short_window),
-                "mid_window": int(self.mid_window),
-                "long_window": int(self.long_window),
-            },
-        )
+    def _get_runtime_status_extras(self) -> dict[str, Any]:
+        return {
+            "position_size": float(self.position_size),
+            "short_window": int(self.short_window),
+            "mid_window": int(self.mid_window),
+            "long_window": int(self.long_window),
+        }

@@ -31,6 +31,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,7 @@ except Exception as exc:  # pragma: no cover
 
 from stable_baselines3 import A2C, PPO
 from stable_baselines3.common.base_class import BaseAlgorithm
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
 from config.path_manager import get_path_manager
 from share.contracts.cost_assumptions_contract import (
@@ -127,6 +129,8 @@ _ALGO_OVERRIDE_ALLOWED_KEYS = (
     "batch_size",
     "clip_range",
 )
+_VECTOR_ENV_ALLOWED_BACKENDS = ("dummy", "subproc")
+_VECTOR_ENV_ALLOWED_MODES = ("disabled", "diagnostic_only", "active")
 
 
 def _normalize_reward_mode(value: Any) -> str:
@@ -4326,6 +4330,159 @@ class _SeatPortfolioEnv(gym.Env):
         return out
 
 
+def _normalize_vector_env_backend(value: Any) -> str:
+    raw = str(value or "").strip().lower()
+    if raw in _VECTOR_ENV_ALLOWED_BACKENDS:
+        return raw
+    return ""
+
+
+def _normalize_vector_env_mode(value: Any, *, enabled_requested: bool) -> str:
+    raw = str(value or "").strip().lower()
+    if raw in _VECTOR_ENV_ALLOWED_MODES:
+        return raw
+    if enabled_requested:
+        return "diagnostic_only"
+    return "disabled"
+
+
+def _resolve_vector_env_runtime_config(
+    *,
+    meta: dict[str, Any],
+    env_family: str,
+    enable_fundamental: bool,
+    fundamental_analyzer: Any | None,
+) -> dict[str, Any]:
+    enabled_requested = bool(meta.get("vector_env_enabled", False))
+    backend_requested_raw = str(meta.get("vector_env_backend") or "dummy").strip().lower() or "dummy"
+    backend_requested = _normalize_vector_env_backend(backend_requested_raw)
+    num_envs_requested = max(1, _safe_int(meta.get("vector_env_num_envs"), 1))
+    mode = _normalize_vector_env_mode(meta.get("vector_env_mode"), enabled_requested=enabled_requested)
+    family_effective = _normalize_env_family_id(env_family)
+
+    cfg: dict[str, Any] = {
+        "enabled_requested": bool(enabled_requested),
+        "enabled_effective": False,
+        "backend_requested": str(backend_requested_raw),
+        "backend_effective": "disabled",
+        "num_envs_requested": int(num_envs_requested),
+        "num_envs_effective": 1,
+        "mode": str(mode),
+        "fallback_reason": "",
+        "compatibility_status": "disabled_by_request",
+    }
+    if not enabled_requested or mode == "disabled":
+        return cfg
+    if not backend_requested:
+        cfg["fallback_reason"] = "vector_env_backend_invalid"
+        cfg["compatibility_status"] = "disabled_invalid_backend"
+        return cfg
+    if num_envs_requested <= 1:
+        cfg["fallback_reason"] = "vector_env_num_envs_le_1"
+        cfg["compatibility_status"] = "disabled_num_envs_le_1"
+        return cfg
+    if family_effective != _SEAT_ENV_FAMILY_ID:
+        cfg["fallback_reason"] = "vector_env_phase_a_only_supports_seat_portfolio_v1"
+        cfg["compatibility_status"] = "disabled_env_family_unsupported_phase_a"
+        return cfg
+
+    backend_effective = str(backend_requested)
+    compatibility_status = f"enabled_{backend_effective}"
+    fallback_reason = ""
+    if backend_effective == "subproc" and (bool(enable_fundamental) or fundamental_analyzer is not None):
+        backend_effective = "dummy"
+        compatibility_status = "fallback_subproc_to_dummy_phase_a"
+        fallback_reason = "subproc_backend_incompatible_with_fundamental_phase_a"
+
+    cfg["enabled_effective"] = True
+    cfg["backend_effective"] = str(backend_effective)
+    cfg["num_envs_effective"] = int(num_envs_requested)
+    cfg["fallback_reason"] = str(fallback_reason)
+    cfg["compatibility_status"] = str(compatibility_status)
+    return cfg
+
+
+def _build_training_env_kwargs(
+    *,
+    env_family: str,
+    seat_symbol_count: int,
+    action_space_family: str | None,
+    symbol_to_df: dict[str, pd.DataFrame],
+    window_size: int,
+    initial_balance: float,
+    trader_id: str,
+    seed: int,
+    risk_params_override: dict[str, Any] | None = None,
+    disable_dynamic_risk_scaling: bool = False,
+    risk_manager: Any | None = None,
+    enable_fundamental: bool = False,
+    enable_sector_features: bool = False,
+    enable_cyq_features: bool = False,
+    enable_market_env_features: bool = False,
+    enable_market_env_probe_features: bool = False,
+    enable_stock_behavior_features: bool = False,
+    fundamental_analyzer: Any | None = None,
+    fundamental_config: dict[str, Any] | None = None,
+    reward_mode: str = RL_REWARD_MODE_FORMAL,
+    turnover_penalty_coef: float = 0.0,
+    invalid_action_penalty: float = 0.0,
+    risk_pressure_reward_scale: float = 0.0,
+    target_position_buckets: list[float] | tuple[float, ...] | None = None,
+    state_standardization_mode: str = "window",
+) -> tuple[str, dict[str, Any]]:
+    family = _normalize_env_family_id(env_family)
+    kwargs = dict(
+        symbol_to_df=dict(symbol_to_df or {}),
+        window_size=int(window_size),
+        initial_balance=float(initial_balance),
+        trader_id=str(trader_id),
+        seed=int(seed),
+        risk_params_override=dict(risk_params_override or {}),
+        disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
+        risk_manager=risk_manager,
+        enable_fundamental=bool(enable_fundamental),
+        enable_sector_features=bool(enable_sector_features),
+        enable_cyq_features=bool(enable_cyq_features),
+        enable_market_env_features=bool(enable_market_env_features),
+        enable_market_env_probe_features=bool(enable_market_env_probe_features),
+        enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        fundamental_analyzer=fundamental_analyzer,
+        fundamental_config=fundamental_config,
+        reward_mode=_normalize_reward_mode(reward_mode),
+        turnover_penalty_coef=float(turnover_penalty_coef or 0.0),
+        invalid_action_penalty=float(invalid_action_penalty or 0.0),
+        risk_pressure_reward_scale=float(risk_pressure_reward_scale or 0.0),
+        target_position_buckets=target_position_buckets,
+        state_standardization_mode=str(state_standardization_mode or "window"),
+    )
+    if family == _SEAT_ENV_FAMILY_ID:
+        kwargs["seat_symbol_count"] = int(seat_symbol_count or _DEFAULT_SEAT_SYMBOL_COUNT)
+        kwargs["action_space_family"] = action_space_family
+    return str(family), kwargs
+
+
+def _instantiate_training_env_from_factory_config(factory_config: dict[str, Any]) -> gym.Env:
+    family = _normalize_env_family_id((factory_config or {}).get("env_family"))
+    kwargs = dict((factory_config or {}).get("kwargs") or {})
+    if family == _SEAT_ENV_FAMILY_ID:
+        return _SeatPortfolioEnv(**kwargs)
+    return _MultiSymbolTradingEnv(**kwargs)
+
+
+def _build_training_env_factory_config(
+    *,
+    seed: int,
+    env_family: str,
+    kwargs: dict[str, Any],
+) -> dict[str, Any]:
+    payload = dict(kwargs or {})
+    payload["seed"] = int(seed)
+    return {
+        "env_family": str(_normalize_env_family_id(env_family)),
+        "kwargs": payload,
+    }
+
+
 def _build_training_env(
     *,
     env_family: str,
@@ -4354,38 +4511,157 @@ def _build_training_env(
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
 ) -> gym.Env:
-    family = _normalize_env_family_id(env_family)
-    kwargs = dict(
-        symbol_to_df=dict(symbol_to_df or {}),
-        window_size=int(window_size),
-        initial_balance=float(initial_balance),
-        trader_id=str(trader_id),
-        seed=int(seed),
-        risk_params_override=dict(risk_params_override or {}),
-        disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
+    family, kwargs = _build_training_env_kwargs(
+        env_family=env_family,
+        seat_symbol_count=seat_symbol_count,
+        action_space_family=action_space_family,
+        symbol_to_df=symbol_to_df,
+        window_size=window_size,
+        initial_balance=initial_balance,
+        trader_id=trader_id,
+        seed=seed,
+        risk_params_override=risk_params_override,
+        disable_dynamic_risk_scaling=disable_dynamic_risk_scaling,
         risk_manager=risk_manager,
-        enable_fundamental=bool(enable_fundamental),
-        enable_sector_features=bool(enable_sector_features),
-        enable_cyq_features=bool(enable_cyq_features),
-        enable_market_env_features=bool(enable_market_env_features),
-        enable_market_env_probe_features=bool(enable_market_env_probe_features),
-        enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        enable_fundamental=enable_fundamental,
+        enable_sector_features=enable_sector_features,
+        enable_cyq_features=enable_cyq_features,
+        enable_market_env_features=enable_market_env_features,
+        enable_market_env_probe_features=enable_market_env_probe_features,
+        enable_stock_behavior_features=enable_stock_behavior_features,
         fundamental_analyzer=fundamental_analyzer,
         fundamental_config=fundamental_config,
-        reward_mode=_normalize_reward_mode(reward_mode),
-        turnover_penalty_coef=float(turnover_penalty_coef or 0.0),
-        invalid_action_penalty=float(invalid_action_penalty or 0.0),
-        risk_pressure_reward_scale=float(risk_pressure_reward_scale or 0.0),
+        reward_mode=reward_mode,
+        turnover_penalty_coef=turnover_penalty_coef,
+        invalid_action_penalty=invalid_action_penalty,
+        risk_pressure_reward_scale=risk_pressure_reward_scale,
         target_position_buckets=target_position_buckets,
-        state_standardization_mode=str(state_standardization_mode or "window"),
+        state_standardization_mode=state_standardization_mode,
     )
-    if family == _SEAT_ENV_FAMILY_ID:
-        return _SeatPortfolioEnv(
-            **kwargs,
-            seat_symbol_count=int(seat_symbol_count or _DEFAULT_SEAT_SYMBOL_COUNT),
-            action_space_family=action_space_family,
+    return _instantiate_training_env_from_factory_config(
+        _build_training_env_factory_config(
+            seed=int(seed),
+            env_family=str(family),
+            kwargs=kwargs,
         )
-    return _MultiSymbolTradingEnv(**kwargs)
+    )
+
+
+def _build_learning_env(
+    *,
+    vector_env_config: dict[str, Any] | None = None,
+    **kwargs: Any,
+) -> Any:
+    cfg = dict(vector_env_config or {})
+    enabled = bool(cfg.get("enabled_effective"))
+    if not enabled:
+        return _build_training_env(**kwargs)
+
+    family, env_kwargs = _build_training_env_kwargs(**kwargs)
+    backend = str(cfg.get("backend_effective") or "dummy").strip().lower() or "dummy"
+    num_envs = max(1, int(cfg.get("num_envs_effective") or 1))
+    base_seed = int(env_kwargs.get("seed") or kwargs.get("seed") or 0)
+    env_fns = [
+        partial(
+            _instantiate_training_env_from_factory_config,
+            _build_training_env_factory_config(
+                seed=int(base_seed + idx),
+                env_family=str(family),
+                kwargs=env_kwargs,
+            ),
+        )
+        for idx in range(int(num_envs))
+    ]
+    if backend == "subproc":
+        return SubprocVecEnv(env_fns)
+    return DummyVecEnv(env_fns)
+
+
+def _build_action_space_runtime_consistency_entry(
+    *,
+    stage: str,
+    action_space_identity: dict[str, Any],
+    action_space: Any,
+    env_family: str,
+    seat_symbol_count: int,
+    seat_target_position_buckets: list[float] | tuple[float, ...],
+) -> dict[str, Any]:
+    expected_family = str(action_space_identity.get("family") or "")
+    actual_family = "unknown"
+    actual_shape: list[int] = []
+    bucket_count: int | None = None
+
+    if isinstance(action_space, spaces.Box):
+        actual_family = _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID
+        actual_shape = [int(x) for x in tuple(getattr(action_space, "shape", ()) or ())]
+    elif isinstance(action_space, spaces.MultiDiscrete):
+        actual_family = _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID
+        try:
+            raw_nvec = getattr(action_space, "nvec", [])
+            nvec = [int(x) for x in list(raw_nvec)]
+        except Exception:
+            nvec = []
+        actual_shape = [int(len(nvec))]
+        if nvec:
+            bucket_count = int(nvec[0])
+    elif isinstance(action_space, spaces.Discrete):
+        actual_family = _LEGACY_ACTION_SPACE_FAMILY_ID
+        actual_shape = [int(getattr(action_space, "n", 0) or 0)]
+
+    status = "ok"
+    if expected_family != actual_family:
+        status = "mismatch"
+    elif expected_family == _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID and actual_shape != [int(seat_symbol_count)]:
+        status = "mismatch"
+    elif expected_family == _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID:
+        expected_bucket_count = int(len(list(seat_target_position_buckets or [])))
+        if actual_shape != [int(seat_symbol_count)] or int(bucket_count or 0) != int(expected_bucket_count):
+            status = "mismatch"
+    elif (
+        _normalize_env_family_id(env_family) == _LEGACY_ENV_FAMILY_ID
+        and expected_family == _LEGACY_ACTION_SPACE_FAMILY_ID
+        and actual_shape != [3]
+    ):
+        status = "mismatch"
+
+    return {
+        "stage": str(stage),
+        "source": "env.action_space",
+        "status": str(status),
+        "expected_action_space_family": str(expected_family),
+        "actual_action_space_family": str(actual_family),
+        "actual_action_space_shape": list(actual_shape),
+        "seat_symbol_count": int(seat_symbol_count),
+        "seat_target_bucket_count": int(len(list(seat_target_position_buckets or []))),
+    }
+
+
+def _assert_env_matches_action_space_identity(
+    *,
+    stage: str,
+    action_space_identity: dict[str, Any],
+    env: Any,
+    env_family: str,
+    seat_symbol_count: int,
+    seat_target_position_buckets: list[float] | tuple[float, ...],
+) -> dict[str, Any]:
+    diag = _build_action_space_runtime_consistency_entry(
+        stage=str(stage),
+        action_space_identity=action_space_identity,
+        action_space=getattr(env, "action_space", None),
+        env_family=str(env_family),
+        seat_symbol_count=int(seat_symbol_count),
+        seat_target_position_buckets=list(seat_target_position_buckets or []),
+    )
+    if str(diag.get("status") or "") != "ok":
+        raise RuntimeError(
+            "action_space_contract_env_mismatch:"
+            f"stage={stage}:"
+            f"expected_action_space_family={diag.get('expected_action_space_family')}:"
+            f"actual_action_space_family={diag.get('actual_action_space_family')}:"
+            f"actual_action_space_shape={tuple(diag.get('actual_action_space_shape') or [])}"
+        )
+    return diag
 
 
 class _MultiSymbolTradingEnv(gym.Env):
@@ -5254,6 +5530,20 @@ def run_scheduled_trader_rl_training_job(
         "seat_target_position_buckets": [float(x) for x in seat_target_position_buckets_eff],
     }
     meta["state_standardization_mode_effective"] = str(state_std_eff)
+    vector_env_config = _resolve_vector_env_runtime_config(
+        meta=meta,
+        env_family=str(env_family),
+        enable_fundamental=bool(enable_fundamental),
+        fundamental_analyzer=fundamental_analyzer,
+    )
+    meta["vector_env"] = dict(vector_env_config)
+    meta["vector_env_consistency"] = {
+        "observation_contract_check_passed": True,
+        "action_space_contract_check_passed": True,
+        "env_family": str(_normalize_env_family_id(env_family)),
+        "action_space_family": str(action_space_family),
+        "diagnostic_notes": [],
+    }
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     pid = os.getpid()
@@ -5292,6 +5582,14 @@ def run_scheduled_trader_rl_training_job(
         "schema_version": 1,
         "started_at_utc": started_at,
         "segments": {},
+        "vector_env": {
+            "env_build_sec": 0.0,
+            "learn_wall_time_sec": 0.0,
+            "steps_per_sec": None,
+            "eval_wall_time_sec": 0.0,
+            "baseline_compare_run_id": str(meta.get("compare_baseline_run_id") or ""),
+            "stage_breakdown": {},
+        },
     }
     meta["runtime_timing"] = runtime_timing
 
@@ -5301,6 +5599,51 @@ def run_scheduled_trader_rl_training_job(
             if extra:
                 seg.update({str(k): v for k, v in extra.items()})
             runtime_timing.setdefault("segments", {})[str(name)] = seg
+            meta["runtime_timing"] = runtime_timing
+        except Exception:
+            pass
+
+    def _append_vector_env_note(note: str) -> None:
+        try:
+            node = meta.setdefault(
+                "vector_env_consistency",
+                {
+                    "observation_contract_check_passed": True,
+                    "action_space_contract_check_passed": True,
+                    "env_family": str(_normalize_env_family_id(env_family)),
+                    "action_space_family": str(action_space_family),
+                    "diagnostic_notes": [],
+                },
+            )
+            notes = node.setdefault("diagnostic_notes", [])
+            if isinstance(notes, list) and str(note).strip():
+                notes.append(str(note))
+        except Exception:
+            pass
+
+    def _record_vector_env_stage(
+        stage_name: str,
+        *,
+        build_sec: float | None = None,
+        learn_sec: float | None = None,
+        timesteps: int | None = None,
+        env_obj: Any | None = None,
+    ) -> None:
+        try:
+            node = runtime_timing.setdefault("vector_env", {})
+            stage_breakdown = node.setdefault("stage_breakdown", {})
+            stage_node = stage_breakdown.setdefault(str(stage_name), {})
+            if build_sec is not None:
+                stage_node["env_build_sec"] = float(build_sec)
+                node["env_build_sec"] = float(node.get("env_build_sec") or 0.0) + float(build_sec)
+            if learn_sec is not None:
+                stage_node["learn_wall_time_sec"] = float(learn_sec)
+                node["learn_wall_time_sec"] = float(node.get("learn_wall_time_sec") or 0.0) + float(learn_sec)
+                if timesteps is not None and float(learn_sec) > 0.0:
+                    stage_node["steps_per_sec"] = float(timesteps) / float(learn_sec)
+            if env_obj is not None:
+                stage_node["env_class"] = str(type(env_obj).__name__)
+                stage_node["num_envs"] = int(getattr(env_obj, "num_envs", 1) or 1)
             meta["runtime_timing"] = runtime_timing
         except Exception:
             pass
@@ -5331,6 +5674,7 @@ def run_scheduled_trader_rl_training_job(
             "enable_market_env_features_effective": bool(enable_market_env_features),
             "enable_market_env_probe_features_requested": bool(enable_market_env_probe_features_requested),
             "enable_market_env_probe_features_effective": bool(enable_market_env_probe_features),
+            "vector_env": dict(vector_env_config),
             "progress_path": str(progress_path.as_posix()),
             "manifest_path": str((run_dir / "manifest.json").as_posix()),
         },
@@ -6274,6 +6618,8 @@ def run_scheduled_trader_rl_training_job(
     )
 
     history_path = runtime_dir / "training_history.json"
+    env1: Any | None = None
+    env2: Any | None = None
 
     try:
         algo_cls, algo_cfg = _select_algo(tt, meta=meta)
@@ -6510,7 +6856,9 @@ def run_scheduled_trader_rl_training_job(
             encoding="utf-8",
         )
 
-        env1 = _build_training_env(
+        env1_build_started = time.perf_counter()
+        env1 = _build_learning_env(
+            vector_env_config=vector_env_config,
             env_family=str(env_family),
             seat_symbol_count=int(seat_symbol_count),
             action_space_family=str(action_space_family),
@@ -6536,10 +6884,23 @@ def run_scheduled_trader_rl_training_job(
             target_position_buckets=list(seat_target_position_buckets_eff),
             state_standardization_mode=state_std_eff,
         )
+        _record_vector_env_stage(
+            "stage1",
+            build_sec=float(max(0.0, time.perf_counter() - env1_build_started)),
+            env_obj=env1,
+        )
         env1_consistency = _assert_env_matches_observation_contract(
             stage="stage1_train_env",
             observation_contract=observation_contract,
             env=env1,
+        )
+        env1_action_consistency = _assert_env_matches_action_space_identity(
+            stage="stage1_train_env",
+            action_space_identity=action_space_identity,
+            env=env1,
+            env_family=str(env_family),
+            seat_symbol_count=int(seat_symbol_count),
+            seat_target_position_buckets=list(seat_target_position_buckets_eff),
         )
         observation_runtime_consistency = meta.setdefault(
             "observation_runtime_consistency",
@@ -6547,6 +6908,25 @@ def run_scheduled_trader_rl_training_job(
         )
         observation_runtime_consistency.setdefault("entries", []).append(dict(env1_consistency))
         observation_runtime_consistency["status"] = "ok"
+        vector_env_consistency = meta.setdefault(
+            "vector_env_consistency",
+            {
+                "observation_contract_check_passed": True,
+                "action_space_contract_check_passed": True,
+                "env_family": str(_normalize_env_family_id(env_family)),
+                "action_space_family": str(action_space_family),
+                "diagnostic_notes": [],
+            },
+        )
+        vector_env_consistency["observation_contract_check_passed"] = bool(
+            vector_env_consistency.get("observation_contract_check_passed", True)
+        ) and str(env1_consistency.get("status") or "") == "ok"
+        vector_env_consistency["action_space_contract_check_passed"] = bool(
+            vector_env_consistency.get("action_space_contract_check_passed", True)
+        ) and str(env1_action_consistency.get("status") or "") == "ok"
+        _append_vector_env_note(
+            f"stage1_env={type(env1).__name__}:num_envs={int(getattr(env1, 'num_envs', 1) or 1)}"
+        )
         model: BaseAlgorithm | None = None
 
         warm_start: dict[str, Any] = {
@@ -6699,9 +7079,18 @@ def run_scheduled_trader_rl_training_job(
             total_timesteps=int(stage1_steps),
             callback=_ProgressCallback(stage="stage1", stage_total=int(stage1_steps), overall_total=overall_total, base_offset=0),
         )
+        stage1_learn_sec = float(max(0.0, time.perf_counter() - stage1_started))
         _record_timing("stage1_learn", stage1_started, timesteps=int(stage1_steps), selection_mode=str(selection_mode))
+        _record_vector_env_stage(
+            "stage1",
+            learn_sec=stage1_learn_sec,
+            timesteps=int(stage1_steps),
+            env_obj=env1,
+        )
 
-        env2 = _build_training_env(
+        env2_build_started = time.perf_counter()
+        env2 = _build_learning_env(
+            vector_env_config=vector_env_config,
             env_family=str(env_family),
             seat_symbol_count=int(seat_symbol_count),
             action_space_family=str(action_space_family),
@@ -6727,10 +7116,23 @@ def run_scheduled_trader_rl_training_job(
             target_position_buckets=list(seat_target_position_buckets_eff),
             state_standardization_mode=state_std_eff,
         )
+        _record_vector_env_stage(
+            "stage2",
+            build_sec=float(max(0.0, time.perf_counter() - env2_build_started)),
+            env_obj=env2,
+        )
         env2_consistency = _assert_env_matches_observation_contract(
             stage="stage2_train_env",
             observation_contract=observation_contract,
             env=env2,
+        )
+        env2_action_consistency = _assert_env_matches_action_space_identity(
+            stage="stage2_train_env",
+            action_space_identity=action_space_identity,
+            env=env2,
+            env_family=str(env_family),
+            seat_symbol_count=int(seat_symbol_count),
+            seat_target_position_buckets=list(seat_target_position_buckets_eff),
         )
         observation_runtime_consistency = meta.setdefault(
             "observation_runtime_consistency",
@@ -6738,6 +7140,25 @@ def run_scheduled_trader_rl_training_job(
         )
         observation_runtime_consistency.setdefault("entries", []).append(dict(env2_consistency))
         observation_runtime_consistency["status"] = "ok"
+        vector_env_consistency = meta.setdefault(
+            "vector_env_consistency",
+            {
+                "observation_contract_check_passed": True,
+                "action_space_contract_check_passed": True,
+                "env_family": str(_normalize_env_family_id(env_family)),
+                "action_space_family": str(action_space_family),
+                "diagnostic_notes": [],
+            },
+        )
+        vector_env_consistency["observation_contract_check_passed"] = bool(
+            vector_env_consistency.get("observation_contract_check_passed", True)
+        ) and str(env2_consistency.get("status") or "") == "ok"
+        vector_env_consistency["action_space_contract_check_passed"] = bool(
+            vector_env_consistency.get("action_space_contract_check_passed", True)
+        ) and str(env2_action_consistency.get("status") or "") == "ok"
+        _append_vector_env_note(
+            f"stage2_env={type(env2).__name__}:num_envs={int(getattr(env2, 'num_envs', 1) or 1)}"
+        )
         model.set_env(env2)
         _best_effort_write_progress({"status": "running", "stage": "stage2", "updated_at_utc": _utc_now_iso()})
         stage2_started = time.perf_counter()
@@ -6751,7 +7172,14 @@ def run_scheduled_trader_rl_training_job(
                 base_offset=int(stage1_steps),
             ),
         )
+        stage2_learn_sec = float(max(0.0, time.perf_counter() - stage2_started))
         _record_timing("stage2_learn", stage2_started, timesteps=int(stage2_steps), selection_mode=str(selection_mode))
+        _record_vector_env_stage(
+            "stage2",
+            learn_sec=stage2_learn_sec,
+            timesteps=int(stage2_steps),
+            env_obj=env2,
+        )
 
         def _eval_once(seed0: int) -> dict[str, Any]:
             eval_symbol_map = holdout_map_effective if holdout_map_effective else fine_map_effective
@@ -6786,12 +7214,36 @@ def run_scheduled_trader_rl_training_job(
                 observation_contract=observation_contract,
                 env=env_eval,
             )
+            env_eval_action_consistency = _assert_env_matches_action_space_identity(
+                stage="eval_env",
+                action_space_identity=action_space_identity,
+                env=env_eval,
+                env_family=str(env_family),
+                seat_symbol_count=int(seat_symbol_count),
+                seat_target_position_buckets=list(seat_target_position_buckets_eff),
+            )
             observation_runtime_consistency = meta.setdefault(
                 "observation_runtime_consistency",
                 {"status": "pending", "failure_reason": None, "entries": []},
             )
             observation_runtime_consistency.setdefault("entries", []).append(dict(env_eval_consistency))
             observation_runtime_consistency["status"] = "ok"
+            vector_env_consistency = meta.setdefault(
+                "vector_env_consistency",
+                {
+                    "observation_contract_check_passed": True,
+                    "action_space_contract_check_passed": True,
+                    "env_family": str(_normalize_env_family_id(env_family)),
+                    "action_space_family": str(action_space_family),
+                    "diagnostic_notes": [],
+                },
+            )
+            vector_env_consistency["observation_contract_check_passed"] = bool(
+                vector_env_consistency.get("observation_contract_check_passed", True)
+            ) and str(env_eval_consistency.get("status") or "") == "ok"
+            vector_env_consistency["action_space_contract_check_passed"] = bool(
+                vector_env_consistency.get("action_space_contract_check_passed", True)
+            ) and str(env_eval_action_consistency.get("status") or "") == "ok"
             metrics_list: list[dict[str, Any]] = []
             # Facts-only diagnostics: action distribution and a "hold collapse" hint.
             # This does NOT change training semantics; it only helps answer "是不是全 HOLD 导致收益全 0".
@@ -7455,6 +7907,10 @@ def run_scheduled_trader_rl_training_job(
             )
             risk_response_diagnostics = _build_eval_risk_response_diagnostics()
 
+            try:
+                env_eval.close()
+            except Exception:
+                pass
             return {
                 "schema_version": 1,
                 "episodes": int(eval_episodes),
@@ -7513,7 +7969,15 @@ def run_scheduled_trader_rl_training_job(
         _best_effort_write_progress({"status": "running", "stage": "eval", "updated_at_utc": _utc_now_iso()})
         eval_started = time.perf_counter()
         eval_metrics = _eval_once(seed + 99)
+        eval_total_sec = float(max(0.0, time.perf_counter() - eval_started))
         _record_timing("eval_total", eval_started, episodes=int(eval_episodes), selection_mode=str(selection_mode))
+        try:
+            runtime_timing.setdefault("vector_env", {})["eval_wall_time_sec"] = float(eval_total_sec)
+            meta["runtime_timing"] = runtime_timing
+        except Exception:
+            pass
+        if bool(vector_env_config.get("enabled_effective")):
+            _append_vector_env_note("eval_env_kept_single_env_for_contract_stability")
 
         # Phase 1 minimal landing: reward decomposition report (facts-only).
         # Note: this is diagnostics-only; MUST NOT affect training semantics.
@@ -7829,6 +8293,17 @@ def run_scheduled_trader_rl_training_job(
             },
         }
         _record_timing("total_runtime", run_total_started)
+        try:
+            vector_timing = runtime_timing.setdefault("vector_env", {})
+            total_learn_sec = float(vector_timing.get("learn_wall_time_sec") or 0.0)
+            total_learn_steps = int(stage1_steps) + int(stage2_steps)
+            vector_timing["baseline_compare_run_id"] = str(meta.get("compare_baseline_run_id") or "")
+            vector_timing["steps_per_sec"] = (
+                float(total_learn_steps) / float(total_learn_sec) if total_learn_sec > 0.0 else None
+            )
+            meta["runtime_timing"] = runtime_timing
+        except Exception:
+            pass
         manifest.metadata["learned_fields_artifact_path"] = str(learning_fields_shadow_path.as_posix())
         manifest.metadata["learning_fields_shadow"] = dict(learning_fields_shadow_summary or {})
         observation_runtime_consistency = manifest.metadata.get("observation_runtime_consistency")
@@ -8137,6 +8612,19 @@ def run_scheduled_trader_rl_training_job(
             "manifest_path": str((run_dir / "manifest.json").as_posix()),
             "history_path": str(history_path.as_posix()),
         }
+    finally:
+        seen_env_ids: set[int] = set()
+        for env_obj in (env1, env2):
+            if env_obj is None:
+                continue
+            env_id = id(env_obj)
+            if env_id in seen_env_ids:
+                continue
+            seen_env_ids.add(env_id)
+            try:
+                env_obj.close()
+            except Exception:
+                pass
 
 
 __all__ = ["run_scheduled_trader_rl_training_job", "TraderRLTrainingRunManifest"]

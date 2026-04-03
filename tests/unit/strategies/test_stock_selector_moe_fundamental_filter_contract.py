@@ -43,7 +43,7 @@ def test_fundamental_filter_uses_local_daily_basic_contract(tmp_path, monkeypatc
         ],
     )
 
-    selector = StockSelector({"use_moe": False})
+    selector = StockSelector({})
     selector.set_as_of_date("2026-03-31")
 
     out = selector._fundamental_filter(
@@ -69,7 +69,7 @@ def test_fundamental_filter_uses_local_daily_basic_contract(tmp_path, monkeypatc
 
 
 def test_stock_selector_now_runs_daily_basic_only_fundamental_mode() -> None:
-    selector = StockSelector({"use_moe": False})
+    selector = StockSelector({})
 
     assert selector._uses_daily_basic_fundamental_only() is True
     assert not hasattr(selector, "fundamental_analyzer")

@@ -625,6 +625,20 @@ class PromotionReviewPage(ZBasePage):
                     for r in seat_state_action_rows[:3]
                     if isinstance(r, dict)
                 ]))
+            action_evidence_rows = team_review.get("seat_state_action_evidence_rows") if isinstance(team_review.get("seat_state_action_evidence_rows"), list) else []
+            if action_evidence_rows:
+                st.caption("结构化 held 证据：这能帮助审核时直接看出仓位、目标和预算事实。")
+                st.table(action_evidence_rows[:6])
+            comparison_rows = team_review.get("seat_state_action_comparison_rows") if isinstance(team_review.get("seat_state_action_comparison_rows"), list) else []
+            comparison_summary_line = str(team_review.get("seat_state_action_comparison_summary_line") or "").strip()
+            alert_summary_line = str(team_review.get("seat_state_action_alert_summary_line") or "").strip()
+            if comparison_rows:
+                st.caption("4 个 trader 并排对比：更适合快速看出谁偏保守、谁预算更紧。")
+                if comparison_summary_line:
+                    st.write("- Held 动作对比：" + comparison_summary_line)
+                if alert_summary_line:
+                    st.write("- 异常高亮：" + alert_summary_line)
+                st.table(comparison_rows[:4])
             held_add_summary_line = str(team_review.get("held_add_summary_line") or "").strip()
             if held_add_summary_line:
                 st.write("- 加仓动作摘要：" + held_add_summary_line)
