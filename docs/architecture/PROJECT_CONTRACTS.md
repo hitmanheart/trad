@@ -391,6 +391,26 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 默认写入 `runtime_data/test/review/cloud_review_payload_last.json`
     - 默认复用 `config/prompts/cloud_review_reasoning_v1.json` 生成提示词契约
     - 不触网、不依赖 API key、不改变任何正式业务语义
+  - 若要启用正式自动云端只读归因（`fix-ai-1`）
+    - 正式结果固定入口：
+      - `runtime_data/review/cloud_review_last.json`
+      - `runtime_data/review/cloud_review_history/*.json`
+    - 自动发送配置固定入口：
+      - `runtime_data/system/cloud_review_provider_config.json`
+    - 最小配置字段：
+      - `active_profile`
+      - `auto_send_enabled`
+      - `history_keep_limit`
+      - `profiles.<profile_id>.provider_kind`
+      - `profiles.<profile_id>.base_url`
+      - `profiles.<profile_id>.api_key`
+      - `profiles.<profile_id>.model`
+      - `profiles.<profile_id>.timeout_seconds`
+    - 当前正式约束：
+      - 允许多个 provider profile 共存，但正式自动发送只认 `active_profile`
+      - 当前第一实现口径：`openai_responses`
+      - 云端失败只写状态，不阻断 `review_case_pack / review_memory / strategy_quality`
+      - history 默认保留最近 `100` 份
   - 云端桥接层最小契约（强约束）
     - 项目内固定输入：`runtime_data/test/review/cloud_review_payload_last.json`
     - 项目内固定输出验收入口：`tools/diagnostics/materialize_cloud_review_result.py`
@@ -428,6 +448,30 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 只读建议
     - 云端或 LLM 不可用时不影响主链
     - 不得长成第二套 SSOT（单一事实源，人话：第二套正式事实链）
+  - 正式自动云端归因补充边界（`fix-ai-1`）
+    - 允许 scheduler 在认知层产物就绪后自动调用云端 provider
+    - 但调用结果只能写入：
+      - `cloud_review_last.json`
+      - `cloud_review_history/*.json`
+      - `cloud_review_scene_last/<scene>.json`
+      - `cloud_review_scene_history/<scene>/*.json`
+      - 可选状态文件 `cloud_review_delivery_last.json`
+    - 历史口径（兼容 + 易读）
+      - `cloud_review_history/*.json`：统一总历史，兼容旧入口
+      - `cloud_review_scene_history/<scene>/*.json`：按场景拆分后的历史，方便未来 AI 只回看某个场景的演化轨迹
+    - 当前支持的归因场景：
+      - `governance_case`
+      - `live_plan_case`
+      - `training_post_eval`
+      - `paper_trading_window`
+      - `live_trading_window`
+    - 当前正式自动链默认场景：
+      - `governance_case`
+    - 禁止自动写回：
+      - `review_case_pack`
+      - `review_memory`
+      - `strategy_quality`
+      - 任意正式交易/训练/晋级 SSOT
 
 - 长期记忆 / 历史回放加速（规划契约，强约束）
   - 目标：
@@ -969,7 +1013,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
             - 更新 `observation_contract`
             - 更新 `feature_set_id`
             - 保持 `observation_schema_version` 不变
-            - 但仍必须同步更新 `README.md / PROJECT_CONTRACTS.md / 当前 RL 主线实施文档（当前为 fix-rl-4.md）/ Docker 测试`
+            - 但仍必须同步更新 `README.md / PROJECT_CONTRACTS.md / 当前 RL 主线实施文档（当前为 docs/architecture/RL_MAINLINE_GUIDE.md）/ Docker 测试`
           - 训练结果的职责边界写死：
             - 训练结果可以用于评估“某个 observation 值不值得保留”；
             - 训练结果不得反向决定 observation 版本规则、freeze 纪律或 schema 升级规则。人话：效果好不好可以复盘，但版本规则不能靠事后拍脑袋改。
@@ -1028,13 +1072,13 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
           - 自 `2026-04-01` 起，`log_return_net_fee` 正式并入 baseline 默认口径：它在 `log_return` 基础上显式扣除逐步 `rate_only_min0` 费用（佣金 + 卖出印花税 + 沪市过户费，不含最低佣金），用于让训练更早感受到真实成本；旧 `log_return` 仅保留给历史兼容可选口径。
           - 若未来新增 reward 候选，必须同步补 4 件事：`PROJECT_CONTRACTS.md` 长期边界、阶段实施文档状态、training runtime 留痕、Docker 正式回归验证；缺任一项都视为未正式接入。
           - 若某个训练条目显式标记为 `optimization_lane=reward_candidate`，真实执行时必须走 `tools/run_rl_training_from_schedule.py --mode regression`；禁止直接用 `smoke/formal` 把 reward 变更当普通训练跑掉。`dry-run` 只做计划预览，可例外。例外说明：当前已经正式纳入 baseline 的 `risk_pressure_reward_scale<=0.25` 不再按 reward_candidate 分流。人话：新的奖励点子还是要先过证据链，但这条“风险响应弱引导”已经是正式默认配置，不再拆第二训练口径。
-          - 若某类 reward 候选已被明确判定为“设计边界不允许”或“现阶段不再优先”，必须继续写回当前 reward 登记表（当前是 `fix-rl-4.md / P4-5`，后续若文档迁移则迁到 successor 文档），避免后面换人后重复踩坑。人话：不是聊过就算记住，必须落到可查表的位置。
+          - 若某类 reward 候选已被明确判定为“设计边界不允许”或“现阶段不再优先”，必须继续写回当前 reward 登记表（当前为 `docs/architecture/RL_MAINLINE_GUIDE.md`），避免后面换人后重复踩坑。人话：不是聊过就算记住，必须落到可查表的位置。
           - 若要把 reward 候选抬成项目更高优先级，必须先满足两层条件：
             - 前置稳定条件全部满足：正式默认主链稳定、`algo_tune` 已冻结/降级、`reward_candidate` 的 regression 纪律已接好。
             - 业务触发条件至少命中 1 条：学法新增价值变弱、短亏长赚信号被过早压制、或大亏控制问题持续存在且已排除执行/数据层原因。
           - 人话：不是“想到一个 reward 点子”就升优先级，而是先确认学法侧已暂时挖不出更高性价比空间，再让 reward 进入前排。
           - 正式赚钱验收仍只认 `formal training -> plan export -> offline_eval`；训练时 reward 变大本身，不得当作策略真的更会赚钱的证据。人话：训练分数变好不算数，只有正式回放里扣费后收益、回撤、换手一起更值钱才算数。
-        - 强约束：`feature_names` 顺序必须与 `observation_space.shape` 一一对应；后续若要增减字段，必须先改 `README.md / PROJECT_CONTRACTS.md / 当前 RL 主线实施文档（当前为 fix-rl-4.md）`，再改代码与 Docker 测试，禁止先改实现再补口径。
+        - 强约束：`feature_names` 顺序必须与 `observation_space.shape` 一一对应；后续若要增减字段，必须先改 `README.md / PROJECT_CONTRACTS.md / 当前 RL 主线实施文档（当前为 docs/architecture/RL_MAINLINE_GUIDE.md）`，再改代码与 Docker 测试，禁止先改实现再补口径。
       - Tushare 低频接口（例如 `cyq_perf / ths_member / daily_basic / moneyflow / stk_factor / top_list / block_trade / index_daily`）必须在统一下载处理器中登记“接口级独立频控”；禁止只依赖共享 `450/min` 再凭记忆手工补睡眠。
       - 后续新增 Tushare 数据类型时，若真实/经验频次低于共享频控，必须同步补三件事：接口级频控登记、容器内正式回归测试、UI/文档对该数据类型的下载语义说明；漏任一项都视为未接完正式主链。
       - D1 observation preflight 当前正式职责：只读回答 `moneyflow / ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths / cyq_perf` 是否能对齐到“多源都齐的最新交易日（latest_complete_trade_date）”；若不能对齐，训练必须 `blocked`，并写清缺失源、缺失日期、缺失 symbol/字段，禁止静默降级。

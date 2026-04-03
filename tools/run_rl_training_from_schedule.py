@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import math
 import os
 import time
@@ -34,6 +35,7 @@ from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSIO
 from tools.rl_formal_batch_runner import ResidualTrainingProcessesError, run_trader_batches
 from zinfra.utils.process_lock import try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
+from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
 from zservices.training.training_activity_runtime import (
     remove_active_training_task,
     upsert_active_training_task,
@@ -1092,6 +1094,89 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _collect_local_index_daily_coverage(*, dataset_dir: Path) -> dict[str, Any]:
+    pat = re.compile(r"^(\d{8})_index_daily\.csv$")
+    dates: list[str] = []
+    if dataset_dir.exists():
+        for item in dataset_dir.glob("*.csv"):
+            m = pat.match(item.name)
+            if m:
+                dates.append(m.group(1))
+    dates = sorted(set(dates))
+    latest = dates[-1] if dates else ""
+    oldest = dates[0] if dates else ""
+    return {
+        "dataset_dir": str(dataset_dir.as_posix()),
+        "exists": bool(dataset_dir.exists()),
+        "snapshot_file_count": int(len(dates)),
+        "oldest_trade_date": oldest,
+        "latest_trade_date": latest,
+    }
+
+
+def _build_index_daily_preflight(*, coverage: dict[str, Any], as_of_date: str) -> dict[str, Any]:
+    latest = str(coverage.get("latest_trade_date") or "").strip()
+    gap_days: int | None = None
+    if latest and str(as_of_date or "").strip():
+        try:
+            latest_dt = datetime.strptime(latest, "%Y%m%d").date()
+            target_dt = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
+            gap_days = int((target_dt - latest_dt).days)
+        except Exception:
+            gap_days = None
+    ready = bool(latest)
+    if gap_days is not None:
+        ready = ready and gap_days <= 7
+    return {
+        "status": "ready" if ready else "attention",
+        "local_index_daily": dict(coverage),
+        "requested_as_of_date": str(as_of_date or ""),
+        "calendar_gap_days_vs_as_of_date": gap_days,
+        "note": "facts-only：训练前先看本地 index_daily 是否足够新，减少拿旧指数数据白跑长训。",
+    }
+
+
+def _collect_market_env_cache_targets(*, schedule: dict[str, Any], traders: list[str]) -> dict[str, Any]:
+    index_symbols: list[str] = []
+    lookback_days = 120
+    for trader in list(traders or []):
+        node = schedule.get(str(trader)) if isinstance(schedule.get(str(trader)), dict) else {}
+        index_symbol = str(node.get("market_env_index_symbol") or "000001.SH").strip() or "000001.SH"
+        if index_symbol not in index_symbols:
+            index_symbols.append(index_symbol)
+        try:
+            lookback_days = max(int(lookback_days), int(node.get("market_env_lookback_days") or 120))
+        except Exception:
+            lookback_days = max(int(lookback_days), 120)
+    return {
+        "index_symbols": list(index_symbols or ["000001.SH"]),
+        "lookback_days": int(max(20, lookback_days)),
+    }
+
+
+def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, Any]:
+    raw = preflight if isinstance(preflight, dict) else {}
+    index_daily = raw.get("index_daily") if isinstance(raw.get("index_daily"), dict) else {}
+    market_env = raw.get("market_env_daily_facts") if isinstance(raw.get("market_env_daily_facts"), dict) else {}
+    targets = raw.get("market_env_cache_targets") if isinstance(raw.get("market_env_cache_targets"), dict) else {}
+    market_env_status = str(market_env.get("status") or "").strip()
+    market_env_ready = bool(market_env.get("ready"))
+    if "ready" not in market_env:
+        market_env_ready = bool(market_env.get("success")) or market_env_status == "ready"
+    market_env_effective_source = str(
+        market_env.get("effective_source") or market_env.get("source") or ""
+    ).strip()
+    return {
+        "index_daily_status": str(index_daily.get("status") or ""),
+        "index_daily_gap_days": index_daily.get("calendar_gap_days_vs_as_of_date"),
+        "market_env_ready": bool(market_env_ready),
+        "market_env_status": market_env_status,
+        "market_env_effective_source": market_env_effective_source,
+        "market_env_index_symbols": list(targets.get("index_symbols") or []),
+        "market_env_lookback_days": int(targets.get("lookback_days") or 0),
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
@@ -1295,6 +1380,51 @@ def main() -> int:
             traders,
             arg_name="compare_baseline_run_id",
         )
+        try:
+            index_daily_coverage = _collect_local_index_daily_coverage(
+                dataset_dir=Path("trad_data/unified/raw/index/daily")
+            )
+            index_daily_preflight = _build_index_daily_preflight(
+                coverage=index_daily_coverage,
+                as_of_date=str(as_of_date),
+            )
+            market_env_cache_targets = _collect_market_env_cache_targets(schedule=sched, traders=traders)
+            market_env_daily_facts_preflight = ensure_active_market_env_daily_facts_ready(
+                index_symbols=list(market_env_cache_targets.get("index_symbols") or ["000001.SH"]),
+                as_of_date=str(as_of_date or "").strip() or None,
+                lookback_days=int(market_env_cache_targets.get("lookback_days") or 120),
+                allow_refresh=not bool(args.dry_run),
+            )
+            training_preflight: dict[str, Any] = {
+                "facts_only": True,
+                "index_daily": dict(index_daily_preflight),
+                "market_env_cache_targets": dict(market_env_cache_targets),
+                "market_env_daily_facts": dict(market_env_daily_facts_preflight),
+                "summary": _build_training_preflight_summary(
+                    {
+                        "index_daily": dict(index_daily_preflight),
+                        "market_env_cache_targets": dict(market_env_cache_targets),
+                        "market_env_daily_facts": dict(market_env_daily_facts_preflight),
+                    }
+                ),
+                "note": "训练前只做留痕和预热，不阻断正式训练；避免因为前置数据未预热，导致训练时重复慢准备。",
+            }
+        except Exception as exc:
+            training_preflight = {
+                "facts_only": True,
+                "status": "attention",
+                "error": str(exc),
+                "summary": {
+                    "index_daily_status": "attention",
+                    "index_daily_gap_days": None,
+                    "market_env_ready": False,
+                    "market_env_status": "preflight_exception",
+                    "market_env_effective_source": "",
+                    "market_env_index_symbols": [],
+                    "market_env_lookback_days": 0,
+                },
+                "note": "训练前前检失败时不阻断训练，但会把异常留痕，方便后续定位真正耗时和数据准备缺口。",
+            }
 
         def _run_one_batch(*, mode: str, bid: str) -> dict[str, Any]:
             job_key = _derive_training_job_key(mode=str(mode))
@@ -1313,6 +1443,9 @@ def main() -> int:
                     "as_of_date": str(as_of_date),
                     "schedule_path": str(sched_path.as_posix()),
                     "snapshot_latest_stock_daily_ymd": str(auto_ymd or ""),
+                    "training_preflight_summary": dict(
+                        training_preflight.get("summary") if isinstance(training_preflight.get("summary"), dict) else {}
+                    ),
                 },
             )
 
@@ -1325,6 +1458,7 @@ def main() -> int:
                 "seed": int(args.seed),
                 "trader_types": list(traders),
                 "results_by_trader_type": {},
+                "training_preflight": dict(training_preflight),
                 "is_stub": False,
                 "execution": {
                     "requested_max_parallel_traders": int(args.max_parallel_traders),
@@ -1430,7 +1564,12 @@ def main() -> int:
                 completed_units=0,
                 active_traders=[],
                 last_event="batch_started",
-                last_event_detail={"mode": str(mode)},
+                last_event_detail={
+                    "mode": str(mode),
+                    "training_preflight_summary": dict(
+                        training_preflight.get("summary") if isinstance(training_preflight.get("summary"), dict) else {}
+                    ),
+                },
             )
 
             try:
@@ -1725,6 +1864,11 @@ def main() -> int:
                         "result_path": str(out_path.as_posix()),
                         "last_path": "runtime_data/tmp/rl_training_batch_last.json",
                         "homogeneity_report_last_path": results.get("homogeneity_report_last_path"),
+                        "training_preflight_summary": dict(
+                            ((results.get("training_preflight") or {}).get("summary") or {})
+                            if isinstance(results.get("training_preflight"), dict)
+                            else {}
+                        ),
                         "results_by_trader_type": receipt_results,
                     },
                 )

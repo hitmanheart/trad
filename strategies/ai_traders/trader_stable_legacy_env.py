@@ -108,7 +108,7 @@ class TradingEnv(gym.Env if gym is not None else object):
         enable_cyq_features: bool = False,
         # D1: market env features（大盘事实型状态编码；由上游预先合并到 data DataFrame，不在 Env 内隐式读盘/下载）
         enable_market_env_features: bool = False,
-        # fix-rl-6: market12 高价值四因子 probe（隔离实验，不改正式默认主链）
+        # market4 probe：仅保留历史实验兼容，不改当前正式默认主链
         enable_market_env_probe_features: bool = False,
         # D1: stock behavior features（股性特征；由上游正式 derived 层提供）
         enable_stock_behavior_features: bool = False,
@@ -1064,7 +1064,7 @@ class TradingEnv(gym.Env if gym is not None else object):
                     min(d[0] for d in self.purchase_dates) if self.purchase_dates else None
                 )
                 if earliest_purchase_date and (current_date - earliest_purchase_date).days >= 1:
-                    # 业务语义修订（fix-jiangli-1 / 123.txt）：SELL 不能被“止盈/止损命中”硬门槛拦截。
+                    # 业务语义修订（RL_REWARD_EVOLUTION_ARCHIVE / 123.txt）：SELL 不能被“止盈/止损命中”硬门槛拦截。
                     # 人话：真实交易里你随时可以卖出；止盈止损最多是“自动兜底卖出”，而不是禁止你主动卖。
                     #
                     # 训练语义收益：
@@ -1093,7 +1093,7 @@ class TradingEnv(gym.Env if gym is not None else object):
         self.performance_history.append(portfolio_value)
 
         # ── Reward shaping (training-domain only) ─────────────────────────────
-        # Phase 0 (fix-jiangli-1): prefer "赚到钱" first; avoid step-level Sharpe that induces HOLD collapse.
+        # Phase 0 (RL_REWARD_EVOLUTION_ARCHIVE): prefer "赚到钱" first; avoid step-level Sharpe that induces HOLD collapse.
         pv_prev = (
             float(self.performance_history[-2])
             if len(self.performance_history) > 1

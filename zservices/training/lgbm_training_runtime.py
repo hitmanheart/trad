@@ -362,6 +362,63 @@ def _resolve_lgbm_training_profile_id(
     return derived, "derived_from_params"
 
 
+def _compute_ranker_future_return_diagnostics(
+    *,
+    scores: np.ndarray,
+    group_sizes: list[int],
+    future_return_parts: dict[str, list[np.ndarray]] | None,
+    selection_ratio: float = 0.2,
+) -> dict[str, Any]:
+    if scores is None or not isinstance(scores, np.ndarray) or not group_sizes:
+        return {}
+    parts = dict(future_return_parts or {})
+    out: dict[str, Any] = {
+        "selection_policy": "pred_top20pct_vs_equal_weight_group_mean",
+        "selection_ratio": float(selection_ratio),
+    }
+    for horizon_key, arrays in parts.items():
+        if not isinstance(arrays, list) or not arrays:
+            continue
+        picked_returns: list[float] = []
+        picked_excess_returns: list[float] = []
+        valid_groups = 0
+        local_idx = 0
+        for group_index, group_size in enumerate(group_sizes):
+            sz = int(group_size)
+            if sz <= 0 or local_idx + sz > int(scores.size):
+                local_idx += max(sz, 0)
+                continue
+            if group_index >= len(arrays):
+                local_idx += sz
+                continue
+            group_scores = np.asarray(scores[local_idx : local_idx + sz], dtype=float)
+            local_idx += sz
+            group_future = np.asarray(arrays[group_index], dtype=float)
+            if group_future.size != sz:
+                continue
+            valid_mask = np.isfinite(group_future)
+            if int(valid_mask.sum()) <= 0:
+                continue
+            group_mean = float(np.nanmean(group_future))
+            top_n = max(1, int(math.ceil(float(sz) * float(selection_ratio))))
+            top_idx = np.argsort(-group_scores)[:top_n]
+            selected = group_future[top_idx]
+            selected = selected[np.isfinite(selected)]
+            if selected.size <= 0:
+                continue
+            valid_groups += 1
+            picked_returns.extend(float(x) for x in selected.tolist())
+            picked_excess_returns.extend(float(x - group_mean) for x in selected.tolist())
+        if picked_returns:
+            out[str(horizon_key)] = {
+                "future_return_mean": float(sum(picked_returns) / len(picked_returns)),
+                "future_return_count": int(len(picked_returns)),
+                "future_excess_return_vs_equal_weight_mean": float(sum(picked_excess_returns) / len(picked_excess_returns)),
+                "valid_group_count": int(valid_groups),
+            }
+    return out
+
+
 @dataclass(frozen=True)
 class _SelectionSample:
     as_of_date: str
@@ -892,6 +949,11 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             if isinstance(shared_parts.get("group_as_of_dates"), dict)
             else {"train": [], "val": [], "test": []}
         )
+        future_return_parts = (
+            shared_parts.get("future_return_parts")
+            if isinstance(shared_parts.get("future_return_parts"), dict)
+            else {"train": {}, "val": {}, "test": {}}
+        )
         if not bool((ds_stats or {}).get("success", True)):
             return (
                 {
@@ -1095,6 +1157,18 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 ranking_metrics["source"] = "self_calc(pred+group)"
             except Exception:
                 pass
+        future_return_diagnostics: dict[str, Any] = {}
+        try:
+            scores = np.asarray(model.predict(X_val), dtype=float)
+            future_return_diagnostics["val"] = _compute_ranker_future_return_diagnostics(
+                scores=scores,
+                group_sizes=list(g_val),
+                future_return_parts=(
+                    future_return_parts.get("val") if isinstance(future_return_parts.get("val"), dict) else {}
+                ),
+            )
+        except Exception:
+            future_return_diagnostics = {}
 
         model_path = out_dir / f"{tt}__{job_id}.pkl"
         with model_path.open("wb") as f:
@@ -1128,6 +1202,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     "val_group_count": int(len(g_val)),
                     "test_group_count": int(len(group_sizes["test"])),
                     "ranking_metrics": dict(ranking_metrics),
+                    "future_return_diagnostics": dict(future_return_diagnostics),
                     "data_quality": dict(data_quality) if isinstance(data_quality, dict) else {},
                     "dataset_weight_summary": dict(dataset_weight_summary),
                 },
@@ -1172,6 +1247,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "test_group_count": int(len(group_sizes["test"])),
                 "dataset_source": "ssot_stock_daily_daily_snapshots",
                 "ranking_metrics": dict(ranking_metrics),
+                "future_return_diagnostics": dict(future_return_diagnostics),
                 "data_quality": dict(data_quality) if isinstance(data_quality, dict) else {},
                 "dataset_weight_summary": dict(dataset_weight_summary),
             },
@@ -1247,6 +1323,11 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 },
                 "models": models,
                 "dataset_stats_by_trader": ds_by_trader,
+                "future_return_diagnostics_by_trader": {
+                    str(m.get("trader_type") or ""): dict(m.get("future_return_diagnostics") or {})
+                    for m in models
+                    if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
+                },
             },
             ensure_ascii=False,
             indent=2,

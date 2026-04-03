@@ -1177,6 +1177,43 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 )
             # Always (re)write a small feedback summary SSOT for governance consumption.
             _ = generate_paper_trading_feedback_report(write=True)
+            try:
+                paper_last_payload = json.loads(last_path.read_text(encoding="utf-8")) if last_path.exists() else {}
+            except Exception:
+                paper_last_payload = {}
+            try:
+                from zservices.review.cloud_review_auto_service import run_cloud_review_auto_if_source_fresh
+
+                paper_window_end = str((paper_last_payload or {}).get("window_end") or "").strip()
+                paper_status = str((paper_last_payload or {}).get("status") or "").strip().lower()
+                if paper_window_end and paper_status == "ok":
+                    paper_cloud_review = run_cloud_review_auto_if_source_fresh(
+                        as_of_date=paper_window_end,
+                        review_scene="paper_trading_window",
+                        producer_task_type="paper_trading_window",
+                        source_signature=f"{paper_window_end}|{paper_status}",
+                        source_meta={
+                            "window_end": paper_window_end,
+                            "status": paper_status,
+                            "trigger_source": "scheduler_trader_plan_export",
+                            "paper_trading_last_path": str(last_path).replace("\\", "/"),
+                        },
+                    )
+                    task.metadata["cloud_review_paper_trading_window"] = {
+                        "generated": str(paper_cloud_review.get("status") or "") in {
+                            "ok",
+                            "invalid_cloud_review_response",
+                            "provider_request_failed",
+                            "provider_response_parse_failed",
+                            "missing_required_inputs",
+                            "duplicate_source_skipped",
+                        },
+                        "status": str(paper_cloud_review.get("status") or ""),
+                        "review_scene": str(paper_cloud_review.get("review_scene") or ""),
+                    }
+            except Exception as cloud_exc:  # pragma: no cover
+                logger.warning("[%s] paper_trading_window cloud_review_auto 生成失败（不阻断主链）: %s", trace_id, cloud_exc, exc_info=True)
+                task.metadata["cloud_review_paper_trading_window"] = {"generated": False, "error": str(cloud_exc)}
             task.metadata["paper_trading_feedback"] = {
                 "generated": True,
                 "output_path": str(PAPER_FEEDBACK_LAST).replace("\\", "/"),

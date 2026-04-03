@@ -167,6 +167,15 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
                     "val": ["2026-03-03"],
                     "test": ["2026-03-10"],
                 },
+                "future_return_parts": {
+                    "train": {"5d": [np.asarray([0.08, 0.01]), np.asarray([0.05, -0.02])], "10d": [], "20d": []},
+                    "val": {
+                        "5d": [np.asarray([0.10, 0.02])],
+                        "10d": [np.asarray([0.12, 0.03])],
+                        "20d": [np.asarray([0.15, 0.04])],
+                    },
+                    "test": {"5d": [np.asarray([0.09, 0.01])], "10d": [], "20d": []},
+                },
             }
         }
         shared_stats = {
@@ -174,6 +183,11 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
                 "success": True,
                 "industry_code_map": {},
                 "config": {},
+                "future_return_diagnostics": {
+                    "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 4}},
+                    "val": {"5d": {"future_return_mean": 0.06, "future_return_count": 2}},
+                    "test": {"5d": {"future_return_mean": 0.05, "future_return_count": 2}},
+                },
             }
         }
         return shared_parts, shared_stats
@@ -202,8 +216,10 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     assert manifest["sample_time_decay_enabled"] is True
     assert manifest["market_state_weight_enabled"] is True
     assert manifest["training_parameter_snapshot"]["sample_time_decay_half_life_days"] == 84
+    assert manifest["future_return_diagnostics_by_trader"]["stable"]["val"]["5d"]["future_return_count"] == 1
 
     model_path = Path(str(manifest["models"][0]["model_path"]))
     payload = pickle.loads(model_path.read_bytes())
     assert payload["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
     assert payload["dataset_weight_summary"]["split_summary"]["train"]["groups"] == 2
+    assert payload["future_return_diagnostics"]["val"]["5d"]["future_return_count"] == 1

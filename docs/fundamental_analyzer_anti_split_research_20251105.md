@@ -9,12 +9,12 @@
 > 退役说明（2026-03-31）：
 > - 本文档属于旧研究阶段留痕；
 > - 不代表当前正式 `RL` 或正式选股主链；
-> - 若你正在查“当前正式基本面边界”，请优先看 `fix-fundamental.md`、`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`；
+> - 若你正在查“当前正式基本面边界”，请优先看 `docs/architecture/FUNDAMENTAL_BOUNDARY_ARCHIVE.md`、`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`；
 > - 当前结论：正式 `RL` 主链不通过 `FundamentalAnalyzer` 默认接入基本面。
 
 - 当前状态
   - 本文档已退役，仅保留为历史文件名占位，避免旧链接失效后误判为文件丢失。
 - 推荐入口
-  - `fix-fundamental.md`
+  - `docs/architecture/FUNDAMENTAL_BOUNDARY_ARCHIVE.md`
   - `README.md`
   - `docs/architecture/PROJECT_CONTRACTS.md`

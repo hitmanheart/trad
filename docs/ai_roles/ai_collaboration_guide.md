@@ -3,7 +3,7 @@
 > 历史说明（2026-03-31）：
 > - 本文档偏系统能力总览，不等于当前正式训练/选股主链说明；
 > - 若涉及正式 `RL` 训练入口、observation 版本、基本面正式边界，请优先看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`；
-> - 若只是想追旧基本面历史残留壳的收口过程，可补看 `fix-fundamental.md`，但不要把它当正式主导航；
+> - 若只是想追旧基本面历史残留壳的收口过程，可补看 `docs/architecture/FUNDAMENTAL_BOUNDARY_ARCHIVE.md`，但不要把它当正式主导航；
 > - 若本文与正式契约冲突，以正式契约为准。
 
 ## 结论小结

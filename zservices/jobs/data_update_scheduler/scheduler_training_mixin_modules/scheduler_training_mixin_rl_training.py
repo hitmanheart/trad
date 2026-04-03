@@ -299,6 +299,43 @@ def _execute_training_schedule_runner_task(self, task: DataUpdateTask, trace_id:
             "completed_trader_count": int(len(completed_traders)),
             "sector_env_calibration_preflight": dict(sector_snapshot),
         }
+        try:
+            from zservices.review.cloud_review_auto_service import run_cloud_review_auto_if_source_fresh
+
+            source_signature = "|".join(
+                [
+                    str(requested_as_of_date or ""),
+                    str(batch_payload.get("batch_id") or stdout_json.get("batch_id") or ""),
+                    ",".join(completed_traders),
+                ]
+            )
+            training_post_eval = run_cloud_review_auto_if_source_fresh(
+                as_of_date=requested_as_of_date or None,
+                review_scene="training_post_eval",
+                producer_task_type="training_post_eval",
+                source_signature=source_signature,
+                source_meta={
+                    "batch_id": str(batch_payload.get("batch_id") or stdout_json.get("batch_id") or ""),
+                    "result_path": result_path,
+                    "completed_traders": list(completed_traders),
+                    "trigger_source": "training_schedule_runner",
+                },
+            )
+            task.metadata["cloud_review_training_post_eval"] = {
+                "generated": str(training_post_eval.get("status") or "") in {
+                    "ok",
+                    "invalid_cloud_review_response",
+                    "provider_request_failed",
+                    "provider_response_parse_failed",
+                    "missing_required_inputs",
+                    "duplicate_source_skipped",
+                },
+                "status": str(training_post_eval.get("status") or ""),
+                "review_scene": str(training_post_eval.get("review_scene") or ""),
+            }
+        except Exception as cloud_exc:  # pragma: no cover
+            logger.warning("[%s] training_post_eval cloud_review_auto 生成失败（不阻断主链）: %s", trace_id, cloud_exc, exc_info=True)
+            task.metadata["cloud_review_training_post_eval"] = {"generated": False, "error": str(cloud_exc)}
         logger.info("[%s] 训练计划执行器已完成统一批次 [completed=%s]", trace_id, len(completed_traders))
         return True
     except Exception as e:  # pragma: no cover - 防御性兜底

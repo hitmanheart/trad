@@ -37,6 +37,8 @@ from share.utils.stock_selection_supervised_features import (
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from zservices.trading.stock_selection_service import filter_universe_tradable_as_of_snapshot
 
+_R1_FUTURE_RETURN_HORIZONS = (5, 10, 20)
+
 
 def _yyyymmdd_to_iso(yyyymmdd: str) -> str:
     s = str(yyyymmdd).strip().replace("-", "")
@@ -240,6 +242,7 @@ class _SymbolState:
 
 
 def _new_symbol_state(*, lookahead_days: int) -> _SymbolState:
+    future_diag_lookahead = max(int(lookahead_days), 1 + max(_R1_FUTURE_RETURN_HORIZONS))
     return _SymbolState(
         prev_close=None,
         close_hist=deque(maxlen=61),
@@ -256,10 +259,10 @@ def _new_symbol_state(*, lookahead_days: int) -> _SymbolState:
         ret_sum_20=0.0,
         ret_sq_sum_20=0.0,
         tr_sum_20=0.0,
-        open_hist=deque(maxlen=max(1, int(lookahead_days))),
-        high_hist=deque(maxlen=max(1, int(lookahead_days))),
-        low_hist=deque(maxlen=max(1, int(lookahead_days))),
-        pending=deque(maxlen=max(1, int(lookahead_days))),
+        open_hist=deque(maxlen=max(1, int(future_diag_lookahead))),
+        high_hist=deque(maxlen=max(1, int(future_diag_lookahead))),
+        low_hist=deque(maxlen=max(1, int(future_diag_lookahead))),
+        pending=deque(maxlen=max(1, int(future_diag_lookahead))),
     )
 
 
@@ -627,6 +630,13 @@ def _init_ranker_dataset_stats(
         "splits": {"train": 0, "val": 0, "test": 0},
         "dropped_groups": {"purged": 0, "unknown_split": 0, "too_small": 0, "max_groups": 0},
         "dropped_rows": {"not_tradable": 0, "missing_features": 0, "missing_label": 0},
+        "_future_return_diag_acc": {
+            split: {
+                f"{int(h)}d": {"future_return_sum": 0.0, "future_return_count": 0}
+                for h in _R1_FUTURE_RETURN_HORIZONS
+            }
+            for split in ("train", "val", "test")
+        },
         "config": {
             "label_version": str(cfg.label_version),
             "label_family": str(getattr(cfg, "label_family", "raw_return_v1")),
@@ -651,6 +661,82 @@ def _init_ranker_dataset_stats(
             "embargo_trading_days": int(cfg.embargo_trading_days),
         },
     }
+
+
+def _calc_r1_future_returns_from_open_hist(
+    *,
+    open_hist: deque[float] | list[float],
+    entry_delay_days: int,
+    commission: float,
+    slippage: float,
+) -> dict[int, float]:
+    out: dict[int, float] = {}
+    hist = list(open_hist or [])
+    for horizon in _R1_FUTURE_RETURN_HORIZONS:
+        lookahead = int(entry_delay_days) + int(horizon)
+        if len(hist) < lookahead:
+            out[int(horizon)] = float("nan")
+            continue
+        try:
+            open_entry = float(hist[-lookahead])
+            open_exit = float(hist[-1])
+        except Exception:
+            out[int(horizon)] = float("nan")
+            continue
+        y = _calc_open_to_open_label(
+            open_entry=open_entry,
+            open_exit=open_exit,
+            commission=float(commission),
+            slippage=float(slippage),
+        )
+        out[int(horizon)] = float(y) if y is not None and math.isfinite(float(y)) else float("nan")
+    return out
+
+
+def _update_future_return_diag_acc(
+    *,
+    stats: dict[str, Any],
+    split: str,
+    future_returns_by_horizon: dict[int, list[float]],
+) -> None:
+    root = stats.get("_future_return_diag_acc") if isinstance(stats, dict) else None
+    split_node = root.get(str(split)) if isinstance(root, dict) else None
+    if not isinstance(split_node, dict):
+        return
+    for horizon in _R1_FUTURE_RETURN_HORIZONS:
+        values = future_returns_by_horizon.get(int(horizon)) or []
+        valid = [float(v) for v in values if math.isfinite(float(v))]
+        if not valid:
+            continue
+        node = split_node.get(f"{int(horizon)}d")
+        if not isinstance(node, dict):
+            continue
+        node["future_return_sum"] = float(node.get("future_return_sum") or 0.0) + float(sum(valid))
+        node["future_return_count"] = int(node.get("future_return_count") or 0) + int(len(valid))
+
+
+def _finalize_future_return_diag_stats(stats: dict[str, Any]) -> dict[str, Any]:
+    root = stats.pop("_future_return_diag_acc", None) if isinstance(stats, dict) else None
+    out: dict[str, Any] = {}
+    if not isinstance(root, dict):
+        stats["future_return_diagnostics"] = out
+        return stats
+    for split, split_node in root.items():
+        if not isinstance(split_node, dict):
+            continue
+        split_out: dict[str, Any] = {}
+        for horizon_key, node in split_node.items():
+            if not isinstance(node, dict):
+                continue
+            count = int(node.get("future_return_count") or 0)
+            total = float(node.get("future_return_sum") or 0.0)
+            split_out[str(horizon_key)] = {
+                "future_return_mean": (float(total / count) if count > 0 else None),
+                "future_return_count": int(count),
+            }
+        out[str(split)] = split_out
+    stats["future_return_diagnostics"] = out
+    return stats
 
 
 def build_ssot_ranker_datasets_shared_scan(
@@ -766,6 +852,11 @@ def build_ssot_ranker_datasets_shared_scan(
             "parts_y": {"train": [], "val": [], "test": []},
             "group_sizes": {"train": [], "val": [], "test": []},
             "group_as_of_dates": {"train": [], "val": [], "test": []},
+            "future_return_parts": {
+                "train": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
+                "val": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
+                "test": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
+            },
         }
 
     feat_ver = feature_set_version_ref
@@ -971,6 +1062,10 @@ def build_ssot_ranker_datasets_shared_scan(
         group_rows_by_trader = {tt: [] for tt in req_by_trader}
         group_y_float_by_trader = {tt: [] for tt in req_by_trader}
         group_symbols_by_trader = {tt: [] for tt in req_by_trader}
+        group_future_returns_by_trader = {
+            tt: {int(h): [] for h in _R1_FUTURE_RETURN_HORIZONS}
+            for tt in req_by_trader
+        }
 
         for row in df_day.itertuples(index=False):
             try:
@@ -1031,6 +1126,12 @@ def build_ssot_ranker_datasets_shared_scan(
                 highs = [float(x) for x in list(st.high_hist)[-lookahead:]]
                 lows = [float(x) for x in list(st.low_hist)[-lookahead:]]
                 label_family = str(getattr(cfg, "label_family", "raw_return_v1") or "raw_return_v1")
+                future_returns = _calc_r1_future_returns_from_open_hist(
+                    open_hist=st.open_hist,
+                    entry_delay_days=int(cfg.entry_delay_days),
+                    commission=float(cfg.commission),
+                    slippage=float(cfg.slippage),
+                )
                 if label_family in {"raw_return_v1", "open_open_return_v1"} and bool(getattr(cfg, "risk_adjusted_label", False)):
                     y = _calc_open_to_open_label(
                         open_entry=open_entry,
@@ -1075,6 +1176,10 @@ def build_ssot_ranker_datasets_shared_scan(
                     group_rows_by_trader[tt].append(dict(pending.feats))
                     group_y_float_by_trader[tt].append(float(y))
                     group_symbols_by_trader[tt].append(str(sym))
+                    for horizon in _R1_FUTURE_RETURN_HORIZONS:
+                        group_future_returns_by_trader[tt][int(horizon)].append(
+                            float(future_returns.get(int(horizon), float("nan")))
+                        )
 
             if math.isfinite(c) and c > 0.0:
                 if st.prev_close is not None and float(st.prev_close) > 0.0:
@@ -1198,6 +1303,7 @@ def build_ssot_ranker_datasets_shared_scan(
             group_rows = group_rows_by_trader[tt]
             group_y_float = group_y_float_by_trader[tt]
             group_symbols = group_symbols_by_trader[tt]
+            group_future_returns = group_future_returns_by_trader[tt]
             if len(group_rows) < 2:
                 stats["dropped_groups"]["too_small"] = int(stats["dropped_groups"]["too_small"]) + 1
                 continue
@@ -1223,9 +1329,22 @@ def build_ssot_ranker_datasets_shared_scan(
             parts_by_trader[tt]["parts_y"][split].append(y2)
             parts_by_trader[tt]["group_sizes"][split].append(int(X2.shape[0]))
             parts_by_trader[tt]["group_as_of_dates"][split].append(str(emit_date))
+            for horizon in _R1_FUTURE_RETURN_HORIZONS:
+                vals = group_future_returns.get(int(horizon)) or []
+                parts_by_trader[tt]["future_return_parts"][split][f"{int(horizon)}d"].append(
+                    np.asarray([float(v) for v in vals], dtype=float)
+                )
+            _update_future_return_diag_acc(
+                stats=stats,
+                split=str(split),
+                future_returns_by_horizon=group_future_returns,
+            )
             stats["splits"][split] = int(stats["splits"][split]) + 1
             groups_emitted_total += 1
 
+    for tt, stats in list(stats_by_trader.items()):
+        if isinstance(stats, dict):
+            stats_by_trader[tt] = _finalize_future_return_diag_stats(stats)
     return parts_by_trader, stats_by_trader
 
 
@@ -1266,37 +1385,13 @@ def iter_ssot_cross_section_ranker_groups(
     purge2 = _build_purge_set(calendar_iso=calendar_iso, boundary_month=int(cfg.test_month_start), embargo_trading_days=int(cfg.embargo_trading_days))
     purge_set = set(purge1) | set(purge2)
 
-    stats: dict[str, Any] = {
-        "success": True,
-        "error": "",
-        "daily_snapshot_dir": str(daily_dir).replace("\\", "/"),
-        "snapshot_days": int(len(paths)),
-        "lookahead_trading_days": int(lookahead),
-        "purge_set_days": int(len(purge_set)),
-        "splits": {"train": 0, "val": 0, "test": 0},
-        "dropped_groups": {"purged": 0, "unknown_split": 0, "too_small": 0, "max_groups": 0},
-        "dropped_rows": {"not_tradable": 0, "missing_features": 0, "missing_label": 0},
-        "config": {
-            "label_version": str(cfg.label_version),
-            "label_family": str(getattr(cfg, "label_family", "raw_return_v1")),
-            "entry_delay_days": int(cfg.entry_delay_days),
-            "horizon_days": int(cfg.horizon_days),
-            "commission": float(cfg.commission),
-            "slippage": float(cfg.slippage),
-            "risk_adjusted_label": bool(getattr(cfg, "risk_adjusted_label", False)),
-            "risk_adjusted_epsilon": float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005),
-            "industry_neutral_label": bool(getattr(cfg, "industry_neutral_label", False)),
-            "tail_risk_threshold": float(getattr(cfg, "tail_risk_threshold", 0.08) or 0.08),
-            "feature_set_version": str(getattr(cfg, "feature_set_version", STOCK_SELECTION_LGBM_FEATURE_SET_VERSION)),
-            "feature_cols": list(cfg.feature_cols),
-            "train_months": [int(cfg.train_month_start), int(cfg.train_month_end)],
-            "val_months": [int(cfg.val_month_start), int(cfg.val_month_end)],
-            "test_months": [int(cfg.test_month_start), int(cfg.test_month_end)],
-            "start_yyyymmdd": str(cfg.start_yyyymmdd),
-            "end_yyyymmdd": str(cfg.end_yyyymmdd),
-            "embargo_trading_days": int(cfg.embargo_trading_days),
-        },
-    }
+    stats: dict[str, Any] = _init_ranker_dataset_stats(
+        cfg=cfg,
+        daily_dir=daily_dir,
+        snapshot_days=len(paths),
+        lookahead=lookahead,
+        purge_set_days=len(purge_set),
+    )
 
     if not paths:
         stats["success"] = False
@@ -1538,6 +1633,7 @@ def iter_ssot_cross_section_ranker_groups(
             group_rows: list[dict[str, Any]] = []
             group_y_float: list[float] = []
             group_symbols: list[str] = []
+            group_future_returns: dict[int, list[float]] = {int(h): [] for h in _R1_FUTURE_RETURN_HORIZONS}
 
             # Iterate symbols in this day snapshot (facts-only; no external calls).
             for row in df_day.itertuples(index=False):
@@ -1642,9 +1738,19 @@ def iter_ssot_cross_section_ranker_groups(
                     elif pending.feats is None:
                         stats["dropped_rows"]["missing_features"] = int(stats["dropped_rows"]["missing_features"]) + 1
                     else:
+                        future_returns = _calc_r1_future_returns_from_open_hist(
+                            open_hist=st.open_hist,
+                            entry_delay_days=int(cfg.entry_delay_days),
+                            commission=float(cfg.commission),
+                            slippage=float(cfg.slippage),
+                        )
                         group_rows.append(dict(pending.feats))
                         group_y_float.append(float(y))
                         group_symbols.append(str(sym))
+                        for horizon in _R1_FUTURE_RETURN_HORIZONS:
+                            group_future_returns[int(horizon)].append(
+                                float(future_returns.get(int(horizon), float("nan")))
+                            )
 
                 # --- update rolling state for features (uses info up to today) ---
                 if math.isfinite(c) and c > 0.0:
@@ -1799,6 +1905,11 @@ def iter_ssot_cross_section_ranker_groups(
             y2 = np.asarray([int(x) for x in y_int], dtype=int)
 
             stats["splits"][split] = int(stats["splits"][split]) + 1
+            _update_future_return_diag_acc(
+                stats=stats,
+                split=str(split),
+                future_returns_by_horizon=group_future_returns,
+            )
             groups_emitted += 1
             if max_groups is not None and int(max_groups) > 0 and groups_emitted > int(max_groups):
                 stats["dropped_groups"]["max_groups"] = int(stats["dropped_groups"]["max_groups"]) + 1
@@ -1812,7 +1923,7 @@ def iter_ssot_cross_section_ranker_groups(
                 "symbols": list(group_symbols),
             }
 
-    return _iter(), stats
+    return _iter(), _finalize_future_return_diag_stats(stats)
 
 
 def calc_feature_non_nan_ratio_by_col(*, X: np.ndarray, feature_cols: tuple[str, ...]) -> dict[str, float]:

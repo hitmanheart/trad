@@ -7,6 +7,7 @@ from tools.run_rl_training_from_schedule import (
     _apply_style_divergence_manifest_metadata,
     _build_behavior_profile_from_style_metrics,
     _build_behavior_profile_summary_line,
+    _build_training_preflight_summary,
     _build_style_divergence_report,
     _build_parallel_child_command,
     _role_contract_fields_for_trader,
@@ -96,6 +97,31 @@ def test_build_trader_plan_context_builds_two_formal_repeats() -> None:
     assert repeat_plan[1]["repeat_selection_mode"] == "same_pool"
 
 
+def test_build_training_preflight_summary_uses_market_env_status_ready_when_ready_flag_absent() -> None:
+    out = _build_training_preflight_summary(
+        {
+            "index_daily": {
+                "status": "ready",
+                "calendar_gap_days_vs_as_of_date": 1,
+            },
+            "market_env_cache_targets": {
+                "index_symbols": ["000001.SH"],
+                "lookback_days": 120,
+            },
+            "market_env_daily_facts": {
+                "status": "ready",
+                "success": True,
+                "source": "existing_cache",
+            },
+        }
+    )
+
+    assert out["index_daily_status"] == "ready"
+    assert out["market_env_ready"] is True
+    assert out["market_env_status"] == "ready"
+    assert out["market_env_effective_source"] == "existing_cache"
+
+
 def test_main_parallel_parent_only_writes_active_task_on_start(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 
@@ -127,6 +153,26 @@ def test_main_parallel_parent_only_writes_active_task_on_start(monkeypatch, tmp_
     )
     monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
     monkeypatch.setattr(mod, "_acquire_trader_locks", lambda **kwargs: ([], {}, None))
+    monkeypatch.setattr(
+        mod,
+        "_collect_local_index_daily_coverage",
+        lambda **kwargs: {
+            "dataset_dir": "trad_data/unified/raw/index/daily",
+            "exists": True,
+            "snapshot_file_count": 3,
+            "oldest_trade_date": "20260320",
+            "latest_trade_date": "20260322",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {
+            "ready": True,
+            "status": "ready",
+            "effective_source": "cache_hit",
+        },
+    )
 
     def _fake_run_trader_batches(**kwargs):
         assert kwargs.get("progress_callback") is None
@@ -156,6 +202,8 @@ def test_main_parallel_parent_only_writes_active_task_on_start(monkeypatch, tmp_
             "stable,trend",
             "--max-parallel-traders",
             "2",
+            "--as-of-date",
+            "2026-03-22",
         ],
     )
 
@@ -168,6 +216,11 @@ def test_main_parallel_parent_only_writes_active_task_on_start(monkeypatch, tmp_
     assert payload["progress_pct"] == 0.0
     assert payload["eta_seconds"] is None
     assert payload["targets"] == ["stable", "trend"]
+    detail = dict(payload.get("last_event_detail") or {})
+    summary = dict(detail.get("training_preflight_summary") or {})
+    assert summary["index_daily_status"] == "ready"
+    assert summary["market_env_ready"] is True
+    assert summary["market_env_effective_source"] == "cache_hit"
     assert len(removes) == 1
 
 
@@ -283,6 +336,88 @@ def test_main_inner_child_run_writes_finished_at_utc(monkeypatch, tmp_path, caps
     assert payload["status"] == "finished"
     assert isinstance(payload.get("finished_at_utc"), str)
     assert payload["finished_at_utc"].endswith("Z")
+
+
+def test_main_inner_child_run_records_training_preflight(monkeypatch, tmp_path, capsys) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        (
+            '{"stable":{"window_days":365,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500,"market_env_index_symbol":"399006.SZ",'
+            '"market_env_lookback_days":160}}\n'
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
+    monkeypatch.setattr(
+        mod,
+        "_collect_local_index_daily_coverage",
+        lambda **kwargs: {
+            "dataset_dir": "trad_data/unified/raw/index/daily",
+            "exists": True,
+            "snapshot_file_count": 4,
+            "oldest_trade_date": "20260318",
+            "latest_trade_date": "20260322",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {
+            "ready": True,
+            "status": "ready",
+            "effective_source": "reused_cache",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "run_scheduled_trader_rl_training_job",
+        lambda **kwargs: {
+            "success": True,
+            "run_id": "rl_stable_test_preflight",
+            "manifest_path": "runtime_data/training_runs/rl_stable_test_preflight/manifest.json",
+            "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
+            "evidence_gate": {"passed": True},
+            "promotion_decision": {"decision": "keep_incumbent"},
+        },
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "stable",
+            "--max-parallel-traders",
+            "1",
+            "--inner-child-run",
+            "--as-of-date",
+            "2026-03-22",
+        ],
+    )
+
+    assert mod.main() == 0
+    capsys.readouterr()
+
+    batch_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
+    batch_files = sorted(batch_dir.glob("*.json"))
+    assert len(batch_files) == 1
+    payload = json.loads(batch_files[0].read_text(encoding="utf-8"))
+    training_preflight = dict(payload.get("training_preflight") or {})
+    assert training_preflight["facts_only"] is True
+    assert training_preflight["index_daily"]["status"] == "ready"
+    assert training_preflight["market_env_daily_facts"]["ready"] is True
+    assert training_preflight["market_env_cache_targets"]["index_symbols"] == ["399006.SZ"]
+    assert training_preflight["market_env_cache_targets"]["lookback_days"] == 160
+    summary = dict(training_preflight.get("summary") or {})
+    assert summary["market_env_ready"] is True
+    assert summary["market_env_effective_source"] == "reused_cache"
 
 
 def test_main_blocks_tmp_diagnostic_schedule_without_allow_flag(monkeypatch, tmp_path, capsys) -> None:

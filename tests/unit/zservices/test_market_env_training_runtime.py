@@ -215,6 +215,96 @@ def test_ensure_active_market_env_daily_facts_ready_refreshes_missing_pointer(tm
     assert facts_last.exists()
 
 
+def test_ensure_active_market_env_daily_facts_ready_keeps_attention_when_refresh_disabled(monkeypatch) -> None:
+    from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
+
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.resolve_active_market_env_model_context",
+        lambda: {
+            "status": "ready",
+            "model_version_id": "market_env_v_test",
+            "model_path": "models/registry/models/market_env_v_test.pkl",
+            "model_feature_profile": "index_core_v2",
+            "model_feature_count": 12,
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.load_market_env_daily_facts_frame",
+        lambda **kwargs: (
+            pd.DataFrame(),
+            {"status": "missing_pointer"},
+        ),
+    )
+
+    diag = ensure_active_market_env_daily_facts_ready(
+        index_symbols=["000300.SH"],
+        as_of_date="2026-04-03",
+        lookback_days=120,
+        allow_refresh=False,
+    )
+
+    assert diag["status"] == "attention"
+    assert diag["success"] is False
+    assert diag["source"] == "cache_not_ready_and_refresh_disabled"
+
+
+def test_refresh_market_env_daily_facts_marks_attention_when_output_lags_target_date(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    import zservices.market_env.daily_facts_runtime as mod
+
+    class _FakeService:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def load_model(self, *args, **kwargs) -> bool:
+            return True
+
+    monkeypatch.setattr(
+        "zservices.market_env.market_env_judge_service.MarketEnvJudgeService",
+        _FakeService,
+    )
+    monkeypatch.setattr(mod, "_load_pointer_payload", lambda: {})
+    monkeypatch.setattr(
+        mod,
+        "_load_index_daily_csv",
+        lambda symbol, as_of_date=None: pd.DataFrame(
+            {
+                "date": ["2026-04-01", "2026-04-02", "2026-04-03"],
+                "close": [1.0, 1.1, 1.2],
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        mod,
+        "build_market_env_daily_facts_frame",
+        lambda **kwargs: pd.DataFrame(
+            {
+                "trade_date": ["2026-04-01", "2026-04-02"],
+                "market_environment": ["bull", "bull"],
+            }
+        ),
+    )
+
+    out = mod.refresh_market_env_daily_facts_for_model(
+        model_version_id="market_env_v_test",
+        model_path="models/registry/models/market_env_v_test.pkl",
+        index_symbols=["000001.SH"],
+        as_of_date="2026-04-03",
+        lookback_days=120,
+        model_feature_profile="index_core_v2",
+        model_feature_count=12,
+    )
+
+    assert out["status"] == "attention"
+    assert out["success"] is False
+    file_node = dict((out.get("files_by_index_symbol") or {}).get("000001.SH") or {})
+    assert file_node["status"] == "attention"
+    assert file_node["coverage_ready"] is False
+    assert file_node["trade_date_max"] == "2026-04-02"
+    assert file_node["target_trade_date_max"] == "2026-04-03"
+
+
 def test_refresh_market_env_daily_facts_rebuilds_when_existing_csv_missing_model_features(tmp_path: Path, monkeypatch) -> None:
     repo_root = Path(__file__).resolve().parents[3]
     src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"

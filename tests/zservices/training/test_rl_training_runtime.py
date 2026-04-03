@@ -23,6 +23,7 @@ from zservices.training.rl_training_runtime import (
     _acquire_runtime_process_lock_with_retry,
     _build_bootstrap_incumbent_registry_lock_path,
     _build_market_env_preflight_summary,
+    _reconcile_market_env_preflight_effective_state,
     _normalize_reward_mode,
     _resolve_vector_env_runtime_config,
     _assert_env_matches_observation_contract,
@@ -332,7 +333,12 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
         "selection_and_data_prep_total",
         "warm_start_total",
         "stage1_learn",
+        "stage1_progress_write",
+        "stage2_env_build",
+        "stage2_contract_checks",
+        "stage2_set_env",
         "stage2_learn",
+        "stage2_progress_write",
         "eval_total",
         "artifact_save",
         "learning_fields_shadow",
@@ -433,6 +439,98 @@ def test_rl_training_runtime_records_dummy_vector_env_manifest(tmp_path: Path) -
     assert int(((stage_breakdown.get("stage1") or {}).get("num_envs")) or 0) == 2
     assert str(((stage_breakdown.get("stage2") or {}).get("env_class")) or "") == "DummyVecEnv"
     assert int(((stage_breakdown.get("stage2") or {}).get("num_envs")) or 0) == 2
+
+
+def test_reconcile_market_env_preflight_effective_state_marks_runtime_recompute_ready() -> None:
+    out = _reconcile_market_env_preflight_effective_state(
+        preflight={
+            "ready": False,
+            "status": "range_not_covered_end",
+            "reason": "range_not_covered_end",
+            "required_range_start": "2023-08-07",
+            "required_range_end": "2026-04-03",
+        },
+        frame_diag={
+            "cache_source": "recomputed_runtime",
+            "feature_trade_date_min": "2023-08-07",
+            "feature_trade_date_max": "2026-04-03",
+        },
+    )
+
+    assert out["cache_ready"] is False
+    assert out["cache_status"] == "range_not_covered_end"
+    assert out["effective_source"] == "recomputed_runtime"
+    assert out["effective_ready"] is True
+    assert out["effective_status"] == "ready"
+
+
+def test_seat_portfolio_env_reuses_market_state_cache_within_same_step(monkeypatch) -> None:
+    import numpy as np
+    from strategies.ai_traders import trader_stable as trader_stable_mod
+
+    dates = pd.date_range("2025-01-01", periods=80, freq="D")
+    close = np.full(len(dates), 10.0)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+
+    call_counter = {"count": 0}
+    original_get_state = trader_stable_mod.TradingEnv._get_state
+
+    def _wrapped_get_state(self, *args, **kwargs):
+        call_counter["count"] += 1
+        return original_get_state(self, *args, **kwargs)
+
+    monkeypatch.setattr(trader_stable_mod.TradingEnv, "_get_state", _wrapped_get_state)
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+    )
+
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env._clear_runtime_observation_caches()
+    call_counter["count"] = 0
+
+    env._build_state()
+    env._build_state()
+    assert call_counter["count"] == 1
+
+    env._current_step = 1
+    env._build_state()
+    assert call_counter["count"] == 2
 
 
 def test_rl_training_runtime_manifest_records_sector_env_calibration_snapshot(tmp_path: Path, monkeypatch) -> None:

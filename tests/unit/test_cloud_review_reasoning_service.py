@@ -85,3 +85,99 @@ def test_materialize_cloud_review_reasoning_fail_closed_on_invalid_breakdown(tmp
     assert "attribution_breakdown_sum_not_1:0.900000" in result["validation"]["issues"]
     assert "guard_grade_invalid:Z" in result["validation"]["issues"]
     assert "read_only_must_be_true" in result["validation"]["issues"]
+
+
+def test_materialize_cloud_review_reasoning_accepts_realistic_synonym_fields(tmp_path: Path) -> None:
+    output_root = tmp_path / "runtime_data" / "test"
+    payload_json = output_root / "review" / "cloud_review_payload_last.json"
+    response_json = tmp_path / "tmp" / "cloud_review_response.json"
+    _write_json(payload_json, {"as_of_date": "2026-03-28", "read_only": True})
+    _write_json(
+        response_json,
+        {
+            "primary_cause": {
+                "summary": "最主要问题是没有形成有效订单",
+                "evidence_refs": ["review_case_pack"],
+            },
+            "attribution_breakdown": [
+                {"factor": "有效信号不足", "weight": 0.6, "detail": "主因"},
+                {"title": "治理证据不足", "weight": 0.4, "summary": "次因"},
+            ],
+            "guard_grade": "A",
+            "read_only": True,
+            "recommendations": {
+                "D_next_step_minimal_actionable_optimization": [
+                    {"recommended": "先补 paper 验证"},
+                    {"alternative": "再做回放核对"},
+                ]
+            },
+            "missing_facts": [{"point": "缺少更多 real case"}],
+        },
+    )
+
+    result = materialize_cloud_review_reasoning(
+        response_json_path=response_json,
+        payload_json_path=payload_json,
+        output_root=output_root,
+        write=True,
+    )
+
+    assert result["status"] == "ok"
+    assert result["primary_cause"]["code"] == "primary_cause"
+    assert result["attribution_breakdown"][0]["code"] == "factor_1"
+    assert result["attribution_breakdown"][1]["code"] == "factor_2"
+    assert result["recommendations"] == ["先补 paper 验证", "再做回放核对"]
+    assert result["missing_facts"] == ["缺少更多 real case"]
+
+
+def test_materialize_cloud_review_reasoning_persists_scene_fields_and_scene_last_pointer(tmp_path: Path) -> None:
+    output_root = tmp_path / "runtime_data" / "test"
+    payload_json = output_root / "review" / "cloud_review_payload_last.json"
+    response_json = tmp_path / "tmp" / "cloud_review_response.json"
+    _write_json(
+        payload_json,
+        {
+            "as_of_date": "2026-03-28",
+            "read_only": True,
+            "review_scene": "paper_trading_window",
+            "scene_label": "纸面交易窗口复盘",
+            "evidence_level": "paper",
+            "window_type": "rolling_window",
+            "window_start": "2026-03-01",
+            "window_end": "2026-03-28",
+            "producer_task_type": "paper_trading_window",
+            "scene_context": {"paper_status": "ok"},
+            "model_context": {"latest_training_by_trader": []},
+        },
+    )
+    _write_json(
+        response_json,
+        {
+            "primary_cause": {"code": "paper_edge_unproven", "summary": "纸面窗口优势还没稳定", "evidence_refs": ["review_case_pack"]},
+            "attribution_breakdown": [{"code": "paper_edge_unproven", "weight": 1.0, "summary": "主因"}],
+            "guard_grade": "B",
+            "read_only": True,
+            "recommendations": ["继续观察一段纸面窗口"],
+            "missing_facts": [],
+        },
+    )
+
+    result = materialize_cloud_review_reasoning(
+        response_json_path=response_json,
+        payload_json_path=payload_json,
+        output_root=output_root,
+        write=True,
+    )
+
+    scene_last_path = output_root / "review" / "cloud_review_scene_last" / "paper_trading_window.json"
+    scene_hist_dir = output_root / "review" / "cloud_review_scene_history" / "paper_trading_window"
+    assert result["status"] == "ok"
+    assert result["review_scene"] == "paper_trading_window"
+    assert result["scene_label"] == "纸面交易窗口复盘"
+    assert result["evidence_level"] == "paper"
+    assert result["window_end"] == "2026-03-28"
+    assert result["scene_context"]["paper_status"] == "ok"
+    assert scene_last_path.exists()
+    assert len(list(scene_hist_dir.glob("*.json"))) == 1
+    scene_last = json.loads(scene_last_path.read_text(encoding="utf-8"))
+    assert scene_last["review_scene"] == "paper_trading_window"

@@ -17,6 +17,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from zservices.preflight.cloud_review_payload_service import describe_cloud_review_scene
 from zservices.trading.promotion_evidence_service import OUT_LAST, describe_execution_sanity_scope_caption, humanize_rejection_reason_category
 from zservices.governance.manual_review_item_ids import (
     paper_auto_evolution_item_id,
@@ -156,8 +157,16 @@ def _build_review_cognitive_summary(
             else list(quality_summary.get("source_lane_priority_order") or [])
         ),
         "cloud_guard_grade": str(cloud_review.get("guard_grade") or "") if isinstance(cloud_review, dict) else "",
+        "cloud_review_scene": str(cloud_review.get("review_scene") or "") if isinstance(cloud_review, dict) else "",
+        "cloud_evidence_level": str(cloud_review.get("evidence_level") or "") if isinstance(cloud_review, dict) else "",
+        "cloud_window_end": str(cloud_review.get("window_end") or "") if isinstance(cloud_review, dict) else "",
         "cloud_primary_cause_code": str(primary_cause.get("code") or ""),
         "cloud_primary_cause_summary": str(primary_cause.get("summary") or ""),
+        "cloud_attribution_breakdown": (
+            list(cloud_review.get("attribution_breakdown") or [])[:3]
+            if isinstance(cloud_review, dict) and isinstance(cloud_review.get("attribution_breakdown"), list)
+            else []
+        ),
         "cloud_recommendations": (
             [str(x) for x in (cloud_review.get("recommendations") or []) if str(x)][:3]
             if isinstance(cloud_review, dict)
@@ -203,6 +212,21 @@ def _build_cognitive_lane_priority_line(priority_order: list[str]) -> str:
     return "- 经验优先级：正式真实(real) > 纸面验证(paper) > 历史回放(backfill/replay，研究候选)"
 
 
+def _humanize_cloud_review_scene(scene: str) -> str:
+    mapping = {
+        "governance_case": "治理案卷复盘",
+        "live_plan_case": "正式计划/执行案卷",
+        "training_post_eval": "训练后复盘",
+        "paper_trading_window": "纸面交易窗口复盘",
+        "live_trading_window": "真实交易窗口复盘",
+    }
+    return mapping.get(str(scene or ""), str(scene or "unknown"))
+
+
+def _describe_cloud_review_scene(scene: str) -> str:
+    return str(describe_cloud_review_scene(scene) or "").strip()
+
+
 def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) -> dict[str, Any]:
     case_bits: list[str] = []
     if str(cognitive_summary.get("as_of_date") or "").strip():
@@ -227,6 +251,15 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
     )
     primary_focus_summary = str(cognitive_summary.get("primary_focus_summary") or "").strip()
     cloud_primary_cause_summary = str(cognitive_summary.get("cloud_primary_cause_summary") or "").strip()
+    cloud_scene = str(cognitive_summary.get("cloud_review_scene") or "").strip()
+    cloud_scene_desc = _describe_cloud_review_scene(cloud_scene)
+    cloud_evidence = str(cognitive_summary.get("cloud_evidence_level") or "").strip()
+    cloud_window_end = str(cognitive_summary.get("cloud_window_end") or "").strip()
+    cloud_attribution_breakdown = (
+        cognitive_summary.get("cloud_attribution_breakdown")
+        if isinstance(cognitive_summary.get("cloud_attribution_breakdown"), list)
+        else []
+    )
 
     blocks: dict[str, Any] = {
         "case_summary_line": "- 案卷摘要：" + "；".join(case_bits) if case_bits else "",
@@ -237,7 +270,28 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         ),
         "hypothesis_line": "- 本地候选原因：" + "、".join([str(x) for x in hypothesis_codes if str(x)]) if any(str(x) for x in hypothesis_codes) else "",
         "primary_focus_line": f"- 当前最该优先修： {primary_focus_summary}" if primary_focus_summary else "",
+        "cloud_scene_line": (
+            "- 云端归因场景："
+            + "；".join(
+                [
+                    f"scene={_humanize_cloud_review_scene(cloud_scene)}" if cloud_scene else "",
+                    f"evidence={cloud_evidence}" if cloud_evidence else "",
+                    f"window_end={cloud_window_end}" if cloud_window_end else "",
+                ]
+            ).strip("；")
+            if cloud_scene or cloud_evidence or cloud_window_end
+            else ""
+        ),
+        "cloud_scene_desc_line": f"- 场景说明：{cloud_scene_desc}" if cloud_scene_desc else "",
         "cloud_primary_cause_line": f"- 云端主因判断： {cloud_primary_cause_summary}" if cloud_primary_cause_summary else "",
+        "cloud_attribution_header": "- 云端关键归因："
+        if any(isinstance(item, dict) for item in cloud_attribution_breakdown[:3])
+        else "",
+        "cloud_attribution_lines": [
+            f"  - {str(item.get('summary') or item.get('code') or '')}｜weight={str(item.get('weight') or '-')}"
+            for item in cloud_attribution_breakdown[:3]
+            if isinstance(item, dict) and str(item.get("summary") or item.get("code") or "").strip()
+        ],
         "cloud_recommendation_header": "- 云端建议（只读）："
         if any(str(item).strip() for item in cloud_recommendations[:3])
         else "",
@@ -782,8 +836,16 @@ class PromotionReviewPage(ZBasePage):
                 st.write(str(display_blocks.get("hypothesis_line") or ""))
             if str(display_blocks.get("primary_focus_line") or "").strip():
                 st.write(str(display_blocks.get("primary_focus_line") or ""))
+            if str(display_blocks.get("cloud_scene_line") or "").strip():
+                st.write(str(display_blocks.get("cloud_scene_line") or ""))
+            if str(display_blocks.get("cloud_scene_desc_line") or "").strip():
+                st.write(str(display_blocks.get("cloud_scene_desc_line") or ""))
             if str(display_blocks.get("cloud_primary_cause_line") or "").strip():
                 st.write(str(display_blocks.get("cloud_primary_cause_line") or ""))
+            if str(display_blocks.get("cloud_attribution_header") or "").strip():
+                st.write(str(display_blocks.get("cloud_attribution_header") or ""))
+                for line in display_blocks.get("cloud_attribution_lines") or []:
+                    st.write(str(line))
             if str(display_blocks.get("cloud_recommendation_header") or "").strip():
                 st.write(str(display_blocks.get("cloud_recommendation_header") or ""))
                 for line in display_blocks.get("cloud_recommendation_lines") or []:

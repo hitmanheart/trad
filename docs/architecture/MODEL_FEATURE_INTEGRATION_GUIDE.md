@@ -40,7 +40,7 @@
   - `docs/architecture/PROJECT_CONTRACTS.md`
   - `docs/architecture/MODEL_VERSION_REGISTRY.md`
   - 本文件
-  - 对应阶段文档（如 `fix-ml-1.md`、`fix-rl-3.md`、`fix-rl-4.md`）
+  - 对应阶段文档（如 `fix-lgbm-2.md`、`docs/architecture/RL_MAINLINE_GUIDE.md`）
 
 - 执行原则
   - 先确认“模型版本和特征纪律”

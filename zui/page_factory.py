@@ -96,6 +96,9 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         self._register_lazy_page(
             "promotion_review", "zui.pages.page_renders", "render_promotion_review"
         )
+        self._register_lazy_page(
+            "cloud_review_settings", "zui.pages.page_renders", "render_cloud_review_settings"
+        )
         logger.info("All pages registered with lazy loading")
 
     def _register_lazy_page(self, page_key: str, module_path: str, func_name: str) -> None:
@@ -278,6 +281,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "backtest_training": {"title": "回测训练", "icon": "🔬", "category": "训练"},
             # 人工介入（只提示是否有待审核的新事件/新报告）
             "manual_review": {"title": "人工审核中心", "icon": "✅", "category": "系统工具"},
+            "cloud_review_settings": {"title": "云端归因设置", "icon": "☁️", "category": "系统工具"},
             # 系统工具
             "system_overview": {"title": "系统概览", "icon": "🖥️", "category": "系统工具"},
             "background_service": {"title": "后台服务", "icon": "⚙️", "category": "系统工具"},

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,22 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _slugify_code(raw: Any, *, fallback: str) -> str:
+    text = str(raw or "").strip().lower()
+    text = re.sub(r"[^a-z0-9]+", "_", text)
+    text = text.strip("_")
+    return text or fallback
+
+
+def _first_non_empty(raw: dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        value = raw.get(key)
+        text = str(value or "").strip()
+        if text:
+            return text
+    return ""
+
+
 def _coerce_breakdown_rows(raw: Any) -> list[dict[str, Any]]:
     if isinstance(raw, list):
         rows = [item for item in raw if isinstance(item, dict)]
@@ -62,8 +79,11 @@ def _normalize_breakdown(raw: Any) -> tuple[list[dict[str, Any]], list[str]]:
     rows = _coerce_breakdown_rows(raw)
     normalized: list[dict[str, Any]] = []
     total = 0.0
-    for item in rows:
-        code = str(item.get("code") or "").strip()
+    for idx, item in enumerate(rows, start=1):
+        summary = _first_non_empty(item, "summary", "factor", "title", "detail", "point")
+        code = _first_non_empty(item, "code")
+        if not code and summary:
+            code = _slugify_code(summary, fallback=f"factor_{idx}")
         if not code:
             issues.append("attribution_breakdown_missing_code")
             continue
@@ -77,7 +97,7 @@ def _normalize_breakdown(raw: Any) -> tuple[list[dict[str, Any]], list[str]]:
             {
                 "code": code,
                 "weight": weight,
-                "summary": str(item.get("summary") or ""),
+                "summary": summary,
             }
         )
     if not normalized:
@@ -91,8 +111,10 @@ def _validate_primary_cause(raw: Any) -> tuple[dict[str, Any], list[str]]:
     issues: list[str] = []
     if not isinstance(raw, dict):
         return {}, ["primary_cause_missing"]
-    code = str(raw.get("code") or "").strip()
-    summary = str(raw.get("summary") or "").strip()
+    summary = _first_non_empty(raw, "summary", "detail", "title")
+    code = _first_non_empty(raw, "code")
+    if not code and summary:
+        code = _slugify_code(summary, fallback="primary_cause")
     if not code:
         issues.append("primary_cause_missing_code")
     if not summary:
@@ -103,6 +125,53 @@ def _validate_primary_cause(raw: Any) -> tuple[dict[str, Any], list[str]]:
         "evidence_refs": [str(x) for x in (raw.get("evidence_refs") or []) if str(x)],
     }
     return normalized, issues
+
+
+def _normalize_string_list(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        out: list[str] = []
+        for item in raw:
+            if isinstance(item, dict):
+                text = _first_non_empty(item, "point", "recommended", "alternative", "lesson", "title", "detail", "summary")
+                if text:
+                    out.append(text)
+                continue
+            text = str(item or "").strip()
+            if text:
+                out.append(text)
+        return out
+    if isinstance(raw, dict):
+        out: list[str] = []
+        for key, value in raw.items():
+            if isinstance(value, list):
+                section_items = _normalize_string_list(value)
+                out.extend(section_items)
+                continue
+            if isinstance(value, dict):
+                text = _first_non_empty(value, "point", "recommended", "alternative", "lesson", "title", "detail", "summary")
+                if text:
+                    out.append(text)
+                continue
+            text = str(value or "").strip()
+            if text:
+                out.append(f"{key}: {text}")
+        return out
+    text = str(raw or "").strip()
+    return [text] if text else []
+
+
+def _scene_last_pointer_path(*, output_root: Path, review_scene: str) -> Path | None:
+    scene = str(review_scene or "").strip()
+    if not scene:
+        return None
+    return output_root / "review" / "cloud_review_scene_last" / f"{scene}.json"
+
+
+def _scene_history_dir_path(*, output_root: Path, review_scene: str) -> Path | None:
+    scene = str(review_scene or "").strip()
+    if not scene:
+        return None
+    return output_root / "review" / "cloud_review_scene_history" / scene
 
 
 def materialize_cloud_review_reasoning(
@@ -140,21 +209,31 @@ def materialize_cloud_review_reasoning(
         validation_issues.append("read_only_must_be_true")
 
     as_of_date = str(response.get("as_of_date") or payload.get("as_of_date") or "")
+    review_scene = str(payload.get("review_scene") or "")
     out = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok" if not validation_issues else "invalid_cloud_review_response",
         "read_only": True,
         "as_of_date": as_of_date,
+        "review_scene": review_scene,
+        "scene_label": str(payload.get("scene_label") or ""),
+        "evidence_level": str(payload.get("evidence_level") or ""),
+        "window_type": str(payload.get("window_type") or ""),
+        "window_start": str(payload.get("window_start") or ""),
+        "window_end": str(payload.get("window_end") or ""),
+        "producer_task_type": str(payload.get("producer_task_type") or ""),
         "input_sources": {
             "cloud_review_response_json": response_path.as_posix(),
             "cloud_review_payload_json": payload_path.as_posix(),
         },
+        "scene_context": dict(payload.get("scene_context") or {}) if isinstance(payload.get("scene_context"), dict) else {},
+        "model_context": dict(payload.get("model_context") or {}) if isinstance(payload.get("model_context"), dict) else {},
         "primary_cause": primary_cause,
         "attribution_breakdown": attribution_breakdown,
         "guard_grade": guard_grade,
-        "recommendations": [str(x) for x in (response.get("recommendations") or []) if str(x)],
-        "missing_facts": [str(x) for x in (response.get("missing_facts") or []) if str(x)],
+        "recommendations": _normalize_string_list(response.get("recommendations")),
+        "missing_facts": _normalize_string_list(response.get("missing_facts")),
         "validation": {
             "issue_count": len(validation_issues),
             "issues": validation_issues,
@@ -162,8 +241,15 @@ def materialize_cloud_review_reasoning(
     }
     if write:
         _safe_write_json(out_last, out)
+        scene_last_path = _scene_last_pointer_path(output_root=output_root_path, review_scene=review_scene)
+        if scene_last_path is not None:
+            _safe_write_json(scene_last_path, out)
         stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        _safe_write_json(out_hist_dir / f"{as_of_date or 'unknown'}__{stamp}.json", out)
+        history_file_name = f"{as_of_date or 'unknown'}__{stamp}.json"
+        _safe_write_json(out_hist_dir / history_file_name, out)
+        scene_hist_dir = _scene_history_dir_path(output_root=output_root_path, review_scene=review_scene)
+        if scene_hist_dir is not None:
+            _safe_write_json(scene_hist_dir / history_file_name, out)
     return out
 
 

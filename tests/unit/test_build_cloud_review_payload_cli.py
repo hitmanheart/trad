@@ -77,3 +77,45 @@ def test_build_cloud_review_payload_cli_marks_non_formal_input_root_as_temp(caps
     assert code == 0
     assert "当前输入不是正式 runtime_data" in captured
     assert "不得冒充正式财富" in captured
+
+
+def test_build_cloud_review_payload_cli_accepts_scene_arguments(capsys, monkeypatch) -> None:
+    module = _load_module()
+    calls: list[dict[str, str | bool | None]] = []
+
+    def _fake_generate(*, input_root=None, output_root=None, prompt_path=None, write=False, review_scene=None, producer_task_type=None, **_kwargs):
+        calls.append(
+            {
+                "input_root": Path(input_root).as_posix(),
+                "output_root": Path(output_root).as_posix(),
+                "prompt_path": Path(prompt_path).as_posix(),
+                "write": bool(write),
+                "review_scene": review_scene,
+                "producer_task_type": producer_task_type,
+            }
+        )
+        return {
+            "status": "ok",
+            "as_of_date": "2026-03-28",
+            "review_scene": "paper_trading_window",
+            "producer_task_type": "paper_trading_window",
+        }
+
+    monkeypatch.setattr(module, "generate_cloud_review_payload", _fake_generate)
+
+    code = module.main(["--review-scene", "paper_trading_window", "--producer-task-type", "paper_trading_window"])
+    captured = capsys.readouterr().out
+
+    assert code == 0
+    assert "review_scene paper_trading_window" in captured
+    assert "producer_task_type paper_trading_window" in captured
+    assert calls == [
+        {
+            "input_root": "runtime_data",
+            "output_root": "runtime_data/test",
+            "prompt_path": "config/prompts/cloud_review_reasoning_v1.json",
+            "write": True,
+            "review_scene": "paper_trading_window",
+            "producer_task_type": "paper_trading_window",
+        }
+    ]

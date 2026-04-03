@@ -121,7 +121,7 @@
 - 必补文档：
   - `docs/architecture/PROJECT_CONTRACTS.md`
   - `trad_data/unified/raw/DATA_CATALOG.md`
-  - 当前阶段主线实施文档（当前 RL 为 `fix-rl-4.md`）
+  - 当前阶段主线实施文档（当前 RL 为 `docs/architecture/RL_MAINLINE_GUIDE.md`）
 - 必补测试：
   - Docker 内正式测试
   - 下载器/频控测试

@@ -9,7 +9,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from zservices.preflight.cloud_review_payload_service import generate_cloud_review_payload
+from zservices.preflight.cloud_review_payload_service import (
+    describe_cloud_review_scene,
+    generate_cloud_review_payload,
+    get_cloud_review_scene_catalog,
+    humanize_cloud_review_scene,
+    resolve_cloud_review_producer_task_type,
+)
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -117,3 +123,141 @@ def test_generate_cloud_review_payload_fail_closed_on_missing_required_inputs(tm
     assert payload["status"] == "missing_required_inputs"
     assert payload["missing_required_inputs"] == ["review_memory", "strategy_quality"]
     assert (output_root / "review" / "cloud_review_payload_last.json").exists()
+
+
+def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    output_root = tmp_path / "runtime_data" / "test"
+    prompt_path = tmp_path / "config" / "prompts" / "cloud_review_reasoning_v1.json"
+
+    _write_json(
+        input_root / "review" / "review_case_pack_last.json",
+        {"case_meta": {"as_of_date": "2026-03-28", "source_lane": "real", "case_id": "case-training"}},
+    )
+    _write_json(input_root / "review" / "review_memory_last.json", {"as_of_date": "2026-03-28"})
+    _write_json(input_root / "review" / "strategy_quality_last.json", {"as_of_date": "2026-03-28"})
+    _write_json(
+        input_root / "tmp" / "rl_high_budget_training_last.json",
+        {
+            "status": "ok",
+            "tool": "run_rl_training",
+            "started_at_utc": "2026-03-27T01:00:00+00:00",
+            "finished_at_utc": "2026-03-28T02:00:00+00:00",
+            "trader_types": ["stable", "trend"],
+        },
+    )
+    (input_root / "training_history.json").write_text(
+        json.dumps(
+            [
+                {
+                    "trainer": "trader_rl_runtime",
+                    "trader_type": "stable",
+                    "timestamp": "2026-03-28T02:00:00+00:00",
+                    "status": "ok",
+                    "run_id": "run-stable",
+                    "manifest_path": "runtime_data/models/rl/stable/manifest.json",
+                    "metadata": {
+                        "design_version": "d1",
+                        "reward_mode": "log_return_net_fee",
+                        "observation_schema_version": "d1_observation_v5",
+                    },
+                }
+            ],
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _write_json(
+        prompt_path,
+        {
+            "schema_version": "cloud_review_prompt_v1",
+            "name": "cloud_review_reasoning_v1",
+            "system_prompt": "system",
+            "user_prompt_template": "payload={payload_json}",
+        },
+    )
+
+    payload = generate_cloud_review_payload(
+        input_root=input_root,
+        output_root=output_root,
+        prompt_path=prompt_path,
+        review_scene="training_post_eval",
+        producer_task_type="rl_high_budget_training",
+        write=True,
+    )
+
+    assert payload["status"] == "ok"
+    assert payload["review_scene"] == "training_post_eval"
+    assert payload["evidence_level"] == "offline_eval"
+    assert payload["window_type"] == "post_training_eval"
+    assert payload["window_start"] == "2026-03-27T01:00:00+00:00"
+    assert payload["window_end"] == "2026-03-28T02:00:00+00:00"
+    assert payload["producer_task_type"] == "rl_high_budget_training"
+    assert payload["scene_context"]["training_status"] == "ok"
+    assert payload["scene_artifacts"]["rl_high_budget_training_last"]["tool"] == "run_rl_training"
+    assert payload["model_context"]["latest_training_by_trader"][0]["trader_type"] == "stable"
+    assert payload["scene_input_sources"]["training_history"].endswith("runtime_data/training_history.json")
+
+
+def test_generate_cloud_review_payload_supports_paper_trading_window_scene(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    output_root = tmp_path / "runtime_data" / "test"
+    prompt_path = tmp_path / "config" / "prompts" / "cloud_review_reasoning_v1.json"
+
+    _write_json(
+        input_root / "review" / "review_case_pack_last.json",
+        {"case_meta": {"as_of_date": "2026-03-28", "source_lane": "paper", "case_id": "case-paper"}},
+    )
+    _write_json(input_root / "review" / "review_memory_last.json", {"as_of_date": "2026-03-28"})
+    _write_json(input_root / "review" / "strategy_quality_last.json", {"as_of_date": "2026-03-28"})
+    _write_json(
+        input_root / "paper_trading_last.json",
+        {
+            "status": "ok",
+            "window_start": "2026-03-01",
+            "window_end": "2026-03-28",
+        },
+    )
+    _write_json(
+        input_root / "paper_active" / "paper_auto_evolution_last.json",
+        {"status": "ok"},
+    )
+    _write_json(
+        prompt_path,
+        {
+            "schema_version": "cloud_review_prompt_v1",
+            "name": "cloud_review_reasoning_v1",
+            "system_prompt": "system",
+            "user_prompt_template": "payload={payload_json}",
+        },
+    )
+
+    payload = generate_cloud_review_payload(
+        input_root=input_root,
+        output_root=output_root,
+        prompt_path=prompt_path,
+        producer_task_type="paper_trading_window",
+        write=True,
+    )
+
+    assert payload["status"] == "ok"
+    assert payload["review_scene"] == "paper_trading_window"
+    assert payload["evidence_level"] == "paper"
+    assert payload["window_type"] == "rolling_window"
+    assert payload["window_start"] == "2026-03-01"
+    assert payload["window_end"] == "2026-03-28"
+    assert payload["scene_context"]["paper_status"] == "ok"
+    assert payload["scene_context"]["paper_auto_evolution_status"] == "ok"
+    assert payload["scene_artifacts"]["paper_trading_last"]["status"] == "ok"
+
+
+def test_cloud_review_scene_catalog_helpers_are_human_readable() -> None:
+    catalog = get_cloud_review_scene_catalog()
+
+    assert len(catalog) == 5
+    assert humanize_cloud_review_scene("training_post_eval") == "训练后复盘"
+    assert "RL 训练" in describe_cloud_review_scene("training_post_eval")
+    assert resolve_cloud_review_producer_task_type("governance_case") == "review_case_pack"
+    assert resolve_cloud_review_producer_task_type("paper_trading_window") == "paper_trading_window"

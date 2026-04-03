@@ -373,6 +373,50 @@ def _build_market_env_preflight_summary(
     return summary
 
 
+def _reconcile_market_env_preflight_effective_state(
+    *,
+    preflight: dict[str, Any] | None,
+    frame_diag: dict[str, Any] | None,
+) -> dict[str, Any]:
+    out = dict(preflight or {})
+    diag = frame_diag if isinstance(frame_diag, dict) else {}
+
+    cache_ready = bool(out.get("ready"))
+    cache_status = str(out.get("status") or "")
+    cache_reason = str(out.get("reason") or "")
+    out["cache_ready"] = bool(cache_ready)
+    out["cache_status"] = str(cache_status)
+    out["cache_reason"] = str(cache_reason)
+
+    effective_source = str(diag.get("cache_source") or "").strip()
+    effective_trade_date_min = str(diag.get("feature_trade_date_min") or "").strip()
+    effective_trade_date_max = str(diag.get("feature_trade_date_max") or "").strip()
+    required_range_start = str(out.get("required_range_start") or "").strip()
+    required_range_end = str(out.get("required_range_end") or "").strip()
+
+    def _covers(lower: str, upper: str, req_lower: str, req_upper: str) -> bool:
+        if not lower or not upper or not req_lower or not req_upper:
+            return False
+        return bool(lower <= req_lower and upper >= req_upper)
+
+    effective_ready = bool(
+        effective_source
+        and _covers(
+            effective_trade_date_min,
+            effective_trade_date_max,
+            required_range_start,
+            required_range_end,
+        )
+    )
+    out["effective_source"] = str(effective_source)
+    out["effective_trade_date_min"] = str(effective_trade_date_min)
+    out["effective_trade_date_max"] = str(effective_trade_date_max)
+    out["effective_ready"] = bool(effective_ready)
+    out["effective_status"] = "ready" if effective_ready else str(cache_status or "attention")
+    out["effective_reason"] = "" if effective_ready else str(cache_reason or out.get("reason") or "")
+    return out
+
+
 def _build_training_repeat_plan(
     *,
     trader_type: str,
@@ -2504,6 +2548,9 @@ class _SeatPortfolioEnv(gym.Env):
         self._episode_risk_response_diagnostics = self._new_risk_response_summary()
         self._episode_cash_reserve_diagnostics = self._new_cash_reserve_summary()
         self._last_active_symbols_snapshot: list[str] = []
+        self._market_state_cache: dict[tuple[str, int], np.ndarray] = {}
+        self._step_price_cache: dict[tuple[int, int, bool], float] = {}
+        self._step_date_cache: dict[tuple[int, int, bool], pd.Timestamp | None] = {}
 
         sample_symbol = str(self._symbols[0])
         sample_env = self._get_or_create_symbol_env(sample_symbol)
@@ -3157,7 +3204,8 @@ class _SeatPortfolioEnv(gym.Env):
             invalid_action_penalty=float(self._invalid_action_penalty),
             state_standardization_mode=self._state_standardization_mode,
         )
-        return self._refresh_symbol_env_runtime_state(env)
+        env = self._refresh_symbol_env_runtime_state(env)
+        return self._prepare_symbol_env_fast_views(env)
 
     def _get_or_create_symbol_env(self, symbol: str) -> Any:
         sym = str(symbol)
@@ -3165,7 +3213,43 @@ class _SeatPortfolioEnv(gym.Env):
         if env is None:
             env = self._build_symbol_env(sym)
             self._env_cache[sym] = env
-        return self._refresh_symbol_env_runtime_state(env)
+        env = self._refresh_symbol_env_runtime_state(env)
+        return self._prepare_symbol_env_fast_views(env)
+
+    def _prepare_symbol_env_fast_views(self, env: Any) -> Any:
+        if bool(getattr(env, "_seat_fast_views_ready", False)):
+            return env
+        data = getattr(env, "data", None)
+        close_values = None
+        date_values = None
+        try:
+            if data is not None and "close" in getattr(data, "columns", []):
+                close_values = np.asarray(data["close"], dtype=np.float32).reshape(-1)
+        except Exception:
+            close_values = None
+        try:
+            if data is not None and "date" in getattr(data, "columns", []):
+                raw_dates = pd.to_datetime(data["date"], errors="coerce")
+            else:
+                raw_dates = pd.to_datetime(getattr(data, "index", []), errors="coerce")
+            date_values = [
+                (pd.Timestamp(item) if not pd.isna(item) else None)
+                for item in list(raw_dates)
+            ]
+        except Exception:
+            date_values = None
+        try:
+            setattr(env, "_seat_cached_close_values", close_values)
+            setattr(env, "_seat_cached_date_values", date_values)
+            setattr(env, "_seat_fast_views_ready", True)
+        except Exception:
+            pass
+        return env
+
+    def _clear_runtime_observation_caches(self) -> None:
+        self._market_state_cache.clear()
+        self._step_price_cache.clear()
+        self._step_date_cache.clear()
 
     def _select_active_symbols(self, *, seed: int | None = None, options: dict[str, Any] | None = None) -> list[str]:
         options = options if isinstance(options, dict) else {}
@@ -3182,27 +3266,49 @@ class _SeatPortfolioEnv(gym.Env):
         return [self._symbols[int(i)] for i in np.asarray(idx).reshape(-1).tolist()]
 
     def _get_step_price(self, *, env: Any, current_step: int, for_trade: bool) -> float:
+        env = self._prepare_symbol_env_fast_views(env)
         offset = int(self._window_size) if bool(for_trade) else int(self._window_size) - 1
         idx = max(0, min(int(current_step) + int(offset), int(len(env.data)) - 1))
+        cache_key = (id(env), int(idx), bool(for_trade))
+        cached = self._step_price_cache.get(cache_key)
+        if cached is not None:
+            return float(cached)
         try:
-            return float(env.data.iloc[idx]["close"])
+            close_values = getattr(env, "_seat_cached_close_values", None)
+            if isinstance(close_values, np.ndarray) and int(idx) < int(len(close_values)):
+                out = float(close_values[int(idx)] or 0.0)
+            else:
+                out = float(env.data.iloc[idx]["close"])
+            self._step_price_cache[cache_key] = float(out)
+            return float(out)
         except Exception:
             return 0.0
 
     def _get_step_date(self, *, env: Any, current_step: int, for_trade: bool) -> pd.Timestamp | None:
+        env = self._prepare_symbol_env_fast_views(env)
         offset = int(self._window_size) if bool(for_trade) else int(self._window_size) - 1
         data = getattr(env, "data", None)
         if data is None:
             return None
         idx = max(0, min(int(current_step) + int(offset), int(len(data.index)) - 1))
+        cache_key = (id(env), int(idx), bool(for_trade))
+        if cache_key in self._step_date_cache:
+            return self._step_date_cache.get(cache_key)
         try:
-            if "date" in getattr(data, "columns", []):
+            date_values = getattr(env, "_seat_cached_date_values", None)
+            out_ts: pd.Timestamp | None = None
+            if isinstance(date_values, list) and int(idx) < len(date_values):
+                raw = date_values[int(idx)]
+                out_ts = pd.Timestamp(raw) if raw is not None else None
+            elif "date" in getattr(data, "columns", []):
                 out = data.iloc[idx]["date"]
-                return pd.Timestamp(out)
-            out = data.index[idx]
-            if isinstance(out, (pd.Timestamp, np.datetime64, datetime, date, str)):
-                return pd.Timestamp(out)
-            return None
+                out_ts = pd.Timestamp(out)
+            else:
+                out = data.index[idx]
+                if isinstance(out, (pd.Timestamp, np.datetime64, datetime, date, str)):
+                    out_ts = pd.Timestamp(out)
+            self._step_date_cache[cache_key] = out_ts
+            return out_ts
         except Exception:
             return None
 
@@ -3225,14 +3331,20 @@ class _SeatPortfolioEnv(gym.Env):
         cash: float,
         total_portfolio_value: float,
     ) -> np.ndarray:
-        try:
-            env.current_step = int(max(0, current_step))
-            env.balance = float(self._initial_balance)
-            env.shares_held = 0.0
-            state = np.asarray(env._get_state(), dtype=np.float32)
-        except Exception:
-            state = np.zeros(int(self._per_symbol_obs_dim or 0), dtype=np.float32)
-        market_state = state[:-self._portfolio_feature_count] if state.size >= self._portfolio_feature_count else state
+        cache_key = (str(symbol), int(max(0, current_step)))
+        market_state = self._market_state_cache.get(cache_key)
+        if market_state is None:
+            try:
+                env.current_step = int(max(0, current_step))
+                env.balance = float(self._initial_balance)
+                env.shares_held = 0.0
+                state = np.asarray(env._get_state(), dtype=np.float32)
+            except Exception:
+                state = np.zeros(int(self._per_symbol_obs_dim or 0), dtype=np.float32)
+            market_state = (
+                state[:-self._portfolio_feature_count] if state.size >= self._portfolio_feature_count else state
+            ).astype(np.float32, copy=False)
+            self._market_state_cache[cache_key] = market_state.copy()
         close0 = self._get_step_price(env=env, current_step=current_step, for_trade=False)
         shares = float(self._positions.get(str(symbol), 0.0) or 0.0)
         try:
@@ -3483,6 +3595,7 @@ class _SeatPortfolioEnv(gym.Env):
     def reset(self, seed: int | None = None, options: dict[str, Any] | None = None):
         super().reset(seed=seed)
         self._episode_count += 1
+        self._clear_runtime_observation_caches()
         self._active_symbols = self._select_active_symbols(seed=seed, options=options)
         self._last_active_symbols_snapshot = list(self._active_symbols)
         self._balance = float(self._initial_balance)
@@ -3682,10 +3795,11 @@ class _SeatPortfolioEnv(gym.Env):
             dt0 = self._get_step_date(env=env0, current_step=int(self._current_step), for_trade=True)
             return env0, float(px0), dt0
 
+        total_pv_for_trade = self._get_total_portfolio_value(current_step=int(self._current_step), for_trade=True)
         for slot_idx, sym in enumerate(self._active_symbols[: int(self._seat_symbol_count)]):
             env, current_price, current_date = _current_trade_price(sym)
             shares = float(self._positions.get(sym, 0.0) or 0.0)
-            total_pv = self._get_total_portfolio_value(current_step=int(self._current_step), for_trade=True)
+            total_pv = float(total_pv_for_trade)
             current_position_value = float(shares * current_price) if current_price > 0.0 else 0.0
             current_position_ratio = float(current_position_value / total_pv) if total_pv > 0.0 else 0.0
             try:
@@ -4690,7 +4804,7 @@ class _MultiSymbolTradingEnv(gym.Env):
         enable_stock_behavior_features: bool = False,
         fundamental_analyzer: Any | None = None,
         fundamental_config: dict[str, Any] | None = None,
-        # Reward shaping knobs (training-domain only; see fix-jiangli-1).
+        # Reward shaping knobs (training-domain only; see RL_REWARD_EVOLUTION_ARCHIVE).
         reward_mode: str = RL_REWARD_MODE_FORMAL,
         turnover_penalty_coef: float = 0.0,
         invalid_action_penalty: float = 0.0,
@@ -5603,6 +5717,16 @@ def run_scheduled_trader_rl_training_job(
         except Exception:
             pass
 
+    def _set_timing_segment(name: str, seconds: float, **extra: Any) -> None:
+        try:
+            seg = {"seconds": float(max(0.0, float(seconds or 0.0)))}
+            if extra:
+                seg.update({str(k): v for k, v in extra.items()})
+            runtime_timing.setdefault("segments", {})[str(name)] = seg
+            meta["runtime_timing"] = runtime_timing
+        except Exception:
+            pass
+
     def _append_vector_env_note(note: str) -> None:
         try:
             node = meta.setdefault(
@@ -6150,11 +6274,11 @@ def run_scheduled_trader_rl_training_job(
                     "probe_nonnull_ratio": float(attach_diag.get("probe_nonnull_ratio") or 0.0),
                 }
             )
-            preflight_meta = meta.setdefault("market_env_features", {}).setdefault("preflight", {})
-            preflight_meta["effective_source"] = str(frame_diag.get("cache_source") or "")
-            preflight_meta["effective_ready"] = bool(
-                str(frame_diag.get("cache_source") or "") == "market_env_daily_facts"
+            preflight_meta = _reconcile_market_env_preflight_effective_state(
+                preflight=meta.setdefault("market_env_features", {}).setdefault("preflight", {}),
+                frame_diag=dict(frame_diag),
             )
+            meta.setdefault("market_env_features", {})["preflight"] = dict(preflight_meta)
             if str(frame_diag.get("cache_source") or "") == "market_env_daily_facts":
                 meta["market_env_daily_facts_path"] = str(frame_diag.get("path") or meta.get("market_env_daily_facts_path") or "")
                 meta["market_env_daily_facts_trade_date_max"] = str(
@@ -7019,8 +7143,11 @@ def run_scheduled_trader_rl_training_job(
                 self._base_offset = int(base_offset)
                 self._t0 = datetime.utcnow()
                 self._step_counter = 0
+                self._write_count = 0
+                self._write_wall_time_sec = 0.0
 
             def _write(self) -> None:
+                write_started = time.perf_counter()
                 try:
                     done_overall = int(getattr(self, "num_timesteps", 0) or 0)
                     if self._overall_total > 0:
@@ -7057,6 +7184,16 @@ def run_scheduled_trader_rl_training_job(
                     )
                 except Exception:
                     pass
+                finally:
+                    self._write_count += 1
+                    self._write_wall_time_sec += float(max(0.0, time.perf_counter() - write_started))
+
+            def timing_summary(self) -> dict[str, Any]:
+                return {
+                    "write_count": int(self._write_count),
+                    "write_wall_time_sec": float(max(0.0, self._write_wall_time_sec)),
+                    "write_every_steps": 256,
+                }
 
             def _on_training_start(self) -> None:
                 self._write()
@@ -7075,12 +7212,25 @@ def run_scheduled_trader_rl_training_job(
         overall_total = int(stage1_steps) + int(stage2_steps)
         _best_effort_write_progress({"status": "running", "stage": "stage1", "updated_at_utc": _utc_now_iso()})
         stage1_started = time.perf_counter()
+        stage1_progress_callback = _ProgressCallback(
+            stage="stage1",
+            stage_total=int(stage1_steps),
+            overall_total=overall_total,
+            base_offset=0,
+        )
         model.learn(
             total_timesteps=int(stage1_steps),
-            callback=_ProgressCallback(stage="stage1", stage_total=int(stage1_steps), overall_total=overall_total, base_offset=0),
+            callback=stage1_progress_callback,
         )
         stage1_learn_sec = float(max(0.0, time.perf_counter() - stage1_started))
         _record_timing("stage1_learn", stage1_started, timesteps=int(stage1_steps), selection_mode=str(selection_mode))
+        stage1_progress_timing = stage1_progress_callback.timing_summary()
+        _set_timing_segment(
+            "stage1_progress_write",
+            float(stage1_progress_timing.get("write_wall_time_sec") or 0.0),
+            write_count=int(stage1_progress_timing.get("write_count") or 0),
+            write_every_steps=int(stage1_progress_timing.get("write_every_steps") or 256),
+        )
         _record_vector_env_stage(
             "stage1",
             learn_sec=stage1_learn_sec,
@@ -7116,11 +7266,19 @@ def run_scheduled_trader_rl_training_job(
             target_position_buckets=list(seat_target_position_buckets_eff),
             state_standardization_mode=state_std_eff,
         )
+        _record_timing(
+            "stage2_env_build",
+            env2_build_started,
+            selection_mode=str(selection_mode),
+            env_class=str(type(env2).__name__),
+            vector_env_num_envs=int(getattr(env2, "num_envs", 1) or 1),
+        )
         _record_vector_env_stage(
             "stage2",
             build_sec=float(max(0.0, time.perf_counter() - env2_build_started)),
             env_obj=env2,
         )
+        stage2_contract_check_started = time.perf_counter()
         env2_consistency = _assert_env_matches_observation_contract(
             stage="stage2_train_env",
             observation_contract=observation_contract,
@@ -7133,6 +7291,11 @@ def run_scheduled_trader_rl_training_job(
             env_family=str(env_family),
             seat_symbol_count=int(seat_symbol_count),
             seat_target_position_buckets=list(seat_target_position_buckets_eff),
+        )
+        _record_timing(
+            "stage2_contract_checks",
+            stage2_contract_check_started,
+            selection_mode=str(selection_mode),
         )
         observation_runtime_consistency = meta.setdefault(
             "observation_runtime_consistency",
@@ -7159,21 +7322,37 @@ def run_scheduled_trader_rl_training_job(
         _append_vector_env_note(
             f"stage2_env={type(env2).__name__}:num_envs={int(getattr(env2, 'num_envs', 1) or 1)}"
         )
+        stage2_set_env_started = time.perf_counter()
         model.set_env(env2)
+        _record_timing(
+            "stage2_set_env",
+            stage2_set_env_started,
+            selection_mode=str(selection_mode),
+            env_class=str(type(env2).__name__),
+            vector_env_num_envs=int(getattr(env2, "num_envs", 1) or 1),
+        )
         _best_effort_write_progress({"status": "running", "stage": "stage2", "updated_at_utc": _utc_now_iso()})
         stage2_started = time.perf_counter()
+        stage2_progress_callback = _ProgressCallback(
+            stage="stage2",
+            stage_total=int(stage2_steps),
+            overall_total=overall_total,
+            base_offset=int(stage1_steps),
+        )
         model.learn(
             total_timesteps=int(stage2_steps),
             reset_num_timesteps=False,
-            callback=_ProgressCallback(
-                stage="stage2",
-                stage_total=int(stage2_steps),
-                overall_total=overall_total,
-                base_offset=int(stage1_steps),
-            ),
+            callback=stage2_progress_callback,
         )
         stage2_learn_sec = float(max(0.0, time.perf_counter() - stage2_started))
         _record_timing("stage2_learn", stage2_started, timesteps=int(stage2_steps), selection_mode=str(selection_mode))
+        stage2_progress_timing = stage2_progress_callback.timing_summary()
+        _set_timing_segment(
+            "stage2_progress_write",
+            float(stage2_progress_timing.get("write_wall_time_sec") or 0.0),
+            write_count=int(stage2_progress_timing.get("write_count") or 0),
+            write_every_steps=int(stage2_progress_timing.get("write_every_steps") or 256),
+        )
         _record_vector_env_stage(
             "stage2",
             learn_sec=stage2_learn_sec,

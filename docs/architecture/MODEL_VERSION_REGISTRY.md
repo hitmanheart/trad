@@ -78,9 +78,9 @@
   - 状态：`formal_plus_candidate`
   - 历史兼容版本：`d1_observation_v3`
   - 当前正式版本：`d1_observation_v5`
-  - 当前中间候选版本：`d1_observation_v7_behavior5_market4`
+  - 历史实验冻结版本：`d1_observation_v7_behavior5_market4`
   - 当前缺陷历史 probe：`d1_observation_v6_market4_probe`
-  - 人话：`v5` 现在是正式主线；`v7` 保留给“股性 5 维 + market4 4 维”的历史实验回放；旧 `v6` 明确缺少 `v5` 的股性字段，只保留给历史回顾。
+  - 人话：`v5` 现在是正式主线；`v7` 保留给“股性 5 维 + market4 4 维”的历史实验回放，当前已冻结、不再继续推进；旧 `v6` 明确缺少 `v5` 的股性字段，只保留给历史回顾。
 
 - `market_env_training`
   - 状态：`formal`
@@ -176,6 +176,9 @@
     - `portfolio=5`
     - `seat_position_context=7`
     - `seat_summary=13`
+  - 当前结论：
+    - 冻结，不继续推进为当前正式 observation
+    - 不再继续扩到 RL / 选股正式主线
   - 人话：这是历史实验 observation 版本，保留给已存在 run 的解释、回放和回归对照，不再是当前正式主线。
 
 ### 3.3 `stock_selection_supervised`（历史）
@@ -218,7 +221,7 @@
 
 - `stock_selection_lgbm_ranker`
   - `README.md`
-  - `fix-ml-1.md`
+  - `fix-lgbm-2.md`
   - `docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
   - `zservices/training/lgbm_training_runtime.py`
   - `tools/train_stock_selection_lgbm_ranker_ssot_p0.py`

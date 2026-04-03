@@ -149,7 +149,6 @@ def get_model_version_registry() -> dict[str, Any]:
             **get_stock_selection_lgbm_version_contract(),
             "sync_files": [
                 "README.md",
-                "fix-ml-1.md",
                 "fix-lgbm-2.md",
                 "docs/architecture/MODEL_VERSION_REGISTRY.md",
                 "docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md",

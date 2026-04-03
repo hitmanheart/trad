@@ -66,6 +66,7 @@ def _execute_review_case_pack(self, task: DataUpdateTask, trace_id: str) -> bool
     try:
         from zservices.preflight.review_case_pack_service import generate_review_case_pack_report
         from zservices.preflight.review_memory_service import generate_review_memory_report
+        from zservices.review.cloud_review_auto_service import run_cloud_review_auto
         from zservices.preflight.strategy_quality_service import generate_strategy_quality_report
 
         report = generate_review_case_pack_report(
@@ -96,10 +97,28 @@ def _execute_review_case_pack(self, task: DataUpdateTask, trace_id: str) -> bool
             "status": str(quality.get("status") or ""),
             "primary_focus_code": str(((quality.get("summary") or {}) if isinstance(quality.get("summary"), dict) else {}).get("primary_focus_code") or ""),
         }
+        try:
+            cloud_review = run_cloud_review_auto(
+                as_of_date=str(task.metadata.get("as_of_date") or "") or None,
+                review_scene="governance_case",
+                producer_task_type="review_case_pack",
+            )
+            task.metadata["cloud_review"] = {
+                "generated": str(cloud_review.get("status") or "") in {"ok", "invalid_cloud_review_response"},
+                "status": str(cloud_review.get("status") or ""),
+                "review_scene": str(cloud_review.get("review_scene") or ""),
+                "evidence_level": str(cloud_review.get("evidence_level") or ""),
+                "active_profile": str(cloud_review.get("active_profile") or ""),
+                "model": str(cloud_review.get("model") or ""),
+            }
+        except Exception as cloud_exc:  # pragma: no cover
+            logger.warning("[%s] cloud_review_auto 生成失败（不阻断主链）: %s", trace_id, cloud_exc, exc_info=True)
+            task.metadata["cloud_review"] = {"generated": False, "error": str(cloud_exc)}
         return True
     except Exception as exc:  # pragma: no cover
         logger.warning("[%s] review_case_pack 生成失败（不阻断主链）: %s", trace_id, exc, exc_info=True)
         task.metadata["review_case_pack"] = {"generated": False, "error": str(exc)}
         task.metadata["review_memory"] = {"generated": False, "error": str(exc)}
         task.metadata["strategy_quality"] = {"generated": False, "error": str(exc)}
+        task.metadata["cloud_review"] = {"generated": False, "error": str(exc)}
         return True

@@ -205,3 +205,16 @@ def render_promotion_review() -> None:
     page.render_content()
 
 
+def render_cloud_review_settings() -> None:
+    """渲染云端归因设置页"""
+    from zui.pages.cloud_review_settings_page import CloudReviewSettingsPage
+
+    cache_key = "page_instance_cloud_review_settings"
+    if cache_key not in st.session_state:
+        logger.info("初始化 云端归因设置 页面实例")
+        st.session_state[cache_key] = CloudReviewSettingsPage()
+
+    page = st.session_state[cache_key]
+    page.render()
+
+

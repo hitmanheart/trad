@@ -318,6 +318,7 @@ def refresh_market_env_daily_facts_for_model(
     )
 
     files_by_index_symbol: dict[str, Any] = {}
+    overall_ready = True
     refreshed_any = False
     expected_feature_names = list(
         get_market_env_model_feature_names(profile=str(model_feature_profile or MARKET_ENV_ACTIVE_FEATURE_PROFILE))
@@ -401,27 +402,36 @@ def refresh_market_env_daily_facts_for_model(
         if frame.empty:
             files_by_index_symbol[str(symbol)] = {
                 "status": "empty",
+                "coverage_ready": False,
                 "path": "",
                 "row_count": 0,
                 "trade_date_min": "",
                 "trade_date_max": "",
                 "refresh_mode": str(refresh_mode),
+                "target_trade_date_max": str(target_trade_date_max or ""),
             }
+            overall_ready = False
             continue
+        actual_trade_date_max = str(frame["trade_date"].iloc[-1]) if len(frame) else ""
+        coverage_ready = bool(actual_trade_date_max) and (
+            not str(target_trade_date_max or "") or str(actual_trade_date_max) >= str(target_trade_date_max)
+        )
         out_path = MARKET_ENV_DAILY_FACTS_DIR / f"market_env_daily_facts__{symbol}__{model_version_id}.csv"
         frame.to_csv(out_path, index=False, encoding="utf-8")
         files_by_index_symbol[str(symbol)] = {
-            "status": "ready",
+            "status": "ready" if coverage_ready else "attention",
+            "coverage_ready": bool(coverage_ready),
             "path": str(out_path).replace("\\", "/"),
             "row_count": int(len(frame)),
             "trade_date_min": str(frame["trade_date"].iloc[0]) if len(frame) else "",
-            "trade_date_max": str(frame["trade_date"].iloc[-1]) if len(frame) else "",
+            "trade_date_max": str(actual_trade_date_max),
             "refresh_mode": str(refresh_mode),
             "target_trade_date_max": str(target_trade_date_max or ""),
         }
+        overall_ready = bool(overall_ready and coverage_ready)
 
     last_payload = {
-        "status": "ready",
+        "status": "ready" if overall_ready else "attention",
         "schema_version": str(MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION),
         "generated_at_utc": _utc_now_iso(),
         "model_version_id": str(model_version_id),
@@ -436,8 +446,8 @@ def refresh_market_env_daily_facts_for_model(
         encoding="utf-8",
     )
     return {
-        "status": "ready",
-        "success": True,
+        "status": "ready" if overall_ready else "attention",
+        "success": bool(overall_ready),
         "schema_version": str(MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION),
         "pointer_path": str(MARKET_ENV_DAILY_FACTS_LAST_PATH).replace("\\", "/"),
         "model_version_id": str(model_version_id),
@@ -479,24 +489,24 @@ def ensure_active_market_env_daily_facts_ready(
             ready = False
     if ready:
         return {
+            **dict(ctx),
             "status": "ready",
             "success": True,
             "source": "existing_cache",
             "index_symbols": list(target_symbols),
             "as_of_date": str(as_of_date or ""),
             "lookback_days": int(lookback_days),
-            **dict(ctx),
             "files_by_index_symbol": files_by_index_symbol,
         }
     if not bool(allow_refresh):
         return {
+            **dict(ctx),
             "status": "attention",
             "success": False,
             "source": "cache_not_ready_and_refresh_disabled",
             "index_symbols": list(target_symbols),
             "as_of_date": str(as_of_date or ""),
             "lookback_days": int(lookback_days),
-            **dict(ctx),
             "files_by_index_symbol": files_by_index_symbol,
         }
     refreshed = refresh_market_env_daily_facts_for_model(
@@ -509,13 +519,13 @@ def ensure_active_market_env_daily_facts_ready(
         model_feature_count=int(ctx.get("model_feature_count") or 0),
     )
     return {
+        **dict(ctx),
         "status": str(refreshed.get("status") or "ready"),
         "success": bool(refreshed.get("success")),
         "source": "refreshed_cache",
         "index_symbols": list(target_symbols),
         "as_of_date": str(as_of_date or ""),
         "lookback_days": int(lookback_days),
-        **dict(ctx),
         **dict(refreshed),
     }
 

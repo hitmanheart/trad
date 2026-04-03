@@ -4,7 +4,7 @@
 > - 本文档主要解释早期 `StockSelector + FundamentalAnalyzer + AI Trader` 协作思路；
 > - 不代表当前正式 `RL` 训练主链，也不代表当前正式选股主链；
 > - 当前正式口径请优先查看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`；
-> - 若只是追旧基本面历史残留壳收口背景，可补看 `fix-fundamental.md`，但不要把它当正式主导航；
+> - 若只是追旧基本面历史残留壳收口背景，可补看 `docs/architecture/FUNDAMENTAL_BOUNDARY_ARCHIVE.md`，但不要把它当正式主导航；
 > - 若本文与正式契约冲突，以正式契约为准。
 
 ## 1. 范围与定位

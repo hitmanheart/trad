@@ -1,0 +1,52 @@
+"""
+文件路径：tests/unit/zservices/jobs/data_update_scheduler/test_scheduler_training_mixin_cognitive_cloud_review.py
+文件名：test_scheduler_training_mixin_cognitive_cloud_review.py
+文件职责：验证认知层 scheduler 在生成 review_case_pack 后会继续尝试自动云端归因，但失败也不阻断主链。
+"""
+
+from __future__ import annotations
+
+from share.types import TaskStatus
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_cognitive import (
+    _execute_review_case_pack,
+)
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+
+
+class _DummyScheduler:
+    pass
+
+
+def test_execute_review_case_pack_calls_cloud_review_auto(monkeypatch) -> None:
+    task = DataUpdateTask(
+        task_id="demo",
+        task_type=DataUpdateTaskType.REVIEW_CASE_PACK,
+        priority=TaskPriority.NORMAL,
+        status=TaskStatus.PENDING,
+        metadata={"as_of_date": "2026-04-03", "source_lane": "real"},
+    )
+
+    monkeypatch.setattr(
+        "zservices.preflight.review_case_pack_service.generate_review_case_pack_report",
+        lambda **kwargs: {"status": "ok", "case_meta": {"case_id": "case-1"}},
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.review_memory_service.generate_review_memory_report",
+        lambda **kwargs: {"status": "ok", "active_experience_warnings": [{"code": "x"}]},
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.strategy_quality_service.generate_strategy_quality_report",
+        lambda **kwargs: {"status": "ok", "summary": {"primary_focus_code": "x"}},
+    )
+    monkeypatch.setattr(
+        "zservices.review.cloud_review_auto_service.run_cloud_review_auto",
+        lambda **kwargs: {"status": "ok", "active_profile": "pengui_openai_response", "model": "gpt-5.4"},
+    )
+
+    ok = _execute_review_case_pack(_DummyScheduler(), task, "trace-1")
+
+    assert ok is True
+    assert task.metadata["review_case_pack"]["generated"] is True
+    assert task.metadata["cloud_review"]["status"] == "ok"
+    assert task.metadata["cloud_review"]["model"] == "gpt-5.4"

@@ -23,9 +23,9 @@
     - 模型特征接入总纪律（重要，LGBM/RL/未来模型都看）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
     - 周期任务/训练容器路由 SSOT（重要，先看这个再选容器）：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`
     - 选股特征供给注册表（重要，先看这个再加特征）：`share/contracts/stock_selection_feature_supply_registry.py`
-    - 当前阶段正式实施文档（只看 README 点名这些）：`fix-rl-3.md`、`fix-rl-4.md`、`fix-market-1.md`、`my/fix-xuangu-3.md`
+    - 当前阶段正式实施文档（只看 README 点名这些）：`docs/architecture/RL_MAINLINE_GUIDE.md`、`fix-market-1.md`、`my/fix-xuangu-3.md`
     - 当前训练模型版本查看脚本（重要）：`python3 tools/report_model_versions.py`
-    - 历史阶段归档参考：`my/fix-RL-1.md`、`my/fix-rl-2.md`、`my/fix-wanshan.md`、`my/fix-liucheng.md`
+    - 历史阶段归档参考：`my/fix-RL-1.md`、`my/fix-rl-2.md`、`my/fix-wanshan.md`、`my/fix-liucheng.md`、`docs/archive/LEGACY_AUTOGEN_CACHE_ARCHIVE.md`、`docs/architecture/LGBM_MAINLINE_CANDIDATE_ARCHIVE.md`
     - `my/` 目录默认口径：除 README 明确点名者外，一律先按历史归档/研究草稿理解，不得默认当作当前正式实施入口。人话：以后看到 `my/` 里的长文，先怀疑它是旧稿，不要先把它当今天的主说明书。
   - 当前正式模型版本入口（给新窗口 / 新 AI 先看）
     - `LGBM` 当前训练主线锚点：`design_version=stock_selection_lgbm_fix_lgbm_2_v1`、`feature_set_version=stock_selection_features_v5`、`label_family_version=label_v7`
@@ -34,7 +34,7 @@
     - `LGBM` 当前运行时正式 selector 仍以 `runtime_data/stock_selector_registry__global.json` 为准；自 `2026-03-27` 起，周度正式训练成功后应自动把新 manifest 写入 registry，并在 `runtime_data/stock_selector_auto_promotion_last.json` 留下“已生效、待人工知悉”的通知快照。人话：以后不再靠人手工切正式版本，但 UI 仍会提醒你“这周已经换了哪版模型”。
     - `LGBM` 自动晋级主门禁口径：优先看最近 `8` 周上下文；跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须给出 UI 告知。人话：重点是让模型跟上当下市场，而不是被很长历史窗口绑死。
     - `LGBM` 正式训练 runner：当前默认用 `scheduler`；推荐命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/train_stock_selection_lgbm_ranker_ssot_p0.py --as-of-date <YYYY-MM-DD>"`。人话：这条训练主链会先补 `stock_behavior` 派生文件，当前需要一个“既有 `lightgbm`、又能写派生层”的容器。
-    - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`基础冻结=d1_observation_v4`、`当前正式=d1_observation_v5`、`缺陷历史 probe=d1_observation_v6_market4_probe`、`历史实验=d1_observation_v7_behavior5_market4`
+    - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`基础冻结=d1_observation_v4`、`当前正式=d1_observation_v5`、`缺陷历史 probe=d1_observation_v6_market4_probe`、`历史实验（冻结）=d1_observation_v7_behavior5_market4`
     - `RL` 当前正式默认奖励口径：`reward_mode=log_return_net_fee`；它会在 `log_return` 基础上显式扣 `rate-only` 手续费（佣金 + 卖出印花税 + 沪市过户费，不含最低佣金）；`legacy_sharpe_like` 仅保留给显式历史对照，`log_return` 仅保留给历史兼容可选口径。人话：以后正常训练默认就按费后更真实的口径来学，不再额外分一条“费用候选训练线”。
     - `RL` 当前基本面边界：正式主链**不通过** `FundamentalAnalyzer` 接入基本面，项目运行也不再依赖 `strategies/fundamental_analyzer.py` 本体。人话：以后不要再把旧基本面骨架或旧文件路径误当成现在正式 RL 默认输入链。
     - `ValuationDeviationDetector` 当前边界：主计算只依赖调用方显式提供的 `valuation_data / fund_flow_data`，不把 `FundamentalAnalyzer` 当行为必需；`StableTrader` 只有在显式注入 detector 时，才会在历史残留路径追加 `valuation_deviation_score`。人话：估值偏差这条支路现在更像“拿现成估值数据做判断”，不是“必须先拉起旧基本面大模块”。
@@ -58,15 +58,24 @@
     - 当前已确认的数据就绪事实（2026-03-26）
       - `stock_behavior`：原始 `stock_daily` 足够；正式口径改为“日常随 `stock_price` 更新当日股性 + 周六周训前补最近窗口缺口”，不再要求每周重跑全历史。
       - `sector` 热度/资金流：`ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths` 当前本地历史缺口很大，因此先按 `candidate/partial` 管理，不直接阻断正式主链训练。
-  - 当前 RL 主线入口（重要）：`fix-rl-3.md`、`fix-rl-4.md`
-  - 当前 `market12 -> RL/选股 probe` 主线（重要）：`fix-rl-6.md`
-  - 当前 ML/LGBM + 股性输入主线（重要）：`fix-ml-1.md`
+  - 当前 RL 主线入口（重要）：`docs/architecture/RL_MAINLINE_GUIDE.md`
+  - `market12 / market4_probe` 决策归档（重要）：`docs/architecture/RL_MARKET_ENV_PROBE_ARCHIVE.md`
+    - 研究报告入口：`docs/research/market12_probe/market12_factor_probe_last.md`
+    - 当前结论：`market12` 不接入 RL；`market4_probe` 与当前输入重叠较高、历史实验未转正，当前冻结，不进入 RL/选股正式主线。
+  - 当前 ML/LGBM 输入与版本纪律（重要）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`、`fix-lgbm-2.md`
   - 当前 LGBM 第二阶段优化设计（重要）：`fix-lgbm-2.md`
   - 当前 RL 角色契约与去同质化设计（重要）：`docs/howto/rl_role_contracts_and_style_divergence.md`
     - 当前 RL 核心训练加速规范（重要）：`docs/howto/rl_core_training_acceleration_norms.md`
     - `shadow reset` 显式诊断入口（重要）：`docs/howto/rl_self_bootstrap_shadow_reset.md`
     - 项目备份与关键模型打包（重要）：`docs/howto/project_backup_key_models.md`
     - 当前市场/板块环境输入主线（重要）：`fix-market-1.md`
+    - 板块数据接入归档（重要）：`docs/architecture/SECTOR_DATA_ARCHIVE.md`
+    - RL 泛化与环境输入归档（重要）：`docs/architecture/RL_GENERALIZATION_AND_ENV_ARCHIVE.md`
+    - RL 组合级训练 backlog（重要）：`docs/architecture/RL_PORTFOLIO_TRAINING_BACKLOG.md`
+    - RL 奖励函数演进归档（重要）：`docs/architecture/RL_REWARD_EVOLUTION_ARCHIVE.md`
+    - RL repeat/股票池诊断归档（重要）：`docs/architecture/RL_REPEAT_POOL_AND_CANDIDATE_ARCHIVE.md`
+    - 基本面边界归档（重要）：`docs/architecture/FUNDAMENTAL_BOUNDARY_ARCHIVE.md`
+    - 4-trader 风格重构 backlog（重要）：`docs/architecture/TRADER_STYLE_REFACTOR_BACKLOG.md`
   - 当前团队席位管理器进度（2026-03-08）
     - `Phase A` 已完成：`owner_trader / seat_id / policy_scope / seat_ledger_last.json` 已进入主链并有专项测试保护。
     - `Phase B v1` 已开始：默认团队计划现会在有真实 `account_config` 时写出 facts-only 总账户聚合暴露快照 `runtime_data/team_account_exposure_last.json`（人话：先回答整个账户是不是在同票/行业/主题上太拥挤）。
@@ -409,6 +418,41 @@
     - 适用场景：准备把本地正式事实交给云端 AI，或给新窗口 AI 一次性提供稳定上下文
     - 输出位置：`runtime_data/test/review/cloud_review_payload_last.json`
     - 强约束：它只是“打包事实 + 提示词契约”，不是“调用云端服务”；不应伪装成正式调度任务
+  - 自动云端只读归因（`fix-ai-1` 当前主线）
+    - 正式结果固定入口：
+      - `runtime_data/review/cloud_review_last.json`
+      - `runtime_data/review/cloud_review_history/*.json`
+      - `runtime_data/review/cloud_review_scene_last/<scene>.json`
+      - `runtime_data/review/cloud_review_scene_history/<scene>/*.json`
+    - 自动发送配置固定入口：
+      - `runtime_data/system/cloud_review_provider_config.json`
+    - 当前正式口径：
+      - 由 scheduler 认知层在 `review_case_pack / review_memory / strategy_quality` 产出后自动尝试调用
+      - 默认 provider 先支持 `pengui_openai_response`
+      - 失败只记状态，不影响本地主链
+      - 当前正式主链默认场景：`governance_case`
+    - 当前支持的归因场景：
+      - `governance_case`（治理案卷复盘，人话：看这次正式案卷为什么赚钱/没赚钱、卡在哪）
+      - `live_plan_case`（正式计划/执行案卷，人话：看正式计划已经有了以后，是不是执行层把赚钱机会漏掉了）
+      - `training_post_eval`（训练后复盘，人话：看这轮 RL 训练值不值得继续投入）
+      - `paper_trading_window`（纸面交易窗口复盘，人话：看最近一段模拟交易是否真的开始稳定有效）
+      - `live_trading_window`（真实交易窗口复盘，人话：看最近一段真钱交易整体为什么赚/亏）
+    - 当前触发方式：
+      - `governance_case`：正式自动主线 + UI 可手动正式触发
+      - `training_post_eval / paper_trading_window / live_plan_case / live_trading_window`：当前先开放 UI 手动正式触发入口，不默认跟随 scheduler 自动跑
+    - 历史保留口径：
+      - `cloud_review_history/*.json`：保留跨场景总历史，兼容旧读取入口
+      - `cloud_review_scene_history/<scene>/*.json`：保留该场景自己的历史序列，默认同样最多保留最近 `100` 份
+    - 当前低风险自动触发补充：
+      - `training_post_eval`：允许挂在“正式训练批任务成功结束后”的统一批次收尾点自动触发一次；不建议挂在每个 trader 单独训练完成点，避免一次周训刷出 4 份近似反馈。
+      - `paper_trading_window`：允许挂在 `paper_trading_last.json` 刷新且 `window_end` 成熟后自动触发一次。
+      - 两者都应带“去重护栏”（人话：同一份窗口/同一批次结果不要反复发给云端 AI）。
+    - UI 入口：
+      - `云端归因设置`
+      - 用途：填写 `provider / base_url / api_key / model`，并执行“测试连接 / 测试一次完整归因”
+    - 强约束：
+      - 云端结果只读，不自动改正式计划 / 晋级 / 参数
+      - 历史归因默认只保留最近 `100` 份
   - 云端桥接协议（推荐）
     - 项目内固定职责：
       - 只负责生成 `runtime_data/test/review/cloud_review_payload_last.json`
@@ -526,12 +570,11 @@
 - 这部分文档想解决什么
   - 我们想做什么（目标）：让新人先知道 `my/fix-RL-1.md / my/fix-rl-2.md` 现在是**历史归档文档**，只用于追溯设计来路，不再作为当前实施入口。
   - 为什么要做（贴近炒股赚钱）：如果把老文档当当前主线，最容易继续做已经迁移、已冻结或已收口的旧工作，浪费开发和训练时间。
-  - 做完如何判断有没有用（验收）：新人只看 `README + PROJECT_CONTRACTS + fix-rl-3 + fix-rl-4`，就能知道当前 RL 主线；只有在追历史原因时才需要回看 `my/fix-RL-1.md / my/fix-rl-2.md`。
+  - 做完如何判断有没有用（验收）：新人只看 `README + PROJECT_CONTRACTS + RL_MAINLINE_GUIDE`，就能知道当前 RL 主线；只有在追历史原因时才需要回看 `my/fix-RL-1.md / my/fix-rl-2.md`。
 - 文档分工（防脑裂）
   - `README.md`：写长期稳定的项目入口、关键设计、禁止误用点。
   - `docs/architecture/PROJECT_CONTRACTS.md`：写最小稳定契约（字段、接口、fail-closed 规则）。
-  - `fix-rl-3.md`：写 RL 持续进化、自举续训、兼容签名等当前地基主线。
-  - `fix-rl-4.md`：写当前正式优化主线、reward 治理、默认训练纪律与阶段状态。
+  - `docs/architecture/RL_MAINLINE_GUIDE.md`：写 RL 持续进化地基、当前正式优化主线、reward 边界与验收纪律。
   - `my/fix-RL-1.md` / `my/fix-rl-2.md`：只保留历史阶段背景、设计来路、旧阶段收口记录；不再直接承载当前待办。
 - 当前固定路线（不是临时偏好，是当前阶段共识）
   - 止损护栏优先，止盈后置；先把“别亏大钱”的底线做稳，再让 RL 逐步学会更好的仓位与分批节奏。
@@ -609,9 +652,9 @@
   - 截至 `2026-03-07` 的最小长训练实验：固定同一输入后，把 `stable` 训练时长从 `50k+20k` 提到 `100k+40k`，cross-seed 变化从 `action_changed_count=17 / avg_abs_delta_target≈0.2901 / avg_abs_delta_urgency≈0.7254` 收敛到 `6 / 0.0984 / 0.2766`；同时 `seed=7` 的 `sell_rate` 从约 `2.4%` 回升到约 `13.1%`。人话：先多训练，确实比立刻改 reward 更值得优先试。
   - 截至 `2026-03-07` 的轻微收敛参数实验：在长训练基础上把 `stable` 调到 `gamma=0.993 / ent_coef=0.008` 后，cross-seed 反而回到 `action_changed_count=9 / avg_abs_delta_target≈0.1776 / avg_abs_delta_urgency≈0.4184`，且 `seed42` 收益/回撤也差于“只加长训练”。人话：当前这组参数微调不值得继续追，先保留“多训练优先”的路线。
   - 不能宣称学习字段已经默认改变生产交易行为；在明确放行前，仍以 diagnostics/shadow 为主。
-  - 不能绕过 `PROJECT_CONTRACTS` 和当前主线文档（`fix-rl-3 / fix-rl-4`）另起一套实现。
+  - 不能绕过 `PROJECT_CONTRACTS` 和当前主线文档（`docs/architecture/RL_MAINLINE_GUIDE.md`）另起一套实现。
 - 新人接手前建议先看
-  - 当前主线方案与证据路径：`fix-rl-3.md`、`fix-rl-4.md`
+  - 当前主线方案与证据路径：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - 最小稳定契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - 当前 RL 角色契约与最小去同质化设计：`docs/howto/rl_role_contracts_and_style_divergence.md`
   - 训练字段/契约/快照相关针对性测试：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest --no-cov tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phase0_position_sizing_and_rebalance_scheduler.py"`
@@ -696,7 +739,7 @@
       - 入口：`strategies/stock_selector_lgbm_ranker.py`
       - 板块特征提供器：`zservices/sector/sector_feature_provider.py`（从 ths_member + ths_daily 聚合得到 `sector_pct_change/sector_turnover_rate/sector_count`）
       - 证据：ranker 返回的 `diag[\"sector_features\"]` 会统计覆盖情况（防止“写了代码但没喂进去”）
-      - 自 `2026-03-25` 起，`fix-ml-1` 下午新版 LGBM 的统一版本锚点写死为：`design_version=stock_selection_lgbm_fix_ml_1_v1`、`feature_set_version=stock_selection_features_v5`、`label_family_version=label_v7`。人话：以后只要 compare 报告、训练 manifest、人工 adopt 记录里没看到这 3 个值，就不能把那份结果说成“下午新版 LGBM”的正式证据。
+      - 自 `2026-03-25` 起，下午新版 LGBM 的统一版本锚点写死为：`design_version=stock_selection_lgbm_fix_ml_1_v1`、`feature_set_version=stock_selection_features_v5`、`label_family_version=label_v7`。人话：以后只要 compare 报告、训练 manifest、人工 adopt 记录里没看到这 3 个值，就不能把那份结果说成“下午新版 LGBM”的正式证据。
       - 自 `2026-03-30` 起，`SSOTRankerDatasetConfig.feature_set_version` 的默认值必须与正式锚点对齐为 `stock_selection_features_v5`；`strategies/stock_selector_lgbm_ranker.py` 若发现模型 payload 缺少 `feature_set_version`，只允许按唯一版本标记列推断，推断不出就直接报错。人话：训练和推理都不能再拿“没写版本号”当理由，偷偷退回旧版 `v2` 特征。
       - 自 `2026-03-25` 起，`v4` 的 `fina_indicator(PIT)` 口径明确为：季度原始快照由数据更新链路 best-effort 刷新，PIT 文件只是派生缓存，不得反过来成为训练可用性的单点依赖。人话：真正值钱的是“季报原始数据齐不齐”，不是“PIT 缓存文件有没有提前落到磁盘”。
       - 自 `2026-03-25` 起，SSOT LGBM 默认把 `PIT` 派生缓存写到 `cache/fina_indicator_pit/`，不再依赖 `trad_data/unified/raw/stock/fina_indicator/pit/` 可写。人话：`scheduler_iofast` 保持只读快照也没关系，训练还能稳定复用可写缓存，不会反复撞“只读文件系统”。
@@ -1029,8 +1072,8 @@
           - 为什么要做（贴近炒股赚钱）：奖励函数/成本口径一漂移，回测可能虚高；回归验收能尽早发现“手续费吃掉收益/不交易塌缩”。
           - 做完如何判断有没有用（可执行验收）：stdout 出现 `[REGRESSION]` 行，且生成稳定指针 `runtime_data/tmp/rl_reward_regression_last.json`。
           - 正式纪律：若某条训练计划显式标记 `optimization_lane=reward_candidate`，真实执行时必须用 `--mode regression`；不能直接把新的 reward 点子当普通 `formal/smoke` 跑。例外说明：当前已正式并入 baseline 的“风险响应弱引导（`risk_pressure_reward_scale<=0.25`）”与 `log_return_net_fee` 都不再属于 reward_candidate。人话：新的奖励点子还是要先走证据链，但已经正式收口进默认主链的内容，不需要再额外分支记忆。
-          - 当前已放弃 / 不再优先的 reward 候选登记：先看 `fix-rl-4.md` 的 `P4-5`；若后续阶段文档迁移，以 `docs/architecture/PROJECT_CONTRACTS.md` 指向的新位置为准。
-          - 什么时候才值得把 reward 抬成更高优先级：先看 `fix-rl-4.md` 的 `P4-4`；只有当学法侧新增价值已变弱，或正式证据持续显示“短亏长赚被压制 / 大亏控制不足”时，才值得往前提。
+          - 当前已放弃 / 不再优先的 reward 候选登记：先看 `docs/architecture/RL_MAINLINE_GUIDE.md`
+          - 什么时候才值得把 reward 抬成更高优先级：先看 `docs/architecture/RL_MAINLINE_GUIDE.md` 里的 reward 触发条件；只有当学法侧新增价值已变弱，或正式证据持续显示“短亏长赚被压制 / 大亏控制不足”时，才值得往前提。
           - 推荐用法（固定日期，避免 baseline 失真）：
             - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_training_from_schedule.py --mode regression --as-of-date 2026-03-01"`
           - baseline（对照基线）
@@ -1163,8 +1206,7 @@
 - 项目级契约/SSOT 索引：`docs/architecture/PROJECT_CONTRACTS.md`
 - AutoGen 当前正式边界：`README.md` + `docs/architecture/PROJECT_CONTRACTS.md`
 - 当前阶段正式实施入口（优先看这些）：
-  - `fix-rl-3.md`
-  - `fix-rl-4.md`
+  - `docs/architecture/RL_MAINLINE_GUIDE.md`
   - `fix-market-1.md`
   - `my/fix-xuangu-3.md`
 - 历史阶段归档（只追溯来路时再看）：

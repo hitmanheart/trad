@@ -38,6 +38,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=str(DEFAULT_PROMPT_PATH),
         help="提示词契约配置路径（默认：config/prompts/cloud_review_reasoning_v1.json）",
     )
+    parser.add_argument(
+        "--review-scene",
+        default="",
+        help="可选：显式指定归因场景（如 governance_case / training_post_eval / paper_trading_window）",
+    )
+    parser.add_argument(
+        "--producer-task-type",
+        default="",
+        help="可选：写入触发该归因的任务类型，方便未来 AI 按来源过滤",
+    )
     return parser.parse_args(argv)
 
 
@@ -50,6 +60,8 @@ def main(argv: list[str] | None = None) -> int:
         input_root=input_root,
         output_root=output_root,
         prompt_path=prompt_path,
+        review_scene=str(args.review_scene or "").strip() or None,
+        producer_task_type=str(args.producer_task_type or "").strip() or None,
         write=True,
     )
     out_path = output_root / "review" / "cloud_review_payload_last.json"
@@ -59,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"output_root {output_root.as_posix()}")
     print(f"prompt_path {prompt_path.as_posix()}")
     print(f"as_of_date {str(payload.get('as_of_date') or 'unknown')}")
+    print(f"review_scene {str(payload.get('review_scene') or 'unknown')}")
+    print(f"producer_task_type {str(payload.get('producer_task_type') or 'unknown')}")
     print(f"wrote {out_path.as_posix()}")
     print("说明 local_only=true read_only=true no_api_key_required=true")
     if input_root.as_posix() == "runtime_data":
