@@ -1,10 +1,18 @@
 import logging
 import os
+import sys
 import time
 from datetime import datetime
+from pathlib import Path
 
 import pandas as pd
 import tushare as ts
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from zinfra.config.secret_provider import get_secret_provider
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -413,7 +421,7 @@ if __name__ == "__main__":
     # Example usage:
     # Make sure to set the TUSHARE_TOKEN environment variable
     # Or pass the token directly to the constructor
-    tushare_token = os.getenv("TUSHARE_TOKEN")
+    tushare_token = get_secret_provider().get_optional("TUSHARE_TOKEN", default="")
     if not tushare_token:
         raise ValueError(
             "Tushare token not found. Please set the TUSHARE_TOKEN environment variable.",

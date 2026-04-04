@@ -1,6 +1,5 @@
 import json
 import logging
-import os
 import time
 from typing import Any
 
@@ -15,6 +14,7 @@ except ImportError:
 # Assuming config.config_utils is a valid module for loading config.
 # If not, this might need to be adjusted based on project structure.
 from config.config_utils import load_config
+from zinfra.config.secret_provider import get_secret_provider
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ class GPTAssistant:
     """GPT-5助手，用于集成OpenAI API提供AI辅助开发和炒股分析功能"""
 
     def __init__(self, config_path: str = "config/ai_assistant_config.json"):
-        self.api_key = os.getenv("OPENAI_API_KEY")
+        self.api_key = get_secret_provider().get_optional("OPENAI_API_KEY", default="")
         self.config = load_config(config_path)
         self.model = self.config.get("model", "gpt-4-turbo")  # Default model
         self.timeout = self.config.get("timeout", 30)

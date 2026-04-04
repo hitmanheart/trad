@@ -3,12 +3,16 @@ from typing import Any
 
 import pandas as pd
 import tushare as ts
-import os
 
 from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from zinfra.config.secret_provider import get_secret_provider
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
+
+
+def _resolve_tushare_token() -> str:
+    return get_secret_provider().get_optional("TUSHARE_TOKEN", default="")
 
 
 class TushareNewsLoader(BaseNewsLoader):
@@ -21,28 +25,14 @@ class TushareNewsLoader(BaseNewsLoader):
 
     def __init__(self, token: str | None = None):
         """初始化Tushare新闻爬虫
-        :param token: Tushare Pro API token，如果为None则尝试从配置文件获取
+        :param token: Tushare Pro API token，如果为None则尝试从统一 Secret Provider 获取
         """
         if token:
             self.token = token
         else:
-            # 从配置文件获取token
-            config_path = "config/config.json"
-            try:
-                import json
-
-                with open(config_path, encoding="utf-8") as f:
-                    config = json.load(f)
-                self.token = config["data_sources"]["tushare"]["token"]
-                if not self.token:
-                    # 允许通过环境变量注入（避免把真实 token 写入仓库）
-                    self.token = os.getenv("TUSHARE_TOKEN", "")
-                if not self.token:
-                    raise ValueError("未找到 tushare token（请设置环境变量 TUSHARE_TOKEN）")
-            except FileNotFoundError:
-                raise ValueError(f"配置文件 {config_path} 不存在") from None
-            except KeyError as e:
-                raise ValueError(f"配置文件中缺少必要键: {e}") from e
+            self.token = _resolve_tushare_token()
+            if not self.token:
+                raise ValueError("未找到 tushare token（请设置环境变量 TUSHARE_TOKEN）")
 
         self.pro = None
         self._initialize_api()

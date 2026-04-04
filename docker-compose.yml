@@ -64,6 +64,8 @@ services:
         - action: rebuild
           path: requirements.txt
         - action: rebuild
+          path: requirements-dev.txt
+        - action: rebuild
           path: Dockerfile
 
   scheduler:
@@ -261,6 +263,8 @@ services:
           target: /app/zservices
         - action: rebuild
           path: requirements.txt
+        - action: rebuild
+          path: requirements-dev.txt
 
   # MongoDB服务
   mongo:

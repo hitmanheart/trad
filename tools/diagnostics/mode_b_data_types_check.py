@@ -12,11 +12,13 @@ sys.path.insert(0, "/app" if Path("/app").exists() else str(Path(__file__).paren
 
 import tushare as ts
 
-from config.unified_config_v2 import get_data_source_config
+from zinfra.config.secret_provider import get_secret_provider
 
 # 初始化
-config = get_data_source_config()
-ts.set_token(config.tushare.get("token"))
+token = get_secret_provider().get_optional("TUSHARE_TOKEN", default="")
+if not token:
+    raise ValueError("Tushare token未配置（请设置环境变量 TUSHARE_TOKEN）")
+ts.set_token(token)
 pro = ts.pro_api()
 
 print("=" * 80)

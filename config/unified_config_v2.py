@@ -434,7 +434,6 @@ class UnifiedConfigManagerV2:
 
         env_mappings = {
             # 数据源配置
-            "TUSHARE_TOKEN": "data_sources.tushare.token",
             "TUSHARE_RATE_LIMIT": "data_sources.tushare.rate_limit",
             # 数据库配置
             # 兼容：TRAD_* 为本项目约定环境变量；MONGO_*/REDIS_* 为历史键

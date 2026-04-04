@@ -1,27 +1,21 @@
 # Development and Code Quality Tools
 # These dependencies are for development workflow and should not be included in production
-
-# Pre-commit hooks and code formatting
-pre-commit>=3.5.0
+# 安装口径：开发环境应在基础依赖之上叠加安装；可直接执行 `pip install -r requirements-dev.txt`
+-r requirements.txt
 
 # Code linting and formatting
-ruff>=0.4.10
 black>=24.8.0
 
 # Type checking
-mypy>=1.8.0
 pyright[nodejs]>=1.1.350
 
 # Security scanning
-bandit[toml]>=1.7.9
 pip-audit>=2.6.1
 
 # Documentation and code analysis
 pydocstyle>=6.3.0
 
 # Additional testing utilities (supplementing base pytest in requirements.txt)
-pytest-cov>=4.1.0
-pytest-mock>=3.12.0
 pytest-benchmark>=4.0.0
 
 # Development utilities

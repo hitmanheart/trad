@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import os
 import sys
 from pathlib import Path
 
@@ -28,6 +27,8 @@ if cfg_mod is not None and cfg_file and cfg_file != expected_cfg:
 # Eagerly import the in-repo config package to stabilize subsequent imports.
 importlib.import_module("config")
 
+from zinfra.config.secret_provider import get_secret_provider
+
 
 def _mask_token(token: str) -> str:
     token = (token or "").strip()
@@ -39,21 +40,7 @@ def _mask_token(token: str) -> str:
 
 
 def _resolve_tushare_token() -> str:
-    env_token = (os.environ.get("TUSHARE_TOKEN") or "").strip()
-    if env_token:
-        return env_token
-
-    try:
-        from config.unified_config_v2 import get_data_source_config
-
-        ds = get_data_source_config()
-        section = getattr(ds, "tushare", {}) or {}
-        if isinstance(section, dict):
-            return str(section.get("token") or "").strip()
-    except Exception:
-        return ""
-
-    return ""
+    return get_secret_provider().get_optional("TUSHARE_TOKEN", default="")
 
 
 def _run_live_checks(*, token: str) -> int:
@@ -87,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
 
     token = _resolve_tushare_token()
     if not token:
-        print("ERROR: missing TUSHARE_TOKEN (env) and no token in unified config.")
+        print("ERROR: missing TUSHARE_TOKEN from Secret Provider (.env / env).")
         return 2
 
     print(f"Token: {_mask_token(token)}")

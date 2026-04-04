@@ -1,4 +1,7 @@
 from dataclasses import dataclass, field
+from typing import Any
+
+from zinfra.config.secret_provider import get_secret_provider
 
 
 @dataclass
@@ -28,13 +31,20 @@ class TushareConfig:
     @staticmethod
     def from_unified_config(config: dict) -> "TushareConfig":
         """从统一配置字典中创建TushareConfig实例。"""
-        import os
-
         tushare_section = config.get("tushare", {})
-        # 优先从tushare配置节获取token，其次是环境变量
-        token = tushare_section.get("token") or os.getenv("TUSHARE_TOKEN", "")
         return TushareConfig(
-            token=token,
+            token=resolve_tushare_token(config=tushare_section),
             supported_frequencies=tushare_section.get("supported_frequencies"),
             default_frequency=tushare_section.get("default_frequency", "30min"),
         )
+
+
+def resolve_tushare_token(*, config: dict[str, Any] | None = None) -> str:
+    """解析 Tushare 正式密钥来源。
+
+    正式契约：
+    - 主链运行期只认 `Secret Provider -> TUSHARE_TOKEN`
+    - 统一配置中的 `tushare.token` 仅保留空位/兼容字段，不再作为正式密钥来源
+    """
+    _ = config
+    return get_secret_provider().get_optional("TUSHARE_TOKEN", default="")

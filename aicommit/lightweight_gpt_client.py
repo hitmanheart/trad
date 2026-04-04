@@ -4,9 +4,10 @@ Independent OpenAI client without project dependencies
 """
 
 import logging
-import os
 import time
 from typing import Any
+
+from zinfra.config.secret_provider import get_secret_provider
 
 
 class LightweightGPTClient:
@@ -19,7 +20,7 @@ class LightweightGPTClient:
             api_key: OpenAI API key (defaults to OPENAI_API_KEY env var)
             model: GPT model to use
         """
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
+        self.api_key = api_key or get_secret_provider().get_optional("OPENAI_API_KEY", default="")
         self.model = model
         self.timeout = 30
         self.max_retries = 3

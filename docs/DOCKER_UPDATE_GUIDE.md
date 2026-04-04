@@ -46,6 +46,8 @@ services:
         - action: rebuild       # 触发重建
           path: requirements.txt
         - action: rebuild
+          path: requirements-dev.txt
+        - action: rebuild
           path: Dockerfile
 ```
 
@@ -148,6 +150,7 @@ docker compose restart app
 
 **涉及文件**：
 - `requirements.txt`
+- `requirements-dev.txt`
 - `Dockerfile`
 
 **操作方式**：

@@ -20,6 +20,7 @@ def _write_json(path: Path, payload: dict) -> None:
 def test_run_cloud_review_auto_writes_formal_last_and_trims_history(tmp_path: Path, monkeypatch) -> None:
     runtime_root = tmp_path / "runtime_data"
     cfg_path = runtime_root / "system" / "cloud_review_provider_config.json"
+    monkeypatch.setenv("CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY", "sk-test")
     _write_json(
         cfg_path,
         {
@@ -33,7 +34,7 @@ def test_run_cloud_review_auto_writes_formal_last_and_trims_history(tmp_path: Pa
                     "label": "Pengui GPT",
                     "provider_kind": "openai_responses",
                     "base_url": "https://api.example.com",
-                    "api_key": "sk-test",
+                    "api_key_env": "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY",
                     "model": "gpt-5.4",
                     "timeout_seconds": 30,
                     "enabled": True,
@@ -136,7 +137,7 @@ def test_run_cloud_review_auto_fail_closed_when_auto_send_disabled(tmp_path: Pat
                     "label": "Pengui GPT",
                     "provider_kind": "openai_responses",
                     "base_url": "https://api.example.com",
-                    "api_key": "sk-test",
+                    "api_key_env": "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY",
                     "model": "gpt-5.4",
                     "timeout_seconds": 30,
                     "enabled": True,
@@ -161,6 +162,7 @@ def test_run_cloud_review_auto_fail_closed_when_auto_send_disabled(tmp_path: Pat
 def test_run_cloud_review_auto_accepts_realistic_model_json_shape(tmp_path: Path, monkeypatch) -> None:
     runtime_root = tmp_path / "runtime_data"
     cfg_path = runtime_root / "system" / "cloud_review_provider_config.json"
+    monkeypatch.setenv("CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY", "sk-test")
     _write_json(
         cfg_path,
         {
@@ -174,7 +176,7 @@ def test_run_cloud_review_auto_accepts_realistic_model_json_shape(tmp_path: Path
                     "label": "Pengui GPT",
                     "provider_kind": "openai_responses",
                     "base_url": "https://api.example.com",
-                    "api_key": "sk-test",
+                    "api_key_env": "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY",
                     "model": "gpt-5.4",
                     "timeout_seconds": 30,
                     "enabled": True,
@@ -236,6 +238,82 @@ def test_run_cloud_review_auto_accepts_realistic_model_json_shape(tmp_path: Path
 
     assert result["status"] == "ok"
     assert (runtime_root / "review" / "cloud_review_last.json").exists()
+
+
+def test_run_cloud_review_auto_accepts_legacy_inline_api_key_for_transition(tmp_path: Path, monkeypatch) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    cfg_path = runtime_root / "system" / "cloud_review_provider_config.json"
+    _write_json(
+        cfg_path,
+        {
+            "schema_version": "cloud_review_provider_config_v1",
+            "updated_at": "2026-04-03T00:00:00+00:00",
+            "active_profile": "pengui_openai_response",
+            "auto_send_enabled": True,
+            "history_keep_limit": 10,
+            "profiles": {
+                "pengui_openai_response": {
+                    "label": "Pengui GPT",
+                    "provider_kind": "openai_responses",
+                    "base_url": "https://api.example.com",
+                    "api_key": "sk-inline-legacy",
+                    "model": "gpt-5.4",
+                    "timeout_seconds": 30,
+                    "enabled": True,
+                }
+            },
+        },
+    )
+    monkeypatch.setattr(
+        auto_mod,
+        "generate_cloud_review_payload",
+        lambda **kwargs: {
+            "status": "ok",
+            "as_of_date": "2026-04-03",
+            "prompt_bundle": {"system_prompt": "sys", "user_prompt": "usr"},
+            "review_request": {},
+        },
+    )
+    monkeypatch.setattr(
+        auto_mod,
+        "_post_openai_responses",
+        lambda **kwargs: (
+            200,
+            {
+                "output": [
+                    {
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": json.dumps(
+                                    {
+                                        "primary_cause": {"summary": "主要问题是没信号", "evidence_refs": ["review_case_pack"]},
+                                        "attribution_breakdown": [{"factor": "无有效信号", "weight": 1.0, "detail": "主因"}],
+                                        "guard_grade": "A",
+                                        "read_only": True,
+                                        "recommendations": [],
+                                        "missing_facts": [],
+                                    },
+                                    ensure_ascii=False,
+                                ),
+                            }
+                        ]
+                    }
+                ]
+            },
+            "{}",
+        ),
+    )
+
+    result = auto_mod.run_cloud_review_auto(
+        as_of_date="2026-04-03",
+        input_root=runtime_root,
+        output_root=runtime_root,
+        force=False,
+        config_path=cfg_path,
+    )
+
+    assert result["status"] == "ok"
 
 
 def test_run_cloud_review_auto_if_source_fresh_skips_duplicate_signature(tmp_path: Path, monkeypatch) -> None:

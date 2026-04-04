@@ -2,6 +2,8 @@
 
 - 快速入口（新窗口 / 新 AI 先看这些）
   - 项目总契约：`docs/architecture/PROJECT_CONTRACTS.md`
+  - 密钥治理契约：`docs/architecture/SECRET_GOVERNANCE.md`
+  - 密钥登记清单：`docs/architecture/SECRET_INVENTORY.md`
   - 当前模型版本总表：`docs/architecture/MODEL_VERSION_REGISTRY.md`
   - 模型特征接入纪律：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
   - RL 高预算统一外壳：`docs/howto/rl_high_budget_training.md`
@@ -19,6 +21,8 @@
   - 文档口径（按用途分层）：
     - 工作规范（跨项目通用）：`DESIGN.md`
     - 项目级契约/SSOT 索引（项目特定）：`docs/architecture/PROJECT_CONTRACTS.md`
+    - 密钥治理契约（项目特定）：`docs/architecture/SECRET_GOVERNANCE.md`
+    - 密钥登记清单（项目特定）：`docs/architecture/SECRET_INVENTORY.md`
     - 当前训练模型版本总表（重要）：`docs/architecture/MODEL_VERSION_REGISTRY.md`
     - 模型特征接入总纪律（重要，LGBM/RL/未来模型都看）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
     - 周期任务/训练容器路由 SSOT（重要，先看这个再选容器）：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`
@@ -449,7 +453,7 @@
       - 两者都应带“去重护栏”（人话：同一份窗口/同一批次结果不要反复发给云端 AI）。
     - UI 入口：
       - `云端归因设置`
-      - 用途：填写 `provider / base_url / api_key / model`，并执行“测试连接 / 测试一次完整归因”
+      - 用途：填写 `provider / base_url / api_key_env / model`，并执行“测试连接 / 测试一次完整归因”
     - 强约束：
       - 云端结果只读，不自动改正式计划 / 晋级 / 参数
       - 历史归因默认只保留最近 `100` 份
@@ -1204,6 +1208,8 @@
 
 - 最高约束：`DESIGN.md`（仅工作规范）
 - 项目级契约/SSOT 索引：`docs/architecture/PROJECT_CONTRACTS.md`
+- 密钥治理契约：`docs/architecture/SECRET_GOVERNANCE.md`
+- 密钥登记清单：`docs/architecture/SECRET_INVENTORY.md`
 - AutoGen 当前正式边界：`README.md` + `docs/architecture/PROJECT_CONTRACTS.md`
 - 当前阶段正式实施入口（优先看这些）：
   - `docs/architecture/RL_MAINLINE_GUIDE.md`

@@ -1,8 +1,25 @@
-"""检查Tushare Token配置"""
+"""检查 Tushare Token 配置。"""
 
-import os
+import sys
+from pathlib import Path
 
-token = os.getenv("TUSHARE_TOKEN", "")
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from zinfra.config.secret_provider import get_secret_provider
+
+
+def _mask(token: str) -> str:
+    token = str(token or "").strip()
+    if not token:
+        return ""
+    if len(token) <= 8:
+        return "*" * len(token)
+    return f"{token[:4]}***{token[-4:]}"
+
+
+token = get_secret_provider().get_optional("TUSHARE_TOKEN", default="")
 print("=" * 60)
 print("Tushare Token 配置检查")
 print("=" * 60)
@@ -10,12 +27,11 @@ print("=" * 60)
 if token:
     print("✅ Token已配置")
     print(f"   Token长度: {len(token)}")
-    print(f"   Token前10位: {token[:10]}...")
-    print(f"   Token后4位: ...{token[-4:]}")
+    print(f"   Token掩码: {_mask(token)}")
 else:
     print("❌ Token未配置")
     print("")
-    print("请在docker-compose.yml中配置TUSHARE_TOKEN环境变量")
+    print("请通过 .env / 容器环境变量配置 TUSHARE_TOKEN")
     print("")
     print("方法1: 直接在docker-compose.yml中添加")
     print("  services:")

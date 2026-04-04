@@ -26,6 +26,7 @@ from zservices.review.cloud_review_provider_config_service import (
     CONFIG_PATH,
     build_cloud_review_provider_config_summary,
     create_cloud_review_provider_profile,
+    delete_cloud_review_provider_profile,
     load_cloud_review_provider_config,
     save_cloud_review_provider_config,
     set_active_cloud_review_provider_profile,
@@ -139,11 +140,8 @@ class CloudReviewSettingsPage(ZBasePage):
         summary_profiles = summary.get("profiles") if isinstance(summary.get("profiles"), dict) else {}
         for profile_id in profile_ids:
             payload = profiles.get(profile_id) if isinstance(profiles.get(profile_id), dict) else {}
-            masked = (
-                (summary_profiles.get(profile_id) or {}).get("api_key_masked")
-                if isinstance(summary_profiles.get(profile_id), dict)
-                else ""
-            )
+            summary_profile = (summary_profiles.get(profile_id) or {}) if isinstance(summary_profiles.get(profile_id), dict) else {}
+            masked = summary_profile.get("api_key_masked")
             rows.append(
                 {
                     "当前使用": "是" if profile_id == active_profile else "",
@@ -152,10 +150,24 @@ class CloudReviewSettingsPage(ZBasePage):
                     "provider_kind": str(payload.get("provider_kind") or ""),
                     "模型": str(payload.get("model") or ""),
                     "已启用": "是" if bool(payload.get("enabled", False)) else "否",
+                    "密钥来源": str(summary_profile.get("api_key_source") or ""),
                     "密钥": str(masked or ""),
                 }
             )
         st.dataframe(rows, use_container_width=True, hide_index=True)
+        governance_warnings: list[str] = []
+        for profile_id in profile_ids:
+            summary_profile = (summary_profiles.get(profile_id) or {}) if isinstance(summary_profiles.get(profile_id), dict) else {}
+            source = str(summary_profile.get("api_key_source") or "")
+            env_name = str(summary_profile.get("api_key_env") or "")
+            if source == "env_ref_missing" and env_name:
+                governance_warnings.append(f"{profile_id}：环境变量 `{env_name}` 还没解析到真实值。")
+            elif source == "env_ref_invalid" and env_name:
+                governance_warnings.append(f"{profile_id}：环境变量引用 `{env_name}` 非法，请改成可用 env 名称。")
+            if bool(summary_profile.get("legacy_inline_secret_present")):
+                governance_warnings.append(f"{profile_id}：仍检测到旧版明文 `api_key` 历史痕迹，建议尽快保存一次完成清理。")
+        if governance_warnings:
+            st.warning("密钥治理提示：\n- " + "\n- ".join(governance_warnings))
 
         selected_profile_id = st.selectbox(
             "当前编辑的 profile",
@@ -204,6 +216,29 @@ class CloudReviewSettingsPage(ZBasePage):
                     st.rerun()
                 except Exception as exc:
                     st.error(f"复制失败：{exc}")
+        mg6, mg7 = st.columns(2)
+        with mg6:
+            can_delete_current = len(profile_ids) > 1
+            if st.button("删除当前 profile", use_container_width=True, disabled=not can_delete_current):
+                try:
+                    deleted = delete_cloud_review_provider_profile(profile_id=selected_profile_id)
+                    next_profile_ids = (
+                        list((deleted.get("profiles") or {}).keys())
+                        if isinstance(deleted.get("profiles"), dict)
+                        else []
+                    )
+                    st.session_state[state_key] = str(deleted.get("active_profile") or (next_profile_ids[0] if next_profile_ids else ""))
+                    st.success(f"已删除 profile：{selected_profile_id}")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"删除失败：{exc}")
+        with mg7:
+            if not len(profile_ids) > 1:
+                st.caption("至少保留 1 个 provider profile，最后一个不能删除。")
+            elif selected_profile_id == active_profile:
+                st.caption("删除当前正式使用的 profile 后，会自动切换到其余可用 profile。")
+            else:
+                st.caption("删除非当前正式 profile，不影响 active_profile。")
 
         st.caption(
             f"当前正式使用：`{active_profile}`；当前编辑：`{selected_profile_id}`。"
@@ -263,19 +298,36 @@ class CloudReviewSettingsPage(ZBasePage):
             step=1,
             key=f"cloud_review_timeout_{selected_profile_id}",
         )
-        api_key = st.text_input(
-            "API Key",
-            value=str(selected_profile.get("api_key") or ""),
-            type="password",
-            key=f"cloud_review_api_key_{selected_profile_id}",
+        api_key_env = st.text_input(
+            "API Key 环境变量名",
+            value=str(selected_profile.get("api_key_env") or ""),
+            key=f"cloud_review_api_key_env_{selected_profile_id}",
         )
-        masked = (
-            ((summary.get("profiles") or {}).get(selected_profile_id) or {}).get("api_key_masked")
+        summary_profile = (
+            ((summary.get("profiles") or {}).get(selected_profile_id) or {})
             if isinstance(summary.get("profiles"), dict)
-            else ""
+            else {}
         )
+        masked = summary_profile.get("api_key_masked")
         if masked:
-            st.caption(f"当前已保存密钥掩码：`{masked}`")
+            st.caption(
+                f"当前解析到的密钥掩码：`{masked}`"
+                f"（来源：{str(summary_profile.get('api_key_source') or 'unknown')}）"
+            )
+        source = str(summary_profile.get("api_key_source") or "")
+        if source == "env_ref_missing" and str(api_key_env or "").strip():
+            st.warning(
+                f"当前 profile 只保存了环境变量名 `{str(api_key_env).strip()}`，"
+                "但运行时还没解析到真实值。请把真实 API Key 放到 `.env` 或容器环境变量。"
+            )
+        elif source == "env_ref_invalid" and str(api_key_env or "").strip():
+            st.error(f"当前环境变量名 `{str(api_key_env).strip()}` 非法，请改成标准 env 名称。")
+        st.caption("这里填写环境变量名，不填写真实 API Key；真实值应放 `.env` 或容器环境变量。")
+        if bool(selected_profile.get("api_key")):
+            st.warning(
+                "检测到旧版明文 `api_key` 历史配置。请把真实值迁到 `.env`，"
+                "保存本页后会按新规则只保留 `api_key_env` 引用。"
+            )
 
         if st.button("保存配置", type="primary", use_container_width=True):
             saved = save_cloud_review_provider_config(
@@ -287,7 +339,7 @@ class CloudReviewSettingsPage(ZBasePage):
                         "label": label,
                         "provider_kind": provider_kind,
                         "base_url": base_url,
-                        "api_key": api_key,
+                        "api_key_env": api_key_env,
                         "model": model,
                         "timeout_seconds": int(timeout_seconds),
                         "enabled": bool(enabled),

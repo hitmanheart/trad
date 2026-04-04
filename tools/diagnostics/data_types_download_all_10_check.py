@@ -23,6 +23,7 @@ sys.path.insert(0, "/app" if Path("/app").exists() else str(Path(__file__).paren
 
 
 from config.path_manager import get_path_manager
+from zinfra.config.secret_provider import get_secret_provider
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
@@ -40,14 +41,10 @@ class MultiTypeDataDownloader:
         """初始化Tushare"""
         try:
             import tushare as ts
-
-            from config.unified_config_v2 import get_data_source_config
-
-            config = get_data_source_config()
-            token = config.tushare.get("token", "")
+            token = get_secret_provider().get_optional("TUSHARE_TOKEN", default="")
 
             if not token:
-                raise ValueError("Tushare token未配置")
+                raise ValueError("Tushare token未配置（请设置环境变量 TUSHARE_TOKEN）")
 
             ts.set_token(token)
             self.tushare_pro = ts.pro_api()

@@ -11,9 +11,8 @@ import time
 
 import pandas as pd
 
-from config.unified_config_v2 import get_data_source_config
 from share.types.business.data_types import DataType
-from trad_data.sources.tushare.tushare_config import TushareConfig
+from trad_data.sources.tushare.tushare_config import TushareConfig, resolve_tushare_token
 from trad_data.sources.tushare.tushare_loader import TushareLoader
 
 logger = logging.getLogger(__name__)
@@ -80,11 +79,10 @@ class TushareDownloadHandler:
     def _init_tushare_loader(self):
         """初始化TushareLoader"""
         try:
-            config = get_data_source_config()
-            token = config.tushare.get("token", "")
+            token = resolve_tushare_token()
 
             if not token:
-                raise ValueError("Tushare token未配置")
+                raise ValueError("Tushare token未配置（请设置环境变量 TUSHARE_TOKEN）")
 
             tushare_config = TushareConfig(token=token)
             self.tushare_loader = TushareLoader(tushare_config)

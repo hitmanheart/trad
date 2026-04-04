@@ -6,6 +6,7 @@ from urllib.parse import urlparse
 
 from zinfra.config.mongo_settings import resolve_mongo_db_name, resolve_mongo_uri
 from zinfra.config.redis_settings import resolve_redis_db, resolve_redis_host, resolve_redis_port
+from zinfra.config.secret_provider import get_secret_provider
 
 from .config_validator import ConfigValidator
 
@@ -58,7 +59,7 @@ def load_env() -> dict[str, Any]:
             "PYTHONUNBUFFERED": str(config.system.python_unbuffered),
             "RANDOM_SEED": str(config.system.random_seed),
             # 数据源配置
-            "TUSHARE_TOKEN": config.data_sources.tushare.get("token", ""),
+            "TUSHARE_TOKEN": get_secret_provider().get_optional("TUSHARE_TOKEN", default=""),
             "TUSHARE_RATE_LIMIT": str(config.data_sources.tushare.get("rate_limit", 1000)),
             # 数据库配置（SSOT：URI + db_name）
             "TRAD_MONGO_URI": mongo_uri,
@@ -129,7 +130,7 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
                 "log_level": env_config.get("LOG_LEVEL", "INFO"),
             },
             "api_keys": {
-                "tushare": env_config.get("TUSHARE_TOKEN", ""),
+                "tushare": "",
             },
             "database": {
                 "mongodb": {

@@ -22,6 +22,7 @@ from zservices.review.cloud_review_provider_config_service import (
     build_cloud_review_provider_config_summary,
     load_cloud_review_provider_config,
     resolve_active_cloud_review_profile,
+    resolve_cloud_review_api_key,
 )
 from zservices.review.cloud_review_reasoning_service import materialize_cloud_review_reasoning
 
@@ -146,7 +147,7 @@ def test_cloud_review_provider_connection(
     profile = resolve_active_cloud_review_profile(config=config)
     provider_kind = str(profile.get("provider_kind") or "")
     base_url = str(profile.get("base_url") or "").strip()
-    api_key = str(profile.get("api_key") or "")
+    api_key = resolve_cloud_review_api_key(profile=profile)
     model = str(profile.get("model") or "").strip()
     timeout_seconds = int(profile.get("timeout_seconds") or 45)
     out = {
@@ -161,7 +162,7 @@ def test_cloud_review_provider_connection(
     }
     if not base_url or not api_key or not model:
         out["status"] = "missing_provider_config"
-        out["message"] = "缺少 base_url / api_key / model"
+        out["message"] = "缺少 base_url / api_key_env / model"
         return out
     if provider_kind != "openai_responses":
         out["message"] = f"当前未实现 provider_kind={provider_kind}"
@@ -433,7 +434,7 @@ def run_cloud_review_auto(
         return out
     provider_kind = str(profile.get("provider_kind") or "")
     base_url = str(profile.get("base_url") or "").strip()
-    api_key = str(profile.get("api_key") or "")
+    api_key = resolve_cloud_review_api_key(profile=profile)
     model = str(profile.get("model") or "").strip()
     timeout_seconds = int(profile.get("timeout_seconds") or 45)
     if not base_url or not api_key or not model:
@@ -445,7 +446,7 @@ def run_cloud_review_auto(
             config_summary=config_summary,
             profile=profile,
             as_of_date=str(payload.get("as_of_date") or ""),
-            message="缺少 base_url / api_key / model",
+            message="缺少 base_url / api_key_env / model",
             payload=payload,
         )
         _write_delivery_status(output_root=output_root_path, payload=out, max_keep=history_keep_limit)

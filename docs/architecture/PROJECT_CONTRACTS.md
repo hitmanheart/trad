@@ -403,7 +403,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `history_keep_limit`
       - `profiles.<profile_id>.provider_kind`
       - `profiles.<profile_id>.base_url`
-      - `profiles.<profile_id>.api_key`
+      - `profiles.<profile_id>.api_key_env`
       - `profiles.<profile_id>.model`
       - `profiles.<profile_id>.timeout_seconds`
     - 当前正式约束：
@@ -1081,8 +1081,9 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - 强约束：`feature_names` 顺序必须与 `observation_space.shape` 一一对应；后续若要增减字段，必须先改 `README.md / PROJECT_CONTRACTS.md / 当前 RL 主线实施文档（当前为 docs/architecture/RL_MAINLINE_GUIDE.md）`，再改代码与 Docker 测试，禁止先改实现再补口径。
       - Tushare 低频接口（例如 `cyq_perf / ths_member / daily_basic / moneyflow / stk_factor / top_list / block_trade / index_daily`）必须在统一下载处理器中登记“接口级独立频控”；禁止只依赖共享 `450/min` 再凭记忆手工补睡眠。
       - 后续新增 Tushare 数据类型时，若真实/经验频次低于共享频控，必须同步补三件事：接口级频控登记、容器内正式回归测试、UI/文档对该数据类型的下载语义说明；漏任一项都视为未接完正式主链。
-      - D1 observation preflight 当前正式职责：只读回答 `moneyflow / ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths / cyq_perf` 是否能对齐到“多源都齐的最新交易日（latest_complete_trade_date）”；若不能对齐，训练必须 `blocked`，并写清缺失源、缺失日期、缺失 symbol/字段，禁止静默降级。
-        - `cyq_perf` 的正式对齐口径（`2026-03-13` 起补写）：只在“该 symbol 当日理论上应有本地交易观察”的前提下，才强制要求 `cyq_perf` 对齐到该日。
+      - Tushare 密钥正式口径：主链消费者只能通过 `Secret Provider -> TUSHARE_TOKEN` 取值；`config/config.json::data_sources.tushare.token` 仅保留空位/兼容字段，不得作为正式密钥来源。
+        - D1 observation preflight 当前正式职责：只读回答 `moneyflow / ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths / cyq_perf` 是否能对齐到“多源都齐的最新交易日（latest_complete_trade_date）”；若不能对齐，训练必须 `blocked`，并写清缺失源、缺失日期、缺失 symbol/字段，禁止静默降级。
+          - `cyq_perf` 的正式对齐口径（`2026-03-13` 起补写）：只在“该 symbol 当日理论上应有本地交易观察”的前提下，才强制要求 `cyq_perf` 对齐到该日。
           - 若该 symbol 当日命中本地 `suspend_snapshot`（人话：这只股票当天本来就停牌），允许 `cyq_perf` 不更新到该日，且不得因为这只停牌股把全局 `latest_complete_trade_date` 拖回更早日期。
           - 若该 symbol 当日有本地 `stock_daily` 但缺 `cyq_perf`，仍按正式缺口处理；人话：能交易却没筹码数据，才算真缺口。
           - 若 `stock_daily / suspend_snapshot / cyq_perf` 三者事实互相矛盾，必须保持 fail-closed，并在 preflight 结果里写明调查信号，禁止静默放过。

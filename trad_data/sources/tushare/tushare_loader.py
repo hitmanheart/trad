@@ -10,6 +10,7 @@ import pandas as pd
 import tushare as ts
 
 from trad_data.data_interface import StandardDataFormat
+from zinfra.config.secret_provider import get_secret_provider
 from zinfra.logging.log_config import get_logger
 
 # 导入兼容的数据加载器基类
@@ -108,7 +109,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         """
         # 调用父类初始化，传递name和config
         super().__init__(name="TushareLoader", config={})
-        self.token = cfg.token or os.getenv("TUSHARE_TOKEN", "")
+        self.token = str(cfg.token or "").strip() or get_secret_provider().get_optional("TUSHARE_TOKEN", default="")
         self.offline_mode = bool(os.getenv("TS_OFFLINE")) or bool(os.getenv("PYTEST_CURRENT_TEST"))
         if not self.token and not self.offline_mode:
             raise ValueError("Tushare token is not configured.")

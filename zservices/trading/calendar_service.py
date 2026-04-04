@@ -12,6 +12,7 @@ from enum import Enum
 from pathlib import Path
 
 import pandas as pd
+from zinfra.config.secret_provider import get_secret_provider
 
 logger = logging.getLogger(__name__)
 
@@ -251,12 +252,7 @@ class TradingCalendarService:
         """初始化Tushare连接"""
         try:
             import tushare as ts
-
-            from config.unified_config_v2 import get_data_source_config
-
-            # 使用当前项目的配置获取方式
-            config = get_data_source_config()
-            token = config.tushare.get("token")
+            token = get_secret_provider().get_optional("TUSHARE_TOKEN", default="")
 
             if token:
                 ts.set_token(token)
