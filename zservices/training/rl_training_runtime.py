@@ -112,6 +112,12 @@ from zservices.training.rl_training_runtime_schedule import (
 
 logger = logging.getLogger(__name__)
 
+_RL_TRAINING_PREPARED_CACHE_MAX_SIZE_MB = {
+    "ohlcv_parsed": 256,
+    "ohlcv_window": 512,
+}
+_RL_TRAINING_PREPARED_CACHE_KEEP_TARGET_RATIO = 0.8
+
 
 _OPTIMIZATION_LANE_LABELS = {
     "baseline": "基线续训",
@@ -1427,6 +1433,94 @@ def _get_rl_training_prepared_cache_dir(kind: str) -> Path:
     return out
 
 
+def _get_rl_training_prepared_cache_max_size_mb(kind: str) -> int:
+    try:
+        out = int(_RL_TRAINING_PREPARED_CACHE_MAX_SIZE_MB.get(str(kind or "").strip(), 256))
+    except Exception:
+        out = 256
+    return max(out, 1)
+
+
+def _prune_rl_training_prepared_cache_dir(
+    kind: str,
+    *,
+    keep_target_ratio: float = _RL_TRAINING_PREPARED_CACHE_KEEP_TARGET_RATIO,
+) -> dict[str, int]:
+    cache_dir = _get_rl_training_prepared_cache_dir(kind)
+    max_bytes = int(_get_rl_training_prepared_cache_max_size_mb(kind) * 1024 * 1024)
+    try:
+        keep_ratio = float(keep_target_ratio)
+    except Exception:
+        keep_ratio = _RL_TRAINING_PREPARED_CACHE_KEEP_TARGET_RATIO
+    keep_ratio = min(max(keep_ratio, 0.1), 1.0)
+    target_bytes = max(int(max_bytes * keep_ratio), 1)
+
+    entries: list[tuple[Path, int, float]] = []
+    total_bytes = 0
+    for path in cache_dir.glob("*.pkl"):
+        try:
+            if not path.is_file():
+                continue
+            stat = path.stat()
+            size = int(getattr(stat, "st_size", 0) or 0)
+            mtime = float(getattr(stat, "st_mtime", 0) or 0)
+        except Exception:
+            continue
+        entries.append((path, size, mtime))
+        total_bytes += size
+
+    if total_bytes <= max_bytes or len(entries) <= 1:
+        return {
+            "removed_files": 0,
+            "removed_bytes": 0,
+            "remaining_files": len(entries),
+            "remaining_bytes": total_bytes,
+        }
+
+    removed_files = 0
+    removed_bytes = 0
+    for path, size, _mtime in sorted(entries, key=lambda item: item[2]):
+        if total_bytes <= target_bytes:
+            break
+        if len(entries) - removed_files <= 1:
+            break
+        try:
+            path.unlink(missing_ok=True)
+            total_bytes -= size
+            removed_bytes += size
+            removed_files += 1
+        except Exception:
+            continue
+
+    if removed_files > 0:
+        logger.info(
+            "Pruned rl_training_prepared cache: kind=%s removed_files=%s removed_mb=%.2f remaining_mb=%.2f",
+            kind,
+            removed_files,
+            float(removed_bytes) / (1024 * 1024),
+            float(total_bytes) / (1024 * 1024),
+        )
+
+    return {
+        "removed_files": removed_files,
+        "removed_bytes": removed_bytes,
+        "remaining_files": max(len(entries) - removed_files, 0),
+        "remaining_bytes": max(total_bytes, 0),
+    }
+
+
+def _write_rl_training_prepared_cache_pickle(
+    *,
+    cache_path: Path,
+    payload: pd.DataFrame,
+    kind: str,
+) -> None:
+    tmp_path = cache_path.with_suffix(".tmp")
+    payload.to_pickle(tmp_path)
+    tmp_path.replace(cache_path)
+    _prune_rl_training_prepared_cache_dir(kind)
+
+
 def _build_source_file_signature(path: Path) -> str | None:
     try:
         st = path.stat()
@@ -1507,9 +1601,11 @@ def _load_or_parse_symbol_daily_df(path: Path) -> pd.DataFrame | None:
 
     if cache_path is not None:
         try:
-            tmp_path = cache_path.with_suffix(".tmp")
-            parsed.to_pickle(tmp_path)
-            tmp_path.replace(cache_path)
+            _write_rl_training_prepared_cache_pickle(
+                cache_path=cache_path,
+                payload=parsed,
+                kind="ohlcv_parsed",
+            )
         except Exception:
             pass
     return parsed
@@ -2104,9 +2200,11 @@ def _load_ohlcv_df(
             return None
     if window_cache_path is not None:
         try:
-            tmp_path = window_cache_path.with_suffix(".tmp")
-            df.to_pickle(tmp_path)
-            tmp_path.replace(window_cache_path)
+            _write_rl_training_prepared_cache_pickle(
+                cache_path=window_cache_path,
+                payload=df,
+                kind="ohlcv_window",
+            )
         except Exception:
             pass
     return df

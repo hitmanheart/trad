@@ -154,6 +154,26 @@
 - 当前最该执行的动作不是“大删”
   - 而是守住“新增配置准入规则”，避免旧问题再次回潮
 
+## 9.1）配置入口收口进展（2026-04-04）
+
+- 已完成收口：
+  - `zservices/services/background_service_manager.py`
+    - 原先问题：使用 `zinfra.config.get_config("services", {})` + 私有 `_config_cache`
+    - 真实后果：长期读不到 `config/config.json` 中的正式 `background_services` 结构，默认后台服务注册口径与正式配置脱节
+    - 当前状态：已改为优先读取 `config.unified_config_v2 -> background_services`
+    - 当前结果：Docker 下可正确注册
+      - `data_scheduler`
+      - `training_scheduler`
+      - `catalog_refresh_service`
+- 当前继续保留为专项例外：
+  - `config/time_window_config.py`
+    - 原因：专用时间窗口配置管理器，带独立 JSON 载体与计算/审计语义
+  - `zcore/mapping/config_manager.py`
+    - 原因：映射专项配置 SSOT，不属于主系统配置的低价值旁路
+- 当前治理结论：
+  - 后续优先防新增散落配置缓存
+  - 不把专项配置管理器为了“表面统一”硬塞回主配置主链
+
 ## 10）新增配置准入规则（建议立即执行）
 
 - 正式训练/交易/数据下载配置

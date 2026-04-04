@@ -2381,7 +2381,7 @@ class SystemOverviewPage(ZBasePage):
             view = df[cols].rename(columns=rename)
             st.dataframe(view, use_container_width=True)
         else:
-            st.info("暂无后台服务状态（未注册 default_services 或服务管理器不可用）。")
+            st.info("暂无后台服务状态（可能尚未读取到正式 background_services 配置，或服务管理器不可用）。")
 
         st.divider()
         st.subheader("📋 模块详细状态")

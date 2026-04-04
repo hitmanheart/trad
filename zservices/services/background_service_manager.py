@@ -21,29 +21,23 @@ from typing import Any, Optional
 from share.types import ServiceLifecycleState
 from share.types.config_types import RestartPolicy
 
-# Use lightweight config approach to avoid heavy dependencies
-try:
-    # 延迟导入，避免启动时加载
-    _config_cache = None
+# 配置读取口径（Phase 2 收口）：
+# - 正式优先：config.unified_config_v2.get_config_value("background_services", {})
+# - 兼容兜底：保留 legacy `services` / `default_services` 结构，避免旧测试/旧调用方立刻失效
+def get_config() -> dict[str, Any]:
+    try:
+        from config.unified_config_v2 import get_config_value
 
-    def get_config():
-        global _config_cache
-        if _config_cache is None:
-            from zinfra.config import get_config as _get_config
+        canonical = get_config_value("background_services", {})
+        if isinstance(canonical, dict):
+            return dict(canonical)
 
-            # 获取服务相关配置，如果没有则返回空字典
-            _config_cache = {}
-            try:
-                # 尝试获取服务配置
-                services_config = _get_config("services", {})
-                _config_cache.update(services_config)
-            except Exception:
-                pass
-        return _config_cache
-except ImportError:
-    # Fallback to simple config if zinfra.config is not available
-    def get_config():
-        return {}
+        legacy = get_config_value("services", {})
+        if isinstance(legacy, dict):
+            return dict(legacy)
+    except Exception:
+        pass
+    return {}
 
 
 logger = logging.getLogger(__name__)
@@ -146,13 +140,7 @@ class BackgroundServiceManager:
 
     def _register_default_services(self) -> None:
         """Register built-in services from config (no-op if none)."""
-        services_cfg = (
-            self._config.get("default_services") if isinstance(self._config, dict) else None
-        )
-        if not isinstance(services_cfg, list):
-            return
-
-        for item in services_cfg:
+        for item in self._iter_service_config_items():
             if not isinstance(item, dict):
                 continue
             try:
@@ -164,25 +152,114 @@ class BackgroundServiceManager:
 
                 config = ServiceConfig(
                     service_id=str(service_id),
-                    service_type=ServiceType(str(service_type)),
+                    service_type=self._coerce_service_type(service_id, service_type),
                     display_name=str(display_name),
                     description=str(item.get("description") or ""),
                     auto_start=bool(item.get("auto_start", False)),
-                    restart_policy=RestartPolicy(
-                        str(item.get("restart_policy", RestartPolicy.ON_FAILURE.value))
+                    restart_policy=self._coerce_restart_policy(
+                        item.get("restart_policy", RestartPolicy.ON_FAILURE.value)
                     ),
                     max_restart_attempts=int(item.get("max_restart_attempts", 3)),
                     restart_delay=float(item.get("restart_delay", 5.0)),
                     health_check_interval=float(item.get("health_check_interval", 30.0)),
                     timeout=float(item.get("timeout", 60.0)),
-                    dependencies=[
-                        str(x) for x in (item.get("dependencies") or []) if x is not None
-                    ],
+                    dependencies=[str(x) for x in (item.get("dependencies") or []) if x is not None],
                     config=dict(item.get("config") or {}),
                 )
                 self.register_service(config)
             except Exception:
                 logger.exception("Failed to register default service: %s", item)
+
+    def _iter_service_config_items(self) -> list[dict[str, Any]]:
+        """Yield normalized service config items from canonical or legacy config."""
+        if not isinstance(self._config, dict):
+            return []
+
+        legacy_items = self._config.get("default_services")
+        if isinstance(legacy_items, list):
+            return [item for item in legacy_items if isinstance(item, dict)]
+
+        services_cfg = self._config.get("services")
+        if not isinstance(services_cfg, dict):
+            return []
+
+        auto_start_set = {
+            str(item)
+            for item in self._config.get("auto_start", [])
+            if isinstance(item, (str, int, float))
+        }
+        default_restart_policy = self._config.get("restart_policy", RestartPolicy.ON_FAILURE.value)
+        default_health_check_interval = self._config.get("health_check_interval", 30.0)
+
+        normalized: list[dict[str, Any]] = []
+        for service_id, raw in services_cfg.items():
+            if not isinstance(raw, dict):
+                continue
+
+            item = dict(raw)
+            item.setdefault("service_id", str(service_id))
+            item.setdefault("service_type", raw.get("type") or str(service_id))
+            item.setdefault("display_name", raw.get("display_name") or raw.get("name") or str(service_id))
+            item.setdefault("description", raw.get("description") or "")
+            item.setdefault("auto_start", str(service_id) in auto_start_set or bool(raw.get("auto_start", False)))
+            item.setdefault("restart_policy", raw.get("restart_policy") or default_restart_policy)
+            item.setdefault("max_restart_attempts", raw.get("max_restart_attempts", 3))
+            item.setdefault("restart_delay", raw.get("restart_delay", 5.0))
+            item.setdefault(
+                "health_check_interval",
+                raw.get("health_check_interval", default_health_check_interval),
+            )
+            item.setdefault("timeout", raw.get("timeout", raw.get("health_check_timeout", 60.0)))
+            item.setdefault("dependencies", raw.get("dependencies") or [])
+            item.setdefault("config", dict(raw))
+            normalized.append(item)
+
+        return normalized
+
+    @staticmethod
+    def _coerce_restart_policy(raw_value: Any) -> RestartPolicy:
+        value = str(raw_value or "").strip().lower()
+        mapping = {
+            "never": RestartPolicy.NEVER,
+            "on_failure": RestartPolicy.ON_FAILURE,
+            "unless_stopped": RestartPolicy.UNLESS_STOPPED,
+            "always": RestartPolicy.ALWAYS,
+            "exponential_backoff": RestartPolicy.ON_FAILURE,
+        }
+        return mapping.get(value, RestartPolicy.ON_FAILURE)
+
+    @staticmethod
+    def _coerce_service_type(service_id: Any, raw_value: Any) -> ServiceType:
+        service_id_text = str(service_id or "").strip().lower()
+        value = str(raw_value or "").strip().lower()
+
+        direct_map = {member.value: member for member in ServiceType}
+        if value in direct_map:
+            return direct_map[value]
+
+        if service_id_text == "training_scheduler" or value in {"training", "trainer"}:
+            return ServiceType.TRAINING_SCHEDULER
+        if service_id_text == "data_scheduler" or value in {"scheduler", "data_scheduler"}:
+            return ServiceType.DATA_UPDATE_SCHEDULER
+        if value in {"catalog_refresh", "catalog_refresh_service", "monitor", "monitoring"}:
+            return ServiceType.MONITORING_SERVICE
+        if value in {"notification", "notifier"}:
+            return ServiceType.NOTIFICATION_SERVICE
+        if value in {"cleanup", "cleanup_service"}:
+            return ServiceType.CLEANUP_SERVICE
+        if value in {"system_monitor", "system"}:
+            return ServiceType.SYSTEM_MONITOR
+        if "training" in service_id_text:
+            return ServiceType.TRAINING_SCHEDULER
+        if "catalog" in service_id_text or "monitor" in service_id_text:
+            return ServiceType.MONITORING_SERVICE
+        if "cleanup" in service_id_text:
+            return ServiceType.CLEANUP_SERVICE
+        if "notify" in service_id_text:
+            return ServiceType.NOTIFICATION_SERVICE
+        if "system" in service_id_text:
+            return ServiceType.SYSTEM_MONITOR
+        return ServiceType.DATA_UPDATE_SCHEDULER
 
     def _start_monitor(self):
         """Start service monitoring thread"""

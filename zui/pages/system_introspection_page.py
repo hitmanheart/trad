@@ -106,7 +106,7 @@ class SystemIntrospectionPage(ZBasePage):
             cols = [c for c in preferred if c in df.columns]
             st.dataframe(df[cols], use_container_width=True)
         else:
-            st.info("暂无后台服务状态（可能未注册 default_services 或服务管理器不可用）。")
+            st.info("暂无后台服务状态（可能尚未读取到正式 background_services 配置，或服务管理器不可用）。")
 
         st.divider()
         st.markdown("#### DataUpdateScheduler（配置与落盘历史）")

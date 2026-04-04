@@ -5,6 +5,7 @@
   - 密钥治理契约：`docs/architecture/SECRET_GOVERNANCE.md`
   - 密钥登记清单：`docs/architecture/SECRET_INVENTORY.md`
   - 配置治理设计：`docs/architecture/CONFIG_GOVERNANCE.md`
+  - 配置缓存治理：`docs/architecture/CONFIG_CACHE_GOVERNANCE.md`
   - 交易计划配置治理：`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
   - 交易计划配置速查卡：`docs/howto/trading_plan_config_quick_card.md`
   - 交易计划配置变更清单：`docs/howto/trading_plan_config_change_checklist.md`
@@ -29,6 +30,7 @@
     - 密钥治理契约（项目特定）：`docs/architecture/SECRET_GOVERNANCE.md`
     - 密钥登记清单（项目特定）：`docs/architecture/SECRET_INVENTORY.md`
     - 配置治理设计（项目特定）：`docs/architecture/CONFIG_GOVERNANCE.md`
+    - 配置缓存治理（项目特定）：`docs/architecture/CONFIG_CACHE_GOVERNANCE.md`
     - 交易计划配置治理（项目特定）：`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
     - 交易计划配置速查卡（项目特定）：`docs/howto/trading_plan_config_quick_card.md`
     - 交易计划配置变更清单（项目特定）：`docs/howto/trading_plan_config_change_checklist.md`
@@ -1123,6 +1125,11 @@
         - 截至 `2026-03-14`，训练 runtime 继续启用“训练前准备缓存（第二刀，最小稳妥版）”
           - 缓存内容：在 `ohlcv_parsed` 之上，再缓存“按 `window_days + as_of_date + min_rows_required` 切好的训练用 OHLCV 窗口”。
           - 缓存目录：`cache/rl_training_prepared/ohlcv_window/`
+        - 截至 `2026-04-04`，`cache/rl_training_prepared/` 已补目录级容量治理（最小稳妥版）
+          - `ohlcv_parsed` 默认上限：`256 MB`
+          - `ohlcv_window` 默认上限：`512 MB`
+          - 清理策略：仅在成功写入新缓存后触发；若目录超上限，则按“最旧文件优先”裁剪到约 `80%` 安全水位。
+          - 人话：继续保留训练提速收益，但不让缓存目录无限长胖；这不会改训练输入语义，只是防止磁盘越跑越满。
 
 - `runtime_data/` 收口规则（重要）
   - 我们想做什么（目标）：把 `runtime_data` 里真正影响当前 RL 主线赚钱判断的产物，与历史垃圾/临时日志分开，避免后续继续看错文件。

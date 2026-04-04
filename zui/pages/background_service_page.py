@@ -71,7 +71,7 @@ class BackgroundServicePage(BasePage):
 
         rows = get_background_services_status()
         if not rows:
-            st.info("暂无后台服务状态数据（可能未注册 default_services，或服务管理器不可用）。")
+            st.info("暂无后台服务状态数据（可能尚未读取到正式 background_services 配置，或服务管理器不可用）。")
             return
 
         df = pd.DataFrame(rows)

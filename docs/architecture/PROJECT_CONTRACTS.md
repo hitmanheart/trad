@@ -10,6 +10,7 @@
 > - `my/` 目录默认按历史归档/研究草稿理解；除 README 明确点名者外，不得默认视为当前正式实施入口。
 > - 若历史文档与 README / 本文件冲突，以 README / 本文件 / 代码事实为准。
 > - 配置层治理与分层口径入口：`docs/architecture/CONFIG_GOVERNANCE.md`。
+> - 配置缓存治理入口：`docs/architecture/CONFIG_CACHE_GOVERNANCE.md`。
 > - 配置层逐文件登记清单：`docs/architecture/CONFIG_INVENTORY.md`。
 > - 异常处理策略治理入口：`docs/architecture/EXCEPTION_HANDLING_GOVERNANCE.md`。
 > - Scheduler 渐进委托化治理入口：`docs/architecture/SCHEDULER_GRADUAL_DELEGATION_GOVERNANCE.md`。

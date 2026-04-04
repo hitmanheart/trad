@@ -4,6 +4,8 @@
 """
 
 import logging
+import threading
+from typing import Any
 
 import streamlit as st
 
@@ -12,21 +14,65 @@ from zui.page_factory import page_factory
 
 logger = logging.getLogger(__name__)
 
+_WEB_SERVICE_INIT_LOCK = threading.RLock()
+_WEB_SERVICE_INIT_THREAD: threading.Thread | None = None
+_WEB_SERVICE_INIT_STATE: dict[str, Any] = {
+    "init_started": False,
+    "init_completed": False,
+    "di_initialized": False,
+    "last_error": None,
+}
+
+
+def _get_web_service_init_state() -> dict[str, Any]:
+    """返回 Web 后台初始化的进程级状态快照。"""
+    with _WEB_SERVICE_INIT_LOCK:
+        return {
+            "init_started": bool(_WEB_SERVICE_INIT_STATE.get("init_started", False)),
+            "init_completed": bool(_WEB_SERVICE_INIT_STATE.get("init_completed", False)),
+            "di_initialized": bool(_WEB_SERVICE_INIT_STATE.get("di_initialized", False)),
+            "last_error": _WEB_SERVICE_INIT_STATE.get("last_error"),
+            "thread_alive": bool(_WEB_SERVICE_INIT_THREAD and _WEB_SERVICE_INIT_THREAD.is_alive()),
+            "thread_name": (
+                _WEB_SERVICE_INIT_THREAD.name if _WEB_SERVICE_INIT_THREAD is not None else None
+            ),
+        }
+
+
+def _update_web_service_init_state(**kwargs: Any) -> None:
+    """更新 Web 后台初始化的进程级状态。"""
+    with _WEB_SERVICE_INIT_LOCK:
+        _WEB_SERVICE_INIT_STATE.update(kwargs)
+
+
+def _sync_web_service_state_to_session() -> dict[str, Any]:
+    """将进程级初始化状态镜像到当前 Streamlit session。"""
+    snapshot = _get_web_service_init_state()
+    st.session_state["services_init_started"] = bool(snapshot["init_started"])
+    st.session_state["services_initialized"] = bool(snapshot["init_completed"])
+    st.session_state["di_initialized"] = bool(snapshot["di_initialized"])
+    st.session_state["services_init_thread_alive"] = bool(snapshot["thread_alive"])
+    st.session_state["services_init_last_error"] = snapshot.get("last_error")
+    return snapshot
+
 
 def initialize_services():
     """初始化后台服务（优化版 - 使用更可靠的标志和后台启动）"""
     try:
-        # 使用更可靠的初始化标志
-        # 检查是否已经开始初始化（防止重复初始化）
-        if st.session_state.get("services_init_started", False):
-            # 已经开始初始化，检查是否完成
-            if st.session_state.get("services_initialized", False):
-                return True
-            # 正在初始化中
+        snapshot = _sync_web_service_state_to_session()
+        if snapshot["init_completed"]:
+            return True
+        if snapshot["init_started"] and snapshot["thread_alive"]:
             return False
+        if snapshot["init_started"] and not snapshot["thread_alive"]:
+            logger.warning("检测到 Web 后台初始化线程已退出但未完成，允许重新初始化")
 
-        # 标记开始初始化
-        st.session_state.services_init_started = True
+        _update_web_service_init_state(
+            init_started=True,
+            init_completed=False,
+            last_error=None,
+        )
+        _sync_web_service_state_to_session()
 
         # 初始化 DI/跨层服务注册（让 Web UI 可用 planner/market_env_judge 等）
         try:
@@ -35,13 +81,13 @@ def initialize_services():
 
             app_config = initialize_app()
             register_zservices_adapters(app_config.get_container())
-            st.session_state.di_initialized = True
+            _update_web_service_init_state(di_initialized=True)
         except Exception as e:
             logger.error(f"DI 初始化/跨层注册失败: {e}", exc_info=True)
-            st.session_state.di_initialized = False
-
-        # 异步启动服务，避免阻塞UI渲染
-        import threading
+            _update_web_service_init_state(
+                di_initialized=False,
+                last_error=f"DI 初始化/跨层注册失败: {e}",
+            )
 
         def _start_services_async():
             """异步启动后台服务"""
@@ -68,14 +114,24 @@ def initialize_services():
                 # - UI 仅做展示/触发（通过稳定入口/SSOT），调度器由独立容器常驻运行。
 
                 # 标记初始化完成
-                st.session_state.services_initialized = True
+                _update_web_service_init_state(
+                    init_started=True,
+                    init_completed=True,
+                )
 
             except Exception as e:
                 logger.error(f"异步启动后台服务失败: {e}")
-                st.session_state.services_initialized = False
+                _update_web_service_init_state(
+                    init_started=False,
+                    init_completed=False,
+                    last_error=f"异步启动后台服务失败: {e}",
+                )
 
         # 在后台线程启动服务
         thread = threading.Thread(target=_start_services_async, daemon=True, name="service-init")
+        with _WEB_SERVICE_INIT_LOCK:
+            global _WEB_SERVICE_INIT_THREAD
+            _WEB_SERVICE_INIT_THREAD = thread
         thread.start()
 
         logger.info("后台服务正在异步启动...")
@@ -83,7 +139,12 @@ def initialize_services():
 
     except Exception as e:
         logger.error(f"启动后台服务失败: {e}")
-        st.session_state.services_init_started = False
+        _update_web_service_init_state(
+            init_started=False,
+            init_completed=False,
+            last_error=f"启动后台服务失败: {e}",
+        )
+        _sync_web_service_state_to_session()
         return False
 
 
@@ -118,9 +179,8 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    # 静默启动后台服务（不阻塞UI）
-    if not st.session_state.get("services_init_started", False):
-        initialize_services()
+    # 静默启动后台服务（不阻塞UI）；内部负责进程级幂等与状态同步
+    initialize_services()
 
     # 左侧导航
     page_factory.render_navigation()

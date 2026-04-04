@@ -470,3 +470,61 @@ class TestBackgroundServiceManager:
         assert RestartPolicy.ON_FAILURE.value == "on_failure"
         assert RestartPolicy.UNLESS_STOPPED.value == "unless_stopped"
         assert RestartPolicy.ALWAYS.value == "always"
+
+    @patch("zservices.services.background_service_manager.get_config")
+    def test_register_default_services_supports_canonical_background_services_shape(
+        self, mock_get_config
+    ):
+        """正式 SSOT `background_services` 结构应能被正确归一化注册。"""
+        mock_get_config.return_value = {
+            "auto_start": ["data_scheduler"],
+            "restart_policy": "on_failure",
+            "health_check_interval": 30,
+            "services": {
+                "data_scheduler": {
+                    "name": "数据更新调度器",
+                    "description": "定期更新股票数据",
+                    "type": "scheduler",
+                    "max_restart_attempts": 5,
+                    "health_check_timeout": 10,
+                },
+                "training_scheduler": {
+                    "name": "模型训练调度器",
+                    "description": "定期训练模型",
+                    "type": "scheduler",
+                    "max_restart_attempts": 3,
+                    "health_check_timeout": 15,
+                },
+                "catalog_refresh_service": {
+                    "name": "数据目录刷新服务",
+                    "description": "自动同步元数据",
+                    "type": "catalog_refresh",
+                    "max_restart_attempts": 5,
+                    "health_check_timeout": 20,
+                },
+            },
+        }
+
+        with patch.object(BackgroundServiceManager, "_start_monitor"):
+            manager = BackgroundServiceManager()
+
+        assert "data_scheduler" in manager._services
+        assert "training_scheduler" in manager._services
+        assert "catalog_refresh_service" in manager._services
+
+        data_scheduler = manager._services["data_scheduler"].config
+        training_scheduler = manager._services["training_scheduler"].config
+        catalog_refresh = manager._services["catalog_refresh_service"].config
+
+        assert data_scheduler.service_type == ServiceType.DATA_UPDATE_SCHEDULER
+        assert data_scheduler.auto_start is True
+        assert data_scheduler.timeout == 10
+        assert data_scheduler.restart_policy == RestartPolicy.ON_FAILURE
+
+        assert training_scheduler.service_type == ServiceType.TRAINING_SCHEDULER
+        assert training_scheduler.auto_start is False
+        assert training_scheduler.timeout == 15
+
+        assert catalog_refresh.service_type == ServiceType.MONITORING_SERVICE
+        assert catalog_refresh.display_name == "数据目录刷新服务"
+        assert catalog_refresh.timeout == 20

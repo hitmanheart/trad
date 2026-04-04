@@ -6,13 +6,16 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pandas as pd
 
 from zservices.training.rl_training_runtime import (
+    _build_ohlcv_parsed_cache_path,
     _load_ohlcv_df,
     _load_universe_symbols_from_local_daily_dir,
+    _prune_rl_training_prepared_cache_dir,
     _resolve_symbol_daily_dir,
 )
 
@@ -272,3 +275,83 @@ def test_load_ohlcv_df_window_cache_respects_window_params(
     assert df1 is not None and df2 is not None
     assert list(df1["close"]) == [1.5, 1.6]
     assert list(df2["close"]) == [1.5, 1.6, 1.7]
+
+
+def test_prune_rl_training_prepared_cache_dir_removes_oldest_files_when_oversized(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_dir",
+        _cache_dir_factory(tmp_path),
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_max_size_mb",
+        lambda kind: 1,
+    )
+
+    cache_dir = _cache_dir_factory(tmp_path)("ohlcv_parsed")
+    old_a = cache_dir / "old_a.pkl"
+    old_b = cache_dir / "old_b.pkl"
+    new_c = cache_dir / "new_c.pkl"
+    old_a.write_bytes(b"a" * 400_000)
+    old_b.write_bytes(b"b" * 400_000)
+    new_c.write_bytes(b"c" * 400_000)
+    os.utime(old_a, (1, 1))
+    os.utime(old_b, (2, 2))
+    os.utime(new_c, (3, 3))
+
+    summary = _prune_rl_training_prepared_cache_dir("ohlcv_parsed")
+
+    assert summary["removed_files"] == 1
+    assert old_a.exists() is False
+    assert old_b.exists() is True
+    assert new_c.exists() is True
+
+
+def test_load_ohlcv_df_write_path_prunes_old_parsed_cache_and_keeps_new_cache(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    sym = "000007.SZ"
+    source = tmp_path / f"{sym}_stock_daily.csv"
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_dir",
+        _cache_dir_factory(tmp_path),
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_max_size_mb",
+        lambda kind: 1,
+    )
+
+    parsed_cache_dir = _cache_dir_factory(tmp_path)("ohlcv_parsed")
+    stale_a = parsed_cache_dir / "stale_a.pkl"
+    stale_b = parsed_cache_dir / "stale_b.pkl"
+    stale_a.write_bytes(b"a" * 700_000)
+    stale_b.write_bytes(b"b" * 700_000)
+    os.utime(stale_a, (1, 1))
+    os.utime(stale_b, (2, 2))
+
+    _write_csv(
+        source,
+        [
+            {"trade_date": "2026-02-01", "open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 10},
+            {"trade_date": "2026-02-02", "open": 1, "high": 2, "low": 0.5, "close": 1.6, "volume": 11},
+            {"trade_date": "2026-02-03", "open": 1, "high": 2, "low": 0.5, "close": 1.7, "volume": 12},
+        ],
+    )
+
+    df = _load_ohlcv_df(
+        data_root=tmp_path,
+        symbol=sym,
+        window_days=10,
+        as_of_date="2026-02-03",
+        min_rows_required=2,
+    )
+    assert df is not None
+
+    new_cache_path = _build_ohlcv_parsed_cache_path(source)
+    assert new_cache_path is not None
+    assert new_cache_path.exists() is True
+    assert stale_a.exists() is False
+    assert stale_b.exists() is True
