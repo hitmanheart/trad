@@ -22,6 +22,8 @@ from share.contracts.model_version_contracts import (
 from zservices.training.rl_training_runtime import (
     _acquire_runtime_process_lock_with_retry,
     _build_bootstrap_incumbent_registry_lock_path,
+    _build_eval_compare_summary,
+    _build_latest_seat_shadow_observation,
     _build_market_env_preflight_summary,
     _reconcile_market_env_preflight_effective_state,
     _normalize_reward_mode,
@@ -31,6 +33,7 @@ from zservices.training.rl_training_runtime import (
     _filter_symbols_for_local_d1_features,
     _build_action_space_identity,
     _build_bootstrap_incumbent_registry_path,
+    _evaluate_registry_write_gate,
     _build_incumbent_registry_lock_path,
     _build_training_repeat_plan,
     _build_curriculum_window_plan,
@@ -756,6 +759,79 @@ def test_evaluate_promotion_decision_promotes_initial_incumbent_even_if_gates_fa
     assert str(decision.get("decision") or "") == "promote_initial_incumbent"
     assert bool(decision.get("promoted")) is True
     assert str(decision.get("reason") or "") == "no_incumbent_available"
+
+
+def test_build_eval_compare_summary_marks_degraded_when_cost_or_action_diagnostics_missing() -> None:
+    out = _build_eval_compare_summary(
+        eval_metrics={
+            "profitability_mean": 0.12,
+            "risk_adjusted_return_mean": 0.34,
+            "max_drawdown_mean": -0.08,
+            "win_rate_mean": 0.57,
+            "trade_win_rate_mean": 0.51,
+            "cost_diagnostics": {
+                "status": "degraded",
+                "errors": ["fee_model_unavailable"],
+            },
+            "action_diagnostics": {
+                "status": "degraded",
+                "errors": ["action_space_summary_build_failed:test"],
+                "diagnostics_state": {
+                    "status": "degraded",
+                },
+            },
+        },
+        quality_passed=True,
+        evidence_gate={"passed": True},
+    )
+
+    assert str(out.get("status") or "") == "degraded"
+    assert str(out.get("turnover_cost_ratio_source") or "") == "default_zero_missing_cost_diagnostics"
+    assert "turnover_cost_ratio_missing_from_cost_diagnostics" in list(out.get("errors") or [])
+    assert "cost_diagnostics_status=degraded" in list(out.get("notes") or [])
+    diag = out.get("diagnostics_state") if isinstance(out.get("diagnostics_state"), dict) else {}
+    assert str(((diag.get("cost_diagnostics") or {}).get("status") or "")) == "degraded"
+    assert str(((diag.get("action_diagnostics") or {}).get("status") or "")) == "degraded"
+
+
+def test_evaluate_promotion_decision_blocks_initial_promotion_when_compare_summary_not_ready() -> None:
+    decision = _evaluate_promotion_decision(
+        challenger_artifact_id="artifact_new",
+        challenger_summary={
+            "status": "degraded",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_mean": 0.09,
+            "max_drawdown_mean": -0.12,
+        },
+        incumbent_candidate=None,
+        compare_cfg={},
+    )
+
+    assert str(decision.get("decision") or "") == "keep_incumbent"
+    assert bool(decision.get("promoted")) is False
+    assert str(decision.get("reason") or "") == "challenger_compare_summary_not_ready"
+
+
+def test_evaluate_registry_write_gate_blocks_promoted_result_when_compare_summary_not_ready() -> None:
+    out = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True},
+        challenger_summary={"status": "degraded"},
+    )
+
+    assert bool(out.get("allowed")) is False
+    assert str(out.get("status") or "") == "blocked"
+    assert str(out.get("reason") or "") == "compare_summary_not_ready"
+
+
+def test_evaluate_registry_write_gate_blocks_compare_not_ready_even_when_promotion_already_stopped() -> None:
+    out = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": False, "reason": "challenger_compare_summary_not_ready"},
+        challenger_summary={"status": "degraded"},
+    )
+
+    assert bool(out.get("allowed")) is False
+    assert str(out.get("reason") or "") == "compare_summary_not_ready"
 
 
 def test_should_replace_bootstrap_incumbent_prefers_higher_compare_score() -> None:
@@ -2978,6 +3054,164 @@ def test_rl_training_runtime_records_continuous_action_space_identity(tmp_path: 
     assert "target_position_ratio_raw" in first
 
 
+def test_rl_training_runtime_marks_action_diagnostics_degraded_when_action_space_summary_build_fails(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ","000003.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    original = _build_action_space_identity
+    call_counter = {"count": 0}
+
+    def _patched_action_space_identity(*args, **kwargs):
+        call_counter["count"] = int(call_counter["count"]) + 1
+        if int(call_counter["count"]) >= 2:
+            raise RuntimeError("simulated_action_space_summary_failure")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._build_action_space_identity",
+        _patched_action_space_identity,
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._evaluate_promotion_decision",
+        lambda **_kwargs: {
+            "decision": "promote_initial_incumbent",
+            "promoted": True,
+            "reason": "forced_promote_for_registry_gate_test",
+            "decision_reasons": ["forced_promote_for_registry_gate_test"],
+            "challenger_artifact_id": "forced",
+            "challenger_compare_summary": {},
+            "challenger_compare_score": 0.0,
+            "compare_score_formula": {},
+            "rollback_ready": True,
+        },
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "env_family": "seat_portfolio_v1",
+            "action_space_family": "bucketed_target_position",
+            "seat_symbol_count": 2,
+            "seat_target_position_buckets": [0.0, 0.2, 0.4, 0.7, 0.9, 1.0],
+            "max_broad_symbols": 3,
+            "max_fine_symbols": 3,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    eval_metrics = (manifest.get("metrics") or {}).get("eval") if isinstance(manifest, dict) else {}
+    action_diagnostics = (eval_metrics or {}).get("action_diagnostics") if isinstance(eval_metrics, dict) else {}
+    assert str((action_diagnostics or {}).get("status") or "") == "degraded"
+    assert "action_space_summary_build_failed:simulated_action_space_summary_failure" in list(
+        (action_diagnostics or {}).get("errors") or []
+    )
+    diag_state = (
+        (action_diagnostics or {}).get("diagnostics_state")
+        if isinstance((action_diagnostics or {}).get("diagnostics_state"), dict)
+        else {}
+    )
+    components = (diag_state or {}).get("components") if isinstance((diag_state or {}).get("components"), dict) else {}
+    action_space_state = (
+        (components or {}).get("action_space_summary")
+        if isinstance((components or {}).get("action_space_summary"), dict)
+        else {}
+    )
+    assert str((action_space_state or {}).get("status") or "") == "error"
+    reward_report = (manifest.get("metadata") or {}).get("reward_decomposition_report") if isinstance(manifest, dict) else {}
+    assert str((reward_report or {}).get("status") or "") == "degraded"
+    compare_summary = (manifest.get("metadata") or {}).get("compare_summary") if isinstance(manifest, dict) else {}
+    assert str((compare_summary or {}).get("status") or "") == "degraded"
+    compare = (manifest.get("metrics") or {}).get("compare") if isinstance(manifest, dict) else {}
+    decision = (compare or {}).get("promotion_decision") if isinstance(compare, dict) else {}
+    assert str((decision or {}).get("decision") or "") == "promote_initial_incumbent"
+    assert bool((decision or {}).get("promoted")) is True
+    assert str((decision or {}).get("reason") or "") == "forced_promote_for_registry_gate_test"
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    assert not str((meta or {}).get("incumbent_registry_path") or "").strip()
+    registry_gate = (meta or {}).get("registry_write_gate") if isinstance(meta, dict) else {}
+    assert bool((registry_gate or {}).get("allowed")) is False
+    assert str((registry_gate or {}).get("reason") or "") == "compare_summary_not_ready"
+    assert bool((meta or {}).get("registry_write_skipped")) is True
+    assert str((meta or {}).get("registry_write_skip_reason") or "") == "compare_summary_not_ready"
+    serving_snapshots = (meta or {}).get("serving_model_snapshots") if isinstance(meta, dict) else {}
+    assert str((serving_snapshots or {}).get("status") or "") == "skipped"
+    assert str((serving_snapshots or {}).get("reason") or "") == "compare_summary_not_ready"
+
+
+def test_rl_training_runtime_audits_registry_gate_block_when_compare_summary_not_ready(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    audit_events: list[dict[str, Any]] = []
+
+    def _record_audit(*args, **kwargs):
+        audit_events.append({"args": args, "kwargs": kwargs})
+
+    monkeypatch.setattr("zservices.training.rl_training_runtime.audit_logger.log", _record_audit)
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.generate_trace_id",
+        lambda: "test-trace-id",
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._evaluate_promotion_decision",
+        lambda **_kwargs: {
+            "decision": "promote_initial_incumbent",
+            "promoted": True,
+            "reason": "forced_promote_for_audit_test",
+            "decision_reasons": ["forced_promote_for_audit_test"],
+            "challenger_artifact_id": "forced",
+            "challenger_compare_summary": {},
+            "challenger_compare_score": 0.0,
+            "compare_score_formula": {},
+            "rollback_ready": True,
+        },
+    )
+
+    test_rl_training_runtime_marks_action_diagnostics_degraded_when_action_space_summary_build_fails(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+    )
+
+    matched = [
+        row
+        for row in audit_events
+        if str(((row.get("kwargs") or {}).get("resource") or "")) == "rl_training_registry_write_gate"
+    ]
+    assert matched
+    details = (matched[-1].get("kwargs") or {}).get("details") if isinstance((matched[-1].get("kwargs") or {}).get("details"), dict) else {}
+    assert str((details or {}).get("event") or "") == "registry_write_gate_blocked"
+    assert str((details or {}).get("trace_id") or "") == "test-trace-id"
+    gate = (details or {}).get("gate") if isinstance((details or {}).get("gate"), dict) else {}
+    assert str((gate or {}).get("reason") or "") == "compare_summary_not_ready"
+
+
 def test_seat_portfolio_env_allocates_cash_proportionally_across_buy_requests() -> None:
     import numpy as np
 
@@ -3110,9 +3344,11 @@ def test_seat_portfolio_env_tracks_avg_cost_and_stop_loss_pressure() -> None:
 
     _obs2, reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([4], dtype=int))
     risk_pressure = info2.get("risk_pressure_summary") if isinstance(info2, dict) else {}
+    runtime_state = info2.get("risk_manager_runtime_state") if isinstance(info2, dict) else {}
     per_symbol = (risk_pressure or {}).get("per_symbol") if isinstance(risk_pressure, dict) else {}
     row = (per_symbol or {}).get("000001.SZ") if isinstance(per_symbol, dict) else {}
     assert isinstance(row, dict)
+    assert bool((runtime_state or {}).get("has_error")) is False
     assert str(row.get("signal") or "") == "stop_loss"
     assert 0.0 < float(row.get("avg_cost") or 0.0) <= 10.0
     assert float(info2.get("risk_pressure_reward_adjustment") or 0.0) < 0.0
@@ -3131,6 +3367,136 @@ def test_seat_portfolio_env_tracks_avg_cost_and_stop_loss_pressure() -> None:
     assert float(slot_context[4] or 0.0) == 0.0
     assert float(slot_context[5] or 0.0) > 1.0
     assert float(slot_context[6] or 0.0) == 0.0
+
+
+def test_multi_symbol_env_records_runtime_risk_manager_state_error() -> None:
+    import numpy as np
+
+    class _BrokenRiskManager:
+        asset_specific_risk = {}
+        config = {}
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get_trader_risk_params(self, _trader_id: str) -> dict:
+            self.calls += 1
+            if self.calls >= 2:
+                raise RuntimeError("runtime_risk_params_failed")
+            return {"max_position_size": 0.2}
+
+        def check_stop_loss_take_profit(self, *, asset_id: str, entry_price: float, current_price: float):
+            _ = (asset_id, entry_price, current_price)
+            return "hold", current_price
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close = np.asarray([10.0] * len(dates), dtype=float)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+
+    env = _MultiSymbolTradingEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        risk_manager=_BrokenRiskManager(),
+    )
+
+    env.reset(seed=1)
+
+    assert str(getattr(env._env, "risk_manager_runtime_state_status", "") or "") == "error"
+    assert "runtime_risk_params_failed" in str(
+        getattr(env._env, "risk_manager_runtime_state_error", "") or ""
+    )
+
+
+def test_build_latest_seat_shadow_observation_returns_runtime_risk_status() -> None:
+    import numpy as np
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close = np.asarray([10.0] * len(dates), dtype=float)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+
+    obs, risk_meta, active_symbols = _build_latest_seat_shadow_observation(
+        symbol_to_df={"000001.SZ": df},
+        target_symbol="000001.SZ",
+        seat_symbol_count=1,
+        action_space_family="bucketed_target_position",
+        target_position_buckets=[0.0, 0.5, 1.0],
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        risk_params_override={"max_position_size": 0.2},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        enable_market_env_features=False,
+        enable_market_env_probe_features=False,
+        enable_stock_behavior_features=False,
+        fundamental_analyzer=None,
+        fundamental_config=None,
+        state_standardization_mode="window",
+    )
+
+    assert obs is not None
+    assert active_symbols == ["000001.SZ"]
+    assert str(risk_meta.get("runtime_state_status") or "") == "updated"
 
 
 def test_seat_portfolio_env_summarizes_sellable_and_locked_position_ratios() -> None:
@@ -4527,6 +4893,12 @@ def test_summarize_training_evidence_surfaces_d1_observation_context(tmp_path: P
                         "compare_baseline_source": "explicit_metadata",
                         "optimization_summary_line": "优化类型=算法调优｜优化包=stable_algo_tune_v1｜对照基线=rl_stable_baseline_001",
                     },
+                    "registry_write_gate": {
+                        "allowed": False,
+                        "status": "blocked",
+                        "reason": "compare_summary_not_ready",
+                        "compare_summary_status": "degraded",
+                    },
                     "observation_preflight": {
                         "status": "success",
                         "reason": "ok",
@@ -4642,6 +5014,10 @@ def test_summarize_training_evidence_surfaces_d1_observation_context(tmp_path: P
     assert str(out.get("compare_baseline_run_id") or "") == "rl_stable_baseline_001"
     assert str(out.get("compare_baseline_source") or "") == "explicit_metadata"
     assert "优化类型=算法调优" in str(out.get("optimization_summary_line") or "")
+    assert bool(out.get("registry_write_gate_found")) is True
+    assert bool(out.get("registry_write_gate_allowed")) is False
+    assert str(out.get("registry_write_gate_reason") or "") == "compare_summary_not_ready"
+    assert "训练对比摘要未就绪" in str(out.get("registry_write_gate_summary_line") or "")
     assert str(out.get("shadow_observation_builder_id") or "") == "stable_trading_env_v5"
     assert bool(out.get("bucket_action_usage_found")) is True
     assert int(out.get("bucket_configured_count") or 0) == 5

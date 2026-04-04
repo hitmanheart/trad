@@ -5,6 +5,7 @@
 
 import logging
 import os
+import threading
 import time
 import traceback
 from collections.abc import Callable, Generator
@@ -31,21 +32,27 @@ from .exceptions import (
 from .utils.fallback_evidence import write_fallback_evidence
 
 _SILENT_FALLBACK_COUNTERS: dict[str, int] = {}
+_SILENT_FALLBACK_COUNTERS_LOCK = threading.Lock()
 
 
 def _record_silent_fallback(counter_name: str) -> None:
     """记录 SILENT 策略的异常降级次数（best-effort 证据落盘，不改变返回值语义）。"""
 
-    count = _SILENT_FALLBACK_COUNTERS.get(counter_name, 0) + 1
-    _SILENT_FALLBACK_COUNTERS[counter_name] = count
+    should_write = False
+    snapshot: dict[str, int] | None = None
+    with _SILENT_FALLBACK_COUNTERS_LOCK:
+        count = _SILENT_FALLBACK_COUNTERS.get(counter_name, 0) + 1
+        _SILENT_FALLBACK_COUNTERS[counter_name] = count
+        should_write = count & (count - 1) == 0
+        if should_write:
+            snapshot = dict(_SILENT_FALLBACK_COUNTERS)
 
-    # 降低写入频率：仅在 count 为 2 的幂时写入（1/2/4/8/...），避免异常风暴下频繁 I/O。
-    if count & (count - 1) != 0:
+    if not should_write or snapshot is None:
         return
 
     write_fallback_evidence(
         module_key="zinfra.exception_handlers",
-        counters=_SILENT_FALLBACK_COUNTERS,
+        counters=snapshot,
     )
 
 

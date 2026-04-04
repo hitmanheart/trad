@@ -30,6 +30,7 @@ OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 
 OUT_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "promotion_evidence_history"
+RL_TRAINING_BATCH_LAST = RUNTIME_DIR / "tmp" / "rl_training_batch_last.json"
 
 
 def _utc_now_iso() -> str:
@@ -138,6 +139,155 @@ def _fmt_pct_short(value: Any) -> str:
         return f"{float(value) * 100.0:.1f}%"
     except Exception:
         return "N/A"
+
+
+def _host_path_from_container_path(s: str) -> Path:
+    p = str(s or "").strip()
+    if p.startswith("/app/"):
+        p = p[len("/app/") :]
+    return Path(p)
+
+
+def _load_optional_json_dict(path: str | Path) -> tuple[dict[str, Any] | None, str]:
+    raw = str(path or "").strip()
+    if not raw:
+        return None, ""
+    candidate = Path(raw)
+    if not candidate.exists():
+        host = _host_path_from_container_path(raw)
+        if host.exists():
+            candidate = host
+    obj = _try_read_json_dict(candidate)
+    return obj, str(candidate).replace("\\", "/")
+
+
+def _build_registry_write_gate_summary_line(
+    *,
+    registry_write_gate: dict[str, Any] | None,
+    promotion_reason: Any,
+) -> str | None:
+    gate = registry_write_gate if isinstance(registry_write_gate, dict) else {}
+    reason = str(gate.get("reason") or promotion_reason or "").strip()
+    compare_status = str(gate.get("compare_summary_status") or "").strip()
+    allowed = gate.get("allowed")
+    if isinstance(allowed, bool):
+        if allowed:
+            return f"正式上岗门禁=放行｜compare_summary={compare_status or 'ready'}"
+        if reason == "compare_summary_not_ready":
+            return f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"
+        return f"正式上岗门禁=阻断｜原因={reason or '未满足晋升条件'}"
+    if reason == "challenger_compare_summary_not_ready":
+        return f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"
+    return None
+
+
+def _read_rl_registry_gate_facts(
+    *,
+    batch_last_path: Path,
+    offline_eval_window_end: str | None,
+    trader_types: list[str],
+) -> dict[str, Any]:
+    path_str = str(batch_last_path).replace("\\", "/")
+    batch_obj = _try_read_json_dict(batch_last_path)
+    if not isinstance(batch_obj, dict) or not batch_obj:
+        return {
+            "facts_only": True,
+            "status": "missing",
+            "path": path_str,
+            "summary_line": "RL 正式上岗门禁：未找到最近训练批次，暂无法补充门禁证据",
+            "batch_id": None,
+            "batch_as_of_date": None,
+            "offline_eval_window_end": str(offline_eval_window_end or "") or None,
+            "by_trader": {},
+            "blocked_traders": [],
+            "allowed_traders": [],
+        }
+
+    batch_as_of_date = str(batch_obj.get("as_of_date") or "").strip() or None
+    batch_id = str(batch_obj.get("batch_id") or "").strip() or None
+    if offline_eval_window_end and batch_as_of_date and batch_as_of_date != offline_eval_window_end:
+        return {
+            "facts_only": True,
+            "status": "stale",
+            "path": path_str,
+            "summary_line": (
+                f"RL 正式上岗门禁：最近训练批次日期={batch_as_of_date}，"
+                f"但当前离线评估窗口={offline_eval_window_end}，本次不采信该批次门禁结论"
+            ),
+            "batch_id": batch_id,
+            "batch_as_of_date": batch_as_of_date,
+            "offline_eval_window_end": str(offline_eval_window_end or "") or None,
+            "by_trader": {},
+            "blocked_traders": [],
+            "allowed_traders": [],
+        }
+
+    results_by_trader = (
+        batch_obj.get("results_by_trader_type")
+        if isinstance(batch_obj.get("results_by_trader_type"), dict)
+        else {}
+    )
+    by_trader: dict[str, Any] = {}
+    blocked_traders: list[str] = []
+    allowed_traders: list[str] = []
+    missing_traders: list[str] = []
+    summary_parts: list[str] = []
+
+    for trader in trader_types:
+        row = results_by_trader.get(trader) if isinstance(results_by_trader.get(trader), dict) else {}
+        result_node = row.get("result") if isinstance(row.get("result"), dict) else {}
+        manifest_path_raw = str(result_node.get("manifest_path") or "").strip()
+        manifest_obj, manifest_path = _load_optional_json_dict(manifest_path_raw)
+        meta = manifest_obj.get("metadata") if isinstance(manifest_obj, dict) and isinstance(manifest_obj.get("metadata"), dict) else {}
+        gate = meta.get("registry_write_gate") if isinstance(meta.get("registry_write_gate"), dict) else {}
+        promotion = meta.get("promotion_decision") if isinstance(meta.get("promotion_decision"), dict) else {}
+        summary_line = _build_registry_write_gate_summary_line(
+            registry_write_gate=gate,
+            promotion_reason=promotion.get("reason") if isinstance(promotion, dict) else None,
+        )
+        allowed = gate.get("allowed") if isinstance(gate.get("allowed"), bool) else None
+        reason = str(gate.get("reason") or promotion.get("reason") or "").strip() or None
+        compare_status = str(gate.get("compare_summary_status") or "").strip() or None
+        if summary_line is None:
+            missing_traders.append(str(trader))
+            by_trader[str(trader)] = {
+                "status": "missing",
+                "manifest_path": manifest_path or manifest_path_raw or None,
+                "summary_line": None,
+                "allowed": allowed,
+                "reason": reason,
+                "compare_summary_status": compare_status,
+            }
+            continue
+        by_trader[str(trader)] = {
+            "status": "ready",
+            "manifest_path": manifest_path or manifest_path_raw or None,
+            "summary_line": summary_line,
+            "allowed": allowed,
+            "reason": reason,
+            "compare_summary_status": compare_status,
+        }
+        summary_parts.append(f"{trader}={summary_line}")
+        if allowed is True:
+            allowed_traders.append(str(trader))
+        elif allowed is False or reason == "challenger_compare_summary_not_ready":
+            blocked_traders.append(str(trader))
+
+    status = "ready" if summary_parts else "missing"
+    summary_line = "；".join(summary_parts) if summary_parts else "RL 正式上岗门禁：最近训练批次里没有可读门禁摘要"
+    return {
+        "facts_only": True,
+        "status": status,
+        "path": path_str,
+        "summary_line": summary_line,
+        "batch_id": batch_id,
+        "batch_as_of_date": batch_as_of_date,
+        "offline_eval_window_end": str(offline_eval_window_end or "") or None,
+        "by_trader": by_trader,
+        "blocked_traders": blocked_traders,
+        "allowed_traders": allowed_traders,
+        "missing_traders": missing_traders,
+    }
 
 
 def _describe_compare_delta(label: str, value: float | None) -> str:
@@ -1203,6 +1353,7 @@ def generate_promotion_evidence_report(
     paper_feedback_min_plan_coverage_ratio: float | None = None,
     paper_feedback_min_portfolio_days: int | None = None,
     paper_feedback_enforce_missing: bool | None = None,
+    rl_training_batch_last_path: str | Path = RL_TRAINING_BATCH_LAST,
     write: bool = True,
 ) -> dict[str, Any]:
     """生成“是否考虑把 governed artifacts 纳入下一阶段 enforce 评估”的证据快照。
@@ -1416,6 +1567,11 @@ def generate_promotion_evidence_report(
         rejected_ratio_fail=float(execution_sanity_rejected_ratio_fail),
         min_total_orders_for_ratio=int(execution_sanity_min_total_orders_for_ratio),
     )
+    rl_registry_gate = _read_rl_registry_gate_facts(
+        batch_last_path=Path(str(rl_training_batch_last_path)),
+        offline_eval_window_end=window_end,
+        trader_types=list(trader_types),
+    )
 
     recommendation: dict[str, Any] = {
         "status": "insufficient_data",
@@ -1524,6 +1680,15 @@ def generate_promotion_evidence_report(
     recommendation["execution_sanity_status"] = str(
         execution_sanity.get("status") if isinstance(execution_sanity, dict) else "unknown"
     )
+    recommendation["rl_registry_gate_status"] = str(
+        rl_registry_gate.get("status") if isinstance(rl_registry_gate, dict) else "unknown"
+    )
+    recommendation["rl_registry_gate_summary"] = str(
+        rl_registry_gate.get("summary_line") if isinstance(rl_registry_gate, dict) else ""
+    )
+    recommendation["rl_registry_gate_blocked_traders"] = list(
+        rl_registry_gate.get("blocked_traders") if isinstance(rl_registry_gate.get("blocked_traders"), list) else []
+    )
 
     out: dict[str, Any] = {
         "run_id": f"promotion_evidence_{run_id or 'last'}",
@@ -1572,10 +1737,12 @@ def generate_promotion_evidence_report(
                 "min_portfolio_days": int(pf_min_days),
                 "offline_eval_window_end": str(window_end or ""),
             },
+            "rl_training_batch_last_path": str(Path(str(rl_training_batch_last_path))).replace("\\", "/"),
         },
         "profitability_gate": profitability_gate,
         "execution_sanity": execution_sanity,
         "execution_sanity_calibration": execution_sanity_calibration,
+        "rl_registry_gate": rl_registry_gate,
         "summary": {
             "avg_gov_minus_cand_ret": avg_gov_minus_cand,
             "avg_gov_minus_cand_fitness": avg_gov_minus_cand_fitness,

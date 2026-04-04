@@ -1,0 +1,141 @@
+"""
+文件路径：tests/unit/zservices/jobs/test_scheduler_task_registry.py
+文件名：test_scheduler_task_registry.py
+文件职责：验证 SchedulerTaskRegistry 在不改变旧 task_type -> handler 语义的前提下，能独立构建注册表。
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from zservices.jobs.data_update_scheduler.scheduler_task_registry import (
+    SchedulerTaskRegistry,
+)
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+
+
+class _Host:
+    def _handle_stock_price_update(self, task, context):
+        return None
+
+    def _handle_stock_basic_refresh(self, task, context):
+        return None
+
+    def _handle_share_capital_update(self, task, context):
+        return None
+
+    def _handle_news_data_update(self, task, context):
+        return None
+
+    def _handle_index_update(self, task, context):
+        return None
+
+    def _handle_financial_data_update(self, task, context):
+        return None
+
+    def _handle_trading_calendar_update(self, task, context):
+        return None
+
+    def _handle_daily_basic_update(self, task, context):
+        return None
+
+    def _execute_stock_pool_update(self, task, trace_id):
+        return True
+
+    def _execute_fundamental_analysis(self, task, trace_id):
+        return True
+
+    def _execute_opponent_analysis(self, task, trace_id):
+        return True
+
+    def _execute_stock_selection(self, task, trace_id):
+        return True
+
+    def _execute_signal_generation(self, task, trace_id):
+        return True
+
+    def _execute_stock_behavior_weekly_prepare(self, task, trace_id):
+        return True
+
+    def _execute_lgbm_weekly_training(self, task, trace_id):
+        return True
+
+    def _execute_trader_plan_export(self, task, trace_id):
+        return True
+
+    def _execute_d1d2_evidence_check(self, task, trace_id):
+        return True
+
+    def _execute_rl_training_task(self, task, trace_id):
+        return True
+
+    def _execute_market_env_training_task(self, task, trace_id):
+        return True
+
+    def _execute_training_schedule_runner_task(self, task, trace_id):
+        return True
+
+    def _execute_candidate_generation_governance(self, task, trace_id):
+        return True
+
+    def _execute_trading_plan_offline_eval(self, task, trace_id):
+        return True
+
+    def _execute_trade_gate_offline_compare(self, task, trace_id):
+        return True
+
+    def _execute_team_gate_long_window_compare(self, task, trace_id):
+        return True
+
+    def _execute_position_sizing_mode_offline_compare(self, task, trace_id):
+        return True
+
+    def _execute_exit_policy_offline_compare(self, task, trace_id):
+        return True
+
+    def _execute_phase0_offline_compare(self, task, trace_id):
+        return True
+
+    def _execute_trading_policy_tuning_batch(self, task, trace_id):
+        return True
+
+    def _execute_weekly_governance_review(self, task, trace_id):
+        return True
+
+    def _execute_market_env_regime_similarity(self, task, trace_id):
+        return True
+
+    def _execute_trading_plan_briefing(self, task, trace_id):
+        return True
+
+    def _execute_review_case_pack(self, task, trace_id):
+        return True
+
+
+def test_task_registry_builds_cognitive_task_handlers() -> None:
+    registry = SchedulerTaskRegistry(host=_Host())
+    handlers = registry.build_task_handlers()
+
+    for task_type in (
+        DataUpdateTaskType.MARKET_ENV_REGIME_SIMILARITY,
+        DataUpdateTaskType.TRADING_PLAN_BRIEFING,
+        DataUpdateTaskType.REVIEW_CASE_PACK,
+    ):
+        assert task_type in handlers
+
+
+def test_task_registry_business_handler_raises_when_execute_returns_false() -> None:
+    class _FailHost(_Host):
+        def _execute_stock_selection(self, task, trace_id):
+            task.error_message = "selection failed"
+            return False
+
+    registry = SchedulerTaskRegistry(host=_FailHost())
+    handlers = registry.build_task_handlers()
+    task = SimpleNamespace(error_message=None)
+    context = SimpleNamespace(metadata={"trace_id": "trace-1"})
+
+    with pytest.raises(RuntimeError, match="selection failed"):
+        handlers[DataUpdateTaskType.STOCK_SELECTION](task, context)

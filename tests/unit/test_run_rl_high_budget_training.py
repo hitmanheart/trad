@@ -3,18 +3,21 @@ from pathlib import Path
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tools.show_rl_training_batch_summary import (
     _build_fundamental_runtime_summary as build_batch_fundamental_runtime_summary,
+    _build_registry_write_gate_summary as build_batch_registry_write_gate_summary,
     _build_role_behavior_summary as build_batch_role_behavior_summary,
     _build_market_env_summary as build_batch_market_env_summary,
     _build_sector_env_summary as build_batch_sector_env_summary,
 )
 from tools.write_rl_training_handoff import (
     _build_fundamental_runtime_summary as build_handoff_fundamental_runtime_summary,
+    _build_registry_write_gate_summary as build_handoff_registry_write_gate_summary,
     _build_role_behavior_summary as build_handoff_role_behavior_summary,
     _build_market_env_summary as build_handoff_market_env_summary,
     _build_sector_env_summary as build_handoff_sector_env_summary,
 )
 from tools.rl_evaluation_p1_facts import build_market_stage_fit_facts
 from tools.run_rl_high_budget_training import (
+    _build_registry_write_gate_summary_line,
     _build_high_budget_schedule,
     _build_progress_payload,
     _build_search_reuse_diagnostics,
@@ -260,6 +263,49 @@ def test_extract_turnover_cost_ratio_falls_back_to_cost_diagnostics() -> None:
     }
 
     assert _extract_turnover_cost_ratio(evalm) == 0.00123
+
+
+def test_build_registry_write_gate_summary_line_reports_compare_not_ready() -> None:
+    out = _build_registry_write_gate_summary_line(
+        registry_write_gate={
+            "allowed": False,
+            "reason": "compare_summary_not_ready",
+            "compare_summary_status": "degraded",
+        },
+        promotion_reason="challenger_compare_summary_not_ready",
+    )
+
+    assert "正式上岗门禁=阻断" in str(out or "")
+    assert "训练对比摘要未就绪" in str(out or "")
+
+
+def test_build_batch_registry_write_gate_summary_reports_block_reason() -> None:
+    out = build_batch_registry_write_gate_summary(
+        {
+            "registry_write_gate": {
+                "allowed": False,
+                "reason": "compare_summary_not_ready",
+                "compare_summary_status": "degraded",
+            }
+        }
+    )
+
+    assert str(out) == "registry_gate=block(compare=degraded,reason=训练对比摘要未就绪)"
+
+
+def test_build_handoff_registry_write_gate_summary_reports_block_reason() -> None:
+    out = build_handoff_registry_write_gate_summary(
+        {
+            "registry_write_gate": {
+                "allowed": False,
+                "reason": "compare_summary_not_ready",
+                "compare_summary_status": "degraded",
+            }
+        }
+    )
+
+    assert "正式上岗门禁=阻断" in str(out)
+    assert "训练对比摘要未就绪" in str(out)
 
 
 def test_build_role_behavior_summary_reads_manifest_style_readout() -> None:

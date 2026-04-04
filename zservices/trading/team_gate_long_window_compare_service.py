@@ -1879,7 +1879,7 @@ def _generate_default_plans_for_days(
     progress_path: Path,
 ) -> dict[str, Any]:
     from zservices.trading.trading_plan_generation_service import (
-        TradingPlanGenerationConfig,
+        _build_trading_plan_generation_config_with_overrides,
         generate_trading_plan_for_date,
     )
 
@@ -1887,7 +1887,7 @@ def _generate_default_plans_for_days(
     counts = {"days": 0, "written": 0, "skipped": 0, "errors": 0}
     errors: list[dict[str, Any]] = []
 
-    cfg = TradingPlanGenerationConfig(
+    cfg = _build_trading_plan_generation_config_with_overrides(
         enable_offline_eval_weights=True,
         offline_eval_report_path=str(offline_eval_last_path).replace("\\\\", "/"),
         offline_eval_horizon=60,

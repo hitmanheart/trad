@@ -123,9 +123,20 @@
     "slippage": 0.0002
   },
   "trading_plan_generation": {
+    "max_position_size": 0.1,
+    "target_gross_exposure": 1.0,
+    "exposure_cap": 0.9,
+    "max_orders_per_trader": 3,
+    "max_orders_per_trader_cap": 15,
+    "max_candidate_eval_per_trader": 60,
+    "candidate_ohlcv_lookback_days": 180,
     "enable_local_market_data_preflight": true,
     "local_market_data_max_insufficient_history_symbols": 2,
     "local_market_data_max_behind_symbols": 2,
+    "enable_offline_eval_weights": true,
+    "offline_eval_horizon": 60,
+    "offline_eval_max_staleness_trading_days": 10,
+    "offline_eval_carry_forward_max_staleness_trading_days": 30,
     "market_env_weight_policy_mode": "apply",
     "position_sizing": {
       "mode_requested": "auto"

@@ -208,6 +208,47 @@ def _summarize_action_space_identity(
     }
 
 
+def _summarize_registry_write_gate(
+    *,
+    meta: dict[str, Any],
+    metrics: dict[str, Any],
+) -> dict[str, Any]:
+    raw_meta = meta if isinstance(meta, dict) else {}
+    raw_metrics = metrics if isinstance(metrics, dict) else {}
+    gate = raw_meta.get("registry_write_gate") if isinstance(raw_meta.get("registry_write_gate"), dict) else {}
+    compare = raw_metrics.get("compare") if isinstance(raw_metrics.get("compare"), dict) else {}
+    promotion_decision = (
+        compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
+    )
+    compare_summary = raw_meta.get("compare_summary") if isinstance(raw_meta.get("compare_summary"), dict) else {}
+    gate_found = bool(gate)
+    allowed = gate.get("allowed") if gate_found else None
+    status = _try_str_or_none(gate.get("status")) if gate_found else None
+    reason = _try_str_or_none(gate.get("reason")) or _try_str_or_none(promotion_decision.get("reason"))
+    compare_status = (
+        _try_str_or_none(gate.get("compare_summary_status"))
+        or _try_str_or_none(compare_summary.get("status"))
+    )
+    summary_line = None
+    if gate_found:
+        if bool(allowed):
+            summary_line = f"正式上岗门禁=放行｜compare_summary={compare_status or 'ready'}"
+        elif str(reason or "") == "compare_summary_not_ready":
+            summary_line = f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"
+        else:
+            summary_line = f"正式上岗门禁=阻断｜原因={reason or '未满足晋升条件'}"
+    elif str(reason or "") == "challenger_compare_summary_not_ready":
+        summary_line = f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"
+    return {
+        "registry_write_gate_found": bool(gate_found),
+        "registry_write_gate_allowed": allowed if isinstance(allowed, bool) else None,
+        "registry_write_gate_status": status,
+        "registry_write_gate_reason": reason,
+        "registry_write_gate_compare_summary_status": compare_status,
+        "registry_write_gate_summary_line": summary_line,
+    }
+
+
 def _summarize_risk_response_diagnostics(risk_response: dict[str, Any] | None) -> dict[str, Any]:
     raw = risk_response if isinstance(risk_response, dict) else {}
     by_signal = raw.get("by_signal") if isinstance(raw.get("by_signal"), dict) else {}
@@ -523,6 +564,12 @@ def _summarize_training_evidence(
         "compare_baseline_artifact_id": None,
         "compare_baseline_source": None,
         "optimization_summary_line": None,
+        "registry_write_gate_found": False,
+        "registry_write_gate_allowed": None,
+        "registry_write_gate_status": None,
+        "registry_write_gate_reason": None,
+        "registry_write_gate_compare_summary_status": None,
+        "registry_write_gate_summary_line": None,
         "observation_preflight_status": None,
         "observation_preflight_reason": None,
         "latest_complete_trade_date": None,
@@ -663,6 +710,7 @@ def _summarize_training_evidence(
     out.update(_summarize_bucket_action_usage(bucket_usage if isinstance(bucket_usage, dict) else {}))
     out.update(_summarize_bucket_contract(meta=meta, bucket_usage=bucket_usage if isinstance(bucket_usage, dict) else {}))
     out.update(_summarize_action_space_identity(meta=meta, action_diagnostics=action_diagnostics if isinstance(action_diagnostics, dict) else {}))
+    out.update(_summarize_registry_write_gate(meta=meta, metrics=metrics if isinstance(metrics, dict) else {}))
     out.update(_summarize_risk_response_diagnostics(risk_response_diagnostics if isinstance(risk_response_diagnostics, dict) else {}))
     out.update(_summarize_buy_execution_diagnostics(buy_execution_diagnostics if isinstance(buy_execution_diagnostics, dict) else {}))
     out.update(_summarize_cash_reserve_diagnostics(cash_reserve_diagnostics if isinstance(cash_reserve_diagnostics, dict) else {}))
@@ -951,6 +999,12 @@ def _build_trader_signals_from_stock_selection_snapshot(
             "optimization_pack_id_counts": {},
             "compare_baseline_run_id_counts": {},
             "optimization_summary_line_counts": {},
+            "registry_write_gate_reason_counts": {},
+            "registry_write_gate_summary_line_counts": {},
+            "registry_write_gate_blocked_count": 0,
+            "registry_write_gate_allowed_count": 0,
+            "dominant_registry_write_gate_reason": None,
+            "dominant_registry_write_gate_summary_line": None,
             "dominant_optimization_lane": None,
             "dominant_optimization_pack_id": None,
             "dominant_compare_baseline_run_id": None,
@@ -1499,6 +1553,10 @@ def _build_trader_signals_from_stock_selection_snapshot(
     optimization_pack_id_counts: dict[str, int] = {}
     compare_baseline_run_id_counts: dict[str, int] = {}
     optimization_summary_line_counts: dict[str, int] = {}
+    registry_write_gate_reason_counts: dict[str, int] = {}
+    registry_write_gate_summary_line_counts: dict[str, int] = {}
+    registry_write_gate_allowed_count = 0
+    registry_write_gate_blocked_count = 0
     for _sym, _strength, meta in top:
         te = meta.get("training_evidence") if isinstance(meta.get("training_evidence"), dict) else {}
         preflight_status = str(te.get("observation_preflight_status") or "").strip().lower()
@@ -1521,6 +1579,12 @@ def _build_trader_signals_from_stock_selection_snapshot(
         _increment_counter(optimization_pack_id_counts, te.get("optimization_pack_id"))
         _increment_counter(compare_baseline_run_id_counts, te.get("compare_baseline_run_id"))
         _increment_counter(optimization_summary_line_counts, te.get("optimization_summary_line"))
+        _increment_counter(registry_write_gate_reason_counts, te.get("registry_write_gate_reason"))
+        _increment_counter(registry_write_gate_summary_line_counts, te.get("registry_write_gate_summary_line"))
+        if te.get("registry_write_gate_allowed") is True:
+            registry_write_gate_allowed_count += 1
+        elif te.get("registry_write_gate_allowed") is False:
+            registry_write_gate_blocked_count += 1
     dominant_observation_schema_version = _select_dominant_counter_key(observation_schema_version_counts)
     dominant_feature_set_id = _select_dominant_counter_key(feature_set_id_counts)
     dominant_shadow_observation_builder_id = _select_dominant_counter_key(shadow_observation_builder_id_counts)
@@ -1534,6 +1598,8 @@ def _build_trader_signals_from_stock_selection_snapshot(
     dominant_optimization_pack_id = _select_dominant_counter_key(optimization_pack_id_counts)
     dominant_compare_baseline_run_id = _select_dominant_counter_key(compare_baseline_run_id_counts)
     dominant_optimization_summary_line = _select_dominant_counter_key(optimization_summary_line_counts)
+    dominant_registry_write_gate_reason = _select_dominant_counter_key(registry_write_gate_reason_counts)
+    dominant_registry_write_gate_summary_line = _select_dominant_counter_key(registry_write_gate_summary_line_counts)
 
     diag = {
         "reason": "ok",
@@ -1596,6 +1662,10 @@ def _build_trader_signals_from_stock_selection_snapshot(
             "optimization_pack_id_counts": dict(optimization_pack_id_counts),
             "compare_baseline_run_id_counts": dict(compare_baseline_run_id_counts),
             "optimization_summary_line_counts": dict(optimization_summary_line_counts),
+            "registry_write_gate_reason_counts": dict(registry_write_gate_reason_counts),
+            "registry_write_gate_summary_line_counts": dict(registry_write_gate_summary_line_counts),
+            "registry_write_gate_allowed_count": int(registry_write_gate_allowed_count),
+            "registry_write_gate_blocked_count": int(registry_write_gate_blocked_count),
             "dominant_observation_schema_version": dominant_observation_schema_version,
             "dominant_feature_set_id": dominant_feature_set_id,
             "dominant_shadow_observation_builder_id": dominant_shadow_observation_builder_id,
@@ -1609,6 +1679,8 @@ def _build_trader_signals_from_stock_selection_snapshot(
             "dominant_optimization_pack_id": dominant_optimization_pack_id,
             "dominant_compare_baseline_run_id": dominant_compare_baseline_run_id,
             "dominant_optimization_summary_line": dominant_optimization_summary_line,
+            "dominant_registry_write_gate_reason": dominant_registry_write_gate_reason,
+            "dominant_registry_write_gate_summary_line": dominant_registry_write_gate_summary_line,
         },
     }
     return out, diag

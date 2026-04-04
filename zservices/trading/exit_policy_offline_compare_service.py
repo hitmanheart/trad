@@ -29,7 +29,10 @@ from pathlib import Path
 from typing import Any
 
 from zservices.trading.calendar_service import get_calendar_service
-from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig, generate_trading_plan_for_date
+from zservices.trading.trading_plan_generation_service import (
+    _build_trading_plan_generation_config_with_overrides,
+    generate_trading_plan_for_date,
+)
 from zservices.trading.trading_plan_offline_evaluation_service import generate_trading_plan_offline_evaluation_report
 
 
@@ -432,7 +435,9 @@ def _generate_plans_for_days(
     calib_cache: dict[str, Path],
     calib_min_samples_per_bucket: int,
 ) -> None:
-    cfg = TradingPlanGenerationConfig(local_market_data_max_behind_symbols=10)
+    cfg = _build_trading_plan_generation_config_with_overrides(
+        local_market_data_max_behind_symbols=10
+    )
     plan_root.mkdir(parents=True, exist_ok=True)
     _set_exit_policy_compare_env(mode=mode, ep_hz=int(ep_hz))
 

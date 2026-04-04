@@ -1,0 +1,230 @@
+# 文件路径：docs/architecture/CONFIG_GOVERNANCE.md
+# 文件名：CONFIG_GOVERNANCE.md
+# 文件职责：定义项目配置层的治理边界、分层口径、弱引用盘点方法与 `config/unified_config_v2.py` 的最小拆分路线，避免未来配置继续散落和脑裂。
+
+# 配置治理（Config Governance）
+
+## 结论小结
+
+- 目标：把项目配置层从“能跑但越来越难看懂”收口成“谁是正式主链、谁是实验入口、谁只是模板或历史候选”一眼能分清的结构。
+- 为什么要做：如果配置层长期混装，最直接的后果不是“代码不好看”，而是以后改训练计划、数据源、风控、UI 开关时，容易改错位置、读错来源，最后影响数据下载、训练口径和交易计划，拖慢验证赚钱链路的速度。
+- 做完如何判断有没有用：看 3 件事——新人能否快速找到正式配置入口、未来新增配置是否知道该放哪一层、弱引用/历史配置是否不再混在正式主链里误导人。
+- 当前逐文件清单入口：`docs/architecture/CONFIG_INVENTORY.md`
+
+## 1）当前事实（基于本地代码事实）
+
+- `config/unified_config_v2.py`
+  - 当前约 `1202` 行
+  - 顶层 `9` 个 dataclass
+  - `1` 个主管理器类：`UnifiedConfigManagerV2`
+  - 当前不是“1400+ 行、10+ dataclass”，但已经明显承担过多职责
+- `config/` 根目录
+  - 当前约 `56` 个配置/配置相关文件
+  - 其中：
+    - `31` 个 `.json`
+    - `19` 个 `.py`
+    - `5` 个 `.yaml`
+    - `1` 个 `.yml`
+- 当前统一配置主链（明确由 `UnifiedConfigManagerV2` merge / 管理）主要包括：
+  - `config/config.json`
+  - `config/strategies.yml`
+  - `config/hpo_config.json`
+  - `config/system/visualization_config.yaml`
+  - `config/system/evolution_enhancement_config.yaml`
+- 当前大量调用方直接依赖：
+  - `config.unified_config_v2.get_system_config`
+  - `config.unified_config_v2.get_training_config`
+  - `config.unified_config_v2.get_backtest_config`
+  - `config.unified_config_v2.get_risk_management_config`
+  - `config.unified_config_v2.get_config_value`
+  - `config.unified_config_v2.config_manager`
+
+## 2）问题判断
+
+- 问题 1：`unified_config_v2.py` 值不值得治理
+  - 结论：值得
+  - 原因：问题不在“行数大”，而在“一个文件同时承担 schema、加载、overlay merge、环境变量覆盖、writeback、兼容 dict API、诊断、特例默认值”
+- 问题 2：根目录 `config/` 是否值得治理
+  - 结论：值得
+  - 原因：当前目录里同时混放了：
+    - 正式 SSOT 配置
+    - 实验训练 schedule
+    - 模板/示例
+    - 配置访问代码
+    - 配置验证器
+    - 疑似弱引用/历史候选文件
+- 问题 3：是否应该立即大拆/大删
+  - 结论：不建议
+  - 原因：`config.unified_config_v2` 已是正式主链入口；大拆容易影响大量调用方，直接把“看起来更整洁”换成“主链读歪了”
+
+## 3）当前结构 → 目标结构
+
+- 当前结构
+  - `config/unified_config_v2.py`：统一入口 + 多职责实现
+  - `config/` 根目录：正式配置、实验 schedule、模板、验证器、历史候选混放
+- 目标结构
+  - 对外入口保持不变：
+    - 继续保留 `config.unified_config_v2`
+  - 内部职责收口：
+    - schema / loader / env override / writeback / diagnostics / 特例配置访问分层
+  - 配置目录分层可读：
+    - 正式 SSOT
+    - 系统专项配置
+    - 实验/研究配置
+    - 模板/示例
+    - 测试专用配置
+    - 候选归档清单
+
+## 4）推荐方案（最省心）
+
+- 方案 A：保住正式入口，先做内部拆责 + 目录分层治理
+- 为什么推荐：
+  - 不破坏已有 import 面
+  - 对正式训练、交易、UI 风险最低
+  - 最适合在不影响赚钱主链的前提下长期填坑
+- 具体步骤：
+  - 第一步：先把配置层治理规则写成本文件
+  - 第二步：把 `config/` 文件按“正式 / 实验 / 模板 / 测试 / 弱引用候选”登记
+  - 第三步：对 `unified_config_v2.py` 做“对外不变、内部拆责”
+  - 第四步：只对确认无正式消费者的弱引用文件做归档候选处理
+
+## 5）备选方案（更强但更复杂）
+
+- 方案 B：直接物理重排 `config/` 目录
+  - 例如拆成：
+    - `config/core/`
+    - `config/system/`
+    - `config/experiments/`
+    - `config/templates/`
+    - `config/tests/`
+    - `config/archive_candidates/`
+- 不优先推荐原因：
+  - 路径改动面大
+  - 需要同步改文档、测试、脚本、调用路径
+  - 当前收益不一定大过迁移成本
+
+## 6）`unified_config_v2.py` 最小拆分路线
+
+- 当前职责切片
+  - 数据结构：
+    - 多个 dataclass（如 `DataSourceConfig / TrainingConfig / BacktestConfig / UnifiedConfig`）
+  - 加载与 merge：
+    - `_load_config`
+    - `_load_json_config`
+    - `_merge_additional_configs`
+  - 环境变量覆盖：
+    - `_apply_env_overrides`
+    - `_convert_env_value`
+    - `_set_nested_value`
+  - 对象构造：
+    - `_create_config_object`
+    - `_get_default_config`
+  - 兼容访问：
+    - `get_config / get_value / get_config_value / get_raw_config_data`
+  - 写回/持久化：
+    - `set_config / delete_config / save_config / save_main_config / save_value`
+  - 特例配置：
+    - `get_evolution_enhancement_config`
+    - `validate_evolution_enhancement_config`
+  - 诊断与 reload：
+    - `get_config_diagnostics`
+    - `reload_config`
+
+- 推荐拆分目标（保持 `config.unified_config_v2` 对外不变）
+  - `config/unified_schema.py`
+    - 放 dataclass / typed schema
+  - `config/unified_loader.py`
+    - 放主配置加载、JSON/YAML merge、默认值
+  - `config/unified_env_override.py`
+    - 放环境变量覆盖与类型转换
+  - `config/unified_writeback.py`
+    - 放持久化、writeback、dirty path 规则
+  - `config/unified_special_configs.py`
+    - 放 `evolution_enhancement` 这类专项特例访问
+
+- 强约束
+  - 禁止第一刀就改调用方 import 面
+  - 禁止把 writeback 语义、overlay 语义、环境变量语义同时大改
+  - 禁止为了让测试过而改变真实配置读写语义
+
+## 7）`config/` 目录治理分层
+
+- A 类：正式主链 SSOT / 正式活跃配置
+  - 示例：
+    - `config/config.json`
+    - `config/training_schedule.json`
+    - `config/system/trading_policy_config.json`
+    - `config/unified_config_v2.py`
+    - `config/data_download_config.py`
+    - `config/time_window_config.py`
+  - 规则：
+    - 保留
+    - 变更需走 Docker 正式验证
+
+- B 类：正式专项配置 / 系统级配置
+  - 示例：
+    - `config/system/evolution_enhancement_config.yaml`
+    - `config/system/visualization_config.yaml`
+    - `config/news/entity_relation_config.yaml`
+  - 规则：
+    - 可保留
+    - 应逐步收口到更明确的子目录口径
+
+- C 类：实验 / 研究活跃配置
+  - 示例：
+    - `config/training_schedule_bucket_experiment_stable.json`
+    - `config/training_schedule_bucket_experiment_trend.json`
+    - `config/training_schedule_d2_action_tuning_stable_explorer.json`
+  - 规则：
+    - 不删除
+    - 应在 README / howto 中明确“这是实验入口，不是正式默认入口”
+
+- D 类：模板 / 示例
+  - 示例：
+    - `config/training_config_template.yaml`
+    - `config/training_config_examples.json`
+  - 规则：
+    - 应与正式运行配置分开理解
+    - 后续适合往 `templates/` 或 `examples/` 语义收口
+
+- E 类：测试专用 / 弱引用候选
+  - 当前这批已清空
+  - 后续若再出现弱引用/测试专用/历史支线配置，必须先登记到 `docs/architecture/CONFIG_INVENTORY.md`
+  - 规则：
+    - 先确认消费者
+    - 若无正式消费者，再列入归档候选
+
+## 8）治理顺序（强约束）
+
+- 第一阶段：只做盘点和文档
+  - 建立配置清单
+  - 标记 A/B/C/D/E 类
+  - 不改路径、不删文件
+
+- 第二阶段：只拆 `unified_config_v2.py` 内部职责
+  - 保持对外入口不变
+  - 增加 Docker 验证和 import 契约测试
+
+- 第三阶段：只处理弱引用候选
+  - 逐个核对消费者
+  - 先移到候选归档清单，再考虑物理迁移/删除
+
+## 9）当前不建议做的事
+
+- 不建议直接把 `config/` 全量挪目录
+- 不建议直接批量删除“看起来没用”的 `.json`
+- 不建议先改 `config/__init__.py` 的公共入口
+- 不建议让 `unified_config_v2.py` 第一刀就失去 `config_manager / get_*_config / get_config_value` 这些兼容面
+
+## 10）可执行验收
+
+- 验收 1：README 能找到本文件入口
+- 验收 2：团队能说清 `config/` 中哪些是正式、哪些是实验、哪些是模板、哪些是候选归档
+- 验收 3：未来拆 `unified_config_v2.py` 时，对外 import 面不变
+- 验收 4：任何候选删除项都能明确回答“谁还在用 / 谁不再用 / 用 Docker 怎么验证”
+
+## 11）后续任务建议
+
+- 任务 1：持续维护 `docs/architecture/CONFIG_INVENTORY.md`（逐文件标记 A/B/C/D/E，并补充消费者证据）
+- 任务 2：对 `unified_config_v2.py` 做内部职责拆分设计与第一刀实施
+- 任务 3：对 E 类弱引用候选逐个做消费者核对，再决定归档或保留

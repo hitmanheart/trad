@@ -6,6 +6,8 @@ from typing import Any
 
 import pytest
 
+from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
+from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSchedulerConfig
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 from zservices.jobs.data_update_scheduler.task_request_inbox import (
     TaskRequestPaths,
@@ -23,6 +25,54 @@ class _FakeScheduler:
         tid = f"task_{len(self.created) + 1}"
         self.created.append((task_type, priority, dict(metadata or {})))
         return tid
+
+
+def test_task_request_inbox_real_scheduler_data_download_keeps_default_task_type_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="data_download",
+        payload={
+            "download_mode": "daily",
+        },
+        source="test",
+        paths=paths,
+    )
+
+    scheduler = DataUpdateScheduler(
+        config=DataUpdateSchedulerConfig(history_dir=str(tmp_path / "history")),
+    )
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    queue = scheduler.task_queues[TaskPriority.HIGH]
+    assert len(queue) == 1
+    task = queue[0]
+    assert task.task_type == DataUpdateTaskType.STOCK_PRICE
+    assert task.metadata["data_type"] == "stock"
+    assert task.metadata["use_full_market"] is True
+    assert task.metadata["description"] == "数据采集（统一下载主线：按日快照→symbol派生）"
+    assert task.metadata["download_mode"] == "daily"
+    assert task.metadata["request_source"] == "test"
+    assert task.metadata["request_id"] == str(req.get("request_id") or "")
+
+    history_path = Path(scheduler.config.history_dir) / f"{task.task_id}.json"
+    assert history_path.exists()
+    receipt = try_read_task_request_receipt(
+        request_id=str(req.get("request_id") or ""),
+        paths=paths,
+    )
+    assert receipt and receipt.get("status") == "accepted"
+    assert receipt.get("created_task_ids") == [task.task_id]
 
 
 def test_task_request_inbox_trader_plan_export_creates_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

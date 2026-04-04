@@ -1,6 +1,7 @@
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any
 
 from zinfra.exception_handlers import ExceptionHandlingStrategy, exception_handler
@@ -19,13 +20,12 @@ class ConfigValidator:
 
         # 配置版本信息
         self.current_version = "1.0.0"
-        self.version_history_file = os.path.join(
-            os.path.dirname(__file__),
-            "config_version_history.json",
-        )
+        project_root = Path(__file__).resolve().parent.parent
+        self.version_history_file = str(project_root / "data_cache" / "config_version_history.json")
 
         # 确保版本历史文件存在
         if not os.path.exists(self.version_history_file):
+            os.makedirs(os.path.dirname(self.version_history_file), exist_ok=True)
             with open(self.version_history_file, "w", encoding="utf-8") as f:
                 json.dump([], f, ensure_ascii=False, indent=2)
 

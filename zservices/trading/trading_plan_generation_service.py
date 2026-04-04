@@ -108,6 +108,41 @@ class TradingPlanGenerationConfig:
         return float(commission) + float(slippage)
 
 
+def _coerce_bool(value: Any, default: bool) -> bool:
+    if value is None:
+        return bool(default)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    raw = str(value).strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off", ""}:
+        return False
+    return bool(default)
+
+
+def _coerce_int(value: Any, default: int, *, min_value: int | None = None) -> int:
+    try:
+        out = int(value)
+    except Exception:
+        out = int(default)
+    if min_value is not None:
+        out = max(int(min_value), out)
+    return int(out)
+
+
+def _coerce_float(value: Any, default: float, *, min_value: float | None = None) -> float:
+    try:
+        out = float(value)
+    except Exception:
+        out = float(default)
+    if min_value is not None:
+        out = max(float(min_value), out)
+    return float(out)
+
+
 def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerationConfig:
     """Best-effort: read TradingPlanGenerationConfig defaults from config/config.json (SSOT).
 
@@ -160,36 +195,136 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
         )
         me_lag = max(0, int(raw_me_lag))
 
-        raw_enabled = get_config_value(
-            "trading_plan_generation.enable_local_market_data_preflight",
-            getattr(cfg, "enable_local_market_data_preflight", True),
-        )
-        enabled = bool(raw_enabled) if raw_enabled is not None else True
-
-        raw_insuf = get_config_value(
-            "trading_plan_generation.local_market_data_max_insufficient_history_symbols",
-            int(getattr(cfg, "local_market_data_max_insufficient_history_symbols", 2)),
-        )
-        raw_behind = get_config_value(
-            "trading_plan_generation.local_market_data_max_behind_symbols",
-            int(getattr(cfg, "local_market_data_max_behind_symbols", 2)),
-        )
-
-        max_insuf = max(0, int(raw_insuf))
-        max_behind = max(0, int(raw_behind))
-
-        return TradingPlanGenerationConfig(
-            enable_local_market_data_preflight=bool(enabled),
-            local_market_data_max_insufficient_history_symbols=int(max_insuf),
-            local_market_data_max_behind_symbols=int(max_behind),
-            market_env_weight_policy_mode=str(me_mode),
-            market_env_weight_policy_path=str(me_path),
-            market_env_weight_policy_min_samples=int(me_min_samples),
-            market_env_weight_policy_clip=float(me_clip),
-            market_env_weight_policy_max_window_end_lag_days=int(me_lag),
-        )
+        overrides = {
+            "max_position_size": _coerce_float(
+                get_config_value(
+                    "trading_plan_generation.max_position_size",
+                    getattr(cfg, "max_position_size", 0.1),
+                ),
+                float(getattr(cfg, "max_position_size", 0.1)),
+                min_value=0.0,
+            ),
+            "target_gross_exposure": _coerce_float(
+                get_config_value(
+                    "trading_plan_generation.target_gross_exposure",
+                    getattr(cfg, "target_gross_exposure", 1.0),
+                ),
+                float(getattr(cfg, "target_gross_exposure", 1.0)),
+                min_value=0.0,
+            ),
+            "exposure_cap": _coerce_float(
+                get_config_value(
+                    "trading_plan_generation.exposure_cap",
+                    getattr(cfg, "exposure_cap", 0.9),
+                ),
+                float(getattr(cfg, "exposure_cap", 0.9)),
+                min_value=0.0,
+            ),
+            "max_orders_per_trader": _coerce_int(
+                get_config_value(
+                    "trading_plan_generation.max_orders_per_trader",
+                    getattr(cfg, "max_orders_per_trader", 3),
+                ),
+                int(getattr(cfg, "max_orders_per_trader", 3)),
+                min_value=0,
+            ),
+            "max_orders_per_trader_cap": _coerce_int(
+                get_config_value(
+                    "trading_plan_generation.max_orders_per_trader_cap",
+                    getattr(cfg, "max_orders_per_trader_cap", 15),
+                ),
+                int(getattr(cfg, "max_orders_per_trader_cap", 15)),
+                min_value=0,
+            ),
+            "max_candidate_eval_per_trader": _coerce_int(
+                get_config_value(
+                    "trading_plan_generation.max_candidate_eval_per_trader",
+                    getattr(cfg, "max_candidate_eval_per_trader", 60),
+                ),
+                int(getattr(cfg, "max_candidate_eval_per_trader", 60)),
+                min_value=0,
+            ),
+            "candidate_ohlcv_lookback_days": _coerce_int(
+                get_config_value(
+                    "trading_plan_generation.candidate_ohlcv_lookback_days",
+                    getattr(cfg, "candidate_ohlcv_lookback_days", 180),
+                ),
+                int(getattr(cfg, "candidate_ohlcv_lookback_days", 180)),
+                min_value=1,
+            ),
+            "enable_local_market_data_preflight": _coerce_bool(
+                get_config_value(
+                    "trading_plan_generation.enable_local_market_data_preflight",
+                    getattr(cfg, "enable_local_market_data_preflight", True),
+                ),
+                bool(getattr(cfg, "enable_local_market_data_preflight", True)),
+            ),
+            "local_market_data_max_insufficient_history_symbols": _coerce_int(
+                get_config_value(
+                    "trading_plan_generation.local_market_data_max_insufficient_history_symbols",
+                    getattr(cfg, "local_market_data_max_insufficient_history_symbols", 2),
+                ),
+                int(getattr(cfg, "local_market_data_max_insufficient_history_symbols", 2)),
+                min_value=0,
+            ),
+            "local_market_data_max_behind_symbols": _coerce_int(
+                get_config_value(
+                    "trading_plan_generation.local_market_data_max_behind_symbols",
+                    getattr(cfg, "local_market_data_max_behind_symbols", 2),
+                ),
+                int(getattr(cfg, "local_market_data_max_behind_symbols", 2)),
+                min_value=0,
+            ),
+            "enable_offline_eval_weights": _coerce_bool(
+                get_config_value(
+                    "trading_plan_generation.enable_offline_eval_weights",
+                    getattr(cfg, "enable_offline_eval_weights", True),
+                ),
+                bool(getattr(cfg, "enable_offline_eval_weights", True)),
+            ),
+            "offline_eval_horizon": _coerce_int(
+                get_config_value(
+                    "trading_plan_generation.offline_eval_horizon",
+                    getattr(cfg, "offline_eval_horizon", 60),
+                ),
+                int(getattr(cfg, "offline_eval_horizon", 60)),
+                min_value=1,
+            ),
+            "offline_eval_max_staleness_trading_days": _coerce_int(
+                get_config_value(
+                    "trading_plan_generation.offline_eval_max_staleness_trading_days",
+                    getattr(cfg, "offline_eval_max_staleness_trading_days", 10),
+                ),
+                int(getattr(cfg, "offline_eval_max_staleness_trading_days", 10)),
+                min_value=0,
+            ),
+            "offline_eval_carry_forward_max_staleness_trading_days": _coerce_int(
+                get_config_value(
+                    "trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days",
+                    getattr(cfg, "offline_eval_carry_forward_max_staleness_trading_days", 30),
+                ),
+                int(getattr(cfg, "offline_eval_carry_forward_max_staleness_trading_days", 30)),
+                min_value=0,
+            ),
+            "market_env_weight_policy_mode": str(me_mode),
+            "market_env_weight_policy_path": str(me_path),
+            "market_env_weight_policy_min_samples": int(me_min_samples),
+            "market_env_weight_policy_clip": float(me_clip),
+            "market_env_weight_policy_max_window_end_lag_days": int(me_lag),
+        }
+        return replace(cfg, **overrides)
     except Exception:
         return cfg
+
+
+def _build_trading_plan_generation_config_with_overrides(
+    **overrides: Any,
+) -> TradingPlanGenerationConfig:
+    """Build config from SSOT base, then apply explicit overrides."""
+    base_cfg = _try_build_trading_plan_generation_config_from_ssot()
+    if not overrides:
+        return base_cfg
+    return replace(base_cfg, **overrides)
 
 
 def _resolve_cost_model(cfg: TradingPlanGenerationConfig) -> tuple[float, float, str]:

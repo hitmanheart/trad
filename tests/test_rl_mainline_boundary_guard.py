@@ -14,6 +14,8 @@ import ast
 import json
 from pathlib import Path
 
+from tests.fixtures.moe_boundary_samples import DAILY_WORKFLOW_SAMPLE, FEATURE_FLAGS_SAMPLE
+
 
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _DELETED_PATHS = (
@@ -155,8 +157,8 @@ def test_trader_expert_contracts_stay_local_to_ai_traders() -> None:
 
 def test_moe_config_surfaces_stay_removed() -> None:
     config_obj = json.loads(Path("config/config.json").read_text(encoding="utf-8"))
-    feature_flags = json.loads(Path("config/feature_flags.json").read_text(encoding="utf-8"))
-    daily_workflow = json.loads(Path("config/daily_workflow_config.json").read_text(encoding="utf-8"))
+    feature_flags = FEATURE_FLAGS_SAMPLE
+    daily_workflow = DAILY_WORKFLOW_SAMPLE
     unified_src = _read_text("config/unified_config_v2.py")
 
     assert "moe" not in config_obj

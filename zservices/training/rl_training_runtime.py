@@ -61,9 +61,11 @@ from share.contracts.model_version_contracts import (
     RL_REWARD_MODE_LOG_RETURN,
     RL_REWARD_MODE_NET_FEE,
 )
+from share.types.core.base_enums import AuditLevel
 from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict, safe_float, safe_int, safe_str
 from share.utils.tradability_checks import check_tradability_from_snapshot
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
+from zinfra.base.audit import AuditAction, audit_logger, generate_trace_id
 from zinfra.persistence.model_artifact_store import ModelArtifactStore
 from zinfra.persistence.model_artifact_utils import find_best_incumbent_model
 from zinfra.utils.process_lock import ProcessLockBusy, try_acquire_process_lock
@@ -268,6 +270,17 @@ def _safe_float(v: Any, default: float) -> float:
 
 def _safe_str(v: Any) -> str:
     return str(safe_str(v))
+
+
+def _extract_runtime_risk_meta_from_env(env: Any) -> dict[str, Any]:
+    risk_params = getattr(env, "risk_params", {})
+    risk_params = risk_params if isinstance(risk_params, dict) else {}
+    return {
+        "max_position_size": float(max(0.0, min(1.0, _safe_float(risk_params.get("max_position_size"), 0.8)))),
+        "buy_step_ratio": float(max(0.0, min(1.0, _safe_float(risk_params.get("buy_step_ratio"), 0.1)))),
+        "runtime_state_status": str(getattr(env, "risk_manager_runtime_state_status", "") or "unknown"),
+        "runtime_state_error": getattr(env, "risk_manager_runtime_state_error", None),
+    }
 
 
 def _normalize_trader_type(raw: Any, default: str = "stable") -> str:
@@ -984,11 +997,54 @@ def _build_eval_compare_summary(
     quality_passed: bool,
     evidence_gate: dict[str, Any],
 ) -> dict[str, Any]:
+    eval_metrics = eval_metrics if isinstance(eval_metrics, dict) else {}
     cost_diag = eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics.get("cost_diagnostics"), dict) else {}
+    action_diag = eval_metrics.get("action_diagnostics") if isinstance(eval_metrics.get("action_diagnostics"), dict) else {}
     fee_ratio = (
         cost_diag.get("estimated_fees_ratio_of_notional")
         if isinstance(cost_diag.get("estimated_fees_ratio_of_notional"), dict)
         else {}
+    )
+    errors: list[str] = []
+    notes: list[str] = []
+    turnover_cost_ratio = 0.0
+    turnover_cost_ratio_source = "default_zero_missing_cost_diagnostics"
+    try:
+        fee_ratio_value = fee_ratio.get("realistic_with_min_commission") if isinstance(fee_ratio, dict) else None
+        if fee_ratio_value is None:
+            errors.append("turnover_cost_ratio_missing_from_cost_diagnostics")
+        else:
+            turnover_cost_ratio = float(fee_ratio_value)
+            turnover_cost_ratio_source = (
+                "cost_diagnostics.estimated_fees_ratio_of_notional.realistic_with_min_commission"
+            )
+    except Exception as exc:
+        errors.append(f"turnover_cost_ratio_parse_failed:{exc}")
+    cost_diag_status = str(cost_diag.get("status") or ("missing" if not cost_diag else "ready"))
+    cost_diag_errors = [str(x) for x in list(cost_diag.get("errors") or []) if str(x)]
+    action_diag_state = (
+        action_diag.get("diagnostics_state")
+        if isinstance(action_diag.get("diagnostics_state"), dict)
+        else {}
+    )
+    action_diag_status = str(
+        action_diag_state.get("status")
+        or action_diag.get("status")
+        or ("missing" if not action_diag else "ready")
+    )
+    action_diag_errors = [str(x) for x in list(action_diag.get("errors") or []) if str(x)]
+    if cost_diag_status not in {"ready", "not_applicable"}:
+        notes.append(f"cost_diagnostics_status={cost_diag_status}")
+    if action_diag_status not in {"ready", "not_applicable"}:
+        notes.append(f"action_diagnostics_status={action_diag_status}")
+    status = (
+        "degraded"
+        if (
+            errors
+            or cost_diag_status not in {"ready", "not_applicable"}
+            or action_diag_status not in {"ready", "not_applicable"}
+        )
+        else "ready"
     )
     return {
         "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
@@ -1001,9 +1057,25 @@ def _build_eval_compare_summary(
             else (eval_metrics.get("win_rate_mean") or 0.0)
         ),
         "trade_win_rate_mean": float(eval_metrics.get("trade_win_rate_mean") or 0.0),
-        "turnover_cost_ratio": float(fee_ratio.get("realistic_with_min_commission") or 0.0),
+        "turnover_cost_ratio": float(turnover_cost_ratio),
+        "turnover_cost_ratio_source": str(turnover_cost_ratio_source),
         "quality_gate_passed": bool(quality_passed),
         "evidence_gate_passed": bool((evidence_gate or {}).get("passed")),
+        "status": str(status),
+        "errors": list(errors),
+        "notes": list(notes),
+        "diagnostics_state": {
+            "status": str(status),
+            "cost_diagnostics": {
+                "status": str(cost_diag_status),
+                "errors": list(cost_diag_errors),
+            },
+            "action_diagnostics": {
+                "status": str(action_diag_status),
+                "errors": list(action_diag_errors),
+            },
+            "turnover_cost_ratio_source": str(turnover_cost_ratio_source),
+        },
     }
 
 
@@ -1029,6 +1101,25 @@ def _evaluate_promotion_decision(
 ) -> dict[str, Any]:
     compare_formula = _build_compare_formula_payload(compare_cfg)
     challenger_score = _compute_compare_score(challenger_summary, compare_cfg)
+    challenger_compare_status = str(challenger_summary.get("status") or "ready").strip().lower()
+
+    if challenger_compare_status != "ready":
+        return {
+            "decision": "keep_incumbent",
+            "promoted": False,
+            "reason": "challenger_compare_summary_not_ready",
+            "decision_reasons": ["challenger_compare_summary_not_ready"],
+            "challenger_artifact_id": str(challenger_artifact_id),
+            "incumbent_artifact_id": (
+                str(incumbent_candidate.get("artifact_id") or "")
+                if isinstance(incumbent_candidate, dict)
+                else ""
+            ),
+            "challenger_compare_summary": dict(challenger_summary),
+            "challenger_compare_score": float(challenger_score),
+            "compare_score_formula": compare_formula,
+            "rollback_ready": True,
+        }
 
     if not isinstance(incumbent_candidate, dict):
         return {
@@ -1107,6 +1198,73 @@ def _evaluate_promotion_decision(
         "compare_score_formula": compare_formula,
         "rollback_ready": True,
     }
+
+
+def _evaluate_registry_write_gate(
+    *,
+    promotion_decision: dict[str, Any] | None,
+    challenger_summary: dict[str, Any] | None,
+) -> dict[str, Any]:
+    promotion_decision = promotion_decision if isinstance(promotion_decision, dict) else {}
+    challenger_summary = challenger_summary if isinstance(challenger_summary, dict) else {}
+    compare_status = str(challenger_summary.get("status") or "ready").strip().lower()
+    promotion_reason = str(promotion_decision.get("reason") or "").strip().lower()
+    if compare_status != "ready" or promotion_reason == "challenger_compare_summary_not_ready":
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "compare_summary_not_ready",
+            "compare_summary_status": str(compare_status or "unknown"),
+        }
+    if not bool(promotion_decision.get("promoted")):
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "promotion_decision_not_promoted",
+            "compare_summary_status": str(compare_status or "ready"),
+        }
+    return {
+        "allowed": True,
+        "status": "allowed",
+        "reason": "promotion_and_compare_summary_ready",
+        "compare_summary_status": str(compare_status),
+    }
+
+
+def _emit_registry_write_gate_audit(
+    *,
+    trader_type: str,
+    artifact_id: str,
+    promotion_decision: dict[str, Any] | None,
+    challenger_summary: dict[str, Any] | None,
+    registry_write_gate: dict[str, Any] | None,
+) -> None:
+    gate = registry_write_gate if isinstance(registry_write_gate, dict) else {}
+    if str(gate.get("reason") or "") != "compare_summary_not_ready":
+        return
+    promotion_decision = promotion_decision if isinstance(promotion_decision, dict) else {}
+    challenger_summary = challenger_summary if isinstance(challenger_summary, dict) else {}
+    try:
+        audit_logger.log(
+            action=AuditAction.EXECUTE,
+            resource="rl_training_registry_write_gate",
+            level=AuditLevel.WARNING,
+            details={
+                "trace_id": generate_trace_id(),
+                "event": "registry_write_gate_blocked",
+                "trader_type": str(trader_type),
+                "artifact_id": str(artifact_id),
+                "gate": dict(gate),
+                "promotion_decision_reason": str(promotion_decision.get("reason") or ""),
+                "promotion_decision": str(promotion_decision.get("decision") or ""),
+                "compare_summary_status": str(challenger_summary.get("status") or ""),
+                "compare_summary_errors": [
+                    str(x) for x in list(challenger_summary.get("errors") or []) if str(x)
+                ],
+            },
+        )
+    except Exception:
+        return
 
 
 def _copy_policy_state(src_model: BaseAlgorithm, dst_model: BaseAlgorithm) -> None:
@@ -2131,18 +2289,7 @@ def _build_latest_shadow_observation(
         obs = np.asarray(env._get_state(), dtype=np.float32)
     except Exception:
         return None, {}
-    try:
-        max_position_size = float(env.risk_params.get("max_position_size", 0.8) or 0.8)
-    except Exception:
-        max_position_size = 0.8
-    try:
-        buy_step_ratio = float(env.risk_params.get("buy_step_ratio", 0.1) or 0.1)
-    except Exception:
-        buy_step_ratio = 0.1
-    return obs, {
-        "max_position_size": float(max(0.0, min(1.0, max_position_size))),
-        "buy_step_ratio": float(max(0.0, min(1.0, buy_step_ratio))),
-    }
+    return obs, dict(_extract_runtime_risk_meta_from_env(env))
 
 
 def _build_latest_seat_shadow_observation(
@@ -2201,18 +2348,7 @@ def _build_latest_seat_shadow_observation(
     except Exception:
         return None, {}, []
     sample_env = env._get_or_create_symbol_env(str(target_symbol))
-    try:
-        max_position_size = float(sample_env.risk_params.get("max_position_size", 0.8) or 0.8)
-    except Exception:
-        max_position_size = 0.8
-    try:
-        buy_step_ratio = float(sample_env.risk_params.get("buy_step_ratio", 0.1) or 0.1)
-    except Exception:
-        buy_step_ratio = 0.1
-    return obs, {
-        "max_position_size": float(max(0.0, min(1.0, max_position_size))),
-        "buy_step_ratio": float(max(0.0, min(1.0, buy_step_ratio))),
-    }, list(active_symbols)
+    return obs, dict(_extract_runtime_risk_meta_from_env(sample_env)), list(active_symbols)
 
 
 def _build_learning_fields_shadow_artifact(
@@ -2643,20 +2779,67 @@ class _SeatPortfolioEnv(gym.Env):
         return float(consumed)
 
     def _refresh_symbol_env_runtime_state(self, env: Any) -> Any:
-        try:
-            env.risk_manager = self._risk_manager
-        except Exception:
-            pass
-        try:
-            latest_risk_params = self._risk_manager.get_trader_risk_params(self._trader_id)
-            env.risk_params = dict(latest_risk_params or {})
-        except Exception:
-            env.risk_params = dict(getattr(env, "risk_params", {}) or {})
-        try:
-            env.risk_params.update(self._risk_params_override)
-        except Exception:
-            pass
+        env.risk_manager = self._risk_manager
+        current_risk_params = dict(getattr(env, "risk_params", {}) or {})
+        latest_risk_params, runtime_diag = self._resolve_runtime_risk_params(fallback=current_risk_params)
+        env.risk_params = dict(latest_risk_params)
+        env.risk_params.update(self._risk_params_override)
+        env.risk_manager_runtime_state_status = str(runtime_diag.get("status") or "unknown")
+        env.risk_manager_runtime_state_error = runtime_diag.get("error")
         return env
+
+    def _resolve_runtime_risk_params(
+        self,
+        *,
+        fallback: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        getter = getattr(self._risk_manager, "get_trader_risk_params", None)
+        if not callable(getter):
+            return dict(fallback), {
+                "status": "error",
+                "error": "missing_get_trader_risk_params",
+            }
+        try:
+            latest_risk_params = getter(self._trader_id)
+        except Exception as exc:
+            return dict(fallback), {
+                "status": "error",
+                "error": str(exc),
+            }
+        if not isinstance(latest_risk_params, dict):
+            return dict(fallback), {
+                "status": "error",
+                "error": "invalid_risk_params_payload",
+            }
+        return dict(latest_risk_params), {"status": "updated", "error": None}
+
+    def _get_symbol_asset_risk_params(self, symbol: str) -> dict[str, Any]:
+        raw_asset_specific_risk = getattr(self._risk_manager, "asset_specific_risk", {})
+        if not isinstance(raw_asset_specific_risk, dict):
+            return {}
+        raw_entry = raw_asset_specific_risk.get(str(symbol), {})
+        return dict(raw_entry) if isinstance(raw_entry, dict) else {}
+
+    def _resolve_symbol_risk_threshold(
+        self,
+        *,
+        symbol: str,
+        env_risk_params: dict[str, Any],
+        key: str,
+        default: float,
+    ) -> float:
+        asset_risk_params = self._get_symbol_asset_risk_params(symbol)
+        raw_config = getattr(self._risk_manager, "config", {})
+        config_map = raw_config if isinstance(raw_config, dict) else {}
+        raw_value = asset_risk_params.get(
+            key,
+            config_map.get(key, env_risk_params.get(key, default)),
+        )
+        try:
+            value = float(raw_value or default)
+        except Exception:
+            value = float(default)
+        return float(value if value > 0.0 else default)
 
     def _new_sell_execution_summary(self) -> dict[str, Any]:
         return {
@@ -3347,10 +3530,8 @@ class _SeatPortfolioEnv(gym.Env):
             self._market_state_cache[cache_key] = market_state.copy()
         close0 = self._get_step_price(env=env, current_step=current_step, for_trade=False)
         shares = float(self._positions.get(str(symbol), 0.0) or 0.0)
-        try:
-            max_position_size = float(env.risk_params.get("max_position_size", 0.8) or 0.8)
-        except Exception:
-            max_position_size = 0.8
+        runtime_risk_meta = _extract_runtime_risk_meta_from_env(env)
+        max_position_size = float(runtime_risk_meta.get("max_position_size") or 0.8)
         portfolio_state = self._build_portfolio_observation_features(
             cash=float(cash),
             shares_held=float(shares),
@@ -3403,45 +3584,24 @@ class _SeatPortfolioEnv(gym.Env):
         stop_loss_progress_ratio = 0.0
         take_profit_progress_ratio = 0.0
         if avg_cost > 0.0:
-            try:
-                signal, _ = self._risk_manager.check_stop_loss_take_profit(
-                    asset_id=str(sym),
-                    entry_price=float(avg_cost),
-                    current_price=float(current_price),
-                )
-            except Exception:
-                signal = "hold"
-            asset_risk_params = {}
-            try:
-                asset_risk_params = dict(self._risk_manager.asset_specific_risk.get(sym, {}) or {})
-            except Exception:
-                asset_risk_params = {}
-            try:
-                stop_loss_threshold = float(
-                    asset_risk_params.get(
-                        "stop_loss_threshold",
-                        getattr(self._risk_manager, "config", {}).get(
-                            "stop_loss_threshold",
-                            env.risk_params.get("stop_loss_threshold", 0.05),
-                        ),
-                    )
-                    or 0.05
-                )
-            except Exception:
-                stop_loss_threshold = 0.05
-            try:
-                take_profit_threshold = float(
-                    asset_risk_params.get(
-                        "take_profit_threshold",
-                        getattr(self._risk_manager, "config", {}).get(
-                            "take_profit_threshold",
-                            env.risk_params.get("take_profit_threshold", 0.1),
-                        ),
-                    )
-                    or 0.1
-                )
-            except Exception:
-                take_profit_threshold = 0.1
+            signal, _ = self._risk_manager.check_stop_loss_take_profit(
+                asset_id=str(sym),
+                entry_price=float(avg_cost),
+                current_price=float(current_price),
+            )
+            env_risk_params = dict(getattr(env, "risk_params", {}) or {})
+            stop_loss_threshold = self._resolve_symbol_risk_threshold(
+                symbol=str(sym),
+                env_risk_params=env_risk_params,
+                key="stop_loss_threshold",
+                default=0.05,
+            )
+            take_profit_threshold = self._resolve_symbol_risk_threshold(
+                symbol=str(sym),
+                env_risk_params=env_risk_params,
+                key="take_profit_threshold",
+                default=0.1,
+            )
             if stop_loss_threshold > 0.0:
                 stop_loss_progress_ratio = float(
                     max(0.0, min(2.0, max(0.0, -float(unrealized_pnl_ratio)) / float(stop_loss_threshold)))
@@ -3802,10 +3962,8 @@ class _SeatPortfolioEnv(gym.Env):
             total_pv = float(total_pv_for_trade)
             current_position_value = float(shares * current_price) if current_price > 0.0 else 0.0
             current_position_ratio = float(current_position_value / total_pv) if total_pv > 0.0 else 0.0
-            try:
-                max_position_size = float(env.risk_params.get("max_position_size", 0.8) or 0.8)
-            except Exception:
-                max_position_size = 0.8
+            runtime_risk_meta = _extract_runtime_risk_meta_from_env(env)
+            max_position_size = float(runtime_risk_meta.get("max_position_size") or 0.8)
             target_bucket_id: int | None = None
             if self._uses_bucket_action_space():
                 action_bucket_id = int(bucket_actions[slot_idx]) if slot_idx < len(bucket_actions) else 0
@@ -4367,6 +4525,7 @@ class _SeatPortfolioEnv(gym.Env):
             "sell_execution_summary": dict(self._build_sell_execution_summary()),
             "risk_pressure_summary": dict(risk_pressure_summary),
             "risk_response_summary": dict(self._build_risk_response_summary()),
+            "risk_manager_runtime_state": dict(self._build_runtime_risk_manager_state_summary()),
             "risk_pressure_reward_scale": float(self._risk_pressure_reward_scale),
             "risk_pressure_reward_adjustment_raw": float(risk_pressure_reward_adjustment_raw),
             "risk_pressure_reward_adjustment": float(risk_pressure_reward_adjustment),
@@ -4438,10 +4597,29 @@ class _SeatPortfolioEnv(gym.Env):
             "sell_rebalance_realized_pnl_ratio_mean": sell_summary.get("rebalance_realized_pnl_ratio_mean"),
             "sell_execution_summary": dict(sell_summary),
             "risk_response_summary": dict(risk_response_summary),
+            "risk_manager_runtime_state": dict(self._build_runtime_risk_manager_state_summary()),
         }
         if isinstance(bucket_summary, dict) and bucket_summary:
             out["bucket_action_summary"] = dict(bucket_summary)
         return out
+
+    def _build_runtime_risk_manager_state_summary(self) -> dict[str, Any]:
+        per_symbol: dict[str, Any] = {}
+        has_error = False
+        for sym in self._active_symbols[: int(self._seat_symbol_count)]:
+            env = self._get_or_create_symbol_env(sym)
+            row = _extract_runtime_risk_meta_from_env(env)
+            payload = {
+                "status": str(row.get("runtime_state_status") or "unknown"),
+                "error": row.get("runtime_state_error"),
+            }
+            per_symbol[str(sym)] = payload
+            if str(payload.get("status") or "") == "error":
+                has_error = True
+        return {
+            "has_error": bool(has_error),
+            "per_symbol": dict(per_symbol),
+        }
 
 
 def _normalize_vector_env_backend(value: Any) -> str:
@@ -4863,20 +5041,39 @@ class _MultiSymbolTradingEnv(gym.Env):
         self._current_symbol = self._symbols[0]
 
     def _refresh_symbol_env_runtime_state(self, env: Any) -> Any:
-        try:
-            env.risk_manager = self._risk_manager
-        except Exception:
-            pass
-        try:
-            latest_risk_params = self._risk_manager.get_trader_risk_params(self._trader_id)
-            env.risk_params = dict(latest_risk_params or {})
-        except Exception:
-            env.risk_params = dict(getattr(env, "risk_params", {}) or {})
-        try:
-            env.risk_params.update(self._risk_params_override)
-        except Exception:
-            pass
+        env.risk_manager = self._risk_manager
+        current_risk_params = dict(getattr(env, "risk_params", {}) or {})
+        latest_risk_params, runtime_diag = self._resolve_runtime_risk_params(fallback=current_risk_params)
+        env.risk_params = dict(latest_risk_params)
+        env.risk_params.update(self._risk_params_override)
+        env.risk_manager_runtime_state_status = str(runtime_diag.get("status") or "unknown")
+        env.risk_manager_runtime_state_error = runtime_diag.get("error")
         return env
+
+    def _resolve_runtime_risk_params(
+        self,
+        *,
+        fallback: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        getter = getattr(self._risk_manager, "get_trader_risk_params", None)
+        if not callable(getter):
+            return dict(fallback), {
+                "status": "error",
+                "error": "missing_get_trader_risk_params",
+            }
+        try:
+            latest_risk_params = getter(self._trader_id)
+        except Exception as exc:
+            return dict(fallback), {
+                "status": "error",
+                "error": str(exc),
+            }
+        if not isinstance(latest_risk_params, dict):
+            return dict(fallback), {
+                "status": "error",
+                "error": "invalid_risk_params_payload",
+            }
+        return dict(latest_risk_params), {"status": "updated", "error": None}
 
     def _build_symbol_env(self, symbol: str) -> Any:
         df = self._symbol_to_df[str(symbol)]
@@ -4934,8 +5131,11 @@ class _MultiSymbolTradingEnv(gym.Env):
         if bool(terminated) or bool(truncated):
             try:
                 info["episode_metrics"] = dict(self._env.get_performance_metrics())
-            except Exception:
-                info["episode_metrics"] = {}
+            except Exception as exc:
+                info["episode_metrics"] = {
+                    "status": "error",
+                    "error": str(exc),
+                }
         return obs, reward, terminated, truncated, info
 
 
@@ -7495,6 +7695,8 @@ def run_scheduled_trader_rl_training_job(
                     "rate_only_min0": 0.0,
                     "realistic_with_min_commission": 0.0,
                 },
+                "status": "initializing",
+                "errors": [],
             }
             _fee_model_rate_only = None
             _fee_model_with_min = None
@@ -7533,13 +7735,16 @@ def run_scheduled_trader_rl_training_job(
                     "trade_cls": f"{PaperTradingTrade.__module__}.{PaperTradingTrade.__name__}",
                     "execution_time_source": "utc_now",
                 }
-            except Exception:
+                fee_diag["status"] = "ready"
+            except Exception as exc:
                 # best-effort only; never break eval for diagnostics.
                 _fee_model_rate_only = None
                 _fee_model_with_min = None
                 _order_cls = None
                 _trade_cls = None
                 _dt = None
+                fee_diag["status"] = "degraded"
+                fee_diag["errors"] = [str(exc)]
 
             def _bump_block_reason(side: str, reason: str) -> None:
                 try:
@@ -7707,6 +7912,159 @@ def run_scheduled_trader_rl_training_job(
                     "avg_target_position_ratio": float(continuous_target_position_ratio_sum) / float(total),
                     "avg_target_position_delta_abs": float(continuous_target_position_delta_abs_sum) / float(total),
                 }
+
+            def _safe_build_bucket_action_usage_summary() -> tuple[dict[str, Any] | None, dict[str, Any]]:
+                if str(env_family) != _SEAT_ENV_FAMILY_ID:
+                    return None, {
+                        "status": "not_applicable",
+                        "errors": [],
+                        "notes": [f"env_family={env_family}"],
+                    }
+                if str(action_space_family) != _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID:
+                    return None, {
+                        "status": "not_applicable",
+                        "errors": [],
+                        "notes": [f"action_space_family={action_space_family}"],
+                    }
+                try:
+                    payload = _build_bucket_action_usage_summary()
+                except Exception as exc:
+                    return None, {
+                        "status": "error",
+                        "errors": [f"bucket_action_usage_summary_build_failed:{exc}"],
+                        "notes": [],
+                    }
+                if isinstance(payload, dict):
+                    return payload, {"status": "ready", "errors": [], "notes": []}
+                return None, {
+                    "status": "error",
+                    "errors": ["bucket_action_usage_summary_missing"],
+                    "notes": [],
+                }
+
+            def _safe_build_continuous_action_usage_summary() -> tuple[dict[str, Any] | None, dict[str, Any]]:
+                if str(env_family) != _SEAT_ENV_FAMILY_ID:
+                    return None, {
+                        "status": "not_applicable",
+                        "errors": [],
+                        "notes": [f"env_family={env_family}"],
+                    }
+                if str(action_space_family) != _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID:
+                    return None, {
+                        "status": "not_applicable",
+                        "errors": [],
+                        "notes": [f"action_space_family={action_space_family}"],
+                    }
+                try:
+                    payload = _build_continuous_action_usage_summary()
+                except Exception as exc:
+                    return None, {
+                        "status": "error",
+                        "errors": [f"continuous_action_usage_summary_build_failed:{exc}"],
+                        "notes": [],
+                    }
+                if isinstance(payload, dict):
+                    return payload, {"status": "ready", "errors": [], "notes": []}
+                return None, {
+                    "status": "error",
+                    "errors": ["continuous_action_usage_summary_missing"],
+                    "notes": [],
+                }
+
+            def _safe_build_action_space_summary(
+                *,
+                bucket_action_usage: dict[str, Any] | None,
+                continuous_action_usage: dict[str, Any] | None,
+            ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+                try:
+                    payload = _build_action_space_identity(
+                        env_family=str(env_family),
+                        action_space_family=str(action_space_family),
+                        target_position_buckets=list(seat_target_position_buckets_eff),
+                        bucket_action_usage=bucket_action_usage if isinstance(bucket_action_usage, dict) else {},
+                        continuous_action_usage=(
+                            continuous_action_usage if isinstance(continuous_action_usage, dict) else {}
+                        ),
+                    )
+                except Exception as exc:
+                    return None, {
+                        "status": "error",
+                        "errors": [f"action_space_summary_build_failed:{exc}"],
+                        "notes": [],
+                    }
+                if isinstance(payload, dict):
+                    return payload, {"status": "ready", "errors": [], "notes": []}
+                return None, {
+                    "status": "error",
+                    "errors": ["action_space_summary_missing"],
+                    "notes": [],
+                }
+
+            def _build_action_diagnostics_payload(
+                *,
+                total_steps: int,
+                hold_rate: float,
+                buy_rate: float,
+                sell_rate: float,
+                collapse_action: str,
+            ) -> dict[str, Any]:
+                bucket_action_usage, bucket_diag_state = _safe_build_bucket_action_usage_summary()
+                continuous_action_usage, continuous_diag_state = _safe_build_continuous_action_usage_summary()
+                action_space_summary, action_space_diag_state = _safe_build_action_space_summary(
+                    bucket_action_usage=bucket_action_usage,
+                    continuous_action_usage=continuous_action_usage,
+                )
+                component_states = {
+                    "bucket_action_usage": dict(bucket_diag_state),
+                    "continuous_action_usage": dict(continuous_diag_state),
+                    "action_space_summary": dict(action_space_diag_state),
+                }
+                errors: list[str] = []
+                notes: list[str] = []
+                applicable_statuses: list[str] = []
+                for state in component_states.values():
+                    errors.extend([str(x) for x in list(state.get("errors") or []) if str(x)])
+                    notes.extend([str(x) for x in list(state.get("notes") or []) if str(x)])
+                    status0 = str(state.get("status") or "")
+                    if status0 and status0 != "not_applicable":
+                        applicable_statuses.append(status0)
+                overall_status = (
+                    "degraded"
+                    if errors or any(status0 != "ready" for status0 in applicable_statuses)
+                    else "ready"
+                )
+                action_diagnostics = {
+                    "status": str(overall_status),
+                    "errors": list(errors),
+                    "notes": list(notes),
+                    "diagnostics_state": {
+                        "status": str(overall_status),
+                        "components": dict(component_states),
+                        "errors": list(errors),
+                        "notes": list(notes),
+                    },
+                    "action_counts": dict(action_counts),
+                    "action_rates": {"hold": hold_rate, "buy": buy_rate, "sell": sell_rate},
+                    "trade_execution": dict(trade_diag),
+                    "symbol_diagnostics": {
+                        "symbols_touched": sorted(symbols_touched),
+                        "symbols_traded": sorted(symbols_traded),
+                        "episodes_with_executed_trade": int(episodes_with_executed_trade),
+                    },
+                    "total_steps": int(total_steps),
+                    "episodes_with_non_hold": int(episodes_with_non_hold),
+                    "episodes_total": int(eval_episodes),
+                    "hold_collapse_suspected": bool(hold_rate >= 0.98),
+                    "action_collapse_suspected": bool(max(hold_rate, buy_rate, sell_rate) >= 0.98),
+                    "action_collapse_action": str(collapse_action),
+                }
+                if isinstance(bucket_action_usage, dict):
+                    action_diagnostics["bucket_action_usage"] = dict(bucket_action_usage)
+                if isinstance(continuous_action_usage, dict):
+                    action_diagnostics["continuous_action_usage"] = dict(continuous_action_usage)
+                if isinstance(action_space_summary, dict):
+                    action_diagnostics["action_space_summary"] = dict(action_space_summary)
+                return action_diagnostics
             for i in range(int(eval_episodes)):
                 obs, _info = env_eval.reset(seed=seed0 + i)
                 sym = ""
@@ -7872,34 +8230,12 @@ def run_scheduled_trader_rl_training_job(
                     collapse_action = "buy"
                 else:
                     collapse_action = "sell"
-                bucket_action_usage = _build_bucket_action_usage_summary()
-                continuous_action_usage = _build_continuous_action_usage_summary()
-                action_diagnostics = {
-                    "action_counts": dict(action_counts),
-                    "action_rates": {"hold": hold_rate, "buy": buy_rate, "sell": sell_rate},
-                    "trade_execution": dict(trade_diag),
-                    "symbol_diagnostics": {
-                        "symbols_touched": sorted(symbols_touched),
-                        "symbols_traded": sorted(symbols_traded),
-                        "episodes_with_executed_trade": int(episodes_with_executed_trade),
-                    },
-                    "total_steps": int(total_steps),
-                    "episodes_with_non_hold": int(episodes_with_non_hold),
-                    "episodes_total": int(eval_episodes),
-                    "hold_collapse_suspected": bool(hold_rate >= 0.98),
-                    "action_collapse_suspected": bool(max_rate >= 0.98),
-                    "action_collapse_action": str(collapse_action),
-                }
-                if isinstance(bucket_action_usage, dict):
-                    action_diagnostics["bucket_action_usage"] = dict(bucket_action_usage)
-                action_diagnostics["action_space_summary"] = _build_action_space_identity(
-                    env_family=str(env_family),
-                    action_space_family=str(action_space_family),
-                    target_position_buckets=list(seat_target_position_buckets_eff),
-                    bucket_action_usage=bucket_action_usage if isinstance(bucket_action_usage, dict) else {},
-                    continuous_action_usage=(
-                        continuous_action_usage if isinstance(continuous_action_usage, dict) else {}
-                    ),
+                action_diagnostics = _build_action_diagnostics_payload(
+                    total_steps=int(total_steps),
+                    hold_rate=float(hold_rate),
+                    buy_rate=float(buy_rate),
+                    sell_rate=float(sell_rate),
+                    collapse_action=str(collapse_action),
                 )
                 return {
                     "episodes": int(eval_episodes),
@@ -8036,8 +8372,12 @@ def run_scheduled_trader_rl_training_job(
                         "rate_only_min0": float(avg_fee_min0) / float(ib),
                         "realistic_with_min_commission": float(avg_fee_min5) / float(ib),
                     }
-            except Exception:
-                pass
+            except Exception as exc:
+                errors = fee_diag.get("errors") if isinstance(fee_diag.get("errors"), list) else []
+                errors.append(str(exc))
+                fee_diag["errors"] = errors
+                if str(fee_diag.get("status") or "") == "ready":
+                    fee_diag["status"] = "degraded"
             prof_mean = _mean("profitability")
             net_prof: dict[str, Any] = {
                 "rate_only_min0": None,
@@ -8053,36 +8393,18 @@ def run_scheduled_trader_rl_training_job(
                         net_prof["rate_only_min0"] = float(prof_mean) - float(a)
                     if isinstance(b, (int, float)):
                         net_prof["realistic_with_min_commission"] = float(prof_mean) - float(b)
-            except Exception:
-                pass
-            bucket_action_usage = _build_bucket_action_usage_summary()
-            continuous_action_usage = _build_continuous_action_usage_summary()
-            action_diagnostics = {
-                "action_counts": dict(action_counts),
-                "action_rates": {"hold": hold_rate, "buy": buy_rate, "sell": sell_rate},
-                "trade_execution": dict(trade_diag),
-                "symbol_diagnostics": {
-                    "symbols_touched": sorted(symbols_touched),
-                    "symbols_traded": sorted(symbols_traded),
-                    "episodes_with_executed_trade": int(episodes_with_executed_trade),
-                },
-                "total_steps": int(total_steps),
-                "episodes_with_non_hold": int(episodes_with_non_hold),
-                "episodes_total": int(eval_episodes),
-                "hold_collapse_suspected": bool(hold_rate >= 0.98),
-                "action_collapse_suspected": bool(max_rate >= 0.98),
-                "action_collapse_action": str(collapse_action),
-            }
-            if isinstance(bucket_action_usage, dict):
-                action_diagnostics["bucket_action_usage"] = dict(bucket_action_usage)
-            action_diagnostics["action_space_summary"] = _build_action_space_identity(
-                env_family=str(env_family),
-                action_space_family=str(action_space_family),
-                target_position_buckets=list(seat_target_position_buckets_eff),
-                bucket_action_usage=bucket_action_usage if isinstance(bucket_action_usage, dict) else {},
-                continuous_action_usage=(
-                    continuous_action_usage if isinstance(continuous_action_usage, dict) else {}
-                ),
+            except Exception as exc:
+                errors = fee_diag.get("errors") if isinstance(fee_diag.get("errors"), list) else []
+                errors.append(str(exc))
+                fee_diag["errors"] = errors
+                if str(fee_diag.get("status") or "") == "ready":
+                    fee_diag["status"] = "degraded"
+            action_diagnostics = _build_action_diagnostics_payload(
+                total_steps=int(total_steps),
+                hold_rate=float(hold_rate),
+                buy_rate=float(buy_rate),
+                sell_rate=float(sell_rate),
+                collapse_action=str(collapse_action),
             )
             risk_response_diagnostics = _build_eval_risk_response_diagnostics()
 
@@ -8160,16 +8482,32 @@ def run_scheduled_trader_rl_training_job(
 
         # Phase 1 minimal landing: reward decomposition report (facts-only).
         # Note: this is diagnostics-only; MUST NOT affect training semantics.
+        reward_decomposition_report: dict[str, Any] | None = None
         try:
             ad0 = eval_metrics.get("action_diagnostics") if isinstance(eval_metrics, dict) else None
             ad0 = ad0 if isinstance(ad0, dict) else {}
+            ad0_state = ad0.get("diagnostics_state") if isinstance(ad0.get("diagnostics_state"), dict) else {}
             te0 = ad0.get("trade_execution") if isinstance(ad0, dict) else None
             te0 = te0 if isinstance(te0, dict) else {}
-            manifest.metadata["reward_decomposition_report"] = {
+            cost_diag0 = eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics.get("cost_diagnostics"), dict) else {}
+            cost_diag_status = str(cost_diag0.get("status") or ("missing" if not cost_diag0 else "ready"))
+            action_diag_status = str(ad0_state.get("status") or ad0.get("status") or ("missing" if not ad0 else "ready"))
+            reward_report_notes: list[str] = []
+            if cost_diag_status not in {"ready", "not_applicable"}:
+                reward_report_notes.append(f"cost_diagnostics_status={cost_diag_status}")
+            if action_diag_status not in {"ready", "not_applicable"}:
+                reward_report_notes.append(f"action_diagnostics_status={action_diag_status}")
+            reward_decomposition_report = {
                 "facts_only": True,
+                "status": ("degraded" if reward_report_notes else "ready"),
                 "computed_at_utc": _utc_now_iso(),
                 "reward_mode_effective": str(reward_mode_eff),
                 "state_standardization_mode_effective": str(state_std_eff),
+                "notes": list(reward_report_notes),
+                "diagnostics_state": {
+                    "cost_diagnostics_status": str(cost_diag_status),
+                    "action_diagnostics_status": str(action_diag_status),
+                },
                 "cost_proxy": {
                     # Proxy only (Phase 0/1): counts are based on executed trades, not notional amounts.
                     "turnover_proxy": {
@@ -8224,9 +8562,14 @@ def run_scheduled_trader_rl_training_job(
                     "note": "Phase1 minimal report: based on eval metrics + trade_execution counts; not a full per-step reward component trace.",
                 },
             }
-        except Exception:
-            # best-effort only; never break training job for diagnostics.
-            pass
+        except Exception as exc:
+            reward_decomposition_report = {
+                "facts_only": True,
+                "status": "error",
+                "computed_at_utc": _utc_now_iso(),
+                "error": str(exc),
+            }
+        manifest.metadata["reward_decomposition_report"] = dict(reward_decomposition_report or {})
 
         # ── Quality gate ──────────────────────────────────────────────
         _MIN_PROFITABILITY = 0.001  # 至少 0.1% 收益
@@ -8530,8 +8873,14 @@ def run_scheduled_trader_rl_training_job(
         meta["promotion_decision"] = dict(promotion_decision)
         meta["bootstrap_incumbent_decision"] = dict(bootstrap_incumbent_decision)
         meta["disable_incumbent_resolution"] = bool(disable_incumbent_resolution)
+        registry_write_gate = _evaluate_registry_write_gate(
+            promotion_decision=dict(promotion_decision),
+            challenger_summary=dict(challenger_compare_summary),
+        )
+        manifest.metadata["registry_write_gate"] = dict(registry_write_gate)
+        meta["registry_write_gate"] = dict(registry_write_gate)
         registry_path = _build_incumbent_registry_path(runtime_dir)
-        if bool(registry_write_enabled) and bool(promotion_decision.get("promoted")):
+        if bool(registry_write_enabled) and bool(registry_write_gate.get("allowed")):
             registry_lock = _acquire_runtime_process_lock_with_retry(
                 path=_build_incumbent_registry_lock_path(runtime_dir)
             )
@@ -8578,12 +8927,28 @@ def run_scheduled_trader_rl_training_job(
                 except Exception:
                     pass
         else:
-            manifest.metadata["registry_write_skipped"] = not bool(registry_write_enabled)
-            meta["registry_write_skipped"] = not bool(registry_write_enabled)
+            skipped = True
+            skip_reason = (
+                "registry_write_disabled"
+                if not bool(registry_write_enabled)
+                else str(registry_write_gate.get("reason") or "registry_write_gate_blocked")
+            )
+            manifest.metadata["registry_write_skipped"] = bool(skipped)
+            meta["registry_write_skipped"] = bool(skipped)
+            manifest.metadata["registry_write_skip_reason"] = str(skip_reason)
+            meta["registry_write_skip_reason"] = str(skip_reason)
             manifest.metadata["bootstrap_incumbent_registry_path"] = str(bootstrap_registry_path.as_posix())
             meta["bootstrap_incumbent_registry_path"] = str(bootstrap_registry_path.as_posix())
+            if bool(registry_write_enabled):
+                _emit_registry_write_gate_audit(
+                    trader_type=str(tt),
+                    artifact_id=str(artifact_id),
+                    promotion_decision=dict(promotion_decision),
+                    challenger_summary=dict(challenger_compare_summary),
+                    registry_write_gate=dict(registry_write_gate),
+                )
         snapshot_sync_result: dict[str, Any] | None = None
-        if bool(registry_write_enabled):
+        if bool(registry_write_enabled) and bool(registry_write_gate.get("allowed")):
             try:
                 snapshot_sync_result = sync_rl_serving_model_snapshots_for_trader(
                     trader_type=str(tt),
@@ -8595,6 +8960,12 @@ def run_scheduled_trader_rl_training_job(
                     "reason": str(exc),
                     "trader_type": str(tt),
                 }
+        elif bool(registry_write_enabled):
+            snapshot_sync_result = {
+                "status": "skipped",
+                "reason": str(registry_write_gate.get("reason") or "registry_write_gate_blocked"),
+                "trader_type": str(tt),
+            }
         else:
             snapshot_sync_result = {
                 "status": "skipped",

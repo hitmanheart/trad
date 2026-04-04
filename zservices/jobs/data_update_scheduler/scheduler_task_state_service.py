@@ -1,0 +1,201 @@
+"""
+文件路径：zservices/jobs/data_update_scheduler/scheduler_task_state_service.py
+文件名：scheduler_task_state_service.py
+主要职责：为 DataUpdateScheduler 提供任务状态 owner（队列 / 运行中 / 已完成 / pending workflow / 历史落盘），
+在不改变对外入口的前提下，逐步收口 scheduler_core_mixin 的共享状态复杂度。
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import uuid
+from collections import deque
+from dataclasses import fields
+from typing import Any
+
+from .runner import enqueue_task
+from .state_store import DataUpdateTask
+from .task_defs import _DEFAULT_TASK_PARAMS, _TASK_TYPE_PARAMS, DataUpdateTaskType, TaskPriority
+
+
+class SchedulerTaskStateService:
+    """Task-state owner for DataUpdateScheduler.
+
+    设计约束：
+    - 仍保留 scheduler 实例上的兼容属性：`task_queues/running_tasks/completed_tasks/pending_workflow_tasks`
+    - 这样 runner、helper、测试可以继续按旧入口消费，不要求本轮一起大改。
+    """
+
+    def __init__(self, *, host: Any) -> None:
+        self._host = host
+
+    def build_initial_state(self) -> dict[str, Any]:
+        return {
+            "task_queues": {
+                TaskPriority.EMERGENCY: deque(),
+                TaskPriority.HIGH: deque(),
+                TaskPriority.NORMAL: deque(),
+                TaskPriority.LOW: deque(),
+            },
+            "running_tasks": {},
+            "completed_tasks": {},
+            "pending_workflow_tasks": {},
+        }
+
+    def initialize_state(self) -> None:
+        host = self._host
+        state = self.build_initial_state()
+        host.task_queues = state["task_queues"]
+        host.running_tasks = state["running_tasks"]
+        host.completed_tasks = state["completed_tasks"]
+        host.pending_workflow_tasks = state["pending_workflow_tasks"]
+
+    def ensure_pending_workflow_tasks(self) -> dict[str, DataUpdateTask]:
+        host = self._host
+        pending = getattr(host, "pending_workflow_tasks", None)
+        if not isinstance(pending, dict):
+            pending = {}
+            host.pending_workflow_tasks = pending
+        return pending
+
+    def create_task(
+        self,
+        task_type: DataUpdateTaskType,
+        *,
+        priority: TaskPriority = TaskPriority.NORMAL,
+        depends_on: list[str] | None = None,
+        metadata: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> str:
+        host = self._host
+        task_field_names = {field.name for field in fields(DataUpdateTask)}
+        task_field_kwargs: dict[str, Any] = {}
+        extra_metadata: dict[str, Any] = {}
+        for key, value in kwargs.items():
+            if key in task_field_names and key not in {"task_id", "task_type", "priority", "metadata", "depends_on"}:
+                task_field_kwargs[key] = value
+            else:
+                extra_metadata[key] = value
+
+        merged_metadata = dict(_TASK_TYPE_PARAMS.get(task_type, _DEFAULT_TASK_PARAMS))
+        merged_metadata.update(extra_metadata)
+        merged_metadata.update(metadata or {})
+
+        task_id = str(uuid.uuid4())
+        task = DataUpdateTask(
+            task_id=task_id,
+            task_type=task_type,
+            priority=priority,
+            metadata=merged_metadata,
+            depends_on=depends_on or [],
+            **task_field_kwargs,
+        )
+        with host.lock:
+            enqueue_task(host, task)
+            if task.depends_on:
+                self.ensure_pending_workflow_tasks()[task.task_id] = task
+        self.persist_task_history(task)
+        host.logger.info(f"创建任务: {task.task_id} ({task.task_type}), 优先级: {task.priority}")
+        return task_id
+
+    def cancel_task(self, task_id: str) -> bool:
+        host = self._host
+        with host.lock:
+            if task_id in host.running_tasks:
+                del host.running_tasks[task_id]
+                host.logger.info(f"运行任务已取消: {task_id}")
+                return True
+            for queue in host.task_queues.values():
+                for task in list(queue):
+                    if task.task_id == task_id:
+                        queue.remove(task)
+                        host.logger.info(f"排队任务已取消: {task_id}")
+                        return True
+        host.logger.warning(f"未找到需要取消的任务: {task_id}")
+        return False
+
+    def get_task_status(self, task_id: str) -> dict[str, Any] | None:
+        host = self._host
+        with host.lock:
+            for queue in host.task_queues.values():
+                for task in queue:
+                    if task.task_id == task_id:
+                        return self.task_to_dict(task)
+            if task_id in host.running_tasks:
+                return self.task_to_dict(host.running_tasks[task_id])
+            if task_id in host.completed_tasks:
+                return self.task_to_dict(host.completed_tasks[task_id])
+        return None
+
+    def list_tasks(
+        self,
+        *,
+        task_type: DataUpdateTaskType | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        host = self._host
+        limit = max(int(limit), 0)
+        with host.lock:
+            tasks: list[DataUpdateTask] = []
+            for queue in host.task_queues.values():
+                tasks.extend(list(queue))
+            tasks.extend(list(host.running_tasks.values()))
+            tasks.extend(list(host.completed_tasks.values()))
+
+        if task_type is not None:
+            tasks = [task for task in tasks if task.task_type == task_type]
+
+        tasks.sort(key=lambda task: task.created_at, reverse=True)
+        if limit:
+            tasks = tasks[:limit]
+        return [self.task_to_dict(task) for task in tasks]
+
+    def task_to_dict(self, task: DataUpdateTask) -> dict[str, Any]:
+        return {
+            "task_id": task.task_id,
+            "task_type": task.task_type.value,
+            "priority": task.priority.value,
+            "status": task.status.value,
+            "created_at": task.created_at.isoformat(),
+            "started_at": task.started_at.isoformat() if task.started_at else None,
+            "completed_at": task.completed_at.isoformat() if task.completed_at else None,
+            "scheduled_at": task.scheduled_at.isoformat() if task.scheduled_at else None,
+            "metadata": task.metadata,
+            "error_message": task.error_message,
+            "retry_count": task.retry_count,
+            "max_retries": task.max_retries,
+            "depends_on": task.depends_on,
+            "dependent_tasks": task.dependent_tasks,
+        }
+
+    def persist_task_history(self, task: DataUpdateTask) -> None:
+        host = self._host
+        try:
+            history_file = os.path.join(host.config.history_dir, f"{task.task_id}.json")
+            with open(history_file, "w", encoding="utf-8") as f:
+                json.dump(self.task_to_dict(task), f, ensure_ascii=False, indent=2)
+            host.logger.info(f"任务历史记录已保存: {history_file}")
+        except Exception as e:
+            host.logger.error(f"保存任务历史记录失败: {e}")
+
+    def clear_task_history(self) -> int:
+        host = self._host
+        deleted = 0
+        try:
+            now = datetime.datetime.now()
+            for file in os.listdir(host.config.history_dir):
+                file_path = os.path.join(host.config.history_dir, file)
+                if os.path.isfile(file_path):
+                    file_time = datetime.datetime.fromtimestamp(os.path.getmtime(file_path))
+                    if (now - file_time).days > host.config.history_retention_days:
+                        os.remove(file_path)
+                        deleted += 1
+            host.logger.info(f"清理历史记录完成, 删除 {deleted} 条记录")
+        except Exception as e:
+            host.logger.error(f"清理历史记录失败: {e}")
+        return deleted
+
+
+__all__ = ["SchedulerTaskStateService"]

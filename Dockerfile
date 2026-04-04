@@ -1,5 +1,5 @@
 # Stage 1: Builder
-FROM python:3.11.9-slim-bookworm as builder
+FROM python:3.11.9-slim-bookworm AS builder
 
 WORKDIR /app
 
@@ -82,14 +82,14 @@ COPY . .
 
 # Set environment variables
 ENV PATH=/usr/local/bin:/usr/local/sbin:$PATH \
-    PYTHONPATH=/app:$PYTHONPATH \
+    PYTHONPATH=/app \
     PYTHONUNBUFFERED=1 \
     PYTHONIOENCODING=utf-8 \
     LANG=zh_CN.UTF-8 \
     LC_ALL=zh_CN.UTF-8 \
     TZ=Asia/Shanghai \
     LOG_LEVEL=INFO \
-    LD_LIBRARY_PATH=/usr/lib:$LD_LIBRARY_PATH
+    LD_LIBRARY_PATH=/usr/lib
 
 # Create logs directory
 RUN mkdir -p /app/logs

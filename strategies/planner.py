@@ -98,16 +98,16 @@ class Planner:
 
             # 🆕 阶段3: 获取动态风险限制（RiskManager完整集成）
             if self.risk_manager:
-                try:
-                    market_data = portfolio.get("market_data", {})
-                    hard_limits = self.risk_manager.get_hard_risk_limits(market_data)
-                    # 动态更新订单大小限制
-                    dynamic_max_order = hard_limits.get(
-                        "effective_position_limit", self.max_order_size
-                    )
-                    logger.info(f"RiskManager动态限制: max_order={dynamic_max_order:.4f}")
-                except Exception as e:
-                    logger.warning(f"获取动态风险限制失败，使用静态配置: {e}")
+                market_data = portfolio.get("market_data", {})
+                hard_limits = self.risk_manager.get_hard_risk_limits(market_data)
+                dynamic_max_order = hard_limits.get(
+                    "effective_position_limit", self.max_order_size
+                )
+                logger.info(
+                    "RiskManager动态限制: status=%s, max_order=%.4f",
+                    hard_limits.get("status", "unknown"),
+                    float(dynamic_max_order or 0.0),
+                )
 
             # 🆕 仓位优化步骤 (在风险检查前，替代静态target_position)
             optimized_signals = signals
@@ -122,31 +122,25 @@ class Planner:
 
             # 🆕 阶段3: 应用RiskManager的size_positions（根据可用现金调整）
             if self.risk_manager:
-                try:
-                    # 提取target_positions
-                    target_positions = {
-                        symbol: sig.get("target_position", 0.0)
-                        for symbol, sig in optimized_signals.items()
-                    }
-                    available_cash = portfolio.get(
-                        "cash",
-                        portfolio.get("available_cash", portfolio.get("total_value", 0.0)),
-                    )
+                target_positions = {
+                    symbol: sig.get("target_position", 0.0)
+                    for symbol, sig in optimized_signals.items()
+                }
+                available_cash = portfolio.get(
+                    "cash",
+                    portfolio.get("available_cash", portfolio.get("total_value", 0.0)),
+                )
 
-                    # 调用RiskManager调整仓位
-                    adjusted_positions = self.risk_manager.size_positions(
-                        target_positions, available_cash
-                    )
+                adjusted_positions = self.risk_manager.size_positions(
+                    target_positions, available_cash
+                )
 
-                    # 更新optimized_signals
-                    for symbol, adjusted_pos in adjusted_positions.items():
-                        if symbol in optimized_signals:
-                            optimized_signals[symbol]["target_position"] = adjusted_pos
-                            optimized_signals[symbol]["cash_adjusted"] = True
+                for symbol, adjusted_pos in adjusted_positions.items():
+                    if symbol in optimized_signals:
+                        optimized_signals[symbol]["target_position"] = adjusted_pos
+                        optimized_signals[symbol]["cash_adjusted"] = True
 
-                    logger.info(f"RiskManager现金调整完成，调整{len(adjusted_positions)}个标的")
-                except Exception as e:
-                    logger.warning(f"RiskManager现金调整失败: {e}")
+                logger.info(f"RiskManager现金调整完成，调整{len(adjusted_positions)}个标的")
 
             # 风险检查
             risk_check = self._check_risk(optimized_signals, portfolio)

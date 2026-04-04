@@ -1,0 +1,542 @@
+"""
+文件路径：zservices/jobs/data_update_scheduler/scheduler_workflow_factory.py
+文件名：scheduler_workflow_factory.py
+主要职责：为 DataUpdateScheduler 提供 workflow 编排 owner，
+在不改变对外入口的前提下，收口 daily/weekly/training workflow 的 DAG 组装与依赖判断。
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from share.types import TaskStatus
+
+from .state_store import DataUpdateTask
+from .task_defs import DataUpdateTaskType, TaskPriority
+
+logger = logging.getLogger(__name__)
+
+
+class SchedulerWorkflowFactory:
+    """Workflow owner for DataUpdateScheduler."""
+
+    def __init__(self, *, host: Any) -> None:
+        self._host = host
+
+    def _ensure_pending_workflow_tasks(self) -> dict[str, DataUpdateTask]:
+        pending = getattr(self._host, "pending_workflow_tasks", None)
+        if not isinstance(pending, dict):
+            pending = {}
+            self._host.pending_workflow_tasks = pending
+        return pending
+
+    def create_daily_workflow(self) -> None:
+        logger.info("=" * 60)
+        logger.info("创建每日工作流DAG任务链")
+        logger.info("=" * 60)
+
+        workflow_id = f"daily_workflow_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+
+        task_data_collection = DataUpdateTask(
+            task_id=f"{workflow_id}_data_collection",
+            task_type=DataUpdateTaskType.STOCK_PRICE,
+            priority=TaskPriority.HIGH,
+            max_retries=5,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 1,
+                "step_name": "数据采集",
+                "estimated_duration_minutes": 10,
+                "download_mode": "daily",
+            },
+            depends_on=[],
+            dependent_tasks=[],
+        )
+
+        task_market_env_daily_facts = DataUpdateTask(
+            task_id=f"{workflow_id}_market_env_daily_facts",
+            task_type=DataUpdateTaskType.MARKET_ENV_TRAINING,
+            priority=TaskPriority.HIGH,
+            max_retries=2,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 2,
+                "step_name": "市场环境日级缓存刷新",
+                "estimated_duration_minutes": 1,
+                "facts_refresh_only": True,
+                "market_env_lookback_days": 120,
+                "index_universe": ["000001.SH"],
+                "as_of_date": datetime.date.today().isoformat(),
+                "training_chain_source": "daily_workflow_market_env_daily_facts",
+            },
+            depends_on=[task_data_collection.task_id],
+            dependent_tasks=[],
+        )
+
+        task_market_env_regime_similarity = DataUpdateTask(
+            task_id=f"{workflow_id}_market_env_regime_similarity",
+            task_type=DataUpdateTaskType.MARKET_ENV_REGIME_SIMILARITY,
+            priority=TaskPriority.NORMAL,
+            max_retries=1,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 21,
+                "step_name": "历史相似环境检索",
+                "estimated_duration_minutes": 1,
+                "as_of_date": datetime.date.today().isoformat(),
+                "index_symbol": "000001.SH",
+                "top_k": 5,
+            },
+            depends_on=[task_market_env_daily_facts.task_id],
+            dependent_tasks=[],
+        )
+
+        task_stock_pool = DataUpdateTask(
+            task_id=f"{workflow_id}_stock_pool",
+            task_type=DataUpdateTaskType.STOCK_POOL_UPDATE,
+            priority=TaskPriority.HIGH,
+            max_retries=3,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 3,
+                "step_name": "股票池更新",
+                "estimated_duration_minutes": 5,
+                "min_stock_count": 2000,
+            },
+            depends_on=[task_market_env_daily_facts.task_id],
+            dependent_tasks=[],
+        )
+
+        task_opponent = DataUpdateTask(
+            task_id=f"{workflow_id}_opponent",
+            task_type=DataUpdateTaskType.OPPONENT_ANALYSIS,
+            priority=TaskPriority.HIGH,
+            max_retries=3,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 4,
+                "step_name": "对手盘分析",
+                "estimated_duration_minutes": 15,
+                "min_confidence": 0.6,
+            },
+            depends_on=[task_stock_pool.task_id],
+            dependent_tasks=[],
+        )
+
+        task_selection = DataUpdateTask(
+            task_id=f"{workflow_id}_selection",
+            task_type=DataUpdateTaskType.STOCK_SELECTION,
+            priority=TaskPriority.NORMAL,
+            max_retries=3,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 5,
+                "step_name": "智能选股",
+                "estimated_duration_minutes": 5,
+                "as_of_date": datetime.date.today().isoformat(),
+                "max_selections": 20,
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                "max_selections_by_trader": {
+                    "stable": 20,
+                    "trend": 20,
+                    "opportunistic": 20,
+                    "explorer": 20,
+                },
+                "max_candidate_symbols": 200,
+            },
+            depends_on=[task_stock_pool.task_id],
+            dependent_tasks=[],
+        )
+
+        task_trader_plan = DataUpdateTask(
+            task_id=f"{workflow_id}_trader_plan_export",
+            task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+            priority=TaskPriority.LOW,
+            max_retries=3,
+            metadata={
+                "workflow_id": workflow_id,
+                "gate_version_id": "gate_v1_preview",
+                "prefer_governed_output": False,
+                "step": 6,
+                "step_name": "Trader计划导出",
+                "estimated_duration_minutes": 5,
+                "as_of_date": datetime.date.today().isoformat(),
+                "plan_output_root": "reports/trader_plans",
+                "plan_generation": {"mode": "force_regenerate"},
+                "trade_executability_snapshot_gate_enabled": True,
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+            },
+            depends_on=[task_selection.task_id],
+            dependent_tasks=[],
+        )
+
+        task_trading_plan_brief = DataUpdateTask(
+            task_id=f"{workflow_id}_trading_plan_briefing",
+            task_type=DataUpdateTaskType.TRADING_PLAN_BRIEFING,
+            priority=TaskPriority.NORMAL,
+            max_retries=1,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 61,
+                "step_name": "每日交易简报",
+                "estimated_duration_minutes": 1,
+                "as_of_date": datetime.date.today().isoformat(),
+                "top_n": 3,
+            },
+            depends_on=[task_trader_plan.task_id],
+            dependent_tasks=[],
+        )
+
+        task_d1d2_evidence_check = DataUpdateTask(
+            task_id=f"{workflow_id}_d1d2_evidence_check",
+            task_type=DataUpdateTaskType.D1D2_EVIDENCE_CHECK,
+            priority=TaskPriority.NORMAL,
+            max_retries=1,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 7,
+                "step_name": "D1/D2证据链护栏",
+                "estimated_duration_minutes": 1,
+                "as_of_date": datetime.date.today().isoformat(),
+                "plan_root": "reports/trader_plans",
+                "offline_eval_last": "runtime_data/trading_plan_offline_eval_last.json",
+            },
+            depends_on=[task_trader_plan.task_id],
+            dependent_tasks=[],
+        )
+
+        task_signal = DataUpdateTask(
+            task_id=f"{workflow_id}_signal",
+            task_type=DataUpdateTaskType.SIGNAL_GENERATION,
+            priority=TaskPriority.NORMAL,
+            max_retries=3,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 8,
+                "step_name": "信号导出(基于计划)",
+                "estimated_duration_minutes": 5,
+                "as_of_date": datetime.date.today().isoformat(),
+                "plan_output_root": "reports/trader_plans",
+                "output_path": "runtime_data/daily_signals",
+            },
+            depends_on=[task_d1d2_evidence_check.task_id],
+            dependent_tasks=[],
+        )
+
+        task_data_collection.dependent_tasks = [task_market_env_daily_facts.task_id]
+        task_market_env_daily_facts.dependent_tasks = [
+            task_stock_pool.task_id,
+            task_market_env_regime_similarity.task_id,
+        ]
+        task_stock_pool.dependent_tasks = [task_opponent.task_id, task_selection.task_id]
+        task_selection.dependent_tasks = [task_trader_plan.task_id]
+        task_trader_plan.dependent_tasks = [
+            task_d1d2_evidence_check.task_id,
+            task_trading_plan_brief.task_id,
+        ]
+        task_d1d2_evidence_check.dependent_tasks = [task_signal.task_id]
+
+        self._host._queue_task(task_data_collection)
+
+        pending = self._ensure_pending_workflow_tasks()
+        with self._host.lock:
+            pending[task_market_env_daily_facts.task_id] = task_market_env_daily_facts
+            pending[task_market_env_regime_similarity.task_id] = task_market_env_regime_similarity
+            pending[task_stock_pool.task_id] = task_stock_pool
+            pending[task_opponent.task_id] = task_opponent
+            pending[task_selection.task_id] = task_selection
+            pending[task_trader_plan.task_id] = task_trader_plan
+            pending[task_trading_plan_brief.task_id] = task_trading_plan_brief
+            pending[task_d1d2_evidence_check.task_id] = task_d1d2_evidence_check
+            pending[task_signal.task_id] = task_signal
+
+        logger.info("每日工作流已创建: %s", workflow_id)
+        logger.info("  - 任务1: 数据采集（起点）")
+        logger.info("  - 任务2: 市场环境日级缓存刷新 [依赖: 数据采集]")
+        logger.info("  - 任务2.1: 历史相似环境检索 [依赖: 市场环境日级缓存刷新]")
+        logger.info("  - 任务3: 股票池更新 [依赖: 市场环境日级缓存刷新]")
+        logger.info("  - 任务4: 对手盘分析 [依赖: 股票池更新]")
+        logger.info("  - 任务5: 智能选股 [依赖: 股票池更新]（与对手盘分析并行）")
+        logger.info("  - 任务6: Trader计划导出 [依赖: 智能选股]")
+        logger.info("  - 任务6.1: 每日交易简报 [依赖: Trader计划导出]")
+        logger.info("  - 任务7: D1/D2证据链护栏 [依赖: Trader计划导出]")
+        logger.info("  - 任务8: 信号导出(基于计划) [依赖: D1/D2证据链护栏]")
+        logger.info("=" * 60)
+
+    def create_training_schedule_tasks(
+        self,
+        *,
+        as_of_date: str | None = None,
+        trigger_source: str = "training_schedule_runner",
+        base_metadata: dict[str, Any] | None = None,
+    ) -> int:
+        try:
+            schedule_cfg: dict[str, Any] = {}
+            schedule_path = Path("config") / "training_schedule.json"
+            if schedule_path.exists():
+                raw = schedule_path.read_text(encoding="utf-8").strip()
+                if raw:
+                    obj = json.loads(raw)
+                    schedule_cfg = obj if isinstance(obj, dict) else {}
+            if not schedule_cfg:
+                logger.info("训练计划为空, 本次不创建 RL_TRAINING 任务。")
+                return 0
+
+            if isinstance(as_of_date, str) and len(as_of_date.strip()) == 10:
+                try:
+                    as_of_day = datetime.date.fromisoformat(as_of_date.strip())
+                except Exception:
+                    as_of_day = datetime.date.today()
+            else:
+                as_of_day = datetime.date.today()
+
+            weekday = datetime.datetime.combine(as_of_day, datetime.time.min).strftime("%a").upper()
+            created = 0
+
+            for trader_type, cfg in schedule_cfg.items():
+                if not isinstance(cfg, dict):
+                    continue
+                if not cfg.get("enabled", True):
+                    continue
+
+                frequency = str(cfg.get("frequency", "") or "").lower()
+                day_of_week = str(cfg.get("day_of_week", "") or "").upper()
+
+                if frequency == "weekly":
+                    if not day_of_week or day_of_week != weekday:
+                        continue
+                elif frequency != "daily":
+                    continue
+
+                metadata: dict[str, Any] = dict(base_metadata or {})
+                metadata["schedule_source"] = "training_schedule.json"
+                metadata["training_schedule_trigger_source"] = str(
+                    trigger_source or "training_schedule_runner"
+                )
+                metadata["schedule_weekday"] = weekday
+                metadata["schedule_date"] = as_of_day.isoformat()
+                for key, value in cfg.items():
+                    if key in ("enabled", "frequency", "day_of_week"):
+                        continue
+                    metadata[str(key)] = value
+                metadata["as_of_date"] = as_of_day.isoformat()
+
+                if trader_type == "MoESelector":
+                    logger.info("training_schedule_runner 已跳过退役条目: %s", trader_type)
+                    continue
+
+                metadata["trader_type"] = trader_type
+                metadata.setdefault("schedule_mode", "formal")
+                metadata.setdefault(
+                    "observation_schema_version",
+                    str(
+                        metadata.get("observation_schema_version")
+                        or metadata.get("observation_profile")
+                        or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+                    ),
+                )
+                self._host.create_task(
+                    DataUpdateTaskType.RL_TRAINING,
+                    priority=TaskPriority.NORMAL,
+                    metadata=metadata,
+                )
+                created += 1
+
+            logger.info(
+                "训练计划执行器本次创建训练任务数: %s (日期: %s, weekday=%s)",
+                created,
+                as_of_day.isoformat(),
+                weekday,
+            )
+            return int(created)
+        except Exception as exc:  # pragma: no cover
+            logger.error("执行训练计划时发生错误: %s", exc, exc_info=True)
+            return 0
+
+    def create_weekly_env_training_workflow(self) -> None:
+        logger.info("=" * 60)
+        logger.info("创建周度环境训练工作流")
+        logger.info("=" * 60)
+
+        workflow_id = f"weekly_env_training_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        as_of_date = datetime.date.today().isoformat()
+
+        task_market_env = DataUpdateTask(
+            task_id=f"{workflow_id}_market_env_training",
+            task_type=DataUpdateTaskType.MARKET_ENV_TRAINING,
+            priority=TaskPriority.NORMAL,
+            max_retries=2,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 1,
+                "step_name": "MarketEnv训练",
+                "estimated_duration_minutes": 5,
+                "window_days": 730,
+                "index_universe": ["000300.SH", "000905.SH", "000001.SH", "000852.SH"],
+                "sampling_strategy": "index_only",
+                "cadence_weeks": 1,
+                "model_scope": "market",
+                "as_of_date": as_of_date,
+                "training_chain_source": "weekly_env_training_workflow",
+            },
+            depends_on=[],
+            dependent_tasks=[],
+        )
+
+        task_sector_env = DataUpdateTask(
+            task_id=f"{workflow_id}_sector_env_training",
+            task_type=DataUpdateTaskType.MARKET_ENV_TRAINING,
+            priority=TaskPriority.NORMAL,
+            max_retries=2,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 2,
+                "step_name": "SectorEnv训练",
+                "estimated_duration_minutes": 3,
+                "window_days": 365,
+                "cadence_weeks": 1,
+                "model_scope": "sector",
+                "as_of_date": as_of_date,
+                "training_chain_source": "weekly_env_training_workflow",
+            },
+            depends_on=[task_market_env.task_id],
+            dependent_tasks=[],
+        )
+
+        task_training_runner = DataUpdateTask(
+            task_id=f"{workflow_id}_training_schedule_runner",
+            task_type=DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER,
+            priority=TaskPriority.NORMAL,
+            max_retries=1,
+            metadata={
+                "workflow_id": workflow_id,
+                "step": 3,
+                "step_name": "训练计划执行器",
+                "estimated_duration_minutes": 1,
+                "as_of_date": as_of_date,
+                "training_chain_source": "weekly_env_training_workflow",
+                "require_sector_env_calibration_ready": True,
+            },
+            depends_on=[task_sector_env.task_id],
+            dependent_tasks=[],
+        )
+
+        task_market_env.dependent_tasks = [task_sector_env.task_id]
+        task_sector_env.dependent_tasks = [task_training_runner.task_id]
+
+        self._host._queue_task(task_market_env)
+        pending = self._ensure_pending_workflow_tasks()
+        with self._host.lock:
+            pending[task_sector_env.task_id] = task_sector_env
+            pending[task_training_runner.task_id] = task_training_runner
+
+    def create_weekly_lgbm_training_workflow(self) -> None:
+        logger.info("=" * 60)
+        logger.info("创建周度 LGBM 训练工作流")
+        logger.info("=" * 60)
+
+        workflow_id = f"weekly_lgbm_training_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        as_of_date = datetime.date.today().isoformat()
+        schedule_job_id = "stock_selection_lgbm_weekly_workflow"
+
+        task_stock_behavior = DataUpdateTask(
+            task_id=f"{workflow_id}_stock_behavior_weekly_prepare",
+            task_type=DataUpdateTaskType.STOCK_BEHAVIOR_WEEKLY_PREPARE,
+            priority=TaskPriority.NORMAL,
+            max_retries=1,
+            metadata={
+                "workflow_id": workflow_id,
+                "schedule_job_id": schedule_job_id,
+                "step": 1,
+                "step_name": "周训前股性补缺",
+                "estimated_duration_minutes": 8,
+                "lookback_trading_days": 14,
+                "as_of_date": as_of_date,
+                "training_chain_source": "stock_selection_lgbm_weekly_workflow",
+            },
+            depends_on=[],
+            dependent_tasks=[],
+        )
+
+        task_lgbm_training = DataUpdateTask(
+            task_id=f"{workflow_id}_lgbm_weekly_training",
+            task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+            priority=TaskPriority.NORMAL,
+            max_retries=1,
+            metadata={
+                "workflow_id": workflow_id,
+                "schedule_job_id": schedule_job_id,
+                "step": 2,
+                "step_name": "正式 LGBM 周训",
+                "estimated_duration_minutes": 30,
+                "as_of_date": as_of_date,
+                "training_chain_source": "stock_selection_lgbm_weekly_workflow",
+                "risk_adjusted_label": True,
+                "industry_neutral_label": True,
+            },
+            depends_on=[task_stock_behavior.task_id],
+            dependent_tasks=[],
+        )
+
+        task_stock_behavior.dependent_tasks = [task_lgbm_training.task_id]
+
+        self._host._queue_task(task_stock_behavior)
+        pending = self._ensure_pending_workflow_tasks()
+        with self._host.lock:
+            pending[task_lgbm_training.task_id] = task_lgbm_training
+
+        logger.info("周度环境训练工作流已创建: %s", workflow_id)
+        logger.info("  - 任务1: MarketEnv训练（起点）")
+        logger.info("  - 任务2: SectorEnv训练 [依赖: MarketEnv训练]")
+        logger.info("  - 任务3: 训练计划执行器 [依赖: SectorEnv训练]")
+
+    def trigger_dependent_tasks(self, completed_task: DataUpdateTask) -> None:
+        if not completed_task.dependent_tasks:
+            logger.debug("任务 %s 无下游依赖任务", completed_task.task_id)
+            return
+
+        if completed_task.status != TaskStatus.COMPLETED:
+            logger.warning(
+                "任务 %s 未成功完成（状态: %s），下游任务将不会触发",
+                completed_task.task_id,
+                completed_task.status,
+            )
+            return
+
+        pending = self._ensure_pending_workflow_tasks()
+        with self._host.lock:
+            for dependent_task_id in completed_task.dependent_tasks:
+                if dependent_task_id in pending:
+                    dependent_task = pending[dependent_task_id]
+                    all_deps_completed = all(
+                        self.is_task_completed(dep_id) for dep_id in dependent_task.depends_on
+                    )
+                    if all_deps_completed:
+                        step_name = dependent_task.metadata.get(
+                            "step_name", dependent_task.task_type.value
+                        )
+                        logger.info("✅ 触发下游任务: %s (所有依赖已完成)", step_name)
+                    else:
+                        logger.debug("下游任务 %s 仍有未完成的依赖，暂不触发", dependent_task_id)
+                else:
+                    logger.warning("下游任务 %s 未在待触发队列中", dependent_task_id)
+
+    def is_task_completed(self, task_id: str) -> bool:
+        host = self._host
+        if task_id in host.completed_tasks:
+            return host.completed_tasks[task_id].status == TaskStatus.COMPLETED
+        if task_id in host.running_tasks:
+            return False
+        for queue in host.task_queues.values():
+            for task in queue:
+                if task.task_id == task_id:
+                    return False
+        return False
+
+
+__all__ = ["SchedulerWorkflowFactory"]

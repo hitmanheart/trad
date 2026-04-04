@@ -54,7 +54,9 @@ class ServiceRegistry:
 
     def is_registered(self, service_type: type, name: str | None = None) -> bool:
         """是否已注册"""
-        service_key = name or service_type.__name__
+        service_key = name or (
+            service_type if isinstance(service_type, str) else service_type.__name__
+        )
         return service_key in self._container
 
     def validate_dependencies(self) -> list[str]:
@@ -86,21 +88,28 @@ class ServiceRegistry:
         """
         # 获取所有已注册的服务类型
         if service_types is None:
-            registrations = getattr(self._container, "_registrations", None)
-            if registrations is not None:
-                service_types = list(registrations.keys())
+            get_registration_specs = getattr(self._container, "get_registration_specs", None)
+            if callable(get_registration_specs):
+                service_types = get_registration_specs()
             else:
                 service_types = [k for k in self._container.keys() if isinstance(k, type)]
 
         for service_type in service_types:
             try:
-                service = self.resolve(service_type)
+                if isinstance(service_type, tuple):
+                    interface, registration_name = service_type
+                    service = self.resolve(interface, registration_name)
+                    service_label = registration_name or getattr(interface, "__name__", str(interface))
+                else:
+                    service = self.resolve(service_type)
+                    service_label = getattr(service_type, "__name__", str(service_type))
+
                 if hasattr(service, "initialize"):
                     service.initialize()
             except Exception as e:
-                raise ValidationError(f"服务初始化失败: {service_type.__name__}: {e}") from e
+                raise ValidationError(f"服务初始化失败: {service_label}: {e}") from e
 
-    def resolve(self, service_type: type, name: str | None = None) -> Any:
+    def resolve(self, service_type: type | str, name: str | None = None) -> Any:
         """获取服务
 
         Args:
@@ -110,7 +119,13 @@ class ServiceRegistry:
         Returns:
             服务实例
         """
-        service_key = name or service_type.__name__
+        container_resolve = getattr(self._container, "resolve", None)
+        if callable(container_resolve):
+            return container_resolve(service_type, name)
+
+        service_key = name or (
+            service_type if isinstance(service_type, str) else service_type.__name__
+        )
 
         if service_key not in self._container:
             raise KeyError(f"服务未注册: {service_key}")

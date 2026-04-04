@@ -1118,3 +1118,64 @@ def test_promotion_evidence_emits_trend_held_add_gate_pass_when_compare_ready(tm
     assert abs(float(gate.get("delta_vs_current_trader") or 0.0) - 0.01) < 1e-12
     assert abs(float(gate.get("max_drawdown_worsen") or 0.0) - 0.01) < 1e-12
     assert abs(float(gate.get("turnover_worsen") or 0.0) - 0.04) < 1e-12
+
+
+def test_promotion_evidence_surfaces_rl_registry_gate_summary_from_latest_batch(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15),
+    )
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "rl_stable_demo" / "manifest.json"
+    _write_json(
+        manifest_path,
+        {
+            "metadata": {
+                "registry_write_gate": {
+                    "allowed": False,
+                    "reason": "compare_summary_not_ready",
+                    "compare_summary_status": "degraded",
+                },
+                "promotion_decision": {
+                    "promoted": False,
+                    "reason": "challenger_compare_summary_not_ready",
+                },
+            }
+        },
+    )
+
+    _write_json(
+        tmp_path / "runtime_data" / "tmp" / "rl_training_batch_last.json",
+        {
+            "batch_id": "batch_demo",
+            "as_of_date": "2026-01-10",
+            "results_by_trader_type": {
+                "stable": {
+                    "result": {
+                        "manifest_path": str(manifest_path),
+                    }
+                }
+            },
+        },
+    )
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    rl_gate = out.get("rl_registry_gate") if isinstance(out.get("rl_registry_gate"), dict) else {}
+    recommendation = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+
+    assert rl_gate.get("status") == "ready"
+    assert rl_gate.get("blocked_traders") == ["stable"]
+    assert "训练对比摘要未就绪" in str(rl_gate.get("summary_line") or "")
+    assert recommendation.get("rl_registry_gate_status") == "ready"
+    assert recommendation.get("rl_registry_gate_blocked_traders") == ["stable"]
+    assert "训练对比摘要未就绪" in str(recommendation.get("rl_registry_gate_summary") or "")

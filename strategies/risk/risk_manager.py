@@ -149,11 +149,6 @@ class RiskManager:
         except Exception:
             return
 
-    @exception_handler(
-        "update_risk_parameters",
-        "risk_manager",
-        strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
-    )
     def update_risk_parameters(self, params: dict):
         """更新风险参数
         :param params: 风险参数字典
@@ -181,11 +176,6 @@ class RiskManager:
 
         self.risk_params.update(params)
 
-    @exception_handler(
-        "update_trader_performance",
-        "risk_manager",
-        strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
-    )
     def update_trader_performance(self, trader_id: str, performance: dict):
         """更新交易员表现
         :param trader_id: 交易员ID
@@ -226,40 +216,34 @@ class RiskManager:
             self.logger.warning(f"交易员 {trader_id} 最大回撤过大 ({max_drawdown}), 减少风险预算")
             self.risk_budget[trader_id] = max(0.05, self.risk_budget.get(trader_id, 0.1) * 0.8)
 
-    @exception_handler(
-        "adjust_risk_params_volatility",
-        "risk_manager",
-        strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
-    )
     def _adjust_risk_params_based_on_volatility(self, asset_id: str, volatility: float):
         """根据资产波动率调整风险参数
         :param asset_id: 资产ID
         :param volatility: 波动率
         """
-        if volatility > 0.15:
-            self.logger.warning(f"资产 {asset_id} 波动率过高 ({volatility}), 降低风险敞口")
-            self.asset_specific_risk[asset_id] = min(
-                0.2,
-                self.asset_specific_risk.get(asset_id, 0.1) * 1.2,
-            )
-        elif volatility < 0.05:
-            self.logger.info(f"资产 {asset_id} 波动率过低 ({volatility}), 增加风险敞口")
-            self.asset_specific_risk[asset_id] = max(
-                0.05,
-                self.asset_specific_risk.get(asset_id, 0.1) * 0.9,
-            )
+        safe_volatility = float(volatility)
+        current_entry = self.asset_specific_risk.get(asset_id, {})
+        current_params = current_entry if isinstance(current_entry, dict) else {}
+        current_limit = float(current_params.get("max_position_size", 0.1) or 0.1)
 
-    @exception_handler(
-        "optimize_risk_params",
-        "risk_manager",
-        strategy=ExceptionHandlingStrategy.FALLBACK,
-        fallback_value={},
-    )
+        if safe_volatility > 0.15:
+            self.logger.warning(f"资产 {asset_id} 波动率过高 ({volatility}), 降低风险敞口")
+            current_params["max_position_size"] = max(0.05, current_limit * 0.8)
+            self.asset_specific_risk[asset_id] = current_params
+        elif safe_volatility < 0.05:
+            self.logger.info(f"资产 {asset_id} 波动率过低 ({volatility}), 增加风险敞口")
+            current_params["max_position_size"] = min(0.2, current_limit * 1.1)
+            self.asset_specific_risk[asset_id] = current_params
+
     def optimize_risk_params(self, market_state: dict) -> dict:
         """优化风险参数
         :param market_state: 市场状态
         :return: 优化后的风险参数
         """
+        if not isinstance(market_state, dict):
+            self.logger.warning("市场状态不是字典，回退为当前风险参数快照")
+            return self.config.copy()
+
         # NOTE: ML-based optimizer is intentionally removed. Keep a deterministic fallback.
         vol = market_state.get("market_volatility", 0)
         if vol > 0.3:
@@ -312,11 +296,6 @@ class RiskManager:
             "current_cvar": float(getattr(self, "current_cvar", 0.0)),
         }
 
-    @exception_handler(
-        "set_asset_specific_risk",
-        "risk_manager",
-        strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
-    )
     def set_asset_specific_risk(self, asset_id: str, risk_params: dict):
         """设置资产特定风险参数
         :param asset_id: 资产ID
@@ -413,38 +392,24 @@ class RiskManager:
         except Exception as e:
             self.logger.error(f"写入审计日志失败: {e!s}")
 
-    @exception_handler(
-        "update_portfolio_risk_score",
-        "risk_manager",
-        strategy=ExceptionHandlingStrategy.FALLBACK,
-        fallback_value=0.5,
-    )
     def _update_portfolio_risk_score(self, portfolio: dict) -> float:
         """更新组合风险评分"""
-        total_value = sum(asset.get("value", 0) for asset in portfolio.values())
+        normalized_assets = self._normalize_portfolio_assets(portfolio)
+        total_value = sum(asset["value"] for asset in normalized_assets)
         if total_value <= 0:
+            self.portfolio_risk_score = 0.0
             return 0.0
 
         total_risk = 0.0
-        for _asset_id, asset_data in portfolio.items():
-            weight = asset_data.get("value", 0) / total_value
-            volatility = asset_data.get("volatility", 0.1)
+        for asset_data in normalized_assets:
+            weight = asset_data["value"] / total_value
+            volatility = asset_data["volatility"]
             total_risk += weight * volatility
 
         self.portfolio_risk_score = total_risk
         self.logger.info(f"更新组合风险评分: {total_risk:.4f}")
         return total_risk
 
-    @exception_handler(
-        "check_portfolio_risk_limits",
-        "risk_manager",
-        strategy=ExceptionHandlingStrategy.FALLBACK,
-        fallback_value={
-            "is_compliant": False,
-            "message": "检查组合风险限制时发生错误",
-            "details": {"error": "系统异常"},
-        },
-    )
     def _check_portfolio_risk_limits(self, portfolio: dict) -> dict[str, Any]:
         """检查组合风险限制"""
         breaches: list[dict[str, Any]] = []
@@ -455,8 +420,32 @@ class RiskManager:
             "details": details,
         }
 
-        risk_score = self._update_portfolio_risk_score(portfolio)
-        risk_limit = self.config.get("portfolio_risk_limit", 0.15)
+        try:
+            normalized_assets = self._normalize_portfolio_assets(portfolio)
+            risk_score = self._update_portfolio_risk_score(portfolio)
+        except Exception as exc:
+            return {
+                "is_compliant": False,
+                "message": "检查组合风险限制失败",
+                "details": {
+                    "error": "invalid_portfolio_input",
+                    "error_message": str(exc),
+                    "breaches": [],
+                },
+            }
+
+        try:
+            risk_limit = float(self.config.get("portfolio_risk_limit", 0.15))
+        except Exception:
+            return {
+                "is_compliant": False,
+                "message": "检查组合风险限制失败",
+                "details": {
+                    "error": "invalid_portfolio_risk_limit_config",
+                    "error_message": "portfolio_risk_limit 配置非法",
+                    "breaches": [],
+                },
+            }
         details["risk_score"] = risk_score
         details["risk_limit"] = risk_limit
 
@@ -467,11 +456,23 @@ class RiskManager:
                 {"type": "portfolio_risk_score", "value": risk_score, "limit": risk_limit},
             )
 
-        total_value = sum(asset.get("value", 0) for asset in portfolio.values())
+        total_value = sum(asset["value"] for asset in normalized_assets)
         if total_value > 0:
-            max_position_size = self.config.get("max_position_size", 0.2)
-            for asset_id, asset_data in portfolio.items():
-                position_weight = asset_data.get("value", 0) / total_value
+            try:
+                max_position_size = float(self.config.get("max_position_size", 0.2))
+            except Exception:
+                return {
+                    "is_compliant": False,
+                    "message": "检查组合风险限制失败",
+                    "details": {
+                        "error": "invalid_max_position_size_config",
+                        "error_message": "max_position_size 配置非法",
+                        "breaches": [],
+                    },
+                }
+            for asset_data in normalized_assets:
+                asset_id = asset_data["asset_id"]
+                position_weight = asset_data["value"] / total_value
                 if position_weight > max_position_size:
                     result["is_compliant"] = False
                     result["message"] = "组合风险限制检查失败"
@@ -485,27 +486,38 @@ class RiskManager:
                     )
         return result
 
-    @exception_handler(
-        "check_risk_limits",
-        "risk_manager",
-        strategy=ExceptionHandlingStrategy.FALLBACK,
-        fallback_value=(False, "风险检查失败"),
-    )
     def _check_risk_limits(self, asset_id: str, position_size: float) -> tuple[bool, str]:
         """检查单资产风险限制"""
-        max_position_size = self.config.get("max_position_size", 0.2)
-        if position_size > max_position_size:
-            return False, f"仓位 ({position_size:.4f}) 超过最大限制 ({max_position_size})"
+        try:
+            safe_position_size = float(position_size)
+        except Exception:
+            return False, "风险检查失败: 非法仓位输入"
+
+        try:
+            max_position_size = float(self.config.get("max_position_size", 0.2))
+        except Exception:
+            return False, "风险检查失败: max_position_size 配置非法"
+
+        if safe_position_size > max_position_size:
+            return False, f"仓位 ({safe_position_size:.4f}) 超过最大限制 ({max_position_size})"
 
         if asset_id in self.asset_specific_risk:
-            asset_limit = self.asset_specific_risk[asset_id].get(
-                "max_position_size",
-                max_position_size,
-            )
-            if position_size > asset_limit:
+            raw_asset_limit_holder = self.asset_specific_risk[asset_id]
+            if not isinstance(raw_asset_limit_holder, dict):
+                return False, f"风险检查失败: 资产 {asset_id} 风控配置非法"
+            try:
+                asset_limit = float(
+                    raw_asset_limit_holder.get(
+                        "max_position_size",
+                        max_position_size,
+                    )
+                )
+            except Exception:
+                return False, f"风险检查失败: 资产 {asset_id} 风控上限非法"
+            if safe_position_size > asset_limit:
                 return (
                     False,
-                    f"资产 {asset_id} 仓位 ({position_size:.4f}) 超过特定限制 ({asset_limit})",
+                    f"资产 {asset_id} 仓位 ({safe_position_size:.4f}) 超过特定限制 ({asset_limit})",
                 )
 
         return True, "风险检查通过"
@@ -514,12 +526,6 @@ class RiskManager:
         """检查仓位限制"""
         return self._check_risk_limits(asset_id, position_size)
 
-    @exception_handler(
-        "check_stop_loss_take_profit",
-        "risk_manager",
-        strategy=ExceptionHandlingStrategy.FALLBACK,
-        fallback_value=("hold", 0.0),
-    )
     def check_stop_loss_take_profit(
         self,
         asset_id: str,
@@ -527,35 +533,62 @@ class RiskManager:
         current_price: float,
     ) -> tuple[str, float]:
         """检查止损止盈"""
-        if entry_price <= 0:
-            return "hold", current_price
+        try:
+            safe_current_price = float(current_price)
+        except Exception:
+            safe_current_price = 0.0
 
-        price_change = (current_price - entry_price) / entry_price
+        try:
+            safe_entry_price = float(entry_price)
+        except Exception:
+            self.logger.warning("止损止盈检查收到非法入场价，保持 hold")
+            return "hold", safe_current_price
 
-        asset_params = self.asset_specific_risk.get(asset_id, {})
-        stop_loss_threshold = asset_params.get(
-            "stop_loss_threshold",
-            self.config.get("stop_loss_threshold", 0.05),
-        )
-        take_profit_threshold = asset_params.get(
-            "take_profit_threshold",
-            self.config.get("take_profit_threshold", 0.1),
-        )
+        if safe_entry_price <= 0 or safe_current_price <= 0:
+            return "hold", safe_current_price
+
+        price_change = (safe_current_price - safe_entry_price) / safe_entry_price
+
+        try:
+            raw_asset_params = self.asset_specific_risk.get(asset_id, {})
+            asset_params = raw_asset_params if isinstance(raw_asset_params, dict) else {}
+        except Exception:
+            asset_params = {}
+
+        try:
+            stop_loss_threshold = float(
+                asset_params.get(
+                    "stop_loss_threshold",
+                    self.config.get("stop_loss_threshold", 0.05),
+                )
+            )
+        except Exception:
+            stop_loss_threshold = 0.05
+
+        try:
+            take_profit_threshold = float(
+                asset_params.get(
+                    "take_profit_threshold",
+                    self.config.get("take_profit_threshold", 0.1),
+                )
+            )
+        except Exception:
+            take_profit_threshold = 0.1
 
         if price_change <= -stop_loss_threshold:
             self.logger.info(
                 f"资产 {asset_id} 触发止损: "
-                f"入场价 {entry_price}, 当前价 {current_price}, 变动 {price_change:.4f}",
+                f"入场价 {safe_entry_price}, 当前价 {safe_current_price}, 变动 {price_change:.4f}",
             )
-            return "stop_loss", current_price
+            return "stop_loss", safe_current_price
         if price_change >= take_profit_threshold:
             self.logger.info(
                 f"资产 {asset_id} 触发止盈: "
-                f"入场价 {entry_price}, 当前价 {current_price}, 变动 {price_change:.4f}",
+                f"入场价 {safe_entry_price}, 当前价 {safe_current_price}, 变动 {price_change:.4f}",
             )
-            return "take_profit", current_price
+            return "take_profit", safe_current_price
 
-        return "hold", current_price
+        return "hold", safe_current_price
 
     def get_hard_risk_limits(self, market_data: dict) -> dict:
         """获取风控硬护栏限制（facts + fail-fast）。
@@ -754,11 +787,6 @@ class RiskManager:
         except Exception:
             return 1.0
 
-    @exception_handler(
-        "set_expected_return",
-        "risk_manager",
-        strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
-    )
     def set_expected_return(self, asset_id: str, expected_return: float):
         """设置资产预期收益"""
         if not isinstance(expected_return, int | float):
@@ -789,12 +817,6 @@ class RiskManager:
             f"最大回撤 {self.current_max_drawdown}, CVaR={self.current_cvar}",
         )
 
-    @exception_handler(
-        "size_positions",
-        "risk_manager",
-        strategy=ExceptionHandlingStrategy.FALLBACK,
-        fallback_value={},
-    )
     def size_positions(
         self,
         target_positions: dict[str, float],
@@ -805,32 +827,74 @@ class RiskManager:
         :param available_cash: 可用现金
         :return: 调整后的仓位字典 {asset_id: adjusted_position}
         """
+        normalized_positions = self._normalize_target_positions(target_positions)
         if available_cash <= 0:
             self.logger.warning("可用现金不足，无法调整仓位")
-            return dict.fromkeys(target_positions, 0.0)
+            return dict.fromkeys(normalized_positions, 0.0)
 
         # 计算总目标仓位
         total_target_position = sum(
-            abs(position_size) for position_size in target_positions.values()
+            abs(position_size) for position_size in normalized_positions.values()
         )
 
         # 如果总目标仓位为0，直接返回
         if total_target_position == 0:
-            return target_positions
+            return normalized_positions
 
         # 根据可用现金按比例调整仓位
         adjusted_positions = {}
-        for asset_id, target_position in target_positions.items():
-            adjusted_position = self._calculate_adjusted_position(
-                asset_id,
-                target_position,
-                available_cash,
-                total_target_position,
-            )
-            adjusted_positions[asset_id] = adjusted_position
+        try:
+            for asset_id, target_position in normalized_positions.items():
+                adjusted_position = self._calculate_adjusted_position(
+                    asset_id,
+                    target_position,
+                    available_cash,
+                    total_target_position,
+                )
+                adjusted_positions[asset_id] = adjusted_position
+        except Exception as exc:
+            self.logger.error(f"现金约束仓位调整失败，回退为原目标仓位: {exc!s}")
+            return normalized_positions
 
         self.logger.info(f"已根据可用现金 {available_cash} 调整仓位")
         return adjusted_positions
+
+    def _normalize_target_positions(self, target_positions: dict[str, float] | Any) -> dict[str, float]:
+        normalized_positions: dict[str, float] = {}
+        if not isinstance(target_positions, dict):
+            return normalized_positions
+
+        for asset_id, target_position in target_positions.items():
+            try:
+                normalized_positions[str(asset_id)] = float(target_position)
+            except Exception:
+                normalized_positions[str(asset_id)] = 0.0
+        return normalized_positions
+
+    def _normalize_portfolio_assets(self, portfolio: dict[str, Any] | Any) -> list[dict[str, float | str]]:
+        if not isinstance(portfolio, dict):
+            raise ValueError("portfolio 必须是字典")
+
+        normalized_assets: list[dict[str, float | str]] = []
+        for asset_id, asset_data in portfolio.items():
+            if not isinstance(asset_data, dict):
+                raise ValueError(f"asset_data 非法: {asset_id}")
+            try:
+                value = float(asset_data.get("value", 0.0) or 0.0)
+            except Exception as exc:
+                raise ValueError(f"asset_value 非法: {asset_id}") from exc
+            try:
+                volatility = float(asset_data.get("volatility", 0.1) or 0.1)
+            except Exception as exc:
+                raise ValueError(f"asset_volatility 非法: {asset_id}") from exc
+            normalized_assets.append(
+                {
+                    "asset_id": str(asset_id),
+                    "value": value,
+                    "volatility": volatility,
+                }
+            )
+        return normalized_assets
 
     def _calculate_adjusted_position(
         self,

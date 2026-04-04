@@ -188,6 +188,25 @@ class TestContainer:
         assert service_a_registrations[0]["interface"] == "ServiceA"
         assert service_a_registrations[0]["scope"] == "singleton"
 
+    def test_get_diagnostics_and_registration_specs(self):
+        """Test public diagnostics snapshot avoids private field access."""
+
+        class ServiceA:
+            pass
+
+        singleton_instance = ServiceA()
+        self.container.register(ServiceA, ServiceA, LifecycleScope.TRANSIENT)
+        self.container.register_instance("dummy_singleton", singleton_instance)
+
+        diagnostics = self.container.get_diagnostics()
+        registration_specs = self.container.get_registration_specs()
+
+        assert diagnostics["registrations_count"] == 2
+        assert diagnostics["singletons_count"] == 1
+        assert len(diagnostics["registration_keys"]) == 2
+        assert (ServiceA, None) in registration_specs
+        assert ("dummy_singleton", None) in registration_specs
+
     def test_circular_dependency_detection(self):
         """Test circular dependency detection"""
 

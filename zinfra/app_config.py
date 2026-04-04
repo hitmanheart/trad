@@ -21,6 +21,10 @@ from zinfra.persistence.cache_strategy_manager import CacheStrategyManager
 
 logger = logging.getLogger(__name__)
 
+_CONFIG_MANAGER_ALIASES = ("IConfigManager", "config_manager")
+_CACHE_MANAGER_ALIASES = ("ICacheManager", "cache_manager")
+_DATA_MANAGER_ALIASES = ("IDataManager", "db_manager")
+
 
 class AppConfig:
     """应用程序配置器
@@ -90,14 +94,52 @@ class AppConfig:
 
     def _check_initialization_state(self) -> dict:
         """检查初始化状态，返回详细信息"""
+        diagnostics = self._get_container_diagnostics()
         return {
             "initialized": self._initialized,
-            "registrations_count": len(self._container._registrations),
-            "singletons_count": len(self._container._singletons),
-            "has_config_manager": "config_manager" in self._container._registrations,
-            "has_cache_manager": "cache_manager" in self._container._registrations,
-            "has_db_manager": "db_manager" in self._container._registrations,
+            "registrations_count": diagnostics["registrations_count"],
+            "singletons_count": diagnostics["singletons_count"],
+            "has_config_manager": self._has_any_registration(*_CONFIG_MANAGER_ALIASES),
+            "has_cache_manager": self._has_any_registration(*_CACHE_MANAGER_ALIASES),
+            "has_db_manager": self._has_any_registration(*_DATA_MANAGER_ALIASES),
         }
+
+    def _get_container_diagnostics(self) -> dict:
+        """通过公开接口获取容器诊断信息。"""
+        get_diagnostics = getattr(self._container, "get_diagnostics", None)
+        if callable(get_diagnostics):
+            diagnostics = get_diagnostics()
+            return {
+                "registrations_count": diagnostics.get("registrations_count", 0),
+                "singletons_count": diagnostics.get("singletons_count", 0),
+            }
+
+        get_registrations = getattr(self._container, "get_registrations", None)
+        if callable(get_registrations):
+            registrations = get_registrations()
+            return {
+                "registrations_count": len(registrations),
+                "singletons_count": 0,
+            }
+
+        return {
+            "registrations_count": 0,
+            "singletons_count": 0,
+        }
+
+    def _has_any_registration(self, *service_names: str) -> bool:
+        """通过公开接口判断关键服务是否已注册。"""
+        has_service = getattr(self._container, "has", None)
+        if callable(has_service):
+            return any(has_service(service_name) for service_name in service_names)
+
+        get_registrations = getattr(self._container, "get_registrations", None)
+        if callable(get_registrations):
+            registrations = get_registrations()
+            registration_names = {reg.get("interface") for reg in registrations}
+            return any(service_name in registration_names for service_name in service_names)
+
+        return False
 
     def get_initialization_state(self) -> dict:
         """获取当前初始化状态（公开接口）"""

@@ -456,12 +456,26 @@ class ServiceBootstrap:
 
     def get_service_registry_info(self) -> dict:
         """获取服务注册信息"""
-        # 返回容器中已注册的服务信息
-        registry_info = {
-            "total_registered": len(self.container._registrations),
-            "services": list(self.container._registrations.keys()),
+        get_diagnostics = getattr(self.container, "get_diagnostics", None)
+        if callable(get_diagnostics):
+            diagnostics = get_diagnostics()
+            return {
+                "total_registered": diagnostics.get("registrations_count", 0),
+                "services": diagnostics.get("registration_keys", []),
+            }
+
+        get_registrations = getattr(self.container, "get_registrations", None)
+        if callable(get_registrations):
+            registrations = get_registrations()
+            return {
+                "total_registered": len(registrations),
+                "services": [reg.get("interface") for reg in registrations],
+            }
+
+        return {
+            "total_registered": 0,
+            "services": [],
         }
-        return registry_info
 
 
 def bootstrap_services(container: Container) -> None:

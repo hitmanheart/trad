@@ -306,6 +306,30 @@ class Container:
 
         return registrations
 
+    def get_registration_specs(self) -> list[tuple[type | str, str | None]]:
+        """获取已注册接口与名称的契约快照。"""
+        with self._lock:
+            return [(reg.interface, reg.name) for reg in self._registrations.values()]
+
+    def get_registration_keys(self) -> list[str]:
+        """获取内部注册键快照（只读诊断用途）。"""
+        with self._lock:
+            return list(self._registrations.keys())
+
+    def get_singleton_count(self) -> int:
+        """获取单例实例数量。"""
+        with self._lock:
+            return len(self._singletons)
+
+    def get_diagnostics(self) -> dict[str, Any]:
+        """获取容器只读诊断信息。"""
+        with self._lock:
+            return {
+                "registrations_count": len(self._registrations),
+                "singletons_count": len(self._singletons),
+                "registration_keys": list(self._registrations.keys()),
+            }
+
     def create_scope(self) -> "DependencyScope":
         """创建依赖作用域"""
         return DependencyScope(self)

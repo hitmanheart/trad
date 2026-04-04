@@ -159,6 +159,33 @@ class TestAppConfig(unittest.TestCase):
         # Verify logger exists
         self.assertIsNotNone(mock_logger)
 
+    def test_get_initialization_state_uses_public_container_api(self):
+        """Test initialization state can be computed without private container fields."""
+
+        class FakeContainer:
+            def get_diagnostics(self):
+                return {
+                    "registrations_count": 3,
+                    "singletons_count": 2,
+                    "registration_keys": [
+                        "IConfigManager:",
+                        "ICacheManager:",
+                        "IDataManager:",
+                    ],
+                }
+
+            def has(self, service_name, name=None):
+                return service_name in {"IConfigManager", "ICacheManager", "IDataManager"}
+
+        app_config = AppConfig(FakeContainer())
+        state = app_config.get_initialization_state()
+
+        self.assertEqual(state["registrations_count"], 3)
+        self.assertEqual(state["singletons_count"], 2)
+        self.assertTrue(state["has_config_manager"])
+        self.assertTrue(state["has_cache_manager"])
+        self.assertTrue(state["has_db_manager"])
+
     def test_multiple_instances(self):
         """Test independence of multiple instances"""
         config1 = AppConfig()

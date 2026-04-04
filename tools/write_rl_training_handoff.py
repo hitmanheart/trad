@@ -217,6 +217,25 @@ def _build_fundamental_runtime_summary(meta: dict[str, Any]) -> str:
     )
 
 
+def _build_registry_write_gate_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "-"
+    gate = meta.get("registry_write_gate") if isinstance(meta.get("registry_write_gate"), dict) else {}
+    promotion = meta.get("promotion_decision") if isinstance(meta.get("promotion_decision"), dict) else {}
+    reason = str(gate.get("reason") or promotion.get("reason") or "").strip()
+    compare_status = str(gate.get("compare_summary_status") or "").strip()
+    allowed = gate.get("allowed")
+    if allowed is True:
+        return f"正式上岗门禁=放行｜compare_summary={compare_status or 'ready'}"
+    if allowed is False:
+        if reason == "compare_summary_not_ready":
+            return f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"
+        return f"正式上岗门禁=阻断｜原因={reason or '未满足晋升条件'}"
+    if reason == "challenger_compare_summary_not_ready":
+        return f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"
+    return "-"
+
+
 def _infer_batch_duration_from_receipts(batch_id: str) -> tuple[str, str, str]:
     """
     Returns: (duration_human, start_utc, finish_utc)
@@ -274,6 +293,7 @@ class _TraderFacts:
     market_env_summary: str
     sector_env_summary: str
     fundamental_runtime_summary: str
+    registry_write_gate_summary: str
 
 
 def _extract_trader_facts(tt: str, result_node: dict[str, Any]) -> _TraderFacts:
@@ -337,6 +357,7 @@ def _extract_trader_facts(tt: str, result_node: dict[str, Any]) -> _TraderFacts:
         market_env_summary=_build_market_env_summary(meta),
         sector_env_summary=_build_sector_env_summary(meta),
         fundamental_runtime_summary=_build_fundamental_runtime_summary(meta),
+        registry_write_gate_summary=_build_registry_write_gate_summary(meta),
     )
 
 
@@ -509,8 +530,8 @@ def main() -> int:
     lines.append("")
     lines.append("## 4-trader 关键字段（用于回答“是否在交易/是否赚钱/是否被手续费吃掉/是否同质化”）")
     lines.append("")
-    lines.append("| trader | evidence_gate | eval_schema | epm_n | profitability_mean | sharpe_like | mdd_mean | hold/buy/sell | executed_buy/sell | fee_ratio(min0/min5) | env_cost_proxy(turnover/invalid/slippage) | run_id | manifest |")
-    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|")
+    lines.append("| trader | evidence_gate | eval_schema | epm_n | profitability_mean | sharpe_like | mdd_mean | hold/buy/sell | executed_buy/sell | fee_ratio(min0/min5) | env_cost_proxy(turnover/invalid/slippage) | formal_registry_gate | run_id | manifest |")
+    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|")
     for f in facts:
         ev = "-" if f.evidence_passed is None else ("True" if f.evidence_passed else "False")
         lines.append(
@@ -528,6 +549,7 @@ def main() -> int:
                     f"{f.executed_buy}/{f.executed_sell}",
                     f"{f.fee_ratio_min0}/{f.fee_ratio_min5}",
                     f"{f.env_turnover_coef}/{f.env_invalid_action_penalty}/{f.env_slippage_model}",
+                    f.registry_write_gate_summary,
                     f"`{f.run_id}`",
                     f"`{f.manifest_path}`",
                 ]

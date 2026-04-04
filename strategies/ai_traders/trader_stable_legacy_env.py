@@ -1210,8 +1210,13 @@ class TradingEnv(gym.Env if gym is not None else object):
                     {"sharpe_ratio": sharpe, "max_drawdown": abs(mdd)},
                 )
                 self.risk_params = self.risk_manager.get_trader_risk_params(self.trader_id)
+                if isinstance(info, dict):
+                    info["risk_manager_update_status"] = "updated"
             except Exception as exc:  # noqa: BLE001
-                logger.debug(f"风险管理更新失败（不影响训练主链路）: {exc!s}")
+                if isinstance(info, dict):
+                    info["risk_manager_update_status"] = "error"
+                    info["risk_manager_update_error"] = str(exc)
+                logger.warning(f"风险管理更新失败（训练继续，但需关注）: {exc!s}")
 
         if done:
             self.balance += self.shares_held * current_price

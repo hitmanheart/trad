@@ -29,7 +29,7 @@ from typing import Any
 
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import (
-    TradingPlanGenerationConfig,
+    _build_trading_plan_generation_config_with_overrides,
     generate_trading_plan_for_date,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import (
@@ -243,7 +243,9 @@ def generate_phase0_offline_compare_report(
     run_id = uuid.uuid4().hex[:8]
     generated_at = _utc_now_iso()
 
-    cfg = TradingPlanGenerationConfig(local_market_data_max_behind_symbols=10)
+    cfg = _build_trading_plan_generation_config_with_overrides(
+        local_market_data_max_behind_symbols=10
+    )
 
     def _set_env_for_mode(*, mode: str) -> None:
         # Avoid leaking state between roots.

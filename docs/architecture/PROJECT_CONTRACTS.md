@@ -9,6 +9,10 @@
 > - 当前正式入口优先级：`README.md` → `docs/architecture/PROJECT_CONTRACTS.md` → README 明确点名的当前阶段文档/正式 howto。
 > - `my/` 目录默认按历史归档/研究草稿理解；除 README 明确点名者外，不得默认视为当前正式实施入口。
 > - 若历史文档与 README / 本文件冲突，以 README / 本文件 / 代码事实为准。
+> - 配置层治理与分层口径入口：`docs/architecture/CONFIG_GOVERNANCE.md`。
+> - 配置层逐文件登记清单：`docs/architecture/CONFIG_INVENTORY.md`。
+> - 异常处理策略治理入口：`docs/architecture/EXCEPTION_HANDLING_GOVERNANCE.md`。
+> - Scheduler 渐进委托化治理入口：`docs/architecture/SCHEDULER_GRADUAL_DELEGATION_GOVERNANCE.md`。
 
 ---
 
@@ -219,7 +223,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
             - N 的 SSOT：`config/config.json::trading_plan_generation.local_market_data_max_behind_symbols`（默认 2）。
           - 个体短历史（新上市/历史不足，min_date 晚于所需窗口起点）：允许“可解释剔除”继续跑，但仅限 **<=N 只**；超过阈值必须 fail-fast（避免 Universe 变形导致评估无意义）。
             - N 的 SSOT：`config/config.json::trading_plan_generation.local_market_data_max_insufficient_history_symbols`（默认 2）。
-          - 计划生成证据窗口口径（已确认）：`candidate_ohlcv_lookback_days = 180`（日历天回看窗口，映射到本地开市日窗口）。
+          - 计划生成证据窗口口径（已确认）：`config/config.json::trading_plan_generation.candidate_ohlcv_lookback_days = 180`（日历天回看窗口，映射到本地开市日窗口）。
         - 预检事实 SSOT（monitoring-only，不改变交易行为）：
           - `runtime_data/local_market_data_preflight_last.json`（+ history）记录 window_start/window_end/缺失/落后/短历史剔除清单等 facts，用于审计与复现。
           - 回放修复（仅限“派生落盘未更新/日期格式混合”导致的 behind；禁止自造修复逻辑）：
@@ -626,6 +630,17 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
 - MarketEnv 权重策略模式（SSOT 配置；不允许 UI 临时发明）
   - SSOT：`config/config.json`
+    - `trading_plan_generation.max_position_size`：单票仓位上限（默认 `0.1`）
+    - `trading_plan_generation.target_gross_exposure`：目标总暴露（默认 `1.0`）
+    - `trading_plan_generation.exposure_cap`：总暴露硬上限（默认 `0.9`）
+    - `trading_plan_generation.max_orders_per_trader`：每个 trader 的基础订单数上限（默认 `3`）
+    - `trading_plan_generation.max_orders_per_trader_cap`：动态订单数膨胀上限（默认 `15`）
+    - `trading_plan_generation.max_candidate_eval_per_trader`：每个 trader 的候选评估上限（默认 `60`）
+    - `trading_plan_generation.candidate_ohlcv_lookback_days`：本地 OHLCV 证据窗口（日历天，默认 `180`）
+    - `trading_plan_generation.enable_offline_eval_weights`：是否启用 offline-eval 权重链（默认 `true`）
+    - `trading_plan_generation.offline_eval_horizon`：offline-eval 主窗口（默认 `60` 交易日）
+    - `trading_plan_generation.offline_eval_max_staleness_trading_days`：offline-eval 新鲜度门禁（默认 `10` 交易日）
+    - `trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days`：旧权重最多允许沿用多久（默认 `30` 交易日）
     - `trading_plan_generation.market_env_weight_policy_mode`: `off|shadow|apply`
       - `off`：不读取、不应用（仅 offline-eval 权重）
       - `shadow`：读取并落盘诊断“将如何调整”（不改变权重）
@@ -636,8 +651,19 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 默认策略（防遗忘但不改语义）
     - 当 SSOT 未配置时，系统默认 `shadow`（只产生证据，不改交易行为）
   - 本仓库当前配置（已决策，紧贴赚钱业务）
+    - `config/config.json::trading_plan_generation.max_position_size = 0.1`
+    - `config/config.json::trading_plan_generation.target_gross_exposure = 1.0`
+    - `config/config.json::trading_plan_generation.exposure_cap = 0.9`
+    - `config/config.json::trading_plan_generation.max_orders_per_trader = 3`
+    - `config/config.json::trading_plan_generation.max_orders_per_trader_cap = 15`
+    - `config/config.json::trading_plan_generation.max_candidate_eval_per_trader = 60`
+    - `config/config.json::trading_plan_generation.candidate_ohlcv_lookback_days = 180`
     - `config/config.json::trading_plan_generation.market_env_weight_policy_mode = apply`（仍受新鲜度/样本量/clip 门禁约束；证据不足会自动 no-op）
     - `config/config.json::trading_plan_generation.enable_local_market_data_preflight = true`（当前视为生产底线护栏；缺数据宁可 fail-fast，也不生成误导性计划）
+    - `config/config.json::trading_plan_generation.enable_offline_eval_weights = true`
+    - `config/config.json::trading_plan_generation.offline_eval_horizon = 60`
+    - `config/config.json::trading_plan_generation.offline_eval_max_staleness_trading_days = 10`
+    - `config/config.json::trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days = 30`
   - 固定语义（防止把代码配置误解成“人工开关”）
     - `off|shadow|apply` 这类模式轴允许继续存在，但主要用于离线回放/测试/证据对照；不应被理解成生产运行时让人手动切换的入口。
     - Web `trade_switches` 页面只做 SSOT 只读展示，不提供写配置/改模式入口；若未来某个模式已不再需要，应通过文档+代码发布级收口，而不是继续保留人工切换心智。
@@ -1305,7 +1331,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - `strategies/moe` 目录当前已完全退出正式代码面；若 `BaseEnvTrader` 仍需标准化预测契约，统一只能复用 `strategies/ai_traders/expert_contracts.py`。若未来确需恢复任何 MoE 运行壳，必须先更新 README / 契约文档，再补 Docker 验收。人话：现在别再从 `strategies/moe` 里找“还能创建专家对象”的旧入口。
       - `strategies/moe/gating_network.py`、`strategies/moe/moe_coordinator.py` 与 `strategies/moe/moe_metrics_collector.py` 当前已物理删除；`create_moe_coordinator / make_moe_decision / run_moe_ab_test` 这组便捷 helper 与 `strategies/stock_selector_moe.py::update_moe_rollout_percentage` 当前已退役删除。人话：以后别再从这些历史 coordinator/gating/metrics 入口接回 MoE。
       - `strategies/moe/__init__.py` 与 `strategies/moe/interfaces.py` 当前也已物理删除；正式代码不得再 `import strategies.moe`，也不得再把 trader 通用预测契约挂回 `MoE` 命名空间。人话：以后看到 `strategies.moe`，就应理解为历史路径，而不是仓内还活着的能力入口。
-      - `config/config.json` 当前不再保留 `moe / moe_detailed`，`config/feature_flags.json` 当前不再保留 `moe_selector`，`config/unified_config_v2.py` 也不再暴露 `get_moe_config / get_moe_detailed_config / update_moe_role_config` 这类历史 typed 配置面。人话：以后不要再从配置层找“还能把 MoE 打开”的正式开关。
+      - `config/config.json` 当前不再保留 `moe / moe_detailed`，历史 `feature_flags / daily_workflow` 边界样本已迁到 `tests/fixtures/moe_boundary_samples.py`，`config/unified_config_v2.py` 也不再暴露 `get_moe_config / get_moe_detailed_config / update_moe_role_config` 这类历史 typed 配置面。人话：以后不要再从配置层找“还能把 MoE 打开”的正式开关。
       - `scheduler_stock_selection.py` 当前不再写独立 `stock_selection_moe_shadow_history` / `stock_selection_moe_shadow_snapshot_path` 留痕；默认关闭的 `moe_shadow` 只允许继续作为历史归档事实理解，不得再把它恢复成默认调度证据链、正式 compare 输入或晋级门禁。人话：`moe_shadow` 现在既不决定赚钱，也不该再占一个正式调度快照位置。
       - `strategies/stock_selector_moe.py` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链，类内不再走 `MoE` 选股分支，也不再暴露 `use_moe` 这类配置/状态开关；不得再恢复成默认选股调度、Team Gate 长窗研究或 compare 主链入口。人话：`StockSelector` 现在负责正式选股，不再额外藏一条 `MoE` 选股路，也不给人“还能打开 MoE”的错觉。
       - `StockSelector` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链；`MoE` expert/factory 这一层既不参与默认选股，也不保留兼容占位专家。人话：正式选股不再靠“多放几个旧专家名字”来制造能力错觉。

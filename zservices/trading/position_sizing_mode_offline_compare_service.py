@@ -30,7 +30,11 @@ from pathlib import Path
 from typing import Any
 
 from zservices.trading.calendar_service import get_calendar_service
-from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig, generate_trading_plan_for_date
+from zservices.trading.trading_plan_generation_service import (
+    TradingPlanGenerationConfig,
+    _build_trading_plan_generation_config_with_overrides,
+    generate_trading_plan_for_date,
+)
 from zservices.trading.trading_plan_offline_evaluation_service import generate_trading_plan_offline_evaluation_report
 
 RUNTIME_DIR = Path("runtime_data")
@@ -608,7 +612,9 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
     is_batch = len(window_ends) > 1
     preflight = _preflight_evidence()
     cal_svc = get_calendar_service()
-    plan_cfg = TradingPlanGenerationConfig(local_market_data_max_behind_symbols=10)
+    plan_cfg = _build_trading_plan_generation_config_with_overrides(
+        local_market_data_max_behind_symbols=10
+    )
 
     if bool(args.overwrite_plans) and bool(args.resume):
         # Overwrite means "regen no matter what"; resume would be misleading.
@@ -659,7 +665,9 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             apply_mode = str(args.apply_mode).strip()
             snapshot_root = Path(str(args.snapshot_root))
 
-            cfg = TradingPlanGenerationConfig(local_market_data_max_behind_symbols=10)
+            cfg = _build_trading_plan_generation_config_with_overrides(
+                local_market_data_max_behind_symbols=10
+            )
 
             def _set_env_for(*, mode: str) -> None:
                 for k in [

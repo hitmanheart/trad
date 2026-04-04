@@ -1,0 +1,122 @@
+"""
+文件路径：tests/unit/zservices/jobs/test_scheduler_workflow_factory.py
+文件名：test_scheduler_workflow_factory.py
+文件职责：验证 SchedulerWorkflowFactory 在最小宿主上创建 daily/weekly workflow 时，关键 DAG 结构与兼容面保持不变。
+"""
+
+from __future__ import annotations
+
+import threading
+
+from share.types import TaskStatus
+from zservices.jobs.data_update_scheduler.scheduler_workflow_factory import SchedulerWorkflowFactory
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+
+
+class _Host:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.pending_workflow_tasks: dict[str, DataUpdateTask] = {}
+        self.completed_tasks: dict[str, DataUpdateTask] = {}
+        self.running_tasks: dict[str, DataUpdateTask] = {}
+        self.task_queues = {
+            TaskPriority.EMERGENCY: [],
+            TaskPriority.HIGH: [],
+            TaskPriority.NORMAL: [],
+            TaskPriority.LOW: [],
+        }
+        self.created: list[dict[str, object]] = []
+        self.queued: list[DataUpdateTask] = []
+
+    def _queue_task(self, task: DataUpdateTask) -> None:
+        self.queued.append(task)
+        self.task_queues[task.priority].append(task)
+
+    def create_task(self, task_type, *, priority, metadata=None, **kwargs):
+        del kwargs
+        self.created.append(
+            {
+                "task_type": task_type,
+                "priority": priority,
+                "metadata": dict(metadata or {}),
+            }
+        )
+        return "task-created"
+
+
+def test_workflow_factory_builds_daily_workflow_structure() -> None:
+    host = _Host()
+    factory = SchedulerWorkflowFactory(host=host)
+
+    factory.create_daily_workflow()
+
+    assert len(host.queued) == 1
+    root_task = host.queued[0]
+    assert root_task.task_type == DataUpdateTaskType.STOCK_PRICE
+    assert root_task.metadata["step_name"] == "数据采集"
+
+    pending = host.pending_workflow_tasks
+    assert len(pending) == 9
+    trader_plan = next(
+        task for task in pending.values() if task.task_type == DataUpdateTaskType.TRADER_PLAN_EXPORT
+    )
+    d1d2 = next(
+        task for task in pending.values() if task.task_type == DataUpdateTaskType.D1D2_EVIDENCE_CHECK
+    )
+    signal = next(
+        task for task in pending.values() if task.task_type == DataUpdateTaskType.SIGNAL_GENERATION
+    )
+    assert trader_plan.depends_on
+    assert d1d2.depends_on == [trader_plan.task_id]
+    assert signal.depends_on == [d1d2.task_id]
+
+
+def test_workflow_factory_builds_weekly_env_workflow_serial_chain() -> None:
+    host = _Host()
+    factory = SchedulerWorkflowFactory(host=host)
+
+    factory.create_weekly_env_training_workflow()
+
+    assert len(host.queued) == 1
+    root_task = host.queued[0]
+    assert root_task.task_type == DataUpdateTaskType.MARKET_ENV_TRAINING
+    assert root_task.metadata["model_scope"] == "market"
+    assert len(host.pending_workflow_tasks) == 2
+    sector_task = next(
+        task
+        for task in host.pending_workflow_tasks.values()
+        if str(task.metadata.get("model_scope") or "") == "sector"
+    )
+    runner_task = next(
+        task
+        for task in host.pending_workflow_tasks.values()
+        if task.task_type == DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER
+    )
+    assert sector_task.depends_on == [root_task.task_id]
+    assert runner_task.depends_on == [sector_task.task_id]
+
+
+def test_workflow_factory_trigger_dependent_tasks_checks_completion() -> None:
+    host = _Host()
+    factory = SchedulerWorkflowFactory(host=host)
+    completed = DataUpdateTask(
+        task_id="done-1",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.HIGH,
+        status=TaskStatus.COMPLETED,
+        dependent_tasks=["next-1"],
+    )
+    dependent = DataUpdateTask(
+        task_id="next-1",
+        task_type=DataUpdateTaskType.STOCK_POOL_UPDATE,
+        priority=TaskPriority.NORMAL,
+        depends_on=["done-1"],
+    )
+    host.pending_workflow_tasks[dependent.task_id] = dependent
+    host.completed_tasks[completed.task_id] = completed
+
+    factory.trigger_dependent_tasks(completed)
+
+    assert factory.is_task_completed("done-1") is True
+    assert factory.is_task_completed("missing-task") is False

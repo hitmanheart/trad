@@ -263,6 +263,22 @@ def _build_fundamental_runtime_summary(meta: dict[str, Any]) -> str:
     )
 
 
+def _build_registry_write_gate_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "registry_gate=-"
+    gate = meta.get("registry_write_gate") if isinstance(meta.get("registry_write_gate"), dict) else {}
+    if not gate:
+        return "registry_gate=-"
+    allowed = gate.get("allowed")
+    reason = str(gate.get("reason") or "").strip()
+    compare_status = str(gate.get("compare_summary_status") or "").strip()
+    if allowed is True:
+        return f"registry_gate=allow(compare={compare_status or 'ready'})"
+    if reason == "compare_summary_not_ready":
+        return f"registry_gate=block(compare={compare_status or 'unknown'},reason=训练对比摘要未就绪)"
+    return f"registry_gate=block(reason={reason or '未满足晋升条件'})"
+
+
 @dataclass(frozen=True)
 class _TraderRow:
     trader: str
@@ -550,11 +566,13 @@ def main() -> int:
         )
         p1 = build_rl_evaluation_p1_facts(trader=tt, result_node=result_node, manifest_meta=meta)
         if optimization_summary_line or selection_reuse_summary_line or monthly:
+            registry_gate_summary = _build_registry_write_gate_summary(meta)
             print(
                 "context."
                 f"{tt} "
                 f"opt={optimization_summary_line or '-'} "
                 f"selection={selection_reuse_summary_line or '-'} "
+                f"registry={registry_gate_summary} "
                 f"repeat_modes={repeat_modes} "
                 f"repeat_digest={repeat_digest} "
                 f"train_pool=runtime_data/candidate_symbols_by_trader.json "

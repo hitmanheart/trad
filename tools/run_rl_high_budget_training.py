@@ -90,6 +90,26 @@ def _extract_turnover_cost_ratio(evalm: dict[str, Any]) -> float | None:
     return _coerce_float(fee_ratio.get("realistic_with_min_commission"))
 
 
+def _build_registry_write_gate_summary_line(
+    *,
+    registry_write_gate: dict[str, Any] | None,
+    promotion_reason: Any,
+) -> str | None:
+    gate = registry_write_gate if isinstance(registry_write_gate, dict) else {}
+    reason = str(gate.get("reason") or promotion_reason or "").strip()
+    compare_status = str(gate.get("compare_summary_status") or "").strip()
+    allowed = gate.get("allowed")
+    if isinstance(allowed, bool):
+        if allowed:
+            return f"正式上岗门禁=放行｜compare_summary={compare_status or 'ready'}"
+        if reason == "compare_summary_not_ready":
+            return f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"
+        return f"正式上岗门禁=阻断｜原因={reason or '未满足晋升条件'}"
+    if reason == "challenger_compare_summary_not_ready":
+        return f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"
+    return None
+
+
 def _extract_profitability_after_fee(evalm: dict[str, Any]) -> float | None:
     profitability_after_fee = (
         evalm.get("profitability_after_fee_estimate")
@@ -628,6 +648,11 @@ def _build_trader_report(
         if isinstance(manifest_meta.get("bootstrap_incumbent_decision"), dict)
         else {}
     )
+    registry_write_gate = (
+        manifest_meta.get("registry_write_gate")
+        if isinstance(manifest_meta.get("registry_write_gate"), dict)
+        else {}
+    )
 
     registry_before_artifact = _extract_registry_incumbent_artifact_id(registry_before, trader)
     registry_after_artifact = _extract_registry_incumbent_artifact_id(registry_after, trader)
@@ -662,6 +687,16 @@ def _build_trader_report(
         "registry_incumbent_artifact_id_before_run": registry_before_artifact,
         "registry_incumbent_artifact_id_after_run": registry_after_artifact,
         "registry_updated": bool(registry_after_artifact) and registry_after_artifact != registry_before_artifact,
+        "registry_write_gate_allowed": (
+            bool(registry_write_gate.get("allowed"))
+            if isinstance(registry_write_gate.get("allowed"), bool)
+            else None
+        ),
+        "registry_write_gate_reason": str(registry_write_gate.get("reason") or ""),
+        "registry_write_gate_summary_line": _build_registry_write_gate_summary_line(
+            registry_write_gate=dict(registry_write_gate),
+            promotion_reason=promotion_decision.get("reason"),
+        ),
         "bootstrap_incumbent_recorded": bool(bootstrap_decision.get("recorded")),
         "bootstrap_incumbent_reason": str(bootstrap_decision.get("reason") or ""),
         "bootstrap_registry_artifact_id_before_run": bootstrap_before_artifact,
@@ -688,6 +723,13 @@ def _build_acceptance_summary(*, trader_reports: dict[str, dict[str, Any]], regi
     quality_passed = sorted([tt for tt, node in trader_reports.items() if node.get("quality_gate_passed") is True])
     promoted = sorted([tt for tt, node in trader_reports.items() if node.get("promoted") is True])
     bootstrap_recorded = sorted([tt for tt, node in trader_reports.items() if node.get("bootstrap_incumbent_recorded") is True])
+    registry_gate_blocked = sorted(
+        [
+            tt
+            for tt, node in trader_reports.items()
+            if node.get("registry_write_gate_allowed") is False
+        ]
+    )
     registry_present = bool(isinstance(registry_after.get("incumbents"), dict) and bool(registry_after.get("incumbents")))
     turnover_by_trader = {
         tt: ratio
@@ -701,6 +743,7 @@ def _build_acceptance_summary(*, trader_reports: dict[str, dict[str, Any]], regi
         "quality_gate_passed_traders": quality_passed,
         "promoted_traders": promoted,
         "bootstrap_recorded_traders": bootstrap_recorded,
+        "registry_gate_blocked_traders": registry_gate_blocked,
         "registry_present_after_run": registry_present,
         "turnover_cost_ratio_mean": round(sum(turnover_values) / float(len(turnover_values)), 6) if turnover_values else None,
         "turnover_cost_ratio_by_trader": turnover_by_trader,
