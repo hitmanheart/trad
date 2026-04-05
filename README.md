@@ -15,6 +15,7 @@
   - 配置登记清单：`docs/architecture/CONFIG_INVENTORY.md`
   - 当前模型版本总表：`docs/architecture/MODEL_VERSION_REGISTRY.md`
   - 模型特征接入纪律：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
+  - RL 归因与报告治理方案：`docs/architecture/RL_ATTRIBUTION_AND_REPORT_GOVERNANCE_PLAN.md`
   - ICIR / 选股质量入口：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
   - ICIR 当前实施归档：`docs/architecture/STOCK_SELECTION_QUALITY_ICIR_ARCHIVE.md`
   - RL 高预算统一外壳：`docs/howto/rl_high_budget_training.md`

@@ -77,6 +77,13 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "ICIR 选股质量快照；先看上游候选排序是否还有真实信息含量。",
     },
     {
+        "key": "rl_attribution",
+        "snapshot_path": Path("rl_attribution_last.json"),
+        "required": False,
+        "category": "training_explainer",
+        "summary": "RL 归因摘要；优先回答更像上游选股、执行、治理还是市场环境在拖累结果。",
+    },
+    {
         "key": "stock_selection_quality_weekly_rollup",
         "snapshot_path": Path("stock_selection_quality_weekly_rollup_last.json"),
         "required": False,
@@ -156,6 +163,7 @@ _READ_ORDER = (
     "review_case_pack",
     "review_memory",
     "strategy_quality",
+    "rl_attribution",
     "rl_training_homogeneity",
     "rl_learning_fields_shadow_report",
     "paper_trading_feedback",
@@ -193,9 +201,10 @@ _QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
     },
     {
         "question": "为什么这轮训练看起来没进步或越来越像？",
-        "read_first": ["stock_selection_quality", "rl_training_homogeneity", "rl_learning_fields_shadow_report"],
+        "read_first": ["rl_attribution", "stock_selection_quality", "rl_training_homogeneity", "rl_learning_fields_shadow_report"],
         "then_read": ["review_case_pack", "paper_trading_feedback"],
         "appendix_keys": [
+            "rl_attribution",
             "stock_selection_quality",
             "stock_selection_quality_weekly_rollup",
             "stock_selection_quality_regime_slice",
@@ -211,8 +220,8 @@ _QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
             {
                 "stage": "training_signal",
                 "label": "先看训练侧直接信号",
-                "asset_keys": ["stock_selection_quality", "rl_training_homogeneity", "rl_learning_fields_shadow_report"],
-                "reason": "先确认上游候选排序是否还有信息含量，再判断是不是 trader 同质化、动作学习空转或风险响应退化。",
+                "asset_keys": ["rl_attribution", "stock_selection_quality", "rl_training_homogeneity", "rl_learning_fields_shadow_report"],
+                "reason": "先看 RL 归因摘要给出的最短排查顺序，再确认上游候选排序是否还有信息含量，以及是不是 trader 同质化、动作学习空转或风险响应退化。",
             },
             {
                 "stage": "case_pack_cross_check",
@@ -224,6 +233,7 @@ _QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
                 "stage": "appendix_research",
                 "label": "最后看训练解释附录",
                 "asset_keys": [
+                    "rl_attribution",
                     "stock_selection_quality",
                     "stock_selection_quality_weekly_rollup",
                     "stock_selection_quality_regime_slice",
@@ -293,6 +303,11 @@ _RECOMMENDED_COMMANDS: tuple[dict[str, str], ...] = (
         "name": "build_cognitive_asset_manifest",
         "purpose": "快速查看认知层正式财富入口。",
         "command": 'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_cognitive_asset_manifest.py"',
+    },
+    {
+        "name": "build_rl_attribution",
+        "purpose": "生成 RL 归因只读摘要。",
+        "command": 'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_attribution.py"',
     },
 )
 

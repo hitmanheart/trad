@@ -64,6 +64,10 @@ def test_generate_evaluation_asset_manifest_reads_formal_assets_and_writes_test_
         },
     )
     _write_json(
+        input_root / "rl_attribution_last.json",
+        {"as_of_date": "2026-03-29", "status": "ok"},
+    )
+    _write_json(
         input_root / "stock_selection_quality_weekly_rollup_last.json",
         {"as_of_date": "2026-03-29", "status": "ok"},
     )
@@ -96,14 +100,15 @@ def test_generate_evaluation_asset_manifest_reads_formal_assets_and_writes_test_
     training_guide = manifest["question_guides"][1]
     assert training_guide["then_read"] == ["review_case_pack", "paper_trading_feedback"]
     assert training_guide["explain_order"][0]["label"] == "先看训练侧直接信号"
-    assert training_guide["read_first"][0] == "stock_selection_quality"
-    assert training_guide["resolved_assets"][0]["key"] == "stock_selection_quality"
+    assert training_guide["read_first"][0] == "rl_attribution"
+    assert training_guide["resolved_assets"][0]["key"] == "rl_attribution"
     assert training_guide["explain_order"][2]["asset_keys"][:4] == [
+        "rl_attribution",
         "stock_selection_quality",
         "stock_selection_quality_weekly_rollup",
         "stock_selection_quality_regime_slice",
-        "stock_selection_factor_governance",
     ]
+    assert training_guide["explain_order"][0]["asset_keys"][0] == "rl_attribution"
     assert training_guide["case_pack_appendix_references"][0]["key"] == "rl_training_homogeneity"
     assert (output_root / "evaluation" / "evaluation_asset_manifest_last.json").exists()
     assert not (input_root / "evaluation" / "evaluation_asset_manifest_last.json").exists()
@@ -131,7 +136,7 @@ def test_generate_evaluation_asset_manifest_marks_missing_required_assets(tmp_pa
         "review_memory",
         "strategy_quality",
     ]
-    assert manifest["question_guides"][1]["read_first"][0] == "stock_selection_quality"
+    assert manifest["question_guides"][1]["read_first"][0] == "rl_attribution"
     assert manifest["question_guides"][1]["case_pack_appendix_references"] == []
     assert manifest["question_guides"][1]["explain_order"] == []
     assert (output_root / "evaluation" / "evaluation_asset_manifest_last.json").exists()

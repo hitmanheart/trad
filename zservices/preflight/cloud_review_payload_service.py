@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.preflight.formal_evidence_summary_service import build_formal_evidence_summary
+
 
 SCHEMA_VERSION = "cloud_review_payload_v1"
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
@@ -119,6 +121,13 @@ def _artifact_paths(input_root: Path) -> dict[str, Path]:
     }
 
 
+def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
+    return {
+        "trading_plan_offline_eval": input_root / "trading_plan_offline_eval_last.json",
+        "promotion_evidence": input_root / "promotion_evidence_last.json",
+    }
+
+
 def _scene_artifact_paths(input_root: Path) -> dict[str, Path]:
     return {
         "rl_high_budget_training_last": input_root / "tmp" / "rl_high_budget_training_last.json",
@@ -135,7 +144,199 @@ def _load_prompt_contract(prompt_path: Path) -> dict[str, Any]:
     return payload
 
 
-def _build_analysis_request(as_of_date: str) -> dict[str, Any]:
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _extract_metrics_compact(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    metrics = raw.get("metrics") if isinstance(raw.get("metrics"), dict) else {}
+    if not metrics:
+        return {}
+    success = bool(metrics.get("success"))
+    out: dict[str, Any] = {"success": success}
+    if not success:
+        reason = str(metrics.get("reason") or raw.get("reason") or "").strip()
+        if reason:
+            out["reason"] = reason
+        return out
+    for key in (
+        "total_return",
+        "sharpe_ratio",
+        "max_drawdown",
+        "win_rate",
+        "profit_factor",
+        "trade_count",
+        "volatility",
+    ):
+        value = metrics.get(key)
+        if _is_number(value):
+            out[key] = value
+    return out
+
+
+def _extract_delta_summary(*, left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    left_metrics = left.get("metrics") if isinstance(left.get("metrics"), dict) else {}
+    right_metrics = right.get("metrics") if isinstance(right.get("metrics"), dict) else {}
+    for key, name in (("total_return", "delta_total_return"), ("sharpe_ratio", "delta_sharpe_ratio")):
+        left_value = left_metrics.get(key)
+        right_value = right_metrics.get(key)
+        if _is_number(left_value) and _is_number(right_value):
+            out[name] = float(left_value) - float(right_value)
+    return out
+
+
+def _build_offline_eval_compact(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    results = raw.get("results") if isinstance(raw.get("results"), dict) else {}
+    if not results:
+        return None
+    grouped: dict[str, dict[int, dict[str, Any]]] = {}
+    for item in results.values():
+        if not isinstance(item, dict):
+            continue
+        trader_type = str(item.get("trader_type") or "").strip()
+        horizon_raw = item.get("horizon")
+        if not trader_type or not isinstance(horizon_raw, int):
+            continue
+        grouped.setdefault(trader_type, {})[int(horizon_raw)] = item
+    if not grouped:
+        return None
+    preferred_horizons = (60, 20, 5)
+    by_trader: dict[str, Any] = {}
+    for trader_type, horizon_map in sorted(grouped.items()):
+        selected_horizon = next((item for item in preferred_horizons if item in horizon_map), max(horizon_map))
+        row = horizon_map.get(selected_horizon) or {}
+        baselines = row.get("baselines") if isinstance(row.get("baselines"), dict) else {}
+        candidate = row.get("candidate") if isinstance(row.get("candidate"), dict) else {}
+        equal_weight = baselines.get("equal_weight") if isinstance(baselines.get("equal_weight"), dict) else {}
+        governed = row.get("candidate_governed") if isinstance(row.get("candidate_governed"), dict) else {}
+        compact_row: dict[str, Any] = {
+            "horizon_used": selected_horizon,
+            "window_start": str(row.get("window_start") or ""),
+            "window_end": str(row.get("window_end") or raw.get("window_end") or ""),
+        }
+        if _is_number(row.get("plan_coverage_ratio")):
+            compact_row["plan_coverage_ratio"] = row.get("plan_coverage_ratio")
+        candidate_compact = _extract_metrics_compact(candidate)
+        equal_weight_compact = _extract_metrics_compact(equal_weight)
+        governed_compact = _extract_metrics_compact(governed)
+        if candidate_compact:
+            compact_row["candidate"] = candidate_compact
+        if equal_weight_compact:
+            compact_row["equal_weight"] = equal_weight_compact
+        if governed_compact:
+            compact_row["governed"] = governed_compact
+        delta_candidate_vs_eq = _extract_delta_summary(left=candidate, right=equal_weight)
+        if delta_candidate_vs_eq:
+            compact_row["candidate_vs_equal_weight"] = delta_candidate_vs_eq
+        delta_governed_vs_candidate = _extract_delta_summary(left=governed, right=candidate)
+        if delta_governed_vs_candidate:
+            compact_row["governed_vs_candidate"] = delta_governed_vs_candidate
+        by_trader[trader_type] = compact_row
+    summary_line = raw.get("summary")
+    return {
+        "window_end": str(raw.get("window_end") or ""),
+        "generated_at": str(raw.get("generated_at") or ""),
+        "results_total": len(results),
+        "summary_line": str(summary_line or "") if isinstance(summary_line, str) else "",
+        "by_trader": by_trader,
+    }
+
+
+def _build_promotion_evidence_compact(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    recommendation = raw.get("recommendation") if isinstance(raw.get("recommendation"), dict) else {}
+    profitability_gate = raw.get("profitability_gate") if isinstance(raw.get("profitability_gate"), dict) else {}
+    execution_sanity = raw.get("execution_sanity") if isinstance(raw.get("execution_sanity"), dict) else {}
+    rows = raw.get("rows") if isinstance(raw.get("rows"), list) else []
+    compact_rows: list[dict[str, Any]] = []
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        compact_row: dict[str, Any] = {
+            "trader_type": str(item.get("trader_type") or ""),
+            "horizon_used": item.get("horizon_used"),
+            "reason": str(item.get("reason") or ""),
+        }
+        for key in (
+            "cand_ret",
+            "eq_ret",
+            "gov_ret",
+            "cand_minus_eq_ret",
+            "gov_minus_cand_ret",
+            "gov_minus_eq_ret",
+            "cand_fitness",
+            "eq_fitness",
+            "gov_fitness",
+        ):
+            value = item.get(key)
+            if _is_number(value):
+                compact_row[key] = value
+        compact_rows.append(compact_row)
+    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    execution_summary = execution_sanity.get("summary") if isinstance(execution_sanity.get("summary"), dict) else {}
+    return {
+        "generated_at": str(raw.get("generated_at") or ""),
+        "recommendation": {
+            "status": str(recommendation.get("status") or ""),
+            "decision": str(recommendation.get("decision") or ""),
+            "reason": str(recommendation.get("reason") or ""),
+            "blockers": [str(item) for item in (recommendation.get("blockers") or []) if str(item or "").strip()],
+        },
+        "profitability_gate": {
+            "status": str(profitability_gate.get("status") or ""),
+            "reason": str(profitability_gate.get("reason") or ""),
+        },
+        "execution_sanity": {
+            "status": str(execution_sanity.get("status") or ""),
+            "orders_total": execution_summary.get("orders_total") if _is_number(execution_summary.get("orders_total")) else None,
+            "orders_rejected": execution_summary.get("orders_rejected") if _is_number(execution_summary.get("orders_rejected")) else None,
+            "cash_constrained_partial_fill": execution_summary.get("cash_constrained_partial_fill") if _is_number(execution_summary.get("cash_constrained_partial_fill")) else None,
+            "top_rejection_reason_categories": execution_summary.get("top_rejection_reason_categories") if isinstance(execution_summary.get("top_rejection_reason_categories"), list) else [],
+        },
+        "summary": {
+            "traders_total": summary.get("traders_total") if _is_number(summary.get("traders_total")) else None,
+            "traders_with_governed": summary.get("traders_with_governed") if _is_number(summary.get("traders_with_governed")) else None,
+            "avg_gov_minus_cand_ret": summary.get("avg_gov_minus_cand_ret") if _is_number(summary.get("avg_gov_minus_cand_ret")) else None,
+        },
+        "by_trader": compact_rows,
+    }
+
+
+def _build_formal_evidence_summary(*, input_root: Path) -> tuple[dict[str, Any], dict[str, str | None]]:
+    return build_formal_evidence_summary(input_root=input_root)
+
+
+def _build_scene_specific_checks(review_scene: str) -> list[str]:
+    common = [
+        "先看 formal_evidence_summary，再看 artifacts / scene_artifacts；若两者冲突，正式赚钱证据优先。",
+        "必须区分 real、paper、backfill、replay 的证据强弱，不能把弱证据包装成正式上线依据。",
+        "若 formal_evidence_summary 缺失，也必须明确写出缺口，不能假装正式赚钱裁决已经存在。",
+    ]
+    normalized = str(review_scene or "").strip()
+    if normalized == "training_post_eval":
+        return common + [
+            "必须先判断更像哪一类：上游选股弱、下游执行弱、风控/仓位治理弱、市场阶段失配；无法判断时才写 mixed_or_unknown。",
+            "若 stock_selection_quality 仍有信息含量，但 offline_eval / promotion_evidence 失败，优先怀疑执行、风控或训练落地，不要直接否定上游选股。",
+        ]
+    if normalized == "paper_trading_window":
+        return common + [
+            "paper 只说明值得继续观察，不能直接当成 real 赚钱证据。",
+            "若 paper 与 formal_evidence_summary 不一致，必须明确写出“目前仍未形成正式赚钱证明”。",
+        ]
+    if normalized == "governance_case":
+        return common + [
+            "先解释 recommendation.blockers、profitability_gate、execution_sanity，再回到 review_case_pack 补背景。",
+        ]
+    return common
+
+
+def _build_analysis_request(as_of_date: str, review_scene: str) -> dict[str, Any]:
     return {
         "goal": "基于正式只读事实，帮助分析本轮为什么赚钱/不赚钱，以及下一步最值得优先修什么。",
         "why_it_matters": "这样能减少重复犯错，把开发和调参时间优先花在更可能提升收益/降低回撤的地方。",
@@ -158,6 +359,7 @@ def _build_analysis_request(as_of_date: str) -> dict[str, Any]:
             "若证据只来自 backfill/replay，只能建议进入 paper 或真实验证。",
             "不得新造第二套评估指标，统一复用现有 SSOT。",
         ],
+        "scene_specific_checks": _build_scene_specific_checks(review_scene),
         "evidence_priority": ["real", "paper", "backfill", "replay"],
         "as_of_date": str(as_of_date or ""),
     }
@@ -348,6 +550,7 @@ def generate_cloud_review_payload(
 
     artifact_paths = _artifact_paths(input_root_path)
     scene_paths = _scene_artifact_paths(input_root_path)
+    formal_evidence_summary, formal_input_sources = _build_formal_evidence_summary(input_root=input_root_path)
     loaded: dict[str, dict[str, Any] | None] = {
         key: _try_read_json(path) for key, path in artifact_paths.items()
     }
@@ -409,7 +612,9 @@ def generate_cloud_review_payload(
                     "producer_task_type": scene_metadata["producer_task_type"],
                     "scene_context": scene_metadata["scene_context"],
                     "model_context": scene_metadata["model_context"],
-                    "review_request": _build_analysis_request(as_of_date),
+                    "review_request": _build_analysis_request(as_of_date, scene_metadata["review_scene"]),
+                    "formal_evidence_summary": formal_evidence_summary,
+                    "formal_input_sources": formal_input_sources,
                     "artifacts": {
                         key: value
                         for key, value in loaded.items()
@@ -456,8 +661,10 @@ def generate_cloud_review_payload(
             "schema_version": prompt_bundle["schema_version"],
             "name": prompt_bundle["name"],
         },
-        "review_request": _build_analysis_request(as_of_date),
+        "review_request": _build_analysis_request(as_of_date, scene_metadata["review_scene"]),
         "prompt_bundle": prompt_bundle,
+        "formal_evidence_summary": formal_evidence_summary,
+        "formal_input_sources": formal_input_sources,
         "artifacts": {
             key: value
             for key, value in loaded.items()

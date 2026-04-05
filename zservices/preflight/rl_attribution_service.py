@@ -1,0 +1,383 @@
+"""
+文件路径：zservices/preflight/rl_attribution_service.py
+文件名：rl_attribution_service.py
+文件职责：
+- 基于正式赚钱证据摘要、ICIR 与市场环境切片，生成最小 `RL attribution` 只读归因快照；
+- 回答“当前更像上游选股弱、执行弱、风控/治理弱，还是市场环境失配”；
+- 只写摘要与指针，不重算正式收益、回撤、胜率、换手等核心指标。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from zservices.preflight.formal_evidence_summary_service import build_formal_evidence_summary
+
+
+SCHEMA_VERSION = "rl_attribution_v1"
+DEFAULT_INPUT_ROOT = Path("runtime_data")
+DEFAULT_OUTPUT_ROOT = Path("runtime_data")
+_TRADERS = ("stable", "trend", "opportunistic", "explorer")
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _try_read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _normalize_score_status(value: Any) -> str:
+    if not _is_number(value):
+        return "missing"
+    number = float(value)
+    if number >= 0.20:
+        return "supportive"
+    if number <= -0.20:
+        return "weak"
+    return "mixed"
+
+
+def _root_cause_code(*, selection_status: str, execution_status: str, risk_status: str, regime_status: str) -> str:
+    if selection_status == "weak":
+        return "selection_quality_weak"
+    if execution_status in {"fail", "warn"}:
+        return "execution_constraint_drag"
+    if risk_status in {"fail", "warn"}:
+        return "governance_or_risk_drag"
+    if regime_status == "mixed":
+        return "market_regime_mismatch"
+    return "evidence_still_incomplete"
+
+
+def _build_selection_quality_summary(stock_selection_quality: dict[str, Any] | None, trader_type: str) -> dict[str, Any]:
+    payload = (
+        (stock_selection_quality.get("by_trader") or {}).get(trader_type)
+        if isinstance(stock_selection_quality, dict)
+        else {}
+    )
+    if not isinstance(payload, dict):
+        return {
+            "status": "missing",
+            "headline": "缺少 ICIR / 选股质量快照，当前不能判断上游排序是否仍有信息含量。",
+        }
+    horizons = payload.get("rank_ic_by_horizon") if isinstance(payload.get("rank_ic_by_horizon"), dict) else {}
+    selected_key = next((item for item in ("20d", "10d", "5d") if item in horizons), "")
+    selected = horizons.get(selected_key) if selected_key else {}
+    ic_ir = selected.get("ic_ir") if isinstance(selected, dict) else None
+    rank_ic_mean = selected.get("rank_ic_mean") if isinstance(selected, dict) else None
+    status = _normalize_score_status(ic_ir)
+    headline = (
+        f"{selected_key} ICIR={float(ic_ir):.3f}，rank_ic={float(rank_ic_mean):.3f}"
+        if _is_number(ic_ir) and _is_number(rank_ic_mean)
+        else str(payload.get("ic_decay_summary") or "缺少稳定 horizon 摘要")
+    )
+    return {
+        "status": status,
+        "selected_horizon": selected_key,
+        "ic_ir": ic_ir if _is_number(ic_ir) else None,
+        "rank_ic_mean": rank_ic_mean if _is_number(rank_ic_mean) else None,
+        "headline": headline,
+        "source": str(stock_selection_quality.get("source") or "") if isinstance(stock_selection_quality, dict) else "",
+    }
+
+
+def _build_execution_quality_summary(formal_evidence_summary: dict[str, Any], trader_type: str) -> dict[str, Any]:
+    promotion = formal_evidence_summary.get("promotion_evidence") if isinstance(formal_evidence_summary.get("promotion_evidence"), dict) else {}
+    execution = promotion.get("execution_sanity") if isinstance(promotion.get("execution_sanity"), dict) else {}
+    by_trader = execution.get("by_trader") if isinstance(execution.get("by_trader"), dict) else {}
+    row = by_trader.get(trader_type) if isinstance(by_trader.get(trader_type), dict) else {}
+    if not row:
+        return {
+            "status": "missing",
+            "headline": "缺少 execution_sanity 按 trader 证据，当前不能确认执行层是否拖累收益。",
+        }
+    rejected_ratio = row.get("rejected_ratio")
+    headline = str(row.get("reason") or row.get("status") or "")
+    if _is_number(rejected_ratio):
+        headline = f"{headline}，rejected_ratio={float(rejected_ratio):.3f}"
+    return {
+        "status": str(row.get("status") or "missing"),
+        "reason": str(row.get("reason") or ""),
+        "rejected_ratio": rejected_ratio if _is_number(rejected_ratio) else None,
+        "headline": headline,
+    }
+
+
+def _build_risk_control_summary(formal_evidence_summary: dict[str, Any], trader_type: str) -> dict[str, Any]:
+    promotion = formal_evidence_summary.get("promotion_evidence") if isinstance(formal_evidence_summary.get("promotion_evidence"), dict) else {}
+    recommendation = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
+    blockers = [str(item) for item in (recommendation.get("blockers") or []) if str(item or "").strip()]
+    row = next(
+        (
+            item
+            for item in (promotion.get("by_trader") or [])
+            if isinstance(item, dict) and str(item.get("trader_type") or "") == trader_type
+        ),
+        {},
+    )
+    cand_minus_eq_ret = row.get("cand_minus_eq_ret") if isinstance(row, dict) else None
+    if blockers:
+        status = "fail"
+        headline = f"当前治理 blocker={','.join(blockers[:3])}"
+    elif _is_number(cand_minus_eq_ret) and float(cand_minus_eq_ret) < 0:
+        status = "warn"
+        headline = f"当前 candidate_vs_equal_weight 为负，delta={float(cand_minus_eq_ret):.4f}"
+    else:
+        status = "mixed"
+        headline = "当前未见明确风险治理 blocker，但正式赚钱证明仍不足。"
+    return {
+        "status": status,
+        "headline": headline,
+        "cand_minus_eq_ret": cand_minus_eq_ret if _is_number(cand_minus_eq_ret) else None,
+        "recommendation_decision": str(recommendation.get("decision") or ""),
+    }
+
+
+def _build_regime_slice_summary(regime_slice: dict[str, Any] | None, trader_type: str) -> dict[str, Any]:
+    rows = [
+        row
+        for row in ((regime_slice or {}).get("slice_rows") or [])
+        if isinstance(row, dict) and str(row.get("trader_type") or "") == trader_type
+    ]
+    if not rows:
+        return {
+            "status": "missing",
+            "headline": "缺少按市场环境切片证据，当前不能确认该 trader 是否只在特定盘面有效。",
+        }
+    preferred = [row for row in rows if str(row.get("horizon") or "") == "20d"] or [row for row in rows if str(row.get("horizon") or "") == "10d"] or rows
+    valid = [row for row in preferred if _is_number(row.get("ic_ir"))]
+    if not valid:
+        return {
+            "status": "mixed",
+            "headline": "已有 regime 切片，但缺少可读 ICIR 摘要。",
+        }
+    best = max(valid, key=lambda item: float(item.get("ic_ir") or 0.0))
+    worst = min(valid, key=lambda item: float(item.get("ic_ir") or 0.0))
+    spread = float(best.get("ic_ir") or 0.0) - float(worst.get("ic_ir") or 0.0)
+    status = "mixed" if spread >= 0.25 else "stable"
+    return {
+        "status": status,
+        "headline": f"best={best.get('slice_kind')}:{best.get('slice_value')} ic_ir={float(best.get('ic_ir')):.3f} | worst={worst.get('slice_kind')}:{worst.get('slice_value')} ic_ir={float(worst.get('ic_ir')):.3f}",
+        "best_slice": {
+            "slice_kind": str(best.get("slice_kind") or ""),
+            "slice_value": str(best.get("slice_value") or ""),
+            "ic_ir": float(best.get("ic_ir") or 0.0),
+            "rank_ic_mean": float(best.get("rank_ic_mean") or 0.0) if _is_number(best.get("rank_ic_mean")) else None,
+        },
+        "worst_slice": {
+            "slice_kind": str(worst.get("slice_kind") or ""),
+            "slice_value": str(worst.get("slice_value") or ""),
+            "ic_ir": float(worst.get("ic_ir") or 0.0),
+            "rank_ic_mean": float(worst.get("rank_ic_mean") or 0.0) if _is_number(worst.get("rank_ic_mean")) else None,
+        },
+    }
+
+
+def _build_claim_boundary(*, root_cause_code: str, formal_evidence_summary: dict[str, Any]) -> str:
+    promotion = formal_evidence_summary.get("promotion_evidence") if isinstance(formal_evidence_summary.get("promotion_evidence"), dict) else {}
+    recommendation = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
+    decision = str(recommendation.get("decision") or "")
+    if root_cause_code == "selection_quality_weak":
+        return "当前不能宣称 RL 已证明更赚钱；更像上游候选排序本身就在减弱。"
+    if root_cause_code == "execution_constraint_drag":
+        return "当前不能宣称 RL 无效；更像执行/资金约束把潜在优势漏掉了。"
+    if root_cause_code == "governance_or_risk_drag":
+        return "当前不能宣称 RL 已稳定可放行；治理或风险门禁仍在压制正式赚钱证明。"
+    if decision:
+        return f"当前正式建议仍为 {decision}，只能把本摘要当作下一步排查顺序，不是自动放行结论。"
+    return "当前正式赚钱证据仍不足，本摘要只用于帮助决定下一步先看哪里。"
+
+
+def _build_next_focus(*, root_cause_code: str, trader_type: str) -> str:
+    if root_cause_code == "selection_quality_weak":
+        return f"先回看 `{trader_type}` 的 ICIR / 因子治理，确认上游候选排序是否还有真实信息含量。"
+    if root_cause_code == "execution_constraint_drag":
+        return f"先回看 `{trader_type}` 的 execution_sanity 与资金约束，确认执行层是否把优势漏掉。"
+    if root_cause_code == "governance_or_risk_drag":
+        return f"先回看 `{trader_type}` 的 promotion blocker 与风险治理门禁，确认是不是治理层先卡住。"
+    if root_cause_code == "market_regime_mismatch":
+        return f"先回看 `{trader_type}` 的 regime 切片，确认是否只在特定盘面有效。"
+    return f"继续补 `{trader_type}` 的真实窗口与正式赚钱证据，再决定是否继续投入训练预算。"
+
+
+def _build_root_cause_priority(by_trader: dict[str, Any]) -> list[dict[str, Any]]:
+    weights = {
+        "selection_quality_weak": 0.0,
+        "execution_constraint_drag": 0.0,
+        "governance_or_risk_drag": 0.0,
+        "market_regime_mismatch": 0.0,
+        "evidence_still_incomplete": 0.0,
+    }
+    refs: dict[str, list[str]] = {key: [] for key in weights}
+    for trader_type, row in by_trader.items():
+        if not isinstance(row, dict):
+            continue
+        code = str(row.get("root_cause_code") or "evidence_still_incomplete")
+        if code not in weights:
+            continue
+        weights[code] += 1.0
+        refs[code].append(f"by_trader.{trader_type}")
+    total = sum(weights.values()) or 1.0
+    summaries = {
+        "selection_quality_weak": "更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。",
+        "execution_constraint_drag": "更多 trader 更像执行或现金约束在拖累正式收益。",
+        "governance_or_risk_drag": "更多 trader 当前被治理/风险门禁卡住，暂不能外推成正式优势。",
+        "market_regime_mismatch": "更多迹象指向市场环境切换后有效性不稳定。",
+        "evidence_still_incomplete": "当前仍有不少关键证据缺口，先补事实再下结论。",
+    }
+    ordered = sorted(weights.items(), key=lambda item: item[1], reverse=True)
+    out: list[dict[str, Any]] = []
+    for code, weight in ordered:
+        if weight <= 0:
+            continue
+        out.append(
+            {
+                "code": code,
+                "weight": round(float(weight) / float(total), 6),
+                "summary": summaries[code],
+                "evidence_refs": refs.get(code) or [],
+            }
+        )
+    if out:
+        rounded_total = sum(float(item["weight"]) for item in out)
+        diff = round(1.0 - rounded_total, 6)
+        if diff and out:
+            out[0]["weight"] = round(float(out[0]["weight"]) + diff, 6)
+    return out or [
+        {
+            "code": "evidence_still_incomplete",
+            "weight": 1.0,
+            "summary": summaries["evidence_still_incomplete"],
+            "evidence_refs": [],
+        }
+    ]
+
+
+def generate_rl_attribution(
+    *,
+    input_root: str | Path = DEFAULT_INPUT_ROOT,
+    output_root: str | Path = DEFAULT_OUTPUT_ROOT,
+    write: bool = False,
+) -> dict[str, Any]:
+    input_root_path = Path(input_root)
+    output_root_path = Path(output_root)
+    out_last = output_root_path / "rl_attribution_last.json"
+    out_hist_dir = output_root_path / "rl_attribution_history"
+
+    formal_evidence_summary, formal_input_sources = build_formal_evidence_summary(input_root=input_root_path)
+    stock_selection_quality = _try_read_json(input_root_path / "stock_selection_quality_last.json")
+    regime_slice = _try_read_json(input_root_path / "stock_selection_quality_regime_slice_last.json")
+    review_case_pack = _try_read_json(input_root_path / "review" / "review_case_pack_last.json")
+
+    missing_inputs = [
+        key
+        for key, exists in (
+            ("offline_eval", isinstance(formal_evidence_summary.get("offline_eval"), dict)),
+            ("promotion_evidence", isinstance(formal_evidence_summary.get("promotion_evidence"), dict)),
+            ("stock_selection_quality", isinstance(stock_selection_quality, dict)),
+        )
+        if not exists
+    ]
+
+    as_of_date = str(
+        (review_case_pack.get("case_meta") or {}).get("as_of_date")
+        if isinstance(review_case_pack, dict) and isinstance(review_case_pack.get("case_meta"), dict)
+        else ""
+    ) or str((stock_selection_quality or {}).get("as_of_date") or "") or str((regime_slice or {}).get("as_of_date") or "")
+    window_end = str((formal_evidence_summary.get("offline_eval") or {}).get("window_end") or as_of_date or "")
+
+    by_trader: dict[str, Any] = {}
+    for trader_type in _TRADERS:
+        selection_quality_summary = _build_selection_quality_summary(stock_selection_quality, trader_type)
+        execution_quality_summary = _build_execution_quality_summary(formal_evidence_summary, trader_type)
+        risk_control_summary = _build_risk_control_summary(formal_evidence_summary, trader_type)
+        regime_slice_summary = _build_regime_slice_summary(regime_slice, trader_type)
+        root_cause_code = _root_cause_code(
+            selection_status=str(selection_quality_summary.get("status") or ""),
+            execution_status=str(execution_quality_summary.get("status") or ""),
+            risk_status=str(risk_control_summary.get("status") or ""),
+            regime_status=str(regime_slice_summary.get("status") or ""),
+        )
+        by_trader[trader_type] = {
+            "trader_type": trader_type,
+            "selection_quality_summary": selection_quality_summary,
+            "execution_quality_summary": execution_quality_summary,
+            "risk_control_summary": risk_control_summary,
+            "regime_slice_summary": regime_slice_summary,
+            "root_cause_code": root_cause_code,
+            "current_claim_boundary": _build_claim_boundary(
+                root_cause_code=root_cause_code,
+                formal_evidence_summary=formal_evidence_summary,
+            ),
+            "recommended_next_focus": _build_next_focus(
+                root_cause_code=root_cause_code,
+                trader_type=trader_type,
+            ),
+        }
+
+    root_cause_priority = _build_root_cause_priority(by_trader)
+    top_cause = root_cause_priority[0]
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _utc_now_iso(),
+        "status": "ok" if not missing_inputs else "partial_missing_inputs",
+        "read_only": True,
+        "input_root": input_root_path.as_posix(),
+        "output_root": output_root_path.as_posix(),
+        "as_of_date": as_of_date,
+        "window_end": window_end,
+        "missing_inputs": missing_inputs,
+        "global_summary": {
+            "headline": str(top_cause.get("summary") or ""),
+            "claim_boundary": "该摘要只用于帮助定位 RL 当前最值得优先看的问题层，不替代正式 offline_eval / promotion_evidence 结论。",
+            "next_focus": "先按 root_cause_priority 的第一项回跳对应正式证据，再决定是补训练、补执行还是补治理。",
+        },
+        "root_cause_priority": root_cause_priority,
+        "regime_slice_summary": {
+            "status": "ok" if isinstance(regime_slice, dict) else "missing",
+            "summary": "按 trader 汇总市场环境切片，只回答‘哪个盘面更灵/更弱’，不重算正式赚钱指标。",
+        },
+        "formal_evidence_summary": formal_evidence_summary,
+        "by_trader": by_trader,
+        "upstream_references": {
+            "formal_evaluation": ["trading_plan_offline_eval", "promotion_evidence"],
+            "training_explainer": ["stock_selection_quality", "stock_selection_quality_regime_slice"],
+            "cognitive_review": ["review_case_pack"],
+        },
+        "evidence_paths": {
+            **formal_input_sources,
+            "stock_selection_quality": (input_root_path / "stock_selection_quality_last.json").as_posix() if isinstance(stock_selection_quality, dict) else None,
+            "stock_selection_quality_regime_slice": (input_root_path / "stock_selection_quality_regime_slice_last.json").as_posix() if isinstance(regime_slice, dict) else None,
+            "review_case_pack": (input_root_path / "review" / "review_case_pack_last.json").as_posix() if isinstance(review_case_pack, dict) else None,
+        },
+        "note": "该摘要只复用正式 SSOT 做归因导航，不重算收益/回撤/胜率/换手，不自动改参数、不自动晋级。",
+    }
+
+    if write:
+        _safe_write_json(out_last, payload)
+        stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        _safe_write_json(out_hist_dir / f"{as_of_date or 'unknown'}__{stamp}.json", payload)
+    return payload
+
+
+__all__ = ["DEFAULT_INPUT_ROOT", "DEFAULT_OUTPUT_ROOT", "generate_rl_attribution"]

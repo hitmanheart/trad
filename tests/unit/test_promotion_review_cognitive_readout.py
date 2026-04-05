@@ -13,6 +13,7 @@ from zui.pages.promotion_review_page import (
     _build_review_cognitive_display_blocks,
     _build_review_cognitive_summary,
     _load_cloud_review_snapshot,
+    _load_rl_attribution_snapshot,
     _load_review_case_pack_snapshot,
     _load_review_memory_snapshot,
     _load_strategy_quality_snapshot,
@@ -77,16 +78,43 @@ def test_promotion_review_loaders_prefer_matching_history_by_window_end(tmp_path
             "recommendations": ["先补 paper 验证"],
         },
     )
+    _write_json(
+        tmp_path / "runtime_data" / "rl_attribution_history" / f"{as_of}__demo.json",
+        {
+            "status": "ok",
+            "global_summary": {
+                "headline": "更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。",
+                "claim_boundary": "该摘要只用于帮助定位 RL 当前最值得优先看的问题层，不替代正式 offline_eval / promotion_evidence 结论。",
+                "next_focus": "先按 root_cause_priority 的第一项回跳对应正式证据，再决定是补训练、补执行还是补治理。",
+            },
+            "root_cause_priority": [
+                {
+                    "code": "selection_quality_weak",
+                    "weight": 0.5,
+                    "summary": "更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。",
+                    "evidence_refs": ["by_trader.stable", "by_trader.trend"],
+                }
+            ],
+            "by_trader": {
+                "stable": {
+                    "root_cause_code": "selection_quality_weak",
+                    "recommended_next_focus": "先回看 `stable` 的 ICIR / 因子治理。",
+                }
+            },
+        },
+    )
 
     case_pack = _load_review_case_pack_snapshot(as_of_date=as_of)
     memory = _load_review_memory_snapshot(as_of_date=as_of)
     quality = _load_strategy_quality_snapshot(as_of_date=as_of)
     cloud = _load_cloud_review_snapshot(as_of_date=as_of)
+    rl_attribution = _load_rl_attribution_snapshot(as_of_date=as_of)
     out = _build_review_cognitive_summary(
         review_case_pack=case_pack,
         review_memory=memory,
         strategy_quality=quality,
         cloud_review=cloud,
+        rl_attribution=rl_attribution,
     )
 
     assert out["case_id"] == f"{as_of}__real"
@@ -95,11 +123,13 @@ def test_promotion_review_loaders_prefer_matching_history_by_window_end(tmp_path
     assert out["source_lane_priority_order"] == ["real", "paper", "backfill", "replay"]
     assert out["cloud_guard_grade"] == "B"
     assert out["cloud_primary_cause_code"] == "edge_not_proven_by_offline_eval"
+    assert out["rl_attribution_headline"] == "更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
     assert out["local_hypothesis_codes"] == ["low_conviction_or_no_valid_order"]
     assert "review_case_pack_history" in str(out["review_case_pack_path"])
     assert "review_memory_history" in str(out["review_memory_path"])
     assert "strategy_quality_history" in str(out["strategy_quality_path"])
     assert "cloud_review_history" in str(out["cloud_review_path"])
+    assert "rl_attribution_history" in str(out["rl_attribution_path"])
 
 
 def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
@@ -113,6 +143,23 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
             "primary_focus_summary": "近期高频问题是有效订单不足，应优先看信号强度和候选质量。",
             "cloud_primary_cause_summary": "云端判断当前优势还没被正式证据证明。",
             "cloud_recommendations": ["先补 paper 验证"],
+            "rl_attribution_headline": "更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。",
+            "rl_attribution_claim_boundary": "该摘要只用于帮助定位 RL 当前最值得优先看的问题层，不替代正式 offline_eval / promotion_evidence 结论。",
+            "rl_attribution_next_focus": "先按 root_cause_priority 的第一项回跳对应正式证据，再决定是补训练、补执行还是补治理。",
+            "rl_attribution_root_cause_priority": [
+                {
+                    "code": "selection_quality_weak",
+                    "weight": 0.5,
+                    "summary": "更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。",
+                    "evidence_refs": ["by_trader.stable", "by_trader.trend"],
+                }
+            ],
+            "rl_attribution_by_trader": {
+                "stable": {
+                    "root_cause_code": "selection_quality_weak",
+                    "recommended_next_focus": "先回看 `stable` 的 ICIR / 因子治理。",
+                }
+            },
             "warnings": [
                 {
                     "summary": "计划层信号偏弱，说明当前更像观望而不是强行出手。",
@@ -127,6 +174,7 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
             "review_memory_path": "runtime_data/review/review_memory_last.json",
             "strategy_quality_path": "runtime_data/review/strategy_quality_last.json",
             "cloud_review_path": "runtime_data/review/cloud_review_last.json",
+            "rl_attribution_path": "runtime_data/rl_attribution_last.json",
         }
     )
 
@@ -141,9 +189,21 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
     assert display["warning_lines"] == [
         "  - 计划层信号偏弱，说明当前更像观望而不是强行出手。｜范围=market_environment=bear｜来源=正式真实(real)｜性质=正式优先｜命中=2｜最近=2026-03-07"
     ]
+    assert display["rl_attribution_header"] == "- RL 归因摘要（只读）："
+    assert display["rl_attribution_headline_line"] == "  - 当前判断：更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
+    assert display["rl_attribution_claim_boundary_line"] == "  - 结论边界：该摘要只用于帮助定位 RL 当前最值得优先看的问题层，不替代正式 offline_eval / promotion_evidence 结论。"
+    assert display["rl_attribution_next_focus_line"] == "  - 下一步：先按 root_cause_priority 的第一项回跳对应正式证据，再决定是补训练、补执行还是补治理。"
+    assert display["rl_attribution_priority_header"] == "- RL 根因优先级："
+    assert display["rl_attribution_priority_lines"] == [
+        "  - 上游选股质量偏弱｜权重=50%｜更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
+    ]
+    assert display["rl_attribution_trader_header"] == "- RL 按 trader 提示："
+    assert display["rl_attribution_trader_lines"] == [
+        "  - stable：上游选股质量偏弱｜下一步=先回看 `stable` 的 ICIR / 因子治理。"
+    ]
     assert (
         display["source_caption"]
-        == "来源：case=`runtime_data/review/review_case_pack_last.json`；memory=`runtime_data/review/review_memory_last.json`；quality=`runtime_data/review/strategy_quality_last.json`；cloud=`runtime_data/review/cloud_review_last.json`"
+        == "来源：case=`runtime_data/review/review_case_pack_last.json`；memory=`runtime_data/review/review_memory_last.json`；quality=`runtime_data/review/strategy_quality_last.json`；cloud=`runtime_data/review/cloud_review_last.json`；rl=`runtime_data/rl_attribution_last.json`"
     )
 
 
@@ -172,6 +232,7 @@ def test_build_review_cognitive_summary_and_display_keep_empty_state_clean() -> 
     assert out["review_memory_path"] == ""
     assert out["strategy_quality_path"] == ""
     assert out["cloud_review_path"] == ""
+    assert out["rl_attribution_path"] == ""
     assert display["case_summary_line"] == ""
     assert display["lane_priority_line"] == ""
     assert display["hypothesis_line"] == ""
@@ -181,6 +242,14 @@ def test_build_review_cognitive_summary_and_display_keep_empty_state_clean() -> 
     assert display["cloud_recommendation_lines"] == []
     assert display["warning_header"] == ""
     assert display["warning_lines"] == []
+    assert display["rl_attribution_header"] == ""
+    assert display["rl_attribution_headline_line"] == ""
+    assert display["rl_attribution_claim_boundary_line"] == ""
+    assert display["rl_attribution_next_focus_line"] == ""
+    assert display["rl_attribution_priority_header"] == ""
+    assert display["rl_attribution_priority_lines"] == []
+    assert display["rl_attribution_trader_header"] == ""
+    assert display["rl_attribution_trader_lines"] == []
     assert display["source_caption"] == ""
 
 

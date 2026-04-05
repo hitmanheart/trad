@@ -98,12 +98,31 @@ def _load_cloud_review_snapshot(*, as_of_date: str | None = None) -> dict[str, A
     )
 
 
+def _load_rl_attribution_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+    root = Path("runtime_data")
+    if as_of_date:
+        hist_dir = root / "rl_attribution_history"
+        candidates = sorted(hist_dir.glob(f"{str(as_of_date)}__*.json")) if hist_dir.exists() else []
+        if candidates:
+            latest = candidates[-1]
+            obj = _read_json(latest)
+            if isinstance(obj, dict):
+                obj["_snapshot_path"] = str(latest.as_posix())
+                return obj
+    path = root / "rl_attribution_last.json"
+    obj = _read_json(path)
+    if isinstance(obj, dict):
+        obj["_snapshot_path"] = str(path.as_posix())
+    return obj if isinstance(obj, dict) else None
+
+
 def _build_review_cognitive_summary(
     *,
     review_case_pack: dict[str, Any] | None,
     review_memory: dict[str, Any] | None,
     strategy_quality: dict[str, Any] | None,
     cloud_review: dict[str, Any] | None = None,
+    rl_attribution: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     case_meta = (
         review_case_pack.get("case_meta")
@@ -133,6 +152,11 @@ def _build_review_cognitive_summary(
     primary_cause = (
         cloud_review.get("primary_cause")
         if isinstance(cloud_review, dict) and isinstance(cloud_review.get("primary_cause"), dict)
+        else {}
+    )
+    rl_global_summary = (
+        rl_attribution.get("global_summary")
+        if isinstance(rl_attribution, dict) and isinstance(rl_attribution.get("global_summary"), dict)
         else {}
     )
     return {
@@ -172,10 +196,25 @@ def _build_review_cognitive_summary(
             if isinstance(cloud_review, dict)
             else []
         ),
+        "rl_attribution_status": str(rl_attribution.get("status") or "") if isinstance(rl_attribution, dict) else "",
+        "rl_attribution_headline": str(rl_global_summary.get("headline") or ""),
+        "rl_attribution_claim_boundary": str(rl_global_summary.get("claim_boundary") or ""),
+        "rl_attribution_next_focus": str(rl_global_summary.get("next_focus") or ""),
+        "rl_attribution_root_cause_priority": (
+            [item for item in list(rl_attribution.get("root_cause_priority") or [])[:3] if isinstance(item, dict)]
+            if isinstance(rl_attribution, dict)
+            else []
+        ),
+        "rl_attribution_by_trader": (
+            rl_attribution.get("by_trader")
+            if isinstance(rl_attribution, dict) and isinstance(rl_attribution.get("by_trader"), dict)
+            else {}
+        ),
         "review_case_pack_path": str(review_case_pack.get("_snapshot_path") or "") if isinstance(review_case_pack, dict) else "",
         "review_memory_path": str(review_memory.get("_snapshot_path") or "") if isinstance(review_memory, dict) else "",
         "strategy_quality_path": str(strategy_quality.get("_snapshot_path") or "") if isinstance(strategy_quality, dict) else "",
         "cloud_review_path": str(cloud_review.get("_snapshot_path") or "") if isinstance(cloud_review, dict) else "",
+        "rl_attribution_path": str(rl_attribution.get("_snapshot_path") or "") if isinstance(rl_attribution, dict) else "",
     }
 
 
@@ -210,6 +249,51 @@ def _build_cognitive_lane_priority_line(priority_order: list[str]) -> str:
     if not normalized:
         return ""
     return "- 经验优先级：正式真实(real) > 纸面验证(paper) > 历史回放(backfill/replay，研究候选)"
+
+
+def _humanize_rl_root_cause_code(code: str) -> str:
+    mapping = {
+        "selection_quality_weak": "上游选股质量偏弱",
+        "execution_constraint_drag": "执行/现金约束拖累",
+        "governance_or_risk_drag": "治理/风控门禁拖累",
+        "market_regime_mismatch": "市场环境失配",
+        "evidence_still_incomplete": "证据仍不完整",
+    }
+    return mapping.get(str(code or ""), str(code or "unknown"))
+
+
+def _build_rl_attribution_trader_lines(
+    *,
+    priority_items: list[dict[str, Any]],
+    by_trader: dict[str, Any],
+) -> list[str]:
+    ordered: list[str] = []
+    for item in priority_items[:2]:
+        refs = item.get("evidence_refs") if isinstance(item.get("evidence_refs"), list) else []
+        for ref in refs:
+            trader_type = str(ref).split(".")[-1].strip().lower()
+            if trader_type and trader_type in by_trader and trader_type not in ordered:
+                ordered.append(trader_type)
+            if len(ordered) >= 2:
+                break
+        if len(ordered) >= 2:
+            break
+    if not ordered:
+        ordered = [str(x) for x in list(by_trader.keys())[:2] if str(x).strip()]
+
+    lines: list[str] = []
+    for trader_type in ordered[:2]:
+        row = by_trader.get(trader_type) if isinstance(by_trader.get(trader_type), dict) else {}
+        if not row:
+            continue
+        root_cause_code = str(row.get("root_cause_code") or "")
+        next_focus = str(row.get("recommended_next_focus") or "").strip()
+        label = _humanize_rl_root_cause_code(root_cause_code)
+        line = f"  - {trader_type}：{label}"
+        if next_focus:
+            line += f"｜下一步={next_focus}"
+        lines.append(line)
+    return lines
 
 
 def _humanize_cloud_review_scene(scene: str) -> str:
@@ -260,6 +344,34 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         if isinstance(cognitive_summary.get("cloud_attribution_breakdown"), list)
         else []
     )
+    rl_headline = str(cognitive_summary.get("rl_attribution_headline") or "").strip()
+    rl_claim_boundary = str(cognitive_summary.get("rl_attribution_claim_boundary") or "").strip()
+    rl_next_focus = str(cognitive_summary.get("rl_attribution_next_focus") or "").strip()
+    rl_root_cause_priority = (
+        cognitive_summary.get("rl_attribution_root_cause_priority")
+        if isinstance(cognitive_summary.get("rl_attribution_root_cause_priority"), list)
+        else []
+    )
+    rl_by_trader = (
+        cognitive_summary.get("rl_attribution_by_trader")
+        if isinstance(cognitive_summary.get("rl_attribution_by_trader"), dict)
+        else {}
+    )
+    rl_priority_lines = []
+    for item in rl_root_cause_priority[:3]:
+        if not isinstance(item, dict):
+            continue
+        summary = str(item.get("summary") or "").strip()
+        code = str(item.get("code") or "").strip()
+        weight = item.get("weight")
+        weight_label = f"{float(weight) * 100:.0f}%" if isinstance(weight, (int, float)) else "-"
+        humanized = _humanize_rl_root_cause_code(code)
+        if summary or humanized:
+            rl_priority_lines.append(f"  - {humanized}｜权重={weight_label}｜{summary or code}")
+    rl_trader_lines = _build_rl_attribution_trader_lines(
+        priority_items=[item for item in rl_root_cause_priority if isinstance(item, dict)],
+        by_trader=rl_by_trader,
+    )
 
     blocks: dict[str, Any] = {
         "case_summary_line": "- 案卷摘要：" + "；".join(case_bits) if case_bits else "",
@@ -306,6 +418,16 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
             for item in warnings[:3]
             if isinstance(item, dict)
         ],
+        "rl_attribution_header": "- RL 归因摘要（只读）："
+        if rl_headline or rl_claim_boundary or rl_next_focus or rl_priority_lines or rl_trader_lines
+        else "",
+        "rl_attribution_headline_line": f"  - 当前判断：{rl_headline}" if rl_headline else "",
+        "rl_attribution_claim_boundary_line": f"  - 结论边界：{rl_claim_boundary}" if rl_claim_boundary else "",
+        "rl_attribution_next_focus_line": f"  - 下一步：{rl_next_focus}" if rl_next_focus else "",
+        "rl_attribution_priority_header": "- RL 根因优先级：" if rl_priority_lines else "",
+        "rl_attribution_priority_lines": rl_priority_lines,
+        "rl_attribution_trader_header": "- RL 按 trader 提示：" if rl_trader_lines else "",
+        "rl_attribution_trader_lines": rl_trader_lines,
         "source_caption": "",
     }
 
@@ -318,6 +440,8 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         path_bits.append(f"quality=`{str(cognitive_summary.get('strategy_quality_path') or '')}`")
     if str(cognitive_summary.get("cloud_review_path") or "").strip():
         path_bits.append(f"cloud=`{str(cognitive_summary.get('cloud_review_path') or '')}`")
+    if str(cognitive_summary.get("rl_attribution_path") or "").strip():
+        path_bits.append(f"rl=`{str(cognitive_summary.get('rl_attribution_path') or '')}`")
     if path_bits:
         blocks["source_caption"] = "来源：" + "；".join(path_bits)
     return blocks
@@ -805,18 +929,20 @@ class PromotionReviewPage(ZBasePage):
         review_memory = _load_review_memory_snapshot(as_of_date=review_as_of_date)
         strategy_quality = _load_strategy_quality_snapshot(as_of_date=review_as_of_date)
         cloud_review = _load_cloud_review_snapshot(as_of_date=review_as_of_date)
+        rl_attribution = _load_rl_attribution_snapshot(as_of_date=review_as_of_date)
         cognitive_summary = _build_review_cognitive_summary(
             review_case_pack=review_case_pack,
             review_memory=review_memory,
             strategy_quality=strategy_quality,
             cloud_review=cloud_review,
+            rl_attribution=rl_attribution,
         )
 
         st.subheader("🧠 复盘案卷与长期记忆（只读）")
         st.caption("这块用于集中回答：这次为什么没赚钱、是不是在重复犯同一种错、云端只读归因怎么看；只读展示，不自动改策略。")
-        if not review_case_pack and not review_memory and not strategy_quality and not cloud_review:
+        if not review_case_pack and not review_memory and not strategy_quality and not cloud_review and not rl_attribution:
             st.info("暂无复盘案卷/长期记忆摘要。")
-            st.caption("期望路径：`runtime_data/review/review_case_pack_last.json` / `review_memory_last.json` / `strategy_quality_last.json` / `cloud_review_last.json`")
+            st.caption("期望路径：`runtime_data/review/review_case_pack_last.json` / `review_memory_last.json` / `strategy_quality_last.json` / `cloud_review_last.json` / `runtime_data/rl_attribution_last.json`")
         else:
             cc1, cc2, cc3, cc4 = st.columns(4)
             with cc1:
@@ -853,6 +979,22 @@ class PromotionReviewPage(ZBasePage):
             if str(display_blocks.get("warning_header") or "").strip():
                 st.write(str(display_blocks.get("warning_header") or ""))
                 for line in display_blocks.get("warning_lines") or []:
+                    st.write(str(line))
+            if str(display_blocks.get("rl_attribution_header") or "").strip():
+                st.write(str(display_blocks.get("rl_attribution_header") or ""))
+            if str(display_blocks.get("rl_attribution_headline_line") or "").strip():
+                st.write(str(display_blocks.get("rl_attribution_headline_line") or ""))
+            if str(display_blocks.get("rl_attribution_claim_boundary_line") or "").strip():
+                st.write(str(display_blocks.get("rl_attribution_claim_boundary_line") or ""))
+            if str(display_blocks.get("rl_attribution_next_focus_line") or "").strip():
+                st.write(str(display_blocks.get("rl_attribution_next_focus_line") or ""))
+            if str(display_blocks.get("rl_attribution_priority_header") or "").strip():
+                st.write(str(display_blocks.get("rl_attribution_priority_header") or ""))
+                for line in display_blocks.get("rl_attribution_priority_lines") or []:
+                    st.write(str(line))
+            if str(display_blocks.get("rl_attribution_trader_header") or "").strip():
+                st.write(str(display_blocks.get("rl_attribution_trader_header") or ""))
+                for line in display_blocks.get("rl_attribution_trader_lines") or []:
                     st.write(str(line))
             if str(display_blocks.get("source_caption") or "").strip():
                 st.caption(str(display_blocks.get("source_caption") or ""))

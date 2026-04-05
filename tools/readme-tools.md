@@ -134,6 +134,8 @@
     - 用途：云端 AI 输入打包
   - `tools/diagnostics/materialize_cloud_review_result.py`
     - 用途：云端 AI 返回结果本地落盘
+  - `tools/diagnostics/build_rl_attribution.py`
+    - 用途：生成 RL 归因只读摘要，先回答更像上游选股、执行、治理还是市场环境在拖累结果
 
 ### 5.3 运维工具
 

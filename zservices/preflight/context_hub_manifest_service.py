@@ -231,6 +231,17 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "upstream_ssot": ["stock_selection_quality"],
     },
     {
+        "key": "rl_attribution",
+        "topic": "training",
+        "snapshot_path": Path("rl_attribution_last.json"),
+        "history_dir": Path("rl_attribution_history"),
+        "required": False,
+        "priority": 26,
+        "summary": "RL 归因摘要；先看当前更像上游选股、执行、治理还是市场环境在拖累赚钱结果。",
+        "tags": ["training", "rl", "attribution", "research"],
+        "upstream_ssot": ["rl_attribution", "trading_plan_offline_eval", "promotion_evidence", "stock_selection_quality"],
+    },
+    {
         "key": "stock_selection_quality_weekly_rollup",
         "topic": "training",
         "snapshot_path": Path("stock_selection_quality_weekly_rollup_last.json"),
@@ -589,6 +600,11 @@ _RECOMMENDED_COMMANDS: tuple[dict[str, str], ...] = (
         "name": "build_cognitive_asset_manifest",
         "purpose": "生成认知层固定资产清单。",
         "command": 'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_cognitive_asset_manifest.py"',
+    },
+    {
+        "name": "build_rl_attribution",
+        "purpose": "生成 RL 归因只读摘要。",
+        "command": 'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_attribution.py"',
     },
 )
 

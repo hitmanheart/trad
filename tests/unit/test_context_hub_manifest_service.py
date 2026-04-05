@@ -65,6 +65,10 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
         },
     )
     _write_json(
+        input_root / "rl_attribution_last.json",
+        {"as_of_date": "2026-04-03", "generated_at": "2026-04-03T12:35:00+00:00", "status": "ok"},
+    )
+    _write_json(
         input_root / "stock_selection_quality_weekly_rollup_last.json",
         {"as_of_date": "2026-04-03", "generated_at": "2026-04-03T13:00:00+00:00", "status": "ok"},
     )
@@ -113,13 +117,14 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
     policy_index = next(item for item in manifest["topic_indexes"] if item["topic"] == "policy")
     selector_index = next(item for item in manifest["topic_indexes"] if item["topic"] == "selector")
     data_quality_index = next(item for item in manifest["topic_indexes"] if item["topic"] == "data_quality")
-    assert training_index["available_asset_count"] == 5
+    assert training_index["available_asset_count"] == 6
     assert policy_index["available_asset_count"] == 1
     assert selector_index["available_asset_count"] == 1
     assert data_quality_index["available_asset_count"] == 1
     assert training_index["latest_asset_updated_at"]
     training_asset = next(item for item in manifest["assets"] if item["key"] == "training_history")
     quality_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selection_quality")
+    rl_attribution_asset = next(item for item in manifest["assets"] if item["key"] == "rl_attribution")
     weekly_rollup_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selection_quality_weekly_rollup")
     regime_slice_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selection_quality_regime_slice")
     factor_governance_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selection_factor_governance")
@@ -130,6 +135,7 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
     assert training_asset["updated_at"]
     assert training_asset["window_end"] == "2026-04-03"
     assert quality_asset["as_of_date"] == "2026-04-03"
+    assert rl_attribution_asset["as_of_date"] == "2026-04-03"
     assert quality_asset["history_dir"].endswith("runtime_data/stock_selection_quality_history")
     assert weekly_rollup_asset["as_of_date"] == "2026-04-03"
     assert regime_slice_asset["as_of_date"] == "2026-04-03"

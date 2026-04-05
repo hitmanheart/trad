@@ -211,6 +211,81 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         {"as_of_date": "2026-03-28", "status": "ok"},
     )
     _write_json(
+        input_root / "trading_plan_offline_eval_last.json",
+        {
+            "generated_at": "2026-03-28T03:00:00+00:00",
+            "window_end": "2026-03-28",
+            "summary": "training_post_eval offline summary",
+            "results": {
+                "stable__60": {
+                    "trader_type": "stable",
+                    "horizon": 60,
+                    "window_start": "2026-01-01",
+                    "window_end": "2026-03-28",
+                    "plan_coverage_ratio": 0.92,
+                    "candidate": {
+                        "metrics": {
+                            "success": True,
+                            "total_return": 0.11,
+                            "sharpe_ratio": 1.2,
+                            "max_drawdown": -0.08,
+                            "win_rate": 0.58,
+                            "profit_factor": 1.4,
+                            "trade_count": 9,
+                        }
+                    },
+                    "candidate_governed": {"metrics": {"success": False, "reason": "governed_missing"}},
+                    "baselines": {
+                        "equal_weight": {
+                            "metrics": {
+                                "success": True,
+                                "total_return": 0.05,
+                                "sharpe_ratio": 0.7,
+                                "max_drawdown": -0.10,
+                                "win_rate": 0.52,
+                                "profit_factor": 1.1,
+                                "trade_count": 9,
+                            }
+                        }
+                    },
+                }
+            },
+        },
+    )
+    _write_json(
+        input_root / "promotion_evidence_last.json",
+        {
+            "generated_at": "2026-03-28T03:05:00+00:00",
+            "summary": {"traders_total": 4, "traders_with_governed": 1, "avg_gov_minus_cand_ret": 0.01},
+            "recommendation": {
+                "status": "pending_review",
+                "decision": "continue_observe",
+                "reason": "needs_more_real_windows",
+                "blockers": ["real_windows_not_enough"],
+            },
+            "profitability_gate": {"status": "pass", "reason": "candidate_beats_equal_weight"},
+            "execution_sanity": {
+                "status": "warn",
+                "summary": {
+                    "orders_total": 10,
+                    "orders_rejected": 1,
+                    "cash_constrained_partial_fill": 0,
+                    "top_rejection_reason_categories": [{"key": "cash", "count": 1}],
+                },
+            },
+            "rows": [
+                {
+                    "trader_type": "stable",
+                    "horizon_used": 60,
+                    "cand_ret": 0.11,
+                    "eq_ret": 0.05,
+                    "cand_minus_eq_ret": 0.06,
+                    "reason": "candidate_beats_equal_weight",
+                }
+            ],
+        },
+    )
+    _write_json(
         prompt_path,
         {
             "schema_version": "cloud_review_prompt_v1",
@@ -241,6 +316,12 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert payload["scene_artifacts"]["rl_high_budget_training_last"]["tool"] == "run_rl_training"
     assert payload["model_context"]["latest_training_by_trader"][0]["trader_type"] == "stable"
     assert payload["scene_input_sources"]["training_history"].endswith("runtime_data/training_history.json")
+    assert payload["formal_input_sources"]["trading_plan_offline_eval"].endswith("runtime_data/trading_plan_offline_eval_last.json")
+    assert payload["formal_input_sources"]["promotion_evidence"].endswith("runtime_data/promotion_evidence_last.json")
+    assert payload["formal_evidence_summary"]["offline_eval"]["by_trader"]["stable"]["candidate"]["total_return"] == 0.11
+    assert payload["formal_evidence_summary"]["promotion_evidence"]["recommendation"]["decision"] == "continue_observe"
+    assert "formal_evidence_summary" in payload["prompt_bundle"]["user_prompt"]
+    assert "scene_specific_checks" in payload["prompt_bundle"]["user_prompt"]
 
 
 def test_generate_cloud_review_payload_supports_paper_trading_window_scene(tmp_path: Path) -> None:
