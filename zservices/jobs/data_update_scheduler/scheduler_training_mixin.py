@@ -162,6 +162,14 @@ class DataUpdateSchedulerTrainingMixin:
 
         return _impl(self, task=task, trace_id=trace_id)
 
+    def _execute_max_position_size_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_max_position_size_offline_compare.py (avoid drift)."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_max_position_size_offline_compare import (
+            _execute_max_position_size_offline_compare as _impl,
+        )
+
+        return _impl(self, task=task, trace_id=trace_id)
+
     def _execute_exit_policy_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
         """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_exit_policy_offline_compare.py (avoid drift)."""
         from .scheduler_training_mixin_modules.scheduler_training_mixin_exit_policy_offline_compare import (

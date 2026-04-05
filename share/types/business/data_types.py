@@ -449,6 +449,7 @@ class DataUpdateTaskType(Enum):
     TRADE_GATE_OFFLINE_COMPARE = "trade_gate_offline_compare"  # TradeGate 离线对照证据生成
     TEAM_GATE_LONG_WINDOW_COMPARE = "team_gate_long_window_compare"  # Team Gate 长窗 apply/off 对照证据生成
     POSITION_SIZING_MODE_OFFLINE_COMPARE = "position_sizing_mode_offline_compare"  # PositionSizing 模式离线对照证据生成
+    MAX_POSITION_SIZE_OFFLINE_COMPARE = "max_position_size_offline_compare"  # 单票仓位上限多档离线对照证据生成
     EXIT_POLICY_OFFLINE_COMPARE = "exit_policy_offline_compare"  # ExitPolicy 离线对照证据生成
     PHASE0_OFFLINE_COMPARE = "phase0_offline_compare"  # Phase0 离线对照证据生成
     TRADING_POLICY_TUNING_BATCH = "trading_policy_tuning_batch"  # TradingPolicy 调参批量证据生成

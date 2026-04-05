@@ -1,11 +1,13 @@
 # QUANT 系统（A股 long-only）
 
 - 快速入口（新窗口 / 新 AI 先看这些）
+  - 工具总目录入口：`tools/readme-tools.md`
   - 项目总契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - 密钥治理契约：`docs/architecture/SECRET_GOVERNANCE.md`
   - 密钥登记清单：`docs/architecture/SECRET_INVENTORY.md`
   - 配置治理设计：`docs/architecture/CONFIG_GOVERNANCE.md`
   - 配置缓存治理：`docs/architecture/CONFIG_CACHE_GOVERNANCE.md`
+  - 仓位治理总图：`docs/architecture/POSITION_GOVERNANCE.md`
   - 交易计划配置治理：`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
   - 交易计划配置速查卡：`docs/howto/trading_plan_config_quick_card.md`
   - 交易计划配置变更清单：`docs/howto/trading_plan_config_change_checklist.md`

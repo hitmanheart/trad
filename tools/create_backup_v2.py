@@ -3,6 +3,7 @@
 以 Git 跟踪文件为 SSOT，生成代码/配置备份包并可按需附带关键模型。
 Usage:
     python create_backup_v2.py --mode code --auto
+    python create_backup_v2.py --mode code --auto --include-key-models
 """
 
 from __future__ import annotations
@@ -31,9 +32,10 @@ class ProjectBackupV2:
         self.backup_dir = self.project_root / "backups"
         self.backup_dir.mkdir(exist_ok=True)
         self.mode = "code"  # 仅保留 code 模式
-        # Optional: include untracked .env for local restore convenience.
-        # Intentionally opt-in because it may contain secrets.
-        self.include_dotenv = bool(include_dotenv)
+        # 当前正式口径：
+        # - `include_key_models=True` 时，自动连带包含 `.env`
+        # - `include_dotenv` 保留为兼容旧参数，不再建议单独使用
+        self.include_dotenv = bool(include_dotenv or include_key_models)
         self.include_key_models = bool(include_key_models)
         self.skipped_deleted_tracked_files: list[str] = []
 
@@ -466,6 +468,8 @@ class ProjectBackupV2:
         )
         if self.include_key_models:
             print("- 本次已附带关键模型：正式冠军 RL + 当前 market_env + 当前 sector_env + 当前正式 LGBM 选股模型")
+        if self.include_dotenv:
+            print("- 本次已附带本地 .env：恢复时可按需直接使用，但请注意其中可能包含敏感密钥")
 
 
 def main() -> None:
@@ -480,12 +484,12 @@ def main() -> None:
     parser.add_argument(
         "--include-dotenv",
         action="store_true",
-        help="可选：将未跟踪的 .env 一并打包（可能包含敏感信息；仅建议本地私有备份）",
+        help=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--include-key-models",
         action="store_true",
-        help="可选：额外打包当前正式冠军 RL 模型，以及当前 market_env / sector_env / 正式 LGBM 选股关键产物",
+        help="可选：额外打包当前正式冠军 RL 模型，以及当前 market_env / sector_env / 正式 LGBM 选股关键产物；同时自动包含本地 .env",
     )
     args = parser.parse_args()
 
@@ -505,16 +509,16 @@ def main() -> None:
     )
 
     if not args.auto:
-        if args.include_dotenv:
+        if args.include_key_models:
             answer = input(
-                "⚠️ include-dotenv 会将 .env 打包进备份（可能包含密钥）。确认继续? [y/N]: "
+                "⚠️ include-key-models 会连带将关键模型与 .env 打包进备份（可能包含密钥）。确认继续? [y/N]: "
             ).strip().lower()
             if answer != "y":
                 print("备份已取消")
                 return
-        if args.include_key_models:
+        elif args.include_dotenv:
             answer = input(
-                "⚠️ include-key-models 会把当前关键训练模型一并打包。确认继续? [y/N]: "
+                "⚠️ include-dotenv 是兼容旧参数；当前正式推荐改用 --include-key-models。继续仅打包 .env? [y/N]: "
             ).strip().lower()
             if answer != "y":
                 print("备份已取消")

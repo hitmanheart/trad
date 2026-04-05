@@ -372,6 +372,47 @@ def test_task_request_inbox_accepts_position_sizing_mode_offline_compare(tmp_pat
 
 
 
+def test_task_request_inbox_accepts_max_position_size_offline_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path('runtime_data') / 'task_requests')
+
+    req = submit_task_request(
+        request_type='max_position_size_offline_compare',
+        payload={
+            'window_ends_file': 'runtime_data/window_ends_position_sizing_52.txt',
+            'eval_horizon_trading_days': 60,
+            'position_sizes': ['0.10', '0.15', '0.20', '0.25', '0.30'],
+            'position_sizing_mode_requested': 'auto',
+            'apply_mode': 'enforce',
+            'resume': True,
+            'continue_on_error': True,
+        },
+        source='test',
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0)
+
+    assert summary['accepted'] == 1
+    assert len(scheduler.created) == 1
+
+    task_type, priority, md = scheduler.created[0]
+    assert task_type == DataUpdateTaskType.MAX_POSITION_SIZE_OFFLINE_COMPARE
+    assert priority == TaskPriority.LOW
+    assert md.get('window_ends_file') == 'runtime_data/window_ends_position_sizing_52.txt'
+    assert md.get('eval_horizon_trading_days') == 60
+    assert md.get('position_sizes') == ['0.10', '0.15', '0.20', '0.25', '0.30']
+    assert md.get('position_sizing_mode_requested') == 'auto'
+    assert md.get('resume') is True
+    assert md.get('continue_on_error') is True
+
+    receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
+    assert receipt and receipt.get('status') == 'accepted'
+    assert receipt.get('created_task_ids') == ['task_1']
+
+
 def test_task_request_inbox_accepts_exit_policy_offline_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 

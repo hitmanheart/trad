@@ -1,0 +1,373 @@
+# 文件路径：docs/architecture/POSITION_GOVERNANCE.md
+# 文件名：POSITION_GOVERNANCE.md
+# 文件职责：定义项目当前正式仓位控制机制、参数分层、已知缺口与离线对照方法，避免把训练参数、风险护栏、账户预算与执行约束混为一谈。
+
+# 仓位治理总图（Position Governance）
+
+## 结论小结
+
+- 目标：把项目里“今天到底是谁在管仓位”讲清楚，避免以后讨论“该不该提仓位”时，各自拿一层参数当全部真相。
+- 为什么要做：仓位是最直接影响赚钱弹性和回撤速度的控制杆；如果把训练环境参数、风险硬闸、账户预算、执行层限制混着看，最容易出现“该重仓时不敢上、该保守时反而过重”的后果。
+- 做完如何判断有没有用：以后任何人只看本文件，就应能回答 3 个问题——正式单票基线是谁、账户级预算是谁、最终订单为什么比原始目标更小。
+
+- 当前正式结论：
+  - `trading_plan_generation.max_position_size=0.1` 确实是当前 canonical 计划生成的**单票基线**。
+  - 但它**不是唯一**决定最终仓位的规则；正式主链至少还叠加了：
+    - 总暴露控制；
+    - PositionSizing 缩放；
+    - 风险硬闸；
+    - 席位/账户预算；
+    - 订单执行可行性。
+  - `config.risk_management.max_position_size=0.4` 属于**风险管理基线**，不等于“今天单票就能买到 40%”。
+  - `zservices/training/*::_DEFAULT_SEAT_SYMBOL_COUNT=8` 属于**RL 训练环境参数**，不等于“正式交易今天一定持有 8 只票”。
+  - `zcore/algorithms/constraint_handler.py` 的 `30% / 前5大 50%` 当前不能直接视为正式交易计划主链约束。
+
+## 1）当前结构 → 目标结构
+
+- 当前结构
+  - `TradingPlanGenerationConfig`
+    - 负责计划生成基线：单票上限、总暴露目标、订单数上限等。
+  - `effective_limits`
+    - 负责把“计划基线”转成“当天有效总暴露/有效订单数”。
+  - `position_sizing`
+    - 负责波动率 cap 与 `kelly_cap_only / bayes_kelly` 缩放。
+  - `RiskManager`
+    - 负责基于回撤/日亏/连亏的风险硬闸。
+  - `seat_state_snapshot / approved_buying_power`
+    - 负责账户/席位级新增买入力约束。
+  - `order_builder`
+    - 负责现金、手数、手续费、价格缺失等执行层约束。
+
+- 目标结构
+  - 对外只保留一份“正式仓位治理地图”。
+  - 任何参数调整前，都先判断它属于：
+    - 计划生成基线；
+    - 风险管理；
+    - 账户预算；
+    - 训练环境；
+    - 执行层。
+  - 默认导出链路应能稳定把 `seat_state_snapshot` 前置喂给 trader，而不是只在读板/回放里存在。
+
+- 迁移动线
+  - 第一步：先用本文档固定当前真实边界。
+  - 第二步：补齐默认正式链路的 `seat_state_snapshot` 前置注入。
+  - 第三步：再做多档位仓位对照实验。
+  - 第四步：最后才决定是否提高单票上限。
+
+## 2）正式仓位控制链（按先后层级）
+
+### A. 计划生成基线层
+
+- 入口：
+  - `config/config.json::trading_plan_generation.*`
+  - `zservices/trading/trading_plan_generation_service.py::TradingPlanGenerationConfig`
+- 当前关键值：
+  - `max_position_size=0.1`
+  - `target_gross_exposure=1.0`
+  - `exposure_cap=0.9`
+  - `max_orders_per_trader=3`
+  - `max_orders_per_trader_cap=15`
+- 人话：
+  - 这层回答的是“默认想买到多重、总共想上多少仓、基础上允许几笔单”，是第一层，不是最后一层。
+
+### B. 当天有效总暴露层
+
+- 入口：
+  - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_effective_limits.py`
+- 当前口径：
+  - 当天有效总暴露不是固定 100%；
+  - 会被以下因素共同约束：
+    - `target_gross_exposure`
+    - `exposure_cap`
+    - `market_env_cap_factor`
+    - `TradingPolicy` 推导出的 `target_cash_ratio`
+- 人话：
+  - 就算计划基线写着“目标满仓”，当天盘面差、策略建议多留现金时，实际总仓位也会被压低。
+
+### C. 团队/默认计划分配层
+
+- 入口：
+  - `zservices/trading/trading_plan_generation_service.py::_redistribute_target_positions`
+  - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py`
+- 当前口径：
+  - 团队融合后，会把目标总暴露再分配到具体股票；
+  - 分配时仍受 `max_position_size` 单票上限约束。
+- 人话：
+  - 这层回答的是“总共想投出去的钱，最后怎么分到每只票”。
+
+### D. PositionSizing 缩放层
+
+- 入口：
+  - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py`
+- 当前口径：
+  - `config/config.json::trading_plan_generation.position_sizing.mode_requested=auto`
+  - `auto` 会根据证据决定走：
+    - `kelly_cap_only`
+    - `bayes_kelly`
+  - 若校准/后验证据不够，会显式降级到更保守路径。
+  - 当前并不只是“0.7~1.0 shrink”：
+    - 可能因波动率 cap 收缩；
+    - 可能因 bucket/posterior 再收缩；
+    - 极强后验下也允许受控小幅放大。
+- 人话：
+  - 这层回答的是“同样 10% 基线，这只票今天到底该买满、少买一点，还是极少数情况下可以略微多买一点”。
+
+### E. 风险硬闸层
+
+- 入口：
+  - `strategies/risk/risk_manager.py::RiskManager.get_hard_risk_limits`
+- 当前口径：
+  - 读取 `config.risk_management.*`
+  - 重点字段包括：
+    - `max_peak_drawdown`
+    - `max_daily_drawdown`
+    - `max_daily_loss`
+    - `max_position_size`
+    - `max_consecutive_losses`
+  - 输出：
+    - `status`
+    - `effective_position_limit`
+    - `risk_score`
+  - 严重时直接 `risk_blocked`，并把 `effective_position_limit=0.0`
+- 人话：
+  - 这层不是“平时默认买 40%”，而是“当回撤/亏损危险时，把你今天还能加多少仓直接压下来，甚至归零”。
+
+### F. 席位/账户预算层
+
+- 入口：
+  - `zservices/trading/team_account_exposure_service.py`
+  - `zservices/trading/team_seat_budget_snapshot_service.py`
+  - `strategies/ai_traders/trader_runtime_support.py::apply_buy_side_seat_state`
+- 当前口径：
+  - 系统已经支持：
+    - `approved_buying_power`
+    - `deployable_cash`
+    - `reserved_cash`
+    - `committed_capital`
+    - `constraints_applied`
+  - trader 在收到 `plan_inputs.default.portfolio_context.seat_state_snapshot` 后，会把买入动作改成：
+    - `blocked`
+    - `limited_buy`
+    - `active_buy`
+- 关键现状：
+  - `team_seat_budget` 当前本身仍是 `preview` / `facts-only`；
+  - 默认导出链路还需要继续确认并补强“生成信号前就稳定喂入 `seat_state_snapshot`”。
+- 人话：
+  - 这层回答的是“这个席位今天到底还有没有新增子弹、就算看好也最多还能加多少”。
+
+### G. 执行可行性层
+
+- 入口：
+  - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py`
+  - `backtest/engine/real_daily_backtest.py`
+- 当前口径：
+  - 订单层还会继续检查：
+    - 现金是否够；
+    - 手续费后是否够；
+    - A 股一手约束；
+    - 价格是否存在；
+    - 可交易性快照是否齐全。
+- 人话：
+  - 就算上游目标仓位算出来了，最后能不能真的落成订单，还要过这一层。
+
+## 3）哪些值容易被误读
+
+- `trading_plan_generation.max_position_size=0.1`
+  - 正确理解：正式计划生成单票基线。
+  - 常见误读：它就是今天唯一单票上限。
+
+- `risk_management.max_position_size=0.4`
+  - 正确理解：风险层基准阈值，用于算 `effective_position_limit`。
+  - 常见误读：今天系统默认允许单票买到 40%。
+
+- `_DEFAULT_SEAT_SYMBOL_COUNT=8`
+  - 正确理解：RL 训练环境观测槽位参数。
+  - 常见误读：正式计划必须持有 8 只票。
+
+- `constraint_handler.py` 中的 `0.30 / 0.50`
+  - 正确理解：历史/其他链路的约束处理器口径。
+  - 常见误读：当前正式交易计划主链已经按它直接控仓。
+
+## 4）当前确认存在的缺口
+
+- 缺口 1：仓位概念多层并存，容易误判
+  - 后果：讨论“该不该提仓位”时，大家可能分别在说不同层。
+
+- 缺口 2：账户级预算约束能力已经有，但默认正式链路是否稳定吃满，仍需继续收口
+  - 后果：你以为系统已经有“账户级防冲动重仓”，实际某些默认路径里可能还没完全前置生效。
+
+- 缺口 3：live 主链里缺少一个清晰、单独命名的“集中度护栏总开关”
+  - 后果：后续若直接提高单票上限，回撤和拥挤风险可能先于收益改善。
+
+## 5）当前不建议直接做的事
+
+- 不建议直接把 `max_position_size` 从 `0.10` 一步提到 `0.20~0.30`
+  - 原因：预算层和集中度层还没有完全收口成“谁都一眼看得懂”的正式口径。
+
+- 不建议把训练参数当 live 风控参数
+  - 原因：训练时“看 8 只票”不等于实盘就该持有 8 只票。
+
+- 不建议把历史约束文件直接当正式主链依据
+  - 原因：会把历史设计、实验约束、当前生产语义混在一起。
+
+## 6）推荐改进方案
+
+### 推荐方案（最省心）
+
+- 先做 2 件事：
+  - 补齐默认正式导出链路的 `seat_state_snapshot` 前置注入；
+  - 再做 `0.10 / 0.15 / 0.20 / 0.25` 四档离线对照。
+- 好处：
+  - 先把护栏接好，再讨论提仓位，长期更省心。
+- 代价：
+  - 需要先做一点治理收口，不能今天拍脑袋就改大仓位。
+
+### 备选方案（更强但更复杂）
+
+- 做统一 `Position Governance` 总控层，把以下概念全部显式 SSOT 化：
+  - 单票上限；
+  - 总暴露；
+  - 同票拥挤；
+  - 行业/题材拥挤；
+  - 前 N 大集中度；
+  - 席位新增买入力。
+- 好处：
+  - 后续任何仓位治理都更透明。
+- 代价：
+  - 实施成本更高，不适合现在立刻大改。
+
+## 7）四档离线对照怎么做
+
+- 当前正式推荐：**不是先做真钱，不是先做纸面交易，而是先做“同一份计划输入、同一份本地数据、同一份回测引擎”的离线对照。**
+
+### 7.1 这是不是纸面交易
+
+- 不是把“未来真钱结果”直接拿来试。
+- 更准确说法：
+  - 它是**基于已落盘 trading plan SSOT 的离线回放/离线评估**；
+  - 执行口径用的是 `backtest/engine/real_daily_backtest.py`；
+  - 语义是 **T+1 开盘执行**，不是随手写个玩具模拟器。
+- 人话：
+  - 这更像“用正式回测口径回放过去一段时间，如果当时把仓位改大/改小，结果会怎样”。
+
+### 7.2 项目里有没有成熟回测机制
+
+- 有，而且当前已经收口到统一评估主链：
+  - 执行口径：`backtest/engine/real_daily_backtest.py`
+  - 统一入口：`strategies/ai_traders/unified_training_evaluator.py`
+  - 交易计划离线评估：`zservices/trading/trading_plan_offline_evaluation_service.py`
+  - 仓位模式对照：`zservices/trading/position_sizing_mode_offline_compare_service.py`
+- 人话：
+  - 不是“顺手写个脚本跑一下”，而是已经有正式入口、正式产物路径、正式回放语义。
+
+### 7.3 四档 `0.10 / 0.15 / 0.20 / 0.25` 怎么做
+
+- 当前项目已有正式模式对照工具，原本用于 `kelly_cap_only vs bayes_kelly`：
+  - `tools/submit_position_sizing_mode_offline_compare_request.py`
+  - `zservices/trading/position_sizing_mode_offline_compare_service.py`
+- 若要做“单票上限四档位”对照，推荐沿用同一套路，不新造第二套脚本：
+  - 固定同一批 `window_end`
+  - 固定同一批 snapshot
+  - 固定同一回测 horizon（默认 `60` 交易日）
+  - 只改变 `TradingPlanGenerationConfig.max_position_size`
+- 推荐档位：
+  - `0.10`
+  - `0.15`
+  - `0.20`
+  - `0.25`
+- 推荐观察指标：
+  - `total_return`
+  - `max_drawdown`
+  - `sharpe_ratio`
+  - `trade_count`
+  - `turnover_cost_ratio`
+  - `plan_coverage_ratio`
+  - `same_symbol / industry / theme crowding`
+- 人话：
+  - 不是问“仓位大一点会不会更爽”，而是看“多赚的收益，值不值得换来更大的回撤和更高的折腾成本”。
+
+### 7.4 回测时间范围和股票范围有没有规划
+
+- 当前项目里已经有可复用窗口文件：
+  - `runtime_data/window_ends_position_sizing_last12.txt`
+  - `runtime_data/window_ends_position_sizing_52.txt`
+- 建议分两层：
+  - **第一层（快验）**：最近 `12` 个 `window_end`
+  - **第二层（稳验）**：最近 `52` 个 `window_end`
+- 股票范围建议：
+  - 不手工另选股票；
+  - 直接复用每个 `window_end` 当时已落盘的：
+    - `runtime_data/stock_selection_history/{window_end}_stock_selection_by_trader.json`
+    - `reports/trader_plans/*`
+- 人话：
+  - 这样最公平，因为比较的是“同一天本来系统就想交易的那批票”，而不是事后挑一组更漂亮的股票。
+
+### 7.5 这种回测耗时长吗
+
+- 取决于你跑几层：
+  - 单窗口：通常可接受；
+  - 12 窗口 × 4 档位：中等耗时；
+  - 52 窗口 × 4 档位：会明显更久。
+- 耗时主要来自：
+  - 生成多套计划；
+  - 做多窗口 offline_eval；
+  - 读取本地行情与交易日历；
+  - 输出 history / batch 报告。
+
+### 7.6 有没有低风险加速方案
+
+- 有，推荐按下面顺序跑：
+
+- **加速方案 1：先跑 12 窗口，再决定要不要上 52**
+  - 收益：先拿方向性结论，避免一开始就烧很久。
+
+- **加速方案 2：固定 `scheduler_iofast` 容器**
+  - 收益：重 I/O 更稳，和当前项目长跑口径一致。
+
+- **加速方案 3：开启 `resume`**
+  - 现成支持：
+    - `--resume`
+    - `--continue-on-error`
+  - 收益：
+    - 断点续跑；
+    - 某个窗口报错也不影响整批作业；
+    - 相同参数会按 fingerprint 跳过已完成窗口。
+
+- **加速方案 4：复用 offline_eval cache**
+  - 现成目录：
+    - `runtime_data/position_sizing_mode_offline_compare_off_eval_cache`
+  - 收益：
+    - 相同输入不重复做同一份离线评估。
+
+- **加速方案 5：第一轮先不开 52 窗口，不上更多花哨维度**
+  - 第一轮只比较：
+    - 单票上限档位
+    - 固定 `apply_mode=enforce`
+    - 固定 horizon=`60`
+    - 固定已有 snapshot/window_end
+  - 收益：
+    - 先拿到“方向正确还是错误”的结论，不把实验空间做爆。
+
+## 8）建议的实施顺序
+
+- 第 1 步：先补默认正式链路的 `seat_state_snapshot` 前置注入方案。
+- 第 2 步：用最近 `12` 个 `window_end` 跑四档对照。
+- 第 3 步：若 `0.15 / 0.20` 在收益、回撤、换手上同时更优，再扩大到 `52` 窗口复核。
+- 第 4 步：若长窗口仍稳定更优，再考虑把正式基线从 `0.10` 上调到更高档位。
+
+## 9）验收口径
+
+- 文档验收：
+  - 新人读完本文档，能回答“单票基线是谁、风险硬闸是谁、账户预算是谁、训练参数是谁”。
+
+- 评估验收：
+  - 四档结果必须给出：
+    - 回测窗口；
+    - 扣费后收益；
+    - 最大回撤；
+    - 交易次数；
+    - 换手/成本；
+    - 拥挤/预算变化。
+
+- 决策验收：
+  - 只有当更高仓位档位在多窗口下仍体现“收益改善 > 回撤与折腾成本恶化”时，才考虑正式提仓位。

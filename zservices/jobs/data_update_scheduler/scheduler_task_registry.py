@@ -100,6 +100,9 @@ class SchedulerTaskRegistry:
         handlers[DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE] = self._make_business_handler(
             host._execute_position_sizing_mode_offline_compare
         )
+        handlers[DataUpdateTaskType.MAX_POSITION_SIZE_OFFLINE_COMPARE] = self._make_business_handler(
+            host._execute_max_position_size_offline_compare
+        )
         handlers[DataUpdateTaskType.EXIT_POLICY_OFFLINE_COMPARE] = self._make_business_handler(
             host._execute_exit_policy_offline_compare
         )

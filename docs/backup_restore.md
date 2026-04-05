@@ -13,11 +13,15 @@ docker compose exec -T app sh -lc "cd /app && python tools/create_backup_v2.py -
 ~~~
 
 - 产物路径：backups/trad_code_YYYYMMDD_HHMMSS.zip
-- 可选（仅建议本地私有备份）：将未跟踪的 .env 一并打包
+- 可选（仅建议本地私有备份）：将关键模型与 `.env` 一并打包
 
 ~~~bash
-docker compose exec -T app sh -lc "cd /app && python tools/create_backup_v2.py --mode code --include-dotenv"
+docker compose exec -T app sh -lc "cd /app && python tools/create_backup_v2.py --mode code --include-key-models"
 ~~~
+
+- 当前正式口径：
+  - `--include-key-models` 会自动包含 `.env`
+  - 不再需要额外再传 `--include-dotenv`
 
 ## 恢复（示例流程）
 

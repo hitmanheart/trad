@@ -130,6 +130,11 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
         "use_full_market": False,
         "description": "PositionSizing 模式离线对照证据生成（facts-only）",
     },
+    DataUpdateTaskType.MAX_POSITION_SIZE_OFFLINE_COMPARE: {
+        "data_type": "governance",
+        "use_full_market": False,
+        "description": "单票仓位上限多档离线对照证据生成（facts-only）",
+    },
     DataUpdateTaskType.EXIT_POLICY_OFFLINE_COMPARE: {
         "data_type": "governance",
         "use_full_market": False,

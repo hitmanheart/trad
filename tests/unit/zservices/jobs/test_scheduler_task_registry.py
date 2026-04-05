@@ -92,6 +92,9 @@ class _Host:
     def _execute_position_sizing_mode_offline_compare(self, task, trace_id):
         return True
 
+    def _execute_max_position_size_offline_compare(self, task, trace_id):
+        return True
+
     def _execute_exit_policy_offline_compare(self, task, trace_id):
         return True
 

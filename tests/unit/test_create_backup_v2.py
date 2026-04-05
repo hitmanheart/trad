@@ -107,6 +107,7 @@ def test_collect_key_model_files_reads_current_incumbents_and_env_models(tmp_pat
 def test_create_backup_can_optionally_include_key_models(tmp_path: Path, monkeypatch) -> None:
     tracked = tmp_path / "README.md"
     tracked.write_text("demo\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("SECRET_TOKEN=demo\n", encoding="utf-8")
 
     _write_json(
         tmp_path / "runtime_data/trader_rl_incumbent_registry.json",
@@ -155,13 +156,21 @@ def test_create_backup_can_optionally_include_key_models(tmp_path: Path, monkeyp
         manifest = json.loads(archive.read("BACKUP_MANIFEST.json").decode("utf-8"))
 
     assert "README.md" in names
+    assert ".env" in names
     assert "models/models/trader_rl_opportunistic_demo.zip" in names
     assert "models/metadata/trader_rl_opportunistic_demo.json" in names
     assert "runtime_data/training_runs/rl_opportunistic_demo/manifest.json" in names
     assert "models/stock_selection_lgbm_ranker/stable__demo.pkl" in names
     assert "runtime_data/stock_selection_lgbm_ranker/2026-03-22_lgbm_ranker_manifest__demo.json" in names
     assert manifest["include_key_models"] is True
+    assert manifest["include_dotenv"] is True
     assert manifest["key_model_files_count"] >= 5
+
+
+def test_include_key_models_enables_dotenv_implicitly(tmp_path: Path) -> None:
+    tool = ProjectBackupV2(str(tmp_path), include_key_models=True)
+    assert tool.include_key_models is True
+    assert tool.include_dotenv is True
 
 
 def test_get_git_tracked_files_skips_paths_marked_deleted_in_git_status(

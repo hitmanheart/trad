@@ -58,6 +58,7 @@ _ALLOWED_REQUEST_TYPES: set[str] = {
     "trade_gate_offline_compare",
     "team_gate_long_window_compare",
     "position_sizing_mode_offline_compare",
+    "max_position_size_offline_compare",
     "exit_policy_offline_compare",
     "phase0_offline_compare",
     "trading_policy_tuning_batch",
@@ -715,6 +716,50 @@ def process_task_request_inbox(
                 created_task_ids.append(
                     scheduler.create_task(
                         DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE,
+                        priority=TaskPriority.LOW,
+                        metadata=md5,
+                    )
+                )
+
+            elif rtype == "max_position_size_offline_compare":
+                raw_sizes = payload.get("position_sizes")
+                if isinstance(raw_sizes, (list, tuple)):
+                    position_sizes = [str(x).strip() for x in raw_sizes if str(x).strip()]
+                elif str(raw_sizes or "").strip():
+                    position_sizes = [str(raw_sizes).strip()]
+                else:
+                    position_sizes = ["0.10", "0.15", "0.20", "0.25", "0.30"]
+
+                md5: dict[str, Any] = {
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                    "eval_horizon_trading_days": int(payload.get("eval_horizon_trading_days", 60) or 60),
+                    "snapshot_root": str(payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
+                    "plan_root_prefix": str(payload.get("plan_root_prefix") or "reports/max_position_size_compare"),
+                    "position_sizes": list(position_sizes),
+                    "position_sizing_mode_requested": str(payload.get("position_sizing_mode_requested") or "auto"),
+                    "apply_mode": str(payload.get("apply_mode") or "enforce"),
+                    "overwrite_plans": bool(payload.get("overwrite_plans", False)),
+                    "resume": bool(payload.get("resume", False)),
+                    "continue_on_error": bool(payload.get("continue_on_error", False)),
+                    "max_trade_fraction_per_day": float(payload.get("max_trade_fraction_per_day", 0.5) or 0.5),
+                    "require_evidence": bool(payload.get("require_evidence", False)),
+                }
+                window_end = payload.get("window_end")
+                if window_end is not None and str(window_end).strip():
+                    md5["window_end"] = str(window_end).strip()
+                window_ends = payload.get("window_ends")
+                if window_ends is not None and str(window_ends).strip():
+                    md5["window_ends"] = str(window_ends).strip()
+                window_ends_file = payload.get("window_ends_file")
+                if window_ends_file is not None and str(window_ends_file).strip():
+                    md5["window_ends_file"] = str(window_ends_file).strip()
+                if not any(md5.get(k) for k in ("window_end", "window_ends", "window_ends_file")):
+                    raise RuntimeError("max_position_size_offline_compare_requires_window_selector")
+
+                created_task_ids.append(
+                    scheduler.create_task(
+                        DataUpdateTaskType.MAX_POSITION_SIZE_OFFLINE_COMPARE,
                         priority=TaskPriority.LOW,
                         metadata=md5,
                     )
