@@ -19,6 +19,14 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     monkeypatch.setattr(svc, "RUNTIME_DIR", tmp_path)
     monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "weekly_governance_review_last.json")
     monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "weekly_governance_review_history")
+    written_alerts: list[dict] = []
+
+    def _fake_write_alert_fact(**kwargs):
+        written_alerts.append(dict(kwargs))
+        out = tmp_path / "alerts" / "2026-02-06" / "alert.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("{}", encoding="utf-8")
+        return out
 
     # Provide offline_eval_last snapshot input (A4 compare segment).
     (tmp_path / "trading_plan_offline_eval_last.json").write_text(
@@ -102,6 +110,24 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     monkeypatch.setattr(ps, "RUNTIME_DIR", tmp_path)
     monkeypatch.setattr(ps, "OUT_LAST", tmp_path / "position_sizing_mode_policy_last.json")
     monkeypatch.setattr(ps, "OUT_HIST_DIR", tmp_path / "position_sizing_mode_policy_history")
+    monkeypatch.setattr(svc, "write_alert_fact", _fake_write_alert_fact)
+
+    import zservices.trading.position_sizing_mode_offline_compare_service as psc
+
+    monkeypatch.setattr(psc, "OUT_BATCH_LAST", tmp_path / "position_sizing_mode_offline_compare_batch_last.json")
+
+    def _fake_compare_report(**kwargs):
+        assert kwargs["window_ends_file"].endswith("runtime_data/window_ends_position_sizing_52.txt")
+        assert kwargs["resume"] is True
+        assert kwargs["continue_on_error"] is True
+        return {
+            "status": "ok",
+            "batch_id": "weekly_compare_batch",
+            "generated_at": "2026-02-06T01:00:00Z",
+            "window_end": "2026-02-06",
+        }
+
+    monkeypatch.setattr(psc, "generate_position_sizing_mode_offline_compare_report", _fake_compare_report)
 
     # Patch MarketEnv policy service.
     import zservices.trading.market_env_trader_weight_calibration_service as me
@@ -168,6 +194,16 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert isinstance(pol, dict)
     assert pol.get("facts_only") is True
     assert pol.get("status") in {"ok", "partial_error", "error"}
+    auto_review = res.get("position_sizing_auto_review") if isinstance(res, dict) else None
+    assert isinstance(auto_review, dict)
+    assert auto_review.get("facts_only") is True
+    compare_refresh = res.get("position_sizing_mode_compare_refresh") if isinstance(res, dict) else None
+    assert isinstance(compare_refresh, dict)
+    assert compare_refresh.get("refresh_mode") == "weekly_auto_compare"
+    assert compare_refresh.get("compare_contract", {}).get("cadence_weeks") == 1
+    assert compare_refresh.get("window_ends_roll", {}).get("window_end_added") == "2026-02-06"
+    assert written_alerts
+    assert written_alerts[0]["source"] == "weekly_governance_review.position_sizing_auto_review"
 
     hist_dir = tmp_path / "weekly_governance_review_history"
     assert hist_dir.exists()

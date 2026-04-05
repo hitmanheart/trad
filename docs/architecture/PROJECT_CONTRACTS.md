@@ -179,11 +179,15 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - `market_env` 的 `cap_factor` 仍保留为 governed artifacts 建议来源；当 TradingPolicy 启用时，风险预算以 `diagnostics.trading_policy` 的落盘参数快照为准（而非隐式推断）。
         - Phase 0/1 可观测（facts-only，强约束：禁止静默降级）
           - `diagnostics.degradation_events: list[str]`：当模块“请求 enforce”但实际未生效/回落 shadow/被跳过时，必须在此留痕（人话：你必须知道哪些能力没生效）。
-          - `diagnostics.position_sizing`：仓位决策层（人话：最终每只票下多少仓位；必须可解释、可回放、可审计）。
-            - 约束：必须 fail-closed（证据不足/SSOT 缺失 → 稳定回落到 `kelly_cap_only` 并写明原因；禁止 silent fallback）。
-            - 允许：`bayes_kelly` 在“证据很强”时做 **受控的小幅放大**（例如 `posterior_scale` 最多 1.05）或缩小（例如桶/后验触发 shrink），但必须显式落盘 `posterior_scale` 与 `reason`。
-            - 上限：总仓位仍受 `kelly_cap` 上限约束（人话：再自信也不能无限加仓）。
-            - schema：必须包含 `{apply_mode_requested, apply_mode_effective, status, reason, per_symbol}`（可扩展但不得改变既有字段含义）。
+            - `diagnostics.position_sizing`：仓位决策层（人话：最终每只票下多少仓位；必须可解释、可回放、可审计）。
+              - 约束：必须 fail-closed（证据不足/SSOT 缺失 → 稳定回落到 `kelly_cap_only` 并写明原因；禁止 silent fallback）。
+              - 允许：`bayes_kelly` 在“证据很强”时做 **受控的小幅放大**（例如 `posterior_scale` 最多 1.05）或缩小（例如桶/后验触发 shrink），但必须显式落盘 `posterior_scale` 与 `reason`。
+              - 上限：总仓位仍受 `kelly_cap` 上限约束（人话：再自信也不能无限加仓）。
+              - schema：必须包含 `{apply_mode_requested, apply_mode_effective, status, reason, per_symbol}`（可扩展但不得改变既有字段含义）。
+              - 自 `2026-04-05` 起，若 `mode_requested=auto` 或 `mode_requested=bayes_kelly`，建议继续稳定补充两组 facts-only 透明化摘要：
+                - `auto_mode_resolution`：至少包含 `status / selected_mode_by_policy / selected_mode_applied / reason / policy_ready_for_governed_enforce / policy_window_end_max / policy_age_days_vs_as_of`
+                - `bayes_gate`：至少包含 `status / reason / selected_mode`，并在 `calibration / posterior` 子块内补 `status / reason / ready_for_governed_enforce`；若上游 SSOT 已有样本统计，还应尽量补 `n_samples_total / samples_by_horizon / skipped`
+              - 人话：以后不仅要看“最后是不是降级了”，还要一眼看懂“是策略建议没放行、校准样本不够、分数字段缺失，还是后验文件过期/不新鲜”。
           - `diagnostics.rebalance_scheduler`：分批执行器（今日推进多少/为何被约束卡住），必须包含 `{apply_mode_requested, apply_mode_effective, status, reason, constraints, per_symbol}`。
             - 模式（最小稳定集合）：`off | static_urgency_v1 | learned_urgency_v1`。
             - 当前推荐语义（Phase 2.5 起写死，避免脑裂）：学习层优先输出 `trader_intended_target_position`（人话：这只票最终想持到几成仓）+ `urgency`（今天推进多快）；上游仓位器/护栏先形成 `final_target_position`，执行层再派生 `desired_delta_position = final_target_position - current_position` 并计算 `scheduled_delta_today`。如需审计学习层原始意图差额，可额外记录 `intended_delta_position`，但不得与执行层 `desired_delta_position` 混用。
@@ -1247,22 +1251,39 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - `results.team_arbitration_weight_policy_compare`
     - fix-RL-1 证据链摘要（facts-only）：
       - 仓位模式 A/B 对照批量汇总：`results.position_sizing_mode_offline_compare_batch`
-      - source：`runtime_data/position_sizing_mode_offline_compare_batch_last.json`（由 canonical service/task 生成；仅监控，不自动改生产）
-      - 仓位模式自动选择策略（Gate，门禁=最低合格线；facts-only）：`runtime_data/position_sizing_mode_policy_last.json`（+ history；默认目标：扣费后净收益最大化，回撤允许在阈值内变差并需数字化写清）
+      - source：`runtime_data/position_sizing_mode_offline_compare_batch_last.json`（由 canonical service/task 生成；周评审允许按统一契约自动周更 compare 证据）
+      - 统一治理契约（禁止脑裂）：
+        - 单一默认来源：`zservices/trading/position_sizing_mode_governance_contract.py`
+        - compare 默认：周频（`cadence_weeks=1`）/ `window_ends_file=runtime_data/window_ends_position_sizing_52.txt` / `eval_horizon_trading_days=60`
+        - policy 默认：`min_valid_windows=8`、`min_delta_total_return=0.001`、`max_drawdown_worsen_allowed=0.0`、`max_age_days=21`
+        - 人话：以后“多久复评一次、看哪批窗口、什么情况下算合格晋级”，只允许改这一处默认契约。
+      - 仓位模式自动选择策略（Gate，门禁=最低合格线；facts-only）：`runtime_data/position_sizing_mode_policy_last.json`（+ history；默认目标：扣费后净收益最大化，且平均回撤不得更差）
         - 周评审摘要：`results.position_sizing_mode_policy`
         - schema 摘要（v1；字段语义一旦发布不得改写；只允许新增字段）
           - 必含元信息：`schema_version`、`generated_at`、`objective.*`、`gate.*`、`facts_only`
           - 证据（数字化，便于 UI/复盘直接看可靠性）：`evidence.window_end_min/max`、`evidence.n_valid_metrics`、`evidence.mean_delta_total_return`、`evidence.mean_delta_max_drawdown`、`evidence.win_rate_by_total_return`
           - 决策（可审计，禁止 silent fallback）：`decision.mode_selected`、`decision.reason`、`decision.reason_human`、`decision.reason_metrics.*`
           - 诊断：`diagnostics.ready_for_governed_enforce`、`diagnostics.stale_by_as_of_date`、`diagnostics.reason`
+      - 周评审自动复评结果（facts-only）：
+        - `results.position_sizing_auto_review`
+        - 必含：`compare_refresh.*`、`policy.*`、`promotion.changed`、`promotion.from_mode`、`promotion.to_mode`
+        - 人话：回答“本周有没有重跑 Bayes/Kelly 对照、有没有自动晋级、为什么没晋级”。
+      - UI 通知（facts-only）：
+        - 周评审完成后允许写统一告警事实到 `runtime_data/alerts/YYYY-MM-DD/*.json`
+        - source：`weekly_governance_review.position_sizing_auto_review`
+        - 用途：Alert Center / 交易计划页读板展示“本周自动复评结果”；不需要人工确认即可生效。
       - Trader 风格快照（Phase 2 最小指标）：`results.trader_style_snapshot`（基于 `runtime_data/trading_plan_offline_eval_last.json`；仅监控）
   - Score→Return 校准报告：`runtime_data/score_return_calibration_last.json`（+ history，facts-only：基于 `trading_plan_offline_eval_history` 把“分数/特征”校准为“扣费后期望收益 + 不确定性”；供 `switch_value_gate` / `exit_policy` / `learned_urgency` 消费；不自动修改生产配置）。
-    - schema 摘要（v1，字段语义一旦发布不得改写；只允许新增字段）
-      - 必含元信息：`schema_version`、`generated_at`、`code_version`（git hash）、`window_end`、`evidence_mode`（real_weekly/replay_weekly/backfill）
-        - `evidence_mode` 缺省规则（防脑裂）：离线评估 history 若未写 `inputs.evidence_mode`，默认视为 `real_weekly`；混合则为 `mixed`。
-        - 证据跨度（便于人看“回测用了多久的数据”）：
-          - governed 子集（生产可用）：`inputs.window_start`、`inputs.window_end_latest`、`inputs.window_ends_used`
-          - paper 子集（研发/回填可用）：`inputs.paper_window_start`、`inputs.paper_window_end_latest`、`inputs.paper_window_ends_used`
+      - schema 摘要（v1，字段语义一旦发布不得改写；只允许新增字段）
+        - 必含元信息：`schema_version`、`generated_at`、`code_version`（git hash）、`window_end`、`evidence_mode`（real_weekly/replay_weekly/backfill）
+          - `evidence_mode` 缺省规则（防脑裂）：离线评估 history 若未写 `inputs.evidence_mode`，默认视为 `real_weekly`；混合则为 `mixed`。
+          - 证据跨度（便于人看“回测用了多久的数据”）：
+            - governed 子集（生产可用）：`inputs.window_start`、`inputs.window_end_latest`、`inputs.window_ends_used`
+            - paper 子集（研发/回填可用）：`inputs.paper_window_start`、`inputs.paper_window_end_latest`、`inputs.paper_window_ends_used`
+        - 样本筛选纪律（2026-04-05 起写死）：
+          - `default` 计划中的 `source_traders=["policy_hold_carry_forward"]` 且缺少任何稳定 score 字段（如 `policy_entry_score / team_score / score / confidence`）时，不得进入 score→return 校准样本。
+          - 这类记录必须进入 `diagnostics.skipped.policy_carry_forward_without_score`，而不是混记到 `missing_score`。
+          - 人话：这类记录表达的是“政策把原来没信号的仓位继续留着”，不是“模型给了一个入场分数”，硬塞进校准只会污染 Bayes 证据。
       - 口径：`horizons_days`（建议至少 5/20/60）与 `label_definition`（扣费后净收益口径；是否应用 TradingPolicy 必须写清）
       - 成本假设：`cost_assumptions`（commission/slippage proxy 的数值与来源）
       - 输入指针：`inputs.offline_eval_history_dir`（+ 可选 input_files 摘要/哈希），禁止 lookahead

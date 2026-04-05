@@ -322,6 +322,9 @@
   - Phase 0.5（校准层，SSOT；用于后续自动切换/退出策略的数字化证据）：
     - 服务：`zservices/trading/score_return_calibration_service.py`（facts-only；默认随周末 offline-eval 一起生成）
     - 工具脚本：`tools/calibrate_score_return_once.py`
+    - Bayes 最小闭环正式入口：`tools/refresh_bayes_evidence_closure.py`
+    - 推荐 howto：`docs/howto/bayes_evidence_maintenance.md`
+    - 人话：以后要补 Bayes 正式证据，优先走这一条闭环入口，不要手工拼多条命令再赌自己没漏步骤。
     - 一行摘要：`docker compose exec -T scheduler sh -lc "python tools/show_score_return_calibration.py"`
     - 产物：`runtime_data/score_return_calibration_last.json`（+ history）
     - 判定是否可用于 governed/enforce（生产发布级）：看 `diagnostics.ready_for_governed_enforce`（fail-closed；且要求 evidence_mode==real_weekly）

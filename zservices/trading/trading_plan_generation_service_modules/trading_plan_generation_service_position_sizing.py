@@ -170,6 +170,34 @@ def _apply_position_sizing_to_signals(
         "cap_reference": {},
         "per_symbol": {},
         "facts_only": True,
+        "auto_mode_resolution": {
+            "status": "not_applicable",
+            "selected_mode_by_policy": None,
+            "selected_mode_applied": None,
+            "reason": None,
+            "policy_ready_for_governed_enforce": None,
+            "policy_window_end_max": None,
+            "policy_age_days_vs_as_of": None,
+        },
+        "bayes_gate": {
+            "status": "not_applicable",
+            "selected_mode": None,
+            "reason": None,
+            "calibration": {
+                "status": None,
+                "reason": None,
+                "ready_for_governed_enforce": None,
+                "n_samples_total": None,
+                "samples_by_horizon": None,
+                "skipped": None,
+            },
+            "posterior": {
+                "status": None,
+                "reason": None,
+                "ready_for_governed_enforce": None,
+                "window_end_latest": None,
+            },
+        },
     }
 
     if not signals:
@@ -187,6 +215,8 @@ def _apply_position_sizing_to_signals(
     # - policy 若过旧（age_days > max_age_days），也必须 fail-closed；
     # - policy 若未 ready_for_governed_enforce，也必须 fail-closed。
     if mode_req == "auto":
+        auto_res = diag.get("auto_mode_resolution") if isinstance(diag.get("auto_mode_resolution"), dict) else {}
+        auto_res["status"] = "resolving"
         pol = mode_policy_evidence if isinstance(mode_policy_evidence, dict) else _load_json_dict(MODE_POLICY_LAST)
         if isinstance(pol, dict):
             dec = pol.get("decision") if isinstance(pol.get("decision"), dict) else {}
@@ -194,23 +224,31 @@ def _apply_position_sizing_to_signals(
             diag["inputs"]["mode_policy_status"] = str(pol.get("status") or "")
             diag["inputs"]["mode_policy_mode_selected"] = msel or None
             diag["inputs"]["mode_policy_reason"] = str(dec.get("reason_human") or dec.get("reason") or "") or None
+            auto_res["selected_mode_by_policy"] = msel or None
+            auto_res["reason"] = str(dec.get("reason_human") or dec.get("reason") or "") or None
             try:
                 ready = bool(((pol.get("diagnostics") or {}).get("ready_for_governed_enforce")))
             except Exception:
                 ready = False
             diag["inputs"]["mode_policy_ready_for_governed_enforce"] = bool(ready)
+            auto_res["policy_ready_for_governed_enforce"] = bool(ready)
             try:
                 we = str((pol.get("evidence") or {}).get("window_end_max") or "").strip()
                 if we:
+                    auto_res["policy_window_end_max"] = str(we)
                     from datetime import date as _date
 
                     age = int((_date.fromisoformat(str(as_of_date)) - _date.fromisoformat(we)).days)
                     diag["inputs"]["mode_policy_age_days_vs_as_of"] = int(age)
+                    auto_res["policy_age_days_vs_as_of"] = int(age)
                     # Guard 1: from future vs as_of_date -> do not use it.
                     if age < 0:
                         mode_req = "kelly_cap_only"
                         diag["status"] = "degraded"
                         diag["reason"] = "auto_policy_from_future_default_kelly_cap_only"
+                        auto_res["status"] = "degraded"
+                        auto_res["selected_mode_applied"] = "kelly_cap_only"
+                        auto_res["reason"] = "auto_policy_from_future_default_kelly_cap_only"
                     else:
                         # Guard 2: stale vs as_of_date -> do not use it.
                         try:
@@ -221,6 +259,9 @@ def _apply_position_sizing_to_signals(
                             mode_req = "kelly_cap_only"
                             diag["status"] = "degraded"
                             diag["reason"] = f"auto_policy_stale_default_kelly_cap_only:age_days={age}>max_age_days={max_age}"
+                            auto_res["status"] = "degraded"
+                            auto_res["selected_mode_applied"] = "kelly_cap_only"
+                            auto_res["reason"] = str(diag["reason"])
             except Exception:
                 pass
             # Guard 3: policy not ready -> do not use it.
@@ -228,19 +269,30 @@ def _apply_position_sizing_to_signals(
                 mode_req = "kelly_cap_only"
                 diag["status"] = "degraded"
                 diag["reason"] = "auto_policy_not_ready_default_kelly_cap_only"
+                auto_res["status"] = "degraded"
+                auto_res["selected_mode_applied"] = "kelly_cap_only"
+                auto_res["reason"] = "auto_policy_not_ready_default_kelly_cap_only"
 
             if str(diag.get("status") or "") != "degraded":
                 if msel in {"kelly_cap_only", "bayes_kelly"}:
                     mode_req = msel
+                    auto_res["status"] = "success"
+                    auto_res["selected_mode_applied"] = str(mode_req)
                 else:
                     # Policy exists but doesn't give a usable selection; default to safe baseline.
                     mode_req = "kelly_cap_only"
                     diag["status"] = "degraded"
                     diag["reason"] = "auto_policy_invalid_default_kelly_cap_only"
+                    auto_res["status"] = "degraded"
+                    auto_res["selected_mode_applied"] = "kelly_cap_only"
+                    auto_res["reason"] = "auto_policy_invalid_default_kelly_cap_only"
         else:
             mode_req = "kelly_cap_only"
             diag["status"] = "degraded"
             diag["reason"] = "auto_policy_missing_default_kelly_cap_only"
+            auto_res["status"] = "degraded"
+            auto_res["selected_mode_applied"] = "kelly_cap_only"
+            auto_res["reason"] = "auto_policy_missing_default_kelly_cap_only"
 
     if mode_req not in {"kelly_cap_only", "bayes_kelly"}:
         diag["status"] = "degraded"
@@ -257,6 +309,9 @@ def _apply_position_sizing_to_signals(
     post = posterior_evidence if isinstance(posterior_evidence, dict) else None
 
     if mode_req == "bayes_kelly":
+        bayes_gate = diag.get("bayes_gate") if isinstance(diag.get("bayes_gate"), dict) else {}
+        bayes_gate["selected_mode"] = "bayes_kelly"
+        bayes_gate["status"] = "checking"
         calib = calib if calib is not None else _load_json_dict(CALIB_LAST)
         post = post if post is not None else _load_json_dict(POSTERIOR_LAST)
 
@@ -264,9 +319,26 @@ def _apply_position_sizing_to_signals(
         post_diag = (post or {}).get("diagnostics") if isinstance((post or {}).get("diagnostics"), dict) else {}
         diag["inputs"]["calibration_status"] = str(calib_diag.get("status") or "missing")
         diag["inputs"]["posterior_status"] = str(post_diag.get("status") or "missing")
+        cal_gate = bayes_gate.get("calibration") if isinstance(bayes_gate.get("calibration"), dict) else {}
+        post_gate = bayes_gate.get("posterior") if isinstance(bayes_gate.get("posterior"), dict) else {}
+        cal_gate["status"] = str(calib_diag.get("status") or "missing")
+        cal_gate["reason"] = str(calib_diag.get("reason") or "") or None
+        cal_gate["n_samples_total"] = (calib_diag.get("n_samples_total") if isinstance(calib_diag, dict) else None)
+        cal_gate["samples_by_horizon"] = (
+            dict(calib_diag.get("samples_by_horizon")) if isinstance(calib_diag.get("samples_by_horizon"), dict) else None
+        )
+        cal_gate["skipped"] = dict(calib_diag.get("skipped")) if isinstance(calib_diag.get("skipped"), dict) else None
+        post_gate["status"] = str(post_diag.get("status") or "missing")
+        post_gate["reason"] = str(post_diag.get("reason") or "") or None
+        try:
+            post_gate["window_end_latest"] = str(((post or {}).get("governed") or {}).get("window_end_latest") or "") or None
+        except Exception:
+            post_gate["window_end_latest"] = None
 
         calib_ready = bool(calib_diag.get("ready_for_governed_enforce")) if isinstance(calib_diag, dict) else False
         post_ready = bool(post_diag.get("ready_for_governed_enforce")) if isinstance(post_diag, dict) else False
+        cal_gate["ready_for_governed_enforce"] = bool(calib_ready)
+        post_gate["ready_for_governed_enforce"] = bool(post_ready)
 
         if calib is None:
             bayes_degrade_reason = "missing_score_return_calibration"
@@ -315,6 +387,9 @@ def _apply_position_sizing_to_signals(
                 bayes_degrade_reason = str(stale_reason)
             else:
                 bayes_ready = True
+
+        bayes_gate["status"] = "success" if bayes_ready else "degraded"
+        bayes_gate["reason"] = "ok" if bayes_ready else str(bayes_degrade_reason or "bayes_kelly_not_ready")
 
     # --- kelly_cap_only (volatility-based cap; bayes_kelly uses this cap + posterior shrink) ---
     diag["cap_method"] = "volatility_cap_v1" if not (mode_req == "bayes_kelly" and bayes_ready) else "volatility_cap_v1+posterior_shrink_v1"

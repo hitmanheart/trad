@@ -12,6 +12,19 @@ import json
 from pathlib import Path
 
 
+def test_mode_policy_defaults_follow_unified_governance_contract() -> None:
+    import zservices.trading.position_sizing_mode_policy_service as svc
+
+    defaults = svc.get_position_sizing_mode_policy_defaults()
+
+    assert defaults["mode_a"] == "kelly_cap_only"
+    assert defaults["mode_b"] == "bayes_kelly"
+    assert defaults["min_valid_windows"] == 8
+    assert defaults["min_delta_total_return"] == 0.001
+    assert defaults["max_drawdown_worsen_allowed"] == 0.0
+    assert defaults["max_age_days"] == 21
+
+
 def test_mode_policy_selects_mode_a_when_mode_b_loses_return(tmp_path: Path, monkeypatch) -> None:
     import zservices.trading.position_sizing_mode_policy_service as svc
 

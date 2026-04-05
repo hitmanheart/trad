@@ -336,6 +336,10 @@ def _build_phase25_verify_readout(diagnostics: dict[str, Any] | None) -> dict[st
     return _call_trading_plan_evidence_renderer("_build_phase25_verify_readout", diagnostics)
 
 
+def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dict[str, Any]:
+    return _call_trading_plan_evidence_renderer("_build_position_sizing_reason_sheet", full_plan)
+
+
 def _build_single_trader_seat_state_action_readout(
     trader_name: str,
     row: dict[str, Any] | None,
@@ -1196,7 +1200,11 @@ class TradingPlanPage(ZBasePage):
                 st.error(f"❌ 生成失败: {trading_plan.get('error', '未知错误')}")
             else:
                 st.info("📭 暂无操作建议")
-            self._render_plan_evidence(full_plan)
+            tab_evidence, tab_position_sizing = st.tabs(["📚 证据与诊断", "📏 仓位原因解释"])
+            with tab_evidence:
+                self._render_plan_evidence(full_plan)
+            with tab_position_sizing:
+                self._render_position_sizing_reason_sheet(full_plan)
             return
 
         # 按操作类型分组
@@ -1217,8 +1225,12 @@ class TradingPlanPage(ZBasePage):
 
         st.markdown("---")
 
-        # Evidence/diagnostics: show production artifact metadata and replayable signals
-        self._render_plan_evidence(full_plan)
+        # Evidence/diagnostics: keep the old overview, and add a dedicated position-sizing explanation sheet.
+        tab_evidence, tab_position_sizing = st.tabs(["📚 证据与诊断", "📏 仓位原因解释"])
+        with tab_evidence:
+            self._render_plan_evidence(full_plan)
+        with tab_position_sizing:
+            self._render_position_sizing_reason_sheet(full_plan)
 
         st.markdown("---")
 
@@ -1280,6 +1292,13 @@ class TradingPlanPage(ZBasePage):
         )
 
         return _impl(full_plan=full_plan, expected_trader_types=_EXPECTED_TRADER_TYPES)
+
+    def _render_position_sizing_reason_sheet(self, full_plan: dict[str, Any]) -> None:
+        from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
+            render_position_sizing_reason_sheet as _impl,
+        )
+
+        return _impl(full_plan=full_plan)
 
     def _group_orders_by_action(
         self, orders: list[dict[str, Any]]

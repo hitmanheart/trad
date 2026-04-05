@@ -186,7 +186,61 @@ def test_position_sizer_auto_policy_not_ready_fail_closed_to_kelly() -> None:
     assert diag["mode_effective"] == "kelly_cap_only"
     assert diag["status"] == "degraded"
     assert "auto_policy_not_ready_default_kelly_cap_only" in str(diag.get("reason") or "")
+    auto_res = diag.get("auto_mode_resolution") or {}
+    assert auto_res.get("status") == "degraded"
+    assert auto_res.get("selected_mode_by_policy") == "bayes_kelly"
+    assert auto_res.get("selected_mode_applied") == "kelly_cap_only"
+    assert auto_res.get("policy_ready_for_governed_enforce") is False
     assert abs(out["BBB"]["target_position"] - 0.1) < 1e-9
+
+
+def test_position_sizer_bayes_gate_exposes_calibration_shortage_reason() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    cfg = _DummyCfg(max_position_size=0.1)
+    signals = {"BBB": {"target_position": 0.08, "trader_weights": {"trend": 1.0}}}
+    vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.2}}
+    calibration = {
+        "diagnostics": {
+            "status": "insufficient_calibration_data",
+            "reason": "too_few_total_samples",
+            "ready_for_governed_enforce": False,
+            "n_samples_total": 191,
+            "samples_by_horizon": {"5": 112, "20": 79, "60": 0},
+            "skipped": {"missing_score": 182},
+        }
+    }
+    posterior = {
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+        "governed": {"window_end_latest": "2026-04-03"},
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-04-04",
+        cfg=cfg,
+        signals=signals,
+        vol_evidence=vol_evidence,
+        mode_requested="bayes_kelly",
+        apply_mode_requested="enforce",
+        calibration_evidence=calibration,
+        posterior_evidence=posterior,
+    )
+    assert diag["mode_effective"] == "kelly_cap_only"
+    assert diag["status"] == "degraded"
+    assert "insufficient_calibration_data:too_few_total_samples" in str(diag.get("reason") or "")
+    bayes_gate = diag.get("bayes_gate") or {}
+    assert bayes_gate.get("status") == "degraded"
+    assert bayes_gate.get("selected_mode") == "bayes_kelly"
+    assert "insufficient_calibration_data:too_few_total_samples" in str(bayes_gate.get("reason") or "")
+    cal_gate = bayes_gate.get("calibration") or {}
+    assert cal_gate.get("status") == "insufficient_calibration_data"
+    assert cal_gate.get("reason") == "too_few_total_samples"
+    assert cal_gate.get("ready_for_governed_enforce") is False
+    assert cal_gate.get("samples_by_horizon") == {"5": 112, "20": 79, "60": 0}
+    assert (cal_gate.get("skipped") or {}).get("missing_score") == 182
+    assert abs(out["BBB"]["target_position"] - 0.08) < 1e-9
 
 
 def test_rebalance_scheduler_enforce_moves_towards_target_with_fraction() -> None:

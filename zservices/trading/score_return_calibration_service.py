@@ -115,6 +115,33 @@ def _pick_score_from_signal(
     return None
 
 
+def _is_policy_hold_carry_forward_without_score(
+    signal: dict[str, Any],
+    *,
+    score_fields: list[str],
+) -> bool:
+    """Return True for policy carry-forward rows that should not enter score calibration.
+
+    人话：
+    - 这类记录表达的是“交易政策把原本 0 仓位/无信号的标的继续留在组合里”；
+    - 它不是一个可回放的“模型入场打分”样本；
+    - 若把它硬塞进 score->return 校准，只会制造大量 missing_score 噪音。
+    """
+    if not isinstance(signal, dict):
+        return False
+    source_traders = signal.get("source_traders") if isinstance(signal.get("source_traders"), list) else []
+    tags = {str(x).strip() for x in source_traders if str(x).strip()}
+    if "policy_hold_carry_forward" not in tags:
+        return False
+    if _pick_score_from_signal(signal, score_fields=score_fields) is not None:
+        return False
+    try:
+        original_target = float(signal.get("policy_original_target_position") or 0.0)
+    except Exception:
+        original_target = 0.0
+    return abs(float(original_target)) <= 1e-12
+
+
 def _resolve_next_trading_day(*, cal: Any, day: str) -> str | None:
     """Return the next trading day after `day` (T+1)."""
     try:
@@ -539,6 +566,7 @@ def generate_score_return_calibration_report(
         "exit_day_in_future": 0,
         "missing_price": 0,
         "missing_score": 0,
+        "policy_carry_forward_without_score": 0,
     }
 
     paper_set = set([str(x) for x in window_ends_paper if str(x)])
@@ -576,6 +604,9 @@ def generate_score_return_calibration_report(
                 for s in sigs:
                     sym = str(s.get("symbol") or "").strip()
                     if not sym:
+                        continue
+                    if _is_policy_hold_carry_forward_without_score(s, score_fields=sf):
+                        skipped["policy_carry_forward_without_score"] += 1
                         continue
                     picked = _pick_score_from_signal(s, score_fields=sf)
                     if picked is None:

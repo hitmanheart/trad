@@ -44,6 +44,11 @@
   - 应有对应 SSOT 文档或契约入口。
 
 - **交易/评估/治理**
+  - `tools/refresh_bayes_evidence_closure.py`
+    - 用途：Bayes 证据维护最小闭环正式入口（replay_weekly -> weekly_progress -> calibration -> posterior -> mode_policy）
+    - 推荐容器：`scheduler_iofast`
+    - 结果：`runtime_data/weekly_evidence_progress_last.json`、`runtime_data/score_return_calibration_last.json`、`runtime_data/position_sizing_posterior_last.json`、`runtime_data/position_sizing_mode_policy_last.json`
+    - 参考文档：`docs/howto/bayes_evidence_maintenance.md`
   - `tools/submit_position_sizing_mode_offline_compare_request.py`
     - 用途：`kelly_cap_only vs bayes_kelly` 正式离线对照请求入口
     - 推荐容器：`scheduler_iofast`

@@ -23,6 +23,10 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.trading.position_sizing_mode_governance_contract import (
+    get_position_sizing_mode_governance_contract,
+)
+
 
 RUNTIME_DIR = Path("runtime_data")
 
@@ -76,17 +80,30 @@ def _age_days(*, as_of_date: str, window_end_latest: str) -> int | None:
         return None
 
 
+def get_position_sizing_mode_policy_defaults() -> dict[str, Any]:
+    contract = get_position_sizing_mode_governance_contract()
+    policy = contract.get("policy") if isinstance(contract.get("policy"), dict) else {}
+    return {
+        "mode_a": str(policy.get("mode_a") or "kelly_cap_only"),
+        "mode_b": str(policy.get("mode_b") or "bayes_kelly"),
+        "min_valid_windows": int(policy.get("min_valid_windows") or 8),
+        "min_delta_total_return": float(policy.get("min_delta_total_return") or 0.0),
+        "max_drawdown_worsen_allowed": float(policy.get("max_drawdown_worsen_allowed") or 0.0),
+        "max_age_days": int(policy.get("max_age_days") or 21),
+    }
+
+
 def generate_position_sizing_mode_policy_report(
     *,
     compare_batch_last_path: str = "runtime_data/position_sizing_mode_offline_compare_batch_last.json",
-    mode_a: str = "kelly_cap_only",
-    mode_b: str = "bayes_kelly",
+    mode_a: str | None = None,
+    mode_b: str | None = None,
     # Gate parameters (human chooses objective once; system applies every week)
-    min_valid_windows: int = 8,
-    min_delta_total_return: float = 0.0,
-    max_drawdown_worsen_allowed: float = 0.0,
+    min_valid_windows: int | None = None,
+    min_delta_total_return: float | None = None,
+    max_drawdown_worsen_allowed: float | None = None,
     # Stale guard: do not trust policy if latest evidence is too old vs as_of_date.
-    max_age_days: int = 21,
+    max_age_days: int | None = None,
     as_of_date: str | None = None,
     write: bool = True,
     context: dict[str, Any] | None = None,
@@ -100,6 +117,19 @@ def generate_position_sizing_mode_policy_report(
     run_id = uuid.uuid4().hex[:12]
     generated_at = _utc_now_iso()
     ctx = dict(context or {})
+    defaults = get_position_sizing_mode_policy_defaults()
+    mode_a_eff = str(mode_a or defaults["mode_a"])
+    mode_b_eff = str(mode_b or defaults["mode_b"])
+    min_valid_windows_eff = int(defaults["min_valid_windows"] if min_valid_windows is None else min_valid_windows)
+    min_delta_total_return_eff = float(
+        defaults["min_delta_total_return"] if min_delta_total_return is None else min_delta_total_return
+    )
+    max_drawdown_worsen_allowed_eff = float(
+        defaults["max_drawdown_worsen_allowed"]
+        if max_drawdown_worsen_allowed is None
+        else max_drawdown_worsen_allowed
+    )
+    max_age_days_eff = int(defaults["max_age_days"] if max_age_days is None else max_age_days)
 
     p = Path(str(compare_batch_last_path))
     batch = _try_read_json(p)
@@ -114,18 +144,18 @@ def generate_position_sizing_mode_policy_report(
             # 用户已确认：净收益最大化（扣费后），但回撤不能更差（或只能更差不超过阈值）。
             "name": "maximize_total_return_after_costs_subject_to_drawdown_constraint",
             "constraint": {
-                "max_drawdown_worsen_allowed": float(max_drawdown_worsen_allowed),
+                "max_drawdown_worsen_allowed": float(max_drawdown_worsen_allowed_eff),
             },
         },
         "gate": {
-            "min_valid_windows": int(min_valid_windows),
-            "min_delta_total_return": float(min_delta_total_return),
+            "min_valid_windows": int(min_valid_windows_eff),
+            "min_delta_total_return": float(min_delta_total_return_eff),
         },
         "inputs": {
             "compare_batch_last_path": str(p).replace("\\", "/"),
-            "mode_a": str(mode_a),
-            "mode_b": str(mode_b),
-            "max_age_days": int(max_age_days),
+            "mode_a": str(mode_a_eff),
+            "mode_b": str(mode_b_eff),
+            "max_age_days": int(max_age_days_eff),
             "as_of_date": str(as_of_date or ""),
             "context": ctx,
         },
@@ -142,7 +172,7 @@ def generate_position_sizing_mode_policy_report(
             "drawdown_improve_rate": None,
         },
         "decision": {
-            "mode_selected": str(mode_a),
+            "mode_selected": str(mode_a_eff),
             "reason": "no_evidence",
             "reason_metrics": {},
         },
@@ -219,7 +249,7 @@ def generate_position_sizing_mode_policy_report(
     if out["evidence"]["window_end_max"]:
         age = _age_days(as_of_date=str(as_of_date_eff), window_end_latest=str(out["evidence"]["window_end_max"]))
         if age is not None:
-            stale = bool(age > int(max_age_days))
+            stale = bool(age > int(max_age_days_eff))
     out["diagnostics"]["stale_by_as_of_date"] = bool(stale) if stale is not None else None
     if age is not None:
         out["diagnostics"]["stale_age_days"] = int(age)
@@ -228,9 +258,9 @@ def generate_position_sizing_mode_policy_report(
     mean_ret = _try_float(out["evidence"]["mean_delta_total_return"])
     mean_dd = _try_float(out["evidence"]["mean_delta_max_drawdown"])
 
-    can_decide = (int(len(rets)) >= int(min_valid_windows)) and (stale is False or stale is None)
+    can_decide = (int(len(rets)) >= int(min_valid_windows_eff)) and (stale is False or stale is None)
 
-    mode_selected = str(mode_a)
+    mode_selected = str(mode_a_eff)
     decision_reason = "default_to_mode_a"
     reason_metrics: dict[str, Any] = {
         "window_end_min": out["evidence"]["window_end_min"],
@@ -240,9 +270,9 @@ def generate_position_sizing_mode_policy_report(
         "n_valid_metrics": out["evidence"]["n_valid_metrics"],
         "mean_delta_total_return": mean_ret,
         "mean_delta_max_drawdown": mean_dd,
-        "min_valid_windows": int(min_valid_windows),
-        "min_delta_total_return": float(min_delta_total_return),
-        "max_drawdown_worsen_allowed": float(max_drawdown_worsen_allowed),
+        "min_valid_windows": int(min_valid_windows_eff),
+        "min_delta_total_return": float(min_delta_total_return_eff),
+        "max_drawdown_worsen_allowed": float(max_drawdown_worsen_allowed_eff),
         "as_of_date": str(as_of_date_eff),
         "stale": stale,
         "stale_age_days": age,
@@ -253,10 +283,10 @@ def generate_position_sizing_mode_policy_report(
     else:
         # Constraint: drawdown must not be worse than allowed threshold.
         # mean_dd is delta (b-a). If negative, b has worse drawdown.
-        dd_ok = (mean_dd is not None) and (float(mean_dd) >= -float(max_drawdown_worsen_allowed))
-        ret_ok = (mean_ret is not None) and (float(mean_ret) >= float(min_delta_total_return))
+        dd_ok = (mean_dd is not None) and (float(mean_dd) >= -float(max_drawdown_worsen_allowed_eff))
+        ret_ok = (mean_ret is not None) and (float(mean_ret) >= float(min_delta_total_return_eff))
         if dd_ok and ret_ok:
-            mode_selected = str(mode_b)
+            mode_selected = str(mode_b_eff)
             decision_reason = "mode_b_wins_objective_under_constraint"
         else:
             decision_reason = "mode_b_fails_objective_or_constraint"
@@ -280,7 +310,7 @@ def generate_position_sizing_mode_policy_report(
         return f"{x * 100:.2f}%"
 
     out["decision"]["reason_human"] = (
-        f"objective=max_return_after_costs; constraint: dd_worsen_allowed<={_pct(float(max_drawdown_worsen_allowed))}; "
+        f"objective=max_return_after_costs; constraint: dd_worsen_allowed<={_pct(float(max_drawdown_worsen_allowed_eff))}; "
         f"valid={int(len(rets))}/{int(len(items))} windows; "
         f"window_end={out['evidence']['window_end_min']}→{out['evidence']['window_end_max']}; "
         f"mean_delta_return={_pct(mean_ret)}; mean_delta_dd={_pct(mean_dd)} (positive=drawdown_improved); "
@@ -302,5 +332,6 @@ def generate_position_sizing_mode_policy_report(
 __all__ = [
     "OUT_LAST",
     "OUT_HIST_DIR",
+    "get_position_sizing_mode_policy_defaults",
     "generate_position_sizing_mode_policy_report",
 ]

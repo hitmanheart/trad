@@ -8,6 +8,7 @@
   - 配置治理设计：`docs/architecture/CONFIG_GOVERNANCE.md`
   - 配置缓存治理：`docs/architecture/CONFIG_CACHE_GOVERNANCE.md`
   - 仓位治理总图：`docs/architecture/POSITION_GOVERNANCE.md`
+  - Bayes 证据维护 howto：`docs/howto/bayes_evidence_maintenance.md`
   - 交易计划配置治理：`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
   - 交易计划配置速查卡：`docs/howto/trading_plan_config_quick_card.md`
   - 交易计划配置变更清单：`docs/howto/trading_plan_config_change_checklist.md`
@@ -898,9 +899,20 @@
     - `runtime_data/market_env_trader_weight_policy_last.json`（+ history）
   - 校准层（Score→Return）（facts-only；供 exit_policy/门禁/仓位策略消费）
     - `runtime_data/score_return_calibration_last.json`（+ history）
+      - 官方闭环 howto：`docs/howto/bayes_evidence_maintenance.md`
+      - 一键闭环入口（推荐，长跑统一 `scheduler_iofast`）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/refresh_bayes_evidence_closure.py --start-day <YYYY-MM-DD> --end-day <YYYY-MM-DD> --plan-root reports/trader_plans"`
+      - 统一默认契约：`zservices/trading/position_sizing_mode_governance_contract.py`
+        - 人话：Bayes/Kelly 的 compare 窗口、自动晋级门槛、周频复评节奏，现在都只认这一处默认值。
+      - 自动复评：
+        - `weekly_governance_review` 会按周自动重跑 `runtime_data/window_ends_position_sizing_52.txt` 这批窗口的 compare（`resume` 口径）
+        - 合格后自动更新 `runtime_data/position_sizing_mode_policy_last.json`
+        - 若 `config/config.json -> trading_plan_generation.position_sizing.mode_requested = auto`，后续正式计划会自动读这个 policy 生效
+      - UI 通知：
+        - 周评审完成后会写一条 `Alert SSOT`
+        - 入口：告警中心 + 交易计划页“仓位原因解释”
       - 常见卡点（人话）：如果 `samples_by_horizon.60 == 0` 且 `exit_day_in_future` 很高，说明 60 天需要“未来价格”，最近几周 window_end 无法计算。
       - 推荐解决：用 A1 严格重放补足历史周样本（governed-safe，不挑窗口）
-        - `docker compose exec -T app sh -lc "cd /app && python tools/replay_weekly_offline_eval_history.py --plan-root reports/trader_plans --start-day 2025-05-01 --end-day 2025-12-31 --trader-types default --horizons 5,20,60"`
+        - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/replay_weekly_offline_eval_history.py --plan-root reports/trader_plans --start-day 2025-05-01 --end-day 2025-12-31 --trader-types default --horizons 5,20,60"`
 
 - Team/default 交易团队权重门控（MarketEnv policy）
   - 背景：避免“写了门控但永远不开启”。

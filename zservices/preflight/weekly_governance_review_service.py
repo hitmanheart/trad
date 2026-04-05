@@ -6,6 +6,7 @@
   - MarketEnv→Trader 权重影响校准策略（monitoring-only）
   - Walk-forward 治理统计（基于 trading_plan_offline_eval_history）
   - TradingPolicy tuning（facts-only 网格扫描；不自动写入生产配置）
+  - PositionSizing Bayes/Kelly 周度自动复评（统一 compare 契约 + policy SSOT + UI 通知事实）
 
 重要约束:
 - 不修改生产交易语义：不改写 config/system/*.json，不直接改写生产权重，仅产出事实与建议。
@@ -19,6 +20,11 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from zservices.governance.alerting.alert_ssot import write_alert_fact
+from zservices.trading.position_sizing_mode_governance_contract import (
+    get_position_sizing_mode_governance_contract,
+)
 
 
 RUNTIME_DIR = Path("runtime_data")
@@ -56,6 +62,157 @@ def _safe_mean(xs: list[float]) -> float | None:
         return float(sum(xs) / len(xs))
     except Exception:
         return None
+
+
+def _read_text_lines(path: Path) -> list[str]:
+    try:
+        if not path.exists():
+            return []
+        return [str(line).strip() for line in path.read_text(encoding="utf-8").splitlines() if str(line).strip()]
+    except Exception:
+        return []
+
+
+def _write_text_lines(path: Path, lines: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join([str(line).strip() for line in lines if str(line).strip()]) + "\n", encoding="utf-8")
+
+
+def _roll_position_sizing_window_ends_file(*, current_window_end: str, window_ends_file: Path, max_windows: int) -> dict[str, Any]:
+    current = str(current_window_end or "").strip()
+    lines = [line for line in _read_text_lines(window_ends_file) if line]
+    updated = [line for line in lines if line != current]
+    if current:
+        updated.insert(0, current)
+    updated = updated[: max(int(max_windows), 1)]
+    changed = updated != lines
+    if changed:
+        _write_text_lines(window_ends_file, updated)
+    return {
+        "status": "ok",
+        "window_ends_file": str(window_ends_file).replace("\\", "/"),
+        "changed": bool(changed),
+        "window_end_added": current if current else None,
+        "count": int(len(updated)),
+        "window_end_latest": updated[0] if updated else None,
+        "window_end_oldest": updated[-1] if updated else None,
+    }
+
+
+def _refresh_position_sizing_mode_compare_for_weekly_review(*, current_window_end: str) -> dict[str, Any]:
+    contract = get_position_sizing_mode_governance_contract()
+    compare_cfg = contract.get("compare") if isinstance(contract.get("compare"), dict) else {}
+    window_ends_file = Path(str(compare_cfg.get("window_ends_file") or "runtime_data/window_ends_position_sizing_52.txt"))
+    roll = _roll_position_sizing_window_ends_file(
+        current_window_end=str(current_window_end or "").strip(),
+        window_ends_file=window_ends_file,
+        max_windows=int(compare_cfg.get("max_windows") or 52),
+    )
+    from zservices.trading.position_sizing_mode_offline_compare_service import (
+        OUT_BATCH_LAST,
+        generate_position_sizing_mode_offline_compare_report,
+    )
+
+    report = generate_position_sizing_mode_offline_compare_report(
+        window_ends_file=str(window_ends_file).replace("\\", "/"),
+        eval_horizon_trading_days=int(compare_cfg.get("eval_horizon_trading_days") or 60),
+        mode_a=str(compare_cfg.get("mode_a") or "kelly_cap_only"),
+        mode_b=str(compare_cfg.get("mode_b") or "bayes_kelly"),
+        apply_mode=str(compare_cfg.get("apply_mode") or "enforce"),
+        overwrite_plans=bool(compare_cfg.get("overwrite_plans", False)),
+        resume=bool(compare_cfg.get("resume", True)),
+        continue_on_error=bool(compare_cfg.get("continue_on_error", True)),
+        max_trade_fraction_per_day=float(compare_cfg.get("max_trade_fraction_per_day", 0.5) or 0.5),
+        require_evidence=bool(compare_cfg.get("require_evidence", True)),
+        print_json=False,
+    )
+    batch = _try_read_json(OUT_BATCH_LAST)
+    batch_summary = _summarize_position_sizing_mode_compare_batch(batch=batch) if isinstance(batch, dict) else {
+        "status": "missing",
+        "reason": "batch_last_missing_after_refresh",
+        "facts_only": True,
+    }
+    return {
+        "status": str(report.get("status") or batch_summary.get("status") or "unknown"),
+        "refresh_mode": "weekly_auto_compare",
+        "compare_contract": dict(compare_cfg),
+        "window_ends_roll": roll,
+        "report_window_end": report.get("window_end") if isinstance(report, dict) else None,
+        "report_batch_id": report.get("batch_id") if isinstance(report, dict) else None,
+        "report_generated_at": report.get("generated_at") if isinstance(report, dict) else None,
+        "batch_last_path": str(OUT_BATCH_LAST).replace("\\", "/"),
+        "batch_summary": batch_summary,
+        "facts_only": True,
+    }
+
+
+def _build_position_sizing_auto_review_summary(
+    *,
+    refresh_summary: dict[str, Any] | None,
+    policy_summary: dict[str, Any] | None,
+    previous_policy: dict[str, Any] | None,
+) -> dict[str, Any]:
+    pol = policy_summary if isinstance(policy_summary, dict) else {}
+    prev = previous_policy if isinstance(previous_policy, dict) else {}
+    prev_dec = prev.get("decision") if isinstance(prev.get("decision"), dict) else {}
+    prev_mode = str(prev_dec.get("mode_selected") or "").strip() or None
+    new_mode = str(pol.get("mode_selected") or "").strip() or None
+    changed = bool(prev_mode != new_mode) if new_mode else False
+    promotion_status = "unchanged"
+    if changed and new_mode == "bayes_kelly":
+        promotion_status = "promoted_to_bayes_kelly"
+    elif changed and prev_mode == "bayes_kelly" and new_mode == "kelly_cap_only":
+        promotion_status = "demoted_to_kelly_cap_only"
+    elif changed:
+        promotion_status = "changed"
+
+    return {
+        "status": str(pol.get("status") or refresh_summary.get("status") or "unknown") if isinstance(refresh_summary, dict) else str(pol.get("status") or "unknown"),
+        "compare_refresh": dict(refresh_summary or {}),
+        "policy": dict(pol),
+        "promotion": {
+            "changed": bool(changed),
+            "status": promotion_status,
+            "from_mode": prev_mode,
+            "to_mode": new_mode,
+        },
+        "facts_only": True,
+    }
+
+
+def _emit_position_sizing_auto_review_alert(*, window_end: str, auto_review: dict[str, Any]) -> dict[str, Any]:
+    contract = get_position_sizing_mode_governance_contract()
+    ui_cfg = contract.get("ui_notification") if isinstance(contract.get("ui_notification"), dict) else {}
+    source = str(ui_cfg.get("source") or "weekly_governance_review.position_sizing_auto_review")
+    promotion = auto_review.get("promotion") if isinstance(auto_review.get("promotion"), dict) else {}
+    policy = auto_review.get("policy") if isinstance(auto_review.get("policy"), dict) else {}
+    to_mode = str(promotion.get("to_mode") or policy.get("mode_selected") or "").strip() or "unknown"
+    changed = bool(promotion.get("changed"))
+    status = str(promotion.get("status") or "unchanged")
+    reason = str(policy.get("reason") or "").strip()
+    title = (
+        f"Bayes/Kelly 周度自动复评：已切换到 {to_mode}"
+        if changed
+        else f"Bayes/Kelly 周度自动复评：继续维持 {to_mode}"
+    )
+    message = (
+        f"window_end={window_end or '-'}；status={status}；mode_selected={to_mode}"
+        + (f"；reason={reason}" if reason else "")
+    )
+    alert_path = write_alert_fact(
+        level="info",
+        source=source,
+        title=title,
+        message=message,
+        dedupe_key=f"{source}:{window_end}:{to_mode}",
+        evidence={"auto_review": auto_review},
+    )
+    return {
+        "status": "written" if alert_path is not None else "deduped_or_failed",
+        "source": source,
+        "path": (str(alert_path).replace("\\", "/") if alert_path is not None else None),
+        "facts_only": True,
+    }
 
 
 def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> dict[str, Any]:
@@ -589,6 +746,12 @@ def generate_weekly_governance_review_report(
     try:
         batch_last = RUNTIME_DIR / "position_sizing_mode_offline_compare_batch_last.json"
         out["artifacts"]["position_sizing_mode_offline_compare_batch_last"] = str(batch_last).replace("\\", "/")
+        refresh_summary = _refresh_position_sizing_mode_compare_for_weekly_review(current_window_end=window_end) if window_end else {
+            "status": "skipped",
+            "reason": "missing_window_end_for_weekly_compare",
+            "facts_only": True,
+        }
+        out["results"]["position_sizing_mode_compare_refresh"] = dict(refresh_summary)
         b = _try_read_json(batch_last)
         if isinstance(b, dict):
             out["results"]["position_sizing_mode_offline_compare_batch"] = _summarize_position_sizing_mode_compare_batch(batch=b)
@@ -614,28 +777,36 @@ def generate_weekly_governance_review_report(
             generate_position_sizing_mode_policy_report,
         )
 
+        previous_policy = _try_read_json(PS_POLICY_LAST)
         pol = generate_position_sizing_mode_policy_report(
             compare_batch_last_path=str(batch_last).replace("\\", "/"),
-            # 军师决策（贴近真实炒股赚钱）：
-            # - 赚钱优先：允许“少量回撤变差”来换取更高的扣费后净收益；
-            # - 仍然受上限约束：回撤变差不得超过 0.5%，且平均收益必须有 ≥0.1% 的可见提升。
-            max_drawdown_worsen_allowed=0.005,
-            min_delta_total_return=0.001,
-            min_valid_windows=8,
             write=True,
             context={"source": "weekly_governance_review"},
         )
-        out["results"]["position_sizing_mode_policy"] = {
+        policy_summary = {
             "status": str(pol.get("status") or ""),
             "mode_selected": ((pol.get("decision") or {}).get("mode_selected") if isinstance(pol.get("decision"), dict) else None),
             "reason": ((pol.get("decision") or {}).get("reason_human") if isinstance(pol.get("decision"), dict) else None),
             "reason_metrics": ((pol.get("decision") or {}).get("reason_metrics") if isinstance(pol.get("decision"), dict) else None),
             "facts_only": True,
         }
+        out["results"]["position_sizing_mode_policy"] = policy_summary
         out["artifacts"]["position_sizing_mode_policy_last"] = str(PS_POLICY_LAST).replace("\\", "/")
+        auto_review = _build_position_sizing_auto_review_summary(
+            refresh_summary=(out["results"].get("position_sizing_mode_compare_refresh") if isinstance(out.get("results"), dict) else None),
+            policy_summary=policy_summary,
+            previous_policy=previous_policy,
+        )
+        out["results"]["position_sizing_auto_review"] = auto_review
+        if window_end:
+            out["results"]["position_sizing_auto_review_alert"] = _emit_position_sizing_auto_review_alert(
+                window_end=window_end,
+                auto_review=auto_review,
+            )
     except Exception as exc:
         out["status"] = "partial_error"
         out["results"]["position_sizing_mode_policy"] = {"status": "error", "error": str(exc), "facts_only": True}
+        out["results"]["position_sizing_auto_review"] = {"status": "error", "error": str(exc), "facts_only": True}
 
     # 5.2) ExitPolicy 离线对照 batch 摘要（fix-RL-1 Phase 1 验收证据；facts-only）
     #      Source-of-truth: runtime_data/exit_policy_offline_compare_batch_last.json

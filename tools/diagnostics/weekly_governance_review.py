@@ -9,6 +9,7 @@
 - MarketEnv→Trader 校准策略（monitoring-only SSOT）
 - Walk-forward 治理汇总（基于 offline_eval_history 的事实统计）
 - TradingPolicy tuning（facts-only 网格扫描，输出 best candidate；不自动写入 production config）
+- PositionSizing Bayes/Kelly 周度自动复评（统一 52 窗口 compare + policy SSOT + UI 通知事实）
 - 生成“周评审一键治理回执”SSOT：runtime_data/weekly_governance_review_last.json（+ history；facts-only）
 
 运行位置：

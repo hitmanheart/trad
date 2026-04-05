@@ -6,11 +6,14 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from zui.pages.trading_plan_page import (
     _build_d1_observation_contract_brief,
     _build_signal_observation_brief,
+    _build_position_sizing_reason_sheet,
     _build_team_seat_risk_readout,
     _build_trader_team_seat_feedback_rows,
     _build_seat_state_snapshot_readout,
@@ -30,6 +33,11 @@ from zui.pages.trading_plan_page import (
     _build_order_policy_scope_readout,
     _build_signal_top_line,
 )
+
+
+def _write_json(path, payload) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def test_humanize_explicit_sell_execution_reason_prefers_human_readout_for_partial_sell() -> None:
@@ -236,6 +244,102 @@ def test_build_learned_fields_verify_readout_surfaces_snapshot_conservative_note
     assert rows[2]["trader"] == "稳健席位"
     assert rows[2]["stage"] == "d1_observation_contract"
     assert "feature_set=d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5" in str(rows[2]["headline"] or "")
+
+
+def test_build_position_sizing_reason_sheet_surfaces_auto_review_and_symbol_scaling(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_json(
+        tmp_path / "runtime_data" / "weekly_governance_review_last.json",
+        {
+            "results": {
+                "position_sizing_auto_review": {
+                    "status": "ok",
+                    "compare_refresh": {
+                        "status": "ok",
+                        "batch_summary": {
+                            "reason_metrics": {
+                                "window_end_max": "2026-04-03",
+                            }
+                        },
+                    },
+                    "policy": {
+                        "status": "ok",
+                        "mode_selected": "kelly_cap_only",
+                        "reason": "mean_delta_return=0.21%；mean_delta_dd=-0.23%；selected=kelly_cap_only",
+                    },
+                    "promotion": {
+                        "changed": False,
+                        "status": "unchanged",
+                        "from_mode": "kelly_cap_only",
+                        "to_mode": "kelly_cap_only",
+                    },
+                }
+            }
+        },
+    )
+
+    out = _build_position_sizing_reason_sheet(
+        {
+            "trading_policy": {"risk_level": "medium", "target_cash_ratio": 0.2},
+            "diagnostics": {
+                "generation_limits": {"derived": {"target_gross_exposure_effective": 0.8}},
+                "position_budget": {"total_exposure_after": 0.65, "remaining_unallocated": 0.15},
+                "rebalance_scheduler": {
+                    "mode_effective": "enforce",
+                    "status": "success",
+                    "reason": "ok",
+                },
+                "position_sizing": {
+                    "mode_requested": "auto",
+                    "mode_effective": "kelly_cap_only",
+                    "apply_mode_requested": "enforce",
+                    "apply_mode_effective": "enforce",
+                    "status": "degraded",
+                    "reason": "auto_policy_not_ready_default_kelly_cap_only",
+                    "auto_mode_resolution": {
+                        "status": "degraded",
+                        "selected_mode_by_policy": "bayes_kelly",
+                        "selected_mode_applied": "kelly_cap_only",
+                        "policy_ready_for_governed_enforce": False,
+                        "policy_window_end_max": "2026-04-03",
+                        "policy_age_days_vs_as_of": 2,
+                        "reason": "auto_policy_not_ready_default_kelly_cap_only",
+                    },
+                    "bayes_gate": {
+                        "status": "checking",
+                        "selected_mode": "bayes_kelly",
+                        "reason": "missing_score_return_calibration",
+                        "calibration": {
+                            "ready_for_governed_enforce": False,
+                            "n_samples_total": 120,
+                        },
+                        "posterior": {
+                            "ready_for_governed_enforce": True,
+                            "window_end_latest": "2026-04-03",
+                        },
+                    },
+                    "per_symbol": {
+                        "000001.SZ": {
+                            "base_target_position": 0.12,
+                            "kelly_cap": 0.10,
+                            "posterior_scale": 0.85,
+                            "posterior_shrink": 0.85,
+                            "bucket_shrink": 0.9,
+                            "final_target_position": 0.10,
+                            "reasons": ["shrink_by_low_posterior", "cap_by_volatility"],
+                        }
+                    },
+                },
+            },
+        }
+    )
+
+    assert "今天最终仓位模式：kelly_cap_only" in str(out.get("headline") or "")
+    assert out["decision_rows"][0]["值"] == "auto"
+    assert any(row["字段"] == "本周 policy 结论" and row["值"] == "kelly_cap_only" for row in out["governance_rows"])
+    assert any(row["字段"] == "Bayes 未通过原因" and "缺少 score→return 校准证据" in row["值"] for row in out["bayes_rows"])
+    assert out["per_symbol_rows"][0]["symbol"] == "000001.SZ"
+    assert out["per_symbol_rows"][0]["final"] == "10.00%"
 
 
 def test_build_d1_observation_contract_brief_surfaces_schema_and_mixed_feature_sets() -> None:

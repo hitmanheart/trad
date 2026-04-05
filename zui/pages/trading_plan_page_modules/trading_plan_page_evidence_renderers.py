@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import streamlit as st
@@ -262,6 +264,190 @@ def _fmt_money_readout(value: Any) -> str:
         return f"{float(value):,.2f}"
     except Exception:
         return str(value or "未知")
+
+
+def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        raw = path.read_text(encoding="utf-8").strip()
+        if not raw:
+            return None
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _fmt_pct_text(value: Any) -> str:
+    try:
+        if value is None or value == "":
+            return "未知"
+        return f"{float(value) * 100.0:.2f}%"
+    except Exception:
+        return str(value or "未知")
+
+
+def _humanize_position_sizing_reason(reason: Any) -> str:
+    key = str(reason or "").strip()
+    mapping = {
+        "ok": "证据齐全，按当前模式正常生效",
+        "ok_no_cap_triggered": "证据齐全，但今天没有触发额外缩放/压仓",
+        "auto_policy_missing_default_kelly_cap_only": "自动模式没读到正式 policy，回退到基线 `kelly_cap_only`",
+        "auto_policy_not_ready_default_kelly_cap_only": "自动模式读到了 policy，但证据还不够正式可用，所以继续基线模式",
+        "auto_policy_invalid_default_kelly_cap_only": "自动模式读到的 policy 结论无效，回退到基线模式",
+        "missing_score_return_calibration": "缺少 score→return 校准证据，Bayes 不能正式上",
+        "missing_position_sizing_posterior": "缺少 Bayes 后验证据，Bayes 不能正式上",
+        "shrink_by_low_posterior": "Bayes 后验偏弱，所以整体缩仓",
+        "shrink_by_low_bucket_p10": "该分数桶保守收益偏弱，所以额外缩仓",
+        "boost_by_high_posterior": "Bayes 后验偏强，所以允许适度放大",
+        "cap_by_volatility": "波动率过高，单票仓位被上限压回",
+    }
+    return mapping.get(key, key or "未知")
+
+
+def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dict[str, Any]:
+    payload = full_plan if isinstance(full_plan, dict) else {}
+    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+    ps = diagnostics.get("position_sizing") if isinstance(diagnostics.get("position_sizing"), dict) else {}
+    rs = diagnostics.get("rebalance_scheduler") if isinstance(diagnostics.get("rebalance_scheduler"), dict) else {}
+    generation_limits = diagnostics.get("generation_limits") if isinstance(diagnostics.get("generation_limits"), dict) else {}
+    position_budget = diagnostics.get("position_budget") if isinstance(diagnostics.get("position_budget"), dict) else {}
+    trading_policy = payload.get("trading_policy") if isinstance(payload.get("trading_policy"), dict) else {}
+
+    weekly_review = _try_read_json_dict(Path("runtime_data") / "weekly_governance_review_last.json") or {}
+    weekly_results = weekly_review.get("results") if isinstance(weekly_review.get("results"), dict) else {}
+    auto_review = (
+        weekly_results.get("position_sizing_auto_review")
+        if isinstance(weekly_results.get("position_sizing_auto_review"), dict)
+        else {}
+    )
+    compare_refresh = auto_review.get("compare_refresh") if isinstance(auto_review.get("compare_refresh"), dict) else {}
+    compare_batch_summary = compare_refresh.get("batch_summary") if isinstance(compare_refresh.get("batch_summary"), dict) else {}
+    auto_policy = auto_review.get("policy") if isinstance(auto_review.get("policy"), dict) else {}
+    promotion = auto_review.get("promotion") if isinstance(auto_review.get("promotion"), dict) else {}
+
+    decision_rows = []
+    if ps:
+        decision_rows = [
+            {"字段": "请求模式", "值": str(ps.get("mode_requested") or "未知")},
+            {"字段": "实际模式", "值": str(ps.get("mode_effective") or "未知")},
+            {"字段": "请求应用方式", "值": str(ps.get("apply_mode_requested") or "未知")},
+            {"字段": "实际应用方式", "值": str(ps.get("apply_mode_effective") or "未知")},
+            {"字段": "状态", "值": str(ps.get("status") or "未知")},
+            {"字段": "今日原因", "值": _humanize_position_sizing_reason(ps.get("reason"))},
+        ]
+
+    auto_rows = []
+    auto_mode_resolution = ps.get("auto_mode_resolution") if isinstance(ps.get("auto_mode_resolution"), dict) else {}
+    if auto_mode_resolution:
+        auto_rows = [
+            {"字段": "auto 解析状态", "值": str(auto_mode_resolution.get("status") or "未知")},
+            {"字段": "policy 选中的模式", "值": str(auto_mode_resolution.get("selected_mode_by_policy") or "未知")},
+            {"字段": "最终应用模式", "值": str(auto_mode_resolution.get("selected_mode_applied") or "未知")},
+            {"字段": "policy 是否正式可用", "值": str(auto_mode_resolution.get("policy_ready_for_governed_enforce"))},
+            {"字段": "policy 最新窗口", "值": str(auto_mode_resolution.get("policy_window_end_max") or "未知")},
+            {"字段": "policy 相对今天天数", "值": str(auto_mode_resolution.get("policy_age_days_vs_as_of") or "未知")},
+            {"字段": "auto 说明", "值": _humanize_position_sizing_reason(auto_mode_resolution.get("reason"))},
+        ]
+
+    bayes_rows = []
+    bayes_gate = ps.get("bayes_gate") if isinstance(ps.get("bayes_gate"), dict) else {}
+    if bayes_gate:
+        cal = bayes_gate.get("calibration") if isinstance(bayes_gate.get("calibration"), dict) else {}
+        post = bayes_gate.get("posterior") if isinstance(bayes_gate.get("posterior"), dict) else {}
+        bayes_rows = [
+            {"字段": "Bayes 门禁状态", "值": str(bayes_gate.get("status") or "未知")},
+            {"字段": "Bayes 被请求模式", "值": str(bayes_gate.get("selected_mode") or "未知")},
+            {"字段": "Bayes 未通过原因", "值": _humanize_position_sizing_reason(bayes_gate.get("reason"))},
+            {"字段": "校准 ready", "值": str(cal.get("ready_for_governed_enforce"))},
+            {"字段": "校准样本总量", "值": str(cal.get("n_samples_total") or "未知")},
+            {"字段": "后验 ready", "值": str(post.get("ready_for_governed_enforce"))},
+            {"字段": "后验证据最新窗口", "值": str(post.get("window_end_latest") or "未知")},
+        ]
+
+    governance_rows = []
+    if auto_review:
+        governance_rows = [
+            {"字段": "本周自动复评状态", "值": str(auto_review.get("status") or "未知")},
+            {"字段": "compare 刷新状态", "值": str(compare_refresh.get("status") or "未知")},
+            {"字段": "compare 最新窗口", "值": str((compare_batch_summary.get("reason_metrics") or {}).get("window_end_max") if isinstance(compare_batch_summary.get("reason_metrics"), dict) else "未知")},
+            {"字段": "本周 policy 结论", "值": str(auto_policy.get("mode_selected") or "未知")},
+            {"字段": "本周 policy 原因", "值": str(auto_policy.get("reason") or "未知")},
+            {"字段": "是否发生切换", "值": str(promotion.get("changed"))},
+            {"字段": "从", "值": str(promotion.get("from_mode") or "无历史")},
+            {"字段": "到", "值": str(promotion.get("to_mode") or "未知")},
+        ]
+
+    downstream_rows = []
+    if trading_policy or generation_limits or position_budget or rs:
+        downstream_rows = [
+            {"层": "交易政策", "说明": f"risk_level={trading_policy.get('risk_level') or '未知'}；target_cash_ratio={_fmt_pct_text(trading_policy.get('target_cash_ratio'))}"},
+            {"层": "生成上限", "说明": f"target_gross_exposure={_fmt_pct_text(((generation_limits.get('derived') or {}).get('target_gross_exposure_effective') if isinstance(generation_limits.get('derived'), dict) else None))}"},
+            {"层": "仓位预算", "说明": f"budget_after={_fmt_pct_text(position_budget.get('total_exposure_after'))}；remaining={_fmt_pct_text(position_budget.get('remaining_unallocated'))}"},
+            {"层": "分批执行", "说明": f"mode={rs.get('mode_effective') or '未知'}；status={rs.get('status') or '未知'}；reason={rs.get('reason') or '未知'}"},
+        ]
+
+    per_symbol_rows: list[dict[str, Any]] = []
+    per_symbol = ps.get("per_symbol") if isinstance(ps.get("per_symbol"), dict) else {}
+    for sym, row in per_symbol.items():
+        if not isinstance(row, dict):
+            continue
+        per_symbol_rows.append(
+            {
+                "symbol": str(sym),
+                "base": _fmt_pct_text(row.get("base_target_position")),
+                "kelly_cap": _fmt_pct_text(row.get("kelly_cap")),
+                "posterior_scale": (f"{float(row.get('posterior_scale')):.3f}" if row.get("posterior_scale") is not None else "未知"),
+                "posterior_shrink": (f"{float(row.get('posterior_shrink')):.3f}" if row.get("posterior_shrink") is not None else "未知"),
+                "bucket_shrink": (f"{float(row.get('bucket_shrink')):.3f}" if row.get("bucket_shrink") is not None else "未知"),
+                "final": _fmt_pct_text(row.get("final_target_position")),
+                "原因": "；".join([_humanize_position_sizing_reason(x) for x in (row.get("reasons") or []) if str(x)]) or "无",
+            }
+        )
+    per_symbol_rows.sort(key=lambda r: (0 if r.get("base") != r.get("final") else 1, str(r.get("symbol") or "")))
+
+    mode_effective = str(ps.get("mode_effective") or "未知")
+    headline = f"今天最终仓位模式：{mode_effective}"
+    if promotion:
+        headline += f"｜本周自动复评：{str(promotion.get('status') or '未知')}"
+
+    return {
+        "headline": headline,
+        "decision_rows": decision_rows,
+        "auto_rows": auto_rows,
+        "bayes_rows": bayes_rows,
+        "governance_rows": governance_rows,
+        "downstream_rows": downstream_rows,
+        "per_symbol_rows": per_symbol_rows[:12],
+        "facts_only": True,
+    }
+
+
+def render_position_sizing_reason_sheet(*, full_plan: dict[str, Any]) -> None:
+    sheet = _build_position_sizing_reason_sheet(full_plan)
+    st.markdown("### 📏 仓位原因解释")
+    st.caption("人话：这块回答今天为什么是这个单票仓位、Bayes/Kelly 为什么上或没上、后面还有哪些层继续把仓位压回去。")
+    st.write(str(sheet.get("headline") or "今天没有可解释的仓位证据"))
+
+    if sheet.get("decision_rows"):
+        st.markdown("**今日最终结论**")
+        st.table(sheet.get("decision_rows"))
+    if sheet.get("auto_rows"):
+        st.markdown("**auto 模式怎么判的**")
+        st.table(sheet.get("auto_rows"))
+    if sheet.get("bayes_rows"):
+        st.markdown("**Bayes 门禁**")
+        st.table(sheet.get("bayes_rows"))
+    if sheet.get("governance_rows"):
+        st.markdown("**本周自动复评结果**")
+        st.table(sheet.get("governance_rows"))
+    if sheet.get("downstream_rows"):
+        st.markdown("**后面还有哪些层继续压仓**")
+        st.table(sheet.get("downstream_rows"))
+    if sheet.get("per_symbol_rows"):
+        st.markdown("**单票缩放过程（最多 12 只）**")
+        st.table(sheet.get("per_symbol_rows"))
 
 
 
