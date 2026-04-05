@@ -70,6 +70,34 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "Score→Return 校准；看分数与真实收益是否仍对得上。",
     },
     {
+        "key": "stock_selection_quality",
+        "snapshot_path": Path("stock_selection_quality_last.json"),
+        "required": False,
+        "category": "training_explainer",
+        "summary": "ICIR 选股质量快照；先看上游候选排序是否还有真实信息含量。",
+    },
+    {
+        "key": "stock_selection_quality_weekly_rollup",
+        "snapshot_path": Path("stock_selection_quality_weekly_rollup_last.json"),
+        "required": False,
+        "category": "training_explainer",
+        "summary": "ICIR 周度汇总；看最近真实周度与回放周度是否同向稳定。",
+    },
+    {
+        "key": "stock_selection_quality_regime_slice",
+        "snapshot_path": Path("stock_selection_quality_regime_slice_last.json"),
+        "required": False,
+        "category": "training_explainer",
+        "summary": "ICIR 市场环境切片；看哪些市场环境下上游候选排序更有信息含量。",
+    },
+    {
+        "key": "stock_selection_factor_governance",
+        "snapshot_path": Path("stock_selection_factor_governance_last.json"),
+        "required": False,
+        "category": "training_explainer",
+        "summary": "ICIR 特征组治理只读层；看哪些特征组最近更值得继续保留观察。",
+    },
+    {
         "key": "position_sizing_posterior",
         "snapshot_path": Path("position_sizing_posterior_last.json"),
         "required": False,
@@ -133,6 +161,10 @@ _READ_ORDER = (
     "paper_trading_feedback",
     "paper_trading_last",
     "score_return_calibration",
+    "stock_selection_quality",
+    "stock_selection_quality_weekly_rollup",
+    "stock_selection_quality_regime_slice",
+    "stock_selection_factor_governance",
     "position_sizing_posterior",
     "cloud_review",
 )
@@ -161,9 +193,13 @@ _QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
     },
     {
         "question": "为什么这轮训练看起来没进步或越来越像？",
-        "read_first": ["rl_training_homogeneity", "rl_learning_fields_shadow_report"],
+        "read_first": ["stock_selection_quality", "rl_training_homogeneity", "rl_learning_fields_shadow_report"],
         "then_read": ["review_case_pack", "paper_trading_feedback"],
         "appendix_keys": [
+            "stock_selection_quality",
+            "stock_selection_quality_weekly_rollup",
+            "stock_selection_quality_regime_slice",
+            "stock_selection_factor_governance",
             "rl_training_homogeneity",
             "rl_learning_fields_shadow_report",
             "score_return_calibration",
@@ -175,8 +211,8 @@ _QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
             {
                 "stage": "training_signal",
                 "label": "先看训练侧直接信号",
-                "asset_keys": ["rl_training_homogeneity", "rl_learning_fields_shadow_report"],
-                "reason": "先确认是不是 trader 同质化、动作学习空转或风险响应退化，这一步最接近“为什么越练越像”。",
+                "asset_keys": ["stock_selection_quality", "rl_training_homogeneity", "rl_learning_fields_shadow_report"],
+                "reason": "先确认上游候选排序是否还有信息含量，再判断是不是 trader 同质化、动作学习空转或风险响应退化。",
             },
             {
                 "stage": "case_pack_cross_check",
@@ -188,6 +224,10 @@ _QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
                 "stage": "appendix_research",
                 "label": "最后看训练解释附录",
                 "asset_keys": [
+                    "stock_selection_quality",
+                    "stock_selection_quality_weekly_rollup",
+                    "stock_selection_quality_regime_slice",
+                    "stock_selection_factor_governance",
                     "rl_training_homogeneity",
                     "rl_learning_fields_shadow_report",
                     "score_return_calibration",

@@ -175,11 +175,59 @@
     - `runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
     - `runtime_data/score_return_calibration_last.json`
     - `runtime_data/position_sizing_posterior_last.json`
+    - `runtime_data/stock_selection_quality_last.json`
     - `runtime_data/paper_trading_last.json`
     - `runtime_data/paper_trading_feedback_last.json`
   - 当前定位：
     - 它们是“研究/解释资产”，不是“正式赚钱结论”
     - 可以帮助人和 AI 做开发判断，但不能直接替代 `offline_eval / promotion_evidence`
+
+- 第 2.5 层：选股质量证据层（ICIR）
+  - 作用：
+    - 回答“候选股排序本身有没有真实信息含量”“当前问题更像上游选股弱，还是下游执行弱”
+  - 代表入口：
+    - `runtime_data/stock_selection_quality_last.json`
+    - `runtime_data/stock_selection_quality_history/*.json`
+    - `runtime_data/stock_selection_quality_weekly_rollup_last.json`
+    - `runtime_data/stock_selection_quality_weekly_rollup_history/*.json`
+    - `runtime_data/stock_selection_quality_regime_slice_last.json`
+    - `runtime_data/stock_selection_quality_regime_slice_history/*.json`
+    - `runtime_data/stock_selection_factor_governance_last.json`
+    - `runtime_data/stock_selection_factor_governance_history/*.json`
+    - `tools/build_stock_selection_quality_snapshot.py`
+    - `tools/build_stock_selection_quality_weekly_rollup.py`
+    - `tools/build_stock_selection_quality_regime_slice.py`
+    - `tools/build_stock_selection_factor_governance.py`
+    - `tools/show_stock_selection_quality_summary.py`
+    - Web 页面：`ICIR选股质量`
+  - 当前正式命令：
+    - live 快照（最快）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source candidate_history_live"`
+    - 训练域全特征快照（更完整）：
+      - 先刷新快照卷：`docker compose run --rm -T snapshotter sh -lc "cd /app && python tools/trad_data_unified_snapshot_refresh.py --force"`
+      - 再生成：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source training_manifest"`
+    - 周度汇总：`docker compose exec -T app sh -lc "cd /app && python tools/build_stock_selection_quality_weekly_rollup.py"`
+    - 因子治理只读层：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_factor_governance.py"`
+    - 查看 latest：`docker compose exec -T app sh -lc "cd /app && python tools/show_stock_selection_quality_summary.py"`
+  - 当前正式指标：
+    - `Rank IC / IC IR`
+    - `decile spread`
+    - `TopK avg_return / q10_return / max_loss / positive_rate`
+    - `feature_group_ic`
+    - `ic_decay_summary`
+  - 当前挂接位置：
+    - `LGBM manifest.metadata.ic_ir_summary`
+    - `RL manifest.metadata.upstream_candidate_quality_summary`
+    - `promotion_evidence_last.json::stock_selection_quality_reference`
+  - 当前补充读法：
+    - `stock_selection_quality_regime_slice_last.json` 用来回答“什么市场环境下 ICIR 更灵 / 更弱”
+    - `stock_selection_factor_governance_last.json` 用来回答“哪些特征组近期更值得继续保留观察”
+  - 当前边界：
+    - 它是训练解释证据层，不替代 `offline_eval / promotion_evidence`
+    - 它不会自动晋级、自动停用因子、自动改交易行为
+    - 因子治理只读层只给研究和开发线索，不是自动删组或自动切正式特征的裁决器
+    - 当前 horizon 固定为 `5d / 10d / 20d / 60d`
+    - 周度汇总必须区分 `real_weekly` 与 `replay_weekly`，不能混成一个总分
+    - `candidate_history_live` 来源更适合回答“线上候选排序最近有没有用”；`training_manifest` 来源更适合回答“训练域哪组特征更有解释力”
 
 - 第 3 层：认知层复盘资产（帮助长期积累与复盘）
   - 作用：

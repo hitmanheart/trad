@@ -41,7 +41,7 @@
 ## 4）证据入口
 
 - 相关长期主线
-  - `fix-market-1.md`
+  - `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`
 - 相关说明
   - `README.md`
   - `docs/architecture/PROJECT_CONTRACTS.md`
@@ -54,4 +54,3 @@
 - 若未来要继续增强
   - 只允许在现有正式数据主链上扩展消费层
   - 不允许重新造第二套板块 SSOT
-

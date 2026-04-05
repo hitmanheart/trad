@@ -27,6 +27,9 @@
   - `docs/architecture/PROJECT_CONTRACTS.md`
   - 对应主题 howto / 架构文档
   - `tools/readme-tools.md`
+- **已收口归档入口**：
+  - `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`：市场/板块环境输入主线收口归档，主要用于追溯边界、冻结项与历史来路。
+  - `docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`：认知层极短归档入口，主要用于新人 / AI 固定阅读顺序与边界说明。
 - **新增正式工具**：
   - 必须先登记到本文件，再视需要补充 `README.md` 或主题 howto。
 - **禁止事项**：
@@ -89,6 +92,18 @@
   - `tools/show_rl_training_batch_summary.py`
     - 用途：训练批量结果读板
     - 推荐容器：`scheduler_iofast`
+  - `tools/show_stock_selection_quality_summary.py`
+    - 用途：查看最新 `ICIR / 选股质量` 摘要（只读，不重算）
+    - 推荐容器：`app` 或 `scheduler_iofast`
+    - 结果：读取 `runtime_data/stock_selection_quality_last.json`
+    - 参考文档：`docs/howto/evaluation_entrypoints.md`
+  - `tools/build_stock_selection_quality_snapshot.py`
+    - 用途：统一生成 `ICIR / 选股质量` 快照（live 候选历史 / 训练域全特征）
+    - 推荐容器：
+      - `candidate_history_live`：`scheduler_iofast`
+      - `training_manifest`：先 `snapshotter` 刷快照，再 `scheduler_iofast`
+    - 结果：`runtime_data/stock_selection_quality_last.json`、`runtime_data/stock_selection_quality_history/`
+    - 参考文档：`docs/howto/evaluation_entrypoints.md`
 
 - **选股/模型**
   - `tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
@@ -159,6 +174,60 @@
   - `summary.by_position_size`
   - `leaderboards`
   - `items`
+
+## 6.5 当前重点工具：ICIR / 选股质量生成与查看
+
+- **工具名**：`tools/build_stock_selection_quality_snapshot.py`
+- **用途**：
+  - 正式生成 `ICIR` 结果快照；
+  - 支持两种来源：
+    - `candidate_history_live`：最快，回答“线上候选排序最近有没有用”
+    - `training_manifest`：更完整，回答“训练域全特征里哪组特征更有解释力”
+- **推荐命令**：
+  - live 快照（推荐起步）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source candidate_history_live"`
+  - 训练域全特征快照：
+    - 先刷快照卷：`docker compose run --rm -T snapshotter sh -lc "cd /app && python tools/trad_data_unified_snapshot_refresh.py --force"`
+    - 再生成：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source training_manifest"`
+  - 若只想保留历史、不覆盖 latest：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source training_manifest --history-only"`
+- **查看命令**：
+  - `docker compose exec -T app sh -lc "cd /app && python tools/show_stock_selection_quality_summary.py"`
+  - 只看某个 trader：`docker compose exec -T app sh -lc "cd /app && python tools/show_stock_selection_quality_summary.py --trader stable"`
+- **统一结果位置**：
+  - `runtime_data/stock_selection_quality_last.json`
+  - `runtime_data/stock_selection_quality_history/`
+  - `runtime_data/stock_selection_quality_weekly_rollup_last.json`
+  - `runtime_data/stock_selection_quality_weekly_rollup_history/`
+  - `runtime_data/stock_selection_quality_regime_slice_last.json`
+  - `runtime_data/stock_selection_quality_regime_slice_history/`
+  - `runtime_data/stock_selection_factor_governance_last.json`
+  - `runtime_data/stock_selection_factor_governance_history/`
+- **推荐查看项**：
+  - `rank_ic_mean / ic_ir`
+  - `decile spread`
+  - `topk_avg_return / q10_return / max_loss`
+  - 长周期补充：`60d rank_ic / decile spread / topk`
+  - `feature_group_ic`（仅 training_manifest 全特征来源可用）
+  - 周度补充：`real_weekly` 与 `replay_weekly` 分开展示的 `4/12/24` 周窗口汇总
+
+- **工具名**：`tools/build_stock_selection_quality_weekly_rollup.py`
+- **用途**：
+  - 基于 `stock_selection_quality_history` 生成周度汇总；
+  - 区分真实周度与回放/训练周度，帮助更快积累长期稳定性证据。
+- **推荐命令**：
+  - `docker compose exec -T app sh -lc "cd /app && python tools/build_stock_selection_quality_weekly_rollup.py"`
+- **统一结果位置**：
+  - `runtime_data/stock_selection_quality_weekly_rollup_last.json`
+  - `runtime_data/stock_selection_quality_weekly_rollup_history/`
+- `build_stock_selection_quality_regime_slice.py`
+  - 用途：生成 ICIR 市场环境切片，回答“什么盘面里上游排序更灵”
+  - 推荐容器：`scheduler_iofast`
+  - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_regime_slice.py"`
+  - 产物：`runtime_data/stock_selection_quality_regime_slice_last.json`
+- `build_stock_selection_factor_governance.py`
+  - 用途：生成 ICIR 因子治理只读层，回答“哪些特征组近期更值得继续观察”
+  - 推荐容器：`scheduler_iofast`
+  - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_factor_governance.py"`
+  - 产物：`runtime_data/stock_selection_factor_governance_last.json`
 
 ## 7. 未来维护规则
 

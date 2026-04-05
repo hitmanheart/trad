@@ -1,9 +1,10 @@
-# 文件路径：fix-ai-1.md
-# 文件名：fix-ai-1.md
-# 文件职责：定义 P3-Lite Auto（AI 云端只读归因自动化）的最小实施方案、边界、工作项、验收口径与后续扩展方向。
+# 文件路径：docs/architecture/CLOUD_REVIEW_AUTOMATION_ARCHIVE.md
+# 文件名：CLOUD_REVIEW_AUTOMATION_ARCHIVE.md
+# 文件职责：归档 `fix-ai-1.md` 的阶段结论、已落地自动化能力、冻结边界与固定入口，替代根目录历史实施文档。
 
 创建日期：2026-04-03
-状态：🟩 首轮已完成（`P3-Lite Auto` 已落最小自动闭环；第一正式 provider 已按 `Pengui OpenAI-Response` 接通）
+归档日期：2026-04-05
+状态：🟩 已归档（`P3-Lite Auto` 已形成正式自动闭环；`governance_case / training_post_eval / paper_trading_window` 已落自动触发；多 provider fallback / 多模型 A-B 仍冻结）
 
 ---
 
@@ -30,22 +31,41 @@
     - `runtime_data/review/cloud_review_last.json`
     - `runtime_data/review/cloud_review_history/*.json`
 
+- 当前活跃入口
+  - `README.md`
+  - `docs/architecture/PROJECT_CONTRACTS.md`
+  - `zui/pages/cloud_review_settings_page.py`
+
+- 当前归档定位
+  - 这份文档保留阶段实施细节、冻结边界与历史决策来路
+  - 不再作为根目录活跃施工文档
+
 ---
 
-## 1.1）当前实施结果（2026-04-03）
+## 1.1）当前实施结果（2026-04-05）
 
 - 已完成
   - `R1`：统一 provider 配置层已落地，固定配置入口：
     - `runtime_data/system/cloud_review_provider_config.json`
     - 支持多个 provider profile 共存，由 `active_profile` 决定当前正式自动发送使用哪一个
-  - `R2`：scheduler 认知链已支持在 `review_case_pack / review_memory / strategy_quality` 后自动尝试云端只读归因
+  - `R2`：自动执行链已落地，且当前自动触发已覆盖：
+    - `governance_case`：认知主链自动触发
+    - `training_post_eval`：正式训练批次收尾点自动触发
+    - `paper_trading_window`：`paper_trading_last.json` 刷新后自动触发
+    - 同一 `source_signature` 自动去重，避免同一窗口重复发送
   - `R3`：UI 已新增：
     - `云端归因设置`
     - 支持保存配置、测试连接、测试一次完整云端归因
     - 支持新增空白 profile、复制现有 profile、手动切换当前正式使用的 profile
+    - 支持正式手动触发各场景，并查看：
+      - `cloud_review_last.json`
+      - `cloud_review_scene_last/<scene>.json`
+      - `cloud_review_scene_history/<scene>/*.json`
+      - 自动触发回执
   - `R4`：`README.md` 与 `docs/architecture/PROJECT_CONTRACTS.md` 已写明固定读取入口与只读边界
   - `R5`：云端归因已支持按场景写入统一元信息，并额外生成：
     - `runtime_data/review/cloud_review_scene_last/<scene>.json`
+    - `runtime_data/review/cloud_review_scene_history/<scene>/*.json`
     - 方便未来 AI 按“训练后复盘 / 纸面窗口 / 治理案卷”直接定位最新结果
 
 - 已验证
@@ -55,6 +75,11 @@
   - `scheduler` 正式口径下已成功生成有效 `cloud_review_last.json`
   - `cloud_review_last.json` 已稳定携带：
     - `review_scene / scene_label / evidence_level / window_type / window_start / window_end / producer_task_type`
+  - `tests/unit/test_cloud_review_auto_service.py` 已覆盖：
+    - 自动闭环
+    - history 自动轮转
+    - `auto_send_enabled=false` fail-closed
+    - `source_signature` 去重回执
   - 当前人工排障发现：`app` 容器里直连部分云端 API 可能出现 TLS 握手异常，但 `scheduler / scheduler_iofast / api` 容器当前可用；正式验收仍以 `scheduler` 为准
 
 - 当前仍冻结
@@ -87,6 +112,9 @@
 
 - 当前正式自动链默认场景
   - `governance_case`
+  - 说明：
+    - 它仍是“默认最稳定、最核心”的正式自动主线
+    - 但不再是唯一自动场景
 
 - 历史保留口径
   - `cloud_review_history/*.json`
@@ -99,9 +127,11 @@
     - 自动：保留为 scheduler 正式自动主线
     - 手动：UI 也允许人工再触发一次正式归因
   - `training_post_eval`
-    - 手动：用于一轮 RL 训练后，人工正式触发复盘
+    - 自动：已接在“正式训练批任务成功结束后”的统一批次收尾点
+    - 手动：UI 仍允许人工正式补跑
   - `paper_trading_window`
-    - 手动：用于一段纸面交易窗口后，人工正式触发复盘
+    - 自动：已接在 `paper_trading_last.json` 刷新且 `window_end` 成熟后
+    - 手动：UI 仍允许人工正式补跑
   - `live_plan_case`
     - 手动：用于正式计划/执行链专项排查
   - `live_trading_window`
@@ -111,10 +141,10 @@
   - `governance_case`
     - 保持正式自动主线
   - `training_post_eval`
-    - 允许接在“正式训练批任务成功结束后”的统一批次收尾点自动触发一次
-    - 不建议接在每个 trader 单独训练完成点，避免一轮周训刷出多份相近云端反馈
+    - 已按“统一批次收尾点”自动触发
+    - 仍不建议接在每个 trader 单独训练完成点，避免一轮周训刷出多份相近云端反馈
   - `paper_trading_window`
-    - 允许接在 `paper_trading_last.json` 刷新且 `window_end` 成熟后自动触发一次
+    - 已按 `paper_trading_last.json` 刷新且 `window_end` 成熟后自动触发
   - 两者共同护栏
     - 同一 source_signature 不重复触发
     - 自动发送仍受全局 `auto_send_enabled` 控制
@@ -238,10 +268,9 @@
   - 项目已存在只读展示页：
     - `zui/pages/system_overview_page.py`
     - `zui/pages/promotion_review_page.py`
-  - 当前缺口主要是：
-    - 云端发送 adapter
-    - UI 配置入口
-    - 自动轮转与自动状态记录
+  - 当前主缺口已基本收口，剩余更偏：
+    - 文档状态与代码现状同步
+    - UI 状态读板体验优化
 
 - 当前判断
   - 本次属于：**扩展现有能力**
@@ -279,7 +308,7 @@
 - 发送配置契约（新增）
   - `provider`
   - `base_url`
-  - `api_key`
+  - `api_key_env`
   - `model`
   - `timeout_seconds`
   - `auto_send_enabled`
@@ -319,47 +348,52 @@
     -> `cloud_review_last + history`
     -> `SystemOverview / PromotionReview`
 
-### 7.2 计划工作项
+### 7.2 当前工作项状态（按现状收口）
 
-- `R1`：配置与 provider adapter
-  - 新增统一 provider 配置读取层
-  - 第一版实现：`pengui_openai_response`
-  - 预留：
+- `R1`：配置与 provider adapter（已完成）
+  - 已有统一 provider 配置读取层
+  - 当前正式主 provider：`pengui_openai_response`
+  - 已预留：
     - `openai_official_responses`
     - `mimo_anthropic_messages`
 
-- `R2`：自动执行链
-  - 在本地正式认知材料就绪后自动构建 payload
-  - 自动调用 provider
-  - 自动校验结果
-  - 自动写入：
+- `R2`：自动执行链（已完成，且较原计划超前）
+  - 已实现本地正式认知材料就绪后自动构建 payload
+  - 已实现自动调用 provider、自动校验结果、自动落盘
+  - 已实现：
     - `cloud_review_last.json`
     - `cloud_review_history/*.json`
-  - 自动轮转 history，保留最近 `100` 份
+    - `cloud_review_scene_last/<scene>.json`
+    - `cloud_review_scene_history/<scene>/*.json`
+    - `cloud_review_delivery_last.json`
+  - 已实现 history 自动轮转，默认保留最近 `100` 份
+  - 已实现自动场景：
+    - `governance_case`
+    - `training_post_eval`
+    - `paper_trading_window`
 
-- `R3`：UI 设置页
-  - 新增“云端归因设置”页
-  - 提供配置项：
-    - `provider`
+- `R3`：UI 设置页（主能力已完成）
+  - 已有“云端归因设置”页
+  - 已支持配置项：
+    - `provider_kind`
     - `base_url`
-    - `api_key`
+    - `api_key_env`
     - `model`
     - `timeout_seconds`
     - `history_keep_limit`
-  - 提供按钮：
+  - 已支持：
     - `测试连接`
     - `测试一次完整云端归因`
-  - 展示状态：
-    - 最后成功时间
-    - 最近失败原因
-    - 当前 provider / model
-    - 当前 history 数量
+    - 正式手动触发各场景
+    - 查看 latest / history / 场景 latest / 自动触发回执
+  - 仅剩可选体验优化：
+    - 把“最近成功时间 / 最近失败原因 / 当前 history 数量”做成更清晰的摘要卡，而不是只通过 JSON 和表格间接展示
 
-- `R4`：结果可读性与接班友好
-  - 在 README / 契约文档中明确：
+- `R4`：结果可读性与接班友好（已完成）
+  - `README / PROJECT_CONTRACTS` 已明确：
     - `cloud_review_last.json` 是未来 AI 继续读的最新归因入口
     - `cloud_review_history/*.json` 是历史归因累积入口
-  - 当前结果展示页继续复用：
+  - 当前结果展示继续复用：
     - `system_overview_page.py`
     - `promotion_review_page.py`
 
@@ -370,6 +404,9 @@
 - 云端结果自动提升为正式决策依据
 - 云端结果自动反写长期记忆
 - 基于云端结论自动改参数/改晋级/改交易计划
+  - 说明：
+    - 这些不是“本轮漏做的待办”
+    - 而是“当前明确冻结、不建议继续推进”的复杂项
 
 ---
 

@@ -398,3 +398,290 @@ def get_data_update_history_entries(*, limit: int = 20) -> list[dict[str, Any]]:
             entries.append({"_file": p.name, "error": f"json parse failed: {e!s}"})
 
     return entries
+
+
+def _resolve_project_file(relative_path: str) -> Path:
+    normalized = str(relative_path or "").replace("\\", "/").lstrip("/")
+    candidates = [
+        Path("/app") / normalized,
+        Path.cwd() / normalized,
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0]
+
+
+def _read_json_file(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        raw = path.read_text(encoding="utf-8")
+        payload = json.loads(raw) if raw.strip() else None
+        return payload if isinstance(payload, dict) else None
+    except Exception:
+        return None
+
+
+def _round_float(value: Any, digits: int = 4) -> float:
+    try:
+        return round(float(value), digits)
+    except Exception:
+        return 0.0
+
+
+def _build_factor_governance_human_summary(
+    factor_governance_payload: dict[str, Any] | None,
+) -> dict[str, Any]:
+    payload = factor_governance_payload if isinstance(factor_governance_payload, dict) else {}
+    status = str(payload.get("status") or "missing")
+    summary = dict(payload.get("summary") or {})
+    groups = [
+        dict(item)
+        for item in (payload.get("group_rollups") or [])
+        if isinstance(item, dict)
+    ]
+    market_context = (
+        dict(payload.get("current_market_context") or {})
+        if isinstance(payload.get("current_market_context"), dict)
+        else {}
+    )
+    if status != "ok" or not groups:
+        return {
+            "status": status,
+            "headline": "当前还没有足够的因子治理结论，先补质量快照后再看这里。",
+            "quick_takeaways": [],
+            "keep_observe_groups": [],
+            "data_attention_groups": [],
+            "risk_groups": [],
+            "market_context_summary": "",
+        }
+
+    def _pick_groups(code: str, *, reverse: bool) -> list[dict[str, Any]]:
+        matched = [item for item in groups if str(item.get("readonly_governance_code") or "") == code]
+        matched.sort(key=lambda item: float(item.get("avg_rank_ic_mean") or 0.0), reverse=reverse)
+        out: list[dict[str, Any]] = []
+        for item in matched[:3]:
+            out.append(
+                {
+                    "group_name": str(item.get("group_name") or ""),
+                    "avg_rank_ic_mean": _round_float(item.get("avg_rank_ic_mean")),
+                    "avg_ic_ir": _round_float(item.get("avg_ic_ir")),
+                    "latest_as_of_date": str(item.get("latest_as_of_date") or ""),
+                    "detail_row_count": int(item.get("detail_row_count") or 0),
+                }
+            )
+        return out
+
+    keep_observe_groups = _pick_groups("keep_observe", reverse=True)
+    data_attention_groups = _pick_groups("data_readiness_attention", reverse=True)
+    risk_groups = _pick_groups("degrade_watch", reverse=False)
+    keep_names = "、".join(item["group_name"] for item in keep_observe_groups)
+    data_names = "、".join(item["group_name"] for item in data_attention_groups)
+    risk_names = "、".join(item["group_name"] for item in risk_groups)
+    market_context_summary = ""
+    if market_context:
+        market_context_summary = (
+            f"当前市场更像 `{str(market_context.get('market_environment') or 'unknown')}` / "
+            f"`{str(market_context.get('market_trend_direction') or 'unknown')}`，"
+            f"风险等级 `{str(market_context.get('market_risk_level') or 'unknown')}`。"
+        )
+
+    quick_takeaways: list[str] = []
+    if keep_names:
+        quick_takeaways.append(f"优先继续观察：{keep_names}。这些组最近整体偏正，更值得继续看是否能稳定转成赚钱证据。")
+    if data_names:
+        quick_takeaways.append(f"优先补数据：{data_names}。这些组不一定无效，更可能是数据就绪度还不够。")
+    if risk_names:
+        quick_takeaways.append(f"优先排查：{risk_names}。这些组最近偏弱，可能在拖累候选排序质量。")
+    if not quick_takeaways:
+        quick_takeaways.append("当前大多数组别还在混合观察阶段，暂时不建议仅凭这一页做删组决定。")
+    if market_context_summary:
+        quick_takeaways.append(f"市场上下文：{market_context_summary}")
+
+    headline = (
+        f"当前共观察到 `{int(summary.get('group_rollup_count') or len(groups))}` 个特征组；"
+        "这页重点不是自动裁决，而是帮你更快决定“先继续研究谁、先补谁、先排查谁”。"
+    )
+    return {
+        "status": status,
+        "headline": headline,
+        "quick_takeaways": quick_takeaways,
+        "keep_observe_groups": keep_observe_groups,
+        "data_attention_groups": data_attention_groups,
+        "risk_groups": risk_groups,
+        "market_context_summary": market_context_summary,
+    }
+
+
+def get_tools_readme_snapshot() -> dict[str, Any]:
+    """读取 tools/readme-tools.md 的只读快照。"""
+    path = _resolve_project_file("tools/readme-tools.md")
+    if not path.exists():
+        return {
+            "status": "missing",
+            "path": str(path.as_posix()),
+            "content": "",
+            "last_modified_utc": None,
+        }
+    try:
+        stat = path.stat()
+        content = path.read_text(encoding="utf-8")
+        return {
+            "status": "ready",
+            "path": str(path.as_posix()),
+            "content": content,
+            "last_modified_utc": _iso_from_epoch_seconds(stat.st_mtime),
+        }
+    except Exception as exc:
+        return {
+            "status": "error",
+            "path": str(path.as_posix()),
+            "content": "",
+            "last_modified_utc": None,
+            "error": str(exc),
+        }
+
+
+def build_stock_selection_quality_view_model() -> dict[str, Any]:
+    """读取 ICIR 结果快照并生成 UI 只读摘要。"""
+    path = _resolve_project_file("runtime_data/stock_selection_quality_last.json")
+    weekly_rollup_path = _resolve_project_file("runtime_data/stock_selection_quality_weekly_rollup_last.json")
+    regime_slice_path = _resolve_project_file("runtime_data/stock_selection_quality_regime_slice_last.json")
+    factor_governance_path = _resolve_project_file("runtime_data/stock_selection_factor_governance_last.json")
+    payload = _read_json_file(path)
+    weekly_rollup_payload = _read_json_file(weekly_rollup_path)
+    regime_slice_payload = _read_json_file(regime_slice_path)
+    factor_governance_payload = _read_json_file(factor_governance_path)
+    factor_governance_human_summary = _build_factor_governance_human_summary(factor_governance_payload)
+    if not isinstance(payload, dict):
+        return {
+            "status": "missing",
+            "path": str(path.as_posix()),
+            "traders": [],
+            "raw": None,
+            "weekly_rollup_path": str(weekly_rollup_path.as_posix()),
+            "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
+            "weekly_rollup_summary": dict((weekly_rollup_payload or {}).get("summary") or {}),
+            "weekly_rollup_rows": list((weekly_rollup_payload or {}).get("weekly_rows") or []),
+            "weekly_rollup_windows": list((weekly_rollup_payload or {}).get("window_summaries") or []),
+            "regime_slice_path": str(regime_slice_path.as_posix()),
+            "regime_slice_status": str((regime_slice_payload or {}).get("status") or "missing"),
+            "regime_slice_summary": dict((regime_slice_payload or {}).get("summary") or {}),
+            "regime_slice_kinds": list((regime_slice_payload or {}).get("kind_summaries") or []),
+            "regime_slice_rows": list((regime_slice_payload or {}).get("slice_rows") or []),
+            "factor_governance_path": str(factor_governance_path.as_posix()),
+            "factor_governance_status": str((factor_governance_payload or {}).get("status") or "missing"),
+            "factor_governance_summary": dict((factor_governance_payload or {}).get("summary") or {}),
+            "factor_governance_groups": list((factor_governance_payload or {}).get("group_rollups") or []),
+            "factor_governance_details": list((factor_governance_payload or {}).get("detail_rows") or []),
+            "factor_governance_human_summary": factor_governance_human_summary,
+        }
+
+    by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    trader_rows: list[dict[str, Any]] = []
+    horizon_rows: list[dict[str, Any]] = []
+    feature_group_rows: list[dict[str, Any]] = []
+    for trader_type, trader_payload in by_trader.items():
+        if not isinstance(trader_payload, dict):
+            continue
+        pool = trader_payload.get("candidate_pool_stats") if isinstance(trader_payload.get("candidate_pool_stats"), dict) else {}
+        ic_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
+        decile_map = (
+            trader_payload.get("decile_spread_by_horizon")
+            if isinstance(trader_payload.get("decile_spread_by_horizon"), dict)
+            else {}
+        )
+        topk_map = (
+            trader_payload.get("topk_quality_by_horizon")
+            if isinstance(trader_payload.get("topk_quality_by_horizon"), dict)
+            else {}
+        )
+        feature_group_map = (
+            trader_payload.get("feature_group_ic_by_horizon")
+            if isinstance(trader_payload.get("feature_group_ic_by_horizon"), dict)
+            else {}
+        )
+        trader_rows.append(
+            {
+                "trader_type": str(trader_type),
+                "coverage_days": int(pool.get("coverage_days") or 0),
+                "avg_candidate_count": float(pool.get("avg_candidate_count") or 0.0),
+                "min_candidate_count": int(pool.get("min_candidate_count") or 0),
+                "max_candidate_count": int(pool.get("max_candidate_count") or 0),
+                "ic_decay_summary": str(trader_payload.get("ic_decay_summary") or ""),
+            }
+        )
+        for horizon_key, ic_payload in ic_map.items():
+            if not isinstance(ic_payload, dict):
+                continue
+            decile_payload = decile_map.get(horizon_key) if isinstance(decile_map.get(horizon_key), dict) else {}
+            topk_payload = topk_map.get(horizon_key) if isinstance(topk_map.get(horizon_key), dict) else {}
+            horizon_rows.append(
+                {
+                    "trader_type": str(trader_type),
+                    "horizon": str(horizon_key),
+                    "rank_ic_mean": float(ic_payload.get("rank_ic_mean") or 0.0),
+                    "ic_ir": float(ic_payload.get("ic_ir") or 0.0),
+                    "positive_rate": float(ic_payload.get("positive_rate") or 0.0),
+                    "coverage": float(ic_payload.get("coverage") or 0.0),
+                    "sample_days": int(ic_payload.get("sample_days") or 0),
+                    "decile_spread": float(decile_payload.get("spread") or 0.0),
+                    "topk_avg_return": float(topk_payload.get("avg_return") or 0.0),
+                    "topk_q10_return": float(topk_payload.get("q10_return") or 0.0),
+                    "topk_max_loss": float(topk_payload.get("max_loss") or 0.0),
+                }
+            )
+        for horizon_key, group_payload in feature_group_map.items():
+            if not isinstance(group_payload, dict):
+                continue
+            for group_name, summary in group_payload.items():
+                if not isinstance(summary, dict):
+                    continue
+                feature_group_rows.append(
+                    {
+                        "trader_type": str(trader_type),
+                        "horizon": str(horizon_key),
+                        "group_name": str(group_name),
+                        "feature_count": int(summary.get("feature_count") or 0),
+                        "rank_ic_mean": float(summary.get("rank_ic_mean") or 0.0),
+                        "ic_ir": float(summary.get("ic_ir") or 0.0),
+                        "positive_rate": float(summary.get("positive_rate") or 0.0),
+                    }
+                )
+
+    return {
+        "status": "ready",
+        "path": str(path.as_posix()),
+        "weekly_rollup_path": str(weekly_rollup_path.as_posix()),
+        "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
+        "weekly_rollup_summary": dict((weekly_rollup_payload or {}).get("summary") or {}),
+        "weekly_rollup_rows": list((weekly_rollup_payload or {}).get("weekly_rows") or []),
+        "weekly_rollup_windows": list((weekly_rollup_payload or {}).get("window_summaries") or []),
+        "regime_slice_path": str(regime_slice_path.as_posix()),
+        "regime_slice_status": str((regime_slice_payload or {}).get("status") or "missing"),
+        "regime_slice_summary": dict((regime_slice_payload or {}).get("summary") or {}),
+        "regime_slice_kinds": list((regime_slice_payload or {}).get("kind_summaries") or []),
+        "regime_slice_rows": list((regime_slice_payload or {}).get("slice_rows") or []),
+        "factor_governance_path": str(factor_governance_path.as_posix()),
+        "factor_governance_status": str((factor_governance_payload or {}).get("status") or "missing"),
+        "factor_governance_summary": dict((factor_governance_payload or {}).get("summary") or {}),
+        "factor_governance_groups": list((factor_governance_payload or {}).get("group_rollups") or []),
+        "factor_governance_details": list((factor_governance_payload or {}).get("detail_rows") or []),
+        "factor_governance_human_summary": factor_governance_human_summary,
+        "generated_at": str(payload.get("generated_at") or ""),
+        "as_of_date": str(payload.get("as_of_date") or ""),
+        "window_start": str(payload.get("window_start") or ""),
+        "window_end": str(payload.get("window_end") or ""),
+        "design_version": str(payload.get("design_version") or ""),
+        "feature_set_version": str(payload.get("feature_set_version") or ""),
+        "label_family_version": str(payload.get("label_family_version") or ""),
+        "training_profile_id": str(payload.get("training_profile_id") or ""),
+        "execution_mode": str(payload.get("execution_mode") or ""),
+        "source": str(payload.get("source") or ""),
+        "traders": trader_rows,
+        "horizons": horizon_rows,
+        "feature_groups": feature_group_rows,
+        "metadata": dict(payload.get("metadata") or {}),
+        "raw": payload,
+    }

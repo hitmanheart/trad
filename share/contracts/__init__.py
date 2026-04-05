@@ -53,6 +53,7 @@ from .model_version_contracts import (
     STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
     STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION,
     STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
+    STOCK_SELECTION_QUALITY_SCHEMA_VERSION,
     STOCK_SELECTION_SUPERVISED_DESIGN_VERSION,
     STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION,
     STOCK_SELECTION_SUPERVISED_LABEL_VERSION,
@@ -81,6 +82,15 @@ from .stock_selection_feature_supply_registry import (
     get_stock_selection_feature_supply_specs,
     get_stock_selection_feature_supply_summary,
 )
+from .stock_selection_quality_contracts import (
+    CandidatePoolStats,
+    DecileSpreadSummary,
+    FeatureGroupICSummary,
+    HorizonICSummary,
+    StockSelectionQualitySnapshot,
+    TopKQualitySummary,
+    TraderQualitySnapshot,
+)
 from .training_contracts import EvaluationMetrics, TrainingAlgorithm, TrainingConfig, TrainingResult
 from .ui_components import ComponentStatus, ExtendedPageFactory, RenderContext, SubPageComponent
 from .unified_evaluator_schema import IEvaluator, PerformanceMetrics
@@ -93,6 +103,7 @@ __all__ = [
     "STOCK_SELECTION_LGBM_FEATURE_SET_VERSION",
     "STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION",
     "STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID",
+    "STOCK_SELECTION_QUALITY_SCHEMA_VERSION",
     "STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS",
     "STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS",
     "STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS",
@@ -105,6 +116,13 @@ __all__ = [
     "STOCK_SELECTION_SUPERVISED_DESIGN_VERSION",
     "STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION",
     "STOCK_SELECTION_SUPERVISED_LABEL_VERSION",
+    "CandidatePoolStats",
+    "HorizonICSummary",
+    "DecileSpreadSummary",
+    "TopKQualitySummary",
+    "FeatureGroupICSummary",
+    "TraderQualitySnapshot",
+    "StockSelectionQualitySnapshot",
     "RL_OBSERVATION_SCHEMA_VERSION_LEGACY",
     "RL_OBSERVATION_SCHEMA_VERSION_BASE",
     "RL_OBSERVATION_SCHEMA_VERSION_FORMAL",

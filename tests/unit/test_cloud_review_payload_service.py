@@ -54,6 +54,26 @@ def test_generate_cloud_review_payload_reads_required_artifacts_and_writes_test_
         input_root / "review" / "strategy_quality_last.json",
         {"as_of_date": "2026-03-28", "top_issue_codes": [{"code": "y"}]},
     )
+    _write_json(
+        input_root / "stock_selection_quality_last.json",
+        {
+            "as_of_date": "2026-03-28",
+            "source": "candidate_history_live_scores",
+            "by_trader": {"stable": {"status": "ready"}},
+        },
+    )
+    _write_json(
+        input_root / "stock_selection_quality_weekly_rollup_last.json",
+        {"as_of_date": "2026-03-28", "status": "ok"},
+    )
+    _write_json(
+        input_root / "stock_selection_quality_regime_slice_last.json",
+        {"as_of_date": "2026-03-28", "status": "ok"},
+    )
+    _write_json(
+        input_root / "stock_selection_factor_governance_last.json",
+        {"as_of_date": "2026-03-28", "status": "ok"},
+    )
     _write_json(input_root / "trading_plan_brief_last.json", {"as_of_date": "2026-03-28", "status": "ok"})
     _write_json(
         input_root / "market_env_regime_similarity_last.json",
@@ -86,9 +106,14 @@ def test_generate_cloud_review_payload_reads_required_artifacts_and_writes_test_
         "review_case_pack",
         "review_memory",
         "strategy_quality",
+        "stock_selection_quality",
+        "stock_selection_quality_weekly_rollup",
+        "stock_selection_quality_regime_slice",
+        "stock_selection_factor_governance",
         "trading_plan_brief",
         "market_env_regime_similarity",
     }
+    assert payload["artifacts"]["stock_selection_quality"]["source"] == "candidate_history_live_scores"
     assert payload["artifacts"]["review_memory"]["pattern_memory"][0]["promotion_status"] == "promoted_warning"
     assert payload["artifacts"]["review_memory"]["pattern_memory"][0]["evidence_strength"] == "real_supported"
     assert (output_root / "review" / "cloud_review_payload_last.json").exists()
@@ -170,6 +195,22 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         encoding="utf-8",
     )
     _write_json(
+        input_root / "stock_selection_quality_last.json",
+        {
+            "as_of_date": "2026-03-28",
+            "source": "training_manifest_full_features",
+            "feature_group_ic": [{"group_name": "stock_daily_state", "ic_mean": 0.03}],
+        },
+    )
+    _write_json(
+        input_root / "stock_selection_quality_weekly_rollup_last.json",
+        {"as_of_date": "2026-03-28", "status": "ok"},
+    )
+    _write_json(
+        input_root / "stock_selection_quality_regime_slice_last.json",
+        {"as_of_date": "2026-03-28", "status": "ok"},
+    )
+    _write_json(
         prompt_path,
         {
             "schema_version": "cloud_review_prompt_v1",
@@ -196,6 +237,7 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert payload["window_end"] == "2026-03-28T02:00:00+00:00"
     assert payload["producer_task_type"] == "rl_high_budget_training"
     assert payload["scene_context"]["training_status"] == "ok"
+    assert payload["artifacts"]["stock_selection_quality"]["source"] == "training_manifest_full_features"
     assert payload["scene_artifacts"]["rl_high_budget_training_last"]["tool"] == "run_rl_training"
     assert payload["model_context"]["latest_training_by_trader"][0]["trader_type"] == "stable"
     assert payload["scene_input_sources"]["training_history"].endswith("runtime_data/training_history.json")

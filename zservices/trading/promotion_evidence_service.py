@@ -27,6 +27,8 @@ from zservices.preflight.raw_snapshot_coverage_audit_service import OUT_LAST_DEF
 RUNTIME_DIR = Path("runtime_data")
 OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
 OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
+STOCK_SELECTION_QUALITY_LAST = RUNTIME_DIR / "stock_selection_quality_last.json"
+STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST = RUNTIME_DIR / "stock_selection_quality_weekly_rollup_last.json"
 
 OUT_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "promotion_evidence_history"
@@ -159,6 +161,121 @@ def _load_optional_json_dict(path: str | Path) -> tuple[dict[str, Any] | None, s
             candidate = host
     obj = _try_read_json_dict(candidate)
     return obj, str(candidate).replace("\\", "/")
+
+
+def _build_stock_selection_quality_reference(
+    *,
+    snapshot_path: Path,
+    weekly_rollup_path: Path,
+    preferred_horizon: int,
+    offline_eval_window_end: str | None,
+) -> dict[str, Any]:
+    snapshot = _try_read_json_dict(snapshot_path)
+    weekly_rollup = _try_read_json_dict(weekly_rollup_path)
+    preferred_horizon_key = f"{int(preferred_horizon)}d"
+    window_end = str(offline_eval_window_end or "").strip()
+
+    if not isinstance(snapshot, dict) and not isinstance(weekly_rollup, dict):
+        return {
+            "status": "missing",
+            "window_end": window_end or None,
+            "preferred_horizon": int(preferred_horizon),
+            "preferred_horizon_key": preferred_horizon_key,
+            "snapshot": {
+                "path": str(snapshot_path).replace("\\", "/"),
+                "status": "missing",
+            },
+            "weekly_rollup": {
+                "path": str(weekly_rollup_path).replace("\\", "/"),
+                "status": "missing",
+            },
+            "preferred_horizon_by_trader": {},
+        }
+
+    overall_status = "ready" if isinstance(snapshot, dict) and isinstance(weekly_rollup, dict) else "partial"
+    snapshot_as_of_date = str(snapshot.get("as_of_date") or "") if isinstance(snapshot, dict) else ""
+    weekly_as_of_date = str(weekly_rollup.get("as_of_date") or "") if isinstance(weekly_rollup, dict) else ""
+
+    preferred_horizon_by_trader: dict[str, Any] = {}
+    by_trader = snapshot.get("by_trader") if isinstance(snapshot, dict) and isinstance(snapshot.get("by_trader"), dict) else {}
+    for trader_type, trader_payload in by_trader.items():
+        if not isinstance(trader_payload, dict):
+            continue
+        rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
+        decile_map = (
+            trader_payload.get("decile_spread_by_horizon")
+            if isinstance(trader_payload.get("decile_spread_by_horizon"), dict)
+            else {}
+        )
+        topk_map = (
+            trader_payload.get("topk_quality_by_horizon")
+            if isinstance(trader_payload.get("topk_quality_by_horizon"), dict)
+            else {}
+        )
+        available_horizons = [str(key) for key, value in rank_map.items() if isinstance(value, dict)]
+        selected_horizon_key = preferred_horizon_key if isinstance(rank_map.get(preferred_horizon_key), dict) else None
+        if selected_horizon_key is None and available_horizons:
+            selected_horizon_key = max(
+                available_horizons,
+                key=lambda key: (
+                    int("".join(ch for ch in str(key) if ch.isdigit()) or 0),
+                    str(key),
+                ),
+            )
+        rank_payload = rank_map.get(selected_horizon_key) if selected_horizon_key and isinstance(rank_map.get(selected_horizon_key), dict) else None
+        if not isinstance(rank_payload, dict):
+            continue
+        decile_payload = decile_map.get(selected_horizon_key) if selected_horizon_key and isinstance(decile_map.get(selected_horizon_key), dict) else {}
+        topk_payload = topk_map.get(selected_horizon_key) if selected_horizon_key and isinstance(topk_map.get(selected_horizon_key), dict) else {}
+        preferred_horizon_by_trader[str(trader_type)] = {
+            "requested_horizon_key": preferred_horizon_key,
+            "selected_horizon_key": str(selected_horizon_key or preferred_horizon_key),
+            "rank_ic_mean": float(rank_payload.get("rank_ic_mean") or 0.0),
+            "ic_ir": float(rank_payload.get("ic_ir") or 0.0),
+            "positive_rate": float(rank_payload.get("positive_rate") or 0.0),
+            "coverage": float(rank_payload.get("coverage") or 0.0),
+            "sample_days": int(rank_payload.get("sample_days") or 0),
+            "decile_spread": float(decile_payload.get("spread") or 0.0),
+            "topk_avg_return": float(topk_payload.get("avg_return") or 0.0),
+            "topk_q10_return": float(topk_payload.get("q10_return") or 0.0),
+            "topk_max_loss": float(topk_payload.get("max_loss") or 0.0),
+        }
+
+    return {
+        "status": overall_status,
+        "window_end": window_end or None,
+        "preferred_horizon": int(preferred_horizon),
+        "preferred_horizon_key": preferred_horizon_key,
+        "snapshot": {
+            "path": str(snapshot_path).replace("\\", "/"),
+            "status": "ready" if isinstance(snapshot, dict) else "missing",
+            "generated_at": str(snapshot.get("generated_at") or "") if isinstance(snapshot, dict) else "",
+            "as_of_date": snapshot_as_of_date,
+            "execution_mode": str(snapshot.get("execution_mode") or "") if isinstance(snapshot, dict) else "",
+            "source": str(snapshot.get("source") or "") if isinstance(snapshot, dict) else "",
+            "canonical_horizons_days": list(snapshot.get("canonical_horizons_days") or []) if isinstance(snapshot, dict) else [],
+            "window_match": bool(window_end and snapshot_as_of_date == window_end),
+        },
+        "weekly_rollup": {
+            "path": str(weekly_rollup_path).replace("\\", "/"),
+            "status": str(weekly_rollup.get("status") or "missing") if isinstance(weekly_rollup, dict) else "missing",
+            "generated_at": str(weekly_rollup.get("generated_at") or "") if isinstance(weekly_rollup, dict) else "",
+            "as_of_date": weekly_as_of_date,
+            "weekly_windows": list(weekly_rollup.get("weekly_windows") or []) if isinstance(weekly_rollup, dict) else [],
+            "lane_snapshot_counts": (
+                dict((weekly_rollup.get("summary") or {}).get("lane_snapshot_counts") or {})
+                if isinstance(weekly_rollup, dict)
+                else {}
+            ),
+            "lane_week_counts": (
+                dict((weekly_rollup.get("summary") or {}).get("lane_week_counts") or {})
+                if isinstance(weekly_rollup, dict)
+                else {}
+            ),
+            "window_match": bool(window_end and weekly_as_of_date == window_end),
+        },
+        "preferred_horizon_by_trader": preferred_horizon_by_trader,
+    }
 
 
 def _build_registry_write_gate_summary_line(
@@ -1689,6 +1806,12 @@ def generate_promotion_evidence_report(
     recommendation["rl_registry_gate_blocked_traders"] = list(
         rl_registry_gate.get("blocked_traders") if isinstance(rl_registry_gate.get("blocked_traders"), list) else []
     )
+    stock_selection_quality_reference = _build_stock_selection_quality_reference(
+        snapshot_path=Path(str(STOCK_SELECTION_QUALITY_LAST)),
+        weekly_rollup_path=Path(str(STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST)),
+        preferred_horizon=int(preferred_horizon),
+        offline_eval_window_end=window_end,
+    )
 
     out: dict[str, Any] = {
         "run_id": f"promotion_evidence_{run_id or 'last'}",
@@ -1738,11 +1861,22 @@ def generate_promotion_evidence_report(
                 "offline_eval_window_end": str(window_end or ""),
             },
             "rl_training_batch_last_path": str(Path(str(rl_training_batch_last_path))).replace("\\", "/"),
+            "stock_selection_quality_reference": {
+                "status": str(stock_selection_quality_reference.get("status") or "missing"),
+                "snapshot_path": str(
+                    ((stock_selection_quality_reference.get("snapshot") or {}).get("path") or "")
+                ),
+                "weekly_rollup_path": str(
+                    ((stock_selection_quality_reference.get("weekly_rollup") or {}).get("path") or "")
+                ),
+                "preferred_horizon": int(preferred_horizon),
+            },
         },
         "profitability_gate": profitability_gate,
         "execution_sanity": execution_sanity,
         "execution_sanity_calibration": execution_sanity_calibration,
         "rl_registry_gate": rl_registry_gate,
+        "stock_selection_quality_reference": stock_selection_quality_reference,
         "summary": {
             "avg_gov_minus_cand_ret": avg_gov_minus_cand,
             "avg_gov_minus_cand_fitness": avg_gov_minus_cand_fitness,

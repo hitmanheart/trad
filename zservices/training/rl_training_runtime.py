@@ -6946,6 +6946,21 @@ def run_scheduled_trader_rl_training_job(
             "max_fine_symbols": int(max_fine),
         },
     }
+    try:
+        from zservices.training.stock_selection_quality_service import load_latest_trader_quality_manifest_summary
+
+        meta["upstream_candidate_quality_summary"] = load_latest_trader_quality_manifest_summary(
+            runtime_dir=runtime_dir,
+            trader_type=str(tt),
+            as_of_date=str(as_of_date or ""),
+        )
+    except Exception as exc:
+        meta["upstream_candidate_quality_summary"] = {
+            "status": "error",
+            "trader_type": str(tt),
+            "source_path": str((Path(runtime_dir) / "stock_selection_quality_last.json").as_posix()),
+            "error": str(exc),
+        }
     curriculum_plan = _build_curriculum_window_plan(
         meta=meta,
         window_days=int(window),

@@ -1,0 +1,318 @@
+"""
+文件路径：zservices/training/stock_selection_quality_weekly_rollup_service.py
+文件名：stock_selection_quality_weekly_rollup_service.py
+文件职责：
+- 只读聚合 `runtime_data/stock_selection_quality_history/*.json`；
+- 生成 ICIR 周度汇总 SSOT，区分 `real_weekly` 与 `replay_weekly`；
+- 输出 `runtime_data/stock_selection_quality_weekly_rollup_last.json`（+ history）。
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+
+SCHEMA_VERSION = "stock_selection_quality_weekly_rollup_v1"
+WINDOW_WEEKS = (4, 12, 24)
+LANE_ORDER = ("real_weekly", "replay_weekly")
+LANE_LABELS = {
+    "real_weekly": "真实周度",
+    "replay_weekly": "回放/训练周度",
+}
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _try_read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _parse_iso_date(text: str) -> date | None:
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except Exception:
+        return None
+
+
+def _resolve_lane(payload: dict[str, Any]) -> str:
+    source = str(payload.get("source") or "").strip()
+    execution_mode = str(payload.get("execution_mode") or "").strip()
+    if source == "candidate_history_live_scores":
+        return "real_weekly"
+    if source in {"training_manifest_full_features", "ssot_cross_section_ranker_groups"}:
+        return "replay_weekly"
+    if execution_mode in {"training_manifest_replay", "training_runtime"}:
+        return "replay_weekly"
+    return ""
+
+
+def _week_meta(as_of_date: str) -> dict[str, Any] | None:
+    parsed = _parse_iso_date(as_of_date)
+    if parsed is None:
+        return None
+    iso = parsed.isocalendar()
+    week_start = parsed - timedelta(days=parsed.weekday())
+    week_end = week_start + timedelta(days=6)
+    return {
+        "iso_year": int(iso.year),
+        "iso_week": int(iso.week),
+        "week_key": f"{int(iso.year)}-W{int(iso.week):02d}",
+        "week_start": week_start.isoformat(),
+        "week_end": week_end.isoformat(),
+    }
+
+
+def _weighted_mean(rows: list[dict[str, Any]], key: str, weight_key: str = "sample_days_total") -> float:
+    weighted_values: list[tuple[float, float]] = []
+    for row in rows:
+        try:
+            value = float(row.get(key) or 0.0)
+            weight = float(row.get(weight_key) or 0.0)
+        except Exception:
+            continue
+        if weight > 0.0:
+            weighted_values.append((value, weight))
+    if weighted_values:
+        total_weight = sum(weight for _value, weight in weighted_values)
+        if total_weight > 0.0:
+            return float(sum(value * weight for value, weight in weighted_values) / total_weight)
+    plain_values: list[float] = []
+    for row in rows:
+        try:
+            plain_values.append(float(row.get(key) or 0.0))
+        except Exception:
+            continue
+    return float(sum(plain_values) / len(plain_values)) if plain_values else 0.0
+
+
+def _build_window_summaries(weekly_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in weekly_rows:
+        grouped[(str(row.get("lane") or ""), str(row.get("trader_type") or ""), str(row.get("horizon") or ""))].append(row)
+
+    out: list[dict[str, Any]] = []
+    for (lane, trader_type, horizon), rows in grouped.items():
+        ordered = sorted(rows, key=lambda item: (str(item.get("week_end") or ""), str(item.get("latest_as_of_date") or "")))
+        for weeks_requested in WINDOW_WEEKS:
+            chosen = ordered[-int(weeks_requested) :]
+            if not chosen:
+                continue
+            out.append(
+                {
+                    "lane": lane,
+                    "lane_label": str(LANE_LABELS.get(lane) or lane),
+                    "trader_type": trader_type,
+                    "horizon": horizon,
+                    "weeks_requested": int(weeks_requested),
+                    "weeks_used": int(len(chosen)),
+                    "latest_week_end": str(chosen[-1].get("week_end") or ""),
+                    "avg_rank_ic_mean": _weighted_mean(chosen, "rank_ic_mean"),
+                    "avg_ic_ir": _weighted_mean(chosen, "ic_ir"),
+                    "avg_positive_rate": _weighted_mean(chosen, "positive_rate"),
+                    "avg_coverage": _weighted_mean(chosen, "coverage"),
+                    "avg_decile_spread": _weighted_mean(chosen, "decile_spread"),
+                    "avg_topk_avg_return": _weighted_mean(chosen, "topk_avg_return"),
+                    "avg_topk_q10_return": _weighted_mean(chosen, "topk_q10_return"),
+                    "worst_topk_max_loss": float(min(float(item.get("worst_topk_max_loss") or 0.0) for item in chosen)),
+                    "total_sample_days": int(sum(int(item.get("sample_days_total") or 0) for item in chosen)),
+                }
+            )
+    return sorted(
+        out,
+        key=lambda item: (
+            LANE_ORDER.index(str(item.get("lane") or "")) if str(item.get("lane") or "") in LANE_ORDER else 99,
+            str(item.get("trader_type") or ""),
+            str(item.get("horizon") or ""),
+            int(item.get("weeks_requested") or 0),
+        ),
+    )
+
+
+def generate_stock_selection_quality_weekly_rollup(
+    *,
+    runtime_dir: str | Path = Path("runtime_data"),
+    write: bool = False,
+) -> dict[str, Any]:
+    runtime_root = Path(runtime_dir)
+    history_dir = runtime_root / "stock_selection_quality_history"
+    out_last = runtime_root / "stock_selection_quality_weekly_rollup_last.json"
+    out_hist_dir = runtime_root / "stock_selection_quality_weekly_rollup_history"
+
+    files = sorted(history_dir.glob("*.json")) if history_dir.exists() else []
+    if not files:
+        payload = {
+            "schema_version": SCHEMA_VERSION,
+            "generated_at": _utc_now_iso(),
+            "status": "missing_stock_selection_quality_history",
+            "input_root": runtime_root.as_posix(),
+            "as_of_date": "",
+            "input_sources": {"stock_selection_quality_history_dir": history_dir.as_posix()},
+            "weekly_windows": [int(x) for x in WINDOW_WEEKS],
+            "lane_order": list(LANE_ORDER),
+            "summary": {"history_file_count": 0, "included_snapshot_count": 0, "lane_snapshot_counts": {}},
+            "weekly_rows": [],
+            "window_summaries": [],
+        }
+        if write:
+            _safe_write_json(out_last, payload)
+            stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            _safe_write_json(out_hist_dir / f"unknown__{stamp}.json", payload)
+        return payload
+
+    aggregates: dict[tuple[str, int, int, str, str], dict[str, Any]] = {}
+    latest_as_of_date = ""
+    lane_snapshot_counts: dict[str, int] = defaultdict(int)
+    included_snapshot_count = 0
+    skipped_files = 0
+
+    for path in files:
+        payload = _try_read_json(path)
+        if not isinstance(payload, dict):
+            skipped_files += 1
+            continue
+        lane = _resolve_lane(payload)
+        week = _week_meta(str(payload.get("as_of_date") or ""))
+        if not lane or week is None:
+            skipped_files += 1
+            continue
+        latest_as_of_date = max(latest_as_of_date, str(payload.get("as_of_date") or ""))
+        lane_snapshot_counts[lane] += 1
+        included_snapshot_count += 1
+        by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+        for trader_type, trader_payload in by_trader.items():
+            if not isinstance(trader_payload, dict):
+                continue
+            rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
+            decile_map = trader_payload.get("decile_spread_by_horizon") if isinstance(trader_payload.get("decile_spread_by_horizon"), dict) else {}
+            topk_map = trader_payload.get("topk_quality_by_horizon") if isinstance(trader_payload.get("topk_quality_by_horizon"), dict) else {}
+            for horizon_key, rank_payload in rank_map.items():
+                if not isinstance(rank_payload, dict):
+                    continue
+                group_key = (lane, int(week["iso_year"]), int(week["iso_week"]), str(trader_type), str(horizon_key))
+                current = aggregates.setdefault(
+                    group_key,
+                    {
+                        "lane": lane,
+                        "lane_label": str(LANE_LABELS.get(lane) or lane),
+                        "iso_year": int(week["iso_year"]),
+                        "iso_week": int(week["iso_week"]),
+                        "week_key": str(week["week_key"]),
+                        "week_start": str(week["week_start"]),
+                        "week_end": str(week["week_end"]),
+                        "trader_type": str(trader_type),
+                        "horizon": str(horizon_key),
+                        "snapshot_count": 0,
+                        "sample_days_total": 0,
+                        "rank_ic_values": [],
+                        "ic_ir_values": [],
+                        "positive_rate_values": [],
+                        "coverage_values": [],
+                        "decile_spread_values": [],
+                        "topk_avg_return_values": [],
+                        "topk_q10_return_values": [],
+                        "topk_max_loss_values": [],
+                        "latest_as_of_date": "",
+                        "sources": set(),
+                    },
+                )
+                current["snapshot_count"] = int(current["snapshot_count"]) + 1
+                current["sample_days_total"] = int(current["sample_days_total"]) + int(rank_payload.get("sample_days") or 0)
+                current["rank_ic_values"].append(float(rank_payload.get("rank_ic_mean") or 0.0))
+                current["ic_ir_values"].append(float(rank_payload.get("ic_ir") or 0.0))
+                current["positive_rate_values"].append(float(rank_payload.get("positive_rate") or 0.0))
+                current["coverage_values"].append(float(rank_payload.get("coverage") or 0.0))
+                decile_payload = decile_map.get(horizon_key) if isinstance(decile_map.get(horizon_key), dict) else {}
+                topk_payload = topk_map.get(horizon_key) if isinstance(topk_map.get(horizon_key), dict) else {}
+                current["decile_spread_values"].append(float(decile_payload.get("spread") or 0.0))
+                current["topk_avg_return_values"].append(float(topk_payload.get("avg_return") or 0.0))
+                current["topk_q10_return_values"].append(float(topk_payload.get("q10_return") or 0.0))
+                current["topk_max_loss_values"].append(float(topk_payload.get("max_loss") or 0.0))
+                current["latest_as_of_date"] = max(str(current["latest_as_of_date"] or ""), str(payload.get("as_of_date") or ""))
+                current["sources"].add(str(payload.get("source") or ""))
+
+    weekly_rows: list[dict[str, Any]] = []
+    for current in aggregates.values():
+        weekly_rows.append(
+            {
+                "lane": str(current["lane"]),
+                "lane_label": str(current["lane_label"]),
+                "iso_year": int(current["iso_year"]),
+                "iso_week": int(current["iso_week"]),
+                "week_key": str(current["week_key"]),
+                "week_start": str(current["week_start"]),
+                "week_end": str(current["week_end"]),
+                "trader_type": str(current["trader_type"]),
+                "horizon": str(current["horizon"]),
+                "snapshot_count": int(current["snapshot_count"]),
+                "sample_days_total": int(current["sample_days_total"]),
+                "rank_ic_mean": float(sum(current["rank_ic_values"]) / len(current["rank_ic_values"])) if current["rank_ic_values"] else 0.0,
+                "ic_ir": float(sum(current["ic_ir_values"]) / len(current["ic_ir_values"])) if current["ic_ir_values"] else 0.0,
+                "positive_rate": float(sum(current["positive_rate_values"]) / len(current["positive_rate_values"])) if current["positive_rate_values"] else 0.0,
+                "coverage": float(sum(current["coverage_values"]) / len(current["coverage_values"])) if current["coverage_values"] else 0.0,
+                "decile_spread": float(sum(current["decile_spread_values"]) / len(current["decile_spread_values"])) if current["decile_spread_values"] else 0.0,
+                "topk_avg_return": float(sum(current["topk_avg_return_values"]) / len(current["topk_avg_return_values"])) if current["topk_avg_return_values"] else 0.0,
+                "topk_q10_return": float(sum(current["topk_q10_return_values"]) / len(current["topk_q10_return_values"])) if current["topk_q10_return_values"] else 0.0,
+                "worst_topk_max_loss": float(min(current["topk_max_loss_values"])) if current["topk_max_loss_values"] else 0.0,
+                "latest_as_of_date": str(current["latest_as_of_date"]),
+                "sources": sorted(str(x) for x in current["sources"] if str(x)),
+            }
+        )
+    weekly_rows.sort(
+        key=lambda item: (
+            LANE_ORDER.index(str(item.get("lane") or "")) if str(item.get("lane") or "") in LANE_ORDER else 99,
+            str(item.get("week_end") or ""),
+            str(item.get("trader_type") or ""),
+            str(item.get("horizon") or ""),
+        )
+    )
+    window_summaries = _build_window_summaries(weekly_rows)
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _utc_now_iso(),
+        "status": "ok",
+        "input_root": runtime_root.as_posix(),
+        "as_of_date": str(latest_as_of_date or ""),
+        "input_sources": {"stock_selection_quality_history_dir": history_dir.as_posix()},
+        "weekly_windows": [int(x) for x in WINDOW_WEEKS],
+        "lane_order": list(LANE_ORDER),
+        "summary": {
+            "history_file_count": int(len(files)),
+            "included_snapshot_count": int(included_snapshot_count),
+            "skipped_file_count": int(skipped_files),
+            "lane_snapshot_counts": {str(k): int(v) for k, v in lane_snapshot_counts.items()},
+            "lane_week_counts": {
+                lane: int(len({(int(row["iso_year"]), int(row["iso_week"])) for row in weekly_rows if str(row.get("lane") or "") == lane}))
+                for lane in LANE_ORDER
+            },
+        },
+        "weekly_rows": weekly_rows,
+        "window_summaries": window_summaries,
+    }
+    if write:
+        _safe_write_json(out_last, payload)
+        stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        _safe_write_json(out_hist_dir / f"{latest_as_of_date or 'unknown'}__{stamp}.json", payload)
+    return payload
+
+
+__all__ = ["generate_stock_selection_quality_weekly_rollup", "LANE_ORDER", "WINDOW_WEEKS", "SCHEMA_VERSION"]

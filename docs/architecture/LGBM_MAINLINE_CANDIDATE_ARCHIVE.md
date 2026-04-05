@@ -30,9 +30,9 @@
 ## 3）当前应记住的正式事实
 
 - 当前 LGBM 主线不再看本归档
-  - 当前活跃文档：`fix-lgbm-2.md`
   - 当前正式入口：`README.md`
   - 当前版本契约：`docs/architecture/MODEL_VERSION_REGISTRY.md`
+  - 当前阶段归档：`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
 
 - 当前业务理解
   - LGBM 不该再按“早期候选试点”理解
@@ -52,13 +52,13 @@
 
 ## 5）证据入口
 
-- 当前活跃文档
-  - `fix-lgbm-2.md`
 - 当前项目入口
   - `README.md`
 - 当前版本与契约
   - `docs/architecture/MODEL_VERSION_REGISTRY.md`
   - `docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
+ - 当前阶段归档
+  - `docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
 
 ## 6）冻结边界
 

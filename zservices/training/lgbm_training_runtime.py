@@ -419,6 +419,23 @@ def _compute_ranker_future_return_diagnostics(
     return out
 
 
+def _split_scores_by_group_sizes(*, scores: np.ndarray, group_sizes: list[int]) -> list[np.ndarray]:
+    if scores is None or not isinstance(scores, np.ndarray) or not group_sizes:
+        return []
+    out: list[np.ndarray] = []
+    local_idx = 0
+    for raw_size in list(group_sizes or []):
+        size = int(raw_size or 0)
+        if size <= 0:
+            out.append(np.asarray([], dtype=float))
+            continue
+        if local_idx + size > int(scores.size):
+            break
+        out.append(np.asarray(scores[local_idx : local_idx + size], dtype=float))
+        local_idx += size
+    return out
+
+
 @dataclass(frozen=True)
 class _SelectionSample:
     as_of_date: str
@@ -577,6 +594,20 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         from zservices.data.stock_behavior_runtime import (
             STOCK_BEHAVIOR_FEATURE_COLUMNS,
             ensure_stock_behavior_range_ready,
+        )
+        from zservices.training.stock_selection_quality_service import (
+            build_stock_selection_quality_snapshot_from_ranker_parts,
+            build_trader_quality_manifest_summary,
+            persist_stock_selection_quality_snapshot,
+        )
+        from zservices.training.stock_selection_quality_regime_slice_service import (
+            generate_stock_selection_quality_regime_slice,
+        )
+        from zservices.training.stock_selection_factor_governance_service import (
+            generate_stock_selection_factor_governance,
+        )
+        from zservices.training.stock_selection_quality_weekly_rollup_service import (
+            generate_stock_selection_quality_weekly_rollup,
         )
         from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
             SharedTraderDatasetRequest,
@@ -965,6 +996,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     "horizon_days": int(horizon_days),
                 },
                 ds_stats if isinstance(ds_stats, dict) else None,
+                {},
             )
 
         if not group_sizes["train"] or not group_sizes["val"]:
@@ -981,6 +1013,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     "test_group_count": int(len(group_sizes["test"])),
                 },
                 ds_stats if isinstance(ds_stats, dict) else None,
+                {},
             )
 
         X_train = np.vstack(parts_X["train"]).astype(float, copy=False)
@@ -1043,6 +1076,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                         "data_quality": dict(data_quality),
                     },
                     ds_stats if isinstance(ds_stats, dict) else None,
+                    {},
                 )
 
         fit_started_at = time.time()
@@ -1170,6 +1204,33 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         except Exception:
             future_return_diagnostics = {}
 
+        quality_payload: dict[str, Any] = {
+            "feature_cols": list(cfg.feature_cols),
+            "parts_X": parts_X,
+            "group_sizes": group_sizes,
+            "group_as_of_dates": group_as_of_dates,
+            "future_return_parts": future_return_parts,
+            "score_parts": {},
+        }
+        try:
+            val_scores = np.asarray(model.predict(X_val), dtype=float)
+            quality_payload["score_parts"]["val"] = [
+                np.asarray(x, dtype=float)
+                for x in _split_scores_by_group_sizes(scores=val_scores, group_sizes=list(g_val))
+            ]
+        except Exception:
+            quality_payload["score_parts"]["val"] = []
+        try:
+            if group_sizes["test"] and parts_X["test"]:
+                X_test = np.vstack(parts_X["test"]).astype(float, copy=False)
+                test_scores = np.asarray(model.predict(X_test), dtype=float)
+                quality_payload["score_parts"]["test"] = [
+                    np.asarray(x, dtype=float)
+                    for x in _split_scores_by_group_sizes(scores=test_scores, group_sizes=list(group_sizes["test"]))
+                ]
+        except Exception:
+            quality_payload["score_parts"]["test"] = []
+
         model_path = out_dir / f"{tt}__{job_id}.pkl"
         with model_path.open("wb") as f:
             pickle.dump(
@@ -1252,15 +1313,73 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "dataset_weight_summary": dict(dataset_weight_summary),
             },
             ds_stats if isinstance(ds_stats, dict) else None,
+            quality_payload,
         )
 
     models: list[dict[str, Any]] = []
     ds_by_trader: dict[str, Any] = {}
+    quality_inputs_by_trader: dict[str, dict[str, Any]] = {}
     for idx, tt in enumerate(list(trader_types), start=1):
-        m, ds_stats = _train_one(trader_type=str(tt), trader_index=int(idx))
+        m, ds_stats, quality_inputs = _train_one(trader_type=str(tt), trader_index=int(idx))
         models.append(dict(m))
         if isinstance(ds_stats, dict):
             ds_by_trader[str(tt)] = ds_stats
+        if isinstance(quality_inputs, dict) and quality_inputs:
+            quality_inputs_by_trader[str(tt)] = dict(quality_inputs)
+
+    quality_artifact_paths: dict[str, str] = {}
+    quality_summary_by_trader: dict[str, Any] = {}
+    quality_generation_error = ""
+    if quality_inputs_by_trader:
+        try:
+            quality_snapshot = build_stock_selection_quality_snapshot_from_ranker_parts(
+                quality_run_id=str(job_id),
+                as_of_date=str(as_of_date),
+                trader_payloads=quality_inputs_by_trader,
+                design_version="stock_selection_quality_service_v1",
+                feature_set_version=str(feature_set_version),
+                label_family_version=str(label_family_version),
+                training_profile_id=str(resolved_training_profile_id),
+                execution_mode="training_runtime",
+                source="ssot_cross_section_ranker_groups",
+                include_splits=("val",),
+                metadata={
+                    "quality_window_sample_splits": ["val"],
+                    "source_manifest_family": "stock_selection_lgbm_ranker",
+                    "quality_run_scope": "lgbm_validation_snapshot",
+                },
+                topk=10,
+            )
+            quality_artifact_paths = persist_stock_selection_quality_snapshot(
+                runtime_dir=Path(runtime_dir),
+                snapshot=quality_snapshot,
+            )
+            generate_stock_selection_quality_weekly_rollup(runtime_dir=Path(runtime_dir), write=True)
+            generate_stock_selection_quality_regime_slice(runtime_dir=Path(runtime_dir), write=True)
+            generate_stock_selection_factor_governance(runtime_dir=Path(runtime_dir), write=True)
+            quality_summary_by_trader = {
+                str(trader_key): build_trader_quality_manifest_summary(
+                    quality_snapshot,
+                    trader_type=str(trader_key),
+                    source_path=str(quality_artifact_paths.get("last_path") or ""),
+                )
+                for trader_key in quality_inputs_by_trader
+            }
+        except Exception as exc:
+            quality_generation_error = str(exc)
+            quality_summary_by_trader = {
+                str(trader_key): {"status": "error", "trader_type": str(trader_key), "error": str(exc)}
+                for trader_key in quality_inputs_by_trader
+            }
+
+    for model_entry in models:
+        if not isinstance(model_entry, dict):
+            continue
+        trader_key = str(model_entry.get("trader_type") or "")
+        if trader_key and trader_key in quality_summary_by_trader:
+            model_entry["stock_selection_quality_summary"] = dict(quality_summary_by_trader.get(trader_key) or {})
+        if quality_artifact_paths:
+            model_entry["stock_selection_quality_snapshot_path"] = str(quality_artifact_paths.get("last_path") or "")
 
     manifest_dir = Path(runtime_dir) / "stock_selection_lgbm_ranker"
     manifest_dir.mkdir(parents=True, exist_ok=True)
@@ -1328,6 +1447,16 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     for m in models
                     if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
                 },
+                "stock_selection_quality_snapshot_path": str(quality_artifact_paths.get("last_path") or ""),
+                "stock_selection_quality_history_path": str(quality_artifact_paths.get("history_path") or ""),
+                "metadata": {
+                    "ic_ir_summary": dict(quality_summary_by_trader),
+                    "stock_selection_quality_artifacts": dict(quality_artifact_paths),
+                    "stock_selection_quality_status": "ready"
+                    if quality_artifact_paths
+                    else ("error" if quality_generation_error else "missing"),
+                    "stock_selection_quality_error": str(quality_generation_error or ""),
+                },
             },
             ensure_ascii=False,
             indent=2,
@@ -1352,6 +1481,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "training_parameter_snapshot": dict(training_parameter_snapshot),
         "dataset_stats_by_trader": ds_by_trader,
         "stock_behavior_preflight": dict(stock_behavior_preflight),
+        "stock_selection_quality_summary_by_trader": dict(quality_summary_by_trader),
+        "stock_selection_quality_snapshot_path": str(quality_artifact_paths.get("last_path") or ""),
     }
 
 

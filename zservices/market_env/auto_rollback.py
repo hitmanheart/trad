@@ -3,9 +3,9 @@
 MarketEnvJudge Auto Rollback Mechanism
 
 冻结说明（2026-04-03）：
-- 当前定位为历史运维/人工审批保护层，不属于 `fix-market-1` 的 market/sector facts-only 主线；
+- 当前定位为历史运维/人工审批保护层，不属于 `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md` 对应的 market/sector facts-only 主线；
 - 短期保留仅为安全兜底、审计留痕与既有测试稳定性服务，默认不再继续扩展；
-- 若未来重开，必须先在 README / docs / `fix-market-1.md` 明确重新立项。
+- 若未来重开，必须先在 README / docs / `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md` 明确重新立项。
 
 Based on accuracy monitoring results, automatically trigger model version rollback
 to ensure production environment stability.

@@ -1179,3 +1179,76 @@ def test_promotion_evidence_surfaces_rl_registry_gate_summary_from_latest_batch(
     assert recommendation.get("rl_registry_gate_status") == "ready"
     assert recommendation.get("rl_registry_gate_blocked_traders") == ["stable"]
     assert "训练对比摘要未就绪" in str(recommendation.get("rl_registry_gate_summary") or "")
+
+
+def test_promotion_evidence_reads_stock_selection_quality_reference_without_recomputing(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = runtime_dir / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15),
+    )
+
+    hist_dir = runtime_dir / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    _write_json(
+        runtime_dir / "stock_selection_quality_last.json",
+        {
+            "generated_at": "2026-01-10T10:00:00+00:00",
+            "as_of_date": "2026-01-10",
+            "execution_mode": "training_manifest_replay",
+            "source": "training_manifest_full_features",
+            "canonical_horizons_days": [5, 10, 20, 60],
+            "by_trader": {
+                "stable": {
+                    "rank_ic_by_horizon": {
+                        "60d": {
+                            "rank_ic_mean": 0.11,
+                            "ic_ir": 1.3,
+                            "positive_rate": 0.66,
+                            "coverage": 0.9,
+                            "sample_days": 18,
+                        }
+                    },
+                    "decile_spread_by_horizon": {"60d": {"spread": 0.07}},
+                    "topk_quality_by_horizon": {
+                        "60d": {"avg_return": 0.08, "q10_return": -0.03, "max_loss": -0.12}
+                    },
+                }
+            },
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selection_quality_weekly_rollup_last.json",
+        {
+            "generated_at": "2026-01-10T11:00:00+00:00",
+            "status": "ok",
+            "as_of_date": "2026-01-10",
+            "weekly_windows": [4, 12, 24],
+            "summary": {
+                "lane_snapshot_counts": {"real_weekly": 2, "replay_weekly": 3},
+                "lane_week_counts": {"real_weekly": 1, "replay_weekly": 2},
+            },
+        },
+    )
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
+    ref = out.get("stock_selection_quality_reference") if isinstance(out.get("stock_selection_quality_reference"), dict) else {}
+    ref_inputs = ((out.get("inputs") or {}).get("stock_selection_quality_reference") or {})
+    recommendation = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+
+    assert ref.get("status") == "ready"
+    assert ((ref.get("snapshot") or {}).get("window_match")) is True
+    assert ((ref.get("weekly_rollup") or {}).get("lane_snapshot_counts") or {}).get("replay_weekly") == 3
+    assert ((ref.get("preferred_horizon_by_trader") or {}).get("stable") or {}).get("rank_ic_mean") == pytest.approx(0.11)
+    assert ((ref.get("preferred_horizon_by_trader") or {}).get("stable") or {}).get("selected_horizon_key") == "60d"
+    assert ref_inputs.get("status") == "ready"
+    assert str(ref_inputs.get("snapshot_path") or "").endswith("runtime_data/stock_selection_quality_last.json")
+    assert recommendation.get("decision") == "propose_enforce_governed"

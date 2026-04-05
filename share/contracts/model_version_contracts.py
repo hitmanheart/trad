@@ -29,6 +29,7 @@ STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE = "market_state_soft_v1
 STOCK_SELECTION_SUPERVISED_DESIGN_VERSION = "stock_selection_supervised_baseline_v1"
 STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION = "stock_selection_supervised_features_v1"
 STOCK_SELECTION_SUPERVISED_LABEL_VERSION = "label_v2_open_open_h5"
+STOCK_SELECTION_QUALITY_SCHEMA_VERSION = "stock_selection_quality_v1"
 
 RL_OBSERVATION_SCHEMA_VERSION_LEGACY = "d1_observation_v3"
 RL_OBSERVATION_SCHEMA_VERSION_BASE = "d1_observation_v4"
@@ -149,7 +150,7 @@ def get_model_version_registry() -> dict[str, Any]:
             **get_stock_selection_lgbm_version_contract(),
             "sync_files": [
                 "README.md",
-                "fix-lgbm-2.md",
+                "docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md",
                 "docs/architecture/MODEL_VERSION_REGISTRY.md",
                 "docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md",
                 "share/contracts/stock_selection_feature_supply_registry.py",
@@ -226,6 +227,7 @@ __all__ = [
     "STOCK_SELECTION_SUPERVISED_DESIGN_VERSION",
     "STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION",
     "STOCK_SELECTION_SUPERVISED_LABEL_VERSION",
+    "STOCK_SELECTION_QUALITY_SCHEMA_VERSION",
     "RL_OBSERVATION_SCHEMA_VERSION_LEGACY",
     "RL_OBSERVATION_SCHEMA_VERSION_BASE",
     "RL_OBSERVATION_SCHEMA_VERSION_FORMAL",

@@ -168,13 +168,14 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
                     "test": ["2026-03-10"],
                 },
                 "future_return_parts": {
-                    "train": {"5d": [np.asarray([0.08, 0.01]), np.asarray([0.05, -0.02])], "10d": [], "20d": []},
+                    "train": {"5d": [np.asarray([0.08, 0.01]), np.asarray([0.05, -0.02])], "10d": [], "20d": [], "60d": []},
                     "val": {
                         "5d": [np.asarray([0.10, 0.02])],
                         "10d": [np.asarray([0.12, 0.03])],
                         "20d": [np.asarray([0.15, 0.04])],
+                        "60d": [np.asarray([0.20, 0.05])],
                     },
-                    "test": {"5d": [np.asarray([0.09, 0.01])], "10d": [], "20d": []},
+                    "test": {"5d": [np.asarray([0.09, 0.01])], "10d": [], "20d": [], "60d": [np.asarray([0.18, 0.03])]},
                 },
             }
         }
@@ -184,9 +185,9 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
                 "industry_code_map": {},
                 "config": {},
                 "future_return_diagnostics": {
-                    "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 4}},
-                    "val": {"5d": {"future_return_mean": 0.06, "future_return_count": 2}},
-                    "test": {"5d": {"future_return_mean": 0.05, "future_return_count": 2}},
+                    "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 4}, "60d": {"future_return_mean": 0.0, "future_return_count": 0}},
+                    "val": {"5d": {"future_return_mean": 0.06, "future_return_count": 2}, "60d": {"future_return_mean": 0.125, "future_return_count": 2}},
+                    "test": {"5d": {"future_return_mean": 0.05, "future_return_count": 2}, "60d": {"future_return_mean": 0.105, "future_return_count": 2}},
                 },
             }
         }
@@ -217,9 +218,16 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     assert manifest["market_state_weight_enabled"] is True
     assert manifest["training_parameter_snapshot"]["sample_time_decay_half_life_days"] == 84
     assert manifest["future_return_diagnostics_by_trader"]["stable"]["val"]["5d"]["future_return_count"] == 1
+    assert manifest["metadata"]["stock_selection_quality_status"] == "ready"
+    assert manifest["metadata"]["ic_ir_summary"]["stable"]["status"] == "ready"
+    assert manifest["metadata"]["ic_ir_summary"]["stable"]["rank_ic_by_horizon"]["5d"]["sample_days"] == 1
+    assert "60d" in manifest["metadata"]["ic_ir_summary"]["stable"]["rank_ic_by_horizon"]
+    assert manifest["stock_selection_quality_snapshot_path"].endswith("stock_selection_quality_last.json")
 
     model_path = Path(str(manifest["models"][0]["model_path"]))
     payload = pickle.loads(model_path.read_bytes())
     assert payload["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
     assert payload["dataset_weight_summary"]["split_summary"]["train"]["groups"] == 2
     assert payload["future_return_diagnostics"]["val"]["5d"]["future_return_count"] == 1
+    assert res["stock_selection_quality_snapshot_path"].endswith("stock_selection_quality_last.json")
+    assert res["stock_selection_quality_summary_by_trader"]["stable"]["status"] == "ready"

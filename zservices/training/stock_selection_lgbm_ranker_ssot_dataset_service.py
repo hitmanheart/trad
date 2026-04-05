@@ -37,7 +37,7 @@ from share.utils.stock_selection_supervised_features import (
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from zservices.trading.stock_selection_service import filter_universe_tradable_as_of_snapshot
 
-_R1_FUTURE_RETURN_HORIZONS = (5, 10, 20)
+_R1_FUTURE_RETURN_HORIZONS = (5, 10, 20, 60)
 
 
 def _yyyymmdd_to_iso(yyyymmdd: str) -> str:

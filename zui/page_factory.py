@@ -79,6 +79,12 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         self._register_lazy_page(
             "system_introspection", "zui.pages.page_renders", "render_system_introspection_page"
         )
+        self._register_lazy_page(
+            "tools_catalog", "zui.pages.page_renders", "render_tools_catalog_page"
+        )
+        self._register_lazy_page(
+            "stock_selection_quality", "zui.pages.page_renders", "render_stock_selection_quality_page"
+        )
         # 新增: 交易计划页面
         self._register_lazy_page("trading_plan", "zui.pages.page_renders", "render_trading_plan")
         # 新增: 交易关键开关面板（只读展示，避免靠人记开关）
@@ -286,6 +292,8 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "system_overview": {"title": "系统概览", "icon": "🖥️", "category": "系统工具"},
             "background_service": {"title": "后台服务", "icon": "⚙️", "category": "系统工具"},
             "system_introspection": {"title": "系统内省", "icon": "🔍", "category": "系统工具"},
+            "tools_catalog": {"title": "工具总览", "icon": "🧰", "category": "系统工具"},
+            "stock_selection_quality": {"title": "ICIR选股质量", "icon": "🧪", "category": "系统工具"},
             "alert_center": {"title": "告警中心", "icon": "🔔", "category": "系统工具"},
         }
 

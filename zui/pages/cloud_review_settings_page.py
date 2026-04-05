@@ -102,7 +102,7 @@ class CloudReviewSettingsPage(ZBasePage):
 
     def render_content(self) -> None:
         st.caption(
-            "说明：本页只负责配置“云端只读归因”的 provider、测试连接、测试态完整归因，以及人工正式触发。"
+            "说明：本页只负责配置“云端只读归因”的 provider、测试连接、测试态完整归因，以及正式人工补跑入口。"
             " 云端结果默认只读，不自动改正式交易计划 / 晋级 / 参数。"
         )
         st.subheader("场景速查（给人和 AI 一眼看懂）")
@@ -118,7 +118,10 @@ class CloudReviewSettingsPage(ZBasePage):
                 }
             )
         st.dataframe(scene_rows, use_container_width=True, hide_index=True)
-        st.caption("当前正式自动主线仍是 `governance_case`；其余场景先开放人工正式触发入口，先把最值钱的入口做稳。")
+        st.caption(
+            "当前正式自动主线是 `governance_case`；`training_post_eval / paper_trading_window` 也已接自动触发。"
+            " `live_plan_case / live_trading_window` 仍先保留人工正式触发入口，避免自动规则过早变复杂。"
+        )
 
         config = load_cloud_review_provider_config()
         summary = build_cloud_review_provider_config_summary(config=config)

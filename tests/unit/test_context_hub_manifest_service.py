@@ -56,6 +56,26 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
             }
         },
     )
+    _write_json(
+        input_root / "stock_selection_quality_last.json",
+        {
+            "as_of_date": "2026-04-03",
+            "generated_at": "2026-04-03T12:30:00+00:00",
+            "source": "candidate_history_live_scores",
+        },
+    )
+    _write_json(
+        input_root / "stock_selection_quality_weekly_rollup_last.json",
+        {"as_of_date": "2026-04-03", "generated_at": "2026-04-03T13:00:00+00:00", "status": "ok"},
+    )
+    _write_json(
+        input_root / "stock_selection_quality_regime_slice_last.json",
+        {"as_of_date": "2026-04-03", "generated_at": "2026-04-03T13:30:00+00:00", "status": "ok"},
+    )
+    _write_json(
+        input_root / "stock_selection_factor_governance_last.json",
+        {"as_of_date": "2026-04-03", "generated_at": "2026-04-03T13:40:00+00:00", "status": "ok"},
+    )
     _write_payload(
         input_root / "training_history.json",
         [
@@ -93,18 +113,27 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
     policy_index = next(item for item in manifest["topic_indexes"] if item["topic"] == "policy")
     selector_index = next(item for item in manifest["topic_indexes"] if item["topic"] == "selector")
     data_quality_index = next(item for item in manifest["topic_indexes"] if item["topic"] == "data_quality")
-    assert training_index["available_asset_count"] == 1
+    assert training_index["available_asset_count"] == 5
     assert policy_index["available_asset_count"] == 1
     assert selector_index["available_asset_count"] == 1
     assert data_quality_index["available_asset_count"] == 1
     assert training_index["latest_asset_updated_at"]
     training_asset = next(item for item in manifest["assets"] if item["key"] == "training_history")
+    quality_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selection_quality")
+    weekly_rollup_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selection_quality_weekly_rollup")
+    regime_slice_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selection_quality_regime_slice")
+    factor_governance_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selection_factor_governance")
     selector_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selector_registry")
     policy_asset = next(item for item in manifest["assets"] if item["key"] == "trading_policy_tuning")
     assert training_asset["payload_kind"] == "list"
     assert training_asset["file_size_bytes"] > 0
     assert training_asset["updated_at"]
     assert training_asset["window_end"] == "2026-04-03"
+    assert quality_asset["as_of_date"] == "2026-04-03"
+    assert quality_asset["history_dir"].endswith("runtime_data/stock_selection_quality_history")
+    assert weekly_rollup_asset["as_of_date"] == "2026-04-03"
+    assert regime_slice_asset["as_of_date"] == "2026-04-03"
+    assert factor_governance_asset["as_of_date"] == "2026-04-03"
     assert selector_asset["as_of_date"] == "2026-04-03"
     assert policy_asset["window_end"] == "2026-04-03"
     assert (output_root / "manifest" / "context_hub_last.json").exists()
@@ -135,5 +164,6 @@ def test_generate_context_hub_manifest_marks_missing_required_assets(tmp_path: P
         "strategy_quality",
         "promotion_evidence",
     ]
+    assert any(item["key"] == "stock_selection_quality" for item in manifest["assets"])
     assert (output_root / "manifest" / "context_hub_last.json").exists()
     assert (output_root / "evaluation" / "evaluation_index_last.json").exists()

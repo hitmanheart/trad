@@ -52,7 +52,7 @@
 ## 5）证据入口
 
 - 当前主线
-  - `fix-lgbm-2.md`
+  - `docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
   - `docs/architecture/LGBM_MAINLINE_CANDIDATE_ARCHIVE.md`
   - `docs/architecture/RL_MAINLINE_GUIDE.md`
 - 相关阶段归档

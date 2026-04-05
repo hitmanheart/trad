@@ -1,0 +1,325 @@
+"""
+文件路径：tests/unit/zservices/training/test_stock_selection_quality_service.py
+文件名：test_stock_selection_quality_service.py
+文件职责：验证 stock_selection_quality_service 的快照计算、落盘与摘要读取。
+"""
+
+from __future__ import annotations
+
+import json
+import pickle
+
+import numpy as np
+
+from zservices.training.stock_selection_quality_service import (
+    build_stock_selection_quality_snapshot_from_candidate_history,
+    build_stock_selection_quality_snapshot_from_ranker_parts,
+    build_stock_selection_quality_snapshot_from_training_manifest,
+    load_latest_trader_quality_manifest_summary,
+    persist_stock_selection_quality_snapshot,
+)
+
+
+def _build_group(multiplier: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    scores = np.arange(10, dtype=float)
+    future_returns = scores * float(multiplier)
+    X_group = np.column_stack(
+        [
+            np.arange(10, dtype=float),
+            np.arange(10, dtype=float) * 2.0,
+            np.arange(10, dtype=float) * 0.5,
+            np.arange(10, dtype=float) * 0.25,
+        ]
+    )
+    return scores, future_returns, X_group
+
+
+class _FakePredictModel:
+    def predict(self, X):
+        arr = np.asarray(X, dtype=float)
+        if arr.ndim != 2 or arr.shape[0] <= 0:
+            return np.asarray([], dtype=float)
+        return arr[:, 0] * 2.0 + arr[:, 1] * 0.1
+
+
+def test_build_stock_selection_quality_snapshot_and_persist(tmp_path) -> None:
+    score_a, ret5_a, x_a = _build_group(0.01)
+    score_b, ret5_b, x_b = _build_group(0.02)
+
+    snapshot = build_stock_selection_quality_snapshot_from_ranker_parts(
+        quality_run_id="quality_job_1",
+        as_of_date="2026-04-05",
+        trader_payloads={
+            "stable": {
+                "feature_cols": ["return_5d", "return_10d", "pe_ttm", "pb"],
+                "parts_X": {"val": [x_a, x_b]},
+                "group_sizes": {"val": [10, 10]},
+                "group_as_of_dates": {"val": ["2026-03-28", "2026-04-04"]},
+                "future_return_parts": {
+                    "val": {
+                        "5d": [ret5_a, ret5_b],
+                        "10d": [ret5_a * 1.1, ret5_b * 1.1],
+                        "20d": [ret5_a * 1.2, ret5_b * 1.2],
+                        "60d": [ret5_a * 1.5, ret5_b * 1.5],
+                    }
+                },
+                "score_parts": {"val": [score_a, score_b]},
+            }
+        },
+        feature_set_version="stock_selection_features_v5",
+        label_family_version="label_v7",
+        training_profile_id="stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+        execution_mode="training_runtime",
+        include_splits=("val",),
+    )
+
+    payload = snapshot.to_dict()
+    stable = payload["by_trader"]["stable"]
+    assert payload["window_start"] == "2026-03-28"
+    assert payload["window_end"] == "2026-04-04"
+    assert stable["candidate_pool_stats"]["coverage_days"] == 2
+    assert payload["canonical_horizons_days"] == [5, 10, 20, 60]
+    assert stable["rank_ic_by_horizon"]["5d"]["sample_days"] == 2
+    assert stable["rank_ic_by_horizon"]["5d"]["rank_ic_mean"] > 0.99
+    assert stable["rank_ic_by_horizon"]["60d"]["sample_days"] == 2
+    assert stable["rank_ic_by_horizon"]["60d"]["rank_ic_mean"] > 0.99
+    assert stable["decile_spread_by_horizon"]["5d"]["spread"] > 0.0
+    assert stable["decile_spread_by_horizon"]["60d"]["spread"] > 0.0
+    assert stable["topk_quality_by_horizon"]["5d"]["avg_return"] > 0.0
+    assert stable["topk_quality_by_horizon"]["60d"]["avg_return"] > 0.0
+    assert stable["feature_group_ic_by_horizon"]["5d"]["stock_daily_state"]["feature_count"] == 2
+    assert stable["feature_group_ic_by_horizon"]["5d"]["fundamental_snapshot"]["feature_count"] == 2
+    assert stable["feature_group_ic_by_horizon"]["60d"]["stock_daily_state"]["feature_count"] == 2
+
+    paths = persist_stock_selection_quality_snapshot(runtime_dir=tmp_path, snapshot=snapshot)
+    assert paths["last_path"].endswith("stock_selection_quality_last.json")
+    assert paths["history_path"].endswith("quality_job_1.json")
+
+    last_payload = json.loads((tmp_path / "stock_selection_quality_last.json").read_text(encoding="utf-8"))
+    assert last_payload["quality_run_id"] == "quality_job_1"
+
+    summary = load_latest_trader_quality_manifest_summary(
+        runtime_dir=tmp_path,
+        trader_type="stable",
+        as_of_date="2026-04-05",
+    )
+    assert summary["status"] == "ready"
+    assert summary["rank_ic_by_horizon"]["5d"]["rank_ic_mean"] > 0.99
+
+
+def test_load_latest_trader_quality_manifest_summary_marks_stale(tmp_path) -> None:
+    score_a, ret5_a, x_a = _build_group(0.01)
+    snapshot = build_stock_selection_quality_snapshot_from_ranker_parts(
+        quality_run_id="quality_job_stale",
+        as_of_date="2026-04-04",
+        trader_payloads={
+            "stable": {
+                "feature_cols": ["return_5d", "pe_ttm"],
+                "parts_X": {"val": [x_a[:, :2]]},
+                "group_sizes": {"val": [10]},
+                "group_as_of_dates": {"val": ["2026-04-04"]},
+                "future_return_parts": {"val": {"5d": [ret5_a], "10d": [ret5_a], "20d": [ret5_a], "60d": [ret5_a]}},
+                "score_parts": {"val": [score_a]},
+            }
+        },
+        feature_set_version="stock_selection_features_v5",
+        label_family_version="label_v7",
+        training_profile_id="profile_demo",
+    )
+    persist_stock_selection_quality_snapshot(runtime_dir=tmp_path, snapshot=snapshot)
+
+    summary = load_latest_trader_quality_manifest_summary(
+        runtime_dir=tmp_path,
+        trader_type="stable",
+        as_of_date="2026-04-05",
+    )
+    assert summary["status"] == "stale"
+    assert summary["expected_as_of_date"] == "2026-04-05"
+
+
+def test_build_stock_selection_quality_snapshot_from_candidate_history(tmp_path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    candidate_history_dir = runtime_dir / "candidate_history"
+    candidate_history_dir.mkdir(parents=True, exist_ok=True)
+    raw_daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    raw_daily_dir.mkdir(parents=True, exist_ok=True)
+
+    trading_days = [
+        "20260102",
+        "20260105",
+        "20260106",
+        "20260107",
+        "20260108",
+        "20260109",
+        "20260112",
+        "20260113",
+        "20260114",
+        "20260115",
+        "20260116",
+        "20260119",
+        "20260120",
+        "20260121",
+        "20260122",
+        "20260123",
+        "20260126",
+        "20260127",
+        "20260128",
+        "20260129",
+        "20260130",
+        "20260202",
+        "20260203",
+        "20260204",
+        "20260205",
+        "20260206",
+    ]
+    for idx, ymd in enumerate(trading_days, start=1):
+        (raw_daily_dir / f"{ymd}_stock_daily.csv").write_text(
+            "symbol,open\n"
+            f"S1,{100 + idx}\n"
+            f"S2,{100 - idx}\n",
+            encoding="utf-8",
+        )
+
+    for iso_date in ("2026-01-02", "2026-01-05", "2026-01-06"):
+        payload = {
+            "stock_selector_version_id": "lgbm_ranker__demo",
+            "candidate_generation_version_id": "cg_demo",
+            "candidate_scores_by_trader": {
+                "stable": [
+                    {"symbol": "S1", "score": 10.0},
+                    {"symbol": "S2", "score": 1.0},
+                ]
+            },
+        }
+        (candidate_history_dir / f"{iso_date}_candidate_symbols_by_trader.json").write_text(
+            json.dumps(payload, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    snapshot = build_stock_selection_quality_snapshot_from_candidate_history(
+        runtime_dir=runtime_dir,
+        unified_root=tmp_path / "trad_data" / "unified",
+        topk=1,
+    )
+    stable = snapshot.to_dict()["by_trader"]["stable"]
+
+    assert snapshot.source == "candidate_history_live_scores"
+    assert stable["candidate_pool_stats"]["coverage_days"] == 3
+    assert stable["rank_ic_by_horizon"]["5d"]["sample_days"] == 3
+    assert stable["rank_ic_by_horizon"]["5d"]["rank_ic_mean"] > 0.99
+    assert stable["rank_ic_by_horizon"]["60d"]["sample_days"] == 0
+    assert stable["feature_group_ic_by_horizon"]["5d"] == {}
+    assert snapshot.metadata["feature_group_ic_unavailable_reason"] == "candidate_history_has_scores_but_not_full_feature_matrix"
+
+
+def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path, monkeypatch) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    manifest_dir = runtime_dir / "stock_selection_lgbm_ranker"
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    models_dir = tmp_path / "models" / "stock_selection_lgbm_ranker"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    raw_daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    raw_daily_dir.mkdir(parents=True, exist_ok=True)
+    (raw_daily_dir / "20260326_stock_daily.csv").write_text("symbol,open\nS1,101\n", encoding="utf-8")
+
+    model_path = models_dir / "stable__demo.pkl"
+    model_path.write_bytes(pickle.dumps({"model": _FakePredictModel()}))
+    manifest_path = manifest_dir / "2026-03-26_lgbm_ranker_manifest__demo.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-03-26",
+                "feature_set_version": "stock_selection_features_v5",
+                "label_family_version": "label_v7",
+                "training_profile_id": "profile_demo",
+                "feature_cols": ["return_5d", "pe_ttm"],
+                "train_window_months": 18,
+                "val_window_months": 4,
+                "test_window_months": 4,
+                "train_window_bounds": {
+                    "train_month_start": 202410,
+                    "train_month_end": 202507,
+                    "val_month_start": 202508,
+                    "val_month_end": 202511,
+                    "test_month_start": 202512,
+                    "test_month_end": 202603,
+                    "start_yyyymmdd": "20241001",
+                    "end_yyyymmdd": "20260326",
+                },
+                "label_version_by_trader": {"stable": "label_demo"},
+                "label_family_by_trader": {"stable": "quality_guard_v2"},
+                "horizon_days_by_trader": {"stable": 5},
+                "models": [
+                    {
+                        "trader_type": "stable",
+                        "success": True,
+                        "model_path": str(model_path),
+                        "entry_delay_days": 1,
+                        "commission": 0.00012,
+                        "slippage": 0.0002,
+                        "risk_adjusted_label": True,
+                        "risk_adjusted_epsilon": 0.005,
+                        "industry_neutral_label": True,
+                        "tail_risk_threshold": 0.05,
+                        "label_version": "label_demo",
+                        "label_family": "quality_guard_v2",
+                        "horizon_days": 5,
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    def _fake_build_shared_scan(*, requests, progress_callback=None):
+        _ = progress_callback
+        x_val = np.column_stack([np.arange(10, dtype=float), np.arange(10, dtype=float) * 0.1])
+        x_test = np.column_stack([np.arange(10, dtype=float), np.arange(10, dtype=float) * 0.2])
+        return (
+            {
+                "stable": {
+                    "parts_X": {"val": [x_val], "test": [x_test]},
+                    "group_sizes": {"val": [10], "test": [10]},
+                    "group_as_of_dates": {"val": ["2026-03-20"], "test": ["2026-03-26"]},
+                    "future_return_parts": {
+                        "val": {
+                            "5d": [x_val[:, 0] * 0.01],
+                            "10d": [x_val[:, 0] * 0.02],
+                            "20d": [x_val[:, 0] * 0.03],
+                            "60d": [x_val[:, 0] * 0.05],
+                        },
+                        "test": {
+                            "5d": [x_test[:, 0] * 0.01],
+                            "10d": [x_test[:, 0] * 0.02],
+                            "20d": [x_test[:, 0] * 0.03],
+                            "60d": [x_test[:, 0] * 0.05],
+                        },
+                    },
+                }
+            },
+            {"stable": {"success": True}},
+        )
+
+    monkeypatch.setattr(
+        "zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service.build_ssot_ranker_datasets_shared_scan",
+        _fake_build_shared_scan,
+    )
+
+    snapshot = build_stock_selection_quality_snapshot_from_training_manifest(
+        runtime_dir=runtime_dir,
+        unified_root=tmp_path / "trad_data" / "unified",
+        manifest_path=manifest_path,
+        trader_types=["stable"],
+        topk=2,
+    )
+    payload = snapshot.to_dict()
+    stable = payload["by_trader"]["stable"]
+
+    assert payload["source"] == "training_manifest_full_features"
+    assert payload["metadata"]["source_manifest_name"] == manifest_path.name
+    assert stable["rank_ic_by_horizon"]["5d"]["sample_days"] == 2
+    assert stable["rank_ic_by_horizon"]["60d"]["sample_days"] == 2
+    assert stable["feature_group_ic_by_horizon"]["5d"]["stock_daily_state"]["feature_count"] == 1
+    assert stable["feature_group_ic_by_horizon"]["5d"]["fundamental_snapshot"]["feature_count"] == 1
+    assert stable["feature_group_ic_by_horizon"]["60d"]["stock_daily_state"]["feature_count"] == 1

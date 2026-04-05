@@ -29,7 +29,7 @@
   - 一轮 `new_pool` 轻量回归验证
 - 当前边界
   - 这条线已完成阶段收口
-  - 后续若继续推进，应回到 `fix-market-1.md` 或当前 RL 主线文档，不再恢复为独立根目录长文
+  - 后续若继续推进，应回到 `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md` 或当前 RL 主线文档，不再恢复为独立根目录长文
 
 ## 3）应记住的正式事实
 
@@ -43,8 +43,8 @@
 
 ## 4）证据入口
 
-- 当前环境输入主线
-  - `fix-market-1.md`
+- 当前环境输入主线归档
+  - `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`
 - 当前 RL 主线
   - `docs/architecture/RL_MAINLINE_GUIDE.md`
 - 正式契约

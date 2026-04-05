@@ -3,9 +3,9 @@
 MarketEnvJudge 准确性监控器
 
 冻结说明（2026-04-03）：
-- 当前定位为历史监控/运维侧残留能力，不属于 `fix-market-1` 的 market/sector facts-only 主线；
+- 当前定位为历史监控/运维侧残留能力，不属于 `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md` 对应的 market/sector facts-only 主线；
 - 短期保留仅为排障/审计与既有测试稳定性服务，默认不再继续扩展；
-- 若未来重开，必须先在 README / docs / `fix-market-1.md` 明确重新立项。
+- 若未来重开，必须先在 README / docs / `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md` 明确重新立项。
 
 专门为市场环境判断提供准确性评估和监控功能，复用现有性能监控基础设施。
 核心功能：

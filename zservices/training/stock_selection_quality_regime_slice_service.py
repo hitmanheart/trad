@@ -1,0 +1,424 @@
+"""
+文件路径：zservices/training/stock_selection_quality_regime_slice_service.py
+文件名：stock_selection_quality_regime_slice_service.py
+文件职责：
+- 只读聚合 `runtime_data/stock_selection_quality_history/*.json` 与 `market_env_daily_facts` 正式事实；
+- 生成 ICIR 的市场环境切片 SSOT，回答“什么市场环境下排序质量更强/更弱”；
+- 输出 `runtime_data/stock_selection_quality_regime_slice_last.json`（+ history）。
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+
+SCHEMA_VERSION = "stock_selection_quality_regime_slice_v1"
+SLICE_KIND_ORDER = (
+    "market_environment",
+    "market_risk_level",
+    "market_volatility_state",
+    "market_trend_direction",
+)
+SLICE_KIND_LABELS = {
+    "market_environment": "市场环境",
+    "market_risk_level": "风险等级",
+    "market_volatility_state": "波动状态",
+    "market_trend_direction": "趋势方向",
+}
+DEFAULT_INDEX_SYMBOL_ORDER = ("000001.SH", "000300.SH", "000905.SH", "000852.SH")
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _try_read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _mean(values: list[float]) -> float:
+    return float(sum(values) / len(values)) if values else 0.0
+
+
+def _weighted_mean(rows: list[dict[str, Any]], key: str, weight_key: str = "sample_days_total") -> float:
+    weighted_values: list[tuple[float, float]] = []
+    for row in rows:
+        try:
+            value = float(row.get(key) or 0.0)
+            weight = float(row.get(weight_key) or 0.0)
+        except Exception:
+            continue
+        if weight > 0.0:
+            weighted_values.append((value, weight))
+    if weighted_values:
+        total_weight = sum(weight for _value, weight in weighted_values)
+        if total_weight > 0.0:
+            return float(sum(value * weight for value, weight in weighted_values) / total_weight)
+    plain_values = []
+    for row in rows:
+        try:
+            plain_values.append(float(row.get(key) or 0.0))
+        except Exception:
+            continue
+    return float(sum(plain_values) / len(plain_values)) if plain_values else 0.0
+
+
+def _pick_index_symbol(files_by_symbol: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    for symbol in DEFAULT_INDEX_SYMBOL_ORDER:
+        payload = files_by_symbol.get(symbol)
+        if isinstance(payload, dict):
+            return str(symbol), payload
+    for symbol, payload in files_by_symbol.items():
+        if isinstance(payload, dict):
+            return str(symbol), payload
+    return "", {}
+
+
+def _load_market_env_frame(runtime_root: Path) -> tuple[pd.DataFrame, dict[str, Any]]:
+    pointer_path = runtime_root / "market_env_daily_facts_last.json"
+    pointer = _try_read_json(pointer_path)
+    if not isinstance(pointer, dict):
+        return pd.DataFrame(), {
+            "status": "missing_market_env_daily_facts_pointer",
+            "pointer_path": pointer_path.as_posix(),
+        }
+    files_by_symbol = pointer.get("files_by_index_symbol") if isinstance(pointer.get("files_by_index_symbol"), dict) else {}
+    index_symbol, csv_meta = _pick_index_symbol(files_by_symbol)
+    csv_path = Path(str((csv_meta or {}).get("path") or ""))
+    if not index_symbol or not csv_path.exists():
+        return pd.DataFrame(), {
+            "status": "missing_market_env_daily_facts_csv",
+            "pointer_path": pointer_path.as_posix(),
+            "facts_csv_path": csv_path.as_posix() if str(csv_path) else "",
+        }
+    frame = pd.read_csv(csv_path)
+    if "trade_date" not in frame.columns:
+        return pd.DataFrame(), {
+            "status": "market_env_daily_facts_missing_trade_date",
+            "pointer_path": pointer_path.as_posix(),
+            "facts_csv_path": csv_path.as_posix(),
+        }
+    frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce").dt.normalize()
+    frame = frame.dropna(subset=["trade_date"]).drop_duplicates(subset=["trade_date"], keep="last").sort_values("trade_date").reset_index(drop=True)
+    if frame.empty:
+        return pd.DataFrame(), {
+            "status": "market_env_daily_facts_empty",
+            "pointer_path": pointer_path.as_posix(),
+            "facts_csv_path": csv_path.as_posix(),
+        }
+    return frame, {
+        "status": "ok",
+        "pointer_path": pointer_path.as_posix(),
+        "facts_csv_path": csv_path.as_posix(),
+        "index_symbol": str(index_symbol),
+        "trade_date_min": pd.Timestamp(frame["trade_date"].min()).date().isoformat(),
+        "trade_date_max": pd.Timestamp(frame["trade_date"].max()).date().isoformat(),
+        "row_count": int(len(frame)),
+    }
+
+
+def _resolve_anchor_date(payload: dict[str, Any]) -> pd.Timestamp | None:
+    for key in ("window_end", "as_of_date"):
+        raw = str(payload.get(key) or "").strip()
+        if not raw:
+            continue
+        ts = pd.Timestamp(raw, tz=None)
+        if pd.isna(ts):
+            continue
+        return ts.normalize()
+    return None
+
+
+def _snapshot_dedupe_key(payload: dict[str, Any]) -> tuple[str, ...]:
+    return (
+        str(payload.get("source") or ""),
+        str(payload.get("execution_mode") or ""),
+        str(payload.get("as_of_date") or ""),
+        str(payload.get("window_start") or ""),
+        str(payload.get("window_end") or ""),
+        str(payload.get("feature_set_version") or ""),
+        str(payload.get("label_family_version") or ""),
+        str(payload.get("training_profile_id") or ""),
+    )
+
+
+def _build_deduped_snapshots(files: list[Path]) -> tuple[list[dict[str, Any]], int]:
+    latest_by_key: dict[tuple[str, ...], tuple[str, dict[str, Any]]] = {}
+    invalid_count = 0
+    for path in files:
+        payload = _try_read_json(path)
+        if not isinstance(payload, dict):
+            invalid_count += 1
+            continue
+        dedupe_key = _snapshot_dedupe_key(payload)
+        generated_at = str(payload.get("generated_at") or "")
+        prev = latest_by_key.get(dedupe_key)
+        if prev is None or generated_at >= prev[0]:
+            latest_by_key[dedupe_key] = (generated_at, payload)
+    return [item[1] for item in latest_by_key.values()], int(invalid_count)
+
+
+def _slice_values_from_env_row(row: pd.Series) -> dict[str, str]:
+    return {
+        "market_environment": str(row.get("market_environment") or "unknown"),
+        "market_risk_level": str(row.get("market_risk_level") or "unknown"),
+        "market_volatility_state": str(row.get("market_volatility_state") or "unknown"),
+        "market_trend_direction": str(row.get("market_trend_direction") or "unknown"),
+    }
+
+
+def generate_stock_selection_quality_regime_slice(
+    *,
+    runtime_dir: str | Path = Path("runtime_data"),
+    write: bool = False,
+) -> dict[str, Any]:
+    runtime_root = Path(runtime_dir)
+    history_dir = runtime_root / "stock_selection_quality_history"
+    out_last = runtime_root / "stock_selection_quality_regime_slice_last.json"
+    out_hist_dir = runtime_root / "stock_selection_quality_regime_slice_history"
+
+    files = sorted(history_dir.glob("*.json")) if history_dir.exists() else []
+    if not files:
+        payload = {
+            "schema_version": SCHEMA_VERSION,
+            "generated_at": _utc_now_iso(),
+            "status": "missing_stock_selection_quality_history",
+            "input_root": runtime_root.as_posix(),
+            "as_of_date": "",
+            "input_sources": {"stock_selection_quality_history_dir": history_dir.as_posix()},
+            "slice_kind_order": list(SLICE_KIND_ORDER),
+            "summary": {
+                "history_file_count": 0,
+                "deduped_snapshot_count": 0,
+                "included_snapshot_count": 0,
+                "slice_row_count": 0,
+            },
+            "slice_rows": [],
+            "resolved_snapshots": [],
+        }
+        if write:
+            _safe_write_json(out_last, payload)
+            stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            _safe_write_json(out_hist_dir / f"unknown__{stamp}.json", payload)
+        return payload
+
+    market_env_frame, market_env_meta = _load_market_env_frame(runtime_root)
+    if market_env_frame.empty:
+        payload = {
+            "schema_version": SCHEMA_VERSION,
+            "generated_at": _utc_now_iso(),
+            "status": str(market_env_meta.get("status") or "missing_market_env_daily_facts"),
+            "input_root": runtime_root.as_posix(),
+            "as_of_date": "",
+            "input_sources": {
+                "stock_selection_quality_history_dir": history_dir.as_posix(),
+                "market_env_daily_facts_pointer": str(market_env_meta.get("pointer_path") or ""),
+                "market_env_daily_facts_csv": str(market_env_meta.get("facts_csv_path") or ""),
+            },
+            "slice_kind_order": list(SLICE_KIND_ORDER),
+            "summary": {
+                "history_file_count": int(len(files)),
+                "deduped_snapshot_count": 0,
+                "included_snapshot_count": 0,
+                "slice_row_count": 0,
+            },
+            "slice_rows": [],
+            "resolved_snapshots": [],
+        }
+        if write:
+            _safe_write_json(out_last, payload)
+            stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            _safe_write_json(out_hist_dir / f"unknown__{stamp}.json", payload)
+        return payload
+
+    snapshots, invalid_file_count = _build_deduped_snapshots(files)
+    latest_as_of_date = ""
+    aggregates: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    resolved_snapshots: list[dict[str, Any]] = []
+    included_snapshot_count = 0
+    unresolved_snapshot_count = 0
+
+    env_index = market_env_frame.set_index("trade_date", drop=False).sort_index()
+    env_dates = env_index.index
+
+    for payload in snapshots:
+        anchor_date = _resolve_anchor_date(payload)
+        if anchor_date is None:
+            unresolved_snapshot_count += 1
+            continue
+        eligible = env_dates[env_dates <= anchor_date]
+        if len(eligible) <= 0:
+            unresolved_snapshot_count += 1
+            continue
+        resolved_trade_date = pd.Timestamp(eligible[-1]).normalize()
+        env_row = env_index.loc[resolved_trade_date]
+        if isinstance(env_row, pd.DataFrame):
+            env_row = env_row.iloc[-1]
+        slice_values = _slice_values_from_env_row(env_row)
+        latest_as_of_date = max(latest_as_of_date, str(payload.get("as_of_date") or ""))
+        included_snapshot_count += 1
+        resolved_snapshots.append(
+            {
+                "quality_run_id": str(payload.get("quality_run_id") or ""),
+                "source": str(payload.get("source") or ""),
+                "execution_mode": str(payload.get("execution_mode") or ""),
+                "as_of_date": str(payload.get("as_of_date") or ""),
+                "window_end": str(payload.get("window_end") or ""),
+                "resolved_trade_date": resolved_trade_date.date().isoformat(),
+                **slice_values,
+            }
+        )
+        by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+        for trader_type, trader_payload in by_trader.items():
+            if not isinstance(trader_payload, dict):
+                continue
+            rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
+            decile_map = trader_payload.get("decile_spread_by_horizon") if isinstance(trader_payload.get("decile_spread_by_horizon"), dict) else {}
+            topk_map = trader_payload.get("topk_quality_by_horizon") if isinstance(trader_payload.get("topk_quality_by_horizon"), dict) else {}
+            for horizon_key, rank_payload in rank_map.items():
+                if not isinstance(rank_payload, dict):
+                    continue
+                decile_payload = decile_map.get(horizon_key) if isinstance(decile_map.get(horizon_key), dict) else {}
+                topk_payload = topk_map.get(horizon_key) if isinstance(topk_map.get(horizon_key), dict) else {}
+                for slice_kind, slice_value in slice_values.items():
+                    group_key = (str(slice_kind), str(slice_value), str(trader_type), str(horizon_key))
+                    current = aggregates.setdefault(
+                        group_key,
+                        {
+                            "slice_kind": str(slice_kind),
+                            "slice_kind_label": str(SLICE_KIND_LABELS.get(slice_kind) or slice_kind),
+                            "slice_value": str(slice_value),
+                            "trader_type": str(trader_type),
+                            "horizon": str(horizon_key),
+                            "snapshot_count": 0,
+                            "sample_days_total": 0,
+                            "rank_ic_values": [],
+                            "ic_ir_values": [],
+                            "positive_rate_values": [],
+                            "coverage_values": [],
+                            "decile_spread_values": [],
+                            "topk_avg_return_values": [],
+                            "topk_q10_return_values": [],
+                            "topk_max_loss_values": [],
+                            "resolved_trade_dates": set(),
+                            "latest_as_of_date": "",
+                        },
+                    )
+                    current["snapshot_count"] = int(current["snapshot_count"]) + 1
+                    current["sample_days_total"] = int(current["sample_days_total"]) + int(rank_payload.get("sample_days") or 0)
+                    current["rank_ic_values"].append(float(rank_payload.get("rank_ic_mean") or 0.0))
+                    current["ic_ir_values"].append(float(rank_payload.get("ic_ir") or 0.0))
+                    current["positive_rate_values"].append(float(rank_payload.get("positive_rate") or 0.0))
+                    current["coverage_values"].append(float(rank_payload.get("coverage") or 0.0))
+                    current["decile_spread_values"].append(float(decile_payload.get("spread") or 0.0))
+                    current["topk_avg_return_values"].append(float(topk_payload.get("avg_return") or 0.0))
+                    current["topk_q10_return_values"].append(float(topk_payload.get("q10_return") or 0.0))
+                    current["topk_max_loss_values"].append(float(topk_payload.get("max_loss") or 0.0))
+                    current["resolved_trade_dates"].add(resolved_trade_date.date().isoformat())
+                    current["latest_as_of_date"] = max(str(current["latest_as_of_date"] or ""), str(payload.get("as_of_date") or ""))
+
+    slice_rows: list[dict[str, Any]] = []
+    for current in aggregates.values():
+        slice_rows.append(
+            {
+                "slice_kind": str(current["slice_kind"]),
+                "slice_kind_label": str(current["slice_kind_label"]),
+                "slice_value": str(current["slice_value"]),
+                "trader_type": str(current["trader_type"]),
+                "horizon": str(current["horizon"]),
+                "snapshot_count": int(current["snapshot_count"]),
+                "sample_days_total": int(current["sample_days_total"]),
+                "resolved_trade_day_count": int(len(current["resolved_trade_dates"])),
+                "rank_ic_mean": _mean(list(current["rank_ic_values"])),
+                "ic_ir": _mean(list(current["ic_ir_values"])),
+                "positive_rate": _mean(list(current["positive_rate_values"])),
+                "coverage": _mean(list(current["coverage_values"])),
+                "decile_spread": _mean(list(current["decile_spread_values"])),
+                "topk_avg_return": _mean(list(current["topk_avg_return_values"])),
+                "topk_q10_return": _mean(list(current["topk_q10_return_values"])),
+                "worst_topk_max_loss": float(min(current["topk_max_loss_values"])) if current["topk_max_loss_values"] else 0.0,
+                "latest_as_of_date": str(current["latest_as_of_date"]),
+            }
+        )
+    slice_rows.sort(
+        key=lambda item: (
+            SLICE_KIND_ORDER.index(str(item.get("slice_kind") or "")) if str(item.get("slice_kind") or "") in SLICE_KIND_ORDER else 99,
+            str(item.get("slice_value") or ""),
+            str(item.get("trader_type") or ""),
+            str(item.get("horizon") or ""),
+        )
+    )
+
+    kind_summaries = []
+    grouped_kind_rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in slice_rows:
+        grouped_kind_rows[str(row.get("slice_kind") or "")].append(row)
+    for slice_kind, rows in grouped_kind_rows.items():
+        value_names = sorted({str(item.get("slice_value") or "") for item in rows})
+        kind_summaries.append(
+            {
+                "slice_kind": str(slice_kind),
+                "slice_kind_label": str(SLICE_KIND_LABELS.get(slice_kind) or slice_kind),
+                "slice_value_count": int(len(value_names)),
+                "slice_values": value_names,
+                "row_count": int(len(rows)),
+                "avg_rank_ic_mean": _weighted_mean(rows, "rank_ic_mean"),
+                "avg_ic_ir": _weighted_mean(rows, "ic_ir"),
+            }
+        )
+    kind_summaries.sort(
+        key=lambda item: SLICE_KIND_ORDER.index(str(item.get("slice_kind") or "")) if str(item.get("slice_kind") or "") in SLICE_KIND_ORDER else 99
+    )
+
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _utc_now_iso(),
+        "status": "ok",
+        "input_root": runtime_root.as_posix(),
+        "as_of_date": str(latest_as_of_date or ""),
+        "input_sources": {
+            "stock_selection_quality_history_dir": history_dir.as_posix(),
+            "market_env_daily_facts_pointer": str(market_env_meta.get("pointer_path") or ""),
+            "market_env_daily_facts_csv": str(market_env_meta.get("facts_csv_path") or ""),
+            "market_env_index_symbol": str(market_env_meta.get("index_symbol") or ""),
+        },
+        "slice_kind_order": list(SLICE_KIND_ORDER),
+        "summary": {
+            "history_file_count": int(len(files)),
+            "invalid_file_count": int(invalid_file_count),
+            "deduped_snapshot_count": int(len(snapshots)),
+            "included_snapshot_count": int(included_snapshot_count),
+            "unresolved_snapshot_count": int(unresolved_snapshot_count),
+            "slice_row_count": int(len(slice_rows)),
+            "kind_summary_count": int(len(kind_summaries)),
+            "dedupe_rule": "source+execution_mode+as_of_date+window_start+window_end+feature_set_version+label_family_version+training_profile_id -> keep latest generated_at",
+        },
+        "kind_summaries": kind_summaries,
+        "slice_rows": slice_rows,
+        "resolved_snapshots": resolved_snapshots,
+    }
+    if write:
+        _safe_write_json(out_last, payload)
+        stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        _safe_write_json(out_hist_dir / f"{latest_as_of_date or 'unknown'}__{stamp}.json", payload)
+    return payload
+
+
+__all__ = ["generate_stock_selection_quality_regime_slice", "SCHEMA_VERSION", "SLICE_KIND_ORDER"]

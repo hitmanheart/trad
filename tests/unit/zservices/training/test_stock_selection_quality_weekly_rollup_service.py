@@ -1,0 +1,88 @@
+"""
+文件路径：tests/unit/zservices/training/test_stock_selection_quality_weekly_rollup_service.py
+文件名：test_stock_selection_quality_weekly_rollup_service.py
+文件职责：验证 ICIR 周度汇总服务的最小契约，避免真实周度与回放周度被混成一条线。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from zservices.training.stock_selection_quality_weekly_rollup_service import (
+    generate_stock_selection_quality_weekly_rollup,
+)
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _snapshot(*, as_of_date: str, source: str, execution_mode: str, rank_ic: float, trader: str = "stable") -> dict:
+    return {
+        "as_of_date": as_of_date,
+        "source": source,
+        "execution_mode": execution_mode,
+        "by_trader": {
+            trader: {
+                "rank_ic_by_horizon": {
+                    "5d": {"rank_ic_mean": rank_ic, "ic_ir": rank_ic * 10.0, "positive_rate": 1.0, "coverage": 1.0, "sample_days": 2},
+                    "60d": {"rank_ic_mean": rank_ic / 2.0, "ic_ir": rank_ic * 5.0, "positive_rate": 0.5, "coverage": 0.5, "sample_days": 1},
+                },
+                "decile_spread_by_horizon": {
+                    "5d": {"spread": rank_ic / 3.0},
+                    "60d": {"spread": rank_ic / 4.0},
+                },
+                "topk_quality_by_horizon": {
+                    "5d": {"avg_return": rank_ic / 5.0, "q10_return": -0.01, "max_loss": -0.03},
+                    "60d": {"avg_return": rank_ic / 6.0, "q10_return": -0.02, "max_loss": -0.06},
+                },
+            }
+        },
+    }
+
+
+def test_generate_stock_selection_quality_weekly_rollup_writes_real_and_replay_views(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    history_dir = runtime_dir / "stock_selection_quality_history"
+    _write_json(
+        history_dir / "2026-03-07_stock_selection_quality__candidate_live_a.json",
+        _snapshot(as_of_date="2026-03-07", source="candidate_history_live_scores", execution_mode="candidate_history_backfill", rank_ic=0.3),
+    )
+    _write_json(
+        history_dir / "2026-03-14_stock_selection_quality__candidate_live_b.json",
+        _snapshot(as_of_date="2026-03-14", source="candidate_history_live_scores", execution_mode="candidate_history_backfill", rank_ic=0.4),
+    )
+    _write_json(
+        history_dir / "2026-03-14_stock_selection_quality__training_replay_b.json",
+        _snapshot(as_of_date="2026-03-14", source="training_manifest_full_features", execution_mode="training_manifest_replay", rank_ic=0.2),
+    )
+    _write_json(
+        history_dir / "2026-03-21_stock_selection_quality__training_runtime_c.json",
+        _snapshot(as_of_date="2026-03-21", source="ssot_cross_section_ranker_groups", execution_mode="training_runtime", rank_ic=0.5),
+    )
+
+    payload = generate_stock_selection_quality_weekly_rollup(runtime_dir=runtime_dir, write=True)
+
+    assert payload["status"] == "ok"
+    assert payload["summary"]["included_snapshot_count"] == 4
+    assert payload["summary"]["lane_snapshot_counts"]["real_weekly"] == 2
+    assert payload["summary"]["lane_snapshot_counts"]["replay_weekly"] == 2
+    assert any(row["lane"] == "real_weekly" for row in payload["weekly_rows"])
+    assert any(row["lane"] == "replay_weekly" for row in payload["weekly_rows"])
+    assert any(item["lane"] == "real_weekly" and item["weeks_requested"] == 4 for item in payload["window_summaries"])
+    assert any(item["lane"] == "replay_weekly" and item["weeks_requested"] == 4 for item in payload["window_summaries"])
+    assert (runtime_dir / "stock_selection_quality_weekly_rollup_last.json").exists()
+    assert list((runtime_dir / "stock_selection_quality_weekly_rollup_history").glob("*.json"))
+
+
+def test_generate_stock_selection_quality_weekly_rollup_handles_missing_history(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+
+    payload = generate_stock_selection_quality_weekly_rollup(runtime_dir=runtime_dir, write=True)
+
+    assert payload["status"] == "missing_stock_selection_quality_history"
+    assert payload["weekly_rows"] == []
+    assert payload["window_summaries"] == []
+    assert (runtime_dir / "stock_selection_quality_weekly_rollup_last.json").exists()

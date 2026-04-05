@@ -128,6 +128,32 @@ def render_system_introspection_page() -> None:
     page.render()
 
 
+def render_tools_catalog_page() -> None:
+    """渲染工具总览页面"""
+    from zui.pages.tools_catalog_page import ToolsCatalogPage
+
+    cache_key = "page_instance_tools_catalog"
+    if cache_key not in st.session_state:
+        logger.info("初始化工具总览页面实例")
+        st.session_state[cache_key] = ToolsCatalogPage()
+
+    page = st.session_state[cache_key]
+    page.render()
+
+
+def render_stock_selection_quality_page() -> None:
+    """渲染 ICIR 选股质量页面"""
+    from zui.pages.stock_selection_quality_page import StockSelectionQualityPage
+
+    cache_key = "page_instance_stock_selection_quality"
+    if cache_key not in st.session_state:
+        logger.info("初始化 ICIR 选股质量页面实例")
+        st.session_state[cache_key] = StockSelectionQualityPage()
+
+    page = st.session_state[cache_key]
+    page.render()
+
+
 def render_trading_plan() -> None:
     """渲染交易计划页面"""
     from zui.pages.trading_plan_page import TradingPlanPage

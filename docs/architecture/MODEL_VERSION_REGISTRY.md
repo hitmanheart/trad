@@ -47,7 +47,7 @@
     - `test_window_months=4`
     - `sample_time_decay=enabled(half_life_days=84, weight_min=0.35, weight_max=2.0)`
     - `market_state_weight=enabled(profile=market_state_soft_v1)`
-  - 人话：这是 fix-lgbm-2 的当前训练主线设计；以后先认 `design_version + label_family_version + training_profile_id`，当前默认正式口径固定是 `18m`。
+  - 人话：这是原 `fix-lgbm-2` 收口后固化下来的当前训练主线设计；以后先认 `design_version + label_family_version + training_profile_id`，当前默认正式口径固定是 `18m`。
   - 运行时提醒（2026-03-27）
     - 训练契约已经升级到 `label_v7`
     - 但当前运行时已 adopted 的 selector 是否已经吃到 `label_v7`，仍要看 `runtime_data/stock_selector_registry__global.json`
@@ -221,7 +221,7 @@
 
 - `stock_selection_lgbm_ranker`
   - `README.md`
-  - `fix-lgbm-2.md`
+  - `docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
   - `docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
   - `zservices/training/lgbm_training_runtime.py`
   - `tools/train_stock_selection_lgbm_ranker_ssot_p0.py`

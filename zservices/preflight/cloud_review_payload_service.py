@@ -110,6 +110,10 @@ def _artifact_paths(input_root: Path) -> dict[str, Path]:
         "review_case_pack": input_root / "review" / "review_case_pack_last.json",
         "review_memory": input_root / "review" / "review_memory_last.json",
         "strategy_quality": input_root / "review" / "strategy_quality_last.json",
+        "stock_selection_quality": input_root / "stock_selection_quality_last.json",
+        "stock_selection_quality_weekly_rollup": input_root / "stock_selection_quality_weekly_rollup_last.json",
+        "stock_selection_quality_regime_slice": input_root / "stock_selection_quality_regime_slice_last.json",
+        "stock_selection_factor_governance": input_root / "stock_selection_factor_governance_last.json",
         "trading_plan_brief": input_root / "trading_plan_brief_last.json",
         "market_env_regime_similarity": input_root / "market_env_regime_similarity_last.json",
     }
@@ -142,6 +146,8 @@ def _build_analysis_request(as_of_date: str) -> dict[str, Any]:
         ],
         "focus_questions": [
             "这次结果最主要的 1-3 个原因是什么？",
+            "上游候选排序本身是否还有真实信息含量，还是问题主要发生在下游执行/训练层？",
+            "最近真实周度与回放周度是否同向，还是出现了明显背离？",
             "哪些 lesson 在重复出现，是否已经形成长期模式？",
             "最近窗口最该优先修的错误类型是什么？",
             "如果要继续优化，最省心的下一步是什么？",
@@ -356,7 +362,7 @@ def generate_cloud_review_payload(
     missing_required = [key for key in required_keys if not isinstance(loaded.get(key), dict)]
     optional_missing = [
         key
-        for key in ("trading_plan_brief", "market_env_regime_similarity")
+        for key in ("stock_selection_quality", "stock_selection_quality_weekly_rollup", "stock_selection_quality_regime_slice", "stock_selection_factor_governance", "trading_plan_brief", "market_env_regime_similarity")
         if not isinstance(loaded.get(key), dict)
     ]
 

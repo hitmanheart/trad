@@ -1,0 +1,121 @@
+"""
+文件路径：tests/unit/zservices/training/test_stock_selection_quality_regime_slice_service.py
+文件名：test_stock_selection_quality_regime_slice_service.py
+文件职责：验证 ICIR 市场环境切片服务的最小契约，避免不同市场环境表现被混成一条线。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from zservices.training.stock_selection_quality_regime_slice_service import (
+    generate_stock_selection_quality_regime_slice,
+)
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_generate_stock_selection_quality_regime_slice_reads_market_env_and_dedupes(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    history_dir = runtime_dir / "stock_selection_quality_history"
+
+    csv_path = runtime_dir / "market_env_daily_facts" / "market_env_daily_facts__000001.SH__demo.csv"
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    csv_path.write_text(
+        "trade_date,market_environment,market_risk_level,market_trend_direction,market_volatility_state\n"
+        "2026-03-14,trend_up,low,upward,low\n"
+        "2026-03-21,trend_down,high,downward,high\n",
+        encoding="utf-8",
+    )
+    _write_json(
+        runtime_dir / "market_env_daily_facts_last.json",
+        {
+            "status": "ready",
+            "files_by_index_symbol": {"000001.SH": {"path": str(csv_path.as_posix())}},
+        },
+    )
+    _write_json(
+        history_dir / "2026-03-14_stock_selection_quality__candidate_live_old.json",
+        {
+            "generated_at": "2026-03-14T10:00:00Z",
+            "as_of_date": "2026-03-14",
+            "window_end": "2026-03-14",
+            "source": "candidate_history_live_scores",
+            "execution_mode": "candidate_history_backfill",
+            "feature_set_version": "candidate_history_live_scores",
+            "label_family_version": "label_demo",
+            "training_profile_id": "profile_demo",
+            "by_trader": {
+                "stable": {
+                    "rank_ic_by_horizon": {"5d": {"rank_ic_mean": 0.1, "ic_ir": 1.0, "positive_rate": 0.6, "coverage": 0.9, "sample_days": 5}},
+                    "decile_spread_by_horizon": {"5d": {"spread": 0.03}},
+                    "topk_quality_by_horizon": {"5d": {"avg_return": 0.02, "q10_return": -0.01, "max_loss": -0.05}},
+                }
+            },
+        },
+    )
+    _write_json(
+        history_dir / "2026-03-14_stock_selection_quality__candidate_live_new.json",
+        {
+            "generated_at": "2026-03-14T12:00:00Z",
+            "as_of_date": "2026-03-14",
+            "window_end": "2026-03-14",
+            "source": "candidate_history_live_scores",
+            "execution_mode": "candidate_history_backfill",
+            "feature_set_version": "candidate_history_live_scores",
+            "label_family_version": "label_demo",
+            "training_profile_id": "profile_demo",
+            "by_trader": {
+                "stable": {
+                    "rank_ic_by_horizon": {"5d": {"rank_ic_mean": 0.2, "ic_ir": 2.0, "positive_rate": 0.7, "coverage": 1.0, "sample_days": 6}},
+                    "decile_spread_by_horizon": {"5d": {"spread": 0.05}},
+                    "topk_quality_by_horizon": {"5d": {"avg_return": 0.03, "q10_return": -0.01, "max_loss": -0.04}},
+                }
+            },
+        },
+    )
+    _write_json(
+        history_dir / "2026-03-21_stock_selection_quality__training_runtime.json",
+        {
+            "generated_at": "2026-03-21T12:00:00Z",
+            "as_of_date": "2026-03-21",
+            "window_end": "2026-03-21",
+            "source": "ssot_cross_section_ranker_groups",
+            "execution_mode": "training_runtime",
+            "feature_set_version": "stock_selection_features_v5",
+            "label_family_version": "label_demo",
+            "training_profile_id": "profile_demo",
+            "by_trader": {
+                "stable": {
+                    "rank_ic_by_horizon": {"5d": {"rank_ic_mean": -0.1, "ic_ir": -1.0, "positive_rate": 0.3, "coverage": 0.8, "sample_days": 4}},
+                    "decile_spread_by_horizon": {"5d": {"spread": -0.02}},
+                    "topk_quality_by_horizon": {"5d": {"avg_return": -0.01, "q10_return": -0.04, "max_loss": -0.08}},
+                }
+            },
+        },
+    )
+
+    payload = generate_stock_selection_quality_regime_slice(runtime_dir=runtime_dir, write=True)
+
+    assert payload["status"] == "ok"
+    assert payload["summary"]["history_file_count"] == 3
+    assert payload["summary"]["deduped_snapshot_count"] == 2
+    assert payload["summary"]["included_snapshot_count"] == 2
+    env_rows = [row for row in payload["slice_rows"] if row["slice_kind"] == "market_environment"]
+    assert any(row["slice_value"] == "trend_up" and row["rank_ic_mean"] == 0.2 for row in env_rows)
+    assert any(row["slice_value"] == "trend_down" and row["rank_ic_mean"] == -0.1 for row in env_rows)
+    assert (runtime_dir / "stock_selection_quality_regime_slice_last.json").exists()
+    assert list((runtime_dir / "stock_selection_quality_regime_slice_history").glob("*.json"))
+
+
+def test_generate_stock_selection_quality_regime_slice_handles_missing_history(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    payload = generate_stock_selection_quality_regime_slice(runtime_dir=runtime_dir, write=True)
+
+    assert payload["status"] == "missing_stock_selection_quality_history"
+    assert payload["slice_rows"] == []
+    assert (runtime_dir / "stock_selection_quality_regime_slice_last.json").exists()

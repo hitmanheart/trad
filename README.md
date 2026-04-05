@@ -15,6 +15,8 @@
   - 配置登记清单：`docs/architecture/CONFIG_INVENTORY.md`
   - 当前模型版本总表：`docs/architecture/MODEL_VERSION_REGISTRY.md`
   - 模型特征接入纪律：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
+  - ICIR / 选股质量入口：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
+  - ICIR 当前实施归档：`docs/architecture/STOCK_SELECTION_QUALITY_ICIR_ARCHIVE.md`
   - RL 高预算统一外壳：`docs/howto/rl_high_budget_training.md`
   - RL `shadow reset` 显式诊断：`docs/howto/rl_self_bootstrap_shadow_reset.md`
   - LGBM 正式训练入口：`tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
@@ -42,8 +44,11 @@
     - 模型特征接入总纪律（重要，LGBM/RL/未来模型都看）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
     - 周期任务/训练容器路由 SSOT（重要，先看这个再选容器）：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`
     - 选股特征供给注册表（重要，先看这个再加特征）：`share/contracts/stock_selection_feature_supply_registry.py`
-    - 当前阶段正式实施文档（只看 README 点名这些）：`docs/architecture/RL_MAINLINE_GUIDE.md`、`fix-market-1.md`、`my/fix-xuangu-3.md`
-    - 当前训练模型版本查看脚本（重要）：`python3 tools/report_model_versions.py`
+    - 当前阶段正式实施文档（只看 README 点名这些）：`docs/architecture/RL_MAINLINE_GUIDE.md`、`my/fix-xuangu-3.md`
+    - 相关已收口归档（需要追溯来路时看）：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`、`docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`
+  - 当前训练模型版本查看脚本（重要）：`python3 tools/report_model_versions.py`
+  - 当前 ICIR 快照生成工具（重要）：`python3 tools/build_stock_selection_quality_snapshot.py`
+  - 当前 ICIR 快照查看工具（重要）：`python3 tools/show_stock_selection_quality_summary.py`
     - 历史阶段归档参考：`my/fix-RL-1.md`、`my/fix-rl-2.md`、`my/fix-wanshan.md`、`my/fix-liucheng.md`、`docs/archive/LEGACY_AUTOGEN_CACHE_ARCHIVE.md`、`docs/architecture/LGBM_MAINLINE_CANDIDATE_ARCHIVE.md`
     - `my/` 目录默认口径：除 README 明确点名者外，一律先按历史归档/研究草稿理解，不得默认当作当前正式实施入口。人话：以后看到 `my/` 里的长文，先怀疑它是旧稿，不要先把它当今天的主说明书。
   - 当前正式模型版本入口（给新窗口 / 新 AI 先看）
@@ -81,13 +86,13 @@
   - `market12 / market4_probe` 决策归档（重要）：`docs/architecture/RL_MARKET_ENV_PROBE_ARCHIVE.md`
     - 研究报告入口：`docs/research/market12_probe/market12_factor_probe_last.md`
     - 当前结论：`market12` 不接入 RL；`market4_probe` 与当前输入重叠较高、历史实验未转正，当前冻结，不进入 RL/选股正式主线。
-  - 当前 ML/LGBM 输入与版本纪律（重要）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`、`fix-lgbm-2.md`
-  - 当前 LGBM 第二阶段优化设计（重要）：`fix-lgbm-2.md`
+  - 当前 ML/LGBM 输入与版本纪律（重要）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`、`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
+  - 当前 LGBM 第二阶段收口归档（重要）：`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
   - 当前 RL 角色契约与去同质化设计（重要）：`docs/howto/rl_role_contracts_and_style_divergence.md`
     - 当前 RL 核心训练加速规范（重要）：`docs/howto/rl_core_training_acceleration_norms.md`
     - `shadow reset` 显式诊断入口（重要）：`docs/howto/rl_self_bootstrap_shadow_reset.md`
     - 项目备份与关键模型打包（重要）：`docs/howto/project_backup_key_models.md`
-    - 当前市场/板块环境输入主线（重要）：`fix-market-1.md`
+    - 当前市场/板块环境输入归档（重要）：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`（当前已收口；默认只作为正式边界、冻结项与历史来路说明）
     - 板块数据接入归档（重要）：`docs/architecture/SECTOR_DATA_ARCHIVE.md`
     - RL 泛化与环境输入归档（重要）：`docs/architecture/RL_GENERALIZATION_AND_ENV_ARCHIVE.md`
     - RL 组合级训练 backlog（重要）：`docs/architecture/RL_PORTFOLIO_TRAINING_BACKLOG.md`
@@ -283,6 +288,18 @@
   - Stage 3 默认不启动；当前只保留 `P1b / P3` 的契约、CLI 与显示边界，不进入真正实现或触网。
   - 当前已落地的轻量长期记忆：`review_memory / strategy_quality`；更重的 `pattern memory / 自动经验写回 / 自动改参` 当前不进实施。
   - 当前正式允许的经验落地位置，只允许进入 `experience_warnings` 提醒，不允许自动改计划、自动改参数、自动改 trader 配置。
+  - 当前选股质量证据层（ICIR）定位：
+    - 正式产物：`runtime_data/stock_selection_quality_last.json`（+ `runtime_data/stock_selection_quality_history/`）
+    - 周度汇总：`runtime_data/stock_selection_quality_weekly_rollup_last.json`（+ `runtime_data/stock_selection_quality_weekly_rollup_history/`）
+    - 市场环境切片：`runtime_data/stock_selection_quality_regime_slice_last.json`（+ `runtime_data/stock_selection_quality_regime_slice_history/`）
+    - 因子治理只读层：`runtime_data/stock_selection_factor_governance_last.json`（+ `runtime_data/stock_selection_factor_governance_history/`）
+    - 晋升证据只读引用：`runtime_data/promotion_evidence_last.json::stock_selection_quality_reference`
+    - 作用：回答“候选股排序本身有没有信息含量”，帮助区分“上游选股弱”还是“下游执行弱”
+    - 当前正式 horizon：`5d / 10d / 20d / 60d`
+    - 周度口径：`real_weekly`（基于真实候选历史）与 `replay_weekly`（基于训练/回放）分开展示，禁止混成一个总分
+    - 环境切片口径：复用 `market_env_daily_facts` 的正式字段，按 `market_environment / market_risk_level / market_volatility_state / market_trend_direction` 拆开看，禁止再造第二套 regime 定义
+    - 因子治理口径：复用 `feature_group_ic_by_horizon + stock_selection_feature_supply_registry.py`，只回答“哪些特征组更值得继续观察”，禁止自动删因子或自动切换正式配置
+    - 边界：它是训练解释/证据层，不替代 `offline_eval / promotion_evidence`，也不会自动改交易行为
   - `P4` 的正式定位是决策支持，不是自动调参（人话：给人和 AI 更多线索，不替你自动改策略）。
   - 当前允许的 `P4-lite` 只读增强，只能长在 `review_memory.pattern_memory[*]` 内部；正式允许新增字段：
     - `first_hit_date`
@@ -437,7 +454,7 @@
     - 适用场景：准备把本地正式事实交给云端 AI，或给新窗口 AI 一次性提供稳定上下文
     - 输出位置：`runtime_data/test/review/cloud_review_payload_last.json`
     - 强约束：它只是“打包事实 + 提示词契约”，不是“调用云端服务”；不应伪装成正式调度任务
-  - 自动云端只读归因（`fix-ai-1` 当前主线）
+  - 自动云端只读归因（阶段归档见 `docs/architecture/CLOUD_REVIEW_AUTOMATION_ARCHIVE.md`）
     - 正式结果固定入口：
       - `runtime_data/review/cloud_review_last.json`
       - `runtime_data/review/cloud_review_history/*.json`
@@ -458,7 +475,9 @@
       - `live_trading_window`（真实交易窗口复盘，人话：看最近一段真钱交易整体为什么赚/亏）
     - 当前触发方式：
       - `governance_case`：正式自动主线 + UI 可手动正式触发
-      - `training_post_eval / paper_trading_window / live_plan_case / live_trading_window`：当前先开放 UI 手动正式触发入口，不默认跟随 scheduler 自动跑
+      - `training_post_eval`：已接到正式训练批任务成功结束后的统一批次收尾点自动触发，UI 也允许手动正式补跑
+      - `paper_trading_window`：已接到 `paper_trading_last.json` 刷新且 `window_end` 成熟后的自动触发，UI 也允许手动正式补跑
+      - `live_plan_case / live_trading_window`：当前仍只开放 UI 手动正式触发入口，不默认跟随 scheduler 自动跑
     - 历史保留口径：
       - `cloud_review_history/*.json`：保留跨场景总历史，兼容旧读取入口
       - `cloud_review_scene_history/<scene>/*.json`：保留该场景自己的历史序列，默认同样最多保留最近 `100` 份
@@ -513,7 +532,7 @@
 - 固定先读（不要跳步）
   - 第 1 个：`README.md`
   - 第 2 个：`docs/architecture/PROJECT_CONTRACTS.md`
-  - 第 3 个：`fix-new-3.md`
+  - 第 3 个：`docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`（认知层极短归档入口，不在这里继续堆长待办）
 
 - 固定先看 4 份事实
   - 第 1 份：`runtime_data/review/review_case_pack_last.json`
@@ -824,7 +843,7 @@
       - 自 `2026-03-15` 起，`feature_set_id` 与 `observation_schema_version` 的分工也写死：前者负责区分“这一轮实际吃了哪套 observation 配方”，只要维度或字段变了就必须变；后者只在 observation 主语义发生结构性变化时升级。人话：以后看训练结果变化，先分清是“模型更会赚钱了”，还是“输入配方换了”，但也别因为每补一个派生特征就把大版本号改得一团乱。
       - 自 `2026-04-01` 起，D1 observation 当前正式主线统一回切为 `d1_observation_v5`：技术特征 `21` 个、市场环境事实特征 `6` 个、`stock_behavior` 特征 `5` 个、组合状态 `5` 个，总计 `37` 维；当前正式 profile 写死为 `enable_fundamental=false / enable_sector_features=true / enable_cyq_features=true / enable_market_env_features=true / enable_market_env_probe_features=false / enable_stock_behavior_features=true`。其中市场环境字段只提供“盘面事实编码”，不提供“建议买卖规则”，并且按本地窗口生成。人话：以后如果训练赚钱结果变了，我们先看“股性 5 维 + 原有盘面事实”这套更干净的正式配方，不再默认把 `marketprobe4` 一起塞进主链。
       - 自 `2026-04-01` 起，`d1_observation_v5` 表示 `d1_observation_v4 + stock_behavior 5 维`，并重新承担当前正式主线；`d1_observation_v6_market4_probe` 表示 `d1_observation_v4 + market4 probe 4 维`，且它明确**缺少** `v5` 的股性 5 维；`d1_observation_v7_behavior5_market4` 保留为 `v5 + market4 probe` 的历史实验版。人话：以后看到 `v7`，要把它当“已经跑过的历史实验输入”，不是当前正式默认主线。
-      - 自 `2026-03-18` 起，市场/板块环境输入增强的后续正式规划统一收口到 `fix-market-1.md`：目标是继续给 trader RL 补“市场阶段 + 板块热度/强度/持续性”的 facts-only 输入，而不是恢复 `market_env_trader_suggestion / market_recommended_position_size / market_suggested_cap_factor` 这类建议型字段。人话：以后增强 market_env，不是让外部模块替 RL 决策，而是让 RL 自己看清盘面后自己学。
+      - 自 `2026-03-18` 起，市场/板块环境输入增强的后续正式规划统一收口到 `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`：目标是继续给 trader RL 补“市场阶段 + 板块热度/强度/持续性”的 facts-only 输入，而不是恢复 `market_env_trader_suggestion / market_recommended_position_size / market_suggested_cap_factor` 这类建议型字段。人话：以后增强 market_env，不是让外部模块替 RL 决策，而是让 RL 自己看清盘面后自己学。
       - 自 `2026-03-19` 起，环境训练正式改成单一周度串行工作流：scheduler 先跑 `market_env_training`，再跑 `sector_env_training`，最后才创建本周 RL 训练任务；不再让三类重任务并发抢 CPU / 磁盘。人话：先把“盘面环境模型”更新好，再开训练，能减少单机卡顿，也避免 RL 训练吃到半更新状态。
       - 自 `2026-03-19` 起，`config/training_schedule.json` 的 4 个 trader 正式统一到 `window_days=730 / recent_adaptation_window_days=300 / current_market_window_days=120`。人话：训练主要看近两年，但近期 `300` 天和当前 `120` 天会被单独保留，帮助模型更贴近当下市场，而不是被更早的老行情拖偏。
       - 自 `2026-03-19` 起，RL 训练 manifest 也会显式写出 `sector_env_calibration_status / sector_env_model_version_id / sector_env_calibration_source`，同时 `market_env` 正式主链收口为“单一 active 模型”统一解释历史样本与当日样本。人话：以后回看训练结果，能直接知道“这轮到底用了哪一版板块校准”和“市场环境是不是始终由同一个正式模型解释”，避免多版本逻辑把结果看乱。
@@ -1246,7 +1265,7 @@
 - AutoGen 当前正式边界：`README.md` + `docs/architecture/PROJECT_CONTRACTS.md`
 - 当前阶段正式实施入口（优先看这些）：
   - `docs/architecture/RL_MAINLINE_GUIDE.md`
-  - `fix-market-1.md`
+  - `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`
   - `my/fix-xuangu-3.md`
 - 历史阶段归档（只追溯来路时再看）：
   - `my/fix-RL-1.md`

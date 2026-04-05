@@ -102,3 +102,77 @@ def test_execute_training_schedule_runner_task_blocks_when_sector_not_ready(monk
 
     assert ok is False
     assert task.error_message == "training_schedule_runner_blocked:sector_missing"
+
+
+def test_execute_training_schedule_runner_task_triggers_training_post_eval_cloud_review(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    result_path = tmp_path / "runtime_data" / "tmp" / "rl_training_batch" / "batch456.json"
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+    result_path.write_text(
+        json.dumps(
+            {
+                "status": "finished",
+                "batch_id": "batch456",
+                "results_by_trader_type": {
+                    "stable": {"status": "done"},
+                    "trend": {"status": "done"},
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.sector.sector_feature_provider.load_sector_env_calibration_snapshot",
+        lambda: {"ready": True, "reason": ""},
+    )
+
+    captured: dict[str, object] = {}
+
+    def _fake_run(command, capture_output, text, check):  # type: ignore[no-untyped-def]
+        return subprocess.CompletedProcess(
+            args=command,
+            returncode=0,
+            stdout=json.dumps({"status": "success", "batch_id": "batch456", "result_path": str(result_path)}),
+            stderr="",
+        )
+
+    def _fake_cloud_review(**kwargs):  # type: ignore[no-untyped-def]
+        captured.update(kwargs)
+        return {"status": "ok", "review_scene": "training_post_eval"}
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_rl_training.subprocess.run",
+        _fake_run,
+    )
+    monkeypatch.setattr(
+        "zservices.review.cloud_review_auto_service.run_cloud_review_auto_if_source_fresh",
+        _fake_cloud_review,
+    )
+
+    task = DataUpdateTask(
+        task_id="runner_3",
+        task_type=DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER,
+        metadata={"as_of_date": "2026-03-29", "max_parallel_traders": 2},
+    )
+
+    ok = _Scheduler()._execute_training_schedule_runner_task(task, "trace-3")
+
+    assert ok is True
+    assert captured["as_of_date"] == "2026-03-29"
+    assert captured["review_scene"] == "training_post_eval"
+    assert captured["producer_task_type"] == "training_post_eval"
+    assert captured["source_signature"] == "2026-03-29|batch456|stable,trend"
+    assert captured["source_meta"] == {
+        "batch_id": "batch456",
+        "result_path": str(result_path),
+        "completed_traders": ["stable", "trend"],
+        "trigger_source": "training_schedule_runner",
+    }
+    assert task.metadata["cloud_review_training_post_eval"] == {
+        "generated": True,
+        "status": "ok",
+        "review_scene": "training_post_eval",
+    }
