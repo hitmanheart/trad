@@ -18,6 +18,8 @@
   - RL 归因与报告治理方案：`docs/architecture/RL_ATTRIBUTION_AND_REPORT_GOVERNANCE_PLAN.md`
   - ICIR / 选股质量入口：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
   - ICIR 当前实施归档：`docs/architecture/STOCK_SELECTION_QUALITY_ICIR_ARCHIVE.md`
+  - MarketEnv 验证入口：`tools/diagnostics/build_market_env_validation.py`
+  - MarketEnv 根因诊断入口：`tools/diagnostics/build_market_env_rootcause_report.py`
   - RL 高预算统一外壳：`docs/howto/rl_high_budget_training.md`
   - RL `shadow reset` 显式诊断：`docs/howto/rl_self_bootstrap_shadow_reset.md`
   - LGBM 正式训练入口：`tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
@@ -74,7 +76,7 @@
     - `MOE` 当前运行边界：`StockSelector` 正式只走传统规则 / 监督学习 / `LGBMRanker` 选股主链，不再暴露 `use_moe` 这类配置开关；历史 `strategies/moe` 目录也已彻底退出正式代码面。若 `BaseEnvTrader` 仍需标准化预测结构，统一只复用 `strategies/ai_traders/expert_contracts.py` 这组 trader 本地契约。配置层也已同步收口：`config/config.json` 不再保留 `moe / moe_detailed`，历史 `feature_flags / daily_workflow` 边界样本已迁到 `tests/fixtures/moe_boundary_samples.py`，`config/unified_config_v2.py` 也不再暴露 `get_moe_config / get_moe_detailed_config` 这类 typed 配置接口。`scheduler` 也不再写独立 `stock_selection_moe_shadow_history / stock_selection_moe_shadow_snapshot_path` 留痕；`moe_shadow` 只按只读归档事实理解。人话：以后不要再从配置、状态、目录名或旧模块名里找“还能把 MoE 打开”的入口。
     - `scheduler` 当前 `fundamental_analysis` 任务边界：它已退役为 tombstone 留痕任务；若历史请求仍手工触发，只会写 retired metadata，不再执行真实分析。它不是正式选股链、正式 RL 训练链、也不是正式交易计划生成链。人话：以后就算有人手工点到这条旧任务，它也不会再偷偷跑一套旧基本面流程。
     - `AI role registry` 当前 `FundamentalAnalyzer` 口径：已不再注册为当前角色；若历史文档仍出现该名字，只能按历史背景理解，不代表系统今天仍靠它参与正式赚钱主链。人话：以后不要再从 registry 里找这个旧角色，更不要把历史文档里的名字误当成现役模块。
-    - `market_env` 当前正式语义族：`market_env_kmeans_transformer_v1 / market_env_feature_profile_v1 / market_env_training_manifest_v1`
+    - `market_env` 当前正式语义族：`market_env_kmeans_transformer_v1 / market_env_feature_profile_v3 / market_env_training_manifest_v1`
     - `sector_env` 当前正式语义族：`sector_env_calibration_v1 / sector_summary_features_v1 / sector_env_training_manifest_v1`
     - 升级纪律：任何模型版本号变更，必须同步更新 `share/contracts/model_version_contracts.py`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、对应 README/脚本/测试。人话：以后先改“总说明书”，再改训练代码，避免又拿旧模型冒充新模型。
     - 特征纪律：任何模型输入新增或调整，必须同步检查并按需更新 `docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`。人话：以后先判断“这是共享数据、日级数据还是票级数据”，再决定怎么接入，避免训练再次慢到爆炸。
@@ -238,8 +240,9 @@
     - 人话：凡是“这次发生了什么、最近老错什么、AI 只读归因怎么看”，以后统一都先来这里找
   - 正式日级认知资产：
     - `runtime_data/market_env_regime_similarity_last.json`
+    - `runtime_data/market_env_validation_last.json`
     - `runtime_data/trading_plan_brief_last.json`
-    - 人话：这两份更偏“今天像谁、明天怎么打”的日级只读摘要
+    - 人话：前两份分别回答“今天像谁、当前环境判断准不准”，最后一份回答“明天怎么打”的日级只读摘要
   - 测试态镜像根目录：`runtime_data/test/`
     - 固定规则：目录结构必须尽量镜像正式目录
     - 示例：
@@ -281,7 +284,8 @@
 
   - 当前实现边界（防脑裂）
   - `runtime_data/market_env_daily_facts_last.json` 是 pointer 文件；真实逐日明细要从 `files_by_index_symbol.*.path` 指向的 CSV 读取。
-  - `runtime_data/market_env_daily_facts/*.csv` 现已额外落盘 MarketEnv 模型真实 `12` 维特征，供 `P0` 复用；禁止另算第二套相似环境特征。
+  - `runtime_data/market_env_daily_facts/*.csv` 现已额外落盘 MarketEnv 模型真实 profile 特征列，供 `P0` 复用；当前代码默认候选 profile 为 `index_core_v4` 共 `19` 维，但运行时 latest model 仍可能因验证结果保留在 `index_core_v2`；禁止另算第二套相似环境特征。
+  - `runtime_data/market_env_validation_last.json` 只允许读取 `market_env_daily_facts` 与本地指数日线，回答“语义一致率 / 转折点捕获率 / 未来 5/10/20 日收益回撤分层 / 多指数分歧率”，禁止反向改写训练或交易计划主链。
   - `trading_plan_default.json` / `trading_plan_governed_default.json` 的真实订单列表在 `trading_plan.orders`；`signals` 是并列证据字段，不是订单列表。
   - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 的 trader 主数据字段是 `stock_selection_by_trader`，后续实现不要再发明第二套字段名。
   - `review_case_pack` 是后续长期记忆唯一上游；`real / paper / backfill / replay` 禁止绕过它直接写 `review_memory / strategy_quality`。
@@ -950,6 +954,8 @@
     - 将 mode 改回 `off`（或删除对应 SSOT 配置项），不需要改代码/改 git
   - 周评审一键治理产物（facts-only, monitoring-only；不自动改生产配置/权重）
     - `runtime_data/weekly_governance_review_last.json`（+ history；聚合指向 walk_forward/policy_tuning/market_env_policy 等产物）
+      - MarketEnv 验证闭环摘要（facts-only）：`results.market_env_validation`
+      - 对应产物指针：`artifacts.market_env_validation_last`
       - A4 对照摘要（facts-only）：`results.team_arbitration_weight_policy_compare`
 
 - paper lane（paper-only；写入前必须人工 ack；可能不存在）

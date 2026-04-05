@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from share.contracts.market_env_contracts import (
     MarketEnvJudgeOutputContract,
@@ -28,10 +29,16 @@ from share.types.market_environment_types import (
     VolatilityState,
 )
 from tests.base import BaseTestCase
+from zcore.market_env.feature_engineering import FeatureConfig, MarketFeatureEngineer
 from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
+    MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2,
+    MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V3,
+    MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4,
     MARKET_ENV_MODEL_FEATURE_NAMES,
+    MARKET_ENV_MODEL_FEATURE_NAMES_V2,
+    get_market_env_model_feature_names,
     normalize_market_env_feature_profile,
 )
 
@@ -157,6 +164,85 @@ class TestMarketEnvJudgeService(BaseTestCase):
         assert normalize_market_env_feature_profile(None) == str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
         assert normalize_market_env_feature_profile("baseline_v1") == str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
         assert normalize_market_env_feature_profile("expanded_v1") == str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
+        assert normalize_market_env_feature_profile(MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2) == MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2
+
+    def test_market_env_feature_profiles_keep_v2_and_v3_contracts(self):
+        assert len(get_market_env_model_feature_names(profile=MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2)) == 12
+        assert len(get_market_env_model_feature_names(profile=MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V3)) == 17
+        assert len(get_market_env_model_feature_names(profile=MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4)) == 19
+        assert len(MARKET_ENV_MODEL_FEATURE_NAMES) == 19
+
+    def test_feature_engineer_emits_trend_persistence_and_cross_recency(self):
+        engineer = MarketFeatureEngineer(FeatureConfig())
+        dates = pd.date_range("2024-01-01", periods=140, freq="B")
+        close = np.linspace(100.0, 180.0, len(dates))
+        index_data = pd.DataFrame(
+            {
+                "close": close,
+                "open": close * 0.998,
+                "high": close * 1.003,
+                "low": close * 0.997,
+                "volume": np.linspace(1_000_000, 1_500_000, len(dates)),
+            },
+            index=dates,
+        )
+
+        features = engineer.extract_all_features(index_data=index_data)
+
+        assert features.ma20_ma60_cross == 1.0
+        assert features.ma20_ma60_persistence_days is not None
+        assert features.ma20_ma60_cross_recency is not None
+        assert float(features.ma20_ma60_persistence_days) > 0.9
+        assert 0.0 <= float(features.ma20_ma60_cross_recency) <= 0.1
+
+    def test_feature_engineer_caps_rally_from_60d_low_when_anomalous_low_exists(self):
+        engineer = MarketFeatureEngineer(FeatureConfig())
+        dates = pd.date_range("2024-01-01", periods=90, freq="B")
+        close = np.full(len(dates), 4000.0)
+        close[50] = 10.0
+        index_data = pd.DataFrame(
+            {
+                "close": close,
+                "open": close,
+                "high": close * 1.001,
+                "low": close * 0.999,
+                "volume": np.linspace(1_000_000, 1_100_000, len(dates)),
+            },
+            index=dates,
+        )
+
+        features = engineer.extract_all_features(index_data=index_data)
+
+        assert features.rally_from_60d_low == pytest.approx(1.0, abs=1e-9)
+
+    def test_unified_extract_market_features_matches_traditional_model_features(self):
+        traditional_engineer = MarketFeatureEngineer(FeatureConfig())
+        dates = pd.date_range("2024-01-01", periods=140, freq="B")
+        close = np.linspace(120.0, 80.0, len(dates))
+        index_data = pd.DataFrame(
+            {
+                "close": close,
+                "open": close * 1.001,
+                "high": close * 1.01,
+                "low": close * 0.99,
+                "volume": np.linspace(1_500_000, 900_000, len(dates)),
+            },
+            index=dates,
+        )
+        expected = traditional_engineer.extract_all_features(index_data=index_data)
+
+        actual = self.service.extract_market_features(index_data=index_data)
+
+        for feature_name in get_market_env_model_feature_names(
+            profile=MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4
+        ):
+            expected_value = getattr(expected, feature_name, None)
+            actual_value = getattr(actual, feature_name, None)
+            if expected_value is None:
+                assert actual_value is None, feature_name
+                continue
+            assert actual_value is not None, feature_name
+            assert float(actual_value) == pytest.approx(float(expected_value), abs=1e-9), feature_name
 
     def test_load_model_sets_active_profile_for_supported_model(self):
         class _Scaler:
@@ -189,6 +275,22 @@ class TestMarketEnvJudgeService(BaseTestCase):
         ok = self.service.load_model("legacy_baseline.pkl", version="legacy_v1")
 
         assert ok is False
+
+    def test_load_model_accepts_legacy_v2_profile_model(self):
+        class _Scaler:
+            n_features_in_ = len(MARKET_ENV_MODEL_FEATURE_NAMES_V2)
+
+        def _fake_load_model(_path: str):
+            self.service.ml_model.feature_names = list(MARKET_ENV_MODEL_FEATURE_NAMES_V2)
+            self.service.ml_model.scaler = _Scaler()
+            self.service.ml_model.is_trained = True
+
+        self.service.ml_model.load_model = _fake_load_model  # type: ignore[method-assign]
+
+        ok = self.service.load_model("legacy_v2.pkl", version="legacy_v2")
+
+        assert ok is True
+        assert self.service.config.model_feature_profile == MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2
 
     def test_analyze_trend_uses_multiple_signals(self):
         direction, strength = self.service._analyze_trend(  # noqa: SLF001

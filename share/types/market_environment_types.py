@@ -92,6 +92,13 @@ class MarketStateFeatures:
     rsi: float | None = None
     macd: float | None = None
     bollinger_position: float | None = None
+    ma20_ma60_cross: float | None = None
+    ma60_slope_20d: float | None = None
+    drawdown_from_60d_high: float | None = None
+    rally_from_60d_low: float | None = None
+    rsi_5d_change: float | None = None
+    ma20_ma60_persistence_days: float | None = None
+    ma20_ma60_cross_recency: float | None = None
 
     # 市场广度特征
     advance_decline_ratio: float | None = None

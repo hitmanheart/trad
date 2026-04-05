@@ -71,6 +71,7 @@ def main() -> int:
         arts = rep.get("artifacts") if isinstance(rep.get("artifacts"), dict) else {}
         out["results"] = {
             "market_env_trader_weight_policy": _short(res.get("market_env_trader_weight_policy")),
+            "market_env_validation": _short(res.get("market_env_validation")),
             "walk_forward_governance_report": _short(res.get("walk_forward_governance_report")),
             "trading_policy_tuning_report": _short(res.get("trading_policy_tuning_report")),
             "team_arbitration_weight_policy_compare": _short(res.get("team_arbitration_weight_policy_compare")),

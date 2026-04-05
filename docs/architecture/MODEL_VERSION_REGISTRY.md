@@ -85,9 +85,9 @@
 - `market_env_training`
   - 状态：`formal`
   - 当前模型家族版本：`market_env_kmeans_transformer_v1`
-  - 当前特征口径版本：`market_env_feature_profile_v1`
+  - 当前特征口径版本：`market_env_feature_profile_v3`
   - 当前 manifest 版本：`market_env_training_manifest_v1`
-  - 人话：动态的 `model_version_id` 表示“这一轮具体产物”，这里的 family/version 表示“训练语义族”。
+  - 人话：动态的 `model_version_id` 表示“这一轮具体产物”，这里的 family/version 表示“训练语义族”；当前代码默认候选 profile 是 `index_core_v4`，但若周度验证不占优，运行时 latest model 可以继续停在 `index_core_v2`。
 
 - `sector_env_training`
   - 状态：`formal`
@@ -195,8 +195,23 @@
 
 - `market_env_kmeans_transformer_v1`
   - 本地指数 OHLCV → 特征工程 → 聚类标签映射
-- `market_env_feature_profile_v1`
+- `market_env_feature_profile_v3`
   - 当前正式特征画像口径
+  - 当前稳定运行 profile：`index_core_v2`
+  - 历史候选 profile：`index_core_v3`
+  - 代码默认候选 profile：`index_core_v4`
+  - 候选特征数：`19`
+  - 相比历史 `index_core_v2`，首轮候选 `index_core_v3` 新增：
+    - `ma20_ma60_cross`
+    - `ma60_slope_20d`
+    - `drawdown_from_60d_high`
+    - `rally_from_60d_low`
+    - `rsi_5d_change`
+  - `index_core_v4` 在 `index_core_v3` 基础上继续新增：
+    - `ma20_ma60_persistence_days`
+    - `ma20_ma60_cross_recency`
+  - 当前治理纪律：
+    - 若新 profile 的验证结果没有明显优于 `index_core_v2`，latest model 可继续保留 `index_core_v2`
 - `market_env_training_manifest_v1`
   - 当前训练 manifest 稳定字段口径
 

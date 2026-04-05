@@ -11,7 +11,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from zservices.market_env.model_feature_contract import get_market_env_model_feature_names
+from zservices.market_env.model_feature_contract import (
+    MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2,
+    get_market_env_model_feature_names,
+)
 from zservices.market_env.regime_similarity_service import generate_market_env_regime_similarity_report
 
 
@@ -27,7 +30,7 @@ def _write_json(path: Path, payload: dict) -> None:
 
 def test_regime_similarity_report_reads_model_feature_columns_and_writes_test_root(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    feature_names = list(get_market_env_model_feature_names())
+    feature_names = list(get_market_env_model_feature_names(profile=MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2))
     frame = pd.DataFrame(
         [
             {
@@ -102,7 +105,7 @@ def test_regime_similarity_report_fail_closed_when_feature_columns_missing(tmp_p
         tmp_path / "runtime_data" / "market_env_daily_facts_last.json",
         {
             "model_feature_profile": "index_core_v2",
-            "model_feature_count": len(get_market_env_model_feature_names()),
+            "model_feature_count": len(get_market_env_model_feature_names(profile=MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2)),
             "files_by_index_symbol": {"000001.SH": {"path": "runtime_data/market_env_daily_facts/demo.csv"}},
         },
     )

@@ -11,9 +11,11 @@ import numpy as np
 from share.types.market_environment_types import MarketStateFeatures
 
 MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2 = "index_core_v2"
-MARKET_ENV_ACTIVE_FEATURE_PROFILE = MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2
+MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V3 = "index_core_v3"
+MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4 = "index_core_v4"
+MARKET_ENV_ACTIVE_FEATURE_PROFILE = MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4
 
-MARKET_ENV_MODEL_FEATURE_NAMES: tuple[str, ...] = (
+MARKET_ENV_MODEL_FEATURE_NAMES_V2: tuple[str, ...] = (
     "rsi",
     "macd",
     "bollinger_position",
@@ -28,6 +30,23 @@ MARKET_ENV_MODEL_FEATURE_NAMES: tuple[str, ...] = (
     "price_volume_correlation",
 )
 
+MARKET_ENV_MODEL_FEATURE_NAMES_V3: tuple[str, ...] = (
+    *MARKET_ENV_MODEL_FEATURE_NAMES_V2,
+    "ma20_ma60_cross",
+    "ma60_slope_20d",
+    "drawdown_from_60d_high",
+    "rally_from_60d_low",
+    "rsi_5d_change",
+)
+
+MARKET_ENV_MODEL_FEATURE_NAMES_V4: tuple[str, ...] = (
+    *MARKET_ENV_MODEL_FEATURE_NAMES_V3,
+    "ma20_ma60_persistence_days",
+    "ma20_ma60_cross_recency",
+)
+
+MARKET_ENV_MODEL_FEATURE_NAMES = MARKET_ENV_MODEL_FEATURE_NAMES_V4
+
 MARKET_ENV_PROBE_FEATURE_NAMES: tuple[str, ...] = (
     "volume_ratio",
     "volatility_percentile",
@@ -35,20 +54,50 @@ MARKET_ENV_PROBE_FEATURE_NAMES: tuple[str, ...] = (
     "volume_trend",
 )
 
+_FEATURE_NAMES_BY_PROFILE: dict[str, tuple[str, ...]] = {
+    MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2: MARKET_ENV_MODEL_FEATURE_NAMES_V2,
+    MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V3: MARKET_ENV_MODEL_FEATURE_NAMES_V3,
+    MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4: MARKET_ENV_MODEL_FEATURE_NAMES_V4,
+}
+
 
 def normalize_market_env_feature_profile(raw: Any) -> str:
-    _ = raw
+    profile = str(raw or "").strip()
+    if profile in _FEATURE_NAMES_BY_PROFILE:
+        return profile
     return str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
 
 
 def get_market_env_model_feature_names(*, profile: str | None = None) -> tuple[str, ...]:
-    _ = profile
-    return tuple(MARKET_ENV_MODEL_FEATURE_NAMES)
+    normalized = normalize_market_env_feature_profile(profile)
+    return tuple(_FEATURE_NAMES_BY_PROFILE.get(normalized, MARKET_ENV_MODEL_FEATURE_NAMES))
 
 
 def get_market_env_probe_feature_names(*, profile: str | None = None) -> tuple[str, ...]:
     _ = profile
     return tuple(MARKET_ENV_PROBE_FEATURE_NAMES)
+
+
+def infer_market_env_feature_profile(
+    *,
+    feature_names: list[str] | tuple[str, ...] | None = None,
+    feature_count: int | None = None,
+) -> str | None:
+    if feature_names:
+        names = tuple(str(name) for name in feature_names)
+        for profile, expected_names in _FEATURE_NAMES_BY_PROFILE.items():
+            if names == tuple(expected_names):
+                return str(profile)
+    if feature_count is not None:
+        count = int(feature_count)
+        matched_profiles = [
+            str(profile)
+            for profile, expected_names in _FEATURE_NAMES_BY_PROFILE.items()
+            if len(expected_names) == count
+        ]
+        if len(matched_profiles) == 1:
+            return matched_profiles[0]
+    return None
 
 
 def _coerce_float(value: Any) -> float:
@@ -68,8 +117,7 @@ def market_state_features_to_vector(
     *,
     profile: str | None = None,
 ) -> np.ndarray:
-    _ = profile
-    names = get_market_env_model_feature_names()
+    names = get_market_env_model_feature_names(profile=profile)
     values = [_coerce_float(getattr(features, name, 0.0)) for name in names]
     if not values:
         return np.zeros((1, 1), dtype=float)
@@ -93,6 +141,13 @@ def build_market_env_feature_inventory() -> list[dict[str, Any]]:
         "volume_trend",
         "volume_surge",
         "price_volume_correlation",
+        "ma20_ma60_cross",
+        "ma60_slope_20d",
+        "drawdown_from_60d_high",
+        "rally_from_60d_low",
+        "rsi_5d_change",
+        "ma20_ma60_persistence_days",
+        "ma20_ma60_cross_recency",
         "hot_concept_count",
         "concept_heat_avg",
         "concept_up_ratio",
@@ -112,3 +167,22 @@ def build_market_env_feature_inventory() -> list[dict[str, Any]]:
             }
         )
     return inventory
+
+
+__all__ = [
+    "MARKET_ENV_ACTIVE_FEATURE_PROFILE",
+    "MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2",
+    "MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V3",
+    "MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4",
+    "MARKET_ENV_MODEL_FEATURE_NAMES",
+    "MARKET_ENV_MODEL_FEATURE_NAMES_V2",
+    "MARKET_ENV_MODEL_FEATURE_NAMES_V3",
+    "MARKET_ENV_MODEL_FEATURE_NAMES_V4",
+    "MARKET_ENV_PROBE_FEATURE_NAMES",
+    "build_market_env_feature_inventory",
+    "get_market_env_model_feature_names",
+    "get_market_env_probe_feature_names",
+    "infer_market_env_feature_profile",
+    "market_state_features_to_vector",
+    "normalize_market_env_feature_profile",
+]

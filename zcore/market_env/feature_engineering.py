@@ -28,7 +28,14 @@ class FeatureConfig:
     # Technical indicator parameters
     ma_short_period: int = 5  # Short-term MA period
     ma_long_period: int = 20  # Long-term MA period
+    trend_mid_period: int = 20  # Mid-term trend MA period
+    trend_long_period: int = 60  # Long-term trend MA period
+    trend_slope_lookback: int = 20  # Long-term MA slope lookback
+    trend_reference_window: int = 60  # Drawdown / rally reference window
+    trend_persistence_cap_days: int = 60  # Persistence / cross recency normalization cap
+    trend_rally_cap: float = 1.0  # Hard cap to resist anomalous 60d lows
     rsi_period: int = 14  # RSI period
+    rsi_change_window: int = 5  # RSI change lookback
     macd_fast: int = 12  # MACD fast line
     macd_slow: int = 26  # MACD slow line
     macd_signal: int = 9  # MACD signal line
@@ -89,6 +96,10 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
             macd_features = self._extract_macd_features(data)
             features.update(macd_features)
 
+            # Medium/long trend structure features
+            trend_structure_features = self._extract_trend_structure_features(data)
+            features.update(trend_structure_features)
+
             # Price momentum features
             momentum_features = self._extract_momentum_features(data)
             features.update(momentum_features)
@@ -135,6 +146,12 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
             "rsi_overbought": 1 if current_rsi > 70 else 0,
             "rsi_oversold": 1 if current_rsi < 30 else 0,
             "rsi_momentum": current_rsi - rsi.iloc[-2] if len(rsi) > 1 else 0,
+            "rsi_5d_change": (
+                current_rsi - rsi.iloc[-1 - int(self.config.rsi_change_window)]
+                if len(rsi) > int(self.config.rsi_change_window)
+                and pd.notna(rsi.iloc[-1 - int(self.config.rsi_change_window)])
+                else 0.0
+            ),
         }
 
     def _extract_macd_features(self, data: pd.DataFrame) -> dict[str, float]:
@@ -173,6 +190,70 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
             "momentum_acceleration": returns_1d - returns_3d,
         }
 
+    def _extract_trend_structure_features(self, data: pd.DataFrame) -> dict[str, float]:
+        """Extract medium/long-term trend structure features."""
+        close = pd.to_numeric(data["close"], errors="coerce")
+        out = {
+            "ma20_ma60_cross": 0.0,
+            "ma60_slope_20d": 0.0,
+            "drawdown_from_60d_high": 0.0,
+            "rally_from_60d_low": 0.0,
+            "ma20_ma60_persistence_days": 0.0,
+            "ma20_ma60_cross_recency": 0.0,
+        }
+        if close.empty:
+            return out
+
+        ma20 = close.rolling(window=self.config.trend_mid_period).mean()
+        ma60 = close.rolling(window=self.config.trend_long_period).mean()
+        current_close = float(close.iloc[-1])
+        persistence_cap = max(1, int(self.config.trend_persistence_cap_days))
+
+        if len(close) >= int(self.config.trend_long_period):
+            current_ma20 = ma20.iloc[-1]
+            current_ma60 = ma60.iloc[-1]
+            if pd.notna(current_ma20) and pd.notna(current_ma60):
+                out["ma20_ma60_cross"] = 1.0 if float(current_ma20) > float(current_ma60) else -1.0
+
+            valid_mask = ma20.notna() & ma60.notna()
+            if bool(valid_mask.any()):
+                sign_series = pd.Series(
+                    np.where(ma20[valid_mask].astype(float) > ma60[valid_mask].astype(float), 1.0, -1.0),
+                    index=ma20[valid_mask].index,
+                    dtype=float,
+                )
+                if not sign_series.empty:
+                    current_sign = float(sign_series.iloc[-1])
+                    run_length = 1
+                    for idx in range(len(sign_series) - 2, -1, -1):
+                        if float(sign_series.iloc[idx]) != current_sign:
+                            break
+                        run_length += 1
+                    normalized_run_length = min(run_length, persistence_cap) / float(persistence_cap)
+                    out["ma20_ma60_persistence_days"] = float(current_sign * normalized_run_length)
+                    out["ma20_ma60_cross_recency"] = float(
+                        max(0.0, 1.0 - min(max(run_length - 1, 0), persistence_cap) / float(persistence_cap))
+                    )
+
+            rolling_high = close.rolling(window=self.config.trend_reference_window).max().iloc[-1]
+            rolling_low = close.rolling(window=self.config.trend_reference_window).min().iloc[-1]
+            if pd.notna(rolling_high) and float(rolling_high) > 0.0:
+                out["drawdown_from_60d_high"] = float(current_close / float(rolling_high) - 1.0)
+            if pd.notna(rolling_low) and float(rolling_low) > 0.0:
+                raw_rally = float(current_close / float(rolling_low) - 1.0)
+                out["rally_from_60d_low"] = float(
+                    np.clip(raw_rally, 0.0, float(self.config.trend_rally_cap))
+                )
+
+        slope_lookback = int(self.config.trend_slope_lookback)
+        if len(close) >= int(self.config.trend_long_period) + slope_lookback:
+            current_ma60 = ma60.iloc[-1]
+            previous_ma60 = ma60.iloc[-1 - slope_lookback]
+            if pd.notna(current_ma60) and pd.notna(previous_ma60) and float(previous_ma60) != 0.0:
+                out["ma60_slope_20d"] = float(float(current_ma60) / float(previous_ma60) - 1.0)
+
+        return out
+
     def _get_default_features(self) -> dict[str, float]:
         """Get default features"""
         return dict.fromkeys(self.get_feature_names(), 0.0)
@@ -188,10 +269,17 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
             "rsi_overbought",
             "rsi_oversold",
             "rsi_momentum",
+            "rsi_5d_change",
             "macd_line",
             "macd_signal",
             "macd_histogram",
             "macd_cross_signal",
+            "ma20_ma60_cross",
+            "ma60_slope_20d",
+            "drawdown_from_60d_high",
+            "rally_from_60d_low",
+            "ma20_ma60_persistence_days",
+            "ma20_ma60_cross_recency",
             "returns_1d",
             "returns_3d",
             "returns_5d",
@@ -725,6 +813,13 @@ class MarketFeatureEngineer:
             rsi=technical_features.get("rsi"),
             macd=technical_features.get("macd_line"),
             bollinger_position=technical_features.get("ma_divergence"),
+            ma20_ma60_cross=technical_features.get("ma20_ma60_cross"),
+            ma60_slope_20d=technical_features.get("ma60_slope_20d"),
+            drawdown_from_60d_high=technical_features.get("drawdown_from_60d_high"),
+            rally_from_60d_low=technical_features.get("rally_from_60d_low"),
+            rsi_5d_change=technical_features.get("rsi_5d_change"),
+            ma20_ma60_persistence_days=technical_features.get("ma20_ma60_persistence_days"),
+            ma20_ma60_cross_recency=technical_features.get("ma20_ma60_cross_recency"),
             advance_decline_ratio=(
                 (
                     float(concept_features.get("concept_up_ratio", 0.0))

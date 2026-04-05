@@ -124,6 +124,17 @@
   - 不作为正式交易决策入口。
 
 - **代表工具**
+  - `tools/diagnostics/build_market_env_validation.py`
+    - 用途：生成 `MarketEnv` 验证闭环报告，回答“当前大盘环境判断到底准不准、哪里偏、是否存在多指数分歧”
+    - 推荐容器：`scheduler_iofast`
+    - 结果：`runtime_data/market_env_validation_last.json`、`runtime_data/market_env_validation_history/`
+    - 周评审聚合：`runtime_data/weekly_governance_review_last.json -> results.market_env_validation`
+    - 参考文档：`fix-marketenv-gpt.md`、`README.md`
+  - `tools/diagnostics/build_market_env_rootcause_report.py`
+    - 用途：生成 `MarketEnv V2 vs V4` 根因诊断报告，回答“为什么 V4 没赢、问题更像指标、映射、模型还是特征噪音”
+    - 推荐容器：`scheduler_iofast`
+    - 结果：`runtime_data/market_env_rootcause_last.json`、`runtime_data/market_env_rootcause_history/`
+    - 参考文档：`fix-huanjing.md`、`README.md`
   - `tools/diagnostics/build_evaluation_asset_manifest.py`
     - 用途：统一评价/解释/长期记忆入口地图
   - `tools/diagnostics/build_context_hub_manifest.py`

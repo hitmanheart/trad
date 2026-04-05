@@ -58,6 +58,9 @@ def test_workflow_factory_builds_daily_workflow_structure() -> None:
 
     pending = host.pending_workflow_tasks
     assert len(pending) == 9
+    market_env_daily_facts = next(
+        task for task in pending.values() if task.task_type == DataUpdateTaskType.MARKET_ENV_TRAINING
+    )
     trader_plan = next(
         task for task in pending.values() if task.task_type == DataUpdateTaskType.TRADER_PLAN_EXPORT
     )
@@ -70,6 +73,12 @@ def test_workflow_factory_builds_daily_workflow_structure() -> None:
     assert trader_plan.depends_on
     assert d1d2.depends_on == [trader_plan.task_id]
     assert signal.depends_on == [d1d2.task_id]
+    assert market_env_daily_facts.metadata["index_universe"] == [
+        "000300.SH",
+        "000905.SH",
+        "000001.SH",
+        "000852.SH",
+    ]
 
 
 def test_workflow_factory_builds_weekly_env_workflow_serial_chain() -> None:

@@ -4,7 +4,6 @@
 """
 
 import logging
-import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -16,12 +15,11 @@ import pandas as pd
 from share.contracts.market_env_contracts import (
     MarketEnvJudgeInputContract,
     MarketEnvJudgeOutputContract,
-    TraderAdaptationContract,
 )
 from share.types.market_environment_types import (
     FeatureCacheConfig,
-    MarketEnvTraderStyle,
     MarketEnvironment as ShareMarketEnvironment,
+    MarketEnvTraderStyle,
     MarketStateFeatures,
     SectorHeatInfo,
     TrendDirection,
@@ -33,13 +31,13 @@ from zcore.market_env.feature_engineering import (
     MarketFeatureEngineer,
     UnifiedMarketFeatureEngineer,
 )
-from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig, ModelMetrics
+from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig
+from zservices.market_env.market_env_judge_service_heavy_mixin import MarketEnvJudgeServiceHeavyMixin
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
     get_market_env_model_feature_names,
+    infer_market_env_feature_profile,
 )
-from zservices.market_env.market_env_judge_service_heavy_mixin import MarketEnvJudgeServiceHeavyMixin
-
 
 logger = logging.getLogger(__name__)
 
@@ -174,8 +172,8 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
     ) -> list[SectorHeatInfo]:
         """v2：板块热度分析（ths_daily 口径）。"""
         try:
-            from zservices.market_env.data_adapters import SectorHeatAnalyzer
             from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+            from zservices.market_env.data_adapters import SectorHeatAnalyzer
 
             # Best-effort name mapping (display only).
             udm = get_local_unified_data_manager()
@@ -283,21 +281,31 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
         """
         try:
             self.ml_model.load_model(model_path)
-            expected_feature_names = list(get_market_env_model_feature_names())
-            expected_count = int(len(expected_feature_names))
             actual_count = getattr(getattr(self.ml_model, "scaler", None), "n_features_in_", None)
             actual_names = list(getattr(self.ml_model, "feature_names", []) or [])
+            loaded_profile = infer_market_env_feature_profile(
+                feature_names=actual_names,
+                feature_count=(int(actual_count) if actual_count is not None else None),
+            )
+            if loaded_profile is None:
+                raise ValueError(
+                    "legacy_market_env_model_profile_not_supported:"
+                    f" feature_count={actual_count} feature_names={len(actual_names)}"
+                )
+            expected_feature_names = list(get_market_env_model_feature_names(profile=loaded_profile))
+            expected_count = int(len(expected_feature_names))
             if actual_count is not None and int(actual_count) != expected_count:
                 raise ValueError(
                     f"legacy_market_env_model_profile_not_supported: expected_features={expected_count} got={actual_count}"
                 )
             if not actual_names:
                 self.ml_model.feature_names = list(expected_feature_names)
-            elif len(actual_names) != expected_count:
+            elif list(actual_names) != expected_feature_names:
                 raise ValueError(
-                    f"legacy_market_env_model_feature_names_not_supported: expected_features={expected_count} got={len(actual_names)}"
+                    "legacy_market_env_model_feature_names_not_supported:"
+                    f" expected={expected_feature_names} got={actual_names}"
                 )
-            self.config.model_feature_profile = str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
+            self.config.model_feature_profile = str(loaded_profile)
             self._is_model_loaded = True
             logger.info(f"模型已从 {model_path} 加载")
             return True
@@ -602,8 +610,23 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
         if hasattr(features, "technical_indicators") and features.technical_indicators:
             model_features.rsi = features.technical_indicators.get("rsi")
             model_features.macd = features.technical_indicators.get("macd")
-            model_features.bollinger_position = features.technical_indicators.get(
-                "bollinger_position"
+            if model_features.macd is None:
+                model_features.macd = features.technical_indicators.get("macd_line")
+            model_features.bollinger_position = features.technical_indicators.get("bollinger_position")
+            if model_features.bollinger_position is None:
+                model_features.bollinger_position = features.technical_indicators.get("ma_divergence")
+            model_features.ma20_ma60_cross = features.technical_indicators.get("ma20_ma60_cross")
+            model_features.ma60_slope_20d = features.technical_indicators.get("ma60_slope_20d")
+            model_features.drawdown_from_60d_high = features.technical_indicators.get(
+                "drawdown_from_60d_high"
+            )
+            model_features.rally_from_60d_low = features.technical_indicators.get("rally_from_60d_low")
+            model_features.rsi_5d_change = features.technical_indicators.get("rsi_5d_change")
+            model_features.ma20_ma60_persistence_days = features.technical_indicators.get(
+                "ma20_ma60_persistence_days"
+            )
+            model_features.ma20_ma60_cross_recency = features.technical_indicators.get(
+                "ma20_ma60_cross_recency"
             )
 
         # 复制波动率指标
@@ -656,7 +679,10 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
         """将特征转换为数组"""
         from zservices.market_env.model_feature_contract import market_state_features_to_vector
 
-        return market_state_features_to_vector(features)
+        return market_state_features_to_vector(
+            features,
+            profile=str(self.config.model_feature_profile or MARKET_ENV_ACTIVE_FEATURE_PROFILE),
+        )
 
     def _map_cluster_to_environment(self, cluster_label: int) -> ShareMarketEnvironment:
         """将聚类标签映射到市场环境"""

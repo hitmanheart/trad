@@ -11,32 +11,23 @@ from __future__ import annotations
 import logging
 import time
 from datetime import datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
 
 from share.contracts.market_env_contracts import (
-    MarketEnvJudgeInputContract,
     MarketEnvJudgeOutputContract,
     TraderAdaptationContract,
 )
 from share.types.market_environment_types import (
-    FeatureCacheConfig,
-    MarketEnvTraderStyle,
     MarketEnvironment as ShareMarketEnvironment,
+    MarketEnvTraderStyle,
     MarketStateFeatures,
     TrendDirection,
     UnifiedMarketFeatures,
     VolatilityState,
 )
-from zcore.market_env.feature_engineering import (
-    FeatureConfig,
-    MarketFeatureEngineer,
-    UnifiedMarketFeatureEngineer,
-)
-from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig, ModelMetrics
 from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 logger = logging.getLogger(__name__)
@@ -388,51 +379,8 @@ class MarketEnvJudgeServiceHeavyMixin:
                     timestamp=timestamp,
                 )
 
-                # 转换为MarketStateFeatures以保持接口兼容性
-                market_features = MarketStateFeatures()
-                # 复制可用的特征
-                if unified_features.technical_indicators:
-                    # 复制技术指标中的RSI和MACD
-                    market_features.rsi = unified_features.technical_indicators.get("rsi")
-                    market_features.macd = unified_features.technical_indicators.get("macd")
-                    market_features.bollinger_position = unified_features.technical_indicators.get(
-                        "bollinger_position"
-                    )
-
-                if unified_features.volatility_metrics:
-                    market_features.historical_volatility = unified_features.volatility_metrics.get(
-                        "historical_volatility"
-                    )
-                    market_features.parkinson_volatility = unified_features.volatility_metrics.get(
-                        "parkinson_volatility"
-                    )
-                    market_features.realized_volatility = unified_features.volatility_metrics.get(
-                        "realized_volatility"
-                    )
-                    market_features.volatility_ratio = unified_features.volatility_metrics.get(
-                        "volatility_ratio"
-                    )
-                    market_features.volatility_trend = unified_features.volatility_metrics.get(
-                        "volatility_trend"
-                    )
-                    market_features.volatility_percentile = unified_features.volatility_metrics.get(
-                        "volatility_percentile"
-                    )
-
-                if unified_features.volume_metrics:
-                    market_features.volume_ratio = unified_features.volume_metrics.get(
-                        "volume_ratio"
-                    )
-                    volume_trend_value = unified_features.volume_metrics.get("volume_trend")
-                    market_features.volume_trend = (
-                        float(volume_trend_value) if volume_trend_value is not None else None
-                    )
-                    market_features.volume_surge = unified_features.volume_metrics.get(
-                        "volume_surge"
-                    )
-                    market_features.price_volume_correlation = unified_features.volume_metrics.get(
-                        "price_volume_correlation"
-                    )
+                # 统一走正式转换函数，避免 unified / traditional 两条路径各写一套模型特征映射。
+                market_features = self._convert_features_for_model(unified_features)
 
                 if unified_features.concept_heat_metrics:
                     market_features.concept_heat_avg = unified_features.concept_heat_metrics.get(

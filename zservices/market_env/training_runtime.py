@@ -39,13 +39,13 @@ from share.contracts.model_version_contracts import (
 from share.types.market_environment_types import MarketEnvironment
 from zcore.market_env.feature_engineering import FeatureConfig, MarketFeatureEngineer
 from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig
+from zservices.market_env.daily_facts_runtime import write_market_env_daily_facts_artifacts
 from zservices.market_env.model_feature_contract import (
     build_market_env_feature_inventory,
     get_market_env_model_feature_names,
     market_state_features_to_vector,
     normalize_market_env_feature_profile,
 )
-from zservices.market_env.daily_facts_runtime import write_market_env_daily_facts_artifacts
 from zservices.market_env.model_management import ModelRegistry, ModelVersion
 
 logger = logging.getLogger(__name__)
@@ -130,7 +130,7 @@ def _hash_dataframe_for_training(df: pd.DataFrame) -> str:
         return _hash_bytes(b"empty")
     cols = [c for c in ("date", "close", "open", "high", "low", "volume") if c in df.columns]
     sample = df[cols].head(128).to_csv(index=False).encode("utf-8")
-    shape = f"{df.shape[0]}x{df.shape[1]}".encode("utf-8")
+    shape = f"{df.shape[0]}x{df.shape[1]}".encode()
     return _hash_bytes(shape + b"|" + sample)
 
 
@@ -183,14 +183,21 @@ def _build_feature_matrix(
     ret_20d = close.pct_change(20, fill_method=None)
     vol_20d = close.pct_change(fill_method=None).rolling(20).std()
 
+    feature_cfg = FeatureConfig()
+    normalized_profile = normalize_market_env_feature_profile(feature_profile)
     min_required = max(
-        FeatureConfig().ma_long_period,
-        FeatureConfig().rsi_period,
-        FeatureConfig().macd_slow,
-        FeatureConfig().volatility_window,
-        FeatureConfig().parkinson_window,
-        FeatureConfig().volume_ma_period,
+        feature_cfg.ma_long_period,
+        feature_cfg.rsi_period,
+        feature_cfg.macd_slow,
+        feature_cfg.volatility_window,
+        feature_cfg.parkinson_window,
+        feature_cfg.volume_ma_period,
     )
+    if str(normalized_profile) != "index_core_v2":
+        min_required = max(
+            min_required,
+            feature_cfg.trend_long_period + feature_cfg.trend_slope_lookback,
+        )
 
     xs: list[list[float]] = []
     rets: list[float] = []

@@ -26,7 +26,6 @@ from zservices.trading.position_sizing_mode_governance_contract import (
     get_position_sizing_mode_governance_contract,
 )
 
-
 RUNTIME_DIR = Path("runtime_data")
 
 OUT_LAST = RUNTIME_DIR / "weekly_governance_review_last.json"
@@ -661,7 +660,35 @@ def generate_weekly_governance_review_report(
         out["status"] = "partial_error"
         out["results"]["market_env_trader_weight_policy"] = {"status": "error", "error": str(exc)}
 
-    # 2) Walk-forward 治理统计（基于 offline_eval_history）
+    # 2) MarketEnv 验证闭环摘要（facts-only）
+    try:
+        from zservices.market_env.validation_report_service import (
+            MARKET_ENV_VALIDATION_LAST_PATH,
+            generate_market_env_validation_report,
+        )
+
+        market_env_validation = generate_market_env_validation_report(write=True)
+        out["results"]["market_env_validation"] = {
+            "status": str(market_env_validation.get("status") or ""),
+            "summary": dict(market_env_validation.get("summary") or {}),
+            "recommendations": list(market_env_validation.get("recommendations") or [])[:3],
+            "facts_only": True,
+        }
+        out["artifacts"]["market_env_validation_last"] = str(MARKET_ENV_VALIDATION_LAST_PATH).replace("\\", "/")
+        market_env_validation_artifacts = (
+            market_env_validation.get("artifacts")
+            if isinstance(market_env_validation.get("artifacts"), dict)
+            else {}
+        )
+        if str(market_env_validation_artifacts.get("history") or "").strip():
+            out["artifacts"]["market_env_validation_history"] = str(
+                market_env_validation_artifacts.get("history")
+            ).replace("\\", "/")
+    except Exception as exc:
+        out["status"] = "partial_error"
+        out["results"]["market_env_validation"] = {"status": "error", "error": str(exc), "facts_only": True}
+
+    # 3) Walk-forward 治理统计（基于 offline_eval_history）
     try:
         from tools.diagnostics.walk_forward_governance_report import (
             OUT_LAST_JSON as WF_LAST_JSON,
@@ -675,9 +702,7 @@ def generate_weekly_governance_review_report(
         )
         out["results"]["walk_forward_governance_report"] = {
             "status": str(wf.get("status") or ""),
-            "windows_used": int(
-                len(((wf.get("walk_forward") or {}).get("windows") or []))
-            )
+            "windows_used": int(len((wf.get("walk_forward") or {}).get("windows") or []))
             if isinstance(wf, dict)
             else None,
         }
@@ -691,7 +716,7 @@ def generate_weekly_governance_review_report(
         out["status"] = "partial_error"
         out["results"]["walk_forward_governance_report"] = {"status": "error", "error": str(exc)}
 
-    # 3) TradingPolicy tuning（facts-only 网格扫描；不自动落地）
+    # 4) TradingPolicy tuning（facts-only 网格扫描；不自动落地）
     window_end = ""
     try:
         from zservices.trading.trading_plan_offline_evaluation_service import (
@@ -715,7 +740,7 @@ def generate_weekly_governance_review_report(
         out["status"] = "partial_error"
         out["results"]["trading_policy_tuning_report"] = {"status": "error", "error": str(exc)}
 
-    # 4) Team/default 权重策略对照摘要（A4；facts-only）
+    # 5) Team/default 权重策略对照摘要（A4；facts-only）
     #
     # Source-of-truth: trading_plan_offline_eval_last.json 里对 window_end 的计划诊断快照。
     # 目的：让 UI/人无需再造回测工具，就能看到 off vs shadow/apply 的证据与切换指引。
@@ -741,7 +766,7 @@ def generate_weekly_governance_review_report(
             "facts_only": True,
         }
 
-    # 5) PositionSizing 模式对照摘要（fix-RL-1 Phase 1.5/2 的证据链；facts-only）
+    # 6) PositionSizing 模式对照摘要（fix-RL-1 Phase 1.5/2 的证据链；facts-only）
     #    Source-of-truth: runtime_data/position_sizing_mode_offline_compare_batch_last.json
     try:
         batch_last = RUNTIME_DIR / "position_sizing_mode_offline_compare_batch_last.json"
@@ -769,7 +794,7 @@ def generate_weekly_governance_review_report(
             "facts_only": True,
         }
 
-    # 5.1) PositionSizing 模式自动选择策略（fix-RL-1 建议2；facts-only）
+    # 6.1) PositionSizing 模式自动选择策略（fix-RL-1 建议2；facts-only）
     #      Source-of-truth: compare_batch_last + objective(gate) -> policy SSOT。
     try:
         from zservices.trading.position_sizing_mode_policy_service import (
@@ -808,7 +833,7 @@ def generate_weekly_governance_review_report(
         out["results"]["position_sizing_mode_policy"] = {"status": "error", "error": str(exc), "facts_only": True}
         out["results"]["position_sizing_auto_review"] = {"status": "error", "error": str(exc), "facts_only": True}
 
-    # 5.2) ExitPolicy 离线对照 batch 摘要（fix-RL-1 Phase 1 验收证据；facts-only）
+    # 6.2) ExitPolicy 离线对照 batch 摘要（fix-RL-1 Phase 1 验收证据；facts-only）
     #      Source-of-truth: runtime_data/exit_policy_offline_compare_batch_last.json
     try:
         ep_batch_last = RUNTIME_DIR / "exit_policy_offline_compare_batch_last.json"
@@ -826,7 +851,7 @@ def generate_weekly_governance_review_report(
         out["status"] = "partial_error"
         out["results"]["exit_policy_offline_compare_batch"] = {"status": "error", "error": str(exc), "facts_only": True}
 
-    # 6) Trader 风格快照（fix-RL-1 Phase 2 证据链；facts-only）
+    # 7) Trader 风格快照（fix-RL-1 Phase 2 证据链；facts-only）
     #    Source-of-truth: runtime_data/trading_plan_offline_eval_last.json（由 offline_eval 生成）
     try:
         off_last = RUNTIME_DIR / "trading_plan_offline_eval_last.json"

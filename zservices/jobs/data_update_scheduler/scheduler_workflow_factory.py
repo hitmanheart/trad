@@ -70,7 +70,7 @@ class SchedulerWorkflowFactory:
                 "estimated_duration_minutes": 1,
                 "facts_refresh_only": True,
                 "market_env_lookback_days": 120,
-                "index_universe": ["000001.SH"],
+                "index_universe": ["000300.SH", "000905.SH", "000001.SH", "000852.SH"],
                 "as_of_date": datetime.date.today().isoformat(),
                 "training_chain_source": "daily_workflow_market_env_daily_facts",
             },

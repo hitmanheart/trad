@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 STOCK_SELECTION_LGBM_DESIGN_VERSION = "stock_selection_lgbm_fix_lgbm_2_v1"
 STOCK_SELECTION_LGBM_FEATURE_SET_VERSION = "stock_selection_features_v5"
 STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION = "label_v7"
@@ -43,7 +42,7 @@ RL_REWARD_MODE_NET_FEE = RL_REWARD_MODE_FORMAL
 RL_REWARD_MODE_LEGACY = "legacy_sharpe_like"
 
 MARKET_ENV_MODEL_FAMILY_VERSION = "market_env_kmeans_transformer_v1"
-MARKET_ENV_FEATURE_PROFILE_VERSION = "market_env_feature_profile_v1"
+MARKET_ENV_FEATURE_PROFILE_VERSION = "market_env_feature_profile_v3"
 MARKET_ENV_MANIFEST_SCHEMA_VERSION = "market_env_training_manifest_v1"
 
 SECTOR_ENV_CALIBRATION_VERSION = "sector_env_calibration_v1"
@@ -110,7 +109,11 @@ def get_rl_observation_version_contract() -> dict[str, Any]:
             "从 2026-03-25 起，旧正式 v3 作为历史兼容保留；当前正式主线重命名为 v4。",
             "自 2026-04-01 起，RL 正式主线回切为 v5（v4 + stock_behavior 5 维）；marketprobe4 退出正式 observation 主链。",
             "v5 表示 v4 + stock_behavior 5 维，当前同时承担正式主线与历史 compare / 解释语义。",
-            "v6_market4_probe 只包含 v4 + market4 probe 4 维，明确缺少 v5 的股性 5 维；它是已知存在输入缺陷的隔离实验版本，只允许用于历史回顾 / probe / regression / isolated formal，不得再冒充正式赚钱主链。",
+            (
+                "v6_market4_probe 只包含 v4 + market4 probe 4 维，明确缺少 v5 的股性 5 维；"
+                "它是已知存在输入缺陷的隔离实验版本，只允许用于历史回顾 / probe / regression / isolated formal，"
+                "不得再冒充正式赚钱主链。"
+            ),
             "v7_behavior5_market4 保留为历史实验版本：它表示 v5 + market4 probe 4 维，便于继续解释已存在 run 与回归对照。",
             "从 2026-03-30 起，RL reward_mode 不再允许未知值静默回退；legacy_sharpe_like 仅允许显式历史对照。",
             "自 2026-04-01 起，RL 正式默认 reward_mode 升级为 log_return_net_fee：在 log_return 基础上显式扣除逐步费率成本；旧 log_return 仅保留为历史兼容可选口径。",
@@ -127,6 +130,12 @@ def get_market_env_version_contract() -> dict[str, Any]:
         "notes": [
             "market_env 当前是单一 active 模型主线。",
             "运行时唯一动态 version_id 负责区分具体训练产物，family/version 负责说明语义族。",
+            (
+                "自 2026-04-05 起，market_env 进入候选 profile 渐进增强阶段："
+                "index_core_v2 保留为当前稳定运行时基线，index_core_v3 为首轮候选，"
+                "代码默认候选继续前进到 index_core_v4（补趋势持续/切换新鲜度两条低复杂度特征），"
+                "但均不得自动晋升运行时 latest model。"
+            ),
         ],
     }
 

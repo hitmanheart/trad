@@ -139,6 +139,29 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
 
     monkeypatch.setattr(me, "generate_market_env_trader_weight_policy_report", _fake_me_report)
 
+    import zservices.market_env.validation_report_service as mev
+
+    monkeypatch.setattr(mev, "MARKET_ENV_VALIDATION_LAST_PATH", tmp_path / "market_env_validation_last.json")
+
+    def _fake_market_env_validation(*, write: bool = True, **_kw):
+        assert write is True
+        return {
+            "status": "ok",
+            "summary": {
+                "index_count_requested": 4,
+                "index_count_ready": 4,
+                "as_of_date_max": "2026-02-06",
+                "semantic_agreement_rate_mean": 0.61,
+            },
+            "recommendations": [{"priority": "P0", "title": "扩正式多指数覆盖"}],
+            "artifacts": {
+                "last": str(tmp_path / "market_env_validation_last.json").replace("\\", "/"),
+                "history": str(tmp_path / "market_env_validation_history" / "2026-02-06_demo.json").replace("\\", "/"),
+            },
+        }
+
+    monkeypatch.setattr(mev, "generate_market_env_validation_report", _fake_market_env_validation)
+
     # Patch walk-forward report module.
     import tools.diagnostics.walk_forward_governance_report as wf
 
@@ -176,8 +199,14 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert "weekly_governance_review_last" in arts
     assert "weekly_governance_review_history" in arts
     assert "trading_plan_offline_eval_last" in arts
+    assert "market_env_validation_last" in arts
 
     res = obj.get("results") if isinstance(obj.get("results"), dict) else {}
+    market_env_validation = res.get("market_env_validation") if isinstance(res, dict) else None
+    assert isinstance(market_env_validation, dict)
+    assert market_env_validation.get("status") == "ok"
+    assert market_env_validation.get("facts_only") is True
+    assert (market_env_validation.get("summary") or {}).get("index_count_ready") == 4
     snap = res.get("team_arbitration_weight_policy_compare") if isinstance(res, dict) else None
     assert isinstance(snap, dict)
     assert snap.get("status") == "ok"

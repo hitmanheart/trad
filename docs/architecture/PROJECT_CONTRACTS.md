@@ -325,12 +325,20 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 - 只读复用现有 SSOT（强约束）
   - 新增产物只能读取现有正式 SSOT，禁止自己再算一套 `offline_eval / promotion_evidence / market_env`。
   - `runtime_data/market_env_daily_facts_last.json` 是 pointer 文件；真实逐日明细必须从 `files_by_index_symbol.*.path` 解引用到 CSV。
-  - `runtime_data/market_env_daily_facts/*.csv` 已允许附带 MarketEnv 模型真实 `12` 维特征列；`P0` 必须优先复用这些列，并写出：
+  - `runtime_data/market_env_validation_last.json`（+ history）允许作为 MarketEnv 验证闭环 SSOT：只读复用 `market_env_daily_facts` 与本地指数日线，回答“长期 K 线语义一致率 / 转折点捕获率 / 未来 5/10/20 日收益回撤分层 / 多指数分歧率”；禁止直接改写训练、计划或自动回滚行为。
+  - `market_env_validation` 的低置信度治理必须贴近当前 5 类聚类真实概率分布：
+    - 当前默认 `low_confidence_threshold=0.35`
+    - 禁止继续沿用会把几乎全部样本判成低置信度的固定阈值
+    - 报告需补 `confidence_summary`（人话：把握度分布摘要），避免只看单阈值比例误判模型质量
+  - `runtime_data/market_env_daily_facts/*.csv` 已允许附带 MarketEnv 模型真实 profile 特征列；当前代码默认候选 profile 为 `index_core_v4` 共 `19` 维，但运行时 latest model 仍可能按治理结果保留 `index_core_v2`；`P0` 必须优先复用这些列，并写出：
     - `feature_profile`
     - `feature_names`
     - `model_feature_count`
     - `scaler_source`
     - `feature_source_version`
+  - 长周期结构特征必须做稳健尺度治理：
+    - `drawdown_from_60d_high` 可保留 `[-1, 0]` 自然边界
+    - `rally_from_60d_low` 必须加上限裁剪，避免历史异常低点把特征放大到数百倍，污染聚类与验证解释
   - 计划侧输入必须遵守既有口径：
     - `trading_plan_default.json` / `trading_plan_governed_default.json` 的订单列表在 `trading_plan.orders`
     - `signals` 是并列证据字段，不得误当真实订单列表
@@ -1247,6 +1255,9 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 解释：`reason_human`、`reason_metrics.*`（数字化）
   - TradingPolicy 链路证据：`runtime_data/trading_policy_chain_last.json`（+ history，facts-only：串联 offline_eval/tuning/auto_evolution/paper_active，确保参数落地可追溯、可回放）。
   - 周评审一键治理回执：`runtime_data/weekly_governance_review_last.json`（+ history，facts-only：聚合指向 MarketEnv 校准策略 / walk-forward 治理统计 / TradingPolicy tuning；不自动改写生产配置/权重）。
+    - MarketEnv 验证闭环摘要（facts-only）：
+      - `results.market_env_validation`
+      - `artifacts.market_env_validation_last`
     - A4 对照摘要（facts-only）：
       - `results.team_arbitration_weight_policy_compare`
     - fix-RL-1 证据链摘要（facts-only）：
