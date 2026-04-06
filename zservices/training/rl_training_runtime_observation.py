@@ -20,7 +20,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR,
 )
 
-_OBS_BUILDER_ID = "stable_trading_env_v5"
+_OBS_BUILDER_ID = "stable_trading_env_v6"
 _SEAT_OBS_BUILDER_ID = "seat_portfolio_env_v1"
 _LEGACY_ENV_FAMILY_ID = "single_symbol_episode_v1"
 _SEAT_ENV_FAMILY_ID = "seat_portfolio_v1"
@@ -60,6 +60,7 @@ _SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES: tuple[str, ...] = (
 _OBSERVATION_PROFILE_SWITCH_KEYS = (
     "enable_fundamental",
     "enable_sector_features",
+    "enable_sector_weak_moneyflow_features",
     "enable_cyq_features",
     "enable_market_env_features",
     "enable_market_env_probe_features",
@@ -81,6 +82,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
     RL_OBSERVATION_SCHEMA_VERSION_LEGACY: {
         "enable_fundamental": False,
         "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": True,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_stock_behavior_features": False,
@@ -88,6 +90,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
     RL_OBSERVATION_SCHEMA_VERSION_BASE: {
         "enable_fundamental": False,
         "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": True,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_stock_behavior_features": False,
@@ -95,14 +98,16 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL: {
         "enable_fundamental": False,
         "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": False,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
-        "enable_market_env_probe_features": True,
+        "enable_market_env_probe_features": False,
         "enable_stock_behavior_features": True,
     },
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR: {
         "enable_fundamental": False,
         "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": True,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_market_env_probe_features": False,
@@ -111,6 +116,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
     RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE: {
         "enable_fundamental": False,
         "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": True,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_market_env_probe_features": True,
@@ -119,6 +125,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
     RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4: {
         "enable_fundamental": False,
         "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": True,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_market_env_probe_features": True,
@@ -332,6 +339,7 @@ def _build_runtime_observation_contract(
     *,
     enable_fundamental: bool,
     enable_sector_features: bool,
+    enable_sector_weak_moneyflow_features: bool,
     enable_cyq_features: bool,
     enable_market_env_features: bool = False,
     enable_market_env_probe_features: bool = False,
@@ -351,6 +359,7 @@ def _build_runtime_observation_contract(
     contract = build_trading_env_observation_contract(
         fundamental_features=list(FUNDAMENTAL_FEATURE_NAMES) if bool(enable_fundamental) else [],
         enable_sector_features=bool(enable_sector_features),
+        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
         enable_cyq_features=bool(enable_cyq_features),
         enable_market_env_features=bool(enable_market_env_features),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),

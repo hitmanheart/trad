@@ -60,6 +60,7 @@ from share.contracts.model_version_contracts import (
     RL_REWARD_MODE_LEGACY,
     RL_REWARD_MODE_LOG_RETURN,
     RL_REWARD_MODE_NET_FEE,
+    get_rl_observation_schema_lifecycle,
 )
 from share.types.core.base_enums import AuditLevel
 from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict, safe_float, safe_int, safe_str
@@ -2349,6 +2350,7 @@ def _build_latest_shadow_observation(
     disable_dynamic_risk_scaling: bool,
     enable_fundamental: bool,
     enable_sector_features: bool,
+    enable_sector_weak_moneyflow_features: bool = False,
     enable_cyq_features: bool,
     enable_market_env_features: bool,
     enable_market_env_probe_features: bool,
@@ -2368,6 +2370,7 @@ def _build_latest_shadow_observation(
         enable_dynamic_risk_scaling=not bool(disable_dynamic_risk_scaling),
         enable_fundamental=bool(enable_fundamental),
         enable_sector_features=bool(enable_sector_features),
+        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
         enable_cyq_features=bool(enable_cyq_features),
         enable_market_env_features=bool(enable_market_env_features),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),
@@ -2404,6 +2407,7 @@ def _build_latest_seat_shadow_observation(
     disable_dynamic_risk_scaling: bool,
     enable_fundamental: bool,
     enable_sector_features: bool,
+    enable_sector_weak_moneyflow_features: bool = False,
     enable_cyq_features: bool,
     enable_market_env_features: bool,
     enable_market_env_probe_features: bool,
@@ -2427,6 +2431,7 @@ def _build_latest_seat_shadow_observation(
         disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
         enable_fundamental=bool(enable_fundamental),
         enable_sector_features=bool(enable_sector_features),
+        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
         enable_cyq_features=bool(enable_cyq_features),
         enable_market_env_features=bool(enable_market_env_features),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),
@@ -2465,6 +2470,7 @@ def _build_learning_fields_shadow_artifact(
     disable_dynamic_risk_scaling: bool,
     enable_fundamental: bool,
     enable_sector_features: bool,
+    enable_sector_weak_moneyflow_features: bool = False,
     enable_cyq_features: bool,
     enable_market_env_features: bool,
     enable_market_env_probe_features: bool,
@@ -2483,6 +2489,7 @@ def _build_learning_fields_shadow_artifact(
     observation_contract = _build_runtime_observation_contract(
         enable_fundamental=bool(enable_fundamental),
         enable_sector_features=bool(enable_sector_features),
+        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
         enable_cyq_features=bool(enable_cyq_features),
         enable_market_env_features=bool(enable_market_env_features),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),
@@ -2515,6 +2522,7 @@ def _build_learning_fields_shadow_artifact(
                 disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
                 enable_fundamental=bool(enable_fundamental),
                 enable_sector_features=bool(enable_sector_features),
+                enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
                 enable_cyq_features=bool(enable_cyq_features),
                 enable_market_env_features=bool(enable_market_env_features),
                 enable_market_env_probe_features=bool(enable_market_env_probe_features),
@@ -2702,6 +2710,7 @@ class _SeatPortfolioEnv(gym.Env):
         risk_manager: Any | None = None,
         enable_fundamental: bool = False,
         enable_sector_features: bool = False,
+        enable_sector_weak_moneyflow_features: bool = False,
         enable_cyq_features: bool = False,
         enable_market_env_features: bool = False,
         enable_market_env_probe_features: bool = False,
@@ -2750,6 +2759,7 @@ class _SeatPortfolioEnv(gym.Env):
         self._target_buckets = _normalize_seat_target_position_buckets(target_position_buckets)
         self._enable_fundamental = bool(enable_fundamental)
         self._enable_sector_features = bool(enable_sector_features)
+        self._enable_sector_weak_moneyflow_features = bool(enable_sector_weak_moneyflow_features)
         self._enable_cyq_features = bool(enable_cyq_features)
         self._enable_market_env_features = bool(enable_market_env_features)
         self._enable_market_env_probe_features = bool(enable_market_env_probe_features)
@@ -3475,6 +3485,7 @@ class _SeatPortfolioEnv(gym.Env):
             enable_dynamic_risk_scaling=not self._disable_dynamic_risk_scaling,
             enable_fundamental=bool(self._enable_fundamental),
             enable_sector_features=bool(self._enable_sector_features),
+            enable_sector_weak_moneyflow_features=bool(self._enable_sector_weak_moneyflow_features),
             enable_cyq_features=bool(self._enable_cyq_features),
             enable_market_env_features=bool(self._enable_market_env_features),
             enable_market_env_probe_features=bool(self._enable_market_env_probe_features),
@@ -4807,6 +4818,7 @@ def _build_training_env_kwargs(
     risk_manager: Any | None = None,
     enable_fundamental: bool = False,
     enable_sector_features: bool = False,
+    enable_sector_weak_moneyflow_features: bool = False,
     enable_cyq_features: bool = False,
     enable_market_env_features: bool = False,
     enable_market_env_probe_features: bool = False,
@@ -4832,6 +4844,7 @@ def _build_training_env_kwargs(
         risk_manager=risk_manager,
         enable_fundamental=bool(enable_fundamental),
         enable_sector_features=bool(enable_sector_features),
+        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
         enable_cyq_features=bool(enable_cyq_features),
         enable_market_env_features=bool(enable_market_env_features),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),
@@ -4888,6 +4901,7 @@ def _build_training_env(
     risk_manager: Any | None = None,
     enable_fundamental: bool = False,
     enable_sector_features: bool = False,
+    enable_sector_weak_moneyflow_features: bool = False,
     enable_cyq_features: bool = False,
     enable_market_env_features: bool = False,
     enable_market_env_probe_features: bool = False,
@@ -5074,6 +5088,7 @@ class _MultiSymbolTradingEnv(gym.Env):
         risk_manager: Any | None = None,
         enable_fundamental: bool = False,
         enable_sector_features: bool = False,
+        enable_sector_weak_moneyflow_features: bool = False,
         enable_cyq_features: bool = False,
         enable_market_env_features: bool = False,
         enable_market_env_probe_features: bool = False,
@@ -5110,6 +5125,7 @@ class _MultiSymbolTradingEnv(gym.Env):
         # Fundamental feature flag (训练域可选): 默认关闭以保持最小可用；由上游 job/schedule 显式启用。
         self._enable_fundamental = bool(enable_fundamental)
         self._enable_sector_features = bool(enable_sector_features)
+        self._enable_sector_weak_moneyflow_features = bool(enable_sector_weak_moneyflow_features)
         self._enable_cyq_features = bool(enable_cyq_features)
         self._enable_market_env_features = bool(enable_market_env_features)
         self._enable_market_env_probe_features = bool(enable_market_env_probe_features)
@@ -5185,6 +5201,7 @@ class _MultiSymbolTradingEnv(gym.Env):
             enable_dynamic_risk_scaling=not self._disable_dynamic_risk_scaling,
             enable_fundamental=bool(self._enable_fundamental),
             enable_sector_features=bool(self._enable_sector_features),
+            enable_sector_weak_moneyflow_features=bool(self._enable_sector_weak_moneyflow_features),
             enable_cyq_features=bool(self._enable_cyq_features),
             enable_market_env_features=bool(self._enable_market_env_features),
             enable_market_env_probe_features=bool(self._enable_market_env_probe_features),
@@ -5545,6 +5562,9 @@ def run_scheduled_trader_rl_training_job(
         or meta.get("observation_profile")
         or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     )
+    observation_schema_lifecycle = get_rl_observation_schema_lifecycle(meta.get("observation_schema_version"))
+    meta["observation_schema_lifecycle"] = str(observation_schema_lifecycle.get("lifecycle") or "unknown")
+    meta["observation_schema_history_only"] = bool(observation_schema_lifecycle.get("history_only"))
     meta["observation_selector_source"] = str(observation_profile_diag.get("selector_source") or "observation_profile")
     meta["observation_profile_alias_status"] = str(observation_profile_diag.get("profile_alias_status") or "exact")
     meta["observation_profile_expected_switches"] = dict(
@@ -5636,6 +5656,10 @@ def run_scheduled_trader_rl_training_job(
         (observation_profile_diag.get("requested_switches") or {}).get("enable_sector_features", True)
     )
     enable_sector_features = bool(enable_sector_features_requested)
+    enable_sector_weak_moneyflow_features_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_sector_weak_moneyflow_features", False)
+    )
+    enable_sector_weak_moneyflow_features = bool(enable_sector_weak_moneyflow_features_requested)
     sector_provider = None
     sector_disabled_reason: str | None = None
     sector_calibration_snapshot: dict[str, Any] | None = None
@@ -5816,6 +5840,7 @@ def run_scheduled_trader_rl_training_job(
     observation_profile_effective_switches = {
         "enable_fundamental": bool(enable_fundamental),
         "enable_sector_features": bool(enable_sector_features),
+        "enable_sector_weak_moneyflow_features": bool(enable_sector_weak_moneyflow_features),
         "enable_cyq_features": bool(enable_cyq_features),
         "enable_market_env_features": bool(enable_market_env_features),
         "enable_market_env_probe_features": bool(enable_market_env_probe_features),
@@ -6902,6 +6927,7 @@ def run_scheduled_trader_rl_training_job(
         "data_layout": "raw/stock/stock_daily/symbol/*_stock_daily.csv (trade_date)",
         "enable_fundamental": bool(enable_fundamental),
         "enable_sector_features": bool(enable_sector_features),
+        "enable_sector_weak_moneyflow_features": bool(enable_sector_weak_moneyflow_features),
         "enable_cyq_features": bool(enable_cyq_features),
         "enable_market_env_features": bool(enable_market_env_features),
         "enable_market_env_probe_features": bool(enable_market_env_probe_features),
@@ -6996,6 +7022,7 @@ def run_scheduled_trader_rl_training_job(
     observation_contract = _build_runtime_observation_contract(
         enable_fundamental=bool(enable_fundamental),
         enable_sector_features=bool(enable_sector_features),
+        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
         enable_cyq_features=bool(enable_cyq_features),
         enable_market_env_features=bool(enable_market_env_features),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),

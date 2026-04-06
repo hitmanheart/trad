@@ -162,6 +162,31 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
 
     monkeypatch.setattr(mev, "generate_market_env_validation_report", _fake_market_env_validation)
 
+    import zservices.sector.sector_validation_service as sev
+
+    monkeypatch.setattr(sev, "SECTOR_ENV_VALIDATION_LAST_PATH", tmp_path / "sector_env_validation_last.json")
+
+    def _fake_sector_env_validation(*, write: bool = True, **_kw):
+        assert write is True
+        return {
+            "status": "research_only",
+            "summary": {
+                "summary_rows": 241,
+                "data_end_date": "2026-02-06",
+                "member_snapshot_effective_date": "2026-02-05",
+                "member_snapshot_proxy_window_used": True,
+                "ready_for_governed_reference": False,
+                "claim_boundary": "research_only_member_snapshot_proxy",
+            },
+            "recommendations": [{"priority": "P0", "title": "先补板块成员历史快照"}],
+            "artifacts": {
+                "last": str(tmp_path / "sector_env_validation_last.json").replace("\\", "/"),
+                "history": str(tmp_path / "sector_env_validation_history" / "2026-02-06_demo.json").replace("\\", "/"),
+            },
+        }
+
+    monkeypatch.setattr(sev, "generate_sector_env_validation_report", _fake_sector_env_validation)
+
     # Patch walk-forward report module.
     import tools.diagnostics.walk_forward_governance_report as wf
 
@@ -200,6 +225,7 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert "weekly_governance_review_history" in arts
     assert "trading_plan_offline_eval_last" in arts
     assert "market_env_validation_last" in arts
+    assert "sector_env_validation_last" in arts
 
     res = obj.get("results") if isinstance(obj.get("results"), dict) else {}
     market_env_validation = res.get("market_env_validation") if isinstance(res, dict) else None
@@ -207,6 +233,11 @@ def test_generate_weekly_governance_review_report_writes_ssot(tmp_path: Path, mo
     assert market_env_validation.get("status") == "ok"
     assert market_env_validation.get("facts_only") is True
     assert (market_env_validation.get("summary") or {}).get("index_count_ready") == 4
+    sector_env_validation = res.get("sector_env_validation") if isinstance(res, dict) else None
+    assert isinstance(sector_env_validation, dict)
+    assert sector_env_validation.get("status") == "research_only"
+    assert sector_env_validation.get("facts_only") is True
+    assert (sector_env_validation.get("summary") or {}).get("claim_boundary") == "research_only_member_snapshot_proxy"
     snap = res.get("team_arbitration_weight_policy_compare") if isinstance(res, dict) else None
     assert isinstance(snap, dict)
     assert snap.get("status") == "ok"

@@ -85,10 +85,13 @@
   - `tools/run_rl_training_from_schedule.py`
     - 用途：RL 正式训练编排外壳
     - 推荐容器：`scheduler`
+    - 当前正式版本：`observation_schema_version=d1_observation_v9_sector13`
+    - 人话：现在正式 RL 主链默认已经是 `v9_sector13`，`v8_sector10` 只剩历史解释/对照用途，不能再当默认训练口径。
     - 参考文档：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - `tools/run_rl_high_budget_training.py`
     - 用途：高预算 RL 正式训练/验证入口
     - 推荐容器：`scheduler_iofast`
+    - 当前正式版本：`observation_schema_version=d1_observation_v9_sector13`
   - `tools/show_rl_training_batch_summary.py`
     - 用途：训练批量结果读板
     - 推荐容器：`scheduler_iofast`
@@ -109,6 +112,8 @@
   - `tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
     - 用途：LGBM 正式训练入口
     - 推荐容器：`scheduler`
+    - 当前正式版本：`feature_set_version=stock_selection_features_v6_sector_top3`
+    - 人话：现在正式 LGBM 主链默认已经是 `v6_sector_top3`，旧 `v5` 只保留给历史模型解释/兼容，不再是正式默认训练特征。
   - `tools/adopt_stock_selector_lgbm_candidate.py`
     - 用途：LGBM 候选采纳入口
 
@@ -131,6 +136,17 @@
     - 周评审聚合：`runtime_data/weekly_governance_review_last.json -> results.market_env_validation`
     - 候选验证：支持 `--pointer-path runtime_data/test/market_env_daily_facts_last__v5.json --no-write`
     - 参考文档：`fix-marketenv-gpt.md`、`README.md`
+  - `tools/diagnostics/build_sector_env_validation.py`
+    - 用途：生成 `SectorEnv` 验证闭环报告，回答“板块环境 facts 有没有基础分层价值、当前 member 快照是不是近似窗口、能不能当治理级正式引用”
+    - 推荐容器：`scheduler_iofast`
+    - 结果：`runtime_data/sector_env_validation_last.json`、`runtime_data/sector_env_validation_history/`
+    - 周评审聚合：`runtime_data/weekly_governance_review_last.json -> results.sector_env_validation`
+    - 参考文档：`fix-sectorenv-gpt.md`、`README.md`
+  - `tools/diagnostics/archive_sector_snapshot_once.py`
+    - 用途：手工归档一次最新 `ths_index / ths_member` 快照，防止未来继续扩大板块成员历史证据缺口
+    - 推荐容器：`scheduler_iofast`
+    - 结果：在 `trad_data/unified/raw/sector/ths_index/`、`trad_data/unified/raw/sector/ths_member/` 新增当天版本快照
+    - 重要边界：只归档“当前快照”，不伪造旧历史
   - `tools/diagnostics/build_market_env_rootcause_report.py`
     - 用途：生成 `MarketEnv V2 vs V4` 根因诊断报告，回答“为什么 V4 没赢、问题更像指标、映射、模型还是特征噪音”
     - 推荐容器：`scheduler_iofast`
@@ -178,6 +194,14 @@
   - 不能直接当正式默认入口。
 
 - **代表工具**
+  - `tools/build_sector_moneyflow_feature_research.py`
+    - 用途：用 `ICIR` 同口径统计，研究板块资金流候选字段是否值得继续进入更重的离线验证
+    - 推荐容器：`scheduler_iofast`
+    - 结果：`runtime_data/sector_moneyflow_feature_research_last.json`、`runtime_data/sector_moneyflow_feature_research_history/`
+    - 关键边界：
+      - 只做 `research-only` 初筛；
+      - 不能替代 `offline_eval / RL`；
+      - 主要回答“字段有没有信号、是不是空壳、是不是和已有字段高度重复”。
   - `tools/run_rl_shadow_reset_diagnostic.py`
   - `tools/run_market12_factor_probe.py`
   - `tools/experimental/*`
@@ -232,6 +256,14 @@
   - 长周期补充：`60d rank_ic / decile spread / topk`
   - `feature_group_ic`（仅 training_manifest 全特征来源可用）
   - 周度补充：`real_weekly` 与 `replay_weekly` 分开展示的 `4/12/24` 周窗口汇总
+- **什么时候应主动使用**：
+  - 改了 `LGBM` 因子、标签、持有期
+  - 怀疑 `RL` 表现下滑，但还不能确定问题在上游还是下游
+  - 要做因子保留/删除/候选晋级判断
+  - 要看“什么市场环境下上游排序更灵”
+- **新人 / 新 AI 提醒**：
+  - 先问自己：这次是不是在改“怎么选股”
+  - 如果是，就优先先看或先跑 `ICIR`，不要直接跳到正式回测或 RL 训练
 
 - **工具名**：`tools/build_stock_selection_quality_weekly_rollup.py`
 - **用途**：
@@ -247,6 +279,40 @@
   - 推荐容器：`scheduler_iofast`
   - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_regime_slice.py"`
   - 产物：`runtime_data/stock_selection_quality_regime_slice_last.json`
+
+## 6.6 当前重点工具：板块资金流候选字段 ICIR 初筛
+
+- **工具名**：`tools/build_sector_moneyflow_feature_research.py`
+- **用途**：
+  - 对“旧 4 个退役/弱字段”和“2 类新候选资金字段（行业/概念共 4 列 concrete 字段）”做统一研究；
+  - 用 `ICIR` 同口径指标做第一层筛选，尽量少把垃圾字段送进更慢、更贵的正式回测/RL 对照。
+- **当前正式主链口径**：
+  - `LGBM` 当前正式特征版本：`stock_selection_features_v6_sector_top3`
+  - `RL` 当前正式 observation 版本：`d1_observation_v9_sector13`
+  - 旧 4 个字段 `industry_net_amount_rate / concept_net_amount_rate / industry_moneyflow_strength / concept_moneyflow_strength` 已退出正式主链，只保留在历史兼容/研究对照层。
+- **推荐命令**：
+  - 最新研究：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_sector_moneyflow_feature_research.py"`
+  - 截止某天：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_sector_moneyflow_feature_research.py --as-of-date 2026-04-06"`
+  - 只保留历史：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_sector_moneyflow_feature_research.py --history-only"`
+- **统一结果位置**：
+  - `runtime_data/sector_moneyflow_feature_research_last.json`
+  - `runtime_data/sector_moneyflow_feature_research_history/`
+- **什么时候必须跑**：
+  - 新增或替换板块资金流相关字段后，必须跑一次
+  - 上游板块 raw 数据补历史、修字段口径、修映射逻辑后，必须跑一次
+  - 人话：只要“字段变了”或“字段背后的原始数据事实变了”，都不能直接信旧结论
+- **推荐查看项**：
+  - `features.*.screening.status`
+  - `features.*.quality.horizons.*.rank_ic_mean / ic_ir`
+  - `features.*.quality.horizons.*.decile_spread`
+  - `features.*.quality.horizons.*.topk_q10_return / topk_max_loss`
+  - `redundancy_spearman`
+- **新人 / 新 AI 提醒**：
+  - 当你准备改板块字段、替换候选字段、回填板块资金流 raw、修 moneyflow 派生逻辑时，默认要先想到这条工具
+  - 若没跑这条工具，就不要直接宣称“新字段更好”或“旧字段已经修好”
+- **重要边界**：
+  - `ICIR` 在这里是“研究筛选器”，不是“正式赚钱结论”；
+  - 通过初筛后，仍应进入后续离线对照或 RL 研究，不允许直接晋级正式主链。
 - `build_stock_selection_factor_governance.py`
   - 用途：生成 ICIR 因子治理只读层，回答“哪些特征组近期更值得继续观察”
   - 推荐容器：`scheduler_iofast`

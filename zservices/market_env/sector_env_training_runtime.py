@@ -63,8 +63,6 @@ def run_scheduled_sector_env_training_job(
         "heat_strength_high": _quantile("sector_heat_strength", 0.7, 0.2),
         "breadth_baseline": _quantile("sector_breadth_ratio", 0.5, 0.5),
         "concentration_high": _quantile("sector_concentration_hhi", 0.7, 0.2),
-        "industry_moneyflow_scale": max(abs(_quantile("industry_moneyflow_strength", 0.8, 0.1)), 0.1),
-        "concept_moneyflow_scale": max(abs(_quantile("concept_moneyflow_strength", 0.8, 0.1)), 0.1),
     }
 
     model_version_id = f"sector_env_calibration_{datetime.utcnow().strftime('%Y%m%d_%H%M%S_%f')}_{os.getpid()}"

@@ -150,7 +150,8 @@
   - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_training_from_schedule.py --as-of-date 2026-03-01"`
 
 - 显式 `shadow reset` 诊断：
-  - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_shadow_reset_diagnostic.py --trader-type trend --observation-schema-version d1_observation_v5"`
+  - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_shadow_reset_diagnostic.py --trader-type trend --observation-schema-version d1_observation_v9_sector13"`
+  - 当前正式提醒：`d1_observation_v8_sector10` 已降级为上一正式历史版本，只用于历史回放/对照解释，不再作为默认诊断入口。
 
 - 看训练进度（一行）：
   - `docker compose exec -T scheduler sh -lc "python tools/show_rl_training_progress.py"`

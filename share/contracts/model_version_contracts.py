@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 STOCK_SELECTION_LGBM_DESIGN_VERSION = "stock_selection_lgbm_fix_lgbm_2_v1"
-STOCK_SELECTION_LGBM_FEATURE_SET_VERSION = "stock_selection_features_v5"
+STOCK_SELECTION_LGBM_FEATURE_SET_VERSION = "stock_selection_features_v6_sector_top3"
 STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION = "label_v7"
 STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID = "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
 STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS = 18
@@ -35,7 +35,7 @@ RL_OBSERVATION_SCHEMA_VERSION_BASE = "d1_observation_v4"
 RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR = "d1_observation_v5"
 RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE = "d1_observation_v6_market4_probe"
 RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4 = "d1_observation_v7_behavior5_market4"
-RL_OBSERVATION_SCHEMA_VERSION_FORMAL = RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR
+RL_OBSERVATION_SCHEMA_VERSION_FORMAL = "d1_observation_v9_sector13"
 RL_REWARD_MODE_LOG_RETURN = "log_return"
 RL_REWARD_MODE_FORMAL = "log_return_net_fee"
 RL_REWARD_MODE_NET_FEE = RL_REWARD_MODE_FORMAL
@@ -48,6 +48,46 @@ MARKET_ENV_MANIFEST_SCHEMA_VERSION = "market_env_training_manifest_v1"
 SECTOR_ENV_CALIBRATION_VERSION = "sector_env_calibration_v1"
 SECTOR_ENV_SUMMARY_FEATURE_SET_VERSION = "sector_summary_features_v1"
 SECTOR_ENV_MANIFEST_SCHEMA_VERSION = "sector_env_training_manifest_v1"
+
+_STOCK_SELECTION_FEATURE_SET_LIFECYCLE: dict[str, str] = {
+    "stock_selection_features_v2": "history_only",
+    "stock_selection_features_v3": "history_only",
+    "stock_selection_features_v4": "history_only",
+    "stock_selection_features_v5": "history_only",
+    STOCK_SELECTION_LGBM_FEATURE_SET_VERSION: "formal",
+}
+
+_RL_OBSERVATION_SCHEMA_LIFECYCLE: dict[str, str] = {
+    RL_OBSERVATION_SCHEMA_VERSION_LEGACY: "history_only",
+    RL_OBSERVATION_SCHEMA_VERSION_BASE: "history_only",
+    RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR: "history_only",
+    RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE: "history_only",
+    RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4: "history_only",
+    "d1_observation_v8_sector10": "history_only",
+    RL_OBSERVATION_SCHEMA_VERSION_FORMAL: "formal",
+}
+
+
+def get_stock_selection_feature_set_lifecycle(feature_set_version: str | None) -> dict[str, Any]:
+    version = str(feature_set_version or "").strip()
+    lifecycle = str(_STOCK_SELECTION_FEATURE_SET_LIFECYCLE.get(version) or "unknown")
+    return {
+        "feature_set_version": version,
+        "lifecycle": lifecycle,
+        "history_only": bool(lifecycle == "history_only"),
+        "is_formal": bool(lifecycle == "formal"),
+    }
+
+
+def get_rl_observation_schema_lifecycle(schema_version: str | None) -> dict[str, Any]:
+    version = str(schema_version or "").strip()
+    lifecycle = str(_RL_OBSERVATION_SCHEMA_LIFECYCLE.get(version) or "unknown")
+    return {
+        "observation_schema_version": version,
+        "lifecycle": lifecycle,
+        "history_only": bool(lifecycle == "history_only"),
+        "is_formal": bool(lifecycle == "formal"),
+    }
 
 
 def get_stock_selection_lgbm_version_contract() -> dict[str, Any]:
@@ -75,7 +115,13 @@ def get_stock_selection_lgbm_version_contract() -> dict[str, Any]:
             "训练模型必须同时留痕 design_version + training_profile_id + 参数快照。",
             "若 manifest / adopt 未显式写出该 design_version 与 training_profile_id，则不能当作 fix-lgbm-2 正式证据。",
             "label_v7 起，explorer 默认标签族从 discovery_balance_v2 升级为 structural_repair_v1。",
-            "这轮只改 explorer 学习目标，不改 18m 训练窗口、时间衰减、市场状态加权，也不改 v5 特征供给链。",
+            "这轮只改 explorer 学习目标，不改 18m 训练窗口、时间衰减、市场状态加权。",
+            (
+                "自 2026-04-06 起，LGBM 正式特征主线升级为 v6_sector_top3："
+                "保留 v5 的市场环境/股性/板块热度主干，但正式撤出 4 个弱板块资金流字段，"
+                "改为接入 industry_flow_balance_ratio / concept_flow_balance_ratio / "
+                "industry_net_amount_per_company 三个经 research-only 验证后的 Top3 板块资金流字段。"
+            ),
             "运行时已 adopted 的 selector_version_id 仍可能指向旧 label_v6 产物；必须重训并 adopt 新 manifest 后，生产才会吃到 label_v7。",
             "自 2026-03-31 起，正式训练实现入口固定为 zservices/training/lgbm_training_runtime.py；旧 MOE 命名训练入口已删除，不得再作为正式实现说明。",
         ],
@@ -109,6 +155,13 @@ def get_rl_observation_version_contract() -> dict[str, Any]:
             "从 2026-03-25 起，旧正式 v3 作为历史兼容保留；当前正式主线重命名为 v4。",
             "自 2026-04-01 起，RL 正式主线回切为 v5（v4 + stock_behavior 5 维）；marketprobe4 退出正式 observation 主链。",
             "v5 表示 v4 + stock_behavior 5 维，当前同时承担正式主线与历史 compare / 解释语义。",
+            (
+                "自 2026-04-06 起，RL 正式 observation 升级为 v9_sector13："
+                "在 v8_sector10 的 10 个成熟板块事实基础上，正式追加 "
+                "industry_flow_balance_ratio / concept_flow_balance_ratio / "
+                "industry_net_amount_per_company 三个 Top3 板块资金流字段；"
+                "旧 v8 保留为历史兼容版本。"
+            ),
             (
                 "v6_market4_probe 只包含 v4 + market4 probe 4 维，明确缺少 v5 的股性 5 维；"
                 "它是已知存在输入缺陷的隔离实验版本，只允许用于历史回顾 / probe / regression / isolated formal，"

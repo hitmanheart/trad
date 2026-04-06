@@ -40,11 +40,12 @@
   - 真正训练主链是 `zservices/training/rl_training_runtime.py`
   - `tools/run_rl_training_from_schedule.py` 是统一编排外壳，负责把 schedule/参数整理后交给 runtime
   - `tools/run_rl_high_budget_training.py` 是统一“高预算参数外壳”（人话：同一套训练方法，只调整预算、pass、并发、续训护栏）
-  - 后续若要比较 `d1_observation_v5 / v6 / v7...`，默认先改 `--observation-schema-version`，不要再新造版本专用 runner
+  - 后续若要比较 `d1_observation_v5 / v6 / v7 / v8...`，默认先改 `--observation-schema-version`，不要再新造版本专用 runner
 
 - 推荐命令
-  - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v5"`
-  - 如需强制单 trader 串行：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable --max-parallel-traders 1 --observation-schema-version d1_observation_v5"`
+  - `docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v9_sector13"`
+  - 如需强制单 trader 串行：`docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable --max-parallel-traders 1 --observation-schema-version d1_observation_v9_sector13"`
+  - 当前正式提醒：`d1_observation_v8_sector10` 已降级为上一正式历史版本，只用于历史回放/对照解释，不再作为默认训练入口。
 
 - 当前默认高预算口径
   - `formal_repeat_runs=1`

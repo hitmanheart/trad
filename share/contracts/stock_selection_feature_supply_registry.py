@@ -39,7 +39,7 @@ class StockSelectionFeatureSupplySpec:
     notes: tuple[str, ...] = ()
 
 
-_V5: str = "stock_selection_features_v5"
+_V6: str = "stock_selection_features_v6_sector_top3"
 
 
 def _spec(
@@ -62,7 +62,7 @@ def _spec(
 ) -> StockSelectionFeatureSupplySpec:
     return StockSelectionFeatureSupplySpec(
         feature_name=feature_name,
-        feature_set_version=_V5,
+        feature_set_version=_V6,
         supply_mode=supply_mode,
         owner_layer=owner_layer,
         source_provider=source_provider,
@@ -80,7 +80,7 @@ def _spec(
     )
 
 
-_LGBM_V5_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = (
+_LGBM_V6_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = (
     # v2 基础主链
     _spec(
         feature_name="atr_20d",
@@ -738,12 +738,12 @@ _LGBM_V5_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = (
         supply_mode="shared_scan",
         owner_layer="range-level",
         source_provider="sector_feature_provider",
-        readiness_status="missing",
-        status="candidate",
-        enabled_by_default=False,
+        readiness_status="ready",
+        status="active",
+        enabled_by_default=True,
         coverage_gate_required=False,
-        refresh_requirement="moneyflow_ind_ths_history_backfill_required",
-        consumers=("lgbm",),
+        refresh_requirement="moneyflow_ind_ths_recent_snapshot_ready",
+        consumers=("lgbm", "rl"),
         local_source_hint="trad_data/unified/raw/sector/moneyflow_ind_ths/daily",
     ),
     _spec(
@@ -752,24 +752,57 @@ _LGBM_V5_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = (
         owner_layer="range-level",
         source_provider="sector_feature_provider",
         readiness_status="missing",
-        status="candidate",
+        status="deprecated",
         enabled_by_default=False,
         coverage_gate_required=False,
         refresh_requirement="moneyflow_ind_ths_history_backfill_required",
-        consumers=("lgbm",),
+        consumers=("lgbm", "research"),
         local_source_hint="trad_data/unified/raw/sector/moneyflow_ind_ths/daily",
+        replacement_feature="industry_flow_balance_ratio",
+        deprecation_note="真实 raw 契约与历史代码假设不一致；正式 RL 已禁用，只保留历史兼容/研究对照语义。",
+        notes=("forbidden_in_formal_rl", "do_not_reintroduce_without_contract_update"),
+    ),
+    _spec(
+        feature_name="industry_flow_balance_ratio",
+        supply_mode="shared_scan",
+        owner_layer="range-level",
+        source_provider="sector_feature_provider",
+        readiness_status="ready",
+        status="active",
+        enabled_by_default=True,
+        coverage_gate_required=False,
+        refresh_requirement="moneyflow_ind_ths_recent_snapshot_ready",
+        consumers=("lgbm", "rl", "research"),
+        local_source_hint="trad_data/unified/raw/sector/moneyflow_ind_ths/daily",
+        business_purpose="用真实买卖额重建行业净流入强弱比例，替代旧 net_amount_rate 幻觉字段。",
+        notes=("formal_top3", "candidate_family=moneyflow_balance_ratio"),
+    ),
+    _spec(
+        feature_name="industry_net_amount_per_company",
+        supply_mode="shared_scan",
+        owner_layer="range-level",
+        source_provider="sector_feature_provider",
+        readiness_status="ready",
+        status="active",
+        enabled_by_default=True,
+        coverage_gate_required=False,
+        refresh_requirement="moneyflow_ind_ths_recent_snapshot_ready",
+        consumers=("lgbm", "rl", "research"),
+        local_source_hint="trad_data/unified/raw/sector/moneyflow_ind_ths/daily",
+        business_purpose="衡量行业板块平均到单家公司后的净流入力度，替代旧 moneyflow_strength 空壳字段。",
+        notes=("formal_top3", "candidate_family=net_amount_per_company"),
     ),
     _spec(
         feature_name="concept_net_amount",
         supply_mode="shared_scan",
         owner_layer="range-level",
         source_provider="sector_feature_provider",
-        readiness_status="missing",
-        status="candidate",
-        enabled_by_default=False,
+        readiness_status="ready",
+        status="active",
+        enabled_by_default=True,
         coverage_gate_required=False,
-        refresh_requirement="moneyflow_cnt_ths_history_backfill_required",
-        consumers=("lgbm",),
+        refresh_requirement="moneyflow_cnt_ths_recent_snapshot_ready",
+        consumers=("lgbm", "rl"),
         local_source_hint="trad_data/unified/raw/sector/moneyflow_cnt_ths/daily",
     ),
     _spec(
@@ -778,12 +811,45 @@ _LGBM_V5_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = (
         owner_layer="range-level",
         source_provider="sector_feature_provider",
         readiness_status="missing",
-        status="candidate",
+        status="deprecated",
         enabled_by_default=False,
         coverage_gate_required=False,
         refresh_requirement="moneyflow_cnt_ths_history_backfill_required",
-        consumers=("lgbm",),
+        consumers=("lgbm", "research"),
         local_source_hint="trad_data/unified/raw/sector/moneyflow_cnt_ths/daily",
+        replacement_feature="concept_flow_balance_ratio",
+        deprecation_note="真实 raw 契约与历史代码假设不一致；正式 RL 已禁用，只保留历史兼容/研究对照语义。",
+        notes=("forbidden_in_formal_rl", "do_not_reintroduce_without_contract_update"),
+    ),
+    _spec(
+        feature_name="concept_flow_balance_ratio",
+        supply_mode="shared_scan",
+        owner_layer="range-level",
+        source_provider="sector_feature_provider",
+        readiness_status="ready",
+        status="active",
+        enabled_by_default=True,
+        coverage_gate_required=False,
+        refresh_requirement="moneyflow_cnt_ths_recent_snapshot_ready",
+        consumers=("lgbm", "rl", "research"),
+        local_source_hint="trad_data/unified/raw/sector/moneyflow_cnt_ths/daily",
+        business_purpose="用真实买卖额重建概念净流入强弱比例，替代旧 net_amount_rate 幻觉字段。",
+        notes=("formal_top3", "candidate_family=moneyflow_balance_ratio"),
+    ),
+    _spec(
+        feature_name="concept_net_amount_per_company",
+        supply_mode="shared_scan",
+        owner_layer="range-level",
+        source_provider="sector_feature_provider_research",
+        readiness_status="ready",
+        status="candidate",
+        enabled_by_default=False,
+        coverage_gate_required=False,
+        refresh_requirement="moneyflow_cnt_ths_recent_snapshot_ready",
+        consumers=("research",),
+        local_source_hint="trad_data/unified/raw/sector/moneyflow_cnt_ths/daily",
+        business_purpose="衡量概念板块平均到单家公司后的净流入力度，替代旧 moneyflow_strength 空壳字段。",
+        notes=("research_only", "candidate_family=net_amount_per_company"),
     ),
     _spec(
         feature_name="sector_heat_level_code",
@@ -856,12 +922,15 @@ _LGBM_V5_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = (
         owner_layer="range-level",
         source_provider="sector_summary_frame",
         readiness_status="partial",
-        status="candidate",
+        status="deprecated",
         enabled_by_default=False,
         coverage_gate_required=False,
         refresh_requirement="sector_raw_history_backfill_required",
-        consumers=("lgbm", "sector_env"),
+        consumers=("lgbm", "sector_env", "research"),
         local_source_hint="trad_data/unified/raw/sector/ths_daily/daily + moneyflow_ind_ths/daily",
+        replacement_feature="industry_net_amount_per_company",
+        deprecation_note="依赖旧 net_amount_rate 派生，当前已退化为常数 0；正式 RL 禁用，只保留历史兼容/研究对照语义。",
+        notes=("forbidden_in_formal_rl", "do_not_reintroduce_without_contract_update"),
     ),
     _spec(
         feature_name="concept_moneyflow_strength",
@@ -869,28 +938,31 @@ _LGBM_V5_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = (
         owner_layer="range-level",
         source_provider="sector_summary_frame",
         readiness_status="partial",
-        status="candidate",
+        status="deprecated",
         enabled_by_default=False,
         coverage_gate_required=False,
         refresh_requirement="sector_raw_history_backfill_required",
-        consumers=("lgbm", "sector_env"),
+        consumers=("lgbm", "sector_env", "research"),
         local_source_hint="trad_data/unified/raw/sector/ths_daily/daily + moneyflow_cnt_ths/daily",
+        replacement_feature="concept_net_amount_per_company",
+        deprecation_note="依赖旧 net_amount_rate 派生，当前已退化为常数 0；正式 RL 禁用，只保留历史兼容/研究对照语义。",
+        notes=("forbidden_in_formal_rl", "do_not_reintroduce_without_contract_update"),
     ),
 )
 
 
 def get_stock_selection_feature_supply_specs(
     *,
-    feature_set_version: str = _V5,
+    feature_set_version: str = _V6,
 ) -> list[StockSelectionFeatureSupplySpec]:
-    if str(feature_set_version) != _V5:
+    if str(feature_set_version) != _V6:
         return []
-    return list(_LGBM_V5_FEATURE_SUPPLY_SPECS)
+    return list(_LGBM_V6_FEATURE_SUPPLY_SPECS)
 
 
 def get_stock_selection_feature_supply_registry(
     *,
-    feature_set_version: str = _V5,
+    feature_set_version: str = _V6,
 ) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for spec in get_stock_selection_feature_supply_specs(feature_set_version=feature_set_version):
@@ -900,7 +972,7 @@ def get_stock_selection_feature_supply_registry(
 
 def get_stock_selection_formal_coverage_gate_feature_names(
     *,
-    feature_set_version: str = _V5,
+    feature_set_version: str = _V6,
     consumer: str = "lgbm",
 ) -> list[str]:
     target_consumer = str(consumer or "").strip().lower()
@@ -919,7 +991,7 @@ def get_stock_selection_formal_coverage_gate_feature_names(
 
 def get_stock_selection_feature_supply_summary(
     *,
-    feature_set_version: str = _V5,
+    feature_set_version: str = _V6,
 ) -> dict[str, Any]:
     specs = get_stock_selection_feature_supply_specs(feature_set_version=feature_set_version)
     by_supply_mode: dict[str, int] = {}
@@ -937,7 +1009,7 @@ def get_stock_selection_feature_supply_summary(
         "by_readiness_status": by_readiness,
         "notes": [
             "当前股性特征属于正式主链 active；近期训练窗口依赖每日刷新 + 周六补缺保障可用，全历史补齐可独立推进。",
-            "当前 sector 热度/资金流特征先标记为 candidate/partial，不进入 formal coverage gate。",
+            "当前 sector 热度与 Top3 资金流特征已进入正式主链，但仍不进入 formal coverage gate；旧 4 个弱字段只保留 deprecated 语义，禁止重新接回正式主链。",
         ],
     }
 

@@ -28,6 +28,10 @@ import pandas as pd
 
 from config.path_manager import PathManager
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
+from share.contracts.sector_moneyflow_feature_contracts import (
+    SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES,
+    SECTOR_WEAK_MONEYFLOW_LEGACY_FEATURE_NAMES,
+)
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 from share.utils.stock_selection_supervised_features import (
     build_ranker_label_from_window,
@@ -536,16 +540,18 @@ def _calc_features_from_state_v5(
     feats["sector_turnover_rate"] = _safe_float(sr.get("sector_turnover_rate", feats.get("sector_turnover_rate")))
     feats["sector_count"] = _safe_float(sr.get("sector_count", feats.get("sector_count")))
     feats["industry_net_amount"] = _safe_float(sr.get("industry_net_amount"))
-    feats["industry_net_amount_rate"] = _safe_float(sr.get("industry_net_amount_rate"))
+    feats["industry_flow_balance_ratio"] = _safe_float(sr.get("industry_flow_balance_ratio"))
+    feats["industry_net_amount_per_company"] = _safe_float(sr.get("industry_net_amount_per_company"))
     feats["concept_net_amount"] = _safe_float(sr.get("concept_net_amount"))
-    feats["concept_net_amount_rate"] = _safe_float(sr.get("concept_net_amount_rate"))
+    feats["concept_flow_balance_ratio"] = _safe_float(sr.get("concept_flow_balance_ratio"))
+    feats["concept_net_amount_per_company"] = _safe_float(sr.get("concept_net_amount_per_company"))
     feats["sector_heat_level_code"] = _safe_float(sr.get("sector_heat_level_code"))
     feats["sector_heat_strength"] = _safe_float(sr.get("sector_heat_strength"))
     feats["sector_heat_persistence"] = _safe_float(sr.get("sector_heat_persistence"))
     feats["sector_breadth_ratio"] = _safe_float(sr.get("sector_breadth_ratio"))
     feats["sector_concentration_hhi"] = _safe_float(sr.get("sector_concentration_hhi"))
-    feats["industry_moneyflow_strength"] = _safe_float(sr.get("industry_moneyflow_strength"))
-    feats["concept_moneyflow_strength"] = _safe_float(sr.get("concept_moneyflow_strength"))
+    for name in SECTOR_WEAK_MONEYFLOW_LEGACY_FEATURE_NAMES:
+        feats[name] = _safe_float(sr.get(name))
 
     for key, value in _resolve_market_env_feature_row(market_env_row).items():
         feats[str(key)] = float(value) if math.isfinite(value) else float("nan")
@@ -562,6 +568,34 @@ def _calc_features_from_state_v5(
         "crash_tail_ratio_20d",
     ):
         feats[col] = _safe_float(sbr.get(col))
+    return feats
+
+
+def _calc_features_from_state_v6(
+    *,
+    st: _SymbolState,
+    fund_row: dict[str, Any] | None,
+    industry_code: float | None,
+    margin_row: dict[str, Any] | None,
+    fina_row: dict[str, Any] | None,
+    sector_row: dict[str, Any] | None,
+    market_env_row: dict[str, Any] | None,
+    stock_behavior_row: dict[str, Any] | None,
+) -> dict[str, float] | None:
+    feats = _calc_features_from_state_v5(
+        st=st,
+        fund_row=fund_row,
+        industry_code=industry_code,
+        margin_row=margin_row,
+        fina_row=fina_row,
+        sector_row=sector_row,
+        market_env_row=market_env_row,
+        stock_behavior_row=stock_behavior_row,
+    )
+    if feats is None:
+        return None
+    for key in SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES:
+        feats.pop(key, None)
     return feats
 
 
@@ -860,9 +894,15 @@ def build_ssot_ranker_datasets_shared_scan(
         }
 
     feat_ver = feature_set_version_ref
-    want_v3 = feat_ver in {"stock_selection_features_v3", "stock_selection_features_v4", "stock_selection_features_v5"}
-    want_v4 = feat_ver in {"stock_selection_features_v4", "stock_selection_features_v5"}
+    want_v3 = feat_ver in {
+        "stock_selection_features_v3",
+        "stock_selection_features_v4",
+        "stock_selection_features_v5",
+        "stock_selection_features_v6_sector_top3",
+    }
+    want_v4 = feat_ver in {"stock_selection_features_v4", "stock_selection_features_v5", "stock_selection_features_v6_sector_top3"}
     want_v5 = feat_ver == "stock_selection_features_v5"
+    want_v6 = feat_ver == "stock_selection_features_v6_sector_top3"
 
     states: dict[str, _SymbolState] = {}
     groups_emitted_total = 0
@@ -1208,7 +1248,49 @@ def build_ssot_ranker_datasets_shared_scan(
                 if math.isfinite(c) and c > 0.0:
                     st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(c * v), current_sum=st.amt_sum_60)
 
-            if want_v5:
+            if want_v6:
+                fund_row = fund_map.get(sym)
+                industry = normalize_industry_name(industry_by_symbol.get(sym))
+                ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
+                margin_row = margin_map.get(sym)
+                fina_row = fina_map.get(sym)
+                sector_row: dict[str, Any] | None = None
+                if sector_provider is not None:
+                    try:
+                        sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
+                        sector_row = {
+                            "sector_pct_change": sector_feature.sector_pct_change,
+                            "sector_turnover_rate": sector_feature.sector_turnover_rate,
+                            "sector_count": sector_feature.sector_count,
+                            "industry_net_amount": sector_feature.industry_net_amount,
+                            "industry_flow_balance_ratio": sector_feature.industry_flow_balance_ratio,
+                            "industry_net_amount_per_company": sector_feature.industry_net_amount_per_company,
+                            "concept_net_amount": sector_feature.concept_net_amount,
+                            "concept_flow_balance_ratio": sector_feature.concept_flow_balance_ratio,
+                        }
+                        if isinstance(sector_summary_row, dict) and sector_summary_row:
+                            sector_row.update(sector_summary_row)
+                    except Exception:
+                        sector_row = None
+                market_env_row: dict[str, Any] | None = None
+                if isinstance(market_env_frame, pd.DataFrame) and not market_env_frame.empty:
+                    try:
+                        exact = market_env_frame.loc[market_env_frame.index == pd.Timestamp(as_of_date).normalize()]
+                        if not exact.empty:
+                            market_env_row = exact.tail(1).iloc[0].to_dict()
+                    except Exception:
+                        market_env_row = None
+                feats_today = _calc_features_from_state_v6(
+                    st=st,
+                    fund_row=fund_row,
+                    industry_code=ind_code,
+                    margin_row=margin_row,
+                    fina_row=fina_row,
+                    sector_row=sector_row,
+                    market_env_row=market_env_row,
+                    stock_behavior_row=stock_behavior_map.get(str(sym)),
+                )
+            elif want_v5:
                 fund_row = fund_map.get(sym)
                 industry = normalize_industry_name(industry_by_symbol.get(sym))
                 ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
@@ -1224,8 +1306,12 @@ def build_ssot_ranker_datasets_shared_scan(
                             "sector_count": sector_feature.sector_count,
                             "industry_net_amount": sector_feature.industry_net_amount,
                             "industry_net_amount_rate": sector_feature.industry_net_amount_rate,
+                            "industry_flow_balance_ratio": sector_feature.industry_flow_balance_ratio,
+                            "industry_net_amount_per_company": sector_feature.industry_net_amount_per_company,
                             "concept_net_amount": sector_feature.concept_net_amount,
                             "concept_net_amount_rate": sector_feature.concept_net_amount_rate,
+                            "concept_flow_balance_ratio": sector_feature.concept_flow_balance_ratio,
+                            "concept_net_amount_per_company": sector_feature.concept_net_amount_per_company,
                         }
                         if isinstance(sector_summary_row, dict) and sector_summary_row:
                             sector_row.update(sector_summary_row)
@@ -1421,9 +1507,15 @@ def iter_ssot_cross_section_ranker_groups(
     stats["industry_code_map"] = dict(industry_code_map)
 
     feat_ver = str(getattr(cfg, "feature_set_version", STOCK_SELECTION_LGBM_FEATURE_SET_VERSION))
-    want_v3 = feat_ver in {"stock_selection_features_v3", "stock_selection_features_v4", "stock_selection_features_v5"}
-    want_v4 = feat_ver in {"stock_selection_features_v4", "stock_selection_features_v5"}
+    want_v3 = feat_ver in {
+        "stock_selection_features_v3",
+        "stock_selection_features_v4",
+        "stock_selection_features_v5",
+        "stock_selection_features_v6_sector_top3",
+    }
+    want_v4 = feat_ver in {"stock_selection_features_v4", "stock_selection_features_v5", "stock_selection_features_v6_sector_top3"}
     want_v5 = feat_ver == "stock_selection_features_v5"
+    want_v6 = feat_ver == "stock_selection_features_v6_sector_top3"
 
     def _iter() -> Iterator[dict[str, Any]]:
         states: dict[str, _SymbolState] = {}
@@ -1781,7 +1873,49 @@ def iter_ssot_cross_section_ranker_groups(
                     if math.isfinite(c) and c > 0.0:
                         st.amt_sum_60 = _append_roll_sum(st.amt_hist, x=float(c * v), current_sum=st.amt_sum_60)
 
-                if want_v5:
+                if want_v6:
+                    fund_row = fund_map.get(sym)
+                    industry = normalize_industry_name(industry_by_symbol.get(sym))
+                    ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
+                    margin_row = margin_map.get(sym)
+                    fina_row = fina_map.get(sym)
+                    sector_row: dict[str, Any] | None = None
+                    if sector_provider is not None:
+                        try:
+                            sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
+                            sector_row = {
+                                "sector_pct_change": sector_feature.sector_pct_change,
+                                "sector_turnover_rate": sector_feature.sector_turnover_rate,
+                                "sector_count": sector_feature.sector_count,
+                                "industry_net_amount": sector_feature.industry_net_amount,
+                                "industry_flow_balance_ratio": sector_feature.industry_flow_balance_ratio,
+                                "industry_net_amount_per_company": sector_feature.industry_net_amount_per_company,
+                                "concept_net_amount": sector_feature.concept_net_amount,
+                                "concept_flow_balance_ratio": sector_feature.concept_flow_balance_ratio,
+                            }
+                            if isinstance(sector_summary_row, dict) and sector_summary_row:
+                                sector_row.update(sector_summary_row)
+                        except Exception:
+                            sector_row = None
+                    market_env_row: dict[str, Any] | None = None
+                    if isinstance(market_env_frame, pd.DataFrame) and not market_env_frame.empty:
+                        try:
+                            exact = market_env_frame.loc[market_env_frame.index == pd.Timestamp(as_of_date).normalize()]
+                            if not exact.empty:
+                                market_env_row = exact.tail(1).iloc[0].to_dict()
+                        except Exception:
+                            market_env_row = None
+                    feats_today = _calc_features_from_state_v6(
+                        st=st,
+                        fund_row=fund_row,
+                        industry_code=ind_code,
+                        margin_row=margin_row,
+                        fina_row=fina_row,
+                        sector_row=sector_row,
+                        market_env_row=market_env_row,
+                        stock_behavior_row=stock_behavior_map.get(str(sym)),
+                    )
+                elif want_v5:
                     fund_row = fund_map.get(sym)
                     industry = normalize_industry_name(industry_by_symbol.get(sym))
                     ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
@@ -1797,8 +1931,12 @@ def iter_ssot_cross_section_ranker_groups(
                                 "sector_count": sector_feature.sector_count,
                                 "industry_net_amount": sector_feature.industry_net_amount,
                                 "industry_net_amount_rate": sector_feature.industry_net_amount_rate,
+                                "industry_flow_balance_ratio": sector_feature.industry_flow_balance_ratio,
+                                "industry_net_amount_per_company": sector_feature.industry_net_amount_per_company,
                                 "concept_net_amount": sector_feature.concept_net_amount,
                                 "concept_net_amount_rate": sector_feature.concept_net_amount_rate,
+                                "concept_flow_balance_ratio": sector_feature.concept_flow_balance_ratio,
+                                "concept_net_amount_per_company": sector_feature.concept_net_amount_per_company,
                             }
                             if isinstance(sector_summary_row, dict) and sector_summary_row:
                                 sector_row.update(sector_summary_row)

@@ -450,6 +450,8 @@ def test_lgbm_ranker_infers_v5_from_unique_marker_cols_when_version_missing(tmp_
     assert diag.get("status") == "success"
     assert diag.get("feature_set_version") == "stock_selection_features_v5"
     assert diag.get("feature_set_version_source") == "inferred_from_v5_marker_cols"
+    assert diag.get("feature_set_lifecycle") == "history_only"
+    assert diag.get("feature_set_history_only") is True
     assert len(scored) == 1
 
 

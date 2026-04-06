@@ -258,6 +258,43 @@
     - 修订：`ICIR` 不得直接作为 `review_memory / strategy_quality` 的正式上游
 
 - 高必要优化项
+  - `ICIR` 允许复用于 research-only 因子初筛，但必须显式写清“不替代 offline_eval / RL”
+  - 任何候选字段初筛，都建议同时看：
+    - 数据覆盖率
+    - `Rank IC / IR`
+    - `decile spread`
+    - `TopK q10 / max_loss`（人话：看最差那批别太伤）
+    - 冗余相关性
+
+## 6.5 research-only 因子初筛边界（新增补记）
+
+- 当前已扩展的复用方式
+  - `ICIR` 统计方法现在允许用于 `research-only` 初筛；
+  - 典型场景：板块资金流候选字段研究。
+
+- 设计边界
+  - 允许复用：
+    - `Rank IC / IR`
+    - `decile spread`
+    - `TopK avg/q10/max_loss`
+    - 冗余度
+  - 不允许误用：
+    - 不得把初筛结果直接写成“正式晋级”
+    - 不得跳过 `offline_eval / RL` 最终赚钱验收
+
+- 当前对应入口
+  - 研究工具：`tools/build_sector_moneyflow_feature_research.py`
+  - 研究产物：
+    - `runtime_data/sector_moneyflow_feature_research_last.json`
+    - `runtime_data/sector_moneyflow_feature_research_history/`
+
+- 为什么这样设计
+  - 我们想做什么（目标）
+    - 先把“明显空壳 / 明显重复 / 明显无信号”的字段尽早筛掉。
+  - 为什么要做（贴近炒股赚钱）
+    - 这样能减少无效训练和无效回测，把算力优先留给更可能提升收益质量的字段。
+  - 做完如何判断有没有用（验收）
+    - 新字段至少要在研究产物里看到“数据可用 + 有一定排序信息 + 没有严重尾部风险 + 不是老字段翻版”，才值得继续推进。
   - 优化 1：接入统一索引
     - 把 `ICIR` 资产纳入 `evaluation_asset_manifest`
   - 优化 2：接入 `context_hub`

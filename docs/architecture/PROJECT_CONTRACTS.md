@@ -328,6 +328,13 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - `review_case_pack.governance_summary` 允许追加“当前治理市场环境摘要”这类只读后验事实，用来补充说明当前正式 profile、当前验证指标与治理结论；该摘要不得改写历史计划事实，不得反向改变交易计划或训练主链。
   - `runtime_data/market_env_daily_facts_last.json` 是 pointer 文件；真实逐日明细必须从 `files_by_index_symbol.*.path` 解引用到 CSV。
   - `runtime_data/market_env_validation_last.json`（+ history）允许作为 MarketEnv 验证闭环 SSOT：只读复用 `market_env_daily_facts` 与本地指数日线，回答“长期 K 线语义一致率 / 转折点捕获率 / 未来 5/10/20 日收益回撤分层 / 多指数分歧率”；禁止直接改写训练、计划或自动回滚行为。
+  - `runtime_data/sector_env_validation_last.json`（+ history）允许作为 SectorEnv 验证闭环 SSOT：只读复用 `runtime_data/sector_env_model_last.json`、`SectorFeatureProvider` 与本地板块 unified raw，回答“板块 summary facts 是否存在基础分层价值、当前 member 快照是不是近似历史窗口、能否作为 governed reference”；禁止直接改写训练、计划或 `sector_env_model_last.json`。
+  - `tools/build_sector_moneyflow_feature_research.py` 允许作为“板块资金流候选字段”research-only 初筛入口：只读复用 `shared_scan` 截面、旧弱字段和新候选字段，回答“字段是否有信号、是否空壳、是否高度重复”；禁止直接改写正式 `RL / LGBM / sector_env` 主链。
+  - 强提醒（新人 / 新 AI 必须知道）：
+    - 若新增或替换板块资金流相关字段，必须跑一次 `tools/build_sector_moneyflow_feature_research.py`
+    - 若上游板块 raw 数据补历史、修字段口径、修映射逻辑，必须跑一次 `tools/build_sector_moneyflow_feature_research.py`
+    - 人话：只要字段本身变了，或者字段背后的原始事实变了，就不能继续直接相信旧研究结论。
+  - `sector_env_validation` 必须显式写出 `member_snapshot_fallback_used / member_snapshot_earliest_anchor_used / member_snapshot_effective_date / member_snapshot_proxy_window_used / ready_for_governed_reference / claim_boundary`；若 `member_snapshot_effective_date > data_start_date`，必须降级为 `research_only_member_snapshot_proxy`，禁止伪装成正式高可信历史验证。
   - `market_env_validation` 的低置信度治理必须贴近当前 5 类聚类真实概率分布：
     - 当前默认 `low_confidence_threshold=0.35`
     - 禁止继续沿用会把几乎全部样本判成低置信度的固定阈值
@@ -1007,7 +1014,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 当前最小验收：冻结或 `approved_buying_power<=0` 时，原始 `buy` 必须降级为 `hold + seat_action_mode=blocked`；状态非 `active` 或预算不足时，允许保留 `buy` 但必须把 `position` 缩到 `buy_power_ratio` 上限内，并标记 `seat_action_mode=limited_buy`；预算正常且未缩量时标记 `seat_action_mode=active_buy`。
       - Phase C1 补充（统一 trader 可见席位资金状态特征）：`plan_inputs.default.portfolio_context.seat_state_snapshot.seats.{seat_id}` 建议稳定附带 `feature_snapshot`，至少包含 `total_capital_estimate / deployable_cash_ratio / reserved_cash_ratio / committed_capital_ratio / approved_buying_power_ratio / symbol_count / sellable_symbol_count / locked_symbol_count`。人话：让 trader 在统一口径下知道“自己还有多少现金、保留了多少、已承诺了多少、还剩多少新增空间、当前持仓是否可卖”。
       - Phase C1/C2 补充（统一 trader 可见市场上下文）：`plan_inputs.default.portfolio_context` 当前只允许稳定附带 `market_env_snapshot` 这组只读事实，承载市场环境证据；`market_env_trader_suggestion` 仅保留在 team/default 治理与 diagnostics 内部，不再继续下发给 trader / RL 输入。`sector_*` 优先复用计划侧 OHLCV 已有列，缺失时允许 `_try_load_local_ohlcv(...)` 通过 `SectorFeatureProvider` best-effort 补齐后再进入 `technical_feature_snapshot`，禁止每个 trader 私下重算大盘/板块口径。
-      - `technical_feature_snapshot` 当前允许继续 best-effort 暴露 `industry_net_amount / industry_net_amount_rate / concept_net_amount / concept_net_amount_rate` 四个只读字段；语义分别对应“所属行业板块平均净流入额 / 平均净流入占比 / 所属概念板块平均净流入额 / 平均净流入占比”。人话：让 trader 先看见“行业有没有真钱在推、题材有没有短炒热钱在冲”，但这些仍只是观察事实，不直接改订单语义。
+      - `technical_feature_snapshot` 当前允许继续 best-effort 暴露 `industry_net_amount / industry_flow_balance_ratio / industry_net_amount_per_company / concept_net_amount / concept_flow_balance_ratio` 五个只读字段；语义分别对应“所属行业板块平均净流入额 / 行业买卖额平衡比 / 行业单家公司平均净流入力度 / 所属概念板块平均净流入额 / 概念买卖额平衡比”。人话：让 trader 看见“有没有真钱在推、推得均不均匀、力度是不是落到单家公司层面”，但这些仍只是观察事实，不直接改订单语义。
       - `technical_feature_snapshot` 当前还允许 best-effort 暴露 `cyq_winner_rate / cyq_cost_50pct / cyq_cost_band_width / cyq_price_to_cost50` 四个只读字段；语义分别对应“当前获利盘比例 / 中位筹码成本 / 主要筹码成本带宽度 / 当前价格相对中位筹码成本的位置”。人话：让 trader 先看见“现在追进去更像顺风抬轿，还是更像给上方套牢盘接盘”，但这些仍只是观察事实，不直接改订单语义。
       - `cyq_perf` 当前允许在数据管理页 `initial_download` 中被显式勾选，但正式业务语义限定为“基础股票池（来自 `stock_pool_manager`）+ 用户所选时间范围”的初始化下载；禁止把该 UI 选项误解为全市场 `cyq_perf` 一键全量初始化。
       - `cyq_perf` 当前已纳入交易日当日增量更新主链，但范围仍限定为基础股票池（来自 `stock_pool_manager`），禁止把 daily update 误解为全市场 `cyq_perf` 日更。
@@ -1020,10 +1027,12 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - 当前版本总表入口固定为：`docs/architecture/MODEL_VERSION_REGISTRY.md`
           - 人话：以后模型版本规范先看这张总表，不要再靠零散 README 句子或旧记忆判断。
         - 训练入口的 canonical 选择器改为 `extra_metadata.observation_schema_version`
-          - 当前正式允许值先只保留一个：`d1_observation_v5`
+          - 当前正式允许值先只保留一个：`d1_observation_v9_sector13`
           - 人话：以后要表达“训练到底吃哪套输入”，先看这个内部版本号，再看实际落盘的 `feature_set_id`，不再靠脚本名或零散开关猜。
-        - `d1_observation_v5` 当前正式含义写死为：`enable_fundamental=false`、`enable_sector_features=true`、`enable_cyq_features=true`、`enable_market_env_features=true`、`enable_market_env_probe_features=false`、`enable_stock_behavior_features=true`
-          - 人话：D1 正式主线现在统一成“股性 5 维 + 原有市场/板块/筹码/组合状态”，不再默认把 `market4 probe` 放进正式赚钱主链。
+        - `d1_observation_v9_sector13` 当前正式含义写死为：`enable_fundamental=false`、`enable_sector_features=true`、`enable_sector_weak_moneyflow_features=false`、`enable_cyq_features=true`、`enable_market_env_features=true`、`enable_market_env_probe_features=false`、`enable_stock_behavior_features=true`
+          - 人话：D1 正式主线现在统一成“股性 5 维 + 原有市场/板块/筹码/组合状态 + Top3 板块资金流”，不再让旧空壳板块资金流字段混入正式赚钱主链。
+        - `d1_observation_v5` 当前降级为历史兼容版本：`enable_fundamental=false`、`enable_sector_features=true`、`enable_sector_weak_moneyflow_features=true`、`enable_cyq_features=true`、`enable_market_env_features=true`、`enable_market_env_probe_features=false`、`enable_stock_behavior_features=true`
+          - 人话：旧 v5 还能解释历史 run，但不再作为新训练默认。
         - `d1_observation_v4` 当前保留为历史基础版本：`enable_fundamental=false`、`enable_sector_features=true`、`enable_cyq_features=true`、`enable_market_env_features=true`
           - 人话：这是旧正式主线，继续保留给历史 artifact 解释，不再作为新训练默认。
         - `d1_observation_v7_behavior5_market4` 当前保留给：`d1_observation_v5 + enable_market_env_probe_features=true`
@@ -1041,7 +1050,13 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
           - 正式配置文件与调度任务 metadata 不再要求重复写 `observation_profile`；若历史配置仍只提供旧字段，统一由训练入口折算成 `observation_schema_version`，禁止在多个入口各自补一遍别名。
           - 若兼容字段与 `observation_schema_version / observation_profile` 不一致，训练 manifest 必须显式落盘 `observation_profile_status`、`observation_selector_source` 与覆盖明细，禁止静默漂移。
         - 技术特征固定 `21` 个：`open / high / low / close / volume / ma5 / ma10 / ma20 / ma60 / macd / macdsignal / macdhist / rsi14 / slowk / slowd / fastj / upperband / middleband / lowerband / volume_ma5 / volume_ma10`
-        - 板块特征固定 `14` 个，仅在 `enable_sector_features=true` 时追加：`sector_pct_change / sector_turnover_rate / sector_count / industry_net_amount / industry_net_amount_rate / concept_net_amount / concept_net_amount_rate / sector_heat_level_code / sector_heat_strength / sector_heat_persistence / sector_breadth_ratio / sector_concentration_hhi / industry_moneyflow_strength / concept_moneyflow_strength`
+        - 当前正式板块特征固定 `13` 个，仅在 `enable_sector_features=true` 时追加：`sector_pct_change / sector_turnover_rate / sector_count / industry_net_amount / concept_net_amount / industry_flow_balance_ratio / concept_flow_balance_ratio / industry_net_amount_per_company / sector_heat_level_code / sector_heat_strength / sector_heat_persistence / sector_breadth_ratio / sector_concentration_hhi`
+          - 当前成熟度分层（`2026-04-07` 审计结论，防止脑裂）
+            - `industry_net_amount_rate / concept_net_amount_rate`：当前 unified raw 快照未稳定提供 `net_amount_rate` 原始列，正式样本覆盖率可视为 `0%`；只允许保留兼容字段名，不得当作已成熟因子引用。
+            - `industry_moneyflow_strength / concept_moneyflow_strength`：当前 summary 构造依赖 `net_amount_rate`，在最近一年验证窗口里虽非空但表现为常数列 `0`；只允许继续占位兼容，不得宣称已具备“板块资金流强弱”治理级证据。
+            - `sector_count`：当前可用但更接近结构上下文（人话：一只股票挂了多少行业/概念标签），时间变化慢、易受 member 快照近似影响；允许保留为低优先级辅助事实，不应单独承担强判别职责。
+            - 其余板块 facts 当前允许继续作为 `facts-only` 观察输入，但凡依赖 `ths_member` 历史映射的字段，均必须同时受 `member_snapshot_proxy_window_used / claim_boundary` 约束，禁止把“近似历史”表述成“正式可回放历史”。
+          - 历史兼容说明：`d1_observation_v5 / v7` 仍保留旧 `14` 个板块字段语义，仅用于解释历史 artifact；不得再作为新正式 observation 默认。
         - 筹码特征固定 `4` 个，仅在 `enable_cyq_features=true` 时追加：`cyq_winner_rate / cyq_cost_50pct / cyq_cost_band_width / cyq_price_to_cost50`
         - 市场环境事实特征固定 `6` 个，仅在 `enable_market_env_features=true` 时追加：`market_environment_code / market_env_confidence / market_risk_level_code / market_trend_direction_code / market_trend_strength / market_volatility_state_code`
           - 口径说明：这 6 个字段由本地 `index_daily` 历史窗口经 `MarketEnvJudgeService` 生成，属于“事实编码”，不是“今天应该怎么买卖”的答案。
@@ -1051,10 +1066,11 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
           - 日频 / 周频时序也写死：市场与板块 `facts` 按交易日每日提供；`sector model` 默认先按双周刷新、证据充分后可升到单周；`market model` 默认按双周刷新；trader 生成策略前与 RL 训练运行时都只读取“最新已发布环境模型 + 当日 facts”，禁止在调用链里临时触发训练。
           - 以下字段或同语义字段禁止进入 trader / RL observation：`market_env_trader_suggestion`、`market_recommended_position_size`、`market_suggested_cap_factor`。
           - `trading_plan_generation_service_market_env.py`、`market_env_trader_weight_calibration_service.py`、`market_env_gating_adapter.py` 当前都不属于 trader RL 正式输入主线；它们只允许继续服务治理/计划/监控/MoE 适配，不得反向成为 RL 输入增强落点。
+          - `MarketEnvJudgeService.analyze_sector_heat()` 与 `zservices/market_env/data_adapters.py::SectorHeatAnalyzer` 当前只属于兼容/展示入口，不属于 `sector_env` summary facts 或 RL 14 维正式生成主链；在仍被接口层引用前不得直接删除，但禁止继续扩散新正式消费者。
           - 若未来新增 `sector summary facts` 字段，必须先更新 `README.md / PROJECT_CONTRACTS.md / docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`，再改训练代码与 Docker 测试；禁止先偷偷加 observation 字段再补文档。
           - 若删除历史市场/板块脚本或旧测试，必须同步删除旧引用与旧断言，禁止测试为了兼容旧实现把建议型字段或非主链脚本重新带回 trader / RL 主线。
         - 组合状态固定 `5` 个：`has_position / position_ratio / cash_ratio / max_position_size / position_room_ratio`
-        - 训练 manifest 当前还必须同步留痕：`metadata.observation_schema_version / metadata.observation_selector_source / metadata.observation_profile / metadata.observation_profile_effective / metadata.observation_profile_status / metadata.observation_profile_expected_switches / metadata.observation_profile_effective_switches / metadata.observation_contract / metadata.feature_set_id / metadata.observation_builder_id`。人话：以后回看历史训练时，必须能直接知道“这轮模型声明想吃哪套输入的内部版本号、兼容 profile 是什么、最后实际又吃了哪套输入”，不能只看到零散开关名。
+        - 训练 manifest 当前还必须同步留痕：`metadata.observation_schema_version / metadata.observation_schema_lifecycle / metadata.observation_schema_history_only / metadata.observation_selector_source / metadata.observation_profile / metadata.observation_profile_effective / metadata.observation_profile_status / metadata.observation_profile_expected_switches / metadata.observation_profile_effective_switches / metadata.observation_contract / metadata.feature_set_id / metadata.observation_builder_id`。人话：以后回看历史训练时，必须能直接知道“这轮模型声明想吃哪套输入的内部版本号、它是不是历史兼容线、兼容 profile 是什么、最后实际又吃了哪套输入”，不能只看到零散开关名。
         - observation 版本治理 / freeze 规则（`2026-03-15` 起写死）
           - 当前阶段默认进入 `observation_freeze`：除“文档补齐 / manifest 留痕补齐 / 测试补齐 / 真实语义错误修正”外，不默认继续新增 RL observation 维度。人话：先把这一版输入收口，不再看到一个想法就继续往模型里塞。
           - 只有同时满足以下 3 条，才允许新增 observation：
@@ -1287,6 +1303,11 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - `summary` 当前除 `semantic_agreement_rate_mean / turn_capture_rate_mean / low_confidence_*` 外，还必须允许扩展 `calibrated_low_confidence_rate_mean / confidence_ece_proxy_mean / confidence_overconfidence_rate_mean / confidence_underconfidence_rate_mean`。
       - `by_index_symbol.{symbol}.confidence_calibration` 当前允许输出 `target_definition / sample_count / ece_proxy / brier_proxy / calibrated_low_confidence_rate / overconfidence_rate / underconfidence_rate / bins[]`。
       - 语义约束：这些字段只回答“分数有没有说真话、低置信度是不是被误伤”，不得反向改写训练置信度、交易计划或正式 latest pointer。
+    - SectorEnv 验证闭环摘要（facts-only）：
+      - `results.sector_env_validation`
+      - `artifacts.sector_env_validation_last`
+      - `summary` 至少包含：`summary_rows / data_start_date / data_end_date / calibration_ready / member_snapshot_effective_date / member_snapshot_proxy_window_used / ready_for_governed_reference / claim_boundary`
+      - 语义约束：这些字段只回答“板块环境事实当前值不值得继续信、哪些边界还没补齐”，不得反向改写 RL observation、正式计划或 `sector_env` latest。
     - A4 对照摘要（facts-only）：
       - `results.team_arbitration_weight_policy_compare`
     - fix-RL-1 证据链摘要（facts-only）：

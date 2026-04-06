@@ -64,8 +64,24 @@ class _FakeUdm:
         _ = ts_code, start_date, end_date
         return pd.DataFrame(
             [
-                {"ts_code": "885001.TI", "trade_date": "20260227", "net_amount": 100.0, "net_amount_rate": 0.10},
-                {"ts_code": "885001.TI", "trade_date": "20260228", "net_amount": 200.0, "net_amount_rate": 0.20},
+                {
+                    "ts_code": "885001.TI",
+                    "trade_date": "20260227",
+                    "net_amount": 100.0,
+                    "net_amount_rate": 0.10,
+                    "net_buy_amount": 160.0,
+                    "net_sell_amount": 60.0,
+                    "company_num": 2,
+                },
+                {
+                    "ts_code": "885001.TI",
+                    "trade_date": "20260228",
+                    "net_amount": 200.0,
+                    "net_amount_rate": 0.20,
+                    "net_buy_amount": 300.0,
+                    "net_sell_amount": 200.0,
+                    "company_num": 4,
+                },
             ]
         )
 
@@ -79,8 +95,24 @@ class _FakeUdm:
         _ = ts_code, start_date, end_date
         return pd.DataFrame(
             [
-                {"ts_code": "885002.TI", "trade_date": "20260227", "net_amount": 50.0, "net_amount_rate": 0.05},
-                {"ts_code": "885002.TI", "trade_date": "20260228", "net_amount": 80.0, "net_amount_rate": 0.08},
+                {
+                    "ts_code": "885002.TI",
+                    "trade_date": "20260227",
+                    "net_amount": 50.0,
+                    "net_amount_rate": 0.05,
+                    "net_buy_amount": 100.0,
+                    "net_sell_amount": 25.0,
+                    "company_num": 5,
+                },
+                {
+                    "ts_code": "885002.TI",
+                    "trade_date": "20260228",
+                    "net_amount": 80.0,
+                    "net_amount_rate": 0.08,
+                    "net_buy_amount": 120.0,
+                    "net_sell_amount": 40.0,
+                    "company_num": 8,
+                },
             ]
         )
 
@@ -124,14 +156,18 @@ def test_sector_feature_provider_aggregates_stock_sector_features() -> None:
     assert out.sector_pct_change == 0.0
     assert out.sector_turnover_rate == 0.4
     assert out.industry_net_amount == 200.0
-    assert out.industry_net_amount_rate == 0.2
+    assert out.industry_net_amount_rate is None
+    assert out.industry_flow_balance_ratio == 0.4
+    assert out.industry_net_amount_per_company == 50.0
     assert out.concept_net_amount == 80.0
-    assert out.concept_net_amount_rate == 0.08
+    assert out.concept_net_amount_rate is None
+    assert out.concept_flow_balance_ratio == 0.5
+    assert out.concept_net_amount_per_company == 10.0
 
 
-def test_sector_feature_provider_can_attach_range_features_to_stock_df() -> None:
+def test_sector_feature_provider_can_attach_range_features_to_stock_df(tmp_path: Path) -> None:
     udm = _FakeUdm()
-    p = SectorFeatureProvider(udm)  # type: ignore[arg-type]
+    p = SectorFeatureProvider(udm, cache_root=tmp_path / "sector_feature_provider_cache_attach")  # type: ignore[arg-type]
     stock_df = pd.DataFrame(
         [{"open": 1, "high": 1, "low": 1, "close": 1, "volume": 10}, {"open": 1, "high": 1, "low": 1, "close": 1, "volume": 10}],
         index=pd.to_datetime(["2026-02-27", "2026-02-28"]),
@@ -141,18 +177,22 @@ def test_sector_feature_provider_can_attach_range_features_to_stock_df() -> None
     assert "sector_turnover_rate" in out.columns
     assert "sector_count" in out.columns
     assert "industry_net_amount" in out.columns
-    assert "industry_net_amount_rate" in out.columns
+    assert "industry_flow_balance_ratio" in out.columns
+    assert "industry_net_amount_per_company" in out.columns
     assert "concept_net_amount" in out.columns
-    assert "concept_net_amount_rate" in out.columns
+    assert "concept_flow_balance_ratio" in out.columns
+    assert "concept_net_amount_per_company" in out.columns
     # 2026-02-27 mean pct_change = (2 + 0)/2 = 1
     assert float(out.loc[pd.Timestamp("2026-02-27"), "sector_pct_change"]) == 1.0
     # 2026-02-28 mean pct_change = (1 + -1)/2 = 0
     assert float(out.loc[pd.Timestamp("2026-02-28"), "sector_pct_change"]) == 0.0
     assert float(out.loc[pd.Timestamp("2026-02-28"), "sector_count"]) == 2.0
     assert float(out.loc[pd.Timestamp("2026-02-27"), "industry_net_amount"]) == 100.0
-    assert float(out.loc[pd.Timestamp("2026-02-28"), "industry_net_amount_rate"]) == 0.2
+    assert float(out.loc[pd.Timestamp("2026-02-28"), "industry_flow_balance_ratio"]) == 0.4
+    assert float(out.loc[pd.Timestamp("2026-02-28"), "industry_net_amount_per_company"]) == 50.0
     assert float(out.loc[pd.Timestamp("2026-02-27"), "concept_net_amount"]) == 50.0
-    assert float(out.loc[pd.Timestamp("2026-02-28"), "concept_net_amount_rate"]) == 0.08
+    assert float(out.loc[pd.Timestamp("2026-02-28"), "concept_flow_balance_ratio"]) == 0.5
+    assert float(out.loc[pd.Timestamp("2026-02-28"), "concept_net_amount_per_company"]) == 10.0
 
 
 def test_sector_feature_provider_reuses_cached_summary_and_stock_frames(tmp_path: Path, monkeypatch) -> None:

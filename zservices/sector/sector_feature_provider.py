@@ -142,8 +142,12 @@ class StockSectorFeatures:
     sector_turnover_rate: float | None
     industry_net_amount: float | None = None
     industry_net_amount_rate: float | None = None
+    industry_flow_balance_ratio: float | None = None
+    industry_net_amount_per_company: float | None = None
     concept_net_amount: float | None = None
     concept_net_amount_rate: float | None = None
+    concept_flow_balance_ratio: float | None = None
+    concept_net_amount_per_company: float | None = None
 
 
 SECTOR_SUMMARY_FEATURE_NAMES: tuple[str, ...] = (
@@ -152,8 +156,6 @@ SECTOR_SUMMARY_FEATURE_NAMES: tuple[str, ...] = (
     "sector_heat_persistence",
     "sector_breadth_ratio",
     "sector_concentration_hhi",
-    "industry_moneyflow_strength",
-    "concept_moneyflow_strength",
 )
 
 
@@ -224,33 +226,6 @@ def _build_sector_summary_frame(
         out["sector_heat_strength"].rolling(window=5, min_periods=1).mean().clip(-1.0, 1.0)
     )
 
-    def _moneyflow_strength_frame(src: pd.DataFrame | None, col_name: str) -> pd.Series:
-        payload = _normalize_sector_moneyflow_df(src)
-        if payload.empty:
-            return pd.Series(dtype=float)
-        if "trade_date" in payload.columns:
-            payload["date"] = pd.to_datetime(payload["trade_date"], errors="coerce")
-        elif "date" in payload.columns:
-            payload["date"] = pd.to_datetime(payload["date"], errors="coerce")
-        else:
-            return pd.Series(dtype=float)
-        payload = payload.dropna(subset=["date"])
-        if payload.empty or "net_amount_rate" not in payload.columns:
-            return pd.Series(dtype=float)
-        series = payload.groupby("date")["net_amount_rate"].mean(numeric_only=True).sort_index()
-        if series.empty:
-            return pd.Series(dtype=float)
-        scale_key = "industry_moneyflow_scale" if col_name == "industry_moneyflow_strength" else "concept_moneyflow_scale"
-        scale = float(calibration.get(scale_key, 0.1) or 0.1)
-        scale = max(abs(scale), 0.1)
-        return series.astype(float).map(lambda v: _clip_unit(np.tanh(float(v) / scale)))
-
-    industry_strength = _moneyflow_strength_frame(industry_moneyflow_df, "industry_moneyflow_strength")
-    concept_strength = _moneyflow_strength_frame(concept_moneyflow_df, "concept_moneyflow_strength")
-    if not industry_strength.empty:
-        out["industry_moneyflow_strength"] = industry_strength
-    if not concept_strength.empty:
-        out["concept_moneyflow_strength"] = concept_strength
     for col in SECTOR_SUMMARY_FEATURE_NAMES:
         if col not in out.columns:
             out[col] = 0.0
@@ -283,7 +258,7 @@ def _normalize_sector_moneyflow_df(df: pd.DataFrame | None) -> pd.DataFrame:
         out["ts_code"] = out["ts_code"].astype(str)
     if "trade_date" in out.columns:
         out["trade_date"] = out["trade_date"].astype(str)
-    for col in ("net_amount", "net_amount_rate"):
+    for col in ("net_amount", "net_amount_rate", "net_buy_amount", "net_sell_amount", "company_num"):
         if col in out.columns:
             out[col] = pd.to_numeric(out[col], errors="coerce")
     return out
@@ -292,7 +267,7 @@ def _normalize_sector_moneyflow_df(df: pd.DataFrame | None) -> pd.DataFrame:
 def _build_moneyflow_metrics(df: pd.DataFrame | None) -> dict[str, dict[str, float]]:
     if not isinstance(df, pd.DataFrame) or df.empty or "ts_code" not in df.columns:
         return {}
-    cols = [c for c in ("net_amount", "net_amount_rate") if c in df.columns]
+    cols = [c for c in ("net_amount", "net_amount_rate", "net_buy_amount", "net_sell_amount", "company_num") if c in df.columns]
     if not cols:
         return {}
     try:
@@ -304,9 +279,42 @@ def _build_moneyflow_metrics(df: pd.DataFrame | None) -> dict[str, dict[str, flo
         ts_code = str(row.get("ts_code") or "").strip()
         if not ts_code:
             continue
+        net_amount = float(row["net_amount"]) if "net_amount" in row and np.isfinite(row.get("net_amount", np.nan)) else float("nan")
+        net_amount_rate = (
+            float(row["net_amount_rate"])
+            if "net_amount_rate" in row and np.isfinite(row.get("net_amount_rate", np.nan))
+            else float("nan")
+        )
+        net_buy_amount = (
+            float(row["net_buy_amount"])
+            if "net_buy_amount" in row and np.isfinite(row.get("net_buy_amount", np.nan))
+            else float("nan")
+        )
+        net_sell_amount = (
+            float(row["net_sell_amount"])
+            if "net_sell_amount" in row and np.isfinite(row.get("net_sell_amount", np.nan))
+            else float("nan")
+        )
+        company_num = (
+            float(row["company_num"])
+            if "company_num" in row and np.isfinite(row.get("company_num", np.nan))
+            else float("nan")
+        )
+        denom = abs(net_buy_amount) + abs(net_sell_amount)
+        flow_balance_ratio = float("nan")
+        if np.isfinite(net_amount) and np.isfinite(denom) and denom > 1e-12:
+            flow_balance_ratio = float(net_amount / denom)
+        net_amount_per_company = float("nan")
+        if np.isfinite(net_amount) and np.isfinite(company_num) and company_num > 0.0:
+            net_amount_per_company = float(net_amount / company_num)
         out[ts_code] = {
-            "net_amount": float(row["net_amount"]) if "net_amount" in row and np.isfinite(row.get("net_amount", np.nan)) else float("nan"),
-            "net_amount_rate": float(row["net_amount_rate"]) if "net_amount_rate" in row and np.isfinite(row.get("net_amount_rate", np.nan)) else float("nan"),
+            "net_amount": net_amount,
+            "net_amount_rate": net_amount_rate,
+            "net_buy_amount": net_buy_amount,
+            "net_sell_amount": net_sell_amount,
+            "company_num": company_num,
+            "flow_balance_ratio": flow_balance_ratio,
+            "net_amount_per_company": net_amount_per_company,
         }
     return out
 
@@ -326,7 +334,7 @@ def _aggregate_moneyflow_frame(df: pd.DataFrame | None, *, sector_codes: list[st
     payload = payload.dropna(subset=["date"])
     if payload.empty:
         return pd.DataFrame()
-    cols = [c for c in ("net_amount", "net_amount_rate") if c in payload.columns]
+    cols = [c for c in ("net_amount", "net_amount_rate", "net_buy_amount", "net_sell_amount", "company_num") if c in payload.columns]
     if not cols:
         return pd.DataFrame()
     agg = payload.groupby("date")[cols].mean(numeric_only=True).sort_index()
@@ -335,6 +343,13 @@ def _aggregate_moneyflow_frame(df: pd.DataFrame | None, *, sector_codes: list[st
         out[f"{prefix}_net_amount"] = agg["net_amount"]
     if "net_amount_rate" in agg.columns:
         out[f"{prefix}_net_amount_rate"] = agg["net_amount_rate"]
+    if {"net_amount", "net_buy_amount", "net_sell_amount"}.issubset(set(agg.columns)):
+        denom = agg["net_buy_amount"].abs() + agg["net_sell_amount"].abs()
+        ratio = agg["net_amount"] / denom.replace(0.0, np.nan)
+        out[f"{prefix}_flow_balance_ratio"] = ratio.astype(float)
+    if {"net_amount", "company_num"}.issubset(set(agg.columns)):
+        per_company = agg["net_amount"] / agg["company_num"].replace(0.0, np.nan)
+        out[f"{prefix}_net_amount_per_company"] = per_company.astype(float)
     return out
 
 
@@ -821,9 +836,11 @@ class SectorFeatureProvider:
                 "sector_pct_change",
                 "sector_turnover_rate",
                 "industry_net_amount",
-                "industry_net_amount_rate",
+                "industry_flow_balance_ratio",
+                "industry_net_amount_per_company",
                 "concept_net_amount",
-                "concept_net_amount_rate",
+                "concept_flow_balance_ratio",
+                "concept_net_amount_per_company",
                 *SECTOR_SUMMARY_FEATURE_NAMES,
             ):
                 if c not in df.columns:
@@ -843,9 +860,11 @@ class SectorFeatureProvider:
             "sector_turnover_rate",
             "sector_count",
             "industry_net_amount",
-            "industry_net_amount_rate",
+            "industry_flow_balance_ratio",
+            "industry_net_amount_per_company",
             "concept_net_amount",
-            "concept_net_amount_rate",
+            "concept_flow_balance_ratio",
+            "concept_net_amount_per_company",
             *list(SECTOR_SUMMARY_FEATURE_NAMES),
         ]
         join_cols = [c for c in cols if c in feat2.columns]
@@ -897,7 +916,17 @@ class SectorFeatureProvider:
             sector_pct_change=pct,
             sector_turnover_rate=turnover,
             industry_net_amount=_mean_metric(industry_sectors, self._industry_moneyflow_metrics, "net_amount"),
-            industry_net_amount_rate=_mean_metric(industry_sectors, self._industry_moneyflow_metrics, "net_amount_rate"),
+            industry_flow_balance_ratio=_mean_metric(
+                industry_sectors, self._industry_moneyflow_metrics, "flow_balance_ratio"
+            ),
+            industry_net_amount_per_company=_mean_metric(
+                industry_sectors, self._industry_moneyflow_metrics, "net_amount_per_company"
+            ),
             concept_net_amount=_mean_metric(concept_sectors, self._concept_moneyflow_metrics, "net_amount"),
-            concept_net_amount_rate=_mean_metric(concept_sectors, self._concept_moneyflow_metrics, "net_amount_rate"),
+            concept_flow_balance_ratio=_mean_metric(
+                concept_sectors, self._concept_moneyflow_metrics, "flow_balance_ratio"
+            ),
+            concept_net_amount_per_company=_mean_metric(
+                concept_sectors, self._concept_moneyflow_metrics, "net_amount_per_company"
+            ),
         )

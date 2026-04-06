@@ -214,6 +214,15 @@
     - `TopK avg_return / q10_return / max_loss / positive_rate`
     - `feature_group_ic`
     - `ic_decay_summary`
+  - 什么时候应主动使用：
+    - 新增/替换 `LGBM` 因子、标签、持有期后
+    - 怀疑 `RL` 退化，但还分不清“上游候选池弱”还是“下游执行弱”时
+    - 做因子保留/删除/候选晋级判断时
+    - 需要判断“什么盘面里排序更灵”时（配合 `stock_selection_quality_regime_slice_last.json`）
+  - 推荐起步顺序：
+    - 先跑 `candidate_history_live`（人话：先看最近线上候选排序有没有用）
+    - 若需要更完整解释，再跑 `training_manifest`（人话：再看训练域里哪组特征更有解释力）
+    - 若要继续做特征组治理，再看 `factor_governance`
   - 当前挂接位置：
     - `LGBM manifest.metadata.ic_ir_summary`
     - `RL manifest.metadata.upstream_candidate_quality_summary`

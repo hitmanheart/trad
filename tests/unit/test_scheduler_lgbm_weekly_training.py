@@ -100,7 +100,7 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
         return {
             "success": True,
             "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
-            "feature_set_version": "stock_selection_features_v5",
+            "feature_set_version": "stock_selection_features_v6_sector_top3",
             "label_family_version": "label_v7",
             "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
             "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
@@ -166,7 +166,7 @@ def test_execute_lgbm_weekly_training_partial_scope_skips_auto_promotion(tmp_pat
         return {
             "success": True,
             "design_version": "stock_selection_lgbm_fix_lgbm_2_v1",
-            "feature_set_version": "stock_selection_features_v5",
+            "feature_set_version": "stock_selection_features_v6_sector_top3",
             "label_family_version": "label_v7",
             "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
             "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",

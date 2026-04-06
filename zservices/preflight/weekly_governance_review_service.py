@@ -688,6 +688,31 @@ def generate_weekly_governance_review_report(
         out["status"] = "partial_error"
         out["results"]["market_env_validation"] = {"status": "error", "error": str(exc), "facts_only": True}
 
+    try:
+        from zservices.sector.sector_validation_service import (
+            SECTOR_ENV_VALIDATION_LAST_PATH,
+            generate_sector_env_validation_report,
+        )
+
+        sector_env_validation = generate_sector_env_validation_report(write=True)
+        out["results"]["sector_env_validation"] = {
+            "status": str(sector_env_validation.get("status") or ""),
+            "summary": dict(sector_env_validation.get("summary") or {}),
+            "recommendations": list(sector_env_validation.get("recommendations") or [])[:3],
+            "facts_only": True,
+        }
+        out["artifacts"]["sector_env_validation_last"] = str(SECTOR_ENV_VALIDATION_LAST_PATH).replace("\\", "/")
+        sector_env_validation_artifacts = (
+            sector_env_validation.get("artifacts") if isinstance(sector_env_validation.get("artifacts"), dict) else {}
+        )
+        if str(sector_env_validation_artifacts.get("history") or "").strip():
+            out["artifacts"]["sector_env_validation_history"] = str(
+                sector_env_validation_artifacts.get("history")
+            ).replace("\\", "/")
+    except Exception as exc:
+        out["status"] = "partial_error"
+        out["results"]["sector_env_validation"] = {"status": "error", "error": str(exc), "facts_only": True}
+
     # 3) Walk-forward 治理统计（基于 offline_eval_history）
     try:
         from tools.diagnostics.walk_forward_governance_report import (

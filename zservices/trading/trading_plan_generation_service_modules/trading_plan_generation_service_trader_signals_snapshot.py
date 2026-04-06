@@ -1497,9 +1497,10 @@ def _build_trader_signals_from_stock_selection_snapshot(
                 key in meta.get("technical_feature_snapshot", {})
                 for key in (
                     "industry_net_amount",
-                    "industry_net_amount_rate",
+                    "industry_flow_balance_ratio",
+                    "industry_net_amount_per_company",
                     "concept_net_amount",
-                    "concept_net_amount_rate",
+                    "concept_flow_balance_ratio",
                 )
             )
         )

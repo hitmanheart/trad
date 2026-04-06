@@ -237,7 +237,7 @@ def test_multi_symbol_env_market_env_flag_changes_observation_dim() -> None:
     assert int(env1.observation_space.shape[0]) > int(env0.observation_space.shape[0])
 
 
-def test_trading_env_sector_feature_names_include_d_stage_moneyflow_dims() -> None:
+def test_trading_env_sector_feature_names_exclude_weak_moneyflow_dims_in_formal_mainline() -> None:
     from strategies.ai_traders.trader_stable_legacy_env import TradingEnv
 
     df = _make_ohlcv_df()
@@ -260,9 +260,11 @@ def test_trading_env_sector_feature_names_include_d_stage_moneyflow_dims() -> No
     )
 
     assert "industry_net_amount" in env.feature_names
-    assert "industry_net_amount_rate" in env.feature_names
     assert "concept_net_amount" in env.feature_names
-    assert "concept_net_amount_rate" in env.feature_names
+    assert "industry_net_amount_rate" not in env.feature_names
+    assert "concept_net_amount_rate" not in env.feature_names
+    assert "industry_moneyflow_strength" not in env.feature_names
+    assert "concept_moneyflow_strength" not in env.feature_names
 
 
 def test_trading_env_d1_observation_contract_is_frozen() -> None:
@@ -345,16 +347,15 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
         "sector_turnover_rate",
         "sector_count",
         "industry_net_amount",
-        "industry_net_amount_rate",
         "concept_net_amount",
-        "concept_net_amount_rate",
+        "industry_flow_balance_ratio",
+        "concept_flow_balance_ratio",
+        "industry_net_amount_per_company",
         "sector_heat_level_code",
         "sector_heat_strength",
         "sector_heat_persistence",
         "sector_breadth_ratio",
         "sector_concentration_hhi",
-        "industry_moneyflow_strength",
-        "concept_moneyflow_strength",
     )
     assert D1_CYQ_FEATURE_NAMES == (
         "cyq_winner_rate",
@@ -390,14 +391,14 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
         enable_sector_features=True,
         enable_cyq_features=True,
         enable_market_env_features=True,
-    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_BASE}__tech21__fund0__sector14__cyq4__market6__portfolio5"
+    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_BASE}__tech21__fund0__sector13__cyq4__market6__portfolio5"
     assert build_trading_env_observation_contract(
         enable_sector_features=True,
         enable_cyq_features=True,
         enable_market_env_features=True,
     ) == {
         "schema_version": RL_OBSERVATION_SCHEMA_VERSION_BASE,
-        "feature_set_id": f"{RL_OBSERVATION_SCHEMA_VERSION_BASE}__tech21__fund0__sector14__cyq4__market6__portfolio5",
+        "feature_set_id": f"{RL_OBSERVATION_SCHEMA_VERSION_BASE}__tech21__fund0__sector13__cyq4__market6__portfolio5",
         "feature_names": list(expected_feature_names),
         "feature_count": len(expected_feature_names),
         "feature_groups": {
@@ -412,13 +413,14 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
         "feature_group_counts": {
             "technical": 21,
             "fundamental": 0,
-            "sector": 14,
+            "sector": 13,
             "cyq": 4,
             "market_env": 6,
             "stock_behavior": 0,
             "portfolio": 5,
         },
         "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": False,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_stock_behavior_features": False,
@@ -444,9 +446,12 @@ def test_trading_env_feature_contract_includes_stock_behavior_when_enabled() -> 
         enable_cyq_features=True,
         enable_market_env_features=True,
         enable_stock_behavior_features=True,
-    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR}__tech21__fund0__sector14__cyq4__market6__behavior5__portfolio5"
+    ) == f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector13__cyq4__market6__behavior5__portfolio5"
+    assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert contract["feature_group_counts"]["stock_behavior"] == len(D1_STOCK_BEHAVIOR_FEATURE_NAMES)
+    assert contract["feature_group_counts"]["sector"] == 13
     assert contract["feature_groups"]["stock_behavior"] == list(D1_STOCK_BEHAVIOR_FEATURE_NAMES)
+    assert contract["enable_sector_weak_moneyflow_features"] is False
     assert contract["enable_stock_behavior_features"] is True
 
 
@@ -462,6 +467,7 @@ def test_trading_env_feature_contract_includes_market12_probe_when_enabled() -> 
         enable_cyq_features=True,
         enable_market_env_features=True,
         enable_market_env_probe_features=True,
+        enable_sector_weak_moneyflow_features=True,
     )
 
     assert build_trading_env_feature_set_id(
@@ -469,6 +475,7 @@ def test_trading_env_feature_contract_includes_market12_probe_when_enabled() -> 
         enable_cyq_features=True,
         enable_market_env_features=True,
         enable_market_env_probe_features=True,
+        enable_sector_weak_moneyflow_features=True,
     ) == f"{RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE}__tech21__fund0__sector14__cyq4__market6__marketprobe4__portfolio5"
     assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE
     assert contract["feature_group_counts"]["market_env_probe"] == len(D1_MARKET_ENV_PROBE_FEATURE_NAMES)
@@ -490,6 +497,7 @@ def test_trading_env_feature_contract_includes_behavior_and_market12_probe_when_
         enable_market_env_features=True,
         enable_market_env_probe_features=True,
         enable_stock_behavior_features=True,
+        enable_sector_weak_moneyflow_features=True,
     )
 
     assert build_trading_env_feature_set_id(
@@ -498,6 +506,7 @@ def test_trading_env_feature_contract_includes_behavior_and_market12_probe_when_
         enable_market_env_features=True,
         enable_market_env_probe_features=True,
         enable_stock_behavior_features=True,
+        enable_sector_weak_moneyflow_features=True,
     ) == (
         f"{RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4}"
         "__tech21__fund0__sector14__cyq4__market6__marketprobe4__behavior5__portfolio5"

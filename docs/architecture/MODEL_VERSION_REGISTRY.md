@@ -38,7 +38,7 @@
 - `stock_selection_lgbm_ranker`
   - 状态：`formal`
   - 当前设计版本：`stock_selection_lgbm_fix_lgbm_2_v1`
-  - 当前特征版本：`stock_selection_features_v5`
+  - 当前特征版本：`stock_selection_features_v6_sector_top3`
   - 当前训练标签族版本：`label_v7`
   - 当前训练 profile：`stock_selection_lgbm_profile_18m_td84_msw_soft_v1`
   - 当前正式训练参数：
@@ -56,7 +56,8 @@
     - 同时会生成 `runtime_data/stock_selector_auto_promotion_last.json`，用于 UI “已知悉”通知，不阻塞已生效版本
   - `label_v7` 的新增语义
     - `explorer` 默认标签族从 `discovery_balance_v2` 升级为 `structural_repair_v1`
-    - 这次只改 explorer 标签语义，不改 `v5` 特征集、不改 `stock_behavior` 前置派生规则、不改共享历史扫描机制
+    - 这次只改 explorer 标签语义，不改共享历史扫描机制
+    - 自 `2026-04-06` 起，正式特征口径升级到 `stock_selection_features_v6_sector_top3`
     - 人话：这轮是“学什么更像修复赚钱”，不是“多接一堆新数据”
   - 当前供给状态提醒（2026-03-26）
     - `stock_behavior`：业务上属正式主链，但当前本地派生层需先补物化
@@ -77,10 +78,10 @@
 - `rl_trader_training`
   - 状态：`formal_plus_candidate`
   - 历史兼容版本：`d1_observation_v3`
-  - 当前正式版本：`d1_observation_v5`
+  - 当前正式版本：`d1_observation_v9_sector13`
   - 历史实验冻结版本：`d1_observation_v7_behavior5_market4`
   - 当前缺陷历史 probe：`d1_observation_v6_market4_probe`
-  - 人话：`v5` 现在是正式主线；`v7` 保留给“股性 5 维 + market4 4 维”的历史实验回放，当前已冻结、不再继续推进；旧 `v6` 明确缺少 `v5` 的股性字段，只保留给历史回顾。
+  - 人话：`v9_sector13` 现在是正式主线；它在 `v8_sector10` 基础上正式追加 Top3 板块资金流字段。`v8` 退回上一正式历史版本；`v5` 继续只做历史兼容；`v7` 保留给“股性 5 维 + market4 4 维”的历史实验回放；旧 `v6` 明确缺少 `v5` 的股性字段，只保留给历史回顾。
 
 - `market_env_training`
   - 状态：`formal`
@@ -95,6 +96,7 @@
   - 当前 summary 特征版本：`sector_summary_features_v1`
   - 当前 manifest 版本：`sector_env_training_manifest_v1`
   - 人话：这是板块环境轻量校准，不是另一个重模型。
+  - 当前治理验证入口：`runtime_data/sector_env_validation_last.json`、`tools/diagnostics/build_sector_env_validation.py`
 
 ## 3）版本差异一览
 
@@ -112,7 +114,13 @@
     - 板块热度
     - 股性
     - 风险收益比
-  - 人话：更贴近“少吃大亏、抓住大肉”的真钱语义。
+    - 旧 4 个弱板块资金流字段
+  - 人话：这是历史正式版本，现仅用于解释旧模型。
+- `stock_selection_features_v6_sector_top3`
+  - 在 `v5` 基础上：
+    - 删除 `industry_net_amount_rate / concept_net_amount_rate / industry_moneyflow_strength / concept_moneyflow_strength`
+    - 增加 `industry_flow_balance_ratio / concept_flow_balance_ratio / industry_net_amount_per_company`
+  - 人话：保留真钱流向主干，去掉空壳和常数字段。
 
 - `label_v6`
   - `stable=quality_guard_v2`
@@ -149,14 +157,33 @@
     - `seat_position_context=7`
     - `seat_summary=13`
 - `d1_observation_v5`
-  - `v4 + stock_behavior=5`
+  - `v4 + stock_behavior=5 + sector_weak_moneyflow4`
   - 新增：
     - `amplitude_mean_20d`
     - `turnover_spike_freq_20d`
     - `return_skew_20d`
     - `crash_tail_ratio_20d`
     - `gap_up_freq_20d`
-  - 人话：这是当前正式主线，也是去掉 `marketprobe4` 后的最小入侵正式 observation。
+    - `industry_net_amount_rate`
+    - `concept_net_amount_rate`
+    - `industry_moneyflow_strength`
+    - `concept_moneyflow_strength`
+  - 人话：这是旧正式主线，现退回历史兼容版本。
+- `d1_observation_v8_sector10`
+  - `v5 - sector_weak_moneyflow4`
+  - 人话：这是上一正式历史版本。
+- `d1_observation_v9_sector13`
+  - `v8 + sector_top3`
+  - 固定包含：
+    - `technical=21`
+    - `sector=13`
+    - `cyq=4`
+    - `market_env=6`
+    - `stock_behavior=5`
+    - `portfolio=5`
+    - `seat_position_context=7`
+    - `seat_summary=13`
+  - 人话：这是当前正式主线，先把没有真实数据支撑的 4 个弱板块资金流字段移出正式赚钱 observation。
 - `d1_observation_v6_market4_probe`
   - `v4 + marketprobe4`
   - 新增：
@@ -300,6 +327,8 @@
   - `README.md`
   - `docs/architecture/PROJECT_CONTRACTS.md`
   - `zservices/market_env/sector_env_training_runtime.py`
+  - `zservices/sector/sector_validation_service.py`
+  - `tools/diagnostics/build_sector_env_validation.py`
 
 ## 6）建议给新窗口 AI 的最短阅读顺序
 

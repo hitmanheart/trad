@@ -214,7 +214,7 @@
 
 - 当前正式特征口径
   - `design_version=stock_selection_lgbm_fix_lgbm_2_v1`
-  - `feature_set_version=stock_selection_features_v5`
+  - `feature_set_version=stock_selection_features_v6_sector_top3`
   - `label_family_version=label_v6`
   - `training_profile_id=stock_selection_lgbm_profile_18m_td84_msw_soft_v1`
 
@@ -325,7 +325,7 @@
   - `历史基础 = d1_observation_v4`
   - `股性中间候选 = d1_observation_v5`
   - `缺陷历史 probe = d1_observation_v6_market4_probe（缺少 v5 的股性 5 维）`
-  - `当前正式 = d1_observation_v5`
+  - `当前正式 = d1_observation_v9_sector13`
 
 - RL 新输入接入纪律
   - 只要新增 observation 字段，就必须同步：

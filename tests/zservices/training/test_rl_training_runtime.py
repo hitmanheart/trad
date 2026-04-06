@@ -309,10 +309,12 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     assert str((meta or {}).get("observation_profile_effective") or "") == f"custom_from_{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"
     assert str((meta or {}).get("observation_profile_status") or "") == "explicit_flag_override"
     assert str((meta or {}).get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert str((meta or {}).get("observation_schema_lifecycle") or "") == "formal"
+    assert bool((meta or {}).get("observation_schema_history_only")) is False
     assert str((meta or {}).get("feature_set_id") or "") == (
         f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__behavior5__portfolio5"
     )
-    assert str((meta or {}).get("observation_builder_id") or "") == "stable_trading_env_v5"
+    assert str((meta or {}).get("observation_builder_id") or "") == "stable_trading_env_v6"
     assert isinstance(observation_contract, dict)
     assert int(observation_contract.get("feature_count") or 0) == 37
     assert int(((observation_contract.get("feature_group_counts") or {}).get("technical") or 0)) == 21
@@ -2179,6 +2181,7 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
     assert dict(out.get("expected_switches") or {}) == {
         "enable_fundamental": False,
         "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": False,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_market_env_probe_features": False,
@@ -2187,6 +2190,7 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
     assert dict(out.get("requested_switches") or {}) == {
         "enable_fundamental": False,
         "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": False,
         "enable_cyq_features": True,
         "enable_market_env_features": True,
         "enable_market_env_probe_features": False,
@@ -2238,6 +2242,7 @@ def test_resolve_observation_profile_marks_explicit_flag_override() -> None:
     assert dict(out.get("requested_switches") or {}) == {
         "enable_fundamental": True,
         "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": False,
         "enable_cyq_features": True,
         "enable_market_env_features": False,
         "enable_market_env_probe_features": False,
@@ -4947,7 +4952,7 @@ def test_summarize_training_evidence_surfaces_d1_observation_context(tmp_path: P
                 "symbols": {
                     "000001.SZ": {
                         "action_name": "buy",
-                        "observation_builder_id": "stable_trading_env_v5",
+                        "observation_builder_id": "stable_trading_env_v6",
                         "observation_schema_version": "d1_observation_v2",
                         "feature_set_id": "d1_observation_v2__tech21__fund0__sector7__cyq4__market6__portfolio5",
                     }
@@ -5018,7 +5023,7 @@ def test_summarize_training_evidence_surfaces_d1_observation_context(tmp_path: P
     assert bool(out.get("registry_write_gate_allowed")) is False
     assert str(out.get("registry_write_gate_reason") or "") == "compare_summary_not_ready"
     assert "训练对比摘要未就绪" in str(out.get("registry_write_gate_summary_line") or "")
-    assert str(out.get("shadow_observation_builder_id") or "") == "stable_trading_env_v5"
+    assert str(out.get("shadow_observation_builder_id") or "") == "stable_trading_env_v6"
     assert bool(out.get("bucket_action_usage_found")) is True
     assert int(out.get("bucket_configured_count") or 0) == 5
     assert int(out.get("bucket_distinct_bucket_count") or 0) == 2
@@ -5119,7 +5124,7 @@ def test_summarize_training_evidence_surfaces_suspend_exemption_and_resolution_s
                 "symbols": {
                     "600673.SH": {
                         "action_name": "hold",
-                        "observation_builder_id": "stable_trading_env_v5",
+                        "observation_builder_id": "stable_trading_env_v6",
                         "observation_schema_version": "d1_observation_v2",
                         "feature_set_id": "d1_observation_v2__tech21__fund0__sector7__cyq4__market6__portfolio5",
                     }

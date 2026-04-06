@@ -19,6 +19,11 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE,
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR,
 )
+from share.contracts.sector_moneyflow_feature_contracts import (
+    SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES,
+    SECTOR_WEAK_MONEYFLOW_RATE_FEATURE_NAMES,
+    SECTOR_WEAK_MONEYFLOW_STRENGTH_FEATURE_NAMES,
+)
 from zservices.market_env.model_feature_contract import get_market_env_probe_feature_names
 
 TRADING_ENV_OBSERVATION_SCHEMA_VERSION = RL_OBSERVATION_SCHEMA_VERSION_FORMAL
@@ -28,13 +33,16 @@ def resolve_trading_env_schema_version(
     *,
     enable_stock_behavior_features: bool = False,
     enable_market_env_probe_features: bool = False,
+    enable_sector_weak_moneyflow_features: bool = False,
 ) -> str:
     if bool(enable_market_env_probe_features) and bool(enable_stock_behavior_features):
         return str(RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4)
     if bool(enable_market_env_probe_features):
         return str(RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE)
     if bool(enable_stock_behavior_features):
-        return str(RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR)
+        if bool(enable_sector_weak_moneyflow_features):
+            return str(RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR)
+        return str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
     return str(RL_OBSERVATION_SCHEMA_VERSION_BASE)
 TECHNICAL_FEATURE_NAMES: tuple[str, ...] = (
     "open",
@@ -59,22 +67,40 @@ TECHNICAL_FEATURE_NAMES: tuple[str, ...] = (
     "volume_ma5",
     "volume_ma10",
 )
-D1_SECTOR_FEATURE_NAMES: tuple[str, ...] = (
+D1_SECTOR_FEATURE_NAMES_LEGACY: tuple[str, ...] = (
     "sector_pct_change",
     "sector_turnover_rate",
     "sector_count",
     "industry_net_amount",
-    "industry_net_amount_rate",
+    SECTOR_WEAK_MONEYFLOW_RATE_FEATURE_NAMES[0],
     "concept_net_amount",
-    "concept_net_amount_rate",
+    SECTOR_WEAK_MONEYFLOW_RATE_FEATURE_NAMES[1],
     "sector_heat_level_code",
     "sector_heat_strength",
     "sector_heat_persistence",
     "sector_breadth_ratio",
     "sector_concentration_hhi",
-    "industry_moneyflow_strength",
-    "concept_moneyflow_strength",
+    *SECTOR_WEAK_MONEYFLOW_STRENGTH_FEATURE_NAMES,
 )
+D1_SECTOR_FEATURE_NAMES: tuple[str, ...] = (
+    "sector_pct_change",
+    "sector_turnover_rate",
+    "sector_count",
+    "industry_net_amount",
+    "concept_net_amount",
+    *SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES,
+    "sector_heat_level_code",
+    "sector_heat_strength",
+    "sector_heat_persistence",
+    "sector_breadth_ratio",
+    "sector_concentration_hhi",
+)
+
+
+def resolve_d1_sector_feature_names(*, enable_sector_weak_moneyflow_features: bool = False) -> tuple[str, ...]:
+    if bool(enable_sector_weak_moneyflow_features):
+        return D1_SECTOR_FEATURE_NAMES_LEGACY
+    return D1_SECTOR_FEATURE_NAMES
 D1_CYQ_FEATURE_NAMES: tuple[str, ...] = (
     "cyq_winner_rate",
     "cyq_cost_50pct",
@@ -149,12 +175,19 @@ def build_trading_env_feature_names(
     enable_market_env_features: bool = False,
     enable_market_env_probe_features: bool = False,
     enable_stock_behavior_features: bool = False,
+    enable_sector_weak_moneyflow_features: bool = False,
 ) -> list[str]:
     feature_names = list(TECHNICAL_FEATURE_NAMES)
     if fundamental_features:
         feature_names.extend(list(fundamental_features))
     if enable_sector_features:
-        feature_names.extend(list(D1_SECTOR_FEATURE_NAMES))
+        feature_names.extend(
+            list(
+                resolve_d1_sector_feature_names(
+                    enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features
+                )
+            )
+        )
     if enable_cyq_features:
         feature_names.extend(list(D1_CYQ_FEATURE_NAMES))
     if enable_market_env_features:
@@ -175,13 +208,19 @@ def build_trading_env_feature_set_id(
     enable_market_env_features: bool = False,
     enable_market_env_probe_features: bool = False,
     enable_stock_behavior_features: bool = False,
+    enable_sector_weak_moneyflow_features: bool = False,
 ) -> str:
     schema_version = resolve_trading_env_schema_version(
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         enable_market_env_probe_features=bool(enable_market_env_probe_features),
+        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
     )
     fundamental_count = len(list(fundamental_features or []))
-    sector_count = len(D1_SECTOR_FEATURE_NAMES) if enable_sector_features else 0
+    sector_count = (
+        len(resolve_d1_sector_feature_names(enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features))
+        if enable_sector_features
+        else 0
+    )
     cyq_count = len(D1_CYQ_FEATURE_NAMES) if enable_cyq_features else 0
     market_env_count = len(D1_MARKET_ENV_FEATURE_NAMES) if enable_market_env_features else 0
     stock_behavior_count = len(D1_STOCK_BEHAVIOR_FEATURE_NAMES) if enable_stock_behavior_features else 0
@@ -215,6 +254,7 @@ def build_trading_env_observation_contract(
     enable_market_env_features: bool = False,
     enable_market_env_probe_features: bool = False,
     enable_stock_behavior_features: bool = False,
+    enable_sector_weak_moneyflow_features: bool = False,
 ) -> dict[str, Any]:
     feature_names = build_trading_env_feature_names(
         fundamental_features=fundamental_features,
@@ -223,11 +263,15 @@ def build_trading_env_observation_contract(
         enable_market_env_features=enable_market_env_features,
         enable_market_env_probe_features=enable_market_env_probe_features,
         enable_stock_behavior_features=enable_stock_behavior_features,
+        enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
+    )
+    sector_feature_names = resolve_d1_sector_feature_names(
+        enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features
     )
     groups = {
         "technical": list(TECHNICAL_FEATURE_NAMES),
         "fundamental": list(fundamental_features or []),
-        "sector": list(D1_SECTOR_FEATURE_NAMES) if enable_sector_features else [],
+        "sector": list(sector_feature_names) if enable_sector_features else [],
         "cyq": list(D1_CYQ_FEATURE_NAMES) if enable_cyq_features else [],
         "market_env": list(D1_MARKET_ENV_FEATURE_NAMES) if enable_market_env_features else [],
         "stock_behavior": list(D1_STOCK_BEHAVIOR_FEATURE_NAMES) if enable_stock_behavior_features else [],
@@ -240,6 +284,7 @@ def build_trading_env_observation_contract(
             resolve_trading_env_schema_version(
                 enable_stock_behavior_features=bool(enable_stock_behavior_features),
                 enable_market_env_probe_features=bool(enable_market_env_probe_features),
+                enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
             )
         ),
         "feature_set_id": build_trading_env_feature_set_id(
@@ -249,12 +294,14 @@ def build_trading_env_observation_contract(
             enable_market_env_features=enable_market_env_features,
             enable_market_env_probe_features=enable_market_env_probe_features,
             enable_stock_behavior_features=enable_stock_behavior_features,
+            enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
         ),
         "feature_names": list(feature_names),
         "feature_count": int(len(feature_names)),
         "feature_groups": groups,
         "feature_group_counts": {k: int(len(v)) for k, v in groups.items()},
         "enable_sector_features": bool(enable_sector_features),
+        "enable_sector_weak_moneyflow_features": bool(enable_sector_weak_moneyflow_features),
         "enable_cyq_features": bool(enable_cyq_features),
         "enable_market_env_features": bool(enable_market_env_features),
         "enable_stock_behavior_features": bool(enable_stock_behavior_features),

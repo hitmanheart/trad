@@ -952,9 +952,10 @@ def _try_attach_sector_features_best_effort(
             "sector_turnover_rate",
             "sector_count",
             "industry_net_amount",
-            "industry_net_amount_rate",
+            "industry_flow_balance_ratio",
+            "industry_net_amount_per_company",
             "concept_net_amount",
-            "concept_net_amount_rate",
+            "concept_flow_balance_ratio",
         )
         raw_columns = getattr(df, "columns", None)
         columns = tuple(raw_columns) if raw_columns is not None else tuple()

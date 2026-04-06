@@ -8,10 +8,15 @@ from __future__ import annotations
 
 import pandas as pd
 
+from share.contracts.sector_moneyflow_feature_contracts import (
+    SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES,
+    SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES,
+)
 from share.utils.stock_selection_features_v2 import (
     build_stock_selection_features_v2,
     build_stock_selection_features_v3,
     build_stock_selection_features_v5,
+    build_stock_selection_features_v6,
 )
 
 
@@ -179,3 +184,26 @@ def test_build_stock_selection_features_v5_emits_market_behavior_and_risk_featur
         "crash_tail_ratio_20d",
     ]:
         assert k in out
+
+
+def test_build_stock_selection_features_v6_excludes_history_only_sector_moneyflow_fields() -> None:
+    df = _mk_df()
+    out = build_stock_selection_features_v6(
+        ohlcv_df=df,
+        as_of_date="2025-03-20",
+        industry_net_amount=12.0,
+        industry_flow_balance_ratio=0.4,
+        industry_net_amount_per_company=0.2,
+        concept_net_amount=8.0,
+        concept_flow_balance_ratio=0.3,
+        sector_heat_level_code=1.0,
+        sector_heat_strength=0.7,
+        sector_heat_persistence=0.6,
+        sector_breadth_ratio=0.55,
+        sector_concentration_hhi=0.2,
+    )
+    assert isinstance(out, dict)
+    for name in SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES:
+        assert name in out
+    for name in SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES:
+        assert name not in out

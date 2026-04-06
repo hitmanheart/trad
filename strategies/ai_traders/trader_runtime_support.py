@@ -302,12 +302,20 @@ def build_technical_feature_snapshot(
             out["sector_count"] = int(_seat_safe_float(last_row.get("sector_count"), 0.0))
         if "industry_net_amount" in df.columns:
             out["industry_net_amount"] = float(_seat_safe_float(last_row.get("industry_net_amount"), 0.0))
-        if "industry_net_amount_rate" in df.columns:
-            out["industry_net_amount_rate"] = float(_seat_safe_float(last_row.get("industry_net_amount_rate"), 0.0))
+        if "industry_flow_balance_ratio" in df.columns:
+            out["industry_flow_balance_ratio"] = float(
+                _seat_safe_float(last_row.get("industry_flow_balance_ratio"), 0.0)
+            )
+        if "industry_net_amount_per_company" in df.columns:
+            out["industry_net_amount_per_company"] = float(
+                _seat_safe_float(last_row.get("industry_net_amount_per_company"), 0.0)
+            )
         if "concept_net_amount" in df.columns:
             out["concept_net_amount"] = float(_seat_safe_float(last_row.get("concept_net_amount"), 0.0))
-        if "concept_net_amount_rate" in df.columns:
-            out["concept_net_amount_rate"] = float(_seat_safe_float(last_row.get("concept_net_amount_rate"), 0.0))
+        if "concept_flow_balance_ratio" in df.columns:
+            out["concept_flow_balance_ratio"] = float(
+                _seat_safe_float(last_row.get("concept_flow_balance_ratio"), 0.0)
+            )
         if "cyq_winner_rate" in df.columns:
             out["cyq_winner_rate"] = float(_seat_safe_float(last_row.get("cyq_winner_rate"), 0.0))
         if "cyq_cost_50pct" in df.columns:

@@ -48,12 +48,12 @@ from strategies.ai_traders.trader_stable_observation import (
     D1_CYQ_FEATURE_NAMES,
     D1_MARKET_ENV_FEATURE_NAMES,
     D1_MARKET_ENV_PROBE_FEATURE_NAMES,
-    D1_SECTOR_FEATURE_NAMES,
     D1_STOCK_BEHAVIOR_FEATURE_NAMES,
     FUNDAMENTAL_FEATURE_NAMES,
     PORTFOLIO_FEATURE_NAMES,
     TECHNICAL_FEATURE_NAMES,
     TRADING_ENV_OBSERVATION_SCHEMA_VERSION,
+    resolve_d1_sector_feature_names,
     build_market_env_observation_features,
     build_portfolio_observation_features,
     build_trading_env_feature_names,
@@ -104,6 +104,7 @@ class TradingEnv(gym.Env if gym is not None else object):
         enable_fundamental: bool = False,
         # A5: sector features（同花顺板块；由上游预先合并到 data DataFrame，不在 Env 内隐式读盘/下载）
         enable_sector_features: bool = False,
+        enable_sector_weak_moneyflow_features: bool = False,
         # D1: cyq features（筹码特征；由上游预先合并到 data DataFrame，不在 Env 内隐式读盘/下载）
         enable_cyq_features: bool = False,
         # D1: market env features（大盘事实型状态编码；由上游预先合并到 data DataFrame，不在 Env 内隐式读盘/下载）
@@ -158,6 +159,7 @@ class TradingEnv(gym.Env if gym is not None else object):
         self.enable_fundamental = enable_fundamental
         # 板块特征（可选启用）：默认关闭以保持向后兼容；训练/选股链路可显式开启。
         self.enable_sector_features = bool(enable_sector_features)
+        self.enable_sector_weak_moneyflow_features = bool(enable_sector_weak_moneyflow_features)
         self.enable_cyq_features = bool(enable_cyq_features)
         self.enable_market_env_features = bool(enable_market_env_features)
         self.enable_market_env_probe_features = bool(enable_market_env_probe_features)
@@ -234,7 +236,11 @@ class TradingEnv(gym.Env if gym is not None else object):
         # 板块特征（可选，best-effort）：缺列时创建 NaN 列避免后续访问报错
         self.sector_features: list[str] = []
         if self.enable_sector_features:
-            self.sector_features = list(D1_SECTOR_FEATURE_NAMES)
+            self.sector_features = list(
+                resolve_d1_sector_feature_names(
+                    enable_sector_weak_moneyflow_features=self.enable_sector_weak_moneyflow_features
+                )
+            )
             for col in self.sector_features:
                 if col not in self.data.columns:
                     self.data[col] = float("nan")
@@ -276,6 +282,7 @@ class TradingEnv(gym.Env if gym is not None else object):
         self.feature_names = build_trading_env_feature_names(
             fundamental_features=self.fundamental_features,
             enable_sector_features=self.enable_sector_features,
+            enable_sector_weak_moneyflow_features=self.enable_sector_weak_moneyflow_features,
             enable_cyq_features=self.enable_cyq_features,
             enable_market_env_features=self.enable_market_env_features,
             enable_market_env_probe_features=self.enable_market_env_probe_features,

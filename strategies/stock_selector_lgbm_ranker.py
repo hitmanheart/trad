@@ -16,6 +16,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
+from share.contracts.sector_moneyflow_feature_contracts import (
+    SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES,
+    SECTOR_WEAK_MONEYFLOW_LEGACY_FEATURE_NAMES,
+)
 _V3_MARKER_FEATURES = {
     "pe_ttm",
     "pb",
@@ -49,16 +54,13 @@ _V5_MARKER_FEATURES = {
     "mae_5d",
     "profit_loss_asymmetry_5d",
     "industry_net_amount",
-    "industry_net_amount_rate",
     "concept_net_amount",
-    "concept_net_amount_rate",
     "sector_heat_level_code",
     "sector_heat_strength",
     "sector_heat_persistence",
     "sector_breadth_ratio",
     "sector_concentration_hhi",
-    "industry_moneyflow_strength",
-    "concept_moneyflow_strength",
+    *SECTOR_WEAK_MONEYFLOW_LEGACY_FEATURE_NAMES,
     "market_environment_code",
     "market_env_confidence",
     "market_risk_level_code",
@@ -74,6 +76,9 @@ _V5_MARKER_FEATURES = {
     "return_skew_20d",
     "crash_tail_ratio_20d",
 }
+_V6_MARKER_FEATURES = {
+    *SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES,
+}
 
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 from share.utils.stock_selection_features_v2 import (
@@ -81,6 +86,7 @@ from share.utils.stock_selection_features_v2 import (
     build_stock_selection_features_v3,
     build_stock_selection_features_v4,
     build_stock_selection_features_v5,
+    build_stock_selection_features_v6,
 )
 from share.utils.stock_selection_supervised_features import parse_date_ymd
 
@@ -93,6 +99,7 @@ def _resolve_feature_set_version_from_payload(payload: dict[str, Any]) -> tuple[
             "stock_selection_features_v3",
             "stock_selection_features_v4",
             "stock_selection_features_v5",
+            "stock_selection_features_v6_sector_top3",
         }:
             return explicit, "payload_explicit"
         return None, f"unsupported_feature_set_version:{explicit}"
@@ -104,6 +111,8 @@ def _resolve_feature_set_version_from_payload(payload: dict[str, Any]) -> tuple[
     }
     if not cols:
         return None, "missing_feature_set_version_and_feature_cols"
+    if cols & _V6_MARKER_FEATURES:
+        return "stock_selection_features_v6_sector_top3", "inferred_from_v6_marker_cols"
     if cols & _V5_MARKER_FEATURES:
         return "stock_selection_features_v5", "inferred_from_v5_marker_cols"
     if cols & _V4_MARKER_FEATURES:
@@ -214,6 +223,9 @@ def score_candidates_with_lgbm_ranker(
         "feature_cols": list(payload.get("feature_cols") or []),
         "trader_type": str(trader_type or ""),
     }
+    feature_set_lifecycle = get_stock_selection_feature_set_lifecycle(feature_set_version)
+    diag["feature_set_lifecycle"] = str(feature_set_lifecycle.get("lifecycle") or "unknown")
+    diag["feature_set_history_only"] = bool(feature_set_lifecycle.get("history_only"))
 
     if data_manager is None or not callable(getattr(data_manager, "get_stock_data", None)):
         return [], {"status": "error", "reason": "data_manager_unavailable", **diag}
@@ -240,7 +252,12 @@ def score_candidates_with_lgbm_ranker(
     # A5: sector（同花顺板块；默认启用 best-effort，不依赖“开关”被记住）
     sector_provider = None
     sector_diag = {"sector_count_nonzero": 0, "sector_pct_nonnull": 0, "sector_turnover_nonnull": 0}
-    if feature_set_version in {"stock_selection_features_v3", "stock_selection_features_v4", "stock_selection_features_v5"}:
+    if feature_set_version in {
+        "stock_selection_features_v3",
+        "stock_selection_features_v4",
+        "stock_selection_features_v5",
+        "stock_selection_features_v6_sector_top3",
+    }:
         try:
             from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
             from zservices.sector.sector_feature_provider import SectorFeatureProvider
@@ -248,7 +265,7 @@ def score_candidates_with_lgbm_ranker(
             udm = get_local_unified_data_manager()
             sector_provider = SectorFeatureProvider(udm)
             sector_provider.warmup_day(as_of_date)
-            if feature_set_version == "stock_selection_features_v5":
+            if feature_set_version in {"stock_selection_features_v5", "stock_selection_features_v6_sector_top3"}:
                 summary = sector_provider.build_global_sector_summary_feature_frame(
                     start_date=as_of_yyyymmdd,
                     end_date=as_of_yyyymmdd,
@@ -282,7 +299,12 @@ def score_candidates_with_lgbm_ranker(
         days = sorted(set(days))
         return days[-int(n) :] if days else []
 
-    if feature_set_version in {"stock_selection_features_v3", "stock_selection_features_v4", "stock_selection_features_v5"}:
+    if feature_set_version in {
+        "stock_selection_features_v3",
+        "stock_selection_features_v4",
+        "stock_selection_features_v5",
+        "stock_selection_features_v6_sector_top3",
+    }:
         # Fundamental snapshot (daily_basic)
         fpath = Path("trad_data") / "unified" / "raw" / "stock" / "fundamental" / "daily" / f"{as_of_yyyymmdd}_fundamental.csv"
         df_f = _try_load_csv(
@@ -342,7 +364,11 @@ def score_candidates_with_lgbm_ranker(
                 margin_buy_by_day[str(ymd)] = {str(k): float(v) for k, v in (mb_map or {}).items() if str(k).strip()}
 
     fina_pit_map: dict[str, dict[str, Any]] = {}
-    if feature_set_version in {"stock_selection_features_v4", "stock_selection_features_v5"}:
+    if feature_set_version in {
+        "stock_selection_features_v4",
+        "stock_selection_features_v5",
+        "stock_selection_features_v6_sector_top3",
+    }:
         try:
             from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot
 
@@ -354,7 +380,7 @@ def score_candidates_with_lgbm_ranker(
         except Exception:
             fina_pit_map = {}
 
-    if feature_set_version == "stock_selection_features_v5":
+    if feature_set_version in {"stock_selection_features_v5", "stock_selection_features_v6_sector_top3"}:
         try:
             from zservices.market_env.daily_facts_runtime import load_active_market_env_daily_fact
 
@@ -389,7 +415,64 @@ def score_candidates_with_lgbm_ranker(
         if raw is None or getattr(raw, "empty", True):
             drop_reasons["missing_data"] = drop_reasons.get("missing_data", 0) + 1
             continue
-        if feature_set_version == "stock_selection_features_v5":
+        if feature_set_version == "stock_selection_features_v6_sector_top3":
+            fr = fund_map.get(str(sym))
+            ind_str = normalize_industry_name(industry_map.get(str(sym)))
+            ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
+            mr = margin_today.get(str(sym)) or {}
+            mb_hist: list[float] = []
+            for ymd in sorted(margin_buy_by_day.keys()):
+                mb_hist.append(float(margin_buy_by_day.get(str(ymd), {}).get(str(sym), float("nan"))))
+
+            sf = None
+            if sector_provider is not None:
+                try:
+                    sf = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_date)
+                except Exception:
+                    sf = None
+            if sf is not None:
+                if int(sf.sector_count) > 0:
+                    sector_diag["sector_count_nonzero"] += 1
+                if sf.sector_pct_change is not None:
+                    sector_diag["sector_pct_nonnull"] += 1
+                if sf.sector_turnover_rate is not None:
+                    sector_diag["sector_turnover_nonnull"] += 1
+            stock_behavior_row = {}
+            if stock_behavior_provider is not None:
+                try:
+                    stock_behavior_row = stock_behavior_provider.get_stock_behavior_features(
+                        symbol=str(sym),
+                        trade_date=as_of_date,
+                    ).__dict__
+                except Exception:
+                    stock_behavior_row = {}
+
+            feats = build_stock_selection_features_v6(
+                ohlcv_df=raw,
+                as_of_date=as_of_date,
+                fundamental_row=fr,
+                industry_code=ind_code,
+                margin_balance=float(mr.get("margin_balance")) if mr else None,
+                circ_mv=float((fr or {}).get("circ_mv")) if fr else None,
+                margin_buy_hist=mb_hist if mb_hist else None,
+                fina_indicator_row=fina_pit_map.get(str(sym)),
+                sector_pct_change=(sf.sector_pct_change if sf is not None else None),
+                sector_turnover_rate=(sf.sector_turnover_rate if sf is not None else None),
+                sector_count=(sf.sector_count if sf is not None else None),
+                industry_net_amount=(sf.industry_net_amount if sf is not None else None),
+                industry_flow_balance_ratio=(sf.industry_flow_balance_ratio if sf is not None else None),
+                industry_net_amount_per_company=(sf.industry_net_amount_per_company if sf is not None else None),
+                concept_net_amount=(sf.concept_net_amount if sf is not None else None),
+                concept_flow_balance_ratio=(sf.concept_flow_balance_ratio if sf is not None else None),
+                sector_heat_level_code=sector_summary_row.get("sector_heat_level_code"),
+                sector_heat_strength=sector_summary_row.get("sector_heat_strength"),
+                sector_heat_persistence=sector_summary_row.get("sector_heat_persistence"),
+                sector_breadth_ratio=sector_summary_row.get("sector_breadth_ratio"),
+                sector_concentration_hhi=sector_summary_row.get("sector_concentration_hhi"),
+                market_env_row=market_env_row,
+                stock_behavior_row=stock_behavior_row,
+            )
+        elif feature_set_version == "stock_selection_features_v5":
             fr = fund_map.get(str(sym))
             ind_str = normalize_industry_name(industry_map.get(str(sym)))
             ind_code = industry_code_map.get(str(ind_str)) if str(ind_str).strip() else None
@@ -622,7 +705,7 @@ def score_candidates_with_lgbm_ranker(
 
     diag["status"] = "success"
     diag["sector_features"] = dict(sector_diag)
-    if feature_set_version == "stock_selection_features_v5":
+    if feature_set_version in {"stock_selection_features_v5", "stock_selection_features_v6_sector_top3"}:
         diag["market_env_row"] = dict(market_env_row or {})
     diag["drop_reasons"] = drop_reasons
     diag["dropped_count"] = int(sum(drop_reasons.values()))

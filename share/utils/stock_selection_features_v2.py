@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from share.contracts.sector_moneyflow_feature_contracts import SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES
 from share.utils.stock_selection_supervised_features import normalise_ohlcv_df
 
 
@@ -317,8 +318,12 @@ def build_stock_selection_features_v5(
     fina_indicator_row: dict[str, Any] | None = None,
     industry_net_amount: float | None = None,
     industry_net_amount_rate: float | None = None,
+    industry_flow_balance_ratio: float | None = None,
+    industry_net_amount_per_company: float | None = None,
     concept_net_amount: float | None = None,
     concept_net_amount_rate: float | None = None,
+    concept_flow_balance_ratio: float | None = None,
+    concept_net_amount_per_company: float | None = None,
     sector_heat_level_code: float | None = None,
     sector_heat_strength: float | None = None,
     sector_heat_persistence: float | None = None,
@@ -391,8 +396,12 @@ def build_stock_selection_features_v5(
 
     feats["industry_net_amount"] = _safe_float(industry_net_amount)
     feats["industry_net_amount_rate"] = _safe_float(industry_net_amount_rate)
+    feats["industry_flow_balance_ratio"] = _safe_float(industry_flow_balance_ratio)
+    feats["industry_net_amount_per_company"] = _safe_float(industry_net_amount_per_company)
     feats["concept_net_amount"] = _safe_float(concept_net_amount)
     feats["concept_net_amount_rate"] = _safe_float(concept_net_amount_rate)
+    feats["concept_flow_balance_ratio"] = _safe_float(concept_flow_balance_ratio)
+    feats["concept_net_amount_per_company"] = _safe_float(concept_net_amount_per_company)
     feats["sector_heat_level_code"] = _safe_float(sector_heat_level_code)
     feats["sector_heat_strength"] = _safe_float(sector_heat_strength)
     feats["sector_heat_persistence"] = _safe_float(sector_heat_persistence)
@@ -420,9 +429,70 @@ def build_stock_selection_features_v5(
     return feats
 
 
+def build_stock_selection_features_v6(
+    *,
+    ohlcv_df: pd.DataFrame,
+    as_of_date: str,
+    fundamental_row: dict[str, Any] | None = None,
+    industry_code: int | float | None = None,
+    margin_balance: float | None = None,
+    circ_mv: float | None = None,
+    margin_buy_hist: list[float] | None = None,
+    sector_code: int | float | None = None,
+    sector_pct_change: float | None = None,
+    sector_turnover_rate: float | None = None,
+    sector_count: int | float | None = None,
+    fina_indicator_row: dict[str, Any] | None = None,
+    industry_net_amount: float | None = None,
+    industry_flow_balance_ratio: float | None = None,
+    industry_net_amount_per_company: float | None = None,
+    concept_net_amount: float | None = None,
+    concept_flow_balance_ratio: float | None = None,
+    sector_heat_level_code: float | None = None,
+    sector_heat_strength: float | None = None,
+    sector_heat_persistence: float | None = None,
+    sector_breadth_ratio: float | None = None,
+    sector_concentration_hhi: float | None = None,
+    market_env_row: dict[str, Any] | None = None,
+    stock_behavior_row: dict[str, Any] | None = None,
+) -> dict[str, float] | None:
+    feats = build_stock_selection_features_v5(
+        ohlcv_df=ohlcv_df,
+        as_of_date=as_of_date,
+        fundamental_row=fundamental_row,
+        industry_code=industry_code,
+        margin_balance=margin_balance,
+        circ_mv=circ_mv,
+        margin_buy_hist=margin_buy_hist,
+        sector_code=sector_code,
+        sector_pct_change=sector_pct_change,
+        sector_turnover_rate=sector_turnover_rate,
+        sector_count=sector_count,
+        fina_indicator_row=fina_indicator_row,
+        industry_net_amount=industry_net_amount,
+        industry_flow_balance_ratio=industry_flow_balance_ratio,
+        industry_net_amount_per_company=industry_net_amount_per_company,
+        concept_net_amount=concept_net_amount,
+        concept_flow_balance_ratio=concept_flow_balance_ratio,
+        sector_heat_level_code=sector_heat_level_code,
+        sector_heat_strength=sector_heat_strength,
+        sector_heat_persistence=sector_heat_persistence,
+        sector_breadth_ratio=sector_breadth_ratio,
+        sector_concentration_hhi=sector_concentration_hhi,
+        market_env_row=market_env_row,
+        stock_behavior_row=stock_behavior_row,
+    )
+    if feats is None:
+        return None
+    for key in SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES:
+        feats.pop(key, None)
+    return feats
+
+
 __all__ = [
     "build_stock_selection_features_v2",
     "build_stock_selection_features_v3",
     "build_stock_selection_features_v4",
     "build_stock_selection_features_v5",
+    "build_stock_selection_features_v6",
 ]

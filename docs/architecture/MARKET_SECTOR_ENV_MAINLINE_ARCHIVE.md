@@ -3,7 +3,7 @@
 # 文件职责：归档 Market / Sector 环境输入增强主线的长期统一方案、阶段收口结论、关键边界与冻结项，避免后续市场环境与板块能力再次脑裂。
 
 创建日期：2026-03-18
-状态：🟩 主链已收口（Phase 0 / A / B / D 已完成；Phase C 已完成 `C1 / C6` 的第一轮正式落地，`C1.5~C5` 统一转入冻结观察区；Phase E 已完成 `E1 / E3`，并补了周度串行工作流、`sector_env latest` 留痕，以及 `market_env` 正式主链收口为“单一 active 模型”。注意：当前正式 observation 已统一为 `d1_observation_v5`，市场/板块 facts 是其中一部分输入，不再停留在旧 `v4` 口径；`E2 / E4` 默认冻结，不应误读为“当前仍有高必要主线待开发”）
+状态：🟩 主链已收口（Phase 0 / A / B / D 已完成；Phase C 已完成 `C1 / C6` 的第一轮正式落地，`C1.5~C5` 统一转入冻结观察区；Phase E 已完成 `E1 / E3`，并补了周度串行工作流、`sector_env latest` 留痕，以及 `market_env` 正式主链收口为“单一 active 模型”。注意：文内若提到“当前正式 observation = d1_observation_v5”，仅代表当时阶段语境；自 `2026-04-07` 起，当前正式 observation 已升级为 `d1_observation_v8_sector10`，市场/板块 facts 仍是其中一部分输入；`E2 / E4` 默认冻结，不应误读为“当前仍有高必要主线待开发”）
 
 约束（最高优先级：`DESIGN.md`）：
 - 本文档只解决“如何给 trader 的 RL 提供更好的市场环境 / 板块环境事实输入”，不恢复任何市场环境买卖指引主链。
@@ -203,8 +203,9 @@
 - 当前正式 observation 基线不是 `v1`
   - 这份文档当时记录的正式 `observation_schema_version` 基线是 `d1_observation_v3`
   - 按当前统一版本治理，历史基础版本是 `d1_observation_v4`
-  - 当前正式主线已经升级为 `d1_observation_v5`
-  - 人话：市场/板块 facts 没有被拿掉，而是被正式并进了 `v5` 这条当前主线
+  - 这份文档对应阶段里，正式主线曾升级到 `d1_observation_v5`
+  - 但按当前统一版本治理，正式主线已进一步升级为 `d1_observation_v8_sector10`
+  - 人话：市场/板块 facts 没有被拿掉，而是先并进 `v5`，之后又在 `v8_sector10` 里保留成熟板块事实、移除 4 个失真弱字段
   - 已确认落点：
     - `strategies/ai_traders/trader_stable_observation.py`
     - `config/training_schedule.json`
@@ -212,7 +213,7 @@
 - 对后续实施的影响
   - 如果后续只是替换 MarketEnv 内部模型、但 trader / RL observation 字段不变，可以不升级 observation 大版本；
   - 本轮新增 `sector summary facts` 后，历史上曾把正式 observation 从 `d1_observation_v2` 升到 `d1_observation_v3`
-  - 按当前统一口径，这条能力已被吸收进 `d1_observation_v5` 正式主线
+  - 按当前统一口径，这条能力已先吸收进 `d1_observation_v5`，后续又继续收口进 `d1_observation_v8_sector10` 正式主线
   - 后续只有当 trader / RL 的正式 observation 字段清单或结构再次发生变化时，才继续升级下一版。
 
 ### 5.2 当前 MarketEnv 的真实问题
