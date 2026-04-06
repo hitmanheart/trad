@@ -324,18 +324,44 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
 - 只读复用现有 SSOT（强约束）
   - 新增产物只能读取现有正式 SSOT，禁止自己再算一套 `offline_eval / promotion_evidence / market_env`。
+  - `review_case_pack.market_plan_summary.market_env` 只允许保存“计划生成当时”的历史市场环境快照，禁止用后验治理结果回写覆盖。
+  - `review_case_pack.governance_summary` 允许追加“当前治理市场环境摘要”这类只读后验事实，用来补充说明当前正式 profile、当前验证指标与治理结论；该摘要不得改写历史计划事实，不得反向改变交易计划或训练主链。
   - `runtime_data/market_env_daily_facts_last.json` 是 pointer 文件；真实逐日明细必须从 `files_by_index_symbol.*.path` 解引用到 CSV。
   - `runtime_data/market_env_validation_last.json`（+ history）允许作为 MarketEnv 验证闭环 SSOT：只读复用 `market_env_daily_facts` 与本地指数日线，回答“长期 K 线语义一致率 / 转折点捕获率 / 未来 5/10/20 日收益回撤分层 / 多指数分歧率”；禁止直接改写训练、计划或自动回滚行为。
   - `market_env_validation` 的低置信度治理必须贴近当前 5 类聚类真实概率分布：
     - 当前默认 `low_confidence_threshold=0.35`
     - 禁止继续沿用会把几乎全部样本判成低置信度的固定阈值
     - 报告需补 `confidence_summary`（人话：把握度分布摘要），避免只看单阈值比例误判模型质量
-  - `runtime_data/market_env_daily_facts/*.csv` 已允许附带 MarketEnv 模型真实 profile 特征列；当前代码默认候选 profile 为 `index_core_v4` 共 `19` 维，但运行时 latest model 仍可能按治理结果保留 `index_core_v2`；`P0` 必须优先复用这些列，并写出：
+    - 报告顶层与按指数摘要必须同时提供：
+      - `low_confidence.rate` / `summary.low_confidence_rate_mean`
+      - `low_confidence.harmful_rate` / `summary.low_confidence_harmful_rate_mean`
+      - `low_confidence.turn_overlap_rate` / `summary.low_confidence_turn_overlap_rate_mean`
+      - `low_confidence.proxy_mismatch_rate` / `summary.low_confidence_proxy_mismatch_rate_mean`
+    - 解释纪律：
+      - `low_confidence_rate_mean` 只能作为风险提示，不得单独作为 challenger 晋升否决主裁判
+      - 更应优先看 `harmful_rate`（人话：不在转折附近、还明显看错盘面时的低把握样本）
+  - `runtime_data/market_env_daily_facts/*.csv` 已允许附带 MarketEnv 模型真实 profile 特征列；自 `2026-04-07` 起，当前正式 active profile 为 `index_core_v5` 共 `16` 维；`P0` 必须优先复用这些列，并写出：
     - `feature_profile`
     - `feature_names`
     - `model_feature_count`
     - `scaler_source`
     - `feature_source_version`
+  - `index_core_v5` 为当前正式 active profile：
+    - 特征数：`16`
+    - 定义：`index_core_v2 + ma20_ma60_cross + drawdown_from_60d_high + rally_from_60d_low + rsi_5d_change`
+    - 转正依据：
+      - 输入卫生修复后，`V5` 的语义一致率 / 转折点捕获率优于 `V2`
+      - 低置信度治理升级后，`V5` 的校准后低置信度与过度自信率显著优于 `V2`
+    - 当前撤出字段的历史原因：
+      - `ma20_ma60_cross_recency`：与持续性/交叉方向语义重叠高，当前最像“重复表达”
+      - `ma20_ma60_persistence_days`：可能把趋势切得过碎，在当前聚类 + 标签映射口径下容易放大噪音
+      - `ma60_slope_20d`：业务上有价值，但现阶段更像“慢趋势斜率”与其他结构特征耦合过强，需要单独复核
+    - 重新启用条件：
+      - 输入卫生持续稳定：根因报告 `rows_with_nonfinite=0` 连续稳定
+      - 验证口径改进后仍显示有增益：语义一致率/低置信度/转折点捕获至少一项明确改善
+      - 训练语义改动：若未来 `label_mapping`、聚类骨架或验证代理规则发生版本升级，可重新纳入 challenger 对照
+    - 强约束：正式 latest pointer 必须与 `index_core_v5` 对齐；若未来再试新候选实验，必须写独立 daily facts pointer，并优先用 `market_env_validation --pointer-path ... --no-write` 做只读验证；禁止候选覆盖正式 latest pointer / validation last
+    - 复用机制（强约束）：当前正式训练链已经支持通过 `extra_metadata["model_feature_profile"]` 指定历史/候选 profile、通过 `extra_metadata["market_env_daily_facts_pointer_path"]` 指定独立 pointer；禁止为 profile 对照重做第二套训练框架
   - 长周期结构特征必须做稳健尺度治理：
     - `drawdown_from_60d_high` 可保留 `[-1, 0]` 自然边界
     - `rally_from_60d_low` 必须加上限裁剪，避免历史异常低点把特征放大到数百倍，污染聚类与验证解释
@@ -1258,6 +1284,9 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
     - MarketEnv 验证闭环摘要（facts-only）：
       - `results.market_env_validation`
       - `artifacts.market_env_validation_last`
+      - `summary` 当前除 `semantic_agreement_rate_mean / turn_capture_rate_mean / low_confidence_*` 外，还必须允许扩展 `calibrated_low_confidence_rate_mean / confidence_ece_proxy_mean / confidence_overconfidence_rate_mean / confidence_underconfidence_rate_mean`。
+      - `by_index_symbol.{symbol}.confidence_calibration` 当前允许输出 `target_definition / sample_count / ece_proxy / brier_proxy / calibrated_low_confidence_rate / overconfidence_rate / underconfidence_rate / bins[]`。
+      - 语义约束：这些字段只回答“分数有没有说真话、低置信度是不是被误伤”，不得反向改写训练置信度、交易计划或正式 latest pointer。
     - A4 对照摘要（facts-only）：
       - `results.team_arbitration_weight_policy_compare`
     - fix-RL-1 证据链摘要（facts-only）：

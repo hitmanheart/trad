@@ -54,6 +54,11 @@ def main() -> int:
         default=float(ValidationConfig().low_confidence_threshold),
     )
     parser.add_argument("--turn-tolerance-days", type=int, default=5)
+    parser.add_argument(
+        "--pointer-path",
+        default=None,
+        help="可选：读取指定 daily_facts pointer，适合候选 profile 只读验证。",
+    )
     parser.add_argument("--no-write", action="store_true", help="只在 stdout 输出，不写 latest/history。")
     args = parser.parse_args()
 
@@ -65,6 +70,7 @@ def main() -> int:
         index_symbols=args.index_symbols,
         write=not bool(args.no_write),
         config=config,
+        pointer_path=args.pointer_path,
     )
     print(json.dumps(_short(payload), ensure_ascii=False, indent=2))
     return 0

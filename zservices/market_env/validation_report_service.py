@@ -21,6 +21,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from zservices.market_env.daily_facts_runtime import _sanitize_index_daily_ohlcv_frame
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4,
@@ -46,6 +47,8 @@ _NEUTRAL_ENVS = {"neutral", "range_bound"}
 class ValidationConfig:
     future_horizons: tuple[int, ...] = (5, 10, 20)
     low_confidence_threshold: float = 0.35
+    calibration_bin_edges: tuple[float, ...] = (0.0, 0.2, 0.4, 0.6, 0.8, 1.000001)
+    calibration_gap_tolerance: float = 0.10
     turn_tolerance_days: int = 5
     trend_short_ma: int = 20
     trend_mid_ma: int = 60
@@ -200,14 +203,8 @@ def _load_index_daily_frame(symbol: str) -> pd.DataFrame:
     if not path.exists():
         raise FileNotFoundError(f"index_daily_not_found:{path}")
     frame = pd.read_csv(path)
-    if "date" not in frame.columns:
-        raise ValueError(f"index_daily_missing_date:{path}")
+    frame = _sanitize_index_daily_ohlcv_frame(frame, date_column="date")
     frame["trade_date"] = pd.to_datetime(frame["date"], errors="coerce").dt.normalize()
-    frame = frame.dropna(subset=["trade_date"]).drop_duplicates(subset=["trade_date"], keep="last")
-    frame = frame.sort_values("trade_date").reset_index(drop=True)
-    for col in ("open", "high", "low", "close", "volume"):
-        if col in frame.columns:
-            frame[col] = pd.to_numeric(frame[col], errors="coerce")
     return frame
 
 
@@ -491,19 +488,43 @@ def _summarize_low_confidence(
     count = int(mask.sum())
     sample_size = int(conf.notna().sum())
     mismatch_mask = frame["market_environment"] != frame["semantic_proxy_environment"]
-    turn_overlap = 0
-    if count > 0 and actual_turn_dates:
-        tolerance = pd.Timedelta(days=int(config.turn_tolerance_days))
-        for trade_date in pd.to_datetime(frame.loc[mask, "trade_date"], errors="coerce").dropna():
-            if any(abs(pd.Timestamp(trade_date).normalize() - turn_date) <= tolerance for turn_date in actual_turn_dates):
-                turn_overlap += 1
+    turn_overlap_mask = _build_turn_overlap_mask(
+        frame,
+        actual_turn_dates=actual_turn_dates,
+        config=config,
+    )
+    turn_overlap = int((mask & turn_overlap_mask).sum()) if count > 0 else 0
+    harmful_mask = mask & mismatch_mask & ~turn_overlap_mask
+    harmful_count = int(harmful_mask.sum())
     return {
         "threshold": float(config.low_confidence_threshold),
         "sample_count": count,
         "rate": float(count / sample_size) if sample_size > 0 else None,
         "proxy_mismatch_rate": float(mismatch_mask[mask].mean()) if count > 0 else None,
         "turn_overlap_rate": float(turn_overlap / count) if count > 0 else None,
+        "harmful_count": harmful_count,
+        "harmful_rate": float(harmful_count / sample_size) if sample_size > 0 else None,
+        "harmful_share_within_low_confidence": float(harmful_count / count) if count > 0 else None,
     }
+
+
+def _build_turn_overlap_mask(
+    frame: pd.DataFrame,
+    *,
+    actual_turn_dates: list[pd.Timestamp],
+    config: ValidationConfig,
+) -> pd.Series:
+    turn_overlap_mask = pd.Series(False, index=frame.index, dtype=bool)
+    if not actual_turn_dates:
+        return turn_overlap_mask
+    tolerance = pd.Timedelta(days=int(config.turn_tolerance_days))
+    for idx, trade_date in enumerate(pd.to_datetime(frame["trade_date"], errors="coerce")):
+        if pd.isna(trade_date):
+            continue
+        normalized_trade_date = pd.Timestamp(trade_date).normalize()
+        if any(abs(normalized_trade_date - turn_date) <= tolerance for turn_date in actual_turn_dates):
+            turn_overlap_mask.iloc[idx] = True
+    return turn_overlap_mask
 
 
 def _build_confidence_summary(frame: pd.DataFrame, config: ValidationConfig) -> dict[str, Any]:
@@ -528,6 +549,88 @@ def _build_confidence_summary(frame: pd.DataFrame, config: ValidationConfig) -> 
         "p90": float(conf.quantile(0.90)),
         "max": float(conf.max()),
         "lt_threshold_rate": float((conf < float(config.low_confidence_threshold)).mean()),
+    }
+
+
+def _build_confidence_calibration(
+    frame: pd.DataFrame,
+    *,
+    actual_turn_dates: list[pd.Timestamp],
+    config: ValidationConfig,
+) -> dict[str, Any]:
+    conf = pd.to_numeric(frame["market_env_confidence"], errors="coerce").clip(lower=0.0, upper=1.0)
+    valid_mask = conf.notna()
+    sample_size = int(valid_mask.sum())
+    base = {
+        "target_definition": "semantic_match_or_turn_overlap",
+        "sample_count": sample_size,
+        "accuracy_rate": None,
+        "ece_proxy": None,
+        "brier_proxy": None,
+        "calibrated_low_confidence_rate": None,
+        "overconfidence_rate": None,
+        "underconfidence_rate": None,
+        "bins": [],
+    }
+    if sample_size <= 0:
+        return base
+
+    semantic_match = frame["market_environment"] == frame["semantic_proxy_environment"]
+    turn_overlap_mask = _build_turn_overlap_mask(
+        frame,
+        actual_turn_dates=actual_turn_dates,
+        config=config,
+    )
+    effective_correct = (semantic_match | turn_overlap_mask).astype(float)
+    valid_conf = conf.loc[valid_mask].astype(float)
+    valid_correct = effective_correct.loc[valid_mask].astype(float)
+    calibrated_conf = pd.Series(np.nan, index=valid_conf.index, dtype=float)
+    bins: list[dict[str, Any]] = []
+    total_abs_gap = 0.0
+    edges = tuple(float(value) for value in config.calibration_bin_edges)
+    for idx in range(len(edges) - 1):
+        low = float(edges[idx])
+        high = float(edges[idx + 1])
+        if idx == len(edges) - 2:
+            bin_mask = (valid_conf >= low) & (valid_conf <= high)
+        else:
+            bin_mask = (valid_conf >= low) & (valid_conf < high)
+        count = int(bin_mask.sum())
+        if count <= 0:
+            continue
+        conf_mean = float(valid_conf.loc[bin_mask].mean())
+        empirical_accuracy = float(valid_correct.loc[bin_mask].mean())
+        gap = float(conf_mean - empirical_accuracy)
+        calibrated_conf.loc[valid_conf.loc[bin_mask].index] = empirical_accuracy
+        total_abs_gap += abs(gap) * count
+        bins.append(
+            {
+                "bin_left": low,
+                "bin_right": high,
+                "sample_count": count,
+                "confidence_mean": conf_mean,
+                "empirical_accuracy": empirical_accuracy,
+                "gap": gap,
+            }
+        )
+
+    if calibrated_conf.isna().any():
+        calibrated_conf = calibrated_conf.fillna(valid_conf)
+
+    calibrated_array = calibrated_conf.to_numpy(dtype=float)
+    raw_array = valid_conf.to_numpy(dtype=float)
+    correct_array = valid_correct.to_numpy(dtype=float)
+    gap_tolerance = float(config.calibration_gap_tolerance)
+    return {
+        "target_definition": "semantic_match_or_turn_overlap",
+        "sample_count": sample_size,
+        "accuracy_rate": float(correct_array.mean()),
+        "ece_proxy": float(total_abs_gap / sample_size),
+        "brier_proxy": float(np.mean((raw_array - correct_array) ** 2)),
+        "calibrated_low_confidence_rate": float((calibrated_array < float(config.low_confidence_threshold)).mean()),
+        "overconfidence_rate": float(((raw_array - calibrated_array) > gap_tolerance).mean()),
+        "underconfidence_rate": float(((calibrated_array - raw_array) > gap_tolerance).mean()),
+        "bins": bins,
     }
 
 
@@ -579,6 +682,11 @@ def _build_symbol_report(
         config=config,
     )
     confidence_summary = _build_confidence_summary(merged, config)
+    confidence_calibration = _build_confidence_calibration(
+        merged,
+        actual_turn_dates=actual_turn_dates,
+        config=config,
+    )
     flip_rate = None
     if len(merged) > 1:
         flip_rate = float((merged["market_environment"] != merged["market_environment"].shift(1)).iloc[1:].mean())
@@ -609,6 +717,7 @@ def _build_symbol_report(
         },
         "low_confidence": dict(low_conf),
         "confidence_summary": dict(confidence_summary),
+        "confidence_calibration": dict(confidence_calibration),
         "future_performance_by_environment": future_by_environment,
         "future_20d_return_ranking": _rank_environments_by_future_return(
             future_by_environment,
@@ -781,9 +890,11 @@ def generate_market_env_validation_report(
     index_symbols: list[str] | None = None,
     write: bool = True,
     config: ValidationConfig | None = None,
+    pointer_path: str | Path | None = None,
 ) -> dict[str, Any]:
     cfg = config or ValidationConfig()
-    pointer_payload = _load_pointer_payload(MARKET_ENV_DAILY_FACTS_LAST_PATH)
+    resolved_pointer_path = Path(pointer_path) if pointer_path is not None else MARKET_ENV_DAILY_FACTS_LAST_PATH
+    pointer_payload = _load_pointer_payload(resolved_pointer_path)
     files_by_index_symbol = (
         pointer_payload.get("files_by_index_symbol")
         if isinstance(pointer_payload.get("files_by_index_symbol"), dict)
@@ -799,7 +910,7 @@ def generate_market_env_validation_report(
         "run_id": uuid.uuid4().hex[:12],
         "status": "no_data",
         "inputs": {
-            "daily_facts_pointer_path": str(MARKET_ENV_DAILY_FACTS_LAST_PATH).replace("\\", "/"),
+            "daily_facts_pointer_path": str(resolved_pointer_path).replace("\\", "/"),
             "daily_facts_model_version_id": str(pointer_payload.get("model_version_id") or ""),
             "daily_facts_lookback_days": int(pointer_payload.get("lookback_days") or 0),
             "requested_index_symbols": list(requested_symbols),
@@ -885,6 +996,41 @@ def generate_market_env_validation_report(
         for payload in ok_reports
     ]
     low_conf_rates = [value for value in low_conf_rates if value is not None]
+    low_conf_harmful_rates = [
+        _safe_float((payload.get("low_confidence") or {}).get("harmful_rate"))
+        for payload in ok_reports
+    ]
+    low_conf_harmful_rates = [value for value in low_conf_harmful_rates if value is not None]
+    low_conf_turn_overlap_rates = [
+        _safe_float((payload.get("low_confidence") or {}).get("turn_overlap_rate"))
+        for payload in ok_reports
+    ]
+    low_conf_turn_overlap_rates = [value for value in low_conf_turn_overlap_rates if value is not None]
+    low_conf_proxy_mismatch_rates = [
+        _safe_float((payload.get("low_confidence") or {}).get("proxy_mismatch_rate"))
+        for payload in ok_reports
+    ]
+    low_conf_proxy_mismatch_rates = [value for value in low_conf_proxy_mismatch_rates if value is not None]
+    calibrated_low_conf_rates = [
+        _safe_float((payload.get("confidence_calibration") or {}).get("calibrated_low_confidence_rate"))
+        for payload in ok_reports
+    ]
+    calibrated_low_conf_rates = [value for value in calibrated_low_conf_rates if value is not None]
+    confidence_ece_proxies = [
+        _safe_float((payload.get("confidence_calibration") or {}).get("ece_proxy"))
+        for payload in ok_reports
+    ]
+    confidence_ece_proxies = [value for value in confidence_ece_proxies if value is not None]
+    confidence_overconfidence_rates = [
+        _safe_float((payload.get("confidence_calibration") or {}).get("overconfidence_rate"))
+        for payload in ok_reports
+    ]
+    confidence_overconfidence_rates = [value for value in confidence_overconfidence_rates if value is not None]
+    confidence_underconfidence_rates = [
+        _safe_float((payload.get("confidence_calibration") or {}).get("underconfidence_rate"))
+        for payload in ok_reports
+    ]
+    confidence_underconfidence_rates = [value for value in confidence_underconfidence_rates if value is not None]
     as_of_candidates = [
         str(payload.get("trade_date_max") or "")
         for payload in ok_reports
@@ -899,6 +1045,27 @@ def generate_market_env_validation_report(
         "semantic_agreement_rate_mean": float(np.mean(semantic_rates)) if semantic_rates else None,
         "turn_capture_rate_mean": float(np.mean(turn_capture_rates)) if turn_capture_rates else None,
         "low_confidence_rate_mean": float(np.mean(low_conf_rates)) if low_conf_rates else None,
+        "low_confidence_harmful_rate_mean": (
+            float(np.mean(low_conf_harmful_rates)) if low_conf_harmful_rates else None
+        ),
+        "low_confidence_turn_overlap_rate_mean": (
+            float(np.mean(low_conf_turn_overlap_rates)) if low_conf_turn_overlap_rates else None
+        ),
+        "low_confidence_proxy_mismatch_rate_mean": (
+            float(np.mean(low_conf_proxy_mismatch_rates)) if low_conf_proxy_mismatch_rates else None
+        ),
+        "calibrated_low_confidence_rate_mean": (
+            float(np.mean(calibrated_low_conf_rates)) if calibrated_low_conf_rates else None
+        ),
+        "confidence_ece_proxy_mean": (
+            float(np.mean(confidence_ece_proxies)) if confidence_ece_proxies else None
+        ),
+        "confidence_overconfidence_rate_mean": (
+            float(np.mean(confidence_overconfidence_rates)) if confidence_overconfidence_rates else None
+        ),
+        "confidence_underconfidence_rate_mean": (
+            float(np.mean(confidence_underconfidence_rates)) if confidence_underconfidence_rates else None
+        ),
         "multi_index_divergence_rate_mean": _safe_float(multi_index_divergence.get("daily_divergence_rate_mean")),
         "error_count": int(len(errors)),
     }

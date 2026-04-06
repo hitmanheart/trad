@@ -133,6 +133,66 @@ def _build_analysis_appendix_references(*, preferred_root: Path) -> tuple[list[d
     return references, missing
 
 
+def _build_governance_market_env_summary(
+    *,
+    weekly_governance: dict[str, Any] | None,
+    market_env_validation: dict[str, Any] | None,
+) -> dict[str, Any]:
+    weekly_results = (
+        weekly_governance.get("results")
+        if isinstance(weekly_governance, dict) and isinstance(weekly_governance.get("results"), dict)
+        else {}
+    )
+    validation_summary = (
+        (weekly_results.get("market_env_validation") or {}).get("summary")
+        if isinstance(weekly_results.get("market_env_validation"), dict)
+        and isinstance((weekly_results.get("market_env_validation") or {}).get("summary"), dict)
+        else {}
+    )
+    validation_inputs = (
+        market_env_validation.get("inputs")
+        if isinstance(market_env_validation, dict) and isinstance(market_env_validation.get("inputs"), dict)
+        else {}
+    )
+    feature_contract = (
+        validation_inputs.get("feature_contract")
+        if isinstance(validation_inputs.get("feature_contract"), dict)
+        else {}
+    )
+    if not validation_summary and not feature_contract:
+        return {}
+    return {
+        "status": "ok",
+        "scope": "current_governance_fact",
+        "summary_boundary": "只读补充当前治理事实，不改写 market_plan_summary.market_env 的历史计划快照。",
+        "as_of_date_max": validation_summary.get("as_of_date_max"),
+        "feature_profile": str(feature_contract.get("feature_profile") or ""),
+        "model_feature_count": feature_contract.get("model_feature_count"),
+        "model_version_id": str(
+            feature_contract.get("model_version_id")
+            or validation_inputs.get("daily_facts_model_version_id")
+            or ""
+        ),
+        "daily_facts_pointer_path": str(validation_inputs.get("daily_facts_pointer_path") or ""),
+        "generated_at_utc": str(
+            market_env_validation.get("generated_at_utc")
+            if isinstance(market_env_validation, dict)
+            else ""
+        ),
+        "metrics": {
+            "semantic_agreement_rate_mean": validation_summary.get("semantic_agreement_rate_mean"),
+            "turn_capture_rate_mean": validation_summary.get("turn_capture_rate_mean"),
+            "low_confidence_rate_mean": validation_summary.get("low_confidence_rate_mean"),
+            "low_confidence_harmful_rate_mean": validation_summary.get("low_confidence_harmful_rate_mean"),
+            "calibrated_low_confidence_rate_mean": validation_summary.get("calibrated_low_confidence_rate_mean"),
+            "confidence_ece_proxy_mean": validation_summary.get("confidence_ece_proxy_mean"),
+            "confidence_overconfidence_rate_mean": validation_summary.get("confidence_overconfidence_rate_mean"),
+            "confidence_underconfidence_rate_mean": validation_summary.get("confidence_underconfidence_rate_mean"),
+            "multi_index_divergence_rate_mean": validation_summary.get("multi_index_divergence_rate_mean"),
+        },
+    }
+
+
 def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
     if as_of_date:
         return str(as_of_date)
@@ -268,6 +328,7 @@ def generate_review_case_pack_report(
         relative_path=Path("market_env_regime_similarity_last.json"),
         preferred_root=out_root,
     )
+    market_env_validation = _try_read_json(Path("runtime_data") / "market_env_validation_last.json")
     offline_eval = _try_read_json(Path("runtime_data") / "trading_plan_offline_eval_last.json")
     promotion_evidence = _try_read_json(Path("runtime_data") / "promotion_evidence_last.json")
     paper_feedback = _try_read_json(Path("runtime_data") / "paper_trading_feedback_last.json")
@@ -330,6 +391,10 @@ def generate_review_case_pack_report(
         },
         "governance_summary": {
             "promotion_recommendation": promotion_recommendation,
+            "current_market_env_governance_summary": _build_governance_market_env_summary(
+                weekly_governance=weekly_governance,
+                market_env_validation=market_env_validation,
+            ),
             "weekly_action_items": weekly_results.get("action_items") if isinstance(weekly_results.get("action_items"), list) else [],
             "trader_style_snapshot": weekly_results.get("trader_style_snapshot") if isinstance(weekly_results.get("trader_style_snapshot"), dict) else {},
             "analysis_appendix_references": analysis_appendix_references,

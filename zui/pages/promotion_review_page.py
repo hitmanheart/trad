@@ -159,6 +159,21 @@ def _build_review_cognitive_summary(
         if isinstance(rl_attribution, dict) and isinstance(rl_attribution.get("global_summary"), dict)
         else {}
     )
+    governance_summary = (
+        review_case_pack.get("governance_summary")
+        if isinstance(review_case_pack, dict) and isinstance(review_case_pack.get("governance_summary"), dict)
+        else {}
+    )
+    governance_market_env = (
+        governance_summary.get("current_market_env_governance_summary")
+        if isinstance(governance_summary.get("current_market_env_governance_summary"), dict)
+        else {}
+    )
+    governance_market_env_metrics = (
+        governance_market_env.get("metrics")
+        if isinstance(governance_market_env.get("metrics"), dict)
+        else {}
+    )
     return {
         "case_id": str(case_meta.get("case_id") or ""),
         "as_of_date": str(case_meta.get("as_of_date") or ""),
@@ -210,6 +225,19 @@ def _build_review_cognitive_summary(
             if isinstance(rl_attribution, dict) and isinstance(rl_attribution.get("by_trader"), dict)
             else {}
         ),
+        "governance_market_env_status": str(governance_market_env.get("status") or ""),
+        "governance_market_env_scope": str(governance_market_env.get("scope") or ""),
+        "governance_market_env_summary_boundary": str(governance_market_env.get("summary_boundary") or ""),
+        "governance_market_env_as_of_date_max": str(governance_market_env.get("as_of_date_max") or ""),
+        "governance_market_env_feature_profile": str(governance_market_env.get("feature_profile") or ""),
+        "governance_market_env_model_feature_count": governance_market_env.get("model_feature_count"),
+        "governance_market_env_model_version_id": str(governance_market_env.get("model_version_id") or ""),
+        "governance_market_env_daily_facts_pointer_path": str(governance_market_env.get("daily_facts_pointer_path") or ""),
+        "governance_market_env_generated_at_utc": str(governance_market_env.get("generated_at_utc") or ""),
+        "governance_market_env_semantic_agreement_rate_mean": governance_market_env_metrics.get("semantic_agreement_rate_mean"),
+        "governance_market_env_turn_capture_rate_mean": governance_market_env_metrics.get("turn_capture_rate_mean"),
+        "governance_market_env_calibrated_low_confidence_rate_mean": governance_market_env_metrics.get("calibrated_low_confidence_rate_mean"),
+        "governance_market_env_confidence_overconfidence_rate_mean": governance_market_env_metrics.get("confidence_overconfidence_rate_mean"),
         "review_case_pack_path": str(review_case_pack.get("_snapshot_path") or "") if isinstance(review_case_pack, dict) else "",
         "review_memory_path": str(review_memory.get("_snapshot_path") or "") if isinstance(review_memory, dict) else "",
         "strategy_quality_path": str(strategy_quality.get("_snapshot_path") or "") if isinstance(strategy_quality, dict) else "",
@@ -372,6 +400,39 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         priority_items=[item for item in rl_root_cause_priority if isinstance(item, dict)],
         by_trader=rl_by_trader,
     )
+    governance_market_env_profile = str(cognitive_summary.get("governance_market_env_feature_profile") or "").strip()
+    governance_market_env_feature_count = cognitive_summary.get("governance_market_env_model_feature_count")
+    governance_market_env_as_of = str(cognitive_summary.get("governance_market_env_as_of_date_max") or "").strip()
+    governance_market_env_model_version = str(cognitive_summary.get("governance_market_env_model_version_id") or "").strip()
+    governance_market_env_boundary = str(cognitive_summary.get("governance_market_env_summary_boundary") or "").strip()
+    governance_market_env_pointer = str(cognitive_summary.get("governance_market_env_daily_facts_pointer_path") or "").strip()
+    governance_market_env_generated_at = str(cognitive_summary.get("governance_market_env_generated_at_utc") or "").strip()
+    governance_market_env_bits: list[str] = []
+    if governance_market_env_profile:
+        if governance_market_env_feature_count is not None:
+            governance_market_env_bits.append(
+                f"profile={governance_market_env_profile}/{int(governance_market_env_feature_count)}维"
+            )
+        else:
+            governance_market_env_bits.append(f"profile={governance_market_env_profile}")
+    if governance_market_env_as_of:
+        governance_market_env_bits.append(f"as_of={governance_market_env_as_of}")
+    if governance_market_env_model_version:
+        governance_market_env_bits.append(f"model={governance_market_env_model_version}")
+
+    governance_metric_bits: list[str] = []
+    semantic_agreement = cognitive_summary.get("governance_market_env_semantic_agreement_rate_mean")
+    turn_capture = cognitive_summary.get("governance_market_env_turn_capture_rate_mean")
+    calibrated_low_confidence = cognitive_summary.get("governance_market_env_calibrated_low_confidence_rate_mean")
+    overconfidence = cognitive_summary.get("governance_market_env_confidence_overconfidence_rate_mean")
+    if isinstance(semantic_agreement, (int, float)):
+        governance_metric_bits.append(f"语义一致率={float(semantic_agreement) * 100:.2f}%")
+    if isinstance(turn_capture, (int, float)):
+        governance_metric_bits.append(f"转折捕获={float(turn_capture) * 100:.2f}%")
+    if isinstance(calibrated_low_confidence, (int, float)):
+        governance_metric_bits.append(f"校准后低置信度={float(calibrated_low_confidence) * 100:.2f}%")
+    if isinstance(overconfidence, (int, float)):
+        governance_metric_bits.append(f"过度自信={float(overconfidence) * 100:.2f}%")
 
     blocks: dict[str, Any] = {
         "case_summary_line": "- 案卷摘要：" + "；".join(case_bits) if case_bits else "",
@@ -418,6 +479,27 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
             for item in warnings[:3]
             if isinstance(item, dict)
         ],
+        "governance_market_env_header": "- 当前治理市场环境（只读）："
+        if governance_market_env_bits or governance_metric_bits or governance_market_env_boundary
+        else "",
+        "governance_market_env_summary_line": "- 当前治理市场环境：" + "；".join(governance_market_env_bits)
+        if governance_market_env_bits
+        else "",
+        "governance_market_env_metric_line": "- 当前治理关键指标：" + "；".join(governance_metric_bits)
+        if governance_metric_bits
+        else "",
+        "governance_market_env_boundary_line": f"- 边界说明：{governance_market_env_boundary}"
+        if governance_market_env_boundary
+        else "",
+        "governance_market_env_source_line": "- 数据来源："
+        + "；".join(
+            [
+                f"pointer={governance_market_env_pointer}" if governance_market_env_pointer else "",
+                f"generated_at={governance_market_env_generated_at}" if governance_market_env_generated_at else "",
+            ]
+        ).strip("；")
+        if governance_market_env_pointer or governance_market_env_generated_at
+        else "",
         "rl_attribution_header": "- RL 归因摘要（只读）："
         if rl_headline or rl_claim_boundary or rl_next_focus or rl_priority_lines or rl_trader_lines
         else "",
@@ -980,6 +1062,16 @@ class PromotionReviewPage(ZBasePage):
                 st.write(str(display_blocks.get("warning_header") or ""))
                 for line in display_blocks.get("warning_lines") or []:
                     st.write(str(line))
+            if str(display_blocks.get("governance_market_env_header") or "").strip():
+                st.write(str(display_blocks.get("governance_market_env_header") or ""))
+            if str(display_blocks.get("governance_market_env_summary_line") or "").strip():
+                st.write(str(display_blocks.get("governance_market_env_summary_line") or ""))
+            if str(display_blocks.get("governance_market_env_metric_line") or "").strip():
+                st.write(str(display_blocks.get("governance_market_env_metric_line") or ""))
+            if str(display_blocks.get("governance_market_env_boundary_line") or "").strip():
+                st.caption(str(display_blocks.get("governance_market_env_boundary_line") or ""))
+            if str(display_blocks.get("governance_market_env_source_line") or "").strip():
+                st.caption(str(display_blocks.get("governance_market_env_source_line") or ""))
             if str(display_blocks.get("rl_attribution_header") or "").strip():
                 st.write(str(display_blocks.get("rl_attribution_header") or ""))
             if str(display_blocks.get("rl_attribution_headline_line") or "").strip():

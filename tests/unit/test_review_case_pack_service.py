@@ -52,7 +52,44 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     )
     _write_json(tmp_path / "runtime_data" / "promotion_evidence_last.json", {"recommendation": {"decision": "hold", "status": "warn"}})
     _write_json(tmp_path / "runtime_data" / "paper_trading_feedback_last.json", {"status": "warn", "reason": "coverage_low", "summary": {"portfolio_days": 10}})
-    _write_json(tmp_path / "runtime_data" / "weekly_governance_review_last.json", {"results": {"action_items": ["keep_guard"], "trader_style_snapshot": {"stable": "defensive"}}})
+    _write_json(
+        tmp_path / "runtime_data" / "weekly_governance_review_last.json",
+        {
+            "results": {
+                "action_items": ["keep_guard"],
+                "trader_style_snapshot": {"stable": "defensive"},
+                "market_env_validation": {
+                    "summary": {
+                        "as_of_date_max": as_of,
+                        "semantic_agreement_rate_mean": 0.31,
+                        "turn_capture_rate_mean": 0.22,
+                        "low_confidence_rate_mean": 0.61,
+                        "low_confidence_harmful_rate_mean": 0.28,
+                        "calibrated_low_confidence_rate_mean": 0.19,
+                        "confidence_ece_proxy_mean": 0.07,
+                        "confidence_overconfidence_rate_mean": 0.02,
+                        "confidence_underconfidence_rate_mean": 0.11,
+                        "multi_index_divergence_rate_mean": 0.13,
+                    }
+                },
+            }
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "market_env_validation_last.json",
+        {
+            "generated_at_utc": "2026-03-03T10:00:00+00:00",
+            "inputs": {
+                "daily_facts_pointer_path": "runtime_data/market_env_daily_facts_last.json",
+                "daily_facts_model_version_id": "market_env_demo_v5",
+                "feature_contract": {
+                    "feature_profile": "index_core_v5",
+                    "model_feature_count": 16,
+                    "model_version_id": "market_env_demo_v5",
+                },
+            },
+        },
+    )
     _write_json(tmp_path / "runtime_data" / "paper_trading_last.json", {"window_end": as_of, "status": "ok"})
     _write_json(tmp_path / "runtime_data" / "tmp" / "rl_training_homogeneity_last.json", {"batch_as_of_date": as_of, "status": "ok"})
     _write_json(tmp_path / "runtime_data" / "tmp" / "rl_learning_fields_shadow_report_last.json", {"as_of_date": as_of, "status": "ok"})
@@ -76,6 +113,12 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
         "score_return_calibration",
         "position_sizing_posterior",
     }
+    current_market_env_governance = out["governance_summary"]["current_market_env_governance_summary"]
+    assert current_market_env_governance["scope"] == "current_governance_fact"
+    assert current_market_env_governance["feature_profile"] == "index_core_v5"
+    assert current_market_env_governance["model_feature_count"] == 16
+    assert current_market_env_governance["model_version_id"] == "market_env_demo_v5"
+    assert current_market_env_governance["metrics"]["semantic_agreement_rate_mean"] == 0.31
     assert out["governance_summary"]["analysis_appendix_missing"] == []
     assert (tmp_path / "runtime_data" / "test" / "review" / "review_case_pack_last.json").exists()
 
@@ -103,6 +146,7 @@ def test_review_case_pack_report_marks_missing_analysis_appendix_assets(tmp_path
 
     out = generate_review_case_pack_report(as_of_date=as_of, source_lane="real", write=False)
 
+    assert out["governance_summary"]["current_market_env_governance_summary"] == {}
     assert out["governance_summary"]["analysis_appendix_references"] == []
     assert out["governance_summary"]["analysis_appendix_missing"] == [
         "paper_trading_last",

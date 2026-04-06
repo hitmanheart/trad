@@ -39,7 +39,10 @@ from share.contracts.model_version_contracts import (
 from share.types.market_environment_types import MarketEnvironment
 from zcore.market_env.feature_engineering import FeatureConfig, MarketFeatureEngineer
 from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig
-from zservices.market_env.daily_facts_runtime import write_market_env_daily_facts_artifacts
+from zservices.market_env.daily_facts_runtime import (
+    _sanitize_index_daily_ohlcv_frame,
+    write_market_env_daily_facts_artifacts,
+)
 from zservices.market_env.model_feature_contract import (
     build_market_env_feature_inventory,
     get_market_env_model_feature_names,
@@ -139,11 +142,7 @@ def _load_index_daily_csv(symbol: str) -> pd.DataFrame:
     if not path.exists():
         raise FileNotFoundError(f"index daily csv not found: {path}")
     df = pd.read_csv(path)
-    if "date" not in df.columns:
-        raise ValueError(f"index daily csv missing date column: {path}")
-    df["date"] = pd.to_datetime(df["date"], errors="coerce")
-    df = df.dropna(subset=["date"])
-    df = df.sort_values("date").reset_index(drop=True)
+    df = _sanitize_index_daily_ohlcv_frame(df, date_column="date")
     return df
 
 
@@ -500,6 +499,7 @@ def run_scheduled_market_env_training_job(
             lookback_days=int(daily_facts_lookback_days),
             model_feature_profile=str(feature_profile),
             model_feature_count=int(len(get_market_env_model_feature_names(profile=feature_profile))),
+            pointer_path=meta.get("market_env_daily_facts_pointer_path"),
         )
         manifest.metadata["daily_facts_cache"] = dict(daily_facts_cache)
         _flush_manifest()

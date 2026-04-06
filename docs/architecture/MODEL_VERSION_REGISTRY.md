@@ -85,9 +85,9 @@
 - `market_env_training`
   - 状态：`formal`
   - 当前模型家族版本：`market_env_kmeans_transformer_v1`
-  - 当前特征口径版本：`market_env_feature_profile_v3`
+  - 当前特征口径版本：`market_env_feature_profile_v4`
   - 当前 manifest 版本：`market_env_training_manifest_v1`
-  - 人话：动态的 `model_version_id` 表示“这一轮具体产物”，这里的 family/version 表示“训练语义族”；当前代码默认候选 profile 是 `index_core_v4`，但若周度验证不占优，运行时 latest model 可以继续停在 `index_core_v2`。
+  - 人话：动态的 `model_version_id` 表示“这一轮具体产物”，这里的 family/version 表示“训练语义族”；自 `2026-04-07` 起，正式 active profile 已切换到 `index_core_v5`。
 
 - `sector_env_training`
   - 状态：`formal`
@@ -195,12 +195,12 @@
 
 - `market_env_kmeans_transformer_v1`
   - 本地指数 OHLCV → 特征工程 → 聚类标签映射
-- `market_env_feature_profile_v3`
+- `market_env_feature_profile_v4`
   - 当前正式特征画像口径
-  - 当前稳定运行 profile：`index_core_v2`
-  - 历史候选 profile：`index_core_v3`
-  - 代码默认候选 profile：`index_core_v4`
-  - 候选特征数：`19`
+  - 当前正式运行 profile：`index_core_v5`
+  - 历史稳定基线 profile：`index_core_v2`
+  - 历史候选 profile：`index_core_v3 / index_core_v4`
+  - 当前正式特征数：`16`
   - 相比历史 `index_core_v2`，首轮候选 `index_core_v3` 新增：
     - `ma20_ma60_cross`
     - `ma60_slope_20d`
@@ -210,8 +210,38 @@
   - `index_core_v4` 在 `index_core_v3` 基础上继续新增：
     - `ma20_ma60_persistence_days`
     - `ma20_ma60_cross_recency`
+  - `index_core_v5`（当前正式主线）：
+    - 保留：
+      - `index_core_v2`
+      - `ma20_ma60_cross`
+      - `drawdown_from_60d_high`
+      - `rally_from_60d_low`
+      - `rsi_5d_change`
+    - 正式撤出：
+      - `ma60_slope_20d`
+      - `ma20_ma60_persistence_days`
+      - `ma20_ma60_cross_recency`
+    - 转正原因：
+      - `semantic_agreement_rate_mean` 明显优于 `V2`
+      - `turn_capture_rate_mean` 明显优于 `V2`
+      - 校准后 `calibrated_low_confidence_rate_mean` 显著低于 `V2`
+      - `confidence_overconfidence_rate_mean` 显著低于 `V2`
+    - 历史撤出原因：
+      - `ma20_ma60_cross_recency`：与交叉方向/持续性重复表达嫌疑最高
+      - `ma20_ma60_persistence_days`：在当前聚类语义里可能过度细分趋势，放大噪音
+      - `ma60_slope_20d`：可能有价值，但当前与其余长期结构特征耦合过强，先从 challenger 拆出单独复核
+    - 未来恢复条件：
+      - 输入质量长期稳定：根因报告持续无非有限值
+      - 验证口径升级：语义代理、标签映射、聚类骨架任一关键版本升级后重新做 challenger
+      - 候选验证明确有增益：至少在 `semantic_agreement / low_confidence / turn_capture / future stratification` 之一上出现稳定改善
+    - 人话：不是说这 3 个指标永远没价值，而是先把最可疑部分拿掉；以后若数据更干净、裁判更合理、实验真证明有用，再恢复。
+  - 候选 / 历史 profile 使用机制（重要，避免脑裂）：
+    - 正式训练入口已支持：`extra_metadata["model_feature_profile"]`
+    - 候选 daily facts 隔离已支持：`extra_metadata["market_env_daily_facts_pointer_path"]`
+    - 候选只读验证已支持：`tools/diagnostics/build_market_env_validation.py --pointer-path ... --no-write`
+    - 纪律：同一套训练/验证框架复用，不允许为 `V3 / V4 / V5` 再各写一套私有脚本
   - 当前治理纪律：
-    - 若新 profile 的验证结果没有明显优于 `index_core_v2`，latest model 可继续保留 `index_core_v2`
+    - 正式 latest 默认应与 `index_core_v5` 对齐；若未来再试新 profile，必须先走候选 pointer + 只读验证，再决定是否晋级
 - `market_env_training_manifest_v1`
   - 当前训练 manifest 稳定字段口径
 

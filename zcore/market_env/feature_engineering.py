@@ -317,7 +317,9 @@ class VolatilityExtractor(IFeatureExtractor):
 
             # Volatility ratio
             features["volatility_ratio"] = (
-                parkinson_vol / historical_vol if historical_vol > 0 else 1
+                parkinson_vol / historical_vol
+                if historical_vol > 0 and np.isfinite(parkinson_vol) and np.isfinite(historical_vol)
+                else 1
             )
 
             # Volatility trend
@@ -337,21 +339,30 @@ class VolatilityExtractor(IFeatureExtractor):
     def _calculate_historical_volatility(self, data: pd.DataFrame) -> float:
         """Calculate historical volatility"""
         returns = data["close"].pct_change(fill_method=None).dropna()
-        return returns.rolling(window=self.config.volatility_window).std().iloc[-1] * np.sqrt(252)
+        if len(returns) < self.config.volatility_window:
+            return 0.0
+        value = returns.rolling(window=self.config.volatility_window).std().iloc[-1]
+        if not pd.notna(value):
+            return 0.0
+        out = float(value) * float(np.sqrt(252))
+        return out if np.isfinite(out) else 0.0
 
     def _calculate_parkinson_volatility(self, data: pd.DataFrame) -> float:
         """Calculate Parkinson volatility"""
-        high = data["high"]
-        low = data["low"]
+        high = pd.to_numeric(data["high"], errors="coerce")
+        low = pd.to_numeric(data["low"], errors="coerce")
+        valid = high.gt(0.0) & low.gt(0.0)
+        if int(valid.sum()) < int(self.config.parkinson_window):
+            return 0.0
 
-        parkinson_estimator = np.log(high / low) ** 2
-        parkinson_vol = np.sqrt(
-            parkinson_estimator.rolling(window=self.config.parkinson_window).mean().iloc[-1]
-            * 252
-            / (4 * np.log(2)),
-        )
-
-        return parkinson_vol
+        parkinson_estimator = (
+            np.log(high.where(valid) / low.where(valid)) ** 2
+        ).replace([np.inf, -np.inf], np.nan)
+        mean_value = parkinson_estimator.rolling(window=self.config.parkinson_window).mean().iloc[-1]
+        if not pd.notna(mean_value):
+            return 0.0
+        out = float(np.sqrt(float(mean_value) * 252.0 / (4.0 * float(np.log(2)))))
+        return out if np.isfinite(out) else 0.0
 
     def _calculate_realized_volatility(self, data: pd.DataFrame) -> float:
         """Calculate realized volatility"""
@@ -368,9 +379,13 @@ class VolatilityExtractor(IFeatureExtractor):
         vol_series = returns.rolling(window=self.config.volatility_window).std()
 
         if len(vol_series) < 2:
-            return 0
-
-        return (vol_series.iloc[-1] - vol_series.iloc[-2]) / vol_series.iloc[-2]
+            return 0.0
+        current = vol_series.iloc[-1]
+        previous = vol_series.iloc[-2]
+        if not pd.notna(current) or not pd.notna(previous) or float(previous) == 0.0:
+            return 0.0
+        out = (float(current) - float(previous)) / float(previous)
+        return out if np.isfinite(out) else 0.0
 
     def _calculate_volatility_percentile(self, data: pd.DataFrame) -> float:
         """Calculate volatility percentile"""
@@ -378,12 +393,15 @@ class VolatilityExtractor(IFeatureExtractor):
         vol_series = returns.rolling(window=self.config.volatility_window).std()
 
         current_vol = vol_series.iloc[-1]
+        if not pd.notna(current_vol):
+            return 0.5
         historical_vols = vol_series.dropna()
 
         if len(historical_vols) == 0:
             return 0.5
 
-        return (historical_vols < current_vol).mean()
+        out = float((historical_vols < float(current_vol)).mean())
+        return out if np.isfinite(out) else 0.5
 
     def _get_default_features(self) -> dict[str, float]:
         """Get default features"""
@@ -423,7 +441,11 @@ class VolumeExtractor(IFeatureExtractor):
             current_volume_ma = volume_ma.iloc[-1]
 
             features["volume_ratio"] = (
-                current_volume / current_volume_ma if current_volume_ma > 0 else 1
+                current_volume / current_volume_ma
+                if pd.notna(current_volume)
+                and pd.notna(current_volume_ma)
+                and float(current_volume_ma) > 0.0
+                else 1
             )
             features["volume_surge"] = (
                 1 if features["volume_ratio"] > self.config.volume_ratio_threshold else 0
@@ -449,9 +471,13 @@ class VolumeExtractor(IFeatureExtractor):
         volume_ma = volume.rolling(window=self.config.volume_ma_period).mean()
 
         if len(volume_ma) < 2:
-            return 0
-
-        return (volume_ma.iloc[-1] - volume_ma.iloc[-2]) / volume_ma.iloc[-2]
+            return 0.0
+        current = volume_ma.iloc[-1]
+        previous = volume_ma.iloc[-2]
+        if not pd.notna(current) or not pd.notna(previous) or float(previous) == 0.0:
+            return 0.0
+        out = (float(current) - float(previous)) / float(previous)
+        return out if np.isfinite(out) else 0.0
 
     def _calculate_price_volume_correlation(self, data: pd.DataFrame) -> float:
         """Calculate price volume correlation"""

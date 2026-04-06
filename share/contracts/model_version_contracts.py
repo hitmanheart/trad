@@ -42,7 +42,7 @@ RL_REWARD_MODE_NET_FEE = RL_REWARD_MODE_FORMAL
 RL_REWARD_MODE_LEGACY = "legacy_sharpe_like"
 
 MARKET_ENV_MODEL_FAMILY_VERSION = "market_env_kmeans_transformer_v1"
-MARKET_ENV_FEATURE_PROFILE_VERSION = "market_env_feature_profile_v3"
+MARKET_ENV_FEATURE_PROFILE_VERSION = "market_env_feature_profile_v4"
 MARKET_ENV_MANIFEST_SCHEMA_VERSION = "market_env_training_manifest_v1"
 
 SECTOR_ENV_CALIBRATION_VERSION = "sector_env_calibration_v1"
@@ -131,11 +131,15 @@ def get_market_env_version_contract() -> dict[str, Any]:
             "market_env 当前是单一 active 模型主线。",
             "运行时唯一动态 version_id 负责区分具体训练产物，family/version 负责说明语义族。",
             (
-                "自 2026-04-05 起，market_env 进入候选 profile 渐进增强阶段："
-                "index_core_v2 保留为当前稳定运行时基线，index_core_v3 为首轮候选，"
-                "代码默认候选继续前进到 index_core_v4（补趋势持续/切换新鲜度两条低复杂度特征），"
-                "但均不得自动晋升运行时 latest model。"
+                "自 2026-04-07 起，market_env 正式 active profile 升级为 `index_core_v5`："
+                "保留 v2 + 4 条中长期结构增强，正式撤出 `ma60_slope_20d / ma20_ma60_persistence_days / "
+                "ma20_ma60_cross_recency`。"
             ),
+            (
+                "升级依据：V5 在验证层同时改善语义一致率、转折点捕获率，并在校准后显著降低"
+                " 假性低置信度 / 过度自信。"
+            ),
+            "历史 `index_core_v2 / v3 / v4` 仍保留给回放/对照；候选 profile 统一复用 training_runtime + validation CLI，通过 extra_metadata 指定 profile/pointer，禁止新建第二套训练脚本。",
         ],
     }
 

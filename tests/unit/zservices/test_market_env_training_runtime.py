@@ -123,6 +123,29 @@ def test_market_env_training_runtime_sanitizes_nonfinite_feature_values(tmp_path
     assert int(sanitization.get("nonfinite_total_after") or 0) == 0
 
 
+def test_training_runtime_load_index_daily_csv_drops_invalid_ohlcv_rows(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    out_dir = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {
+            "date": ["2025-01-01", "2025-01-02", "2025-01-03"],
+            "open": [np.nan, 100.0, 101.0],
+            "high": [np.nan, 101.0, 102.0],
+            "low": [np.nan, 99.0, 100.0],
+            "close": [10.0, 100.5, 101.5],
+            "volume": [np.nan, 1_000_000, 1_100_000],
+        }
+    ).to_csv(out_dir / "000300.SH_daily.csv", index=False, encoding="utf-8")
+
+    import zservices.market_env.training_runtime as runtime
+
+    frame = runtime._load_index_daily_csv("000300.SH")
+
+    assert frame["date"].dt.strftime("%Y-%m-%d").tolist() == ["2025-01-02", "2025-01-03"]
+    assert np.isfinite(frame[["open", "high", "low", "close", "volume"]].to_numpy(dtype=float)).all()
+
+
 def test_sector_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -264,7 +287,7 @@ def test_refresh_market_env_daily_facts_marks_attention_when_output_lags_target_
         "zservices.market_env.market_env_judge_service.MarketEnvJudgeService",
         _FakeService,
     )
-    monkeypatch.setattr(mod, "_load_pointer_payload", lambda: {})
+    monkeypatch.setattr(mod, "_load_pointer_payload", lambda pointer_path=None: {})
     monkeypatch.setattr(
         mod,
         "_load_index_daily_csv",
@@ -303,6 +326,103 @@ def test_refresh_market_env_daily_facts_marks_attention_when_output_lags_target_
     assert file_node["coverage_ready"] is False
     assert file_node["trade_date_max"] == "2026-04-02"
     assert file_node["target_trade_date_max"] == "2026-04-03"
+
+
+def test_refresh_market_env_daily_facts_can_write_custom_pointer_path(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    import zservices.market_env.daily_facts_runtime as mod
+
+    class _FakeService:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def load_model(self, *args, **kwargs) -> bool:
+            return True
+
+    monkeypatch.setattr(
+        "zservices.market_env.market_env_judge_service.MarketEnvJudgeService",
+        _FakeService,
+    )
+    monkeypatch.setattr(mod, "_load_pointer_payload", lambda pointer_path=None: {})
+    monkeypatch.setattr(
+        mod,
+        "_load_index_daily_csv",
+        lambda symbol, as_of_date=None: pd.DataFrame(
+            {
+                "date": ["2026-04-01", "2026-04-02"],
+                "open": [1.0, 1.1],
+                "high": [1.1, 1.2],
+                "low": [0.9, 1.0],
+                "close": [1.0, 1.1],
+                "volume": [1000.0, 1100.0],
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        mod,
+        "build_market_env_daily_facts_frame",
+        lambda **kwargs: pd.DataFrame(
+            {
+                "trade_date": ["2026-04-01", "2026-04-02"],
+                "market_environment": ["neutral", "trend_up"],
+            }
+        ),
+    )
+
+    custom_pointer = tmp_path / "runtime_data" / "test" / "market_env_daily_facts_last__v5.json"
+    out = mod.refresh_market_env_daily_facts_for_model(
+        model_version_id="market_env_v_test",
+        model_path="models/registry/models/market_env_v_test.pkl",
+        index_symbols=["000001.SH"],
+        as_of_date="2026-04-02",
+        lookback_days=120,
+        model_feature_profile="index_core_v5",
+        model_feature_count=16,
+        pointer_path=custom_pointer,
+    )
+
+    assert out["success"] is True
+    assert Path(str(out["pointer_path"])) == custom_pointer
+    assert custom_pointer.exists()
+    assert not (tmp_path / "runtime_data" / "market_env_daily_facts_last.json").exists()
+
+
+def test_market_env_training_runtime_forwards_candidate_pointer_path(tmp_path: Path, monkeypatch) -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
+    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    import zservices.market_env.training_runtime as runtime
+
+    captured: dict[str, object] = {}
+    original_write = runtime.write_market_env_daily_facts_artifacts
+
+    def _wrapped_write(**kwargs):
+        captured["pointer_path"] = kwargs.get("pointer_path")
+        return original_write(**kwargs)
+
+    monkeypatch.setattr(runtime, "write_market_env_daily_facts_artifacts", _wrapped_write)
+
+    candidate_pointer = "runtime_data/test/market_env_daily_facts_last__v5.json"
+    res = runtime.run_scheduled_market_env_training_job(
+        window_days=180,
+        index_universe=["000300.SH"],
+        trigger_source="pytest",
+        extra_metadata={
+            "num_epochs": 1,
+            "early_stopping_patience": 1,
+            "model_feature_profile": "index_core_v5",
+            "market_env_daily_facts_pointer_path": candidate_pointer,
+        },
+    )
+
+    assert res["success"] is True
+    assert captured["pointer_path"] == candidate_pointer
+    assert (tmp_path / candidate_pointer).exists()
 
 
 def test_refresh_market_env_daily_facts_rebuilds_when_existing_csv_missing_model_features(tmp_path: Path, monkeypatch) -> None:

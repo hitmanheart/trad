@@ -34,6 +34,25 @@ def test_promotion_review_loaders_prefer_matching_history_by_window_end(tmp_path
         {
             "case_meta": {"case_id": f"{as_of}__real", "as_of_date": as_of, "source_lane": "real"},
             "local_hypothesis_candidates": [{"code": "low_conviction_or_no_valid_order"}],
+            "governance_summary": {
+                "current_market_env_governance_summary": {
+                    "status": "ok",
+                    "scope": "current_governance_fact",
+                    "summary_boundary": "只读补充当前治理事实，不改写 market_plan_summary.market_env 的历史计划快照。",
+                    "as_of_date_max": as_of,
+                    "feature_profile": "index_core_v5",
+                    "model_feature_count": 16,
+                    "model_version_id": "market_env_demo_v5",
+                    "daily_facts_pointer_path": "runtime_data/market_env_daily_facts_last.json",
+                    "generated_at_utc": "2026-03-07T10:00:00+00:00",
+                    "metrics": {
+                        "semantic_agreement_rate_mean": 0.31,
+                        "turn_capture_rate_mean": 0.22,
+                        "calibrated_low_confidence_rate_mean": 0.19,
+                        "confidence_overconfidence_rate_mean": 0.02,
+                    },
+                }
+            },
         },
     )
     _write_json(
@@ -125,6 +144,10 @@ def test_promotion_review_loaders_prefer_matching_history_by_window_end(tmp_path
     assert out["cloud_primary_cause_code"] == "edge_not_proven_by_offline_eval"
     assert out["rl_attribution_headline"] == "更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
     assert out["local_hypothesis_codes"] == ["low_conviction_or_no_valid_order"]
+    assert out["governance_market_env_feature_profile"] == "index_core_v5"
+    assert out["governance_market_env_model_feature_count"] == 16
+    assert out["governance_market_env_model_version_id"] == "market_env_demo_v5"
+    assert out["governance_market_env_semantic_agreement_rate_mean"] == 0.31
     assert "review_case_pack_history" in str(out["review_case_pack_path"])
     assert "review_memory_history" in str(out["review_memory_path"])
     assert "strategy_quality_history" in str(out["strategy_quality_path"])
@@ -175,6 +198,17 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
             "strategy_quality_path": "runtime_data/review/strategy_quality_last.json",
             "cloud_review_path": "runtime_data/review/cloud_review_last.json",
             "rl_attribution_path": "runtime_data/rl_attribution_last.json",
+            "governance_market_env_summary_boundary": "只读补充当前治理事实，不改写 market_plan_summary.market_env 的历史计划快照。",
+            "governance_market_env_as_of_date_max": "2026-03-07",
+            "governance_market_env_feature_profile": "index_core_v5",
+            "governance_market_env_model_feature_count": 16,
+            "governance_market_env_model_version_id": "market_env_demo_v5",
+            "governance_market_env_daily_facts_pointer_path": "runtime_data/market_env_daily_facts_last.json",
+            "governance_market_env_generated_at_utc": "2026-03-07T10:00:00+00:00",
+            "governance_market_env_semantic_agreement_rate_mean": 0.31,
+            "governance_market_env_turn_capture_rate_mean": 0.22,
+            "governance_market_env_calibrated_low_confidence_rate_mean": 0.19,
+            "governance_market_env_confidence_overconfidence_rate_mean": 0.02,
         }
     )
 
@@ -189,6 +223,11 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
     assert display["warning_lines"] == [
         "  - 计划层信号偏弱，说明当前更像观望而不是强行出手。｜范围=market_environment=bear｜来源=正式真实(real)｜性质=正式优先｜命中=2｜最近=2026-03-07"
     ]
+    assert display["governance_market_env_header"] == "- 当前治理市场环境（只读）："
+    assert display["governance_market_env_summary_line"] == "- 当前治理市场环境：profile=index_core_v5/16维；as_of=2026-03-07；model=market_env_demo_v5"
+    assert display["governance_market_env_metric_line"] == "- 当前治理关键指标：语义一致率=31.00%；转折捕获=22.00%；校准后低置信度=19.00%；过度自信=2.00%"
+    assert display["governance_market_env_boundary_line"] == "- 边界说明：只读补充当前治理事实，不改写 market_plan_summary.market_env 的历史计划快照。"
+    assert display["governance_market_env_source_line"] == "- 数据来源：pointer=runtime_data/market_env_daily_facts_last.json；generated_at=2026-03-07T10:00:00+00:00"
     assert display["rl_attribution_header"] == "- RL 归因摘要（只读）："
     assert display["rl_attribution_headline_line"] == "  - 当前判断：更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
     assert display["rl_attribution_claim_boundary_line"] == "  - 结论边界：该摘要只用于帮助定位 RL 当前最值得优先看的问题层，不替代正式 offline_eval / promotion_evidence 结论。"
@@ -228,6 +267,8 @@ def test_build_review_cognitive_summary_and_display_keep_empty_state_clean() -> 
     assert out["primary_focus_code"] == ""
     assert out["cloud_guard_grade"] == ""
     assert out["cloud_recommendations"] == []
+    assert out["governance_market_env_feature_profile"] == ""
+    assert out["governance_market_env_model_feature_count"] is None
     assert out["review_case_pack_path"] == ""
     assert out["review_memory_path"] == ""
     assert out["strategy_quality_path"] == ""
@@ -242,6 +283,11 @@ def test_build_review_cognitive_summary_and_display_keep_empty_state_clean() -> 
     assert display["cloud_recommendation_lines"] == []
     assert display["warning_header"] == ""
     assert display["warning_lines"] == []
+    assert display["governance_market_env_header"] == ""
+    assert display["governance_market_env_summary_line"] == ""
+    assert display["governance_market_env_metric_line"] == ""
+    assert display["governance_market_env_boundary_line"] == ""
+    assert display["governance_market_env_source_line"] == ""
     assert display["rl_attribution_header"] == ""
     assert display["rl_attribution_headline_line"] == ""
     assert display["rl_attribution_claim_boundary_line"] == ""

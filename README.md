@@ -76,7 +76,7 @@
     - `MOE` 当前运行边界：`StockSelector` 正式只走传统规则 / 监督学习 / `LGBMRanker` 选股主链，不再暴露 `use_moe` 这类配置开关；历史 `strategies/moe` 目录也已彻底退出正式代码面。若 `BaseEnvTrader` 仍需标准化预测结构，统一只复用 `strategies/ai_traders/expert_contracts.py` 这组 trader 本地契约。配置层也已同步收口：`config/config.json` 不再保留 `moe / moe_detailed`，历史 `feature_flags / daily_workflow` 边界样本已迁到 `tests/fixtures/moe_boundary_samples.py`，`config/unified_config_v2.py` 也不再暴露 `get_moe_config / get_moe_detailed_config` 这类 typed 配置接口。`scheduler` 也不再写独立 `stock_selection_moe_shadow_history / stock_selection_moe_shadow_snapshot_path` 留痕；`moe_shadow` 只按只读归档事实理解。人话：以后不要再从配置、状态、目录名或旧模块名里找“还能把 MoE 打开”的入口。
     - `scheduler` 当前 `fundamental_analysis` 任务边界：它已退役为 tombstone 留痕任务；若历史请求仍手工触发，只会写 retired metadata，不再执行真实分析。它不是正式选股链、正式 RL 训练链、也不是正式交易计划生成链。人话：以后就算有人手工点到这条旧任务，它也不会再偷偷跑一套旧基本面流程。
     - `AI role registry` 当前 `FundamentalAnalyzer` 口径：已不再注册为当前角色；若历史文档仍出现该名字，只能按历史背景理解，不代表系统今天仍靠它参与正式赚钱主链。人话：以后不要再从 registry 里找这个旧角色，更不要把历史文档里的名字误当成现役模块。
-    - `market_env` 当前正式语义族：`market_env_kmeans_transformer_v1 / market_env_feature_profile_v3 / market_env_training_manifest_v1`
+    - `market_env` 当前正式语义族：`market_env_kmeans_transformer_v1 / market_env_feature_profile_v4 / market_env_training_manifest_v1`
     - `sector_env` 当前正式语义族：`sector_env_calibration_v1 / sector_summary_features_v1 / sector_env_training_manifest_v1`
     - 升级纪律：任何模型版本号变更，必须同步更新 `share/contracts/model_version_contracts.py`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、对应 README/脚本/测试。人话：以后先改“总说明书”，再改训练代码，避免又拿旧模型冒充新模型。
     - 特征纪律：任何模型输入新增或调整，必须同步检查并按需更新 `docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`。人话：以后先判断“这是共享数据、日级数据还是票级数据”，再决定怎么接入，避免训练再次慢到爆炸。
@@ -284,11 +284,18 @@
 
   - 当前实现边界（防脑裂）
   - `runtime_data/market_env_daily_facts_last.json` 是 pointer 文件；真实逐日明细要从 `files_by_index_symbol.*.path` 指向的 CSV 读取。
-  - `runtime_data/market_env_daily_facts/*.csv` 现已额外落盘 MarketEnv 模型真实 profile 特征列，供 `P0` 复用；当前代码默认候选 profile 为 `index_core_v4` 共 `19` 维，但运行时 latest model 仍可能因验证结果保留在 `index_core_v2`；禁止另算第二套相似环境特征。
+  - `runtime_data/market_env_daily_facts/*.csv` 现已额外落盘 MarketEnv 模型真实 profile 特征列，供 `P0` 复用；自 `2026-04-07` 起，当前正式 active profile 已切换为 `index_core_v5` 共 `16` 维。人话：后续默认就按 `V5` 这套更稳的特征配方理解大盘，不再把它当候选。
+  - `index_core_v5` 当前定义为正式主线 profile（`16` 维）：保留 `index_core_v2 + ma20_ma60_cross + drawdown_from_60d_high + rally_from_60d_low + rsi_5d_change`，正式撤出 `ma60_slope_20d / ma20_ma60_persistence_days / ma20_ma60_cross_recency`。人话：当前正式判断是，这 3 个细分长期趋势指标在现阶段更像噪音放大器，不值得继续留在赚钱主链。
+  - `index_core_v2 / v3 / v4` 仍保留给历史回放、对照验证和未来 challenger；若要再试新候选，必须配合独立 pointer 路径（例如 `runtime_data/test/market_env_daily_facts_last__candidate.json`）与 `validation --pointer-path ... --no-write` 使用；禁止覆盖正式 `runtime_data/market_env_daily_facts_last.json`。
+  - 当前训练链已经支持通过 `extra_metadata["model_feature_profile"]` 指定历史/候选 profile，并通过 `extra_metadata["market_env_daily_facts_pointer_path"]` 指定独立 pointer；禁止为 profile 对照再新造第二套训练脚本。人话：以后无论试 `V2 / V3 / V4 / 新候选`，都应复用正式训练入口，只换 profile 和 pointer。
   - `runtime_data/market_env_validation_last.json` 只允许读取 `market_env_daily_facts` 与本地指数日线，回答“语义一致率 / 转折点捕获率 / 未来 5/10/20 日收益回撤分层 / 多指数分歧率”，禁止反向改写训练或交易计划主链。
+  - `market_env_validation` 的低置信度读法当前采用“组合证据”而不是只看单一比例：至少同时看 `low_confidence_rate_mean`（原始低置信度比例）、`low_confidence_harmful_rate_mean`（真正可疑的低置信度比例，人话：不在转折附近、还和长期 K 线代理不一致）、`low_confidence_turn_overlap_rate_mean`（低置信度里有多少发生在真实转折附近）。人话：以后不能只因为一个 challenger 更谨慎，就直接判它差。
+  - `market_env_validation` 当前还会额外输出 `confidence_calibration`（置信度校准，人话：分数有没有说真话）：至少包含 `calibrated_low_confidence_rate_mean`、`confidence_ece_proxy_mean`、`confidence_overconfidence_rate_mean`、`confidence_underconfidence_rate_mean`。它们只服务验证/治理，不反写训练或交易计划主链。人话：以后看到 `V5` 原始低置信度偏高时，要先看它是不是“更谨慎但其实更准”，不能再只凭一个比例否掉。
   - `trading_plan_default.json` / `trading_plan_governed_default.json` 的真实订单列表在 `trading_plan.orders`；`signals` 是并列证据字段，不是订单列表。
   - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 的 trader 主数据字段是 `stock_selection_by_trader`，后续实现不要再发明第二套字段名。
   - `review_case_pack` 是后续长期记忆唯一上游；`real / paper / backfill / replay` 禁止绕过它直接写 `review_memory / strategy_quality`。
+  - `review_case_pack.market_plan_summary.market_env` 只保留“当时交易计划生成时看到的历史快照”，禁止被周治理或后验审计结果反写覆盖。人话：这样才能回看“当时为什么会那样判断”。
+  - `review_case_pack.governance_summary` 允许单独追加“当前治理市场环境摘要”这类只读再审计事实，用来说明“现在回头看，这套市场环境模型最近表现如何、当前正式 profile 是什么”；它只能补充解释，不能改写历史计划事实。人话：同一份案卷里允许同时看到“当时怎么想”和“现在复盘怎么看”，但必须分开写清楚。
   - `review_memory / strategy_quality` 当前定位是“提醒与统计”，不是“自动改策略参数”；任何正式行为变更仍必须走人工确认或发布级变更。
   - Stage 3 默认不启动；当前只保留 `P1b / P3` 的契约、CLI 与显示边界，不进入真正实现或触网。
   - 当前已落地的轻量长期记忆：`review_memory / strategy_quality`；更重的 `pattern memory / 自动经验写回 / 自动改参` 当前不进实施。

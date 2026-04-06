@@ -129,12 +129,23 @@
     - 推荐容器：`scheduler_iofast`
     - 结果：`runtime_data/market_env_validation_last.json`、`runtime_data/market_env_validation_history/`
     - 周评审聚合：`runtime_data/weekly_governance_review_last.json -> results.market_env_validation`
+    - 候选验证：支持 `--pointer-path runtime_data/test/market_env_daily_facts_last__v5.json --no-write`
     - 参考文档：`fix-marketenv-gpt.md`、`README.md`
   - `tools/diagnostics/build_market_env_rootcause_report.py`
     - 用途：生成 `MarketEnv V2 vs V4` 根因诊断报告，回答“为什么 V4 没赢、问题更像指标、映射、模型还是特征噪音”
     - 推荐容器：`scheduler_iofast`
     - 结果：`runtime_data/market_env_rootcause_last.json`、`runtime_data/market_env_rootcause_history/`
     - 参考文档：`fix-huanjing.md`、`README.md`
+  - `zservices/market_env/training_runtime.py::run_scheduled_market_env_training_job`
+    - 用途：`MarketEnv` 正式与候选 profile 共用训练入口
+    - 当前正式主线：默认 active profile 已是 `index_core_v5`
+    - 正式用法：
+      - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -c \"from zservices.market_env.training_runtime import run_scheduled_market_env_training_job; import json; print(json.dumps(run_scheduled_market_env_training_job(window_days=730, index_universe=['000300.SH','000905.SH','000001.SH','000852.SH'], trigger_source='formal_index_core_v5'), ensure_ascii=False, indent=2))\""`
+    - 候选用法：
+      - `extra_metadata["model_feature_profile"]`：指定 `index_core_v2 / index_core_v3 / index_core_v4 / index_core_v5`
+      - `extra_metadata["market_env_daily_facts_pointer_path"]`：指定候选 daily facts 独立 pointer
+      - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -c \"from zservices.market_env.training_runtime import run_scheduled_market_env_training_job; import json; print(json.dumps(run_scheduled_market_env_training_job(window_days=730, index_universe=['000300.SH','000905.SH','000001.SH','000852.SH'], trigger_source='candidate_index_core_v5', extra_metadata={'model_feature_profile':'index_core_v5','market_env_daily_facts_pointer_path':'runtime_data/test/market_env_daily_facts_last__v5.json'}), ensure_ascii=False, indent=2))\""`
+    - 纪律：禁止为了候选 profile 再新写第二套训练脚本
   - `tools/diagnostics/build_evaluation_asset_manifest.py`
     - 用途：统一评价/解释/长期记忆入口地图
   - `tools/diagnostics/build_context_hub_manifest.py`

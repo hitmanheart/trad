@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from zservices.market_env.model_feature_contract import MARKET_ENV_ACTIVE_FEATURE_PROFILE
@@ -36,14 +37,51 @@ def _ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
-def _load_pointer_payload() -> dict[str, Any]:
-    if not MARKET_ENV_DAILY_FACTS_LAST_PATH.exists():
+def _resolve_pointer_path(pointer_path: str | Path | None = None) -> Path:
+    return Path(pointer_path) if pointer_path is not None else MARKET_ENV_DAILY_FACTS_LAST_PATH
+
+
+def _load_pointer_payload(pointer_path: str | Path | None = None) -> dict[str, Any]:
+    resolved = _resolve_pointer_path(pointer_path)
+    if not resolved.exists():
         return {}
     try:
-        payload = json.loads(MARKET_ENV_DAILY_FACTS_LAST_PATH.read_text(encoding="utf-8"))
+        payload = json.loads(resolved.read_text(encoding="utf-8"))
     except Exception:
         return {}
     return payload if isinstance(payload, dict) else {}
+
+
+def _sanitize_index_daily_ohlcv_frame(
+    frame: pd.DataFrame,
+    *,
+    date_column: str = "date",
+) -> pd.DataFrame:
+    work = frame.copy()
+    if date_column not in work.columns:
+        raise ValueError(f"index daily csv missing {date_column} column")
+    work[date_column] = pd.to_datetime(work[date_column], errors="coerce").dt.normalize()
+    work = work.dropna(subset=[date_column]).drop_duplicates(subset=[date_column], keep="last")
+    numeric_cols = [col for col in ("open", "high", "low", "close", "volume") if col in work.columns]
+    for col in numeric_cols:
+        work[col] = pd.to_numeric(work[col], errors="coerce")
+    if numeric_cols:
+        numeric = work[numeric_cols].to_numpy(dtype=float, copy=False)
+        finite_mask = np.isfinite(numeric).all(axis=1)
+        price_cols = [col for col in ("open", "high", "low", "close") if col in numeric_cols]
+        if price_cols:
+            price_values = work[price_cols].to_numpy(dtype=float, copy=False)
+            finite_mask &= (price_values > 0.0).all(axis=1)
+        if "volume" in numeric_cols:
+            volume_values = work[["volume"]].to_numpy(dtype=float, copy=False)
+            finite_mask &= (volume_values >= 0.0).all(axis=1)
+        if "high" in work.columns and "low" in work.columns:
+            high = work["high"].to_numpy(dtype=float, copy=False)
+            low = work["low"].to_numpy(dtype=float, copy=False)
+            finite_mask &= high >= low
+        work = work.loc[finite_mask].copy()
+    work = work.sort_values(date_column).reset_index(drop=True)
+    return work
 
 
 def _load_index_daily_csv(symbol: str, *, as_of_date: str | None = None) -> pd.DataFrame:
@@ -51,10 +89,7 @@ def _load_index_daily_csv(symbol: str, *, as_of_date: str | None = None) -> pd.D
     if not path.exists():
         raise FileNotFoundError(f"index daily csv not found: {path}")
     df = pd.read_csv(path)
-    if "date" not in df.columns:
-        raise ValueError(f"index daily csv missing date column: {path}")
-    df["date"] = pd.to_datetime(df["date"], errors="coerce")
-    df = df.dropna(subset=["date"]).sort_values("date").reset_index(drop=True)
+    df = _sanitize_index_daily_ohlcv_frame(df, date_column="date")
     if as_of_date:
         df = df[df["date"] <= pd.Timestamp(str(as_of_date))].reset_index(drop=True)
     return df
@@ -296,18 +331,20 @@ def refresh_market_env_daily_facts_for_model(
     lookback_days: int,
     model_feature_profile: str,
     model_feature_count: int,
+    pointer_path: str | Path | None = None,
 ) -> dict[str, Any]:
     from zservices.market_env.market_env_judge_service import MarketEnvJudgeService, ServiceConfig
 
     _ensure_dir(MARKET_ENV_DAILY_FACTS_DIR)
-    _ensure_dir(MARKET_ENV_DAILY_FACTS_LAST_PATH.parent)
+    resolved_pointer_path = _resolve_pointer_path(pointer_path)
+    _ensure_dir(resolved_pointer_path.parent)
 
     svc = MarketEnvJudgeService(config=ServiceConfig(model_version=str(model_version_id)))
     ok = svc.load_model(str(model_path), version=str(model_version_id))
     if not ok:
         raise RuntimeError(f"market_env_daily_facts_load_model_failed:{model_version_id}")
 
-    pointer_payload = _load_pointer_payload()
+    pointer_payload = _load_pointer_payload(resolved_pointer_path)
     pointer_ready = str(pointer_payload.get("status") or "").lower() == "ready"
     pointer_same_model = str(pointer_payload.get("model_version_id") or "") == str(model_version_id or "")
     pointer_same_lookback = int(pointer_payload.get("lookback_days") or 0) == int(lookback_days)
@@ -441,7 +478,7 @@ def refresh_market_env_daily_facts_for_model(
         "as_of_date": str(as_of_date or ""),
         "files_by_index_symbol": files_by_index_symbol,
     }
-    MARKET_ENV_DAILY_FACTS_LAST_PATH.write_text(
+    resolved_pointer_path.write_text(
         json.dumps(last_payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
@@ -449,7 +486,7 @@ def refresh_market_env_daily_facts_for_model(
         "status": "ready" if overall_ready else "attention",
         "success": bool(overall_ready),
         "schema_version": str(MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION),
-        "pointer_path": str(MARKET_ENV_DAILY_FACTS_LAST_PATH).replace("\\", "/"),
+        "pointer_path": str(resolved_pointer_path).replace("\\", "/"),
         "model_version_id": str(model_version_id),
         "model_feature_profile": str(model_feature_profile),
         "model_feature_count": int(model_feature_count),
@@ -576,6 +613,7 @@ def write_market_env_daily_facts_artifacts(
     lookback_days: int,
     model_feature_profile: str,
     model_feature_count: int,
+    pointer_path: str | Path | None = None,
 ) -> dict[str, Any]:
     return refresh_market_env_daily_facts_for_model(
         model_version_id=str(model_version_id),
@@ -585,6 +623,7 @@ def write_market_env_daily_facts_artifacts(
         lookback_days=int(lookback_days),
         model_feature_profile=str(model_feature_profile),
         model_feature_count=int(model_feature_count),
+        pointer_path=pointer_path,
     )
 
 

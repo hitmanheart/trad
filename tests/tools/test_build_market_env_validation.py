@@ -15,10 +15,11 @@ def test_build_market_env_validation_cli_uses_validation_config_defaults(monkeyp
 
     captured: dict[str, object] = {}
 
-    def _fake_generate_market_env_validation_report(*, index_symbols, write, config):
+    def _fake_generate_market_env_validation_report(*, index_symbols, write, config, pointer_path=None):
         captured["index_symbols"] = index_symbols
         captured["write"] = write
         captured["config"] = config
+        captured["pointer_path"] = pointer_path
         return {
             "status": "ok",
             "run_id": "demo",
@@ -29,12 +30,17 @@ def test_build_market_env_validation_cli_uses_validation_config_defaults(monkeyp
         }
 
     monkeypatch.setattr(module, "generate_market_env_validation_report", _fake_generate_market_env_validation_report)
-    monkeypatch.setattr(sys, "argv", ["build_market_env_validation.py", "--no-write"])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["build_market_env_validation.py", "--pointer-path", "runtime_data/test/demo_pointer.json", "--no-write"],
+    )
 
     rc = module.main()
 
     assert rc == 0
     assert captured["write"] is False
+    assert captured["pointer_path"] == "runtime_data/test/demo_pointer.json"
     config = captured["config"]
     assert getattr(config, "low_confidence_threshold") == module.ValidationConfig().low_confidence_threshold
     assert getattr(config, "turn_tolerance_days") == module.ValidationConfig().turn_tolerance_days

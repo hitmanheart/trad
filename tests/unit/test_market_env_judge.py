@@ -36,6 +36,7 @@ from zservices.market_env.model_feature_contract import (
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2,
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V3,
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4,
+    MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V5,
     MARKET_ENV_MODEL_FEATURE_NAMES,
     MARKET_ENV_MODEL_FEATURE_NAMES_V2,
     get_market_env_model_feature_names,
@@ -170,7 +171,8 @@ class TestMarketEnvJudgeService(BaseTestCase):
         assert len(get_market_env_model_feature_names(profile=MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2)) == 12
         assert len(get_market_env_model_feature_names(profile=MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V3)) == 17
         assert len(get_market_env_model_feature_names(profile=MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4)) == 19
-        assert len(MARKET_ENV_MODEL_FEATURE_NAMES) == 19
+        assert len(get_market_env_model_feature_names(profile=MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V5)) == 16
+        assert len(MARKET_ENV_MODEL_FEATURE_NAMES) == 16
 
     def test_feature_engineer_emits_trend_persistence_and_cross_recency(self):
         engineer = MarketFeatureEngineer(FeatureConfig())
@@ -214,6 +216,33 @@ class TestMarketEnvJudgeService(BaseTestCase):
         features = engineer.extract_all_features(index_data=index_data)
 
         assert features.rally_from_60d_low == pytest.approx(1.0, abs=1e-9)
+
+    def test_feature_engineer_keeps_volatility_and_volume_features_finite_at_boundary(self):
+        engineer = MarketFeatureEngineer(FeatureConfig())
+        dates = pd.date_range("2024-01-01", periods=21, freq="B")
+        close = np.linspace(100.0, 120.0, len(dates))
+        index_data = pd.DataFrame(
+            {
+                "close": close,
+                "open": close * 0.998,
+                "high": close * 1.003,
+                "low": close * 0.997,
+                "volume": np.linspace(1_000_000, 1_200_000, len(dates)),
+            },
+            index=dates,
+        )
+
+        features = engineer.extract_all_features(index_data=index_data)
+
+        for value in (
+            features.historical_volatility,
+            features.parkinson_volatility,
+            features.volatility_ratio,
+            features.volatility_trend,
+            features.volume_trend,
+        ):
+            assert value is not None
+            assert np.isfinite(float(value))
 
     def test_unified_extract_market_features_matches_traditional_model_features(self):
         traditional_engineer = MarketFeatureEngineer(FeatureConfig())
