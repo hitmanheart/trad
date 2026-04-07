@@ -48,6 +48,10 @@ class StockSelectionQualityPage(ZBasePage):
         st.write(f"- **窗口范围**：`{str(view.get('window_start') or '')}` → `{str(view.get('window_end') or '')}`")
         st.write(f"- **训练 profile**：`{str(view.get('training_profile_id') or '')}`")
         st.write(f"- **特征版本**：`{str(view.get('feature_set_version') or '')}`")
+        st.write(
+            f"- **特征版本属性**：`{str(view.get('feature_set_lifecycle') or 'unknown')}`"
+            f"（history_only={bool(view.get('feature_set_history_only'))}）"
+        )
         st.write(f"- **标签版本**：`{str(view.get('label_family_version') or '')}`")
         st.write(f"- **快照来源**：`{str(view.get('source') or '')}`")
         st.write(f"- **执行方式**：`{str(view.get('execution_mode') or '')}`")

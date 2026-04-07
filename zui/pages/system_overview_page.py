@@ -14,6 +14,10 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 import streamlit as st
 
+from share.contracts.model_version_contracts import (
+    get_rl_observation_schema_lifecycle,
+    get_stock_selection_feature_set_lifecycle,
+)
 from zinfra.logging import get_logger
 from zservices.preflight.cloud_review_payload_service import describe_cloud_review_scene
 from zservices.trading.promotion_evidence_service import describe_execution_sanity_scope_caption, humanize_rejection_reason_category
@@ -74,15 +78,23 @@ def _load_latest_trader_rl_training_entries() -> dict[str, dict[str, Any]]:
         items = [x for x in raw if isinstance(x, dict) and x.get("trainer") == "trader_rl_runtime"]
         latest: dict[str, dict[str, Any]] = {}
         for item in items:
+            enriched = dict(item)
+            metadata = enriched.get("metadata") if isinstance(enriched.get("metadata"), dict) else {}
+            lifecycle = get_rl_observation_schema_lifecycle(metadata.get("observation_schema_version"))
+            if isinstance(metadata, dict):
+                metadata = dict(metadata)
+                metadata.setdefault("observation_schema_lifecycle", str(lifecycle.get("lifecycle") or "unknown"))
+                metadata.setdefault("observation_schema_history_only", bool(lifecycle.get("history_only")))
+                enriched["metadata"] = metadata
             tt = str(item.get("trader_type") or "").strip().lower()
             if not tt:
                 continue
             prev = latest.get(tt)
             if prev is None:
-                latest[tt] = item
+                latest[tt] = enriched
                 continue
             if str(item.get("timestamp") or "") >= str(prev.get("timestamp") or ""):
-                latest[tt] = item
+                latest[tt] = enriched
         return latest
     except Exception:
         return {}
@@ -1464,6 +1476,11 @@ class SystemOverviewPage(ZBasePage):
             st.metric("训练 profile", str(current_meta.get("training_profile_id") or "N/A"))
         with t3:
             st.metric("特征集版本", str(current_meta.get("feature_set_version") or "N/A"))
+            feature_lifecycle = get_stock_selection_feature_set_lifecycle(current_meta.get("feature_set_version"))
+            st.caption(
+                f"生命周期: `{str(feature_lifecycle.get('lifecycle') or 'unknown')}`"
+                f" / history_only={bool(feature_lifecycle.get('history_only'))}"
+            )
         with t4:
             st.metric("标签族版本", str(current_meta.get("label_family_version") or "N/A"))
 
@@ -1480,11 +1497,17 @@ class SystemOverviewPage(ZBasePage):
         ):
             with col:
                 item = rl_latest.get(tt) or {}
+                item_meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
                 st.metric(f"{tt} RL", str(item.get("status") or "N/A"))
                 if item.get("timestamp"):
                     st.caption(f"at: `{item.get('timestamp')}`")
                 if item.get("run_id"):
                     st.caption(f"run_id: `{item.get('run_id')}`")
+                if item_meta:
+                    st.caption(
+                        f"schema: `{str(item_meta.get('observation_schema_version') or '-')}`"
+                        f" / `{str(item_meta.get('observation_schema_lifecycle') or 'unknown')}`"
+                    )
 
         with st.expander("🌙 RL 高预算长跑入口（人工触发）", expanded=False):
             st.write("- 目标：当模型刚建立、observation 刚升级、或连续多轮未晋升时，给 RL 一次更大剂量训练。")
@@ -1508,7 +1531,7 @@ class SystemOverviewPage(ZBasePage):
                     f"晋升={len(list(acceptance.get('promoted_traders') or []))}"
                 )
             st.code(
-                'docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v4"',
+                'docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v9_sector13"',
                 language="bash",
             )
 

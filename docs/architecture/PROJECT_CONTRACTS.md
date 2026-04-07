@@ -1029,8 +1029,9 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - 训练入口的 canonical 选择器改为 `extra_metadata.observation_schema_version`
           - 当前正式允许值先只保留一个：`d1_observation_v9_sector13`
           - 人话：以后要表达“训练到底吃哪套输入”，先看这个内部版本号，再看实际落盘的 `feature_set_id`，不再靠脚本名或零散开关猜。
-        - `d1_observation_v9_sector13` 当前正式含义写死为：`enable_fundamental=false`、`enable_sector_features=true`、`enable_sector_weak_moneyflow_features=false`、`enable_cyq_features=true`、`enable_market_env_features=true`、`enable_market_env_probe_features=false`、`enable_stock_behavior_features=true`
+        - `d1_observation_v9_sector13` 当前正式含义写死为：`enable_fundamental=false`、`enable_sector_features=true`、`enable_cyq_features=true`、`enable_market_env_features=true`、`enable_market_env_probe_features=false`、`enable_stock_behavior_features=true`
           - 人话：D1 正式主线现在统一成“股性 5 维 + 原有市场/板块/筹码/组合状态 + Top3 板块资金流”，不再让旧空壳板块资金流字段混入正式赚钱主链。
+          - 兼容说明：`enable_sector_weak_moneyflow_features` 仅保留给历史 `d1_observation_v5 / v7` 的内部兼容映射；正式训练入口与调度不得再把它当作外显开关传入。
         - `d1_observation_v5` 当前降级为历史兼容版本：`enable_fundamental=false`、`enable_sector_features=true`、`enable_sector_weak_moneyflow_features=true`、`enable_cyq_features=true`、`enable_market_env_features=true`、`enable_market_env_probe_features=false`、`enable_stock_behavior_features=true`
           - 人话：旧 v5 还能解释历史 run，但不再作为新训练默认。
         - `d1_observation_v4` 当前保留为历史基础版本：`enable_fundamental=false`、`enable_sector_features=true`、`enable_cyq_features=true`、`enable_market_env_features=true`

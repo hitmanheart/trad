@@ -18,6 +18,8 @@ from typing import Any, TypedDict, cast
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
+from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
+
 
 class ServiceStatusRow(TypedDict, total=False):
     service_id: str
@@ -650,6 +652,7 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
                     }
                 )
 
+    feature_set_lifecycle = get_stock_selection_feature_set_lifecycle(payload.get("feature_set_version"))
     return {
         "status": "ready",
         "path": str(path.as_posix()),
@@ -675,6 +678,8 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         "window_end": str(payload.get("window_end") or ""),
         "design_version": str(payload.get("design_version") or ""),
         "feature_set_version": str(payload.get("feature_set_version") or ""),
+        "feature_set_lifecycle": str(feature_set_lifecycle.get("lifecycle") or "unknown"),
+        "feature_set_history_only": bool(feature_set_lifecycle.get("history_only")),
         "label_family_version": str(payload.get("label_family_version") or ""),
         "training_profile_id": str(payload.get("training_profile_id") or ""),
         "execution_mode": str(payload.get("execution_mode") or ""),

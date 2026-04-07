@@ -2250,6 +2250,31 @@ def test_resolve_observation_profile_marks_explicit_flag_override() -> None:
     }
 
 
+def test_resolve_observation_profile_ignores_external_weak_moneyflow_override() -> None:
+    out = _resolve_observation_profile(
+        {
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "enable_sector_weak_moneyflow_features": True,
+        }
+    )
+
+    assert str(out.get("observation_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert str(out.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert str(out.get("effective_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert str(out.get("status") or "") == "exact"
+    assert list(out.get("explicit_override_keys") or []) == []
+    assert list(out.get("ignored_compat_only_keys") or []) == ["enable_sector_weak_moneyflow_features"]
+    assert dict(out.get("requested_switches") or {}) == {
+        "enable_fundamental": False,
+        "enable_sector_features": True,
+        "enable_sector_weak_moneyflow_features": False,
+        "enable_cyq_features": True,
+        "enable_market_env_features": True,
+        "enable_market_env_probe_features": False,
+        "enable_stock_behavior_features": True,
+    }
+
+
 def test_resolve_observation_profile_prefers_schema_version_over_profile() -> None:
     out = _resolve_observation_profile(
         {

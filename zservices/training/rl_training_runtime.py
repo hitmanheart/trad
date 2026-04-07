@@ -5851,6 +5851,9 @@ def run_scheduled_trader_rl_training_job(
     if explicit_override_keys:
         observation_profile_status_parts.append("explicit_flag_override")
     requested_switches = dict(observation_profile_diag.get("requested_switches") or {})
+    ignored_compat_only_keys = list(observation_profile_diag.get("ignored_compat_only_keys") or [])
+    if ignored_compat_only_keys:
+        observation_profile_status_parts.append("compat_only_override_ignored")
     if observation_profile_effective_switches != requested_switches:
         observation_profile_status_parts.append("runtime_degraded")
     meta["observation_profile_effective_switches"] = dict(observation_profile_effective_switches)
@@ -5867,6 +5870,10 @@ def run_scheduled_trader_rl_training_job(
         meta["observation_profile_override_keys"] = list(explicit_override_keys)
     else:
         meta.pop("observation_profile_override_keys", None)
+    if ignored_compat_only_keys:
+        meta["observation_profile_ignored_compat_only_keys"] = list(ignored_compat_only_keys)
+    else:
+        meta.pop("observation_profile_ignored_compat_only_keys", None)
 
     # ── Reward + observation standardization (training-domain only; facts-only manifest) ──
     # Contract-first: persist "effective" values for replayability and to prevent brain-split.

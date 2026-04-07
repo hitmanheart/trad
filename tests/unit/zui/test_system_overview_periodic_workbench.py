@@ -57,6 +57,34 @@ def test_load_latest_rl_high_budget_training_report_prefers_non_dry_run(tmp_path
     assert out["_report_path"].endswith("runtime_data/tmp/rl_high_budget_training/formal.json")
 
 
+def test_load_latest_trader_rl_training_entries_marks_history_only_schema(tmp_path, monkeypatch) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    runtime_root.mkdir(parents=True)
+    (runtime_root / "training_history.json").write_text(
+        json.dumps(
+            [
+                {
+                    "trainer": "trader_rl_runtime",
+                    "trader_type": "stable",
+                    "timestamp": "2026-04-06T10:00:00Z",
+                    "status": "success",
+                    "run_id": "run_v5",
+                    "metadata": {"observation_schema_version": "d1_observation_v5"},
+                }
+            ],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    out = page._load_latest_trader_rl_training_entries()
+
+    assert out["stable"]["metadata"]["observation_schema_version"] == "d1_observation_v5"
+    assert out["stable"]["metadata"]["observation_schema_lifecycle"] == "history_only"
+    assert out["stable"]["metadata"]["observation_schema_history_only"] is True
+
+
 def test_load_latest_rl_high_budget_training_report_prefers_successful_formal_over_failed_formal(tmp_path, monkeypatch) -> None:
     runtime_root = tmp_path / "runtime_data" / "tmp"
     history_dir = runtime_root / "rl_high_budget_training"
@@ -362,3 +390,4 @@ def test_render_periodic_workbench_reads_history_before_build(monkeypatch) -> No
 
     assert recorded["training_history_entries"] == [{"task_type": "stock_price", "status": "completed"}]
     assert recorded["automation_history_entries"] == [{"task_type": "stock_price", "status": "completed"}]
+import json

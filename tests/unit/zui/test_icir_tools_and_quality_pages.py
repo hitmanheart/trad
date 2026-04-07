@@ -188,6 +188,8 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     out = data_service.build_stock_selection_quality_view_model()
 
     assert out["status"] == "ready"
+    assert out["feature_set_lifecycle"] == "history_only"
+    assert out["feature_set_history_only"] is True
     assert out["traders"][0]["trader_type"] == "stable"
     assert out["horizons"][0]["rank_ic_mean"] == 0.31
     assert out["feature_groups"][0]["group_name"] == "stock_daily_state"

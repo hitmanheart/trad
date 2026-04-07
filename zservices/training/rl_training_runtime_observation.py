@@ -455,7 +455,13 @@ def _resolve_observation_profile(meta: dict[str, Any] | None) -> dict[str, Any]:
     expected_switches = dict(_OBSERVATION_PROFILE_REGISTRY.get(requested) or {})
     requested_switches: dict[str, bool] = {}
     explicit_override_keys: list[str] = []
+    ignored_compat_only_keys: list[str] = []
     for key in _OBSERVATION_PROFILE_SWITCH_KEYS:
+        if key == "enable_sector_weak_moneyflow_features":
+            requested_switches[key] = bool(expected_switches.get(key, False))
+            if key in meta:
+                ignored_compat_only_keys.append(str(key))
+            continue
         if key in meta:
             requested_switches[key] = bool(meta.get(key))
             if bool(requested_switches[key]) != bool(expected_switches.get(key, False)):
@@ -470,6 +476,7 @@ def _resolve_observation_profile(meta: dict[str, Any] | None) -> dict[str, Any]:
         "expected_switches": dict(expected_switches),
         "requested_switches": dict(requested_switches),
         "explicit_override_keys": list(explicit_override_keys),
+        "ignored_compat_only_keys": list(ignored_compat_only_keys),
         "status": "explicit_flag_override" if explicit_override_keys else "exact",
         "effective_profile": _build_observation_profile_effective_id(
             base_profile=str(requested),
