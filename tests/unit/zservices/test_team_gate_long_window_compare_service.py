@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 
 def test_team_gate_long_window_compare_service_no_longer_imports_moe_weekly_compare_service() -> None:
     src = Path("zservices/trading/team_gate_long_window_compare_service.py").read_text(encoding="utf-8")
@@ -101,9 +103,19 @@ def test_team_gate_long_window_compare_service_writes_final_summary(tmp_path, mo
                 "metrics_basic": {
                     "final_value": 101000.0 if "apply" in out_path.name else 100500.0,
                     "total_return": 0.01 if "apply" in out_path.name else 0.005,
+                    "sharpe_ratio": 1.40 if "apply" in out_path.name else 1.10,
                     "max_drawdown": -0.03,
                     "trade_count": 12,
-                }
+                },
+                "execution_diagnostics": {
+                    "cost": {
+                        "turnover": 0.16 if "apply" in out_path.name else 0.20,
+                        "fees_total": 120.0 if "apply" in out_path.name else 140.0,
+                        "slippage_cost_abs": 35.0 if "apply" in out_path.name else 45.0,
+                    },
+                    "cash_utilization": {"avg_invested_ratio": 0.78 if "apply" in out_path.name else 0.70},
+                    "signals_window": {"avg_sum_target_position": 0.82 if "apply" in out_path.name else 0.76},
+                },
             },
         }
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -133,6 +145,25 @@ def test_team_gate_long_window_compare_service_writes_final_summary(tmp_path, mo
     assert payload.get("inputs", {}).get("request_id") == "req_summary_1"
     assert payload.get("inputs", {}).get("request_source") == "cli:team_gate_long_window_compare"
     assert payload.get("results", {}).get("apply", {}).get("final_value") == 101000.0
+    assert payload.get("results", {}).get("apply", {}).get("net_total_return_after_cost") == 0.01
+    assert payload.get("results", {}).get("apply", {}).get("sharpe_ratio") == 1.4
+    assert payload.get("results", {}).get("apply", {}).get("turnover") == 0.16
+    assert payload.get("results", {}).get("apply", {}).get("avg_invested_ratio") == 0.78
+    assert payload.get("results", {}).get("apply", {}).get("avg_sum_target_position") == 0.82
+    assert payload.get("results", {}).get("diff", {}).get("sharpe_ratio_delta") == pytest.approx(0.3)
+    assert payload.get("results", {}).get("diff", {}).get("turnover_delta") == pytest.approx(-0.04)
+    assert payload.get("results", {}).get("decision") == "prefer_apply"
+    assert "整体更优" in str(payload.get("results", {}).get("summary_headline") or "")
+    assert (
+        (((payload.get("results") or {}).get("compare_scorecard") or {}).get("economic_quality") or {})
+        .get("net_total_return_after_cost", {})
+        .get("preferred_side")
+    ) == "apply"
+    assert (
+        (((payload.get("results") or {}).get("compare_scorecard") or {}).get("exposure_context") or {})
+        .get("avg_invested_ratio", {})
+        .get("direction")
+    ) == "higher"
     assert (((payload.get("results") or {}).get("execution_profile") or {}).get("profile_name") or "") == "publish_compare"
 
 
@@ -174,9 +205,15 @@ def test_team_gate_long_window_compare_service_capability_profile_runs_apply_onl
                 "metrics_basic": {
                     "final_value": 101000.0,
                     "total_return": 0.01,
+                    "sharpe_ratio": 1.2,
                     "max_drawdown": -0.03,
                     "trade_count": 12,
-                }
+                },
+                "execution_diagnostics": {
+                    "cost": {"turnover": 0.2, "fees_total": 123.0, "slippage_cost_abs": 44.0},
+                    "cash_utilization": {"avg_invested_ratio": 0.74},
+                    "signals_window": {"avg_sum_target_position": 0.79},
+                },
             },
         }
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -203,6 +240,8 @@ def test_team_gate_long_window_compare_service_capability_profile_runs_apply_onl
     assert (((summary.get("results") or {}).get("execution_profile") or {}).get("profile_name") or "") == "capability_validation"
     assert (((summary.get("results") or {}).get("diff") or {}).get("compare_mode") or "") == "apply_only"
     assert (((summary.get("results") or {}).get("off") or {}).get("status") or "") == "skipped_compare_not_requested"
+    assert (((summary.get("results") or {}).get("decision") or "") == "observe_apply_only")
+    assert "apply 单路" in str(((summary.get("results") or {}).get("summary_headline") or ""))
 
 
 def test_team_gate_long_window_compare_service_supports_summary_only_partial(tmp_path, monkeypatch) -> None:
@@ -317,9 +356,15 @@ def test_team_gate_long_window_compare_service_supports_decision_fast(tmp_path, 
                     "metrics_basic": {
                         "final_value": 108000.0,
                         "total_return": 0.08,
+                        "sharpe_ratio": 1.3,
                         "max_drawdown": -0.06,
                         "trade_count": 12,
-                    }
+                    },
+                    "execution_diagnostics": {
+                        "cost": {"turnover": 0.2, "fees_total": 130.0, "slippage_cost_abs": 50.0},
+                        "cash_utilization": {"avg_invested_ratio": 0.72},
+                        "signals_window": {"avg_sum_target_position": 0.75},
+                    },
                 },
             },
             ensure_ascii=False,

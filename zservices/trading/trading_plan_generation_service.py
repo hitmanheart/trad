@@ -1108,6 +1108,7 @@ def _build_executable_orders_from_signals(
     portfolio: dict[str, Any],
     shares_by_symbol: dict[str, float],
     signals: dict[str, dict[str, Any]],
+    seat_state_snapshot: dict[str, Any] | None = None,
     risk_hard_limits: dict[str, Any] | None = None,
     enable_rebalance: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -1122,6 +1123,7 @@ def _build_executable_orders_from_signals(
         portfolio=portfolio,
         shares_by_symbol=shares_by_symbol,
         signals=signals,
+        seat_state_snapshot=seat_state_snapshot,
         risk_hard_limits=risk_hard_limits,
         enable_rebalance=enable_rebalance,
     )

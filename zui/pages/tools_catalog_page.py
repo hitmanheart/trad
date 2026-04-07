@@ -11,7 +11,10 @@ from __future__ import annotations
 import streamlit as st
 
 from zui.base import ZBasePage
-from zui.services.system_tools_data_service import get_tools_readme_snapshot
+from zui.services.system_tools_data_service import (
+    build_production_aligned_replay_view_model,
+    get_tools_readme_snapshot,
+)
 
 
 class ToolsCatalogPage(ZBasePage):
@@ -27,10 +30,38 @@ class ToolsCatalogPage(ZBasePage):
     def _stop_impl(self) -> None:
         pass
 
+    def _render_latest_production_replay_summary(self) -> None:
+        view = build_production_aligned_replay_view_model()
+        last_payload = view.get("last") if isinstance(view.get("last"), dict) else {}
+        request = last_payload.get("request") if isinstance(last_payload.get("request"), dict) else {}
+        artifacts = last_payload.get("artifacts") if isinstance(last_payload.get("artifacts"), dict) else {}
+        replay = (
+            ((last_payload.get("results") or {}).get("offline_eval_replay") or {})
+            if isinstance(last_payload.get("results"), dict)
+            else {}
+        )
+        status = str(last_payload.get("status") or view.get("status") or "missing")
+
+        st.markdown("### 最近一次生产对齐回放")
+        st.write(f"- **状态**：`{status}`")
+        st.write(f"- **模式**：`{str(request.get('replay_mode') or '未知')}`")
+        st.write(f"- **窗口采样**：`{str(request.get('window_sampling') or '未知')}`")
+        st.write(
+            f"- **时间范围**：`{str(request.get('start_date') or '未知')}`"
+            f" → `{str(request.get('end_date') or '未知')}`"
+        )
+        st.write(f"- **耗时秒数**：`{str(last_payload.get('duration_seconds') or '未知')}`")
+        st.write(f"- **Resume命中**：`{int(replay.get('resume_hits') or 0)}`")
+        st.write(f"- **最近结果文件**：`{str(artifacts.get('history') or view.get('last_path') or '')}`")
+        if not last_payload:
+            st.info("当前还没有生产对齐回放结果。需要时可直接去侧边栏 `生产对齐回放` 页面启动。")
+        st.markdown("---")
+
     def render_content(self) -> None:
         st.caption(
             "这里展示项目工具总目录的正式说明。人话：先看这里，再决定用哪条命令，避免同一问题写出第二套脚本。"
         )
+        self._render_latest_production_replay_summary()
         snapshot = get_tools_readme_snapshot()
         status = str(snapshot.get("status") or "")
         st.write(f"- **状态**：`{status}`")

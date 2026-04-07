@@ -43,6 +43,7 @@
   - `full_research` 新正式优化（2026-03-12 起）：默认强制复用已有阶段缓存；对 `opportunistic_held_add_c2` 这类 D0 能力复核请求，默认切到 `apply-only + 单窗口 + 单路 paper_apply`，不再默认双跑 `off/apply`。人话：正式入口没变，但会优先省掉不必要的重步骤。
   - 若使用 `--preset opportunistic_held_add_c2`，长窗 per-trader 计划生成会自动补 `opportunistic_held_add` 实验开关（人话：同一天会额外产出 `trading_plan_held_add_experiment_opportunistic.json`，只给离线评估/晋升证据用，不会改生产交易行为）。
   - 对账建议：先记下 receipt 的 `request_id`；对应 sandbox 的 `final_summary.json.inputs.request_id` 应与之相同（人话：用同一个 ID 把“这次请求”和“这次结果”绑在一起，避免旧结果混淆）。
+  - 发布级 compare 型结果新增固定读法（2026-04-07 起）：优先先看 `results.summary_headline / results.decision / results.next_focus`，再看 `results.compare_scorecard` 与 `results.diff`。人话：先看结论，再看证据，不要一上来自己拼一堆 delta。
   - 增量复用建议：同一 sandbox 二次重跑时优先加 `--resume --reuse-existing-artifacts`；当前已支持按阶段指纹跳过已完成且输入未变的 `replay / migrate / per-trader plans / offline_eval+policy / paper replay`，适合减少天级别重研究的重复耗时。
   - 推荐轻量决策命令（当前机会席位 held_add 研究更常用）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --preset opportunistic_held_add_c2 --sandbox-root temp/opportunistic_held_add_c2/decision_fast_run1 --mode decision_fast --reuse-existing-artifacts --resume --end-date 2026-02-13"`
   - 推荐阶段汇总命令（不再继续等重研究跑完）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --preset opportunistic_held_add_c2 --sandbox-root temp/opportunistic_held_add_c2/18m_run1 --mode summary_only --reuse-existing-artifacts --end-date 2026-02-13"`

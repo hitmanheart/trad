@@ -1,0 +1,73 @@
+"""
+文件路径：tests/unit/zservices/test_trading_plan_backfill_service.py
+文件名：test_trading_plan_backfill_service.py
+文件职责：
+- 回归保护：缺失 trader plan 的补链服务只补缺口，不覆盖既有历史计划；
+- 验证 scheduler/offline_eval 复用的正式补链服务口径稳定。
+"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+
+def test_backfill_missing_trader_plans_only_writes_missing_files(tmp_path, monkeypatch) -> None:
+    from zservices.trading import trading_plan_backfill_service as svc
+
+    plan_root = tmp_path / "reports" / "trader_plans"
+    snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
+    (plan_root / "2026-01-08").mkdir(parents=True, exist_ok=True)
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+
+    (snapshot_root / "2026-01-08_stock_selection_by_trader.json").write_text(
+        json.dumps({"stock_selection_by_trader": {"stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}}),
+        encoding="utf-8",
+    )
+    existing_payload = {"trading_plan": {"status": "success", "reason": "already_exists"}}
+    existing_path = plan_root / "2026-01-08" / "trading_plan_trend.json"
+    existing_path.write_text(json.dumps(existing_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    class _FakeCalendar:
+        def get_trading_days(self, start_date: str, end_date: str) -> SimpleNamespace:
+            _ = (start_date, end_date)
+            return SimpleNamespace(trading_days=["2026-01-08"])
+
+    def _fake_generate_trading_plan_for_date(
+        *,
+        as_of_date: str,
+        trader_types: list[str],
+        account_config,
+        output_dir: str,
+        plan_inputs,
+        prefer_governed_output: bool,
+    ) -> None:
+        _ = (account_config, plan_inputs, prefer_governed_output)
+        output = tmp_path / output_dir
+        output.mkdir(parents=True, exist_ok=True)
+        for trader_type in trader_types:
+            filename = "trading_plan_default.json" if trader_type == "default" else f"trading_plan_{trader_type}.json"
+            (output / filename).write_text(
+                json.dumps({"trading_plan": {"status": "success", "as_of_date": as_of_date, "trader": trader_type}}),
+                encoding="utf-8",
+            )
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _FakeCalendar())
+    monkeypatch.setattr(svc, "generate_trading_plan_for_date", _fake_generate_trading_plan_for_date)
+
+    result = svc.backfill_missing_trader_plans(
+        plan_root=str(plan_root),
+        snapshot_root=str(snapshot_root),
+        end_date="2026-01-08",
+        horizon_trading_days=60,
+        trader_types=["default", "stable", "trend"],
+        dry_run=False,
+    )
+
+    assert result.considered_days == 1
+    assert result.missing_files_total == 2
+    assert result.files_written == 2
+    assert result.errors == 0
+    assert (plan_root / "2026-01-08" / "trading_plan_default.json").exists()
+    assert (plan_root / "2026-01-08" / "trading_plan_stable.json").exists()
+    assert json.loads(existing_path.read_text(encoding="utf-8")) == existing_payload

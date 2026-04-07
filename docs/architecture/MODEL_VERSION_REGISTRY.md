@@ -86,9 +86,11 @@
 - `market_env_training`
   - 状态：`formal`
   - 当前模型家族版本：`market_env_kmeans_transformer_v1`
-  - 当前特征口径版本：`market_env_feature_profile_v4`
+  - 当前特征口径版本：`market_env_feature_profile_v5_active_pointer`
   - 当前 manifest 版本：`market_env_training_manifest_v1`
-  - 人话：动态的 `model_version_id` 表示“这一轮具体产物”，这里的 family/version 表示“训练语义族”；自 `2026-04-07` 起，正式 active profile 已切换到 `index_core_v5`。
+  - 当前 active profile：`index_core_v5`
+  - deprecated 历史 profile：`index_core_v2 / index_core_v3 / index_core_v4`
+  - 人话：动态的 `model_version_id` 表示“这一轮具体产物”，这里的 family/version 表示“训练语义族”；自 `2026-04-07` 起，正式 active profile 已切换到 `index_core_v5`，旧 profile 只保留历史复盘，不再默认指导正式链路。
 
 - `sector_env_training`
   - 状态：`formal`
@@ -172,12 +174,35 @@
 - `d1_observation_v8_sector10`
   - `v5 - sector_weak_moneyflow4`
   - 人话：这是上一正式历史版本。
-- `d1_observation_v9_sector13`
+  - `d1_observation_v9_sector13`
   - `v8 + sector_top3`
   - 固定包含：
     - `technical=21`
     - `sector=13`
     - `cyq=4`
+
+### 3.3 `market_env_training`
+
+- `index_core_v2`
+  - 状态：`deprecated_history_only`
+  - 价值：保留旧计划/旧验证结果复盘
+  - 禁止：再被当成当前 active 主链或默认 pointer
+- `index_core_v3`
+  - 状态：`deprecated_history_only`
+  - 价值：保留历史候选对照
+  - 禁止：再被当成当前 active 主链或默认 pointer
+- `index_core_v4`
+  - 状态：`deprecated_history_only`
+  - 价值：保留历史重特征方案对照
+  - 禁止：再被当成当前 active 主链或默认 pointer
+- `index_core_v5`
+  - 状态：`formal_active`
+  - 特征：`16` 维
+  - 退出旧主链机制：
+    - 只通过 active pointer 切换
+    - 不要求物理删除旧 profile 常量/历史文件
+    - 若未来 `v6` 转正，`v5` 自动退为 `deprecated_history_only`
+  - 人话：以后谁是正式主线，不靠“文件在不在”，只看 active pointer。
     - `market_env=6`
     - `stock_behavior=5`
     - `portfolio=5`

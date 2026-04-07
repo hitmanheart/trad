@@ -33,6 +33,7 @@ STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST = RUNTIME_DIR / "stock_selection_qual
 OUT_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "promotion_evidence_history"
 RL_TRAINING_BATCH_LAST = RUNTIME_DIR / "tmp" / "rl_training_batch_last.json"
+REQUIRED_OPEN_DAY_GAP_REPAIR_LAST = RUNTIME_DIR / "required_open_day_snapshot_gap_repair_last.json"
 
 
 def _utc_now_iso() -> str:
@@ -79,6 +80,52 @@ def _read_raw_snapshot_coverage_gate(*, path: Path) -> dict[str, Any]:
     return {
         "status": status,
         "missing_required_total": missing_required_total,
+        "generated_at": obj.get("generated_at"),
+    }
+
+
+def _norm_day_yyyymmdd(value: Any) -> str:
+    s = str(value or "").strip()
+    if not s:
+        return ""
+    s = s.replace("-", "")[:8]
+    return s if len(s) == 8 and s.isdigit() else ""
+
+
+def _read_required_open_day_gap_repair_gate(
+    *,
+    path: Path,
+    offline_eval_window_end: str | None,
+) -> dict[str, Any]:
+    obj = _try_read_json_dict(path)
+    target_day = _norm_day_yyyymmdd(offline_eval_window_end)
+    if not isinstance(obj, dict) or not obj:
+        return {
+            "status": "missing",
+            "path": str(path).replace("\\", "/"),
+            "offline_eval_window_end": str(offline_eval_window_end or ""),
+            "window_end_day": target_day or None,
+            "window_end_matches": False,
+            "missing_required_end_day_keys": [],
+            "current_window_end_missing_required": None,
+            "generated_at": None,
+        }
+
+    end_day = _norm_day_yyyymmdd(obj.get("end_day") or obj.get("end_date"))
+    keys = obj.get("missing_required_end_day_keys")
+    keys_out = [str(x) for x in keys if str(x).strip()] if isinstance(keys, list) else []
+    matches = bool(target_day and end_day and target_day == end_day)
+    return {
+        "status": str(obj.get("status") or "unknown"),
+        "path": str(path).replace("\\", "/"),
+        "offline_eval_window_end": str(offline_eval_window_end or ""),
+        "window_end_day": target_day or None,
+        "repair_end_day": end_day or None,
+        "window_end_matches": bool(matches),
+        "missing_required_end_day_keys": list(keys_out),
+        "current_window_end_missing_required": bool(matches and keys_out),
+        "missing_required_total_before": obj.get("missing_required_total_before"),
+        "missing_required_total_after": obj.get("missing_required_total_after"),
         "generated_at": obj.get("generated_at"),
     }
 
@@ -1506,6 +1553,11 @@ def generate_promotion_evidence_report(
         if isinstance(report_inputs, dict) and isinstance(report_inputs.get("trader_evidence_window_end"), dict)
         else {}
     )
+    plan_input_consistency_window_end = (
+        dict(report_inputs.get("plan_input_consistency_window_end") or {})
+        if isinstance(report_inputs, dict) and isinstance(report_inputs.get("plan_input_consistency_window_end"), dict)
+        else {}
+    )
 
     # B-line (monitoring-only): unified fitness policy snapshot for UI/governance.
     # Phase-1: computed scores do NOT change recommendation logic.
@@ -1721,9 +1773,14 @@ def generate_promotion_evidence_report(
 
     blockers: list[str] = []
     raw_snapshot_coverage_gate = _read_raw_snapshot_coverage_gate(path=Path(str(RAW_SNAPSHOT_COVERAGE_LAST)))
+    required_open_day_gap_repair_gate = _read_required_open_day_gap_repair_gate(
+        path=Path(str(REQUIRED_OPEN_DAY_GAP_REPAIR_LAST)),
+        offline_eval_window_end=window_end,
+    )
     raw_snapshot_coverage_gate_with_path = {
         "path": str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/"),
         **dict(raw_snapshot_coverage_gate),
+        "required_open_day_gap_repair": dict(required_open_day_gap_repair_gate),
     }
     paper_feedback_gate = _read_paper_trading_feedback_gate(path=Path(str(PAPER_FEEDBACK_LAST)))
     paper_feedback_gate_with_path = {
@@ -1737,9 +1794,22 @@ def generate_promotion_evidence_report(
         blockers.append("missing_trader_evidence")
         recommendation["missing_trader_evidence"] = list(trader_evidence_missing)
 
+    if bool(plan_input_consistency_window_end.get("stale_plan_inputs")):
+        blockers.append("stale_plan_inputs_detected")
+        recommendation["stale_plan_input_traders"] = list(plan_input_consistency_window_end.get("stale_traders") or [])
+
     # Apply data coverage override (conservative): if required raw snapshots are missing, pause.
     # Missing audit file should not block (scheduler may not have produced it yet).
-    if str(raw_snapshot_coverage_gate.get("status") or "") == "success":
+    raw_gate_status = str(raw_snapshot_coverage_gate.get("status") or "")
+    tail_gap_matches = bool(required_open_day_gap_repair_gate.get("window_end_matches"))
+    tail_gap_has_missing = bool(required_open_day_gap_repair_gate.get("current_window_end_missing_required"))
+    if tail_gap_matches:
+        if tail_gap_has_missing:
+            blockers.append("raw_snapshot_coverage_missing_required")
+            recommendation["raw_snapshot_missing_end_day_keys"] = list(
+                required_open_day_gap_repair_gate.get("missing_required_end_day_keys") or []
+            )
+    elif raw_gate_status == "success":
         mrt = raw_snapshot_coverage_gate.get("missing_required_total")
         try:
             if mrt is not None and int(mrt) > 0:
@@ -1747,7 +1817,7 @@ def generate_promotion_evidence_report(
         except Exception:
             # ignore parse errors: evidence file exists but is malformed; treat as error
             blockers.append("raw_snapshot_coverage_error")
-    elif str(raw_snapshot_coverage_gate.get("status") or "") not in {"missing"}:
+    elif raw_gate_status not in {"missing"}:
         # status=error/unknown implies evidence is present but unusable -> pause.
         blockers.append("raw_snapshot_coverage_error")
 
@@ -1861,6 +1931,7 @@ def generate_promotion_evidence_report(
                 "offline_eval_window_end": str(window_end or ""),
             },
             "rl_training_batch_last_path": str(Path(str(rl_training_batch_last_path))).replace("\\", "/"),
+            "plan_input_consistency_window_end": dict(plan_input_consistency_window_end),
             "stock_selection_quality_reference": {
                 "status": str(stock_selection_quality_reference.get("status") or "missing"),
                 "snapshot_path": str(

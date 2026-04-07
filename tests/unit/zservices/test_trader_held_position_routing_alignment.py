@@ -237,3 +237,246 @@ def test_trader_snapshot_preserves_shared_reduce_contract(monkeypatch, tmp_path:
     lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
     assert int((lfs or {}).get("learning_fields_emitted_symbol_count") or 0) == 1
     assert int((lfs or {}).get("trader_intended_target_position_count") or 0) == 1
+
+
+def _write_ready_learning_fields_manifest(tmp_path: Path, *, run_id: str, symbol: str) -> Path:
+    run_dir = tmp_path / "runtime_data" / "training_runs" / run_id
+    shadow_path = run_dir / "learning_fields_shadow.json"
+    manifest_path = run_dir / "manifest.json"
+    _write_json(
+        shadow_path,
+        {
+            "mode": "shadow",
+            "trader_type": "stable",
+            "symbols": {
+                symbol: {
+                    "action_name": "hold",
+                    "observation_builder_id": "d1_builder",
+                    "observation_schema_version": "d1_observation_v9_sector13",
+                    "feature_set_id": "feature_set_v9",
+                }
+            },
+        },
+    )
+    _write_json(
+        manifest_path,
+        {
+            "run_id": run_id,
+            "status": "completed",
+            "metadata": {
+                "learned_fields_artifact_path": str(shadow_path.as_posix()),
+                "observation_schema_version": "d1_observation_v9_sector13",
+                "feature_set_id": "feature_set_v9",
+            },
+            "metrics": {
+                "eval": {"episodes": 20, "episode_metrics": [{"episode": 1}]},
+                "quality_gate": {"passed": True, "reasons": []},
+                "evidence_gate": {"passed": True, "reasons": []},
+            },
+            "stages": {"stage1": {"timesteps": 1000}, "stage2": {"timesteps": 1000}},
+        },
+    )
+    return manifest_path
+
+
+def test_ready_learning_fields_override_routes_owned_position_to_reduce(monkeypatch, tmp_path: Path) -> None:
+    import zservices.trading.trading_plan_generation_service as m
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+    class _DM:
+        pass
+
+    symbol = "000001.SZ"
+    manifest_path = _write_ready_learning_fields_manifest(tmp_path, run_id="rl_stable_ready_reduce", symbol=symbol)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(m, "_create_trader_instance", lambda trader_type: object())
+    monkeypatch.setattr(
+        m,
+        "_predict_trader_decision",
+        lambda **kwargs: {
+            "action": "hold",
+            "position": 0.0,
+            "confidence": 0.25,
+            "trader_intended_target_position": 0.05,
+            "urgency": 0.80,
+            "training_run_id": "rl_stable_ready_reduce",
+            "training_manifest_path": str(manifest_path.as_posix()),
+            "raw": {
+                "reasoning": "held_keep_minimal(trend_ok=True)",
+                "seat_action_mode": "held_keep",
+                "seat_state_applied": True,
+                "held_reasoning_snapshot": {
+                    "reasoning_key": "held_keep_minimal",
+                    "current_position_ratio": 0.20,
+                    "target_position_label": "current_position_ratio",
+                    "target_position": 0.20,
+                    "avg_cost": 10.0,
+                    "sellable_shares": 200.0,
+                    "locked_shares_today": 0.0,
+                },
+            },
+        },
+    )
+    monkeypatch.setattr(
+        m,
+        "_try_load_local_ohlcv",
+        lambda **kwargs: _make_rows([10.0 + idx * 0.05 for idx in range(40)]),
+    )
+
+    seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
+    _write_json(
+        seat_ledger_path,
+        {
+            "seats": {
+                "stable": {
+                    "positions": {
+                        symbol: {
+                            "owner_trader": "stable",
+                            "shares_total": 200.0,
+                            "sellable_shares": 200.0,
+                            "locked_shares_today": 0.0,
+                            "avg_cost": 10.0,
+                        }
+                    }
+                }
+            }
+        },
+    )
+
+    sigs, diag = m._build_trader_signals_from_stock_selection_snapshot(
+        {"stock_selection_by_trader": {"stable": {"selected_symbols": [], "scores": []}}},
+        trader_type="stable",
+        as_of_date="2026-01-23",
+        cfg=TradingPlanGenerationConfig(),
+        data_manager=_DM(),
+        history_cache={},
+        plan_inputs={
+            "default": {
+                "portfolio_context": {
+                    "seat_state_snapshot": {
+                        "seats": {
+                            "stable": {
+                                "status": "active",
+                                "deployable_cash": 5000.0,
+                                "reserved_cash": 1000.0,
+                                "committed_capital": 10000.0,
+                                "approved_buying_power": 5000.0,
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        account_config={"seat_ledger": {"path": str(seat_ledger_path)}},
+    )
+
+    row = sigs[symbol]
+    assert float(row.get("target_position") or 0.0) == pytest.approx(0.05)
+    assert str(row.get("signal_action") or "") == "reduce"
+    assert str(row.get("seat_action_mode") or "") == "held_reduce"
+    assert str(row.get("reasoning") or "").startswith("learning_fields_ready_override(")
+    assert bool(((row.get("training_evidence") or {}).get("ready_for_learned_fields"))) is True
+    lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
+    assert int((lfs or {}).get("training_evidence_ready_count") or 0) >= 1
+
+
+def test_ready_learning_fields_override_routes_owned_position_to_buy(monkeypatch, tmp_path: Path) -> None:
+    import zservices.trading.trading_plan_generation_service as m
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+    class _DM:
+        pass
+
+    symbol = "000001.SZ"
+    manifest_path = _write_ready_learning_fields_manifest(tmp_path, run_id="rl_stable_ready_add", symbol=symbol)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(m, "_create_trader_instance", lambda trader_type: object())
+    monkeypatch.setattr(
+        m,
+        "_predict_trader_decision",
+        lambda **kwargs: {
+            "action": "hold",
+            "position": 0.0,
+            "confidence": 0.20,
+            "trader_intended_target_position": 0.18,
+            "urgency": 0.85,
+            "training_run_id": "rl_stable_ready_add",
+            "training_manifest_path": str(manifest_path.as_posix()),
+            "raw": {
+                "reasoning": "held_keep_minimal(trend_ok=True)",
+                "seat_action_mode": "held_keep",
+                "seat_state_applied": True,
+                "held_reasoning_snapshot": {
+                    "reasoning_key": "held_keep_minimal",
+                    "current_position_ratio": 0.10,
+                    "target_position_label": "current_position_ratio",
+                    "target_position": 0.10,
+                    "avg_cost": 10.0,
+                    "sellable_shares": 200.0,
+                    "locked_shares_today": 0.0,
+                },
+            },
+        },
+    )
+    monkeypatch.setattr(
+        m,
+        "_try_load_local_ohlcv",
+        lambda **kwargs: _make_rows([10.0 + idx * 0.04 for idx in range(40)]),
+    )
+
+    seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
+    _write_json(
+        seat_ledger_path,
+        {
+            "seats": {
+                "stable": {
+                    "positions": {
+                        symbol: {
+                            "owner_trader": "stable",
+                            "shares_total": 100.0,
+                            "sellable_shares": 100.0,
+                            "locked_shares_today": 0.0,
+                            "avg_cost": 10.0,
+                        }
+                    }
+                }
+            }
+        },
+    )
+
+    sigs, diag = m._build_trader_signals_from_stock_selection_snapshot(
+        {"stock_selection_by_trader": {"stable": {"selected_symbols": [], "scores": []}}},
+        trader_type="stable",
+        as_of_date="2026-01-23",
+        cfg=TradingPlanGenerationConfig(),
+        data_manager=_DM(),
+        history_cache={},
+        plan_inputs={
+            "default": {
+                "portfolio_context": {
+                    "seat_state_snapshot": {
+                        "seats": {
+                            "stable": {
+                                "status": "active",
+                                "deployable_cash": 8000.0,
+                                "reserved_cash": 1000.0,
+                                "committed_capital": 10000.0,
+                                "approved_buying_power": 8000.0,
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        account_config={"seat_ledger": {"path": str(seat_ledger_path)}},
+    )
+
+    row = sigs[symbol]
+    assert float(row.get("target_position") or 0.0) == pytest.approx(0.18)
+    assert str(row.get("signal_action") or "") == "buy"
+    assert str(row.get("seat_action_mode") or "") == "active_buy"
+    assert str(row.get("rank_reason") or "").startswith("owned_buy_signal(")
+    assert str(row.get("reasoning") or "").startswith("learning_fields_ready_override(")
+    assert bool(((row.get("training_evidence") or {}).get("ready_for_learned_fields"))) is True
+    lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
+    assert int((lfs or {}).get("training_evidence_ready_count") or 0) >= 1

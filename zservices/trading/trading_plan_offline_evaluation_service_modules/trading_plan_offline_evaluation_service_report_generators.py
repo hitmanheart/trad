@@ -858,6 +858,11 @@ def generate_trading_plan_offline_evaluation_report(
             window_end_day=window_end_day,
             trader_types=trader_types_norm,
         )
+        out["inputs"]["plan_input_consistency_window_end"] = svc._build_window_end_plan_input_consistency_snapshot(
+            plan_root=plan_root_path,
+            window_end_day=window_end_day,
+            trader_types=["default", *trader_types_norm],
+        )
 
     # calendar: use trading day calendar to avoid holiday drift; fallback to directory days.
     trading_days: list[str] = []

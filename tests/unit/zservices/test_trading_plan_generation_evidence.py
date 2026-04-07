@@ -41,15 +41,80 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
 
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "runtime_data" / "market_env_daily_facts_last.json").write_text(
+        json.dumps(
+            {
+                "status": "ready",
+                "generated_at_utc": "2026-01-08T00:00:00+00:00",
+                "model_version_id": "market_env_v5_demo",
+                "model_feature_profile": "index_core_v5",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "runtime_data" / "stock_selector_registry__global.json").write_text(
+        json.dumps(
+            {
+                "current": {
+                    "version_id": "selector_v_demo",
+                    "updated_at": "2026-01-08T00:00:00",
+                    "metadata": {
+                        "manifest_path": "runtime_data/demo_selector_manifest.json",
+                        "design_version": "stock_selection_design_demo",
+                        "feature_set_version": "stock_selection_features_demo",
+                        "label_family_version": "label_demo",
+                        "training_profile_id": "profile_demo",
+                    },
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json").write_text(
+        json.dumps(
+            {
+                "updated_at_utc": "2026-01-08T00:00:00Z",
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": "rl_stable_demo",
+                        "manifest_path": "/app/runtime_data/training_runs/rl_stable_demo/manifest.json",
+                        "signature": {
+                            "observation_schema_version": "d1_observation_v9_sector13",
+                            "feature_set_id": "feature_set_demo",
+                            "action_space_family": "continuous_target_position",
+                            "action_space_version": "v1",
+                            "action_space_projection_mode": "target_position_ratio_v1",
+                        },
+                    },
+                    "trend": {"artifact_id": "rl_trend_demo", "manifest_path": "/app/runtime_data/training_runs/rl_trend_demo/manifest.json", "signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
+                    "opportunistic": {"artifact_id": "rl_opp_demo", "manifest_path": "/app/runtime_data/training_runs/rl_opp_demo/manifest.json", "signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
+                    "explorer": {"artifact_id": "rl_explorer_demo", "manifest_path": "/app/runtime_data/training_runs/rl_explorer_demo/manifest.json", "signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
     # Force deterministic MarketEnv evidence to trigger governed artifact generation.
     monkeypatch.setattr(
         m,
         "_try_get_market_env_evidence",
-        lambda **_kwargs: {"status": "success", "risk_level": "high", "confidence": 0.9},
+        lambda **_kwargs: {"status": "success", "risk_level": "high", "confidence": 0.9, "model_version": "market_env_v5_demo"},
     )
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _FakeUnifiedDataManager())
 
     snapshot = {
+        "candidate_generation_version_id": "cg_demo_v1",
+        "stock_selector_version_id": "selector_v_demo",
         "stock_selection_by_trader": {
             "stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]},
             "trend": {"selected_symbols": ["000002.SZ"], "scores": [1.0]},
@@ -72,6 +137,7 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
         max_orders_per_trader=3,
         enable_offline_eval_weights=False,  # avoid filesystem dependence
         candidate_ohlcv_lookback_days=30,
+        enable_local_market_data_preflight=False,
         commission=0.00011,
         slippage=0.00022,
     )
@@ -96,9 +162,21 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
 
     pm = payload.get("plan_metadata") or {}
     cm = pm.get("cost_model") or {}
+    assert str(pm.get("generated_at") or "")
+    assert pm.get("plan_type") == "official"
     assert abs(float(cm.get("commission")) - 0.00011) < 1e-12
     assert abs(float(cm.get("slippage")) - 0.00022) < 1e-12
     assert abs(float(cm.get("transaction_cost_rate")) - 0.00033) < 1e-12
+    market_meta = pm.get("market_env") if isinstance(pm.get("market_env"), dict) else {}
+    assert market_meta.get("feature_profile") == "index_core_v5"
+    assert market_meta.get("model_version") == "market_env_v5_demo"
+    stock_meta = pm.get("stock_selection") if isinstance(pm.get("stock_selection"), dict) else {}
+    assert stock_meta.get("stock_selector_version_id") == "selector_v_demo"
+    assert stock_meta.get("candidate_generation_version_id") == "cg_demo_v1"
+    assert stock_meta.get("design_version") == "stock_selection_design_demo"
+    rl_meta = pm.get("rl_runtime") if isinstance(pm.get("rl_runtime"), dict) else {}
+    assert rl_meta.get("observation_schema_version") == "d1_observation_v9_sector13"
+    assert isinstance(rl_meta.get("incumbents_by_trader"), dict)
 
     diag = payload.get("diagnostics") or {}
     assert "market_env" in diag
@@ -134,6 +212,7 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     assert governed.exists()
     g = json.loads(governed.read_text(encoding="utf-8"))
     assert (g.get("plan_metadata") or {}).get("governed") is True
+    assert (g.get("plan_metadata") or {}).get("plan_type") == "governed"
 
     gov = g.get("governance") or {}
     assert isinstance(gov, dict)
@@ -167,6 +246,72 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     assert abs(float(gcm.get("commission")) - 0.00011) < 1e-12
     assert abs(float(gcm.get("slippage")) - 0.00022) < 1e-12
 
+
+
+def test_trader_plan_keeps_ranker_candidates_when_all_raw_scores_negative(tmp_path, monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+    import zinfra.persistence.unified_data_manager as udm
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _FakeUnifiedDataManager())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _FakeUnifiedDataManager())
+    monkeypatch.setattr(
+        m,
+        "_predict_trader_decision",
+        lambda **_kwargs: {"action": "buy", "position": 0.6, "confidence": 0.8},
+    )
+
+    snapshot = {
+        "stock_selection_by_trader": {
+            "stable": {"selected_symbols": ["000001.SZ"], "scores": [-0.42]},
+        }
+    }
+    snapshot_path = tmp_path / "snapshot_negative_scores.json"
+    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    plan_inputs = {
+        "default": {
+            "candidate_pool": {
+                "stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}
+            }
+        },
+        "stable": {
+            "candidate_pool": {
+                "stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}
+            }
+        },
+    }
+
+    out_dir = tmp_path / "plans_negative_scores"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cfg = m.TradingPlanGenerationConfig(
+        max_orders_per_trader=3,
+        enable_offline_eval_weights=False,
+        candidate_ohlcv_lookback_days=30,
+        enable_local_market_data_preflight=False,
+    )
+
+    m.generate_trading_plan_for_date(
+        as_of_date="2026-01-08",
+        trader_types=["stable"],
+        account_config=None,
+        output_dir=str(out_dir),
+        plan_inputs=plan_inputs,
+        config=cfg,
+        prefer_governed_output=False,
+    )
+
+    payload = json.loads((out_dir / "trading_plan_stable.json").read_text(encoding="utf-8"))
+    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    assert signals, "全负 raw score 时仍应保留 ranker 候选，不能直接熄火"
+    first = signals[0] if isinstance(signals[0], dict) else {}
+    assert float(first.get("selection_score_raw") or 0.0) < 0.0
+    assert float(first.get("effective_selection_score") or 0.0) > 0.0
+    trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
+    normalization = trader_diag.get("selection_score_normalization") if isinstance(trader_diag.get("selection_score_normalization"), dict) else {}
+    assert normalization.get("method") == "rank_shift_v1"
+    assert normalization.get("all_raw_scores_non_positive") is True
 
 
 def test_stable_plan_surfaces_seat_state_action_summary_when_budget_blocks_new_buy(tmp_path, monkeypatch) -> None:

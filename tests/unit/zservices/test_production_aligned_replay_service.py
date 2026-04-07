@@ -1,0 +1,297 @@
+"""
+文件路径：tests/unit/zservices/test_production_aligned_replay_service.py
+文件名：test_production_aligned_replay_service.py
+文件职责：
+- 验证生产对齐回放外壳的最小契约：
+  - 有完整历史计划时，能选择正确 window_end 做回放；
+  - 允许补缺口时，会先走正式计划补齐再按周回放；
+  - 不允许补缺口时，必须显式报错，不能静默给出误导性结果。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+
+def _write_plan_file(plan_root: Path, day: str, trader_type: str) -> None:
+    day_dir = plan_root / day
+    day_dir.mkdir(parents=True, exist_ok=True)
+    name = "trading_plan_default.json" if trader_type == "default" else f"trading_plan_{trader_type}.json"
+    (day_dir / name).write_text(
+        json.dumps({"trading_plan": {"status": "ok"}, "signals": [{"symbol": "000001.SZ", "target_position": 0.1}]}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def test_production_aligned_replay_latest_only_uses_latest_complete_day(tmp_path: Path, monkeypatch) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    plan_root = tmp_path / "plans"
+    for day in ["2026-01-05", "2026-01-06", "2026-01-07"]:
+        _write_plan_file(plan_root, day, "default")
+        _write_plan_file(plan_root, day, "stable")
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return SimpleNamespace(trading_days=["2026-01-05", "2026-01-06", "2026-01-07"], error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+
+    calls: list[dict] = []
+
+    def _fake_generate(**kwargs):
+        calls.append(dict(kwargs))
+        return {"status": "ok", "summary": "demo", "artifacts": {"history": "runtime_data/demo.json"}}
+
+    monkeypatch.setattr(svc, "generate_trading_plan_offline_evaluation_report", _fake_generate)
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-07",
+        trader_types=["default", "stable"],
+        plan_root=str(plan_root),
+        write_reports=False,
+        write_last=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "ok"
+    assert report["results"]["selected_window_ends"] == ["2026-01-07"]
+    assert len(calls) == 1
+    assert calls[0]["window_end"] == "2026-01-07"
+    assert calls[0]["write"] is False
+    assert report["results"]["plan_coverage_after"]["missing_days_union_count"] == 0
+
+
+def test_production_aligned_replay_weekly_mode_backfills_missing_days(tmp_path: Path, monkeypatch) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    plan_root = tmp_path / "plans"
+    snapshot_root = tmp_path / "snapshots"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+
+    trading_days = [
+        "2026-01-05",
+        "2026-01-06",
+        "2026-01-07",
+        "2026-01-08",
+        "2026-01-09",
+        "2026-01-12",
+        "2026-01-13",
+        "2026-01-14",
+        "2026-01-15",
+        "2026-01-16",
+    ]
+    # 先只给每周最后一天，剩余缺口交给 backfill。
+    for day in ["2026-01-09", "2026-01-16"]:
+        _write_plan_file(plan_root, day, "default")
+        _write_plan_file(plan_root, day, "stable")
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return SimpleNamespace(trading_days=list(trading_days), error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+
+    backfill_calls: list[dict] = []
+
+    def _fake_backfill(**kwargs):
+        backfill_calls.append(dict(kwargs))
+        for day in trading_days:
+            _write_plan_file(plan_root, day, "default")
+            _write_plan_file(plan_root, day, "stable")
+        return SimpleNamespace(
+            considered_days=len(trading_days),
+            days_with_missing_snapshot=0,
+            missing_files_total=16,
+            missing_files_by_trader={"default": 8, "stable": 8},
+            files_written=16,
+            errors=0,
+        )
+
+    monkeypatch.setattr(svc, "backfill_missing_trader_plans", _fake_backfill)
+
+    eval_calls: list[dict] = []
+
+    def _fake_generate(**kwargs):
+        eval_calls.append(dict(kwargs))
+        return {"status": "ok", "summary": f"offline_eval:{kwargs['window_end']}", "artifacts": {}}
+
+    monkeypatch.setattr(svc, "generate_trading_plan_offline_evaluation_report", _fake_generate)
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-16",
+        trader_types=["default", "stable"],
+        replay_mode="rebuild_missing_artifacts",
+        window_sampling="weekly",
+        plan_root=str(plan_root),
+        snapshot_root=str(snapshot_root),
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "ok"
+    assert len(backfill_calls) == 1
+    assert backfill_calls[0]["horizon_trading_days"] == len(trading_days)
+    assert report["results"]["selected_window_ends"] == ["2026-01-09", "2026-01-16"]
+    assert [call["window_end"] for call in eval_calls] == ["2026-01-09", "2026-01-16"]
+
+
+def test_production_aligned_replay_historical_only_fails_when_plan_days_missing(tmp_path: Path, monkeypatch) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    plan_root = tmp_path / "plans"
+    _write_plan_file(plan_root, "2026-01-05", "default")
+    _write_plan_file(plan_root, "2026-01-05", "stable")
+    # 2026-01-06 缺 stable
+    _write_plan_file(plan_root, "2026-01-06", "default")
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return SimpleNamespace(trading_days=["2026-01-05", "2026-01-06"], error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+
+    called = {"eval": 0}
+
+    def _fake_generate(**kwargs):
+        called["eval"] += 1
+        return {"status": "ok", "summary": "should_not_run"}
+
+    monkeypatch.setattr(svc, "generate_trading_plan_offline_evaluation_report", _fake_generate)
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-06",
+        trader_types=["default", "stable"],
+        replay_mode="historical_artifacts_only",
+        plan_root=str(plan_root),
+        write_reports=False,
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "historical_artifacts_missing_plan_days"
+    assert called["eval"] == 0
+
+
+def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isolated_plan_root(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    snapshot_root = tmp_path / "snapshots"
+    generated_root = tmp_path / "generated"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    trading_days = ["2026-01-05", "2026-01-06", "2026-01-07"]
+    for day in trading_days:
+        (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return SimpleNamespace(trading_days=list(trading_days), error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        svc,
+        "_build_current_incumbents_snapshot",
+        lambda trader_types: {
+            "stock_selector": {"status": "ok", "model_paths": {"stable": "ok"}},
+            "rl_incumbents": {"status": "ok", "by_trader": {}},
+        },
+    )
+    monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
+
+    def _fake_generate_plan(**kwargs):
+        out_dir = Path(str(kwargs["output_dir"]))
+        for trader_type in list(kwargs["trader_types"]):
+            _write_plan_file(out_dir.parent, out_dir.name, str(trader_type))
+
+    monkeypatch.setattr(svc, "generate_trading_plan_for_date", _fake_generate_plan)
+    eval_calls: list[dict] = []
+
+    def _fake_eval(**kwargs):
+        eval_calls.append(dict(kwargs))
+        return {"status": "ok", "summary": "ok", "artifacts": {}}
+
+    monkeypatch.setattr(svc, "generate_trading_plan_offline_evaluation_report", _fake_eval)
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-07",
+        trader_types=["default", "stable"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        snapshot_root=str(snapshot_root),
+        generated_plan_root_base=str(generated_root),
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "ok"
+    effective_plan_root = str(report["results"]["effective_plan_root"])
+    assert effective_plan_root.startswith(str(generated_root).replace("\\", "/"))
+    assert report["results"]["backfill"]["replay_mode"] == "rebuild_all_with_current_incumbents"
+    assert report["results"]["backfill"]["generated_days"] == len(trading_days)
+    assert len(eval_calls) == 1
+    assert eval_calls[0]["plan_root"] == effective_plan_root
+
+
+def test_production_aligned_replay_resume_reuses_previous_window_result(tmp_path: Path, monkeypatch) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    plan_root = tmp_path / "plans"
+    for day in ["2026-01-05", "2026-01-06"]:
+        _write_plan_file(plan_root, day, "default")
+        _write_plan_file(plan_root, day, "stable")
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return SimpleNamespace(trading_days=["2026-01-05", "2026-01-06"], error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        svc,
+        "_load_resume_items",
+        lambda request_fingerprint: {
+            "2026-01-06": {
+                "window_end": "2026-01-06",
+                "status": "ok",
+                "summary": "resumed",
+                "artifacts": {"history": "runtime_data/demo.json"},
+            }
+        },
+    )
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+
+    called = {"eval": 0}
+
+    def _fake_eval(**kwargs):
+        called["eval"] += 1
+        return {"status": "ok", "summary": "should_not_run", "artifacts": {}}
+
+    monkeypatch.setattr(svc, "generate_trading_plan_offline_evaluation_report", _fake_eval)
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-06",
+        trader_types=["default", "stable"],
+        plan_root=str(plan_root),
+        write_reports=False,
+        write_history=False,
+    )
+
+    replay = report["results"]["offline_eval_replay"]
+    assert report["status"] == "ok"
+    assert replay["resume_hits"] == 1
+    assert called["eval"] == 0
+    assert replay["items"][0]["resumed"] is True

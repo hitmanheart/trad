@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/run_production_aligned_replay.py
+文件名：run_production_aligned_replay.py
+文件职责：
+- 提供“生产对齐回放外壳”的 CLI 入口；
+- 让运维 / 新人 / AI 能用统一命令，对指定历史区间做生产对齐回放或周度重放；
+- 默认不覆盖 `trading_plan_offline_eval_last.json`，避免误伤生产可见最新证据。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+
+from zservices.trading.production_aligned_replay_service import (
+    generate_production_aligned_replay_report,
+)
+
+
+def _split_csv(raw: str) -> list[str]:
+    return [str(item).strip() for item in str(raw or "").split(",") if str(item).strip()]
+
+
+def _split_int_csv(raw: str) -> list[int]:
+    out: list[int] = []
+    for item in _split_csv(raw):
+        try:
+            out.append(int(item))
+        except Exception:
+            continue
+    return out
+
+
+def _build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--start-date", required=True, help="回放开始日（YYYY-MM-DD）")
+    parser.add_argument("--end-date", required=True, help="回放结束日（YYYY-MM-DD）")
+    parser.add_argument(
+        "--trader-types",
+        default="default,stable,trend,opportunistic,explorer",
+        help="逗号分隔的 trader 列表",
+    )
+    parser.add_argument(
+        "--horizons",
+        default="5,20,60",
+        help="逗号分隔的离线评估窗口（交易日）",
+    )
+    parser.add_argument(
+        "--replay-mode",
+        default="historical_artifacts_only",
+        choices=[
+            "historical_artifacts_only",
+            "rebuild_missing_artifacts",
+            "rebuild_all_with_current_incumbents",
+        ],
+        help="只用历史工件、只补缺口，或用当前正式主链整段重建后回放",
+    )
+    parser.add_argument(
+        "--window-sampling",
+        default="latest_only",
+        choices=["latest_only", "weekly"],
+        help="只回放窗口末日，或按周做严格重放",
+    )
+    parser.add_argument("--plan-root", default="reports/trader_plans")
+    parser.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
+    parser.add_argument(
+        "--generated-plan-root-base",
+        default="runtime_data/production_aligned_replay_generated_plans",
+        help="仅 rebuild_all_with_current_incumbents 使用：独立回放计划输出根目录",
+    )
+    parser.add_argument("--retention-days", type=int, default=365)
+    parser.add_argument("--write-last", action="store_true", help="显式允许覆盖 trading_plan_offline_eval_last.json")
+    parser.add_argument("--no-write-history", action="store_true", help="不写 offline_eval history")
+    parser.add_argument("--cleanup-history", action="store_true", help="允许清理离线评估 history")
+    parser.add_argument("--refresh-derived", action="store_true", help="回放完成后刷新 promotion/weekly review 等派生产物")
+    parser.add_argument("--dry-run", action="store_true", help="只看计划与覆盖率，不执行回放")
+    parser.add_argument("--no-resume", action="store_true", help="禁用同输入低风险 resume")
+    parser.add_argument("--request-source", default="cli", help="请求来源标签（如 cli/ui）")
+    return parser
+
+
+def main() -> int:
+    parser = _build_arg_parser()
+    args = parser.parse_args()
+
+    report = generate_production_aligned_replay_report(
+        start_date=str(args.start_date),
+        end_date=str(args.end_date),
+        trader_types=_split_csv(str(args.trader_types)),
+        horizons=_split_int_csv(str(args.horizons)),
+        replay_mode=str(args.replay_mode),
+        window_sampling=str(args.window_sampling),
+        plan_root=str(args.plan_root),
+        snapshot_root=str(args.snapshot_root),
+        generated_plan_root_base=str(args.generated_plan_root_base),
+        write_reports=not bool(args.dry_run),
+        write_last=bool(args.write_last),
+        write_history=not bool(args.no_write_history),
+        cleanup_history=bool(args.cleanup_history),
+        retention_days=int(args.retention_days),
+        refresh_derived=bool(args.refresh_derived),
+        dry_run=bool(args.dry_run),
+        use_resume=not bool(args.no_resume),
+        request_source=str(args.request_source),
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if str(report.get("status") or "").lower() not in {"error"} else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

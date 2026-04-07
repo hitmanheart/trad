@@ -1,0 +1,94 @@
+"""
+文件路径：tests/unit/zservices/test_trading_plan_order_builder.py
+文件名：test_trading_plan_order_builder.py
+文件职责：
+- 回归保护：订单层必须尊重席位预算，避免产生注定会被执行层拒绝的买单；
+- 验证同席位卖出释放资金后，后续买单仍可复用释放的预算。
+"""
+
+from __future__ import annotations
+
+
+def test_order_builder_caps_buys_by_seat_budget(monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=False,
+        enable_local_market_data_preflight=False,
+    )
+    orders, diag = m._build_executable_orders_from_signals(
+        as_of_date="2026-01-08",
+        cfg=cfg,
+        portfolio={"cash": 30000.0, "total_value": 30000.0},
+        shares_by_symbol={},
+        signals={
+            "000001.SZ": {"target_position": 0.8, "owner_trader": "stable", "seat_id": "stable"},
+            "000002.SZ": {"target_position": 0.8, "owner_trader": "stable", "seat_id": "stable"},
+        },
+        seat_state_snapshot={
+            "seats": {
+                "stable": {
+                    "owner_trader": "stable",
+                    "status": "active",
+                    "approved_buying_power": 5000.0,
+                    "deployable_cash": 5000.0,
+                    "reserved_cash": 0.0,
+                }
+            }
+        },
+        enable_rebalance=False,
+    )
+
+    total_buy_value = sum(float(row.get("value") or 0.0) for row in orders if str(row.get("action") or "") == "buy")
+    assert total_buy_value <= 5000.0 + 1e-9
+    guard = diag.get("seat_budget_guard") if isinstance(diag.get("seat_budget_guard"), dict) else {}
+    assert guard.get("enabled") is True
+    assert int(diag.get("seat_budget_buy_qty_adjusted_count") or 0) >= 1
+
+
+def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(
+        m,
+        "_try_get_last_close_price",
+        lambda data_manager, symbol, as_of_date: 10.0,
+    )
+
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=False,
+        enable_local_market_data_preflight=False,
+    )
+    orders, diag = m._build_executable_orders_from_signals(
+        as_of_date="2026-01-08",
+        cfg=cfg,
+        portfolio={"cash": 0.0, "total_value": 10000.0},
+        shares_by_symbol={"000001.SZ": 1000.0},
+        signals={
+            "000001.SZ": {"target_position": 0.0, "owner_trader": "stable", "seat_id": "stable"},
+            "000002.SZ": {"target_position": 0.5, "owner_trader": "stable", "seat_id": "stable"},
+        },
+        seat_state_snapshot={
+            "seats": {
+                "stable": {
+                    "owner_trader": "stable",
+                    "status": "active",
+                    "approved_buying_power": 0.0,
+                    "deployable_cash": 0.0,
+                    "reserved_cash": 0.0,
+                }
+            }
+        },
+        enable_rebalance=False,
+    )
+
+    actions = [str(row.get("action") or "") for row in orders]
+    assert "sell" in actions
+    assert "buy" in actions
+    guard = diag.get("seat_budget_guard") if isinstance(diag.get("seat_budget_guard"), dict) else {}
+    remaining = guard.get("remaining_by_seat") if isinstance(guard.get("remaining_by_seat"), dict) else {}
+    assert float(remaining.get("stable") or 0.0) >= 0.0

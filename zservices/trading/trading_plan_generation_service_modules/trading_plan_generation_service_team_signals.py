@@ -1425,6 +1425,12 @@ def _build_team_signals_from_trader_models(
             "trader_weights": trader_weights_used,
             "rank_reason": "rank_by(max_weighted,consensus,sum_weighted)",
         }
+        if owner_meta.get("selection_score") is not None:
+            signals[str(sym)]["selection_score"] = float(owner_meta.get("selection_score") or 0.0)
+        if owner_meta.get("selection_score_raw") is not None:
+            signals[str(sym)]["selection_score_raw"] = float(owner_meta.get("selection_score_raw") or 0.0)
+        if owner_meta.get("effective_selection_score") is not None:
+            signals[str(sym)]["effective_selection_score"] = float(owner_meta.get("effective_selection_score") or 0.0)
         if str(owner_meta.get("reasoning") or "").strip():
             signals[str(sym)]["reasoning"] = str(owner_meta.get("reasoning") or "").strip()
         if str(owner_meta.get("seat_action_mode") or "").strip():

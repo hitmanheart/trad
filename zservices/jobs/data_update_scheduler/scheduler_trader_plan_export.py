@@ -77,6 +77,24 @@ def _plan_path_for(plan_dir: str, trader_type: str | None) -> str:
     return os.path.join(plan_dir, name)
 
 
+def _load_default_plan_inputs_payload(plan_dir: str) -> dict[str, Any] | None:
+    path = _plan_path_for(plan_dir, None)
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            payload = json.load(f)
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    plan_inputs = payload.get("plan_inputs") if isinstance(payload.get("plan_inputs"), dict) else {}
+    default_payload = plan_inputs.get("default") if isinstance(plan_inputs.get("default"), dict) else None
+    if not isinstance(default_payload, dict):
+        return None
+    return json.loads(json.dumps(default_payload, ensure_ascii=False))
+
+
 def _build_plan_inputs_for_trader(
     *,
     as_of_date: str,
@@ -195,6 +213,31 @@ def _collect_plan_files(
         return plan_files
 
     if trader_types:
+        default_path = _plan_path_for(plan_dir, None)
+        if mode == "force_regenerate" or not os.path.exists(default_path):
+            logger.info(
+                f"[{trace_id}] 先生成 default 计划，为 trader 计划复用统一 seat_state_snapshot "
+                f"[mode={mode}, trader_type=default, path={default_path}]"
+            )
+            default_plan_inputs = _build_plan_inputs_default(
+                as_of_date=as_of_date,
+                selected_symbols=selected_symbols,
+                selected_symbols_by_trader=selected_symbols_by_trader,
+                excluded_symbols=excluded_symbols,
+                stock_selection_snapshot_paths=stock_selection_snapshot_paths,
+                governance_by_trader=governance_by_trader,
+            )
+            generate_trading_plan_for_date(
+                as_of_date=as_of_date,
+                trader_types=None,
+                account_config=account_config,
+                output_dir=plan_dir,
+                plan_inputs=default_plan_inputs,
+                prefer_governed_output=bool(prefer_governed_output),
+            )
+        _ensure_exists(default_path)
+        default_plan_payload = _load_default_plan_inputs_payload(plan_dir)
+
         for tr_type in trader_types:
             path = _plan_path_for(plan_dir, tr_type)
             if mode == "force_regenerate" or not os.path.exists(path):
@@ -211,6 +254,9 @@ def _collect_plan_files(
                     stock_selection_snapshot_paths=stock_selection_snapshot_paths,
                     governance_by_trader=governance_by_trader,
                 )
+                if isinstance(default_plan_payload, dict) and default_plan_payload:
+                    plan_inputs = dict(plan_inputs or {})
+                    plan_inputs["default"] = json.loads(json.dumps(default_plan_payload, ensure_ascii=False))
                 generate_trading_plan_for_date(
                     as_of_date=as_of_date,
                     trader_types=[tr_type],
@@ -1120,7 +1166,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
 
         # Phase B: ensure team final plan (default) exists as the primary consumable artifact,
         # even when per-trader plans are requested.
-        if trader_types:
+        if trader_types and _plan_path_for(plan_dir, None) not in plan_files:
             default_files = _collect_plan_files(
                 plan_dir=plan_dir,
                 mode=str(mode),

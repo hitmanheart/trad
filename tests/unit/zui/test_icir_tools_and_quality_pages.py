@@ -206,9 +206,87 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     assert "stock_daily_state" in out["factor_governance_human_summary"]["quick_takeaways"][0]
 
 
-def test_page_factory_registers_tools_catalog_and_icir_pages() -> None:
+def test_build_production_aligned_replay_view_model_reads_runtime_and_history(tmp_path, monkeypatch) -> None:
+    runtime_path = tmp_path / "runtime_data" / "production_aligned_replay_runtime.json"
+    last_path = tmp_path / "runtime_data" / "production_aligned_replay_last.json"
+    history_dir = tmp_path / "runtime_data" / "production_aligned_replay_history"
+    lock_path = tmp_path / "runtime_data" / "locks" / "production_aligned_replay.lock"
+    snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
+    plan_root = tmp_path / "reports" / "trader_plans"
+    runtime_path.parent.mkdir(parents=True, exist_ok=True)
+    history_dir.mkdir(parents=True, exist_ok=True)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    (snapshot_root / "2026-04-01_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+    (snapshot_root / "2026-04-03_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+    (plan_root / "2026-04-02").mkdir(parents=True, exist_ok=True)
+    (plan_root / "2026-04-03").mkdir(parents=True, exist_ok=True)
+    runtime_path.write_text(
+        json.dumps({"status": "ok", "phase": "finished", "progress": {"completed_windows": 1}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    last_path.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "duration_seconds": 12.3,
+                "request": {
+                    "start_date": "2026-04-02",
+                    "end_date": "2026-04-03",
+                    "replay_mode": "rebuild_all_with_current_incumbents",
+                    "window_sampling": "latest_only",
+                },
+                "results": {"offline_eval_replay": {"resume_hits": 1}},
+                "artifacts": {"history": "runtime_data/production_aligned_replay_history/demo.json"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (history_dir / "demo.json").write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-04-07T10:00:00+00:00",
+                "status": "ok",
+                "request": {
+                    "start_date": "2026-04-02",
+                    "end_date": "2026-04-03",
+                    "replay_mode": "rebuild_all_with_current_incumbents",
+                    "window_sampling": "latest_only",
+                },
+                "results": {"effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/demo"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    def _resolve(relative_path: str):
+        mapping = {
+            "runtime_data/production_aligned_replay_runtime.json": runtime_path,
+            "runtime_data/production_aligned_replay_last.json": last_path,
+            "runtime_data/production_aligned_replay_history": history_dir,
+            "runtime_data/locks/production_aligned_replay.lock": lock_path,
+            "runtime_data/stock_selection_history": snapshot_root,
+            "reports/trader_plans": plan_root,
+        }
+        return mapping[str(relative_path)]
+
+    monkeypatch.setattr(data_service, "_resolve_project_file", _resolve)
+
+    out = data_service.build_production_aligned_replay_view_model()
+
+    assert out["status"] == "ok"
+    assert out["default_start_date"] == "2026-04-01"
+    assert out["default_end_date"] == "2026-04-03"
+    assert out["history_rows"][0]["replay_mode"] == "rebuild_all_with_current_incumbents"
+    assert out["last"]["duration_seconds"] == 12.3
+
+
+def test_page_factory_registers_tools_catalog_icir_and_production_replay_pages() -> None:
     factory = PageFactory()
     pages = factory.get_available_pages()
 
     assert "tools_catalog" in pages
     assert "stock_selection_quality" in pages
+    assert "production_replay" in pages

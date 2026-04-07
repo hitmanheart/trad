@@ -1057,6 +1057,26 @@ def _load_paper_trading_summary() -> dict[str, Any]:
     payload = _load_json(Path("runtime_data") / "paper_trading_last.json")
     result = payload.get("result") if isinstance(payload, dict) and isinstance(payload.get("result"), dict) else {}
     metrics = result.get("metrics_basic") if isinstance(result.get("metrics_basic"), dict) else {}
+    execution_diagnostics = (
+        result.get("execution_diagnostics")
+        if isinstance(result.get("execution_diagnostics"), dict)
+        else {}
+    )
+    cost = (
+        execution_diagnostics.get("cost")
+        if isinstance(execution_diagnostics.get("cost"), dict)
+        else {}
+    )
+    cash_utilization = (
+        execution_diagnostics.get("cash_utilization")
+        if isinstance(execution_diagnostics.get("cash_utilization"), dict)
+        else {}
+    )
+    signals_window = (
+        execution_diagnostics.get("signals_window")
+        if isinstance(execution_diagnostics.get("signals_window"), dict)
+        else {}
+    )
     return {
         "report_found": bool(isinstance(payload, dict)),
         "report_path": "runtime_data/paper_trading_last.json",
@@ -1064,8 +1084,15 @@ def _load_paper_trading_summary() -> dict[str, Any]:
         "window_end": payload.get("window_end") if isinstance(payload, dict) else None,
         "final_value": metrics.get("final_value"),
         "total_return": metrics.get("total_return"),
+        "net_total_return_after_cost": metrics.get("total_return"),
+        "sharpe_ratio": metrics.get("sharpe_ratio"),
         "max_drawdown": metrics.get("max_drawdown"),
         "trade_count": metrics.get("trade_count"),
+        "turnover": cost.get("turnover"),
+        "fees_total": cost.get("fees_total"),
+        "slippage_cost_abs": cost.get("slippage_cost_abs"),
+        "avg_invested_ratio": cash_utilization.get("avg_invested_ratio"),
+        "avg_sum_target_position": signals_window.get("avg_sum_target_position"),
         "plan_coverage_ratio": payload.get("plan_coverage_ratio") if isinstance(payload, dict) else None,
     }
 
@@ -1234,6 +1261,140 @@ def _build_decision_fast_report(
     }
     _safe_write_json(final_summary_path, summary)
     return summary
+
+
+def _compare_side_for_metric(delta: float | None, *, better_when: str) -> str:
+    try:
+        dv = float(delta)
+    except Exception:
+        return "unknown"
+    if abs(dv) <= 1e-12:
+        return "tie"
+    if str(better_when) == "lower":
+        return "apply" if dv < 0.0 else "off"
+    return "apply" if dv > 0.0 else "off"
+
+
+def _delta_direction(delta: float | None) -> str:
+    try:
+        dv = float(delta)
+    except Exception:
+        return "unknown"
+    if abs(dv) <= 1e-12:
+        return "flat"
+    return "higher" if dv > 0.0 else "lower"
+
+
+def _build_full_research_compare_readout(*, results: dict[str, Any], compare_required: bool) -> dict[str, Any]:
+    diff = results.get("diff") if isinstance(results.get("diff"), dict) else {}
+    if not compare_required:
+        return {
+            "summary_headline": "当前研究档位只跑 apply 单路，暂不提供 off/apply 正式结论",
+            "decision": "observe_apply_only",
+            "next_focus": "如需判断 Team Gate 是否值得正式启用，改走 compare 型 full_research。",
+            "summary_note": "当前结果更适合看能力复核，不适合作为开关晋级证据。",
+            "compare_scorecard": {
+                "mode": "apply_only",
+                "status": "not_requested_for_current_research_profile",
+            },
+        }
+
+    return_side = _compare_side_for_metric(diff.get("net_total_return_after_cost_delta"), better_when="higher")
+    sharpe_side = _compare_side_for_metric(diff.get("sharpe_ratio_delta"), better_when="higher")
+    drawdown_side = _compare_side_for_metric(diff.get("max_drawdown_delta"), better_when="higher")
+    turnover_side = _compare_side_for_metric(diff.get("turnover_delta"), better_when="lower")
+    fees_side = _compare_side_for_metric(diff.get("fees_total_delta"), better_when="lower")
+    slippage_side = _compare_side_for_metric(diff.get("slippage_cost_abs_delta"), better_when="lower")
+    invested_direction = _delta_direction(diff.get("avg_invested_ratio_delta"))
+    target_direction = _delta_direction(diff.get("avg_sum_target_position_delta"))
+
+    core_apply_wins = sum(side == "apply" for side in (return_side, sharpe_side, drawdown_side))
+    core_off_wins = sum(side == "off" for side in (return_side, sharpe_side, drawdown_side))
+    cost_apply_wins = sum(side == "apply" for side in (turnover_side, fees_side, slippage_side))
+    cost_off_wins = sum(side == "off" for side in (turnover_side, fees_side, slippage_side))
+
+    if return_side == "apply" and core_off_wins == 0 and core_apply_wins >= 2 and cost_apply_wins >= 2:
+        decision = "prefer_apply"
+        summary_headline = "apply 在费后收益、稳健性和成本控制上整体更优"
+        next_focus = "若更多窗口仍保持同向，可进入正式启用讨论。"
+    elif return_side == "apply" and core_apply_wins >= 2:
+        if cost_off_wins >= 2:
+            decision = "apply_positive_but_costlier"
+            summary_headline = "apply 收益更高，但成本压力也更大"
+            next_focus = "优先复核换手、费用和滑点来源，避免把高交易频率误当成真钱优势。"
+        else:
+            decision = "apply_positive_mixed"
+            summary_headline = "apply 收益侧偏强，但风险/成本证据仍偏混合"
+            next_focus = "继续补更多窗口和仓位变化证据，确认不是阶段性波动。"
+    elif return_side == "off" and core_off_wins >= 2:
+        decision = "keep_off"
+        summary_headline = "off 当前在赚钱质量上更稳，贸然启用 apply 可能拖累真实收益"
+        next_focus = "先排查团队融合权重、换手抬升和滑点来源，再讨论是否重试 apply。"
+    else:
+        decision = "manual_review"
+        summary_headline = "apply/off 对照结果分裂，不能只看单一收益字段下结论"
+        next_focus = "优先结合多窗口分布、成本和仓位变化做人审复核。"
+
+    compare_scorecard = {
+        "mode": "off_apply_compare",
+        "economic_quality": {
+            "net_total_return_after_cost": {
+                "preferred_side": return_side,
+                "better_when": "higher",
+                "delta": diff.get("net_total_return_after_cost_delta"),
+            },
+            "sharpe_ratio": {
+                "preferred_side": sharpe_side,
+                "better_when": "higher",
+                "delta": diff.get("sharpe_ratio_delta"),
+            },
+            "max_drawdown": {
+                "preferred_side": drawdown_side,
+                "better_when": "higher",
+                "delta": diff.get("max_drawdown_delta"),
+            },
+        },
+        "trading_cost": {
+            "turnover": {
+                "preferred_side": turnover_side,
+                "better_when": "lower",
+                "delta": diff.get("turnover_delta"),
+            },
+            "fees_total": {
+                "preferred_side": fees_side,
+                "better_when": "lower",
+                "delta": diff.get("fees_total_delta"),
+            },
+            "slippage_cost_abs": {
+                "preferred_side": slippage_side,
+                "better_when": "lower",
+                "delta": diff.get("slippage_cost_abs_delta"),
+            },
+        },
+        "exposure_context": {
+            "avg_invested_ratio": {
+                "direction": invested_direction,
+                "delta": diff.get("avg_invested_ratio_delta"),
+                "note": "真实平均仓位变化，只作上下文，不单独判输赢。",
+            },
+            "avg_sum_target_position": {
+                "direction": target_direction,
+                "delta": diff.get("avg_sum_target_position_delta"),
+                "note": "计划平均总仓位变化，只作上下文，不单独判输赢。",
+            },
+        },
+    }
+    summary_note = (
+        f"真实平均仓位 {invested_direction}，计划平均总仓位 {target_direction}；"
+        "仓位变化只用于解释收益来源，不单独当成晋级理由。"
+    )
+    return {
+        "summary_headline": summary_headline,
+        "decision": decision,
+        "next_focus": next_focus,
+        "summary_note": summary_note,
+        "compare_scorecard": compare_scorecard,
+    }
 
 
 def generate_team_gate_long_window_compare_report(
@@ -1694,6 +1855,45 @@ def generate_team_gate_long_window_compare_report(
         except Exception:
             return default
 
+    def _extract_paper_replay_summary(report: dict[str, Any]) -> dict[str, Any]:
+        total_return = _extract_metric(report, "result", "metrics_basic", "total_return")
+        return {
+            "status": str(report.get("status") or ""),
+            "reason": report.get("reason") if isinstance(report, dict) else None,
+            "final_value": _extract_metric(report, "result", "metrics_basic", "final_value"),
+            "total_return": total_return,
+            "net_total_return_after_cost": total_return,
+            "sharpe_ratio": _extract_metric(report, "result", "metrics_basic", "sharpe_ratio"),
+            "max_drawdown": _extract_metric(report, "result", "metrics_basic", "max_drawdown"),
+            "trade_count": _extract_metric(report, "result", "metrics_basic", "trade_count"),
+            "turnover": _extract_metric(report, "result", "execution_diagnostics", "cost", "turnover"),
+            "fees_total": _extract_metric(report, "result", "execution_diagnostics", "cost", "fees_total"),
+            "slippage_cost_abs": _extract_metric(
+                report,
+                "result",
+                "execution_diagnostics",
+                "cost",
+                "slippage_cost_abs",
+            ),
+            "avg_invested_ratio": _extract_metric(
+                report,
+                "result",
+                "execution_diagnostics",
+                "cash_utilization",
+                "avg_invested_ratio",
+            ),
+            "avg_sum_target_position": _extract_metric(
+                report,
+                "result",
+                "execution_diagnostics",
+                "signals_window",
+                "avg_sum_target_position",
+            ),
+        }
+
+    off_summary = _extract_paper_replay_summary(rep_off)
+    apply_summary = _extract_paper_replay_summary(rep_apply)
+
     summary = {
         "status": "ok",
         "generated_at": _utc_now_iso(),
@@ -1719,21 +1919,8 @@ def generate_team_gate_long_window_compare_report(
                 "note": full_research_profile.note,
             },
             "acceptance_focus": _build_acceptance_focus(full_research_profile),
-            "off": {
-                "status": str(rep_off.get("status") or ""),
-                "reason": rep_off.get("reason") if isinstance(rep_off, dict) else None,
-                "final_value": _extract_metric(rep_off, "result", "metrics_basic", "final_value"),
-                "total_return": _extract_metric(rep_off, "result", "metrics_basic", "total_return"),
-                "max_drawdown": _extract_metric(rep_off, "result", "metrics_basic", "max_drawdown"),
-                "trade_count": _extract_metric(rep_off, "result", "metrics_basic", "trade_count"),
-            },
-            "apply": {
-                "status": str(rep_apply.get("status") or ""),
-                "final_value": _extract_metric(rep_apply, "result", "metrics_basic", "final_value"),
-                "total_return": _extract_metric(rep_apply, "result", "metrics_basic", "total_return"),
-                "max_drawdown": _extract_metric(rep_apply, "result", "metrics_basic", "max_drawdown"),
-                "trade_count": _extract_metric(rep_apply, "result", "metrics_basic", "trade_count"),
-            },
+            "off": dict(off_summary),
+            "apply": dict(apply_summary),
         },
         "progress": {
             "replay_stock_selection_history": dict(replay_res or {}),
@@ -1751,8 +1938,27 @@ def generate_team_gate_long_window_compare_report(
             "compare_mode": "off_apply_compare",
             "final_value_delta": float((summary["results"]["apply"]["final_value"] or 0.0) - (summary["results"]["off"]["final_value"] or 0.0)),
             "total_return_delta": float((summary["results"]["apply"]["total_return"] or 0.0) - (summary["results"]["off"]["total_return"] or 0.0)),
+            "net_total_return_after_cost_delta": float(
+                (summary["results"]["apply"]["net_total_return_after_cost"] or 0.0)
+                - (summary["results"]["off"]["net_total_return_after_cost"] or 0.0)
+            ),
+            "sharpe_ratio_delta": float((summary["results"]["apply"]["sharpe_ratio"] or 0.0) - (summary["results"]["off"]["sharpe_ratio"] or 0.0)),
             "max_drawdown_delta": float((summary["results"]["apply"]["max_drawdown"] or 0.0) - (summary["results"]["off"]["max_drawdown"] or 0.0)),
             "trade_count_delta": float((summary["results"]["apply"]["trade_count"] or 0.0) - (summary["results"]["off"]["trade_count"] or 0.0)),
+            "turnover_delta": float((summary["results"]["apply"]["turnover"] or 0.0) - (summary["results"]["off"]["turnover"] or 0.0)),
+            "fees_total_delta": float((summary["results"]["apply"]["fees_total"] or 0.0) - (summary["results"]["off"]["fees_total"] or 0.0)),
+            "slippage_cost_abs_delta": float(
+                (summary["results"]["apply"]["slippage_cost_abs"] or 0.0)
+                - (summary["results"]["off"]["slippage_cost_abs"] or 0.0)
+            ),
+            "avg_invested_ratio_delta": float(
+                (summary["results"]["apply"]["avg_invested_ratio"] or 0.0)
+                - (summary["results"]["off"]["avg_invested_ratio"] or 0.0)
+            ),
+            "avg_sum_target_position_delta": float(
+                (summary["results"]["apply"]["avg_sum_target_position"] or 0.0)
+                - (summary["results"]["off"]["avg_sum_target_position"] or 0.0)
+            ),
         }
     else:
         summary["results"]["diff"] = {
@@ -1760,9 +1966,25 @@ def generate_team_gate_long_window_compare_report(
             "status": "not_requested_for_current_research_profile",
             "final_value_delta": None,
             "total_return_delta": None,
+            "net_total_return_after_cost_delta": None,
+            "sharpe_ratio_delta": None,
             "max_drawdown_delta": None,
             "trade_count_delta": None,
+            "turnover_delta": None,
+            "fees_total_delta": None,
+            "slippage_cost_abs_delta": None,
+            "avg_invested_ratio_delta": None,
+            "avg_sum_target_position_delta": None,
         }
+    compare_readout = _build_full_research_compare_readout(
+        results=summary["results"],
+        compare_required=bool(full_research_profile.compare_required),
+    )
+    summary["results"]["summary_headline"] = compare_readout.get("summary_headline")
+    summary["results"]["summary_note"] = compare_readout.get("summary_note")
+    summary["results"]["decision"] = compare_readout.get("decision")
+    summary["results"]["next_focus"] = compare_readout.get("next_focus")
+    summary["results"]["compare_scorecard"] = compare_readout.get("compare_scorecard")
     _safe_write_json(final_summary_path, summary)
     return summary
 

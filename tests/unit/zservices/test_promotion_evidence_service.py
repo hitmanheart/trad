@@ -165,6 +165,35 @@ def test_generate_promotion_evidence_smoke(tmp_path: Path, monkeypatch) -> None:
     assert any(getattr(it, "page_key", "") == "promotion_review" for it in pending)
 
 
+def test_promotion_evidence_pauses_when_offline_eval_reads_stale_plan_inputs(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    payload = _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15)
+    payload["inputs"] = {
+        "plan_input_consistency_window_end": {
+            "status": "stale",
+            "stale_plan_inputs": True,
+            "stale_traders": ["default"],
+        }
+    }
+    _write_json(offline_eval_last, payload)
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    rec = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+
+    assert rec.get("decision") == "propose_pause_and_investigate"
+    assert "stale_plan_inputs_detected" in list(rec.get("blockers") or [])
+    assert rec.get("stale_plan_input_traders") == ["default"]
+
+
 def test_backfill_evidence_is_not_sufficient_for_publish_recommendation(tmp_path: Path, monkeypatch) -> None:
     """回填证据可用于加速积累，但不应单独触发“建议生产发布级纳入/enforce”。"""
 
@@ -382,6 +411,51 @@ def test_promotion_evidence_prefers_recent_60d_plan_coverage_for_paper_gate(tmp_
     assert rec["decision"] != "propose_pause_and_investigate"
     assert paper_gate.get("plan_coverage_ratio_source") == "recent_60d"
     assert paper_gate.get("plan_coverage_ratio_used") == 1.0
+
+
+def test_promotion_evidence_does_not_block_on_historical_raw_snapshot_gaps_when_current_window_end_gap_repair_is_clean(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(offline_eval_last, _mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15))
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    for d in ["2026-01-06", "2026-01-05", "2026-01-04", "2026-01-03"]:
+        _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
+
+    _write_json(
+        tmp_path / "runtime_data" / "raw_snapshot_coverage_last.json",
+        {
+            "status": "success",
+            "generated_at": "2026-01-11T00:00:00+00:00",
+            "summary": {"missing_required_total": 794},
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "required_open_day_snapshot_gap_repair_last.json",
+        {
+            "status": "success",
+            "generated_at": "2026-01-11T00:00:01+00:00",
+            "end_date": "2026-01-10",
+            "end_day": "20260110",
+            "missing_required_end_day_keys": [],
+            "missing_required_total_before": 0,
+            "missing_required_total_after": 0,
+        },
+    )
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    rec = out["recommendation"]
+    assert "raw_snapshot_coverage_missing_required" not in list(rec.get("blockers") or [])
+    raw_gate = ((out.get("inputs") or {}).get("raw_snapshot_coverage_audit") or {})
+    tail_gate = raw_gate.get("required_open_day_gap_repair") if isinstance(raw_gate.get("required_open_day_gap_repair"), dict) else {}
+    assert tail_gate.get("window_end_matches") is True
+    assert tail_gate.get("current_window_end_missing_required") is False
 
 
 def test_paper_trading_feedback_missing_does_not_block_by_default(tmp_path: Path, monkeypatch) -> None:

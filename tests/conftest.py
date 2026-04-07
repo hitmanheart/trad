@@ -33,28 +33,62 @@ except Exception:
     pass
 
 
+def _is_valid_coverage_sqlite(path: Path, *, require_schema: bool) -> bool:
+    try:
+        with sqlite3.connect(path) as conn:
+            if require_schema:
+                row = conn.execute("SELECT version FROM coverage_schema LIMIT 1").fetchone()
+                return row is not None
+            row = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('file', 'coverage_schema')"
+            ).fetchone()
+            return row is not None
+    except Exception:
+        return False
+
+
+def _quarantine_invalid_main_coverage_file(coverage_dir: Path) -> str | None:
+    main_file = coverage_dir / ".coverage"
+    if not main_file.exists() or not main_file.is_file():
+        return None
+    if _is_valid_coverage_sqlite(main_file, require_schema=True):
+        return None
+    stamp = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+    quarantined = coverage_dir / f".coverage.corrupt.{stamp}"
+    try:
+        if quarantined.exists():
+            quarantined.unlink(missing_ok=True)
+        main_file.replace(quarantined)
+        return str(quarantined)
+    except Exception:
+        try:
+            main_file.unlink(missing_ok=True)
+        except Exception:
+            return None
+        return "deleted_invalid_main_coverage"
+
+
 def _cleanup_invalid_coverage_fragments() -> None:
-    """清理已损坏的 coverage 临时分片，避免 pytest-cov 在收尾阶段因空文件炸掉。
+    """清理损坏的 coverage 总账/临时分片，避免 pytest-cov 被坏 sqlite 卡死。
 
-    仅处理 `reports/coverage/.coverage.*` 这类临时分片：
-    - 0 字节文件：判定为中断残留，直接删除；
-    - 非 0 字节但不是有效 sqlite：判定为损坏分片，直接删除。
-
-    不触碰主文件 `reports/coverage/.coverage`，避免误删正式覆盖率总账。
+    处理范围：
+    - 主文件 `reports/coverage/.coverage`
+      - 若不是有效 coverage sqlite，总账改名隔离为 `.coverage.corrupt.<timestamp>`
+    - 分片 `reports/coverage/.coverage.*`
+      - 0 字节或非法 sqlite 直接删除
     """
     coverage_dir = PROJECT_ROOT / "reports" / "coverage"
+    _quarantine_invalid_main_coverage_file(coverage_dir)
     for path in coverage_dir.glob(".coverage.*"):
         try:
             if not path.is_file():
                 continue
+            if path.name.startswith(".coverage.corrupt."):
+                continue
             if path.stat().st_size == 0:
                 path.unlink(missing_ok=True)
                 continue
-            with sqlite3.connect(path) as conn:
-                row = conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name='file'"
-                ).fetchone()
-            if row is None:
+            if not _is_valid_coverage_sqlite(path, require_schema=False):
                 path.unlink(missing_ok=True)
         except Exception:
             try:

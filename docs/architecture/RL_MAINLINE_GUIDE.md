@@ -37,6 +37,7 @@
 - 当前正式赚钱验收链
   - 固定只认：`formal training -> plan export -> offline_eval -> promotion_evidence / phase25`
   - 人话：训练日志好看不算数，只有正式扣费后收益、回撤、胜率、换手一起过关，才算更接近赚钱
+  - 自 `2026-04-07` 起，第一阶段生产接管口径固定为：**先接管已持仓后的调仓动作**。人话：先让 RL 更优先决定“减一点 / 清掉 / 再加一点”，开仓规则壳暂时仍保留最小保护，不做一次性大跳跃。
 
 ## 3）当前结构 → 目标结构
 
@@ -62,6 +63,7 @@
   - 继续沿 `baseline + continuous_target_position + self_bootstrap_continue` 正式主线推进
   - 继续通过正式证据链判断是否晋升 challenger
   - 在同一条正式训练与验收链上做低风险优化
+  - 允许逐步把生产 trader 的已持仓调仓语义，从“规则直接定动作”推进到“RL learning-fields 优先、规则只做 fail-closed 兜底”
 
 - 明确不做什么
   - 不恢复 AutoGen 交易建议

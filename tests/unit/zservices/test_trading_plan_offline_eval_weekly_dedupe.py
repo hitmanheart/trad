@@ -79,3 +79,99 @@ def test_should_generate_new_offline_eval_force_rerun(tmp_path: Path, monkeypatc
     )
     assert out["should_generate"] is True
     assert out["reason"] == "force_rerun"
+
+
+def test_build_window_end_plan_input_consistency_snapshot_marks_stale_for_missing_or_mismatched_metadata(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.trading_plan_offline_evaluation_service as svc
+
+    monkeypatch.chdir(tmp_path)
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-01-10"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    _write_json(
+        tmp_path / "runtime_data" / "market_env_daily_facts_last.json",
+        {
+            "status": "ready",
+            "generated_at_utc": "2026-01-10T00:00:00+00:00",
+            "model_version_id": "market_env_v5",
+            "model_feature_profile": "index_core_v5",
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "stock_selector_registry__global.json",
+        {"current": {"version_id": "selector_v2"}},
+    )
+    _write_json(
+        plan_dir / "trading_plan_default.json",
+        {
+            "plan_metadata": {
+                "generated_at": "",
+                "plan_type": "official",
+                "market_env": {"feature_profile": "index_core_v2", "model_version": "market_env_v2"},
+                "stock_selection": {"stock_selector_version_id": "selector_v1"},
+            }
+        },
+    )
+
+    out = svc._build_window_end_plan_input_consistency_snapshot(
+        plan_root=tmp_path / "reports" / "trader_plans",
+        window_end_day=svc.date.fromisoformat("2026-01-10"),
+        trader_types=["default"],
+    )
+
+    assert out["status"] == "stale"
+    assert out["stale_plan_inputs"] is True
+    assert "default" in out["stale_traders"]
+    node = out["by_trader"]["default"]
+    assert "plan_metadata.generated_at" in node["missing_metadata_keys"]
+    assert "plan_metadata.market_env.feature_profile" in node["mismatch_fields"]
+    assert "plan_metadata.stock_selection.stock_selector_version_id" in node["mismatch_fields"]
+
+
+def test_offline_eval_helper_backfills_missing_trader_plans_before_generation(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_trading_plan_offline_eval as mixin,
+    )
+
+    called: dict[str, object] = {}
+
+    def _fake_backfill_missing_trader_plans(**kwargs):
+        called.update(kwargs)
+        return SimpleNamespace(
+            considered_days=5,
+            days_with_missing_snapshot=1,
+            missing_files_total=7,
+            missing_files_by_trader={"default": 2, "stable": 5},
+            files_written=6,
+            errors=0,
+        )
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_backfill_service.backfill_missing_trader_plans",
+        _fake_backfill_missing_trader_plans,
+    )
+
+    task = SimpleNamespace(
+        metadata={
+            "plan_root": "reports/trader_plans",
+            "snapshot_root": "runtime_data/stock_selection_history",
+            "plan_backfill_horizon_trading_days": 60,
+            "plan_backfill_trader_types": ["default", "stable"],
+        }
+    )
+    diag = mixin._maybe_backfill_recent_trader_plans_for_offline_eval(
+        task=task,
+        precheck={"latest_plan_window_end": "2026-04-03"},
+    )
+
+    assert diag["ran"] is True
+    assert diag["reason"] == "ok"
+    assert diag["files_written"] == 6
+    assert called["end_date"] == "2026-04-03"
+    assert called["trader_types"] == ["default", "stable"]

@@ -153,3 +153,51 @@ def test_paper_auto_evolution_skips_if_already_applied_for_same_window_end(
     out = maybe_apply_paper_auto_evolution(write=True)
     assert out.get("status") == "skipped"
     assert (out.get("decision") or {}).get("reason") == "already_applied_for_window_end"
+
+
+def test_paper_auto_evolution_ignores_historical_raw_snapshot_gaps_when_current_window_end_gap_repair_is_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    _write_json(
+        Path("config/system/trading_policy_config.json"),
+        {
+            "schema_version": 1,
+            "policy_version": "tp_policy_v1",
+            "risk_level_defaults": {"low": {"target_cash_ratio": 0.1}},
+        },
+    )
+    _write_json(Path("config/system/paper_auto_evolution_config.json"), {"enabled": True})
+    _write_json(
+        Path("runtime_data/trading_policy_tuning_last.json"),
+        _minimal_tuning_report(window_end="2026-02-14", portfolio_days=58),
+    )
+    _write_json(
+        Path("runtime_data/manual_review_ack.json"),
+        {"version": 1, "ack": {"paper_auto_evolution:2026-02-14": {"ack_at": "2026-02-15T00:00:00+00:00"}}},
+    )
+    _write_json(
+        Path("runtime_data/raw_snapshot_coverage_last.json"),
+        {
+            "status": "success",
+            "generated_at": "2026-02-15T00:00:00+00:00",
+            "summary": {"missing_required_total": 794},
+        },
+    )
+    _write_json(
+        Path("runtime_data/required_open_day_snapshot_gap_repair_last.json"),
+        {
+            "status": "success",
+            "generated_at": "2026-02-15T00:00:01+00:00",
+            "end_date": "2026-02-14",
+            "end_day": "20260214",
+            "missing_required_end_day_keys": [],
+        },
+    )
+
+    from zservices.trading.paper_auto_evolution_service import maybe_apply_paper_auto_evolution
+
+    out = maybe_apply_paper_auto_evolution(write=True)
+    assert out.get("status") == "applied"
+    assert (out.get("decision") or {}).get("apply") is True

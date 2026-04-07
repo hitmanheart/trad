@@ -7,7 +7,7 @@
 
 设计说明（Phase 2.5 Source/Data）：
 - 允许从 trader prediction 可选透传学习字段（`trader_intended_target_position / urgency / training_run_id / training_manifest_path`）；
-- 这里只做 facts-only 透传与训练证据摘要，不改变 raw_strength / target_position 的生产计算语义；
+- 默认只做 facts-only 透传与训练证据摘要；自 `2026-04-07` 起，若 learning-fields 已 ready 且 symbol 当前已有持仓，允许优先用 `trader_intended_target_position` 决定 `held_add / held_reduce / held_exit` 的目标仓位；
 - 训练证据只读本地 manifest，缺失时必须显式写明 blocked_reasons，避免“看起来像学习字段其实没有证据”。
 """
 
@@ -16,6 +16,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+
+from strategies.ai_traders.trader_runtime_support import (
+    compute_named_seat_current_position_ratio,
+    extract_named_seat_state,
+)
 
 
 MIN_TRAINING_EVAL_EPISODES = 15
@@ -28,6 +33,55 @@ _OPTIMIZATION_LANE_LABELS = {
 }
 
 
+def _build_effective_selection_scores(
+    *,
+    symbols: list[str],
+    scores_by_symbol: dict[str, float],
+) -> tuple[dict[str, float], dict[str, Any]]:
+    """Normalize ranker raw scores into positive execution weights.
+
+    人话：
+    - 原始 ranker 分数常常全是负数，但相对排序仍然有信息；
+    - 计划生成需要的是“正向可比较强度”，不是“raw score 必须 > 0”。
+    """
+    ordered_rows: list[tuple[str, float]] = []
+    for sym in symbols:
+        sym_s = str(sym or "").strip()
+        if not sym_s:
+            continue
+        try:
+            raw = float(scores_by_symbol.get(sym_s, 0.0) or 0.0)
+        except Exception:
+            raw = 0.0
+        ordered_rows.append((sym_s, float(raw)))
+    if not ordered_rows:
+        return {}, {"status": "missing_candidates", "method": "rank_shift_v1"}
+
+    ordered_rows.sort(key=lambda item: (float(item[1]), str(item[0])), reverse=True)
+    raw_values = [float(v) for _sym, v in ordered_rows]
+    raw_min = float(min(raw_values))
+    raw_max = float(max(raw_values))
+    denom = float(raw_max - raw_min)
+    total = int(len(ordered_rows))
+    out: dict[str, float] = {}
+    for idx, (sym_s, raw) in enumerate(ordered_rows):
+        rank_component = float(total - idx) / float(total) if total > 0 else 0.0
+        if denom > 1e-12:
+            shifted_component = float(raw - raw_min) / float(denom)
+        else:
+            shifted_component = 1.0
+        effective = float(max(1e-6, 0.7 * rank_component + 0.3 * shifted_component))
+        out[sym_s] = effective
+    return out, {
+        "status": "ready",
+        "method": "rank_shift_v1",
+        "candidate_count": int(total),
+        "raw_score_min": float(raw_min),
+        "raw_score_max": float(raw_max),
+        "all_raw_scores_non_positive": bool(raw_max <= 0.0),
+    }
+
+
 def _increment_counter(bucket: dict[str, int], key: Any) -> None:
     try:
         k = str(key or "").strip()
@@ -36,6 +90,143 @@ def _increment_counter(bucket: dict[str, int], key: Any) -> None:
     if not k:
         return
     bucket[k] = int(bucket.get(k, 0) or 0) + 1
+
+
+def _held_learning_fields_current_position_ratio(
+    *,
+    trader_type: str,
+    portfolio_context: dict[str, Any] | None,
+    symbol_position: dict[str, Any] | None,
+    held_reasoning_snapshot: dict[str, Any] | None,
+    last_price: float,
+) -> float:
+    snapshot = held_reasoning_snapshot if isinstance(held_reasoning_snapshot, dict) else {}
+    try:
+        current_ratio = snapshot.get("current_position_ratio")
+        if current_ratio is not None:
+            return float(min(1.0, max(0.0, float(current_ratio))))
+    except Exception:
+        pass
+    seat_state = extract_named_seat_state(portfolio_context, str(trader_type))
+    return float(
+        min(
+            1.0,
+            max(
+                0.0,
+                compute_named_seat_current_position_ratio(
+                    current_symbol_position=(dict(symbol_position) if isinstance(symbol_position, dict) else {}),
+                    seat_state=(dict(seat_state) if isinstance(seat_state, dict) else {}),
+                    last_price=float(max(0.0, float(last_price or 0.0))),
+                ),
+            ),
+        )
+    )
+
+
+def _build_held_learning_fields_override(
+    *,
+    trader_type: str,
+    portfolio_context: dict[str, Any] | None,
+    symbol_position: dict[str, Any] | None,
+    held_reasoning_snapshot: dict[str, Any] | None,
+    last_price: float,
+    intended_target_position: float | None,
+    confidence: float,
+    urgency: float | None,
+    training_evidence: dict[str, Any] | None,
+    raw_payload: dict[str, Any] | None,
+    base_reasoning: str,
+) -> dict[str, Any] | None:
+    if not isinstance(symbol_position, dict) or not bool(symbol_position.get("has_position")):
+        return None
+    if not isinstance(training_evidence, dict) or not bool(training_evidence.get("ready_for_learned_fields")):
+        return None
+    try:
+        intended = float(intended_target_position)
+    except Exception:
+        return None
+    intended = float(min(1.0, max(0.0, intended)))
+    current_ratio = _held_learning_fields_current_position_ratio(
+        trader_type=str(trader_type),
+        portfolio_context=portfolio_context,
+        symbol_position=symbol_position,
+        held_reasoning_snapshot=held_reasoning_snapshot,
+        last_price=float(last_price),
+    )
+    delta = float(intended - current_ratio)
+    if abs(delta) < 0.0025:
+        return {
+            "route": "keep",
+            "target_position": float(intended),
+            "reasoning": str(base_reasoning or "")
+            or (
+                "learning_fields_ready_hold("
+                f"current_position_ratio={current_ratio:.4f},"
+                f"intended_target_position={intended:.4f})"
+            ),
+        }
+
+    seat_state = extract_named_seat_state(portfolio_context, str(trader_type))
+    approved_buying_power = float((seat_state or {}).get("approved_buying_power") or 0.0)
+    deployable_cash = float((seat_state or {}).get("deployable_cash") or 0.0)
+    confidence_effective = float(min(1.0, max(0.0, max(float(confidence or 0.0), float(urgency or 0.0)))))
+    reasoning = (
+        "learning_fields_ready_override("
+        f"current_position_ratio={current_ratio:.4f},"
+        f"intended_target_position={intended:.4f},"
+        f"urgency={float(urgency or 0.0):.4f})"
+    )
+    if base_reasoning:
+        reasoning = f"{reasoning}|fallback={str(base_reasoning)}"
+    override_snapshot = {
+        "reasoning_key": "learning_fields_ready_override",
+        "style_metrics": {
+            "current_position_ratio": float(current_ratio),
+            "intended_target_position": float(intended),
+            "urgency": (float(urgency) if urgency is not None else None),
+        },
+        "metric_sequence": [
+            ("current_position_ratio", float(current_ratio), ".4f"),
+            ("intended_target_position", float(intended), ".4f"),
+            ("urgency", float(urgency or 0.0), ".4f"),
+        ],
+        "sellable_shares": float(symbol_position.get("sellable_shares") or 0.0),
+        "locked_shares_today": float(symbol_position.get("locked_shares_today") or 0.0),
+        "current_position_ratio": float(current_ratio),
+        "avg_cost": float(symbol_position.get("avg_cost") or 0.0),
+        "target_position_label": "intended_target_position",
+        "target_position": float(intended),
+        "approved_buying_power": float(max(0.0, approved_buying_power)),
+        "deployable_cash": float(max(0.0, deployable_cash)),
+        "fallback_reasoning_key": (
+            str((held_reasoning_snapshot or {}).get("reasoning_key") or "").strip()
+            if isinstance(held_reasoning_snapshot, dict)
+            else None
+        ),
+    }
+    if delta < 0.0:
+        return {
+            "route": "sell",
+            "signal_action": ("sell" if intended <= 1e-9 else "reduce"),
+            "target_position": float(intended),
+            "confidence": float(confidence_effective),
+            "reasoning": reasoning,
+            "held_reasoning_snapshot": override_snapshot,
+            "seat_action_mode": ("held_exit" if intended <= 1e-9 else "held_reduce"),
+            "seat_state_applied": bool((raw_payload or {}).get("seat_state_applied")),
+        }
+    if approved_buying_power <= 0.0 or deployable_cash <= 0.0:
+        return None
+    return {
+        "route": "buy",
+        "signal_action": "buy",
+        "target_position": float(intended),
+        "confidence": float(confidence_effective),
+        "reasoning": reasoning,
+        "held_reasoning_snapshot": override_snapshot,
+        "seat_action_mode": "active_buy",
+        "seat_state_applied": True,
+    }
 
 
 def _select_dominant_counter_key(bucket: dict[str, int] | None) -> str | None:
@@ -1043,19 +1234,28 @@ def _build_trader_signals_from_stock_selection_snapshot(
     default_plan_payload = plan_inputs.get("default") if isinstance(plan_inputs, dict) and isinstance(plan_inputs.get("default"), dict) else {}
     portfolio_context = default_plan_payload.get("portfolio_context") if isinstance(default_plan_payload.get("portfolio_context"), dict) else {}
     owned_symbol_positions = _load_owned_symbol_positions()
+    effective_scores, effective_score_diag = _build_effective_selection_scores(
+        symbols=list(symbols),
+        scores_by_symbol=dict(scores or {}),
+    )
 
     scored_symbols: list[str] = []
     for sym in symbols:
         try:
-            if float(scores.get(sym, 0.0) or 0.0) > 0.0:
+            if float(effective_scores.get(sym, 0.0) or 0.0) > 0.0:
                 scored_symbols.append(str(sym))
         except Exception:
             continue
     held_eval_syms = [str(sym) for sym, row in owned_symbol_positions.items() if isinstance(row, dict) and bool(row.get("has_position"))]
     if not scored_symbols and not held_eval_syms:
-        return {}, {"reason": "no_positive_scores", "candidate_count": int(len(symbols)), "learned_fields_summary": _zero_learned_fields_summary()}
+        return {}, {
+            "reason": "no_effective_candidate_scores",
+            "candidate_count": int(len(symbols)),
+            "selection_score_normalization": dict(effective_score_diag),
+            "learned_fields_summary": _zero_learned_fields_summary(),
+        }
 
-    eval_syms = _select_eval_candidates(scored_symbols, scores, cap=int(cfg.max_candidate_eval_per_trader))
+    eval_syms = _select_eval_candidates(scored_symbols, effective_scores, cap=int(cfg.max_candidate_eval_per_trader))
     eval_syms = list(dict.fromkeys(list(eval_syms) + list(held_eval_syms)))
     if not eval_syms:
         return {}, {"reason": "no_eval_candidates", "candidate_count": int(len(symbols)), "learned_fields_summary": _zero_learned_fields_summary()}
@@ -1090,6 +1290,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
     sell_only_trader_intended_target_position_count = 0
     training_evidence_cache: dict[str, dict[str, Any]] = {}
     sell_preds: list[tuple[str, dict[str, Any]]] = []
+    held_buy_preds: list[tuple[str, dict[str, Any]]] = []
     for sym in eval_syms:
         df = history_cache.get(sym)
         if df is None:
@@ -1118,15 +1319,71 @@ def _build_trader_signals_from_stock_selection_snapshot(
             )
         except TypeError:
             pred = _predict_trader_decision(trader=trader, trader_type=str(trader_type), ohlcv=df)
-        action = str(pred.get("action") or "hold").lower()
-        if action not in action_counts:
-            action = "hold"
-        action_counts[action] = int(action_counts.get(action, 0) or 0) + 1
 
         raw_payload = pred.get("raw") if isinstance(pred.get("raw"), dict) else {}
         reasoning = str((raw_payload.get("reasoning") if isinstance(raw_payload, dict) else "") or raw_payload.get("reason") or "").strip() if isinstance(raw_payload, dict) else ""
         seat_action_mode = str((raw_payload.get("seat_action_mode") if isinstance(raw_payload, dict) else "") or "").strip()
         held_reasoning_snapshot = raw_payload.get("held_reasoning_snapshot") if isinstance(raw_payload.get("held_reasoning_snapshot"), dict) else {}
+        try:
+            cash_reserve_ratio = raw_payload.get("cash_reserve_ratio_hint") if isinstance(raw_payload, dict) else None
+            if cash_reserve_ratio is not None:
+                cash_reserve_ratio_values.append(float(cash_reserve_ratio))
+        except Exception:
+            pass
+        try:
+            sellable_symbol_count_max = max(sellable_symbol_count_max, int(raw_payload.get("sellable_symbol_count") or 0)) if isinstance(raw_payload, dict) else sellable_symbol_count_max
+        except Exception:
+            pass
+        try:
+            locked_symbol_count_max = max(locked_symbol_count_max, int(raw_payload.get("locked_symbol_count") or 0)) if isinstance(raw_payload, dict) else locked_symbol_count_max
+        except Exception:
+            pass
+
+        try:
+            pos0 = float(pred.get("position", 0.0) or 0.0)
+        except Exception:
+            pos0 = 0.0
+        try:
+            conf = float(pred.get("confidence", 0.0) or 0.0)
+        except Exception:
+            conf = 0.0
+        run_id = _try_str_or_none(pred.get("training_run_id"))
+        manifest_path = _try_str_or_none(pred.get("training_manifest_path"))
+        training_evidence = _summarize_training_evidence(
+            symbol=str(sym),
+            training_run_id=run_id,
+            training_manifest_path=manifest_path,
+            cache=training_evidence_cache,
+        )
+        last_price = 0.0
+        try:
+            last_price = float(df["close"].iloc[-1])
+        except Exception:
+            last_price = 0.0
+        learning_fields_override = _build_held_learning_fields_override(
+            trader_type=str(trader_type),
+            portfolio_context=(dict(symbol_portfolio_context) if isinstance(symbol_portfolio_context, dict) else None),
+            symbol_position=(dict(symbol_position) if isinstance(symbol_position, dict) else None),
+            held_reasoning_snapshot=(dict(held_reasoning_snapshot) if held_reasoning_snapshot else None),
+            last_price=float(last_price),
+            intended_target_position=_try_float_or_none(pred.get("trader_intended_target_position")),
+            confidence=float(conf),
+            urgency=_clamp01_or_none(pred.get("urgency")),
+            training_evidence=(dict(training_evidence) if isinstance(training_evidence, dict) else None),
+            raw_payload=(dict(raw_payload) if isinstance(raw_payload, dict) else None),
+            base_reasoning=str(reasoning or ""),
+        )
+        if isinstance(learning_fields_override, dict):
+            action = str(learning_fields_override.get("signal_action") or learning_fields_override.get("route") or "hold").lower()
+            reasoning = str(learning_fields_override.get("reasoning") or "") or reasoning
+            seat_action_mode = str(learning_fields_override.get("seat_action_mode") or seat_action_mode or "").strip()
+            if isinstance(learning_fields_override.get("held_reasoning_snapshot"), dict):
+                held_reasoning_snapshot = dict(learning_fields_override.get("held_reasoning_snapshot") or {})
+        else:
+            action = str(pred.get("action") or "hold").lower()
+        if action not in action_counts:
+            action = "hold"
+        action_counts[action] = int(action_counts.get(action) or 0) + 1
         if seat_action_mode:
             seat_action_mode_counts[seat_action_mode] = int(seat_action_mode_counts.get(seat_action_mode, 0) or 0) + 1
             seat_state_applied_eval_count += 1
@@ -1155,25 +1412,14 @@ def _build_trader_signals_from_stock_selection_snapshot(
                     }
                 )
         try:
-            cash_reserve_ratio = raw_payload.get("cash_reserve_ratio_hint") if isinstance(raw_payload, dict) else None
-            if cash_reserve_ratio is not None:
-                cash_reserve_ratio_values.append(float(cash_reserve_ratio))
-        except Exception:
-            pass
-        try:
-            sellable_symbol_count_max = max(sellable_symbol_count_max, int(raw_payload.get("sellable_symbol_count") or 0)) if isinstance(raw_payload, dict) else sellable_symbol_count_max
-        except Exception:
-            pass
-        try:
-            locked_symbol_count_max = max(locked_symbol_count_max, int(raw_payload.get("locked_symbol_count") or 0)) if isinstance(raw_payload, dict) else locked_symbol_count_max
-        except Exception:
-            pass
-        try:
             current_position_for_buy = symbol_position if isinstance(symbol_position, dict) else {}
             has_position_for_buy = bool(float(current_position_for_buy.get("shares_total") or 0.0) > 0.0) if current_position_for_buy else False
         except Exception:
             has_position_for_buy = False
-        if action == "buy" and has_position_for_buy and reasoning.startswith("held_add_minimal("):
+        if action == "buy" and has_position_for_buy and (
+            reasoning.startswith("held_add_minimal(")
+            or reasoning.startswith("learning_fields_ready_override(")
+        ):
             held_add_count += 1
         if action != "buy":
             reason_key = "non_buy_without_reason"
@@ -1186,17 +1432,71 @@ def _build_trader_signals_from_stock_selection_snapshot(
             non_buy_reason_counts[reason_key] = int(non_buy_reason_counts.get(reason_key, 0) or 0) + 1
             if reasoning and len(non_buy_reason_examples) < 5:
                 non_buy_reason_examples.append(reasoning)
+        sel_score_raw = float(scores.get(sym, 0.0) or 0.0)
+        effective_sel_score = float(effective_scores.get(sym, 0.0) or 0.0)
+        raw_strength = float(max(0.0, pos0) * max(0.0, conf) * max(0.0, effective_sel_score))
 
-        try:
-            pos0 = float(pred.get("position", 0.0) or 0.0)
-        except Exception:
-            pos0 = 0.0
-        try:
-            conf = float(pred.get("confidence", 0.0) or 0.0)
-        except Exception:
-            conf = 0.0
-        sel_score = float(scores.get(sym, 0.0) or 0.0)
-        raw_strength = float(max(0.0, pos0) * max(0.0, conf) * max(0.0, sel_score))
+        if isinstance(learning_fields_override, dict):
+            route = str(learning_fields_override.get("route") or "").strip().lower()
+            reasoning = str(learning_fields_override.get("reasoning") or "") or reasoning
+            override_snapshot = (
+                dict(learning_fields_override.get("held_reasoning_snapshot") or {})
+                if isinstance(learning_fields_override.get("held_reasoning_snapshot"), dict)
+                else None
+            )
+            confidence_override = float(learning_fields_override.get("confidence") or conf or 0.0)
+            target_override = float(learning_fields_override.get("target_position") or 0.0)
+            if route == "sell":
+                sell_preds.append(
+                    (
+                        str(sym),
+                        {
+                            "action": "sell",
+                            "position": float(max(0.0, target_override)),
+                            "signal_action": str(learning_fields_override.get("signal_action") or ("reduce" if target_override > 0.0 else "sell")),
+                            "confidence": float(min(1.0, max(0.0, confidence_override))),
+                            "selection_score": float(effective_sel_score),
+                            "selection_score_raw": float(sel_score_raw),
+                            "effective_selection_score": float(effective_sel_score),
+                            "trader_intended_target_position": _try_float_or_none(pred.get("trader_intended_target_position")),
+                            "current_symbol_position": dict(symbol_position) if isinstance(symbol_position, dict) else None,
+                            "reasoning": str(reasoning or ""),
+                            "held_reasoning_snapshot": override_snapshot,
+                            "training_run_id": run_id,
+                            "training_manifest_path": manifest_path,
+                            "training_evidence": dict(training_evidence) if isinstance(training_evidence, dict) else None,
+                            "seat_action_mode": str(learning_fields_override.get("seat_action_mode") or "") or None,
+                            "seat_state_applied": bool(learning_fields_override.get("seat_state_applied")),
+                        },
+                    )
+                )
+                continue
+            if route == "buy":
+                held_buy_preds.append(
+                    (
+                        str(sym),
+                        {
+                            "target_position": float(max(0.0, target_override)),
+                            "confidence": float(min(1.0, max(0.0, confidence_override))),
+                            "selection_score": float(effective_sel_score),
+                            "selection_score_raw": float(sel_score_raw),
+                            "effective_selection_score": float(effective_sel_score),
+                            "trader_intended_target_position": _try_float_or_none(pred.get("trader_intended_target_position")),
+                            "urgency": _clamp01_or_none(pred.get("urgency")),
+                            "training_run_id": run_id,
+                            "training_manifest_path": manifest_path,
+                            "training_evidence": dict(training_evidence) if isinstance(training_evidence, dict) else None,
+                            "reasoning": str(reasoning or ""),
+                            "held_reasoning_snapshot": override_snapshot,
+                            "seat_action_mode": str(learning_fields_override.get("seat_action_mode") or "") or None,
+                            "seat_state_applied": bool(learning_fields_override.get("seat_state_applied")),
+                            "current_symbol_position": dict(symbol_position) if isinstance(symbol_position, dict) else None,
+                        },
+                    )
+                )
+                continue
+            if route == "keep":
+                continue
 
         if action == "sell":
             sellable_shares = float(((symbol_position or {}).get("sellable_shares") if isinstance(symbol_position, dict) else 0.0) or 0.0)
@@ -1210,7 +1510,9 @@ def _build_trader_signals_from_stock_selection_snapshot(
                             "position": float(desired_target),
                             "signal_action": "reduce" if desired_target > 0.0 else "sell",
                             "confidence": float(min(1.0, max(0.0, conf))),
-                            "selection_score": float(sel_score),
+                            "selection_score": float(effective_sel_score),
+                            "selection_score_raw": float(sel_score_raw),
+                            "effective_selection_score": float(effective_sel_score),
                             "trader_intended_target_position": _try_float_or_none(pred.get("trader_intended_target_position")),
                             "current_symbol_position": dict(symbol_position) if isinstance(symbol_position, dict) else None,
                             "reasoning": str(reasoning or ""),
@@ -1223,15 +1525,6 @@ def _build_trader_signals_from_stock_selection_snapshot(
         if action != "buy" or raw_strength <= 0.0:
             continue
 
-        run_id = _try_str_or_none(pred.get("training_run_id"))
-        manifest_path = _try_str_or_none(pred.get("training_manifest_path"))
-        training_evidence = _summarize_training_evidence(
-            symbol=str(sym),
-            training_run_id=run_id,
-            training_manifest_path=manifest_path,
-            cache=training_evidence_cache,
-        )
-
         preds.append(
             (
                 str(sym),
@@ -1240,7 +1533,9 @@ def _build_trader_signals_from_stock_selection_snapshot(
                     "action": action,
                     "position": float(max(0.0, pos0)),
                     "confidence": float(min(1.0, max(0.0, conf))),
-                    "selection_score": float(sel_score),
+                    "selection_score": float(effective_sel_score),
+                    "selection_score_raw": float(sel_score_raw),
+                    "effective_selection_score": float(effective_sel_score),
                     "trader_intended_target_position": _try_float_or_none(pred.get("trader_intended_target_position")),
                     "urgency": _clamp01_or_none(pred.get("urgency")),
                     "training_run_id": run_id,
@@ -1255,13 +1550,14 @@ def _build_trader_signals_from_stock_selection_snapshot(
             )
         )
 
-    if not preds and not sell_preds:
+    if not preds and not sell_preds and not held_buy_preds:
         return {}, {
             "reason": "no_trader_buy_signals",
             "candidate_count": int(len(symbols)),
             "eval_count": int(len(eval_syms)),
             "data_loaded": int(data_loaded),
             "data_missing": int(data_missing),
+            "selection_score_normalization": dict(effective_score_diag),
             "seat_state_action_summary": {
                 "action_counts": dict(action_counts),
                 "sell_signal_symbol_count": int(len(sell_preds)),
@@ -1286,12 +1582,31 @@ def _build_trader_signals_from_stock_selection_snapshot(
         }
 
     preds.sort(key=lambda x: x[1], reverse=True)
-    if not preds and sell_preds:
+    if not preds and sell_preds and not held_buy_preds:
         sell_only_learning_fields_emitted_symbol_count = int(
             sum(1 for _sym, meta in sell_preds if meta.get("trader_intended_target_position") is not None)
         )
         sell_only_trader_intended_target_position_count = int(
             sum(1 for _sym, meta in sell_preds if meta.get("trader_intended_target_position") is not None)
+        )
+        sell_only_training_reference_count = int(
+            sum(1 for _sym, meta in sell_preds if meta.get("training_run_id") or meta.get("training_manifest_path"))
+        )
+        sell_only_training_ready_count = int(
+            sum(
+                1
+                for _sym, meta in sell_preds
+                if isinstance(meta.get("training_evidence"), dict)
+                and bool(meta.get("training_evidence", {}).get("ready_for_learned_fields"))
+            )
+        )
+        sell_only_shadow_symbol_count = int(
+            sum(
+                1
+                for _sym, meta in sell_preds
+                if isinstance(meta.get("training_evidence"), dict)
+                and bool(meta.get("training_evidence", {}).get("shadow_symbol_found"))
+            )
         )
         out_sell_only: dict[str, dict[str, Any]] = {}
         for sym, meta in sell_preds:
@@ -1323,12 +1638,23 @@ def _build_trader_signals_from_stock_selection_snapshot(
                 "reasoning": str(meta.get("reasoning") or "") or None,
                 "trader_intended_target_position": float(meta.get("trader_intended_target_position")) if meta.get("trader_intended_target_position") is not None else None,
             }
+            if meta.get("seat_action_mode"):
+                out_sell_only[str(sym)]["seat_action_mode"] = str(meta.get("seat_action_mode") or "") or None
+            if meta.get("seat_state_applied") is not None:
+                out_sell_only[str(sym)]["seat_state_applied"] = bool(meta.get("seat_state_applied"))
+            if meta.get("training_run_id"):
+                out_sell_only[str(sym)]["training_run_id"] = str(meta.get("training_run_id"))
+            if meta.get("training_manifest_path"):
+                out_sell_only[str(sym)]["training_manifest_path"] = str(meta.get("training_manifest_path"))
+            if isinstance(meta.get("training_evidence"), dict):
+                out_sell_only[str(sym)]["training_evidence"] = dict(meta.get("training_evidence") or {})
         return out_sell_only, {
             "reason": "sell_signals_only",
             "candidate_count": int(len(symbols)),
             "eval_count": int(len(eval_syms)),
             "data_loaded": int(data_loaded),
             "data_missing": int(data_missing),
+            "selection_score_normalization": dict(effective_score_diag),
             "seat_ownership_summary": {
                 "owned_symbols": [str(sym) for sym in out_sell_only.keys() if str(sym)],
                 "shared_symbols": [],
@@ -1355,66 +1681,73 @@ def _build_trader_signals_from_stock_selection_snapshot(
                 **_zero_learned_fields_summary(),
                 "learning_fields_emitted_symbol_count": int(sell_only_learning_fields_emitted_symbol_count),
                 "trader_intended_target_position_count": int(sell_only_trader_intended_target_position_count),
+                "training_reference_count": int(sell_only_training_reference_count),
+                "training_evidence_ready_count": int(sell_only_training_ready_count),
+                "shadow_symbol_count": int(sell_only_shadow_symbol_count),
             },
         }
     top = preds[: int(max(0, cfg.max_orders_per_trader))]
-    if not top:
+    if not top and not sell_preds and not held_buy_preds:
         return {}, {"reason": "no_trader_signals_after_cap", "learned_fields_summary": _zero_learned_fields_summary()}
 
-    strengths = [float(s) for _sym, s, _meta in top]
-    total_strength = float(sum(strengths))
-    if total_strength <= 0.0:
-        return {}, {"reason": "invalid_strengths", "learned_fields_summary": _zero_learned_fields_summary()}
-
-    max_pos = float(cfg.max_position_size)
-    target = float(cfg.target_gross_exposure)
-    weights_by_symbol = {str(sym): float(strength) for sym, strength, _meta in top}
-    alloc, alloc_diag = _redistribute_target_positions(
-        weights_by_symbol=dict(weights_by_symbol),
-        target_exposure=float(target),
-        max_position_size=float(max_pos),
-    )
-
     out: dict[str, dict[str, Any]] = {}
-    for sym, strength, meta in top:
-        w = float(strength) / total_strength if total_strength > 0 else 0.0
-        out[sym] = {
-            "target_position": float(alloc.get(str(sym), 0.0)),
-            "signal_strength": float(w),
-            "confidence": float(meta.get("confidence") or 0.0),
-            "policy_entry_score": float(meta.get("confidence") or 0.0),
-            "policy_entry_score_source": "trader_confidence",
-            "source_traders": [str(trader_type)],
-            "owner_trader": str(trader_type),
-            "seat_id": str(trader_type),
-            "raw_strength": float(strength),
-            "selection_score": float(meta.get("selection_score") or 0.0),
-            "rank_reason": "rank_by(trader_strength=pos*conf*selection_score)",
-        }
-        if meta.get("trader_intended_target_position") is not None:
-            out[sym]["trader_intended_target_position"] = float(meta.get("trader_intended_target_position"))
-        if meta.get("urgency") is not None:
-            out[sym]["urgency"] = float(meta.get("urgency"))
-        if meta.get("training_run_id"):
-            out[sym]["training_run_id"] = str(meta.get("training_run_id"))
-        if meta.get("training_manifest_path"):
-            out[sym]["training_manifest_path"] = str(meta.get("training_manifest_path"))
-        if isinstance(meta.get("training_evidence"), dict):
-            out[sym]["training_evidence"] = dict(meta.get("training_evidence") or {})
-        if meta.get("reasoning"):
-            out[sym]["reasoning"] = str(meta.get("reasoning") or "") or None
-        if isinstance(meta.get("held_reasoning_snapshot"), dict):
-            out[sym]["held_reasoning_snapshot"] = dict(meta.get("held_reasoning_snapshot") or {})
-        if meta.get("seat_action_mode"):
-            out[sym]["seat_action_mode"] = str(meta.get("seat_action_mode") or "") or None
-        if meta.get("seat_state_applied") is not None:
-            out[sym]["seat_state_applied"] = bool(meta.get("seat_state_applied"))
-        pos_row = meta.get("current_symbol_position") if isinstance(meta.get("current_symbol_position"), dict) else {}
-        if pos_row:
-            out[sym]["sellable_shares"] = float(pos_row.get("sellable_shares") or 0.0)
-            out[sym]["locked_shares_today"] = float(pos_row.get("locked_shares_today") or 0.0)
-            out[sym]["avg_cost"] = float(pos_row.get("avg_cost") or 0.0)
-            out[sym]["has_position"] = bool(pos_row.get("has_position"))
+    alloc_diag: dict[str, Any] = {"status": "skipped_no_ranked_buy_signals"}
+    if top:
+        strengths = [float(s) for _sym, s, _meta in top]
+        total_strength = float(sum(strengths))
+        if total_strength <= 0.0:
+            return {}, {"reason": "invalid_strengths", "learned_fields_summary": _zero_learned_fields_summary()}
+
+        max_pos = float(cfg.max_position_size)
+        target = float(cfg.target_gross_exposure)
+        weights_by_symbol = {str(sym): float(strength) for sym, strength, _meta in top}
+        alloc, alloc_diag = _redistribute_target_positions(
+            weights_by_symbol=dict(weights_by_symbol),
+            target_exposure=float(target),
+            max_position_size=float(max_pos),
+        )
+
+        for sym, strength, meta in top:
+            w = float(strength) / total_strength if total_strength > 0 else 0.0
+            out[sym] = {
+                "target_position": float(alloc.get(str(sym), 0.0)),
+                "signal_strength": float(w),
+                "confidence": float(meta.get("confidence") or 0.0),
+                "policy_entry_score": float(meta.get("confidence") or 0.0),
+                "policy_entry_score_source": "trader_confidence",
+                "source_traders": [str(trader_type)],
+                "owner_trader": str(trader_type),
+                "seat_id": str(trader_type),
+                "raw_strength": float(strength),
+                "selection_score": float(meta.get("selection_score") or 0.0),
+                "selection_score_raw": float(meta.get("selection_score_raw") or 0.0),
+                "effective_selection_score": float(meta.get("effective_selection_score") or 0.0),
+                "rank_reason": "rank_by(trader_strength=pos*conf*effective_selection_score)",
+            }
+            if meta.get("trader_intended_target_position") is not None:
+                out[sym]["trader_intended_target_position"] = float(meta.get("trader_intended_target_position"))
+            if meta.get("urgency") is not None:
+                out[sym]["urgency"] = float(meta.get("urgency"))
+            if meta.get("training_run_id"):
+                out[sym]["training_run_id"] = str(meta.get("training_run_id"))
+            if meta.get("training_manifest_path"):
+                out[sym]["training_manifest_path"] = str(meta.get("training_manifest_path"))
+            if isinstance(meta.get("training_evidence"), dict):
+                out[sym]["training_evidence"] = dict(meta.get("training_evidence") or {})
+            if meta.get("reasoning"):
+                out[sym]["reasoning"] = str(meta.get("reasoning") or "") or None
+            if isinstance(meta.get("held_reasoning_snapshot"), dict):
+                out[sym]["held_reasoning_snapshot"] = dict(meta.get("held_reasoning_snapshot") or {})
+            if meta.get("seat_action_mode"):
+                out[sym]["seat_action_mode"] = str(meta.get("seat_action_mode") or "") or None
+            if meta.get("seat_state_applied") is not None:
+                out[sym]["seat_state_applied"] = bool(meta.get("seat_state_applied"))
+            pos_row = meta.get("current_symbol_position") if isinstance(meta.get("current_symbol_position"), dict) else {}
+            if pos_row:
+                out[sym]["sellable_shares"] = float(pos_row.get("sellable_shares") or 0.0)
+                out[sym]["locked_shares_today"] = float(pos_row.get("locked_shares_today") or 0.0)
+                out[sym]["avg_cost"] = float(pos_row.get("avg_cost") or 0.0)
+                out[sym]["has_position"] = bool(pos_row.get("has_position"))
 
     for sym, meta in sell_preds:
         row = dict(meta)
@@ -1437,6 +1770,8 @@ def _build_trader_signals_from_stock_selection_snapshot(
             "seat_id": str(trader_type),
             "raw_strength": float(row.get("confidence") or 0.0),
             "selection_score": float(row.get("selection_score") or 0.0),
+            "selection_score_raw": float(row.get("selection_score_raw") or 0.0),
+            "effective_selection_score": float(row.get("effective_selection_score") or 0.0),
             "rank_reason": str(rank_reason),
             "signal_action": str(signal_action),
             "sellable_shares": float(pos_row.get("sellable_shares") or 0.0),
@@ -1446,6 +1781,56 @@ def _build_trader_signals_from_stock_selection_snapshot(
             "reasoning": str(row.get("reasoning") or "") or None,
             "trader_intended_target_position": float(row.get("trader_intended_target_position")) if row.get("trader_intended_target_position") is not None else None,
         }
+        if row.get("seat_action_mode"):
+            out[str(sym)]["seat_action_mode"] = str(row.get("seat_action_mode") or "") or None
+        if row.get("seat_state_applied") is not None:
+            out[str(sym)]["seat_state_applied"] = bool(row.get("seat_state_applied"))
+        if row.get("training_run_id"):
+            out[str(sym)]["training_run_id"] = str(row.get("training_run_id"))
+        if row.get("training_manifest_path"):
+            out[str(sym)]["training_manifest_path"] = str(row.get("training_manifest_path"))
+        if isinstance(row.get("training_evidence"), dict):
+            out[str(sym)]["training_evidence"] = dict(row.get("training_evidence") or {})
+        if isinstance(row.get("held_reasoning_snapshot"), dict):
+            out[str(sym)]["held_reasoning_snapshot"] = dict(row.get("held_reasoning_snapshot") or {})
+
+    for sym, meta in held_buy_preds:
+        row = dict(meta)
+        pos_row = row.get("current_symbol_position") if isinstance(row.get("current_symbol_position"), dict) else {}
+        out[str(sym)] = {
+            "target_position": float(max(0.0, float(row.get("target_position") or 0.0))),
+            "signal_strength": float(row.get("confidence") or 0.0),
+            "confidence": float(row.get("confidence") or 0.0),
+            "policy_entry_score": float(row.get("confidence") or 0.0),
+            "policy_entry_score_source": "learning_fields_ready_override",
+            "source_traders": [str(trader_type)],
+            "owner_trader": str(trader_type),
+            "seat_id": str(trader_type),
+            "raw_strength": float(row.get("confidence") or 0.0),
+            "selection_score": float(row.get("selection_score") or 0.0),
+            "selection_score_raw": float(row.get("selection_score_raw") or 0.0),
+            "effective_selection_score": float(row.get("effective_selection_score") or 0.0),
+            "rank_reason": f"owned_buy_signal(target_position={float(row.get('target_position') or 0.0):.4f})",
+            "signal_action": "buy",
+            "sellable_shares": float(pos_row.get("sellable_shares") or 0.0),
+            "locked_shares_today": float(pos_row.get("locked_shares_today") or 0.0),
+            "avg_cost": float(pos_row.get("avg_cost") or 0.0),
+            "has_position": bool(pos_row.get("has_position")),
+            "reasoning": str(row.get("reasoning") or "") or None,
+            "trader_intended_target_position": float(row.get("trader_intended_target_position")) if row.get("trader_intended_target_position") is not None else None,
+        }
+        if row.get("urgency") is not None:
+            out[str(sym)]["urgency"] = float(row.get("urgency"))
+        if row.get("training_run_id"):
+            out[str(sym)]["training_run_id"] = str(row.get("training_run_id"))
+        if row.get("training_manifest_path"):
+            out[str(sym)]["training_manifest_path"] = str(row.get("training_manifest_path"))
+        if isinstance(row.get("training_evidence"), dict):
+            out[str(sym)]["training_evidence"] = dict(row.get("training_evidence") or {})
+        if row.get("seat_action_mode"):
+            out[str(sym)]["seat_action_mode"] = str(row.get("seat_action_mode") or "") or None
+        if row.get("seat_state_applied") is not None:
+            out[str(sym)]["seat_state_applied"] = bool(row.get("seat_state_applied"))
         if isinstance(row.get("held_reasoning_snapshot"), dict):
             out[str(sym)]["held_reasoning_snapshot"] = dict(row.get("held_reasoning_snapshot") or {})
 
@@ -1460,18 +1845,31 @@ def _build_trader_signals_from_stock_selection_snapshot(
             or isinstance(meta.get("technical_feature_snapshot"), dict)
         )
         + sum(1 for _sym, meta in sell_preds if meta.get("trader_intended_target_position") is not None)
+        + sum(1 for _sym, meta in held_buy_preds if meta.get("trader_intended_target_position") is not None)
     )
     learned_tp_count = int(
         sum(1 for _sym, _strength, meta in top if meta.get("trader_intended_target_position") is not None)
         + sum(1 for _sym, meta in sell_preds if meta.get("trader_intended_target_position") is not None)
+        + sum(1 for _sym, meta in held_buy_preds if meta.get("trader_intended_target_position") is not None)
     )
-    urgency_count = int(sum(1 for _sym, _strength, meta in top if meta.get("urgency") is not None))
-    training_ref_count = int(sum(1 for _sym, _strength, meta in top if meta.get("training_run_id") or meta.get("training_manifest_path")))
+    urgency_count = int(
+        sum(1 for _sym, _strength, meta in top if meta.get("urgency") is not None)
+        + sum(1 for _sym, meta in held_buy_preds if meta.get("urgency") is not None)
+    )
+    training_ref_count = int(
+        sum(1 for _sym, _strength, meta in top if meta.get("training_run_id") or meta.get("training_manifest_path"))
+        + sum(1 for _sym, meta in sell_preds if meta.get("training_run_id") or meta.get("training_manifest_path"))
+        + sum(1 for _sym, meta in held_buy_preds if meta.get("training_run_id") or meta.get("training_manifest_path"))
+    )
     training_ready_count = int(
         sum(1 for _sym, _strength, meta in top if isinstance(meta.get("training_evidence"), dict) and bool(meta.get("training_evidence", {}).get("ready_for_learned_fields")))
+        + sum(1 for _sym, meta in sell_preds if isinstance(meta.get("training_evidence"), dict) and bool(meta.get("training_evidence", {}).get("ready_for_learned_fields")))
+        + sum(1 for _sym, meta in held_buy_preds if isinstance(meta.get("training_evidence"), dict) and bool(meta.get("training_evidence", {}).get("ready_for_learned_fields")))
     )
     shadow_symbol_count = int(
         sum(1 for _sym, _strength, meta in top if isinstance(meta.get("training_evidence"), dict) and bool(meta.get("training_evidence", {}).get("shadow_symbol_found")))
+        + sum(1 for _sym, meta in sell_preds if isinstance(meta.get("training_evidence"), dict) and bool(meta.get("training_evidence", {}).get("shadow_symbol_found")))
+        + sum(1 for _sym, meta in held_buy_preds if isinstance(meta.get("training_evidence"), dict) and bool(meta.get("training_evidence", {}).get("shadow_symbol_found")))
     )
     technical_feature_snapshot_count = int(
         sum(1 for _sym, _strength, meta in top if isinstance(meta.get("technical_feature_snapshot"), dict) and bool(meta.get("technical_feature_snapshot")))
@@ -1608,6 +2006,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
         "eval_count": int(len(eval_syms)),
         "data_loaded": int(data_loaded),
         "data_missing": int(data_missing),
+        "selection_score_normalization": dict(effective_score_diag),
         "position_budget": dict(alloc_diag),
         "seat_state_action_summary": {
             "action_counts": dict(action_counts),

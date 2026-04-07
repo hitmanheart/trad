@@ -50,9 +50,15 @@
   - offline_eval SSOT（`runtime_data/trading_plan_offline_eval_last.json`）
     - 必备字段：`run_id`、`generated_at`、`window_end`、`results: {<trader>__<h>: {...}}`
     - 证据链增强字段：`inputs.plan_diagnostics_window_end`（供 d1d2 证据链核验）
+    - scheduler 允许在生成 offline_eval 前，先对最近窗口做一次“只补缺计划文件”的最小补链：
+      - 只补 `reports/trader_plans/{day}/trading_plan_{default|stable|trend|opportunistic|explorer}.json`
+      - 前提是 `runtime_data/stock_selection_history/{day}_stock_selection_by_trader.json` 已存在
+      - 固定 `generate_if_missing` 语义，不覆盖已有历史计划
+      - 目的：避免把“计划导出漏跑”误判成 offline_eval/paper_feedback 的业务缺口
   - promotion_evidence SSOT（`runtime_data/promotion_evidence_last.json`）
     - 必备字段：`run_id`、`generated_at`、`recommendation.status/decision/reason`
     - 门禁输入：`inputs.raw_snapshot_coverage_audit`（来自 `runtime_data/raw_snapshot_coverage_last.json`）与 `inputs.paper_trading_feedback_gate`
+    - raw snapshot 当前尾端口径：若 `runtime_data/required_open_day_snapshot_gap_repair_last.json` 已与本次 `window_end` 对齐，则硬门禁优先读取其中的 `missing_required_end_day_keys`；`raw_snapshot_coverage_last.json::summary.missing_required_total` 继续保留给历史治理，不得把老历史缺口直接当成当前窗口阻断。
   - ack SSOT（`runtime_data/manual_review_ack.json`）
     - 仅记录“已审核/已知悉”，不得触发自动切换
     - item_id 稳定规则（必须与代码一致）：
@@ -83,6 +89,7 @@
   - 短期
     - SSOT 文件缺失/空文件被误当“成功”：必须保证 status 与落盘一致（已在数据下载链路修复同类问题，证据链路也应保持该纪律）。
     - item_id 口径漂移导致“无法 ack/误 ack”：必须通过 `manual_review_item_ids.py` 统一生成，并由测试覆盖。
+    - 默认计划订单若不尊重 `seat_state_snapshot.approved_buying_power`（人话：该席位今天被允许新增的买入力度），会导致计划建议看起来能买、执行层却报 `Insufficient cash`，进而把真钱能力判断做坏。
   - 长期
     - 证据字段演进没有契约文件护航：建议逐步把关键 SSOT schema 抽到 `share/contracts`，再做更强的契约测试与 import-linter 约束。
 

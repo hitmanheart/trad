@@ -30,6 +30,7 @@
 - **已收口归档入口**：
   - `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`：市场/板块环境输入主线收口归档，主要用于追溯边界、冻结项与历史来路。
   - `docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`：认知层极短归档入口，主要用于新人 / AI 固定阅读顺序与边界说明。
+  - `docs/archive/FIX_HUICE_1_ARCHIVE.md`：生产对齐回放外壳的设计来路与收口归档，主要用于追溯为什么没有把所有回测能力硬塞进同一个引擎。
 - **新增正式工具**：
   - 必须先登记到本文件，再视需要补充 `README.md` 或主题 howto。
 - **禁止事项**：
@@ -47,6 +48,19 @@
   - 应有对应 SSOT 文档或契约入口。
 
 - **交易/评估/治理**
+  - `tools/run_production_aligned_replay.py`
+    - 用途：生产对齐回放统一外壳；对指定历史区间先检查计划覆盖，必要时复用正式计划主链补齐缺口，再按正式 `offline_eval` 语义做最新窗口或周度重放
+    - 推荐容器：`scheduler_iofast`
+    - 结果：`runtime_data/production_aligned_replay_last.json`、`runtime_data/production_aligned_replay_history/`
+    - 关键边界：
+      - 默认不覆盖 `trading_plan_offline_eval_last.json`
+      - `historical_artifacts_only`：只认已有历史计划工件
+      - `rebuild_missing_artifacts`：只允许复用正式计划生成主链补缺口
+      - `rebuild_all_with_current_incumbents`：整段区间都用今天最新正式主链重建，但会写入独立回放目录，不覆盖真实历史计划证据
+      - 唯一运行态：`runtime_data/production_aligned_replay_runtime.json`
+      - 互斥锁：`runtime_data/locks/production_aligned_replay.lock`
+      - Web 入口：侧边栏 `生产对齐回放`
+    - 参考文档：`docs/howto/evaluation_entrypoints.md`
   - `tools/refresh_bayes_evidence_closure.py`
     - 用途：Bayes 证据维护最小闭环正式入口（replay_weekly -> weekly_progress -> calibration -> posterior -> mode_policy）
     - 推荐容器：`scheduler_iofast`
@@ -183,6 +197,9 @@
 
 - **代表工具**
   - `tools/create_backup_v2.py`
+  - `tools/backfill_trader_plans.py`
+    - 用途：用正式计划主链补齐缺失 trader plan 历史工件
+    - 关键边界：只补缺口，不覆盖既有历史计划
   - `tools/backfill_weekly_offline_eval_history.py`
   - `tools/replay_weekly_offline_eval_history.py`
   - `tools/replay_weekly_stock_selection_history.py`

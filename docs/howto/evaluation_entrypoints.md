@@ -29,6 +29,7 @@
   - **对外只有一个评估入口语义**：调用方只面向 `UnifiedTrainingEvaluator.evaluate(EvaluationRequest)` + 契约字段
   - **内部可多实现，但不允许多口径**：Backtest/SSOT/增强评估都必须回填到同一份 EvaluationResult 指标结构
   - **SSOT evaluator 不允许“默认假装可用”**：未注入就 fail-fast（当前实现已满足）
+  - Team Gate 长窗 `final_summary.json` 当前也应沿同一正式指标口径理解：除 `total_return / max_drawdown / trade_count` 外，自 `2026-04-07` 起还会补 `net_total_return_after_cost / sharpe_ratio / turnover / fees_total / slippage_cost_abs / avg_invested_ratio / avg_sum_target_position`；其中 `net_total_return_after_cost` 直接复用当前纸面回放成本模型下的费后收益，禁止另起一套“手工费后收益”算法。
 
 - 常见混淆（必须避免）
   - `share/contracts/unified_evaluator_schema.py::EvaluationConfig` **不是**对外业务契约（历史/示例 schema），不要在业务/证据模块中使用。
@@ -66,7 +67,8 @@
   - 除以下白名单外，新增任何 `RealDailyBacktestEngine/BacktestEngine` 的 direct 调用，视为脑裂风险：必须改走 `UnifiedTrainingEvaluator.evaluate(EvaluationRequest)` 或先更新本文档再实施。
 
 - 白名单列表（当前代码事实）
-  - （当前为空）本项目已完成主流程收敛：业务/证据侧不再允许 direct backtest import。
+  - 运行时代码白名单：
+    - `strategies/ai_traders/unified_training_evaluator.py`：统一评估路由器内部允许 direct import 执行内核，但对外仍必须维持 `UnifiedTrainingEvaluator.evaluate(EvaluationRequest)` 语义。
   - 测试代码（回归语义）：`tests/backtest/*`、`tests/e2e/test_unified_evaluation_pipeline.py`
 
 - 迁移方向（Target，先 A 后 B）
@@ -78,6 +80,72 @@
   - TradeGate 离线对照报告：已统一通过 `UnifiedTrainingEvaluator(BACKTEST)` 路由回测（不再 direct import `RealDailyBacktestEngine`）。
   - TradingPlan 离线评估/纸面交易/策略调参报告：已统一通过 `UnifiedTrainingEvaluator(BACKTEST)` 路由回测（不再 direct import `RealDailyBacktestEngine`）。
   - 选股周对比（deep backtest 证据）：已统一通过 `UnifiedTrainingEvaluator(BACKTEST)` 路由回测（不再 direct import `RealDailyBacktestEngine`）。
+
+- 静态门禁（必须记住）
+  - 测试：`tests/unit/test_no_new_direct_backtest_entrypoints.py`
+  - 人话：以后谁再偷偷在业务代码里 direct import `RealDailyBacktestEngine/BacktestEngine`，测试会直接拦下。
+
+## 0.5B 回测 / 回放工具地图（新增，防拿错工具）
+
+- **我们想做什么（目标）**
+  - 把“正式证据、生产对齐回放、周度重放、纸面回放、RL 训练环境”分清，避免新人把不同工具混成同一种能力。
+- **为什么要做（贴近炒股赚钱）**
+  - 如果把训练快验、历史计划回放、正式赚钱证据混着看，最容易把“研究里看起来强”误判成“真钱里更会赚钱”。
+- **做完如何判断有没有用（可执行验收）**
+  - 新人看到本节后，应能回答：
+    - 我要看正式赚钱证据，去哪里；
+    - 我要重放某段历史生产链，去哪里；
+    - 我要按周做长期治理回放，去哪里；
+    - 我要快看 RL 策略表现，去哪里。
+
+- **正式赚钱证据**
+  - 入口：`zservices/trading/trading_plan_offline_evaluation_service.py`
+  - 代表产物：`runtime_data/trading_plan_offline_eval_last.json`
+  - 适用场景：回答“当前计划相对基线是否更赚钱、是否值得晋级”
+
+- **生产对齐回放外壳**
+  - 入口：
+    - 服务：`zservices/trading/production_aligned_replay_service.py`
+    - CLI：`tools/run_production_aligned_replay.py`
+  - 适用场景：
+    - 指定历史区间，按生产交易日历检查计划覆盖；
+    - 必要时先用正式计划主链补齐缺失计划；
+    - 再复用正式 `offline_eval` 语义做最新窗口或周度重放。
+  - 关键边界：
+    - 默认不覆盖 `trading_plan_offline_eval_last.json`；
+    - 默认不伪造缺件；
+    - `rebuild_missing_artifacts` 也只允许复用正式计划生成主链补缺口。
+  - 固定模式说明（很重要）：
+    - `historical_artifacts_only`：只读取历史真实计划证据；如果区间内缺计划，直接报错，不偷偷补。
+    - `rebuild_missing_artifacts`：仍以历史计划为主，只对缺口日期用正式计划主链补齐。
+    - `rebuild_all_with_current_incumbents`：整段区间都用“今天最新正式主链”重建计划，再做回放；它会写入独立回放目录，不能覆盖 `reports/trader_plans/` 里的真实历史证据。
+  - 运行态 / 唯一进程：
+    - 运行态文件：`runtime_data/production_aligned_replay_runtime.json`
+    - 锁文件：`runtime_data/locks/production_aligned_replay.lock`
+    - 人话：以后判断“有没有人在跑、跑到哪了、还剩多少”，统一先看这两个，不要自己猜。
+  - Web 入口：
+    - 页面：`生产对齐回放`
+    - 人话：以后如果只是想选时间、发起后台回放、看 ETA 和历史记录，优先用这个页面，不必手敲命令。
+  - 推荐命令（安全默认口径）：
+    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_production_aligned_replay.py --start-date 2026-03-31 --end-date 2026-04-03 --trader-types default,stable,trend,opportunistic,explorer --replay-mode historical_artifacts_only --window-sampling latest_only --dry-run"`
+  - 推荐命令（用当前正式主链重建整段历史）：
+    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_production_aligned_replay.py --start-date 2026-03-01 --end-date 2026-03-31 --trader-types default,stable,trend,opportunistic,explorer --replay-mode rebuild_all_with_current_incumbents --window-sampling latest_only"`
+
+- **周度严格重放**
+  - 入口：`tools/replay_weekly_offline_eval_history.py`
+  - 适用场景：已有历史计划工件较完整时，按周生成 governed-safe 的 `offline_eval_history`
+  - 关键边界：它更适合长期证据积累，不替代“按历史日期重走正式计划主链”的生产对齐回放。
+
+- **纸面回放**
+  - 入口：`generate_paper_trading_last_report(...)`
+  - 代表产物：`runtime_data/paper_trading_last.json`
+  - 适用场景：观察近实时 / 近期窗口执行健康度与反馈
+  - 关键边界：不替代正式晋级证据
+
+- **RL 训练环境**
+  - 入口：`zservices/training/rl_training_runtime.py`
+  - 适用场景：训练、快速试验、策略归因
+  - 关键边界：不直接代表最终真实赚钱结论
 
 ## 0.6 新人固定入口索引（5 分钟版）
 

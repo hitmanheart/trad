@@ -23,6 +23,10 @@
   - MarketEnv 验证入口：`tools/diagnostics/build_market_env_validation.py`
   - SectorEnv 验证入口：`tools/diagnostics/build_sector_env_validation.py`
   - MarketEnv 根因诊断入口：`tools/diagnostics/build_market_env_rootcause_report.py`
+  - 生产对齐回放入口：`tools/run_production_aligned_replay.py`（先看 `docs/howto/evaluation_entrypoints.md` 中的 `0.5B 回测 / 回放工具地图`）
+    - 当前固定补充：正式回放现在要明确区分 3 类模式：`historical_artifacts_only`（只看历史原证据）、`rebuild_missing_artifacts`（只补缺口）、`rebuild_all_with_current_incumbents`（用今天最新正式主链重放整段历史，但写入独立回放目录，不覆盖真实历史计划证据）
+    - UI 入口：统一从 Web `生产对齐回放` 页面进入；运行态看 `runtime_data/production_aligned_replay_runtime.json`，历史结果看 `runtime_data/production_aligned_replay_history/`
+  - 回放方案归档：`docs/archive/FIX_HUICE_1_ARCHIVE.md`
   - RL 高预算统一外壳：`docs/howto/rl_high_budget_training.md`
   - RL `shadow reset` 显式诊断：`docs/howto/rl_self_bootstrap_shadow_reset.md`
   - LGBM 正式训练入口：`tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
@@ -639,6 +643,7 @@
 - 当前固定路线（不是临时偏好，是当前阶段共识）
   - 止损护栏优先，止盈后置；先把“别亏大钱”的底线做稳，再让 RL 逐步学会更好的仓位与分批节奏。
   - 交易员 RL 当前推荐语义：学习层输出 `trader_intended_target_position + urgency`，执行层只负责落地，护栏只做保命。
+  - 自 `2026-04-07` 起，第一阶段生产接管固定口径：当 learning-fields 证据已 ready 且当前 symbol 已有持仓时，计划主链优先按 `trader_intended_target_position` 决定 `held_add / held_reduce / held_exit` 的目标仓位；规则壳只负责在“证据不足 / 预算不允许 / 契约缺失”时兜底。人话：先让 RL 真正接管“手里这只票怎么调仓”，不要继续只做旁边的建议字段。
   - 训练/周期任务容器路由先看：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`。人话：以后先确认“这个任务会不会写正式数据”，再决定跑 `scheduler` 还是 `scheduler_iofast`，避免又拿错容器把收益证据跑偏。
   - 长跑统一走 `scheduler_iofast`，避免 9p I/O 慢和容器切换导致耗时口径不一致。
   - `scheduler_iofast` 的 `trad_data/unified` 必须保持只读快照；人话：它负责“稳定读冻结输入做长跑”，不负责写数据。所有数据刷新（如交易日历、行情、快照同步）统一走 `scheduler` / `snapshotter`，避免长跑过程中输入漂移、快照与宿主机脑裂、最终把赚钱证据跑偏。
@@ -721,6 +726,9 @@
   - Team Gate 长窗对照正式入口（不要再找旧脚本）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --sandbox-root temp/team_gate_apply_18m/18m_run1 --months 18 --end-date 2026-02-13 --update-every-trading-days 5 --warmup-trading-days 60 --full-research-reason '发布前需要一次正式长窗研究' --confirm-full-research"`
     - 人话：这条命令只负责把请求写进 `runtime_data/task_requests/inbox/`；正式 request 的统一消费者仍是常驻 `scheduler`（`DataUpdateScheduler`，人话：真正负责收件并排队执行任务的后台调度器），`scheduler_iofast` 只是推荐的长跑/长测/重 I/O 提交与执行环境。这样既能统一长窗赚钱证据链，也不会把“跑得快的容器”误写成“正式收件人”。
     - 验收：任务完成后看 `temp/team_gate_apply_18m/18m_run1/runtime_data/experiments/team_gate_apply_18m/final_summary.json`。
+    - 自 `2026-04-07` 起，`final_summary.json.results.off/apply` 会同时汇总：`net_total_return_after_cost / sharpe_ratio / max_drawdown / trade_count / turnover / fees_total / slippage_cost_abs / avg_invested_ratio / avg_sum_target_position`。人话：以后看 Team Gate，不只看赚了多少，还能直接看稳不稳、换手高不高、费用吃掉多少、平均真实仓位和计划平均仓位大概多高。
+    - 口径说明（避免误读）：`net_total_return_after_cost` 当前直接复用纸面回放的 `total_return`（即按当前回放成本模型跑出来的费后收益）；`avg_invested_ratio` 表示窗口内平均有多少资金真实投进市场；`avg_sum_target_position` 表示窗口内计划层平均想配多少总仓位。
+    - 自 `2026-04-07` 起，发布级 compare 型 `final_summary.json` 还会补：`results.summary_headline / results.decision / results.next_focus / results.compare_scorecard`。人话：以后不必自己拿一堆 delta 硬凑结论，报告会直接告诉你“apply 更好、但更贵”还是“off 更稳，别急着开”。
     - 模式：默认 `--mode full_research`；也支持 `--mode decision_fast` 与 `--mode summary_only`。
       - `full_research`（重研究）：现在必须按两档理解。
         - D0 / 能力复核型：重点回答“是否已经会分批加减仓、证据链是否完整”，通常按小时级到半天级理解；命中同一 sandbox 缓存时，常见可继续缩到几十分钟到数小时。

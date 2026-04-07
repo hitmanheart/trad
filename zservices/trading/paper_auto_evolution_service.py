@@ -31,6 +31,7 @@ ACTIVE_POLICY_PATH = ACTIVE_DIR / "trading_policy_config.json"
 STATE_LAST_PATH = ACTIVE_DIR / "paper_auto_evolution_last.json"
 RAW_SNAPSHOT_COVERAGE_LAST = RUNTIME_DIR / "raw_snapshot_coverage_last.json"
 PAPER_FEEDBACK_LAST = RUNTIME_DIR / "paper_trading_feedback_last.json"
+REQUIRED_OPEN_DAY_GAP_REPAIR_LAST = RUNTIME_DIR / "required_open_day_snapshot_gap_repair_last.json"
 
 CONFIG_PATH = Path("config/system/paper_auto_evolution_config.json")
 
@@ -64,6 +65,38 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     except Exception:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _norm_day_yyyymmdd(value: Any) -> str:
+    s = str(value or "").strip().replace("-", "")[:8]
+    return s if len(s) == 8 and s.isdigit() else ""
+
+
+def _read_required_open_day_gap_repair_gate(*, window_end: str | None) -> dict[str, Any]:
+    obj = _safe_read_json_dict(REQUIRED_OPEN_DAY_GAP_REPAIR_LAST)
+    target_day = _norm_day_yyyymmdd(window_end)
+    if not isinstance(obj, dict) or not obj:
+        return {
+            "status": "missing",
+            "path": str(REQUIRED_OPEN_DAY_GAP_REPAIR_LAST).replace("\\", "/"),
+            "window_end_day": target_day or None,
+            "window_end_matches": False,
+            "missing_required_end_day_keys": [],
+            "current_window_end_missing_required": None,
+        }
+    end_day = _norm_day_yyyymmdd(obj.get("end_day") or obj.get("end_date"))
+    keys = obj.get("missing_required_end_day_keys")
+    keys_out = [str(x) for x in keys if str(x).strip()] if isinstance(keys, list) else []
+    matches = bool(target_day and end_day and target_day == end_day)
+    return {
+        "status": str(obj.get("status") or "unknown"),
+        "path": str(REQUIRED_OPEN_DAY_GAP_REPAIR_LAST).replace("\\", "/"),
+        "window_end_day": target_day or None,
+        "repair_end_day": end_day or None,
+        "window_end_matches": bool(matches),
+        "missing_required_end_day_keys": list(keys_out),
+        "current_window_end_missing_required": bool(matches and keys_out),
+    }
 
 
 def _load_config() -> dict[str, Any]:
@@ -340,23 +373,21 @@ def maybe_apply_paper_auto_evolution(
         return out
 
     # 数据缺口硬门禁（paper-only）：若 raw snapshot 覆盖审计已存在且显示 required 缺口，
-    # 则跳过自动进化，避免在“数据不完整”时自我强化噪声。
+    # 则先记录事实；是否阻断需在拿到当前 window_end 后，结合 required_open_day gap repair
+    # 的“当前尾端是否仍缺”一起判定，避免被历史旧缺口永久误伤。
+    raw_snapshot_missing_required_total = 0
+    raw_snapshot_status = ""
     try:
         cov = _safe_read_json_dict(RAW_SNAPSHOT_COVERAGE_LAST)
         if isinstance(cov, dict) and cov:
             out["inputs"]["raw_snapshot_coverage_audit_path"] = str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/")
-            out["inputs"]["raw_snapshot_coverage_status"] = str(cov.get("status") or "")
+            raw_snapshot_status = str(cov.get("status") or "")
+            out["inputs"]["raw_snapshot_coverage_status"] = raw_snapshot_status
             summ = cov.get("summary") if isinstance(cov.get("summary"), dict) else {}
-            missing_required = int(summ.get("missing_required_total", 0) or 0)
-            out["inputs"]["raw_snapshot_coverage_missing_required_total"] = missing_required
-            if str(cov.get("status") or "") != "success":
+            raw_snapshot_missing_required_total = int(summ.get("missing_required_total", 0) or 0)
+            out["inputs"]["raw_snapshot_coverage_missing_required_total"] = raw_snapshot_missing_required_total
+            if raw_snapshot_status != "success":
                 out["decision"] = {"apply": False, "reason": "raw_snapshot_coverage_audit_not_success"}
-                out["status"] = "skipped"
-                if write:
-                    _atomic_write_json(state_p, out)
-                return out
-            if missing_required > 0:
-                out["decision"] = {"apply": False, "reason": f"raw_snapshot_coverage_missing_required:{missing_required}"}
                 out["status"] = "skipped"
                 if write:
                     _atomic_write_json(state_p, out)
@@ -448,6 +479,23 @@ def maybe_apply_paper_auto_evolution(
 
     window_end = str(report.get("window_end") or "").strip()
     out["window_end"] = window_end
+    required_gap_gate = _read_required_open_day_gap_repair_gate(window_end=window_end)
+    out["inputs"]["required_open_day_gap_repair"] = dict(required_gap_gate)
+
+    if bool(required_gap_gate.get("window_end_matches")):
+        if bool(required_gap_gate.get("current_window_end_missing_required")):
+            keys = list(required_gap_gate.get("missing_required_end_day_keys") or [])
+            out["decision"] = {"apply": False, "reason": f"raw_snapshot_coverage_end_day_missing:{','.join(keys)}"}
+            out["status"] = "skipped"
+            if write:
+                _atomic_write_json(state_p, out)
+            return out
+    elif raw_snapshot_status == "success" and int(raw_snapshot_missing_required_total or 0) > 0:
+        out["decision"] = {"apply": False, "reason": f"raw_snapshot_coverage_missing_required:{int(raw_snapshot_missing_required_total)}"}
+        out["status"] = "skipped"
+        if write:
+            _atomic_write_json(state_p, out)
+        return out
 
     if str(report.get("status") or "").strip().lower() != "ok":
         out["status"] = "skipped"

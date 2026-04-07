@@ -23,6 +23,83 @@ logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from ..scheduler_config import DataUpdateSchedulerConfig
 
+
+def _maybe_backfill_recent_trader_plans_for_offline_eval(
+    *,
+    task: DataUpdateTask,
+    precheck: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """在离线评估前，只补最近窗口里“已有选股快照但缺 trader plan”的缺口。"""
+    diag: dict[str, Any] = {
+        "enabled": False,
+        "ran": False,
+        "reason": "",
+        "facts_only": True,
+    }
+    metadata = task.metadata if isinstance(task.metadata, dict) else {}
+    enabled = bool(metadata.get("auto_backfill_missing_trader_plans", True))
+    diag["enabled"] = bool(enabled)
+    if not enabled:
+        diag["reason"] = "disabled"
+        return diag
+
+    window_end = str(((precheck or {}).get("latest_plan_window_end") or "")).strip()
+    if not window_end:
+        diag["reason"] = "missing_window_end"
+        return diag
+
+    try:
+        from zservices.trading.trading_plan_backfill_service import (
+            DEFAULT_BACKFILL_TRADER_TYPES,
+            backfill_missing_trader_plans,
+        )
+
+        raw_traders = metadata.get("plan_backfill_trader_types")
+        trader_types = [
+            str(item).strip()
+            for item in (raw_traders if isinstance(raw_traders, list) else list(DEFAULT_BACKFILL_TRADER_TYPES))
+            if str(item).strip()
+        ]
+        horizon_trading_days = int(metadata.get("plan_backfill_horizon_trading_days", 60) or 60)
+        plan_root = str(metadata.get("plan_root") or "reports/trader_plans")
+        snapshot_root = str(metadata.get("snapshot_root") or "runtime_data/stock_selection_history")
+        result = backfill_missing_trader_plans(
+            plan_root=plan_root,
+            snapshot_root=snapshot_root,
+            end_date=window_end,
+            horizon_trading_days=horizon_trading_days,
+            trader_types=trader_types,
+            dry_run=False,
+        )
+        diag.update(
+            {
+                "ran": True,
+                "reason": "ok",
+                "plan_root": plan_root.replace("\\", "/"),
+                "snapshot_root": snapshot_root.replace("\\", "/"),
+                "window_end": window_end,
+                "horizon_trading_days": int(horizon_trading_days),
+                "trader_types": list(trader_types),
+                "considered_days": int(result.considered_days),
+                "days_with_missing_snapshot": int(result.days_with_missing_snapshot),
+                "missing_files_total": int(result.missing_files_total),
+                "missing_files_by_trader": dict(result.missing_files_by_trader),
+                "files_written": int(result.files_written),
+                "errors": int(result.errors),
+            }
+        )
+        return diag
+    except Exception as exc:
+        diag.update(
+            {
+                "ran": True,
+                "reason": f"error:{exc}",
+                "error": str(exc),
+            }
+        )
+        return diag
+
+
 def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str) -> bool:
     """TradingPlan 离线评估证据任务（周末定时跑；不改变交易行为）。
 
@@ -149,6 +226,11 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 precheck.get("last_offline_eval_window_end"),
             )
             return True
+
+        task.metadata["trader_plan_auto_backfill"] = _maybe_backfill_recent_trader_plans_for_offline_eval(
+            task=task,
+            precheck=precheck if isinstance(precheck, dict) else {},
+        )
 
         report = generate_trading_plan_offline_evaluation_report(
             horizons=[int(x) for x in horizons],

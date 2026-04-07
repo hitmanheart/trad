@@ -11,6 +11,90 @@ from __future__ import annotations
 from typing import Any
 
 
+def _safe_float(value: Any) -> float | None:
+    try:
+        if value is None:
+            return None
+        return float(value)
+    except Exception:
+        return None
+
+
+def _build_seat_budget_state(
+    seat_state_snapshot: dict[str, Any] | None,
+) -> tuple[dict[str, float], dict[str, str], dict[str, str], dict[str, Any]]:
+    snapshot = seat_state_snapshot if isinstance(seat_state_snapshot, dict) else {}
+    raw_seats = snapshot.get("seats") if isinstance(snapshot.get("seats"), dict) else {}
+    budgets: dict[str, float] = {}
+    sources: dict[str, str] = {}
+    owner_alias: dict[str, str] = {}
+    diag: dict[str, Any] = {}
+
+    for seat_id_raw, row_raw in raw_seats.items():
+        seat_id = str(seat_id_raw or "").strip()
+        row = row_raw if isinstance(row_raw, dict) else {}
+        if not seat_id:
+            continue
+        owner_trader = str(row.get("owner_trader") or "").strip()
+        status = str(row.get("status") or "missing").strip().lower()
+        approved = _safe_float(row.get("approved_buying_power"))
+        deployable = _safe_float(row.get("deployable_cash"))
+        reserved = _safe_float(row.get("reserved_cash"))
+
+        if owner_trader:
+            owner_alias[owner_trader] = seat_id
+
+        if status and status != "active":
+            budget = 0.0
+            source = "inactive_seat"
+        else:
+            candidates = [value for value in (approved, deployable) if value is not None and value >= 0.0]
+            if not candidates:
+                budget = 0.0
+                source = "missing_budget"
+            elif len(candidates) >= 2:
+                budget = float(min(candidates))
+                source = "min(approved_buying_power,deployable_cash)"
+            elif approved is not None and approved >= 0.0:
+                budget = float(approved)
+                source = "approved_buying_power"
+            else:
+                budget = float(deployable or 0.0)
+                source = "deployable_cash"
+
+        budgets[seat_id] = float(max(0.0, budget))
+        sources[seat_id] = str(source)
+        diag[seat_id] = {
+            "owner_trader": owner_trader or None,
+            "status": status or "missing",
+            "initial_budget": float(max(0.0, budget)),
+            "source": str(source),
+            "approved_buying_power": approved,
+            "deployable_cash": deployable,
+            "reserved_cash": reserved,
+        }
+
+    return budgets, sources, owner_alias, diag
+
+
+def _resolve_signal_seat_id(
+    *,
+    signal_meta: dict[str, Any] | None,
+    seat_budget_remaining: dict[str, float],
+    seat_owner_alias: dict[str, str],
+) -> str | None:
+    meta = signal_meta if isinstance(signal_meta, dict) else {}
+    direct = str(meta.get("seat_id") or "").strip()
+    if direct and direct in seat_budget_remaining:
+        return direct
+    owner_trader = str(meta.get("owner_trader") or "").strip()
+    if owner_trader and owner_trader in seat_budget_remaining:
+        return owner_trader
+    if owner_trader and owner_trader in seat_owner_alias:
+        return str(seat_owner_alias.get(owner_trader) or "") or None
+    return None
+
+
 def _build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
     """Build a stable, facts-only summary for executable order conversion diagnostics.
 
@@ -100,6 +184,7 @@ def _build_executable_orders_from_signals(
     portfolio: dict[str, Any],
     shares_by_symbol: dict[str, float],
     signals: dict[str, dict[str, Any]],
+    seat_state_snapshot: dict[str, Any] | None = None,
     risk_hard_limits: dict[str, Any] | None = None,
     enable_rebalance: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -542,6 +627,24 @@ def _build_executable_orders_from_signals(
     diag.setdefault("buy_qty_adjusted_count", 0)
     diag.setdefault("buy_qty_blocked_count", 0)
     diag.setdefault("buy_qty_adjusted_preview", [])
+    diag.setdefault("seat_budget_buy_qty_adjusted_count", 0)
+    diag.setdefault("seat_budget_buy_qty_blocked_count", 0)
+    diag.setdefault("seat_budget_buy_qty_adjusted_preview", [])
+    seat_budget_remaining, seat_budget_sources, seat_owner_alias, seat_budget_diag = _build_seat_budget_state(
+        seat_state_snapshot
+    )
+    if seat_budget_diag:
+        diag["seat_budget_guard"] = {
+            "enabled": True,
+            "seats": dict(seat_budget_diag),
+            "facts_only": True,
+        }
+    else:
+        diag["seat_budget_guard"] = {
+            "enabled": False,
+            "reason": "missing_seat_state_snapshot",
+            "facts_only": True,
+        }
 
     for sig in sorted_signals:
         req = converter._create_order_request_for_signal(  # noqa: SLF001
@@ -565,6 +668,12 @@ def _build_executable_orders_from_signals(
             side = getattr(req, "side", None)
             side_v = getattr(side, "value", None) or str(side)
             side_s = "buy" if str(side_v).lower() in {"buy", "order_side.buy"} else "sell"
+            signal_meta = (signals_for_orders.get(sym) or {}) if isinstance(signals_for_orders, dict) else {}
+            signal_seat_id = _resolve_signal_seat_id(
+                signal_meta=signal_meta,
+                seat_budget_remaining=seat_budget_remaining,
+                seat_owner_alias=seat_owner_alias,
+            )
 
             if side_s == "buy":
                 # Make quantity cash-feasible under (price + transaction_cost_rate).
@@ -575,6 +684,13 @@ def _build_executable_orders_from_signals(
                 except Exception:
                     cash_now = 0.0
                 max_cash = float(cash_now) * 0.99
+                seat_budget_cash_cap: float | None = None
+                if signal_seat_id and signal_seat_id in seat_budget_remaining:
+                    seat_budget_cash_cap = float(max(0.0, float(seat_budget_remaining.get(signal_seat_id) or 0.0)))
+                    max_cash = float(min(max_cash, seat_budget_cash_cap))
+                seat_budget_binding = bool(
+                    seat_budget_cash_cap is not None and seat_budget_cash_cap + 1e-9 < float(cash_now) * 0.99
+                )
                 denom = float(price) * (1.0 + float(cost_rate))
                 if denom > 0.0 and max_cash > 0.0:
                     max_qty = int(max_cash / denom)
@@ -584,6 +700,10 @@ def _build_executable_orders_from_signals(
 
                 if max_qty <= 0:
                     diag["buy_qty_blocked_count"] = int(diag.get("buy_qty_blocked_count") or 0) + 1
+                    if signal_seat_id and seat_budget_binding:
+                        diag["seat_budget_buy_qty_blocked_count"] = int(
+                            diag.get("seat_budget_buy_qty_blocked_count") or 0
+                        ) + 1
                     continue
 
                 if max_qty < int(qty):
@@ -605,6 +725,24 @@ def _build_executable_orders_from_signals(
                                 "cash_before": float(cash_now),
                             }
                         )
+                    if signal_seat_id and seat_budget_binding:
+                        diag["seat_budget_buy_qty_adjusted_count"] = int(
+                            diag.get("seat_budget_buy_qty_adjusted_count") or 0
+                        ) + 1
+                        seat_prev = diag.get("seat_budget_buy_qty_adjusted_preview")
+                        if isinstance(seat_prev, list) and len(seat_prev) < 10:
+                            seat_prev.append(
+                                {
+                                    "symbol": str(sym),
+                                    "seat_id": str(signal_seat_id),
+                                    "budget_source": str(seat_budget_sources.get(signal_seat_id) or "unknown"),
+                                    "qty_before": int(orig_qty),
+                                    "qty_after": int(max_qty),
+                                    "seat_budget_remaining_before": float(
+                                        seat_budget_remaining.get(signal_seat_id) or 0.0
+                                    ),
+                                }
+                            )
 
                 # Re-check minimum trade value after adjustment.
                 try:
@@ -638,6 +776,11 @@ def _build_executable_orders_from_signals(
                 tags={"planning": True},
             )
             pt.update_on_fill(trade)
+            if signal_seat_id and signal_seat_id in seat_budget_remaining:
+                net_cash_flow = float(value) + float(fee) if side_s == "buy" else -float(value) + float(fee)
+                seat_budget_remaining[signal_seat_id] = float(
+                    max(0.0, float(seat_budget_remaining.get(signal_seat_id) or 0.0) - net_cash_flow)
+                )
         except Exception:
             continue
 
@@ -709,6 +852,10 @@ def _build_executable_orders_from_signals(
         diag["net_cash_flow_estimate"] = float(sell_value_total - buy_value_total - tc_total)
     except Exception:
         pass
+    if seat_budget_diag:
+        diag["seat_budget_guard"]["remaining_by_seat"] = {
+            str(seat_id): float(remaining) for seat_id, remaining in seat_budget_remaining.items()
+        }
 
     diag["status"] = "success"
     diag["order_count"] = int(len(orders))

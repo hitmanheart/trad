@@ -1,0 +1,908 @@
+"""
+文件路径：zservices/trading/production_aligned_replay_service.py
+文件名：production_aligned_replay_service.py
+文件职责：
+- 提供“生产对齐回放外壳”的稳定服务入口；
+- 明确区分“历史证据回放 / 补缺口回放 / 用当前正式主链重建整段历史”三种语义；
+- 维护回放运行态、唯一进程锁与低风险 resume，方便 UI / CLI / 新人统一查看。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+import uuid
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from zinfra.utils.process_lock import try_acquire_process_lock
+from zservices.trading.calendar_service import get_calendar_service
+from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
+from zservices.trading.trading_plan_backfill_service import (
+    DEFAULT_BACKFILL_TRADER_TYPES,
+    backfill_missing_trader_plans,
+    plan_path_for,
+    snapshot_path_for,
+)
+from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
+from zservices.trading.trading_plan_offline_evaluation_service import (
+    generate_trading_plan_offline_evaluation_report,
+)
+
+RUNTIME_DIR = Path("runtime_data")
+OUT_LAST = RUNTIME_DIR / "production_aligned_replay_last.json"
+OUT_HIST_DIR = RUNTIME_DIR / "production_aligned_replay_history"
+RUNTIME_STATUS_PATH = RUNTIME_DIR / "production_aligned_replay_runtime.json"
+LOCK_PATH = RUNTIME_DIR / "locks" / "production_aligned_replay.lock"
+GENERATED_PLAN_ROOT = RUNTIME_DIR / "production_aligned_replay_generated_plans"
+RL_INCIDENCE_REGISTRY_PATH = RUNTIME_DIR / "trader_rl_incumbent_registry.json"
+
+SUPPORTED_REPLAY_MODES = {
+    "historical_artifacts_only",
+    "rebuild_missing_artifacts",
+    "rebuild_all_with_current_incumbents",
+}
+SUPPORTED_WINDOW_SAMPLING = {"latest_only", "weekly"}
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    try:
+        if not path.exists():
+            return {}
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else {}
+    except Exception:
+        return {}
+
+
+def _normalize_trader_types(trader_types: list[str] | None) -> list[str]:
+    normalized = [
+        str(item).strip()
+        for item in (trader_types or list(DEFAULT_BACKFILL_TRADER_TYPES))
+        if str(item).strip()
+    ]
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for item in normalized:
+        if item in seen:
+            continue
+        seen.add(item)
+        deduped.append(item)
+    return deduped
+
+
+def _normalize_horizons(horizons: list[int] | None) -> list[int]:
+    raw = horizons or [5, 20, 60]
+    out: list[int] = []
+    seen: set[int] = set()
+    for item in raw:
+        try:
+            value = int(item)
+        except Exception:
+            continue
+        if value <= 0 or value in seen:
+            continue
+        seen.add(value)
+        out.append(value)
+    return sorted(out) or [5, 20, 60]
+
+
+def _load_trading_days(*, start_date: str, end_date: str) -> list[str]:
+    result = get_calendar_service().get_trading_days(start_date=start_date, end_date=end_date)
+    days = [str(item).strip() for item in (result.trading_days or []) if str(item).strip()]
+    if not days:
+        raise RuntimeError(
+            f"calendar_empty:{start_date}->{end_date}:{getattr(result, 'error_message', None) or 'unknown'}"
+        )
+    return days
+
+
+def _pick_weekly_window_ends(days: list[str]) -> list[str]:
+    by_week: dict[tuple[int, int], list[str]] = {}
+    for day_str in days:
+        day = date.fromisoformat(str(day_str))
+        iso = day.isocalendar()
+        by_week.setdefault((int(iso.year), int(iso.week)), []).append(day_str)
+    return [sorted(items)[-1] for _key, items in sorted(by_week.items(), key=lambda row: row[0])]
+
+
+def _plan_exists_for_all_traders(*, plan_root: Path, as_of: str, trader_types: list[str]) -> bool:
+    day = date.fromisoformat(str(as_of))
+    for trader_type in trader_types:
+        if not plan_path_for(plan_root=plan_root, as_of=day, trader_type=str(trader_type)).exists():
+            return False
+    return True
+
+
+def _inspect_plan_coverage(*, plan_root: Path, trading_days: list[str], trader_types: list[str]) -> dict[str, Any]:
+    per_trader: dict[str, Any] = {}
+    missing_days_union: set[str] = set()
+    total_expected = int(len(trading_days))
+    for trader_type in trader_types:
+        missing_days: list[str] = []
+        for day_str in trading_days:
+            path = plan_path_for(
+                plan_root=plan_root,
+                as_of=date.fromisoformat(str(day_str)),
+                trader_type=str(trader_type),
+            )
+            if not path.exists():
+                missing_days.append(day_str)
+                missing_days_union.add(day_str)
+        present = max(0, total_expected - len(missing_days))
+        per_trader[str(trader_type)] = {
+            "expected_days": total_expected,
+            "present_days": int(present),
+            "missing_days_count": int(len(missing_days)),
+            "coverage_ratio": float(present / total_expected) if total_expected > 0 else 0.0,
+            "missing_days_sample": list(missing_days[:10]),
+        }
+    complete_days = [
+        day
+        for day in trading_days
+        if _plan_exists_for_all_traders(plan_root=plan_root, as_of=day, trader_types=trader_types)
+    ]
+    return {
+        "plan_root": str(plan_root).replace("\\", "/"),
+        "trading_days_expected": int(total_expected),
+        "trading_days_complete_for_all_traders": int(len(complete_days)),
+        "complete_days_sample": list(complete_days[:10]),
+        "missing_days_union_count": int(len(missing_days_union)),
+        "missing_days_union_sample": sorted(missing_days_union)[:10],
+        "per_trader": per_trader,
+        "facts_only": True,
+    }
+
+
+def _summarize_backfill_result(*, result: Any, replay_mode: str, dry_run: bool) -> dict[str, Any]:
+    if result is None:
+        return {
+            "status": "skipped",
+            "replay_mode": replay_mode,
+            "dry_run": bool(dry_run),
+            "facts_only": True,
+        }
+    return {
+        "status": "ok",
+        "replay_mode": replay_mode,
+        "dry_run": bool(dry_run),
+        "considered_days": int(getattr(result, "considered_days", 0) or 0),
+        "days_with_missing_snapshot": int(getattr(result, "days_with_missing_snapshot", 0) or 0),
+        "missing_files_total": int(getattr(result, "missing_files_total", 0) or 0),
+        "missing_files_by_trader": dict(getattr(result, "missing_files_by_trader", {}) or {}),
+        "files_written": int(getattr(result, "files_written", 0) or 0),
+        "errors": int(getattr(result, "errors", 0) or 0),
+        "facts_only": True,
+    }
+
+
+def _refresh_derived_reports() -> dict[str, Any]:
+    out: dict[str, Any] = {"facts_only": True}
+    try:
+        from zservices.preflight.weekly_evidence_progress_service import (
+            OUT_LAST as WEEKLY_PROGRESS_LAST,
+            generate_weekly_evidence_progress_report,
+        )
+
+        progress = generate_weekly_evidence_progress_report(write=True)
+        out["weekly_evidence_progress"] = {
+            "status": str(progress.get("status") or "ok"),
+            "path": str(WEEKLY_PROGRESS_LAST).replace("\\", "/"),
+        }
+    except Exception as exc:
+        out["weekly_evidence_progress"] = {"status": "error", "error": str(exc)}
+
+    try:
+        from zservices.trading.promotion_evidence_service import (
+            OUT_LAST as PROMOTION_LAST,
+            generate_promotion_evidence_report,
+        )
+
+        promo = generate_promotion_evidence_report(write=True)
+        out["promotion_evidence"] = {
+            "status": str(promo.get("status") or "ok"),
+            "path": str(PROMOTION_LAST).replace("\\", "/"),
+        }
+    except Exception as exc:
+        out["promotion_evidence"] = {"status": "error", "error": str(exc)}
+
+    try:
+        from zservices.preflight.weekly_governance_review_service import (
+            OUT_LAST as WEEKLY_REVIEW_LAST,
+            generate_weekly_governance_review_report,
+        )
+
+        review = generate_weekly_governance_review_report(write=True)
+        out["weekly_governance_review"] = {
+            "status": str(review.get("status") or "ok"),
+            "path": str(WEEKLY_REVIEW_LAST).replace("\\", "/"),
+        }
+    except Exception as exc:
+        out["weekly_governance_review"] = {"status": "error", "error": str(exc)}
+    return out
+
+
+def _build_stock_selector_snapshot() -> dict[str, Any]:
+    registry = get_stock_selector_config_registry(bootstrap=True)
+    current = registry.get_current("global") or {}
+    config = current.get("config") if isinstance(current.get("config"), dict) else {}
+    metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    model_paths = (
+        dict(config.get("lgbm_ranker_model_paths") or {})
+        if isinstance(config.get("lgbm_ranker_model_paths"), dict)
+        else {}
+    )
+    existing_model_paths: dict[str, str] = {}
+    missing_model_paths: dict[str, str] = {}
+    for trader_type, raw_path in model_paths.items():
+        path_str = str(raw_path or "").strip()
+        if not path_str:
+            continue
+        path = Path(path_str)
+        if path.exists():
+            existing_model_paths[str(trader_type)] = str(path.as_posix())
+        else:
+            missing_model_paths[str(trader_type)] = str(path.as_posix())
+    manifest_path = Path(str(metadata.get("manifest_path") or "").strip()) if str(metadata.get("manifest_path") or "").strip() else None
+    manifest_exists = bool(manifest_path is not None and manifest_path.exists())
+    return {
+        "status": "ok" if existing_model_paths and not missing_model_paths else "error",
+        "version_id": str(current.get("version_id") or ""),
+        "selector_engine": str(metadata.get("selector_engine") or ""),
+        "manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
+        "manifest_exists": bool(manifest_exists),
+        "design_version": str(metadata.get("design_version") or ""),
+        "feature_set_version": str(metadata.get("feature_set_version") or ""),
+        "training_profile_id": str(metadata.get("training_profile_id") or ""),
+        "model_paths": existing_model_paths,
+        "missing_model_paths": missing_model_paths,
+        "facts_only": True,
+    }
+
+
+def _build_rl_incumbents_snapshot(*, trader_types: list[str]) -> dict[str, Any]:
+    payload = _read_json_dict(RL_INCIDENCE_REGISTRY_PATH)
+    incumbents = payload.get("incumbents") if isinstance(payload.get("incumbents"), dict) else {}
+    requested = [item for item in trader_types if str(item) != "default"]
+    by_trader: dict[str, Any] = {}
+    missing_traders: list[str] = []
+    for trader_type in requested:
+        node = incumbents.get(str(trader_type)) if isinstance(incumbents.get(str(trader_type)), dict) else {}
+        artifact_id = str(node.get("artifact_id") or "").strip()
+        manifest_path_str = str(node.get("manifest_path") or "").strip()
+        manifest_path = Path(manifest_path_str) if manifest_path_str else None
+        manifest_exists = bool(manifest_path is not None and manifest_path.exists())
+        status = "ok" if artifact_id and manifest_exists else "missing"
+        if status != "ok":
+            missing_traders.append(str(trader_type))
+        by_trader[str(trader_type)] = {
+            "status": status,
+            "artifact_id": artifact_id,
+            "manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
+            "manifest_exists": bool(manifest_exists),
+            "updated_at_utc": str(node.get("updated_at_utc") or ""),
+            "as_of_date": str(node.get("as_of_date") or ""),
+            "facts_only": True,
+        }
+    return {
+        "status": "ok" if not missing_traders else "error",
+        "registry_path": str(RL_INCIDENCE_REGISTRY_PATH.as_posix()),
+        "updated_at_utc": str(payload.get("updated_at_utc") or ""),
+        "missing_traders": missing_traders,
+        "by_trader": by_trader,
+        "facts_only": True,
+    }
+
+
+def _build_current_incumbents_snapshot(*, trader_types: list[str]) -> dict[str, Any]:
+    return {
+        "generated_at": _utc_now_iso(),
+        "stock_selector": _build_stock_selector_snapshot(),
+        "rl_incumbents": _build_rl_incumbents_snapshot(trader_types=trader_types),
+        "facts_only": True,
+    }
+
+
+def _validate_current_incumbents(snapshot: dict[str, Any]) -> list[str]:
+    issues: list[str] = []
+    stock_selector = snapshot.get("stock_selector") if isinstance(snapshot.get("stock_selector"), dict) else {}
+    rl_incumbents = snapshot.get("rl_incumbents") if isinstance(snapshot.get("rl_incumbents"), dict) else {}
+    if str(stock_selector.get("status") or "") != "ok":
+        if not stock_selector.get("model_paths"):
+            issues.append("stock_selector_current_model_paths_missing")
+        if stock_selector.get("missing_model_paths"):
+            issues.append("stock_selector_current_model_paths_broken")
+        if str(stock_selector.get("manifest_path") or "").strip() and not bool(stock_selector.get("manifest_exists")):
+            issues.append("stock_selector_manifest_missing")
+    if str(rl_incumbents.get("status") or "") != "ok":
+        for trader_type in list(rl_incumbents.get("missing_traders") or []):
+            issues.append(f"rl_incumbent_missing:{str(trader_type)}")
+    return issues
+
+
+def _build_request_fingerprint(
+    *,
+    request_payload: dict[str, Any],
+    current_incumbents_snapshot: dict[str, Any] | None,
+) -> str:
+    compact_request = {
+        "start_date": str(request_payload.get("start_date") or ""),
+        "end_date": str(request_payload.get("end_date") or ""),
+        "trader_types": list(request_payload.get("trader_types") or []),
+        "horizons": list(request_payload.get("horizons") or []),
+        "replay_mode": str(request_payload.get("replay_mode") or ""),
+        "window_sampling": str(request_payload.get("window_sampling") or ""),
+        "plan_root": str(request_payload.get("plan_root") or ""),
+        "snapshot_root": str(request_payload.get("snapshot_root") or ""),
+        "generated_plan_root_base": str(request_payload.get("generated_plan_root_base") or ""),
+    }
+    incumbents_digest = None
+    if isinstance(current_incumbents_snapshot, dict) and current_incumbents_snapshot:
+        selector = current_incumbents_snapshot.get("stock_selector") if isinstance(current_incumbents_snapshot.get("stock_selector"), dict) else {}
+        rl = current_incumbents_snapshot.get("rl_incumbents") if isinstance(current_incumbents_snapshot.get("rl_incumbents"), dict) else {}
+        incumbents_digest = {
+            "selector": {
+                "version_id": str(selector.get("version_id") or ""),
+                "manifest_path": str(selector.get("manifest_path") or ""),
+            },
+            "rl": {
+                trader_type: {
+                    "artifact_id": str((row or {}).get("artifact_id") or ""),
+                    "manifest_path": str((row or {}).get("manifest_path") or ""),
+                }
+                for trader_type, row in sorted((rl.get("by_trader") or {}).items())
+                if isinstance(row, dict)
+            },
+        }
+    body = {"request": compact_request, "incumbents": incumbents_digest}
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def _build_plan_inputs_for_snapshot(snapshot_path: Path, trader_types: list[str]) -> dict[str, Any]:
+    payload = {
+        "candidate_pool": {
+            "stock_selection_snapshot_paths": {
+                "runtime_history": str(snapshot_path).replace("\\", "/"),
+            }
+        }
+    }
+    return {str(trader_type): dict(payload) for trader_type in trader_types}
+
+
+def _estimate_eta_seconds(*, started_monotonic: float, completed: int, total: int) -> int | None:
+    if total <= 0 or completed <= 0 or completed >= total:
+        return None
+    elapsed = max(0.0, float(time.monotonic() - started_monotonic))
+    rate = elapsed / float(completed)
+    return int(max(0.0, rate * float(total - completed)))
+
+
+def _write_runtime_state(payload: dict[str, Any]) -> None:
+    _safe_write_json(RUNTIME_STATUS_PATH, payload)
+
+
+def _load_resume_items(*, request_fingerprint: str) -> dict[str, dict[str, Any]]:
+    if not OUT_HIST_DIR.exists():
+        return {}
+    matched_files = sorted(OUT_HIST_DIR.glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
+    for path in matched_files:
+        payload = _read_json_dict(path)
+        if str(payload.get("request_fingerprint") or "") != str(request_fingerprint):
+            continue
+        replay = payload.get("results", {}).get("offline_eval_replay")
+        if not isinstance(replay, dict):
+            continue
+        items = replay.get("items")
+        if not isinstance(items, list):
+            continue
+        out: dict[str, dict[str, Any]] = {}
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            window_end = str(item.get("window_end") or "").strip()
+            if not window_end:
+                continue
+            status = str(item.get("status") or "").lower().strip()
+            if status == "error":
+                continue
+            out[window_end] = dict(item)
+        if out:
+            return out
+    return {}
+
+
+def _rebuild_all_plans_with_current_incumbents(
+    *,
+    plan_root: Path,
+    snapshot_root: Path,
+    trading_days: list[str],
+    trader_types: list[str],
+    use_resume: bool,
+    started_monotonic: float,
+    runtime_state: dict[str, Any],
+) -> dict[str, Any]:
+    files_written = 0
+    days_with_missing_snapshot = 0
+    errors = 0
+    skipped_complete_days = 0
+    generated_days = 0
+    missing_files_by_trader: dict[str, int] = {str(trader): 0 for trader in trader_types}
+
+    total_days = int(len(trading_days))
+    for index, trading_day in enumerate(trading_days, start=1):
+        day = date.fromisoformat(str(trading_day))
+        day_dir = plan_root / day.isoformat()
+        day_dir.mkdir(parents=True, exist_ok=True)
+
+        if use_resume and _plan_exists_for_all_traders(plan_root=plan_root, as_of=trading_day, trader_types=trader_types):
+            skipped_complete_days += 1
+            runtime_state["phase"] = "rebuild_all_with_current_incumbents"
+            runtime_state["progress"] = {
+                "completed_days": int(index),
+                "total_days": total_days,
+                "current_day": str(trading_day),
+                "generated_days": int(generated_days),
+                "skipped_complete_days": int(skipped_complete_days),
+                "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_days),
+            }
+            _write_runtime_state(runtime_state)
+            continue
+
+        snapshot_path = snapshot_path_for(snapshot_root=snapshot_root, as_of=day)
+        if not snapshot_path.exists():
+            days_with_missing_snapshot += 1
+            for trader_type in trader_types:
+                missing_files_by_trader[str(trader_type)] = int(missing_files_by_trader.get(str(trader_type), 0) or 0) + 1
+            runtime_state["phase"] = "rebuild_all_with_current_incumbents"
+            runtime_state["progress"] = {
+                "completed_days": int(index),
+                "total_days": total_days,
+                "current_day": str(trading_day),
+                "generated_days": int(generated_days),
+                "skipped_complete_days": int(skipped_complete_days),
+                "days_with_missing_snapshot": int(days_with_missing_snapshot),
+                "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_days),
+            }
+            _write_runtime_state(runtime_state)
+            continue
+
+        try:
+            generate_trading_plan_for_date(
+                as_of_date=day.isoformat(),
+                trader_types=list(trader_types),
+                account_config=None,
+                output_dir=str(day_dir).replace("\\", "/"),
+                plan_inputs=_build_plan_inputs_for_snapshot(snapshot_path, trader_types),
+                prefer_governed_output=False,
+            )
+            generated_days += 1
+            for trader_type in trader_types:
+                written_path = plan_path_for(plan_root=plan_root, as_of=day, trader_type=trader_type)
+                if written_path.exists():
+                    files_written += 1
+                else:
+                    missing_files_by_trader[str(trader_type)] = int(missing_files_by_trader.get(str(trader_type), 0) or 0) + 1
+        except Exception:
+            errors += 1
+            for trader_type in trader_types:
+                missing_files_by_trader[str(trader_type)] = int(missing_files_by_trader.get(str(trader_type), 0) or 0) + 1
+
+        runtime_state["phase"] = "rebuild_all_with_current_incumbents"
+        runtime_state["progress"] = {
+            "completed_days": int(index),
+            "total_days": total_days,
+            "current_day": str(trading_day),
+            "generated_days": int(generated_days),
+            "skipped_complete_days": int(skipped_complete_days),
+            "days_with_missing_snapshot": int(days_with_missing_snapshot),
+            "errors": int(errors),
+            "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_days),
+        }
+        _write_runtime_state(runtime_state)
+
+    return {
+        "status": "ok",
+        "replay_mode": "rebuild_all_with_current_incumbents",
+        "considered_days": total_days,
+        "days_with_missing_snapshot": int(days_with_missing_snapshot),
+        "missing_files_total": int(sum(int(value or 0) for value in missing_files_by_trader.values())),
+        "missing_files_by_trader": dict(missing_files_by_trader),
+        "files_written": int(files_written),
+        "errors": int(errors),
+        "generated_days": int(generated_days),
+        "skipped_complete_days": int(skipped_complete_days),
+        "facts_only": True,
+    }
+
+
+def _write_report_artifacts(*, report: dict[str, Any], request: "ProductionAlignedReplayRequest") -> None:
+    if not request.write_reports:
+        return
+    OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
+    _safe_write_json(OUT_LAST, report)
+    hist_path = OUT_HIST_DIR / f"{request.end_date}_{str(report.get('request_fingerprint') or 'na')}_{str(report.get('run_id') or 'run')}.json"
+    _safe_write_json(hist_path, report)
+    report.setdefault("artifacts", {})
+    report["artifacts"]["last"] = str(OUT_LAST).replace("\\", "/")
+    report["artifacts"]["history"] = str(hist_path).replace("\\", "/")
+
+
+@dataclass(frozen=True)
+class ProductionAlignedReplayRequest:
+    start_date: str
+    end_date: str
+    trader_types: list[str] | None = None
+    horizons: list[int] | None = None
+    replay_mode: str = "historical_artifacts_only"
+    window_sampling: str = "latest_only"
+    plan_root: str = "reports/trader_plans"
+    snapshot_root: str = "runtime_data/stock_selection_history"
+    generated_plan_root_base: str = str(GENERATED_PLAN_ROOT).replace("\\", "/")
+    write_reports: bool = True
+    write_last: bool = False
+    write_history: bool = True
+    cleanup_history: bool = False
+    retention_days: int = 365
+    refresh_derived: bool = False
+    dry_run: bool = False
+    use_resume: bool = True
+    request_source: str = "cli"
+
+
+def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> dict[str, Any]:
+    started_monotonic = time.monotonic()
+    trader_types = _normalize_trader_types(request.trader_types)
+    horizons = _normalize_horizons(request.horizons)
+    replay_mode = str(request.replay_mode or "historical_artifacts_only").strip().lower()
+    window_sampling = str(request.window_sampling or "latest_only").strip().lower()
+    base_plan_root = Path(str(request.plan_root))
+    snapshot_root = Path(str(request.snapshot_root))
+    current_incumbents_snapshot: dict[str, Any] | None = None
+
+    out: dict[str, Any] = {
+        "run_id": f"production_aligned_replay_{uuid.uuid4().hex[:12]}",
+        "generated_at": _utc_now_iso(),
+        "status": "ok",
+        "facts_only": True,
+        "request": {
+            **asdict(request),
+            "trader_types": list(trader_types),
+            "horizons": list(horizons),
+            "plan_root": str(base_plan_root).replace("\\", "/"),
+            "snapshot_root": str(snapshot_root).replace("\\", "/"),
+        },
+        "artifacts": {
+            "runtime_status": str(RUNTIME_STATUS_PATH).replace("\\", "/"),
+            "lock_path": str(LOCK_PATH).replace("\\", "/"),
+        },
+        "results": {},
+    }
+
+    if replay_mode not in SUPPORTED_REPLAY_MODES:
+        raise ValueError(f"unsupported_replay_mode:{replay_mode}")
+    if window_sampling not in SUPPORTED_WINDOW_SAMPLING:
+        raise ValueError(f"unsupported_window_sampling:{window_sampling}")
+
+    if replay_mode == "rebuild_all_with_current_incumbents":
+        current_incumbents_snapshot = _build_current_incumbents_snapshot(trader_types=trader_types)
+
+    request_fingerprint = _build_request_fingerprint(
+        request_payload={
+            **asdict(request),
+            "trader_types": list(trader_types),
+            "horizons": list(horizons),
+        },
+        current_incumbents_snapshot=current_incumbents_snapshot,
+    )
+    out["request_fingerprint"] = str(request_fingerprint)
+
+    effective_plan_root = (
+        Path(str(request.generated_plan_root_base)) / str(request_fingerprint)
+        if replay_mode == "rebuild_all_with_current_incumbents"
+        else base_plan_root
+    )
+    out["results"]["effective_plan_root"] = str(effective_plan_root).replace("\\", "/")
+
+    lock = try_acquire_process_lock(path=str(LOCK_PATH))
+    if lock is None:
+        busy_payload = _read_json_dict(RUNTIME_STATUS_PATH)
+        return {
+            **out,
+            "status": "busy",
+            "reason": "process_lock_busy",
+            "results": {
+                **dict(out.get("results") or {}),
+                "busy_runtime_state": busy_payload,
+            },
+        }
+
+    runtime_state: dict[str, Any] = {
+        "run_id": str(out["run_id"]),
+        "request_fingerprint": str(request_fingerprint),
+        "status": "running",
+        "phase": "initializing",
+        "started_at": out["generated_at"],
+        "request": dict(out["request"]),
+        "effective_plan_root": str(effective_plan_root).replace("\\", "/"),
+        "progress": {},
+        "facts_only": True,
+    }
+    _write_runtime_state(runtime_state)
+
+    try:
+        trading_days = _load_trading_days(start_date=str(request.start_date), end_date=str(request.end_date))
+        out["results"]["trading_days"] = {
+            "count": int(len(trading_days)),
+            "first": trading_days[0],
+            "last": trading_days[-1],
+            "sample": list(trading_days[:10]),
+            "facts_only": True,
+        }
+
+        if current_incumbents_snapshot is not None:
+            out["results"]["current_incumbents_snapshot"] = current_incumbents_snapshot
+            incumbent_issues = _validate_current_incumbents(current_incumbents_snapshot)
+            out["results"]["current_incumbents_validation"] = {
+                "status": "ok" if not incumbent_issues else "error",
+                "issues": incumbent_issues,
+                "facts_only": True,
+            }
+            if incumbent_issues:
+                out["status"] = "error"
+                out["reason"] = "current_incumbents_invalid"
+                _write_report_artifacts(report=out, request=request)
+                return out
+
+        coverage_before = _inspect_plan_coverage(
+            plan_root=effective_plan_root,
+            trading_days=trading_days,
+            trader_types=trader_types,
+        )
+        out["results"]["plan_coverage_before"] = coverage_before
+
+        runtime_state["phase"] = "preparing_plan_artifacts"
+        runtime_state["progress"] = {
+            "total_days": int(len(trading_days)),
+            "window_sampling": str(window_sampling),
+            "replay_mode": str(replay_mode),
+        }
+        _write_runtime_state(runtime_state)
+
+        backfill_summary: dict[str, Any]
+        if replay_mode == "rebuild_missing_artifacts" and not bool(request.dry_run):
+            backfill_result = backfill_missing_trader_plans(
+                plan_root=str(effective_plan_root).replace("\\", "/"),
+                snapshot_root=str(snapshot_root).replace("\\", "/"),
+                end_date=str(request.end_date),
+                horizon_trading_days=int(len(trading_days)),
+                trader_types=list(trader_types),
+                dry_run=False,
+            )
+            backfill_summary = _summarize_backfill_result(
+                result=backfill_result,
+                replay_mode=replay_mode,
+                dry_run=bool(request.dry_run),
+            )
+        elif replay_mode == "rebuild_all_with_current_incumbents":
+            if bool(request.dry_run):
+                backfill_summary = {
+                    "status": "skipped",
+                    "replay_mode": replay_mode,
+                    "dry_run": True,
+                    "would_use_effective_plan_root": str(effective_plan_root).replace("\\", "/"),
+                    "expected_days": int(len(trading_days)),
+                    "facts_only": True,
+                }
+            else:
+                backfill_summary = _rebuild_all_plans_with_current_incumbents(
+                    plan_root=effective_plan_root,
+                    snapshot_root=snapshot_root,
+                    trading_days=trading_days,
+                    trader_types=trader_types,
+                    use_resume=bool(request.use_resume),
+                    started_monotonic=started_monotonic,
+                    runtime_state=runtime_state,
+                )
+        else:
+            backfill_summary = _summarize_backfill_result(
+                result=None,
+                replay_mode=replay_mode,
+                dry_run=bool(request.dry_run),
+            )
+        out["results"]["backfill"] = backfill_summary
+
+        coverage_after = _inspect_plan_coverage(
+            plan_root=effective_plan_root,
+            trading_days=trading_days,
+            trader_types=trader_types,
+        )
+        out["results"]["plan_coverage_after"] = coverage_after
+
+        complete_days = [
+            day_str
+            for day_str in trading_days
+            if _plan_exists_for_all_traders(plan_root=effective_plan_root, as_of=day_str, trader_types=trader_types)
+        ]
+        out["results"]["effective_plan_days"] = {
+            "count": int(len(complete_days)),
+            "sample": list(complete_days[:10]),
+            "last": complete_days[-1] if complete_days else None,
+            "facts_only": True,
+        }
+
+        if not complete_days:
+            if bool(request.dry_run) and replay_mode == "rebuild_all_with_current_incumbents":
+                out["status"] = "dry_run"
+                out["reason"] = "dry_run_only_no_generated_plans_yet"
+                out["duration_seconds"] = round(float(time.monotonic() - started_monotonic), 3)
+                _write_report_artifacts(report=out, request=request)
+                return out
+            out["status"] = "error"
+            out["reason"] = "no_complete_plan_days_in_range"
+            _write_report_artifacts(report=out, request=request)
+            return out
+
+        if replay_mode == "historical_artifacts_only" and int(coverage_after.get("missing_days_union_count") or 0) > 0:
+            out["status"] = "error"
+            out["reason"] = "historical_artifacts_missing_plan_days"
+            out["results"]["selected_window_ends"] = []
+            _write_report_artifacts(report=out, request=request)
+            return out
+
+        selected_window_ends = [complete_days[-1]] if window_sampling == "latest_only" else _pick_weekly_window_ends(complete_days)
+        out["results"]["selected_window_ends"] = list(selected_window_ends)
+
+        if bool(request.dry_run):
+            out["status"] = "dry_run"
+        else:
+            replay_items: list[dict[str, Any]] = []
+            latest_write_day = selected_window_ends[-1] if selected_window_ends else None
+            resumed_items = _load_resume_items(request_fingerprint=request_fingerprint) if bool(request.use_resume) else {}
+            resume_hits = 0
+            total_windows = int(len(selected_window_ends))
+            for index, window_end in enumerate(selected_window_ends, start=1):
+                runtime_state["phase"] = "offline_eval_replay"
+                runtime_state["progress"] = {
+                    "completed_windows": int(index - 1),
+                    "total_windows": total_windows,
+                    "current_window_end": str(window_end),
+                    "resume_hits": int(resume_hits),
+                    "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index - 1, total=total_windows),
+                }
+                _write_runtime_state(runtime_state)
+
+                resumed = resumed_items.get(str(window_end))
+                if isinstance(resumed, dict):
+                    resume_hits += 1
+                    replay_items.append(
+                        {
+                            "window_end": str(window_end),
+                            "status": str(resumed.get("status") or "ok"),
+                            "summary": resumed.get("summary"),
+                            "artifacts": dict(resumed.get("artifacts") or {}),
+                            "resumed": True,
+                        }
+                    )
+                    runtime_state["phase"] = "offline_eval_replay"
+                    runtime_state["progress"] = {
+                        "completed_windows": int(index),
+                        "total_windows": total_windows,
+                        "current_window_end": str(window_end),
+                        "resume_hits": int(resume_hits),
+                        "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_windows),
+                    }
+                    _write_runtime_state(runtime_state)
+                    continue
+
+                try:
+                    report = generate_trading_plan_offline_evaluation_report(
+                        plan_root=str(effective_plan_root).replace("\\", "/"),
+                        window_end=str(window_end),
+                        trader_types=list(trader_types),
+                        horizons=list(horizons),
+                        retention_days=int(request.retention_days),
+                        write=bool(request.write_reports),
+                        write_last=bool(request.write_last and window_end == latest_write_day),
+                        write_history=bool(request.write_history),
+                        cleanup_history=bool(request.cleanup_history),
+                        evidence_mode="production_aligned_replay",
+                    )
+                    replay_items.append(
+                        {
+                            "window_end": str(window_end),
+                            "status": str(report.get("status") or "ok"),
+                            "summary": report.get("summary"),
+                            "artifacts": dict(report.get("artifacts") or {}),
+                            "resumed": False,
+                        }
+                    )
+                except Exception as exc:
+                    replay_items.append(
+                        {
+                            "window_end": str(window_end),
+                            "status": "error",
+                            "error": str(exc),
+                            "resumed": False,
+                        }
+                    )
+
+                runtime_state["phase"] = "offline_eval_replay"
+                runtime_state["progress"] = {
+                    "completed_windows": int(index),
+                    "total_windows": total_windows,
+                    "current_window_end": str(window_end),
+                    "resume_hits": int(resume_hits),
+                    "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_windows),
+                }
+                _write_runtime_state(runtime_state)
+
+            out["results"]["offline_eval_replay"] = {
+                "mode": window_sampling,
+                "items": replay_items,
+                "ok_count": int(sum(1 for item in replay_items if str(item.get("status") or "").lower() not in {"error"})),
+                "error_count": int(sum(1 for item in replay_items if str(item.get("status") or "").lower() == "error")),
+                "resume_hits": int(resume_hits),
+                "facts_only": True,
+            }
+            if any(str(item.get("status") or "").lower() == "error" for item in replay_items):
+                out["status"] = "partial_error"
+            if request.refresh_derived and request.write_reports:
+                out["results"]["derived_refresh"] = _refresh_derived_reports()
+
+        out["duration_seconds"] = round(float(time.monotonic() - started_monotonic), 3)
+        _write_report_artifacts(report=out, request=request)
+        return out
+    except Exception as exc:
+        out["status"] = "error"
+        out["reason"] = f"exception:{type(exc).__name__}"
+        out["error"] = str(exc)
+        out["duration_seconds"] = round(float(time.monotonic() - started_monotonic), 3)
+        _write_report_artifacts(report=out, request=request)
+        return out
+    finally:
+        final_runtime = {
+            **runtime_state,
+            "status": str(out.get("status") or "error"),
+            "phase": "finished",
+            "finished_at": _utc_now_iso(),
+            "duration_seconds": round(float(time.monotonic() - started_monotonic), 3),
+            "result_status": str(out.get("status") or "error"),
+            "result_reason": str(out.get("reason") or ""),
+            "report_last_path": str(OUT_LAST).replace("\\", "/") if bool(request.write_reports) else "",
+            "report_history_dir": str(OUT_HIST_DIR).replace("\\", "/"),
+        }
+        _write_runtime_state(final_runtime)
+        try:
+            lock.release()
+        except Exception:
+            pass
+
+
+def generate_production_aligned_replay_report(**kwargs: Any) -> dict[str, Any]:
+    return run_production_aligned_replay(ProductionAlignedReplayRequest(**kwargs))
+
+
+__all__ = [
+    "GENERATED_PLAN_ROOT",
+    "LOCK_PATH",
+    "OUT_HIST_DIR",
+    "OUT_LAST",
+    "ProductionAlignedReplayRequest",
+    "RUNTIME_STATUS_PATH",
+    "generate_production_aligned_replay_report",
+    "run_production_aligned_replay",
+]

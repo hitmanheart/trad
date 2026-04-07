@@ -99,6 +99,12 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - `trading_plan_offline_eval`：创建 `DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL`（facts-only，对照/评估证据；默认由 scheduler 周末 cron 生成）
     - `trade_gate_offline_compare`：创建 `DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE`（facts-only，对照/评估证据；默认由 scheduler 周末 cron 生成）
     - `team_gate_long_window_compare`：创建 `DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE`（sandbox-only，长窗研究/决策证据；正式 request 统一由 `scheduler` / `DataUpdateScheduler` 消费；长跑/长测/重 I/O 推荐走 `scheduler_iofast` 执行环境；仅 CLI/运维补跑，不进 UI）
+    - `trading_plan_offline_eval` 前置补链（2026-04-07 起，强约束）
+      - scheduler 允许在真正生成 `runtime_data/trading_plan_offline_eval_last.json` 之前，自动补齐最近窗口内缺失的 `reports/trader_plans/{day}/trading_plan_{default|stable|trend|opportunistic|explorer}.json`
+      - 触发前提：对应 `runtime_data/stock_selection_history/{day}_stock_selection_by_trader.json` 已存在
+      - 执行方式：固定 `generate_if_missing` 语义，只补缺、不覆盖既有历史证据
+      - 默认窗口：最近 `60` 个交易日；默认 trader：`default/stable/trend/opportunistic/explorer`
+      - 人话：周度离线评估前，系统允许先把“当天已有选股快照、但漏导出的计划文件”补齐，避免把流程缺口误判成策略没赚钱
   - 研究入口（正式口径）
     - 长窗 Team Gate 研究已统一纳入 `DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE` + `team_gate_long_window_compare`，禁止恢复第二套脚本入口。
     - 旧脚本 `tools/diagnostics/run_team_gate_apply_compare_18m.py` 已删除；后续禁止恢复第二套脚本入口。
@@ -171,6 +177,26 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - `plan_metadata.cost_model` 必须记录本次计划生成所使用的成本口径快照（至少包含 `commission` 与 `slippage`）。
         - `runtime_data/trading_plan_offline_eval_last.json` 的回放/评估必须优先复用该 `cost_model`，避免“线上计划 vs 离线评估/回测”口径不一致的脑裂。
         - 若缺失 cost_model：允许回退默认费率，但必须在评估报告中记录 `cost_model_source`（例如 defaults）。
+      - 计划输入版本指纹（2026-04-07 起，强约束）：
+        - `plan_metadata.generated_at`：本次计划真正落盘时间（UTC ISO8601）。
+        - `plan_metadata.plan_type`：当前固定只允许 `official / governed / held_add_experiment`；禁止把临时验证结果直接伪装成正式计划。
+        - `plan_metadata.market_env`：必须记录 `feature_profile / model_version / pointer_generated_at / pointer_path`。
+        - `plan_metadata.stock_selection`：必须记录 `stock_selector_version_id / manifest_path / design_version / feature_set_version / label_family_version / training_profile_id`；若来源于 `stock_selection_snapshot` 的快照事实，也应尽量补 `candidate_generation_version_id / stock_selector_version_id`。
+        - `plan_metadata.rl_runtime`：至少记录本次计划实际依赖到的 RL 主线指纹；最小建议字段为 `registry_updated_at / incumbents_by_trader / observation_schema_version`。若当前路径拿不到，必须显式写 `unknown`，禁止留空让下游误判。
+        - 人话：以后看到一份计划文件，就要能直接回答“这份计划吃的是哪版大盘环境、哪版选股模型、哪版 RL 主线”。
+      - 计划输入一致性护栏（2026-04-07 起，强约束）：
+        - `trading_plan_offline_eval` 必须把窗口终点计划的最小一致性诊断写入 `inputs.plan_input_consistency_window_end`。
+        - 该诊断至少要比较：
+          - 计划内 `market_env.feature_profile` vs 当前 active MarketEnv pointer；
+          - 计划内 `stock_selection.stock_selector_version_id` vs 当前 selector registry；
+          - 计划内版本指纹字段是否齐全。
+        - 若关键字段缺失或与当前 active 主链不一致，必须显式标记 `stale_plan_inputs=true`，并把原因写入 `missing_metadata_keys / mismatch_fields`；禁止继续把这类结果静默当成“当前主链真实成绩”。
+        - 历史计划允许缺旧字段，但离线评估/晋升证据必须把这类计划标记为“仅可做历史参考、不可直接代表当前主链”。
+      - Ranker 分数语义（2026-04-07 起，强约束）：
+        - `LGBM ranker` 原始 `scores` 是相对排序分数，不是“必须大于 0 才能买”的绝对收益阈值。
+        - 计划生成侧若需要把 ranker 分数转成可执行强度，必须显式生成正向 `effective_selection_score`（例如 rank-based / shifted-positive）；同时保留 `selection_score_raw` 供审计。
+        - 禁止再把 raw ranker score 的正负号直接当成候选是否可进入计划的硬门槛，否则会把“全负但排序仍有效”的候选池错误清空。
+        - 人话：负分不等于股票都差，它往往只表示“这一批里谁相对更强/更弱”。
       - 证据字段允许扩展 `diagnostics`（dict）：红线层（回测/离线评估/门禁/promotion_evidence）必须为本地 SSOT 可回放事实，不得触网取数；黄线层（计划生成中的 LLM 增强）允许触网，但触网结果必须先落盘为 SSOT 后才能被下游消费。
         - 推荐包含：`diagnostics.market_env`（MarketEnvJudge 概率输出摘要）与 `diagnostics.data_freshness`（本地 OHLCV 覆盖/最新日期）。
         - 行为变更只允许通过显式 policy 字段驱动（例如 `diagnostics.trading_policy`），并且必须落盘：`version` + 参数快照 + 触发原因；禁止隐式“兜底/猜测”改变 orders。
@@ -245,6 +271,11 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
           `missing_price_count/missing_price_preview/transaction_cost_rate/cash_before/cash_after/decision_value`
           以及 `buy_order_count/sell_order_count/buy_value_total/sell_value_total/transaction_cost_estimate_total` 等字段（不改变交易行为）。
         - 另外会写入 `diagnostics.executable_orders.summary`（稳定分桶摘要；即使 skipped/error 也应存在）：`reason_code` + 关键比率（例如 `buy_value_ratio_of_decision_value`），用于 UI 快速展示与排障（facts-only）。
+        - 默认计划订单层（2026-04-07 起，强约束）还允许消费 `plan_inputs.default.portfolio_context.seat_state_snapshot` 的只读席位预算事实：当 `approved_buying_power / deployable_cash` 明显不足时，订单层必须先裁小或阻断对应买单，避免把注定会触发 `Insufficient cash` 的买单继续下发到 paper/backtest 执行层。
+          - 该裁剪只允许发生在 `trading_plan.orders` 生成阶段；不得反向改写 `signals`
+          - 预算口径优先级：同一席位同时存在 `approved_buying_power` 与 `deployable_cash` 时，按更保守者执行
+          - 卖单仍可先执行；若同席位先卖出释放资金，后续买单允许复用该席位释放的净现金
+          - 人话：计划层先尊重“这位交易员今天还能加多少钱”，避免系统嘴上说想买、执行时却因为钱不够被拒单
       - Production rule (Phase B): CandidatePool is NOT an order list.
       - Monitoring-only: `TRADING_PLAN_OFFLINE_EVAL` may read `runtime_data/trading_plan_offline_eval_last.json` and record a facts-only summary into `runtime_data/evolution_monitor_history.json` (no behavior change).
         Default generator MUST NOT convert candidate symbol lists into equal-weight orders.
@@ -368,6 +399,13 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 验证口径改进后仍显示有增益：语义一致率/低置信度/转折点捕获至少一项明确改善
       - 训练语义改动：若未来 `label_mapping`、聚类骨架或验证代理规则发生版本升级，可重新纳入 challenger 对照
     - 强约束：正式 latest pointer 必须与 `index_core_v5` 对齐；若未来再试新候选实验，必须写独立 daily facts pointer，并优先用 `market_env_validation --pointer-path ... --no-write` 做只读验证；禁止候选覆盖正式 latest pointer / validation last
+    - `index_core_v2 / v3 / v4` 的当前口径：
+      - 允许保留历史 artifact / 历史验证 / 旧计划复盘，不允许再作为正式 active 主链。
+      - 人话：这些版本可以“查旧账”，但不能再默认指导今天的真钱决策。
+    - 未来正式 profile 自动退出主链机制（强约束）：
+      - 正式主链只认 active pointer，不认“代码里还有常量/模型文件所以也算正式”。
+      - 当未来 `index_core_v6` 或更高版本转正时，退出旧主链的动作是“切 active pointer + 文档更新 + 验证留痕”，不是物理删除旧 profile 常量或历史文件。
+      - 旧 profile 统一按 `deprecated_history_only` 理解；若新人/新 AI 需要复盘旧窗口，只能显式指定 pointer/manifest，不得默认吃到旧版本。
     - 复用机制（强约束）：当前正式训练链已经支持通过 `extra_metadata["model_feature_profile"]` 指定历史/候选 profile、通过 `extra_metadata["market_env_daily_facts_pointer_path"]` 指定独立 pointer；禁止为 profile 对照重做第二套训练框架
   - 长周期结构特征必须做稳健尺度治理：
     - `drawdown_from_60d_high` 可保留 `[-1, 0]` 自然边界
@@ -1276,6 +1314,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - 解释层补充：`change_reason_summary.status_reason_counts / change_reason_summary.top_constraint_reasons / change_reason_summary.legacy_unassigned_present`
         - 证据来源补充：`evidence_source_summary.seat_ledger_status / evidence_source_summary.account_exposure_status / evidence_source_summary.performance_evidence_status / evidence_source_summary.risk_hard_limits_status`
   - Raw snapshot 覆盖审计：`runtime_data/raw_snapshot_coverage_last.json`（facts-only；用于识别关键 raw 数据缺口，并作为 paper-only 晋升/自动进化的硬门禁输入之一；包含涨跌停/停牌/复权/融资融券等新增快照的缺口证据，并包含 adj_factor 双存储可用性检查）。
+    - 自 `2026-04-07` 起，`promotion_evidence / paper_auto_evolution` 对 raw snapshot 的硬门禁，若已存在与当前 `window_end` 对齐的 `runtime_data/required_open_day_snapshot_gap_repair_last.json`，则必须优先看 `missing_required_end_day_keys`；历史较早年份的旧缺口继续保留在 `raw_snapshot_coverage_last.json` 里做审计/治理，但不得直接把“当前尾端已健康”的晋升/自动进化误判成阻断。人话：门禁要先看“今天这段链路能不能用”，不能被几个月前的老洞永久卡死。
   - TradingPolicy 调参报告：runtime_data/trading_policy_tuning_last.json（+ history，facts-only：综合评分网格扫描；不自动修改生产参数）。
     - 目标（人话）：把“更敢买/更少留现金/更容易入场”的候选参数做事实对照，输出 best 候选与 baseline(0,1,0) 的对照证据，供 Gate/灰度链路消费。
     - 必含字段（v1；字段语义一旦发布不得改写；只允许新增字段）
@@ -1441,6 +1480,8 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - `TrendTrader` 是趋势 trader 的正式类名；`TraderTrend` 只允许作为历史兼容别名继续存在，不得再把它当成第二套正式 runtime 类。4 个 trader 的内部共性（状态摘要、runtime 边界字段、seat 仓位比例 helper）必须收口到共享支撑层，避免同类逻辑分叉生长。人话：以后改一个 trader 的边界留痕，不该再漏掉另外三个。
       - 自 `2026-04-02` 起，`strategies/ai_traders/trader_runtime_base.py` 进一步成为 4 个 trader 的统一骨架基座：必须统一声明 `TRADER_TYPE / SEAT_ID / PRIMARY_CLASS_NAME`，并统一复用 `_extract_seat_state(...)`、`_apply_buy_side_signal(...)`、`_attach_seat_state_features(...)`、`_current_position_ratio(...)`、`_resolve_learning_fields_candidate(...)`、`generate_learning_fields(...)`。禁止再让 4 个 trader 各自复制 learning-fields 读取、seat-state 提取、symbol 提取这类共性方法。人话：该统一的骨架以后只能写一套，避免“改了 stable 却忘了 trend / opportunistic / explorer”，最后让同一套赚钱规则出现 4 种版本。
       - 自 `2026-04-02` 起，4 个 trader 的 held 持仓后输出骨架也必须统一复用 `trader_runtime_base.py`：至少统一 `current_symbol_position / seat_state / current_position_ratio` 提取，以及 `held_keep / held_reduce / held_exit / held_add` 的核心字段模板；允许保留差异的只有各 trader 自己的触发条件、阈值和风格规则。人话：该统一的是“怎么表达持仓后的动作”，不该统一的是“什么时候决定减仓或加仓”。
+      - 自 `2026-04-07` 起，第一阶段生产接管补充硬约束：当 `training_evidence.ready_for_learned_fields=true` 且当前 symbol 已有持仓时，`trader_intended_target_position` 允许在 `trader snapshot -> plan signal` 接线阶段优先决定 `held_add / held_reduce / held_exit` 的目标仓位；规则壳此时只保留 fail-closed / 无预算 / 无证据 兜底职责。人话：RL 先接管“已经持有的票要不要多拿一点、减一点、还是清掉”，不是继续只做说明文字。
+      - 同一阶段的强约束：上述 learning-fields 优先权只允许作用于**已持仓调仓**，不得在没有正式文档和验证的前提下，静默扩展到空仓开仓主决策。人话：先小步把最值钱的调仓动作交给 RL，不要一下把整套开仓逻辑也推翻。
       - 自 `2026-04-02` 起，4 个 trader 的 held add 预算判读也必须优先复用 `trader_runtime_base.py`：统一读取实验开关、统一换算 `max_additional_ratio / max_affordable_target` 这类预算事实；允许保留差异的只有各 trader 自己决定“要不要触发加仓”和“目标仓位怎么设”。人话：该统一的是“还能不能加、最多能加到哪”，不该统一的是“谁该更激进、谁该更保守”。
       - 自 `2026-04-02` 起，4 个 trader 的 held add 目标仓位还必须继续遵守“意图与预算分离”契约：trader 侧只能先给出自己的 `desired_target`（想加到多少），最终 `capped_target / increment / min_increment_satisfied` 必须由 `trader_runtime_base.py` 统一换算；禁止每个 trader 再各自写一套“预算钳制 + 最小增量判断”。人话：风格可以不同，但“这笔钱到底够不够加、加这么一点值不值得下单”必须全队同一把尺子。
       - 自 `2026-04-02` 起，4 个 trader 的 held `reasoning` 也必须优先复用 `trader_runtime_base.py` 的统一模板：trader 侧只允许补自己的风格字段，基座必须统一追加 `sellable / locked / current_position_ratio / avg_cost` 这组公共持仓事实；若动作属于 held add，还必须统一追加 `approved_buying_power / deployable_cash`。禁止继续让 4 个 trader 各自手写不同顺序、不同缺项的 held 解释串。人话：以后回看“为什么减仓/清仓/继续拿/加仓”时，要能用同一把尺子比 4 个 trader，而不是每个 trader 都像在讲自己的方言。

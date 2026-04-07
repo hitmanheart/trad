@@ -759,6 +759,130 @@ def _build_window_end_plan_diagnostics_snapshot(
     }
 
 
+def _build_window_end_plan_input_consistency_snapshot(
+    *,
+    plan_root: Path,
+    window_end_day: date,
+    trader_types: list[str],
+) -> dict[str, Any]:
+    """Compare window_end plans against current active mainline pointers.
+
+    人话：
+    - 这不是重跑训练，也不是重算收益；
+    - 只是检查“这份计划是不是当前主链产物”。
+    """
+    market_env_pointer_path = Path("runtime_data") / "market_env_daily_facts_last.json"
+    market_env_pointer = _try_read_json_dict(market_env_pointer_path) or {}
+    selector_registry_path = Path("runtime_data") / "stock_selector_registry__global.json"
+    selector_registry = _try_read_json_dict(selector_registry_path) or {}
+    selector_current = (
+        selector_registry.get("current") if isinstance(selector_registry.get("current"), dict) else {}
+    )
+
+    active_market_env_profile = str(market_env_pointer.get("model_feature_profile") or "").strip()
+    active_market_env_model_version = str(market_env_pointer.get("model_version_id") or "").strip()
+    active_stock_selector_version = str(selector_current.get("version_id") or "").strip()
+
+    by_trader: dict[str, Any] = {}
+    stale_traders: list[str] = []
+    missing_metadata_traders: list[str] = []
+    any_missing_plan = False
+
+    for tr in [str(x) for x in list(trader_types or []) if str(x).strip()]:
+        plan_path = _plan_path_for(plan_root=plan_root, as_of=window_end_day, trader_type=str(tr))
+        payload = _try_read_json_dict(plan_path)
+        if payload is None:
+            any_missing_plan = True
+            by_trader[str(tr)] = {
+                "status": "missing_plan",
+                "plan_path": str(plan_path.as_posix()),
+                "missing_metadata_keys": ["plan_file"],
+                "mismatch_fields": [],
+            }
+            stale_traders.append(str(tr))
+            missing_metadata_traders.append(str(tr))
+            continue
+
+        plan_metadata = payload.get("plan_metadata") if isinstance(payload.get("plan_metadata"), dict) else {}
+        market_env_meta = (
+            plan_metadata.get("market_env") if isinstance(plan_metadata.get("market_env"), dict) else {}
+        )
+        stock_selection_meta = (
+            plan_metadata.get("stock_selection") if isinstance(plan_metadata.get("stock_selection"), dict) else {}
+        )
+        rl_runtime_meta = (
+            plan_metadata.get("rl_runtime") if isinstance(plan_metadata.get("rl_runtime"), dict) else {}
+        )
+
+        missing_keys: list[str] = []
+        mismatch_fields: list[str] = []
+
+        if not str(plan_metadata.get("generated_at") or "").strip():
+            missing_keys.append("plan_metadata.generated_at")
+        if not str(plan_metadata.get("plan_type") or "").strip():
+            missing_keys.append("plan_metadata.plan_type")
+        if not str(market_env_meta.get("feature_profile") or "").strip():
+            missing_keys.append("plan_metadata.market_env.feature_profile")
+        if not str(market_env_meta.get("model_version") or "").strip():
+            missing_keys.append("plan_metadata.market_env.model_version")
+        if not str(stock_selection_meta.get("stock_selector_version_id") or "").strip():
+            missing_keys.append("plan_metadata.stock_selection.stock_selector_version_id")
+        if not isinstance(rl_runtime_meta, dict) or not rl_runtime_meta:
+            missing_keys.append("plan_metadata.rl_runtime")
+
+        plan_market_env_profile = str(market_env_meta.get("feature_profile") or "").strip()
+        if active_market_env_profile and plan_market_env_profile and plan_market_env_profile != active_market_env_profile:
+            mismatch_fields.append("plan_metadata.market_env.feature_profile")
+
+        plan_market_env_model = str(market_env_meta.get("model_version") or "").strip()
+        if active_market_env_model_version and plan_market_env_model and plan_market_env_model != active_market_env_model_version:
+            mismatch_fields.append("plan_metadata.market_env.model_version")
+
+        plan_selector_version = str(stock_selection_meta.get("stock_selector_version_id") or "").strip()
+        if active_stock_selector_version and plan_selector_version and plan_selector_version != active_stock_selector_version:
+            mismatch_fields.append("plan_metadata.stock_selection.stock_selector_version_id")
+
+        status = "ok" if not missing_keys and not mismatch_fields else "stale"
+        if status != "ok":
+            stale_traders.append(str(tr))
+            if missing_keys:
+                missing_metadata_traders.append(str(tr))
+
+        by_trader[str(tr)] = {
+            "status": status,
+            "plan_path": str(plan_path.as_posix()),
+            "missing_metadata_keys": list(missing_keys),
+            "mismatch_fields": list(mismatch_fields),
+            "plan_metadata_summary": {
+                "generated_at": plan_metadata.get("generated_at"),
+                "plan_type": plan_metadata.get("plan_type"),
+                "market_env_feature_profile": market_env_meta.get("feature_profile"),
+                "market_env_model_version": market_env_meta.get("model_version"),
+                "stock_selector_version_id": stock_selection_meta.get("stock_selector_version_id"),
+                "rl_observation_schema_version": rl_runtime_meta.get("observation_schema_version"),
+            },
+        }
+
+    return {
+        "facts_only": True,
+        "window_end": window_end_day.isoformat(),
+        "status": "ok" if not stale_traders else "stale",
+        "stale_plan_inputs": bool(stale_traders),
+        "stale_traders": sorted(set(stale_traders)),
+        "missing_metadata_traders": sorted(set(missing_metadata_traders)),
+        "active_runtime": {
+            "market_env_feature_profile": active_market_env_profile or None,
+            "market_env_model_version": active_market_env_model_version or None,
+            "stock_selector_version_id": active_stock_selector_version or None,
+            "market_env_pointer_generated_at": market_env_pointer.get("generated_at_utc"),
+            "market_env_pointer_path": str(market_env_pointer_path.as_posix()),
+            "stock_selector_registry_path": str(selector_registry_path.as_posix()),
+        },
+        "missing_plan_detected": bool(any_missing_plan),
+        "by_trader": by_trader,
+    }
+
+
 @dataclass(frozen=True)
 class EqualWeightConfig:
     target_gross_exposure: float = 1.0

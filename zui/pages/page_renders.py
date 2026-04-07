@@ -141,6 +141,19 @@ def render_tools_catalog_page() -> None:
     page.render()
 
 
+def render_production_replay_page() -> None:
+    """渲染生产对齐回放页面"""
+    from zui.pages.production_replay_page import ProductionReplayPage
+
+    cache_key = "page_instance_production_replay"
+    if cache_key not in st.session_state:
+        logger.info("初始化生产对齐回放页面实例")
+        st.session_state[cache_key] = ProductionReplayPage()
+
+    page = st.session_state[cache_key]
+    page.render()
+
+
 def render_stock_selection_quality_page() -> None:
     """渲染 ICIR 选股质量页面"""
     from zui.pages.stock_selection_quality_page import StockSelectionQualityPage

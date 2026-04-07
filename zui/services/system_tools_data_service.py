@@ -12,7 +12,7 @@ import platform
 import socket
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, TypedDict, cast
 from urllib.error import URLError
@@ -543,6 +543,144 @@ def get_tools_readme_snapshot() -> dict[str, Any]:
             "last_modified_utc": None,
             "error": str(exc),
         }
+
+
+def _extract_snapshot_history_bounds(root: Path) -> dict[str, Any]:
+    if not root.exists() or not root.is_dir():
+        return {"status": "missing", "first_date": None, "last_date": None, "count": 0}
+    dates: list[str] = []
+    for path in sorted(root.glob("*_stock_selection_by_trader.json")):
+        stem = str(path.name).split("_stock_selection_by_trader.json", 1)[0].strip()
+        try:
+            date.fromisoformat(stem)
+        except Exception:
+            continue
+        dates.append(stem)
+    if not dates:
+        return {"status": "missing", "first_date": None, "last_date": None, "count": 0}
+    return {
+        "status": "ready",
+        "first_date": dates[0],
+        "last_date": dates[-1],
+        "count": int(len(dates)),
+    }
+
+
+def _extract_plan_root_bounds(root: Path) -> dict[str, Any]:
+    if not root.exists() or not root.is_dir():
+        return {"status": "missing", "first_date": None, "last_date": None, "count": 0}
+    dates: list[str] = []
+    for path in sorted(root.iterdir()):
+        if not path.is_dir():
+            continue
+        try:
+            date.fromisoformat(str(path.name))
+        except Exception:
+            continue
+        dates.append(str(path.name))
+    if not dates:
+        return {"status": "missing", "first_date": None, "last_date": None, "count": 0}
+    return {
+        "status": "ready",
+        "first_date": dates[0],
+        "last_date": dates[-1],
+        "count": int(len(dates)),
+    }
+
+
+def _build_default_replay_date_range(snapshot_bounds: dict[str, Any]) -> dict[str, Any]:
+    last_date = str(snapshot_bounds.get("last_date") or "").strip()
+    first_date = str(snapshot_bounds.get("first_date") or "").strip()
+    if not last_date:
+        return {"start_date": None, "end_date": None}
+    try:
+        end_day = date.fromisoformat(last_date)
+        start_day = end_day - timedelta(days=30)
+        if first_date:
+            start_day = max(start_day, date.fromisoformat(first_date))
+    except Exception:
+        return {"start_date": last_date, "end_date": last_date}
+    return {
+        "start_date": start_day.isoformat(),
+        "end_date": end_day.isoformat(),
+    }
+
+
+def _load_production_replay_history_rows(*, history_dir: Path, limit: int = 12) -> list[dict[str, Any]]:
+    if not history_dir.exists() or not history_dir.is_dir():
+        return []
+    rows: list[dict[str, Any]] = []
+    for path in sorted(history_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True)[: max(int(limit), 1)]:
+        payload = _read_json_file(path)
+        if not isinstance(payload, dict):
+            continue
+        request = payload.get("request") if isinstance(payload.get("request"), dict) else {}
+        replay = payload.get("results", {}).get("offline_eval_replay")
+        replay_dict = replay if isinstance(replay, dict) else {}
+        rows.append(
+            {
+                "generated_at": str(payload.get("generated_at") or ""),
+                "status": str(payload.get("status") or ""),
+                "reason": str(payload.get("reason") or ""),
+                "start_date": str(request.get("start_date") or ""),
+                "end_date": str(request.get("end_date") or ""),
+                "replay_mode": str(request.get("replay_mode") or ""),
+                "window_sampling": str(request.get("window_sampling") or ""),
+                "duration_seconds": payload.get("duration_seconds"),
+                "resume_hits": int(replay_dict.get("resume_hits") or 0),
+                "ok_count": int(replay_dict.get("ok_count") or 0),
+                "error_count": int(replay_dict.get("error_count") or 0),
+                "effective_plan_root": str((payload.get("results") or {}).get("effective_plan_root") or ""),
+                "path": str(path.as_posix()),
+            }
+        )
+    return rows
+
+
+def build_production_aligned_replay_view_model() -> dict[str, Any]:
+    runtime_path = _resolve_project_file("runtime_data/production_aligned_replay_runtime.json")
+    last_path = _resolve_project_file("runtime_data/production_aligned_replay_last.json")
+    history_dir = _resolve_project_file("runtime_data/production_aligned_replay_history")
+    lock_path = _resolve_project_file("runtime_data/locks/production_aligned_replay.lock")
+    snapshot_root = _resolve_project_file("runtime_data/stock_selection_history")
+    plan_root = _resolve_project_file("reports/trader_plans")
+
+    runtime_payload = _read_json_file(runtime_path)
+    last_payload = _read_json_file(last_path)
+    snapshot_bounds = _extract_snapshot_history_bounds(snapshot_root)
+    plan_bounds = _extract_plan_root_bounds(plan_root)
+    default_dates = _build_default_replay_date_range(snapshot_bounds)
+
+    status = "missing"
+    if isinstance(runtime_payload, dict) and runtime_payload:
+        status = str(runtime_payload.get("status") or "unknown")
+    elif isinstance(last_payload, dict) and last_payload:
+        status = str(last_payload.get("status") or "ready")
+
+    return {
+        "status": status,
+        "runtime_path": str(runtime_path.as_posix()),
+        "last_path": str(last_path.as_posix()),
+        "history_dir": str(history_dir.as_posix()),
+        "lock_path": str(lock_path.as_posix()),
+        "runtime": runtime_payload if isinstance(runtime_payload, dict) else {},
+        "last": last_payload if isinstance(last_payload, dict) else {},
+        "history_rows": _load_production_replay_history_rows(history_dir=history_dir),
+        "snapshot_bounds": snapshot_bounds,
+        "plan_bounds": plan_bounds,
+        "default_start_date": default_dates.get("start_date"),
+        "default_end_date": default_dates.get("end_date"),
+        "supported_replay_modes": [
+            "historical_artifacts_only",
+            "rebuild_missing_artifacts",
+            "rebuild_all_with_current_incumbents",
+        ],
+        "supported_window_sampling": ["latest_only", "weekly"],
+        "default_replay_mode": "rebuild_all_with_current_incumbents",
+        "default_window_sampling": "latest_only",
+        "default_trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
+        "default_horizons": [5, 20, 60],
+    }
 
 
 def build_stock_selection_quality_view_model() -> dict[str, Any]:

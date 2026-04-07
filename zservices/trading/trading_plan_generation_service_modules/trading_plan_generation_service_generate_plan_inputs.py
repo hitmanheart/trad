@@ -223,8 +223,6 @@ def with_plan_input_seat_state_snapshot(
     diagnostics: dict[str, Any] | None,
     load_json: Callable[[str], dict[str, Any] | None],
 ) -> dict[str, Any] | None:
-    if trader_type is not None and str(trader_type) != "default":
-        return plan_inputs if isinstance(plan_inputs, dict) else None
     snapshot = build_plan_input_seat_state_snapshot(
         as_of_date=str(as_of_date),
         account_config=account_config,
