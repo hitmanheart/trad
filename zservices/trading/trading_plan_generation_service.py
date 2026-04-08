@@ -56,6 +56,7 @@ class TradingPlanGenerationConfig:
     max_candidate_eval_per_trader: int = 60
     # Calendar lookback window for loading local OHLCV when generating trader signals.
     candidate_ohlcv_lookback_days: int = 180
+    trader_rl_serving_registry_path: str = "runtime_data/trader_rl_incumbent_registry.json"
     # Local-only data preflight (long-term default): prevent "short history" or missing-market-data symbols
     # from silently entering the plan generation chain.
     enable_local_market_data_preflight: bool = True
@@ -195,6 +196,15 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
         )
         me_lag = max(0, int(raw_me_lag))
 
+        raw_trader_rl_registry_path = get_config_value(
+            "trading_plan_generation.trader_rl_serving_registry_path",
+            getattr(cfg, "trader_rl_serving_registry_path", "runtime_data/trader_rl_incumbent_registry.json"),
+        )
+        trader_rl_registry_path = (
+            str(raw_trader_rl_registry_path or "").strip()
+            or "runtime_data/trader_rl_incumbent_registry.json"
+        )
+
         overrides = {
             "max_position_size": _coerce_float(
                 get_config_value(
@@ -311,6 +321,7 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
             "market_env_weight_policy_min_samples": int(me_min_samples),
             "market_env_weight_policy_clip": float(me_clip),
             "market_env_weight_policy_max_window_end_lag_days": int(me_lag),
+            "trader_rl_serving_registry_path": str(trader_rl_registry_path),
         }
         return replace(cfg, **overrides)
     except Exception:

@@ -24,6 +24,7 @@ _DELETED_PATHS = (
     "tools/dev/run_d2_action_overnight_20260316.sh",
     "docs/howto/rl_opportunistic_algo_compare.md",
     "tools/run_rl_opportunistic_algo_compare.py",
+    "strategies/rl_strategy_adapter.py",
 )
 _ACTIVE_DOCS = (
     "README.md",
@@ -48,6 +49,7 @@ def test_deleted_d2_history_files_are_not_referenced_in_active_docs() -> None:
         "run_d2_action_overnight_20260316.sh",
         "run_rl_opportunistic_algo_compare.py",
         "rl_opportunistic_algo_compare.md",
+        "rl_strategy_adapter.py",
     )
     for doc in _ACTIVE_DOCS:
         text = _read_text(doc)
@@ -111,6 +113,12 @@ def test_production_code_no_longer_imports_strategies_moe() -> None:
     for path in list(Path("strategies").rglob("*.py")) + list(Path("zservices").rglob("*.py")):
         text = path.read_text(encoding="utf-8")
         assert "strategies.moe" not in text, f"production code should stay detached from strategies.moe: {path}"
+
+
+def test_production_code_no_longer_imports_rl_strategy_adapter() -> None:
+    for path in list(Path("strategies").rglob("*.py")) + list(Path("zservices").rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        assert "rl_strategy_adapter" not in text, f"production code should stay detached from retired rl_strategy_adapter: {path}"
 
 
 def test_moe_package_directory_stays_removed() -> None:

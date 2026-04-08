@@ -130,6 +130,7 @@
     "max_orders_per_trader_cap": 15,
     "max_candidate_eval_per_trader": 60,
     "candidate_ohlcv_lookback_days": 180,
+    "trader_rl_serving_registry_path": "runtime_data/trader_rl_incumbent_registry.json",
     "enable_local_market_data_preflight": true,
     "local_market_data_max_insufficient_history_symbols": 2,
     "local_market_data_max_behind_symbols": 2,

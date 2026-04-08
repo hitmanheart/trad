@@ -81,6 +81,10 @@
   - 当前正式版本：`d1_observation_v9_sector13`
   - 历史实验冻结版本：`d1_observation_v7_behavior5_market4`
   - 当前缺陷历史 probe：`d1_observation_v6_market4_probe`
+  - 当前正式冠军注册表：`runtime_data/trader_rl_incumbent_registry.json`
+  - 当前生产消费阶段：`phase2_trader_rl_incumbent_basket_serving`
+  - 第一阶段保留能力：`phase1_held_positions_learning_fields_priority`
+  - 当前迁移纪律：允许显式迁移总闸用于离线对照/迁移排查；但正式默认已切到 `incumbent`，不允许因模型错误再自动回退到规则主脑
   - 人话：`v9_sector13` 现在是正式主线；它在 `v8_sector10` 基础上正式追加 Top3 板块资金流字段。`v8` 退回上一正式历史版本；`v5` 继续只做历史兼容；`v7` 保留给“股性 5 维 + market4 4 维”的历史实验回放；旧 `v6` 明确缺少 `v5` 的股性字段，只保留给历史回顾。
 
 - `market_env_training`

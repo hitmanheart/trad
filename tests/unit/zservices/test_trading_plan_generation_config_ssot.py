@@ -23,6 +23,7 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
         "trading_plan_generation.offline_eval_horizon": 90,
         "trading_plan_generation.offline_eval_max_staleness_trading_days": 11,
         "trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days": 33,
+        "trading_plan_generation.trader_rl_serving_registry_path": "runtime_data/custom_trader_rl_registry.json",
         "trading_plan_generation.market_env_weight_policy_mode": "apply",
         "trading_plan_generation.market_env_weight_policy_path": "runtime_data/custom_market_env_policy.json",
         "trading_plan_generation.market_env_weight_policy_min_samples": 8,
@@ -55,6 +56,7 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
     assert int(cfg.offline_eval_horizon) == 90
     assert int(cfg.offline_eval_max_staleness_trading_days) == 11
     assert int(cfg.offline_eval_carry_forward_max_staleness_trading_days) == 33
+    assert str(cfg.trader_rl_serving_registry_path) == "runtime_data/custom_trader_rl_registry.json"
     assert str(cfg.market_env_weight_policy_mode) == "apply"
     assert str(cfg.market_env_weight_policy_path) == "runtime_data/custom_market_env_policy.json"
     assert int(cfg.market_env_weight_policy_min_samples) == 8
@@ -78,6 +80,7 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
         "trading_plan_generation.offline_eval_horizon": "0",
         "trading_plan_generation.offline_eval_max_staleness_trading_days": "-1",
         "trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days": "bad",
+        "trading_plan_generation.trader_rl_serving_registry_path": "",
         "trading_plan_generation.market_env_weight_policy_mode": "weird",
         "trading_plan_generation.market_env_weight_policy_clip": "2.0",
     }
@@ -111,6 +114,7 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
     assert int(cfg.offline_eval_carry_forward_max_staleness_trading_days) == int(
         default_cfg.offline_eval_carry_forward_max_staleness_trading_days
     )
+    assert str(cfg.trader_rl_serving_registry_path) == str(default_cfg.trader_rl_serving_registry_path)
     assert str(cfg.market_env_weight_policy_mode) == "shadow"
     assert float(cfg.market_env_weight_policy_clip) == 1.0
 
@@ -143,3 +147,18 @@ def test_trading_plan_generation_config_override_helper_inherits_ssot_base(monke
     assert int(cfg.candidate_ohlcv_lookback_days) == 210
     assert int(cfg.local_market_data_max_behind_symbols) == 10
     assert str(cfg.market_env_weight_policy_mode) == "shadow"
+
+
+def test_trading_plan_generation_config_no_longer_exposes_trader_rl_mode_switch() -> None:
+    import json
+    from pathlib import Path
+
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+    cfg = TradingPlanGenerationConfig()
+    config_obj = json.loads(Path("config/config.json").read_text(encoding="utf-8"))
+    trading_plan_cfg = config_obj.get("trading_plan_generation") if isinstance(config_obj.get("trading_plan_generation"), dict) else {}
+
+    assert not hasattr(cfg, "trader_rl_serving_mode")
+    assert str(cfg.trader_rl_serving_registry_path) == "runtime_data/trader_rl_incumbent_registry.json"
+    assert "trader_rl_serving_mode" not in trading_plan_cfg

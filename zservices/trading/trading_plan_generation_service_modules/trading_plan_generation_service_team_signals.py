@@ -1120,6 +1120,73 @@ def _build_seat_ownership_summary(*, signals: dict[str, dict[str, Any]]) -> dict
     }
 
 
+def _copy_rl_owner_metadata(*, target: dict[str, Any], source: dict[str, Any] | None) -> None:
+    src = source if isinstance(source, dict) else {}
+    if str(src.get("decision_source") or "").strip():
+        target["decision_source"] = str(src.get("decision_source") or "").strip()
+    if str(src.get("training_run_id") or "").strip():
+        target["training_run_id"] = str(src.get("training_run_id") or "").strip()
+    if str(src.get("training_manifest_path") or "").strip():
+        target["training_manifest_path"] = str(src.get("training_manifest_path") or "").strip()
+    if str(src.get("rl_artifact_id") or "").strip():
+        target["rl_artifact_id"] = str(src.get("rl_artifact_id") or "").strip()
+    rl_signature_summary = src.get("rl_signature_summary")
+    if isinstance(rl_signature_summary, dict) and rl_signature_summary:
+        target["rl_signature_summary"] = dict(rl_signature_summary)
+
+
+def _extract_trader_rl_serving_context(per_trader_diag_item: dict[str, Any] | None) -> dict[str, Any]:
+    item = per_trader_diag_item if isinstance(per_trader_diag_item, dict) else {}
+    rl_summary = item.get("rl_serving_summary") if isinstance(item.get("rl_serving_summary"), dict) else {}
+    decision_source = str(
+        rl_summary.get("decision_source")
+        or item.get("decision_source")
+        or ""
+    ).strip() or None
+    artifact_id = str(
+        rl_summary.get("artifact_id")
+        or item.get("rl_artifact_id")
+        or ""
+    ).strip() or None
+    signature_summary = rl_summary.get("signature_summary")
+    if not isinstance(signature_summary, dict):
+        signature_summary = {}
+    return {
+        "decision_source": decision_source,
+        "rl_artifact_id": artifact_id,
+        "rl_signature_summary": dict(signature_summary),
+    }
+
+
+def _build_trader_rl_serving_summary(per_trader_diag: dict[str, Any]) -> dict[str, Any]:
+    per_trader_decision_source: dict[str, str | None] = {}
+    per_trader_rl_artifact_id: dict[str, str | None] = {}
+    per_trader_signature_summary: dict[str, dict[str, Any]] = {}
+    decision_source_counts: dict[str, int] = {}
+
+    for trader_type, diag in (per_trader_diag or {}).items():
+        tt = str(trader_type)
+        if tt == "data_manager":
+            continue
+        context = _extract_trader_rl_serving_context(diag if isinstance(diag, dict) else {})
+        decision_source = context.get("decision_source")
+        artifact_id = context.get("rl_artifact_id")
+        signature_summary = context.get("rl_signature_summary") if isinstance(context.get("rl_signature_summary"), dict) else {}
+        per_trader_decision_source[tt] = str(decision_source) if decision_source is not None else None
+        per_trader_rl_artifact_id[tt] = str(artifact_id) if artifact_id is not None else None
+        per_trader_signature_summary[tt] = dict(signature_summary)
+        counter_key = str(decision_source or "missing")
+        decision_source_counts[counter_key] = int(decision_source_counts.get(counter_key, 0)) + 1
+
+    return {
+        "facts_only": True,
+        "per_trader_decision_source": dict(per_trader_decision_source),
+        "per_trader_rl_artifact_id": dict(per_trader_rl_artifact_id),
+        "per_trader_signature_summary": dict(per_trader_signature_summary),
+        "decision_source_counts": dict(decision_source_counts),
+    }
+
+
 def _build_team_signals_from_trader_models(
     snapshot: dict[str, Any],
     *,
@@ -1329,6 +1396,7 @@ def _build_team_signals_from_trader_models(
             "has_position": bool((first_meta or {}).get("has_position")),
             "reasoning": str((first_meta or {}).get("reasoning") or "") or None,
         }
+        _copy_rl_owner_metadata(target=signals[str(sym)], source=first_meta)
 
     for sym in sorted(reduce_symbols):
         items = reduce_contribs.get(str(sym)) or []
@@ -1381,6 +1449,7 @@ def _build_team_signals_from_trader_models(
             "has_position": bool((first_meta or {}).get("has_position")),
             "reasoning": str((first_meta or {}).get("reasoning") or "") or None,
         }
+        _copy_rl_owner_metadata(target=signals[str(sym)], source=first_meta)
 
     for sym in chosen:
         w = float(weights_by_symbol.get(str(sym), 0.0))
@@ -1445,13 +1514,21 @@ def _build_team_signals_from_trader_models(
             signals[str(sym)]["avg_cost"] = float(owner_meta.get("avg_cost") or 0.0)
         if owner_meta.get("has_position") is not None:
             signals[str(sym)]["has_position"] = bool(owner_meta.get("has_position"))
+        _copy_rl_owner_metadata(target=signals[str(sym)], source=owner_meta)
+
+    rl_serving_summary = _build_trader_rl_serving_summary(per_trader_diag)
 
     diagnostics = {
         "fallback_mode": "trader_models",
         "per_trader": per_trader_diag,
         "learned_fields_team_summary": _aggregate_team_learned_fields_summary(per_trader_diag),
         "learned_fields_verify_summary": _load_team_learned_fields_verify_summary(per_trader_diag),
-            "phase25_verify_summary": _load_team_phase25_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag),
+        "phase25_verify_summary": _load_team_phase25_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag),
+        "trader_rl_serving_summary": dict(rl_serving_summary),
+        "per_trader_decision_source": dict(rl_serving_summary.get("per_trader_decision_source") or {}),
+        "per_trader_rl_artifact_id": dict(rl_serving_summary.get("per_trader_rl_artifact_id") or {}),
+        "per_trader_signature_summary": dict(rl_serving_summary.get("per_trader_signature_summary") or {}),
+        "decision_source_counts": dict(rl_serving_summary.get("decision_source_counts") or {}),
         "arbitration_weights": weights_diag,
         # Team gate (facts-only): a compact, stable view of "why we listened to whom".
         # Scope guard: it only affects the fused default/team plan; per-trader plans remain untouched.

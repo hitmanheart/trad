@@ -17,10 +17,15 @@
 
 ## 2）当前正式主线是什么
 
-- 当前正式交易大脑
+- 当前正式训练大脑
   - 只有 `trader RL`
   - 不恢复 AutoGen 交易指挥
-  - 不新增第二个交易大脑
+  - 不新增第二个训练大脑
+
+- 当前生产 trader 决策现状
+  - 当前正式已落地的是：第二阶段默认由 `RL incumbent basket serving` 生成 4 个 trader 的正式建议
+  - 第一阶段 learning-fields 优先接管已持仓调仓动作继续保留，作为已持仓调仓证据与解释层
+  - 当前不再是“RL 只接管已持仓调仓、开仓仍主要靠规则”的阶段
 
 - 当前正式训练主链
   - 训练 runtime：`zservices/training/rl_training_runtime.py`
@@ -38,6 +43,7 @@
   - 固定只认：`formal training -> plan export -> offline_eval -> promotion_evidence / phase25`
   - 人话：训练日志好看不算数，只有正式扣费后收益、回撤、胜率、换手一起过关，才算更接近赚钱
   - 自 `2026-04-07` 起，第一阶段生产接管口径固定为：**先接管已持仓后的调仓动作**。人话：先让 RL 更优先决定“减一点 / 清掉 / 再加一点”，开仓规则壳暂时仍保留最小保护，不做一次性大跳跃。
+  - 自 `2026-04-08` 起，第二阶段默认也已正式切换：在不改变 `trader -> team fusion -> final plan` 主链结构的前提下，4 个 trader 的正式交易主脑默认切到各自 `RL incumbent basket serving`。人话：现在 trader 的正式决策脑子已经换成 RL，不是还停留在规划阶段。
 
 ## 3）当前结构 → 目标结构
 
@@ -64,6 +70,7 @@
   - 继续通过正式证据链判断是否晋升 challenger
   - 在同一条正式训练与验收链上做低风险优化
   - 允许逐步把生产 trader 的已持仓调仓语义，从“规则直接定动作”推进到“RL learning-fields 优先、规则只做 fail-closed 兜底”
+  - 允许围绕当前正式 `per-trader RL incumbent basket serving` 主链继续加固签名校验、留痕、对照验证与回放能力
 
 - 明确不做什么
   - 不恢复 AutoGen 交易建议
@@ -71,6 +78,7 @@
   - 不把桶位动作重新拉回正式默认主路
   - 不把 reward 当成外部交易规则注入器
   - 不在没有正式证据时把 `algo_tune / reward_candidate / sac_candidate` 升成默认主线
+  - 不允许在“已正式切到 RL 主脑”之后，因为模型错误或签名不兼容，再偷偷回退到规则 `generate_signals(...)`
 
 ## 5）当前正式契约（最小必记版）
 
@@ -98,6 +106,20 @@
   - 稳定性：`win_rate`、`profit_factor`
   - 成本：`execution_diagnostics.cost.turnover`
   - 晋升结论：`promote / keep_incumbent`
+
+- 生产接管阶段语义（新增，当前必须记住）
+  - 第一阶段（历史已落地阶段）
+    - 只允许 learning-fields 在“当前 symbol 已持仓 + 训练证据 ready”时，优先决定 `held_add / held_reduce / held_exit`
+    - 这层能力继续保留，但不再代表 trader 正式主脑仍以规则为主
+  - 第二阶段（当前正式）
+    - 默认在 `trader snapshot` 层接入 `per-trader RL incumbent basket serving`
+    - 保留 `team fusion` 与 `order builder` 职责不变
+    - 正式路径只认冠军注册表，不认 latest run / 手工 candidate / shadow best-effort
+    - 交易计划主链已删除 `learning_fields_only / shadow` 这类 trader 模式；需要比较时统一回到训练晋级、历史回放或生产对齐回放
+  - 迁移总闸纪律
+    - 允许存在显式迁移开关，表示“是否已正式切到 RL trader 主脑”
+    - 一旦开关开启，运行期只允许 `rl_incumbent` 或显式 `rl_error + fallback_blocked=true`
+    - 不允许无留痕规则回退
 
 ## 6）原 `fix-rl-3` 已收口的内容
 

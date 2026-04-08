@@ -201,19 +201,12 @@ class StrategyManager(UnifiedBaseManager):
 
         try:
             if strategy_type == "rl":
-                logger.info(f"正在加载RL策略: {strategy_name}")
-                from strategies.rl_strategy_adapter import RLStrategyAdapter
-
-                adapter = RLStrategyAdapter(strategy_config, self.data_cache)
-                try:
-                    adapter.initialize()
-                    logger.info(f"RL策略 {strategy_name} 加载并实例化成功。")
-                    return adapter
-                except Exception as e:
-                    # Hard constraint: do not keep a half-initialized RL strategy instance.
-                    # Returning it would create a "looks loaded" fake capability surface.
-                    logger.error(f"RL策略 {strategy_name} 初始化失败（fail-fast）: {e}")
-                    return None
+                raise ValueError(
+                    "策略 "
+                    f"{strategy_name} 仍声明为已退役的 strategy_type=rl；"
+                    "当前正式 RL 主线只认 trader runtime / rl_training_runtime，"
+                    "旧 RL adapter 入口已退役，禁止继续加载。"
+                )
 
             elif strategy_type == "standard":
                 logger.info(f"开始加载标准策略: {strategy_name}")
@@ -283,6 +276,8 @@ class StrategyManager(UnifiedBaseManager):
                 logger.error(f"未知的策略类型 '{strategy_type}' for strategy {strategy_name}")
                 return None
 
+        except ValueError:
+            raise
         except Exception as e:
             logger.error(f"加载策略 {strategy_name} 过程中发生未知错误: {e}", exc_info=True)
             return None

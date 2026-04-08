@@ -1,0 +1,233 @@
+"""
+文件路径：zservices/training/rl_serving_runtime_observation.py
+文件名：rl_serving_runtime_observation.py
+文件职责：
+- 为 trader RL incumbent serving 提供 live seat state -> observation 注入 helper；
+- 只处理席位状态投影、持仓/T+1 复原与 active symbols 选择；
+- 不直接加载模型，不直接生成交易信号。
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+import pandas as pd
+
+from strategies.ai_traders.trader_runtime_support import extract_named_seat_state
+from zservices.training.rl_training_runtime_observation import _DEFAULT_SEAT_SYMBOL_COUNT
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        if value in {None, ""}:
+            return float(default)
+        return float(value)
+    except Exception:
+        return float(default)
+
+
+def _build_position_row(
+    *,
+    symbol: str,
+    row: dict[str, Any] | None,
+    last_price: float,
+    total_capital_estimate: float,
+) -> dict[str, Any]:
+    payload = dict(row or {}) if isinstance(row, dict) else {}
+    shares_total = float(max(0.0, _safe_float(payload.get("shares_total"), 0.0)))
+    sellable_shares = float(max(0.0, _safe_float(payload.get("sellable_shares"), shares_total)))
+    sellable_shares = float(min(shares_total, sellable_shares))
+    locked_shares_today = float(
+        max(
+            0.0,
+            _safe_float(payload.get("locked_shares_today"), max(0.0, shares_total - sellable_shares)),
+        )
+    )
+    avg_cost = float(max(0.0, _safe_float(payload.get("avg_cost"), 0.0)))
+    market_value = float(max(0.0, shares_total * max(0.0, float(last_price or 0.0))))
+    current_position_ratio = float(market_value / total_capital_estimate) if total_capital_estimate > 0.0 else 0.0
+    return {
+        "symbol": str(symbol),
+        "shares_total": float(shares_total),
+        "sellable_shares": float(sellable_shares),
+        "locked_shares_today": float(locked_shares_today),
+        "avg_cost": float(avg_cost),
+        "last_price": float(max(0.0, float(last_price or 0.0))),
+        "market_value": float(market_value),
+        "current_position_ratio": float(max(0.0, min(1.0, current_position_ratio))),
+        "has_position": bool(shares_total > 0.0),
+    }
+
+
+def _build_purchase_lots(
+    *,
+    as_of_date: str,
+    sellable_shares: float,
+    locked_shares_today: float,
+) -> list[tuple[pd.Timestamp, float]]:
+    lots: list[tuple[pd.Timestamp, float]] = []
+    base_ts = pd.Timestamp(str(as_of_date))
+    sellable_qty = float(max(0.0, float(sellable_shares or 0.0)))
+    locked_qty = float(max(0.0, float(locked_shares_today or 0.0)))
+    if sellable_qty > 0.0:
+        lots.append((pd.Timestamp(base_ts - timedelta(days=5)), float(sellable_qty)))
+    if locked_qty > 0.0:
+        lots.append((pd.Timestamp(base_ts), float(locked_qty)))
+    return lots
+
+
+def _project_active_symbols(
+    *,
+    ranked_symbols: list[str],
+    held_symbols: list[str],
+    available_symbols: set[str],
+    seat_symbol_count: int,
+) -> tuple[list[str], dict[str, Any]]:
+    held = [str(sym) for sym in held_symbols if str(sym) in available_symbols]
+    if len(held) > int(seat_symbol_count):
+        return [], {
+            "status": "error",
+            "reason": "held_symbols_exceed_seat_capacity",
+            "held_symbol_count": int(len(held)),
+            "seat_symbol_count": int(seat_symbol_count),
+            "held_symbols": list(held),
+        }
+    projected: list[str] = list(dict.fromkeys(held))
+    for sym in ranked_symbols:
+        sym0 = str(sym)
+        if sym0 not in available_symbols or sym0 in projected:
+            continue
+        projected.append(sym0)
+        if len(projected) >= int(seat_symbol_count):
+            break
+    return projected[: int(seat_symbol_count)], {
+        "status": "ready",
+        "held_symbol_count": int(len(held)),
+        "projected_symbol_count": int(min(len(projected), int(seat_symbol_count))),
+        "seat_symbol_count": int(seat_symbol_count),
+        "held_symbols": list(held),
+    }
+
+
+def build_live_seat_runtime_state(
+    *,
+    trader_type: str,
+    as_of_date: str,
+    symbol_to_df: dict[str, Any] | None,
+    ranked_symbols: list[str] | None,
+    owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    portfolio_context: dict[str, Any] | None,
+    seat_symbol_count: int | None,
+) -> dict[str, Any]:
+    frames = dict(symbol_to_df or {})
+    seat_slots = max(1, int(seat_symbol_count or _DEFAULT_SEAT_SYMBOL_COUNT))
+    seat_state = extract_named_seat_state(portfolio_context, str(trader_type))
+    deployable_cash = float(max(0.0, _safe_float(seat_state.get("deployable_cash"), 0.0)))
+    reserved_cash = float(max(0.0, _safe_float(seat_state.get("reserved_cash"), 0.0)))
+    approved_buying_power = float(max(0.0, _safe_float(seat_state.get("approved_buying_power"), 0.0)))
+    committed_capital = float(max(0.0, _safe_float(seat_state.get("committed_capital"), 0.0)))
+
+    available_symbols = {str(sym) for sym in frames.keys() if str(sym)}
+    position_rows_raw = dict(owned_symbol_positions or {})
+    last_prices: dict[str, float] = {}
+    for sym, df in frames.items():
+        try:
+            last_prices[str(sym)] = float(pd.to_numeric(df["close"], errors="coerce").dropna().iloc[-1])
+        except Exception:
+            last_prices[str(sym)] = 0.0
+
+    held_market_value = 0.0
+    for sym, row in position_rows_raw.items():
+        shares_total = float(max(0.0, _safe_float((row or {}).get("shares_total"), 0.0)))
+        held_market_value += float(shares_total * max(0.0, float(last_prices.get(str(sym), 0.0))))
+    total_capital_estimate = float(
+        max(
+            1.0,
+            committed_capital + deployable_cash + reserved_cash,
+            approved_buying_power + held_market_value,
+            held_market_value,
+        )
+    )
+
+    normalized_positions: dict[str, dict[str, Any]] = {}
+    for sym, row in position_rows_raw.items():
+        sym0 = str(sym)
+        if sym0 not in available_symbols:
+            continue
+        normalized_positions[sym0] = _build_position_row(
+            symbol=sym0,
+            row=(dict(row) if isinstance(row, dict) else None),
+            last_price=float(last_prices.get(sym0, 0.0)),
+            total_capital_estimate=float(total_capital_estimate),
+        )
+
+    held_symbols = [str(sym) for sym, row in normalized_positions.items() if bool(row.get("has_position"))]
+    active_symbols, projection_diag = _project_active_symbols(
+        ranked_symbols=[str(sym) for sym in list(ranked_symbols or [])],
+        held_symbols=list(held_symbols),
+        available_symbols=set(available_symbols),
+        seat_symbol_count=int(seat_slots),
+    )
+    if str(projection_diag.get("status") or "") != "ready":
+        return {
+            "status": "error",
+            "reason": str(projection_diag.get("reason") or "projection_failed"),
+            "projection": dict(projection_diag),
+        }
+    if not active_symbols:
+        return {
+            "status": "error",
+            "reason": "no_active_symbols_for_rl_serving",
+            "projection": dict(projection_diag),
+        }
+
+    balance_cash = float(max(0.0, deployable_cash + reserved_cash))
+    purchase_dates = {
+        str(sym): _build_purchase_lots(
+            as_of_date=str(as_of_date),
+            sellable_shares=float((normalized_positions.get(str(sym)) or {}).get("sellable_shares") or 0.0),
+            locked_shares_today=float((normalized_positions.get(str(sym)) or {}).get("locked_shares_today") or 0.0),
+        )
+        for sym in active_symbols
+    }
+    return {
+        "status": "ready",
+        "seat_state": dict(seat_state or {}),
+        "deployable_cash": float(deployable_cash),
+        "reserved_cash": float(reserved_cash),
+        "approved_buying_power": float(approved_buying_power),
+        "committed_capital": float(committed_capital),
+        "total_capital_estimate": float(total_capital_estimate),
+        "balance_cash": float(balance_cash),
+        "active_symbols": list(active_symbols),
+        "projection": dict(projection_diag),
+        "positions": {
+            str(sym): float((normalized_positions.get(str(sym)) or {}).get("shares_total") or 0.0)
+            for sym in active_symbols
+        },
+        "avg_costs": {
+            str(sym): float((normalized_positions.get(str(sym)) or {}).get("avg_cost") or 0.0)
+            for sym in active_symbols
+        },
+        "purchase_dates": dict(purchase_dates),
+        "position_rows": {str(sym): dict(normalized_positions.get(str(sym)) or {}) for sym in active_symbols},
+    }
+
+
+def apply_live_state_to_seat_env(*, env: Any, live_state: dict[str, Any]) -> None:
+    env._clear_runtime_observation_caches()
+    env._balance = float(max(0.0, _safe_float(live_state.get("balance_cash"), 0.0)))
+    env._positions = {
+        str(sym): float(max(0.0, _safe_float(shares, 0.0)))
+        for sym, shares in dict(live_state.get("positions") or {}).items()
+    }
+    env._avg_costs = {
+        str(sym): float(max(0.0, _safe_float(avg_cost, 0.0)))
+        for sym, avg_cost in dict(live_state.get("avg_costs") or {}).items()
+    }
+    env._purchase_dates = {
+        str(sym): list(lots if isinstance(lots, list) else [])
+        for sym, lots in dict(live_state.get("purchase_dates") or {}).items()
+    }
+    env._current_step = 0

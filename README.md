@@ -69,11 +69,15 @@
     - `LGBM` 自动晋级主门禁口径：优先看最近 `8` 周上下文；跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须给出 UI 告知。人话：重点是让模型跟上当下市场，而不是被很长历史窗口绑死。
     - `LGBM` 正式训练 runner：当前默认用 `scheduler`；推荐命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/train_stock_selection_lgbm_ranker_ssot_p0.py --as-of-date <YYYY-MM-DD>"`。人话：这条训练主链会先补 `stock_behavior` 派生文件，当前需要一个“既有 `lightgbm`、又能写派生层”的容器。
     - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`基础冻结=d1_observation_v4`、`历史兼容股性版=d1_observation_v5`、`缺陷历史 probe=d1_observation_v6_market4_probe`、`历史实验（冻结）=d1_observation_v7_behavior5_market4`、`上一正式=d1_observation_v8_sector10`、`当前正式=d1_observation_v9_sector13`
+    - `RL` 当前生产消费阶段：**第二阶段=4 个 trader 的正式主脑默认切到 `RL incumbent basket serving`**；`learning-fields` 第一阶段仍保留为已持仓调仓证据与解释层。人话：现在不只是“手里已有的票怎么调仓”优先参考 RL，而是 4 个 trader 的正式建议默认就由 RL 冠军模型生成。
+    - `RL` 当前固定主链：继续保留 `trader -> team fusion -> final plan` 结构不变；这次换掉的是 trader 的“决策脑子”，不是团队融合和下单职责。人话：还是 4 个 trader 先提建议，再由团队融合产出最终计划，只是建议来源已经换成 RL。
+    - `RL` 当前迁移护栏：`shadow / learning_fields_only` 仍保留给离线对照、历史回放、迁移排查；正式默认口径固定为 `incumbent`。一旦正式路径触发模型缺失、签名不兼容、推理失败，只允许显式阻断并留痕 `rl_error + fallback_blocked=true`，不允许偷偷回规则。人话：现在正式默认已经是 RL 主脑，影子模式只是观察工具，不是生产默认开关。
     - `RL` 当前正式默认奖励口径：`reward_mode=log_return_net_fee`；它会在 `log_return` 基础上显式扣 `rate-only` 手续费（佣金 + 卖出印花税 + 沪市过户费，不含最低佣金）；`legacy_sharpe_like` 仅保留给显式历史对照，`log_return` 仅保留给历史兼容可选口径。人话：以后正常训练默认就按费后更真实的口径来学，不再额外分一条“费用候选训练线”。
     - `RL` 当前基本面边界：正式主链**不通过** `FundamentalAnalyzer` 接入基本面，项目运行也不再依赖 `strategies/fundamental_analyzer.py` 本体。人话：以后不要再把旧基本面骨架或旧文件路径误当成现在正式 RL 默认输入链。
     - `ValuationDeviationDetector` 当前边界：主计算只依赖调用方显式提供的 `valuation_data / fund_flow_data`，不把 `FundamentalAnalyzer` 当行为必需；`StableTrader` 只有在显式注入 detector 时，才会在历史残留路径追加 `valuation_deviation_score`。人话：估值偏差这条支路现在更像“拿现成估值数据做判断”，不是“必须先拉起旧基本面大模块”。
     - `RL runtime metadata.fundamental` 当前边界：`mode` 字段里的 `legacy_*` 只是历史命名兼容，不代表正式训练主链默认依赖旧 analyzer；真实判断应同时看 `enabled_requested / enabled_effective / compatibility_boundary / formal_mainline_dependency`。另外，runtime 已不再根据 `fundamental_config` 自动初始化旧 analyzer；若没有显式注入旧 analyzer，就按关闭处理并留痕。人话：以后看到 manifest 里写了 `legacy_injected_analyzer`，不要慌，这更像“这次有人手动打开了历史兼容开关”，不是“系统平时就靠它赚钱”。
     - `RL` 当前训练入口边界：正式 scheduler / CLI 训练入口仍只有 `zservices/training/rl_training_runtime.py`；`StableTrader` 类内不提供训练入口。正式 runtime 若仍需引用旧单标的 Env，只允许走 `strategies/ai_traders/trader_stable_legacy_env.py`，且 `TradingEnv` 真身也已收口在这个显式 legacy 模块里。人话：以后不要看见 `StableTrader` 还能生成信号，就误以为它还能自己承担正式训练。
+    - `RL` 旧适配器入口已退役：历史 adapter 文件已物理删除，`strategies/strategy_manager.py` 中历史 `strategy_type=rl` 分支也只会显式拒绝，不再加载第二套 RL 策略主脑。人话：以后不要再从旧 adapter 或策略管理器里找正式 RL 入口，真钱主链只认 trader runtime 和 `rl_training_runtime.py`。
     - `RL` 当前正式调度护栏：凡是 `training_schedule.json` 驱动的正式训练任务，runtime 会硬拒绝 `single_symbol_episode_v1` 这类 legacy 单票环境，只允许走 `seat_portfolio_v1`。人话：以后正式调度就算有人手滑把 env 改回旧单票环境，系统也会直接拦下，不会偷偷练偏。
     - `BaseEnvTrader` 当前边界：不承担正式训练协调职责，状态摘要统一只保留 `get_status()`。人话：以后不要再从基类里找“统一训练入口”或第二套状态口径，真正赚钱夜跑还是只认 runtime。
     - `strategies/ai_traders/reinforcement_learning.py` 当前已退役为 tombstone 占位；`strategies.__init__` 也不再导出 `EvolutionManager`。人话：这条历史随机演化训练壳现在只剩“退役告示牌”，不能再被误当成项目里还有另一套正式 RL 入口。
@@ -644,11 +648,14 @@
   - 止损护栏优先，止盈后置；先把“别亏大钱”的底线做稳，再让 RL 逐步学会更好的仓位与分批节奏。
   - 交易员 RL 当前推荐语义：学习层输出 `trader_intended_target_position + urgency`，执行层只负责落地，护栏只做保命。
   - 自 `2026-04-07` 起，第一阶段生产接管固定口径：当 learning-fields 证据已 ready 且当前 symbol 已有持仓时，计划主链优先按 `trader_intended_target_position` 决定 `held_add / held_reduce / held_exit` 的目标仓位；规则壳只负责在“证据不足 / 预算不允许 / 契约缺失”时兜底。人话：先让 RL 真正接管“手里这只票怎么调仓”，不要继续只做旁边的建议字段。
+  - 自 `2026-04-08` 起，第二阶段正式切换也已生效：交易计划主链不再暴露 `trader_rl_serving_mode` 这类切换开关，4 个 trader 的正式建议固定由各自 `RL incumbent basket serving` 生成，再进入 `team fusion`。人话：从今天起，正式 trader 只有一个主脑，就是 RL 冠军主脑。
+  - 当前生产接管目标已完成落地：保留 `trader -> team fusion -> final plan` 不变，4 个 trader 的正式主脑默认已从规则 `generate_signals(...)` 切到各自 `RL incumbent basket serving`。人话：现在正式生产默认已经是在“换 trader 的脑子”，不是还停留在方案阶段。
+  - 当前迁移总闸固定纪律：迁移期开关仍允许用于离线对照/历史回放，但正式默认已经进入“已正式切换”态；运行中遇到模型缺失、签名不兼容、推理失败时，只允许显式阻断并留痕，不允许自动回退到规则主脑。人话：不能表面说已经 RL 化，背后却继续偷偷按规则下计划。
   - 训练/周期任务容器路由先看：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`。人话：以后先确认“这个任务会不会写正式数据”，再决定跑 `scheduler` 还是 `scheduler_iofast`，避免又拿错容器把收益证据跑偏。
   - 长跑统一走 `scheduler_iofast`，避免 9p I/O 慢和容器切换导致耗时口径不一致。
   - `scheduler_iofast` 的 `trad_data/unified` 必须保持只读快照；人话：它负责“稳定读冻结输入做长跑”，不负责写数据。所有数据刷新（如交易日历、行情、快照同步）统一走 `scheduler` / `snapshotter`，避免长跑过程中输入漂移、快照与宿主机脑裂、最终把赚钱证据跑偏。
   - 交易计划关键配置当前固定路线：`trading_plan_generation.market_env_weight_policy_mode=apply`、`trading_plan_generation.enable_local_market_data_preflight=True`。
-  - `off/shadow` 这类模式仍保留，但它们主要用于离线回放/测试/对照，不应被理解成生产运行时让人手动切换的入口。
+  - trader 正式主链不再保留 `shadow / learning_fields_only` 这类中间模式；需要比较时统一回到训练晋级或生产对齐回放里做。人话：现在正式交易计划不再承担“顺手再比一轮”的职责。
   - Web 的“交易开关”页是只读状态页，不是操作台；后续若发现某个模式长期不再需要，应优先通过文档+代码收口，而不是继续保留人工切换心智。
 - 当前必须记住的固定语义
   - `desired_delta_position = final_target_position - current_position` 是执行层固定口径。
@@ -665,6 +672,7 @@
   - 截至 `2026-03-16`，`training_evidence` 还会继续直接补出目标仓位桶身份与使用诊断：`bucket_experiment_label / seat_target_bucket_count_effective / seat_target_position_buckets_effective / bucket_contract_summary_line / bucket_action_usage_found / bucket_configured_count / bucket_distinct_bucket_count / bucket_edge_rate / bucket_saturation_suspected / bucket_action_usage_summary_line`。人话：以后看单票训练证据时，不用翻 manifest 也能直接知道“这轮到底跑的是几档桶、是不是某个 D1-V2 实验 profile、当前 5 桶或 6 桶是不是已经开始卡策略表达”。
   - canonical prediction adapter 支持可选 hook `generate_learning_fields(ohlcv, prediction, portfolio_context=...)`；该 hook 当前只允许补充 `trader_intended_target_position / urgency / training_run_id / training_manifest_path / technical_feature_snapshot`，异常时必须 fail-closed，不得改原有 `action / position / confidence`。其中 `portfolio_context` 只用于读取统一的席位/市场/板块只读事实，不得私自发明第二套上下文字段。
   - 4 个 trader 当前统一口径：`stable / trend / opportunistic / explorer` 已接同一契约下的 learning-fields shadow 最小读取器（人话：现在 4 个 trader 都有同一条真实读取链；但“读取器已接通”仍不等于“4 个 trader 都已通过真实业务验收”）。
+  - 当前正式 trader RL serving 契约：既然已经切到 `RL incumbent basket serving`，per-trader signals 就必须继续稳定输出 `target_position / signal_action / confidence / raw_strength / policy_entry_score / owner_trader / seat_id`，保证 `team fusion / position sizing / order builder` 不脑裂。人话：现在既然已经换成 RL 主脑，团队融合和下单层也必须继续吃同一套字段，不能一换脑子整条主链都改口径。
   - `StableTrader.generate_learning_fields(...)` 当前会只读最近一个通过 `quality_gate/evidence_gate` 的训练 run，并尝试读取 `runtime_data/training_runs/<run_id>/learning_fields_shadow.json`；只有训练侧明确产出该 shadow 建议文件时，才会输出 per-symbol 学习字段。
   - `StableTrader` 当前类内只保留 `generate_signals(...) / generate_learning_fields(...)`；历史 `predict_action(...)` 兼容壳已退役删除。正式 4 trader 训练、冠军登记与 learning-fields 产物仍只认 `zservices/training/rl_training_runtime.py`。人话：`StableTrader` 现在只负责正式信号 + learning-fields，不再藏第二套旧推理入口。
   - `strategies/moe` 目录当前已完全退出正式代码面；若 trader 仍需标准化预测契约，统一只复用 `strategies/ai_traders/expert_contracts.py`。人话：以后不要再把 `MoE` 目录当成仍在服役的能力层。

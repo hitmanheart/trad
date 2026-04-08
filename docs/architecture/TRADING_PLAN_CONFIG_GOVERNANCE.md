@@ -15,10 +15,10 @@
 ## 1）当前事实
 
 - 当前目标类：`zservices/trading/trading_plan_generation_service.py::TradingPlanGenerationConfig`
-- 当前字段数：`30`
+- 当前字段数：`31`
   - 不是“40+ 字段”
   - 但已经足够形成配置治理压力
-- 当前已接入 builder + SSOT 的字段：`19`
+- 当前已接入 builder + SSOT 的字段：`20`
   - 入口：`_try_build_trading_plan_generation_config_from_ssot()`
   - SSOT：`config/config.json::trading_plan_generation.*`
 - 当前仍只保留在 dataclass 默认值里的字段：`11`
@@ -90,6 +90,9 @@
 - `candidate_ohlcv_lookback_days`
   - 现状：已接入 SSOT
   - 口径：本地 OHLCV 证据窗口
+- `trader_rl_serving_registry_path`
+  - 现状：已接入 SSOT
+  - 口径：正式 RL 冠军注册表路径
 - `enable_local_market_data_preflight`
   - 现状：已接入 `trading_plan_generation.enable_local_market_data_preflight`
   - 口径：生产底线护栏
@@ -130,8 +133,9 @@
 ### B1 类：生产路径已收口，下一步重点减少裸实例化
 
 - 当前已完成
-  - 以上 `11` 个生产强相关字段已迁入 `config/config.json`
+  - 以上 `20` 个生产强相关字段已迁入 `config/config.json`
   - builder 已统一读取这些字段
+  - `trader_rl_serving_mode` 已从正式配置面删除，避免交易计划主链继续承担中间 compare 职责
 - 下一步重点
   - 继续减少正式路径中的裸 `TradingPlanGenerationConfig()`
   - 让生产链更多通过 builder 取值，避免“配置在 SSOT，消费者还在读代码默认”

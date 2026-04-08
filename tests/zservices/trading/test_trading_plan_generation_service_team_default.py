@@ -406,6 +406,124 @@ def test_aggregate_team_learned_fields_summary_rolls_up_learning_counts() -> Non
     assert "优化类型=算法调优" in str(((by_trader.get("stable") or {}).get("dominant_optimization_summary_line") or ""))
 
 
+def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
+    import zservices.trading.trading_plan_generation_service as svc
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_team_signals as mod
+
+    snapshot = {
+        "stock_selection_by_trader": {
+            "stable": {"selected_symbols": ["AAA.SZ"], "scores": [0.9]},
+            "trend": {"selected_symbols": ["AAA.SZ"], "scores": [0.8]},
+        }
+    }
+
+    stable_signal = {
+        "AAA.SZ": {
+            "target_position": 0.1,
+            "signal_action": "buy",
+            "raw_strength": 0.7,
+            "confidence": 0.82,
+            "owner_trader": "stable",
+            "source_traders": ["stable"],
+            "selection_score": 0.9,
+            "selection_score_raw": 0.88,
+            "effective_selection_score": 0.91,
+            "reasoning": "rl_buy",
+            "decision_source": "trader_rl_incumbent_serving",
+            "training_run_id": "rl_stable_001",
+            "training_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
+            "rl_artifact_id": "artifact-stable-001",
+            "rl_signature_summary": {
+                "feature_set_id": "d1_feature_v9",
+                "observation_schema_version": "d1_observation_v9_sector13",
+            },
+        }
+    }
+    trend_signal = {
+        "AAA.SZ": {
+            "target_position": 0.08,
+            "signal_action": "buy",
+            "raw_strength": 0.6,
+            "confidence": 0.76,
+            "owner_trader": "trend",
+            "source_traders": ["trend"],
+            "decision_source": "trader_rl_incumbent_serving",
+            "training_run_id": "rl_trend_001",
+            "training_manifest_path": "runtime_data/training_runs/rl_trend_001/manifest.json",
+            "rl_artifact_id": "artifact-trend-001",
+            "rl_signature_summary": {
+                "feature_set_id": "d1_feature_v9",
+                "observation_schema_version": "d1_observation_v9_sector13",
+            },
+        }
+    }
+
+    def _fake_build(snapshot, *, trader_type, **kwargs):  # noqa: ANN001
+        _ = (snapshot, kwargs)
+        if trader_type == "stable":
+            return stable_signal, {
+                "reason": "ok",
+                "decision_source": "trader_rl_incumbent_serving",
+                "rl_serving_summary": {
+                    "status": "ready",
+                    "decision_source": "trader_rl_incumbent_serving",
+                    "artifact_id": "artifact-stable-001",
+                    "signature_summary": {
+                        "feature_set_id": "d1_feature_v9",
+                        "observation_schema_version": "d1_observation_v9_sector13",
+                    },
+                },
+                "learned_fields_summary": {"hook_present": False},
+            }
+        return trend_signal, {
+            "reason": "ok",
+            "decision_source": "trader_rl_incumbent_serving",
+            "rl_serving_summary": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+                "artifact_id": "artifact-trend-001",
+                "signature_summary": {
+                    "feature_set_id": "d1_feature_v9",
+                    "observation_schema_version": "d1_observation_v9_sector13",
+                },
+            },
+            "learned_fields_summary": {"hook_present": False},
+        }
+
+    monkeypatch.setattr(svc, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(svc, "_build_trader_signals_from_stock_selection_snapshot", _fake_build)
+    monkeypatch.setattr(
+        svc,
+        "_load_trader_weights_from_offline_eval",
+        lambda **kwargs: ({"stable": 1.0, "trend": 1.0}, {"mode": "equal_weight"}),
+    )
+    monkeypatch.setattr(
+        svc,
+        "_redistribute_target_positions",
+        lambda **kwargs: ({"AAA.SZ": 0.1}, {"allocation_mode": "redistribute"}),
+    )
+    monkeypatch.setattr(svc, "_compute_team_contribution_summary", lambda **kwargs: {"facts_only": True})
+    monkeypatch.setattr(svc, "_compute_team_signal_homogeneity", lambda **kwargs: {"facts_only": True})
+
+    signals, diag = mod._build_team_signals_from_trader_models(
+        snapshot,
+        as_of_date="2026-04-03",
+        cfg=TradingPlanGenerationConfig(max_orders_per_trader=5),
+        plan_inputs={},
+        account_config=None,
+    )
+
+    assert "AAA.SZ" in signals
+    assert str(signals["AAA.SZ"].get("decision_source") or "") == "trader_rl_incumbent_serving"
+    assert str(signals["AAA.SZ"].get("training_run_id") or "") == "rl_stable_001"
+    assert str(signals["AAA.SZ"].get("rl_artifact_id") or "") == "artifact-stable-001"
+    assert str(((signals["AAA.SZ"].get("rl_signature_summary") or {}).get("feature_set_id")) or "") == "d1_feature_v9"
+    assert str((diag.get("per_trader_decision_source") or {}).get("stable") or "") == "trader_rl_incumbent_serving"
+    assert str((diag.get("per_trader_rl_artifact_id") or {}).get("trend") or "") == "artifact-trend-001"
+    assert str((((diag.get("per_trader_signature_summary") or {}).get("stable") or {}).get("observation_schema_version")) or "") == "d1_observation_v9_sector13"
+    assert int(((diag.get("decision_source_counts") or {}).get("trader_rl_incumbent_serving")) or 0) == 2
+
+
 def test_summarize_training_evidence_surfaces_bucket_contract_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -461,37 +579,133 @@ def test_summarize_training_evidence_surfaces_bucket_contract_identity(tmp_path:
     assert str(out.get("bucket_contract_summary_line") or "") == "动作档位=6档｜实验=trend_b6_even"
 
 
-def test_default_team_plan_uses_fused_signals_and_is_long_only(
+def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
-    # Patch local market data + trader prediction to keep this test deterministic and
-    # independent from the real local data store.
     import pandas as pd
+    import importlib
     import zservices.trading.trading_plan_generation_service as tpg
-    import zinfra.persistence.unified_data_manager as udm
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
 
-    class _DummyDM:
-        def get_stock_data(
-            self,
-            symbol: str,
-            start_date: str,
-            end_date: str,
-            with_indicators: bool = False,
-        ) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            n = 80
-            close = pd.Series(range(1, n + 1), dtype="float64")
-            return pd.DataFrame({"close": close, "volume": 1000.0})
+    df = pd.DataFrame({"close": pd.Series(range(1, 81), dtype="float64"), "volume": 1000.0})
 
-    def _fake_predict(*, trader, trader_type: str, ohlcv):  # noqa: ANN001
-        _ = (trader, trader_type, ohlcv)
-        return {"action": "buy", "position": 1.0, "confidence": 0.8}
+    monkeypatch.setattr(tpg, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(tpg, "_try_load_local_ohlcv", lambda **kwargs: df)
+    monkeypatch.setattr(
+        tpg,
+        "_predict_trader_decision",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("formal team plan must not call legacy rule prediction")),
+    )
+    monkeypatch.setattr(
+        tpg,
+        "_create_trader_instance",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("formal team plan must not create legacy trader instance")),
+    )
 
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _DummyDM())
-    monkeypatch.setattr(tpg, "_predict_trader_decision", _fake_predict)
+    def _fake_rl_serving(**kwargs):  # noqa: ANN001
+        trader_type = str(kwargs.get("trader_type") or "")
+        if trader_type == "stable":
+            return (
+                {
+                    "AAA.SZ": {
+                        "target_position": 0.10,
+                        "signal_strength": 0.70,
+                        "confidence": 0.82,
+                        "policy_entry_score": 0.82,
+                        "policy_entry_score_source": "trader_rl_serving_confidence",
+                        "source_traders": ["stable"],
+                        "owner_trader": "stable",
+                        "seat_id": "stable",
+                        "raw_strength": 0.70,
+                        "selection_score": 0.90,
+                        "selection_score_raw": 0.90,
+                        "effective_selection_score": 0.90,
+                        "rank_reason": "rl_incumbent_target_position",
+                        "signal_action": "buy",
+                        "sellable_shares": 0.0,
+                        "locked_shares_today": 0.0,
+                        "avg_cost": 0.0,
+                        "has_position": False,
+                        "reasoning": "stable_rl_buy",
+                        "decision_source": "trader_rl_incumbent_serving",
+                        "trader_intended_target_position": 0.10,
+                        "training_run_id": "rl_stable_001",
+                        "training_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
+                        "rl_artifact_id": "artifact-stable-001",
+                    }
+                },
+                {
+                    "reason": "ok",
+                    "rl_serving_summary": {
+                        "status": "ready",
+                        "decision_source": "trader_rl_incumbent_serving",
+                        "artifact_id": "artifact-stable-001",
+                    },
+                    "learned_fields_summary": {
+                        "hook_present": False,
+                        "learning_fields_emitted_symbol_count": 0,
+                        "trader_intended_target_position_count": 0,
+                        "urgency_count": 0,
+                        "training_reference_count": 0,
+                        "training_evidence_ready_count": 0,
+                        "shadow_symbol_count": 0,
+                    },
+                },
+            )
+        return (
+            {
+                "BBB.SZ": {
+                    "target_position": 0.08,
+                    "signal_strength": 0.60,
+                    "confidence": 0.76,
+                    "policy_entry_score": 0.76,
+                    "policy_entry_score_source": "trader_rl_serving_confidence",
+                    "source_traders": ["trend"],
+                    "owner_trader": "trend",
+                    "seat_id": "trend",
+                    "raw_strength": 0.60,
+                    "selection_score": 0.80,
+                    "selection_score_raw": 0.80,
+                    "effective_selection_score": 0.80,
+                    "rank_reason": "rl_incumbent_target_position",
+                    "signal_action": "buy",
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "has_position": False,
+                    "reasoning": "trend_rl_buy",
+                    "decision_source": "trader_rl_incumbent_serving",
+                    "trader_intended_target_position": 0.08,
+                    "training_run_id": "rl_trend_001",
+                    "training_manifest_path": "runtime_data/training_runs/rl_trend_001/manifest.json",
+                    "rl_artifact_id": "artifact-trend-001",
+                }
+            },
+            {
+                "reason": "ok",
+                "rl_serving_summary": {
+                    "status": "ready",
+                    "decision_source": "trader_rl_incumbent_serving",
+                    "artifact_id": "artifact-trend-001",
+                },
+                "learned_fields_summary": {
+                    "hook_present": False,
+                    "learning_fields_emitted_symbol_count": 0,
+                    "trader_intended_target_position_count": 0,
+                    "urgency_count": 0,
+                    "training_reference_count": 0,
+                    "training_evidence_ready_count": 0,
+                    "shadow_symbol_count": 0,
+                },
+            },
+        )
+
+    monkeypatch.setattr(rl_mod, "try_build_trader_signals_from_rl_serving", _fake_rl_serving)
     out_dir = tmp_path / "plans"
     snapshot_path = tmp_path / "stock_selection_snapshot.json"
     _write_stock_selection_snapshot(
@@ -542,23 +756,18 @@ def test_default_team_plan_uses_fused_signals_and_is_long_only(
     tg = diag.get("team_gate") or {}
     assert tg.get("scope") == "default_team_only"
     assert isinstance(tg.get("weights_by_trader"), dict)
+    signals = full_plan.get("signals") or []
+    assert len(signals) >= 1
 
-    # Monitoring-only: per-trader raw_strength distribution should be present to detect scale drift.
     pt = diag.get("per_trader") if isinstance(diag.get("per_trader"), dict) else {}
     for tr in ("stable", "trend"):
         trd = pt.get(tr) if isinstance(pt.get(tr), dict) else {}
-        stats = trd.get("raw_strength_stats")
-        assert isinstance(stats, dict)
-        assert int(stats.get("count") or 0) > 0
-        assert stats.get("p50") is not None
-        assert stats.get("p90") is not None
-        budget_feedback = trd.get("team_seat_budget_feedback")
-        assert budget_feedback in (None, {})
+        assert str((((trd.get("rl_serving_summary") or {}).get("status")) or "")) == "ready"
 
     lft = diag.get("learned_fields_team_summary") if isinstance(diag.get("learned_fields_team_summary"), dict) else {}
     assert bool((lft or {}).get("facts_only")) is True
     assert int((lft or {}).get("traders_total") or 0) == 2
-    assert int((lft or {}).get("traders_with_hook") or 0) == 2
+    assert int((lft or {}).get("traders_with_hook") or 0) == 0
     assert int((lft or {}).get("traders_with_learning_fields_emitted") or 0) == 0
     assert int((lft or {}).get("trader_intended_target_position_count_total") or 0) == 0
     assert int((lft or {}).get("urgency_count_total") or 0) == 0
@@ -568,172 +777,5 @@ def test_default_team_plan_uses_fused_signals_and_is_long_only(
     assert int((lft or {}).get("technical_feature_snapshot_count_total") or 0) == 0
     assert int((lft or {}).get("sector_feature_snapshot_count_total") or 0) == 0
     assert int((lft or {}).get("sector_feature_snapshot_missing_count_total") or 0) == 0
-    by_trader_lft = (lft or {}).get("by_trader") if isinstance((lft or {}).get("by_trader"), dict) else {}
-    assert bool(((by_trader_lft.get("stable") or {}).get("hook_present"))) is True
-    assert bool(((by_trader_lft.get("trend") or {}).get("hook_present"))) is True
-    assert int(((by_trader_lft.get("stable") or {}).get("trader_intended_target_position_count") or 0)) == 0
-    assert int(((by_trader_lft.get("trend") or {}).get("urgency_count") or 0)) == 0
-
-    lfv = diag.get("learned_fields_verify_summary") if isinstance(diag.get("learned_fields_verify_summary"), dict) else {}
-    assert str((lfv or {}).get("status") or "") == "report_missing"
-    assert bool((lfv or {}).get("report_found")) is False
-    assert int((lfv or {}).get("traders_total") or 0) == 2
-    assert int((lfv or {}).get("traders_ready_for_min_shadow_verify") or 0) == 0
-    assert int((lfv or {}).get("traders_with_shadow_sell_path_observed") or 0) == 0
-    assert (lfv or {}).get("traders_missing_sell_side_evidence") in (None, [])
-    assert (lfv or {}).get("traders_with_eval_sell_but_shadow_snapshot_missing") in (None, [])
-    assert int((lfv or {}).get("traders_with_eval_sell_but_shadow_snapshot_missing_count") or 0) == 0
-    assert str((((lfv or {}).get("business_readout") or {}).get("headline") or "")) == "尚无最新 shadow 验收报告"
-    by_trader = (lfv or {}).get("by_trader") if isinstance((lfv or {}).get("by_trader"), dict) else {}
-    assert by_trader == {}
-
-
-def test_default_team_plan_sell_only_signals_still_roll_up_held_intent_counts(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(tmp_path)
-
-    import pandas as pd
-    import zservices.trading.trading_plan_generation_service as tpg
-    import zinfra.persistence.unified_data_manager as udm
-
-    class _DummyDM:
-        def get_stock_data(
-            self,
-            symbol: str,
-            start_date: str,
-            end_date: str,
-            with_indicators: bool = False,
-        ) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            n = 80
-            close = pd.Series(range(1, n + 1), dtype="float64")
-            return pd.DataFrame({"close": close, "volume": 1000.0})
-
-    def _fake_predict(*, trader, trader_type: str, ohlcv, **kwargs):  # noqa: ANN001
-        _ = (trader, ohlcv, kwargs)
-        target = 0.03 if str(trader_type) == "stable" else 0.04
-        return {
-            "action": "sell",
-            "position": target,
-            "trader_intended_target_position": target,
-            "confidence": 0.8,
-            "reasoning": f"held_reduce_minimal({trader_type})",
-        }
-
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda: _DummyDM())
-    monkeypatch.setattr(tpg, "_predict_trader_decision", _fake_predict)
-
-    out_dir = tmp_path / "plans"
-    snapshot_path = tmp_path / "stock_selection_snapshot.json"
-    _write_stock_selection_snapshot(
-        path=snapshot_path,
-        by_trader={
-            "stable": ([], []),
-            "trend": ([], []),
-        },
-    )
-
-    seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
-    seat_ledger_path.parent.mkdir(parents=True, exist_ok=True)
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "seats": {
-                    "stable": {
-                        "positions": {
-                            "AAPL": {
-                                "owner_trader": "stable",
-                                "shares_total": 1000.0,
-                                "sellable_shares": 1000.0,
-                                "locked_shares_today": 0.0,
-                                "avg_cost": 10.0,
-                            }
-                        }
-                    },
-                    "trend": {
-                        "positions": {
-                            "TSLA": {
-                                "owner_trader": "trend",
-                                "shares_total": 1000.0,
-                                "sellable_shares": 1000.0,
-                                "locked_shares_today": 0.0,
-                                "avg_cost": 10.0,
-                            }
-                        }
-                    },
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
-    account_config = {
-        "seat_ledger": {"path": str(seat_ledger_path)},
-        "team_seat_budget": {
-            "snapshot": {
-                "seats": {
-                    "stable": {
-                        "status": "active",
-                        "approved_buying_power": 8000.0,
-                        "deployable_cash": 20000.0,
-                        "reserved_cash": 10000.0,
-                        "committed_capital": 70000.0,
-                    },
-                    "trend": {
-                        "status": "active",
-                        "approved_buying_power": 8000.0,
-                        "deployable_cash": 20000.0,
-                        "reserved_cash": 10000.0,
-                        "committed_capital": 70000.0,
-                    },
-                }
-            }
-        },
-    }
-
-    plan_inputs = {
-        "default": {
-            "as_of_date": "2025-01-03",
-            "trader_type": "default",
-            "candidate_pool": {
-                "stock_selection_snapshot_paths": {"runtime_history": str(snapshot_path)}
-            },
-        }
-    }
-
-    cfg = TradingPlanGenerationConfig(
-        enable_offline_eval_weights=True,
-        offline_eval_report_path=str(tmp_path / "offline_eval_missing.json"),
-        offline_eval_horizon=60,
-        enable_local_market_data_preflight=False,
-    )
-    generate_trading_plan_for_date(
-        as_of_date="2025-01-03",
-        trader_types=None,
-        account_config=account_config,
-        output_dir=str(out_dir),
-        plan_inputs=plan_inputs,
-        config=cfg,
-        prefer_governed_output=False,
-    )
-
-    plan_path = out_dir / "trading_plan_default.json"
-    full_plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    diag = full_plan.get("diagnostics") or {}
-    lft = diag.get("learned_fields_team_summary") if isinstance(diag.get("learned_fields_team_summary"), dict) else {}
-
-    assert int((lft or {}).get("traders_total") or 0) == 2
-    assert int((lft or {}).get("traders_with_hook") or 0) == 2
-    assert int((lft or {}).get("traders_with_learning_fields_emitted") or 0) == 2
-    assert int((lft or {}).get("trader_intended_target_position_count_total") or 0) == 2
-    assert int((lft or {}).get("urgency_count_total") or 0) == 0
-
-    by_trader = (lft or {}).get("by_trader") if isinstance((lft or {}).get("by_trader"), dict) else {}
-    assert int(((by_trader.get("stable") or {}).get("learning_fields_emitted_symbol_count") or 0)) == 1
-    assert int(((by_trader.get("stable") or {}).get("trader_intended_target_position_count") or 0)) == 1
-    assert int(((by_trader.get("trend") or {}).get("learning_fields_emitted_symbol_count") or 0)) == 1
-    assert int(((by_trader.get("trend") or {}).get("trader_intended_target_position_count") or 0)) == 1
+    assert str((diag.get("per_trader_decision_source") or {}).get("stable") or "") == "trader_rl_incumbent_serving"
+    assert str((diag.get("per_trader_decision_source") or {}).get("trend") or "") == "trader_rl_incumbent_serving"

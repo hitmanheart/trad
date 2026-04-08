@@ -1,0 +1,223 @@
+"""
+文件路径：tests/unit/zservices/test_rl_serving_runtime.py
+文件名：test_rl_serving_runtime.py
+文件职责：保护 trader RL serving runtime 的最小闭环，避免 live seat state 注入与 fail-closed 语义回归。
+"""
+
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+
+def _build_price_df(close_values: list[float]) -> pd.DataFrame:
+    idx = pd.date_range("2026-01-01", periods=len(close_values), freq="B")
+    return pd.DataFrame(
+        {
+            "date": idx,
+            "open": close_values,
+            "high": close_values,
+            "low": close_values,
+            "close": close_values,
+            "volume": [1_000_000] * len(close_values),
+        }
+    )
+
+
+def test_rl_serving_runtime_fail_closed_when_held_symbols_exceed_seat_capacity(monkeypatch) -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    monkeypatch.setattr(
+        mod,
+        "_load_serving_bundle",
+        lambda **kwargs: {
+            "entry": {"trader_type": "trend", "artifact_id": "artifact-demo"},
+            "meta": {},
+            "signature": {},
+            "manifest_path": "runtime_data/training_runs/demo/manifest.json",
+            "observation_contract": {"feature_count": 10},
+            "env_family": "seat_portfolio_v1",
+            "action_space_family": "continuous_target_position",
+            "seat_symbol_count": 1,
+            "seat_target_position_buckets": [0.0, 0.5, 1.0],
+            "model": object(),
+        },
+    )
+
+    symbol_to_df = {
+        "AAA.SZ": _build_price_df([10.0] * 80),
+        "BBB.SZ": _build_price_df([20.0] * 80),
+    }
+    portfolio_context = {
+        "seat_state_snapshot": {
+            "seats": {
+                "trend": {
+                    "deployable_cash": 90_000.0,
+                    "reserved_cash": 0.0,
+                    "approved_buying_power": 90_000.0,
+                    "committed_capital": 10_000.0,
+                }
+            }
+        }
+    }
+
+    with pytest.raises(mod.TraderRlServingRuntimeError, match="held_symbols_exceed_seat_capacity"):
+        mod.predict_trader_rl_target_rows(
+            trader_type="trend",
+            as_of_date="2026-04-03",
+            ranked_symbols=["AAA.SZ", "BBB.SZ"],
+            effective_scores={"AAA.SZ": 1.0, "BBB.SZ": 0.8},
+            selection_scores_raw={"AAA.SZ": 0.2, "BBB.SZ": 0.1},
+            symbol_to_df=symbol_to_df,
+            portfolio_context=portfolio_context,
+            owned_symbol_positions={
+                "AAA.SZ": {"shares_total": 100.0, "sellable_shares": 100.0, "locked_shares_today": 0.0, "avg_cost": 9.0},
+                "BBB.SZ": {"shares_total": 100.0, "sellable_shares": 100.0, "locked_shares_today": 0.0, "avg_cost": 19.0},
+            },
+            registry_path="runtime_data/trader_rl_incumbent_registry.json",
+        )
+
+
+def test_rl_serving_runtime_builds_live_target_rows(monkeypatch) -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    monkeypatch.setattr(
+        mod,
+        "_load_serving_bundle",
+        lambda **kwargs: {
+            "entry": {"trader_type": "trend", "artifact_id": "artifact-demo"},
+            "meta": {},
+            "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+            "manifest_path": "runtime_data/training_runs/demo/manifest.json",
+            "observation_contract": {"feature_count": 10},
+            "env_family": "seat_portfolio_v1",
+            "action_space_family": "continuous_target_position",
+            "seat_symbol_count": 2,
+            "seat_target_position_buckets": [0.0, 0.5, 1.0],
+            "model": object(),
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_predict_live_target_position_ratios",
+        lambda **kwargs: {
+            "status": "ready",
+            "observation_feature_count": 10,
+            "slot_rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "slot_index": 0,
+                    "target_position_ratio_raw": 0.8,
+                    "target_position": 0.08,
+                    "runtime_max_position_size": 0.1,
+                    "target_bucket_id": None,
+                },
+                {
+                    "symbol": "BBB.SZ",
+                    "slot_index": 1,
+                    "target_position_ratio_raw": 0.3,
+                    "target_position": 0.03,
+                    "runtime_max_position_size": 0.1,
+                    "target_bucket_id": None,
+                },
+            ],
+        },
+    )
+
+    out = mod.predict_trader_rl_target_rows(
+        trader_type="trend",
+        as_of_date="2026-04-03",
+        ranked_symbols=["AAA.SZ", "BBB.SZ"],
+        effective_scores={"AAA.SZ": 1.0, "BBB.SZ": 0.7},
+        selection_scores_raw={"AAA.SZ": 0.4, "BBB.SZ": 0.2},
+        symbol_to_df={
+            "AAA.SZ": _build_price_df([10.0] * 80),
+            "BBB.SZ": _build_price_df([20.0] * 80),
+        },
+        portfolio_context={
+            "seat_state_snapshot": {
+                "seats": {
+                    "trend": {
+                        "deployable_cash": 90_000.0,
+                        "reserved_cash": 0.0,
+                        "approved_buying_power": 90_000.0,
+                        "committed_capital": 10_000.0,
+                    }
+                }
+            }
+        },
+        owned_symbol_positions={
+            "AAA.SZ": {
+                "shares_total": 500.0,
+                "sellable_shares": 500.0,
+                "locked_shares_today": 0.0,
+                "avg_cost": 9.0,
+            }
+        },
+        registry_path="runtime_data/trader_rl_incumbent_registry.json",
+    )
+
+    assert out["status"] == "ready"
+    rows = list(out["rows"])
+    assert len(rows) == 2
+    by_symbol = {str(row["symbol"]): row for row in rows}
+    assert by_symbol["AAA.SZ"]["action_hint"] == "buy"
+    assert abs(float(by_symbol["AAA.SZ"]["current_position"]) - 0.05) < 1e-9
+    assert abs(float(by_symbol["AAA.SZ"]["delta_target_position"]) - 0.03) < 1e-9
+    assert by_symbol["BBB.SZ"]["action_hint"] == "buy"
+    assert float(by_symbol["BBB.SZ"]["target_position"]) == 0.03
+    diag = dict(out["diagnostics"])
+    assert diag["action_counts"]["buy"] == 2
+    assert diag["projection"]["projected_symbol_count"] == 2
+
+
+def test_load_serving_bundle_fail_closed_on_signature_mismatch(tmp_path) -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "rl_trend_demo" / "manifest.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        """
+{
+  "metadata": {
+    "model_compatibility_signature": {
+      "observation_schema_version": "d1_observation_v9_sector13",
+      "feature_set_id": "feature_set_actual",
+      "env_family": "seat_portfolio_v1",
+      "action_space_family": "continuous_target_position",
+      "seat_symbol_count": 10
+    }
+  }
+}
+        """.strip(),
+        encoding="utf-8",
+    )
+
+    registry_path = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    registry_path.write_text(
+        f"""
+{{
+  "incumbents": {{
+    "trend": {{
+      "artifact_id": "artifact-trend-demo",
+      "manifest_path": "{manifest_path.as_posix()}",
+      "signature": {{
+        "observation_schema_version": "d1_observation_v9_sector13",
+        "feature_set_id": "feature_set_registry",
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "continuous_target_position",
+        "seat_symbol_count": 10
+      }}
+    }}
+  }}
+}}
+        """.strip(),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(mod.TraderRlServingRuntimeError, match="signature_mismatch:feature_set_id"):
+        mod._load_serving_bundle(
+            trader_type="trend",
+            registry_path=registry_path,
+        )
