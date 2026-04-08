@@ -61,9 +61,6 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "stock_pool_stats", "zui.pages.page_renders", "render_stock_pool_stats"
         )
         self._register_lazy_page(
-            "news_policy_training", "zui.pages.page_renders", "render_news_policy_training"
-        )
-        self._register_lazy_page(
             "backtest_training", "zui.pages.page_renders", "render_backtest_training"
         )
         self._register_lazy_page(
@@ -285,8 +282,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "data_management": {"title": "数据管理", "icon": "📊", "category": "数据"},
             "stock_pool_stats": {"title": "基础股票池", "icon": "📈", "category": "数据"},
             # 训练 / 分析
-            "evolution_monitoring": {"title": "进化监控", "icon": "🧬", "category": "训练"},
-            "news_policy_training": {"title": "新闻/政策训练", "icon": "📰", "category": "训练"},
+            "evolution_monitoring": {"title": "策略监控", "icon": "📡", "category": "训练"},
             "backtest_training": {"title": "回测训练", "icon": "🔬", "category": "训练"},
             # 人工介入（只提示是否有待审核的新事件/新报告）
             "manual_review": {"title": "人工审核中心", "icon": "✅", "category": "系统工具"},
@@ -320,6 +316,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
                         type="primary" if page_key == current else "secondary",
                     ):
                         self.set_current_page(page_key)
+                        st.rerun()
             st.markdown("---")
             st.caption("点击切换页面")
 

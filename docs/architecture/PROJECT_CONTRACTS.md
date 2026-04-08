@@ -75,6 +75,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - `request_type`（str，白名单：`data_download` / `trader_plan_export` / `trading_plan_offline_eval` / `trade_gate_offline_compare` / `team_gate_long_window_compare`）
     - `source`（str，例如 `ui:data_management` / `ui:trading_plan` / `cli`）
     - `requested_at`（str，UTC ISO8601）
+    - `not_before`（str，可选，UTC ISO8601；仅表示“这个 request 最早何时允许被 scheduler 消费”）
     - `payload`（dict，不同 request_type 的参数体；未知字段允许但必须被 scheduler 忽略或显式拒绝，禁止静默改变生产语义）
     - `payload_hash`（str，sha256；由 `request_type + payload` 的稳定 JSON 计算；用于幂等去重）
   - receipt JSON schema（稳定字段；可扩展但不得改语义）：
@@ -88,6 +89,10 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - UI 触发白名单（当前只开放 2 类，强约束）
     - `data_download`：创建 `DataUpdateTaskType.STOCK_PRICE`（支持 `download_mode=initial_download/daily/weekly_redownload`）
     - `trader_plan_export`：创建 `DataUpdateTaskType.TRADER_PLAN_EXPORT`（默认 `plan_generation.mode=generate_if_missing`，避免覆盖 daily_workflow 的当日计划）
+  - `data_download` 延迟/补缺语义（发布级，确定性）
+    - `not_before` 只用于“稍后再消费同一条正式 request”，不是第二套调度系统；scheduler 在 `not_before > now_utc` 时必须保留 inbox 原文件，等未来 tick 再消费。
+    - `margin` 若出现“当日空返回/空表”且其余日更硬依赖已满足，允许 scheduler 自动追加当日定向补拉 request：先延迟 `2` 小时，再延迟 `3` 小时；只补 `margin`，不阻断其余正式日更主链。
+    - `margin` 同日补拉仍必须走 `data_download` 正式入口，且正式写盘执行者只能是 `scheduler`；`scheduler_iofast/heavy` 只负责长跑读快照，禁止消费写盘型正式 request。
   - `data_download` 的并发/可观测性约束（新增硬约束，防脑裂/防误点）
     - `scheduler` 必须把 `data_download` 任务的 `pending/running/completed/failed` 快照持续写入统一任务历史目录，禁止只在任务结束后才落盘，否则 UI 无法可靠判断“后台是否仍在下载”。
     - 对 `data_download` 新请求，若当前已有 `pending/running` 的正式下载任务，必须先做“数据类型重叠检查”。
@@ -95,6 +100,10 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 若任一侧 `data_types` 为空（表示“默认集合/不透明全集”），按保守口径视为“可能重叠”，同样必须 `skipped`。
     - Web/UI 的“初始化数据下载”按钮必须读取上述正式任务快照，在检测到后台仍有 `data_download` 任务活跃时自动置灰；按钮状态切换不得依赖用户手工刷新页面。
     - 活跃任务判断必须只认“当前 `scheduler` 进程启动之后”的 `pending/running` 快照，禁止把旧进程残留的历史快照误判成当前仍在执行。
+    - 自 `2026-04-08` 起，活跃任务判断还必须同时满足“与当前 scheduler 启动代际一致 + 未超过运行超时窗口”：
+      - scheduler 心跳 SSOT 必须稳定暴露 `boot_id`（每次启动唯一值），新建 `data_download` 任务快照也必须透传同一个 `scheduler_boot_id`，用于排除旧进程遗留的 `running` 假快照。
+      - 若 `running` 下载任务快照已超过 `task_timeout` 仍无完成/失败收口，冲突判断不得再把它当作“仍在执行”的正式活任务，避免后续补缺 request 被历史僵尸任务长期挡住。
+      - 人话：以后“真的还在跑”和“其实早就卡死/旧进程留下来的假 running”必须分开看，不能让后者一直把正式下载入口堵死。
   - 运维/CLI 补跑触发（UI 不提供按钮，强约束）
     - `trading_plan_offline_eval`：创建 `DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL`（facts-only，对照/评估证据；默认由 scheduler 周末 cron 生成）
     - `trade_gate_offline_compare`：创建 `DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE`（facts-only，对照/评估证据；默认由 scheduler 周末 cron 生成）
@@ -1484,14 +1493,38 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 自 `2026-04-07` 起，第一阶段生产接管补充硬约束：当 `training_evidence.ready_for_learned_fields=true` 且当前 symbol 已有持仓时，`trader_intended_target_position` 允许在 `trader snapshot -> plan signal` 接线阶段优先决定 `held_add / held_reduce / held_exit` 的目标仓位；规则壳此时只保留 fail-closed / 无预算 / 无证据 兜底职责。人话：RL 先接管“已经持有的票要不要多拿一点、减一点、还是清掉”，不是继续只做说明文字。
       - 自 `2026-04-08` 起，第二阶段正式主链也已切换：在不改变 `trader -> team fusion -> final plan` 主链结构的前提下，`stable / trend / opportunistic / explorer` 的正式 trader 主脑默认切到各自 `RL incumbent basket serving`；切换点固定在 `trader snapshot` 层，不得绕过 `team_signals.py` 或 `order_builder.py` 另起第二条生产链。人话：现在换掉的是 trader 的脑子，不是团队融合和下单职责。
       - 当前正式主链硬约束：`trader -> team fusion -> final plan` 这条正式链上，不再保留 `shadow / learning_fields_only / mode switch` 这类 trader 主脑切换开关。模型缺失、签名不兼容、推理失败都只允许显式阻断，并稳定留痕 `decision_source=rl_error / fallback_blocked=true / fallback_reason=*`，不得再自动回退到规则 `generate_signals(...)`。人话：宁可明确失败，也不能假装正常继续按旧规则交易。
-      - 当前 per-trader RL serving 输出契约写死：即使 trader 主脑切到 RL，进入 `team fusion / position sizing / order builder` 的 per-symbol signals 仍必须继续稳定提供 `target_position / signal_action / confidence / raw_strength / policy_entry_score / owner_trader / seat_id`；如有上游选股强度，还应继续透传 `selection_score_raw / effective_selection_score`，并继续透传 `decision_source / training_run_id / training_manifest_path / rl_artifact_id / rl_signature_summary` 供回放与读板解释。人话：以后换成 RL 主脑，也不能把团队融合和仓位层喂成另一套字段口径，而且还要能说清今天到底用了哪版冠军模型。
+      - 当前 per-trader RL serving 输出契约写死：即使 trader 主脑切到 RL，进入 `team fusion / position sizing / order builder` 的 per-symbol signals 仍必须继续稳定提供 `target_position / signal_action / confidence / raw_strength / policy_entry_score / owner_trader / seat_id`；如有上游选股强度，还应继续透传 `selection_score_raw / effective_selection_score`。
+      - 自 `2026-04-08` 起，正式主链还必须继续稳定透传：
+        - 模型指纹：`decision_source / training_run_id / training_manifest_path / rl_manifest_path / rl_artifact_id / rl_signature_summary`
+        - 交易员意图：`trader_intended_target_position / urgency / urgency_source`
+        - 席位预算解释：`seat_action_mode / seat_state_applied / seat_budget_ok / budget_block_reason / approved_buying_power / deployable_cash`
+        - 当前仓位对比：`current_position / delta_target_position`
+      - 自 `2026-04-08` 起，`TradingPlanArtifact.validate_minimal()` 也必须把上面这组 RL 主链字段纳入最小硬契约：
+        - 当 signal 明确来自 `decision_source=trader_rl_incumbent_serving`，或已带 `rl_manifest_path / rl_artifact_id / rl_signature_summary` 任一 RL 指纹时，至少必须稳定提供：
+          - `policy_entry_score_source`
+          - `seat_budget_ok`
+          - `current_position`
+          - `delta_target_position`
+          - `urgency`
+          - `urgency_source`
+          - `rl_manifest_path`
+          - `rl_artifact_id`
+          - `rl_signature_summary`（至少为 dict）
+        - 若 `seat_budget_ok=false` 且该 signal 仍表达“想继续加到更高目标仓位”（例如 `delta_target_position>0`），则还必须补 `budget_block_reason`，避免 UI/回放只看到“没买成”，却看不到“为什么没买成”。
+        - 人话：以后只要正式 RL 主链少了“模型是谁、想加到多少、为什么没加成、是不是预算卡住”，落盘校验就该直接报警，不能再悄悄混过去。
+      - 自 `2026-04-08` 起，交易计划页“仓位原因解释”也必须继续沿用同一组字段做只读说明：
+        - 至少要能直接看到：`当前仓位 / 模型目标仓位 / 目标缺口 / urgency / urgency_source / seat_budget_ok / budget_block_reason / rl_artifact_id / rl_manifest_path / policy_entry_score_source`
+        - 这些字段只用于读板、回放、诊断与验收，不得反向改写交易语义。
+      - `policy_entry_score` 不得再简单等于 `confidence`；至少要结合 `confidence + effective_selection_score + urgency/目标缺口` 形成稳定组合分数，并显式写明 `policy_entry_score_source`。
+      - 命名收口：当前对外新增字段优先统一用 `rl_*` 前缀；`training_manifest_path / artifact_id / signature_summary` 这组历史命名允许兼容保留，但不得再作为新增字段首选。人话：以后换成 RL 主脑，也不能把团队融合和仓位层喂成另一套字段口径，而且要能一眼看懂“模型本来想买多少、今天为什么没买、是不是被预算卡住、到底用的是哪版冠军模型”。
       - 当前 observation 投影硬约束：若正式候选股票数超过模型签名中的 `seat_symbol_count`，必须按确定性的 ranking / tie-break 规则投影进 observation slots；同一输入快照必须得到同一组 slots，禁止临时随手截断。人话：同样一批股票今天怎么喂给模型，必须每次都一样，不然回测和复盘都不可信。
       - 自 `2026-04-02` 起，4 个 trader 的 held add 预算判读也必须优先复用 `trader_runtime_base.py`：统一读取实验开关、统一换算 `max_additional_ratio / max_affordable_target` 这类预算事实；允许保留差异的只有各 trader 自己决定“要不要触发加仓”和“目标仓位怎么设”。人话：该统一的是“还能不能加、最多能加到哪”，不该统一的是“谁该更激进、谁该更保守”。
       - 自 `2026-04-02` 起，4 个 trader 的 held add 目标仓位还必须继续遵守“意图与预算分离”契约：trader 侧只能先给出自己的 `desired_target`（想加到多少），最终 `capped_target / increment / min_increment_satisfied` 必须由 `trader_runtime_base.py` 统一换算；禁止每个 trader 再各自写一套“预算钳制 + 最小增量判断”。人话：风格可以不同，但“这笔钱到底够不够加、加这么一点值不值得下单”必须全队同一把尺子。
       - 自 `2026-04-02` 起，4 个 trader 的 held `reasoning` 也必须优先复用 `trader_runtime_base.py` 的统一模板：trader 侧只允许补自己的风格字段，基座必须统一追加 `sellable / locked / current_position_ratio / avg_cost` 这组公共持仓事实；若动作属于 held add，还必须统一追加 `approved_buying_power / deployable_cash`。禁止继续让 4 个 trader 各自手写不同顺序、不同缺项的 held 解释串。人话：以后回看“为什么减仓/清仓/继续拿/加仓”时，要能用同一把尺子比 4 个 trader，而不是每个 trader 都像在讲自己的方言。
       - 自 `2026-04-02` 起，4 个 trader 的 held 动作还必须并行输出结构化 `held_reasoning_snapshot`：至少统一包含 `reasoning_key / style_metrics / sellable_shares / locked_shares_today / current_position_ratio / avg_cost`；若动作属于 held add，还必须统一追加 `approved_buying_power / deployable_cash`。该 snapshot 只用于诊断、页面、回放与验收，不得直接改变订单执行语义。人话：字符串继续给人看，snapshot 给系统稳稳地读，避免以后 UI/报表靠拆文字猜业务原因。
       - 自 `2026-04-02` 起，team/default 诊断层也必须允许只读透传 held 结构化证据：`diagnostics.trader.seat_state_action_summary` 与 `trader_evidence.diagnostics.trader.seat_state_action_summary` 至少允许补 `held_reasoning_snapshot_examples / held_reasoning_snapshot_reason_counts`；计划信号行也允许 best-effort 带 `held_reasoning_snapshot`。这些字段只服务回放、页面、验收与证据链，不得反向改变订单执行语义。人话：以后系统级读板不该只看“今天减仓了 1 次”，还该能看出“这 1 次减仓背后是哪组指标在触发”。
-      - 4 个 trader 的状态摘要应统一暴露 `formal_runtime_surface=signal_and_learning_fields_only`；`legacy_training_shell_present` 统一固定为 `false`，不得被任何正式 scheduler / CLI / champion registry 当作训练入口发现机制。人话：状态里不承认 trader 类身上还挂着正式训练壳。
+      - 4 个 trader 的状态摘要应统一暴露 `formal_runtime_surface=signal_and_learning_fields_only`；`legacy_training_shell_present` 统一固定为 `false`，不得被任何正式 scheduler / CLI / champion registry 当作训练入口发现机制。
+      - 自 `2026-04-08` 起，状态摘要还必须统一暴露 `formal_rl_mainline_ignores_rule_knobs=true`；若类内仍保留历史规则参数，只允许透传 `legacy_rule_knob_keys` 这类“有哪些旧旋钮还活着”的清单，禁止继续把 `position_size / trend_window / momentum_threshold / buy_threshold` 等具体值暴露成正式 runtime 调参面。人话：状态里可以承认“仓里还有老旋钮没物理删干净”，但不能再让新人误以为这些值还在正式主链里决定真钱交易。
       - `ExplorerTrader` 与 `StableTrader` 都不得再在 trader 类里恢复训练入口；若未来确需恢复，必须先更新 README/契约文档，再补 Docker 验证，并明确为什么 runtime 主链不能满足需求。人话：trader 类训练岔路不允许悄悄回潮。
       - `OpportunisticTrader` 已进一步删除类内 `train / predict / evaluate / save_model / load_model` 历史训练壳；正式训练、评估、冠军登记一律只认 runtime / evaluator 主链，不得再把 trader 类误读为自训练入口。
       - warm-start（历史兼容留痕；当前正式主链固定停用）：

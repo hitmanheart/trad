@@ -68,6 +68,7 @@ class ExplorerTrader(TraderRuntimeBase):
     TRADER_TYPE = "explorer"
     SEAT_ID = "explorer"
     PRIMARY_CLASS_NAME = "ExplorerTrader"
+    LEGACY_RULE_KNOB_KEYS = ("position_size", "short_window", "mid_window", "long_window", "buy_threshold")
 
     def __init__(self, config: dict[str, Any]):
         super().__init__(config)
@@ -331,9 +332,4 @@ class ExplorerTrader(TraderRuntimeBase):
         )
 
     def _get_runtime_status_extras(self) -> dict[str, Any]:
-        return {
-            "position_size": float(self.position_size),
-            "short_window": int(self.short_window),
-            "mid_window": int(self.mid_window),
-            "long_window": int(self.long_window),
-        }
+        return {"legacy_rule_knob_source": "class_local_legacy_compatibility"}

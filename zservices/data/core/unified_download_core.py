@@ -10,6 +10,7 @@
 """
 
 import logging
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -78,6 +79,24 @@ class UnifiedDataDownloadCore(UnifiedManager):
         self.fail_fast = self.get_config_value("downloader.fail_fast", True)
 
         self.logger.info("UnifiedDataDownloadCore initialized")
+
+    def _ensure_target_parent_writable(self, *, full_path: Path, data_type: DataType) -> None:
+        """在真正请求外部数据前，先校验目标目录可写。"""
+        parent = full_path.parent
+        try:
+            parent.mkdir(parents=True, exist_ok=True)
+        except Exception as exc:
+            raise RuntimeError(
+                f"target_parent_prepare_failed:{data_type.value}:{parent.as_posix()}:{exc}"
+            ) from exc
+
+        if not os.access(parent, os.W_OK):
+            raise RuntimeError(
+                "target_path_not_writable:"
+                f"{data_type.value}:{parent.as_posix()}; "
+                "likely running a write task in a read-only runner "
+                "(e.g. scheduler_iofast/heavy) or against a read-only mount"
+            )
 
     # ==================== 缺口分析 ====================
 
@@ -271,6 +290,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     },
                 )
 
+            self._ensure_target_parent_writable(full_path=full_path, data_type=data_type)
             df = self.tushare_handler.download(data_type=data_type)
             # Fail-fast (business semantics): for global_versioned data, an empty
             # provider result is NOT a successful download. This prevents "success
@@ -412,6 +432,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     },
                 )
 
+            self._ensure_target_parent_writable(full_path=full_path, data_type=data_type)
             df_raw = self.tushare_handler.download(
                 data_type=data_type, trade_date=trade_date_yyyymmdd
             )

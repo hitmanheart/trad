@@ -1128,11 +1128,29 @@ def _copy_rl_owner_metadata(*, target: dict[str, Any], source: dict[str, Any] | 
         target["training_run_id"] = str(src.get("training_run_id") or "").strip()
     if str(src.get("training_manifest_path") or "").strip():
         target["training_manifest_path"] = str(src.get("training_manifest_path") or "").strip()
+    if str(src.get("rl_manifest_path") or "").strip():
+        target["rl_manifest_path"] = str(src.get("rl_manifest_path") or "").strip()
     if str(src.get("rl_artifact_id") or "").strip():
         target["rl_artifact_id"] = str(src.get("rl_artifact_id") or "").strip()
     rl_signature_summary = src.get("rl_signature_summary")
     if isinstance(rl_signature_summary, dict) and rl_signature_summary:
         target["rl_signature_summary"] = dict(rl_signature_summary)
+    if src.get("seat_budget_ok") is not None:
+        target["seat_budget_ok"] = bool(src.get("seat_budget_ok"))
+    if str(src.get("budget_block_reason") or "").strip():
+        target["budget_block_reason"] = str(src.get("budget_block_reason") or "").strip()
+    if src.get("approved_buying_power") is not None:
+        target["approved_buying_power"] = float(src.get("approved_buying_power") or 0.0)
+    if src.get("deployable_cash") is not None:
+        target["deployable_cash"] = float(src.get("deployable_cash") or 0.0)
+    if src.get("current_position") is not None:
+        target["current_position"] = float(src.get("current_position") or 0.0)
+    if src.get("delta_target_position") is not None:
+        target["delta_target_position"] = float(src.get("delta_target_position") or 0.0)
+    if src.get("urgency") is not None:
+        target["urgency"] = float(src.get("urgency") or 0.0)
+    if str(src.get("urgency_source") or "").strip():
+        target["urgency_source"] = str(src.get("urgency_source") or "").strip()
 
 
 def _extract_trader_rl_serving_context(per_trader_diag_item: dict[str, Any] | None) -> dict[str, Any]:
@@ -1151,9 +1169,17 @@ def _extract_trader_rl_serving_context(per_trader_diag_item: dict[str, Any] | No
     signature_summary = rl_summary.get("signature_summary")
     if not isinstance(signature_summary, dict):
         signature_summary = {}
+    rl_manifest_path = str(
+        rl_summary.get("rl_manifest_path")
+        or rl_summary.get("manifest_path")
+        or item.get("rl_manifest_path")
+        or item.get("training_manifest_path")
+        or ""
+    ).strip() or None
     return {
         "decision_source": decision_source,
         "rl_artifact_id": artifact_id,
+        "rl_manifest_path": rl_manifest_path,
         "rl_signature_summary": dict(signature_summary),
     }
 

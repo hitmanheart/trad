@@ -423,15 +423,27 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
             "signal_action": "buy",
             "raw_strength": 0.7,
             "confidence": 0.82,
+            "policy_entry_score": 0.84,
+            "policy_entry_score_source": "trader_rl_serving_composite_v1",
             "owner_trader": "stable",
             "source_traders": ["stable"],
             "selection_score": 0.9,
             "selection_score_raw": 0.88,
             "effective_selection_score": 0.91,
             "reasoning": "rl_buy",
+            "seat_action_mode": "active_buy",
+            "seat_state_applied": True,
+            "seat_budget_ok": True,
+            "approved_buying_power": 90000.0,
+            "deployable_cash": 90000.0,
+            "current_position": 0.02,
+            "delta_target_position": 0.08,
+            "urgency": 0.88,
+            "urgency_source": "rl_target_gap_v1",
             "decision_source": "trader_rl_incumbent_serving",
             "training_run_id": "rl_stable_001",
             "training_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
+            "rl_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
             "rl_artifact_id": "artifact-stable-001",
             "rl_signature_summary": {
                 "feature_set_id": "d1_feature_v9",
@@ -445,11 +457,23 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
             "signal_action": "buy",
             "raw_strength": 0.6,
             "confidence": 0.76,
+            "policy_entry_score": 0.78,
+            "policy_entry_score_source": "trader_rl_serving_composite_v1",
             "owner_trader": "trend",
             "source_traders": ["trend"],
+            "seat_action_mode": "active_buy",
+            "seat_state_applied": True,
+            "seat_budget_ok": True,
+            "approved_buying_power": 60000.0,
+            "deployable_cash": 60000.0,
+            "current_position": 0.00,
+            "delta_target_position": 0.08,
+            "urgency": 0.84,
+            "urgency_source": "rl_target_gap_v1",
             "decision_source": "trader_rl_incumbent_serving",
             "training_run_id": "rl_trend_001",
             "training_manifest_path": "runtime_data/training_runs/rl_trend_001/manifest.json",
+            "rl_manifest_path": "runtime_data/training_runs/rl_trend_001/manifest.json",
             "rl_artifact_id": "artifact-trend-001",
             "rl_signature_summary": {
                 "feature_set_id": "d1_feature_v9",
@@ -517,6 +541,12 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
     assert str(signals["AAA.SZ"].get("decision_source") or "") == "trader_rl_incumbent_serving"
     assert str(signals["AAA.SZ"].get("training_run_id") or "") == "rl_stable_001"
     assert str(signals["AAA.SZ"].get("rl_artifact_id") or "") == "artifact-stable-001"
+    assert str(signals["AAA.SZ"].get("rl_manifest_path") or "") == "runtime_data/training_runs/rl_stable_001/manifest.json"
+    assert str(signals["AAA.SZ"].get("seat_action_mode") or "") == "active_buy"
+    assert bool(signals["AAA.SZ"].get("seat_budget_ok")) is True
+    assert abs(float(signals["AAA.SZ"].get("urgency") or 0.0) - 0.88) < 1e-9
+    assert abs(float(signals["AAA.SZ"].get("current_position") or 0.0) - 0.02) < 1e-9
+    assert abs(float(signals["AAA.SZ"].get("delta_target_position") or 0.0) - 0.08) < 1e-9
     assert str(((signals["AAA.SZ"].get("rl_signature_summary") or {}).get("feature_set_id")) or "") == "d1_feature_v9"
     assert str((diag.get("per_trader_decision_source") or {}).get("stable") or "") == "trader_rl_incumbent_serving"
     assert str((diag.get("per_trader_rl_artifact_id") or {}).get("trend") or "") == "artifact-trend-001"
@@ -617,7 +647,7 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
                         "signal_strength": 0.70,
                         "confidence": 0.82,
                         "policy_entry_score": 0.82,
-                        "policy_entry_score_source": "trader_rl_serving_confidence",
+                        "policy_entry_score_source": "trader_rl_serving_composite_v1",
                         "source_traders": ["stable"],
                         "owner_trader": "stable",
                         "seat_id": "stable",
@@ -632,10 +662,20 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
                         "avg_cost": 0.0,
                         "has_position": False,
                         "reasoning": "stable_rl_buy",
+                        "seat_action_mode": "active_buy",
+                        "seat_state_applied": True,
+                        "seat_budget_ok": True,
+                        "approved_buying_power": 100000.0,
+                        "deployable_cash": 80000.0,
+                        "current_position": 0.0,
+                        "delta_target_position": 0.10,
+                        "urgency": 0.90,
+                        "urgency_source": "rl_target_gap_v1",
                         "decision_source": "trader_rl_incumbent_serving",
                         "trader_intended_target_position": 0.10,
                         "training_run_id": "rl_stable_001",
                         "training_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
+                        "rl_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
                         "rl_artifact_id": "artifact-stable-001",
                     }
                 },
@@ -664,7 +704,7 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
                     "signal_strength": 0.60,
                     "confidence": 0.76,
                     "policy_entry_score": 0.76,
-                    "policy_entry_score_source": "trader_rl_serving_confidence",
+                    "policy_entry_score_source": "trader_rl_serving_composite_v1",
                     "source_traders": ["trend"],
                     "owner_trader": "trend",
                     "seat_id": "trend",
@@ -679,10 +719,20 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
                     "avg_cost": 0.0,
                     "has_position": False,
                     "reasoning": "trend_rl_buy",
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 100000.0,
+                    "deployable_cash": 90000.0,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.08,
+                    "urgency": 0.86,
+                    "urgency_source": "rl_target_gap_v1",
                     "decision_source": "trader_rl_incumbent_serving",
                     "trader_intended_target_position": 0.08,
                     "training_run_id": "rl_trend_001",
                     "training_manifest_path": "runtime_data/training_runs/rl_trend_001/manifest.json",
+                    "rl_manifest_path": "runtime_data/training_runs/rl_trend_001/manifest.json",
                     "rl_artifact_id": "artifact-trend-001",
                 }
             },
@@ -758,6 +808,11 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
     assert isinstance(tg.get("weights_by_trader"), dict)
     signals = full_plan.get("signals") or []
     assert len(signals) >= 1
+    first_signal = dict(signals[0])
+    assert str(first_signal.get("seat_action_mode") or "") == "active_buy"
+    assert bool(first_signal.get("seat_budget_ok")) is True
+    assert float(first_signal.get("urgency") or 0.0) > 0.0
+    assert str(first_signal.get("rl_manifest_path") or "").endswith("manifest.json")
 
     pt = diag.get("per_trader") if isinstance(diag.get("per_trader"), dict) else {}
     for tr in ("stable", "trend"):

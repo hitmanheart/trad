@@ -32,3 +32,22 @@ def test_download_status_manager_batch_summary(tmp_path) -> None:
 
     recent = manager.get_recent_batch_summary(window_minutes=10)
     assert recent["total_rows"] >= 3
+
+
+def test_download_status_manager_get_today_status_contains_failed_types(tmp_path) -> None:
+    db_path = tmp_path / "download_status.db"
+    manager = DownloadStatusManager(db_path=str(db_path), retention_days=None)
+
+    update_id = manager.start_daily_update(
+        date="2025-01-03",
+        trigger_type="manual",
+        data_types=[DataType.STOCK, DataType.MARGIN],
+    )
+    manager.update_daily_progress(update_id, DataType.STOCK, status="success", records=10)
+    manager.update_daily_progress(update_id, DataType.MARGIN, status="failed", error="empty provider result")
+    manager.complete_daily_update(update_id, status="completed")
+
+    status = manager.get_today_status("2025-01-03")
+    assert status["success_types"] == 1
+    assert status["failed_types"] == 1
+    assert status["total_types"] == 2

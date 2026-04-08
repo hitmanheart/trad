@@ -75,3 +75,30 @@ def test_load_alert_facts_reads_ssot(tmp_path: Path) -> None:
     alerts = snap.get("alerts")
     assert isinstance(alerts, list)
     assert any(isinstance(a, dict) and a.get("source") == "unit_test" for a in alerts)
+
+
+def test_load_alert_facts_skips_day_dirs_older_than_window(tmp_path: Path) -> None:
+    root_dir = tmp_path / "runtime_data" / "alerts"
+    recent_day = root_dir / "2026-01-21"
+    old_day = root_dir / "2025-12-01"
+    recent_day.mkdir(parents=True, exist_ok=True)
+    old_day.mkdir(parents=True, exist_ok=True)
+    (recent_day / "recent.json").write_text(
+        '{"level":"warning","source":"recent","title":"t","message":"m","event_time_utc":"2026-01-21T01:00:00+00:00"}',
+        encoding="utf-8",
+    )
+    (old_day / "old.json").write_text(
+        '{"level":"error","source":"old","title":"t","message":"m","event_time_utc":"2025-12-01T01:00:00+00:00"}',
+        encoding="utf-8",
+    )
+
+    snap = load_alert_facts(
+        window_hours=48,
+        now=datetime(2026, 1, 21, 12, 0, 0, tzinfo=timezone.utc),
+        root_dir=root_dir,
+    )
+
+    alerts = snap.get("alerts")
+    assert isinstance(alerts, list)
+    assert any(isinstance(a, dict) and a.get("source") == "recent" for a in alerts)
+    assert not any(isinstance(a, dict) and a.get("source") == "old" for a in alerts)

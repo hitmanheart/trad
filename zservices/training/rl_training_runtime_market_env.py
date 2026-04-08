@@ -53,16 +53,12 @@ def _build_market_env_default_feature_row() -> dict[str, float]:
 
 def _resolve_active_market_env_version_id() -> str:
     try:
-        from zservices.market_env.model_management import ModelRegistry
+        from zservices.market_env.daily_facts_runtime import resolve_active_market_env_model_context
 
-        registry = ModelRegistry("models/registry")
-        current = registry.get_current_version("KMeansTransformer")
-        if current is None:
+        current = resolve_active_market_env_model_context()
+        if str(current.get("status") or "") != "ready":
             return ""
-        tags = [str(x) for x in (current.tags or []) if str(x)]
-        if "market_env" not in tags:
-            return ""
-        return str(current.version_id or "")
+        return str(current.get("model_version_id") or "")
     except Exception:
         return ""
 

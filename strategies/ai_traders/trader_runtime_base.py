@@ -542,6 +542,12 @@ class TraderRuntimeBase:
     def _get_runtime_status_extras(self) -> dict[str, Any]:
         return {}
 
+    def _legacy_rule_knob_keys(self) -> list[str]:
+        raw = getattr(self, "LEGACY_RULE_KNOB_KEYS", ())
+        if not isinstance(raw, (list, tuple, set)):
+            return []
+        return [str(key) for key in raw if str(key).strip()]
+
     def get_status(self) -> dict[str, Any]:
         extras = {
             "trader_type": str(self._runtime_trader_type()),
@@ -552,6 +558,8 @@ class TraderRuntimeBase:
             "legacy_training_shell_present": bool(self.legacy_training_shell_present),
             "legacy_prediction_shell_present": bool(self.legacy_prediction_shell_present),
             "legacy_prediction_entrypoint": str(self.legacy_prediction_entrypoint),
+            "formal_rl_mainline_ignores_rule_knobs": True,
+            "legacy_rule_knob_keys": list(self._legacy_rule_knob_keys()),
         }
         custom_extras = self._get_runtime_status_extras()
         if isinstance(custom_extras, dict) and custom_extras:

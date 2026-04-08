@@ -36,6 +36,13 @@ def _alert_root(*, root_dir: Path | None) -> Path:
     return root_dir if root_dir is not None else (Path("runtime_data") / "alerts")
 
 
+def _parse_day_dir_name(name: str) -> datetime | None:
+    try:
+        return datetime.strptime(name, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
 def load_alert_facts(
     *,
     window_hours: int = 72,
@@ -56,17 +63,27 @@ def load_alert_facts(
         }
 
     # Collect candidate day dirs.
+    cutoff_day = cutoff.date()
+    effective_day = effective_now.date()
     day_dirs: list[Path] = []
     for d in sorted(root.iterdir(), reverse=True):
         if not d.is_dir():
             continue
         name = d.name
         if len(name) == 10 and name[4] == "-" and name[7] == "-":
+            day_dt = _parse_day_dir_name(name)
+            if day_dt is None:
+                continue
+            day_date = day_dt.date()
+            if day_date > effective_day:
+                continue
+            if day_date < cutoff_day:
+                break
             day_dirs.append(d)
 
     facts: list[dict[str, Any]] = []
     for day_dir in day_dirs:
-        for fp in sorted(day_dir.glob("*.json"), reverse=True):
+        for fp in day_dir.glob("*.json"):
             try:
                 raw = fp.read_text(encoding="utf-8").strip()
                 if not raw:

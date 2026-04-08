@@ -213,7 +213,21 @@ class TushareDownloadHandler:
 
         for attempt in range(max_attempts):
             try:
-                return self._call_provider(pro=pro, data_type=data_type, trade_date=trade_date, wait=wait)
+                df = self._call_provider(pro=pro, data_type=data_type, trade_date=trade_date, wait=wait)
+                if data_type == DataType.MARGIN and (df is None or getattr(df, "empty", True)):
+                    if attempt < max_attempts - 1:
+                        delay = min(max(float(base_delay) / 4.0, 2.0), 10.0)
+                        logger.warning(
+                            "download_by_trade_date %s/%s returned empty on attempt %d/%d, retrying in %.0fs...",
+                            data_type.value,
+                            trade_date,
+                            attempt + 1,
+                            max_attempts,
+                            delay,
+                        )
+                        time.sleep(delay)
+                        continue
+                return df
             except Exception as e:
                 err_lower = str(e).lower()
                 retryable = any(kw in err_lower for kw in _RETRYABLE_KEYWORDS)

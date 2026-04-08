@@ -24,6 +24,7 @@ class TrendTrader(TraderRuntimeBase):
     TRADER_TYPE = "trend"
     SEAT_ID = "trend"
     PRIMARY_CLASS_NAME = "TrendTrader"
+    LEGACY_RULE_KNOB_KEYS = ("trend_window", "momentum_threshold", "position_size")
 
     def __init__(self, config: dict[str, Any] | None = None):
         """初始化趋势交易者策略
@@ -436,12 +437,7 @@ class TrendTrader(TraderRuntimeBase):
         logger.info(f"配置已更新: {new_config}")
 
     def _get_runtime_status_extras(self) -> dict[str, Any]:
-        return {
-            "config": dict(self.config),
-            "trend_window": int(self.trend_window),
-            "momentum_threshold": float(self.momentum_threshold),
-            "position_size": float(self.position_size),
-        }
+        return {"legacy_rule_knob_source": "class_local_legacy_compatibility"}
 
 
 def create_trader_trend(config: dict[str, Any] | None = None) -> TrendTrader:

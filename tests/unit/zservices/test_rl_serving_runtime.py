@@ -164,11 +164,86 @@ def test_rl_serving_runtime_builds_live_target_rows(monkeypatch) -> None:
     assert by_symbol["AAA.SZ"]["action_hint"] == "buy"
     assert abs(float(by_symbol["AAA.SZ"]["current_position"]) - 0.05) < 1e-9
     assert abs(float(by_symbol["AAA.SZ"]["delta_target_position"]) - 0.03) < 1e-9
+    assert bool(by_symbol["AAA.SZ"]["seat_budget_ok"]) is True
+    assert str(by_symbol["AAA.SZ"]["seat_action_mode"]) == "active_buy"
+    assert abs(float(by_symbol["AAA.SZ"]["urgency"]) - 0.655) < 1e-9
+    assert str(by_symbol["AAA.SZ"]["urgency_source"]) == "rl_target_gap_v1"
+    assert by_symbol["AAA.SZ"]["budget_block_reason"] is None
     assert by_symbol["BBB.SZ"]["action_hint"] == "buy"
     assert float(by_symbol["BBB.SZ"]["target_position"]) == 0.03
     diag = dict(out["diagnostics"])
     assert diag["action_counts"]["buy"] == 2
+    assert diag["seat_action_mode_counts"]["active_buy"] == 2
     assert diag["projection"]["projected_symbol_count"] == 2
+
+
+def test_rl_serving_runtime_explains_budget_block_reason(monkeypatch) -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    monkeypatch.setattr(
+        mod,
+        "_load_serving_bundle",
+        lambda **kwargs: {
+            "entry": {"trader_type": "trend", "artifact_id": "artifact-demo"},
+            "meta": {},
+            "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+            "manifest_path": "runtime_data/training_runs/demo/manifest.json",
+            "observation_contract": {"feature_count": 10},
+            "env_family": "seat_portfolio_v1",
+            "action_space_family": "continuous_target_position",
+            "seat_symbol_count": 1,
+            "seat_target_position_buckets": [0.0, 0.5, 1.0],
+            "model": object(),
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_predict_live_target_position_ratios",
+        lambda **kwargs: {
+            "status": "ready",
+            "observation_feature_count": 10,
+            "slot_rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "slot_index": 0,
+                    "target_position_ratio_raw": 0.8,
+                    "target_position": 0.08,
+                    "runtime_max_position_size": 0.1,
+                    "target_bucket_id": None,
+                },
+            ],
+        },
+    )
+
+    out = mod.predict_trader_rl_target_rows(
+        trader_type="trend",
+        as_of_date="2026-04-03",
+        ranked_symbols=["AAA.SZ"],
+        effective_scores={"AAA.SZ": 1.0},
+        selection_scores_raw={"AAA.SZ": 0.4},
+        symbol_to_df={"AAA.SZ": _build_price_df([10.0] * 80)},
+        portfolio_context={
+            "seat_state_snapshot": {
+                "seats": {
+                    "trend": {
+                        "deployable_cash": 0.0,
+                        "reserved_cash": 0.0,
+                        "approved_buying_power": 0.0,
+                        "committed_capital": 10_000.0,
+                    }
+                }
+            }
+        },
+        owned_symbol_positions={},
+        registry_path="runtime_data/trader_rl_incumbent_registry.json",
+    )
+
+    row = dict(out["rows"][0])
+    assert str(row["action_hint"]) == "hold"
+    assert bool(row["seat_budget_ok"]) is False
+    assert str(row["seat_action_mode"]) == "blocked"
+    assert str(row["budget_block_reason"]) == "approved_buying_power_exhausted+deployable_cash_exhausted"
+    assert float(row["urgency"]) <= 0.15
 
 
 def test_load_serving_bundle_fail_closed_on_signature_mismatch(tmp_path) -> None:

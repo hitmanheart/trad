@@ -184,3 +184,49 @@ def test_trading_plan_page_generate_submits_request_and_reads_plan(tmp_path: Pat
                         assert payload.get("as_of_date_mode") == "latest_snapshot"
 
                         mock_render_plan.assert_called_once()
+
+
+def test_trading_plan_page_render_content_only_renders_selected_root_section() -> None:
+    page = TradingPlanPage()
+
+    with (
+        patch("zui.pages.trading_plan_page.st.markdown"),
+        patch("zui.pages.trading_plan_page.st.radio", return_value="history_plan"),
+        patch.object(page, "_init_services"),
+        patch.object(page, "_render_new_plan_tab") as mock_new,
+        patch.object(page, "_render_history_tab") as mock_history,
+    ):
+        page.render_content()
+
+    mock_history.assert_called_once()
+    mock_new.assert_not_called()
+
+
+def test_trading_plan_page_detail_sections_only_render_selected_panel() -> None:
+    page = TradingPlanPage()
+    plan = {"date": "2026-04-08", "generated_at": "2026-04-08T10:00:00Z"}
+
+    with (
+        patch("zui.pages.trading_plan_page.st.radio", return_value="position_sizing"),
+        patch.object(page, "_render_plan_evidence") as mock_evidence,
+        patch.object(page, "_render_position_sizing_reason_sheet") as mock_position,
+    ):
+        page._render_plan_detail_sections(plan)
+
+    mock_position.assert_called_once_with(plan)
+    mock_evidence.assert_not_called()
+
+
+def test_trading_plan_page_history_tab_only_renders_selected_section() -> None:
+    page = TradingPlanPage()
+
+    with (
+        patch("zui.pages.trading_plan_page.st.markdown"),
+        patch("zui.pages.trading_plan_page.st.radio", return_value="workflow_history"),
+        patch.object(page, "_render_manual_history_section") as mock_manual,
+        patch.object(page, "_render_workflow_history_section") as mock_workflow,
+    ):
+        page._render_history_tab()
+
+    mock_workflow.assert_called_once()
+    mock_manual.assert_not_called()

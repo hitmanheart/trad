@@ -1,11 +1,9 @@
-"""进化监控页面模块
+"""策略监控页面模块。
 
-提供进化监控页面的渲染功能，包括：
-- 策略进化监控
-- 模型监控
-- 参数优化
-- 趋势分析
-- 增强版可视化功能（适应度趋势、部落对比、收敛分析、多样性追踪）
+正式职责：
+- 只读展示 evolution_monitor 的真实监控事实
+- 汇总离线评估 / 纸面反馈 / 训练监控相关摘要
+- 不提供演示数据，不伪造增强能力
 """
 
 from typing import Any
@@ -32,11 +30,11 @@ logger = get_logger(__name__)
 
 
 class EvolutionMonitoringPage(ZBasePage):
-    """进化监控页面类（增强版）"""
+    """策略监控页面类。"""
 
     def __init__(self) -> None:
         """初始化进化监控页面"""
-        super().__init__(page_name="evolution_monitoring", title="🧬 进化监控")
+        super().__init__(page_name="evolution_monitoring", title="📡 策略监控")
 
         # 集成现有服务（如果可用）
         self.evolution_monitor = None
@@ -67,8 +65,9 @@ class EvolutionMonitoringPage(ZBasePage):
         pass
 
     def render_content(self) -> None:
-        """渲染进化监控页面"""
+        """渲染策略监控页面。"""
         st.markdown("---")
+        st.caption("只读展示离线评估、纸面反馈与历史监控事实；不生成演示数据。")
 
         # Readiness Gate Lite：依赖未就绪时只显示空态，避免误导
         try:
@@ -81,14 +80,9 @@ class EvolutionMonitoringPage(ZBasePage):
                         ok=self.evolution_monitor is not None,
                         hint="请先启动/注册 evolution_monitor",
                     ),
-                    ReadinessCheck(
-                        name="增强可视化组件可用",
-                        ok=bool(self.visualization_enhanced),
-                        hint="需安装并可导入增强可视化组件",
-                    ),
                 ],
-                title="就绪检查",
-                expanded=True,
+                title="监控就绪检查",
+                expanded=False,
                 block_on_fail=True,
             )
             if not ok:
@@ -97,62 +91,113 @@ class EvolutionMonitoringPage(ZBasePage):
             # 就绪检查本身失败时，不做演示兜底；保持原有防御逻辑
             pass
 
-        # 根据增强功能可用性选择渲染模式
+        if not (self.enhanced_features_available and self.visualization_enhanced):
+            st.info("高级趋势图组件未加载；当前展示概览、部落KPI与纸面反馈快照。")
+
+        self._render_monitor_sections()
+
+    def _render_monitor_sections(self) -> None:
+        """根据当前能力渲染正式可用监控分区。"""
+        sections = {
+            "overview": "📊 概览",
+            "tribe_kpi": "🏅 部落KPI",
+            "paper_feedback": "🧾 纸面反馈",
+        }
         if self.enhanced_features_available and self.visualization_enhanced:
-            self._render_enhanced_tabs()
-            return
+            sections.update(
+                {
+                    "fitness_trends": "📈 适应度趋势",
+                    "tribe_comparison": "🏆 部落对比",
+                    "convergence_analysis": "🎯 收敛分析",
+                    "diversity_tracking": "🌈 多样性追踪",
+                }
+            )
 
-        st.warning("增强进化监控不可用（已移除演示/模拟数据）。")
-        st.caption("请先接入 evolution_monitor 与可视化组件后再使用此页面。")
-        return
+        selected = st.radio(
+            "策略监控分区",
+            options=list(sections.keys()),
+            format_func=lambda key: sections.get(str(key), str(key)),
+            index=0,
+            horizontal=True,
+            key="strategy_monitoring_section",
+            label_visibility="collapsed",
+        )
 
-    def _render_enhanced_tabs(self) -> None:
-        """渲染增强版标签页"""
-        # 创建增强版标签页
-        tab1, tab2, tab3, tab4, tab5 = st.tabs(["📊 概览", "📈 适应度趋势", "🏆 部落对比", "🎯 收敛分析", "🌈 多样性追踪"])
-
-
-        with tab1:
+        if selected == "tribe_kpi":
+            self._render_kpi_report()
+        elif selected == "paper_feedback":
+            self._render_paper_feedback_snapshot()
+        elif selected == "fitness_trends":
+            self._render_fitness_trends()
+        elif selected == "tribe_comparison":
+            self._render_tribe_comparison()
+        elif selected == "convergence_analysis":
+            self._render_convergence_analysis()
+        elif selected == "diversity_tracking":
+            self._render_diversity_tracking()
+        else:
             self._render_overview_dashboard()
 
-        with tab2:
+    def _render_enhanced_tabs(self) -> None:
+        """渲染增强版分区（只渲染当前所选区块，避免 tabs 全量计算）。"""
+        sections = {
+            "overview": "📊 概览",
+            "fitness_trends": "📈 适应度趋势",
+            "tribe_comparison": "🏆 部落对比",
+            "convergence_analysis": "🎯 收敛分析",
+            "diversity_tracking": "🌈 多样性追踪",
+        }
+        selected = st.radio(
+            "进化监控分区",
+            options=list(sections.keys()),
+            format_func=lambda key: sections.get(str(key), str(key)),
+            index=0,
+            horizontal=True,
+            key="evolution_monitoring_enhanced_section",
+            label_visibility="collapsed",
+        )
+
+        if selected == "fitness_trends":
             self._render_fitness_trends()
-
-        with tab3:
+        elif selected == "tribe_comparison":
             self._render_tribe_comparison()
-
-        with tab4:
+        elif selected == "convergence_analysis":
             self._render_convergence_analysis()
-
-        with tab5:
+        elif selected == "diversity_tracking":
             self._render_diversity_tracking()
+        else:
+            self._render_overview_dashboard()
 
     def _render_legacy_tabs(self) -> None:
-        """渲染传统标签页（保持向后兼容）"""
-        # 创建传统标签页
-        tab_labels = [
-            "📈 策略进化",
-            "🔍 模型监控",
-            "⚙️ 参数优化",
-            "📊 趋势分析",
-        ]
-        tab1, tab2, tab3, tab4 = st.tabs(tab_labels)
+        """渲染传统分区（保持向后兼容，但只渲染当前所选区块）。"""
+        sections = {
+            "strategy_evolution": "📈 策略进化",
+            "model_monitoring": "🔍 模型监控",
+            "parameter_optimization": "⚙️ 参数优化",
+            "trend_analysis": "📊 趋势分析",
+        }
+        selected = st.radio(
+            "进化监控传统分区",
+            options=list(sections.keys()),
+            format_func=lambda key: sections.get(str(key), str(key)),
+            index=0,
+            horizontal=True,
+            key="evolution_monitoring_legacy_section",
+            label_visibility="collapsed",
+        )
 
-        with tab1:
+        if selected == "model_monitoring":
+            self._render_model_monitoring()
+        elif selected == "parameter_optimization":
+            self._render_parameter_optimization()
+        elif selected == "trend_analysis":
+            self._render_trend_analysis()
+        else:
             self._render_strategy_evolution()
 
-        with tab2:
-            self._render_model_monitoring()
-
-        with tab3:
-            self._render_parameter_optimization()
-
-        with tab4:
-            self._render_trend_analysis()
-
     def _render_overview_dashboard(self) -> None:
-        """渲染概览面板，使用现有数据源（只展示真实可追溯信息）"""
-        st.subheader("📊 进化概览面板")
+        """渲染概览面板，使用现有数据源（只展示真实可追溯信息）。"""
+        st.subheader("📊 策略监控概览")
 
         if not self.evolution_monitor:
             st.error("⚠️ 进化监控器未初始化，无法展示进化数据。请先启动/接入 evolution_monitor。")
@@ -166,10 +211,10 @@ class EvolutionMonitoringPage(ZBasePage):
             except TypeError:
                 summary = self.evolution_monitor.get_evolution_summary(time_range=EvolutionTimeRange.LAST_10_GENERATIONS)
             except Exception as e:
-                logger.warning(f"获取进化摘要失败: {e}")
+                logger.warning(f"获取策略监控摘要失败: {e}")
 
             if not isinstance(summary, dict):
-                st.info("暂无可用的进化摘要数据")
+                st.info("暂无可用的策略监控摘要数据")
                 return
 
             total_generations = int(summary.get("total_generations", 0) or 0)
@@ -212,15 +257,107 @@ class EvolutionMonitoringPage(ZBasePage):
 
             self._render_metrics_grid(title=None, metrics_data=overview_metrics_data, num_columns=4)
 
-            # 进化趋势概览图
-            if hasattr(self.evolution_monitor, "performance_archive"):
-                self._render_evolution_overview_chart()
-            else:
-                st.info("📈 进化趋势图需要历史数据支持")
+            best_tribe = summary.get("best_tribe")
+            last_update = summary.get("last_update")
+            if best_tribe or last_update:
+                caption_parts = []
+                if best_tribe:
+                    caption_parts.append(f"当前历史最佳部落：{best_tribe}")
+                if last_update:
+                    caption_parts.append(f"最后更新：{last_update}")
+                st.caption(" | ".join(caption_parts))
 
         except Exception as e:
             logger.error(f"概览面板渲染失败: {e}")
             st.error(f"概览面板渲染失败: {e}")
+
+    def _render_kpi_report(self) -> None:
+        """渲染部落 KPI 报告。"""
+        st.subheader("🏅 部落KPI")
+
+        if not self.evolution_monitor or not hasattr(self.evolution_monitor, "get_kpi_report"):
+            st.info("当前没有可读的部落 KPI 数据。")
+            return
+
+        try:
+            kpi_report = self.evolution_monitor.get_kpi_report()
+            if kpi_report is None or getattr(kpi_report, "empty", True):
+                st.info("当前还没有足够历史，暂时无法生成部落 KPI。")
+                return
+            st.dataframe(kpi_report, use_container_width=True, hide_index=True)
+        except Exception as e:
+            logger.error(f"部落 KPI 渲染失败: {e}")
+            st.error(f"部落 KPI 渲染失败: {e}")
+
+    def _render_paper_feedback_snapshot(self) -> None:
+        """渲染纸面反馈快照。"""
+        st.subheader("🧾 纸面反馈快照")
+
+        if not self.evolution_monitor or not hasattr(self.evolution_monitor, "get_evolution_summary"):
+            st.info("当前没有可读的纸面反馈快照。")
+            return
+
+        try:
+            summary = self.evolution_monitor.get_evolution_summary()
+            metadata = summary.get("metadata") if isinstance(summary, dict) else {}
+            paper_feedback = (
+                metadata.get("paper_trading_feedback") if isinstance(metadata, dict) else None
+            )
+            if not isinstance(paper_feedback, dict) or not paper_feedback:
+                st.info("暂无纸面反馈快照。")
+                return
+
+            status = str(paper_feedback.get("status") or "unknown")
+            if status == "missing":
+                st.info(f"纸面反馈快照缺失：{paper_feedback.get('path')}")
+                return
+
+            metrics_data = [
+                {
+                    "label": "窗口结束",
+                    "value": str(paper_feedback.get("window_end") or "N/A"),
+                    "delta": None,
+                    "help": "纸面反馈当前覆盖到的最新窗口结束日。",
+                },
+                {
+                    "label": "计划覆盖率",
+                    "value": (
+                        f"{float(paper_feedback['plan_coverage_ratio']):.2%}"
+                        if paper_feedback.get("plan_coverage_ratio") is not None
+                        else "N/A"
+                    ),
+                    "delta": None,
+                    "help": "纸面窗口里，有多少交易日拿到了可执行计划。",
+                },
+                {
+                    "label": "总收益",
+                    "value": (
+                        f"{float(paper_feedback['total_return']):.2%}"
+                        if paper_feedback.get("total_return") is not None
+                        else "N/A"
+                    ),
+                    "delta": None,
+                    "help": "纸面反馈窗口内的累计收益率。",
+                },
+                {
+                    "label": "最大回撤",
+                    "value": (
+                        f"{float(paper_feedback['max_drawdown']):.2%}"
+                        if paper_feedback.get("max_drawdown") is not None
+                        else "N/A"
+                    ),
+                    "delta": None,
+                    "help": "纸面反馈窗口内从峰值回落的最大幅度。",
+                },
+            ]
+            self._render_metrics_grid(title=None, metrics_data=metrics_data, num_columns=4)
+            st.caption(
+                f"状态：{status} | 组合交易日：{paper_feedback.get('portfolio_days') or 'N/A'} | "
+                f"生成时间：{paper_feedback.get('generated_at') or 'N/A'}"
+            )
+        except Exception as e:
+            logger.error(f"纸面反馈快照渲染失败: {e}")
+            st.error(f"纸面反馈快照渲染失败: {e}")
 
     def _render_fitness_trends(self) -> None:
         """渲染适应度趋势，集成现有监控数据"""
@@ -334,7 +471,7 @@ class EvolutionMonitoringPage(ZBasePage):
             logger.error(f"多样性追踪渲染失败: {e}")
             st.error(f"多样性追踪渲染失败: {e}")
     def _render_evolution_overview_chart(self) -> None:
-        st.info("该模块已移除演示/模拟数据；请使用增强版数据源或接入真实进化数据后再启用。")
+        st.info("概览页不再渲染历史演示图；请改用正式监控分区查看真实数据。")
         return
     def _render_strategy_evolution(self) -> None:
         st.info("该模块已移除演示/模拟数据；请使用增强版数据源或接入真实进化数据后再启用。")

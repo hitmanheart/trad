@@ -13,7 +13,7 @@ import subprocess
 import zipfile
 from pathlib import Path
 
-from tools.create_backup_v2 import ProjectBackupV2
+from tools.create_backup_v2 import ProjectBackupV2, build_arg_parser
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -221,3 +221,19 @@ def test_get_git_tracked_files_still_fails_for_missing_unmarked_paths(tmp_path: 
         raise AssertionError("expected RuntimeError")
 
     assert "missing=1 (missing.txt)" in message
+
+
+def test_backup_cli_defaults_to_full_backup_mode() -> None:
+    args = build_arg_parser().parse_args([])
+
+    assert args.mode == "code"
+    assert args.auto is True
+    assert args.include_key_models is True
+
+
+def test_backup_cli_can_switch_to_code_only_and_confirm() -> None:
+    args = build_arg_parser().parse_args(["--code-only", "--confirm"])
+
+    assert args.mode == "code"
+    assert args.auto is False
+    assert args.include_key_models is False

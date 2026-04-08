@@ -75,6 +75,7 @@ def submit_task_request(
     source: str = "unknown",
     request_id: str | None = None,
     requested_at: str | None = None,
+    not_before: str | None = None,
     paths: TaskRequestPaths | None = None,
 ) -> dict[str, Any]:
     """Write a task request fact into the inbox directory.
@@ -98,6 +99,8 @@ def submit_task_request(
         "requested_at": str(requested_at or "").strip() or _utc_now_iso(),
         "payload": dict(body),
     }
+    if str(not_before or "").strip():
+        req["not_before"] = str(not_before).strip()
     req["payload_hash"] = _compute_payload_hash({"request_type": rtype, "payload": dict(body)})
 
     out = p.inbox_dir / f"{rid}.json"
@@ -146,6 +149,27 @@ def _read_scheduler_started_at_utc() -> datetime | None:
     return _parse_iso_datetime(data.get("started_at_utc"))
 
 
+def _read_scheduler_runtime_identity() -> dict[str, Any]:
+    data = _safe_read_json_dict(Path("runtime_data") / "background_services" / "scheduler.json")
+    if not isinstance(data, dict):
+        return {"boot_id": "", "started_at_utc": None}
+    return {
+        "boot_id": str(data.get("boot_id") or "").strip(),
+        "started_at_utc": _parse_iso_datetime(data.get("started_at_utc")),
+    }
+
+
+def _parse_active_snapshot_timestamp(value: object) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    normalized = raw.replace("Z", "+00:00")
+    has_explicit_tz = normalized.endswith("+00:00") or ("T" in normalized and "+" in normalized[10:]) or ("T" in normalized and "-" in normalized[10:])
+    if not has_explicit_tz:
+        return None
+    return _parse_iso_datetime(raw)
+
+
 def _normalize_data_type_values(data_types: object) -> set[str] | None:
     if not isinstance(data_types, list) or not data_types:
         return None
@@ -170,16 +194,24 @@ def list_active_data_download_tasks(
     *,
     history_dir: str | None = None,
     limit: int = 50,
+    stale_running_seconds: int | None = None,
 ) -> list[dict[str, Any]]:
     """读取当前 scheduler 进程下仍活跃的数据下载任务快照。"""
 
-    from .defaults import resolve_history_dir
+    from .defaults import DEFAULT_TASK_TIMEOUT, resolve_history_dir
 
     history_path = Path(resolve_history_dir(history_dir=history_dir))
     if not history_path.exists():
         return []
 
-    scheduler_started_at = _read_scheduler_started_at_utc()
+    runtime_identity = _read_scheduler_runtime_identity()
+    scheduler_started_at = runtime_identity.get("started_at_utc")
+    scheduler_boot_id = str(runtime_identity.get("boot_id") or "").strip()
+    now_utc = datetime.now(timezone.utc)
+    timeout_seconds = max(
+        60,
+        int(stale_running_seconds if stale_running_seconds is not None else DEFAULT_TASK_TIMEOUT),
+    )
     snapshots: list[dict[str, Any]] = []
 
     for file in sorted(history_path.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -200,12 +232,28 @@ def list_active_data_download_tasks(
         mode = str(metadata.get("download_mode") or "").strip()
         if mode not in _DATA_DOWNLOAD_MODES:
             continue
+        snapshot_boot_id = str(metadata.get("scheduler_boot_id") or "").strip()
 
         snapshot_time = (
-            _parse_iso_datetime(data.get("started_at"))
-            or _parse_iso_datetime(data.get("created_at"))
+            _parse_active_snapshot_timestamp(data.get("started_at"))
+            or _parse_active_snapshot_timestamp(data.get("created_at"))
         )
-        if scheduler_started_at is not None and snapshot_time is not None and snapshot_time < scheduler_started_at:
+        snapshot_seen_at = snapshot_time or datetime.fromtimestamp(
+            file.stat().st_mtime, tz=timezone.utc
+        )
+        if scheduler_boot_id and snapshot_boot_id and snapshot_boot_id != scheduler_boot_id:
+            continue
+        if (
+            scheduler_started_at is not None
+            and snapshot_seen_at is not None
+            and snapshot_seen_at < scheduler_started_at
+        ):
+            continue
+        if (
+            status == "running"
+            and snapshot_seen_at is not None
+            and (now_utc - snapshot_seen_at).total_seconds() > float(timeout_seconds)
+        ):
             continue
 
         item = dict(data)
@@ -326,6 +374,12 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
         "requested_at": str(payload.get("requested_at") or "").strip() or _utc_now_iso(),
         "payload": dict(body),
     }
+    not_before = str(payload.get("not_before") or "").strip()
+    if not_before:
+        if _parse_iso_datetime(not_before) is None:
+            issues.append("invalid_not_before")
+        else:
+            normalized["not_before"] = not_before
     normalized["payload_hash"] = _compute_payload_hash(
         {"request_type": req_type, "payload": dict(body)}
     )
@@ -355,6 +409,7 @@ def process_task_request_inbox(
     accepted = 0
     rejected = 0
     skipped = 0
+    deferred = 0
 
     now_ts = time.time()
 
@@ -399,6 +454,11 @@ def process_task_request_inbox(
         rtype = str(norm["request_type"])
         payload = norm.get("payload") if isinstance(norm.get("payload"), dict) else {}
         payload_hash = str(norm.get("payload_hash") or "")
+        not_before_dt = _parse_iso_datetime(norm.get("not_before"))
+
+        if not_before_dt is not None and not_before_dt > datetime.now(timezone.utc):
+            deferred += 1
+            continue
 
         if _receipt_path(p, rid).exists() or _processed_marker_path(p, rid).exists():
             skipped += 1
@@ -448,6 +508,7 @@ def process_task_request_inbox(
                 mode = str(payload.get("download_mode") or "daily").strip() or "daily"
                 years = payload.get("years")
                 data_types = payload.get("data_types")
+                extra_metadata = payload.get("extra_metadata")
                 mode_label_map = {
                     "daily": "当日增量（交易日；非交易日将跳过）",
                     "initial_download": "初始/历史下载（后台长任务）",
@@ -464,6 +525,8 @@ def process_task_request_inbox(
                     md["years"] = years
                 if isinstance(data_types, list):
                     md["data_types"] = data_types
+                if isinstance(extra_metadata, dict):
+                    md.update(dict(extra_metadata))
 
                 requested_types = _normalize_data_type_values(data_types)
                 active_downloads = list_active_data_download_tasks(limit=50)
@@ -911,6 +974,7 @@ def process_task_request_inbox(
         "accepted": int(accepted),
         "rejected": int(rejected),
         "skipped": int(skipped),
+        "deferred": int(deferred),
         "paths": {
             "base_dir": str(p.base_dir).replace("\\", "/"),
             "inbox_dir": str(p.inbox_dir).replace("\\", "/"),

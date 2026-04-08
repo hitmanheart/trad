@@ -66,6 +66,65 @@ def _clamp01(value: Any) -> float:
     return float(max(0.0, min(1.0, _safe_float(value, 0.0))))
 
 
+def _derive_budget_block_reason(*, delta_target: float, approved_buying_power: float, deployable_cash: float) -> str | None:
+    if float(delta_target) <= 0.0025:
+        return None
+    reasons: list[str] = []
+    if float(approved_buying_power) <= 0.0:
+        reasons.append("approved_buying_power_exhausted")
+    if float(deployable_cash) <= 0.0:
+        reasons.append("deployable_cash_exhausted")
+    if not reasons:
+        return None
+    return "+".join(reasons)
+
+
+def _derive_seat_action_mode(
+    *,
+    action_hint: str,
+    has_position: bool,
+    seat_budget_ok: bool,
+    budget_block_reason: str | None,
+    delta_target: float,
+    target_position: float,
+) -> str:
+    action = str(action_hint or "hold").strip().lower()
+    if action == "buy":
+        if not seat_budget_ok or str(budget_block_reason or "").strip():
+            return "blocked"
+        return "active_buy"
+    if action == "reduce":
+        return "held_reduce"
+    if action == "sell":
+        return "held_exit"
+    if bool(has_position) or float(delta_target) < -0.0025:
+        return "held_keep"
+    return "blocked"
+
+
+def _derive_urgency(
+    *,
+    action_hint: str,
+    delta_target: float,
+    runtime_max_position_size: float,
+    target_position: float,
+    current_position: float,
+    seat_budget_ok: bool,
+) -> float:
+    action = str(action_hint or "hold").strip().lower()
+    runtime_cap = float(max(1e-6, float(runtime_max_position_size or 0.0)))
+    gap_ratio = float(min(1.0, abs(float(delta_target)) / runtime_cap))
+    target_ratio = float(min(1.0, max(float(target_position), float(current_position)) / runtime_cap))
+    base = 0.0
+    if action == "buy":
+        base = 0.40 + 0.45 * gap_ratio + 0.15 * target_ratio
+        if not bool(seat_budget_ok):
+            base = min(base, 0.15)
+    elif action in {"reduce", "sell"}:
+        base = 0.35 + 0.55 * gap_ratio + 0.10 * target_ratio
+    return float(_clamp01(base))
+
+
 def _read_json_dict(path: Path) -> dict[str, Any]:
     try:
         if not path.exists():
@@ -366,9 +425,11 @@ def predict_trader_rl_target_rows(
         delta_target = float(target_position - current_position)
         sellable_shares = float((position_row or {}).get("sellable_shares") or 0.0)
         has_position = bool((position_row or {}).get("has_position"))
+        approved_buying_power = float(live_state.get("approved_buying_power") or 0.0)
+        deployable_cash = float(live_state.get("deployable_cash") or 0.0)
         seat_budget_ok = bool(
-            float(live_state.get("approved_buying_power") or 0.0) > 0.0
-            and float(live_state.get("deployable_cash") or 0.0) > 0.0
+            approved_buying_power > 0.0
+            and deployable_cash > 0.0
         )
         if delta_target > 0.0025:
             action_hint = "buy" if seat_budget_ok else "hold"
@@ -384,6 +445,27 @@ def predict_trader_rl_target_rows(
         amplitude = float(max(target_raw, current_raw, delta_raw))
         confidence = float(_clamp01(max(0.25 + 0.75 * amplitude, 0.35 + 0.5 * effective_sel if action_hint == "buy" else 0.0)))
         raw_strength = float(max(delta_raw, 0.2 * target_raw) * max(0.35, effective_sel if action_hint == "buy" else confidence))
+        budget_block_reason = _derive_budget_block_reason(
+            delta_target=float(delta_target),
+            approved_buying_power=float(approved_buying_power),
+            deployable_cash=float(deployable_cash),
+        )
+        seat_action_mode = _derive_seat_action_mode(
+            action_hint=str(action_hint),
+            has_position=bool(has_position),
+            seat_budget_ok=bool(seat_budget_ok),
+            budget_block_reason=budget_block_reason,
+            delta_target=float(delta_target),
+            target_position=float(target_position),
+        )
+        urgency = _derive_urgency(
+            action_hint=str(action_hint),
+            delta_target=float(delta_target),
+            runtime_max_position_size=float(runtime_cap),
+            target_position=float(target_position),
+            current_position=float(current_position),
+            seat_budget_ok=bool(seat_budget_ok),
+        )
         rows.append(
             {
                 "symbol": str(sym),
@@ -394,7 +476,15 @@ def predict_trader_rl_target_rows(
                 "current_position": float(current_position),
                 "delta_target_position": float(delta_target),
                 "action_hint": str(action_hint),
+                "seat_action_mode": str(seat_action_mode),
+                "seat_state_applied": True,
+                "seat_budget_ok": bool(seat_budget_ok),
+                "budget_block_reason": str(budget_block_reason) if budget_block_reason else None,
+                "approved_buying_power": float(approved_buying_power),
+                "deployable_cash": float(deployable_cash),
                 "confidence": float(confidence),
+                "urgency": float(urgency),
+                "urgency_source": "rl_target_gap_v1",
                 "raw_strength": float(raw_strength if action_hint != "hold" else 0.0),
                 "selection_score_raw": float(selection_scores_raw.get(sym, 0.0) or 0.0),
                 "effective_selection_score": float(effective_scores.get(sym, 0.0) or 0.0),
@@ -416,7 +506,9 @@ def predict_trader_rl_target_rows(
             "decision_source": "trader_rl_incumbent_serving",
             "registry_path": str(Path(registry_path).as_posix()),
             "manifest_path": str(bundle.get("manifest_path") or ""),
+            "rl_manifest_path": str(bundle.get("manifest_path") or ""),
             "artifact_id": str((bundle.get("entry") or {}).get("artifact_id") or ""),
+            "rl_artifact_id": str((bundle.get("entry") or {}).get("artifact_id") or ""),
             "training_run_id": str(training_run_id or ""),
             "observation_schema_version": str((bundle.get("signature") or {}).get("observation_schema_version") or ""),
             "feature_set_id": str((bundle.get("signature") or {}).get("feature_set_id") or ""),
@@ -424,16 +516,26 @@ def predict_trader_rl_target_rows(
             "action_space_family": str(bundle.get("action_space_family") or ""),
             "seat_symbol_count": int(bundle.get("seat_symbol_count") or 0),
             "signature_summary": dict(bundle.get("signature_summary") or {}),
+            "rl_signature_summary": dict(bundle.get("signature_summary") or {}),
             "projection": dict(live_state.get("projection") or {}),
             "active_symbols": list(active_symbols),
             "live_total_capital_estimate": float(live_state.get("total_capital_estimate") or 0.0),
             "live_balance_cash": float(live_state.get("balance_cash") or 0.0),
+            "deployable_cash": float(live_state.get("deployable_cash") or 0.0),
+            "approved_buying_power": float(live_state.get("approved_buying_power") or 0.0),
             "observation_feature_count": int(prediction.get("observation_feature_count") or 0),
             "action_counts": {
                 "buy": int(sum(1 for row in rows if str(row.get("action_hint")) == "buy")),
                 "reduce": int(sum(1 for row in rows if str(row.get("action_hint")) == "reduce")),
                 "sell": int(sum(1 for row in rows if str(row.get("action_hint")) == "sell")),
                 "hold": int(sum(1 for row in rows if str(row.get("action_hint")) == "hold")),
+            },
+            "seat_action_mode_counts": {
+                "active_buy": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "active_buy")),
+                "blocked": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "blocked")),
+                "held_keep": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "held_keep")),
+                "held_reduce": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "held_reduce")),
+                "held_exit": int(sum(1 for row in rows if str(row.get("seat_action_mode")) == "held_exit")),
             },
         },
     }

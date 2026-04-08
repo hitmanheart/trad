@@ -656,6 +656,7 @@ class DownloadStatusManager:
             "update_time": result['update_time'],
             "trigger_type": result['trigger_type'],
             "success_types": result['success_types'],
+            "failed_types": result['failed_types'],
             "total_types": result['total_types'],
             "details": json.loads(result['data_types_json'] or '[]')
         }

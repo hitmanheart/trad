@@ -30,6 +30,25 @@ def _build_empty_learned_fields_summary() -> dict[str, Any]:
     }
 
 
+def _clamp01(value: Any) -> float:
+    try:
+        return float(max(0.0, min(1.0, float(value or 0.0))))
+    except Exception:
+        return 0.0
+
+
+def _compute_policy_entry_score(row: dict[str, Any]) -> float:
+    confidence = float(_clamp01(row.get("confidence")))
+    urgency = float(_clamp01(row.get("urgency")))
+    action_hint = str(row.get("action_hint") or "").strip().lower()
+    selection_component = (
+        float(_clamp01(row.get("effective_selection_score")))
+        if action_hint == "buy"
+        else confidence
+    )
+    return float(_clamp01(0.50 * confidence + 0.30 * selection_component + 0.20 * urgency))
+
+
 def build_trader_signals_from_rl_serving(
     *,
     trader_type: str,
@@ -57,8 +76,15 @@ def build_trader_signals_from_rl_serving(
     diag = dict(result.get("diagnostics") or {})
     training_run_id = str(diag.get("training_run_id") or "").strip()
     training_manifest_path = str(diag.get("manifest_path") or "").strip()
+    rl_manifest_path = str(diag.get("rl_manifest_path") or training_manifest_path or "").strip()
     artifact_id = str(diag.get("artifact_id") or "").strip()
+    rl_artifact_id = str(diag.get("rl_artifact_id") or artifact_id or "").strip()
     signature_summary = dict(diag.get("signature_summary") or {}) if isinstance(diag.get("signature_summary"), dict) else {}
+    rl_signature_summary = (
+        dict(diag.get("rl_signature_summary") or {})
+        if isinstance(diag.get("rl_signature_summary"), dict)
+        else dict(signature_summary)
+    )
 
     sells: list[dict[str, Any]] = []
     held_buys: list[dict[str, Any]] = []
@@ -97,12 +123,13 @@ def build_trader_signals_from_rl_serving(
         signal_action = "buy"
         if action_hint in {"sell", "reduce"}:
             signal_action = "reduce" if target_position > 0.0 else "sell"
+        policy_entry_score = _compute_policy_entry_score(row)
         signals[sym] = {
             "target_position": float(target_position),
             "signal_strength": float(max(0.0, float(row.get("raw_strength") or 0.0))),
             "confidence": float(max(0.0, min(1.0, float(row.get("confidence") or 0.0)))),
-            "policy_entry_score": float(max(0.0, min(1.0, float(row.get("confidence") or 0.0)))),
-            "policy_entry_score_source": "trader_rl_serving_confidence",
+            "policy_entry_score": float(policy_entry_score),
+            "policy_entry_score_source": "trader_rl_serving_composite_v1",
             "source_traders": [str(trader_type)],
             "owner_trader": str(trader_type),
             "seat_id": str(trader_type),
@@ -112,6 +139,14 @@ def build_trader_signals_from_rl_serving(
             "effective_selection_score": float(row.get("effective_selection_score") or 0.0),
             "rank_reason": "rl_incumbent_target_position",
             "signal_action": str(signal_action),
+            "seat_action_mode": str(row.get("seat_action_mode") or ""),
+            "seat_state_applied": bool(row.get("seat_state_applied")),
+            "seat_budget_ok": bool(row.get("seat_budget_ok")),
+            "budget_block_reason": str(row.get("budget_block_reason") or "") or None,
+            "approved_buying_power": float(row.get("approved_buying_power") or 0.0),
+            "deployable_cash": float(row.get("deployable_cash") or 0.0),
+            "current_position": float(row.get("current_position") or 0.0),
+            "delta_target_position": float(row.get("delta_target_position") or 0.0),
             "sellable_shares": float(row.get("sellable_shares") or 0.0),
             "locked_shares_today": float(row.get("locked_shares_today") or 0.0),
             "avg_cost": float(row.get("avg_cost") or 0.0),
@@ -119,16 +154,19 @@ def build_trader_signals_from_rl_serving(
             "reasoning": str(row.get("reasoning") or "") or None,
             "decision_source": "trader_rl_incumbent_serving",
             "trader_intended_target_position": float(target_position),
+            "urgency": float(row.get("urgency") or 0.0),
+            "urgency_source": str(row.get("urgency_source") or "") or "rl_target_gap_v1",
             "training_run_id": str(row.get("training_run_id") or training_run_id or ""),
             "training_manifest_path": str(row.get("training_manifest_path") or training_manifest_path or ""),
-            "rl_artifact_id": str(artifact_id or ""),
+            "rl_manifest_path": str(row.get("rl_manifest_path") or rl_manifest_path or ""),
+            "rl_artifact_id": str(row.get("rl_artifact_id") or rl_artifact_id or ""),
         }
         if row.get("target_position_ratio_raw") is not None:
             signals[sym]["rl_target_position_ratio_raw"] = float(row.get("target_position_ratio_raw") or 0.0)
         if row.get("target_bucket_id") is not None:
             signals[sym]["rl_target_bucket_id"] = int(row.get("target_bucket_id"))
-        if signature_summary:
-            signals[sym]["rl_signature_summary"] = dict(signature_summary)
+        if rl_signature_summary:
+            signals[sym]["rl_signature_summary"] = dict(rl_signature_summary)
 
     diag.update(
         {
@@ -139,9 +177,12 @@ def build_trader_signals_from_rl_serving(
             "buy_cap": int(buy_cap),
             "decision_source": "trader_rl_incumbent_serving",
             "artifact_id": str(artifact_id or ""),
+            "rl_artifact_id": str(rl_artifact_id or ""),
             "training_run_id": str(training_run_id or (Path(training_manifest_path).parent.name if training_manifest_path else "")),
             "manifest_path": str(training_manifest_path or ""),
+            "rl_manifest_path": str(rl_manifest_path or ""),
             "signature_summary": dict(signature_summary),
+            "rl_signature_summary": dict(rl_signature_summary),
         }
     )
     return signals, {

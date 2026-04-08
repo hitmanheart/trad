@@ -130,3 +130,41 @@ class TestEvolutionMonitoringPageMetrics:
 
         assert err.called is True
         mock_render_grid.assert_not_called()
+
+    def test_render_enhanced_tabs_only_renders_selected_section(self):
+        self.page.evolution_monitor = _StubEvolutionMonitor()
+        self.page.visualization_enhanced = MagicMock()
+        self.page.enhanced_features_available = True
+
+        with (
+            patch("zui.pages.evolution_monitoring_page.st.radio", return_value="overview"),
+            patch.object(self.page, "_render_overview_dashboard") as mock_overview,
+            patch.object(self.page, "_render_fitness_trends") as mock_fitness,
+            patch.object(self.page, "_render_tribe_comparison") as mock_tribe,
+            patch.object(self.page, "_render_convergence_analysis") as mock_conv,
+            patch.object(self.page, "_render_diversity_tracking") as mock_div,
+        ):
+            self.page._render_enhanced_tabs()
+
+        mock_overview.assert_called_once()
+        mock_fitness.assert_not_called()
+        mock_tribe.assert_not_called()
+        mock_conv.assert_not_called()
+        mock_div.assert_not_called()
+
+    def test_render_content_without_enhanced_component_still_renders_formal_sections(self):
+        self.page.evolution_monitor = _StubEvolutionMonitor()
+        self.page.visualization_enhanced = None
+        self.page.enhanced_features_available = False
+
+        with (
+            patch("zui.pages.evolution_monitoring_page.st.markdown"),
+            patch("zui.pages.evolution_monitoring_page.st.caption"),
+            patch("zui.pages.evolution_monitoring_page.st.info"),
+            patch("zui.components.readiness_gate.render_readiness_gate", return_value=True),
+            patch("zui.pages.evolution_monitoring_page.st.radio", return_value="overview"),
+            patch.object(self.page, "_render_overview_dashboard") as mock_overview,
+        ):
+            self.page.render_content()
+
+        mock_overview.assert_called_once()

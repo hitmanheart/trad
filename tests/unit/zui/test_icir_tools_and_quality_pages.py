@@ -283,6 +283,173 @@ def test_build_production_aligned_replay_view_model_reads_runtime_and_history(tm
     assert out["last"]["duration_seconds"] == 12.3
 
 
+def test_build_production_aligned_replay_report_detail_reads_window_rows_and_sample_plan(tmp_path) -> None:
+    history_path = tmp_path / "runtime_data" / "production_aligned_replay_history" / "demo.json"
+    plan_path = tmp_path / "runtime_data" / "production_aligned_replay_generated_plans" / "demo_fp" / "2026-04-03" / "trading_plan_default.json"
+    stable_plan_path = tmp_path / "runtime_data" / "production_aligned_replay_generated_plans" / "demo_fp" / "2026-04-03" / "trading_plan_stable.json"
+    offline_eval_history_path = tmp_path / "runtime_data" / "trading_plan_offline_eval_history" / "2026-04-03_demo.json"
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+    plan_path.parent.mkdir(parents=True, exist_ok=True)
+    stable_plan_path.parent.mkdir(parents=True, exist_ok=True)
+    offline_eval_history_path.parent.mkdir(parents=True, exist_ok=True)
+
+    plan_path.write_text(
+        json.dumps(
+            {
+                "trading_plan": {"orders": [], "status": "ok"},
+                "signals": [
+                    {
+                        "symbol": "AAA.SZ",
+                        "owner_trader": "stable",
+                        "seat_id": "stable",
+                        "target_position": 0.10,
+                        "trader_intended_target_position": 0.12,
+                        "current_position": 0.02,
+                        "delta_target_position": 0.10,
+                        "urgency": 0.88,
+                        "urgency_source": "rl_target_gap_v1",
+                        "seat_budget_ok": True,
+                        "seat_action_mode": "active_buy",
+                        "decision_source": "trader_rl_incumbent_serving",
+                        "rl_artifact_id": "artifact-stable-001",
+                        "rl_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
+                        "policy_entry_score_source": "trader_rl_serving_composite_v1",
+                        "rl_signature_summary": {"feature_set_id": "d1_feature_v9"},
+                    }
+                ],
+                "diagnostics": {"position_sizing": {"mode_effective": "kelly_cap_only"}},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    history_path.write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-04-07T10:00:00+00:00",
+                "status": "ok",
+                "summary": "demo summary",
+                "request": {
+                    "start_date": "2026-04-02",
+                    "end_date": "2026-04-03",
+                    "replay_mode": "rebuild_all_with_current_incumbents",
+                    "window_sampling": "latest_only",
+                },
+                "results": {
+                    "effective_plan_root": str((tmp_path / "runtime_data" / "production_aligned_replay_generated_plans" / "demo_fp").as_posix()),
+                    "selected_window_ends": ["2026-04-03"],
+                    "offline_eval_replay": {
+                        "items": [
+                            {
+                                "window_end": "2026-04-03",
+                                "status": "ok",
+                                "summary": "window ok",
+                                "artifacts": {
+                                    "history": str(offline_eval_history_path.as_posix()),
+                                },
+                                "resumed": False,
+                            }
+                        ]
+                    },
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    offline_eval_history_path.write_text(
+        json.dumps(
+            {
+                "results": {
+                    "default__20": {
+                        "trader_type": "default",
+                        "horizon": 20,
+                        "window_start": "2026-03-10",
+                        "window_end": "2026-04-03",
+                        "candidate": {
+                            "raw": {"start_date": "2026-03-10", "end_date": "2026-04-03", "daily_returns": [0.01, -0.005, 0.02]},
+                            "metrics": {"success": True, "total_return": 0.0249, "max_drawdown": -0.03, "trade_count": 5},
+                            "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.64}},
+                        },
+                    },
+                    "stable__20": {
+                        "trader_type": "stable",
+                        "horizon": 20,
+                        "window_start": "2026-03-10",
+                        "window_end": "2026-04-03",
+                        "candidate": {
+                            "raw": {"start_date": "2026-03-10", "end_date": "2026-04-03", "daily_returns": [0.02, 0.0, 0.01]},
+                            "metrics": {"success": True, "total_return": 0.0302, "max_drawdown": -0.02, "trade_count": 4},
+                            "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.52}},
+                        },
+                    },
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    out = data_service.build_production_aligned_replay_report_detail(str(history_path.as_posix()))
+    stable_plan_path.write_text(
+        json.dumps(
+            {
+                "trading_plan": {"orders": [], "status": "ok"},
+                "signals": [
+                    {
+                        "symbol": "BBB.SZ",
+                        "owner_trader": "stable",
+                        "seat_id": "stable",
+                        "target_position": 0.08,
+                        "trader_intended_target_position": 0.09,
+                        "current_position": 0.01,
+                        "delta_target_position": 0.08,
+                        "urgency": 0.81,
+                        "urgency_source": "rl_target_gap_v1",
+                        "seat_budget_ok": True,
+                        "seat_action_mode": "active_buy",
+                        "decision_source": "trader_rl_incumbent_serving",
+                        "rl_artifact_id": "artifact-stable-002",
+                        "rl_manifest_path": "runtime_data/training_runs/rl_stable_002/manifest.json",
+                        "policy_entry_score_source": "trader_rl_serving_composite_v1",
+                        "rl_signature_summary": {"feature_set_id": "d1_feature_v9"},
+                    }
+                ],
+                "diagnostics": {"position_sizing": {"mode_effective": "kelly_cap_only"}},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    stable_out = data_service.build_production_aligned_replay_report_detail(
+        str(history_path.as_posix()),
+        sample_trader_type="stable",
+    )
+
+    assert out["status"] == "ready"
+    assert out["summary"] == "demo summary"
+    assert out["sample_window_end"] == "2026-04-03"
+    assert out["sample_plan_status"] == "ready"
+    assert out["window_rows"][0]["window_end"] == "2026-04-03"
+    assert out["window_rows"][0]["summary"] == "window ok"
+    assert out["sample_plan"]["signals"][0]["symbol"] == "AAA.SZ"
+    assert out["compare_horizon_days"] == 20
+    compare_rows = list(out.get("compare_rows") or [])
+    assert compare_rows[0]["角色"] == "团队融合(default)"
+    assert compare_rows[0]["近20交易日最终收益（含成本）"] == "2.49%"
+    assert compare_rows[0]["平均仓位"] == "64.00%"
+    assert compare_rows[1]["角色"] == "稳健席位(stable)"
+    assert compare_rows[1]["近20交易日最终收益（含成本）"] == "3.02%"
+    assert compare_rows[1]["平均仓位"] == "52.00%"
+    curve_rows = list(out.get("curve_rows") or [])
+    assert any(row["role"] == "团队融合(default)" for row in curve_rows)
+    assert any(row["role"] == "稳健席位(stable)" for row in curve_rows)
+    assert stable_out["sample_trader_type"] == "stable"
+    assert stable_out["sample_plan_status"] == "ready"
+    assert stable_out["sample_plan"]["signals"][0]["symbol"] == "BBB.SZ"
+    assert stable_out["sample_plan_path"].endswith("trading_plan_stable.json")
+
+
 def test_page_factory_registers_tools_catalog_icir_and_production_replay_pages() -> None:
     factory = PageFactory()
     pages = factory.get_available_pages()

@@ -448,20 +448,22 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
     def _try_load_existing_model(self) -> None:
         """尝试加载已有模型"""
         try:
-            # 优先：从 models/registry 加载“最新版本”
+            # 优先：从正式 active pointer 加载，避免“仓库里最新模型文件”误切主链。
             try:
-                from zservices.market_env.model_management import ModelRegistry
+                from zservices.market_env.daily_facts_runtime import (
+                    resolve_active_market_env_model_context,
+                )
 
-                registry = ModelRegistry("models/registry")
-                current = registry.get_current_version("KMeansTransformer")
-                if current is not None:
-                    p = Path("models/registry") / "models" / f"{current.version_id}.pkl"
+                current = resolve_active_market_env_model_context()
+                if str(current.get("status") or "") == "ready":
+                    p = Path(str(current.get("model_path") or ""))
                     if p.exists():
-                        self.load_model(str(p), version=current.version_id)
-                        self._last_training_time = current.created_at
+                        version_id = str(current.get("model_version_id") or "").strip() or None
+                        self.load_model(str(p), version=version_id)
                         logger.info(
-                            "MarketEnvJudgeService 已加载 registry 模型 [version_id=%s]",
-                            current.version_id,
+                            "MarketEnvJudgeService 已加载 formal active 模型 [version_id=%s, source=%s]",
+                            version_id,
+                            current.get("source"),
                         )
                         return
             except Exception as e:  # pragma: no cover - 防御性兜底

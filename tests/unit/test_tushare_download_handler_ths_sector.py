@@ -16,6 +16,7 @@ class _FakePro:
     def __init__(self):
         self.cyq_calls = 0
         self.daily_basic_calls = 0
+        self.margin_calls = 0
 
     def ths_index(self, *, exchange: str = "A"):
         assert exchange == "A"
@@ -94,6 +95,28 @@ class _FakePro:
                     "ts_code": ts_code,
                     "trade_date": "20240201",
                     "turnover_rate": 1.2,
+                }
+            ]
+        )
+
+    def margin_detail(self, *, trade_date: str):
+        assert trade_date == "20260407"
+        self.margin_calls += 1
+        if self.margin_calls == 1:
+            return pd.DataFrame()
+        return pd.DataFrame(
+            [
+                {
+                    "trade_date": trade_date,
+                    "ts_code": "000001.SZ",
+                    "rzye": 1000.0,
+                    "rqye": 200.0,
+                    "rzmre": 88.0,
+                    "rqyl": 11.0,
+                    "rzche": 33.0,
+                    "rqchl": 5.0,
+                    "rqmcl": 7.0,
+                    "rzrqye": 1200.0,
                 }
             ]
         )
@@ -199,3 +222,22 @@ def test_tushare_download_handler_daily_basic_rate_limit_is_shared_across_instan
     assert loader1.pro.daily_basic_calls == 1
     assert loader2.pro.daily_basic_calls == 1
     assert any(call >= 0.3 for call in sleep_calls)
+
+
+def test_tushare_download_handler_margin_empty_result_retries_then_succeeds(monkeypatch) -> None:
+    monkeypatch.setattr(TushareDownloadHandler, "_init_tushare_loader", lambda self: None)
+
+    import zservices.data.extensions.tushare_download_handler as mod
+
+    sleep_calls: list[float] = []
+    monkeypatch.setattr(mod.time, "sleep", lambda x: sleep_calls.append(float(x)))
+
+    h = TushareDownloadHandler()
+    loader = _FakeLoader()
+    h.tushare_loader = loader
+
+    df = h.download(DataType.MARGIN, trade_date="20260407")
+
+    assert isinstance(df, pd.DataFrame) and not df.empty
+    assert loader.pro.margin_calls == 2
+    assert len(sleep_calls) >= 1

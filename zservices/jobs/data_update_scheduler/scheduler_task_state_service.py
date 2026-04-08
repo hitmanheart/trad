@@ -82,6 +82,12 @@ class SchedulerTaskStateService:
         merged_metadata = dict(_TASK_TYPE_PARAMS.get(task_type, _DEFAULT_TASK_PARAMS))
         merged_metadata.update(extra_metadata)
         merged_metadata.update(metadata or {})
+        merged_metadata["scheduler_boot_id"] = str(
+            getattr(host, "scheduler_boot_id", "") or ""
+        )
+        merged_metadata["scheduler_started_at_utc"] = str(
+            getattr(host, "scheduler_started_at_utc", "") or ""
+        )
 
         task_id = str(uuid.uuid4())
         task = DataUpdateTask(

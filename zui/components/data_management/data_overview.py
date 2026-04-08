@@ -145,27 +145,7 @@ class DataOverviewComponent(BaseUIComponent):
                     st.error(f"刷新目录快照失败: {e}")
 
         with col3:
-            st.button(
-                "📋 缓存信息（未启用）",
-                key="catalog_cache_info_disabled",
-                disabled=True,
-                help="当前仅展示真实快照；缓存详情暂未在 UI 层暴露",
-                use_container_width=True,
-            )
-
-        # 未接入真实实现的刷新动作：直接禁用，避免误导
-        st.button(
-            "🔄 增量刷新（未接入）",
-            key="incremental_refresh_catalog_disabled",
-            disabled=True,
-            help="增量刷新未接入真实任务提交/队列，已禁用以避免误导",
-        )
-        st.button(
-            "🔄 全量刷新（未接入）",
-            key="full_refresh_catalog_disabled",
-            disabled=True,
-            help="全量刷新未接入真实任务提交/队列，已禁用以避免误导",
-        )
+            st.caption("缓存详情、增量刷新、全量刷新已从正式 UI 移除；正式入口请走 scheduler/工具脚本。")
 
         # 渲染目录快照摘要（真实数据优先；不可用则空态）
         try:

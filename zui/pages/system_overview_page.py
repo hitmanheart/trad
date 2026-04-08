@@ -1340,22 +1340,33 @@ class SystemOverviewPage(ZBasePage):
         st.markdown("---")
 
         # 去重：资源/磁盘等信息集中到“后台服务”页；本页聚焦“运行状态 + 定时任务 + 配置事实”。
-        tabs = st.tabs(["📊 系统状态", "🗂️ 周期工作台", "⏰ 定时任务", "🔧 服务管理", "⚙️ 系统配置"])
+        sections = {
+            "system_status": "📊 系统状态",
+            "periodic_workbench": "🗂️ 周期工作台",
+            "scheduled_tasks": "⏰ 定时任务",
+            "service_management": "🔧 服务管理",
+            "system_config": "⚙️ 系统配置",
+        }
+        selected = st.radio(
+            "系统概览分区",
+            options=list(sections.keys()),
+            format_func=lambda key: sections.get(str(key), str(key)),
+            index=0,
+            horizontal=True,
+            key="system_overview_section",
+            label_visibility="collapsed",
+        )
 
-        with tabs[0]:
-            self._render_system_status()
-
-        with tabs[1]:
+        if selected == "periodic_workbench":
             self._render_periodic_workbench()
-
-        with tabs[2]:
+        elif selected == "scheduled_tasks":
             self._render_scheduled_tasks()
-
-        with tabs[3]:
+        elif selected == "service_management":
             self._render_service_management()
-
-        with tabs[4]:
+        elif selected == "system_config":
             self._render_system_config()
+        else:
+            self._render_system_status()
 
     def _render_system_status(self) -> None:
         st.subheader("📊 系统状态")

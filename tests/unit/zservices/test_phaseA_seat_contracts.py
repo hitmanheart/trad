@@ -465,6 +465,89 @@ def test_phaseC_signal_contract_rejects_invalid_current_symbol_position_numeric_
     assert "signals_current_symbol_position_invalid:has_position:2" in issues
 
 
+def test_phaseA_rl_signal_contract_accepts_complete_incumbent_fields() -> None:
+    artifact = TradingPlanArtifact.from_dict(
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-04-08",
+                "trader_type": "default",
+                "generator_id": "unit-test",
+            },
+            "trading_plan": {"orders": [], "status": "ok"},
+            "signals": [
+                {
+                    "symbol": "AAA.SZ",
+                    "target_position": 0.10,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "signal_action": "buy",
+                    "seat_state_applied": True,
+                    "seat_action_mode": "active_buy",
+                    "approved_buying_power": 80000.0,
+                    "cash_reserve_ratio_hint": 0.10,
+                    "policy_entry_score_source": "trader_rl_serving_composite_v1",
+                    "seat_budget_ok": True,
+                    "current_position": 0.02,
+                    "delta_target_position": 0.08,
+                    "urgency": 0.86,
+                    "urgency_source": "rl_target_gap_v1",
+                    "decision_source": "trader_rl_incumbent_serving",
+                    "training_run_id": "rl_stable_001",
+                    "training_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
+                    "rl_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
+                    "rl_artifact_id": "artifact-stable-001",
+                    "rl_signature_summary": {
+                        "feature_set_id": "d1_feature_v9",
+                        "observation_schema_version": "d1_observation_v9_sector13",
+                    },
+                }
+            ],
+        }
+    )
+
+    assert artifact.validate_minimal() == []
+
+
+def test_phaseA_rl_signal_contract_rejects_missing_minimal_incumbent_fields() -> None:
+    artifact = TradingPlanArtifact.from_dict(
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-04-08",
+                "trader_type": "default",
+                "generator_id": "unit-test",
+            },
+            "trading_plan": {"orders": [], "status": "ok"},
+            "signals": [
+                {
+                    "symbol": "AAA.SZ",
+                    "target_position": 0.10,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "signal_action": "buy",
+                    "seat_state_applied": True,
+                    "seat_action_mode": "active_buy",
+                    "approved_buying_power": 80000.0,
+                    "cash_reserve_ratio_hint": 0.10,
+                    "decision_source": "trader_rl_incumbent_serving",
+                    "seat_budget_ok": False,
+                    "delta_target_position": 0.08,
+                    "rl_artifact_id": "artifact-stable-001",
+                    "rl_signature_summary": "not-a-dict",
+                }
+            ],
+        }
+    )
+
+    issues = artifact.validate_minimal()
+    assert "signals_missing:policy_entry_score_source:0" in issues
+    assert "signals_missing:current_position:0" in issues
+    assert "signals_missing:urgency:0" in issues
+    assert "signals_missing:urgency_source:0" in issues
+    assert "signals_missing:rl_manifest_path:0" in issues
+    assert "signals_invalid:rl_signature_summary:0" in issues
+    assert "signals_missing:budget_block_reason:0" in issues
+
+
 def test_phaseC_signal_contract_rejects_current_symbol_position_symbol_mismatch() -> None:
     artifact = TradingPlanArtifact.from_dict(
         {

@@ -342,6 +342,53 @@ def test_build_position_sizing_reason_sheet_surfaces_auto_review_and_symbol_scal
     assert out["per_symbol_rows"][0]["final"] == "10.00%"
 
 
+def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    out = _build_position_sizing_reason_sheet(
+        {
+            "signals": [
+                {
+                    "symbol": "AAA.SZ",
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "target_position": 0.10,
+                    "trader_intended_target_position": 0.12,
+                    "current_position": 0.02,
+                    "delta_target_position": 0.10,
+                    "urgency": 0.88,
+                    "urgency_source": "rl_target_gap_v1",
+                    "seat_budget_ok": False,
+                    "budget_block_reason": "approved_buying_power_exhausted+deployable_cash_exhausted",
+                    "seat_action_mode": "blocked",
+                    "decision_source": "trader_rl_incumbent_serving",
+                    "rl_artifact_id": "artifact-stable-001",
+                    "rl_manifest_path": "runtime_data/training_runs/rl_stable_001/manifest.json",
+                    "policy_entry_score_source": "trader_rl_serving_composite_v1",
+                    "rl_signature_summary": {"feature_set_id": "d1_feature_v9"},
+                }
+            ],
+            "diagnostics": {
+                "position_sizing": {
+                    "mode_effective": "kelly_cap_only",
+                }
+            },
+        }
+    )
+
+    assert str(out.get("rl_signal_summary_line") or "") == "RL主链信号=1 条｜预算受阻=1 条"
+    rows = out.get("rl_signal_rows") if isinstance(out.get("rl_signal_rows"), list) else []
+    assert len(rows) == 1
+    assert rows[0]["标的"] == "AAA.SZ"
+    assert rows[0]["席位"] == "稳健席位"
+    assert rows[0]["当前仓位"] == "2.00%"
+    assert rows[0]["模型目标仓位"] == "12.00%"
+    assert rows[0]["目标缺口"] == "10.00%"
+    assert rows[0]["推进速度"] == "88.00%｜rl_target_gap_v1"
+    assert rows[0]["预算状态"] == "受阻｜席位可买资金已耗尽；可动用现金已耗尽"
+    assert rows[0]["模型工件"] == "artifact-stable-001"
+    assert rows[0]["分数来源"] == "trader_rl_serving_composite_v1"
+
+
 def test_build_d1_observation_contract_brief_surfaces_schema_and_mixed_feature_sets() -> None:
     out = _build_d1_observation_contract_brief(
         {

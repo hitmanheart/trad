@@ -134,6 +134,9 @@
 - **备份/恢复**
   - `tools/create_backup_v2.py`
     - 用途：项目备份正式入口
+    - 当前正式命令：`docker compose exec -T app sh -lc "cd /app && python tools/create_backup_v2.py"`
+    - 轻量命令：`docker compose exec -T app sh -lc "cd /app && python tools/create_backup_v2.py --code-only"`
+    - 当前正式口径：无参数默认就是“完整备份”（代码 + 关键模型 + `.env`）
     - 参考文档：`docs/backup_restore.md`
 
 ### 5.2 诊断工具

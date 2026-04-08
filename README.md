@@ -23,6 +23,10 @@
   - MarketEnv 验证入口：`tools/diagnostics/build_market_env_validation.py`
   - SectorEnv 验证入口：`tools/diagnostics/build_sector_env_validation.py`
   - MarketEnv 根因诊断入口：`tools/diagnostics/build_market_env_rootcause_report.py`
+  - UI 正式页面口径：
+    - `策略监控`：沿用页面 key `evolution_monitoring`，但正式含义已收口为“离线评估 / 纸面反馈 / 监控事实只读页面”；页面只读 `evolution_monitor` 与相关 SSOT，不再展示演示能力
+    - `新闻/政策训练`：当前未接入真实训练后端，已退出正式导航；历史页面文件仅作研究/追溯材料，不得当作正式入口
+    - `数据管理`：只保留真实目录快照与正式入口提示；导入 / 导出 / 批量操作 / 未接入刷新按钮不再作为正式 UI 能力展示
   - 生产对齐回放入口：`tools/run_production_aligned_replay.py`（先看 `docs/howto/evaluation_entrypoints.md` 中的 `0.5B 回测 / 回放工具地图`）
     - 当前固定补充：正式回放现在要明确区分 3 类模式：`historical_artifacts_only`（只看历史原证据）、`rebuild_missing_artifacts`（只补缺口）、`rebuild_all_with_current_incumbents`（用今天最新正式主链重放整段历史，但写入独立回放目录，不覆盖真实历史计划证据）
     - UI 入口：统一从 Web `生产对齐回放` 页面进入；运行态看 `runtime_data/production_aligned_replay_runtime.json`，历史结果看 `runtime_data/production_aligned_replay_history/`
@@ -98,12 +102,15 @@
       - `stock_behavior`：原始 `stock_daily` 足够；正式口径改为“日常随 `stock_price` 更新当日股性 + 周六周训前补最近窗口缺口”，不再要求每周重跑全历史。
       - `sector` 热度/资金流：`ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths` 当前本地历史缺口很大，因此先按 `candidate/partial` 管理，不直接阻断正式主链训练。
   - 当前 RL 主线入口（重要）：`docs/architecture/RL_MAINLINE_GUIDE.md`
+  - 测试配置分层（重要）：
+    - `pytest.safe.ini`：容器内“默认安全验证”口径，面向混合单测 / UI / 轻集成回归，默认超时 `90s`
+    - `pytest.fast.ini`：容器内“快速单测”口径，面向纯单测快速回归，默认超时 `30s`
   - `market12 / market4_probe` 决策归档（重要）：`docs/architecture/RL_MARKET_ENV_PROBE_ARCHIVE.md`
     - 研究报告入口：`docs/research/market12_probe/market12_factor_probe_last.md`
     - 当前结论：`market12` 不接入 RL；`market4_probe` 与当前输入重叠较高、历史实验未转正，当前冻结，不进入 RL/选股正式主线。
   - 当前 ML/LGBM 输入与版本纪律（重要）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`、`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
   - 当前 LGBM 第二阶段收口归档（重要）：`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
-  - 当前 RL 角色契约与去同质化设计（重要）：`docs/howto/rl_role_contracts_and_style_divergence.md`
+  - 当前 RL 角色契约与去同质化设计（重要，4 trader 当前正式定位唯一入口）：`docs/howto/rl_role_contracts_and_style_divergence.md`
     - 当前 RL 核心训练加速规范（重要）：`docs/howto/rl_core_training_acceleration_norms.md`
     - `shadow reset` 显式诊断入口（重要）：`docs/howto/rl_self_bootstrap_shadow_reset.md`
     - 项目备份与关键模型打包（重要）：`docs/howto/project_backup_key_models.md`
@@ -185,6 +192,8 @@
 - 数据更新（daily_workflow.data_collection）语义（发布级，确定性）
   - 交易日：默认只拉“今天”；若上一交易日出现任一 `DAILY_UPDATE_DATA_TYPES` 下载失败，则在拉取今天前先对上一交易日执行一次 `force=True` 重拉（补 1 日洞）。
   - 交易日（兜底）：若连续 2 个上一交易日都“不完整”（缺记录或任一类型失败），则自动触发一次 `weekly_redownload` 语义（无 cron）：对最近 5 个交易日执行 `force=True` 覆盖式回填；完成后再拉取今天。
+  - 交易日（增强项，不阻断主链）：若 `margin` 当日出现“空返回/空表”，scheduler 会只针对 `margin` 追加同日补拉：第一次延后 `2` 小时，若仍空再延后 `3` 小时；人话：尽量当天把融资融券数据补回来，但不为了它把整条主链卡住。
+  - 容器约束（强约束）：正式写盘型数据下载只能由 `scheduler` 消费；`scheduler_iofast` 只读快照跑长任务，不能承担正式下载写盘。若误跑到只读容器，系统必须 fail-fast。
   - 非交易日（周末/节假日）：直接 `skipped`（不计失败），避免噪声失败污染状态面板。
   - 股性派生层（`stock_behavior`）语义（发布级，确定性）
     - 正式路径：`trad_data/unified/derived/stock_behavior/daily/<YYYYMMDD>_stock_behavior.csv`
@@ -295,10 +304,10 @@
     - `P4`：`review_case_pack` 之后生成 `review_memory / strategy_quality`，并回挂到 `P1.active_experience_warnings`
 
   - 当前实现边界（防脑裂）
-  - `runtime_data/market_env_daily_facts_last.json` 是 pointer 文件；真实逐日明细要从 `files_by_index_symbol.*.path` 指向的 CSV 读取。
+  - `runtime_data/market_env_daily_facts_last.json` 是 MarketEnv 正式 active 唯一 pointer（人话：正式主链到底该用哪个市场环境模型，以它为准，不再按“仓库里最新模型文件”猜）；真实逐日明细要从 `files_by_index_symbol.*.path` 指向的 CSV 读取。
   - `runtime_data/market_env_daily_facts/*.csv` 现已额外落盘 MarketEnv 模型真实 profile 特征列，供 `P0` 复用；自 `2026-04-07` 起，当前正式 active profile 已切换为 `index_core_v5` 共 `16` 维。人话：后续默认就按 `V5` 这套更稳的特征配方理解大盘，不再把它当候选。
   - `index_core_v5` 当前定义为正式主线 profile（`16` 维）：保留 `index_core_v2 + ma20_ma60_cross + drawdown_from_60d_high + rally_from_60d_low + rsi_5d_change`，正式撤出 `ma60_slope_20d / ma20_ma60_persistence_days / ma20_ma60_cross_recency`。人话：当前正式判断是，这 3 个细分长期趋势指标在现阶段更像噪音放大器，不值得继续留在赚钱主链。
-  - `index_core_v2 / v3 / v4` 仍保留给历史回放、对照验证和未来 challenger；若要再试新候选，必须配合独立 pointer 路径（例如 `runtime_data/test/market_env_daily_facts_last__candidate.json`）与 `validation --pointer-path ... --no-write` 使用；禁止覆盖正式 `runtime_data/market_env_daily_facts_last.json`。
+  - `index_core_v2 / v3 / v4` 的 profile 定义仍保留给历史回放、对照验证和未来 challenger；但旧训练产物不再作为正式 active 入口。若要再试新候选，必须配合独立 pointer 路径（例如 `runtime_data/test/market_env_daily_facts_last__candidate.json`）与 `validation --pointer-path ... --no-write` 使用；禁止覆盖正式 `runtime_data/market_env_daily_facts_last.json`。
   - 当前训练链已经支持通过 `extra_metadata["model_feature_profile"]` 指定历史/候选 profile，并通过 `extra_metadata["market_env_daily_facts_pointer_path"]` 指定独立 pointer；禁止为 profile 对照再新造第二套训练脚本。人话：以后无论试 `V2 / V3 / V4 / 新候选`，都应复用正式训练入口，只换 profile 和 pointer。
   - `runtime_data/market_env_validation_last.json` 只允许读取 `market_env_daily_facts` 与本地指数日线，回答“语义一致率 / 转折点捕获率 / 未来 5/10/20 日收益回撤分层 / 多指数分歧率”，禁止反向改写训练或交易计划主链。
   - `market_env_validation` 的低置信度读法当前采用“组合证据”而不是只看单一比例：至少同时看 `low_confidence_rate_mean`（原始低置信度比例）、`low_confidence_harmful_rate_mean`（真正可疑的低置信度比例，人话：不在转折附近、还和长期 K 线代理不一致）、`low_confidence_turn_overlap_rate_mean`（低置信度里有多少发生在真实转折附近）。人话：以后不能只因为一个 challenger 更谨慎，就直接判它差。
@@ -729,7 +738,7 @@
 - 新人接手前建议先看
   - 当前主线方案与证据路径：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - 最小稳定契约：`docs/architecture/PROJECT_CONTRACTS.md`
-  - 当前 RL 角色契约与最小去同质化设计：`docs/howto/rl_role_contracts_and_style_divergence.md`
+  - 当前 RL 角色契约与最小去同质化设计（4 trader 当前正式定位唯一入口）：`docs/howto/rl_role_contracts_and_style_divergence.md`
   - 训练字段/契约/快照相关针对性测试：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest --no-cov tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phase0_position_sizing_and_rebalance_scheduler.py"`
   - Team Gate 长窗对照正式入口（不要再找旧脚本）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --sandbox-root temp/team_gate_apply_18m/18m_run1 --months 18 --end-date 2026-02-13 --update-every-trading-days 5 --warmup-trading-days 60 --full-research-reason '发布前需要一次正式长窗研究' --confirm-full-research"`
     - 人话：这条命令只负责把请求写进 `runtime_data/task_requests/inbox/`；正式 request 的统一消费者仍是常驻 `scheduler`（`DataUpdateScheduler`，人话：真正负责收件并排队执行任务的后台调度器），`scheduler_iofast` 只是推荐的长跑/长测/重 I/O 提交与执行环境。这样既能统一长窗赚钱证据链，也不会把“跑得快的容器”误写成“正式收件人”。

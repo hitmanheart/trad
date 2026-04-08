@@ -4,6 +4,10 @@
 
 # RL 角色契约与最小去同质化设计
 
+- 当前正式定位唯一入口（SSOT，人话：4 个 trader 现在到底各自负责赚什么钱，只认这一份）
+  - `docs/howto/rl_role_contracts_and_style_divergence.md`
+  - 任何 README 摘要、训练报告、handoff、UI 读板都只能引用本文件，不得再各写一套 trader 身份说明。
+
 ## 1）我们想做什么 / 为什么 / 怎么验收
 
 - 我们想做什么（目标）

@@ -192,7 +192,7 @@ def get_market_env_version_contract() -> dict[str, Any]:
                 "升级依据：V5 在验证层同时改善语义一致率、转折点捕获率，并在校准后显著降低"
                 " 假性低置信度 / 过度自信。"
             ),
-            "历史 `index_core_v2 / v3 / v4` 仍保留给回放/对照；候选 profile 统一复用 training_runtime + validation CLI，通过 extra_metadata 指定 profile/pointer，禁止新建第二套训练脚本。",
+            "历史 `index_core_v2 / v3 / v4` 的 profile 定义仍保留给回放/对照；旧训练产物不再作为正式 active 入口。候选 profile 统一复用 training_runtime + validation CLI，通过 extra_metadata 指定 profile/pointer，禁止新建第二套训练脚本。",
         ],
     }
 

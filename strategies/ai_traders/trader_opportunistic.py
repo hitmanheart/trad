@@ -31,6 +31,7 @@ class OpportunisticTrader(TraderRuntimeBase):
     TRADER_TYPE = "opportunistic"
     SEAT_ID = "opportunistic"
     PRIMARY_CLASS_NAME = "OpportunisticTrader"
+    LEGACY_RULE_KNOB_KEYS = ("position_size",)
 
     def __init__(self, config: dict[str, Any] | None = None, data_loader: Any | None = None, **kwargs: Any):
         super().__init__(config)
@@ -293,9 +294,7 @@ class OpportunisticTrader(TraderRuntimeBase):
         }
 
     def _get_runtime_status_extras(self) -> dict[str, Any]:
-        return {
-            "position_size": float(self.position_size),
-        }
+        return {"legacy_rule_knob_source": "class_local_legacy_compatibility"}
 
 
 __all__ = ["OpportunisticTrader"]

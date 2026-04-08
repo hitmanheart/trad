@@ -74,6 +74,8 @@ def test_all_production_traders_expose_boundary_in_status_summary() -> None:
             == "zservices/training/rl_training_runtime.py"
         )
         assert status["formal_runtime_surface"] == "signal_and_learning_fields_only"
+        assert status["formal_rl_mainline_ignores_rule_knobs"] is True
+        assert isinstance(status.get("legacy_rule_knob_keys"), list)
         assert status["trader_type"] == getattr(trader, "trader_type", "")
         assert status["seat_id"] == getattr(trader, "seat_id", "")
         assert status["primary_class_name"] == getattr(trader, "primary_class_name", "")
@@ -169,6 +171,27 @@ def test_all_production_traders_share_same_runtime_base_core_methods() -> None:
         assert trader.trader_type == trader_type
         assert trader.seat_id == trader_type
         assert trader.primary_class_name == primary_class_name
+
+
+def test_formal_runtime_status_no_longer_exposes_rule_knob_values() -> None:
+    trend = TrendTrader({})
+    opportunistic = OpportunisticTrader({})
+    explorer = ExplorerTrader({})
+
+    trend_status = trend.get_status()
+    opportunistic_status = opportunistic.get_status()
+    explorer_status = explorer.get_status()
+
+    for status in (trend_status, opportunistic_status, explorer_status):
+        assert "position_size" not in status
+        assert "trend_window" not in status
+        assert "momentum_threshold" not in status
+        assert "buy_threshold" not in status
+        assert str(status.get("legacy_rule_knob_source") or "") == "class_local_legacy_compatibility"
+
+    assert trend_status["legacy_rule_knob_keys"] == ["trend_window", "momentum_threshold", "position_size"]
+    assert opportunistic_status["legacy_rule_knob_keys"] == ["position_size"]
+    assert explorer_status["legacy_rule_knob_keys"] == ["position_size", "short_window", "mid_window", "long_window", "buy_threshold"]
 
 
 def test_opportunistic_and_explorer_no_longer_expose_legacy_signal_alias() -> None:

@@ -191,6 +191,59 @@ def _validate_signal_seat_fields_minimal(signals: list[dict[str, Any]] | None) -
     return issues
 
 
+def _signal_is_rl_mainline_minimal(row: dict[str, Any]) -> bool:
+    """判断 signal 是否已进入 RL incumbent 主链最小契约范围。"""
+    if not isinstance(row, dict):
+        return False
+    decision_source = str(row.get("decision_source") or "").strip()
+    if decision_source == "trader_rl_incumbent_serving":
+        return True
+    if str(row.get("rl_manifest_path") or "").strip():
+        return True
+    if str(row.get("rl_artifact_id") or "").strip():
+        return True
+    return isinstance(row.get("rl_signature_summary"), dict)
+
+
+def _validate_rl_signal_contract_minimal(signals: list[dict[str, Any]] | None) -> list[str]:
+    """校验 RL incumbent 主链 signal 的最小稳定字段。"""
+    issues: list[str] = []
+    if not isinstance(signals, list):
+        return issues
+
+    for i, row in enumerate(signals[:10]):
+        if not isinstance(row, dict) or not _signal_is_rl_mainline_minimal(row):
+            continue
+
+        for key in ("seat_budget_ok", "current_position", "delta_target_position", "urgency"):
+            if key not in row:
+                issues.append(f"signals_missing:{key}:{i}")
+
+        if not str(row.get("policy_entry_score_source") or "").strip():
+            issues.append(f"signals_missing:policy_entry_score_source:{i}")
+        if not str(row.get("urgency_source") or "").strip():
+            issues.append(f"signals_missing:urgency_source:{i}")
+        if not str(row.get("rl_manifest_path") or "").strip():
+            issues.append(f"signals_missing:rl_manifest_path:{i}")
+        if not str(row.get("rl_artifact_id") or "").strip():
+            issues.append(f"signals_missing:rl_artifact_id:{i}")
+
+        rl_signature_summary = row.get("rl_signature_summary")
+        if rl_signature_summary is None:
+            issues.append(f"signals_missing:rl_signature_summary:{i}")
+        elif not isinstance(rl_signature_summary, dict):
+            issues.append(f"signals_invalid:rl_signature_summary:{i}")
+
+        try:
+            delta_target = float(row.get("delta_target_position") or 0.0)
+        except (TypeError, ValueError):
+            delta_target = 0.0
+        if row.get("seat_budget_ok") is False and delta_target > 0.0 and not str(row.get("budget_block_reason") or "").strip():
+            issues.append(f"signals_missing:budget_block_reason:{i}")
+
+    return issues
+
+
 def _validate_order_seat_fields_minimal(trading_plan: dict[str, Any] | None) -> list[str]:
     """校验 orders 中 owner/policy_scope 相关字段的最小稳定口径。"""
     issues: list[str] = []
@@ -636,6 +689,7 @@ class TradingPlanArtifact:
         issues.extend(_validate_signal_learning_fields_minimal(self.signals))
         issues.extend(_validate_signal_seat_fields_minimal(self.signals))
         issues.extend(_validate_signal_seat_action_mode_minimal(self.signals))
+        issues.extend(_validate_rl_signal_contract_minimal(self.signals))
         issues.extend(_validate_order_seat_fields_minimal(self.trading_plan))
 
         issues.extend(_validate_rebalance_scheduler_minimal(self.diagnostics))

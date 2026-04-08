@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from share.types import DataType
 
 from zservices.jobs.data_update_scheduler.scheduler_handlers_mixin import (
     DataUpdateSchedulerHandlersMixin,
@@ -199,3 +200,189 @@ def test_daily_stock_price_auto_weekly_redownload_after_two_consecutive_failures
     assert auto.get("reason") == "two_consecutive_incomplete_trading_days"
     prev = dc.get("prev_trading_day_retry") or {}
     assert prev.get("skipped") is True
+
+
+def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_blocking_main_chain(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
+
+    calls: list[dict[str, Any]] = []
+    cal = _StubCalendar(trading_days={"2026-04-08"})
+
+    class _MarginOnlyFailWebService(_StubWebService):
+        def download_single_day(
+            self,
+            *,
+            date: str,
+            data_types: list[Any] | None = None,
+            force: bool = False,
+            post_process_symbol: bool = True,
+        ) -> dict[str, Any]:
+            self._calls.append(
+                {
+                    "date": str(date),
+                    "force": bool(force),
+                    "post_process_symbol": bool(post_process_symbol),
+                    "data_types": data_types,
+                }
+            )
+            return {
+                "date": str(date),
+                "status": "completed",
+                "results": [
+                    {
+                        "data_type": "margin",
+                        "status": "failed",
+                        "error": "empty provider result",
+                    }
+                ],
+            }
+
+    svc = _MarginOnlyFailWebService(calendar=cal, calls=calls)
+
+    import zservices.data.data_download_web_service as web_mod
+    import zservices.data.download_status_manager as status_mod
+
+    submitted: list[dict[str, Any]] = []
+    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
+        lambda **kwargs: submitted.append(dict(kwargs)) or {"request_id": "req_margin_retry_1"},
+    )
+    monkeypatch.setattr(
+        _Handlers,
+        "_refresh_stock_behavior_after_stock_price_update",
+        lambda self, task, today: None,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        _Handlers,
+        "_sync_trad_data_snapshot_after_stock_price_update",
+        lambda self, task, today: None,
+        raising=False,
+    )
+
+    task = _make_task(mode="daily", date="2026-04-08")
+    _Handlers()._handle_stock_price_update(task, context=None)
+
+    assert [c["date"] for c in calls] == ["2026-04-08"]
+    assert submitted and submitted[0]["payload"]["data_types"] == [DataType.MARGIN.value]
+    extra_metadata = submitted[0]["payload"]["extra_metadata"]
+    assert extra_metadata["date"] == "2026-04-08"
+    assert extra_metadata["margin_retry_attempt"] == 1
+
+    dc = task.metadata.get("data_collection") or {}
+    assert dc.get("success") is True
+    delayed = dc.get("margin_delayed_retry") or {}
+    assert delayed.get("scheduled") is True
+    assert delayed.get("delay_hours") == 2
+    assert delayed.get("next_attempt") == 1
+
+
+def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
+
+    calls: list[dict[str, Any]] = []
+    cal = _StubCalendar(trading_days={"2026-04-08"})
+
+    class _MarginRetryWebService(_StubWebService):
+        def download_single_day(
+            self,
+            *,
+            date: str,
+            data_types: list[Any] | None = None,
+            force: bool = False,
+            post_process_symbol: bool = True,
+        ) -> dict[str, Any]:
+            self._calls.append(
+                {
+                    "date": str(date),
+                    "force": bool(force),
+                    "post_process_symbol": bool(post_process_symbol),
+                    "data_types": data_types,
+                }
+            )
+            return {
+                "date": str(date),
+                "status": "completed",
+                "results": [
+                    {
+                        "data_type": "margin",
+                        "status": "failed",
+                        "error": "empty provider result",
+                    }
+                ],
+            }
+
+    svc = _MarginRetryWebService(calendar=cal, calls=calls)
+
+    import zservices.data.data_download_web_service as web_mod
+    import zservices.data.download_status_manager as status_mod
+
+    submitted: list[dict[str, Any]] = []
+    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
+        lambda **kwargs: submitted.append(dict(kwargs)) or {"request_id": "req_margin_retry_2"},
+    )
+
+    task = DataUpdateTask(
+        task_id="t_margin_retry",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "download_mode": "daily",
+            "date": "2026-04-08",
+            "data_types": [DataType.MARGIN.value],
+            "margin_retry_attempt": 1,
+        },
+    )
+    _Handlers()._handle_stock_price_update(task, context=None)
+
+    assert len(calls) == 1
+    assert calls[0]["data_types"] == [DataType.MARGIN]
+    assert submitted and submitted[0]["payload"]["extra_metadata"]["margin_retry_attempt"] == 2
+
+    dc = task.metadata.get("data_collection") or {}
+    assert dc.get("targeted_daily_retry") is True
+    assert dc.get("success") is False
+    delayed = dc.get("margin_delayed_retry") or {}
+    assert delayed.get("scheduled") is True
+    assert delayed.get("delay_hours") == 3
+    assert delayed.get("next_attempt") == 2
+
+
+def test_daily_stock_price_rejects_read_only_write_env(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    raw_dir = tmp_path / "trad_data" / "unified" / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+
+    calls: list[dict[str, Any]] = []
+    svc = _StubWebService(calendar=_StubCalendar({"2026-04-08"}), calls=calls)
+
+    import zservices.data.data_download_web_service as web_mod
+    import zservices.data.download_status_manager as status_mod
+
+    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_handlers_mixin.os.access",
+        lambda path, mode: False,
+    )
+
+    task = _make_task(mode="daily", date="2026-04-08")
+    with pytest.raises(RuntimeError, match="writable_scheduler_container"):
+        _Handlers()._handle_stock_price_update(task, context=None)
+    assert calls == []

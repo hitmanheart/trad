@@ -637,6 +637,333 @@ def _load_production_replay_history_rows(*, history_dir: Path, limit: int = 12) 
     return rows
 
 
+def _build_production_replay_window_rows(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
+    report = payload if isinstance(payload, dict) else {}
+    replay = ((report.get("results") or {}).get("offline_eval_replay") if isinstance(report.get("results"), dict) else {})
+    replay_dict = replay if isinstance(replay, dict) else {}
+    items = replay_dict.get("items") if isinstance(replay_dict.get("items"), list) else []
+    rows: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        artifacts = item.get("artifacts") if isinstance(item.get("artifacts"), dict) else {}
+        rows.append(
+            {
+                "window_end": str(item.get("window_end") or ""),
+                "status": str(item.get("status") or ""),
+                "summary": str(item.get("summary") or ""),
+                "resumed": bool(item.get("resumed")),
+                "artifact_last": str(artifacts.get("last") or ""),
+                "artifact_history": str(artifacts.get("history") or ""),
+            }
+        )
+    return rows
+
+
+def _resolve_report_artifact_path(path_text: str) -> Path:
+    raw = str(path_text or "").strip()
+    if not raw:
+        return Path()
+    path = Path(raw)
+    if path.is_absolute():
+        return path
+    return _resolve_project_file(raw)
+
+
+def _label_production_replay_role(role: str) -> str:
+    key = str(role or "").strip().lower()
+    mapping = {
+        "default": "团队融合(default)",
+        "stable": "稳健席位(stable)",
+        "trend": "趋势席位(trend)",
+        "opportunistic": "机会席位(opportunistic)",
+        "explorer": "探索席位(explorer)",
+    }
+    return mapping.get(key, key or "未知")
+
+
+def _is_rl_mainline_signal_minimal(row: dict[str, Any] | None) -> bool:
+    payload = row if isinstance(row, dict) else {}
+    if str(payload.get("decision_source") or "").strip() == "trader_rl_incumbent_serving":
+        return True
+    if str(payload.get("rl_manifest_path") or "").strip():
+        return True
+    if str(payload.get("rl_artifact_id") or "").strip():
+        return True
+    return isinstance(payload.get("rl_signature_summary"), dict)
+
+
+def _fmt_pct_text_or_unknown(value: Any) -> str:
+    try:
+        if value is None or value == "":
+            return "未知"
+        return f"{float(value) * 100.0:.2f}%"
+    except Exception:
+        return str(value or "未知")
+
+
+def _humanize_budget_block_reason_minimal(reason: Any) -> str:
+    raw = str(reason or "").strip()
+    if not raw:
+        return "未记录"
+    mapping = {
+        "approved_buying_power_exhausted": "席位可买资金已耗尽",
+        "deployable_cash_exhausted": "可动用现金已耗尽",
+    }
+    parts = [mapping.get(part, part) for part in raw.split("+") if str(part).strip()]
+    return "；".join(parts) if parts else raw
+
+
+def _pick_representative_signal_row(plan_payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    payload = plan_payload if isinstance(plan_payload, dict) else {}
+    rows = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    candidates = [row for row in rows if isinstance(row, dict)]
+    if not candidates:
+        return None
+    rl_candidates = [row for row in candidates if _is_rl_mainline_signal_minimal(row)]
+    effective = rl_candidates or candidates
+
+    def _score(row: dict[str, Any]) -> tuple[int, float, float]:
+        seat_budget_ok = row.get("seat_budget_ok")
+        blocked_first = 0 if seat_budget_ok is False else 1
+        try:
+            gap = abs(float(row.get("delta_target_position") or 0.0))
+        except Exception:
+            gap = 0.0
+        try:
+            entry = float(row.get("policy_entry_score") or 0.0)
+        except Exception:
+            entry = 0.0
+        return (blocked_first, -gap, -entry)
+
+    return sorted(effective, key=_score)[0]
+
+
+def _build_replay_curve_dates(*, effective_plan_root: str, window_start: str, window_end: str, point_count: int) -> list[str]:
+    if point_count <= 0:
+        return []
+    root = Path(str(effective_plan_root or "").strip())
+    rows: list[str] = []
+    if root.exists() and root.is_dir():
+        for child in sorted(root.iterdir(), key=lambda item: item.name):
+            if not child.is_dir():
+                continue
+            day = str(child.name or "").strip()
+            if window_start and day < window_start:
+                continue
+            if window_end and day > window_end:
+                continue
+            rows.append(day)
+    if len(rows) == point_count:
+        return rows
+    if len(rows) > point_count:
+        return rows[-point_count:]
+    return [f"D{i + 1}" for i in range(point_count)]
+
+
+def _build_cumulative_return_curve_rows(
+    *,
+    daily_returns: list[Any],
+    effective_plan_root: str,
+    window_start: str,
+    window_end: str,
+    role_label: str,
+) -> list[dict[str, Any]]:
+    values: list[float] = [0.0]
+    nav = 1.0
+    for item in daily_returns:
+        try:
+            ret = float(item)
+        except Exception:
+            ret = 0.0
+        nav *= 1.0 + ret
+        values.append(nav - 1.0)
+    dates = _build_replay_curve_dates(
+        effective_plan_root=effective_plan_root,
+        window_start=window_start,
+        window_end=window_end,
+        point_count=len(values),
+    )
+    if len(dates) != len(values):
+        dates = [f"D{i + 1}" for i in range(len(values))]
+    return [
+        {"date": str(dates[idx]), "role": str(role_label), "cumulative_return": float(values[idx])}
+        for idx in range(len(values))
+    ]
+
+
+def _build_production_replay_compare_payload(
+    *,
+    offline_eval_payload: dict[str, Any] | None,
+    effective_plan_root: str,
+    preferred_horizon: int = 20,
+) -> dict[str, Any]:
+    payload = offline_eval_payload if isinstance(offline_eval_payload, dict) else {}
+    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    roles = ["default", "stable", "trend", "opportunistic", "explorer"]
+    compare_rows: list[dict[str, Any]] = []
+    curve_rows: list[dict[str, Any]] = []
+    for role in roles:
+        key = f"{role}__{int(preferred_horizon)}"
+        node = results.get(key) if isinstance(results.get(key), dict) else {}
+        candidate = node.get("candidate") if isinstance(node.get("candidate"), dict) else {}
+        metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
+        raw = candidate.get("raw") if isinstance(candidate.get("raw"), dict) else {}
+        window_start = str(node.get("window_start") or raw.get("start_date") or "")
+        window_end = str(node.get("window_end") or raw.get("end_date") or "")
+        plan_path = _pick_production_replay_sample_plan_path(
+            effective_plan_root=effective_plan_root,
+            window_end=window_end,
+            trader_type=role,
+        ) if effective_plan_root and window_end else Path()
+        plan_payload = _read_json_file(plan_path) if isinstance(plan_path, Path) and str(plan_path) else None
+        representative = _pick_representative_signal_row(plan_payload)
+        seat_budget_ok = representative.get("seat_budget_ok") if isinstance(representative, dict) else None
+        budget_status = (
+            "通过"
+            if seat_budget_ok is True
+            else f"受阻｜{_humanize_budget_block_reason_minimal(representative.get('budget_block_reason'))}"
+            if seat_budget_ok is False and isinstance(representative, dict)
+            else "未知"
+        )
+        target_position = (
+            representative.get("trader_intended_target_position")
+            if isinstance(representative, dict) and representative.get("trader_intended_target_position") is not None
+            else representative.get("target_position")
+            if isinstance(representative, dict)
+            else None
+        )
+        exec_diag = candidate.get("execution_diagnostics") if isinstance(candidate.get("execution_diagnostics"), dict) else {}
+        cash_utilization = exec_diag.get("cash_utilization") if isinstance(exec_diag.get("cash_utilization"), dict) else {}
+        compare_rows.append(
+            {
+                "角色": _label_production_replay_role(role),
+                "近20交易日最终收益（含成本）": _fmt_pct_text_or_unknown(metrics.get("total_return")),
+                "平均仓位": _fmt_pct_text_or_unknown(cash_utilization.get("avg_invested_ratio")),
+                "最大回撤": _fmt_pct_text_or_unknown(metrics.get("max_drawdown")),
+                "交易次数": int(metrics.get("trade_count") or 0) if metrics.get("success") is True else 0,
+                "样本标的": str((representative or {}).get("symbol") or "无样本"),
+                "当前仓位": _fmt_pct_text_or_unknown((representative or {}).get("current_position")),
+                "模型目标仓位": _fmt_pct_text_or_unknown(target_position),
+                "目标缺口": _fmt_pct_text_or_unknown((representative or {}).get("delta_target_position")),
+                "推进速度": (
+                    f"{_fmt_pct_text_or_unknown((representative or {}).get('urgency'))}｜{str((representative or {}).get('urgency_source') or '未知')}"
+                    if isinstance(representative, dict)
+                    else "未知"
+                ),
+                "预算状态": budget_status,
+                "模型工件": str((representative or {}).get("rl_artifact_id") or "未知"),
+                "分数来源": str((representative or {}).get("policy_entry_score_source") or "未知"),
+                "计划状态": "ready" if isinstance(plan_payload, dict) and plan_payload else "missing",
+            }
+        )
+        daily_returns = raw.get("daily_returns") if isinstance(raw.get("daily_returns"), list) else []
+        if daily_returns:
+            curve_rows.extend(
+                _build_cumulative_return_curve_rows(
+                    daily_returns=daily_returns,
+                    effective_plan_root=effective_plan_root,
+                    window_start=window_start,
+                    window_end=window_end,
+                    role_label=_label_production_replay_role(role),
+                )
+            )
+
+    available_count = int(sum(1 for row in compare_rows if str(row.get("近20交易日最终收益（含成本）") or "") != "未知"))
+    return {
+        "preferred_horizon_days": int(preferred_horizon),
+        "compare_rows": compare_rows,
+        "curve_rows": curve_rows,
+        "available_role_count": available_count,
+    }
+
+
+def _pick_production_replay_sample_plan_path(
+    *,
+    effective_plan_root: str,
+    window_end: str,
+    trader_type: str = "default",
+) -> Path:
+    day_dir = Path(str(effective_plan_root)) / str(window_end).strip()
+    trader_key = str(trader_type or "default").strip() or "default"
+    filename = "trading_plan_default.json" if trader_key == "default" else f"trading_plan_{trader_key}.json"
+    return day_dir / filename
+
+
+def build_production_aligned_replay_report_detail(
+    report_path: str,
+    *,
+    sample_trader_type: str = "default",
+) -> dict[str, Any]:
+    path = Path(str(report_path or "").strip())
+    payload = _read_json_file(path)
+    if not isinstance(payload, dict) or not payload:
+        return {
+            "status": "missing",
+            "report_path": str(path.as_posix()),
+            "window_rows": [],
+            "sample_plan_status": "missing_report",
+        }
+
+    request = payload.get("request") if isinstance(payload.get("request"), dict) else {}
+    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    effective_plan_root = str(results.get("effective_plan_root") or "").strip()
+    selected_window_ends = [str(x) for x in (results.get("selected_window_ends") or []) if str(x).strip()]
+    sample_window_end = selected_window_ends[-1] if selected_window_ends else ""
+    window_rows = _build_production_replay_window_rows(payload)
+    if not sample_window_end and window_rows:
+        sample_window_end = str(window_rows[-1].get("window_end") or "")
+
+    sample_plan_payload: dict[str, Any] | None = None
+    sample_plan_path: Path | None = None
+    sample_plan_status = "missing_effective_plan_root"
+    if effective_plan_root and sample_window_end:
+        sample_plan_path = _pick_production_replay_sample_plan_path(
+            effective_plan_root=effective_plan_root,
+            window_end=sample_window_end,
+            trader_type=sample_trader_type,
+        )
+        sample_plan_payload = _read_json_file(sample_plan_path)
+        sample_plan_status = "ready" if isinstance(sample_plan_payload, dict) and sample_plan_payload else "missing_plan"
+
+    offline_eval_payload: dict[str, Any] | None = None
+    artifact_history_path = ""
+    for row in reversed(window_rows):
+        if str(row.get("window_end") or "") == sample_window_end and str(row.get("artifact_history") or "").strip():
+            artifact_history_path = str(row.get("artifact_history") or "").strip()
+            break
+    if artifact_history_path:
+        offline_eval_payload = _read_json_file(_resolve_report_artifact_path(artifact_history_path))
+    compare_payload = _build_production_replay_compare_payload(
+        offline_eval_payload=offline_eval_payload,
+        effective_plan_root=effective_plan_root,
+        preferred_horizon=20,
+    )
+
+    return {
+        "status": "ready",
+        "report_path": str(path.as_posix()),
+        "generated_at": str(payload.get("generated_at") or ""),
+        "request": dict(request),
+        "summary": str(payload.get("summary") or ""),
+        "result_status": str(payload.get("status") or ""),
+        "result_reason": str(payload.get("reason") or ""),
+        "effective_plan_root": effective_plan_root,
+        "selected_window_ends": list(selected_window_ends),
+        "window_rows": window_rows,
+        "sample_window_end": sample_window_end,
+        "sample_trader_type": str(sample_trader_type),
+        "sample_plan_status": sample_plan_status,
+        "sample_plan_path": str(sample_plan_path.as_posix()) if isinstance(sample_plan_path, Path) else "",
+        "sample_plan": dict(sample_plan_payload) if isinstance(sample_plan_payload, dict) else None,
+        "offline_eval_artifact_history_path": artifact_history_path,
+        "compare_horizon_days": int(compare_payload.get("preferred_horizon_days") or 20),
+        "compare_rows": list(compare_payload.get("compare_rows") or []),
+        "curve_rows": list(compare_payload.get("curve_rows") or []),
+        "compare_available_role_count": int(compare_payload.get("available_role_count") or 0),
+    }
+
+
 def build_production_aligned_replay_view_model() -> dict[str, Any]:
     runtime_path = _resolve_project_file("runtime_data/production_aligned_replay_runtime.json")
     last_path = _resolve_project_file("runtime_data/production_aligned_replay_last.json")

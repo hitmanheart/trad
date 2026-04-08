@@ -4,10 +4,10 @@
 主要职责：DataUpdateScheduler 的拆分实现（从 scheduler.py 超大文件拆分，保持语义不变）。
 补充说明：数据更新调度器实现，保持原日志/契约，内部逻辑拆分到子模块。
 """
-
-
 import logging
+import uuid
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -101,6 +101,10 @@ class DataUpdateSchedulerCoreMixin:
         self.retry_delay = getattr(self.config, "retry_delay", 60)
 
         self.executor = self._init_executor(self.config.max_concurrent_tasks)
+        self.scheduler_boot_id = uuid.uuid4().hex
+        self.scheduler_started_at_utc = (
+            datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+        )
         BaseTaskScheduler.__init__(
             cast(Any, self),
             max_workers=self.config.max_concurrent_tasks,

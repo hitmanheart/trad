@@ -13,7 +13,10 @@ import streamlit as st
 
 from zui.base import ZBasePage
 from zui.services.production_replay_page_service import start_production_replay_background
-from zui.services.system_tools_data_service import build_production_aligned_replay_view_model
+from zui.services.system_tools_data_service import (
+    build_production_aligned_replay_report_detail,
+    build_production_aligned_replay_view_model,
+)
 
 
 class ProductionReplayPage(ZBasePage):
@@ -144,6 +147,70 @@ class ProductionReplayPage(ZBasePage):
             ]
             cols = [c for c in preferred_cols if c in hist_df.columns]
             st.dataframe(hist_df[cols], use_container_width=True, hide_index=True)
+
+            history_options = []
+            for row in history_rows:
+                if not isinstance(row, dict):
+                    continue
+                label = (
+                    f"{str(row.get('generated_at') or '未知时间')}｜"
+                    f"{str(row.get('start_date') or '?')}→{str(row.get('end_date') or '?')}｜"
+                    f"{str(row.get('replay_mode') or '未知模式')}｜"
+                    f"status={str(row.get('status') or 'unknown')}"
+                )
+                history_options.append((label, str(row.get("path") or "")))
+
+            if history_options:
+                selected_label = st.selectbox(
+                    "选择一条历史回放查看详情",
+                    options=[item[0] for item in history_options],
+                    index=0,
+                )
+                selected_path = next((path for label, path in history_options if label == selected_label), "")
+                detail = build_production_aligned_replay_report_detail(selected_path)
+
+                st.markdown("### 历史结果详情")
+                st.write(f"- **结果状态**：`{str(detail.get('result_status') or 'unknown')}`")
+                st.write(f"- **结果原因**：`{str(detail.get('result_reason') or '')}`")
+                st.write(f"- **回放摘要**：`{str(detail.get('summary') or '')}`")
+                st.write(f"- **计划根目录**：`{str(detail.get('effective_plan_root') or '')}`")
+                st.write(f"- **示例窗口**：`{str(detail.get('sample_window_end') or '')}`")
+                st.write(f"- **20日收益口径可用角色数**：`{int(detail.get('compare_available_role_count') or 0)}`")
+                st.write(f"- **离线评估结果文件**：`{str(detail.get('offline_eval_artifact_history_path') or '')}`")
+
+                window_rows = list(detail.get("window_rows") or [])
+                if window_rows:
+                    st.markdown("**窗口级结果**")
+                    st.dataframe(pd.DataFrame(window_rows), use_container_width=True, hide_index=True)
+
+                compare_rows = list(detail.get("compare_rows") or [])
+                if compare_rows:
+                    st.markdown("**五路整体对比（default + 4 trader）**")
+                    st.caption(
+                        f"人话：下面统一按近 {int(detail.get('compare_horizon_days') or 20)} 个交易日正式回放口径比较谁最终更赚钱；这里的收益是最终净结果，按当前正式成本模型已包含费用/滑点影响。"
+                    )
+                    st.dataframe(pd.DataFrame(compare_rows), use_container_width=True, hide_index=True)
+
+                curve_rows = list(detail.get("curve_rows") or [])
+                if curve_rows:
+                    curve_df = pd.DataFrame(curve_rows)
+                    role_options = list(curve_df["role"].dropna().unique())
+                    selected_roles = st.multiselect(
+                        "折线图显示角色",
+                        options=role_options,
+                        default=role_options,
+                        help="人话：勾选你想看的收益曲线，默认 5 条全开。",
+                    )
+                    if selected_roles:
+                        chart_df = curve_df[curve_df["role"].isin(selected_roles)].pivot(
+                            index="date",
+                            columns="role",
+                            values="cumulative_return",
+                        )
+                        st.markdown("**近20交易日累计收益折线**")
+                        st.line_chart(chart_df, use_container_width=True)
+                    else:
+                        st.info("当前未选择任何收益曲线。")
         else:
             st.info("当前还没有生产对齐回放历史记录。")
 

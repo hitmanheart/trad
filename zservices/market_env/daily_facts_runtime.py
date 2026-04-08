@@ -52,6 +52,53 @@ def _load_pointer_payload(pointer_path: str | Path | None = None) -> dict[str, A
     return payload if isinstance(payload, dict) else {}
 
 
+def _build_active_context_from_pointer_payload(pointer_payload: dict[str, Any]) -> dict[str, Any]:
+    from zservices.market_env.model_management import ModelRegistry
+
+    payload = pointer_payload if isinstance(pointer_payload, dict) else {}
+    if str(payload.get("status") or "").strip().lower() not in {"ready", "attention"}:
+        return {}
+    version_id = str(payload.get("model_version_id") or "").strip()
+    if not version_id:
+        return {}
+
+    registry = ModelRegistry("models/registry")
+    version = registry.get_version(version_id)
+    if version is None:
+        return {}
+    tags = [str(x) for x in (version.tags or []) if str(x)]
+    if "market_env" not in tags:
+        return {}
+
+    perf = version.performance_metrics if isinstance(version.performance_metrics, dict) else {}
+    feature_names = perf.get("feature_names") if isinstance(perf.get("feature_names"), list) else []
+    feature_profile = (
+        str(payload.get("model_feature_profile") or "").strip()
+        or str(perf.get("model_feature_profile") or "").strip()
+        or str(MARKET_ENV_ACTIVE_FEATURE_PROFILE)
+    )
+    feature_count = int(
+        payload.get("model_feature_count")
+        or len(feature_names)
+        or len(get_market_env_model_feature_names(profile=feature_profile))
+    )
+    model_path = Path("models/registry") / "models" / f"{version_id}.pkl"
+    if not model_path.exists():
+        return {}
+
+    return {
+        "status": "ready",
+        "model_version_id": str(version.version_id or version_id),
+        "model_path": str(model_path).replace("\\", "/"),
+        "model_feature_profile": str(feature_profile),
+        "model_feature_count": int(feature_count),
+        "tags": list(tags),
+        "source": "formal_pointer",
+        "pointer_generated_at": str(payload.get("generated_at_utc") or "").strip() or None,
+        "pointer_path": str(_resolve_pointer_path()).replace("\\", "/"),
+    }
+
+
 def _sanitize_index_daily_ohlcv_frame(
     frame: pd.DataFrame,
     *,
@@ -264,6 +311,10 @@ def build_market_env_daily_facts_frame(
 def resolve_active_market_env_model_context() -> dict[str, Any]:
     from zservices.market_env.model_management import ModelRegistry
 
+    pointer_ctx = _build_active_context_from_pointer_payload(_load_pointer_payload())
+    if pointer_ctx:
+        return dict(pointer_ctx)
+
     registry = ModelRegistry("models/registry")
     current = registry.get_current_version("KMeansTransformer")
     if current is None:
@@ -286,6 +337,7 @@ def resolve_active_market_env_model_context() -> dict[str, Any]:
         "model_feature_profile": str(feature_profile),
         "model_feature_count": int(len(feature_names)),
         "tags": list(tags),
+        "source": "registry_latest_fallback",
     }
 
 

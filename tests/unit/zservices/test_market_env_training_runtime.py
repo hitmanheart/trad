@@ -465,3 +465,105 @@ def test_refresh_market_env_daily_facts_rebuilds_when_existing_csv_missing_model
     new_df = pd.read_csv(csv_path)
     for col in MARKET_ENV_MODEL_FEATURE_NAMES:
         assert col in new_df.columns
+
+
+def test_resolve_active_market_env_model_context_prefers_formal_pointer(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    models_dir = tmp_path / "models" / "registry" / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    (models_dir / "market_env_active.pkl").write_bytes(b"active")
+    (models_dir / "market_env_newer.pkl").write_bytes(b"newer")
+
+    versions = {
+        "market_env_active": {
+            "version_id": "market_env_active",
+            "model_type": "KMeansTransformer",
+            "config_hash": "cfg1",
+            "created_at": "2026-04-06T10:17:05",
+            "training_data_hash": "hash1",
+            "performance_metrics": {
+                "model_feature_profile": "index_core_v5",
+                "feature_names": list(MARKET_ENV_MODEL_FEATURE_NAMES),
+            },
+            "model_size_mb": 1.0,
+            "description": "active",
+            "tags": ["market_env", "index_only"],
+            "metadata": {},
+        },
+        "market_env_newer": {
+            "version_id": "market_env_newer",
+            "model_type": "KMeansTransformer",
+            "config_hash": "cfg2",
+            "created_at": "2026-04-07T10:17:05",
+            "training_data_hash": "hash2",
+            "performance_metrics": {
+                "model_feature_profile": "index_core_v5",
+                "feature_names": list(MARKET_ENV_MODEL_FEATURE_NAMES),
+            },
+            "model_size_mb": 1.0,
+            "description": "newer",
+            "tags": ["market_env", "index_only"],
+            "metadata": {},
+        },
+    }
+    versions_path = tmp_path / "models" / "registry" / "versions.json"
+    versions_path.parent.mkdir(parents=True, exist_ok=True)
+    versions_path.write_text(json.dumps(versions, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    pointer_path = tmp_path / "runtime_data" / "market_env_daily_facts_last.json"
+    pointer_path.parent.mkdir(parents=True, exist_ok=True)
+    pointer_path.write_text(
+        json.dumps(
+            {
+                "status": "ready",
+                "model_version_id": "market_env_active",
+                "model_feature_profile": "index_core_v5",
+                "model_feature_count": len(MARKET_ENV_MODEL_FEATURE_NAMES),
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    from zservices.market_env.daily_facts_runtime import resolve_active_market_env_model_context
+
+    ctx = resolve_active_market_env_model_context()
+
+    assert str(ctx.get("model_version_id") or "") == "market_env_active"
+    assert str(ctx.get("source") or "") == "formal_pointer"
+
+
+def test_resolve_active_market_env_model_context_falls_back_to_registry_latest_when_pointer_missing(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    models_dir = tmp_path / "models" / "registry" / "models"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    (models_dir / "market_env_latest.pkl").write_bytes(b"latest")
+
+    versions = {
+        "market_env_latest": {
+            "version_id": "market_env_latest",
+            "model_type": "KMeansTransformer",
+            "config_hash": "cfg2",
+            "created_at": "2026-04-07T10:17:05",
+            "training_data_hash": "hash2",
+            "performance_metrics": {
+                "model_feature_profile": "index_core_v5",
+                "feature_names": list(MARKET_ENV_MODEL_FEATURE_NAMES),
+            },
+            "model_size_mb": 1.0,
+            "description": "latest",
+            "tags": ["market_env", "index_only"],
+            "metadata": {},
+        }
+    }
+    versions_path = tmp_path / "models" / "registry" / "versions.json"
+    versions_path.parent.mkdir(parents=True, exist_ok=True)
+    versions_path.write_text(json.dumps(versions, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    from zservices.market_env.daily_facts_runtime import resolve_active_market_env_model_context
+
+    ctx = resolve_active_market_env_model_context()
+
+    assert str(ctx.get("model_version_id") or "") == "market_env_latest"
+    assert str(ctx.get("source") or "") == "registry_latest_fallback"

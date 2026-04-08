@@ -113,41 +113,19 @@ class DataOperationsComponent(BaseUIComponent):
             return {"status": "error", "error": str(e)}
 
     def _render_data_operations(self):
-        """渲染数据操作页面"""
+        """渲染数据操作页面。"""
         st.subheader("🔧 数据操作管理")
-
-        # 创建标签页
-        tabs = st.tabs(
-            [
-                "📥 数据导入",
-                "📤 数据导出",
-                "🧹 数据清理",
-                "⚙️ 批量操作",
-            ]
+        st.info("导入、导出、清理、批量操作当前未接入正式后端，已退出正式 UI。")
+        st.markdown(
+            "\n".join(
+                [
+                    "- 正式下载 / 回填：请走后台调度或对应工具脚本。",
+                    "- 生产对齐验证：请走 `生产对齐回放` 页面或 `tools/run_production_aligned_replay.py`。",
+                    "- 工具索引：请看 `工具总览` 页面或 `tools/readme-tools.md`。",
+                ]
+            )
         )
-        # 测试/空环境下 tabs 可能返回空/不可迭代对象，做降级填充
-        if not isinstance(tabs, (list, tuple)):
-            tabs = list(tabs) if hasattr(tabs, "__iter__") else []
-        tabs = list(tabs)
-        if len(tabs) < 4:
-            tabs.extend([nullcontext()] * (4 - len(tabs)))
-        # 确保每个 tab 可用作上下文管理器
-        for idx in range(4):
-            if idx >= len(tabs) or not hasattr(tabs[idx], "__enter__"):
-                tabs[idx] = nullcontext()
-        tab1, tab2, tab3, tab4 = tabs[:4]
-
-        with tab1:
-            self._render_data_import()
-
-        with tab2:
-            self._render_data_export()
-
-        with tab3:
-            self._render_data_cleanup()
-
-        with tab4:
-            self._render_batch_operations()
+        st.caption("这样处理是为了避免页面出现‘点了也不会真正执行’的假按钮。")
 
     def _render_data_import(self):
         """渲染数据导入功能"""

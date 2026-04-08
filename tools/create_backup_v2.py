@@ -2,8 +2,8 @@
 """改进版项目备份工具（仅 code 模式）
 以 Git 跟踪文件为 SSOT，生成代码/配置备份包并可按需附带关键模型。
 Usage:
-    python create_backup_v2.py --mode code --auto
-    python create_backup_v2.py --mode code --auto --include-key-models
+    python create_backup_v2.py
+    python create_backup_v2.py --code-only --confirm
 """
 
 from __future__ import annotations
@@ -472,7 +472,7 @@ class ProjectBackupV2:
             print("- 本次已附带本地 .env：恢复时可按需直接使用，但请注意其中可能包含敏感密钥")
 
 
-def main() -> None:
+def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="改进版项目备份工具（仅 code 模式）")
     parser.add_argument(
         "--mode",
@@ -480,7 +480,19 @@ def main() -> None:
         default="code",
         help="备份模式: code (仅代码/配置，按 Git 跟踪文件)",
     )
-    parser.add_argument("--auto", action="store_true", help="自动模式，不询问确认")
+    parser.add_argument(
+        "--auto",
+        dest="auto",
+        action="store_true",
+        default=True,
+        help="自动模式（默认开启，不询问确认）",
+    )
+    parser.add_argument(
+        "--confirm",
+        dest="auto",
+        action="store_false",
+        help="改为交互确认模式",
+    )
     parser.add_argument(
         "--include-dotenv",
         action="store_true",
@@ -488,9 +500,22 @@ def main() -> None:
     )
     parser.add_argument(
         "--include-key-models",
+        dest="include_key_models",
         action="store_true",
-        help="可选：额外打包当前正式冠军 RL 模型，以及当前 market_env / sector_env / 正式 LGBM 选股关键产物；同时自动包含本地 .env",
+        default=True,
+        help="完整备份（默认开启）：额外打包当前正式冠军 RL 模型，以及当前 market_env / sector_env / 正式 LGBM 选股关键产物；同时自动包含本地 .env",
     )
+    parser.add_argument(
+        "--code-only",
+        dest="include_key_models",
+        action="store_false",
+        help="仅备份 Git 跟踪代码/配置，不打包关键模型，也不自动带 .env",
+    )
+    return parser
+
+
+def main() -> None:
+    parser = build_arg_parser()
     args = parser.parse_args()
 
     project_root = Path(__file__).resolve().parent.parent
@@ -500,6 +525,8 @@ def main() -> None:
     print(f"项目根目录: {project_root}")
     print(f"备份位置: {project_root / 'backups'}")
     print(f"备份模式: {args.mode}")
+    print(f"自动模式: {'是' if bool(args.auto) else '否'}")
+    print(f"完整备份: {'是' if bool(args.include_key_models) else '否（code-only）'}")
     print()
 
     backup_tool = ProjectBackupV2(
@@ -508,10 +535,10 @@ def main() -> None:
         include_key_models=bool(args.include_key_models),
     )
 
-    if not args.auto:
+    if not bool(args.auto):
         if args.include_key_models:
             answer = input(
-                "⚠️ include-key-models 会连带将关键模型与 .env 打包进备份（可能包含密钥）。确认继续? [y/N]: "
+                "⚠️ 当前是完整备份口径，会连带将关键模型与 .env 打包进备份（可能包含密钥）。确认继续? [y/N]: "
             ).strip().lower()
             if answer != "y":
                 print("备份已取消")

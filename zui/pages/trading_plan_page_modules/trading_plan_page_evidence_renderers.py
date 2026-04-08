@@ -306,6 +306,77 @@ def _humanize_position_sizing_reason(reason: Any) -> str:
     return mapping.get(key, key or "未知")
 
 
+def _humanize_budget_block_reason(reason: Any) -> str:
+    raw = str(reason or "").strip()
+    if not raw:
+        return "未记录"
+    mapping = {
+        "approved_buying_power_exhausted": "席位可买资金已耗尽",
+        "deployable_cash_exhausted": "可动用现金已耗尽",
+    }
+    parts = [mapping.get(part, part) for part in raw.split("+") if str(part).strip()]
+    return "；".join(parts) if parts else raw
+
+
+def _is_rl_mainline_signal_row(row: dict[str, Any] | None) -> bool:
+    payload = row if isinstance(row, dict) else {}
+    if str(payload.get("decision_source") or "").strip() == "trader_rl_incumbent_serving":
+        return True
+    if str(payload.get("rl_manifest_path") or "").strip():
+        return True
+    if str(payload.get("rl_artifact_id") or "").strip():
+        return True
+    return isinstance(payload.get("rl_signature_summary"), dict)
+
+
+def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[list[dict[str, Any]], str]:
+    payload = full_plan if isinstance(full_plan, dict) else {}
+    signal_rows = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    rows: list[dict[str, Any]] = []
+    blocked_count = 0
+    for row in signal_rows[:30]:
+        if not isinstance(row, dict) or not _is_rl_mainline_signal_row(row):
+            continue
+        seat_budget_ok = row.get("seat_budget_ok")
+        if seat_budget_ok is False:
+            blocked_count += 1
+        target_value = (
+            row.get("trader_intended_target_position")
+            if row.get("trader_intended_target_position") is not None
+            else row.get("target_position")
+        )
+        rl_manifest_path = str(row.get("rl_manifest_path") or "").strip()
+        rows.append(
+            {
+                "标的": str(row.get("symbol") or ""),
+                "席位": _label_trader(row.get("owner_trader") or row.get("seat_id")),
+                "当前仓位": _fmt_pct_text(row.get("current_position")),
+                "模型目标仓位": _fmt_pct_text(target_value),
+                "目标缺口": _fmt_pct_text(row.get("delta_target_position")),
+                "推进速度": f"{_fmt_pct_text(row.get('urgency'))}｜{str(row.get('urgency_source') or '未知')}",
+                "预算状态": (
+                    "通过"
+                    if seat_budget_ok is True
+                    else f"受阻｜{_humanize_budget_block_reason(row.get('budget_block_reason'))}"
+                    if seat_budget_ok is False
+                    else "未知"
+                ),
+                "动作模式": str(row.get("seat_action_mode") or "未知"),
+                "模型工件": str(row.get("rl_artifact_id") or "未知"),
+                "模型路径": rl_manifest_path or "未知",
+                "分数来源": str(row.get("policy_entry_score_source") or "未知"),
+            }
+        )
+
+    rows.sort(key=lambda item: (0 if str(item.get("预算状态") or "").startswith("受阻") else 1, str(item.get("标的") or "")))
+    summary = ""
+    if rows:
+        summary = f"RL主链信号={len(rows)} 条"
+        if blocked_count > 0:
+            summary += f"｜预算受阻={blocked_count} 条"
+    return rows, summary
+
+
 def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dict[str, Any]:
     payload = full_plan if isinstance(full_plan, dict) else {}
     diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
@@ -406,6 +477,7 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
             }
         )
     per_symbol_rows.sort(key=lambda r: (0 if r.get("base") != r.get("final") else 1, str(r.get("symbol") or "")))
+    rl_signal_rows, rl_signal_summary_line = _build_rl_position_reason_rows(payload)
 
     mode_effective = str(ps.get("mode_effective") or "未知")
     headline = f"今天最终仓位模式：{mode_effective}"
@@ -420,6 +492,8 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
         "governance_rows": governance_rows,
         "downstream_rows": downstream_rows,
         "per_symbol_rows": per_symbol_rows[:12],
+        "rl_signal_rows": rl_signal_rows[:20],
+        "rl_signal_summary_line": rl_signal_summary_line,
         "facts_only": True,
     }
 
@@ -445,6 +519,11 @@ def render_position_sizing_reason_sheet(*, full_plan: dict[str, Any]) -> None:
     if sheet.get("downstream_rows"):
         st.markdown("**后面还有哪些层继续压仓**")
         st.table(sheet.get("downstream_rows"))
+    if sheet.get("rl_signal_rows"):
+        st.markdown("**今天每条 RL 信号为什么是这个仓位**")
+        if sheet.get("rl_signal_summary_line"):
+            st.caption(str(sheet.get("rl_signal_summary_line") or ""))
+        st.table(sheet.get("rl_signal_rows"))
     if sheet.get("per_symbol_rows"):
         st.markdown("**单票缩放过程（最多 12 只）**")
         st.table(sheet.get("per_symbol_rows"))

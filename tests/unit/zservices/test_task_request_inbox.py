@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from typing import Any
@@ -11,6 +13,7 @@ from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSche
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 from zservices.jobs.data_update_scheduler.task_request_inbox import (
     TaskRequestPaths,
+    list_active_data_download_tasks,
     process_task_request_inbox,
     submit_task_request,
     try_read_task_request_receipt,
@@ -64,6 +67,8 @@ def test_task_request_inbox_real_scheduler_data_download_keeps_default_task_type
     assert task.metadata["download_mode"] == "daily"
     assert task.metadata["request_source"] == "test"
     assert task.metadata["request_id"] == str(req.get("request_id") or "")
+    assert str(task.metadata.get("scheduler_boot_id") or "").strip()
+    assert str(task.metadata.get("scheduler_started_at_utc") or "").strip()
 
     history_path = Path(scheduler.config.history_dir) / f"{task.task_id}.json"
     assert history_path.exists()
@@ -147,6 +152,65 @@ def test_task_request_inbox_dedupes_recent_payload(tmp_path: Path, monkeypatch: 
     assert receipt2 and receipt2.get('status') == 'skipped'
 
 
+def test_task_request_inbox_defers_not_before_data_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path('runtime_data') / 'task_requests')
+    scheduler = _FakeScheduler()
+
+    req = submit_task_request(
+        request_type='data_download',
+        payload={'download_mode': 'daily'},
+        source='test',
+        not_before='2099-01-01T00:00:00Z',
+        paths=paths,
+    )
+
+    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0)
+
+    assert summary['accepted'] == 0
+    assert summary['deferred'] == 1
+    assert len(scheduler.created) == 0
+    assert (paths.inbox_dir / f"{req['request_id']}.json").exists()
+    assert try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths) is None
+
+
+def test_task_request_inbox_merges_extra_metadata_into_data_download_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path('runtime_data') / 'task_requests')
+    scheduler = _FakeScheduler()
+
+    _ = submit_task_request(
+        request_type='data_download',
+        payload={
+            'download_mode': 'daily',
+            'data_types': ['margin'],
+            'extra_metadata': {
+                'date': '2026-04-08',
+                'margin_retry_attempt': 1,
+            },
+        },
+        source='test',
+        paths=paths,
+    )
+
+    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10, dedupe_ttl_seconds=0)
+
+    assert summary['accepted'] == 1
+    assert len(scheduler.created) == 1
+    task_type, priority, md = scheduler.created[0]
+    assert task_type == DataUpdateTaskType.STOCK_PRICE
+    assert priority == TaskPriority.HIGH
+    assert md.get('download_mode') == 'daily'
+    assert md.get('date') == '2026-04-08'
+    assert md.get('margin_retry_attempt') == 1
+    assert md.get('data_types') == ['margin']
+
+
 def test_task_request_inbox_skips_conflicting_active_data_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -192,6 +256,169 @@ def test_task_request_inbox_skips_conflicting_active_data_download(tmp_path: Pat
     conflicts = resolved.get('active_conflicts') or []
     assert len(conflicts) == 1
     assert conflicts[0].get('task_id') == 'task_running_1'
+
+
+def test_list_active_data_download_tasks_ignores_different_scheduler_boot_id(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    hb_dir = Path("runtime_data") / "background_services"
+    hb_dir.mkdir(parents=True, exist_ok=True)
+    (hb_dir / "scheduler.json").write_text(
+        json.dumps(
+            {
+                "service_id": "scheduler",
+                "boot_id": "boot_current",
+                "started_at_utc": "2026-04-08T07:00:00Z",
+                "last_heartbeat_utc": "2026-04-08T07:00:20Z",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    history_dir = tmp_path / "history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    (history_dir / "task_old.json").write_text(
+        json.dumps(
+            {
+                "task_id": "task_old",
+                "task_type": "stock_price",
+                "status": "running",
+                "created_at": "2026-04-08T07:00:10+00:00",
+                "started_at": "2026-04-08T07:00:12+00:00",
+                "metadata": {
+                    "download_mode": "daily",
+                    "data_types": ["margin"],
+                    "scheduler_boot_id": "boot_previous",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    rows = list_active_data_download_tasks(history_dir=str(history_dir), limit=20)
+    assert rows == []
+
+
+def test_list_active_data_download_tasks_ignores_stale_running_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    now_utc = datetime.now(timezone.utc).replace(microsecond=0)
+    hb_dir = Path("runtime_data") / "background_services"
+    hb_dir.mkdir(parents=True, exist_ok=True)
+    (hb_dir / "scheduler.json").write_text(
+        json.dumps(
+            {
+                "service_id": "scheduler",
+                "boot_id": "boot_current",
+                "started_at_utc": (now_utc - timedelta(minutes=10)).isoformat().replace("+00:00", "Z"),
+                "last_heartbeat_utc": now_utc.isoformat().replace("+00:00", "Z"),
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    history_dir = tmp_path / "history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    stale_started = now_utc - timedelta(seconds=1900)
+    fresh_started = now_utc - timedelta(seconds=120)
+    (history_dir / "task_stale.json").write_text(
+        json.dumps(
+            {
+                "task_id": "task_stale",
+                "task_type": "stock_price",
+                "status": "running",
+                "created_at": stale_started.isoformat(),
+                "started_at": stale_started.isoformat(),
+                "metadata": {
+                    "download_mode": "daily",
+                    "data_types": ["margin"],
+                    "scheduler_boot_id": "boot_current",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (history_dir / "task_fresh.json").write_text(
+        json.dumps(
+            {
+                "task_id": "task_fresh",
+                "task_type": "stock_price",
+                "status": "running",
+                "created_at": fresh_started.isoformat(),
+                "started_at": fresh_started.isoformat(),
+                "metadata": {
+                    "download_mode": "daily",
+                    "data_types": ["stk_limit"],
+                    "scheduler_boot_id": "boot_current",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    rows = list_active_data_download_tasks(history_dir=str(history_dir), limit=20)
+    assert [row.get("task_id") for row in rows] == ["task_fresh"]
+
+
+def test_list_active_data_download_tasks_uses_file_mtime_for_legacy_naive_running_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    now_utc = datetime.now(timezone.utc).replace(microsecond=0)
+    hb_dir = Path("runtime_data") / "background_services"
+    hb_dir.mkdir(parents=True, exist_ok=True)
+    (hb_dir / "scheduler.json").write_text(
+        json.dumps(
+            {
+                "service_id": "scheduler",
+                "boot_id": "boot_current",
+                "started_at_utc": (now_utc - timedelta(minutes=5)).isoformat().replace("+00:00", "Z"),
+                "last_heartbeat_utc": now_utc.isoformat().replace("+00:00", "Z"),
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    history_dir = tmp_path / "history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    stale_file = history_dir / "task_legacy_naive.json"
+    stale_file.write_text(
+        json.dumps(
+            {
+                "task_id": "task_legacy_naive",
+                "task_type": "stock_price",
+                "status": "running",
+                "created_at": "2026-04-08T14:38:03.056906",
+                "started_at": "2026-04-08T14:38:03.096153",
+                "metadata": {
+                    "download_mode": "daily",
+                    "data_types": ["margin"],
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    old_epoch = (now_utc - timedelta(seconds=1900)).timestamp()
+    import os
+    os.utime(stale_file, (old_epoch, old_epoch))
+
+    rows = list_active_data_download_tasks(history_dir=str(history_dir), limit=20)
+    assert rows == []
 
 
 def test_task_request_inbox_trader_plan_export_idempotent_when_plan_exists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

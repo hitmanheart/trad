@@ -29,7 +29,7 @@ def _iso_utc_now() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _write_scheduler_heartbeat(*, started_at_utc: str) -> None:
+def _write_scheduler_heartbeat(*, started_at_utc: str, boot_id: str) -> None:
     """落盘后台调度器心跳 SSOT（供 UI 读取，避免“看起来在跑但无证据”）。"""
     root = Path("/app/runtime_data/background_services")
     root.mkdir(parents=True, exist_ok=True)
@@ -38,6 +38,7 @@ def _write_scheduler_heartbeat(*, started_at_utc: str) -> None:
         "display_name": "调度器（scheduler 容器）",
         "status": "running",
         "pid": os.getpid(),
+        "boot_id": str(boot_id or ""),
         "started_at_utc": started_at_utc,
         "last_heartbeat_utc": _iso_utc_now(),
         "component": "zservices.jobs.data_update_scheduler",
@@ -126,7 +127,10 @@ def main() -> int:
         while True:
             # 心跳用于 UI “后台服务状态”页面；不代表任务执行成功，仅代表进程存活。
             try:
-                _write_scheduler_heartbeat(started_at_utc=started)
+                _write_scheduler_heartbeat(
+                    started_at_utc=str(getattr(scheduler, "scheduler_started_at_utc", started) or started),
+                    boot_id=str(getattr(scheduler, "scheduler_boot_id", "") or ""),
+                )
             except Exception:
                 # 只影响可观测性，不影响调度器主语义
                 pass

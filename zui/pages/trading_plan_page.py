@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import uuid
 from datetime import date, datetime, timedelta
@@ -451,14 +452,23 @@ class TradingPlanPage(ZBasePage):
         # 页面标题由 BasePage.render() 自动添加
         st.markdown("---")
 
-        # Tab选择
-        tab1, tab2 = st.tabs(["📝 生成新计划", "📚 历史计划"])
+        selected = st.radio(
+            "交易计划主分区",
+            options=["new_plan", "history_plan"],
+            format_func=lambda key: {
+                "new_plan": "📝 生成新计划",
+                "history_plan": "📚 历史计划",
+            }.get(str(key), str(key)),
+            index=0,
+            horizontal=True,
+            key="trading_plan_root_section",
+            label_visibility="collapsed",
+        )
 
-        with tab1:
-            self._render_new_plan_tab()
-
-        with tab2:
+        if selected == "history_plan":
             self._render_history_tab()
+        else:
+            self._render_new_plan_tab()
 
     def _render_new_plan_tab(self):
         """渲染生成新计划的tab"""
@@ -1200,11 +1210,7 @@ class TradingPlanPage(ZBasePage):
                 st.error(f"❌ 生成失败: {trading_plan.get('error', '未知错误')}")
             else:
                 st.info("📭 暂无操作建议")
-            tab_evidence, tab_position_sizing = st.tabs(["📚 证据与诊断", "📏 仓位原因解释"])
-            with tab_evidence:
-                self._render_plan_evidence(full_plan)
-            with tab_position_sizing:
-                self._render_position_sizing_reason_sheet(full_plan)
+            self._render_plan_detail_sections(full_plan)
             return
 
         # 按操作类型分组
@@ -1226,11 +1232,7 @@ class TradingPlanPage(ZBasePage):
         st.markdown("---")
 
         # Evidence/diagnostics: keep the old overview, and add a dedicated position-sizing explanation sheet.
-        tab_evidence, tab_position_sizing = st.tabs(["📚 证据与诊断", "📏 仓位原因解释"])
-        with tab_evidence:
-            self._render_plan_evidence(full_plan)
-        with tab_position_sizing:
-            self._render_position_sizing_reason_sheet(full_plan)
+        self._render_plan_detail_sections(full_plan)
 
         st.markdown("---")
 
@@ -1256,6 +1258,38 @@ class TradingPlanPage(ZBasePage):
         )
         if not warnings and not strategy_quality:
             return
+
+    def _render_plan_detail_sections(self, full_plan: dict[str, Any]) -> None:
+        """计划详情下的重区块按需渲染，避免 tabs 导致证据/仓位解释同时计算。"""
+        selected = st.radio(
+            "计划详情分区",
+            options=["evidence", "position_sizing"],
+            format_func=lambda key: {
+                "evidence": "📚 证据与诊断",
+                "position_sizing": "📏 仓位原因解释",
+            }.get(str(key), str(key)),
+            index=0,
+            horizontal=True,
+            key=f"trading_plan_detail_section_{self._plan_section_key_suffix(full_plan)}",
+            label_visibility="collapsed",
+        )
+        if selected == "position_sizing":
+            self._render_position_sizing_reason_sheet(full_plan)
+        else:
+            self._render_plan_evidence(full_plan)
+
+    @staticmethod
+    def _plan_section_key_suffix(full_plan: dict[str, Any]) -> str:
+        source = full_plan.get("_source") if isinstance(full_plan.get("_source"), dict) else {}
+        raw = "|".join(
+            [
+                str(full_plan.get("date") or ""),
+                str(full_plan.get("generated_at") or ""),
+                str(source.get("plan_path") or ""),
+                str(source.get("source_kind") or ""),
+            ]
+        )
+        return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
         st.markdown("### 🧠 经验与复盘提醒")
         st.caption("说明：这里只读展示 `review_memory / strategy_quality` 的长期记忆结果，不会自动改今日交易计划。")
@@ -1509,103 +1543,121 @@ class TradingPlanPage(ZBasePage):
         """渲染历史计划tab（手动生成 vs 每日工作流落盘分别展示）。"""
         st.markdown("### 📚 历史交易计划")
 
-        tab_manual, tab_workflow = st.tabs(["🧑‍💻 手动生成（本页）", "🤖 每日工作流（落盘）"])
+        selected = st.radio(
+            "历史计划分区",
+            options=["manual_history", "workflow_history"],
+            format_func=lambda key: {
+                "manual_history": "🧑‍💻 手动生成（本页）",
+                "workflow_history": "🤖 每日工作流（落盘）",
+            }.get(str(key), str(key)),
+            index=0,
+            horizontal=True,
+            key="trading_plan_history_section",
+            label_visibility="collapsed",
+        )
 
-        with tab_manual:
-            history = st.session_state.get("manual_trading_plan_history", st.session_state.get("trading_plan_history", []))
-            if not history:
-                st.info("暂无手动生成的历史计划记录。")
-            else:
-                col1, col2, col3 = st.columns(3)
-                with col1:
-                    st.metric("历史记录数", f"{len(history)}条")
-                with col2:
-                    latest_date = history[0].get("date", "无")
-                    st.metric("最新计划日期", str(latest_date))
-                with col3:
-                    avg_orders = sum(len(plan.get("trading_plan", {}).get("orders", [])) for plan in history) / len(history)
-                    st.metric("平均操作数", f"{avg_orders:.1f}只")
+        if selected == "manual_history":
+            self._render_manual_history_section()
+        else:
+            self._render_workflow_history_section()
 
-                st.markdown("---")
-                all_dates = [plan.get("date", "") for plan in history if plan.get("date")]
-                selected_date = st.selectbox("选择日期", options=["全部"] + all_dates)
+    def _render_manual_history_section(self) -> None:
+        history = st.session_state.get("manual_trading_plan_history", st.session_state.get("trading_plan_history", []))
+        if not history:
+            st.info("暂无手动生成的历史计划记录。")
+            return
 
-                if st.button("🗑️ 清空手动历史记录", use_container_width=True):
-                    st.session_state.manual_trading_plan_history = []
-                    st.session_state.trading_plan_history = []
-                    st.success("✅ 已清空")
-                    st.rerun()
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("历史记录数", f"{len(history)}条")
+        with col2:
+            latest_date = history[0].get("date", "无")
+            st.metric("最新计划日期", str(latest_date))
+        with col3:
+            avg_orders = sum(len(plan.get("trading_plan", {}).get("orders", [])) for plan in history) / len(history)
+            st.metric("平均操作数", f"{avg_orders:.1f}只")
 
-                filtered = history if selected_date == "全部" else [p for p in history if p.get("date") == selected_date]
-                if not filtered:
-                    st.warning("没有找到符合条件的手动计划")
-                else:
-                    for i, plan in enumerate(filtered):
-                        with st.expander(
-                            f"📋 {plan.get('date','未知日期')}（生成于 {plan.get('generated_at','未知')}）",
-                            expanded=(i == 0),
-                        ):
-                            self._render_plan(plan)
+        st.markdown("---")
+        all_dates = [plan.get("date", "") for plan in history if plan.get("date")]
+        selected_date = st.selectbox("选择日期", options=["全部"] + all_dates)
 
-        with tab_workflow:
-            with st.expander("TradeGate (pre-execution) summary", expanded=False):
-                self._render_trade_gate_pre_execution_summary()
+        if st.button("🗑️ 清空手动历史记录", use_container_width=True):
+            st.session_state.manual_trading_plan_history = []
+            st.session_state.trading_plan_history = []
+            st.success("✅ 已清空")
+            st.rerun()
 
-            with st.expander("🎯 最近一次每日工作流选股落盘摘要（按 trader）", expanded=False):
-                self._render_latest_stock_selection_summary()
+        filtered = history if selected_date == "全部" else [p for p in history if p.get("date") == selected_date]
+        if not filtered:
+            st.warning("没有找到符合条件的手动计划")
+            return
 
-            st.caption("数据来源：reports/trader_plans/YYYY-MM-DD/trading_plan_*.json（每日工作流落盘）。")
-            plans = self._load_workflow_plans_index()
-            if not plans:
-                st.info("暂无落盘交易计划文件。")
-                return
+        for i, plan in enumerate(filtered):
+            with st.expander(
+                f"📋 {plan.get('date','未知日期')}（生成于 {plan.get('generated_at','未知')}）",
+                expanded=(i == 0),
+            ):
+                self._render_plan(plan)
 
-            available_dates = sorted({p["date"] for p in plans if p.get("date")})
-            preferred_date = st.session_state.get("workflow_plan_selected_date")
-            if isinstance(preferred_date, str) and preferred_date in available_dates:
-                date_index = available_dates.index(preferred_date)
-            else:
-                date_index = len(available_dates) - 1
-            selected_date = st.selectbox(
-                "选择日期（落盘）",
-                options=available_dates,
-                index=date_index,
-                key="workflow_plan_selected_date",
+    def _render_workflow_history_section(self) -> None:
+        with st.expander("TradeGate (pre-execution) summary", expanded=False):
+            self._render_trade_gate_pre_execution_summary()
+
+        with st.expander("🎯 最近一次每日工作流选股落盘摘要（按 trader）", expanded=False):
+            self._render_latest_stock_selection_summary()
+
+        st.caption("数据来源：reports/trader_plans/YYYY-MM-DD/trading_plan_*.json（每日工作流落盘）。")
+        plans = self._load_workflow_plans_index()
+        if not plans:
+            st.info("暂无落盘交易计划文件。")
+            return
+
+        available_dates = sorted({p["date"] for p in plans if p.get("date")})
+        preferred_date = st.session_state.get("workflow_plan_selected_date")
+        if isinstance(preferred_date, str) and preferred_date in available_dates:
+            date_index = available_dates.index(preferred_date)
+        else:
+            date_index = len(available_dates) - 1
+        selected_date = st.selectbox(
+            "选择日期（落盘）",
+            options=available_dates,
+            index=date_index,
+            key="workflow_plan_selected_date",
+        )
+        date_plans = [p for p in plans if p.get("date") == selected_date]
+        if not date_plans:
+            st.info("该日期下没有落盘计划文件。")
+            return
+
+        file_options = [p.get("file_name", "") for p in date_plans]
+        preferred_file = st.session_state.get("workflow_plan_selected_file")
+        if isinstance(preferred_file, str) and preferred_file in file_options:
+            file_index = file_options.index(preferred_file)
+        else:
+            file_index = 0
+        file_choice = st.selectbox(
+            "选择计划文件",
+            options=file_options,
+            index=file_index,
+            key="workflow_plan_selected_file",
+        )
+        selected = next((p for p in date_plans if p.get("file_name") == file_choice), None)
+        if selected is None:
+            st.error("选择的计划文件不存在（索引异常）。")
+            return
+
+        full_plan = self._load_workflow_plan(selected)
+        if not full_plan:
+            st.error("计划文件读取失败或内容为空。")
+            return
+
+        with st.expander("查看计划详情", expanded=True):
+            view_plan = _build_view_plan_from_raw_plan(
+                as_of_date=str(selected_date),
+                raw_plan=full_plan,
+                plan_path=str(selected.get("path") or ""),
             )
-            date_plans = [p for p in plans if p.get("date") == selected_date]
-            if not date_plans:
-                st.info("该日期下没有落盘计划文件。")
-                return
-
-            file_options = [p.get("file_name", "") for p in date_plans]
-            preferred_file = st.session_state.get("workflow_plan_selected_file")
-            if isinstance(preferred_file, str) and preferred_file in file_options:
-                file_index = file_options.index(preferred_file)
-            else:
-                file_index = 0
-            file_choice = st.selectbox(
-                "选择计划文件",
-                options=file_options,
-                index=file_index,
-                key="workflow_plan_selected_file",
-            )
-            selected = next((p for p in date_plans if p.get("file_name") == file_choice), None)
-            if selected is None:
-                st.error("选择的计划文件不存在（索引异常）。")
-                return
-
-            full_plan = self._load_workflow_plan(selected)
-            if not full_plan:
-                st.error("计划文件读取失败或内容为空。")
-                return
-
-            with st.expander("查看计划详情", expanded=True):
-                view_plan = _build_view_plan_from_raw_plan(
-                    as_of_date=str(selected_date),
-                    raw_plan=full_plan,
-                    plan_path=str(selected.get("path") or ""),
-                )
-                self._render_plan(view_plan)
+            self._render_plan(view_plan)
 
     def _render_trade_gate_pre_execution_summary(self) -> None:
         """Render latest TradeGate pre-execution snapshot (facts-only)."""

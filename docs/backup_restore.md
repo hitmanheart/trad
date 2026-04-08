@@ -2,26 +2,27 @@
 
 ## 结论小结
 
-- 推荐使用 tools/create_backup_v2.py --mode code 做“项目能力备份”：备份源以 Git 跟踪文件 为 SSOT。
-- 默认 不包含 未跟踪的 .env（避免把敏感信息入包）；恢复时使用 .env.example 作为模板手工补齐。
+- 推荐直接使用 `tools/create_backup_v2.py` 做“完整能力备份”：备份源仍以 Git 跟踪文件为代码 SSOT，并默认附带关键模型与 `.env`。
+- 若只想留轻量代码快照，显式使用 `--code-only`；否则以后默认都按“完整恢复能力”备份。
 - 备份不包含 缓存/下载数据/可再生数据；恢复后需按业务流程重新下载或重建（不影响“项目能力”恢复）。
 
 ## 备份（容器内执行）
 
 ~~~bash
-docker compose exec -T app sh -lc "cd /app && python tools/create_backup_v2.py --mode code"
+docker compose exec -T app sh -lc "cd /app && python tools/create_backup_v2.py"
 ~~~
 
 - 产物路径：backups/trad_code_YYYYMMDD_HHMMSS.zip
-- 可选（仅建议本地私有备份）：将关键模型与 `.env` 一并打包
+- 可选轻量模式（只备份代码/配置，不带关键模型与 `.env`）
 
 ~~~bash
-docker compose exec -T app sh -lc "cd /app && python tools/create_backup_v2.py --mode code --include-key-models"
+docker compose exec -T app sh -lc "cd /app && python tools/create_backup_v2.py --code-only"
 ~~~
 
 - 当前正式口径：
-  - `--include-key-models` 会自动包含 `.env`
-  - 不再需要额外再传 `--include-dotenv`
+  - 无参数默认就是完整备份
+  - `--code-only` 才是不带关键模型与 `.env` 的轻量模式
+  - `.env.example` 仍建议保留作人工核对模板，但默认完整备份已经会把本地 `.env` 一起带走
 
 ## 恢复（示例流程）
 
