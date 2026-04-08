@@ -1,7 +1,5 @@
 # 风险管理模块
 import json
-import logging
-import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -9,6 +7,7 @@ from typing import Any
 from config.unified_config_v2 import get_risk_management_config
 from share.exceptions import StrategyError as RiskException
 from zinfra.exception_handlers import ExceptionHandlingStrategy, exception_handler
+from zinfra.logging.log_config import get_audit_logger, get_logger
 
 
 class RiskManager:
@@ -26,31 +25,8 @@ class RiskManager:
         else:
             self.config = get_risk_management_config().__dict__
 
-        self.logger = logging.getLogger("risk_manager")
-
-        # 确保审计日志目录存在
-        os.makedirs("logs", exist_ok=True)
-
-        # 配置审计日志处理器
-        from logging.handlers import RotatingFileHandler
-
-        audit_handler = RotatingFileHandler(
-            "logs/governance_audit.log",
-            maxBytes=10 * 1024 * 1024,
-            backupCount=5,
-            encoding="utf-8",
-        )
-        audit_handler.setFormatter(logging.Formatter("%(asctime)s - %(message)s"))
-        self.audit_logger = logging.getLogger("governance_audit")
-        # 避免重复添加 handler（例如训练域/回测/多实例初始化时），否则会导致日志重复与资源泄漏
-        try:
-            target = os.path.abspath("logs/governance_audit.log")
-            exists = any(getattr(h, "baseFilename", "") == target for h in self.audit_logger.handlers)
-        except Exception:
-            exists = False
-        if not exists:
-            self.audit_logger.addHandler(audit_handler)
-        self.audit_logger.setLevel(logging.INFO)
+        self.logger = get_logger("risk_manager")
+        self.audit_logger = get_audit_logger("governance_audit")
 
         self.logger.info("初始化风险管理模块")
 

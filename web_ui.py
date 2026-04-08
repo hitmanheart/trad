@@ -3,16 +3,17 @@
 主要功能/职责: Web UI 入口（Streamlit），负责渲染导航与当前页面，并异步启动后台服务。
 """
 
-import logging
 import threading
 from typing import Any
 
 import streamlit as st
 
 from zservices.services.background_service_manager import get_service_manager
+from zinfra.logging.log_config import configure_logging, get_logger
 from zui.page_factory import page_factory
 
-logger = logging.getLogger(__name__)
+configure_logging()
+logger = get_logger(__name__)
 
 _WEB_SERVICE_INIT_LOCK = threading.RLock()
 _WEB_SERVICE_INIT_THREAD: threading.Thread | None = None

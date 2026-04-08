@@ -7,9 +7,12 @@ import logging
 import uuid
 from datetime import datetime
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 from share.types import AuditLevel
+from zinfra.logging.log_config import get_audit_logger as get_formal_audit_logger
+from zinfra.logging.log_config import get_logger as get_formal_logger
 
 from ..exceptions import AuditError
 
@@ -113,6 +116,7 @@ class AuditLogger:
             log_file: 日志文件路径，默认为None
             max_records: 最大记录数，默认为10000
         """
+        self._logger_name = logger_name
         self._logger = logging.getLogger(logger_name)
         self._log_file = log_file
         self._max_records = max_records
@@ -474,26 +478,21 @@ class AuditLogger:
 
     def _setup_logger(self) -> None:
         """配置日志记录器"""
-        # 如果日志记录器还没有处理器，添加默认处理器
-        if not self._logger.handlers:
-            # 创建控制台处理器
-            console_handler = logging.StreamHandler()
-            console_handler.setLevel(logging.INFO)
+        if not self._log_file:
+            self._logger = get_formal_audit_logger(self._logger_name, level="INFO")
+            return
 
-            # 创建格式化器
-            formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-            console_handler.setFormatter(formatter)
+        self._logger = get_formal_logger(self._logger_name, level="INFO")
+        target = str(Path(self._log_file).resolve())
+        for handler in self._logger.handlers:
+            if isinstance(handler, logging.FileHandler) and str(Path(handler.baseFilename).resolve()) == target:
+                return
 
-            # 添加处理器
-            self._logger.addHandler(console_handler)
-            self._logger.setLevel(logging.INFO)
-
-            # 如果指定了日志文件，添加文件处理器
-            if self._log_file:
-                file_handler = logging.FileHandler(self._log_file, encoding="utf-8")
-                file_handler.setLevel(logging.INFO)
-                file_handler.setFormatter(formatter)
-                self._logger.addHandler(file_handler)
+        formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        file_handler = logging.FileHandler(self._log_file, encoding="utf-8")
+        file_handler.setLevel(logging.INFO)
+        file_handler.setFormatter(formatter)
+        self._logger.addHandler(file_handler)
 
 
 # 全局审计日志记录器实例

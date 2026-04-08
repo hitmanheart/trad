@@ -7,9 +7,10 @@ import argparse
 import os
 import sys
 
-from zinfra.logging.log_config import get_logger
+from zinfra.logging.log_config import configure_logging, get_logger
 from zinfra.bootstrap_seed_policy import resolve_bootstrap_seed
 
+configure_logging()
 logger = get_logger(__name__)
 
 

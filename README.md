@@ -3,6 +3,7 @@
 - 快速入口（新窗口 / 新 AI 先看这些）
   - 工具总目录入口：`tools/readme-tools.md`
   - 项目总契约：`docs/architecture/PROJECT_CONTRACTS.md`
+  - 日志治理契约：`docs/architecture/LOGGING_GOVERNANCE.md`
   - 密钥治理契约：`docs/architecture/SECRET_GOVERNANCE.md`
   - 密钥登记清单：`docs/architecture/SECRET_INVENTORY.md`
   - 配置治理设计：`docs/architecture/CONFIG_GOVERNANCE.md`

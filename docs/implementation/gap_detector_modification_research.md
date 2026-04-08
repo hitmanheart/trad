@@ -175,7 +175,7 @@ if data_type == DataType.STOCK:  # ? 只针对 STOCK
 
 ### stock_fundamental 下载日志
 
-**日志文件：** `/app/logs/app.log`
+**日志文件：** `/app/logs/app/app.log`
 
 **发现：**
 - ? 日志中有 `daily_basic` 相关记录（这是 stock_fundamental 的 Tushare API）

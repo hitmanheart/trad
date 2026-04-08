@@ -4,6 +4,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from zapi.endpoints import evolution
+from zinfra.logging.log_config import configure_logging, get_logger
+
+configure_logging()
+logger = get_logger(__name__)
 
 app = FastAPI(
     title="Trading System API",
@@ -15,6 +19,7 @@ app = FastAPI(
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     """全局异常处理"""
+    logger.error("FastAPI unhandled exception path=%s error=%s", request.url.path, exc, exc_info=True)
     return JSONResponse(
         status_code=500,
         content={"detail": f"Internal server error: {exc!s}"},

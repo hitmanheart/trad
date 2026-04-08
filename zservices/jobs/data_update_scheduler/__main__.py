@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import socket
 import time
@@ -19,10 +18,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import DataUpdateScheduler, DataUpdateSchedulerConfig
+from zinfra.logging.log_config import configure_logging, get_logger, purge_log_artifacts
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.governance.alerting.alert_ssot import purge_alerts_older_than, write_alert_fact
 
-logger = logging.getLogger(__name__)
+configure_logging()
+logger = get_logger(__name__)
 
 
 def _iso_utc_now() -> str:
@@ -84,14 +85,23 @@ def _purge_workspace_artifacts(*, retention_days: int) -> None:
     """Best-effort workspace artifact cleanup (non-business, facts-only).
 
     Targets:
-    - logs/app.log.* (RotatingFileHandler backups)
+    - 统一日志治理负责的正式/临时日志产物
     - reports/governance/governance_report_*.json (regeneratable reports)
     """
     if retention_days <= 0:
         return
     cutoff = time.time() - float(retention_days) * 86400.0
+    try:
+        log_stats = purge_log_artifacts(Path("/app"))
+        if int(log_stats.get("removed_files", 0) or 0) > 0:
+            logger.info(
+                "log artifacts purged: removed=%d reclaimed_bytes=%d",
+                int(log_stats.get("removed_files", 0) or 0),
+                int(log_stats.get("reclaimed_bytes", 0) or 0),
+            )
+    except Exception:
+        pass
     targets: list[tuple[Path, str]] = [
-        (Path("/app/logs"), "app.log.*"),
         (Path("/app/reports/governance"), "governance_report_*.json"),
     ]
     removed = 0

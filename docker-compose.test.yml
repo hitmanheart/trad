@@ -1,4 +1,8 @@
-version: '3.8'
+x-logging-defaults: &logging_defaults
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
 
 services:
   app-test:
@@ -19,6 +23,7 @@ services:
       - TEST_DATA_DIR=/app/tests/data
       - TEST_REPORTS_DIR=/app/reports
       - COVERAGE_PROCESS_START=/app/.coveragerc
+    logging: *logging_defaults
     volumes:
       - .:/app
       - ./tests:/app/tests
@@ -42,6 +47,7 @@ services:
   mongo-test:
     image: mongo:7.0
     container_name: trad_mongo_test
+    logging: *logging_defaults
     environment:
       - MONGO_INITDB_ROOT_USERNAME=admin
       - MONGO_INITDB_ROOT_PASSWORD=${MONGO_ROOT_PASSWORD:-testpass123}
@@ -63,6 +69,7 @@ services:
   redis-test:
     image: redis:7.2-alpine
     container_name: trad_redis_test
+    logging: *logging_defaults
     ports:
       - "6380:6379"  # 使用不同端口避免冲突
     volumes:

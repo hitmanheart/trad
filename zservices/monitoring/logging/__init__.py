@@ -1,45 +1,35 @@
-#!/usr/bin/env python3
-"""日志模块
-
-提供统一的日志接口。
+"""
+文件路径：zservices/monitoring/logging/__init__.py
+文件名：__init__.py
+文件职责：历史兼容 shim，统一导出正式日志入口。
 """
 
-import logging
-import sys
+from zinfra.logging import (
+    add_console_handler,
+    add_file_handler,
+    configure_logging,
+    ensure_logging_configured,
+    get_app_log_path,
+    get_audit_log_path,
+    get_audit_logger,
+    get_logger,
+    get_logging_config,
+    log_exception,
+    purge_log_artifacts,
+    set_log_level,
+)
 
-
-def get_logger(name: str, level: str | None = None) -> logging.Logger:
-    """获取日志记录器
-    Args:
-        name: 日志记录器名称
-        level: 日志级别, 可选。 DEBUG, INFO, WARNING, ERROR, CRITICAL
-
-    Returns:
-        配置好的日志记录器
-
-    """
-    logger = logging.getLogger(name)
-
-    if not logger.handlers:
-        # 创建控制台处理器
-        console_handler = logging.StreamHandler(sys.stdout)
-        console_handler.setLevel(logging.INFO)
-
-        # 创建格式化器
-        formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-        console_handler.setFormatter(formatter)
-
-        # 添加处理器到日志记录器
-        logger.addHandler(console_handler)
-        logger.setLevel(logging.INFO)
-
-    # 设置日志级别
-    if level:
-        numeric_level = getattr(logging, level.upper(), None)
-        if isinstance(numeric_level, int):
-            logger.setLevel(numeric_level)
-
-    return logger
-
-
-__all__ = ["get_logger"]
+__all__ = [
+    "add_console_handler",
+    "add_file_handler",
+    "configure_logging",
+    "ensure_logging_configured",
+    "get_app_log_path",
+    "get_audit_log_path",
+    "get_audit_logger",
+    "get_logger",
+    "get_logging_config",
+    "log_exception",
+    "purge_log_artifacts",
+    "set_log_level",
+]

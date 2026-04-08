@@ -1,0 +1,141 @@
+"""
+文件路径：tests/unit/zinfra/test_logging_governance.py
+文件名：test_logging_governance.py
+文件职责：验证正式统一日志入口、审计日志与过期日志清理口径。
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from pathlib import Path
+
+from zinfra.base.audit import AuditAction, AuditLogger
+from zinfra.logging import log_config
+
+
+def _reset_logging_state() -> None:
+    root_logger = logging.getLogger()
+    for handler in list(root_logger.handlers):
+        try:
+            root_logger.removeHandler(handler)
+        finally:
+            try:
+                handler.close()
+            except Exception:
+                pass
+
+    for logger_name in ["governance_audit", "test_logging_governance.audit"]:
+        logger = logging.getLogger(logger_name)
+        for handler in list(logger.handlers):
+            try:
+                logger.removeHandler(handler)
+            finally:
+                try:
+                    handler.close()
+                except Exception:
+                    pass
+        logger.propagate = True
+
+    log_config._default_log_config._configured_level_name = ""  # noqa: SLF001
+
+
+def test_get_logger_writes_into_formal_app_log(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    _reset_logging_state()
+
+    assert log_config.configure_logging(force=True, log_level="INFO")
+    logger = log_config.get_logger("test_logging_governance.app")
+    logger.info("formal app logging works")
+
+    app_log = tmp_path / "logs" / "app" / "app.log"
+    assert app_log.exists()
+    content = app_log.read_text(encoding="utf-8")
+    assert "formal app logging works" in content
+
+
+def test_get_audit_logger_is_idempotent_and_writes_audit_log(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    _reset_logging_state()
+
+    assert log_config.configure_logging(force=True, log_level="INFO")
+    audit_logger = log_config.get_audit_logger("test_logging_governance.audit")
+    audit_logger.info("audit trail works")
+    second_logger = log_config.get_audit_logger("test_logging_governance.audit")
+
+    assert audit_logger is second_logger
+    managed_handlers = [
+        handler
+        for handler in second_logger.handlers
+        if getattr(handler, log_config._MANAGED_HANDLER_NAME, "") == "audit_file"  # noqa: SLF001
+    ]
+    assert len(managed_handlers) == 1
+
+    audit_log = tmp_path / "logs" / "audit" / "governance_audit.log"
+    assert audit_log.exists()
+    content = audit_log.read_text(encoding="utf-8")
+    assert "audit trail works" in content
+
+
+def test_configure_logging_does_not_duplicate_root_handlers(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    _reset_logging_state()
+
+    assert log_config.configure_logging(force=True, log_level="INFO")
+    assert log_config.configure_logging(force=False, log_level="INFO")
+
+    root_logger = logging.getLogger()
+    managed_handler_names = sorted(
+        str(getattr(handler, log_config._MANAGED_HANDLER_NAME, ""))  # noqa: SLF001
+        for handler in root_logger.handlers
+        if getattr(handler, log_config._MANAGED_HANDLER_TAG, False)  # noqa: SLF001
+    )
+    assert managed_handler_names == ["app_file", "console"]
+
+
+def test_purge_log_artifacts_only_removes_expired_derived_logs(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    _reset_logging_state()
+
+    active_app_log = tmp_path / "logs" / "app" / "app.log"
+    active_app_log.parent.mkdir(parents=True, exist_ok=True)
+    active_app_log.write_text("active", encoding="utf-8")
+
+    old_temp_log = tmp_path / "temp" / "old.log"
+    old_temp_log.parent.mkdir(parents=True, exist_ok=True)
+    old_temp_log.write_text("old temp", encoding="utf-8")
+
+    old_runtime_log = tmp_path / "runtime_data" / "tmp" / "sub" / "old_runtime.log"
+    old_runtime_log.parent.mkdir(parents=True, exist_ok=True)
+    old_runtime_log.write_text("old runtime", encoding="utf-8")
+
+    old_report_log = tmp_path / "reports" / "batch_latest.log"
+    old_report_log.parent.mkdir(parents=True, exist_ok=True)
+    old_report_log.write_text("old report", encoding="utf-8")
+
+    old_ts = time.time() - 15 * 86400
+    for path in [old_temp_log, old_runtime_log, old_report_log]:
+        os.utime(path, (old_ts, old_ts))
+
+    stats = log_config.purge_log_artifacts(tmp_path)
+
+    assert stats["removed_files"] == 3
+    assert not old_temp_log.exists()
+    assert not old_runtime_log.exists()
+    assert not old_report_log.exists()
+    assert active_app_log.exists()
+
+
+def test_legacy_audit_logger_defaults_to_formal_audit_log(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    _reset_logging_state()
+
+    assert log_config.configure_logging(force=True, log_level="INFO")
+    legacy_audit_logger = AuditLogger(logger_name="test_logging_governance.legacy_audit")
+    legacy_audit_logger.log(action=AuditAction.EXECUTE, resource="legacy_audit_bridge")
+
+    audit_log = tmp_path / "logs" / "audit" / "governance_audit.log"
+    assert audit_log.exists()
+    content = audit_log.read_text(encoding="utf-8")
+    assert "legacy_audit_bridge" in content

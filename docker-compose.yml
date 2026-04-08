@@ -1,3 +1,9 @@
+x-logging-defaults: &logging_defaults
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   app:
     build: .
@@ -23,6 +29,7 @@ services:
       - NVIDIA_VISIBLE_DEVICES=all
     working_dir: /app
     command: ["streamlit", "run", "web_ui.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    logging: *logging_defaults
     # 让 UI 容器在 Docker Desktop 重启后自动恢复，避免每次手工启动导致“容器不可用”。
     restart: unless-stopped
     networks:
@@ -72,6 +79,7 @@ services:
     build: .
     # Canonical entrypoint (avoid a second, drifting entrypoint)
     command: ['python', '-m', 'zservices.jobs.data_update_scheduler']
+    logging: *logging_defaults
     volumes:
       - .:/app
       - ./docker_data:/app/docker_data
@@ -118,6 +126,7 @@ services:
     # 复用现有镜像，避免每次 docker compose run 触发一次“巨大的 build context 传输”。
     image: trad-scheduler:latest
     command: ["sh", "-lc", "sleep infinity"]
+    logging: *logging_defaults
     volumes:
       - .:/app
       - ./docker_data:/app/docker_data
@@ -152,6 +161,7 @@ services:
   scheduler_iofast:
     image: trad-scheduler:latest
     command: ["sh", "-lc", "sleep infinity"]
+    logging: *logging_defaults
     volumes:
       - .:/app
       - ./docker_data:/app/docker_data
@@ -188,6 +198,7 @@ services:
     # 同上：复用现有镜像，避免反复 build。
     image: trad-scheduler:latest
     command: ["sh", "-lc", "sleep infinity"]
+    logging: *logging_defaults
     volumes:
       - .:/app
       - trad_data_unified_snapshot:/snapshot_unified
@@ -216,6 +227,7 @@ services:
     env_file:
       - .env
     command: uvicorn zapi.main:app --host 0.0.0.0 --port 8000 --reload
+    logging: *logging_defaults
     ports:
       - "8000:8000"
     volumes:
@@ -269,6 +281,7 @@ services:
   # MongoDB服务
   mongo:
     image: mongo:6-jammy
+    logging: *logging_defaults
     volumes:
       - mongo_data:/app/trad_data/db
     environment:
@@ -297,6 +310,7 @@ services:
   # Redis服务
   redis:
     image: redis:7-alpine
+    logging: *logging_defaults
     volumes:
       - redis_data:/data
     ports:
