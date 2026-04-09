@@ -2,15 +2,16 @@
 """
 文件路径：strategies/ai_traders/trader_explorer.py
 文件名：trader_explorer.py
-主要功能/职责：ExplorerTrader（探索型交易员）的生产化最小实现：
+主要功能/职责：ExplorerTrader（探索型交易员）的正式 runtime 兼容壳：
 - 严格本地化：只消费传入的本地 OHLCV（DataFrame），不触网取数；
 - 严格确定性：同输入必须产出同输出；
 - A 股 long-only：空仓时只返回 buy/hold；已持仓时允许给出 hold/sell（减仓/清仓）语义。
 
 说明（重要）：
-- RL/MoE 的训练/晋升属于独立阶段；在 Phase B3-2 里 ExplorerTrader 先提供一个可回放的
-  确定性“异常/机会”信号生成器，用于让团队式主链路端到端可运行、可评估、可演进；
-- 若未来要引入 RL，必须先完成“纯本地数据闭环 + shadow 对照证据”，再考虑生产消费。
+- 当前正式 trader 主脑已迁到 `RL incumbent serving -> team fusion -> final plan` 主链；
+- 本文件里保留的确定性 `generate_signals(...)` 只用于历史兼容、局部诊断、最小本地闭环与测试，
+  不进入 explorer 今日正式生产决策路径；
+- 若未来继续清理 legacy 规则壳，必须先保证 RL 指纹落盘与正式回放证据完整。
 """
 
 from __future__ import annotations
@@ -56,33 +57,47 @@ def _normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame | None:
 
 
 class ExplorerTrader(TraderRuntimeBase):
-    """探索型交易员（生产化 v0，确定性、仅本地 OHLCV）。
+    """探索型交易员（正式 runtime 兼容壳，确定性、仅本地 OHLCV）。
 
     边界说明：
-    - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)`；
+    - 当前正式 trader 主脑以 `RL incumbent serving` 为准，本类不再代表 explorer 的正式决策脑；
+    - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)` 这组 runtime contract；
     - 自 `2026-04-01` 起，本类不再继承 `BaseEnvTrader`，也不再保留
       `prepare_data / create_environment / train_model` 占位壳；
-    - 正式运行时只认 `generate_signals(...)`、`generate_learning_fields(...)` 与 `get_status()`。
+    - 其中 `generate_signals(...)` 当前只用于历史兼容 / 局部诊断 / 测试闭环，
+      不是正式 team plan 主链里的默认主脑。
     """
 
     TRADER_TYPE = "explorer"
     SEAT_ID = "explorer"
     PRIMARY_CLASS_NAME = "ExplorerTrader"
-    LEGACY_RULE_KNOB_KEYS = ("position_size", "short_window", "mid_window", "long_window", "buy_threshold")
+    COMPAT_RULE_FIXED_PRESET = True
+    LEGACY_RULE_COMPATIBILITY_COUNT = 5
+    COMPAT_POSITION_SIZE = 0.12
+    COMPAT_SHORT_WINDOW = 5
+    COMPAT_MID_WINDOW = 20
+    COMPAT_LONG_WINDOW = 60
+    COMPAT_VOLUME_WINDOW = 20
+    COMPAT_BUY_THRESHOLD = 0.03
 
     def __init__(self, config: dict[str, Any]):
         super().__init__(config)
-        self.position_size = _safe_float(self.config.get("position_size", 0.15), 0.15)
-        self.short_window = int(self.config.get("short_window", 5) or 5)
-        self.mid_window = int(self.config.get("mid_window", 20) or 20)
-        self.long_window = int(self.config.get("long_window", 60) or 60)
-        self.volume_window = int(self.config.get("volume_window", 20) or 20)
+        self.position_size = _safe_float(self.COMPAT_POSITION_SIZE, 0.12)
+        self.short_window = int(self.COMPAT_SHORT_WINDOW)
+        self.mid_window = int(self.COMPAT_MID_WINDOW)
+        self.long_window = int(self.COMPAT_LONG_WINDOW)
+        self.volume_window = int(self.COMPAT_VOLUME_WINDOW)
         # 默认阈值偏“容易触发一点”，否则在 A 股日频下 5 日窗口过于苛刻容易长期全空，
         # 导致 explorer 永远退化为 b1_scores fallback。
-        self.buy_threshold = _safe_float(self.config.get("buy_threshold", 0.03), 0.03)
+        self.buy_threshold = _safe_float(self.COMPAT_BUY_THRESHOLD, 0.03)
 
     def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
-        """生成单标的决策（供 team pipeline 批量评估）。"""
+        """生成单标的确定性兼容决策。
+
+        说明：
+        - 这里保留的是 explorer 的本地确定性兼容壳，只用于历史兼容、局部排障与测试；
+        - 当前正式 team plan 主链默认由 RL serving 先产出 trader 建议，再进入 team fusion。
+        """
         portfolio_context = kwargs.get("portfolio_context") if isinstance(kwargs.get("portfolio_context"), dict) else {}
         current_symbol_position = self._extract_current_symbol_position(portfolio_context)
         df = _normalize_ohlcv(ohlcv)
@@ -330,6 +345,3 @@ class ExplorerTrader(TraderRuntimeBase):
             {"action": "buy", "position": float(pos), "confidence": float(conf), "raw": raw, "reason": "anomaly_buy", "source": "explorer.generate_signals"},
             portfolio_context=portfolio_context,
         )
-
-    def _get_runtime_status_extras(self) -> dict[str, Any]:
-        return {"legacy_rule_knob_source": "class_local_legacy_compatibility"}

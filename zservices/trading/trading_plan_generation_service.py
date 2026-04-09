@@ -958,7 +958,7 @@ def _try_attach_sector_features_best_effort(
     if df is None or getattr(df, "empty", True):
         return df
     try:
-        required_cols = (
+        current_required_cols = (
             "sector_pct_change",
             "sector_turnover_rate",
             "sector_count",
@@ -968,15 +968,24 @@ def _try_attach_sector_features_best_effort(
             "concept_net_amount",
             "concept_flow_balance_ratio",
         )
+        legacy_required_cols = (
+            "sector_pct_change",
+            "sector_turnover_rate",
+            "sector_count",
+            "industry_net_amount",
+            "industry_net_amount_rate",
+            "concept_net_amount",
+            "concept_net_amount_rate",
+        )
         raw_columns = getattr(df, "columns", None)
         columns = tuple(raw_columns) if raw_columns is not None else tuple()
-        if all(col in columns for col in required_cols):
+        if all(col in columns for col in current_required_cols) or all(col in columns for col in legacy_required_cols):
             return df
 
         from zservices.sector.sector_feature_provider import SectorFeatureProvider
 
         base_df = df
-        overlapping = [col for col in required_cols if col in columns]
+        overlapping = [col for col in (*current_required_cols, *legacy_required_cols) if col in columns]
         if overlapping:
             base_df = df.drop(columns=overlapping, errors="ignore")
         provider = SectorFeatureProvider(data_manager)
@@ -1555,7 +1564,8 @@ def _predict_trader_decision(*, trader: TraderSignalRuntimeContract | Any, trade
     Contract（Phase C1 最小统一骨架）：
     - canonical adapter 统一尝试向 trader 传入 `portfolio_context`；
     - 新 trader 必须沿 `generate_signals(ohlcv, **kwargs)` 对齐；
-    - 旧签名对象允许回退到 `generate_signals(ohlcv)`，避免兼容对象被一次性打断。
+    - 旧签名对象允许回退到 `generate_signals(ohlcv)`，只为兼容对象不被一次性打断；
+      该适配层不代表“旧规则重新回到正式生产主链”。
     """
     t = str(trader_type or "").lower()
     try:
@@ -1611,25 +1621,32 @@ def _predict_trader_decision(*, trader: TraderSignalRuntimeContract | Any, trade
 
 
 def _create_trader_instance(*, trader_type: str) -> Any | None:
+    """Create a trader runtime contract instance for compatibility surfaces only.
+
+    人话：
+    - 这里返回的 trader 类实例，当前主要服务 learning-fields 提取、局部诊断与历史兼容测试；
+    - 正式 team plan 主链的默认 trader 主脑，已经是 `RL incumbent serving`，不是这里的规则壳。
+    - 因此，这里即便还传入部分历史配置，也不代表这些旧规则配置正在正式赚钱主链里生效。
+    """
     t = str(trader_type or "").lower()
     if t == "trend":
         from strategies.ai_traders.trader_trend import TrendTrader
 
-        return TrendTrader({"position_size": 0.15})
+        return TrendTrader({})
     if t == "opportunistic":
         from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 
-        return OpportunisticTrader({"position_size": 0.1})
+        return OpportunisticTrader({})
     if t == "stable":
         from strategies.ai_traders.trader_stable import StableTrader
 
         # NEWS/POLICY is non-mandatory in current business constraints.
-        return StableTrader({"enable_news_policy_features": False})
+        return StableTrader({})
     if t == "explorer":
         from strategies.ai_traders.trader_explorer import ExplorerTrader
 
         # Phase B3-2: explorer must be deterministic + local OHLCV only.
-        return ExplorerTrader({"position_size": 0.15})
+        return ExplorerTrader({})
     return None
 
 

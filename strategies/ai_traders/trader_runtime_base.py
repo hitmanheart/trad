@@ -39,6 +39,7 @@ class TraderRuntimeBase:
     TRADER_TYPE = ""
     SEAT_ID = ""
     PRIMARY_CLASS_NAME = ""
+    COMPAT_RULE_FIXED_PRESET = False
 
     def __init__(
         self,
@@ -542,13 +543,18 @@ class TraderRuntimeBase:
     def _get_runtime_status_extras(self) -> dict[str, Any]:
         return {}
 
-    def _legacy_rule_knob_keys(self) -> list[str]:
-        raw = getattr(self, "LEGACY_RULE_KNOB_KEYS", ())
-        if not isinstance(raw, (list, tuple, set)):
-            return []
-        return [str(key) for key in raw if str(key).strip()]
+    def _compat_rule_fixed_preset(self) -> bool:
+        return bool(getattr(self, "COMPAT_RULE_FIXED_PRESET", False))
+
+    def _legacy_rule_compatibility_count(self) -> int:
+        raw = getattr(self, "LEGACY_RULE_COMPATIBILITY_COUNT", 0)
+        try:
+            return max(0, int(raw or 0))
+        except Exception:
+            return 0
 
     def get_status(self) -> dict[str, Any]:
+        legacy_rule_compatibility_count = int(self._legacy_rule_compatibility_count())
         extras = {
             "trader_type": str(self._runtime_trader_type()),
             "seat_id": str(self._runtime_seat_id()),
@@ -559,7 +565,12 @@ class TraderRuntimeBase:
             "legacy_prediction_shell_present": bool(self.legacy_prediction_shell_present),
             "legacy_prediction_entrypoint": str(self.legacy_prediction_entrypoint),
             "formal_rl_mainline_ignores_rule_knobs": True,
-            "legacy_rule_knob_keys": list(self._legacy_rule_knob_keys()),
+            "legacy_rule_knobs_runtime_tunable": False,
+            "legacy_rule_knob_values_exposed": False,
+            "legacy_rule_knob_status": "summary_only_legacy_compatibility",
+            "legacy_rule_internal_preset_locked": bool(self._compat_rule_fixed_preset()),
+            "legacy_rule_compatibility_present": bool(legacy_rule_compatibility_count > 0),
+            "legacy_rule_compatibility_count": int(legacy_rule_compatibility_count),
         }
         custom_extras = self._get_runtime_status_extras()
         if isinstance(custom_extras, dict) and custom_extras:

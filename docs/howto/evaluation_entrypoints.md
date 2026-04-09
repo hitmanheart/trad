@@ -497,5 +497,5 @@
 ## 5. 如何运行（容器标准命令）
 
 - 单测（示例，按需挑关键链路）：
-  - `docker compose exec -T app sh -lc "python -m pytest -q tests/unit/zservices/jobs/test_daily_workflow_stock_price_gap_repair_hook.py"`
-  - `docker compose exec -T app sh -lc "python -m pytest -q tests/unit/zservices/test_trading_plan_team_gate_policy_modes.py"`
+  - `docker compose exec -T app sh -lc "cd /app && pytest -q tests/unit/zservices/jobs/test_daily_workflow_stock_price_gap_repair_hook.py"`（正式默认口径）
+  - `docker compose exec -T app sh -lc "cd /app && pytest -q tests/unit/zservices/test_trading_plan_team_gate_policy_modes.py"`（正式默认口径）

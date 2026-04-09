@@ -207,7 +207,7 @@
 - 语法检查：
   - `docker compose exec -T app sh -lc "cd /app && python -m py_compile <files>"`
 - 精确测试：
-  - `docker compose exec -T app sh -lc "cd /app && python -m pytest -c pytest.safe.ini <tests> -q"`
+  - `docker compose exec -T app sh -lc "cd /app && pytest -q <tests>"`（正式默认口径）
 - 运行时检查：
   - `docker compose exec -T scheduler sh -lc "cd /app && python - <<'PY' ... PY"`
 

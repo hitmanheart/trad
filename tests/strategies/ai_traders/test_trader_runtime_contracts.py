@@ -75,7 +75,13 @@ def test_all_production_traders_expose_boundary_in_status_summary() -> None:
         )
         assert status["formal_runtime_surface"] == "signal_and_learning_fields_only"
         assert status["formal_rl_mainline_ignores_rule_knobs"] is True
-        assert isinstance(status.get("legacy_rule_knob_keys"), list)
+        assert status["legacy_rule_knobs_runtime_tunable"] is False
+        assert status["legacy_rule_knob_values_exposed"] is False
+        assert status["legacy_rule_knob_status"] == "summary_only_legacy_compatibility"
+        assert status["legacy_rule_internal_preset_locked"] is True
+        assert "legacy_rule_knob_keys" not in status
+        assert isinstance(status.get("legacy_rule_compatibility_present"), bool)
+        assert isinstance(status.get("legacy_rule_compatibility_count"), int)
         assert status["trader_type"] == getattr(trader, "trader_type", "")
         assert status["seat_id"] == getattr(trader, "seat_id", "")
         assert status["primary_class_name"] == getattr(trader, "primary_class_name", "")
@@ -187,11 +193,52 @@ def test_formal_runtime_status_no_longer_exposes_rule_knob_values() -> None:
         assert "trend_window" not in status
         assert "momentum_threshold" not in status
         assert "buy_threshold" not in status
-        assert str(status.get("legacy_rule_knob_source") or "") == "class_local_legacy_compatibility"
+        assert "legacy_rule_knob_keys" not in status
+        assert "legacy_rule_knob_source" not in status
+        assert status["legacy_rule_compatibility_present"] is True
 
-    assert trend_status["legacy_rule_knob_keys"] == ["trend_window", "momentum_threshold", "position_size"]
-    assert opportunistic_status["legacy_rule_knob_keys"] == ["position_size"]
-    assert explorer_status["legacy_rule_knob_keys"] == ["position_size", "short_window", "mid_window", "long_window", "buy_threshold"]
+    assert trend_status["legacy_rule_compatibility_count"] == 3
+    assert opportunistic_status["legacy_rule_compatibility_count"] == 1
+    assert explorer_status["legacy_rule_compatibility_count"] == 5
+
+
+def test_legacy_rule_key_name_list_is_fully_retired_from_runtime_surface() -> None:
+    trend = TrendTrader({})
+    opportunistic = OpportunisticTrader({})
+    explorer = ExplorerTrader({})
+
+    for trader in (trend, opportunistic, explorer):
+        status = trader.get_status()
+        assert "legacy_rule_knob_keys" not in status
+        assert not hasattr(trader.__class__, "LEGACY_RULE_KNOB_KEYS")
+
+
+def test_compatibility_rule_knobs_are_locked_to_internal_presets() -> None:
+    trend = TrendTrader({"trend_window": 99, "momentum_threshold": 0.99, "position_size": 0.99})
+    stable = StableTrader({"position_size": 0.99})
+    opportunistic = OpportunisticTrader({"position_size": 0.99})
+    explorer = ExplorerTrader(
+        {
+            "position_size": 0.99,
+            "short_window": 99,
+            "mid_window": 199,
+            "long_window": 299,
+            "volume_window": 88,
+            "buy_threshold": 0.99,
+        }
+    )
+
+    assert trend.trend_window == 20
+    assert abs(float(trend.momentum_threshold) - 0.02) < 1e-12
+    assert abs(float(trend.position_size) - 0.15) < 1e-12
+    assert abs(float(stable.COMPAT_POSITION_SIZE) - 0.08) < 1e-12
+    assert abs(float(opportunistic.position_size) - 0.10) < 1e-12
+    assert abs(float(explorer.position_size) - 0.12) < 1e-12
+    assert explorer.short_window == 5
+    assert explorer.mid_window == 20
+    assert explorer.long_window == 60
+    assert explorer.volume_window == 20
+    assert abs(float(explorer.buy_threshold) - 0.03) < 1e-12
 
 
 def test_opportunistic_and_explorer_no_longer_expose_legacy_signal_alias() -> None:

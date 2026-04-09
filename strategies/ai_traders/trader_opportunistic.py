@@ -21,7 +21,10 @@ class OpportunisticTrader(TraderRuntimeBase):
     """轻量级机会型交易员实现，保证正式 runtime 信号契约可用。
 
     边界说明：
-    - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)`；
+    - 当前正式 trader 主脑以 `RL incumbent serving` 为准；
+    - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)` 这组 runtime contract；
+    - 其中本类 `generate_signals(...)` 当前只用于历史兼容、局部诊断与测试闭环，
+      不进入 opportunistic 今日正式生产决策路径；
     - 不再保留类内 `train / predict / evaluate / save_model / load_model` 历史训练壳，
       避免被误读成正式 scheduler / CLI 训练入口；
     - `training_entry_boundary / formal_training_entrypoint` 字段名保留旧命名，
@@ -31,7 +34,9 @@ class OpportunisticTrader(TraderRuntimeBase):
     TRADER_TYPE = "opportunistic"
     SEAT_ID = "opportunistic"
     PRIMARY_CLASS_NAME = "OpportunisticTrader"
-    LEGACY_RULE_KNOB_KEYS = ("position_size",)
+    COMPAT_RULE_FIXED_PRESET = True
+    LEGACY_RULE_COMPATIBILITY_COUNT = 1
+    COMPAT_POSITION_SIZE = 0.10
 
     def __init__(self, config: dict[str, Any] | None = None, data_loader: Any | None = None, **kwargs: Any):
         super().__init__(config)
@@ -40,7 +45,7 @@ class OpportunisticTrader(TraderRuntimeBase):
         self.is_trained = False
         self._data_loader = data_loader
         try:
-            self.position_size = float(cfg.get("position_size", 0.1) or 0.1)
+            self.position_size = float(self.COMPAT_POSITION_SIZE)
         except Exception:
             self.position_size = 0.1
         self.position_size = float(max(0.0, min(1.0, self.position_size)))
@@ -292,10 +297,6 @@ class OpportunisticTrader(TraderRuntimeBase):
             "raw": a_raw,
             "source": "opportunistic.generate_signals",
         }
-
-    def _get_runtime_status_extras(self) -> dict[str, Any]:
-        return {"legacy_rule_knob_source": "class_local_legacy_compatibility"}
-
 
 __all__ = ["OpportunisticTrader"]
 

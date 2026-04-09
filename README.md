@@ -108,9 +108,12 @@
       - `stock_behavior`：原始 `stock_daily` 足够；正式口径改为“日常随 `stock_price` 更新当日股性 + 周六周训前补最近窗口缺口”，不再要求每周重跑全历史。
       - `sector` 热度/资金流：`ths_daily / moneyflow_ind_ths / moneyflow_cnt_ths` 当前本地历史缺口很大，因此先按 `candidate/partial` 管理，不直接阻断正式主链训练。
   - 当前 RL 主线入口（重要）：`docs/architecture/RL_MAINLINE_GUIDE.md`
-  - 测试配置分层（重要）：
-    - `pytest.safe.ini`：容器内“默认安全验证”口径，面向混合单测 / UI / 轻集成回归，默认超时 `90s`
-    - `pytest.fast.ini`：容器内“快速单测”口径，面向纯单测快速回归，默认超时 `30s`
+  - 测试唯一正式入口（重要）：
+    - `pytest.ini`：仓库唯一正式 pytest 配置入口；默认超时 `90s`，用于容器内混合单测 / UI / 轻集成回归
+    - 若只想做小批量快速验证，可在命令层显式传 `-o addopts=''` 或缩小测试范围，但不得再新增/恢复第二份 pytest 配置文件
+    - 统一人话口径：
+      - `pytest -q` = 正式默认验收（保留默认 coverage / branch 统计）
+      - `pytest -q -o addopts='' <tests>` = 小批量快速验证（关闭默认 coverage 总账，只适合局部改动）
   - `market12 / market4_probe` 决策归档（重要）：`docs/architecture/RL_MARKET_ENV_PROBE_ARCHIVE.md`
     - 研究报告入口：`docs/research/market12_probe/market12_factor_probe_last.md`
     - 当前结论：`market12` 不接入 RL；`market4_probe` 与当前输入重叠较高、历史实验未转正，当前冻结，不进入 RL/选股正式主线。
@@ -179,7 +182,7 @@
       - 当前刻意保留的差异：4 个 trader 已统一核心输入、买入侧预算约束、最小 held 卖出核心契约；当前只保留“该差异的差异”——`stable` 额外具备最小 `held_add`，`explorer` 暂不补 `held_add`，并继续通过更严格预算上限、触发条件和失效阈值维持探索型边界。
       - UI/读板当前验收口径：交易计划页 / 系统概览 / 晋升审核页现在都必须能把 `seat_action_mode` 读成人话——`blocked=冻结阻断新买入`、`limited_buy=席位限制缩买`、`active_buy=今天以正常新增买入为主`；禁止继续只显示“buy/hold/sell”而不解释预算原因。
       - 禁止误读：当前仍不能宣称“4 个 trader 已在买入/加仓/持有/减仓/卖出三侧完全同构”；更准确的口径是“4 个 trader 输入契约统一、买入侧预算约束统一、最小 held 卖出核心统一，但目前只有 `stable` 额外进入最小 `held_add`”。
-      - 最小验证命令：`docker compose exec -T app sh -lc "pytest -q -o addopts='' tests/strategies/ai_traders/test_trader_signal_context_contract.py tests/strategies/ai_traders/test_trader_buy_side_seat_contract_alignment.py tests/strategies/ai_traders/test_trader_held_position_contract_alignment.py tests/unit/zservices/test_trader_held_position_routing_alignment.py tests/unit/zservices/test_phaseC2_trend_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_opportunistic_reduce_signal_routing.py tests/unit/zservices/test_phase25_offline_eval_verify_summary.py tests/unit/zservices/test_promotion_evidence_service.py tests/unit/zservices/test_trading_plan_generation_evidence.py::test_stable_plan_emits_sell_signal_for_owned_sellable_holding_when_trend_breaks tests/unit/zservices/test_trading_plan_generation_evidence.py::test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens tests/unit/zservices/test_trading_plan_generation_evidence.py::test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers tests/unit/zservices/test_trading_plan_generation_evidence.py::test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_sufficient tests/unit/zservices/test_trading_plan_generation_evidence.py::test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens tests/unit/zservices/test_trading_plan_generation_evidence.py::test_trend_plan_emits_sell_order_for_owned_holding_when_trend_breaks_hard tests/unit/zservices/test_trading_plan_generation_evidence.py::test_trend_plan_keeps_holding_when_trend_stays_strong tests/unit/zservices/test_trading_plan_generation_evidence.py::test_opportunistic_plan_emits_reduce_order_for_owned_holding_when_short_term_edge_weakens tests/unit/zservices/test_trading_plan_generation_evidence.py::test_opportunistic_plan_emits_sell_order_for_owned_holding_when_short_term_breaks_hard tests/unit/zservices/test_trading_plan_generation_evidence.py::test_opportunistic_plan_keeps_holding_when_short_term_edge_stays_good tests/unit/zservices/test_trading_plan_generation_evidence.py::test_explorer_plan_emits_reduce_order_for_owned_holding_when_anomaly_fades tests/unit/zservices/test_trading_plan_generation_evidence.py::test_explorer_plan_emits_exit_order_for_owned_holding_when_anomaly_breaks_down tests/unit/zservices/test_trading_plan_generation_evidence.py::test_explorer_plan_keeps_holding_when_anomaly_stays_alive tests/unit/test_trading_plan_page_team_seat_readout.py tests/unit/test_system_overview_team_seat_readout.py tests/unit/test_promotion_review_team_seat_feedback.py"`
+      - 最小验证命令（快速子集口径）：`docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/strategies/ai_traders/test_trader_signal_context_contract.py tests/strategies/ai_traders/test_trader_buy_side_seat_contract_alignment.py tests/strategies/ai_traders/test_trader_held_position_contract_alignment.py tests/unit/zservices/test_trader_held_position_routing_alignment.py tests/unit/zservices/test_phaseC2_trend_reduce_signal_routing.py tests/unit/zservices/test_phaseC2_opportunistic_reduce_signal_routing.py tests/unit/zservices/test_phase25_offline_eval_verify_summary.py tests/unit/zservices/test_promotion_evidence_service.py tests/unit/zservices/test_trading_plan_generation_evidence.py::test_stable_plan_emits_sell_signal_for_owned_sellable_holding_when_trend_breaks tests/unit/zservices/test_trading_plan_generation_evidence.py::test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens tests/unit/zservices/test_trading_plan_generation_evidence.py::test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers tests/unit/zservices/test_trading_plan_generation_evidence.py::test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_sufficient tests/unit/zservices/test_trading_plan_generation_evidence.py::test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens tests/unit/zservices/test_trading_plan_generation_evidence.py::test_trend_plan_emits_sell_order_for_owned_holding_when_trend_breaks_hard tests/unit/zservices/test_trading_plan_generation_evidence.py::test_trend_plan_keeps_holding_when_trend_stays_strong tests/unit/zservices/test_trading_plan_generation_evidence.py::test_opportunistic_plan_emits_reduce_order_for_owned_holding_when_short_term_edge_weakens tests/unit/zservices/test_trading_plan_generation_evidence.py::test_opportunistic_plan_emits_sell_order_for_owned_holding_when_short_term_breaks_hard tests/unit/zservices/test_trading_plan_generation_evidence.py::test_opportunistic_plan_keeps_holding_when_short_term_edge_stays_good tests/unit/zservices/test_trading_plan_generation_evidence.py::test_explorer_plan_emits_reduce_order_for_owned_holding_when_anomaly_fades tests/unit/zservices/test_trading_plan_generation_evidence.py::test_explorer_plan_emits_exit_order_for_owned_holding_when_anomaly_breaks_down tests/unit/zservices/test_trading_plan_generation_evidence.py::test_explorer_plan_keeps_holding_when_anomaly_stays_alive tests/unit/test_trading_plan_page_team_seat_readout.py tests/unit/test_system_overview_team_seat_readout.py tests/unit/test_promotion_review_team_seat_feedback.py"`
 ## 1) 快速开始
 
 - 启动服务（推荐：后台调度器常驻 + UI 按需）
@@ -745,7 +748,7 @@
   - 当前主线方案与证据路径：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - 最小稳定契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - 当前 RL 角色契约与最小去同质化设计（4 trader 当前正式定位唯一入口）：`docs/howto/rl_role_contracts_and_style_divergence.md`
-  - 训练字段/契约/快照相关针对性测试：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest --no-cov tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phase0_position_sizing_and_rebalance_scheduler.py"`
+  - 训练字段/契约/快照相关针对性测试（快速子集口径）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' --no-cov tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phase0_position_sizing_and_rebalance_scheduler.py"`
   - Team Gate 长窗对照正式入口（不要再找旧脚本）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --sandbox-root temp/team_gate_apply_18m/18m_run1 --months 18 --end-date 2026-02-13 --update-every-trading-days 5 --warmup-trading-days 60 --full-research-reason '发布前需要一次正式长窗研究' --confirm-full-research"`
     - 人话：这条命令只负责把请求写进 `runtime_data/task_requests/inbox/`；正式 request 的统一消费者仍是常驻 `scheduler`（`DataUpdateScheduler`，人话：真正负责收件并排队执行任务的后台调度器），`scheduler_iofast` 只是推荐的长跑/长测/重 I/O 提交与执行环境。这样既能统一长窗赚钱证据链，也不会把“跑得快的容器”误写成“正式收件人”。
     - 验收：任务完成后看 `temp/team_gate_apply_18m/18m_run1/runtime_data/experiments/team_gate_apply_18m/final_summary.json`。
@@ -914,7 +917,7 @@
     - 查看 UDM 是否能读取（不触发下载，只读本地）
       - `docker compose exec -T app sh -lc "python -c \"from zinfra.persistence.unified_data_manager import get_local_unified_data_manager as g; udm=g(); print('index', udm.load_sector_index().shape); print('member', udm.load_sector_member().shape); print('daily', udm.load_sector_daily(start_date='20260227', end_date='20260227').shape)\""`
     - 回归“默认启用板块消费链路”是否还在
-      - `docker compose exec -T app sh -lc "python -m pytest -q tests/unit/zservices/sector/test_sector_feature_provider.py tests/strategies/test_stock_selector_lgbm_ranker.py"`
+      - `docker compose exec -T app sh -lc "cd /app && pytest -q tests/unit/zservices/sector/test_sector_feature_provider.py tests/strategies/test_stock_selector_lgbm_ranker.py"`（正式默认口径）
     - RL 是否真的吃到板块特征（跑完后看证据字段，不靠猜）
       - `runtime_data/training_runs/<run_id>/manifest.json` → `metadata.sector_features.coverage`（non-null ratio 不应为 0）
       - 若 `metadata.sector_features.coverage.member_snapshot_fallback_used=true`：表示“取不到 <=member_date 的 ths_member 快照时，已自动退化到最新快照”（人话：板块成分口径近似，但避免静默全 NaN 导致板块能力失效）
@@ -952,8 +955,8 @@
       - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/diagnostics/gap_analysis_smoke.py"`
       - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/diagnostics/date_range_smoke.py"`
       - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/diagnostics/daily_workflow_smoke.py"`（仅验证 DAG/依赖结构，不跑真实下载/回测）
-      - `docker compose exec -T app sh -lc "cd /app && pytest -q tests/unit/zservices/data/test_no_legacy_meta_manager_factory_imports.py"`（B2 静态门禁）
-      - `docker compose exec -T app sh -lc "cd /app && pytest -q tests/unit/zservices/data/test_no_circular_imports_core_gap_analysis.py"`（导入循环防回归）
+      - `docker compose exec -T app sh -lc "cd /app && pytest -q tests/unit/zservices/data/test_no_legacy_meta_manager_factory_imports.py"`（正式默认口径；B2 静态门禁）
+      - `docker compose exec -T app sh -lc "cd /app && pytest -q tests/unit/zservices/data/test_no_circular_imports_core_gap_analysis.py"`（正式默认口径；导入循环防回归）
       - fallback 证据检查（不存在视为 0）：`docker compose exec -T app sh -lc "cd /app && python -c \"import json, pathlib; p=pathlib.Path('runtime_data/metadata_fallback_log.json'); print('exists', p.exists()); print('events', len(json.loads(p.read_text(encoding='utf-8')).get('events', [])) if p.exists() else 0)\""`
 
 - 周末/证据链产物（scheduled-only/手动触发；未运行时可能不存在）
@@ -1290,6 +1293,7 @@
   - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
 - pytest（全量）
   - `docker compose exec -T app sh -lc "cd /app && pytest -q"`
+  - 人话：这是唯一正式默认验收口径，保留 `pytest.ini` 里的 timeout / coverage / branch 统计。
 - pytest（子集快速验收，推荐小改动先用）
   - 直接命令：`docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_conftest_coverage_fragment_guard.py tests/unit/test_trading_plan_page_cognitive_readout.py tests/unit/test_system_overview_cognitive_readout.py tests/unit/test_promotion_review_cognitive_readout.py"`
   - 可选别名：若环境里装了 `make`，也可用 `make unit-fast TESTS='tests/unit/test_conftest_coverage_fragment_guard.py tests/unit/test_trading_plan_page_cognitive_readout.py tests/unit/test_system_overview_cognitive_readout.py tests/unit/test_promotion_review_cognitive_readout.py'`

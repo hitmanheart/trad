@@ -28,7 +28,9 @@ logger = logging.getLogger(__name__)
 
 class StableTrader(TraderRuntimeBase):
     """保守型AI交易员，优先考虑风险控制和资本保值。
-    - 当前正式生产职责：基于本地 OHLCV 生成稳定型交易信号，并消费 formal run 的 shadow learning-fields。
+    - 当前正式 trader 主脑以 `RL incumbent serving` 为准；
+    - 本类保留的本地 `generate_signals(...)` 只用于历史兼容、局部诊断与最小本地闭环，
+      不进入 stable 今日正式生产决策路径。
     - 当前兼容职责：不再保留额外历史推理入口，只保留显式 legacy 单标的 Env 壳。
     - 运行风格：保持偏保守的风险控制语义，避免把历史兼容基类误读成正式训练入口。
 
@@ -42,6 +44,8 @@ class StableTrader(TraderRuntimeBase):
     TRADER_TYPE = "stable"
     SEAT_ID = "stable"
     PRIMARY_CLASS_NAME = "StableTrader"
+    COMPAT_RULE_FIXED_PRESET = True
+    COMPAT_POSITION_SIZE = 0.08
 
     def __init__(self, config: dict):
         """初始化保守型交易员。"""
@@ -50,11 +54,11 @@ class StableTrader(TraderRuntimeBase):
         self.risk_manager = RiskManager()
 
     def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
-        """生成交易信号（生产可用：纯本地 OHLCV、确定性、A股 long-only）。
+        """生成交易信号（兼容壳：纯本地 OHLCV、确定性、A股 long-only）。
 
         说明：
-        - 当前实现用于 Phase B3-2 的“团队式交易计划”主链路：StableTrader 必须能基于本地
-          OHLCV 产生可解释、可回放的 buy/hold 决策。
+        - 当前实现只用于历史兼容、局部排障与最小可回放闭环；
+        - 正式 team plan 主链默认由 RL serving 先产出 stable trader 建议，再进入 team fusion。
         - 不引入 NEWS/POLICY（已按业务约束设为非必要项）。
         """
         portfolio_context = kwargs.get("portfolio_context") if isinstance(kwargs.get("portfolio_context"), dict) else {}
@@ -155,7 +159,7 @@ class StableTrader(TraderRuntimeBase):
                     reasoning_snapshot=reasoning_snapshot,
                 )
 
-            base_target = float(min(0.08, float(self.config.get("position_size", 0.08))))
+            base_target = float(min(0.08, float(self.COMPAT_POSITION_SIZE)))
             add_step = float(min(0.02, max(0.01, base_target * 0.25)))
             desired_add_target = float(min(base_target, current_position_ratio + add_step))
             capped_add_target = float(
@@ -242,7 +246,7 @@ class StableTrader(TraderRuntimeBase):
         conf = float(min(1.0, max(0.0, trend_strength * 20.0 + (0.03 - vol) * 10.0)))
 
         # 仓位：稳定型保守配置
-        pos = float(min(0.08, float(self.config.get("position_size", 0.08))))
+        pos = float(min(0.08, float(self.COMPAT_POSITION_SIZE)))
         signal = {
             "action": "buy",
             "position": float(max(0.0, pos)),

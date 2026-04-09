@@ -468,7 +468,7 @@ def _resolve_observation_profile(meta: dict[str, Any] | None) -> dict[str, Any]:
                 explicit_override_keys.append(str(key))
         else:
             requested_switches[key] = bool(expected_switches.get(key, False))
-    return {
+    out = {
         "observation_profile": str(requested),
         "observation_schema_version": str(requested),
         "selector_source": str(selector_source),
@@ -483,3 +483,6 @@ def _resolve_observation_profile(meta: dict[str, Any] | None) -> dict[str, Any]:
             switches=requested_switches,
         ),
     }
+    for key, value in requested_switches.items():
+        out[str(key)] = bool(value)
+    return out

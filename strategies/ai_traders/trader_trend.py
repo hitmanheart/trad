@@ -15,7 +15,10 @@ class TrendTrader(TraderRuntimeBase):
     """趋势交易者策略类。
 
     边界说明：
-    - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)`；
+    - 当前正式 trader 主脑以 `RL incumbent serving` 为准；
+    - 当前正式职责只包括 `generate_signals(...)` 与 `generate_learning_fields(...)` 这组 runtime contract；
+    - 其中本类 `generate_signals(...)` 当前更偏历史兼容、局部诊断与测试 fallback，
+      不应再被理解成 trend 今日正式赚钱主脑；
     - 本类不承担正式 scheduler / CLI 训练入口职责；
     - `TraderTrend` 仅保留为历史兼容别名，不代表第二套正式 runtime；
     - `training_entry_boundary / formal_training_entrypoint` 仅为状态留痕字段，不代表这里仍承担正式训练主链。
@@ -24,7 +27,11 @@ class TrendTrader(TraderRuntimeBase):
     TRADER_TYPE = "trend"
     SEAT_ID = "trend"
     PRIMARY_CLASS_NAME = "TrendTrader"
-    LEGACY_RULE_KNOB_KEYS = ("trend_window", "momentum_threshold", "position_size")
+    COMPAT_RULE_FIXED_PRESET = True
+    LEGACY_RULE_COMPATIBILITY_COUNT = 3
+    COMPAT_TREND_WINDOW = 20
+    COMPAT_MOMENTUM_THRESHOLD = 0.02
+    COMPAT_POSITION_SIZE = 0.15
 
     def __init__(self, config: dict[str, Any] | None = None):
         """初始化趋势交易者策略
@@ -34,20 +41,24 @@ class TrendTrader(TraderRuntimeBase):
 
         """
         super().__init__(config)
-        self.trend_window = self.config.get("trend_window", 20)
-        self.momentum_threshold = self.config.get("momentum_threshold", 0.02)
-        self.position_size = self.config.get("position_size", 0.15)
+        self.trend_window = int(self.COMPAT_TREND_WINDOW)
+        self.momentum_threshold = float(self.COMPAT_MOMENTUM_THRESHOLD)
+        self.position_size = float(self.COMPAT_POSITION_SIZE)
 
         logger.info(f"趋势交易者策略初始化完成，趋势窗口: {self.trend_window}天")
 
     def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
-        """生成交易信号
+        """生成交易信号（兼容壳）
 
         Args:
             ohlcv: 市场 OHLCV 数据
 
         Returns:
             交易信号字典
+
+        说明：
+            - 当前实现只用于历史兼容、局部诊断与测试闭环；
+            - 不进入 trend 今日正式生产决策路径。
 
         """
         portfolio_context = kwargs.get("portfolio_context") if isinstance(kwargs.get("portfolio_context"), dict) else {}
@@ -428,17 +439,18 @@ class TrendTrader(TraderRuntimeBase):
             return {"action": "hold", "position": 0.0, "confidence": 0.0}
 
     def update_config(self, new_config: dict[str, Any]):
-        """更新配置参数"""
+        """更新配置参数。
+
+        说明：
+        - 历史兼容规则壳的核心 preset 已固定，不再接受运行时改写；
+        - 这里只保留非规则元信息的兼容更新能力。
+        """
         self.config.update(new_config)
-        self.trend_window = self.config.get("trend_window", self.trend_window)
-        self.momentum_threshold = self.config.get("momentum_threshold", self.momentum_threshold)
-        self.position_size = self.config.get("position_size", self.position_size)
+        self.trend_window = int(self.COMPAT_TREND_WINDOW)
+        self.momentum_threshold = float(self.COMPAT_MOMENTUM_THRESHOLD)
+        self.position_size = float(self.COMPAT_POSITION_SIZE)
 
         logger.info(f"配置已更新: {new_config}")
-
-    def _get_runtime_status_extras(self) -> dict[str, Any]:
-        return {"legacy_rule_knob_source": "class_local_legacy_compatibility"}
-
 
 def create_trader_trend(config: dict[str, Any] | None = None) -> TrendTrader:
     """创建趋势交易者策略实例

@@ -246,6 +246,53 @@ def test_rl_serving_runtime_explains_budget_block_reason(monkeypatch) -> None:
     assert float(row["urgency"]) <= 0.15
 
 
+def test_build_runtime_env_applies_schema_profile_switches_without_explicit_enable_keys(monkeypatch) -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    captured: dict[str, object] = {}
+
+    class _FakeSeatPortfolioEnv:
+        def __init__(self, **kwargs) -> None:
+            captured.update(kwargs)
+
+        def reset(self, *args, **kwargs):
+            return None
+
+    monkeypatch.setattr(mod, "_SeatPortfolioEnv", _FakeSeatPortfolioEnv)
+
+    bundle = {
+        "entry": {"trader_type": "explorer", "artifact_id": "artifact-demo"},
+        "meta": {
+            "observation_schema_version": "d1_observation_v9_sector13",
+            "window_size": 30,
+            "seed": 42,
+        },
+        "signature": {"observation_schema_version": "d1_observation_v9_sector13"},
+        "manifest_path": "runtime_data/training_runs/demo/manifest.json",
+        "observation_contract": {"feature_count": 501},
+        "env_family": "seat_portfolio_v1",
+        "action_space_family": "continuous_target_position",
+        "seat_symbol_count": 8,
+        "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0],
+        "model": object(),
+    }
+
+    mod._build_runtime_env(
+        bundle=bundle,
+        active_symbols=["AAA.SZ"],
+        symbol_to_df={"AAA.SZ": _build_price_df([10.0] * 80)},
+        initial_balance=100000.0,
+    )
+
+    assert captured["enable_fundamental"] is False
+    assert captured["enable_sector_features"] is True
+    assert captured["enable_sector_weak_moneyflow_features"] is False
+    assert captured["enable_cyq_features"] is True
+    assert captured["enable_market_env_features"] is True
+    assert captured["enable_market_env_probe_features"] is False
+    assert captured["enable_stock_behavior_features"] is True
+
+
 def test_load_serving_bundle_fail_closed_on_signature_mismatch(tmp_path) -> None:
     from zservices.training import rl_serving_runtime as mod
 

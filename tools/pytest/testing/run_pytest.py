@@ -6,6 +6,13 @@ import subprocess
 import sys
 
 
+def _resolve_subprocess_timeout() -> int:
+    try:
+        return max(60, int(os.environ.get("PYTEST_RUN_TIMEOUT_SECONDS", "300")))
+    except Exception:
+        return 300
+
+
 def run_pytest_with_output_capture():
     """运行pytest测试并捕获输出"""
     try:
@@ -16,7 +23,7 @@ def run_pytest_with_output_capture():
 
         # 执行命令并捕获输出
         result = subprocess.run(
-            cmd, check=False, cwd=os.getcwd(), capture_output=True, text=True, timeout=60
+            cmd, check=False, cwd=os.getcwd(), capture_output=True, text=True, timeout=_resolve_subprocess_timeout()
         )
 
         # 打印输出
@@ -47,18 +54,18 @@ def run_pytest_on_docker():
             "docker",
             "compose",
             "exec",
+            "-T",
             "app",
-            "pytest",
-            "tests/test_simple.py",
-            "-v",
-            "--tb=short",
+            "sh",
+            "-lc",
+            "cd /app && python -m pytest tests/test_simple.py -v --tb=short",
         ]
 
         print(f"运行命令: {' '.join(cmd)}")
 
         # 执行命令并捕获输出
         result = subprocess.run(
-            cmd, check=False, cwd=os.getcwd(), capture_output=True, text=True, timeout=60
+            cmd, check=False, cwd=os.getcwd(), capture_output=True, text=True, timeout=_resolve_subprocess_timeout()
         )
 
         # 打印输出

@@ -4,7 +4,7 @@ import pytest
 
 
 class _FakeDownloadFacade:
-    """Test stub to avoid network/external dependencies in pytest.safe.ini."""
+    """Test stub to avoid network/external dependencies in the formal pytest runtime."""
 
     def download_stock_data(self, *args, **kwargs):
         _ = args

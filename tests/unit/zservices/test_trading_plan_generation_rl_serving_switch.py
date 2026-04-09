@@ -138,3 +138,81 @@ def test_trader_rl_serving_incumbent_failure_blocks_rule_fallback(monkeypatch) -
     assert diag["fallback_blocked"] is True
     assert str(diag["decision_source"]) == "rl_error"
     assert str(diag["error"]) == "bundle_missing"
+
+
+def test_trader_rl_serving_success_surfaces_top_level_diagnostics(monkeypatch) -> None:
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+
+    monkeypatch.setattr(
+        rl_mod,
+        "predict_trader_rl_target_rows",
+        lambda **kwargs: {
+            "rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "action_hint": "buy",
+                    "target_position": 0.05,
+                    "raw_strength": 0.3,
+                    "confidence": 0.7,
+                    "effective_selection_score": 0.8,
+                    "selection_score_raw": 0.2,
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 100000.0,
+                    "deployable_cash": 80000.0,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.05,
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "has_position": False,
+                    "urgency": 0.6,
+                    "urgency_source": "rl_target_gap_v1",
+                    "reasoning": "demo",
+                    "training_run_id": "rl_demo_001",
+                    "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                }
+            ],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+                "training_run_id": "rl_demo_001",
+                "manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                "rl_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                "artifact_id": "artifact-demo-001",
+                "rl_artifact_id": "artifact-demo-001",
+                "signature_summary": {
+                    "observation_schema_version": "d1_observation_v9_sector13",
+                },
+                "rl_signature_summary": {
+                    "observation_schema_version": "d1_observation_v9_sector13",
+                },
+            },
+        },
+    )
+
+    class _Cfg:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+
+    signals, diag = rl_mod.build_trader_signals_from_rl_serving(
+        trader_type="explorer",
+        as_of_date="2026-04-03",
+        cfg=_Cfg(),
+        ranked_symbols=["AAA.SZ"],
+        selection_scores_raw={"AAA.SZ": 0.2},
+        effective_scores={"AAA.SZ": 0.8},
+        symbol_to_df={"AAA.SZ": _build_df()},
+        portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
+        owned_symbol_positions={},
+    )
+
+    assert str(signals["AAA.SZ"].get("decision_source") or "") == "trader_rl_incumbent_serving"
+    assert str(diag.get("decision_source") or "") == "trader_rl_incumbent_serving"
+    assert str(diag.get("training_run_id") or "") == "rl_demo_001"
+    assert str(diag.get("rl_manifest_path") or "") == "runtime_data/training_runs/rl_demo_001/manifest.json"
+    assert str(diag.get("rl_artifact_id") or "") == "artifact-demo-001"
+    assert str(((diag.get("rl_serving_summary") or {}).get("decision_source")) or "") == "trader_rl_incumbent_serving"

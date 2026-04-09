@@ -356,6 +356,51 @@ def test_try_load_local_ohlcv_keeps_existing_sector_features_without_rebuilding(
     assert float(out["concept_net_amount_rate"].iloc[-1]) == 0.08
 
 
+def test_try_load_local_ohlcv_keeps_existing_current_sector_features_without_rebuilding(monkeypatch) -> None:
+    import zservices.sector.sector_feature_provider as sector_mod
+
+    idx = pd.to_datetime(["2026-03-05", "2026-03-06"])
+    raw = pd.DataFrame(
+        {
+            "close": [10.0, 10.2],
+            "sector_pct_change": [0.11, 0.12],
+            "sector_turnover_rate": [4.1, 4.2],
+            "sector_count": [8.0, 8.0],
+            "industry_net_amount": [101.0, 102.0],
+            "industry_flow_balance_ratio": [0.41, 0.42],
+            "industry_net_amount_per_company": [9.1, 9.2],
+            "concept_net_amount": [81.0, 82.0],
+            "concept_flow_balance_ratio": [0.31, 0.32],
+        },
+        index=idx,
+    )
+    called = {"value": 0}
+
+    class _DummyProvider:
+        def __init__(self, udm):
+            self._udm = udm
+
+        def attach_sector_features_to_stock_df(self, *, stock_df: pd.DataFrame, con_code: str, member_date: str | None = None) -> pd.DataFrame:
+            _ = (self._udm, stock_df, con_code, member_date)
+            called["value"] += 1
+            return stock_df
+
+    monkeypatch.setattr(sector_mod, "SectorFeatureProvider", _DummyProvider)
+
+    out = _try_load_local_ohlcv(
+        data_manager=_DummyStockDataManager(raw),
+        symbol="000001.SZ",
+        start_date="2026-03-01",
+        end_date="2026-03-06",
+    )
+
+    assert out is not None
+    assert called["value"] == 0
+    assert float(out["industry_flow_balance_ratio"].iloc[-1]) == 0.42
+    assert float(out["industry_net_amount_per_company"].iloc[-1]) == 9.2
+    assert float(out["concept_flow_balance_ratio"].iloc[-1]) == 0.32
+
+
 def test_try_load_local_ohlcv_rebuilds_when_moneyflow_columns_missing(monkeypatch) -> None:
     import zservices.sector.sector_feature_provider as sector_mod
 

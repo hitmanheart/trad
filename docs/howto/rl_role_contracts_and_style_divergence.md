@@ -7,6 +7,7 @@
 - 当前正式定位唯一入口（SSOT，人话：4 个 trader 现在到底各自负责赚什么钱，只认这一份）
   - `docs/howto/rl_role_contracts_and_style_divergence.md`
   - 任何 README 摘要、训练报告、handoff、UI 读板都只能引用本文件，不得再各写一套 trader 身份说明。
+  - 补充边界：4 个 trader 类里若仍存在 `generate_signals(...)` 兼容壳，其规则参数只允许使用类内固定 preset，不再接受外部运行时调参；这些 preset 只服务历史兼容、局部诊断、最小回放闭环，不代表正式赚钱主链。
 
 ## 1）我们想做什么 / 为什么 / 怎么验收
 
@@ -400,10 +401,10 @@
 ## 15）推荐的验收命令（正式口径）
 
 - 候选池 / 配置 merge / 同质化报告相关单测
-  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest --no-cov tests/unit/zservices/test_trader_universe_policy_thresholds.py tests/unit/zservices/test_candidate_generation_config_per_trader.py tests/unit/test_run_rl_training_from_schedule.py"`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' --no-cov tests/unit/zservices/test_trader_universe_policy_thresholds.py tests/unit/zservices/test_candidate_generation_config_per_trader.py tests/unit/test_run_rl_training_from_schedule.py"`（快速子集口径）
 
 - 运行时续训护栏回归
-  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m pytest --no-cov tests/zservices/training/test_rl_training_runtime.py -k 'shadow_reset'"`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' --no-cov tests/zservices/training/test_rl_training_runtime.py -k 'shadow_reset'"`（快速子集口径）
 
 - 验收重点
   - 同质化报告新增字段稳定落盘

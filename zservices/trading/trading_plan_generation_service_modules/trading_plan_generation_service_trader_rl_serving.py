@@ -187,6 +187,10 @@ def build_trader_signals_from_rl_serving(
     )
     return signals, {
         "reason": "ok" if signals else "rl_serving_no_actionable_signals",
+        "decision_source": "trader_rl_incumbent_serving",
+        "training_run_id": str(training_run_id or ""),
+        "rl_manifest_path": str(rl_manifest_path or ""),
+        "rl_artifact_id": str(rl_artifact_id or ""),
         "rl_serving_summary": dict(diag),
         "learned_fields_summary": _build_empty_learned_fields_summary(),
     }

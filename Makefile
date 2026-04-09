@@ -8,7 +8,7 @@
 help:
 	@echo "Available targets:"
 	@echo "  make smoke           # 快速冒烟：语法检查 + 2 个 contracts"
-	@echo "  make safe            # safe pytest 配置跑一遍"
+	@echo "  make safe            # Docker 内按唯一 pytest 正式口径跑一遍"
 	@echo "  make unit-fast TESTS='tests/unit/...' # 容器内跑子集单测（关闭覆盖率总账，避免小批量验证卡在 coverage 收尾）"
 	@echo "  make governance      # 周治理正式入口（容器内执行）"
 	@echo "  make governance-quick # 周治理轻量入口（容器内执行）"
@@ -19,7 +19,7 @@ smoke:
 	pytest tests/contracts/test_cache_unification_contract.py -q --no-cov
 
 safe:
-	pytest -c pytest.safe.ini --maxfail=1 --disable-warnings
+	docker compose exec -T app sh -lc "cd /app && pytest --maxfail=1 --disable-warnings"
 
 unit-fast:
 	@if [ -z "$(TESTS)" ]; then \

@@ -6,6 +6,13 @@ import subprocess
 import sys
 
 
+def _resolve_subprocess_timeout() -> int:
+    try:
+        return max(60, int(os.environ.get("PYTEST_RUN_TIMEOUT_SECONDS", "300")))
+    except Exception:
+        return 300
+
+
 def run_test_in_docker(test_file):
     """在Docker容器中运行测试"""
     try:
@@ -14,20 +21,18 @@ def run_test_in_docker(test_file):
             "docker",
             "compose",
             "exec",
+            "-T",
             "app",
-            "python",
-            "-m",
-            "pytest",
-            test_file,
-            "-v",
-            "--tb=short",
+            "sh",
+            "-lc",
+            f"cd /app && python -m pytest {test_file} -v --tb=short",
         ]
 
         print(f"运行命令: {' '.join(cmd)}")
 
         # 执行命令
         result = subprocess.run(
-            cmd, check=False, cwd=os.getcwd(), capture_output=True, text=True, timeout=60
+            cmd, check=False, cwd=os.getcwd(), capture_output=True, text=True, timeout=_resolve_subprocess_timeout()
         )
 
         # 打印输出
