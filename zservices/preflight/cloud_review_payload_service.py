@@ -41,14 +41,14 @@ _SCENE_CATALOG: tuple[dict[str, str], ...] = (
         "label": "训练后复盘",
         "description": "看这轮 RL 训练值不值得继续投入。",
         "default_producer_task_type": "training_post_eval",
-        "trigger_mode": "manual",
+        "trigger_mode": "auto_and_manual",
     },
     {
         "scene": "paper_trading_window",
         "label": "纸面交易窗口复盘",
         "description": "看最近一段模拟交易是否真的开始稳定有效。",
         "default_producer_task_type": "paper_trading_window",
-        "trigger_mode": "manual",
+        "trigger_mode": "auto_and_manual",
     },
     {
         "scene": "live_trading_window",

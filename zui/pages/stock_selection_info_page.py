@@ -1,0 +1,142 @@
+"""
+文件路径：zui/pages/stock_selection_info_page.py
+文件名：stock_selection_info_page.py
+文件职责：
+- 在 Web UI 中独立展示正式选股主链的当前事实；
+- 把原来堆在系统概览里的“选股链路摘要 + StockSelector 配置”收口到单独页面；
+- 只读展示，不触发任何写盘或训练。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+import streamlit as st
+
+from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
+from zui.base import ZBasePage
+from zui.pages.system_overview_page import (
+    _load_latest_stock_selection_snapshot,
+    _load_stock_selector_registry,
+    _resolve_effective_stock_selector_config,
+    _try_read_json_dict,
+)
+
+
+class StockSelectionInfoPage(ZBasePage):
+    """正式选股主链信息页（只读事实）"""
+
+    def __init__(self) -> None:
+        super().__init__(page_name="stock_selection_info", title="🧾 选股信息")
+
+    def _initialize_impl(self) -> None:
+        return
+
+    def _start_impl(self) -> None:
+        return
+
+    def _stop_impl(self) -> None:
+        return
+
+    def render_content(self) -> None:
+        st.caption(
+            "这页专门看正式选股主链。人话：先看这里，就能知道今天系统拿哪版选股模型、最近选股快照有没有出来、当前配置口径是什么。"
+        )
+        st.caption(
+            "边界：只展示 `runtime_data` / `config` 的真实落盘事实；不触发训练、不触发切换、不猜测缺失数据。"
+        )
+
+        meta_universe = _try_read_json_dict(Path("runtime_data") / "stock_pool_last.json") or {}
+        selection_last = _load_latest_stock_selection_snapshot() or {}
+        eff_selector_cfg = _resolve_effective_stock_selector_config(env_tag="global")
+        reg = _load_stock_selector_registry(env_tag="global")
+        current = reg.get("current") if isinstance(reg.get("current"), dict) else {}
+        current_meta = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+
+        st.subheader("🎯 选股链路摘要（运行态事实）")
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            st.metric(
+                "Universe 最近规模",
+                str(int(meta_universe.get("stock_count") or 0)) if meta_universe else "N/A",
+            )
+            if meta_universe.get("generated_at"):
+                st.caption(f"generated_at: `{meta_universe.get('generated_at')}`")
+        with c2:
+            snapshot_day = (
+                str(meta_universe.get("local_stock_daily_snapshot_yyyymmdd") or "N/A")
+                if meta_universe
+                else "N/A"
+            )
+            st.metric("Universe 快照日", snapshot_day)
+        with c3:
+            st.metric("正式选股版本", str(eff_selector_cfg.get("_version_id") or "N/A"))
+            updated_at = str(current.get("updated_at") or "").strip()
+            if updated_at:
+                st.caption(f"updated_at: `{updated_at}`")
+        with c4:
+            stock_by_trader = selection_last.get("stock_selection_by_trader")
+            trader_count = len(stock_by_trader) if isinstance(stock_by_trader, dict) else 0
+            st.metric("最近选股快照(trader数)", str(trader_count) if trader_count else "N/A")
+            if selection_last.get("_snapshot_path"):
+                st.caption(f"path: `{selection_last.get('_snapshot_path')}`")
+
+        t1, t2, t3, t4 = st.columns(4)
+        with t1:
+            st.metric("正式选股引擎", str(current_meta.get("selector_engine") or "N/A"))
+        with t2:
+            st.metric("训练 profile", str(current_meta.get("training_profile_id") or "N/A"))
+        with t3:
+            feature_set_version = str(current_meta.get("feature_set_version") or "N/A")
+            st.metric("特征集版本", feature_set_version)
+            lifecycle = get_stock_selection_feature_set_lifecycle(current_meta.get("feature_set_version"))
+            st.caption(
+                f"生命周期: `{str(lifecycle.get('lifecycle') or 'unknown')}`"
+                f" / history_only={bool(lifecycle.get('history_only'))}"
+            )
+        with t4:
+            st.metric("标签族版本", str(current_meta.get("label_family_version") or "N/A"))
+
+        stock_by_trader = selection_last.get("stock_selection_by_trader")
+        if isinstance(stock_by_trader, dict):
+            rows: list[dict[str, Any]] = []
+            for trader_type, item in stock_by_trader.items():
+                if not isinstance(item, dict):
+                    continue
+                selected_symbols = item.get("selected_symbols")
+                rows.append(
+                    {
+                        "trader_type": str(trader_type),
+                        "selected_count": len(selected_symbols) if isinstance(selected_symbols, list) else 0,
+                    }
+                )
+            if rows:
+                st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        else:
+            st.info("当前还没有最近选股快照。人话：这通常表示今天的选股结果还没生成，或本地还没有对应落盘文件。")
+
+        st.subheader("🧩 StockSelector 配置（只读事实）")
+        st.caption(
+            "说明：base=`config/config.json`；overlay=`runtime_data/stock_selector_registry__*.json`；本页只读展示，不触发写入。"
+        )
+        cfg1, cfg2, cfg3 = st.columns(3)
+        with cfg1:
+            st.metric("env_tag", str(eff_selector_cfg.get("_env_tag") or "global"))
+        with cfg2:
+            st.metric(
+                "version_id",
+                str(eff_selector_cfg.get("_version_id") or "lgbm_ranker_formal_default"),
+            )
+        with cfg3:
+            st.metric(
+                "选股排序策略",
+                str(eff_selector_cfg.get("moe_selection_score_strategy") or "weighted_average"),
+            )
+
+        with st.expander("查看 effective_config（JSON）", expanded=False):
+            show = dict(eff_selector_cfg)
+            show.pop("_env_tag", None)
+            show.pop("_version_id", None)
+            st.json(show)

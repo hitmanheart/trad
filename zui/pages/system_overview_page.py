@@ -14,10 +14,7 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 import streamlit as st
 
-from share.contracts.model_version_contracts import (
-    get_rl_observation_schema_lifecycle,
-    get_stock_selection_feature_set_lifecycle,
-)
+from share.contracts.model_version_contracts import get_rl_observation_schema_lifecycle
 from zinfra.logging import get_logger
 from zservices.preflight.cloud_review_payload_service import describe_cloud_review_scene
 from zservices.trading.promotion_evidence_service import describe_execution_sanity_scope_caption, humanize_rejection_reason_category
@@ -544,6 +541,33 @@ def _build_cognitive_readout_display_blocks(cognitive: dict[str, Any]) -> dict[s
         blocks["source_caption"] = "来源：" + "；".join(path_bits)
 
     return blocks
+
+
+def _build_rl_workspace_entry_summary(
+    *,
+    rl_latest: dict[str, dict[str, Any]],
+    rl_high_budget_last: dict[str, Any] | None,
+) -> dict[str, Any]:
+    latest = rl_latest if isinstance(rl_latest, dict) else {}
+    ready_count = sum(1 for item in latest.values() if isinstance(item, dict) and str(item.get("status") or "").strip())
+    schema_versions = [
+        str(((item.get("metadata") or {}).get("observation_schema_version")) or "").strip()
+        for item in latest.values()
+        if isinstance(item, dict) and isinstance(item.get("metadata"), dict)
+    ]
+    schema_versions = [item for item in schema_versions if item]
+    latest_schema = max(schema_versions) if schema_versions else "-"
+    hb = rl_high_budget_last if isinstance(rl_high_budget_last, dict) else {}
+    acceptance = hb.get("acceptance_summary") if isinstance(hb.get("acceptance_summary"), dict) else {}
+    promoted = list(acceptance.get("promoted_traders") or [])
+    return {
+        "latest_ready_trader_count": int(ready_count),
+        "latest_schema": latest_schema,
+        "high_budget_status": str(hb.get("status") or "missing"),
+        "promoted_count": int(len(promoted)),
+        "promoted_traders": promoted,
+        "report_path": str(hb.get("_report_path") or "runtime_data/tmp/rl_high_budget_training_last.json"),
+    }
 
 
 def _extract_market_env_pointer_trade_date_max(pointer: dict[str, Any]) -> str:
@@ -1449,137 +1473,38 @@ class SystemOverviewPage(ZBasePage):
             st.rerun()
 
         st.divider()
-        st.subheader("🎯 选股链路摘要（运行态事实）")
-        st.caption("说明：仅展示 runtime_data 落盘事实；缺失则空态，不猜测。")
-
-        meta_universe = _try_read_json_dict(Path("runtime_data") / "stock_pool_last.json") or {}
-        selection_last = _load_latest_stock_selection_snapshot() or {}
-        eff_selector_cfg = _resolve_effective_stock_selector_config(env_tag="global")
-
-        c1, c2, c3, c4 = st.columns(4)
-        with c1:
-            st.metric("Universe 最近规模", str(int(meta_universe.get("stock_count") or 0)) if meta_universe else "N/A")
-            if meta_universe.get("generated_at"):
-                st.caption(f"generated_at: `{meta_universe.get('generated_at')}`")
-        with c2:
-            snap = str(meta_universe.get("local_stock_daily_snapshot_yyyymmdd") or "N/A") if meta_universe else "N/A"
-            st.metric("Universe 快照日", snap)
-        with c3:
-            st.metric("正式选股版本", str(eff_selector_cfg.get("_version_id") or "N/A"))
-            reg = _load_stock_selector_registry(env_tag="global")
-            current = reg.get("current") if isinstance(reg.get("current"), dict) else {}
-            updated_at = str(current.get("updated_at") or "").strip()
-            if updated_at:
-                st.caption(f"updated_at: `{updated_at}`")
-        with c4:
-            stock_by_trader = selection_last.get("stock_selection_by_trader")
-            tt_count = len(stock_by_trader) if isinstance(stock_by_trader, dict) else 0
-            st.metric("最近选股快照(trader数)", str(tt_count) if tt_count else "N/A")
-            if selection_last.get("_snapshot_path"):
-                st.caption(f"path: `{selection_last.get('_snapshot_path')}`")
-
-        # 正式选股主链摘要（只读事实）：仅展示当前正式 LGBM 配置与注册表元数据。
-        current_meta = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
-        t1, t2, t3, t4 = st.columns(4)
-        with t1:
-            st.metric("正式选股引擎", str(current_meta.get("selector_engine") or "N/A"))
-        with t2:
-            st.metric("训练 profile", str(current_meta.get("training_profile_id") or "N/A"))
-        with t3:
-            st.metric("特征集版本", str(current_meta.get("feature_set_version") or "N/A"))
-            feature_lifecycle = get_stock_selection_feature_set_lifecycle(current_meta.get("feature_set_version"))
-            st.caption(
-                f"生命周期: `{str(feature_lifecycle.get('lifecycle') or 'unknown')}`"
-                f" / history_only={bool(feature_lifecycle.get('history_only'))}"
-            )
-        with t4:
-            st.metric("标签族版本", str(current_meta.get("label_family_version") or "N/A"))
+        st.subheader("🎯 选股信息入口")
+        st.caption(
+            "原来的 `选股链路摘要` 和 `StockSelector 配置` 已迁到导航 `数据 -> 选股信息`。人话：系统概览不再堆这两块，想看正式选股版本、最近快照、effective_config，请去新页。"
+        )
+        if st.button("打开选股信息页（推荐）", use_container_width=True):
+            st.session_state.current_page = "stock_selection_info"
+            st.rerun()
 
         rl_latest = _load_latest_trader_rl_training_entries()
         rl_high_budget_last = _load_latest_rl_high_budget_training_report() or {}
-        st.caption(
-            "Trader RL 训练：只读展示最近一次 per-trader 的训练事实（runtime_data/training_history.json），不在 UI 内发明训练/晋升规则。"
+        rl_workspace_summary = _build_rl_workspace_entry_summary(
+            rl_latest=rl_latest,
+            rl_high_budget_last=rl_high_budget_last,
         )
-        r1, r2, r3, r4 = st.columns(4)
-        for col, tt in zip(
-            (r1, r2, r3, r4),
-            ("stable", "trend", "opportunistic", "explorer"),
-            strict=False,
-        ):
-            with col:
-                item = rl_latest.get(tt) or {}
-                item_meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
-                st.metric(f"{tt} RL", str(item.get("status") or "N/A"))
-                if item.get("timestamp"):
-                    st.caption(f"at: `{item.get('timestamp')}`")
-                if item.get("run_id"):
-                    st.caption(f"run_id: `{item.get('run_id')}`")
-                if item_meta:
-                    st.caption(
-                        f"schema: `{str(item_meta.get('observation_schema_version') or '-')}`"
-                        f" / `{str(item_meta.get('observation_schema_lifecycle') or 'unknown')}`"
-                    )
-
-        with st.expander("🌙 RL 高预算长跑入口（人工触发）", expanded=False):
-            st.write("- 目标：当模型刚建立、observation 刚升级、或连续多轮未晋升时，给 RL 一次更大剂量训练。")
-            st.write("- 直接收益：减少‘每周都在练，但始终练不强’的情况，让模型更快形成可续训、可晋升的策略。")
-            st.write("- 如何判断有没有用：看 `quality_gate / promoted / turnover_cost_ratio / profitability_mean / max_drawdown_mean`。")
-            if rl_high_budget_last:
-                profile = rl_high_budget_last.get("profile") if isinstance(rl_high_budget_last.get("profile"), dict) else {}
-                acceptance = rl_high_budget_last.get("acceptance_summary") if isinstance(rl_high_budget_last.get("acceptance_summary"), dict) else {}
-                st.caption(f"最近报告：`{rl_high_budget_last.get('_report_path')}`")
-                st.write(
-                    "- 最近一次配置："
-                    f"stage1={int(profile.get('stage1_timesteps') or 0)} / "
-                    f"stage2={int(profile.get('stage2_timesteps') or 0)} / "
-                    f"eval={int(profile.get('eval_episodes') or 0)} / "
-                    f"repeat={int(profile.get('formal_repeat_runs') or 0)}"
-                )
-                st.write(
-                    "- 最近一次结果："
-                    f"完成={len(list(acceptance.get('completed_traders') or []))} 个 trader；"
-                    f"过质量门={len(list(acceptance.get('quality_gate_passed_traders') or []))}；"
-                    f"晋升={len(list(acceptance.get('promoted_traders') or []))}"
-                )
-            st.code(
-                'docker compose exec -T scheduler_iofast sh -lc "python tools/run_rl_high_budget_training.py --trader-types stable,trend,opportunistic,explorer --observation-schema-version d1_observation_v9_sector13"',
-                language="bash",
-            )
-
-        if isinstance(selection_last.get("stock_selection_by_trader"), dict):
-            rows: list[dict[str, Any]] = []
-            for tt, item in selection_last["stock_selection_by_trader"].items():
-                if not isinstance(item, dict):
-                    continue
-                sel = item.get("selected_symbols")
-                rows.append(
-                    {
-                        "trader_type": str(tt),
-                        "selected_count": len(sel) if isinstance(sel, list) else 0,
-                    }
-                )
-            if rows:
-                st.dataframe(pd.DataFrame(rows), use_container_width=True)
-
-        st.subheader("🧩 StockSelector 配置（只读事实）")
-        st.caption("说明：base=config/config.json；overlay=runtime_data/stock_selector_registry__*.json；本页仅展示，不触发写入。")
-        eff_cfg = _resolve_effective_stock_selector_config(env_tag="global")
-        c_cfg1, c_cfg2, c_cfg3 = st.columns(3)
-        with c_cfg1:
-            st.metric("env_tag", str(eff_cfg.get("_env_tag") or "global"))
-        with c_cfg2:
-            st.metric("version_id", str(eff_cfg.get("_version_id") or "lgbm_ranker_formal_default"))
-        with c_cfg3:
-            st.metric(
-                "选股排序策略",
-                str(eff_cfg.get("moe_selection_score_strategy") or "weighted_average"),
-            )
-        with st.expander("查看 effective_config（JSON）", expanded=False):
-            show = dict(eff_cfg)
-            # UI-only keys
-            show.pop("_env_tag", None)
-            show.pop("_version_id", None)
-            st.json(show)
+        st.markdown("### 🧠 RL 摘要入口")
+        st.caption(
+            "这里只保留 RL 的全局摘要。人话：想看正式冠军、最近训练、正式赚钱证据、RL归因、训练后云端复盘，请转到导航 `RL训练总览`。"
+        )
+        rr1, rr2, rr3, rr4 = st.columns(4)
+        with rr1:
+            st.metric("最近有训练记录的trader", int(rl_workspace_summary.get("latest_ready_trader_count") or 0))
+        with rr2:
+            st.metric("最近观察版本", str(rl_workspace_summary.get("latest_schema") or "-"))
+        with rr3:
+            st.metric("高预算状态", str(rl_workspace_summary.get("high_budget_status") or "missing"))
+        with rr4:
+            st.metric("最近晋升数", int(rl_workspace_summary.get("promoted_count") or 0))
+        st.write(f"- **高预算报告**：`{str(rl_workspace_summary.get('report_path') or '')}`")
+        promoted_traders = list(rl_workspace_summary.get("promoted_traders") or [])
+        if promoted_traders:
+            st.write(f"- **最近晋升交易员**：`{','.join(str(item) for item in promoted_traders)}`")
+        st.info("需要深入看 RL 时，请转到左侧导航 `训练 -> RL训练总览`。")
 
         st.divider()
         st.subheader("📈 交易计划离线评估摘要（只读事实）")
@@ -1929,6 +1854,7 @@ class SystemOverviewPage(ZBasePage):
 
         # Promotion evidence + paper lane auto actions (facts-only).
         st.subheader("🧠 经验与复盘摘要（只读事实）")
+        st.caption("说明：这里是全系统综合摘要；其中 RL 归因来自本地 `rl_attribution_last.json`，不是云端意见。若要集中看 RL，请转到导航 `RL训练总览`。")
         review_memory = _load_review_memory_snapshot()
         strategy_quality = _load_strategy_quality_snapshot()
         cloud_review = _load_cloud_review_snapshot()
@@ -1982,14 +1908,7 @@ class SystemOverviewPage(ZBasePage):
                 st.write(str(display_blocks.get("rl_attribution_claim_boundary_line") or ""))
             if str(display_blocks.get("rl_attribution_next_focus_line") or "").strip():
                 st.write(str(display_blocks.get("rl_attribution_next_focus_line") or ""))
-            if str(display_blocks.get("rl_attribution_priority_header") or "").strip():
-                st.write(str(display_blocks.get("rl_attribution_priority_header") or ""))
-                for line in display_blocks.get("rl_attribution_priority_lines") or []:
-                    st.write(str(line))
-            if str(display_blocks.get("rl_attribution_trader_header") or "").strip():
-                st.write(str(display_blocks.get("rl_attribution_trader_header") or ""))
-                for line in display_blocks.get("rl_attribution_trader_lines") or []:
-                    st.write(str(line))
+                st.caption("更细的 RL 根因优先级与按 trader 提示，统一转到 `RL训练总览` 查看。")
             if str(display_blocks.get("source_caption") or "").strip():
                 st.caption(str(display_blocks.get("source_caption") or ""))
 

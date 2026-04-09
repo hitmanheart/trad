@@ -64,6 +64,19 @@ def render_backtest_training() -> None:
     page.render()
 
 
+def render_rl_training_page() -> None:
+    """渲染 RL 训练总览页面"""
+    from zui.pages.rl_training_page import RlTrainingPage
+
+    cache_key = "page_instance_rl_training_workspace"
+    if cache_key not in st.session_state:
+        logger.info("初始化 RL训练总览 页面实例")
+        st.session_state[cache_key] = RlTrainingPage()
+
+    page = st.session_state[cache_key]
+    page.render()
+
+
 def render_system_overview() -> None:
     """渲染系统概览页面"""
     from zui.pages.system_overview_page import SystemOverviewPage
@@ -242,6 +255,19 @@ def render_promotion_review() -> None:
 
     page = st.session_state[cache_key]
     page.render_content()
+
+
+def render_stock_selection_info() -> None:
+    """渲染选股信息页面"""
+    from zui.pages.stock_selection_info_page import StockSelectionInfoPage
+
+    cache_key = "page_instance_stock_selection_info"
+    if cache_key not in st.session_state:
+        logger.info("初始化选股信息页面实例")
+        st.session_state[cache_key] = StockSelectionInfoPage()
+
+    page = st.session_state[cache_key]
+    page.render()
 
 
 def render_cloud_review_settings() -> None:

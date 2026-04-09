@@ -232,3 +232,31 @@ def test_initialize_services_background_thread_does_not_write_session_state(monk
     assert snap["last_error"] is None
     assert state["services_init_started"] is True
     assert state["services_initialized"] is False
+
+
+def test_main_sets_browser_title_to_quant_self_evolving(monkeypatch) -> None:
+    recorded: dict[str, str] = {}
+
+    monkeypatch.setattr(web_ui, "initialize_services", lambda: True, raising=True)
+    monkeypatch.setattr(
+        web_ui,
+        "page_factory",
+        SimpleNamespace(
+            render_navigation=lambda: None,
+            render_current_page=lambda: None,
+        ),
+        raising=True,
+    )
+    monkeypatch.setattr(
+        web_ui,
+        "st",
+        SimpleNamespace(
+            set_page_config=lambda **kwargs: recorded.update(kwargs),
+            markdown=lambda *_args, **_kwargs: None,
+        ),
+        raising=True,
+    )
+
+    web_ui.main()
+
+    assert recorded["page_title"] == "quant自进化炒股"

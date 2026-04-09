@@ -122,14 +122,57 @@ def _scan_date_based_dates(*, raw_root: Path, rel_dir: str, filename_regex: str,
     return sorted(set(out))
 
 
+def _normalize_sector_code(value: Any) -> str | None:
+    try:
+        if pd.isna(value):
+            return None
+    except Exception:
+        pass
+    s = str(value or "").strip()
+    if not s:
+        return None
+    if s.lower() in {"nan", "none", "null"}:
+        return None
+    return s
+
+
+def _collect_sector_codes(values: Any) -> tuple[set[str], int, list[str]]:
+    codes: set[str] = set()
+    invalid_count = 0
+    invalid_sample: list[str] = []
+    if values is None:
+        iterable: list[Any] = []
+    else:
+        iterable = list(values)
+    for raw in iterable:
+        code = _normalize_sector_code(raw)
+        if code is None:
+            invalid_count += 1
+            if len(invalid_sample) < 10:
+                invalid_sample.append(str(raw))
+            continue
+        codes.add(code)
+    return codes, invalid_count, invalid_sample
+
+
 def _check_sector_mapping_for_trade_date(
     *,
     udm: Any,
     trade_date: str,
-) -> tuple[bool, list[str]]:
+) -> tuple[bool, list[str], dict[str, Any]]:
     index_df = udm.load_sector_index()
     ind_df = udm.load_sector_moneyflow_ind(start_date=trade_date, end_date=trade_date)
     cnt_df = udm.load_sector_moneyflow_cnt(start_date=trade_date, end_date=trade_date)
+    diag: dict[str, Any] = {
+        "trade_date": str(trade_date),
+        "index_rows": int(len(index_df)) if isinstance(index_df, pd.DataFrame) else 0,
+        "industry_rows": int(len(ind_df)) if isinstance(ind_df, pd.DataFrame) else 0,
+        "concept_rows": int(len(cnt_df)) if isinstance(cnt_df, pd.DataFrame) else 0,
+        "industry_ignored_invalid_ts_code_count": 0,
+        "industry_ignored_invalid_ts_code_sample": [],
+        "concept_ignored_invalid_ts_code_count": 0,
+        "concept_ignored_invalid_ts_code_sample": [],
+    }
 
     try:
         if not index_df.empty and {"ts_code", "type"}.issubset(set(index_df.columns)):
@@ -137,23 +180,25 @@ def _check_sector_mapping_for_trade_date(
                 str(ts).strip(): str(tp).strip().upper()
                 for ts, tp in index_df[["ts_code", "type"]].dropna().itertuples(index=False, name=None)
             }
-            ind_codes = {
-                str(x).strip()
-                for x in (ind_df.get("ts_code") if "ts_code" in ind_df.columns else [])
-                if str(x).strip()
-            }
-            cnt_codes = {
-                str(x).strip()
-                for x in (cnt_df.get("ts_code") if "ts_code" in cnt_df.columns else [])
-                if str(x).strip()
-            }
+            diag["index_map_size"] = int(len(index_map))
+            ind_codes, ind_invalid_count, ind_invalid_sample = _collect_sector_codes(
+                ind_df.get("ts_code") if isinstance(ind_df, pd.DataFrame) and "ts_code" in ind_df.columns else []
+            )
+            cnt_codes, cnt_invalid_count, cnt_invalid_sample = _collect_sector_codes(
+                cnt_df.get("ts_code") if isinstance(cnt_df, pd.DataFrame) and "ts_code" in cnt_df.columns else []
+            )
+            diag["industry_ignored_invalid_ts_code_count"] = int(ind_invalid_count)
+            diag["industry_ignored_invalid_ts_code_sample"] = list(ind_invalid_sample)
+            diag["concept_ignored_invalid_ts_code_count"] = int(cnt_invalid_count)
+            diag["concept_ignored_invalid_ts_code_sample"] = list(cnt_invalid_sample)
             ind_missing = [code for code in sorted(ind_codes) if index_map.get(code) != "I"]
             cnt_missing = [code for code in sorted(cnt_codes) if index_map.get(code) != "N"]
             missing_sector_codes = list(ind_missing[:10]) + list(cnt_missing[:10])
-            return (not ind_missing and not cnt_missing), missing_sector_codes
-    except Exception:
+            return (not ind_missing and not cnt_missing), missing_sector_codes, diag
+    except Exception as exc:
+        diag["error"] = str(exc)
         pass
-    return False, []
+    return False, [], diag
 
 
 def _build_auto_repair_hints(
@@ -406,13 +451,14 @@ def run_d1_observation_preflight(
             payload["latest_complete_trade_date_resolution_status"] = "exact_date_based_with_suspend_exemption"
         else:
             payload["latest_complete_trade_date_resolution_status"] = "exact_date_based"
-        mapping_ok, missing_sector_codes = _check_sector_mapping_for_trade_date(
+        mapping_ok, missing_sector_codes, mapping_diag = _check_sector_mapping_for_trade_date(
             udm=udm,
             trade_date=latest_complete,
         )
         payload["sector_mapping"] = {
             "status": "success" if mapping_ok else "blocked",
             "missing_sector_codes_sample": list(missing_sector_codes[:10]),
+            **dict(mapping_diag or {}),
         }
         if not mapping_ok:
             payload["reason"] = "sector_type_mapping_failed"

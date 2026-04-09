@@ -107,6 +107,26 @@
   - 继续在 schedule / report / manifest 中留有效值
   - 但不要求现在为它们建立额外硬阻断框架
 
+## 5.1）晋级分数门参数（当前按 B 类治理）
+
+- 定义
+  - 这类参数不改变模型学什么，但会直接影响“训练完的新 challenger 能不能成为正式 incumbent”。
+
+- 当前范围
+  - `compare_score_weights`
+  - `min_improvement_threshold`
+  - `max_drawdown_degrade_tolerance`
+  - `turnover_cost_degrade_tolerance`
+
+- 当前治理口径
+  - 允许按 trader 风格在 `config/training_schedule.json` 中做差异化配置
+  - 必须在 manifest / report / promotion_decision 中保留有效值
+  - 优先遵守“收益优先、证据门不放松”的业务原则
+
+- 当前正式默认
+  - `stable / trend`：收益优先但仍保留中等稳健约束
+  - `opportunistic / explorer`：进一步提高收益权重，并放宽回撤/成本容忍度，避免高波动 trader 因统一门槛而长期不上岗
+
 ## 6）执行顺序（后续 AI 必须遵守）
 
 - 第 1 步

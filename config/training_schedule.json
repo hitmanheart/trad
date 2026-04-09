@@ -58,7 +58,17 @@
     "algo_overrides": {
       "ent_coef": 0.004
     },
-    "min_improvement_threshold": 0.012,
+    "compare_score_weights": {
+      "profitability": 0.45,
+      "risk_adjusted_return": 0.25,
+      "max_drawdown": 0.15,
+      "win_rate": 0.1,
+      "trade_win_rate": 0.0,
+      "turnover_cost": 0.05
+    },
+    "min_improvement_threshold": 0.006,
+    "max_drawdown_degrade_tolerance": 0.03,
+    "turnover_cost_degrade_tolerance": 0.003,
     "eval_episodes": 15
   },
   "trend": {
@@ -114,7 +124,17 @@
     "algo_overrides": {
       "ent_coef": 0.012
     },
-    "min_improvement_threshold": 0.012,
+    "compare_score_weights": {
+      "profitability": 0.45,
+      "risk_adjusted_return": 0.25,
+      "max_drawdown": 0.15,
+      "win_rate": 0.1,
+      "trade_win_rate": 0.0,
+      "turnover_cost": 0.05
+    },
+    "min_improvement_threshold": 0.006,
+    "max_drawdown_degrade_tolerance": 0.03,
+    "turnover_cost_degrade_tolerance": 0.003,
     "eval_episodes": 15
   },
   "opportunistic": {
@@ -171,14 +191,16 @@
       "ent_coef": 0.015
     },
     "compare_score_weights": {
-      "profitability": 0.4,
-      "risk_adjusted_return": 0.3,
-      "max_drawdown": 0.2,
+      "profitability": 0.55,
+      "risk_adjusted_return": 0.15,
+      "max_drawdown": 0.1,
       "win_rate": 0.05,
-      "trade_win_rate": 0.03,
-      "turnover_cost": 0.02
+      "trade_win_rate": 0.1,
+      "turnover_cost": 0.05
     },
-    "min_improvement_threshold": 0.01,
+    "min_improvement_threshold": 0.004,
+    "max_drawdown_degrade_tolerance": 0.05,
+    "turnover_cost_degrade_tolerance": 0.004,
     "eval_episodes": 15
   },
   "explorer": {
@@ -234,7 +256,17 @@
     "algo_overrides": {
       "ent_coef": 0.04
     },
-    "min_improvement_threshold": 0.012,
+    "compare_score_weights": {
+      "profitability": 0.55,
+      "risk_adjusted_return": 0.15,
+      "max_drawdown": 0.1,
+      "win_rate": 0.05,
+      "trade_win_rate": 0.1,
+      "turnover_cost": 0.05
+    },
+    "min_improvement_threshold": 0.004,
+    "max_drawdown_degrade_tolerance": 0.05,
+    "turnover_cost_degrade_tolerance": 0.004,
     "eval_episodes": 15
   }
 }

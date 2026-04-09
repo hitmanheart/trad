@@ -101,6 +101,57 @@ def test_d1_observation_preflight_blocks_when_cyq_missing_for_symbol(monkeypatch
     assert list(cyq_hint.get("symbols_sample") or []) == ["000001.SZ"]
 
 
+def test_d1_observation_preflight_ignores_invalid_concept_sector_rows(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.d1_observation_preflight_service import run_d1_observation_preflight
+
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    _write_csv(raw_root / "fund/moneyflow/20260228_moneyflow.csv", pd.DataFrame([{"trade_date": "20260228"}]))
+    _write_csv(raw_root / "sector/ths_daily/daily/20260228_ths_daily.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(raw_root / "sector/moneyflow_ind_ths/daily/20260228_moneyflow_ind_ths.csv", pd.DataFrame([{"ts_code": "885001.TI"}]))
+    _write_csv(
+        raw_root / "sector/moneyflow_cnt_ths/daily/20260228_moneyflow_cnt_ths.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885002.TI"},
+                {"ts_code": None, "name": "bad-row-should-ignore"},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "sector/ths_index/ths_index_20260228.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "885001.TI", "type": "I"},
+                {"ts_code": "885002.TI", "type": "N"},
+            ]
+        ),
+    )
+    _write_csv(
+        raw_root / "stock/cyq_perf/symbol/000001.SZ_cyq_perf.csv",
+        pd.DataFrame(
+            [
+                {"ts_code": "000001.SZ", "trade_date": "20260228", "winner_rate": 0.6, "cost_15pct": 9.1, "cost_50pct": 10.1, "cost_85pct": 11.1},
+            ]
+        ),
+    )
+
+    out = run_d1_observation_preflight(symbols=["000001.SZ"], as_of_date="20260228", write_report=False)
+
+    assert str(out.get("status") or "") == "success"
+    assert str(out.get("latest_complete_trade_date") or "") == "20260228"
+    sector_mapping = out.get("sector_mapping") if isinstance(out.get("sector_mapping"), dict) else {}
+    assert str(sector_mapping.get("status") or "") == "success"
+    assert list(sector_mapping.get("missing_sector_codes_sample") or []) == []
+    assert int(sector_mapping.get("concept_ignored_invalid_ts_code_count") or 0) == 1
+    assert list(sector_mapping.get("concept_ignored_invalid_ts_code_sample") or []) == ["nan"]
+
+
 def test_d1_observation_preflight_falls_back_to_latest_cyq_aligned_trade_date(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
     monkeypatch.delenv("DATA_DIR", raising=False)

@@ -25,6 +25,8 @@
   - SectorEnv 验证入口：`tools/diagnostics/build_sector_env_validation.py`
   - MarketEnv 根因诊断入口：`tools/diagnostics/build_market_env_rootcause_report.py`
   - UI 正式页面口径：
+    - `RL训练总览`：正式 RL 主看板；只聚合 `incumbent / training_history / high_budget / offline_eval / promotion_evidence / rl_attribution / training_post_eval cloud review`，不在 UI 内重算第二套训练结论
+    - `选股信息`：正式选股主链读板页；只展示 `Universe 最近事实 / 最近选股快照 / 当前 StockSelector 正式版本与 effective_config`，不再把这两块塞回 `系统概览`
     - `策略监控`：沿用页面 key `evolution_monitoring`，但正式含义已收口为“离线评估 / 纸面反馈 / 监控事实只读页面”；页面只读 `evolution_monitor` 与相关 SSOT，不再展示演示能力
     - `新闻/政策训练`：当前未接入真实训练后端，已退出正式导航；历史页面文件仅作研究/追溯材料，不得当作正式入口
     - `数据管理`：只保留真实目录快照与正式入口提示；导入 / 导出 / 批量操作 / 未接入刷新按钮不再作为正式 UI 能力展示
@@ -33,6 +35,7 @@
     - UI 入口：统一从 Web `生产对齐回放` 页面进入；运行态看 `runtime_data/production_aligned_replay_runtime.json`，历史结果看 `runtime_data/production_aligned_replay_history/`
   - 回放方案归档：`docs/archive/FIX_HUICE_1_ARCHIVE.md`
   - RL 高预算统一外壳：`docs/howto/rl_high_budget_training.md`
+  - RL 训练总览页说明：`docs/howto/rl_training_workspace.md`
   - RL `shadow reset` 显式诊断：`docs/howto/rl_self_bootstrap_shadow_reset.md`
   - LGBM 正式训练入口：`tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
   - RL 正式训练主链：`tools/run_rl_training_from_schedule.py`
@@ -921,7 +924,7 @@
     - `stock_selection_by_trader.<trader>.scores: list[float]`（与 `selected_symbols` 按索引一一对齐）
   - 若出现 `snapshot_scores_schema_legacy_unmigrated`，说明本地历史快照仍是旧 schema，需要迁移（迁移时会自动备份到 `temp/stock_selection_history_legacy_backup/*/`；目录可能尚不存在）
     - `docker compose exec -T app sh -lc "cd /app && PYTHONDONTWRITEBYTECODE=1 python tools/migrate_stock_selection_snapshots_to_v2.py"`
-- StockSelector 配置（生产读取入口；只读展示于系统概览页）
+- StockSelector 配置（生产读取入口；只读展示于 `数据 -> 选股信息` 页）
   - 基础配置（SSOT）：`config/config.json`（字段：`stock_selector`）
   - 版本覆盖（runtime SSOT，供灰度/治理）：`runtime_data/stock_selector_registry__{env_tag}.json`（字段：`current.config`）
   - 交易计划落盘（T+1 执行计划；次日执行）

@@ -378,9 +378,12 @@ def test_generate_cloud_review_payload_supports_paper_trading_window_scene(tmp_p
 
 def test_cloud_review_scene_catalog_helpers_are_human_readable() -> None:
     catalog = get_cloud_review_scene_catalog()
+    by_scene = {str(item.get("scene") or ""): item for item in catalog}
 
     assert len(catalog) == 5
     assert humanize_cloud_review_scene("training_post_eval") == "训练后复盘"
     assert "RL 训练" in describe_cloud_review_scene("training_post_eval")
     assert resolve_cloud_review_producer_task_type("governance_case") == "review_case_pack"
     assert resolve_cloud_review_producer_task_type("paper_trading_window") == "paper_trading_window"
+    assert str((by_scene.get("training_post_eval") or {}).get("trigger_mode") or "") == "auto_and_manual"
+    assert str((by_scene.get("paper_trading_window") or {}).get("trigger_mode") or "") == "auto_and_manual"

@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
 from pathlib import Path
 from typing import Any
@@ -87,6 +88,285 @@ def _format_scene_option(scene: str) -> str:
     return f"{label}｜{description}" if description else label
 
 
+_STATUS_FIELD_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("status", "状态", "这次最近一次云端归因投递的结果。"),
+    ("review_scene", "归因场景", "说明这次归因是在看哪类业务问题。"),
+    ("scene_label", "场景中文名", "给人看的场景名称，帮助快速理解这次归因在分析什么。"),
+    ("as_of_date", "归因日期", "这次归因主要对应的业务日期。"),
+    ("window_type", "窗口类型", "说明它看的是单次案卷还是一段时间窗口。"),
+    ("window_start", "窗口开始", "如果是窗口归因，这里表示开始时间。"),
+    ("window_end", "窗口结束", "如果是窗口归因，这里表示结束时间。"),
+    ("producer_task_type", "来源任务", "说明这份归因是谁触发出来的。"),
+    ("evidence_level", "证据级别", "说明它主要依据的是正式、纸面还是离线训练证据。"),
+    ("active_profile", "当前云端 AI", "这次发送实际使用了哪个 provider profile。"),
+    ("provider_kind", "接口类型", "说明走的是哪种云端 API 协议。"),
+    ("model", "模型名称", "这次发送实际调用的云端模型。"),
+    ("auto_send_enabled", "自动发送开关", "说明当时系统是否允许自动触发云端归因。"),
+    ("provider_status_code", "云端返回码", "云端接口返回的状态码，帮助判断是不是网络/接口层失败。"),
+    ("message", "补充说明", "失败、跳过或异常时，给出更直接的人话解释。"),
+    ("generated_at", "生成时间", "这条最近状态写入本地的时间。"),
+)
+
+_AUTO_SEND_SCENES: tuple[str, ...] = (
+    "governance_case",
+    "training_post_eval",
+    "paper_trading_window",
+)
+
+
+def _format_status_value(key: str, value: Any) -> str:
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "true（是）" if value else "false（否）"
+    if isinstance(value, (list, dict)):
+        try:
+            return json.dumps(value, ensure_ascii=False)
+        except Exception:
+            return str(value)
+    text = str(value).strip()
+    if not text:
+        return "-"
+    if key == "review_scene":
+        return f"{text}（{_humanize_scene(text)}）"
+    if key == "status":
+        human_map = {
+            "ok": "成功",
+            "auto_send_disabled": "自动发送关闭，已跳过",
+            "profile_disabled": "当前 profile 被禁用",
+            "duplicate_source_skipped": "同一来源已处理，自动跳过",
+            "provider_request_failed": "云端请求失败",
+            "provider_response_parse_failed": "云端返回无法解析",
+            "missing_required_inputs": "上游材料不完整",
+            "invalid_cloud_review_response": "云端返回格式不符合约定",
+        }
+        human = human_map.get(text)
+        return f"{text}（{human}）" if human else text
+    return text
+
+
+def _build_delivery_status_rows(payload: dict[str, Any] | None) -> list[dict[str, str]]:
+    if not isinstance(payload, dict):
+        return []
+    rows: list[dict[str, str]] = []
+    for field_name, zh_name, desc in _STATUS_FIELD_SPECS:
+        rows.append(
+            {
+                "字段名": field_name,
+                "中文名": zh_name,
+                "说明": desc,
+                "值": _format_status_value(field_name, payload.get(field_name)),
+            }
+        )
+    return rows
+
+
+def _build_auto_send_help_text() -> str:
+    auto_scene_labels = [
+        f"{scene}（{_humanize_scene(scene)}）"
+        for scene in _AUTO_SEND_SCENES
+    ]
+    return (
+        "开启后，系统会在“上游材料刚生成且是新窗口”时自动尝试发送云端归因。\n"
+        f"当前自动场景：{', '.join(auto_scene_labels)}。\n"
+        "真正自动发送还必须同时满足：当前 active_profile 已启用、上游正式材料已生成、同一 source_signature（同一份来源窗口签名）还没处理过。\n"
+        "如果材料没变化，系统会自动跳过，避免重复发同一份内容。"
+    )
+
+
+def _parse_time_like(value: Any) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        if len(text) == 10 and text[4] == "-" and text[7] == "-":
+            return datetime.fromisoformat(text + "T00:00:00")
+        if len(text) == 8 and text.isdigit():
+            return datetime.strptime(text, "%Y%m%d")
+        normalized = text.replace("Z", "+00:00")
+        return datetime.fromisoformat(normalized)
+    except Exception:
+        return None
+
+
+def _format_time_like(value: Any) -> str:
+    parsed = _parse_time_like(value)
+    if parsed is not None:
+        return parsed.strftime("%Y-%m-%d %H:%M") if parsed.hour or parsed.minute or parsed.second else parsed.strftime("%Y-%m-%d")
+    text = str(value or "").strip()
+    return text or "-"
+
+
+def _path_mtime_value(path: Path) -> float | None:
+    try:
+        return float(path.stat().st_mtime) if path.exists() else None
+    except Exception:
+        return None
+
+
+def _path_mtime_display(path: Path) -> str:
+    ts = _path_mtime_value(path)
+    if ts is None:
+        return "-"
+    try:
+        return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return "-"
+
+
+def _first_present(payload: dict[str, Any] | None, *keys: str) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    for key in keys:
+        value = payload.get(key)
+        if str(value or "").strip():
+            return str(value)
+    return ""
+
+
+def _semantic_sort_value(path: Path | None, payload: dict[str, Any] | None, *keys: str) -> float | None:
+    semantic_text = _first_present(payload, *keys)
+    semantic_dt = _parse_time_like(semantic_text)
+    if semantic_dt is not None:
+        try:
+            return float(semantic_dt.timestamp())
+        except Exception:
+            pass
+    if isinstance(path, Path):
+        return _path_mtime_value(path)
+    return None
+
+
+def _scene_upstream_spec(*, runtime_root: Path, review_root: Path, scene: str) -> dict[str, Any]:
+    if scene == "governance_case":
+        path = review_root / "review_case_pack_last.json"
+        payload = _read_json(path)
+        return {
+            "label": "治理案卷",
+            "path": path,
+            "payload": payload,
+            "display_time": _first_present(payload, "generated_at", "as_of_date"),
+            "ready": bool(path.exists() and isinstance(payload, dict)),
+            "status": str((payload or {}).get("status") or ""),
+        }
+    if scene == "live_plan_case":
+        path = runtime_root / "trading_plan_brief_last.json"
+        payload = _read_json(path)
+        return {
+            "label": "正式计划摘要",
+            "path": path,
+            "payload": payload,
+            "display_time": _first_present(payload, "as_of_date", "generated_at"),
+            "ready": bool(path.exists() and isinstance(payload, dict)),
+            "status": str((payload or {}).get("status") or ""),
+        }
+    if scene == "training_post_eval":
+        path = runtime_root / "tmp" / "rl_high_budget_training_last.json"
+        payload = _read_json(path)
+        status = str((payload or {}).get("status") or "")
+        return {
+            "label": "最近高预算训练结果",
+            "path": path,
+            "payload": payload,
+            "display_time": _first_present(payload, "finished_at_utc", "started_at_utc"),
+            "ready": bool(path.exists() and isinstance(payload, dict) and status in {"success", "completed", "ok"}),
+            "status": status,
+        }
+    if scene == "paper_trading_window":
+        path = runtime_root / "paper_trading_last.json"
+        payload = _read_json(path)
+        status = str((payload or {}).get("status") or "")
+        return {
+            "label": "纸面交易窗口",
+            "path": path,
+            "payload": payload,
+            "display_time": _first_present(payload, "window_end", "generated_at"),
+            "ready": bool(path.exists() and isinstance(payload, dict) and str((payload or {}).get("window_end") or "").strip() and status == "ok"),
+            "status": status,
+        }
+    if scene == "live_trading_window":
+        path = review_root / "review_case_pack_last.json"
+        payload = _read_json(path)
+        return {
+            "label": "治理案卷（当前共用，真实交易窗口 SSOT 待独立）",
+            "path": path,
+            "payload": payload,
+            "display_time": _first_present(payload, "generated_at", "as_of_date"),
+            "ready": False,
+            "status": str((payload or {}).get("status") or ""),
+        }
+    return {
+        "label": "未识别上游",
+        "path": runtime_root / "missing.json",
+        "payload": None,
+        "display_time": "",
+        "ready": False,
+        "status": "",
+    }
+
+
+def _build_scene_workbench_rows(*, runtime_root: Path, review_root: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in _scene_options():
+        scene = str(item.get("scene") or "")
+        trigger_mode = str(item.get("trigger_mode") or "")
+        scene_last_path = review_root / "cloud_review_scene_last" / f"{scene}.json"
+        scene_last = _read_json(scene_last_path)
+        receipt_path = review_root / "cloud_review_auto_scene_receipts" / f"{scene}.json"
+        receipt = _read_json(receipt_path)
+        upstream = _scene_upstream_spec(runtime_root=runtime_root, review_root=review_root, scene=scene)
+        upstream_path = Path(upstream.get("path")) if upstream.get("path") else None
+        upstream_mtime = _semantic_sort_value(upstream_path, upstream.get("payload"), "window_end", "as_of_date", "finished_at_utc", "generated_at", "started_at_utc")
+        scene_last_mtime = _semantic_sort_value(scene_last_path, scene_last, "window_end", "as_of_date", "generated_at")
+        receipt_mtime = _semantic_sort_value(receipt_path, receipt, "result_window_end", "result_as_of_date", "generated_at")
+        latest_consumed_mtime = max([x for x in [scene_last_mtime, receipt_mtime] if x is not None], default=None)
+
+        recommend = False
+        recommend_reason = "暂不建议（已是最新）"
+        if scene == "live_trading_window":
+            recommend_reason = "暂不建议（真实交易窗口独立上游 SSOT 尚未接好）"
+        elif upstream_mtime is None:
+            recommend_reason = "暂不建议（还没有可用上游数据）"
+        elif not bool(upstream.get("ready")) and scene in {"training_post_eval", "paper_trading_window"}:
+            recommend_reason = f"暂不建议（上游状态={str(upstream.get('status') or 'unknown')}）"
+        elif latest_consumed_mtime is None:
+            recommend = True
+            recommend_reason = "建议（有上游数据，但该场景还没正式归因过）"
+        elif upstream_mtime > latest_consumed_mtime + 1e-6:
+            recommend = True
+            recommend_reason = "建议（上游数据比最近场景归因更新）"
+
+        scene_last_status = str((scene_last or {}).get("status") or "")
+        scene_last_time = _first_present(scene_last, "window_end", "as_of_date", "generated_at")
+        latest_summary = "暂无"
+        if isinstance(scene_last, dict):
+            latest_summary = (
+                f"{scene_last_status or '-'} / "
+                f"{_format_time_like(scene_last_time)}"
+            )
+        elif isinstance(receipt, dict):
+            latest_summary = (
+                f"{str(receipt.get('result_status') or '-')}"
+                f" / {_format_time_like(receipt.get('result_window_end') or receipt.get('generated_at'))}"
+            )
+
+        upstream_display = upstream.get("display_time") or _path_mtime_display(upstream_path) if isinstance(upstream_path, Path) else "-"
+        rows.append(
+            {
+                "scene": scene,
+                "label": str(item.get("label") or scene),
+                "description": str(item.get("description") or ""),
+                "trigger_mode_label": "自动 + 手动" if trigger_mode == "auto_and_manual" else "手动",
+                "latest_summary": latest_summary,
+                "upstream_label": str(upstream.get("label") or "-"),
+                "upstream_display": _format_time_like(upstream_display),
+                "recommend_text": recommend_reason,
+                "recommend": recommend,
+            }
+        )
+    return rows
+
+
 class CloudReviewSettingsPage(ZBasePage):
     def __init__(self) -> None:
         super().__init__(page_name="cloud_review_settings", title="☁️ 云端归因设置")
@@ -101,27 +381,134 @@ class CloudReviewSettingsPage(ZBasePage):
         pass
 
     def render_content(self) -> None:
+        runtime_root = Path("runtime_data")
+        review_root = runtime_root / "review"
         st.caption(
             "说明：本页只负责配置“云端只读归因”的 provider、测试连接、测试态完整归因，以及正式人工补跑入口。"
             " 云端结果默认只读，不自动改正式交易计划 / 晋级 / 参数。"
         )
-        st.subheader("场景速查（给人和 AI 一眼看懂）")
-        scene_rows = []
-        for item in _scene_options():
-            scene = str(item.get("scene") or "")
-            scene_rows.append(
-                {
-                    "场景代号": scene,
-                    "中文名称": str(item.get("label") or scene),
-                    "一句话说明": str(item.get("description") or ""),
-                    "触发方式": "自动 + 手动" if str(item.get("trigger_mode") or "") == "auto_and_manual" else "手动",
-                }
+
+        scene_values = _scene_options()
+        formal_cloud_review = _read_json(review_root / "cloud_review_last.json")
+
+        st.subheader("全局最近一次正式云端归因")
+        if isinstance(formal_cloud_review, dict):
+            st.caption(
+                " / ".join(
+                    [
+                        f"scene={_humanize_scene(str(formal_cloud_review.get('review_scene') or ''))}",
+                        f"evidence={str(formal_cloud_review.get('evidence_level') or '-')}",
+                        f"guard={str(formal_cloud_review.get('guard_grade') or '-')}",
+                        f"as_of={str(formal_cloud_review.get('as_of_date') or '-')}",
+                    ]
+                )
             )
-        st.dataframe(scene_rows, use_container_width=True, hide_index=True)
+            scene_desc = _describe_scene(str(formal_cloud_review.get("review_scene") or ""))
+            if scene_desc:
+                st.caption(f"场景说明：{scene_desc}")
+            primary = formal_cloud_review.get("primary_cause") if isinstance(formal_cloud_review.get("primary_cause"), dict) else {}
+            if str(primary.get("summary") or "").strip():
+                st.write(f"- 主因：{str(primary.get('summary') or '')}")
+            for item in list(formal_cloud_review.get("attribution_breakdown") or [])[:3]:
+                if not isinstance(item, dict):
+                    continue
+                st.write(
+                    f"- 归因：{str(item.get('summary') or item.get('code') or '')}"
+                    f"（weight={str(item.get('weight') or '-')})"
+                )
+            for rec in list(formal_cloud_review.get("recommendations") or [])[:3]:
+                if str(rec).strip():
+                    st.write(f"- 建议：{str(rec)}")
+        else:
+            st.info("暂无正式云端归因正文。")
+
+        st.subheader("场景工作台（按场景看、按场景补触发）")
         st.caption(
-            "当前正式自动主线是 `governance_case`；`training_post_eval / paper_trading_window` 也已接自动触发。"
-            " `live_plan_case / live_trading_window` 仍先保留人工正式触发入口，避免自动规则过早变复杂。"
+            "这块回答 4 件事：每个场景最近有没有正式结果、上游数据是否已更新、现在是否建议补触发、以及独立的手动触发入口。"
         )
+        workbench_rows = _build_scene_workbench_rows(runtime_root=runtime_root, review_root=review_root)
+        header_cols = st.columns([1.5, 1.6, 2.4, 1.2, 2.0, 1.8, 2.4, 1.2])
+        header_titles = ["场景代号", "中文名称", "一句话说明", "触发方式", "最近正式结果", "上游最新数据", "是否建议触发", "操作"]
+        for col, title in zip(header_cols, header_titles):
+            col.markdown(f"**{title}**")
+
+        for row in workbench_rows:
+            cols = st.columns([1.5, 1.6, 2.4, 1.2, 2.0, 1.8, 2.4, 1.2])
+            cols[0].markdown(f"`{row['scene']}`")
+            cols[1].write(str(row["label"]))
+            cols[2].write(str(row["description"]))
+            cols[3].write(str(row["trigger_mode_label"]))
+            cols[4].write(str(row["latest_summary"]))
+            cols[5].write(f"{str(row['upstream_label'])} / {str(row['upstream_display'])}")
+            cols[6].write(str(row["recommend_text"]))
+            if cols[7].button("手动触发", key=f"cloud_review_trigger_{row['scene']}", use_container_width=True):
+                result = run_cloud_review_auto(
+                    review_scene=str(row["scene"]),
+                    producer_task_type=resolve_cloud_review_producer_task_type(str(row["scene"])),
+                    force=True,
+                )
+                st.session_state["cloud_review_manual_trigger_result"] = dict(result)
+                st.session_state["cloud_review_manual_trigger_scene"] = str(row["scene"])
+                st.rerun()
+
+        manual_trigger_scene = str(st.session_state.get("cloud_review_manual_trigger_scene") or "")
+        manual_trigger_result = st.session_state.get("cloud_review_manual_trigger_result")
+        if manual_trigger_scene and isinstance(manual_trigger_result, dict):
+            status = str(manual_trigger_result.get("status") or "unknown")
+            if status == "ok":
+                st.success(f"场景 `{manual_trigger_scene}` 手动触发成功。")
+            else:
+                st.warning(f"场景 `{manual_trigger_scene}` 手动触发状态：{status}")
+            st.json(manual_trigger_result)
+
+        st.subheader("按场景查看最近历史（给未来 AI 连续看演化）")
+        selected_history_scene = st.selectbox(
+            "查看哪个场景的历史",
+            options=[str(item.get("scene") or "") for item in scene_values],
+            format_func=_format_scene_option,
+            index=0,
+            key="cloud_review_history_scene",
+        )
+        st.caption(f"场景说明：{_describe_scene(selected_history_scene)}")
+        st.caption(f"场景 latest：`runtime_data/review/cloud_review_scene_last/{selected_history_scene}.json`")
+        st.caption(f"场景 history：`runtime_data/review/cloud_review_scene_history/{selected_history_scene}/*.json`")
+        scene_last = _read_json(review_root / "cloud_review_scene_last" / f"{selected_history_scene}.json")
+        if isinstance(scene_last, dict):
+            st.write(
+                "- 当前 latest："
+                + " / ".join(
+                    [
+                        f"status={str(scene_last.get('status') or '-')}",
+                        f"as_of={str(scene_last.get('as_of_date') or '-')}",
+                        f"window_end={str(scene_last.get('window_end') or '-')}",
+                        f"guard={str(scene_last.get('guard_grade') or '-')}",
+                    ]
+                )
+            )
+        else:
+            st.info("该场景还没有 latest 结果。")
+
+        scene_history_rows = _list_scene_history_rows(review_root=review_root, scene=selected_history_scene, limit=5)
+        if scene_history_rows:
+            st.caption("最近 5 次场景归因摘要")
+            st.dataframe(scene_history_rows, use_container_width=True, hide_index=True)
+        else:
+            st.info("该场景还没有历史记录。")
+
+        receipt = _read_json(review_root / "cloud_review_auto_scene_receipts" / f"{selected_history_scene}.json")
+        if isinstance(receipt, dict):
+            st.caption(
+                "自动触发回执："
+                + " / ".join(
+                    [
+                        f"source_signature={str(receipt.get('source_signature') or '-')}",
+                        f"result_status={str(receipt.get('result_status') or '-')}",
+                        f"result_window_end={str(receipt.get('result_window_end') or '-')}",
+                    ]
+                )
+            )
+        else:
+            st.caption("自动触发回执：该场景暂未形成自动触发回执，可能还没自动跑过。")
 
         config = load_cloud_review_provider_config()
         summary = build_cloud_review_provider_config_summary(config=config)
@@ -253,8 +640,9 @@ class CloudReviewSettingsPage(ZBasePage):
             auto_send_enabled = st.checkbox(
                 "启用自动发送",
                 value=bool(config.get("auto_send_enabled", False)),
-                help="开启后，scheduler 在认知层产物就绪后会自动尝试调用云端 AI。",
+                help=_build_auto_send_help_text(),
             )
+            st.caption(_build_auto_send_help_text())
         with c2:
             history_keep_limit = st.number_input(
                 "归因历史保留条数",
@@ -373,7 +761,7 @@ class CloudReviewSettingsPage(ZBasePage):
         with tc2:
             if st.button("测试一次完整云端归因", use_container_width=True):
                 result = run_cloud_review_auto(
-                    output_root=Path("runtime_data") / "test",
+                    output_root=runtime_root / "test",
                     review_scene=selected_test_scene,
                     producer_task_type=resolve_cloud_review_producer_task_type(selected_test_scene),
                     force=True,
@@ -384,33 +772,6 @@ class CloudReviewSettingsPage(ZBasePage):
                     st.warning(f"测试态完整云端归因状态：{str(result.get('status') or 'unknown')}")
                 st.json(result)
 
-        st.subheader("正式触发入口（把结果沉淀到正式目录）")
-        formal_scene = st.selectbox(
-            "正式触发场景",
-            options=[str(item.get("scene") or "") for item in scene_values],
-            format_func=_format_scene_option,
-            index=0,
-            key="cloud_review_formal_scene",
-        )
-        st.caption(f"正式场景说明：{_describe_scene(formal_scene)}")
-        if formal_scene == "governance_case":
-            st.info("这个场景本来就会随 scheduler 正式自动主线生成；这里的按钮主要用于人工补跑或立即刷新。")
-        elif formal_scene in {"training_post_eval", "paper_trading_window"}:
-            st.info("这两个场景是当前最推荐补进正式入口的场景：一个看训练值不值，一个看模拟交易有没有开始稳定。")
-        else:
-            st.info("这两个场景也已开放正式手动触发，但当前先不默认跟随 scheduler 自动跑，避免自动规则过早变复杂。")
-        if st.button("正式触发一次云端归因", type="primary", use_container_width=True):
-            result = run_cloud_review_auto(
-                review_scene=formal_scene,
-                producer_task_type=resolve_cloud_review_producer_task_type(formal_scene),
-                force=True,
-            )
-            if str(result.get("status") or "") == "ok":
-                st.success("正式态云端归因触发成功。")
-            else:
-                st.warning(f"正式态云端归因状态：{str(result.get('status') or 'unknown')}")
-            st.json(result)
-
         st.subheader("正式结果入口（给未来 AI 继续读）")
         st.code("runtime_data/review/cloud_review_last.json")
         st.code("runtime_data/review/cloud_review_history/*.json")
@@ -419,102 +780,24 @@ class CloudReviewSettingsPage(ZBasePage):
 
         st.subheader("最近状态")
         formal_delivery = _read_json(Path("runtime_data") / "review" / "cloud_review_delivery_last.json")
-        formal_cloud_review = _read_json(Path("runtime_data") / "review" / "cloud_review_last.json")
         test_delivery = _read_json(Path("runtime_data") / "test" / "review" / "cloud_review_delivery_last.json")
+        formal_status_rows = _build_delivery_status_rows(formal_delivery)
+        test_status_rows = _build_delivery_status_rows(test_delivery)
         cc1, cc2 = st.columns(2)
         with cc1:
             st.caption("正式态最近状态")
-            if isinstance(formal_delivery, dict):
-                st.json(formal_delivery)
+            st.caption("这张表回答：最近一次正式云端归因到底是谁触发的、看哪类业务、结果成功还是跳过。")
+            if formal_status_rows:
+                st.dataframe(formal_status_rows, use_container_width=True, hide_index=True)
             else:
                 st.info("暂无正式态 delivery 状态。")
         with cc2:
             st.caption("测试态最近状态")
-            if isinstance(test_delivery, dict):
-                st.json(test_delivery)
+            st.caption("这张表回答：最近一次测试态云端归因有没有真正发出，以及失败/跳过原因是什么。")
+            if test_status_rows:
+                st.dataframe(test_status_rows, use_container_width=True, hide_index=True)
             else:
                 st.info("暂无测试态 delivery 状态。")
-
-        st.subheader("最新正式云端归因摘要")
-        if isinstance(formal_cloud_review, dict):
-            st.caption(
-                " / ".join(
-                    [
-                        f"scene={_humanize_scene(str(formal_cloud_review.get('review_scene') or ''))}",
-                        f"evidence={str(formal_cloud_review.get('evidence_level') or '-')}",
-                        f"guard={str(formal_cloud_review.get('guard_grade') or '-')}",
-                        f"as_of={str(formal_cloud_review.get('as_of_date') or '-')}",
-                    ]
-                )
-            )
-            scene_desc = _describe_scene(str(formal_cloud_review.get("review_scene") or ""))
-            if scene_desc:
-                st.caption(f"场景说明：{scene_desc}")
-            primary = formal_cloud_review.get("primary_cause") if isinstance(formal_cloud_review.get("primary_cause"), dict) else {}
-            if str(primary.get("summary") or "").strip():
-                st.write(f"- 主因：{str(primary.get('summary') or '')}")
-            for item in list(formal_cloud_review.get("attribution_breakdown") or [])[:3]:
-                if not isinstance(item, dict):
-                    continue
-                st.write(
-                    f"- 归因：{str(item.get('summary') or item.get('code') or '')}"
-                    f"（weight={str(item.get('weight') or '-')})"
-                )
-            for rec in list(formal_cloud_review.get("recommendations") or [])[:3]:
-                if str(rec).strip():
-                    st.write(f"- 建议：{str(rec)}")
-        else:
-            st.info("暂无正式云端归因正文。")
-
-        st.subheader("按场景查看最近历史（给未来 AI 连续看演化）")
-        review_root = Path("runtime_data") / "review"
-        selected_history_scene = st.selectbox(
-            "查看哪个场景的历史",
-            options=[str(item.get("scene") or "") for item in scene_values],
-            format_func=_format_scene_option,
-            index=0,
-            key="cloud_review_history_scene",
-        )
-        st.caption(f"场景说明：{_describe_scene(selected_history_scene)}")
-        st.caption(f"场景 latest：`runtime_data/review/cloud_review_scene_last/{selected_history_scene}.json`")
-        st.caption(f"场景 history：`runtime_data/review/cloud_review_scene_history/{selected_history_scene}/*.json`")
-        scene_last = _read_json(review_root / "cloud_review_scene_last" / f"{selected_history_scene}.json")
-        if isinstance(scene_last, dict):
-            st.write(
-                "- 当前 latest："
-                + " / ".join(
-                    [
-                        f"status={str(scene_last.get('status') or '-')}",
-                        f"as_of={str(scene_last.get('as_of_date') or '-')}",
-                        f"window_end={str(scene_last.get('window_end') or '-')}",
-                        f"guard={str(scene_last.get('guard_grade') or '-')}",
-                    ]
-                )
-            )
-        else:
-            st.info("该场景还没有 latest 结果。")
-
-        scene_history_rows = _list_scene_history_rows(review_root=review_root, scene=selected_history_scene, limit=5)
-        if scene_history_rows:
-            st.caption("最近 5 次场景归因摘要")
-            st.dataframe(scene_history_rows, use_container_width=True, hide_index=True)
-        else:
-            st.info("该场景还没有历史记录。")
-
-        receipt = _read_json(review_root / "cloud_review_auto_scene_receipts" / f"{selected_history_scene}.json")
-        if isinstance(receipt, dict):
-            st.caption(
-                "自动触发回执："
-                + " / ".join(
-                    [
-                        f"source_signature={str(receipt.get('source_signature') or '-')}",
-                        f"result_status={str(receipt.get('result_status') or '-')}",
-                        f"result_window_end={str(receipt.get('result_window_end') or '-')}",
-                    ]
-                )
-            )
-        else:
-            st.caption("自动触发回执：该场景暂未形成自动触发回执，可能还没自动跑过。")
 
 
 __all__ = ["CloudReviewSettingsPage"]

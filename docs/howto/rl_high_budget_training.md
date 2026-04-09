@@ -200,3 +200,46 @@
   - 不再额外保留 `opportunistic` 的 `semantic_rebase` 旁路入口；新参数/新语义切换统一仍走这条高预算入口，并由人工决定首轮合格结果是否成为新的 `incumbent`
   - 不把 `shadow reset` 诊断混进这条高预算入口；那种场景单独走：`docs/howto/rl_self_bootstrap_shadow_reset.md`
   - 不在未更新 `docs/howto/rl_role_contracts_and_style_divergence.md` 的前提下，私自改写 `opportunistic` 的角色定位或 4-trader 去同质化口径
+
+## 7）当前晋级分数口径（收益优先，轻放松）
+
+- 我们想做什么（目标）
+  - 让 RL 高预算长训的 challenger（挑战者模型）更容易因为“净收益更强”而完成晋级，避免训练量大量投入后却长期卡在过严的综合分门槛。
+
+- 为什么要做（贴近炒股赚钱）
+  - 对炒股来说，净收益应当是最重要的主指标；如果系统把回撤/夏普/胜率卡得过死，就容易出现“明明更赚钱，却因为不够漂亮不上岗”的情况，夜里训练量就会被浪费。
+  - 但也不能完全只看收益，否则容易把“收益更高但数据口径不可靠”或“回撤/成本明显失控”的模型直接放上正式主链。
+
+- 当前正式策略（最小入侵）
+  - 不放松 `quality_gate`（质量门，意思是最基础可用标准）
+  - 不放松 `evidence_gate`（证据门，意思是数据口径是否足够可信）
+  - 只放松 `promotion score gate`（晋级分数门，意思是 challenger 相对 incumbent 的综合比较）
+
+- 当前推荐口径
+  - `stable / trend`
+    - `profitability`（净收益）权重提升到 `0.45`
+    - `risk_adjusted_return`（风险调整收益）权重降到 `0.25`
+    - `max_drawdown`（最大回撤）权重降到 `0.15`
+    - `win_rate`（胜率）权重保留 `0.10`
+    - `turnover_cost`（换手成本）保留 `0.05`
+    - `min_improvement_threshold` 降到 `0.006`
+    - `max_drawdown_degrade_tolerance` 放宽到 `0.03`
+    - `turnover_cost_degrade_tolerance` 放宽到 `0.003`
+  - `opportunistic / explorer`
+    - `profitability` 权重提升到 `0.55`
+    - `risk_adjusted_return` 权重降到 `0.15`
+    - `max_drawdown` 权重降到 `0.10`
+    - `win_rate` 保留 `0.05`
+    - `trade_win_rate`（单笔交易胜率）保留 `0.10`
+    - `turnover_cost` 保留 `0.05`
+    - `min_improvement_threshold` 降到 `0.004`
+    - `max_drawdown_degrade_tolerance` 放宽到 `0.05`
+    - `turnover_cost_degrade_tolerance` 放宽到 `0.004`
+
+- 人话解释
+  - 稳健型 trader 还是要兼顾稳，但不能因为“没那么漂亮”就把更赚钱的新模型挡住。
+  - 激进型 trader 天生波动更大，允许一定程度的回撤恶化，只要净收益明显更强，就应该更容易上岗。
+
+- 当前边界
+  - 这套放松只作用于“challenger 是否晋级 incumbent”的比较门，不改变训练本身的 reward、数据、action、env 语义。
+  - 已经启动并且已加载旧 schedule 的 child run，可能不会吃到新门槛；但后续未启动 child run 与未来新 run 必须使用这套口径。
