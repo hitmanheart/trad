@@ -1854,19 +1854,20 @@ class SystemOverviewPage(ZBasePage):
 
         # Promotion evidence + paper lane auto actions (facts-only).
         st.subheader("🧠 经验与复盘摘要（只读事实）")
-        st.caption("说明：这里是全系统综合摘要；其中 RL 归因来自本地 `rl_attribution_last.json`，不是云端意见。若要集中看 RL，请转到导航 `RL训练总览`。")
+        st.caption(
+            "说明：这里现在只保留本地长期记忆/质量摘要与 RL 归因。云端归因正文已收口到导航 `系统工具 -> 云端归因`，避免同一结论在两页重复出现。"
+        )
         review_memory = _load_review_memory_snapshot()
         strategy_quality = _load_strategy_quality_snapshot()
-        cloud_review = _load_cloud_review_snapshot()
         rl_attribution = _load_rl_attribution_snapshot()
         cognitive = _build_cognitive_readout_summary(
             review_memory=review_memory,
             strategy_quality=strategy_quality,
-            cloud_review=cloud_review,
+            cloud_review=None,
             rl_attribution=rl_attribution,
         )
-        if not review_memory and not strategy_quality and not cloud_review and not rl_attribution:
-            st.info("暂无长期记忆/质量摘要：runtime_data/review/review_memory_last.json / strategy_quality_last.json / cloud_review_last.json / runtime_data/rl_attribution_last.json")
+        if not review_memory and not strategy_quality and not rl_attribution:
+            st.info("暂无长期记忆/质量摘要：runtime_data/review/review_memory_last.json / strategy_quality_last.json / runtime_data/rl_attribution_last.json")
         else:
             c1, c2, c3, c4 = st.columns(4)
             with c1:
@@ -1876,29 +1877,15 @@ class SystemOverviewPage(ZBasePage):
             with c3:
                 st.metric("当前首要修复点", str(cognitive.get("primary_focus_code") or "N/A"))
             with c4:
-                st.metric("云端结论等级", str(cognitive.get("cloud_guard_grade") or "N/A"))
+                st.metric("RL归因状态", str(cognitive.get("rl_attribution_status") or "N/A"))
             display_blocks = _build_cognitive_readout_display_blocks(cognitive)
             if str(display_blocks.get("lane_priority_line") or "").strip():
                 st.write(str(display_blocks.get("lane_priority_line") or ""))
             if str(display_blocks.get("primary_focus_line") or "").strip():
                 st.write(str(display_blocks.get("primary_focus_line") or ""))
-            if str(display_blocks.get("cloud_scene_line") or "").strip():
-                st.write(str(display_blocks.get("cloud_scene_line") or ""))
-            if str(display_blocks.get("cloud_scene_desc_line") or "").strip():
-                st.write(str(display_blocks.get("cloud_scene_desc_line") or ""))
-            if str(display_blocks.get("cloud_primary_cause_line") or "").strip():
-                st.write(str(display_blocks.get("cloud_primary_cause_line") or ""))
-            if str(display_blocks.get("cloud_attribution_header") or "").strip():
-                st.write(str(display_blocks.get("cloud_attribution_header") or ""))
-                for line in display_blocks.get("cloud_attribution_lines") or []:
-                    st.write(str(line))
             if str(display_blocks.get("warning_header") or "").strip():
                 st.write(str(display_blocks.get("warning_header") or ""))
                 for line in display_blocks.get("warning_lines") or []:
-                    st.write(str(line))
-            if str(display_blocks.get("cloud_recommendation_header") or "").strip():
-                st.write(str(display_blocks.get("cloud_recommendation_header") or ""))
-                for line in display_blocks.get("cloud_recommendation_lines") or []:
                     st.write(str(line))
             if str(display_blocks.get("rl_attribution_header") or "").strip():
                 st.write(str(display_blocks.get("rl_attribution_header") or ""))
@@ -1909,6 +1896,7 @@ class SystemOverviewPage(ZBasePage):
             if str(display_blocks.get("rl_attribution_next_focus_line") or "").strip():
                 st.write(str(display_blocks.get("rl_attribution_next_focus_line") or ""))
                 st.caption("更细的 RL 根因优先级与按 trader 提示，统一转到 `RL训练总览` 查看。")
+            st.info("云端归因正式正文、按场景结果和手工补触发入口，统一转到左侧导航 `系统工具 -> 云端归因`。")
             if str(display_blocks.get("source_caption") or "").strip():
                 st.caption(str(display_blocks.get("source_caption") or ""))
 

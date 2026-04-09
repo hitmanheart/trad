@@ -31,7 +31,9 @@ def test_page_factory_exposes_stock_selection_info_under_data_category() -> None
 
     assert pages["stock_selection_info"]["title"] == "选股信息"
     assert pages["stock_selection_info"]["category"] == "数据"
-    assert data_keys[:3] == ["data_management", "stock_pool_stats", "stock_selection_info"]
+    assert pages["stock_selection_quality"]["title"] == "ICIR选股质量"
+    assert pages["stock_selection_quality"]["category"] == "数据"
+    assert data_keys[:4] == ["data_management", "stock_pool_stats", "stock_selection_info", "stock_selection_quality"]
 
 
 def test_page_factory_keeps_system_overview_first_in_system_tools() -> None:
@@ -40,3 +42,11 @@ def test_page_factory_keeps_system_overview_first_in_system_tools() -> None:
     system_tool_keys = [key for key, info in pages.items() if info.get("category") == "系统工具"]
 
     assert system_tool_keys[0] == "system_overview"
+    assert system_tool_keys[-2:] == ["alert_center", "background_service"]
+
+
+def test_page_factory_renames_cloud_review_settings_to_cloud_review() -> None:
+    factory = PageFactory()
+    pages = factory.get_available_pages()
+
+    assert pages["cloud_review_settings"]["title"] == "云端归因"

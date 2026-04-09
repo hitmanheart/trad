@@ -288,6 +288,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "data_management": {"title": "数据管理", "icon": "📊", "category": "数据"},
             "stock_pool_stats": {"title": "基础股票池", "icon": "📈", "category": "数据"},
             "stock_selection_info": {"title": "选股信息", "icon": "🧾", "category": "数据"},
+            "stock_selection_quality": {"title": "ICIR选股质量", "icon": "🧪", "category": "数据"},
             # 训练 / 分析
             "rl_training_workspace": {"title": "RL训练总览", "icon": "🧠", "category": "训练"},
             "evolution_monitoring": {"title": "策略监控", "icon": "📡", "category": "训练"},
@@ -295,14 +296,13 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             # 人工介入（只提示是否有待审核的新事件/新报告）
             # 系统工具
             "system_overview": {"title": "系统概览", "icon": "🖥️", "category": "系统工具"},
-            "alert_center": {"title": "告警中心", "icon": "🔔", "category": "系统工具"},
             "manual_review": {"title": "人工审核中心", "icon": "✅", "category": "系统工具"},
-            "cloud_review_settings": {"title": "云端归因设置", "icon": "☁️", "category": "系统工具"},
+            "cloud_review_settings": {"title": "云端归因", "icon": "☁️", "category": "系统工具"},
             "production_replay": {"title": "生产对齐回放", "icon": "🎬", "category": "系统工具"},
             "tools_catalog": {"title": "工具总览", "icon": "🧰", "category": "系统工具"},
-            "background_service": {"title": "后台服务", "icon": "⚙️", "category": "系统工具"},
             "system_introspection": {"title": "系统内省", "icon": "🔍", "category": "系统工具"},
-            "stock_selection_quality": {"title": "ICIR选股质量", "icon": "🧪", "category": "系统工具"},
+            "alert_center": {"title": "告警中心", "icon": "🔔", "category": "系统工具"},
+            "background_service": {"title": "后台服务", "icon": "⚙️", "category": "系统工具"},
         }
 
     def render_navigation(self) -> None:
@@ -310,18 +310,17 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         available_pages = self.get_available_pages()
         category_page_order = {
             "交易": ["trading_plan", "trade_switches"],
-            "数据": ["data_management", "stock_pool_stats", "stock_selection_info"],
+            "数据": ["data_management", "stock_pool_stats", "stock_selection_info", "stock_selection_quality"],
             "训练": ["rl_training_workspace", "evolution_monitoring", "backtest_training"],
             "系统工具": [
                 "system_overview",
-                "alert_center",
                 "manual_review",
                 "cloud_review_settings",
                 "production_replay",
                 "tools_catalog",
-                "stock_selection_quality",
-                "background_service",
                 "system_introspection",
+                "alert_center",
+                "background_service",
             ],
         }
         with st.sidebar:

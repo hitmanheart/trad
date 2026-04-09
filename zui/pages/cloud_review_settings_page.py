@@ -369,7 +369,7 @@ def _build_scene_workbench_rows(*, runtime_root: Path, review_root: Path) -> lis
 
 class CloudReviewSettingsPage(ZBasePage):
     def __init__(self) -> None:
-        super().__init__(page_name="cloud_review_settings", title="☁️ 云端归因设置")
+        super().__init__(page_name="cloud_review_settings", title="☁️ 云端归因")
 
     def _initialize_impl(self) -> None:
         pass

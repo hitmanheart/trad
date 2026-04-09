@@ -27,6 +27,8 @@
   - UI 正式页面口径：
     - `RL训练总览`：正式 RL 主看板；只聚合 `incumbent / training_history / high_budget / offline_eval / promotion_evidence / rl_attribution / training_post_eval cloud review`，不在 UI 内重算第二套训练结论
     - `选股信息`：正式选股主链读板页；只展示 `Universe 最近事实 / 最近选股快照 / 当前 StockSelector 正式版本与 effective_config`，不再把这两块塞回 `系统概览`
+    - `ICIR选股质量`：正式选股质量证据页；现在紧跟在 `数据 -> 选股信息` 后面，专门回答“候选排序本身有没有信息含量”
+    - `云端归因`：只保留云端 provider 配置、场景工作台、手工补触发入口；正式云端结论正文不再在 `系统概览` 重复展示
     - `策略监控`：沿用页面 key `evolution_monitoring`，但正式含义已收口为“离线评估 / 纸面反馈 / 监控事实只读页面”；页面只读 `evolution_monitor` 与相关 SSOT，不再展示演示能力
     - `新闻/政策训练`：当前未接入真实训练后端，已退出正式导航；历史页面文件仅作研究/追溯材料，不得当作正式入口
     - `数据管理`：只保留真实目录快照与正式入口提示；导入 / 导出 / 批量操作 / 未接入刷新按钮不再作为正式 UI 能力展示
