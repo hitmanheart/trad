@@ -55,11 +55,39 @@ share/
 - **用途**：定义跨模块共享的抽象接口
 - **内容**：核心接口、服务接口、工厂接口、管理器接口
 - **原则**：只定义抽象，不提供实现
+- **当前正式治理口径（2026-04-10）**：
+  - `share/interfaces/__init__.py` 当前仍是正式聚合入口之一。
+  - 大部分接口仍有正式消费者，当前不做粗暴删减。
+  - 当前已从聚合入口收口、不得回流的零正式消费者导出：
+    - `ILogger`
+    - `IServiceContainer`（已物理删除 `share/interfaces/i_service_container.py`）
+    - `IServiceFactoryAdapter`（已从 `share/interfaces/i_service_factory.py` 物理删除）
+    - `IUnifiedServiceRegistry`（share 侧旧定义已物理删除；正式运行态注册表只保留 `zservices/interfaces/i_unified_service_registry.py`）
+    - `ValidationLevel`
+  - 人话：这些名字现在要么只保留底层兼容文件、要么已经物理退役；总之都不再鼓励新人从 `share.interfaces` 一把抓进来，避免把历史兼容壳误当正式标准。
+  - 新增接口前必须先检索仓内是否已有同语义接口，禁止再造平行接口文件。
+  - 若已有单一正式接口源（如 `i_gap_analysis_service.py`、`i_ui_component.py`、`i_model_evaluator.py`），后续必须继续复用，不得在别处再建第二套共享接口真值源。
 
 ### types/ - 基础类型和枚举
 - **用途**：定义系统中的基础数据类型
 - **内容**：枚举类型、数据结构、类型别名、泛型定义
 - **原则**：类型安全、不可变性优先
+- **当前正式治理口径（2026-04-10）**：
+  - `share/types/__init__.py` 是统一导入入口，但只应暴露当前正式常用类型。
+  - 正式推荐入口：
+    - 通用常用类型：`share.types`
+    - UI 类型：`share/types/ui_types.py`
+    - 数据类型：`share/types/business/data_types.py`
+    - 系统服务类型：`share/types/system/service_types.py`
+    - 验证结果：`share/types/validation_types.py`
+  - 当前兼容保留但不建议扩张：
+    - `share/types/system_types.py`
+  - 当前收口后的高层业务枚举入口：
+    - `share/types/business_types.py`：只保留 `StrategyStatus / StrategyType / TraderType`
+  - 人话：`business_types.py` 现在已经瘦成正式高层枚举入口；`system_types.py` 仍属于兼容壳。以后新增共享类型，不要继续往兼容壳里堆，应该放到语义更明确的正式子模块里。
+  - 本轮已收口：
+    - `share.types` 顶层不再暴露 `DataContract / EntityContract / FieldContract`
+    - 这些 contract 类型仍保留在 `share/types/contracts/`，但不再是顶层正式推荐入口
 
 ### constants/ - 系统常量
 - **用途**：定义跨模块共享的常量
@@ -80,6 +108,14 @@ share/
 - **用途**：定义跨模块的数据契约
 - **内容**：数据契约、服务契约、事件契约、配置契约
 - **原则**：契约优先、版本管理
+- **当前正式治理口径（2026-04-10）**：
+  - `share/contracts/` 当前只保留正式共享契约；测试专用契约、历史重构草稿、重复类型定义已从正式目录退役。
+  - 当前没有业务子目录；唯一 `__pycache__/` 是运行缓存，不属于正式源码。
+  - RL 评估正式入口：`share/contracts/evaluation_contracts.py`
+  - UI 类型正式入口：`share/types/ui_types.py`
+  - GapAnalysis 正式接口入口：`share/interfaces/i_gap_analysis_service.py`
+  - GapAnalysis 正式类型入口：`zservices/data/gap_analysis/types.py`
+  - 若未来要给共享层加新契约，必须先更新 `README.md` 与 `docs/architecture/PROJECT_CONTRACTS.md` 的正式口径，再写代码。
 
 ### （已退役）di/
 - **说明**：历史上曾存在 `share/di`（全局注册表/兼容层），现已退役并删除，以避免形成第二套 DI 真值源（脑裂风险）。
@@ -119,6 +155,23 @@ share/
 3. **接口抽象**：通过抽象接口解耦具体依赖
 
 ## 使用指南
+
+### 当前四层接口速记（给新人 / 新 AI）
+
+- `share.interfaces`
+  - 用途：跨层共享抽象接口正式入口
+  - 当前纪律：优先复用已有 `i_*.py`；不要把已退役的顶层导出再挂回 `__init__.py`
+- `zservices.interfaces`
+  - 用途：服务层当前仍在使用的最小接口面
+  - 当前口径：只保留运行态服务注册表接口 + 数据验证最小接口
+- `zinfra.interfaces`
+  - 用途：基础设施层当前正式底层接口
+  - 当前口径：目录、下载、完整性、数据管理、数据操作为正式接口；`i_cache_manager.py` 只是兼容 shim
+- `zcore.interfaces`
+  - 用途：核心层少量历史兼容接口入口
+  - 当前口径：策略接口仍保留；`i_indicator_calculator.py` 只是转发到 `zcore.kernel.interfaces.indicator_calculator` 的 shim
+- 人话：
+  - 以后要找“正式接口从哪里接”，先看 `docs/architecture/PROJECT_CONTRACTS.md` 的 `0.2 ~ 0.5`，再看这份速记；不要凭目录名猜标准。
 
 ### 添加新的共享组件
 

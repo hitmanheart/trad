@@ -1117,7 +1117,97 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
                     }
                 )
 
+    def _sorted_horizon_keys(raw_keys: list[str]) -> list[str]:
+        def _sort_key(text: str) -> tuple[int, str]:
+            digits = "".join(ch for ch in str(text or "") if ch.isdigit())
+            return (int(digits or 0), str(text or ""))
+
+        deduped = []
+        seen: set[str] = set()
+        for item in list(raw_keys or []):
+            text = str(item or "").strip()
+            if not text or text in seen:
+                continue
+            seen.add(text)
+            deduped.append(text)
+        return sorted(deduped, key=_sort_key)
+
+    def _build_source_human_summary(
+        *,
+        source: str,
+        execution_mode: str,
+        feature_group_supported: bool,
+        missing_horizons: list[str],
+    ) -> dict[str, Any]:
+        source_text = str(source or "").strip()
+        execution_text = str(execution_mode or "").strip()
+        if source_text == "candidate_history_live_scores":
+            return {
+                "source_label": "live 候选历史",
+                "primary_question": "最近线上候选排序有没有信息含量",
+                "usage_hint": "先看这份，适合判断最近真实候选池是不是越来越会选股。",
+                "feature_group_hint": (
+                    "这类来源通常只有分数和未来收益，没有完整特征矩阵，所以一般不支持特征组 IC。"
+                    if not feature_group_supported
+                    else "这类来源当前已带到特征组 IC。"
+                ),
+                "horizon_hint": (
+                    "latest 如果暂时缺少 "
+                    + " / ".join(missing_horizons)
+                    + "，通常表示未来收益窗口还没走满、sample_days 不够，不表示这些 horizon 被废弃。"
+                    if missing_horizons
+                    else "当前 canonical horizon 都已有样本。"
+                ),
+                "execution_mode_label": execution_text,
+            }
+        if source_text in {"training_manifest_full_features", "ssot_cross_section_ranker_groups"}:
+            return {
+                "source_label": "training_manifest 全特征重建",
+                "primary_question": "训练域全特征里哪组特征更有解释力",
+                "usage_hint": "这类来源更适合看 feature_group_ic、训练域解释和历史研究，不等于线上最近候选质量。",
+                "feature_group_hint": (
+                    "这类来源通常带完整特征矩阵，更适合看特征组 IC。"
+                    if feature_group_supported
+                    else "这次来源虽然来自训练域，但当前仍没拿到可用的特征组 IC。"
+                ),
+                "horizon_hint": (
+                    "如果缺少 "
+                    + " / ".join(missing_horizons)
+                    + "，先看该 horizon 的 sample_days，不要直接怀疑主链失效。"
+                    if missing_horizons
+                    else "当前 canonical horizon 都已有样本。"
+                ),
+                "execution_mode_label": execution_text,
+            }
+        return {
+            "source_label": source_text or "unknown",
+            "primary_question": "这份快照在回答哪类问题，需要结合 source 再判断",
+            "usage_hint": "先看 source / execution_mode，再决定它更接近线上候选质量还是训练域解释。",
+            "feature_group_hint": "特征组 IC 是否可用，要结合本次快照内容判断。",
+            "horizon_hint": (
+                "若缺少 " + " / ".join(missing_horizons) + "，先看 sample_days 是否不足。"
+                if missing_horizons
+                else "当前 canonical horizon 都已有样本。"
+            ),
+            "execution_mode_label": execution_text,
+        }
+
     feature_set_lifecycle = get_stock_selection_feature_set_lifecycle(payload.get("feature_set_version"))
+    canonical_horizon_keys = _sorted_horizon_keys(
+        [f"{int(x)}d" for x in list(payload.get("canonical_horizons_days") or []) if str(x).strip()]
+    )
+    available_horizon_keys = _sorted_horizon_keys(
+        [str(row.get("horizon") or "") for row in horizon_rows if int(row.get("sample_days") or 0) > 0]
+    )
+    missing_horizon_keys = [key for key in canonical_horizon_keys if key not in set(available_horizon_keys)]
+    metadata = dict(payload.get("metadata") or {})
+    feature_group_supported = not bool(str(metadata.get("feature_group_ic_unavailable_reason") or "").strip())
+    source_human_summary = _build_source_human_summary(
+        source=str(payload.get("source") or ""),
+        execution_mode=str(payload.get("execution_mode") or ""),
+        feature_group_supported=feature_group_supported,
+        missing_horizons=missing_horizon_keys,
+    )
     return {
         "status": "ready",
         "path": str(path.as_posix()),
@@ -1149,9 +1239,88 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         "training_profile_id": str(payload.get("training_profile_id") or ""),
         "execution_mode": str(payload.get("execution_mode") or ""),
         "source": str(payload.get("source") or ""),
+        "canonical_horizons": canonical_horizon_keys,
+        "available_horizons": available_horizon_keys,
+        "missing_horizons": missing_horizon_keys,
+        "source_human_summary": source_human_summary,
         "traders": trader_rows,
         "horizons": horizon_rows,
         "feature_groups": feature_group_rows,
-        "metadata": dict(payload.get("metadata") or {}),
+        "metadata": metadata,
+        "raw": payload,
+    }
+
+
+def build_profit_path_diagnostics_view_model(*, scene_type: str = "official_offline_eval_latest") -> dict[str, Any]:
+    selected_scene = str(scene_type or "official_offline_eval_latest").strip() or "official_offline_eval_latest"
+    scene_path = _resolve_project_file(
+        f"runtime_data/profit_path_diagnostics_scene_last/{selected_scene}.json"
+    )
+    compat_path = _resolve_project_file("runtime_data/profit_path_diagnostics_last.json")
+    path = (
+        scene_path
+        if scene_path.exists()
+        else compat_path
+        if selected_scene == "official_offline_eval_latest"
+        else scene_path
+    )
+    history_dir = _resolve_project_file("runtime_data/profit_path_diagnostics_history")
+    payload = _read_json_file(path)
+    history_rows: list[dict[str, Any]] = []
+    if history_dir.exists() and history_dir.is_dir():
+        for item in sorted(history_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:5]:
+            row = _read_json_file(item)
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("scene_type") or "") != selected_scene:
+                continue
+            summary = row.get("summary") if isinstance(row.get("summary"), dict) else {}
+            history_rows.append(
+                {
+                    "generated_at": str(row.get("generated_at") or ""),
+                    "scene_type": str(row.get("scene_type") or ""),
+                    "window_end": str(row.get("window_end") or ""),
+                    "status": str(row.get("status") or ""),
+                    "headline": str(summary.get("headline") or ""),
+                    "path": str(item.as_posix()),
+                }
+            )
+    if not isinstance(payload, dict):
+        return {
+            "status": "missing",
+            "path": str(path.as_posix()),
+            "scene_path": str(scene_path.as_posix()),
+            "compat_path": str(compat_path.as_posix()),
+            "history_dir": str(history_dir.as_posix()),
+            "selected_scene_type": selected_scene,
+            "history_rows": history_rows,
+            "team_value_add": {},
+            "trader_style_authenticity": {},
+            "buy_path_dilution": {},
+            "seat_capacity_pressure": {},
+            "behavior_quality_watch": {},
+        }
+    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    return {
+        "status": str(payload.get("status") or "ready"),
+        "path": str(path.as_posix()),
+        "scene_path": str(scene_path.as_posix()),
+        "compat_path": str(compat_path.as_posix()),
+        "history_dir": str(history_dir.as_posix()),
+        "selected_scene_type": selected_scene,
+        "generated_at": str(payload.get("generated_at") or ""),
+        "scene_type": str(payload.get("scene_type") or ""),
+        "scene_id": str(payload.get("scene_id") or ""),
+        "as_of_date": str(payload.get("as_of_date") or ""),
+        "window_end": str(payload.get("window_end") or ""),
+        "summary": dict(payload.get("summary") or {}),
+        "history_rows": history_rows,
+        "team_value_add": dict(results.get("team_value_add") or {}),
+        "trader_style_authenticity": dict(results.get("trader_style_authenticity") or {}),
+        "buy_path_dilution": dict(results.get("buy_path_dilution") or {}),
+        "seat_capacity_pressure": dict(results.get("seat_capacity_pressure") or {}),
+        "behavior_quality_watch": dict(results.get("behavior_quality_watch") or {}),
+        "missing_inputs": list(((payload.get("diagnostics") or {}).get("missing_inputs")) or []),
+        "source_refs": dict(payload.get("source_refs") or {}),
         "raw": payload,
     }

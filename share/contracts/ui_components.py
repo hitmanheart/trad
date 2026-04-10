@@ -4,48 +4,9 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass
-from enum import Enum
 from typing import Any
 
-
-class ComponentStatus(Enum):
-    """组件状态枚举"""
-
-    ACTIVE = "active"
-    INACTIVE = "inactive"
-    ERROR = "error"
-
-
-@dataclass
-class ComponentMetadata:
-    """组件元数据"""
-
-    name: str
-    display_name: str
-    description: str
-    version: str = "1.0.0"
-    dependencies: list[str] | None = None
-
-    def __post_init__(self):
-        if self.dependencies is None:
-            self.dependencies = []
-
-
-@dataclass
-class RenderContext:
-    """渲染上下文"""
-
-    page_name: str
-    tab_name: str | None = None
-    user_permissions: list[str] | None = None
-    session_data: dict[str, Any] | None = None
-
-    def __post_init__(self):
-        if self.user_permissions is None:
-            self.user_permissions = []
-        if self.session_data is None:
-            self.session_data = {}
+from share.types.ui_types import ComponentMetadata, ComponentStatus, RenderContext
 
 
 class SubPageComponent(ABC):

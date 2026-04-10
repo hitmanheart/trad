@@ -180,6 +180,19 @@ def render_stock_selection_quality_page() -> None:
     page.render()
 
 
+def render_profit_path_diagnostics_page() -> None:
+    """渲染赚钱诊断页面"""
+    from zui.pages.profit_path_diagnostics_page import ProfitPathDiagnosticsPage
+
+    cache_key = "page_instance_profit_path_diagnostics"
+    if cache_key not in st.session_state:
+        logger.info("初始化 赚钱诊断 页面实例")
+        st.session_state[cache_key] = ProfitPathDiagnosticsPage()
+
+    page = st.session_state[cache_key]
+    page.render()
+
+
 def render_trading_plan() -> None:
     """渲染交易计划页面"""
     from zui.pages.trading_plan_page import TradingPlanPage

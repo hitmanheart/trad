@@ -865,6 +865,29 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
 
         out["duration_seconds"] = round(float(time.monotonic() - started_monotonic), 3)
         _write_report_artifacts(report=out, request=request)
+        if request.write_reports:
+            try:
+                from zservices.preflight.profit_path_diagnostics_service import (
+                    generate_profit_path_diagnostics,
+                )
+
+                profit_diag = generate_profit_path_diagnostics(
+                    scene_type="production_aligned_replay",
+                    scene_path=OUT_LAST,
+                    write=True,
+                )
+                out["results"]["profit_path_diagnostics"] = {
+                    "status": str(profit_diag.get("status") or "ok"),
+                    "scene_last_path": str(
+                        ((profit_diag.get("artifacts") or {}).get("scene_last_path")) or ""
+                    ),
+                }
+            except Exception as exc:
+                out["results"]["profit_path_diagnostics"] = {
+                    "status": "error",
+                    "error": str(exc),
+                }
+            _write_report_artifacts(report=out, request=request)
         return out
     except Exception as exc:
         out["status"] = "error"

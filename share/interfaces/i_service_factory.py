@@ -285,60 +285,6 @@ class IUnifiedServiceFactory(Protocol):
         ...
 
 
-class IServiceFactoryAdapter(ABC):
-    """服务工厂适配器抽象接口
-
-    用于适配不同的服务工厂实现，解决循环依赖。
-    注意：此接口将被废弃，推荐使用IUnifiedServiceFactory。
-    """
-
-    @abstractmethod
-    def create_service(self, service_type: str, **kwargs) -> Any | None:
-        """创建服务实例（通用方法）
-
-        Args:
-            service_type: 服务类型标识
-            **kwargs: 创建参数
-
-        Returns:
-            服务实例或None
-
-        """
-
-    @abstractmethod
-    def create_data_downloader(self, **kwargs) -> Any | None:
-        """创建数据下载器
-
-        Args:
-            **kwargs: 创建参数
-
-        Returns:
-            数据下载器实例或None
-
-        """
-
-    @abstractmethod
-    def create_gap_analysis_service(self, **kwargs) -> Any | None:
-        """创建缺口分析服务
-
-        Args:
-            **kwargs: 创建参数
-
-        Returns:
-            缺口分析服务实例或None
-
-        """
-
-    @abstractmethod
-    def get_data_catalog_service(self) -> Any | None:
-        """获取数据目录服务
-
-        Returns:
-            数据目录服务实例或None
-
-        """
-
-
 # I/O 对齐矩阵
 class ServiceFactoryContract:
     """服务工厂契约定义

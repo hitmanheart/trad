@@ -259,4 +259,4 @@ def test_main_sets_browser_title_to_quant_self_evolving(monkeypatch) -> None:
 
     web_ui.main()
 
-    assert recorded["page_title"] == "quant自进化炒股"
+    assert recorded["page_title"] == "自进化交易决策系统"

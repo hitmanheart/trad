@@ -17,6 +17,193 @@
 
 ---
 
+0.1 `share/contracts` 当前正式治理口径（2026-04-10，强约束）
+
+- 我们想做什么
+  - 把 `share/contracts` 收敛成“真正被正式主链消费的共享契约层”，避免新人或 AI 从历史草稿、测试专用契约、重复类型定义里误接第二套标准。
+- 为什么要做
+  - 对炒股赚钱来说，共享契约一旦脑裂，会直接让训练、回放、计划生成、UI 读板各自吃不同字段口径，最后把同一份交易事实解释成两套结果，影响你判断哪条链路真的在赚钱。
+- 做完如何判断有没有用
+  - `share/contracts/` 只剩正式共享文件；`RL 评估 / UI 类型 / GapAnalysis` 都只有单一正式入口；旧契约删除后，Docker 定向测试继续通过。
+
+- 当前正式事实
+  - `share/contracts/` 当前正式只保留 `21` 个根层 `.py` 文件。
+  - 当前没有业务子目录；唯一子目录 `__pycache__/` 只是运行缓存，不属于正式源码，也不应入 Git。
+  - 正式共享契约文件清单以目录现状为准；若未来增删文件，必须先更新 `README.md` / 本文件，再改代码。
+
+- 当前单一正式入口
+  - RL 评估契约：`share/contracts/evaluation_contracts.py`
+    - `EvaluationConfig / EvaluationResult / RLEvaluationConfig / EnhancedIndividualConfig`
+  - UI 正式类型：
+    - `share/types/ui_types.py`：`ComponentStatus / ComponentMetadata / RenderContext`
+    - `share/contracts/ui_components.py`：`SubPageComponent / ExtendedPageFactory`
+  - GapAnalysis：
+    - 接口：`share/interfaces/i_gap_analysis_service.py`
+    - 类型：`zservices/data/gap_analysis/types.py`
+
+- 已退役文件（强约束：不得恢复为正式入口）
+  - `share/contracts/coverage_analysis_contract.py`
+  - `share/contracts/coverage_analysis_config.py`
+  - `share/contracts/data_operation_service_contract.py`
+  - `share/contracts/data_persistence_contract.py`
+  - `share/contracts/data_management_components_contract.py`
+  - `share/contracts/progress_renderer_contract.py`
+  - `share/contracts/refactor_contracts.py`
+  - `share/contracts/rl_evaluation_contracts.py`
+  - `zservices/interfaces/i_gap_analysis_service.py`
+
+- 变更纪律（强约束）
+  - 新增共享契约前，必须先做仓内检索，确认是“复用 / 扩展 / 替换”，禁止未调研直接新建。
+  - 禁止为了单个测试、单个页面、单次迁移临时再造一份 `share/contracts/*` 契约文件。
+  - 若只是类型复用，优先并入现有正式文件；若只是历史 patch 路径兼容，只允许做极薄 shim（人话：只转发名字，不加新逻辑），并写明移除窗口。
+
+0.2 `share/interfaces` 与 `share/types` 当前正式口径（2026-04-10，强约束）
+
+- 我们想做什么
+  - 把共享接口层和共享类型层的“正式入口 / 兼容保留 / 不建议新增方式”说清楚，避免后续开发继续把兼容层误当正式标准。
+- 为什么要做
+  - 对炒股赚钱来说，接口和类型一旦脑裂，训练、回放、交易计划、治理服务就可能吃到不同字段定义，最后同一条交易事实会被解释成两套结论，浪费调优时间。
+- 做完如何判断有没有用
+  - 新人或 AI 只看本文件与 `share/README-share-layer.md`，就能知道应该从哪里导入、哪些只是兼容保留、哪些位置不应该再扩张。
+
+- `share/interfaces` 当前正式口径
+  - `share/interfaces/` 当前以“接口聚合层”方式存在；`__init__.py` 仍是正式对外入口之一。
+  - 现阶段不做大删文件，因为大部分接口仍有正式消费者。
+  - 当前已从聚合入口收口、不得回流的零正式消费者导出：
+    - `ILogger`
+    - `IServiceContainer`（已物理删除 `share/interfaces/i_service_container.py`）
+    - `IServiceFactoryAdapter`（已从 `share/interfaces/i_service_factory.py` 物理删除）
+    - `IUnifiedServiceRegistry`（share 侧旧定义已物理删除；正式运行态注册表只保留 `zservices/interfaces/i_unified_service_registry.py`）
+    - `ValidationLevel`
+  - 人话：
+    - 这些名字现在要么只保留底层兼容文件、要么已经物理退役；总之都不再属于 `share.interfaces` 顶层正式推荐入口。以后如果真要用，应该先确认是不是还值得保留，而不是默认从聚合入口直接拿。
+  - 正式推荐：
+    - 业务/服务实现若只需要消费接口，优先从 `share.interfaces` 或对应 `share/interfaces/i_*.py` 导入。
+    - 涉及关键单一接口源时，优先看接口文件本体，而不是猜测历史 shim。
+  - 当前单一正式示例：
+    - GapAnalysis 接口：`share/interfaces/i_gap_analysis_service.py`
+    - UI 组件接口：`share/interfaces/i_ui_component.py`
+    - ModelEvaluator 接口：`share/interfaces/i_model_evaluator.py`
+  - 禁止事项：
+    - 禁止为了单个实现、单个测试、单次迁移，在 `share/interfaces/` 再造一份平行接口定义。
+    - 禁止把 `zservices/interfaces/*`、`zcore/interfaces/*` 里的历史接口直接包装成第二套共享真值源。
+  - 当前统一服务注册表特别说明：
+    - `share/interfaces/i_unified_service_registry.py` 这套旧的 DI/Factory 风格接口已退役删除。
+    - 当前正式运行态服务注册表接口只保留：`zservices/interfaces/i_unified_service_registry.py`
+    - 人话：以后看到“统一服务注册表”，默认指 zservices 这套运行态注册表，不要再去 share 里找第二套。
+
+- `share/types` 当前正式口径
+  - `share/types/__init__.py` 仍是“统一类型导入入口”，但只应暴露当前正式主链常用类型。
+  - 当前正式推荐：
+    - 通用常用类型：`share.types`
+    - UI 类型：`share/types/ui_types.py`
+    - 数据类型：`share/types/business/data_types.py`
+    - 系统服务类型：`share/types/system/service_types.py`
+    - 验证结果类型：`share/types/validation_types.py`
+  - 当前兼容保留但不建议继续扩张：
+    - `share/types/system_types.py`
+  - 当前收口后的高层业务枚举入口：
+    - `share/types/business_types.py`：只保留 `StrategyStatus / StrategyType / TraderType`
+  - 人话：
+    - `business_types.py` 现在已经瘦成“仍在正式业务里直接使用的少量高层枚举”，不是历史大杂烩了；`system_types.py` 仍更像兼容壳，不是以后新增类型的首选位置。
+
+- 本轮已收口事实
+  - `share.types` 顶层已不再暴露以下几类几乎无正式消费者的 contract 类型：
+    - `DataContract`
+    - `EntityContract`
+    - `FieldContract`
+  - 这些类型文件当前保留在 `share/types/contracts/`，但不再作为顶层正式推荐入口。
+
+- 后续新增纪律（强约束）
+  - 新增共享类型前，先判断它属于：
+    - 业务类型：放 `share/types/business/*`
+    - 系统服务类型：放 `share/types/system/*`
+    - UI 类型：放 `share/types/ui_types.py`
+    - 验证结果：放 `share/types/validation_types.py`
+  - 禁止为了省事，把新类型继续堆到 `business_types.py` 或 `system_types.py` 这种兼容壳里。
+  - 若某类型只被单个模块局部使用，优先留在该模块，不要硬提到共享层。
+
+0.3 `zservices/interfaces` 当前正式口径（2026-04-10，强约束）
+
+- 我们想做什么
+  - 把 `zservices/interfaces` 收敛成“服务层当前真的还在消费的最小接口面”，避免历史数据编排壳继续冒充正式标准。
+- 为什么要做
+  - 对炒股赚钱来说，服务层接口一旦脑裂，数据验证、后台治理、回放辅助链路就容易出现“以为有统一编排入口，实际没人用”的误判，浪费排障和迭代时间。
+- 做完如何判断有没有用
+  - `zservices/interfaces/` 只保留当前正式仍在消费的接口文件；零正式消费者文件退役后，Docker 相关测试继续通过。
+
+- 当前正式保留
+  - `zservices/interfaces/i_unified_service_registry.py`
+    - 这是当前正式运行态统一服务注册表接口
+  - `zservices/interfaces/i_data_orchestrator.py`
+    - 当前只保留最小正式契约：`IDataService / IDataValidationService`
+
+- 已退役且不得恢复为正式入口
+  - `zservices/interfaces/i_data_operation_service.py`
+  - `zservices/interfaces/i_data_orchestration_service.py`
+  - `zservices/interfaces/i_data_service_coordinator.py`
+  - `zservices/interfaces/i_data_service_registry.py`
+  - `zservices/interfaces/i_service_adapter.py`
+  - `zservices/interfaces/i_data_orchestrator.py` 中的：
+    - `IDataDownloadService`
+    - `IDataGapAnalysisService`
+    - `IDataCoverageService`
+    - `IDataOrchestrator`
+
+- 人话
+  - 现在 `zservices/interfaces` 不再承诺“有一整套正式数据编排接口家族”；正式还活着的，只有运行态服务注册表接口，以及数据验证服务最小接口。
+
+0.4 `zinfra/interfaces` 当前正式口径（2026-04-10，强约束）
+
+- 我们想做什么
+  - 把 `zinfra/interfaces` 收敛成“基础设施层当前正式还在消费的最小接口面”，避免历史 shim 与无人使用的旧接口继续误导开发。
+- 为什么要做
+  - 对炒股赚钱来说，底层接口如果长期保留多套空壳，新人或 AI 很容易接错数据下载、数据管理、完整性校验这些底层能力入口，最终把训练、回放、计划生成的基础数据链搞乱。
+- 做完如何判断有没有用
+  - `zinfra/interfaces/` 只保留正式仍在消费的文件；零正式消费者文件退役后，Docker 相关测试继续通过。
+
+- 当前正式保留
+  - `zinfra/interfaces/i_cache_manager.py`
+    - 迁移 shim：历史导入面仍保留，但 SSOT（单一真实来源，人话：真正标准入口）已是 `share.interfaces.i_cache_manager`
+  - `zinfra/interfaces/data_catalog_service.py`
+  - `zinfra/interfaces/i_data_download_service.py`
+  - `zinfra/interfaces/i_data_integrity_service.py`
+  - `zinfra/interfaces/i_data_manager.py`
+  - `zinfra/interfaces/i_data_operation_service.py`
+
+- 已退役且不得恢复为正式入口
+  - `zinfra/interfaces/i_data_validation_framework.py`
+  - `zinfra/interfaces/i_news_data_service.py`
+  - `zinfra/interfaces/i_validation_service_provider.py`
+
+- 人话
+  - 现在 `zinfra/interfaces` 里只有 `i_cache_manager.py` 还作为历史导入兼容壳保留；新闻服务、验证提供者、数据验证框架这些旧入口都不再属于正式标准。正式底层接口主要围绕缓存 shim、目录、下载、完整性、数据管理、数据操作这 6 类。
+
+0.5 `zcore/interfaces` 当前正式口径（2026-04-10，强约束）
+
+- 我们想做什么
+  - 把 `zcore/interfaces` 收敛成“核心层当前正式还在消费的最小接口面”，避免历史命令总线、依赖容器、新闻服务、统一下载器空壳继续误导开发。
+- 为什么要做
+  - 对炒股赚钱来说，核心层接口如果长期留着无人使用的旧标准，新人或 AI 会误以为核心策略/规则/下载抽象还有第二套入口，后面容易把训练、回放、策略评估的核心口径搞乱。
+- 做完如何判断有没有用
+  - `zcore/interfaces/` 只保留正式仍在消费的文件；零正式消费者文件退役后，Docker 相关测试继续通过。
+
+- 当前正式保留
+  - `zcore/interfaces/i_indicator_calculator.py`
+    - 当前作为迁移 shim 保留；正式指标 canonical 为 `zcore.kernel.interfaces.indicator_calculator`
+  - `zcore/interfaces/i_strategy_service.py`
+
+- 已退役且不得恢复为正式入口
+  - `zcore/interfaces/i_command_bus.py`
+  - `zcore/interfaces/i_dependency_container.py`
+  - `zcore/interfaces/i_news_data_service.py`
+  - `zcore/interfaces/i_unified_data_downloader.py`
+
+- 人话
+  - 现在 `zcore/interfaces` 不再承诺“命令总线 / 依赖容器 / 新闻服务 / 统一下载器”这些历史空壳还属于正式核心标准；当前保留下来的主要是策略接口，以及一个给旧测试/旧导入继续用的指标 shim。真正的指标标准入口已经收口到 `zcore.kernel.interfaces`。
+
+---
+
 0. 目录边界：`trad-old-backup/`（旧设计参考，强约束）
 
 - `trad-old-backup/` 是本项目的早期备份，仅用于“旧设计参考”；它不属于当前项目的有效目录边界。
@@ -478,6 +665,25 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 长期记忆看哪几份
       - 每个问题卡片应按什么顺序阅读，以及为什么先看这层再看下一层
     - 不重算任何指标，不新增第二套评估事实
+  - 若只是想统一查看“谁在赚钱、谁在吃利润、team 是否真的增益、仓位/执行哪层在稀释 trader 意图”，推荐统一入口：`tools/diagnostics/build_profit_path_diagnostics.py`
+    - 默认读取正式 `runtime_data/*` 与 `reports/trader_plans/*`
+    - 默认写入 `runtime_data/profit_path_diagnostics_last.json`
+    - 场景 latest 固定写入：
+      - `runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json`
+      - `runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json`
+      - `runtime_data/profit_path_diagnostics_scene_last/team_gate_long_window_compare.json`
+    - 固定回答 5 类只读问题：
+      - `team_value_add`：`default/team` 相对 `best_single_trader / equal_weight / equal_weight_committee(研究占位)` 的赚钱差异
+      - `trader_style_authenticity`：4 个 trader 是否真的跑出行为差异
+      - `buy_path_dilution`：`trader_intended_target_position -> final_target_position -> desired_delta_position -> scheduled_target_today`
+      - `seat_capacity_pressure`：seat 是否被旧持仓与拥挤约束挤占
+      - `behavior_quality_watch`：当前只是只读提醒，不得反向改正式 gate
+    - 强约束：
+      - 兼容 latest `runtime_data/profit_path_diagnostics_last.json` 只作为旧入口保留；正式 UI / 工具优先按场景 latest 读取
+      - `equal_weight_committee` 若没有研究对照器，只能显式写 `missing_research_comparator`
+      - 若没有真实执行事实，`execution_gap` 只能显式写 `missing_execution_fact`
+      - 不得新造近义字段替代 `trader_intended_target_position / final_target_position / desired_delta_position / scheduled_target_today`
+      - 不重算正式收益事实，不自动放行、不自动拦截
   - 若只是想给新人 / 新 AI 一份固定资产目录索引，推荐统一入口：`tools/diagnostics/build_cognitive_asset_manifest.py`
     - 默认读取正式 `runtime_data/*`
     - 默认写入 `runtime_data/test/review/cognitive_asset_manifest_last.json`

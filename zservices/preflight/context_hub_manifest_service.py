@@ -242,6 +242,17 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "upstream_ssot": ["rl_attribution", "trading_plan_offline_eval", "promotion_evidence", "stock_selection_quality"],
     },
     {
+        "key": "profit_path_diagnostics",
+        "topic": "training",
+        "snapshot_path": Path("profit_path_diagnostics_last.json"),
+        "history_dir": Path("profit_path_diagnostics_history"),
+        "required": False,
+        "priority": 26,
+        "summary": "赚钱链条诊断；帮助判断 team 是否真增益、哪一层在吃利润、seat 是否挤占 trader 机会。",
+        "tags": ["training", "money", "diagnostics", "research"],
+        "upstream_ssot": ["profit_path_diagnostics", "trading_plan_offline_eval", "promotion_evidence"],
+    },
+    {
         "key": "stock_selection_quality_weekly_rollup",
         "topic": "training",
         "snapshot_path": Path("stock_selection_quality_weekly_rollup_last.json"),
@@ -605,6 +616,11 @@ _RECOMMENDED_COMMANDS: tuple[dict[str, str], ...] = (
         "name": "build_rl_attribution",
         "purpose": "生成 RL 归因只读摘要。",
         "command": 'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_attribution.py"',
+    },
+    {
+        "name": "build_profit_path_diagnostics",
+        "purpose": "生成赚钱链条诊断只读快照。",
+        "command": 'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_profit_path_diagnostics.py"',
     },
 )
 

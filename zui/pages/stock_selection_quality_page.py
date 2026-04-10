@@ -55,6 +55,29 @@ class StockSelectionQualityPage(ZBasePage):
         st.write(f"- **标签版本**：`{str(view.get('label_family_version') or '')}`")
         st.write(f"- **快照来源**：`{str(view.get('source') or '')}`")
         st.write(f"- **执行方式**：`{str(view.get('execution_mode') or '')}`")
+        source_human_summary = dict(view.get("source_human_summary") or {})
+        canonical_horizons = list(view.get("canonical_horizons") or [])
+        available_horizons = list(view.get("available_horizons") or [])
+        missing_horizons = list(view.get("missing_horizons") or [])
+        if source_human_summary:
+            st.info(
+                "这份快照怎么读："
+                f"\n- 来源类型：`{str(source_human_summary.get('source_label') or '')}`"
+                f"\n- 它主要回答：{str(source_human_summary.get('primary_question') or '')}"
+                f"\n- 使用建议：{str(source_human_summary.get('usage_hint') or '')}"
+                f"\n- 特征组说明：{str(source_human_summary.get('feature_group_hint') or '')}"
+                f"\n- Horizon 边界：{str(source_human_summary.get('horizon_hint') or '')}"
+            )
+        if canonical_horizons:
+            st.write(f"- **正式 horizon**：`{', '.join(str(x) for x in canonical_horizons)}`")
+        if available_horizons:
+            st.write(f"- **本次实际有样本的 horizon**：`{', '.join(str(x) for x in available_horizons)}`")
+        if missing_horizons:
+            st.warning(
+                "本次 latest 暂缺部分 horizon："
+                f"`{', '.join(str(x) for x in missing_horizons)}`。"
+                "人话：通常是未来收益窗口还没走满、sample_days 不够，不表示这些 horizon 已下线。"
+            )
 
         traders = list(view.get("traders") or [])
         horizons = list(view.get("horizons") or [])

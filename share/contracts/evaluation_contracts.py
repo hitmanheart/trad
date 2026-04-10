@@ -296,3 +296,116 @@ class EvaluationResponse:
 # I/O 对齐矩阵类型定义
 EvaluationInput = EvaluationRequest | dict[str, Any]
 EvaluationOutput = EvaluationResponse | dict[str, Any]
+
+
+@dataclass
+class RLEvaluationConfig(EvaluationConfig):
+    """RL 评估专用配置。"""
+
+    n_eval_episodes: int = 10
+    deterministic: bool = True
+    render: bool = False
+    callback: Any = None
+    reward_threshold: float | None = None
+    return_episode_rewards: bool = True
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.n_eval_episodes <= 0:
+            raise ValueError(f"评估轮数必须大于0，当前值: {self.n_eval_episodes}")
+
+
+@dataclass
+class EnhancedIndividualConfig:
+    """增强版个体配置契约。"""
+
+    model_type: str = "PPO"
+    learning_rate: float = 3e-4
+    batch_size: int = 64
+    policy_kwargs: dict[str, Any] = field(
+        default_factory=lambda: {
+            "net_arch": [64, 64],
+            "activation_fn": "tanh",
+            "features_extractor_class": None,
+            "features_extractor_kwargs": {},
+            "normalize_images": True,
+            "optimizer_class": None,
+            "optimizer_kwargs": {},
+        }
+    )
+    algorithm_kwargs: dict[str, Any] = field(
+        default_factory=lambda: {
+            "gamma": 0.99,
+            "gae_lambda": 0.95,
+            "clip_range": 0.2,
+            "ent_coef": 0.0,
+            "vf_coef": 0.5,
+            "max_grad_norm": 0.5,
+            "target_kl": None,
+            "n_epochs": 10,
+            "n_steps": 2048,
+        }
+    )
+    network_arch: dict[str, Any] = field(
+        default_factory=lambda: {
+            "hidden_sizes": [64, 64],
+            "activation": "tanh",
+            "dropout_rate": 0.0,
+            "layer_norm": False,
+            "shared_layers": True,
+        }
+    )
+    hyperparams: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self):
+        valid_models = ["PPO", "A2C", "DQN", "SAC", "TD3", "DDPG"]
+        if self.model_type.upper() not in valid_models:
+            raise ValueError(f"不支持的模型类型: {self.model_type}，支持的类型: {valid_models}")
+        self.model_type = self.model_type.upper()
+
+        if self.learning_rate <= 0:
+            raise ValueError(f"学习率必须大于0，当前值: {self.learning_rate}")
+        if self.batch_size <= 0:
+            raise ValueError(f"批次大小必须大于0，当前值: {self.batch_size}")
+
+        if self.hyperparams:
+            for key, value in self.hyperparams.items():
+                if key in ["gamma", "gae_lambda", "clip_range", "ent_coef", "vf_coef"]:
+                    self.algorithm_kwargs[key] = value
+                elif key in ["net_arch", "activation_fn"]:
+                    self.policy_kwargs[key] = value
+                elif key in ["hidden_sizes", "activation", "dropout_rate"]:
+                    self.network_arch[key] = value
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "model_type": self.model_type,
+            "learning_rate": self.learning_rate,
+            "batch_size": self.batch_size,
+            "policy_kwargs": self.policy_kwargs,
+            "algorithm_kwargs": self.algorithm_kwargs,
+            "network_arch": self.network_arch,
+            "hyperparams": self.hyperparams,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "EnhancedIndividualConfig":
+        hyperparams = data.get("hyperparams", {})
+
+        learning_rate = data.get("learning_rate")
+        if learning_rate is None:
+            learning_rate = hyperparams.get("learning_rate", 3e-4)
+
+        batch_size = data.get("batch_size")
+        if batch_size is None:
+            batch_size = hyperparams.get("batch_size", 64)
+
+        return cls(
+            model_type=data.get("model_type", "PPO"),
+            learning_rate=learning_rate,
+            batch_size=batch_size,
+            policy_kwargs=data.get("policy_kwargs", {}),
+            algorithm_kwargs=data.get("algorithm_kwargs", {}),
+            network_arch=data.get("network_arch", {}),
+            hyperparams=hyperparams,
+        )

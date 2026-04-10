@@ -1,0 +1,768 @@
+"""
+文件路径：zservices/preflight/profit_path_diagnostics_service.py
+文件名：profit_path_diagnostics_service.py
+文件职责：
+- 复用正式 offline_eval / promotion_evidence / trader_plans / replay / team_gate 资产；
+- 生成“赚钱链条诊断”只读快照；
+- 回答 team 是否真增益、哪一层在吃利润、seat 是否挤占 trader 机会。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+SCHEMA_VERSION = "profit_path_diagnostics_v1"
+DEFAULT_INPUT_ROOT = Path("runtime_data")
+DEFAULT_OUTPUT_ROOT = Path("runtime_data")
+DEFAULT_REPORTS_ROOT = Path("reports") / "trader_plans"
+DEFAULT_SCENE_LAST_ROOT = DEFAULT_OUTPUT_ROOT / "profit_path_diagnostics_scene_last"
+_TRADERS = ("stable", "trend", "opportunistic", "explorer")
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _try_read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else None
+    except Exception:
+        return None
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _scene_last_path(*, output_root: Path, scene_type: str) -> Path:
+    safe_scene = str(scene_type or "unknown").replace("/", "_")
+    return output_root / "profit_path_diagnostics_scene_last" / f"{safe_scene}.json"
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _f(value: Any) -> float | None:
+    try:
+        return float(value)
+    except Exception:
+        return None
+
+
+def _extract_path(root: Path, path_text: str) -> Path:
+    text = str(path_text or "").strip()
+    if not text:
+        return Path()
+    path = Path(text)
+    if path.is_absolute():
+        return path
+    return root / path
+
+
+def _mean(values: list[float | None]) -> float | None:
+    nums = [float(v) for v in values if _is_number(v)]
+    if not nums:
+        return None
+    return round(sum(nums) / float(len(nums)), 6)
+
+
+def _sum_abs(values: list[float | None]) -> float | None:
+    nums = [abs(float(v)) for v in values if _is_number(v)]
+    if not nums:
+        return None
+    return round(sum(nums), 6)
+
+
+def _extract_cost_metrics(candidate: dict[str, Any]) -> dict[str, Any]:
+    execution = candidate.get("execution_diagnostics") if isinstance(candidate.get("execution_diagnostics"), dict) else {}
+    cost = execution.get("cost") if isinstance(execution.get("cost"), dict) else {}
+    signals_window = execution.get("signals_window") if isinstance(execution.get("signals_window"), dict) else {}
+    return {
+        "turnover": _f(cost.get("turnover")),
+        "fees_total": _f(cost.get("fees_total")),
+        "slippage_cost_abs": _f(cost.get("slippage_cost_abs")),
+        "avg_sum_target_position": _f(signals_window.get("avg_sum_target_position")),
+    }
+
+
+def _extract_fee_after_net_return(metrics: dict[str, Any], candidate: dict[str, Any]) -> float | None:
+    for key in ("net_total_return_after_cost", "profitability_after_fee", "fee_after_net_return", "total_return"):
+        value = _f(metrics.get(key))
+        if value is not None:
+            return value
+    raw = candidate.get("raw") if isinstance(candidate.get("raw"), dict) else {}
+    return _f(raw.get("net_total_return_after_cost"))
+
+
+def _pick_eval_node(results: dict[str, Any], role: str, preferred_horizon: int = 20) -> dict[str, Any]:
+    matched: list[tuple[int, dict[str, Any]]] = []
+    prefix = f"{role}__"
+    for key, value in results.items():
+        if not isinstance(value, dict) or not str(key).startswith(prefix):
+            continue
+        suffix = str(key).split("__", 1)[1]
+        try:
+            horizon = int(suffix)
+        except Exception:
+            horizon = preferred_horizon
+        matched.append((horizon, value))
+    if not matched:
+        return {}
+    matched.sort(key=lambda item: (abs(item[0] - preferred_horizon), item[0]))
+    return matched[0][1]
+
+
+def _extract_offline_eval_role_rows(payload: dict[str, Any] | None, preferred_horizon: int = 20) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    report = payload if isinstance(payload, dict) else {}
+    results = report.get("results") if isinstance(report.get("results"), dict) else {}
+    rows: list[dict[str, Any]] = []
+    equal_weight_metrics: dict[str, Any] = {}
+    for role in ("default", *_TRADERS):
+        node = _pick_eval_node(results, role, preferred_horizon=preferred_horizon)
+        candidate = node.get("candidate") if isinstance(node.get("candidate"), dict) else {}
+        metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
+        execution = candidate.get("execution_diagnostics") if isinstance(candidate.get("execution_diagnostics"), dict) else {}
+        cash_utilization = execution.get("cash_utilization") if isinstance(execution.get("cash_utilization"), dict) else {}
+        if role == "default":
+            baselines = node.get("baselines") if isinstance(node.get("baselines"), dict) else {}
+            equal_weight = baselines.get("equal_weight") if isinstance(baselines.get("equal_weight"), dict) else {}
+            equal_weight_metrics = equal_weight.get("metrics") if isinstance(equal_weight.get("metrics"), dict) else {}
+        if not metrics:
+            continue
+        cost_metrics = _extract_cost_metrics(candidate)
+        rows.append(
+            {
+                "role": role,
+                "window_end": str(node.get("window_end") or report.get("window_end") or ""),
+                "window_start": str(node.get("window_start") or ""),
+                "horizon": int(node.get("horizon") or preferred_horizon),
+                "total_return": _f(metrics.get("total_return")),
+                "fee_after_net_return": _extract_fee_after_net_return(metrics, candidate),
+                "max_drawdown": _f(metrics.get("max_drawdown")),
+                "sharpe_ratio": _f(metrics.get("sharpe_ratio")),
+                "win_rate": _f(metrics.get("win_rate")),
+                "profit_factor": _f(metrics.get("profit_factor")),
+                "trade_count": int(metrics.get("trade_count") or 0) if metrics else 0,
+                "avg_invested_ratio": _f(cash_utilization.get("avg_invested_ratio")),
+                "turnover": cost_metrics.get("turnover"),
+                "fees_total": cost_metrics.get("fees_total"),
+                "slippage_cost_abs": cost_metrics.get("slippage_cost_abs"),
+                "avg_sum_target_position": cost_metrics.get("avg_sum_target_position"),
+                "success": bool(metrics.get("success")) if "success" in metrics else None,
+            }
+        )
+    return rows, equal_weight_metrics
+
+
+def _build_team_value_add_for_offline_eval(payload: dict[str, Any] | None) -> dict[str, Any]:
+    rows, equal_weight_metrics = _extract_offline_eval_role_rows(payload)
+    default_row = next((row for row in rows if row.get("role") == "default"), {})
+    trader_rows = [row for row in rows if str(row.get("role") or "") in _TRADERS]
+    best_single = max(
+        trader_rows,
+        key=lambda item: float(item.get("total_return") or float("-inf")),
+        default={},
+    )
+    default_return = _f(default_row.get("total_return"))
+    best_return = _f(best_single.get("total_return"))
+    equal_return = _f(equal_weight_metrics.get("total_return"))
+    status = "ready" if default_row else "missing"
+    headline = "缺少 default/team 正式离线评估，暂时无法判断 team 是否真增益。"
+    if status == "ready":
+        headline = (
+            f"team 近窗收益={default_return:.4f}，相对最强单 Trader 差值="
+            f"{round(float(default_return) - float(best_return), 6):+.4f}"
+            if _is_number(default_return)
+            and _is_number(best_return)
+            else "team 已有窗口，但缺少 total_return。"
+        )
+    aggregate = {
+        "team_minus_best_single_total_return": round(float(default_return) - float(best_return), 6)
+        if _is_number(default_return) and _is_number(best_return)
+        else None,
+        "team_minus_equal_weight_total_return": round(float(default_return) - float(equal_return), 6)
+        if _is_number(default_return) and _is_number(equal_return)
+        else None,
+        "team_turnover": _f(default_row.get("turnover")),
+        "best_single_turnover": _f(best_single.get("turnover")),
+        "team_fee_after_net_return": _f(default_row.get("fee_after_net_return")),
+        "best_single_fee_after_net_return": _f(best_single.get("fee_after_net_return")),
+        "team_win_rate": _f(default_row.get("win_rate")),
+        "best_single_win_rate": _f(best_single.get("win_rate")),
+        "team_profit_factor": _f(default_row.get("profit_factor")),
+        "best_single_profit_factor": _f(best_single.get("profit_factor")),
+    }
+    return {
+        "status": status,
+        "headline": headline,
+        "preferred_horizon_days": int(default_row.get("horizon") or 20),
+        "default": default_row,
+        "best_single_trader": {
+            "status": "ready" if best_single else "missing",
+            "role": str(best_single.get("role") or ""),
+            "total_return": best_return,
+            "max_drawdown": _f(best_single.get("max_drawdown")),
+            "sharpe_ratio": _f(best_single.get("sharpe_ratio")),
+            "delta_vs_default": round(float(default_return) - float(best_return), 6)
+            if _is_number(default_return) and _is_number(best_return)
+            else None,
+        },
+        "equal_weight": {
+            "status": "ready" if equal_weight_metrics else "missing",
+            "total_return": equal_return,
+            "max_drawdown": _f(equal_weight_metrics.get("max_drawdown")),
+            "sharpe_ratio": _f(equal_weight_metrics.get("sharpe_ratio")),
+            "delta_vs_default": round(float(default_return) - float(equal_return), 6)
+            if _is_number(default_return) and _is_number(equal_return)
+            else None,
+        },
+        "equal_weight_committee": {
+            "status": "missing_research_comparator",
+            "summary": "当前仓库没有稳定正式 equal_weight_committee 对照器；这里只能显式保留缺口。",
+        },
+        "aggregate": aggregate,
+        "role_rows": rows,
+    }
+
+
+def _build_team_value_add_for_team_gate(payload: dict[str, Any] | None) -> dict[str, Any]:
+    report = payload if isinstance(payload, dict) else {}
+    results = report.get("results") if isinstance(report.get("results"), dict) else {}
+    apply_node = results.get("apply") if isinstance(results.get("apply"), dict) else {}
+    off_node = results.get("off") if isinstance(results.get("off"), dict) else {}
+    diff_node = results.get("diff") if isinstance(results.get("diff"), dict) else {}
+    return {
+        "status": "ready" if apply_node else "missing",
+        "headline": str(results.get("summary_headline") or "缺少 apply/off 对照结果。"),
+        "compare_mode": str(diff_node.get("compare_mode") or ""),
+        "apply": apply_node,
+        "off": off_node,
+        "diff": diff_node,
+        "aggregate": {
+            "team_minus_off_total_return": _f(diff_node.get("total_return_delta")),
+            "team_minus_off_sharpe_ratio": _f(diff_node.get("sharpe_ratio_delta")),
+            "team_minus_off_turnover": _f(diff_node.get("turnover_delta")),
+            "team_fee_after_net_return": _f(apply_node.get("net_total_return_after_cost")),
+            "off_fee_after_net_return": _f(off_node.get("net_total_return_after_cost")),
+            "team_avg_sum_target_position": _f(apply_node.get("avg_sum_target_position")),
+            "off_avg_sum_target_position": _f(off_node.get("avg_sum_target_position")),
+        },
+        "best_single_trader": {"status": "missing_scene_not_supported"},
+        "equal_weight": {"status": "missing_scene_not_supported"},
+        "equal_weight_committee": {"status": "missing_research_comparator"},
+    }
+
+def _load_trader_plan_payloads(*, plan_root: Path | None, window_end: str, default_plan: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    payloads: dict[str, dict[str, Any]] = {}
+    if plan_root and window_end:
+        for trader in _TRADERS:
+            path = plan_root / window_end / f"trading_plan_{trader}.json"
+            payload = _try_read_json(path)
+            if isinstance(payload, dict):
+                payloads[trader] = payload
+    default_payload = default_plan if isinstance(default_plan, dict) else {}
+    signals = default_payload.get("signals") if isinstance(default_payload.get("signals"), list) else []
+    for trader in _TRADERS:
+        if trader in payloads:
+            continue
+        trader_signals = [
+            dict(item)
+            for item in signals
+            if isinstance(item, dict) and str(item.get("owner_trader") or item.get("seat_id") or "") == trader
+        ]
+        if trader_signals:
+            payloads[trader] = {"signals": trader_signals}
+    return payloads
+
+
+def _build_style_authenticity(plan_diag_by_trader: dict[str, Any], trader_plan_payloads: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    rows: list[dict[str, Any]] = []
+    symbols_by_trader: dict[str, set[str]] = {}
+    active_traders: list[str] = []
+    for trader in _TRADERS:
+        node = plan_diag_by_trader.get(trader) if isinstance(plan_diag_by_trader.get(trader), dict) else {}
+        diagnostics = node.get("diagnostics") if isinstance(node.get("diagnostics"), dict) else {}
+        trader_diag = diagnostics.get("trader") if isinstance(diagnostics.get("trader"), dict) else {}
+        summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
+        plan_payload = trader_plan_payloads.get(trader) if isinstance(trader_plan_payloads.get(trader), dict) else {}
+        signals = plan_payload.get("signals") if isinstance(plan_payload.get("signals"), list) else []
+        if not summary and not signals:
+            continue
+        if not summary:
+            summary = {}
+        action_counts = summary.get("action_counts") if isinstance(summary.get("action_counts"), dict) else {}
+        mode_counts = summary.get("seat_action_mode_counts") if isinstance(summary.get("seat_action_mode_counts"), dict) else {}
+        dominant_mode = max(mode_counts.items(), key=lambda item: int(item[1] or 0))[0] if mode_counts else ""
+        target_values = [
+            _f(item.get("trader_intended_target_position"))
+            if _f(item.get("trader_intended_target_position")) is not None
+            else _f(item.get("target_position"))
+            for item in signals
+            if isinstance(item, dict)
+        ]
+        urgency_values = [_f(item.get("urgency")) for item in signals if isinstance(item, dict)]
+        raw_strength_values = [_f(item.get("raw_strength")) for item in signals if isinstance(item, dict)]
+        symbols = {
+            str(item.get("symbol") or "")
+            for item in signals
+            if isinstance(item, dict) and str(item.get("symbol") or "").strip()
+        }
+        symbols_by_trader[trader] = symbols
+        active_traders.append(trader)
+        total_actions = int(action_counts.get("buy") or 0) + int(action_counts.get("hold") or 0) + int(action_counts.get("sell") or 0)
+        rows.append(
+            {
+                "trader_type": trader,
+                "buy_count": int(action_counts.get("buy") or 0),
+                "hold_count": int(action_counts.get("hold") or 0),
+                "sell_count": int(action_counts.get("sell") or 0),
+                "reduce_count": int(mode_counts.get("held_reduce") or 0),
+                "seat_blocked_count": int(summary.get("seat_blocked_count") or 0),
+                "sell_signal_symbol_count": int(summary.get("sell_signal_symbol_count") or 0),
+                "cash_reserve_ratio_avg": _f(summary.get("cash_reserve_ratio_avg")),
+                "cash_reserve_ratio_max": _f(summary.get("cash_reserve_ratio_max")),
+                "avg_target_position": _mean(target_values),
+                "avg_urgency": _mean(urgency_values),
+                "avg_raw_strength": _mean(raw_strength_values),
+                "active_symbol_count": int(len(symbols)),
+                "total_action_count": total_actions,
+                "dominant_mode": str(dominant_mode),
+                "seat_action_mode_counts": dict(mode_counts),
+            }
+        )
+    overlap_rows: list[dict[str, Any]] = []
+    collapse_pairs = 0
+    overlap_values: list[float] = []
+    for idx, left in enumerate(active_traders):
+        for right in active_traders[idx + 1 :]:
+            left_symbols = symbols_by_trader.get(left) or set()
+            right_symbols = symbols_by_trader.get(right) or set()
+            union = left_symbols | right_symbols
+            overlap_ratio = round(len(left_symbols & right_symbols) / float(len(union)), 6) if union else 0.0
+            overlap_values.append(overlap_ratio)
+            left_row = next((row for row in rows if row.get("trader_type") == left), {})
+            right_row = next((row for row in rows if row.get("trader_type") == right), {})
+            same_mode = str(left_row.get("dominant_mode") or "") and str(left_row.get("dominant_mode") or "") == str(right_row.get("dominant_mode") or "")
+            if overlap_ratio >= 0.5 and same_mode:
+                collapse_pairs += 1
+            overlap_rows.append(
+                {
+                    "left_trader": left,
+                    "right_trader": right,
+                    "overlap_ratio": overlap_ratio,
+                    "overlap_symbol_count": int(len(left_symbols & right_symbols)),
+                    "same_dominant_mode": bool(same_mode),
+                }
+            )
+    is_collapsed = collapse_pairs >= 2
+    return {
+        "status": "ready" if rows else "missing",
+        "headline": (
+            f"已汇总 {len(rows)} 个 trader 的动作、仓位与 symbol 分化证据；"
+            f"{'当前出现风格塌缩风险' if is_collapsed else '当前未见明显风格塌缩'}。"
+            if rows
+            else "缺少按 trader 的风格证据，暂时无法判断风格真实性。"
+        ),
+        "is_collapsed": bool(is_collapsed),
+        "overlap_rows": overlap_rows,
+        "aggregate": {
+            "avg_overlap_ratio": _mean([float(x) for x in overlap_values]) if overlap_values else (0.0 if rows else None),
+            "collapse_pair_count": int(collapse_pairs),
+        },
+        "rows": rows,
+    }
+
+
+def _build_seat_capacity_pressure(
+    *,
+    seat_snapshot_by_trader: dict[str, Any] | None,
+    default_diagnostics: dict[str, Any] | None,
+    trader_plan_payloads: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    snapshot = seat_snapshot_by_trader if isinstance(seat_snapshot_by_trader, dict) else {}
+    diagnostics = default_diagnostics if isinstance(default_diagnostics, dict) else {}
+    team_budget = diagnostics.get("team_seat_budget_summary") if isinstance(diagnostics.get("team_seat_budget_summary"), dict) else {}
+    rows: list[dict[str, Any]] = []
+    for trader in _TRADERS:
+        node = snapshot.get(trader) if isinstance(snapshot.get(trader), dict) else {}
+        if not node:
+            continue
+        positions = node.get("positions_summary") if isinstance(node.get("positions_summary"), dict) else {}
+        signals = (
+            trader_plan_payloads.get(trader, {}).get("signals")
+            if isinstance(trader_plan_payloads.get(trader), dict)
+            and isinstance(trader_plan_payloads.get(trader, {}).get("signals"), list)
+            else []
+        )
+        projected_symbols = {
+            str(item.get("symbol") or "")
+            for item in signals
+            if isinstance(item, dict)
+            and str(item.get("symbol") or "").strip()
+            and ((_f(item.get("target_position")) or 0.0) > 0.0 or (_f(item.get("trader_intended_target_position")) or 0.0) > 0.0)
+        }
+        held_symbol_count = int(positions.get("symbol_count") or 0)
+        projected_symbol_count = int(len(projected_symbols))
+        new_candidate_slot_count = max(projected_symbol_count - held_symbol_count, 0)
+        pressure_score = new_candidate_slot_count + int(positions.get("locked_symbol_count") or 0)
+        rows.append(
+            {
+                "trader_type": trader,
+                "status": str(node.get("status") or ""),
+                "approved_buying_power": _f(node.get("approved_buying_power")),
+                "deployable_cash": _f(node.get("deployable_cash")),
+                "committed_capital": _f(node.get("committed_capital")),
+                "held_symbol_count": held_symbol_count,
+                "projected_symbol_count": projected_symbol_count,
+                "new_candidate_slot_count": new_candidate_slot_count,
+                "symbol_count": held_symbol_count,
+                "sellable_symbol_count": int(positions.get("sellable_symbol_count") or 0),
+                "locked_symbol_count": int(positions.get("locked_symbol_count") or 0),
+                "pressure_score": int(pressure_score),
+                "constraints_applied": [str(x) for x in (node.get("constraints_applied") or []) if str(x).strip()],
+            }
+        )
+    pressure_focus = [
+        row
+        for row in rows
+        if str(row.get("trader_type") or "") in {"opportunistic", "explorer"}
+    ]
+    return {
+        "status": "ready" if rows or team_budget else "missing",
+        "headline": "已汇总 seat 容量与约束快照。" if rows or team_budget else "缺少 seat 容量快照。",
+        "team_budget_summary": team_budget,
+        "aggregate": {
+            "total_held_symbol_count": sum(int(row.get("held_symbol_count") or 0) for row in rows),
+            "total_projected_symbol_count": sum(int(row.get("projected_symbol_count") or 0) for row in rows),
+            "total_new_candidate_slot_count": sum(int(row.get("new_candidate_slot_count") or 0) for row in rows),
+            "focus_traders_under_pressure": [
+                str(row.get("trader_type") or "")
+                for row in pressure_focus
+                if int(row.get("pressure_score") or 0) > 0 or float(row.get("deployable_cash") or 0.0) <= 0.0
+            ],
+        },
+        "rows": rows,
+    }
+
+
+def _build_buy_path_dilution(plan_payload: dict[str, Any] | None) -> dict[str, Any]:
+    payload = plan_payload if isinstance(plan_payload, dict) else {}
+    signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+    rebalance_root = diagnostics.get("rebalance_scheduler") if isinstance(diagnostics.get("rebalance_scheduler"), dict) else {}
+    executable = diagnostics.get("executable_orders") if isinstance(diagnostics.get("executable_orders"), dict) else {}
+    if not rebalance_root and isinstance(executable.get("rebalance_scheduler"), dict):
+        rebalance_root = executable.get("rebalance_scheduler")
+    per_symbol = rebalance_root.get("per_symbol") if isinstance(rebalance_root.get("per_symbol"), dict) else {}
+    rows: list[dict[str, Any]] = []
+    for item in signals:
+        if not isinstance(item, dict):
+            continue
+        symbol = str(item.get("symbol") or "").strip()
+        diag = per_symbol.get(symbol) if isinstance(per_symbol.get(symbol), dict) else {}
+        intended = _f(item.get("trader_intended_target_position"))
+        final_target = _f(item.get("final_target_position"))
+        if final_target is None:
+            final_target = _f(item.get("target_position"))
+        desired_delta = _f(item.get("desired_delta_position"))
+        if desired_delta is None:
+            desired_delta = _f(diag.get("desired_delta_position"))
+        scheduled_today = _f(item.get("scheduled_target_today"))
+        if scheduled_today is None:
+            scheduled_today = _f(diag.get("scheduled_target_today"))
+        current_position = _f(item.get("current_position"))
+        rows.append(
+            {
+                "symbol": symbol,
+                "owner_trader": str(item.get("owner_trader") or item.get("seat_id") or ""),
+                "seat_action_mode": str(item.get("seat_action_mode") or ""),
+                "current_position": current_position,
+                "trader_intended_target_position": intended,
+                "final_target_position": final_target,
+                "desired_delta_position": desired_delta,
+                "scheduled_target_today": scheduled_today,
+                "team_dilution": round(float(final_target) - float(intended), 6)
+                if _is_number(final_target) and _is_number(intended)
+                else None,
+                "schedule_dilution": round(float(scheduled_today) - float(final_target), 6)
+                if _is_number(scheduled_today) and _is_number(final_target)
+                else None,
+                "execution_gap": "missing_execution_fact",
+                "target_position_source": str(diag.get("target_position_source") or ""),
+                "urgency_source": str(diag.get("urgency_source") or ""),
+            }
+        )
+    by_trader: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        trader = str(row.get("owner_trader") or "")
+        node = by_trader.setdefault(
+            trader,
+            {
+                "symbol_count": 0,
+                "team_or_upstream_gap_abs_sum": 0.0,
+                "sizing_gap_abs_sum": 0.0,
+                "execution_missing_count": 0,
+            },
+        )
+        node["symbol_count"] += 1
+        if _is_number(row.get("team_dilution")):
+            node["team_or_upstream_gap_abs_sum"] += abs(float(row.get("team_dilution") or 0.0))
+        if _is_number(row.get("schedule_dilution")):
+            node["sizing_gap_abs_sum"] += abs(float(row.get("schedule_dilution") or 0.0))
+        if str(row.get("execution_gap") or "") == "missing_execution_fact":
+            node["execution_missing_count"] += 1
+    aggregate = {
+        "symbol_count": int(len(rows)),
+        "team_or_upstream_gap_abs_sum": _sum_abs([row.get("team_dilution") for row in rows]),
+        "sizing_gap_abs_sum": _sum_abs([row.get("schedule_dilution") for row in rows]),
+        "execution_missing_count": sum(1 for row in rows if str(row.get("execution_gap") or "") == "missing_execution_fact"),
+    }
+    return {
+        "status": "ready" if rows else "missing",
+        "headline": f"已汇总 {len(rows)} 条 symbol 的意图→仓位→执行推进链。"
+        if rows
+        else "缺少 trading_plan_default 信号，暂时无法判断买入路径稀释。",
+        "aggregate": aggregate,
+        "by_trader": by_trader,
+        "rows": rows,
+    }
+
+
+def _build_behavior_quality_watch(promotion_payload: dict[str, Any] | None) -> dict[str, Any]:
+    payload = promotion_payload if isinstance(promotion_payload, dict) else {}
+    recommendation = payload.get("recommendation") if isinstance(payload.get("recommendation"), dict) else {}
+    execution = payload.get("execution_sanity") if isinstance(payload.get("execution_sanity"), dict) else {}
+    blockers = [str(item) for item in (recommendation.get("blockers") or []) if str(item).strip()]
+    return {
+        "status": "ready" if recommendation or execution else "missing",
+        "headline": str(recommendation.get("reason") or execution.get("status") or "缺少 promotion / execution_sanity 只读提醒。"),
+        "recommendation_decision": str(recommendation.get("decision") or ""),
+        "recommendation_reason": str(recommendation.get("reason") or ""),
+        "blockers": blockers,
+        "execution_sanity_status": str(execution.get("status") or ""),
+    }
+
+
+def _load_scene_inputs(
+    *,
+    scene_type: str,
+    input_root: Path,
+    reports_root: Path,
+    scene_path: Path | None,
+) -> dict[str, Any]:
+    if scene_type == "team_gate_long_window_compare":
+        summary_path = scene_path or (input_root / "experiments" / "team_gate_apply_18m" / "final_summary.json")
+        report = _try_read_json(summary_path)
+        return {
+            "offline_eval": None,
+            "promotion": None,
+            "plan": None,
+            "scene_payload": report,
+            "scene_id": summary_path.stem,
+            "scene_ref": str(summary_path.as_posix()),
+            "window_end": str((report or {}).get("inputs", {}).get("end_date") or ""),
+        }
+
+    if scene_type == "production_aligned_replay":
+        replay_path = scene_path or (input_root / "production_aligned_replay_last.json")
+        report = _try_read_json(replay_path)
+        selected_window_end = ""
+        plan = None
+        scene_ref = replay_path.as_posix()
+        offline_eval = None
+        if isinstance(report, dict):
+            results = report.get("results") if isinstance(report.get("results"), dict) else {}
+            selected = [str(x) for x in (results.get("selected_window_ends") or []) if str(x).strip()]
+            selected_window_end = selected[-1] if selected else ""
+            effective_plan_root = str(results.get("effective_plan_root") or "")
+            if effective_plan_root and selected_window_end:
+                plan = _try_read_json(_extract_path(Path.cwd(), effective_plan_root) / selected_window_end / "trading_plan_default.json")
+            replay = results.get("offline_eval_replay") if isinstance(results.get("offline_eval_replay"), dict) else {}
+            items = replay.get("items") if isinstance(replay.get("items"), list) else []
+            history_path_text = ""
+            for item in reversed(items):
+                if not isinstance(item, dict):
+                    continue
+                artifacts = item.get("artifacts") if isinstance(item.get("artifacts"), dict) else {}
+                history_path_text = str(artifacts.get("history") or "")
+                if history_path_text:
+                    break
+            if history_path_text:
+                history_path = _extract_path(Path.cwd(), history_path_text)
+                offline_eval = _try_read_json(history_path)
+                scene_ref = history_path.as_posix()
+        promotion = _try_read_json(input_root / "promotion_evidence_last.json")
+        return {
+            "offline_eval": offline_eval,
+            "promotion": promotion,
+            "plan": plan,
+            "scene_payload": report,
+            "scene_id": replay_path.stem,
+            "scene_ref": scene_ref,
+            "window_end": selected_window_end,
+            "plan_root": _extract_path(Path.cwd(), str((report or {}).get("results", {}).get("effective_plan_root") or "")) if isinstance(report, dict) else None,
+        }
+
+    offline_eval_path = scene_path or (input_root / "trading_plan_offline_eval_last.json")
+    offline_eval = _try_read_json(offline_eval_path)
+    promotion = _try_read_json(input_root / "promotion_evidence_last.json")
+    window_end = str((offline_eval or {}).get("window_end") or "")
+    plan = _try_read_json(reports_root / window_end / "trading_plan_default.json") if window_end else None
+    return {
+        "offline_eval": offline_eval,
+        "promotion": promotion,
+        "plan": plan,
+        "scene_payload": offline_eval,
+        "scene_id": offline_eval_path.stem,
+        "scene_ref": offline_eval_path.as_posix(),
+        "window_end": window_end,
+        "plan_root": reports_root,
+    }
+
+
+def generate_profit_path_diagnostics(
+    *,
+    scene_type: str = "official_offline_eval_latest",
+    input_root: Path = DEFAULT_INPUT_ROOT,
+    output_root: Path = DEFAULT_OUTPUT_ROOT,
+    reports_root: Path = DEFAULT_REPORTS_ROOT,
+    scene_path: Path | None = None,
+    write: bool = True,
+) -> dict[str, Any]:
+    scene = _load_scene_inputs(
+        scene_type=scene_type,
+        input_root=input_root,
+        reports_root=reports_root,
+        scene_path=scene_path,
+    )
+    offline_eval = scene.get("offline_eval") if isinstance(scene.get("offline_eval"), dict) else None
+    promotion = scene.get("promotion") if isinstance(scene.get("promotion"), dict) else None
+    plan = scene.get("plan") if isinstance(scene.get("plan"), dict) else None
+    scene_payload = scene.get("scene_payload") if isinstance(scene.get("scene_payload"), dict) else None
+
+    missing_inputs: list[str] = []
+    if scene_type == "official_offline_eval_latest" and not offline_eval:
+        missing_inputs.append("trading_plan_offline_eval")
+    if scene_type in {"official_offline_eval_latest", "production_aligned_replay"} and not promotion:
+        missing_inputs.append("promotion_evidence")
+
+    plan_diag_by_trader = (
+        (((offline_eval or {}).get("inputs") or {}).get("plan_diagnostics_window_end") or {}).get("by_trader")
+        if isinstance((((offline_eval or {}).get("inputs") or {}).get("plan_diagnostics_window_end")), dict)
+        else {}
+    )
+    if not isinstance(plan_diag_by_trader, dict):
+        plan_diag_by_trader = {}
+    trader_evidence = (
+        (((offline_eval or {}).get("inputs") or {}).get("trader_evidence_window_end") or {}).get("default")
+        if isinstance((((offline_eval or {}).get("inputs") or {}).get("trader_evidence_window_end")), dict)
+        else {}
+    )
+    if not isinstance(trader_evidence, dict):
+        trader_evidence = {}
+    seat_snapshot_by_trader = (
+        trader_evidence.get("seat_state_snapshot_summary_by_trader")
+        if isinstance(trader_evidence.get("seat_state_snapshot_summary_by_trader"), dict)
+        else {}
+    )
+    default_diag = (
+        ((plan_diag_by_trader.get("default") or {}).get("diagnostics"))
+        if isinstance((plan_diag_by_trader.get("default") or {}).get("diagnostics"), dict)
+        else {}
+    )
+    window_end = str(scene.get("window_end") or (offline_eval or {}).get("window_end") or "")
+    plan_root = scene.get("plan_root") if isinstance(scene.get("plan_root"), Path) else None
+    trader_plan_payloads = _load_trader_plan_payloads(
+        plan_root=plan_root,
+        window_end=window_end,
+        default_plan=plan,
+    )
+
+    team_value_add = (
+        _build_team_value_add_for_team_gate(scene_payload)
+        if scene_type == "team_gate_long_window_compare"
+        else _build_team_value_add_for_offline_eval(offline_eval)
+    )
+    style_authenticity = _build_style_authenticity(plan_diag_by_trader, trader_plan_payloads)
+    seat_capacity_pressure = _build_seat_capacity_pressure(
+        seat_snapshot_by_trader=seat_snapshot_by_trader,
+        default_diagnostics=default_diag,
+        trader_plan_payloads=trader_plan_payloads,
+    )
+    buy_path_dilution = _build_buy_path_dilution(plan)
+    behavior_quality_watch = _build_behavior_quality_watch(promotion)
+
+    as_of_date = str((promotion or {}).get("as_of_date") or (offline_eval or {}).get("as_of_date") or window_end or "")
+    status = "ok" if not missing_inputs else "partial_missing_inputs"
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _utc_now_iso(),
+        "read_only": True,
+        "status": status,
+        "scene_type": str(scene_type),
+        "scene_id": str(scene.get("scene_id") or ""),
+        "as_of_date": as_of_date,
+        "window_end": window_end,
+        "summary": {
+            "headline": str(team_value_add.get("headline") or ""),
+            "team_value_add_status": str(team_value_add.get("status") or ""),
+            "style_status": str(style_authenticity.get("status") or ""),
+            "dilution_status": str(buy_path_dilution.get("status") or ""),
+            "seat_capacity_status": str(seat_capacity_pressure.get("status") or ""),
+        },
+        "results": {
+            "team_value_add": team_value_add,
+            "trader_style_authenticity": style_authenticity,
+            "buy_path_dilution": buy_path_dilution,
+            "seat_capacity_pressure": seat_capacity_pressure,
+            "behavior_quality_watch": behavior_quality_watch,
+        },
+        "diagnostics": {
+            "missing_inputs": missing_inputs,
+        },
+        "source_refs": {
+            "scene_ref": str(scene.get("scene_ref") or ""),
+            "promotion_evidence": (input_root / "promotion_evidence_last.json").as_posix() if promotion else None,
+            "trading_plan_default": (reports_root / window_end / "trading_plan_default.json").as_posix() if plan and window_end else None,
+        },
+    }
+
+    if write:
+        out_last = output_root / "profit_path_diagnostics_last.json"
+        out_scene_last = _scene_last_path(output_root=output_root, scene_type=scene_type)
+        hist_dir = output_root / "profit_path_diagnostics_history"
+        scene_tag = str(scene_type or "unknown").replace("/", "_")
+        date_tag = window_end or as_of_date or datetime.now(tz=timezone.utc).date().isoformat()
+        out_hist = hist_dir / f"{date_tag}_profit_path_diagnostics__{scene_tag}.json"
+        _safe_write_json(out_last, payload)
+        _safe_write_json(out_scene_last, payload)
+        _safe_write_json(out_hist, payload)
+        history_files = sorted(hist_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
+        for old_path in history_files[5:]:
+            try:
+                old_path.unlink()
+            except Exception:
+                pass
+        payload["artifacts"] = {
+            "last_path": out_last.as_posix(),
+            "scene_last_path": out_scene_last.as_posix(),
+            "history_path": out_hist.as_posix(),
+        }
+    return payload
+
+
+__all__ = [
+    "DEFAULT_INPUT_ROOT",
+    "DEFAULT_OUTPUT_ROOT",
+    "DEFAULT_REPORTS_ROOT",
+    "generate_profit_path_diagnostics",
+]

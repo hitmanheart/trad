@@ -681,7 +681,7 @@ def generate_trading_plan_offline_evaluation_report(
         window_end_day, window_end_resolution = svc._resolve_window_end_day_from_plan_dirs(days=days)
         window_end = window_end_day.isoformat()
 
-    tt = trader_types or ["stable", "trend", "opportunistic", "explorer"]
+    tt = trader_types or ["default", "stable", "trend", "opportunistic", "explorer"]
     # keep deterministic
     trader_types_norm = svc._dedup_keep_order([str(x) for x in tt if str(x)]) or ["default"]
 

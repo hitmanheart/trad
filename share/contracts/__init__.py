@@ -19,8 +19,12 @@ from __future__ import annotations
 
 from share.types.training_types import TrainingMode
 
-from .coverage_analysis_config import CoverageAnalysisConfig
-from .evaluation_contracts import EvaluationConfig, EvaluationResult
+from .evaluation_contracts import (
+    EnhancedIndividualConfig,
+    EvaluationConfig,
+    EvaluationResult,
+    RLEvaluationConfig,
+)
 from .evaluation_enums import EvaluationMode, EvaluatorType, MetricType
 from .evolution_monitoring_contracts import EvolutionSummaryStats, EvolutionTimeRange
 from .market_env_contracts import (
@@ -65,7 +69,6 @@ from .model_version_contracts import (
     get_stock_selection_supervised_version_contract,
 )
 from .opponent_analyzer_contract import POSITION_RULES, STOCK_WEIGHT_RULES
-from .progress_renderer_contract import ProgressInfo
 from .reward_function_contracts import RewardFunctionConfig, RewardFunctionType
 from .rl_environment_contracts import (
     EnhancedRLModelConfig,
@@ -73,7 +76,6 @@ from .rl_environment_contracts import (
     RLEnvironmentConfig,
     RLEnvironmentType,
 )
-from .rl_evaluation_contracts import EnhancedIndividualConfig, RLEvaluationConfig
 from .symbol_service_contracts import SymbolServiceConfig, SymbolSource
 from .stock_selection_feature_supply_registry import (
     StockSelectionFeatureSupplySpec,
@@ -172,7 +174,6 @@ __all__ = [
     # 监控契约
     "EvolutionSummaryStats",
     "EvolutionTimeRange",
-    "CoverageAnalysisConfig",
     "STOCK_WEIGHT_RULES",
     "POSITION_RULES",
     # UI契约
@@ -180,7 +181,6 @@ __all__ = [
     "SubPageComponent",
     "ExtendedPageFactory",
     "ComponentStatus",
-    "ProgressInfo",
     # Symbol契约
     "SymbolServiceConfig",
     "SymbolSource",

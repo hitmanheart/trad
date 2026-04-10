@@ -7,7 +7,6 @@
 使用示例:
     from share.types import AuditLevel, TaskStatus, DataType
     from share.types import BaseEntity, TraderType
-    from share.types import DataContract, FieldContract
 """
 
 # 核心类型
@@ -32,7 +31,6 @@ from .business import (
     # 策略相关
     ValidationIssue,
     ValidationReport,
-    ValidationResultEnum,
     # 验证相关
     ValidationSeverity,
 )
@@ -54,12 +52,6 @@ from .config_types import (
     ConfigurationProfile,
 )
 
-# 契约类型
-from .contracts import (
-    DataContract,
-    EntityContract,
-    FieldContract,
-)
 from .core import (
     AuditFields,
     AuditLevel,
@@ -96,8 +88,6 @@ from .trading_types import TradingActionType
 
 # 兼容性导入（过渡期使用）
 # ServiceHealthStatus 已废弃，请直接使用 HealthStatus
-# ServiceStatus 作为 ServiceLifecycleState 的别名（用于旧测试代码）
-ServiceStatus = ServiceLifecycleState
 
 __all__ = [
     # 核心枚举
@@ -105,7 +95,6 @@ __all__ = [
     "CacheLevel",
     "HealthStatus",
     "OrderStatus",
-    "ServiceStatus",  # 临时保留以便过渡
     "TaskStatus",
     "ValidationLevel",
     # 核心字段
@@ -138,7 +127,6 @@ __all__ = [
     "ValidationSeverity",
     "ValidationIssue",
     "ValidationReport",
-    "ValidationResultEnum",
     # 交易操作类型
     "TradingActionType",
     # 系统枚举
@@ -153,10 +141,6 @@ __all__ = [
     "ServiceHealthFields",
     "AlertFields",
     "PerformanceFields",
-    # 契约类型
-    "DataContract",
-    "EntityContract",
-    "FieldContract",
     # 系统类型（用于旧代码兼容）
     "ServiceHealthStatus",
     "ServiceScope",

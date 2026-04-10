@@ -84,6 +84,13 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "RL 归因摘要；优先回答更像上游选股、执行、治理还是市场环境在拖累结果。",
     },
     {
+        "key": "profit_path_diagnostics",
+        "snapshot_path": Path("profit_path_diagnostics_last.json"),
+        "required": False,
+        "category": "training_explainer",
+        "summary": "赚钱链条诊断；优先回答 team 是否真增益、哪一层在吃利润、seat 是否挤占 trader 机会。",
+    },
+    {
         "key": "stock_selection_quality_weekly_rollup",
         "snapshot_path": Path("stock_selection_quality_weekly_rollup_last.json"),
         "required": False,
@@ -164,6 +171,7 @@ _READ_ORDER = (
     "review_memory",
     "strategy_quality",
     "rl_attribution",
+    "profit_path_diagnostics",
     "rl_training_homogeneity",
     "rl_learning_fields_shadow_report",
     "paper_trading_feedback",
@@ -249,6 +257,33 @@ _QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
         ],
     },
     {
+        "question": "最近到底是谁在赚钱、谁在吃利润？",
+        "read_first": ["trading_plan_offline_eval", "promotion_evidence", "profit_path_diagnostics"],
+        "then_read": ["review_case_pack"],
+        "appendix_keys": ["profit_path_diagnostics", "rl_attribution", "paper_trading_feedback"],
+        "why_this_order": "先确认正式赚钱结论，再看赚钱链条诊断定位 team/仓位/执行/seat 哪层在吃利润，最后再补案卷与训练解释。",
+        "explain_order": [
+            {
+                "stage": "formal_money",
+                "label": "先看正式赚钱结论",
+                "asset_keys": ["trading_plan_offline_eval", "promotion_evidence"],
+                "reason": "先确认当前计划相对基线到底赚没赚钱，避免把解释层错当成正式放行结论。",
+            },
+            {
+                "stage": "profit_path",
+                "label": "再看赚钱链条诊断",
+                "asset_keys": ["profit_path_diagnostics"],
+                "reason": "这一步专门回答 team 是否真增益、哪一层在吃利润、seat 是否把机会挤没了。",
+            },
+            {
+                "stage": "case_pack",
+                "label": "最后回看案卷与训练解释",
+                "asset_keys": ["review_case_pack", "rl_attribution", "paper_trading_feedback"],
+                "reason": "最后再补本次案卷和训练解释，避免在正式赚钱事实未确认前先陷入细节。",
+            },
+        ],
+    },
+    {
         "question": "最近到底在重复犯什么错？",
         "read_first": ["review_case_pack", "review_memory", "strategy_quality"],
         "then_read": ["promotion_evidence", "paper_trading_feedback"],
@@ -308,6 +343,11 @@ _RECOMMENDED_COMMANDS: tuple[dict[str, str], ...] = (
         "name": "build_rl_attribution",
         "purpose": "生成 RL 归因只读摘要。",
         "command": 'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_rl_attribution.py"',
+    },
+    {
+        "name": "build_profit_path_diagnostics",
+        "purpose": "生成赚钱链条诊断只读快照。",
+        "command": 'docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_profit_path_diagnostics.py"',
     },
 )
 

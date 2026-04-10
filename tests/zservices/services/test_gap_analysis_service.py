@@ -16,8 +16,8 @@ import pytest
 
 from share.types import DataType as GapDataType
 from zinfra.exceptions import BusinessLogicError, ValidationError
+from zservices.data.gap_analysis.types import GapAnalysisResult, GapInfo
 from zservices.data.gap_analysis_service import GapAnalysisService, GateDecision
-from zservices.interfaces.i_gap_analysis_service import GapAnalysisResult, GapInfo
 
 
 class TestGapAnalysisService:

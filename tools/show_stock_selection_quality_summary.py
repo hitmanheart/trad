@@ -50,15 +50,48 @@ def _sorted_horizon_keys(rank_ic: dict[str, Any], payload: dict[str, Any]) -> li
     return sorted(ordered, key=_sort_key)
 
 
+def _build_source_note(payload: dict[str, Any], available_horizons: list[str]) -> list[str]:
+    source = str(payload.get("source") or "").strip()
+    execution_mode = str(payload.get("execution_mode") or "").strip()
+    canonical_horizons = [f"{int(x)}d" for x in list(payload.get("canonical_horizons_days") or []) if str(x).strip()]
+    missing_horizons = [key for key in canonical_horizons if key not in set(available_horizons)]
+    notes = [f"source: {source}", f"execution_mode: {execution_mode}"]
+    if source == "candidate_history_live_scores":
+        notes.append("source_hint: 这份 latest 更贴近线上最近候选排序质量，不等于训练域全特征解释。")
+    elif source in {"training_manifest_full_features", "ssot_cross_section_ranker_groups"}:
+        notes.append("source_hint: 这份 latest 更适合看训练域全特征解释，不等于线上最近候选质量。")
+    if missing_horizons:
+        notes.append(
+            "horizon_hint: latest 暂缺 "
+            + ", ".join(missing_horizons)
+            + "；通常表示未来收益窗口未走满、sample_days 不足，不表示该 horizon 被废弃。"
+        )
+    return notes
+
+
 def _print_text_summary(payload: dict[str, Any], *, trader_filter: str | None = None) -> None:
     by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
     traders = [str(trader_filter)] if trader_filter and str(trader_filter) in by_trader else list(by_trader.keys())
+    horizon_key_map = {}
+    for trader_payload in by_trader.values():
+        if not isinstance(trader_payload, dict):
+            continue
+        rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
+        for horizon, summary in rank_map.items():
+            if not isinstance(summary, dict):
+                continue
+            if int(summary.get("sample_days") or 0) <= 0:
+                continue
+            horizon_key_map[str(horizon)] = {}
+    available_horizons = _sorted_horizon_keys(horizon_key_map, {"canonical_horizons_days": []})
 
     print(f"as_of_date: {str(payload.get('as_of_date') or '')}")
     print(f"window: {str(payload.get('window_start') or '')} -> {str(payload.get('window_end') or '')}")
     print(f"feature_set_version: {str(payload.get('feature_set_version') or '')}")
     print(f"label_family_version: {str(payload.get('label_family_version') or '')}")
     print(f"training_profile_id: {str(payload.get('training_profile_id') or '')}")
+    for line in _build_source_note(payload, available_horizons):
+        print(line)
 
     if not traders:
         print("no trader rows")
@@ -86,6 +119,7 @@ def _print_text_summary(payload: dict[str, Any], *, trader_filter: str | None = 
                 f" rank_ic_mean={float(ic_payload.get('rank_ic_mean') or 0.0):.4f}"
                 f" ic_ir={float(ic_payload.get('ic_ir') or 0.0):.4f}"
                 f" positive_rate={float(ic_payload.get('positive_rate') or 0.0):.2%}"
+                f" sample_days={int(ic_payload.get('sample_days') or 0)}"
                 f" topk_avg_return={float(topk_payload.get('avg_return') or 0.0):.4f}"
                 f" topk_q10={float(topk_payload.get('q10_return') or 0.0):.4f}"
                 f" topk_max_loss={float(topk_payload.get('max_loss') or 0.0):.4f}"

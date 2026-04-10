@@ -40,6 +40,33 @@
 
 ## 5. 工具分层
 
+## 4.5 接口治理相关入口
+
+- **总契约入口**
+  - `docs/architecture/PROJECT_CONTRACTS.md`
+    - 用途：查看四层接口当前正式口径
+    - 重点小节：
+      - `0.2 share/interfaces 与 share/types 当前正式口径`
+      - `0.3 zservices/interfaces 当前正式口径`
+      - `0.4 zinfra/interfaces 当前正式口径`
+      - `0.5 zcore/interfaces 当前正式口径`
+- **共享层速记**
+  - `share/README-share-layer.md`
+    - 用途：快速判断共享层接口/类型应该放哪、怎么复用、哪些已经退役
+- **当前接口治理验证**
+  - `tests/unit/test_share_interfaces_surface.py`
+  - `tests/unit/test_zservices_interfaces_surface.py`
+  - `tests/unit/test_zinfra_interfaces_surface.py`
+  - `tests/unit/test_zcore_interfaces_surface.py`
+    - 用途：防止历史空壳接口回流
+- **统一导入自检**
+  - `tools/pytest/testing/verify_imports_in_docker.sh`
+    - 用途：在 Docker 内快速确认接口/类型收口后，正式导入链仍然正常
+- **使用纪律**
+  - 先看契约文档，再决定从哪层导入接口
+  - 看到 `shim`（人话：只做兼容转发的小壳）时，不要把它当成新的正式标准继续扩张
+  - 若准备新增接口文件，先全仓检索是否已有同语义正式入口
+
 ### 5.1 正式工具
 
 - **定义**：
@@ -181,6 +208,14 @@
     - 纪律：禁止为了候选 profile 再新写第二套训练脚本
   - `tools/diagnostics/build_evaluation_asset_manifest.py`
     - 用途：统一评价/解释/长期记忆入口地图
+  - `tools/diagnostics/build_profit_path_diagnostics.py`
+    - 用途：生成“赚钱链条诊断”只读快照，回答 team 是否真增益、哪一层在吃利润、seat 是否挤占 trader 机会
+    - 推荐容器：`app`
+    - 结果：`runtime_data/profit_path_diagnostics_last.json`、`runtime_data/profit_path_diagnostics_history/`
+    - 关键边界：
+      - 只复用正式 `offline_eval / promotion_evidence / reports/trader_plans / production_aligned_replay / team_gate_long_window_compare`
+      - `equal_weight_committee` 若没有研究对照器，只能显式显示缺失
+      - 没有真实执行事实时，只能显示 `missing_execution_fact`
   - `tools/diagnostics/build_context_hub_manifest.py`
     - 用途：训练 / paper / review / 治理 / 账户 / 市场 的统一资产目录
   - `tools/diagnostics/build_cognitive_asset_manifest.py`
@@ -276,6 +311,10 @@
   - 长周期补充：`60d rank_ic / decile spread / topk`
   - `feature_group_ic`（仅 training_manifest 全特征来源可用）
   - 周度补充：`real_weekly` 与 `replay_weekly` 分开展示的 `4/12/24` 周窗口汇总
+- **边界提醒**：
+  - 正式口径支持 `5d / 10d / 20d / 60d`，但 latest 若来自 `candidate_history_live`，最近一版可能暂时缺少 `60d`；这通常表示未来收益窗口还没走满、`sample_days` 不足，不表示 `60d` 被废弃。
+  - `candidate_history_live` 主要回答“最近线上候选排序有没有用”；`training_manifest` 主要回答“训练域全特征里哪组特征更有解释力”。
+  - `candidate_history_live` 没有 `feature_group_ic` 往往是正常边界，因为它通常没有完整特征矩阵；若要看特征组解释，应主动改跑 `training_manifest`。
 - **什么时候应主动使用**：
   - 改了 `LGBM` 因子、标签、持有期
   - 怀疑 `RL` 表现下滑，但还不能确定问题在上游还是下游

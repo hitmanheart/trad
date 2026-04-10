@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-数据编排器接口
-定义纯编排层抽象, 只负责协调调用, 不包含具体业务逻辑.
-编排器通过服务注册表获取具体服务实例, 实现松耦合架构.
+数据验证接口（当前正式最小口径）
+
+说明：
+- 本文件历史上承载过多种“数据编排/下载/缺口/覆盖”协议；
+- 目前正式主链只保留 `IDataValidationService` 给 `zservices.validation.data_validation_service_impl`
+  使用；
+- 其余零正式消费者协议已退役删除，避免形成第二套数据服务接口标准。
 """
 
-from abc import ABC, abstractmethod
-from datetime import datetime
 from typing import Any, Protocol
 
 from share.types import DataType
-
-from .i_data_operation_service import OperationType
 
 
 class IDataService(Protocol):
@@ -29,126 +29,9 @@ class IDataService(Protocol):
         ...
 
 
-class IDataDownloadService(IDataService, Protocol):
-    """数据下载服务协议"""
-
-    def download_data(
-        self,
-        data_type: DataType,
-        symbols: list[str],
-        start_date: datetime,
-        end_date: datetime,
-        **kwargs,
-    ) -> dict[str, Any]:
-        """下载数据"""
-        ...
-
-
 class IDataValidationService(IDataService, Protocol):
     """数据验证服务协议"""
 
     def validate_data(self, data_type: DataType, data_path: str, **kwargs) -> dict[str, Any]:
         """验证数据"""
         ...
-
-
-class IDataGapAnalysisService(IDataService, Protocol):
-    """数据缺口分析服务协议"""
-
-    def analyze_gaps(
-        self,
-        data_type: DataType,
-        symbols: list[str],
-        start_date: datetime,
-        end_date: datetime,
-        **kwargs,
-    ) -> dict[str, Any]:
-        """分析数据缺口"""
-        ...
-
-
-class IDataCoverageService(IDataService, Protocol):
-    """数据覆盖状态服务协议"""
-
-    def get_coverage_status(
-        self,
-        data_type: DataType,
-        symbols: list[str],
-        start_date: datetime,
-        end_date: datetime,
-        **kwargs,
-    ) -> dict[str, Any]:
-        """获取覆盖状态"""
-        ...
-
-
-class IDataOrchestrator(ABC):
-    """数据编排器接口
-    核心功能：1. 数据调度 - 协调不同数据源的获取和更新 2. 数据管理 - 管理数据的生命周期
-    3. 数据验证 - 确保数据质量和一致性 4. 数据分发 - 将数据分发给不同的消费者
-    设计原则：- 支持多种数据源和格式 - 提供数据缓存和优化 - 集成到数据管理框架
-    - 确保数据处理的可靠性和效率"""
-
-    @abstractmethod
-    def orchestrate_data_download(
-        self,
-        data_types: list[DataType],
-        symbols: list[str],
-        start_date: datetime,
-        end_date: datetime,
-        operation_type: OperationType = OperationType.INCREMENTAL,
-        dry_run: bool = False,
-        trace_id: str | None = None,
-    ) -> dict[str, Any]:
-        """获取数据"""
-        pass
-
-    @abstractmethod
-    def orchestrate_data_validation(
-        self,
-        data_types: list[DataType],
-        data_path: str | None = None,
-        trace_id: str | None = None,
-    ) -> dict[str, Any]:
-        """验证数据"""
-        pass
-
-    @abstractmethod
-    def orchestrate_gap_analysis(
-        self,
-        data_types: list[DataType],
-        symbols: list[str],
-        start_date: datetime,
-        end_date: datetime,
-        trace_id: str | None = None,
-    ) -> dict[str, Any]:
-        """获取数据"""
-        pass
-
-    @abstractmethod
-    def orchestrate_coverage_check(
-        self,
-        data_types: list[DataType],
-        symbols: list[str],
-        start_date: datetime,
-        end_date: datetime,
-        trace_id: str | None = None,
-    ) -> dict[str, Any]:
-        """获取数据"""
-        pass
-
-    @abstractmethod
-    def get_supported_data_types(self) -> list[DataType]:
-        """获取支持的数据类型
-        Returns:
-            支持的数据类型列表
-        """
-        pass
-
-    @abstractmethod
-    def get_orchestrator_status(self) -> dict[str, Any]:
-        """获取编排器状态
-        Returns:
-            编排器状态信息
-        """
-        pass

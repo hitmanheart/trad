@@ -91,6 +91,9 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         self._register_lazy_page(
             "stock_selection_quality", "zui.pages.page_renders", "render_stock_selection_quality_page"
         )
+        self._register_lazy_page(
+            "profit_path_diagnostics", "zui.pages.page_renders", "render_profit_path_diagnostics_page"
+        )
         # 新增: 交易计划页面
         self._register_lazy_page("trading_plan", "zui.pages.page_renders", "render_trading_plan")
         # 新增: 交易关键开关面板（只读展示，避免靠人记开关）
@@ -288,17 +291,19 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "data_management": {"title": "数据管理", "icon": "📊", "category": "数据"},
             "stock_pool_stats": {"title": "基础股票池", "icon": "📈", "category": "数据"},
             "stock_selection_info": {"title": "选股信息", "icon": "🧾", "category": "数据"},
-            "stock_selection_quality": {"title": "ICIR选股质量", "icon": "🧪", "category": "数据"},
             # 训练 / 分析
             "rl_training_workspace": {"title": "RL训练总览", "icon": "🧠", "category": "训练"},
             "evolution_monitoring": {"title": "策略监控", "icon": "📡", "category": "训练"},
             "backtest_training": {"title": "回测训练", "icon": "🔬", "category": "训练"},
+            # 诊断
+            "stock_selection_quality": {"title": "ICIR选股质量", "icon": "🧪", "category": "诊断"},
+            "profit_path_diagnostics": {"title": "赚钱诊断", "icon": "💰", "category": "诊断"},
+            "cloud_review_settings": {"title": "云端归因", "icon": "☁️", "category": "诊断"},
+            "production_replay": {"title": "生产对齐回放", "icon": "🎬", "category": "诊断"},
             # 人工介入（只提示是否有待审核的新事件/新报告）
             # 系统工具
             "system_overview": {"title": "系统概览", "icon": "🖥️", "category": "系统工具"},
             "manual_review": {"title": "人工审核中心", "icon": "✅", "category": "系统工具"},
-            "cloud_review_settings": {"title": "云端归因", "icon": "☁️", "category": "系统工具"},
-            "production_replay": {"title": "生产对齐回放", "icon": "🎬", "category": "系统工具"},
             "tools_catalog": {"title": "工具总览", "icon": "🧰", "category": "系统工具"},
             "system_introspection": {"title": "系统内省", "icon": "🔍", "category": "系统工具"},
             "alert_center": {"title": "告警中心", "icon": "🔔", "category": "系统工具"},
@@ -310,13 +315,17 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         available_pages = self.get_available_pages()
         category_page_order = {
             "交易": ["trading_plan", "trade_switches"],
-            "数据": ["data_management", "stock_pool_stats", "stock_selection_info", "stock_selection_quality"],
+            "数据": ["data_management", "stock_pool_stats", "stock_selection_info"],
             "训练": ["rl_training_workspace", "evolution_monitoring", "backtest_training"],
+            "诊断": [
+                "stock_selection_quality",
+                "profit_path_diagnostics",
+                "cloud_review_settings",
+                "production_replay",
+            ],
             "系统工具": [
                 "system_overview",
                 "manual_review",
-                "cloud_review_settings",
-                "production_replay",
                 "tools_catalog",
                 "system_introspection",
                 "alert_center",
@@ -326,7 +335,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         with st.sidebar:
             st.markdown("## 导航")
             current = self.get_current_page()
-            categories_order = ["交易", "数据", "训练", "系统工具"]
+            categories_order = ["交易", "数据", "训练", "诊断", "系统工具"]
             for category in categories_order:
                 st.markdown(f"### {category}")
                 ordered_keys = [

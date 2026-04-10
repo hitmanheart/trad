@@ -102,6 +102,50 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
     assert eq["total_return"] == pytest.approx(0.1)
 
 
+def test_trading_plan_offline_eval_defaults_include_default_team(monkeypatch, tmp_path: Path) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
+
+    def _fake_run_backtest_via_unified(*_a, config, strategy_instance, **_kw):  # noqa: ANN001
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+        name = getattr(strategy_instance, "name", "")
+        values = [100_000.0, 100_000.0]
+        if name == "TradingPlanSignals":
+            values = [100_000.0, 103_000.0]
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=(values[-1] / values[0]) - 1.0),
+            portfolio_history=[{"portfolio_value": float(v)} for v in values],
+            trade_history=[],
+            metadata={"engine_facts": {"daily_returns": [0.03], "order_history": []}},
+        )
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+
+    plan_root = tmp_path / "plans"
+    _write_json(plan_root / "2026-01-02" / "trading_plan_default.json", {"signals": [{"symbol": "000001.SZ", "target_position": 0.4}]})
+    _write_json(plan_root / "2026-01-02" / "trading_plan_stable.json", {"signals": [{"symbol": "000001.SZ", "target_position": 0.2}]})
+
+    report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        trader_types=None,
+        horizons=[1],
+        write=False,
+        index_symbol=None,
+    )
+
+    assert report["config"]["trader_types"][0] == "default"
+    assert "default__1" in report["results"]
+
+
 def test_trading_plan_offline_eval_supports_window_end_and_history_only_write(monkeypatch, tmp_path: Path) -> None:
     from zservices.trading import trading_plan_offline_evaluation_service as svc
 

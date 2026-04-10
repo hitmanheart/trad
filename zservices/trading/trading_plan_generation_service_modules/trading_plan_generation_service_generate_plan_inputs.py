@@ -85,18 +85,19 @@ def build_team_seat_budget_feedback(*, team_budget: dict[str, Any] | None, trade
 def build_plan_input_seat_state_snapshot(
     *,
     as_of_date: str,
+    trader_type: str | None,
     account_config: dict[str, Any] | None,
     diagnostics: dict[str, Any] | None,
     load_json: Callable[[str], dict[str, Any] | None],
 ) -> dict[str, Any] | None:
     if not isinstance(account_config, dict) or not isinstance(diagnostics, dict):
-        return None
+        diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
+        if not isinstance(account_config, dict):
+            return None
 
     budget = diagnostics.get("team_seat_budget") if isinstance(diagnostics.get("team_seat_budget"), dict) else {}
     exposure = diagnostics.get("team_account_exposure") if isinstance(diagnostics.get("team_account_exposure"), dict) else {}
     seats_budget = budget.get("seats") if isinstance(budget.get("seats"), dict) else {}
-    if not seats_budget:
-        return None
 
     seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
     seat_ledger_path = str(seat_ledger_meta.get("path") or "").strip()
@@ -186,6 +187,68 @@ def build_plan_input_seat_state_snapshot(
             },
         }
 
+    if not seats_out and ledger_seats:
+        requested_trader = str(trader_type or "").strip()
+        for seat_id, ledger_row_raw in list(ledger_seats.items()):
+            ledger_row = ledger_row_raw if isinstance(ledger_row_raw, dict) else {}
+            owner_trader = str(ledger_row.get("owner_trader") or seat_id).strip()
+            if requested_trader and requested_trader not in {str(seat_id).strip(), owner_trader}:
+                continue
+            positions = ledger_row.get("positions") if isinstance(ledger_row.get("positions"), dict) else {}
+            committed_capital = 0.0
+            symbol_count = 0
+            sellable_symbol_count = 0
+            locked_symbol_count = 0
+            for _symbol, pos_row in positions.items():
+                if not isinstance(pos_row, dict):
+                    continue
+                symbol_count += 1
+                if _num(pos_row.get("sellable_shares"), 0.0) > 0.0:
+                    sellable_symbol_count += 1
+                if _num(pos_row.get("locked_shares_today"), 0.0) > 0.0:
+                    locked_symbol_count += 1
+                committed_capital += max(
+                    0.0,
+                    _num(pos_row.get("shares_total"), 0.0) * _num(pos_row.get("avg_cost"), 0.0),
+                )
+            deployable_cash = _num(ledger_row.get("deployable_cash"), 0.0)
+            reserved_cash = _num(ledger_row.get("reserved_cash"), 0.0)
+            seats_out[str(seat_id)] = {
+                "owner_trader": owner_trader or str(seat_id),
+                "status": "active" if deployable_cash > 0.0 or committed_capital > 0.0 else "missing",
+                "deployable_cash": float(max(0.0, deployable_cash)),
+                "reserved_cash": float(max(0.0, reserved_cash)),
+                "committed_capital": float(max(0.0, committed_capital)),
+                "approved_buying_power": float(max(0.0, deployable_cash)),
+                "constraints_applied": ["seat_ledger_only_fallback"],
+                "override_reason": "seat_state_snapshot_fallback_from_ledger",
+                "performance_evidence_status": "missing",
+                "evidence_source_summary": {
+                    "seat_ledger_status": "ok",
+                    "account_exposure_status": None,
+                    "performance_evidence_status": None,
+                    "risk_hard_limits_status": None,
+                },
+                "positions_summary": {
+                    "symbol_count": int(symbol_count),
+                    "sellable_symbol_count": int(sellable_symbol_count),
+                    "locked_symbol_count": int(locked_symbol_count),
+                },
+                "feature_snapshot": {
+                    "status": "fallback",
+                    "total_capital_estimate": float(max(1.0, committed_capital + deployable_cash + reserved_cash)),
+                    "deployable_cash_ratio": None,
+                    "reserved_cash_ratio": None,
+                    "committed_capital_ratio": None,
+                    "approved_buying_power_ratio": None,
+                    "symbol_count": int(symbol_count),
+                    "sellable_symbol_count": int(sellable_symbol_count),
+                    "locked_symbol_count": int(locked_symbol_count),
+                },
+            }
+            if requested_trader:
+                break
+
     if not seats_out:
         return None
 
@@ -203,7 +266,7 @@ def build_plan_input_seat_state_snapshot(
         "source_versions": {
             "seat_ledger_version": seat_ledger_version,
             "exposure_version": str(exposure.get("exposure_version") or "") or None,
-            "budget_version": str(budget.get("budget_version") or "") or None,
+            "budget_version": str(budget.get("budget_version") or "") or ("seat_ledger_only_fallback_v1" if not seats_budget else None),
         },
         "artifacts": {
             "seat_ledger_last_path": seat_ledger_path or None,
@@ -225,6 +288,7 @@ def with_plan_input_seat_state_snapshot(
 ) -> dict[str, Any] | None:
     snapshot = build_plan_input_seat_state_snapshot(
         as_of_date=str(as_of_date),
+        trader_type=str(trader_type or "").strip() or None,
         account_config=account_config,
         diagnostics=diagnostics,
         load_json=load_json,

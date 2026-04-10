@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from share.contracts.rl_evaluation_contracts import (
+from share.contracts.evaluation_contracts import (
     EnhancedIndividualConfig,
     RLEvaluationConfig,
 )

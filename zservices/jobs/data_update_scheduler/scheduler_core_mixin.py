@@ -7,9 +7,10 @@
 import logging
 import uuid
 import threading
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -30,10 +31,248 @@ from .task_defs import DataUpdateTaskType, TaskPriority
 
 logger = logging.getLogger(__name__)
 
+_FORMAL_TRADER_TYPES = ["stable", "trend", "opportunistic", "explorer"]
+_STARTUP_PLAN_GAP_SCAN_TRADING_DAYS = 5
+_BEIJING_TZ = ZoneInfo("Asia/Shanghai")
+
 
 
 
 class DataUpdateSchedulerCoreMixin:
+    @staticmethod
+    def _startup_gap_snapshot_path(*, as_of_date: str) -> Path:
+        return Path("runtime_data") / "stock_selection_history" / f"{str(as_of_date)}_stock_selection_by_trader.json"
+
+    @staticmethod
+    def _startup_gap_plan_paths(*, as_of_date: str) -> list[Path]:
+        plan_dir = Path("reports") / "trader_plans" / str(as_of_date)
+        return [plan_dir / "trading_plan_default.json"] + [
+            plan_dir / f"trading_plan_{trader_type}.json" for trader_type in _FORMAL_TRADER_TYPES
+        ]
+
+    def _collect_recent_formal_plan_gap_days_on_startup(
+        self,
+        *,
+        latest_common_trade_date: str,
+        recent_trading_days: int = _STARTUP_PLAN_GAP_SCAN_TRADING_DAYS,
+    ) -> list[dict[str, Any]]:
+        latest_common = str(latest_common_trade_date or "").strip()
+        if not latest_common:
+            return []
+
+        from zservices.trading.calendar_service import get_calendar_service
+
+        end_day = date.fromisoformat(latest_common)
+        start_day = end_day - timedelta(days=21)
+        calendar = get_calendar_service()
+        cal_result = calendar.get_trading_days(
+            start_date=start_day.isoformat(),
+            end_date=end_day.isoformat(),
+        )
+        trading_days = [str(item).strip() for item in (cal_result.trading_days or []) if str(item).strip()]
+        if not trading_days:
+            return []
+
+        now_bj = datetime.now(tz=_BEIJING_TZ)
+        today_bj = now_bj.date().isoformat()
+        if (now_bj.hour, now_bj.minute) < (17, 30):
+            trading_days = [day for day in trading_days if day < today_bj]
+        recent_days = trading_days[-max(1, int(recent_trading_days or 1)) :]
+
+        gaps: list[dict[str, Any]] = []
+        for day_str in recent_days:
+            snapshot_path = self._startup_gap_snapshot_path(as_of_date=day_str)
+            missing_snapshot = not snapshot_path.exists()
+            missing_plan_paths = [
+                str(path).replace("\\", "/")
+                for path in self._startup_gap_plan_paths(as_of_date=day_str)
+                if not path.exists()
+            ]
+            if not missing_snapshot and not missing_plan_paths:
+                continue
+            gaps.append(
+                {
+                    "as_of_date": str(day_str),
+                    "missing_snapshot": bool(missing_snapshot),
+                    "snapshot_path": str(snapshot_path).replace("\\", "/"),
+                    "missing_plan_paths": missing_plan_paths,
+                }
+            )
+        return gaps
+
+    def _repair_recent_trading_plan_chain_gaps_on_startup(
+        self,
+        *,
+        snapshot_reconcile: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        reconcile = snapshot_reconcile if isinstance(snapshot_reconcile, dict) else {}
+        latest_common = str(
+            ((reconcile.get("snapshot") or {}).get("latest_common_trade_date"))
+            or ((reconcile.get("host") or {}).get("latest_common_trade_date"))
+            or ""
+        ).strip()
+        out: dict[str, Any] = {
+            "status": "skipped",
+            "latest_common_trade_date": latest_common,
+            "scanned_recent_trading_days": int(_STARTUP_PLAN_GAP_SCAN_TRADING_DAYS),
+            "gap_days": [],
+            "repaired_days": [],
+            "failed_days": [],
+            "evidence_refresh": {},
+        }
+        if not latest_common:
+            out["reason"] = "missing_latest_common_trade_date"
+            return out
+
+        gap_days = self._collect_recent_formal_plan_gap_days_on_startup(
+            latest_common_trade_date=latest_common,
+            recent_trading_days=_STARTUP_PLAN_GAP_SCAN_TRADING_DAYS,
+        )
+        out["gap_days"] = gap_days
+        if not gap_days:
+            out["reason"] = "no_recent_gaps"
+            return out
+
+        from zservices.preflight.profit_path_diagnostics_service import generate_profit_path_diagnostics
+        from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
+        from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+        from zservices.trading.trading_plan_offline_evaluation_service import (
+            generate_trading_plan_offline_evaluation_report,
+        )
+
+        for gap in gap_days:
+            as_of_date = str(gap.get("as_of_date") or "").strip()
+            if not as_of_date:
+                continue
+            trace_id = f"startup_gap_repair_{as_of_date.replace('-', '')}_{uuid.uuid4().hex[:8]}"
+            workflow_id = f"startup_gap_repair_{as_of_date.replace('-', '')}"
+            gap_failed = False
+
+            snapshot_path = self._startup_gap_snapshot_path(as_of_date=as_of_date)
+            snapshot_paths: dict[str, str] | None = None
+            if not snapshot_path.exists():
+                selection_task = DataUpdateTask(
+                    task_id=f"{workflow_id}_stock_selection_{uuid.uuid4().hex[:6]}",
+                    task_type=DataUpdateTaskType.STOCK_SELECTION,
+                    priority=TaskPriority.NORMAL,
+                    max_retries=1,
+                    metadata={
+                        "workflow_id": workflow_id,
+                        "as_of_date": as_of_date,
+                        "max_selections": 20,
+                        "trader_types": list(_FORMAL_TRADER_TYPES),
+                        "max_selections_by_trader": {trader_type: 20 for trader_type in _FORMAL_TRADER_TYPES},
+                        "max_candidate_symbols": 200,
+                        "startup_gap_repair": True,
+                        "startup_gap_repair_reason": "scheduler_startup_recent_plan_gap",
+                    },
+                )
+                if not bool(self._execute_stock_selection(selection_task, trace_id)):
+                    gap_failed = True
+                    out["failed_days"].append(
+                        {
+                            "as_of_date": as_of_date,
+                            "stage": "stock_selection",
+                            "error": str(selection_task.error_message or "stock_selection_failed"),
+                        }
+                    )
+                else:
+                    raw_paths = selection_task.metadata.get("stock_selection_snapshot_paths")
+                    snapshot_paths = dict(raw_paths) if isinstance(raw_paths, dict) else None
+
+            if gap_failed:
+                continue
+
+            if snapshot_paths is None and snapshot_path.exists():
+                snapshot_paths = {"runtime_history": str(snapshot_path).replace("\\", "/")}
+
+            export_task = DataUpdateTask(
+                task_id=f"{workflow_id}_trader_plan_export_{uuid.uuid4().hex[:6]}",
+                task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+                priority=TaskPriority.NORMAL,
+                max_retries=1,
+                metadata={
+                    "workflow_id": workflow_id,
+                    "gate_version_id": "gate_v1_preview",
+                    "prefer_governed_output": False,
+                    "trade_executability_snapshot_gate_enabled": True,
+                    "as_of_date": as_of_date,
+                    "plan_output_root": "reports/trader_plans",
+                    "plan_generation": {"mode": "force_regenerate"},
+                    "trader_types": list(_FORMAL_TRADER_TYPES),
+                    "stock_selection_snapshot_paths": dict(snapshot_paths or {}),
+                    "startup_gap_repair": True,
+                    "startup_gap_repair_reason": "scheduler_startup_recent_plan_gap",
+                },
+            )
+            if not bool(self._execute_trader_plan_export(export_task, trace_id)):
+                out["failed_days"].append(
+                    {
+                        "as_of_date": as_of_date,
+                        "stage": "trader_plan_export",
+                        "error": str(export_task.error_message or "trader_plan_export_failed"),
+                    }
+                )
+                continue
+
+            out["repaired_days"].append(as_of_date)
+
+        if not out["repaired_days"]:
+            out["status"] = "partial_error" if out["failed_days"] else "skipped"
+            out["reason"] = "repair_failed"
+            return out
+
+        latest_repaired_day = sorted([str(x) for x in out["repaired_days"]])[-1]
+        evidence_refresh: dict[str, Any] = {}
+        try:
+            generate_trading_plan_briefing_report(as_of_date=latest_repaired_day, write=True)
+            evidence_refresh["trading_plan_briefing"] = {
+                "status": "ok",
+                "as_of_date": latest_repaired_day,
+                "path": "runtime_data/trading_plan_brief_last.json",
+            }
+        except Exception as exc:
+            evidence_refresh["trading_plan_briefing"] = {"status": "error", "error": str(exc)}
+
+        try:
+            offline_eval = generate_trading_plan_offline_evaluation_report(
+                plan_root="reports/trader_plans",
+                window_end=latest_repaired_day,
+                write=True,
+            )
+            evidence_refresh["trading_plan_offline_eval"] = {
+                "status": str(offline_eval.get("status") or "ok"),
+                "window_end": str(offline_eval.get("window_end") or latest_repaired_day),
+                "path": "runtime_data/trading_plan_offline_eval_last.json",
+            }
+        except Exception as exc:
+            evidence_refresh["trading_plan_offline_eval"] = {"status": "error", "error": str(exc)}
+
+        try:
+            promotion = generate_promotion_evidence_report(write=True)
+            evidence_refresh["promotion_evidence"] = {
+                "status": str(promotion.get("status") or "ok"),
+                "path": "runtime_data/promotion_evidence_last.json",
+            }
+        except Exception as exc:
+            evidence_refresh["promotion_evidence"] = {"status": "error", "error": str(exc)}
+
+        try:
+            diagnostics = generate_profit_path_diagnostics(
+                scene_type="official_offline_eval_latest",
+                write=True,
+            )
+            evidence_refresh["profit_path_diagnostics"] = {
+                "status": str(diagnostics.get("status") or "ok"),
+                "path": "runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json",
+            }
+        except Exception as exc:
+            evidence_refresh["profit_path_diagnostics"] = {"status": "error", "error": str(exc)}
+
+        out["status"] = "ok" if not out["failed_days"] else "partial_error"
+        out["evidence_refresh"] = evidence_refresh
+        return out
+
     def _get_task_state_service(self) -> SchedulerTaskStateService:
         service = getattr(self, "_task_state_service", None)
         if service is None:
@@ -173,10 +412,23 @@ class DataUpdateSchedulerCoreMixin:
         return self._get_task_registry().build_task_handlers()
 
     def initialize(self):
+        snapshot_reconcile: dict[str, Any] = {}
         try:
-            self._reconcile_trad_data_snapshot_on_startup()
+            snapshot_reconcile = self._reconcile_trad_data_snapshot_on_startup()
         except Exception as e:
             logger.error(f"trad_data 快照启动对账失败: {e}")
+        try:
+            repair_result = self._repair_recent_trading_plan_chain_gaps_on_startup(
+                snapshot_reconcile=snapshot_reconcile,
+            )
+            logger.info(
+                "scheduler 启动补洞完成: status=%s repaired_days=%s failed_days=%s",
+                str(repair_result.get("status") or ""),
+                ",".join(str(x) for x in (repair_result.get("repaired_days") or [])) or "-",
+                ",".join(str((item or {}).get("as_of_date") or "") for item in (repair_result.get("failed_days") or []) if isinstance(item, dict)) or "-",
+            )
+        except Exception as e:
+            logger.error(f"scheduler 启动补洞失败: {e}", exc_info=True)
         try:
             # 通过治理工厂获取服务编排器实例，而不是直接构造，避免脑裂。
             # 说明：调度器核心任务（数据下载、每日工作流）并不强依赖 ServiceOrchestrator；

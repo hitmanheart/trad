@@ -23,9 +23,9 @@ from share.types import (
     ValidationIssue,
     ValidationLevel,
     ValidationReport,
-    ValidationResultEnum,
     ValidationSeverity,
 )
+from share.types.business.data_types import ValidationResultEnum
 from share.types.system import ServiceLifecycleState as ServiceStatus
 
 

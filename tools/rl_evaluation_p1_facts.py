@@ -7,6 +7,7 @@
   - baseline_delta（相对业务基线 / incumbent 的提升）
   - multi_window_consistency（多窗口稳定性）
   - cross_seed_consistency（跨 seed 稳定性）
+- 当前定位：research-only helper（研究辅助脚本），用于训练解释，不是正式赚钱结论默认入口。
 - 只读已有落盘事实，不改训练主链、不改正式放行逻辑。
 """
 

@@ -41,6 +41,9 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
                 "feature_set_version": "stock_selection_features_v5",
                 "label_family_version": "label_v7",
                 "training_profile_id": "profile_demo",
+                "source": "candidate_history_live_scores",
+                "execution_mode": "candidate_history_backfill",
+                "canonical_horizons_days": [5, 10, 20, 60],
                 "by_trader": {
                     "stable": {
                         "candidate_pool_stats": {
@@ -190,6 +193,11 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     assert out["status"] == "ready"
     assert out["feature_set_lifecycle"] == "history_only"
     assert out["feature_set_history_only"] is True
+    assert out["canonical_horizons"] == ["5d", "10d", "20d", "60d"]
+    assert out["available_horizons"] == ["5d"]
+    assert out["missing_horizons"] == ["10d", "20d", "60d"]
+    assert out["source_human_summary"]["source_label"] == "live 候选历史"
+    assert "sample_days 不够" in out["source_human_summary"]["horizon_hint"]
     assert out["traders"][0]["trader_type"] == "stable"
     assert out["horizons"][0]["rank_ic_mean"] == 0.31
     assert out["feature_groups"][0]["group_name"] == "stock_daily_state"
@@ -457,3 +465,75 @@ def test_page_factory_registers_tools_catalog_icir_and_production_replay_pages()
     assert "tools_catalog" in pages
     assert "stock_selection_quality" in pages
     assert "production_replay" in pages
+
+
+def test_build_profit_path_diagnostics_view_model_reads_snapshot(tmp_path, monkeypatch) -> None:
+    latest_path = tmp_path / "runtime_data" / "profit_path_diagnostics_last.json"
+    scene_dir = tmp_path / "runtime_data" / "profit_path_diagnostics_scene_last"
+    scene_path = scene_dir / "official_offline_eval_latest.json"
+    history_dir = tmp_path / "runtime_data" / "profit_path_diagnostics_history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    latest_path.parent.mkdir(parents=True, exist_ok=True)
+    scene_dir.mkdir(parents=True, exist_ok=True)
+    scene_path.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "generated_at": "2026-04-09T10:00:00+00:00",
+                "scene_type": "official_offline_eval_latest",
+                "window_end": "2026-04-08",
+                "summary": {"headline": "team 近窗收益=0.0200"},
+                "results": {
+                    "team_value_add": {"status": "ready", "role_rows": [{"role": "default"}]},
+                    "trader_style_authenticity": {"rows": [{"trader_type": "stable"}]},
+                    "buy_path_dilution": {"rows": [{"symbol": "000001.SZ"}]},
+                    "seat_capacity_pressure": {"rows": [{"trader_type": "stable"}]},
+                    "behavior_quality_watch": {"recommendation_reason": "profitability_gate_failed"},
+                },
+                "diagnostics": {"missing_inputs": []},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    latest_path.write_text("{}", encoding="utf-8")
+    (history_dir / "2026-04-08_profit_path_diagnostics__official_offline_eval_latest.json").write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-04-09T10:00:00+00:00",
+                "scene_type": "official_offline_eval_latest",
+                "window_end": "2026-04-08",
+                "status": "ok",
+                "summary": {"headline": "team 近窗收益=0.0200"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        data_service,
+        "_resolve_project_file",
+        lambda _path: (
+            history_dir
+            if "profit_path_diagnostics_history" in str(_path)
+            else scene_path
+            if "profit_path_diagnostics_scene_last/official_offline_eval_latest.json" in str(_path)
+            else latest_path
+        ),
+    )
+
+    out = data_service.build_profit_path_diagnostics_view_model(scene_type="official_offline_eval_latest")
+
+    assert out["status"] == "ok"
+    assert out["team_value_add"]["role_rows"][0]["role"] == "default"
+    assert out["trader_style_authenticity"]["rows"][0]["trader_type"] == "stable"
+    assert out["history_rows"][0]["scene_type"] == "official_offline_eval_latest"
+
+
+def test_page_factory_registers_profit_path_diagnostics_page() -> None:
+    factory = PageFactory()
+    pages = factory.get_available_pages()
+
+    assert "profit_path_diagnostics" in pages
+    assert pages["profit_path_diagnostics"]["title"] == "赚钱诊断"

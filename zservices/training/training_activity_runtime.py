@@ -22,6 +22,7 @@ _RL_BATCH_JOB_KEYS = {
     "rl_formal_training",
     "rl_smoke_training",
     "rl_regression_training",
+    "rl_high_budget_training",
 }
 _RL_TERMINAL_STATUSES = {"finished", "failed", "blocked", "success", "completed"}
 _STALE_RUNNING_GRACE_SECONDS = 15 * 60

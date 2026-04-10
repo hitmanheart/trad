@@ -151,7 +151,7 @@ def initialize_services():
 
 def main() -> None:
     """应用主函数：渲染导航与当前页面（极简版）"""
-    st.set_page_config(page_title="quant自进化炒股", page_icon="📊", layout="wide")
+    st.set_page_config(page_title="自进化交易决策系统", page_icon="📊", layout="wide")
 
     # Global UI readability defaults:
     st.markdown(

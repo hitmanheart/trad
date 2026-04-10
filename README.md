@@ -3,6 +3,7 @@
 - 快速入口（新窗口 / 新 AI 先看这些）
   - 工具总目录入口：`tools/readme-tools.md`
   - 项目总契约：`docs/architecture/PROJECT_CONTRACTS.md`
+  - 四层接口治理总入口：`docs/architecture/PROJECT_CONTRACTS.md` 中的 `0.2 share/interfaces 与 share/types 当前正式口径`、`0.3 zservices/interfaces 当前正式口径`、`0.4 zinfra/interfaces 当前正式口径`、`0.5 zcore/interfaces 当前正式口径`
   - 日志治理契约：`docs/architecture/LOGGING_GOVERNANCE.md`
   - 密钥治理契约：`docs/architecture/SECRET_GOVERNANCE.md`
   - 密钥登记清单：`docs/architecture/SECRET_INVENTORY.md`
@@ -24,17 +25,24 @@
   - MarketEnv 验证入口：`tools/diagnostics/build_market_env_validation.py`
   - SectorEnv 验证入口：`tools/diagnostics/build_sector_env_validation.py`
   - MarketEnv 根因诊断入口：`tools/diagnostics/build_market_env_rootcause_report.py`
+  - 赚钱链条诊断入口：`tools/diagnostics/build_profit_path_diagnostics.py`
   - UI 正式页面口径：
     - `RL训练总览`：正式 RL 主看板；只聚合 `incumbent / training_history / high_budget / offline_eval / promotion_evidence / rl_attribution / training_post_eval cloud review`，不在 UI 内重算第二套训练结论
     - `选股信息`：正式选股主链读板页；只展示 `Universe 最近事实 / 最近选股快照 / 当前 StockSelector 正式版本与 effective_config`，不再把这两块塞回 `系统概览`
-    - `ICIR选股质量`：正式选股质量证据页；现在紧跟在 `数据 -> 选股信息` 后面，专门回答“候选排序本身有没有信息含量”
-    - `云端归因`：只保留云端 provider 配置、场景工作台、手工补触发入口；正式云端结论正文不再在 `系统概览` 重复展示
+    - `诊断`：Web 新的正式诊断分组；把 `ICIR选股质量 / 赚钱诊断 / 云端归因 / 生产对齐回放` 放在一起，减少“赚钱证据、解释证据、回放入口”散在多个分组里的认知成本
+    - `ICIR选股质量`：正式选股质量证据页；现在位于 `诊断` 分组，专门回答“候选排序本身有没有信息含量”
+    - `赚钱诊断`：正式赚钱链条读板页；只读 `profit_path_diagnostics`，专门回答“team 是否真增益、哪层在吃利润、seat 是否挤占 trader 机会”；页面同时必须明确展示“快照生成时间”和“被评估窗口终点”是两回事，避免把旧窗口误看成旧文件
+      - 正式 latest 兼容入口仍保留：`runtime_data/profit_path_diagnostics_last.json`
+      - 场景 latest 固定入口：`runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json`、`runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json`、`runtime_data/profit_path_diagnostics_scene_last/team_gate_long_window_compare.json`
+      - 人话：以后“正式赚钱结论”和“回放赚钱结论”不再互相覆盖，先选场景再看结论
+    - `云端归因`：只保留云端 provider 配置、场景工作台、手工补触发入口；正式云端结论正文不再在 `系统概览` 重复展示；现在位于 `诊断` 分组
     - `策略监控`：沿用页面 key `evolution_monitoring`，但正式含义已收口为“离线评估 / 纸面反馈 / 监控事实只读页面”；页面只读 `evolution_monitor` 与相关 SSOT，不再展示演示能力
     - `新闻/政策训练`：当前未接入真实训练后端，已退出正式导航；历史页面文件仅作研究/追溯材料，不得当作正式入口
     - `数据管理`：只保留真实目录快照与正式入口提示；导入 / 导出 / 批量操作 / 未接入刷新按钮不再作为正式 UI 能力展示
   - 生产对齐回放入口：`tools/run_production_aligned_replay.py`（先看 `docs/howto/evaluation_entrypoints.md` 中的 `0.5B 回测 / 回放工具地图`）
     - 当前固定补充：正式回放现在要明确区分 3 类模式：`historical_artifacts_only`（只看历史原证据）、`rebuild_missing_artifacts`（只补缺口）、`rebuild_all_with_current_incumbents`（用今天最新正式主链重放整段历史，但写入独立回放目录，不覆盖真实历史计划证据）
-    - UI 入口：统一从 Web `生产对齐回放` 页面进入；运行态看 `runtime_data/production_aligned_replay_runtime.json`，历史结果看 `runtime_data/production_aligned_replay_history/`
+    - UI 入口：统一从 Web `诊断 -> 生产对齐回放` 页面进入；运行态看 `runtime_data/production_aligned_replay_runtime.json`，历史结果看 `runtime_data/production_aligned_replay_history/`
+    - 回放成功且 `write_reports=True` 时，会自动刷新 `production_aligned_replay` 场景的赚钱诊断 latest；不会覆盖正式 `official_offline_eval_latest`
   - 回放方案归档：`docs/archive/FIX_HUICE_1_ARCHIVE.md`
   - RL 高预算统一外壳：`docs/howto/rl_high_budget_training.md`
   - RL 训练总览页说明：`docs/howto/rl_training_workspace.md`
@@ -42,6 +50,12 @@
   - LGBM 正式训练入口：`tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
   - RL 正式训练主链：`tools/run_rl_training_from_schedule.py`
   - 共享层边界说明：`share/README-share-layer.md`
+  - 共享契约治理口径：`docs/architecture/PROJECT_CONTRACTS.md` 中的 `0.1 share/contracts 当前正式治理口径（2026-04-10，强约束）`
+  - 当前接口治理速记：
+    - `share.interfaces`：共享抽象正式入口；已收掉一批零消费者顶层导出
+    - `zservices.interfaces`：只保留运行态服务注册表 + 数据验证最小接口
+    - `zinfra.interfaces`：只保留正式底层接口；`i_cache_manager.py` 只是兼容 shim，不是第二套标准
+    - `zcore.interfaces`：主要保留策略接口 + 指标 shim；真正指标标准在 `zcore.kernel.interfaces`
   - 5 分钟固定交接清单：`README.md` 中的 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`
 
 - 结论小结
@@ -49,6 +63,27 @@
   - 当前生产语义：只生成以 `as_of_date` 为基准的 T+1 执行计划（落盘为 SSOT），不自动下单；任何会改变“生产交易语义”的升级必须走发布级（代码+git，可回滚）。
     - 运行时覆盖（runtime override）：允许少量“治理/灰度/paper-only”的 runtime SSOT 覆盖（如 paper_active、stock_selector registry），但必须满足：可审计、可回滚、默认不直接切换生产语义。
     - 例外（paper lane）：周末证据任务可以产生“建议的 paper 覆盖”，但写入 `runtime_data/paper_active/` 前必须人工 ack（强流程；只影响 paper，不改写 git 跟踪配置）。
+  - `share/contracts` 当前正式治理口径（2026-04-10）：
+    - 当前正式共享契约目录只保留 `21` 个根层 `.py` 文件，不再保留“只给测试用”“历史重构草稿”“重复类型定义”这类旧文件。
+    - `share/contracts/` 当前没有业务子目录；唯一 `__pycache__/` 是 Python 运行缓存（人话：临时编译垃圾），不是正式源码。
+    - RL 评估正式入口：`share/contracts/evaluation_contracts.py`
+    - UI 正式类型入口：
+      - `share/types/ui_types.py`
+      - `share/contracts/ui_components.py`（只保留组件契约，复用统一 UI 类型）
+    - GapAnalysis 正式入口：
+      - 接口：`share/interfaces/i_gap_analysis_service.py`
+      - 类型：`zservices/data/gap_analysis/types.py`
+    - 已退役且不得恢复为正式入口的旧文件：
+      - `share/contracts/coverage_analysis_contract.py`
+      - `share/contracts/coverage_analysis_config.py`
+      - `share/contracts/data_operation_service_contract.py`
+      - `share/contracts/data_persistence_contract.py`
+      - `share/contracts/data_management_components_contract.py`
+      - `share/contracts/progress_renderer_contract.py`
+      - `share/contracts/refactor_contracts.py`
+      - `share/contracts/rl_evaluation_contracts.py`
+      - `zservices/interfaces/i_gap_analysis_service.py`
+    - 人话：以后如果要改共享契约，先看这组正式入口，不要再从退役文件或缓存目录里找第二套标准。
   - 文档口径（按用途分层）：
     - 工作规范（跨项目通用）：`DESIGN.md`
     - 项目级契约/SSOT 索引（项目特定）：`docs/architecture/PROJECT_CONTRACTS.md`
@@ -64,7 +99,7 @@
     - 模型特征接入总纪律（重要，LGBM/RL/未来模型都看）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
     - 周期任务/训练容器路由 SSOT（重要，先看这个再选容器）：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`
     - 选股特征供给注册表（重要，先看这个再加特征）：`share/contracts/stock_selection_feature_supply_registry.py`
-    - 当前阶段正式实施文档（只看 README 点名这些）：`docs/architecture/RL_MAINLINE_GUIDE.md`、`my/fix-xuangu-3.md`
+    - 当前阶段正式实施文档（只看 README 点名这些）：`docs/architecture/RL_MAINLINE_GUIDE.md`、`my/fix-xuangu-3.md`、`fix-tisheng.md`
     - 相关已收口归档（需要追溯来路时看）：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`、`docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`
   - 当前训练模型版本查看脚本（重要）：`python3 tools/report_model_versions.py`
   - 当前 ICIR 快照生成工具（重要）：`python3 tools/build_stock_selection_quality_snapshot.py`
@@ -187,6 +222,11 @@
 
 - 启动服务（推荐：后台调度器常驻 + UI 按需）
   - 后台调度器（常驻，负责 daily_workflow 等）：`docker compose up -d scheduler`
+    - 启动补洞：`scheduler` 启动后会先做一次“最近交易日正式链缺口扫描”；若发现最近交易日缺少 `stock_selection_history` 或 `reports/trader_plans/<day>/`，会按正式 handler 口径补最近缺口，再刷新 `trading_plan_brief / offline_eval / promotion_evidence / 赚钱诊断`
+    - 人话：就算关键交易日错过了 `17:30`，只要你后面把 `scheduler` 拉起来，系统也会优先把最近缺的正式计划链补上，减少证据断档
+    - 外部保活脚本：`tools/watchdog/check_and_start_scheduler.ps1`
+      - 用途：给宿主机计划任务调用；若 `scheduler` 没在跑，则尝试启动，最多 2 次，失败写告警事实
+      - 注意：这是宿主机补强，不是容器内自启动；容器没起来时，只能靠宿主机调度器拉起它
   - Web/UI（按需）：`docker compose up -d app`
 - Web/UI（Streamlit）
   - http://localhost:8501
@@ -338,10 +378,12 @@
     - 晋升证据只读引用：`runtime_data/promotion_evidence_last.json::stock_selection_quality_reference`
     - 作用：回答“候选股排序本身有没有信息含量”，帮助区分“上游选股弱”还是“下游执行弱”
     - 当前正式 horizon：`5d / 10d / 20d / 60d`
+    - latest 读法边界：正式口径支持 `5d / 10d / 20d / 60d`，但 `runtime_data/stock_selection_quality_last.json` 若来自 `candidate_history_live`，最近一版可能暂时缺少 `60d`；这通常表示未来收益窗口还没走满、`sample_days` 不够，不表示 `60d` 能力已下线。人话：看到 latest 没有 `60d`，先看样本天数，不要先怀疑主链坏了。
     - 周度口径：`real_weekly`（基于真实候选历史）与 `replay_weekly`（基于训练/回放）分开展示，禁止混成一个总分
     - 环境切片口径：复用 `market_env_daily_facts` 的正式字段，按 `market_environment / market_risk_level / market_volatility_state / market_trend_direction` 拆开看，禁止再造第二套 regime 定义
     - 因子治理口径：复用 `feature_group_ic_by_horizon + stock_selection_feature_supply_registry.py`，只回答“哪些特征组更值得继续观察”，禁止自动删因子或自动切换正式配置
     - 边界：它是训练解释/证据层，不替代 `offline_eval / promotion_evidence`，也不会自动改交易行为
+    - 来源读法：`candidate_history_live` 更适合回答“最近线上候选排序有没有用”；`training_manifest` 更适合回答“训练域全特征里哪组特征更有解释力”。人话：前者偏近线真实候选，后者偏训练解释，不能混着当同一种证据。
     - 什么时候应主动使用：
       - 新增/删除/替换 `LGBM` 因子、标签、持有期后，应主动跑一次
       - 怀疑 `RL` 效果变差，但不确定是“上游候选池弱”还是“下游执行弱”时，应主动跑一次

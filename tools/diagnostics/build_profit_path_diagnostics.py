@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/diagnostics/build_profit_path_diagnostics.py
+文件名：build_profit_path_diagnostics.py
+文件职责：生成赚钱链条诊断只读快照，帮助判断 team 是否真增益、哪层在吃利润、seat 是否挤占 trader 机会。
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from zservices.preflight.profit_path_diagnostics_service import (
+    DEFAULT_INPUT_ROOT,
+    DEFAULT_OUTPUT_ROOT,
+    DEFAULT_REPORTS_ROOT,
+    generate_profit_path_diagnostics,
+)
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="构造赚钱链条诊断只读快照")
+    parser.add_argument(
+        "--scene-type",
+        default="official_offline_eval_latest",
+        choices=["official_offline_eval_latest", "production_aligned_replay", "team_gate_long_window_compare"],
+        help="诊断场景类型",
+    )
+    parser.add_argument("--scene-path", default="", help="可选：显式指定场景文件路径")
+    parser.add_argument("--input-root", default=str(DEFAULT_INPUT_ROOT), help="输入根目录（默认：runtime_data）")
+    parser.add_argument("--output-root", default=str(DEFAULT_OUTPUT_ROOT), help="输出根目录（默认：runtime_data）")
+    parser.add_argument("--reports-root", default=str(DEFAULT_REPORTS_ROOT), help="trader plans 根目录（默认：reports/trader_plans）")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    payload = generate_profit_path_diagnostics(
+        scene_type=str(args.scene_type),
+        input_root=Path(args.input_root),
+        output_root=Path(args.output_root),
+        reports_root=Path(args.reports_root),
+        scene_path=Path(args.scene_path) if str(args.scene_path).strip() else None,
+        write=True,
+    )
+    print("build_profit_path_diagnostics ok" if str(payload.get("status") or "") == "ok" else "build_profit_path_diagnostics partial")
+    print(f"scene_type {str(payload.get('scene_type') or '')}")
+    print(f"window_end {str(payload.get('window_end') or '')}")
+    print(f"headline {str(((payload.get('summary') or {}).get('headline')) or '')}")
+    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    print(f"wrote {str(artifacts.get('last_path') or '')}")
+    missing_inputs = payload.get("diagnostics", {}).get("missing_inputs") if isinstance(payload.get("diagnostics"), dict) else []
+    if isinstance(missing_inputs, list) and missing_inputs:
+        print(f"missing_inputs={missing_inputs}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

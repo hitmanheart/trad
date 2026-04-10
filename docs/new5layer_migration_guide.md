@@ -92,20 +92,24 @@ share ← zinfra ← zcore ← zservices ← zapi ← zui
 # zinfra/di/service_factory.py
 from zservices.data.data_service import DataService  # 违规
 
-# ✅ 正确：通过share层抽象
+# ✅ 正确：通过当前正式抽象
 # share/interfaces/i_service_factory.py
-class IServiceFactoryAdapter(ABC):
-    @abstractmethod
-    def create_data_service(self) -> Optional[Any]: ...
+class IUnifiedServiceFactory(Protocol):
+    def get_service(self, service_name: str) -> Any | None: ...
 
-# zinfra/di/service_factory.py
-from share.interfaces import IServiceFactoryAdapter
-from zinfra.adapters import get_service_factory_adapter
+# zinfra / zservices 组合根
+from share.interfaces import IUnifiedServiceFactory
 
-class ServiceFactory:
-    def create_data_service(self):
-        adapter = get_service_factory_adapter()
-        return adapter.create_data_service()
+class ServiceFactoryConsumer:
+    def __init__(self, factory: IUnifiedServiceFactory):
+        self._factory = factory
+
+    def get_data_service(self):
+        return self._factory.get_service("data_service")
+
+# 当前补充约束：
+# - 统一服务注册表运行态接口位于 zservices/interfaces/i_unified_service_registry.py
+# - 不再在 share 层保留第二套同名统一服务注册表接口
 ```
 
 ### 3. 最佳实践和使用指南
@@ -340,39 +344,13 @@ event_bus.subscribe("data_updated", handler_function)
 event_bus.publish("data_updated", {"symbol": "000001.SZ"})
 ```
 
-### 3. 接口抽象模式 (Share层直接导入)
-**代码位置**: `share/interfaces/`, 原 `zinfra/interfaces/`
-```python
-# share/interfaces/i_data_orchestrator.py
-from typing import Protocol, TypeVar, Optional
-
-T = TypeVar('T')
-
-class IDataOrchestrator(Protocol[T]):
-    """数据编排器抽象接口"""
-
-    def orchestrate_data(self, request: T) -> Optional[T]:
-        """编排数据处理流程"""
-        ...
-
-# 具体实现 (zservices层)
-# zservices/data/data_orchestrator.py
-from share.interfaces.i_data_orchestrator import IDataOrchestrator
-
-class DataOrchestrator(IDataOrchestrator):
-    def orchestrate_data(self, request):
-        # 实现接口方法
-        return self._process_request(request)
-
-# 使用方式 (任意层)
-# zcore/rules/orchestration_rule.py
-from share.interfaces.i_data_orchestrator import IDataOrchestrator
-from zinfra.di.bootstrap import get_container
-
-def apply_orchestration():
-    orchestrator: IDataOrchestrator = get_container().resolve("data_orchestrator")
-    return orchestrator.orchestrate_data(request_data)
-```
+### 3. 接口抽象模式（当前口径补充）
+**注意**：
+- 本文档中的历史 `IDataOrchestrator` / “统一数据编排接口家族” 示例已不再代表当前项目正式口径。
+- 当前项目里，`zservices/interfaces` 正式保留的最小接口面只包括：
+  - `zservices/interfaces/i_unified_service_registry.py`
+  - `zservices/interfaces/i_data_orchestrator.py` 中的 `IDataService / IDataValidationService`
+- 人话：以后不要再按这份迁移指南脑补“项目还有一整套正式数据编排抽象”；真正还在用的，只剩运行态注册表和数据验证最小接口。
 
 ### 4. trad_data 直接访问模式 (保持现状)
 **代码位置**: 80+ 个文件中的直接导入

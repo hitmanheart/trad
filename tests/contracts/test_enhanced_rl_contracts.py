@@ -4,10 +4,10 @@
 import pytest
 
 from share.contracts.evaluation_contracts import EvaluationMode, EvaluatorType
+from share.contracts.evaluation_contracts import RLEvaluationConfig
 from share.contracts.rl_environment_contracts import (
     EnhancedRLModelConfig,
 )
-from share.contracts.rl_evaluation_contracts import RLEvaluationConfig
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from zcore.evaluation.rl_model_manager import RLModelManager

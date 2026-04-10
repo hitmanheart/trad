@@ -83,3 +83,49 @@ def test_with_plan_input_seat_state_snapshot_injects_default_snapshot_for_non_de
     assert float(trend.get("approved_buying_power") or 0.0) == 12000.0
     assert float(trend.get("deployable_cash") or 0.0) == 9000.0
     assert trend.get("status") == "active"
+
+
+def test_with_plan_input_seat_state_snapshot_falls_back_to_seat_ledger_when_team_budget_missing() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate_plan_inputs as m,
+    )
+
+    out = m.with_plan_input_seat_state_snapshot(
+        plan_inputs={"opportunistic": {"candidate_pool": {"symbols": ["000001.SZ"]}}},
+        as_of_date="2026-01-30",
+        trader_type="opportunistic",
+        account_config={"seat_ledger": {"path": "runtime_data/accounting/seat_ledger_last.json"}},
+        diagnostics={},
+        load_json=lambda path: {
+            "schema_version": 1,
+            "seats": {
+                "opportunistic": {
+                    "owner_trader": "opportunistic",
+                    "deployable_cash": 7800.0,
+                    "reserved_cash": 200.0,
+                    "positions": {
+                        "000001.SZ": {
+                            "owner_trader": "opportunistic",
+                            "shares_total": 300.0,
+                            "avg_cost": 12.0,
+                            "sellable_shares": 300.0,
+                            "locked_shares_today": 0.0,
+                        }
+                    },
+                }
+            },
+        },
+    )
+
+    assert isinstance(out, dict)
+    default_payload = out.get("default") if isinstance(out.get("default"), dict) else {}
+    portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
+    snapshot = portfolio_context.get("seat_state_snapshot") if isinstance(portfolio_context.get("seat_state_snapshot"), dict) else {}
+    seats = snapshot.get("seats") if isinstance(snapshot.get("seats"), dict) else {}
+    row = seats.get("opportunistic") if isinstance(seats.get("opportunistic"), dict) else {}
+
+    assert snapshot.get("as_of_date") == "2026-01-30"
+    assert (snapshot.get("source_versions") or {}).get("budget_version") == "seat_ledger_only_fallback_v1"
+    assert float(row.get("deployable_cash") or 0.0) == 7800.0
+    assert float(row.get("approved_buying_power") or 0.0) == 7800.0
+    assert row.get("override_reason") == "seat_state_snapshot_fallback_from_ledger"

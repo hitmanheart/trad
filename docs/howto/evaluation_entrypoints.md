@@ -200,6 +200,10 @@
   - **4 个 trader 有没有跑成一个样？**
     - 先看：`runtime_data/tmp/rl_training_homogeneity_last.json`
     - 再看：`docs/howto/rl_role_contracts_and_style_divergence.md`
+  - **到底是谁在赚钱、谁在吃利润？**
+    - 先看：`runtime_data/profit_path_diagnostics_last.json`
+    - 若要分清“正式 latest”和“回放 latest”，改看：`runtime_data/profit_path_diagnostics_scene_last/<scene>.json`
+    - 再看：`team_value_add / buy_path_dilution / seat_capacity_pressure`
 
 - 统一纪律（必须记住）
   - **新人 / AI 默认入口**：若还不知道系统里到底有哪些正式资料、入口分几类、该去哪个目录找，先读 `runtime_data/context_hub/manifest/context_hub_last.json`，再按主题进入对应 `runtime_data/context_hub/<topic>/<topic>_index_last.json`。
@@ -207,6 +211,7 @@
   - **训练解释性结论**：优先看 `batch_summary + homogeneity + learning_fields_shadow`，不要靠肉眼翻单个 manifest 拼故事。
   - **新增评估/解释入口**：必须把稳定入口补到本文档，否则视为脑裂风险。
   - **统一入口地图**：若新人或 AI 容易混淆三层资产，先跑 `tools/diagnostics/build_evaluation_asset_manifest.py`；它只做索引，不重算任何指标。
+  - **赚钱链条诊断**：若你已经知道“最近不够赚钱”，但还分不清是 team、仓位、执行还是 seat 挤占在吃利润，先跑 `tools/diagnostics/build_profit_path_diagnostics.py`；它只汇总正式事实，不重算第二套收益。
   - **资料总目录**：若后续云端 AI 或人工需要统一收集“训练 / paper / review / 治理 / 账户 / 市场”入口，先跑 `tools/diagnostics/build_context_hub_manifest.py`；它只做统一目录与元数据汇总，不复制正文，也不负责分析。
   - **阅读顺序纪律**：看问题卡片时，先按卡片给出的“先看什么 / 再看什么 / 为什么这样看”走，先确认正式赚钱证据，再看案卷与长期记忆，最后才把训练解释附录当研究线索。
 
@@ -232,6 +237,7 @@
     - `runtime_data/governance/walk_forward_governance_report_last.json`
   - 强约束：
     - 正式赚钱结论优先只认这层
+    - 正式 `offline_eval` 若未显式指定 `trader_types`，默认必须同时覆盖 `default/team + stable + trend + opportunistic + explorer`，避免把 team 正式收益证据静默漏掉
     - UI / AI 禁止拿训练期 episode 指标替代这层
 
 - 第 2 层：训练 / 研究解释资产（帮助开发调参，不直接给正式结论）
@@ -246,9 +252,29 @@
     - `runtime_data/stock_selection_quality_last.json`
     - `runtime_data/paper_trading_last.json`
     - `runtime_data/paper_trading_feedback_last.json`
+    - `runtime_data/profit_path_diagnostics_last.json`
   - 当前定位：
     - 它们是“研究/解释资产”，不是“正式赚钱结论”
     - 可以帮助人和 AI 做开发判断，但不能直接替代 `offline_eval / promotion_evidence`
+
+- 第 2.6 层：赚钱链条诊断层（只读）
+  - 作用：
+    - 回答“team 有没有真增益”“哪一层在吃掉利润”“seat 是否把 trader 的机会挤没了”
+  - 代表入口：
+    - `runtime_data/profit_path_diagnostics_last.json`
+    - `runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json`
+    - `runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json`
+    - `runtime_data/profit_path_diagnostics_scene_last/team_gate_long_window_compare.json`
+    - `runtime_data/profit_path_diagnostics_history/*.json`
+    - `tools/diagnostics/build_profit_path_diagnostics.py`
+    - Web 页面：`诊断 -> 赚钱诊断`
+  - 当前边界：
+    - 只复用正式 `offline_eval / promotion_evidence / trader_plans / production_replay / team_gate_compare`
+    - 兼容 latest `runtime_data/profit_path_diagnostics_last.json` 继续保留，但正式展示应优先按场景读取，避免正式/回放互相覆盖
+    - `equal_weight_committee` 当前若未生成研究对照器，必须显式显示缺失，不得伪造
+    - 没有真实执行事实时，只能显示 `missing_execution_fact`
+    - 这层用于回答“下一步该改哪里”，不自动改正式交易行为
+    - 页面阅读纪律：先看 `generated_at`（文件什么时候生成），再看 `window_end`（它评估的是哪天为止的业务窗口）；两者不同不代表 UI 读错文件
 
 - 第 2.5 层：选股质量证据层（ICIR）
   - 作用：
@@ -303,8 +329,10 @@
     - 它不会自动晋级、自动停用因子、自动改交易行为
     - 因子治理只读层只给研究和开发线索，不是自动删组或自动切正式特征的裁决器
     - 当前 horizon 固定为 `5d / 10d / 20d / 60d`
+    - latest 若来自 `candidate_history_live`，最近一版可能暂时缺少 `60d`；这通常表示未来收益窗口还没走满、`sample_days` 不足，不表示 `60d` 被废弃。人话：先看样本窗口，再判断是不是能力缺失。
     - 周度汇总必须区分 `real_weekly` 与 `replay_weekly`，不能混成一个总分
     - `candidate_history_live` 来源更适合回答“线上候选排序最近有没有用”；`training_manifest` 来源更适合回答“训练域哪组特征更有解释力”
+    - `candidate_history_live` 若没有完整特征矩阵，`feature_group_ic` 为空是正常边界；要看特征组解释，应改看 `training_manifest` 来源。人话：线上最近候选质量和训练域特征解释，本来就是两种证据，不要强求一份快照同时回答全部问题。
 
 - 第 3 层：认知层复盘资产（帮助长期积累与复盘）
   - 作用：
@@ -408,6 +436,7 @@
   - 当前首个落点：
     - `tools/run_rl_high_budget_training.py` 产出的 `traders.<trader>.evaluation_p1`
     - `tools/show_rl_training_batch_summary.py` 的 `evalp1.<trader>` 行
+    - `tools/rl_evaluation_p1_facts.py` 仅保留为 `research-only helper`（人话：训练解释辅助），不是正式赚钱结论默认入口，也不替代 `offline_eval / promotion_evidence / profit_path_diagnostics`
   - 历史 UI 指标工具 `advanced_metrics_calculator` / `model_specific_metrics_calculator` 已删除；如果未来要补新指标，必须从 `PerformanceMetrics` 契约一路透传到 `offline_eval`，不能绕主链。
   - Phase 0（组合持仓落地）新增 diagnostics（facts-only；用于“是否生效/为何降级/为何分批”的可读证据）：
     - `trading_plan_default.json.diagnostics.position_sizing`（仓位上限层：cap；默认 enforce 生效；如需先观测可设为 shadow）

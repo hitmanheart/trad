@@ -1,0 +1,239 @@
+"""
+文件路径：tests/unit/test_profit_path_diagnostics_service.py
+文件名：test_profit_path_diagnostics_service.py
+文件职责：保护赚钱链条诊断服务的最小契约，避免后续把缺失执行事实伪装成正常结果，或再造第二套赚钱证据链。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from zservices.preflight.profit_path_diagnostics_service import generate_profit_path_diagnostics
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    reports_root = tmp_path / "reports" / "trader_plans"
+    window_end = "2026-04-03"
+
+    _write_json(
+        input_root / "trading_plan_offline_eval_last.json",
+        {
+            "as_of_date": window_end,
+            "window_end": window_end,
+            "results": {
+                "default__20": {
+                    "window_end": window_end,
+                    "horizon": 20,
+                    "candidate": {
+                        "metrics": {
+                            "success": True,
+                            "total_return": 0.025,
+                            "max_drawdown": -0.04,
+                            "sharpe_ratio": 1.3,
+                            "trade_count": 5,
+                        },
+                        "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.61}},
+                    },
+                    "baselines": {
+                        "equal_weight": {
+                            "metrics": {
+                                "success": True,
+                                "total_return": 0.010,
+                                "max_drawdown": -0.05,
+                                "sharpe_ratio": 0.8,
+                            }
+                        }
+                    },
+                },
+                "stable__20": {
+                    "window_end": window_end,
+                    "horizon": 20,
+                    "candidate": {
+                        "metrics": {
+                            "success": True,
+                            "total_return": 0.030,
+                            "max_drawdown": -0.03,
+                            "sharpe_ratio": 1.5,
+                            "trade_count": 4,
+                        },
+                        "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.52}},
+                    },
+                },
+            },
+            "inputs": {
+                "trader_evidence_window_end": {
+                    "default": {
+                        "seat_state_snapshot_summary_by_trader": {
+                            "stable": {
+                                "status": "active",
+                                "approved_buying_power": 5000.0,
+                                "deployable_cash": 12000.0,
+                                "committed_capital": 30000.0,
+                                "constraints_applied": ["industry_crowding"],
+                                "positions_summary": {
+                                    "symbol_count": 2,
+                                    "sellable_symbol_count": 1,
+                                    "locked_symbol_count": 1,
+                                },
+                            }
+                        }
+                    }
+                },
+                "plan_diagnostics_window_end": {
+                    "by_trader": {
+                        "stable": {
+                            "diagnostics": {
+                                "trader": {
+                                    "seat_state_action_summary": {
+                                        "action_counts": {"buy": 1, "hold": 2, "sell": 1},
+                                        "seat_action_mode_counts": {"active_buy": 1, "held_reduce": 1},
+                                        "sell_signal_symbol_count": 1,
+                                        "seat_blocked_count": 0,
+                                        "cash_reserve_ratio_avg": 0.2,
+                                        "cash_reserve_ratio_max": 0.4,
+                                    }
+                                }
+                            }
+                        },
+                        "default": {
+                            "diagnostics": {
+                                "team_seat_budget_summary": {
+                                    "seat_count": 4,
+                                    "active_seat_count": 2,
+                                    "limited_seat_count": 1,
+                                    "frozen_seat_count": 1,
+                                }
+                            }
+                        },
+                    }
+                },
+            },
+        },
+    )
+    _write_json(
+        input_root / "promotion_evidence_last.json",
+        {
+            "as_of_date": window_end,
+            "recommendation": {
+                "decision": "observe_more",
+                "reason": "profitability_gate_failed",
+                "blockers": ["delta_vs_equal_weight_negative"],
+            },
+            "execution_sanity": {
+                "status": "warn",
+                "by_trader": {"stable": {"status": "warn", "reason": "rejected_ratio_high"}},
+            },
+        },
+    )
+    _write_json(
+        reports_root / window_end / "trading_plan_default.json",
+        {
+            "signals": [
+                {
+                    "symbol": "000001.SZ",
+                    "owner_trader": "stable",
+                    "seat_action_mode": "active_buy",
+                    "current_position": 0.02,
+                    "target_position": 0.10,
+                    "trader_intended_target_position": 0.12,
+                }
+            ],
+            "diagnostics": {
+                "rebalance_scheduler": {
+                    "per_symbol": {
+                        "000001.SZ": {
+                            "desired_delta_position": 0.08,
+                            "scheduled_target_today": 0.07,
+                            "target_position_source": "learned_trader_intent",
+                            "urgency_source": "learned_urgency_v1",
+                        }
+                    }
+                }
+            },
+        },
+    )
+
+    payload = generate_profit_path_diagnostics(
+        input_root=input_root,
+        output_root=input_root,
+        reports_root=reports_root,
+        write=True,
+    )
+
+    assert payload["status"] == "ok"
+    assert payload["results"]["team_value_add"]["best_single_trader"]["role"] == "stable"
+    assert payload["results"]["team_value_add"]["equal_weight"]["delta_vs_default"] == 0.015
+    assert payload["results"]["team_value_add"]["aggregate"]["team_fee_after_net_return"] == 0.025
+    assert payload["results"]["trader_style_authenticity"]["rows"][0]["trader_type"] == "stable"
+    assert payload["results"]["trader_style_authenticity"]["aggregate"]["avg_overlap_ratio"] == 0.0
+    assert payload["results"]["buy_path_dilution"]["rows"][0]["execution_gap"] == "missing_execution_fact"
+    assert payload["results"]["buy_path_dilution"]["rows"][0]["scheduled_target_today"] == 0.07
+    assert payload["results"]["buy_path_dilution"]["aggregate"]["team_or_upstream_gap_abs_sum"] == 0.02
+    assert payload["results"]["buy_path_dilution"]["by_trader"]["stable"]["symbol_count"] == 1
+    assert payload["results"]["seat_capacity_pressure"]["rows"][0]["locked_symbol_count"] == 1
+    assert payload["results"]["seat_capacity_pressure"]["rows"][0]["held_symbol_count"] == 2
+    assert payload["results"]["seat_capacity_pressure"]["aggregate"]["total_projected_symbol_count"] == 1
+    assert payload["results"]["behavior_quality_watch"]["recommendation_reason"] == "profitability_gate_failed"
+    assert (input_root / "profit_path_diagnostics_last.json").exists()
+    assert (
+        input_root / "profit_path_diagnostics_scene_last" / "official_offline_eval_latest.json"
+    ).exists()
+
+
+def test_generate_profit_path_diagnostics_supports_team_gate_summary_only_scene(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    summary_path = input_root / "experiments" / "team_gate_apply_18m" / "final_summary.json"
+    _write_json(
+        summary_path,
+        {
+            "inputs": {"end_date": "2026-04-03", "mode": "full_research"},
+            "results": {
+                "apply": {"net_total_return_after_cost": 0.02, "sharpe_ratio": 1.4},
+                "off": {"net_total_return_after_cost": 0.01, "sharpe_ratio": 1.1},
+                "diff": {"compare_mode": "publish_compare", "total_return_delta": 0.01},
+                "summary_headline": "整体更优",
+            },
+        },
+    )
+
+    payload = generate_profit_path_diagnostics(
+        scene_type="team_gate_long_window_compare",
+        input_root=input_root,
+        output_root=input_root,
+        scene_path=summary_path,
+        write=False,
+    )
+
+    assert payload["status"] == "ok"
+    assert payload["results"]["team_value_add"]["compare_mode"] == "publish_compare"
+    assert payload["results"]["team_value_add"]["equal_weight_committee"]["status"] == "missing_research_comparator"
+    assert payload["results"]["trader_style_authenticity"]["status"] == "missing"
+
+
+def test_generate_profit_path_diagnostics_retains_only_recent_five_histories(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    reports_root = tmp_path / "reports" / "trader_plans"
+    window_end = "2026-04-03"
+    _write_json(input_root / "trading_plan_offline_eval_last.json", {"window_end": window_end, "results": {}})
+    _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end})
+    _write_json(reports_root / window_end / "trading_plan_default.json", {"signals": []})
+    history_dir = input_root / "profit_path_diagnostics_history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    for idx in range(6):
+        _write_json(history_dir / f"2026-04-0{idx+1}_profit_path_diagnostics__demo_{idx}.json", {"idx": idx})
+
+    generate_profit_path_diagnostics(
+        input_root=input_root,
+        output_root=input_root,
+        reports_root=reports_root,
+        write=True,
+    )
+
+    assert len(list(history_dir.glob("*.json"))) == 5

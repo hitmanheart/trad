@@ -68,6 +68,10 @@ def test_generate_evaluation_asset_manifest_reads_formal_assets_and_writes_test_
         {"as_of_date": "2026-03-29", "status": "ok"},
     )
     _write_json(
+        input_root / "profit_path_diagnostics_last.json",
+        {"as_of_date": "2026-03-29", "status": "ok"},
+    )
+    _write_json(
         input_root / "stock_selection_quality_weekly_rollup_last.json",
         {"as_of_date": "2026-03-29", "status": "ok"},
     )
@@ -110,6 +114,9 @@ def test_generate_evaluation_asset_manifest_reads_formal_assets_and_writes_test_
     ]
     assert training_guide["explain_order"][0]["asset_keys"][0] == "rl_attribution"
     assert training_guide["case_pack_appendix_references"][0]["key"] == "rl_training_homogeneity"
+    profit_guide = manifest["question_guides"][2]
+    assert profit_guide["read_first"] == ["trading_plan_offline_eval", "promotion_evidence", "profit_path_diagnostics"]
+    assert profit_guide["explain_order"][1]["asset_keys"] == ["profit_path_diagnostics"]
     assert (output_root / "evaluation" / "evaluation_asset_manifest_last.json").exists()
     assert not (input_root / "evaluation" / "evaluation_asset_manifest_last.json").exists()
 

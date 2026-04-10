@@ -60,8 +60,8 @@ echo "3️⃣ 测试核心模块导入..."
 run_test "share.types 导入" \
     "python -c 'from share.types import DataType, OperationType, ValidationSeverity, CacheLevel; print(\"OK\")'"
 
-run_test "ServiceRegistration 泛型支持" \
-    "python -c 'from share.types.service_types import ServiceRegistration; t = ServiceRegistration[str]; print(\"OK\")'"
+run_test "系统服务类型导入" \
+    "python -c 'from share.types import ServiceRegistration, ServiceLifecycleState, ServiceType; print(\"OK\")'"
 
 run_test "LifecycleHooksMixin 导入" \
     "python -c 'from zinfra.base.lifecycle_hooks_mixin import LifecycleHooksMixin; print(\"OK\")'"
@@ -73,7 +73,7 @@ run_test "UnifiedManager 导入" \
 echo "4️⃣ 测试关键导入链..."
 
 run_test "share.interfaces 导入" \
-    "python -c 'import sys; sys.path.insert(0, \"/app\"); import importlib.util; spec = importlib.util.spec_from_file_location(\"i_cache\", \"share/interfaces/i_cache_manager.py\"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); print(\"OK\")'"
+    "python -c 'from share.interfaces.i_cache_manager import ICacheManager; print(\"OK\", ICacheManager.__name__)'"
 
 run_test "zinfra.base 导入" \
     "python -c 'from zinfra.base import UnifiedManager; print(\"OK\")'"
