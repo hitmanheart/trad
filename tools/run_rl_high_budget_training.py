@@ -404,7 +404,38 @@ def _parse_batch_stdout(stdout: str) -> dict[str, Any]:
     raw = str(stdout or "").strip()
     if not raw:
         raise ValueError("empty_stdout")
-    return json.loads(raw)
+    try:
+        obj = json.loads(raw)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+
+    decoder = json.JSONDecoder()
+    candidates: list[dict[str, Any]] = []
+    index = 0
+    while index < len(raw):
+        ch = raw[index]
+        if ch != "{":
+            index += 1
+            continue
+        try:
+            parsed, end = decoder.raw_decode(raw[index:])
+        except json.JSONDecodeError:
+            index += 1
+            continue
+        if isinstance(parsed, dict):
+            candidates.append(dict(parsed))
+        index += max(int(end), 1)
+
+    if not candidates:
+        raise ValueError("batch_stdout_json_not_found")
+
+    preferred_keys = ("result_path", "batch_id", "results_by_trader_type", "status")
+    for item in reversed(candidates):
+        if any(key in item for key in preferred_keys):
+            return item
+    return candidates[-1]
 
 
 def _extract_child_batch_payload(child_node: dict[str, Any]) -> tuple[dict[str, Any], Path | None]:
@@ -1497,7 +1528,10 @@ def main() -> int:
         print(json.dumps({"status": "success", "batch_id": bid, "report_path": str(report_path.as_posix())}, ensure_ascii=False, indent=2))
         return 0
     finally:
-        pass
+        try:
+            remove_active_training_task(job_key="rl_high_budget_training", task_id=str(bid))
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

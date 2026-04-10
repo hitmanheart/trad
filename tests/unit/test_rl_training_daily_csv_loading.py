@@ -13,6 +13,7 @@ import pandas as pd
 
 from zservices.training.rl_training_runtime import (
     _build_ohlcv_parsed_cache_path,
+    _load_ohlcv_df_via_session_cache,
     _load_ohlcv_df,
     _load_universe_symbols_from_local_daily_dir,
     _prune_rl_training_prepared_cache_dir,
@@ -355,3 +356,51 @@ def test_load_ohlcv_df_write_path_prunes_old_parsed_cache_and_keeps_new_cache(
     assert new_cache_path.exists() is True
     assert stale_a.exists() is False
     assert stale_b.exists() is True
+
+
+def test_load_ohlcv_df_via_session_cache_reuses_loaded_window_without_rereading(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    sym = "000008.SZ"
+    _write_csv(
+        tmp_path / f"{sym}_stock_daily.csv",
+        [
+            {"trade_date": "2026-02-01", "open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 10},
+            {"trade_date": "2026-02-02", "open": 1, "high": 2, "low": 0.5, "close": 1.6, "volume": 11},
+            {"trade_date": "2026-02-03", "open": 1, "high": 2, "low": 0.5, "close": 1.7, "volume": 12},
+        ],
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._get_rl_training_prepared_cache_dir",
+        _cache_dir_factory(tmp_path),
+    )
+    session_cache = {}
+
+    df1 = _load_ohlcv_df_via_session_cache(
+        session_cache=session_cache,
+        data_root=tmp_path,
+        symbol=sym,
+        window_days=10,
+        as_of_date="2026-02-03",
+        min_rows_required=2,
+    )
+    assert df1 is not None
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("expected session ohlcv cache hit")
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._load_ohlcv_df",
+        _boom,
+    )
+    df2 = _load_ohlcv_df_via_session_cache(
+        session_cache=session_cache,
+        data_root=tmp_path,
+        symbol=sym,
+        window_days=10,
+        as_of_date="2026-02-03",
+        min_rows_required=2,
+    )
+    assert df2 is not None
+    assert list(df2["close"]) == [1.5, 1.6, 1.7]

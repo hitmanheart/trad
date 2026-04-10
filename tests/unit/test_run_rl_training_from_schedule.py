@@ -122,6 +122,27 @@ def test_build_training_preflight_summary_uses_market_env_status_ready_when_read
     assert out["market_env_effective_source"] == "existing_cache"
 
 
+def test_build_training_preflight_summary_includes_ohlcv_prewarm_fields() -> None:
+    out = _build_training_preflight_summary(
+        {
+            "index_daily": {"status": "ready", "calendar_gap_days_vs_as_of_date": 0},
+            "market_env_cache_targets": {"index_symbols": ["000001.SH"], "lookback_days": 120},
+            "market_env_daily_facts": {"status": "ready", "ready": True, "effective_source": "cache"},
+            "ohlcv_prewarm": {
+                "status": "ready",
+                "requested_symbols": 120,
+                "loaded_symbols": 118,
+                "wall_seconds": 3.25,
+            },
+        }
+    )
+
+    assert out["ohlcv_prewarm_status"] == "ready"
+    assert out["ohlcv_prewarm_requested_symbols"] == 120
+    assert out["ohlcv_prewarm_loaded_symbols"] == 118
+    assert out["ohlcv_prewarm_wall_seconds"] == 3.25
+
+
 def test_main_parallel_parent_only_writes_active_task_on_start(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 
@@ -173,6 +194,18 @@ def test_main_parallel_parent_only_writes_active_task_on_start(monkeypatch, tmp_
             "effective_source": "cache_hit",
         },
     )
+    monkeypatch.setattr(
+        mod,
+        "_prewarm_ohlcv_cache_for_batch",
+        lambda **kwargs: {
+            "status": "ready",
+            "requested_symbols": 240,
+            "loaded_symbols": 235,
+            "missing_symbols": 5,
+            "wall_seconds": 4.5,
+            "per_trader": {},
+        },
+    )
 
     def _fake_run_trader_batches(**kwargs):
         assert kwargs.get("progress_callback") is None
@@ -221,6 +254,9 @@ def test_main_parallel_parent_only_writes_active_task_on_start(monkeypatch, tmp_
     assert summary["index_daily_status"] == "ready"
     assert summary["market_env_ready"] is True
     assert summary["market_env_effective_source"] == "cache_hit"
+    assert summary["ohlcv_prewarm_status"] == "ready"
+    assert summary["ohlcv_prewarm_requested_symbols"] == 240
+    assert summary["ohlcv_prewarm_loaded_symbols"] == 235
     assert len(removes) == 1
 
 
@@ -376,6 +412,19 @@ def test_main_inner_child_run_records_training_preflight(monkeypatch, tmp_path, 
     )
     monkeypatch.setattr(
         mod,
+        "_prewarm_ohlcv_cache_for_batch",
+        lambda **kwargs: {
+            "status": "skipped",
+            "reason": "inner_child_run",
+            "requested_symbols": 0,
+            "loaded_symbols": 0,
+            "missing_symbols": 0,
+            "wall_seconds": 0.0,
+            "per_trader": {},
+        },
+    )
+    monkeypatch.setattr(
+        mod,
         "run_scheduled_trader_rl_training_job",
         lambda **kwargs: {
             "success": True,
@@ -415,9 +464,11 @@ def test_main_inner_child_run_records_training_preflight(monkeypatch, tmp_path, 
     assert training_preflight["market_env_daily_facts"]["ready"] is True
     assert training_preflight["market_env_cache_targets"]["index_symbols"] == ["399006.SZ"]
     assert training_preflight["market_env_cache_targets"]["lookback_days"] == 160
+    assert training_preflight["ohlcv_prewarm"]["status"] == "skipped"
     summary = dict(training_preflight.get("summary") or {})
     assert summary["market_env_ready"] is True
     assert summary["market_env_effective_source"] == "reused_cache"
+    assert summary["ohlcv_prewarm_status"] == "skipped"
 
 
 def test_main_blocks_tmp_diagnostic_schedule_without_allow_flag(monkeypatch, tmp_path, capsys) -> None:

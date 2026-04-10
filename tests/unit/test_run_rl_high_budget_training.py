@@ -26,6 +26,7 @@ from tools.run_rl_high_budget_training import (
     _collect_local_index_daily_coverage,
     _build_continue_source_snapshot,
     _build_continue_overrides_from_trader_reports,
+    _extract_child_batch_payload,
     _extract_turnover_cost_ratio,
     _load_monthly_return_summary_for_trader,
     _merge_best_trader_reports,
@@ -306,6 +307,27 @@ def test_build_handoff_registry_write_gate_summary_reports_block_reason() -> Non
 
     assert "正式上岗门禁=阻断" in str(out)
     assert "训练对比摘要未就绪" in str(out)
+
+
+def test_extract_child_batch_payload_tolerates_mixed_stdout(tmp_path: Path) -> None:
+    result_path = tmp_path / "batch.json"
+    result_path.write_text(
+        '{"status":"finished","batch_id":"b1","results_by_trader_type":{"stable":{"status":"done"}}}\n',
+        encoding="utf-8",
+    )
+    stdout = "\n".join(
+        [
+            "2026-04-11 00:00:00 - some.logger - INFO - noise",
+            '{"status":"success","result_path":"' + result_path.as_posix() + '"}',
+            "/usr/local/lib/python3.11/site-packages/requests/__init__.py:113: RequestsDependencyWarning",
+        ]
+    )
+
+    batch_obj, batch_result_path = _extract_child_batch_payload({"stdout": stdout})
+
+    assert batch_result_path == result_path
+    assert batch_obj["batch_id"] == "b1"
+    assert batch_obj["results_by_trader_type"]["stable"]["status"] == "done"
 
 
 def test_build_role_behavior_summary_reads_manifest_style_readout() -> None:

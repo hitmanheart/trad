@@ -31,6 +31,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from config.path_manager import get_path_manager
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tools.rl_formal_batch_runner import ResidualTrainingProcessesError, run_trader_batches
 from zinfra.utils.process_lock import try_acquire_process_lock
@@ -41,7 +42,15 @@ from zservices.training.training_activity_runtime import (
     upsert_active_training_task,
 )
 from zservices.training.rl_training_runtime import (
+    _filter_symbols_for_local_d1_features,
     _build_training_repeat_plan,
+    _load_candidate_pool,
+    _load_ohlcv_df,
+    _load_universe_symbols_from_local_daily_dir,
+    _load_universe_symbols_from_stock_pool,
+    _resolve_observation_profile,
+    _resolve_symbol_daily_dir,
+    _restrict_symbols_to_formal_universe,
     _summarize_training_repeat_results,
     run_scheduled_trader_rl_training_job,
 )
@@ -1159,6 +1168,7 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
     index_daily = raw.get("index_daily") if isinstance(raw.get("index_daily"), dict) else {}
     market_env = raw.get("market_env_daily_facts") if isinstance(raw.get("market_env_daily_facts"), dict) else {}
     targets = raw.get("market_env_cache_targets") if isinstance(raw.get("market_env_cache_targets"), dict) else {}
+    ohlcv_prewarm = raw.get("ohlcv_prewarm") if isinstance(raw.get("ohlcv_prewarm"), dict) else {}
     market_env_status = str(market_env.get("status") or "").strip()
     market_env_ready = bool(market_env.get("ready"))
     if "ready" not in market_env:
@@ -1174,6 +1184,205 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
         "market_env_effective_source": market_env_effective_source,
         "market_env_index_symbols": list(targets.get("index_symbols") or []),
         "market_env_lookback_days": int(targets.get("lookback_days") or 0),
+        "ohlcv_prewarm_status": str(ohlcv_prewarm.get("status") or ""),
+        "ohlcv_prewarm_requested_symbols": int(ohlcv_prewarm.get("requested_symbols") or 0),
+        "ohlcv_prewarm_loaded_symbols": int(ohlcv_prewarm.get("loaded_symbols") or 0),
+        "ohlcv_prewarm_wall_seconds": float(ohlcv_prewarm.get("wall_seconds") or 0.0),
+    }
+
+
+def _dedupe_keep_order(symbols: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in list(symbols or []):
+        sym = str(item or "").strip()
+        if not sym or sym in seen:
+            continue
+        seen.add(sym)
+        out.append(sym)
+    return out
+
+
+def _sample_symbols_for_prewarm(*, symbols: list[str], limit: int, seed: int, preserve_order: bool) -> list[str]:
+    ordered = _dedupe_keep_order(symbols)
+    if limit <= 0 or len(ordered) <= int(limit):
+        return ordered
+    if preserve_order:
+        return ordered[: int(limit)]
+    import numpy as _np
+
+    rng = _np.random.default_rng(int(seed))
+    perm = list(rng.permutation(len(ordered)))
+    picked = [ordered[int(i)] for i in perm[: int(limit)]]
+    return _dedupe_keep_order(picked)
+
+
+def _prewarm_ohlcv_cache_for_batch(
+    *,
+    sched: dict[str, Any],
+    traders: list[str],
+    args: argparse.Namespace,
+    batch_id: str,
+    as_of_date: str,
+    mode: str,
+    reuse_selection_map: dict[str, str],
+    compare_baseline_map: dict[str, str],
+    dry_run: bool,
+    inner_child_run: bool,
+) -> dict[str, Any]:
+    started = time.perf_counter()
+    if bool(dry_run):
+        return {
+            "status": "skipped",
+            "reason": "dry_run",
+            "requested_symbols": 0,
+            "loaded_symbols": 0,
+            "missing_symbols": 0,
+            "wall_seconds": 0.0,
+            "per_trader": {},
+        }
+    if bool(inner_child_run):
+        return {
+            "status": "skipped",
+            "reason": "inner_child_run",
+            "requested_symbols": 0,
+            "loaded_symbols": 0,
+            "missing_symbols": 0,
+            "wall_seconds": 0.0,
+            "per_trader": {},
+        }
+
+    pm = get_path_manager()
+    raw_root = pm.get_data_dir("raw")
+    default_symbol_dir = raw_root / "stock" / "stock_daily" / "symbol"
+    stock_pool_symbols = _load_universe_symbols_from_stock_pool()
+    per_trader: dict[str, Any] = {}
+    total_requested = 0
+    total_loaded = 0
+    total_missing = 0
+    errors: list[str] = []
+
+    for trader in list(traders or []):
+        cfg = sched.get(str(trader), {})
+        cfg = cfg if isinstance(cfg, dict) else {}
+        meta, _planned, _repeat_plan = _build_trader_plan_context(
+            trader_type=str(trader),
+            cfg=cfg,
+            args=args,
+            mode=str(mode),
+            batch_id=str(batch_id),
+            as_of_date=str(as_of_date),
+            reuse_selection_map=reuse_selection_map,
+            compare_baseline_map=compare_baseline_map,
+        )
+        observation_profile_diag = _resolve_observation_profile(meta)
+        enable_cyq_features = bool(
+            (observation_profile_diag.get("requested_switches") or {}).get("enable_cyq_features", True)
+        )
+        runtime_dir = Path(str(meta.get("runtime_dir") or pm.get_runtime_dir()))
+        data_root = Path(str(meta.get("data_root") or default_symbol_dir))
+        data_root = _resolve_symbol_daily_dir(raw_or_symbol_dir=data_root)
+        seed = int(meta.get("seed") or args.seed)
+        window_days = int(meta.get("window_days") or 365)
+        window_size = int(meta.get("window_size") or 30)
+        min_rows_required = int(meta.get("min_rows_required") or max(window_size + 2, 70))
+        max_broad = int(meta.get("max_broad_symbols") or 200)
+        max_fine = int(meta.get("max_fine_symbols") or 300)
+
+        universe_symbols: list[str] = []
+        if isinstance(meta.get("universe_symbols"), list):
+            universe_symbols = [str(s).strip() for s in meta["universe_symbols"] if str(s).strip()]
+        if not universe_symbols and stock_pool_symbols:
+            universe_symbols = list(stock_pool_symbols)
+        if not universe_symbols:
+            universe_symbols = _load_universe_symbols_from_local_daily_dir(data_root=data_root)
+
+        candidate_symbols = _load_candidate_pool(
+            runtime_dir=runtime_dir,
+            trader_type=str(trader),
+            explicit_path=meta.get("candidate_snapshot_path"),
+        )
+
+        if stock_pool_symbols:
+            universe_symbols, _ = _restrict_symbols_to_formal_universe(
+                symbols=universe_symbols,
+                allowed_symbols=stock_pool_symbols,
+                label="prewarm_universe_formal_stock_pool",
+            )
+            candidate_symbols, _ = _restrict_symbols_to_formal_universe(
+                symbols=candidate_symbols,
+                allowed_symbols=stock_pool_symbols,
+                label="prewarm_candidate_formal_stock_pool",
+            )
+
+        universe_symbols, _ = _filter_symbols_for_local_d1_features(
+            symbols=universe_symbols,
+            raw_root=raw_root,
+            enable_cyq_features=bool(enable_cyq_features),
+            label="prewarm_universe",
+        )
+        candidate_symbols, _ = _filter_symbols_for_local_d1_features(
+            symbols=candidate_symbols,
+            raw_root=raw_root,
+            enable_cyq_features=bool(enable_cyq_features),
+            label="prewarm_candidate",
+        )
+
+        broad_target = min(len(universe_symbols), max(int(max_broad), min(int(max_broad) * 2, 400)))
+        fine_target = min(len(candidate_symbols), max(int(max_fine), min(int(max_fine) * 2, 600)))
+        broad_symbols = _sample_symbols_for_prewarm(
+            symbols=universe_symbols,
+            limit=int(broad_target),
+            seed=int(seed),
+            preserve_order=False,
+        )
+        fine_symbols = _sample_symbols_for_prewarm(
+            symbols=candidate_symbols,
+            limit=int(fine_target),
+            seed=int(seed) + 1,
+            preserve_order=True,
+        )
+        requested_symbols = _dedupe_keep_order(list(broad_symbols) + list(fine_symbols))
+        loaded_count = 0
+        missing_count = 0
+        trader_started = time.perf_counter()
+        for sym in requested_symbols:
+            df = _load_ohlcv_df(
+                data_root=data_root,
+                symbol=str(sym),
+                window_days=int(window_days),
+                as_of_date=str(as_of_date),
+                min_rows_required=int(min_rows_required),
+            )
+            if df is None or getattr(df, "empty", True):
+                missing_count += 1
+            else:
+                loaded_count += 1
+        total_requested += int(len(requested_symbols))
+        total_loaded += int(loaded_count)
+        total_missing += int(missing_count)
+        per_trader[str(trader)] = {
+            "window_days": int(window_days),
+            "min_rows_required": int(min_rows_required),
+            "requested_symbols": int(len(requested_symbols)),
+            "loaded_symbols": int(loaded_count),
+            "missing_symbols": int(missing_count),
+            "broad_symbols_sampled": int(len(broad_symbols)),
+            "candidate_symbols_sampled": int(len(fine_symbols)),
+            "enable_cyq_features": bool(enable_cyq_features),
+            "wall_seconds": round(max(time.perf_counter() - trader_started, 0.0), 3),
+        }
+
+    status = "ready" if not errors else ("partial" if total_loaded > 0 else "error")
+    return {
+        "status": str(status),
+        "reason": "" if not errors else ";".join(errors[:5]),
+        "requested_symbols": int(total_requested),
+        "loaded_symbols": int(total_loaded),
+        "missing_symbols": int(total_missing),
+        "wall_seconds": round(max(time.perf_counter() - started, 0.0), 3),
+        "per_trader": dict(per_trader),
+        "note": "只做 OHLCV 解析/窗口缓存预热，不改训练样本语义；目标是减少外层批次启动后的重复读盘。",
     }
 
 
@@ -1395,16 +1604,30 @@ def main() -> int:
                 lookback_days=int(market_env_cache_targets.get("lookback_days") or 120),
                 allow_refresh=not bool(args.dry_run),
             )
+            ohlcv_prewarm = _prewarm_ohlcv_cache_for_batch(
+                sched=sched,
+                traders=traders,
+                args=args,
+                batch_id=batch_id,
+                as_of_date=str(as_of_date),
+                mode=str(args.mode),
+                reuse_selection_map=reuse_selection_map,
+                compare_baseline_map=compare_baseline_map,
+                dry_run=bool(args.dry_run),
+                inner_child_run=bool(args.inner_child_run),
+            )
             training_preflight: dict[str, Any] = {
                 "facts_only": True,
                 "index_daily": dict(index_daily_preflight),
                 "market_env_cache_targets": dict(market_env_cache_targets),
                 "market_env_daily_facts": dict(market_env_daily_facts_preflight),
+                "ohlcv_prewarm": dict(ohlcv_prewarm),
                 "summary": _build_training_preflight_summary(
                     {
                         "index_daily": dict(index_daily_preflight),
                         "market_env_cache_targets": dict(market_env_cache_targets),
                         "market_env_daily_facts": dict(market_env_daily_facts_preflight),
+                        "ohlcv_prewarm": dict(ohlcv_prewarm),
                     }
                 ),
                 "note": "训练前只做留痕和预热，不阻断正式训练；避免因为前置数据未预热，导致训练时重复慢准备。",
@@ -1422,6 +1645,10 @@ def main() -> int:
                     "market_env_effective_source": "",
                     "market_env_index_symbols": [],
                     "market_env_lookback_days": 0,
+                    "ohlcv_prewarm_status": "error",
+                    "ohlcv_prewarm_requested_symbols": 0,
+                    "ohlcv_prewarm_loaded_symbols": 0,
+                    "ohlcv_prewarm_wall_seconds": 0.0,
                 },
                 "note": "训练前前检失败时不阻断训练，但会把异常留痕，方便后续定位真正耗时和数据准备缺口。",
             }

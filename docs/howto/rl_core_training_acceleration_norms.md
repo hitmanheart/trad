@@ -30,6 +30,7 @@
     - 至少覆盖：
       - `index_daily` 前检（人话：先确认指数日线不是旧数据）
       - `market_env_daily_facts` 前检 / 预热（人话：先把市场环境特征缓存准备好）
+      - `OHLCV prepared cache` 批次预热（人话：外层批次先把本轮更可能用到的股票日线解析/窗口缓存热起来，减少 4 个 trader 开跑后重复慢读盘）
   - 长跑统一放在 `scheduler_iofast`
     - 人话：重 I/O 训练统一走更快的容器，减少 9p 文件系统拖慢训练的问题。
   - 报告 / 交接后置
@@ -131,6 +132,7 @@
 - 适用范围
   - `tools/run_rl_high_budget_training.py`
   - `tools/run_rl_training_from_schedule.py`
+  - `zservices/training/rl_training_runtime.py` 内部 `session_ohlcv_cache`（人话：单次训练里相同股票窗口不重复读盘，但不改变样本语义）
 
 - 不改变的东西
   - 不改 reward（奖惩，决定模型什么行为更值钱）

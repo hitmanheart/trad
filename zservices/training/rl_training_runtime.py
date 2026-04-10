@@ -1563,6 +1563,23 @@ def _build_ohlcv_window_cache_path(
     return _get_rl_training_prepared_cache_dir("ohlcv_window") / f"{key}.pkl"
 
 
+def _build_ohlcv_session_cache_key(
+    *,
+    data_root: Path,
+    symbol: str,
+    window_days: int,
+    as_of_date: str | None,
+    min_rows_required: int,
+) -> tuple[str, str, int, str, int]:
+    return (
+        str(data_root.resolve()) if data_root.exists() else str(data_root),
+        str(symbol or "").strip(),
+        int(window_days),
+        str(as_of_date or ""),
+        int(min_rows_required),
+    )
+
+
 def _normalize_symbol_daily_frame(df: pd.DataFrame) -> pd.DataFrame | None:
     if not isinstance(df, pd.DataFrame) or df.empty:
         return None
@@ -2209,6 +2226,37 @@ def _load_ohlcv_df(
         except Exception:
             pass
     return df
+
+
+def _load_ohlcv_df_via_session_cache(
+    *,
+    session_cache: dict[tuple[str, str, int, str, int], pd.DataFrame | None],
+    data_root: Path,
+    symbol: str,
+    window_days: int,
+    as_of_date: str | None,
+    min_rows_required: int,
+) -> pd.DataFrame | None:
+    key = _build_ohlcv_session_cache_key(
+        data_root=data_root,
+        symbol=str(symbol),
+        window_days=int(window_days),
+        as_of_date=as_of_date,
+        min_rows_required=int(min_rows_required),
+    )
+    if key in session_cache:
+        cached = session_cache.get(key)
+        return None if cached is None else cached.copy()
+
+    loaded = _load_ohlcv_df(
+        data_root=data_root,
+        symbol=str(symbol),
+        window_days=int(window_days),
+        as_of_date=as_of_date,
+        min_rows_required=int(min_rows_required),
+    )
+    session_cache[key] = None if loaded is None else loaded.copy()
+    return None if loaded is None else loaded.copy()
 
 
 def _normalize_predicted_action_id(action: Any) -> int:
@@ -6228,6 +6276,39 @@ def run_scheduled_trader_rl_training_job(
         max_loaded=int(max_fine),
     )
     meta["fine_selection_policy"] = dict(fine_selection_policy)
+    session_ohlcv_cache: dict[tuple[str, str, int, str, int], pd.DataFrame | None] = {}
+    session_ohlcv_cache_stats = {
+        "status": "ready",
+        "hits": 0,
+        "misses": 0,
+        "requested_symbols": 0,
+        "cached_symbol_windows": 0,
+    }
+    meta["session_ohlcv_cache"] = session_ohlcv_cache_stats
+
+    def _load_symbol_window_with_session_cache(sym: str) -> pd.DataFrame | None:
+        session_ohlcv_cache_stats["requested_symbols"] = int(session_ohlcv_cache_stats["requested_symbols"]) + 1
+        key = _build_ohlcv_session_cache_key(
+            data_root=data_root,
+            symbol=str(sym),
+            window_days=int(window),
+            as_of_date=as_of_date,
+            min_rows_required=int(min_rows_required),
+        )
+        if key in session_ohlcv_cache:
+            session_ohlcv_cache_stats["hits"] = int(session_ohlcv_cache_stats["hits"]) + 1
+        else:
+            session_ohlcv_cache_stats["misses"] = int(session_ohlcv_cache_stats["misses"]) + 1
+        df = _load_ohlcv_df_via_session_cache(
+            session_cache=session_ohlcv_cache,
+            data_root=data_root,
+            symbol=str(sym),
+            window_days=int(window),
+            as_of_date=as_of_date,
+            min_rows_required=int(min_rows_required),
+        )
+        session_ohlcv_cache_stats["cached_symbol_windows"] = int(len(session_ohlcv_cache))
+        return df
 
     def _resolve_selection_artifact_path() -> Path | None:
         if selection_artifact_hint:
@@ -6280,13 +6361,7 @@ def run_scheduled_trader_rl_training_job(
         def _try_load_symbol(sym: str) -> bool:
             nonlocal missing, invalid, too_short, scanned
             scanned += 1
-            df = _load_ohlcv_df(
-                data_root=data_root,
-                symbol=sym,
-                window_days=window,
-                as_of_date=as_of_date,
-                min_rows_required=min_rows_required,
-            )
+            df = _load_symbol_window_with_session_cache(sym)
             if df is None:
                 missing += 1
                 return False
@@ -6364,13 +6439,7 @@ def run_scheduled_trader_rl_training_job(
         invalid_syms: list[str] = []
         too_short_syms: list[str] = []
         for sym in ordered:
-            df = _load_ohlcv_df(
-                data_root=data_root,
-                symbol=sym,
-                window_days=window,
-                as_of_date=as_of_date,
-                min_rows_required=min_rows_required,
-            )
+            df = _load_symbol_window_with_session_cache(sym)
             if df is None:
                 missing_syms.append(sym)
                 continue
