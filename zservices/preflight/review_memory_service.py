@@ -22,6 +22,7 @@ _LANE_PRIORITY = {"real": 4, "paper": 3, "backfill": 2, "replay": 1}
 _RESEARCH_ONLY_LANES = {"backfill", "replay"}
 _CODE_SUMMARY = {
     "trade_gate_blocked": "风控或门禁阻断较多，先确认是否属于该出手环境。",
+    "risk_hard_limits_blocked_no_order": "不是模型没想法，而是硬风控先把可下单空间卡住了，应先看回撤/资金硬限制。",
     "low_conviction_or_no_valid_order": "计划层信号偏弱，说明当前更像观望而不是强行出手。",
     "edge_not_proven_by_offline_eval": "离线评估对优势支持不足，说明打法可能还没真正跑出边际。",
     "paper_execution_gap": "纸面执行与预期存在落差，说明想法到执行之间仍有断层。",

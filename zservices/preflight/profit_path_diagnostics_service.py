@@ -271,6 +271,11 @@ def _load_trader_plan_payloads(*, plan_root: Path | None, window_end: str, defau
                 payloads[trader] = payload
     default_payload = default_plan if isinstance(default_plan, dict) else {}
     signals = default_payload.get("signals") if isinstance(default_payload.get("signals"), list) else []
+    default_diag_by_trader = (
+        ((default_payload.get("diagnostics") or {}).get("per_trader"))
+        if isinstance((default_payload.get("diagnostics") or {}).get("per_trader"), dict)
+        else {}
+    )
     for trader in _TRADERS:
         if trader in payloads:
             continue
@@ -279,9 +284,69 @@ def _load_trader_plan_payloads(*, plan_root: Path | None, window_end: str, defau
             for item in signals
             if isinstance(item, dict) and str(item.get("owner_trader") or item.get("seat_id") or "") == trader
         ]
-        if trader_signals:
-            payloads[trader] = {"signals": trader_signals}
+        trader_diag = default_diag_by_trader.get(trader) if isinstance(default_diag_by_trader.get(trader), dict) else {}
+        if trader_signals or trader_diag:
+            payloads[trader] = {}
+            if trader_signals:
+                payloads[trader]["signals"] = trader_signals
+            if trader_diag:
+                payloads[trader]["diagnostics"] = dict(trader_diag)
     return payloads
+
+
+def _normalize_plan_diag_entry(node: dict[str, Any] | None) -> dict[str, Any]:
+    raw = node if isinstance(node, dict) else {}
+    if not raw:
+        return {}
+    diagnostics = raw.get("diagnostics") if isinstance(raw.get("diagnostics"), dict) else None
+    if isinstance(diagnostics, dict):
+        return dict(raw)
+    return {"diagnostics": dict(raw)}
+
+
+def _merge_plan_diag_by_trader(*sources: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {}
+    for source in sources:
+        current = source if isinstance(source, dict) else {}
+        for trader_key, node in current.items():
+            key = str(trader_key or "").strip()
+            if not key or key in merged:
+                continue
+            normalized = _normalize_plan_diag_entry(node if isinstance(node, dict) else {})
+            if normalized:
+                merged[key] = normalized
+    return merged
+
+
+def _extract_default_diag_from_plan(plan: dict[str, Any] | None) -> dict[str, Any]:
+    payload = plan if isinstance(plan, dict) else {}
+    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+    if not diagnostics:
+        return {}
+    team_budget = diagnostics.get("team_seat_budget") if isinstance(diagnostics.get("team_seat_budget"), dict) else {}
+    seats = team_budget.get("seats") if isinstance(team_budget.get("seats"), dict) else {}
+    active = 0
+    limited = 0
+    frozen = 0
+    for seat_node in seats.values():
+        if not isinstance(seat_node, dict):
+            continue
+        status = str(seat_node.get("status") or "").strip().lower()
+        if status == "active":
+            active += 1
+        elif status == "limited":
+            limited += 1
+        elif status == "frozen":
+            frozen += 1
+    out = dict(diagnostics)
+    if seats and not isinstance(out.get("team_seat_budget_summary"), dict):
+        out["team_seat_budget_summary"] = {
+            "seat_count": int(len(seats)),
+            "active_seat_count": int(active),
+            "limited_seat_count": int(limited),
+            "frozen_seat_count": int(frozen),
+        }
+    return out
 
 
 def _build_style_authenticity(plan_diag_by_trader: dict[str, Any], trader_plan_payloads: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -394,15 +459,36 @@ def _build_seat_capacity_pressure(
     rows: list[dict[str, Any]] = []
     for trader in _TRADERS:
         node = snapshot.get(trader) if isinstance(snapshot.get(trader), dict) else {}
-        if not node:
-            continue
-        positions = node.get("positions_summary") if isinstance(node.get("positions_summary"), dict) else {}
         signals = (
             trader_plan_payloads.get(trader, {}).get("signals")
             if isinstance(trader_plan_payloads.get(trader), dict)
             and isinstance(trader_plan_payloads.get(trader, {}).get("signals"), list)
             else []
         )
+        trader_diag = (
+            trader_plan_payloads.get(trader, {}).get("diagnostics")
+            if isinstance(trader_plan_payloads.get(trader), dict)
+            and isinstance(trader_plan_payloads.get(trader, {}).get("diagnostics"), dict)
+            else {}
+        )
+        trader_diag_inner = trader_diag.get("trader") if isinstance(trader_diag.get("trader"), dict) else {}
+        rl_serving_summary = (
+            trader_diag.get("rl_serving_summary")
+            if isinstance(trader_diag.get("rl_serving_summary"), dict)
+            else (
+                trader_diag_inner.get("rl_serving_summary")
+                if isinstance(trader_diag_inner.get("rl_serving_summary"), dict)
+                else {}
+            )
+        )
+        projection = (
+            rl_serving_summary.get("projection")
+            if isinstance(rl_serving_summary.get("projection"), dict)
+            else {}
+        )
+        if not node and not trader_diag and not signals:
+            continue
+        positions = node.get("positions_summary") if isinstance(node.get("positions_summary"), dict) else {}
         projected_symbols = {
             str(item.get("symbol") or "")
             for item in signals
@@ -410,24 +496,30 @@ def _build_seat_capacity_pressure(
             and str(item.get("symbol") or "").strip()
             and ((_f(item.get("target_position")) or 0.0) > 0.0 or (_f(item.get("trader_intended_target_position")) or 0.0) > 0.0)
         }
-        held_symbol_count = int(positions.get("symbol_count") or 0)
-        projected_symbol_count = int(len(projected_symbols))
+        held_symbol_count = int(positions.get("symbol_count") or projection.get("held_symbol_count") or 0)
+        projected_symbol_count = int(len(projected_symbols) or projection.get("projected_symbol_count") or 0)
         new_candidate_slot_count = max(projected_symbol_count - held_symbol_count, 0)
         pressure_score = new_candidate_slot_count + int(positions.get("locked_symbol_count") or 0)
+        dropped_ranked_symbol_count = int(projection.get("dropped_ranked_symbol_count") or 0)
         rows.append(
             {
                 "trader_type": trader,
-                "status": str(node.get("status") or ""),
+                "status": str(node.get("status") or ("projection_only" if projection else "")),
                 "approved_buying_power": _f(node.get("approved_buying_power")),
                 "deployable_cash": _f(node.get("deployable_cash")),
                 "committed_capital": _f(node.get("committed_capital")),
                 "held_symbol_count": held_symbol_count,
                 "projected_symbol_count": projected_symbol_count,
                 "new_candidate_slot_count": new_candidate_slot_count,
+                "new_candidate_slots_available": int(projection.get("new_candidate_slots_available") or 0),
                 "symbol_count": held_symbol_count,
                 "sellable_symbol_count": int(positions.get("sellable_symbol_count") or 0),
                 "locked_symbol_count": int(positions.get("locked_symbol_count") or 0),
                 "pressure_score": int(pressure_score),
+                "projection_loss_status": str(projection.get("projection_loss_status") or ""),
+                "dropped_ranked_symbol_count": int(dropped_ranked_symbol_count),
+                "dropped_ranked_symbols_sample": [str(x) for x in (projection.get("dropped_ranked_symbols_sample") or []) if str(x).strip()],
+                "dropped_ranked_score_sum": _f(projection.get("dropped_ranked_score_sum")),
                 "constraints_applied": [str(x) for x in (node.get("constraints_applied") or []) if str(x).strip()],
             }
         )
@@ -444,10 +536,17 @@ def _build_seat_capacity_pressure(
             "total_held_symbol_count": sum(int(row.get("held_symbol_count") or 0) for row in rows),
             "total_projected_symbol_count": sum(int(row.get("projected_symbol_count") or 0) for row in rows),
             "total_new_candidate_slot_count": sum(int(row.get("new_candidate_slot_count") or 0) for row in rows),
+            "total_dropped_ranked_symbol_count": sum(int(row.get("dropped_ranked_symbol_count") or 0) for row in rows),
+            "total_dropped_ranked_score_sum": _sum_abs([_f(row.get("dropped_ranked_score_sum")) for row in rows]),
             "focus_traders_under_pressure": [
                 str(row.get("trader_type") or "")
                 for row in pressure_focus
                 if int(row.get("pressure_score") or 0) > 0 or float(row.get("deployable_cash") or 0.0) <= 0.0
+            ],
+            "traders_with_projection_loss": [
+                str(row.get("trader_type") or "")
+                for row in rows
+                if int(row.get("dropped_ranked_symbol_count") or 0) > 0
             ],
         },
         "rows": rows,
@@ -647,6 +746,7 @@ def generate_profit_path_diagnostics(
     offline_eval = scene.get("offline_eval") if isinstance(scene.get("offline_eval"), dict) else None
     promotion = scene.get("promotion") if isinstance(scene.get("promotion"), dict) else None
     plan = scene.get("plan") if isinstance(scene.get("plan"), dict) else None
+    plan_payload = plan if isinstance(plan, dict) else {}
     scene_payload = scene.get("scene_payload") if isinstance(scene.get("scene_payload"), dict) else None
 
     missing_inputs: list[str] = []
@@ -655,13 +755,20 @@ def generate_profit_path_diagnostics(
     if scene_type in {"official_offline_eval_latest", "production_aligned_replay"} and not promotion:
         missing_inputs.append("promotion_evidence")
 
-    plan_diag_by_trader = (
+    offline_eval_plan_diag_by_trader = (
         (((offline_eval or {}).get("inputs") or {}).get("plan_diagnostics_window_end") or {}).get("by_trader")
         if isinstance((((offline_eval or {}).get("inputs") or {}).get("plan_diagnostics_window_end")), dict)
         else {}
     )
-    if not isinstance(plan_diag_by_trader, dict):
-        plan_diag_by_trader = {}
+    plan_payload_diag_by_trader = (
+        ((plan_payload.get("diagnostics") or {}).get("per_trader"))
+        if isinstance(((plan_payload.get("diagnostics") or {}).get("per_trader")), dict)
+        else {}
+    )
+    plan_diag_by_trader = _merge_plan_diag_by_trader(
+        (offline_eval_plan_diag_by_trader if isinstance(offline_eval_plan_diag_by_trader, dict) else {}),
+        (plan_payload_diag_by_trader if isinstance(plan_payload_diag_by_trader, dict) else {}),
+    )
     trader_evidence = (
         (((offline_eval or {}).get("inputs") or {}).get("trader_evidence_window_end") or {}).get("default")
         if isinstance((((offline_eval or {}).get("inputs") or {}).get("trader_evidence_window_end")), dict)
@@ -674,11 +781,19 @@ def generate_profit_path_diagnostics(
         if isinstance(trader_evidence.get("seat_state_snapshot_summary_by_trader"), dict)
         else {}
     )
+    if not isinstance(seat_snapshot_by_trader, dict) or not seat_snapshot_by_trader:
+        seat_snapshot_by_trader = (
+            ((plan_payload.get("trader_evidence") or {}).get("seat_state_snapshot_summary_by_trader"))
+            if isinstance(((plan_payload.get("trader_evidence") or {}).get("seat_state_snapshot_summary_by_trader")), dict)
+            else {}
+        )
     default_diag = (
         ((plan_diag_by_trader.get("default") or {}).get("diagnostics"))
         if isinstance((plan_diag_by_trader.get("default") or {}).get("diagnostics"), dict)
         else {}
     )
+    if not isinstance(default_diag, dict) or not default_diag:
+        default_diag = _extract_default_diag_from_plan(plan_payload)
     window_end = str(scene.get("window_end") or (offline_eval or {}).get("window_end") or "")
     plan_root = scene.get("plan_root") if isinstance(scene.get("plan_root"), Path) else None
     trader_plan_payloads = _load_trader_plan_payloads(
@@ -732,7 +847,9 @@ def generate_profit_path_diagnostics(
         "source_refs": {
             "scene_ref": str(scene.get("scene_ref") or ""),
             "promotion_evidence": (input_root / "promotion_evidence_last.json").as_posix() if promotion else None,
-            "trading_plan_default": (reports_root / window_end / "trading_plan_default.json").as_posix() if plan and window_end else None,
+            "trading_plan_default": (plan_root / window_end / "trading_plan_default.json").as_posix()
+            if plan and window_end and isinstance(plan_root, Path)
+            else None,
         },
     }
 

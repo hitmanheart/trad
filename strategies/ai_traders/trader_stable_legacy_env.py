@@ -32,8 +32,8 @@ except Exception:  # pragma: no cover
 
 import talib as ta
 from share.contracts.cost_assumptions_contract import (
-    build_a_share_rate_only_fee_assumptions,
-    estimate_a_share_trade_fee_rate_only,
+    build_a_share_reward_fee_assumptions,
+    estimate_a_share_trade_fee_reward,
 )
 from share.contracts.model_version_contracts import (
     RL_REWARD_MODE_FORMAL,
@@ -1122,14 +1122,14 @@ class TradingEnv(gym.Env if gym is not None else object):
         estimated_fee_value = 0.0
         estimated_fee_ratio = 0.0
         if mode == RL_REWARD_MODE_NET_FEE and pv_prev > 0.0:
-            fee_reward_model = "rate_only_min0"
+            fee_reward_model = "broker_min5_v1"
             if isinstance(trade, dict) and bool(trade.get("executed")):
                 estimated_fee_value = float(
-                    estimate_a_share_trade_fee_rate_only(
+                    estimate_a_share_trade_fee_reward(
                         symbol=str(self.symbol or ""),
                         side=str(trade.get("action") or ""),
                         trade_value=float(trade.get("value") or 0.0),
-                        assumptions=build_a_share_rate_only_fee_assumptions(),
+                        assumptions=build_a_share_reward_fee_assumptions(),
                     )
                 )
             estimated_fee_ratio = float(estimated_fee_value / pv_prev)

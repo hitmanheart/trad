@@ -146,6 +146,7 @@ services:
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8
       - NVIDIA_VISIBLE_DEVICES=all
+      - RL_TRAINING_PREPARED_CACHE_ROOT=/tmp/rl_training_prepared
     working_dir: /app
     networks:
       - trad-net
@@ -181,6 +182,7 @@ services:
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8
       - NVIDIA_VISIBLE_DEVICES=all
+      - RL_TRAINING_PREPARED_CACHE_ROOT=/tmp/rl_training_prepared
     working_dir: /app
     networks:
       - trad-net

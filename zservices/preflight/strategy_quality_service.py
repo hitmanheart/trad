@@ -22,6 +22,7 @@ _LANE_PRIORITY = {"real": 4, "paper": 3, "backfill": 2, "replay": 1}
 _RESEARCH_ONLY_LANES = {"backfill", "replay"}
 _CODE_SUMMARY = {
     "trade_gate_blocked": "近期门禁阻断偏多，应先核对是不是该放宽，还是市场本来就不适合出手。",
+    "risk_hard_limits_blocked_no_order": "近期高频问题是硬风控先卡住了下单空间，应先看回撤/资金硬限制，不要误判成模型没信号。",
     "low_conviction_or_no_valid_order": "近期高频问题是有效订单不足，应优先看信号强度和候选质量。",
     "edge_not_proven_by_offline_eval": "近期高频问题是优势证据不足，应优先看离线评估是否真的支持当前打法。",
     "paper_execution_gap": "近期高频问题是执行链路落差，应优先看计划到成交的断层。",

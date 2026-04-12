@@ -12,7 +12,9 @@ import pytest
 
 from share.contracts.cost_assumptions_contract import (
     build_a_share_rate_only_fee_assumptions,
+    build_a_share_reward_fee_assumptions,
     build_env_cost_proxy_snapshot,
+    estimate_a_share_trade_fee_reward,
     estimate_a_share_trade_fee_rate_only,
 )
 
@@ -52,10 +54,21 @@ def test_build_a_share_rate_only_fee_assumptions_defaults() -> None:
     ass = build_a_share_rate_only_fee_assumptions()
     assert ass == {
         "model_name": "rate_only_min0",
-        "commission": 0.00012,
+        "commission": 0.00018,
         "stamp_duty_rate": 0.001,
         "transfer_fee_rate": 0.00002,
         "min_commission": 0.0,
+    }
+
+
+def test_build_a_share_reward_fee_assumptions_defaults() -> None:
+    ass = build_a_share_reward_fee_assumptions()
+    assert ass == {
+        "model_name": "broker_min5_v1",
+        "commission": 0.00018,
+        "stamp_duty_rate": 0.001,
+        "transfer_fee_rate": 0.00002,
+        "min_commission": 5.0,
     }
 
 
@@ -73,5 +86,23 @@ def test_estimate_a_share_trade_fee_rate_only_matches_expected_rules() -> None:
         trade_value=20_000.0,
         assumptions=ass,
     )
-    assert abs(float(buy_sz) - 2.4) < 1e-9
-    assert abs(float(sell_sh) - 22.8) < 1e-9
+    assert abs(float(buy_sz) - 3.6) < 1e-9
+    assert abs(float(sell_sh) - 24.0) < 1e-9
+
+
+def test_estimate_a_share_trade_fee_reward_applies_min_commission() -> None:
+    ass = build_a_share_reward_fee_assumptions()
+    buy_sz = estimate_a_share_trade_fee_reward(
+        symbol="000001.SZ",
+        side="buy",
+        trade_value=20_000.0,
+        assumptions=ass,
+    )
+    sell_sh = estimate_a_share_trade_fee_reward(
+        symbol="600000.SH",
+        side="sell",
+        trade_value=20_000.0,
+        assumptions=ass,
+    )
+    assert abs(float(buy_sz) - 5.0) < 1e-9
+    assert abs(float(sell_sh) - 25.4) < 1e-9

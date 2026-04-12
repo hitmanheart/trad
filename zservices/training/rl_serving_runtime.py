@@ -258,11 +258,15 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, 
         raise TraderRlServingRuntimeError(f"missing_artifact_id:{trader_type}")
     model = ModelPersistenceFactory.get_filesystem_persistence().load_model(artifact_id)
     observation_contract = _resolve_observation_contract(meta=dict(meta), signature=dict(signature))
-    seat_symbol_count = int(
-        signature.get("seat_symbol_count")
-        or meta.get("seat_symbol_count")
-        or _DEFAULT_SEAT_SYMBOL_COUNT
-    )
+    if signature.get("seat_symbol_count") is not None:
+        seat_symbol_count = int(signature.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
+        seat_symbol_count_source = "incumbent_signature"
+    elif meta.get("seat_symbol_count") is not None:
+        seat_symbol_count = int(meta.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
+        seat_symbol_count_source = "manifest_metadata_fallback"
+    else:
+        seat_symbol_count = int(_DEFAULT_SEAT_SYMBOL_COUNT)
+        seat_symbol_count_source = "runtime_default_fallback"
     target_buckets = _normalize_seat_target_position_buckets(meta.get("seat_target_position_buckets"))
     return {
         "entry": dict(entry),
@@ -275,6 +279,7 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, 
         "env_family": str(env_family),
         "action_space_family": str(action_space_family),
         "seat_symbol_count": int(max(1, seat_symbol_count)),
+        "seat_symbol_count_source": str(seat_symbol_count_source),
         "seat_target_position_buckets": list(target_buckets),
         "model": model,
     }
@@ -414,6 +419,22 @@ def predict_trader_rl_target_rows(
         live_state=dict(live_state),
         symbol_to_df={str(sym): symbol_to_df[str(sym)] for sym in active_symbols},
     )
+    projection = dict(live_state.get("projection") or {})
+    dropped_ranked_symbols = [str(sym) for sym in (projection.get("dropped_ranked_symbols") or []) if str(sym).strip()]
+    projection["dropped_ranked_score_sum"] = float(
+        round(sum(float(effective_scores.get(str(sym), 0.0) or 0.0) for sym in dropped_ranked_symbols), 6)
+    )
+    projection["dropped_ranked_score_max"] = float(
+        max((float(effective_scores.get(str(sym), 0.0) or 0.0) for sym in dropped_ranked_symbols), default=0.0)
+    )
+    projection["dropped_ranked_symbols_examples"] = [
+        {
+            "symbol": str(sym),
+            "effective_selection_score": float(effective_scores.get(str(sym), 0.0) or 0.0),
+            "selection_score_raw": float(selection_scores_raw.get(str(sym), 0.0) or 0.0),
+        }
+        for sym in dropped_ranked_symbols[:5]
+    ]
     rows: list[dict[str, Any]] = []
     manifest_path = str(bundle.get("manifest_path") or "")
     training_run_id = str(Path(manifest_path).parent.name) if manifest_path else ""
@@ -515,9 +536,10 @@ def predict_trader_rl_target_rows(
             "env_family": str(bundle.get("env_family") or ""),
             "action_space_family": str(bundle.get("action_space_family") or ""),
             "seat_symbol_count": int(bundle.get("seat_symbol_count") or 0),
+            "seat_symbol_count_source": str(bundle.get("seat_symbol_count_source") or ""),
             "signature_summary": dict(bundle.get("signature_summary") or {}),
             "rl_signature_summary": dict(bundle.get("signature_summary") or {}),
-            "projection": dict(live_state.get("projection") or {}),
+            "projection": dict(projection),
             "active_symbols": list(active_symbols),
             "live_total_capital_estimate": float(live_state.get("total_capital_estimate") or 0.0),
             "live_balance_cash": float(live_state.get("balance_cash") or 0.0),

@@ -44,6 +44,7 @@ from zservices.training.training_activity_runtime import (
 from zservices.training.rl_training_runtime import (
     _filter_symbols_for_local_d1_features,
     _build_training_repeat_plan,
+    _is_rl_training_prepared_cache_on_slow_filesystem,
     _load_candidate_pool,
     _load_ohlcv_df,
     _load_universe_symbols_from_local_daily_dir,
@@ -82,6 +83,15 @@ _ROLE_CONTRACT_FIELDS: dict[str, dict[str, str]] = {
         "role_contract_version": "explorer_discovery_v1",
         "role_identity": "负责探索新机会边界、避免简单复制 trend 的探索型 trader",
     },
+}
+
+_CLOUD_REVIEW_ACCEPTED_STATUSES = {
+    "ok",
+    "invalid_cloud_review_response",
+    "provider_request_failed",
+    "provider_response_parse_failed",
+    "missing_required_inputs",
+    "duplicate_source_skipped",
 }
 
 
@@ -353,6 +363,51 @@ def _safe_float(v: Any) -> float | None:
         return float(v)
     except Exception:
         return None
+
+
+def _trigger_training_post_eval_cloud_review_for_batch(
+    *,
+    as_of_date: str,
+    batch_results: dict[str, Any],
+    trigger_source: str,
+) -> dict[str, Any]:
+    from zservices.review.cloud_review_auto_service import run_cloud_review_auto_if_source_fresh
+
+    results_by_trader = (
+        batch_results.get("results_by_trader_type")
+        if isinstance(batch_results.get("results_by_trader_type"), dict)
+        else {}
+    )
+    completed_traders = sorted(
+        str(tt)
+        for tt, node in results_by_trader.items()
+        if isinstance(node, dict) and str(node.get("status") or "") == "done"
+    )
+    source_signature = "|".join(
+        [
+            str(as_of_date or ""),
+            str(batch_results.get("batch_id") or ""),
+            ",".join(completed_traders),
+        ]
+    )
+    review = run_cloud_review_auto_if_source_fresh(
+        as_of_date=str(as_of_date or "").strip() or None,
+        review_scene="training_post_eval",
+        producer_task_type="training_post_eval",
+        source_signature=source_signature,
+        source_meta={
+            "batch_id": str(batch_results.get("batch_id") or ""),
+            "result_path": str(batch_results.get("result_path") or ""),
+            "completed_traders": list(completed_traders),
+            "trigger_source": str(trigger_source),
+        },
+    )
+    return {
+        "generated": str(review.get("status") or "") in _CLOUD_REVIEW_ACCEPTED_STATUSES,
+        "status": str(review.get("status") or ""),
+        "review_scene": str(review.get("review_scene") or ""),
+        "completed_traders": list(completed_traders),
+    }
 
 
 def _cosine_sim_3(a: dict[str, Any], b: dict[str, Any]) -> float | None:
@@ -932,13 +987,46 @@ def _build_planned_repeat_view(repeat_plan: list[dict[str, Any]]) -> list[dict[s
     return out
 
 
-def _extract_child_batch_payload(child_node: dict[str, Any]) -> tuple[dict[str, Any], Path | None]:
-    raw = str(child_node.get("stdout") or "").strip()
+def _parse_batch_stdout(stdout: str) -> dict[str, Any]:
+    raw = str(stdout or "").strip()
     if not raw:
         raise ValueError("empty_child_stdout")
-    stdout_json = json.loads(raw)
-    if not isinstance(stdout_json, dict):
-        raise ValueError("child_stdout_not_dict")
+    try:
+        obj = json.loads(raw)
+        if isinstance(obj, dict):
+            return obj
+    except Exception:
+        pass
+
+    decoder = json.JSONDecoder()
+    candidates: list[dict[str, Any]] = []
+    index = 0
+    while index < len(raw):
+        ch = raw[index]
+        if ch != "{":
+            index += 1
+            continue
+        try:
+            parsed, end = decoder.raw_decode(raw[index:])
+        except json.JSONDecodeError:
+            index += 1
+            continue
+        if isinstance(parsed, dict):
+            candidates.append(dict(parsed))
+        index += max(int(end), 1)
+
+    if not candidates:
+        raise ValueError("child_stdout_json_not_found")
+
+    preferred_keys = ("result_path", "batch_id", "results_by_trader_type", "status")
+    for item in reversed(candidates):
+        if any(key in item for key in preferred_keys):
+            return item
+    return candidates[-1]
+
+
+def _extract_child_batch_payload(child_node: dict[str, Any]) -> tuple[dict[str, Any], Path | None]:
+    stdout_json = _parse_batch_stdout(str(child_node.get("stdout") or ""))
     batch_result_path_raw = str(stdout_json.get("result_path") or "").strip()
     batch_result_path = Path(batch_result_path_raw) if batch_result_path_raw else None
     batch_obj = _read_json(batch_result_path) if isinstance(batch_result_path, Path) and batch_result_path.exists() else dict(stdout_json)
@@ -1250,6 +1338,18 @@ def _prewarm_ohlcv_cache_for_batch(
             "missing_symbols": 0,
             "wall_seconds": 0.0,
             "per_trader": {},
+        }
+    slow_fs, fs_type = _is_rl_training_prepared_cache_on_slow_filesystem()
+    if slow_fs:
+        return {
+            "status": "skipped",
+            "reason": f"prepared_cache_on_slow_fs:{fs_type or 'unknown'}",
+            "requested_symbols": 0,
+            "loaded_symbols": 0,
+            "missing_symbols": 0,
+            "wall_seconds": round(max(time.perf_counter() - started, 0.0), 3),
+            "per_trader": {},
+            "note": "当前 prepared cache 落在 9p/慢文件系统，批量预热会把大量小文件写入慢盘并拖穿整轮训练；本轮自动跳过，保留正式训练语义优先。",
         }
 
     pm = get_path_manager()
@@ -2053,6 +2153,22 @@ def main() -> int:
                 _mark_batch_terminal(status="finished")
                 _write_results()
 
+                if not bool(args.inner_child_run):
+                    try:
+                        results["cloud_review_training_post_eval"] = (
+                            _trigger_training_post_eval_cloud_review_for_batch(
+                                as_of_date=str(as_of_date),
+                                batch_results=results,
+                                trigger_source="run_rl_training_from_schedule",
+                            )
+                        )
+                    except Exception as cloud_exc:  # pragma: no cover
+                        results["cloud_review_training_post_eval"] = {
+                            "generated": False,
+                            "error": str(cloud_exc),
+                        }
+                    _write_results()
+
                 # Keep finish receipt payload thin but actionable for handoff (avoid "必须再去翻 batch.json 才知道 run_id" brain-split).
                 receipt_results: dict[str, Any] = {}
                 try:
@@ -2097,6 +2213,11 @@ def main() -> int:
                             else {}
                         ),
                         "results_by_trader_type": receipt_results,
+                        "cloud_review_training_post_eval": (
+                            dict(results.get("cloud_review_training_post_eval"))
+                            if isinstance(results.get("cloud_review_training_post_eval"), dict)
+                            else {}
+                        ),
                     },
                 )
                 return results

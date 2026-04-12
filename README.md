@@ -41,8 +41,10 @@
     - `数据管理`：只保留真实目录快照与正式入口提示；导入 / 导出 / 批量操作 / 未接入刷新按钮不再作为正式 UI 能力展示
   - 生产对齐回放入口：`tools/run_production_aligned_replay.py`（先看 `docs/howto/evaluation_entrypoints.md` 中的 `0.5B 回测 / 回放工具地图`）
     - 当前固定补充：正式回放现在要明确区分 3 类模式：`historical_artifacts_only`（只看历史原证据）、`rebuild_missing_artifacts`（只补缺口）、`rebuild_all_with_current_incumbents`（用今天最新正式主链重放整段历史，但写入独立回放目录，不覆盖真实历史计划证据）
+    - `rebuild_all_with_current_incumbents` 下的 `default` 产物，正式语义仍然是 `team/default plan`，必须继续走 `trader -> team fusion -> final plan`；不得把 `default` 当成第 5 个 trader 去查找 `default` RL incumbent。人话：回放里的 `default` 不是“默认 trader”，而是“团队融合后的正式计划”。
     - UI 入口：统一从 Web `诊断 -> 生产对齐回放` 页面进入；运行态看 `runtime_data/production_aligned_replay_runtime.json`，历史结果看 `runtime_data/production_aligned_replay_history/`
     - 回放成功且 `write_reports=True` 时，会自动刷新 `production_aligned_replay` 场景的赚钱诊断 latest；不会覆盖正式 `official_offline_eval_latest`
+    - `production_aligned_replay` 场景的赚钱诊断，必须优先读取 replay 自己的 `effective_plan_root` 下生成的 `trading_plan_default.json` 与 per-trader plans，不得偷偷退回正式 `reports/trader_plans/*` 误判当前回放结论。人话：看回放赚钱诊断时，要先看这次回放自己生成的计划，不要混进正式历史计划。
   - 回放方案归档：`docs/archive/FIX_HUICE_1_ARCHIVE.md`
   - RL 高预算统一外壳：`docs/howto/rl_high_budget_training.md`
   - RL 训练总览页说明：`docs/howto/rl_training_workspace.md`
@@ -117,7 +119,7 @@
     - `RL` 当前生产消费阶段：**第二阶段=4 个 trader 的正式主脑默认切到 `RL incumbent basket serving`**；`learning-fields` 第一阶段仍保留为已持仓调仓证据与解释层。人话：现在不只是“手里已有的票怎么调仓”优先参考 RL，而是 4 个 trader 的正式建议默认就由 RL 冠军模型生成。
     - `RL` 当前固定主链：继续保留 `trader -> team fusion -> final plan` 结构不变；这次换掉的是 trader 的“决策脑子”，不是团队融合和下单职责。人话：还是 4 个 trader 先提建议，再由团队融合产出最终计划，只是建议来源已经换成 RL。
     - `RL` 当前迁移护栏：`shadow / learning_fields_only` 仍保留给离线对照、历史回放、迁移排查；正式默认口径固定为 `incumbent`。一旦正式路径触发模型缺失、签名不兼容、推理失败，只允许显式阻断并留痕 `rl_error + fallback_blocked=true`，不允许偷偷回规则。人话：现在正式默认已经是 RL 主脑，影子模式只是观察工具，不是生产默认开关。
-    - `RL` 当前正式默认奖励口径：`reward_mode=log_return_net_fee`；它会在 `log_return` 基础上显式扣 `rate-only` 手续费（佣金 + 卖出印花税 + 沪市过户费，不含最低佣金）；`legacy_sharpe_like` 仅保留给显式历史对照，`log_return` 仅保留给历史兼容可选口径。人话：以后正常训练默认就按费后更真实的口径来学，不再额外分一条“费用候选训练线”。
+- `RL` 当前正式默认奖励口径：`reward_mode=log_return_net_fee`；它会在 `log_return` 基础上显式扣 `broker_min5_v1` 手续费（佣金万 `1.8` + 最低 `5` 元 + 卖出印花税 + 沪市过户费，不含滑点）；`legacy_sharpe_like` 仅保留给显式历史对照，`log_return` 仅保留给历史兼容可选口径。人话：以后正常训练默认就按更贴近你真实券商的费后口径来学，但还不会额外再叠一层滑点惩罚。
     - `RL` 当前基本面边界：正式主链**不通过** `FundamentalAnalyzer` 接入基本面，项目运行也不再依赖 `strategies/fundamental_analyzer.py` 本体。人话：以后不要再把旧基本面骨架或旧文件路径误当成现在正式 RL 默认输入链。
     - `ValuationDeviationDetector` 当前边界：主计算只依赖调用方显式提供的 `valuation_data / fund_flow_data`，不把 `FundamentalAnalyzer` 当行为必需；`StableTrader` 只有在显式注入 detector 时，才会在历史残留路径追加 `valuation_deviation_score`。人话：估值偏差这条支路现在更像“拿现成估值数据做判断”，不是“必须先拉起旧基本面大模块”。
     - `RL runtime metadata.fundamental` 当前边界：`mode` 字段里的 `legacy_*` 只是历史命名兼容，不代表正式训练主链默认依赖旧 analyzer；真实判断应同时看 `enabled_requested / enabled_effective / compatibility_boundary / formal_mainline_dependency`。另外，runtime 已不再根据 `fundamental_config` 自动初始化旧 analyzer；若没有显式注入旧 analyzer，就按关闭处理并留痕。人话：以后看到 manifest 里写了 `legacy_injected_analyzer`，不要慌，这更像“这次有人手动打开了历史兼容开关”，不是“系统平时就靠它赚钱”。
@@ -899,10 +901,14 @@
     - RL 训练（默认启用板块特征）
       - 入口：`zservices/training/rl_training_runtime.py`（当前正式主语义优先看 `observation_schema_version=d1_observation_v9_sector13`，`observation_profile` 仅保留兼容别名；训练前把 `sector_* / cyq_* / market_environment_code*` 合并进 OHLCV，并把覆盖率写入 run manifest）
       - 自 `2026-04-06` 起，RL observation 版本锚点固定为“七层看法”：`历史兼容=d1_observation_v3`，`基础冻结=d1_observation_v4`，`历史兼容股性版=d1_observation_v5`，`缺陷历史 probe=d1_observation_v6_market4_probe`，`历史实验=d1_observation_v7_behavior5_market4`，`上一正式=d1_observation_v8_sector10`，`当前正式=d1_observation_v9_sector13`。人话：以后先分清“老 run 是不是历史 v3”“是不是基础冻结 v4”“是不是历史兼容 v5”“是不是误用了缺陷版 v6”“是不是只用于回放对照的 v7”“是不是上一正式 v8”“是不是当前正式 v9”，避免把不同输入结果混读成同一能力。
-      - 自 `2026-04-01` 起，RL 训练默认 `reward_mode` 升级为 `log_return_net_fee`；`legacy_sharpe_like` 只允许显式历史对照，`log_return` 仅保留给历史兼容可选口径。人话：以后正常夜跑默认就会把手续费压力算进训练，不需要再额外记一条“费用候选训练入口”。
+      - 自 `2026-04-01` 起，RL 训练默认 `reward_mode` 升级为 `log_return_net_fee`；`legacy_sharpe_like` 只允许显式历史对照，`log_return` 仅保留给历史兼容可选口径。自 `2026-04-11` 起，正式 baseline 的 fee reward model 固定为 `broker_min5_v1`（佣金万 `1.8` + 最低 `5` 元 + 卖出印花税 + 沪市过户费），滑点仍固定关闭。人话：以后正常夜跑默认会更接近真实券商成本，但不会因为谁手滑开了滑点，平白多罚一层。
+      - 自 `2026-04-11` 起，正式 baseline 的换手惩罚默认阶梯固定为：`stable=0.00050 / trend=0.00035 / opportunistic=0.00018 / explorer=0.00009`，`invalid_action_penalty` 继续统一保持 `0.001`。人话：先让更稳健的 trader 更怕“乱调仓磨损账户”，更激进的 trader 仍保留探索空间，但也不再几乎零成本地来回折腾。
       - 自 `2026-03-15` 起，正式训练配置与调度任务只要求显式声明 `observation_schema_version`；如果历史配置还只写了 `observation_profile`，统一在训练入口折算成 `observation_schema_version`，`observation_profile` 只在运行时 manifest 里回填兼容留痕。人话：以后正式入口只认一个内部版本号，老字段不再到处重复写，避免同一轮训练看起来像有两套输入名字。
       - Env 边界：当前正式默认训练环境是 `zservices/training/rl_training_runtime.py` 内的 `seat_portfolio_v1`（多资产席位环境，默认 `continuous_target_position`）；runtime 内若仍需复用旧单标的 Env，也只允许经 `strategies/ai_traders/trader_stable_legacy_env.py` 这个显式 legacy 模块导入 `TradingEnv`，而不应再把它当作 `StableTrader` 正式职责的一部分来理解。`TradingEnv` 真身当前已位于 `strategies/ai_traders/trader_stable_legacy_env.py`，动作空间还是 `Discrete(3)`，主要服务 `single_symbol_episode_v1` 兼容路径、旧研究模块与回归测试，不代表正式夜跑默认还在用“买/卖/持有”三挡按钮训练。`TradingEnv(enable_sector_features=true / enable_cyq_features=true / enable_market_env_features=true)` 时 observation 仍会追加 `sector_* / cyq_* / market_environment_code / market_env_confidence / market_risk_level_code / market_trend_direction_code / market_trend_strength / market_volatility_state_code`；其中 `sector_*` 当前已包含“股票关联板块事实 7 个 + 全市场板块 summary facts 7 个”。同时会追加组合/风险预算特征：`has_position/position_ratio/cash_ratio/max_position_size/position_room_ratio`（人话：是否持仓/仓位占比/现金占比/仓位上限/距离上限还剩多少空间），避免历史单票 Env 在空仓状态下刷无效 SELL、在满仓状态下刷无效 BUY；Env 内不读盘/下载）
       - 自 `2026-03-15` 起，正式训练配置还会显式写出 `env_family=seat_portfolio_v1` 与 `seat_symbol_count=8`。人话：D1-1 第一版训练不再是“每轮只练 1 只票”，而是“同一个席位里同时看 8 只候选票，再统一学怎么调仓”。
+      - 自 `2026-04-12` 起，`broad` 训练池里的 `20% holdout`（人话：训练时故意留出来当考试卷的一小块股票）正式收口为 `seeded_ratio_split_v1`：它仍保留“240 里切出 20% 做考试”的业务语义，但实现改成统一 helper，并把 `holdout_ratio / holdout_strategy / broad_train_count / holdout_count` 稳定写进 `selection_symbols.json + manifest.selection`。人话：以后看到 broad/fine/holdout，不用再猜是不是有人临时拼出来的第二套池子。
+      - 自 `2026-04-12` 起，训练主链允许为不同 trader 配置极轻的 `preferred_holding_count_min / preferred_holding_count_max / holding_count_penalty_coef`。这只用于训练里给 RL 一个很弱的“别长期空仓、也别无脑塞满”的学习提醒，不会在生产链路再加第二层硬规则。人话：这是在帮模型自己学更像真钱的持仓节奏，不是外部替它决定该买几只。
+      - 自 `2026-04-12` 起，`seat_symbol_count` 的正式来源进一步写死为“优先取 incumbent manifest/signature，再兼容旧 metadata 兜底”；生产 RL serving 与训练 seat 不允许再各自发展第二套配置。人话：以后训练时看 8 个槽位，生产 serving 也必须按同一版冠军模型的 8 个槽位来喂，不能训练一套、实盘另一套。
       - 自 `2026-03-15` 起，`seat_portfolio_v1` 内部动作已升级成“目标仓位桶”而不是粗糙按钮；当前按 `0% / 25% / 50% / 75% / 100%` 的单票上限仓位桶表达席位内调仓意图，再由环境根据现金、单票上限、T+1 规则落成真实买卖。人话：模型开始学“这只票该调到几成仓”，不再只是会点一下买或卖。
       - 自 `2026-03-16` 起，`stable / trend / opportunistic / explorer` 4 个 trader 的默认训练配置已统一切到 `continuous_target_position`。`seat_target_position_buckets` 继续保留在配置里，但当前主要承担投影兼容、历史对照和必要回退作用，不再是默认训练主路。人话：以后默认就让 RL 直接学“0.00~1.00 连续目标仓位”，不再默认先塞回 5 桶动作。
       - 若要做最小挡位对比实验，现已提供专用配置与说明：`config/training_schedule_bucket_experiment_stable.json` + `docs/howto/rl_bucket_experiment_stable.md`。人话：不用手工改正式默认配置，就能直接比较 5/6/7/8 挡哪个更值钱。
@@ -935,6 +941,7 @@
       - 自 `2026-03-18` 起，training runtime 会把 `algo_overrides` 按正式白名单做显式校验，并把 `algo_override_contract / algo_overrides_requested / algo_overrides_effective` 写进 manifest。人话：以后如果有人偷偷塞进 `policy_kwargs` 这类不在白名单里的参数，系统不会静默吃进去，而会明确留痕“这项被拒绝了”。
       - 自 `2026-03-18` 起，RL reward 的长期正式边界统一收口到 `docs/architecture/PROJECT_CONTRACTS.md`。人话：以后要不要加新 reward，不再只翻阶段文档或聊天记录，而是先看正式契约里写死的白名单、禁止项和验收口径。
       - 自 `2026-03-15` 起，`seat_portfolio_v1` 的 `seat_summary` 也会把 `stop_loss` 压力比例、`take_profit` 压力比例、现金保留提示比例，以及“今天可卖仓位占比 / 被 T+1 锁住仓位占比 / 最大单票仓位占比 / 持仓集中度 / 当前现金相对保守留现提示是偏多还是偏少”直接喂给 RL。人话：模型现在不只知道“组合危险不危险”，还知道“手里这篮子票今天到底有多少真能卖、多少其实还锁着、是不是把仓位过度压在少数几只上、当前现金是留多了还是留少了”，但最后怎么做仍由它自己学。
+      - 自 `2026-04-12` 起，生产 `RL incumbent basket serving` 与 `赚钱诊断` 还会稳定补一层“持仓占坑损失”诊断：至少要能看见 `held_symbol_count / new_candidate_slots_available / dropped_ranked_symbol_count / dropped_ranked_symbols_sample / dropped_ranked_score_sum`。人话：以后如果 trader 手里旧仓把席位占满，导致本来更高分的新票挤不进 observation slots，这件事会被正式留痕，而不是默默损失赚钱机会。
       - 自 `2026-03-15` 起，`seat_portfolio_v1` 还会给每个槽位补最小持仓风险上下文：`slot_sellable_position_ratio / slot_locked_position_ratio / slot_unrealized_pnl_ratio / slot_stop_loss_flag / slot_take_profit_flag / slot_stop_loss_progress_ratio / slot_take_profit_progress_ratio`。人话：模型不只知道“这只票已经碰线没有”，还知道“离止损/止盈线大概还有多远”，这样更像真钱里看持仓压力，而不是只看一个开关灯。
       - 自 `2026-03-15` 起，`seat_portfolio_v1` 的 T+1 约束也按持仓批次细化：如果同一只票里既有老仓、又有今天刚买的新仓，环境现在只允许卖出“可卖老仓”那一部分，不再因为账户里存在老仓就把整笔持仓都当成可卖。人话：这能避免训练学到“A 股今天刚补的仓也能当天一起卖掉”的假本事。
       - 自 `2026-03-19` 起，正式训练配置把 `risk_pressure_reward_scale` 默认写成 `0.25`；训练 runtime 在 `formal` 口径下不再强制清零，而是把该值限制在很小的护栏上限 `0.25` 内，并继续在 manifest 里落盘请求值、实际生效值和护栏原因。人话：正式训练现在允许“极轻的风险提醒”，帮助模型更快感觉到“止损信号来了还加仓通常更差”，但仍不允许把规则打分开得过大，避免偷换成“规则在教模型表演”。
@@ -1184,7 +1191,9 @@
             - 已退役旧算法对照入口与一次性长对照外壳
             - 若未来真要重新引入算法对照，必须先重写契约/README/docs，再允许恢复，不得直接从历史脚本里复活
         - 截至 `2026-03-24`，RL 核心训练低风险加速规范已单独固化：`docs/howto/rl_core_training_acceleration_norms.md`
-          - 人话：当前主线默认只固定 3 件事——跑前预热缓存、长跑统一走 `scheduler_iofast`、报告/交接尽量后置；GPU 因为尚无实测提速，暂不纳入正式默认口径。
+          - 人话：当前主线默认只固定 3 件事——跑前预热缓存（但如果 `prepared cache` 还在 `9p/drvfs` 慢盘，就自动跳过 `OHLCV` 批量预热，避免一晚上都卡在写小文件）、长跑统一走 `scheduler_iofast`、报告/交接尽量后置；GPU 因为尚无实测提速，暂不纳入正式默认口径。
+          - 截至 `2026-04-11`，`scheduler_iofast/heavy` 还只是把 `/app/trad_data/unified` 放到快照快盘；`/app/cache`、`/app/runtime_data`、`/app/logs` 默认仍在 `9p`。人话：不要误以为“进了 iofast 容器，一切都自动变快”；真正高频小文件缓存还要看它是不是写到了 `/tmp` 之类的快路径。
+          - 截至 `2026-04-11`，RL 训练新增环境变量 `RL_TRAINING_PREPARED_CACHE_ROOT`，`scheduler_iofast/heavy` 正式默认指向 `/tmp/rl_training_prepared`。人话：`prepared cache` 是可再生缓存，不是正式证据，所以让它走容器本地快盘更省时、更安全。
         - 截至 `2026-03-24`，`opportunistic` 新参数/新语义切换口径已收敛：
           - 正式只保留两类训练入口：周期性正式训练 + 人工激活高预算训练。
           - 如果角色定位、reward、observation、候选池主链发生大变化，可由人工指定某次“首轮合格结果”成为新的 `incumbent`，后续训练沿该 `incumbent` 继续。

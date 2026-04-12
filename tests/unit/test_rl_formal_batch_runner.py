@@ -1,8 +1,12 @@
+import threading
+
+from tools import rl_formal_batch_runner as mod
 from tools.rl_formal_batch_runner import (
     _ensure_allow_diagnostic_schedule_flag,
     _normalize_max_parallel_traders,
     _replace_trader_types_arg,
     list_residual_training_processes,
+    run_trader_batches,
 )
 
 
@@ -75,3 +79,61 @@ def test_list_residual_training_processes_can_ignore_current_pid(tmp_path) -> No
     out = list_residual_training_processes(proc_root=proc_root, ignore_pids={1234})
 
     assert out == []
+
+
+def test_run_trader_batches_drains_parallel_children_without_pipe_head_of_line_block(
+    monkeypatch,
+) -> None:
+    release_first = threading.Event()
+
+    class _FakeProc:
+        def __init__(self, trader: str) -> None:
+            self.trader = trader
+            self.returncode = 0
+
+        def communicate(self):
+            if self.trader == "stable":
+                assert release_first.wait(timeout=1.0), "stable child should be released by trend child output drain"
+                return ("stable-stdout", "")
+            release_first.set()
+            return ("trend-stdout", "")
+
+    def _fake_popen(command, stdout=None, stderr=None, text=None):  # noqa: ANN001
+        trader = command[command.index("--trader-types") + 1]
+        return _FakeProc(trader)
+
+    monkeypatch.setattr(mod, "ensure_clean_training_room", lambda **kwargs: [])
+    monkeypatch.setattr(mod, "list_residual_training_processes", lambda **kwargs: [])
+    monkeypatch.setattr(mod.subprocess, "Popen", _fake_popen)
+
+    result_box: dict[str, object] = {}
+    failure_box: list[BaseException] = []
+
+    def _runner() -> None:
+        try:
+            result_box["value"] = run_trader_batches(
+                traders=["stable", "trend"],
+                base_command=[
+                    "python",
+                    "tools/run_rl_training_from_schedule.py",
+                    "--mode",
+                    "formal",
+                    "--trader-types",
+                    "stable,trend",
+                ],
+                max_parallel_traders=2,
+            )
+        except BaseException as exc:  # pragma: no cover - just for test handoff
+            failure_box.append(exc)
+
+    thread = threading.Thread(target=_runner, daemon=True)
+    thread.start()
+    thread.join(timeout=2.0)
+
+    assert not thread.is_alive(), "并行收口不应因单个 child 的 stdout/stderr 管道而卡死"
+    assert not failure_box
+    result = result_box["value"]
+    assert isinstance(result, dict)
+    results_by_trader = result["results_by_trader"]
+    assert results_by_trader["stable"]["stdout"] == "stable-stdout"
+    assert results_by_trader["trend"]["stdout"] == "trend-stdout"

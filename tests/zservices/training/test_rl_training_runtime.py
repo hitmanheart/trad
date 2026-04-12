@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+import zservices.training.rl_training_runtime as rl_runtime
 
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
@@ -34,11 +35,13 @@ from zservices.training.rl_training_runtime import (
     _build_action_space_identity,
     _build_bootstrap_incumbent_registry_path,
     _evaluate_registry_write_gate,
+    _get_rl_training_prepared_cache_dir,
     _build_incumbent_registry_lock_path,
     _build_training_repeat_plan,
     _build_curriculum_window_plan,
     _evaluate_promotion_decision,
     _evaluate_bootstrap_incumbent_decision,
+    _compute_compare_score,
     _MultiSymbolTradingEnv,
     _resolve_incumbent_candidate,
     _resolve_shadow_reset_policy,
@@ -50,8 +53,59 @@ from zservices.training.rl_training_runtime import (
     _SeatPortfolioEnv,
     _select_algo,
     _clip_symbol_map_to_recent_window,
+    _write_rl_training_prepared_cache_pickle,
     run_scheduled_trader_rl_training_job,
 )
+
+
+class _FastFakeAlgo:
+    def __init__(self, _policy, env, **_kwargs) -> None:
+        self.env = env
+        self.num_timesteps = 0
+
+    def learn(self, total_timesteps: int, callback=None, reset_num_timesteps: bool = True):
+        total_timesteps = int(total_timesteps or 0)
+        if reset_num_timesteps:
+            self.num_timesteps = 0
+        if callback is not None:
+            try:
+                callback.num_timesteps = int(self.num_timesteps)
+                callback._on_training_start()
+                callback.num_timesteps = int(self.num_timesteps) + int(total_timesteps)
+                callback._on_step()
+                callback._on_training_end()
+            except Exception:
+                pass
+        self.num_timesteps = int(self.num_timesteps) + int(total_timesteps)
+        return self
+
+    def set_env(self, env) -> None:
+        self.env = env
+
+    def predict(self, _observation, state=None, episode_start=None, deterministic: bool = True):
+        import numpy as np
+
+        _ = episode_start, deterministic
+        action_space = getattr(self.env, "action_space", None)
+        num_envs = int(getattr(self.env, "num_envs", 1) or 1)
+        if hasattr(action_space, "n"):
+            action = np.zeros((num_envs,), dtype=int) if num_envs > 1 else 0
+            return action, state
+        shape = tuple(getattr(action_space, "shape", ()) or ())
+        base = np.zeros(shape, dtype=np.float32)
+        action = np.repeat(base[None, ...], num_envs, axis=0) if num_envs > 1 else base
+        return action, state
+
+
+def _install_fast_training_stub(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._select_algo",
+        lambda *_args, **_kwargs: (_FastFakeAlgo, {}),
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.ModelArtifactStore.save_model",
+        lambda self, *, model_key, model_obj, metadata=None: f"{model_key}__fake_artifact",
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -226,11 +280,128 @@ def test_seat_portfolio_env_net_fee_reward_subtracts_rate_only_fee() -> None:
     trades = [t for t in list(step_info.get("trades") or []) if isinstance(t, dict) and bool(t.get("executed"))]
     assert len(trades) == 1
     executed_value = float(trades[0].get("value") or 0.0)
-    expected_fee = executed_value * 0.00012
-    assert str(step_info.get("fee_reward_model") or "") == "rate_only_min0"
+    expected_fee = max(executed_value * 0.00018, 5.0)
+    assert str(step_info.get("fee_reward_model") or "") == "broker_min5_v1"
     assert abs(float(step_info.get("estimated_fee_value") or 0.0) - expected_fee) < 1e-9
     assert abs(float(step_info.get("estimated_fee_ratio") or 0.0) - (expected_fee / 10_000.0)) < 1e-12
     assert abs(float(reward) - (-(expected_fee / 10_000.0))) < 1e-12
+
+
+def test_seat_portfolio_env_applies_light_holding_count_penalty_and_records_summary() -> None:
+    import numpy as np
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close = np.full(len(dates), 10.0)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        reward_mode="log_return",
+        preferred_holding_count_min=1,
+        preferred_holding_count_max=1,
+        holding_count_penalty_coef=0.01,
+    )
+
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    _obs2, reward, _terminated, _truncated, step_info = env.step(np.asarray([0], dtype=int))
+
+    summary = dict(step_info.get("holding_style_summary") or {})
+    assert summary["band_status"] == "below_min"
+    assert summary["current_holding_count"] == 0
+    assert summary["holding_count_distance"] == 1
+    assert abs(float(step_info.get("holding_count_penalty") or 0.0) - 0.01) < 1e-9
+    assert float(reward) < 0.0
+
+
+def test_get_rl_training_prepared_cache_dir_honors_env_override(monkeypatch, tmp_path: Path) -> None:
+    override_root = tmp_path / "fast_cache_root"
+    monkeypatch.setenv("RL_TRAINING_PREPARED_CACHE_ROOT", str(override_root))
+
+    out = _get_rl_training_prepared_cache_dir("ohlcv_parsed")
+
+    assert out == override_root / "ohlcv_parsed"
+    assert out.exists() is True
+
+
+def test_write_rl_training_prepared_cache_pickle_throttles_prune_calls(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    prune_calls: list[str] = []
+    rl_runtime._RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT.clear()
+
+    monkeypatch.setattr(
+        rl_runtime,
+        "_prune_rl_training_prepared_cache_dir",
+        lambda kind: prune_calls.append(str(kind)) or {"removed_files": 0},
+    )
+    monkeypatch.setattr(
+        rl_runtime.time,
+        "monotonic",
+        lambda: 150.0 if len(prune_calls) == 0 else 200.0,
+    )
+    monkeypatch.setattr(
+        pd.DataFrame,
+        "to_pickle",
+        lambda self, path: Path(path).write_bytes(b"prepared-cache"),
+    )
+
+    payload = pd.DataFrame([{"close": 1.0}])
+    cache_dir = tmp_path / "prepared"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    _write_rl_training_prepared_cache_pickle(
+        cache_path=cache_dir / "first.pkl",
+        payload=payload,
+        kind="ohlcv_parsed",
+    )
+    _write_rl_training_prepared_cache_pickle(
+        cache_path=cache_dir / "second.pkl",
+        payload=payload,
+        kind="ohlcv_parsed",
+    )
+    _write_rl_training_prepared_cache_pickle(
+        cache_path=cache_dir / "third.pkl",
+        payload=payload,
+        kind="ohlcv_parsed",
+    )
+
+    assert prune_calls == ["ohlcv_parsed"]
 
 
 def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None:
@@ -538,6 +709,79 @@ def test_seat_portfolio_env_reuses_market_state_cache_within_same_step(monkeypat
     assert call_counter["count"] == 2
 
 
+def test_seat_portfolio_env_build_state_reuses_symbol_runtime_view_within_single_call(monkeypatch) -> None:
+    import numpy as np
+
+    dates = pd.date_range("2025-01-01", periods=80, freq="D")
+    close = np.full(len(dates), 10.0)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+    )
+
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env._positions["000001.SZ"] = 100.0
+    env._avg_costs["000001.SZ"] = 10.0
+    env._purchase_dates["000001.SZ"] = [(pd.Timestamp("2025-01-10"), 100.0)]
+
+    sellable_counter = {"count": 0}
+    risk_counter = {"count": 0}
+    original_get_sellable_shares = env._get_sellable_shares
+    original_risk_check = env._risk_manager.check_stop_loss_take_profit
+
+    def _wrapped_get_sellable_shares(*args, **kwargs):
+        sellable_counter["count"] += 1
+        return original_get_sellable_shares(*args, **kwargs)
+
+    def _wrapped_risk_check(*args, **kwargs):
+        risk_counter["count"] += 1
+        return original_risk_check(*args, **kwargs)
+
+    monkeypatch.setattr(env, "_get_sellable_shares", _wrapped_get_sellable_shares)
+    monkeypatch.setattr(env._risk_manager, "check_stop_loss_take_profit", _wrapped_risk_check)
+
+    env._build_state()
+
+    assert sellable_counter["count"] == 1
+    assert risk_counter["count"] == 1
+
+
 def test_rl_training_runtime_manifest_records_sector_env_calibration_snapshot(tmp_path: Path, monkeypatch) -> None:
     data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
     runtime_dir = tmp_path / "runtime_data"
@@ -815,6 +1059,108 @@ def test_evaluate_promotion_decision_blocks_initial_promotion_when_compare_summa
     assert str(decision.get("reason") or "") == "challenger_compare_summary_not_ready"
 
 
+def test_build_eval_compare_summary_exposes_profitability_after_fee_from_estimate() -> None:
+    out = _build_eval_compare_summary(
+        eval_metrics={
+            "profitability_mean": 0.08,
+            "profitability_after_fee_estimate": {
+                "realistic_with_min_commission": 0.05,
+            },
+            "risk_adjusted_return_mean": 0.12,
+            "max_drawdown_mean": -0.09,
+            "win_rate_mean": 0.55,
+            "trade_win_rate_mean": 0.51,
+            "cost_diagnostics": {
+                "status": "ready",
+                "estimated_fees_ratio_of_notional": {
+                    "realistic_with_min_commission": 0.002,
+                },
+            },
+            "action_diagnostics": {"status": "ready"},
+        },
+        quality_passed=True,
+        evidence_gate={"passed": True},
+    )
+
+    assert out["profitability_mean"] == pytest.approx(0.08)
+    assert out["profitability_after_fee"] == pytest.approx(0.05)
+    assert (
+        str(out.get("profitability_after_fee_source") or "")
+        == "eval_metrics.profitability_after_fee_estimate.realistic_with_min_commission"
+    )
+
+
+def test_compute_compare_score_prefers_profitability_after_fee_when_available() -> None:
+    weights = {
+        "weights": {
+            "profitability": 1.0,
+            "risk_adjusted_return": 0.0,
+            "max_drawdown": 0.0,
+            "win_rate": 0.0,
+            "trade_win_rate": 0.0,
+            "turnover_cost": 0.0,
+        }
+    }
+
+    score = _compute_compare_score(
+        {
+            "profitability_mean": 0.2,
+            "profitability_after_fee": 0.03,
+        },
+        weights,
+    )
+
+    assert score == pytest.approx(0.03)
+
+
+def test_evaluate_promotion_decision_records_profitability_metric_used() -> None:
+    decision = _evaluate_promotion_decision(
+        challenger_artifact_id="artifact_new",
+        challenger_summary={
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_mean": 0.02,
+            "profitability_after_fee": 0.08,
+            "risk_adjusted_return_mean": 0.0,
+            "max_drawdown_mean": -0.1,
+            "win_rate_mean": 0.5,
+            "trade_win_rate_mean": 0.5,
+            "turnover_cost_ratio": 0.001,
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_mean": 0.09,
+                "profitability_after_fee": 0.01,
+                "risk_adjusted_return_mean": 0.0,
+                "max_drawdown_mean": -0.1,
+                "win_rate_mean": 0.5,
+                "trade_win_rate_mean": 0.5,
+                "turnover_cost_ratio": 0.001,
+            },
+        },
+        compare_cfg={
+            "weights": {
+                "profitability": 1.0,
+                "risk_adjusted_return": 0.0,
+                "max_drawdown": 0.0,
+                "win_rate": 0.0,
+                "trade_win_rate": 0.0,
+                "turnover_cost": 0.0,
+            },
+            "min_improvement_threshold": 0.0,
+        },
+    )
+
+    assert bool(decision["promoted"]) is True
+    assert str(decision.get("challenger_profitability_metric_used") or "") == "profitability_after_fee"
+    assert str(decision.get("incumbent_profitability_metric_used") or "") == "profitability_after_fee"
+
+
 def test_evaluate_registry_write_gate_blocks_promoted_result_when_compare_summary_not_ready() -> None:
     out = _evaluate_registry_write_gate(
         promotion_decision={"promoted": True},
@@ -1035,6 +1381,62 @@ def test_rl_training_runtime_keeps_small_risk_pressure_reward_scale_in_formal_mo
     assert float((meta or {}).get("risk_pressure_reward_scale_effective") or 0.0) == 0.25
     assert float((meta or {}).get("risk_pressure_reward_scale") or 0.0) == 0.25
     assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 0.25
+
+
+def test_rl_training_runtime_persists_holding_style_reward_params(tmp_path: Path, monkeypatch) -> None:
+    _install_fast_training_stub(monkeypatch)
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+    symbols = [f"{i:06d}.SZ" for i in range(1, 4)]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        json.dumps({"candidate_symbols_by_trader": {"stable": symbols}}) + "\n",
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "as_of_date": "2025-08-01",
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "enable_market_env_features": False,
+            "enable_stock_behavior_features": False,
+            "max_broad_symbols": 3,
+            "max_fine_symbols": 3,
+            "stage1_timesteps": 64,
+            "stage2_timesteps": 32,
+            "eval_episodes": 2,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 42,
+            "preferred_holding_count_min": 1,
+            "preferred_holding_count_max": 2,
+            "holding_count_penalty_coef": 0.02,
+            "disable_incumbent_resolution": True,
+            "registry_write_enabled": False,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = dict(manifest.get("metadata") or {})
+    reward_params = dict(meta.get("reward_params_effective") or {})
+    selection = dict(manifest.get("selection") or {})
+    assert int(meta.get("preferred_holding_count_min") or 0) == 1
+    assert int(meta.get("preferred_holding_count_max") or 0) == 2
+    assert float(meta.get("holding_count_penalty_coef_requested") or 0.0) == 0.02
+    assert float(meta.get("holding_count_penalty_coef") or 0.0) == 0.01
+    assert float(reward_params.get("holding_count_penalty_coef") or 0.0) == 0.01
+    assert float(selection.get("holdout_ratio") or 0.0) == 0.2
+    assert str(selection.get("holdout_strategy") or "") == "seeded_ratio_split_v1"
     assert str((meta or {}).get("reward_shaping_guardrail_status") or "") == "formal_within_cap"
     assert str((meta or {}).get("reward_shaping_guardrail_reason") or "") == "formal_training_allows_weak_runtime_reward_shaping_with_cap"
 

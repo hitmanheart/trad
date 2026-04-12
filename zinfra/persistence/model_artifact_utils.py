@@ -72,12 +72,30 @@ def _extract_eval_summary(entry: dict[str, Any]) -> dict[str, Any]:
     evidence_gate = meta.get("evidence_gate") if isinstance(meta.get("evidence_gate"), dict) else {}
     cost_diag = eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics.get("cost_diagnostics"), dict) else {}
     fee_ratio = cost_diag.get("estimated_fees_ratio_of_notional") if isinstance(cost_diag.get("estimated_fees_ratio_of_notional"), dict) else {}
+    profitability_after_fee = None
+    profitability_after_fee_raw = eval_metrics.get("profitability_after_fee")
+    if isinstance(profitability_after_fee_raw, (int, float)):
+        profitability_after_fee = float(profitability_after_fee_raw)
+    else:
+        profitability_after_fee_est = (
+            eval_metrics.get("profitability_after_fee_estimate")
+            if isinstance(eval_metrics.get("profitability_after_fee_estimate"), dict)
+            else {}
+        )
+        profitability_after_fee_est_value = (
+            profitability_after_fee_est.get("realistic_with_min_commission")
+            if isinstance(profitability_after_fee_est, dict)
+            else None
+        )
+        if isinstance(profitability_after_fee_est_value, (int, float)):
+            profitability_after_fee = float(profitability_after_fee_est_value)
 
     return {
         "profitability_mean": safe_float(
             eval_metrics.get("profitability_mean"),
             safe_float(quality_gate.get("profitability_mean"), 0.0),
         ),
+        "profitability_after_fee": profitability_after_fee,
         "risk_adjusted_return_mean": safe_float(eval_metrics.get("risk_adjusted_return_mean"), 0.0),
         "max_drawdown_mean": safe_float(eval_metrics.get("max_drawdown_mean"), 0.0),
         "win_rate_mean": safe_float(
@@ -107,8 +125,12 @@ def _compute_compare_score(
             if key in weights:
                 cfg[key] = safe_float(weights.get(key), cfg[key])
 
+    profitability_value = safe_float(summary.get("profitability_after_fee"), None)
+    if profitability_value is None:
+        profitability_value = safe_float(summary.get("profitability_mean"), 0.0)
+
     return (
-        safe_float(summary.get("profitability_mean"), 0.0) * cfg["profitability"]
+        profitability_value * cfg["profitability"]
         + safe_float(summary.get("risk_adjusted_return_mean"), 0.0) * cfg["risk_adjusted_return"]
         + safe_float(summary.get("max_drawdown_mean"), 0.0) * cfg["max_drawdown"]
         + safe_float(summary.get("win_rate_mean"), 0.0) * cfg["win_rate"]

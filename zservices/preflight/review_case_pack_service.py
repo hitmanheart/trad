@@ -244,6 +244,8 @@ def _build_hypotheses(
     *,
     orders_count: int,
     trade_gate: dict[str, Any],
+    diagnostics: dict[str, Any],
+    trader_evidence: dict[str, Any],
     offline_eval_summary: dict[str, Any],
     paper_feedback: dict[str, Any] | None,
     regime_hint: dict[str, Any] | None,
@@ -257,14 +259,47 @@ def _build_hypotheses(
                 "evidence": [str(trade_gate.get("reason") or "trade_gate_disabled")],
             }
         )
-    if orders_count == 0:
+    risk_block_evidence: list[str] = []
+    risk_hard_limits = diagnostics.get("risk_hard_limits") if isinstance(diagnostics.get("risk_hard_limits"), dict) else {}
+    risk_hard_limits_status = str(risk_hard_limits.get("status") or "").strip().lower()
+    if risk_hard_limits_status and risk_hard_limits_status != "ok":
+        risk_block_evidence.append(f"diagnostics.risk_hard_limits.status={risk_hard_limits_status}")
+    trade_gate_reason = str(trade_gate.get("reason") or "").strip()
+    if trade_gate_reason and ("risk_hard_limits" in trade_gate_reason or "risk_block" in trade_gate_reason):
+        risk_block_evidence.append(f"trade_gate.reason={trade_gate_reason}")
+    budget_feedback = (
+        trader_evidence.get("team_seat_budget_feedback_by_trader")
+        if isinstance(trader_evidence.get("team_seat_budget_feedback_by_trader"), dict)
+        else {}
+    )
+    for seat_id, feedback_row in budget_feedback.items():
+        if not isinstance(feedback_row, dict):
+            continue
+        constraints = [str(x) for x in list(feedback_row.get("constraints_applied") or []) if str(x)]
+        evidence_status = str(
+            ((feedback_row.get("evidence_source_summary") or {}).get("risk_hard_limits_status") or "")
+        ).strip().lower()
+        if "global_risk_blocked" in constraints or (evidence_status and evidence_status != "ok"):
+            risk_block_evidence.append(
+                f"team_seat_budget_feedback_by_trader.{seat_id}=constraints:{','.join(constraints) or 'none'}|risk_hard_limits_status:{evidence_status or 'missing'}"
+            )
+    if orders_count == 0 and risk_block_evidence:
         hypotheses.append(
             {
-                "code": "low_conviction_or_no_valid_order",
-                "confidence": "medium",
-                "evidence": ["trading_plan.orders empty"],
+                "code": "risk_hard_limits_blocked_no_order",
+                "confidence": "high",
+                "evidence": list(dict.fromkeys(risk_block_evidence)),
             }
         )
+    if orders_count == 0:
+        if not risk_block_evidence:
+            hypotheses.append(
+                {
+                    "code": "low_conviction_or_no_valid_order",
+                    "confidence": "medium",
+                    "evidence": ["trading_plan.orders empty"],
+                }
+            )
     per_trader = offline_eval_summary.get("per_trader") if isinstance(offline_eval_summary.get("per_trader"), dict) else {}
     negatives = [
         item
@@ -336,6 +371,7 @@ def generate_review_case_pack_report(
 
     trading_plan = plan_payload.get("trading_plan") if isinstance(plan_payload.get("trading_plan"), dict) else {}
     diagnostics = plan_payload.get("diagnostics") if isinstance(plan_payload.get("diagnostics"), dict) else {}
+    trader_evidence = plan_payload.get("trader_evidence") if isinstance(plan_payload.get("trader_evidence"), dict) else {}
     trade_gate = plan_payload.get("trade_gate") if isinstance(plan_payload.get("trade_gate"), dict) else {}
     orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
     offline_eval_summary = _summarize_offline_eval(offline_eval) if isinstance(offline_eval, dict) else {"status": "missing"}
@@ -403,6 +439,8 @@ def generate_review_case_pack_report(
         "local_hypothesis_candidates": _build_hypotheses(
             orders_count=len(orders),
             trade_gate=trade_gate,
+            diagnostics=diagnostics,
+            trader_evidence=trader_evidence,
             offline_eval_summary=offline_eval_summary,
             paper_feedback=paper_feedback,
             regime_hint=regime_hint,

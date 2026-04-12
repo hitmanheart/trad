@@ -11,7 +11,7 @@
 - 为什么要做（贴近炒股赚钱）
   - 当前周常默认 `50000 + 20000` 更像“持续保养”，不够支撑连续动作、多资产席位、市场/板块环境输入下的首轮强化学习补强。高预算长跑的作用，是给模型足够多的练习量，让它更快形成可续训、可比较、可晋升的策略。
   - 截至 `2026-03-22`，高预算长跑与常规周训已开始共享同一套 repeat 编排核心。人话：以后尽量保持“同一训练方法，只调训练量和频率”，减少一边调好了、另一边忘记同步的风险。
-  - 当前正式纪律补充：高预算长训默认仍只走一条正式训练主线；`same_pool / new_pool` 只在排障时才拿出来做诊断，不作为常规双跑要求。
+  - 当前正式纪律补充：高预算长训默认仍只走一条正式训练主线；但 formal repeat 已收口为“第 1 轮 `new_pool`、第 2 轮起按配置决定是否 `same_pool`”，不再是“所有 repeat 都全 `new_pool`”。
   - 截至 `2026-03-24`，高预算主线也不再允许 `shadow reset` 混入默认训练语义；若真要做 reset 排障，只能单独走 `tools/run_rl_shadow_reset_diagnostic.py`。
 - 做完如何判断有没有用（可执行验收）
   - 至少看：
@@ -54,6 +54,10 @@
   - `eval_episodes=20`
   - `base_seed=42`
   - `pass_seed_stride=1000`
+  - 正式 repeat 口径：
+    - 第 1 轮固定 `new_pool`
+    - 第 2 轮起若 `config/training_schedule.json` 配置了 `formal_repeat_selection_mode=same_pool`，则复用上一轮 `selection_symbols.json`
+    - 人话：先让模型面对新题做泛化，再用同一套题拆分“真退步”与“股票池抖动”
   - 默认要求：`index_daily` ready；否则工具会直接阻断长跑，避免拿旧指数数据空跑
   - 如需“整夜长训但不要从 0 开始”：
     - `sequential_passes>=2`
@@ -161,6 +165,8 @@
   - 截至 `2026-03-22`，顶部还会额外显示 `当前运行中训练`，事实来源：`runtime_data/tmp/active_training_tasks.json`
   - 人话：现在能直接看到“后台是不是正在练、练谁、什么时候开始”；其中 formal 为了稳定训练，默认只保留开始/结束级别事实，不强求中途 ETA。
   - 高预算长训摘要里会直接带出 `turnover_cost_ratio` 均值（换手成本占比的人话读板），方便判断收益是不是靠过度换手硬刷出来的。
+  - 自 `2026-04-12` 起，通过 `tools/run_rl_training_from_schedule.py` 直接发起的正式训练批次，在 batch 成功结束后也会自动尝试触发 1 次 `training_post_eval`（训练后云端复盘）。
+  - 人话：以后不只 scheduler 自动训练有训练后复盘，人工正式长训也会自动补这条反馈闭环，减少“训练完了但没人总结”的信息断层。
 
 - 批量结论
   - `docker compose exec -T scheduler_iofast sh -lc "python tools/show_rl_training_batch_summary.py --auto-mode formal"`
@@ -214,6 +220,8 @@
   - 不放松 `quality_gate`（质量门，意思是最基础可用标准）
   - 不放松 `evidence_gate`（证据门，意思是数据口径是否足够可信）
   - 只放松 `promotion score gate`（晋级分数门，意思是 challenger 相对 incumbent 的综合比较）
+  - 晋级比较里的 `profitability` 项，自 `2026-04-12` 起优先使用 `profitability_after_fee`（费后收益）；缺失时才回退到 `profitability_mean`
+  - 人话：训练本来就在学“扣掉成本后还能不能赚钱”，那晋级比较也应优先按扣费后收益来评，不该继续偏向毛收益
 
 - 当前推荐口径
   - `stable / trend`
@@ -243,3 +251,4 @@
 - 当前边界
   - 这套放松只作用于“challenger 是否晋级 incumbent”的比较门，不改变训练本身的 reward、数据、action、env 语义。
   - 已经启动并且已加载旧 schedule 的 child run，可能不会吃到新门槛；但后续未启动 child run 与未来新 run 必须使用这套口径。
+  - 当前不建议回到“所有 repeat 都固定同池”的训练方式；那样更容易练熟悉题，不更接近真实炒股赚钱。

@@ -322,7 +322,19 @@ def generate_trading_plan_for_date(
                 risk_hard_limits = None
 
     # 生成计划的对象集合：若提供 trader_types，则逐一输出；否则输出 default。
-    targets: list[str | None] = trader_types if trader_types else [None]
+    # 注意：传入字符串 "default" 时，正式语义仍是 canonical team/default plan，
+    # 不能误当成第 5 个 trader 走 per-trader RL serving。
+    raw_targets: list[str | None] = trader_types if trader_types else [None]
+    targets: list[str | None] = []
+    seen_target_labels: set[str] = set()
+    for raw_target in raw_targets:
+        target_text = str(raw_target or "").strip()
+        normalized_target: str | None = None if target_text in {"", "default"} else target_text
+        target_label = str(normalized_target or "default")
+        if target_label in seen_target_labels:
+            continue
+        seen_target_labels.add(target_label)
+        targets.append(normalized_target)
 
     # Evidence computed once per date (local SSOT only); reused across artifacts.
     market_env_evidence = _try_get_market_env_evidence(as_of_date=str(as_of_date))

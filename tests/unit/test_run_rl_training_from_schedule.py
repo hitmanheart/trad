@@ -7,11 +7,15 @@ from tools.run_rl_training_from_schedule import (
     _apply_style_divergence_manifest_metadata,
     _build_behavior_profile_from_style_metrics,
     _build_behavior_profile_summary_line,
+    _extract_child_batch_payload,
+    _prewarm_ohlcv_cache_for_batch,
     _build_training_preflight_summary,
     _build_style_divergence_report,
     _build_parallel_child_command,
+    _parse_batch_stdout,
     _role_contract_fields_for_trader,
     _build_trader_plan_context,
+    _trigger_training_post_eval_cloud_review_for_batch,
 )
 
 
@@ -66,6 +70,43 @@ def test_build_parallel_child_command_propagates_allow_diagnostic_schedule() -> 
     assert "--allow-diagnostic-schedule" in out
 
 
+def test_parse_batch_stdout_ignores_leading_logs_and_extracts_result_json() -> None:
+    raw = "\n".join(
+        [
+            "2026-04-12 00:00:00 - trainer - INFO - start child",
+            '{"status": "success", "batch_id": "batch_x", "result_path": "runtime_data/tmp/rl_training_batch/batch_x.json"}',
+        ]
+    )
+
+    out = _parse_batch_stdout(raw)
+
+    assert out["status"] == "success"
+    assert out["batch_id"] == "batch_x"
+    assert out["result_path"] == "runtime_data/tmp/rl_training_batch/batch_x.json"
+
+
+def test_extract_child_batch_payload_prefers_result_path_when_stdout_has_logs(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    result_path = tmp_path / "runtime_data" / "tmp" / "rl_training_batch" / "batch_x.json"
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+    result_path.write_text(
+        json.dumps({"batch_id": "batch_x", "results_by_trader_type": {"stable": {"status": "done"}}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    raw = "\n".join(
+        [
+            "2026-04-12 00:00:00 - trainer - INFO - start child",
+            json.dumps({"status": "success", "batch_id": "batch_x", "result_path": result_path.as_posix()}, ensure_ascii=False),
+        ]
+    )
+
+    batch_obj, batch_result_path = _extract_child_batch_payload({"stdout": raw})
+
+    assert batch_result_path == result_path
+    assert batch_obj["batch_id"] == "batch_x"
+    assert batch_obj["results_by_trader_type"]["stable"]["status"] == "done"
+
+
 def test_build_trader_plan_context_builds_two_formal_repeats() -> None:
     args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
     cfg = {
@@ -95,6 +136,49 @@ def test_build_trader_plan_context_builds_two_formal_repeats() -> None:
     assert repeat_plan[1]["seed"] == 43
     assert repeat_plan[0]["repeat_selection_mode"] == "new_pool"
     assert repeat_plan[1]["repeat_selection_mode"] == "same_pool"
+
+
+def test_trigger_training_post_eval_cloud_review_for_batch_uses_batch_signature(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_cloud_review_auto_if_source_fresh(**kwargs):
+        captured.update(kwargs)
+        return {"status": "ok", "review_scene": "training_post_eval"}
+
+    monkeypatch.setattr(
+        "zservices.review.cloud_review_auto_service.run_cloud_review_auto_if_source_fresh",
+        _fake_cloud_review_auto_if_source_fresh,
+    )
+
+    out = _trigger_training_post_eval_cloud_review_for_batch(
+        as_of_date="2026-04-12",
+        batch_results={
+            "batch_id": "batch_xyz",
+            "result_path": "runtime_data/tmp/rl_training_batch/batch_xyz.json",
+            "results_by_trader_type": {
+                "stable": {"status": "done"},
+                "trend": {"status": "planned"},
+                "explorer": {"status": "done"},
+            },
+        },
+        trigger_source="unit_test",
+    )
+
+    assert out == {
+        "generated": True,
+        "status": "ok",
+        "review_scene": "training_post_eval",
+        "completed_traders": ["explorer", "stable"],
+    }
+    assert captured["review_scene"] == "training_post_eval"
+    assert captured["producer_task_type"] == "training_post_eval"
+    assert captured["source_signature"] == "2026-04-12|batch_xyz|explorer,stable"
+    assert captured["source_meta"] == {
+        "batch_id": "batch_xyz",
+        "result_path": "runtime_data/tmp/rl_training_batch/batch_xyz.json",
+        "completed_traders": ["explorer", "stable"],
+        "trigger_source": "unit_test",
+    }
 
 
 def test_build_training_preflight_summary_uses_market_env_status_ready_when_ready_flag_absent() -> None:
@@ -141,6 +225,32 @@ def test_build_training_preflight_summary_includes_ohlcv_prewarm_fields() -> Non
     assert out["ohlcv_prewarm_requested_symbols"] == 120
     assert out["ohlcv_prewarm_loaded_symbols"] == 118
     assert out["ohlcv_prewarm_wall_seconds"] == 3.25
+
+
+def test_prewarm_ohlcv_cache_for_batch_skips_when_prepared_cache_on_slow_fs(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "tools.run_rl_training_from_schedule._is_rl_training_prepared_cache_on_slow_filesystem",
+        lambda: (True, "9p"),
+    )
+
+    out = _prewarm_ohlcv_cache_for_batch(
+        sched={},
+        traders=["stable"],
+        args=Namespace(seed=42),
+        batch_id="batch_slowfs",
+        as_of_date="2026-04-11",
+        mode="formal",
+        reuse_selection_map={},
+        compare_baseline_map={},
+        dry_run=False,
+        inner_child_run=False,
+    )
+
+    assert out["status"] == "skipped"
+    assert out["reason"] == "prepared_cache_on_slow_fs:9p"
+    assert out["requested_symbols"] == 0
+    assert out["loaded_symbols"] == 0
+    assert "慢文件系统" in str(out.get("note") or "")
 
 
 def test_main_parallel_parent_only_writes_active_task_on_start(monkeypatch, tmp_path, capsys) -> None:

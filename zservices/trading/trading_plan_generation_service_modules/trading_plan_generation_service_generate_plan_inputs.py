@@ -148,10 +148,29 @@ def build_plan_input_seat_state_snapshot(
         if approved_buying_power < 0.0:
             approved_buying_power = 0.0
 
-        deployable_cash = _num(ledger_row.get("deployable_cash"), _num(budget_row.get("deployable_cash"), 0.0))
+        budget_deployable_cash = _num(budget_row.get("deployable_cash"), 0.0)
+        budget_deployable_cash_limit = _num(budget_row.get("deployable_cash_limit_value"), -1.0)
+        if ledger_row:
+            deployable_cash = _num(ledger_row.get("deployable_cash"), budget_deployable_cash)
+            deployable_cash_source = "seat_ledger.deployable_cash"
+        else:
+            if budget_deployable_cash_limit >= 0.0:
+                deployable_cash = float(budget_deployable_cash_limit)
+                deployable_cash_source = "team_seat_budget.deployable_cash_limit_value"
+            else:
+                deployable_cash = float(budget_deployable_cash)
+                deployable_cash_source = "team_seat_budget.deployable_cash"
         reserved_cash = _num(ledger_row.get("reserved_cash"), _num(budget_row.get("reserved_cash"), 0.0))
         approved_buying_power = float(max(0.0, approved_buying_power))
         total_capital_estimate = float(max(1.0, committed_capital + deployable_cash + reserved_cash, approved_buying_power))
+        constraints_applied = list(budget_row.get("constraints_applied") or [])
+        if not ledger_row and deployable_cash_source != "team_seat_budget.deployable_cash":
+            constraints_applied = list(
+                dict.fromkeys(constraints_applied + ["seat_ledger_named_seat_missing_budget_limit_fallback"])
+            )
+        override_reason = str(budget_row.get("status_reason") or budget.get("reason") or "")
+        if not ledger_row and deployable_cash_source == "team_seat_budget.deployable_cash_limit_value":
+            override_reason = "seat_ledger_named_seat_missing_budget_limit_fallback"
 
         seats_out[str(seat_id)] = {
             "owner_trader": str(owner_trader or seat_id),
@@ -160,14 +179,15 @@ def build_plan_input_seat_state_snapshot(
             "reserved_cash": float(reserved_cash),
             "committed_capital": float(committed_capital),
             "approved_buying_power": float(approved_buying_power),
-            "constraints_applied": list(budget_row.get("constraints_applied") or []),
-            "override_reason": str(budget_row.get("status_reason") or budget.get("reason") or ""),
+            "constraints_applied": constraints_applied,
+            "override_reason": str(override_reason),
             "performance_evidence_status": str(perf.get("status") or "missing"),
             "evidence_source_summary": {
                 "seat_ledger_status": ((evidence.get("seat_ledger") or {}).get("status") if isinstance(evidence.get("seat_ledger"), dict) else None),
                 "account_exposure_status": ((evidence.get("account_exposure") or {}).get("status") if isinstance(evidence.get("account_exposure"), dict) else None),
                 "performance_evidence_status": ((evidence.get("performance_evidence") or {}).get("status") if isinstance(evidence.get("performance_evidence"), dict) else None),
                 "risk_hard_limits_status": ((evidence.get("risk_hard_limits") or {}).get("status") if isinstance(evidence.get("risk_hard_limits"), dict) else None),
+                "deployable_cash_source": str(deployable_cash_source),
             },
             "positions_summary": {
                 "symbol_count": int(symbol_count),

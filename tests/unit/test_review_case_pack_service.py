@@ -155,3 +155,36 @@ def test_review_case_pack_report_marks_missing_analysis_appendix_assets(tmp_path
         "score_return_calibration",
         "position_sizing_posterior",
     ]
+
+
+def test_review_case_pack_report_distinguishes_risk_blocked_no_order_from_low_conviction(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    as_of = "2026-04-10"
+    _write_json(
+        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
+        {
+            "trading_plan": {"orders": [], "status": "no_signals", "reason": "no_trader_signals"},
+            "trade_gate": {"trade_enabled": True, "reason": ""},
+            "diagnostics": {
+                "risk_hard_limits": {"status": "risk_blocked"},
+            },
+            "trader_evidence": {
+                "team_seat_budget_feedback_by_trader": {
+                    "stable": {
+                        "constraints_applied": ["global_risk_blocked", "no_owned_signals_today"],
+                        "evidence_source_summary": {"risk_hard_limits_status": "risk_blocked"},
+                    }
+                }
+            },
+        },
+    )
+    _write_json(tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json", {"window_end": as_of, "results": {}})
+    _write_json(tmp_path / "runtime_data" / "promotion_evidence_last.json", {"recommendation": {"decision": "hold"}})
+    _write_json(tmp_path / "runtime_data" / "paper_trading_feedback_last.json", {"status": "ok", "summary": {"portfolio_days": 3}})
+    _write_json(tmp_path / "runtime_data" / "weekly_governance_review_last.json", {"results": {}})
+
+    out = generate_review_case_pack_report(as_of_date=as_of, source_lane="real", write=False)
+
+    codes = [str(item.get("code") or "") for item in out["local_hypothesis_candidates"]]
+    assert "risk_hard_limits_blocked_no_order" in codes
+    assert "low_conviction_or_no_valid_order" not in codes

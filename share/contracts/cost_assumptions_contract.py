@@ -36,6 +36,16 @@ class AShareRateOnlyFeeAssumptions(TypedDict):
     min_commission: float
 
 
+class AShareRewardFeeAssumptions(TypedDict):
+    """A股训练主路 reward 成本假设（贴近真实券商口径）。"""
+
+    model_name: Literal["broker_min5_v1"]
+    commission: float
+    stamp_duty_rate: float
+    transfer_fee_rate: float
+    min_commission: float
+
+
 def build_env_cost_proxy_snapshot(
     *,
     reward_mode_effective: str,
@@ -69,15 +79,53 @@ def build_env_cost_proxy_snapshot(
 
 
 def build_a_share_rate_only_fee_assumptions() -> AShareRateOnlyFeeAssumptions:
-    """构造训练域 fee-aware reward 的默认费率口径。"""
+    """构造诊断/历史对照用的 rate-only 费率口径。"""
 
     return {
         "model_name": "rate_only_min0",
-        "commission": 0.00012,
+        "commission": 0.00018,
         "stamp_duty_rate": 0.001,
         "transfer_fee_rate": 0.00002,
         "min_commission": 0.0,
     }
+
+
+def build_a_share_reward_fee_assumptions() -> AShareRewardFeeAssumptions:
+    """构造正式 baseline reward 的默认券商口径。"""
+
+    return {
+        "model_name": "broker_min5_v1",
+        "commission": 0.00018,
+        "stamp_duty_rate": 0.001,
+        "transfer_fee_rate": 0.00002,
+        "min_commission": 5.0,
+    }
+
+
+def estimate_a_share_trade_fee(
+    *,
+    symbol: str,
+    side: str,
+    trade_value: float,
+    commission: float,
+    stamp_duty_rate: float,
+    transfer_fee_rate: float,
+    min_commission: float,
+) -> float:
+    """按给定费率/最低佣金估算单笔费用。"""
+
+    value = float(max(0.0, float(trade_value or 0.0)))
+    if value <= 0.0:
+        return 0.0
+
+    symbol_up = str(symbol or "").upper()
+    side_low = str(side or "").strip().lower()
+    commission_value = float(value * float(commission))
+    if float(min_commission) > 0.0:
+        commission_value = float(max(commission_value, float(min_commission)))
+    stamp_duty = float(value * float(stamp_duty_rate)) if side_low == "sell" else 0.0
+    transfer_fee = float(value * float(transfer_fee_rate)) if "SH" in symbol_up else 0.0
+    return float(round(commission_value + stamp_duty + transfer_fee, 4))
 
 
 def estimate_a_share_trade_fee_rate_only(
@@ -97,13 +145,33 @@ def estimate_a_share_trade_fee_rate_only(
     """
 
     ass = assumptions or build_a_share_rate_only_fee_assumptions()
-    value = float(max(0.0, float(trade_value or 0.0)))
-    if value <= 0.0:
-        return 0.0
+    return estimate_a_share_trade_fee(
+        symbol=symbol,
+        side=side,
+        trade_value=trade_value,
+        commission=float(ass["commission"]),
+        stamp_duty_rate=float(ass["stamp_duty_rate"]),
+        transfer_fee_rate=float(ass["transfer_fee_rate"]),
+        min_commission=float(ass["min_commission"]),
+    )
 
-    symbol_up = str(symbol or "").upper()
-    side_low = str(side or "").strip().lower()
-    commission = float(value * float(ass["commission"]))
-    stamp_duty = float(value * float(ass["stamp_duty_rate"])) if side_low == "sell" else 0.0
-    transfer_fee = float(value * float(ass["transfer_fee_rate"])) if "SH" in symbol_up else 0.0
-    return float(round(commission + stamp_duty + transfer_fee, 4))
+
+def estimate_a_share_trade_fee_reward(
+    *,
+    symbol: str,
+    side: str,
+    trade_value: float,
+    assumptions: AShareRewardFeeAssumptions | None = None,
+) -> float:
+    """按正式 baseline reward 口径估算单笔费用。"""
+
+    ass = assumptions or build_a_share_reward_fee_assumptions()
+    return estimate_a_share_trade_fee(
+        symbol=symbol,
+        side=side,
+        trade_value=trade_value,
+        commission=float(ass["commission"]),
+        stamp_duty_rate=float(ass["stamp_duty_rate"]),
+        transfer_fee_rate=float(ass["transfer_fee_rate"]),
+        min_commission=float(ass["min_commission"]),
+    )

@@ -26,8 +26,8 @@ import inspect
 import json
 import logging
 import os
-import subprocess
 import time
+import subprocess
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
@@ -51,7 +51,9 @@ from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 from config.path_manager import get_path_manager
 from share.contracts.cost_assumptions_contract import (
     build_a_share_rate_only_fee_assumptions,
+    build_a_share_reward_fee_assumptions,
     build_env_cost_proxy_snapshot,
+    estimate_a_share_trade_fee_reward,
     estimate_a_share_trade_fee_rate_only,
 )
 from share.contracts.model_version_contracts import (
@@ -118,6 +120,8 @@ _RL_TRAINING_PREPARED_CACHE_MAX_SIZE_MB = {
     "ohlcv_window": 512,
 }
 _RL_TRAINING_PREPARED_CACHE_KEEP_TARGET_RATIO = 0.8
+_RL_TRAINING_PREPARED_CACHE_PRUNE_INTERVAL_SECONDS = 120.0
+_RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT: dict[str, float] = {}
 
 
 _OPTIMIZATION_LANE_LABELS = {
@@ -140,6 +144,9 @@ _ALGO_OVERRIDE_ALLOWED_KEYS = (
 )
 _VECTOR_ENV_ALLOWED_BACKENDS = ("dummy", "subproc")
 _VECTOR_ENV_ALLOWED_MODES = ("disabled", "diagnostic_only", "active")
+_BROAD_HOLDOUT_RATIO = 0.2
+_BROAD_HOLDOUT_STRATEGY = "seeded_ratio_split_v1"
+_FORMAL_HOLDING_COUNT_PENALTY_COEF_CAP = 0.01
 
 
 def _normalize_reward_mode(value: Any) -> str:
@@ -177,12 +184,29 @@ def _estimate_executed_trade_fees_rate_only(trades: list[dict[str, Any]]) -> flo
     return float(round(fee_total, 4))
 
 
+def _estimate_executed_trade_fees_reward(trades: list[dict[str, Any]]) -> float:
+    assumptions = build_a_share_reward_fee_assumptions()
+    fee_total = 0.0
+    for trade in list(trades or []):
+        if not isinstance(trade, dict) or not bool(trade.get("executed")):
+            continue
+        fee_total += float(
+            estimate_a_share_trade_fee_reward(
+                symbol=str(trade.get("symbol") or ""),
+                side=str(trade.get("action") or ""),
+                trade_value=float(trade.get("value") or 0.0),
+                assumptions=assumptions,
+            )
+        )
+    return float(round(fee_total, 4))
+
+
 def _build_env_cost_proxy_notes(*, reward_mode: str) -> str:
     mode = _normalize_reward_mode(reward_mode)
     if mode == RL_REWARD_MODE_NET_FEE:
         return (
-            "RL env uses fee-aware reward (rate_only_min0) plus turnover/invalid_action proxy; "
-            "realistic fee model with min commission remains diagnostics-only"
+            "RL env uses fee-aware reward (broker_min5_v1) plus turnover/invalid_action proxy; "
+            "slippage remains disabled in formal baseline"
         )
     return "RL env uses proxy costs (turnover/invalid_action); realistic fee model below is diagnostics-only"
 
@@ -273,6 +297,66 @@ def _instantiate_with_supported_kwargs(factory: Any, /, **kwargs: Any) -> Any:
 
 def _safe_float(v: Any, default: float) -> float:
     return float(safe_float(v, default))
+
+
+def _normalize_preferred_holding_count_band(
+    *,
+    seat_symbol_count: int,
+    preferred_min: Any,
+    preferred_max: Any,
+) -> tuple[int | None, int | None]:
+    seat_slots = max(1, int(seat_symbol_count or _DEFAULT_SEAT_SYMBOL_COUNT))
+    min_eff = None if preferred_min is None else max(0, min(seat_slots, _safe_int(preferred_min, 0)))
+    max_eff = None if preferred_max is None else max(0, min(seat_slots, _safe_int(preferred_max, seat_slots)))
+    if min_eff is None and max_eff is None:
+        return None, None
+    if min_eff is None:
+        min_eff = 0
+    if max_eff is None:
+        max_eff = seat_slots
+    if max_eff < min_eff:
+        max_eff = int(min_eff)
+    return int(min_eff), int(max_eff)
+
+
+def _split_broad_symbols_for_training(
+    *,
+    broad_symbols: list[str],
+    broad_map: dict[str, pd.DataFrame],
+    seed: int,
+    holdout_ratio: float = _BROAD_HOLDOUT_RATIO,
+) -> dict[str, Any]:
+    symbols = [str(sym) for sym in list(broad_symbols or []) if str(sym).strip()]
+    ratio_eff = float(max(0.0, min(0.5, float(holdout_ratio or 0.0))))
+    if not symbols:
+        return {
+            "broad_train_symbols": [],
+            "broad_train_map": {},
+            "holdout_symbols": [],
+            "holdout_map": {},
+            "holdout_ratio": float(ratio_eff),
+            "holdout_strategy": _BROAD_HOLDOUT_STRATEGY,
+        }
+    holdout_n = max(1, int(len(symbols) * ratio_eff))
+    rng = np.random.default_rng(int(seed) + 42)
+    holdout_indices = set(rng.choice(len(symbols), size=holdout_n, replace=False))
+    holdout_symbols = [sym for idx, sym in enumerate(symbols) if idx in holdout_indices]
+    broad_train_symbols = [sym for idx, sym in enumerate(symbols) if idx not in holdout_indices]
+    holdout_map = {sym: broad_map[sym] for sym in holdout_symbols if sym in broad_map}
+    broad_train_map = {sym: broad_map[sym] for sym in broad_train_symbols if sym in broad_map}
+    if not broad_train_map:
+        broad_train_symbols = list(symbols)
+        holdout_symbols = list(symbols)
+        broad_train_map = {sym: broad_map[sym] for sym in broad_train_symbols if sym in broad_map}
+        holdout_map = {sym: broad_map[sym] for sym in holdout_symbols if sym in broad_map}
+    return {
+        "broad_train_symbols": list(broad_train_symbols),
+        "broad_train_map": dict(broad_train_map),
+        "holdout_symbols": list(holdout_symbols),
+        "holdout_map": dict(holdout_map),
+        "holdout_ratio": float(ratio_eff),
+        "holdout_strategy": _BROAD_HOLDOUT_STRATEGY,
+    }
 
 
 def _safe_str(v: Any) -> str:
@@ -1044,6 +1128,31 @@ def _build_eval_compare_summary(
         notes.append(f"cost_diagnostics_status={cost_diag_status}")
     if action_diag_status not in {"ready", "not_applicable"}:
         notes.append(f"action_diagnostics_status={action_diag_status}")
+    profitability_after_fee = None
+    profitability_after_fee_source = "missing"
+    try:
+        profitability_after_fee_raw = eval_metrics.get("profitability_after_fee")
+        if isinstance(profitability_after_fee_raw, (int, float)):
+            profitability_after_fee = float(profitability_after_fee_raw)
+            profitability_after_fee_source = "eval_metrics.profitability_after_fee"
+        else:
+            profitability_after_fee_estimate = (
+                eval_metrics.get("profitability_after_fee_estimate")
+                if isinstance(eval_metrics.get("profitability_after_fee_estimate"), dict)
+                else {}
+            )
+            profitability_after_fee_est = (
+                profitability_after_fee_estimate.get("realistic_with_min_commission")
+                if isinstance(profitability_after_fee_estimate, dict)
+                else None
+            )
+            if isinstance(profitability_after_fee_est, (int, float)):
+                profitability_after_fee = float(profitability_after_fee_est)
+                profitability_after_fee_source = (
+                    "eval_metrics.profitability_after_fee_estimate.realistic_with_min_commission"
+                )
+    except Exception as exc:
+        errors.append(f"profitability_after_fee_parse_failed:{exc}")
     status = (
         "degraded"
         if (
@@ -1055,6 +1164,10 @@ def _build_eval_compare_summary(
     )
     return {
         "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
+        "profitability_after_fee": (
+            float(profitability_after_fee) if isinstance(profitability_after_fee, (int, float)) else None
+        ),
+        "profitability_after_fee_source": str(profitability_after_fee_source),
         "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
         "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
         "win_rate_mean": float(eval_metrics.get("win_rate_mean") or 0.0),
@@ -1086,17 +1199,31 @@ def _build_eval_compare_summary(
     }
 
 
-def _compute_compare_score(summary: dict[str, Any], compare_cfg: dict[str, Any]) -> float:
+def _resolve_compare_profitability_metric(summary: dict[str, Any]) -> tuple[float, str]:
+    profitability_after_fee = summary.get("profitability_after_fee")
+    if isinstance(profitability_after_fee, (int, float)):
+        return float(profitability_after_fee), "profitability_after_fee"
+    return _safe_float(summary.get("profitability_mean"), 0.0), "profitability_mean"
+
+
+def _compute_compare_score_with_details(summary: dict[str, Any], compare_cfg: dict[str, Any]) -> tuple[float, str]:
     weights = compare_cfg.get("weights") if isinstance(compare_cfg.get("weights"), dict) else {}
+    profitability_value, profitability_metric_used = _resolve_compare_profitability_metric(summary)
     return (
-        _safe_float(summary.get("profitability_mean"), 0.0) * _safe_float(weights.get("profitability"), 0.35)
+        profitability_value * _safe_float(weights.get("profitability"), 0.35)
         + _safe_float(summary.get("risk_adjusted_return_mean"), 0.0)
         * _safe_float(weights.get("risk_adjusted_return"), 0.30)
         + _safe_float(summary.get("max_drawdown_mean"), 0.0) * _safe_float(weights.get("max_drawdown"), 0.20)
         + _safe_float(summary.get("win_rate_mean"), 0.0) * _safe_float(weights.get("win_rate"), 0.10)
         + _safe_float(summary.get("trade_win_rate_mean"), 0.0) * _safe_float(weights.get("trade_win_rate"), 0.0)
-        - _safe_float(summary.get("turnover_cost_ratio"), 0.0) * _safe_float(weights.get("turnover_cost"), 0.05)
+        - _safe_float(summary.get("turnover_cost_ratio"), 0.0) * _safe_float(weights.get("turnover_cost"), 0.05),
+        str(profitability_metric_used),
     )
+
+
+def _compute_compare_score(summary: dict[str, Any], compare_cfg: dict[str, Any]) -> float:
+    score, _ = _compute_compare_score_with_details(summary, compare_cfg)
+    return float(score)
 
 
 def _evaluate_promotion_decision(
@@ -1107,7 +1234,9 @@ def _evaluate_promotion_decision(
     compare_cfg: dict[str, Any],
 ) -> dict[str, Any]:
     compare_formula = _build_compare_formula_payload(compare_cfg)
-    challenger_score = _compute_compare_score(challenger_summary, compare_cfg)
+    challenger_score, challenger_profitability_metric_used = _compute_compare_score_with_details(
+        challenger_summary, compare_cfg
+    )
     challenger_compare_status = str(challenger_summary.get("status") or "ready").strip().lower()
 
     if challenger_compare_status != "ready":
@@ -1124,6 +1253,7 @@ def _evaluate_promotion_decision(
             ),
             "challenger_compare_summary": dict(challenger_summary),
             "challenger_compare_score": float(challenger_score),
+            "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
             "compare_score_formula": compare_formula,
             "rollback_ready": True,
         }
@@ -1137,6 +1267,7 @@ def _evaluate_promotion_decision(
             "challenger_artifact_id": str(challenger_artifact_id),
             "challenger_compare_summary": dict(challenger_summary),
             "challenger_compare_score": float(challenger_score),
+            "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
             "compare_score_formula": compare_formula,
             "rollback_ready": True,
         }
@@ -1150,6 +1281,7 @@ def _evaluate_promotion_decision(
             "challenger_artifact_id": str(challenger_artifact_id),
             "challenger_compare_summary": dict(challenger_summary),
             "challenger_compare_score": float(challenger_score),
+            "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
             "compare_score_formula": compare_formula,
             "rollback_ready": True,
         }
@@ -1162,6 +1294,7 @@ def _evaluate_promotion_decision(
             "challenger_artifact_id": str(challenger_artifact_id),
             "challenger_compare_summary": dict(challenger_summary),
             "challenger_compare_score": float(challenger_score),
+            "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
             "compare_score_formula": compare_formula,
             "rollback_ready": True,
         }
@@ -1169,7 +1302,10 @@ def _evaluate_promotion_decision(
     incumbent_summary = (
         incumbent_candidate.get("summary") if isinstance(incumbent_candidate.get("summary"), dict) else {}
     )
-    incumbent_score = float(incumbent_candidate.get("compare_score") or _compute_compare_score(incumbent_summary, compare_cfg))
+    incumbent_score_fallback, incumbent_profitability_metric_used = _compute_compare_score_with_details(
+        incumbent_summary, compare_cfg
+    )
+    incumbent_score = float(incumbent_candidate.get("compare_score") or incumbent_score_fallback)
     decision_reasons: list[str] = []
 
     max_dd_tol = float(compare_cfg.get("max_drawdown_degrade_tolerance") or 0.0)
@@ -1200,7 +1336,9 @@ def _evaluate_promotion_decision(
         "challenger_compare_summary": dict(challenger_summary),
         "incumbent_compare_summary": dict(incumbent_summary),
         "challenger_compare_score": float(challenger_score),
+        "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
         "incumbent_compare_score": float(incumbent_score),
+        "incumbent_profitability_metric_used": str(incumbent_profitability_metric_used),
         "score_improvement": float(improvement),
         "compare_score_formula": compare_formula,
         "rollback_ready": True,
@@ -1428,10 +1566,43 @@ def _should_replace_bootstrap_incumbent(
 
 
 def _get_rl_training_prepared_cache_dir(kind: str) -> Path:
-    root = get_path_manager().get_cache_dir("rl_training_prepared")
+    override_root = str(os.getenv("RL_TRAINING_PREPARED_CACHE_ROOT", "") or "").strip()
+    root = Path(override_root) if override_root else get_path_manager().get_cache_dir("rl_training_prepared")
     out = root / str(kind or "default").strip().replace("\\", "/").strip("/")
     out.mkdir(parents=True, exist_ok=True)
     return out
+
+
+def _detect_filesystem_type_for_path(path: Path) -> str:
+    target = path.resolve()
+    mounts: list[tuple[Path, str]] = []
+    try:
+        with open("/proc/mounts", "r", encoding="utf-8") as fh:
+            for raw in fh:
+                parts = raw.strip().split()
+                if len(parts) < 3:
+                    continue
+                mount_point = Path(parts[1])
+                fs_type = str(parts[2] or "").strip().lower()
+                mounts.append((mount_point, fs_type))
+    except Exception:
+        return ""
+    best = ""
+    best_len = -1
+    target_s = str(target)
+    for mount_point, fs_type in mounts:
+        mount_s = str(mount_point)
+        if target_s == mount_s or target_s.startswith(mount_s.rstrip("/") + "/"):
+            if len(mount_s) > best_len:
+                best = fs_type
+                best_len = len(mount_s)
+    return best
+
+
+def _is_rl_training_prepared_cache_on_slow_filesystem() -> tuple[bool, str]:
+    cache_dir = _get_rl_training_prepared_cache_dir("ohlcv_parsed")
+    fs_type = _detect_filesystem_type_for_path(cache_dir)
+    return bool(fs_type in {"9p", "drvfs"}), fs_type
 
 
 def _get_rl_training_prepared_cache_max_size_mb(kind: str) -> int:
@@ -1519,7 +1690,11 @@ def _write_rl_training_prepared_cache_pickle(
     tmp_path = cache_path.with_suffix(".tmp")
     payload.to_pickle(tmp_path)
     tmp_path.replace(cache_path)
-    _prune_rl_training_prepared_cache_dir(kind)
+    now = time.monotonic()
+    last_prune_at = float(_RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT.get(str(kind), 0.0) or 0.0)
+    if now - last_prune_at >= float(_RL_TRAINING_PREPARED_CACHE_PRUNE_INTERVAL_SECONDS):
+        _prune_rl_training_prepared_cache_dir(kind)
+        _RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT[str(kind)] = now
 
 
 def _build_source_file_signature(path: Path) -> str | None:
@@ -2769,6 +2944,9 @@ class _SeatPortfolioEnv(gym.Env):
         turnover_penalty_coef: float = 0.0,
         invalid_action_penalty: float = 0.0,
         risk_pressure_reward_scale: float = 0.0,
+        preferred_holding_count_min: int | None = None,
+        preferred_holding_count_max: int | None = None,
+        holding_count_penalty_coef: float = 0.0,
         target_position_buckets: list[float] | tuple[float, ...] | None = None,
         state_standardization_mode: str = "window",
     ) -> None:
@@ -2803,6 +2981,15 @@ class _SeatPortfolioEnv(gym.Env):
         self._turnover_penalty_coef = float(turnover_penalty_coef or 0.0)
         self._invalid_action_penalty = float(invalid_action_penalty or 0.0)
         self._risk_pressure_reward_scale = float(max(0.0, float(risk_pressure_reward_scale or 0.0)))
+        (
+            self._preferred_holding_count_min,
+            self._preferred_holding_count_max,
+        ) = _normalize_preferred_holding_count_band(
+            seat_symbol_count=int(self._seat_symbol_count),
+            preferred_min=preferred_holding_count_min,
+            preferred_max=preferred_holding_count_max,
+        )
+        self._holding_count_penalty_coef = float(max(0.0, float(holding_count_penalty_coef or 0.0)))
         self._state_standardization_mode = str(state_standardization_mode or "window").strip() or "window"
         self._target_buckets = _normalize_seat_target_position_buckets(target_position_buckets)
         self._enable_fundamental = bool(enable_fundamental)
@@ -2839,6 +3026,7 @@ class _SeatPortfolioEnv(gym.Env):
         self._episode_sell_diagnostics = self._new_sell_execution_summary()
         self._episode_risk_response_diagnostics = self._new_risk_response_summary()
         self._episode_cash_reserve_diagnostics = self._new_cash_reserve_summary()
+        self._last_holding_style_summary: dict[str, Any] = {}
         self._last_active_symbols_snapshot: list[str] = []
         self._market_state_cache: dict[tuple[str, int], np.ndarray] = {}
         self._step_price_cache: dict[tuple[int, int, bool], float] = {}
@@ -3670,6 +3858,7 @@ class _SeatPortfolioEnv(gym.Env):
         current_step: int,
         cash: float,
         total_portfolio_value: float,
+        symbol_view: dict[str, Any] | None = None,
     ) -> np.ndarray:
         cache_key = (str(symbol), int(max(0, current_step)))
         market_state = self._market_state_cache.get(cache_key)
@@ -3685,9 +3874,14 @@ class _SeatPortfolioEnv(gym.Env):
                 state[:-self._portfolio_feature_count] if state.size >= self._portfolio_feature_count else state
             ).astype(np.float32, copy=False)
             self._market_state_cache[cache_key] = market_state.copy()
-        close0 = self._get_step_price(env=env, current_step=current_step, for_trade=False)
-        shares = float(self._positions.get(str(symbol), 0.0) or 0.0)
-        runtime_risk_meta = _extract_runtime_risk_meta_from_env(env)
+        view = dict(symbol_view or {})
+        close0 = float(view.get("current_price") or 0.0) if view else self._get_step_price(env=env, current_step=current_step, for_trade=False)
+        shares = float(view.get("shares") or 0.0) if view else float(self._positions.get(str(symbol), 0.0) or 0.0)
+        runtime_risk_meta = (
+            dict(view.get("runtime_risk_meta") or {})
+            if view
+            else _extract_runtime_risk_meta_from_env(env)
+        )
         max_position_size = float(runtime_risk_meta.get("max_position_size") or 0.8)
         portfolio_state = self._build_portfolio_observation_features(
             cash=float(cash),
@@ -3696,11 +3890,18 @@ class _SeatPortfolioEnv(gym.Env):
             max_position_size=float(max_position_size),
             total_portfolio_value=float(total_portfolio_value),
         )
-        slot_position_context = self._build_slot_position_context_features(
-            symbol=str(symbol),
-            current_step=int(current_step),
-            total_portfolio_value=float(total_portfolio_value),
-            for_trade=False,
+        slot_position_context = (
+            self._build_slot_position_context_features_from_view(
+                symbol_view=view,
+                total_portfolio_value=float(total_portfolio_value),
+            )
+            if view
+            else self._build_slot_position_context_features(
+                symbol=str(symbol),
+                current_step=int(current_step),
+                total_portfolio_value=float(total_portfolio_value),
+                for_trade=False,
+            )
         )
         return np.concatenate(
             [
@@ -3709,6 +3910,41 @@ class _SeatPortfolioEnv(gym.Env):
                 np.asarray(slot_position_context, dtype=np.float32),
             ]
         ).astype(np.float32)
+
+    def _build_slot_position_context_features_from_view(
+        self,
+        *,
+        symbol_view: dict[str, Any],
+        total_portfolio_value: float,
+    ) -> np.ndarray:
+        view = dict(symbol_view or {})
+        shares = float(view.get("shares") or 0.0)
+        if shares <= 0.0:
+            return np.zeros(len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES), dtype=np.float32)
+        current_price = float(view.get("current_price") or 0.0)
+        if current_price <= 0.0:
+            return np.zeros(len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES), dtype=np.float32)
+        sellable_shares = float(view.get("sellable_shares") or 0.0)
+        locked_shares = float(view.get("locked_shares") or 0.0)
+        pv = float(max(0.0, float(total_portfolio_value or 0.0)))
+        sellable_position_ratio = float((sellable_shares * current_price) / pv) if pv > 0.0 else 0.0
+        locked_position_ratio = float((locked_shares * current_price) / pv) if pv > 0.0 else 0.0
+        unrealized_pnl_ratio = float(view.get("pnl_ratio") or 0.0)
+        signal = str(view.get("signal") or "hold")
+        stop_loss_progress_ratio = float(view.get("stop_loss_progress_ratio") or 0.0)
+        take_profit_progress_ratio = float(view.get("take_profit_progress_ratio") or 0.0)
+        return np.asarray(
+            [
+                float(max(0.0, min(1.0, sellable_position_ratio))),
+                float(max(0.0, min(1.0, locked_position_ratio))),
+                float(unrealized_pnl_ratio),
+                float(1.0 if str(signal) == "stop_loss" else 0.0),
+                float(1.0 if str(signal) == "take_profit" else 0.0),
+                float(stop_loss_progress_ratio),
+                float(take_profit_progress_ratio),
+            ],
+            dtype=np.float32,
+        )
 
     def _build_slot_position_context_features(
         self,
@@ -3786,24 +4022,110 @@ class _SeatPortfolioEnv(gym.Env):
         current_step: int,
         for_trade: bool,
     ) -> dict[str, Any]:
+        return self._build_live_risk_pressure_summary_from_symbol_views(
+            self._collect_state_symbol_views(
+                current_step=int(current_step),
+                for_trade=bool(for_trade),
+            )
+        )
+
+    def _collect_state_symbol_views(
+        self,
+        *,
+        current_step: int,
+        for_trade: bool,
+    ) -> list[dict[str, Any]]:
+        total_pv = self._get_total_portfolio_value(current_step=int(current_step), for_trade=bool(for_trade))
+        views: list[dict[str, Any]] = []
+        for sym in self._active_symbols[: int(self._seat_symbol_count)]:
+            env = self._get_or_create_symbol_env(sym)
+            current_price = self._get_step_price(env=env, current_step=int(current_step), for_trade=bool(for_trade))
+            current_date = self._get_step_date(env=env, current_step=int(current_step), for_trade=bool(for_trade))
+            shares = float(self._positions.get(sym, 0.0) or 0.0)
+            avg_cost = float(self._avg_costs.get(sym, 0.0) or 0.0)
+            runtime_risk_meta = dict(_extract_runtime_risk_meta_from_env(env) or {})
+            current_position_value = float(max(0.0, shares * current_price)) if current_price > 0.0 else 0.0
+            sellable_shares = 0.0
+            locked_shares = 0.0
+            signal = "hold"
+            pnl_ratio = 0.0
+            stop_loss_progress_ratio = 0.0
+            take_profit_progress_ratio = 0.0
+            if shares > 0.0 and current_price > 0.0:
+                sellable_shares = self._get_sellable_shares(
+                    symbol=str(sym),
+                    current_date=pd.Timestamp(current_date) if current_date is not None else None,
+                )
+                locked_shares = float(max(0.0, shares - sellable_shares))
+            if shares > 0.0 and avg_cost > 0.0 and current_price > 0.0:
+                signal, _signal_price = self._risk_manager.check_stop_loss_take_profit(
+                    asset_id=str(sym),
+                    entry_price=float(avg_cost),
+                    current_price=float(current_price),
+                )
+                pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost))
+                env_risk_params = dict(getattr(env, "risk_params", {}) or {})
+                stop_loss_threshold = self._resolve_symbol_risk_threshold(
+                    symbol=str(sym),
+                    env_risk_params=env_risk_params,
+                    key="stop_loss_threshold",
+                    default=0.05,
+                )
+                take_profit_threshold = self._resolve_symbol_risk_threshold(
+                    symbol=str(sym),
+                    env_risk_params=env_risk_params,
+                    key="take_profit_threshold",
+                    default=0.1,
+                )
+                if stop_loss_threshold > 0.0:
+                    stop_loss_progress_ratio = float(
+                        max(0.0, min(2.0, max(0.0, -float(pnl_ratio)) / float(stop_loss_threshold)))
+                    )
+                if take_profit_threshold > 0.0:
+                    take_profit_progress_ratio = float(
+                        max(0.0, min(2.0, max(0.0, float(pnl_ratio)) / float(take_profit_threshold)))
+                    )
+            views.append(
+                {
+                    "symbol": str(sym),
+                    "env": env,
+                    "current_step": int(current_step),
+                    "for_trade": bool(for_trade),
+                    "total_portfolio_value": float(total_pv),
+                    "current_price": float(current_price),
+                    "current_date": current_date,
+                    "shares": float(shares),
+                    "avg_cost": float(avg_cost),
+                    "current_position_value": float(current_position_value),
+                    "sellable_shares": float(sellable_shares),
+                    "locked_shares": float(locked_shares),
+                    "signal": str(signal),
+                    "pnl_ratio": float(pnl_ratio),
+                    "stop_loss_progress_ratio": float(stop_loss_progress_ratio),
+                    "take_profit_progress_ratio": float(take_profit_progress_ratio),
+                    "runtime_risk_meta": dict(runtime_risk_meta),
+                }
+            )
+        return views
+
+    def _build_live_risk_pressure_summary_from_symbol_views(
+        self,
+        symbol_views: list[dict[str, Any]],
+    ) -> dict[str, Any]:
         per_symbol: dict[str, Any] = {}
         stop_loss_count = 0
         take_profit_count = 0
-        for sym in self._active_symbols[: int(self._seat_symbol_count)]:
-            shares = float(self._positions.get(sym, 0.0) or 0.0)
-            avg_cost = float(self._avg_costs.get(sym, 0.0) or 0.0)
+        for view in list(symbol_views or []):
+            sym = str(view.get("symbol") or "")
+            shares = float(view.get("shares") or 0.0)
+            avg_cost = float(view.get("avg_cost") or 0.0)
             if shares <= 0.0 or avg_cost <= 0.0:
                 continue
-            env = self._get_or_create_symbol_env(sym)
-            current_price = self._get_step_price(env=env, current_step=int(current_step), for_trade=bool(for_trade))
+            current_price = float(view.get("current_price") or 0.0)
             if current_price <= 0.0:
                 continue
-            signal, _signal_price = self._risk_manager.check_stop_loss_take_profit(
-                asset_id=str(sym),
-                entry_price=float(avg_cost),
-                current_price=float(current_price),
-            )
-            pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost)) if avg_cost > 0.0 else 0.0
+            signal = str(view.get("signal") or "hold")
+            pnl_ratio = float(view.get("pnl_ratio") or 0.0)
             per_symbol[str(sym)] = {
                 "signal": str(signal),
                 "avg_cost": float(avg_cost),
@@ -3821,10 +4143,15 @@ class _SeatPortfolioEnv(gym.Env):
         }
 
     def _build_state(self) -> np.ndarray:
-        total_pv = self._get_total_portfolio_value(current_step=int(self._current_step), for_trade=False)
+        symbol_views = self._collect_state_symbol_views(
+            current_step=int(self._current_step),
+            for_trade=False,
+        )
+        total_pv = float(symbol_views[0].get("total_portfolio_value") or 0.0) if symbol_views else 0.0
         blocks: list[np.ndarray] = []
-        for sym in self._active_symbols[: int(self._seat_symbol_count)]:
-            env = self._get_or_create_symbol_env(sym)
+        for view in symbol_views:
+            sym = str(view.get("symbol") or "")
+            env = view.get("env")
             blocks.append(
                 self._build_symbol_block(
                     symbol=sym,
@@ -3832,6 +4159,7 @@ class _SeatPortfolioEnv(gym.Env):
                     current_step=int(self._current_step),
                     cash=float(self._balance),
                     total_portfolio_value=float(total_pv),
+                    symbol_view=view,
                 )
             )
         zero_block = np.zeros(int(self._per_symbol_obs_dim), dtype=np.float32)
@@ -3840,29 +4168,21 @@ class _SeatPortfolioEnv(gym.Env):
         position_value = float(max(0.0, total_pv - float(self._balance)))
         cash_ratio = float(self._balance / total_pv) if total_pv > 0.0 else 1.0
         total_position_ratio = float(position_value / total_pv) if total_pv > 0.0 else 0.0
-        holding_count = int(sum(1 for sym in self._active_symbols if float(self._positions.get(sym, 0.0) or 0.0) > 0.0))
-        tradable_slots = int(sum(1 for sym in self._active_symbols if self._get_step_price(env=self._get_or_create_symbol_env(sym), current_step=int(self._current_step), for_trade=False) > 0.0))
+        holding_count = int(sum(1 for view in symbol_views if float(view.get("shares") or 0.0) > 0.0))
+        tradable_slots = int(sum(1 for view in symbol_views if float(view.get("current_price") or 0.0) > 0.0))
         seat_sellable_value = 0.0
         seat_locked_value = 0.0
-        seat_position_values: list[float] = []
-        for sym in self._active_symbols[: int(self._seat_symbol_count)]:
-            shares = float(self._positions.get(sym, 0.0) or 0.0)
-            if shares <= 0.0:
-                continue
-            env = self._get_or_create_symbol_env(sym)
-            current_price = self._get_step_price(env=env, current_step=int(self._current_step), for_trade=False)
+        seat_position_values = [
+            float(view.get("current_position_value") or 0.0)
+            for view in symbol_views
+            if float(view.get("current_position_value") or 0.0) > 0.0
+        ]
+        for view in symbol_views:
+            current_price = float(view.get("current_price") or 0.0)
             if current_price <= 0.0:
                 continue
-            current_position_value = float(max(0.0, shares * current_price))
-            current_date = self._get_step_date(env=env, current_step=int(self._current_step), for_trade=False)
-            sellable_shares = self._get_sellable_shares(
-                symbol=str(sym),
-                current_date=pd.Timestamp(current_date) if current_date is not None else None,
-            )
-            locked_shares = float(max(0.0, shares - sellable_shares))
-            seat_position_values.append(float(current_position_value))
-            seat_sellable_value += float(max(0.0, sellable_shares * current_price))
-            seat_locked_value += float(max(0.0, locked_shares * current_price))
+            seat_sellable_value += float(max(0.0, float(view.get("sellable_shares") or 0.0) * current_price))
+            seat_locked_value += float(max(0.0, float(view.get("locked_shares") or 0.0) * current_price))
         seat_sellable_position_ratio = float(seat_sellable_value / total_pv) if total_pv > 0.0 else 0.0
         seat_locked_position_ratio = float(seat_locked_value / total_pv) if total_pv > 0.0 else 0.0
         seat_top_position_ratio = float(max(seat_position_values) / total_pv) if total_pv > 0.0 and seat_position_values else 0.0
@@ -3872,9 +4192,8 @@ class _SeatPortfolioEnv(gym.Env):
             )
         else:
             seat_position_concentration_hhi = 0.0
-        live_risk_pressure_summary = self._build_live_risk_pressure_summary(
-            current_step=int(self._current_step),
-            for_trade=False,
+        live_risk_pressure_summary = self._build_live_risk_pressure_summary_from_symbol_views(
+            symbol_views
         )
         live_buy_side_risk_controls = self._build_buy_side_risk_controls(
             risk_pressure_summary=dict(live_risk_pressure_summary),
@@ -3909,6 +4228,59 @@ class _SeatPortfolioEnv(gym.Env):
         )
         return np.concatenate([*blocks, seat_summary]).astype(np.float32)
 
+    def _build_holding_style_summary_from_symbol_views(
+        self,
+        symbol_views: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        holding_count = int(sum(1 for view in symbol_views if float(view.get("shares") or 0.0) > 0.0))
+        position_value = float(
+            sum(
+                float(view.get("current_position_value") or 0.0)
+                for view in symbol_views
+                if float(view.get("current_position_value") or 0.0) > 0.0
+            )
+        )
+        seat_position_values = [
+            float(view.get("current_position_value") or 0.0)
+            for view in symbol_views
+            if float(view.get("current_position_value") or 0.0) > 0.0
+        ]
+        if position_value > 0.0 and seat_position_values:
+            concentration_hhi = float(
+                sum((float(value) / float(position_value)) ** 2 for value in seat_position_values if float(value) > 0.0)
+            )
+        else:
+            concentration_hhi = 0.0
+        pref_min = self._preferred_holding_count_min
+        pref_max = self._preferred_holding_count_max
+        below = max(0, int(pref_min) - int(holding_count)) if pref_min is not None else 0
+        above = max(0, int(holding_count) - int(pref_max)) if pref_max is not None else 0
+        distance = int(below + above)
+        distance_ratio = float(distance / float(max(1, self._seat_symbol_count)))
+        penalty = float(self._holding_count_penalty_coef) * float(distance_ratio)
+        if pref_min is None and pref_max is None:
+            band_status = "unconfigured"
+            penalty = 0.0
+        elif below > 0:
+            band_status = "below_min"
+        elif above > 0:
+            band_status = "above_max"
+        else:
+            band_status = "within_band"
+        return {
+            "configured": bool(pref_min is not None or pref_max is not None),
+            "preferred_holding_count_min": pref_min,
+            "preferred_holding_count_max": pref_max,
+            "current_holding_count": int(holding_count),
+            "holding_count_distance": int(distance),
+            "holding_count_distance_ratio": float(distance_ratio),
+            "holding_count_penalty_coef": float(self._holding_count_penalty_coef),
+            "holding_count_penalty": float(max(0.0, penalty)),
+            "band_status": str(band_status),
+            "seat_position_concentration_hhi": float(concentration_hhi),
+            "seat_symbol_count": int(self._seat_symbol_count),
+        }
+
     def reset(self, seed: int | None = None, options: dict[str, Any] | None = None):
         super().reset(seed=seed)
         self._episode_count += 1
@@ -3926,6 +4298,7 @@ class _SeatPortfolioEnv(gym.Env):
         self._episode_sell_diagnostics = self._new_sell_execution_summary()
         self._episode_risk_response_diagnostics = self._new_risk_response_summary()
         self._episode_cash_reserve_diagnostics = self._new_cash_reserve_summary()
+        self._last_holding_style_summary = {}
         self._episode_max_steps = max(
             1,
             min(
@@ -4602,9 +4975,9 @@ class _SeatPortfolioEnv(gym.Env):
         estimated_fee_ratio = 0.0
         fee_reward_model = "disabled"
         if mode == RL_REWARD_MODE_NET_FEE and pv_prev > 0.0:
-            estimated_fee_value = float(_estimate_executed_trade_fees_rate_only(trades))
+            estimated_fee_value = float(_estimate_executed_trade_fees_reward(trades))
             estimated_fee_ratio = float(estimated_fee_value / pv_prev)
-            fee_reward_model = "rate_only_min0"
+            fee_reward_model = "broker_min5_v1"
             reward -= float(estimated_fee_ratio)
         if float(self._turnover_penalty_coef) > 0.0 and pv_prev > 0.0:
             reward -= float(self._turnover_penalty_coef) * float(turnover_value / pv_prev)
@@ -4617,6 +4990,13 @@ class _SeatPortfolioEnv(gym.Env):
             float(risk_pressure_reward_adjustment_raw) * float(self._risk_pressure_reward_scale)
         )
         reward += float(risk_pressure_reward_adjustment)
+        holding_style_summary = self._build_holding_style_summary_from_symbol_views(
+            self._collect_state_symbol_views(current_step=int(self._current_step), for_trade=False)
+        )
+        self._last_holding_style_summary = dict(holding_style_summary)
+        holding_count_penalty = float(holding_style_summary.get("holding_count_penalty") or 0.0)
+        if holding_count_penalty > 0.0:
+            reward -= float(holding_count_penalty)
 
         if done:
             self._balance = float(portfolio_value)
@@ -4686,6 +5066,8 @@ class _SeatPortfolioEnv(gym.Env):
             "risk_pressure_reward_scale": float(self._risk_pressure_reward_scale),
             "risk_pressure_reward_adjustment_raw": float(risk_pressure_reward_adjustment_raw),
             "risk_pressure_reward_adjustment": float(risk_pressure_reward_adjustment),
+            "holding_style_summary": dict(holding_style_summary),
+            "holding_count_penalty": float(holding_count_penalty),
         }
         bucket_action_summary = self._build_bucket_action_summary()
         if isinstance(bucket_action_summary, dict) and bucket_action_summary:
@@ -4755,6 +5137,13 @@ class _SeatPortfolioEnv(gym.Env):
             "sell_execution_summary": dict(sell_summary),
             "risk_response_summary": dict(risk_response_summary),
             "risk_manager_runtime_state": dict(self._build_runtime_risk_manager_state_summary()),
+            "preferred_holding_count_min": self._preferred_holding_count_min,
+            "preferred_holding_count_max": self._preferred_holding_count_max,
+            "holding_count_penalty_coef": float(self._holding_count_penalty_coef),
+            "holding_style_last_band_status": str((self._last_holding_style_summary or {}).get("band_status") or "unconfigured"),
+            "holding_style_last_distance": int((self._last_holding_style_summary or {}).get("holding_count_distance") or 0),
+            "holding_style_last_penalty": float((self._last_holding_style_summary or {}).get("holding_count_penalty") or 0.0),
+            "holding_style_last_concentration_hhi": float((self._last_holding_style_summary or {}).get("seat_position_concentration_hhi") or 0.0),
         }
         if isinstance(bucket_summary, dict) and bucket_summary:
             out["bucket_action_summary"] = dict(bucket_summary)
@@ -4877,6 +5266,9 @@ def _build_training_env_kwargs(
     turnover_penalty_coef: float = 0.0,
     invalid_action_penalty: float = 0.0,
     risk_pressure_reward_scale: float = 0.0,
+    preferred_holding_count_min: int | None = None,
+    preferred_holding_count_max: int | None = None,
+    holding_count_penalty_coef: float = 0.0,
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
 ) -> tuple[str, dict[str, Any]]:
@@ -4909,6 +5301,9 @@ def _build_training_env_kwargs(
     if family == _SEAT_ENV_FAMILY_ID:
         kwargs["seat_symbol_count"] = int(seat_symbol_count or _DEFAULT_SEAT_SYMBOL_COUNT)
         kwargs["action_space_family"] = action_space_family
+        kwargs["preferred_holding_count_min"] = preferred_holding_count_min
+        kwargs["preferred_holding_count_max"] = preferred_holding_count_max
+        kwargs["holding_count_penalty_coef"] = float(holding_count_penalty_coef or 0.0)
     return str(family), kwargs
 
 
@@ -4960,6 +5355,9 @@ def _build_training_env(
     turnover_penalty_coef: float = 0.0,
     invalid_action_penalty: float = 0.0,
     risk_pressure_reward_scale: float = 0.0,
+    preferred_holding_count_min: int | None = None,
+    preferred_holding_count_max: int | None = None,
+    holding_count_penalty_coef: float = 0.0,
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
 ) -> gym.Env:
@@ -4987,6 +5385,9 @@ def _build_training_env(
         turnover_penalty_coef=turnover_penalty_coef,
         invalid_action_penalty=invalid_action_penalty,
         risk_pressure_reward_scale=risk_pressure_reward_scale,
+        preferred_holding_count_min=preferred_holding_count_min,
+        preferred_holding_count_max=preferred_holding_count_max,
+        holding_count_penalty_coef=holding_count_penalty_coef,
         target_position_buckets=target_position_buckets,
         state_standardization_mode=state_standardization_mode,
     )
@@ -5943,6 +6344,12 @@ def run_scheduled_trader_rl_training_job(
 
     turnover_penalty_coef_eff = max(0.0, _safe_float(meta.get("turnover_penalty_coef"), 0.0))
     invalid_action_penalty_eff = max(0.0, _safe_float(meta.get("invalid_action_penalty"), 0.0))
+    preferred_holding_count_min_eff, preferred_holding_count_max_eff = _normalize_preferred_holding_count_band(
+        seat_symbol_count=int(seat_symbol_count),
+        preferred_min=meta.get("preferred_holding_count_min"),
+        preferred_max=meta.get("preferred_holding_count_max"),
+    )
+    holding_count_penalty_coef_requested = max(0.0, _safe_float(meta.get("holding_count_penalty_coef"), 0.0))
     reward_shaping_guardrail_source = "unspecified"
     reward_shaping_guardrail_mode = ""
     for _mode_key in ("run_mode", "schedule_mode", "mode"):
@@ -5961,6 +6368,29 @@ def run_scheduled_trader_rl_training_job(
         0.0,
         _safe_float(meta.get("risk_pressure_reward_scale"), risk_pressure_reward_scale_default),
     )
+    if preferred_holding_count_min_eff is None and preferred_holding_count_max_eff is None:
+        holding_count_penalty_coef_eff = 0.0
+        meta["holding_count_penalty_status"] = "inactive_missing_preferred_band"
+    else:
+        holding_count_penalty_coef_eff = float(holding_count_penalty_coef_requested)
+        if reward_shaping_guardrail_mode_low == "formal":
+            formal_holding_cap = max(
+                0.0,
+                _safe_float(
+                    meta.get("formal_holding_count_penalty_coef_cap"),
+                    _FORMAL_HOLDING_COUNT_PENALTY_COEF_CAP,
+                ),
+            )
+            holding_count_penalty_coef_eff = float(
+                min(float(holding_count_penalty_coef_requested), float(formal_holding_cap))
+            )
+            meta["formal_holding_count_penalty_coef_cap"] = float(formal_holding_cap)
+            if holding_count_penalty_coef_requested > float(formal_holding_cap):
+                meta["holding_count_penalty_status"] = "clamped_to_formal_cap"
+            else:
+                meta["holding_count_penalty_status"] = "formal_within_cap"
+        else:
+            meta["holding_count_penalty_status"] = "non_formal_requested"
     reward_shaping_guardrail_status = "inactive"
     reward_shaping_guardrail_reason = "non_formal_mode"
     risk_pressure_reward_scale_eff = float(risk_pressure_reward_scale_requested)
@@ -6002,6 +6432,10 @@ def run_scheduled_trader_rl_training_job(
     meta["reward_mode"] = reward_mode_eff
     meta["turnover_penalty_coef"] = float(turnover_penalty_coef_eff)
     meta["invalid_action_penalty"] = float(invalid_action_penalty_eff)
+    meta["preferred_holding_count_min"] = preferred_holding_count_min_eff
+    meta["preferred_holding_count_max"] = preferred_holding_count_max_eff
+    meta["holding_count_penalty_coef"] = float(holding_count_penalty_coef_eff)
+    meta["holding_count_penalty_coef_requested"] = float(holding_count_penalty_coef_requested)
     meta["risk_pressure_reward_scale"] = float(risk_pressure_reward_scale_eff)
     meta["risk_pressure_reward_scale_requested"] = float(risk_pressure_reward_scale_requested)
     meta["risk_pressure_reward_scale_effective"] = float(risk_pressure_reward_scale_eff)
@@ -6017,8 +6451,11 @@ def run_scheduled_trader_rl_training_job(
     meta["reward_params_effective"] = {
         "turnover_penalty_coef": float(turnover_penalty_coef_eff),
         "invalid_action_penalty": float(invalid_action_penalty_eff),
+        "preferred_holding_count_min": preferred_holding_count_min_eff,
+        "preferred_holding_count_max": preferred_holding_count_max_eff,
+        "holding_count_penalty_coef": float(holding_count_penalty_coef_eff),
         "risk_pressure_reward_scale": float(risk_pressure_reward_scale_eff),
-        "fee_reward_model": "rate_only_min0" if _reward_mode_uses_rate_only_fee_reward(reward_mode_eff) else "disabled",
+        "fee_reward_model": "broker_min5_v1" if _reward_mode_uses_rate_only_fee_reward(reward_mode_eff) else "disabled",
         "seat_target_position_buckets": [float(x) for x in seat_target_position_buckets_eff],
     }
     meta["state_standardization_mode_effective"] = str(state_std_eff)
@@ -6768,19 +7205,16 @@ def run_scheduled_trader_rl_training_job(
             fine_map = dict(broad_map)
             fine_stats = dict(broad_stats)
     else:
-        _holdout_ratio = 0.2
-        _n_holdout = max(1, int(len(broad_symbols) * _holdout_ratio))
-        _rng_holdout = np.random.default_rng(int(seed) + 42)
-        _holdout_indices = set(_rng_holdout.choice(len(broad_symbols), size=_n_holdout, replace=False))
-        holdout_symbols = [s for i, s in enumerate(broad_symbols) if i in _holdout_indices]
-        holdout_map = {s: broad_map[s] for s in holdout_symbols if s in broad_map}
-        broad_train_symbols = [s for i, s in enumerate(broad_symbols) if i not in _holdout_indices]
-        broad_train_map = {s: broad_map[s] for s in broad_train_symbols if s in broad_map}
-        if not broad_train_map:
-            broad_train_map = dict(broad_map)
-            holdout_map = dict(broad_map)
-            holdout_symbols = list(broad_symbols)
-            broad_train_symbols = list(broad_symbols)
+        split_result = _split_broad_symbols_for_training(
+            broad_symbols=list(broad_symbols),
+            broad_map=dict(broad_map),
+            seed=int(seed),
+            holdout_ratio=_BROAD_HOLDOUT_RATIO,
+        )
+        holdout_symbols = list(split_result.get("holdout_symbols") or [])
+        holdout_map = dict(split_result.get("holdout_map") or {})
+        broad_train_symbols = list(split_result.get("broad_train_symbols") or [])
+        broad_train_map = dict(split_result.get("broad_train_map") or {})
 
         if candidate_symbols_full:
             fine_load_started = time.perf_counter()
@@ -6984,6 +7418,8 @@ def run_scheduled_trader_rl_training_job(
         "selection_reuse_run_id": selection_reuse_run_id or None,
         "selection_reuse_artifact_path": (str(selection_reuse_effective_path.as_posix()) if selection_reuse_effective_path is not None else None),
         "fine_selection_policy": dict(fine_selection_policy),
+        "holdout_ratio": float(_BROAD_HOLDOUT_RATIO),
+        "holdout_strategy": _BROAD_HOLDOUT_STRATEGY,
         "broad_symbols": list(broad_symbols),
         "broad_train_symbols": list(broad_train_symbols),
         "holdout_symbols": list(holdout_symbols),
@@ -7014,6 +7450,8 @@ def run_scheduled_trader_rl_training_job(
         "broad_symbol_count": int(len(broad_symbols)),
         "broad_train_count": int(len(broad_train_map)),
         "holdout_count": int(len(holdout_map)),
+        "holdout_ratio": float(_BROAD_HOLDOUT_RATIO),
+        "holdout_strategy": _BROAD_HOLDOUT_STRATEGY,
         "fine_symbol_count": int(len(fine_symbols)),
         "broad_symbols_hash": _hash_symbols(broad_symbols),
         "fine_symbols_hash": _hash_symbols(fine_symbols),
@@ -7421,6 +7859,9 @@ def run_scheduled_trader_rl_training_job(
             turnover_penalty_coef=float(turnover_penalty_coef_eff),
             invalid_action_penalty=float(invalid_action_penalty_eff),
             risk_pressure_reward_scale=float(risk_pressure_reward_scale_eff),
+            preferred_holding_count_min=preferred_holding_count_min_eff,
+            preferred_holding_count_max=preferred_holding_count_max_eff,
+            holding_count_penalty_coef=float(holding_count_penalty_coef_eff),
             target_position_buckets=list(seat_target_position_buckets_eff),
             state_standardization_mode=state_std_eff,
         )
@@ -7679,6 +8120,9 @@ def run_scheduled_trader_rl_training_job(
             turnover_penalty_coef=float(turnover_penalty_coef_eff),
             invalid_action_penalty=float(invalid_action_penalty_eff),
             risk_pressure_reward_scale=float(risk_pressure_reward_scale_eff),
+            preferred_holding_count_min=preferred_holding_count_min_eff,
+            preferred_holding_count_max=preferred_holding_count_max_eff,
+            holding_count_penalty_coef=float(holding_count_penalty_coef_eff),
             target_position_buckets=list(seat_target_position_buckets_eff),
             state_standardization_mode=state_std_eff,
         )
@@ -7801,6 +8245,9 @@ def run_scheduled_trader_rl_training_job(
                 turnover_penalty_coef=float(turnover_penalty_coef_eff),
                 invalid_action_penalty=float(invalid_action_penalty_eff),
                 risk_pressure_reward_scale=float(risk_pressure_reward_scale_eff),
+                preferred_holding_count_min=preferred_holding_count_min_eff,
+                preferred_holding_count_max=preferred_holding_count_max_eff,
+                holding_count_penalty_coef=float(holding_count_penalty_coef_eff),
                 target_position_buckets=list(seat_target_position_buckets_eff),
                 state_standardization_mode=state_std_eff,
             )
@@ -7872,6 +8319,7 @@ def run_scheduled_trader_rl_training_job(
             #   用于回答“如果按 A 股较真实费率扣费，会不会把收益吃没”。
             # - 仅诊断落盘，不影响训练/评估语义。
             _fee_assumptions_rate_only = build_a_share_rate_only_fee_assumptions()
+            _fee_assumptions_reward = build_a_share_reward_fee_assumptions()
             fee_diag: dict[str, Any] = {
                 # Training/eval env cost semantics snapshot (facts-only).
                 # Keep these fields close to fee diagnostics so later adding slippage/order lifecycle
@@ -7892,12 +8340,13 @@ def run_scheduled_trader_rl_training_job(
                 "assumptions": {
                     # NOTE: env 允许 fractional shares；真实市场成交最小单位/最低佣金可能导致更高费用。
                     # 为避免 min_commission 对小额/分数股交易夸大，我们同时给出“min_commission=0”与“默认 min_commission”两套估算。
-                    "commission": float(_fee_assumptions_rate_only["commission"]),
+                    "commission": float(_fee_assumptions_reward["commission"]),
                     "stamp_duty_rate": float(_fee_assumptions_rate_only["stamp_duty_rate"]),
                     "transfer_fee_rate": float(_fee_assumptions_rate_only["transfer_fee_rate"]),
                     "min_commission_rate_only": float(_fee_assumptions_rate_only["min_commission"]),
-                    "min_commission_default": 5.0,
-                    "notes": "facts-only estimate; RL env uses fractional shares; treat this as a diagnostic upper/lower bound",
+                    "min_commission_default": float(_fee_assumptions_reward["min_commission"]),
+                    "reward_fee_model": str(_fee_assumptions_reward["model_name"]),
+                    "notes": "facts-only estimate; RL env reward uses broker-like min commission; slippage still disabled",
                 },
                 "executed": {
                     "count_buy": 0,

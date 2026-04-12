@@ -680,6 +680,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `behavior_quality_watch`：当前只是只读提醒，不得反向改正式 gate
     - 强约束：
       - 兼容 latest `runtime_data/profit_path_diagnostics_last.json` 只作为旧入口保留；正式 UI / 工具优先按场景 latest 读取
+      - 当 `scene_type=production_aligned_replay` 时，必须优先读取 replay 结果中的 `effective_plan_root/<window_end>/trading_plan_default.json` 与对应 per-trader plans；不得静默退回 `reports/trader_plans/<window_end>/*`
       - `equal_weight_committee` 若没有研究对照器，只能显式写 `missing_research_comparator`
       - 若没有真实执行事实，`execution_gap` 只能显式写 `missing_execution_fact`
       - 不得新造近义字段替代 `trader_intended_target_position / final_target_position / desired_delta_position / scheduled_target_today`
@@ -1361,6 +1362,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
           - 同一 observation 同时看到固定 `seat_symbol_count` 个候选槽位；
           - 每个槽位沿用同一套 D1 observation 特征块；
           - 每个槽位当前还允许补最小持仓风险上下文：`slot_sellable_position_ratio / slot_locked_position_ratio / slot_unrealized_pnl_ratio / slot_stop_loss_flag / slot_take_profit_flag / slot_stop_loss_progress_ratio / slot_take_profit_progress_ratio`。其中 `*_progress_ratio` 用于表达“离止损/止盈阈值还有多远”的连续进度，只做 observation，不得直接改订单语义。人话：让模型直接看见“这一票现在能卖多少、锁了多少、浮盈浮亏多少、是否已经触到止损/止盈压力、离压力线还差多远”，而不是只看席位总摘要。
+          - 自 `2026-04-12` 起，`broad` 训练池里的 `20% holdout` 正式语义固定为：`broad` 内部切出的稳定考试集，不是第二套股票池，也不是额外研究旁路。训练产物至少必须稳定留痕：`holdout_ratio / holdout_strategy / broad_train_count / holdout_count`。人话：以后看到 holdout，只能理解成“这轮 broad 训练里留出来做考试的小块样本”，不能再脑补成别的入口。
           - 动作空间当前为“每槽位一个目标仓位桶决策”，第一版固定为 `0% / 25% / 50% / 75% / 100%` 的单票上限仓位桶；
           - 环境必须按“当前仓位 vs 目标仓位桶”的差值自动落成 `buy / sell / hold`，允许同一步多票联动；
           - 买入仍受 `max_position_size / 现金预算` 约束；卖出已支持按目标仓位桶部分减仓或减到 0，并继续受 T+1 约束；
@@ -1388,6 +1390,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - 当同一步仍存在风险压力、且同时有新的买入请求时，环境可以计算 `buy_side_risk_controls.cash_reserve_ratio / buy_scale_cap_hint` 作为只读诊断与学习提示，但当前不得硬性替 RL 收缩买入；正式强制约束仍只保留 `T+1 / 现金不透支 / 单票上限 / 外层风险预算`。人话：先把“该保守一点”的线索告诉模型，不直接替它下决定。
           - 人话：第一版先让模型学“这篮子票怎么配”，不是继续把组合管理伪装成单票重复训练。
         - `seat_portfolio_v1` 当前还必须稳定留痕：`metadata.env_family / metadata.env_family_effective / metadata.seat_symbol_count / metadata.seat_symbol_count_effective`；对应 `observation_contract` 也必须反映 `env_family / seat_symbol_count / seat_summary`。当前 `seat_summary` 至少包含：`seat_cash_ratio / seat_total_position_ratio / seat_holding_count_ratio / seat_tradable_slot_ratio / seat_sellable_position_ratio / seat_locked_position_ratio / seat_top_position_ratio / seat_position_concentration_hhi / seat_stop_loss_pressure_ratio / seat_take_profit_pressure_ratio / seat_cash_reserve_hint_ratio / seat_cash_reserve_surplus_ratio / seat_cash_reserve_gap_ratio`。其中 `seat_cash_reserve_surplus_ratio / seat_cash_reserve_gap_ratio` 只表达“当前现金相对保守留现提示是偏多还是偏少”的连续状态，不得直接改订单语义。人话：以后任何一次赚钱结果变化，都必须先知道模型到底有没有多看到这些组合风险线索，尤其是“今天真能卖的仓位有多少、被 T+1 锁住的仓位有多少、仓位是不是过度集中、以及当前现金是留多了还是留少了”。
+        - 自 `2026-04-12` 起，`seat_portfolio_v1` 的持仓风格护栏正式收口为“训练弱引导 + 生产只读诊断”：训练可使用 `preferred_holding_count_min / preferred_holding_count_max / holding_count_penalty_coef` 做极轻 reward 提示；生产主链不得再据此新加第二层硬拦截或硬改单规则。人话：让 RL 自己学“更像真钱”的持仓数量节奏，但不要再让外层规则替模型下答案。
         - `seat_portfolio_v1` 当前还必须稳定留痕：`metadata.seat_target_position_buckets / metadata.seat_target_position_buckets_effective / metadata.seat_target_bucket_count_effective`；对应 `observation_contract` 也必须反映 `seat_target_position_buckets / seat_target_bucket_count`。人话：以后如果动作档位从 5 档变 7 档或 9 档，必须一眼看出来，不能把“动作空间变了”误读成“模型突然更会赚钱了”。
         - `D2-action` 的正式对外输出契约继续固定为：`trader_intended_target_position + urgency`。即使训练内部已从桶位升级到更接近连续动作表达，也不得新增 `continuous_target_position / add_fraction / reduce_fraction / target_delta_fraction` 等第二套对外输出名。人话：内部怎么学可以升级，但对外说话方式不能长出第二种语言，不然真钱主链和读板都会脑裂。
         - 当前训练 schedule 若显式传入 `algo_overrides`，正式允许的最小超参覆盖范围为：`gamma / ent_coef / learning_rate / gae_lambda / vf_coef / max_grad_norm / n_steps / batch_size`，以及 PPO 专属的 `clip_range`。对应生效结果必须继续留痕到 `metadata.algo_cfg_effective`；未生效或非法值不得静默改训练语义。人话：以后白天调 RL，不需要到代码里偷改默认值；但也不能一口气乱开几十个参数，当前只允许调这几项最值钱的。
@@ -1404,7 +1407,9 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
             - 市场阶段奖励、选股提示奖励、显式仓位建议奖励。
             - 直接把 `win_rate / sharpe / max_drawdown` 这类整段统计指标硬塞进单步奖励。
           - `市场阶段/行情环境` 的正式归属是 observation，不是 reward。人话：让模型看见现在是顺风还是逆风，但不要系统直接告诉它“顺风就该加仓”。
-          - 自 `2026-04-01` 起，`log_return_net_fee` 正式并入 baseline 默认口径：它在 `log_return` 基础上显式扣除逐步 `rate_only_min0` 费用（佣金 + 卖出印花税 + 沪市过户费，不含最低佣金），用于让训练更早感受到真实成本；旧 `log_return` 仅保留给历史兼容可选口径。
+          - 自 `2026-04-01` 起，`log_return_net_fee` 正式并入 baseline 默认口径；自 `2026-04-11` 起，它在 `log_return` 基础上显式扣除逐步 `broker_min5_v1` 费用（佣金万 `1.8` + 最低 `5` 元 + 卖出印花税 + 沪市过户费，不含滑点），用于让训练更早感受到更接近真实券商的成本；旧 `log_return` 仅保留给历史兼容可选口径。
+          - 当前正式 baseline 不允许暴露“可切换滑点开关”作为训练入口参数；`slippage_model` 在 contract 中继续固定为 `none`，如需研究滑点，只能先扩展契约并走 `reward_candidate/regression` 证据链。人话：正式训练先只对齐你已知的真实手续费，不允许谁顺手又多开一层滑点，把训练结果搞乱。
+          - 自 `2026-04-11` 起，baseline 训练条目的默认换手惩罚阶梯固定为：`stable=0.00050 / trend=0.00035 / opportunistic=0.00018 / explorer=0.00009`；`invalid_action_penalty` 继续统一固定 `0.001`。允许后续基于正式证据再调，但不得绕开 `config/training_schedule.json` 静默分叉第二套默认值。人话：正式训练谁更怕乱交易、谁能保留更多探索空间，都必须写在同一张表里，不能悄悄各跑各的。
           - 若未来新增 reward 候选，必须同步补 4 件事：`PROJECT_CONTRACTS.md` 长期边界、阶段实施文档状态、training runtime 留痕、Docker 正式回归验证；缺任一项都视为未正式接入。
           - 若某个训练条目显式标记为 `optimization_lane=reward_candidate`，真实执行时必须走 `tools/run_rl_training_from_schedule.py --mode regression`；禁止直接用 `smoke/formal` 把 reward 变更当普通训练跑掉。`dry-run` 只做计划预览，可例外。例外说明：当前已经正式纳入 baseline 的 `risk_pressure_reward_scale<=0.25` 不再按 reward_candidate 分流。人话：新的奖励点子还是要先过证据链，但这条“风险响应弱引导”已经是正式默认配置，不再拆第二训练口径。
           - 若某类 reward 候选已被明确判定为“设计边界不允许”或“现阶段不再优先”，必须继续写回当前 reward 登记表（当前为 `docs/architecture/RL_MAINLINE_GUIDE.md`），避免后面换人后重复踩坑。人话：不是聊过就算记住，必须落到可查表的位置。
@@ -1506,7 +1511,11 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - `new_pool`：下一轮继续独立采样训练候选池（人话：更像泛化验证）
         - `same_pool`：下一轮复用上一轮对应 `selection_symbols.json`（人话：更像固定教材下看续训机制本身）
       - 约束：第 1 轮固定视为 `new_pool`，从第 2 轮起才允许按配置进入 `same_pool`
+      - 当前正式推荐口径：`formal_repeat_runs>=2` 时，第 2 轮起优先使用 `formal_repeat_selection_mode=same_pool`
+      - 人话：这不是为了把训练结果做得更好看，而是为了把“股票池抽样波动”与“模型本身退步”拆开看
     - `tools/run_rl_training_from_schedule.py` 与 scheduler 的 RL 训练任务必须共用同一 repeat 语义，禁止一边多轮、一边单轮
+    - `tools/run_rl_training_from_schedule.py` 与 scheduler 的 RL 训练任务，在正式 batch 成功结束后都必须只触发 1 次 `training_post_eval`
+      - 允许写入批次级留痕：`cloud_review_training_post_eval.generated / status / review_scene`
     - `tools/run_rl_training_from_schedule.py` 若读取 `runtime_data/tmp/` 下的临时 schedule，必须显式传 `--allow-diagnostic-schedule`
       - 人话：临时诊断配置默认不允许直接冒充正式入口，避免 same_pool/new_pool 诊断口径误伤常规周训练
     - batch 产物 `runtime_data/tmp/rl_training_batch/<batch_id>.json` 的 `results_by_trader_type.{trader}` 必须继续保留旧 `result` 字段兼容，同时允许新增：
@@ -1518,6 +1527,10 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - `rl_training_repeats`
       - `rl_training_repeat_summary`
     - 人话：以后看到“这轮训练更好”，要能区分是单次运气，还是同一批多轮里重复出现的改进；这些字段只做训练充分性与治理证据，不得直接改变交易语义。
+  - RL 晋级比较口径补充（自 `2026-04-12` 起）
+    - `compare_score_weights.profitability` 对应的度量，优先读取 `profitability_after_fee`，缺失时才回退到 `profitability_mean`
+    - 批次/晋级留痕允许新增：`profitability_metric_used`
+    - 人话：正式晋级先看扣费后收益，更贴近真钱能不能留下来
   - 离线评估报告：`runtime_data/trading_plan_offline_eval_last.json`（+ history）。
     - A4 对照摘要（facts-only，便于 UI/复盘直接看到 off vs shadow/apply 的证据与切换指引）：
       - `inputs.team_arbitration_weight_policy_compare`
@@ -1698,6 +1711,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - 自 `2026-04-02` 起，4 个 trader 的 held 持仓后输出骨架也必须统一复用 `trader_runtime_base.py`：至少统一 `current_symbol_position / seat_state / current_position_ratio` 提取，以及 `held_keep / held_reduce / held_exit / held_add` 的核心字段模板；允许保留差异的只有各 trader 自己的触发条件、阈值和风格规则。人话：该统一的是“怎么表达持仓后的动作”，不该统一的是“什么时候决定减仓或加仓”。
       - 自 `2026-04-07` 起，第一阶段生产接管补充硬约束：当 `training_evidence.ready_for_learned_fields=true` 且当前 symbol 已有持仓时，`trader_intended_target_position` 允许在 `trader snapshot -> plan signal` 接线阶段优先决定 `held_add / held_reduce / held_exit` 的目标仓位；规则壳此时只保留 fail-closed / 无预算 / 无证据 兜底职责。人话：RL 先接管“已经持有的票要不要多拿一点、减一点、还是清掉”，不是继续只做说明文字。
       - 自 `2026-04-08` 起，第二阶段正式主链也已切换：在不改变 `trader -> team fusion -> final plan` 主链结构的前提下，`stable / trend / opportunistic / explorer` 的正式 trader 主脑默认切到各自 `RL incumbent basket serving`；切换点固定在 `trader snapshot` 层，不得绕过 `team_signals.py` 或 `order_builder.py` 另起第二条生产链。人话：现在换掉的是 trader 的脑子，不是团队融合和下单职责。
+      - `default` 在任何正式计划、回放计划、诊断计划里都只允许表示 `team/default plan`，不得被解释成独立 trader，更不得尝试解析 `missing_incumbent:default` 这类伪语义。人话：`default` 永远是团队融合结果，不是“默认也有一套 RL 模型”。
       - 当前正式主链硬约束：`trader -> team fusion -> final plan` 这条正式链上，不再保留 `shadow / learning_fields_only / mode switch` 这类 trader 主脑切换开关。模型缺失、签名不兼容、推理失败都只允许显式阻断，并稳定留痕 `decision_source=rl_error / fallback_blocked=true / fallback_reason=*`，不得再自动回退到规则 `generate_signals(...)`。人话：宁可明确失败，也不能假装正常继续按旧规则交易。
       - 当前 per-trader RL serving 输出契约写死：即使 trader 主脑切到 RL，进入 `team fusion / position sizing / order builder` 的 per-symbol signals 仍必须继续稳定提供 `target_position / signal_action / confidence / raw_strength / policy_entry_score / owner_trader / seat_id`；如有上游选股强度，还应继续透传 `selection_score_raw / effective_selection_score`。
       - 自 `2026-04-08` 起，正式主链还必须继续稳定透传：
@@ -1724,6 +1738,8 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - `policy_entry_score` 不得再简单等于 `confidence`；至少要结合 `confidence + effective_selection_score + urgency/目标缺口` 形成稳定组合分数，并显式写明 `policy_entry_score_source`。
       - 命名收口：当前对外新增字段优先统一用 `rl_*` 前缀；`training_manifest_path / artifact_id / signature_summary` 这组历史命名允许兼容保留，但不得再作为新增字段首选。人话：以后换成 RL 主脑，也不能把团队融合和仓位层喂成另一套字段口径，而且要能一眼看懂“模型本来想买多少、今天为什么没买、是不是被预算卡住、到底用的是哪版冠军模型”。
       - 当前 observation 投影硬约束：若正式候选股票数超过模型签名中的 `seat_symbol_count`，必须按确定性的 ranking / tie-break 规则投影进 observation slots；同一输入快照必须得到同一组 slots，禁止临时随手截断。人话：同样一批股票今天怎么喂给模型，必须每次都一样，不然回测和复盘都不可信。
+      - 自 `2026-04-12` 起，正式 serving 的 `seat_symbol_count` 来源也必须优先锁定为 `incumbent manifest/signature`；若只剩 `manifest.metadata` 或默认值兜底，必须在 diagnostics 显式留痕 `seat_symbol_count_source`，方便排查是否有人试图引入第二套生产 seat 配置。人话：正式生产该看几只票，必须跟冠军模型签名保持同一把尺子。
+      - 自 `2026-04-12` 起，observation 投影除了保留 `held_symbol_count / projected_symbol_count / seat_symbol_count` 外，还必须尽量留痕“持仓占坑损失”事实：`new_candidate_slots_available / dropped_ranked_symbol_count / dropped_ranked_symbols_sample`，若有分数事实，还应继续追加 `dropped_ranked_score_sum / dropped_ranked_score_max`。这些字段只用于读板、回放、赚钱诊断与验收，不得直接改订单语义。人话：以后如果老仓把席位占满、导致高分新票上不了车，这件事必须看得见。
       - 自 `2026-04-02` 起，4 个 trader 的 held add 预算判读也必须优先复用 `trader_runtime_base.py`：统一读取实验开关、统一换算 `max_additional_ratio / max_affordable_target` 这类预算事实；允许保留差异的只有各 trader 自己决定“要不要触发加仓”和“目标仓位怎么设”。人话：该统一的是“还能不能加、最多能加到哪”，不该统一的是“谁该更激进、谁该更保守”。
       - 自 `2026-04-02` 起，4 个 trader 的 held add 目标仓位还必须继续遵守“意图与预算分离”契约：trader 侧只能先给出自己的 `desired_target`（想加到多少），最终 `capped_target / increment / min_increment_satisfied` 必须由 `trader_runtime_base.py` 统一换算；禁止每个 trader 再各自写一套“预算钳制 + 最小增量判断”。人话：风格可以不同，但“这笔钱到底够不够加、加这么一点值不值得下单”必须全队同一把尺子。
       - 自 `2026-04-02` 起，4 个 trader 的 held `reasoning` 也必须优先复用 `trader_runtime_base.py` 的统一模板：trader 侧只允许补自己的风格字段，基座必须统一追加 `sellable / locked / current_position_ratio / avg_cost` 这组公共持仓事实；若动作属于 held add，还必须统一追加 `approved_buying_power / deployable_cash`。禁止继续让 4 个 trader 各自手写不同顺序、不同缺项的 held 解释串。人话：以后回看“为什么减仓/清仓/继续拿/加仓”时，要能用同一把尺子比 4 个 trader，而不是每个 trader 都像在讲自己的方言。

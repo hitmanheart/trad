@@ -37,3 +37,24 @@ def test_all_regular_traders_keep_vector_env_disabled_by_default() -> None:
         assert str(node.get("vector_env_backend") or "") == "dummy"
         assert int(node.get("vector_env_num_envs") or 0) == 1
         assert str(node.get("vector_env_mode") or "") == "disabled"
+
+
+def test_regular_trader_turnover_penalty_defaults_keep_fee_governance_ladder() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    expected_turnover_penalty = {
+        "stable": 0.0005,
+        "trend": 0.00035,
+        "opportunistic": 0.00018,
+        "explorer": 0.00009,
+    }
+    last_coef = None
+    for trader, expected in expected_turnover_penalty.items():
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+        actual = float(node.get("turnover_penalty_coef") or 0.0)
+        assert actual == expected, f"{trader} turnover_penalty_coef drifted: {actual} != {expected}"
+        assert float(node.get("invalid_action_penalty") or 0.0) == 0.001
+        if last_coef is not None:
+            assert actual < last_coef, f"fee governance ladder should stay descending by style risk: {trader}"
+        last_coef = actual

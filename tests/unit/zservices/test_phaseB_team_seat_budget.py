@@ -255,6 +255,63 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
     assert Path(out["artifacts"]["last_path"]).exists()
 
 
+def test_build_and_persist_team_seat_budget_snapshot_marks_legacy_unassigned_from_ledger_even_without_symbols(tmp_path: Path) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import (
+        TeamSeatBudgetPaths,
+        build_and_persist_team_seat_budget_snapshot,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    accounting_dir = runtime_dir / "accounting"
+    accounting_dir.mkdir(parents=True, exist_ok=True)
+    seat_ledger_path = accounting_dir / "seat_ledger_last.json"
+    seat_ledger_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "as_of_date": "2026-04-10",
+                "status": "ok",
+                "seats": {
+                    "legacy_unassigned": {
+                        "cash": 91686.33,
+                        "reserved_cash": 0.0,
+                        "deployable_cash": 91686.33,
+                        "positions": {},
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    out = build_and_persist_team_seat_budget_snapshot(
+        as_of_date="2026-04-10",
+        trader_types=["stable"],
+        signals_list=[],
+        account_config={
+            "source": "ssot(runtime_data/accounting)",
+            "total_value": 100000.0,
+            "available_cash": 91686.33,
+            "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+            "seat_ownership_summary": {
+                "legacy_unassigned_symbols": [],
+            },
+        },
+        cfg=SimpleNamespace(
+            target_gross_exposure=1.0,
+            exposure_cap=0.9,
+            max_position_size=0.1,
+            max_orders_per_trader=3,
+        ),
+        paths=TeamSeatBudgetPaths(base_dir=runtime_dir),
+    )
+
+    change_summary = out.get("change_reason_summary") or {}
+    assert change_summary.get("legacy_unassigned_present") is True
+
+
 def test_default_plan_diagnostics_include_team_account_exposure_and_budget(tmp_path: Path, monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm

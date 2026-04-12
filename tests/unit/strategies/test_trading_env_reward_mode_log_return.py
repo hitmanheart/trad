@@ -116,10 +116,10 @@ def test_log_return_net_fee_reward_subtracts_rate_only_fee() -> None:
     _obs2, reward, _done, _trunc, info2 = env.step(1)
 
     assert bool((info2.get("trade") or {}).get("executed")) is True
-    assert str(info2.get("fee_reward_model") or "") == "rate_only_min0"
-    assert abs(float(info2.get("estimated_fee_value") or 0.0) - 2.4) < 1e-9
-    assert abs(float(info2.get("estimated_fee_ratio") or 0.0) - (2.4 / 100000.0)) < 1e-12
-    assert abs(float(reward) - (-(2.4 / 100000.0))) < 1e-12
+    assert str(info2.get("fee_reward_model") or "") == "broker_min5_v1"
+    assert abs(float(info2.get("estimated_fee_value") or 0.0) - 5.0) < 1e-9
+    assert abs(float(info2.get("estimated_fee_ratio") or 0.0) - (5.0 / 100000.0)) < 1e-12
+    assert abs(float(reward) - (-(5.0 / 100000.0))) < 1e-12
 
 
 def test_log_return_reward_is_zero_when_portfolio_value_unchanged() -> None:

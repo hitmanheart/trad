@@ -146,6 +146,24 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
                 }
             ],
             "diagnostics": {
+                "per_trader": {
+                    "stable": {
+                        "rl_serving_summary": {
+                            "status": "ready",
+                            "projection": {
+                                "status": "ready",
+                                "held_symbol_count": 2,
+                                "projected_symbol_count": 2,
+                                "seat_symbol_count": 2,
+                                "new_candidate_slots_available": 0,
+                                "projection_loss_status": "seat_blocking_new_candidates",
+                                "dropped_ranked_symbol_count": 1,
+                                "dropped_ranked_symbols_sample": ["000777.SZ"],
+                                "dropped_ranked_score_sum": 0.82,
+                            },
+                        }
+                    }
+                },
                 "rebalance_scheduler": {
                     "per_symbol": {
                         "000001.SZ": {
@@ -179,7 +197,10 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
     assert payload["results"]["buy_path_dilution"]["by_trader"]["stable"]["symbol_count"] == 1
     assert payload["results"]["seat_capacity_pressure"]["rows"][0]["locked_symbol_count"] == 1
     assert payload["results"]["seat_capacity_pressure"]["rows"][0]["held_symbol_count"] == 2
+    assert payload["results"]["seat_capacity_pressure"]["rows"][0]["projection_loss_status"] == "seat_blocking_new_candidates"
+    assert payload["results"]["seat_capacity_pressure"]["rows"][0]["dropped_ranked_symbol_count"] == 1
     assert payload["results"]["seat_capacity_pressure"]["aggregate"]["total_projected_symbol_count"] == 1
+    assert payload["results"]["seat_capacity_pressure"]["aggregate"]["total_dropped_ranked_symbol_count"] == 1
     assert payload["results"]["behavior_quality_watch"]["recommendation_reason"] == "profitability_gate_failed"
     assert (input_root / "profit_path_diagnostics_last.json").exists()
     assert (
@@ -237,3 +258,270 @@ def test_generate_profit_path_diagnostics_retains_only_recent_five_histories(tmp
     )
 
     assert len(list(history_dir.glob("*.json"))) == 5
+
+
+def test_generate_profit_path_diagnostics_replay_scene_prefers_replay_plan_root_and_plan_fallbacks(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    input_root = tmp_path / "runtime_data"
+    replay_root = input_root / "production_aligned_replay_generated_plans" / "demo_fp"
+    window_end = "2026-04-03"
+
+    _write_json(
+        input_root / "production_aligned_replay_last.json",
+        {
+            "results": {
+                "selected_window_ends": [window_end],
+                "effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/demo_fp",
+                "offline_eval_replay": {
+                    "items": [
+                        {
+                            "artifacts": {
+                                "history": "runtime_data/production_aligned_replay_history/demo.json"
+                            }
+                        }
+                    ]
+                },
+            }
+        },
+    )
+    _write_json(
+        input_root / "production_aligned_replay_history" / "demo.json",
+        {
+            "as_of_date": window_end,
+            "window_end": window_end,
+            "results": {
+                "default__20": {
+                    "window_end": window_end,
+                    "window_start": "2026-03-09",
+                    "horizon": 20,
+                    "candidate": {"metrics": {"success": True, "total_return": 0.01}},
+                }
+            },
+            "inputs": {},
+        },
+    )
+    _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end, "recommendation": {"reason": "ok"}})
+    _write_json(
+        replay_root / window_end / "trading_plan_default.json",
+        {
+            "signals": [
+                {
+                    "symbol": "000001.SZ",
+                    "owner_trader": "stable",
+                    "target_position": 0.10,
+                    "trader_intended_target_position": 0.12,
+                    "raw_strength": 0.5,
+                    "urgency": 0.6,
+                }
+            ],
+            "trader_evidence": {
+                "seat_state_snapshot_summary_by_trader": {
+                    "stable": {
+                        "status": "active",
+                        "approved_buying_power": 5000.0,
+                        "deployable_cash": 4000.0,
+                        "constraints_applied": ["industry_crowding"],
+                        "positions_summary": {
+                            "symbol_count": 2,
+                            "sellable_symbol_count": 1,
+                            "locked_symbol_count": 1,
+                        },
+                    }
+                }
+            },
+            "diagnostics": {
+                "per_trader": {
+                    "stable": {
+                        "trader": {
+                            "seat_state_action_summary": {
+                                "action_counts": {"buy": 1, "hold": 1, "sell": 0},
+                                "seat_action_mode_counts": {"active_buy": 1},
+                                "seat_blocked_count": 0,
+                            }
+                        },
+                        "rl_serving_summary": {
+                            "status": "ready",
+                            "projection": {
+                                "status": "ready",
+                                "held_symbol_count": 2,
+                                "projected_symbol_count": 8,
+                                "seat_symbol_count": 8,
+                                "new_candidate_slots_available": 6,
+                                "projection_loss_status": "seat_blocking_new_candidates",
+                                "dropped_ranked_symbol_count": 2,
+                                "dropped_ranked_symbols_sample": ["000777.SZ"],
+                                "dropped_ranked_score_sum": 0.88,
+                            },
+                        },
+                    }
+                },
+                "team_seat_budget": {
+                    "seats": {
+                        "stable": {"status": "active"},
+                        "trend": {"status": "limited"},
+                        "opportunistic": {"status": "frozen"},
+                        "explorer": {"status": "active"},
+                    }
+                },
+            },
+        },
+    )
+
+    payload = generate_profit_path_diagnostics(
+        scene_type="production_aligned_replay",
+        input_root=input_root,
+        output_root=input_root,
+        write=False,
+    )
+
+    assert payload["status"] == "ok"
+    assert payload["summary"]["style_status"] == "ready"
+    assert payload["summary"]["seat_capacity_status"] == "ready"
+    assert payload["results"]["trader_style_authenticity"]["rows"][0]["trader_type"] == "stable"
+    assert payload["results"]["seat_capacity_pressure"]["rows"][0]["projection_loss_status"] == "seat_blocking_new_candidates"
+    assert payload["results"]["seat_capacity_pressure"]["aggregate"]["total_dropped_ranked_symbol_count"] == 2
+    assert payload["source_refs"]["trading_plan_default"].endswith(
+        "runtime_data/production_aligned_replay_generated_plans/demo_fp/2026-04-03/trading_plan_default.json"
+    )
+
+
+def test_generate_profit_path_diagnostics_replay_scene_keeps_projection_rows_without_seat_snapshot(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    input_root = tmp_path / "runtime_data"
+    replay_root = input_root / "production_aligned_replay_generated_plans" / "demo_projection_only"
+    window_end = "2026-04-03"
+
+    _write_json(
+        input_root / "production_aligned_replay_last.json",
+        {
+            "results": {
+                "selected_window_ends": [window_end],
+                "effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/demo_projection_only",
+                "offline_eval_replay": {
+                    "items": [
+                        {"artifacts": {"history": "runtime_data/production_aligned_replay_history/demo_projection_only.json"}}
+                    ]
+                },
+            }
+        },
+    )
+    _write_json(
+        input_root / "production_aligned_replay_history" / "demo_projection_only.json",
+        {"as_of_date": window_end, "window_end": window_end, "results": {}, "inputs": {}},
+    )
+    _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end})
+    _write_json(
+        replay_root / window_end / "trading_plan_default.json",
+        {
+            "signals": [],
+            "trader_evidence": {},
+            "diagnostics": {
+                "per_trader": {
+                    "stable": {
+                        "rl_serving_summary": {
+                            "status": "ready",
+                            "projection": {
+                                "status": "ready",
+                                "held_symbol_count": 1,
+                                "projected_symbol_count": 8,
+                                "new_candidate_slots_available": 7,
+                                "projection_loss_status": "seat_blocking_new_candidates",
+                                "dropped_ranked_symbol_count": 3,
+                                "dropped_ranked_symbols_sample": ["000777.SZ"],
+                                "dropped_ranked_score_sum": 1.23,
+                            },
+                        }
+                    }
+                },
+                "team_seat_budget": {
+                    "seats": {
+                        "stable": {"status": "active"},
+                        "trend": {"status": "active"},
+                    }
+                },
+            },
+        },
+    )
+
+    payload = generate_profit_path_diagnostics(
+        scene_type="production_aligned_replay",
+        input_root=input_root,
+        output_root=input_root,
+        write=False,
+    )
+
+    seat_pressure = payload["results"]["seat_capacity_pressure"]
+    assert seat_pressure["status"] == "ready"
+    assert seat_pressure["rows"][0]["status"] == "projection_only"
+    assert seat_pressure["rows"][0]["projection_loss_status"] == "seat_blocking_new_candidates"
+    assert seat_pressure["aggregate"]["total_dropped_ranked_symbol_count"] == 3
+
+
+def test_generate_profit_path_diagnostics_replay_scene_reads_nested_trader_rl_projection_from_per_trader_plan(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    input_root = tmp_path / "runtime_data"
+    replay_root = input_root / "production_aligned_replay_generated_plans" / "demo_nested_projection"
+    window_end = "2026-04-03"
+
+    _write_json(
+        input_root / "production_aligned_replay_last.json",
+        {
+            "results": {
+                "selected_window_ends": [window_end],
+                "effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/demo_nested_projection",
+                "offline_eval_replay": {
+                    "items": [
+                        {"artifacts": {"history": "runtime_data/production_aligned_replay_history/demo_nested_projection.json"}}
+                    ]
+                },
+            }
+        },
+    )
+    _write_json(
+        input_root / "production_aligned_replay_history" / "demo_nested_projection.json",
+        {"as_of_date": window_end, "window_end": window_end, "results": {}, "inputs": {}},
+    )
+    _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end})
+    _write_json(replay_root / window_end / "trading_plan_default.json", {"signals": [], "diagnostics": {}})
+    _write_json(
+        replay_root / window_end / "trading_plan_stable.json",
+        {
+            "signals": [],
+            "diagnostics": {
+                "trader": {
+                    "rl_serving_summary": {
+                        "status": "ready",
+                        "projection": {
+                            "status": "ready",
+                            "held_symbol_count": 2,
+                            "projected_symbol_count": 8,
+                            "new_candidate_slots_available": 6,
+                            "projection_loss_status": "seat_blocking_new_candidates",
+                            "dropped_ranked_symbol_count": 4,
+                            "dropped_ranked_symbols_sample": ["000001.SZ"],
+                            "dropped_ranked_score_sum": 2.34,
+                        },
+                    }
+                }
+            },
+        },
+    )
+
+    payload = generate_profit_path_diagnostics(
+        scene_type="production_aligned_replay",
+        input_root=input_root,
+        output_root=input_root,
+        write=False,
+    )
+
+    seat_pressure = payload["results"]["seat_capacity_pressure"]
+    stable_row = next(row for row in seat_pressure["rows"] if row["trader_type"] == "stable")
+    assert seat_pressure["status"] == "ready"
+    assert stable_row["projection_loss_status"] == "seat_blocking_new_candidates"
+    assert stable_row["dropped_ranked_symbol_count"] == 4

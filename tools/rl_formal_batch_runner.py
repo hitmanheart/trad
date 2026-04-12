@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -104,6 +105,38 @@ def _emit_progress_event(
         return
 
 
+def _communicate_parallel_process(
+    *,
+    trader: str,
+    command: list[str],
+    proc: subprocess.Popen[str],
+    started_at: float,
+    result_sink: dict[str, dict[str, Any]],
+    sink_lock: threading.Lock,
+) -> None:
+    try:
+        stdout, stderr = proc.communicate()
+        payload = {
+            "trader": str(trader),
+            "command": list(command),
+            "returncode": int(proc.returncode),
+            "stdout": str(stdout or ""),
+            "stderr": str(stderr or ""),
+            "wall_seconds": round(time.monotonic() - float(started_at), 3),
+        }
+    except Exception as exc:
+        payload = {
+            "trader": str(trader),
+            "command": list(command),
+            "returncode": int(getattr(proc, "returncode", -1) or -1),
+            "stdout": "",
+            "stderr": f"parallel_child_communicate_failed:{exc}",
+            "wall_seconds": round(time.monotonic() - float(started_at), 3),
+        }
+    with sink_lock:
+        result_sink[str(trader)] = payload
+
+
 def run_trader_batches(
     *,
     traders: list[str],
@@ -138,6 +171,8 @@ def run_trader_batches(
             },
         )
         running: list[dict[str, Any]] = []
+        parallel_results: dict[str, dict[str, Any]] = {}
+        parallel_results_lock = threading.Lock()
         for trader in wave_traders:
             command = _replace_trader_types_arg(base_command=base_command, trader=trader)
             if normalized_parallel <= 1:
@@ -168,28 +203,35 @@ def run_trader_batches(
                 running = []
             else:
                 proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                worker = threading.Thread(
+                    target=_communicate_parallel_process,
+                    kwargs={
+                        "trader": str(trader),
+                        "command": list(command),
+                        "proc": proc,
+                        "started_at": time.monotonic(),
+                        "result_sink": parallel_results,
+                        "sink_lock": parallel_results_lock,
+                    },
+                    daemon=True,
+                )
                 running.append(
                     {
                         "trader": str(trader),
                         "command": list(command),
                         "proc": proc,
-                        "started_at": time.monotonic(),
+                        "worker": worker,
                     }
                 )
+                worker.start()
 
         if normalized_parallel > 1:
             for node in running:
-                proc = node["proc"]
-                stdout, stderr = proc.communicate()
-                results_by_trader[str(node["trader"])] = {
-                    "trader": str(node["trader"]),
-                    "command": list(node["command"]),
-                    "returncode": int(proc.returncode),
-                    "stdout": str(stdout or ""),
-                    "stderr": str(stderr or ""),
-                    "wall_seconds": round(time.monotonic() - float(node["started_at"]), 3),
-                    "wave_index": int(wave_index),
-                }
+                worker = node["worker"]
+                worker.join()
+                child_result = dict(parallel_results.get(str(node["trader"])) or {})
+                child_result["wave_index"] = int(wave_index)
+                results_by_trader[str(node["trader"])] = child_result
                 _emit_progress_event(
                     progress_callback=progress_callback,
                     payload={
@@ -199,8 +241,8 @@ def run_trader_batches(
                         "wave_traders": list(wave_traders),
                         "completed_traders": sorted(results_by_trader.keys()),
                         "remaining_traders": [str(x) for x in traders if str(x) not in results_by_trader],
-                        "returncode": int(proc.returncode),
-                        "wall_seconds": round(time.monotonic() - float(node["started_at"]), 3),
+                        "returncode": int(child_result.get("returncode") or 0),
+                        "wall_seconds": float(child_result.get("wall_seconds") or 0.0),
                         "effective_max_parallel_traders": int(normalized_parallel),
                     },
                 )

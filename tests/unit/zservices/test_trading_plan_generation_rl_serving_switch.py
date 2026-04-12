@@ -7,6 +7,9 @@
 from __future__ import annotations
 
 import importlib
+import json
+from pathlib import Path
+
 import pandas as pd
 
 
@@ -216,3 +219,67 @@ def test_trader_rl_serving_success_surfaces_top_level_diagnostics(monkeypatch) -
     assert str(diag.get("rl_manifest_path") or "") == "runtime_data/training_runs/rl_demo_001/manifest.json"
     assert str(diag.get("rl_artifact_id") or "") == "artifact-demo-001"
     assert str(((diag.get("rl_serving_summary") or {}).get("decision_source")) or "") == "trader_rl_incumbent_serving"
+
+
+def test_generate_trading_plan_explicit_default_target_uses_team_semantics(tmp_path, monkeypatch) -> None:
+    import zservices.trading.trading_plan_generation_service as svc
+
+    monkeypatch.chdir(tmp_path)
+    snapshot_path = tmp_path / "snapshot.json"
+    snapshot_path.write_text(
+        json.dumps(
+            {
+                "candidate_generation_version_id": "cg_demo_v1",
+                "stock_selection_by_trader": {
+                    "stable": {"selected_symbols": ["AAA.SZ"], "scores": [0.9]},
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    class _FakeCoordinator:
+        def __init__(self, cfg):
+            self.cfg = cfg
+
+        def build_team_signals(self, *args, **kwargs):
+            return {}, {"reason": "team_demo_no_signals", "per_trader": {"stable": {"reason": "ok"}}}
+
+    monkeypatch.setattr(svc, "TeamDecisionCoordinator", _FakeCoordinator)
+    monkeypatch.setattr(
+        svc,
+        "_build_trader_signals_from_stock_selection_snapshot",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("显式 default 目标不应走 per-trader RL serving")
+        ),
+    )
+
+    out_dir = tmp_path / "plans"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cfg = svc.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=False,
+        enable_local_market_data_preflight=False,
+    )
+
+    svc.generate_trading_plan_for_date(
+        as_of_date="2026-04-03",
+        trader_types=["default"],
+        account_config=None,
+        output_dir=str(out_dir),
+        plan_inputs={
+            "default": {
+                "candidate_pool": {
+                    "stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}
+                }
+            }
+        },
+        config=cfg,
+        prefer_governed_output=False,
+    )
+
+    payload = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
+    assert payload["trading_plan"]["status"] == "no_signals"
+    assert "team_demo_no_signals" in str(payload["trading_plan"]["reason"])
+    assert "missing_incumbent:default" not in json.dumps(payload, ensure_ascii=False)

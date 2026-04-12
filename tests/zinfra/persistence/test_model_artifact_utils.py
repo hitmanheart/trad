@@ -212,3 +212,94 @@ def test_find_best_incumbent_model_filters_signature_and_evidence() -> None:
     result = find_best_incumbent_model(store, "stable", required_signature=good_sig)
     assert isinstance(result, dict)
     assert result.get("artifact_id") == "good_one"
+
+
+def test_find_best_incumbent_model_prefers_profitability_after_fee_when_available(tmp_path) -> None:
+    store = MagicMock()
+    sig = {
+        "trader_type": "stable",
+        "observation_schema_version": "d1_observation_v1",
+        "feature_set_id": "fs1",
+        "env_family": "seat_portfolio_v1",
+        "seat_symbol_count": 8,
+        "action_space_family": "continuous_target_position",
+        "action_space_version": "v1",
+        "policy_arch": "MlpPolicy",
+    }
+
+    manifest_fee_better = tmp_path / "m_fee_better.json"
+    manifest_fee_better.write_text(
+        json.dumps(
+            {
+                "metrics": {
+                    "eval": {
+                        "profitability_mean": 0.04,
+                        "profitability_after_fee_estimate": {
+                            "realistic_with_min_commission": 0.03,
+                        },
+                        "risk_adjusted_return_mean": 0.0,
+                        "max_drawdown_mean": -0.1,
+                        "win_rate_mean": 0.5,
+                        "cost_diagnostics": {
+                            "estimated_fees_ratio_of_notional": {
+                                "realistic_with_min_commission": 0.002
+                            }
+                        },
+                    }
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    manifest_fee_worse = tmp_path / "m_fee_worse.json"
+    manifest_fee_worse.write_text(
+        json.dumps(
+            {
+                "metrics": {
+                    "eval": {
+                        "profitability_mean": 0.08,
+                        "profitability_after_fee_estimate": {
+                            "realistic_with_min_commission": 0.01,
+                        },
+                        "risk_adjusted_return_mean": 0.0,
+                        "max_drawdown_mean": -0.1,
+                        "win_rate_mean": 0.5,
+                        "cost_diagnostics": {
+                            "estimated_fees_ratio_of_notional": {
+                                "realistic_with_min_commission": 0.002
+                            }
+                        },
+                    }
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    store.list_models.return_value = [
+        _make_model_entry(
+            "fee_mean_better_but_net_worse",
+            "stable",
+            "2026-04-01",
+            passed=True,
+            evidence_passed=True,
+            signature=sig,
+            manifest_path=str(manifest_fee_worse),
+        ),
+        _make_model_entry(
+            "fee_net_better",
+            "stable",
+            "2026-03-31",
+            passed=True,
+            evidence_passed=True,
+            signature=sig,
+            manifest_path=str(manifest_fee_better),
+        ),
+    ]
+
+    result = find_best_incumbent_model(store, "stable", required_signature=sig)
+
+    assert isinstance(result, dict)
+    assert result.get("artifact_id") == "fee_net_better"

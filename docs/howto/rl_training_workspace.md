@@ -92,3 +92,58 @@
 - 第 5 看：云端训练后复盘
   - 它只作为补充解释，不替代本地正式证据。
 
+## 5）2026-04-12 起新增的正式验收观察点
+
+- 我们想做什么（目标）
+  - 把这次 RL 训练主链的 4 个关键修订，变成新人和 AI 都能直接照着检查的固定读板顺序。
+
+- 为什么要做（贴近炒股赚钱）
+  - 如果大家只看到“这轮没晋级”或“今天没下单”，却不知道是股票池抽样抖动、费后收益不够、风控硬阻断，还是训练后复盘没补出来，就会反复修错地方，浪费训练量和开发时间。
+
+- 做完如何判断有没有用（验收）
+  - 只看 4 件事：
+    - formal repeat 第 2 轮是不是已经按 `same_pool` 跑；
+    - 晋级比较是不是优先按费后收益；
+    - 手工正式训练结束后是不是自动补了 `training_post_eval`；
+    - 无订单时是不是能区分“模型没信号”和“风控/资金视图先卡住了”。
+
+- 观察点 1：formal repeat 口径
+  - 看 `config/training_schedule.json`
+    - 当前正式口径：4 个 trader 都应配置 `formal_repeat_selection_mode = same_pool`
+  - 看 `runtime_data/tmp/rl_training_batch_last.json`
+    - 当前正式口径：`repeat_results[0].repeat_selection_mode = new_pool`
+    - 当前正式口径：`repeat_results[1].repeat_selection_mode = same_pool`
+  - 人话：第 1 轮看泛化，第 2 轮拆模型真进步还是抽样抖动。
+
+- 观察点 2：晋级比较是否优先看费后收益
+  - 看 `runtime_data/tmp/rl_training_batch_last.json`
+    - 当前允许留痕：`promotion_decision.challenger_profitability_metric_used`
+    - 当前允许留痕：`promotion_decision.incumbent_profitability_metric_used`
+  - 正式期望值
+    - 优先应看到：`profitability_after_fee`
+    - 只有缺失时才允许回退：`profitability_mean`
+  - 人话：训练学的是扣费后还能不能赚钱，晋级就该优先按扣费后收益看。
+
+- 观察点 3：训练后复盘闭环
+  - 看 `runtime_data/tmp/rl_training_batch_last.json`
+    - 当前允许新增：`cloud_review_training_post_eval.generated / status / review_scene`
+  - 看正式云端结果
+    - `runtime_data/review/cloud_review_scene_last/training_post_eval.json`
+  - 人话：以后手工正式长训跑完，也必须能自动接上训练后复盘，不再少一截云端反馈。
+
+- 观察点 4：无订单根因拆分
+  - 看 `runtime_data/review/review_case_pack_last.json`
+    - 若 `orders_count=0` 且确有风控硬阻断证据，当前期望 code：`risk_hard_limits_blocked_no_order`
+    - 只有没有这类证据时，才应继续看到：`low_conviction_or_no_valid_order`
+  - 看计划证据
+    - `reports/trader_plans/<as_of_date>/trading_plan_default.json`
+    - 重点看：`diagnostics.risk_hard_limits`、`trader_evidence.team_seat_budget_feedback_by_trader`
+  - 人话：别再把“正确的风控停手”误说成“模型没用”。
+
+- 观察点 5：seat 现金视图兜底只在缺位时生效
+  - 看 `reports/trader_plans/<as_of_date>/trading_plan_default.json`
+    - 重点看：`trader_evidence.seat_state_snapshot_summary_by_trader.<seat>.evidence_source_summary.deployable_cash_source`
+  - 当前只允许在 named seat 缺失 ledger 行时，回退到：
+    - `team_seat_budget.deployable_cash_limit_value`
+  - 不允许覆盖已有 named seat 的真实 `deployable_cash=0`
+  - 人话：这次是补“视图缺位”兜底，不是绕开真实没钱或真实风控。

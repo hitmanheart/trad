@@ -85,6 +85,14 @@ def _project_active_symbols(
     seat_symbol_count: int,
 ) -> tuple[list[str], dict[str, Any]]:
     held = [str(sym) for sym in held_symbols if str(sym) in available_symbols]
+    ranked_available: list[str] = []
+    seen_ranked: set[str] = set()
+    for sym in ranked_symbols:
+        sym0 = str(sym)
+        if sym0 in seen_ranked or sym0 not in available_symbols or sym0 in held:
+            continue
+        seen_ranked.add(sym0)
+        ranked_available.append(sym0)
     if len(held) > int(seat_symbol_count):
         return [], {
             "status": "error",
@@ -92,21 +100,36 @@ def _project_active_symbols(
             "held_symbol_count": int(len(held)),
             "seat_symbol_count": int(seat_symbol_count),
             "held_symbols": list(held),
+            "ranked_symbol_count": int(len(ranked_available)),
+            "new_candidate_slots_available": 0,
+            "dropped_ranked_symbol_count": int(len(ranked_available)),
+            "dropped_ranked_symbols_sample": list(ranked_available[:5]),
+            "projection_loss_status": "held_symbols_exceed_seat_capacity",
         }
     projected: list[str] = list(dict.fromkeys(held))
+    selected_ranked: list[str] = []
     for sym in ranked_symbols:
         sym0 = str(sym)
         if sym0 not in available_symbols or sym0 in projected:
             continue
         projected.append(sym0)
+        selected_ranked.append(sym0)
         if len(projected) >= int(seat_symbol_count):
             break
+    dropped_ranked = [sym for sym in ranked_available if sym not in set(selected_ranked)]
     return projected[: int(seat_symbol_count)], {
         "status": "ready",
         "held_symbol_count": int(len(held)),
         "projected_symbol_count": int(min(len(projected), int(seat_symbol_count))),
         "seat_symbol_count": int(seat_symbol_count),
         "held_symbols": list(held),
+        "ranked_symbol_count": int(len(ranked_available)),
+        "new_candidate_slots_available": int(max(0, int(seat_symbol_count) - len(held))),
+        "selected_ranked_symbol_count": int(len(selected_ranked)),
+        "dropped_ranked_symbol_count": int(len(dropped_ranked)),
+        "dropped_ranked_symbols": list(dropped_ranked),
+        "dropped_ranked_symbols_sample": list(dropped_ranked[:5]),
+        "projection_loss_status": "seat_blocking_new_candidates" if dropped_ranked else "no_ranked_projection_loss",
     }
 
 

@@ -263,6 +263,14 @@ def build_team_seat_budget_snapshot(
     seat_summary = account_config.get("seat_ownership_summary") if isinstance(account_config, dict) and isinstance(account_config.get("seat_ownership_summary"), dict) else {}
     if isinstance(seat_summary, dict):
         legacy_unassigned_symbols = [str(x) for x in (seat_summary.get("legacy_unassigned_symbols") or []) if str(x)]
+    legacy_unassigned_ledger_present = bool(
+        isinstance(ledger_seats.get(LEGACY_UNASSIGNED_SEAT), dict)
+        and (
+            _to_float((ledger_seats.get(LEGACY_UNASSIGNED_SEAT) or {}).get("cash"), 0.0) > 0.0
+            or _to_float((ledger_seats.get(LEGACY_UNASSIGNED_SEAT) or {}).get("deployable_cash"), 0.0) > 0.0
+            or bool(((ledger_seats.get(LEGACY_UNASSIGNED_SEAT) or {}).get("positions") or {}))
+        )
+    )
 
     performance_evidence, offline_eval_report_path = _load_offline_eval_performance_evidence(
         trader_types=list(seat_ids),
@@ -367,7 +375,7 @@ def build_team_seat_budget_snapshot(
         "active_seat_count": int(len([1 for row in seats_out.values() if isinstance(row, dict) and str(row.get("status") or "") == "active"])),
         "status_reason_counts": dict(status_reason_counts),
         "top_constraint_reasons": top_constraint_reasons,
-        "legacy_unassigned_present": bool(legacy_unassigned_symbols),
+        "legacy_unassigned_present": bool(legacy_unassigned_symbols) or bool(legacy_unassigned_ledger_present),
         "same_symbol_multi_seat_count": int(len(crowded_symbols)),
         "crowded_industry_symbol_count": int(len(crowded_industry_symbols)),
         "crowded_theme_symbol_count": int(len(crowded_theme_symbols)),
