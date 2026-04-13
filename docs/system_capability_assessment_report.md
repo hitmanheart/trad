@@ -1204,7 +1204,7 @@ class TraderType(Enum):
     STABLE = "stable"          # 稳健型交易员
     TREND = "trend"            # 趋势型交易员
     OPPORTUNISTIC = "opportunistic"  # 机会型交易员
-    EXPLORER = "explorer"      # 探索型交易员
+    EXPLORER = "explorer"      # 修复探索型交易员
 
 # 交易员特征矩阵
 TRADER_CHARACTERISTICS = {

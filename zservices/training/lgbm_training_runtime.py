@@ -334,6 +334,7 @@ def _resolve_lgbm_training_profile_id(
     sample_time_decay_weight_max: float,
     market_state_weight_enabled: bool,
     market_state_weight_profile: str,
+    feature_scope_signature: str = "",
 ) -> tuple[str, str]:
     explicit = str(explicit_profile_id or "").strip()
     if explicit:
@@ -349,6 +350,7 @@ def _resolve_lgbm_training_profile_id(
         and abs(float(sample_time_decay_weight_max) - float(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX)) <= 1e-9
         and bool(market_state_weight_enabled) == bool(STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED)
         and str(market_state_weight_profile or "") == str(STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE)
+        and not str(feature_scope_signature or "").strip()
     )
     if is_default:
         return STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID, "contract_default"
@@ -359,7 +361,84 @@ def _resolve_lgbm_training_profile_id(
         f"{float(sample_time_decay_weight_min):.2f}_{float(sample_time_decay_weight_max):.2f}__"
         f"msw{'on' if market_state_weight_enabled else 'off'}_{str(market_state_weight_profile or 'none')}"
     )
+    if str(feature_scope_signature or "").strip():
+        derived = f"{derived}__{str(feature_scope_signature).strip()}"
     return derived, "derived_from_params"
+
+
+def _normalize_feature_scope_items(values: list[str] | tuple[str, ...] | None) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in list(values or []):
+        item = str(raw or "").strip().lower()
+        if not item or item in seen:
+            continue
+        seen.add(item)
+        out.append(item)
+    return out
+
+
+def _build_feature_scope_signature(
+    *,
+    excluded_feature_groups: list[str],
+    excluded_features: list[str],
+) -> str:
+    tokens: list[str] = []
+    if excluded_feature_groups:
+        tokens.append(f"fgx_{'_'.join(excluded_feature_groups)}")
+    if excluded_features:
+        tokens.append(f"fx_{'_'.join(excluded_features)}")
+    return "__".join(tokens)
+
+
+def _resolve_feature_scope_for_lgbm_training(
+    *,
+    feature_cols: list[str],
+    feature_supply_registry: dict[str, dict[str, Any]],
+    excluded_feature_groups: list[str] | None,
+    excluded_features: list[str] | None,
+) -> dict[str, Any]:
+    normalized_groups = _normalize_feature_scope_items(excluded_feature_groups)
+    normalized_features = _normalize_feature_scope_items(excluded_features)
+    available_groups = {
+        str((spec or {}).get("source_provider") or "").strip().lower()
+        for spec in dict(feature_supply_registry or {}).values()
+        if str((spec or {}).get("source_provider") or "").strip()
+    }
+    registry_keys = {str(key or "").strip().lower() for key in dict(feature_supply_registry or {}).keys()}
+
+    unknown_groups = [name for name in normalized_groups if name not in available_groups]
+    if unknown_groups:
+        raise ValueError(f"unknown_feature_groups:{','.join(unknown_groups)}")
+    unknown_features = [name for name in normalized_features if name not in registry_keys]
+    if unknown_features:
+        raise ValueError(f"unknown_features:{','.join(unknown_features)}")
+
+    selected_feature_cols: list[str] = []
+    resolved_excluded_feature_names: list[str] = []
+    for col in list(feature_cols or []):
+        feature_name = str(col or "")
+        feature_key = feature_name.strip().lower()
+        spec = dict(feature_supply_registry or {}).get(feature_name) or {}
+        source_provider = str(spec.get("source_provider") or "").strip().lower()
+        if feature_key in normalized_features or source_provider in normalized_groups:
+            resolved_excluded_feature_names.append(feature_name)
+            continue
+        selected_feature_cols.append(feature_name)
+
+    if not selected_feature_cols:
+        raise ValueError("feature_scope_excludes_all_features")
+
+    return {
+        "feature_cols": list(selected_feature_cols),
+        "excluded_feature_groups": list(normalized_groups),
+        "excluded_features": list(normalized_features),
+        "resolved_excluded_feature_names": list(resolved_excluded_feature_names),
+        "feature_scope_signature": _build_feature_scope_signature(
+            excluded_feature_groups=list(normalized_groups),
+            excluded_features=list(normalized_features),
+        ),
+    }
 
 
 def _compute_ranker_future_return_diagnostics(
@@ -582,6 +661,9 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     market_state_weight_enabled: bool = STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED,
     market_state_weight_profile: str = STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE,
     training_profile_id: str | None = None,
+    excluded_feature_groups: list[str] | None = None,
+    excluded_features: list[str] | None = None,
+    new_feature_coverage_gate_mode: str = "strict",
 ) -> dict[str, Any]:
     """从 stock_daily/daily SSOT 重建历史截面，按 K7 切分训练 LGBMRanker（阶段一）。"""
     try:
@@ -752,6 +834,19 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         )
     except Exception as exc:
         return {"success": False, "error": f"invalid_train_window:{exc}", "models": []}
+    feature_supply_registry = get_stock_selection_feature_supply_registry(
+        feature_set_version=feature_set_version,
+    )
+    try:
+        feature_scope = _resolve_feature_scope_for_lgbm_training(
+            feature_cols=list(feature_cols),
+            feature_supply_registry=feature_supply_registry,
+            excluded_feature_groups=excluded_feature_groups,
+            excluded_features=excluded_features,
+        )
+    except Exception as exc:
+        return {"success": False, "error": f"invalid_feature_scope:{exc}", "models": []}
+    feature_cols = list(feature_scope.get("feature_cols") or [])
     resolved_training_profile_id, training_profile_source = _resolve_lgbm_training_profile_id(
         explicit_profile_id=training_profile_id,
         design_version=design_version,
@@ -764,6 +859,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         sample_time_decay_weight_max=float(sample_time_decay_weight_max),
         market_state_weight_enabled=bool(market_state_weight_enabled),
         market_state_weight_profile=str(market_state_weight_profile or ""),
+        feature_scope_signature=str(feature_scope.get("feature_scope_signature") or ""),
     )
     training_parameter_snapshot = {
         "training_profile_id": str(resolved_training_profile_id),
@@ -777,15 +873,17 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "sample_time_decay_weight_max": float(sample_time_decay_weight_max),
         "market_state_weight_enabled": bool(market_state_weight_enabled),
         "market_state_weight_profile": str(market_state_weight_profile or ""),
+        "new_feature_coverage_gate_mode": str(new_feature_coverage_gate_mode or "strict"),
+        "excluded_feature_groups": list(feature_scope.get("excluded_feature_groups") or []),
+        "excluded_features": list(feature_scope.get("excluded_features") or []),
+        "resolved_excluded_feature_names": list(feature_scope.get("resolved_excluded_feature_names") or []),
+        "feature_scope_signature": str(feature_scope.get("feature_scope_signature") or ""),
     }
 
     out_dir = model_dir / "stock_selection_lgbm_ranker"
     out_dir.mkdir(parents=True, exist_ok=True)
     total_traders = int(len(trader_types))
     total_started_at = time.time()
-    feature_supply_registry = get_stock_selection_feature_supply_registry(
-        feature_set_version=feature_set_version,
-    )
 
     trader_runtime_specs: dict[str, dict[str, Any]] = {}
     shared_requests: list[SharedTraderDatasetRequest] = []
@@ -1022,6 +1120,12 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         X_val = np.vstack(parts_X["val"]).astype(float, copy=False)
         y_val = np.concatenate(parts_y["val"]).astype(int, copy=False)
         g_val = list(group_sizes["val"])
+        effective_feature_cols = list(cfg.feature_cols)
+        effective_parts_X = {
+            "train": list(parts_X.get("train") or []),
+            "val": list(parts_X.get("val") or []),
+            "test": list(parts_X.get("test") or []),
+        }
         weights_by_split, dataset_weight_summary = _build_sample_weights_for_ranker(
             group_as_of_dates=group_as_of_dates,
             parts_X=parts_X,
@@ -1061,22 +1165,92 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         # Fail-fast on train split (the model is trained on train; train coverage is the hard requirement).
         if isinstance(data_quality, dict) and isinstance(data_quality.get("train"), dict):
             if not bool(data_quality["train"].get("passed", False)):
-                return (
-                    {
-                        "trader_type": tt,
-                        "success": False,
-                        "error": "data_quality_gate_failed:new_features_insufficient_coverage",
-                        "label_version": label_version,
-                        "label_family": label_family,
-                        "horizon_days": int(horizon_days),
-                        "train_group_count": int(len(g_train)),
-                        "val_group_count": int(len(g_val)),
-                        "test_group_count": int(len(group_sizes["test"])),
-                        "data_quality": dict(data_quality),
-                    },
-                    ds_stats if isinstance(ds_stats, dict) else None,
-                    {},
-                )
+                gate_mode = str(new_feature_coverage_gate_mode or "strict").strip().lower()
+                failing_train_features = [
+                    str(item.get("feature") or "")
+                    for item in list(data_quality["train"].get("failing_new_features") or [])
+                    if str(item.get("feature") or "").strip()
+                ]
+                failing_train_feature_set = set(failing_train_features)
+                if gate_mode == "repair_soft_drop" and failing_train_feature_set:
+                    keep_indices = [
+                        idx
+                        for idx, feature_name in enumerate(effective_feature_cols)
+                        if str(feature_name) not in failing_train_feature_set
+                    ]
+                    soft_dropped_features = [
+                        str(feature_name)
+                        for feature_name in effective_feature_cols
+                        if str(feature_name) in failing_train_feature_set
+                    ]
+                    if not keep_indices:
+                        return (
+                            {
+                                "trader_type": tt,
+                                "success": False,
+                                "error": "data_quality_gate_failed:no_effective_features_after_soft_drop",
+                                "label_version": label_version,
+                                "label_family": label_family,
+                                "horizon_days": int(horizon_days),
+                                "train_group_count": int(len(g_train)),
+                                "val_group_count": int(len(g_val)),
+                                "test_group_count": int(len(group_sizes["test"])),
+                                "data_quality": dict(data_quality),
+                            },
+                            ds_stats if isinstance(ds_stats, dict) else None,
+                            {},
+                        )
+                    effective_feature_cols = [str(effective_feature_cols[idx]) for idx in keep_indices]
+                    effective_parts_X = {
+                        split: [
+                            np.asarray(arr, dtype=float)[:, keep_indices].astype(float, copy=False)
+                            for arr in list(parts_X.get(split) or [])
+                        ]
+                        for split in ("train", "val", "test")
+                    }
+                    X_train = np.vstack(effective_parts_X["train"]).astype(float, copy=False)
+                    X_val = np.vstack(effective_parts_X["val"]).astype(float, copy=False)
+                    data_quality["gate_mode"] = "repair_soft_drop"
+                    data_quality["soft_dropped_features"] = list(soft_dropped_features)
+                    data_quality["soft_drop_reason"] = "new_features_insufficient_coverage"
+                    try:
+                        data_quality["effective_train"] = dict(
+                            evaluate_new_feature_coverage_gate(
+                                X=X_train,
+                                feature_cols=tuple(effective_feature_cols),
+                                base_feature_cols=tuple(_BASE_V2_FEATURE_COLS),
+                                min_non_nan_ratio=float(_MIN_NEW_FEATURE_NON_NAN_RATIO),
+                                feature_supply_registry=feature_supply_registry,
+                            )
+                        )
+                        data_quality["effective_val"] = dict(
+                            evaluate_new_feature_coverage_gate(
+                                X=X_val,
+                                feature_cols=tuple(effective_feature_cols),
+                                base_feature_cols=tuple(_BASE_V2_FEATURE_COLS),
+                                min_non_nan_ratio=float(_MIN_NEW_FEATURE_NON_NAN_RATIO),
+                                feature_supply_registry=feature_supply_registry,
+                            )
+                        )
+                    except Exception as exc:
+                        data_quality["effective_eval_error"] = f"data_quality_gate_eval_failed_after_soft_drop:{exc}"
+                else:
+                    return (
+                        {
+                            "trader_type": tt,
+                            "success": False,
+                            "error": "data_quality_gate_failed:new_features_insufficient_coverage",
+                            "label_version": label_version,
+                            "label_family": label_family,
+                            "horizon_days": int(horizon_days),
+                            "train_group_count": int(len(g_train)),
+                            "val_group_count": int(len(g_val)),
+                            "test_group_count": int(len(group_sizes["test"])),
+                            "data_quality": dict(data_quality),
+                        },
+                        ds_stats if isinstance(ds_stats, dict) else None,
+                        {},
+                    )
 
         fit_started_at = time.time()
         total_elapsed_before_fit = max(0.0, float(fit_started_at - total_started_at))
@@ -1204,8 +1378,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             future_return_diagnostics = {}
 
         quality_payload: dict[str, Any] = {
-            "feature_cols": list(cfg.feature_cols),
-            "parts_X": parts_X,
+            "feature_cols": list(effective_feature_cols),
+            "parts_X": effective_parts_X,
             "group_sizes": group_sizes,
             "group_as_of_dates": group_as_of_dates,
             "future_return_parts": future_return_parts,
@@ -1220,8 +1394,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         except Exception:
             quality_payload["score_parts"]["val"] = []
         try:
-            if group_sizes["test"] and parts_X["test"]:
-                X_test = np.vstack(parts_X["test"]).astype(float, copy=False)
+            if group_sizes["test"] and effective_parts_X["test"]:
+                X_test = np.vstack(effective_parts_X["test"]).astype(float, copy=False)
                 test_scores = np.asarray(model.predict(X_test), dtype=float)
                 quality_payload["score_parts"]["test"] = [
                     np.asarray(x, dtype=float)
@@ -1236,7 +1410,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 {
                     "model": model,
                     "trader_type": tt,
-                    "feature_cols": list(cfg.feature_cols),
+                    "feature_cols": list(effective_feature_cols),
                     "design_version": design_version,
                     "feature_set_version": feature_set_version,
                     "label_family_version": label_family_version,
@@ -1310,6 +1484,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "future_return_diagnostics": dict(future_return_diagnostics),
                 "data_quality": dict(data_quality) if isinstance(data_quality, dict) else {},
                 "dataset_weight_summary": dict(dataset_weight_summary),
+                "effective_feature_cols": list(effective_feature_cols),
             },
             ds_stats if isinstance(ds_stats, dict) else None,
             quality_payload,
@@ -1380,6 +1555,17 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         if quality_artifact_paths:
             model_entry["stock_selection_quality_snapshot_path"] = str(quality_artifact_paths.get("last_path") or "")
 
+    manifest_feature_cols = list(feature_cols)
+    success_feature_cols = [
+        list(model_entry.get("effective_feature_cols") or [])
+        for model_entry in models
+        if isinstance(model_entry, dict) and bool(model_entry.get("success")) and list(model_entry.get("effective_feature_cols") or [])
+    ]
+    if success_feature_cols:
+        first_cols = list(success_feature_cols[0])
+        if all(list(cols) == first_cols for cols in success_feature_cols[1:]):
+            manifest_feature_cols = list(first_cols)
+
     manifest_dir = Path(runtime_dir) / "stock_selection_lgbm_ranker"
     manifest_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = manifest_dir / f"{as_of_date}_lgbm_ranker_manifest__{job_id}.json"
@@ -1395,7 +1581,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "training_profile_id": str(resolved_training_profile_id),
                 "training_profile_source": str(training_profile_source),
                 "training_parameter_snapshot": dict(training_parameter_snapshot),
-                "feature_cols": list(feature_cols),
+                "feature_cols": list(manifest_feature_cols),
                 "risk_adjusted_label": bool(risk_adjusted_label),
                 "risk_adjusted_epsilon": float(risk_adjusted_epsilon),
                 "industry_neutral_label": bool(industry_neutral_label),

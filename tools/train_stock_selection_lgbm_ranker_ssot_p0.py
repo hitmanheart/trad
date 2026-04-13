@@ -31,6 +31,10 @@ def _as_bool(value: str | bool | None) -> bool:
     return str(value or "false").strip().lower() not in {"0", "false", "no", "off"}
 
 
+def _split_csv(text: str) -> list[str]:
+    return [x.strip().lower() for x in str(text or "").split(",") if x.strip()]
+
+
 def main() -> int:
     from share.contracts.model_version_contracts import (
         STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED,
@@ -96,6 +100,14 @@ def main() -> int:
         default="",
         help="留痕 ID；留空时按 contracts 默认值或按当前参数自动派生。",
     )
+    ap.add_argument("--exclude-feature-groups", type=str, default="", help="可选：逗号分隔 source_provider 组名，用于 one-out/shrink 对照重训")
+    ap.add_argument("--exclude-features", type=str, default="", help="可选：逗号分隔 feature_name，用于更细粒度 shrink 对照")
+    ap.add_argument(
+        "--new-feature-coverage-gate-mode",
+        type=str,
+        default="strict",
+        help="新增特征覆盖率门模式：strict=正式硬门；repair_soft_drop=实验链路软降级并自动剔除空覆盖因子",
+    )
     args = ap.parse_args()
 
     # Import inside main to keep tool import surface minimal.
@@ -108,7 +120,9 @@ def main() -> int:
 
     as_of = str(args.as_of_date).strip() or date.today().isoformat()
     job_id = str(args.job_id).strip() or f"p0_lgbm_ssot__{_new_job_id()}"
-    trader_types = [x.strip().lower() for x in str(args.trader_types or "").split(",") if x.strip()]
+    trader_types = _split_csv(args.trader_types)
+    excluded_feature_groups = _split_csv(args.exclude_feature_groups)
+    excluded_features = _split_csv(args.exclude_features)
     risk_adj = _as_bool(args.risk_adjusted_label or "true")
     ind_neu = _as_bool(args.industry_neutral_label or "true")
     sample_time_decay_enabled = _as_bool(args.sample_time_decay_enabled)
@@ -133,6 +147,9 @@ def main() -> int:
         market_state_weight_enabled=bool(market_state_weight_enabled),
         market_state_weight_profile=str(args.market_state_weight_profile or ""),
         training_profile_id=training_profile_id,
+        excluded_feature_groups=list(excluded_feature_groups),
+        excluded_features=list(excluded_features),
+        new_feature_coverage_gate_mode=str(args.new_feature_coverage_gate_mode or "strict"),
     )
 
     # Print a compact, decision-friendly summary (avoid dumping full dataset_stats).
@@ -150,6 +167,9 @@ def main() -> int:
         "training_profile_source": res.get("training_profile_source") if isinstance(res, dict) else None,
         "training_parameter_snapshot": res.get("training_parameter_snapshot") if isinstance(res, dict) else None,
         "trader_types": list(trader_types),
+        "excluded_feature_groups": list(excluded_feature_groups),
+        "excluded_features": list(excluded_features),
+        "new_feature_coverage_gate_mode": str(args.new_feature_coverage_gate_mode or "strict"),
         "risk_adjusted_label": bool(risk_adj),
         "industry_neutral_label": bool(ind_neu),
         "models": [

@@ -153,6 +153,14 @@
     - 推荐容器：`scheduler_iofast`
     - 结果：`runtime_data/stock_selector_quality_repair_last.json`、`runtime_data/stock_selector_quality_repair_history/`
     - 参考文档：`docs/howto/evaluation_entrypoints.md`
+    - 当前新增：
+      - 支持 `--retrain-exclude-feature-groups/--retrain-exclude-features`，用于 one-out / shrink 对照重训；
+      - 支持 `--retrain-new-feature-coverage-gate-mode`：
+        - `repair_soft_drop`：修复实验默认值；若活跃新增因子当前全空，会自动剔除并留痕，避免整个实验被正式硬门提前卡死；
+        - `strict`：沿用正式硬门。
+    - 使用纪律：
+      - 修复实验默认走 `repair_soft_drop`；
+      - 正式 adopt 前，仍必须回到正式证据判断，不能因为实验能跑就直接上真钱版本。
 
 - **选股/模型**
   - `tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
@@ -160,6 +168,11 @@
     - 推荐容器：`scheduler`
     - 当前正式版本：`feature_set_version=stock_selection_features_v6_sector_top3`
     - 人话：现在正式 LGBM 主链默认已经是 `v6_sector_top3`，旧 `v5` 只保留给历史模型解释/兼容，不再是正式默认训练特征。
+    - 当前新增：
+      - 支持 `--exclude-feature-groups/--exclude-features`，用于弱组 one-out / shrink 对照；默认不传时，仍是正式主链完整特征集。
+      - 支持 `--new-feature-coverage-gate-mode`：
+        - `strict`：正式默认值；
+        - `repair_soft_drop`：只建议给修复实验/诊断使用，不建议直接当正式训练验收口径。
   - `tools/adopt_stock_selector_lgbm_candidate.py`
     - 用途：LGBM 候选采纳入口
 

@@ -218,6 +218,127 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     assert manifest["market_state_weight_enabled"] is True
     assert manifest["training_parameter_snapshot"]["sample_time_decay_half_life_days"] == 84
     assert manifest["future_return_diagnostics_by_trader"]["stable"]["val"]["5d"]["future_return_count"] == 1
+
+
+def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tmp_path, monkeypatch) -> None:
+    import zservices.data.stock_behavior_runtime as stock_behavior_runtime
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
+
+    runtime_dir = tmp_path / "runtime"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    lightgbm_mod = types.ModuleType("lightgbm")
+    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
+    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+
+    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
+    monkeypatch.setattr(
+        runtime_mod,
+        "get_default_lgbm_ranker_label_spec",
+        lambda **kwargs: {
+            "label_version": "label_v7_stable",
+            "label_family": "quality_guard_v2",
+            "label_epsilon": 0.005,
+            "tail_risk_threshold": 0.08,
+            "industry_neutral_label": True,
+        },
+    )
+    stock_behavior_calls = {"count": 0}
+
+    def _fake_stock_behavior_ready(**kwargs):  # noqa: ANN003
+        stock_behavior_calls["count"] += 1
+        return {"success": True, "expected_days": 10, "ready_days": 10, "missing_days": 0, "refreshed_days": 0}
+
+    monkeypatch.setattr(stock_behavior_runtime, "ensure_stock_behavior_range_ready", _fake_stock_behavior_ready)
+    monkeypatch.setattr(
+        dataset_service,
+        "evaluate_new_feature_coverage_gate",
+        lambda **kwargs: {"passed": True, "failing_features": [], "min_non_nan_ratio": 0.5},
+    )
+
+    def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
+        feature_cols = list(kwargs["requests"][0].cfg.feature_cols)
+        assert "amplitude_mean_20d" not in feature_cols
+        assert "crash_tail_ratio_20d" not in feature_cols
+        idx_env = feature_cols.index("market_environment_code")
+        idx_conf = feature_cols.index("market_env_confidence")
+        idx_risk = feature_cols.index("market_risk_level_code")
+        idx_trend = feature_cols.index("market_trend_direction_code")
+
+        def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
+            arr = np.zeros((2, len(feature_cols)), dtype=float)
+            arr[:, idx_env] = env
+            arr[:, idx_conf] = conf
+            arr[:, idx_risk] = risk
+            arr[:, idx_trend] = trend
+            return arr
+
+        shared_parts = {
+            "stable": {
+                "parts_X": {
+                    "train": [_group(1.0, 1.0, 1.0, 1.0), _group(3.0, 1.0, 3.0, -1.0)],
+                    "val": [_group(1.0, 1.0, 1.0, 1.0)],
+                    "test": [_group(1.0, 1.0, 1.0, 1.0)],
+                },
+                "parts_y": {
+                    "train": [np.asarray([4, 1], dtype=int), np.asarray([3, 0], dtype=int)],
+                    "val": [np.asarray([4, 1], dtype=int)],
+                    "test": [np.asarray([4, 1], dtype=int)],
+                },
+                "group_sizes": {"train": [2, 2], "val": [2], "test": [2]},
+                "group_as_of_dates": {
+                    "train": ["2026-02-03", "2025-02-03"],
+                    "val": ["2026-03-03"],
+                    "test": ["2026-03-10"],
+                },
+                "future_return_parts": {
+                    "train": {"5d": [np.asarray([0.08, 0.01]), np.asarray([0.05, -0.02])], "10d": [], "20d": [], "60d": []},
+                    "val": {"5d": [np.asarray([0.10, 0.02])], "10d": [], "20d": [], "60d": []},
+                    "test": {"5d": [np.asarray([0.09, 0.01])], "10d": [], "20d": [], "60d": []},
+                },
+            }
+        }
+        shared_stats = {
+            "stable": {
+                "success": True,
+                "industry_code_map": {},
+                "config": {},
+                "future_return_diagnostics": {
+                    "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 4}},
+                    "val": {"5d": {"future_return_mean": 0.06, "future_return_count": 2}},
+                    "test": {"5d": {"future_return_mean": 0.05, "future_return_count": 2}},
+                },
+            }
+        }
+        return shared_parts, shared_stats
+
+    monkeypatch.setattr(dataset_service, "build_ssot_ranker_datasets_shared_scan", _fake_build_shared_scan)
+
+    res = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-03-26",
+        job_id="demo_job_exclude_stock_behavior",
+        trader_types=["stable"],
+        excluded_feature_groups=["stock_behavior_daily_frame"],
+    )
+
+    assert res["success"] is True
+    assert stock_behavior_calls["count"] == 0
+    assert res["training_parameter_snapshot"]["excluded_feature_groups"] == ["stock_behavior_daily_frame"]
+    assert "amplitude_mean_20d" in res["training_parameter_snapshot"]["resolved_excluded_feature_names"]
+    assert res["training_parameter_snapshot"]["feature_scope_signature"] == "fgx_stock_behavior_daily_frame"
+    assert "fgx_stock_behavior_daily_frame" in str(res["training_profile_id"])
+
+    manifest_path = Path(str(res["manifest_path"]))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert "amplitude_mean_20d" not in list(manifest["feature_cols"])
+    assert manifest["training_parameter_snapshot"]["excluded_feature_groups"] == ["stock_behavior_daily_frame"]
     assert manifest["metadata"]["stock_selection_quality_status"] == "ready"
     assert manifest["metadata"]["ic_ir_summary"]["stable"]["status"] == "ready"
     assert manifest["metadata"]["ic_ir_summary"]["stable"]["rank_ic_by_horizon"]["5d"]["sample_days"] == 1
@@ -226,8 +347,149 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
 
     model_path = Path(str(manifest["models"][0]["model_path"]))
     payload = pickle.loads(model_path.read_bytes())
-    assert payload["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+    assert "fgx_stock_behavior_daily_frame" in str(payload["training_profile_id"])
     assert payload["dataset_weight_summary"]["split_summary"]["train"]["groups"] == 2
     assert payload["future_return_diagnostics"]["val"]["5d"]["future_return_count"] == 1
     assert res["stock_selection_quality_snapshot_path"].endswith("stock_selection_quality_last.json")
     assert res["stock_selection_quality_summary_by_trader"]["stable"]["status"] == "ready"
+
+
+def test_train_lgbm_runtime_repair_soft_drop_can_continue_experiment(tmp_path, monkeypatch) -> None:
+    import zservices.data.stock_behavior_runtime as stock_behavior_runtime
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
+
+    runtime_dir = tmp_path / "runtime"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    lightgbm_mod = types.ModuleType("lightgbm")
+    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
+    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+
+    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
+    monkeypatch.setattr(
+        runtime_mod,
+        "get_default_lgbm_ranker_label_spec",
+        lambda **kwargs: {
+            "label_version": "label_v7_stable",
+            "label_family": "quality_guard_v2",
+            "label_epsilon": 0.005,
+            "tail_risk_threshold": 0.08,
+            "industry_neutral_label": True,
+        },
+    )
+    monkeypatch.setattr(
+        stock_behavior_runtime,
+        "ensure_stock_behavior_range_ready",
+        lambda **kwargs: {"success": True, "expected_days": 10, "ready_days": 10, "missing_days": 0, "refreshed_days": 0},
+    )
+
+    failing_features = {"amplitude_mean_20d", "limit_up_like_freq_60d", "crash_tail_ratio_20d"}
+
+    def _fake_gate(*, feature_cols, **kwargs):  # noqa: ANN003
+        feature_cols = list(feature_cols)
+        failing = [
+            {"feature": name, "non_nan_ratio": 0.0, "min_non_nan_ratio": 0.5}
+            for name in feature_cols
+            if name in failing_features
+        ]
+        return {
+            "passed": len(failing) == 0,
+            "failing_new_features": list(failing),
+            "min_non_nan_ratio": 0.5,
+            "new_feature_cols": list(feature_cols),
+            "gated_new_feature_cols": list(feature_cols),
+        }
+
+    monkeypatch.setattr(dataset_service, "evaluate_new_feature_coverage_gate", _fake_gate)
+
+    def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
+        feature_cols = list(kwargs["requests"][0].cfg.feature_cols)
+        idx_env = feature_cols.index("market_environment_code")
+        idx_conf = feature_cols.index("market_env_confidence")
+        idx_risk = feature_cols.index("market_risk_level_code")
+        idx_trend = feature_cols.index("market_trend_direction_code")
+        idx_amp = feature_cols.index("amplitude_mean_20d")
+        idx_limit = feature_cols.index("limit_up_like_freq_60d")
+        idx_crash = feature_cols.index("crash_tail_ratio_20d")
+
+        def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
+            arr = np.zeros((2, len(feature_cols)), dtype=float)
+            arr[:, idx_env] = env
+            arr[:, idx_conf] = conf
+            arr[:, idx_risk] = risk
+            arr[:, idx_trend] = trend
+            arr[:, idx_amp] = np.nan
+            arr[:, idx_limit] = np.nan
+            arr[:, idx_crash] = np.nan
+            return arr
+
+        shared_parts = {
+            "stable": {
+                "parts_X": {
+                    "train": [_group(1.0, 1.0, 1.0, 1.0), _group(3.0, 1.0, 3.0, -1.0)],
+                    "val": [_group(1.0, 1.0, 1.0, 1.0)],
+                    "test": [_group(1.0, 1.0, 1.0, 1.0)],
+                },
+                "parts_y": {
+                    "train": [np.asarray([4, 1], dtype=int), np.asarray([3, 0], dtype=int)],
+                    "val": [np.asarray([4, 1], dtype=int)],
+                    "test": [np.asarray([4, 1], dtype=int)],
+                },
+                "group_sizes": {"train": [2, 2], "val": [2], "test": [2]},
+                "group_as_of_dates": {
+                    "train": ["2026-02-03", "2025-02-03"],
+                    "val": ["2026-03-03"],
+                    "test": ["2026-03-10"],
+                },
+                "future_return_parts": {
+                    "train": {"5d": [np.asarray([0.08, 0.01]), np.asarray([0.05, -0.02])], "10d": [], "20d": [], "60d": []},
+                    "val": {"5d": [np.asarray([0.10, 0.02])], "10d": [], "20d": [], "60d": []},
+                    "test": {"5d": [np.asarray([0.09, 0.01])], "10d": [], "20d": [], "60d": []},
+                },
+            }
+        }
+        shared_stats = {
+            "stable": {
+                "success": True,
+                "industry_code_map": {},
+                "config": {},
+                "future_return_diagnostics": {
+                    "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 4}},
+                    "val": {"5d": {"future_return_mean": 0.06, "future_return_count": 2}},
+                    "test": {"5d": {"future_return_mean": 0.05, "future_return_count": 2}},
+                },
+            }
+        }
+        return shared_parts, shared_stats
+
+    monkeypatch.setattr(dataset_service, "build_ssot_ranker_datasets_shared_scan", _fake_build_shared_scan)
+
+    res = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-03-26",
+        job_id="demo_job_repair_soft_drop",
+        trader_types=["stable"],
+        new_feature_coverage_gate_mode="repair_soft_drop",
+    )
+
+    assert res["success"] is True
+    manifest_path = Path(str(res["manifest_path"]))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["training_parameter_snapshot"]["new_feature_coverage_gate_mode"] == "repair_soft_drop"
+    assert "amplitude_mean_20d" not in list(manifest["feature_cols"])
+    assert "limit_up_like_freq_60d" not in list(manifest["feature_cols"])
+    assert "crash_tail_ratio_20d" not in list(manifest["feature_cols"])
+    model_path = Path(str(manifest["models"][0]["model_path"]))
+    payload = pickle.loads(model_path.read_bytes())
+    assert payload["data_quality"]["gate_mode"] == "repair_soft_drop"
+    assert payload["data_quality"]["soft_dropped_features"] == [
+        "amplitude_mean_20d",
+        "limit_up_like_freq_60d",
+        "crash_tail_ratio_20d",
+    ]

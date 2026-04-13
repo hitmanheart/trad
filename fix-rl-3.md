@@ -184,10 +184,10 @@
     - 当前问题更像“现有差异不足以抵消共享起点带来的同质化”，而不是“系统完全没做角色差异化”。
 
 - `docs/architecture/PROJECT_CONTRACTS.md` + `tools/run_rl_training_from_schedule.py`
-  - `explorer` 当前正式定位不是“纯探索型宽撒网 trader”，而是带有明确收口边界的探索型 trader：
+  - `explorer` 当前正式定位不是“纯探索型宽撒网 trader”，而是“修复探索型 / 结构修复型探索 trader”：
     - 训练角色契约：`explorer_discovery_v1`
     - 选股正式契约：`explorer=structural_repair_v1`
-    - 业务边界：避免简单复制 `trend`，但也禁止退化回“超宽泛探索、什么都试”的旧口径。
+    - 业务边界：重点赚“被错杀后开始修复”的钱，避免简单复制 `trend`，也禁止退化回“超宽泛探索、什么都试”的旧口径。
 
 ### 4.3 调研结论
 
@@ -258,7 +258,9 @@
 
 - 文档
   - `docs/howto/rl_high_budget_training.md`
+  - `docs/howto/rl_role_contracts_and_style_divergence.md`
   - `docs/howto/rl_training_workspace.md`
+  - `docs/system_capability_assessment_report.md`
   - 本文 `fix-rl-3.md`
 
 ### 6.3 依赖方向（必须守住）
@@ -359,7 +361,7 @@
 
 - “explorer 是纯探索型 trader，因此应继续大幅放大探索参数”
   - 需要修订，而且这是 `123456.txt` 当前最需要警惕的偏差之一。
-  - 当前正式契约下，`explorer` 不是“纯探索型实验角色”，而是“探索新机会边界、但不允许退化成宽撒网泛探索”的正式 trader；
+  - 当前正式契约下，`explorer` 不是“纯探索型实验角色”，而是“修复探索型 / 结构修复型探索”的正式 trader；
   - 因此后续任何 `explorer` 调参，都必须同时尊重：
     - `explorer_discovery_v1` 的训练角色定位；
     - `structural_repair_v1` 的正式选股语义；
@@ -386,7 +388,7 @@
 - 没有明确 `stage_fit` 只是解释层，不会自动缩仓
   - 需要补。
 
-- 没有区分 `explorer` 的“探索新机会边界”与“纯探索型 trader”
+- 没有区分 `explorer` 的“结构修复型探索”与“纯探索型 trader”
   - 需要补。
   - 否则后续很容易把 `explorer` 调参方向带偏，造成与当前项目正式契约冲突。
 
@@ -444,11 +446,19 @@
   - 先把选股主链修到“候选池至少不是系统性拖后腿”，再决定值不值得开高预算训练。
 
 - 工作项
-  - `[待开始]` 训练前增加最近 `4` 周 / `12` 周选股质量快检读板，用作“是否继续烧 RL”的止损判断，不当作根治方案本身。
-  - `[待开始]` 固化“先 live 候选质量、再 training_manifest 组级解释、最后 selector 重训/adopt”的修复顺序，禁止只加门禁不修选股。
-  - `[待开始]` 明确低风险修法：优先基于 `training_manifest` 来源生成 `feature_group_ic` 与 `stock_selection_factor_governance`，对持续 `degrade_watch` 的特征组做显式降级/收口候选，再进入 selector 重训与 adopt。
+  - `[进行中]` 训练前增加最近 `4` 周 / `12` 周选股质量快检读板，用作“是否继续烧 RL”的止损判断，不当作根治方案本身。
+  - `[已完成]` 固化“先 live 候选质量、再 training_manifest 组级解释、最后 selector 重训/adopt”的修复顺序，禁止只加门禁不修选股。
+  - `[已完成]` 明确低风险修法：优先基于 `training_manifest` 来源生成 `feature_group_ic` 与 `stock_selection_factor_governance`，对持续 `degrade_watch` 的特征组做显式降级/收口候选，再进入 selector 重训与 adopt。
+  - `[已完成]` 细化版第一轮重跑（排除 `gap_up_freq_20d / long_upper_shadow_freq_20d / long_lower_shadow_freq_20d / turnover_spike_freq_20d / return_skew_20d`）已结束，`job_id=selector_quality_repair__moe_train_20260413_141729`，4 个 trader 全部重训成功。
+  - `[已完成]` 确认本轮细化版第一轮无 ETA；当前进入结果分析而非继续等待。
+  - `[已完成]` 确认本轮启用 `repair_soft_drop` 后，`amplitude_mean_20d / limit_up_like_freq_60d / crash_tail_ratio_20d` 因覆盖率为 `0.0` 被软剔除，避免修复实验被训练前门禁误伤。
+  - `[已完成]` 对照第一轮旧版 `114711` 与细化版 `141729`：4 个 trader 的关键质量指标几乎不变，说明这 5 个弱因子此前对当前训练结果几乎没有形成有效增量，下一步应继续把“真正拖后腿的弱组/弱因子”拆得更细，而不是宣称已经修好。
   - `[待开始]` 定义“何时暂停高预算、先修选股”的最小门槛，但只作为止损开关，不替代 selector 修复。
-  - `[待开始]` 增补选股质量契约 / 摘要测试，防止后续字段回归。
+  - `[已完成]` 增补选股质量契约 / 摘要测试，防止后续字段回归。
+  - `[已完成]` 补“当前弱组/保留组注册表边界”契约测试，防止未来误把弱组修法、候选状态或默认启用关系改乱。
+  - `[待开始]` 三轮因子组对照完成后，补一个“最近 3 次成功 LGBM 对照索引”长期机制；该索引只服务因子筛选 / 修复复盘，不替代正式 LGBM 训练产物、不生成第二套正式训练总表。
+  - `[待开始]` 三轮因子组对照完成后，进入 `per-trader` 特征输入设计；目标是跑明白“哪组对哪些 trader 真有帮助 / 真有伤害”，逐步从统一输入走向 `feature_scope_by_trader`。
+  - `[待开始]` 为 `feature_scope_by_trader` 补版本留痕与消费者透传字段，确保下游明确知道：当前 selector 是给哪个 trader 用、实际吃了哪些因子组 / 因子。
 
 ### 阶段 P3：去同质化与多 seed 诊断
 
@@ -461,6 +471,20 @@
   - `[待开始]` 明确 `new_pool` 正式评估 + `same_pool` 诊断控制变量的组合方式。
   - `[待开始]` 为 per-trader seed / `ent_coef` / `turnover_penalty_coef` / 候选采样差异化定义最小配置集，但必须遵守当前 `stable/trend/opportunistic/explorer` 角色契约，尤其不得把 `explorer` 调回“纯探索宽撒网”旧语义。
   - `[待开始]` 增补 P1 facts 与 batch summary 的回归测试，锁住 `cross_seed` 与 `stage_fit` 解释口径。
+
+### 阶段 P3.5：4 trader 赚钱风格画像与渐进式奖惩校准
+
+- 阶段目标
+  - 先把 4 个 trader“各自该赚哪类钱、绝不能靠哪类钱冒险”讲清楚，再小步调整奖惩与训练参数，避免把 4 种风格混成一个模型。
+
+- 工作项
+  - `[待开始]` 固化 4 个 trader 的赚钱风格画像卡：`stable / trend / opportunistic / explorer` 各自补齐“目标赚钱来源 / 禁止赚钱方式 / 典型持股节奏 / 典型失败样式”。
+  - `[待开始]` 明确 `explorer` 的正式画像是“修复探索型 / 结构修复型探索”，不是“纯探索型”；后续任何文档、读板、参数设计都不得写回旧语义。
+  - `[待开始]` 先脱离项目，整理成熟交易风格的人话画像：稳健质量持有、趋势跟随、机会催化交易、结构修复/反转确认；只吸收能帮助真钱交易的共性，不照搬教科书术语。
+  - `[待开始]` 基于当前统一 reward 主体，整理每个 trader 可小步微调的参数旋钮：`ent_coef`、`turnover_penalty_coef`、`risk_pressure_reward_scale`、`holding_count_penalty_coef`、`invalid_action_penalty` 等，禁止一上来大改 reward 主体。
+  - `[待开始]` 设计按 trader 分开的 `reward_candidate / shadow` 小步实验：先做离线对照与读板，不直接覆盖正式 reward。
+  - `[待开始]` 让风格画像和上游选股修复联动：后续 `feature_scope_by_trader` 必须回答“哪些股票/因子适合哪个 trader 去赚”，而不是只做统一题库。
+  - `[待开始]` 为风格画像与奖惩校准补最小回归测试 / 报告字段，锁住“角色身份、关键参数快照、实验状态、结果对照”。
 
 ### 阶段 P4：执行约束与治理闭环
 
@@ -513,8 +537,13 @@
 - 当前工作状态（2026-04-13）
   - `[已完成]` `market_env` 根治后的正式链路已可继续复用，不需要为 `10.2` 另起 selector 主链。
   - `[已完成]` 已补“选股修复编排入口 + repair 报告 + UI/人工审核提示”的实施方案与正式入口文档。
+  - `[已完成]` 已基于 `runtime_data/stock_selector_quality_repair_last.json` 锁定当前优先弱组：`stock_behavior_daily_frame`、`fundamental_snapshot`、`sector_feature_provider`。
+  - `[已完成]` 已基于特征注册表锁定当前保留观察组：`fina_indicator_pit_provider`、`stock_daily_state`、`margin_snapshot`。
+  - `[已完成]` 已给现有 selector 重训主链补“可选排除弱组/特征”的 one-out / shrink 外壳参数，默认正式训练行为不变。
   - `[进行中]` 进入“发现弱 -> 定位弱组 -> 重训 selector -> adopt 新版本”的最小闭环实现。
   - `[待完成]` 仅在新 selector 证据改善后，再恢复周度 / 高预算 RL 持续使用新题库。
+  - `[待开始]` 三轮因子组对照结束后，固化“最近 3 次成功 LGBM 对照索引”。
+  - `[待开始]` 三轮因子组对照结束后，进入 `per-trader feature_scope_by_trader` 设计与版本透传实现。
 
 - 推荐方案（最省心）
   - 先修选股，不先堆 RL；
@@ -546,6 +575,127 @@
   - 第四步：只有当修复还没完成、但训练窗口又临近时，门禁才负责止损：
     - 暂停高预算训练；
     - 避免继续把算力烧在弱候选池上。
+
+- 当前弱组修订理由（2026-04-13 新增）
+  - 我们想做什么（目标）
+    - 把“到底是哪组因子更像在拖后腿、该怎么先修”写清楚，避免后面大家各改各的。
+  - 为什么要做（贴近炒股赚钱）
+    - 现在不是所有因子都差；如果一刀切关掉整组，容易把还能赚钱的线索一起删掉，反而让选股更弱。
+  - 做完如何判断有没有用（验收）
+    - 看弱组缩口后的新 selector，是否在 `stock_selection_quality` 与 `promotion_evidence` 两边一起改善，而不是只在单个离线指标上变好。
+
+- 当前弱组与建议修法
+  - `stock_behavior_daily_frame`
+    - 当前事实：
+      - `repair_last` 显示它是当前负向最强的弱组，`avg_rank_ic_mean=-0.1256`、`avg_ic_ir=-2.1005`；
+      - 注册表里它有 `8` 个默认启用且 `active` 的日频股性特征；
+      - 该组当前 `readiness_status=partial`（人话：最近窗口够用，但全历史/稳定性仍不是最扎实）。
+    - 修订理由：
+      - 这组信号偏短、偏躁，最容易在训练里显得“很会抓波动”，但真钱里容易变成追噪声；
+      - 负向幅度最大，所以应当作为 selector 修复的第一优先。
+    - 推荐修法（最省心）：
+      - 先不整组硬删；
+      - 先在现有主链里做 provider 级 one-out / shrink 对照重训（人话：分别试“保留全组 / 收口子集 / 临时退出整组”，看哪种真钱证据最好）；
+      - 若 shrink 版本优于全组版本，再把高噪声子特征从默认启用里退出。
+    - 备选方案（更强但更复杂）：
+      - 把该组拆成“风险边界类”与“情绪躁动类”两个子组，再分别治理；
+      - 代价是要补新的组级契约和更多回归测试。
+  - `fundamental_snapshot`
+    - 当前事实：
+      - `repair_last` 显示它持续为负，`avg_rank_ic_mean=-0.0702`、`avg_ic_ir=-1.0359`；
+      - 注册表里它有 `7` 个默认启用且 `active` 的估值/规模/换手类特征。
+    - 修订理由：
+      - 这组更像“慢变量”（人话：变化慢的基本面/估值标签），如果直接拿来服务短窗口排序，容易出现当前阶段不灵但还没坏到该整组删除的情况；
+      - 所以这里更适合先做“收口与复核”，不适合直接暴力下线。
+    - 推荐修法（最省心）：
+      - 先做 provider one-out 对照；
+      - 若去掉该组后 live / promotion 证据同时改善，再把它从默认启用改成候选观察；
+      - 若只在训练域改善、live 不改善，则不做正式切换。
+    - 备选方案（更强但更复杂）：
+      - 再拆“估值类”与“市值/换手类”做细分重训；
+      - 代价是要扩充训练域诊断粒度，工作量明显更大。
+  - `sector_feature_provider`
+    - 当前事实：
+      - `repair_last` 显示它偏弱，但负向程度弱于前两组，`avg_rank_ic_mean=-0.0267`、`avg_ic_ir=-0.2140`；
+      - 注册表里它本来就是混合状态：`5` 个 `active`、`3` 个 `candidate`、`2` 个 `deprecated`。
+    - 修订理由：
+      - 这组不能按“整个板块因子都不行”理解；
+      - 更可能是“正式保留的少数资金流特征还能看，但候选/历史兼容字段绝不能被误带回主链”。
+    - 推荐修法（最省心）：
+      - 继续守住当前注册表边界：`deprecated/candidate` 不进入正式默认主链；
+      - 仅对现有 `active` 板块资金流特征做 one-out 对照，不扩大板块特征家族。
+    - 备选方案（更强但更复杂）：
+      - 等 sector 历史源补齐后，再重开更完整的板块特征家族；
+      - 在此之前不建议为了追求更高分而把研究态字段重新默认启用。
+
+- 当前保留观察组（不要误伤）
+  - `fina_indicator_pit_provider`
+    - 当前事实：`avg_rank_ic_mean=0.0605`、`avg_ic_ir=1.1429`，当前是相对偏强组。
+    - 处理原则：先保留，不要因为“想快点修 selector”把还能赚钱的基本面线索一起删掉。
+  - `stock_daily_state`
+    - 当前事实：`avg_rank_ic_mean=0.0341`、`avg_ic_ir=1.3264`，当前是最稳的保留组之一。
+    - 处理原则：把它当成对照底板（人话：做 A/B 对比时的主心骨），不要轻易改默认启用。
+  - `margin_snapshot`
+    - 当前事实：`avg_rank_ic_mean=0.0252`、`avg_ic_ir=0.7678`，虽然样本少，但当前方向偏正。
+    - 处理原则：先观察，不主动扩大家族，也不轻易移除。
+
+- 本节新增后的实施顺序（写死，防脑裂）
+  - 第一步：继续读取 live 候选质量，确认“现在值不值得开 RL”；
+  - 第二步：按 `stock_behavior_daily_frame -> fundamental_snapshot -> sector_feature_provider` 的顺序做 one-out / shrink 对照重训；
+  - 第三步：只要新 selector 没能在 `live + promotion` 双证据同时改善，就不 adopt；
+  - 第四步：只有双证据改善后，才恢复周度 / 高预算 RL 使用新题库。
+  - 第五步：三轮因子组对照结束后，补“最近 3 次成功 LGBM 对照索引”，作为长期复盘机制保留。
+  - 第六步：在三轮证据基础上，再进入 `per-trader feature_scope_by_trader` 设计；禁止在根因未跑明白前直接把 selector 拆成 4 套大分叉。
+
+- 当前三轮执行状态（2026-04-13 14:05，北京时间）
+  - `[已完成]` 第一轮：`stock_behavior_daily_frame` 整组 one-out 已完成。
+    - 结果摘要：训练成功，但不适合直接 adopt；说明“股性组确实偏弱”，但“整组砍掉股性”不是最终答案。
+    - 关键证据：
+      - `runtime_data/stock_selector_quality_repair_history/2026-04-13__selector_quality_repair__20260413T034709Z.json`
+      - `runtime_data/stock_selection_lgbm_ranker/2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260413_114711.json`
+  - `[已完成]` 第二轮：`fundamental_snapshot` 整组 one-out 已完成。
+    - 结果摘要：4 个 trader 全部训练失败，不能 adopt；但失败根因不是“基本面因子必需”，而是剩余 `stock_behavior` 活跃因子覆盖率为 `0.0`，被正式覆盖率硬门提前拦下。
+    - 关键证据：
+      - `runtime_data/stock_selector_quality_repair_last.json`
+      - `runtime_data/tmp/selector_quality_repair/fundamental_one_out_20260413_scheduler.log`
+      - `runtime_data/stock_selection_lgbm_ranker/2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260413_125236.json`
+  - `[已完成]` 第三轮：`stock_behavior_daily_frame` 组内 shrink（首次实验）已完成。
+    - 本轮目标：不再整组删除股性，而是只排除更像高噪声的少数股性子特征，保留更像边界/骨架的部分信号。
+    - 本轮实际排除：
+      - `gap_up_freq_20d`
+      - `long_upper_shadow_freq_20d`
+      - `long_lower_shadow_freq_20d`
+      - `turnover_spike_freq_20d`
+      - `return_skew_20d`
+    - 结果摘要：
+      - 本轮同样没有形成可 adopt 版本；
+      - 失败根因不是 shrink 思路错误，而是保留下来的 `amplitude_mean_20d / limit_up_like_freq_60d / crash_tail_ratio_20d` 仍然覆盖率为 `0.0`，继续触发正式覆盖率硬门。
+    - 关键证据：
+      - `runtime_data/tmp/selector_quality_repair/stock_behavior_shrink_20260413_scheduler.log`
+      - `runtime_data/stock_selection_lgbm_ranker/2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260413_132856.json`
+
+- 当前新增修订（2026-04-13 14:05，北京时间）
+  - `[已完成]` 已把“正式覆盖率硬门”与“selector 修复实验”解耦：
+    - 正式周度 / 正式 LGBM 训练仍默认 `strict`（人话：正式版本必须保证活跃因子真的有数据）；
+    - `run_stock_selector_quality_repair.py` 默认改为 `repair_soft_drop`（人话：实验里如果某些活跃新增因子当前全空，就先自动剔除并留痕，不再把整个实验直接卡死）。
+  - `[已完成]` 已把新门模式写入训练留痕：
+    - `training_parameter_snapshot.new_feature_coverage_gate_mode`
+    - `data_quality.gate_mode / soft_dropped_features`
+  - `[待开始]` 重新进入“第一轮细化版”：
+    - 不再把第一轮理解成“整组删股性后直接看 adopt”；
+    - 改成“去掉真正弱/高噪声因子，保留有用因子”的细化阶段；
+    - 在实验链路解耦后，重跑 `stock_behavior_daily_frame` shrink，对比真实收益相关证据。
+
+- 三轮后的固定待办（不能忘）
+  - 我们想做什么（目标）
+    - 把“最近 3 次成功 LGBM 因子对照结果”长期保留下来，并开始把不同 trader 的 selector 输入做成可追溯的差异化范围。
+  - 为什么要做（贴近炒股赚钱）
+    - 如果没有最近三轮对照索引，后面很难回答“这次真钱改善到底来自哪组因子修法”；如果没有 `feature_scope_by_trader`，4 个 trader 长期更容易吃同一套题目、学成越来越像。
+  - 做完如何判断有没有用（验收）
+    - 至少同时满足：
+      - 能直接看到最近 3 次成功 LGBM 因子对照的 `manifest / 参数 / 排除因子组 / 结果摘要`；
+      - 新 selector 版本元数据里能明确读到 `feature_scope_by_trader`；
+      - 下游消费者能把 `selector_version_id + feature_scope_by_trader` 一路透传到候选生成 / 计划链路中。
 
 - 为什么低风险
   - 这是先用现有 SSOT 证据定位“哪组因子在拖后腿”，再走现有 selector 重训 / adopt 主链；
@@ -648,6 +798,82 @@
       - `plan_input_consistency_window_end.status != stale`；
       - `plan_metadata.market_env.model_version` 等于 pointer 的 `model_version_id`；
       - 周训与高预算训练前都不再因为这类伪不一致重复中断。
+
+## 10.4）4 trader 赚钱风格画像与渐进式奖惩校准（新增）
+
+- 我们想做什么（目标）
+  - 先把 `stable / trend / opportunistic / explorer` 这 4 个 trader 的赚钱风格画像写清楚，再基于画像做小步奖惩和参数校准，让 RL 学的是“明确风格里的赚钱方法”，不是“4 个名字不同、实质很像的模型”。
+
+- 为什么要做（贴近炒股赚钱）
+  - 如果风格画像不清楚，RL 就容易把 4 个 trader 都学成“差不多会买卖的一类人”，最后算力花了很多，但真钱账户里看不到真正分工。
+  - 如果一上来大改 reward 主体，容易把原本还能用的训练稳定性打散；更稳的做法是先保留统一赚钱主线，再按 trader 调整“鼓励什么、约束什么”的旋钮。
+  - `explorer` 这条线如果继续被误写成“纯探索型”，就会很容易重新走回“宽撒网乱试、追高或接飞刀”的旧路，和当前正式契约冲突。
+
+- 做完如何判断有没有用（验收）
+  - 至少同时看 4 类指标：
+    - `rl_training_homogeneity`：4 个 trader 的 `action_rates_cosine`、`symbols_traded_jaccard` 下降，说明角色更分工；
+    - `offline_eval / promotion_evidence`：费后收益、回撤、换手、晋级证据改善；
+    - `stock_selection_quality / feature_scope_by_trader`：不同 trader 真正开始吃不同股票/不同特征；
+    - 风格读板：每个 trader 的 `role_identity / reward_knob_snapshot / candidate_experiment_status` 可读、可解释。
+
+- 现状事实（当前已知）
+  - 当前 4 个 trader 虽然已有部分差异化参数，但从同质化结果看，差异仍不足以让它们形成清晰分工。
+  - 当前更需要的是“先把角色定义说清楚”，而不是直接把 reward 公式完全推倒重写。
+  - 细化版第一轮重跑已经证明：只去掉一批弱因子，不会自动把 trader 风格拉开；风格画像、上游题库、奖惩校准必须一起看。
+
+- 4 个 trader 的赚钱风格画像（人话版）
+  - `stable`
+    - 想赚什么钱：赚“质量更稳、回撤更小、能多拿几天也不容易崩”的钱。
+    - 不该怎么赚：不该靠高频乱切、追短期噪声、冒很大的回撤去换一点收益。
+    - 训练更该鼓励：费后稳定盈利、低回撤、低无效换手、持有中期仍有效的票。
+    - 训练更该惩罚：为了抢短线而频繁换手、回撤过深、质量变坏后还死扛。
+  - `trend`
+    - 想赚什么钱：赚“趋势已经形成并继续延续”的钱，核心不是猜底，而是跟对方向后尽量吃到一段。
+    - 不该怎么赚：不该逆趋势抢反弹，也不该看到一点波动就过早下车。
+    - 训练更该鼓励：趋势确认后继续持有、让盈利单多跑、趋势失效时及时收手。
+    - 训练更该惩罚：假突破追高、趋势还在却过早卖掉、逆趋势硬做。
+  - `opportunistic`
+    - 想赚什么钱：赚“高确定性催化/错价窗口”的钱，宁可少出手，也要挑更像样的机会。
+    - 不该怎么赚：不该到处乱试，不该为了提高交易数去做低把握机会。
+    - 训练更该鼓励：高确定度机会出手、出手后较快兑现、费后收益明显为正。
+    - 训练更该惩罚：乱出手、乱出手后又亏钱、弱信号硬上、换手很高但没赚到钱。
+  - `explorer`
+    - 想赚什么钱：赚“从没人信到开始有人信”的结构修复钱，比如超跌后出现修复确认、错杀后开始回流、弱转强但还没进入高位拥挤。
+    - 不该怎么赚：不该把“跌很多”直接当便宜，不该去接还在下坠的刀，也不该为了探索而扩大成超宽池乱试。
+    - 训练更该鼓励：修复确认、反转信号增强、先承受小波动但后面修复成功并赚钱的交易。
+    - 训练更该惩罚：纯抄底、修复没确认就乱上、弱修复失败后继续死扛。
+
+- 脱离项目看，4 类成熟交易风格更该关注什么
+  - `stable` 更关注：质量、持续性、回撤控制、少犯错。
+  - `trend` 更关注：趋势强度、趋势延续、不要过早下车、止损要干脆。
+  - `opportunistic` 更关注：信号质量、风险收益比、机会窗口是否真的清晰。
+  - `explorer` 更关注：超跌/错杀后的修复确认、量价回暖、反转不是假动作。
+
+- 结合项目，奖惩与参数怎么小步调整（推荐方案）
+  - 第一层：先保留统一 reward 主体
+    - 继续以 `log_return_net_fee`（费后净收益）为主体，不先推倒重建。
+  - 第二层：先调旋钮，不先大改公式
+    - `stable`：优先更高的换手惩罚、更强的风险压力约束、更低探索强度；
+    - `trend`：保持中等探索，重点保护“趋势仍在时别过早卖掉”；
+    - `opportunistic`：适度提高出手门槛，对“高换手但没赚到钱”加重惩罚；
+    - `explorer`：不是简单拉高 `ent_coef`，而是让“修复确认后出手、失败修复少碰”更有奖励差。
+  - 第三层：只在候选实验里加 trader 专属奖惩
+    - 先放到 `reward_candidate / shadow experiment`；
+    - 先看离线回放与正式读板；
+    - 只有读板证据改善，才考虑进入正式默认。
+  - 第四层：和上游题库一起联动
+    - 若某 trader 应该吃的股票本来就没进候选池，只改 reward 不够；
+    - 所以后续必须与 `feature_scope_by_trader` 联动，回答“这个 trader 该看哪些票、哪些因子”。
+
+- 不推荐方案（备选但更复杂）
+  - 直接为 4 个 trader 各做一整套完全独立的 reward 主体和训练框架。
+  - 不推荐原因：当前证据还不足以支撑一次性拆成 4 套完整体系，容易把系统复杂度先做爆，再把验证难度拉高。
+
+- 停止条件
+  - 当以下 3 件事同时成立后，本阶段可收口：
+    - 4 个 trader 的风格画像卡已写入正式文档并经过项目口径校对；
+    - 至少完成 1 轮按 trader 分开的 `reward_candidate / shadow` 对照；
+    - 结果能在 `offline_eval / promotion_evidence / homogeneity` 上看到方向正确的改善，而不是只在训练曲线里好看。
 
 ### 阶段 P5：安全清理
 

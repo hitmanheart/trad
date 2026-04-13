@@ -147,6 +147,20 @@
   - 适用场景：训练、快速试验、策略归因
   - 关键边界：不直接代表最终真实赚钱结论
 
+- **选股弱组修复 / 对照重训**
+  - 入口：
+    - 编排：`tools/run_stock_selector_quality_repair.py`
+    - 训练：`tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
+  - 适用场景：
+    - 已确认某个特征组更像拖后腿；
+    - 想做 one-out / shrink（人话：排除整组或局部特征做对照）；
+    - 观察新 selector 是否比当前正式题库更强。
+  - 关键边界：
+    - 这是“对照重训入口”，不是第二套 selector 主链；
+    - 只有 `stock_selection_quality + promotion_evidence` 双证据一起改善，才允许 adopt。
+  - 推荐命令（示例：先做 `stock_behavior_daily_frame` one-out）：
+    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-exclude-feature-groups stock_behavior_daily_frame --note stock_behavior_one_out"`
+
 ## 0.6 新人固定入口索引（5 分钟版）
 
 - 我们想做什么（目标）
