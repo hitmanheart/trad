@@ -305,6 +305,9 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
                     "legacy_market_env_model_feature_names_not_supported:"
                     f" expected={expected_feature_names} got={actual_names}"
                 )
+            resolved_version = str(version or "").strip()
+            if resolved_version:
+                self.config.model_version = str(resolved_version)
             self.config.model_feature_profile = str(loaded_profile)
             self._is_model_loaded = True
             logger.info(f"模型已从 {model_path} 加载")

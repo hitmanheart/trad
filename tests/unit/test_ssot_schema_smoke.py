@@ -69,6 +69,7 @@ def test_manual_review_item_id_contract_smoke() -> None:
     from zservices.governance.manual_review_item_ids import (
         promotion_evidence_item_id,
         stock_selector_auto_promotion_item_id,
+        stock_selector_quality_repair_item_id,
     )
 
     payload = {"run_id": "abc", "generated_at": "2026-02-04T00:00:00Z"}
@@ -82,6 +83,7 @@ def test_manual_review_item_id_contract_smoke() -> None:
         "decision": {"version_id_after": "lgbm_ranker__2026-03-27__job_new"},
     }
     assert stock_selector_auto_promotion_item_id(payload3) == "stock_selector_auto_promotion:lgbm_ranker__2026-03-27__job_new"
+    assert stock_selector_quality_repair_item_id(payload) == "stock_selector_quality_repair:abc"
 
 
 def test_manual_review_optional_snapshots_includes_d1d2_when_present(tmp_path: Path, monkeypatch) -> None:

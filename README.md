@@ -39,12 +39,13 @@
     - `策略监控`：沿用页面 key `evolution_monitoring`，但正式含义已收口为“离线评估 / 纸面反馈 / 监控事实只读页面”；页面只读 `evolution_monitor` 与相关 SSOT，不再展示演示能力
     - `新闻/政策训练`：当前未接入真实训练后端，已退出正式导航；历史页面文件仅作研究/追溯材料，不得当作正式入口
     - `数据管理`：只保留真实目录快照与正式入口提示；导入 / 导出 / 批量操作 / 未接入刷新按钮不再作为正式 UI 能力展示
-  - 生产对齐回放入口：`tools/run_production_aligned_replay.py`（先看 `docs/howto/evaluation_entrypoints.md` 中的 `0.5B 回测 / 回放工具地图`）
-    - 当前固定补充：正式回放现在要明确区分 3 类模式：`historical_artifacts_only`（只看历史原证据）、`rebuild_missing_artifacts`（只补缺口）、`rebuild_all_with_current_incumbents`（用今天最新正式主链重放整段历史，但写入独立回放目录，不覆盖真实历史计划证据）
-    - `rebuild_all_with_current_incumbents` 下的 `default` 产物，正式语义仍然是 `team/default plan`，必须继续走 `trader -> team fusion -> final plan`；不得把 `default` 当成第 5 个 trader 去查找 `default` RL incumbent。人话：回放里的 `default` 不是“默认 trader”，而是“团队融合后的正式计划”。
-    - UI 入口：统一从 Web `诊断 -> 生产对齐回放` 页面进入；运行态看 `runtime_data/production_aligned_replay_runtime.json`，历史结果看 `runtime_data/production_aligned_replay_history/`
-    - 回放成功且 `write_reports=True` 时，会自动刷新 `production_aligned_replay` 场景的赚钱诊断 latest；不会覆盖正式 `official_offline_eval_latest`
-    - `production_aligned_replay` 场景的赚钱诊断，必须优先读取 replay 自己的 `effective_plan_root` 下生成的 `trading_plan_default.json` 与 per-trader plans，不得偷偷退回正式 `reports/trader_plans/*` 误判当前回放结论。人话：看回放赚钱诊断时，要先看这次回放自己生成的计划，不要混进正式历史计划。
+- 生产对齐回放入口：`tools/run_production_aligned_replay.py`（先看 `docs/howto/evaluation_entrypoints.md` 中的 `0.5B 回测 / 回放工具地图`）
+  - 当前固定补充：正式回放现在要明确区分 3 类模式：`historical_artifacts_only`（只看历史原证据）、`rebuild_missing_artifacts`（只补缺口）、`rebuild_all_with_current_incumbents`（用今天最新正式主链重放整段历史，但写入独立回放目录，不覆盖真实历史计划证据）
+  - `rebuild_all_with_current_incumbents` 下的 `default` 产物，正式语义仍然是 `team/default plan`，必须继续走 `trader -> team fusion -> final plan`；不得把 `default` 当成第 5 个 trader 去查找 `default` RL incumbent。人话：回放里的 `default` 不是“默认 trader”，而是“团队融合后的正式计划”。
+  - `rebuild_all_with_current_incumbents` 在重建某一天计划时，必须优先复用该交易日对应的 `runtime_data/accounting/account_snapshot_history/<date>_account_snapshot.json` 与 `seat_ledger_history/<date>_seat_ledger.json`；不得再把 `account_config=None` 传下去伪装成“今天没钱/没仓位”。人话：回放要尽量带上那天真实的钱包和持仓背景，不能因为少传了账户信息，把 RL trader 全部误压成只会 `hold`。
+  - UI 入口：统一从 Web `诊断 -> 生产对齐回放` 页面进入；运行态看 `runtime_data/production_aligned_replay_runtime.json`，历史结果看 `runtime_data/production_aligned_replay_history/`
+  - 回放成功且 `write_reports=True` 时，会自动刷新 `production_aligned_replay` 场景的赚钱诊断 latest；不会覆盖正式 `official_offline_eval_latest`
+  - `production_aligned_replay` 场景的赚钱诊断，必须优先读取 replay 自己的 `effective_plan_root` 下生成的 `trading_plan_default.json` 与 per-trader plans，不得偷偷退回正式 `reports/trader_plans/*` 误判当前回放结论。人话：看回放赚钱诊断时，要先看这次回放自己生成的计划，不要混进正式历史计划。
   - 回放方案归档：`docs/archive/FIX_HUICE_1_ARCHIVE.md`
   - RL 高预算统一外壳：`docs/howto/rl_high_budget_training.md`
   - RL 训练总览页说明：`docs/howto/rl_training_workspace.md`

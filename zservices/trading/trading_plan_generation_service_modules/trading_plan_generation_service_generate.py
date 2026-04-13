@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -85,8 +85,9 @@ def _load_market_env_plan_metadata(*, market_env_evidence: dict[str, Any] | None
         or "unknown"
     )
     model_version = (
-        str(evidence.get("model_version") or "").strip()
-        or str(pointer.get("model_version_id") or "").strip()
+        str(pointer.get("model_version_id") or "").strip()
+        or str(cache_diag.get("model_version_id") or "").strip()
+        or str(evidence.get("model_version") or "").strip()
         or "unknown"
     )
     status = "ready" if pointer else ("partial" if evidence else "missing")
@@ -100,6 +101,386 @@ def _load_market_env_plan_metadata(*, market_env_evidence: dict[str, Any] | None
         "pointer_status": str(pointer.get("status") or "").strip() or None,
         "as_of_date": str(evidence.get("as_of_date") or "").strip() or None,
     }
+
+
+def _risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(risk_hard_limits, dict) or not risk_hard_limits:
+        return {
+            "allow_new_buy": True,
+            "allow_reduce_sell": True,
+            "allow_hold": True,
+            "permission_mode": "normal",
+        }
+    risk = risk_hard_limits
+    status = str(risk.get("status") or "").strip().lower()
+    raw = risk.get("trade_permissions") if isinstance(risk.get("trade_permissions"), dict) else {}
+    permission_mode = str(raw.get("permission_mode") or "").strip().lower()
+    allow_new_buy = raw.get("allow_new_buy")
+    allow_reduce_sell = raw.get("allow_reduce_sell")
+    allow_hold = raw.get("allow_hold")
+
+    if allow_new_buy is None:
+        allow_new_buy = status in {"ok", "risk_capped"}
+    if allow_reduce_sell is None:
+        allow_reduce_sell = status in {"ok", "risk_blocked", "risk_capped"}
+    if allow_hold is None:
+        allow_hold = status in {"ok", "risk_blocked", "risk_capped"}
+    if not permission_mode:
+        if status == "risk_blocked":
+            permission_mode = "sell_only"
+        elif status == "risk_capped":
+            permission_mode = "capped_reentry"
+        elif status == "ok":
+            permission_mode = "normal"
+        else:
+            permission_mode = "halted"
+
+    return {
+        "allow_new_buy": bool(allow_new_buy),
+        "allow_reduce_sell": bool(allow_reduce_sell),
+        "allow_hold": bool(allow_hold),
+        "permission_mode": str(permission_mode),
+    }
+
+
+def _risk_blocks_all_order_building(risk_hard_limits: dict[str, Any] | None) -> bool:
+    permissions = _risk_trade_permissions(risk_hard_limits)
+    return not bool(permissions.get("allow_new_buy") or permissions.get("allow_reduce_sell"))
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except Exception:
+        return float(default)
+
+
+def _positive_min(*values: Any) -> float:
+    parsed = [float(v) for v in values if _safe_float(v, 0.0) > 0.0]
+    return float(min(parsed)) if parsed else 0.0
+
+
+def _load_recent_account_recovery_evidence(
+    *,
+    as_of_date: str,
+    account_config: dict[str, Any] | None,
+    base_risk_hard_limits: dict[str, Any] | None,
+    lookback_days: int = 5,
+    max_calendar_gap_days: int = 10,
+) -> dict[str, Any]:
+    history_dir = Path("runtime_data") / "accounting" / "account_snapshot_history"
+    try:
+        cutoff_date = datetime.fromisoformat(str(as_of_date)).date() - timedelta(days=max(1, int(max_calendar_gap_days)))
+    except Exception:
+        cutoff_date = None
+    rows: list[dict[str, Any]] = []
+    if history_dir.exists():
+        history_files = sorted(history_dir.glob("*_account_snapshot.json"))
+        for path in history_files:
+            date_part = path.name.replace("_account_snapshot.json", "")
+            if not date_part or date_part > str(as_of_date):
+                continue
+            if cutoff_date is not None:
+                try:
+                    if datetime.fromisoformat(str(date_part)).date() < cutoff_date:
+                        continue
+                except Exception:
+                    continue
+            snap = _try_read_json_dict(path)
+            if not isinstance(snap, dict):
+                continue
+            current_value = _safe_float(snap.get("current_portfolio_value"), 0.0)
+            if current_value <= 0.0:
+                continue
+            rows.append(
+                {
+                    "as_of_date": str(date_part),
+                    "current_portfolio_value": float(current_value),
+                    "source": str(path).replace("\\", "/"),
+                }
+            )
+    current_inputs = (
+        account_config.get("risk_inputs")
+        if isinstance(account_config, dict) and isinstance(account_config.get("risk_inputs"), dict)
+        else {}
+    )
+    current_value = _safe_float(current_inputs.get("current_portfolio_value"), 0.0)
+    if current_value > 0.0:
+        rows = [row for row in rows if str(row.get("as_of_date") or "") != str(as_of_date)]
+        rows.append(
+            {
+                "as_of_date": str(as_of_date),
+                "current_portfolio_value": float(current_value),
+                "source": "account_config.risk_inputs",
+            }
+        )
+    rows = sorted(rows, key=lambda row: str(row.get("as_of_date") or ""))[-max(1, int(lookback_days)) :]
+    if not rows:
+        return {
+            "status": "missing",
+            "tier": "weak",
+            "reason": "account_snapshot_history_missing",
+            "rows_used": 0,
+        }
+
+    current_row = rows[-1]
+    current_value = _safe_float(current_row.get("current_portfolio_value"), 0.0)
+    recent_low = min(_safe_float(row.get("current_portfolio_value"), 0.0) for row in rows if _safe_float(row.get("current_portfolio_value"), 0.0) > 0.0)
+    prev_row = rows[-2] if len(rows) >= 2 else None
+    prev_value = _safe_float((prev_row or {}).get("current_portfolio_value"), 0.0)
+    rebound_from_recent_low = (
+        float((current_value - recent_low) / recent_low)
+        if recent_low > 0.0 and current_value >= recent_low
+        else 0.0
+    )
+    vs_prev_change = (
+        float((current_value - prev_value) / prev_value)
+        if prev_value > 0.0
+        else None
+    )
+    evidence = (
+        base_risk_hard_limits.get("evidence")
+        if isinstance(base_risk_hard_limits, dict) and isinstance(base_risk_hard_limits.get("evidence"), dict)
+        else {}
+    )
+    thresholds = evidence.get("thresholds") if isinstance(evidence.get("thresholds"), dict) else {}
+    peak_drawdown = _safe_float(evidence.get("peak_drawdown"), 0.0)
+    peak_drawdown_limit = _safe_float(thresholds.get("max_peak_drawdown"), 0.0)
+
+    tier = "weak"
+    reason = "rebound_not_confirmed"
+    if len(rows) < 2:
+        tier = "weak"
+        reason = "insufficient_history"
+    elif peak_drawdown_limit > 0.0 and peak_drawdown > peak_drawdown_limit * 2.0:
+        tier = "weak"
+        reason = "peak_drawdown_still_too_deep"
+    elif rebound_from_recent_low >= 0.03 and (vs_prev_change is None or vs_prev_change >= -0.002):
+        tier = "strong"
+        reason = "account_rebounded_from_recent_low"
+    elif rebound_from_recent_low >= 0.01 and (vs_prev_change is None or vs_prev_change >= -0.01):
+        tier = "healing"
+        reason = "account_stopped_making_new_lows"
+
+    return {
+        "status": "success",
+        "tier": str(tier),
+        "reason": str(reason),
+        "rows_used": int(len(rows)),
+        "current_portfolio_value": float(current_value),
+        "recent_low_portfolio_value": float(recent_low),
+        "rebound_from_recent_low": float(rebound_from_recent_low),
+        "vs_prev_change": float(vs_prev_change) if vs_prev_change is not None else None,
+        "latest_as_of_date": str(current_row.get("as_of_date") or ""),
+        "max_calendar_gap_days": int(max_calendar_gap_days),
+        "sources": [str(row.get("source") or "") for row in rows],
+    }
+
+
+def _load_sector_reentry_evidence_from_snapshot(
+    *,
+    snapshot: dict[str, Any] | None,
+    trader_type: str,
+) -> dict[str, Any]:
+    if not isinstance(snapshot, dict):
+        return {
+            "status": "missing",
+            "tier": "unknown",
+            "reason": "stock_selection_snapshot_missing",
+        }
+    root = snapshot.get("stock_selection_by_trader") if isinstance(snapshot.get("stock_selection_by_trader"), dict) else {}
+    trader_keys = (
+        ["stable", "trend", "opportunistic", "explorer"]
+        if str(trader_type or "default") == "default"
+        else [str(trader_type or "").strip()]
+    )
+    ratios: list[dict[str, float]] = []
+    for key in trader_keys:
+        node = root.get(key) if isinstance(root.get(key), dict) else {}
+        diag = node.get("diagnostics") if isinstance(node.get("diagnostics"), dict) else {}
+        sector_features = diag.get("sector_features") if isinstance(diag.get("sector_features"), dict) else {}
+        selection_count = int(node.get("selection_count") or diag.get("candidate_count") or 0)
+        if selection_count <= 0:
+            continue
+        ratios.append(
+            {
+                "coverage_ratio": float(_safe_float(sector_features.get("sector_pct_nonnull"), 0.0) / float(selection_count)),
+                "turnover_ratio": float(_safe_float(sector_features.get("sector_turnover_nonnull"), 0.0) / float(selection_count)),
+                "nonzero_ratio": float(_safe_float(sector_features.get("sector_count_nonzero"), 0.0) / float(selection_count)),
+            }
+        )
+    if not ratios:
+        return {
+            "status": "missing",
+            "tier": "unknown",
+            "reason": "sector_features_missing",
+        }
+    coverage_ratio = sum(item["coverage_ratio"] for item in ratios) / float(len(ratios))
+    turnover_ratio = sum(item["turnover_ratio"] for item in ratios) / float(len(ratios))
+    nonzero_ratio = sum(item["nonzero_ratio"] for item in ratios) / float(len(ratios))
+
+    if coverage_ratio >= 0.85 and turnover_ratio >= 0.85 and nonzero_ratio >= 0.60:
+        tier = "strong"
+        reason = "sector_features_well_covered"
+    elif coverage_ratio >= 0.60 and turnover_ratio >= 0.60 and nonzero_ratio >= 0.35:
+        tier = "available"
+        reason = "sector_features_partially_available"
+    else:
+        tier = "weak"
+        reason = "sector_features_too_sparse"
+
+    return {
+        "status": "success",
+        "tier": str(tier),
+        "reason": str(reason),
+        "coverage_ratio": float(coverage_ratio),
+        "turnover_ratio": float(turnover_ratio),
+        "nonzero_ratio": float(nonzero_ratio),
+        "traders_checked": list(trader_keys),
+    }
+
+
+def _evaluate_market_recovery_evidence(
+    *,
+    market_env_evidence: dict[str, Any] | None,
+) -> dict[str, Any]:
+    evidence = dict(market_env_evidence or {})
+    status = str(evidence.get("status") or "").strip().lower()
+    risk_level = str(evidence.get("risk_level") or "").strip().lower()
+    environment = str(evidence.get("environment") or "").strip().lower()
+    trend_direction = str(evidence.get("trend_direction") or "").strip().lower()
+    confidence = _safe_float(evidence.get("confidence"), 0.0)
+    trend_strength = _safe_float(evidence.get("trend_strength"), 0.0)
+    if status != "success":
+        return {
+            "status": "missing",
+            "tier": "weak",
+            "reason": "market_env_missing_or_failed",
+            "risk_level": risk_level or None,
+            "environment": environment or None,
+            "trend_direction": trend_direction or None,
+        }
+
+    severe_down = (
+        risk_level == "high"
+        or environment in {"trend_down", "panic", "crash"}
+        or (trend_direction in {"down", "downward"} and confidence >= 0.30 and trend_strength >= 0.10)
+    )
+    if severe_down:
+        tier = "weak"
+        reason = "market_still_risk_off"
+    elif risk_level == "low" and environment not in {"trend_down", "panic", "crash"} and trend_direction not in {"down", "downward"} and confidence >= 0.35:
+        tier = "strong"
+        reason = "market_recovery_confirmed"
+    else:
+        tier = "healing"
+        reason = "market_not_worsening"
+
+    return {
+        "status": "success",
+        "tier": str(tier),
+        "reason": str(reason),
+        "risk_level": risk_level or None,
+        "environment": environment or None,
+        "trend_direction": trend_direction or None,
+        "confidence": float(confidence),
+        "trend_strength": float(trend_strength),
+    }
+
+
+def _apply_reentry_governance_to_risk_hard_limits(
+    *,
+    as_of_date: str,
+    cfg: Any,
+    base_risk_hard_limits: dict[str, Any] | None,
+    market_env_evidence: dict[str, Any] | None,
+    account_config: dict[str, Any] | None,
+    snapshot: dict[str, Any] | None,
+    trader_type: str,
+) -> dict[str, Any] | None:
+    if not isinstance(base_risk_hard_limits, dict):
+        return base_risk_hard_limits
+    status = str(base_risk_hard_limits.get("status") or "").strip().lower()
+    if status != "risk_capped":
+        return dict(base_risk_hard_limits)
+
+    out = dict(base_risk_hard_limits)
+    out["trade_permissions"] = dict(base_risk_hard_limits.get("trade_permissions") or {})
+    out["evidence"] = dict(base_risk_hard_limits.get("evidence") or {})
+    reasons = [str(x) for x in (base_risk_hard_limits.get("reasons") or []) if str(x)]
+    reasons = [item for item in reasons if not item.startswith("reentry_governance:")]
+
+    market_recovery = _evaluate_market_recovery_evidence(market_env_evidence=market_env_evidence)
+    account_recovery = _load_recent_account_recovery_evidence(
+        as_of_date=str(as_of_date),
+        account_config=account_config,
+        base_risk_hard_limits=base_risk_hard_limits,
+    )
+    sector_recovery = _load_sector_reentry_evidence_from_snapshot(
+        snapshot=snapshot,
+        trader_type=str(trader_type or "default"),
+    )
+
+    existing_cap = _safe_float(base_risk_hard_limits.get("effective_position_limit"), 0.0)
+    cfg_max_position_size = _safe_float(getattr(cfg, "max_position_size", 0.0), 0.0)
+    l1_cap = _positive_min(existing_cap, cfg_max_position_size * 0.25) or existing_cap
+    l2_cap = _positive_min(existing_cap, cfg_max_position_size * 0.50) or existing_cap
+
+    market_tier = str(market_recovery.get("tier") or "weak")
+    account_tier = str(account_recovery.get("tier") or "weak")
+    sector_tier = str(sector_recovery.get("tier") or "unknown")
+
+    if market_tier == "weak" or account_tier == "weak":
+        stage = "wait"
+        permission_mode = "sell_only"
+        allow_new_buy = False
+        effective_limit = 0.0
+        reason = "recovery_evidence_not_ready"
+    elif market_tier == "strong" and account_tier == "strong" and sector_tier != "weak":
+        stage = "l2"
+        permission_mode = "capped_reentry_l2"
+        allow_new_buy = True
+        effective_limit = float(max(0.0, l2_cap))
+        reason = "market_and_account_recovery_confirmed"
+    else:
+        stage = "l1"
+        permission_mode = "capped_reentry_l1"
+        allow_new_buy = True
+        effective_limit = float(max(0.0, l1_cap))
+        reason = "partial_recovery_confirmed"
+
+    if allow_new_buy and effective_limit <= 0.0:
+        stage = "wait"
+        permission_mode = "sell_only"
+        allow_new_buy = False
+        effective_limit = 0.0
+        reason = "effective_limit_not_positive"
+
+    reasons.append(f"reentry_governance:{stage}")
+    out["reasons"] = reasons
+    out["max_position_size"] = float(effective_limit)
+    out["effective_position_limit"] = float(max(0.01, effective_limit)) if effective_limit > 0.0 else 0.0
+    out["trade_permissions"] = {
+        "allow_new_buy": bool(allow_new_buy),
+        "allow_reduce_sell": True,
+        "allow_hold": True,
+        "permission_mode": str(permission_mode),
+    }
+    out["evidence"]["reentry_governance"] = {
+        "status": "applied",
+        "as_of_date": str(as_of_date),
+        "stage": str(stage),
+        "reason": str(reason),
+        "base_status": str(status),
+        "base_permission_mode": str((_risk_trade_permissions(base_risk_hard_limits) or {}).get("permission_mode") or ""),
+        "base_effective_position_limit": float(existing_cap),
+        "adjusted_effective_position_limit": float(out.get("effective_position_limit") or 0.0),
+        "cfg_max_position_size": float(cfg_max_position_size),
+        "market_recovery": dict(market_recovery),
+        "account_recovery": dict(account_recovery),
+        "sector_recovery": dict(sector_recovery),
+    }
+    return out
 
 
 def _find_stock_selector_registry_entry(
@@ -305,21 +686,21 @@ def generate_trading_plan_for_date(
 
     # Risk hard limits (optional): only when upstream provides explicit risk_inputs
     # derived from SSOT account snapshot (avoid faking risk inputs when missing).
-    risk_hard_limits: dict[str, Any] | None = None
+    base_risk_hard_limits: dict[str, Any] | None = None
     if isinstance(account_config, dict):
         ri = account_config.get("risk_inputs")
         if isinstance(ri, dict) and ri:
             try:
                 from strategies.risk.risk_manager import RiskManager
 
-                risk_hard_limits = RiskManager().get_hard_risk_limits(dict(ri))
-                portfolio_diag["risk_hard_limits"] = risk_hard_limits
+                base_risk_hard_limits = RiskManager().get_hard_risk_limits(dict(ri))
+                portfolio_diag["risk_hard_limits"] = base_risk_hard_limits
             except Exception as exc:
                 portfolio_diag["risk_hard_limits"] = {
                     "status": "error",
                     "reasons": [f"risk_manager_error:{exc}"],
                 }
-                risk_hard_limits = None
+                base_risk_hard_limits = None
 
     # 生成计划的对象集合：若提供 trader_types，则逐一输出；否则输出 default。
     # 注意：传入字符串 "default" 时，正式语义仍是 canonical team/default plan，
@@ -367,6 +748,7 @@ def generate_trading_plan_for_date(
     snapshot_auto_exclusions_cache: dict[str, tuple[set[str], dict[str, Any]]] = {}
 
     for tr_type in targets:
+        risk_hard_limits = dict(base_risk_hard_limits) if isinstance(base_risk_hard_limits, dict) else base_risk_hard_limits
         payload: dict[str, Any] = {}
         symbols_for_orders: list[str] = []
         team_signals: dict[str, dict[str, Any]] = {}
@@ -559,6 +941,16 @@ def generate_trading_plan_for_date(
             if isinstance(gov, dict) and gov:
                 governance = dict(gov)
 
+        risk_hard_limits = _apply_reentry_governance_to_risk_hard_limits(
+            as_of_date=str(as_of_date),
+            cfg=cfg_effective,
+            base_risk_hard_limits=risk_hard_limits,
+            market_env_evidence=dict(market_env_evidence or {}),
+            account_config=account_config if isinstance(account_config, dict) else None,
+            snapshot=snapshot,
+            trader_type=str(tr_type or "default"),
+        )
+
         portfolio = dict(portfolio_for_planner)
         canonical_plan_inputs = _plan_inputs.without_held_add_experiment_flag_for_trader(
             plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
@@ -589,12 +981,12 @@ def generate_trading_plan_for_date(
                 }
                 exec_diag = {"status": "skipped", "reason": "no_signals"}
             else:
-                if (
-                    isinstance(risk_hard_limits, dict)
-                    and str(risk_hard_limits.get("status") or "").lower() != "ok"
-                ):
+                if isinstance(plan_diagnostics, dict) and isinstance(risk_hard_limits, dict):
+                    plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
+                    plan_diagnostics["risk_trade_permissions"] = _risk_trade_permissions(risk_hard_limits)
+                if _risk_blocks_all_order_building(risk_hard_limits):
                     if isinstance(plan_diagnostics, dict):
-                        plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
+                        plan_diagnostics["risk_hard_limits_blocked_all_orders"] = True
                     trading_plan = {
                         "orders": [],
                         "total_value": float(cfg_effective.total_value_default),
@@ -659,9 +1051,9 @@ def generate_trading_plan_for_date(
                                 closes_by_symbol = {}
 
                         per_name_cap: float | None = None
-                        if isinstance(risk_hard_limits, dict) and str(
-                            risk_hard_limits.get("status") or ""
-                        ).lower() == "ok":
+                        if isinstance(risk_hard_limits, dict) and bool(
+                            _risk_trade_permissions(risk_hard_limits).get("allow_new_buy")
+                        ):
                             try:
                                 per_name_cap = float(
                                     risk_hard_limits.get("effective_position_limit")
@@ -907,12 +1299,21 @@ def generate_trading_plan_for_date(
                         except Exception:
                             pass
                     if not orders:
-                        trading_plan = {
-                            "orders": [],
-                            "total_value": float(cfg_effective.total_value_default),
-                            "status": "no_signals",
-                            "reason": "no_executable_orders (tp_v2_team_pipeline)",
-                        }
+                        risk_status = str((risk_hard_limits or {}).get("status") or "").strip().lower()
+                        if risk_status == "risk_blocked":
+                            trading_plan = {
+                                "orders": [],
+                                "total_value": float(cfg_effective.total_value_default),
+                                "status": "risk_blocked",
+                                "reason": "risk_sell_only_no_executable_orders (tp_v2_team_pipeline)",
+                            }
+                        else:
+                            trading_plan = {
+                                "orders": [],
+                                "total_value": float(cfg_effective.total_value_default),
+                                "status": "no_signals",
+                                "reason": "no_executable_orders (tp_v2_team_pipeline)",
+                            }
                     else:
                         trading_plan = {
                             "orders": list(orders),
@@ -995,12 +1396,12 @@ def generate_trading_plan_for_date(
                 }
                 exec_diag = {"status": "skipped", "reason": "no_signals"}
             else:
-                if (
-                    isinstance(risk_hard_limits, dict)
-                    and str(risk_hard_limits.get("status") or "").lower() != "ok"
-                ):
+                if isinstance(plan_diagnostics, dict) and isinstance(risk_hard_limits, dict):
+                    plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
+                    plan_diagnostics["risk_trade_permissions"] = _risk_trade_permissions(risk_hard_limits)
+                if _risk_blocks_all_order_building(risk_hard_limits):
                     if isinstance(plan_diagnostics, dict):
-                        plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
+                        plan_diagnostics["risk_hard_limits_blocked_all_orders"] = True
                     trading_plan = {
                         "orders": [],
                         "total_value": float(cfg_effective.total_value_default),
@@ -1037,9 +1438,9 @@ def generate_trading_plan_for_date(
                                                 cost_price_by_symbol[str(_sym)] = float(cp)
 
                             per_name_cap: float | None = None
-                            if isinstance(risk_hard_limits, dict) and str(
-                                risk_hard_limits.get("status") or ""
-                            ).lower() == "ok":
+                            if isinstance(risk_hard_limits, dict) and bool(
+                                _risk_trade_permissions(risk_hard_limits).get("allow_new_buy")
+                            ):
                                 try:
                                     per_name_cap = float(
                                         risk_hard_limits.get("effective_position_limit")
@@ -1283,12 +1684,21 @@ def generate_trading_plan_for_date(
                         except Exception:
                             pass
                     if not orders:
-                        trading_plan = {
-                            "orders": [],
-                            "total_value": float(cfg_effective.total_value_default),
-                            "status": "no_signals",
-                            "reason": "no_executable_orders (tp_v2_team_pipeline)",
-                        }
+                        risk_status = str((risk_hard_limits or {}).get("status") or "").strip().lower()
+                        if risk_status == "risk_blocked":
+                            trading_plan = {
+                                "orders": [],
+                                "total_value": float(cfg_effective.total_value_default),
+                                "status": "risk_blocked",
+                                "reason": "risk_sell_only_no_executable_orders (tp_v2_team_pipeline)",
+                            }
+                        else:
+                            trading_plan = {
+                                "orders": [],
+                                "total_value": float(cfg_effective.total_value_default),
+                                "status": "no_signals",
+                                "reason": "no_executable_orders (tp_v2_team_pipeline)",
+                            }
                     else:
                         trading_plan = {
                             "orders": list(orders),
@@ -1311,6 +1721,14 @@ def generate_trading_plan_for_date(
             )
         if isinstance(plan_diagnostics, dict) and "portfolio" not in plan_diagnostics:
             plan_diagnostics["portfolio"] = dict(portfolio_diag)
+        if isinstance(plan_diagnostics, dict) and isinstance(risk_hard_limits, dict):
+            reentry_diag = (
+                (risk_hard_limits.get("evidence") or {}).get("reentry_governance")
+                if isinstance(risk_hard_limits.get("evidence"), dict)
+                else None
+            )
+            if isinstance(reentry_diag, dict):
+                plan_diagnostics["risk_reentry_governance"] = dict(reentry_diag)
 
         # Evidence: executable order conversion result (A-share 100-share lots).
         try:
@@ -1872,10 +2290,10 @@ def generate_trading_plan_for_date(
                 }
                 gov_exec_diag = {"status": "skipped", "reason": "no_signals"}
             else:
-                if (
-                    isinstance(risk_hard_limits, dict)
-                    and str(risk_hard_limits.get("status") or "").lower() != "ok"
-                ):
+                if isinstance(plan_diagnostics, dict) and isinstance(risk_hard_limits, dict):
+                    plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
+                    plan_diagnostics["risk_trade_permissions"] = _risk_trade_permissions(risk_hard_limits)
+                if _risk_blocks_all_order_building(risk_hard_limits):
                     gov_plan = {
                         "orders": [],
                         "total_value": float(cfg.total_value_default),
@@ -1902,12 +2320,21 @@ def generate_trading_plan_for_date(
                         enable_rebalance=(tr_type is None),
                     )
                     if not gov_orders:
-                        gov_plan = {
-                            "orders": [],
-                            "total_value": float(cfg.total_value_default),
-                            "status": "no_signals",
-                            "reason": "no_executable_orders (tp_v2_team_pipeline:governed)",
-                        }
+                        risk_status = str((risk_hard_limits or {}).get("status") or "").strip().lower()
+                        if risk_status == "risk_blocked":
+                            gov_plan = {
+                                "orders": [],
+                                "total_value": float(cfg.total_value_default),
+                                "status": "risk_blocked",
+                                "reason": "risk_sell_only_no_executable_orders (tp_v2_team_pipeline:governed)",
+                            }
+                        else:
+                            gov_plan = {
+                                "orders": [],
+                                "total_value": float(cfg.total_value_default),
+                                "status": "no_signals",
+                                "reason": "no_executable_orders (tp_v2_team_pipeline:governed)",
+                            }
                     else:
                         gov_plan = {
                             "orders": list(gov_orders),

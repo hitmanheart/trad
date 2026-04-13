@@ -127,10 +127,13 @@
   - 输出：
     - `status`
     - `effective_position_limit`
+    - `trade_permissions`
     - `risk_score`
-  - 严重时直接 `risk_blocked`，并把 `effective_position_limit=0.0`
+  - Phase A 起：
+    - `daily_loss / daily_drawdown` 超线：`status=risk_blocked`，但 `trade_permissions.allow_reduce_sell=true`
+    - 仅 `peak_drawdown` 超线：`status=risk_capped`，进入保守恢复，不再永久全冻结
 - 人话：
-  - 这层不是“平时默认买 40%”，而是“当回撤/亏损危险时，把你今天还能加多少仓直接压下来，甚至归零”。
+  - 这层不是“平时默认买 40%”，而是“当回撤/亏损危险时，把你今天还能加多少仓直接压下来”；同时要保留“该减仓时还能卖”的保命能力。
 
 ### F. 席位/账户预算层
 
@@ -198,6 +201,73 @@
 
 - 缺口 3：live 主链里缺少一个清晰、单独命名的“集中度护栏总开关”
   - 后果：后续若直接提高单票上限，回撤和拥挤风险可能先于收益改善。
+
+- 缺口 4：历史上把 `status != ok` 直接等价成“所有交易都冻结”
+  - 后果：系统会把“禁止新买”和“允许卖出保命”混为一谈，回撤后容易长期锁死。
+
+## 4.1）Phase A 正式收口
+
+- 统一消费口径
+  - `trading_plan_generation_service_generate.py`
+  - `trading_plan_generation_service_order_builder.py`
+  - `team_seat_budget_snapshot_service.py`
+  - 以上模块今后都不应再用 `status != ok` 直接推导“全部冻结”，而应优先消费：
+    - `trade_permissions.allow_new_buy`
+    - `trade_permissions.allow_reduce_sell`
+    - `trade_permissions.permission_mode`
+
+- 当前推荐解释
+  - `sell_only`
+    - 人话：不准继续买，但允许卖出保命。
+  - `capped_reentry`
+    - 人话：账户还处在大回撤恢复期，不是彻底解封，只能用更小仓位试探恢复。
+
+## 4.2）Phase B 最小恢复治理
+
+- 当前结构
+  - `RiskManager`
+    - 先给出“硬风控事实”：
+      - `risk_blocked`
+      - `risk_capped`
+      - `trade_permissions`
+  - `trading_plan_generation_service_generate.py`
+    - 再根据当天证据，决定 `risk_capped` 是：
+      - 继续 `sell_only`
+      - 进入 `capped_reentry_l1`
+      - 进入 `capped_reentry_l2`
+
+- 目标结构
+  - 风险硬闸仍然保命优先；
+  - 恢复节奏只在计划生成层做一层最小叠加；
+  - 不把恢复逻辑分散到订单层、预算层各写一遍。
+
+- 迁移动线
+  - 第一步：保留 `risk_blocked` 不放开；
+  - 第二步：只对 `risk_capped` 做恢复分层；
+  - 第三步：把恢复证据落进计划诊断与回放证据链；
+  - 第四步：再观察是否需要更长周期的恢复节奏优化。
+
+- 当前正式语义
+  - `risk_blocked`
+    - 保持 `sell_only`
+    - 人话：日内风险已经太大，只能卖出保命，不能恢复买入。
+  - `risk_capped + 证据弱`
+    - `permission_mode=sell_only`
+    - 人话：根因还是历史峰值回撤恢复期，但今天大盘/账户还没明显止跌，不允许试探恢复。
+  - `risk_capped + 证据一般`
+    - `permission_mode=capped_reentry_l1`
+    - 单票有效上限不高于正式基线的 25%
+    - 人话：只允许先拿很小仓位试水。
+  - `risk_capped + 证据较强`
+    - `permission_mode=capped_reentry_l2`
+    - 单票有效上限不高于正式基线的 50%
+    - 人话：允许更大一点的恢复，但仍比正常期保守。
+
+- 当前不建议做的事
+  - 不建议把恢复节奏直接交给 RL 决定
+    - 原因：这属于系统性风险治理，黑盒误判的代价太高。
+  - 不建议引入多周级复杂状态机
+    - 原因：现阶段更需要最小可验证闭环，而不是重设计。
 
 ## 5）当前不建议直接做的事
 

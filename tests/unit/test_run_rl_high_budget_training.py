@@ -20,6 +20,7 @@ from tools.run_rl_high_budget_training import (
     _build_registry_write_gate_summary_line,
     _build_high_budget_schedule,
     _build_progress_payload,
+    _estimate_high_budget_eta_from_child_task,
     _build_search_reuse_diagnostics,
     _collect_market_env_cache_targets,
     _build_index_daily_preflight,
@@ -252,6 +253,20 @@ def test_build_progress_payload_reports_pct_and_eta() -> None:
     assert out["eta_seconds"] == 60.0
     assert out["current_pass_index"] == 2
     assert out["active_traders"] == ["stable"]
+
+
+def test_estimate_high_budget_eta_from_child_task_adds_future_pass_units() -> None:
+    out = _estimate_high_budget_eta_from_child_task(
+        child_task={
+            "completed_units": 1,
+            "eta_seconds": 120.0,
+        },
+        completed_before_pass=0,
+        traders_per_pass=2,
+        total_units=4,
+    )
+
+    assert out == 360.0
 
 
 def test_extract_turnover_cost_ratio_falls_back_to_cost_diagnostics() -> None:

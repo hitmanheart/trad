@@ -681,6 +681,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 强约束：
       - 兼容 latest `runtime_data/profit_path_diagnostics_last.json` 只作为旧入口保留；正式 UI / 工具优先按场景 latest 读取
       - 当 `scene_type=production_aligned_replay` 时，必须优先读取 replay 结果中的 `effective_plan_root/<window_end>/trading_plan_default.json` 与对应 per-trader plans；不得静默退回 `reports/trader_plans/<window_end>/*`
+      - 当 `replay_mode=rebuild_all_with_current_incumbents` 时，计划重建必须优先复用同日历史账户快照：`runtime_data/accounting/account_snapshot_history/<date>_account_snapshot.json` 与 `runtime_data/accounting/seat_ledger_history/<date>_seat_ledger.json`；不得以 `account_config=None` 生成“空资金/空仓位”语义的伪回放。
       - `equal_weight_committee` 若没有研究对照器，只能显式写 `missing_research_comparator`
       - 若没有真实执行事实，`execution_gap` 只能显式写 `missing_execution_fact`
       - 不得新造近义字段替代 `trader_intended_target_position / final_target_position / desired_delta_position / scheduled_target_today`

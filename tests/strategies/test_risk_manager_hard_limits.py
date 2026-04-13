@@ -23,7 +23,7 @@ def test_risk_manager_hard_limits_fail_fast_when_missing_required_inputs() -> No
     assert float(out.get("effective_position_limit") or 0.0) == 0.0
 
 
-def test_risk_manager_hard_limits_blocks_on_peak_drawdown_breach() -> None:
+def test_risk_manager_hard_limits_caps_reentry_on_peak_drawdown_breach() -> None:
     rm = RiskManager(
         config={
             "max_peak_drawdown": 0.1,
@@ -41,8 +41,12 @@ def test_risk_manager_hard_limits_blocks_on_peak_drawdown_breach() -> None:
             "consecutive_losses": 0,
         }
     )
-    assert out.get("status") == "risk_blocked"
-    assert float(out.get("effective_position_limit") or 0.0) == 0.0
+    assert out.get("status") == "risk_capped"
+    assert float(out.get("effective_position_limit") or 0.0) > 0.0
+    permissions = out.get("trade_permissions") or {}
+    assert permissions.get("allow_new_buy") is True
+    assert permissions.get("allow_reduce_sell") is True
+    assert permissions.get("permission_mode") == "capped_reentry"
 
 
 def test_risk_manager_hard_limits_blocks_on_daily_loss_breach() -> None:
@@ -65,6 +69,10 @@ def test_risk_manager_hard_limits_blocks_on_daily_loss_breach() -> None:
     )
     assert out.get("status") == "risk_blocked"
     assert float(out.get("effective_position_limit") or 0.0) == 0.0
+    permissions = out.get("trade_permissions") or {}
+    assert permissions.get("allow_new_buy") is False
+    assert permissions.get("allow_reduce_sell") is True
+    assert permissions.get("permission_mode") == "sell_only"
 
 
 def test_risk_manager_hard_limits_ok_returns_positive_effective_limit() -> None:
@@ -111,6 +119,10 @@ def test_risk_manager_daily_drawdown_uses_intraday_peak_when_available() -> None
     assert out.get("status") == "risk_blocked"
     reasons = list(out.get("reasons") or [])
     assert any(str(r).startswith("daily_drawdown_breached:") for r in reasons)
+    permissions = out.get("trade_permissions") or {}
+    assert permissions.get("allow_new_buy") is False
+    assert permissions.get("allow_reduce_sell") is True
+    assert permissions.get("permission_mode") == "sell_only"
 
 
 def test_risk_manager_daily_drawdown_does_not_fallback_to_day_start_when_intraday_peak_missing() -> None:

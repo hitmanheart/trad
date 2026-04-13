@@ -24,6 +24,7 @@ from zservices.governance.manual_review_item_ids import (
     paper_auto_evolution_item_id,
     promotion_evidence_item_id,
     stock_selector_auto_promotion_item_id,
+    stock_selector_quality_repair_item_id,
 )
 
 RUNTIME_DIR = Path("runtime_data")
@@ -39,6 +40,9 @@ PROMOTION_EVIDENCE_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
 
 # ---- LGBM: 正式周训自动晋级通知（已生效，仅需人工知悉） ----
 STOCK_SELECTOR_AUTO_PROMOTION_LAST = RUNTIME_DIR / "stock_selector_auto_promotion_last.json"
+
+# ---- Selector quality repair：建议人工介入修 selector（只读编排报告） ----
+STOCK_SELECTOR_QUALITY_REPAIR_LAST = RUNTIME_DIR / "stock_selector_quality_repair_last.json"
 
 # ---- Paper lane: TradingPolicy 自动进化（强流程：必须人工 ack 才可 apply） ----
 PAPER_AUTO_EVOLUTION_LAST = RUNTIME_DIR / "paper_active" / "paper_auto_evolution_last.json"
@@ -299,6 +303,38 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     summary=summary,
                     detail_hint=str(STOCK_SELECTOR_AUTO_PROMOTION_LAST).replace("\\", "/"),
                     action_hint="建议：进入“晋升证据审核详情”查看已生效版本；确认后仅记录已知悉，不会阻塞或回退当前正式模型。",
+                )
+            )
+
+    # 7) Selector quality repair：建议人工介入修 selector（只读编排报告）
+    selector_quality_repair = _read_json(STOCK_SELECTOR_QUALITY_REPAIR_LAST)
+    if isinstance(selector_quality_repair, dict) and selector_quality_repair:
+        decision = selector_quality_repair.get("decision") if isinstance(selector_quality_repair.get("decision"), dict) else {}
+        if bool(decision.get("manual_review_required")):
+            intervention_summary = (
+                selector_quality_repair.get("intervention_summary")
+                if isinstance(selector_quality_repair.get("intervention_summary"), dict)
+                else {}
+            )
+            item_id = stock_selector_quality_repair_item_id(selector_quality_repair)
+            updated = str(selector_quality_repair.get("generated_at") or "").strip() or _safe_mtime_iso(STOCK_SELECTOR_QUALITY_REPAIR_LAST)
+            summary = str(intervention_summary.get("summary") or "").strip()
+            if not summary:
+                summary = "当前建议人工介入修 selector，先定位弱组，再决定是否重训与 adopt。"
+            severity = str(intervention_summary.get("severity") or "warning").strip().lower() or "warning"
+            if severity not in {"info", "warning", "error"}:
+                severity = "warning"
+            items.append(
+                ManualReviewItem(
+                    item_id=item_id,
+                    title="选股质量修复建议",
+                    status="pending",
+                    severity=severity,
+                    updated_at_utc=updated,
+                    page_key="stock_selection_quality",
+                    summary=summary,
+                    detail_hint=str(STOCK_SELECTOR_QUALITY_REPAIR_LAST).replace("\\", "/"),
+                    action_hint="建议：进入“ICIR 选股质量”页查看人工介入提示，按弱组 -> 重训 selector -> adopt 的顺序执行。",
                 )
             )
 

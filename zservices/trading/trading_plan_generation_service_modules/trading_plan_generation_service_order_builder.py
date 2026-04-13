@@ -95,6 +95,46 @@ def _resolve_signal_seat_id(
     return None
 
 
+def _extract_risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(risk_hard_limits, dict) or not risk_hard_limits:
+        return {
+            "allow_new_buy": True,
+            "allow_reduce_sell": True,
+            "allow_hold": True,
+            "permission_mode": "normal",
+        }
+    risk = risk_hard_limits
+    status = str(risk.get("status") or "").strip().lower()
+    raw = risk.get("trade_permissions") if isinstance(risk.get("trade_permissions"), dict) else {}
+    permission_mode = str(raw.get("permission_mode") or "").strip().lower()
+    allow_new_buy = raw.get("allow_new_buy")
+    allow_reduce_sell = raw.get("allow_reduce_sell")
+    allow_hold = raw.get("allow_hold")
+
+    if allow_new_buy is None:
+        allow_new_buy = status in {"ok", "risk_capped"}
+    if allow_reduce_sell is None:
+        allow_reduce_sell = status in {"ok", "risk_blocked", "risk_capped"}
+    if allow_hold is None:
+        allow_hold = status in {"ok", "risk_blocked", "risk_capped"}
+    if not permission_mode:
+        if status == "risk_blocked":
+            permission_mode = "sell_only"
+        elif status == "risk_capped":
+            permission_mode = "capped_reentry"
+        elif status == "ok":
+            permission_mode = "normal"
+        else:
+            permission_mode = "halted"
+
+    return {
+        "allow_new_buy": bool(allow_new_buy),
+        "allow_reduce_sell": bool(allow_reduce_sell),
+        "allow_hold": bool(allow_hold),
+        "permission_mode": str(permission_mode),
+    }
+
+
 def _build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
     """Build a stable, facts-only summary for executable order conversion diagnostics.
 
@@ -322,6 +362,7 @@ def _build_executable_orders_from_signals(
             auto_sell_added = 0
 
     per_name_cap: float | None = None
+    risk_trade_permissions = _extract_risk_trade_permissions(risk_hard_limits)
     if isinstance(risk_hard_limits, dict):
         # Evidence-only snapshot for debugging/offline compare.
         try:
@@ -349,13 +390,14 @@ def _build_executable_orders_from_signals(
         except Exception:
             diag["risk_hard_limits"] = {"status": "error", "reason": "non_jsonable"}
 
-        if str(risk_hard_limits.get("status") or "").lower() == "ok":
+        if bool(risk_trade_permissions.get("allow_new_buy")):
             try:
                 per_name_cap = float(risk_hard_limits.get("effective_position_limit"))
             except Exception:
                 per_name_cap = None
             if per_name_cap is not None and per_name_cap < 0.0:
                 per_name_cap = 0.0
+    diag["risk_trade_permissions"] = dict(risk_trade_permissions)
 
     # Phase 0: RebalanceScheduler（分批执行器）
     # - 目的：把“最终目标仓位”转换为“今天先推进多少”（减少换手/手续费冲击）
@@ -626,6 +668,8 @@ def _build_executable_orders_from_signals(
         lot_size = 100
     diag.setdefault("buy_qty_adjusted_count", 0)
     diag.setdefault("buy_qty_blocked_count", 0)
+    diag.setdefault("risk_permission_buy_blocked_count", 0)
+    diag.setdefault("risk_permission_sell_blocked_count", 0)
     diag.setdefault("buy_qty_adjusted_preview", [])
     diag.setdefault("seat_budget_buy_qty_adjusted_count", 0)
     diag.setdefault("seat_budget_buy_qty_blocked_count", 0)
@@ -674,6 +718,17 @@ def _build_executable_orders_from_signals(
                 seat_budget_remaining=seat_budget_remaining,
                 seat_owner_alias=seat_owner_alias,
             )
+
+            if side_s == "buy" and not bool(risk_trade_permissions.get("allow_new_buy")):
+                diag["risk_permission_buy_blocked_count"] = int(
+                    diag.get("risk_permission_buy_blocked_count") or 0
+                ) + 1
+                continue
+            if side_s == "sell" and not bool(risk_trade_permissions.get("allow_reduce_sell")):
+                diag["risk_permission_sell_blocked_count"] = int(
+                    diag.get("risk_permission_sell_blocked_count") or 0
+                ) + 1
+                continue
 
             if side_s == "buy":
                 # Make quantity cash-feasible under (price + transaction_cost_rate).

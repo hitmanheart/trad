@@ -288,7 +288,10 @@
     - `runtime_data/stock_selection_quality_regime_slice_history/*.json`
     - `runtime_data/stock_selection_factor_governance_last.json`
     - `runtime_data/stock_selection_factor_governance_history/*.json`
+    - `runtime_data/stock_selector_quality_repair_last.json`
+    - `runtime_data/stock_selector_quality_repair_history/*.json`
     - `tools/build_stock_selection_quality_snapshot.py`
+    - `tools/run_stock_selector_quality_repair.py`
     - `tools/build_stock_selection_quality_weekly_rollup.py`
     - `tools/build_stock_selection_quality_regime_slice.py`
     - `tools/build_stock_selection_factor_governance.py`
@@ -299,6 +302,9 @@
     - 训练域全特征快照（更完整）：
       - 先刷新快照卷：`docker compose run --rm -T snapshotter sh -lc "cd /app && python tools/trad_data_unified_snapshot_refresh.py --force"`
       - 再生成：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source training_manifest"`
+    - 选股修复诊断（推荐先跑只读）：
+      - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py"`
+      - 若需要补训练域诊断：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --refresh-training-manifest-snapshot"`
     - 周度汇总：`docker compose exec -T app sh -lc "cd /app && python tools/build_stock_selection_quality_weekly_rollup.py"`
     - 因子治理只读层：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_factor_governance.py"`
     - 查看 latest：`docker compose exec -T app sh -lc "cd /app && python tools/show_stock_selection_quality_summary.py"`
@@ -324,10 +330,12 @@
   - 当前补充读法：
     - `stock_selection_quality_regime_slice_last.json` 用来回答“什么市场环境下 ICIR 更灵 / 更弱”
     - `stock_selection_factor_governance_last.json` 用来回答“哪些特征组近期更值得继续保留观察”
+    - `stock_selector_quality_repair_last.json` 用来回答“现在是否该人工介入修 selector、下一步是补诊断 / 重训 / adopt 哪一步”
   - 当前边界：
     - 它是训练解释证据层，不替代 `offline_eval / promotion_evidence`
     - 它不会自动晋级、自动停用因子、自动改交易行为
     - 因子治理只读层只给研究和开发线索，不是自动删组或自动切正式特征的裁决器
+    - `stock_selector_quality_repair_last.json` 默认是编排报告（人话：把现有证据串起来告诉你“该不该人工介入”），不是第二套正式裁决器
     - 当前 horizon 固定为 `5d / 10d / 20d / 60d`
     - latest 若来自 `candidate_history_live`，最近一版可能暂时缺少 `60d`；这通常表示未来收益窗口还没走满、`sample_days` 不足，不表示 `60d` 被废弃。人话：先看样本窗口，再判断是不是能力缺失。
     - 周度汇总必须区分 `real_weekly` 与 `replay_weekly`，不能混成一个总分

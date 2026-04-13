@@ -247,6 +247,107 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     assert abs(float(gcm.get("slippage")) - 0.00022) < 1e-12
 
 
+def test_trading_plan_market_env_metadata_prefers_pointer_model_version_over_stale_evidence(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+    import zinfra.persistence.unified_data_manager as udm
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "runtime_data" / "market_env_daily_facts_last.json").write_text(
+        json.dumps(
+            {
+                "status": "ready",
+                "generated_at_utc": "2026-01-08T00:00:00+00:00",
+                "model_version_id": "market_env_real_v20260412",
+                "model_feature_profile": "index_core_v5",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "runtime_data" / "stock_selector_registry__global.json").write_text(
+        json.dumps({"current": {"version_id": "selector_v_demo"}}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    (tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json").write_text(
+        json.dumps(
+            {
+                "updated_at_utc": "2026-01-08T00:00:00Z",
+                "incumbents": {
+                    "stable": {"signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
+                    "trend": {"signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
+                    "opportunistic": {"signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
+                    "explorer": {"signature": {"observation_schema_version": "d1_observation_v9_sector13"}},
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        m,
+        "_try_get_market_env_evidence",
+        lambda **_kwargs: {
+            "status": "success",
+            "risk_level": "medium",
+            "confidence": 0.7,
+            "model_version": "v1.0",
+            "cache_diag": {"model_version_id": "market_env_real_v20260412"},
+        },
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _FakeUnifiedDataManager())
+
+    snapshot = {
+        "candidate_generation_version_id": "cg_demo_v1",
+        "stock_selector_version_id": "selector_v_demo",
+        "stock_selection_by_trader": {
+            "stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]},
+            "trend": {"selected_symbols": ["000002.SZ"], "scores": [1.0]},
+            "opportunistic": {"selected_symbols": ["000003.SZ"], "scores": [1.0]},
+            "explorer": {"selected_symbols": ["000004.SZ"], "scores": [1.0]},
+        },
+    }
+    snapshot_path = tmp_path / "snapshot.json"
+    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    plan_inputs = {
+        "default": {
+            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}
+        }
+    }
+    cfg = m.TradingPlanGenerationConfig(
+        max_orders_per_trader=3,
+        enable_offline_eval_weights=False,
+        candidate_ohlcv_lookback_days=30,
+        enable_local_market_data_preflight=False,
+    )
+    out_dir = tmp_path / "plans"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    m.generate_trading_plan_for_date(
+        as_of_date="2026-01-08",
+        trader_types=None,
+        account_config=None,
+        output_dir=str(out_dir),
+        plan_inputs=plan_inputs,
+        config=cfg,
+        prefer_governed_output=False,
+    )
+
+    payload = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
+    market_meta = ((payload.get("plan_metadata") or {}).get("market_env") or {})
+
+    assert market_meta.get("feature_profile") == "index_core_v5"
+    assert market_meta.get("model_version") == "market_env_real_v20260412"
+    assert market_meta.get("pointer_generated_at") == "2026-01-08T00:00:00+00:00"
+
 
 def test_trader_plan_keeps_ranker_candidates_when_all_raw_scores_negative(tmp_path, monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m

@@ -30,6 +30,7 @@ from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
 from zservices.training.training_activity_runtime import (
+    list_active_training_tasks,
     remove_active_training_task,
     upsert_active_training_task,
 )
@@ -240,6 +241,59 @@ def _build_progress_payload(
 
 def _write_progress(payload: dict[str, Any]) -> None:
     _write_json(_PROGRESS_LAST_PATH, payload)
+
+
+def _find_matching_active_formal_batch_task(*, schedule_path: str) -> dict[str, Any]:
+    target = str(schedule_path or "").strip()
+    if not target:
+        return {}
+    matched: list[dict[str, Any]] = []
+    try:
+        rows = list_active_training_tasks()
+    except Exception:
+        return {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("job_key") or "").strip() != "rl_formal_training":
+            continue
+        if str(row.get("status") or "").strip().lower() != "running":
+            continue
+        if str(row.get("schedule_path") or "").strip() != target:
+            continue
+        matched.append(dict(row))
+    if not matched:
+        return {}
+    matched.sort(
+        key=lambda item: (
+            str(item.get("started_at_utc") or ""),
+            str(item.get("task_id") or ""),
+        ),
+        reverse=True,
+    )
+    return dict(matched[0])
+
+
+def _estimate_high_budget_eta_from_child_task(
+    *,
+    child_task: dict[str, Any],
+    completed_before_pass: int,
+    traders_per_pass: int,
+    total_units: int,
+) -> float | None:
+    child = dict(child_task or {})
+    try:
+        child_eta = float(child.get("eta_seconds"))
+    except Exception:
+        return None
+    child_completed_units = max(0, min(int(child.get("completed_units") or 0), max(int(traders_per_pass), 1)))
+    current_pass_remaining = max(int(traders_per_pass) - int(child_completed_units), 0)
+    if current_pass_remaining <= 0:
+        return max(child_eta, 0.0)
+    avg_seconds_per_unit = max(child_eta, 0.0) / float(current_pass_remaining)
+    finished_units_now = int(completed_before_pass) + int(child_completed_units)
+    future_units = max(int(total_units) - int(finished_units_now) - int(current_pass_remaining), 0)
+    return max(child_eta, 0.0) + avg_seconds_per_unit * float(future_units)
 
 
 def _split_csv(raw: str) -> list[str]:
@@ -1045,6 +1099,9 @@ def main() -> int:
         last_completed_trader: str | None = None,
         last_event: str | None = None,
         last_event_detail: dict[str, Any] | None = None,
+        completed_units_override: int | None = None,
+        eta_seconds_override: float | None = None,
+        effective_max_parallel_traders_override: int | None = None,
         report_path: str = "",
         reason: str = "",
         finished_at_utc: str = "",
@@ -1060,10 +1117,14 @@ def main() -> int:
         if last_event_detail is not None:
             progress_state["last_event_detail"] = dict(last_event_detail)
         elapsed_seconds = time.time() - run_started_at.timestamp()
-        completed_units = int(progress_state["completed_units"] or 0)
+        completed_units = int(
+            progress_state["completed_units"] if completed_units_override is None else completed_units_override
+        )
         eta_seconds = None
         if completed_units > 0 and completed_units < total_units and elapsed_seconds > 0:
             eta_seconds = elapsed_seconds * (float(total_units - completed_units) / float(completed_units))
+        if eta_seconds_override is not None:
+            eta_seconds = float(eta_seconds_override)
         payload = _build_progress_payload(
             batch_id=bid,
             status=status,
@@ -1108,7 +1169,10 @@ def main() -> int:
                 "last_event": str(payload.get("last_event") or ""),
                 "last_event_detail": dict(payload.get("last_event_detail") or {}),
                 "requested_max_parallel_traders": int(args.max_parallel_traders),
-                "effective_max_parallel_traders": int(args.max_parallel_traders),
+                "effective_max_parallel_traders": int(
+                    effective_max_parallel_traders_override
+                    or args.max_parallel_traders
+                ),
                 "sequential_passes": int(args.sequential_passes),
                 "current_pass_index": payload.get("current_pass_index"),
                 "observation_schema_version": str(args.observation_schema_version or ""),
@@ -1236,7 +1300,45 @@ def main() -> int:
                 },
             )
 
-            proc = subprocess.run(command, capture_output=True, text=True, check=False)
+            completed_before_pass = int(progress_state["completed_units"] or 0)
+            proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            last_child_sync_monotonic = 0.0
+            while True:
+                returncode = proc.poll()
+                now_monotonic = time.monotonic()
+                if now_monotonic - last_child_sync_monotonic >= 10.0:
+                    child_task = _find_matching_active_formal_batch_task(
+                        schedule_path=str(generated_schedule_path.as_posix()),
+                    )
+                    if child_task:
+                        child_completed_units = max(0, min(int(child_task.get("completed_units") or 0), len(traders)))
+                        _update_progress(
+                            status="running",
+                            current_pass_index=int(pass_index),
+                            active_traders=list(child_task.get("active_traders") or []),
+                            last_event="child_batch_progress",
+                            last_event_detail={
+                                "pass_index": int(pass_index),
+                                "child_batch_id": str(child_task.get("task_id") or ""),
+                                "child_last_event": str(child_task.get("last_event") or ""),
+                                "child_last_event_detail": dict(child_task.get("last_event_detail") or {}),
+                            },
+                            completed_units_override=int(completed_before_pass + child_completed_units),
+                            eta_seconds_override=_estimate_high_budget_eta_from_child_task(
+                                child_task=child_task,
+                                completed_before_pass=int(completed_before_pass),
+                                traders_per_pass=len(traders),
+                                total_units=total_units,
+                            ),
+                            effective_max_parallel_traders_override=int(
+                                child_task.get("effective_max_parallel_traders") or args.max_parallel_traders
+                            ),
+                        )
+                    last_child_sync_monotonic = now_monotonic
+                if returncode is not None:
+                    break
+                time.sleep(1.0)
+            stdout, stderr = proc.communicate()
             if int(proc.returncode) != 0:
                 report = {
                     "status": "failed",
@@ -1252,8 +1354,8 @@ def main() -> int:
                     "market_env_daily_facts_preflight": dict(market_env_preflight),
                     "execution": {
                         "returncode": int(proc.returncode),
-                        "stdout": str(proc.stdout or ""),
-                        "stderr": str(proc.stderr or ""),
+                        "stdout": str(stdout or ""),
+                        "stderr": str(stderr or ""),
                         "requested_max_parallel_traders": int(args.max_parallel_traders),
                     },
                     "passes": list(pass_reports),
@@ -1288,7 +1390,7 @@ def main() -> int:
                     },
                 )
                 return int(proc.returncode) or 1
-            batch_obj, batch_result_path = _extract_child_batch_payload({"stdout": str(proc.stdout or "")})
+            batch_obj, batch_result_path = _extract_child_batch_payload({"stdout": str(stdout or "")})
             if str(batch_obj.get("status") or "").strip().lower() in {"skipped", "blocked", "failed"}:
                 report = {
                     "status": str(batch_obj.get("status") or "blocked"),

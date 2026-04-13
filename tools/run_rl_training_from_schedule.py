@@ -191,6 +191,43 @@ def _normalized_trader_list(traders: list[str]) -> list[str]:
     return out
 
 
+def _build_active_task_payload_from_parallel_event(
+    *,
+    event: dict[str, Any],
+    total_traders: list[str],
+) -> dict[str, Any]:
+    evt = dict(event or {})
+    wave_traders = _normalized_trader_list([str(x) for x in (evt.get("wave_traders") or [])])
+    completed_traders = _normalized_trader_list([str(x) for x in (evt.get("completed_traders") or [])])
+    remaining_traders = _normalized_trader_list([str(x) for x in (evt.get("remaining_traders") or [])])
+    total_units = max(len(_normalized_trader_list(total_traders)), 1)
+    completed_units = max(0, min(len(completed_traders), total_units))
+    event_name = str(evt.get("event") or "").strip().lower()
+    if event_name == "wave_started":
+        active_traders = list(wave_traders)
+    elif event_name == "trader_completed":
+        active_traders = [trader for trader in wave_traders if trader not in completed_traders]
+    elif event_name == "wave_completed":
+        active_traders = []
+    else:
+        active_traders = list(wave_traders)
+    return {
+        "completed_units": int(completed_units),
+        "active_traders": list(active_traders),
+        "last_event": str(evt.get("event") or ""),
+        "last_event_detail": {
+            "wave_index": evt.get("wave_index"),
+            "wave_traders": list(wave_traders),
+            "completed_traders": list(completed_traders),
+            "remaining_traders": list(remaining_traders),
+            "trader": str(evt.get("trader") or ""),
+            "returncode": evt.get("returncode"),
+            "wall_seconds": evt.get("wall_seconds"),
+        },
+        "effective_max_parallel_traders": int(evt.get("effective_max_parallel_traders") or 1),
+    }
+
+
 def _normalize_optimization_lane(raw: Any) -> str:
     lane = str(raw or "").strip().lower()
     if lane in _OPTIMIZATION_LANES:
@@ -1815,6 +1852,7 @@ def main() -> int:
                 active_traders: list[str],
                 last_event: str,
                 last_event_detail: dict[str, Any] | None = None,
+                effective_max_parallel_traders_override: int | None = None,
             ) -> None:
                 if not should_publish_active_training_task:
                     return
@@ -1859,7 +1897,11 @@ def main() -> int:
                         "schedule_path": str(sched_path.as_posix()),
                         "device": str(args.device),
                         "requested_max_parallel_traders": int(args.max_parallel_traders),
-                        "effective_max_parallel_traders": int(((results.get("execution") or {}).get("effective_max_parallel_traders")) or (1 if not active_traders else min(int(args.max_parallel_traders), len(traders)))),
+                        "effective_max_parallel_traders": int(
+                            effective_max_parallel_traders_override
+                            or ((results.get("execution") or {}).get("effective_max_parallel_traders"))
+                            or (1 if not active_traders else min(int(args.max_parallel_traders), len(traders)))
+                        ),
                         "last_event": str(last_event),
                         "last_event_detail": dict(last_event_detail or {}),
                         "profile_by_trader": profile_by_trader,
@@ -1944,12 +1986,26 @@ def main() -> int:
                         mode=str(mode),
                     )
 
+                    def _handle_parallel_progress(event: dict[str, Any]) -> None:
+                        payload = _build_active_task_payload_from_parallel_event(
+                            event=event,
+                            total_traders=traders,
+                        )
+                        _update_active_training_task(
+                            status="running",
+                            completed_units=int(payload.get("completed_units") or 0),
+                            active_traders=list(payload.get("active_traders") or []),
+                            last_event=str(payload.get("last_event") or ""),
+                            last_event_detail=dict(payload.get("last_event_detail") or {}),
+                            effective_max_parallel_traders_override=int(payload.get("effective_max_parallel_traders") or 1),
+                        )
+
                     try:
                         execution = run_trader_batches(
                             traders=traders,
                             base_command=child_command,
                             max_parallel_traders=int(args.max_parallel_traders),
-                            progress_callback=None,
+                            progress_callback=_handle_parallel_progress,
                             ignore_pids={int(os.getpid())},
                         )
                     except ResidualTrainingProcessesError as exc:

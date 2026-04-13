@@ -592,6 +592,12 @@ class RiskManager:
                     "max_position_size": 0.0,
                     "effective_position_limit": 0.0,
                     "risk_score": 1.0,
+                    "trade_permissions": {
+                        "allow_new_buy": False,
+                        "allow_reduce_sell": False,
+                        "allow_hold": False,
+                        "permission_mode": "halted",
+                    },
                     "evidence": {
                         "missing_keys": list(missing),
                         "seen_keys": sorted([str(k) for k in (market_data or {}).keys()]),
@@ -605,13 +611,19 @@ class RiskManager:
             cfg_daily_dd = float(self.config.get("max_daily_drawdown", 0.05) or 0.05)
             cfg_daily_loss = float(self.config.get("max_daily_loss", 0.05) or 0.05)
             cfg_consec = int(self.config.get("max_consecutive_losses", 3) or 3)
+            capped_reentry_ratio = float(self.config.get("peak_drawdown_capped_reentry_ratio", 0.125) or 0.125)
+            if capped_reentry_ratio <= 0.0:
+                capped_reentry_ratio = 0.125
 
             reasons: list[str] = []
             status = "ok"
+            permission_mode = "normal"
+            peak_drawdown_breached = False
+            daily_drawdown_breached = False
+            daily_loss_breached = False
 
-            # Hard blocks: if breached, forbid new exposure (effective_limit=0).
             if peak_drawdown >= cfg_peak_dd:
-                status = "risk_blocked"
+                peak_drawdown_breached = True
                 reasons.append(f"peak_drawdown_breached:{peak_drawdown:.6f}>={cfg_peak_dd:.6f}")
 
             # daily_drawdown 的正确口径依赖 intraday_peak；缺失时不应“伪造”，
@@ -621,11 +633,18 @@ class RiskManager:
                 is not None
             )
             if has_intraday_peak and daily_drawdown >= cfg_daily_dd:
-                status = "risk_blocked"
+                daily_drawdown_breached = True
                 reasons.append(f"daily_drawdown_breached:{daily_drawdown:.6f}>={cfg_daily_dd:.6f}")
             if daily_loss >= cfg_daily_loss:
-                status = "risk_blocked"
+                daily_loss_breached = True
                 reasons.append(f"daily_loss_breached:{daily_loss:.6f}>={cfg_daily_loss:.6f}")
+
+            if daily_drawdown_breached or daily_loss_breached:
+                status = "risk_blocked"
+                permission_mode = "sell_only"
+            elif peak_drawdown_breached:
+                status = "risk_capped"
+                permission_mode = "capped_reentry"
 
             risk_score = self._calculate_risk_score(
                 peak_drawdown=peak_drawdown,
@@ -646,8 +665,22 @@ class RiskManager:
                 reasons.append(f"consecutive_losses_caution:{consecutive_losses}>={cfg_consec}")
                 effective_limit *= 0.5
 
-            if status != "ok":
+            if status == "risk_blocked":
                 effective_limit = 0.0
+            elif status == "risk_capped":
+                effective_limit = float(
+                    max(
+                        0.01,
+                        min(
+                            float(cfg_max_pos) * float(capped_reentry_ratio),
+                            float(cfg_peak_dd),
+                        ),
+                    )
+                )
+
+            allow_new_buy = status in {"ok", "risk_capped"}
+            allow_reduce_sell = status in {"ok", "risk_blocked", "risk_capped"}
+            allow_hold = status in {"ok", "risk_blocked", "risk_capped"}
 
             return {
                 "status": status,
@@ -655,6 +688,12 @@ class RiskManager:
                 "max_position_size": float(effective_limit),
                 "effective_position_limit": float(max(0.01, effective_limit)) if effective_limit > 0 else 0.0,
                 "risk_score": float(risk_score),
+                "trade_permissions": {
+                    "allow_new_buy": bool(allow_new_buy),
+                    "allow_reduce_sell": bool(allow_reduce_sell),
+                    "allow_hold": bool(allow_hold),
+                    "permission_mode": str(permission_mode),
+                },
                 "evidence": {
                     "peak_drawdown": float(peak_drawdown),
                     "daily_drawdown": float(daily_drawdown),
@@ -667,6 +706,7 @@ class RiskManager:
                         "max_daily_loss": float(cfg_daily_loss),
                         "max_position_size": float(cfg_max_pos),
                         "max_consecutive_losses": int(cfg_consec),
+                        "peak_drawdown_capped_reentry_ratio": float(capped_reentry_ratio),
                     },
                     "paper_active_overrides": self._paper_active_override_diag,
                 },
@@ -679,6 +719,12 @@ class RiskManager:
                 "max_position_size": 0.0,
                 "effective_position_limit": 0.0,
                 "risk_score": 1.0,
+                "trade_permissions": {
+                    "allow_new_buy": False,
+                    "allow_reduce_sell": False,
+                    "allow_hold": False,
+                    "permission_mode": "halted",
+                },
             }
 
     def _to_float_or_none(self, value: Any) -> float | None:

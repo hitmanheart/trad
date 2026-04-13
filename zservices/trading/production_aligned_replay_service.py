@@ -383,6 +383,67 @@ def _build_plan_inputs_for_snapshot(snapshot_path: Path, trader_types: list[str]
     return {str(trader_type): dict(payload) for trader_type in trader_types}
 
 
+def _build_historical_account_config_for_replay_day(*, as_of_date: str) -> dict[str, Any] | None:
+    accounting_dir = RUNTIME_DIR / "accounting"
+    snapshot_path = accounting_dir / "account_snapshot_history" / f"{as_of_date}_account_snapshot.json"
+    snapshot = _read_json_dict(snapshot_path)
+    if str(snapshot.get("status") or "").strip().lower() != "ok":
+        return None
+
+    def _to_float(value: Any, default: float = 0.0) -> float:
+        try:
+            if value is None or value == "":
+                return float(default)
+            return float(value)
+        except Exception:
+            return float(default)
+
+    positions_raw = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    positions: dict[str, Any] = {}
+    for symbol, row in positions_raw.items():
+        symbol_text = str(symbol or "").strip()
+        if not symbol_text:
+            continue
+        if isinstance(row, dict):
+            positions[symbol_text] = dict(row)
+            continue
+        qty = _to_float(row, 0.0)
+        if qty <= 0.0:
+            continue
+        positions[symbol_text] = {"shares": float(qty), "cost_price": 0.0}
+
+    account_config: dict[str, Any] = {
+        "as_of_date": str(as_of_date),
+        "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
+        "source": "ssot(runtime_data/accounting/account_snapshot_history)",
+        "total_value": float(_to_float(snapshot.get("current_portfolio_value"), 0.0)),
+        "cash": float(_to_float(snapshot.get("cash"), 0.0)),
+        "available_cash": float(_to_float(snapshot.get("cash"), 0.0)),
+        "positions": dict(positions),
+        "risk_inputs": {
+            "current_portfolio_value": float(_to_float(snapshot.get("current_portfolio_value"), 0.0)),
+            "peak_portfolio_value": float(_to_float(snapshot.get("peak_portfolio_value"), 0.0)),
+            "day_start_portfolio_value": float(_to_float(snapshot.get("day_start_portfolio_value"), 0.0)),
+            "intraday_peak_portfolio_value": float(
+                _to_float(snapshot.get("intraday_peak_portfolio_value"), 0.0)
+            ),
+        },
+    }
+
+    seat_ledger_path = accounting_dir / "seat_ledger_history" / f"{as_of_date}_seat_ledger.json"
+    seat_ledger = _read_json_dict(seat_ledger_path)
+    if isinstance(seat_ledger, dict) and seat_ledger:
+        summary = dict(seat_ledger.get("summary") or {})
+        account_config["seat_ledger"] = {
+            "path": str(seat_ledger_path).replace("\\", "/"),
+            "summary": summary,
+        }
+        if summary:
+            account_config["seat_ownership_summary"] = summary
+
+    return account_config
+
+
 def _estimate_eta_seconds(*, started_monotonic: float, completed: int, total: int) -> int | None:
     if total <= 0 or completed <= 0 or completed >= total:
         return None
@@ -437,6 +498,7 @@ def _rebuild_all_plans_with_current_incumbents(
 ) -> dict[str, Any]:
     files_written = 0
     days_with_missing_snapshot = 0
+    days_with_missing_account_snapshot = 0
     errors = 0
     skipped_complete_days = 0
     generated_days = 0
@@ -481,10 +543,13 @@ def _rebuild_all_plans_with_current_incumbents(
             continue
 
         try:
+            account_config = _build_historical_account_config_for_replay_day(as_of_date=day.isoformat())
+            if not isinstance(account_config, dict):
+                days_with_missing_account_snapshot += 1
             generate_trading_plan_for_date(
                 as_of_date=day.isoformat(),
                 trader_types=list(trader_types),
-                account_config=None,
+                account_config=account_config,
                 output_dir=str(day_dir).replace("\\", "/"),
                 plan_inputs=_build_plan_inputs_for_snapshot(snapshot_path, trader_types),
                 prefer_governed_output=False,
@@ -509,6 +574,7 @@ def _rebuild_all_plans_with_current_incumbents(
             "generated_days": int(generated_days),
             "skipped_complete_days": int(skipped_complete_days),
             "days_with_missing_snapshot": int(days_with_missing_snapshot),
+            "days_with_missing_account_snapshot": int(days_with_missing_account_snapshot),
             "errors": int(errors),
             "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_days),
         }
@@ -519,6 +585,7 @@ def _rebuild_all_plans_with_current_incumbents(
         "replay_mode": "rebuild_all_with_current_incumbents",
         "considered_days": total_days,
         "days_with_missing_snapshot": int(days_with_missing_snapshot),
+        "days_with_missing_account_snapshot": int(days_with_missing_account_snapshot),
         "missing_files_total": int(sum(int(value or 0) for value in missing_files_by_trader.values())),
         "missing_files_by_trader": dict(missing_files_by_trader),
         "files_written": int(files_written),

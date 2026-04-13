@@ -148,6 +148,10 @@
   - 已完成百分比（人话：整夜大训练现在大概跑到几成）
   - ETA（预计完成时间；人话：大概还要等多久）
   - 说明：这是运行期只读事实，用于盯夜跑，不替代最终固定报告
+  - 截至 `2026-04-13`，父层总表会尽量实时订阅子层进度：
+    - `active_training_tasks.json` 会跟随 formal 波次 / 子 trader 完成事件刷新
+    - `rl_high_budget_training_progress_last.json` 会在当前 pass 运行中同步 child batch 的活跃 trader / 已完成单位 / ETA 估算
+  - 人话：现在不只单 trader 进度文件会动，外层总表也会跟着更新；但真出现冲突时，仍以 `rl_training_progress/<run_id>.json` 为最细事实来源
 
 ## 5）读板配合
 

@@ -516,6 +516,70 @@ def _build_factor_governance_human_summary(
     }
 
 
+def _build_stock_selection_intervention_summary(
+    *,
+    quality_payload: dict[str, Any] | None,
+    factor_governance_human_summary: dict[str, Any] | None,
+    repair_payload: dict[str, Any] | None,
+    repair_path: Path,
+) -> dict[str, Any]:
+    if isinstance(repair_payload, dict):
+        summary = repair_payload.get("intervention_summary")
+        if isinstance(summary, dict) and summary:
+            out = dict(summary)
+            out.setdefault("report_path", str(repair_path.as_posix()))
+            out.setdefault("status", str(repair_payload.get("status") or "unknown"))
+            return out
+
+    payload = quality_payload if isinstance(quality_payload, dict) else {}
+    by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    weak_traders: list[str] = []
+    for trader_type, trader_payload in by_trader.items():
+        if not isinstance(trader_payload, dict):
+            continue
+        rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
+        topk_map = trader_payload.get("topk_quality_by_horizon") if isinstance(trader_payload.get("topk_quality_by_horizon"), dict) else {}
+        for horizon in ("20d", "10d", "5d"):
+            rank_payload = rank_map.get(horizon) if isinstance(rank_map.get(horizon), dict) else {}
+            if int(rank_payload.get("sample_days") or 0) <= 0:
+                continue
+            topk_payload = topk_map.get(horizon) if isinstance(topk_map.get(horizon), dict) else {}
+            if float(rank_payload.get("rank_ic_mean") or 0.0) < 0.0 and float(topk_payload.get("avg_return") or 0.0) < 0.0:
+                weak_traders.append(str(trader_type))
+            break
+
+    human_summary = factor_governance_human_summary if isinstance(factor_governance_human_summary, dict) else {}
+    risk_groups = [str(item.get("group_name") or "") for item in list(human_summary.get("risk_groups") or []) if isinstance(item, dict)]
+    if weak_traders or risk_groups:
+        reasons: list[str] = []
+        if weak_traders:
+            reasons.append("这些 trader 最近排序和 TopK 收益同时偏弱：" + "、".join(weak_traders[:4]) + "。")
+        if risk_groups:
+            reasons.append("这些特征组被标成拖后腿候选：" + "、".join(risk_groups[:4]) + "。")
+        return {
+            "status": "watch",
+            "severity": "warning",
+            "title": "当前已经能看出 selector 偏弱信号，建议尽快人工介入排查。",
+            "summary": reasons[0] if reasons else "当前建议人工介入排查 selector。",
+            "reasons": reasons,
+            "next_actions": [
+                "先看拖后腿的特征组，再决定是否重训 selector。",
+                "不要直接把问题全甩给 RL trader。",
+            ],
+            "report_path": str(repair_path.as_posix()),
+        }
+
+    return {
+        "status": "healthy",
+        "severity": "success",
+        "title": "当前没有看到明显的 selector 人工介入信号。",
+        "summary": "继续自动监控即可；若后续真钱门禁转弱，再回到这里排查。",
+        "reasons": [],
+        "next_actions": ["保持自动监控，异常时再人工介入。"],
+        "report_path": str(repair_path.as_posix()),
+    }
+
+
 def get_tools_readme_snapshot() -> dict[str, Any]:
     """读取 tools/readme-tools.md 的只读快照。"""
     path = _resolve_project_file("tools/readme-tools.md")
@@ -1016,11 +1080,19 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
     weekly_rollup_path = _resolve_project_file("runtime_data/stock_selection_quality_weekly_rollup_last.json")
     regime_slice_path = _resolve_project_file("runtime_data/stock_selection_quality_regime_slice_last.json")
     factor_governance_path = _resolve_project_file("runtime_data/stock_selection_factor_governance_last.json")
+    selector_quality_repair_path = _resolve_project_file("runtime_data/stock_selector_quality_repair_last.json")
     payload = _read_json_file(path)
     weekly_rollup_payload = _read_json_file(weekly_rollup_path)
     regime_slice_payload = _read_json_file(regime_slice_path)
     factor_governance_payload = _read_json_file(factor_governance_path)
+    selector_quality_repair_payload = _read_json_file(selector_quality_repair_path)
     factor_governance_human_summary = _build_factor_governance_human_summary(factor_governance_payload)
+    intervention_summary = _build_stock_selection_intervention_summary(
+        quality_payload=payload,
+        factor_governance_human_summary=factor_governance_human_summary,
+        repair_payload=selector_quality_repair_payload,
+        repair_path=selector_quality_repair_path,
+    )
     if not isinstance(payload, dict):
         return {
             "status": "missing",
@@ -1043,6 +1115,9 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
             "factor_governance_groups": list((factor_governance_payload or {}).get("group_rollups") or []),
             "factor_governance_details": list((factor_governance_payload or {}).get("detail_rows") or []),
             "factor_governance_human_summary": factor_governance_human_summary,
+            "selector_quality_repair_path": str(selector_quality_repair_path.as_posix()),
+            "selector_quality_repair_status": str((selector_quality_repair_payload or {}).get("status") or "missing"),
+            "intervention_summary": intervention_summary,
         }
 
     by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
@@ -1227,6 +1302,9 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         "factor_governance_groups": list((factor_governance_payload or {}).get("group_rollups") or []),
         "factor_governance_details": list((factor_governance_payload or {}).get("detail_rows") or []),
         "factor_governance_human_summary": factor_governance_human_summary,
+        "selector_quality_repair_path": str(selector_quality_repair_path.as_posix()),
+        "selector_quality_repair_status": str((selector_quality_repair_payload or {}).get("status") or "missing"),
+        "intervention_summary": intervention_summary,
         "generated_at": str(payload.get("generated_at") or ""),
         "as_of_date": str(payload.get("as_of_date") or ""),
         "window_start": str(payload.get("window_start") or ""),

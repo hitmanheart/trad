@@ -148,6 +148,11 @@
       - `training_manifest`：先 `snapshotter` 刷快照，再 `scheduler_iofast`
     - 结果：`runtime_data/stock_selection_quality_last.json`、`runtime_data/stock_selection_quality_history/`
     - 参考文档：`docs/howto/evaluation_entrypoints.md`
+  - `tools/run_stock_selector_quality_repair.py`
+    - 用途：把 `profitability_gate + ICIR + factor_governance + selector 训练/adopt` 串成一条“发现弱 -> 定位弱组 -> 重训 -> adopt”的修复编排入口
+    - 推荐容器：`scheduler_iofast`
+    - 结果：`runtime_data/stock_selector_quality_repair_last.json`、`runtime_data/stock_selector_quality_repair_history/`
+    - 参考文档：`docs/howto/evaluation_entrypoints.md`
 
 - **选股/模型**
   - `tools/train_stock_selection_lgbm_ranker_ssot_p0.py`

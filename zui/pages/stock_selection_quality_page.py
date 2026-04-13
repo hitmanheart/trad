@@ -39,6 +39,7 @@ class StockSelectionQualityPage(ZBasePage):
         st.write(f"- **周度汇总文件**：`{str(view.get('weekly_rollup_path') or '')}`")
         st.write(f"- **市场环境切片文件**：`{str(view.get('regime_slice_path') or '')}`")
         st.write(f"- **因子治理文件**：`{str(view.get('factor_governance_path') or '')}`")
+        st.write(f"- **选股修复报告文件**：`{str(view.get('selector_quality_repair_path') or '')}`")
 
         if status != "ready":
             st.warning("当前还没有可展示的 `ICIR` 结果快照。先完成一次正式 LGBM 训练后，再回来看这里。")
@@ -92,7 +93,27 @@ class StockSelectionQualityPage(ZBasePage):
         factor_governance_details = list(view.get("factor_governance_details") or [])
         factor_governance_summary = dict(view.get("factor_governance_summary") or {})
         factor_governance_human_summary = dict(view.get("factor_governance_human_summary") or {})
+        intervention_summary = dict(view.get("intervention_summary") or {})
         metadata = dict(view.get("metadata") or {})
+
+        if intervention_summary:
+            st.markdown("### 人工介入提示")
+            severity = str(intervention_summary.get("severity") or "info").strip().lower()
+            title = str(intervention_summary.get("title") or "").strip()
+            summary = str(intervention_summary.get("summary") or "").strip()
+            body = "\n".join([part for part in [title, summary] if part])
+            if severity == "error":
+                st.error(body or "当前建议人工介入修 selector。")
+            elif severity == "warning":
+                st.warning(body or "当前建议尽快人工介入排查 selector。")
+            else:
+                st.success(body or "当前没有看到明显的 selector 介入信号。")
+            for item in list(intervention_summary.get("reasons") or []):
+                if str(item or "").strip():
+                    st.write(f"- {str(item)}")
+            next_actions = [str(item) for item in list(intervention_summary.get("next_actions") or []) if str(item or "").strip()]
+            if next_actions:
+                st.info("建议下一步：\n- " + "\n- ".join(next_actions))
 
         if traders:
             st.markdown("### Trader 摘要")

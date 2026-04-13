@@ -5,6 +5,7 @@ from pathlib import Path
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tools.run_rl_training_from_schedule import (
     _apply_style_divergence_manifest_metadata,
+    _build_active_task_payload_from_parallel_event,
     _build_behavior_profile_from_style_metrics,
     _build_behavior_profile_summary_line,
     _extract_child_batch_payload,
@@ -68,6 +69,27 @@ def test_build_parallel_child_command_propagates_allow_diagnostic_schedule() -> 
     )
 
     assert "--allow-diagnostic-schedule" in out
+
+
+def test_build_active_task_payload_from_parallel_event_marks_remaining_wave_traders_active() -> None:
+    out = _build_active_task_payload_from_parallel_event(
+        event={
+            "event": "trader_completed",
+            "wave_index": 1,
+            "wave_traders": ["stable", "trend"],
+            "completed_traders": ["stable"],
+            "remaining_traders": ["trend", "opportunistic"],
+            "trader": "stable",
+            "returncode": 0,
+            "effective_max_parallel_traders": 2,
+        },
+        total_traders=["stable", "trend", "opportunistic", "explorer"],
+    )
+
+    assert out["completed_units"] == 1
+    assert out["active_traders"] == ["trend"]
+    assert out["last_event"] == "trader_completed"
+    assert out["effective_max_parallel_traders"] == 2
 
 
 def test_parse_batch_stdout_ignores_leading_logs_and_extracts_result_json() -> None:
@@ -253,7 +275,7 @@ def test_prewarm_ohlcv_cache_for_batch_skips_when_prepared_cache_on_slow_fs(monk
     assert "慢文件系统" in str(out.get("note") or "")
 
 
-def test_main_parallel_parent_only_writes_active_task_on_start(monkeypatch, tmp_path, capsys) -> None:
+def test_main_parallel_parent_publishes_live_active_task_updates(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 
     monkeypatch.chdir(tmp_path)
@@ -318,7 +340,31 @@ def test_main_parallel_parent_only_writes_active_task_on_start(monkeypatch, tmp_
     )
 
     def _fake_run_trader_batches(**kwargs):
-        assert kwargs.get("progress_callback") is None
+        callback = kwargs.get("progress_callback")
+        assert callback is not None
+        callback(
+            {
+                "event": "wave_started",
+                "wave_index": 1,
+                "wave_traders": ["stable", "trend"],
+                "completed_traders": [],
+                "remaining_traders": ["stable", "trend"],
+                "effective_max_parallel_traders": 2,
+            }
+        )
+        callback(
+            {
+                "event": "trader_completed",
+                "wave_index": 1,
+                "wave_traders": ["stable", "trend"],
+                "completed_traders": ["stable"],
+                "remaining_traders": ["trend"],
+                "trader": "stable",
+                "returncode": 0,
+                "wall_seconds": 1.0,
+                "effective_max_parallel_traders": 2,
+            }
+        )
         return {
             "requested_max_parallel_traders": 2,
             "effective_max_parallel_traders": 2,
@@ -353,7 +399,7 @@ def test_main_parallel_parent_only_writes_active_task_on_start(monkeypatch, tmp_
     assert mod.main() == 0
     capsys.readouterr()
 
-    assert len(upserts) == 1
+    assert len(upserts) >= 3
     payload = dict(upserts[0].get("payload") or {})
     assert payload["last_event"] == "batch_started"
     assert payload["progress_pct"] == 0.0
@@ -367,6 +413,14 @@ def test_main_parallel_parent_only_writes_active_task_on_start(monkeypatch, tmp_
     assert summary["ohlcv_prewarm_status"] == "ready"
     assert summary["ohlcv_prewarm_requested_symbols"] == 240
     assert summary["ohlcv_prewarm_loaded_symbols"] == 235
+    wave_started_payload = dict(upserts[1].get("payload") or {})
+    assert wave_started_payload["last_event"] == "wave_started"
+    assert wave_started_payload["active_traders"] == ["stable", "trend"]
+    assert wave_started_payload["effective_max_parallel_traders"] == 2
+    trader_completed_payload = dict(upserts[2].get("payload") or {})
+    assert trader_completed_payload["last_event"] == "trader_completed"
+    assert trader_completed_payload["completed_units"] == 1
+    assert trader_completed_payload["active_traders"] == ["trend"]
     assert len(removes) == 1
 
 

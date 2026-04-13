@@ -57,6 +57,94 @@
 - Baseline（默认基线）
   - 默认阈值可以先作为“静态基线”，但必须明确它只是初始模式，后续应支持治理与演进。
 
+## 5.1 方案 A：风险状态与交易权限拆分（最小正式口径）
+
+- 背景
+  - 仅用 `status=ok/risk_blocked` 表达风险，会把“禁止新买”和“允许减仓保命”混在一起。
+  - 真实业务里，这会产生最危险的后果：账户已经回撤较大时，本该允许卖出降风险，却被一起冻住。
+
+- 新增输出契约（`RiskManager.get_hard_risk_limits(...)`）
+  - `trade_permissions.allow_new_buy`
+    - 人话：今天还能不能继续开新仓/加新风险。
+  - `trade_permissions.allow_reduce_sell`
+    - 人话：今天还能不能减仓、清仓、卖出保命。
+  - `trade_permissions.allow_hold`
+    - 人话：今天能不能继续维持原持仓不动。
+  - `trade_permissions.permission_mode`
+    - `normal`
+    - `sell_only`
+    - `capped_reentry`
+    - `halted`
+
+- Phase A 业务语义
+  - `daily_loss` / `daily_drawdown` 超线
+    - `status=risk_blocked`
+    - `permission_mode=sell_only`
+    - 禁止新买，但允许减仓/卖出。
+  - 仅 `peak_drawdown` 超线
+    - `status=risk_capped`
+    - `permission_mode=capped_reentry`
+    - 不再永久冻结，而是进入“保守恢复”状态，只允许更低的单票上限。
+  - `no_data` / `error`
+    - `permission_mode=halted`
+    - Phase A 仍保持 fail-fast，不放开交易权限。
+
+- 设计边界
+  - Phase A 只修正“风险期允许卖出、peak drawdown 不再永久冻结”的正式语义。
+  - 更复杂的恢复状态机、分阶段晋级/降级，留给后续方案 B。
+
 - 长期自进化路径（建议）
   - 以 `MarketEnv`/波动率状态作为“治理建议”的输入，生成 `cap_factor` 等受控产物（governed artifacts），再决定是否进入 enforce 阶段。
   - 禁止 UI/运行时开关直接改变 enforce 行为；只能通过版本推进 + 可回滚发布实现。
+
+## 5.2 方案 B：最小恢复治理叠加层（正式推荐）
+
+- 目标
+  - 在 `status=risk_capped` 时，不再只有一种固定的小仓位恢复，而是根据“账户是否止跌、大盘是否企稳、板块证据是否至少不空白”来决定：
+    - 继续只卖不买；
+    - 小仓位试探恢复；
+    - 中等仓位恢复。
+
+- 为什么要做
+  - 直接收益：避免两种同样危险的极端：
+    - 明明市场和账户已经缓和，但系统一直卡死，错过回升赚钱窗口；
+    - 只是回撤硬线从 `peak_drawdown` 触发转成了 `risk_capped`，系统就机械恢复买入，导致在坏环境里越补越亏。
+
+- 正式落点（不改 `RiskManager` 主体）
+  - `RiskManager`
+    - 继续只负责“硬风险事实”：
+      - `risk_blocked`
+      - `risk_capped`
+      - `trade_permissions`
+  - `trading_plan_generation_service_generate.py`
+    - 负责在生成当天计划时，叠加“恢复治理”：
+      - 账户恢复证据
+      - 大盘恢复证据
+      - 轻量板块证据
+
+- Phase B 最小输出口径
+  - 仅当 `status=risk_capped` 时，允许把 `trade_permissions.permission_mode` 进一步细分为：
+    - `sell_only`
+      - 人话：虽然根因还是 peak drawdown 恢复期，但今天证据不够，先不恢复买入。
+    - `capped_reentry_l1`
+      - 人话：允许小仓位试探恢复。
+    - `capped_reentry_l2`
+      - 人话：允许中等仓位恢复，但仍不是完全解封。
+
+- 恢复证据（最小版）
+  - 账户恢复
+    - 最近几天不再持续创新低；
+    - 当前权益已明显高于最近低点；
+    - 当天没有重新触发 `daily_loss / daily_drawdown` 硬阻断。
+  - 大盘恢复
+    - `market_env.status=success`
+    - `risk_level` 不为高风险；
+    - `environment / trend_direction` 不再明显恶化。
+  - 板块证据
+    - 当前阶段只做轻量辅助；
+    - 缺失时不做硬阻断，但会限制不能直接进入更高恢复档位。
+
+- 设计纪律
+  - 不引入复杂状态机。
+  - 不把“是否开放恢复”直接交给 RL 决定。
+  - 所有恢复判断都必须把诊断落入 `risk_hard_limits.evidence.reentry_governance`，便于回放与审计。

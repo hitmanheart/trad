@@ -255,6 +255,49 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
     assert Path(out["artifacts"]["last_path"]).exists()
 
 
+def test_build_and_persist_team_seat_budget_snapshot_keeps_reentry_mode_active(tmp_path: Path) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import (
+        TeamSeatBudgetPaths,
+        build_and_persist_team_seat_budget_snapshot,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    out = build_and_persist_team_seat_budget_snapshot(
+        as_of_date="2026-01-08",
+        trader_types=["stable", "trend"],
+        signals_list=[
+            {"symbol": "000001.SZ", "owner_trader": "stable", "seat_id": "stable"},
+            {"symbol": "000002.SZ", "owner_trader": "trend", "seat_id": "trend"},
+        ],
+        account_config={"total_value": 100000.0, "available_cash": 20000.0},
+        cfg=SimpleNamespace(
+            target_gross_exposure=1.0,
+            exposure_cap=1.0,
+            max_orders_per_trader=5,
+            max_position_size=0.1,
+        ),
+        account_exposure={},
+        risk_hard_limits={
+            "status": "risk_capped",
+            "effective_position_limit": 0.05,
+            "trade_permissions": {
+                "allow_new_buy": True,
+                "allow_reduce_sell": True,
+                "allow_hold": True,
+                "permission_mode": "capped_reentry",
+            },
+        },
+        paths=TeamSeatBudgetPaths(base_dir=runtime_dir),
+    )
+
+    evidence_src = out.get("evidence_source_summary") or {}
+    risk_summary = evidence_src.get("risk_hard_limits") or {}
+    assert risk_summary.get("status") == "risk_capped"
+    assert risk_summary.get("global_risk_blocked") is False
+    assert risk_summary.get("allow_new_buy") is True
+    assert risk_summary.get("permission_mode") == "capped_reentry"
+
+
 def test_build_and_persist_team_seat_budget_snapshot_marks_legacy_unassigned_from_ledger_even_without_symbols(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import (
         TeamSeatBudgetPaths,

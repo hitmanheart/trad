@@ -321,6 +321,23 @@ class TestMarketEnvJudgeService(BaseTestCase):
         assert ok is True
         assert self.service.config.model_feature_profile == MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2
 
+    def test_load_model_updates_service_version_to_loaded_version(self):
+        class _Scaler:
+            n_features_in_ = len(MARKET_ENV_MODEL_FEATURE_NAMES)
+
+        def _fake_load_model(_path: str):
+            self.service.ml_model.feature_names = list(MARKET_ENV_MODEL_FEATURE_NAMES)
+            self.service.ml_model.scaler = _Scaler()
+            self.service.ml_model.is_trained = True
+
+        self.service.config.model_version = "v1.0"
+        self.service.ml_model.load_model = _fake_load_model  # type: ignore[method-assign]
+
+        ok = self.service.load_model("active.pkl", version="market_env_active_v20260412")
+
+        assert ok is True
+        assert self.service.config.model_version == "market_env_active_v20260412"
+
     def test_analyze_trend_uses_multiple_signals(self):
         direction, strength = self.service._analyze_trend(  # noqa: SLF001
             MarketStateFeatures(

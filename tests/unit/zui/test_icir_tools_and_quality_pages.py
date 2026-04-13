@@ -31,6 +31,7 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     weekly_rollup_path = tmp_path / "runtime_data" / "stock_selection_quality_weekly_rollup_last.json"
     regime_slice_path = tmp_path / "runtime_data" / "stock_selection_quality_regime_slice_last.json"
     factor_governance_path = tmp_path / "runtime_data" / "stock_selection_factor_governance_last.json"
+    selector_quality_repair_path = tmp_path / "runtime_data" / "stock_selector_quality_repair_last.json"
     snapshot_path.parent.mkdir(parents=True, exist_ok=True)
     snapshot_path.write_text(
         json.dumps(
@@ -176,10 +177,28 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
         ),
         encoding="utf-8",
     )
+    selector_quality_repair_path.write_text(
+        json.dumps(
+            {
+                "status": "review_required",
+                "intervention_summary": {
+                    "severity": "warning",
+                    "title": "当前建议人工介入修 selector。",
+                    "summary": "stable 最近排序和 TopK 收益同时偏弱。",
+                    "reasons": ["fundamental_snapshot 被标成拖后腿候选。"],
+                    "next_actions": ["先看弱组，再决定是否重训 selector。"],
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setattr(
         data_service,
         "_resolve_project_file",
-        lambda _path: factor_governance_path
+        lambda _path: selector_quality_repair_path
+        if "stock_selector_quality_repair" in str(_path)
+        else factor_governance_path
         if "factor_governance" in str(_path)
         else regime_slice_path
         if "regime_slice" in str(_path)
@@ -212,6 +231,9 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     assert out["factor_governance_details"][0]["readonly_governance_code"] == "keep_observe"
     assert "继续研究谁" in out["factor_governance_human_summary"]["headline"]
     assert "stock_daily_state" in out["factor_governance_human_summary"]["quick_takeaways"][0]
+    assert out["selector_quality_repair_status"] == "review_required"
+    assert out["intervention_summary"]["severity"] == "warning"
+    assert "人工介入修 selector" in out["intervention_summary"]["title"]
 
 
 def test_build_production_aligned_replay_view_model_reads_runtime_and_history(tmp_path, monkeypatch) -> None:

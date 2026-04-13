@@ -257,7 +257,27 @@ def build_team_seat_budget_snapshot(
     per_seat_gross_cap = float(min(base_nav_target_ratio, max_position_size * float(max_orders)))
 
     hard_limits_status = str((risk_hard_limits or {}).get("status") or "").strip().lower()
-    global_risk_blocked = bool(hard_limits_status and hard_limits_status != "ok")
+    raw_trade_permissions = (
+        risk_hard_limits.get("trade_permissions")
+        if isinstance(risk_hard_limits, dict) and isinstance(risk_hard_limits.get("trade_permissions"), dict)
+        else {}
+    )
+    allow_new_buy = raw_trade_permissions.get("allow_new_buy")
+    permission_mode = str(raw_trade_permissions.get("permission_mode") or "").strip().lower()
+    if allow_new_buy is None:
+        allow_new_buy = hard_limits_status in {"", "ok", "risk_capped"}
+    if not permission_mode:
+        if hard_limits_status == "":
+            permission_mode = "normal"
+        elif hard_limits_status == "risk_blocked":
+            permission_mode = "sell_only"
+        elif hard_limits_status == "risk_capped":
+            permission_mode = "capped_reentry"
+        elif hard_limits_status == "ok":
+            permission_mode = "normal"
+        else:
+            permission_mode = "halted"
+    global_risk_blocked = not bool(allow_new_buy)
 
     legacy_unassigned_symbols = []
     seat_summary = account_config.get("seat_ownership_summary") if isinstance(account_config, dict) and isinstance(account_config.get("seat_ownership_summary"), dict) else {}
@@ -367,6 +387,8 @@ def build_team_seat_budget_snapshot(
         "risk_hard_limits": {
             "status": str(hard_limits_status or "unknown"),
             "global_risk_blocked": bool(global_risk_blocked),
+            "allow_new_buy": bool(allow_new_buy),
+            "permission_mode": permission_mode or "unknown",
         },
     }
     change_reason_summary = {

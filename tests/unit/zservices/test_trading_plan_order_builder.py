@@ -92,3 +92,58 @@ def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch) -
     guard = diag.get("seat_budget_guard") if isinstance(diag.get("seat_budget_guard"), dict) else {}
     remaining = guard.get("remaining_by_seat") if isinstance(guard.get("remaining_by_seat"), dict) else {}
     assert float(remaining.get("stable") or 0.0) >= 0.0
+
+
+def test_order_builder_allows_sell_but_blocks_buy_under_risk_sell_only(monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(
+        m,
+        "_try_get_last_close_price",
+        lambda data_manager, symbol, as_of_date: 10.0,
+    )
+
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=False,
+        enable_local_market_data_preflight=False,
+    )
+    orders, diag = m._build_executable_orders_from_signals(
+        as_of_date="2026-01-08",
+        cfg=cfg,
+        portfolio={"cash": 0.0, "total_value": 20000.0},
+        shares_by_symbol={"000001.SZ": 1000.0},
+        signals={
+            "000001.SZ": {"target_position": 0.0, "owner_trader": "stable", "seat_id": "stable"},
+            "000002.SZ": {"target_position": 0.4, "owner_trader": "stable", "seat_id": "stable"},
+        },
+        seat_state_snapshot={
+            "seats": {
+                "stable": {
+                    "owner_trader": "stable",
+                    "status": "active",
+                    "approved_buying_power": 5000.0,
+                    "deployable_cash": 5000.0,
+                    "reserved_cash": 0.0,
+                }
+            }
+        },
+        risk_hard_limits={
+            "status": "risk_blocked",
+            "effective_position_limit": 0.0,
+            "trade_permissions": {
+                "allow_new_buy": False,
+                "allow_reduce_sell": True,
+                "allow_hold": True,
+                "permission_mode": "sell_only",
+            },
+        },
+        enable_rebalance=False,
+    )
+
+    actions = [str(row.get("action") or "") for row in orders]
+    assert actions == ["sell"]
+    permissions = diag.get("risk_trade_permissions") if isinstance(diag.get("risk_trade_permissions"), dict) else {}
+    assert permissions.get("permission_mode") == "sell_only"
+    assert int(diag.get("risk_permission_buy_blocked_count") or 0) >= 1
+    assert int(diag.get("risk_permission_sell_blocked_count") or 0) == 0
