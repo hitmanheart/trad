@@ -9,6 +9,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
+    STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
+)
+
 from zservices.trading.trading_plan_generation_service_modules import (
     trading_plan_generation_service_generate_plan_inputs as _plan_inputs,
 )
@@ -518,6 +523,24 @@ def _load_stock_selection_plan_metadata(
         version_id=resolved_version_id if resolved_version_id != "unknown" else None,
     ) or {}
     matched_meta = matched_entry.get("metadata") if isinstance(matched_entry.get("metadata"), dict) else {}
+    feature_scope_by_trader = {
+        str(trader_type): (
+            str((matched_meta.get("feature_scope_by_trader") or {}).get(trader_type) or "").strip()
+            if isinstance(matched_meta.get("feature_scope_by_trader"), dict)
+            else ""
+        )
+        or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
+        for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+    }
+    feature_scope_signature_by_trader = {
+        str(trader_type): (
+            str((matched_meta.get("feature_scope_signature_by_trader") or {}).get(trader_type) or "").strip()
+            if isinstance(matched_meta.get("feature_scope_signature_by_trader"), dict)
+            else ""
+        )
+        or str(feature_scope_by_trader.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+        for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+    }
     status = "ready" if matched_entry else ("snapshot_only" if snapshot_obj else "missing")
     return {
         "status": status,
@@ -531,6 +554,8 @@ def _load_stock_selection_plan_metadata(
         "feature_set_version": str(matched_meta.get("feature_set_version") or "").strip() or "unknown",
         "label_family_version": str(matched_meta.get("label_family_version") or "").strip() or "unknown",
         "training_profile_id": str(matched_meta.get("training_profile_id") or "").strip() or "unknown",
+        "feature_scope_by_trader": dict(feature_scope_by_trader),
+        "feature_scope_signature_by_trader": dict(feature_scope_signature_by_trader),
         "registry_current_version_id": current_version_id or None,
         "registry_updated_at": str(current_entry.get("updated_at") or "").strip() or None,
         "registry_path": _norm_path(registry_path),

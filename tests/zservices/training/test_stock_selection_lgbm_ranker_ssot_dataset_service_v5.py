@@ -27,6 +27,190 @@ def _write_csv(path: Path, df: pd.DataFrame) -> None:
     df.to_csv(path, index=False)
 
 
+def _prepare_minimal_ranker_raw_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path, list[str], list[str]]:
+    raw_root = tmp_path / "raw"
+    daily_dir = raw_root / "stock" / "stock_daily" / "daily"
+    fundamental_dir = raw_root / "stock" / "fundamental" / "daily"
+    margin_dir = raw_root / "stock" / "margin" / "daily"
+    basic_dir = raw_root / "stock" / "basic"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    dates = pd.date_range("2025-01-01", periods=75, freq="D")
+    ymds = [d.strftime("%Y%m%d") for d in dates]
+
+    for i, ymd in enumerate(ymds):
+        _write_csv(
+            daily_dir / f"{ymd}_stock_daily.csv",
+            pd.DataFrame(
+                [
+                    {
+                        "trade_date": int(ymd),
+                        "symbol": sym,
+                        "open": 10.0 + i * 0.01,
+                        "high": 10.2 + i * 0.01,
+                        "low": 9.8 + i * 0.01,
+                        "close": 10.0 + i * 0.01,
+                        "volume": 1000.0 + (i % 5) * 10.0,
+                        "amount": 100000.0 + i * 100.0,
+                    }
+                    for sym in symbols
+                ]
+            ),
+        )
+        _write_csv(
+            fundamental_dir / f"{ymd}_fundamental.csv",
+            pd.DataFrame(
+                [
+                    {
+                        "ts_code": sym,
+                        "pe_ttm": 10.0,
+                        "pb": 1.2,
+                        "ps_ttm": 2.3,
+                        "dv_ttm": 0.5,
+                        "total_mv": 1000.0,
+                        "circ_mv": 100.0,
+                        "turnover_rate_f": 3.0,
+                    }
+                    for sym in symbols
+                ]
+            ),
+        )
+        _write_csv(
+            margin_dir / f"{ymd}_margin.csv",
+            pd.DataFrame(
+                [
+                    {
+                        "symbol": sym,
+                        "margin_balance": 10.0,
+                        "margin_buy": 100.0 + float(i),
+                    }
+                    for sym in symbols
+                ]
+            ),
+        )
+
+    _write_csv(basic_dir / "stock_basic_20250101.csv", pd.DataFrame([{"ts_code": sym, "industry": "银行"} for sym in symbols]))
+    return daily_dir, fundamental_dir, margin_dir, basic_dir, symbols, ymds
+
+
+def _install_v6_aux_dependencies(monkeypatch, *, symbols: list[str]) -> tuple[type, dict[str, int]]:
+    market_env_calls = {"count": 0}
+
+    monkeypatch.setattr("zservices.market_env.daily_facts_runtime.resolve_active_market_env_model_context", lambda: {"status": "ready", "model_version_id": "mv_test"})
+
+    def _fake_load_market_env_daily_facts_frame(*, index_symbol, model_version_id, lookback_days, required_start_date=None, required_end_date=None):  # noqa: ANN001
+        _ = index_symbol, model_version_id, lookback_days
+        market_env_calls["count"] += 1
+        idx = pd.date_range(str(required_start_date), str(required_end_date), freq="D")
+        frame = pd.DataFrame(
+            {
+                "market_environment": ["bull"] * len(idx),
+                "market_env_confidence": [0.7] * len(idx),
+                "market_risk_level": ["medium"] * len(idx),
+                "market_trend_direction": ["up"] * len(idx),
+                "market_trend_strength": [0.6] * len(idx),
+                "market_volatility_state": ["low"] * len(idx),
+            },
+            index=idx.normalize(),
+        )
+        return frame, {"status": "ready"}
+
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.load_market_env_daily_facts_frame",
+        _fake_load_market_env_daily_facts_frame,
+    )
+    monkeypatch.setattr(
+        "share.utils.fina_indicator_pit.build_fina_indicator_pit_snapshot",
+        lambda as_of_date: pd.DataFrame(
+            [
+                {
+                    "symbol": sym,
+                    "roe": 0.1,
+                    "gross_margin": 0.2,
+                    "debt_to_assets": 0.3,
+                    "ocf_to_or": 0.4,
+                    "current_ratio": 1.5,
+                }
+                for sym in symbols
+            ]
+        ),
+    )
+
+    class _FakeStockBehaviorProvider:
+        init_count = 0
+
+        def __init__(self) -> None:
+            type(self).init_count += 1
+
+        def _load_day(self, trade_date: str) -> pd.DataFrame:
+            return pd.DataFrame(
+                [
+                    {
+                        "symbol": sym,
+                        "amplitude_mean_20d": 0.11,
+                        "gap_up_freq_20d": 0.12,
+                        "limit_up_like_freq_60d": 0.13,
+                        "long_upper_shadow_freq_20d": 0.14,
+                        "long_lower_shadow_freq_20d": 0.15,
+                        "turnover_spike_freq_20d": 0.16,
+                        "return_skew_20d": 0.17,
+                        "crash_tail_ratio_20d": 0.18,
+                        "trade_date": trade_date,
+                    }
+                    for sym in symbols
+                ]
+            )
+
+    monkeypatch.setattr("zservices.providers.stock_behavior_provider.StockBehaviorProvider", _FakeStockBehaviorProvider)
+
+    class _FakeSectorFeature:
+        sector_count = 1
+        sector_pct_change = 0.01
+        sector_turnover_rate = 0.02
+        industry_net_amount = 3.0
+        industry_net_amount_rate = 0.03
+        industry_flow_balance_ratio = 0.04
+        industry_net_amount_per_company = 0.05
+        concept_net_amount = 4.0
+        concept_net_amount_rate = 0.06
+        concept_flow_balance_ratio = 0.07
+        concept_net_amount_per_company = 0.08
+
+    class _FakeSectorFeatureProvider:
+        init_count = 0
+
+        def __init__(self, udm) -> None:  # noqa: ANN001
+            _ = udm
+            type(self).init_count += 1
+
+        def warmup_day(self, trade_date: str) -> None:
+            _ = trade_date
+
+        def build_global_sector_summary_feature_frame(self, *, start_date: str, end_date: str, member_date: str | None = None) -> pd.DataFrame:
+            _ = member_date
+            idx = pd.date_range(start=pd.Timestamp(start_date), end=pd.Timestamp(end_date), freq="D")
+            return pd.DataFrame(
+                {
+                    "sector_heat_level_code": [1.0] * len(idx),
+                    "sector_heat_strength": [0.3] * len(idx),
+                    "sector_heat_persistence": [0.2] * len(idx),
+                    "sector_breadth_ratio": [0.6] * len(idx),
+                    "sector_concentration_hhi": [0.1] * len(idx),
+                    "industry_moneyflow_strength": [0.2] * len(idx),
+                    "concept_moneyflow_strength": [0.2] * len(idx),
+                },
+                index=idx.normalize(),
+            )
+
+        def get_stock_sector_features(self, *, con_code: str, trade_date: str):  # noqa: ANN001
+            _ = con_code, trade_date
+            return _FakeSectorFeature()
+
+    monkeypatch.setattr("zservices.sector.sector_feature_provider.SectorFeatureProvider", _FakeSectorFeatureProvider)
+    monkeypatch.setattr("zinfra.persistence.unified_data_manager.get_local_unified_data_manager", lambda: object())
+    return _FakeStockBehaviorProvider, market_env_calls
+
+
 def test_iter_ssot_cross_section_ranker_groups_v5_reuses_range_loads(monkeypatch, tmp_path) -> None:
     from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
 
@@ -799,4 +983,139 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
     assert _FakeSectorFeatureProvider.init_count == 1
     assert _FakeSectorFeatureProvider.summary_count == 1
     assert _FakeStockBehaviorProvider.init_count == 1
+    assert market_env_calls["count"] == 1
+
+
+def test_iter_ssot_cross_section_ranker_groups_v6_keeps_stock_behavior_features(monkeypatch, tmp_path) -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    daily_dir, fundamental_dir, margin_dir, basic_dir, symbols, ymds = _prepare_minimal_ranker_raw_fixture(tmp_path)
+    monkeypatch.setattr(ds, "_resolve_stock_daily_daily_snapshot_dir", lambda: daily_dir)
+    monkeypatch.setattr(ds, "_resolve_fundamental_daily_snapshot_dir", lambda: fundamental_dir)
+    monkeypatch.setattr(ds, "_resolve_margin_daily_snapshot_dir", lambda: margin_dir)
+    monkeypatch.setattr(ds, "_resolve_stock_basic_dir", lambda: basic_dir)
+    monkeypatch.setattr(ds, "load_suspend_snapshot", lambda _yyyymmdd: set())
+    monkeypatch.setattr(ds, "load_stk_limit_snapshot", lambda _yyyymmdd: {})
+    fake_stock_behavior_provider, market_env_calls = _install_v6_aux_dependencies(monkeypatch, symbols=symbols)
+
+    cfg = ds.SSOTRankerDatasetConfig(
+        label_family="controlled_offensive_v1",
+        feature_set_version="stock_selection_features_v6_sector_top3",
+        feature_cols=(
+            "avg_amount_60d",
+            "avg_volume_60d",
+            "volatility_20d",
+            "return_5d",
+            "return_10d",
+            "return_20d",
+            "return_60d",
+            "atr_20d",
+            "pe_ttm",
+            "pb",
+            "industry_code",
+            "margin_balance_ratio",
+            "roe",
+            "ma_spread_5_20",
+            "sector_pct_change",
+            "sector_heat_strength",
+            "market_env_confidence",
+            "amplitude_mean_20d",
+            "limit_up_like_freq_60d",
+            "crash_tail_ratio_20d",
+        ),
+        train_month_start=202501,
+        train_month_end=202503,
+        val_month_start=209901,
+        val_month_end=209901,
+        test_month_start=209902,
+        test_month_end=209902,
+        start_yyyymmdd=ymds[0],
+        end_yyyymmdd=ymds[-1],
+        embargo_trading_days=0,
+    )
+
+    it, stats = ds.iter_ssot_cross_section_ranker_groups(
+        cfg=cfg,
+        encode_relevance=lambda ys: [0 for _ in ys],
+        include_splits=("train",),
+        max_groups=1,
+    )
+    first = next(iter(it))
+    assert bool(stats.get("success", True)) is True
+    assert isinstance(first["X"], np.ndarray)
+    for feature_name in ("amplitude_mean_20d", "limit_up_like_freq_60d", "crash_tail_ratio_20d"):
+        idx = cfg.feature_cols.index(feature_name)
+        assert np.isfinite(first["X"][:, idx]).all()
+    assert fake_stock_behavior_provider.init_count == 1
+    assert market_env_calls["count"] == 1
+
+
+def test_build_ssot_ranker_datasets_shared_scan_v6_keeps_stock_behavior_features(monkeypatch, tmp_path) -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    daily_dir, fundamental_dir, margin_dir, basic_dir, symbols, ymds = _prepare_minimal_ranker_raw_fixture(tmp_path)
+    monkeypatch.setattr(ds, "_resolve_stock_daily_daily_snapshot_dir", lambda: daily_dir)
+    monkeypatch.setattr(ds, "_resolve_fundamental_daily_snapshot_dir", lambda: fundamental_dir)
+    monkeypatch.setattr(ds, "_resolve_margin_daily_snapshot_dir", lambda: margin_dir)
+    monkeypatch.setattr(ds, "_resolve_stock_basic_dir", lambda: basic_dir)
+    monkeypatch.setattr(ds, "load_suspend_snapshot", lambda _yyyymmdd: set())
+    monkeypatch.setattr(ds, "load_stk_limit_snapshot", lambda _yyyymmdd: {})
+    fake_stock_behavior_provider, market_env_calls = _install_v6_aux_dependencies(monkeypatch, symbols=symbols)
+
+    feature_cols = (
+        "avg_amount_60d",
+        "avg_volume_60d",
+        "volatility_20d",
+        "return_5d",
+        "return_10d",
+        "return_20d",
+        "return_60d",
+        "atr_20d",
+        "pe_ttm",
+        "pb",
+        "industry_code",
+        "margin_balance_ratio",
+        "roe",
+        "ma_spread_5_20",
+        "sector_pct_change",
+        "sector_heat_strength",
+        "market_env_confidence",
+        "amplitude_mean_20d",
+        "limit_up_like_freq_60d",
+        "crash_tail_ratio_20d",
+    )
+    cfg = ds.SSOTRankerDatasetConfig(
+        label_family="controlled_offensive_v1",
+        feature_set_version="stock_selection_features_v6_sector_top3",
+        feature_cols=feature_cols,
+        horizon_days=12,
+        train_month_start=202501,
+        train_month_end=202503,
+        val_month_start=209901,
+        val_month_end=209901,
+        test_month_start=209902,
+        test_month_end=209902,
+        start_yyyymmdd=ymds[0],
+        end_yyyymmdd=ymds[-1],
+        embargo_trading_days=0,
+    )
+
+    parts_by_trader, stats_by_trader = ds.build_ssot_ranker_datasets_shared_scan(
+        requests=[
+            ds.SharedTraderDatasetRequest(
+                trader_type="stable",
+                cfg=cfg,
+                encode_relevance=lambda ys: [1 if y > 0 else 0 for y in ys],
+                include_splits=("train",),
+            )
+        ],
+        progress_interval_days=30,
+    )
+
+    assert bool(stats_by_trader["stable"].get("success", True)) is True
+    first_part = parts_by_trader["stable"]["parts_X"]["train"][0]
+    for feature_name in ("amplitude_mean_20d", "limit_up_like_freq_60d", "crash_tail_ratio_20d"):
+        idx = feature_cols.index(feature_name)
+        assert np.isfinite(first_part[:, idx]).all()
+    assert fake_stock_behavior_provider.init_count == 1
     assert market_env_calls["count"] == 1

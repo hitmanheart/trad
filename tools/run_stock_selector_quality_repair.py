@@ -11,18 +11,47 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import re
+import shutil
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
+    STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
+)
+
 
 SCHEMA_VERSION = "stock_selector_quality_repair_v1"
 DEFAULT_TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
+DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS = 12
+PAIRED_CONTROL_BASELINE_ROLE = "baseline_shared"
+PAIRED_CONTROL_DELTA_ROLE_TARGETS: dict[str, str] = {
+    "stable_only_delta": "stable",
+    "trend_only_delta": "trend",
+}
 
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _safe_path_segment(text: str) -> str:
+    raw = str(text or "").strip()
+    if not raw:
+        return "__empty__"
+    sanitized = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw).strip("._")
+    if not sanitized:
+        sanitized = "__empty__"
+    suffix = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+    return f"{sanitized[:48]}__{suffix}"
+
+
+def _paired_control_shared_dataset_cache_root(runtime_dir: Path) -> Path:
+    return runtime_dir / "tmp" / "selector_quality_repair" / "shared_dataset_build_cache"
 
 
 def _safe_read_json(path: Path) -> dict[str, Any] | None:
@@ -40,9 +69,357 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _load_json_text_or_path(text: str) -> dict[str, Any] | None:
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    candidate = Path(raw)
+    if candidate.exists():
+        return _safe_read_json(candidate)
+    try:
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
 def _split_csv(text: str, *, default: tuple[str, ...] = DEFAULT_TRADERS) -> list[str]:
     items = [str(item).strip().lower() for item in str(text or "").split(",") if str(item).strip()]
     return items or list(default)
+
+
+def _normalize_trader_types(trader_types: list[str] | tuple[str, ...] | None) -> list[str]:
+    ordered = [str(item).strip().lower() for item in list(trader_types or []) if str(item).strip()]
+    seen: set[str] = set()
+    out: list[str] = []
+    for trader_type in ordered:
+        if trader_type in seen:
+            continue
+        seen.add(trader_type)
+        out.append(trader_type)
+    return out or list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+
+
+def _normalize_scope_items(values: Any) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in list(values or []):
+        item = str(raw or "").strip()
+        if not item or item in seen:
+            continue
+        seen.add(item)
+        out.append(item)
+    return out
+
+
+def _normalize_scope_node(raw_node: dict[str, Any] | None) -> dict[str, Any]:
+    payload = dict(raw_node or {})
+    scope_id = str(payload.get("scope_id") or "").strip()
+    out: dict[str, Any] = {}
+    if scope_id:
+        out["scope_id"] = scope_id
+    if "excluded_feature_groups" in payload:
+        out["excluded_feature_groups"] = _normalize_scope_items(payload.get("excluded_feature_groups"))
+    if "excluded_features" in payload:
+        out["excluded_features"] = _normalize_scope_items(payload.get("excluded_features"))
+    return out
+
+
+def _build_shared_scope_node() -> dict[str, Any]:
+    return {
+        "scope_id": str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID),
+        "excluded_feature_groups": [],
+        "excluded_features": [],
+    }
+
+
+def _scope_node_has_delta(scope_node: dict[str, Any] | None) -> bool:
+    payload = dict(scope_node or {})
+    scope_id = str(payload.get("scope_id") or "").strip()
+    if scope_id and scope_id != str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID):
+        return True
+    if list(payload.get("excluded_feature_groups") or []):
+        return True
+    return bool(list(payload.get("excluded_features") or []))
+
+
+def _build_reference_classification(
+    *,
+    paired_control_run_id: str,
+    paired_control_role: str,
+    effective_feature_scope_spec: dict[str, Any],
+    retrain_exclude_feature_groups: list[str] | None,
+    retrain_exclude_features: list[str] | None,
+) -> dict[str, Any]:
+    role = str(paired_control_role or "").strip()
+    run_id = str(paired_control_run_id or "").strip()
+    by_trader = (effective_feature_scope_spec or {}).get("by_trader") if isinstance(effective_feature_scope_spec, dict) else {}
+    by_trader = by_trader if isinstance(by_trader, dict) else {}
+    has_scope_delta = any(
+        _scope_node_has_delta(node)
+        for node in list(by_trader.values())
+        if isinstance(node, dict)
+    )
+    has_global_delta = bool(list(retrain_exclude_feature_groups or []) or list(retrain_exclude_features or []))
+    if run_id and (
+        role == PAIRED_CONTROL_BASELINE_ROLE
+        or role in PAIRED_CONTROL_DELTA_ROLE_TARGETS
+    ):
+        return {
+            "reference_kind": "paired_control_formal_reference",
+            "can_support_formal_adopt": True,
+            "reason": "公平配对模板已显式留痕，可进入正式对照结论链。",
+        }
+    if has_scope_delta or has_global_delta:
+        return {
+            "reference_kind": "legacy_non_paired_reference",
+            "can_support_formal_adopt": False,
+            "reason": "这类实验仍可保留为方向线索，但不应直接当作正式 adopt 依据。",
+        }
+    return {
+        "reference_kind": "facts_only_reference",
+        "can_support_formal_adopt": False,
+        "reason": "当前输出更偏事实汇总，不构成正式对照结论。",
+    }
+
+
+def _build_effective_paired_control_scope_spec(
+    *,
+    trader_types: list[str],
+    feature_scope_spec_by_trader: dict[str, Any] | None,
+    paired_control_run_id: str,
+    paired_control_role: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    normalized_traders = _normalize_trader_types(trader_types)
+    payload = dict(feature_scope_spec_by_trader or {})
+    raw_by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    raw_by_trader = {
+        str(trader_type).strip().lower(): dict(node)
+        for trader_type, node in raw_by_trader.items()
+        if str(trader_type).strip() and isinstance(node, dict)
+    }
+    scope_evidence_run_ids = _normalize_scope_items(payload.get("scope_evidence_run_ids"))
+    provided_note = str(payload.get("scope_decision_note") or "").strip()
+    run_id = str(paired_control_run_id or payload.get("paired_control_run_id") or "").strip()
+    role = str(paired_control_role or payload.get("paired_control_role") or "").strip()
+    target_trader = str(PAIRED_CONTROL_DELTA_ROLE_TARGETS.get(role) or "").strip()
+    effective_by_trader: dict[str, dict[str, Any]] = {}
+    ignored_override_traders: list[str] = []
+
+    if not role:
+        merged = _merge_paired_control_metadata(
+            feature_scope_spec_by_trader=payload,
+            paired_control_run_id=run_id,
+            paired_control_role=role,
+        )
+        return merged, {
+            "enabled": False,
+            "paired_control_run_id": run_id,
+            "paired_control_role": role,
+            "target_trader": "",
+            "effective_scope_ids_by_trader": {
+                str(trader_type): str(
+                    (
+                        _normalize_scope_node(raw_by_trader.get(str(trader_type), {})).get("scope_id")
+                        or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
+                    )
+                )
+                for trader_type in normalized_traders
+            },
+            "ignored_override_traders": [],
+            "warning": "",
+        }
+
+    if role == PAIRED_CONTROL_BASELINE_ROLE:
+        effective_by_trader = {str(trader_type): _build_shared_scope_node() for trader_type in normalized_traders}
+        ignored_override_traders = sorted(raw_by_trader.keys())
+    else:
+        if role not in PAIRED_CONTROL_DELTA_ROLE_TARGETS:
+            raise ValueError(f"unsupported_paired_control_role:{role}")
+        if target_trader not in normalized_traders:
+            raise ValueError(f"paired_control_target_not_in_trader_types:{target_trader}")
+        target_node = _normalize_scope_node(raw_by_trader.get(target_trader))
+        if not _scope_node_has_delta(target_node):
+            raise ValueError(f"paired_control_role_requires_target_delta:{target_trader}")
+        for trader_type in normalized_traders:
+            effective_by_trader[str(trader_type)] = _build_shared_scope_node()
+        effective_by_trader[target_trader] = target_node
+        ignored_override_traders = sorted(
+            trader_type for trader_type in raw_by_trader.keys() if str(trader_type) != str(target_trader)
+        )
+
+    decision_note = provided_note or (
+        f"paired_control:{role}; target={target_trader or 'none'}; "
+        "non_target_traders_forced_to_shared_scope_for_fair_compare"
+    )
+    effective_spec = {
+        "by_trader": effective_by_trader,
+        "scope_evidence_run_ids": scope_evidence_run_ids,
+        "scope_decision_note": decision_note,
+        "paired_control_run_id": run_id,
+        "paired_control_role": role,
+    }
+    return effective_spec, {
+        "enabled": True,
+        "paired_control_run_id": run_id,
+        "paired_control_role": role,
+        "target_trader": target_trader,
+        "effective_scope_ids_by_trader": {
+            str(trader_type): str(
+                (
+                    _normalize_scope_node(effective_by_trader.get(str(trader_type), {})).get("scope_id")
+                    or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
+                )
+            )
+            for trader_type in normalized_traders
+        },
+        "ignored_override_traders": ignored_override_traders,
+        "warning": (
+            "baseline_shared 会忽略所有 by_trader 定制项；"
+            "delta 角色只允许目标 trader 保留差异，其余 trader 会被强制重置为 shared。"
+            if ignored_override_traders
+            else ""
+        ),
+    }
+
+
+def _extract_paired_control_identity(report: dict[str, Any] | None) -> tuple[str, str]:
+    payload = report if isinstance(report, dict) else {}
+    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+    retrain_result = payload.get("retrain_result") if isinstance(payload.get("retrain_result"), dict) else {}
+    run_id = str(retrain_result.get("paired_control_run_id") or inputs.get("retrain_paired_control_run_id") or "").strip()
+    role = str(retrain_result.get("paired_control_role") or inputs.get("retrain_paired_control_role") or "").strip()
+    return run_id, role
+
+
+def _collect_report_frozen_snapshot_paths(report: dict[str, Any] | None) -> list[str]:
+    payload = report if isinstance(report, dict) else {}
+    refresh_result = payload.get("refresh_training_manifest_snapshot_result") if isinstance(payload.get("refresh_training_manifest_snapshot_result"), dict) else {}
+    retrain_result = payload.get("retrain_result") if isinstance(payload.get("retrain_result"), dict) else {}
+    candidates = [
+        str(refresh_result.get("stock_selection_quality_history_path") or "").strip(),
+        str(retrain_result.get("stock_selection_quality_frozen_snapshot_path") or "").strip(),
+        str(retrain_result.get("stock_selection_quality_history_path") or "").strip(),
+    ]
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in candidates:
+        if not item or item in seen:
+            continue
+        seen.add(item)
+        out.append(item)
+    return out
+
+
+def _prune_paired_control_history(
+    *,
+    runtime_dir: Path,
+    repair_history_dir: Path,
+    current_report: dict[str, Any],
+    keep_run_count: int,
+) -> dict[str, Any]:
+    if int(keep_run_count or 0) <= 0 or not repair_history_dir.exists():
+        return {
+            "enabled": False,
+            "keep_run_count": int(keep_run_count or 0),
+            "pruned_history_files": [],
+            "pruned_frozen_snapshot_paths": [],
+            "pruned_shared_dataset_cache_dirs": [],
+            "kept_paired_control_run_ids": [],
+        }
+
+    history_rows: list[tuple[Path, dict[str, Any], str, str]] = []
+    for path in sorted(repair_history_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True):
+        payload = _safe_read_json(path)
+        if not isinstance(payload, dict):
+            continue
+        run_id, role = _extract_paired_control_identity(payload)
+        history_rows.append((path, payload, run_id, role))
+
+    supported_roles = {PAIRED_CONTROL_BASELINE_ROLE, *PAIRED_CONTROL_DELTA_ROLE_TARGETS.keys()}
+    kept_run_ids: list[str] = []
+    kept_run_id_set: set[str] = set()
+    kept_reports: list[dict[str, Any]] = [dict(current_report or {})]
+    pruned_history_paths: list[str] = []
+    pruned_snapshot_candidates: set[str] = set()
+    pruned_run_ids: list[str] = []
+
+    for path, payload, run_id, role in history_rows:
+        is_formal_paired = bool(run_id and role in supported_roles)
+        if not is_formal_paired:
+            kept_reports.append(payload)
+            continue
+        if run_id in kept_run_id_set or len(kept_run_id_set) < int(keep_run_count):
+            kept_run_id_set.add(run_id)
+            if run_id not in kept_run_ids:
+                kept_run_ids.append(run_id)
+            kept_reports.append(payload)
+            continue
+        pruned_history_paths.append(path.as_posix())
+        if run_id:
+            pruned_run_ids.append(run_id)
+        pruned_snapshot_candidates.update(_collect_report_frozen_snapshot_paths(payload))
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            continue
+
+    referenced_snapshot_paths = {
+        str(item).strip()
+        for report in kept_reports
+        for item in _collect_report_frozen_snapshot_paths(report)
+        if str(item).strip()
+    }
+    quality_history_root = runtime_dir / "stock_selection_quality_history"
+    pruned_snapshot_paths: list[str] = []
+    for raw_path in sorted(pruned_snapshot_candidates):
+        if not raw_path or raw_path in referenced_snapshot_paths:
+            continue
+        candidate = Path(raw_path)
+        if not candidate.is_absolute():
+            candidate = runtime_dir.parent / raw_path
+        try:
+            resolved = candidate.resolve(strict=False)
+            root = quality_history_root.resolve(strict=False)
+        except Exception:
+            continue
+        if root not in resolved.parents:
+            continue
+        if not resolved.exists():
+            continue
+        try:
+            resolved.unlink()
+            pruned_snapshot_paths.append(resolved.as_posix())
+        except OSError:
+            continue
+    shared_dataset_cache_root = _paired_control_shared_dataset_cache_root(runtime_dir)
+    pruned_shared_dataset_cache_dirs: list[str] = []
+    for run_id in sorted({str(item).strip() for item in pruned_run_ids if str(item).strip()}):
+        if run_id in kept_run_id_set:
+            continue
+        candidate = shared_dataset_cache_root / _safe_path_segment(run_id)
+        try:
+            resolved = candidate.resolve(strict=False)
+            root = shared_dataset_cache_root.resolve(strict=False)
+        except Exception:
+            continue
+        if root != resolved and root not in resolved.parents:
+            continue
+        if not resolved.exists():
+            continue
+        try:
+            shutil.rmtree(resolved)
+            pruned_shared_dataset_cache_dirs.append(resolved.as_posix())
+        except OSError:
+            continue
+    return {
+        "enabled": True,
+        "keep_run_count": int(keep_run_count),
+        "pruned_history_files": pruned_history_paths,
+        "pruned_frozen_snapshot_paths": pruned_snapshot_paths,
+        "pruned_shared_dataset_cache_dirs": pruned_shared_dataset_cache_dirs,
+        "kept_paired_control_run_ids": kept_run_ids[: int(keep_run_count)],
+    }
 
 
 def _resolve_paths(runtime_dir: Path) -> dict[str, Path]:
@@ -500,6 +877,7 @@ def _run_lgbm_retrain(
     trader_types: list[str],
     excluded_feature_groups: list[str] | None = None,
     excluded_features: list[str] | None = None,
+    feature_scope_spec_by_trader: dict[str, Any] | None = None,
     new_feature_coverage_gate_mode: str = "repair_soft_drop",
 ) -> dict[str, Any]:
     from zservices.training.lgbm_training_runtime import _new_job_id, _train_lgbm_ranker_models_from_ssot_daily_snapshots
@@ -513,6 +891,7 @@ def _run_lgbm_retrain(
         trader_types=list(trader_types),
         excluded_feature_groups=list(excluded_feature_groups or []),
         excluded_features=list(excluded_features or []),
+        feature_scope_spec_by_trader=dict(feature_scope_spec_by_trader or {}),
         new_feature_coverage_gate_mode=str(new_feature_coverage_gate_mode or "repair_soft_drop"),
     )
     return {
@@ -522,7 +901,15 @@ def _run_lgbm_retrain(
         "manifest_path": str(out.get("manifest_path") or ""),
         "training_profile_id": str(out.get("training_profile_id") or ""),
         "training_parameter_snapshot": dict(out.get("training_parameter_snapshot") or {}),
+        "feature_scope_by_trader": dict(out.get("feature_scope_by_trader") or {}),
+        "feature_scope_signature_by_trader": dict(out.get("feature_scope_signature_by_trader") or {}),
+        "feature_scope_details_by_trader": dict(out.get("feature_scope_details_by_trader") or {}),
+        "paired_control_run_id": str(out.get("paired_control_run_id") or ""),
+        "paired_control_role": str(out.get("paired_control_role") or ""),
+        "shared_dataset_build_reuse": dict(out.get("shared_dataset_build_reuse") or {}),
         "stock_selection_quality_snapshot_path": str(out.get("stock_selection_quality_snapshot_path") or ""),
+        "stock_selection_quality_frozen_snapshot_path": str(out.get("stock_selection_quality_frozen_snapshot_path") or ""),
+        "stock_selection_quality_history_path": str(out.get("stock_selection_quality_history_path") or ""),
         "stock_selection_quality_summary_by_trader": dict(out.get("stock_selection_quality_summary_by_trader") or {}),
         "models": [
             {
@@ -556,6 +943,20 @@ def _adopt_manifest(*, manifest_path: Path, env_tag: str, note: str) -> dict[str
     }
 
 
+def _merge_paired_control_metadata(
+    *,
+    feature_scope_spec_by_trader: dict[str, Any] | None,
+    paired_control_run_id: str,
+    paired_control_role: str,
+) -> dict[str, Any]:
+    payload = dict(feature_scope_spec_by_trader or {})
+    if str(paired_control_run_id or "").strip():
+        payload["paired_control_run_id"] = str(paired_control_run_id).strip()
+    if str(paired_control_role or "").strip():
+        payload["paired_control_role"] = str(paired_control_role).strip()
+    return payload
+
+
 def run_stock_selector_quality_repair(
     *,
     runtime_dir: Path,
@@ -571,7 +972,11 @@ def run_stock_selector_quality_repair(
     write: bool,
     retrain_exclude_feature_groups: list[str] | None = None,
     retrain_exclude_features: list[str] | None = None,
+    retrain_feature_scope_spec_by_trader: dict[str, Any] | None = None,
+    retrain_paired_control_run_id: str = "",
+    retrain_paired_control_role: str = "",
     retrain_new_feature_coverage_gate_mode: str = "repair_soft_drop",
+    paired_control_history_keep_runs: int = DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS,
 ) -> dict[str, Any]:
     paths = _resolve_paths(runtime_dir)
     run_id = f"selector_quality_repair__{datetime.now(tz=timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
@@ -618,6 +1023,17 @@ def run_stock_selector_quality_repair(
         if isinstance(promotion_evidence_payload, dict) and isinstance(promotion_evidence_payload.get("profitability_gate"), dict)
         else {}
     )
+    merged_feature_scope_spec = _merge_paired_control_metadata(
+        feature_scope_spec_by_trader=dict(retrain_feature_scope_spec_by_trader or {}),
+        paired_control_run_id=str(retrain_paired_control_run_id or ""),
+        paired_control_role=str(retrain_paired_control_role or ""),
+    )
+    effective_feature_scope_spec, paired_control_plan = _build_effective_paired_control_scope_spec(
+        trader_types=list(trader_types),
+        feature_scope_spec_by_trader=dict(merged_feature_scope_spec or {}),
+        paired_control_run_id=str(retrain_paired_control_run_id or ""),
+        paired_control_role=str(retrain_paired_control_role or ""),
+    )
 
     if bool(run_retrain):
         retrain_result = _run_lgbm_retrain(
@@ -627,6 +1043,7 @@ def run_stock_selector_quality_repair(
             trader_types=list(trader_types),
             excluded_feature_groups=list(retrain_exclude_feature_groups or []),
             excluded_features=list(retrain_exclude_features or []),
+            feature_scope_spec_by_trader=dict(effective_feature_scope_spec or {}),
             new_feature_coverage_gate_mode=str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
         )
 
@@ -658,6 +1075,13 @@ def run_stock_selector_quality_repair(
         ),
         "should_adopt_new_version": bool(str(intervention_summary.get("status") or "") == "retrained_pending_adopt"),
     }
+    reference_classification = _build_reference_classification(
+        paired_control_run_id=str(retrain_paired_control_run_id or ""),
+        paired_control_role=str(retrain_paired_control_role or ""),
+        effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
+        retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
+        retrain_exclude_features=list(retrain_exclude_features or []),
+    )
 
     report = {
         "schema_version": SCHEMA_VERSION,
@@ -677,9 +1101,16 @@ def run_stock_selector_quality_repair(
             "manifest_path": manifest_path.as_posix() if isinstance(manifest_path, Path) else "",
             "retrain_exclude_feature_groups": list(retrain_exclude_feature_groups or []),
             "retrain_exclude_features": list(retrain_exclude_features or []),
+            "retrain_feature_scope_spec_by_trader": dict(merged_feature_scope_spec or {}),
+            "retrain_effective_feature_scope_spec_by_trader": dict(effective_feature_scope_spec or {}),
+            "retrain_paired_control_run_id": str(retrain_paired_control_run_id or ""),
+            "retrain_paired_control_role": str(retrain_paired_control_role or ""),
             "retrain_new_feature_coverage_gate_mode": str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
+            "paired_control_history_keep_runs": int(paired_control_history_keep_runs),
         },
         "decision": decision,
+        "reference_classification": reference_classification,
+        "paired_control_plan": paired_control_plan,
         "profitability_gate": profitability_gate,
         "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
         "factor_governance_status": str((factor_governance_payload or {}).get("status") or "missing"),
@@ -696,6 +1127,14 @@ def run_stock_selector_quality_repair(
     if bool(write):
         _safe_write_json(paths["repair_last"], report)
         hist_name = f"{str(as_of_date or 'unknown')}__{run_id}.json"
+        _safe_write_json(paths["repair_history"] / hist_name, report)
+        report["paired_control_retention"] = _prune_paired_control_history(
+            runtime_dir=runtime_dir,
+            repair_history_dir=paths["repair_history"],
+            current_report=report,
+            keep_run_count=int(paired_control_history_keep_runs),
+        )
+        _safe_write_json(paths["repair_last"], report)
         _safe_write_json(paths["repair_history"] / hist_name, report)
     return report
 
@@ -715,9 +1154,26 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--retrain-exclude-feature-groups", default="", help="可选：重训时排除的 source_provider 组名，逗号分隔")
     parser.add_argument("--retrain-exclude-features", default="", help="可选：重训时排除的 feature_name，逗号分隔")
     parser.add_argument(
+        "--retrain-feature-scope-by-trader-json",
+        default="",
+        help="可选：按 trader 区分输入范围的 JSON 文本或 JSON 文件路径；建议含 by_trader/scope_evidence_run_ids/scope_decision_note",
+    )
+    parser.add_argument(
         "--retrain-new-feature-coverage-gate-mode",
         default="repair_soft_drop",
         help="重训新增特征覆盖率门模式：repair_soft_drop=实验链路自动剔除空覆盖因子；strict=沿用正式硬门",
+    )
+    parser.add_argument("--retrain-paired-control-run-id", default="", help="可选：公平配对实验组ID，如 pair_20260414_scope_stable_v1")
+    parser.add_argument(
+        "--retrain-paired-control-role",
+        default="",
+        help="可选：公平配对实验角色，如 baseline_shared / stable_only_delta / trend_only_delta",
+    )
+    parser.add_argument(
+        "--paired-control-history-keep-runs",
+        type=int,
+        default=DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS,
+        help="公平配对实验历史默认保留最近多少组 run_id；超出的旧 repair history 与其独占冻结快照将自动清理",
     )
     parser.add_argument("--history-only", action="store_true", help="只打印结果，不落盘 last/history")
     return parser
@@ -747,7 +1203,11 @@ def main() -> int:
         write=(not bool(args.history_only)),
         retrain_exclude_feature_groups=_split_csv(args.retrain_exclude_feature_groups, default=()),
         retrain_exclude_features=_split_csv(args.retrain_exclude_features, default=()),
+        retrain_feature_scope_spec_by_trader=_load_json_text_or_path(args.retrain_feature_scope_by_trader_json),
+        retrain_paired_control_run_id=str(args.retrain_paired_control_run_id or ""),
+        retrain_paired_control_role=str(args.retrain_paired_control_role or ""),
         retrain_new_feature_coverage_gate_mode=str(args.retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
+        paired_control_history_keep_runs=int(args.paired_control_history_keep_runs or DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS),
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0

@@ -23,6 +23,20 @@ def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None
             "feature_set_version": "stock_selection_features_v4",
             "label_family_version": "label_v7",
             "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+            "feature_scope_by_trader": {
+                "stable": "shared_scope_all_traders",
+                "trend": "trend_scope_v1",
+                "opportunistic": "shared_scope_all_traders",
+                "explorer": "repair_scope_v1",
+            },
+            "feature_scope_signature_by_trader": {
+                "stable": "shared_scope_all_traders",
+                "trend": "trend_scope_v1_sig",
+                "opportunistic": "shared_scope_all_traders",
+                "explorer": "repair_scope_v1_sig",
+            },
+            "scope_evidence_run_ids": ["selector_quality_repair_204716", "selector_quality_repair_225238"],
+            "scope_decision_note": "per-trader draft scopes from selector quality repair experiments",
             "train_window_months": 18,
             "models": [
                 {
@@ -59,5 +73,61 @@ def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None
     assert ((latest.get("metadata") or {}).get("training_profile_id") or "") == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
     assert ((latest.get("metadata") or {}).get("feature_set_version") or "") == "stock_selection_features_v4"
     assert ((latest.get("metadata") or {}).get("label_family_version") or "") == "label_v7"
+    assert ((latest.get("metadata") or {}).get("feature_scope_by_trader") or {}).get("trend") == "trend_scope_v1"
+    assert ((latest.get("metadata") or {}).get("feature_scope_signature_by_trader") or {}).get("explorer") == "repair_scope_v1_sig"
+    assert ((latest.get("metadata") or {}).get("scope_evidence_run_ids") or []) == [
+        "selector_quality_repair_204716",
+        "selector_quality_repair_225238",
+    ]
     history = reg.get_history("global")
     assert len(history) >= 1
+
+
+def test_adopt_lgbm_manifest_defaults_shared_scope_when_manifest_missing_scope_fields(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    reg.ensure_bootstrap_defaults(env_tag="global")
+    current = reg.adopt_lgbm_ranker_manifest(
+        env_tag="global",
+        manifest={
+            "as_of_date": "2026-03-25",
+            "job_id": "job_default_scope",
+            "models": [
+                {
+                    "trader_type": "stable",
+                    "success": True,
+                    "model_path": "/app/models/stock_selection_lgbm_ranker/stable__job_default_scope.pkl",
+                },
+                {
+                    "trader_type": "trend",
+                    "success": True,
+                    "model_path": "/app/models/stock_selection_lgbm_ranker/trend__job_default_scope.pkl",
+                },
+                {
+                    "trader_type": "opportunistic",
+                    "success": True,
+                    "model_path": "/app/models/stock_selection_lgbm_ranker/opportunistic__job_default_scope.pkl",
+                },
+                {
+                    "trader_type": "explorer",
+                    "success": True,
+                    "model_path": "/app/models/stock_selection_lgbm_ranker/explorer__job_default_scope.pkl",
+                },
+            ],
+        },
+    )
+
+    meta = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    assert meta.get("feature_scope_by_trader") == {
+        "stable": "shared_scope_all_traders",
+        "trend": "shared_scope_all_traders",
+        "opportunistic": "shared_scope_all_traders",
+        "explorer": "shared_scope_all_traders",
+    }
+    assert meta.get("feature_scope_signature_by_trader") == {
+        "stable": "shared_scope_all_traders",
+        "trend": "shared_scope_all_traders",
+        "opportunistic": "shared_scope_all_traders",
+        "explorer": "shared_scope_all_traders",
+    }

@@ -16,6 +16,8 @@ from typing import Any
 
 from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_DESIGN_VERSION,
+    STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
+    STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
     STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
 )
 
@@ -132,6 +134,44 @@ class StockSelectorConfigRegistry:
         if not adopted_paths:
             raise ValueError("invalid_manifest:no_successful_model_paths")
 
+        raw_feature_scope_by_trader = manifest.get("feature_scope_by_trader")
+        feature_scope_by_trader: dict[str, str] = {}
+        if isinstance(raw_feature_scope_by_trader, dict):
+            for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+                feature_scope_by_trader[str(trader_type)] = (
+                    str(raw_feature_scope_by_trader.get(trader_type) or "").strip()
+                    or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
+                )
+        else:
+            feature_scope_by_trader = {
+                str(trader_type): STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
+                for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+            }
+
+        raw_feature_scope_signature_by_trader = manifest.get("feature_scope_signature_by_trader")
+        feature_scope_signature_by_trader: dict[str, str] = {}
+        if isinstance(raw_feature_scope_signature_by_trader, dict):
+            for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+                feature_scope_signature_by_trader[str(trader_type)] = (
+                    str(raw_feature_scope_signature_by_trader.get(trader_type) or "").strip()
+                    or str(feature_scope_by_trader.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+                )
+        else:
+            feature_scope_signature_by_trader = {
+                str(trader_type): str(feature_scope_by_trader.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+                for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+            }
+
+        raw_scope_evidence_run_ids = manifest.get("scope_evidence_run_ids")
+        scope_evidence_run_ids = [
+            str(item).strip()
+            for item in list(raw_scope_evidence_run_ids or [])
+            if str(item).strip()
+        ] if isinstance(raw_scope_evidence_run_ids, list) else []
+        scope_decision_note = str(manifest.get("scope_decision_note") or "").strip()
+        if not scope_decision_note:
+            scope_decision_note = "compat_default_shared_scope_all_traders"
+
         resolved_version_id = str(
             version_id
             or manifest.get("version_id")
@@ -154,6 +194,10 @@ class StockSelectorConfigRegistry:
             "sample_time_decay_enabled": bool(manifest.get("sample_time_decay_enabled", False)),
             "market_state_weight_enabled": bool(manifest.get("market_state_weight_enabled", False)),
             "label_version_by_trader": dict(label_version_by_trader),
+            "feature_scope_by_trader": dict(feature_scope_by_trader),
+            "feature_scope_signature_by_trader": dict(feature_scope_signature_by_trader),
+            "scope_evidence_run_ids": list(scope_evidence_run_ids),
+            "scope_decision_note": str(scope_decision_note),
             "note": str(note or ""),
         }
         return self.set_current(

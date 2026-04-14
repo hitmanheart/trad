@@ -457,8 +457,8 @@
   - `[已完成]` 增补选股质量契约 / 摘要测试，防止后续字段回归。
   - `[已完成]` 补“当前弱组/保留组注册表边界”契约测试，防止未来误把弱组修法、候选状态或默认启用关系改乱。
   - `[待开始]` 三轮因子组对照完成后，补一个“最近 3 次成功 LGBM 对照索引”长期机制；该索引只服务因子筛选 / 修复复盘，不替代正式 LGBM 训练产物、不生成第二套正式训练总表。
-  - `[待开始]` 三轮因子组对照完成后，进入 `per-trader` 特征输入设计；目标是跑明白“哪组对哪些 trader 真有帮助 / 真有伤害”，逐步从统一输入走向 `feature_scope_by_trader`。
-  - `[待开始]` 为 `feature_scope_by_trader` 补版本留痕与消费者透传字段，确保下游明确知道：当前 selector 是给哪个 trader 用、实际吃了哪些因子组 / 因子。
+  - `[已完成]` 已进入 `per-trader` 特征输入设计；目标仍是继续跑明白“哪组对哪些 trader 真有帮助 / 真有伤害”，逐步从统一输入走向 `feature_scope_by_trader`。
+  - `[已完成]` 已为 `feature_scope_by_trader` 补版本留痕与消费者透传字段，确保下游明确知道：当前 selector 是给哪个 trader 用、实际吃了哪些因子组 / 因子。
 
 ### 阶段 P3：去同质化与多 seed 诊断
 
@@ -543,7 +543,85 @@
   - `[进行中]` 进入“发现弱 -> 定位弱组 -> 重训 selector -> adopt 新版本”的最小闭环实现。
   - `[待完成]` 仅在新 selector 证据改善后，再恢复周度 / 高预算 RL 持续使用新题库。
   - `[待开始]` 三轮因子组对照结束后，固化“最近 3 次成功 LGBM 对照索引”。
-  - `[待开始]` 三轮因子组对照结束后，进入 `per-trader feature_scope_by_trader` 设计与版本透传实现。
+  - `[已完成]` 已进入 `per-trader feature_scope_by_trader` 设计与版本透传实现；当前已完成最小留痕、最小实验入口与首轮业务分析。
+
+- 当前实验账本（2026-04-13，防重复试验）
+  - 我们想做什么（目标）
+    - 把“已经做过哪些对照、结论是什么、下一步为什么这样选”写死，避免后面多人或多窗口重复试错、把时间浪费在已经证明无效的路径上。
+  - 为什么要做（贴近炒股赚钱）
+    - 如果实验越跑越多但没有账本，最容易出现“同样的坏方向又重做一次”，既浪费夜间窗口，也耽误真钱题库修复。
+  - 做完如何判断有没有用（验收）
+    - 任意人重新打开 `fix-rl-3.md`，都应该能在 5 分钟内回答：
+      - 哪些整组删除已经证明不该 adopt；
+      - 哪些子因子已经被证明显著可疑；
+      - 下一轮为什么选这个因子，而不是回头重复旧实验。
+
+- 已完成实验与结论（按时间顺序）
+  - `[已完成]` R1：`stock_behavior_daily_frame` 整组 one-out
+    - 实验：整组排除 `stock_behavior_daily_frame`
+    - 运行号：`selector_quality_repair__moe_train_20260413_114711`
+    - 结论：有价值，但只是粗定位；证明“整组删股性过于粗糙”，不能直接 adopt。
+  - `[已完成]` R1.5：`stock_behavior_daily_frame` 细化版第一轮
+    - 实验：排除 `gap_up_freq_20d / long_upper_shadow_freq_20d / long_lower_shadow_freq_20d / turnover_spike_freq_20d / return_skew_20d`
+    - 运行号：`selector_quality_repair__moe_train_20260413_141729`
+    - 结论：比 R1 更接近正确方向，证明应进入组内细拆；但相对当前基线几乎无实质改善，仍不能 adopt。
+  - `[已完成]` R2：`fundamental_snapshot` 整组 one-out
+    - 实验：整组排除 `fundamental_snapshot`
+    - 运行号：`selector_quality_repair__moe_train_20260413_152910`
+    - 结论：明显更差，特别伤到 `opportunistic / explorer`；证明“整组删基本面”是错误方向，不能 adopt。
+  - `[已完成]` R3：`sector_feature_provider` 整组 one-out
+    - 实验：整组排除 `sector_feature_provider`
+    - 运行号：`selector_quality_repair__moe_train_20260413_160758`
+    - 结论：结果与 R1.5 几乎一致，说明该组当前不是主要矛盾；继续做新的整组 one-out 价值已经很低，不能 adopt。
+  - `[已完成]` R4：`fundamental_snapshot` 第一轮子因子 shrink
+    - 实验：排除 `turnover_rate_f / total_mv_log / circ_mv_log`
+    - 运行号：`selector_quality_repair__moe_train_20260413_164437`
+    - 结论：方向正确、比 R2 明显好，但仍不如 R1.5 基线；说明“换手 + 市值三因子一起删”删多了，不能 adopt。
+  - `[已完成]` R5：`turnover_rate_f` 单因子排除
+    - 实验：只排除 `turnover_rate_f`
+    - 运行号：`selector_quality_repair__moe_train_20260413_172940`
+    - 结论：是当前 `fundamental_snapshot` 修复线里最有价值的一轮；强烈提示 `turnover_rate_f` 是主要拖后腿因子之一，但整体仍不足以无争议打赢当前基线，暂不 adopt。
+  - `[已完成]` R6：`circ_mv_log` 单因子排除
+    - 实验：只排除 `circ_mv_log`
+    - 运行号：`selector_quality_repair__moe_train_20260413_181039`
+    - 结论：对 `opportunistic` 有帮助，但会明显伤到 `explorer`，整体不如 R5；说明 `circ_mv_log` 不是下一颗应优先拔掉的坏钉子，暂不 adopt。
+  - `[已完成]` R7：`total_mv_log` 单因子排除
+    - 实验：只排除 `total_mv_log`
+    - 运行号：`selector_quality_repair__moe_train_20260413_184439`
+    - 结论：整体弱于 R1.5 基线，也弱于 R5；尤其明显伤到 `trend` 的 `20d/60d` 与 `explorer` 的 `20d/60d`，说明 `total_mv_log` 不是第二颗应优先拔掉的坏钉子，暂不 adopt。
+    - 关键证据：
+      - 4 trader 平均 `20d excess_vs_eq=+0.0094`，低于 R1.5 的 `+0.0200`，也低于 R5 的 `+0.0145`；
+      - 4 trader 平均 `60d excess_vs_eq=-0.0110`，弱于 R1.5 的 `+0.0068`，也弱于 R5 的 `-0.0019`；
+      - `trend 60d excess_vs_eq=-0.0605`，明显差于 R1.5 的 `-0.0406`；
+      - `explorer 60d excess_vs_eq=+0.0054`，明显差于 R1.5 的 `+0.0404` 与 R5 的 `+0.0476`。
+  - `[已完成]` R8：`trend_persistence_10d` 单因子排除
+    - 实验：只排除 `trend_persistence_10d`
+    - 运行号：`selector_quality_repair__moe_train_20260413_194043`
+    - 结论：整体弱于 R1 / R1.5；说明 `trend_persistence_10d` 不是当前股性组里该优先拔掉的坏钉子，反而更像目前唯一还在起骨架作用的有效因子，暂不 adopt。
+    - 关键证据：
+      - 4 trader 平均 `20d excess_vs_eq=+0.0142`，低于 R1.5 的 `+0.0200`；
+      - 4 trader 平均 `60d excess_vs_eq=-0.0056`，弱于 R1.5 的 `+0.0068`；
+      - `stable 60d excess_vs_eq=-0.0519`，差于 R1.5 的 `-0.0307`；
+      - `trend 60d excess_vs_eq=-0.0689`，差于 R1.5 的 `-0.0406`；
+      - 虽然 `opportunistic` 明显改善（`60d excess_vs_eq=+0.1208`），但 `stable / trend / explorer` 同时恶化，不能作为正式主线 adopt。
+
+- 当前已知、不要再重复做的事
+  - `[已确认]` 不要再新增新的“整组 one-out”实验；这条路现在信息增量已经很低。
+  - `[已确认]` 不要再回头重跑“整组删基本面”；R2 已经证明这是坏方向。
+  - `[已确认]` 不要再把 `turnover_rate_f / total_mv_log / circ_mv_log` 绑成一组继续删；R4 已经证明这种删法删多了。
+  - `[已确认]` 不要把 `total_mv_log` 当成 `fundamental_snapshot` 线的第二颗坏钉子；R7 已经证明这条路收益不成立。
+  - `[已确认]` 不要把 `trend_persistence_10d` 当成当前 `stock_behavior` 线里该优先删除的坏钉子；R8 已经证明去掉它会让整体更差。
+
+- 当前最清晰的实验主线
+  - `[已确认]` `turnover_rate_f` 是当前最高优先级嫌疑因子之一。
+  - `[已确认]` `circ_mv_log` 不是下一颗应优先拔掉的坏钉子；至少在当前证据下，它对 `explorer` 仍有明显帮助。
+  - `[已确认]` `total_mv_log` 不是第二颗应优先拔掉的坏钉子；它会明显拖累 `trend / explorer` 的中长持有期表现。
+  - `[已完成]` `fundamental_snapshot` 单因子链路已基本跑明白：当前优先坏钉子是 `turnover_rate_f`，而不是盲删市值因子。
+  - `[已完成]` `stock_behavior_daily_frame` 的“继续删唯一有效骨架因子”这条路已基本证伪：`trend_persistence_10d` 不该继续作为主删对象。
+  - `[进行中]` `stock_behavior_daily_frame` 主线已切到“供给修复 / 重新引入有效因子”：
+    - 已确认 `amplitude_mean_20d / limit_up_like_freq_60d / crash_tail_ratio_20d` 在原始股性日文件里并不缺数；
+    - 已定位根因不是“数据源没值”，而是 `v6` 训练链路没有把 `stock_behavior_provider` 真正接进来；
+    - 下一步不是继续盲删，而是先验证修线后这 3 个因子能否稳定进入训练、并重新参与质量对照。
 
 - 推荐方案（最省心）
   - 先修选股，不先堆 RL；
@@ -674,17 +752,111 @@
       - `runtime_data/tmp/selector_quality_repair/stock_behavior_shrink_20260413_scheduler.log`
       - `runtime_data/stock_selection_lgbm_ranker/2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260413_132856.json`
 
-- 当前新增修订（2026-04-13 14:05，北京时间）
+- 当前新增修订（2026-04-13 20:47，北京时间）
   - `[已完成]` 已把“正式覆盖率硬门”与“selector 修复实验”解耦：
     - 正式周度 / 正式 LGBM 训练仍默认 `strict`（人话：正式版本必须保证活跃因子真的有数据）；
     - `run_stock_selector_quality_repair.py` 默认改为 `repair_soft_drop`（人话：实验里如果某些活跃新增因子当前全空，就先自动剔除并留痕，不再把整个实验直接卡死）。
   - `[已完成]` 已把新门模式写入训练留痕：
     - `training_parameter_snapshot.new_feature_coverage_gate_mode`
     - `data_quality.gate_mode / soft_dropped_features`
-  - `[待开始]` 重新进入“第一轮细化版”：
-    - 不再把第一轮理解成“整组删股性后直接看 adopt”；
-    - 改成“去掉真正弱/高噪声因子，保留有用因子”的细化阶段；
-    - 在实验链路解耦后，重跑 `stock_behavior_daily_frame` shrink，对比真实收益相关证据。
+  - `[已完成]` 已把 `style_fit` 从“只做诊断”升级为“有最小影子实验设计稿的候选混分层”：
+    - 当前代码事实已确认：
+      - `strategies/stock_selector_lgbm_ranker.py::score_candidates_with_lgbm_ranker()` 里，正式排序仍是 `model.predict(X)` 后直接按分数倒排；
+      - `_style_fit(...)` 已按 `stable / trend / opportunistic / explorer` 分别计算；
+      - 但 `style_fit` 目前只进入 `diag.top_candidate_diagnostics.score_style_fit`，没有进入最终 `scored` 主分数。
+    - 期内原则：
+      - 先做 `style_fit_blend_alpha` 影子实验开关，默认 `0.0`；
+      - 默认正式排序口径暂不变，避免打断当前 `R1.5~R7` 因子修复对照可比性；
+      - 只有当影子实验同时改善 `20d/60d excess_vs_eq + rank_ic/spread + offline_eval/promotion_evidence + homogeneity`，才允许进入正式候选版本。
+    - 风险提示：
+      - 当前 `_style_fit` 仍是启发式规则，不是已验证的正式赚钱分数；
+      - `explorer` 当前实现更偏“活跃/弹性票偏好”，后续必须按“修复探索型 / 结构修复型探索”口径再校正，不能直接把现状公式硬塞进正式主排序。
+  - `[已完成]` 已完成 `trend_persistence_10d` 单因子排除验证（R8）：
+    - 运行号：`selector_quality_repair__moe_train_20260413_194043`
+    - 结果：整体弱于 `R1 / R1.5`，说明 `trend_persistence_10d` 不是当前该优先拔掉的坏钉子；
+    - 人话：之前“只剩它还在生效”并不代表它有罪，反而更像当前股性组里还在撑骨架的那根梁。
+  - `[已完成]` 已定位 `stock_behavior_daily_frame` 在 `v6` 训练链路里的真实根因：
+    - 当前训练 manifest 实际使用的 `feature_set_version` 是 `stock_selection_features_v6_sector_top3`，不是 `v5`；
+    - 但 `zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py` 里，`stock_behavior_provider` 初始化与按日装配只挂在 `if want_v5:` 分支；
+    - 结果是：`trend_persistence_10d` 因为可直接靠价格历史计算还能留下来，但 `amplitude_mean_20d / limit_up_like_freq_60d / crash_tail_ratio_20d` 需要 `stock_behavior_row`，而这个值在 `v6` 下长期是 `None`；
+    - 最终后果：这 3 个因子在 manifest 里被误写成 `non_nan_ratio=0.0`，并被 `repair_soft_drop` 自动剔除。
+  - `[已完成]` 已落最小根治代码，避免同类脑裂：
+    - 文件：`zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py`
+    - 改法：把 4 处 `stock_behavior_provider / stock_behavior_map` 的初始化与按日装配条件，从 `if want_v5:` 扩成 `if want_v5 or want_v6:`；
+    - 业务含义：不是新起一套 `v6` 特判逻辑，而是把原本该复用的股性供给，在 `v6` 正式接回同一条训练主链。
+  - `[已完成]` 已补 Docker 回归测试，锁住后续不回退：
+    - 文件：`tests/zservices/training/test_stock_selection_lgbm_ranker_ssot_dataset_service_v5.py`
+    - 新增测试：
+      - `test_iter_ssot_cross_section_ranker_groups_v6_keeps_stock_behavior_features`
+      - `test_build_ssot_ranker_datasets_shared_scan_v6_keeps_stock_behavior_features`
+    - 当前结果：
+      - `docker compose exec -T scheduler sh -lc "cd /app && pytest -q -o addopts='' --no-cov tests/zservices/training/test_stock_selection_lgbm_ranker_ssot_dataset_service_v5.py -k 'v6_keeps_stock_behavior_features'"` 已通过。
+  - `[已完成]` 已完成修线后的 `R1.5` 口径重跑（运行号：`selector_quality_repair__moe_train_20260413_204716`）：
+    - 执行口径：
+      - 继续排除 `gap_up_freq_20d / long_upper_shadow_freq_20d / long_lower_shadow_freq_20d / turnover_spike_freq_20d / return_skew_20d`；
+      - 继续使用 `repair_soft_drop`，保持与历史对照口径可比。
+    - 关键验收结果：
+      - 旧版 `R1.5` 里，`amplitude_mean_20d / limit_up_like_freq_60d / crash_tail_ratio_20d` 在 4 个 trader 下都是 `non_nan_ratio=0.0`，且全部落入 `failing_new_features`；
+      - 修线后，这 3 个因子在 4 个 trader 下都恢复到约 `0.9995~0.9998`，并且 `failing_new_features=[]`；
+      - 人话：这次已经证明“股性三因子之前是假性断粮，不是真的没数据”。
+    - 收益侧结论：
+      - 不是“全面变好”，而是“混合改善”；
+      - `trend` 的 `20d/60d topk avg_return` 明显转强，说明这 3 个因子里至少有一部分更适合趋势型 trader；
+      - `stable / opportunistic / explorer` 整体没有同步改善，说明“把这 3 个因子一股脑全放回去”仍不是最终答案。
+  - `[已完成]` 修线后已进入并完成“股性三因子二次细拆”首轮验证：
+    - 目标不是再证明链路通不通，而是拆清 `amplitude_mean_20d / limit_up_like_freq_60d / crash_tail_ratio_20d` 里到底谁在帮 `trend`、谁在拖累其他 trader；
+    - 推荐顺序（最省心）：
+      - 先做 `amplitude_mean_20d` 单因子排除；
+      - 再做 `limit_up_like_freq_60d` 单因子排除；
+      - 最后做 `crash_tail_ratio_20d` 单因子排除；
+    - 只有跑明白这三颗钉子后，才考虑是否进入 `per-trader feature_scope_by_trader`。
+  - `[已完成]` 已完成 `amplitude_mean_20d` 单因子排除实验（运行号：`selector_quality_repair__moe_train_20260413_212922`）：
+    - 当前事实：
+      - 在修线后基线 `204716` 上，继续排除 `amplitude_mean_20d`，其余股性恢复因子保留；
+      - `limit_up_like_freq_60d / crash_tail_ratio_20d / trend_persistence_10d` 覆盖率仍约 `0.9996 / 0.9996 / 1.0`，说明这轮结论不是再次被“断粮”污染。
+    - 结果结论：
+      - 对 `trend`：明显变差，`20d/60d topk avg_return` 从正值重新转回负值，说明 `amplitude_mean_20d` 对趋势型 trader 更像“有帮助的因子”；
+      - 对 `stable`：`60d` 侧有一定改善，但 `20d` 侧变差，说明不是稳定收益型万能解药；
+      - 对 `opportunistic / explorer`：排序相关指标（`rank_ic / spread`）多有改善，但 `60d topk avg_return` 没有同步变强，说明它更像“提高排序辨识度”，未必直接提高最终挣钱结果。
+    - 当前业务判断：
+      - `amplitude_mean_20d` 不应被当成“下一颗直接删掉的坏钉子”；
+      - 它更像“对 `trend` 有价值、对其他 trader 未必同样有价值”的分化型因子；
+      - 下一步优先继续拆 `limit_up_like_freq_60d`，而不是直接 adopt “去掉 amplitude”的版本。
+  - `[已完成]` 已完成 `limit_up_like_freq_60d` 单因子排除实验（运行号：`selector_quality_repair__moe_train_20260413_221300`）：
+    - 当前事实：
+      - 在修线后基线 `204716` 上，继续排除 `limit_up_like_freq_60d`，保留 `amplitude_mean_20d / crash_tail_ratio_20d / trend_persistence_10d`；
+      - 其余 3 个股性因子覆盖率仍约 `0.9996 / 0.9996 / 1.0`，`failing_new_features=[]`，说明这轮仍未被“断粮”污染。
+    - 结果结论：
+      - 对 `stable`：`20d/60d topk avg_return` 有所改善，但 `rank_ic / spread` 明显变差，说明它更像“结果端略有帮助、排序端不稳”；
+      - 对 `trend`：明显变差，尤其 `20d/60d topk avg_return` 从修线后基线的正值重新转回更深的负值，说明 `limit_up_like_freq_60d` 对趋势型 trader 也是重要帮助因子；
+      - 对 `opportunistic / explorer`：`rank_ic / spread` 大幅改善，但 `60d topk avg_return` 反而更差，说明它更像提升中长排序辨识度，却未转成最终挣钱结果。
+    - 当前业务判断：
+      - `limit_up_like_freq_60d` 也不应被当成“下一颗全局删除的坏钉子”；
+      - 到目前为止，`amplitude_mean_20d` 和 `limit_up_like_freq_60d` 都更像“按 trader 分化”的因子，而不是简单的全局垃圾因子；
+      - 下一步优先继续拆 `crash_tail_ratio_20d`，跑完后再统一判断是否进入 `per-trader feature_scope_by_trader`。
+  - `[已完成]` 已完成 `crash_tail_ratio_20d` 单因子排除实验（运行号：`selector_quality_repair__moe_train_20260413_225238`）：
+    - 当前事实：
+      - 在修线后基线 `204716` 上，继续排除 `crash_tail_ratio_20d`，保留 `amplitude_mean_20d / limit_up_like_freq_60d / trend_persistence_10d`；
+      - 其余 3 个股性因子覆盖率仍约 `0.9996 / 0.9996 / 1.0`，`failing_new_features=[]`，说明这轮也没有被“断粮”污染。
+    - 结果结论：
+      - 对 `stable`：`20d/60d topk avg_return` 有一定改善，且 `60d rank_ic / spread` 也比修线后基线更好，说明 `crash_tail_ratio_20d` 更像偏拖累稳定型 trader 的因子；
+      - 对 `trend`：`20d/60d rank_ic / spread` 变好，但 `20d/60d topk avg_return` 仍从修线后基线的正值掉回负值，说明它同样不适合简单全局删除；
+      - 对 `opportunistic / explorer`：`rank_ic / spread` 继续明显改善，但 `topk avg_return` 没有同步变好，说明它和前两颗因子一样，存在“排序变强 ≠ 最终更赚钱”的分化问题。
+    - 当前业务判断：
+      - `crash_tail_ratio_20d` 也不是一颗可以简单全局删除的坏钉子；
+      - 三颗恢复因子跑完后，当前最稳定的结论已经不是“继续单因子盲删”，而是进入 `per-trader feature_scope_by_trader` 设计。
+  - `[已完成]` 股性三因子二次细拆阶段性总判断（截至 `2026-04-13 23:23` 北京时间）：
+    - 已跑完：
+      - `amplitude_mean_20d` 单因子排除：`212922`
+      - `limit_up_like_freq_60d` 单因子排除：`221300`
+      - `crash_tail_ratio_20d` 单因子排除：`225238`
+    - 共同结论：
+      - 三轮都不是“因子断粮”造成的假结果；
+      - 三颗因子都没有呈现“全局删除后，4 个 trader 的最终赚钱指标同步变好”的证据；
+      - 多数情况下会出现“`rank_ic / spread` 变好，但 `topk avg_return` 不同步变好，甚至更差”的分化现象。
+    - 人话总结：
+      - 这说明当前 `stock_behavior` 的主要矛盾，已经从“找一颗全局坏钉子拔掉”转成“不同 trader 该吃不同股性输入”；
+      - 下一步最该做的，不是继续单因子 one-out，而是把这三颗恢复因子纳入 `per-trader feature_scope_by_trader` 的最小设计与实验范围。
 
 - 三轮后的固定待办（不能忘）
   - 我们想做什么（目标）
@@ -696,11 +868,387 @@
       - 能直接看到最近 3 次成功 LGBM 因子对照的 `manifest / 参数 / 排除因子组 / 结果摘要`；
       - 新 selector 版本元数据里能明确读到 `feature_scope_by_trader`；
       - 下游消费者能把 `selector_version_id + feature_scope_by_trader` 一路透传到候选生成 / 计划链路中。
+      - `style_fit` 不再只停留在诊断字段，而是有独立影子实验留痕、混分参数留痕和正式是否启用的清晰状态。
 
 - 为什么低风险
   - 这是先用现有 SSOT 证据定位“哪组因子在拖后腿”，再走现有 selector 重训 / adopt 主链；
   - 不需要新建第二套选股系统；
   - 不会为了让 RL 好看而把正式股票池偷偷缩成容易赢的作弊范围。
+
+## 10.6）`per-trader feature_scope_by_trader` 最小设计稿（新增）
+
+- 我们想做什么（目标）
+  - 把 selector 从“4 个 trader 长期共吃同一套因子输入”升级成“共用一条训练主链，但允许不同 trader 吃不同的因子范围”，并把原因、证据、当前建议范围全部写进正式留痕。
+
+- 为什么要做（贴近炒股赚钱）
+  - 这轮三颗恢复股性因子的实验证明：问题已经不是“找一颗全局坏因子删掉”，而是“同一颗因子对不同 trader 的帮助不一样”。
+  - 如果还让 4 个 trader 长期吃几乎同一套题目，最容易出现：排序指标看着改善了，但最终推给 trader 的股票并没有更赚钱，甚至把风格混乱得更严重。
+  - 人话：`trend` 应该更像吃“顺趋势赚钱”的题，`stable` 应该更像吃“少踩大坑、回撤更稳”的题，`opportunistic / explorer` 也不该继续被统一输入绑死。
+
+- 做完如何判断有没有用（验收）
+  - 至少同时满足：
+    - selector manifest / registry / 计划元数据里都能明确读到 `feature_scope_by_trader`
+    - 新人或新 AI 打开文档后，能在 5 分钟内回答：为什么要按 trader 分输入、当前每个 trader 倾向保留哪些因子、证据来自哪几轮实验
+    - 后续 per-trader 实验不能只让 `rank_ic / spread` 好看，必须同时检查 `20d/60d topk avg_return`
+    - 若正式尚未切换到 per-trader 输入，也必须显式写 `shared_scope_all_traders`，禁止留空装作已经做完
+
+- 为什么这是高必要工作
+  - `[已确认]` 三颗恢复股性因子都没有呈现“全局删除后，4 个 trader 的最终赚钱指标一起变好”的证据。
+  - `[已确认]` 当前最反复出现的问题是：
+    - 某些 trader 的 `rank_ic / spread` 变好；
+    - 但同一轮里 `topk avg_return` 没同步变好，甚至更差。
+  - `[已确认]` 这意味着：当前更像“输入与 trader 风格不匹配”，而不是“这颗因子全局就是垃圾”。
+
+- 当前最小架构（当前结构 -> 目标结构）
+  - 当前结构
+    - `design_version / feature_set_version / label_family_version / training_profile_id` 共用
+    - 4 个 trader 默认共用同一份特征列范围
+  - 目标结构
+    - 核心训练主链仍共用，不新起第二套 selector 系统
+    - 在同一 `feature_set_version` 之下，增加 `feature_scope_by_trader`
+    - 允许每个 trader 在同一家族版本下吃不同的“保留 / 降权观察 / 暂排除”因子集合
+  - 人话
+    - 不是把系统拆成 4 套，而是在同一台发动机上，给 4 个 trader 配不同档位和题库
+
+- 当前证据驱动下的“暂定输入倾向”（不是最终正式版，必须留痕）
+  - `stable`
+    - 暂定方向：优先研究“减少 `crash_tail_ratio_20d` 暴露”
+    - 当前理由：去掉 `crash_tail_ratio_20d` 后，`20d/60d topk avg_return` 与 `60d rank_ic / spread` 有改善
+    - 风险提醒：`amplitude_mean_20d / limit_up_like_freq_60d` 去掉后虽然部分结果端改善，但排序端变差，不宜直接简单全删
+  - `trend`
+    - 暂定方向：优先保留 `amplitude_mean_20d` 与 `limit_up_like_freq_60d`
+    - 当前理由：去掉这两颗后，`20d/60d topk avg_return` 从正值重新掉回负值，说明它们对趋势型 trader 更像真钱帮助因子
+    - 风险提醒：`crash_tail_ratio_20d` 去掉后排序端虽改善，但结果端仍转差，不支持直接全局删除
+  - `opportunistic`
+    - 暂定方向：优先把 `amplitude_mean_20d` 作为“可降权观察”候选，其余两颗先保守保留
+    - 当前理由：去掉 `amplitude_mean_20d` 后，`20d` 侧排序与结果端相对更平衡；去掉 `limit_up_like / crash_tail` 虽让排序大幅改善，但 `60d topk avg_return` 反而更差
+    - 风险提醒：不能因为排序指标好看，就把 `limit_up_like / crash_tail` 直接删掉
+  - `explorer`（修复探索型 / 结构修复型探索）
+    - 暂定方向：优先把 `amplitude_mean_20d` 作为“可降权观察”候选，`limit_up_like / crash_tail` 先不做全局删除
+    - 当前理由：去掉 `amplitude_mean_20d` 时，`explorer` 的 `20d/60d topk avg_return` 相对更平衡；而去掉 `limit_up_like / crash_tail` 时，多数只看到排序改善，没有看到最终赚钱同步改善
+    - 风险提醒：禁止把 `explorer` 重新理解成“纯探索宽撒网 trader”；它的输入设计必须继续服务“修复探索 / 结构修复”定位
+
+- 强制记录规则（防新人 / 新 AI 忘记）
+  - 必须记录 4 类信息：
+    - `why`：为什么这个 trader 要吃这组因子（贴近赚钱的人话解释）
+    - `what`：当前建议保留 / 降权观察 / 暂排除的因子范围
+    - `evidence`：支持这条建议的实验运行号 / manifest / 对照摘要
+    - `status`：只是候选建议、影子实验中，还是已经正式 adopt
+  - 正式记录位置（写死）
+    - 项目契约：`docs/architecture/PROJECT_CONTRACTS.md`
+    - 版本治理：`docs/architecture/MODEL_VERSION_REGISTRY.md`
+    - 当前实施台账：`fix-rl-3.md`
+  - 禁止事项
+    - 禁止只在聊天窗口里说“某 trader 适合某因子”，不写回文档
+    - 禁止只记录结论，不记录实验运行号与证据路径
+    - 禁止新人/新 AI 靠猜测重建 `feature_scope_by_trader`
+
+- 最小契约（Contract First）
+  - 训练 manifest 必须新增/透传：
+    - `feature_scope_by_trader`
+    - `feature_scope_signature_by_trader`
+    - `scope_evidence_run_ids`
+    - `scope_decision_note`
+  - selector registry / adopt 至少必须能读到：
+    - `stock_selector_version_id`
+    - `feature_scope_by_trader`
+    - `feature_scope_signature_by_trader`
+  - 计划元数据 `plan_metadata.stock_selection` 至少必须能读到：
+    - `stock_selector_version_id`
+    - `feature_scope_by_trader`
+    - `feature_scope_signature_by_trader`
+  - 兼容期默认值
+    - 还没正式切 per-trader 时，显式写 `shared_scope_all_traders`
+
+- 工作阶段与工作项
+  - 阶段 A：文档与契约先行
+    - `[已完成]` 把 `feature_scope_by_trader` 写入 `MODEL_VERSION_REGISTRY.md`
+    - `[已完成]` 把 `feature_scope_by_trader` 写入 `PROJECT_CONTRACTS.md`
+    - `[已完成]` 把“为什么要做 + 当前 trader 倾向 + 记录规则”写入 `fix-rl-3.md`
+  - 阶段 B：最小实现
+    - `[已完成]` 在 selector manifest 中补 `feature_scope_by_trader / feature_scope_signature_by_trader`
+    - `[已完成]` 在 adopt / registry 中补版本透传
+    - `[已完成]` 在计划元数据 `plan_metadata.stock_selection` 中补透传
+  - 阶段 C：最小实验
+    - `[已完成]` 已为 `run_stock_selector_quality_repair -> lgbm_training_runtime` 补 `per-trader feature_scope_spec_by_trader` 最小实验入口；同一训练主链下，允许不同 trader 按 scope 分批训练并合并进同一 manifest 留痕
+    - `[已完成]` 已完成第一轮最小 per-trader 输入实验：`stable` 单独排除 `crash_tail_ratio_20d`，其余 trader 保持 `shared_scope_all_traders`；产物已落 manifest `2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260414_001206.json`
+    - `[已完成]` 已把夜间滚动检查结论浓缩回主文档：`00:38` 北京时间确认实验仍健康运行，日志进度停在 `shared_dataset_build / snapshot_day_index=80/350 / overall_progress_pct_est=8.0`，当时粗估 `ETA≈31 分钟`；`00:42` 北京时间确认实验结束并进入 `retrained_pending_adopt`
+    - `[已完成]` 已把夜间关键证据统一收口到主文档：实验 scope=`runtime_data/tmp/selector_quality_repair/per_trader_scope_stable_minus_crash_tail_20260414.json`，日志=`runtime_data/tmp/selector_quality_repair/per_trader_scope_stable_minus_crash_tail_20260414_scheduler_iofast.log`，`scope_decision_note=stageC_minimal_experiment: stable reduce crash_tail exposure; trend/opportunistic/explorer stay shared baseline`
+    - `[已完成]` 已完成 `20260414_001206` 相对基线 `20260413_204716` 的首轮业务分析；当前结论是：**不建议 adopt**，因为这轮改动没有把“排序更像样”稳定转化成“挑出来的股票更赚钱”
+    - `[已完成]` 已确认这轮首轮 `per-trader` 实验只对 `stable` 呈现“长周期少亏一点”的局部改善：`60d topk avg_return` 从 `-0.1892` 回升到 `-0.1585`，但 `20d topk avg_return` 反而从 `-0.0828` 变成 `-0.0950`；这不满足正式 adopt 的要求
+    - `[已完成]` 已确认这轮实验对 `trend` 的真钱信号伤害过大：`20d topk avg_return` 从 `+0.0329` 掉到 `-0.0570`，`60d topk avg_return` 从 `+0.0892` 掉到 `-0.1104`；即使 `rank_ic / spread` 表面改善，也不能用这种结果去正式换版
+    - `[已完成]` 已确认当前实验存在“排序指标改善、赚钱指标变差”的明显错配：4 trader 平均 `20d topk avg_return` 从 `-0.0602` 变成 `-0.0767`，平均 `60d topk avg_return` 从 `-0.0732` 变成 `-0.1094`；因此后续质量读板与晋级判断都必须继续把 `20d/60d topk avg_return` 放在硬前面
+    - `[已完成]` 已确认当前“共享 scope trader 同步漂移”的主要根因不是随机波动，而是首轮对照组不公平：`20260414_001206` 相对 `20260413_204716` 并非只改 `stable` 的 `crash_tail_ratio_20d`，还同时把其余 3 个 trader 从 `54` 个特征切回 `59` 个特征，因此不能当成“纯 stable 单变量实验”解释
+    - `[进行中]` 下一轮不直接 adopt 当前版本；必须先补“公平配对控制实验 + 证据冻结”，再跑更强对照的 `Run A / Run B`
+    - `[已完成]` 已写死旧实验保留口径：此前各轮结果继续保留，但统一视为 `legacy_non_paired_reference`（历史探索证据 / 非公平配对口径），只能作为方向线索，不能直接支持正式 adopt
+    - `[待开始]` `opportunistic / explorer` 先走“降权观察 / 小范围排除”实验，不直接大删
+
+- 公平配对首轮正式结果（`Run A=baseline_shared` vs `Run B1=stable_only_delta`）
+  - 我们想做什么（目标）
+    - 用同一批正式配对口径，单独回答“只改 `stable` 的候选 scope，是否真的让 `stable` 更会赚钱”。
+  - 为什么要做（贴近炒股赚钱）
+    - 只有把其他 3 个 trader 锁死不动，才能判断这次因子调整到底是在帮 `stable` 赚钱，还是只是把别的变量一起搅乱了。
+  - 做完如何判断有没有用（验收）
+    - 先看 `20d/60d top10 avg_return`、再看 `decile_spread`、最后看 `rank_ic_mean`；只要长周期真钱指标没有改善，就不能正式 adopt。
+  - 本轮正式证据
+    - `Run A` manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260414_103531.json`
+    - `Run B1` manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260414_110457.json`
+    - `Run A` quality：`runtime_data/stock_selection_quality_history/2026-04-13_stock_selection_quality__selector_quality_repair__moe_train_20260414_103531.json`
+    - `Run B1` quality：`runtime_data/stock_selection_quality_history/2026-04-13_stock_selection_quality__selector_quality_repair__moe_train_20260414_110457.json`
+  - 业务结论（先说人话）
+    - 这轮 `Run B1` 不能 adopt。
+    - 原因不是“训练失败”，而是“训练成功了，但 `stable` 真正挑出来的股票更不赚钱了”。
+    - 这轮仍然有价值，因为它证明：公平配对实验链路是有效的，且当前这版 `stable` scope 调整方向不对。
+  - `stable` 关键结果
+    - `5d top10 avg_return`：`0.0127 -> -0.0281`，明显变差。
+    - `10d top10 avg_return`：`0.0296 -> -0.0494`，明显变差。
+    - `20d top10 avg_return`：`0.0365 -> -0.0948`，明显变差。
+    - `60d top10 avg_return`：`0.1324 -> -0.1568`，明显变差。
+    - `20d/60d decile_spread` 虽然“少负一些”，但没有转化成前 10 候选股更赚钱，因此不能把这类改善当成 adopt 理由。
+  - 其他 trader 结果
+    - `trend`：整体接近基线，但 `top10 avg_return` 多数 horizon 略差，说明这轮改动没有带来正外溢收益。
+    - `opportunistic / explorer`：结果几乎不变，说明“非目标 trader 强制回共享 scope”的公平配对控制已基本生效。
+  - 正式判断
+    - 这轮结论应标记为：`paired_control_formal_reference`
+    - 但业务结论必须写清：`formal_reference != 可以 adopt`；这轮只是“正式反证”，不是“正式晋级”。
+  - 对后续实验设计的直接启发
+    - 不要再把当前这版 `stable` scope 当成升级候选。
+    - 后续 `Run B2` 应继续只改 `trend`，保持同批同口径，避免再回到旧的非公平比较。
+    - 后续若继续修 `stable`，应回到更细的“弱因子小步排除 / 降权”路线，而不是沿用这版 scope 直接推进。
+  - 对 shared build 加速的直接启发
+    - 这轮最耗时阶段仍是 `shared_dataset_build`（人话：同批实验重复准备共享训练数据）。
+    - 后面只要继续跑 `Run A / Run B1 / Run B2` 这类正式配对实验，就会高频重复这一步。
+    - 因此“同批配对实验复用 shared dataset build”仍是明确待办，不是可有可无的小优化。
+
+- 公平配对实验统一入口与读结果说明（固定说明）
+  - 我们想做什么（目标）
+    - 让后续任何人都能用同一个入口跑正式公平配对实验，并知道正式结果该去哪里看。
+  - 为什么要做（贴近炒股赚钱）
+    - 如果入口散、结果读取位置也散，最直接后果就是：同样做了实验，却容易把临时日志、临时 cache、`last.json` 混成正式证据，最后误判哪些因子真的更赚钱。
+  - 做完如何判断有没有用（验收）
+    - 至少要能回答 3 件事：
+      - 用哪个工具开跑；
+      - 同批 `Run A / Run B / Run B2` 怎样保持同一批次身份；
+      - 哪些文件才是正式结果，哪些只是临时提速缓存。
+  - 统一入口
+    - 工具入口固定为：`tools/run_stock_selector_quality_repair.py`
+    - 同批正式配对实验必须共用同一个 `retrain_paired_control_run_id`
+    - 角色固定使用：
+      - `baseline_shared`
+      - `stable_only_delta`
+      - `trend_only_delta`
+    - 人话：同一批实验要拿同一个“批次编号”，系统才知道哪些共享备料可以安全复用。
+  - 提速生效条件
+    - 只要同批实验共用同一个 `retrain_paired_control_run_id`，训练主链就会自动尝试复用 `shared_dataset_build`；
+    - 不需要再额外加第二套命令开关；
+    - 若 scope / 窗口 / 关键请求签名不同，则自动回退为重建，不会强行误复用。
+  - 正式结果去哪里看
+    - repair 总表：`runtime_data/stock_selector_quality_repair_last.json`
+    - repair 历史：`runtime_data/stock_selector_quality_repair_history/*.json`
+    - manifest：`runtime_data/stock_selection_lgbm_ranker/*_lgbm_ranker_manifest__*.json`
+    - 冻结质量证据：`runtime_data/stock_selection_quality_history/*.json`
+    - 正式读板顺序：先看冻结质量证据，再看 manifest，再看 repair history；`last.json` 只当最新入口，不当唯一证据。
+  - 临时提速缓存去哪里看
+    - 路径：`runtime_data/tmp/selector_quality_repair/shared_dataset_build_cache/<paired_control_run_id_sanitized>/`
+    - 作用：只负责同批实验提速，不是正式 adopt 证据。
+    - 清理：随着公平配对 history 的保留上限一起清理，避免越堆越多。
+
+- 当前新增修订（2026-04-14，北京时间）
+  - 我们想做什么（目标）
+    - 把当前 per-trader 输入实验，从“能跑出结果”升级为“能公平解释、能长期复盘、能服务真钱 adopt 判断”的正式实验链路。
+  - 为什么要做（贴近炒股赚钱）
+    - 如果实验对照不公平、证据又会被 `last.json` 覆盖，最直接后果就是：同样烧了训练窗口，却说不清哪次改动真的让 trader 更会赚钱，后续就很难稳定晋级正式版本。
+  - 做完如何判断有没有用（验收）
+    - 至少同时满足：
+      - `Run A / Run B` 只在目标差异点上不同；
+      - manifest / repair 总表都能指到该轮冻结证据，不再只依赖会被覆盖的 `last.json`；
+      - adopt 判断继续把 `20d/60d topk avg_return`、`profitability_gate` 放在硬前面；
+      - 复盘时能明确回答“哪一处改动导致哪一个 trader 的真钱结果变好/变坏”。
+  - 旧证据保留原则（防止误删 + 防止误用）
+    - 之前的 one-out / shrink / 首轮 per-trader 实验全部保留；
+    - 但必须统一打上 `legacy_non_paired_reference` 标签；
+    - 只有后续 `Run A / Run B` 这类正式公平配对结果，才允许写成 `paired_control_formal_reference` 并进入正式 adopt 判断。
+
+- 当前因子测试方法需要修订的 4 个问题（写死，后续必须逐项修）
+  - 问题 1：单变量实验不够“单”
+    - 当前后果：会把多处一起变化误解释成某一颗因子的作用，直接污染业务判断。
+    - 修法：下一轮开始，所有 per-trader scope 实验必须采用配对控制；除目标差异外，其余 `feature_cols / feature_set_version / date_window / training_profile` 完全一致。
+  - 问题 2：质量证据没有真正冻结
+    - 当前后果：manifest / repair 总表虽然有摘要，但路径默认指向 `stock_selection_quality_last.json`，后续容易被新实验覆盖，影响复盘可信度。
+    - 修法：从本轮开始补“冻结质量快照路径”字段；manifest、repair 总表、读板摘要优先引用该轮 `history_path`，而不是只指向 `last.json`。
+  - 问题 3：缺少正式的配对对照模板
+    - 当前后果：每轮实验都要临时靠人脑解释“这次到底改了几处”，新人或新 AI 很容易误判。
+    - 修法：在 `fix-rl-3` 固化标准模板：
+      - `Run A`：全共享正式对照；
+      - `Run B1`：只改 `stable`；
+      - `Run B2`：只改 `trend`；
+      - 若后续扩展到 `opportunistic / explorer`，也必须保持同样模板，不允许自由发挥。
+  - 问题 4：读板与 adopt 判断仍可能被排序指标误导
+    - 当前后果：`rank_ic / spread` 变好时，最容易误以为 selector 变强，但真实挑出来的股票未必更赚钱。
+    - 修法：继续把 `20d/60d topk avg_return`、`profitability_gate`、`mean_cand_minus_eq_ret` 放在硬前面；`rank_ic / spread` 降级为“辅助解释指标”，禁止单独支持 adopt。
+
+- 下一轮公平配对控制实验（推荐方案，最省心）
+  - `Run A`：全共享正式对照
+    - 4 个 trader 全部使用 `shared_scope_all_traders`；
+    - 目标：作为真正公平的共同基线。
+  - `Run B1`：只改 `stable`
+    - 仅 `stable` 应用候选 scope；`trend / opportunistic / explorer` 完全复制 `Run A` 输入。
+    - 目标：只回答“这处 stable scope 是否真的让 stable 更会赚钱”。
+  - `Run B2`：只改 `trend`
+    - 仅 `trend` 应用候选 scope；其余 3 个 trader 与 `Run A` 完全一致。
+    - 目标：只回答“这处 trend scope 是否真的让 trend 更会赚钱”。
+  - 共同约束
+    - 同一批次里必须锁死：
+      - `feature_set_version`
+      - `date_window`
+      - `sample_time_decay / market_state_weight`
+      - `new_feature_coverage_gate_mode`
+      - 非目标 trader 的 `effective_feature_cols`
+    - 任何不满足该约束的实验，都不得写成“配对控制结论”。
+
+- 证据冻结最小契约（Contract First）
+  - manifest / repair 总表至少必须新增或优先透传：
+    - `stock_selection_quality_frozen_snapshot_path`
+    - `stock_selection_quality_history_path`
+    - `paired_control_run_id`（若属于配对实验）
+    - `paired_control_role`（`baseline_shared` / `stable_only_delta` / `trend_only_delta`）
+  - 兼容期说明
+    - 旧字段 `stock_selection_quality_snapshot_path` 仍可保留用于兼容；
+    - 但后续读板、复盘、adopt 判断必须优先读取冻结字段，不再以 `last.json` 作为单一证据。
+  - 证据保留数量控制（防止越积越多）
+    - 不做“永久无限保留”；
+    - 推荐默认保留：
+      - 最近 `12` 组公平配对实验冻结快照；
+      - 最近 `3` 次成功 LGBM 因子对照索引引用到的冻结快照；
+      - 当前正式 adopt 版本与当前 challenger（挑战者）版本引用到的冻结快照；
+      - 其余超出上限的旧冻结快照进入可清理候选。
+    - 人话：保留“最近够对比、正式还在用、复盘必须看”的那部分，不把历史垃圾一直堆下去。
+
+- 工作项（本轮新增）
+  - `[已完成]` 已为 `lgbm_training_runtime / run_stock_selector_quality_repair` 补冻结质量快照优先字段，并补对应 Docker 定向测试。
+  - `[已完成]` 已为 per-trader 最小实验入口补 `paired_control_run_id / paired_control_role` 留痕，并补 manifest / repair 定向测试。
+  - `[已完成]` 已落第一组公平配对实验最小执行编排：
+    - `run_stock_selector_quality_repair` 会按 `paired_control_role` 自动把非目标 trader 强制回写为 `shared_scope_all_traders`
+    - 防止再次出现“名义上只改 stable，实际上 trend / opportunistic / explorer 也被一起改了”的不公平对照
+  - `[进行中]` 按正式数据开跑第一组公平配对实验：
+    - `[已完成]` `Run A=全共享正式对照`
+    - `[已完成]` `Run B1=只改 stable`
+    - `[待开始]` `Run B2=只改 trend`
+  - `[待开始]` 更新质量读板 / adopt 判断说明：默认先看 `20d/60d topk avg_return + profitability_gate + mean_cand_minus_eq_ret`，再看 `rank_ic / spread`。
+  - `[进行中]` 已补公平配对历史数量控制的最小安全版本：
+    - 默认只保留最近 `12` 组公平配对 `run_id` 的 repair history；
+    - 超出上限且不再被保留 report 引用的独占冻结快照会自动清理；
+    - 共享中的正式 adopt / challenger / 最近 3 次成功 LGBM 对照索引锚点清理，后续再接上，避免这一步做得过猛。
+  - `[已完成]` 同批配对实验复用 `shared_dataset_build`
+    - 已在 `lgbm_training_runtime` 落最小实现：同一 `paired_control_run_id` 下自动尝试命中 `runtime_data/tmp/selector_quality_repair/shared_dataset_build_cache/`
+    - 范围只限同一批 `Run A / Run B / Run B2...` 的共享数据准备复用，不扩成跨批次全局缓存；
+    - 旧 run_id 被保留上限清理时，会同步清理对应 shared build 临时 cache 目录，避免堆积。
+  - `[已完成]` 固化“实验入口 + 去哪里读正式结果”的固定说明
+    - 统一入口继续使用 `tools/run_stock_selector_quality_repair.py`
+    - 正式结果继续优先读取 `manifest + stock_selection_quality_history + repair history`，不把临时 cache 目录当成正式证据。
+
+  - 必须补的测试
+  - `[已完成]` manifest 契约测试
+    - 校验 `feature_scope_by_trader / feature_scope_signature_by_trader` 存在
+    - 兼容期未切换时，默认值必须是 `shared_scope_all_traders`
+  - `[已完成]` registry / adopt 契约测试
+    - 校验新 selector adopt 后可读到 `feature_scope_by_trader`
+  - `[已完成]` 计划元数据契约测试
+    - 校验 `plan_metadata.stock_selection` 正确透传 `feature_scope_by_trader`
+  - `[待开始]` 质量读板回归
+    - 校验后续对比不会只展示排序指标，必须同时展示 `20d/60d topk avg_return`
+  - `[待开始]` 冻结证据回归
+    - 校验 manifest / repair 总表优先记录该轮冻结质量快照路径，而不是只指向 `stock_selection_quality_last.json`
+  - `[已完成]` 公平配对回归
+    - 校验 `Run A / Run B` 中，非目标 trader 的 `effective_feature_cols` 与训练主参数完全一致
+
+- 停止条件
+  - 当以下 4 件事同时满足后，本阶段才可收口：
+    - 文档里明确写清楚 4 个 trader 为什么要吃不同因子
+    - 运行时产物里能读到 `feature_scope_by_trader`
+    - 至少完成一轮最小 per-trader 输入实验
+    - 证据能回答“哪些 trader 的真钱结果真的因此改善了”
+    - 至少完成一组公平配对控制实验，并能回放冻结证据
+
+## 10.5）`style_fit` 影子实验最小设计稿（新增）
+
+- 我们想做什么（目标）
+  - 在不改正式排序默认语义的前提下，验证“把 trader 风格匹配度轻量混入 selector 分数”是否真能让不同 trader 吃到更适合自己赚钱风格的股票。
+
+- 为什么要做（贴近炒股赚钱）
+  - 现在 `style_fit` 已经算出来了，但还只是挂在诊断看板里；
+  - 如果这条信息对真钱有用，却永远不进实验，就会长期出现“4 个 trader 有风格标签，但选股主分数没有真正按风格分工”的问题。
+
+- 做完如何判断有没有用（验收）
+  - 至少同时满足：
+    - `20d/60d excess_vs_eq` 改善，不是只在 `10d` 好看；
+    - `rank_ic / decile_spread` 不恶化；
+    - `offline_eval / promotion_evidence` 不比基线更差；
+    - `homogeneity` 下降（人话：4 个 trader 不再越来越像）。
+
+- 当前结构 → 目标结构
+  - 当前结构：
+    - `model.predict(X)` 直接决定 `scored` 排序；
+    - `style_fit` 只进入 `diag.top_candidate_diagnostics.score_style_fit`。
+  - 目标结构：
+    - 先增加“影子混分层”，记录 `raw_model_score / style_fit / blended_score`；
+    - 默认正式排序继续只看 `raw_model_score`；
+    - 只有影子证据连续改善后，才讨论是否让 `blended_score` 进入正式候选版本。
+
+- 最小契约（Contract First）
+  - 输入：
+    - `raw_model_score`：当前 LGBM 输出分数；
+    - `style_fit`：按 trader_type 计算的风格匹配度；
+    - `style_fit_blend_alpha`：混分强度，默认 `0.0`。
+  - 输出：
+    - `shadow_blended_score = raw_model_score + alpha * normalized_style_fit`
+    - `diag.shadow_score_components`
+    - `diag.shadow_top_candidate_diagnostics`
+    - `diag.style_fit_blend_alpha`
+  - 约束：
+    - 当 `alpha=0.0` 时，正式 `scored` 结果必须与当前完全一致；
+    - 影子混分默认不得改变正式返回顺序；
+    - 任何正式启用动作都必须通过显式开关，不允许静默生效。
+
+- 最小实施范围（单层变更）
+  - 只改 `strategies/stock_selector_lgbm_ranker.py` 这一层的评分与诊断逻辑；
+  - 不在本阶段同时改 `stock_selector_moe.py`、`promotion_evidence`、RL reward 主体，避免跨层脑裂。
+
+- 推荐实验参数（最省心）
+  - `style_fit_blend_alpha` 候选值：
+    - `0.0`（基线）
+    - `0.05`
+    - `0.10`
+  - 先只做影子留痕，不做正式 adopt。
+
+- 必须补的验证
+  - 单元测试：
+    - `alpha=0.0` 时，排序结果与旧逻辑完全一致；
+    - `diag` 中新增 `raw_model_score / style_fit / shadow_blended_score` 留痕；
+    - `explorer` 的 `style_fit` 口径不再被误解释为“纯探索型”。
+    - `style_fit` 影子分数默认不得静默进入正式 `scored` 主排序。
+  - 关键路径测试：
+    - selector 影子实验输出可被后续质量修复读板读取；
+    - 不影响当前 `R1.5~R7` 因子修复实验的正式可比口径。
+
+- 当前新增修订（2026-04-14，北京时间）
+  - `[待开始]` 把 `style_fit` 从“只有设计稿”推进到“最小正式代码实施”：
+    - 第一阶段先补 `raw_model_score / style_fit / shadow_blended_score / style_fit_blend_alpha` 留痕；
+    - 第二阶段再补“影子混分排序预览”，但默认正式输出顺序保持不变；
+    - 第三阶段只有在赚钱证据连续改善后，才讨论是否进入正式候选版本。
+  - `[待开始]` 把 selector 验收从“排序分数好看即可”修订为“赚钱指标硬前提”：
+    - `20d/60d topk avg_return`、`profitability_gate`、`mean_cand_minus_eq_ret` 为硬前提；
+    - `rank_ic / decile_spread` 只作为辅助诊断，不能单独支持 adopt。
+  - `[待开始]` 为 `style_fit` 影子实验补专门读板字段与测试：
+    - 至少能在诊断里直接看到 `raw_model_score -> shadow_blended_score` 的变化；
+    - 至少能回答“排序变好，是否同步更赚钱”，禁止再次只看排序指标下结论。
+
+- 不推荐方案（备选但更复杂）
+  - 直接把 `style_fit` 混进正式排序默认值。
+  - 不推荐原因：
+    - 当前 `style_fit` 仍是启发式；
+    - 当前 `stock_behavior` 因子本身还在修；
+    - 现在直接切正式，会让本轮 selector 修复实验失去同口径比较基础。
 
 - 验收标准
   - 我们想做什么（目标）
@@ -894,3 +1442,4 @@
   - 同质化明显下降；
   - 上游选股质量快检已接入高预算前流程；
   - 治理与计划输入新鲜度不再频繁阻断正式判断。
+

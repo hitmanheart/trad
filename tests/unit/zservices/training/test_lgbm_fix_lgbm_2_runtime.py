@@ -216,7 +216,12 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     assert manifest["train_window_months"] == 18
     assert manifest["sample_time_decay_enabled"] is True
     assert manifest["market_state_weight_enabled"] is True
+    assert manifest["feature_scope_by_trader"]["stable"] == "shared_scope_all_traders"
+    assert manifest["feature_scope_signature_by_trader"]["stable"] == "shared_scope_all_traders"
+    assert manifest["scope_evidence_run_ids"] == []
+    assert "shared_scope_all_traders" in str(manifest["scope_decision_note"])
     assert manifest["training_parameter_snapshot"]["sample_time_decay_half_life_days"] == 84
+    assert manifest["training_parameter_snapshot"]["feature_scope_by_trader"]["stable"] == "shared_scope_all_traders"
     assert manifest["future_return_diagnostics_by_trader"]["stable"]["val"]["5d"]["future_return_count"] == 1
 
 
@@ -340,10 +345,14 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
     assert "amplitude_mean_20d" not in list(manifest["feature_cols"])
     assert manifest["training_parameter_snapshot"]["excluded_feature_groups"] == ["stock_behavior_daily_frame"]
     assert manifest["metadata"]["stock_selection_quality_status"] == "ready"
+    assert manifest["feature_scope_by_trader"]["stable"] == "fgx_stock_behavior_daily_frame"
+    assert manifest["feature_scope_signature_by_trader"]["stable"] == "fgx_stock_behavior_daily_frame"
     assert manifest["metadata"]["ic_ir_summary"]["stable"]["status"] == "ready"
     assert manifest["metadata"]["ic_ir_summary"]["stable"]["rank_ic_by_horizon"]["5d"]["sample_days"] == 1
     assert "60d" in manifest["metadata"]["ic_ir_summary"]["stable"]["rank_ic_by_horizon"]
     assert manifest["stock_selection_quality_snapshot_path"].endswith("stock_selection_quality_last.json")
+    assert "stock_selection_quality_history/" in str(manifest["stock_selection_quality_frozen_snapshot_path"])
+    assert manifest["metadata"]["ic_ir_summary"]["stable"]["source_path"] == manifest["stock_selection_quality_frozen_snapshot_path"]
 
     model_path = Path(str(manifest["models"][0]["model_path"]))
     payload = pickle.loads(model_path.read_bytes())
@@ -351,6 +360,8 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
     assert payload["dataset_weight_summary"]["split_summary"]["train"]["groups"] == 2
     assert payload["future_return_diagnostics"]["val"]["5d"]["future_return_count"] == 1
     assert res["stock_selection_quality_snapshot_path"].endswith("stock_selection_quality_last.json")
+    assert "stock_selection_quality_history/" in str(res["stock_selection_quality_frozen_snapshot_path"])
+    assert res["stock_selection_quality_history_path"] == res["stock_selection_quality_frozen_snapshot_path"]
     assert res["stock_selection_quality_summary_by_trader"]["stable"]["status"] == "ready"
 
 
@@ -493,3 +504,286 @@ def test_train_lgbm_runtime_repair_soft_drop_can_continue_experiment(tmp_path, m
         "limit_up_like_freq_60d",
         "crash_tail_ratio_20d",
     ]
+
+
+def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, monkeypatch) -> None:
+    import zservices.data.stock_behavior_runtime as stock_behavior_runtime
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
+
+    runtime_dir = tmp_path / "runtime"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    lightgbm_mod = types.ModuleType("lightgbm")
+    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
+    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+
+    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
+    monkeypatch.setattr(
+        runtime_mod,
+        "get_default_lgbm_ranker_label_spec",
+        lambda **kwargs: {
+            "label_version": f"label_v7_{kwargs.get('trader_type')}",
+            "label_family": "quality_guard_v2",
+            "label_epsilon": 0.005,
+            "tail_risk_threshold": 0.08,
+            "industry_neutral_label": True,
+        },
+    )
+    monkeypatch.setattr(
+        stock_behavior_runtime,
+        "ensure_stock_behavior_range_ready",
+        lambda **kwargs: {"success": True, "expected_days": 10, "ready_days": 10, "missing_days": 0, "refreshed_days": 0},
+    )
+    monkeypatch.setattr(
+        dataset_service,
+        "evaluate_new_feature_coverage_gate",
+        lambda **kwargs: {"passed": True, "failing_features": [], "min_non_nan_ratio": 0.5},
+    )
+    build_calls: list[dict[str, object]] = []
+
+    def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
+        requests = list(kwargs["requests"])
+        feature_cols = list(requests[0].cfg.feature_cols)
+        trader_names = [str(req.trader_type) for req in requests]
+        build_calls.append({"traders": trader_names, "feature_cols": feature_cols})
+        idx_env = feature_cols.index("market_environment_code")
+        idx_conf = feature_cols.index("market_env_confidence")
+        idx_risk = feature_cols.index("market_risk_level_code")
+        idx_trend = feature_cols.index("market_trend_direction_code")
+
+        def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
+            arr = np.zeros((2, len(feature_cols)), dtype=float)
+            arr[:, idx_env] = env
+            arr[:, idx_conf] = conf
+            arr[:, idx_risk] = risk
+            arr[:, idx_trend] = trend
+            return arr
+
+        shared_parts: dict[str, object] = {}
+        shared_stats: dict[str, object] = {}
+        for req in requests:
+            trader_type = str(req.trader_type)
+            shared_parts[trader_type] = {
+                "parts_X": {
+                    "train": [_group(1.0, 1.0, 1.0, 1.0), _group(3.0, 1.0, 3.0, -1.0)],
+                    "val": [_group(1.0, 1.0, 1.0, 1.0)],
+                    "test": [_group(1.0, 1.0, 1.0, 1.0)],
+                },
+                "parts_y": {
+                    "train": [np.asarray([4, 1], dtype=int), np.asarray([3, 0], dtype=int)],
+                    "val": [np.asarray([4, 1], dtype=int)],
+                    "test": [np.asarray([4, 1], dtype=int)],
+                },
+                "group_sizes": {"train": [2, 2], "val": [2], "test": [2]},
+                "group_as_of_dates": {
+                    "train": ["2026-02-03", "2025-02-03"],
+                    "val": ["2026-03-03"],
+                    "test": ["2026-03-10"],
+                },
+                "future_return_parts": {
+                    "train": {"5d": [np.asarray([0.08, 0.01]), np.asarray([0.05, -0.02])], "10d": [], "20d": [], "60d": []},
+                    "val": {"5d": [np.asarray([0.10, 0.02])], "10d": [], "20d": [], "60d": []},
+                    "test": {"5d": [np.asarray([0.09, 0.01])], "10d": [], "20d": [], "60d": []},
+                },
+            }
+            shared_stats[trader_type] = {
+                "success": True,
+                "industry_code_map": {},
+                "config": {},
+                "future_return_diagnostics": {
+                    "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 4}},
+                    "val": {"5d": {"future_return_mean": 0.06, "future_return_count": 2}},
+                    "test": {"5d": {"future_return_mean": 0.05, "future_return_count": 2}},
+                },
+            }
+        return shared_parts, shared_stats
+
+    monkeypatch.setattr(dataset_service, "build_ssot_ranker_datasets_shared_scan", _fake_build_shared_scan)
+
+    res = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-03-26",
+        job_id="demo_job_per_trader_scope",
+        trader_types=["stable", "trend"],
+        feature_scope_spec_by_trader={
+            "by_trader": {
+                "stable": {
+                    "scope_id": "stable_minus_crash_tail_v1",
+                    "excluded_features": ["crash_tail_ratio_20d"],
+                }
+            },
+            "scope_evidence_run_ids": ["selector_quality_repair_225238"],
+            "scope_decision_note": "stable 先减 crash_tail 暴露；trend 暂保留共享基线",
+            "paired_control_run_id": "pair_demo_001",
+            "paired_control_role": "stable_only_delta",
+        },
+    )
+
+    assert res["success"] is True
+    assert len(build_calls) == 2
+    stable_call = next(call for call in build_calls if call["traders"] == ["stable"])
+    trend_call = next(call for call in build_calls if call["traders"] == ["trend"])
+    assert "crash_tail_ratio_20d" not in stable_call["feature_cols"]
+    assert "crash_tail_ratio_20d" in trend_call["feature_cols"]
+    assert res["feature_scope_by_trader"]["stable"] == "stable_minus_crash_tail_v1"
+    assert res["feature_scope_signature_by_trader"]["trend"] == "shared_scope_all_traders"
+    assert res["scope_evidence_run_ids"] == ["selector_quality_repair_225238"]
+    assert res["paired_control_run_id"] == "pair_demo_001"
+    assert res["paired_control_role"] == "stable_only_delta"
+    manifest_path = Path(str(res["manifest_path"]))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["feature_scope_by_trader"]["stable"] == "stable_minus_crash_tail_v1"
+    assert manifest["paired_control_run_id"] == "pair_demo_001"
+    assert manifest["paired_control_role"] == "stable_only_delta"
+    assert manifest["feature_scope_details_by_trader"]["stable"]["excluded_features"] == ["crash_tail_ratio_20d"]
+    assert "crash_tail_ratio_20d" not in manifest["feature_scope_details_by_trader"]["stable"]["feature_cols"]
+    assert manifest["feature_scope_details_by_trader"]["trend"]["scope_id"] == "shared_scope_all_traders"
+
+
+def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_batch(tmp_path, monkeypatch) -> None:
+    import zservices.data.stock_behavior_runtime as stock_behavior_runtime
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
+
+    runtime_dir = tmp_path / "runtime"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    lightgbm_mod = types.ModuleType("lightgbm")
+    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
+    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+
+    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
+    monkeypatch.setattr(
+        runtime_mod,
+        "get_default_lgbm_ranker_label_spec",
+        lambda **kwargs: {
+            "label_version": f"label_v7_{kwargs.get('trader_type')}",
+            "label_family": "quality_guard_v2",
+            "label_epsilon": 0.005,
+            "tail_risk_threshold": 0.08,
+            "industry_neutral_label": True,
+        },
+    )
+    monkeypatch.setattr(
+        stock_behavior_runtime,
+        "ensure_stock_behavior_range_ready",
+        lambda **kwargs: {"success": True, "expected_days": 10, "ready_days": 10, "missing_days": 0, "refreshed_days": 0},
+    )
+    monkeypatch.setattr(
+        dataset_service,
+        "evaluate_new_feature_coverage_gate",
+        lambda **kwargs: {"passed": True, "failing_features": [], "min_non_nan_ratio": 0.5},
+    )
+
+    build_calls: list[dict[str, object]] = []
+
+    def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
+        requests = list(kwargs["requests"])
+        feature_cols = list(requests[0].cfg.feature_cols)
+        build_calls.append({"traders": [str(req.trader_type) for req in requests], "feature_cols": feature_cols})
+        idx_env = feature_cols.index("market_environment_code")
+        idx_conf = feature_cols.index("market_env_confidence")
+        idx_risk = feature_cols.index("market_risk_level_code")
+        idx_trend = feature_cols.index("market_trend_direction_code")
+
+        def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
+            arr = np.zeros((2, len(feature_cols)), dtype=float)
+            arr[:, idx_env] = env
+            arr[:, idx_conf] = conf
+            arr[:, idx_risk] = risk
+            arr[:, idx_trend] = trend
+            return arr
+
+        shared_parts: dict[str, object] = {}
+        shared_stats: dict[str, object] = {}
+        for req in requests:
+            trader_type = str(req.trader_type)
+            shared_parts[trader_type] = {
+                "parts_X": {
+                    "train": [_group(1.0, 1.0, 1.0, 1.0), _group(3.0, 1.0, 3.0, -1.0)],
+                    "val": [_group(1.0, 1.0, 1.0, 1.0)],
+                    "test": [_group(1.0, 1.0, 1.0, 1.0)],
+                },
+                "parts_y": {
+                    "train": [np.asarray([4, 1], dtype=int), np.asarray([3, 0], dtype=int)],
+                    "val": [np.asarray([4, 1], dtype=int)],
+                    "test": [np.asarray([4, 1], dtype=int)],
+                },
+                "group_sizes": {"train": [2, 2], "val": [2], "test": [2]},
+                "group_as_of_dates": {
+                    "train": ["2026-02-03", "2025-02-03"],
+                    "val": ["2026-03-03"],
+                    "test": ["2026-03-10"],
+                },
+                "future_return_parts": {
+                    "train": {"5d": [np.asarray([0.08, 0.01]), np.asarray([0.05, -0.02])], "10d": [], "20d": [], "60d": []},
+                    "val": {"5d": [np.asarray([0.10, 0.02])], "10d": [], "20d": [], "60d": []},
+                    "test": {"5d": [np.asarray([0.09, 0.01])], "10d": [], "20d": [], "60d": []},
+                },
+            }
+            shared_stats[trader_type] = {
+                "success": True,
+                "industry_code_map": {},
+                "config": {},
+                "future_return_diagnostics": {
+                    "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 4}},
+                    "val": {"5d": {"future_return_mean": 0.06, "future_return_count": 2}},
+                    "test": {"5d": {"future_return_mean": 0.05, "future_return_count": 2}},
+                },
+            }
+        return shared_parts, shared_stats
+
+    monkeypatch.setattr(dataset_service, "build_ssot_ranker_datasets_shared_scan", _fake_build_shared_scan)
+
+    baseline_res = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-03-26",
+        job_id="demo_job_pair_baseline",
+        trader_types=["stable", "trend"],
+        feature_scope_spec_by_trader={
+            "paired_control_run_id": "pair_demo_cache_001",
+            "paired_control_role": "baseline_shared",
+        },
+    )
+    delta_res = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-03-26",
+        job_id="demo_job_pair_delta",
+        trader_types=["stable", "trend"],
+        feature_scope_spec_by_trader={
+            "by_trader": {
+                "stable": {
+                    "scope_id": "stable_minus_crash_tail_v1",
+                    "excluded_features": ["crash_tail_ratio_20d"],
+                }
+            },
+            "paired_control_run_id": "pair_demo_cache_001",
+            "paired_control_role": "stable_only_delta",
+        },
+    )
+
+    assert baseline_res["success"] is True
+    assert delta_res["success"] is True
+    assert len(build_calls) == 2
+    assert baseline_res["shared_dataset_build_reuse"]["enabled"] is True
+    assert baseline_res["shared_dataset_build_reuse"]["hit_group_count"] == 0
+    assert baseline_res["shared_dataset_build_reuse"]["miss_group_count"] == 1
+    assert baseline_res["shared_dataset_build_reuse"]["written_group_count"] == 1
+    assert delta_res["shared_dataset_build_reuse"]["enabled"] is True
+    assert delta_res["shared_dataset_build_reuse"]["hit_group_count"] == 1
+    assert delta_res["shared_dataset_build_reuse"]["miss_group_count"] == 1
+    hit = delta_res["shared_dataset_build_reuse"]["group_hits"][0]
+    assert hit["requested_traders"] == ["trend"]
+    assert Path(str(hit["cache_path"])).exists()

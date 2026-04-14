@@ -62,6 +62,19 @@
   - 当前供给状态提醒（2026-03-26）
     - `stock_behavior`：业务上属正式主链，但当前本地派生层需先补物化
     - `sector` 热度/资金流：当前先按 `candidate/partial` 管理，不直接作为 formal gate 硬依赖
+  - `per-trader feature_scope_by_trader` 治理提醒（2026-04-13 起纳入正式规划）
+    - 当前正式状态：仍是“同一 `feature_set_version` + 4 个 trader 共用同一份特征列范围”
+    - 当前证据结论：`stock_behavior` 恢复回来的 3 个股性因子（`amplitude_mean_20d / limit_up_like_freq_60d / crash_tail_ratio_20d`）都没有表现出“全局删除后 4 个 trader 最终赚钱同步变好”的证据
+    - 下一阶段方向：保持 `design_version / feature_set_version / label_family_version / training_profile_id` 主干共用，但补一层 `feature_scope_by_trader`
+    - 人话：以后同一版 selector 可以还是同一家族版本，但必须明确写清楚：`stable / trend / opportunistic / explorer` 实际各自吃了哪些因子，不再默认“四个人同吃一套题”
+    - 强制留痕（实现时必须补齐）
+      - 训练 manifest：`feature_scope_by_trader / feature_scope_signature_by_trader / scope_evidence_run_ids / scope_decision_note`
+      - 公平配对实验：`paired_control_run_id / paired_control_role / stock_selection_quality_frozen_snapshot_path`
+      - registry / adopt：至少能查到当前正式 selector 的 `feature_scope_by_trader`
+      - 计划侧 `plan_metadata.stock_selection`：至少能看到当前计划依赖的 `feature_scope_by_trader`
+    - 兼容期默认值
+      - 若尚未切到真正的 per-trader 输入，必须显式写 `feature_scope_by_trader=shared_scope_all_traders`
+      - 禁止留空；否则新窗口 AI 容易误判为“系统已经做了分 trader 输入”
 
 - `stock_selection_supervised`
   - 状态：`retired_history_only`

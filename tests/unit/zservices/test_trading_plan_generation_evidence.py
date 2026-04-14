@@ -68,6 +68,18 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
                         "feature_set_version": "stock_selection_features_demo",
                         "label_family_version": "label_demo",
                         "training_profile_id": "profile_demo",
+                        "feature_scope_by_trader": {
+                            "stable": "stable_scope_v1",
+                            "trend": "trend_scope_v1",
+                            "opportunistic": "shared_scope_all_traders",
+                            "explorer": "repair_scope_v1",
+                        },
+                        "feature_scope_signature_by_trader": {
+                            "stable": "stable_scope_v1_sig",
+                            "trend": "trend_scope_v1_sig",
+                            "opportunistic": "shared_scope_all_traders",
+                            "explorer": "repair_scope_v1_sig",
+                        },
                     },
                 }
             },
@@ -174,6 +186,8 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
     assert stock_meta.get("stock_selector_version_id") == "selector_v_demo"
     assert stock_meta.get("candidate_generation_version_id") == "cg_demo_v1"
     assert stock_meta.get("design_version") == "stock_selection_design_demo"
+    assert (stock_meta.get("feature_scope_by_trader") or {}).get("trend") == "trend_scope_v1"
+    assert (stock_meta.get("feature_scope_signature_by_trader") or {}).get("explorer") == "repair_scope_v1_sig"
     rl_meta = pm.get("rl_runtime") if isinstance(pm.get("rl_runtime"), dict) else {}
     assert rl_meta.get("observation_schema_version") == "d1_observation_v9_sector13"
     assert isinstance(rl_meta.get("incumbents_by_trader"), dict)

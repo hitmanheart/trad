@@ -12,10 +12,12 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import math
 import pickle
-from dataclasses import dataclass
+import re
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -37,7 +39,9 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
     STOCK_SELECTION_LGBM_DESIGN_VERSION,
     STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
+    STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION,
+    STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
     STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
     STOCK_SELECTION_SUPERVISED_DESIGN_VERSION,
     STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION,
@@ -59,6 +63,158 @@ def _emit_lgbm_ranker_progress(payload: dict[str, Any]) -> None:
         print("lgbm_ranker_progress", json.dumps(payload, ensure_ascii=False, sort_keys=True), flush=True)
     except Exception:
         return
+
+
+def _safe_path_segment(text: str) -> str:
+    raw = str(text or "").strip()
+    if not raw:
+        return "__empty__"
+    sanitized = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw).strip("._")
+    if not sanitized:
+        sanitized = "__empty__"
+    suffix = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+    return f"{sanitized[:48]}__{suffix}"
+
+
+def _stable_payload_hash(payload: dict[str, Any]) -> str:
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:24]
+
+
+def _paired_control_shared_dataset_cache_root(runtime_dir: Path) -> Path:
+    return Path(runtime_dir) / "tmp" / "selector_quality_repair" / "shared_dataset_build_cache"
+
+
+def _serialize_shared_dataset_request_signature(req: Any) -> dict[str, Any]:
+    cfg_payload = asdict(req.cfg)
+    cfg_payload["feature_cols"] = list(cfg_payload.get("feature_cols") or [])
+    return {
+        "trader_type": str(req.trader_type),
+        "cfg": cfg_payload,
+        "include_splits": list(req.include_splits or ()),
+        "encode_relevance": str(getattr(req.encode_relevance, "__name__", "callable")),
+    }
+
+
+def _build_shared_dataset_cache_group_payload(requests: list[Any]) -> tuple[str, dict[str, Any], dict[str, str]]:
+    first_cfg = requests[0].cfg
+    key_payload = {
+        "feature_set_version": str(first_cfg.feature_set_version),
+        "feature_cols": list(first_cfg.feature_cols),
+        "train_month_start": int(first_cfg.train_month_start),
+        "train_month_end": int(first_cfg.train_month_end),
+        "val_month_start": int(first_cfg.val_month_start),
+        "val_month_end": int(first_cfg.val_month_end),
+        "test_month_start": int(first_cfg.test_month_start),
+        "test_month_end": int(first_cfg.test_month_end),
+        "start_yyyymmdd": str(first_cfg.start_yyyymmdd),
+        "end_yyyymmdd": str(first_cfg.end_yyyymmdd),
+        "cache_schema_version": "paired_control_shared_dataset_build_v1",
+    }
+    request_signatures = {
+        str(req.trader_type): _stable_payload_hash(_serialize_shared_dataset_request_signature(req))
+        for req in requests
+    }
+    return _stable_payload_hash(key_payload), key_payload, request_signatures
+
+
+def _try_load_paired_control_shared_dataset_cache(
+    *,
+    runtime_dir: Path,
+    paired_control_run_id: str,
+    requests: list[Any],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
+    run_id = str(paired_control_run_id or "").strip()
+    if not run_id or not requests:
+        return None
+    cache_key, key_payload, request_signatures = _build_shared_dataset_cache_group_payload(requests)
+    cache_path = (
+        _paired_control_shared_dataset_cache_root(runtime_dir)
+        / _safe_path_segment(run_id)
+        / f"{cache_key}.pkl"
+    )
+    if not cache_path.exists():
+        return None
+    try:
+        payload = pickle.loads(cache_path.read_bytes())
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if dict(payload.get("cache_group_key_payload") or {}) != dict(key_payload):
+        return None
+    cached_request_signatures = dict(payload.get("request_signatures_by_trader") or {})
+    cached_parts_by_trader = dict(payload.get("parts_by_trader") or {})
+    cached_stats_by_trader = dict(payload.get("stats_by_trader") or {})
+    requested_traders = [str(req.trader_type) for req in requests]
+    for trader_type, expected_signature in request_signatures.items():
+        if str(cached_request_signatures.get(trader_type) or "") != str(expected_signature):
+            return None
+        if trader_type not in cached_parts_by_trader or trader_type not in cached_stats_by_trader:
+            return None
+    return (
+        {trader_type: cached_parts_by_trader[trader_type] for trader_type in requested_traders},
+        {trader_type: cached_stats_by_trader[trader_type] for trader_type in requested_traders},
+        {
+            "status": "hit",
+            "paired_control_run_id": run_id,
+            "cache_key": cache_key,
+            "cache_path": str(cache_path.as_posix()),
+            "requested_traders": requested_traders,
+        },
+    )
+
+
+def _persist_paired_control_shared_dataset_cache(
+    *,
+    runtime_dir: Path,
+    paired_control_run_id: str,
+    requests: list[Any],
+    parts_by_trader: dict[str, Any],
+    stats_by_trader: dict[str, Any],
+) -> dict[str, Any] | None:
+    run_id = str(paired_control_run_id or "").strip()
+    if not run_id or not requests:
+        return None
+    cache_key, key_payload, request_signatures = _build_shared_dataset_cache_group_payload(requests)
+    cache_dir = _paired_control_shared_dataset_cache_root(runtime_dir) / _safe_path_segment(run_id)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = cache_dir / f"{cache_key}.pkl"
+
+    merged_parts_by_trader: dict[str, Any] = {}
+    merged_stats_by_trader: dict[str, Any] = {}
+    merged_request_signatures: dict[str, str] = {}
+    if cache_path.exists():
+        try:
+            existing = pickle.loads(cache_path.read_bytes())
+        except Exception:
+            existing = None
+        if isinstance(existing, dict) and dict(existing.get("cache_group_key_payload") or {}) == dict(key_payload):
+            merged_parts_by_trader.update(dict(existing.get("parts_by_trader") or {}))
+            merged_stats_by_trader.update(dict(existing.get("stats_by_trader") or {}))
+            merged_request_signatures.update({str(k): str(v) for k, v in dict(existing.get("request_signatures_by_trader") or {}).items()})
+
+    merged_parts_by_trader.update({str(k): v for k, v in dict(parts_by_trader or {}).items()})
+    merged_stats_by_trader.update({str(k): v for k, v in dict(stats_by_trader or {}).items()})
+    merged_request_signatures.update({str(k): str(v) for k, v in request_signatures.items()})
+    payload = {
+        "cache_schema_version": "paired_control_shared_dataset_build_v1",
+        "paired_control_run_id": run_id,
+        "cache_group_key": cache_key,
+        "cache_group_key_payload": key_payload,
+        "request_signatures_by_trader": merged_request_signatures,
+        "parts_by_trader": merged_parts_by_trader,
+        "stats_by_trader": merged_stats_by_trader,
+        "updated_at": datetime.now().isoformat(),
+    }
+    cache_path.write_bytes(pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL))
+    return {
+        "status": "written",
+        "paired_control_run_id": run_id,
+        "cache_key": cache_key,
+        "cache_path": str(cache_path.as_posix()),
+        "requested_traders": [str(req.trader_type) for req in requests],
+    }
 
 
 def _shift_yyyymm(yyyymm: int, delta_months: int) -> int:
@@ -391,6 +547,155 @@ def _build_feature_scope_signature(
     return "__".join(tokens)
 
 
+def _build_feature_scope_tracking_by_trader(
+    *,
+    trader_types: list[str],
+    feature_scope_signature: str,
+) -> dict[str, Any]:
+    normalized_traders = _normalize_feature_scope_items(trader_types)
+    if not normalized_traders:
+        normalized_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+    scope_id = str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+    scope_signature = str(feature_scope_signature or "").strip() or scope_id
+    return {
+        "feature_scope_by_trader": {
+            str(trader_type): scope_id
+            for trader_type in normalized_traders
+        },
+        "feature_scope_signature_by_trader": {
+            str(trader_type): scope_signature
+            for trader_type in normalized_traders
+        },
+        "scope_evidence_run_ids": [],
+        "scope_decision_note": (
+            "compat_default_shared_scope_all_traders;"
+            " per-trader factor scope not formally enabled yet"
+        ),
+    }
+
+
+def _normalize_feature_scope_spec_by_trader(
+    *,
+    trader_types: list[str],
+    feature_scope_spec_by_trader: dict[str, Any] | None,
+) -> dict[str, Any]:
+    normalized_traders = _normalize_feature_scope_items(trader_types)
+    if not normalized_traders:
+        normalized_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+    payload = dict(feature_scope_spec_by_trader or {})
+    raw_by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    normalized_by_trader: dict[str, dict[str, Any]] = {}
+    for trader_type in normalized_traders:
+        raw_node = raw_by_trader.get(trader_type) if isinstance(raw_by_trader.get(trader_type), dict) else {}
+        normalized_by_trader[str(trader_type)] = {
+            "scope_id": str(raw_node.get("scope_id") or "").strip(),
+            "excluded_feature_groups": _normalize_feature_scope_items(raw_node.get("excluded_feature_groups"))
+            if "excluded_feature_groups" in raw_node
+            else None,
+            "excluded_features": _normalize_feature_scope_items(raw_node.get("excluded_features"))
+            if "excluded_features" in raw_node
+            else None,
+        }
+    return {
+        "by_trader": normalized_by_trader,
+        "scope_evidence_run_ids": [
+            str(item).strip()
+            for item in list(payload.get("scope_evidence_run_ids") or [])
+            if str(item).strip()
+        ],
+        "scope_decision_note": str(payload.get("scope_decision_note") or "").strip(),
+        "paired_control_run_id": str(payload.get("paired_control_run_id") or "").strip(),
+        "paired_control_role": str(payload.get("paired_control_role") or "").strip(),
+    }
+
+
+def _resolve_feature_scope_plan_for_traders(
+    *,
+    trader_types: list[str],
+    base_feature_cols: list[str],
+    feature_supply_registry: dict[str, dict[str, Any]],
+    excluded_feature_groups: list[str] | None,
+    excluded_features: list[str] | None,
+    feature_scope_spec_by_trader: dict[str, Any] | None,
+) -> dict[str, Any]:
+    normalized_traders = _normalize_feature_scope_items(trader_types)
+    if not normalized_traders:
+        normalized_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+    normalized_spec = _normalize_feature_scope_spec_by_trader(
+        trader_types=list(normalized_traders),
+        feature_scope_spec_by_trader=feature_scope_spec_by_trader,
+    )
+    feature_scope_by_trader: dict[str, str] = {}
+    feature_scope_signature_by_trader: dict[str, str] = {}
+    feature_scope_details_by_trader: dict[str, dict[str, Any]] = {}
+    for trader_type in normalized_traders:
+        override = dict((normalized_spec.get("by_trader") or {}).get(trader_type) or {})
+        resolved_scope = _resolve_feature_scope_for_lgbm_training(
+            feature_cols=list(base_feature_cols),
+            feature_supply_registry=feature_supply_registry,
+            excluded_feature_groups=(
+                list(override.get("excluded_feature_groups") or [])
+                if "excluded_feature_groups" in override and override.get("excluded_feature_groups") is not None
+                else list(excluded_feature_groups or [])
+            ),
+            excluded_features=(
+                list(override.get("excluded_features") or [])
+                if "excluded_features" in override and override.get("excluded_features") is not None
+                else list(excluded_features or [])
+            ),
+        )
+        scope_signature = str(resolved_scope.get("feature_scope_signature") or "").strip() or str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+        explicit_scope_id = str(override.get("scope_id") or "").strip()
+        scope_id = explicit_scope_id or scope_signature
+        if (
+            not explicit_scope_id
+            and not list(resolved_scope.get("excluded_feature_groups") or [])
+            and not list(resolved_scope.get("excluded_features") or [])
+        ):
+            scope_id = str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+            scope_signature = str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+        feature_scope_by_trader[str(trader_type)] = str(scope_id)
+        feature_scope_signature_by_trader[str(trader_type)] = str(scope_signature)
+        feature_scope_details_by_trader[str(trader_type)] = {
+            "scope_id": str(scope_id),
+            "feature_scope_signature": str(scope_signature),
+            "excluded_feature_groups": list(resolved_scope.get("excluded_feature_groups") or []),
+            "excluded_features": list(resolved_scope.get("excluded_features") or []),
+            "resolved_excluded_feature_names": list(resolved_scope.get("resolved_excluded_feature_names") or []),
+            "feature_cols": list(resolved_scope.get("feature_cols") or []),
+        }
+    unique_scope_signatures = [
+        str(feature_scope_signature_by_trader.get(str(trader)) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+        for trader in normalized_traders
+    ]
+    unique_scope_signature_set = {sig for sig in unique_scope_signatures if sig}
+    if len(unique_scope_signature_set) == 1:
+        only_signature = next(iter(unique_scope_signature_set))
+        aggregate_signature = "" if only_signature == str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID) else str(only_signature)
+    else:
+        aggregate_signature = "__".join(
+            f"{str(trader)}:{str(feature_scope_signature_by_trader.get(str(trader)) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)}"
+            for trader in normalized_traders
+        )
+    scope_decision_note = str(normalized_spec.get("scope_decision_note") or "").strip()
+    if not scope_decision_note:
+        scope_decision_note = (
+            "compat_default_shared_scope_all_traders"
+            if not aggregate_signature
+            else "per_trader_feature_scope_experiment"
+        )
+    return {
+        "feature_scope_by_trader": feature_scope_by_trader,
+        "feature_scope_signature_by_trader": feature_scope_signature_by_trader,
+        "feature_scope_details_by_trader": feature_scope_details_by_trader,
+        "scope_evidence_run_ids": list(normalized_spec.get("scope_evidence_run_ids") or []),
+        "scope_decision_note": str(scope_decision_note),
+        "paired_control_run_id": str(normalized_spec.get("paired_control_run_id") or ""),
+        "paired_control_role": str(normalized_spec.get("paired_control_role") or ""),
+        "aggregate_feature_scope_signature": str(aggregate_signature),
+    }
+
+
 def _resolve_feature_scope_for_lgbm_training(
     *,
     feature_cols: list[str],
@@ -663,6 +968,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     training_profile_id: str | None = None,
     excluded_feature_groups: list[str] | None = None,
     excluded_features: list[str] | None = None,
+    feature_scope_spec_by_trader: dict[str, Any] | None = None,
     new_feature_coverage_gate_mode: str = "strict",
 ) -> dict[str, Any]:
     """从 stock_daily/daily SSOT 重建历史截面，按 K7 切分训练 LGBMRanker（阶段一）。"""
@@ -838,15 +1144,16 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         feature_set_version=feature_set_version,
     )
     try:
-        feature_scope = _resolve_feature_scope_for_lgbm_training(
-            feature_cols=list(feature_cols),
+        feature_scope_tracking = _resolve_feature_scope_plan_for_traders(
+            trader_types=list(trader_types),
+            base_feature_cols=list(feature_cols),
             feature_supply_registry=feature_supply_registry,
             excluded_feature_groups=excluded_feature_groups,
             excluded_features=excluded_features,
+            feature_scope_spec_by_trader=feature_scope_spec_by_trader,
         )
     except Exception as exc:
         return {"success": False, "error": f"invalid_feature_scope:{exc}", "models": []}
-    feature_cols = list(feature_scope.get("feature_cols") or [])
     resolved_training_profile_id, training_profile_source = _resolve_lgbm_training_profile_id(
         explicit_profile_id=training_profile_id,
         design_version=design_version,
@@ -859,7 +1166,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         sample_time_decay_weight_max=float(sample_time_decay_weight_max),
         market_state_weight_enabled=bool(market_state_weight_enabled),
         market_state_weight_profile=str(market_state_weight_profile or ""),
-        feature_scope_signature=str(feature_scope.get("feature_scope_signature") or ""),
+        feature_scope_signature=str(feature_scope_tracking.get("aggregate_feature_scope_signature") or ""),
     )
     training_parameter_snapshot = {
         "training_profile_id": str(resolved_training_profile_id),
@@ -874,19 +1181,49 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "market_state_weight_enabled": bool(market_state_weight_enabled),
         "market_state_weight_profile": str(market_state_weight_profile or ""),
         "new_feature_coverage_gate_mode": str(new_feature_coverage_gate_mode or "strict"),
-        "excluded_feature_groups": list(feature_scope.get("excluded_feature_groups") or []),
-        "excluded_features": list(feature_scope.get("excluded_features") or []),
-        "resolved_excluded_feature_names": list(feature_scope.get("resolved_excluded_feature_names") or []),
-        "feature_scope_signature": str(feature_scope.get("feature_scope_signature") or ""),
+        "excluded_feature_groups": list(excluded_feature_groups or []),
+        "excluded_features": list(excluded_features or []),
+        "resolved_excluded_feature_names": [],
+        "feature_scope_signature": str(feature_scope_tracking.get("aggregate_feature_scope_signature") or ""),
+        "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
+        "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
+        "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
+        "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
+        "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
     }
+    resolved_excluded_feature_names: list[str] = []
+    seen_resolved_excluded: set[str] = set()
+    for trader_scope in list((feature_scope_tracking.get("feature_scope_details_by_trader") or {}).values()):
+        if not isinstance(trader_scope, dict):
+            continue
+        for item in list(trader_scope.get("resolved_excluded_feature_names") or []):
+            text = str(item or "")
+            if not text or text in seen_resolved_excluded:
+                continue
+            seen_resolved_excluded.add(text)
+            resolved_excluded_feature_names.append(text)
+    training_parameter_snapshot["resolved_excluded_feature_names"] = list(resolved_excluded_feature_names)
 
     out_dir = model_dir / "stock_selection_lgbm_ranker"
     out_dir.mkdir(parents=True, exist_ok=True)
     total_traders = int(len(trader_types))
     total_started_at = time.time()
+    paired_control_run_id = str((feature_scope_tracking.get("paired_control_run_id") or "")).strip()
+    shared_dataset_build_reuse = {
+        "enabled": bool(paired_control_run_id),
+        "paired_control_run_id": paired_control_run_id,
+        "cache_root": (
+            str(_paired_control_shared_dataset_cache_root(runtime_dir).as_posix())
+            if paired_control_run_id
+            else ""
+        ),
+        "group_hits": [],
+        "group_misses": [],
+        "group_writes": [],
+    }
 
     trader_runtime_specs: dict[str, dict[str, Any]] = {}
-    shared_requests: list[SharedTraderDatasetRequest] = []
+    shared_request_groups: dict[tuple[str, ...], dict[str, Any]] = {}
     for tt in list(trader_types):
         tt = str(tt or "").lower().strip() or "stable"
         horizon_days = int(TRADER_HORIZON.get(tt, 5))
@@ -908,6 +1245,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         embargo_days = int(entry_delay_days + horizon_days)
 
         # K7 windows (month-based) + test end clamped to local max date.
+        trader_scope = dict((feature_scope_tracking.get("feature_scope_details_by_trader") or {}).get(tt) or {})
+        trader_feature_cols = list(trader_scope.get("feature_cols") or feature_cols)
         cfg = SSOTRankerDatasetConfig(
             label_version=label_version,
             label_family=label_family,
@@ -920,7 +1259,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             industry_neutral_label=bool(label_spec.get("industry_neutral_label", industry_neutral_label)),
             tail_risk_threshold=float(tail_risk_threshold),
             feature_set_version=feature_set_version,
-            feature_cols=tuple(feature_cols),
+            feature_cols=tuple(trader_feature_cols),
             train_month_start=int(window_cfg["train_month_start"]),
             train_month_end=int(window_cfg["train_month_end"]),
             val_month_start=int(window_cfg["val_month_start"]),
@@ -942,8 +1281,17 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             "tail_risk_threshold": float(tail_risk_threshold),
             "horizon_days": int(horizon_days),
             "label_spec": dict(label_spec),
+            "feature_scope": dict(trader_scope),
         }
-        shared_requests.append(
+        group_key = tuple(trader_feature_cols)
+        group_payload = shared_request_groups.setdefault(
+            group_key,
+            {
+                "feature_cols": list(trader_feature_cols),
+                "requests": [],
+            },
+        )
+        group_payload["requests"].append(
             SharedTraderDatasetRequest(
                 trader_type=str(tt),
                 cfg=cfg,
@@ -953,7 +1301,13 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
 
     stock_behavior_feature_set = set(STOCK_BEHAVIOR_FEATURE_COLUMNS)
     stock_behavior_preflight: dict[str, Any] = {}
-    if any(str(col) in stock_behavior_feature_set for col in feature_cols):
+    all_feature_cols = {
+        str(col)
+        for scope in list((feature_scope_tracking.get("feature_scope_details_by_trader") or {}).values())
+        if isinstance(scope, dict)
+        for col in list(scope.get("feature_cols") or [])
+    }
+    if any(str(col) in stock_behavior_feature_set for col in all_feature_cols):
         range_start = min(str(spec["cfg"].start_yyyymmdd) for spec in trader_runtime_specs.values())
         range_end = max(str(spec["cfg"].end_yyyymmdd) for spec in trader_runtime_specs.values())
         _emit_lgbm_ranker_progress(
@@ -1051,10 +1405,68 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             "eta_min_est": None,
         }
     )
-    shared_parts_by_trader, shared_stats_by_trader = build_ssot_ranker_datasets_shared_scan(
-        requests=shared_requests,
-        progress_callback=_shared_progress_cb,
-    )
+    shared_parts_by_trader: dict[str, Any] = {}
+    shared_stats_by_trader: dict[str, Any] = {}
+    total_scope_groups = max(1, int(len(shared_request_groups)))
+    for group_index, group_payload in enumerate(list(shared_request_groups.values()), start=1):
+        group_requests = [
+            item
+            for item in list(group_payload.get("requests") or [])
+            if isinstance(item, SharedTraderDatasetRequest)
+        ]
+
+        def _group_progress_cb(evt: dict[str, Any], *, _group_index: int = group_index) -> None:
+            evt_payload = dict(evt or {})
+            base_pct = float(evt_payload.get("phase_progress_pct") or 0.0)
+            group_completion = (float(_group_index) - 1.0 + float(base_pct / 100.0)) / max(1.0, float(total_scope_groups))
+            evt_payload["phase_progress_pct"] = float(group_completion * 100.0)
+            _shared_progress_cb(evt_payload)
+
+        cache_hit = _try_load_paired_control_shared_dataset_cache(
+            runtime_dir=Path(runtime_dir),
+            paired_control_run_id=paired_control_run_id,
+            requests=group_requests,
+        )
+        if cache_hit is not None:
+            group_parts, group_stats, cache_event = cache_hit
+            shared_dataset_build_reuse["group_hits"].append(dict(cache_event))
+            _shared_progress_cb(
+                {
+                    "phase": "shared_dataset_build_reuse_hit",
+                    "phase_progress_pct": float(group_index / max(1, total_scope_groups) * 100.0),
+                    "snapshot_day_index": 0,
+                    "snapshot_day_total": 0,
+                    "snapshot_date": "",
+                    "groups_emitted": 0,
+                }
+            )
+        else:
+            group_parts, group_stats = build_ssot_ranker_datasets_shared_scan(
+                requests=group_requests,
+                progress_callback=_group_progress_cb,
+            )
+            if paired_control_run_id:
+                shared_dataset_build_reuse["group_misses"].append(
+                    {
+                        "status": "miss_rebuilt",
+                        "paired_control_run_id": paired_control_run_id,
+                        "requested_traders": [str(req.trader_type) for req in group_requests],
+                    }
+                )
+                cache_write = _persist_paired_control_shared_dataset_cache(
+                    runtime_dir=Path(runtime_dir),
+                    paired_control_run_id=paired_control_run_id,
+                    requests=group_requests,
+                    parts_by_trader=group_parts,
+                    stats_by_trader=group_stats,
+                )
+                if isinstance(cache_write, dict):
+                    shared_dataset_build_reuse["group_writes"].append(dict(cache_write))
+        shared_parts_by_trader.update(dict(group_parts or {}))
+        shared_stats_by_trader.update(dict(group_stats or {}))
+    shared_dataset_build_reuse["hit_group_count"] = int(len(shared_dataset_build_reuse["group_hits"]))
+    shared_dataset_build_reuse["miss_group_count"] = int(len(shared_dataset_build_reuse["group_misses"]))
+    shared_dataset_build_reuse["written_group_count"] = int(len(shared_dataset_build_reuse["group_writes"]))
 
     def _train_one(*, trader_type: str, trader_index: int) -> tuple[dict[str, Any], dict[str, Any] | None]:
         tt = str(trader_type or "").lower().strip() or "stable"
@@ -1504,6 +1916,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     quality_artifact_paths: dict[str, str] = {}
     quality_summary_by_trader: dict[str, Any] = {}
     quality_generation_error = ""
+    frozen_quality_snapshot_path = ""
+    quality_last_path = ""
     if quality_inputs_by_trader:
         try:
             quality_snapshot = build_stock_selection_quality_snapshot_from_ranker_parts(
@@ -1528,6 +1942,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 runtime_dir=Path(runtime_dir),
                 snapshot=quality_snapshot,
             )
+            frozen_quality_snapshot_path = str(
+                quality_artifact_paths.get("history_path") or quality_artifact_paths.get("last_path") or ""
+            )
+            quality_last_path = str(quality_artifact_paths.get("last_path") or "")
             generate_stock_selection_quality_weekly_rollup(runtime_dir=Path(runtime_dir), write=True)
             generate_stock_selection_quality_regime_slice(runtime_dir=Path(runtime_dir), write=True)
             generate_stock_selection_factor_governance(runtime_dir=Path(runtime_dir), write=True)
@@ -1535,7 +1953,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 str(trader_key): build_trader_quality_manifest_summary(
                     quality_snapshot,
                     trader_type=str(trader_key),
-                    source_path=str(quality_artifact_paths.get("last_path") or ""),
+                    source_path=str(frozen_quality_snapshot_path),
                 )
                 for trader_key in quality_inputs_by_trader
             }
@@ -1553,9 +1971,16 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         if trader_key and trader_key in quality_summary_by_trader:
             model_entry["stock_selection_quality_summary"] = dict(quality_summary_by_trader.get(trader_key) or {})
         if quality_artifact_paths:
-            model_entry["stock_selection_quality_snapshot_path"] = str(quality_artifact_paths.get("last_path") or "")
+            model_entry["stock_selection_quality_snapshot_path"] = str(quality_last_path or "")
+            model_entry["stock_selection_quality_frozen_snapshot_path"] = str(frozen_quality_snapshot_path or "")
 
-    manifest_feature_cols = list(feature_cols)
+    manifest_feature_col_set = {
+        str(col)
+        for scope in list((feature_scope_tracking.get("feature_scope_details_by_trader") or {}).values())
+        if isinstance(scope, dict)
+        for col in list(scope.get("feature_cols") or [])
+    }
+    manifest_feature_cols = [str(col) for col in list(feature_cols) if str(col) in manifest_feature_col_set]
     success_feature_cols = [
         list(model_entry.get("effective_feature_cols") or [])
         for model_entry in models
@@ -1581,6 +2006,13 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "training_profile_id": str(resolved_training_profile_id),
                 "training_profile_source": str(training_profile_source),
                 "training_parameter_snapshot": dict(training_parameter_snapshot),
+                "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
+                "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
+                "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
+                "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
+                "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
+                "paired_control_run_id": str(feature_scope_tracking.get("paired_control_run_id") or ""),
+                "paired_control_role": str(feature_scope_tracking.get("paired_control_role") or ""),
                 "feature_cols": list(manifest_feature_cols),
                 "risk_adjusted_label": bool(risk_adjusted_label),
                 "risk_adjusted_epsilon": float(risk_adjusted_epsilon),
@@ -1632,11 +2064,14 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     for m in models
                     if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
                 },
-                "stock_selection_quality_snapshot_path": str(quality_artifact_paths.get("last_path") or ""),
+                "stock_selection_quality_snapshot_path": str(quality_last_path or ""),
+                "stock_selection_quality_frozen_snapshot_path": str(frozen_quality_snapshot_path or ""),
                 "stock_selection_quality_history_path": str(quality_artifact_paths.get("history_path") or ""),
+                "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
                 "metadata": {
                     "ic_ir_summary": dict(quality_summary_by_trader),
                     "stock_selection_quality_artifacts": dict(quality_artifact_paths),
+                    "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
                     "stock_selection_quality_status": "ready"
                     if quality_artifact_paths
                     else ("error" if quality_generation_error else "missing"),
@@ -1664,10 +2099,20 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "training_profile_id": str(resolved_training_profile_id),
         "training_profile_source": str(training_profile_source),
         "training_parameter_snapshot": dict(training_parameter_snapshot),
+        "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
+        "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
+        "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
+        "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
+        "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
+        "paired_control_run_id": str(feature_scope_tracking.get("paired_control_run_id") or ""),
+        "paired_control_role": str(feature_scope_tracking.get("paired_control_role") or ""),
         "dataset_stats_by_trader": ds_by_trader,
         "stock_behavior_preflight": dict(stock_behavior_preflight),
+        "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
         "stock_selection_quality_summary_by_trader": dict(quality_summary_by_trader),
-        "stock_selection_quality_snapshot_path": str(quality_artifact_paths.get("last_path") or ""),
+        "stock_selection_quality_snapshot_path": str(quality_last_path or ""),
+        "stock_selection_quality_frozen_snapshot_path": str(frozen_quality_snapshot_path or ""),
+        "stock_selection_quality_history_path": str(quality_artifact_paths.get("history_path") or ""),
     }
 
 

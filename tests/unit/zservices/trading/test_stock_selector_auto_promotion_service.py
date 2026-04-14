@@ -81,6 +81,7 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(tmp_path: Path, monk
 
     current = reg.get_current("global") or {}
     assert current.get("version_id") == "lgbm_ranker__2026-03-27__job_new"
+    assert ((current.get("metadata") or {}).get("feature_scope_by_trader") or {}).get("stable") == "shared_scope_all_traders"
     assert (model_subdir / "stale_unused.pkl").exists() is False
     assert (model_subdir / "stable__old.pkl").exists() is True
     assert (model_subdir / "stable__new.pkl").exists() is True

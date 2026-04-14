@@ -953,7 +953,7 @@ def build_ssot_ranker_datasets_shared_scan(
             fina_provider = FinaIndicatorPitProvider()
         except Exception:
             fina_provider = None
-    if want_v5:
+    if want_v5 or want_v6:
         try:
             from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
             from zservices.market_env.daily_facts_runtime import (
@@ -1059,7 +1059,7 @@ def build_ssot_ranker_datasets_shared_scan(
 
         stock_behavior_map: dict[str, dict[str, Any]] = {}
         sector_summary_row: dict[str, Any] | None = None
-        if want_v5:
+        if want_v5 or want_v6:
             try:
                 if sector_provider is not None:
                     sector_provider.warmup_day(as_of_yyyymmdd)
@@ -1567,7 +1567,7 @@ def iter_ssot_cross_section_ranker_groups(
                 fina_provider = FinaIndicatorPitProvider()
             except Exception:
                 fina_provider = None
-        if want_v5:
+        if want_v5 or want_v6:
             try:
                 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
                 from zservices.market_env.daily_facts_runtime import (
@@ -1678,7 +1678,7 @@ def iter_ssot_cross_section_ranker_groups(
 
             stock_behavior_map: dict[str, dict[str, Any]] = {}
             sector_summary_row: dict[str, Any] | None = None
-            if want_v5:
+            if want_v5 or want_v6:
                 try:
                     if sector_provider is not None:
                         sector_provider.warmup_day(as_of_yyyymmdd)

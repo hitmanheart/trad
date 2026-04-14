@@ -378,6 +378,17 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - `plan_metadata.plan_type`：当前固定只允许 `official / governed / held_add_experiment`；禁止把临时验证结果直接伪装成正式计划。
         - `plan_metadata.market_env`：必须记录 `feature_profile / model_version / pointer_generated_at / pointer_path`。
         - `plan_metadata.stock_selection`：必须记录 `stock_selector_version_id / manifest_path / design_version / feature_set_version / label_family_version / training_profile_id`；若来源于 `stock_selection_snapshot` 的快照事实，也应尽量补 `candidate_generation_version_id / stock_selector_version_id`。
+        - 自 `2026-04-13` 起，`plan_metadata.stock_selection` 进入 `feature_scope_by_trader` 治理准备期：
+          - 一旦 selector 正式进入按 trader 区分输入范围，计划元数据必须继续追加 `feature_scope_by_trader / feature_scope_signature_by_trader`；
+          - 若当前仍是统一输入，必须显式写 `feature_scope_by_trader=shared_scope_all_traders`，禁止留空；
+          - 若当前 selector / repair 实验进入正式公平配对口径，相关 manifest / repair 报告必须继续留痕 `paired_control_run_id / paired_control_role / stock_selection_quality_frozen_snapshot_path`，禁止只看会被覆盖的 `last.json`；
+          - 自 `2026-04-14` 起，同批正式公平配对实验允许复用 `shared_dataset_build` 临时缓存，但必须同时满足：
+            - 统一入口仍是 `tools/run_stock_selector_quality_repair.py`；
+            - 同一批 `Run A / Run B / Run B2...` 必须显式共用同一个 `paired_control_run_id`；
+            - 复用只允许命中 `runtime_data/tmp/selector_quality_repair/shared_dataset_build_cache/` 下该批次临时缓存，禁止扩成跨批次全局缓存；
+            - 正式读板 / adopt 判断仍只能看 manifest、`stock_selection_quality_frozen_snapshot_path`、repair history，禁止把临时 cache 目录当成正式证据；
+            - 人话：可以复用“同一批实验的重复备料”，但不能复用“别批次、别条件”的旧数据，否则会把实验公平性搞坏。
+          - 人话：以后看到一份计划，不只要知道“用了哪版选股模型”，还要知道“这个 trader 实际吃的是哪组因子”，否则很容易把 4 个 trader 的赚钱风格又混回一锅。
         - `plan_metadata.rl_runtime`：至少记录本次计划实际依赖到的 RL 主线指纹；最小建议字段为 `registry_updated_at / incumbents_by_trader / observation_schema_version`。若当前路径拿不到，必须显式写 `unknown`，禁止留空让下游误判。
         - 人话：以后看到一份计划文件，就要能直接回答“这份计划吃的是哪版大盘环境、哪版选股模型、哪版 RL 主线”。
       - 计划输入一致性护栏（2026-04-07 起，强约束）：
