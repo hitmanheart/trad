@@ -33,6 +33,47 @@ PAIRED_CONTROL_DELTA_ROLE_TARGETS: dict[str, str] = {
     "stable_only_delta": "stable",
     "trend_only_delta": "trend",
 }
+SHARED_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
+    "l1_raw_return_all": {
+        "paired_control_role": "shared_label_raw_return_delta",
+        "label_spec_overrides_by_trader": {
+            str(trader_type): {"label_family": "raw_return_v1"} for trader_type in DEFAULT_TRADERS
+        },
+        "sample_time_decay_half_life_days": 84,
+        "experiment_note": "L1: shared baseline label family -> raw_return_v1",
+    },
+    "l2_industry_neutral_off_all": {
+        "paired_control_role": "shared_industry_neutral_off_delta",
+        "label_spec_overrides_by_trader": {
+            str(trader_type): {"industry_neutral_label": False} for trader_type in DEFAULT_TRADERS
+        },
+        "sample_time_decay_half_life_days": 84,
+        "experiment_note": "L2: shared baseline industry_neutral_label -> false",
+    },
+    "l3_time_decay_half_life_42": {
+        "paired_control_role": "shared_time_decay_half_life_42_delta",
+        "label_spec_overrides_by_trader": {},
+        "sample_time_decay_half_life_days": 42,
+        "experiment_note": "L3: shared baseline sample_time_decay_half_life_days -> 42",
+    },
+    "l4_raw_return_plus_no_industry_neutral": {
+        "paired_control_role": "shared_raw_return_no_industry_neutral_delta",
+        "label_spec_overrides_by_trader": {
+            str(trader_type): {
+                "label_family": "raw_return_v1",
+                "industry_neutral_label": False,
+            }
+            for trader_type in DEFAULT_TRADERS
+        },
+        "sample_time_decay_half_life_days": 84,
+        "experiment_note": "L4: shared baseline raw_return_v1 + industry_neutral_label false",
+    },
+}
+PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES: set[str] = {
+    str(item.get("paired_control_role") or "").strip()
+    for item in SHARED_LABEL_DOMAIN_EXPERIMENT_PRESETS.values()
+    if str(item.get("paired_control_role") or "").strip()
+}
 
 
 def _utc_now_iso() -> str:
@@ -125,6 +166,93 @@ def _normalize_scope_node(raw_node: dict[str, Any] | None) -> dict[str, Any]:
     return out
 
 
+def _normalize_label_spec_overrides_by_trader(payload: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    raw = dict(payload or {})
+    by_trader = raw.get("by_trader") if isinstance(raw.get("by_trader"), dict) else raw
+    out: dict[str, dict[str, Any]] = {}
+    for trader_type, node in dict(by_trader or {}).items():
+        trader_key = str(trader_type or "").strip().lower()
+        if not trader_key or not isinstance(node, dict):
+            continue
+        normalized: dict[str, Any] = {}
+        label_family = str(node.get("label_family") or "").strip()
+        if label_family:
+            normalized["label_family"] = label_family
+        if "industry_neutral_label" in node:
+            normalized["industry_neutral_label"] = bool(node.get("industry_neutral_label"))
+        if "label_epsilon" in node:
+            try:
+                normalized["label_epsilon"] = float(node.get("label_epsilon"))
+            except Exception:
+                pass
+        if "tail_risk_threshold" in node:
+            try:
+                normalized["tail_risk_threshold"] = float(node.get("tail_risk_threshold"))
+            except Exception:
+                pass
+        if normalized:
+            out[trader_key] = normalized
+    return out
+
+
+def _merge_label_spec_overrides(
+    base: dict[str, dict[str, Any]] | None,
+    overlay: dict[str, dict[str, Any]] | None,
+) -> dict[str, dict[str, Any]]:
+    out = {str(k): dict(v) for k, v in dict(base or {}).items()}
+    for trader_type, node in dict(overlay or {}).items():
+        trader_key = str(trader_type or "").strip().lower()
+        if not trader_key:
+            continue
+        merged = dict(out.get(trader_key) or {})
+        merged.update(dict(node or {}))
+        out[trader_key] = merged
+    return out
+
+
+def _resolve_shared_label_domain_experiment(
+    *,
+    experiment_code: str,
+    trader_types: list[str],
+    manual_label_spec_overrides_by_trader: dict[str, Any] | None,
+    manual_sample_time_decay_half_life_days: int | None,
+    manual_paired_control_role: str,
+) -> dict[str, Any]:
+    code = str(experiment_code or "").strip().lower()
+    normalized_traders = _normalize_trader_types(trader_types)
+    manual_overrides = _normalize_label_spec_overrides_by_trader(manual_label_spec_overrides_by_trader)
+    manual_half_life = int(manual_sample_time_decay_half_life_days) if int(manual_sample_time_decay_half_life_days or 0) > 0 else None
+    if not code:
+        return {
+            "experiment_code": "",
+            "label_spec_overrides_by_trader": manual_overrides,
+            "sample_time_decay_half_life_days": manual_half_life,
+            "paired_control_role": str(manual_paired_control_role or "").strip(),
+            "experiment_note": "",
+        }
+    preset = dict(SHARED_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(code) or {})
+    if not preset:
+        raise ValueError(f"unsupported_shared_label_domain_experiment:{code}")
+    preset_overrides = _normalize_label_spec_overrides_by_trader(preset.get("label_spec_overrides_by_trader"))
+    filtered_preset_overrides = {
+        str(trader_type): dict(preset_overrides.get(str(trader_type), {}))
+        for trader_type in normalized_traders
+        if dict(preset_overrides.get(str(trader_type), {}))
+    }
+    merged_overrides = _merge_label_spec_overrides(filtered_preset_overrides, manual_overrides)
+    return {
+        "experiment_code": code,
+        "label_spec_overrides_by_trader": merged_overrides,
+        "sample_time_decay_half_life_days": (
+            manual_half_life
+            if manual_half_life is not None
+            else int(preset.get("sample_time_decay_half_life_days") or 0) or None
+        ),
+        "paired_control_role": str(manual_paired_control_role or preset.get("paired_control_role") or "").strip(),
+        "experiment_note": str(preset.get("experiment_note") or "").strip(),
+    }
+
+
 def _build_shared_scope_node() -> dict[str, Any]:
     return {
         "scope_id": str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID),
@@ -161,9 +289,9 @@ def _build_reference_classification(
         if isinstance(node, dict)
     )
     has_global_delta = bool(list(retrain_exclude_feature_groups or []) or list(retrain_exclude_features or []))
+    supported_roles = {PAIRED_CONTROL_BASELINE_ROLE, *PAIRED_CONTROL_DELTA_ROLE_TARGETS.keys(), *PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES}
     if run_id and (
-        role == PAIRED_CONTROL_BASELINE_ROLE
-        or role in PAIRED_CONTROL_DELTA_ROLE_TARGETS
+        role in supported_roles
     ):
         return {
             "reference_kind": "paired_control_formal_reference",
@@ -230,7 +358,7 @@ def _build_effective_paired_control_scope_spec(
             "warning": "",
         }
 
-    if role == PAIRED_CONTROL_BASELINE_ROLE:
+    if role == PAIRED_CONTROL_BASELINE_ROLE or role in PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES:
         effective_by_trader = {str(trader_type): _build_shared_scope_node() for trader_type in normalized_traders}
         ignored_override_traders = sorted(raw_by_trader.keys())
     else:
@@ -336,7 +464,7 @@ def _prune_paired_control_history(
         run_id, role = _extract_paired_control_identity(payload)
         history_rows.append((path, payload, run_id, role))
 
-    supported_roles = {PAIRED_CONTROL_BASELINE_ROLE, *PAIRED_CONTROL_DELTA_ROLE_TARGETS.keys()}
+    supported_roles = {PAIRED_CONTROL_BASELINE_ROLE, *PAIRED_CONTROL_DELTA_ROLE_TARGETS.keys(), *PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES}
     kept_run_ids: list[str] = []
     kept_run_id_set: set[str] = set()
     kept_reports: list[dict[str, Any]] = [dict(current_report or {})]
@@ -879,6 +1007,8 @@ def _run_lgbm_retrain(
     excluded_features: list[str] | None = None,
     feature_scope_spec_by_trader: dict[str, Any] | None = None,
     new_feature_coverage_gate_mode: str = "repair_soft_drop",
+    label_spec_overrides_by_trader: dict[str, Any] | None = None,
+    sample_time_decay_half_life_days: int | None = None,
 ) -> dict[str, Any]:
     from zservices.training.lgbm_training_runtime import _new_job_id, _train_lgbm_ranker_models_from_ssot_daily_snapshots
 
@@ -893,6 +1023,12 @@ def _run_lgbm_retrain(
         excluded_features=list(excluded_features or []),
         feature_scope_spec_by_trader=dict(feature_scope_spec_by_trader or {}),
         new_feature_coverage_gate_mode=str(new_feature_coverage_gate_mode or "repair_soft_drop"),
+        label_spec_overrides_by_trader=dict(label_spec_overrides_by_trader or {}),
+        sample_time_decay_half_life_days=(
+            int(sample_time_decay_half_life_days)
+            if int(sample_time_decay_half_life_days or 0) > 0
+            else 84
+        ),
     )
     return {
         "success": bool(out.get("success")),
@@ -911,6 +1047,8 @@ def _run_lgbm_retrain(
         "stock_selection_quality_frozen_snapshot_path": str(out.get("stock_selection_quality_frozen_snapshot_path") or ""),
         "stock_selection_quality_history_path": str(out.get("stock_selection_quality_history_path") or ""),
         "stock_selection_quality_summary_by_trader": dict(out.get("stock_selection_quality_summary_by_trader") or {}),
+        "label_distribution_by_trader": dict(out.get("label_distribution_by_trader") or {}),
+        "market_state_slice_diagnostics_by_trader": dict(out.get("market_state_slice_diagnostics_by_trader") or {}),
         "models": [
             {
                 "trader_type": str(item.get("trader_type") or ""),
@@ -973,6 +1111,9 @@ def run_stock_selector_quality_repair(
     retrain_exclude_feature_groups: list[str] | None = None,
     retrain_exclude_features: list[str] | None = None,
     retrain_feature_scope_spec_by_trader: dict[str, Any] | None = None,
+    retrain_label_spec_overrides_by_trader: dict[str, Any] | None = None,
+    retrain_shared_label_domain_experiment: str = "",
+    retrain_sample_time_decay_half_life_days: int | None = None,
     retrain_paired_control_run_id: str = "",
     retrain_paired_control_role: str = "",
     retrain_new_feature_coverage_gate_mode: str = "repair_soft_drop",
@@ -1023,16 +1164,24 @@ def run_stock_selector_quality_repair(
         if isinstance(promotion_evidence_payload, dict) and isinstance(promotion_evidence_payload.get("profitability_gate"), dict)
         else {}
     )
+    resolved_label_domain = _resolve_shared_label_domain_experiment(
+        experiment_code=str(retrain_shared_label_domain_experiment or ""),
+        trader_types=list(trader_types),
+        manual_label_spec_overrides_by_trader=dict(retrain_label_spec_overrides_by_trader or {}),
+        manual_sample_time_decay_half_life_days=retrain_sample_time_decay_half_life_days,
+        manual_paired_control_role=str(retrain_paired_control_role or ""),
+    )
+    resolved_paired_control_role = str(resolved_label_domain.get("paired_control_role") or retrain_paired_control_role or "").strip()
     merged_feature_scope_spec = _merge_paired_control_metadata(
         feature_scope_spec_by_trader=dict(retrain_feature_scope_spec_by_trader or {}),
         paired_control_run_id=str(retrain_paired_control_run_id or ""),
-        paired_control_role=str(retrain_paired_control_role or ""),
+        paired_control_role=resolved_paired_control_role,
     )
     effective_feature_scope_spec, paired_control_plan = _build_effective_paired_control_scope_spec(
         trader_types=list(trader_types),
         feature_scope_spec_by_trader=dict(merged_feature_scope_spec or {}),
         paired_control_run_id=str(retrain_paired_control_run_id or ""),
-        paired_control_role=str(retrain_paired_control_role or ""),
+        paired_control_role=resolved_paired_control_role,
     )
 
     if bool(run_retrain):
@@ -1045,6 +1194,8 @@ def run_stock_selector_quality_repair(
             excluded_features=list(retrain_exclude_features or []),
             feature_scope_spec_by_trader=dict(effective_feature_scope_spec or {}),
             new_feature_coverage_gate_mode=str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
+            label_spec_overrides_by_trader=dict(resolved_label_domain.get("label_spec_overrides_by_trader") or {}),
+            sample_time_decay_half_life_days=resolved_label_domain.get("sample_time_decay_half_life_days"),
         )
 
     if bool(auto_adopt):
@@ -1077,7 +1228,7 @@ def run_stock_selector_quality_repair(
     }
     reference_classification = _build_reference_classification(
         paired_control_run_id=str(retrain_paired_control_run_id or ""),
-        paired_control_role=str(retrain_paired_control_role or ""),
+        paired_control_role=str(resolved_paired_control_role or ""),
         effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
         retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
         retrain_exclude_features=list(retrain_exclude_features or []),
@@ -1103,8 +1254,16 @@ def run_stock_selector_quality_repair(
             "retrain_exclude_features": list(retrain_exclude_features or []),
             "retrain_feature_scope_spec_by_trader": dict(merged_feature_scope_spec or {}),
             "retrain_effective_feature_scope_spec_by_trader": dict(effective_feature_scope_spec or {}),
+            "retrain_label_spec_overrides_by_trader": dict(resolved_label_domain.get("label_spec_overrides_by_trader") or {}),
+            "retrain_shared_label_domain_experiment": str(resolved_label_domain.get("experiment_code") or ""),
+            "retrain_shared_label_domain_experiment_note": str(resolved_label_domain.get("experiment_note") or ""),
+            "retrain_sample_time_decay_half_life_days": (
+                int(resolved_label_domain.get("sample_time_decay_half_life_days"))
+                if resolved_label_domain.get("sample_time_decay_half_life_days") is not None
+                else None
+            ),
             "retrain_paired_control_run_id": str(retrain_paired_control_run_id or ""),
-            "retrain_paired_control_role": str(retrain_paired_control_role or ""),
+            "retrain_paired_control_role": str(resolved_paired_control_role or ""),
             "retrain_new_feature_coverage_gate_mode": str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
             "paired_control_history_keep_runs": int(paired_control_history_keep_runs),
         },
@@ -1159,6 +1318,22 @@ def _build_parser() -> argparse.ArgumentParser:
         help="可选：按 trader 区分输入范围的 JSON 文本或 JSON 文件路径；建议含 by_trader/scope_evidence_run_ids/scope_decision_note",
     )
     parser.add_argument(
+        "--retrain-label-spec-overrides-by-trader-json",
+        default="",
+        help="可选：按 trader 覆盖 label_family / industry_neutral_label / label_epsilon / tail_risk_threshold 的 JSON 文本或 JSON 文件路径",
+    )
+    parser.add_argument(
+        "--retrain-shared-label-domain-experiment",
+        default="",
+        help="可选：共享基线标签域配对实验预设，支持 l1_raw_return_all / l2_industry_neutral_off_all / l3_time_decay_half_life_42 / l4_raw_return_plus_no_industry_neutral",
+    )
+    parser.add_argument(
+        "--retrain-sample-time-decay-half-life-days",
+        type=int,
+        default=0,
+        help="可选：重训时覆盖样本时间衰减半衰期；0 表示沿用默认值",
+    )
+    parser.add_argument(
         "--retrain-new-feature-coverage-gate-mode",
         default="repair_soft_drop",
         help="重训新增特征覆盖率门模式：repair_soft_drop=实验链路自动剔除空覆盖因子；strict=沿用正式硬门",
@@ -1204,6 +1379,13 @@ def main() -> int:
         retrain_exclude_feature_groups=_split_csv(args.retrain_exclude_feature_groups, default=()),
         retrain_exclude_features=_split_csv(args.retrain_exclude_features, default=()),
         retrain_feature_scope_spec_by_trader=_load_json_text_or_path(args.retrain_feature_scope_by_trader_json),
+        retrain_label_spec_overrides_by_trader=_load_json_text_or_path(args.retrain_label_spec_overrides_by_trader_json),
+        retrain_shared_label_domain_experiment=str(args.retrain_shared_label_domain_experiment or ""),
+        retrain_sample_time_decay_half_life_days=(
+            int(args.retrain_sample_time_decay_half_life_days)
+            if int(args.retrain_sample_time_decay_half_life_days or 0) > 0
+            else None
+        ),
         retrain_paired_control_run_id=str(args.retrain_paired_control_run_id or ""),
         retrain_paired_control_role=str(args.retrain_paired_control_role or ""),
         retrain_new_feature_coverage_gate_mode=str(args.retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),

@@ -604,6 +604,7 @@ def build_stock_selection_quality_snapshot_from_training_manifest(
             "group_sizes": shared_parts.get("group_sizes"),
             "group_as_of_dates": shared_parts.get("group_as_of_dates"),
             "future_return_parts": shared_parts.get("future_return_parts"),
+            "future_max_drawdown_parts": shared_parts.get("future_max_drawdown_parts"),
             "score_parts": score_parts,
         }
     if not trader_payloads:
@@ -686,6 +687,8 @@ def build_trader_quality_manifest_summary(
                 "positive_rate": float(value.positive_rate),
                 "q10_return": float(value.q10_return),
                 "max_loss": float(value.max_loss),
+                "avg_max_drawdown": float(value.avg_max_drawdown),
+                "worst_max_drawdown": float(value.worst_max_drawdown),
             }
             for key, value in trader_snapshot.topk_quality_by_horizon.items()
         },
@@ -729,6 +732,9 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
         group_sizes = payload.get("group_sizes") if isinstance(payload.get("group_sizes"), dict) else {}
         group_as_of_dates = payload.get("group_as_of_dates") if isinstance(payload.get("group_as_of_dates"), dict) else {}
         future_return_parts = payload.get("future_return_parts") if isinstance(payload.get("future_return_parts"), dict) else {}
+        future_max_drawdown_parts = (
+            payload.get("future_max_drawdown_parts") if isinstance(payload.get("future_max_drawdown_parts"), dict) else {}
+        )
         score_parts = payload.get("score_parts") if isinstance(payload.get("score_parts"), dict) else {}
 
         included_group_sizes: list[int] = []
@@ -738,6 +744,7 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
         bottom_decile_returns: dict[int, list[float]] = {int(h): [] for h in _CANONICAL_HORIZONS}
         decile_monotonicity: dict[int, list[float]] = {int(h): [] for h in _CANONICAL_HORIZONS}
         topk_returns_by_horizon: dict[int, list[float]] = {int(h): [] for h in _CANONICAL_HORIZONS}
+        topk_max_drawdown_by_horizon: dict[int, list[float]] = {int(h): [] for h in _CANONICAL_HORIZONS}
         feature_group_ic_lists: dict[int, dict[str, list[float]]] = {int(h): {} for h in _CANONICAL_HORIZONS}
         feature_groups = _build_feature_group_indices(
             feature_cols=feature_cols,
@@ -753,6 +760,11 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
             split_score_groups = list(score_parts.get(split_key) or [])
             split_future_parts = (
                 future_return_parts.get(split_key) if isinstance(future_return_parts.get(split_key), dict) else {}
+            )
+            split_future_max_drawdown_parts = (
+                future_max_drawdown_parts.get(split_key)
+                if isinstance(future_max_drawdown_parts.get(split_key), dict)
+                else {}
             )
             group_count = min(len(split_dates), len(split_sizes), len(split_X_groups), len(split_score_groups))
             for group_index in range(group_count):
@@ -786,6 +798,16 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
                     topk_returns = _calc_topk_returns(scores=score_group, future_returns=future_group, topk=int(topk))
                     if topk_returns.size > 0:
                         topk_returns_by_horizon[int(horizon)].extend(float(x) for x in topk_returns.tolist())
+                    split_dd_groups = list(split_future_max_drawdown_parts.get(horizon_key) or [])
+                    if group_index < len(split_dd_groups):
+                        dd_group = np.asarray(split_dd_groups[group_index], dtype=float)
+                        if int(dd_group.size) == int(score_group.size):
+                            top_n = max(1, min(int(topk), int(score_group.size)))
+                            top_idx = np.argsort(-score_group)[:top_n]
+                            selected_dd = dd_group[top_idx]
+                            selected_dd = selected_dd[np.isfinite(selected_dd)]
+                            if selected_dd.size > 0:
+                                topk_max_drawdown_by_horizon[int(horizon)].extend(float(x) for x in selected_dd.tolist())
                     for group_name, feature_indices in feature_groups.items():
                         proxy_scores = _calc_group_proxy_scores(X_group, feature_indices)
                         if proxy_scores is None or int(proxy_scores.size) != int(future_group.size):
@@ -842,6 +864,7 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
             )
 
             topk_values = np.asarray(topk_returns_by_horizon[int(horizon)], dtype=float)
+            topk_drawdowns = np.asarray(topk_max_drawdown_by_horizon[int(horizon)], dtype=float)
             topk_quality_by_horizon[f"{int(horizon)}d"] = TopKQualitySummary(
                 horizon_days=int(horizon),
                 k=int(topk),
@@ -849,6 +872,8 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
                 positive_rate=float(np.mean(topk_values > 0.0)) if topk_values.size > 0 else 0.0,
                 q10_return=float(np.quantile(topk_values, 0.1)) if topk_values.size > 0 else 0.0,
                 max_loss=float(np.min(topk_values)) if topk_values.size > 0 else 0.0,
+                avg_max_drawdown=float(np.mean(topk_drawdowns)) if topk_drawdowns.size > 0 else 0.0,
+                worst_max_drawdown=float(np.max(topk_drawdowns)) if topk_drawdowns.size > 0 else 0.0,
             )
 
             group_summary: dict[str, FeatureGroupICSummary] = {}

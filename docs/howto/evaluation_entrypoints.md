@@ -319,6 +319,21 @@
     - 选股修复诊断（推荐先跑只读）：
       - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py"`
       - 若需要补训练域诊断：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --refresh-training-manifest-snapshot"`
+      - 若需要做共享基线“老师信号”公平配对实验（人话：先查标签/中性化/时间衰减是不是教偏了）：
+        - `L1 raw_return_v1`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_label_l1 --retrain-shared-label-domain-experiment l1_raw_return_all"`
+        - `L2 关闭行业中性化`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_label_l2 --retrain-shared-label-domain-experiment l2_industry_neutral_off_all"`
+        - `L3 半衰期 42 天`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_label_l3 --retrain-shared-label-domain-experiment l3_time_decay_half_life_42"`
+        - `L4 raw_return_v1 + 关闭行业中性化`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_label_l4 --retrain-shared-label-domain-experiment l4_raw_return_plus_no_industry_neutral"`
+      - 自 `2026-04-14 18:00` 起，`L1~L4` 跑完新增重点读法：
+        - `manifest::label_distribution_by_trader`
+          - 看 `p01 / p50 / p99 / positive_rate / extreme_tail_share_p01_p99`
+          - 人话：看这轮老师标签是不是特别躁、是不是被少数极端样本带偏
+        - `manifest::market_state_slice_diagnostics_by_trader`
+          - 先看 `val -> 20d / 60d -> by_market_trend_direction`
+          - 再看 `val -> 20d / 60d -> by_market_environment`
+          - 人话：看赚钱改善是不是只在上涨市、震荡市或某一种环境里偶然有效
+        - `stock_selector_quality_repair_last.json::retrain_result`
+          - 也会透传上述两类字段，方便直接在 repair 总表里比对同批实验
     - 周度汇总：`docker compose exec -T app sh -lc "cd /app && python tools/build_stock_selection_quality_weekly_rollup.py"`
     - 因子治理只读层：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_factor_governance.py"`
     - 查看 latest：`docker compose exec -T app sh -lc "cd /app && python tools/show_stock_selection_quality_summary.py"`
@@ -326,6 +341,7 @@
     - `Rank IC / IC IR`
     - `decile spread`
     - `TopK avg_return / q10_return / max_loss / positive_rate`
+    - `TopK avg_max_drawdown / worst_max_drawdown`（人话：持有窗口里平均最大回撤 / 最差最大回撤；低权重辅助项，越小越好）
     - `feature_group_ic`
     - `ic_decay_summary`
   - 什么时候应主动使用：

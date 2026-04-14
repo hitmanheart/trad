@@ -76,6 +76,8 @@ def test_stock_selection_quality_snapshot_round_trip_preserves_nested_fields() -
                         positive_rate=0.70,
                         q10_return=-0.025,
                         max_loss=-0.042,
+                        avg_max_drawdown=0.051,
+                        worst_max_drawdown=0.113,
                     )
                 },
                 feature_group_ic_by_horizon={
@@ -110,6 +112,8 @@ def test_stock_selection_quality_snapshot_round_trip_preserves_nested_fields() -
     assert "stable" in restored.by_trader
     assert restored.by_trader["stable"].rank_ic_by_horizon["5d"].ic_ir == 0.3875
     assert restored.by_trader["stable"].topk_quality_by_horizon["5d"].k == 10
+    assert restored.by_trader["stable"].topk_quality_by_horizon["5d"].avg_max_drawdown == 0.051
+    assert restored.by_trader["stable"].topk_quality_by_horizon["5d"].worst_max_drawdown == 0.113
     assert restored.by_trader["stable"].feature_group_ic_by_horizon["5d"]["technical"].feature_count == 12
 
 

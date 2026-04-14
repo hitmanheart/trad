@@ -114,6 +114,18 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
     monkeypatch.setattr(
         runtime_mod,
+        "_load_market_state_slice_lookup",
+        lambda **kwargs: {
+            "2026-03-03": {
+                "market_environment": "trend_up",
+                "market_risk_level": "medium",
+                "market_volatility_state": "low",
+                "market_trend_direction": "bullish",
+            }
+        },
+    )
+    monkeypatch.setattr(
+        runtime_mod,
         "get_default_lgbm_ranker_label_spec",
         lambda **kwargs: {
             "label_version": "label_v7_stable",
@@ -177,6 +189,16 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
                     },
                     "test": {"5d": [np.asarray([0.09, 0.01])], "10d": [], "20d": [], "60d": [np.asarray([0.18, 0.03])]},
                 },
+                "future_max_drawdown_parts": {
+                    "train": {"5d": [np.asarray([0.03, 0.08]), np.asarray([0.04, 0.11])], "10d": [], "20d": [], "60d": []},
+                    "val": {
+                        "5d": [np.asarray([0.02, 0.06])],
+                        "10d": [np.asarray([0.03, 0.07])],
+                        "20d": [np.asarray([0.04, 0.08])],
+                        "60d": [np.asarray([0.05, 0.09])],
+                    },
+                    "test": {"5d": [np.asarray([0.03, 0.07])], "10d": [], "20d": [], "60d": [np.asarray([0.06, 0.10])]},
+                },
             }
         }
         shared_stats = {
@@ -188,6 +210,16 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
                     "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 4}, "60d": {"future_return_mean": 0.0, "future_return_count": 0}},
                     "val": {"5d": {"future_return_mean": 0.06, "future_return_count": 2}, "60d": {"future_return_mean": 0.125, "future_return_count": 2}},
                     "test": {"5d": {"future_return_mean": 0.05, "future_return_count": 2}, "60d": {"future_return_mean": 0.105, "future_return_count": 2}},
+                },
+                "label_distribution_by_split": {
+                    "train": {
+                        "count": 4,
+                        "p01": -0.03,
+                        "p50": 0.01,
+                        "p99": 0.09,
+                        "positive_rate": 0.5,
+                        "extreme_tail_share_p01_p99": 0.5,
+                    }
                 },
             }
         }
@@ -223,6 +255,117 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     assert manifest["training_parameter_snapshot"]["sample_time_decay_half_life_days"] == 84
     assert manifest["training_parameter_snapshot"]["feature_scope_by_trader"]["stable"] == "shared_scope_all_traders"
     assert manifest["future_return_diagnostics_by_trader"]["stable"]["val"]["5d"]["future_return_count"] == 1
+    assert manifest["label_distribution_by_trader"]["stable"]["train"]["p50"] == 0.01
+    assert manifest["market_state_slice_diagnostics_by_trader"]["stable"]["val"]["20d"]["by_market_trend_direction"][0]["slice_value"] == "bullish"
+    assert res["label_distribution_by_trader"]["stable"]["train"]["count"] == 4
+    assert res["market_state_slice_diagnostics_by_trader"]["stable"]["val"]["60d"]["by_market_environment"][0]["slice_value"] == "trend_up"
+    quality_snapshot = json.loads(Path(str(res["stock_selection_quality_snapshot_path"])).read_text(encoding="utf-8"))
+    stable_topk_60d = quality_snapshot["by_trader"]["stable"]["topk_quality_by_horizon"]["60d"]
+    assert stable_topk_60d["avg_max_drawdown"] > 0.0
+    assert stable_topk_60d["worst_max_drawdown"] == 0.09
+
+
+def test_train_lgbm_runtime_persists_label_spec_overrides_by_trader(tmp_path, monkeypatch) -> None:
+    import share.contracts.stock_selection_feature_supply_registry as feature_reg
+    import zservices.data.stock_behavior_runtime as stock_behavior_runtime
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
+
+    runtime_dir = tmp_path / "runtime"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    lightgbm_mod = types.ModuleType("lightgbm")
+    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
+    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+
+    monkeypatch.setattr(feature_reg, "get_stock_selection_feature_supply_registry", lambda **kwargs: {})
+    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
+    monkeypatch.setattr(
+        runtime_mod,
+        "get_default_lgbm_ranker_label_spec",
+        lambda **kwargs: {
+            "label_version": "label_v7_industry_neutral_quality_guard_v2_h12",
+            "label_family": "quality_guard_v2",
+            "label_epsilon": 0.005,
+            "tail_risk_threshold": 0.08,
+            "industry_neutral_label": True,
+        },
+    )
+    monkeypatch.setattr(
+        stock_behavior_runtime,
+        "ensure_stock_behavior_range_ready",
+        lambda **kwargs: {"success": True, "expected_days": 10, "ready_days": 10, "missing_days": 0, "refreshed_days": 0},
+    )
+    monkeypatch.setattr(
+        dataset_service,
+        "evaluate_new_feature_coverage_gate",
+        lambda **kwargs: {"passed": True, "failing_features": [], "min_non_nan_ratio": 0.5},
+    )
+
+    def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
+        feature_cols = list((kwargs["requests"][0].cfg.feature_cols))
+        zeros = np.zeros((2, len(feature_cols)), dtype=float)
+        shared_parts = {
+            "stable": {
+                "parts_X": {"train": [zeros], "val": [zeros], "test": [zeros]},
+                "parts_y": {
+                    "train": [np.asarray([4, 1], dtype=int)],
+                    "val": [np.asarray([4, 1], dtype=int)],
+                    "test": [np.asarray([4, 1], dtype=int)],
+                },
+                "group_sizes": {"train": [2], "val": [2], "test": [2]},
+                "group_as_of_dates": {"train": ["2026-02-03"], "val": ["2026-03-03"], "test": ["2026-03-10"]},
+                "future_return_parts": {
+                    "train": {"5d": [np.asarray([0.08, 0.01])], "10d": [], "20d": [], "60d": []},
+                    "val": {"5d": [np.asarray([0.10, 0.02])], "10d": [], "20d": [], "60d": []},
+                    "test": {"5d": [np.asarray([0.09, 0.01])], "10d": [], "20d": [], "60d": []},
+                },
+            }
+        }
+        shared_stats = {
+            "stable": {
+                "success": True,
+                "industry_code_map": {},
+                "config": {},
+                "future_return_diagnostics": {
+                    "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 2}},
+                    "val": {"5d": {"future_return_mean": 0.06, "future_return_count": 2}},
+                    "test": {"5d": {"future_return_mean": 0.05, "future_return_count": 2}},
+                },
+            }
+        }
+        return shared_parts, shared_stats
+
+    monkeypatch.setattr(dataset_service, "build_ssot_ranker_datasets_shared_scan", _fake_build_shared_scan)
+
+    res = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-03-26",
+        job_id="demo_job_label_override",
+        trader_types=["stable"],
+        label_spec_overrides_by_trader={
+            "stable": {
+                "label_family": "raw_return_v1",
+                "industry_neutral_label": False,
+            }
+        },
+    )
+
+    assert res["success"] is True
+    assert res["label_spec_overrides_by_trader"]["stable"]["label_family"] == "raw_return_v1"
+    assert res["industry_neutral_label_by_trader"]["stable"] is False
+
+    manifest_path = Path(str(res["manifest_path"]))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["label_family_by_trader"]["stable"] == "raw_return_v1"
+    assert manifest["label_version_by_trader"]["stable"] == "label_v7_raw_return_v1_h12"
+    assert manifest["industry_neutral_label_by_trader"]["stable"] is False
+    assert manifest["training_parameter_snapshot"]["label_spec_overrides_by_trader"]["stable"]["label_family"] == "raw_return_v1"
 
 
 def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tmp_path, monkeypatch) -> None:

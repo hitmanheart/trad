@@ -45,6 +45,8 @@ class _FakePredictModel:
 def test_build_stock_selection_quality_snapshot_and_persist(tmp_path) -> None:
     score_a, ret5_a, x_a = _build_group(0.01)
     score_b, ret5_b, x_b = _build_group(0.02)
+    dd_a = np.linspace(0.01, 0.10, 10, dtype=float)
+    dd_b = np.linspace(0.02, 0.11, 10, dtype=float)
 
     snapshot = build_stock_selection_quality_snapshot_from_ranker_parts(
         quality_run_id="quality_job_1",
@@ -61,6 +63,14 @@ def test_build_stock_selection_quality_snapshot_and_persist(tmp_path) -> None:
                         "10d": [ret5_a * 1.1, ret5_b * 1.1],
                         "20d": [ret5_a * 1.2, ret5_b * 1.2],
                         "60d": [ret5_a * 1.5, ret5_b * 1.5],
+                    }
+                },
+                "future_max_drawdown_parts": {
+                    "val": {
+                        "5d": [dd_a, dd_b],
+                        "10d": [dd_a * 1.1, dd_b * 1.1],
+                        "20d": [dd_a * 1.2, dd_b * 1.2],
+                        "60d": [dd_a * 1.5, dd_b * 1.5],
                     }
                 },
                 "score_parts": {"val": [score_a, score_b]},
@@ -87,9 +97,11 @@ def test_build_stock_selection_quality_snapshot_and_persist(tmp_path) -> None:
     assert stable["decile_spread_by_horizon"]["60d"]["spread"] > 0.0
     assert stable["topk_quality_by_horizon"]["5d"]["avg_return"] > 0.0
     assert stable["topk_quality_by_horizon"]["60d"]["avg_return"] > 0.0
-    assert stable["feature_group_ic_by_horizon"]["5d"]["stock_daily_state"]["feature_count"] == 2
-    assert stable["feature_group_ic_by_horizon"]["5d"]["fundamental_snapshot"]["feature_count"] == 2
-    assert stable["feature_group_ic_by_horizon"]["60d"]["stock_daily_state"]["feature_count"] == 2
+    assert stable["topk_quality_by_horizon"]["5d"]["avg_max_drawdown"] > 0.0
+    assert np.isclose(stable["topk_quality_by_horizon"]["5d"]["worst_max_drawdown"], 0.11)
+    assert stable["topk_quality_by_horizon"]["60d"]["avg_max_drawdown"] > stable["topk_quality_by_horizon"]["5d"]["avg_max_drawdown"]
+    assert stable["feature_group_ic_by_horizon"]["5d"]["ungrouped"]["feature_count"] == 4
+    assert stable["feature_group_ic_by_horizon"]["60d"]["ungrouped"]["feature_count"] == 4
 
     paths = persist_stock_selection_quality_snapshot(runtime_dir=tmp_path, snapshot=snapshot)
     assert paths["last_path"].endswith("stock_selection_quality_last.json")
@@ -296,6 +308,20 @@ def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path,
                             "60d": [x_test[:, 0] * 0.05],
                         },
                     },
+                    "future_max_drawdown_parts": {
+                        "val": {
+                            "5d": [x_val[:, 0] * 0.005 + 0.01],
+                            "10d": [x_val[:, 0] * 0.006 + 0.01],
+                            "20d": [x_val[:, 0] * 0.007 + 0.01],
+                            "60d": [x_val[:, 0] * 0.008 + 0.01],
+                        },
+                        "test": {
+                            "5d": [x_test[:, 0] * 0.005 + 0.02],
+                            "10d": [x_test[:, 0] * 0.006 + 0.02],
+                            "20d": [x_test[:, 0] * 0.007 + 0.02],
+                            "60d": [x_test[:, 0] * 0.008 + 0.02],
+                        },
+                    },
                 }
             },
             {"stable": {"success": True}},
@@ -320,6 +346,7 @@ def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path,
     assert payload["metadata"]["source_manifest_name"] == manifest_path.name
     assert stable["rank_ic_by_horizon"]["5d"]["sample_days"] == 2
     assert stable["rank_ic_by_horizon"]["60d"]["sample_days"] == 2
-    assert stable["feature_group_ic_by_horizon"]["5d"]["stock_daily_state"]["feature_count"] == 1
-    assert stable["feature_group_ic_by_horizon"]["5d"]["fundamental_snapshot"]["feature_count"] == 1
-    assert stable["feature_group_ic_by_horizon"]["60d"]["stock_daily_state"]["feature_count"] == 1
+    assert stable["feature_group_ic_by_horizon"]["5d"]["ungrouped"]["feature_count"] == 2
+    assert stable["feature_group_ic_by_horizon"]["60d"]["ungrouped"]["feature_count"] == 2
+    assert stable["topk_quality_by_horizon"]["20d"]["avg_max_drawdown"] > 0.0
+    assert stable["topk_quality_by_horizon"]["60d"]["worst_max_drawdown"] > stable["topk_quality_by_horizon"]["20d"]["worst_max_drawdown"]

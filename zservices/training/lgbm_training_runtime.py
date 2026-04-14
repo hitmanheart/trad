@@ -783,6 +783,8 @@ def _compute_ranker_future_return_diagnostics(
     scores: np.ndarray,
     group_sizes: list[int],
     future_return_parts: dict[str, list[np.ndarray]] | None,
+    group_as_of_dates: list[str] | None = None,
+    runtime_dir: str | Path | None = None,
     selection_ratio: float = 0.2,
 ) -> dict[str, Any]:
     if scores is None or not isinstance(scores, np.ndarray) or not group_sizes:
@@ -792,11 +794,21 @@ def _compute_ranker_future_return_diagnostics(
         "selection_policy": "pred_top20pct_vs_equal_weight_group_mean",
         "selection_ratio": float(selection_ratio),
     }
+    market_state_lookup = _load_market_state_slice_lookup(
+        runtime_dir=runtime_dir,
+        group_as_of_dates=list(group_as_of_dates or []),
+    )
     for horizon_key, arrays in parts.items():
         if not isinstance(arrays, list) or not arrays:
             continue
         picked_returns: list[float] = []
         picked_excess_returns: list[float] = []
+        slice_acc: dict[str, dict[str, dict[str, Any]]] = {
+            "market_environment": {},
+            "market_risk_level": {},
+            "market_volatility_state": {},
+            "market_trend_direction": {},
+        }
         valid_groups = 0
         local_idx = 0
         for group_index, group_size in enumerate(group_sizes):
@@ -825,14 +837,99 @@ def _compute_ranker_future_return_diagnostics(
             valid_groups += 1
             picked_returns.extend(float(x) for x in selected.tolist())
             picked_excess_returns.extend(float(x - group_mean) for x in selected.tolist())
+            as_of_date = (
+                str(group_as_of_dates[group_index] or "")
+                if isinstance(group_as_of_dates, list) and group_index < len(group_as_of_dates)
+                else ""
+            )
+            slice_values = dict(market_state_lookup.get(as_of_date) or {})
+            if slice_values:
+                for slice_kind in tuple(slice_acc.keys()):
+                    slice_value = str(slice_values.get(slice_kind) or "unknown")
+                    bucket = slice_acc[slice_kind].setdefault(
+                        slice_value,
+                        {
+                            "future_returns": [],
+                            "future_excess_returns": [],
+                            "valid_group_count": 0,
+                        },
+                    )
+                    bucket["valid_group_count"] = int(bucket.get("valid_group_count") or 0) + 1
+                    bucket["future_returns"].extend(float(x) for x in selected.tolist())
+                    bucket["future_excess_returns"].extend(float(x - group_mean) for x in selected.tolist())
         if picked_returns:
-            out[str(horizon_key)] = {
+            horizon_payload: dict[str, Any] = {
                 "future_return_mean": float(sum(picked_returns) / len(picked_returns)),
                 "future_return_count": int(len(picked_returns)),
                 "future_excess_return_vs_equal_weight_mean": float(sum(picked_excess_returns) / len(picked_excess_returns)),
                 "valid_group_count": int(valid_groups),
             }
+            for slice_kind, grouped in slice_acc.items():
+                rows: list[dict[str, Any]] = []
+                for slice_value, bucket in grouped.items():
+                    future_vals = np.asarray(bucket.get("future_returns") or [], dtype=float)
+                    excess_vals = np.asarray(bucket.get("future_excess_returns") or [], dtype=float)
+                    future_vals = future_vals[np.isfinite(future_vals)]
+                    excess_vals = excess_vals[np.isfinite(excess_vals)]
+                    if future_vals.size <= 0:
+                        continue
+                    rows.append(
+                        {
+                            "slice_value": str(slice_value),
+                            "future_return_mean": float(np.mean(future_vals)),
+                            "future_return_count": int(future_vals.size),
+                            "future_excess_return_vs_equal_weight_mean": float(np.mean(excess_vals)) if excess_vals.size > 0 else None,
+                            "positive_rate": float(np.mean(future_vals > 0.0)),
+                            "q10_return": float(np.quantile(future_vals, 0.10)),
+                            "max_loss": float(np.min(future_vals)),
+                            "valid_group_count": int(bucket.get("valid_group_count") or 0),
+                        }
+                    )
+                rows.sort(key=lambda item: str(item.get("slice_value") or ""))
+                horizon_payload[f"by_{slice_kind}"] = rows
+            out[str(horizon_key)] = horizon_payload
     return out
+
+
+def _load_market_state_slice_lookup(
+    *,
+    runtime_dir: str | Path | None,
+    group_as_of_dates: list[str],
+) -> dict[str, dict[str, str]]:
+    dates = [str(x or "") for x in list(group_as_of_dates or []) if str(x or "").strip()]
+    if not dates or runtime_dir is None:
+        return {}
+    try:
+        from zservices.training.stock_selection_quality_regime_slice_service import (
+            _load_market_env_frame,
+            _slice_values_from_env_row,
+        )
+
+        env_frame, _meta = _load_market_env_frame(Path(runtime_dir))
+        if not isinstance(env_frame, pd.DataFrame) or env_frame.empty:
+            return {}
+        env_index = env_frame.set_index("trade_date", drop=False).sort_index()
+        env_dates = env_index.index
+        lookup: dict[str, dict[str, str]] = {}
+        for raw_date in dates:
+            try:
+                anchor_date = pd.Timestamp(str(raw_date)).normalize()
+            except Exception:
+                continue
+            eligible = env_dates[env_dates <= anchor_date]
+            if len(eligible) <= 0:
+                continue
+            env_row = env_index.loc[pd.Timestamp(eligible[-1]).normalize()]
+            if isinstance(env_row, pd.DataFrame):
+                env_row = env_row.iloc[-1]
+            lookup[str(raw_date)] = {
+                str(k): str(v)
+                for k, v in dict(_slice_values_from_env_row(env_row)).items()
+                if str(k).strip()
+            }
+        return lookup
+    except Exception:
+        return {}
 
 
 def _split_scores_by_group_sizes(*, scores: np.ndarray, group_sizes: list[int]) -> list[np.ndarray]:
@@ -849,6 +946,45 @@ def _split_scores_by_group_sizes(*, scores: np.ndarray, group_sizes: list[int]) 
             break
         out.append(np.asarray(scores[local_idx : local_idx + size], dtype=float))
         local_idx += size
+    return out
+
+
+def _extract_label_distribution_by_trader(ds_by_trader: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for trader_type, payload in dict(ds_by_trader or {}).items():
+        if not isinstance(payload, dict):
+            continue
+        out[str(trader_type)] = dict(payload.get("label_distribution_by_split") or {})
+    return out
+
+
+def _extract_market_state_slice_diagnostics_by_trader(models: list[dict[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for item in list(models or []):
+        if not isinstance(item, dict):
+            continue
+        trader_type = str(item.get("trader_type") or "").strip()
+        if not trader_type:
+            continue
+        future_diag = item.get("future_return_diagnostics") if isinstance(item.get("future_return_diagnostics"), dict) else {}
+        trader_out: dict[str, Any] = {}
+        for split, split_payload in future_diag.items():
+            if not isinstance(split_payload, dict):
+                continue
+            split_out: dict[str, Any] = {}
+            for horizon_key, horizon_payload in split_payload.items():
+                if not isinstance(horizon_payload, dict):
+                    continue
+                slice_payload = {
+                    str(k): v
+                    for k, v in horizon_payload.items()
+                    if str(k).startswith("by_market_")
+                }
+                if slice_payload:
+                    split_out[str(horizon_key)] = slice_payload
+            if split_out:
+                trader_out[str(split)] = split_out
+        out[trader_type] = trader_out
     return out
 
 
@@ -1001,6 +1137,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     excluded_feature_groups: list[str] | None = None,
     excluded_features: list[str] | None = None,
     feature_scope_spec_by_trader: dict[str, Any] | None = None,
+    label_spec_overrides_by_trader: dict[str, Any] | None = None,
     new_feature_coverage_gate_mode: str = "strict",
 ) -> dict[str, Any]:
     """从 stock_daily/daily SSOT 重建历史截面，按 K7 切分训练 LGBMRanker（阶段一）。"""
@@ -1200,6 +1337,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         market_state_weight_profile=str(market_state_weight_profile or ""),
         feature_scope_signature=str(feature_scope_tracking.get("aggregate_feature_scope_signature") or ""),
     )
+    normalized_label_spec_overrides_by_trader: dict[str, dict[str, Any]] = {}
     training_parameter_snapshot = {
         "training_profile_id": str(resolved_training_profile_id),
         "training_profile_source": str(training_profile_source),
@@ -1222,6 +1360,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
         "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
         "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
+        "label_spec_overrides_by_trader": {},
     }
     resolved_excluded_feature_names: list[str] = []
     seen_resolved_excluded: set[str] = set()
@@ -1265,6 +1404,39 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             industry_neutral_label=bool(industry_neutral_label),
             epsilon=float(risk_adjusted_epsilon),
         )
+        raw_label_overrides = (
+            dict((label_spec_overrides_by_trader or {}).get(tt) or {})
+            if isinstance(label_spec_overrides_by_trader, dict)
+            else {}
+        )
+        normalized_label_overrides: dict[str, Any] = {}
+        label_family_override = str(raw_label_overrides.get("label_family") or "").strip()
+        if label_family_override:
+            label_spec["label_family"] = label_family_override
+            normalized_label_overrides["label_family"] = label_family_override
+        if "industry_neutral_label" in raw_label_overrides:
+            label_spec["industry_neutral_label"] = bool(raw_label_overrides.get("industry_neutral_label"))
+            normalized_label_overrides["industry_neutral_label"] = bool(raw_label_overrides.get("industry_neutral_label"))
+        if "label_epsilon" in raw_label_overrides:
+            try:
+                label_spec["label_epsilon"] = float(raw_label_overrides.get("label_epsilon"))
+                normalized_label_overrides["label_epsilon"] = float(raw_label_overrides.get("label_epsilon"))
+            except Exception:
+                pass
+        if "tail_risk_threshold" in raw_label_overrides:
+            try:
+                label_spec["tail_risk_threshold"] = float(raw_label_overrides.get("tail_risk_threshold"))
+                normalized_label_overrides["tail_risk_threshold"] = float(raw_label_overrides.get("tail_risk_threshold"))
+            except Exception:
+                pass
+        resolved_label_family = str(label_spec.get("label_family") or "raw_return_v1").strip() or "raw_return_v1"
+        resolved_industry_neutral = bool(label_spec.get("industry_neutral_label", industry_neutral_label))
+        label_prefix = "industry_neutral_" if resolved_industry_neutral else ""
+        label_spec["label_version"] = (
+            f"{STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION}_{label_prefix}{resolved_label_family}_h{int(horizon_days)}"
+        )
+        if normalized_label_overrides:
+            normalized_label_spec_overrides_by_trader[str(tt)] = dict(normalized_label_overrides)
         label_version = str(
             label_spec.get("label_version")
             or f"{STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION}_raw_return_v1_h{horizon_days}"
@@ -1330,6 +1502,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 encode_relevance=_encode_rank_labels_0_4,
             )
         )
+    training_parameter_snapshot["label_spec_overrides_by_trader"] = dict(normalized_label_spec_overrides_by_trader)
 
     stock_behavior_feature_set = set(STOCK_BEHAVIOR_FEATURE_COLUMNS)
     stock_behavior_preflight: dict[str, Any] = {}
@@ -1817,6 +1990,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 future_return_parts=(
                     future_return_parts.get("val") if isinstance(future_return_parts.get("val"), dict) else {}
                 ),
+                group_as_of_dates=list((group_as_of_dates or {}).get("val") or []),
+                runtime_dir=runtime_dir,
             )
         except Exception:
             future_return_diagnostics = {}
@@ -1827,6 +2002,11 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             "group_sizes": group_sizes,
             "group_as_of_dates": group_as_of_dates,
             "future_return_parts": future_return_parts,
+            "future_max_drawdown_parts": (
+                shared_parts.get("future_max_drawdown_parts")
+                if isinstance(shared_parts.get("future_max_drawdown_parts"), dict)
+                else {}
+            ),
             "score_parts": {},
         }
         try:
@@ -1944,6 +2124,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             ds_by_trader[str(tt)] = ds_stats
         if isinstance(quality_inputs, dict) and quality_inputs:
             quality_inputs_by_trader[str(tt)] = dict(quality_inputs)
+    label_distribution_by_trader = _extract_label_distribution_by_trader(ds_by_trader)
+    market_state_slice_diagnostics_by_trader = _extract_market_state_slice_diagnostics_by_trader(models)
 
     quality_artifact_paths: dict[str, str] = {}
     quality_summary_by_trader: dict[str, Any] = {}
@@ -2022,6 +2204,14 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         first_cols = list(success_feature_cols[0])
         if all(list(cols) == first_cols for cols in success_feature_cols[1:]):
             manifest_feature_cols = list(first_cols)
+    manifest_industry_neutral_flags = [
+        bool(m.get("industry_neutral_label"))
+        for m in models
+        if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
+    ]
+    manifest_industry_neutral_label = bool(industry_neutral_label)
+    if manifest_industry_neutral_flags and len(set(manifest_industry_neutral_flags)) == 1:
+        manifest_industry_neutral_label = bool(manifest_industry_neutral_flags[0])
 
     manifest_dir = Path(runtime_dir) / "stock_selection_lgbm_ranker"
     manifest_dir.mkdir(parents=True, exist_ok=True)
@@ -2048,7 +2238,12 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "feature_cols": list(manifest_feature_cols),
                 "risk_adjusted_label": bool(risk_adjusted_label),
                 "risk_adjusted_epsilon": float(risk_adjusted_epsilon),
-                "industry_neutral_label": bool(industry_neutral_label),
+                "industry_neutral_label": bool(manifest_industry_neutral_label),
+                "industry_neutral_label_by_trader": {
+                    str(m.get("trader_type") or ""): bool(m.get("industry_neutral_label"))
+                    for m in models
+                    if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
+                },
                 "train_window_months": int(train_window_months),
                 "val_window_months": int(val_window_months),
                 "test_window_months": int(test_window_months),
@@ -2091,11 +2286,13 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 },
                 "models": models,
                 "dataset_stats_by_trader": ds_by_trader,
+                "label_distribution_by_trader": dict(label_distribution_by_trader),
                 "future_return_diagnostics_by_trader": {
                     str(m.get("trader_type") or ""): dict(m.get("future_return_diagnostics") or {})
                     for m in models
                     if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
                 },
+                "market_state_slice_diagnostics_by_trader": dict(market_state_slice_diagnostics_by_trader),
                 "stock_selection_quality_snapshot_path": str(quality_last_path or ""),
                 "stock_selection_quality_frozen_snapshot_path": str(frozen_quality_snapshot_path or ""),
                 "stock_selection_quality_history_path": str(quality_artifact_paths.get("history_path") or ""),
@@ -2131,17 +2328,25 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "training_profile_id": str(resolved_training_profile_id),
         "training_profile_source": str(training_profile_source),
         "training_parameter_snapshot": dict(training_parameter_snapshot),
+        "label_spec_overrides_by_trader": dict(normalized_label_spec_overrides_by_trader),
         "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
         "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
         "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
+        "industry_neutral_label_by_trader": {
+            str(m.get("trader_type") or ""): bool(m.get("industry_neutral_label"))
+            for m in models
+            if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
+        },
         "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
         "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
         "paired_control_run_id": str(feature_scope_tracking.get("paired_control_run_id") or ""),
         "paired_control_role": str(feature_scope_tracking.get("paired_control_role") or ""),
         "dataset_stats_by_trader": ds_by_trader,
+        "label_distribution_by_trader": dict(label_distribution_by_trader),
         "stock_behavior_preflight": dict(stock_behavior_preflight),
         "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
         "stock_selection_quality_summary_by_trader": dict(quality_summary_by_trader),
+        "market_state_slice_diagnostics_by_trader": dict(market_state_slice_diagnostics_by_trader),
         "stock_selection_quality_snapshot_path": str(quality_last_path or ""),
         "stock_selection_quality_frozen_snapshot_path": str(frozen_quality_snapshot_path or ""),
         "stock_selection_quality_history_path": str(quality_artifact_paths.get("history_path") or ""),

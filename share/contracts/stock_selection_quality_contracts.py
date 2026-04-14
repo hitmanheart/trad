@@ -48,6 +48,8 @@ class TopKQualitySummaryDict(TypedDict, total=False):
     positive_rate: float
     q10_return: float
     max_loss: float
+    avg_max_drawdown: float
+    worst_max_drawdown: float
 
 
 class FeatureGroupICSummaryDict(TypedDict, total=False):
@@ -189,6 +191,8 @@ class TopKQualitySummary:
     positive_rate: float = 0.0
     q10_return: float = 0.0
     max_loss: float = 0.0
+    avg_max_drawdown: float = 0.0
+    worst_max_drawdown: float = 0.0
 
     def to_dict(self) -> TopKQualitySummaryDict:
         return {
@@ -198,6 +202,8 @@ class TopKQualitySummary:
             "positive_rate": float(self.positive_rate),
             "q10_return": float(self.q10_return),
             "max_loss": float(self.max_loss),
+            "avg_max_drawdown": float(self.avg_max_drawdown),
+            "worst_max_drawdown": float(self.worst_max_drawdown),
         }
 
     @classmethod
@@ -210,6 +216,8 @@ class TopKQualitySummary:
             positive_rate=float(payload.get("positive_rate", 0.0) or 0.0),
             q10_return=float(payload.get("q10_return", 0.0) or 0.0),
             max_loss=float(payload.get("max_loss", 0.0) or 0.0),
+            avg_max_drawdown=float(payload.get("avg_max_drawdown", 0.0) or 0.0),
+            worst_max_drawdown=float(payload.get("worst_max_drawdown", 0.0) or 0.0),
         )
 
 

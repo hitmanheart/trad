@@ -671,6 +671,15 @@ def _init_ranker_dataset_stats(
             }
             for split in ("train", "val", "test")
         },
+        "_label_distribution_acc": {
+            split: {
+                "values": [],
+                "pre_neutral_variance_sum": 0.0,
+                "post_neutral_variance_sum": 0.0,
+                "variance_group_count": 0,
+            }
+            for split in ("train", "val", "test")
+        },
         "config": {
             "label_version": str(cfg.label_version),
             "label_family": str(getattr(cfg, "label_family", "raw_return_v1")),
@@ -727,6 +736,31 @@ def _calc_r1_future_returns_from_open_hist(
     return out
 
 
+def _calc_r1_future_max_drawdowns_from_window(
+    *,
+    high_hist: deque[float] | list[float],
+    low_hist: deque[float] | list[float],
+    entry_delay_days: int,
+) -> dict[int, float]:
+    out: dict[int, float] = {}
+    highs = list(high_hist or [])
+    lows = list(low_hist or [])
+    for horizon in _R1_FUTURE_RETURN_HORIZONS:
+        lookahead = int(entry_delay_days) + int(horizon)
+        if len(highs) < lookahead or len(lows) < lookahead:
+            out[int(horizon)] = float("nan")
+            continue
+        try:
+            max_dd = calc_max_intraday_drawdown(
+                highs=[float(x) for x in highs[-lookahead:]],
+                lows=[float(x) for x in lows[-lookahead:]],
+            )
+        except Exception:
+            max_dd = None
+        out[int(horizon)] = float(max_dd) if max_dd is not None and math.isfinite(float(max_dd)) else float("nan")
+    return out
+
+
 def _update_future_return_diag_acc(
     *,
     stats: dict[str, Any],
@@ -749,11 +783,37 @@ def _update_future_return_diag_acc(
         node["future_return_count"] = int(node.get("future_return_count") or 0) + int(len(valid))
 
 
+def _update_label_distribution_acc(
+    *,
+    stats: dict[str, Any],
+    split: str,
+    label_values: list[float],
+    pre_neutral_values: list[float] | None = None,
+) -> None:
+    root = stats.get("_label_distribution_acc") if isinstance(stats, dict) else None
+    split_node = root.get(str(split)) if isinstance(root, dict) else None
+    if not isinstance(split_node, dict):
+        return
+    valid = [float(v) for v in list(label_values or []) if math.isfinite(float(v))]
+    if not valid:
+        return
+    split_node["values"].extend(valid)
+    pre_vals = [float(v) for v in list(pre_neutral_values or []) if math.isfinite(float(v))]
+    if pre_vals:
+        pre_var = float(np.var(np.asarray(pre_vals, dtype=float)))
+        post_var = float(np.var(np.asarray(valid, dtype=float)))
+        split_node["pre_neutral_variance_sum"] = float(split_node.get("pre_neutral_variance_sum") or 0.0) + float(pre_var)
+        split_node["post_neutral_variance_sum"] = float(split_node.get("post_neutral_variance_sum") or 0.0) + float(post_var)
+        split_node["variance_group_count"] = int(split_node.get("variance_group_count") or 0) + 1
+
+
 def _finalize_future_return_diag_stats(stats: dict[str, Any]) -> dict[str, Any]:
     root = stats.pop("_future_return_diag_acc", None) if isinstance(stats, dict) else None
+    label_root = stats.pop("_label_distribution_acc", None) if isinstance(stats, dict) else None
     out: dict[str, Any] = {}
     if not isinstance(root, dict):
         stats["future_return_diagnostics"] = out
+        stats["label_distribution_by_split"] = {}
         return stats
     for split, split_node in root.items():
         if not isinstance(split_node, dict):
@@ -770,6 +830,50 @@ def _finalize_future_return_diag_stats(stats: dict[str, Any]) -> dict[str, Any]:
             }
         out[str(split)] = split_out
     stats["future_return_diagnostics"] = out
+    label_out: dict[str, Any] = {}
+    if isinstance(label_root, dict):
+        for split, split_node in label_root.items():
+            if not isinstance(split_node, dict):
+                continue
+            values = np.asarray(split_node.get("values") or [], dtype=float)
+            values = values[np.isfinite(values)]
+            if values.size <= 0:
+                label_out[str(split)] = {
+                    "count": 0,
+                    "p01": None,
+                    "p50": None,
+                    "p99": None,
+                    "positive_rate": None,
+                    "extreme_tail_share_p01_p99": None,
+                    "pre_neutral_variance_mean": None,
+                    "post_neutral_variance_mean": None,
+                    "variance_ratio_post_vs_pre": None,
+                }
+                continue
+            p01 = float(np.quantile(values, 0.01))
+            p50 = float(np.quantile(values, 0.50))
+            p99 = float(np.quantile(values, 0.99))
+            pre_var_mean = None
+            post_var_mean = None
+            var_ratio = None
+            variance_group_count = int(split_node.get("variance_group_count") or 0)
+            if variance_group_count > 0:
+                pre_var_mean = float(float(split_node.get("pre_neutral_variance_sum") or 0.0) / float(variance_group_count))
+                post_var_mean = float(float(split_node.get("post_neutral_variance_sum") or 0.0) / float(variance_group_count))
+                if pre_var_mean > 1e-12:
+                    var_ratio = float(post_var_mean / pre_var_mean)
+            label_out[str(split)] = {
+                "count": int(values.size),
+                "p01": float(p01),
+                "p50": float(p50),
+                "p99": float(p99),
+                "positive_rate": float(np.mean(values > 0.0)),
+                "extreme_tail_share_p01_p99": float(np.mean((values <= p01) | (values >= p99))),
+                "pre_neutral_variance_mean": pre_var_mean,
+                "post_neutral_variance_mean": post_var_mean,
+                "variance_ratio_post_vs_pre": var_ratio,
+            }
+    stats["label_distribution_by_split"] = label_out
     return stats
 
 
@@ -887,6 +991,11 @@ def build_ssot_ranker_datasets_shared_scan(
             "group_sizes": {"train": [], "val": [], "test": []},
             "group_as_of_dates": {"train": [], "val": [], "test": []},
             "future_return_parts": {
+                "train": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
+                "val": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
+                "test": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
+            },
+            "future_max_drawdown_parts": {
                 "train": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
                 "val": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
                 "test": {f"{int(h)}d": [] for h in _R1_FUTURE_RETURN_HORIZONS},
@@ -1106,6 +1215,10 @@ def build_ssot_ranker_datasets_shared_scan(
             tt: {int(h): [] for h in _R1_FUTURE_RETURN_HORIZONS}
             for tt in req_by_trader
         }
+        group_future_max_drawdowns_by_trader = {
+            tt: {int(h): [] for h in _R1_FUTURE_RETURN_HORIZONS}
+            for tt in req_by_trader
+        }
 
         for row in df_day.itertuples(index=False):
             try:
@@ -1172,6 +1285,11 @@ def build_ssot_ranker_datasets_shared_scan(
                     commission=float(cfg.commission),
                     slippage=float(cfg.slippage),
                 )
+                future_max_drawdowns = _calc_r1_future_max_drawdowns_from_window(
+                    high_hist=st.high_hist,
+                    low_hist=st.low_hist,
+                    entry_delay_days=int(cfg.entry_delay_days),
+                )
                 if label_family in {"raw_return_v1", "open_open_return_v1"} and bool(getattr(cfg, "risk_adjusted_label", False)):
                     y = _calc_open_to_open_label(
                         open_entry=open_entry,
@@ -1219,6 +1337,9 @@ def build_ssot_ranker_datasets_shared_scan(
                     for horizon in _R1_FUTURE_RETURN_HORIZONS:
                         group_future_returns_by_trader[tt][int(horizon)].append(
                             float(future_returns.get(int(horizon), float("nan")))
+                        )
+                        group_future_max_drawdowns_by_trader[tt][int(horizon)].append(
+                            float(future_max_drawdowns.get(int(horizon), float("nan")))
                         )
 
             if math.isfinite(c) and c > 0.0:
@@ -1390,9 +1511,11 @@ def build_ssot_ranker_datasets_shared_scan(
             group_y_float = group_y_float_by_trader[tt]
             group_symbols = group_symbols_by_trader[tt]
             group_future_returns = group_future_returns_by_trader[tt]
+            group_future_max_drawdowns = group_future_max_drawdowns_by_trader[tt]
             if len(group_rows) < 2:
                 stats["dropped_groups"]["too_small"] = int(stats["dropped_groups"]["too_small"]) + 1
                 continue
+            pre_neutral_group_y_float = [float(v) for v in list(group_y_float or []) if math.isfinite(float(v))]
             if bool(getattr(req.cfg, "industry_neutral_label", False)):
                 try:
                     labels_by_sym = {str(s): float(y) for s, y in zip(group_symbols, group_y_float, strict=True)}
@@ -1420,6 +1543,16 @@ def build_ssot_ranker_datasets_shared_scan(
                 parts_by_trader[tt]["future_return_parts"][split][f"{int(horizon)}d"].append(
                     np.asarray([float(v) for v in vals], dtype=float)
                 )
+                dd_vals = group_future_max_drawdowns.get(int(horizon)) or []
+                parts_by_trader[tt]["future_max_drawdown_parts"][split][f"{int(horizon)}d"].append(
+                    np.asarray([float(v) for v in dd_vals], dtype=float)
+                )
+            _update_label_distribution_acc(
+                stats=stats,
+                split=str(split),
+                label_values=list(group_y_float),
+                pre_neutral_values=list(pre_neutral_group_y_float),
+            )
             _update_future_return_diag_acc(
                 stats=stats,
                 split=str(split),
@@ -1726,6 +1859,7 @@ def iter_ssot_cross_section_ranker_groups(
             group_y_float: list[float] = []
             group_symbols: list[str] = []
             group_future_returns: dict[int, list[float]] = {int(h): [] for h in _R1_FUTURE_RETURN_HORIZONS}
+            group_future_max_drawdowns: dict[int, list[float]] = {int(h): [] for h in _R1_FUTURE_RETURN_HORIZONS}
 
             # Iterate symbols in this day snapshot (facts-only; no external calls).
             for row in df_day.itertuples(index=False):
@@ -1836,12 +1970,20 @@ def iter_ssot_cross_section_ranker_groups(
                             commission=float(cfg.commission),
                             slippage=float(cfg.slippage),
                         )
+                        future_max_drawdowns = _calc_r1_future_max_drawdowns_from_window(
+                            high_hist=st.high_hist,
+                            low_hist=st.low_hist,
+                            entry_delay_days=int(cfg.entry_delay_days),
+                        )
                         group_rows.append(dict(pending.feats))
                         group_y_float.append(float(y))
                         group_symbols.append(str(sym))
                         for horizon in _R1_FUTURE_RETURN_HORIZONS:
                             group_future_returns[int(horizon)].append(
                                 float(future_returns.get(int(horizon), float("nan")))
+                            )
+                            group_future_max_drawdowns[int(horizon)].append(
+                                float(future_max_drawdowns.get(int(horizon), float("nan")))
                             )
 
                 # --- update rolling state for features (uses info up to today) ---
@@ -2016,6 +2158,7 @@ def iter_ssot_cross_section_ranker_groups(
                 continue
 
             # C1: industry-neutral label (best-effort; facts-only). Apply before relevance encoding.
+            pre_neutral_group_y_float = [float(v) for v in list(group_y_float or []) if math.isfinite(float(v))]
             if bool(getattr(cfg, "industry_neutral_label", False)):
                 try:
                     # labels by symbol for this cross-section group
@@ -2043,6 +2186,12 @@ def iter_ssot_cross_section_ranker_groups(
             y2 = np.asarray([int(x) for x in y_int], dtype=int)
 
             stats["splits"][split] = int(stats["splits"][split]) + 1
+            _update_label_distribution_acc(
+                stats=stats,
+                split=str(split),
+                label_values=list(group_y_float),
+                pre_neutral_values=list(pre_neutral_group_y_float),
+            )
             _update_future_return_diag_acc(
                 stats=stats,
                 split=str(split),
@@ -2059,6 +2208,13 @@ def iter_ssot_cross_section_ranker_groups(
                 "X": X2,
                 "y": y2,
                 "symbols": list(group_symbols),
+                "future_max_drawdowns_by_horizon": {
+                    f"{int(horizon)}d": np.asarray(
+                        [float(v) for v in list(group_future_max_drawdowns.get(int(horizon)) or [])],
+                        dtype=float,
+                    )
+                    for horizon in _R1_FUTURE_RETURN_HORIZONS
+                },
             }
 
     return _iter(), _finalize_future_return_diag_stats(stats)

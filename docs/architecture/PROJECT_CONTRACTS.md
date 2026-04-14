@@ -388,8 +388,20 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
             - 复用只允许命中 `runtime_data/tmp/selector_quality_repair/shared_dataset_build_cache/` 下该批次临时缓存，禁止扩成跨批次全局缓存；
             - 正式读板 / adopt 判断仍只能看 manifest、`stock_selection_quality_frozen_snapshot_path`、repair history，禁止把临时 cache 目录当成正式证据；
             - 人话：可以复用“同一批实验的重复备料”，但不能复用“别批次、别条件”的旧数据，否则会把实验公平性搞坏。
+          - 自 `2026-04-14` 起，selector 共享基线允许进入“标签域公平配对实验”：
+            - 统一入口仍是 `tools/run_stock_selector_quality_repair.py`；
+            - 当前最小预设只允许 `l1_raw_return_all / l2_industry_neutral_off_all / l3_time_decay_half_life_42 / l4_raw_return_plus_no_industry_neutral`；
+            - 这类实验仍必须留痕 `paired_control_run_id / paired_control_role / training_parameter_snapshot.label_spec_overrides_by_trader`；
+            - 自 `2026-04-14 18:00` 起，这类实验的 manifest / repair 报告还必须补充两类老师信号体检字段：
+              - `label_distribution_by_trader`（人话：这轮老师标签长什么样，是否被少数极端样本绑架）；
+              - `market_state_slice_diagnostics_by_trader`（人话：这轮赚钱改善是否只集中在某一种市场状态里）；
+            - 这类实验默认只改“老师信号”（标签族 / 行业中性化 / 时间衰减），不得顺手混入因子删改；
+            - 人话：先单独验证“老师有没有教偏”，不能一边换老师、一边换题目，不然后面分不清到底谁起作用。
           - 自 `2026-04-14` 起，selector 正式读板 / adopt 判断新增统一优先级口径：
             - 第一层硬前提：先看 `20d / 60d topk_avg_return`、`profitability_gate.status`、`profitability_gate.by_horizon[*].mean_cand_minus_eq_ret`；
+            - 自 `2026-04-14 20:30` 起，允许补充 `topk_avg_max_drawdown / topk_worst_max_drawdown` 作为低权重辅助验收：
+              - 只允许做 tie-break / 轻微扣分，不得盖过第一层真钱结果；
+              - 人话：先确认“真能赚钱”，再确认“赚钱过程中别回撤太伤”；
             - 第二层辅助确认：再看 `5d / 10d topk_avg_return` 是否出现明显副作用；
             - 第三层辅助解释：最后才看 `rank_ic / decile_spread`，禁止单独依靠排序指标支持 adopt；
             - `1d / 3d` 只允许作为异常观察窗口（例如刚改完后是否出现极端短期失真），禁止作为正式 adopt 主判断；
