@@ -311,6 +311,115 @@ def _build_reference_classification(
     }
 
 
+def _build_experiment_accounting(
+    *,
+    resolved_label_domain: dict[str, Any],
+    retrain_exclude_feature_groups: list[str] | None,
+    retrain_exclude_features: list[str] | None,
+    merged_feature_scope_spec: dict[str, Any] | None,
+    effective_feature_scope_spec: dict[str, Any] | None,
+) -> dict[str, Any]:
+    label_domain_payload = dict(resolved_label_domain or {})
+    label_experiment_code = str(label_domain_payload.get("experiment_code") or "").strip()
+    label_note = str(label_domain_payload.get("experiment_note") or "").strip()
+    label_overrides = dict(label_domain_payload.get("label_spec_overrides_by_trader") or {})
+    sample_half_life = label_domain_payload.get("sample_time_decay_half_life_days")
+
+    feature_groups = [str(x) for x in list(retrain_exclude_feature_groups or []) if str(x).strip()]
+    feature_names = [str(x) for x in list(retrain_exclude_features or []) if str(x).strip()]
+
+    raw_scope_spec = dict(merged_feature_scope_spec or {})
+    effective_scope = dict(effective_feature_scope_spec or {})
+    raw_by_trader = raw_scope_spec.get("by_trader") if isinstance(raw_scope_spec.get("by_trader"), dict) else {}
+    effective_by_trader = effective_scope.get("by_trader") if isinstance(effective_scope.get("by_trader"), dict) else {}
+
+    raw_scope_delta_traders = sorted(
+        str(trader_type)
+        for trader_type, node in dict(raw_by_trader).items()
+        if isinstance(node, dict) and _scope_node_has_delta(node)
+    )
+    effective_scope_delta_traders = sorted(
+        str(trader_type)
+        for trader_type, node in dict(effective_by_trader).items()
+        if isinstance(node, dict) and _scope_node_has_delta(node)
+    )
+
+    change_items: list[dict[str, Any]] = []
+    if label_experiment_code:
+        change_items.append(
+            {
+                "change_kind": "shared_label_domain_experiment",
+                "change_code": label_experiment_code,
+                "change_note": label_note,
+                "changed_traders": sorted(label_overrides.keys()),
+            }
+        )
+    elif label_overrides or sample_half_life is not None:
+        change_items.append(
+            {
+                "change_kind": "manual_label_domain_adjustment",
+                "change_code": "manual_label_domain_adjustment",
+                "change_note": "手工覆盖 label_family / industry_neutral_label / sample_time_decay_half_life_days",
+                "changed_traders": sorted(label_overrides.keys()),
+            }
+        )
+    if feature_groups or feature_names:
+        change_items.append(
+            {
+                "change_kind": "global_factor_adjustment",
+                "change_code": "global_factor_adjustment",
+                "change_note": "全局排除部分因子组或单因子",
+                "excluded_feature_groups": list(feature_groups),
+                "excluded_features": list(feature_names),
+            }
+        )
+    if effective_scope_delta_traders:
+        change_items.append(
+            {
+                "change_kind": "per_trader_scope_adjustment",
+                "change_code": "per_trader_scope_adjustment",
+                "change_note": "按 trader 区分输入范围",
+                "changed_traders": list(effective_scope_delta_traders),
+                "scope_ids_by_trader": {
+                    str(trader_type): str((effective_by_trader.get(str(trader_type)) or {}).get("scope_id") or "")
+                    for trader_type in effective_scope_delta_traders
+                },
+            }
+        )
+
+    has_label_domain_delta = bool(label_experiment_code or label_overrides or sample_half_life is not None)
+    has_factor_domain_delta = bool(feature_groups or feature_names or effective_scope_delta_traders)
+    if has_label_domain_delta and has_factor_domain_delta:
+        experiment_domain = "mixed_domain"
+        accounting_note = "本轮同时改了老师信号与因子输入，结论只能看方向，不应用来单点归因。"
+    elif has_label_domain_delta:
+        experiment_domain = "label_domain"
+        accounting_note = "本轮主要在改老师信号定义，适合回答标签是否把真钱收益教偏。"
+    elif has_factor_domain_delta:
+        experiment_domain = "factor_domain"
+        accounting_note = "本轮主要在改因子输入，适合回答哪些因子在拖后腿或帮助赚钱。"
+    else:
+        experiment_domain = "baseline_or_replay"
+        accounting_note = "本轮没有显式改老师或因子，更多是基线重放或证据刷新。"
+
+    return {
+        "experiment_domain": experiment_domain,
+        "has_label_domain_delta": bool(has_label_domain_delta),
+        "has_factor_domain_delta": bool(has_factor_domain_delta),
+        "shared_label_domain_experiment": label_experiment_code,
+        "sample_time_decay_half_life_days": int(sample_half_life) if sample_half_life is not None else None,
+        "label_override_traders": sorted(label_overrides.keys()),
+        "feature_delta_summary": {
+            "excluded_feature_groups": list(feature_groups),
+            "excluded_features": list(feature_names),
+            "raw_scope_delta_traders": list(raw_scope_delta_traders),
+            "effective_scope_delta_traders": list(effective_scope_delta_traders),
+        },
+        "change_items": change_items,
+        "accounting_note": accounting_note,
+    }
+
+
 def _build_effective_paired_control_scope_spec(
     *,
     trader_types: list[str],
@@ -558,6 +667,7 @@ def _resolve_paths(runtime_dir: Path) -> dict[str, Path]:
         "promotion_evidence": runtime_dir / "promotion_evidence_last.json",
         "repair_last": runtime_dir / "stock_selector_quality_repair_last.json",
         "repair_history": runtime_dir / "stock_selector_quality_repair_history",
+        "recent_success_index": runtime_dir / "stock_selector_quality_repair_recent_success_last.json",
     }
 
 
@@ -567,6 +677,74 @@ def _resolve_latest_manifest_path(runtime_dir: Path) -> Path | None:
         return None
     candidates = sorted(manifest_dir.glob("*_lgbm_ranker_manifest__*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
     return candidates[0] if candidates else None
+
+
+def _build_recent_success_index_entry(report: dict[str, Any] | None) -> dict[str, Any] | None:
+    payload = report if isinstance(report, dict) else {}
+    retrain_result = payload.get("retrain_result") if isinstance(payload.get("retrain_result"), dict) else {}
+    if not bool(retrain_result.get("success")):
+        return None
+    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+    experiment_accounting = payload.get("experiment_accounting") if isinstance(payload.get("experiment_accounting"), dict) else {}
+    return {
+        "run_id": str(payload.get("run_id") or "").strip(),
+        "generated_at": str(payload.get("generated_at") or "").strip(),
+        "as_of_date": str(inputs.get("as_of_date") or "").strip(),
+        "trader_types": list(inputs.get("trader_types") or []),
+        "experiment_domain": str(experiment_accounting.get("experiment_domain") or "").strip(),
+        "shared_label_domain_experiment": str(experiment_accounting.get("shared_label_domain_experiment") or "").strip(),
+        "excluded_feature_groups": list(((experiment_accounting.get("feature_delta_summary") or {}).get("excluded_feature_groups") or [])),
+        "excluded_features": list(((experiment_accounting.get("feature_delta_summary") or {}).get("excluded_features") or [])),
+        "effective_scope_delta_traders": list(
+            ((experiment_accounting.get("feature_delta_summary") or {}).get("effective_scope_delta_traders") or [])
+        ),
+        "paired_control_run_id": str(retrain_result.get("paired_control_run_id") or inputs.get("retrain_paired_control_run_id") or "").strip(),
+        "paired_control_role": str(retrain_result.get("paired_control_role") or inputs.get("retrain_paired_control_role") or "").strip(),
+        "manifest_path": str(retrain_result.get("manifest_path") or "").strip(),
+        "training_profile_id": str(retrain_result.get("training_profile_id") or "").strip(),
+        "stock_selection_quality_history_path": str(retrain_result.get("stock_selection_quality_history_path") or "").strip(),
+    }
+
+
+def _update_recent_success_index(
+    *,
+    repair_history_dir: Path,
+    output_path: Path,
+    keep_count: int = 3,
+) -> dict[str, Any]:
+    history_rows: list[tuple[str, float, dict[str, Any]]] = []
+    for path in repair_history_dir.glob("*.json"):
+        payload = _safe_read_json(path)
+        if not isinstance(payload, dict):
+            continue
+        generated_at = str(payload.get("generated_at") or "").strip()
+        try:
+            mtime = float(path.stat().st_mtime)
+        except Exception:
+            mtime = 0.0
+        history_rows.append((generated_at, mtime, payload))
+
+    rows: list[dict[str, Any]] = []
+    seen_run_ids: set[str] = set()
+    for _generated_at, _mtime, payload in sorted(history_rows, key=lambda item: (item[0], item[1]), reverse=True):
+        entry = _build_recent_success_index_entry(payload)
+        if not isinstance(entry, dict):
+            continue
+        run_id = str(entry.get("run_id") or "").strip()
+        if run_id and run_id in seen_run_ids:
+            continue
+        if run_id:
+            seen_run_ids.add(run_id)
+        rows.append(entry)
+        if len(rows) >= int(keep_count):
+            break
+    out = {
+        "generated_at": _utc_now_iso(),
+        "keep_count": int(keep_count),
+        "rows": rows,
+    }
+    _safe_write_json(output_path, out)
+    return out
 
 
 def _pick_horizon_payload(trader_payload: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any]]:
@@ -1233,6 +1411,13 @@ def run_stock_selector_quality_repair(
         retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
         retrain_exclude_features=list(retrain_exclude_features or []),
     )
+    experiment_accounting = _build_experiment_accounting(
+        resolved_label_domain=dict(resolved_label_domain or {}),
+        retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
+        retrain_exclude_features=list(retrain_exclude_features or []),
+        merged_feature_scope_spec=dict(merged_feature_scope_spec or {}),
+        effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
+    )
 
     report = {
         "schema_version": SCHEMA_VERSION,
@@ -1269,6 +1454,7 @@ def run_stock_selector_quality_repair(
         },
         "decision": decision,
         "reference_classification": reference_classification,
+        "experiment_accounting": experiment_accounting,
         "paired_control_plan": paired_control_plan,
         "profitability_gate": profitability_gate,
         "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
@@ -1292,6 +1478,13 @@ def run_stock_selector_quality_repair(
             repair_history_dir=paths["repair_history"],
             current_report=report,
             keep_run_count=int(paired_control_history_keep_runs),
+        )
+        _safe_write_json(paths["repair_last"], report)
+        _safe_write_json(paths["repair_history"] / hist_name, report)
+        report["recent_success_index"] = _update_recent_success_index(
+            repair_history_dir=paths["repair_history"],
+            output_path=paths["recent_success_index"],
+            keep_count=3,
         )
         _safe_write_json(paths["repair_last"], report)
         _safe_write_json(paths["repair_history"] / hist_name, report)

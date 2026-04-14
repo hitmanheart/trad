@@ -160,6 +160,11 @@
     - 只有 `stock_selection_quality + promotion_evidence` 双证据一起改善，才允许 adopt。
   - 推荐命令（示例：先做 `stock_behavior_daily_frame` one-out）：
     - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-exclude-feature-groups stock_behavior_daily_frame --note stock_behavior_one_out"`
+  - 固定结果入口（新增，防夜里做多轮后找不到）：
+    - 当前编排结论：`runtime_data/stock_selector_quality_repair_last.json`
+    - 历史逐轮报告：`runtime_data/stock_selector_quality_repair_history/*.json`
+    - 最近 3 次成功 LGBM 对照索引：`runtime_data/stock_selector_quality_repair_recent_success_last.json`
+    - 人话：如果你只想快速看“最近成功的是哪三轮、各改了什么、结果文件在哪”，优先打开这个轻量索引，不用手翻整目录。
 
 ## 0.6 新人固定入口索引（5 分钟版）
 

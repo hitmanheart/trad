@@ -297,6 +297,10 @@ def test_run_stock_selector_quality_repair_passes_per_trader_feature_scope_spec(
     assert out["retrain_result"]["paired_control_run_id"] == "pair_demo_001"
     assert out["retrain_result"]["paired_control_role"] == "stable_only_delta"
     assert out["paired_control_plan"]["target_trader"] == "stable"
+    assert out["experiment_accounting"]["experiment_domain"] == "factor_domain"
+    assert out["experiment_accounting"]["has_label_domain_delta"] is False
+    assert out["experiment_accounting"]["has_factor_domain_delta"] is True
+    assert out["experiment_accounting"]["feature_delta_summary"]["effective_scope_delta_traders"] == ["stable"]
 
 
 def test_run_stock_selector_quality_repair_merges_paired_control_metadata_without_manual_json(tmp_path: Path, monkeypatch) -> None:
@@ -653,5 +657,66 @@ def test_run_stock_selector_quality_repair_applies_shared_label_domain_experimen
     assert out["inputs"]["retrain_paired_control_role"] == "shared_raw_return_no_industry_neutral_delta"
     assert out["reference_classification"]["reference_kind"] == "paired_control_formal_reference"
     assert out["paired_control_plan"]["effective_scope_ids_by_trader"]["stable"] == "shared_scope_all_traders"
+    assert out["experiment_accounting"]["experiment_domain"] == "label_domain"
+    assert out["experiment_accounting"]["shared_label_domain_experiment"] == "l4_raw_return_plus_no_industry_neutral"
+    assert out["experiment_accounting"]["has_label_domain_delta"] is True
+    assert out["experiment_accounting"]["has_factor_domain_delta"] is False
     assert out["retrain_result"]["label_distribution_by_trader"]["stable"]["train"]["p50"] == 0.01
     assert out["retrain_result"]["market_state_slice_diagnostics_by_trader"]["stable"]["val"]["20d"]["by_market_trend_direction"][0]["slice_value"] == "bullish"
+
+
+def test_update_recent_success_index_keeps_latest_three_successful_runs(tmp_path: Path) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    history_dir = tmp_path / "stock_selector_quality_repair_history"
+    output_path = tmp_path / "stock_selector_quality_repair_recent_success_last.json"
+    history_dir.mkdir(parents=True, exist_ok=True)
+
+    def _report(run_no: int, *, success: bool, domain: str) -> dict:
+        return {
+            "run_id": f"selector_quality_repair__demo_{run_no}",
+            "generated_at": f"2026-04-14T0{run_no}:00:00Z",
+            "inputs": {
+                "as_of_date": "2026-04-14",
+                "trader_types": ["stable", "trend"],
+                "retrain_paired_control_run_id": f"pair_demo_{run_no}",
+                "retrain_paired_control_role": "baseline_shared",
+            },
+            "experiment_accounting": {
+                "experiment_domain": domain,
+                "shared_label_domain_experiment": "l2_industry_neutral_off_all" if domain == "label_domain" else "",
+                "feature_delta_summary": {
+                    "excluded_feature_groups": ["stock_behavior_daily_frame"] if domain == "factor_domain" else [],
+                    "excluded_features": [],
+                    "effective_scope_delta_traders": ["stable"] if domain == "factor_domain" else [],
+                },
+            },
+            "retrain_result": {
+                "success": success,
+                "paired_control_run_id": f"pair_demo_{run_no}",
+                "paired_control_role": "baseline_shared",
+                "manifest_path": f"runtime_data/stock_selection_lgbm_ranker/demo_{run_no}.json",
+                "training_profile_id": f"profile_demo_{run_no}",
+                "stock_selection_quality_history_path": f"runtime_data/stock_selection_quality_history/demo_{run_no}.json",
+            },
+        }
+
+    _write_json(history_dir / "2026-04-14__r1.json", _report(1, success=True, domain="factor_domain"))
+    _write_json(history_dir / "2026-04-14__r2.json", _report(2, success=False, domain="label_domain"))
+    _write_json(history_dir / "2026-04-14__r3.json", _report(3, success=True, domain="label_domain"))
+    _write_json(history_dir / "2026-04-14__r4.json", _report(4, success=True, domain="mixed_domain"))
+    _write_json(history_dir / "2026-04-14__r5.json", _report(5, success=True, domain="factor_domain"))
+
+    out = repair_tool._update_recent_success_index(
+        repair_history_dir=history_dir,
+        output_path=output_path,
+        keep_count=3,
+    )
+
+    assert output_path.exists()
+    assert out["keep_count"] == 3
+    assert [row["run_id"] for row in out["rows"]] == [
+        "selector_quality_repair__demo_5",
+        "selector_quality_repair__demo_4",
+        "selector_quality_repair__demo_3",
+    ]

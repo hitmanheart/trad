@@ -753,10 +753,27 @@
   - `[待开始]` 定义“何时暂停高预算、先修选股”的最小门槛，但只作为止损开关，不替代 selector 修复。
   - `[已完成]` 增补选股质量契约 / 摘要测试，防止后续字段回归。
   - `[已完成]` 补“当前弱组/保留组注册表边界”契约测试，防止未来误把弱组修法、候选状态或默认启用关系改乱。
-  - `[待开始]` 补“标签域诊断 vs 因子域诊断”的统一实验账本：
+  - `[已完成]` 补“标签域诊断 vs 因子域诊断”的统一实验账本：
     - 明确记录本轮是在改标签族、行业中性化、时间衰减，还是在改因子输入
     - 禁止把两类变化混在同一轮里，避免再次出现“结果变了，但不知道到底是谁起作用”
-  - `[待开始]` 三轮因子组对照完成后，补一个“最近 3 次成功 LGBM 对照索引”长期机制；该索引只服务因子筛选 / 修复复盘，不替代正式 LGBM 训练产物、不生成第二套正式训练总表。
+    - 当前状态：`stock_selector_quality_repair` 报告已新增 `experiment_accounting`，并已通过 Docker 定向单测。
+  - `[进行中]` 夜间已按正式入口启动 `L2 -> L3 -> L4` 串行长跑（统一走 `scheduler_iofast`）：
+    - 主控脚本：`runtime_data/tmp/selector_quality_repair/overnight_l2_l4_20260414_2100.sh`
+    - 主日志：`runtime_data/tmp/selector_quality_repair/overnight_l2_l4_20260414_2100.master.log`
+    - 子日志：
+      - `runtime_data/tmp/selector_quality_repair/l2_industry_neutral_off_all_20260414_2100.log`
+      - `runtime_data/tmp/selector_quality_repair/l3_time_decay_half_life_42_20260414_2100.log`
+      - `runtime_data/tmp/selector_quality_repair/l4_raw_return_plus_no_industry_neutral_20260414_2100.log`
+    - 配对 run_id：
+      - `pair_20260414_l2_formal_001`
+      - `pair_20260414_l3_formal_001`
+      - `pair_20260414_l4_formal_001`
+    - 结果读取入口：
+      - 过程总表：`runtime_data/stock_selector_quality_repair_last.json`
+      - 历史对照：`runtime_data/stock_selector_quality_repair_history/*.json`
+      - 质量快照：`runtime_data/stock_selection_quality_history/*.json`
+  - `[已完成]` 已补一个“最近 3 次成功 LGBM 对照索引”长期机制；该索引只服务因子筛选 / 修复复盘，不替代正式 LGBM 训练产物、不生成第二套正式训练总表。
+    - 当前状态：`stock_selector_quality_repair_recent_success_last.json` 已由 repair history 自动汇总最近 3 次成功实验；待 `L2-L4` 完成后自然填充最新内容。
   - `[已完成]` 已完成 `per-trader feature_scope_by_trader` 的治理留痕与消费者透传准备；但其正式实验、正式 adopt 与范围扩项统一转入 `P5` 管理，不再在本阶段继续扩项。
 
 ### 阶段 P4：去同质化与多 seed 诊断
