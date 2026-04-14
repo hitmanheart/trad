@@ -85,6 +85,37 @@ def _paired_control_shared_dataset_cache_root(runtime_dir: Path) -> Path:
     return Path(runtime_dir) / "tmp" / "selector_quality_repair" / "shared_dataset_build_cache"
 
 
+def _compact_numeric_array_for_cache(arr: np.ndarray) -> np.ndarray:
+    if not isinstance(arr, np.ndarray):
+        return arr
+    if arr.dtype.kind == "f":
+        return np.asarray(arr, dtype=np.float32)
+    if arr.dtype.kind in {"i", "u"}:
+        try:
+            min_val = int(np.min(arr))
+            max_val = int(np.max(arr))
+        except Exception:
+            return np.asarray(arr, dtype=np.int32)
+        if 0 <= min_val and max_val <= 255:
+            return np.asarray(arr, dtype=np.uint8)
+        if -32768 <= min_val and max_val <= 32767:
+            return np.asarray(arr, dtype=np.int16)
+        return np.asarray(arr, dtype=np.int32)
+    return arr
+
+
+def _compact_cache_value(value: Any) -> Any:
+    if isinstance(value, np.ndarray):
+        return _compact_numeric_array_for_cache(value)
+    if isinstance(value, dict):
+        return {str(k): _compact_cache_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_compact_cache_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_compact_cache_value(item) for item in value)
+    return value
+
+
 def _serialize_shared_dataset_request_signature(req: Any) -> dict[str, Any]:
     cfg_payload = asdict(req.cfg)
     cfg_payload["feature_cols"] = list(cfg_payload.get("feature_cols") or [])
@@ -109,7 +140,7 @@ def _build_shared_dataset_cache_group_payload(requests: list[Any]) -> tuple[str,
         "test_month_end": int(first_cfg.test_month_end),
         "start_yyyymmdd": str(first_cfg.start_yyyymmdd),
         "end_yyyymmdd": str(first_cfg.end_yyyymmdd),
-        "cache_schema_version": "paired_control_shared_dataset_build_v1",
+        "cache_schema_version": "paired_control_shared_dataset_build_v2",
     }
     request_signatures = {
         str(req.trader_type): _stable_payload_hash(_serialize_shared_dataset_request_signature(req))
@@ -198,13 +229,14 @@ def _persist_paired_control_shared_dataset_cache(
     merged_stats_by_trader.update({str(k): v for k, v in dict(stats_by_trader or {}).items()})
     merged_request_signatures.update({str(k): str(v) for k, v in request_signatures.items()})
     payload = {
-        "cache_schema_version": "paired_control_shared_dataset_build_v1",
+        "cache_schema_version": "paired_control_shared_dataset_build_v2",
         "paired_control_run_id": run_id,
         "cache_group_key": cache_key,
         "cache_group_key_payload": key_payload,
         "request_signatures_by_trader": merged_request_signatures,
-        "parts_by_trader": merged_parts_by_trader,
-        "stats_by_trader": merged_stats_by_trader,
+        "parts_by_trader": _compact_cache_value(merged_parts_by_trader),
+        "stats_by_trader": _compact_cache_value(merged_stats_by_trader),
+        "cache_storage_mode": "compact_numeric_arrays",
         "updated_at": datetime.now().isoformat(),
     }
     cache_path.write_bytes(pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL))

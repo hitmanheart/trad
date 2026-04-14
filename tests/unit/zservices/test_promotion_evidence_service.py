@@ -1315,6 +1315,7 @@ def test_promotion_evidence_reads_stock_selection_quality_reference_without_reco
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
     ref = out.get("stock_selection_quality_reference") if isinstance(out.get("stock_selection_quality_reference"), dict) else {}
+    adopt_priority = out.get("stock_selection_adopt_priority") if isinstance(out.get("stock_selection_adopt_priority"), dict) else {}
     ref_inputs = ((out.get("inputs") or {}).get("stock_selection_quality_reference") or {})
     recommendation = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
 
@@ -1323,6 +1324,15 @@ def test_promotion_evidence_reads_stock_selection_quality_reference_without_reco
     assert ((ref.get("weekly_rollup") or {}).get("lane_snapshot_counts") or {}).get("replay_weekly") == 3
     assert ((ref.get("preferred_horizon_by_trader") or {}).get("stable") or {}).get("rank_ic_mean") == pytest.approx(0.11)
     assert ((ref.get("preferred_horizon_by_trader") or {}).get("stable") or {}).get("selected_horizon_key") == "60d"
+    assert adopt_priority.get("policy_version") == "selector_profit_priority_v1"
+    assert adopt_priority.get("hard_profit_horizons") == [20, 60]
+    assert adopt_priority.get("soft_profit_horizons") == [5, 10]
+    assert adopt_priority.get("observation_only_horizons") == [1, 3]
+    assert adopt_priority.get("profitability_gate_status") == "pass"
+    assert "先看 20d/60d" in str(adopt_priority.get("summary_line") or "")
+    stable_priority = (adopt_priority.get("by_trader") or {}).get("stable") or {}
+    assert ((stable_priority.get("hard_profit_windows") or {}).get("60d") or {}).get("topk_avg_return") == pytest.approx(0.08)
+    assert ((stable_priority.get("hard_profit_windows") or {}).get("60d") or {}).get("rank_ic_mean") == pytest.approx(0.11)
     assert ref_inputs.get("status") == "ready"
     assert str(ref_inputs.get("snapshot_path") or "").endswith("runtime_data/stock_selection_quality_last.json")
     assert recommendation.get("decision") == "propose_enforce_governed"

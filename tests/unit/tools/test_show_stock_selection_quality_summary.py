@@ -66,4 +66,8 @@ def test_print_text_summary_surfaces_source_and_missing_horizon_notes(capsys) ->
     assert "source: candidate_history_live_scores" in out
     assert "source_hint: 这份 latest 更贴近线上最近候选排序质量" in out
     assert "horizon_hint: latest 暂缺 10d, 20d, 60d" in out
+    assert "adopt_priority_hard: 先看 20d/60d topk_avg_return" in out
+    assert "adopt_priority_gate: 同时看 profitability_gate / mean_cand_minus_eq_ret" in out
+    assert "adopt_priority_soft: 再看 5d/10d topk_avg_return" in out
+    assert "adopt_priority_sorting: rank_ic / decile_spread 只做辅助解释" in out
     assert "sample_days=3" in out

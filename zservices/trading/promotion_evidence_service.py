@@ -325,6 +325,104 @@ def _build_stock_selection_quality_reference(
     }
 
 
+def _extract_stock_selection_window_summary(
+    *,
+    trader_payload: dict[str, Any],
+    horizon_key: str,
+) -> dict[str, Any]:
+    rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
+    decile_map = (
+        trader_payload.get("decile_spread_by_horizon")
+        if isinstance(trader_payload.get("decile_spread_by_horizon"), dict)
+        else {}
+    )
+    topk_map = (
+        trader_payload.get("topk_quality_by_horizon")
+        if isinstance(trader_payload.get("topk_quality_by_horizon"), dict)
+        else {}
+    )
+    rank_payload = rank_map.get(horizon_key) if isinstance(rank_map.get(horizon_key), dict) else {}
+    decile_payload = decile_map.get(horizon_key) if isinstance(decile_map.get(horizon_key), dict) else {}
+    topk_payload = topk_map.get(horizon_key) if isinstance(topk_map.get(horizon_key), dict) else {}
+    return {
+        "topk_avg_return": float(topk_payload.get("avg_return") or 0.0),
+        "topk_q10_return": float(topk_payload.get("q10_return") or 0.0),
+        "topk_max_loss": float(topk_payload.get("max_loss") or 0.0),
+        "rank_ic_mean": float(rank_payload.get("rank_ic_mean") or 0.0),
+        "decile_spread": float(decile_payload.get("spread") or 0.0),
+        "sample_days": int(rank_payload.get("sample_days") or 0),
+    }
+
+
+def _build_stock_selection_adopt_priority_reference(
+    *,
+    stock_selection_quality_reference: dict[str, Any],
+    profitability_gate: dict[str, Any] | None,
+) -> dict[str, Any]:
+    ref = stock_selection_quality_reference if isinstance(stock_selection_quality_reference, dict) else {}
+    snapshot = ref.get("snapshot") if isinstance(ref.get("snapshot"), dict) else {}
+    snapshot_path = Path(str(snapshot.get("path") or ""))
+    snapshot_obj = _try_read_json_dict(snapshot_path)
+    by_trader = snapshot_obj.get("by_trader") if isinstance(snapshot_obj, dict) and isinstance(snapshot_obj.get("by_trader"), dict) else {}
+
+    per_trader: dict[str, Any] = {}
+    for trader_type, trader_payload in by_trader.items():
+        if not isinstance(trader_payload, dict):
+            continue
+        per_trader[str(trader_type)] = {
+            "hard_profit_windows": {
+                "20d": _extract_stock_selection_window_summary(trader_payload=trader_payload, horizon_key="20d"),
+                "60d": _extract_stock_selection_window_summary(trader_payload=trader_payload, horizon_key="60d"),
+            },
+            "soft_profit_windows": {
+                "5d": _extract_stock_selection_window_summary(trader_payload=trader_payload, horizon_key="5d"),
+                "10d": _extract_stock_selection_window_summary(trader_payload=trader_payload, horizon_key="10d"),
+            },
+            "observation_only_windows": {
+                "1d": _extract_stock_selection_window_summary(trader_payload=trader_payload, horizon_key="1d"),
+                "3d": _extract_stock_selection_window_summary(trader_payload=trader_payload, horizon_key="3d"),
+            },
+        }
+
+    gate = profitability_gate if isinstance(profitability_gate, dict) else {}
+    gate_by_horizon_raw = gate.get("by_horizon") if isinstance(gate.get("by_horizon"), dict) else {}
+    gate_mean_key = (
+        str(((gate.get("config") or {}).get("mean_key") or "")).strip()
+        if isinstance(gate.get("config"), dict)
+        else ""
+    ) or "mean_cand_minus_eq_ret"
+    gate_by_horizon: dict[str, Any] = {}
+    for horizon in (20, 60):
+        payload = gate_by_horizon_raw.get(int(horizon)) if isinstance(gate_by_horizon_raw.get(int(horizon)), dict) else {}
+        weeks = payload.get("weeks") if isinstance(payload.get("weeks"), list) else []
+        valid_weeks = [w for w in weeks if isinstance(w, dict) and w.get(gate_mean_key) is not None]
+        latest = valid_weeks[-1] if valid_weeks else {}
+        gate_by_horizon[f"{int(horizon)}d"] = {
+            "latest_mean_cand_minus_eq_ret": (
+                float(latest.get(gate_mean_key))
+                if isinstance(latest, dict) and latest.get(gate_mean_key) is not None
+                else None
+            ),
+            "used_weeks": int(len(valid_weeks)),
+        }
+
+    return {
+        "policy_version": "selector_profit_priority_v1",
+        "summary_line": (
+            "正式 adopt 先看 20d/60d 赚钱结果与 profitability_gate，"
+            "再看 5d/10d 是否有副作用，最后才看 rank_ic/decile_spread。"
+        ),
+        "hard_profit_horizons": [20, 60],
+        "soft_profit_horizons": [5, 10],
+        "observation_only_horizons": [1, 3],
+        "sorting_diagnostics_only": ["rank_ic_mean", "decile_spread"],
+        "profitability_gate_status": str(gate.get("status") or "unknown"),
+        "profitability_gate_mean_key": str(gate_mean_key),
+        "profitability_gate_by_horizon": gate_by_horizon,
+        "by_trader": per_trader,
+    }
+
+
 def _build_registry_write_gate_summary_line(
     *,
     registry_write_gate: dict[str, Any] | None,
@@ -1882,6 +1980,10 @@ def generate_promotion_evidence_report(
         preferred_horizon=int(preferred_horizon),
         offline_eval_window_end=window_end,
     )
+    stock_selection_adopt_priority = _build_stock_selection_adopt_priority_reference(
+        stock_selection_quality_reference=stock_selection_quality_reference,
+        profitability_gate=profitability_gate,
+    )
 
     out: dict[str, Any] = {
         "run_id": f"promotion_evidence_{run_id or 'last'}",
@@ -1948,6 +2050,7 @@ def generate_promotion_evidence_report(
         "execution_sanity_calibration": execution_sanity_calibration,
         "rl_registry_gate": rl_registry_gate,
         "stock_selection_quality_reference": stock_selection_quality_reference,
+        "stock_selection_adopt_priority": stock_selection_adopt_priority,
         "summary": {
             "avg_gov_minus_cand_ret": avg_gov_minus_cand,
             "avg_gov_minus_cand_fitness": avg_gov_minus_cand_fitness,

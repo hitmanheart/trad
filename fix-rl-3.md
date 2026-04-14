@@ -217,6 +217,12 @@
   - `runtime_data/stock_selection_quality_last.json`
   - `runtime_data/stock_selection_quality_weekly_rollup_last.json`
 
+- 角色身份口径（当前存在分叉风险，需在后续阶段统一）
+  - `docs/howto/rl_role_contracts_and_style_divergence.md`
+  - `zservices/trading/trader_universe_policy.py`
+  - `tools/run_rl_training_from_schedule.py`
+  - 人话：现在“trader 到底想赚哪种钱”还没有真正做到单一事实源，这本身就是后续训练、候选池、handoff 容易脑裂的风险点。
+
 - 研究解释口径
   - `tools/rl_evaluation_p1_facts.py`
   - `runtime_data/rl_attribution_last.json`
@@ -417,7 +423,111 @@
   - 值得借鉴，已吸收到本方案；但已把过度绝对化表述改成了更稳的项目口径。
   - 其中关于 `explorer` 的“纯探索型”理解不应直接吸收，后续实现必须以当前正式角色契约为准。
 
+### 9.5 对 `321.txt` 的逐条核查结论（新增，重要）
+
+- 属实且应吸收的发现
+  - 角色身份来源目前不止一处
+    - 属实。
+    - 当前至少散落在：
+      - `docs/howto/rl_role_contracts_and_style_divergence.md`
+      - `zservices/trading/trader_universe_policy.py`
+      - `tools/run_rl_training_from_schedule.py`
+    - 价值：这不是文档小瑕疵，而是会直接影响“候选池、训练摘要、handoff 到底在说同一个 trader 还是不同 trader”的事实一致性。
+  - `explorer` 训练身份与选股身份存在解释分叉
+    - 属实。
+    - 当前训练侧仍常见 `explorer_discovery_v1`，而候选池 / 选股语义已经偏 `explorer_repair_v1 / structural_repair_v1`。
+    - 价值：必须优先收口，否则后续 reward、LGBM、读板都会围着错身份打转。
+  - `opportunistic / explorer` 当前 `compare_score_weights` 相同
+    - 属实。
+    - 价值：会削弱“风格不同、晋升标准也应有差别”的设计意图，值得纳入修订。
+  - 当前 reward 旋钮虽已区分 trader，但可能量级不足
+    - 基本属实，但应定性为“强假设，待证据验证”，不能直接当结论。
+    - 价值：应先量化各旋钮相对主体 reward 的真实影响占比，再决定是否需要更大跨度的 `reward_candidate` 候选。
+  - `opportunistic` 的 observation 与“事件/催化机会腿”之间存在语义缺口
+    - 基本属实。
+    - 当前 `d1_observation_v9_sector13` 主要仍是价量 + 板块语义；
+    - 价值：后续不能一边不给催化特征，一边又要求它长成成熟事件驱动腿。
+
+- 方向有价值，但不能直接照搬的建议
+  - “reward 是当前首要根因”
+    - 不能直接照搬。
+    - 当前已被正式证据证明的主瓶颈至少还有：
+      - 上游 selector 候选质量偏弱；
+      - 角色身份 SSOT 不统一；
+      - 同质化严重；
+      - 治理与正式证据链不够硬。
+    - 结论：reward 很重要，但不是当前唯一首因。
+  - “直接把 turnover_penalty / risk_pressure 调大一个数量级”
+    - 不能直接照搬到正式 baseline。
+    - 原因：目前只有方向证据，没有正式赚钱证据；
+    - 正确吸收方式：进入 `reward_candidate / shadow` 的大跨度候选梯度实验，不得静默改默认值。
+  - “把 trend 的 risk_pressure cap 直接放到 0.50”
+    - 不能直接照搬。
+    - 原因：当前 formal cap 在契约里写死为 `0.25`；
+    - 正确吸收方式：先作为候选研究项，只有在 reward_candidate 链路证明“止损更果断且正式赚钱没恶化”后，才讨论是否改契约。
+  - “立刻把 T+1 / 涨停 / 滑点 全部建模进 baseline reward / env”
+    - 当前阶段不直接吸收。
+    - 原因：这是高复杂度系统工程，会同时动 reward、env、执行、回测口径；
+    - 正确吸收方式：保留为长期研究方向，不与当前 `fix-rl-3` 主闭环并行硬上，避免脑裂开发。
+
+- 明确不直接采纳的表述
+  - “fix-rl-3 主要是流程修复，几乎没价值”
+    - 不采纳。
+    - 当前方案已经在：
+      - `market_env` 根治
+      - selector 公平配对
+      - 证据冻结
+      - adopt 口径统一
+      - 去同质化验收
+      上建立了主闭环，这些不是表面流程，而是后续真正赚钱所需的基础设施。
+  - “直接重写成分层 reward 大框架”
+    - 不采纳。
+    - 原因：当前证据还不足以支撑一次性大改正式训练主链；应先做候选研究，再决定是否升级。
+
+- 对 `321.txt` 的总体结论
+  - 大方向有价值，尤其是：
+    - 角色身份 SSOT 统一
+    - 同质化门禁硬化
+    - reward 不能只做无效微调
+    - opportunistic 的 observation 缺口需要正视
+  - 但其部分建议写得过重：
+    - 不能把“reward 问题”写成唯一根因；
+    - 不能把高复杂执行约束建模直接塞进当前 phase；
+    - 不能把候选参数数值直接当正式默认值。
+  - 本方案已吸收其中高价值部分，并把高风险部分降级为候选研究项。
+
 ## 10）工作阶段与工作项
+
+### 阶段执行顺序（唯一口径，后续必须按此顺序推进）
+
+- 我们想做什么（目标）
+  - 把 `fix-rl-3` 的工作阶段按真实依赖重排成“从前往后”的唯一执行顺序，避免后续新 AI 或新窗口看到文档后跳着做。
+
+- 为什么要做（贴近炒股赚钱）
+  - 如果先做后置阶段、再回头补前置身份/证据/门禁，最直接后果就是：你以为自己在优化赚钱能力，实际却是在不同口径下反复改同一个系统，最后很难知道真钱为什么赚或为什么亏。
+
+- 做完如何判断有没有用（验收）
+  - 后续任何实施都应先对照下面顺序判断：前一阶段若未收口，后一阶段最多只允许做方案设计，不允许直接做正式实现或正式换版。
+
+- 唯一执行顺序（写死）
+  - `P0`：事实冻结与实施边界收口
+  - `P1`：训练目标与正式赚钱目标对齐
+  - `P2`：上游选股质量修复（快检只做止损）
+  - `P3`：角色身份 SSOT 统一与分工门禁硬化
+  - `P4`：去同质化与多 seed 诊断
+  - `P5`：4 trader 赚钱风格画像与奖惩/observation 候选研究
+  - `P6`：执行约束与治理闭环
+  - `P7`：安全清理
+
+- 阶段依赖（人话版）
+  - `P3` 先于 `P4/P5`
+    - 不先统一角色身份，就无法判断“这轮到底是谁在赚什么钱”。
+  - `P4` 与 `P5` 可局部交错，但必须在 `P3` 之后
+    - 先有身份，再谈分工，再谈奖惩/observation 候选。
+  - `P6` 晚于 `P1~P5`
+    - 先把训练目标、题库、角色、候选研究理顺，再统一执行/治理约束更稳。
+  - `P7` 永远最后
+    - 不允许边探索边删除，避免删掉仍在使用的证据或路径。
 
 ### 阶段 P0：事实冻结与实施边界收口
 
@@ -460,7 +570,28 @@
   - `[已完成]` 已进入 `per-trader` 特征输入设计；目标仍是继续跑明白“哪组对哪些 trader 真有帮助 / 真有伤害”，逐步从统一输入走向 `feature_scope_by_trader`。
   - `[已完成]` 已为 `feature_scope_by_trader` 补版本留痕与消费者透传字段，确保下游明确知道：当前 selector 是给哪个 trader 用、实际吃了哪些因子组 / 因子。
 
-### 阶段 P3：去同质化与多 seed 诊断
+### 阶段 P3：角色身份 SSOT 统一与分工门禁硬化
+
+- 阶段目标
+  - 先把 4 个 trader 的“身份定义、候选池语义、训练摘要语义、handoff 语义”统一到一个事实源上，再把“行为太像就不能当 4 条赚钱腿”写成正式门禁。
+
+- 工作项
+  - `[待开始]` 审计并收口当前角色身份三处来源：
+    - `docs/howto/rl_role_contracts_and_style_divergence.md`
+    - `zservices/trading/trader_universe_policy.py`
+    - `tools/run_rl_training_from_schedule.py`
+    - 目标：角色合同只保留一处正式来源，其余位置只能引用，不得再各写一套。
+  - `[待开始]` 根治 `explorer` 身份不一致：
+    - 训练摘要当前还是 `explorer_discovery_v1`
+    - 候选池 / 选股语义当前已偏 `explorer_repair_v1 / structural_repair_v1`
+    - 目标：明确“训练角色定义”和“选股语义定义”的映射关系，并统一对外解释口径，避免误读“这轮到底在练什么”。
+  - `[待开始]` 为正式读板 / handoff / homogeneity summary 增加统一 `role_contract_version / role_identity / role_source` 留痕，防止后续窗口凭印象重建身份。
+  - `[待开始]` 把“去同质化”从软告警升级为正式研究门禁：
+    - 若 `action_rates_cosine`、`symbols_traded_jaccard` 长期过高，则该轮不得被描述成“新增独立赚钱腿”；
+    - 先做门禁 / 摘要留痕，不急着直接阻断所有训练。
+  - `[待开始]` 审计并拆开 `opportunistic / explorer` 当前相同的 `compare_score_weights`，避免“风格不同、晋升标准却相同”继续削弱分工设计。
+
+### 阶段 P4：去同质化与多 seed 诊断
 
 - 阶段目标
   - 不再让 4 个 trader 在同一条路上浪费 4 倍算力。
@@ -472,7 +603,7 @@
   - `[待开始]` 为 per-trader seed / `ent_coef` / `turnover_penalty_coef` / 候选采样差异化定义最小配置集，但必须遵守当前 `stable/trend/opportunistic/explorer` 角色契约，尤其不得把 `explorer` 调回“纯探索宽撒网”旧语义。
   - `[待开始]` 增补 P1 facts 与 batch summary 的回归测试，锁住 `cross_seed` 与 `stage_fit` 解释口径。
 
-### 阶段 P3.5：4 trader 赚钱风格画像与渐进式奖惩校准
+### 阶段 P5：4 trader 赚钱风格画像与渐进式奖惩校准
 
 - 阶段目标
   - 先把 4 个 trader“各自该赚哪类钱、绝不能靠哪类钱冒险”讲清楚，再小步调整奖惩与训练参数，避免把 4 种风格混成一个模型。
@@ -481,12 +612,28 @@
   - `[待开始]` 固化 4 个 trader 的赚钱风格画像卡：`stable / trend / opportunistic / explorer` 各自补齐“目标赚钱来源 / 禁止赚钱方式 / 典型持股节奏 / 典型失败样式”。
   - `[待开始]` 明确 `explorer` 的正式画像是“修复探索型 / 结构修复型探索”，不是“纯探索型”；后续任何文档、读板、参数设计都不得写回旧语义。
   - `[待开始]` 先脱离项目，整理成熟交易风格的人话画像：稳健质量持有、趋势跟随、机会催化交易、结构修复/反转确认；只吸收能帮助真钱交易的共性，不照搬教科书术语。
-  - `[待开始]` 基于当前统一 reward 主体，整理每个 trader 可小步微调的参数旋钮：`ent_coef`、`turnover_penalty_coef`、`risk_pressure_reward_scale`、`holding_count_penalty_coef`、`invalid_action_penalty` 等，禁止一上来大改 reward 主体。
-  - `[待开始]` 设计按 trader 分开的 `reward_candidate / shadow` 小步实验：先做离线对照与读板，不直接覆盖正式 reward。
+  - `[待开始]` 基于当前统一 reward 主体，先量化每个 trader 现有旋钮相对主体 reward 的实际影响占比：
+    - `ent_coef`
+    - `turnover_penalty_coef`
+    - `risk_pressure_reward_scale`
+    - `holding_count_penalty_coef`
+    - `invalid_action_penalty`
+    - 目标：避免继续做“量级几乎打不到行为上”的无效微调。
+  - `[待开始]` 把 reward 修订拆成两层候选，而不是继续只做极小微调：
+    - 第一层：更大跨度的旋钮梯度实验（例如换手惩罚、风险压力、持仓数惩罚）；
+    - 第二层：结构型 reward 候选（如持仓时长、止损果断、空仓容忍）；
+    - 约束：全部先走 `reward_candidate / shadow`，不直接覆盖 formal baseline。
+  - `[待开始]` 为 `trend` 单列“止损果断性”候选验收：
+    - 现状证据：`stop_loss_de_risk_rate` 偏低；
+    - 目标：先在研究口径下验证是否能显著高于当前水平，再决定是否需要更强 reward / 风险响应候选。
+  - `[待开始]` 为 `opportunistic` 单列 observation 适配审计：
+    - 当前 `d1_observation_v9_sector13` 主要是价量 + 板块语义；
+    - 先确认它在不引入催化/事件特征时，究竟应该被定义为“受控进攻型价格/量能机会腿”，还是后续必须新增 `observation_candidate` 才配得上更强的机会型定位。
+  - `[待开始]` 设计按 trader 分开的 `reward_candidate / shadow` 分层实验：先做离线对照与读板，不直接覆盖正式 reward。
   - `[待开始]` 让风格画像和上游选股修复联动：后续 `feature_scope_by_trader` 必须回答“哪些股票/因子适合哪个 trader 去赚”，而不是只做统一题库。
   - `[待开始]` 为风格画像与奖惩校准补最小回归测试 / 报告字段，锁住“角色身份、关键参数快照、实验状态、结果对照”。
 
-### 阶段 P4：执行约束与治理闭环
+### 阶段 P6：执行约束与治理闭环
 
 - 阶段目标
   - 让“训练能做出来的动作”和“正式能落地成交的动作”更接近，并保证计划输入新鲜、治理结果完整。
@@ -1020,6 +1167,46 @@
     - 后面只要继续跑 `Run A / Run B1 / Run B2` 这类正式配对实验，就会高频重复这一步。
     - 因此“同批配对实验复用 shared dataset build”仍是明确待办，不是可有可无的小优化。
 
+- 公平配对第二轮正式结果（`Run A=baseline_shared` vs `Run B2=trend_only_delta`）
+  - 我们想做什么（目标）
+    - 用同一批正式配对口径，单独回答“只改 `trend` 的候选 scope，是否真的让 `trend` 更会赚钱”。
+  - 为什么要做（贴近炒股赚钱）
+    - 只有把 `stable / opportunistic / explorer` 全部锁死，才能知道这次 `trend` 的因子删改，到底是在帮趋势型 trader 赚钱，还是只是让排序指标看起来更好看。
+  - 做完如何判断有没有用（验收）
+    - 继续先看 `20d/60d top10 avg_return`，再看 `decile_spread / rank_ic_mean`；只要真钱结果没有形成明确改善，就不能正式 adopt。
+  - 本轮正式证据
+    - `Run A` manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260414_103531.json`
+    - `Run B2` manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260414_125745.json`
+    - `Run A` quality：`runtime_data/stock_selection_quality_history/2026-04-13_stock_selection_quality__selector_quality_repair__moe_train_20260414_103531.json`
+    - `Run B2` quality：`runtime_data/stock_selection_quality_history/2026-04-13_stock_selection_quality__selector_quality_repair__moe_train_20260414_125745.json`
+  - 本轮 scope
+    - `Run B2` 当前只对 `trend` 排除 `crash_tail_ratio_20d`；
+    - scope 文件：`runtime_data/tmp/selector_quality_repair/per_trader_scope_trend_minus_crash_tail_20260414.json`
+    - 人话：这轮不是“趋势型全改一大堆”，而是只反证一条最小趋势候选分支。
+  - 业务结论（先说人话）
+    - 这轮 `Run B2` 也不能 adopt。
+    - 原因不是完全没有任何局部改善，而是：`60d` 虽有一点回升，但中短周期没有同步改善，且 `60d top10 avg_return` 仍然为负。
+    - 这轮最大价值是“正式反证”：说明 `trend` 这条 `minus_crash_tail` 分支当前不值得继续升级为正式版本。
+  - `trend` 关键结果
+    - `5d top10 avg_return`：`-0.0080 -> -0.0107`，变差。
+    - `10d top10 avg_return`：`-0.0162 -> -0.0199`，变差。
+    - `20d top10 avg_return`：`-0.0539 -> -0.0540`，几乎无改善，略差。
+    - `60d top10 avg_return`：`-0.1102 -> -0.1004`，有小幅改善，但仍明显为负。
+    - `60d rank_ic / spread` 虽有改善，但没有把 `trend` 的真钱结果稳定拉正，因此不能把这类改善当成 adopt 理由。
+  - 其他 trader 结果
+    - `stable / opportunistic / explorer` 与 `Run A` 基本一致，说明这轮公平配对控制有效，没有再次出现“名义只改 trend，实际上别的 trader 也被带偏”的问题。
+  - 正式判断
+    - 这轮同样应标记为：`paired_control_formal_reference`
+    - 但业务结论必须写清：`formal_reference != 可以 adopt`；这轮是“正式反证”，不是“正式晋级”。
+  - 对后续实验设计的直接启发
+    - 不要继续把 `trend_minus_crash_tail_v1` 当成当前正式升级候选。
+    - `trend` 线当前更该优先保留 `amplitude_mean_20d / limit_up_like_freq_60d` 这类已被反证为“删了更差”的趋势帮助因子。
+    - 后续 `trend` 修法应更多朝“保留趋势帮助因子、避免用排序端好看替代真钱改善”这条线推进。
+  - 对 shared build 加速的直接启发
+    - 这轮虽已把第一版 shared build cache 真正写出来，但首轮体感仍更慢；
+    - 当前根因不是“加速无效”，而是第一版 cache 过重：当前目录 `runtime_data/tmp/selector_quality_repair/shared_dataset_build_cache/pair_20260414_formal_scope_stable_v1__ac1f76e4` 体量约 `2.69GB`；
+    - 后续不做复杂迁移，直接删除这份旧重型 cache，再做第二版轻量化实现更省心。
+
 - 公平配对实验统一入口与读结果说明（固定说明）
   - 我们想做什么（目标）
     - 让后续任何人都能用同一个入口跑正式公平配对实验，并知道正式结果该去哪里看。
@@ -1133,8 +1320,16 @@
   - `[进行中]` 按正式数据开跑第一组公平配对实验：
     - `[已完成]` `Run A=全共享正式对照`
     - `[已完成]` `Run B1=只改 stable`
-    - `[待开始]` `Run B2=只改 trend`
-  - `[待开始]` 更新质量读板 / adopt 判断说明：默认先看 `20d/60d topk avg_return + profitability_gate + mean_cand_minus_eq_ret`，再看 `rank_ic / spread`。
+    - `[已完成]` `Run B2=只改 trend`
+  - `[已完成]` 更新质量读板 / adopt 判断说明：默认先看 `20d/60d topk avg_return + profitability_gate + mean_cand_minus_eq_ret`，再看 `rank_ic / spread`。
+    - 明确窗口优先级：
+      - 第一层硬前提：`20d / 60d`
+      - 第二层辅助观察：`5d / 10d`
+      - 第三层异常观察：`1d / 3d` 只用于发现极端短期失真，不进入正式 adopt 主判断
+    - 明确排序指标定位：
+      - `rank_ic / decile_spread` 只做辅助解释
+      - 禁止出现“长窗口真钱未改善，但仅因排序更好看就 adopt”的判断
+    - 人话：先确认“这些股票拿一段时间真能赚钱”，再看“模型是否也更会排序”。
   - `[进行中]` 已补公平配对历史数量控制的最小安全版本：
     - 默认只保留最近 `12` 组公平配对 `run_id` 的 repair history；
     - 超出上限且不再被保留 report 引用的独占冻结快照会自动清理；
@@ -1143,9 +1338,22 @@
     - 已在 `lgbm_training_runtime` 落最小实现：同一 `paired_control_run_id` 下自动尝试命中 `runtime_data/tmp/selector_quality_repair/shared_dataset_build_cache/`
     - 范围只限同一批 `Run A / Run B / Run B2...` 的共享数据准备复用，不扩成跨批次全局缓存；
     - 旧 run_id 被保留上限清理时，会同步清理对应 shared build 临时 cache 目录，避免堆积。
+    - `[已确认]` 第一版实现方向对，但首轮 cache 过重：本批次已写出约 `2.69GB` 的旧重型 cache；第二版轻量化不做迁移脚本，直接删除旧重型 cache 后再实现更省心。
   - `[已完成]` 固化“实验入口 + 去哪里读正式结果”的固定说明
     - 统一入口继续使用 `tools/run_stock_selector_quality_repair.py`
     - 正式结果继续优先读取 `manifest + stock_selection_quality_history + repair history`，不把临时 cache 目录当成正式证据。
+  - `[已完成]` shared build 第二版轻量化
+    - 目标：保留“同批复用”方向，但去掉首轮 `2.69GB` 级重型 cache 的副作用；
+    - 约束：不写复杂迁移脚本，不保留旧重型 cache；确认不用后直接删除。
+    - 已执行：旧重型 cache 目录 `runtime_data/tmp/selector_quality_repair/shared_dataset_build_cache/pair_20260414_formal_scope_stable_v1__ac1f76e4` 已直接删除，避免继续占盘。
+    - 已实现：`lgbm_training_runtime` 在 cache 写盘前自动做数值压缩：
+      - 浮点数组统一降为 `float32`
+      - 小整数标签优先压成 `uint8 / int16 / int32`
+      - cache schema 升级为 `paired_control_shared_dataset_build_v2`
+      - cache storage mode 留痕为 `compact_numeric_arrays`
+    - 已验证：Docker 定向测试
+      - `docker compose exec -T scheduler_iofast sh -lc "pytest tests/unit/zservices/training/test_lgbm_fix_lgbm_2_runtime.py tests/unit/tools/test_run_stock_selector_quality_repair.py -q"`
+      - 结果：`15 passed`
 
   - 必须补的测试
   - `[已完成]` manifest 契约测试
@@ -1155,12 +1363,17 @@
     - 校验新 selector adopt 后可读到 `feature_scope_by_trader`
   - `[已完成]` 计划元数据契约测试
     - 校验 `plan_metadata.stock_selection` 正确透传 `feature_scope_by_trader`
-  - `[待开始]` 质量读板回归
+  - `[已完成]` 质量读板回归
     - 校验后续对比不会只展示排序指标，必须同时展示 `20d/60d topk avg_return`
+    - 校验读板会明确输出：`20d/60d` 是正式 adopt 硬前提，`5d/10d` 是辅助观察，`1d/3d` 只是异常观察
+    - 校验 `rank_ic / spread` 只作为辅助解释，不会在输出顺序上盖过赚钱指标
   - `[待开始]` 冻结证据回归
     - 校验 manifest / repair 总表优先记录该轮冻结质量快照路径，而不是只指向 `stock_selection_quality_last.json`
   - `[已完成]` 公平配对回归
     - 校验 `Run A / Run B` 中，非目标 trader 的 `effective_feature_cols` 与训练主参数完全一致
+  - `[已完成]` shared build 轻量化回归
+    - 校验 `paired_control_shared_dataset_build_v2` 写盘后，数组 dtype 已按预期压缩；
+    - 校验压缩后的 cache pickle 体积小于同内容的未压缩版本，防止后续无意退回重型 cache。
 
 - 停止条件
   - 当以下 4 件事同时满足后，本阶段才可收口：
@@ -1249,6 +1462,9 @@
     - 当前 `style_fit` 仍是启发式；
     - 当前 `stock_behavior` 因子本身还在修；
     - 现在直接切正式，会让本轮 selector 修复实验失去同口径比较基础。
+  - 当前处理：
+    - 不立项、不排期、无对应正式工作项；
+    - 仅保留为边界提醒，除非未来另开专项方案并补独立证据链。
 
 - 验收标准
   - 我们想做什么（目标）
@@ -1368,6 +1584,10 @@
   - 当前 4 个 trader 虽然已有部分差异化参数，但从同质化结果看，差异仍不足以让它们形成清晰分工。
   - 当前更需要的是“先把角色定义说清楚”，而不是直接把 reward 公式完全推倒重写。
   - 细化版第一轮重跑已经证明：只去掉一批弱因子，不会自动把 trader 风格拉开；风格画像、上游题库、奖惩校准必须一起看。
+  - 结合 `321.txt` 复核后新增确认：
+    - 角色身份当前并未真正单源，至少分散在角色文档、候选池策略、训练摘要三处；
+    - `opportunistic / explorer` 当前 `compare_score_weights` 一样，这会削弱“风格不同、晋升标准也不同”的设计意图；
+    - `opportunistic` 如果继续被要求长成成熟事件驱动腿，会与当前 observation 事实脱节；这条线必须先做 observation 适配审计。
 
 - 4 个 trader 的赚钱风格画像（人话版）
   - `stable`
@@ -1400,30 +1620,53 @@
 - 结合项目，奖惩与参数怎么小步调整（推荐方案）
   - 第一层：先保留统一 reward 主体
     - 继续以 `log_return_net_fee`（费后净收益）为主体，不先推倒重建。
-  - 第二层：先调旋钮，不先大改公式
-    - `stable`：优先更高的换手惩罚、更强的风险压力约束、更低探索强度；
-    - `trend`：保持中等探索，重点保护“趋势仍在时别过早卖掉”；
-    - `opportunistic`：适度提高出手门槛，对“高换手但没赚到钱”加重惩罚；
-    - `explorer`：不是简单拉高 `ent_coef`，而是让“修复确认后出手、失败修复少碰”更有奖励差。
-  - 第三层：只在候选实验里加 trader 专属奖惩
+  - 第二层：先做“旋钮影响占比审计”，再决定是否要更大跨度候选
+    - 先量化 `turnover_penalty / risk_pressure / holding_count_penalty / invalid_action_penalty` 相对主体 reward 的影响占比；
+    - 若证据显示当前旋钮量级几乎打不到行为上，就不能再继续只做无效微调。
+  - 第三层：只在候选实验里加 trader 专属奖惩，而且允许比“最小微调”更大的候选跨度
+    - `stable`：优先更高的换手惩罚、更强的低回撤约束、更低探索强度；
+    - `trend`：重点验证“止损更果断、趋势未坏别过早卖”的候选设计；
+    - `opportunistic`：重点验证“少出手、提高出手质量、允许空仓等待”的候选设计，但先承认 observation 还不具备成熟事件驱动语义；
+    - `explorer`：重点验证“修复确认后出手、失败修复少碰”，不能简单靠加探索强度伪装成风格差异。
+  - 第四层：只在候选实验里加 trader 专属奖惩
     - 先放到 `reward_candidate / shadow experiment`；
     - 先看离线回放与正式读板；
     - 只有读板证据改善，才考虑进入正式默认。
-  - 第四层：和上游题库一起联动
+  - 第五层：和上游题库一起联动
     - 若某 trader 应该吃的股票本来就没进候选池，只改 reward 不够；
     - 所以后续必须与 `feature_scope_by_trader` 联动，回答“这个 trader 该看哪些票、哪些因子”。
 
+- 结合 `321.txt` 后新增的 3 条硬约束
+  - 先统一角色身份，再继续调 reward
+    - 否则会出现“训练摘要说一种风格、候选池却按另一种风格喂票”的脑裂。
+  - 先把 `opportunistic` 的 observation 能力边界说清，再决定它是否值得继续按“机会催化腿”强化
+    - 否则容易把 price/volume trader 误包装成成熟事件驱动腿。
+  - 先用 `reward_candidate / shadow` 做更大跨度研究，不把 321 给出的参数值直接当正式默认值
+    - 否则很容易把一份外部建议，误变成新的默认训练口径。
+
 - 不推荐方案（备选但更复杂）
   - 直接为 4 个 trader 各做一整套完全独立的 reward 主体和训练框架。
-  - 不推荐原因：当前证据还不足以支撑一次性拆成 4 套完整体系，容易把系统复杂度先做爆，再把验证难度拉高。
+  - 不推荐原因：
+    - 当前证据还不足以支撑一次性拆成 4 套完整体系；
+    - 当前主瓶颈仍包括角色身份不统一、selector 候选质量偏弱、同质化严重；
+    - 现在直接拆 4 套大框架，会把验证复杂度和脑裂风险一起拉高。
+  - 当前处理：
+    - 不进入本期工作项；
+    - 不保留任何“先做半套独立 reward 框架”的隐藏待办；
+    - 只保留少量高价值前置项：
+      - 角色身份 SSOT 统一
+      - reward 候选梯度实验
+      - observation 适配审计
+    - 人话：当前先做“把一套系统练明白”，不做“同时养四套大系统”。
 
 - 停止条件
   - 当以下 3 件事同时成立后，本阶段可收口：
     - 4 个 trader 的风格画像卡已写入正式文档并经过项目口径校对；
     - 至少完成 1 轮按 trader 分开的 `reward_candidate / shadow` 对照；
     - 结果能在 `offline_eval / promotion_evidence / homogeneity` 上看到方向正确的改善，而不是只在训练曲线里好看。
+    - `role_contract_version / role_identity` 已在候选池、训练摘要、handoff 中统一，不再出现同一 trader 多套身份并存。
 
-### 阶段 P5：安全清理
+### 阶段 P7：安全清理
 
 - 阶段目标
   - 在不影响正式链路的前提下，清掉真正废弃的脚本 / 文档 / 旁路逻辑，避免仓库继续变脏。

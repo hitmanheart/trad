@@ -786,4 +786,34 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
     assert delta_res["shared_dataset_build_reuse"]["miss_group_count"] == 1
     hit = delta_res["shared_dataset_build_reuse"]["group_hits"][0]
     assert hit["requested_traders"] == ["trend"]
-    assert Path(str(hit["cache_path"])).exists()
+    cache_path = Path(str(hit["cache_path"]))
+    assert cache_path.exists()
+    cache_payload = pickle.loads(cache_path.read_bytes())
+    assert cache_payload["cache_schema_version"] == "paired_control_shared_dataset_build_v2"
+    assert cache_payload["cache_storage_mode"] == "compact_numeric_arrays"
+    trend_train = cache_payload["parts_by_trader"]["trend"]["parts_X"]["train"][0]
+    trend_labels = cache_payload["parts_by_trader"]["trend"]["parts_y"]["train"][0]
+    assert isinstance(trend_train, np.ndarray)
+    assert trend_train.dtype == np.float32
+    assert isinstance(trend_labels, np.ndarray)
+    assert trend_labels.dtype in (np.uint8, np.int16, np.int32)
+
+    def _expand_cache_value(value):  # noqa: ANN001, ANN202
+        if isinstance(value, np.ndarray):
+            if value.dtype.kind == "f":
+                return np.asarray(value, dtype=np.float64)
+            if value.dtype.kind in {"i", "u"}:
+                return np.asarray(value, dtype=np.int64)
+            return value
+        if isinstance(value, dict):
+            return {k: _expand_cache_value(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [_expand_cache_value(item) for item in value]
+        if isinstance(value, tuple):
+            return tuple(_expand_cache_value(item) for item in value)
+        return value
+
+    expanded_payload = _expand_cache_value(cache_payload)
+    compact_payload_size = cache_path.stat().st_size
+    expanded_payload_size = len(pickle.dumps(expanded_payload, protocol=pickle.HIGHEST_PROTOCOL))
+    assert compact_payload_size < expanded_payload_size

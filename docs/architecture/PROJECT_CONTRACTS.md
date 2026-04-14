@@ -388,6 +388,12 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
             - 复用只允许命中 `runtime_data/tmp/selector_quality_repair/shared_dataset_build_cache/` 下该批次临时缓存，禁止扩成跨批次全局缓存；
             - 正式读板 / adopt 判断仍只能看 manifest、`stock_selection_quality_frozen_snapshot_path`、repair history，禁止把临时 cache 目录当成正式证据；
             - 人话：可以复用“同一批实验的重复备料”，但不能复用“别批次、别条件”的旧数据，否则会把实验公平性搞坏。
+          - 自 `2026-04-14` 起，selector 正式读板 / adopt 判断新增统一优先级口径：
+            - 第一层硬前提：先看 `20d / 60d topk_avg_return`、`profitability_gate.status`、`profitability_gate.by_horizon[*].mean_cand_minus_eq_ret`；
+            - 第二层辅助确认：再看 `5d / 10d topk_avg_return` 是否出现明显副作用；
+            - 第三层辅助解释：最后才看 `rank_ic / decile_spread`，禁止单独依靠排序指标支持 adopt；
+            - `1d / 3d` 只允许作为异常观察窗口（例如刚改完后是否出现极端短期失真），禁止作为正式 adopt 主判断；
+            - 人话：先确认“拿一段时间真能赚钱”，再看“排序统计是不是也配合变好”，不能反过来。
           - 人话：以后看到一份计划，不只要知道“用了哪版选股模型”，还要知道“这个 trader 实际吃的是哪组因子”，否则很容易把 4 个 trader 的赚钱风格又混回一锅。
         - `plan_metadata.rl_runtime`：至少记录本次计划实际依赖到的 RL 主线指纹；最小建议字段为 `registry_updated_at / incumbents_by_trader / observation_schema_version`。若当前路径拿不到，必须显式写 `unknown`，禁止留空让下游误判。
         - 人话：以后看到一份计划文件，就要能直接回答“这份计划吃的是哪版大盘环境、哪版选股模型、哪版 RL 主线”。

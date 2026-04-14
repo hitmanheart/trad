@@ -69,6 +69,16 @@ def _build_source_note(payload: dict[str, Any], available_horizons: list[str]) -
     return notes
 
 
+def _build_adopt_priority_notes() -> list[str]:
+    return [
+        "adopt_priority_hard: 先看 20d/60d topk_avg_return（人话：拿一段时间后是否真的更赚钱）",
+        "adopt_priority_gate: 同时看 profitability_gate / mean_cand_minus_eq_ret（人话：候选池整体是否持续跑赢等权瞎买）",
+        "adopt_priority_soft: 再看 5d/10d topk_avg_return（人话：观察短中期有没有明显副作用）",
+        "adopt_priority_observe_only: 1d/3d 只看异常，不作为正式 adopt 主判断",
+        "adopt_priority_sorting: rank_ic / decile_spread 只做辅助解释，不能单独支持 adopt",
+    ]
+
+
 def _print_text_summary(payload: dict[str, Any], *, trader_filter: str | None = None) -> None:
     by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
     traders = [str(trader_filter)] if trader_filter and str(trader_filter) in by_trader else list(by_trader.keys())
@@ -91,6 +101,8 @@ def _print_text_summary(payload: dict[str, Any], *, trader_filter: str | None = 
     print(f"label_family_version: {str(payload.get('label_family_version') or '')}")
     print(f"training_profile_id: {str(payload.get('training_profile_id') or '')}")
     for line in _build_source_note(payload, available_horizons):
+        print(line)
+    for line in _build_adopt_priority_notes():
         print(line)
 
     if not traders:
