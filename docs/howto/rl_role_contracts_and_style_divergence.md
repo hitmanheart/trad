@@ -7,6 +7,7 @@
 - 当前正式定位唯一入口（SSOT，人话：4 个 trader 现在到底各自负责赚什么钱，只认这一份）
   - `docs/howto/rl_role_contracts_and_style_divergence.md`
   - 任何 README 摘要、训练报告、handoff、UI 读板都只能引用本文件，不得再各写一套 trader 身份说明。
+  - 正式留痕字段 `role_source` 固定写为 `docs/howto/rl_role_contracts_and_style_divergence.md`；训练侧 / 候选池侧代码里保留的 preset 只算实现壳，不再自称“来源”。
   - 补充边界：4 个 trader 类里若仍存在 `generate_signals(...)` 兼容壳，其规则参数只允许使用类内固定 preset，不再接受外部运行时调参；这些 preset 只服务历史兼容、局部诊断、最小回放闭环，不代表正式赚钱主链。
   - 与 `fix-jiaqiang-1.md` 的关系：
     - 本文档负责“当前 RL 四个 trader 各自该怎么分工”
@@ -118,6 +119,113 @@
   - `opportunistic = controlled_offensive_v2`
   - 人话：它不是“随便追高的激进型”，也不是“极低频等一年几次神级机会”；它是“优先做前排高赔率弹性机会，但逆风必须更快收手”的受控进攻型。
 
+## 7.1）4 个 trader 的赚钱风格画像卡（正式 SSOT）
+
+- 我们想做什么（目标）
+  - 把 `stable / trend / opportunistic / explorer` 各自“该赚什么钱、最怕怎么亏钱、典型持股节奏是什么”写成固定风格卡，供训练元数据、读板、handoff 共用。
+
+- 为什么要做（贴近炒股赚钱）
+  - 如果只有一句很短的 `role_identity`，后面做 reward 候选、feature_scope、读板解释时，很容易又把同一个 trader 说成两三种风格，最后训练目标飘掉。
+
+- 做完如何判断有没有用（验收）
+  - 至少同时看：
+    - 文档里能直接找到 4 张风格卡；
+    - run manifest 的 `metadata.role_profit_style_card` 能读到同一套内容；
+    - batch summary / handoff 能直接展示风格卡摘要。
+
+- 先脱离项目的人话共性画像（给新 AI / 新同学的底层参考，不直接代替项目正式风格卡）
+  - 稳健质量持有
+    - 更像“少犯大错、少吃大亏、用时间换稳一点的收益”。
+    - 真正怕的不是少赚一点，而是为了追短期热闹去承担本不该承受的大回撤。
+  - 趋势跟随
+    - 更像“趋势出来后跟着赚一段，不抢第一个点，也不死扛最后一棒”。
+    - 真正怕的是：趋势还没坏就卖飞，或者趋势已经坏了却不肯认错。
+  - 机会催化交易
+    - 更像“不是天天出手，而是等赔率和确定性都更像样时，再把进攻力度打上去”。
+    - 真正怕的是：为了刷存在感到处试、把活跃当机会、把回撤放大却没换来更高收益。
+  - 结构修复 / 反转确认
+    - 更像“不是抄最早的底，而是等错杀或破坏后的修复证据开始成立，再参与那一段修复钱”。
+    - 真正怕的是：把修复交易做成盲目抄底，或者明明不是修复机会却硬套成反转。
+
+- `stable`
+  - 想赚什么钱：质量更稳、回撤更小、拿几天也不容易崩的中短周期稳健钱。
+  - 禁止赚钱方式：靠高频乱切、追短噪声、拿大回撤换一点表面收益。
+  - 典型持股节奏：慢一点出手，拿住更稳的票，确认坏掉再收。
+  - 典型失败样式：票质变坏还硬扛、为了“看起来有动作”频繁换手。
+  - 风格卡摘要：赚稳健质量持有的钱｜禁高频乱切和大回撤硬扛｜节奏=慢出手耐心拿
+
+- `trend`
+  - 想赚什么钱：趋势已经形成并继续延续的一段顺势钱。
+  - 禁止赚钱方式：逆趋势抢反弹、趋势还没坏就过早下车。
+  - 典型持股节奏：趋势确认后继续拿，趋势失效就更快降风险。
+  - 典型失败样式：假突破追高、盈利单拿不住、该止损时不够果断。
+  - 风格卡摘要：赚趋势延续的钱｜禁逆势抢反弹和过早卖飞｜节奏=顺势拿住失效快撤
+
+- `opportunistic`
+  - 想赚什么钱：高赔率、高确定性窗口里的弹性机会钱。
+  - 禁止赚钱方式：为了刷存在感到处轻仓乱试、收益没更好却把回撤放大。
+  - 典型持股节奏：宁可少出手，也尽量挑更像样的前排机会；顺风敢拿，逆风更快收手。
+  - 典型失败样式：后排回填过多、止损区继续加风险、把“活跃”误当“有效进攻”。
+  - 风格卡摘要：赚高赔率机会窗口的钱｜禁后排乱试和失控回撤｜节奏=少出手看准再打
+
+- `explorer`
+  - 想赚什么钱：错杀修复、结构修复、反转确认逐步成立的钱。
+  - 禁止赚钱方式：回到超宽池乱探索、复制 trend 去追已经走远的票。
+  - 典型持股节奏：先等修复信号更清楚，再逐步参与；修复失败就尽快放弃。
+  - 典型失败样式：把“修复探索”做成“盲目抄底”、在假修复里反复试错。
+  - 风格卡摘要：赚结构修复确认的钱｜禁宽撒网乱试和追远端趋势｜节奏=等修复确认再做
+
+## 7.1.1）`feature_scope_by_trader` 风格适配留痕（正式实验纪律）
+
+- 我们想做什么（目标）
+  - 让后续每次按 trader 改输入因子时，都能同时写清楚“为什么这组因子更适合这个 trader 去赚钱”。
+
+- 为什么要做（贴近炒股赚钱）
+  - 只写 `scope_id` 或“删了哪些因子”还不够；如果没有风格适配解释，后面很容易只知道“结果变了”，却不知道这是在帮 trader 更会赚钱，还是只是碰巧排序变了。
+
+- 做完如何判断有没有用（验收）
+  - 至少同时看：
+    - scope JSON 里每个目标 trader 是否写了：
+      - `fit_reason`
+      - `expected_money_improvement`
+      - `risk_guardrail`
+    - retrain manifest 的 `feature_scope_details_by_trader.<trader>` 是否保留同一组字段；
+    - repair 报告的 `experiment_accounting.feature_scope_hypothesis_by_trader` 是否能直接读到同一组解释。
+
+- 字段人话解释
+  - `fit_reason`：为什么这组因子 / 题目更像这个 trader 应该赚的钱。
+  - `expected_money_improvement`：这次最希望改善哪类真钱结果，例如 `20d/60d top10 avg_return`、`mean_cand_minus_eq_ret`。
+  - `risk_guardrail`：最怕什么副作用，例如“别把 explorer 带成追涨腿”“别让 opportunistic 再变成后排乱试”。
+
+## 7.4）分角色标签实验预算口径（研究编排固定说明）
+
+- 我们想做什么（目标）
+  - 把 `RLabel / Mix` 这类长跑实验的大致耗时固定下来，方便夜里排程，不再靠临时猜。
+
+- 为什么要做（贴近炒股赚钱）
+  - 如果连大概多久跑完都没有固定口径，就容易把多轮实验堆在一起，最后既影响夜间训练窗口，也容易让正式推进节奏变乱。
+
+- 做完如何判断有没有用（验收）
+  - 至少能明确回答：
+    - 核心 4 组要多久；
+    - 补充 `Mix` 组要多久；
+    - 这些只是实验预算，不是正式 SLA（服务时限）承诺。
+
+- 当前固定口径（`scheduler_iofast`，2026-04-15 起）
+  - 核心 4 组：
+    - `RLabel-S`
+    - `RLabel-T`
+    - `RLabel-O`
+    - `RLabel-E`
+  - 补充 2 组：
+    - `Mix-ST`
+    - `Mix-All`
+  - 耗时预估：
+    - 单组通常约 `40~60` 分钟；
+    - 若同批配对共享 build 命中较好，可压到 `35~50` 分钟；
+    - 只跑核心 4 组：预计 `3~4.5` 小时；
+    - 核心 4 组 + 补充 2 组：预计 `4.5~6.5` 小时。
+
 - 当前事实（2026-03-28 复核）
   - 最近 formal / lite 读板里，`opportunistic` 的行为更像：
     - `均衡出手｜均衡持有｜轻仓试探｜止损降风险中性｜顺风敢加风险`
@@ -149,6 +257,56 @@
   - 不宣称已经是“极低频稀缺大机会型”
   - 不宣称已经具备成熟的分批加仓/止盈体系
   - 不宣称可以靠单一止损逻辑解决所有回撤问题
+
+## 7.2）Observation 适配审计（正式读板口径）
+
+- 我们想做什么（目标）
+  - 给每个 trader 固化一条 `observation_fit_audit`（输入适配审计，人话：当前训练输入到底够不够支撑这个 trader 的定位），避免后续把 reward 问题、执行问题、输入缺口混为一谈。
+
+- 为什么要做（贴近炒股赚钱）
+  - 如果当前输入根本不支持某种赚钱方式，却还把 trader 写成那个定位，RL 会长期学不会；反过来，如果输入其实够用，却一直怪 observation，也会浪费大量训练窗口。
+
+- 做完如何判断有没有用（验收）
+  - 至少同时看：
+    - manifest 的 `metadata.role_observation_fit_audit`
+    - `python tools/show_rl_training_batch_summary.py` 里的 `research.<trader> obs_fit=...`
+    - `python tools/write_rl_training_handoff.py` 里的“Observation 适配审计”表
+
+- 当前正式结论
+  - `stable`
+    - 当前输入已覆盖稳健质量持有腿的主要维度，短板更可能在 reward/执行约束，不在 observation。
+  - `trend`
+    - 当前输入已基本覆盖趋势延续腿；近期应优先看止损去风险是否果断，而不是先换 observation。
+  - `opportunistic`
+    - 当前输入更适合“受控进攻型价格/量能机会腿”，仍缺成熟催化/事件语义。
+    - 人话：现在可以做“看准再打”的价格/量能机会，但不能夸大成已经会做成熟事件驱动机会。
+  - `explorer`
+    - 当前输入可支撑“结构修复确认腿”，但若要做更强的“基本面错杀修复腿”，后续仍需新增 observation 候选。
+
+## 7.3）Reward Candidate Pack（正式读板口径）
+
+- 我们想做什么（目标）
+  - 把 reward 候选实验也写成正式身份证，明确“这轮到底想试什么、主要动哪些旋钮、验收先看什么”。
+
+- 为什么要做（贴近炒股赚钱）
+  - 如果只写一个 `reward_candidate`，后面很容易不知道这轮是要修止损、修乱出手，还是修假修复试错，最后实验结论无法沉淀。
+
+- 做完如何判断有没有用（验收）
+  - 至少同时看：
+    - manifest 的 `metadata.reward_candidate_pack_summary`
+    - batch summary 的 `research.<trader> reward_pack=...`
+    - handoff 的“Reward 候选包”表
+
+- 当前最小预设
+  - `trend_stop_loss_decisive_v1`
+    - 目标：让趋势腿止损更果断
+    - 先看：`stop_loss_de_risk_rate ↑ / stop_loss_adding_risk_rate ↓ / 20d/60d 费后真钱不恶化`
+  - `opportunistic_controlled_offense_v1`
+    - 目标：让机会腿减少后排乱试、顺风敢拿、逆风快收
+    - 先看：`stop_loss_adding_risk_rate ↓ / trade_win_rate_mean 不恶化 / 20d/60d 费后真钱改善`
+  - `explorer_repair_risk_control_v1`
+    - 目标：让修复探索腿更快放弃假修复
+    - 先看：`stop_loss_adding_risk_rate ↓ / 假修复试错成本下降 / 20d/60d 费后真钱改善`
 
 - 候选池推荐边界
   - 允许继续偏好高波动和高流动性
@@ -243,21 +401,29 @@
     - `metadata.role_contract_version`
     - `metadata.role_identity`
     - `metadata.role_source`
+    - `metadata.role_profit_style_card`
+    - `metadata.role_profit_style_summary_line`
     - `metadata.research_divergence_gate`
+    - `metadata.training_schedule_profile`
   - 批次同质化 facts-only：
     - `summary.divergence_alert_level`
     - `summary.divergence_alert_reasons`
     - `summary.research_gate_status`
     - `summary.can_claim_independent_alpha_leg`
     - `summary.compare_score_weight_audit`
+    - `summary.training_schedule_profile_audit`
 
 - 字段人话解释
   - `role_contract_version`：这轮训练到底按哪一版角色定义在练
   - `role_identity`：这个 trader 当前被要求赚哪类钱
-  - `role_source`：这份角色定义到底引用自哪里，防止有人又各写一套
+  - `role_source`：这份角色定义到底引用自哪里，防止有人又各写一套；当前正式值固定为 `docs/howto/rl_role_contracts_and_style_divergence.md`
+  - `role_profit_style_card`：这个 trader 想赚什么钱、最怕怎么亏钱、典型持股节奏是什么
+  - `role_profit_style_summary_line`：风格卡的人话摘要，供读板 / handoff 直接展示
+  - `training_schedule_profile`：这个 trader 当前实际吃到的训练排班关键参数快照（人话：换手惩罚、探索强度、repeat 设置这些有没有真的区分开）
   - `divergence_alert_level`：这一批 4 个 trader 到底是分工清楚，还是又越来越像
   - `research_divergence_gate`：这轮能不能宣称“新增了独立赚钱腿”；`restricted_independent_alpha_claim` 的人话就是“这批 trader 太像，不能拿来宣称已经多出一条新赚钱路”
   - `compare_score_weight_audit`：4 个 trader 当前晋升权重是否真的不同，只做审计留痕，不直接改训练结果
+  - `training_schedule_profile_audit`：4 个 trader 当前训练排班关键参数到底哪些相同、哪些不同；只做事实留痕，防止把“已有差异”误读成“完全同配置”
 
 - 调用方 / 被调用方对齐
   - 候选池与训练运行时只负责落盘事实，不在本阶段直接改生产交易语义

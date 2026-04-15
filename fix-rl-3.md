@@ -702,19 +702,19 @@
   - 先把 4 个 trader 的“身份定义、候选池语义、训练摘要语义、handoff 语义”统一到一个事实源上，再把“行为太像就不能当 4 条赚钱腿”写成正式门禁。
 
 - 工作项
-  - `[进行中]` 审计并收口当前角色身份三处来源：
+  - `[已完成]` 审计并收口当前角色身份三处来源：
     - `docs/howto/rl_role_contracts_and_style_divergence.md`
     - `zservices/trading/trader_universe_policy.py`
     - `tools/run_rl_training_from_schedule.py`
     - 目标：角色合同只保留一处正式来源，其余位置只能引用，不得再各写一套。
-    - 当前状态：已发现训练侧与候选池侧分别写成 `explorer_discovery_v1 / explorer_repair_v1`，本轮先完成训练侧收口与对外摘要统一；“唯一正式来源”仍需后续继续收口。
+    - 当前状态（2026-04-15，北京时间）：`docs/howto/rl_role_contracts_and_style_divergence.md` 已写死为唯一正式来源；训练侧 `metadata.role_source` 已固定回指该文档，读板 / handoff / homogeneity summary 不再把代码内部常量写成来源；候选池侧保留语义映射实现壳，但正式对外口径只引用文档，不再新增第二份角色说明。
   - `[已完成]` 根治 `explorer` 身份不一致：
     - 原先训练摘要曾写 `explorer_discovery_v1`
     - 候选池 / 选股语义当前为 `explorer_repair_v1 / structural_repair_v1`
     - 目标：明确“训练角色定义”和“选股语义定义”的映射关系，并统一对外解释口径，避免误读“这轮到底在练什么”。
     - 当前状态：训练侧角色合同已统一为 `explorer_repair_v1`，并同步修正 `ai_role_registry / trader_explorer / rl_role_contracts_and_style_divergence.md` 的对外解释口径。
   - `[已完成]` 为正式读板 / handoff / homogeneity summary 增加统一 `role_contract_version / role_identity / role_source` 留痕，防止后续窗口凭印象重建身份。
-    - 当前状态：`run_rl_training_from_schedule / write_rl_training_handoff / show_rl_training_batch_summary` 已统一带出 `role_source`，并已通过 Docker 定向测试。
+    - 当前状态：`run_rl_training_from_schedule / write_rl_training_handoff / show_rl_training_batch_summary` 已统一带出 `role_source=docs/howto/rl_role_contracts_and_style_divergence.md`，并已通过 Docker 定向测试。
   - `[已完成]` 把“去同质化”从软告警升级为正式研究门禁：
     - 若 `action_rates_cosine`、`symbols_traded_jaccard` 长期过高，则该轮不得被描述成“新增独立赚钱腿”；
     - 先做门禁 / 摘要留痕，不急着直接阻断所有训练。
@@ -731,7 +731,10 @@
   - 先把选股主链修到“候选池至少不是系统性拖后腿”，再决定值不值得开高预算训练。
 
 - 工作项
-  - `[进行中]` 训练前增加最近 `4` 周 / `12` 周选股质量快检读板，用作“是否继续烧 RL”的止损判断，不当作根治方案本身。
+  - `[已完成]` 训练前增加最近 `4` 周 / `12` 周选股质量快检读板，用作“是否继续烧 RL”的止损判断，不当作根治方案本身。
+    - 当前状态（2026-04-15，北京时间）：`tools/run_rl_training_from_schedule.py` 已新增 `stock_selection_quality_quickcheck`，统一读取 `runtime_data/stock_selection_quality_weekly_rollup_last.json`，按 trader 汇总最近 `4w / 12w` 的 `20d / 60d avg_topk_avg_return`，并把结果写入 `training_preflight.summary`。
+    - 当前行为：周训 / 高预算共用同一份 selector 快检事实，不再各自拼第二套判断；若 `real_weekly` 缺样本，才退回 `replay_weekly` 做提示。
+    - 正式验收（2026-04-15，北京时间）：已在 `scheduler_iofast` 容器内通过 `tests/unit/test_run_rl_training_from_schedule.py`，确认 preflight 输出可直接读到 `selector_quality_quickcheck_status / recommended_action / summary_line`。
   - `[已完成]` 固化“先 live 候选质量、再 training_manifest 组级解释、最后 selector 重训/adopt”的修复顺序，禁止只加门禁不修选股。
   - `[已完成]` 已完成“标签域 / 中性化 / 时间衰减”公平配对诊断线的执行编排与最小实现：
     - `Run L1`：保持 `LGBMRanker` 不变，仅切到 `raw_return_v1`
@@ -763,7 +766,11 @@
   - `[已完成]` 确认本轮细化版第一轮无 ETA；当前进入结果分析而非继续等待。
   - `[已完成]` 确认本轮启用 `repair_soft_drop` 后，`amplitude_mean_20d / limit_up_like_freq_60d / crash_tail_ratio_20d` 因覆盖率为 `0.0` 被软剔除，避免修复实验被训练前门禁误伤。
   - `[已完成]` 对照第一轮旧版 `114711` 与细化版 `141729`：4 个 trader 的关键质量指标几乎不变，说明这 5 个弱因子此前对当前训练结果几乎没有形成有效增量，下一步应继续把“真正拖后腿的弱组/弱因子”拆得更细，而不是宣称已经修好。
-  - `[待开始]` 定义“何时暂停高预算、先修选股”的最小门槛，但只作为止损开关，不替代 selector 修复。
+  - `[已完成]` 定义“何时暂停高预算、先修选股”的最小门槛，但只作为止损开关，不替代 selector 修复。
+    - 当前状态（2026-04-15，北京时间）：`tools/run_rl_high_budget_training.py` 已新增高预算 selector 止损开关；当 selector 快检给出 `stop_training_recommended=true` 时，默认返回 `blocked(reason=selector_quality_pause_recommended)`，提示先修 selector 再烧高预算。
+    - 当前最小门槛：若最近 `4/12` 周里，至少 `2` 个 trader 的 `20d` 持续为负，且可用 `60d` 也持续为负，则建议暂停高预算；这是止损开关，不代表 selector 根因已修好。
+    - 人工放行方式：明确加 `--allow-selector-quality-risk`，只建议用于诊断性对照，不建议当日常默认参数。
+    - 正式验收（2026-04-15，北京时间）：已在 `scheduler_iofast` 容器内通过 `tests/unit/test_run_rl_high_budget_training.py`，确认高预算在 selector 明显持续偏弱时会按正式阻断口径返回清晰原因。
   - `[已完成]` 增补选股质量契约 / 摘要测试，防止后续字段回归。
   - `[已完成]` 补“当前弱组/保留组注册表边界”契约测试，防止未来误把弱组修法、候选状态或默认启用关系改乱。
   - `[已完成]` 补“标签域诊断 vs 因子域诊断”的统一实验账本：
@@ -807,11 +814,61 @@
   - 不再让 4 个 trader 在同一条路上浪费 4 倍算力。
 
 - 工作项
-  - `[待开始]` 先审计当前 `training_schedule` 已有的 per-trader 差异，禁止把“已有差异化”误判成“完全同配置”后重置覆盖。
-  - `[待开始]` 设计小预算多 seed 筛选流程。
-  - `[待开始]` 明确 `new_pool` 正式评估 + `same_pool` 诊断控制变量的组合方式。
-  - `[待开始]` 为 per-trader seed / `ent_coef` / `turnover_penalty_coef` / 候选采样差异化定义最小配置集，但必须遵守当前 `stable/trend/opportunistic/explorer` 角色契约，尤其不得把 `explorer` 调回“纯探索宽撒网”旧语义。
-  - `[待开始]` 增补 P1 facts 与 batch summary 的回归测试，锁住 `cross_seed` 与 `stage_fit` 解释口径。
+  - `[已完成]` 先审计当前 `training_schedule` 已有的 per-trader 差异，禁止把“已有差异化”误判成“完全同配置”后重置覆盖。
+    - 当前状态（2026-04-15，北京时间）：`tools/run_rl_training_from_schedule.py` 已新增 `training_schedule_profile_audit`，把 `ent_coef / turnover_penalty_coef / holding_count_penalty_coef / risk_pressure_reward_scale / formal_repeat_runs / formal_repeat_selection_mode / repeat_seed_stride / fine_selection_priority_ratio` 的 trader 级差异统一写入 `rl_training_homogeneity` 摘要，并同步回写各 run manifest 的 `metadata.training_schedule_profile`。
+    - 正式验收（2026-04-15，北京时间）：已在 `scheduler_iofast` 容器内通过 `tests/unit/test_run_rl_training_from_schedule.py`，确认同质化读板能直接看出“哪些配置已区分、哪些仍共享”，避免后续误判。
+  - `[已完成]` 已完成“小预算多 seed 筛选”最小工作流外壳，仍复用正式训练主链，不新增第二套训练链。
+    - 当前状态（2026-04-15，北京时间）：`tools/run_rl_high_budget_training.py` 已新增 `screening_*` 外壳参数：
+      - `screening_formal_repeat_runs`
+      - `screening_stage1_timesteps`
+      - `screening_stage2_timesteps`
+      - `screening_eval_episodes`
+    - 当前落地方式：
+      - 高预算入口可先调用一次低预算 `formal repeat` 筛选；
+      - 底层仍走 `run_rl_training_from_schedule.py` 的 repeat 核心；
+      - 筛选完成后，按 `fee_first_v1` 口径（先看 `profitability_after_fee`，再看 `profitability_mean`，最后才看 `compare_score / max_drawdown`）为每个 trader 选出最值得继续烧高预算的起点；
+      - 选中的 artifact / manifest 会直接回注到高预算 `pass1` 的 continue source，不再要求人工手工抄 run_id。
+    - 正式验收（2026-04-15，北京时间）：
+      - 已在 `scheduler_iofast` 容器内通过：
+        - `tests/unit/test_run_rl_high_budget_training.py`
+        - `tests/unit/test_run_rl_training_from_schedule.py`
+        - `tests/unit/test_rl_evaluation_p1_facts.py`
+      - 本轮定向集合累计 `66 passed`。
+  - `[已完成]` 已明确 `new_pool` 正式评估 + `same_pool` 诊断控制变量的最小组合方式，并落到高预算外壳。
+    - 当前状态（2026-04-15，北京时间）：`tools/run_rl_high_budget_training.py` 已新增 `--paired-same-pool-diagnostic`：
+      - 正式主结果仍只看 `new_pool`
+      - 若显式开启该开关，则主结果完成后再补一轮 `paired same_pool` 诊断
+      - 诊断 run 会把主结果 `run_id` 同时写入：
+        - `reuse-selection-from-run-id`
+        - `compare-baseline-run-id`
+      - 并在诊断 schedule 中强制：
+        - `diagnostic_only=true`
+        - `diagnostic_kind=same_pool_paired_control`
+        - `registry_write_enabled=false`
+    - 当前读板纪律：
+      - `formal_result_is_official=true`
+      - `same_pool_result_is_diagnostic_only=true`
+      - 人话：`same_pool` 只回答“这次改善里有多少可能是股票池抖动”，不能拿来宣称正式赚钱进步
+    - 正式验收（2026-04-15，北京时间）：
+      - 已在 `scheduler_iofast` 容器内通过：
+        - `tests/unit/test_run_rl_high_budget_training.py`
+        - `tests/unit/test_run_rl_training_from_schedule.py`
+        - `tests/unit/test_rl_evaluation_p1_facts.py`
+      - 本轮定向集合累计 `68 passed`。
+  - `[已完成]` 已为 per-trader seed / `ent_coef` / `turnover_penalty_coef` / 候选采样差异化定义最小配置集，并补到高预算 howto 与正式报告摘要；继续守住当前 `stable/trend/opportunistic/explorer` 角色契约，尤其不得把 `explorer` 调回“纯探索宽撒网”旧语义。
+    - 当前状态（2026-04-15，北京时间）：
+      - `docs/howto/rl_high_budget_training.md` 已写死当前最小配置口径：
+        - `seed_policy=shared_batch_seed_v1`
+        - `profile_fields=ent_coef / turnover_penalty_coef / holding_count_penalty_coef / risk_pressure_reward_scale / formal_repeat_runs / formal_repeat_selection_mode / repeat_seed_stride / fine_selection_priority_ratio`
+        - `candidate_sampling_fields=formal_repeat_selection_mode / repeat_seed_stride / fine_selection_priority_ratio`
+      - `tools/run_rl_high_budget_training.py` 会在正式高预算报告里集中给出：
+        - `training_schedule_profile_audit`
+        - `per_trader_min_profile`
+        - `traders.<trader>.training_schedule_profile`
+      - 人话：这一步先把“4 个 trader 现在到底哪些训练关键开关已经分开、哪些还在共享”说清楚；不在这一步就把高预算外壳扩成 4 套独立训练器。
+  - `[已完成]` 增补 P1 facts 与 batch summary 的回归测试，锁住 `cross_seed` 与 `stage_fit` 解释口径。
+    - 当前状态（2026-04-15，北京时间）：`tests/unit/test_rl_evaluation_p1_facts.py` 已锁住 `summary_line` 中的 `cross_seed / stage_fit` 输出；`tests/unit/test_run_rl_high_budget_training.py` 已补 `tools/show_rl_training_batch_summary.py` 的 `evalp1.*` 展示口径回归，并补 `tools/write_rl_training_handoff.py` 的 `stage_fit` 交接表格回归。
+    - 正式验收（2026-04-15，北京时间）：已在 `scheduler_iofast` 容器内按定向口径通过 `tests/unit/test_rl_evaluation_p1_facts.py` 与 `tests/unit/test_run_rl_high_budget_training.py`，相关集合累计 `29 passed`；其中 batch summary / handoff / `market_stage_fit` 聚焦子集 `3 passed`，`tests/unit/test_run_rl_high_budget_training.py` 全量 `24 passed`。
 
 ### 阶段 P5：4 trader 赚钱风格画像与渐进式奖惩校准
 
@@ -819,10 +876,34 @@
   - 先把 4 个 trader“各自该赚哪类钱、绝不能靠哪类钱冒险”讲清楚，再小步调整奖惩与训练参数，避免把 4 种风格混成一个模型。
 
 - 工作项
-  - `[待开始]` 基于 `P2` 统一后的角色身份，正式推进 `per-trader feature_scope_by_trader` 实验与 adopt 判断：
+  - `[进行中]` 基于 `P2` 统一后的角色身份，正式推进 `per-trader feature_scope_by_trader` 实验与 adopt 判断：
     - 先用 `P3` 已完成的共享基线修复结果做输入；
     - 再回答“哪组股票 / 哪组因子适合哪个 trader 去赚”；
     - 禁止在身份未统一前继续扩 `per-trader` 正式实验。
+    - 当前状态（2026-04-15，北京时间）：
+      - `run_stock_selector_quality_repair` 已支持 4 条 factor-domain 正式配对角色：
+        - `stable_only_delta`
+        - `trend_only_delta`
+        - `opportunistic_only_delta`
+        - `explorer_only_delta`
+      - `feature_scope` 外壳 JSON 现在除 `scope_id / excluded_features / excluded_feature_groups` 外，还允许写：
+        - `fit_reason`
+        - `expected_money_improvement`
+        - `risk_guardrail`
+      - 上述 3 个字段会同时落到：
+        - repair 报告：`experiment_accounting.feature_scope_hypothesis_by_trader`
+        - selector manifest：`feature_scope_details_by_trader.<trader>`
+      - 人话：后续不只知道“这次删了哪颗因子”，还知道“为什么这更像该 trader 的赚钱题、希望改善什么真钱结果、最怕什么副作用”。
+    - 当前最小正式运行矩阵（已固定，待逐组开跑）：
+      - `Run FScope-S`：`baseline_shared` vs `stable_only_delta`
+      - `Run FScope-T`：`baseline_shared` vs `trend_only_delta`
+      - `Run FScope-O`：`baseline_shared` vs `opportunistic_only_delta`
+      - `Run FScope-E`：`baseline_shared` vs `explorer_only_delta`
+    - 当前 adopt 判断纪律（继续守住）：
+      - 先看 `20d/60d top10 avg_return`
+      - 再看 `profitability_gate / mean_cand_minus_eq_ret`
+      - 回撤只做低权重 tie-break
+      - `rank_ic / spread` 只做解释
   - `[已完成]` 按 `L1~L4` 结论转入“分角色标签”最小实验编排，禁止继续 4 个 trader 共改一套共享标签：
     - `Run RLabel-S`：只给 `stable` 切 `raw_return_v1_h12 + industry_neutral_label=False`，其余 trader 保持当前角色标签
     - `Run RLabel-T`：只给 `trend` 切 `raw_return_v1_h10 + industry_neutral_label=False`，其余 trader 保持当前角色标签
@@ -865,39 +946,146 @@
           - “共享标签修法”机会已经很低；
           - “按 trader 混合最优标签片段”仍有中低机会；
           - 但因为 `trend / explorer` 两条腿在各自最佳测试里仍没跑出稳定正的 `20d/60d top10 avg_return`，所以这条路暂时还谈不上高把握能赢等权
-  - `[待开始]` 在 4 组核心分角色标签实验后，再决定是否进入 2 组补充混合实验：
+  - `[已完成]` 在 4 组核心分角色标签实验后，已完成是否进入补充混合实验的阶段判断：
     - `Run Mix-ST`：`stable + trend` 同时采用各自方向性标签，`opportunistic + explorer` 保持角色标签
     - `Run Mix-All`：4 trader 全部按“各自角色标签”组一次正式混合对照，只在前 4 组已有正证据时才立项
     - 约束：若 `RLabel-S / RLabel-T` 都没有形成 `20d/60d` 真钱改善，则不进入 `Mix` 组
-  - `[待开始]` 固化“分角色标签实验的验收顺序”，避免只看排序好看：
+    - 当前状态（2026-04-15，北京时间）：`Mix-1` 已先完成“最小利用已知正片段”的验证；结论是当前暂不进入 `Mix-ST / Mix-All` 正式扩项，必须先修 `trend / explorer`，否则只会继续被后两条腿拖后腿。
+  - `[已完成]` 已先按“最小利用已知正片段”的原则执行 `Mix-1`（2026-04-15 北京时间）：
+    - 配置：
+      - `stable = RLabel-S`
+      - `opportunistic = RLabel-O`
+      - `trend / explorer = 当前正式角色标签`
+    - 外壳文件：
+      - `runtime_data/tmp/selector_quality_repair/mix1_label_overrides_20260415.json`
+      - `runtime_data/tmp/selector_quality_repair/run_mix1_20260415_1238.sh`
+    - 配对 run_id：
+      - `pair_20260415_mix1_formal_001`
+    - 结果文件：
+      - `runtime_data/stock_selector_quality_repair_history/2026-04-14__selector_quality_repair__20260415T044226Z.json`
+      - `runtime_data/stock_selection_quality_history/2026-04-14_stock_selection_quality__selector_quality_repair__moe_train_20260415_124227.json`
+    - 正式结论：
+      - `Mix-1` 仍未通过正式 adopt；`profitability_gate` 继续为 `fail`
+      - 但它证明了“已知正片段可被安全拼回同一组合”：`stable` 保住了 `RLabel-S` 的正结果，`opportunistic` 也保住了 `RLabel-O` 的改善
+      - `Mix-1` 相比 `L4`：
+        - `stable` 持平
+        - `opportunistic` 明显改善
+        - `trend / explorer` 明显变差
+      - 人话：这说明当前组合没过线，不是因为 `stable / opportunistic` 这两条腿不该用，而是因为 `trend / explorer` 这两条腿还没修好，拖累了整体
+      - 当前最小业务判断：
+        - “先把已知正片段利用起来”这条路是对的；
+        - 但只靠 `stable + opportunistic` 还不足以让整体赢等权；
+        - 后续若继续做混合实验，重点不该再验证 `stable / opportunistic` 是否有用，而应集中回答“`trend / explorer` 到底该怎么修，才能不再拖组合后腿”
+  - `[已完成]` 已固化“分角色标签实验的验收顺序”，避免只看排序好看：
     - 第一层：`20d/60d top10 avg_return` 是否改善
     - 第二层：`profitability_gate` 是否从 `fail` 走向可通过
     - 第三层：`avg_max_drawdown / worst_max_drawdown` 只做低权重 tie-break
     - 第四层：`rank_ic_mean / decile_spread` 只做辅助解释
-  - `[待开始]` 固化 4 个 trader 的赚钱风格画像卡：`stable / trend / opportunistic / explorer` 各自补齐“目标赚钱来源 / 禁止赚钱方式 / 典型持股节奏 / 典型失败样式”。
-  - `[待开始]` 明确 `explorer` 的正式画像是“修复探索型 / 结构修复型探索”，不是“纯探索型”；后续任何文档、读板、参数设计都不得写回旧语义。
-  - `[待开始]` 先脱离项目，整理成熟交易风格的人话画像：稳健质量持有、趋势跟随、机会催化交易、结构修复/反转确认；只吸收能帮助真钱交易的共性，不照搬教科书术语。
-  - `[待开始]` 基于当前统一 reward 主体，先量化每个 trader 现有旋钮相对主体 reward 的实际影响占比：
+    - 当前状态（2026-04-15，北京时间）：
+      - `tools/run_stock_selector_quality_repair.py` 已新增 `acceptance_protocol / acceptance_summary`
+      - 正式口径写死为：先看真钱层，再看 `profitability_gate`，回撤只做低权重并列裁决，排序指标只做解释
+      - 人话：以后 selector 报告里不会再出现“排序好看但真钱仍输给等权，却还被误判为可 adopt”的读法
+  - `[已完成]` 已固化 4 个 trader 的赚钱风格画像卡：`stable / trend / opportunistic / explorer` 各自补齐“目标赚钱来源 / 禁止赚钱方式 / 典型持股节奏 / 典型失败样式”。
+    - 当前状态（2026-04-15，北京时间）：
+      - `docs/howto/rl_role_contracts_and_style_divergence.md` 已新增正式 SSOT 章节“4 个 trader 的赚钱风格画像卡”；
+      - `tools/run_rl_training_from_schedule.py` 已把同一套画像卡写入训练元数据：
+        - `role_profit_style_card`
+        - `role_profit_style_summary_line`
+      - `tools/show_rl_training_batch_summary.py` 与 `tools/write_rl_training_handoff.py` 已能直接展示风格卡摘要，避免后续 reward / feature_scope / handoff 又各写一套“这个 trader 该赚什么钱”的口径。
+  - `[已完成]` 明确 `explorer` 的正式画像是“修复探索型 / 结构修复型探索”，不是“纯探索型”；后续任何文档、读板、参数设计都不得写回旧语义。
+    - 当前状态（2026-04-15，北京时间）：已复核 `README.md / PROJECT_CONTRACTS.md / rl_role_contracts_and_style_divergence.md / run_rl_training_from_schedule.py / trader_universe_policy.py / trader_explorer.py / ai_role_registry.py`；正式定义均已收口到 `explorer_repair_v1` 与“修复探索型 / 结构修复型探索”口径。
+    - 复核结论：仓库里剩余“纯探索型 / 宽撒网”表述，只保留在 `fix-rl-3.md` 的历史问题说明与反例提醒，不再存在正式契约冲突。
+  - `[已完成]` 先脱离项目，整理成熟交易风格的人话画像：稳健质量持有、趋势跟随、机会催化交易、结构修复/反转确认；只吸收能帮助真钱交易的共性，不照搬教科书术语。
+    - 当前状态（2026-04-15，北京时间）：`docs/howto/rl_role_contracts_and_style_divergence.md` 已补“先脱离项目的人话共性画像”；后续所有 reward / feature_scope / handoff 只允许在这个共性参考之上，再映射回项目里的正式四角色，不再凭窗口记忆随意解释 trader 风格。
+  - `[已完成]` 基于当前统一 reward 主体，已先落地每个 trader 的 `reward_knob_influence_audit`（近似影响占比审计）：
     - `ent_coef`
     - `turnover_penalty_coef`
     - `risk_pressure_reward_scale`
     - `holding_count_penalty_coef`
     - `invalid_action_penalty`
+    - 当前状态（2026-04-15，北京时间）：
+      - `zservices/training/rl_training_runtime.py` 已把现有事实统一收口到 `metadata.reward_knob_influence_audit`
+      - 审计锚点统一使用 `profitability_mean` 的绝对值做近似对照，直接回答“这些旋钮大概打到了多大力度”
+      - `tools/show_rl_training_batch_summary.py` 与 `tools/write_rl_training_handoff.py` 已能直接读出同一条审计摘要，避免后续再长第二套 reward 看板
+    - 当前边界（必须守住）：
+      - 这是“近似影响占比审计”，不是逐步精确 reward 分解
+      - `turnover / invalid_action` 基于现有 proxy 统计
+      - `holding_count / risk_pressure` 当前只做到 episode 末端近似与行为激活强度，不得误写成逐步精确占比
     - 目标：避免继续做“量级几乎打不到行为上”的无效微调。
+  - `[待开始]` 若后续确实需要“逐步精确 reward 分解”，必须另开专题并先证明：
+    - 现有 `reward_knob_influence_audit` 已不足以支持 reward_candidate 决策；
+    - 且新增统计链不会把训练主链进一步复杂化或拖慢。
   - `[待开始]` 把 reward 修订拆成两层候选，而不是继续只做极小微调：
     - 第一层：更大跨度的旋钮梯度实验（例如换手惩罚、风险压力、持仓数惩罚）；
     - 第二层：结构型 reward 候选（如持仓时长、止损果断、空仓容忍）；
     - 约束：全部先走 `reward_candidate / shadow`，不直接覆盖 formal baseline。
-  - `[待开始]` 为 `trend` 单列“止损果断性”候选验收：
+  - `[已完成]` 已对最近一轮正式高预算 batch（`batch_id=5ec49d910ec7`，`as_of_date=2026-04-10`）做 4-trader reward 旋钮盘点：
+    - 取数方式：
+      - 由于该批 manifest 早于 `reward_knob_influence_audit` 正式落地时间，原始读板里显示 `reward_audit=-`
+      - 已按同一套审计公式，对该批 4 个 manifest 做一次离线补算，避免等待下一轮训练才知道该先修谁
+    - 当前最小业务结论：
+      - `holding_count_penalty` 量级整体偏弱：
+        - `stable ≈ 0.0058x`
+        - `trend ≈ 0.0148x`
+        - `opportunistic ≈ 0.0387x`
+        - `explorer ≈ 0.0030x`
+      - 人话：当前“持仓数约束”几乎没有真正把 4 个 trader 打开，尤其 `stable / explorer` 最弱
+      - `risk_pressure` 在这批旧 manifest 里还没有“最近一次 reward 调整量”字段，不能硬写成精确占比
+      - 但从 `risk_response_diagnostics` 看，4 个 trader 都存在明显“止损区继续加风险”的行为：
+        - `stable stop_loss_adding_risk_rate ≈ 0.532`
+        - `trend stop_loss_adding_risk_rate ≈ 0.536`
+        - `opportunistic stop_loss_adding_risk_rate ≈ 0.542`
+        - `explorer stop_loss_adding_risk_rate ≈ 0.552`
+      - 人话：当前不是“risk_pressure 完全没触发”，而是“它虽然有触发迹象，但还没把行为真正压住”
+      - `turnover / invalid_action` 的 proxy 量级并不小：
+        - `stable` 的 turnover proxy 最大
+        - `trend` 的 invalid_action proxy 最大
+        - `opportunistic` 两者都偏高且接近
+        - `explorer` turnover proxy 最低，但 invalid_action 仍高
+      - 人话：后续 reward 修订不要再优先给 `turnover / invalid_action` 做“更大一点点”的无效微调；它们不是当前最像“完全没打到”的那一层
+    - 当前排优先级（用于下一步 reward_candidate / shadow）：
+      - 第一优先：`opportunistic / explorer`
+        - 原因：真钱表现持续弱，同时“止损区继续加风险”最明显；更像需要先修风险响应与风格约束
+      - 第二优先：`trend`
+        - 原因：止损去风险仍不够果断，但风格目标比 `opportunistic / explorer` 更清楚
+      - 第三优先：`stable`
+        - 原因：虽然也存在加风险问题，但它更像要先稳住“不要学成均衡轻仓试探”，不急着先改大幅 reward 结构
+    - 当前边界（必须守住）：
+      - 这次补算结果只用于“决定下一步先修谁”，不能回写成正式历史 manifest 事实
+      - 下次正式训练后，应以新落地的 `metadata.reward_knob_influence_audit` 为准，不再重复手工补算
+  - `[已完成]` 已为 `trend` 单列“止损果断性”候选验收的最小读板契约：
     - 现状证据：`stop_loss_de_risk_rate` 偏低；
     - 目标：先在研究口径下验证是否能显著高于当前水平，再决定是否需要更强 reward / 风险响应候选。
-  - `[待开始]` 为 `opportunistic` 单列 observation 适配审计：
+    - 当前状态（2026-04-15，北京时间）：
+      - `tools/run_rl_training_from_schedule.py` 已为 reward candidate pack 固化 `acceptance_focus`
+      - `trend_stop_loss_decisive_v1 / trend_reward_candidate_v1` 都要求优先看 `stop_loss_de_risk_rate↑ / stop_loss_adding_risk_rate↓ / 20d/60d 费后真钱不恶化`
+  - `[已完成]` 已为 `opportunistic` 单列 observation 适配审计：
     - 当前 `d1_observation_v9_sector13` 主要是价量 + 板块语义；
     - 先确认它在不引入催化/事件特征时，究竟应该被定义为“受控进攻型价格/量能机会腿”，还是后续必须新增 `observation_candidate` 才配得上更强的机会型定位。
-  - `[待开始]` 设计按 trader 分开的 `reward_candidate / shadow` 分层实验：先做离线对照与读板，不直接覆盖正式 reward。
-  - `[待开始]` 让风格画像和上游选股修复联动：后续 `feature_scope_by_trader` 必须回答“哪些股票/因子适合哪个 trader 去赚”，而不是只做统一题库。
-  - `[待开始]` 为风格画像与奖惩校准补最小回归测试 / 报告字段，锁住“角色身份、关键参数快照、实验状态、结果对照”。
-  - `[待开始]` 固化“分角色标签实验预算与耗时口径”：
+    - 当前状态（2026-04-15，北京时间）：
+      - `tools/run_rl_training_from_schedule.py` 已新增 `metadata.role_observation_fit_audit`
+      - `opportunistic` 当前固定读法：更适合“受控进攻型价格/量能机会腿”，不能夸大成“成熟事件驱动机会腿”
+      - `tools/show_rl_training_batch_summary.py` 与 `tools/write_rl_training_handoff.py` 已能直接展示同一条审计摘要
+  - `[已完成]` 已设计并落地按 trader 分开的 `reward_candidate / shadow` 最小读板实验契约：先做离线对照与读板，不直接覆盖正式 reward。
+    - 当前状态（2026-04-15，北京时间）：
+      - 仍复用 `tools/run_rl_training_from_schedule.py --mode regression`
+      - `metadata.reward_candidate_pack_summary` 已统一写入 manifest
+      - 已收口最小预设：
+        - `trend_stop_loss_decisive_v1`
+        - `trend_reward_candidate_v1`
+        - `opportunistic_controlled_offense_v1`
+        - `explorer_repair_risk_control_v1`
+      - 读板纪律：先看 pack 想试什么，再看 smoke+formal regression 与 `20d/60d` 真钱证据；未过证据前不得覆盖正式 baseline
+  - `[已完成]` 让风格画像和上游选股修复联动到最小可执行口径：后续 `feature_scope_by_trader` 必须回答“哪些股票/因子适合哪个 trader 去赚”，而不是只做统一题库。
+    - 当前状态（2026-04-15，北京时间）：已补正式实验纪律：
+      - scope JSON 对目标 trader 必须允许写 `fit_reason / expected_money_improvement / risk_guardrail`
+      - repair 报告必须落 `experiment_accounting.feature_scope_hypothesis_by_trader`
+      - retrain manifest 必须在 `feature_scope_details_by_trader` 保留同一组风格适配解释
+    - 人话：以后不只记录“删了哪颗因子”，还要记录“为什么这更像这个 trader 该赚的钱、希望改善哪类真钱结果、要防什么副作用”。
+  - `[已完成]` 为风格画像与奖惩校准补最小回归测试 / 报告字段，锁住“角色身份、关键参数快照、实验状态、结果对照”。
+    - 当前状态（2026-04-15，北京时间）：`tests/unit/test_run_rl_high_budget_training.py` 已锁住 `tools/show_rl_training_batch_summary.py` 与 `tools/write_rl_training_handoff.py` 里的角色身份、实验状态、注册门禁、费用/奖惩关键参数快照、结果对照出口；并补 `reward_candidate` 研究身份展示与 Observation 配方快照回归。本轮没有新增业务字段，只是把既有出口纳入入口回归。
+    - 正式验收（2026-04-15，北京时间）：已在 `scheduler_iofast` 容器内按定向口径通过 `tests/unit/test_run_rl_high_budget_training.py -k 'show_rl_training_batch_summary or write_rl_training_handoff'`，结果 `3 passed`；同文件全量 `25 passed`。
+  - `[已完成]` 固化“分角色标签实验预算与耗时口径”：
     - 核心 4 组：`RLabel-S / RLabel-T / RLabel-O / RLabel-E`
     - 补充 2 组：`Mix-ST / Mix-All`
     - 当前按 `scheduler_iofast` 的长跑口径，单组预计 `40~60` 分钟；若同批配对共享 build 命中较好，可压到 `35~50` 分钟
@@ -905,6 +1093,7 @@
       - 只跑核心 4 组：预计 `3~4.5` 小时
       - 核心 4 组 + 补充 2 组全跑：预计 `4.5~6.5` 小时
     - 该耗时只用于实验编排预估，不得当成正式 SLA（服务时限）承诺
+    - 当前状态（2026-04-15，北京时间）：已同步写入 `docs/howto/rl_role_contracts_and_style_divergence.md`，后续夜间排程、新人接手或新 AI 窗口继续实验时，统一按这套预算口径排班，不再临时口算。
 
 ### 阶段 P6：执行约束与治理闭环
 
@@ -912,7 +1101,14 @@
   - 让“训练能做出来的动作”和“正式能落地成交的动作”更接近，并保证计划输入新鲜、治理结果完整。
 
 - 工作项
-  - `[待开始]` 固化边界动作、拒单原因、部分成交的训练后复盘摘要。
+  - `[已完成]` 已固化边界动作、拒单原因、部分成交的训练后复盘摘要。
+    - 当前状态（2026-04-15，北京时间）：
+      - `tools/run_rl_training_from_schedule.py` 已新增 `metadata.execution_friction_summary`
+      - 摘要统一读取：
+        - `trade_execution.blocked / block_reasons`
+        - `buy_execution_diagnostics.buy_partial_fill_count_mean`
+        - `buy_execution_diagnostics.buy_lot_size_blocked_count_mean`
+      - `tools/show_rl_training_batch_summary.py` 与 `tools/write_rl_training_handoff.py` 已可直接回答“训练动作为什么落地后被打折”
   - `[已完成]` 修复 / 收口 `stale_plan_inputs` 的训练后自动检查。
     - 当前状态（2026-04-15，北京时间）：`tools/rl_evaluation_p1_facts.py` 已补 `plan_input_consistency` 读板；高预算报告、batch summary、handoff 后续都会稳定看到“最新 trader plan 是否仍 stale”。
   - `[已完成]` 根治 `market_env` 版本不一致：统一以 `runtime_data/market_env_daily_facts_last.json::model_version_id` 作为唯一运行时版本真值，修正计划写盘与运行时证据都错误回落到 `v1.0` 的路径。
@@ -976,7 +1172,8 @@
   - `[已完成]` 已给现有 selector 重训主链补“可选排除弱组/特征”的 one-out / shrink 外壳参数，默认正式训练行为不变。
   - `[进行中]` 进入“发现弱 -> 定位弱组 -> 重训 selector -> adopt 新版本”的最小闭环实现。
   - `[待完成]` 仅在新 selector 证据改善后，再恢复周度 / 高预算 RL 持续使用新题库。
-  - `[待开始]` 三轮因子组对照结束后，固化“最近 3 次成功 LGBM 对照索引”。
+  - `[已完成]` 三轮因子组对照结束后，已固化“最近 3 次成功 LGBM 对照索引”。
+    - 当前状态（2026-04-15，北京时间）：`runtime_data/stock_selector_quality_repair_recent_success_last.json` 已自动保留最近 3 次成功修复实验，后续只用于长期对照复盘，不生成第二套正式 selector 总表。
   - `[已完成]` 已进入 `per-trader feature_scope_by_trader` 设计与版本透传实现；当前已完成最小留痕、最小实验入口与首轮业务分析。
 
 - 当前实验账本（2026-04-13，防重复试验）
@@ -1654,13 +1851,16 @@
     - 校验后续对比不会只展示排序指标，必须同时展示 `20d/60d topk avg_return`
     - 校验读板会明确输出：`20d/60d` 是正式 adopt 硬前提，`5d/10d` 是辅助观察，`1d/3d` 只是异常观察
     - 校验 `rank_ic / spread` 只作为辅助解释，不会在输出顺序上盖过赚钱指标
-  - `[待开始]` 冻结证据回归
-    - 校验 manifest / repair 总表优先记录该轮冻结质量快照路径，而不是只指向 `stock_selection_quality_last.json`
+  - `[已完成]` 冻结证据回归
+    - 当前状态（2026-04-15，北京时间）：`tools/run_stock_selector_quality_repair.py` 已把 `stock_selection_quality_snapshot_path / stock_selection_quality_frozen_snapshot_path / stock_selection_quality_history_path` 提升为 repair 总表顶层字段；若只有 refresh snapshot，也会显式把 history path 当成冻结证据使用，避免只剩会被覆盖的 `last.json`。
+    - 正式验收（2026-04-15，北京时间）：已在 `scheduler_iofast` 容器内通过 `tests/unit/tools/test_run_stock_selector_quality_repair.py`，确认 retrain 与 refresh-only 两条链路都会优先写入冻结证据路径。
   - `[已完成]` 公平配对回归
     - 校验 `Run A / Run B` 中，非目标 trader 的 `effective_feature_cols` 与训练主参数完全一致
   - `[已完成]` shared build 轻量化回归
     - 校验 `paired_control_shared_dataset_build_v2` 写盘后，数组 dtype 已按预期压缩；
     - 校验压缩后的 cache pickle 体积小于同内容的未压缩版本，防止后续无意退回重型 cache。
+  - `[已完成]` 本轮相关 Docker 定向回归总验收
+    - 正式验收（2026-04-15，北京时间）：`scheduler_iofast` 容器内已通过 `tests/unit/test_rl_evaluation_p1_facts.py tests/unit/test_run_rl_high_budget_training.py tests/unit/test_run_rl_training_from_schedule.py tests/unit/tools/test_run_stock_selector_quality_repair.py`，合计 `74 passed`。
 
 - 停止条件
   - 当以下 4 件事同时满足后，本阶段才可收口：

@@ -27,7 +27,11 @@ from typing import Any
 
 from tools.rl_formal_batch_runner import _ensure_allow_diagnostic_schedule_flag
 from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
-from tools.run_rl_training_from_schedule import _ensure_latest_trading_plan_input_consistency
+from tools.run_rl_training_from_schedule import (
+    _build_stock_selection_quality_quickcheck,
+    _build_training_schedule_profile_audit,
+    _ensure_latest_trading_plan_input_consistency,
+)
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
 from zservices.training.training_activity_runtime import (
@@ -36,6 +40,7 @@ from zservices.training.training_activity_runtime import (
     upsert_active_training_task,
 )
 from zservices.training.rl_training_runtime_schedule import (
+    build_repeat_candidate_report_from_training_result as _shared_build_repeat_candidate_report_from_training_result,
     build_continue_overrides_from_candidate_reports as _shared_build_continue_overrides_from_candidate_reports,
     build_repeat_search_reuse_diagnostics as _shared_build_repeat_search_reuse_diagnostics,
     build_repeat_search_signature as _shared_build_repeat_search_signature,
@@ -50,6 +55,21 @@ _GENERATED_SCHEDULE_DIR = _REPORT_ROOT / "generated_schedules"
 _REGISTRY_PATH = Path("runtime_data/trader_rl_incumbent_registry.json")
 _BOOTSTRAP_REGISTRY_PATH = Path("runtime_data/trader_rl_bootstrap_incumbent_registry.json")
 _OFFLINE_EVAL_HISTORY_DIR = Path("runtime_data/trading_plan_offline_eval_history")
+_MIN_PROFILE_FIELDS = (
+    "ent_coef",
+    "turnover_penalty_coef",
+    "holding_count_penalty_coef",
+    "risk_pressure_reward_scale",
+    "formal_repeat_runs",
+    "formal_repeat_selection_mode",
+    "repeat_seed_stride",
+    "fine_selection_priority_ratio",
+)
+_MIN_CANDIDATE_SAMPLING_FIELDS = (
+    "formal_repeat_selection_mode",
+    "repeat_seed_stride",
+    "fine_selection_priority_ratio",
+)
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -600,6 +620,340 @@ def _merge_best_trader_reports(
     )
 
 
+def _build_continue_overrides_from_continue_source_snapshot(
+    *,
+    continue_source_snapshot: dict[str, Any],
+    traders: list[str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    selected = set(str(x) for x in (traders or []) if str(x).strip())
+    overrides: dict[str, dict[str, Any]] = {}
+    for trader, node in (continue_source_snapshot or {}).items():
+        if selected and str(trader) not in selected:
+            continue
+        current = dict(node or {})
+        artifact_id = str(current.get("artifact_id") or "").strip()
+        manifest_path = str(current.get("manifest_path") or "").strip()
+        if not bool(current.get("compatible")) or not artifact_id or not manifest_path:
+            continue
+        overrides[str(trader)] = {
+            "force_continue_artifact_id": str(artifact_id),
+            "force_continue_manifest_path": str(manifest_path),
+            "force_continue_source": str(current.get("source") or "continue_source_snapshot"),
+            "force_continue_signature": dict(current.get("signature") or {}),
+        }
+    return overrides
+
+
+def _rank_screening_candidate_report(node: dict[str, Any]) -> tuple[int, int, int, float, float, float, float]:
+    metrics = node.get("metrics") if isinstance(node.get("metrics"), dict) else {}
+    profitability_after_fee = _coerce_float(metrics.get("profitability_after_fee"))
+    profitability = _coerce_float(metrics.get("profitability_mean"))
+    compare_score = _coerce_float(node.get("compare_score"))
+    max_drawdown = _coerce_float(metrics.get("max_drawdown_mean"))
+    return (
+        1 if bool(node.get("artifact_id")) and bool(node.get("manifest_path")) else 0,
+        1 if node.get("quality_gate_passed") is True else 0,
+        1 if node.get("evidence_gate_passed") is True else 0,
+        float(profitability_after_fee if profitability_after_fee is not None else float("-inf")),
+        float(profitability if profitability is not None else float("-inf")),
+        float(compare_score if compare_score is not None else float("-inf")),
+        float(max_drawdown if max_drawdown is not None else float("-inf")),
+    )
+
+
+def _select_screening_candidates_from_batch(
+    *,
+    traders: list[str],
+    batch_obj: dict[str, Any] | None,
+) -> dict[str, Any]:
+    result_nodes = batch_obj.get("results_by_trader_type") if isinstance((batch_obj or {}).get("results_by_trader_type"), dict) else {}
+    by_trader: dict[str, Any] = {}
+    selected_reports: dict[str, dict[str, Any]] = {}
+    selected_traders: list[str] = []
+    for trader in traders:
+        trader_node = result_nodes.get(str(trader)) if isinstance(result_nodes.get(str(trader)), dict) else {}
+        repeat_results = trader_node.get("repeat_results") if isinstance(trader_node.get("repeat_results"), list) else []
+        best_candidate: dict[str, Any] | None = None
+        best_rank: tuple[int, int, int, float, float, float, float] | None = None
+        candidates_seen = 0
+        for repeat_item in repeat_results:
+            if not isinstance(repeat_item, dict):
+                continue
+            result = repeat_item.get("result") if isinstance(repeat_item.get("result"), dict) else {}
+            candidate = _shared_build_repeat_candidate_report_from_training_result(
+                trader_type=str(trader),
+                result=result,
+                continue_source_label="screening_repeat_best_so_far",
+            )
+            candidate["repeat_index"] = int(repeat_item.get("repeat_index") or 0)
+            candidate["repeat_total"] = int(repeat_item.get("repeat_total") or 0)
+            candidate["seed"] = int(repeat_item.get("seed") or 0)
+            candidate["repeat_selection_mode"] = str(repeat_item.get("repeat_selection_mode") or "")
+            candidate["search_signature"] = dict(repeat_item.get("search_signature") or {})
+            candidates_seen += 1
+            rank = _rank_screening_candidate_report(candidate)
+            if best_rank is None or rank >= best_rank:
+                best_rank = rank
+                best_candidate = dict(candidate)
+        if isinstance(best_candidate, dict):
+            selected_reports[str(trader)] = dict(best_candidate)
+            selected_traders.append(str(trader))
+            metrics = best_candidate.get("metrics") if isinstance(best_candidate.get("metrics"), dict) else {}
+            by_trader[str(trader)] = {
+                "selected": True,
+                "run_id": str(best_candidate.get("run_id") or ""),
+                "artifact_id": str(best_candidate.get("artifact_id") or ""),
+                "manifest_path": str(best_candidate.get("manifest_path") or ""),
+                "repeat_index": int(best_candidate.get("repeat_index") or 0),
+                "seed": int(best_candidate.get("seed") or 0),
+                "repeat_selection_mode": str(best_candidate.get("repeat_selection_mode") or ""),
+                "profitability_after_fee": _coerce_float(metrics.get("profitability_after_fee")),
+                "profitability_mean": _coerce_float(metrics.get("profitability_mean")),
+                "compare_score": _coerce_float(best_candidate.get("compare_score")),
+                "quality_gate_passed": best_candidate.get("quality_gate_passed"),
+                "evidence_gate_passed": best_candidate.get("evidence_gate_passed"),
+                "candidate_count": int(candidates_seen),
+            }
+        else:
+            by_trader[str(trader)] = {
+                "selected": False,
+                "run_id": "",
+                "artifact_id": "",
+                "manifest_path": "",
+                "repeat_index": 0,
+                "seed": 0,
+                "repeat_selection_mode": "",
+                "profitability_after_fee": None,
+                "profitability_mean": None,
+                "compare_score": None,
+                "quality_gate_passed": None,
+                "evidence_gate_passed": None,
+                "candidate_count": int(candidates_seen),
+            }
+    return {
+        "selection_policy": "fee_first_v1",
+        "selection_policy_summary_line": (
+            "筛选口径=先看费后收益，再看平均收益，最后才看 compare_score / 回撤；"
+            "人话：先挑更像真钱能留下来的 seed。"
+        ),
+        "selected_traders": list(selected_traders),
+        "missing_traders": [str(trader) for trader in traders if str(trader) not in selected_reports],
+        "by_trader": dict(by_trader),
+        "selected_reports": dict(selected_reports),
+    }
+
+
+def _run_screening_schedule_once(
+    *,
+    device: str,
+    generated_schedule_path: Path,
+    traders: list[str],
+    seed: int,
+    max_parallel_traders: int,
+    as_of_date: str,
+    observation_schema_version: str,
+    dry_run: bool,
+) -> dict[str, Any]:
+    command = [
+        "python",
+        "tools/run_rl_training_from_schedule.py",
+        "--mode",
+        "formal",
+        "--device",
+        str(device),
+        "--schedule-path",
+        str(generated_schedule_path.as_posix()),
+        "--trader-types",
+        ",".join(traders),
+        "--seed",
+        str(int(seed)),
+        "--max-parallel-traders",
+        str(int(max_parallel_traders)),
+    ]
+    if str(as_of_date or "").strip():
+        command.extend(["--as-of-date", str(as_of_date).strip()])
+    if str(observation_schema_version or "").strip():
+        command.extend(["--observation-schema-version", str(observation_schema_version).strip()])
+    command = _ensure_allow_diagnostic_schedule_flag(base_command=command)
+    if bool(dry_run):
+        command.append("--dry-run")
+    proc = subprocess.run(command, capture_output=True, text=True)
+    batch_obj, batch_result_path = _extract_child_batch_payload({"stdout": str(proc.stdout or "")})
+    return {
+        "command": list(command),
+        "returncode": int(proc.returncode),
+        "stdout": str(proc.stdout or ""),
+        "stderr": str(proc.stderr or ""),
+        "batch_obj": dict(batch_obj),
+        "batch_result_path": str(batch_result_path.as_posix()) if isinstance(batch_result_path, Path) else "",
+    }
+
+
+def _build_same_pool_paired_diagnostic_schedule(
+    *,
+    base_schedule: dict[str, Any],
+    traders: list[str],
+    observation_schema_version: str | None,
+    stage1_timesteps: int,
+    stage2_timesteps: int,
+    eval_episodes: int,
+    continue_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    out = deepcopy(base_schedule)
+    continue_overrides = dict(continue_overrides_by_trader or {})
+    for trader in traders:
+        node = out.get(str(trader))
+        if not isinstance(node, dict):
+            raise ValueError(f"missing_trader_schedule:{trader}")
+        node["formal_repeat_runs"] = 1
+        node["stage1_timesteps"] = int(stage1_timesteps)
+        node["stage2_timesteps"] = int(stage2_timesteps)
+        node["cold_start_stage1_timesteps"] = int(stage1_timesteps)
+        node["cold_start_stage2_timesteps"] = int(stage2_timesteps)
+        node["shadow_reset_stage1_timesteps"] = int(stage1_timesteps)
+        node["shadow_reset_stage2_timesteps"] = int(stage2_timesteps)
+        node["eval_episodes"] = int(eval_episodes)
+        node["shadow_reset_enabled"] = False
+        node["registry_write_enabled"] = False
+        node["request_source"] = "tool.run_rl_high_budget_training"
+        node["request_purpose"] = "same_pool_paired_control"
+        if str(observation_schema_version or "").strip():
+            node["observation_schema_version"] = str(observation_schema_version).strip()
+        override = continue_overrides.get(str(trader)) if isinstance(continue_overrides.get(str(trader)), dict) else {}
+        for key in [
+            "force_continue_artifact_id",
+            "force_continue_manifest_path",
+            "force_continue_source",
+            "force_continue_signature",
+        ]:
+            if key in override:
+                node[key] = override.get(key)
+    out["__schedule_meta__"] = {
+        "diagnostic_only": True,
+        "diagnostic_kind": "same_pool_paired_control",
+        "do_not_use_for_regular_weekly_training": True,
+        "tool": "run_rl_high_budget_training",
+        "registry_write_enabled": False,
+    }
+    out["__paired_same_pool_diagnostic__"] = {
+        "enabled": True,
+        "traders": list(traders),
+        "registry_write_enabled": False,
+        "note": "facts-only：仅用于 same_pool 控制变量对照，不得写正式冠军表，也不得作为正式晋级成绩。",
+    }
+    return out
+
+
+def _run_paired_same_pool_diagnostic_once(
+    *,
+    device: str,
+    generated_schedule_path: Path,
+    traders: list[str],
+    seed: int,
+    max_parallel_traders: int,
+    as_of_date: str,
+    observation_schema_version: str,
+    reuse_selection_run_ids_by_trader: dict[str, str],
+    compare_baseline_run_ids_by_trader: dict[str, str],
+    dry_run: bool,
+) -> dict[str, Any]:
+    command = [
+        "python",
+        "tools/run_rl_training_from_schedule.py",
+        "--mode",
+        "formal",
+        "--device",
+        str(device),
+        "--schedule-path",
+        str(generated_schedule_path.as_posix()),
+        "--trader-types",
+        ",".join(traders),
+        "--seed",
+        str(int(seed)),
+        "--max-parallel-traders",
+        str(int(max_parallel_traders)),
+        "--allow-diagnostic-schedule",
+    ]
+    if str(as_of_date or "").strip():
+        command.extend(["--as-of-date", str(as_of_date).strip()])
+    if str(observation_schema_version or "").strip():
+        command.extend(["--observation-schema-version", str(observation_schema_version).strip()])
+    if reuse_selection_run_ids_by_trader:
+        mapping = ",".join(f"{str(k)}={str(v)}" for k, v in sorted(reuse_selection_run_ids_by_trader.items()) if str(v).strip())
+        if mapping:
+            command.extend(["--reuse-selection-from-run-id", mapping])
+    if compare_baseline_run_ids_by_trader:
+        mapping = ",".join(f"{str(k)}={str(v)}" for k, v in sorted(compare_baseline_run_ids_by_trader.items()) if str(v).strip())
+        if mapping:
+            command.extend(["--compare-baseline-run-id", mapping])
+    if bool(dry_run):
+        command.append("--dry-run")
+    proc = subprocess.run(command, capture_output=True, text=True)
+    batch_obj, batch_result_path = _extract_child_batch_payload({"stdout": str(proc.stdout or "")})
+    return {
+        "command": list(command),
+        "returncode": int(proc.returncode),
+        "stdout": str(proc.stdout or ""),
+        "stderr": str(proc.stderr or ""),
+        "batch_obj": dict(batch_obj),
+        "batch_result_path": str(batch_result_path.as_posix()) if isinstance(batch_result_path, Path) else "",
+    }
+
+
+def _summarize_paired_same_pool_diagnostic_batch(
+    *,
+    traders: list[str],
+    batch_obj: dict[str, Any] | None,
+    compare_baseline_run_ids_by_trader: dict[str, str],
+    reuse_selection_run_ids_by_trader: dict[str, str],
+) -> dict[str, Any]:
+    result_nodes = batch_obj.get("results_by_trader_type") if isinstance((batch_obj or {}).get("results_by_trader_type"), dict) else {}
+    by_trader: dict[str, Any] = {}
+    completed_traders: list[str] = []
+    for trader in traders:
+        node = result_nodes.get(str(trader)) if isinstance(result_nodes.get(str(trader)), dict) else {}
+        result = node.get("result") if isinstance(node.get("result"), dict) else {}
+        manifest_path = str(result.get("manifest_path") or "")
+        manifest_meta = _load_manifest_metadata(manifest_path)
+        promotion = result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}
+        compare_summary = (
+            promotion.get("challenger_compare_summary")
+            if isinstance(promotion.get("challenger_compare_summary"), dict)
+            else {}
+        )
+        registry_gate = manifest_meta.get("registry_write_gate") if isinstance(manifest_meta.get("registry_write_gate"), dict) else {}
+        by_trader[str(trader)] = {
+            "status": str(node.get("status") or ""),
+            "run_id": str(result.get("run_id") or ""),
+            "artifact_id": str(result.get("artifact_id") or ""),
+            "manifest_path": str(manifest_path),
+            "compare_baseline_run_id": str(compare_baseline_run_ids_by_trader.get(str(trader)) or ""),
+            "selection_reuse_run_id": str(reuse_selection_run_ids_by_trader.get(str(trader)) or ""),
+            "selection_reuse_summary_line": str(manifest_meta.get("selection_reuse_summary_line") or ""),
+            "compare_baseline_source": str(manifest_meta.get("compare_baseline_source") or ""),
+            "compare_score": _coerce_float(promotion.get("challenger_compare_score")),
+            "profitability_after_fee": _coerce_float(compare_summary.get("profitability_after_fee")),
+            "profitability_mean": _coerce_float(compare_summary.get("profitability_mean")),
+            "max_drawdown_mean": _coerce_float(compare_summary.get("max_drawdown_mean")),
+            "quality_gate_passed": compare_summary.get("quality_gate_passed"),
+            "evidence_gate_passed": compare_summary.get("evidence_gate_passed"),
+            "registry_write_allowed": registry_gate.get("allowed"),
+            "registry_write_reason": str(registry_gate.get("reason") or ""),
+        }
+        if str(result.get("run_id") or "").strip():
+            completed_traders.append(str(trader))
+    return {
+        "status": "completed",
+        "completed_traders": list(completed_traders),
+        "missing_traders": [str(trader) for trader in traders if str(trader) not in completed_traders],
+        "by_trader": dict(by_trader),
+        "summary_line": (
+            "paired same_pool 诊断只用于控制变量对照；"
+            "正式成绩仍只看 new_pool 主结果。"
+        ),
+    }
+
+
 def _build_pass_search_signature(
     *,
     pass_seed: int,
@@ -790,6 +1144,11 @@ def _build_trader_report(
         "bootstrap_registry_updated": bootstrap_after_artifact != bootstrap_before_artifact,
         "monthly_return_summary": dict(monthly_summary),
         "evaluation_p1": dict(evaluation_p1),
+        "training_schedule_profile": (
+            dict(manifest_meta.get("training_schedule_profile") or {})
+            if isinstance(manifest_meta.get("training_schedule_profile"), dict)
+            else {}
+        ),
         "metrics": {
             "profitability_mean": evalm.get("profitability_mean"),
             "positive_day_rate_mean": evalm.get("positive_day_rate_mean"),
@@ -802,6 +1161,49 @@ def _build_trader_report(
             "profitable_month_ratio_20d": monthly_summary.get("profitable_month_ratio_20d"),
         },
     }
+
+
+def _build_per_trader_min_profile_summary(
+    *,
+    sched: dict[str, Any],
+    traders: list[str],
+    base_seed: int,
+    pass_seed_stride: int,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    audit = _build_training_schedule_profile_audit(sched=sched, traders=traders)
+    by_trader_audit = audit.get("by_trader") if isinstance(audit.get("by_trader"), dict) else {}
+    by_trader = {
+        str(trader): dict((node.get("profile") or {}))
+        for trader, node in by_trader_audit.items()
+        if isinstance(node, dict)
+    }
+    differing_fields = [str(x) for x in (audit.get("differing_fields") or []) if str(x).strip()]
+    shared_fields = [str(x) for x in (audit.get("shared_fields") or []) if str(x).strip()]
+    summary = {
+        "status": "ready" if by_trader else "missing",
+        "seed_policy": {
+            "mode": "shared_batch_seed_v1",
+            "per_trader_independent_seed_enabled": False,
+            "base_seed": int(base_seed),
+            "pass_seed_stride": int(pass_seed_stride),
+            "summary_line": "当前仍共享 batch base_seed/pass_seed_stride；先用 schedule 关键开关差异做最小去同质化。",
+        },
+        "profile_fields": list(_MIN_PROFILE_FIELDS),
+        "candidate_sampling_fields": list(_MIN_CANDIDATE_SAMPLING_FIELDS),
+        "configured_trader_count": int(audit.get("configured_trader_count") or 0),
+        "distinct_signature_count": int(audit.get("distinct_signature_count") or 0),
+        "all_distinct": bool(audit.get("all_distinct")),
+        "differing_fields": differing_fields,
+        "shared_fields": shared_fields,
+        "identical_groups": list(audit.get("identical_groups") or []),
+        "by_trader": by_trader,
+        "summary_line": (
+            "seed策略=shared_batch_seed_v1｜"
+            f"已分开字段={','.join(differing_fields) if differing_fields else '无'}｜"
+            f"仍共享字段={','.join(shared_fields) if shared_fields else '无'}"
+        ),
+    }
+    return summary, audit
 
 
 def _build_acceptance_summary(*, trader_reports: dict[str, dict[str, Any]], registry_after: dict[str, Any]) -> dict[str, Any]:
@@ -888,11 +1290,59 @@ def main() -> int:
     parser.add_argument("--sequential-passes", type=int, default=1)
     parser.add_argument("--base-seed", type=int, default=42)
     parser.add_argument("--pass-seed-stride", type=int, default=1000)
+    parser.add_argument("--screening-formal-repeat-runs", type=int, default=0)
+    parser.add_argument("--screening-stage1-timesteps", type=int, default=0)
+    parser.add_argument("--screening-stage2-timesteps", type=int, default=0)
+    parser.add_argument("--screening-eval-episodes", type=int, default=0)
+    parser.add_argument("--paired-same-pool-diagnostic", action="store_true")
     parser.add_argument("--disable-shadow-reset", action="store_true")
     parser.add_argument("--require-continue-source", action="store_true")
     parser.add_argument("--allow-index-daily-attention", action="store_true")
+    parser.add_argument("--allow-selector-quality-risk", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+
+    screening_requested = any(
+        int(value) > 0
+        for value in (
+            args.screening_formal_repeat_runs,
+            args.screening_stage1_timesteps,
+            args.screening_stage2_timesteps,
+            args.screening_eval_episodes,
+        )
+    )
+    screening_enabled = bool(
+        int(args.screening_formal_repeat_runs) > 1
+        and int(args.screening_stage1_timesteps) > 0
+        and int(args.screening_stage2_timesteps) > 0
+        and int(args.screening_eval_episodes) > 0
+    )
+    screening_profile = {
+        "requested": bool(screening_requested),
+        "enabled": bool(screening_enabled),
+        "formal_repeat_runs": int(args.screening_formal_repeat_runs),
+        "stage1_timesteps": int(args.screening_stage1_timesteps),
+        "stage2_timesteps": int(args.screening_stage2_timesteps),
+        "eval_episodes": int(args.screening_eval_episodes),
+        "selection_policy": "fee_first_v1",
+        "selection_policy_summary_line": "筛选口径=先看费后收益，再看平均收益，最后才看 compare_score / 回撤",
+    }
+    if screening_requested and not screening_enabled:
+        report = {
+            "status": "blocked",
+            "facts_only": True,
+            "tool": "run_rl_high_budget_training",
+            "reason": "invalid_screening_profile",
+            "message": (
+                "启用低预算多 seed 筛选时，必须同时提供 "
+                "`--screening-formal-repeat-runs(>=2)`、`--screening-stage1-timesteps`、"
+                "`--screening-stage2-timesteps`、`--screening-eval-episodes`。"
+            ),
+            "screening": dict(screening_profile),
+        }
+        _write_json(_REPORT_LAST_PATH, report)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 2
 
     bid = uuid.uuid4().hex[:12]
     traders = _normalize_traders(args.trader_types)
@@ -929,6 +1379,9 @@ def main() -> int:
         trader_types=list(traders),
         allow_refresh=not bool(args.dry_run),
     )
+    selector_quality_quickcheck = _build_stock_selection_quality_quickcheck(
+        trader_types=list(traders),
+    )
     registry_before = _load_registry_snapshot()
     bootstrap_registry_before = _load_bootstrap_registry_snapshot()
     continue_source_snapshot = _build_continue_source_snapshot(
@@ -957,7 +1410,7 @@ def main() -> int:
             "preflight": dict(preflight),
             "market_env_daily_facts_preflight": dict(market_env_preflight),
             "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
-            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+            "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
             "profile": {
                 "formal_repeat_runs": int(args.formal_repeat_runs),
                 "stage1_timesteps": int(args.stage1_timesteps),
@@ -1007,6 +1460,7 @@ def main() -> int:
                 "generated_schedule_path": str(generated_schedule_path.as_posix()),
                 "reason": "index_daily_not_ready",
                 "preflight": dict(preflight),
+                "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
             },
         )
         print(
@@ -1036,7 +1490,7 @@ def main() -> int:
             "preflight": dict(preflight),
             "market_env_daily_facts_preflight": dict(market_env_preflight),
             "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
-            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+            "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
             "profile": {
                 "formal_repeat_runs": int(args.formal_repeat_runs),
                 "stage1_timesteps": int(args.stage1_timesteps),
@@ -1076,6 +1530,87 @@ def main() -> int:
             )
         )
         return 2
+
+    if bool(selector_quality_quickcheck.get("stop_training_recommended")) and not bool(args.allow_selector_quality_risk):
+        report = {
+            "status": "blocked",
+            "facts_only": True,
+            "batch_id": bid,
+            "tool": "run_rl_high_budget_training",
+            "reason": "selector_quality_pause_recommended",
+            "message": str(selector_quality_quickcheck.get("summary_line") or ""),
+            "trader_types": list(traders),
+            "base_schedule_path": str(base_schedule_path.as_posix()),
+            "generated_schedule_path": str(generated_schedule_path.as_posix()),
+            "preflight": dict(preflight),
+            "market_env_daily_facts_preflight": dict(market_env_preflight),
+            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+            "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
+            "profile": {
+                "formal_repeat_runs": int(args.formal_repeat_runs),
+                "stage1_timesteps": int(args.stage1_timesteps),
+                "stage2_timesteps": int(args.stage2_timesteps),
+                "eval_episodes": int(args.eval_episodes),
+                "base_seed": int(args.base_seed),
+                "pass_seed_stride": int(args.pass_seed_stride),
+            },
+            "override_hint": "--allow-selector-quality-risk",
+        }
+        report_path = _REPORT_ROOT / f"{bid}.json"
+        _write_json(report_path, report)
+        _write_json(_REPORT_LAST_PATH, report)
+        _write_progress(
+            _build_progress_payload(
+                batch_id=bid,
+                status="blocked",
+                traders=traders,
+                sequential_passes=int(args.sequential_passes),
+                started_at_utc=_utc_now_iso(),
+                current_pass_index=1,
+                completed_units=0,
+                total_units=max(1, int(len(traders) * max(1, int(args.sequential_passes)))),
+                active_traders=[],
+                completed_traders=[],
+                last_completed_trader="",
+                last_event="selector_quality_pause_recommended",
+                last_event_detail={"summary_line": str(selector_quality_quickcheck.get("summary_line") or "")},
+                elapsed_seconds=0.0,
+                estimated_remaining_seconds=None,
+                max_parallel_traders=int(args.max_parallel_traders),
+                disable_shadow_reset=bool(args.disable_shadow_reset),
+                require_continue_source=bool(args.require_continue_source),
+                observation_schema_version=str(args.observation_schema_version or "").strip(),
+                report_path=str(report_path.as_posix()),
+                reason="selector_quality_pause_recommended",
+                finished_at_utc=_utc_now_iso(),
+            )
+        )
+        best_effort_write_run_receipt(
+            tool="run_rl_high_budget_training",
+            kind="rl_high_budget_training",
+            stage="exception",
+            receipt_id=receipt_id,
+            payload={
+                "batch_id": bid,
+                "report_path": str(report_path.as_posix()),
+                "generated_schedule_path": str(generated_schedule_path.as_posix()),
+                "reason": "selector_quality_pause_recommended",
+                "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
+            },
+        )
+        print(
+            json.dumps(
+                {
+                    "status": "blocked",
+                    "reason": "selector_quality_pause_recommended",
+                    "report_path": str(report_path.as_posix()),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 2
+
     if bool(args.require_continue_source) and blocked_continue_traders:
         report = {
             "status": "blocked",
@@ -1089,6 +1624,7 @@ def main() -> int:
             "preflight": dict(preflight),
             "market_env_daily_facts_preflight": dict(market_env_preflight),
             "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+            "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
             "continue_source_preflight": {
                 "required": True,
                 "requested_observation_schema_version": str(args.observation_schema_version or ""),
@@ -1152,6 +1688,157 @@ def main() -> int:
         )
         print(json.dumps({"status": "blocked", "reason": "continue_source_not_ready", "report_path": str(report_path.as_posix())}, ensure_ascii=False, indent=2))
         return 2
+
+    screening_summary: dict[str, Any] = {
+        "requested": bool(screening_requested),
+        "enabled": bool(screening_enabled),
+        "status": "disabled" if not screening_enabled else ("dry_run_planned" if bool(args.dry_run) else "pending"),
+        "profile": dict(screening_profile),
+        "selection_policy": str(screening_profile.get("selection_policy") or "fee_first_v1"),
+        "selection_policy_summary_line": str(screening_profile.get("selection_policy_summary_line") or ""),
+        "generated_schedule_path": "",
+        "command": [],
+        "inner_batch_result_path": "",
+        "inner_batch_id": "",
+        "selected_traders": [],
+        "missing_traders": list(traders) if screening_enabled else [],
+        "by_trader": {},
+    }
+    initial_continue_overrides: dict[str, dict[str, Any]] = {}
+    paired_same_pool_diagnostic_summary: dict[str, Any] = {
+        "requested": bool(args.paired_same_pool_diagnostic),
+        "status": "disabled" if not bool(args.paired_same_pool_diagnostic) else ("dry_run_planned" if bool(args.dry_run) else "pending"),
+        "diagnostic_kind": "same_pool_paired_control",
+        "formal_result_is_official": True,
+        "same_pool_result_is_diagnostic_only": True,
+        "generated_schedule_path": "",
+        "command": [],
+        "inner_batch_result_path": "",
+        "inner_batch_id": "",
+        "summary_line": "same_pool 对照只做控制变量诊断；正式成绩仍只看 new_pool 主结果。",
+    }
+    screening_schedule_path = _GENERATED_SCHEDULE_DIR / f"{bid}__screening.json"
+    if screening_enabled:
+        screening_schedule = _build_high_budget_schedule(
+            base_schedule=base_schedule,
+            traders=traders,
+            observation_schema_version=str(args.observation_schema_version or "").strip() or None,
+            formal_repeat_runs=int(args.screening_formal_repeat_runs),
+            stage1_timesteps=int(args.screening_stage1_timesteps),
+            stage2_timesteps=int(args.screening_stage2_timesteps),
+            eval_episodes=int(args.screening_eval_episodes),
+            disable_shadow_reset=bool(args.disable_shadow_reset),
+            base_seed=int(args.base_seed),
+            pass_index=1,
+            pass_seed_stride=0,
+            continue_overrides_by_trader={},
+        )
+        _write_json(screening_schedule_path, screening_schedule)
+        screening_summary["generated_schedule_path"] = str(screening_schedule_path.as_posix())
+        if not bool(args.dry_run):
+            screening_run = _run_screening_schedule_once(
+                device=str(args.device),
+                generated_schedule_path=screening_schedule_path,
+                traders=traders,
+                seed=int(args.base_seed),
+                max_parallel_traders=int(args.max_parallel_traders),
+                as_of_date=str(args.as_of_date or "").strip(),
+                observation_schema_version=str(args.observation_schema_version or "").strip(),
+                dry_run=bool(args.dry_run),
+            )
+            screening_summary["command"] = list(screening_run.get("command") or [])
+            screening_summary["inner_batch_result_path"] = str(screening_run.get("batch_result_path") or "")
+            screening_batch_obj = (
+                screening_run.get("batch_obj") if isinstance(screening_run.get("batch_obj"), dict) else {}
+            )
+            screening_summary["inner_batch_id"] = str(screening_batch_obj.get("batch_id") or "")
+            if int(screening_run.get("returncode") or 0) != 0:
+                report = {
+                    "status": "failed",
+                    "facts_only": True,
+                    "batch_id": bid,
+                    "tool": "run_rl_high_budget_training",
+                    "reason": "screening_batch_command_failed",
+                    "trader_types": list(traders),
+                    "base_schedule_path": str(base_schedule_path.as_posix()),
+                    "generated_schedule_path": str(generated_schedule_path.as_posix()),
+                    "preflight": dict(preflight),
+                    "market_env_daily_facts_preflight": dict(market_env_preflight),
+                    "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+                    "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
+                    "screening": dict(screening_summary) | {
+                        "status": "failed",
+                        "execution": {
+                            "returncode": int(screening_run.get("returncode") or 0),
+                            "stdout": str(screening_run.get("stdout") or ""),
+                            "stderr": str(screening_run.get("stderr") or ""),
+                        },
+                    },
+                }
+                report_path = _REPORT_ROOT / f"{bid}.json"
+                _write_json(report_path, report)
+                _write_json(_REPORT_LAST_PATH, report)
+                print(json.dumps({"status": "failed", "reason": "screening_batch_command_failed", "report_path": str(report_path.as_posix())}, ensure_ascii=False, indent=2))
+                return int(screening_run.get("returncode") or 1)
+            screening_status = str(screening_batch_obj.get("status") or "blocked").strip().lower()
+            if screening_status in {"skipped", "blocked", "failed"}:
+                report = {
+                    "status": screening_status,
+                    "facts_only": True,
+                    "batch_id": bid,
+                    "tool": "run_rl_high_budget_training",
+                    "reason": str(screening_batch_obj.get("reason") or "screening_inner_batch_not_success"),
+                    "trader_types": list(traders),
+                    "base_schedule_path": str(base_schedule_path.as_posix()),
+                    "generated_schedule_path": str(generated_schedule_path.as_posix()),
+                    "preflight": dict(preflight),
+                    "market_env_daily_facts_preflight": dict(market_env_preflight),
+                    "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+                    "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
+                    "screening": dict(screening_summary) | {
+                        "status": screening_status,
+                        "inner_batch": dict(screening_batch_obj),
+                    },
+                }
+                report_path = _REPORT_ROOT / f"{bid}.json"
+                _write_json(report_path, report)
+                _write_json(_REPORT_LAST_PATH, report)
+                print(json.dumps({"status": screening_status, "reason": str(report.get("reason") or ""), "report_path": str(report_path.as_posix())}, ensure_ascii=False, indent=2))
+                return 2
+            screening_selection = _select_screening_candidates_from_batch(
+                traders=traders,
+                batch_obj=screening_batch_obj,
+            )
+            initial_continue_overrides = _build_continue_overrides_from_trader_reports(
+                trader_reports=dict(screening_selection.get("selected_reports") or {}),
+            )
+            screening_summary.update(
+                {
+                    "status": "completed",
+                    "selected_traders": list(screening_selection.get("selected_traders") or []),
+                    "missing_traders": list(screening_selection.get("missing_traders") or []),
+                    "by_trader": dict(screening_selection.get("by_trader") or {}),
+                    "selected_count": int(len(screening_selection.get("selected_traders") or [])),
+                }
+            )
+        else:
+            screening_summary["status"] = "dry_run_planned"
+
+    derived_schedule = _build_high_budget_schedule(
+        base_schedule=base_schedule,
+        traders=traders,
+        observation_schema_version=str(args.observation_schema_version or "").strip() or None,
+        formal_repeat_runs=int(args.formal_repeat_runs),
+        stage1_timesteps=int(args.stage1_timesteps),
+        stage2_timesteps=int(args.stage2_timesteps),
+        eval_episodes=int(args.eval_episodes),
+        disable_shadow_reset=bool(args.disable_shadow_reset),
+        base_seed=int(args.base_seed),
+        pass_index=1,
+        pass_seed_stride=int(args.pass_seed_stride),
+        continue_overrides_by_trader=initial_continue_overrides,
+    )
+    _write_json(generated_schedule_path, derived_schedule)
 
     command = [
         "python",
@@ -1306,6 +1993,10 @@ def main() -> int:
             "preflight": dict(preflight),
             "market_env_daily_facts_preflight": dict(market_env_preflight),
             "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+            "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
+            "screening": dict(screening_summary),
+            "paired_same_pool_diagnostic": dict(paired_same_pool_diagnostic_summary),
+            "paired_same_pool_diagnostic": dict(paired_same_pool_diagnostic_summary),
             "profile": {
                 "formal_repeat_runs": int(args.formal_repeat_runs),
                 "stage1_timesteps": int(args.stage1_timesteps),
@@ -1315,6 +2006,11 @@ def main() -> int:
                 "sequential_passes": int(args.sequential_passes),
                 "base_seed": int(args.base_seed),
                 "pass_seed_stride": int(args.pass_seed_stride),
+                "screening_formal_repeat_runs": int(args.screening_formal_repeat_runs),
+                "screening_stage1_timesteps": int(args.screening_stage1_timesteps),
+                "screening_stage2_timesteps": int(args.screening_stage2_timesteps),
+                "screening_eval_episodes": int(args.screening_eval_episodes),
+                "paired_same_pool_diagnostic": bool(args.paired_same_pool_diagnostic),
                 "disable_shadow_reset": bool(args.disable_shadow_reset),
                 "require_continue_source": bool(args.require_continue_source),
             },
@@ -1336,7 +2032,7 @@ def main() -> int:
     try:
         for pass_index in range(1, max(1, int(args.sequential_passes)) + 1):
             progress_state["current_pass_index"] = int(pass_index)
-            continue_overrides = {}
+            continue_overrides = dict(initial_continue_overrides) if pass_index == 1 else {}
             pass_seed = int(args.base_seed) + max(0, int(pass_index) - 1) * int(args.pass_seed_stride)
             if pass_index > 1:
                 continue_overrides = _build_continue_overrides_from_trader_reports(
@@ -1643,6 +2339,93 @@ def main() -> int:
                 return 3
         trader_reports = dict(last_pass_trader_reports)
         inner_batches = list((pass_reports[-1] or {}).get("inner_batches") or []) if pass_reports else []
+        if bool(args.paired_same_pool_diagnostic):
+            available_compare_run_ids = {
+                str(trader): str((node or {}).get("run_id") or "").strip()
+                for trader, node in trader_reports.items()
+                if str((node or {}).get("run_id") or "").strip()
+            }
+            diagnostic_traders = sorted(available_compare_run_ids.keys())
+            paired_same_pool_diagnostic_summary["available_traders"] = list(diagnostic_traders)
+            paired_same_pool_diagnostic_summary["missing_traders"] = [
+                str(trader) for trader in traders if str(trader) not in diagnostic_traders
+            ]
+            if diagnostic_traders:
+                diagnostic_start_overrides = (
+                    dict(initial_continue_overrides)
+                    if initial_continue_overrides
+                    else _build_continue_overrides_from_continue_source_snapshot(
+                        continue_source_snapshot=continue_source_snapshot,
+                        traders=diagnostic_traders,
+                    )
+                )
+                diagnostic_schedule = _build_same_pool_paired_diagnostic_schedule(
+                    base_schedule=base_schedule,
+                    traders=diagnostic_traders,
+                    observation_schema_version=str(args.observation_schema_version or "").strip() or None,
+                    stage1_timesteps=int(args.stage1_timesteps),
+                    stage2_timesteps=int(args.stage2_timesteps),
+                    eval_episodes=int(args.eval_episodes),
+                    continue_overrides_by_trader=diagnostic_start_overrides,
+                )
+                diagnostic_schedule_path = _GENERATED_SCHEDULE_DIR / f"{bid}__paired_same_pool.json"
+                _write_json(diagnostic_schedule_path, diagnostic_schedule)
+                paired_same_pool_diagnostic_summary["generated_schedule_path"] = str(diagnostic_schedule_path.as_posix())
+                paired_same_pool_diagnostic_summary["start_source"] = (
+                    "screening_selected_candidate" if initial_continue_overrides else "original_continue_source"
+                )
+                if bool(args.dry_run):
+                    paired_same_pool_diagnostic_summary["status"] = "dry_run_planned"
+                else:
+                    diagnostic_run = _run_paired_same_pool_diagnostic_once(
+                        device=str(args.device),
+                        generated_schedule_path=diagnostic_schedule_path,
+                        traders=diagnostic_traders,
+                        seed=int(args.base_seed),
+                        max_parallel_traders=int(args.max_parallel_traders),
+                        as_of_date=str(args.as_of_date or "").strip(),
+                        observation_schema_version=str(args.observation_schema_version or "").strip(),
+                        reuse_selection_run_ids_by_trader=dict(available_compare_run_ids),
+                        compare_baseline_run_ids_by_trader=dict(available_compare_run_ids),
+                        dry_run=bool(args.dry_run),
+                    )
+                    paired_same_pool_diagnostic_summary["command"] = list(diagnostic_run.get("command") or [])
+                    paired_same_pool_diagnostic_summary["inner_batch_result_path"] = str(
+                        diagnostic_run.get("batch_result_path") or ""
+                    )
+                    diagnostic_batch_obj = (
+                        diagnostic_run.get("batch_obj") if isinstance(diagnostic_run.get("batch_obj"), dict) else {}
+                    )
+                    paired_same_pool_diagnostic_summary["inner_batch_id"] = str(diagnostic_batch_obj.get("batch_id") or "")
+                    if int(diagnostic_run.get("returncode") or 0) != 0:
+                        paired_same_pool_diagnostic_summary["status"] = "failed"
+                        paired_same_pool_diagnostic_summary["execution"] = {
+                            "returncode": int(diagnostic_run.get("returncode") or 0),
+                            "stdout": str(diagnostic_run.get("stdout") or ""),
+                            "stderr": str(diagnostic_run.get("stderr") or ""),
+                        }
+                    else:
+                        diagnostic_status = str(diagnostic_batch_obj.get("status") or "blocked").strip().lower()
+                        if diagnostic_status in {"skipped", "blocked", "failed"}:
+                            paired_same_pool_diagnostic_summary["status"] = str(diagnostic_status)
+                            paired_same_pool_diagnostic_summary["inner_batch"] = dict(diagnostic_batch_obj)
+                        else:
+                            paired_same_pool_diagnostic_summary.update(
+                                _summarize_paired_same_pool_diagnostic_batch(
+                                    traders=diagnostic_traders,
+                                    batch_obj=diagnostic_batch_obj,
+                                    compare_baseline_run_ids_by_trader=dict(available_compare_run_ids),
+                                    reuse_selection_run_ids_by_trader=dict(available_compare_run_ids),
+                                )
+                            )
+            else:
+                paired_same_pool_diagnostic_summary["status"] = "skipped_no_available_formal_run"
+        per_trader_min_profile, training_schedule_profile_audit = _build_per_trader_min_profile_summary(
+            sched=derived_schedule if isinstance(derived_schedule, dict) else {},
+            traders=traders,
+            base_seed=int(args.base_seed),
+            pass_seed_stride=int(args.pass_seed_stride),
+        )
         report = {
             "status": "success",
             "facts_only": True,
@@ -1669,12 +2452,20 @@ def main() -> int:
                 "sequential_passes": int(args.sequential_passes),
                 "base_seed": int(args.base_seed),
                 "pass_seed_stride": int(args.pass_seed_stride),
+                "screening_formal_repeat_runs": int(args.screening_formal_repeat_runs),
+                "screening_stage1_timesteps": int(args.screening_stage1_timesteps),
+                "screening_stage2_timesteps": int(args.screening_stage2_timesteps),
+                "screening_eval_episodes": int(args.screening_eval_episodes),
+                "paired_same_pool_diagnostic": bool(args.paired_same_pool_diagnostic),
                 "disable_shadow_reset": bool(args.disable_shadow_reset),
                 "require_continue_source": bool(args.require_continue_source),
             },
             "preflight": dict(preflight),
             "market_env_daily_facts_preflight": dict(market_env_preflight),
             "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+            "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
+            "screening": dict(screening_summary),
+            "paired_same_pool_diagnostic": dict(paired_same_pool_diagnostic_summary),
             "continue_source_preflight": {
                 "required": bool(args.require_continue_source),
                 "requested_observation_schema_version": str(args.observation_schema_version or ""),
@@ -1693,6 +2484,8 @@ def main() -> int:
                 "clean_after": bool(final_execution.get("clean_after")),
             },
             "passes": list(pass_reports),
+            "training_schedule_profile_audit": dict(training_schedule_profile_audit),
+            "per_trader_min_profile": dict(per_trader_min_profile),
             "search_reuse_diagnostics": _build_search_reuse_diagnostics(
                 pass_reports=pass_reports,
             ),

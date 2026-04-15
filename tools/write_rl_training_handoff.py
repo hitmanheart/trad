@@ -152,12 +152,13 @@ def _load_manifest_for_handoff(manifest_path: str) -> dict[str, Any]:
         return {}
 
 
-def _build_role_behavior_summary(meta: dict[str, Any]) -> tuple[str, str, str, str]:
+def _build_role_behavior_summary(meta: dict[str, Any]) -> tuple[str, str, str, str, str]:
     if not isinstance(meta, dict) or not meta:
-        return "-", "-", "-", "-"
+        return "-", "-", "-", "-", "-"
     role = str(meta.get("role_contract_version") or "-").strip() or "-"
     role_identity = str(meta.get("role_identity") or "-").strip() or "-"
     role_source = str(meta.get("role_source") or "-").strip() or "-"
+    style_card = str(meta.get("role_profit_style_summary_line") or "-").strip() or "-"
     style = meta.get("style_divergence_report") if isinstance(meta.get("style_divergence_report"), dict) else {}
     own = style.get("own_metrics") if isinstance(style.get("own_metrics"), dict) else {}
     behavior = str(own.get("behavior_profile_summary_line") or "-").strip() or "-"
@@ -174,7 +175,7 @@ def _build_role_behavior_summary(meta: dict[str, Any]) -> tuple[str, str, str, s
         behavior = gate_label
     elif gate_label:
         behavior = f"{gate_label}｜{behavior}"
-    return role, role_identity, role_source, behavior
+    return role, role_identity, style_card, role_source, behavior
 
 
 def _build_market_env_summary(meta: dict[str, Any]) -> str:
@@ -248,6 +249,59 @@ def _build_registry_write_gate_summary(meta: dict[str, Any]) -> str:
     if reason == "challenger_compare_summary_not_ready":
         return f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"
     return "-"
+
+
+def _build_reward_knob_audit_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "-"
+    audit = meta.get("reward_knob_influence_audit") if isinstance(meta.get("reward_knob_influence_audit"), dict) else {}
+    if not audit:
+        return "-"
+    status = str(audit.get("status") or "-").strip() or "-"
+    summary_line = str(audit.get("summary_line") or "").strip()
+    if not summary_line:
+        return f"status={status}"
+    return f"status={status}｜{summary_line}"
+
+
+def _build_observation_fit_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "-"
+    audit = meta.get("role_observation_fit_audit") if isinstance(meta.get("role_observation_fit_audit"), dict) else {}
+    if not audit:
+        return "-"
+    status = str(audit.get("status") or "-").strip() or "-"
+    summary_line = str(audit.get("summary_line") or "").strip()
+    if not summary_line:
+        return f"status={status}"
+    return f"status={status}｜{summary_line}"
+
+
+def _build_reward_candidate_pack_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "-"
+    pack = meta.get("reward_candidate_pack_summary") if isinstance(meta.get("reward_candidate_pack_summary"), dict) else {}
+    if not pack:
+        return "-"
+    pack_id = str(pack.get("pack_id") or "-").strip() or "-"
+    status = str(pack.get("status") or "-").strip() or "-"
+    summary_line = str(pack.get("summary_line") or "").strip()
+    if not summary_line:
+        return f"pack={pack_id}｜status={status}"
+    return f"pack={pack_id}｜status={status}｜{summary_line}"
+
+
+def _build_execution_friction_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "-"
+    summary = meta.get("execution_friction_summary") if isinstance(meta.get("execution_friction_summary"), dict) else {}
+    if not summary:
+        return "-"
+    status = str(summary.get("status") or "-").strip() or "-"
+    summary_line = str(summary.get("summary_line") or "").strip()
+    if not summary_line:
+        return f"status={status}"
+    return f"status={status}｜{summary_line}"
 
 
 def _infer_batch_duration_from_receipts(batch_id: str) -> tuple[str, str, str]:
@@ -606,14 +660,86 @@ def main() -> int:
             + " |"
         )
     lines.append("")
-    lines.append("## 角色与行为画像（本轮 trader 到底像什么打法）")
+    lines.append("## 奖惩旋钮影响快照（近似）")
     lines.append("")
-    lines.append("| trader | role_contract | role_identity | role_source | behavior_profile |")
-    lines.append("|---|---|---|---|---|")
+    lines.append("| trader | reward_knob_audit |")
+    lines.append("|---|---|")
     for f in facts:
         manifest_obj = _load_manifest_for_handoff(f.manifest_path)
         meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
-        role_contract, role_identity, role_source, behavior = _build_role_behavior_summary(meta)
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    f.trader,
+                    _build_reward_knob_audit_summary(meta),
+                ]
+            )
+            + " |"
+        )
+    lines.append("")
+    lines.append("## Observation 适配审计（当前输入够不够支撑该 trader）")
+    lines.append("")
+    lines.append("| trader | observation_fit_audit |")
+    lines.append("|---|---|")
+    for f in facts:
+        manifest_obj = _load_manifest_for_handoff(f.manifest_path)
+        meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    f.trader,
+                    _build_observation_fit_summary(meta),
+                ]
+            )
+            + " |"
+        )
+    lines.append("")
+    lines.append("## Reward 候选包（当前这轮到底在试什么）")
+    lines.append("")
+    lines.append("| trader | reward_candidate_pack |")
+    lines.append("|---|---|")
+    for f in facts:
+        manifest_obj = _load_manifest_for_handoff(f.manifest_path)
+        meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    f.trader,
+                    _build_reward_candidate_pack_summary(meta),
+                ]
+            )
+            + " |"
+        )
+    lines.append("")
+    lines.append("## 执行摩擦摘要（训练动作为什么落地会被打折）")
+    lines.append("")
+    lines.append("| trader | execution_friction |")
+    lines.append("|---|---|")
+    for f in facts:
+        manifest_obj = _load_manifest_for_handoff(f.manifest_path)
+        meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    f.trader,
+                    _build_execution_friction_summary(meta),
+                ]
+            )
+            + " |"
+        )
+    lines.append("")
+    lines.append("## 角色与行为画像（本轮 trader 到底像什么打法）")
+    lines.append("")
+    lines.append("| trader | role_contract | role_identity | style_card | role_source | behavior_profile |")
+    lines.append("|---|---|---|---|---|---|")
+    for f in facts:
+        manifest_obj = _load_manifest_for_handoff(f.manifest_path)
+        meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
+        role_contract, role_identity, style_card, role_source, behavior = _build_role_behavior_summary(meta)
         lines.append(
             "| "
             + " | ".join(
@@ -621,6 +747,7 @@ def main() -> int:
                     f.trader,
                     role_contract,
                     role_identity,
+                    style_card,
                     role_source,
                     behavior,
                 ]
@@ -635,7 +762,7 @@ def main() -> int:
     for f in facts:
         manifest_obj = _load_manifest_for_handoff(f.manifest_path)
         meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
-        _role_contract, _role_identity, _role_source, behavior = _build_role_behavior_summary(meta)
+        _role_contract, _role_identity, _style_card, _role_source, behavior = _build_role_behavior_summary(meta)
         result_node = (
             (rb.get(f.trader) or {}).get("result")
             if isinstance(rb.get(f.trader), dict)

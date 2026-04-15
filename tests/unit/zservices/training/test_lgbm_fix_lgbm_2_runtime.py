@@ -759,6 +759,9 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
                 "stable": {
                     "scope_id": "stable_minus_crash_tail_v1",
                     "excluded_features": ["crash_tail_ratio_20d"],
+                    "fit_reason": "stable 更适合先压低 crash tail 暴露，减少尾部急跌伤害。",
+                    "expected_money_improvement": "优先看 stable 的 20d/60d top10 avg_return 是否改善。",
+                    "risk_guardrail": "不要因为防尾部而把 stable 变成完全不敢参与。",
                 }
             },
             "scope_evidence_run_ids": ["selector_quality_repair_225238"],
@@ -786,6 +789,9 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
     assert manifest["paired_control_role"] == "stable_only_delta"
     assert manifest["feature_scope_details_by_trader"]["stable"]["excluded_features"] == ["crash_tail_ratio_20d"]
     assert "crash_tail_ratio_20d" not in manifest["feature_scope_details_by_trader"]["stable"]["feature_cols"]
+    assert "压低 crash tail 暴露" in manifest["feature_scope_details_by_trader"]["stable"]["fit_reason"]
+    assert "20d/60d top10 avg_return" in manifest["feature_scope_details_by_trader"]["stable"]["expected_money_improvement"]
+    assert "不敢参与" in manifest["feature_scope_details_by_trader"]["stable"]["risk_guardrail"]
     assert manifest["feature_scope_details_by_trader"]["trend"]["scope_id"] == "shared_scope_all_traders"
 
 

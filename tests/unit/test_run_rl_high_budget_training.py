@@ -1,9 +1,14 @@
+import json
+import sys
 from pathlib import Path
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+import tools.show_rl_training_batch_summary as show_batch_summary_mod
+import tools.write_rl_training_handoff as write_handoff_mod
 from tools.show_rl_training_batch_summary import (
     _build_fundamental_runtime_summary as build_batch_fundamental_runtime_summary,
     _build_registry_write_gate_summary as build_batch_registry_write_gate_summary,
+    _build_reward_knob_audit_summary as build_batch_reward_knob_audit_summary,
     _build_role_behavior_summary as build_batch_role_behavior_summary,
     _build_market_env_summary as build_batch_market_env_summary,
     _build_sector_env_summary as build_batch_sector_env_summary,
@@ -11,6 +16,7 @@ from tools.show_rl_training_batch_summary import (
 from tools.write_rl_training_handoff import (
     _build_fundamental_runtime_summary as build_handoff_fundamental_runtime_summary,
     _build_registry_write_gate_summary as build_handoff_registry_write_gate_summary,
+    _build_reward_knob_audit_summary as build_handoff_reward_knob_audit_summary,
     _build_role_behavior_summary as build_handoff_role_behavior_summary,
     _build_market_env_summary as build_handoff_market_env_summary,
     _build_sector_env_summary as build_handoff_sector_env_summary,
@@ -19,6 +25,8 @@ from tools.rl_evaluation_p1_facts import build_market_stage_fit_facts
 from tools.run_rl_high_budget_training import (
     _build_registry_write_gate_summary_line,
     _build_high_budget_schedule,
+    _build_per_trader_min_profile_summary,
+    _build_same_pool_paired_diagnostic_schedule,
     _build_progress_payload,
     _estimate_high_budget_eta_from_child_task,
     _build_training_vs_live_metric_summary,
@@ -32,6 +40,7 @@ from tools.run_rl_high_budget_training import (
     _extract_turnover_cost_ratio,
     _load_monthly_return_summary_for_trader,
     _merge_best_trader_reports,
+    _select_screening_candidates_from_batch,
 )
 
 
@@ -85,6 +94,41 @@ def test_build_high_budget_schedule_applies_budget_overrides() -> None:
     assert out["__high_budget_training__"]["selected_traders"] == ["stable"]
     assert out["__high_budget_training__"]["pass_index"] == 2
     assert out["__high_budget_training__"]["pass_seed"] == 1042
+
+
+def test_build_same_pool_paired_diagnostic_schedule_disables_registry_write() -> None:
+    base = {
+        "stable": {
+            "formal_repeat_runs": 2,
+            "stage1_timesteps": 50000,
+            "stage2_timesteps": 20000,
+            "shadow_reset_enabled": True,
+            "eval_episodes": 6,
+        }
+    }
+
+    out = _build_same_pool_paired_diagnostic_schedule(
+        base_schedule=base,
+        traders=["stable"],
+        observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        stage1_timesteps=70000,
+        stage2_timesteps=28000,
+        eval_episodes=4,
+        continue_overrides_by_trader={
+            "stable": {
+                "force_continue_artifact_id": "artifact_s",
+                "force_continue_manifest_path": "/tmp/stable.json",
+                "force_continue_source": "registry",
+            }
+        },
+    )
+
+    assert out["stable"]["formal_repeat_runs"] == 1
+    assert out["stable"]["registry_write_enabled"] is False
+    assert out["stable"]["shadow_reset_enabled"] is False
+    assert out["stable"]["force_continue_artifact_id"] == "artifact_s"
+    assert out["__schedule_meta__"]["diagnostic_only"] is True
+    assert out["__schedule_meta__"]["diagnostic_kind"] == "same_pool_paired_control"
 
 
 def test_build_continue_source_snapshot_reads_registry_and_bootstrap() -> None:
@@ -197,6 +241,840 @@ def test_merge_best_trader_reports_prefers_higher_compare_score() -> None:
     assert merged["opportunistic"]["artifact_id"] == "a2"
     assert merged["opportunistic"]["continue_source_label"] == "high_budget_best_so_far"
 
+
+def test_select_screening_candidates_prefers_profitability_after_fee() -> None:
+    batch_obj = {
+        "results_by_trader_type": {
+            "stable": {
+                "repeat_results": [
+                    {
+                        "repeat_index": 1,
+                        "repeat_total": 2,
+                        "seed": 42,
+                        "repeat_selection_mode": "new_pool",
+                        "result": {
+                            "trader_type": "stable",
+                            "run_id": "screen_run_a",
+                            "artifact_id": "screen_artifact_a",
+                            "manifest_path": "/tmp/screen_a.json",
+                            "promotion_decision": {"challenger_compare_score": 0.41},
+                            "metrics": {
+                                "compare": {
+                                    "challenger_summary": {
+                                        "quality_gate_passed": True,
+                                        "evidence_gate_passed": True,
+                                        "profitability_after_fee": 0.010,
+                                        "profitability_mean": 0.020,
+                                        "max_drawdown_mean": -0.120,
+                                    }
+                                }
+                            },
+                        },
+                    },
+                    {
+                        "repeat_index": 2,
+                        "repeat_total": 2,
+                        "seed": 43,
+                        "repeat_selection_mode": "same_pool",
+                        "result": {
+                            "trader_type": "stable",
+                            "run_id": "screen_run_b",
+                            "artifact_id": "screen_artifact_b",
+                            "manifest_path": "/tmp/screen_b.json",
+                            "promotion_decision": {"challenger_compare_score": 0.350},
+                            "metrics": {
+                                "compare": {
+                                    "challenger_summary": {
+                                        "quality_gate_passed": True,
+                                        "evidence_gate_passed": True,
+                                        "profitability_after_fee": 0.018,
+                                        "profitability_mean": 0.019,
+                                        "max_drawdown_mean": -0.130,
+                                    }
+                                }
+                            },
+                        },
+                    },
+                ]
+            }
+        }
+    }
+
+    out = _select_screening_candidates_from_batch(traders=["stable"], batch_obj=batch_obj)
+
+    assert out["selection_policy"] == "fee_first_v1"
+    assert out["selected_traders"] == ["stable"]
+    assert out["by_trader"]["stable"]["run_id"] == "screen_run_b"
+    assert out["by_trader"]["stable"]["seed"] == 43
+
+
+def test_build_per_trader_min_profile_summary_surfaces_differing_fields() -> None:
+    summary, audit = _build_per_trader_min_profile_summary(
+        sched={
+            "stable": {
+                "formal_repeat_runs": 2,
+                "formal_repeat_selection_mode": "same_pool",
+                "repeat_seed_stride": 1,
+                "turnover_penalty_coef": 0.0005,
+                "holding_count_penalty_coef": 0.006,
+                "risk_pressure_reward_scale": 0.25,
+                "fine_selection_priority_ratio": 0.45,
+                "algo_overrides": {"ent_coef": 0.004},
+            },
+            "trend": {
+                "formal_repeat_runs": 2,
+                "formal_repeat_selection_mode": "same_pool",
+                "repeat_seed_stride": 1,
+                "turnover_penalty_coef": 0.00035,
+                "holding_count_penalty_coef": 0.006,
+                "risk_pressure_reward_scale": 0.25,
+                "fine_selection_priority_ratio": 0.35,
+                "algo_overrides": {"ent_coef": 0.012},
+            },
+        },
+        traders=["stable", "trend"],
+        base_seed=42,
+        pass_seed_stride=1000,
+    )
+
+    assert summary["status"] == "ready"
+    assert summary["seed_policy"]["mode"] == "shared_batch_seed_v1"
+    assert summary["seed_policy"]["per_trader_independent_seed_enabled"] is False
+    assert "ent_coef" in summary["differing_fields"]
+    assert "turnover_penalty_coef" in summary["differing_fields"]
+    assert "formal_repeat_selection_mode" in summary["shared_fields"]
+    assert summary["by_trader"]["stable"]["ent_coef"] == 0.004
+    assert summary["by_trader"]["trend"]["fine_selection_priority_ratio"] == 0.35
+    assert audit["configured_trader_count"] == 2
+
+
+def test_main_blocks_invalid_screening_profile(monkeypatch, tmp_path: Path, capsys) -> None:
+    from tools import run_rl_high_budget_training as mod
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_rl_high_budget_training.py",
+            "--screening-formal-repeat-runs",
+            "2",
+        ],
+    )
+
+    assert mod.main() == 2
+    out = capsys.readouterr().out
+    assert '"reason": "invalid_screening_profile"' in out
+
+
+def test_main_screening_selected_artifact_is_injected_into_pass1_schedule(monkeypatch, tmp_path: Path) -> None:
+    from tools import run_rl_high_budget_training as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        json_dumps(
+            {
+                "stable": {
+                    "formal_repeat_runs": 1,
+                    "repeat_seed_stride": 1,
+                    "formal_repeat_selection_mode": "same_pool",
+                    "stage1_timesteps": 1000,
+                    "stage2_timesteps": 500,
+                    "eval_episodes": 2,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    manifest_a = tmp_path / "screen_a_manifest.json"
+    manifest_b = tmp_path / "screen_b_manifest.json"
+    manifest_main = tmp_path / "main_manifest.json"
+    for path in (manifest_a, manifest_b, manifest_main):
+        path.write_text(
+            f'{{"metadata":{{"model_compatibility_signature":{{"observation_schema_version":"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"}}}}}}\n',
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr(
+        mod,
+        "_collect_local_index_daily_coverage",
+        lambda **kwargs: {
+            "dataset_dir": "trad_data/unified/raw/index/daily",
+            "exists": True,
+            "snapshot_file_count": 3,
+            "oldest_trade_date": "20260318",
+            "latest_trade_date": "20260322",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {"ready": True, "status": "ready", "effective_source": "cache"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_ensure_latest_trading_plan_input_consistency",
+        lambda **kwargs: {
+            "facts_only": True,
+            "status": "ready",
+            "latest_plan_window_end": "2026-03-22",
+            "stale_plan_inputs": False,
+            "refresh_status": "refreshed_ok",
+            "blocked": False,
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_build_stock_selection_quality_quickcheck",
+        lambda **kwargs: {
+            "status": "ok",
+            "stop_training_recommended": False,
+            "recommended_action": "continue_training",
+            "severe_traders": [],
+            "warning_traders": [],
+            "summary_line": "",
+        },
+    )
+    monkeypatch.setattr(mod, "_load_registry_snapshot", lambda: {})
+    monkeypatch.setattr(mod, "_load_bootstrap_registry_snapshot", lambda: {})
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
+    monkeypatch.setattr(mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
+    monkeypatch.setattr(mod, "_find_matching_active_formal_batch_task", lambda **kwargs: None)
+
+    screening_batch_obj = {
+        "status": "success",
+        "batch_id": "screen_batch_001",
+        "results_by_trader_type": {
+            "stable": {
+                "repeat_results": [
+                    {
+                        "repeat_index": 1,
+                        "repeat_total": 2,
+                        "seed": 42,
+                        "repeat_selection_mode": "new_pool",
+                        "result": {
+                            "trader_type": "stable",
+                            "run_id": "screen_run_a",
+                            "artifact_id": "screen_artifact_a",
+                            "manifest_path": str(manifest_a),
+                            "promotion_decision": {"challenger_compare_score": 0.41},
+                            "metrics": {
+                                "compare": {
+                                    "challenger_summary": {
+                                        "quality_gate_passed": True,
+                                        "evidence_gate_passed": True,
+                                        "profitability_after_fee": 0.010,
+                                        "profitability_mean": 0.020,
+                                        "max_drawdown_mean": -0.120,
+                                    }
+                                }
+                            },
+                        },
+                    },
+                    {
+                        "repeat_index": 2,
+                        "repeat_total": 2,
+                        "seed": 43,
+                        "repeat_selection_mode": "same_pool",
+                        "result": {
+                            "trader_type": "stable",
+                            "run_id": "screen_run_b",
+                            "artifact_id": "screen_artifact_b",
+                            "manifest_path": str(manifest_b),
+                            "promotion_decision": {"challenger_compare_score": 0.350},
+                            "metrics": {
+                                "compare": {
+                                    "challenger_summary": {
+                                        "quality_gate_passed": True,
+                                        "evidence_gate_passed": True,
+                                        "profitability_after_fee": 0.018,
+                                        "profitability_mean": 0.019,
+                                        "max_drawdown_mean": -0.130,
+                                    }
+                                }
+                            },
+                        },
+                    },
+                ]
+            }
+        },
+    }
+    monkeypatch.setattr(
+        mod,
+        "_run_screening_schedule_once",
+        lambda **kwargs: {
+            "command": ["python", "tools/run_rl_training_from_schedule.py"],
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "batch_obj": screening_batch_obj,
+            "batch_result_path": "runtime_data/tmp/screening_batch.json",
+        },
+    )
+
+    main_batch_obj = {
+        "status": "success",
+        "batch_id": "main_batch_001",
+        "execution": {
+            "requested_max_parallel_traders": 1,
+            "effective_max_parallel_traders": 1,
+            "serial_fallback": True,
+            "wave_count": 1,
+            "waves": [],
+            "wall_seconds": 1.0,
+            "preflight_before": [],
+            "preflight_after": [],
+            "clean_after": True,
+        },
+        "results_by_trader_type": {
+            "stable": {
+                "status": "done",
+                "result": {
+                    "success": True,
+                    "trader_type": "stable",
+                    "run_id": "main_run_stable",
+                    "artifact_id": "main_artifact_stable",
+                    "manifest_path": str(manifest_main),
+                    "training_mode": "self_bootstrap_continue",
+                    "promotion_decision": {
+                        "decision": "keep",
+                        "challenger_compare_score": 0.02,
+                        "challenger_compare_summary": {
+                            "quality_gate_passed": True,
+                            "evidence_gate_passed": True,
+                            "profitability_after_fee": 0.012,
+                            "profitability_mean": 0.018,
+                            "max_drawdown_mean": -0.11,
+                        },
+                    },
+                    "metrics": {
+                        "eval": {
+                            "profitability_after_fee_estimate": {"realistic_with_min_commission": 0.012},
+                            "avg_episode_reward": 1.0,
+                        },
+                        "quality_gate": {"passed": True},
+                    },
+                    "evidence_gate": {"passed": True},
+                },
+            }
+        },
+    }
+    monkeypatch.setattr(mod, "_extract_child_batch_payload", lambda child_node: (main_batch_obj, tmp_path / "main_batch_result.json"))
+
+    class _FakeProc:
+        def __init__(self) -> None:
+            self.returncode = 0
+
+        def poll(self):
+            return 0
+
+        def communicate(self):
+            return ("{}", "")
+
+    monkeypatch.setattr(mod.subprocess, "Popen", lambda *args, **kwargs: _FakeProc())
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_rl_high_budget_training.py",
+            "--base-schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "stable",
+            "--as-of-date",
+            "2026-03-22",
+            "--observation-schema-version",
+            RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "--screening-formal-repeat-runs",
+            "2",
+            "--screening-stage1-timesteps",
+            "300",
+                "--screening-stage2-timesteps",
+                "120",
+                "--screening-eval-episodes",
+                "2",
+            ],
+        )
+
+    assert mod.main() == 0
+
+    pass1_schedule = next((tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training" / "generated_schedules").glob("*__pass1.json"))
+    schedule_obj = json_load(pass1_schedule)
+    assert schedule_obj["stable"]["force_continue_artifact_id"] == "screen_artifact_b"
+    assert schedule_obj["stable"]["force_continue_manifest_path"] == str(manifest_b)
+
+    report_path = tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training_last.json"
+    report_obj = json_load(report_path)
+    assert report_obj["screening"]["status"] == "completed"
+    assert report_obj["screening"]["by_trader"]["stable"]["run_id"] == "screen_run_b"
+
+
+def test_main_report_includes_per_trader_min_profile_and_trader_profile(monkeypatch, tmp_path: Path) -> None:
+    from tools import run_rl_high_budget_training as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        json_dumps(
+            {
+                "stable": {
+                    "formal_repeat_runs": 2,
+                    "repeat_seed_stride": 1,
+                    "formal_repeat_selection_mode": "same_pool",
+                    "stage1_timesteps": 1000,
+                    "stage2_timesteps": 500,
+                    "eval_episodes": 2,
+                    "turnover_penalty_coef": 0.0005,
+                    "holding_count_penalty_coef": 0.006,
+                    "risk_pressure_reward_scale": 0.25,
+                    "fine_selection_priority_ratio": 0.45,
+                    "algo_overrides": {"ent_coef": 0.004},
+                },
+                "trend": {
+                    "formal_repeat_runs": 2,
+                    "repeat_seed_stride": 1,
+                    "formal_repeat_selection_mode": "same_pool",
+                    "stage1_timesteps": 1000,
+                    "stage2_timesteps": 500,
+                    "eval_episodes": 2,
+                    "turnover_penalty_coef": 0.00035,
+                    "holding_count_penalty_coef": 0.006,
+                    "risk_pressure_reward_scale": 0.25,
+                    "fine_selection_priority_ratio": 0.35,
+                    "algo_overrides": {"ent_coef": 0.012},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    manifest_stable = tmp_path / "stable_manifest.json"
+    manifest_trend = tmp_path / "trend_manifest.json"
+    manifest_stable.write_text(
+        json_dumps(
+            {
+                "metadata": {
+                    "model_compatibility_signature": {
+                        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+                    },
+                    "training_schedule_profile": {
+                        "ent_coef": 0.004,
+                        "turnover_penalty_coef": 0.0005,
+                        "holding_count_penalty_coef": 0.006,
+                        "risk_pressure_reward_scale": 0.25,
+                        "formal_repeat_runs": 2,
+                        "formal_repeat_selection_mode": "same_pool",
+                        "repeat_seed_stride": 1,
+                        "fine_selection_priority_ratio": 0.45,
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest_trend.write_text(
+        json_dumps(
+            {
+                "metadata": {
+                    "model_compatibility_signature": {
+                        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+                    },
+                    "training_schedule_profile": {
+                        "ent_coef": 0.012,
+                        "turnover_penalty_coef": 0.00035,
+                        "holding_count_penalty_coef": 0.006,
+                        "risk_pressure_reward_scale": 0.25,
+                        "formal_repeat_runs": 2,
+                        "formal_repeat_selection_mode": "same_pool",
+                        "repeat_seed_stride": 1,
+                        "fine_selection_priority_ratio": 0.35,
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        mod,
+        "_collect_local_index_daily_coverage",
+        lambda **kwargs: {
+            "dataset_dir": "trad_data/unified/raw/index/daily",
+            "exists": True,
+            "snapshot_file_count": 3,
+            "oldest_trade_date": "20260318",
+            "latest_trade_date": "20260322",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {"ready": True, "status": "ready", "effective_source": "cache"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_ensure_latest_trading_plan_input_consistency",
+        lambda **kwargs: {
+            "facts_only": True,
+            "status": "ready",
+            "latest_plan_window_end": "2026-03-22",
+            "stale_plan_inputs": False,
+            "refresh_status": "refreshed_ok",
+            "blocked": False,
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_build_stock_selection_quality_quickcheck",
+        lambda **kwargs: {
+            "status": "ok",
+            "stop_training_recommended": False,
+            "recommended_action": "continue_training",
+            "severe_traders": [],
+            "warning_traders": [],
+            "summary_line": "",
+        },
+    )
+    monkeypatch.setattr(mod, "_load_registry_snapshot", lambda: {})
+    monkeypatch.setattr(mod, "_load_bootstrap_registry_snapshot", lambda: {})
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
+    monkeypatch.setattr(mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
+    monkeypatch.setattr(mod, "_find_matching_active_formal_batch_task", lambda **kwargs: None)
+
+    main_batch_obj = {
+        "status": "success",
+        "batch_id": "main_batch_002",
+        "execution": {
+            "requested_max_parallel_traders": 2,
+            "effective_max_parallel_traders": 2,
+            "serial_fallback": False,
+            "wave_count": 1,
+            "waves": [],
+            "wall_seconds": 1.0,
+            "preflight_before": [],
+            "preflight_after": [],
+            "clean_after": True,
+        },
+        "results_by_trader_type": {
+            "stable": {
+                "status": "done",
+                "result": {
+                    "success": True,
+                    "trader_type": "stable",
+                    "run_id": "run_stable",
+                    "artifact_id": "artifact_stable",
+                    "manifest_path": str(manifest_stable),
+                    "training_mode": "self_bootstrap_continue",
+                    "promotion_decision": {
+                        "decision": "keep",
+                        "challenger_compare_score": 0.02,
+                        "challenger_compare_summary": {
+                            "quality_gate_passed": True,
+                            "evidence_gate_passed": True,
+                            "profitability_after_fee": 0.012,
+                            "profitability_mean": 0.018,
+                            "max_drawdown_mean": -0.11,
+                        },
+                    },
+                    "metrics": {
+                        "eval": {
+                            "profitability_after_fee_estimate": {"realistic_with_min_commission": 0.012},
+                        },
+                        "quality_gate": {"passed": True},
+                    },
+                    "evidence_gate": {"passed": True},
+                },
+            },
+            "trend": {
+                "status": "done",
+                "result": {
+                    "success": True,
+                    "trader_type": "trend",
+                    "run_id": "run_trend",
+                    "artifact_id": "artifact_trend",
+                    "manifest_path": str(manifest_trend),
+                    "training_mode": "self_bootstrap_continue",
+                    "promotion_decision": {
+                        "decision": "keep",
+                        "challenger_compare_score": 0.03,
+                        "challenger_compare_summary": {
+                            "quality_gate_passed": True,
+                            "evidence_gate_passed": True,
+                            "profitability_after_fee": 0.013,
+                            "profitability_mean": 0.019,
+                            "max_drawdown_mean": -0.10,
+                        },
+                    },
+                    "metrics": {
+                        "eval": {
+                            "profitability_after_fee_estimate": {"realistic_with_min_commission": 0.013},
+                        },
+                        "quality_gate": {"passed": True},
+                    },
+                    "evidence_gate": {"passed": True},
+                },
+            },
+        },
+    }
+    monkeypatch.setattr(mod, "_extract_child_batch_payload", lambda child_node: (main_batch_obj, tmp_path / "main_batch_result.json"))
+
+    class _FakeProc:
+        def __init__(self) -> None:
+            self.returncode = 0
+
+        def poll(self):
+            return 0
+
+        def communicate(self):
+            return ("{}", "")
+
+    monkeypatch.setattr(mod.subprocess, "Popen", lambda *args, **kwargs: _FakeProc())
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_rl_high_budget_training.py",
+            "--base-schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "stable,trend",
+            "--as-of-date",
+            "2026-03-22",
+            "--observation-schema-version",
+            RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        ],
+    )
+
+    assert mod.main() == 0
+
+    report_obj = json_load(tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training_last.json")
+    assert report_obj["per_trader_min_profile"]["seed_policy"]["mode"] == "shared_batch_seed_v1"
+    assert "ent_coef" in report_obj["per_trader_min_profile"]["differing_fields"]
+    assert "fine_selection_priority_ratio" in report_obj["per_trader_min_profile"]["differing_fields"]
+    assert report_obj["training_schedule_profile_audit"]["configured_trader_count"] == 2
+    assert report_obj["traders"]["stable"]["training_schedule_profile"]["ent_coef"] == 0.004
+    assert report_obj["traders"]["trend"]["training_schedule_profile"]["fine_selection_priority_ratio"] == 0.35
+
+
+def test_main_paired_same_pool_diagnostic_writes_diagnostic_summary(monkeypatch, tmp_path: Path) -> None:
+    from tools import run_rl_high_budget_training as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        json_dumps(
+            {
+                "stable": {
+                    "formal_repeat_runs": 1,
+                    "repeat_seed_stride": 1,
+                    "formal_repeat_selection_mode": "same_pool",
+                    "stage1_timesteps": 1000,
+                    "stage2_timesteps": 500,
+                    "eval_episodes": 2,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    manifest_main = tmp_path / "main_manifest.json"
+    manifest_diag = tmp_path / "diag_manifest.json"
+    for path in (manifest_main, manifest_diag):
+        path.write_text(
+            f'{{"metadata":{{"model_compatibility_signature":{{"observation_schema_version":"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"}}}}}}\n',
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr(
+        mod,
+        "_collect_local_index_daily_coverage",
+        lambda **kwargs: {
+            "dataset_dir": "trad_data/unified/raw/index/daily",
+            "exists": True,
+            "snapshot_file_count": 3,
+            "oldest_trade_date": "20260318",
+            "latest_trade_date": "20260322",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {"ready": True, "status": "ready", "effective_source": "cache"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_ensure_latest_trading_plan_input_consistency",
+        lambda **kwargs: {
+            "facts_only": True,
+            "status": "ready",
+            "latest_plan_window_end": "2026-03-22",
+            "stale_plan_inputs": False,
+            "refresh_status": "refreshed_ok",
+            "blocked": False,
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_build_stock_selection_quality_quickcheck",
+        lambda **kwargs: {
+            "status": "ok",
+            "stop_training_recommended": False,
+            "recommended_action": "continue_training",
+            "severe_traders": [],
+            "warning_traders": [],
+            "summary_line": "",
+        },
+    )
+    monkeypatch.setattr(mod, "_load_registry_snapshot", lambda: {})
+    monkeypatch.setattr(mod, "_load_bootstrap_registry_snapshot", lambda: {})
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
+    monkeypatch.setattr(mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
+    monkeypatch.setattr(mod, "_find_matching_active_formal_batch_task", lambda **kwargs: None)
+
+    main_batch_obj = {
+        "status": "success",
+        "batch_id": "main_batch_001",
+        "execution": {
+            "requested_max_parallel_traders": 1,
+            "effective_max_parallel_traders": 1,
+            "serial_fallback": True,
+            "wave_count": 1,
+            "waves": [],
+            "wall_seconds": 1.0,
+            "preflight_before": [],
+            "preflight_after": [],
+            "clean_after": True,
+        },
+        "results_by_trader_type": {
+            "stable": {
+                "status": "done",
+                "result": {
+                    "success": True,
+                    "trader_type": "stable",
+                    "run_id": "main_run_stable",
+                    "artifact_id": "main_artifact_stable",
+                    "manifest_path": str(manifest_main),
+                    "training_mode": "self_bootstrap_continue",
+                    "promotion_decision": {
+                        "decision": "keep",
+                        "challenger_compare_score": 0.02,
+                        "challenger_compare_summary": {
+                            "quality_gate_passed": True,
+                            "evidence_gate_passed": True,
+                            "profitability_after_fee": 0.012,
+                            "profitability_mean": 0.018,
+                            "max_drawdown_mean": -0.11,
+                        },
+                    },
+                    "metrics": {
+                        "eval": {
+                            "profitability_after_fee_estimate": {"realistic_with_min_commission": 0.012},
+                            "avg_episode_reward": 1.0,
+                        },
+                        "quality_gate": {"passed": True},
+                    },
+                    "evidence_gate": {"passed": True},
+                },
+            }
+        },
+    }
+    monkeypatch.setattr(mod, "_extract_child_batch_payload", lambda child_node: (main_batch_obj, tmp_path / "main_batch_result.json"))
+
+    class _FakeProc:
+        def __init__(self) -> None:
+            self.returncode = 0
+
+        def poll(self):
+            return 0
+
+        def communicate(self):
+            return ("{}", "")
+
+    monkeypatch.setattr(mod.subprocess, "Popen", lambda *args, **kwargs: _FakeProc())
+    monkeypatch.setattr(
+        mod,
+        "_run_paired_same_pool_diagnostic_once",
+        lambda **kwargs: {
+            "command": ["python", "tools/run_rl_training_from_schedule.py", "--allow-diagnostic-schedule"],
+            "returncode": 0,
+            "stdout": "",
+            "stderr": "",
+            "batch_obj": {
+                "status": "success",
+                "batch_id": "diag_batch_001",
+                "results_by_trader_type": {
+                    "stable": {
+                        "status": "done",
+                        "result": {
+                            "run_id": "diag_run_stable",
+                            "artifact_id": "diag_artifact_stable",
+                            "manifest_path": str(manifest_diag),
+                            "promotion_decision": {
+                                "challenger_compare_score": -0.01,
+                                "challenger_compare_summary": {
+                                    "quality_gate_passed": True,
+                                    "evidence_gate_passed": True,
+                                    "profitability_after_fee": 0.011,
+                                    "profitability_mean": 0.017,
+                                    "max_drawdown_mean": -0.10,
+                                },
+                            },
+                        },
+                    }
+                },
+            },
+            "batch_result_path": "runtime_data/tmp/diag_batch.json",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_load_manifest_metadata",
+        lambda path: {
+            "selection_reuse_summary_line": "选股池=复用 run_id=main_run_stable",
+            "compare_baseline_source": "selection_reuse_control",
+            "registry_write_gate": {"allowed": False, "reason": "registry_write_disabled"},
+        }
+        if str(path) == str(manifest_diag)
+        else {
+            "model_compatibility_signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL}
+        },
+    )
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_rl_high_budget_training.py",
+            "--base-schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "stable",
+            "--as-of-date",
+            "2026-03-22",
+            "--observation-schema-version",
+            RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "--paired-same-pool-diagnostic",
+        ],
+    )
+
+    assert mod.main() == 0
+
+    report_path = tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training_last.json"
+    report_obj = json_load(report_path)
+    diag = report_obj["paired_same_pool_diagnostic"]
+    assert diag["status"] == "completed"
+    assert diag["formal_result_is_official"] is True
+    assert diag["same_pool_result_is_diagnostic_only"] is True
+    assert diag["by_trader"]["stable"]["compare_baseline_run_id"] == "main_run_stable"
+    assert diag["by_trader"]["stable"]["selection_reuse_run_id"] == "main_run_stable"
+    assert diag["by_trader"]["stable"]["registry_write_allowed"] is False
 
 def test_high_budget_index_daily_preflight_reads_dated_snapshots(tmp_path: Path) -> None:
     dataset_dir = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
@@ -391,6 +1269,7 @@ def test_build_role_behavior_summary_reads_manifest_style_readout() -> None:
         "role_contract_version": "explorer_repair_v1",
         "role_identity": "修复探索：优先寻找结构修复与反转确认，不复制 trend，也不回到宽池乱探索",
         "role_source": "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS",
+        "role_profit_style_summary_line": "赚结构修复确认的钱｜禁宽撒网乱试和追远端趋势｜节奏=等修复确认再做",
         "research_divergence_gate": {
             "status": "restricted_independent_alpha_claim",
             "can_claim_independent_alpha_leg": False,
@@ -407,13 +1286,32 @@ def test_build_role_behavior_summary_reads_manifest_style_readout() -> None:
 
     assert "explorer_repair_v1" in batch_summary
     assert "source=tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS" in batch_summary
+    assert "style_card=赚结构修复确认的钱" in batch_summary
     assert "gate=限制独立腿宣称" in batch_summary
     assert "行为" not in batch_summary  # helper 输出保持纯内容，避免读板脚本再重复包词
     assert handoff_summary[0] == "explorer_repair_v1"
     assert "修复探索" in handoff_summary[1]
-    assert handoff_summary[2] == "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS"
-    assert "研究门禁=限制独立腿宣称" in handoff_summary[3]
-    assert "轻仓试探" in handoff_summary[3]
+    assert "赚结构修复确认的钱" in handoff_summary[2]
+    assert handoff_summary[3] == "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS"
+    assert "研究门禁=限制独立腿宣称" in handoff_summary[4]
+    assert "轻仓试探" in handoff_summary[4]
+
+
+def test_build_reward_knob_audit_summary_reads_manifest_snapshot() -> None:
+    meta = {
+        "reward_knob_influence_audit": {
+            "status": "ready",
+            "summary_line": "anchor=|profitability_mean| turnover~0.120x invalid~0.030x holding_last~0.010x risk_last~0.005x ent=0.0040",
+        }
+    }
+
+    batch_summary = build_batch_reward_knob_audit_summary(meta)
+    handoff_summary = build_handoff_reward_knob_audit_summary(meta)
+
+    assert "reward_audit=ready" in batch_summary
+    assert "turnover~0.120x" in batch_summary
+    assert handoff_summary.startswith("status=ready｜")
+    assert "risk_last~0.005x" in handoff_summary
 
 
 def test_build_market_stage_fit_facts_reports_headwind_when_current_window_negative() -> None:
@@ -426,6 +1324,335 @@ def test_build_market_stage_fit_facts_reports_headwind_when_current_window_negat
     assert out["stage_label"] == "长期有效但当前阶段承压"
     assert out["cross_seed_state"] == "unstable"
     assert "跨seed=unstable" in out["summary_line"]
+
+
+def test_show_rl_training_batch_summary_prints_cross_seed_and_stage_fit(monkeypatch, tmp_path: Path, capsys) -> None:
+    manifest_path = tmp_path / "stable_manifest.json"
+    manifest_path.write_text(
+        json_dumps(
+            {
+                "metadata": {
+                    "optimization_summary_line": "优化类型=基线续训｜优化包=baseline__stable__2026-03-17",
+                    "selection_reuse_summary_line": "选股池=复用",
+                    "role_contract_version": "stable_income_v1",
+                    "role_identity": "稳健质量持有",
+                    "role_source": "docs/howto/rl_role_contracts_and_style_divergence.md",
+                    "role_profit_style_summary_line": "赚稳健质量持有的钱｜禁高频乱切和大回撤硬扛｜节奏=慢出手耐心拿",
+                    "registry_write_gate": {
+                        "allowed": False,
+                        "reason": "compare_summary_not_ready",
+                        "compare_summary_status": "degraded",
+                    },
+                    "research_divergence_gate": {
+                        "status": "restricted_independent_alpha_claim",
+                    },
+                    "style_divergence_report": {
+                        "own_metrics": {
+                            "behavior_profile_summary_line": "低换手｜耐心持有｜回撤先收缩"
+                        }
+                    },
+                    "reward_knob_influence_audit": {
+                        "status": "ready",
+                        "summary_line": "anchor=|profitability_mean| turnover~0.120x invalid~0.030x holding_last~0.010x risk_last~0.005x ent=0.0040",
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    batch_path = tmp_path / "rl_training_batch_last.json"
+    batch_path.write_text(
+        json_dumps(
+            {
+                "batch_id": "batch_p4_summary_001",
+                "mode": "formal",
+                "status": "finished",
+                "as_of_date": "2026-03-22",
+                "trader_types": ["stable"],
+                "results_by_trader_type": {
+                    "stable": {
+                        "result": {
+                            "run_id": "rl_stable_seed42",
+                            "manifest_path": str(manifest_path),
+                            "metrics": {
+                                "eval": {
+                                    "profitability_mean": 0.12,
+                                    "profitability_after_fee_estimate": {
+                                        "rate_only_min0": 0.09,
+                                        "realistic_with_min_commission": 0.07,
+                                    },
+                                }
+                            },
+                        },
+                        "repeat_summary": {},
+                        "repeat_search_reuse_diagnostics": {},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        show_batch_summary_mod,
+        "build_rl_evaluation_p1_facts",
+        lambda **kwargs: {
+            "baseline_delta": {"summary_line": "当前20日跑赢等权 +3.00pct"},
+            "multi_window_consistency": {"summary_line": "最近3窗 2 窗跑赢等权"},
+            "cross_seed_consistency": {"summary_line": "跨seed稳定｜sample_runs=2"},
+            "market_stage_fit": {"summary_line": "当前阶段顺风｜跨seed=stable"},
+        },
+    )
+    monkeypatch.setattr(show_batch_summary_mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
+    monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--batch", str(batch_path)])
+
+    assert show_batch_summary_mod.main() == 0
+    out = capsys.readouterr().out
+
+    assert "evalp1.stable " in out
+    assert "cross_seed=跨seed稳定｜sample_runs=2" in out
+    assert "stage_fit=当前阶段顺风｜跨seed=stable" in out
+    assert "behavior.stable role=stable_income_v1" in out
+    assert "role_note=稳健质量持有" in out
+    assert "style_card=赚稳健质量持有的钱" in out
+    assert "source=docs/howto/rl_role_contracts_and_style_divergence.md" in out
+    assert "gate=限制独立腿宣称" in out
+    assert "behavior=低换手｜耐心持有｜回撤先收缩" in out
+    assert "context.stable opt=优化类型=基线续训｜优化包=baseline__stable__2026-03-17" in out
+    assert "selection=选股池=复用" in out
+    assert "registry=registry_gate=block(compare=degraded,reason=训练对比摘要未就绪)" in out
+    assert "reward.stable reward_audit=ready" in out
+    assert "turnover~0.120x" in out
+
+
+def test_show_rl_training_batch_summary_prints_reward_candidate_context(monkeypatch, tmp_path: Path, capsys) -> None:
+    manifest_path = tmp_path / "trend_manifest.json"
+    manifest_path.write_text(
+        json_dumps(
+            {
+                "metadata": {
+                    "optimization_summary_line": "优化类型=奖励候选｜优化包=trend_reward_candidate_v1｜对照基线=rl_trend_baseline_001",
+                    "selection_reuse_summary_line": "选股池=复用",
+                    "role_contract_version": "trend_follow_v1",
+                    "role_identity": "趋势跟随",
+                    "role_source": "docs/howto/rl_role_contracts_and_style_divergence.md",
+                    "role_profit_style_summary_line": "赚趋势延续的钱｜禁逆势抢反弹和过早卖飞｜节奏=顺势拿住失效快撤",
+                    "style_divergence_report": {
+                        "own_metrics": {
+                            "behavior_profile_summary_line": "顺势加仓｜弱势快撤"
+                        }
+                    },
+                    "role_observation_fit_audit": {
+                        "status": "fit",
+                        "summary_line": "当前输入已基本覆盖趋势延续腿；近期更应先修止损果断性而不是 observation。",
+                    },
+                    "reward_candidate_pack_summary": {
+                        "status": "preset_registered",
+                        "pack_id": "trend_reward_candidate_v1",
+                        "summary_line": "目标=趋势腿止损更果断｜当前是 reward 候选研究，不是正式默认值",
+                    },
+                    "execution_friction_summary": {
+                        "status": "friction_visible",
+                        "summary_line": "执行摩擦可见：blocked=2｜partial_fill_mean=1.00",
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    batch_path = tmp_path / "rl_training_batch_last.json"
+    batch_path.write_text(
+        json_dumps(
+            {
+                "batch_id": "batch_p5_reward_candidate_001",
+                "mode": "formal",
+                "status": "finished",
+                "as_of_date": "2026-03-22",
+                "trader_types": ["trend"],
+                "results_by_trader_type": {
+                    "trend": {
+                        "result": {
+                            "run_id": "rl_trend_seed42",
+                            "manifest_path": str(manifest_path),
+                            "metrics": {
+                                "eval": {
+                                    "profitability_mean": 0.05,
+                                    "profitability_after_fee_estimate": {
+                                        "rate_only_min0": 0.03,
+                                        "realistic_with_min_commission": 0.01,
+                                    },
+                                }
+                            },
+                        },
+                        "repeat_summary": {},
+                        "repeat_search_reuse_diagnostics": {},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        show_batch_summary_mod,
+        "build_rl_evaluation_p1_facts",
+        lambda **kwargs: {
+            "baseline_delta": {"summary_line": "当前20日跑赢等权 +1.00pct"},
+            "multi_window_consistency": {"summary_line": "最近3窗 1 窗跑赢等权"},
+            "cross_seed_consistency": {"summary_line": "跨seed证据不足"},
+            "market_stage_fit": {"summary_line": "当前阶段承压｜跨seed=insufficient_runs"},
+        },
+    )
+    monkeypatch.setattr(show_batch_summary_mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
+    monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--batch", str(batch_path)])
+
+    assert show_batch_summary_mod.main() == 0
+    out = capsys.readouterr().out
+
+    assert "context.trend opt=优化类型=奖励候选｜优化包=trend_reward_candidate_v1｜对照基线=rl_trend_baseline_001" in out
+    assert "behavior.trend role=trend_follow_v1" in out
+    assert "role_note=趋势跟随" in out
+    assert "style_card=赚趋势延续的钱" in out
+    assert "research.trend obs_fit=fit 当前输入已基本覆盖趋势延续腿" in out
+    assert "reward_pack=trend_reward_candidate_v1 status=preset_registered" in out
+    assert "exec=friction_visible 执行摩擦可见：blocked=2" in out
+
+
+def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path: Path, capsys) -> None:
+    manifest_path = tmp_path / "stable_manifest.json"
+    manifest_path.write_text(
+        json_dumps(
+            {
+                "metadata": {
+                    "role_contract_version": "stable_income_v1",
+                    "role_identity": "稳健质量持有",
+                    "role_source": "docs/howto/rl_role_contracts_and_style_divergence.md",
+                    "role_profit_style_summary_line": "赚稳健质量持有的钱｜禁高频乱切和大回撤硬扛｜节奏=慢出手耐心拿",
+                    "registry_write_gate": {
+                        "allowed": False,
+                        "reason": "compare_summary_not_ready",
+                        "compare_summary_status": "degraded",
+                    },
+                    "style_divergence_report": {
+                        "own_metrics": {
+                            "behavior_profile_summary_line": "低换手｜耐心持有｜回撤先收缩"
+                        }
+                    },
+                    "observation_builder_id": "obs_builder_v9",
+                    "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                    "feature_set_id": "d1_observation_v9__tech21__fund0__sector13__cyq4__portfolio5",
+                    "latest_complete_trade_date": "2026-03-21",
+                    "observation_preflight": {
+                        "latest_date_based_complete_trade_date": "2026-03-22",
+                        "latest_complete_trade_date_resolution_status": "exact_date_based_with_suspend_exemption",
+                        "cyq_suspend_exempt_symbol_count": 2,
+                        "cyq_suspend_exempt_symbols_sample": ["000001.SZ", "000002.SZ"],
+                    },
+                    "reward_knob_influence_audit": {
+                        "status": "ready",
+                        "summary_line": "anchor=|profitability_mean| turnover~0.120x invalid~0.030x holding_last~0.010x risk_last~0.005x ent=0.0040",
+                    },
+                    "role_observation_fit_audit": {
+                        "status": "fit",
+                        "summary_line": "当前输入已覆盖稳健质量持有腿的主要维度；更大的短板不在 observation。",
+                    },
+                    "execution_friction_summary": {
+                        "status": "friction_visible",
+                        "summary_line": "执行摩擦可见：blocked=1｜partial_fill_mean=0.50｜top_reasons=buy:insufficient_cash=1",
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    batch_path = tmp_path / "rl_training_batch_last.json"
+    out_dir = tmp_path / "handoff"
+    batch_path.write_text(
+        json_dumps(
+            {
+                "batch_id": "batch_p4_handoff_001",
+                "mode": "formal",
+                "status": "finished",
+                "as_of_date": "2026-03-22",
+                "trader_types": ["stable"],
+                "results_by_trader_type": {
+                    "stable": {
+                        "result": {
+                            "run_id": "rl_stable_seed42",
+                            "manifest_path": str(manifest_path),
+                            "evidence_gate": {"passed": True},
+                            "metrics": {
+                                "eval": {
+                                    "profitability_mean": 0.12,
+                                    "risk_adjusted_return_mean": 0.55,
+                                    "max_drawdown_mean": -0.08,
+                                    "profitability_after_fee_estimate": {
+                                        "rate_only_min0": 0.09,
+                                        "realistic_with_min_commission": 0.07,
+                                    },
+                                    "cost_diagnostics": {
+                                        "estimated_fees_ratio_of_notional": {
+                                            "rate_only_min0": 0.0012,
+                                            "realistic_with_min_commission": 0.0023,
+                                        },
+                                        "env_cost_proxy": {
+                                            "turnover_penalty_coef": 0.15,
+                                            "invalid_action_penalty": 0.30,
+                                            "slippage_model": "none",
+                                        },
+                                    },
+                                }
+                            },
+                        }
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        write_handoff_mod,
+        "build_rl_evaluation_p1_facts",
+        lambda **kwargs: {
+            "market_stage_fit": {"summary_line": "当前阶段顺风｜跨seed=stable"},
+        },
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "write_rl_training_handoff.py",
+            "--batch",
+            str(batch_path),
+            "--out-dir",
+            str(out_dir),
+        ],
+    )
+
+    assert write_handoff_mod.main() == 0
+    payload = capsys.readouterr().out
+    assert '"status": "ok"' in payload
+
+    handoff_text = (out_dir / "rl_training_handoff_last.md").read_text(encoding="utf-8")
+    assert "| trader | evidence_gate | eval_schema | epm_n | profitability_mean | sharpe_like | mdd_mean | hold/buy/sell | executed_buy/sell | fee_ratio(min0/min5) | env_cost_proxy(turnover/invalid/slippage) | formal_registry_gate | run_id | manifest |" in handoff_text
+    assert "正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary=degraded" in handoff_text
+    assert "0.150000/0.300000/none" in handoff_text
+    assert "| trader | observation_builder_id | observation_summary |" in handoff_text
+    assert "`obs_builder_v9`" in handoff_text
+    assert f"输入配方={RL_OBSERVATION_SCHEMA_VERSION_FORMAL}（d1_observation_v9 / 板块13 / 筹码4 / 仓位5）｜齐日=2026-03-21" in handoff_text
+    assert "日期快照齐日=2026-03-22；筹码对齐后回退到=2026-03-21" in handoff_text
+    assert "停牌豁免=2只（样本=000001.SZ,000002.SZ）" in handoff_text
+    assert "## 奖惩旋钮影响快照（近似）" in handoff_text
+    assert "status=ready｜anchor=|profitability_mean| turnover~0.120x" in handoff_text
+    assert "## Observation 适配审计（当前输入够不够支撑该 trader）" in handoff_text
+    assert "当前输入已覆盖稳健质量持有腿的主要维度" in handoff_text
+    assert "## 执行摩擦摘要（训练动作为什么落地会被打折）" in handoff_text
+    assert "执行摩擦可见：blocked=1｜partial_fill_mean=0.50" in handoff_text
+    assert "| trader | role_contract | role_identity | style_card | role_source | behavior_profile |" in handoff_text
+    assert "| stable | stable_income_v1 | 稳健质量持有 | 赚稳健质量持有的钱｜禁高频乱切和大回撤硬扛｜节奏=慢出手耐心拿 | docs/howto/rl_role_contracts_and_style_divergence.md | 低换手｜耐心持有｜回撤先收缩 |" in handoff_text
+    assert "| trader | behavior_profile | stage_fit |" in handoff_text
+    assert "| stable | 低换手｜耐心持有｜回撤先收缩 | 当前阶段顺风｜跨seed=stable |" in handoff_text
 
 
 def test_load_monthly_return_summary_for_trader_uses_latest_window_end_file(tmp_path: Path) -> None:
@@ -500,6 +1727,90 @@ def test_build_search_reuse_diagnostics_flags_duplicate_signature() -> None:
     assert out["duplicate_signature_count"] == 1
     assert out["duplicate_signatures"][0]["first_seen_pass_index"] == 1
     assert out["duplicate_signatures"][0]["repeated_pass_index"] == 2
+
+
+def test_main_blocks_high_budget_when_selector_quality_pause_recommended(monkeypatch, tmp_path: Path, capsys) -> None:
+    from tools import run_rl_high_budget_training as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        json_dumps(
+            {
+                "stable": {"formal_repeat_runs": 1, "stage1_timesteps": 1000, "stage2_timesteps": 500},
+                "trend": {"formal_repeat_runs": 1, "stage1_timesteps": 1000, "stage2_timesteps": 500},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        mod,
+        "_collect_local_index_daily_coverage",
+        lambda **kwargs: {
+            "dataset_dir": "trad_data/unified/raw/index/daily",
+            "exists": True,
+            "snapshot_file_count": 3,
+            "oldest_trade_date": "20260318",
+            "latest_trade_date": "20260322",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {"ready": True, "status": "ready", "effective_source": "cache"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_ensure_latest_trading_plan_input_consistency",
+        lambda **kwargs: {
+            "facts_only": True,
+            "status": "ready",
+            "latest_plan_window_end": "2026-03-22",
+            "stale_plan_inputs": False,
+            "refresh_status": "refreshed_ok",
+            "blocked": False,
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_build_stock_selection_quality_quickcheck",
+        lambda **kwargs: {
+            "status": "pause_recommended",
+            "stop_training_recommended": True,
+            "recommended_action": "pause_high_budget_and_repair_selector",
+            "severe_traders": ["stable", "opportunistic"],
+            "warning_traders": [],
+            "summary_line": "selector 快检提示 2 个 trader 最近 4/12 周持续偏弱",
+        },
+    )
+    monkeypatch.setattr(mod, "_load_registry_snapshot", lambda: {})
+    monkeypatch.setattr(mod, "_load_bootstrap_registry_snapshot", lambda: {})
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_rl_high_budget_training.py",
+            "--base-schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "stable,trend",
+            "--as-of-date",
+            "2026-03-22",
+        ],
+    )
+
+    assert mod.main() == 2
+    out = capsys.readouterr().out
+    assert '"reason": "selector_quality_pause_recommended"' in out
+
+    report_files = sorted((tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training").glob("*.json"))
+    assert len(report_files) == 1
+    report = Path(report_files[0]).read_text(encoding="utf-8")
+    assert '"reason": "selector_quality_pause_recommended"' in report
+    assert '"override_hint": "--allow-selector-quality-risk"' in report
 
 
 def test_batch_env_summary_surfaces_ready_versions() -> None:
@@ -577,6 +1888,8 @@ def test_runtime_fundamental_summary_surfaces_optional_historical_boundary() -> 
 
 
 def json_dumps(payload: dict) -> str:
-    import json
-
     return json.dumps(payload, ensure_ascii=False) + "\n"
+
+
+def json_load(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))

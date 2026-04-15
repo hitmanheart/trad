@@ -10,6 +10,8 @@ from tools.run_rl_training_from_schedule import (
     _build_behavior_profile_from_style_metrics,
     _build_behavior_profile_summary_line,
     _build_compare_score_weight_audit,
+    _build_stock_selection_quality_quickcheck,
+    _build_training_schedule_profile_audit,
     _extract_child_batch_payload,
     _prewarm_ohlcv_cache_for_batch,
     _build_training_preflight_summary,
@@ -272,6 +274,124 @@ def test_build_training_preflight_summary_includes_plan_input_consistency_fields
     assert out["plan_input_consistency_stale"] is False
     assert out["plan_input_consistency_refresh_status"] == "refreshed_ok"
     assert out["plan_input_consistency_stale_trader_count"] == 0
+
+
+def test_build_training_preflight_summary_includes_selector_quality_quickcheck_fields() -> None:
+    out = _build_training_preflight_summary(
+        {
+            "index_daily": {"status": "ready", "calendar_gap_days_vs_as_of_date": 0},
+            "market_env_cache_targets": {"index_symbols": ["000001.SH"], "lookback_days": 120},
+            "market_env_daily_facts": {"status": "ready", "ready": True, "effective_source": "cache"},
+            "stock_selection_quality_quickcheck": {
+                "status": "warning",
+                "recommended_action": "manual_review_before_extra_budget",
+                "stop_training_recommended": False,
+                "severe_traders": ["stable"],
+                "warning_traders": ["opportunistic"],
+                "summary_line": "selector 快检提示 stable 持续偏弱",
+            },
+        }
+    )
+
+    assert out["selector_quality_quickcheck_status"] == "warning"
+    assert out["selector_quality_quickcheck_recommended_action"] == "manual_review_before_extra_budget"
+    assert out["selector_quality_quickcheck_stop_training_recommended"] is False
+    assert out["selector_quality_quickcheck_severe_trader_count"] == 1
+    assert out["selector_quality_quickcheck_warning_trader_count"] == 1
+    assert "stable" in out["selector_quality_quickcheck_summary_line"]
+
+
+def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_traders_are_persistently_negative(tmp_path: Path) -> None:
+    weekly_rollup = tmp_path / "stock_selection_quality_weekly_rollup_last.json"
+    weekly_rollup.write_text(
+        json.dumps(
+            {
+                "lane_order": ["real_weekly", "replay_weekly"],
+                "window_summaries": [
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "stable",
+                        "horizon": "20d",
+                        "weeks_requested": 4,
+                        "weeks_used": 2,
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": -0.03,
+                        "worst_topk_max_loss": -0.4,
+                        "total_sample_days": 100,
+                    },
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "stable",
+                        "horizon": "20d",
+                        "weeks_requested": 12,
+                        "weeks_used": 2,
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": -0.02,
+                        "worst_topk_max_loss": -0.5,
+                        "total_sample_days": 160,
+                    },
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "opportunistic",
+                        "horizon": "20d",
+                        "weeks_requested": 4,
+                        "weeks_used": 2,
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": -0.01,
+                        "worst_topk_max_loss": -0.35,
+                        "total_sample_days": 90,
+                    },
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "opportunistic",
+                        "horizon": "20d",
+                        "weeks_requested": 12,
+                        "weeks_used": 2,
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": -0.015,
+                        "worst_topk_max_loss": -0.45,
+                        "total_sample_days": 140,
+                    },
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "trend",
+                        "horizon": "20d",
+                        "weeks_requested": 4,
+                        "weeks_used": 2,
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": 0.02,
+                        "worst_topk_max_loss": -0.3,
+                        "total_sample_days": 100,
+                    },
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "trend",
+                        "horizon": "20d",
+                        "weeks_requested": 12,
+                        "weeks_used": 2,
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": 0.01,
+                        "worst_topk_max_loss": -0.28,
+                        "total_sample_days": 150,
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out = _build_stock_selection_quality_quickcheck(
+        trader_types=["stable", "trend", "opportunistic"],
+        weekly_rollup_path=weekly_rollup,
+    )
+
+    assert out["status"] == "pause_recommended"
+    assert out["stop_training_recommended"] is True
+    assert out["recommended_action"] == "pause_high_budget_and_repair_selector"
+    assert out["severe_traders"] == ["stable", "opportunistic"]
+    assert out["by_trader"]["trend"]["status"] == "pass"
 
 
 def test_prewarm_ohlcv_cache_for_batch_skips_when_prepared_cache_on_slow_fs(monkeypatch) -> None:
@@ -762,6 +882,18 @@ def test_main_inner_child_run_records_training_preflight(monkeypatch, tmp_path, 
     )
     monkeypatch.setattr(
         mod,
+        "_build_stock_selection_quality_quickcheck",
+        lambda **kwargs: {
+            "status": "warning",
+            "recommended_action": "manual_review_before_extra_budget",
+            "stop_training_recommended": False,
+            "severe_traders": ["stable"],
+            "warning_traders": [],
+            "summary_line": "selector 快检提示 stable 最近 4/12 周持续偏弱",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
         "_prewarm_ohlcv_cache_for_batch",
         lambda **kwargs: {
             "status": "skipped",
@@ -816,12 +948,15 @@ def test_main_inner_child_run_records_training_preflight(monkeypatch, tmp_path, 
     assert training_preflight["market_env_cache_targets"]["lookback_days"] == 160
     assert training_preflight["plan_input_consistency"]["status"] == "ready"
     assert training_preflight["plan_input_consistency"]["refresh_status"] == "refreshed_ok"
+    assert training_preflight["stock_selection_quality_quickcheck"]["status"] == "warning"
     assert training_preflight["ohlcv_prewarm"]["status"] == "skipped"
     summary = dict(training_preflight.get("summary") or {})
     assert summary["market_env_ready"] is True
     assert summary["market_env_effective_source"] == "reused_cache"
     assert summary["plan_input_consistency_status"] == "ready"
     assert summary["plan_input_consistency_refresh_status"] == "refreshed_ok"
+    assert summary["selector_quality_quickcheck_status"] == "warning"
+    assert summary["selector_quality_quickcheck_severe_trader_count"] == 1
     assert summary["ohlcv_prewarm_status"] == "skipped"
 
 
@@ -1062,17 +1197,121 @@ def test_build_compare_score_weight_audit_groups_shared_weight_signatures() -> N
     assert identical_groups[0]["traders"] == ["stable", "trend"]
 
 
+def test_build_training_schedule_profile_audit_groups_shared_profiles() -> None:
+    audit = _build_training_schedule_profile_audit(
+        sched={
+            "stable": {
+                "turnover_penalty_coef": 0.0005,
+                "holding_count_penalty_coef": 0.006,
+                "risk_pressure_reward_scale": 0.25,
+                "formal_repeat_runs": 2,
+                "formal_repeat_selection_mode": "same_pool",
+                "repeat_seed_stride": 1,
+                "fine_selection_priority_ratio": 0.45,
+                "algo_overrides": {"ent_coef": 0.004},
+            },
+            "trend": {
+                "turnover_penalty_coef": 0.0005,
+                "holding_count_penalty_coef": 0.006,
+                "risk_pressure_reward_scale": 0.25,
+                "formal_repeat_runs": 2,
+                "formal_repeat_selection_mode": "same_pool",
+                "repeat_seed_stride": 1,
+                "fine_selection_priority_ratio": 0.45,
+                "algo_overrides": {"ent_coef": 0.004},
+            },
+            "explorer": {
+                "turnover_penalty_coef": 0.0001,
+                "holding_count_penalty_coef": 0.004,
+                "risk_pressure_reward_scale": 0.25,
+                "formal_repeat_runs": 2,
+                "formal_repeat_selection_mode": "same_pool",
+                "repeat_seed_stride": 1,
+                "fine_selection_priority_ratio": 0.2,
+                "algo_overrides": {"ent_coef": 0.04},
+            },
+        },
+        traders=["stable", "trend", "explorer"],
+    )
+
+    assert audit["status"] == "shared_profiles_detected"
+    assert audit["configured_trader_count"] == 3
+    assert audit["distinct_signature_count"] == 2
+    assert audit["all_distinct"] is False
+    assert "ent_coef" in audit["differing_fields"]
+    assert "formal_repeat_runs" in audit["shared_fields"]
+    assert audit["identical_groups"][0]["traders"] == ["stable", "trend"]
+    assert audit["by_trader"]["explorer"]["profile"]["fine_selection_priority_ratio"] == 0.2
+
+
+def test_build_style_divergence_report_includes_training_schedule_profile_audit() -> None:
+    schedule_audit = _build_training_schedule_profile_audit(
+        sched={
+            "stable": {
+                "turnover_penalty_coef": 0.0005,
+                "holding_count_penalty_coef": 0.006,
+                "risk_pressure_reward_scale": 0.25,
+                "formal_repeat_runs": 2,
+                "formal_repeat_selection_mode": "same_pool",
+                "repeat_seed_stride": 1,
+                "fine_selection_priority_ratio": 0.45,
+                "algo_overrides": {"ent_coef": 0.004},
+            },
+            "trend": {
+                "turnover_penalty_coef": 0.00035,
+                "holding_count_penalty_coef": 0.006,
+                "risk_pressure_reward_scale": 0.25,
+                "formal_repeat_runs": 2,
+                "formal_repeat_selection_mode": "same_pool",
+                "repeat_seed_stride": 1,
+                "fine_selection_priority_ratio": 0.35,
+                "algo_overrides": {"ent_coef": 0.012},
+            },
+        },
+        traders=["stable", "trend"],
+    )
+    report = _build_style_divergence_report(
+        batch_id="batch_profile_audit",
+        mode="formal",
+        as_of_date="2026-03-23",
+        results_by_trader_type={
+            "stable": {
+                "status": "done",
+                "result": {
+                    "manifest_path": "runtime_data/training_runs/rl_stable_x/manifest.json",
+                    "metrics": {"eval": {"action_diagnostics": {"action_rates": {"hold": 0.4, "buy": 0.4, "sell": 0.2}}}},
+                },
+            },
+            "trend": {
+                "status": "done",
+                "result": {
+                    "manifest_path": "runtime_data/training_runs/rl_trend_x/manifest.json",
+                    "metrics": {"eval": {"action_diagnostics": {"action_rates": {"hold": 0.5, "buy": 0.3, "sell": 0.2}}}},
+                },
+            },
+        },
+        training_schedule_profile_audit=schedule_audit,
+    )
+
+    assert report["summary"]["training_schedule_profile_audit"]["configured_trader_count"] == 2
+    assert report["by_trader"]["stable"]["training_schedule_profile"]["ent_coef"] == 0.004
+    assert report["by_trader"]["trend"]["training_schedule_profile"]["fine_selection_priority_ratio"] == 0.35
+
+
 def test_role_contract_fields_for_trader_returns_documented_identity() -> None:
     opp = _role_contract_fields_for_trader("opportunistic")
     assert opp["role_contract_version"] == "controlled_offensive_v2"
     assert "受控进攻型" in opp["role_identity"]
     assert "逆风更快收手" in opp["role_identity"]
-    assert opp["role_source"] == "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS"
+    assert opp["role_source"] == "docs/howto/rl_role_contracts_and_style_divergence.md"
+    assert "高赔率机会窗口" in opp["role_profit_style_summary_line"]
+    assert "轻仓乱试" in opp["role_profit_style_card"]["forbidden_pattern"]
 
     explorer = _role_contract_fields_for_trader("explorer")
     assert explorer["role_contract_version"] == "explorer_repair_v1"
     assert "修复探索型" in explorer["role_identity"]
-    assert explorer["role_source"] == "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS"
+    assert explorer["role_source"] == "docs/howto/rl_role_contracts_and_style_divergence.md"
+    assert "结构修复确认" in explorer["role_profit_style_summary_line"]
 
 
 def test_apply_style_divergence_manifest_metadata_writes_role_contract_fields(tmp_path) -> None:
@@ -1091,6 +1330,24 @@ def test_apply_style_divergence_manifest_metadata_writes_role_contract_fields(tm
         own_metrics={"manifest_path": manifest_path.as_posix()},
         pairs=[{"a": "opportunistic", "b": "trend", "action_rates_cosine": 0.99}],
         research_gate={"status": "review_required", "can_claim_independent_alpha_leg": False},
+        training_schedule_profile={"ent_coef": 0.015, "turnover_penalty_coef": 0.00018},
+        result_node={
+            "metrics": {
+                "eval": {
+                    "buy_execution_diagnostics": {
+                        "buy_partial_fill_count_mean": 1.5,
+                        "buy_lot_size_blocked_count_mean": 0.5,
+                        "buy_fill_ratio_total_mean": 0.82,
+                    },
+                    "action_diagnostics": {
+                        "trade_execution": {
+                            "buy": {"blocked": 2, "block_reasons": {"insufficient_cash": 2}},
+                            "sell": {"blocked": 1, "block_reasons": {"no_position": 1}},
+                        }
+                    },
+                }
+            }
+        },
     )
 
     assert ok is True
@@ -1098,12 +1355,22 @@ def test_apply_style_divergence_manifest_metadata_writes_role_contract_fields(tm
     meta = payload["metadata"]
     assert meta["role_contract_version"] == "controlled_offensive_v2"
     assert "受控进攻型" in meta["role_identity"]
-    assert meta["role_source"] == "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS"
+    assert meta["role_source"] == "docs/howto/rl_role_contracts_and_style_divergence.md"
+    assert "高赔率机会窗口" in meta["role_profit_style_summary_line"]
+    assert "profit_source" in meta["role_profit_style_card"]
+    assert meta["training_schedule_profile"]["ent_coef"] == 0.015
     assert meta["homogeneity_report"]["role_contract_version"] == "controlled_offensive_v2"
-    assert meta["homogeneity_report"]["role_source"] == "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS"
+    assert meta["homogeneity_report"]["role_source"] == "docs/howto/rl_role_contracts_and_style_divergence.md"
+    assert "高赔率机会窗口" in meta["homogeneity_report"]["role_profit_style_summary_line"]
+    assert meta["homogeneity_report"]["training_schedule_profile"]["turnover_penalty_coef"] == 0.00018
     assert meta["research_divergence_gate"]["status"] == "review_required"
     assert meta["style_divergence_report"]["research_gate"]["status"] == "review_required"
     assert meta["style_divergence_report"]["report_path"] == homo_path.as_posix()
+    assert meta["role_observation_fit_audit"]["status"] == "fit_with_limits"
+    assert "价格/量能机会腿" in meta["role_observation_fit_audit"]["summary_line"]
+    assert meta["execution_friction_summary"]["blocked_total"] == 3
+    assert meta["execution_friction_summary"]["buy_insufficient_cash_count"] == 2
+    assert "执行摩擦可见" in meta["execution_friction_summary"]["summary_line"]
 
 
 def test_behavior_profile_summary_line_describes_entry_holding_and_risk_modes() -> None:

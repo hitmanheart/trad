@@ -32,6 +32,12 @@
   - 当前正式 market / sector facts-only 输入主线已经落地。
   - 本文档不再保留高必要新增开发项；后续默认只保留冻结边界与历史来路说明。
   - 若未来要重开更强环境模型路线，必须基于新的正式证据重新立项，不直接继续执行本文旧阶段清单。
+  - 自 `2026-04-15` 起，根目录历史实施稿 `fix-marketenv-gpt.md`、`fix-sectorenv-gpt.md` 的剩余有效信息统一并入本文；后续默认只看本文、`README.md`、`PROJECT_CONTRACTS.md`、`MODEL_VERSION_REGISTRY.md` 了解当前环境主线，不再回根目录追旧阶段长文。
+
+- 当前最值得记住的人话（2026-04 补充收口）
+  - `MarketEnv` 当前正式 active profile 已是 `index_core_v5`，旧 `index_core_v2 / v3 / v4` 只保留历史回放、对照验证与未来 challenger，不再默认指导正式链路。
+  - `SectorEnv` 当前正式价值不是“第二交易大脑”，而是给 RL / 治理链提供 facts-only（只提供事实，不给买卖答案）输入与验证闭环。
+  - 后续若只是想知道“现在环境链怎么跑”，优先看当前代码与正式 SSOT；若只是想追溯来路，看本文即可，不再需要根目录历史方案长文。
 
 ---
 

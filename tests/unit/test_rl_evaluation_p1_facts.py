@@ -328,6 +328,8 @@ def test_build_rl_evaluation_p1_facts_combines_three_sections(tmp_path: Path, mo
     )
 
     assert "baseline=" in out["summary_line"]
+    assert "cross_seed=insufficient_runs" in out["summary_line"]
+    assert "stage_fit=" in out["summary_line"]
     assert out["baseline_delta"]["status"] == "ready"
     assert out["multi_window_consistency"]["status"] in {"stable", "unstable"}
     assert out["cross_seed_consistency"]["status"] == "insufficient_runs"

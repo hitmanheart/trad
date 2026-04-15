@@ -66,26 +66,190 @@ from zservices.training.rl_training_runtime_schedule import (
 
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate"}
-_ROLE_CONTRACT_FIELDS: dict[str, dict[str, str]] = {
+_STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST_PATH = Path("runtime_data/stock_selection_quality_weekly_rollup_last.json")
+_ROLE_CONTRACT_SOURCE_DOC = "docs/howto/rl_role_contracts_and_style_divergence.md"
+_ROLE_PROFIT_STYLE_CARDS: dict[str, dict[str, Any]] = {
+    "stable": {
+        "profit_source": "质量更稳、回撤更小、拿几天也不容易崩的中短周期稳健收益",
+        "forbidden_pattern": "高频乱切、追短噪声、拿大回撤换一点表面收益",
+        "holding_rhythm": "慢一点出手，拿住更稳的票，确认坏掉再收",
+        "failure_pattern": "票质变坏还硬扛、为了看起来有动作频繁换手",
+        "summary_line": "赚稳健质量持有的钱｜禁高频乱切和大回撤硬扛｜节奏=慢出手耐心拿",
+    },
+    "trend": {
+        "profit_source": "趋势已经形成并继续延续的一段顺势收益",
+        "forbidden_pattern": "逆趋势抢反弹、趋势还没坏就过早下车",
+        "holding_rhythm": "趋势确认后继续拿，趋势失效就更快降风险",
+        "failure_pattern": "假突破追高、盈利单拿不住、该止损时不够果断",
+        "summary_line": "赚趋势延续的钱｜禁逆势抢反弹和过早卖飞｜节奏=顺势拿住失效快撤",
+    },
+    "opportunistic": {
+        "profit_source": "高赔率、高确定性窗口里的弹性机会收益",
+        "forbidden_pattern": "为了刷存在感到处轻仓乱试、收益没更好却把回撤放大",
+        "holding_rhythm": "宁可少出手，也尽量挑更像样的前排机会；顺风敢拿，逆风更快收手",
+        "failure_pattern": "后排回填过多、止损区继续加风险、把活跃误当有效进攻",
+        "summary_line": "赚高赔率机会窗口的钱｜禁后排乱试和失控回撤｜节奏=少出手看准再打",
+    },
+    "explorer": {
+        "profit_source": "错杀修复、结构修复、反转确认逐步成立的收益",
+        "forbidden_pattern": "回到超宽池乱探索、复制 trend 去追已经走远的票",
+        "holding_rhythm": "先等修复信号更清楚，再逐步参与；修复失败就尽快放弃",
+        "failure_pattern": "把修复探索做成盲目抄底、在假修复里反复试错",
+        "summary_line": "赚结构修复确认的钱｜禁宽撒网乱试和追远端趋势｜节奏=等修复确认再做",
+    },
+}
+
+_ROLE_CONTRACT_FIELDS: dict[str, dict[str, Any]] = {
     "stable": {
         "role_contract_version": "stable_incumbent_v1",
         "role_identity": "基于历史冠军续训的稳健主线 trader",
-        "role_source": "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS",
+        "role_source": _ROLE_CONTRACT_SOURCE_DOC,
+        "role_profit_style_card": dict(_ROLE_PROFIT_STYLE_CARDS["stable"]),
+        "role_profit_style_summary_line": str(_ROLE_PROFIT_STYLE_CARDS["stable"]["summary_line"]),
     },
     "trend": {
         "role_contract_version": "trend_continuation_v1",
         "role_identity": "追求趋势延续与持续盈利提升的主赚钱 trader",
-        "role_source": "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS",
+        "role_source": _ROLE_CONTRACT_SOURCE_DOC,
+        "role_profit_style_card": dict(_ROLE_PROFIT_STYLE_CARDS["trend"]),
+        "role_profit_style_summary_line": str(_ROLE_PROFIT_STYLE_CARDS["trend"]["summary_line"]),
     },
     "opportunistic": {
         "role_contract_version": "controlled_offensive_v2",
         "role_identity": "优先高赔率弹性前排候选，顺风敢拿、逆风更快收手的受控进攻型 trader",
-        "role_source": "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS",
+        "role_source": _ROLE_CONTRACT_SOURCE_DOC,
+        "role_profit_style_card": dict(_ROLE_PROFIT_STYLE_CARDS["opportunistic"]),
+        "role_profit_style_summary_line": str(_ROLE_PROFIT_STYLE_CARDS["opportunistic"]["summary_line"]),
     },
     "explorer": {
         "role_contract_version": "explorer_repair_v1",
         "role_identity": "修复探索型 trader：优先寻找结构修复、错杀修复与反转确认，不复制 trend，也不回到宽池乱探索",
-        "role_source": "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS",
+        "role_source": _ROLE_CONTRACT_SOURCE_DOC,
+        "role_profit_style_card": dict(_ROLE_PROFIT_STYLE_CARDS["explorer"]),
+        "role_profit_style_summary_line": str(_ROLE_PROFIT_STYLE_CARDS["explorer"]["summary_line"]),
+    },
+}
+
+_ROLE_OBSERVATION_FIT_RULES: dict[str, dict[str, Any]] = {
+    "stable": {
+        "status": "fit",
+        "positioning": "稳健质量持有腿",
+        "supported_edges": [
+            "价量节奏",
+            "market_env 市场状态（人话：当前大盘冷热与风格环境）",
+            "sector 板块相对强弱",
+            "stock_behavior 股性约束（人话：票平时波动和换手习性）",
+        ],
+        "missing_edges": [],
+        "next_step": "当前更应优先修 reward 与执行约束，不应先把锅推给 observation 缺口。",
+        "summary_line": "当前输入已覆盖稳健质量持有腿的主要维度；更大的短板不在 observation。",
+    },
+    "trend": {
+        "status": "fit",
+        "positioning": "趋势延续腿",
+        "supported_edges": [
+            "价量趋势延续",
+            "板块共振",
+            "market_env 趋势阶段",
+            "stock_behavior 趋势惯性",
+        ],
+        "missing_edges": [],
+        "next_step": "当前更应先看止损去风险是否足够果断，而不是先换 observation。",
+        "summary_line": "当前输入已基本覆盖趋势延续腿；近期更应先修止损果断性而不是 observation。",
+    },
+    "opportunistic": {
+        "status": "fit_with_limits",
+        "positioning": "受控进攻型价格/量能机会腿",
+        "supported_edges": [
+            "短中期价量弹性",
+            "板块热度切换",
+            "market_env 风险开关",
+            "stock_behavior 活跃度/波动偏好",
+        ],
+        "missing_edges": [
+            "成熟催化/事件语义",
+            "公告驱动机会强弱",
+            "跨日事件持续性",
+        ],
+        "next_step": "在未补事件/催化特征前，只能把它定义成受控进攻型价格/量能机会腿，不宜宣称已覆盖成熟事件驱动机会腿。",
+        "summary_line": "当前输入更适合受控进攻型价格/量能机会腿；仍缺成熟催化/事件语义，不宜宣称已覆盖成熟事件驱动。",
+    },
+    "explorer": {
+        "status": "fit_with_limits",
+        "positioning": "结构修复确认腿",
+        "supported_edges": [
+            "超跌后价量修复",
+            "板块内部轮动修复",
+            "market_env 风险恢复",
+            "stock_behavior 修复节奏",
+        ],
+        "missing_edges": [
+            "更强的基本面错杀语义",
+            "事件后修复催化确认",
+        ],
+        "next_step": "当前先守住结构修复/反转确认腿定位；若后续要做更强错杀修复腿，再单列 observation_candidate。",
+        "summary_line": "当前输入可支撑结构修复确认腿；若要更强错杀修复语义，后续仍需 observation 候选。",
+    },
+}
+
+_REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
+    "trend_stop_loss_decisive_v1": {
+        "target_trader": "trend",
+        "goal": "让趋势腿在止损区更快去风险，不再拖着亏损单犹豫。",
+        "primary_knobs": [
+            "risk_pressure_reward_scale",
+            "holding_count_penalty_coef",
+        ],
+        "acceptance_focus": [
+            "stop_loss_de_risk_rate 上升",
+            "stop_loss_adding_risk_rate 下降",
+            "20d/60d 费后真钱不恶化",
+        ],
+        "summary_line": "目标=趋势腿止损更果断｜先看止损区去风险是否变快，再看20d/60d真钱是否守住",
+    },
+    "trend_reward_candidate_v1": {
+        "target_trader": "trend",
+        "goal": "趋势腿 reward 候选起步包，优先验证止损去风险是否更果断。",
+        "primary_knobs": [
+            "risk_pressure_reward_scale",
+            "holding_count_penalty_coef",
+        ],
+        "acceptance_focus": [
+            "stop_loss_de_risk_rate 上升",
+            "stop_loss_adding_risk_rate 下降",
+            "20d/60d 费后真钱不恶化",
+        ],
+        "summary_line": "目标=趋势腿止损更果断｜当前是 reward 候选研究，不是正式默认值",
+    },
+    "opportunistic_controlled_offense_v1": {
+        "target_trader": "opportunistic",
+        "goal": "让机会腿减少后排乱试，顺风敢拿，逆风更快收手。",
+        "primary_knobs": [
+            "risk_pressure_reward_scale",
+            "turnover_penalty_coef",
+            "holding_count_penalty_coef",
+        ],
+        "acceptance_focus": [
+            "stop_loss_adding_risk_rate 下降",
+            "trade_win_rate_mean 不恶化",
+            "20d/60d 费后真钱改善",
+        ],
+        "summary_line": "目标=机会腿更像少出手看准再打｜先控后排乱试，再看20d/60d真钱是否改善",
+    },
+    "explorer_repair_risk_control_v1": {
+        "target_trader": "explorer",
+        "goal": "让修复探索腿更早放弃假修复，保住结构修复确认节奏。",
+        "primary_knobs": [
+            "risk_pressure_reward_scale",
+            "holding_count_penalty_coef",
+            "invalid_action_penalty",
+        ],
+        "acceptance_focus": [
+            "stop_loss_adding_risk_rate 下降",
+            "假修复试错成本下降",
+            "20d/60d 费后真钱改善",
+        ],
+        "summary_line": "目标=修复探索腿更快放弃假修复｜先控假修复乱试，再看20d/60d真钱是否改善",
     },
 }
 
@@ -144,7 +308,7 @@ def _read_json(path: Path) -> dict[str, Any]:
     return obj
 
 
-def _role_contract_fields_for_trader(trader_type: str) -> dict[str, str]:
+def _role_contract_fields_for_trader(trader_type: str) -> dict[str, Any]:
     tt = str(trader_type or "").strip().lower()
     node = _ROLE_CONTRACT_FIELDS.get(tt)
     if isinstance(node, dict):
@@ -152,7 +316,126 @@ def _role_contract_fields_for_trader(trader_type: str) -> dict[str, str]:
     return {
         "role_contract_version": "unknown_role_contract_v1",
         "role_identity": f"{tt or 'unknown'} trader role contract not explicitly registered",
-        "role_source": "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS",
+        "role_source": _ROLE_CONTRACT_SOURCE_DOC,
+        "role_profit_style_card": {},
+        "role_profit_style_summary_line": "",
+    }
+
+
+def _build_role_observation_fit_audit(*, trader_type: str, manifest_meta: dict[str, Any]) -> dict[str, Any]:
+    tt = str(trader_type or "").strip().lower()
+    rule = dict(_ROLE_OBSERVATION_FIT_RULES.get(tt) or {})
+    schema = str(manifest_meta.get("observation_schema_version") or manifest_meta.get("observation_profile") or "").strip()
+    feature_set_id = str(manifest_meta.get("feature_set_id") or "").strip()
+    latest_trade_date = str(manifest_meta.get("latest_complete_trade_date") or "").strip()
+    if not rule:
+        return {
+            "status": "unknown",
+            "trader_type": tt,
+            "observation_schema_version": schema,
+            "feature_set_id": feature_set_id,
+            "latest_complete_trade_date": latest_trade_date,
+            "summary_line": f"未注册 {tt or 'unknown'} 的 observation 适配规则，暂不能判断。",
+        }
+    return {
+        "status": str(rule.get("status") or "unknown"),
+        "trader_type": tt,
+        "role_positioning": str(rule.get("positioning") or ""),
+        "observation_schema_version": schema,
+        "feature_set_id": feature_set_id,
+        "latest_complete_trade_date": latest_trade_date,
+        "supported_edges": list(rule.get("supported_edges") or []),
+        "missing_edges": list(rule.get("missing_edges") or []),
+        "next_step": str(rule.get("next_step") or ""),
+        "summary_line": str(rule.get("summary_line") or ""),
+    }
+
+
+def _build_reward_candidate_pack_summary(*, manifest_meta: dict[str, Any], trader_type: str) -> dict[str, Any] | None:
+    lane = _normalize_optimization_lane(manifest_meta.get("optimization_lane"))
+    if str(lane) != "reward_candidate":
+        return None
+    pack_id = str(manifest_meta.get("optimization_pack_id") or "").strip()
+    preset = dict(_REWARD_CANDIDATE_PACK_PRESETS.get(pack_id) or {})
+    compare_baseline_run_id = str(manifest_meta.get("compare_baseline_run_id") or "").strip()
+    if not preset:
+        return {
+            "status": "custom_or_unknown_pack",
+            "target_trader": str(trader_type or "").strip().lower(),
+            "pack_id": pack_id,
+            "compare_baseline_run_id": compare_baseline_run_id,
+            "summary_line": (
+                f"reward_candidate 未注册预设 pack={pack_id or '-'}；"
+                "当前仍应先看 smoke+formal regression 与 20d/60d 真钱证据。"
+            ),
+        }
+    return {
+        "status": "preset_registered",
+        "target_trader": str(preset.get("target_trader") or str(trader_type or "").strip().lower()),
+        "pack_id": pack_id,
+        "compare_baseline_run_id": compare_baseline_run_id,
+        "goal": str(preset.get("goal") or ""),
+        "primary_knobs": list(preset.get("primary_knobs") or []),
+        "acceptance_focus": list(preset.get("acceptance_focus") or []),
+        "summary_line": str(preset.get("summary_line") or ""),
+    }
+
+
+def _build_execution_friction_summary(*, result_node: dict[str, Any]) -> dict[str, Any]:
+    result = result_node if isinstance(result_node, dict) else {}
+    evalm = (result.get("metrics") or {}).get("eval") if isinstance(result.get("metrics"), dict) else {}
+    evalm = evalm if isinstance(evalm, dict) else {}
+    action_diag = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
+    trade_exec = action_diag.get("trade_execution") if isinstance(action_diag.get("trade_execution"), dict) else {}
+    buy_exec = trade_exec.get("buy") if isinstance(trade_exec.get("buy"), dict) else {}
+    sell_exec = trade_exec.get("sell") if isinstance(trade_exec.get("sell"), dict) else {}
+    buy_diag = evalm.get("buy_execution_diagnostics") if isinstance(evalm.get("buy_execution_diagnostics"), dict) else {}
+    partial_fill = _safe_float(buy_diag.get("buy_partial_fill_count_mean"))
+    lot_blocked = _safe_float(buy_diag.get("buy_lot_size_blocked_count_mean"))
+    fill_ratio = _safe_float(buy_diag.get("buy_fill_ratio_total_mean"))
+    buy_blocked = int(buy_exec.get("blocked") or 0)
+    sell_blocked = int(sell_exec.get("blocked") or 0)
+    sell_no_position = int(((sell_exec.get("block_reasons") or {}).get("no_position")) or 0)
+    buy_cash_blocked = int(((buy_exec.get("block_reasons") or {}).get("insufficient_cash")) or 0)
+    blocked_total = int(buy_blocked + sell_blocked)
+    top_reasons: list[str] = []
+    for side, node in (("buy", buy_exec), ("sell", sell_exec)):
+        reasons = node.get("block_reasons") if isinstance(node.get("block_reasons"), dict) else {}
+        for key, raw_val in sorted(reasons.items(), key=lambda item: int(item[1] or 0), reverse=True):
+            try:
+                val = int(raw_val or 0)
+            except Exception:
+                val = 0
+            if val <= 0:
+                continue
+            top_reasons.append(f"{side}:{key}={val}")
+    if blocked_total <= 0 and (partial_fill or 0.0) <= 0.0 and (lot_blocked or 0.0) <= 0.0:
+        summary_line = "执行摩擦较轻：当前训练结果里未见明显拒单/部分成交拖累。"
+        status = "light"
+    else:
+        parts = [f"blocked={blocked_total}"]
+        if partial_fill is not None:
+            parts.append(f"partial_fill_mean={partial_fill:.2f}")
+        if lot_blocked is not None:
+            parts.append(f"lot_blocked_mean={lot_blocked:.2f}")
+        if fill_ratio is not None:
+            parts.append(f"fill_ratio_mean={fill_ratio:.3f}")
+        if top_reasons:
+            parts.append("top_reasons=" + ",".join(top_reasons[:3]))
+        summary_line = "执行摩擦可见：" + "｜".join(parts)
+        status = "friction_visible"
+    return {
+        "status": status,
+        "blocked_total": blocked_total,
+        "buy_blocked": buy_blocked,
+        "sell_blocked": sell_blocked,
+        "sell_no_position_count": sell_no_position,
+        "buy_insufficient_cash_count": buy_cash_blocked,
+        "buy_partial_fill_count_mean": partial_fill,
+        "buy_lot_size_blocked_count_mean": lot_blocked,
+        "buy_fill_ratio_total_mean": fill_ratio,
+        "top_block_reasons": top_reasons[:5],
+        "summary_line": summary_line,
     }
 
 
@@ -214,6 +497,88 @@ def _build_compare_score_weight_audit(
         "all_distinct": bool(by_trader) and len(groups) == len(by_trader),
         "identical_groups": identical_groups,
         "status": "all_distinct" if by_trader and len(groups) == len(by_trader) else "shared_weights_detected",
+    }
+
+
+def _extract_schedule_profile_for_audit(cfg: dict[str, Any]) -> dict[str, Any]:
+    algo_overrides = cfg.get("algo_overrides") if isinstance(cfg.get("algo_overrides"), dict) else {}
+    ent_coef = _safe_float(algo_overrides.get("ent_coef"))
+    if ent_coef is None:
+        ent_coef = _safe_float(cfg.get("ent_coef"))
+    profile = {
+        "ent_coef": float(round(float(ent_coef), 8)) if ent_coef is not None else None,
+        "turnover_penalty_coef": _safe_float(cfg.get("turnover_penalty_coef")),
+        "holding_count_penalty_coef": _safe_float(cfg.get("holding_count_penalty_coef")),
+        "risk_pressure_reward_scale": _safe_float(cfg.get("risk_pressure_reward_scale")),
+        "formal_repeat_runs": int(cfg.get("formal_repeat_runs") or 0),
+        "formal_repeat_selection_mode": str(cfg.get("formal_repeat_selection_mode") or "").strip(),
+        "repeat_seed_stride": int(cfg.get("repeat_seed_stride") or 0),
+        "fine_selection_priority_ratio": _safe_float(cfg.get("fine_selection_priority_ratio")),
+    }
+    return {
+        str(key): (float(round(float(value), 8)) if isinstance(value, float) else value)
+        for key, value in profile.items()
+    }
+
+
+def _build_training_schedule_profile_audit(
+    *,
+    sched: dict[str, Any],
+    traders: list[str],
+) -> dict[str, Any]:
+    field_value_sets: dict[str, set[str]] = {}
+    by_trader: dict[str, Any] = {}
+    groups: dict[str, dict[str, Any]] = {}
+    normalized_traders = [str(x).strip() for x in (traders or []) if str(x).strip()]
+    for tt in normalized_traders:
+        cfg = sched.get(str(tt)) if isinstance(sched.get(str(tt)), dict) else {}
+        if not cfg:
+            continue
+        profile = _extract_schedule_profile_for_audit(cfg)
+        signature = json.dumps(profile, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        by_trader[str(tt)] = {
+            "profile": dict(profile),
+            "signature": signature,
+        }
+        for key, value in profile.items():
+            field_value_sets.setdefault(str(key), set()).add(json.dumps(value, ensure_ascii=False, sort_keys=True))
+        bucket = groups.setdefault(
+            signature,
+            {
+                "profile": dict(profile),
+                "traders": [],
+            },
+        )
+        bucket["traders"].append(str(tt))
+
+    identical_groups: list[dict[str, Any]] = []
+    for signature, node in groups.items():
+        traders_in_group = sorted([str(x) for x in (node.get("traders") or []) if str(x).strip()])
+        if len(traders_in_group) <= 1:
+            continue
+        identical_groups.append(
+            {
+                "signature": str(signature),
+                "profile": dict(node.get("profile") or {}),
+                "traders": traders_in_group,
+            }
+        )
+    differing_fields = sorted(
+        [str(key) for key, values in field_value_sets.items() if len(values) > 1],
+    )
+    shared_fields = sorted(
+        [str(key) for key, values in field_value_sets.items() if len(values) == 1],
+    )
+    all_distinct = bool(by_trader) and len(groups) == len(by_trader)
+    return {
+        "by_trader": by_trader,
+        "distinct_signature_count": int(len(groups)),
+        "configured_trader_count": int(len(by_trader)),
+        "differing_fields": differing_fields,
+        "shared_fields": shared_fields,
+        "all_distinct": all_distinct,
+        "identical_groups": identical_groups,
+        "status": "all_distinct" if all_distinct else "shared_profiles_detected",
     }
 
 
@@ -500,6 +865,180 @@ def _safe_float(v: Any) -> float | None:
         return None
 
 
+def _build_stock_selection_quality_quickcheck(
+    *,
+    trader_types: list[str],
+    weekly_rollup_path: Path = _STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST_PATH,
+    windows_requested: tuple[int, ...] = (4, 12),
+    horizons: tuple[str, ...] = ("20d", "60d"),
+) -> dict[str, Any]:
+    normalized_traders = [str(x).strip() for x in (trader_types or []) if str(x).strip()]
+    if not weekly_rollup_path.exists():
+        return {
+            "status": "missing",
+            "source_path": str(weekly_rollup_path.as_posix()),
+            "summary_line": "未找到 selector 周度质量总表，当前只跳过快检，不阻断训练。",
+            "stop_training_recommended": False,
+            "recommended_action": "continue_without_selector_quickcheck",
+            "by_trader": {},
+            "severe_traders": [],
+            "warning_traders": [],
+        }
+    try:
+        payload = _read_json(weekly_rollup_path)
+    except Exception as exc:
+        return {
+            "status": "error",
+            "source_path": str(weekly_rollup_path.as_posix()),
+            "summary_line": f"selector 周度质量总表读取失败：{exc}",
+            "stop_training_recommended": False,
+            "recommended_action": "continue_without_selector_quickcheck",
+            "by_trader": {},
+            "severe_traders": [],
+            "warning_traders": [],
+        }
+
+    lane_order = [str(x).strip() for x in (payload.get("lane_order") or []) if str(x).strip()]
+    if not lane_order:
+        lane_order = ["real_weekly", "replay_weekly"]
+    rows = [dict(item) for item in (payload.get("window_summaries") or []) if isinstance(item, dict)]
+
+    def _pick_row(*, trader: str, weeks: int, horizon: str) -> dict[str, Any]:
+        candidates = [
+            row
+            for row in rows
+            if str(row.get("trader_type") or "").strip() == str(trader)
+            and str(row.get("horizon") or "").strip() == str(horizon)
+            and int(row.get("weeks_requested") or 0) == int(weeks)
+        ]
+        if not candidates:
+            return {}
+
+        def _is_valid(node: dict[str, Any]) -> bool:
+            weeks_used = int(node.get("weeks_used") or 0)
+            total_sample_days = int(node.get("total_sample_days") or 0)
+            avg_coverage = _safe_float(node.get("avg_coverage"))
+            return weeks_used > 0 and (total_sample_days > 0 or (avg_coverage is not None and avg_coverage > 0))
+
+        for lane in lane_order:
+            for node in candidates:
+                if str(node.get("lane") or "").strip() == lane and _is_valid(node):
+                    return dict(node)
+        for lane in lane_order:
+            for node in candidates:
+                if str(node.get("lane") or "").strip() == lane:
+                    return dict(node)
+        return dict(candidates[0])
+
+    by_trader: dict[str, Any] = {}
+    severe_traders: list[str] = []
+    warning_traders: list[str] = []
+    for trader in normalized_traders:
+        windows_out: dict[str, Any] = {}
+        valid_20_windows: list[int] = []
+        negative_20_windows: list[int] = []
+        valid_60_windows: list[int] = []
+        negative_60_windows: list[int] = []
+        chosen_lanes: list[str] = []
+        for weeks in windows_requested:
+            week_key = f"{int(weeks)}w"
+            horizon_map: dict[str, Any] = {}
+            for horizon in horizons:
+                row = _pick_row(trader=str(trader), weeks=int(weeks), horizon=str(horizon))
+                avg_return = _safe_float(row.get("avg_topk_avg_return"))
+                weeks_used = int(row.get("weeks_used") or 0)
+                total_sample_days = int(row.get("total_sample_days") or 0)
+                avg_coverage = _safe_float(row.get("avg_coverage"))
+                valid = bool(row) and weeks_used > 0 and (
+                    total_sample_days > 0 or (avg_coverage is not None and avg_coverage > 0)
+                )
+                lane = str(row.get("lane") or "").strip()
+                if lane and lane not in chosen_lanes:
+                    chosen_lanes.append(lane)
+                horizon_map[str(horizon)] = {
+                    "lane": lane,
+                    "weeks_used": weeks_used,
+                    "latest_week_end": str(row.get("latest_week_end") or ""),
+                    "avg_topk_avg_return": avg_return,
+                    "worst_topk_max_loss": _safe_float(row.get("worst_topk_max_loss")),
+                    "avg_rank_ic_mean": _safe_float(row.get("avg_rank_ic_mean")),
+                    "avg_decile_spread": _safe_float(row.get("avg_decile_spread")),
+                    "avg_coverage": avg_coverage,
+                    "valid": bool(valid),
+                }
+                if not valid or avg_return is None:
+                    continue
+                if str(horizon) == "20d":
+                    valid_20_windows.append(int(weeks))
+                    if avg_return < 0:
+                        negative_20_windows.append(int(weeks))
+                if str(horizon) == "60d":
+                    valid_60_windows.append(int(weeks))
+                    if avg_return < 0:
+                        negative_60_windows.append(int(weeks))
+            windows_out[week_key] = horizon_map
+
+        if not valid_20_windows:
+            trader_status = "insufficient"
+            summary_line = "缺少可用的 20d 周度选股质量窗口，当前只做留痕。"
+        elif len(valid_20_windows) >= min(2, len(windows_requested)) and len(negative_20_windows) == len(valid_20_windows) and (
+            not valid_60_windows or len(negative_60_windows) == len(valid_60_windows)
+        ):
+            trader_status = "severe"
+            summary_line = f"20d 在 {','.join(str(x) for x in negative_20_windows)} 周窗口持续为负，建议先修 selector。"
+            severe_traders.append(str(trader))
+        elif negative_20_windows or negative_60_windows:
+            trader_status = "warning"
+            summary_line = (
+                f"20d负窗口={negative_20_windows or '无'}；60d负窗口={negative_60_windows or '无'}，继续训练前先人工复核。"
+            )
+            warning_traders.append(str(trader))
+        else:
+            trader_status = "pass"
+            summary_line = "最近 4/12 周未见持续性负向 topk 收益，当前不提示 selector 止损。"
+        by_trader[str(trader)] = {
+            "status": trader_status,
+            "chosen_lanes": chosen_lanes,
+            "negative_20d_windows": negative_20_windows,
+            "negative_60d_windows": negative_60_windows,
+            "windows": windows_out,
+            "summary_line": summary_line,
+        }
+
+    stop_training_recommended = len(severe_traders) >= 2
+    if stop_training_recommended:
+        summary_line = (
+            f"selector 快检提示 {len(severe_traders)} 个 trader 最近 4/12 周持续偏弱，建议先暂停高预算并修选股。"
+        )
+        status = "pause_recommended"
+        recommended_action = "pause_high_budget_and_repair_selector"
+    elif severe_traders or warning_traders:
+        summary_line = (
+            f"selector 快检发现 severe={severe_traders or []} warning={warning_traders or []}，建议先人工复核再加大训练预算。"
+        )
+        status = "warning"
+        recommended_action = "manual_review_before_extra_budget"
+    else:
+        summary_line = "selector 快检未见持续性偏弱证据，当前不建议因股票池质量暂停训练。"
+        status = "pass"
+        recommended_action = "continue"
+    return {
+        "status": status,
+        "source_path": str(weekly_rollup_path.as_posix()),
+        "generated_at": str(payload.get("generated_at") or ""),
+        "as_of_date": str(payload.get("as_of_date") or ""),
+        "weekly_windows": [int(x) for x in windows_requested],
+        "horizons": [str(x) for x in horizons],
+        "preferred_lane_order": lane_order,
+        "stop_training_recommended": bool(stop_training_recommended),
+        "recommended_action": recommended_action,
+        "severe_traders": severe_traders,
+        "warning_traders": warning_traders,
+        "by_trader": by_trader,
+        "summary_line": summary_line,
+    }
+
+
 def _trigger_training_post_eval_cloud_review_for_batch(
     *,
     as_of_date: str,
@@ -769,11 +1308,18 @@ def _build_style_divergence_report(
     as_of_date: str,
     results_by_trader_type: dict[str, Any],
     compare_score_weight_audit: dict[str, Any] | None = None,
+    training_schedule_profile_audit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     by_tt: dict[str, dict[str, Any]] = {}
     compare_by_trader = (
         compare_score_weight_audit.get("by_trader")
         if isinstance(compare_score_weight_audit, dict) and isinstance(compare_score_weight_audit.get("by_trader"), dict)
+        else {}
+    )
+    schedule_profile_by_trader = (
+        training_schedule_profile_audit.get("by_trader")
+        if isinstance(training_schedule_profile_audit, dict)
+        and isinstance(training_schedule_profile_audit.get("by_trader"), dict)
         else {}
     )
     for tt, node in (results_by_trader_type or {}).items():
@@ -787,6 +1333,14 @@ def _build_style_divergence_report(
         if compare_meta:
             metrics["compare_score_weights"] = dict(compare_meta.get("weights") or {})
             metrics["compare_score_weight_signature"] = str(compare_meta.get("signature") or "")
+        schedule_meta = (
+            schedule_profile_by_trader.get(str(tt))
+            if isinstance(schedule_profile_by_trader.get(str(tt)), dict)
+            else {}
+        )
+        if schedule_meta:
+            metrics["training_schedule_profile"] = dict(schedule_meta.get("profile") or {})
+            metrics["training_schedule_profile_signature"] = str(schedule_meta.get("signature") or "")
         by_tt[str(tt)] = metrics
 
     pairs: list[dict[str, Any]] = []
@@ -978,6 +1532,9 @@ def _build_style_divergence_report(
         if isinstance(compare_score_weight_audit, dict) and compare_score_weight_audit:
             report["summary"]["compare_score_weight_audit"] = dict(compare_score_weight_audit)
             report["compare_score_weight_audit"] = dict(compare_score_weight_audit)
+        if isinstance(training_schedule_profile_audit, dict) and training_schedule_profile_audit:
+            report["summary"]["training_schedule_profile_audit"] = dict(training_schedule_profile_audit)
+            report["training_schedule_profile_audit"] = dict(training_schedule_profile_audit)
         report["research_divergence_gate"] = dict(research_gate)
     except Exception:
         pass
@@ -1001,6 +1558,8 @@ def _apply_style_divergence_manifest_metadata(
     own_metrics: dict[str, Any],
     pairs: list[dict[str, Any]],
     research_gate: dict[str, Any] | None = None,
+    training_schedule_profile: dict[str, Any] | None = None,
+    result_node: dict[str, Any] | None = None,
 ) -> bool:
     if not manifest_path.exists():
         return False
@@ -1018,6 +1577,13 @@ def _apply_style_divergence_manifest_metadata(
     role_fields = _role_contract_fields_for_trader(str(trader_type))
     meta0.update(role_fields)
     pairwise_vs = [p for p in pairs if p.get("a") == trader_type or p.get("b") == trader_type]
+    training_schedule_profile = (
+        dict(training_schedule_profile or {})
+        if isinstance(training_schedule_profile, dict)
+        else {}
+    )
+    if training_schedule_profile:
+        meta0["training_schedule_profile"] = dict(training_schedule_profile)
     meta0["homogeneity_report"] = {
         "facts_only": True,
         "batch_id": str(batch_id),
@@ -1027,6 +1593,7 @@ def _apply_style_divergence_manifest_metadata(
         "own_metrics": dict(own_metrics or {}),
         "pairwise_vs": pairwise_vs,
         "research_gate": dict(research_gate or {}),
+        "training_schedule_profile": training_schedule_profile,
         **role_fields,
     }
     meta0["style_divergence_report"] = {
@@ -1038,8 +1605,23 @@ def _apply_style_divergence_manifest_metadata(
         "own_metrics": dict(own_metrics or {}),
         "pairwise_vs": pairwise_vs,
         "research_gate": dict(research_gate or {}),
+        "training_schedule_profile": training_schedule_profile,
         **role_fields,
     }
+    meta0["role_observation_fit_audit"] = _build_role_observation_fit_audit(
+        trader_type=str(trader_type),
+        manifest_meta=meta0,
+    )
+    reward_pack_summary = _build_reward_candidate_pack_summary(
+        manifest_meta=meta0,
+        trader_type=str(trader_type),
+    )
+    if isinstance(reward_pack_summary, dict):
+        meta0["reward_candidate_pack_summary"] = reward_pack_summary
+    execution_friction_summary = _build_execution_friction_summary(
+        result_node=dict(result_node or {}) if isinstance(result_node, dict) else {},
+    )
+    meta0["execution_friction_summary"] = execution_friction_summary
     meta0["research_divergence_gate"] = dict(research_gate or {})
     manifest_path.write_text(
         json.dumps(mobj, ensure_ascii=False, indent=2) + "\n",
@@ -1422,6 +2004,11 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
     plan_input_consistency = (
         raw.get("plan_input_consistency") if isinstance(raw.get("plan_input_consistency"), dict) else {}
     )
+    selector_quality_quickcheck = (
+        raw.get("stock_selection_quality_quickcheck")
+        if isinstance(raw.get("stock_selection_quality_quickcheck"), dict)
+        else {}
+    )
     market_env_status = str(market_env.get("status") or "").strip()
     market_env_ready = bool(market_env.get("ready"))
     if "ready" not in market_env:
@@ -1444,6 +2031,20 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
         "plan_input_consistency_stale_trader_count": int(
             len(plan_input_consistency.get("stale_traders") or [])
         ),
+        "selector_quality_quickcheck_status": str(selector_quality_quickcheck.get("status") or ""),
+        "selector_quality_quickcheck_recommended_action": str(
+            selector_quality_quickcheck.get("recommended_action") or ""
+        ),
+        "selector_quality_quickcheck_stop_training_recommended": bool(
+            selector_quality_quickcheck.get("stop_training_recommended")
+        ),
+        "selector_quality_quickcheck_severe_trader_count": int(
+            len(selector_quality_quickcheck.get("severe_traders") or [])
+        ),
+        "selector_quality_quickcheck_warning_trader_count": int(
+            len(selector_quality_quickcheck.get("warning_traders") or [])
+        ),
+        "selector_quality_quickcheck_summary_line": str(selector_quality_quickcheck.get("summary_line") or ""),
         "ohlcv_prewarm_status": str(ohlcv_prewarm.get("status") or ""),
         "ohlcv_prewarm_requested_symbols": int(ohlcv_prewarm.get("requested_symbols") or 0),
         "ohlcv_prewarm_loaded_symbols": int(ohlcv_prewarm.get("loaded_symbols") or 0),
@@ -2128,6 +2729,9 @@ def main() -> int:
                 trader_types=list(traders),
                 allow_refresh=not bool(args.dry_run),
             )
+            stock_selection_quality_quickcheck = _build_stock_selection_quality_quickcheck(
+                trader_types=list(traders),
+            )
             ohlcv_prewarm = _prewarm_ohlcv_cache_for_batch(
                 sched=sched,
                 traders=traders,
@@ -2146,6 +2750,7 @@ def main() -> int:
                 "market_env_cache_targets": dict(market_env_cache_targets),
                 "market_env_daily_facts": dict(market_env_daily_facts_preflight),
                 "plan_input_consistency": dict(plan_input_consistency_preflight),
+                "stock_selection_quality_quickcheck": dict(stock_selection_quality_quickcheck),
                 "ohlcv_prewarm": dict(ohlcv_prewarm),
                 "summary": _build_training_preflight_summary(
                     {
@@ -2153,6 +2758,7 @@ def main() -> int:
                         "market_env_cache_targets": dict(market_env_cache_targets),
                         "market_env_daily_facts": dict(market_env_daily_facts_preflight),
                         "plan_input_consistency": dict(plan_input_consistency_preflight),
+                        "stock_selection_quality_quickcheck": dict(stock_selection_quality_quickcheck),
                         "ohlcv_prewarm": dict(ohlcv_prewarm),
                     }
                 ),
@@ -2187,6 +2793,12 @@ def main() -> int:
                     "market_env_effective_source": "",
                     "market_env_index_symbols": [],
                     "market_env_lookback_days": 0,
+                    "selector_quality_quickcheck_status": "error",
+                    "selector_quality_quickcheck_recommended_action": "continue_without_selector_quickcheck",
+                    "selector_quality_quickcheck_stop_training_recommended": False,
+                    "selector_quality_quickcheck_severe_trader_count": 0,
+                    "selector_quality_quickcheck_warning_trader_count": 0,
+                    "selector_quality_quickcheck_summary_line": "",
                     "ohlcv_prewarm_status": "error",
                     "ohlcv_prewarm_requested_symbols": 0,
                     "ohlcv_prewarm_loaded_symbols": 0,
@@ -2565,12 +3177,17 @@ def main() -> int:
                         sched=sched if isinstance(sched, dict) else {},
                         traders=traders,
                     )
+                    training_schedule_profile_audit = _build_training_schedule_profile_audit(
+                        sched=sched if isinstance(sched, dict) else {},
+                        traders=traders,
+                    )
                     homo_report = _build_style_divergence_report(
                         batch_id=str(bid),
                         mode=str(mode),
                         as_of_date=str(as_of_date),
                         results_by_trader_type=results.get("results_by_trader_type") if isinstance(results, dict) else {},
                         compare_score_weight_audit=compare_score_weight_audit,
+                        training_schedule_profile_audit=training_schedule_profile_audit,
                     )
                     by_tt = homo_report.get("by_trader") if isinstance(homo_report.get("by_trader"), dict) else {}
                     tts = [str(x) for x in (homo_report.get("traders") or []) if str(x).strip()]
@@ -2613,6 +3230,16 @@ def main() -> int:
                             own_metrics=dict(by_tt.get(tt) or {}),
                             pairs=pairs,
                             research_gate=dict(research_gate or {}),
+                            training_schedule_profile=(
+                                ((training_schedule_profile_audit.get("by_trader") or {}).get(str(tt)) or {}).get("profile")
+                                if isinstance(training_schedule_profile_audit, dict)
+                                else {}
+                            ),
+                            result_node=(
+                                ((results.get("results_by_trader_type") or {}).get(str(tt)) or {}).get("result")
+                                if isinstance((results.get("results_by_trader_type") or {}).get(str(tt)), dict)
+                                else {}
+                            ),
                         )
 
                     results["homogeneity_report_path"] = str(homo_path.as_posix())

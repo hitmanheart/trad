@@ -32,6 +32,8 @@ PAIRED_CONTROL_BASELINE_ROLE = "baseline_shared"
 PAIRED_CONTROL_DELTA_ROLE_TARGETS: dict[str, str] = {
     "stable_only_delta": "stable",
     "trend_only_delta": "trend",
+    "opportunistic_only_delta": "opportunistic",
+    "explorer_only_delta": "explorer",
 }
 PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS: dict[str, str] = {
     "stable_label_only_delta": "stable",
@@ -205,6 +207,10 @@ def _normalize_scope_node(raw_node: dict[str, Any] | None) -> dict[str, Any]:
         out["excluded_feature_groups"] = _normalize_scope_items(payload.get("excluded_feature_groups"))
     if "excluded_features" in payload:
         out["excluded_features"] = _normalize_scope_items(payload.get("excluded_features"))
+    for field in ("fit_reason", "expected_money_improvement", "risk_guardrail"):
+        value = str(payload.get(field) or "").strip()
+        if value:
+            out[field] = value
     return out
 
 
@@ -385,6 +391,16 @@ def _build_experiment_accounting(
         for trader_type, node in dict(effective_by_trader).items()
         if isinstance(node, dict) and _scope_node_has_delta(node)
     )
+    feature_scope_hypothesis_by_trader: dict[str, dict[str, Any]] = {}
+    for trader_type in effective_scope_delta_traders:
+        raw_node = dict(raw_by_trader.get(str(trader_type)) or {})
+        effective_node = dict(effective_by_trader.get(str(trader_type)) or {})
+        feature_scope_hypothesis_by_trader[str(trader_type)] = {
+            "scope_id": str(effective_node.get("scope_id") or raw_node.get("scope_id") or "").strip(),
+            "fit_reason": str(raw_node.get("fit_reason") or "").strip(),
+            "expected_money_improvement": str(raw_node.get("expected_money_improvement") or "").strip(),
+            "risk_guardrail": str(raw_node.get("risk_guardrail") or "").strip(),
+        }
 
     change_items: list[dict[str, Any]] = []
     if label_experiment_code:
@@ -457,6 +473,7 @@ def _build_experiment_accounting(
             "raw_scope_delta_traders": list(raw_scope_delta_traders),
             "effective_scope_delta_traders": list(effective_scope_delta_traders),
         },
+        "feature_scope_hypothesis_by_trader": feature_scope_hypothesis_by_trader,
         "change_items": change_items,
         "accounting_note": accounting_note,
     }
@@ -820,6 +837,157 @@ def _pick_horizon_payload(trader_payload: dict[str, Any]) -> tuple[str, dict[str
     return "", {}, {}, {}
 
 
+def _safe_float_or_none(value: Any) -> float | None:
+    try:
+        if value is None or value == "":
+            return None
+        return float(value)
+    except Exception:
+        return None
+
+
+def _extract_topk_payload_by_horizon(
+    trader_payload: dict[str, Any],
+    horizon: str,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
+    topk_map = trader_payload.get("topk_quality_by_horizon") if isinstance(trader_payload.get("topk_quality_by_horizon"), dict) else {}
+    decile_map = trader_payload.get("decile_spread_by_horizon") if isinstance(trader_payload.get("decile_spread_by_horizon"), dict) else {}
+    return (
+        rank_map.get(horizon) if isinstance(rank_map.get(horizon), dict) else {},
+        topk_map.get(horizon) if isinstance(topk_map.get(horizon), dict) else {},
+        decile_map.get(horizon) if isinstance(decile_map.get(horizon), dict) else {},
+    )
+
+
+def _build_selector_acceptance_protocol() -> dict[str, Any]:
+    return {
+        "version": "selector_money_first_v1",
+        "summary_line": "先看20d/60d真钱，再看profitability_gate，再看回撤低权重，最后才看排序解释。",
+        "priority_order": [
+            {
+                "rank": 1,
+                "layer": "money_first",
+                "fields": ["topk_quality_by_horizon.20d.avg_return", "topk_quality_by_horizon.60d.avg_return"],
+                "note": "先看 20d/60d 的 Top10 真钱收益，不能先看 rank_ic 漂亮就 adopt。",
+            },
+            {
+                "rank": 2,
+                "layer": "profitability_gate",
+                "fields": ["promotion_evidence_last.profitability_gate.status", "promotion_evidence_last.profitability_gate.reason"],
+                "note": "再看是否仍输给等权或已接近通过正式赚钱门禁。",
+            },
+            {
+                "rank": 3,
+                "layer": "drawdown_tiebreak",
+                "fields": ["topk_quality_by_horizon.*.avg_max_drawdown", "topk_quality_by_horizon.*.worst_max_drawdown"],
+                "note": "回撤只做低权重 tie-break（并列时再看），避免为了小回撤牺牲真钱主目标。",
+            },
+            {
+                "rank": 4,
+                "layer": "ranking_explain_only",
+                "fields": ["rank_ic_by_horizon.*.rank_ic_mean", "rank_ic_by_horizon.*.ic_ir", "decile_spread_by_horizon.*.spread"],
+                "note": "rank_ic / decile_spread 只做解释，不得先于真钱层决定 adopt。",
+            },
+        ],
+    }
+
+
+def _build_selector_acceptance_summary(
+    *,
+    quality_payload: dict[str, Any] | None,
+    profitability_gate: dict[str, Any] | None,
+) -> dict[str, Any]:
+    payload = quality_payload if isinstance(quality_payload, dict) else {}
+    by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    trader_rows: list[dict[str, Any]] = []
+    any_negative_money = False
+    any_drawdown_available = False
+    for trader_type, trader_payload in by_trader.items():
+        if not isinstance(trader_payload, dict):
+            continue
+        rank20, topk20, decile20 = _extract_topk_payload_by_horizon(trader_payload, "20d")
+        rank60, topk60, decile60 = _extract_topk_payload_by_horizon(trader_payload, "60d")
+        avg20 = _safe_float_or_none(topk20.get("avg_return"))
+        avg60 = _safe_float_or_none(topk60.get("avg_return"))
+        avg_mdd = _safe_float_or_none(
+            topk20.get("avg_max_drawdown")
+            if topk20.get("avg_max_drawdown") is not None
+            else topk60.get("avg_max_drawdown")
+        )
+        worst_mdd = _safe_float_or_none(
+            topk20.get("worst_max_drawdown")
+            if topk20.get("worst_max_drawdown") is not None
+            else topk60.get("worst_max_drawdown")
+        )
+        if avg_mdd is not None or worst_mdd is not None:
+            any_drawdown_available = True
+        if (avg20 is not None and avg20 < 0.0) or (avg60 is not None and avg60 < 0.0):
+            any_negative_money = True
+        trader_rows.append(
+            {
+                "trader_type": str(trader_type),
+                "money_layer": {
+                    "top10_avg_return_20d": avg20,
+                    "top10_avg_return_60d": avg60,
+                    "status": (
+                        "negative"
+                        if (avg20 is not None and avg20 < 0.0) or (avg60 is not None and avg60 < 0.0)
+                        else "non_negative_or_missing"
+                    ),
+                },
+                "drawdown_tiebreak": {
+                    "avg_max_drawdown": avg_mdd,
+                    "worst_max_drawdown": worst_mdd,
+                    "status": "available" if avg_mdd is not None or worst_mdd is not None else "missing",
+                },
+                "ranking_explain_only": {
+                    "rank_ic_mean_20d": _safe_float_or_none(rank20.get("rank_ic_mean")),
+                    "rank_ic_mean_60d": _safe_float_or_none(rank60.get("rank_ic_mean")),
+                    "decile_spread_20d": _safe_float_or_none(decile20.get("spread")),
+                    "decile_spread_60d": _safe_float_or_none(decile60.get("spread")),
+                },
+            }
+        )
+    gate = profitability_gate if isinstance(profitability_gate, dict) else {}
+    gate_status = str(gate.get("status") or "missing")
+    gate_reason = str(gate.get("reason") or "").strip()
+    if gate_status == "fail" or any_negative_money:
+        status = "money_first_blocked"
+    elif gate_status in {"pass", "ok"}:
+        status = "money_first_passed"
+    else:
+        status = "money_first_review"
+    summary_parts = []
+    if any_negative_money:
+        summary_parts.append("20d/60d 真钱层仍有负值，禁止仅凭排序指标 adopt")
+    if gate_status:
+        summary_parts.append(f"profitability_gate={gate_status}")
+    if gate_reason:
+        summary_parts.append(gate_reason)
+    if not any_drawdown_available:
+        summary_parts.append("当前 quality 快照缺少回撤字段，回撤层暂只能留空")
+    return {
+        "status": status,
+        "summary_line": "｜".join(summary_parts) if summary_parts else "当前无可用 selector 验收摘要。",
+        "money_first_layer": {
+            "status": "negative_present" if any_negative_money else "non_negative_or_missing",
+            "by_trader": trader_rows,
+        },
+        "profitability_gate_layer": {
+            "status": gate_status,
+            "reason": gate_reason,
+        },
+        "drawdown_tiebreak_layer": {
+            "status": "available" if any_drawdown_available else "missing",
+        },
+        "ranking_explain_only_layer": {
+            "status": "explain_only",
+            "note": "排序指标只做解释，不得先于真钱层决定 adopt。",
+        },
+    }
+
+
 def _collect_weak_traders(quality_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
     payload = quality_payload if isinstance(quality_payload, dict) else {}
     by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
@@ -1126,6 +1294,37 @@ def _build_intervention_summary(
         "reasons": reasons,
         "next_actions": next_actions,
         "manual_review_required": bool(status in {"review_required", "retrained_pending_adopt"}),
+    }
+
+
+def _resolve_report_quality_evidence_paths(
+    *,
+    refresh_result: dict[str, Any] | None,
+    retrain_result: dict[str, Any] | None,
+) -> dict[str, str]:
+    refresh_node = dict(refresh_result or {}) if isinstance(refresh_result, dict) else {}
+    retrain_node = dict(retrain_result or {}) if isinstance(retrain_result, dict) else {}
+    snapshot_path = str(
+        retrain_node.get("stock_selection_quality_snapshot_path")
+        or refresh_node.get("stock_selection_quality_snapshot_path")
+        or ""
+    ).strip()
+    history_path = str(
+        retrain_node.get("stock_selection_quality_history_path")
+        or refresh_node.get("stock_selection_quality_history_path")
+        or ""
+    ).strip()
+    frozen_path = str(
+        retrain_node.get("stock_selection_quality_frozen_snapshot_path")
+        or retrain_node.get("stock_selection_quality_history_path")
+        or refresh_node.get("stock_selection_quality_history_path")
+        or refresh_node.get("stock_selection_quality_snapshot_path")
+        or ""
+    ).strip()
+    return {
+        "stock_selection_quality_snapshot_path": snapshot_path,
+        "stock_selection_quality_frozen_snapshot_path": frozen_path,
+        "stock_selection_quality_history_path": history_path,
     }
 
 
@@ -1475,6 +1674,18 @@ def run_stock_selector_quality_repair(
         merged_feature_scope_spec=dict(merged_feature_scope_spec or {}),
         effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
     )
+    quality_evidence_paths = _resolve_report_quality_evidence_paths(
+        refresh_result=refresh_result,
+        retrain_result=retrain_result,
+    )
+    effective_quality_payload = _safe_read_json(Path(str(quality_evidence_paths.get("stock_selection_quality_frozen_snapshot_path") or "").strip()))
+    if not isinstance(effective_quality_payload, dict):
+        effective_quality_payload = quality_payload if isinstance(quality_payload, dict) else {}
+    acceptance_protocol = _build_selector_acceptance_protocol()
+    acceptance_summary = _build_selector_acceptance_summary(
+        quality_payload=effective_quality_payload,
+        profitability_gate=profitability_gate,
+    )
 
     report = {
         "schema_version": SCHEMA_VERSION,
@@ -1513,6 +1724,9 @@ def run_stock_selector_quality_repair(
         "reference_classification": reference_classification,
         "experiment_accounting": experiment_accounting,
         "paired_control_plan": paired_control_plan,
+        "acceptance_protocol": acceptance_protocol,
+        "acceptance_summary": acceptance_summary,
+        **quality_evidence_paths,
         "profitability_gate": profitability_gate,
         "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
         "factor_governance_status": str((factor_governance_payload or {}).get("status") or "missing"),
@@ -1565,7 +1779,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--retrain-feature-scope-by-trader-json",
         default="",
-        help="可选：按 trader 区分输入范围的 JSON 文本或 JSON 文件路径；建议含 by_trader/scope_evidence_run_ids/scope_decision_note",
+        help=(
+            "可选：按 trader 区分输入范围的 JSON 文本或 JSON 文件路径；"
+            "建议含 by_trader/scope_evidence_run_ids/scope_decision_note，"
+            "目标 trader 还可补 fit_reason/expected_money_improvement/risk_guardrail"
+        ),
     )
     parser.add_argument(
         "--retrain-label-spec-overrides-by-trader-json",
@@ -1592,7 +1810,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--retrain-paired-control-role",
         default="",
-        help="可选：公平配对实验角色，如 baseline_shared / stable_only_delta / trend_only_delta",
+        help=(
+            "可选：公平配对实验角色，如 baseline_shared / stable_only_delta / trend_only_delta / "
+            "opportunistic_only_delta / explorer_only_delta"
+        ),
     )
     parser.add_argument(
         "--paired-control-history-keep-runs",

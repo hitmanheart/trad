@@ -3578,6 +3578,16 @@ def test_rl_training_runtime_marks_action_diagnostics_degraded_when_action_space
     assert str((action_space_state or {}).get("status") or "") == "error"
     reward_report = (manifest.get("metadata") or {}).get("reward_decomposition_report") if isinstance(manifest, dict) else {}
     assert str((reward_report or {}).get("status") or "") == "degraded"
+    reward_audit = (manifest.get("metadata") or {}).get("reward_knob_influence_audit") if isinstance(manifest, dict) else {}
+    assert bool((reward_audit or {}).get("facts_only")) is True
+    assert str((reward_audit or {}).get("status") or "") in {"ready", "degraded"}
+    knob_snapshot = (reward_audit or {}).get("knob_snapshot") if isinstance((reward_audit or {}).get("knob_snapshot"), dict) else {}
+    influence = (reward_audit or {}).get("influence_estimates") if isinstance((reward_audit or {}).get("influence_estimates"), dict) else {}
+    ratios = (reward_audit or {}).get("relative_ratio_vs_profitability_abs") if isinstance((reward_audit or {}).get("relative_ratio_vs_profitability_abs"), dict) else {}
+    assert "ent_coef" in knob_snapshot
+    assert "turnover_proxy_estimate" in influence
+    assert "holding_count_penalty_last_mean_vs_profitability_abs" in ratios
+    assert "近似影响占比审计" in " ".join(str(x) for x in ((reward_audit or {}).get("limitations") or []))
     compare_summary = (manifest.get("metadata") or {}).get("compare_summary") if isinstance(manifest, dict) else {}
     assert str((compare_summary or {}).get("status") or "") == "degraded"
     compare = (manifest.get("metrics") or {}).get("compare") if isinstance(manifest, dict) else {}

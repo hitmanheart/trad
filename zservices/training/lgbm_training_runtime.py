@@ -627,6 +627,9 @@ def _normalize_feature_scope_spec_by_trader(
             "excluded_features": _normalize_feature_scope_items(raw_node.get("excluded_features"))
             if "excluded_features" in raw_node
             else None,
+            "fit_reason": str(raw_node.get("fit_reason") or "").strip(),
+            "expected_money_improvement": str(raw_node.get("expected_money_improvement") or "").strip(),
+            "risk_guardrail": str(raw_node.get("risk_guardrail") or "").strip(),
         }
     return {
         "by_trader": normalized_by_trader,
@@ -695,6 +698,9 @@ def _resolve_feature_scope_plan_for_traders(
             "excluded_features": list(resolved_scope.get("excluded_features") or []),
             "resolved_excluded_feature_names": list(resolved_scope.get("resolved_excluded_feature_names") or []),
             "feature_cols": list(resolved_scope.get("feature_cols") or []),
+            "fit_reason": str(override.get("fit_reason") or "").strip(),
+            "expected_money_improvement": str(override.get("expected_money_improvement") or "").strip(),
+            "risk_guardrail": str(override.get("risk_guardrail") or "").strip(),
         }
     unique_scope_signatures = [
         str(feature_scope_signature_by_trader.get(str(trader)) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)

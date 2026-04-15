@@ -21,6 +21,12 @@
     - `profitability_mean / max_drawdown_mean / trade_win_rate_mean`
   - 若涉及 `opportunistic` 身份或 4-trader 分工判断，统一回看：`docs/howto/rl_role_contracts_and_style_divergence.md`
   - 若涉及“这轮训练没转成真钱改进，到底卡在 RL 还是卡在别层”，统一回看：`fix-jiaqiang-1.md`
+  - 若涉及“当前输入够不够支撑这个 trader / 这轮 reward 候选到底改了什么 / 动作为什么落地后被打折”，统一看：
+    - manifest 的 `metadata.role_observation_fit_audit`
+    - manifest 的 `metadata.reward_candidate_pack_summary`
+    - manifest 的 `metadata.execution_friction_summary`
+    - `python tools/show_rl_training_batch_summary.py`
+    - `python tools/write_rl_training_handoff.py`
 
 ## 1.1）和 `fix-jiaqiang-1.md` 的关系（防止又把所有责任压回 RL）
 
@@ -72,10 +78,31 @@
     - 第 2 轮起若 `config/training_schedule.json` 配置了 `formal_repeat_selection_mode=same_pool`，则复用上一轮 `selection_symbols.json`
     - 人话：先让模型面对新题做泛化，再用同一套题拆分“真退步”与“股票池抖动”
   - 默认要求：`index_daily` ready；否则工具会直接阻断长跑，避免拿旧指数数据空跑
+  - 自 `2026-04-15` 起，工具还会读取 `runtime_data/stock_selection_quality_weekly_rollup_last.json` 做 selector 快检：
+    - 默认先看最近 `4` 周 / `12` 周的 `real_weekly` `20d/60d avg_topk_avg_return`
+    - 若 `real_weekly` 缺样本，再退回 `replay_weekly` 做提示，但不直接拿回放结果硬拦高预算
+    - 若最近 `4/12` 周里有 `2` 个及以上 trader 的 `20d` 持续为负，且可用 `60d` 也持续为负，则默认阻断高预算，提示先修 selector
+    - 如确认这次仍要人工强行开跑，可显式加：`--allow-selector-quality-risk`
   - 如需“整夜长训但不要从 0 开始”：
     - `sequential_passes>=2`
     - `disable_shadow_reset=true`
     - `require_continue_source=true`
+  - 自 `2026-04-15` 起，允许在高预算前先加一段“低预算多 seed 筛选”外壳：
+    - 入口仍是 `run_rl_high_budget_training.py`
+    - 筛选阶段底层仍调用 `run_rl_training_from_schedule.py`
+    - 人话：不是第二套训练链，只是在正式长训前，先用更便宜的训练量跑几颗 seed，挑出更值得继续烧高预算的起点
+  - 筛选阶段当前最小纪律：
+    - 只作为高预算前置筛选，不替代正式 `offline_eval / promotion_evidence`
+    - 优先看 `profitability_after_fee`（费后收益，人话：扣完真实交易成本后还剩多少）再看 `compare_score`
+    - `new_pool / same_pool` 仍复用正式 repeat 纪律：第 1 轮固定 `new_pool`，后续 repeat 是否 `same_pool` 由 schedule 决定
+    - 若筛选阶段没有产出可续训候选，则高预算主阶段继续按原默认续训来源执行，不得静默伪造“已筛到最佳 seed”
+  - 自 `2026-04-15` 起，允许在高预算主结果后追加一轮 `paired same_pool` 诊断对照：
+    - 开关：`--paired-same-pool-diagnostic`
+    - 诊断阶段会复用主结果的 `run_id` 作为：
+      - `reuse-selection-from-run-id`（复用同一股票池）
+      - `compare-baseline-run-id`（把主结果当配对基线）
+    - 同时会把 `registry_write_enabled=false` 写死在诊断 schedule 里
+    - 人话：正式成绩先看 `new_pool` 主结果；如果还想知道“这次改善到底是不是股票池抖动”，再顺手补一轮 `same_pool` 控制变量对照
   - `stable` 当前默认口径：
     - 只要存在兼容冠军，就按历史冠军继续训练
     - 如真要对 `stable` 做 `shadow_reset_candidate`，必须显式走诊断/专项动作，不允许静默混进正式高预算续训
@@ -89,6 +116,9 @@
   - `pass_seed_stride`：每个 pass 的种子步长；例如 `base_seed=42`、`pass_seed_stride=1000` 时，第 1/2/3 轮分别用 `42/1042/2042`
   - `disable_shadow_reset`：本次长训禁用冷启动重置，避免“本来想续训，结果被系统改成从 0 开始”
   - `require_continue_source`：先检查每个 trader 是否已有可续训起点；找不到就直接阻断，不让冷启动混进这次长训
+  - `allow_selector_quality_risk`：明知道 selector 快检提示“最近股票池持续偏弱”，仍然人工放行这次高预算；只建议在明确做诊断对照时使用
+  - `screening_*`：高预算前的低预算筛选参数；人话：先花小钱试几条路，再把大钱压到更像样的那条路上
+  - `paired_same_pool_diagnostic`：主结果完成后，再补一轮 same_pool 控制变量；人话：帮你判断“真钱改善”里有多少是模型本事、有多少只是股票池采样抖动
   - 截至 `2026-03-21`，同一轮 `sequential_passes` 的后续 pass 已改为优先续“当前 batch 内 best-so-far challenger”，而不是机械续上一轮最后一次结果。
   - 人话：现在多 pass 的意义不再只是“同一个老师再讲一遍”，而是“用不同随机起点去找更强版本，再把这一轮里表现最好的那个继续往上练”。
   - 截至 `2026-03-22`，常规 formal repeats 也已对齐同样的“best-so-far + 重复搜索诊断”逻辑；高预算只是把预算和 pass 数放大，不再单独拥有另一套 repeat 方法。
@@ -104,6 +134,24 @@
   - 已知历史缺陷提醒：
     - `d1_observation_v6_market4_probe` 明确**不包含** `d1_observation_v5` 的股性 5 维
     - 人话：旧 `v6` 不是“v5 再加 4 维”，历史复盘不能把它误读成更全输入
+
+## 3.0）新增固定读板项（2026-04-15 起）
+
+- 我们想做什么（目标）
+  - 让高预算训练结束后，直接看固定出口就能回答：输入是否适配 trader、reward 候选到底想修什么、训练动作为什么落地会被打折。
+
+- 为什么要做（贴近炒股赚钱）
+  - 如果这 3 件事看不清，就很容易把“输入不够、奖励没打到、执行被卡住”混成一个问题，最后夜里烧了很多训练量也很难真正修到会赚钱。
+
+- 做完如何判断有没有用（验收）
+  - `python tools/show_rl_training_batch_summary.py` 会新增：
+    - `research.<trader> obs_fit=...`
+    - `research.<trader> reward_pack=...`
+    - `research.<trader> exec=...`
+  - `python tools/write_rl_training_handoff.py` 会新增：
+    - “Observation 适配审计”表
+    - “Reward 候选包”表
+    - “执行摩擦摘要”表
 
 ## 3.1）隔离 compare 正式机制（保留机制，不保留一次性脚本）
 
@@ -143,8 +191,22 @@
   - `runtime_data/tmp/rl_high_budget_training_last.json`
   - `runtime_data/tmp/rl_high_budget_training_progress_last.json`
 
-- 报告至少回答
+  - 报告至少回答
   - `index_daily` 是否 ready
+  - `stock_selection_quality_quickcheck` 是否提示“先修 selector 再开高预算”
+  - `per_trader_min_profile`（4 个 trader 的最小差异配置集摘要，人话：现在到底哪些训练关键开关已经按角色分开，哪些还在共享）
+  - `training_schedule_profile_audit`（训练日程差异审计，人话：4 个 trader 当前实际吃到的关键排班参数快照）
+  - `reward_knob_influence_audit`（奖惩旋钮近似影响占比审计，人话：当前 reward 参数到底有没有真正打到交易行为上）
+  - 若启用了低预算筛选：
+    - 是否真的执行了筛选阶段
+    - 筛选阶段每个 trader 最终选中了哪一个 `run_id / repeat_index / seed`
+    - 筛选阶段选优口径是否为“费后收益优先”
+  - 若启用了 `paired same_pool` 诊断：
+    - 主结果对应的 `formal run_id`
+    - 诊断对照对应的 `same_pool run_id`
+    - 是否明确写出 `formal_result_is_official=true`
+    - 是否明确写出 `same_pool_result_is_diagnostic_only=true`
+    - 是否明确写出 `registry_write_enabled=false`
   - 每个 trader 是否完成
   - 是否通过 `quality_gate`
   - 是否 `promoted`
@@ -154,7 +216,7 @@
   - `feature_set_id`
   - 主要收益 / 回撤 / trade_win_rate / turnover_cost_ratio
 
-- 进度文件至少回答
+  - 进度文件至少回答
   - 当前是否还在运行
   - 当前是第几轮 `pass`
   - 当前活跃的 trader 是谁
@@ -165,6 +227,43 @@
     - `active_training_tasks.json` 会跟随 formal 波次 / 子 trader 完成事件刷新
     - `rl_high_budget_training_progress_last.json` 会在当前 pass 运行中同步 child batch 的活跃 trader / 已完成单位 / ETA 估算
   - 人话：现在不只单 trader 进度文件会动，外层总表也会跟着更新；但真出现冲突时，仍以 `rl_training_progress/<run_id>.json` 为最细事实来源
+
+## 4.1）`per_trader_min_profile` 当前固定口径（自 2026-04-15 起）
+
+- 我们想做什么（目标）
+  - 让高预算报告直接回答：4 个 trader 当前最小差异配置集到底是什么，后续该沿着哪些差异继续做去同质化，而不是靠人脑翻 `training_schedule.json`。
+
+- 为什么要做（贴近炒股赚钱）
+  - 如果连“现在 4 个 trader 哪些训练开关真的不同”都说不清，后面就很容易把训练差异、角色分工和真钱改善混为一谈，继续烧训练预算却说不清哪条赚钱腿真的被拉开了。
+
+- 做完如何判断有没有用（验收）
+  - 至少看高预算正式报告里：
+    - `per_trader_min_profile.summary_line`
+    - `per_trader_min_profile.differing_fields`
+    - `per_trader_min_profile.shared_fields`
+    - `traders.<trader>.training_schedule_profile`
+
+- 当前最小差异配置集（正式定义）
+  - `seed_policy=shared_batch_seed_v1`
+    - 人话：当前仍共用一轮高预算的 `base_seed / pass_seed_stride`，先不在这一层再拆 4 套 trader 独立随机种子，避免把高预算外壳又扩成第二套训练语义。
+  - `profile_fields`
+    - `ent_coef`
+    - `turnover_penalty_coef`
+    - `holding_count_penalty_coef`
+    - `risk_pressure_reward_scale`
+    - `formal_repeat_runs`
+    - `formal_repeat_selection_mode`
+    - `repeat_seed_stride`
+    - `fine_selection_priority_ratio`
+  - `candidate_sampling_fields`
+    - `formal_repeat_selection_mode`
+    - `repeat_seed_stride`
+    - `fine_selection_priority_ratio`
+    - 人话：这 3 个字段就是当前最小“候选采样差异化”入口；如果它们长期没拉开，4 个 trader 更容易继续吃到过于相似的题目。
+
+- 当前边界（必须守住）
+  - 这是“报告与审计收口”，不是新增第二套训练主链。
+  - 若未来真要引入 trader 独立 `base_seed`，必须另开专题评审，并先证明“共享 batch seed + 现有差异配置”已经不足以支撑去同质化。
 
 ## 5）读板配合
 
@@ -200,6 +299,11 @@
     - `evalp1.<trader>.baseline`（当前业务计划相对 equal_weight、本轮 challenger 相对 incumbent 的差值）
     - `evalp1.<trader>.multi_window`（多窗口稳定性；看是不是只在少数窗口碰巧好）
     - `evalp1.<trader>.cross_seed`（跨 seed 稳定性；看是不是只在某个随机起点碰巧好）
+    - `reward.<trader>`（奖惩旋钮影响摘要；看换手惩罚、无效动作惩罚、持仓数惩罚、风险压力奖励大概打到多大力度）
+  - 当前解释纪律（必须守住）
+    - `reward_knob_influence_audit` 只是一层“近似影响占比审计”，不是逐步精确 reward 分解
+    - `turnover / invalid_action` 主要基于现有 proxy 计数
+    - `holding_count / risk_pressure` 当前优先回答“有没有打到行为上、量级大概多大”，不允许误读成“已经完成全量逐步归因”
 
 - 高预算正式报告
   - `runtime_data/tmp/rl_high_budget_training_last.json`

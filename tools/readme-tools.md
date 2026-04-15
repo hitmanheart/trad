@@ -30,6 +30,8 @@
 - **已收口归档入口**：
   - `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`：市场/板块环境输入主线收口归档，主要用于追溯边界、冻结项与历史来路。
   - `docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`：认知层极短归档入口，主要用于新人 / AI 固定阅读顺序与边界说明。
+  - `docs/architecture/RL_TRADER_MAINLINE_ARCHIVE.md`：4 个 trader 正式主脑切到 RL incumbent 的收口归档，主要用于追溯关键边界与历史来路。
+  - `docs/architecture/PROFIT_PATH_DIAGNOSTICS_ARCHIVE.md`：赚钱链条诊断主线收口归档，主要用于追溯统一诊断层的关键边界、正式入口与冻结项。
   - `docs/archive/FIX_HUICE_1_ARCHIVE.md`：生产对齐回放外壳的设计来路与收口归档，主要用于追溯为什么没有把所有回测能力硬塞进同一个引擎。
 - **新增正式工具**：
   - 必须先登记到本文件，再视需要补充 `README.md` 或主题 howto。
@@ -197,13 +199,13 @@
     - 结果：`runtime_data/market_env_validation_last.json`、`runtime_data/market_env_validation_history/`
     - 周评审聚合：`runtime_data/weekly_governance_review_last.json -> results.market_env_validation`
     - 候选验证：支持 `--pointer-path runtime_data/test/market_env_daily_facts_last__v5.json --no-write`
-    - 参考文档：`fix-marketenv-gpt.md`、`README.md`
+    - 参考文档：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`、`README.md`
   - `tools/diagnostics/build_sector_env_validation.py`
     - 用途：生成 `SectorEnv` 验证闭环报告，回答“板块环境 facts 有没有基础分层价值、当前 member 快照是不是近似窗口、能不能当治理级正式引用”
     - 推荐容器：`scheduler_iofast`
     - 结果：`runtime_data/sector_env_validation_last.json`、`runtime_data/sector_env_validation_history/`
     - 周评审聚合：`runtime_data/weekly_governance_review_last.json -> results.sector_env_validation`
-    - 参考文档：`fix-sectorenv-gpt.md`、`README.md`
+    - 参考文档：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`、`README.md`
   - `tools/diagnostics/archive_sector_snapshot_once.py`
     - 用途：手工归档一次最新 `ths_index / ths_member` 快照，防止未来继续扩大板块成员历史证据缺口
     - 推荐容器：`scheduler_iofast`
@@ -213,7 +215,7 @@
     - 用途：生成 `MarketEnv V2 vs V4` 根因诊断报告，回答“为什么 V4 没赢、问题更像指标、映射、模型还是特征噪音”
     - 推荐容器：`scheduler_iofast`
     - 结果：`runtime_data/market_env_rootcause_last.json`、`runtime_data/market_env_rootcause_history/`
-    - 参考文档：`fix-huanjing.md`、`README.md`
+    - 参考文档：`README.md`
   - `zservices/market_env/training_runtime.py::run_scheduled_market_env_training_job`
     - 用途：`MarketEnv` 正式与候选 profile 共用训练入口
     - 当前正式主线：默认 active profile 已是 `index_core_v5`

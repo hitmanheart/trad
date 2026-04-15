@@ -201,10 +201,11 @@ def _load_result_manifest_metadata(result_node: dict[str, Any]) -> dict[str, Any
 
 def _build_role_behavior_summary(meta: dict[str, Any]) -> str:
     if not isinstance(meta, dict) or not meta:
-        return "role=- role_source=- gate=- behavior=-"
+        return "role=- role_source=- style_card=- gate=- behavior=-"
     role = str(meta.get("role_contract_version") or "-").strip() or "-"
     role_identity = str(meta.get("role_identity") or "-").strip() or "-"
     role_source = str(meta.get("role_source") or "-").strip() or "-"
+    style_card = str(meta.get("role_profit_style_summary_line") or "-").strip() or "-"
     style = meta.get("style_divergence_report") if isinstance(meta.get("style_divergence_report"), dict) else {}
     own = style.get("own_metrics") if isinstance(style.get("own_metrics"), dict) else {}
     behavior = str(own.get("behavior_profile_summary_line") or "-").strip() or "-"
@@ -217,7 +218,7 @@ def _build_role_behavior_summary(meta: dict[str, Any]) -> str:
         "review_required": "需复核",
         "restricted_independent_alpha_claim": "限制独立腿宣称",
     }.get(gate_status, "-")
-    return f"role={role} role_note={role_identity} source={role_source} gate={gate_label} behavior={behavior}"
+    return f"role={role} role_note={role_identity} source={role_source} style_card={style_card} gate={gate_label} behavior={behavior}"
 
 
 def _build_market_env_summary(meta: dict[str, Any]) -> str:
@@ -287,6 +288,59 @@ def _build_registry_write_gate_summary(meta: dict[str, Any]) -> str:
     if reason == "compare_summary_not_ready":
         return f"registry_gate=block(compare={compare_status or 'unknown'},reason=训练对比摘要未就绪)"
     return f"registry_gate=block(reason={reason or '未满足晋升条件'})"
+
+
+def _build_reward_knob_audit_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "reward_audit=-"
+    audit = meta.get("reward_knob_influence_audit") if isinstance(meta.get("reward_knob_influence_audit"), dict) else {}
+    if not audit:
+        return "reward_audit=-"
+    status = str(audit.get("status") or "-").strip() or "-"
+    summary_line = str(audit.get("summary_line") or "").strip()
+    if not summary_line:
+        return f"reward_audit={status}"
+    return f"reward_audit={status} {summary_line}"
+
+
+def _build_observation_fit_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "obs_fit=-"
+    audit = meta.get("role_observation_fit_audit") if isinstance(meta.get("role_observation_fit_audit"), dict) else {}
+    if not audit:
+        return "obs_fit=-"
+    status = str(audit.get("status") or "-").strip() or "-"
+    summary_line = str(audit.get("summary_line") or "").strip()
+    if not summary_line:
+        return f"obs_fit={status}"
+    return f"obs_fit={status} {summary_line}"
+
+
+def _build_reward_candidate_pack_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "reward_pack=-"
+    pack = meta.get("reward_candidate_pack_summary") if isinstance(meta.get("reward_candidate_pack_summary"), dict) else {}
+    if not pack:
+        return "reward_pack=-"
+    pack_id = str(pack.get("pack_id") or "-").strip() or "-"
+    status = str(pack.get("status") or "-").strip() or "-"
+    summary_line = str(pack.get("summary_line") or "").strip()
+    if not summary_line:
+        return f"reward_pack={pack_id} status={status}"
+    return f"reward_pack={pack_id} status={status} {summary_line}"
+
+
+def _build_execution_friction_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "exec=-"
+    summary = meta.get("execution_friction_summary") if isinstance(meta.get("execution_friction_summary"), dict) else {}
+    if not summary:
+        return "exec=-"
+    status = str(summary.get("status") or "-").strip() or "-"
+    summary_line = str(summary.get("summary_line") or "").strip()
+    if not summary_line:
+        return f"exec={status}"
+    return f"exec={status} {summary_line}"
 
 
 @dataclass(frozen=True)
@@ -602,6 +656,18 @@ def main() -> int:
             f"{_build_market_env_summary(meta)} "
             f"{_build_sector_env_summary(meta)} "
             f"{_build_fundamental_runtime_summary(meta)}"
+        )
+        print(
+            "reward."
+            f"{tt} "
+            f"{_build_reward_knob_audit_summary(meta)}"
+        )
+        print(
+            "research."
+            f"{tt} "
+            f"{_build_observation_fit_summary(meta)} "
+            f"{_build_reward_candidate_pack_summary(meta)} "
+            f"{_build_execution_friction_summary(meta)}"
         )
         print(
             "evalp1."
