@@ -218,7 +218,8 @@ def test_build_cross_seed_consistency_accepts_completed_status(tmp_path: Path) -
     assert out["sample_runs"] == 2
 
 
-def test_build_rl_evaluation_p1_facts_combines_three_sections(tmp_path: Path) -> None:
+def test_build_rl_evaluation_p1_facts_combines_three_sections(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
     offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
     offline_eval_last.parent.mkdir(parents=True)
     offline_eval_last.write_text(
@@ -234,6 +235,46 @@ def test_build_rl_evaluation_p1_facts_combines_three_sections(tmp_path: Path) ->
                         },
                     }
                 },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "runtime_data" / "stock_selector_registry__global.json").write_text(
+        json_dumps({"current": {"version_id": "selector_v3"}}),
+        encoding="utf-8",
+    )
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-03-13"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / "trading_plan_default.json").write_text(
+        json_dumps(
+            {
+                "plan_metadata": {
+                    "generated_at": "2026-03-13T10:00:00+00:00",
+                    "plan_type": "official",
+                    "market_env": {
+                        "feature_profile": "index_core_v5",
+                        "model_version": "market_env_v5",
+                    },
+                    "stock_selection": {"stock_selector_version_id": "selector_v3"},
+                    "rl_runtime": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (plan_dir / "trading_plan_stable.json").write_text(
+        json_dumps(
+            {
+                "plan_metadata": {
+                    "generated_at": "2026-03-13T10:00:00+00:00",
+                    "plan_type": "official",
+                    "market_env": {
+                        "feature_profile": "index_core_v5",
+                        "model_version": "market_env_v5",
+                    },
+                    "stock_selection": {"stock_selector_version_id": "selector_v3"},
+                    "rl_runtime": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+                }
             }
         ),
         encoding="utf-8",
@@ -290,6 +331,8 @@ def test_build_rl_evaluation_p1_facts_combines_three_sections(tmp_path: Path) ->
     assert out["baseline_delta"]["status"] == "ready"
     assert out["multi_window_consistency"]["status"] in {"stable", "unstable"}
     assert out["cross_seed_consistency"]["status"] == "insufficient_runs"
+    assert out["plan_input_consistency"]["trader_status"] == "ok"
+    assert out["plan_input_consistency"]["stale_plan_inputs"] is False
     assert out["market_stage_fit"]["stage_label"] in {"当前阶段顺风", "当前阶段命中但泛化待观察", "长期有效但当前阶段承压", "当前阶段不适配", "阶段证据不足"}
 
 

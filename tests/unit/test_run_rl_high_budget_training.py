@@ -310,13 +310,25 @@ def test_build_training_vs_live_metric_summary_marks_fee_priority_and_live_proxy
                     "sample_months_20d": 6,
                 },
             }
-        }
+        },
+        plan_input_consistency={
+            "status": "ready",
+            "latest_plan_window_end": "2026-03-22",
+            "stale_plan_inputs": False,
+            "refresh_status": "refreshed_ok",
+        },
     )
 
     assert out["training_entrypoint"] == "tools/run_rl_training_from_schedule.py"
     assert out["high_budget_shell_reuses_training_entrypoint"] is True
     assert out["best_so_far_selection_basis"] == "compare_score"
     assert out["compare_score_profitability_priority"] == "profitability_after_fee"
+    assert out["latest_plan_input_consistency"] == {
+        "status": "ready",
+        "window_end": "2026-03-22",
+        "stale_plan_inputs": False,
+        "refresh_status": "refreshed_ok",
+    }
     stable = out["by_trader"]["stable"]
     assert stable["training_profitability_mean"] == 0.12
     assert stable["training_profitability_after_fee"] == 0.07

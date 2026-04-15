@@ -495,6 +495,65 @@ def build_market_stage_fit_facts(
     }
 
 
+def build_plan_input_consistency_facts(
+    *,
+    trader: str,
+    plan_root: Path | None = None,
+) -> dict[str, Any]:
+    from datetime import date as _date
+
+    from zservices.trading.trading_plan_offline_evaluation_service import (
+        _build_window_end_plan_input_consistency_snapshot,
+        get_latest_plan_window_end,
+    )
+
+    resolved_plan_root = Path(plan_root) if plan_root is not None else (Path("reports") / "trader_plans")
+    latest_window_end = str(get_latest_plan_window_end(plan_root=str(resolved_plan_root).replace("\\", "/")) or "").strip()
+    if not latest_window_end:
+        return {
+            "status": "missing_plan_window",
+            "window_end": "",
+            "source": "filesystem(reports/trader_plans)",
+            "stale_plan_inputs": False,
+            "trader_status": "missing_plan_window",
+            "global_status": "missing_plan_window",
+            "stale_traders": [],
+            "missing_metadata_keys": [],
+            "mismatch_fields": [],
+            "summary_line": "当前没有可检查的最新 trader plan，暂时无法判断 plan_input_consistency。",
+        }
+
+    snapshot = _build_window_end_plan_input_consistency_snapshot(
+        plan_root=resolved_plan_root,
+        window_end_day=_date.fromisoformat(latest_window_end),
+        trader_types=["default", str(trader)],
+    )
+    by_trader = snapshot.get("by_trader") if isinstance(snapshot.get("by_trader"), dict) else {}
+    trader_key = str(trader) if str(trader) in by_trader else "default" if "default" in by_trader else ""
+    node = by_trader.get(trader_key) if isinstance(by_trader.get(trader_key), dict) else {}
+    trader_status = str(node.get("status") or snapshot.get("status") or "unknown")
+    global_status = str(snapshot.get("status") or "unknown")
+    stale_traders = [str(x) for x in (snapshot.get("stale_traders") or []) if str(x).strip()]
+    stale_plan_inputs = bool(snapshot.get("stale_plan_inputs"))
+    return {
+        "status": "ready",
+        "window_end": str(latest_window_end),
+        "source": "filesystem(reports/trader_plans)",
+        "stale_plan_inputs": bool(stale_plan_inputs),
+        "trader_status": trader_status,
+        "global_status": global_status,
+        "stale_traders": list(stale_traders),
+        "missing_metadata_keys": list(node.get("missing_metadata_keys") or []),
+        "mismatch_fields": list(node.get("mismatch_fields") or []),
+        "summary_line": (
+            f"最新 plan 窗口={latest_window_end}；"
+            f"当前 trader={str(trader_key or trader)} 状态={trader_status}；"
+            f"全局={global_status}；"
+            f"stale_traders={','.join(stale_traders) if stale_traders else '-'}。"
+        ),
+    }
+
+
 def build_rl_evaluation_p1_facts(
     *,
     trader: str,
@@ -521,6 +580,7 @@ def build_rl_evaluation_p1_facts(
         manifest_meta=current_meta,
         training_runs_root=training_runs_root,
     )
+    plan_input_consistency = build_plan_input_consistency_facts(trader=trader)
     market_stage_fit = build_market_stage_fit_facts(
         baseline_delta=baseline_delta,
         multi_window_consistency=multi_window,
@@ -530,11 +590,13 @@ def build_rl_evaluation_p1_facts(
         "baseline_delta": baseline_delta,
         "multi_window_consistency": multi_window,
         "cross_seed_consistency": cross_seed,
+        "plan_input_consistency": plan_input_consistency,
         "market_stage_fit": market_stage_fit,
         "summary_line": (
             f"baseline={baseline_delta.get('status')}；"
             f"multi_window={multi_window.get('status')}；"
             f"cross_seed={cross_seed.get('status')}；"
+            f"plan_inputs={plan_input_consistency.get('trader_status')}；"
             f"stage_fit={market_stage_fit.get('stage_label')}"
         ),
     }

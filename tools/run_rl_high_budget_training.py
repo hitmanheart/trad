@@ -27,6 +27,7 @@ from typing import Any
 
 from tools.rl_formal_batch_runner import _ensure_allow_diagnostic_schedule_flag
 from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
+from tools.run_rl_training_from_schedule import _ensure_latest_trading_plan_input_consistency
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
 from zservices.training.training_activity_runtime import (
@@ -839,6 +840,7 @@ def _build_acceptance_summary(*, trader_reports: dict[str, dict[str, Any]], regi
 def _build_training_vs_live_metric_summary(
     *,
     trader_reports: dict[str, dict[str, Any]],
+    plan_input_consistency: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     by_trader: dict[str, Any] = {}
     for trader, node in dict(trader_reports or {}).items():
@@ -861,6 +863,12 @@ def _build_training_vs_live_metric_summary(
         "best_so_far_selection_basis": "compare_score",
         "compare_score_profitability_priority": "profitability_after_fee",
         "note": "高预算只是正式训练外壳；compare_score 优先吃费后收益，正式赚钱再额外对照 monthly offline_eval 窗口。",
+        "latest_plan_input_consistency": {
+            "status": str((plan_input_consistency or {}).get("status") or ""),
+            "window_end": str((plan_input_consistency or {}).get("latest_plan_window_end") or ""),
+            "stale_plan_inputs": bool((plan_input_consistency or {}).get("stale_plan_inputs")),
+            "refresh_status": str((plan_input_consistency or {}).get("refresh_status") or ""),
+        },
         "by_trader": by_trader,
     }
 
@@ -917,6 +925,10 @@ def main() -> int:
         lookback_days=int(market_env_targets.get("lookback_days") or 120),
         allow_refresh=not bool(args.dry_run),
     )
+    plan_input_consistency_preflight = _ensure_latest_trading_plan_input_consistency(
+        trader_types=list(traders),
+        allow_refresh=not bool(args.dry_run),
+    )
     registry_before = _load_registry_snapshot()
     bootstrap_registry_before = _load_bootstrap_registry_snapshot()
     continue_source_snapshot = _build_continue_source_snapshot(
@@ -944,6 +956,8 @@ def main() -> int:
             "generated_schedule_path": str(generated_schedule_path.as_posix()),
             "preflight": dict(preflight),
             "market_env_daily_facts_preflight": dict(market_env_preflight),
+            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
             "profile": {
                 "formal_repeat_runs": int(args.formal_repeat_runs),
                 "stage1_timesteps": int(args.stage1_timesteps),
@@ -1007,6 +1021,61 @@ def main() -> int:
             )
         )
         return 2
+
+    if bool(plan_input_consistency_preflight.get("blocked")):
+        report = {
+            "status": "blocked",
+            "facts_only": True,
+            "batch_id": bid,
+            "tool": "run_rl_high_budget_training",
+            "reason": str(plan_input_consistency_preflight.get("reason") or "stale_plan_inputs_after_refresh"),
+            "message": str(plan_input_consistency_preflight.get("summary_line") or ""),
+            "trader_types": list(traders),
+            "base_schedule_path": str(base_schedule_path.as_posix()),
+            "generated_schedule_path": str(generated_schedule_path.as_posix()),
+            "preflight": dict(preflight),
+            "market_env_daily_facts_preflight": dict(market_env_preflight),
+            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+            "profile": {
+                "formal_repeat_runs": int(args.formal_repeat_runs),
+                "stage1_timesteps": int(args.stage1_timesteps),
+                "stage2_timesteps": int(args.stage2_timesteps),
+                "eval_episodes": int(args.eval_episodes),
+                "base_seed": int(args.base_seed),
+                "pass_seed_stride": int(args.pass_seed_stride),
+            },
+        }
+        report_path = _REPORT_ROOT / f"{bid}.json"
+        _write_json(report_path, report)
+        _write_json(_REPORT_LAST_PATH, report)
+        _write_progress(
+            _build_progress_payload(
+                batch_id=bid,
+                status="blocked",
+                traders=traders,
+                sequential_passes=int(args.sequential_passes),
+                started_at_utc=_utc_now_iso(),
+                current_pass_index=1,
+                completed_units=0,
+                total_units=max(1, int(len(traders) * max(1, int(args.sequential_passes)))),
+                active_traders=[],
+                completed_traders=[],
+                last_completed_trader="",
+                last_event="blocked",
+                last_event_detail={"reason": str(report.get("reason") or "")},
+                elapsed_seconds=0.0,
+                estimated_remaining_seconds=None,
+                max_parallel_traders=int(args.max_parallel_traders),
+                disable_shadow_reset=bool(args.disable_shadow_reset),
+                require_continue_source=bool(args.require_continue_source),
+                observation_schema_version=str(args.observation_schema_version or "").strip(),
+                report_path=str(report_path.as_posix()),
+                reason=str(report.get("reason") or ""),
+                finished_at_utc=_utc_now_iso(),
+            )
+        )
+        return 2
     if bool(args.require_continue_source) and blocked_continue_traders:
         report = {
             "status": "blocked",
@@ -1019,6 +1088,7 @@ def main() -> int:
             "generated_schedule_path": str(generated_schedule_path.as_posix()),
             "preflight": dict(preflight),
             "market_env_daily_facts_preflight": dict(market_env_preflight),
+            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
             "continue_source_preflight": {
                 "required": True,
                 "requested_observation_schema_version": str(args.observation_schema_version or ""),
@@ -1235,6 +1305,7 @@ def main() -> int:
             "command": list(command),
             "preflight": dict(preflight),
             "market_env_daily_facts_preflight": dict(market_env_preflight),
+            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
             "profile": {
                 "formal_repeat_runs": int(args.formal_repeat_runs),
                 "stage1_timesteps": int(args.stage1_timesteps),
@@ -1381,6 +1452,7 @@ def main() -> int:
                     "generated_schedule_path": str(generated_schedule_path.as_posix()),
                     "preflight": dict(preflight),
                     "market_env_daily_facts_preflight": dict(market_env_preflight),
+                    "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
                     "execution": {
                         "returncode": int(proc.returncode),
                         "stdout": str(stdout or ""),
@@ -1433,6 +1505,7 @@ def main() -> int:
                     "generated_schedule_path": str(generated_schedule_path.as_posix()),
                     "preflight": dict(preflight),
                     "market_env_daily_facts_preflight": dict(market_env_preflight),
+                    "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
                     "inner_batch_result_path": str(batch_result_path.as_posix()) if isinstance(batch_result_path, Path) else "",
                     "inner_batch": dict(batch_obj),
                     "passes": list(pass_reports),
@@ -1533,6 +1606,7 @@ def main() -> int:
                     "generated_schedule_path": str(generated_schedule_path.as_posix()),
                     "preflight": dict(preflight),
                     "market_env_daily_facts_preflight": dict(market_env_preflight),
+                    "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
                     "passes": list(pass_reports),
                 }
                 report_path = _REPORT_ROOT / f"{bid}.json"
@@ -1600,6 +1674,7 @@ def main() -> int:
             },
             "preflight": dict(preflight),
             "market_env_daily_facts_preflight": dict(market_env_preflight),
+            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
             "continue_source_preflight": {
                 "required": bool(args.require_continue_source),
                 "requested_observation_schema_version": str(args.observation_schema_version or ""),
@@ -1623,6 +1698,7 @@ def main() -> int:
             ),
             "training_vs_live_metric_summary": _build_training_vs_live_metric_summary(
                 trader_reports=trader_reports,
+                plan_input_consistency=plan_input_consistency_preflight,
             ),
             "acceptance_summary": _build_acceptance_summary(
                 trader_reports=trader_reports,

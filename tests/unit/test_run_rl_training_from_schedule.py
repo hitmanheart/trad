@@ -1,6 +1,7 @@
 import json
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tools.run_rl_training_from_schedule import (
@@ -250,6 +251,29 @@ def test_build_training_preflight_summary_includes_ohlcv_prewarm_fields() -> Non
     assert out["ohlcv_prewarm_wall_seconds"] == 3.25
 
 
+def test_build_training_preflight_summary_includes_plan_input_consistency_fields() -> None:
+    out = _build_training_preflight_summary(
+        {
+            "index_daily": {"status": "ready", "calendar_gap_days_vs_as_of_date": 0},
+            "market_env_cache_targets": {"index_symbols": ["000001.SH"], "lookback_days": 120},
+            "market_env_daily_facts": {"status": "ready", "ready": True, "effective_source": "cache"},
+            "plan_input_consistency": {
+                "status": "ready",
+                "latest_plan_window_end": "2026-03-22",
+                "stale_plan_inputs": False,
+                "refresh_status": "refreshed_ok",
+                "stale_traders": [],
+            },
+        }
+    )
+
+    assert out["plan_input_consistency_status"] == "ready"
+    assert out["plan_input_consistency_window_end"] == "2026-03-22"
+    assert out["plan_input_consistency_stale"] is False
+    assert out["plan_input_consistency_refresh_status"] == "refreshed_ok"
+    assert out["plan_input_consistency_stale_trader_count"] == 0
+
+
 def test_prewarm_ohlcv_cache_for_batch_skips_when_prepared_cache_on_slow_fs(monkeypatch) -> None:
     monkeypatch.setattr(
         "tools.run_rl_training_from_schedule._is_rl_training_prepared_cache_on_slow_filesystem",
@@ -274,6 +298,154 @@ def test_prewarm_ohlcv_cache_for_batch_skips_when_prepared_cache_on_slow_fs(monk
     assert out["requested_symbols"] == 0
     assert out["loaded_symbols"] == 0
     assert "慢文件系统" in str(out.get("note") or "")
+
+
+def test_ensure_latest_trading_plan_input_consistency_refreshes_and_clears_stale(monkeypatch, tmp_path) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-03-22"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / "trading_plan_default.json").write_text(
+        json.dumps(
+            {
+                "plan_inputs": {
+                    "default": {
+                        "candidate_pool": {
+                            "stock_selection_snapshot_paths": {
+                                "runtime_history": "runtime_data/stock_selection_history/2026-03-22_stock_selection_by_trader.json"
+                            }
+                        }
+                    }
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (plan_dir / "trading_plan_stable.json").write_text(
+        json.dumps(
+            {
+                "plan_inputs": {
+                    "default": {"candidate_pool": {"count": 1}},
+                    "stable": {"candidate_pool": {"count": 1}},
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    calls = {"count": 0}
+
+    def _fake_snapshot(**kwargs):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return {
+                "status": "stale",
+                "stale_plan_inputs": True,
+                "stale_traders": ["default", "stable"],
+                "by_trader": {
+                    "default": {"status": "stale", "missing_metadata_keys": [], "mismatch_fields": []},
+                    "stable": {"status": "stale", "missing_metadata_keys": [], "mismatch_fields": []},
+                },
+            }
+        return {
+            "status": "ok",
+            "stale_plan_inputs": False,
+            "stale_traders": [],
+            "by_trader": {
+                "default": {"status": "ok", "missing_metadata_keys": [], "mismatch_fields": []},
+                "stable": {"status": "ok", "missing_metadata_keys": [], "mismatch_fields": []},
+            },
+        }
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.get_latest_plan_window_end",
+        lambda **kwargs: "2026-03-22",
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service._build_window_end_plan_input_consistency_snapshot",
+        _fake_snapshot,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_backfill_service.backfill_missing_trader_plans",
+        lambda **kwargs: SimpleNamespace(
+            considered_days=1,
+            days_with_missing_snapshot=0,
+            missing_files_total=0,
+            missing_files_by_trader={},
+            files_written=0,
+            errors=0,
+        ),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.generate_trading_plan_for_date",
+        lambda **kwargs: None,
+    )
+
+    out = mod._ensure_latest_trading_plan_input_consistency(
+        trader_types=["stable"],
+        allow_refresh=True,
+    )
+
+    assert out["status"] == "ready"
+    assert out["refresh_attempted"] is True
+    assert out["refresh_status"] == "refreshed_ok"
+    assert out["stale_plan_inputs"] is False
+
+
+def test_ensure_latest_trading_plan_input_consistency_blocks_when_refresh_still_stale(monkeypatch, tmp_path) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-03-22"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / "trading_plan_default.json").write_text(
+        json.dumps({"plan_inputs": {"default": {"candidate_pool": {"count": 1}}}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.get_latest_plan_window_end",
+        lambda **kwargs: "2026-03-22",
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service._build_window_end_plan_input_consistency_snapshot",
+        lambda **kwargs: {
+            "status": "stale",
+            "stale_plan_inputs": True,
+            "stale_traders": ["default"],
+            "by_trader": {
+                "default": {"status": "stale", "missing_metadata_keys": [], "mismatch_fields": ["plan_metadata.market_env.model_version"]},
+            },
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_backfill_service.backfill_missing_trader_plans",
+        lambda **kwargs: SimpleNamespace(
+            considered_days=1,
+            days_with_missing_snapshot=0,
+            missing_files_total=0,
+            missing_files_by_trader={},
+            files_written=0,
+            errors=0,
+        ),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.generate_trading_plan_for_date",
+        lambda **kwargs: None,
+    )
+
+    out = mod._ensure_latest_trading_plan_input_consistency(
+        trader_types=["stable"],
+        allow_refresh=True,
+    )
+
+    assert out["status"] == "blocked"
+    assert out["blocked"] is True
+    assert out["refresh_attempted"] is True
+    assert out["stale_plan_inputs"] is True
 
 
 def test_main_parallel_parent_publishes_live_active_task_updates(monkeypatch, tmp_path, capsys) -> None:
@@ -577,6 +749,19 @@ def test_main_inner_child_run_records_training_preflight(monkeypatch, tmp_path, 
     )
     monkeypatch.setattr(
         mod,
+        "_ensure_latest_trading_plan_input_consistency",
+        lambda **kwargs: {
+            "facts_only": True,
+            "status": "ready",
+            "latest_plan_window_end": "2026-03-22",
+            "stale_plan_inputs": False,
+            "refresh_attempted": True,
+            "refresh_status": "refreshed_ok",
+            "blocked": False,
+        },
+    )
+    monkeypatch.setattr(
+        mod,
         "_prewarm_ohlcv_cache_for_batch",
         lambda **kwargs: {
             "status": "skipped",
@@ -629,10 +814,14 @@ def test_main_inner_child_run_records_training_preflight(monkeypatch, tmp_path, 
     assert training_preflight["market_env_daily_facts"]["ready"] is True
     assert training_preflight["market_env_cache_targets"]["index_symbols"] == ["399006.SZ"]
     assert training_preflight["market_env_cache_targets"]["lookback_days"] == 160
+    assert training_preflight["plan_input_consistency"]["status"] == "ready"
+    assert training_preflight["plan_input_consistency"]["refresh_status"] == "refreshed_ok"
     assert training_preflight["ohlcv_prewarm"]["status"] == "skipped"
     summary = dict(training_preflight.get("summary") or {})
     assert summary["market_env_ready"] is True
     assert summary["market_env_effective_source"] == "reused_cache"
+    assert summary["plan_input_consistency_status"] == "ready"
+    assert summary["plan_input_consistency_refresh_status"] == "refreshed_ok"
     assert summary["ohlcv_prewarm_status"] == "skipped"
 
 

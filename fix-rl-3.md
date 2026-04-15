@@ -913,9 +913,12 @@
 
 - 工作项
   - `[待开始]` 固化边界动作、拒单原因、部分成交的训练后复盘摘要。
-  - `[待开始]` 修复 / 收口 `stale_plan_inputs` 的训练后自动检查。
+  - `[已完成]` 修复 / 收口 `stale_plan_inputs` 的训练后自动检查。
+    - 当前状态（2026-04-15，北京时间）：`tools/rl_evaluation_p1_facts.py` 已补 `plan_input_consistency` 读板；高预算报告、batch summary、handoff 后续都会稳定看到“最新 trader plan 是否仍 stale”。
   - `[已完成]` 根治 `market_env` 版本不一致：统一以 `runtime_data/market_env_daily_facts_last.json::model_version_id` 作为唯一运行时版本真值，修正计划写盘与运行时证据都错误回落到 `v1.0` 的路径。
-  - `[待开始]` 在根治完成后，再为正式训练与高预算训练增加同一套“自动刷新优先，失败才 fail-fast”的兜底策略，避免训练输入与实际推理环境版本错位。
+  - `[已完成]` 在根治完成后，再为正式训练与高预算训练增加同一套“自动刷新优先，失败才 fail-fast”的兜底策略，避免训练输入与实际推理环境版本错位。
+    - 当前状态（2026-04-15，北京时间）：`tools/run_rl_training_from_schedule.py` 与 `tools/run_rl_high_budget_training.py` 已统一接入同一套 `plan_input_consistency` 预检；若最新 plan stale，会先复用正式 trader plan 主链自动刷新，刷新后仍 stale 才阻断训练。
+    - 正式验收（2026-04-15，北京时间）：已在 `scheduler_iofast` 容器内按定向口径通过 `tests/unit/test_run_rl_training_from_schedule.py`、`tests/unit/test_run_rl_high_budget_training.py`、`tests/unit/test_rl_evaluation_p1_facts.py`、`tests/unit/zservices/test_trading_plan_offline_eval_weekly_dedupe.py`，合计 `61 passed`；其中 `plan_input_consistency / training_preflight` 聚焦子集 `6 passed`。
   - `[已完成]` 为 `market_env` 版本真值补最小定向回归测试，锁住“加载 active 模型后不再回落成 `v1.0`”与“计划元数据优先写 pointer `model_version_id`”。
 
 ## 10.1）训练主链统一原则（新增，防后续遗漏）

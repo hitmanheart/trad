@@ -1419,6 +1419,9 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
     market_env = raw.get("market_env_daily_facts") if isinstance(raw.get("market_env_daily_facts"), dict) else {}
     targets = raw.get("market_env_cache_targets") if isinstance(raw.get("market_env_cache_targets"), dict) else {}
     ohlcv_prewarm = raw.get("ohlcv_prewarm") if isinstance(raw.get("ohlcv_prewarm"), dict) else {}
+    plan_input_consistency = (
+        raw.get("plan_input_consistency") if isinstance(raw.get("plan_input_consistency"), dict) else {}
+    )
     market_env_status = str(market_env.get("status") or "").strip()
     market_env_ready = bool(market_env.get("ready"))
     if "ready" not in market_env:
@@ -1434,11 +1437,266 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
         "market_env_effective_source": market_env_effective_source,
         "market_env_index_symbols": list(targets.get("index_symbols") or []),
         "market_env_lookback_days": int(targets.get("lookback_days") or 0),
+        "plan_input_consistency_status": str(plan_input_consistency.get("status") or ""),
+        "plan_input_consistency_window_end": str(plan_input_consistency.get("latest_plan_window_end") or ""),
+        "plan_input_consistency_stale": bool(plan_input_consistency.get("stale_plan_inputs")),
+        "plan_input_consistency_refresh_status": str(plan_input_consistency.get("refresh_status") or ""),
+        "plan_input_consistency_stale_trader_count": int(
+            len(plan_input_consistency.get("stale_traders") or [])
+        ),
         "ohlcv_prewarm_status": str(ohlcv_prewarm.get("status") or ""),
         "ohlcv_prewarm_requested_symbols": int(ohlcv_prewarm.get("requested_symbols") or 0),
         "ohlcv_prewarm_loaded_symbols": int(ohlcv_prewarm.get("loaded_symbols") or 0),
         "ohlcv_prewarm_wall_seconds": float(ohlcv_prewarm.get("wall_seconds") or 0.0),
     }
+
+
+def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _training_plan_path_for(*, plan_root: Path, as_of_date: str, trader_type: str) -> Path:
+    day_dir = Path(plan_root) / str(as_of_date)
+    if str(trader_type or "").strip() == "default":
+        return day_dir / "trading_plan_default.json"
+    return day_dir / f"trading_plan_{str(trader_type).strip()}.json"
+
+
+def _clone_jsonable_dict(payload: dict[str, Any] | None) -> dict[str, Any]:
+    node = payload if isinstance(payload, dict) else {}
+    return json.loads(json.dumps(node, ensure_ascii=False)) if node else {}
+
+
+def _load_plan_inputs_for_refresh(
+    *,
+    plan_root: Path,
+    as_of_date: str,
+    trader_type: str,
+) -> dict[str, Any]:
+    plan_path = _training_plan_path_for(plan_root=plan_root, as_of_date=as_of_date, trader_type=trader_type)
+    payload = _try_read_json_dict(plan_path) or {}
+    raw_inputs = payload.get("plan_inputs") if isinstance(payload.get("plan_inputs"), dict) else {}
+    default_inputs = raw_inputs.get("default") if isinstance(raw_inputs.get("default"), dict) else {}
+    trader_inputs = raw_inputs.get(str(trader_type)) if isinstance(raw_inputs.get(str(trader_type)), dict) else {}
+
+    if str(trader_type) == "default":
+        return {"default": _clone_jsonable_dict(default_inputs)} if default_inputs else {}
+
+    out: dict[str, Any] = {}
+    if default_inputs:
+        out["default"] = _clone_jsonable_dict(default_inputs)
+    if trader_inputs:
+        out[str(trader_type)] = _clone_jsonable_dict(trader_inputs)
+    return out
+
+
+def _refresh_training_plan_inputs_for_window_end(
+    *,
+    plan_root: Path,
+    snapshot_root: Path,
+    as_of_date: str,
+    stale_traders: list[str],
+) -> dict[str, Any]:
+    from zservices.trading.trading_plan_backfill_service import backfill_missing_trader_plans
+    from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
+
+    normalized_traders = [
+        str(item).strip()
+        for item in list(stale_traders or [])
+        if str(item).strip()
+    ]
+    ordered_traders = []
+    for trader in ["default", *normalized_traders]:
+        if trader in normalized_traders and trader not in ordered_traders:
+            ordered_traders.append(trader)
+    if not ordered_traders:
+        return {
+            "status": "skipped",
+            "reason": "no_stale_traders",
+            "refreshed_traders": [],
+            "failed_traders": [],
+            "missing_traders_before_refresh": [],
+            "backfill": {},
+        }
+
+    missing_traders = [
+        trader
+        for trader in ordered_traders
+        if not _training_plan_path_for(plan_root=plan_root, as_of_date=as_of_date, trader_type=trader).exists()
+    ]
+    backfill_diag: dict[str, Any] = {}
+    if missing_traders:
+        result = backfill_missing_trader_plans(
+            plan_root=str(plan_root).replace("\\", "/"),
+            snapshot_root=str(snapshot_root).replace("\\", "/"),
+            end_date=str(as_of_date),
+            horizon_trading_days=1,
+            trader_types=list(missing_traders),
+            dry_run=False,
+        )
+        backfill_diag = {
+            "status": "ok" if int(result.errors) == 0 else "error",
+            "missing_traders_requested": list(missing_traders),
+            "files_written": int(result.files_written),
+            "errors": int(result.errors),
+            "missing_files_total": int(result.missing_files_total),
+        }
+
+    refreshed_traders: list[str] = []
+    failed_traders: list[str] = []
+    skipped_traders: dict[str, str] = {}
+    for trader in ordered_traders:
+        plan_path = _training_plan_path_for(plan_root=plan_root, as_of_date=as_of_date, trader_type=trader)
+        if not plan_path.exists():
+            failed_traders.append(str(trader))
+            skipped_traders[str(trader)] = "plan_missing_after_backfill"
+            continue
+        refresh_inputs = _load_plan_inputs_for_refresh(
+            plan_root=plan_root,
+            as_of_date=str(as_of_date),
+            trader_type=str(trader),
+        )
+        if not refresh_inputs:
+            failed_traders.append(str(trader))
+            skipped_traders[str(trader)] = "missing_plan_inputs_for_refresh"
+            continue
+        try:
+            generate_trading_plan_for_date(
+                as_of_date=str(as_of_date),
+                trader_types=None if str(trader) == "default" else [str(trader)],
+                account_config=None,
+                output_dir=str(plan_path.parent).replace("\\", "/"),
+                plan_inputs=refresh_inputs,
+                prefer_governed_output=False,
+            )
+        except Exception as exc:
+            failed_traders.append(str(trader))
+            skipped_traders[str(trader)] = f"refresh_failed:{exc}"
+            continue
+        if plan_path.exists():
+            refreshed_traders.append(str(trader))
+        else:
+            failed_traders.append(str(trader))
+            skipped_traders[str(trader)] = "plan_missing_after_refresh"
+
+    status = "ok" if not failed_traders else ("partial" if refreshed_traders else "error")
+    return {
+        "status": status,
+        "reason": "" if status == "ok" else "refresh_failed_for_some_traders",
+        "refreshed_traders": list(refreshed_traders),
+        "failed_traders": list(failed_traders),
+        "skipped_trader_reasons": dict(skipped_traders),
+        "missing_traders_before_refresh": list(missing_traders),
+        "backfill": dict(backfill_diag),
+    }
+
+
+def _ensure_latest_trading_plan_input_consistency(
+    *,
+    trader_types: list[str],
+    allow_refresh: bool,
+    plan_root: Path | None = None,
+    snapshot_root: Path | None = None,
+) -> dict[str, Any]:
+    from datetime import date as _date
+
+    from zservices.trading.trading_plan_offline_evaluation_service import (
+        _build_window_end_plan_input_consistency_snapshot,
+        get_latest_plan_window_end,
+    )
+
+    resolved_plan_root = Path(plan_root) if plan_root is not None else (Path("reports") / "trader_plans")
+    resolved_snapshot_root = (
+        Path(snapshot_root) if snapshot_root is not None else (Path("runtime_data") / "stock_selection_history")
+    )
+    effective_traders: list[str] = []
+    for trader in ["default", *list(trader_types or [])]:
+        trader_key = str(trader).strip()
+        if trader_key and trader_key not in effective_traders:
+            effective_traders.append(trader_key)
+
+    latest_window_end = str(get_latest_plan_window_end(plan_root=str(resolved_plan_root).replace("\\", "/")) or "").strip()
+    if not latest_window_end:
+        return {
+            "facts_only": True,
+            "status": "missing_plan_window",
+            "latest_plan_window_end": "",
+            "stale_plan_inputs": False,
+            "stale_traders": [],
+            "refresh_attempted": False,
+            "refresh_status": "not_needed",
+            "blocked": False,
+            "summary_line": "当前没有可检查的最新 trader plan 窗口，暂不做 plan_input_consistency 预检。",
+        }
+
+    before = _build_window_end_plan_input_consistency_snapshot(
+        plan_root=resolved_plan_root,
+        window_end_day=_date.fromisoformat(latest_window_end),
+        trader_types=list(effective_traders),
+    )
+    stale_before = bool(before.get("stale_plan_inputs"))
+    diag: dict[str, Any] = {
+        "facts_only": True,
+        "status": "ready" if not stale_before else "attention",
+        "latest_plan_window_end": str(latest_window_end),
+        "stale_plan_inputs": bool(stale_before),
+        "stale_traders": list(before.get("stale_traders") or []),
+        "refresh_attempted": False,
+        "refresh_status": "not_needed",
+        "blocked": False,
+        "before": dict(before),
+    }
+    if not stale_before:
+        diag["summary_line"] = f"最新 trader plan({latest_window_end}) 与当前主链一致，无需刷新。"
+        return diag
+
+    if not bool(allow_refresh):
+        diag["refresh_status"] = "skipped_refresh_disabled"
+        diag["summary_line"] = (
+            f"最新 trader plan({latest_window_end}) 存在 stale_plan_inputs，但当前不允许自动刷新。"
+        )
+        return diag
+
+    refresh_diag = _refresh_training_plan_inputs_for_window_end(
+        plan_root=resolved_plan_root,
+        snapshot_root=resolved_snapshot_root,
+        as_of_date=str(latest_window_end),
+        stale_traders=list(before.get("stale_traders") or []),
+    )
+    after = _build_window_end_plan_input_consistency_snapshot(
+        plan_root=resolved_plan_root,
+        window_end_day=_date.fromisoformat(latest_window_end),
+        trader_types=list(effective_traders),
+    )
+    stale_after = bool(after.get("stale_plan_inputs"))
+    diag.update(
+        {
+            "status": "ready" if not stale_after else "blocked",
+            "stale_plan_inputs": bool(stale_after),
+            "stale_traders": list(after.get("stale_traders") or []),
+            "refresh_attempted": True,
+            "refresh_status": "refreshed_ok" if not stale_after else str(refresh_diag.get("status") or "error"),
+            "blocked": bool(stale_after),
+            "refresh": dict(refresh_diag),
+            "after": dict(after),
+        }
+    )
+    if stale_after:
+        diag["summary_line"] = (
+            f"最新 trader plan({latest_window_end}) 已尝试自动刷新，但仍存在 stale_plan_inputs，正式训练需 fail-fast。"
+        )
+        diag["reason"] = "stale_plan_inputs_after_refresh"
+    else:
+        diag["summary_line"] = (
+            f"最新 trader plan({latest_window_end}) 原先 stale，现已自动刷新并与当前主链一致。"
+        )
+    return diag
 
 
 def _dedupe_keep_order(symbols: list[str]) -> list[str]:
@@ -1866,6 +2124,10 @@ def main() -> int:
                 lookback_days=int(market_env_cache_targets.get("lookback_days") or 120),
                 allow_refresh=not bool(args.dry_run),
             )
+            plan_input_consistency_preflight = _ensure_latest_trading_plan_input_consistency(
+                trader_types=list(traders),
+                allow_refresh=not bool(args.dry_run),
+            )
             ohlcv_prewarm = _prewarm_ohlcv_cache_for_batch(
                 sched=sched,
                 traders=traders,
@@ -1883,17 +2145,35 @@ def main() -> int:
                 "index_daily": dict(index_daily_preflight),
                 "market_env_cache_targets": dict(market_env_cache_targets),
                 "market_env_daily_facts": dict(market_env_daily_facts_preflight),
+                "plan_input_consistency": dict(plan_input_consistency_preflight),
                 "ohlcv_prewarm": dict(ohlcv_prewarm),
                 "summary": _build_training_preflight_summary(
                     {
                         "index_daily": dict(index_daily_preflight),
                         "market_env_cache_targets": dict(market_env_cache_targets),
                         "market_env_daily_facts": dict(market_env_daily_facts_preflight),
+                        "plan_input_consistency": dict(plan_input_consistency_preflight),
                         "ohlcv_prewarm": dict(ohlcv_prewarm),
                     }
                 ),
-                "note": "训练前只做留痕和预热，不阻断正式训练；避免因为前置数据未预热，导致训练时重复慢准备。",
+                "note": "训练前默认只做留痕和预热；但若最新 trader plan 与当前主链仍存在 stale_plan_inputs 且自动刷新失败，则正式训练会 fail-fast 阻断。",
             }
+            if bool(plan_input_consistency_preflight.get("blocked")):
+                print(
+                    json.dumps(
+                        {
+                            "status": "blocked",
+                            "reason": str(plan_input_consistency_preflight.get("reason") or "stale_plan_inputs_after_refresh"),
+                            "message": str(plan_input_consistency_preflight.get("summary_line") or ""),
+                            "schedule_path": str(sched_path.as_posix()),
+                            "trader_types": list(traders),
+                            "training_preflight": dict(training_preflight),
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
+                return 2
         except Exception as exc:
             training_preflight = {
                 "facts_only": True,
