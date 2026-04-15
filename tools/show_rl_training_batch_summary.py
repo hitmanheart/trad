@@ -201,13 +201,23 @@ def _load_result_manifest_metadata(result_node: dict[str, Any]) -> dict[str, Any
 
 def _build_role_behavior_summary(meta: dict[str, Any]) -> str:
     if not isinstance(meta, dict) or not meta:
-        return "role=- behavior=-"
+        return "role=- role_source=- gate=- behavior=-"
     role = str(meta.get("role_contract_version") or "-").strip() or "-"
     role_identity = str(meta.get("role_identity") or "-").strip() or "-"
+    role_source = str(meta.get("role_source") or "-").strip() or "-"
     style = meta.get("style_divergence_report") if isinstance(meta.get("style_divergence_report"), dict) else {}
     own = style.get("own_metrics") if isinstance(style.get("own_metrics"), dict) else {}
     behavior = str(own.get("behavior_profile_summary_line") or "-").strip() or "-"
-    return f"role={role} role_note={role_identity} behavior={behavior}"
+    gate = meta.get("research_divergence_gate") if isinstance(meta.get("research_divergence_gate"), dict) else {}
+    if not gate and isinstance(style.get("research_gate"), dict):
+        gate = style.get("research_gate")
+    gate_status = str(gate.get("status") or "").strip()
+    gate_label = {
+        "pass": "通过",
+        "review_required": "需复核",
+        "restricted_independent_alpha_claim": "限制独立腿宣称",
+    }.get(gate_status, "-")
+    return f"role={role} role_note={role_identity} source={role_source} gate={gate_label} behavior={behavior}"
 
 
 def _build_market_env_summary(meta: dict[str, Any]) -> str:

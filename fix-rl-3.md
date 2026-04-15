@@ -187,7 +187,7 @@
 
 - `docs/architecture/PROJECT_CONTRACTS.md` + `tools/run_rl_training_from_schedule.py`
   - `explorer` 当前正式定位不是“纯探索型宽撒网 trader”，而是“修复探索型 / 结构修复型探索 trader”：
-    - 训练角色契约：`explorer_discovery_v1`
+    - 训练角色契约：`explorer_repair_v1`
     - 选股正式契约：`explorer=structural_repair_v1`
     - 业务边界：重点赚“被错杀后开始修复”的钱，避免简单复制 `trend`，也禁止退化回“超宽泛探索、什么都试”的旧口径。
 
@@ -377,7 +377,7 @@
   - 需要修订，而且这是 `123456.txt` 当前最需要警惕的偏差之一。
   - 当前正式契约下，`explorer` 不是“纯探索型实验角色”，而是“修复探索型 / 结构修复型探索”的正式 trader；
   - 因此后续任何 `explorer` 调参，都必须同时尊重：
-    - `explorer_discovery_v1` 的训练角色定位；
+    - `explorer_repair_v1` 的训练角色定位；
     - `structural_repair_v1` 的正式选股语义；
     - 不能把它简单改回“更躁动、更宽池、更高随机”的纯探索器。
 
@@ -446,8 +446,9 @@
     - 当前训练侧仍常见 `explorer_discovery_v1`，而候选池 / 选股语义已经偏 `explorer_repair_v1 / structural_repair_v1`。
     - 价值：必须优先收口，否则后续 reward、LGBM、读板都会围着错身份打转。
   - `opportunistic / explorer` 当前 `compare_score_weights` 相同
-    - 属实。
-    - 价值：会削弱“风格不同、晋升标准也应有差别”的设计意图，值得纳入修订。
+    - 已不属实（方案文档这里原先跟着旧结论写错，现已修订）。
+    - 当前更准确的说法是：`stable / trend` 仍共享一套偏稳健权重，`opportunistic / explorer` 也共享一套偏进攻权重；问题不是“4 个 trader 完全同权重”，而是“同组 trader 之间是否还需要更细分、以及结果读板里缺少显式审计留痕”。
+    - 价值：本轮应补“compare_score_weights 审计留痕”，防止后续窗口再凭旧印象判断。
   - 当前 reward 旋钮虽已区分 trader，但可能量级不足
     - 基本属实，但应定性为“强假设，待证据验证”，不能直接当结论。
     - 价值：应先量化各旋钮相对主体 reward 的真实影响占比，再决定是否需要更大跨度的 `reward_candidate` 候选。
@@ -686,10 +687,14 @@
   - 让高预算前筛选与训练后复盘优先参考 `profitability_after_fee`、`offline_eval`、`promotion_evidence`，减少“训练里好看、正式里不赚钱”。
 
 - 工作项
-  - `[待开始]` 审计“周度正式训练 / 高预算训练”是否都通过同一套 compare / best-so-far / repeat 逻辑选优，禁止一边修了、另一边漏掉。
-  - `[待开始]` 审计高预算 shortlist / best-so-far 选择时，是否优先按 `profitability_after_fee` 而不是 `profitability_mean`。
-  - `[待开始]` 为训练后报告补一段“训练指标 vs 正式赚钱指标”的对照摘要。
-  - `[待开始]` 增补回归测试，锁住“费后收益优先”的口径。
+- `[已完成]` 审计“周度正式训练 / 高预算训练”是否都通过同一套 compare / best-so-far / repeat 逻辑选优，禁止一边修了、另一边漏掉。
+  - 当前结论：`run_rl_high_budget_training.py` 只是生成 schedule 后统一调用 `tools/run_rl_training_from_schedule.py`，未另造 compare / best-so-far 主链。
+- `[已完成]` 审计高预算 shortlist / best-so-far 选择时，是否优先按 `profitability_after_fee` 而不是 `profitability_mean`。
+  - 当前结论：正式 compare 核心 `_resolve_compare_profitability_metric()` 已优先使用 `profitability_after_fee`，缺失时才回退到 `profitability_mean`。
+- `[已完成]` 为训练后报告补一段“训练指标 vs 正式赚钱指标”的对照摘要。
+  - 当前状态：高预算报告已新增 `training_vs_live_metric_summary`，固定说明“高预算只是正式训练外壳 + compare_score 费后收益优先 + monthly offline_eval 对照”。
+- `[已完成]` 增补回归测试，锁住“费后收益优先”的口径。
+  - 当前状态：`tests/unit/test_run_rl_high_budget_training.py` 已通过 Docker 定向验证。
 
 ### 阶段 P2：角色身份 SSOT 统一与分工门禁硬化
 
@@ -697,20 +702,28 @@
   - 先把 4 个 trader 的“身份定义、候选池语义、训练摘要语义、handoff 语义”统一到一个事实源上，再把“行为太像就不能当 4 条赚钱腿”写成正式门禁。
 
 - 工作项
-  - `[待开始]` 审计并收口当前角色身份三处来源：
+  - `[进行中]` 审计并收口当前角色身份三处来源：
     - `docs/howto/rl_role_contracts_and_style_divergence.md`
     - `zservices/trading/trader_universe_policy.py`
     - `tools/run_rl_training_from_schedule.py`
     - 目标：角色合同只保留一处正式来源，其余位置只能引用，不得再各写一套。
-  - `[待开始]` 根治 `explorer` 身份不一致：
-    - 训练摘要当前还是 `explorer_discovery_v1`
-    - 候选池 / 选股语义当前已偏 `explorer_repair_v1 / structural_repair_v1`
+    - 当前状态：已发现训练侧与候选池侧分别写成 `explorer_discovery_v1 / explorer_repair_v1`，本轮先完成训练侧收口与对外摘要统一；“唯一正式来源”仍需后续继续收口。
+  - `[已完成]` 根治 `explorer` 身份不一致：
+    - 原先训练摘要曾写 `explorer_discovery_v1`
+    - 候选池 / 选股语义当前为 `explorer_repair_v1 / structural_repair_v1`
     - 目标：明确“训练角色定义”和“选股语义定义”的映射关系，并统一对外解释口径，避免误读“这轮到底在练什么”。
-  - `[待开始]` 为正式读板 / handoff / homogeneity summary 增加统一 `role_contract_version / role_identity / role_source` 留痕，防止后续窗口凭印象重建身份。
-  - `[待开始]` 把“去同质化”从软告警升级为正式研究门禁：
+    - 当前状态：训练侧角色合同已统一为 `explorer_repair_v1`，并同步修正 `ai_role_registry / trader_explorer / rl_role_contracts_and_style_divergence.md` 的对外解释口径。
+  - `[已完成]` 为正式读板 / handoff / homogeneity summary 增加统一 `role_contract_version / role_identity / role_source` 留痕，防止后续窗口凭印象重建身份。
+    - 当前状态：`run_rl_training_from_schedule / write_rl_training_handoff / show_rl_training_batch_summary` 已统一带出 `role_source`，并已通过 Docker 定向测试。
+  - `[已完成]` 把“去同质化”从软告警升级为正式研究门禁：
     - 若 `action_rates_cosine`、`symbols_traded_jaccard` 长期过高，则该轮不得被描述成“新增独立赚钱腿”；
     - 先做门禁 / 摘要留痕，不急着直接阻断所有训练。
-  - `[待开始]` 审计并拆开 `opportunistic / explorer` 当前相同的 `compare_score_weights`，避免“风格不同、晋升标准却相同”继续削弱分工设计。
+    - 当前状态：`run_rl_training_from_schedule / show_rl_training_batch_summary / write_rl_training_handoff` 已新增 `research_divergence_gate` 留痕；Docker 定向回归已通过。
+  - `[已完成]` 审计 `compare_score_weights` 并把结果写进正式留痕：
+    - 当前事实已修正为：`stable / trend` 一组、`opportunistic / explorer` 一组，各组权重不同；
+    - 本轮先把“每个 trader 实际用了哪套 compare 权重、哪些 trader 仍共用一套权重”写进 homogeneity / manifest 摘要；
+    - 只有当审计证据表明“同组 trader 仍被同一晋升口径拖累”时，才进入下一步拆权重设计。
+    - 当前状态：homogeneity summary 已新增 `compare_score_weight_audit`；Docker 定向回归已通过。
 
 ### 阶段 P3：上游选股质量修复（共享基线先行，per-trader scope 晚于 P2/P5）
 
@@ -757,7 +770,7 @@
     - 明确记录本轮是在改标签族、行业中性化、时间衰减，还是在改因子输入
     - 禁止把两类变化混在同一轮里，避免再次出现“结果变了，但不知道到底是谁起作用”
     - 当前状态：`stock_selector_quality_repair` 报告已新增 `experiment_accounting`，并已通过 Docker 定向单测。
-  - `[进行中]` 夜间已按正式入口启动 `L2 -> L3 -> L4` 串行长跑（统一走 `scheduler_iofast`）：
+  - `[已完成]` 夜间 `L2 -> L3 -> L4` 串行长跑已结束（统一走 `scheduler_iofast`）：
     - 主控脚本：`runtime_data/tmp/selector_quality_repair/overnight_l2_l4_20260414_2100.sh`
     - 主日志：`runtime_data/tmp/selector_quality_repair/overnight_l2_l4_20260414_2100.master.log`
     - 子日志：
@@ -772,8 +785,20 @@
       - 过程总表：`runtime_data/stock_selector_quality_repair_last.json`
       - 历史对照：`runtime_data/stock_selector_quality_repair_history/*.json`
       - 质量快照：`runtime_data/stock_selection_quality_history/*.json`
+    - 正式结论（2026-04-15 北京时间回写）：
+      - 3 轮都未达到共享正式 adopt 条件；`profitability_gate` 均为 `fail`，原因一致：`candidate_worse_than_equal_weight: horizons=[20, 60]`
+      - `L4(raw_return_v1 + industry_neutral_label=False)` 是三轮里整体最强的一轮，但也仅能算“共享标签方向线索”，不能直接升为正式共享 selector
+      - `L2/L3/L4` 对 `stable / trend` 更有帮助，对 `opportunistic / explorer` 没有形成真钱改善；说明后续必须回到分角色标签，不宜继续 4 个 trader 共改同一标签
+      - `L4` 的最大问题是 `opportunistic / explorer` 出现标签与结果塌缩：两者 `label_distribution / market_state_slice_diagnostics / topk_quality` 几乎一致，这会削弱组合分工，不允许直接采纳
+    - 三轮业务结论摘要：
+      - `L2`：去行业中性后，`stable` 改善最明显，`trend` 小幅改善，`opportunistic / explorer` 仍弱
+      - `L3`：缩短时间衰减半衰期后，对 `stable` 仍有帮助，但对 `trend / explorer` 伤害更大，不适合作共享默认值
+      - `L4`：最能增强 `stable / trend`，但同时明显伤到 `opportunistic / explorer`，且放大了后两者同质化
+    - 当前最小业务结论：
+      - 共享标签修法已经摸到“`stable / trend` 更偏方向性 raw_return 老师信号”这条线索
+      - 但“机会型 / 修复探索型”不能跟着一起切到同一套共享标签；下一阶段必须按 trader 分标签实验
   - `[已完成]` 已补一个“最近 3 次成功 LGBM 对照索引”长期机制；该索引只服务因子筛选 / 修复复盘，不替代正式 LGBM 训练产物、不生成第二套正式训练总表。
-    - 当前状态：`stock_selector_quality_repair_recent_success_last.json` 已由 repair history 自动汇总最近 3 次成功实验；待 `L2-L4` 完成后自然填充最新内容。
+    - 当前状态：`stock_selector_quality_repair_recent_success_last.json` 已自动回收 `L4 / L3 / L2` 三轮最新成功实验，可直接用于后续对照复盘。
   - `[已完成]` 已完成 `per-trader feature_scope_by_trader` 的治理留痕与消费者透传准备；但其正式实验、正式 adopt 与范围扩项统一转入 `P5` 管理，不再在本阶段继续扩项。
 
 ### 阶段 P4：去同质化与多 seed 诊断
@@ -798,6 +823,57 @@
     - 先用 `P3` 已完成的共享基线修复结果做输入；
     - 再回答“哪组股票 / 哪组因子适合哪个 trader 去赚”；
     - 禁止在身份未统一前继续扩 `per-trader` 正式实验。
+  - `[已完成]` 按 `L1~L4` 结论转入“分角色标签”最小实验编排，禁止继续 4 个 trader 共改一套共享标签：
+    - `Run RLabel-S`：只给 `stable` 切 `raw_return_v1_h12 + industry_neutral_label=False`，其余 trader 保持当前角色标签
+    - `Run RLabel-T`：只给 `trend` 切 `raw_return_v1_h10 + industry_neutral_label=False`，其余 trader 保持当前角色标签
+    - `Run RLabel-O`：`opportunistic` 保持 `industry_neutral_asymmetric_offense_v2_h5` 主语义，不跟随 `raw_return_all`，只允许在其角色语义内微调时间衰减/标签平滑
+    - `Run RLabel-E`：`explorer` 保持 `industry_neutral_structural_repair_v1_h5` 主语义，不跟随 `raw_return_all`，优先保住“修复探索”而非方向性追涨
+    - 人话：先把“谁该吃方向性老师信号、谁不该吃”跑明白，再谈下一轮统一组合
+    - 当前落地方式（2026-04-15 北京时间已执行）：
+      - 外壳 JSON：
+        - `runtime_data/tmp/selector_quality_repair/rlabel_s_label_overrides_20260415.json`
+        - `runtime_data/tmp/selector_quality_repair/rlabel_t_label_overrides_20260415.json`
+        - `runtime_data/tmp/selector_quality_repair/rlabel_o_label_overrides_20260415.json`
+        - `runtime_data/tmp/selector_quality_repair/rlabel_e_label_overrides_20260415.json`
+      - 串行脚本：
+        - `runtime_data/tmp/selector_quality_repair/overnight_rlabel_s_to_e_20260415_0915.sh`
+      - 主日志：
+        - `runtime_data/tmp/selector_quality_repair/overnight_rlabel_s_to_e_20260415_0915.master.log`
+      - 子日志：
+        - `runtime_data/tmp/selector_quality_repair/rlabel_s_20260415_0915.log`
+        - `runtime_data/tmp/selector_quality_repair/rlabel_t_20260415_0915.log`
+        - `runtime_data/tmp/selector_quality_repair/rlabel_o_20260415_0915.log`
+        - `runtime_data/tmp/selector_quality_repair/rlabel_e_20260415_0915.log`
+      - 配对 run_id：
+        - `pair_20260415_rlabel_s_formal_001`
+        - `pair_20260415_rlabel_t_formal_001`
+        - `pair_20260415_rlabel_o_formal_001`
+        - `pair_20260415_rlabel_e_formal_001`
+      - 历史结果：
+        - `runtime_data/stock_selector_quality_repair_history/2026-04-14__selector_quality_repair__20260415T011540Z.json`
+        - `runtime_data/stock_selector_quality_repair_history/2026-04-14__selector_quality_repair__20260415T020336Z.json`
+        - `runtime_data/stock_selector_quality_repair_history/2026-04-14__selector_quality_repair__20260415T025122Z.json`
+        - `runtime_data/stock_selector_quality_repair_history/2026-04-14__selector_quality_repair__20260415T033834Z.json`
+      - 正式结论（2026-04-15 北京时间回写）：
+        - 4 组都未达到正式 adopt 条件；`profitability_gate` 仍全部为 `fail`，原因一致：`candidate_worse_than_equal_weight: horizons=[20, 60]`
+        - 但 4 组给出了明确的“按 trader 拆开才有机会”的证据：最优片段分散在不同 run，说明不存在一套共享标签能同时拉起 4 个 trader
+        - `stable`：最佳仍是 `RLabel-S`（本质等同 `L4` 在 stable 上的方向性 raw_return 配置）
+        - `trend`：最佳仍是 `RLabel-T`（本质等同 `L4` 在 trend 上的方向性 raw_return 配置），但即使在最佳片段里 `20d/60d top10 avg_return` 仍为负，说明 trend 这条腿还没修到能独立贡献真钱
+        - `opportunistic`：最佳转为 `RLabel-O`；说明它不应跟随共享 `raw_return_all`，保留 `asymmetric_offense_v2` 并做轻微标签平滑更合理
+        - `explorer`：单看当前测试值，最佳仍落在 `L4` 共享 raw_return 配置，但该结果伴随 `opportunistic / explorer` 同质化塌缩，因此不能据此把 explorer 正式改成方向性 raw_return 角色
+        - 当前最小业务判断：
+          - “共享标签修法”机会已经很低；
+          - “按 trader 混合最优标签片段”仍有中低机会；
+          - 但因为 `trend / explorer` 两条腿在各自最佳测试里仍没跑出稳定正的 `20d/60d top10 avg_return`，所以这条路暂时还谈不上高把握能赢等权
+  - `[待开始]` 在 4 组核心分角色标签实验后，再决定是否进入 2 组补充混合实验：
+    - `Run Mix-ST`：`stable + trend` 同时采用各自方向性标签，`opportunistic + explorer` 保持角色标签
+    - `Run Mix-All`：4 trader 全部按“各自角色标签”组一次正式混合对照，只在前 4 组已有正证据时才立项
+    - 约束：若 `RLabel-S / RLabel-T` 都没有形成 `20d/60d` 真钱改善，则不进入 `Mix` 组
+  - `[待开始]` 固化“分角色标签实验的验收顺序”，避免只看排序好看：
+    - 第一层：`20d/60d top10 avg_return` 是否改善
+    - 第二层：`profitability_gate` 是否从 `fail` 走向可通过
+    - 第三层：`avg_max_drawdown / worst_max_drawdown` 只做低权重 tie-break
+    - 第四层：`rank_ic_mean / decile_spread` 只做辅助解释
   - `[待开始]` 固化 4 个 trader 的赚钱风格画像卡：`stable / trend / opportunistic / explorer` 各自补齐“目标赚钱来源 / 禁止赚钱方式 / 典型持股节奏 / 典型失败样式”。
   - `[待开始]` 明确 `explorer` 的正式画像是“修复探索型 / 结构修复型探索”，不是“纯探索型”；后续任何文档、读板、参数设计都不得写回旧语义。
   - `[待开始]` 先脱离项目，整理成熟交易风格的人话画像：稳健质量持有、趋势跟随、机会催化交易、结构修复/反转确认；只吸收能帮助真钱交易的共性，不照搬教科书术语。
@@ -821,6 +897,14 @@
   - `[待开始]` 设计按 trader 分开的 `reward_candidate / shadow` 分层实验：先做离线对照与读板，不直接覆盖正式 reward。
   - `[待开始]` 让风格画像和上游选股修复联动：后续 `feature_scope_by_trader` 必须回答“哪些股票/因子适合哪个 trader 去赚”，而不是只做统一题库。
   - `[待开始]` 为风格画像与奖惩校准补最小回归测试 / 报告字段，锁住“角色身份、关键参数快照、实验状态、结果对照”。
+  - `[待开始]` 固化“分角色标签实验预算与耗时口径”：
+    - 核心 4 组：`RLabel-S / RLabel-T / RLabel-O / RLabel-E`
+    - 补充 2 组：`Mix-ST / Mix-All`
+    - 当前按 `scheduler_iofast` 的长跑口径，单组预计 `40~60` 分钟；若同批配对共享 build 命中较好，可压到 `35~50` 分钟
+    - 因此：
+      - 只跑核心 4 组：预计 `3~4.5` 小时
+      - 核心 4 组 + 补充 2 组全跑：预计 `4.5~6.5` 小时
+    - 该耗时只用于实验编排预估，不得当成正式 SLA（服务时限）承诺
 
 ### 阶段 P6：执行约束与治理闭环
 
@@ -1783,7 +1867,7 @@
   - 细化版第一轮重跑已经证明：只去掉一批弱因子，不会自动把 trader 风格拉开；风格画像、上游题库、奖惩校准必须一起看。
   - 结合 `321.txt` 复核后新增确认：
     - 角色身份当前并未真正单源，至少分散在角色文档、候选池策略、训练摘要三处；
-    - `opportunistic / explorer` 当前 `compare_score_weights` 一样，这会削弱“风格不同、晋升标准也不同”的设计意图；
+    - 当前更准确的说法是：`stable / trend` 共用一套偏稳健 compare 权重，`opportunistic / explorer` 共用一套偏进攻 compare 权重；后续要验证的是“同组共权重是否仍压缩了分工”，而不是继续沿用“完全一样”的旧判断；
     - `opportunistic` 如果继续被要求长成成熟事件驱动腿，会与当前 observation 事实脱节；这条线必须先做 observation 适配审计。
 
 - 4 个 trader 的赚钱风格画像（人话版）

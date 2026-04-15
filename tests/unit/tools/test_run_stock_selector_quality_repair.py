@@ -523,6 +523,137 @@ def test_run_stock_selector_quality_repair_forces_non_target_traders_back_to_sha
     assert out["reference_classification"]["reference_kind"] == "paired_control_formal_reference"
 
 
+def test_run_stock_selector_quality_repair_supports_label_only_delta_roles(tmp_path: Path, monkeypatch) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
+    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
+    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
+    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+
+    captured: dict[str, object] = {}
+
+    def _fake_retrain(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        return {
+            "success": True,
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
+            "training_profile_id": "profile_demo__label_delta",
+            "paired_control_run_id": "pair_demo_label_001",
+            "paired_control_role": "explorer_label_only_delta",
+            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
+            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
+            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
+            "stock_selection_quality_summary_by_trader": {},
+            "models": [],
+        }
+
+    monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
+
+    out = repair_tool.run_stock_selector_quality_repair(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-04-15",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        refresh_training_manifest_snapshot=False,
+        manifest_path=None,
+        run_retrain=True,
+        auto_adopt=False,
+        env_tag="global",
+        note="demo",
+        write=False,
+        retrain_label_spec_overrides_by_trader={
+            "by_trader": {
+                "explorer": {
+                    "label_family": "industry_neutral_structural_repair_v1",
+                    "industry_neutral_label": True,
+                }
+            }
+        },
+        retrain_paired_control_run_id="pair_demo_label_001",
+        retrain_paired_control_role="explorer_label_only_delta",
+    )
+
+    effective_scope = captured["feature_scope_spec_by_trader"]
+    assert effective_scope["by_trader"]["stable"]["scope_id"] == "shared_scope_all_traders"
+    assert effective_scope["by_trader"]["explorer"]["scope_id"] == "shared_scope_all_traders"
+    assert out["paired_control_plan"]["target_trader"] == "explorer"
+    assert out["paired_control_plan"]["ignored_override_traders"] == []
+    assert out["reference_classification"]["reference_kind"] == "paired_control_formal_reference"
+
+
+def test_run_stock_selector_quality_repair_supports_multi_target_label_only_delta_roles(tmp_path: Path, monkeypatch) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
+    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
+    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
+    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+
+    captured: dict[str, object] = {}
+
+    def _fake_retrain(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        return {
+            "success": True,
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
+            "training_profile_id": "profile_demo__multi_label_delta",
+            "paired_control_run_id": "pair_demo_mix1_001",
+            "paired_control_role": "stable_opportunistic_label_delta",
+            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
+            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
+            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
+            "stock_selection_quality_summary_by_trader": {},
+            "models": [],
+        }
+
+    monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
+
+    out = repair_tool.run_stock_selector_quality_repair(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-04-15",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        refresh_training_manifest_snapshot=False,
+        manifest_path=None,
+        run_retrain=True,
+        auto_adopt=False,
+        env_tag="global",
+        note="demo",
+        write=False,
+        retrain_label_spec_overrides_by_trader={
+            "by_trader": {
+                "stable": {
+                    "label_family": "raw_return_v1",
+                    "industry_neutral_label": False,
+                },
+                "opportunistic": {
+                    "label_family": "asymmetric_offense_v2",
+                    "industry_neutral_label": True,
+                    "label_epsilon": 0.003,
+                },
+            }
+        },
+        retrain_paired_control_run_id="pair_demo_mix1_001",
+        retrain_paired_control_role="stable_opportunistic_label_delta",
+    )
+
+    effective_scope = captured["feature_scope_spec_by_trader"]
+    assert effective_scope["by_trader"]["stable"]["scope_id"] == "shared_scope_all_traders"
+    assert effective_scope["by_trader"]["opportunistic"]["scope_id"] == "shared_scope_all_traders"
+    assert effective_scope["by_trader"]["trend"]["scope_id"] == "shared_scope_all_traders"
+    assert out["paired_control_plan"]["target_trader"] == ""
+    assert out["paired_control_plan"]["target_traders"] == ["stable", "opportunistic"]
+    assert out["paired_control_plan"]["ignored_override_traders"] == []
+    assert out["reference_classification"]["reference_kind"] == "paired_control_formal_reference"
+
+
 def test_run_stock_selector_quality_repair_prunes_old_paired_control_history(tmp_path: Path) -> None:
     import os
     import tools.run_stock_selector_quality_repair as repair_tool

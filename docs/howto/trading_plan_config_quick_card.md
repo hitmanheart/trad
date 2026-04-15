@@ -20,6 +20,8 @@
   - 人话：是不是别的 SSOT 已经有了，不该再复制一份？
 - **属于别的模块吗**
   - 人话：是不是其实归 `position_sizing / exit_policy / rebalance_scheduler`？
+- **会不会把 RL 职责又塞回来**
+  - 人话：这个参数是不是其实属于 `stock_selection_quality / Bayes-Kelly / Team Gate / RL 职责收口`，不该顺手塞进 `trading_plan_generation` 总表？
 - **放出来会更乱吗**
   - 人话：开放成配置或 UI 开关后，会不会让对照结论更难解释？
 
@@ -36,6 +38,9 @@
 
 ## 3）固定顺序
 
+- **先看职责边界**
+  - `fix-jiaqiang-1.md`
+  - `docs/architecture/PROJECT_CONTRACTS.md`
 - **先改文档**
   - `docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
 - **再改配置或 builder**
@@ -56,6 +61,9 @@
 
 - **先看总规则**
   - `docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
+- **再看职责边界**
+  - `fix-jiaqiang-1.md`
+  - 人话：先确认这事到底该不该归交易计划层，再决定要不要加参数
 - **再看完整清单**
   - `docs/howto/trading_plan_config_change_checklist.md`
 - **再动手**

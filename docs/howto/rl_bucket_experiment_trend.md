@@ -6,6 +6,30 @@
 
 # trend 挡位实验（D1-V2 第 1 刀）
 
+## 结论小结
+
+- 我们想做什么（目标）
+  - 只回答 `trend` 席位在更细桶位下，是否更贴近真实赚钱节奏。
+- 为什么要做（贴近炒股赚钱）
+  - 如果更细桶位只是让动作看起来更精细，却没有带来更好的费后收益或更稳的回撤控制，那就不值得进主线。
+- 做完如何判断有没有用（验收）
+  - 至少要同时看训练实验结果、正式赚钱证据，以及 `profit_path_diagnostics` 对“哪层在吃利润”的解释是否一致。
+
+## 与正式主线的关系（必须记住）
+
+- 本文定位
+  - 这是研究入口，不是正式默认桶位或正式 RL 主线说明。
+- 当前边界
+  - 它只负责回答 `trend` 细桶位实验有没有继续观察价值。
+  - 它不替代 `fix-jiaqiang-1.md` 的分层职责边界。
+  - 它不能因为 smoke 看起来更好，就直接越过正式赚钱验收闭环。
+- 固定读板顺序
+  - 先看 `runtime_data/stock_selection_quality_last.json`
+  - 再看 `runtime_data/position_sizing_posterior_last.json`
+  - 再看 Team Gate 与 `runtime_data/profit_path_diagnostics_last.json`
+  - 最后再看 `bucket_action_usage`、`rl_training_batch_last.json`、`manifest.json`
+  - 人话：先分清是不是别层没配合好，再看细桶位本身值不值得继续投入。
+
 ## 目标
 
 - 只回答一个问题：当前 `trend` 席位的目标仓位挡位，`5 挡 / 6 挡 / 7 挡 / 8 挡` 哪组更合适。
@@ -77,6 +101,7 @@
 - 第三优先：换手不能明显放大
 - 第四优先：`bucket_action_usage` 里的 `edge_bucket_rate / distinct_bucket_count / bucket_saturation_suspected` 要有正向改善
 - 第五优先：训练质量门禁与证据门禁不能变差
+- 第六优先：不能和 `promotion_evidence / profit_path_diagnostics` 的正式层级归因相冲突
 
 ## 人话解释
 

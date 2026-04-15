@@ -152,15 +152,29 @@ def _load_manifest_for_handoff(manifest_path: str) -> dict[str, Any]:
         return {}
 
 
-def _build_role_behavior_summary(meta: dict[str, Any]) -> tuple[str, str, str]:
+def _build_role_behavior_summary(meta: dict[str, Any]) -> tuple[str, str, str, str]:
     if not isinstance(meta, dict) or not meta:
-        return "-", "-", "-"
+        return "-", "-", "-", "-"
     role = str(meta.get("role_contract_version") or "-").strip() or "-"
     role_identity = str(meta.get("role_identity") or "-").strip() or "-"
+    role_source = str(meta.get("role_source") or "-").strip() or "-"
     style = meta.get("style_divergence_report") if isinstance(meta.get("style_divergence_report"), dict) else {}
     own = style.get("own_metrics") if isinstance(style.get("own_metrics"), dict) else {}
     behavior = str(own.get("behavior_profile_summary_line") or "-").strip() or "-"
-    return role, role_identity, behavior
+    gate = meta.get("research_divergence_gate") if isinstance(meta.get("research_divergence_gate"), dict) else {}
+    if not gate and isinstance(style.get("research_gate"), dict):
+        gate = style.get("research_gate")
+    gate_status = str(gate.get("status") or "").strip()
+    gate_label = {
+        "pass": "研究门禁=通过",
+        "review_required": "研究门禁=需复核",
+        "restricted_independent_alpha_claim": "研究门禁=限制独立腿宣称",
+    }.get(gate_status, "")
+    if gate_label and behavior == "-":
+        behavior = gate_label
+    elif gate_label:
+        behavior = f"{gate_label}｜{behavior}"
+    return role, role_identity, role_source, behavior
 
 
 def _build_market_env_summary(meta: dict[str, Any]) -> str:
@@ -594,12 +608,12 @@ def main() -> int:
     lines.append("")
     lines.append("## 角色与行为画像（本轮 trader 到底像什么打法）")
     lines.append("")
-    lines.append("| trader | role_contract | role_identity | behavior_profile |")
-    lines.append("|---|---|---|---|")
+    lines.append("| trader | role_contract | role_identity | role_source | behavior_profile |")
+    lines.append("|---|---|---|---|---|")
     for f in facts:
         manifest_obj = _load_manifest_for_handoff(f.manifest_path)
         meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
-        role_contract, role_identity, behavior = _build_role_behavior_summary(meta)
+        role_contract, role_identity, role_source, behavior = _build_role_behavior_summary(meta)
         lines.append(
             "| "
             + " | ".join(
@@ -607,6 +621,7 @@ def main() -> int:
                     f.trader,
                     role_contract,
                     role_identity,
+                    role_source,
                     behavior,
                 ]
             )
@@ -620,7 +635,7 @@ def main() -> int:
     for f in facts:
         manifest_obj = _load_manifest_for_handoff(f.manifest_path)
         meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
-        _role_contract, _role_identity, behavior = _build_role_behavior_summary(meta)
+        _role_contract, _role_identity, _role_source, behavior = _build_role_behavior_summary(meta)
         result_node = (
             (rb.get(f.trader) or {}).get("result")
             if isinstance(rb.get(f.trader), dict)

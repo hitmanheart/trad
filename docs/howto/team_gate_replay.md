@@ -1,5 +1,23 @@
 # Team Gate 回放对比入口（给新 AI/新人用，避免再造回测工具）
 
+- 结论小结
+  - 我们想做什么（目标）
+    - 复用现有正式 SSOT（单一事实源，人话：全项目只认这一份正式事实）来验证 Team Gate 的 `off|shadow|apply` 三种模式，到底有没有真钱价值。
+  - 为什么要做（贴近炒股赚钱）
+    - 如果 Team Gate 研究继续各跑各的脚本、各看各的字段，最直接的后果就是你会误判“团队调权真的让收益更稳了”，但实际可能只是回放口径变了、或别层已经把利润吃掉了。
+  - 做完如何判断有没有用（验收）
+    - 至少要能按固定顺序读到：`stock_selection_quality / position_sizing_posterior / Team Gate compare / profit_path_diagnostics`，并且结论能和 `promotion_evidence`、赚钱诊断对得上。
+
+- 与 `fix-jiaqiang-1.md` 的关系（必须记住）
+  - 本文负责什么
+    - 只负责 Team Gate 回放、长窗 compare、研究入口和正式读法。
+  - 本文不负责什么
+    - 不负责重新定义上游选股、Bayes/Kelly 仓位可信度、或 RL trader 内部动作。
+  - 当前固定边界
+    - Team Gate 更负责“团队里该多信谁、钱怎么在 trader 之间分”。
+    - Team Gate 不是第二套选股器，也不是第二套 trader 主脑。
+    - Team Gate 的研究结论必须和 `fix-jiaqiang-1.md` 的分层目标结构一致，不能把其他层的问题统统回写成“Team Gate 应该更聪明”。
+
 - 目标
   - 复用现有 SSOT（plans/offline_eval/weekly_review）跑一遍“交易团队融合（default/team）”的回放证据链
   - 验证 `market_env_weight_policy_mode=off|shadow|apply` 的语义与回退路径
@@ -27,6 +45,14 @@
   - 周评审报告：
     - `weekly_governance_review_last.json.results.team_arbitration_weight_policy_compare`
 
+- `fix-jiaqiang-1` 实施期固定读板顺序
+  - 第 1 看：`runtime_data/stock_selection_quality_last.json`
+  - 第 2 看：`runtime_data/position_sizing_posterior_last.json`
+  - 第 3 看：Team Gate compare 结果与 `weights_by_trader`
+  - 第 4 看：`runtime_data/profit_path_diagnostics_last.json`
+  - 第 5 看：必要时再回看 `runtime_data/review/review_case_pack_last.json`、`runtime_data/review/review_memory_last.json`
+  - 人话：先确认是不是票池差、仓位缩放差，再看团队调权本身有没有真的增益；不要一上来把收益不佳都算成 Team Gate 的锅。
+
 - 一键运行（推荐，用容器；不会启动常驻 scheduler）
   - Step 1：生成/导出当天计划（会写入 `reports/` + `runtime_data/`，不要提交到 git）
     - `docker compose exec -T app sh -lc "cd /app && python tools/run_trader_plan_export_once.py --as-of-date 2026-02-14 --plan-mode force_regenerate"`
@@ -38,6 +64,7 @@
 - 长窗对比（研究/决策用；只写 sandbox，不污染主线运行产物）
   - 当前定位：这是“重大决策研究入口”，不是日常主线；canonical 入口已是 `team_gate_long_window_compare` task/request + `zservices/trading/team_gate_long_window_compare_service.py`。
   - 用途：当你要做“是否将 shadow/off 升级为 apply”的重大决策，需要更长窗口的可复现对照证据。
+  - 当前正式限制：长窗 compare 只能回答“Team Gate 这层是否值得更进一步”，不能越权替代 `promotion_evidence` 的项目级真钱门禁，也不能替代 `profit_path_diagnostics` 的跨层归因。
   - 重型护栏（新增硬约束）：`full_research` 启动前，必须先明确告诉用户“为什么现在要启动这次重型研究、预计要跑多久”；正式提交时必须带 `--full-research-reason` + `--confirm-full-research`，否则脚本拒绝写入请求。人话：以后不能再一条命令悄悄开 1–2 天长跑。
   - 推荐提交命令（正式入口；正式 request 仍由 `scheduler` 统一消费，`scheduler_iofast` 只是推荐执行环境）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --sandbox-root temp/team_gate_apply_18m/18m_run1 --months 18 --end-date 2026-02-13 --update-every-trading-days 5 --warmup-trading-days 60 --full-research-reason '发布前需要一次正式长窗研究' --confirm-full-research"`
   - `full_research` 新正式优化（2026-03-12 起）：默认强制复用已有阶段缓存；对 `opportunistic_held_add_c2` 这类 D0 能力复核请求，默认切到 `apply-only + 单窗口 + 单路 paper_apply`，不再默认双跑 `off/apply`。人话：正式入口没变，但会优先省掉不必要的重步骤。
@@ -120,3 +147,10 @@
   - `runtime_data/` 与 `reports/` 是运行产物，不应提交到 git（除非你明确要把证据 JSON 固化为测试夹具）
   - `shadow` 必须“不改变权重/信号”（只写 diagnostics）；若看到 signals 变化，视为 P0 回归
   - `apply` 只能在证据门禁通过后使用；且必须可回退到 `off`
+  - 若 compare 结果和 `profit_path_diagnostics` 的层级归因相冲突，先查是否是上游选股或中游仓位证据已变，不要直接把结论写成“Team Gate 失效”
+  - 若后续扩字段，必须同步检查：
+    - `cloud_review`
+    - `review_case_pack / review_memory`
+    - `evaluation_asset_manifest`
+    - `profit_path_diagnostics`
+  - 人话：Team Gate 不是孤岛；这层结论如果变了，后面的复盘、记忆、赚钱诊断也得一起看懂。

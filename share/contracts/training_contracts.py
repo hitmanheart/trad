@@ -27,7 +27,6 @@ class TrainingAlgorithm(Enum):
     """训练算法类型枚举"""
 
     PPO = "ppo"
-    SAC = "sac"
     DQN = "dqn"
     SUPERVISED = "supervised"
     HYBRID = "hybrid"
@@ -99,16 +98,6 @@ class TrainingConfig(BaseModel):
                     "ent_coef": 0.0,
                     "vf_coef": 0.5,
                     "max_grad_norm": 0.5,
-                }
-            elif self.algorithm == TrainingAlgorithm.SAC:
-                self.rl_params = {
-                    "buffer_size": 1000000,
-                    "learning_starts": 100,
-                    "batch_size": 256,
-                    "tau": 0.005,
-                    "gamma": 0.99,
-                    "train_freq": 1,
-                    "gradient_steps": 1,
                 }
 
         # 如果是监督学习模式且sl_params为空，提供默认参数

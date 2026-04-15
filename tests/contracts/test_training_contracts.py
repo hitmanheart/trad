@@ -27,7 +27,7 @@ class TestTrainingContractsStructure:
 
     def test_training_algorithm_enum_completeness(self):
         """测试训练算法枚举的完整性"""
-        expected_algorithms = {"ppo", "sac", "dqn", "supervised", "hybrid"}
+        expected_algorithms = {"ppo", "dqn", "supervised", "hybrid"}
         actual_algorithms = {algo.value for algo in TrainingAlgorithm}
 
         assert actual_algorithms == expected_algorithms, (
@@ -133,30 +133,6 @@ class TestTrainingConfigValidation:
         assert config.rl_params["n_steps"] == 2048
         assert config.rl_params["gamma"] == 0.99
         assert config.rl_params["clip_range"] == 0.2
-
-    def test_rl_params_auto_generation_sac(self):
-        """测试SAC算法的RL参数自动生成"""
-        config = TrainingConfig(
-            algorithm=TrainingAlgorithm.SAC, training_mode=TrainingMode.REINFORCEMENT_LEARNING
-        )
-
-        # 验证SAC默认参数
-        assert config.rl_params is not None
-        expected_keys = {
-            "buffer_size",
-            "learning_starts",
-            "batch_size",
-            "tau",
-            "gamma",
-            "train_freq",
-            "gradient_steps",
-        }
-        assert set(config.rl_params.keys()) == expected_keys
-
-        # 验证具体值
-        assert config.rl_params["buffer_size"] == 1000000
-        assert config.rl_params["tau"] == 0.005
-        assert config.rl_params["train_freq"] == 1
 
     def test_sl_params_auto_generation(self):
         """测试监督学习参数自动生成"""
@@ -341,20 +317,20 @@ class TestContractIntegration:
     def test_contract_serialization_compatibility(self):
         """测试契约序列化兼容性"""
         config = TrainingConfig(
-            algorithm=TrainingAlgorithm.SAC,
+            algorithm=TrainingAlgorithm.PPO,
             epochs=100,
-            rl_params={"buffer_size": 500000, "tau": 0.01},
+            rl_params={"n_steps": 1024, "gamma": 0.97},
         )
 
         # 测试序列化
         config_dict = config.model_dump()
         assert isinstance(config_dict, dict)
-        assert config_dict["algorithm"] == TrainingAlgorithm.SAC  # 枚举对象保持不变
+        assert config_dict["algorithm"] == TrainingAlgorithm.PPO  # 枚举对象保持不变
         assert config_dict["epochs"] == 100
 
         # 测试反序列化
         restored_config = TrainingConfig(**config_dict)
-        assert restored_config.algorithm == TrainingAlgorithm.SAC
+        assert restored_config.algorithm == TrainingAlgorithm.PPO
         assert restored_config.epochs == 100
         assert restored_config.rl_params == config.rl_params
 

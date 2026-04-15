@@ -21,6 +21,7 @@ from tools.run_rl_high_budget_training import (
     _build_high_budget_schedule,
     _build_progress_payload,
     _estimate_high_budget_eta_from_child_task,
+    _build_training_vs_live_metric_summary,
     _build_search_reuse_diagnostics,
     _collect_market_env_cache_targets,
     _build_index_daily_preflight,
@@ -295,6 +296,34 @@ def test_build_registry_write_gate_summary_line_reports_compare_not_ready() -> N
     assert "训练对比摘要未就绪" in str(out or "")
 
 
+def test_build_training_vs_live_metric_summary_marks_fee_priority_and_live_proxy() -> None:
+    out = _build_training_vs_live_metric_summary(
+        trader_reports={
+            "stable": {
+                "metrics": {
+                    "profitability_mean": 0.12,
+                    "profitability_after_fee": 0.07,
+                },
+                "monthly_return_summary": {
+                    "avg_monthly_return_20d": 0.05,
+                    "profitable_month_ratio_20d": 0.66,
+                    "sample_months_20d": 6,
+                },
+            }
+        }
+    )
+
+    assert out["training_entrypoint"] == "tools/run_rl_training_from_schedule.py"
+    assert out["high_budget_shell_reuses_training_entrypoint"] is True
+    assert out["best_so_far_selection_basis"] == "compare_score"
+    assert out["compare_score_profitability_priority"] == "profitability_after_fee"
+    stable = out["by_trader"]["stable"]
+    assert stable["training_profitability_mean"] == 0.12
+    assert stable["training_profitability_after_fee"] == 0.07
+    assert stable["live_avg_monthly_return_20d"] == 0.05
+    assert stable["live_profitable_month_ratio_20d"] == 0.66
+
+
 def test_build_batch_registry_write_gate_summary_reports_block_reason() -> None:
     out = build_batch_registry_write_gate_summary(
         {
@@ -347,8 +376,13 @@ def test_extract_child_batch_payload_tolerates_mixed_stdout(tmp_path: Path) -> N
 
 def test_build_role_behavior_summary_reads_manifest_style_readout() -> None:
     meta = {
-        "role_contract_version": "explorer_discovery_v1",
-        "role_identity": "探索发现：允许挖掘高波动与异常修复机会，不要求刻意避开主流强票",
+        "role_contract_version": "explorer_repair_v1",
+        "role_identity": "修复探索：优先寻找结构修复与反转确认，不复制 trend，也不回到宽池乱探索",
+        "role_source": "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS",
+        "research_divergence_gate": {
+            "status": "restricted_independent_alpha_claim",
+            "can_claim_independent_alpha_leg": False,
+        },
         "style_divergence_report": {
             "own_metrics": {
                 "behavior_profile_summary_line": "均衡出手｜耐心持有｜轻仓试探｜止损快降风险｜顺风持平推进"
@@ -359,11 +393,15 @@ def test_build_role_behavior_summary_reads_manifest_style_readout() -> None:
     batch_summary = build_batch_role_behavior_summary(meta)
     handoff_summary = build_handoff_role_behavior_summary(meta)
 
-    assert "explorer_discovery_v1" in batch_summary
+    assert "explorer_repair_v1" in batch_summary
+    assert "source=tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS" in batch_summary
+    assert "gate=限制独立腿宣称" in batch_summary
     assert "行为" not in batch_summary  # helper 输出保持纯内容，避免读板脚本再重复包词
-    assert handoff_summary[0] == "explorer_discovery_v1"
-    assert "探索发现" in handoff_summary[1]
-    assert "轻仓试探" in handoff_summary[2]
+    assert handoff_summary[0] == "explorer_repair_v1"
+    assert "修复探索" in handoff_summary[1]
+    assert handoff_summary[2] == "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS"
+    assert "研究门禁=限制独立腿宣称" in handoff_summary[3]
+    assert "轻仓试探" in handoff_summary[3]
 
 
 def test_build_market_stage_fit_facts_reports_headwind_when_current_window_negative() -> None:

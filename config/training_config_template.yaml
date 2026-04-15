@@ -1,10 +1,10 @@
 # 训练配置模板 - 统一参数结构
-# 此模板提供了完整的训练配置结构，支持多种算法和参数转换
+# 此模板提供了完整的训练配置结构，支持当前保留算法和参数转换
 
 training:
   # 基础训练参数
   default_config:
-    algorithm: "ppo"                    # 默认算法: ppo, supervised, sac
+    algorithm: "ppo"                    # 默认算法: ppo, supervised
     epochs: 100                         # 训练轮数
     batch_size: 32                      # 批次大小
     learning_rate: 0.001                # 学习率
@@ -31,15 +31,6 @@ training:
         loss_function: "mse"            # 损失函数: mse, mae, huber
         weight_decay: 0.0001            # 权重衰减
         scheduler: "cosine"             # 学习率调度器: cosine, step, exponential
-
-    # SAC (Soft Actor-Critic) 参数
-    sac:
-      rl_params:
-        buffer_size: 1000000            # 经验回放缓冲区大小
-        tau: 0.005                      # 软更新系数
-        gamma: 0.99                     # 折扣因子
-        target_update_interval: 1       # 目标网络更新间隔
-        gradient_steps: 1               # 每次更新的梯度步数
 
   # 参数转换配置
   parameter_conversion:

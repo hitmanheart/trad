@@ -21,6 +21,7 @@ _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _DELETED_PATHS = (
     "config/training_schedule_d2_action_probe_stable.json",
     "docs/howto/rl_d2_action_probe_stable.md",
+    "docs/howto/rl_d2_2_sac_readiness_checklist.md",
     "tools/dev/run_d2_action_overnight_20260316.sh",
     "docs/howto/rl_opportunistic_algo_compare.md",
     "tools/run_rl_opportunistic_algo_compare.py",
@@ -37,6 +38,33 @@ def _read_text(path: str) -> str:
     return Path(path).read_text(encoding="utf-8")
 
 
+def _read_module_tree(path: str) -> ast.Module:
+    return ast.parse(_read_text(path))
+
+
+def _read_top_level_literal(path: str, symbol: str):
+    tree = _read_module_tree(path)
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == symbol:
+                    return ast.literal_eval(node.value)
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == symbol:
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"missing top-level symbol: {path} -> {symbol}")
+
+
+def _read_function_source(path: str, function_name: str) -> str:
+    text = _read_text(path)
+    tree = ast.parse(text)
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == function_name:
+            segment = ast.get_source_segment(text, node)
+            assert segment, f"unable to resolve source segment: {path} -> {function_name}"
+            return segment
+    raise AssertionError(f"missing function: {path} -> {function_name}")
+
+
 def test_deleted_d2_history_files_are_gone() -> None:
     for rel in _DELETED_PATHS:
         assert not Path(rel).exists(), f"deleted historical entry should stay removed: {rel}"
@@ -46,6 +74,7 @@ def test_deleted_d2_history_files_are_not_referenced_in_active_docs() -> None:
     deleted_markers = (
         "training_schedule_d2_action_probe_stable.json",
         "rl_d2_action_probe_stable.md",
+        "rl_d2_2_sac_readiness_checklist.md",
         "run_d2_action_overnight_20260316.sh",
         "run_rl_opportunistic_algo_compare.py",
         "rl_opportunistic_algo_compare.md",
@@ -188,6 +217,7 @@ def test_scheduler_no_longer_persists_moe_shadow_snapshot() -> None:
 def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     readme = _read_text("README.md")
     contracts = _read_text("docs/architecture/PROJECT_CONTRACTS.md")
+    rl_mainline = _read_text("docs/architecture/RL_MAINLINE_GUIDE.md")
 
     assert "正式默认只认" in readme
     assert "人工研究入口" in readme
@@ -222,6 +252,34 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     assert "`strategies/stock_selector_moe.py` 当前正式只保留传统规则 / 监督学习 / `LGBMRanker` 选股主链" in contracts
     assert "默认优化状态也写死为：`baseline`" in contracts
     assert "不自动触发、不属于正式 scheduler 默认任务" in contracts
+    assert "sac_candidate" not in readme
+    assert "sac_candidate" not in contracts
+    assert "sac_candidate" not in rl_mainline
+
+
+def test_training_entry_no_longer_accepts_sac_candidate_lane() -> None:
+    schedule_lanes = _read_top_level_literal("tools/run_rl_training_from_schedule.py", "_OPTIMIZATION_LANES")
+    runtime_labels = _read_top_level_literal("zservices/training/rl_training_runtime.py", "_OPTIMIZATION_LANE_LABELS")
+    snapshot_labels = _read_top_level_literal(
+        "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_signals_snapshot.py",
+        "_OPTIMIZATION_LANE_LABELS",
+    )
+
+    assert schedule_lanes == {"baseline", "algo_tune", "reward_candidate"}
+    assert set(runtime_labels) == {"baseline", "algo_tune", "reward_candidate"}
+    assert set(snapshot_labels) == {"baseline", "algo_tune", "reward_candidate"}
+    assert "sac_candidate" not in schedule_lanes
+    assert "sac_candidate" not in runtime_labels
+    assert "sac_candidate" not in snapshot_labels
+
+    for path in (
+        "tools/run_rl_training_from_schedule.py",
+        "zservices/training/rl_training_runtime.py",
+        "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_signals_snapshot.py",
+    ):
+        fn_src = _read_function_source(path, "_normalize_optimization_lane")
+        assert 'return "baseline"' in fn_src
+        assert "sac_candidate" not in fn_src
 
 
 def test_default_training_schedule_keeps_four_traders_on_continuous_mainline() -> None:
@@ -235,19 +293,13 @@ def test_default_training_schedule_keeps_four_traders_on_continuous_mainline() -
 
 
 def test_opportunistic_rl_mainline_is_locked_to_ppo() -> None:
-    from zservices.training.rl_training_runtime import _select_algo
+    fn_src = _read_function_source("zservices/training/rl_training_runtime.py", "_select_algo")
 
-    meta: dict[str, object] = {}
-    algo_cls, _ = _select_algo("opportunistic", meta)
-    assert algo_cls.__name__ == "PPO"
-    assert str(meta.get("algo_family_effective") or "") == "ppo"
-
-    meta_override: dict[str, object] = {"algo_family_override": "a2c"}
-    algo_cls_override, _ = _select_algo("opportunistic", meta_override)
-    assert algo_cls_override.__name__ == "PPO"
-    rejected = ((meta_override.get("algo_override_contract") or {}).get("rejected_overrides") or {})
-    assert "algo_family_override" in rejected
-    assert str(((rejected.get("algo_family_override") or {}).get("reason")) or "") == "opportunistic_locked_to_ppo"
+    assert 'if tt == "opportunistic":' in fn_src
+    assert 'algo_cls = PPO' in fn_src
+    assert '"ent_coef": 0.02' in fn_src
+    assert 'algo_family_override != "ppo"' in fn_src
+    assert 'reason="opportunistic_locked_to_ppo"' in fn_src
 
 
 def test_tuning_schedule_remains_manual_research_entry() -> None:

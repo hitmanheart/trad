@@ -20,6 +20,19 @@
     - `turnover_cost_ratio`（换手成本占比）
     - `profitability_mean / max_drawdown_mean / trade_win_rate_mean`
   - 若涉及 `opportunistic` 身份或 4-trader 分工判断，统一回看：`docs/howto/rl_role_contracts_and_style_divergence.md`
+  - 若涉及“这轮训练没转成真钱改进，到底卡在 RL 还是卡在别层”，统一回看：`fix-jiaqiang-1.md`
+
+## 1.1）和 `fix-jiaqiang-1.md` 的关系（防止又把所有责任压回 RL）
+
+- 本文负责什么
+  - 只回答“RL 高预算长训怎么跑、怎么验收、怎么避免训练工具脑裂”。
+- 本文不负责什么
+  - 不回答“项目以后哪些职责继续留在 RL、哪些逐步迁给监督学习 / Bayes-Kelly / Team Gate”。
+- 当前固定理解
+  - `training_post_eval`（训练后云端复盘，人话：训练跑完后的综合复盘）不是“只看 RL 自己表现”的单页总结。
+  - 它后续要越来越多读取 `stock_selection_quality / position_sizing_posterior / Team Gate / profit_path_diagnostics / review_case_pack / review_memory`。
+- 人话
+  - 先承认今天正式默认仍是 RL 主脑，再按 `fix-jiaqiang-1.md` 的顺序去看：是不是票没选对、仓位没放对、团队调权没做对，最后才说 RL 没学好。
 
 ## 2）什么时候用
 
@@ -171,6 +184,13 @@
   - 高预算长训摘要里会直接带出 `turnover_cost_ratio` 均值（换手成本占比的人话读板），方便判断收益是不是靠过度换手硬刷出来的。
   - 自 `2026-04-12` 起，通过 `tools/run_rl_training_from_schedule.py` 直接发起的正式训练批次，在 batch 成功结束后也会自动尝试触发 1 次 `training_post_eval`（训练后云端复盘）。
   - 人话：以后不只 scheduler 自动训练有训练后复盘，人工正式长训也会自动补这条反馈闭环，减少“训练完了但没人总结”的信息断层。
+
+- `fix-jiaqiang-1` 实施期固定读板顺序
+  - 先看 `runtime_data/stock_selection_quality_last.json`
+  - 再看 `runtime_data/position_sizing_posterior_last.json` 与 Team Gate 相关正式证据
+  - 再看 `runtime_data/profit_path_diagnostics_last.json`、`runtime_data/review/review_case_pack_last.json`、`runtime_data/review/review_memory_last.json`
+  - 最后再回看 `runtime_data/tmp/rl_training_batch_last.json`、`training_post_eval`
+  - 人话：先分清“票池问题 / 仓位问题 / 团队调权问题 / 执行损耗问题”，最后再判断是不是 RL 模型本身该背锅。
 
 - 批量结论
   - `docker compose exec -T scheduler_iofast sh -lc "python tools/show_rl_training_batch_summary.py --auto-mode formal"`

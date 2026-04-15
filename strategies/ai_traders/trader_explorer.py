@@ -2,7 +2,7 @@
 """
 文件路径：strategies/ai_traders/trader_explorer.py
 文件名：trader_explorer.py
-主要功能/职责：ExplorerTrader（探索型交易员）的正式 runtime 兼容壳：
+主要功能/职责：ExplorerTrader（修复探索型交易员）的正式 runtime 兼容壳：
 - 严格本地化：只消费传入的本地 OHLCV（DataFrame），不触网取数；
 - 严格确定性：同输入必须产出同输出；
 - A 股 long-only：空仓时只返回 buy/hold；已持仓时允许给出 hold/sell（减仓/清仓）语义。
@@ -57,7 +57,7 @@ def _normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame | None:
 
 
 class ExplorerTrader(TraderRuntimeBase):
-    """探索型交易员（正式 runtime 兼容壳，确定性、仅本地 OHLCV）。
+    """修复探索型交易员（正式 runtime 兼容壳，确定性、仅本地 OHLCV）。
 
     边界说明：
     - 当前正式 trader 主脑以 `RL incumbent serving` 为准，本类不再代表 explorer 的正式决策脑；

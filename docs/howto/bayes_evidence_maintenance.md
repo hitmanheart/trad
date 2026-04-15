@@ -10,6 +10,7 @@
   - 刷新 `position_sizing_posterior`
   - 刷新 `position_sizing_mode_policy`
 - 让未来新人和 AI 不需要手拼多条命令，也不会遗漏“auto 模式实际读取的 policy 文件”。
+- 在 `fix-jiaqiang-1.md` 的长期目标结构下，明确 Bayes/Kelly 负责“可信度、调仓证据、仓位缩放”，不再被误当成“第二套选股器”或“第二套 RL”。
 
 ## 2. 为什么要做
 
@@ -33,6 +34,19 @@
   - `diagnostics.position_sizing.auto_mode_resolution`
   - `diagnostics.position_sizing.bayes_gate`
   - 人话：能直接看出今天为什么用了 Bayes，或者为什么没用。
+
+## 3.1 `fix-jiaqiang-1` 实施期的固定理解
+
+- 我们想做什么
+  - 把 Bayes/Kelly 稳定地放在“中游证据治理层”，负责回答“该不该信、该不该放大、为什么保守”。
+- 为什么要做
+  - 如果把 Bayes 误用成第二套选股或第二套 trader 主脑，最容易出现“同一只票前面说能买、后面又说不该信”的重复裁决，换手变多、赚钱解释却更乱。
+- 做完如何判断有没有用
+  - 看 `stock_selection_quality`、`position_sizing_posterior`、`profit_path_diagnostics` 三层能否连起来解释：是票选错了，还是仓位放错了，还是团队调权把利润吃掉了。
+- 当前边界
+  - Bayes/Kelly 不替代上游选股。
+  - Bayes/Kelly 不替代 RL 在 trader 内的局部动作决策。
+  - Bayes/Kelly 的正式输出优先给项目直接使用；是否给 RL 做只读参考，后续必须按 `PROJECT_CONTRACTS.md` 的字段边界执行。
 
 ## 4. 当前 Bayes 常见降级原因（先理解）
 
@@ -153,6 +167,23 @@
   - 重新生成的计划诊断里：
     - `diagnostics.position_sizing.auto_mode_resolution`
     - `diagnostics.position_sizing.bayes_gate`
+
+## 9.1 配套影响面别漏掉（实施时必须同步）
+
+- 如果这次只是在补周度证据
+  - 以上 `*_last.json` 验收就够了。
+- 如果这次改了后验字段、理由字段或 ready 口径
+  - 还要同步检查：
+    - `cloud_review`（云端只读复盘，人话：发给云端 AI 的综合说明）
+    - `review_case_pack / review_memory`
+    - `evaluation_asset_manifest`
+    - `profit_path_diagnostics`
+- 推荐最小 smoke
+  - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_cloud_review_payload.py"`
+  - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_evaluation_asset_manifest.py"`
+  - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_profit_path_diagnostics.py"`
+- 人话
+  - 不能只让 Bayes 自己变聪明，却让复盘、记忆、赚钱诊断还读旧字段；那样后面的人会看不懂到底哪里真的提升了。
 
 ## 10. 未来是否还会再次出现
 

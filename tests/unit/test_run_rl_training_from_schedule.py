@@ -8,6 +8,7 @@ from tools.run_rl_training_from_schedule import (
     _build_active_task_payload_from_parallel_event,
     _build_behavior_profile_from_style_metrics,
     _build_behavior_profile_summary_line,
+    _build_compare_score_weight_audit,
     _extract_child_batch_payload,
     _prewarm_ohlcv_cache_for_batch,
     _build_training_preflight_summary,
@@ -848,6 +849,28 @@ def test_build_style_divergence_report_sets_critical_alert_when_overlap_too_high
     reasons = report["summary"]["divergence_alert_reasons"]
     assert isinstance(reasons, list)
     assert any("avg_symbols_traded_overlap_high" in str(x) for x in reasons)
+    assert report["summary"]["research_gate_status"] == "restricted_independent_alpha_claim"
+    assert report["summary"]["can_claim_independent_alpha_leg"] is False
+    assert "不得宣称新增独立赚钱腿" in str(report["summary"]["research_gate_summary_line"])
+
+
+def test_build_compare_score_weight_audit_groups_shared_weight_signatures() -> None:
+    audit = _build_compare_score_weight_audit(
+        sched={
+            "stable": {"compare_score_weights": {"profitability": 0.45, "max_drawdown": 0.15}},
+            "trend": {"compare_score_weights": {"profitability": 0.45, "max_drawdown": 0.15}},
+            "explorer": {"compare_score_weights": {"profitability": 0.55, "max_drawdown": 0.10}},
+        },
+        traders=["stable", "trend", "explorer"],
+    )
+
+    assert audit["status"] == "shared_weights_detected"
+    assert audit["configured_trader_count"] == 3
+    assert audit["distinct_signature_count"] == 2
+    assert audit["all_distinct"] is False
+    identical_groups = audit["identical_groups"]
+    assert len(identical_groups) == 1
+    assert identical_groups[0]["traders"] == ["stable", "trend"]
 
 
 def test_role_contract_fields_for_trader_returns_documented_identity() -> None:
@@ -855,6 +878,12 @@ def test_role_contract_fields_for_trader_returns_documented_identity() -> None:
     assert opp["role_contract_version"] == "controlled_offensive_v2"
     assert "受控进攻型" in opp["role_identity"]
     assert "逆风更快收手" in opp["role_identity"]
+    assert opp["role_source"] == "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS"
+
+    explorer = _role_contract_fields_for_trader("explorer")
+    assert explorer["role_contract_version"] == "explorer_repair_v1"
+    assert "修复探索型" in explorer["role_identity"]
+    assert explorer["role_source"] == "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS"
 
 
 def test_apply_style_divergence_manifest_metadata_writes_role_contract_fields(tmp_path) -> None:
@@ -872,6 +901,7 @@ def test_apply_style_divergence_manifest_metadata_writes_role_contract_fields(tm
         homo_path=homo_path,
         own_metrics={"manifest_path": manifest_path.as_posix()},
         pairs=[{"a": "opportunistic", "b": "trend", "action_rates_cosine": 0.99}],
+        research_gate={"status": "review_required", "can_claim_independent_alpha_leg": False},
     )
 
     assert ok is True
@@ -879,7 +909,11 @@ def test_apply_style_divergence_manifest_metadata_writes_role_contract_fields(tm
     meta = payload["metadata"]
     assert meta["role_contract_version"] == "controlled_offensive_v2"
     assert "受控进攻型" in meta["role_identity"]
+    assert meta["role_source"] == "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS"
     assert meta["homogeneity_report"]["role_contract_version"] == "controlled_offensive_v2"
+    assert meta["homogeneity_report"]["role_source"] == "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS"
+    assert meta["research_divergence_gate"]["status"] == "review_required"
+    assert meta["style_divergence_report"]["research_gate"]["status"] == "review_required"
     assert meta["style_divergence_report"]["report_path"] == homo_path.as_posix()
 
 

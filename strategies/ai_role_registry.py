@@ -347,14 +347,14 @@ class AIRoleRegistry:
                 AIRoleMetadata(
                     name="ExplorerTrader",
                     role_type=AIRoleType.TRADER,
-                    description="探索型交易者，发现新策略",
+                    description="修复探索型交易者，优先发现结构修复与反转确认机会",
                     implementation_file="strategies/ai_traders/trader_explorer.py",
                     class_name="ExplorerTrader",
-                    capabilities=["策略探索", "参数优化", "自适应学习"],
+                    capabilities=["结构修复识别", "反转确认", "受控探索"],
                     data_requirements=["全市场数据"],
                     evolution_support=True,
                     ml_enabled=True,
-                    tags=["探索", "创新", "自适应"],
+                    tags=["修复探索", "结构修复", "自适应"],
                 ),
                 # 优化器角色
                 AIRoleMetadata(

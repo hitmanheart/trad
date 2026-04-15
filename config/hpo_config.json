@@ -61,18 +61,6 @@
                 "log": true
             }
         },
-        "sac_train_config": {
-            "batch_size": {
-                "type": "categorical",
-                "values": [64, 128, 256]
-            },
-            "learning_rate": {
-                "type": "float",
-                "low": 1e-4,
-                "high": 1e-2,
-                "log": true
-            }
-        },
         "action_discretization": {
             "buy_threshold": {
                 "type": "float",

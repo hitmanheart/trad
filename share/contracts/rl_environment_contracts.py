@@ -25,7 +25,6 @@ class RLAlgorithmType(Enum):
 
     PPO = "ppo"  # Proximal Policy Optimization
     A2C = "a2c"  # Advantage Actor-Critic
-    SAC = "sac"  # Soft Actor-Critic
     TD3 = "td3"  # Twin Delayed Deep Deterministic Policy Gradient
     DQN = "dqn"  # Deep Q-Network
     DDPG = "ddpg"  # Deep Deterministic Policy Gradient
@@ -177,7 +176,7 @@ class EnhancedRLModelConfig:
 
     Attributes:
         # 核心算法配置
-        algorithm: RL算法类型（PPO/A2C/SAC/DQN等）
+        algorithm: RL算法类型（PPO/A2C/TD3/DQN等）
         policy: 策略网络类型（MlpPolicy/CnnPolicy等）
         model_name: 模型名称标识
 

@@ -95,7 +95,7 @@ def test_opportunistic_prefers_elastic_winner_while_explorer_can_surface_reversa
 
     assert opp_ranked["symbol"].tolist()[0] == "ELASTIC_WINNER"
     assert explorer_ranked["symbol"].tolist()[0] == "VOLATILE_PULLBACK"
-    assert opp_decision.role_contract_version == "controlled_offensive_v1"
-    assert explorer_decision.role_contract_version == "explorer_discovery_v1"
-    assert "return_20d(asymmetric_positive_preference)" in opp_decision.divergence_seed_fields
-    assert "return_20d(reversal_bias)" in explorer_decision.divergence_seed_fields
+    assert opp_decision.role_contract_version == "controlled_offensive_v2"
+    assert explorer_decision.role_contract_version == "explorer_repair_v1"
+    assert "return_20d(asymmetric_positive_preference_v2)" in opp_decision.divergence_seed_fields
+    assert "return_20d(repair_zone_preference)" in explorer_decision.divergence_seed_fields

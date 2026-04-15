@@ -796,7 +796,7 @@ class LegacyTrainingCoordinatorArchive(ServiceGovernanceBase):
         注册训练引擎
 
         支持的引擎类型:
-        - RL引擎: PPO, A2C, DQN, SAC等
+        - RL引擎: PPO, A2C, DQN 等
         - SL引擎: RandomForest, XGBoost, LSTM等
         - 混合引擎: RL预训练 + SL微调
         - 进化引擎: 遗传算法、粒子群优化
@@ -1026,7 +1026,6 @@ def _train_rl(self, config: RLConfig) -> TrainingResult:
     - PPO (Proximal Policy Optimization)
     - A2C (Advantage Actor-Critic)
     - DQN (Deep Q-Network)
-    - SAC (Soft Actor-Critic)
     - TD3 (Twin Delayed DDPG)
 
     流程:
@@ -1410,7 +1409,7 @@ class ReinforcementLearningTrader(BaseEnvTrader):
 
     def __init__(self, trader_type: TraderType, config: RLConfig):
         super().__init__(trader_type, config)
-        self.algorithm = config.algorithm  # PPO/A2C/SAC
+        self.algorithm = config.algorithm  # PPO/A2C/DQN/TD3
 
     def train(self, training_data: TrainingData) -> TrainingResult:
         """

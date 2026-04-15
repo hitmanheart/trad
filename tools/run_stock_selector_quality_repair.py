@@ -33,6 +33,15 @@ PAIRED_CONTROL_DELTA_ROLE_TARGETS: dict[str, str] = {
     "stable_only_delta": "stable",
     "trend_only_delta": "trend",
 }
+PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS: dict[str, str] = {
+    "stable_label_only_delta": "stable",
+    "trend_label_only_delta": "trend",
+    "opportunistic_label_only_delta": "opportunistic",
+    "explorer_label_only_delta": "explorer",
+}
+PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS: dict[str, tuple[str, ...]] = {
+    "stable_opportunistic_label_delta": ("stable", "opportunistic"),
+}
 SHARED_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
     "l1_raw_return_all": {
         "paired_control_role": "shared_label_raw_return_delta",
@@ -74,6 +83,39 @@ PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES: set[str] = {
     for item in SHARED_LABEL_DOMAIN_EXPERIMENT_PRESETS.values()
     if str(item.get("paired_control_role") or "").strip()
 }
+
+
+def _paired_control_supported_roles() -> set[str]:
+    return {
+        PAIRED_CONTROL_BASELINE_ROLE,
+        *PAIRED_CONTROL_DELTA_ROLE_TARGETS.keys(),
+        *PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS.keys(),
+        *PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS.keys(),
+        *PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES,
+    }
+
+
+def _paired_control_target_traders_for_role(role: str) -> list[str]:
+    normalized_role = str(role or "").strip()
+    single_target = str(
+        PAIRED_CONTROL_DELTA_ROLE_TARGETS.get(normalized_role)
+        or PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS.get(normalized_role)
+        or ""
+    ).strip()
+    if single_target:
+        return [single_target]
+    multi_targets = PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS.get(normalized_role) or ()
+    out: list[str] = []
+    for trader_type in multi_targets:
+        trader = str(trader_type or "").strip()
+        if trader:
+            out.append(trader)
+    return out
+
+
+def _paired_control_target_trader_for_role(role: str) -> str:
+    targets = _paired_control_target_traders_for_role(role)
+    return str(targets[0] if len(targets) == 1 else "").strip()
 
 
 def _utc_now_iso() -> str:
@@ -289,7 +331,7 @@ def _build_reference_classification(
         if isinstance(node, dict)
     )
     has_global_delta = bool(list(retrain_exclude_feature_groups or []) or list(retrain_exclude_features or []))
-    supported_roles = {PAIRED_CONTROL_BASELINE_ROLE, *PAIRED_CONTROL_DELTA_ROLE_TARGETS.keys(), *PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES}
+    supported_roles = _paired_control_supported_roles()
     if run_id and (
         role in supported_roles
     ):
@@ -439,7 +481,8 @@ def _build_effective_paired_control_scope_spec(
     provided_note = str(payload.get("scope_decision_note") or "").strip()
     run_id = str(paired_control_run_id or payload.get("paired_control_run_id") or "").strip()
     role = str(paired_control_role or payload.get("paired_control_role") or "").strip()
-    target_trader = str(PAIRED_CONTROL_DELTA_ROLE_TARGETS.get(role) or "").strip()
+    target_traders = _paired_control_target_traders_for_role(role)
+    target_trader = str(target_traders[0] if len(target_traders) == 1 else "").strip()
     effective_by_trader: dict[str, dict[str, Any]] = {}
     ignored_override_traders: list[str] = []
 
@@ -454,6 +497,7 @@ def _build_effective_paired_control_scope_spec(
             "paired_control_run_id": run_id,
             "paired_control_role": role,
             "target_trader": "",
+            "target_traders": [],
             "effective_scope_ids_by_trader": {
                 str(trader_type): str(
                     (
@@ -471,22 +515,33 @@ def _build_effective_paired_control_scope_spec(
         effective_by_trader = {str(trader_type): _build_shared_scope_node() for trader_type in normalized_traders}
         ignored_override_traders = sorted(raw_by_trader.keys())
     else:
-        if role not in PAIRED_CONTROL_DELTA_ROLE_TARGETS:
-            raise ValueError(f"unsupported_paired_control_role:{role}")
-        if target_trader not in normalized_traders:
-            raise ValueError(f"paired_control_target_not_in_trader_types:{target_trader}")
-        target_node = _normalize_scope_node(raw_by_trader.get(target_trader))
-        if not _scope_node_has_delta(target_node):
-            raise ValueError(f"paired_control_role_requires_target_delta:{target_trader}")
-        for trader_type in normalized_traders:
-            effective_by_trader[str(trader_type)] = _build_shared_scope_node()
-        effective_by_trader[target_trader] = target_node
-        ignored_override_traders = sorted(
-            trader_type for trader_type in raw_by_trader.keys() if str(trader_type) != str(target_trader)
-        )
+        if role in PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS or role in PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS:
+            if not target_traders:
+                raise ValueError(f"paired_control_label_targets_missing:{role}")
+            missing_targets = [trader for trader in target_traders if trader not in normalized_traders]
+            if missing_targets:
+                raise ValueError(f"paired_control_target_not_in_trader_types:{','.join(missing_targets)}")
+            effective_by_trader = {str(trader_type): _build_shared_scope_node() for trader_type in normalized_traders}
+            ignored_override_traders = sorted(
+                trader_type for trader_type in raw_by_trader.keys() if str(trader_type) not in set(target_traders)
+            )
+        else:
+            if role not in PAIRED_CONTROL_DELTA_ROLE_TARGETS:
+                raise ValueError(f"unsupported_paired_control_role:{role}")
+            if target_trader not in normalized_traders:
+                raise ValueError(f"paired_control_target_not_in_trader_types:{target_trader}")
+            target_node = _normalize_scope_node(raw_by_trader.get(target_trader))
+            if not _scope_node_has_delta(target_node):
+                raise ValueError(f"paired_control_role_requires_target_delta:{target_trader}")
+            for trader_type in normalized_traders:
+                effective_by_trader[str(trader_type)] = _build_shared_scope_node()
+            effective_by_trader[target_trader] = target_node
+            ignored_override_traders = sorted(
+                trader_type for trader_type in raw_by_trader.keys() if str(trader_type) != str(target_trader)
+            )
 
     decision_note = provided_note or (
-        f"paired_control:{role}; target={target_trader or 'none'}; "
+        f"paired_control:{role}; target={','.join(target_traders) if target_traders else 'none'}; "
         "non_target_traders_forced_to_shared_scope_for_fair_compare"
     )
     effective_spec = {
@@ -501,6 +556,7 @@ def _build_effective_paired_control_scope_spec(
         "paired_control_run_id": run_id,
         "paired_control_role": role,
         "target_trader": target_trader,
+        "target_traders": list(target_traders),
         "effective_scope_ids_by_trader": {
             str(trader_type): str(
                 (
@@ -513,7 +569,8 @@ def _build_effective_paired_control_scope_spec(
         "ignored_override_traders": ignored_override_traders,
         "warning": (
             "baseline_shared 会忽略所有 by_trader 定制项；"
-            "delta 角色只允许目标 trader 保留差异，其余 trader 会被强制重置为 shared。"
+            "factor delta 角色只允许目标 trader 保留输入范围差异；"
+            "label delta 角色会强制所有 trader 继续使用 shared scope，只保留目标 trader 的标签差异。"
             if ignored_override_traders
             else ""
         ),
@@ -573,7 +630,7 @@ def _prune_paired_control_history(
         run_id, role = _extract_paired_control_identity(payload)
         history_rows.append((path, payload, run_id, role))
 
-    supported_roles = {PAIRED_CONTROL_BASELINE_ROLE, *PAIRED_CONTROL_DELTA_ROLE_TARGETS.keys(), *PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES}
+    supported_roles = _paired_control_supported_roles()
     kept_run_ids: list[str] = []
     kept_run_id_set: set[str] = set()
     kept_reports: list[dict[str, Any]] = [dict(current_report or {})]

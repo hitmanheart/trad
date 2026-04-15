@@ -238,7 +238,7 @@ class TestContractIntegration:
         """Test 111 directory standard compatibility"""
         # 111 directory standard configuration
         config_111 = {
-            "model_type": "SAC",
+            "model_type": "DQN",
             "learning_rate": 1e-3,
             "batch_size": 256,
             "policy_kwargs": {"net_arch": [400, 300]},
@@ -250,7 +250,7 @@ class TestContractIntegration:
         config = EnhancedIndividualConfig.from_dict(config_111)
 
         # Verify 111 standard parameters are correctly parsed
-        assert config.model_type == "SAC"
+        assert config.model_type == "DQN"
         assert config.learning_rate == 1e-3
         assert config.batch_size == 256
         assert config.policy_kwargs["net_arch"] == [400, 300]

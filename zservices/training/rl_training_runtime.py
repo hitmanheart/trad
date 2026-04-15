@@ -128,7 +128,6 @@ _OPTIMIZATION_LANE_LABELS = {
     "baseline": "基线续训",
     "algo_tune": "算法调优",
     "reward_candidate": "奖励候选",
-    "sac_candidate": "SAC候选",
 }
 _FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP = 0.25
 _ALGO_OVERRIDE_ALLOWED_KEYS = (

@@ -6,6 +6,30 @@
 
 # stable 挡位实验（最小正式方案）
 
+## 结论小结
+
+- 我们想做什么（目标）
+  - 只回答 `stable` 席位目标仓位挡位 `5/6/7/8` 哪组更合适，不扩成第二套 RL 主线。
+- 为什么要做（贴近炒股赚钱）
+  - 如果桶位更细后不能带来更好的费后收益、回撤和换手表现，那只是动作更花哨，不代表更会赚钱。
+- 做完如何判断有没有用（验收）
+  - 不只看训练结果，还要看它和 `promotion_evidence`、`profit_path_diagnostics` 的正式赚钱证据能不能对上。
+
+## 与正式主线的关系（必须记住）
+
+- 本文定位
+  - 这是研究 / 对照入口，不是当前正式默认训练方案说明书。
+- 当前边界
+  - 它只回答“stable 桶位实验值不值得继续做”。
+  - 它不替代 `README.md`、`RL_MAINLINE_GUIDE.md`、`fix-jiaqiang-1.md`。
+  - 它不能单独证明“RL 这层就应该继续扩责”，更不能替代上游选股和中游仓位证据的判断。
+- 固定读板顺序
+  - 先看 `runtime_data/stock_selection_quality_last.json`
+  - 再看 `runtime_data/position_sizing_posterior_last.json`
+  - 再看 `runtime_data/profit_path_diagnostics_last.json`
+  - 最后才看桶位实验自己的 `rl_training_batch_last.json` 与 `manifest.json`
+  - 人话：先确认是不是别层已经把利润吃掉了，再判断细桶位有没有真的提供额外价值。
+
 ## 目标
 
 - 只回答一个问题：当前 `stable` 席位的目标仓位挡位，`5 挡 / 6 挡 / 7 挡 / 8 挡` 哪组更合适。
@@ -48,6 +72,7 @@
 - 第二优先：最大回撤不能明显恶化
 - 第三优先：换手不能明显放大
 - 第四优先：训练质量门禁与证据门禁不能变差
+- 第五优先：不能和 `promotion_evidence / profit_path_diagnostics` 的正式结论相冲突
 
 ## 人话解释
 

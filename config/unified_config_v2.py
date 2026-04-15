@@ -119,15 +119,6 @@ class TrainingConfig:
                     "scheduler": "cosine",
                 },
             },
-            "sac": {
-                "rl_params": {
-                    "buffer_size": 1000000,
-                    "tau": 0.005,
-                    "gamma": 0.99,
-                    "target_update_interval": 1,
-                    "gradient_steps": 1,
-                },
-            },
         }
     )
 
@@ -657,15 +648,6 @@ class UnifiedConfigManagerV2:
                             "loss_function": "mse",
                             "weight_decay": 0.0001,
                             "scheduler": "cosine",
-                        },
-                    },
-                    "sac": {
-                        "rl_params": {
-                            "buffer_size": 1000000,
-                            "tau": 0.005,
-                            "gamma": 0.99,
-                            "target_update_interval": 1,
-                            "gradient_steps": 1,
                         },
                     },
                 },

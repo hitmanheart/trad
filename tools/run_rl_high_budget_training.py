@@ -836,6 +836,35 @@ def _build_acceptance_summary(*, trader_reports: dict[str, dict[str, Any]], regi
     }
 
 
+def _build_training_vs_live_metric_summary(
+    *,
+    trader_reports: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    by_trader: dict[str, Any] = {}
+    for trader, node in dict(trader_reports or {}).items():
+        metrics = node.get("metrics") if isinstance(node.get("metrics"), dict) else {}
+        monthly = node.get("monthly_return_summary") if isinstance(node.get("monthly_return_summary"), dict) else {}
+        training_profitability_mean = _coerce_float(metrics.get("profitability_mean"))
+        training_profitability_after_fee = _coerce_float(metrics.get("profitability_after_fee"))
+        live_avg_monthly_return_20d = _coerce_float(monthly.get("avg_monthly_return_20d"))
+        profitable_month_ratio_20d = _coerce_float(monthly.get("profitable_month_ratio_20d"))
+        by_trader[str(trader)] = {
+            "training_profitability_mean": training_profitability_mean,
+            "training_profitability_after_fee": training_profitability_after_fee,
+            "live_avg_monthly_return_20d": live_avg_monthly_return_20d,
+            "live_profitable_month_ratio_20d": profitable_month_ratio_20d,
+            "live_sample_months_20d": int(monthly.get("sample_months_20d") or 0),
+        }
+    return {
+        "training_entrypoint": "tools/run_rl_training_from_schedule.py",
+        "high_budget_shell_reuses_training_entrypoint": True,
+        "best_so_far_selection_basis": "compare_score",
+        "compare_score_profitability_priority": "profitability_after_fee",
+        "note": "高预算只是正式训练外壳；compare_score 优先吃费后收益，正式赚钱再额外对照 monthly offline_eval 窗口。",
+        "by_trader": by_trader,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="标准化执行 RL 高预算长跑训练并输出固定验收报告")
     parser.add_argument("--trader-types", default="stable,trend,opportunistic,explorer")
@@ -1591,6 +1620,9 @@ def main() -> int:
             "passes": list(pass_reports),
             "search_reuse_diagnostics": _build_search_reuse_diagnostics(
                 pass_reports=pass_reports,
+            ),
+            "training_vs_live_metric_summary": _build_training_vs_live_metric_summary(
+                trader_reports=trader_reports,
             ),
             "acceptance_summary": _build_acceptance_summary(
                 trader_reports=trader_reports,

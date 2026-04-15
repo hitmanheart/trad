@@ -17,6 +17,19 @@
     - 同质化摘要（homogeneity summary）
     - 交接模板（handoff md）
   - 若要判断“4 个 trader 是否真的在赚不同来源的钱”，统一回看：`docs/howto/rl_role_contracts_and_style_divergence.md`
+  - 若要判断“RL 指标该不该扩成全项目通用事实”，统一回看：`fix-jiaqiang-1.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`
+
+## 1.1) 与 `fix-jiaqiang-1.md` 的边界
+
+- 本文负责什么
+  - 只负责 RL 训练/评估/回测指标的落盘位置、扩展规则、成本口径。
+- 本文不负责什么
+  - 不把 `stock_selection_quality / score_return_calibration / position_sizing_posterior / Team Gate / profit_path_diagnostics` 再复制一套到 RL manifest。
+- 当前固定原则
+  - 若某个指标真正服务的是“选股质量、仓位可信度、团队调权、赚钱链条归因”，就应该优先落到该层正式 SSOT。
+  - RL 训练侧最多保留 `summary / reference_path / reference_id`（摘要或引用路径，人话：只挂引用，不重算第二遍），不能重造第二套正式结论。
+- 人话
+  - RL 指标该管的是“这轮 RL 训练学得怎么样”；不该越界去重新定义“整个项目为什么赚钱或亏钱”。
 
 ## 2) 当前 RL 训练评估的“落盘位置”（你应该看哪里）
 
@@ -34,6 +47,22 @@
 - 交接模板（防断电/换窗口）
   - `python tools/write_rl_training_handoff.py --auto-mode formal`
   - 稳定指针：`runtime_data/tmp/rl_training_handoff/rl_training_handoff_last.md`
+
+## 2.1) 新职责边界下的固定阅读顺序
+
+- 先看上游
+  - `runtime_data/stock_selection_quality_last.json`
+- 再看中游
+  - `runtime_data/score_return_calibration_last.json`
+  - `runtime_data/position_sizing_posterior_last.json`
+- 再看团队层与赚钱链条
+  - Team Gate 正式证据
+  - `runtime_data/profit_path_diagnostics_last.json`
+- 最后才回到 RL 训练指标
+  - `runtime_data/tmp/rl_training_batch_last.json`
+  - `runtime_data/training_runs/<run_id>/manifest.json`
+- 人话
+  - 先判断是不是别层已经把利润吃掉了，再判断 RL 训练指标要不要继续加字段；这样最不容易把“项目问题”错写成“RL 指标问题”。
 
 ## 3) 指标扩展的“推荐规则”（防脑裂、可演进）
 
@@ -57,6 +86,18 @@
   - 原则：
     - 必须 facts-only（只从本次 eval 已有事实派生）
     - 必须写 `notes/assumptions`（避免被误解为生产口径）
+
+3) **跨层治理指标（禁止硬塞回 RL manifest）**
+   - 特征：本质上属于“选股质量 / 仓位可信度 / 团队调权 / 赚钱归因”。
+   - 正式落点（必须优先）：
+     - 选股质量 → `stock_selection_quality*`
+     - 仓位可信度 → `score_return_calibration / position_sizing_posterior`
+     - 团队调权 → Team Gate 正式产物
+     - 赚钱归因 → `profit_path_diagnostics`
+   - RL 侧允许什么：
+     - 允许引用这些正式事实的摘要或路径
+   - RL 侧不允许什么：
+     - 不允许为了训练方便，在 `training_runs/<run_id>/manifest.json` 再重算一套项目级真相
 
 ### 3.3 P0（2026-03-21 起推荐优先落地）的 4 个“真钱判断优先”指标
 
@@ -123,3 +164,16 @@
   - “仓位建议”的输出位置：建议将来落到 `manifest.metadata.position_sizing_diagnostics`（facts-only）而不是混进 reward
 - 不建议现在就实现的原因
   - Bayes/凯利属于策略层/组合层决策，过早塞进训练 reward 容易造成模型“被硬编码牵着走”，反而学不到稳定赚钱行为。
+
+## 6) 实施时必须同步的影响面（最小清单）
+
+- 若新增的是 RL 训练域指标
+  - 先同步本文件
+  - 再同步 `README.md` 或 `docs/architecture/PROJECT_CONTRACTS.md` 中对应入口
+- 若新增的是跨层正式字段
+  - 先改对应层 SSOT
+  - 再检查 `cloud_review / review_case_pack / review_memory / evaluation_asset_manifest / profit_path_diagnostics` 是否要补读板
+- 最小验收
+  - 训练侧：`python tools/show_rl_training_batch_summary.py --auto-mode formal`
+  - 交接侧：`python tools/write_rl_training_handoff.py --auto-mode formal`
+  - 分层复核：按 `fix-jiaqiang-1.md` 与 `docs/howto/evaluation_entrypoints.md` 的顺序读板

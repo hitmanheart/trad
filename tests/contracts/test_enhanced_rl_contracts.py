@@ -141,7 +141,7 @@ class TestRLModelManagerContracts:
         # 测试基本调用
         configs = [
             EnhancedRLModelConfig(algorithm="PPO", policy="MlpPolicy"),
-            EnhancedRLModelConfig(algorithm="SAC", policy="MlpPolicy"),
+            EnhancedRLModelConfig(algorithm="DQN", policy="MlpPolicy"),
         ]
 
         try:

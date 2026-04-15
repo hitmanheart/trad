@@ -20,13 +20,25 @@
     - 是否能一页看到“最近训练结果 + 正式赚钱证据 + RL归因 + 云端训练后复盘”；
     - 是否没有再长出第二套训练评估中心。
 
+## 0.1）与 `fix-jiaqiang-1.md` 的关系（当前必须记住）
+
+- 本文负责什么
+  - 只负责说明 Web `RL训练总览` 页怎么读、读哪些正式事实、按什么顺序看。
+- 本文不负责什么
+  - 不负责重新定义“项目以后先做哪层”，也不负责把监督学习、Bayes-Kelly、Team Gate 的职责重新并回 RL。
+- 当前固定原则
+  - 这页虽然叫 `RL训练总览`，但并不代表“所有问题先怪 RL”。
+  - 当前正式读法必须沿 `fix-jiaqiang-1.md` 的分层顺序：先看选股、再看仓位可信度、再看 Team Gate 与赚钱链条，最后才回到 RL。
+- 人话
+  - 这页是 RL 的总看板，不是 RL 的免责页，也不是 RL 的总背锅页。
+
 ## 1）页面边界
 
 - 这页回答什么
   - 当前正式冠军是谁；
   - 最近训练有没有在跑、最近一轮训练结果如何；
   - 正式赚钱证据最近对 4 个 trader 是正是负；
-  - RL 当前更像卡在上游选股、执行约束、治理门禁，还是市场环境失配；
+  - RL 当前更像卡在上游选股、Bayes/Kelly 可信度、Team Gate / 仓位治理、执行约束，还是市场环境失配；
   - 最近一次 `training_post_eval`（训练后复盘）云端归因说了什么。
 
 - 这页不回答什么
@@ -49,6 +61,13 @@
 - `RL训练总览`
   - 定位：RL 主看板；
   - 口径：只聚合已有 RL 正式事实，不新增第二套评估逻辑。
+
+- 与研究文档的关系
+  - `docs/howto/rl_bucket_experiment_*.md`
+    - 定位：研究入口；回答“某个动作空间 / 桶位实验值不值得继续观察”
+  - `docs/howto/rl_d2_action_closure_template.md`
+    - 定位：研究收口模板；回答“pair-run 对照怎么统一收口”
+  - 人话：这些文档能帮助做研究，但不能替代本页对正式主线的阅读顺序。
 
 ## 3）固定事实来源（SSOT）
 
@@ -86,10 +105,14 @@
 - 第 3 看：正式赚钱证据
   - 重点看 `offline_eval / promotion_evidence`，因为这层最贴近“到底赚没赚钱”。
 
-- 第 4 看：RL 归因
+- 第 4 看：分层辅助证据
+  - 先补看 `stock_selection_quality / position_sizing_posterior / profit_path_diagnostics`
+  - 人话：先确认问题更像出在票池、可信度/仓位、团队调权与执行，还是 RL 自己的局部动作。
+
+- 第 5 看：RL 归因
   - 它只回答“更像哪里出问题”，不替代正式赚钱结论。
 
-- 第 5 看：云端训练后复盘
+- 第 6 看：云端训练后复盘
   - 它只作为补充解释，不替代本地正式证据。
 
 ## 5）2026-04-12 起新增的正式验收观察点
@@ -129,6 +152,10 @@
     - 当前允许新增：`cloud_review_training_post_eval.generated / status / review_scene`
   - 看正式云端结果
     - `runtime_data/review/cloud_review_scene_last/training_post_eval.json`
+  - 固定阅读顺序
+    - 先看 `stock_selection_quality`
+    - 再看 `position_sizing_posterior / profit_path_diagnostics`
+    - 最后才看 `training_post_eval`
   - 人话：以后手工正式长训跑完，也必须能自动接上训练后复盘，不再少一截云端反馈。
 
 - 观察点 4：无订单根因拆分

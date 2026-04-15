@@ -18,6 +18,7 @@
   - 当前模型版本总表：`docs/architecture/MODEL_VERSION_REGISTRY.md`
   - 模型特征接入纪律：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
   - RL 归因与报告治理方案：`docs/architecture/RL_ATTRIBUTION_AND_REPORT_GOVERNANCE_PLAN.md`
+  - 当前交易能力增强与 RL 减负施工图（重要，实施顺序入口）：`fix-jiaqiang-1.md`
   - ICIR / 选股质量入口：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
   - ICIR 当前实施归档：`docs/architecture/STOCK_SELECTION_QUALITY_ICIR_ARCHIVE.md`
   - 板块资金流候选字段研究入口：`tools/build_sector_moneyflow_feature_research.py`（新增/替换板块资金字段，或板块 raw 补历史/修口径后必须跑一次）
@@ -157,7 +158,10 @@
     - 当前结论：`market12` 不接入 RL；`market4_probe` 与当前输入重叠较高、历史实验未转正，当前冻结，不进入 RL/选股正式主线。
   - 当前 ML/LGBM 输入与版本纪律（重要）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`、`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
   - 当前 LGBM 第二阶段收口归档（重要）：`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
+  - 当前交易能力增强与 RL 减负施工图（重要，告诉你后面先做什么、谁接 RL 的职责）：`fix-jiaqiang-1.md`
   - 当前 RL 角色契约与去同质化设计（重要，4 trader 当前正式定位唯一入口）：`docs/howto/rl_role_contracts_and_style_divergence.md`
+    - 当前长期目标结构（必须记住，不代表今天立刻改生产默认）：监督学习更负责找机会 / 风格适配 / 动作评分；Bayes/Kelly 更负责可信度 / 调仓证据 / 仓位缩放；Team Gate 更负责团队调权；RL 逐步收口到 trader 内局部动态决策。
+    - 人话：以后不要再默认“所有不好解释的事情都让 RL 去学”，而是先看它到底属于上游选股、中游证据治理、团队调权，还是 RL 自己的局部动作。
     - 当前 RL 核心训练加速规范（重要）：`docs/howto/rl_core_training_acceleration_norms.md`
     - `shadow reset` 显式诊断入口（重要）：`docs/howto/rl_self_bootstrap_shadow_reset.md`
     - 项目备份与关键模型打包（重要）：`docs/howto/project_backup_key_models.md`
@@ -791,8 +795,14 @@
   - 不能绕过 `PROJECT_CONTRACTS` 和当前主线文档（`docs/architecture/RL_MAINLINE_GUIDE.md`）另起一套实现。
 - 新人接手前建议先看
   - 当前主线方案与证据路径：`docs/architecture/RL_MAINLINE_GUIDE.md`
+  - 当前增强主线施工顺序：`fix-jiaqiang-1.md`
   - 最小稳定契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - 当前 RL 角色契约与最小去同质化设计（4 trader 当前正式定位唯一入口）：`docs/howto/rl_role_contracts_and_style_divergence.md`
+  - 固定理解顺序（避免把所有问题都怪到 RL）
+    - 先看：`stock_selection_quality / signal_homogeneity`
+    - 再看：`score_return_calibration / position_sizing_posterior / Team Gate`
+    - 再看：`profit_path_diagnostics / review_case_pack / review_memory`
+    - 最后才看：RL 本身的局部动作与训练参数
   - 训练字段/契约/快照相关针对性测试（快速子集口径）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' --no-cov tests/unit/zservices/test_trader_prediction_adapter.py tests/unit/zservices/test_phase0_position_sizing_and_rebalance_scheduler.py"`
   - Team Gate 长窗对照正式入口（不要再找旧脚本）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/submit_team_gate_long_window_compare_request.py --sandbox-root temp/team_gate_apply_18m/18m_run1 --months 18 --end-date 2026-02-13 --update-every-trading-days 5 --warmup-trading-days 60 --full-research-reason '发布前需要一次正式长窗研究' --confirm-full-research"`
     - 人话：这条命令只负责把请求写进 `runtime_data/task_requests/inbox/`；正式 request 的统一消费者仍是常驻 `scheduler`（`DataUpdateScheduler`，人话：真正负责收件并排队执行任务的后台调度器），`scheduler_iofast` 只是推荐的长跑/长测/重 I/O 提交与执行环境。这样既能统一长窗赚钱证据链，也不会把“跑得快的容器”误写成“正式收件人”。
@@ -1302,7 +1312,7 @@
       - `metrics.eval.cost_diagnostics`：真实交易费用对照诊断（人话：根据已成交的买卖，按更接近真实的手续费/印花税去“估算”费用；用于判断“看起来赚钱是否其实被手续费吃掉”）
       - `metadata.reward_decomposition_report.realistic_cost_estimate`：同一份费用对照在 metadata 里的镜像字段（人话：方便做“奖励分解报告”统一出口；不影响训练语义）
       - `metadata.training_mode`：本轮是 `scratch / self_bootstrap_continue / shadow_reset_candidate` 哪一种（人话：先看这轮到底是不是在历史冠军上继续学，还是从零新开一轮）
-      - `metadata.optimization_context / optimization_lane / optimization_pack_id / compare_baseline_run_id`：本轮优化身份证（人话：这轮到底是普通基线续训、算法调优、奖励候选还是后续 SAC 候选；属于哪一组实验；正式拿谁当对照基线）
+      - `metadata.optimization_context / optimization_lane / optimization_pack_id / compare_baseline_run_id`：本轮优化身份证（人话：这轮到底是普通基线续训、算法调优还是奖励候选；属于哪一组实验；正式拿谁当对照基线）
       - `metadata.selection_reuse_run_id / selection_reuse_required / selection_reuse_summary_line`：同池对照身份证（人话：这轮是不是强制复用某个 control run 的选股池；用于避免把“股票池变了”误读成“RL 更会赚钱了”）
       - 当前正式推荐口径：若没有 `promotion_evidence / offline_eval` 的正式晋升证据，任何 `algo_tune / reward_candidate` 都不得替换默认 `baseline`。人话：实验可以保留，但没正式赚钱证据前，不能偷偷改成默认训练方案。
       - `metadata.optimization_summary_line`：优化读板短句（人话：不翻代码也能看懂“这轮改了什么、跟谁比”）

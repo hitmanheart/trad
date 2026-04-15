@@ -57,6 +57,7 @@
   - `docs/architecture/PROJECT_CONTRACTS.md`：最小稳定契约
   - `docs/architecture/RL_MAINLINE_GUIDE.md`：当前 RL 单一正式主线
   - 其他 RL 文档：只保留为 howto、归档、backlog
+  - `fix-jiaqiang-1.md`：当前增强主线施工图，负责写清“后续谁逐步接 RL 的哪些职责”，但不改写本文档对“当前正式默认口径”的说明
 
 - 迁移动线
   - 先提炼 `fix-rl-3` 的“持续进化地基”
@@ -77,8 +78,15 @@
   - 不新增第二交易大脑
   - 不把桶位动作重新拉回正式默认主路
   - 不把 reward 当成外部交易规则注入器
-  - 不在没有正式证据时把 `algo_tune / reward_candidate / sac_candidate` 升成默认主线
+  - 不在没有正式证据时把 `algo_tune / reward_candidate` 升成默认主线
   - 不允许在“已正式切到 RL 主脑”之后，因为模型错误或签名不兼容，再偷偷回退到规则 `generate_signals(...)`
+  - 不允许把“后续给 RL 减负”的长期方向，误解成“现在就把 RL 从正式默认主脑降回候选能力”
+
+- 与 `fix-jiaqiang-1` 的关系（当前必须记住）
+  - 本文档负责回答“今天正式 RL 主线是什么”
+  - `fix-jiaqiang-1.md` 负责回答“后续要怎么逐步把上游选股、中游可信度、团队调权从 RL 身上迁走”
+  - `docs/architecture/PROJECT_CONTRACTS.md` 负责写死“哪些结果项目直接用、哪些只给 RL 只读参考、哪些禁止回灌”
+  - 人话：先承认“今天正式默认还是 RL 主脑”，再按长期方案逐步减负，不能把两件事混成一句话
 
 ## 5）当前正式契约（最小必记版）
 
@@ -97,7 +105,6 @@
     - `baseline`
     - `algo_tune`
     - `reward_candidate`
-    - `sac_candidate`
   - 作用：明确这轮到底改了什么，防止把不同实验混成一团
 
 - 正式赚钱验收字段

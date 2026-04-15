@@ -19,6 +19,19 @@
     - 开跑前固定留下 `index_daily` 与 `market_env_daily_facts` 前检结果
     - 固定报告能解释“为什么这轮值得跑 / 为什么要阻断”
     - GPU 没有明确提速证据前，不进入正式主线默认口径
+  - 若训练快了，但 `stock_selection_quality / position_sizing_posterior / Team Gate / profit_path_diagnostics` 没有变好，不能把“跑得更快”误判成“更会赚钱”
+
+## 1.1）与 `fix-jiaqiang-1.md` 的边界
+
+- 本文负责什么
+  - 只负责 RL 训练外壳的工程加速规范，例如快盘、预热、缓存、报告节流。
+- 本文不负责什么
+  - 不负责回答“项目先改哪层最值得赚钱”，也不负责把上游选股、中游仓位、团队调权的问题重新解释成 RL 训练速度问题。
+- 当前固定原则
+  - 训练加速只能解决“同样训练语义下，少白跑、少慢 I/O、少无效等待”。
+  - 训练加速不能替代职责边界收口，不能因为 RL 训练更快了，就默认优先继续往 RL 身上加职责。
+- 人话
+  - 跑得更快只是省时间，不等于赚得更多；真正能不能多赚钱，还是要回到分层证据去看。
 
 ## 2）推荐方案（最省心）
 
@@ -54,6 +67,21 @@
 - 推荐命令口径
   - 常规长跑 / 高预算 / 语义重建，都优先使用：
     - `docker compose exec -T scheduler_iofast sh -lc "cd /app && <正式命令>"`
+
+## 2.3）`fix-jiaqiang-1` 实施期固定读板顺序
+
+- 第 1 看
+  - `runtime_data/stock_selection_quality_last.json`
+- 第 2 看
+  - `runtime_data/position_sizing_posterior_last.json`
+- 第 3 看
+  - Team Gate 正式证据与 `runtime_data/profit_path_diagnostics_last.json`
+- 第 4 看
+  - `runtime_data/tmp/rl_training_batch_last.json`
+  - `runtime_data/training_runs/<run_id>/manifest.json`
+  - `runtime_data/review/cloud_review_scene_last/training_post_eval.json`
+- 人话
+  - 训练加速后，先看是不是别层仍在吃利润；如果别层没改善，就不要因为夜跑更快了，就误以为 RL 主线已经更值继续加码。
 
 ## 2.1）Phase 1 测速基线（正式验收口径）
 
@@ -106,6 +134,9 @@
     - `TradingEnv.step()` 行为单测不变
     - Docker 下关键测试通过
     - micro-benchmark（微基准，人话：只测热点小片段的耗时）有稳定下降
+  - 还要补看：
+    - `training_post_eval` 是否仍能按新分层顺序读出问题
+    - `show_rl_training_batch_summary` 的结论是否没有因为工程加速而改变业务语义
 
 ## 3）备选方案（更强但更复杂）
 
@@ -148,9 +179,24 @@
   - 不改 observation（输入特征，决定模型看到什么市场信息）
   - 不改 champion / incumbent 晋升逻辑（当前最佳模型如何接班）
   - 不把 `runtime_data / logs` 全局迁到新目录；这轮只处理可再生 prepared cache，避免扩大影响面
+  - 不把 `stock_selection_quality / position_sizing_posterior / Team Gate / profit_path_diagnostics` 重新算进训练加速模块
 
 - 停止条件
   - 只要前检已固定、报告可读、Docker 回归通过，这轮就停止，不继续扩成 GPU 专项或大重构。
+
+## 5.1）实施时必须同步的最小影响面
+
+- 如果只改工程加速参数
+  - 重点验 `run_rl_high_budget_training / run_rl_training_from_schedule / rl_training_runtime`
+- 如果改了报告、前检、交接输出字段
+  - 还要同步检查：
+    - `docs/howto/rl_high_budget_training.md`
+    - `docs/howto/rl_training_workspace.md`
+    - `cloud_review training_post_eval`
+    - `evaluation_entrypoints`
+- 推荐最小 Docker 验证
+  - `docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_run_rl_high_budget_training.py tests/unit/test_run_rl_training_from_schedule.py"`
+  - 人话：训练加速类改动最怕“速度上去了，正式主线口径却变了”，所以至少要把正式入口测试护住。
 
 ## 6）当前向量环境实测结论（`2026-04-03`）
 

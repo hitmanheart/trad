@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 # 检查stable_baselines3依赖
 SB3BaseAlgorithm: type[Any]
 try:
-    from stable_baselines3 import A2C, DQN, PPO, SAC, TD3
+    from stable_baselines3 import A2C, DQN, PPO, TD3
     from stable_baselines3.common.base_class import BaseAlgorithm as SB3BaseAlgorithm
 
     HAS_SB3_SUPPORT = True
@@ -33,7 +33,6 @@ try:
     ALGORITHM_MAP: dict[RLAlgorithmType, type[Any]] = {
         RLAlgorithmType.PPO: PPO,
         RLAlgorithmType.A2C: A2C,
-        RLAlgorithmType.SAC: SAC,
         RLAlgorithmType.TD3: TD3,
         RLAlgorithmType.DQN: DQN,
     }

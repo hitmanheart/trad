@@ -358,7 +358,7 @@ class EnhancedIndividualConfig:
     hyperparams: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self):
-        valid_models = ["PPO", "A2C", "DQN", "SAC", "TD3", "DDPG"]
+        valid_models = ["PPO", "A2C", "DQN", "TD3", "DDPG"]
         if self.model_type.upper() not in valid_models:
             raise ValueError(f"不支持的模型类型: {self.model_type}，支持的类型: {valid_models}")
         self.model_type = self.model_type.upper()

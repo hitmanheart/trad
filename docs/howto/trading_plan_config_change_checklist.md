@@ -29,6 +29,8 @@
   - 人话：这个值是不是已经在别的 SSOT 里有正式配置，不该再复制一份？
 - **问题 4：它是不是其实属于别的模块**
   - 人话：它是不是更应该放到 `position_sizing / exit_policy / rebalance_scheduler / trade_executability`？
+- **问题 4.1：它会不会把已拆出去的 RL 职责又塞回来**
+  - 人话：它是不是其实更属于 `stock_selection_quality / Bayes-Kelly / Team Gate / RL 职责收口`，不该顺手进 `TradingPlanGenerationConfig`？
 - **问题 5：放出来会不会让对照更乱**
   - 人话：如果把它开放成配置或 UI 开关，会不会让回测/对照结论更难解释？
 
@@ -49,6 +51,9 @@
 
 ## 4）最小执行顺序（强建议）
 
+- **第 0 步：先看职责边界**
+  - 先看：`fix-jiaqiang-1.md`
+  - 再看：`docs/architecture/PROJECT_CONTRACTS.md`
 - **第 1 步：先改文档**
   - 先更新：`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
   - 如果是正式契约，再同步：`docs/architecture/PROJECT_CONTRACTS.md`
@@ -85,6 +90,9 @@
 
 ## 7）推荐用法（最省心）
 
+- **先看职责边界**
+  - `fix-jiaqiang-1.md`
+  - 人话：先确认这是不是交易计划层该管的事，再决定要不要加参数
 - **加字段前先看**
   - `docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
 - **赶时间先看 1 屏版**

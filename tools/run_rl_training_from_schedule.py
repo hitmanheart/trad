@@ -65,23 +65,27 @@ from zservices.training.rl_training_runtime_schedule import (
 
 
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
-_OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate", "sac_candidate"}
+_OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate"}
 _ROLE_CONTRACT_FIELDS: dict[str, dict[str, str]] = {
     "stable": {
         "role_contract_version": "stable_incumbent_v1",
         "role_identity": "基于历史冠军续训的稳健主线 trader",
+        "role_source": "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS",
     },
     "trend": {
         "role_contract_version": "trend_continuation_v1",
         "role_identity": "追求趋势延续与持续盈利提升的主赚钱 trader",
+        "role_source": "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS",
     },
     "opportunistic": {
         "role_contract_version": "controlled_offensive_v2",
         "role_identity": "优先高赔率弹性前排候选，顺风敢拿、逆风更快收手的受控进攻型 trader",
+        "role_source": "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS",
     },
     "explorer": {
-        "role_contract_version": "explorer_discovery_v1",
-        "role_identity": "负责探索新机会边界、避免简单复制 trend 的探索型 trader",
+        "role_contract_version": "explorer_repair_v1",
+        "role_identity": "修复探索型 trader：优先寻找结构修复、错杀修复与反转确认，不复制 trend，也不回到宽池乱探索",
+        "role_source": "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS",
     },
 }
 
@@ -148,6 +152,100 @@ def _role_contract_fields_for_trader(trader_type: str) -> dict[str, str]:
     return {
         "role_contract_version": "unknown_role_contract_v1",
         "role_identity": f"{tt or 'unknown'} trader role contract not explicitly registered",
+        "role_source": "tools.run_rl_training_from_schedule::_ROLE_CONTRACT_FIELDS",
+    }
+
+
+def _normalize_compare_score_weights(weights: Any) -> dict[str, float]:
+    out: dict[str, float] = {}
+    if not isinstance(weights, dict):
+        return out
+    for key in sorted(weights.keys(), key=lambda x: str(x)):
+        val = _safe_float(weights.get(key))
+        if val is None:
+            continue
+        out[str(key)] = float(round(float(val), 8))
+    return out
+
+
+def _build_compare_score_weight_audit(
+    *,
+    sched: dict[str, Any],
+    traders: list[str],
+) -> dict[str, Any]:
+    by_trader: dict[str, Any] = {}
+    groups: dict[str, dict[str, Any]] = {}
+    for tt in [str(x).strip() for x in (traders or []) if str(x).strip()]:
+        cfg = sched.get(str(tt)) if isinstance(sched.get(str(tt)), dict) else {}
+        weights = _normalize_compare_score_weights((cfg or {}).get("compare_score_weights"))
+        if not weights:
+            continue
+        signature = json.dumps(weights, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        by_trader[str(tt)] = {
+            "weights": dict(weights),
+            "signature": signature,
+        }
+        bucket = groups.setdefault(
+            signature,
+            {
+                "weights": dict(weights),
+                "traders": [],
+            },
+        )
+        bucket["traders"].append(str(tt))
+
+    identical_groups: list[dict[str, Any]] = []
+    for signature, node in groups.items():
+        traders_in_group = sorted([str(x) for x in (node.get("traders") or []) if str(x).strip()])
+        if len(traders_in_group) <= 1:
+            continue
+        identical_groups.append(
+            {
+                "signature": str(signature),
+                "weights": dict(node.get("weights") or {}),
+                "traders": traders_in_group,
+            }
+        )
+
+    return {
+        "by_trader": by_trader,
+        "distinct_signature_count": int(len(groups)),
+        "configured_trader_count": int(len(by_trader)),
+        "all_distinct": bool(by_trader) and len(groups) == len(by_trader),
+        "identical_groups": identical_groups,
+        "status": "all_distinct" if by_trader and len(groups) == len(by_trader) else "shared_weights_detected",
+    }
+
+
+def _build_research_divergence_gate(
+    *,
+    divergence_alert_level: str,
+    divergence_alert_reasons: list[str],
+) -> dict[str, Any]:
+    alert_level = str(divergence_alert_level or "ok").strip() or "ok"
+    reasons = [str(x).strip() for x in (divergence_alert_reasons or []) if str(x).strip()]
+    if alert_level == "critical":
+        return {
+            "status": "restricted_independent_alpha_claim",
+            "can_claim_independent_alpha_leg": False,
+            "blocking_scope": "research_only",
+            "summary_line": "行为重叠过高：本轮不得宣称新增独立赚钱腿",
+            "reasons": reasons,
+        }
+    if alert_level == "warning":
+        return {
+            "status": "review_required",
+            "can_claim_independent_alpha_leg": False,
+            "blocking_scope": "research_only",
+            "summary_line": "行为分化不足：本轮需人工复核后才能宣称新增独立赚钱腿",
+            "reasons": reasons,
+        }
+    return {
+        "status": "pass",
+        "can_claim_independent_alpha_leg": True,
+        "blocking_scope": "research_only",
+        "summary_line": "行为分化达标：本轮允许继续按独立赚钱腿研究",
+        "reasons": reasons,
     }
 
 
@@ -670,8 +768,14 @@ def _build_style_divergence_report(
     mode: str,
     as_of_date: str,
     results_by_trader_type: dict[str, Any],
+    compare_score_weight_audit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     by_tt: dict[str, dict[str, Any]] = {}
+    compare_by_trader = (
+        compare_score_weight_audit.get("by_trader")
+        if isinstance(compare_score_weight_audit, dict) and isinstance(compare_score_weight_audit.get("by_trader"), dict)
+        else {}
+    )
     for tt, node in (results_by_trader_type or {}).items():
         if not isinstance(node, dict) or node.get("status") != "done":
             continue
@@ -679,6 +783,10 @@ def _build_style_divergence_report(
         role_fields = _role_contract_fields_for_trader(str(tt))
         metrics = _extract_style_divergence_metrics_from_result(result if isinstance(result, dict) else {})
         metrics.update(role_fields)
+        compare_meta = compare_by_trader.get(str(tt)) if isinstance(compare_by_trader.get(str(tt)), dict) else {}
+        if compare_meta:
+            metrics["compare_score_weights"] = dict(compare_meta.get("weights") or {})
+            metrics["compare_score_weight_signature"] = str(compare_meta.get("signature") or "")
         by_tt[str(tt)] = metrics
 
     pairs: list[dict[str, Any]] = []
@@ -856,8 +964,21 @@ def _build_style_divergence_report(
         elif warning_reasons:
             alert_level = "warning"
             alert_reasons = warning_reasons
+        research_gate = _build_research_divergence_gate(
+            divergence_alert_level=alert_level,
+            divergence_alert_reasons=alert_reasons,
+        )
         report["summary"]["divergence_alert_level"] = alert_level
         report["summary"]["divergence_alert_reasons"] = alert_reasons
+        report["summary"]["research_gate_status"] = str(research_gate.get("status") or "")
+        report["summary"]["can_claim_independent_alpha_leg"] = bool(
+            research_gate.get("can_claim_independent_alpha_leg")
+        )
+        report["summary"]["research_gate_summary_line"] = str(research_gate.get("summary_line") or "")
+        if isinstance(compare_score_weight_audit, dict) and compare_score_weight_audit:
+            report["summary"]["compare_score_weight_audit"] = dict(compare_score_weight_audit)
+            report["compare_score_weight_audit"] = dict(compare_score_weight_audit)
+        report["research_divergence_gate"] = dict(research_gate)
     except Exception:
         pass
     try:
@@ -879,6 +1000,7 @@ def _apply_style_divergence_manifest_metadata(
     homo_path: Path,
     own_metrics: dict[str, Any],
     pairs: list[dict[str, Any]],
+    research_gate: dict[str, Any] | None = None,
 ) -> bool:
     if not manifest_path.exists():
         return False
@@ -904,6 +1026,7 @@ def _apply_style_divergence_manifest_metadata(
         "homogeneity_report_path": str(homo_path.as_posix()),
         "own_metrics": dict(own_metrics or {}),
         "pairwise_vs": pairwise_vs,
+        "research_gate": dict(research_gate or {}),
         **role_fields,
     }
     meta0["style_divergence_report"] = {
@@ -914,8 +1037,10 @@ def _apply_style_divergence_manifest_metadata(
         "report_path": str(homo_path.as_posix()),
         "own_metrics": dict(own_metrics or {}),
         "pairwise_vs": pairwise_vs,
+        "research_gate": dict(research_gate or {}),
         **role_fields,
     }
+    meta0["research_divergence_gate"] = dict(research_gate or {})
     manifest_path.write_text(
         json.dumps(mobj, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -2156,15 +2281,25 @@ def main() -> int:
 
                 # ── Cross-trader style divergence report (facts-only) ─────────────────
                 try:
+                    compare_score_weight_audit = _build_compare_score_weight_audit(
+                        sched=sched if isinstance(sched, dict) else {},
+                        traders=traders,
+                    )
                     homo_report = _build_style_divergence_report(
                         batch_id=str(bid),
                         mode=str(mode),
                         as_of_date=str(as_of_date),
                         results_by_trader_type=results.get("results_by_trader_type") if isinstance(results, dict) else {},
+                        compare_score_weight_audit=compare_score_weight_audit,
                     )
                     by_tt = homo_report.get("by_trader") if isinstance(homo_report.get("by_trader"), dict) else {}
                     tts = [str(x) for x in (homo_report.get("traders") or []) if str(x).strip()]
                     pairs = homo_report.get("pairwise") if isinstance(homo_report.get("pairwise"), list) else []
+                    research_gate = (
+                        homo_report.get("research_divergence_gate")
+                        if isinstance(homo_report.get("research_divergence_gate"), dict)
+                        else {}
+                    )
 
                     homo_dir = Path("runtime_data/tmp/rl_training_homogeneity")
                     homo_dir.mkdir(parents=True, exist_ok=True)
@@ -2197,6 +2332,7 @@ def main() -> int:
                             homo_path=homo_path,
                             own_metrics=dict(by_tt.get(tt) or {}),
                             pairs=pairs,
+                            research_gate=dict(research_gate or {}),
                         )
 
                     results["homogeneity_report_path"] = str(homo_path.as_posix())

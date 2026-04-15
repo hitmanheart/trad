@@ -8,6 +8,10 @@
   - `docs/howto/rl_role_contracts_and_style_divergence.md`
   - 任何 README 摘要、训练报告、handoff、UI 读板都只能引用本文件，不得再各写一套 trader 身份说明。
   - 补充边界：4 个 trader 类里若仍存在 `generate_signals(...)` 兼容壳，其规则参数只允许使用类内固定 preset，不再接受外部运行时调参；这些 preset 只服务历史兼容、局部诊断、最小回放闭环，不代表正式赚钱主链。
+  - 与 `fix-jiaqiang-1.md` 的关系：
+    - 本文档负责“当前 RL 四个 trader 各自该怎么分工”
+    - `fix-jiaqiang-1.md` 负责“后续哪些职责逐步从 RL 身上迁走，由监督学习 / Bayes-Kelly / Team Gate 接手”
+    - 人话：本文档是“今天 RL 自己内部怎么分工”，不是“全项目以后所有职责都还归 RL”
 
 ## 1）我们想做什么 / 为什么 / 怎么验收
 
@@ -238,14 +242,22 @@
   - 训练 run facts-only：
     - `metadata.role_contract_version`
     - `metadata.role_identity`
+    - `metadata.role_source`
+    - `metadata.research_divergence_gate`
   - 批次同质化 facts-only：
     - `summary.divergence_alert_level`
     - `summary.divergence_alert_reasons`
+    - `summary.research_gate_status`
+    - `summary.can_claim_independent_alpha_leg`
+    - `summary.compare_score_weight_audit`
 
 - 字段人话解释
   - `role_contract_version`：这轮训练到底按哪一版角色定义在练
   - `role_identity`：这个 trader 当前被要求赚哪类钱
+  - `role_source`：这份角色定义到底引用自哪里，防止有人又各写一套
   - `divergence_alert_level`：这一批 4 个 trader 到底是分工清楚，还是又越来越像
+  - `research_divergence_gate`：这轮能不能宣称“新增了独立赚钱腿”；`restricted_independent_alpha_claim` 的人话就是“这批 trader 太像，不能拿来宣称已经多出一条新赚钱路”
+  - `compare_score_weight_audit`：4 个 trader 当前晋升权重是否真的不同，只做审计留痕，不直接改训练结果
 
 - 调用方 / 被调用方对齐
   - 候选池与训练运行时只负责落盘事实，不在本阶段直接改生产交易语义
@@ -255,6 +267,8 @@
 
 - 优先要更新的文件
   - `README.md`
+  - `fix-jiaqiang-1.md`
+  - `docs/architecture/PROJECT_CONTRACTS.md`
   - `docs/howto/rl_high_budget_training.md`
   - `docs/howto/rl_metrics_extension_and_cost_alignment.md`
   - 后续代码阶段再看：
@@ -271,6 +285,7 @@
   - 不新开第二套训练入口
   - 不恢复 `same_pool / new_pool` 为正式常规双跑
   - 不让 `stable` 重新静默混进 `shadow reset`
+  - 不把 `style_fit / held_action_score / trader posterior / Team Gate` 这些后续可能接手 RL 职责的模块，误写成“仍由 RL 单独负责”
 
 ## 11）Step 7：验证与提交
 
@@ -365,7 +380,7 @@
 
 - 单 run manifest metadata
   - `metadata.role_contract_version`
-    - 当前训练 manifest 口径：`stable_incumbent_v1`、`trend_continuation_v1`、`controlled_offensive_v2`、`explorer_discovery_v1`
+    - 当前训练 manifest 口径：`stable_incumbent_v1`、`trend_continuation_v1`、`controlled_offensive_v2`、`explorer_repair_v1`
     - 人话：这轮训练到底按哪种角色定义在练
   - `metadata.role_identity`
     - 推荐内容：角色人话解释短句

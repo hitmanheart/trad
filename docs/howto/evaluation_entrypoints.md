@@ -214,8 +214,10 @@
     - 先看：`promotion_decision.reason`
     - 再看：`runtime_data/promotion_evidence_last.json`
   - **这个 trader 为什么会学成这样？**
-    - 先看：`runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
-    - 再看：`action_diagnostics / risk_response_diagnostics / turnover_cost_ratio`
+    - 先看：`runtime_data/stock_selection_quality_last.json`
+    - 再看：`runtime_data/position_sizing_posterior_last.json`
+    - 再看：`runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
+    - 最后才看：`action_diagnostics / risk_response_diagnostics / turnover_cost_ratio`
   - **4 个 trader 有没有跑成一个样？**
     - 先看：`runtime_data/tmp/rl_training_homogeneity_last.json`
     - 再看：`docs/howto/rl_role_contracts_and_style_divergence.md`
@@ -398,6 +400,14 @@
   - 云端只读归因：
     - 只能基于本地正式事实与认知资产做只读总结
     - 不能反向改写正式结论
+  - `fix-jiaqiang-1` 实施期新增纪律：
+    - 若问题同时涉及 `stock_selection_quality / posterior / Team Gate / RL`，默认先按“上游选股 -> 中游可信度与仓位 -> 团队调权 -> RL 局部动作”顺序看
+    - 人话：先分层找根因，再看 RL，不要一上来就把所有问题都归到 RL
+    - 若需要确认“字段名应该叫什么、谁来读、能不能回给 RL”，优先回看：
+      - `fix-jiaqiang-1.md` 的 `6.7.2 最小字段命名与消费者对齐清单`
+      - `docs/architecture/PROJECT_CONTRACTS.md` 的 `RL 职责收口后的跨模块交互契约`
+    - 若需要确认“这条链改完后先跑什么验收”，优先回看：
+      - `fix-jiaqiang-1.md` 的 `6.7.3 配套影响面的最小测试与 smoke 清单`
 
 - 当前不是无意义重复的部分（应保留）
   - `offline_eval` vs `promotion_evidence`
@@ -409,6 +419,9 @@
   - `rl_training_homogeneity` / `learning_fields_shadow_report`
     - 不是正式业务评估
     - 而是训练解释资产，帮助开发调参和风格分化分析
+  - `stock_selection_quality / position_sizing_posterior / profit_path_diagnostics`
+    - 不是替 RL 找借口
+    - 而是帮助判断“问题到底在上游票池、中游证据治理、团队调权，还是 RL 局部动作”
 
 - 当前值得后续收口的部分（高价值，但不要乱并）
   - 训练解释资产目前偏散：

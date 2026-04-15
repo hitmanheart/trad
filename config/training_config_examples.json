@@ -72,42 +72,6 @@
         }
       }
     },
-
-    "sac_training": {
-      "description": "SAC算法训练配置",
-      "training": {
-        "algorithm": "sac",
-        "epochs": 150,
-        "batch_size": 128,
-        "learning_rate": 0.0003,
-        "evaluation_episodes": 200,
-        "validation_split": 0.25,
-        "algorithm_specific": {
-          "sac": {
-            "rl_params": {
-              "buffer_size": 1000000,
-              "tau": 0.005,
-              "gamma": 0.99,
-              "target_update_interval": 1,
-              "gradient_steps": 1
-            }
-          }
-        },
-        "parameter_conversion": {
-          "enabled": true,
-          "validation": true,
-          "auto_mapping": true,
-          "strict_mode": false
-        },
-        "environment": {
-          "parallel_envs": 4,
-          "seed": 456,
-          "deterministic": false,
-          "device": "auto"
-        }
-      }
-    },
-
     "parameter_conversion_example": {
       "description": "参数转换功能示例 - 展示如何使用别名和映射",
       "training": {
@@ -152,7 +116,7 @@
     },
 
     "multi_algorithm_config": {
-      "description": "多算法配置示例 - 包含所有算法的参数",
+      "description": "多算法配置示例 - 包含当前保留算法的参数",
       "training": {
         "algorithm": "ppo",
         "epochs": 100,
@@ -178,15 +142,6 @@
               "loss_function": "mse",
               "weight_decay": 0.0001,
               "scheduler": "cosine"
-            }
-          },
-          "sac": {
-            "rl_params": {
-              "buffer_size": 1000000,
-              "tau": 0.005,
-              "gamma": 0.99,
-              "target_update_interval": 1,
-              "gradient_steps": 1
             }
           }
         },

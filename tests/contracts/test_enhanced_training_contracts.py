@@ -321,20 +321,6 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         assert "gae_lambda" in ppo_config.rl_params
         assert "clip_range" in ppo_config.rl_params
 
-        # 测试 SAC 算法的默认参数
-        sac_config = TrainingConfig(
-            algorithm=TrainingAlgorithm.SAC,
-            training_mode=TrainingMode.REINFORCEMENT_LEARNING,
-            epochs=10,
-        )
-
-        # 验证 SAC 特定参数被自动设置
-        assert sac_config.rl_params is not None
-        assert isinstance(sac_config.rl_params, dict)
-        assert "buffer_size" in sac_config.rl_params
-        assert "tau" in sac_config.rl_params
-        assert "train_freq" in sac_config.rl_params
-
     def test_supervised_learning_parameter_defaults(self):
         """测试监督学习参数的默认值"""
         # 测试监督学习模式的默认参数

@@ -673,6 +673,168 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 只能读取 `review_memory / strategy_quality`
     - 禁止 `trading_plan_brief` 服务自行从 plan/eval 重新推导第二套经验结论
 
+- RL 职责收口后的跨模块交互契约（2026-04-15，强约束）
+  - 我们想做什么
+    - 在不破坏当前正式 `RL incumbent basket serving` 默认口径的前提下，把“后续谁接 RL 的哪些职责、哪些结果项目直接使用、哪些结果只给 RL 当上下文参考”写成正式契约。
+  - 为什么要做
+    - 对炒股赚钱来说，如果这一步不先写清，最容易出现两类坏结果：
+      - 一类是同一件事被监督学习、Bayes/Kelly、Team Gate、RL 重复裁决，导致换仓多、解释多、收益却不一定更高；
+      - 另一类是云端复盘、长期记忆、赚钱诊断还按旧 RL 世界观看问题，最后把真正的赚钱根因记错。
+  - 做完如何判断有没有用
+    - 新人或新 AI 只看 `README.md + 本文件 + RL_MAINLINE_GUIDE.md + fix-jiaqiang-1.md`，就知道后续该先查哪层、哪些字段能回给 RL、哪些绝不能回灌。
+
+  - 目标结构（当前先写契约，不代表今天立刻切生产默认）
+    - 监督学习：更负责 `找机会 / style_fit / held_action_score / trader 风格适配`
+    - Bayes/Kelly：更负责 `trader posterior / regime posterior / capital_scale_hint / 调仓可信度`
+    - Team Gate：更负责 `team weight / 团队调权 / 市场状态下更该信谁`
+    - RL：逐步收口到 `trader_intended_target_position / urgency / trader 内局部动作`
+    - OrderBuilder / PromotionEvidence：继续负责 `seat_budget / reentry / profitability_gate / 真钱门禁`
+    - 认知层：继续负责 `cloud_review / review_case_pack / review_memory / strategy_quality / profit_path_diagnostics` 的只读解释
+
+  - 三类输出使用规则（字段语义一旦发布不得改写）
+    - 第一类：项目直接使用，当前不回灌 RL
+      - `team_weight`
+      - `capital_scale_hint`
+      - `seat_budget / reentry` 的最终执行门禁
+      - `promotion_evidence` / `profitability_gate` 最终结论
+      - 人话：这些是项目最后拍板的地方，不应再让 RL 学回去。
+    - 第二类：项目先用，允许作为 RL 的只读参考输入
+      - `style_fit`
+      - `held_action_score`
+      - 稳定版 `trader_posterior`
+      - 稳定版 `regime_posterior`
+      - 已验证有效的 `crowding / scarcity` 诊断字段
+      - 人话：这些更像上下文提示，可以帮助 RL 在更清楚的语境里做局部动作。
+    - 第三类：当前阶段禁止回灌 RL
+      - `promotion_evidence` 最终建议
+      - `profitability_gate` 最终通过 / 失败结论
+      - 最终 replacement / execution enforce 结果
+      - 人话：这些属于后验裁决结果，喂回 RL 很容易变成“学系统怎么判我”，而不是“学更好的交易动作”。
+
+  - 云端 AI 复盘链（`cloud_review`）强约束
+    - `training_post_eval` 场景必须固定按以下顺序判断：
+      - 先看 `stock_selection_quality / stock_selection_quality_weekly_rollup / stock_selection_quality_regime_slice`
+      - 再看 `signal_homogeneity / rl_training_homogeneity`
+      - 再看 `score_return_calibration / position_sizing_posterior`
+      - 再看 `Team Gate / promotion_evidence / profit_path_diagnostics`
+      - 最后才看 RL 局部动作与训练参数
+    - 不得把 `training_post_eval` 重新退化成“只看 RL 训练报告”
+    - 发给云端的综合信息必须继续优先复用：
+      - `review_case_pack`
+      - `review_memory`
+      - `strategy_quality`
+      - `stock_selection_quality*`
+      - `promotion_evidence`
+      - `profit_path_diagnostics`
+    - 人话：云端 AI 要看的是“这条赚钱链为什么赚钱/不赚钱”，不是只看“RL 这轮练得漂不漂亮”。
+
+  - 案卷 / 长期记忆 / 简报链强约束
+    - `review_case_pack` 后续若为职责收口补字段，只允许在既有案卷链内新增稳定字段，不得另起第二案卷：
+      - `governance_summary.responsibility_split_summary`
+      - `governance_summary.cloud_review_focus_order`
+      - `governance_summary.analysis_appendix_references[*].owner_layer`
+      - `governance_summary.analysis_appendix_references[*].owner_module`
+      - `governance_summary.analysis_appendix_references[*].rl_feedback_policy`
+    - `review_memory.pattern_memory[*]` 后续允许新增：
+      - `responsibility_layer`
+      - `owner_module`
+      - `evidence_mode`
+    - `strategy_quality.top_issue_codes[*]` 后续允许新增：
+      - `responsibility_layer`
+      - `owner_module`
+      - `evidence_mode`
+    - `trading_plan_brief.active_experience_warnings[*]` 继续只做提醒，不得直接给出第二裁决。
+    - 人话：以后“日积月累”不只记住“哪里老出错”，还要记住“是哪一层老出错”。
+
+  - 统一读板 / 新窗口 AI 入口强约束
+    - `evaluation_asset_manifest / context_hub_manifest / cognitive_asset_manifest` 在训练后问题卡里，必须允许从“先看 RL”收口到“先分层、后归因”的阅读顺序。
+    - `profit_path_diagnostics` 当前正式仍保持原 5 类问题不变；若后续扩展，只允许在只读层新增以下稳定观察维度，不得重造第二套赚钱评估：
+      - `upstream_selection_loss`
+      - `posterior_sizing_loss`
+      - `team_gate_loss`
+      - `execution_constraint_loss`
+    - 人话：赚钱诊断以后要能看出“利润到底死在票池、可信度、团队调权，还是执行约束”。
+
+  - 最小字段与消费者清单（当前实施前先按这个补）
+    - `cloud_review` 链
+      - 推荐新增字段：
+        - `review_request.rootcause_order`
+        - `review_request.responsibility_split_hint`
+        - `formal_evidence_summary.stock_selection_quality`
+        - `formal_evidence_summary.position_sizing_posterior`
+        - `formal_evidence_summary.team_gate_context`
+        - `formal_evidence_summary.profit_path`
+      - 生成方：
+        - `zservices/preflight/cloud_review_payload_service.py`
+      - 消费方：
+        - `zservices/review/cloud_review_reasoning_service.py`
+        - 外部云端 AI / 桥接层
+        - `training_post_eval` 场景读板
+      - 边界：
+        - 这些字段是项目解释层输入，不是 RL 训练标签
+        - 不得直接回灌 RL
+    - `review_case_pack / review_memory / strategy_quality / trading_plan_brief` 链
+      - 推荐新增字段：
+        - `review_case_pack.governance_summary.responsibility_split_summary`
+        - `review_case_pack.governance_summary.cloud_review_focus_order`
+        - `review_case_pack.governance_summary.analysis_appendix_references[*].owner_layer`
+        - `review_case_pack.governance_summary.analysis_appendix_references[*].owner_module`
+        - `review_case_pack.governance_summary.analysis_appendix_references[*].rl_feedback_policy`
+        - `review_memory.pattern_memory[*].responsibility_layer`
+        - `review_memory.pattern_memory[*].owner_module`
+        - `review_memory.pattern_memory[*].evidence_mode`
+        - `strategy_quality.top_issue_codes[*].responsibility_layer`
+        - `strategy_quality.top_issue_codes[*].owner_module`
+        - `strategy_quality.top_issue_codes[*].evidence_mode`
+        - `trading_plan_brief.active_experience_warnings[*].responsibility_layer`
+      - 生成方：
+        - `review_case_pack_service`
+        - `review_memory_service`
+        - `strategy_quality_service`
+        - `trading_plan_briefing_service`
+      - 消费方：
+        - `cloud_review_payload_service`
+        - Web 复盘 / 简报页面
+        - 人工复盘 / 新窗口 AI
+      - 边界：
+        - 这些字段只用于复盘、提醒、解释，不得自动改正式交易或训练参数
+    - `evaluation_asset_manifest / context_hub / cognitive_asset_manifest / profit_path_diagnostics` 链
+      - 推荐新增字段：
+        - `evaluation_asset_manifest.question_cards[*].rootcause_layers`
+        - `evaluation_asset_manifest.question_cards[*].recommended_read_order`
+        - `profit_path_diagnostics.aggregate.upstream_selection_loss`
+        - `profit_path_diagnostics.aggregate.posterior_sizing_loss`
+        - `profit_path_diagnostics.aggregate.team_gate_loss`
+        - `profit_path_diagnostics.aggregate.execution_constraint_loss`
+      - 生成方：
+        - `evaluation_asset_manifest_service`
+        - `context_hub_manifest_service`
+        - `cognitive_asset_manifest_service`
+        - `profit_path_diagnostics_service`
+      - 消费方：
+        - Web `诊断` 页
+        - 新窗口 AI
+        - `cloud_review_payload_service`
+      - 边界：
+        - 这些字段属于只读读板资产，不得重算第二套正式收益事实
+        - 若未来要给 RL 看，只能按“项目先用、RL 只读参考”的单独口径审批
+    - 最小验证入口（实施时必须至少命中一条）
+      - `cloud_review` 链：
+        - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_cloud_review_payload.py"`
+        - `tests/unit/zservices/test_scheduler_trader_plan_export_cloud_review.py`
+        - `tests/unit/zui/test_cloud_review_settings_page.py`
+      - `review_case_pack / review_memory / strategy_quality` 链：
+        - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/cognitive_review_smoke.py"`
+        - `tests/unit/test_trading_plan_page_cognitive_readout.py`
+        - `tests/unit/test_system_overview_cognitive_readout.py`
+        - `tests/unit/test_promotion_review_cognitive_readout.py`
+      - `evaluation_asset_manifest / profit_path_diagnostics` 链：
+        - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_evaluation_asset_manifest.py"`
+        - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/build_profit_path_diagnostics.py"`
+        - `tests/unit/zui/test_icir_tools_and_quality_pages.py`
+        - `tests/unit/zui/test_rl_training_data_service.py`
+      - 人话：后续只要改这些链路，至少要用 1 条脚本或 1 组测试证明“字段没写歪、读板没变成第二套评估器”。
+
 - 测试隔离（强约束）
   - 所有认知层新增测试/工具写盘，必须写入 `runtime_data/test/*`。
   - 禁止任何测试、smoke、临时脚本覆盖正式 `runtime_data/*_last.json`。
@@ -846,6 +1008,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `research_hit_count`
       - `evidence_strength`
       - `promotion_status`
+      - `responsibility_layer`
+      - `owner_module`
+      - `evidence_mode`
     - `evidence_strength` 合法值固定为：`research_only | paper_supported | real_supported`
     - `promotion_status` 合法值固定为：`candidate | paper_validated | real_validated | promoted_warning`
     - `promotion_status` 只允许进入提醒与分析，不得自动写回正式 `trading_plan` / 参数 / trader 配置
@@ -865,6 +1030,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - AI 最小使用要求：
     - 默认证据优先级：`real > paper > backfill/replay`
     - 若某条经验只在 `backfill/replay` 成立，AI 只能建议“继续 paper/真实验证”，不得直接建议发布级上线
+    - 若某条经验能明确定位到 `监督学习 / Bayes-Kelly / Team Gate / RL / 执行约束` 某一层，必须优先按该层汇报，不得偷懒统一写成“RL 问题”
     - 云端 AI 若做只读复盘分析，最小输入建议固定为：
       - `review_case_pack_last.json`
       - `review_memory_last.json`
@@ -1411,7 +1577,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
         - `D2-action` 开工后，训练 `manifest` 当前还必须稳定留痕：`metadata.action_space_family / metadata.action_space_version / metadata.action_space_projection_mode`。当前正式支持的 `action_space_family` 取值只有：`bucketed_target_position`（固定几档目标仓位桶）与 `continuous_target_position`（每槽位直接输出 `0.00~1.00` 连续目标仓位比例）。最小语义分别是“当前内部动作属于哪一类表达”“当前动作方案是哪一版”“环境如何把内部动作投影回统一 `target_position_ratio` 主链”。人话：以后如果训练结果变了，必须先知道到底是桶位动作还是更接近连续动作，不然会把“工具换了”误看成“模型突然更会赚钱了”。
         - 自 `2026-03-16` 起，`config/training_schedule.json` 中 `stable / trend / opportunistic / explorer` 的默认训练入口统一使用 `continuous_target_position`；`bucketed_target_position` 仅保留为历史对照、实验回退与兼容旧 run 的辅助入口。人话：默认训练主路已经切到连续动作，但桶位实现短期仍保留做对照和兜底，不等于彻底删除旧代码。
         - 因此，`TradingEnv(Discrete(3))` 当前不会覆盖正式默认训练、正式回测结论或正式信号生产语义：正式默认训练看 `seat_portfolio_v1 + continuous_target_position`，正式生产信号看 trader 的 `generate_signals(...)`，而不是看这个历史 Env 的动作枚举。该 Env 真身现已收口在 `strategies/ai_traders/trader_stable_legacy_env.py`。人话：现在赚钱主链不会因为 `TradingEnv` 还在，就偷偷退回“只会买卖持有”。
-        - 自 `2026-03-18` 起，正式训练主链的默认优化状态也写死为：`baseline`。若某个 `algo_tune / reward_candidate / sac_candidate` 没有经过正式 `offline_eval + promotion_evidence` 留下晋升证据，不得替换 `config/training_schedule.json` 的默认训练配置。人话：研究入口可以存在，但没有正式赚钱证据前，不能悄悄变成默认方案。
+        - 自 `2026-03-18` 起，正式训练主链的默认优化状态也写死为：`baseline`。若某个 `algo_tune / reward_candidate` 没有经过正式 `offline_eval + promotion_evidence` 留下晋升证据，不得替换 `config/training_schedule.json` 的默认训练配置。人话：研究入口可以存在，但没有正式赚钱证据前，不能悄悄变成默认方案。
         - 自 `2026-03-18` 起，`stable/explorer` 的 D2 tuning 入口被明确降级为“人工研究入口”，不自动触发、不属于正式 scheduler 默认任务；历史 `stable probe` 与一次性 D2 夜跑脚本已删除，不再属于允许入口。人话：当前正式系统只有一条默认训练主路，剩余 tuning 只是人工研究工具，不是系统自己会周期性执行的能力。
         - `D2-action` 开工后，`metrics.eval.action_diagnostics` 还必须允许只读补 `action_space_summary`：建议至少回答“动作输出主要落在哪些目标仓位区间、是否频繁贴边、平均调整幅度大概多少”。其中：
           - `bucketed_target_position`：继续结合 `bucket_action_usage` 回答“用了几档桶、边缘桶占比多少、平均目标仓位多少”；
@@ -1890,10 +2056,9 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
               - `baseline`
               - `algo_tune`
               - `reward_candidate`
-              - `sac_candidate`
-            - 人话：必须能回答“这轮到底是在跑普通基线、算法调优、奖励候选还是 SAC 候选，以及正式拿谁当 baseline 对照、是否与 control 复用了同一批候选股票”
+            - 人话：必须能回答“这轮到底是在跑普通基线、算法调优还是奖励候选，以及正式拿谁当 baseline 对照、是否与 control 复用了同一批候选股票”
             - 强约束：这些字段只做 facts-only 留痕与正式读板解释，不得直接改写交易语义或晋升逻辑
-            - 当前默认解释口径：`baseline` 才是正式默认训练状态；`algo_tune / reward_candidate / sac_candidate` 只表示“候选研究身份”，不自动意味着可替换默认配置。
+            - 当前默认解释口径：`baseline` 才是正式默认训练状态；`algo_tune / reward_candidate` 只表示“候选研究身份”，不自动意味着可替换默认配置。
           - `curriculum_window_plan` 必须回答：
             - `long_cycle_window_days`（长周期基础学习窗口）
             - `recent_adaptation_window_days`（近期适应窗口）

@@ -474,12 +474,11 @@ class FileSystemModelPersistence(IModelPersistence):
 def _resolve_sb3_algo_class(algo_name: str):
     """将元数据中的 algo 字段映射到 stable-baselines3 的算法类。"""
     name = str(algo_name).upper()
-    from stable_baselines3 import A2C, DQN, PPO, SAC  # type: ignore
+    from stable_baselines3 import A2C, DQN, PPO  # type: ignore
 
     mapping = {
         "PPO": PPO,
         "A2C": A2C,
-        "SAC": SAC,
         "DQN": DQN,
     }
     if name not in mapping:
