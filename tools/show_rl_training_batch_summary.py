@@ -330,6 +330,21 @@ def _build_reward_candidate_pack_summary(meta: dict[str, Any]) -> str:
     return f"reward_pack={pack_id} status={status} {summary_line}"
 
 
+def _build_new_standard_precheck_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "new_standard_precheck=-"
+    if not bool(meta.get("new_standard_precheck")):
+        return "new_standard_precheck=-"
+    summary_line = str(meta.get("new_standard_precheck_summary_line") or "").strip()
+    source = str(meta.get("new_standard_precheck_source") or "").strip()
+    parts = ["new_standard_precheck=on"]
+    if summary_line:
+        parts.append(summary_line)
+    if source:
+        parts.append(f"source={source}")
+    return " ".join(parts)
+
+
 def _build_execution_friction_summary(meta: dict[str, Any]) -> str:
     if not isinstance(meta, dict):
         return "exec=-"
@@ -666,6 +681,7 @@ def main() -> int:
             "research."
             f"{tt} "
             f"{_build_observation_fit_summary(meta)} "
+            f"{_build_new_standard_precheck_summary(meta)} "
             f"{_build_reward_candidate_pack_summary(meta)} "
             f"{_build_execution_friction_summary(meta)}"
         )

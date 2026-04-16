@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,13 +26,24 @@ from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 logger = logging.getLogger(__name__)
 
 _SECTOR_FEATURE_PROVIDER_CACHE_SCHEMA_VERSION = 1
+SECTOR_FEATURE_PROVIDER_CACHE_ROOT_ENV = "SECTOR_FEATURE_PROVIDER_CACHE_ROOT"
+
+
+def _resolve_sector_feature_provider_cache_root() -> Path:
+    override_root = str(os.getenv(SECTOR_FEATURE_PROVIDER_CACHE_ROOT_ENV, "") or "").strip()
+    if override_root:
+        root = Path(override_root)
+    else:
+        try:
+            root = get_path_manager().get_cache_dir("sector_feature_provider")
+        except Exception:
+            root = Path("runtime_data/cache/sector_feature_provider")
+    root.mkdir(parents=True, exist_ok=True)
+    return root
 
 
 def _get_sector_feature_provider_cache_dir(kind: str) -> Path:
-    try:
-        root = get_path_manager().get_cache_dir("sector_feature_provider")
-    except Exception:
-        root = Path("runtime_data/cache/sector_feature_provider")
+    root = _resolve_sector_feature_provider_cache_root()
     out = root / str(kind or "default").strip().replace("\\", "/").strip("/")
     out.mkdir(parents=True, exist_ok=True)
     return out

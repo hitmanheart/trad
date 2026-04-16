@@ -7,6 +7,7 @@ import tools.show_rl_training_batch_summary as show_batch_summary_mod
 import tools.write_rl_training_handoff as write_handoff_mod
 from tools.show_rl_training_batch_summary import (
     _build_fundamental_runtime_summary as build_batch_fundamental_runtime_summary,
+    _build_new_standard_precheck_summary as build_batch_new_standard_precheck_summary,
     _build_registry_write_gate_summary as build_batch_registry_write_gate_summary,
     _build_reward_knob_audit_summary as build_batch_reward_knob_audit_summary,
     _build_role_behavior_summary as build_batch_role_behavior_summary,
@@ -15,6 +16,7 @@ from tools.show_rl_training_batch_summary import (
 )
 from tools.write_rl_training_handoff import (
     _build_fundamental_runtime_summary as build_handoff_fundamental_runtime_summary,
+    _build_new_standard_precheck_summary as build_handoff_new_standard_precheck_summary,
     _build_registry_write_gate_summary as build_handoff_registry_write_gate_summary,
     _build_reward_knob_audit_summary as build_handoff_reward_knob_audit_summary,
     _build_role_behavior_summary as build_handoff_role_behavior_summary,
@@ -1314,6 +1316,23 @@ def test_build_reward_knob_audit_summary_reads_manifest_snapshot() -> None:
     assert "risk_last~0.005x" in handoff_summary
 
 
+def test_build_new_standard_precheck_summary_reads_manifest_snapshot() -> None:
+    meta = {
+        "new_standard_precheck": True,
+        "new_standard_precheck_summary_line": "新统一标准预检：只验证角色语义/读板链路/最小训练行为是否装反，不作为正式赚钱结论",
+        "new_standard_precheck_source": "docs/howto/rl_role_contracts_and_style_divergence.md#75新统一标准小烟雾预检正式基线前置步骤",
+    }
+
+    batch_summary = build_batch_new_standard_precheck_summary(meta)
+    handoff_summary = build_handoff_new_standard_precheck_summary(meta)
+
+    assert "new_standard_precheck=on" in batch_summary
+    assert "不作为正式赚钱结论" in batch_summary
+    assert "source=docs/howto/rl_role_contracts_and_style_divergence.md#75新统一标准小烟雾预检正式基线前置步骤" in batch_summary
+    assert handoff_summary.startswith("status=on｜")
+    assert "不作为正式赚钱结论" in handoff_summary
+
+
 def test_build_market_stage_fit_facts_reports_headwind_when_current_window_negative() -> None:
     out = build_market_stage_fit_facts(
         baseline_delta={"equal_weight": {"total_return_delta": -0.02}},
@@ -1518,6 +1537,93 @@ def test_show_rl_training_batch_summary_prints_reward_candidate_context(monkeypa
     assert "exec=friction_visible 执行摩擦可见：blocked=2" in out
 
 
+def test_show_rl_training_batch_summary_prints_new_standard_precheck_context(monkeypatch, tmp_path: Path, capsys) -> None:
+    manifest_path = tmp_path / "explorer_manifest.json"
+    manifest_path.write_text(
+        json_dumps(
+            {
+                "metadata": {
+                    "optimization_summary_line": "优化类型=基线续训｜优化包=baseline__explorer__2026-03-22",
+                    "selection_reuse_summary_line": "选股池=独立采样",
+                    "role_contract_version": "explorer_repair_v1",
+                    "role_identity": "修复探索型",
+                    "role_source": "docs/howto/rl_role_contracts_and_style_divergence.md",
+                    "role_profit_style_summary_line": "赚结构修复确认的钱｜禁宽撒网乱试和追远端趋势｜节奏=等修复确认再做",
+                    "style_divergence_report": {
+                        "own_metrics": {
+                            "behavior_profile_summary_line": "修复确认后出手｜假修复快放弃"
+                        }
+                    },
+                    "role_observation_fit_audit": {
+                        "status": "fit_with_limits",
+                        "summary_line": "当前输入可支撑结构修复确认腿；若要更强错杀修复语义，后续仍需 observation 候选。",
+                    },
+                    "new_standard_precheck": True,
+                    "new_standard_precheck_summary_line": "新统一标准预检：只验证角色语义/读板链路/最小训练行为是否装反，不作为正式赚钱结论",
+                    "new_standard_precheck_source": "docs/howto/rl_role_contracts_and_style_divergence.md#75新统一标准小烟雾预检正式基线前置步骤",
+                    "execution_friction_summary": {
+                        "status": "friction_visible",
+                        "summary_line": "执行摩擦可见：blocked=1｜partial_fill_mean=0.50",
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    batch_path = tmp_path / "rl_training_batch_last.json"
+    batch_path.write_text(
+        json_dumps(
+            {
+                "batch_id": "batch_new_standard_precheck_001",
+                "mode": "smoke",
+                "status": "finished",
+                "as_of_date": "2026-03-22",
+                "trader_types": ["explorer"],
+                "results_by_trader_type": {
+                    "explorer": {
+                        "result": {
+                            "run_id": "rl_explorer_smoke_precheck",
+                            "manifest_path": str(manifest_path),
+                            "metrics": {
+                                "eval": {
+                                    "profitability_mean": 0.01,
+                                    "profitability_after_fee_estimate": {
+                                        "rate_only_min0": 0.008,
+                                        "realistic_with_min_commission": 0.005,
+                                    },
+                                }
+                            },
+                        },
+                        "repeat_summary": {},
+                        "repeat_search_reuse_diagnostics": {},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        show_batch_summary_mod,
+        "build_rl_evaluation_p1_facts",
+        lambda **kwargs: {
+            "baseline_delta": {"summary_line": "当前20日跑赢等权 +0.50pct"},
+            "multi_window_consistency": {"summary_line": "最近3窗 1 窗跑赢等权"},
+            "cross_seed_consistency": {"summary_line": "缺少 training_runs 历史，暂时无法判断跨 seed 稳定性。"},
+            "market_stage_fit": {"summary_line": "当前阶段待更多样本确认｜跨seed=insufficient_runs"},
+        },
+    )
+    monkeypatch.setattr(show_batch_summary_mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
+    monkeypatch.setattr(sys, "argv", ["show_rl_training_batch_summary.py", "--batch", str(batch_path)])
+
+    assert show_batch_summary_mod.main() == 0
+    out = capsys.readouterr().out
+
+    assert "research.explorer obs_fit=fit_with_limits" in out
+    assert "new_standard_precheck=on" in out
+    assert "不作为正式赚钱结论" in out
+
+
 def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path: Path, capsys) -> None:
     manifest_path = tmp_path / "stable_manifest.json"
     manifest_path.write_text(
@@ -1556,6 +1662,9 @@ def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path:
                         "status": "fit",
                         "summary_line": "当前输入已覆盖稳健质量持有腿的主要维度；更大的短板不在 observation。",
                     },
+                    "new_standard_precheck": True,
+                    "new_standard_precheck_summary_line": "新统一标准预检：只验证角色语义/读板链路/最小训练行为是否装反，不作为正式赚钱结论",
+                    "new_standard_precheck_source": "docs/howto/rl_role_contracts_and_style_divergence.md#75新统一标准小烟雾预检正式基线前置步骤",
                     "execution_friction_summary": {
                         "status": "friction_visible",
                         "summary_line": "执行摩擦可见：blocked=1｜partial_fill_mean=0.50｜top_reasons=buy:insufficient_cash=1",
@@ -1647,6 +1756,8 @@ def test_write_rl_training_handoff_prints_stage_fit_table(monkeypatch, tmp_path:
     assert "status=ready｜anchor=|profitability_mean| turnover~0.120x" in handoff_text
     assert "## Observation 适配审计（当前输入够不够支撑该 trader）" in handoff_text
     assert "当前输入已覆盖稳健质量持有腿的主要维度" in handoff_text
+    assert "## 新统一标准预检（是否只是小烟雾预检，不是正式赚钱结论）" in handoff_text
+    assert "status=on｜新统一标准预检：只验证角色语义/读板链路/最小训练行为是否装反，不作为正式赚钱结论" in handoff_text
     assert "## 执行摩擦摘要（训练动作为什么落地会被打折）" in handoff_text
     assert "执行摩擦可见：blocked=1｜partial_fill_mean=0.50" in handoff_text
     assert "| trader | role_contract | role_identity | style_card | role_source | behavior_profile |" in handoff_text

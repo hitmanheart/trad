@@ -15,6 +15,7 @@ import json
 import hashlib
 import logging
 import math
+import os
 import pickle
 import re
 from dataclasses import asdict, dataclass
@@ -57,6 +58,11 @@ from share.utils.stock_selection_features_v2 import build_stock_selection_featur
 
 logger = logging.getLogger(__name__)
 
+_PAIRED_CONTROL_BASELINE_ROLE = "baseline_shared"
+_PAIRED_CONTROL_ALL_TRADERS_DELTA_ROLES = {
+    "shared_time_decay_half_life_42_delta",
+}
+
 
 def _emit_lgbm_ranker_progress(payload: dict[str, Any]) -> None:
     try:
@@ -82,7 +88,176 @@ def _stable_payload_hash(payload: dict[str, Any]) -> str:
 
 
 def _paired_control_shared_dataset_cache_root(runtime_dir: Path) -> Path:
-    return Path(runtime_dir) / "tmp" / "selector_quality_repair" / "shared_dataset_build_cache"
+    override_root = str(os.getenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", "") or "").strip()
+    if override_root:
+        return Path(override_root).expanduser()
+    return Path("/tmp/selector_quality_repair/shared_dataset_build_cache")
+
+
+def _safe_read_json_dict(path: Path | None) -> dict[str, Any] | None:
+    candidate = Path(path) if path is not None else None
+    if candidate is None or not candidate.exists():
+        return None
+    try:
+        payload = json.loads(candidate.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _resolve_runtime_artifact_path(*, runtime_dir: Path, raw_path: str | None) -> Path | None:
+    text = str(raw_path or "").strip()
+    if not text:
+        return None
+    candidate = Path(text)
+    if candidate.exists():
+        return candidate
+    normalized = text.replace("\\", "/")
+    if normalized.startswith("runtime_data/"):
+        repo_root = Path(runtime_dir).parent
+        repo_candidate = repo_root / normalized
+        if repo_candidate.exists():
+            return repo_candidate
+    return candidate
+
+
+def _detect_paired_control_target_traders(
+    *,
+    trader_types: list[str],
+    feature_scope_tracking: dict[str, Any],
+    normalized_label_spec_overrides_by_trader: dict[str, dict[str, Any]],
+    paired_control_role: str,
+) -> list[str]:
+    normalized_traders = [str(item).strip() for item in list(trader_types or []) if str(item).strip()]
+    role = str(paired_control_role or "").strip()
+    if not normalized_traders:
+        return []
+    if role == _PAIRED_CONTROL_BASELINE_ROLE:
+        return list(normalized_traders)
+    if role in _PAIRED_CONTROL_ALL_TRADERS_DELTA_ROLES:
+        return list(normalized_traders)
+    targets: list[str] = []
+    seen: set[str] = set()
+    scope_ids = dict(feature_scope_tracking.get("feature_scope_by_trader") or {})
+    scope_signatures = dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {})
+    for trader_type in normalized_traders:
+        scope_id = str(scope_ids.get(trader_type) or "").strip()
+        scope_signature = str(scope_signatures.get(trader_type) or "").strip()
+        changed_scope = (
+            scope_id not in {"", str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)}
+            or scope_signature not in {"", str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)}
+        )
+        changed_label = bool(dict(normalized_label_spec_overrides_by_trader.get(trader_type) or {}))
+        if not changed_scope and not changed_label:
+            continue
+        if trader_type in seen:
+            continue
+        seen.add(trader_type)
+        targets.append(trader_type)
+    return targets
+
+
+def _load_paired_control_baseline_bundle(
+    *,
+    runtime_dir: Path,
+    paired_control_run_id: str,
+    as_of_date: str,
+) -> dict[str, Any] | None:
+    run_id = str(paired_control_run_id or "").strip()
+    if not run_id:
+        return None
+    manifest_dir = Path(runtime_dir) / "stock_selection_lgbm_ranker"
+    if not manifest_dir.exists():
+        return None
+    candidates: list[tuple[float, Path, dict[str, Any], dict[str, Any], Path]] = []
+    for path in manifest_dir.glob("*_lgbm_ranker_manifest__*.json"):
+        manifest = _safe_read_json_dict(path)
+        if not isinstance(manifest, dict):
+            continue
+        if str(manifest.get("paired_control_run_id") or "").strip() != run_id:
+            continue
+        if str(manifest.get("paired_control_role") or "").strip() != _PAIRED_CONTROL_BASELINE_ROLE:
+            continue
+        manifest_as_of = str(manifest.get("as_of_date") or "").strip()
+        if manifest_as_of and manifest_as_of != str(as_of_date or "").strip():
+            continue
+        quality_path = _resolve_runtime_artifact_path(
+            runtime_dir=Path(runtime_dir),
+            raw_path=(
+                manifest.get("stock_selection_quality_frozen_snapshot_path")
+                or manifest.get("stock_selection_quality_history_path")
+                or manifest.get("stock_selection_quality_snapshot_path")
+            ),
+        )
+        quality_payload = _safe_read_json_dict(quality_path)
+        if not isinstance(quality_payload, dict):
+            continue
+        candidates.append((float(path.stat().st_mtime), path, manifest, quality_payload, Path(quality_path)))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    _, manifest_path, manifest_payload, quality_payload, quality_path = candidates[0]
+    return {
+        "manifest_path": str(manifest_path.as_posix()),
+        "manifest": manifest_payload,
+        "quality_path": str(quality_path.as_posix()),
+        "quality_payload": quality_payload,
+    }
+
+
+def _merge_quality_snapshot_by_trader(
+    *,
+    baseline_quality_payload: dict[str, Any] | None,
+    fresh_quality_snapshot: Any,
+    trader_types: list[str],
+    job_id: str,
+    as_of_date: str,
+    feature_set_version: str,
+    label_family_version: str,
+    training_profile_id: str,
+) -> dict[str, Any]:
+    baseline_payload = dict(baseline_quality_payload or {})
+    fresh_payload = (
+        fresh_quality_snapshot.to_dict()
+        if hasattr(fresh_quality_snapshot, "to_dict")
+        else dict(fresh_quality_snapshot or {})
+    )
+    merged_by_trader = dict((baseline_payload.get("by_trader") if isinstance(baseline_payload.get("by_trader"), dict) else {}) or {})
+    merged_by_trader.update(
+        dict((fresh_payload.get("by_trader") if isinstance(fresh_payload.get("by_trader"), dict) else {}) or {})
+    )
+    ordered_by_trader = {
+        str(trader_type): dict(merged_by_trader.get(str(trader_type)) or {})
+        for trader_type in list(trader_types or [])
+        if dict(merged_by_trader.get(str(trader_type)) or {})
+    }
+    metadata = dict((baseline_payload.get("metadata") if isinstance(baseline_payload.get("metadata"), dict) else {}) or {})
+    metadata.update(dict((fresh_payload.get("metadata") if isinstance(fresh_payload.get("metadata"), dict) else {}) or {}))
+    return {
+        "schema_version": str(
+            fresh_payload.get("schema_version")
+            or baseline_payload.get("schema_version")
+            or ""
+        ),
+        "quality_run_id": str(job_id),
+        "generated_at": str(datetime.utcnow().replace(microsecond=0).isoformat() + "Z"),
+        "as_of_date": str(as_of_date),
+        "window_start": str(fresh_payload.get("window_start") or baseline_payload.get("window_start") or ""),
+        "window_end": str(fresh_payload.get("window_end") or baseline_payload.get("window_end") or ""),
+        "design_version": str(fresh_payload.get("design_version") or baseline_payload.get("design_version") or ""),
+        "feature_set_version": str(feature_set_version or fresh_payload.get("feature_set_version") or baseline_payload.get("feature_set_version") or ""),
+        "label_family_version": str(label_family_version or fresh_payload.get("label_family_version") or baseline_payload.get("label_family_version") or ""),
+        "training_profile_id": str(training_profile_id or fresh_payload.get("training_profile_id") or baseline_payload.get("training_profile_id") or ""),
+        "canonical_horizons_days": list(
+            fresh_payload.get("canonical_horizons_days")
+            or baseline_payload.get("canonical_horizons_days")
+            or []
+        ),
+        "execution_mode": str(fresh_payload.get("execution_mode") or baseline_payload.get("execution_mode") or "training_runtime"),
+        "source": str(fresh_payload.get("source") or baseline_payload.get("source") or "ssot_cross_section_ranker_groups"),
+        "by_trader": ordered_by_trader,
+        "metadata": metadata,
+    }
 
 
 def _compact_numeric_array_for_cache(arr: np.ndarray) -> np.ndarray:
@@ -1386,6 +1561,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     total_traders = int(len(trader_types))
     total_started_at = time.time()
     paired_control_run_id = str((feature_scope_tracking.get("paired_control_run_id") or "")).strip()
+    paired_control_role = str((feature_scope_tracking.get("paired_control_role") or "")).strip()
     shared_dataset_build_reuse = {
         "enabled": bool(paired_control_run_id),
         "paired_control_run_id": paired_control_run_id,
@@ -1398,6 +1574,96 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "group_misses": [],
         "group_writes": [],
     }
+    paired_control_target_traders = _detect_paired_control_target_traders(
+        trader_types=list(trader_types),
+        feature_scope_tracking=feature_scope_tracking,
+        normalized_label_spec_overrides_by_trader=normalized_label_spec_overrides_by_trader,
+        paired_control_role=paired_control_role,
+    )
+    paired_control_frozen_traders = [
+        str(trader_type)
+        for trader_type in list(trader_types)
+        if str(trader_type) not in set(paired_control_target_traders)
+    ] if paired_control_run_id and paired_control_role and paired_control_role != _PAIRED_CONTROL_BASELINE_ROLE else []
+    baseline_bundle = (
+        _load_paired_control_baseline_bundle(
+            runtime_dir=Path(runtime_dir),
+            paired_control_run_id=paired_control_run_id,
+            as_of_date=str(as_of_date),
+        )
+        if paired_control_frozen_traders
+        else None
+    )
+    if paired_control_frozen_traders and not baseline_bundle:
+        return {
+            "success": False,
+            "error": "paired_control_baseline_missing",
+            "models": [],
+            "design_version": design_version,
+            "feature_set_version": feature_set_version,
+            "label_family_version": label_family_version,
+            "training_profile_id": str(resolved_training_profile_id),
+            "training_profile_source": str(training_profile_source),
+            "training_parameter_snapshot": dict(training_parameter_snapshot),
+            "label_spec_overrides_by_trader": dict(normalized_label_spec_overrides_by_trader),
+            "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
+            "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
+            "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
+            "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
+            "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
+            "paired_control_run_id": str(paired_control_run_id),
+            "paired_control_role": str(paired_control_role),
+            "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
+            "stock_behavior_preflight": {},
+            "stock_selection_quality_snapshot_path": "",
+            "stock_selection_quality_frozen_snapshot_path": "",
+            "stock_selection_quality_history_path": "",
+            "stock_selection_quality_summary_by_trader": {},
+            "market_state_slice_diagnostics_by_trader": {},
+            "label_distribution_by_trader": {},
+        }
+    baseline_manifest = dict((baseline_bundle or {}).get("manifest") or {})
+    baseline_quality_payload = dict((baseline_bundle or {}).get("quality_payload") or {})
+    baseline_models_by_trader = {
+        str(item.get("trader_type") or ""): dict(item)
+        for item in list(baseline_manifest.get("models") or [])
+        if isinstance(item, dict) and str(item.get("trader_type") or "").strip()
+    }
+    baseline_ds_by_trader = dict(baseline_manifest.get("dataset_stats_by_trader") or {})
+    baseline_quality_by_trader = dict(baseline_quality_payload.get("by_trader") or {})
+    missing_frozen_traders = [
+        trader_type
+        for trader_type in paired_control_frozen_traders
+        if trader_type not in baseline_models_by_trader or trader_type not in baseline_quality_by_trader
+    ]
+    if missing_frozen_traders:
+        return {
+            "success": False,
+            "error": f"paired_control_baseline_incomplete:{','.join(missing_frozen_traders)}",
+            "models": [],
+            "design_version": design_version,
+            "feature_set_version": feature_set_version,
+            "label_family_version": label_family_version,
+            "training_profile_id": str(resolved_training_profile_id),
+            "training_profile_source": str(training_profile_source),
+            "training_parameter_snapshot": dict(training_parameter_snapshot),
+            "label_spec_overrides_by_trader": dict(normalized_label_spec_overrides_by_trader),
+            "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
+            "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
+            "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
+            "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
+            "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
+            "paired_control_run_id": str(paired_control_run_id),
+            "paired_control_role": str(paired_control_role),
+            "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
+            "stock_behavior_preflight": {},
+            "stock_selection_quality_snapshot_path": "",
+            "stock_selection_quality_frozen_snapshot_path": "",
+            "stock_selection_quality_history_path": "",
+            "stock_selection_quality_summary_by_trader": {},
+            "market_state_slice_diagnostics_by_trader": {},
+            "label_distribution_by_trader": {},
+        }
 
     trader_runtime_specs: dict[str, dict[str, Any]] = {}
     shared_request_groups: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -1571,7 +1837,25 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "design_version": design_version,
                 "feature_set_version": feature_set_version,
                 "label_family_version": label_family_version,
+                "training_profile_id": str(resolved_training_profile_id),
+                "training_profile_source": str(training_profile_source),
+                "training_parameter_snapshot": dict(training_parameter_snapshot),
+                "label_spec_overrides_by_trader": dict(normalized_label_spec_overrides_by_trader),
+                "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
+                "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
+                "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
+                "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
+                "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
+                "paired_control_run_id": str(paired_control_run_id),
+                "paired_control_role": str(paired_control_role),
+                "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
                 "stock_behavior_preflight": dict(stock_behavior_preflight),
+                "stock_selection_quality_snapshot_path": "",
+                "stock_selection_quality_frozen_snapshot_path": "",
+                "stock_selection_quality_history_path": "",
+                "stock_selection_quality_summary_by_trader": {},
+                "market_state_slice_diagnostics_by_trader": {},
+                "label_distribution_by_trader": {},
             }
 
     def _shared_progress_cb(evt: dict[str, Any]) -> None:
@@ -2124,6 +2408,11 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     ds_by_trader: dict[str, Any] = {}
     quality_inputs_by_trader: dict[str, dict[str, Any]] = {}
     for idx, tt in enumerate(list(trader_types), start=1):
+        if str(tt) in set(paired_control_frozen_traders):
+            models.append(dict(baseline_models_by_trader.get(str(tt)) or {}))
+            if isinstance(baseline_ds_by_trader.get(str(tt)), dict):
+                ds_by_trader[str(tt)] = dict(baseline_ds_by_trader.get(str(tt)) or {})
+            continue
         m, ds_stats, quality_inputs = _train_one(trader_type=str(tt), trader_index=int(idx))
         models.append(dict(m))
         if isinstance(ds_stats, dict):
@@ -2138,7 +2427,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     quality_generation_error = ""
     frozen_quality_snapshot_path = ""
     quality_last_path = ""
-    if quality_inputs_by_trader:
+    if quality_inputs_by_trader or baseline_quality_by_trader:
         try:
             quality_snapshot = build_stock_selection_quality_snapshot_from_ranker_parts(
                 quality_run_id=str(job_id),
@@ -2157,7 +2446,18 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     "quality_run_scope": "lgbm_validation_snapshot",
                 },
                 topk=10,
-            )
+            ) if quality_inputs_by_trader else {}
+            if baseline_quality_by_trader:
+                quality_snapshot = _merge_quality_snapshot_by_trader(
+                    baseline_quality_payload=baseline_quality_payload,
+                    fresh_quality_snapshot=quality_snapshot,
+                    trader_types=list(trader_types),
+                    job_id=str(job_id),
+                    as_of_date=str(as_of_date),
+                    feature_set_version=str(feature_set_version),
+                    label_family_version=str(label_family_version),
+                    training_profile_id=str(resolved_training_profile_id),
+                )
             quality_artifact_paths = persist_stock_selection_quality_snapshot(
                 runtime_dir=Path(runtime_dir),
                 snapshot=quality_snapshot,
@@ -2175,13 +2475,13 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     trader_type=str(trader_key),
                     source_path=str(frozen_quality_snapshot_path),
                 )
-                for trader_key in quality_inputs_by_trader
+                for trader_key in trader_types
             }
         except Exception as exc:
             quality_generation_error = str(exc)
             quality_summary_by_trader = {
                 str(trader_key): {"status": "error", "trader_type": str(trader_key), "error": str(exc)}
-                for trader_key in quality_inputs_by_trader
+                for trader_key in trader_types
             }
 
     for model_entry in models:

@@ -254,6 +254,27 @@
   - 不直接承担正式交易结论输出。
 
 - **代表工具**
+  - `tools/show_tmp_storage_summary.py`
+    - 用途：只读查看容器本地 `/tmp` 快层占盘概况，按一级/二级目录输出大小和文件数
+    - 推荐容器：`scheduler_iofast`
+    - 典型场景：
+      - 判断 selector shared build / RL prepared cache / compare off-eval cache 有没有把快层吃满
+      - 快速发现“哪类临时业务正在占盘”，避免误把正式证据目录当缓存删掉
+    - 推荐命令：
+      - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/show_tmp_storage_summary.py --tmp-root /tmp --max-depth 2"`
+  - `tools/cleanup_tmp_storage.py`
+    - 用途：对白名单目录下的 `/tmp` 临时缓存做轻量清理；默认 `dry-run`，只有显式 `--apply` 才实际删除
+    - 推荐容器：`scheduler_iofast`
+    - 当前边界：
+      - 只清理一级白名单目录下的二级子目录
+      - 不碰未知目录
+      - 不碰正式 `last/history/batch/manifest` 证据
+    - 推荐命令：
+      - 先预演：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/cleanup_tmp_storage.py --tmp-root /tmp"`
+      - 再执行：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/cleanup_tmp_storage.py --tmp-root /tmp --apply"`
+    - 使用纪律：
+      - 先看 dry-run 回执，再决定是否 `--apply`
+      - 这条工具只管“可重建临时缓存”，不是正式结果清理器
   - `tools/create_backup_v2.py`
   - `tools/backfill_trader_plans.py`
     - 用途：用正式计划主链补齐缺失 trader plan 历史工件

@@ -404,7 +404,9 @@
     - 相同参数会按 fingerprint 跳过已完成窗口。
 
 - **加速方案 4：复用 offline_eval cache**
-  - 现成目录：
+  - 正式长跑默认快层根路径：
+    - `POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT=/tmp/position_sizing_mode_offline_compare/off_eval_cache`
+  - 慢层回退目录（仅未显式配置时）：
     - `runtime_data/position_sizing_mode_offline_compare_off_eval_cache`
   - 收益：
     - 相同输入不重复做同一份离线评估。

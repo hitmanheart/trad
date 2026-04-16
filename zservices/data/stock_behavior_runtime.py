@@ -17,6 +17,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from config.path_manager import get_path_manager
+
 STOCK_BEHAVIOR_SCHEMA_VERSION = "stock_behavior_v1"
 STOCK_BEHAVIOR_FEATURE_VERSION = "stock_behavior_features_v1"
 STOCK_BEHAVIOR_FEATURE_COLUMNS: tuple[str, ...] = (
@@ -41,7 +43,7 @@ def _ensure_dir(path: Path) -> None:
 
 
 def _unified_root() -> Path:
-    return Path("trad_data") / "unified"
+    return get_path_manager().get_data_dir()
 
 
 def _stock_daily_dir() -> Path:
@@ -57,7 +59,7 @@ def _stock_behavior_manifest_dir() -> Path:
 
 
 def _stock_behavior_last_path() -> Path:
-    return Path("runtime_data") / "stock_behavior_last.json"
+    return get_path_manager().get_runtime_dir() / "stock_behavior_last.json"
 
 
 def _normalize_yyyymmdd(value: str | None) -> str:

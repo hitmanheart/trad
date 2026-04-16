@@ -326,6 +326,12 @@
     - 选股修复诊断（推荐先跑只读）：
       - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py"`
       - 若需要补训练域诊断：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --refresh-training-manifest-snapshot"`
+      - 若需要做 `per-trader feature_scope_by_trader` 正式对照（人话：只改一个 trader 的股票题目，其他 trader 强制回 shared baseline）：
+        - `FScope-S`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_fscope_s --retrain-feature-scope-experiment fscope_s"`
+        - `FScope-T`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_fscope_t --retrain-feature-scope-experiment fscope_t"`
+        - `FScope-O`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_fscope_o --retrain-feature-scope-experiment fscope_o"`
+        - `FScope-E`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_fscope_e --retrain-feature-scope-experiment fscope_e"`
+        - 说明：这 4 个预设已经把“改哪个 trader、为什么改、希望改善什么、最怕什么副作用”写进统一外壳，后续不要再手工反复拼 JSON。
       - 若需要做共享基线“老师信号”公平配对实验（人话：先查标签/中性化/时间衰减是不是教偏了）：
         - `L1 raw_return_v1`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_label_l1 --retrain-shared-label-domain-experiment l1_raw_return_all"`
         - `L2 关闭行业中性化`：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_demo_label_l2 --retrain-shared-label-domain-experiment l2_industry_neutral_off_all"`

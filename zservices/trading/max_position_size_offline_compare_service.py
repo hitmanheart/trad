@@ -43,7 +43,15 @@ OUT_LAST = RUNTIME_DIR / "max_position_size_offline_compare_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "max_position_size_offline_compare_history"
 OUT_BATCH_LAST = RUNTIME_DIR / "max_position_size_offline_compare_batch_last.json"
 OUT_BATCH_HIST_DIR = RUNTIME_DIR / "max_position_size_offline_compare_batch_history"
+OFF_EVAL_CACHE_ROOT_ENV = "MAX_POSITION_SIZE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT"
 OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "max_position_size_offline_compare_off_eval_cache"
+
+
+def _off_eval_cache_dir() -> Path:
+    override_root = str(os.getenv(OFF_EVAL_CACHE_ROOT_ENV, "") or "").strip()
+    root = Path(override_root) if override_root else OFF_EVAL_CACHE_DIR
+    root.mkdir(parents=True, exist_ok=True)
+    return root
 
 
 def _utc_now_iso() -> str:
@@ -331,7 +339,7 @@ def _load_or_build_offline_eval_report(
     cache_path: Path | None = None
     if isinstance(cache_key, dict):
         cache_sha12 = _sha1_12(cache_key)
-        cache_path = OFF_EVAL_CACHE_DIR / f"{window_end}_{cache_sha12}_trading_plan_offline_eval.json"
+        cache_path = _off_eval_cache_dir() / f"{window_end}_{cache_sha12}_trading_plan_offline_eval.json"
         cached = _try_read_json(cache_path)
         if isinstance(cached, dict):
             return cached

@@ -75,6 +75,20 @@ def test_build_parallel_child_command_propagates_allow_diagnostic_schedule() -> 
     assert "--allow-diagnostic-schedule" in out
 
 
+def test_build_parallel_child_command_propagates_new_standard_precheck() -> None:
+    args = _build_args()
+    args.new_standard_precheck = True
+
+    out = _build_parallel_child_command(
+        args=args,
+        sched_path=Path("config/training_schedule.json"),
+        as_of_date="2026-03-22",
+        mode="smoke",
+    )
+
+    assert "--new-standard-precheck" in out
+
+
 def test_build_active_task_payload_from_parallel_event_marks_remaining_wave_traders_active() -> None:
     out = _build_active_task_payload_from_parallel_event(
         event={
@@ -162,6 +176,35 @@ def test_build_trader_plan_context_builds_two_formal_repeats() -> None:
     assert repeat_plan[1]["seed"] == 43
     assert repeat_plan[0]["repeat_selection_mode"] == "new_pool"
     assert repeat_plan[1]["repeat_selection_mode"] == "same_pool"
+
+
+def test_build_trader_plan_context_marks_new_standard_precheck() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    args.new_standard_precheck = True
+    cfg = {
+        "window_days": 730,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+    }
+
+    meta, planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="explorer",
+        cfg=cfg,
+        args=args,
+        mode="smoke",
+        batch_id="batch_precheck_001",
+        as_of_date="2026-03-22",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["new_standard_precheck"] is True
+    assert "不作为正式赚钱结论" in str(meta.get("new_standard_precheck_summary_line") or "")
+    assert "新统一标准小烟雾预检" in str(meta.get("new_standard_precheck_source") or "")
+    assert planned["meta"]["new_standard_precheck"] is True
 
 
 def test_trigger_training_post_eval_cloud_review_for_batch_uses_batch_signature(monkeypatch) -> None:

@@ -202,6 +202,46 @@
 - 人话
   - 现在 `zcore/interfaces` 不再承诺“命令总线 / 依赖容器 / 新闻服务 / 统一下载器”这些历史空壳还属于正式核心标准；当前保留下来的主要是策略接口，以及一个给旧测试/旧导入继续用的指标 shim。真正的指标标准入口已经收口到 `zcore.kernel.interfaces`。
 
+0.6 重 I/O 默认落盘纪律（2026-04-16，强约束）
+
+- 我们想做什么
+  - 把“重 I/O 临时产物默认不能写慢盘”固化成项目级契约，避免后续新人或 AI 又把训练/回测 cache 默认写回 `/app`。
+- 为什么要做
+  - 对炒股赚钱来说，研发主线最怕的是长跑训练、选股对照、回测 compare 都被慢盘拖住；如果每个新工具都把大 cache 写回宿主机共享目录，就会持续降低验证速度，拖慢真钱能力迭代。
+- 做完如何判断有没有用
+  - 新增 cache/临时中间产物时，都能先选对落盘层；正式证据仍稳定回写；重 I/O 业务不再默认回到 `/app/runtime_data/tmp`。
+
+- 当前正式约束
+  - `/app`（宿主机 bind mount，共享开发层）默认只承载：
+    - 源码、文档、Git 资产
+    - 正式小文件证据与可审计 latest/history
+    - 需要被宿主机直接查看的模型/报告
+  - `/tmp` 或 Docker named volume 默认承载：
+    - 可重建的大体量临时 cache
+    - prepared dataset / shared build cache
+    - 长跑/回测/compare 中间产物
+    - 研究型临时日志
+    - 例如：
+      - `RL_TRAINING_PREPARED_CACHE_ROOT`
+      - `STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT`
+      - `SECTOR_FEATURE_PROVIDER_CACHE_ROOT`
+      - `POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT`
+      - `MAX_POSITION_SIZE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT`
+      - `EXIT_POLICY_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT`
+  - 任何新增重 I/O 产物，必须优先提供显式根路径配置（如 `*_CACHE_ROOT / *_TMP_ROOT / *_ARTIFACT_ROOT`），禁止把默认路径直接写死到 `/app/runtime_data/tmp`
+  - 正式结果与 adopt 证据仍只能看 manifest / registry / repair history / frozen snapshot，禁止把临时 cache 当正式事实源
+  - `sector_feature_provider` 属于当前已确认的小文件重 I/O 热点；相关调用容器必须统一注入 `SECTOR_FEATURE_PROVIDER_CACHE_ROOT`，禁止让部分容器继续静默回写 `/app/cache/sector_feature_provider`
+  - 测试隔离目录（如 `cache/test`、`temp/test`）默认不属于正式证据层；若确认无正在运行的测试依赖，可按“测试残留”清理，不得误把它们当成正式缓存能力保留理由
+  - `tmpfs` 只允许先用于“短命、可重建、收益最高”的窄目录；当前试点只允许：
+    - `/tmp/selector_quality_repair/shared_dataset_build_cache`
+    - `/tmp/rl_training_prepared`
+    - 禁止直接把整个 `/tmp` 作为正式 `tmpfs` 主链
+
+- 人话
+  - 以后新功能如果会不停读写大文件，先想办法写容器本地快层；只有正式要留给人看的结果，才回写慢盘。
+  - 这台机器虽然有约 96G 内存，但项目默认不额外引入“超大内存盘”作为正式主链前提；优先利用容器 `/tmp` 和 Linux 页缓存的自然提速。
+  - 若未来某类 cache 需要长期复用且文件很多，优先评估 Docker named volume；不推荐先把宿主机 `D:` 目录 bind mount 进容器冒充快盘。
+
 ---
 
 0. 目录边界：`trad-old-backup/`（旧设计参考，强约束）

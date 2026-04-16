@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 from datetime import date, datetime, timezone
@@ -27,7 +28,7 @@ from share.contracts.model_version_contracts import (
 
 SCHEMA_VERSION = "stock_selector_quality_repair_v1"
 DEFAULT_TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
-DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS = 12
+DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS = 6
 PAIRED_CONTROL_BASELINE_ROLE = "baseline_shared"
 PAIRED_CONTROL_DELTA_ROLE_TARGETS: dict[str, str] = {
     "stable_only_delta": "stable",
@@ -43,6 +44,93 @@ PAIRED_CONTROL_LABEL_DELTA_ROLE_TARGETS: dict[str, str] = {
 }
 PAIRED_CONTROL_MULTI_LABEL_DELTA_ROLE_TARGETS: dict[str, tuple[str, ...]] = {
     "stable_opportunistic_label_delta": ("stable", "opportunistic"),
+}
+FEATURE_SCOPE_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
+    "fscope_s": {
+        "paired_control_role": "stable_only_delta",
+        "feature_scope_spec_by_trader": {
+            "by_trader": {
+                "stable": {
+                    "scope_id": "stable_minus_crash_tail_v2",
+                    "excluded_features": ["crash_tail_ratio_20d"],
+                    "fit_reason": "stable 更想赚回撤更小、持有更稳的钱；已有单因子与正式配对证据都提示 crash_tail_ratio_20d 更像拖累 stable 的尾部下跌暴露。",
+                    "expected_money_improvement": "优先改善 stable 的 20d/60d top10 avg_return 与 mean_cand_minus_eq_ret，减少中长周期被尾部下跌型题目拖累。",
+                    "risk_guardrail": "不能把 stable 变成只会错过弹性票；如果只是排序端变好而 20d/60d 真钱没改善，禁止 adopt。",
+                }
+            },
+            "scope_evidence_run_ids": [
+                "selector_quality_repair__moe_train_20260413_225238",
+                "selector_quality_repair__moe_train_20260414_001206",
+            ],
+            "scope_decision_note": "FScope-S: stable 继续验证最小减尾部暴露；其余 trader 保持 shared baseline，回答 crash_tail 是否只对 stable 拖后腿。",
+        },
+        "experiment_note": "FScope-S: stable_only_delta",
+    },
+    "fscope_t": {
+        "paired_control_role": "trend_only_delta",
+        "feature_scope_spec_by_trader": {
+            "by_trader": {
+                "trend": {
+                    "scope_id": "trend_minus_legacy_noise_keep_core_v1",
+                    "excluded_features": [
+                        "gap_up_freq_20d",
+                        "long_upper_shadow_freq_20d",
+                        "long_lower_shadow_freq_20d",
+                        "turnover_spike_freq_20d",
+                        "return_skew_20d",
+                    ],
+                    "fit_reason": "trend 需要保留 amplitude_mean_20d、limit_up_like_freq_60d、trend_persistence_10d 这类趋势骨架因子，同时尽量少受短期跳空、长影线、换手尖峰、偏度噪声误导。",
+                    "expected_money_improvement": "优先改善 trend 的 20d/60d top10 avg_return，并减少假突破、追到噪声行情后回吐的情况。",
+                    "risk_guardrail": "不能误删趋势骨架因子；若 20d/60d 真钱结果没有改善，就把这轮只记为反证，不 adopt。",
+                }
+            },
+            "scope_evidence_run_ids": [
+                "selector_quality_repair__moe_train_20260413_141729",
+                "selector_quality_repair__moe_train_20260413_204716",
+                "selector_quality_repair__moe_train_20260413_194043",
+            ],
+            "scope_decision_note": "FScope-T: trend 不再走 minus_crash_tail 旧方向，改为只去掉 5 个历史高噪声旧股性因子，保留趋势帮助因子，回答 trend 是否更适合 cleaner input。",
+        },
+        "experiment_note": "FScope-T: trend_only_delta",
+    },
+    "fscope_o": {
+        "paired_control_role": "opportunistic_only_delta",
+        "feature_scope_spec_by_trader": {
+            "by_trader": {
+                "opportunistic": {
+                    "scope_id": "opportunistic_minus_amplitude_watch_v1",
+                    "excluded_features": ["amplitude_mean_20d"],
+                    "fit_reason": "opportunistic 更想做高确定性机会，不想被过强弹性和纯波动吸走注意力；已有证据显示 amplitude_mean_20d 对它更像可降权观察候选。",
+                    "expected_money_improvement": "优先改善 opportunistic 的 20d top10 avg_return 与 mean_cand_minus_eq_ret，同时观察 60d 是否至少不变差太多。",
+                    "risk_guardrail": "不能顺手把 limit_up_like_freq_60d 或 crash_tail_ratio_20d 一起删掉；若 60d 真钱明显更差，禁止 adopt。",
+                }
+            },
+            "scope_evidence_run_ids": [
+                "selector_quality_repair__moe_train_20260413_212922",
+            ],
+            "scope_decision_note": "FScope-O: opportunistic 先做最小排除 amplitude 观察，回答减少纯波动暴露后，机会型题库是否更像高把握机会而不是高噪声弹性。",
+        },
+        "experiment_note": "FScope-O: opportunistic_only_delta",
+    },
+    "fscope_e": {
+        "paired_control_role": "explorer_only_delta",
+        "feature_scope_spec_by_trader": {
+            "by_trader": {
+                "explorer": {
+                    "scope_id": "explorer_minus_amplitude_watch_v1",
+                    "excluded_features": ["amplitude_mean_20d"],
+                    "fit_reason": "explorer 当前正式定位是修复探索型，不是纯探索宽撒网；减少 amplitude_mean_20d 暴露，是在验证它是否能更少追逐纯波动、更多聚焦结构修复确认。",
+                    "expected_money_improvement": "优先改善 explorer 的 20d/60d top10 avg_return，并减少假修复、追涨后回落的题目占比。",
+                    "risk_guardrail": "不能把 explorer 带成纯趋势追涨腿，也不能误删 limit_up_like_freq_60d / crash_tail_ratio_20d 这类可能仍有修复识别价值的因子。",
+                }
+            },
+            "scope_evidence_run_ids": [
+                "selector_quality_repair__moe_train_20260413_212922",
+            ],
+            "scope_decision_note": "FScope-E: explorer 先做最小排除 amplitude 观察，回答修复探索型 trader 是否需要更少纯弹性、更多修复确认。",
+        },
+        "experiment_note": "FScope-E: explorer_only_delta",
+    },
 }
 SHARED_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
     "l1_raw_return_all": {
@@ -136,7 +224,10 @@ def _safe_path_segment(text: str) -> str:
 
 
 def _paired_control_shared_dataset_cache_root(runtime_dir: Path) -> Path:
-    return runtime_dir / "tmp" / "selector_quality_repair" / "shared_dataset_build_cache"
+    override_root = str(os.getenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", "") or "").strip()
+    if override_root:
+        return Path(override_root).expanduser()
+    return Path("/tmp/selector_quality_repair/shared_dataset_build_cache")
 
 
 def _safe_read_json(path: Path) -> dict[str, Any] | None:
@@ -211,6 +302,70 @@ def _normalize_scope_node(raw_node: dict[str, Any] | None) -> dict[str, Any]:
         value = str(payload.get(field) or "").strip()
         if value:
             out[field] = value
+    return out
+
+
+def _normalize_feature_scope_spec_by_trader(payload: dict[str, Any] | None) -> dict[str, Any]:
+    raw = dict(payload or {})
+    by_trader = raw.get("by_trader") if isinstance(raw.get("by_trader"), dict) else {}
+    normalized_by_trader: dict[str, dict[str, Any]] = {}
+    for trader_type, node in dict(by_trader).items():
+        trader_key = str(trader_type or "").strip().lower()
+        if not trader_key:
+            continue
+        normalized_node = _normalize_scope_node(node if isinstance(node, dict) else {})
+        if normalized_node:
+            normalized_by_trader[trader_key] = normalized_node
+    out: dict[str, Any] = {}
+    if normalized_by_trader:
+        out["by_trader"] = normalized_by_trader
+    scope_evidence_run_ids = _normalize_scope_items(raw.get("scope_evidence_run_ids"))
+    if scope_evidence_run_ids:
+        out["scope_evidence_run_ids"] = scope_evidence_run_ids
+    scope_decision_note = str(raw.get("scope_decision_note") or "").strip()
+    if scope_decision_note:
+        out["scope_decision_note"] = scope_decision_note
+    paired_control_run_id = str(raw.get("paired_control_run_id") or "").strip()
+    if paired_control_run_id:
+        out["paired_control_run_id"] = paired_control_run_id
+    paired_control_role = str(raw.get("paired_control_role") or "").strip()
+    if paired_control_role:
+        out["paired_control_role"] = paired_control_role
+    return out
+
+
+def _merge_feature_scope_specs(
+    base: dict[str, Any] | None,
+    overlay: dict[str, Any] | None,
+) -> dict[str, Any]:
+    base_norm = _normalize_feature_scope_spec_by_trader(base)
+    overlay_norm = _normalize_feature_scope_spec_by_trader(overlay)
+    merged_by_trader: dict[str, dict[str, Any]] = {
+        str(trader_type): dict(node)
+        for trader_type, node in dict(base_norm.get("by_trader") or {}).items()
+        if isinstance(node, dict)
+    }
+    for trader_type, node in dict(overlay_norm.get("by_trader") or {}).items():
+        merged_node = dict(merged_by_trader.get(str(trader_type)) or {})
+        merged_node.update(dict(node or {}))
+        merged_by_trader[str(trader_type)] = merged_node
+    merged_scope_evidence_run_ids = _normalize_scope_items(
+        list(base_norm.get("scope_evidence_run_ids") or []) + list(overlay_norm.get("scope_evidence_run_ids") or [])
+    )
+    out: dict[str, Any] = {}
+    if merged_by_trader:
+        out["by_trader"] = merged_by_trader
+    if merged_scope_evidence_run_ids:
+        out["scope_evidence_run_ids"] = merged_scope_evidence_run_ids
+    scope_decision_note = str(overlay_norm.get("scope_decision_note") or base_norm.get("scope_decision_note") or "").strip()
+    if scope_decision_note:
+        out["scope_decision_note"] = scope_decision_note
+    paired_control_run_id = str(overlay_norm.get("paired_control_run_id") or base_norm.get("paired_control_run_id") or "").strip()
+    if paired_control_run_id:
+        out["paired_control_run_id"] = paired_control_run_id
+    paired_control_role = str(overlay_norm.get("paired_control_role") or base_norm.get("paired_control_role") or "").strip()
+    if paired_control_role:
+        out["paired_control_role"] = paired_control_role
     return out
 
 
@@ -301,6 +456,46 @@ def _resolve_shared_label_domain_experiment(
     }
 
 
+def _resolve_feature_scope_experiment(
+    *,
+    experiment_code: str,
+    trader_types: list[str],
+    manual_feature_scope_spec_by_trader: dict[str, Any] | None,
+    manual_paired_control_role: str,
+) -> dict[str, Any]:
+    code = str(experiment_code or "").strip().lower()
+    normalized_traders = _normalize_trader_types(trader_types)
+    manual_spec = _normalize_feature_scope_spec_by_trader(manual_feature_scope_spec_by_trader)
+    if not code:
+        return {
+            "experiment_code": "",
+            "feature_scope_spec_by_trader": manual_spec,
+            "paired_control_role": str(manual_paired_control_role or "").strip(),
+            "experiment_note": "",
+        }
+    preset = dict(FEATURE_SCOPE_EXPERIMENT_PRESETS.get(code) or {})
+    if not preset:
+        raise ValueError(f"unsupported_feature_scope_experiment:{code}")
+    preset_spec = _normalize_feature_scope_spec_by_trader(preset.get("feature_scope_spec_by_trader"))
+    filtered_preset_by_trader = {
+        str(trader_type): dict((preset_spec.get("by_trader") or {}).get(str(trader_type)) or {})
+        for trader_type in normalized_traders
+        if dict((preset_spec.get("by_trader") or {}).get(str(trader_type)) or {})
+    }
+    filtered_preset_spec = {
+        "by_trader": filtered_preset_by_trader,
+        "scope_evidence_run_ids": list(preset_spec.get("scope_evidence_run_ids") or []),
+        "scope_decision_note": str(preset_spec.get("scope_decision_note") or "").strip(),
+    }
+    merged_spec = _merge_feature_scope_specs(filtered_preset_spec, manual_spec)
+    return {
+        "experiment_code": code,
+        "feature_scope_spec_by_trader": merged_spec,
+        "paired_control_role": str(manual_paired_control_role or preset.get("paired_control_role") or "").strip(),
+        "experiment_note": str(preset.get("experiment_note") or "").strip(),
+    }
+
+
 def _build_shared_scope_node() -> dict[str, Any]:
     return {
         "scope_id": str(STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID),
@@ -362,6 +557,7 @@ def _build_reference_classification(
 def _build_experiment_accounting(
     *,
     resolved_label_domain: dict[str, Any],
+    resolved_feature_scope_experiment: dict[str, Any],
     retrain_exclude_feature_groups: list[str] | None,
     retrain_exclude_features: list[str] | None,
     merged_feature_scope_spec: dict[str, Any] | None,
@@ -372,6 +568,9 @@ def _build_experiment_accounting(
     label_note = str(label_domain_payload.get("experiment_note") or "").strip()
     label_overrides = dict(label_domain_payload.get("label_spec_overrides_by_trader") or {})
     sample_half_life = label_domain_payload.get("sample_time_decay_half_life_days")
+    feature_scope_experiment_payload = dict(resolved_feature_scope_experiment or {})
+    feature_scope_experiment_code = str(feature_scope_experiment_payload.get("experiment_code") or "").strip()
+    feature_scope_experiment_note = str(feature_scope_experiment_payload.get("experiment_note") or "").strip()
 
     feature_groups = [str(x) for x in list(retrain_exclude_feature_groups or []) if str(x).strip()]
     feature_names = [str(x) for x in list(retrain_exclude_features or []) if str(x).strip()]
@@ -444,6 +643,14 @@ def _build_experiment_accounting(
                 },
             }
         )
+    if feature_scope_experiment_code:
+        change_items.append(
+            {
+                "change_kind": "feature_scope_experiment_preset",
+                "change_code": feature_scope_experiment_code,
+                "change_note": feature_scope_experiment_note,
+            }
+        )
 
     has_label_domain_delta = bool(label_experiment_code or label_overrides or sample_half_life is not None)
     has_factor_domain_delta = bool(feature_groups or feature_names or effective_scope_delta_traders)
@@ -465,6 +672,7 @@ def _build_experiment_accounting(
         "has_label_domain_delta": bool(has_label_domain_delta),
         "has_factor_domain_delta": bool(has_factor_domain_delta),
         "shared_label_domain_experiment": label_experiment_code,
+        "feature_scope_experiment": feature_scope_experiment_code,
         "sample_time_decay_half_life_days": int(sample_half_life) if sample_half_life is not None else None,
         "label_override_traders": sorted(label_overrides.keys()),
         "feature_delta_summary": {
@@ -767,6 +975,7 @@ def _build_recent_success_index_entry(report: dict[str, Any] | None) -> dict[str
         "trader_types": list(inputs.get("trader_types") or []),
         "experiment_domain": str(experiment_accounting.get("experiment_domain") or "").strip(),
         "shared_label_domain_experiment": str(experiment_accounting.get("shared_label_domain_experiment") or "").strip(),
+        "feature_scope_experiment": str(experiment_accounting.get("feature_scope_experiment") or "").strip(),
         "excluded_feature_groups": list(((experiment_accounting.get("feature_delta_summary") or {}).get("excluded_feature_groups") or [])),
         "excluded_features": list(((experiment_accounting.get("feature_delta_summary") or {}).get("excluded_features") or [])),
         "effective_scope_delta_traders": list(
@@ -860,31 +1069,186 @@ def _extract_topk_payload_by_horizon(
     )
 
 
+_TRADER_WINDOW_WEIGHTS: dict[str, dict[str, float]] = {
+    "stable": {"5d": 0.05, "10d": 0.15, "20d": 0.40, "60d": 0.40},
+    "trend": {"5d": 0.10, "10d": 0.25, "20d": 0.40, "60d": 0.25},
+    "opportunistic": {"5d": 0.40, "10d": 0.35, "20d": 0.20, "60d": 0.05},
+    "explorer": {"5d": 0.25, "10d": 0.35, "20d": 0.30, "60d": 0.10},
+}
+
+_TRADER_LAYER_WEIGHTS: dict[str, dict[str, float]] = {
+    "stable": {"top10": 0.25, "top20": 0.35, "pool": 0.40},
+    "trend": {"top10": 0.30, "top20": 0.35, "pool": 0.35},
+    "opportunistic": {"top10": 0.45, "top20": 0.35, "pool": 0.20},
+    "explorer": {"top10": 0.30, "top20": 0.40, "pool": 0.30},
+}
+
+_TRADER_CORE_HORIZONS: dict[str, list[str]] = {
+    "stable": ["20d", "60d"],
+    "trend": ["10d", "20d", "60d"],
+    "opportunistic": ["5d", "10d"],
+    "explorer": ["10d", "20d"],
+}
+
+
+def _normalize_trader_key(trader_type: str) -> str:
+    return str(trader_type or "").strip().lower()
+
+
+def _weighted_metric_from_map(
+    metric_map: dict[str, Any],
+    weights: dict[str, float],
+) -> float | None:
+    weighted_sum = 0.0
+    weight_sum = 0.0
+    for horizon, weight in dict(weights or {}).items():
+        value = _safe_float_or_none(metric_map.get(str(horizon)))
+        if value is None:
+            continue
+        weighted_sum += float(value) * float(weight)
+        weight_sum += float(weight)
+    if weight_sum <= 0.0:
+        return None
+    return float(weighted_sum / weight_sum)
+
+
+def _build_top20_future_diag_summary(
+    diag_by_horizon: dict[str, Any] | None,
+    weights: dict[str, float],
+) -> dict[str, Any]:
+    payload = diag_by_horizon if isinstance(diag_by_horizon, dict) else {}
+    by_horizon: dict[str, Any] = {}
+    metric_map: dict[str, float] = {}
+    for horizon in ("5d", "10d", "20d", "60d"):
+        node = payload.get(horizon) if isinstance(payload.get(horizon), dict) else {}
+        value = _safe_float_or_none(node.get("future_excess_return_vs_equal_weight_mean"))
+        by_horizon[horizon] = {
+            "future_excess_return_vs_equal_weight_mean": value,
+            "future_return_mean": _safe_float_or_none(node.get("future_return_mean")),
+            "future_return_count": int(node.get("future_return_count") or 0),
+            "valid_group_count": int(node.get("valid_group_count") or 0),
+        }
+        if value is not None:
+            metric_map[horizon] = float(value)
+    weighted_score = _weighted_metric_from_map(metric_map, weights)
+    status = (
+        "positive_or_flat"
+        if weighted_score is not None and weighted_score >= 0.0
+        else ("negative" if weighted_score is not None else "missing")
+    )
+    return {
+        "selection_policy": str(payload.get("selection_policy") or "pred_top20pct_vs_equal_weight_group_mean"),
+        "selection_ratio": _safe_float_or_none(payload.get("selection_ratio")),
+        "weighted_excess_return_score": weighted_score,
+        "status": status,
+        "by_horizon": by_horizon,
+    }
+
+
+def _read_manifest_future_diag_by_trader(
+    runtime_dir: Path,
+    manifest_path: Path | None,
+) -> dict[str, dict[str, Any]]:
+    manifest = manifest_path if isinstance(manifest_path, Path) else _resolve_latest_manifest_path(runtime_dir)
+    if not isinstance(manifest, Path) or not manifest.exists():
+        return {}
+    payload = _safe_read_json(manifest)
+    if not isinstance(payload, dict):
+        return {}
+    raw = payload.get("future_return_diagnostics_by_trader")
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for trader_type, node in raw.items():
+        if not isinstance(node, dict):
+            continue
+        val_node = node.get("val") if isinstance(node.get("val"), dict) else {}
+        out[_normalize_trader_key(str(trader_type))] = dict(val_node)
+    return out
+
+
+def _build_pool_gate_status(
+    *,
+    trader_type: str,
+    profitability_gate: dict[str, Any] | None,
+) -> dict[str, Any]:
+    gate = profitability_gate if isinstance(profitability_gate, dict) else {}
+    gate_status = str(gate.get("status") or "missing")
+    gate_reason = str(gate.get("reason") or "").strip()
+    core_horizons = [str(x) for x in (_TRADER_CORE_HORIZONS.get(_normalize_trader_key(trader_type)) or ["20d", "60d"])]
+    by_horizon = gate.get("by_horizon") if isinstance(gate.get("by_horizon"), dict) else {}
+    core_values: list[float] = []
+    core_missing: list[str] = []
+    for horizon in core_horizons:
+        digits = "".join(ch for ch in str(horizon) if ch.isdigit())
+        try:
+            node = by_horizon.get(int(digits)) if digits else None
+        except Exception:
+            node = None
+        weeks = node.get("weeks") if isinstance(node, dict) else []
+        valid = [
+            _safe_float_or_none(item.get("mean_cand_minus_eq_ret"))
+            for item in weeks
+            if isinstance(item, dict) and item.get("mean_cand_minus_eq_ret") is not None
+        ]
+        valid = [float(x) for x in valid if x is not None]
+        if not valid:
+            core_missing.append(str(horizon))
+            continue
+        core_values.append(float(sum(valid) / len(valid)))
+    core_mean = float(sum(core_values) / len(core_values)) if core_values else None
+    if gate_status == "fail" and any(float(x) < -0.02 for x in core_values):
+        status = "redline_fail"
+    elif gate_status == "fail" or (core_mean is not None and core_mean < 0.0):
+        status = "soft_penalty"
+    elif gate_status in {"pass", "ok"}:
+        status = "healthy_or_improving"
+    else:
+        status = "review_required"
+    return {
+        "status": status,
+        "gate_status": gate_status,
+        "gate_reason": gate_reason,
+        "core_horizons": core_horizons,
+        "core_mean_cand_minus_eq_ret": core_mean,
+        "missing_core_horizons": core_missing,
+    }
+
+
 def _build_selector_acceptance_protocol() -> dict[str, Any]:
     return {
-        "version": "selector_money_first_v1",
-        "summary_line": "先看20d/60d真钱，再看profitability_gate，再看回撤低权重，最后才看排序解释。",
+        "version": "selector_money_first_v2",
+        "summary_line": "先看按 trader 风格加权的 5d/10d/20d/60d 真钱层，再看前排整体宽口径，再看整体股票池三档状态，回撤低权重，最后才看排序解释。",
+        "window_weights_by_trader": dict(_TRADER_WINDOW_WEIGHTS),
+        "layer_weights_by_trader": dict(_TRADER_LAYER_WEIGHTS),
+        "core_horizons_by_trader": dict(_TRADER_CORE_HORIZONS),
         "priority_order": [
             {
                 "rank": 1,
-                "layer": "money_first",
-                "fields": ["topk_quality_by_horizon.20d.avg_return", "topk_quality_by_horizon.60d.avg_return"],
-                "note": "先看 20d/60d 的 Top10 真钱收益，不能先看 rank_ic 漂亮就 adopt。",
+                "layer": "weighted_money_first",
+                "fields": ["topk_quality_by_horizon.5d/10d/20d/60d.avg_return", "window_weights_by_trader.*"],
+                "note": "先看按 trader 风格加权后的 Top10 真钱收益；短周期 trader 不再被统一 20d/60d 主裁判误伤。",
             },
             {
                 "rank": 2,
-                "layer": "profitability_gate",
-                "fields": ["promotion_evidence_last.profitability_gate.status", "promotion_evidence_last.profitability_gate.reason"],
-                "note": "再看是否仍输给等权或已接近通过正式赚钱门禁。",
+                "layer": "top20_breadth",
+                "fields": ["future_return_diagnostics_by_trader.*.pred_top20pct_vs_equal_weight_group_mean"],
+                "note": "再看前排整体是否稳定优于组内等权，避免只靠 1~2 只运气股好看。",
             },
             {
                 "rank": 3,
+                "layer": "pool_health",
+                "fields": ["promotion_evidence_last.profitability_gate.status", "promotion_evidence_last.profitability_gate.by_horizon", "mean_cand_minus_eq_ret"],
+                "note": "整体股票池不再要求永远全面转正；只把明显喂错题列为红线失败，轻微偏弱只做软扣分。",
+            },
+            {
+                "rank": 4,
                 "layer": "drawdown_tiebreak",
                 "fields": ["topk_quality_by_horizon.*.avg_max_drawdown", "topk_quality_by_horizon.*.worst_max_drawdown"],
                 "note": "回撤只做低权重 tie-break（并列时再看），避免为了小回撤牺牲真钱主目标。",
             },
             {
-                "rank": 4,
+                "rank": 5,
                 "layer": "ranking_explain_only",
                 "fields": ["rank_ic_by_horizon.*.rank_ic_mean", "rank_ic_by_horizon.*.ic_ir", "decile_spread_by_horizon.*.spread"],
                 "note": "rank_ic / decile_spread 只做解释，不得先于真钱层决定 adopt。",
@@ -895,72 +1259,108 @@ def _build_selector_acceptance_protocol() -> dict[str, Any]:
 
 def _build_selector_acceptance_summary(
     *,
+    runtime_dir: Path,
+    manifest_path: Path | None,
     quality_payload: dict[str, Any] | None,
     profitability_gate: dict[str, Any] | None,
 ) -> dict[str, Any]:
     payload = quality_payload if isinstance(quality_payload, dict) else {}
     by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    future_diag_by_trader = _read_manifest_future_diag_by_trader(runtime_dir, manifest_path)
     trader_rows: list[dict[str, Any]] = []
-    any_negative_money = False
+    any_redline = False
+    any_soft_penalty = False
     any_drawdown_available = False
     for trader_type, trader_payload in by_trader.items():
         if not isinstance(trader_payload, dict):
             continue
-        rank20, topk20, decile20 = _extract_topk_payload_by_horizon(trader_payload, "20d")
-        rank60, topk60, decile60 = _extract_topk_payload_by_horizon(trader_payload, "60d")
-        avg20 = _safe_float_or_none(topk20.get("avg_return"))
-        avg60 = _safe_float_or_none(topk60.get("avg_return"))
+        trader_key = _normalize_trader_key(str(trader_type))
+        window_weights = dict(_TRADER_WINDOW_WEIGHTS.get(trader_key) or _TRADER_WINDOW_WEIGHTS["stable"])
+        layer_weights = dict(_TRADER_LAYER_WEIGHTS.get(trader_key) or _TRADER_LAYER_WEIGHTS["stable"])
+        top10_by_horizon: dict[str, float] = {}
+        ranking_explain: dict[str, Any] = {}
+        for horizon in ("5d", "10d", "20d", "60d"):
+            rank_payload, topk_payload, decile_payload = _extract_topk_payload_by_horizon(trader_payload, horizon)
+            top10_val = _safe_float_or_none(topk_payload.get("avg_return"))
+            if top10_val is not None:
+                top10_by_horizon[horizon] = float(top10_val)
+            ranking_explain[horizon] = {
+                "rank_ic_mean": _safe_float_or_none(rank_payload.get("rank_ic_mean")),
+                "decile_spread": _safe_float_or_none(decile_payload.get("spread")),
+            }
+        weighted_top10 = _weighted_metric_from_map(top10_by_horizon, window_weights)
+        top20_summary = _build_top20_future_diag_summary(
+            diag_by_horizon=future_diag_by_trader.get(trader_key),
+            weights=window_weights,
+        )
+        pool_gate = _build_pool_gate_status(trader_type=trader_key, profitability_gate=profitability_gate)
+        layer_score_parts: list[float] = []
+        if weighted_top10 is not None:
+            layer_score_parts.append(float(weighted_top10) * float(layer_weights.get("top10", 0.0)))
+        top20_score = _safe_float_or_none(top20_summary.get("weighted_excess_return_score"))
+        if top20_score is not None:
+            layer_score_parts.append(float(top20_score) * float(layer_weights.get("top20", 0.0)))
+        pool_score = _safe_float_or_none(pool_gate.get("core_mean_cand_minus_eq_ret"))
+        if pool_score is not None:
+            layer_score_parts.append(float(pool_score) * float(layer_weights.get("pool", 0.0)))
+        weighted_total_score = float(sum(layer_score_parts)) if layer_score_parts else None
         avg_mdd = _safe_float_or_none(
-            topk20.get("avg_max_drawdown")
-            if topk20.get("avg_max_drawdown") is not None
-            else topk60.get("avg_max_drawdown")
+            (trader_payload.get("topk_quality_by_horizon") or {}).get("20d", {}).get("avg_max_drawdown")
+            if isinstance((trader_payload.get("topk_quality_by_horizon") or {}).get("20d"), dict)
+            else None
         )
         worst_mdd = _safe_float_or_none(
-            topk20.get("worst_max_drawdown")
-            if topk20.get("worst_max_drawdown") is not None
-            else topk60.get("worst_max_drawdown")
+            (trader_payload.get("topk_quality_by_horizon") or {}).get("60d", {}).get("worst_max_drawdown")
+            if isinstance((trader_payload.get("topk_quality_by_horizon") or {}).get("60d"), dict)
+            else None
         )
         if avg_mdd is not None or worst_mdd is not None:
             any_drawdown_available = True
-        if (avg20 is not None and avg20 < 0.0) or (avg60 is not None and avg60 < 0.0):
-            any_negative_money = True
+        if str(pool_gate.get("status") or "") == "redline_fail":
+            any_redline = True
+        elif str(pool_gate.get("status") or "") == "soft_penalty":
+            any_soft_penalty = True
         trader_rows.append(
             {
-                "trader_type": str(trader_type),
-                "money_layer": {
-                    "top10_avg_return_20d": avg20,
-                    "top10_avg_return_60d": avg60,
+                "trader_type": str(trader_key),
+                "window_weights": dict(window_weights),
+                "layer_weights": dict(layer_weights),
+                "weighted_money_layer": {
+                    "weighted_top10_avg_return": weighted_top10,
+                    "top10_avg_return_by_horizon": dict(top10_by_horizon),
                     "status": (
-                        "negative"
-                        if (avg20 is not None and avg20 < 0.0) or (avg60 is not None and avg60 < 0.0)
-                        else "non_negative_or_missing"
+                        "improving_or_flat"
+                        if weighted_top10 is not None and weighted_top10 >= 0.0
+                        else ("negative" if weighted_top10 is not None else "missing")
                     ),
                 },
+                "breadth_layer": dict(top20_summary),
+                "pool_health_layer": dict(pool_gate),
+                "weighted_total_score": weighted_total_score,
                 "drawdown_tiebreak": {
                     "avg_max_drawdown": avg_mdd,
                     "worst_max_drawdown": worst_mdd,
                     "status": "available" if avg_mdd is not None or worst_mdd is not None else "missing",
                 },
-                "ranking_explain_only": {
-                    "rank_ic_mean_20d": _safe_float_or_none(rank20.get("rank_ic_mean")),
-                    "rank_ic_mean_60d": _safe_float_or_none(rank60.get("rank_ic_mean")),
-                    "decile_spread_20d": _safe_float_or_none(decile20.get("spread")),
-                    "decile_spread_60d": _safe_float_or_none(decile60.get("spread")),
-                },
+                "ranking_explain_only": dict(ranking_explain),
             }
         )
     gate = profitability_gate if isinstance(profitability_gate, dict) else {}
     gate_status = str(gate.get("status") or "missing")
     gate_reason = str(gate.get("reason") or "").strip()
-    if gate_status == "fail" or any_negative_money:
-        status = "money_first_blocked"
+    if any_redline:
+        status = "weighted_money_redline_blocked"
+    elif any_soft_penalty:
+        status = "weighted_money_soft_penalty"
     elif gate_status in {"pass", "ok"}:
-        status = "money_first_passed"
+        status = "weighted_money_ready"
     else:
-        status = "money_first_review"
+        status = "weighted_money_review"
     summary_parts = []
-    if any_negative_money:
-        summary_parts.append("20d/60d 真钱层仍有负值，禁止仅凭排序指标 adopt")
+    if any_redline:
+        summary_parts.append("目标 trader 加权真钱层或整体股票池触发红线失败，禁止 adopt")
+    elif any_soft_penalty:
+        summary_parts.append("整体股票池仅轻微偏弱，当前只允许继续观察，不直接 adopt")
     if gate_status:
         summary_parts.append(f"profitability_gate={gate_status}")
     if gate_reason:
@@ -970,13 +1370,25 @@ def _build_selector_acceptance_summary(
     return {
         "status": status,
         "summary_line": "｜".join(summary_parts) if summary_parts else "当前无可用 selector 验收摘要。",
-        "money_first_layer": {
-            "status": "negative_present" if any_negative_money else "non_negative_or_missing",
+        "weighted_money_layer": {
+            "status": (
+                "redline_fail_present"
+                if any_redline
+                else ("soft_penalty_present" if any_soft_penalty else "healthy_or_review")
+            ),
             "by_trader": trader_rows,
         },
         "profitability_gate_layer": {
             "status": gate_status,
             "reason": gate_reason,
+        },
+        "pool_health_layer": {
+            "status": (
+                "redline_fail_present"
+                if any_redline
+                else ("soft_penalty_present" if any_soft_penalty else "healthy_or_review")
+            ),
+            "policy_note": "整体股票池不再要求永远全面转正；明显喂错题才列为红线失败，轻微偏弱只做软扣分。",
         },
         "drawdown_tiebreak_layer": {
             "status": "available" if any_drawdown_available else "missing",
@@ -1477,6 +1889,7 @@ def _run_lgbm_retrain(
         "paired_control_run_id": str(out.get("paired_control_run_id") or ""),
         "paired_control_role": str(out.get("paired_control_role") or ""),
         "shared_dataset_build_reuse": dict(out.get("shared_dataset_build_reuse") or {}),
+        "stock_behavior_preflight": dict(out.get("stock_behavior_preflight") or {}),
         "stock_selection_quality_snapshot_path": str(out.get("stock_selection_quality_snapshot_path") or ""),
         "stock_selection_quality_frozen_snapshot_path": str(out.get("stock_selection_quality_frozen_snapshot_path") or ""),
         "stock_selection_quality_history_path": str(out.get("stock_selection_quality_history_path") or ""),
@@ -1545,6 +1958,7 @@ def run_stock_selector_quality_repair(
     retrain_exclude_feature_groups: list[str] | None = None,
     retrain_exclude_features: list[str] | None = None,
     retrain_feature_scope_spec_by_trader: dict[str, Any] | None = None,
+    retrain_feature_scope_experiment: str = "",
     retrain_label_spec_overrides_by_trader: dict[str, Any] | None = None,
     retrain_shared_label_domain_experiment: str = "",
     retrain_sample_time_decay_half_life_days: int | None = None,
@@ -1605,9 +2019,22 @@ def run_stock_selector_quality_repair(
         manual_sample_time_decay_half_life_days=retrain_sample_time_decay_half_life_days,
         manual_paired_control_role=str(retrain_paired_control_role or ""),
     )
-    resolved_paired_control_role = str(resolved_label_domain.get("paired_control_role") or retrain_paired_control_role or "").strip()
+    if str(retrain_feature_scope_experiment or "").strip() and str(retrain_shared_label_domain_experiment or "").strip():
+        raise ValueError("feature_scope_experiment_conflicts_with_shared_label_domain_experiment")
+    resolved_feature_scope_experiment = _resolve_feature_scope_experiment(
+        experiment_code=str(retrain_feature_scope_experiment or ""),
+        trader_types=list(trader_types),
+        manual_feature_scope_spec_by_trader=dict(retrain_feature_scope_spec_by_trader or {}),
+        manual_paired_control_role=str(retrain_paired_control_role or ""),
+    )
+    resolved_paired_control_role = str(
+        resolved_label_domain.get("paired_control_role")
+        or resolved_feature_scope_experiment.get("paired_control_role")
+        or retrain_paired_control_role
+        or ""
+    ).strip()
     merged_feature_scope_spec = _merge_paired_control_metadata(
-        feature_scope_spec_by_trader=dict(retrain_feature_scope_spec_by_trader or {}),
+        feature_scope_spec_by_trader=dict(resolved_feature_scope_experiment.get("feature_scope_spec_by_trader") or {}),
         paired_control_run_id=str(retrain_paired_control_run_id or ""),
         paired_control_role=resolved_paired_control_role,
     )
@@ -1669,6 +2096,7 @@ def run_stock_selector_quality_repair(
     )
     experiment_accounting = _build_experiment_accounting(
         resolved_label_domain=dict(resolved_label_domain or {}),
+        resolved_feature_scope_experiment=dict(resolved_feature_scope_experiment or {}),
         retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
         retrain_exclude_features=list(retrain_exclude_features or []),
         merged_feature_scope_spec=dict(merged_feature_scope_spec or {}),
@@ -1683,6 +2111,8 @@ def run_stock_selector_quality_repair(
         effective_quality_payload = quality_payload if isinstance(quality_payload, dict) else {}
     acceptance_protocol = _build_selector_acceptance_protocol()
     acceptance_summary = _build_selector_acceptance_summary(
+        runtime_dir=runtime_dir,
+        manifest_path=manifest_path,
         quality_payload=effective_quality_payload,
         profitability_gate=profitability_gate,
     )
@@ -1706,6 +2136,8 @@ def run_stock_selector_quality_repair(
             "retrain_exclude_feature_groups": list(retrain_exclude_feature_groups or []),
             "retrain_exclude_features": list(retrain_exclude_features or []),
             "retrain_feature_scope_spec_by_trader": dict(merged_feature_scope_spec or {}),
+            "retrain_feature_scope_experiment": str(resolved_feature_scope_experiment.get("experiment_code") or ""),
+            "retrain_feature_scope_experiment_note": str(resolved_feature_scope_experiment.get("experiment_note") or ""),
             "retrain_effective_feature_scope_spec_by_trader": dict(effective_feature_scope_spec or {}),
             "retrain_label_spec_overrides_by_trader": dict(resolved_label_domain.get("label_spec_overrides_by_trader") or {}),
             "retrain_shared_label_domain_experiment": str(resolved_label_domain.get("experiment_code") or ""),
@@ -1786,6 +2218,11 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--retrain-feature-scope-experiment",
+        default="",
+        help="可选：per-trader scope 正式实验预设，支持 fscope_s / fscope_t / fscope_o / fscope_e",
+    )
+    parser.add_argument(
         "--retrain-label-spec-overrides-by-trader-json",
         default="",
         help="可选：按 trader 覆盖 label_family / industry_neutral_label / label_epsilon / tail_risk_threshold 的 JSON 文本或 JSON 文件路径",
@@ -1850,6 +2287,7 @@ def main() -> int:
         retrain_exclude_feature_groups=_split_csv(args.retrain_exclude_feature_groups, default=()),
         retrain_exclude_features=_split_csv(args.retrain_exclude_features, default=()),
         retrain_feature_scope_spec_by_trader=_load_json_text_or_path(args.retrain_feature_scope_by_trader_json),
+        retrain_feature_scope_experiment=str(args.retrain_feature_scope_experiment or ""),
         retrain_label_spec_overrides_by_trader=_load_json_text_or_path(args.retrain_label_spec_overrides_by_trader_json),
         retrain_shared_label_domain_experiment=str(args.retrain_shared_label_domain_experiment or ""),
         retrain_sample_time_decay_half_life_days=(

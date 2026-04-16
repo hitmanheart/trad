@@ -181,6 +181,68 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
         json.dumps(
             {
                 "status": "review_required",
+                "inputs": {
+                    "paired_control_history_keep_runs": 6,
+                },
+                "reference_classification": {
+                    "reference_kind": "paired_control_formal_reference",
+                },
+                "paired_control_plan": {
+                    "enabled": True,
+                    "paired_control_role": "stable_only_delta",
+                    "paired_control_run_id": "pair_demo_scope_001",
+                    "target_trader": "stable",
+                    "target_traders": [],
+                },
+                "inputs": {
+                    "retrain_effective_feature_scope_spec_by_trader": {
+                        "scope_decision_note": "只改 stable，其余 trader 保持 shared baseline。",
+                    }
+                },
+                "acceptance_protocol": {
+                    "version": "selector_money_first_v2",
+                    "summary_line": "先看按 trader 风格加权的 5d/10d/20d/60d 真钱层，再看前排整体宽口径，再看整体股票池三档状态，回撤低权重，最后才看排序解释。",
+                },
+                "acceptance_summary": {
+                    "status": "weighted_money_soft_penalty",
+                    "summary_line": "整体股票池轻微偏弱，当前只允许继续观察，不直接 adopt。",
+                    "weighted_money_layer": {
+                        "by_trader": [
+                            {
+                                "trader_type": "stable",
+                                "weighted_money_layer": {
+                                    "weighted_top10_avg_return": 0.021,
+                                    "status": "improving_or_flat",
+                                },
+                                "breadth_layer": {"status": "positive_or_flat"},
+                                "pool_health_layer": {"status": "soft_penalty"},
+                                "weighted_total_score": 0.013,
+                            }
+                        ]
+                    },
+                },
+                "retrain_result": {
+                    "training_parameter_snapshot": {
+                        "scope_evidence_run_ids": ["scope_run_001"],
+                    },
+                    "feature_scope_by_trader": {
+                        "stable": "stable_scope_v2",
+                        "trend": "shared_scope_all_traders",
+                    },
+                    "feature_scope_details_by_trader": {
+                        "stable": {
+                            "excluded_feature_groups": ["stock_behavior_daily_frame"],
+                            "excluded_features": ["crash_tail_ratio_20d"],
+                            "fit_reason": "减少尾部噪声暴露",
+                            "expected_money_improvement": "稳定型少踩大回撤票",
+                            "risk_guardrail": "不能明显伤害 trend",
+                        },
+                        "trend": {
+                            "excluded_feature_groups": [],
+                            "excluded_features": [],
+                        },
+                    },
+                },
                 "intervention_summary": {
                     "severity": "warning",
                     "title": "当前建议人工介入修 selector。",
@@ -188,11 +250,20 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
                     "reasons": ["fundamental_snapshot 被标成拖后腿候选。"],
                     "next_actions": ["先看弱组，再决定是否重训 selector。"],
                 },
+                "paired_control_retention": {
+                    "keep_run_count": 6,
+                    "kept_paired_control_run_ids": ["pair_demo_scope_001"],
+                    "pruned_shared_dataset_cache_dirs": [],
+                },
             },
             ensure_ascii=False,
         ),
         encoding="utf-8",
     )
+    cache_root = tmp_path / "runtime_data" / "tmp" / "selector_quality_repair" / "shared_dataset_build_cache"
+    cache_dir = cache_root / "pair_demo__12345678"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / "demo.bin").write_bytes(b"a" * 2048)
     monkeypatch.setattr(
         data_service,
         "_resolve_project_file",
@@ -232,6 +303,15 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     assert "继续研究谁" in out["factor_governance_human_summary"]["headline"]
     assert "stock_daily_state" in out["factor_governance_human_summary"]["quick_takeaways"][0]
     assert out["selector_quality_repair_status"] == "review_required"
+    assert out["selector_acceptance_protocol"]["version"] == "selector_money_first_v2"
+    assert out["selector_acceptance_summary"]["status"] == "weighted_money_soft_penalty"
+    assert out["selector_acceptance_rows"][0]["trader_type"] == "stable"
+    assert out["selector_scope_summary"]["reference_kind"] == "paired_control_formal_reference"
+    assert out["selector_scope_summary"]["paired_control_role"] == "stable_only_delta"
+    assert out["selector_scope_rows"][0]["trader_type"] == "stable"
+    assert out["selector_scope_rows"][0]["scope_id"] == "stable_scope_v2"
+    assert out["selector_cache_summary"]["keep_run_count"] == 6
+    assert out["selector_cache_summary"]["cache_dir_count"] == 1
     assert out["intervention_summary"]["severity"] == "warning"
     assert "人工介入修 selector" in out["intervention_summary"]["title"]
 

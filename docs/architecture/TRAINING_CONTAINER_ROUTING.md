@@ -118,6 +118,188 @@
 - 后台调度器启动
   - `docker compose up -d scheduler`
 
+## 6.1 重 I/O 存储分层治理（慢盘/快盘）
+
+- 我们想做什么
+  - 把项目里“哪些路径是慢盘、哪些路径是快盘、哪些业务该写哪里”固定成 SSOT，避免后续新人或新 AI 又把重 I/O 临时文件写回慢盘。
+- 为什么要做
+  - 对炒股赚钱来说，训练、对照、长回测最怕被 I/O 拖慢；如果重 I/O 临时产物继续挤在慢盘，就会直接拖慢验证“这版选股/训练到底能不能多赚钱”的速度。
+- 做完如何判断有没有用
+  - 新增重 I/O 业务时，能先按本节选对落盘层；正式训练/对照的临时 cache 不再默认写到 `/app/runtime_data/tmp`；正式证据仍能稳定回写并被人直接查看。
+
+- 当前已确认的物理事实（2026-04-16，北京时间）
+  - `/app`
+    - 当前是宿主机项目目录 bind mount 进容器；在 `scheduler_iofast/heavy` 里走 `9p` 共享挂载。
+    - 人话：这里最适合放源码、文档、Git 工作区、少量正式 JSON 证据；不适合新增大体量高频临时读写。
+  - `/app/trad_data/unified`
+    - 在 `scheduler_iofast/heavy` 中挂载为 Docker 本地快照卷（只读）。
+    - 人话：长跑训练读行情/派生数据时，已经不走 `/app` 那条慢共享盘。
+  - `/tmp`
+    - 当前是容器本地可写层，不走宿主机 `9p` 共享挂载。
+    - 人话：适合放临时 cache、共享备料、中间数组、临时日志。
+  - Docker named volume
+    - 当前 `mongo_data / redis_data / trad_data_unified_snapshot` 已属于 Docker 本地持久层。
+    - 人话：适合“体量较大、可复用、但不需要人天天直接打开”的持久资产。
+
+- 当前分层清单（正式口径）
+  - A 层：共享开发层（慢盘，`/app`）
+    - 适合放：
+      - 源码、文档、测试、Git 资产
+      - 正式小文件证据：manifest、repair、frozen snapshot 指针、离线评估 latest/history
+      - 需要被宿主机直接查看/编辑/提交的产物
+    - 不适合放：
+      - 高频大数组 cache
+      - 长跑训练 prepared cache
+      - 可重建的大体量中间文件
+  - B 层：容器本地临时快层（快盘，`/tmp`）
+    - 适合放：
+      - 同批实验共享 cache
+      - 训练 prepared cache
+      - 回测/compare 中间缓存
+      - 研究型临时日志
+    - 当前已落地：
+      - `RL_TRAINING_PREPARED_CACHE_ROOT=/tmp/rl_training_prepared`
+      - `STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT=/tmp/selector_quality_repair/shared_dataset_build_cache`
+  - C 层：Docker 本地持久快层（快盘，named volume）
+    - 适合放：
+      - 统一数据快照
+      - 数据库
+      - 后续若出现“体量大、长期复用、但不需要宿主机直接逐个打开”的 cache/派生层
+  - D 层：正式结果发布层（回写到 `/app/runtime_data`）
+    - 适合放：
+      - 正式 manifest / registry / latest / history
+      - repair/history、frozen quality evidence、offline_eval、promotion_evidence
+    - 原则：
+      - 正式结果可以慢一点，但必须稳定、可审计、可被人直接打开
+
+- 当前审计后的重点业务归位（2026-04-16，北京时间）
+  - 已在快层的重 I/O
+    - `trad_data_unified_snapshot`：长跑读数据快照
+    - `mongo_data / redis_data`：数据库
+    - `RL_TRAINING_PREPARED_CACHE_ROOT`
+    - `STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT`
+    - `SECTOR_FEATURE_PROVIDER_CACHE_ROOT`
+    - `POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT`
+    - `MAX_POSITION_SIZE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT`
+    - `EXIT_POLICY_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT`
+  - 仍必须留在 `/app` 的正式写盘业务
+    - `stock_behavior` 正式派生层与 manifest/pointer
+    - `runtime_data/*` 下的正式报告、历史证据、latest 指针
+    - `models/stock_selection_lgbm_ranker/*` 等正式模型资产
+  - 后续优先继续排查/迁移的重 I/O 候选
+    - `runtime_data/tmp/` 下的长跑临时日志与研究缓存
+    - 除已快层化的 `position_sizing / max_position_size / exit_policy` 之外，其他长窗 compare / replay 的可重建中间缓存
+    - 新增训练链若产生大数组中间文件，默认不得直接写 `/app/runtime_data/tmp`
+
+  - 新增重 I/O 业务的强约束（防回退）
+  - 新增任何 cache / prepared data / 大临时日志前，必须先回答 3 个问题：
+    - 这是正式证据，还是可重建临时产物？
+    - 是否需要宿主机直接频繁查看？
+    - 是否会高频大体量读写？
+  - 只要答案是“可重建 + 高 I/O”，默认必须：
+    - 优先写 `/tmp` 或 Docker named volume
+    - 提供显式 `*_CACHE_ROOT / *_TMP_ROOT / *_ARTIFACT_ROOT` 配置入口
+    - 禁止把默认根路径写死到 `/app/runtime_data/tmp`
+  - 只有“正式证据 / 必须直接人工查看 / Git 或文档资产”才允许默认留在 `/app`
+  - 人话：
+    - 新增大 cache 时，先问“能不能重建”；能重建就别先写慢盘。
+
+- `sector_feature_provider` 当前特别约束（2026-04-16，北京时间）
+  - 正式约束：
+    - `app / scheduler / scheduler_iofast / heavy / api` 都必须显式注入：
+      - `SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache`
+  - 为什么要这样做
+    - `sector_feature_provider` 当前历史缓存形态是“每只股票一个小 `pkl` 文件”；若某些容器没吃到快层根路径，就会继续把大量小文件写回 `/app/cache/sector_feature_provider`，重新拖慢训练、回测、计划生成。
+  - 当前业务结论
+    - 旧慢盘热点更像“历史残留 + 覆盖不完整导致的回流风险”，不是快层方案本身无效。
+  - 验收方式
+    - 容器内打印 `SECTOR_FEATURE_PROVIDER_CACHE_ROOT` 为 `/tmp/sector_feature_provider_cache`
+    - 新运行不再继续增肥 `/app/cache/sector_feature_provider/default/stock_feature_frame`
+
+- 当前禁止事项（强约束）
+  - 禁止把新的大数组 cache 默认写死到 `/app/runtime_data/tmp`
+  - 禁止把“临时提速 cache 目录”当成正式 adopt 证据
+  - 禁止为了图省事，把重 I/O 业务直接塞回 `README` 未点名的宿主机共享路径
+  - 禁止把 `scheduler_iofast` 的只读快照盘误当成可写正式派生层
+  - 禁止一上来把整个 `/tmp` 改成 `tmpfs`；只允许先对“短命、可重建、收益最高”的窄目录做试点
+
+- 推荐实施顺序（最省心）
+  - 第一优先：重 I/O 临时 cache 放 `/tmp`
+  - 第二优先：体量大且长期复用的持久资产评估是否迁到 Docker volume
+  - 第三优先：正式结果仍回写 `/app/runtime_data`
+  - 不推荐优先做：
+    - 把整个 `.:/app` 改成 Docker 私有盘
+    - 仅为了这类 cache，再把宿主机 `D:` 目录 bind mount 进容器冒充快盘
+  - 人话：
+    - 先搬最重的机器，不搬整间办公室。
+
+- 当前 `tmpfs` 试点约束（2026-04-17，北京时间）
+  - 我们想做什么
+    - 只把最值得提速、且失败可重建的两条缓存目录放到内存盘，验证提速收益，不把整个 `/tmp` 一锅端进内存。
+  - 为什么要做
+    - 对炒股赚钱来说，真正有价值的是缩短高频配对实验和 RL 训练预处理的等待时间；如果整盘 `/tmp` 上 `tmpfs`，更容易让训练和缓存互相抢内存。
+  - 做完如何判断有没有用
+    - `shared_dataset_build_cache`、`rl_training_prepared` 能在容器内显示为 `tmpfs`，同类任务耗时下降，同时没有出现内存顶满或训练异常中断。
+  - 当前推荐挂点
+    - `scheduler_iofast / heavy`
+    - `/tmp/selector_quality_repair/shared_dataset_build_cache`
+      - 当前上限：`4G`
+    - `/tmp/rl_training_prepared`
+      - 当前上限：`2G`
+  - 当前不推荐
+    - 整个 `/tmp`
+    - `runtime_data/tmp/run_receipts`
+    - `runtime_data/tmp/rl_training_batch`
+    - `cache/data`
+  - 人话
+    - 现在先给“最赚钱的高速通道”铺内存路，不给整个仓库全铺。
+
+- 机器资源可选加速路线（2026-04-16，北京时间）
+  - 我们想做什么
+    - 把“96G 内存”和“多块 SSD”转成后续训练/对照的低风险加速选项，但不引入新的脑裂路径。
+  - 为什么要做
+    - 对炒股赚钱来说，最怕的是验证一轮要等太久；只要能少被磁盘小文件读写拖慢，就能更快验证“这版到底有没有更会赚钱”。
+  - 做完如何判断有没有用
+    - 后续新人 / AI 能直接按本节判断：先用哪条路、哪条路暂时不要碰、为什么。
+
+  - 推荐方案（最省心）
+    - 继续优先走容器本地 `/tmp` + Docker 本地可写层
+    - 人话：不额外造新盘符入口，先把“可重建的大缓存”留在容器自己的快层，让 Linux 页缓存（page cache，人话：系统自动把热点文件留在内存里）自然利用这台机器的 96G 内存。
+    - 适用：
+      - shared dataset build
+      - prepared cache
+      - compare/offline_eval cache
+      - 后续若 `sector_feature_provider` 迁快层，也优先从这条路开始
+
+  - 备选方案（更强但更复杂）
+    - Docker named volume
+    - 人话：适合“体量大、会长期复用、但不需要宿主机频繁逐个打开”的缓存；比 `/tmp` 更稳，也不会重新落回 `/app` 的 9p 慢盘。
+    - 适合：
+      - `sector_feature_provider` 这类会累计很多小文件、跨多次运行复用价值较高的缓存
+
+  - 暂不推荐方案
+    - 直接把宿主机 `D:` bind mount 进容器当快盘
+    - 原因：
+      - 当前慢点主要来自 Windows → 容器的 `9p` 共享挂载，不是 `G:` 这块 SSD 本身不够快；
+      - 即使换成 `D:`，只要还是同类宿主机共享挂载，依然大概率走慢路径，收益不稳定；
+      - 容易让后续设计误以为“换个盘符就等于进了容器快盘”。
+
+  - 可谨慎使用的小招
+    - 小体量、短生命周期的临时目录，可考虑 `tmpfs`（人话：直接放内存）或更强的内存盘
+    - 约束：
+      - 只适合很小、很短命、失败可重建的临时文件
+      - 不推荐一开始就拿来承接 10GB 级以上缓存
+    - 人话：
+      - 内存盘很快，但太大太久容易挤占训练本身需要的内存，不如先吃好 `/tmp` + 页缓存这条更省心的路
+
+  - 当前固定结论
+    - 96G 内存已经能明显帮助容器页缓存减少重复磁盘读
+    - 当前最值得继续推进的是：
+      - `/tmp`
+      - Docker volume
+    - 当前不建议优先做：
+      - `D:` bind mount 进容器
+
 ## 7. 测试与验证口径
 
 - 已有保护测试

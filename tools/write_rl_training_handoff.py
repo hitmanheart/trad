@@ -291,6 +291,21 @@ def _build_reward_candidate_pack_summary(meta: dict[str, Any]) -> str:
     return f"pack={pack_id}｜status={status}｜{summary_line}"
 
 
+def _build_new_standard_precheck_summary(meta: dict[str, Any]) -> str:
+    if not isinstance(meta, dict):
+        return "-"
+    if not bool(meta.get("new_standard_precheck")):
+        return "-"
+    summary_line = str(meta.get("new_standard_precheck_summary_line") or "").strip()
+    source = str(meta.get("new_standard_precheck_source") or "").strip()
+    parts = ["status=on"]
+    if summary_line:
+        parts.append(summary_line)
+    if source:
+        parts.append(f"source={source}")
+    return "｜".join(parts)
+
+
 def _build_execution_friction_summary(meta: dict[str, Any]) -> str:
     if not isinstance(meta, dict):
         return "-"
@@ -709,6 +724,24 @@ def main() -> int:
                 [
                     f.trader,
                     _build_reward_candidate_pack_summary(meta),
+                ]
+            )
+            + " |"
+        )
+    lines.append("")
+    lines.append("## 新统一标准预检（是否只是小烟雾预检，不是正式赚钱结论）")
+    lines.append("")
+    lines.append("| trader | new_standard_precheck |")
+    lines.append("|---|---|")
+    for f in facts:
+        manifest_obj = _load_manifest_for_handoff(f.manifest_path)
+        meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
+        lines.append(
+            "| "
+            + " | ".join(
+                [
+                    f.trader,
+                    _build_new_standard_precheck_summary(meta),
                 ]
             )
             + " |"

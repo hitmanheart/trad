@@ -23,6 +23,7 @@ import zservices.trading.max_position_size_offline_compare_service as tool
 
 def test_load_or_build_offline_eval_report_reuses_cache(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(tool.OFF_EVAL_CACHE_ROOT_ENV, raising=False)
     calls: list[dict[str, object]] = []
 
     def _fake_report(**kwargs):
@@ -70,6 +71,7 @@ def test_load_or_build_offline_eval_report_reuses_cache(tmp_path, monkeypatch) -
 
 def test_load_or_build_offline_eval_report_separates_position_size_cache(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(tool.OFF_EVAL_CACHE_ROOT_ENV, raising=False)
     calls: list[dict[str, object]] = []
 
     def _fake_report(**kwargs):
@@ -119,3 +121,35 @@ def test_load_or_build_offline_eval_report_separates_position_size_cache(tmp_pat
     assert path_a.exists()
     assert path_b.exists()
     assert path_a != path_b
+
+
+def test_load_or_build_offline_eval_report_prefers_env_cache_root(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    override_root = tmp_path / "fast_off_eval_cache"
+    monkeypatch.setenv(tool.OFF_EVAL_CACHE_ROOT_ENV, str(override_root))
+
+    def _fake_report(**kwargs):
+        return {"results": {}, "notes": [f"plan_root={kwargs.get('plan_root')}"]}
+
+    monkeypatch.setattr(tool, "generate_trading_plan_offline_evaluation_report", _fake_report)
+
+    cache_key = {
+        "schema_version": 1,
+        "compare_inputs_sha1_12": "envroot123456",
+        "position_size": "0.15",
+        "plan_root": "reports/max_position_size_compare/cap_0p15",
+        "position_sizing_mode_requested": "auto",
+        "apply_mode": "enforce",
+        "evidence_mode": "backfill",
+        "eval_horizon_trading_days": 60,
+    }
+
+    tool._load_or_build_offline_eval_report(
+        cache_key=dict(cache_key),
+        plan_root=Path("reports/max_position_size_compare/cap_0p15"),
+        window_end="2026-03-02",
+        hz=60,
+    )
+
+    cache_path = override_root / f"2026-03-02_{tool._sha1_12(cache_key)}_trading_plan_offline_eval.json"
+    assert cache_path.exists()

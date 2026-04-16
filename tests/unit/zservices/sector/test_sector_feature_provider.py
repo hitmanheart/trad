@@ -354,3 +354,11 @@ def test_load_sector_env_calibration_snapshot_reads_latest_payload(tmp_path: Pat
     assert str(snapshot.get("status") or "") == "ready"
     assert str(snapshot.get("model_version_id") or "") == "sector_env_v1"
     assert isinstance(snapshot.get("calibration"), dict)
+
+
+def test_sector_feature_provider_cache_root_prefers_env_override(tmp_path: Path, monkeypatch) -> None:
+    override_root = tmp_path / "sector_feature_provider_cache_root_env"
+    monkeypatch.setenv(sector_feature_provider_module.SECTOR_FEATURE_PROVIDER_CACHE_ROOT_ENV, str(override_root))
+    out = sector_feature_provider_module._get_sector_feature_provider_cache_dir("default")
+    assert out == override_root / "default"
+    assert out.exists()

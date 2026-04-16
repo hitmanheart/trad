@@ -68,6 +68,7 @@ _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate"}
 _STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST_PATH = Path("runtime_data/stock_selection_quality_weekly_rollup_last.json")
 _ROLE_CONTRACT_SOURCE_DOC = "docs/howto/rl_role_contracts_and_style_divergence.md"
+_NEW_STANDARD_PRECHECK_DOC = "docs/howto/rl_role_contracts_and_style_divergence.md#75新统一标准小烟雾预检正式基线前置步骤"
 _ROLE_PROFIT_STYLE_CARDS: dict[str, dict[str, Any]] = {
     "stable": {
         "profit_source": "质量更稳、回撤更小、拿几天也不容易崩的中短周期稳健收益",
@@ -1795,6 +1796,12 @@ def _build_trader_plan_context(
     meta.setdefault("seed", int(args.seed))
     meta["mode"] = str(mode)
     meta["schedule_mode"] = str(mode)
+    if bool(getattr(args, "new_standard_precheck", False)):
+        meta["new_standard_precheck"] = True
+        meta["new_standard_precheck_summary_line"] = (
+            "新统一标准预检：只验证角色语义/读板链路/最小训练行为是否装反，不作为正式赚钱结论"
+        )
+        meta["new_standard_precheck_source"] = _NEW_STANDARD_PRECHECK_DOC
     observation_schema_version = str(
         args.observation_schema_version
         or meta.get("observation_schema_version")
@@ -1917,6 +1924,8 @@ def _build_parallel_child_command(
         command.extend(["--smoke-invalid-action-penalty", str(float(args.smoke_invalid_action_penalty))])
     if bool(getattr(args, "allow_diagnostic_schedule", False)):
         command.append("--allow-diagnostic-schedule")
+    if bool(getattr(args, "new_standard_precheck", False)):
+        command.append("--new-standard-precheck")
     return command
 
 
@@ -2622,6 +2631,14 @@ def main() -> int:
         type=int,
         default=2,
         help="外层批次并行度（正式推荐 2；单 trader 或 child-run 会自动退回 1）",
+    )
+    ap.add_argument(
+        "--new-standard-precheck",
+        action="store_true",
+        help=(
+            "仅用于新统一标准的小烟雾预检：继续复用 smoke 主链，但把本轮明确标记成预检，"
+            "只回答角色语义/读板链路/最小训练行为是否装反，不作为正式赚钱结论。"
+        ),
     )
     ap.add_argument("--inner-child-run", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--dry-run", action="store_true", help="only print planned meta, do not run")

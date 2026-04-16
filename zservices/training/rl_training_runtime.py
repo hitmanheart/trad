@@ -5936,7 +5936,7 @@ def _build_trader_style_profile(
         "stable": "偏稳健，优先控制回撤与无效换手",
         "trend": "偏趋势，优先在更清晰的主线里持续持有",
         "opportunistic": "偏机会，优先前排高赔率弹性，逆风更快降风险",
-        "explorer": "偏探索，保留更宽松的试错空间",
+        "explorer": "偏修复探索，优先结构修复确认，不鼓励宽池乱试与高位追涨",
     }.get(tt, "未定义")
     turnover_bias = "high"
     if float(turnover_penalty_coef) <= 0.00005:

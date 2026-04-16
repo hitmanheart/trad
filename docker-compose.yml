@@ -27,6 +27,10 @@ services:
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8
       - NVIDIA_VISIBLE_DEVICES=all
+      - SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache
+      - POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT=/tmp/position_sizing_mode_offline_compare/off_eval_cache
+      - MAX_POSITION_SIZE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT=/tmp/max_position_size_offline_compare/off_eval_cache
+      - EXIT_POLICY_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT=/tmp/exit_policy_offline_compare/off_eval_cache
     working_dir: /app
     command: ["streamlit", "run", "web_ui.py", "--server.port=8501", "--server.address=0.0.0.0"]
     logging: *logging_defaults
@@ -99,6 +103,7 @@ services:
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8
       - NVIDIA_VISIBLE_DEVICES=all
+      - SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache
     working_dir: /app
     networks:
       - trad-net
@@ -131,6 +136,9 @@ services:
       - .:/app
       - ./docker_data:/app/docker_data
       - trad_data_unified_snapshot:/app/trad_data/unified:ro
+    tmpfs:
+      - /tmp/selector_quality_repair/shared_dataset_build_cache:size=4294967296
+      - /tmp/rl_training_prepared:size=2147483648
     depends_on:
       mongo:
         condition: service_healthy
@@ -147,6 +155,11 @@ services:
       - LC_ALL=zh_CN.UTF-8
       - NVIDIA_VISIBLE_DEVICES=all
       - RL_TRAINING_PREPARED_CACHE_ROOT=/tmp/rl_training_prepared
+      - STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT=/tmp/selector_quality_repair/shared_dataset_build_cache
+      - SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache
+      - POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT=/tmp/position_sizing_mode_offline_compare/off_eval_cache
+      - MAX_POSITION_SIZE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT=/tmp/max_position_size_offline_compare/off_eval_cache
+      - EXIT_POLICY_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT=/tmp/exit_policy_offline_compare/off_eval_cache
     working_dir: /app
     networks:
       - trad-net
@@ -167,6 +180,9 @@ services:
       - .:/app
       - ./docker_data:/app/docker_data
       - trad_data_unified_snapshot:/app/trad_data/unified:ro
+    tmpfs:
+      - /tmp/selector_quality_repair/shared_dataset_build_cache:size=4294967296
+      - /tmp/rl_training_prepared:size=2147483648
     depends_on:
       mongo:
         condition: service_healthy
@@ -183,6 +199,11 @@ services:
       - LC_ALL=zh_CN.UTF-8
       - NVIDIA_VISIBLE_DEVICES=all
       - RL_TRAINING_PREPARED_CACHE_ROOT=/tmp/rl_training_prepared
+      - STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT=/tmp/selector_quality_repair/shared_dataset_build_cache
+      - SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache
+      - POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT=/tmp/position_sizing_mode_offline_compare/off_eval_cache
+      - MAX_POSITION_SIZE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT=/tmp/max_position_size_offline_compare/off_eval_cache
+      - EXIT_POLICY_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT=/tmp/exit_policy_offline_compare/off_eval_cache
     working_dir: /app
     networks:
       - trad-net
@@ -238,6 +259,7 @@ services:
       - PYTHONPATH=/app
       - PYTHONDONTWRITEBYTECODE=1
       - NVIDIA_VISIBLE_DEVICES=all
+      - SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache
     depends_on:
       mongo:
         condition: service_healthy

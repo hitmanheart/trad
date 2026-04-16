@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 import json
 import os
 import platform
@@ -1093,6 +1094,136 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         repair_payload=selector_quality_repair_payload,
         repair_path=selector_quality_repair_path,
     )
+    selector_acceptance_protocol = (
+        selector_quality_repair_payload.get("acceptance_protocol")
+        if isinstance(selector_quality_repair_payload, dict) and isinstance(selector_quality_repair_payload.get("acceptance_protocol"), dict)
+        else {}
+    )
+    selector_acceptance_summary = (
+        selector_quality_repair_payload.get("acceptance_summary")
+        if isinstance(selector_quality_repair_payload, dict) and isinstance(selector_quality_repair_payload.get("acceptance_summary"), dict)
+        else {}
+    )
+    selector_acceptance_rows = (
+        ((selector_acceptance_summary.get("weighted_money_layer") or {}).get("by_trader") or [])
+        if isinstance(selector_acceptance_summary, dict)
+        else []
+    )
+    paired_control_plan = (
+        selector_quality_repair_payload.get("paired_control_plan")
+        if isinstance(selector_quality_repair_payload, dict) and isinstance(selector_quality_repair_payload.get("paired_control_plan"), dict)
+        else {}
+    )
+    reference_classification = (
+        selector_quality_repair_payload.get("reference_classification")
+        if isinstance(selector_quality_repair_payload, dict)
+        and isinstance(selector_quality_repair_payload.get("reference_classification"), dict)
+        else {}
+    )
+    retrain_result = (
+        selector_quality_repair_payload.get("retrain_result")
+        if isinstance(selector_quality_repair_payload, dict) and isinstance(selector_quality_repair_payload.get("retrain_result"), dict)
+        else {}
+    )
+    training_parameter_snapshot = (
+        retrain_result.get("training_parameter_snapshot")
+        if isinstance(retrain_result.get("training_parameter_snapshot"), dict)
+        else {}
+    )
+    selector_scope_by_trader = (
+        retrain_result.get("feature_scope_by_trader")
+        if isinstance(retrain_result.get("feature_scope_by_trader"), dict)
+        else training_parameter_snapshot.get("feature_scope_by_trader")
+        if isinstance(training_parameter_snapshot.get("feature_scope_by_trader"), dict)
+        else {}
+    )
+    selector_scope_details_by_trader = (
+        retrain_result.get("feature_scope_details_by_trader")
+        if isinstance(retrain_result.get("feature_scope_details_by_trader"), dict)
+        else training_parameter_snapshot.get("feature_scope_details_by_trader")
+        if isinstance(training_parameter_snapshot.get("feature_scope_details_by_trader"), dict)
+        else {}
+    )
+    selector_scope_rows: list[dict[str, Any]] = []
+    for trader_type, scope_id in dict(selector_scope_by_trader or {}).items():
+        detail = selector_scope_details_by_trader.get(trader_type) if isinstance(selector_scope_details_by_trader, dict) else {}
+        detail = detail if isinstance(detail, dict) else {}
+        selector_scope_rows.append(
+            {
+                "trader_type": str(trader_type),
+                "scope_id": str(scope_id or ""),
+                "excluded_group_count": int(len(list(detail.get("excluded_feature_groups") or []))),
+                "excluded_feature_count": int(len(list(detail.get("excluded_features") or []))),
+                "fit_reason": str(detail.get("fit_reason") or ""),
+                "expected_money_improvement": str(detail.get("expected_money_improvement") or ""),
+                "risk_guardrail": str(detail.get("risk_guardrail") or ""),
+            }
+        )
+    selector_scope_summary = {
+        "reference_kind": str(reference_classification.get("reference_kind") or ""),
+        "paired_control_enabled": bool(paired_control_plan.get("enabled")),
+        "paired_control_role": str(paired_control_plan.get("paired_control_role") or ""),
+        "paired_control_run_id": str(paired_control_plan.get("paired_control_run_id") or ""),
+        "target_trader": str(paired_control_plan.get("target_trader") or ""),
+        "target_traders": [str(item) for item in list(paired_control_plan.get("target_traders") or []) if str(item).strip()],
+        "scope_decision_note": str(
+            (
+                (selector_quality_repair_payload.get("inputs") or {}).get("retrain_effective_feature_scope_spec_by_trader", {}).get(
+                    "scope_decision_note"
+                )
+                if isinstance((selector_quality_repair_payload.get("inputs") or {}).get("retrain_effective_feature_scope_spec_by_trader"), dict)
+                else ""
+            )
+            or training_parameter_snapshot.get("scope_decision_note")
+            or ""
+        ),
+        "scope_evidence_run_ids": [
+            str(item) for item in list(training_parameter_snapshot.get("scope_evidence_run_ids") or []) if str(item).strip()
+        ],
+    }
+    selector_cache_root = selector_quality_repair_path.parent / "tmp" / "selector_quality_repair" / "shared_dataset_build_cache"
+    selector_cache_rows: list[dict[str, Any]] = []
+    selector_cache_total_size_bytes = 0
+    if selector_cache_root.exists() and selector_cache_root.is_dir():
+        for item in sorted(selector_cache_root.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+            if not item.is_dir():
+                continue
+            item_bytes = 0
+            try:
+                for root, _dirs, files in os.walk(item):
+                    for file_name in files:
+                        file_path = Path(root) / file_name
+                        try:
+                            item_bytes += int(file_path.stat().st_size)
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+            selector_cache_total_size_bytes += int(item_bytes)
+            selector_cache_rows.append(
+                {
+                    "cache_key": str(item.name),
+                    "size_bytes": int(item_bytes),
+                }
+            )
+    paired_control_retention = (
+        selector_quality_repair_payload.get("paired_control_retention")
+        if isinstance(selector_quality_repair_payload, dict) and isinstance(selector_quality_repair_payload.get("paired_control_retention"), dict)
+        else {}
+    )
+    selector_cache_summary = {
+        "cache_root": str(selector_cache_root.as_posix()),
+        "keep_run_count": int(
+            ((selector_quality_repair_payload.get("inputs") or {}).get("paired_control_history_keep_runs") if isinstance(selector_quality_repair_payload, dict) else 0)
+            or paired_control_retention.get("keep_run_count")
+            or 0
+        ),
+        "cache_dir_count": int(len(selector_cache_rows)),
+        "total_size_bytes": int(selector_cache_total_size_bytes),
+        "rows": selector_cache_rows[:6],
+        "pruned_shared_dataset_cache_dirs": list(paired_control_retention.get("pruned_shared_dataset_cache_dirs") or []),
+        "kept_paired_control_run_ids": list(paired_control_retention.get("kept_paired_control_run_ids") or []),
+    }
     if not isinstance(payload, dict):
         return {
             "status": "missing",
@@ -1117,6 +1248,12 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
             "factor_governance_human_summary": factor_governance_human_summary,
             "selector_quality_repair_path": str(selector_quality_repair_path.as_posix()),
             "selector_quality_repair_status": str((selector_quality_repair_payload or {}).get("status") or "missing"),
+            "selector_acceptance_protocol": dict(selector_acceptance_protocol or {}),
+            "selector_acceptance_summary": dict(selector_acceptance_summary or {}),
+            "selector_acceptance_rows": list(selector_acceptance_rows or []),
+            "selector_scope_summary": dict(selector_scope_summary or {}),
+            "selector_scope_rows": list(selector_scope_rows or []),
+            "selector_cache_summary": dict(selector_cache_summary or {}),
             "intervention_summary": intervention_summary,
         }
 
@@ -1304,6 +1441,12 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         "factor_governance_human_summary": factor_governance_human_summary,
         "selector_quality_repair_path": str(selector_quality_repair_path.as_posix()),
         "selector_quality_repair_status": str((selector_quality_repair_payload or {}).get("status") or "missing"),
+        "selector_acceptance_protocol": dict(selector_acceptance_protocol or {}),
+        "selector_acceptance_summary": dict(selector_acceptance_summary or {}),
+        "selector_acceptance_rows": list(selector_acceptance_rows or []),
+        "selector_scope_summary": dict(selector_scope_summary or {}),
+        "selector_scope_rows": list(selector_scope_rows or []),
+        "selector_cache_summary": dict(selector_cache_summary or {}),
         "intervention_summary": intervention_summary,
         "generated_at": str(payload.get("generated_at") or ""),
         "as_of_date": str(payload.get("as_of_date") or ""),

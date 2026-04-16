@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pandas as pd
 
+from config.path_manager import get_path_manager, reset_path_manager
 from zservices.data.stock_behavior_runtime import (
+    _list_snapshot_days_in_range,
     backfill_stock_behavior_range,
     ensure_stock_behavior_ready,
     ensure_stock_behavior_range_ready,
@@ -39,8 +41,10 @@ def _write_snapshot(root: Path, ymd: str, prices: list[float]) -> None:
 
 def test_stock_behavior_runtime_writes_daily_manifest_and_pointer(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    daily_root = Path("trad_data/unified/raw/stock/stock_daily/daily")
-    daily_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
+    reset_path_manager()
+    pm = get_path_manager()
+    daily_root = pm.get_data_dir("raw/stock/stock_daily/daily")
     days = pd.date_range("2026-01-01", periods=70, freq="D")
     for i, day in enumerate(days):
         _write_snapshot(
@@ -57,7 +61,7 @@ def test_stock_behavior_runtime_writes_daily_manifest_and_pointer(tmp_path, monk
     assert out.get("status") == "ready"
     assert out.get("success") is True
 
-    pointer = json.loads(Path("runtime_data/stock_behavior_last.json").read_text(encoding="utf-8"))
+    pointer = json.loads((pm.get_runtime_dir() / "stock_behavior_last.json").read_text(encoding="utf-8"))
     assert pointer["trade_date"] == "20260311"
 
     frame, diag = load_stock_behavior_daily_frame(trade_date="20260311")
@@ -68,8 +72,9 @@ def test_stock_behavior_runtime_writes_daily_manifest_and_pointer(tmp_path, monk
 
 def test_stock_behavior_provider_attachs_features(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    daily_root = Path("trad_data/unified/raw/stock/stock_daily/daily")
-    daily_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
+    reset_path_manager()
+    daily_root = get_path_manager().get_data_dir("raw/stock/stock_daily/daily")
     days = pd.date_range("2026-01-01", periods=70, freq="D")
     for i, day in enumerate(days):
         _write_snapshot(
@@ -95,8 +100,10 @@ def test_stock_behavior_provider_attachs_features(tmp_path, monkeypatch) -> None
 
 def test_stock_behavior_range_ready_only_refreshes_missing_days(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
-    daily_root = Path("trad_data/unified/raw/stock/stock_daily/daily")
-    daily_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
+    reset_path_manager()
+    pm = get_path_manager()
+    daily_root = pm.get_data_dir("raw/stock/stock_daily/daily")
     days = pd.date_range("2026-01-01", periods=80, freq="D")
     for i, day in enumerate(days):
         _write_snapshot(
@@ -115,7 +122,7 @@ def test_stock_behavior_range_ready_only_refreshes_missing_days(tmp_path, monkey
     assert out_first["expected_days"] == 5
     assert out_first["ready_days"] == 5
 
-    missing_path = Path("trad_data/unified/derived/stock_behavior/daily/20260303_stock_behavior.csv")
+    missing_path = pm.get_data_dir("derived/stock_behavior/daily") / "20260303_stock_behavior.csv"
     missing_path.unlink()
 
     out_second = ensure_stock_behavior_range_ready(
@@ -128,3 +135,19 @@ def test_stock_behavior_range_ready_only_refreshes_missing_days(tmp_path, monkey
     assert out_second["missing_days"] == 0
     assert out_second["refreshed_days"] == 1
     assert missing_path.exists() is True
+
+
+def test_stock_behavior_runtime_resolves_unified_root_without_cwd_dependency(tmp_path, monkeypatch) -> None:
+    trad_root = tmp_path / "trad_data_root"
+    monkeypatch.setenv("TRAD_DATA_DIR", str(trad_root))
+    other_cwd = tmp_path / "other_cwd"
+    other_cwd.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(other_cwd)
+    reset_path_manager()
+    try:
+        daily_root = get_path_manager().get_data_dir("raw/stock/stock_daily/daily")
+        _write_snapshot(daily_root, "20260311", [10.0, 20.0])
+        days = _list_snapshot_days_in_range(start_date="20260311", end_date="20260311")
+        assert days == ["20260311"]
+    finally:
+        reset_path_manager()

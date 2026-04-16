@@ -93,6 +93,12 @@ class StockSelectionQualityPage(ZBasePage):
         factor_governance_details = list(view.get("factor_governance_details") or [])
         factor_governance_summary = dict(view.get("factor_governance_summary") or {})
         factor_governance_human_summary = dict(view.get("factor_governance_human_summary") or {})
+        selector_acceptance_protocol = dict(view.get("selector_acceptance_protocol") or {})
+        selector_acceptance_summary = dict(view.get("selector_acceptance_summary") or {})
+        selector_acceptance_rows = list(view.get("selector_acceptance_rows") or [])
+        selector_scope_summary = dict(view.get("selector_scope_summary") or {})
+        selector_scope_rows = list(view.get("selector_scope_rows") or [])
+        selector_cache_summary = dict(view.get("selector_cache_summary") or {})
         intervention_summary = dict(view.get("intervention_summary") or {})
         metadata = dict(view.get("metadata") or {})
 
@@ -114,6 +120,99 @@ class StockSelectionQualityPage(ZBasePage):
             next_actions = [str(item) for item in list(intervention_summary.get("next_actions") or []) if str(item or "").strip()]
             if next_actions:
                 st.info("建议下一步：\n- " + "\n- ".join(next_actions))
+
+        if selector_acceptance_summary:
+            st.markdown("### Selector 风格加权验收")
+            st.write(f"- **验收状态**：`{str(selector_acceptance_summary.get('status') or '')}`")
+            st.write(f"- **验收摘要**：{str(selector_acceptance_summary.get('summary_line') or '')}")
+            if selector_acceptance_protocol:
+                st.caption(
+                    "这块回答的是：这轮 selector 改动对哪个 trader 真有帮助。"
+                    f" 当前协议：`{str(selector_acceptance_protocol.get('version') or '')}`"
+                )
+            if selector_acceptance_rows:
+                acceptance_df = pd.DataFrame(selector_acceptance_rows)
+                if not acceptance_df.empty:
+                    for field, target in (
+                        ("weighted_money_layer", "weighted_money_layer"),
+                        ("breadth_layer", "breadth_layer"),
+                        ("pool_health_layer", "pool_health_layer"),
+                    ):
+                        if field in acceptance_df.columns:
+                            acceptance_df[f"{target}_status"] = acceptance_df[field].apply(
+                                lambda node: str(node.get("status") or "") if isinstance(node, dict) else ""
+                            )
+                    if "weighted_money_layer" in acceptance_df.columns:
+                        acceptance_df["weighted_top10_avg_return"] = acceptance_df["weighted_money_layer"].apply(
+                            lambda node: float(node.get("weighted_top10_avg_return") or 0.0)
+                            if isinstance(node, dict)
+                            else 0.0
+                        )
+                    preferred_cols = [
+                        "trader_type",
+                        "weighted_top10_avg_return",
+                        "weighted_total_score",
+                        "weighted_money_layer_status",
+                        "breadth_layer_status",
+                        "pool_health_layer_status",
+                    ]
+                    cols = [c for c in preferred_cols if c in acceptance_df.columns]
+                    st.dataframe(acceptance_df[cols], use_container_width=True, hide_index=True)
+
+        if selector_scope_summary or selector_scope_rows:
+            st.markdown("### Selector Scope / 配对实验")
+            st.write(f"- **参考类型**：`{str(selector_scope_summary.get('reference_kind') or '')}`")
+            st.write(f"- **配对角色**：`{str(selector_scope_summary.get('paired_control_role') or '')}`")
+            st.write(f"- **配对批次**：`{str(selector_scope_summary.get('paired_control_run_id') or '')}`")
+            target_trader = str(selector_scope_summary.get("target_trader") or "").strip()
+            target_traders = [str(item) for item in list(selector_scope_summary.get("target_traders") or []) if str(item).strip()]
+            if target_trader:
+                st.write(f"- **目标 trader**：`{target_trader}`")
+            elif target_traders:
+                st.write(f"- **目标 traders**：`{', '.join(target_traders)}`")
+            scope_decision_note = str(selector_scope_summary.get("scope_decision_note") or "").strip()
+            if scope_decision_note:
+                st.write(f"- **Scope 决策说明**：{scope_decision_note}")
+            scope_evidence_run_ids = [str(item) for item in list(selector_scope_summary.get("scope_evidence_run_ids") or []) if str(item).strip()]
+            if scope_evidence_run_ids:
+                st.write(f"- **Scope 证据批次**：`{', '.join(scope_evidence_run_ids)}`")
+            if selector_scope_rows:
+                scope_df = pd.DataFrame(selector_scope_rows)
+                preferred_cols = [
+                    "trader_type",
+                    "scope_id",
+                    "excluded_group_count",
+                    "excluded_feature_count",
+                    "fit_reason",
+                    "expected_money_improvement",
+                    "risk_guardrail",
+                ]
+                cols = [c for c in preferred_cols if c in scope_df.columns]
+                st.dataframe(scope_df[cols], use_container_width=True, hide_index=True)
+        if selector_cache_summary:
+            st.markdown("### Shared Build Cache")
+            st.write(f"- **缓存根目录**：`{str(selector_cache_summary.get('cache_root') or '')}`")
+            st.write(f"- **默认保留组数**：`{int(selector_cache_summary.get('keep_run_count') or 0)}`")
+            st.write(f"- **当前缓存目录数**：`{int(selector_cache_summary.get('cache_dir_count') or 0)}`")
+            total_size_bytes = float(selector_cache_summary.get("total_size_bytes") or 0.0)
+            total_size_gb = total_size_bytes / (1024.0 ** 3) if total_size_bytes > 0 else 0.0
+            st.write(f"- **当前总占盘**：`{total_size_gb:.2f}GB`")
+            kept_run_ids = [str(item) for item in list(selector_cache_summary.get("kept_paired_control_run_ids") or []) if str(item).strip()]
+            if kept_run_ids:
+                st.write(f"- **当前保留批次**：`{', '.join(kept_run_ids)}`")
+            pruned_dirs = [str(item) for item in list(selector_cache_summary.get("pruned_shared_dataset_cache_dirs") or []) if str(item).strip()]
+            if pruned_dirs:
+                st.write(f"- **本次已清理目录**：`{', '.join(pruned_dirs)}`")
+            cache_rows = list(selector_cache_summary.get("rows") or [])
+            if cache_rows:
+                cache_df = pd.DataFrame(cache_rows)
+                if "size_bytes" in cache_df.columns:
+                    cache_df["size_gb"] = cache_df["size_bytes"].apply(
+                        lambda value: float(value or 0.0) / (1024.0 ** 3)
+                    )
+                preferred_cols = ["cache_key", "size_gb", "size_bytes"]
+                cols = [c for c in preferred_cols if c in cache_df.columns]
+                st.dataframe(cache_df[cols], use_container_width=True, hide_index=True)
 
         if traders:
             st.markdown("### Trader 摘要")

@@ -101,7 +101,9 @@
     - 配置登记清单（项目特定）：`docs/architecture/CONFIG_INVENTORY.md`
     - 当前训练模型版本总表（重要）：`docs/architecture/MODEL_VERSION_REGISTRY.md`
     - 模型特征接入总纪律（重要，LGBM/RL/未来模型都看）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
-    - 周期任务/训练容器路由 SSOT（重要，先看这个再选容器）：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`
+  - 周期任务/训练容器路由 SSOT（重要，先看这个再选容器）：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`
+  - 重 I/O 存储分层与慢盘治理（重要，先看这个再决定 cache/临时文件往哪写）：`docs/architecture/TRAINING_CONTAINER_ROUTING.md` 中的 `6.1 重 I/O 存储分层治理（慢盘/快盘）`
+    - 当前特别提醒：`sector_feature_provider` 已确认为“小文件重 I/O 热点”，相关容器必须统一吃 `SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache`，避免缓存回流到 `/app/cache/sector_feature_provider`
     - 选股特征供给注册表（重要，先看这个再加特征）：`share/contracts/stock_selection_feature_supply_registry.py`
     - 当前阶段正式实施文档（只看 README 点名这些）：`docs/architecture/RL_MAINLINE_GUIDE.md`、`my/fix-xuangu-3.md`
     - 相关已收口归档（需要追溯来路时看）：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`、`docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`、`docs/architecture/RL_TRADER_MAINLINE_ARCHIVE.md`、`docs/architecture/PROFIT_PATH_DIAGNOSTICS_ARCHIVE.md`
@@ -1205,6 +1207,7 @@
           - 人话：当前主线默认只固定 3 件事——跑前预热缓存（但如果 `prepared cache` 还在 `9p/drvfs` 慢盘，就自动跳过 `OHLCV` 批量预热，避免一晚上都卡在写小文件）、长跑统一走 `scheduler_iofast`、报告/交接尽量后置；GPU 因为尚无实测提速，暂不纳入正式默认口径。
           - 截至 `2026-04-11`，`scheduler_iofast/heavy` 还只是把 `/app/trad_data/unified` 放到快照快盘；`/app/cache`、`/app/runtime_data`、`/app/logs` 默认仍在 `9p`。人话：不要误以为“进了 iofast 容器，一切都自动变快”；真正高频小文件缓存还要看它是不是写到了 `/tmp` 之类的快路径。
           - 截至 `2026-04-11`，RL 训练新增环境变量 `RL_TRAINING_PREPARED_CACHE_ROOT`，`scheduler_iofast/heavy` 正式默认指向 `/tmp/rl_training_prepared`。人话：`prepared cache` 是可再生缓存，不是正式证据，所以让它走容器本地快盘更省时、更安全。
+          - 截至 `2026-04-16`，selector shared build 与多类 compare/offline-eval cache 已开始收口到容器快层；未来若还要继续加速，优先考虑 `/tmp` 或 Docker volume，不推荐先把宿主机 `D:` 盘 bind mount 进容器。人话：当前慢点核心是 `9p` 共享挂载，不是 `G:` 这块 SSD 天生慢。
         - 截至 `2026-03-24`，`opportunistic` 新参数/新语义切换口径已收敛：
           - 正式只保留两类训练入口：周期性正式训练 + 人工激活高预算训练。
           - 如果角色定位、reward、observation、候选池主链发生大变化，可由人工指定某次“首轮合格结果”成为新的 `incumbent`，后续训练沿该 `incumbent` 继续。
