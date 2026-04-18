@@ -16,6 +16,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.preflight.review_case_pack_service import (
+    resolve_cognitive_evidence_mode,
+    resolve_cognitive_issue_contract,
+)
+
 
 SCHEMA_VERSION = "review_memory_v1"
 _LANE_PRIORITY = {"real": 4, "paper": 3, "backfill": 2, "replay": 1}
@@ -241,6 +246,8 @@ def _build_pattern_memory(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]
         paper_hit_count = int(item.get("paper_hit_count") or 0)
         research_hit_count = int(item.get("research_hit_count") or 0)
         hit_count = int(item.get("hit_count") or 0)
+        issue_contract = resolve_cognitive_issue_contract(str(item.get("code") or ""))
+        evidence_mode = resolve_cognitive_evidence_mode(source_lanes=source_lanes)
         rows.append(
             {
                 "code": str(item.get("code") or ""),
@@ -259,11 +266,14 @@ def _build_pattern_memory(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]
                     real_hit_count=real_hit_count,
                     paper_hit_count=paper_hit_count,
                 ),
+                "evidence_mode": evidence_mode,
                 "promotion_status": _promotion_status(
                     hit_count=hit_count,
                     real_hit_count=real_hit_count,
                     paper_hit_count=paper_hit_count,
                 ),
+                "responsibility_layer": str(issue_contract.get("responsibility_layer") or "cognitive_review"),
+                "owner_module": str(issue_contract.get("owner_module") or "zservices/preflight/review_case_pack_service.py"),
                 "scope_preview": scopes[:3],
                 "recent_case_ids": [str(x) for x in (item.get("recent_case_ids") or [])[-3:] if str(x)],
                 "recent_evidence_preview": [str(x) for x in (item.get("recent_evidence") or [])[-3:] if str(x)],
@@ -306,6 +316,9 @@ def _build_active_warnings(pattern_memory: list[dict[str, Any]], *, top_n: int) 
                 "research_candidate": bool(item.get("research_candidate")),
                 "hit_count": int(item.get("hit_count") or 0),
                 "last_hit_date": str(item.get("last_hit_date") or ""),
+                "responsibility_layer": str(item.get("responsibility_layer") or "cognitive_review"),
+                "owner_module": str(item.get("owner_module") or "zservices/preflight/review_case_pack_service.py"),
+                "evidence_mode": str(item.get("evidence_mode") or "diagnostic"),
             }
         )
     return rows

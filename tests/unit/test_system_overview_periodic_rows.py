@@ -53,6 +53,9 @@ def test_periodic_rows_include_stock_behavior_prepare_and_lgbm_weekly(monkeypatc
                     "success_trader_count": 4,
                     "trader_count": 4,
                     "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
+                    "style_fit_shadow_maintenance": {
+                        "status": "skipped_heuristic_mode_wait_daily_stock_selection_refresh"
+                    },
                 },
             },
         },
@@ -75,3 +78,45 @@ def test_periodic_rows_include_stock_behavior_prepare_and_lgbm_weekly(monkeypatc
     lgbm_row = next(row for row in training_rows if row["job_key"] == "lgbm_weekly_training")
     assert lgbm_row["cron"] == "30 1 * * sat"
     assert "traders=4/4" in str(lgbm_row["last_result_summary"])
+    assert "style_fit=skipped_heuristic_mode_wait_daily_stock_selection_refresh" in str(lgbm_row["last_result_summary"])
+
+
+def test_daily_stock_selection_summary_shows_style_fit_shadow_refresh(monkeypatch) -> None:
+    monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_progress", lambda: {})
+    monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
+    monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})
+    monkeypatch.setattr(page, "_load_market_env_daily_facts_pointer", lambda: {})
+    monkeypatch.setattr(page, "_load_sector_env_calibration_snapshot", lambda: {})
+    monkeypatch.setattr(page, "_try_read_json_dict", lambda _path: {})
+
+    history_entries = [
+        {
+            "task_type": "stock_selection",
+            "status": "completed",
+            "started_at": "2026-04-17T01:30:00Z",
+            "completed_at": "2026-04-17T01:35:00Z",
+            "_file": "demo_stock_selection.json",
+            "metadata": {
+                "workflow_id": "daily_workflow_20260417_013000",
+                "step_name": "stock_selection",
+                "style_fit_shadow_refresh": {
+                    "status": "ok",
+                    "fit_trader_count": 2,
+                    "mismatch_trader_count": 1,
+                },
+            },
+        }
+    ]
+    schedule = {"daily_workflow": "30 1 * * 1-5"}
+
+    automation_rows = page._build_periodic_non_training_workbench_rows(
+        schedule=schedule,
+        history_entries=history_entries,
+    )
+
+    stock_row = next(row for row in automation_rows if row["job_key"] == "daily_stock_selection")
+    assert "shadow=ok" in str(stock_row["last_result_summary"])
+    assert "fit=2" in str(stock_row["last_result_summary"])

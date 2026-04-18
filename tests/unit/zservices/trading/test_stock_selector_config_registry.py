@@ -23,6 +23,12 @@ def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None
             "feature_set_version": "stock_selection_features_v4",
             "label_family_version": "label_v7",
             "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+            "style_fit_source_mode": "heuristic",
+            "style_fit_shadow_version_id": "heuristic_shadow::selector_custom_v1",
+            "style_fit_shadow_label_version": "style_fit_shadow_label_heuristic_v0",
+            "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
+            "style_fit_shadow_trained_at": "2026-03-24T18:30:00+08:00",
+            "style_fit_shadow_status": "heuristic_shadow_bound",
             "feature_scope_by_trader": {
                 "stable": "shared_scope_all_traders",
                 "trend": "trend_scope_v1",
@@ -75,6 +81,12 @@ def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None
     assert ((latest.get("metadata") or {}).get("label_family_version") or "") == "label_v7"
     assert ((latest.get("metadata") or {}).get("feature_scope_by_trader") or {}).get("trend") == "trend_scope_v1"
     assert ((latest.get("metadata") or {}).get("feature_scope_signature_by_trader") or {}).get("explorer") == "repair_scope_v1_sig"
+    assert ((latest.get("metadata") or {}).get("style_fit_source_mode") or "") == "heuristic"
+    assert ((latest.get("metadata") or {}).get("style_fit_shadow_version_id") or "") == "heuristic_shadow::selector_custom_v1"
+    assert ((latest.get("metadata") or {}).get("style_fit_shadow_label_version") or "") == "style_fit_shadow_label_heuristic_v0"
+    assert ((latest.get("metadata") or {}).get("style_fit_shadow_artifact_path") or "") == "runtime_data/tmp/style_fit_shadow_report_last.json"
+    assert ((latest.get("metadata") or {}).get("style_fit_shadow_trained_at") or "") == "2026-03-24T18:30:00+08:00"
+    assert ((latest.get("metadata") or {}).get("style_fit_shadow_status") or "") == "heuristic_shadow_bound"
     assert ((latest.get("metadata") or {}).get("scope_evidence_run_ids") or []) == [
         "selector_quality_repair_204716",
         "selector_quality_repair_225238",
@@ -131,3 +143,9 @@ def test_adopt_lgbm_manifest_defaults_shared_scope_when_manifest_missing_scope_f
         "opportunistic": "shared_scope_all_traders",
         "explorer": "shared_scope_all_traders",
     }
+    assert meta.get("style_fit_source_mode") == "heuristic"
+    assert meta.get("style_fit_shadow_version_id") == "heuristic_shadow::lgbm_ranker__2026-03-25__job_default_scope"
+    assert meta.get("style_fit_shadow_label_version") == "style_fit_shadow_label_heuristic_v0"
+    assert meta.get("style_fit_shadow_artifact_path") == "runtime_data/tmp/style_fit_shadow_report_last.json"
+    assert meta.get("style_fit_shadow_status") == "heuristic_shadow_bound"
+    assert str(meta.get("style_fit_shadow_refreshed_at") or "").strip()

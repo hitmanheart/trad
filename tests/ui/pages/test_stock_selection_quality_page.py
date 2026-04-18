@@ -47,6 +47,22 @@ def test_stock_selection_quality_page_renders_selector_acceptance_summary() -> N
         "selector_acceptance_summary": {
             "status": "weighted_money_ready",
             "summary_line": "当前目标 trader 加权真钱层为正，整体股票池未触发红线。",
+            "final_score_layer": {
+                "status": "weighted_money_ready",
+                "summary_line": "综合总分最高=opportunistic(+0.0198)",
+                "overall_mean_score": 0.0198,
+                "by_trader": [
+                    {
+                        "trader_type": "opportunistic",
+                        "rank": 1,
+                        "weighted_total_score": 0.0198,
+                        "weighted_top10_avg_return": 0.0285,
+                        "weighted_status": "improving_or_flat",
+                        "breadth_status": "positive_or_flat",
+                        "pool_status": "healthy_or_improving",
+                    }
+                ],
+            },
         },
         "selector_acceptance_rows": [
             {
@@ -112,5 +128,6 @@ def test_stock_selection_quality_page_renders_selector_acceptance_summary() -> N
     assert any("Selector Scope / 配对实验" in item for item in markdown_calls)
     assert any("Shared Build Cache" in item for item in markdown_calls)
     assert any("weighted_money_ready" in item for item in write_calls)
+    assert any("综合总分最高=opportunistic" in item for item in write_calls)
     assert any("pair_demo_scope_001" in item for item in write_calls)
     assert mock_st.dataframe.called

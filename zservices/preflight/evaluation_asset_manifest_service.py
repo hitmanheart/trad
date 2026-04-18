@@ -77,6 +77,20 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "ICIR 选股质量快照；先看上游候选排序是否还有真实信息含量。",
     },
     {
+        "key": "style_fit_shadow_report",
+        "snapshot_path": Path("tmp") / "style_fit_shadow_report_last.json",
+        "required": False,
+        "category": "training_explainer",
+        "summary": "候选风格适配影子读板；先看股票有没有开始按 trader 风格分人。",
+    },
+    {
+        "key": "held_action_score_report",
+        "snapshot_path": Path("tmp") / "held_action_score_report_last.json",
+        "required": False,
+        "category": "training_explainer",
+        "summary": "已持仓动作影子读板；看老仓更像继续拿、减仓、退出还是候选加仓。",
+    },
+    {
         "key": "rl_attribution",
         "snapshot_path": Path("rl_attribution_last.json"),
         "required": False,
@@ -178,6 +192,8 @@ _READ_ORDER = (
     "paper_trading_last",
     "score_return_calibration",
     "stock_selection_quality",
+    "style_fit_shadow_report",
+    "held_action_score_report",
     "stock_selection_quality_weekly_rollup",
     "stock_selection_quality_regime_slice",
     "stock_selection_factor_governance",
@@ -188,6 +204,7 @@ _READ_ORDER = (
 _QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
     {
         "question": "当前计划相对基线是否更赚钱？",
+        "rootcause_layers": ["formal_evaluation", "cognitive_review"],
         "read_first": ["trading_plan_offline_eval", "promotion_evidence"],
         "then_read": ["weekly_governance_review", "review_case_pack"],
         "appendix_keys": [],
@@ -209,11 +226,14 @@ _QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
     },
     {
         "question": "为什么这轮训练看起来没进步或越来越像？",
-        "read_first": ["rl_attribution", "stock_selection_quality", "rl_training_homogeneity", "rl_learning_fields_shadow_report"],
+        "rootcause_layers": ["upstream_selection", "training_behavior", "posterior_sizing", "cognitive_review"],
+        "read_first": ["rl_attribution", "stock_selection_quality", "style_fit_shadow_report", "held_action_score_report", "rl_training_homogeneity", "rl_learning_fields_shadow_report"],
         "then_read": ["review_case_pack", "paper_trading_feedback"],
         "appendix_keys": [
             "rl_attribution",
             "stock_selection_quality",
+            "style_fit_shadow_report",
+            "held_action_score_report",
             "stock_selection_quality_weekly_rollup",
             "stock_selection_quality_regime_slice",
             "stock_selection_factor_governance",
@@ -228,8 +248,8 @@ _QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
             {
                 "stage": "training_signal",
                 "label": "先看训练侧直接信号",
-                "asset_keys": ["rl_attribution", "stock_selection_quality", "rl_training_homogeneity", "rl_learning_fields_shadow_report"],
-                "reason": "先看 RL 归因摘要给出的最短排查顺序，再确认上游候选排序是否还有信息含量，以及是不是 trader 同质化、动作学习空转或风险响应退化。",
+                "asset_keys": ["rl_attribution", "stock_selection_quality", "style_fit_shadow_report", "held_action_score_report", "rl_training_homogeneity", "rl_learning_fields_shadow_report"],
+                "reason": "先看 RL 归因摘要给出的最短排查顺序，再确认上游候选排序是否还有信息含量、股票有没有开始按 trader 风格分人，以及是不是 trader 同质化、动作学习空转或风险响应退化。",
             },
             {
                 "stage": "case_pack_cross_check",
@@ -243,6 +263,8 @@ _QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
                 "asset_keys": [
                     "rl_attribution",
                     "stock_selection_quality",
+                    "style_fit_shadow_report",
+                    "held_action_score_report",
                     "stock_selection_quality_weekly_rollup",
                     "stock_selection_quality_regime_slice",
                     "stock_selection_factor_governance",
@@ -258,6 +280,7 @@ _QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
     },
     {
         "question": "最近到底是谁在赚钱、谁在吃利润？",
+        "rootcause_layers": ["formal_evaluation", "upstream_selection", "posterior_sizing", "team_gate", "execution_constraints", "cognitive_review"],
         "read_first": ["trading_plan_offline_eval", "promotion_evidence", "profit_path_diagnostics"],
         "then_read": ["review_case_pack"],
         "appendix_keys": ["profit_path_diagnostics", "rl_attribution", "paper_trading_feedback"],
@@ -285,6 +308,7 @@ _QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
     },
     {
         "question": "最近到底在重复犯什么错？",
+        "rootcause_layers": ["cognitive_review", "formal_evaluation", "training_behavior"],
         "read_first": ["review_case_pack", "review_memory", "strategy_quality"],
         "then_read": ["promotion_evidence", "paper_trading_feedback"],
         "appendix_keys": [
@@ -471,6 +495,7 @@ def _build_question_guides(
                 "read_first": read_first,
                 "then_read": then_read,
                 "why_this_order": str(spec.get("why_this_order") or ""),
+                "rootcause_layers": [str(item) for item in (spec.get("rootcause_layers") or []) if str(item).strip()],
                 "explain_order": explain_order,
                 "resolved_assets": [
                     {

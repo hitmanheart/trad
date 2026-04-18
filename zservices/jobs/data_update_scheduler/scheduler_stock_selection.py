@@ -1024,6 +1024,44 @@ def _persist_stock_selection_snapshots(
         )
         write_json(shadow_path, shadow_payload)
 
+    if update_latest:
+        try:
+            from zservices.preflight.style_fit_shadow_report_service import (
+                build_style_fit_shadow_refresh_summary,
+                generate_style_fit_shadow_report,
+            )
+
+            refresh_report = generate_style_fit_shadow_report(
+                input_root=runtime_dir,
+                output_root=runtime_dir,
+                write=True,
+                producer_task_type="stock_selection",
+                producer_trace_id=str(trace_id or ""),
+            )
+            refresh_summary = build_style_fit_shadow_refresh_summary(refresh_report)
+            refresh_summary["trigger_reason"] = "canonical_stock_selection_snapshot_persisted"
+            refresh_summary["selector_version_id"] = str(selector_version_id or refresh_summary.get("stock_selector_version_id") or "")
+            task.metadata["style_fit_shadow_refresh"] = refresh_summary
+        except Exception as exc:  # pragma: no cover - defensive
+            task.metadata["style_fit_shadow_refresh"] = {
+                "status": "style_fit_shadow_refresh_failed",
+                "trigger_reason": "canonical_stock_selection_snapshot_persisted",
+                "producer_task_type": "stock_selection",
+                "producer_trace_id": str(trace_id or ""),
+                "error": str(exc),
+                "formal_use_allowed": False,
+            }
+    else:
+        task.metadata["style_fit_shadow_refresh"] = {
+            "status": "skipped_partial_stock_selection_snapshot",
+            "trigger_reason": "canonical_latest_not_updated",
+            "producer_task_type": "stock_selection",
+            "producer_trace_id": str(trace_id or ""),
+            "requested_trader_types": list(requested_trader_types),
+            "latest_update_allowed": bool(latest_policy.get("latest_update_allowed")),
+            "formal_use_allowed": False,
+        }
+
 
 def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> bool:
     """执行智能选股任务（每日工作流中唯一的生产选股调度入口）。

@@ -21,6 +21,41 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
 )
 
+_STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE = "heuristic"
+_STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION = "style_fit_shadow_label_heuristic_v0"
+_STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH = "runtime_data/tmp/style_fit_shadow_report_last.json"
+_STYLE_FIT_SHADOW_DEFAULT_STATUS = "heuristic_shadow_bound"
+
+
+def _resolve_style_fit_shadow_metadata(*, manifest: dict[str, Any], selector_version_id: str) -> dict[str, str]:
+    source_mode = str(manifest.get("style_fit_source_mode") or _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE).strip() or _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE
+    fallback_now = datetime.now().isoformat()
+    trained_at = str(
+        manifest.get("style_fit_shadow_trained_at")
+        or manifest.get("timestamp")
+        or manifest.get("generated_at")
+        or fallback_now
+    ).strip()
+    refreshed_at = str(manifest.get("style_fit_shadow_refreshed_at") or trained_at).strip()
+    return {
+        "style_fit_source_mode": str(source_mode),
+        "style_fit_shadow_version_id": str(
+            manifest.get("style_fit_shadow_version_id")
+            or f"{source_mode}_shadow::{selector_version_id}"
+        ).strip(),
+        "style_fit_shadow_label_version": str(
+            manifest.get("style_fit_shadow_label_version") or _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION
+        ).strip(),
+        "style_fit_shadow_artifact_path": str(
+            manifest.get("style_fit_shadow_artifact_path") or _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH
+        ).strip(),
+        "style_fit_shadow_trained_at": str(trained_at),
+        "style_fit_shadow_status": str(
+            manifest.get("style_fit_shadow_status") or _STYLE_FIT_SHADOW_DEFAULT_STATUS
+        ).strip(),
+        "style_fit_shadow_refreshed_at": str(refreshed_at),
+    }
+
 
 class StockSelectorConfigRegistry:
     def __init__(self, *, base_dir: str = "runtime_data") -> None:
@@ -200,6 +235,12 @@ class StockSelectorConfigRegistry:
             "scope_decision_note": str(scope_decision_note),
             "note": str(note or ""),
         }
+        metadata.update(
+            _resolve_style_fit_shadow_metadata(
+                manifest=manifest,
+                selector_version_id=resolved_version_id,
+            )
+        )
         return self.set_current(
             env_tag=env_tag,
             version_id=resolved_version_id,

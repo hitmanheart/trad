@@ -166,6 +166,139 @@ def _extract_win_from_edge(edge: float | None) -> bool | None:
     return bool(float(edge) > 0.0)
 
 
+def _mean(values: list[float]) -> float | None:
+    if not values:
+        return None
+    return float(sum(float(v) for v in values) / float(len(values)))
+
+
+def _extract_market_regime_label(payload: dict[str, Any]) -> str | None:
+    try:
+        inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+        trader_ev = (
+            inputs.get("trader_evidence_window_end")
+            if isinstance(inputs.get("trader_evidence_window_end"), dict)
+            else {}
+        )
+        for item in trader_ev.values():
+            if not isinstance(item, dict):
+                continue
+            diag = item.get("diagnostics") if isinstance(item.get("diagnostics"), dict) else {}
+            market_env = diag.get("market_env") if isinstance(diag.get("market_env"), dict) else {}
+            label = str(market_env.get("environment") or "").strip()
+            if label:
+                return label
+    except Exception:
+        return None
+    return None
+
+
+def _safe_posterior_float(row: dict[str, Any], *path: str) -> float | None:
+    cur: Any = row
+    for key in path:
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(key)
+    try:
+        return float(cur)
+    except Exception:
+        return None
+
+
+def _build_trader_credibility_summary(
+    *,
+    posteriors: dict[str, Any],
+    trader_types: list[str],
+    horizons: list[int],
+    min_windows_per_trader: int,
+) -> dict[str, Any]:
+    by_trader: dict[str, Any] = {}
+    for trader_type in trader_types:
+        horizon_rows: dict[str, Any] = {}
+        edge_lcbs: list[float] = []
+        p_win_means: list[float] = []
+        sample_count = 0
+        ready_horizons = 0
+        for horizon in horizons:
+            row = ((posteriors.get(str(trader_type)) or {}).get(str(horizon)) or {})
+            edge = row.get("edge") if isinstance(row.get("edge"), dict) else {}
+            p_win = row.get("p_win") if isinstance(row.get("p_win"), dict) else {}
+            n = int(edge.get("n") or 0)
+            lcb = _safe_posterior_float(row, "edge", "lcb")
+            p_mean = _safe_posterior_float(row, "p_win", "mean")
+            sample_count += n
+            if n >= int(min_windows_per_trader):
+                ready_horizons += 1
+                if lcb is not None:
+                    edge_lcbs.append(float(lcb))
+                if p_mean is not None:
+                    p_win_means.append(float(p_mean))
+            horizon_rows[str(horizon)] = {
+                "n": n,
+                "ready": bool(n >= int(min_windows_per_trader)),
+                "edge_lcb": lcb,
+                "p_win_mean": p_mean,
+            }
+        mean_edge_lcb = _mean(edge_lcbs)
+        mean_p_win = _mean(p_win_means)
+        if ready_horizons <= 0:
+            bucket = "insufficient"
+        elif mean_edge_lcb is not None and mean_edge_lcb > 0 and (mean_p_win is None or mean_p_win >= 0.5):
+            bucket = "credible_positive"
+        elif mean_edge_lcb is not None and mean_edge_lcb < 0:
+            bucket = "credible_negative"
+        else:
+            bucket = "mixed_or_neutral"
+        by_trader[str(trader_type)] = {
+            "sample_count": int(sample_count),
+            "ready_horizons": int(ready_horizons),
+            "mean_edge_lcb": mean_edge_lcb,
+            "mean_p_win": mean_p_win,
+            "credibility_bucket": bucket,
+            "horizons": horizon_rows,
+            "policy": "readonly_reference_only",
+        }
+    return {
+        "schema_version": "trader_credibility_summary_v0",
+        "status": "ready" if any(v.get("ready_horizons", 0) for v in by_trader.values()) else "insufficient",
+        "min_windows_per_trader": int(min_windows_per_trader),
+        "by_trader": by_trader,
+    }
+
+
+def _build_rebalance_evidence_thresholds(
+    *,
+    posteriors: dict[str, Any],
+    trader_types: list[str],
+    horizons: list[int],
+    min_windows_per_trader: int,
+) -> dict[str, Any]:
+    by_trader: dict[str, Any] = {}
+    for trader_type in trader_types:
+        horizon_rows: dict[str, Any] = {}
+        for horizon in horizons:
+            row = ((posteriors.get(str(trader_type)) or {}).get(str(horizon)) or {})
+            edge = row.get("edge") if isinstance(row.get("edge"), dict) else {}
+            n = int(edge.get("n") or 0)
+            lcb = _safe_posterior_float(row, "edge", "lcb")
+            ready = bool(n >= int(min_windows_per_trader))
+            horizon_rows[str(horizon)] = {
+                "n": n,
+                "ready": ready,
+                "edge_lcb": lcb,
+                "worth_rebalance_candidate": bool(ready and lcb is not None and float(lcb) > 0.0),
+            }
+        by_trader[str(trader_type)] = horizon_rows
+    return {
+        "schema_version": "rebalance_evidence_thresholds_v0",
+        "status": "readonly_diagnostic",
+        "threshold_source": "edge_lcb_positive_v0",
+        "min_edge_lcb_for_candidate": 0.0,
+        "policy": "只读诊断，不直接触发换仓、不替代 reentry/seat_budget/promotion_evidence",
+        "by_trader": by_trader,
+    }
+
+
 def generate_position_sizing_posterior_report(
     *,
     inputs: PositionSizingPosteriorInputs,
@@ -262,7 +395,57 @@ def generate_position_sizing_posterior_report(
     samples_governed = _collect_samples(window_ends_governed, kind="governed")
     samples_paper = _collect_samples(window_ends_paper, kind="paper")
 
-    def _build(kind: str, window_ends: list[str], samples: dict[str, dict[str, list[float]]]) -> dict[str, Any]:
+    def _collect_regime_samples(window_ends: list[str], *, kind: str) -> dict[str, dict[str, dict[str, list[float]]]]:
+        out: dict[str, dict[str, dict[str, list[float]]]] = {}
+        for we in window_ends:
+            payload = _payload_for_window_end(str(we), kind=kind)
+            if not payload:
+                continue
+            regime = _extract_market_regime_label(payload)
+            if not regime:
+                continue
+            res = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+            regime_bucket = out.setdefault(str(regime), {t: {str(h): [] for h in horizons} for t in trader_types})
+            for t in trader_types:
+                for h in horizons:
+                    entry = res.get(f"{t}__{h}") if isinstance(res.get(f"{t}__{h}"), dict) else None
+                    if not entry:
+                        continue
+                    edge = _extract_edge_sample_from_result(entry, edge_definition=str(inputs.edge_definition))
+                    if edge is not None:
+                        regime_bucket.setdefault(str(t), {}).setdefault(str(h), []).append(float(edge))
+        return out
+
+    samples_by_regime_governed = _collect_regime_samples(window_ends_governed, kind="governed")
+    samples_by_regime_paper = _collect_regime_samples(window_ends_paper, kind="paper")
+
+    def _build_regime_summary(regime_samples: dict[str, dict[str, dict[str, list[float]]]]) -> dict[str, Any]:
+        by_regime: dict[str, Any] = {}
+        for regime, trader_map in sorted(regime_samples.items()):
+            by_trader: dict[str, Any] = {}
+            for t in trader_types:
+                horizons_out: dict[str, Any] = {}
+                for h in horizons:
+                    xs = list(((trader_map.get(str(t)) or {}).get(str(h))) or [])
+                    wins = sum(1 for edge in xs if float(edge) > 0.0)
+                    losses = sum(1 for edge in xs if float(edge) <= 0.0)
+                    horizons_out[str(h)] = {
+                        "n": int(len(xs)),
+                        "edge": compute_edge_posterior(edges=xs, cfg=inputs.bayes_cfg),
+                        "p_win": compute_win_posterior(wins=int(wins), losses=int(losses), cfg=inputs.bayes_cfg),
+                        "ready": bool(len(xs) >= int(inputs.min_windows_per_trader)),
+                    }
+                by_trader[str(t)] = horizons_out
+            by_regime[str(regime)] = {"by_trader": by_trader}
+        return {
+            "schema_version": "regime_conditional_credibility_v0",
+            "status": "ready" if by_regime else "missing_regime_labels",
+            "regime_source": "offline_eval_history.inputs.trader_evidence_window_end.*.diagnostics.market_env.environment",
+            "policy": "readonly_reference_only",
+            "by_regime": by_regime,
+        }
+
+    def _build(kind: str, window_ends: list[str], samples: dict[str, dict[str, list[float]]], regime_samples: dict[str, dict[str, dict[str, list[float]]]]) -> dict[str, Any]:
         latest_we = window_ends[0] if window_ends else None
         # Use UTC "today" for age computation; consumers can recompute age vs as_of_date.
         age_days = None
@@ -314,11 +497,25 @@ def generate_position_sizing_posterior_report(
             ready = False
             reason = "too_few_windows_per_trader"
 
+        trader_credibility = _build_trader_credibility_summary(
+            posteriors=posteriors,
+            trader_types=trader_types,
+            horizons=horizons,
+            min_windows_per_trader=int(inputs.min_windows_per_trader),
+        )
         return {
             "window_end_latest": str(latest_we) if latest_we else None,
             "window_start": str(window_ends[-1]) if window_ends else None,
             "window_ends_used": list(window_ends),
             "posteriors": dict(posteriors),
+            "trader_credibility_summary": trader_credibility,
+            "regime_conditional_credibility": _build_regime_summary(regime_samples),
+            "rebalance_evidence_thresholds": _build_rebalance_evidence_thresholds(
+                posteriors=posteriors,
+                trader_types=trader_types,
+                horizons=horizons,
+                min_windows_per_trader=int(inputs.min_windows_per_trader),
+            ),
             "diagnostics": {
                 "age_days": int(age_days) if age_days is not None else None,
                 "n_windows": int(len(window_ends)),
@@ -328,8 +525,8 @@ def generate_position_sizing_posterior_report(
             },
         }
 
-    governed_out = _build("governed", window_ends_governed, samples_governed)
-    paper_out = _build("paper", window_ends_paper, samples_paper)
+    governed_out = _build("governed", window_ends_governed, samples_governed, samples_by_regime_governed)
+    paper_out = _build("paper", window_ends_paper, samples_paper, samples_by_regime_paper)
 
     # Evidence mode summary (overall; human review).
     evidence_mode_overall = (

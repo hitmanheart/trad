@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 
@@ -263,3 +265,81 @@ def test_bayes_kelly_can_boost_a_bit_when_posterior_is_strongly_positive() -> No
 
     # base 0.10 -> boosted to 0.105 (cap is 0.4 so no cap binding here)
     assert abs(float(out["AAA.SZ"]["target_position"]) - 0.105) < 1e-9
+
+
+def test_position_sizing_posterior_adds_readonly_trader_regime_and_rebalance_evidence(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    """
+    人话：posterior 扩展只能多给 AI/人看“该信谁、哪个市场状态下更可信、换仓证据够不够”，
+    不能另起第二套仓位主链，也不能直接触发换仓。
+    """
+    from zservices.trading.position_sizing_posterior_service import (
+        PositionSizingPosteriorInputs,
+        generate_position_sizing_posterior_report,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    hist = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    hist.mkdir(parents=True, exist_ok=True)
+
+    def _write_window(day: str, edge: float) -> None:
+        cand_ret = 0.10 + float(edge)
+        eq_ret = 0.10
+        payload = {
+            "generated_at": f"{day}T01:00:00+00:00",
+            "window_end": day,
+            "inputs": {
+                "evidence_mode": "real_weekly",
+                "trader_evidence_window_end": {
+                    "stable": {
+                        "diagnostics": {
+                            "market_env": {
+                                "environment": "trend_up",
+                            }
+                        }
+                    }
+                },
+            },
+            "results": {
+                "stable__20": {
+                    "trader_type": "stable",
+                    "horizon": 20,
+                    "candidate": {"metrics": {"success": True, "total_return": cand_ret}},
+                    "baselines": {
+                        "equal_weight": {"metrics": {"success": True, "total_return": eq_ret}}
+                    },
+                }
+            },
+        }
+        (hist / f"{day}_demo_trading_plan_offline_eval.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+    _write_window("2026-04-01", 0.04)
+    _write_window("2026-04-02", 0.03)
+
+    out = generate_position_sizing_posterior_report(
+        inputs=PositionSizingPosteriorInputs(
+            offline_eval_history_dir=hist.as_posix(),
+            max_windows=8,
+            retention_days=30,
+            horizons_days=[20],
+            trader_types=["stable"],
+            min_windows_per_trader=2,
+            max_age_days=60,
+        ),
+        write=False,
+    )
+
+    governed = out["governed"]
+    assert governed["trader_credibility_summary"]["status"] == "ready"
+    assert governed["trader_credibility_summary"]["by_trader"]["stable"]["ready_horizons"] == 1
+    assert governed["regime_conditional_credibility"]["status"] == "ready"
+    assert "trend_up" in governed["regime_conditional_credibility"]["by_regime"]
+    assert (
+        governed["rebalance_evidence_thresholds"]["policy"]
+        == "只读诊断，不直接触发换仓、不替代 reentry/seat_budget/promotion_evidence"
+    )

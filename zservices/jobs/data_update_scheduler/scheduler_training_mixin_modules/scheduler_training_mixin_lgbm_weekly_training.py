@@ -103,10 +103,15 @@ def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> 
             _new_job_id,
             _train_lgbm_ranker_models_from_ssot_daily_snapshots,
         )
+        from zservices.training.style_fit_shadow_training_service import (
+            train_style_fit_shadow_supervised,
+            update_selector_manifest_style_fit_shadow_metadata,
+        )
         from zservices.trading.stock_selector_auto_promotion_service import (
             REQUIRED_TRADERS,
             auto_promote_stock_selector_manifest,
         )
+        from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
 
         pm = get_path_manager()
         runtime_dir = pm.get_runtime_dir()
@@ -140,6 +145,7 @@ def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> 
             "success": bool(result.get("success")),
             "error": str(result.get("error") or ""),
             "job_id": str(job_id),
+            "version_id": str(result.get("version_id") or ""),
             "as_of_date": str(as_of_date),
             "requested_as_of_date": str(requested_as_of_date),
             "latest_trade_date": str(end_ymd),
@@ -147,6 +153,12 @@ def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> 
             "feature_set_version": str(result.get("feature_set_version") or ""),
             "label_family_version": str(result.get("label_family_version") or ""),
             "manifest_path": str(result.get("manifest_path") or ""),
+            "style_fit_source_mode": str(result.get("style_fit_source_mode") or ""),
+            "style_fit_shadow_version_id": str(result.get("style_fit_shadow_version_id") or ""),
+            "style_fit_shadow_label_version": str(result.get("style_fit_shadow_label_version") or ""),
+            "style_fit_shadow_artifact_path": str(result.get("style_fit_shadow_artifact_path") or ""),
+            "style_fit_shadow_trained_at": str(result.get("style_fit_shadow_trained_at") or ""),
+            "style_fit_shadow_status": str(result.get("style_fit_shadow_status") or ""),
             "trader_count": int(len(models)),
             "success_trader_count": int(success_trader_count),
             "stock_behavior_preflight": dict(result.get("stock_behavior_preflight") or {}),
@@ -154,6 +166,46 @@ def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> 
         auto_promotion_meta: dict[str, Any] | None = None
         requested_trader_scope = sorted(trader_list) if trader_list else list(REQUIRED_TRADERS)
         is_full_formal_scope = sorted(requested_trader_scope) == sorted(REQUIRED_TRADERS)
+        style_fit_shadow_maintenance: dict[str, Any] | None = None
+        full_successful_traders_ready = int(success_trader_count) >= int(len(REQUIRED_TRADERS))
+        if (
+            is_full_formal_scope
+            and full_successful_traders_ready
+            and bool(result.get("success"))
+            and str(train_meta.get("manifest_path") or "").strip()
+        ):
+            registry = get_stock_selector_config_registry(bootstrap=True)
+            current_registry = registry.get_current("global") or {}
+            current_meta = current_registry.get("metadata") if isinstance(current_registry.get("metadata"), dict) else {}
+            shadow_result = train_style_fit_shadow_supervised(
+                runtime_dir=runtime_dir,
+                model_dir=model_dir,
+                selector_manifest=dict(result),
+                selector_version_id=str(train_meta.get("version_id") or ""),
+                job_id=str(job_id),
+                previous_registry_metadata=dict(current_meta or {}),
+            )
+            style_fit_shadow_maintenance = dict(shadow_result.get("maintenance") or {})
+            resolved_shadow_metadata = (
+                shadow_result.get("resolved_shadow_metadata")
+                if isinstance(shadow_result.get("resolved_shadow_metadata"), dict)
+                else None
+            )
+            if isinstance(resolved_shadow_metadata, dict) and resolved_shadow_metadata:
+                try:
+                    update_selector_manifest_style_fit_shadow_metadata(
+                        manifest_path=str(train_meta.get("manifest_path") or ""),
+                        shadow_metadata=resolved_shadow_metadata,
+                    )
+                    result.update(dict(resolved_shadow_metadata))
+                    train_meta.update(dict(resolved_shadow_metadata))
+                except Exception as exc:  # pragma: no cover - defensive
+                    style_fit_shadow_maintenance = {
+                        **dict(style_fit_shadow_maintenance or {}),
+                        "status": "supervised_shadow_manifest_update_failed",
+                        "error": str(exc),
+                        "formal_use_allowed": False,
+                    }
         if bool(result.get("success")) and str(train_meta.get("manifest_path") or "").strip():
             if is_full_formal_scope:
                 auto_promotion_meta = auto_promote_stock_selector_manifest(
@@ -173,6 +225,29 @@ def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> 
                 }
         if auto_promotion_meta is not None:
             train_meta["auto_promotion"] = auto_promotion_meta
+        style_fit_source_mode = str(train_meta.get("style_fit_source_mode") or "").strip()
+        if is_full_formal_scope and bool(result.get("success")) and str(train_meta.get("manifest_path") or "").strip():
+            if isinstance(style_fit_shadow_maintenance, dict) and style_fit_shadow_maintenance:
+                style_fit_shadow_maintenance = {
+                    **style_fit_shadow_maintenance,
+                    "style_fit_source_mode": style_fit_source_mode or str(style_fit_shadow_maintenance.get("style_fit_source_mode") or ""),
+                    "selector_version_id": str(train_meta.get("version_id") or ""),
+                    "producer_task_type": "lgbm_weekly_training",
+                    "producer_trace_id": str(trace_id or ""),
+                    "formal_use_allowed": False,
+                }
+                train_meta["style_fit_shadow_maintenance"] = style_fit_shadow_maintenance
+            else:
+                train_meta["style_fit_shadow_maintenance"] = {
+                    "status": "skipped_heuristic_mode_wait_daily_stock_selection_refresh",
+                    "trigger_reason": "weekly_lgbm_training_completed",
+                    "style_fit_source_mode": style_fit_source_mode or "heuristic",
+                    "selector_version_id": str(train_meta.get("version_id") or ""),
+                    "producer_task_type": "lgbm_weekly_training",
+                    "producer_trace_id": str(trace_id or ""),
+                    "next_expected_trigger": "stock_selection",
+                    "formal_use_allowed": False,
+                }
         task.metadata["lgbm_weekly_training"] = train_meta
         if not bool(result.get("success")):
             task.error_message = str(result.get("error") or "lgbm_weekly_training_failed")

@@ -57,6 +57,14 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
         },
     )
     _write_json(
+        input_root / "tmp" / "style_fit_shadow_report_last.json",
+        {"as_of_date": "2026-04-03", "generated_at": "2026-04-03T12:20:00+00:00", "status": "ok"},
+    )
+    _write_json(
+        input_root / "tmp" / "held_action_score_report_last.json",
+        {"as_of_date": "2026-04-03", "generated_at": "2026-04-03T12:21:00+00:00", "status": "ok"},
+    )
+    _write_json(
         input_root / "stock_selection_quality_last.json",
         {
             "as_of_date": "2026-04-03",
@@ -123,7 +131,7 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
     data_quality_index = next(item for item in manifest["topic_indexes"] if item["topic"] == "data_quality")
     assert training_index["available_asset_count"] == 7
     assert policy_index["available_asset_count"] == 1
-    assert selector_index["available_asset_count"] == 1
+    assert selector_index["available_asset_count"] == 3
     assert data_quality_index["available_asset_count"] == 1
     assert training_index["latest_asset_updated_at"]
     training_asset = next(item for item in manifest["assets"] if item["key"] == "training_history")
@@ -134,19 +142,34 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
     regime_slice_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selection_quality_regime_slice")
     factor_governance_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selection_factor_governance")
     selector_asset = next(item for item in manifest["assets"] if item["key"] == "stock_selector_registry")
+    style_fit_asset = next(item for item in manifest["assets"] if item["key"] == "style_fit_shadow_report")
+    held_action_asset = next(item for item in manifest["assets"] if item["key"] == "held_action_score_report")
     policy_asset = next(item for item in manifest["assets"] if item["key"] == "trading_policy_tuning")
     assert training_asset["payload_kind"] == "list"
     assert training_asset["file_size_bytes"] > 0
     assert training_asset["updated_at"]
     assert training_asset["window_end"] == "2026-04-03"
     assert quality_asset["as_of_date"] == "2026-04-03"
+    assert quality_asset["rootcause_layers"] == ["upstream_selection"]
     assert rl_attribution_asset["as_of_date"] == "2026-04-03"
+    assert "training_behavior" in rl_attribution_asset["rootcause_layers"]
     assert profit_path_asset["as_of_date"] == "2026-04-03"
+    assert profit_path_asset["rootcause_layers"] == [
+        "formal_evaluation",
+        "upstream_selection",
+        "posterior_sizing",
+        "team_gate",
+        "execution_constraints",
+    ]
     assert quality_asset["history_dir"].endswith("runtime_data/stock_selection_quality_history")
     assert weekly_rollup_asset["as_of_date"] == "2026-04-03"
     assert regime_slice_asset["as_of_date"] == "2026-04-03"
     assert factor_governance_asset["as_of_date"] == "2026-04-03"
     assert selector_asset["as_of_date"] == "2026-04-03"
+    assert style_fit_asset["as_of_date"] == "2026-04-03"
+    assert style_fit_asset["rootcause_layers"] == ["upstream_selection"]
+    assert held_action_asset["as_of_date"] == "2026-04-03"
+    assert held_action_asset["rootcause_layers"] == ["upstream_selection", "execution_constraints"]
     assert policy_asset["window_end"] == "2026-04-03"
     assert (output_root / "manifest" / "context_hub_last.json").exists()
     assert (output_root / "review" / "review_index_last.json").exists()

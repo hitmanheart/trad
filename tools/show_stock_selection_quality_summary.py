@@ -166,7 +166,9 @@ def _print_acceptance_summary(repair_payload: dict[str, Any] | None, *, trader_f
     acceptance_summary = payload.get("acceptance_summary") if isinstance(payload.get("acceptance_summary"), dict) else {}
     acceptance_protocol = payload.get("acceptance_protocol") if isinstance(payload.get("acceptance_protocol"), dict) else {}
     weighted_layer = acceptance_summary.get("weighted_money_layer") if isinstance(acceptance_summary.get("weighted_money_layer"), dict) else {}
+    final_score_layer = acceptance_summary.get("final_score_layer") if isinstance(acceptance_summary.get("final_score_layer"), dict) else {}
     trader_rows = weighted_layer.get("by_trader") if isinstance(weighted_layer.get("by_trader"), list) else []
+    final_score_rows = final_score_layer.get("by_trader") if isinstance(final_score_layer.get("by_trader"), list) else []
     if not acceptance_summary and not acceptance_protocol:
         return
     print("selector_acceptance:")
@@ -182,6 +184,28 @@ def _print_acceptance_summary(repair_payload: dict[str, Any] | None, *, trader_f
             f" status={str(acceptance_summary.get('status') or '')}"
             f" summary={str(acceptance_summary.get('summary_line') or '')}"
         )
+    if final_score_layer:
+        print(
+            " acceptance_final_score:"
+            f" status={str(final_score_layer.get('status') or '')}"
+            f" overall_mean_score={float(final_score_layer.get('overall_mean_score') or 0.0):.4f}"
+            f" summary={str(final_score_layer.get('summary_line') or '')}"
+        )
+        for row in final_score_rows:
+            if not isinstance(row, dict):
+                continue
+            trader_type = str(row.get("trader_type") or "").strip()
+            if trader_filter and trader_type != str(trader_filter).strip():
+                continue
+            rank = row.get("rank")
+            rank_text = str(rank) if rank is not None else "NA"
+            print(
+                f" final_score[{trader_type}]:"
+                f" rank={rank_text}"
+                f" total_score={float(row.get('weighted_total_score') or 0.0):.4f}"
+                f" weighted_top10={float(row.get('weighted_top10_avg_return') or 0.0):.4f}"
+                f" pool_status={str(row.get('pool_status') or '')}"
+            )
     if not trader_rows:
         return
     selected_trader = str(trader_filter or "").strip()

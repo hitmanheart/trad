@@ -889,16 +889,10 @@ class SectorFeatureProvider:
             pass
         return out
 
-    def get_stock_sector_features(self, *, con_code: str, trade_date: str) -> StockSectorFeatures:
-        """获取某股票在某日的板块特征（best-effort，缺失则返回 None/0）。"""
-        day = _normalize_yyyymmdd(trade_date)
+    def _build_stock_sector_features_from_cached_day(self, *, con_code: str) -> StockSectorFeatures:
         code = str(con_code or "").strip()
-        if not day or not code:
+        if not code:
             return StockSectorFeatures(sector_count=0, sector_pct_change=None, sector_turnover_rate=None)
-
-        if self._cached_day != day:
-            self.warmup_day(day)
-
         sectors = self._stock_to_sectors.get(code) or []
         sectors = [s for s in sectors if str(s).strip()]
         if not sectors:
@@ -942,3 +936,36 @@ class SectorFeatureProvider:
                 concept_sectors, self._concept_moneyflow_metrics, "net_amount_per_company"
             ),
         )
+
+    def get_stock_sector_features_map(
+        self,
+        *,
+        con_codes: list[str],
+        trade_date: str,
+    ) -> dict[str, StockSectorFeatures]:
+        """按天批量返回多只股票的板块特征，减少训练/回测里的逐股重复调用。"""
+        day = _normalize_yyyymmdd(trade_date)
+        if not day:
+            return {}
+        if self._cached_day != day:
+            self.warmup_day(day)
+        out: dict[str, StockSectorFeatures] = {}
+        seen: set[str] = set()
+        for raw_code in list(con_codes or []):
+            code = str(raw_code or "").strip()
+            if not code or code in seen:
+                continue
+            seen.add(code)
+            out[code] = self._build_stock_sector_features_from_cached_day(con_code=code)
+        return out
+
+    def get_stock_sector_features(self, *, con_code: str, trade_date: str) -> StockSectorFeatures:
+        """获取某股票在某日的板块特征（best-effort，缺失则返回 None/0）。"""
+        day = _normalize_yyyymmdd(trade_date)
+        code = str(con_code or "").strip()
+        if not day or not code:
+            return StockSectorFeatures(sector_count=0, sector_pct_change=None, sector_turnover_rate=None)
+
+        if self._cached_day != day:
+            self.warmup_day(day)
+        return self._build_stock_sector_features_from_cached_day(con_code=code)

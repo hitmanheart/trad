@@ -119,6 +119,20 @@ def test_print_text_summary_surfaces_selector_acceptance_summary(capsys) -> None
         "acceptance_summary": {
             "status": "weighted_money_ready",
             "summary_line": "当前目标 trader 加权真钱层为正，整体股票池未触发红线。",
+            "final_score_layer": {
+                "status": "weighted_money_ready",
+                "summary_line": "综合总分最高=opportunistic(+0.0198)",
+                "overall_mean_score": 0.0198,
+                "by_trader": [
+                    {
+                        "trader_type": "opportunistic",
+                        "rank": 1,
+                        "weighted_total_score": 0.0198,
+                        "weighted_top10_avg_return": 0.0285,
+                        "pool_status": "healthy_or_improving",
+                    }
+                ],
+            },
             "weighted_money_layer": {
                 "by_trader": [
                     {
@@ -142,6 +156,8 @@ def test_print_text_summary_surfaces_selector_acceptance_summary(capsys) -> None
     assert "selector_acceptance:" in out
     assert "acceptance_protocol: version=selector_money_first_v2" in out
     assert "acceptance_summary: status=weighted_money_ready" in out
+    assert "acceptance_final_score: status=weighted_money_ready" in out
+    assert "final_score[opportunistic]: rank=1" in out
     assert "acceptance[opportunistic]: weighted_top10=0.0285" in out
     assert "total_score=0.0198" in out
     assert "pool_status=healthy_or_improving" in out

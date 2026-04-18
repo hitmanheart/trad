@@ -19,9 +19,10 @@ class _FakeStreamlit:
         self.dataframes: list[object] = []
         self.json_payloads: list[dict] = []
         self.info_messages: list[str] = []
+        self.captions: list[str] = []
 
-    def caption(self, *_args, **_kwargs) -> None:
-        return None
+    def caption(self, message, *_args, **_kwargs) -> None:  # noqa: ANN001
+        self.captions.append(str(message))
 
     def subheader(self, *_args, **_kwargs) -> None:
         return None
@@ -91,6 +92,12 @@ def test_stock_selection_info_page_renders_formal_selector_facts(monkeypatch) ->
                     "training_profile_id": "profile_v6",
                     "feature_set_version": "stock_selection_features_v6_sector_top3",
                     "label_family_version": "label_v7",
+                    "style_fit_source_mode": "heuristic",
+                    "style_fit_shadow_status": "heuristic_shadow_bound",
+                    "style_fit_shadow_version_id": "heuristic_shadow::lgbm_ranker_formal_v6",
+                    "style_fit_shadow_label_version": "style_fit_shadow_label_heuristic_v0",
+                    "style_fit_shadow_refreshed_at": "2026-04-09T10:05:00+08:00",
+                    "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
                 },
             }
         },
@@ -113,7 +120,13 @@ def test_stock_selection_info_page_renders_formal_selector_facts(monkeypatch) ->
     assert metric_map["正式选股引擎"] == "lgbm_ranker"
     assert metric_map["特征集版本"] == "stock_selection_features_v6_sector_top3"
     assert metric_map["标签族版本"] == "label_v7"
+    assert metric_map["风格影子来源"] == "heuristic"
+    assert metric_map["风格影子状态"] == "heuristic_shadow_bound"
+    assert metric_map["风格影子版本"] == "heuristic_shadow::lgbm_ranker_formal_v6"
+    assert metric_map["风格影子标签版"] == "style_fit_shadow_label_heuristic_v0"
     assert metric_map["env_tag"] == "global"
     assert metric_map["选股排序策略"] == "weighted_average"
     assert fake_st.dataframes
     assert fake_st.json_payloads[0]["moe_selection_score_strategy"] == "weighted_average"
+    assert any("refreshed_at" in item for item in fake_st.captions)
+    assert any("style_fit_shadow_report" in item for item in fake_st.captions)

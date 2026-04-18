@@ -14,6 +14,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.preflight.review_case_pack_service import (
+    resolve_cognitive_evidence_mode,
+    resolve_cognitive_issue_contract,
+)
+
 
 SCHEMA_VERSION = "trading_plan_brief_v1"
 
@@ -129,6 +134,9 @@ def _build_team_weights(plan_payload: dict[str, Any]) -> dict[str, Any]:
     seats = seat_budget.get("seats") if isinstance(seat_budget.get("seats"), dict) else {}
     market_suggestion = diagnostics.get("market_env_trader_suggestion") if isinstance(diagnostics.get("market_env_trader_suggestion"), dict) else {}
     suggestions = market_suggestion.get("suggestions") if isinstance(market_suggestion.get("suggestions"), dict) else {}
+    team_gate = diagnostics.get("team_gate") if isinstance(diagnostics.get("team_gate"), dict) else {}
+    market_env_bias = team_gate.get("market_env_bias") if isinstance(team_gate.get("market_env_bias"), dict) else {}
+    weights_by_trader = team_gate.get("weights_by_trader") if isinstance(team_gate.get("weights_by_trader"), dict) else {}
     out: dict[str, Any] = {}
     for trader, seat in seats.items():
         seat_dict = seat if isinstance(seat, dict) else {}
@@ -138,6 +146,15 @@ def _build_team_weights(plan_payload: dict[str, Any]) -> dict[str, Any]:
             "max_gross_exposure": float(seat_dict.get("max_gross_exposure") or 0.0),
             "max_new_risk_this_cycle": float(seat_dict.get("max_new_risk_this_cycle") or 0.0),
             "market_env_suggestion": sug,
+            "weight_source_summary": {
+                "facts_only": bool(team_gate.get("facts_only", True)),
+                "scope": str(team_gate.get("scope") or "default_team_only"),
+                "weights_source_mode": str(team_gate.get("weights_source_mode") or ""),
+                "team_gate_weight": weights_by_trader.get(trader),
+                "market_env_bias_mode": str(market_env_bias.get("mode") or ""),
+                "market_env_bias_status": str(market_env_bias.get("status") or ""),
+                "market_env_bias_reason": str(market_env_bias.get("reason") or ""),
+            },
         }
     return out
 
@@ -206,6 +223,82 @@ def _build_top_picks(*, selection_snapshot: dict[str, Any] | None, orders: list[
     return ranked[: max(1, int(top_n))]
 
 
+def _build_active_experience_warnings(review_memory: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(review_memory, dict):
+        return []
+    rows = review_memory.get("active_experience_warnings")
+    if not isinstance(rows, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for row in rows[:3]:
+        if not isinstance(row, dict):
+            continue
+        contract = resolve_cognitive_issue_contract(str(row.get("code") or ""))
+        source_lanes = row.get("source_lanes") if isinstance(row.get("source_lanes"), list) else []
+        dominant_source_lane = str(row.get("source_lane") or "")
+        item = dict(row)
+        item["responsibility_layer"] = str(
+            row.get("responsibility_layer")
+            or contract.get("responsibility_layer")
+            or "cognitive_review"
+        )
+        item["owner_module"] = str(
+            row.get("owner_module")
+            or contract.get("owner_module")
+            or "zservices/preflight/review_case_pack_service.py"
+        )
+        item["evidence_mode"] = str(
+            row.get("evidence_mode")
+            or resolve_cognitive_evidence_mode(
+                source_lanes=source_lanes,
+                dominant_source_lane=dominant_source_lane,
+            )
+        )
+        out.append(item)
+    return out
+
+
+def _build_position_sizing_posterior_brief(posterior: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(posterior, dict):
+        return {"status": "missing"}
+    diagnostics = posterior.get("diagnostics") if isinstance(posterior.get("diagnostics"), dict) else {}
+    governed = posterior.get("governed") if isinstance(posterior.get("governed"), dict) else {}
+    trader_credibility = (
+        governed.get("trader_credibility_summary")
+        if isinstance(governed.get("trader_credibility_summary"), dict)
+        else {}
+    )
+    regime_credibility = (
+        governed.get("regime_conditional_credibility")
+        if isinstance(governed.get("regime_conditional_credibility"), dict)
+        else {}
+    )
+    rebalance_thresholds = (
+        governed.get("rebalance_evidence_thresholds")
+        if isinstance(governed.get("rebalance_evidence_thresholds"), dict)
+        else {}
+    )
+    return {
+        "status": str(diagnostics.get("status") or ""),
+        "reason": str(diagnostics.get("reason") or ""),
+        "window_end_latest": str(governed.get("window_end_latest") or ""),
+        "ready_for_governed_enforce": bool(diagnostics.get("ready_for_governed_enforce")),
+        "trader_credibility_summary": trader_credibility,
+        "regime_conditional_credibility": {
+            "status": str(regime_credibility.get("status") or ""),
+            "regime_count": len(regime_credibility.get("by_regime") or {})
+            if isinstance(regime_credibility.get("by_regime"), dict)
+            else 0,
+            "policy": str(regime_credibility.get("policy") or ""),
+        },
+        "rebalance_evidence_thresholds": {
+            "status": str(rebalance_thresholds.get("status") or ""),
+            "threshold_source": str(rebalance_thresholds.get("threshold_source") or ""),
+            "policy": str(rebalance_thresholds.get("policy") or ""),
+        },
+    }
+
+
 def generate_trading_plan_briefing_report(
     *,
     as_of_date: str | None = None,
@@ -243,6 +336,12 @@ def generate_trading_plan_briefing_report(
         as_of_date=resolved_as_of,
         preferred_root=out_root,
     )
+    posterior_evidence, posterior_evidence_path = _load_runtime_artifact_snapshot(
+        relative_last_path=Path("position_sizing_posterior_last.json"),
+        history_dir_name="position_sizing_posterior_history",
+        as_of_date=resolved_as_of,
+        preferred_root=out_root,
+    )
 
     out = {
         "schema_version": SCHEMA_VERSION,
@@ -267,6 +366,11 @@ def generate_trading_plan_briefing_report(
                 if review_memory is not None
                 else None
             ),
+            "position_sizing_posterior": (
+                str(posterior_evidence_path or "")
+                if posterior_evidence is not None
+                else None
+            ),
         },
         "market_env": diagnostics.get("market_env") if isinstance(diagnostics.get("market_env"), dict) else {"status": "missing"},
         "team_weights": _build_team_weights(default_plan),
@@ -286,11 +390,8 @@ def generate_trading_plan_briefing_report(
             if isinstance(regime_hint, dict)
             else {"status": "missing"}
         ),
-        "active_experience_warnings": (
-            list(review_memory.get("active_experience_warnings") or [])[:3]
-            if isinstance(review_memory, dict)
-            else []
-        ),
+        "active_experience_warnings": _build_active_experience_warnings(review_memory),
+        "posterior_evidence": _build_position_sizing_posterior_brief(posterior_evidence),
         "risk_boundary": {
             "trade_gate": diagnostics.get("trade_gate") if isinstance(diagnostics.get("trade_gate"), dict) else {},
             "executable_orders": diagnostics.get("executable_orders") if isinstance(diagnostics.get("executable_orders"), dict) else {},

@@ -40,6 +40,13 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
                         "trend": {"nav_target_ratio": 0.3, "max_gross_exposure": 0.5, "max_new_risk_this_cycle": 0.1},
                     }
                 },
+                "team_gate": {
+                    "facts_only": True,
+                    "scope": "default_team_only",
+                    "weights_by_trader": {"stable": 0.55, "trend": 0.45},
+                    "weights_source_mode": "offline_eval_applied_market_env_policy",
+                    "market_env_bias": {"mode": "shadow", "status": "ok", "reason": "policy_has_effect_under_gates"},
+                },
                 "trade_gate": {"trade_enabled": True},
                 "executable_orders": {"status": "ok"},
                 "team_account_exposure": {"status": "ok"},
@@ -79,6 +86,41 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
             ],
         },
     )
+    _write_json(
+        tmp_path / "runtime_data" / "test" / "position_sizing_posterior_last.json",
+        {
+            "generated_at": "2026-03-03T01:00:00+00:00",
+            "governed": {
+                "window_end_latest": as_of,
+                "trader_credibility_summary": {
+                    "schema_version": "trader_credibility_summary_v0",
+                    "status": "ready",
+                    "by_trader": {
+                        "stable": {
+                            "sample_count": 12,
+                            "ready_horizons": 1,
+                            "credibility_bucket": "credible_positive",
+                        }
+                    },
+                },
+                "regime_conditional_credibility": {
+                    "status": "ready",
+                    "policy": "readonly_reference_only",
+                    "by_regime": {"bull": {}},
+                },
+                "rebalance_evidence_thresholds": {
+                    "status": "readonly_diagnostic",
+                    "threshold_source": "edge_lcb_positive_v0",
+                    "policy": "只读诊断，不直接触发换仓、不替代 reentry/seat_budget/promotion_evidence",
+                },
+            },
+            "diagnostics": {
+                "status": "success",
+                "reason": "ok",
+                "ready_for_governed_enforce": True,
+            },
+        },
+    )
 
     out = generate_trading_plan_briefing_report(as_of_date=as_of, write=True)
 
@@ -87,7 +129,18 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert out["orders_summary"]["symbols_preview"] == ["600001.SH"]
     assert out["governance_applied"]["status"] == "missing"
     assert out["top_picks"][0]["symbol"] == "600001.SH"
+    stable_weight_source = out["team_weights"]["stable"]["weight_source_summary"]
+    assert stable_weight_source["scope"] == "default_team_only"
+    assert stable_weight_source["weights_source_mode"] == "offline_eval_applied_market_env_policy"
+    assert stable_weight_source["team_gate_weight"] == 0.55
+    assert stable_weight_source["market_env_bias_mode"] == "shadow"
     assert out["active_experience_warnings"][0]["code"] == "low_conviction_or_no_valid_order"
+    assert out["active_experience_warnings"][0]["responsibility_layer"] == "upstream_selection"
+    assert out["active_experience_warnings"][0]["owner_module"] == "zservices/training/stock_selection_quality_service.py"
+    assert out["active_experience_warnings"][0]["evidence_mode"] == "formal_candidate"
+    assert out["posterior_evidence"]["trader_credibility_summary"]["by_trader"]["stable"]["credibility_bucket"] == "credible_positive"
+    assert out["posterior_evidence"]["regime_conditional_credibility"]["regime_count"] == 1
+    assert out["posterior_evidence"]["rebalance_evidence_thresholds"]["threshold_source"] == "edge_lcb_positive_v0"
     assert (tmp_path / "runtime_data" / "test" / "trading_plan_brief_last.json").exists()
     assert not (tmp_path / "runtime_data" / "trading_plan_brief_last.json").exists()
 
@@ -154,6 +207,7 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
 
     assert out["regime_similarity_hint"]["top_similar_days"][0]["market_environment"] == "history_match"
     assert out["active_experience_warnings"][0]["code"] == "history_match"
+    assert out["active_experience_warnings"][0]["responsibility_layer"] == "cognitive_review"
     assert "market_env_regime_similarity_history" in str(out["input_sources"]["market_env_regime_similarity"])
     assert "review_memory_history" in str(out["input_sources"]["review_memory_last"])
 
@@ -205,5 +259,6 @@ def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missi
 
     assert out["regime_similarity_hint"]["top_similar_days"][0]["market_environment"] == "latest_only"
     assert out["active_experience_warnings"][0]["code"] == "latest_only"
+    assert out["active_experience_warnings"][0]["evidence_mode"] == "formal_candidate"
     assert str(out["input_sources"]["market_env_regime_similarity"]).endswith("market_env_regime_similarity_last.json")
     assert str(out["input_sources"]["review_memory_last"]).endswith("review_memory_last.json")

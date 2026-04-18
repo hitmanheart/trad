@@ -197,7 +197,18 @@
     - 参考 howto：`docs/howto/rl_role_contracts_and_style_divergence.md`
     - 回答什么：不同 trader 的候选前排、动作分布、风险响应是否越来越像。
     - 人话：如果大家越练越像，就谈不上风格互补，也很难从不同来源赚钱。
-  - **第 5 看：为什么会这样（解释性）**
+  - **第 5 看：候选风格适配影子证据**
+    - 文件：`runtime_data/tmp/style_fit_shadow_report_last.json`
+    - 命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/diagnostics/build_style_fit_shadow_report.py"`
+    - 回答什么：最新正式选股快照里，前排候选到底有多像对应 trader 应该赚的钱；4 个 trader 的风格差异有没有开始拉开。
+    - 人话：这层最适合回答“票是不是分对人了”，避免把所有 trader 都喂成差不多的股票池。
+  - **第 6 看：已持仓动作解释影子证据**
+    - 文件：`runtime_data/tmp/held_action_score_report_last.json`
+    - 命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/diagnostics/build_held_action_score_report.py"`
+    - 自动刷新：正式 `trader_plan_export` 成功写出计划文件后会 best-effort 自动刷新一次；手工命令只用于补跑或排查
+    - 回答什么：最近正式交易计划里，已持仓票更像继续拿、减仓、退出还是候选加仓；这些判断来自哪些 `held_reasoning_snapshot` 原始证据。
+    - 人话：这层最适合回答“老仓该不该继续占座”，但它只解释，不直接下单。
+  - **第 7 看：为什么会这样（解释性）**
     - 文件：`runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
     - 命令：`docker compose exec -T scheduler_iofast sh -lc "python tools/write_rl_learning_fields_shadow_report.py"`
     - 回答什么：覆盖了多少 symbol、动作是否塌缩、止损/止盈时是在降风险还是反而加风险、目标仓位是否乱跳。
@@ -215,6 +226,7 @@
     - 再看：`runtime_data/promotion_evidence_last.json`
   - **这个 trader 为什么会学成这样？**
     - 先看：`runtime_data/stock_selection_quality_last.json`
+    - 再看：`runtime_data/tmp/style_fit_shadow_report_last.json`
     - 再看：`runtime_data/position_sizing_posterior_last.json`
     - 再看：`runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
     - 最后才看：`action_diagnostics / risk_response_diagnostics / turnover_cost_ratio`
@@ -224,7 +236,8 @@
   - **到底是谁在赚钱、谁在吃利润？**
     - 先看：`runtime_data/profit_path_diagnostics_last.json`
     - 若要分清“正式 latest”和“回放 latest”，改看：`runtime_data/profit_path_diagnostics_scene_last/<scene>.json`
-    - 再看：`team_value_add / buy_path_dilution / seat_capacity_pressure`
+    - 再看：`aggregate.upstream_selection_loss / posterior_sizing_loss / team_gate_loss / execution_constraint_loss`
+    - 最后再下钻：`team_value_add / buy_path_dilution / seat_capacity_pressure`
 
 - 统一纪律（必须记住）
   - **新人 / AI 默认入口**：若还不知道系统里到底有哪些正式资料、入口分几类、该去哪个目录找，先读 `runtime_data/context_hub/manifest/context_hub_last.json`，再按主题进入对应 `runtime_data/context_hub/<topic>/<topic>_index_last.json`。
@@ -233,6 +246,7 @@
   - **新增评估/解释入口**：必须把稳定入口补到本文档，否则视为脑裂风险。
   - **统一入口地图**：若新人或 AI 容易混淆三层资产，先跑 `tools/diagnostics/build_evaluation_asset_manifest.py`；它只做索引，不重算任何指标。
   - **赚钱链条诊断**：若你已经知道“最近不够赚钱”，但还分不清是 team、仓位、执行还是 seat 挤占在吃利润，先跑 `tools/diagnostics/build_profit_path_diagnostics.py`；它只汇总正式事实，不重算第二套收益。
+  - **`fix-jiaqiang-1` 阶段 1 根因复核**：若你要判断“先做监督学习增强还是先做 Bayes/Kelly 扩展”，先跑 `tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`；它只读正式证据与阶段 1 状态核对表，不重训、不 adopt。
   - **资料总目录**：若后续云端 AI 或人工需要统一收集“训练 / paper / review / 治理 / 账户 / 市场”入口，先跑 `tools/diagnostics/build_context_hub_manifest.py`；它只做统一目录与元数据汇总，不复制正文，也不负责分析。
   - **阅读顺序纪律**：看问题卡片时，先按卡片给出的“先看什么 / 再看什么 / 为什么这样看”走，先确认正式赚钱证据，再看案卷与长期记忆，最后才把训练解释附录当研究线索。
 
@@ -294,6 +308,7 @@
     - 兼容 latest `runtime_data/profit_path_diagnostics_last.json` 继续保留，但正式展示应优先按场景读取，避免正式/回放互相覆盖
     - `equal_weight_committee` 当前若未生成研究对照器，必须显式显示缺失，不得伪造
     - 没有真实执行事实时，只能显示 `missing_execution_fact`
+    - 当前正式已落地四层只读总结：`aggregate.upstream_selection_loss / posterior_sizing_loss / team_gate_loss / execution_constraint_loss`，以及 `results.loss_layer_summary`
     - 这层用于回答“下一步该改哪里”，不自动改正式交易行为
     - 页面阅读纪律：先看 `generated_at`（文件什么时候生成），再看 `window_end`（它评估的是哪天为止的业务窗口）；两者不同不代表 UI 读错文件
 

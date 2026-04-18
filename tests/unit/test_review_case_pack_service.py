@@ -93,6 +93,8 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     _write_json(tmp_path / "runtime_data" / "paper_trading_last.json", {"window_end": as_of, "status": "ok"})
     _write_json(tmp_path / "runtime_data" / "tmp" / "rl_training_homogeneity_last.json", {"batch_as_of_date": as_of, "status": "ok"})
     _write_json(tmp_path / "runtime_data" / "tmp" / "rl_learning_fields_shadow_report_last.json", {"as_of_date": as_of, "status": "ok"})
+    _write_json(tmp_path / "runtime_data" / "tmp" / "style_fit_shadow_report_last.json", {"as_of_date": as_of, "status": "ok"})
+    _write_json(tmp_path / "runtime_data" / "tmp" / "held_action_score_report_last.json", {"as_of_date": as_of, "status": "ok", "formal_use_allowed": False})
     _write_json(tmp_path / "runtime_data" / "score_return_calibration_last.json", {"window_end": as_of, "status": "ok"})
     _write_json(tmp_path / "runtime_data" / "position_sizing_posterior_last.json", {"as_of_date": as_of, "status": "ok"})
 
@@ -110,9 +112,28 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
         "paper_trading_last",
         "rl_training_homogeneity",
         "rl_learning_fields_shadow_report",
+        "style_fit_shadow_report",
+        "held_action_score_report",
         "score_return_calibration",
         "position_sizing_posterior",
     }
+    assert out["governance_summary"]["cloud_review_focus_order"] == [
+        "formal_evaluation",
+        "upstream_selection",
+        "posterior_sizing",
+        "team_gate",
+        "execution_constraints",
+        "cognitive_review",
+    ]
+    assert out["governance_summary"]["responsibility_split_summary"][0]["responsibility_layer"] == "formal_evaluation"
+    appendix_meta = {str(item["key"]): item for item in appendix}
+    assert appendix_meta["position_sizing_posterior"]["owner_layer"] == "posterior_sizing"
+    assert appendix_meta["position_sizing_posterior"]["owner_module"] == "zservices/trading/position_sizing_posterior_service.py"
+    assert appendix_meta["position_sizing_posterior"]["rl_feedback_policy"] == "readonly_reference_only"
+    assert appendix_meta["style_fit_shadow_report"]["owner_layer"] == "upstream_selection"
+    assert appendix_meta["style_fit_shadow_report"]["rl_feedback_policy"] == "forbid_direct_feedback"
+    assert appendix_meta["held_action_score_report"]["owner_module"] == "zservices/preflight/held_action_score_report_service.py"
+    assert appendix_meta["held_action_score_report"]["rl_feedback_policy"] == "forbid_direct_feedback"
     current_market_env_governance = out["governance_summary"]["current_market_env_governance_summary"]
     assert current_market_env_governance["scope"] == "current_governance_fact"
     assert current_market_env_governance["feature_profile"] == "index_core_v5"
@@ -147,11 +168,14 @@ def test_review_case_pack_report_marks_missing_analysis_appendix_assets(tmp_path
     out = generate_review_case_pack_report(as_of_date=as_of, source_lane="real", write=False)
 
     assert out["governance_summary"]["current_market_env_governance_summary"] == {}
+    assert out["governance_summary"]["cloud_review_focus_order"][-1] == "cognitive_review"
     assert out["governance_summary"]["analysis_appendix_references"] == []
     assert out["governance_summary"]["analysis_appendix_missing"] == [
         "paper_trading_last",
         "rl_training_homogeneity",
         "rl_learning_fields_shadow_report",
+        "style_fit_shadow_report",
+        "held_action_score_report",
         "score_return_calibration",
         "position_sizing_posterior",
     ]

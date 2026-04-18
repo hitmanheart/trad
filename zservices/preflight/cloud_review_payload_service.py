@@ -113,6 +113,8 @@ def _artifact_paths(input_root: Path) -> dict[str, Path]:
         "review_memory": input_root / "review" / "review_memory_last.json",
         "strategy_quality": input_root / "review" / "strategy_quality_last.json",
         "stock_selection_quality": input_root / "stock_selection_quality_last.json",
+        "style_fit_shadow_report": input_root / "tmp" / "style_fit_shadow_report_last.json",
+        "held_action_score_report": input_root / "tmp" / "held_action_score_report_last.json",
         "stock_selection_quality_weekly_rollup": input_root / "stock_selection_quality_weekly_rollup_last.json",
         "stock_selection_quality_regime_slice": input_root / "stock_selection_quality_regime_slice_last.json",
         "stock_selection_factor_governance": input_root / "stock_selection_factor_governance_last.json",
@@ -337,6 +339,90 @@ def _build_scene_specific_checks(review_scene: str) -> list[str]:
 
 
 def _build_analysis_request(as_of_date: str, review_scene: str) -> dict[str, Any]:
+    return _build_analysis_request_with_evidence(
+        as_of_date=as_of_date,
+        review_scene=review_scene,
+        formal_evidence_summary={},
+    )
+
+
+def _build_rootcause_order(formal_evidence_summary: dict[str, Any]) -> list[str]:
+    profit_path = (
+        formal_evidence_summary.get("profit_path")
+        if isinstance(formal_evidence_summary.get("profit_path"), dict)
+        else {}
+    )
+    aggregate = profit_path.get("aggregate") if isinstance(profit_path.get("aggregate"), dict) else {}
+    order = ["formal_evaluation"]
+    for key in (
+        "upstream_selection_loss",
+        "posterior_sizing_loss",
+        "team_gate_loss",
+        "execution_constraint_loss",
+    ):
+        if isinstance(aggregate.get(key), dict):
+            order.append(key)
+    order.append("cognitive_review")
+    deduped: list[str] = []
+    for item in order:
+        if item not in deduped:
+            deduped.append(item)
+    return deduped
+
+
+def _build_responsibility_split_hint(formal_evidence_summary: dict[str, Any]) -> dict[str, list[str]]:
+    hint = {
+        "formal_evaluation": ["offline_eval", "promotion_evidence"],
+        "upstream_selection": ["stock_selection_quality", "style_fit_shadow_report", "held_action_score_report", "profit_path.aggregate.upstream_selection_loss"],
+        "posterior_sizing": ["position_sizing_posterior", "profit_path.aggregate.posterior_sizing_loss"],
+        "team_gate": ["team_gate_context", "profit_path.aggregate.team_gate_loss"],
+        "execution_constraints": ["promotion_evidence.execution_sanity", "profit_path.aggregate.execution_constraint_loss"],
+        "cognitive_review": ["review_case_pack", "review_memory", "strategy_quality"],
+    }
+    return {
+        key: value
+        for key, value in hint.items()
+        if any(
+            (
+                name in {"offline_eval", "promotion_evidence"}
+                and isinstance(formal_evidence_summary.get(name), dict)
+            )
+            or (
+                name == "stock_selection_quality"
+                and isinstance(formal_evidence_summary.get("stock_selection_quality"), dict)
+            )
+            or (
+                name == "style_fit_shadow_report"
+                and isinstance(formal_evidence_summary.get("style_fit_shadow_report"), dict)
+            )
+            or (
+                name == "held_action_score_report"
+                and isinstance(formal_evidence_summary.get("held_action_score_report"), dict)
+            )
+            or (
+                name == "position_sizing_posterior"
+                and isinstance(formal_evidence_summary.get("position_sizing_posterior"), dict)
+            )
+            or (
+                name == "team_gate_context"
+                and isinstance(formal_evidence_summary.get("team_gate_context"), dict)
+            )
+            or (
+                name.startswith("profit_path")
+                and isinstance(formal_evidence_summary.get("profit_path"), dict)
+            )
+            or name in {"review_case_pack", "review_memory", "strategy_quality"}
+            for name in value
+        )
+    }
+
+
+def _build_analysis_request_with_evidence(
+    *,
+    as_of_date: str,
+    review_scene: str,
+    formal_evidence_summary: dict[str, Any],
+) -> dict[str, Any]:
     return {
         "goal": "基于正式只读事实，帮助分析本轮为什么赚钱/不赚钱，以及下一步最值得优先修什么。",
         "why_it_matters": "这样能减少重复犯错，把开发和调参时间优先花在更可能提升收益/降低回撤的地方。",
@@ -361,6 +447,8 @@ def _build_analysis_request(as_of_date: str, review_scene: str) -> dict[str, Any
         ],
         "scene_specific_checks": _build_scene_specific_checks(review_scene),
         "evidence_priority": ["real", "paper", "backfill", "replay"],
+        "rootcause_order": _build_rootcause_order(formal_evidence_summary),
+        "responsibility_split_hint": _build_responsibility_split_hint(formal_evidence_summary),
         "as_of_date": str(as_of_date or ""),
     }
 
@@ -565,7 +653,7 @@ def generate_cloud_review_payload(
     missing_required = [key for key in required_keys if not isinstance(loaded.get(key), dict)]
     optional_missing = [
         key
-        for key in ("stock_selection_quality", "stock_selection_quality_weekly_rollup", "stock_selection_quality_regime_slice", "stock_selection_factor_governance", "trading_plan_brief", "market_env_regime_similarity")
+        for key in ("stock_selection_quality", "style_fit_shadow_report", "held_action_score_report", "stock_selection_quality_weekly_rollup", "stock_selection_quality_regime_slice", "stock_selection_factor_governance", "trading_plan_brief", "market_env_regime_similarity")
         if not isinstance(loaded.get(key), dict)
     ]
 
@@ -595,6 +683,11 @@ def generate_cloud_review_payload(
     )
     prompt_contract = _load_prompt_contract(prompt_path_obj)
     user_prompt_template = str(prompt_contract.get("user_prompt_template") or "")
+    review_request = _build_analysis_request_with_evidence(
+        as_of_date=as_of_date,
+        review_scene=scene_metadata["review_scene"],
+        formal_evidence_summary=formal_evidence_summary,
+    )
     prompt_bundle = {
         "prompt_path": prompt_path_obj.as_posix(),
         "schema_version": str(prompt_contract.get("schema_version") or ""),
@@ -612,7 +705,7 @@ def generate_cloud_review_payload(
                     "producer_task_type": scene_metadata["producer_task_type"],
                     "scene_context": scene_metadata["scene_context"],
                     "model_context": scene_metadata["model_context"],
-                    "review_request": _build_analysis_request(as_of_date, scene_metadata["review_scene"]),
+                    "review_request": review_request,
                     "formal_evidence_summary": formal_evidence_summary,
                     "formal_input_sources": formal_input_sources,
                     "artifacts": {
@@ -661,7 +754,7 @@ def generate_cloud_review_payload(
             "schema_version": prompt_bundle["schema_version"],
             "name": prompt_bundle["name"],
         },
-        "review_request": _build_analysis_request(as_of_date, scene_metadata["review_scene"]),
+        "review_request": review_request,
         "prompt_bundle": prompt_bundle,
         "formal_evidence_summary": formal_evidence_summary,
         "formal_input_sources": formal_input_sources,

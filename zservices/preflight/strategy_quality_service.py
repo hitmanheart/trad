@@ -16,6 +16,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.preflight.review_case_pack_service import (
+    resolve_cognitive_evidence_mode,
+    resolve_cognitive_issue_contract,
+)
+
 
 SCHEMA_VERSION = "strategy_quality_v1"
 _LANE_PRIORITY = {"real": 4, "paper": 3, "backfill": 2, "replay": 1}
@@ -203,19 +208,23 @@ def generate_strategy_quality_report(
 
     top_issue_codes = sorted(
         [
-            {
-                "code": str(item.get("code") or ""),
-                "summary": str(item.get("summary") or ""),
-                "hit_count": int(item.get("hit_count") or 0),
-                "weighted_hit_score": int(item.get("weighted_hit_score") or 0),
-                "last_hit_date": str(item.get("last_hit_date") or ""),
-                "source_lanes": sorted(
+            (
+                lambda row: {
+                    "code": str(item.get("code") or ""),
+                    "summary": str(item.get("summary") or ""),
+                    "hit_count": int(item.get("hit_count") or 0),
+                    "weighted_hit_score": int(item.get("weighted_hit_score") or 0),
+                    "last_hit_date": str(item.get("last_hit_date") or ""),
+                    "source_lanes": row,
+                    "dominant_source_lane": "",
+                    "research_candidate": False,
+                }
+            )(
+                sorted(
                     [str(x) for x in (item.get("source_lanes") or []) if str(x)],
                     key=lambda x: (-int(_LANE_PRIORITY.get(x, 0)), x),
-                ),
-                "dominant_source_lane": "",
-                "research_candidate": False,
-            }
+                )
+            )
             for item in grouped.values()
         ],
         key=lambda item: (
@@ -229,6 +238,10 @@ def generate_strategy_quality_report(
         source_lanes = item.get("source_lanes") if isinstance(item.get("source_lanes"), list) else []
         item["dominant_source_lane"] = str(source_lanes[0] or "real") if source_lanes else "real"
         item["research_candidate"] = bool(_is_research_candidate_lanes(source_lanes))
+        issue_contract = resolve_cognitive_issue_contract(str(item.get("code") or ""))
+        item["responsibility_layer"] = str(issue_contract.get("responsibility_layer") or "cognitive_review")
+        item["owner_module"] = str(issue_contract.get("owner_module") or "zservices/preflight/review_case_pack_service.py")
+        item["evidence_mode"] = resolve_cognitive_evidence_mode(source_lanes=source_lanes)
 
     lane_quality: dict[str, Any] = {}
     for lane, count in source_lane_counts.items():

@@ -133,6 +133,25 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
         },
     )
     _write_json(
+        input_root / "tmp" / "style_fit_shadow_report_last.json",
+        {
+            "as_of_date": window_end,
+            "summary": {
+                "fit_trader_count": 1,
+                "mismatch_trader_count": 0,
+            },
+            "per_trader": {
+                "stable": {
+                    "status": "ok",
+                    "style_fit_score_0_1": 0.81,
+                    "style_fit_bucket": "fit",
+                    "feature_scope_by_trader_ref": "trend_minus_legacy_noise_keep_core_v1",
+                    "role_contract_version": "stable_incumbent_v1",
+                }
+            },
+        },
+    )
+    _write_json(
         reports_root / window_end / "trading_plan_default.json",
         {
             "signals": [
@@ -189,8 +208,16 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
     assert payload["results"]["team_value_add"]["best_single_trader"]["role"] == "stable"
     assert payload["results"]["team_value_add"]["equal_weight"]["delta_vs_default"] == 0.015
     assert payload["results"]["team_value_add"]["aggregate"]["team_fee_after_net_return"] == 0.025
+    assert payload["summary"]["loss_layer_status"] == "ready"
+    assert payload["aggregate"]["upstream_selection_loss"]["metric_value"] == 0.015
+    assert payload["aggregate"]["posterior_sizing_loss"]["metric_value"] == 0.03
+    assert payload["aggregate"]["team_gate_loss"]["metric_value"] == -0.005
+    assert payload["aggregate"]["execution_constraint_loss"]["loss_signal"] == "constraints_active"
     assert payload["results"]["trader_style_authenticity"]["rows"][0]["trader_type"] == "stable"
     assert payload["results"]["trader_style_authenticity"]["aggregate"]["avg_overlap_ratio"] == 0.0
+    assert payload["results"]["trader_style_authenticity"]["rows"][0]["style_fit_bucket"] == "fit"
+    assert payload["results"]["trader_style_authenticity"]["rows"][0]["feature_scope_by_trader_ref"] == "trend_minus_legacy_noise_keep_core_v1"
+    assert payload["results"]["trader_style_authenticity"]["aggregate"]["style_fit_fit_trader_count"] == 1
     assert payload["results"]["buy_path_dilution"]["rows"][0]["execution_gap"] == "missing_execution_fact"
     assert payload["results"]["buy_path_dilution"]["rows"][0]["scheduled_target_today"] == 0.07
     assert payload["results"]["buy_path_dilution"]["aggregate"]["team_or_upstream_gap_abs_sum"] == 0.02
@@ -202,6 +229,7 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
     assert payload["results"]["seat_capacity_pressure"]["aggregate"]["total_projected_symbol_count"] == 1
     assert payload["results"]["seat_capacity_pressure"]["aggregate"]["total_dropped_ranked_symbol_count"] == 1
     assert payload["results"]["behavior_quality_watch"]["recommendation_reason"] == "profitability_gate_failed"
+    assert payload["source_refs"]["style_fit_shadow_report"].endswith("runtime_data/tmp/style_fit_shadow_report_last.json")
     assert (input_root / "profit_path_diagnostics_last.json").exists()
     assert (
         input_root / "profit_path_diagnostics_scene_last" / "official_offline_eval_latest.json"
@@ -234,6 +262,7 @@ def test_generate_profit_path_diagnostics_supports_team_gate_summary_only_scene(
 
     assert payload["status"] == "ok"
     assert payload["results"]["team_value_add"]["compare_mode"] == "publish_compare"
+    assert payload["aggregate"]["team_gate_loss"]["metric_value"] == 0.01
     assert payload["results"]["team_value_add"]["equal_weight_committee"]["status"] == "missing_research_comparator"
     assert payload["results"]["trader_style_authenticity"]["status"] == "missing"
 

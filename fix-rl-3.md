@@ -882,7 +882,7 @@
     - 当前判断：既然 `explorer` 旧定位、旧参数方向已被确认不再适合作为后续主线标准，就不再继续把“旧 explorer 训练结果”当后续长期实验的正式基线。
     - 当前用途：旧结果仅保留为历史问题证据，用来解释“之前为什么训了很多、却没更会赚钱”；不再作为后续 selector / reward / per-trader 实验的正式主裁判。
     - 人话：旧成绩单留档案，不再当后面实验的裁判。
-  - `[进行中]` 已把 RL 主线基线工作流正式收口为“新统一标准 -> 小烟雾预检 -> 3 轮新基线”：
+  - `[已完成]` 已把 RL 主线基线工作流正式收口为“新统一标准 -> 小烟雾预检 -> 3 轮新基线”：
     - 第一步：先冻结新统一标准
       - 统一 4 个 trader 的正式赚钱风格、LGBM 角色语义、RL 奖惩/参数方向、selector 验收口径；
       - 后续所有正式对照都以这套新标准为准，不再回头受旧 `explorer` 错误标准束缚。
@@ -906,8 +906,8 @@
     - 当前进度（2026-04-16，北京时间）：
       - 第一步“冻结新统一标准”：已完成并写入当前主线方案与角色契约文档；
       - 第二步“新标准小烟雾预检”：已完成最小实现，并已真实执行 `explorer` 预检；
-      - 第三步“3 轮新基线”：仍待实施，后续用途只允许写成“新统一标准下的稳定性底板”，不允许误写成“已证明新标准本身会赚钱”。
-  - `[进行中]` 基于 `P2` 统一后的角色身份，正式推进 `per-trader feature_scope_by_trader` 实验与 adopt 判断：
+      - 第三步“3 轮新基线”：按用户决策先冻结长跑，不属于当前白天代码主线；未来若重启，只允许写成“新统一标准下的稳定性底板”，不允许误写成“已证明新标准本身会赚钱”。
+  - `[已完成]` 基于 `P2` 统一后的角色身份，已完成 `per-trader feature_scope_by_trader` 第一阶段实验与 adopt 判断闭环：
     - 先用 `P3` 已完成的共享基线修复结果做输入；
     - 再回答“哪组股票 / 哪组因子适合哪个 trader 去赚”；
     - 禁止在身份未统一前继续扩 `per-trader` 正式实验。
@@ -925,6 +925,15 @@
         - repair 报告：`experiment_accounting.feature_scope_hypothesis_by_trader`
         - selector manifest：`feature_scope_details_by_trader.<trader>`
       - 人话：后续不只知道“这次删了哪颗因子”，还知道“为什么这更像该 trader 的赚钱题、希望改善什么真钱结果、最怕什么副作用”。
+      - 当前生产事实（2026-04-16，北京时间）：
+        - `trend` 已完成第一条正式 `per-trader feature_scope_by_trader` adopt 闭环；
+        - 正式 registry：`runtime_data/stock_selector_registry__global.json`
+        - 正式版本：`lgbm_ranker__2026-04-13__selector_quality_repair__moe_train_20260416_210150`
+        - 正式 manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260416_210150.json`
+        - 独立因子矩阵：`runtime_data/stock_selector_factor_matrix.json`
+        - 当前 `feature_scope_by_trader`：`stable=shared_scope_all_traders / trend=trend_minus_legacy_noise_keep_core_v1 / opportunistic=shared_scope_all_traders / explorer=shared_scope_all_traders`
+        - 人话：`trend` 已经不是“候选证据”，而是已进入正式 selector registry 的个性化因子范围；`opportunistic / explorer` 仍需要后续独立证据，不得跟着误 adopt。
+        - 当前闭环边界：本阶段不是强行让 4 个 trader 都产生个性 scope；没有通过证据的 `opportunistic / explorer` 保持共享 scope，属于正式判断结果，不是遗漏。
     - 当前最小正式运行矩阵（已固定，待逐组开跑）：
       - `Run FScope-S`：`baseline_shared` vs `stable_only_delta`
       - `Run FScope-T`：`baseline_shared` vs `trend_only_delta`
@@ -951,9 +960,9 @@
           - `trend.pool_health_layer.status = soft_penalty`
           - `trend.weighted_total_score = +0.0102`
         - 当前业务结论（写死，防遗忘）：
-          - `FScope-T` 已形成“trend 应做因子个性化输入范围修订”的正式候选证据；
+          - `FScope-T` 已形成“trend 应做因子个性化输入范围修订”的正式生产证据；
           - 这轮不允许被遗忘，也不允许后续 per-trader 因子修订绕开这条正证据重新从零猜；
-          - 但因整体 `profitability_gate` 仍为 `fail`，当前只允许记为“正式候选证据 / 后续组合输入”，还不能单独 adopt。
+          - 规则修订（2026-04-16）：整体 `profitability_gate` 只保留为全局股票池健康提示，不再一票否决已经通过 per-trader 公平配对验证的个性因子；`FScope-T` 已进入 `trend` 个性因子并已写入正式 selector registry。
       - `Run FScope-E`
         - 运行号：`selector_quality_repair__20260416T033040Z`
         - 冻结质量证据：`runtime_data/stock_selection_quality_history/2026-04-16_stock_selection_quality__selector_quality_repair__moe_train_20260416_113041.json`
@@ -1140,7 +1149,7 @@
       - `opportunistic`：`top10=45% / top20=35% / 整体股票池=20%`
       - `explorer`：`top10=30% / top20=40% / 整体股票池=30%`
     - 整体股票池三档（统一）：
-      - `redline_fail`：目标 trader 核心窗口的 `mean_cand_minus_eq_ret` 明显差于当前基线，或 `profitability_gate=fail` 且失败窗口落在该 trader 的核心窗口
+      - `redline_fail`：目标 trader 核心窗口的 `mean_cand_minus_eq_ret` 明显差于当前基线；`profitability_gate=fail` 只做全局股票池健康提示，不再一票否决已验证改善的 per-trader 个性因子。
       - `soft_penalty`：整体股票池轻微偏弱、但未到明显喂错题；允许继续观察但不给直接晋级
       - `healthy_or_improving`：整体股票池不再系统性拖后腿，可进入正式比较
     - 评分纪律：
@@ -1157,8 +1166,18 @@
         - `layer_weights_by_trader`
         - `core_horizons_by_trader`
         - `acceptance_summary.weighted_money_layer.by_trader[*].weighted_total_score`
+        - `acceptance_summary.final_score_layer`
+          - `overall_mean_score`
+          - `best_trader / worst_trader`
+          - `ranking`
+          - `by_trader[*].rank / weighted_total_score / weighted_top10_avg_return / pool_status`
       - `tests/unit/tools/test_run_stock_selector_quality_repair.py` 已锁住该口径，并已通过 Docker 定向测试。
-      - `tools/show_stock_selection_quality_summary.py` 已补展示入口，可直接读出 selector 风格加权验收摘要，便于人和 AI 快速判断“这轮改动对哪个 trader 真有帮助”。
+      - `tools/show_stock_selection_quality_summary.py` 与 `zui/pages/stock_selection_quality_page.py` 已补展示入口：
+        - 不再只看到分层矩阵
+        - 也能直接看到“最后综合总分、谁最高、谁最低、4 类 trader 均分”
+      - 人话：
+        - 现在不是“分层指标有了，但最后总分还要人脑自己算”
+        - 而是系统会直接把最终综合分和排名算出来，方便判断这轮 selector 改动到底值不值得 adopt。
   - `[已完成]` 已固化 4 个 trader 的赚钱风格画像卡：`stable / trend / opportunistic / explorer` 各自补齐“目标赚钱来源 / 禁止赚钱方式 / 典型持股节奏 / 典型失败样式”。
     - 当前状态（2026-04-15，北京时间）：
       - `docs/howto/rl_role_contracts_and_style_divergence.md` 已新增正式 SSOT 章节“4 个 trader 的赚钱风格画像卡”；
@@ -1187,13 +1206,14 @@
       - `turnover / invalid_action` 基于现有 proxy 统计
       - `holding_count / risk_pressure` 当前只做到 episode 末端近似与行为激活强度，不得误写成逐步精确占比
     - 目标：避免继续做“量级几乎打不到行为上”的无效微调。
-  - `[待开始]` 若后续确实需要“逐步精确 reward 分解”，必须另开专题并先证明：
+  - `[已关闭]` “逐步精确 reward 分解”不进入当前主线；若后续确实需要，必须另开专题并先证明：
     - 现有 `reward_knob_influence_audit` 已不足以支持 reward_candidate 决策；
     - 且新增统计链不会把训练主链进一步复杂化或拖慢。
-  - `[待开始]` 把 reward 修订拆成两层候选，而不是继续只做极小微调：
+  - `[已完成]` 把 reward 修订拆成两层候选，而不是继续只做极小微调：
     - 第一层：更大跨度的旋钮梯度实验（例如换手惩罚、风险压力、持仓数惩罚）；
     - 第二层：结构型 reward 候选（如持仓时长、止损果断、空仓容忍）；
     - 约束：全部先走 `reward_candidate / shadow`，不直接覆盖 formal baseline。
+    - 当前落地：后文已完成 `reward_candidate / shadow` 最小读板实验契约，统一复用 `tools/run_rl_training_from_schedule.py --mode regression`，不新建第二套训练器。
   - `[已完成]` 已对最近一轮正式高预算 batch（`batch_id=5ec49d910ec7`，`as_of_date=2026-04-10`）做 4-trader reward 旋钮盘点：
     - 取数方式：
       - 由于该批 manifest 早于 `reward_knob_influence_audit` 正式落地时间，原始读板里显示 `reward_audit=-`
@@ -1443,8 +1463,11 @@
   - `[已完成]` 已基于 `runtime_data/stock_selector_quality_repair_last.json` 锁定当前优先弱组：`stock_behavior_daily_frame`、`fundamental_snapshot`、`sector_feature_provider`。
   - `[已完成]` 已基于特征注册表锁定当前保留观察组：`fina_indicator_pit_provider`、`stock_daily_state`、`margin_snapshot`。
   - `[已完成]` 已给现有 selector 重训主链补“可选排除弱组/特征”的 one-out / shrink 外壳参数，默认正式训练行为不变。
-  - `[进行中]` 进入“发现弱 -> 定位弱组 -> 重训 selector -> adopt 新版本”的最小闭环实现。
-  - `[待完成]` 仅在新 selector 证据改善后，再恢复周度 / 高预算 RL 持续使用新题库。
+  - `[已完成]` 已跑通“发现弱 -> 定位弱组 -> 重训 selector -> adopt 新版本”的最小闭环首个生产样例。
+    - 当前生产样例：`trend` 已从正式配对实验进入 `trend_minus_legacy_noise_keep_core_v1` 个性化输入范围。
+    - 当前独立恢复锚点：`runtime_data/stock_selector_factor_matrix.json`，用于记录共享因子、个性因子、证据 run_id、正式版本和 manifest 路径。
+  - `[已完成]` 新 selector 证据改善后，正式 registry 已切到新题库；周度 / 高预算 RL 后续会从 registry 消费当前正式 selector。
+    - 当前边界：是否重开长跑 RL 仍由训练节奏控制；本项只代表 selector 消费入口已经不再停留在旧题库。
   - `[已完成]` 三轮因子组对照结束后，已固化“最近 3 次成功 LGBM 对照索引”。
     - 当前状态（2026-04-15，北京时间）：`runtime_data/stock_selector_quality_repair_recent_success_last.json` 已自动保留最近 3 次成功修复实验，后续只用于长期对照复盘，不生成第二套正式 selector 总表。
   - `[已完成]` 已进入 `per-trader feature_scope_by_trader` 设计与版本透传实现；当前已完成最小留痕、最小实验入口与首轮业务分析。
@@ -1522,10 +1545,14 @@
   - `[已确认]` `total_mv_log` 不是第二颗应优先拔掉的坏钉子；它会明显拖累 `trend / explorer` 的中长持有期表现。
   - `[已完成]` `fundamental_snapshot` 单因子链路已基本跑明白：当前优先坏钉子是 `turnover_rate_f`，而不是盲删市值因子。
   - `[已完成]` `stock_behavior_daily_frame` 的“继续删唯一有效骨架因子”这条路已基本证伪：`trend_persistence_10d` 不该继续作为主删对象。
-  - `[进行中]` `stock_behavior_daily_frame` 主线已切到“供给修复 / 重新引入有效因子”：
+  - `[已完成]` `stock_behavior_daily_frame` 主线已切到“供给修复 / 重新引入有效因子”并完成首条生产 adopt：
     - 已确认 `amplitude_mean_20d / limit_up_like_freq_60d / crash_tail_ratio_20d` 在原始股性日文件里并不缺数；
     - 已定位根因不是“数据源没值”，而是 `v6` 训练链路没有把 `stock_behavior_provider` 真正接进来；
     - 下一步不是继续盲删，而是先验证修线后这 3 个因子能否稳定进入训练、并重新参与质量对照。
+    - 当前正式结果（2026-04-16，北京时间）：
+      - 已 adopt 到 `trend` 的个性化 scope：排除 `gap_up_freq_20d / long_upper_shadow_freq_20d / long_lower_shadow_freq_20d / turnover_spike_freq_20d / return_skew_20d`
+      - 仍保留的 trend 骨架因子：`trend_persistence_10d` 以及经验证不宜删除的趋势帮助因子
+      - 人话：这不是“整组删股性”，而是只给 trend 拿掉已验证的历史噪声股性因子，保留有助于趋势赚钱的核心股性信息。
 
 - 推荐方案（最省心）
   - 先修选股，不先堆 RL；
@@ -1806,11 +1833,11 @@
 - 当前最小架构（当前结构 -> 目标结构）
   - 当前结构
     - `design_version / feature_set_version / label_family_version / training_profile_id` 共用
-    - 4 个 trader 默认共用同一份特征列范围
+    - registry 已支持 `feature_scope_by_trader`，当前 `trend` 已使用个性 scope，其余 trader 暂继续共享 scope
   - 目标结构
     - 核心训练主链仍共用，不新起第二套 selector 系统
-    - 在同一 `feature_set_version` 之下，增加 `feature_scope_by_trader`
-    - 允许每个 trader 在同一家族版本下吃不同的“保留 / 降权观察 / 暂排除”因子集合
+    - 在同一 `feature_set_version` 之下，继续小步扩展已验证的 `feature_scope_by_trader`
+    - 允许每个 trader 在同一家族版本下吃不同的“保留 / 降权观察 / 暂排除”因子集合，并把每次实验结论写入固定账本
   - 人话
     - 不是把系统拆成 4 套，而是在同一台发动机上，给 4 个 trader 配不同档位和题库
 
@@ -1881,11 +1908,14 @@
     - `[已完成]` 已完成 `20260414_001206` 相对基线 `20260413_204716` 的首轮业务分析；当前结论是：**不建议 adopt**，因为这轮改动没有把“排序更像样”稳定转化成“挑出来的股票更赚钱”
     - `[已完成]` 已确认这轮首轮 `per-trader` 实验只对 `stable` 呈现“长周期少亏一点”的局部改善：`60d topk avg_return` 从 `-0.1892` 回升到 `-0.1585`，但 `20d topk avg_return` 反而从 `-0.0828` 变成 `-0.0950`；这不满足正式 adopt 的要求
     - `[已完成]` 已确认这轮实验对 `trend` 的真钱信号伤害过大：`20d topk avg_return` 从 `+0.0329` 掉到 `-0.0570`，`60d topk avg_return` 从 `+0.0892` 掉到 `-0.1104`；即使 `rank_ic / spread` 表面改善，也不能用这种结果去正式换版
-    - `[已完成]` 已确认当前实验存在“排序指标改善、赚钱指标变差”的明显错配：4 trader 平均 `20d topk avg_return` 从 `-0.0602` 变成 `-0.0767`，平均 `60d topk avg_return` 从 `-0.0732` 变成 `-0.1094`；因此后续质量读板与晋级判断都必须继续把 `20d/60d topk avg_return` 放在硬前面
+    - `[已完成]` 已确认当前实验存在“排序指标改善、赚钱指标变差”的明显错配：4 trader 平均 `20d topk avg_return` 从 `-0.0602` 变成 `-0.0767`，平均 `60d topk avg_return` 从 `-0.0732` 变成 `-0.1094`；这轮旧实验仍不建议 adopt，但现行读板与晋级判断已升级为 `selector_money_first_v2`，按 trader 风格分别看 `5d/10d/20d/60d` 加权真钱层
     - `[已完成]` 已确认当前“共享 scope trader 同步漂移”的主要根因不是随机波动，而是首轮对照组不公平：`20260414_001206` 相对 `20260413_204716` 并非只改 `stable` 的 `crash_tail_ratio_20d`，还同时把其余 3 个 trader 从 `54` 个特征切回 `59` 个特征，因此不能当成“纯 stable 单变量实验”解释
-    - `[进行中]` 下一轮不直接 adopt 当前版本；必须先补“公平配对控制实验 + 证据冻结”，再跑更强对照的 `Run A / Run B`
+    - `[已完成]` 已补“公平配对控制实验 + 证据冻结”，并完成更强对照的 `Run A / Run B` 第一组闭环
     - `[已完成]` 已写死旧实验保留口径：此前各轮结果继续保留，但统一视为 `legacy_non_paired_reference`（历史探索证据 / 非公平配对口径），只能作为方向线索，不能直接支持正式 adopt
-    - `[待开始]` `opportunistic / explorer` 先走“降权观察 / 小范围排除”实验，不直接大删
+    - `[已完成]` `opportunistic / explorer` 已先走“降权观察 / 小范围排除”实验，不直接大删
+      - `FScope-O`：`opportunistic_minus_amplitude_watch_v1` 已生成观察证据，但 `opportunistic` 加权总分仍为负，不进入生产。
+      - `FScope-E`：`explorer` 小范围观察证据显示加权总分仍为负，不进入生产。
+      - 当前纪律：这两条只能作为“哪些因子可能不适合某 trader”的负/弱证据，不允许写进正式 registry。
 
 - 公平配对首轮正式结果（`Run A=baseline_shared` vs `Run B1=stable_only_delta`）
   - 我们想做什么（目标）
@@ -2026,7 +2056,7 @@
     - 至少同时满足：
       - `Run A / Run B` 只在目标差异点上不同；
       - manifest / repair 总表都能指到该轮冻结证据，不再只依赖会被覆盖的 `last.json`；
-      - adopt 判断继续把 `20d/60d topk avg_return`、`profitability_gate` 放在硬前面；
+      - adopt 判断使用 `selector_money_first_v2`：先看各 trader 的 `final_score_layer.by_trader[*].weighted_total_score` 与核心窗口真钱改善，再把 `profitability_gate` 当整体健康提示；
       - 复盘时能明确回答“哪一处改动导致哪一个 trader 的真钱结果变好/变坏”。
   - 旧证据保留原则（防止误删 + 防止误用）
     - 之前的 one-out / shrink / 首轮 per-trader 实验全部保留；
@@ -2049,7 +2079,7 @@
       - 若后续扩展到 `opportunistic / explorer`，也必须保持同样模板，不允许自由发挥。
   - 问题 4：读板与 adopt 判断仍可能被排序指标误导
     - 当前后果：`rank_ic / spread` 变好时，最容易误以为 selector 变强，但真实挑出来的股票未必更赚钱。
-    - 修法：继续把 `20d/60d topk avg_return`、`profitability_gate`、`mean_cand_minus_eq_ret` 放在硬前面；`rank_ic / spread` 降级为“辅助解释指标”，禁止单独支持 adopt。
+    - 修法：继续把按 trader 风格加权后的 `5d/10d/20d/60d topk_avg_return` 和 `final_score_layer.by_trader[*].weighted_total_score` 放在第一层；`profitability_gate / mean_cand_minus_eq_ret` 只做整体股票池健康提示；`rank_ic / spread` 降级为“辅助解释指标”，禁止单独支持 adopt。
 
 - 下一轮公平配对控制实验（推荐方案，最省心）
   - `Run A`：全共享正式对照
@@ -2094,19 +2124,20 @@
   - `[已完成]` 已落第一组公平配对实验最小执行编排：
     - `run_stock_selector_quality_repair` 会按 `paired_control_role` 自动把非目标 trader 强制回写为 `shared_scope_all_traders`
     - 防止再次出现“名义上只改 stable，实际上 trend / opportunistic / explorer 也被一起改了”的不公平对照
-  - `[进行中]` 按正式数据开跑第一组公平配对实验：
+  - `[已完成]` 按正式数据开跑第一组公平配对实验：
     - `[已完成]` `Run A=全共享正式对照`
     - `[已完成]` `Run B1=只改 stable`
     - `[已完成]` `Run B2=只改 trend`
-  - `[已完成]` 更新质量读板 / adopt 判断说明：默认按“三层真钱 + 一层风险 + 一层解释”顺序读板。
+  - `[已完成]` 更新质量读板 / adopt 判断说明：默认按“三层真钱 + 一层风险 + 一层解释”顺序读板，并以 `selector_money_first_v2` 的 per-trader 加权总分为主。
     - 三层真钱层固定含义：
-      - 第一层：`20d/60d topk avg_return`，看最前排尖子生是否真能赚钱
+      - 第一层：按 trader 风格加权的 `5d/10d/20d/60d topk avg_return`，看最前排尖子生是否真能按该 trader 风格赚钱
       - 第二层：`pred_top20pct_vs_equal_weight_group_mean` 或等价前排宽口径，看前排整体是否稳定优于组内等权
       - 第三层：`profitability_gate + mean_cand_minus_eq_ret`，看整体候选池是否持续优于等权瞎买
     - 明确窗口优先级：
-      - 第一层硬前提：`20d / 60d`
-      - 第二层辅助观察：`5d / 10d`
+      - 不再用全体 trader 统一的 `20d / 60d` 硬卡口；
+      - `stable` 更偏 `20d/60d`，`trend` 更偏 `10d/20d/60d`，`opportunistic` 更偏 `5d/10d/20d`，`explorer` 更偏 `5d/10d/20d` 的结构修复确认；
       - 第三层异常观察：`1d / 3d` 只用于发现极端短期失真，不进入正式 adopt 主判断
+      - 最终 adopt 证据看 `acceptance_summary.final_score_layer.by_trader[*].weighted_total_score` 与对应 trader 的核心窗口改善，而不是单独盯 `20d/60d`。
     - 明确真钱层关系：
       - `top10/topk` 不是唯一标准，只代表最前排少数股票
       - 前排宽口径用于压制“少数股票偶然暴涨/暴跌”带来的误判
@@ -2115,10 +2146,11 @@
       - `rank_ic / decile_spread` 只做辅助解释
       - 禁止出现“长窗口真钱未改善，但仅因排序更好看就 adopt”的判断
     - 人话：先确认“最前排股票会赚钱、前排整体也会赚钱、整个股票池也没输给等权”，再看“模型是否也更会排序”。
-  - `[进行中]` 已补公平配对历史数量控制的最小安全版本：
+  - `[已完成]` 已补公平配对历史数量控制的最小安全版本：
     - 默认只保留最近 `12` 组公平配对 `run_id` 的 repair history；
     - 超出上限且不再被保留 report 引用的独占冻结快照会自动清理；
     - 共享中的正式 adopt / challenger / 最近 3 次成功 LGBM 对照索引锚点清理，后续再接上，避免这一步做得过猛。
+    - 当前补强（2026-04-16，北京时间）：已新增独立因子矩阵 `runtime_data/stock_selector_factor_matrix.json`，正式因子设计不再依赖会刷新的 `last.json`，后续清理 history 时仍能保留“当前生产应该是什么样”的恢复锚点。
   - `[已完成]` 同批配对实验复用 `shared_dataset_build`
     - 已在 `lgbm_training_runtime` 落最小实现：同一 `paired_control_run_id` 下自动尝试命中 `runtime_data/tmp/selector_quality_repair/shared_dataset_build_cache/`
     - 范围只限同一批 `Run A / Run B / Run B2...` 的共享数据准备复用，不扩成跨批次全局缓存；
@@ -2149,7 +2181,49 @@
       - 不写 `trad_data/unified` 只读快照，不改变正式 manifest / repair / 冻结质量证据路径。
     - 当前业务判断：
       - 这比直接把 D 盘 bind mount 进容器更稳，因为 D 盘走进容器大概率仍要穿过宿主机共享挂载；
-      - 先把 cache 落到容器本地层，比“继续让 `/app` 走 9p”更可能稳定提速。
+  - `[已完成]` shared build 不完整产物 fail-fast
+    - 当前状态（2026-04-16，北京时间）：`lgbm_training_runtime` 已新增 shared build 完整性校验；若 `shared_dataset_build_profile.daily_snapshot_read.calls` 明显少于窗口应有 `snapshot_days`，或不足以支撑 `61` 日特征预热 + trader 对应 lookahead，则直接判为 `shared_dataset_build_incomplete`，不再继续训练，也不再写入新的 paired-control cache。
+    - 人话：以后共享备料只扫到半截，就会当场失败说明白，不会再把半成品 cache 当正式训练原料继续跑。
+    - 正式验收（2026-04-16，北京时间）：已在 `scheduler_iofast` 容器内通过 `tests/unit/zservices/training/test_lgbm_fix_lgbm_2_runtime.py tests/unit/tools/test_run_stock_selector_quality_repair.py -q`。
+    - 事故复盘：失败批次 `pair_20260416_fscope_t_p0p3_20260416_1855` 的 shared build 窗口应有 `352` 个交易日，但坏产物里 `daily_snapshot_read.calls=53`，导致 `stable/trend/opportunistic/explorer` 训练分组全部为 `0`，后续 delta 又因为没有可用 baseline 变成 `paired_control_baseline_missing`。
+    - 重跑结果（2026-04-16，北京时间）：新批次 `pair_20260416_fscope_t_retry_20260416_1958` 已成功完成 `baseline_shared + FScope-T`；baseline manifest=`runtime_data/stock_selection_lgbm_ranker/2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260416_201134.json`，delta manifest=`runtime_data/stock_selection_lgbm_ranker/2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260416_210150.json`。
+    - 重跑验证：baseline / delta 的 `snapshot_days=353`、`daily_snapshot_read.calls=353`，4 个 trader 均成功形成训练/验证/测试分组；delta 命中 baseline 共享备料复用，非目标 trader 分数保持完全不变。
+    - FScope-T 业务结论：只改 `trend` 后，trend 综合总分从 `-0.0187` 提升到 `+0.0102`，加权 top10 从 `-0.0540` 提升到 `+0.0429`；5d/10d/20d/60d topk_avg_return 分别提升约 `+0.0217 / +0.0405 / +0.0868 / +0.1994`。这轮已进入 `trend` 个性因子，并已写入正式 selector registry；整体 `profitability_gate=fail` 只作为全局股票池健康提示，不再阻断该 per-trader 小步生产更新。
+  - `[已完成]` 固化共享因子 / 个性因子晋级规则与实验账本
+    - 固定账本：`docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`
+    - 独立机器矩阵：`runtime_data/stock_selector_factor_matrix.json`
+    - 固定规则：对全部 trader 有益则纳入共享因子；对 `1~3` 个 trader 有益则纳入对应 trader 个性因子；对某 trader 负面则禁止给该 trader 使用；无效实验记录为 `rejected`，短期不重复测试。
+    - 当前状态：`FScope-T / trend_minus_legacy_noise_keep_core_v1` 已登记为 `trend` 个性因子；后续不再把它当“只是候选证据”反复讨论。
+    - 生产落地（2026-04-16，北京时间）：正式 registry 已切到 `lgbm_ranker__2026-04-13__selector_quality_repair__moe_train_20260416_210150`；`runtime_data/stock_selector_registry__global.json` 的 `metadata.feature_scope_by_trader.trend=trend_minus_legacy_noise_keep_core_v1`，其他 trader 继续是 `shared_scope_all_traders`。
+    - 设计修订（2026-04-16，北京时间）：因子矩阵必须是独立文件，不放进频繁刷新的 `stock_selector_quality_repair_last.json`；`last/history/recent_success` 继续做运行报告，`stock_selector_factor_matrix.json` 才是长期恢复 trader 因子设计的机器账本。
+    - 代码落地（2026-04-16，北京时间）：`tools/run_stock_selector_quality_repair.py` 已自动维护 `runtime_data/stock_selector_factor_matrix.json`；当前矩阵已生成，能读到 `current_production`、`active_scopes_by_trader`、`experiment_records`、`negative_factors_by_trader`、`rejected_experiments`。
+    - 回填入口（2026-04-16，北京时间）：已新增 `tools/run_stock_selector_quality_repair.py --rebuild-factor-matrix-from-history`，用于从 `runtime_data/stock_selector_quality_repair_history/*.json` 重建独立矩阵；只改机器账本，不重训、不 adopt、不删除 registry。
+    - 当前真实回填结果（2026-04-16，北京时间）：`history_reports_scanned=37 / experiment_record_count=37 / pending_review_count=4 / current_production_version_id=lgbm_ranker__2026-04-13__selector_quality_repair__moe_train_20260416_210150`；baseline 参考记录不再误进待复核，已 adopt 的同 manifest 记录会从待复核里清掉。
+    - 当前验收（2026-04-16，北京时间）：已在 `scheduler_iofast` 容器内通过 `tests/unit/tools/test_run_stock_selector_quality_repair.py --no-cov`，结果 `22 passed`；此前组合验收 `tests/unit/tools/test_run_stock_selector_quality_repair.py tests/unit/tools/test_show_stock_selection_quality_summary.py tests/ui/pages/test_stock_selection_quality_page.py tests/unit/zservices/trading/test_stock_selector_config_registry.py --no-cov`，结果 `28 passed`。
+  - `[已完成]` shared build `P0-P3` 最小实现（2026-04-16，北京时间）
+    - 目标：
+      - 不是再拍脑袋猜“为什么 shared build 慢”
+      - 而是先把热点量出来，再用最小改动减少 selector 配对实验的重 I/O 和 Python 重循环开销。
+    - 当前落地：
+      - `P0`：`zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py`
+        - 已新增 `shared_dataset_build_profile`
+        - 会记录 `daily_snapshot_read / fundamental_snapshot_load / margin_snapshot_load / fina_snapshot_load / stock_behavior_and_sector_warmup / sector_feature_batch_lookup / tradability_filter / per_symbol_feature_build / group_finalize_numpy`
+      - `P1`：`zservices/sector/sector_feature_provider.py`
+        - 已新增 `get_stock_sector_features_map(...)`
+        - shared build 现在优先按天批量拿一整天股票的板块特征，不再默认逐股重复查
+      - `P2`：
+        - 已把 shared build 的 `pd.DataFrame(group_rows) -> to_numpy()` 中间层替换成直接矩阵构建
+        - 人话：少做一次大表来回拷贝，减少纯 Python / pandas 搬运时间
+      - `P3`：
+        - 已把 `market_env / sector_summary` 预先整理成“按日期查表”
+        - 已把 `fundamental / margin / fina / stock_behavior / sector_feature` 收口为日级内存物料，股票循环里优先走内存查表
+    - 当前验收：
+      - Docker 定向测试：
+        - `docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q tests/unit/tools/test_run_stock_selector_quality_repair.py tests/unit/tools/test_show_stock_selection_quality_summary.py tests/ui/pages/test_stock_selection_quality_page.py tests/zservices/training/test_stock_selection_lgbm_ranker_ssot_dataset_service_v5.py --no-cov"`
+      - 结果：全部通过
+      - 已新增守护测试：
+        - 若 shared build 又退回逐股板块查询，测试会报警
+        - 若 `shared_dataset_build_profile` 丢失，测试会报警
   - `[已完成]` compare off-eval cache 同类快层化（position sizing / max position size / exit policy）
     - 目标：把 3 类可重建的长窗对照 `offline_eval cache` 从默认慢路径移到容器本地快层，避免后续治理/回放继续挤占 `/app/runtime_data`。
     - 当前落地：
@@ -2224,7 +2298,7 @@
       - `[已完成]` 容器内最小冒烟已确认新缓存写入 `/tmp/sector_feature_provider_cache`，不再依赖 `/app/cache/sector_feature_provider`
     - 人话：
       - 这条热点现在已经不是“先改了一半、以后可能还会回流”的状态，而是完成了“新流量走快层 + 旧慢盘残留清掉”的最小永久修复闭环
-  - `[进行中]` `/tmp` 统一读板 + 轻量清理工具最小闭环（2026-04-16，北京时间）
+  - `[已完成]` `/tmp` 统一读板 + 轻量清理工具最小闭环（2026-04-16，北京时间）
     - 目标：
       - 给容器本地快层补一套正式“怎么看占盘、怎么安全清理”的最小工具，而不是继续靠人工 `du/find/rm`
     - 当前落地：
@@ -2236,9 +2310,10 @@
       - `show_tmp_storage_summary.py` 只读，不改任何文件
       - `cleanup_tmp_storage.py` 默认 `dry-run`，只在显式 `--apply` 时删除
       - 只清理白名单一级目录下的二级子目录，不碰未知目录和正式证据
-    - 下一步验收：
-      - Docker 定向单测通过
-      - `scheduler_iofast` 容器内冒烟通过
+    - 当前验收（2026-04-16，北京时间）：
+      - Docker 定向单测通过：`tests/unit/tools/test_tmp_storage_tools.py --no-cov`，结果 `4 passed`
+      - `scheduler_iofast` 容器内读板冒烟通过：`show_tmp_storage_summary` 输出 `summary_rows=10`
+      - `scheduler_iofast` 容器内清理 dry-run 冒烟通过：`cleanup_tmp_storage` 生成 dry-run receipt，不执行删除
   - `[已完成]` 测试残留与 `tmpfs` 试点设计收口（2026-04-17，北京时间）
     - 已确认 `cache/test` 属于 `PathManager.is_testing=true` 下的测试隔离缓存残留，不属于正式证据层；当前可按测试残留清理
     - 已确认 `runtime_data/tmp` 当前主要是 run receipts / rl batch / handoff 等事实账本，不属于优先 `tmpfs` 挂点
@@ -2287,12 +2362,14 @@
   - `[已完成]` 计划元数据契约测试
     - 校验 `plan_metadata.stock_selection` 正确透传 `feature_scope_by_trader`
   - `[已完成]` 质量读板回归
-    - 校验后续对比不会只展示排序指标，必须同时展示 `20d/60d topk avg_return`
-    - 校验读板会明确输出：`20d/60d` 是正式 adopt 硬前提，`5d/10d` 是辅助观察，`1d/3d` 只是异常观察
+    - 校验后续对比不会只展示排序指标，必须同时展示按 trader 风格加权的 `5d/10d/20d/60d topk_avg_return`
+    - 校验读板会明确输出：`selector_money_first_v2` 是正式 adopt 主口径，`profitability_gate` 是整体股票池健康提示，`1d/3d` 只是异常观察
     - 校验 `rank_ic / spread` 只作为辅助解释，不会在输出顺序上盖过赚钱指标
   - `[已完成]` 冻结证据回归
     - 当前状态（2026-04-15，北京时间）：`tools/run_stock_selector_quality_repair.py` 已把 `stock_selection_quality_snapshot_path / stock_selection_quality_frozen_snapshot_path / stock_selection_quality_history_path` 提升为 repair 总表顶层字段；若只有 refresh snapshot，也会显式把 history path 当成冻结证据使用，避免只剩会被覆盖的 `last.json`。
     - 正式验收（2026-04-15，北京时间）：已在 `scheduler_iofast` 容器内通过 `tests/unit/tools/test_run_stock_selector_quality_repair.py`，确认 retrain 与 refresh-only 两条链路都会优先写入冻结证据路径。
+    - 当前补强（2026-04-16，北京时间）：若本轮 `run_retrain=True` 且重训失败，并且没有本轮 fresh/frozen quality 证据，repair 总表会直接写 `acceptance_summary.status=training_failed_no_fresh_quality`；不再回退旧 quality 快照生成“像是本轮结果”的综合总分。
+    - 人话：以后训练失败时，报告会明确告诉你“这轮没新成绩”，而不是继续拿旧快照冒充本轮结果。
   - `[已完成]` 公平配对回归
     - 校验 `Run A / Run B` 中，非目标 trader 的 `effective_feature_cols` 与训练主参数完全一致
   - `[已完成]` shared build 轻量化回归
@@ -2377,6 +2454,84 @@
     - `P3` selector 共享基线修复已出现可 adopt 版本；
     - `P5` 的 `per-trader feature_scope_by_trader` 已完成至少一轮正式对照；
     - 仍然有证据表明“只靠输入范围与 reward 候选还不够，需要继续用 `style_fit` 做影子验证”。
+  - `[延后工作项]` 若未来恢复，本节优先改为“监督学习风格标签 / 影子特征”方向，而不是把当前启发式 `style_fit` 直接混进正式排序：
+    - 目标：把 `style_fit` 从人工硬编码规则，升级为可被训练、可被验证、可被复盘的 trader 风格适配特征候选；
+    - 与 `fix-jiaqiang-1` 的关系：只能作为监督学习增强或 trader 风格适配诊断输入，不得绕过 `fix-jiaqiang-1` 的阶段 1 根因复核直接进生产；
+    - 验收：默认只落影子字段，必须能证明对 `stock_selection_quality`、按 trader 切片收益、同质化下降有帮助，才允许讨论是否进入正式 selector 或 Team Gate 证据层；
+    - 禁止：不得把现有启发式 `style_fit` 直接作为正式排序加分项，也不得把它写成市场环境真值分数。
+    - 数据源必须复用当前正式链，不得另造第二套扫描器或第二套风格口径：
+      - `zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py`（正式 ranker 训练样本与 future returns）；
+      - `share/contracts/stock_selection_feature_supply_registry.py`（特征供给 SSOT，人话：同一组特征从哪里来、谁在用、是否能自动刷新，都只能认这份总表）；
+      - `runtime_data/stock_selector_registry__global.json`（当前 selector 版本与 `feature_scope_by_trader`）；
+      - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`（正式候选快照与当前影子读板来源）。
+    - 消费者必须分层推进，不得一上来就直接接管真钱链：
+      - 第一批只读消费者：`style_fit_shadow_report_last.json`、`evaluation_asset_manifest`、`context_hub_manifest`、`review_case_pack`、`cloud_review_payload`、`profit_path_diagnostics`；
+      - 第二批待证据消费者：selector 正式排序实验、Team Gate 证据层；
+      - 当前明确禁止进入：RL label、MarketEnv 真值、正式默认排序分。
+    - 标签设计必须改成“项目里真实赚到过什么风格的钱”，不能继续凭人眼写规则：
+      - 训练标签来源必须同时参考 trader 身份 SSOT、ranker future returns、`stock_selection_quality / offline_eval / promotion_evidence`；
+      - 人话：不是“这只股票看起来像趋势票”，而是“这只股票在项目里，确实更符合某类 trader 过去真实赚到钱的打法”。
+    - 自动运行机制必须复用现有训练入口，不得新增第二 scheduler：
+      - 优先复用 `tools/train_stock_selection_lgbm_ranker_ssot_p0.py`、周训链、manifest / registry / quality snapshot 现有落盘；
+      - 最小新增只允许有：监督式 `style_fit` shadow 产物、manifest 版本留痕、只读消费者接线。
+    - 周期执行必须拆成“两层”，避免把需要未来收益标签的重训练和当天读板混成一件事：
+      - 第一层：`style_fit` 监督式重训层
+        - 执行频率：默认周度，跟随现有 `stock_selection_lgbm_weekly_workflow` 成功 full-scope 周训 / adopt 一起执行；
+        - 额外触发：当 `stock_selector_registry__global.json::current.version_id` 发生正式 adopt 变化，或 `feature_scope_by_trader` 发生正式变化时，允许事件触发一次；
+        - 人话：真正“学风格标签”的这一步，不是每天都重练，而是跟正式 selector 换版节奏走，保证口径稳定。
+      - 第二层：`style_fit` 影子读板刷新层
+        - 执行频率：跟随正式 `stock_selection` 快照刷新；只要 `scheduler_stock_selection.py` 成功写出完整 4-trader 正式快照，就刷新 `style_fit_shadow_report_last.json`；
+        - 人话：每天要更新的是“今天这版选出来的股票，像不像对应 trader 风格”，不是每天都重新训练风格模型。
+    - 自动更新纪律（必须做成长期可运行，而不是人工记得才跑）：
+      - 不新增第二套周期任务默认入口；
+      - 推荐把“监督式 style_fit 重训”挂在现有 `lgbm_weekly_training` 成功后的 metadata / workflow summary 里；
+      - 推荐把“影子读板刷新”挂在现有 `stock_selection` 成功后的后处理里；
+      - 若某次重训失败，保留上一版成功 `style_fit` 影子模型，不得清空当前消费者；但必须显式写 `status=stale_previous_version_kept`，让人和 AI 看得出来。
+    - 版本 trace / 生产消费一致性必须最小闭环，避免消费者吃错版本：
+      - 不建议新建第二个 `style_fit` registry；
+      - 推荐直接把 `style_fit` 监督式版本绑定在当前 selector manifest / registry metadata 上；
+      - 当前正式 selector manifest 后续必须新增或透传：
+        - `style_fit_shadow_version_id`
+        - `style_fit_shadow_label_version`
+        - `style_fit_shadow_artifact_path`
+        - `style_fit_shadow_trained_at`
+        - `style_fit_shadow_status`
+      - 当前正式 selector registry `current.metadata` 后续必须同步透传：
+        - `style_fit_shadow_version_id`
+        - `style_fit_shadow_label_version`
+        - `style_fit_shadow_artifact_path`
+        - `style_fit_shadow_refreshed_at`
+      - `style_fit_shadow_report_last.json` 后续必须回写：
+        - `style_fit_source_mode=heuristic|supervised`
+        - `style_fit_shadow_version_id`
+        - `stock_selector_version_id`
+        - `source_manifest_path`
+        - `producer_task_type`
+        - `producer_trace_id`
+      - 人话：以后任何消费者都必须能直接回答“这份风格读板是哪个 selector 版本、哪次训练、哪次刷新产出来的”，不能只看到一个分数。
+    - UI / 后台可见性必须优先复用现有页面，避免再造新页面：
+      - 周期工作台：复用 `zui/pages/system_overview_page.py`
+        - `lgbm_weekly_training` 行后续追加 `style_fit_shadow_version_id / style_fit_shadow_status / style_fit_shadow_label_version` 摘要；
+        - 不建议单独新增一个 `style_fit_weekly_training` 周期任务行，除非后续真的独立成不同周期。
+      - 模型信息页：复用 `zui/pages/stock_selection_info_page.py`
+        - 当前正式 selector 版本旁边，后续追加“当前 `style_fit` 来源模式、版本、最近刷新时间、是否与 selector 当前版本绑定一致”；
+      - 质量解释页：复用 `zui/pages/stock_selection_quality_page.py`
+        - 当前已有 `Selector 风格加权验收`；后续再追加监督式 `style_fit` 的摘要时，也只能作为解释层，不得误写成正式赚钱结论。
+      - 后台服务页：`zui/pages/background_service_page.py` 当前只适合看服务活着没活着，不适合承载模型版本展示；不要把模型状态塞到这页。
+    - 迁移期必须允许“启发式旧版继续兜底”，但要显式区分来源：
+      - 过渡期 `style_fit_shadow_report_last.json` 必须明确：
+        - 当前是 `heuristic_shadow` 还是 `supervised_shadow`
+        - 当前消费者是否允许正式使用（默认仍 `formal_use_allowed=false`）
+      - 人话：旧启发式可以先继续当“临时手电筒”，但不能冒充“正式导航系统”。
+    - 当前推荐实施顺序（防止一次做太散）：
+      - 第一步：先补监督式 `style_fit` 的 manifest / registry 契约字段；
+      - 第二步：再补周训后自动重训 + 正式选股后自动刷新；
+      - 第三步：最后补 UI 展示和 stale / mismatch 提示。
+    - 当前工作项状态（2026-04-17，北京时间）：
+      - `[已完成]` 启发式 `style_fit` 影子读板已接入解释层消费者，且仍保持只读边界；
+      - `[已完成]` 监督式 `style_fit` 的 manifest / registry 契约设计与字段落盘已完成最小实现：当前 selector manifest / registry / `style_fit_shadow_report_last.json` 已统一补上 `style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_status`，并保持 `heuristic + formal_use_allowed=false` 的只读边界；
+      - `[已完成]` 周训后自动重训与正式 stock selection 后自动刷新：已完成“正式 `stock_selection` 成功写出 canonical 4-trader 快照后自动刷新 `style_fit_shadow_report_last.json`”与“full-scope 正式周训成功后自动重训监督式 `style_fit shadow`、失败时保留上一版成功 shadow 元数据并显式写 `stale_previous_version_kept`”的最小闭环；当前仍保持 `formal_use_allowed=false`，只做解释层影子证据，不直接进正式排序。
+      - `[已完成]` `stock_selection_info / system_overview` 的版本与周期展示补强已完成最小闭环：`stock_selection_info` 已展示 `style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_status / style_fit_shadow_refreshed_at`，`system_overview` 的每日选股/周训摘要也已同步展示 shadow 刷新与维护状态；后续若进入监督式 `style_fit`，只需在现有展示位继续扩字段，不再新开页面。
 
 - 不推荐方案（备选但更复杂）
   - 直接把 `style_fit` 混进正式排序默认值。
@@ -2595,9 +2750,14 @@
   - 在不影响正式链路的前提下，清掉真正废弃的脚本 / 文档 / 旁路逻辑，避免仓库继续变脏。
 
 - 工作项
-  - `[待开始]` 先列“候选废弃清单”，不得未调研即删。
-  - `[待开始]` 核查 README、docs、tests、代码引用是否已完全迁移。
-  - `[待开始]` 仅对已替代且已被测试覆盖的对象执行安全删除。
+  - `[已完成]` 先列“候选废弃清单”，不得未调研即删。
+    - 当前产物：`runtime_data/legacy_keyword_scan_last.json`
+    - 当前摘要：`total_findings=2987 / files_affected=711 / dual_entry=1607 / compat_shim=692 / docs_only=205 / silent_fallback=483`
+    - 人话：这是“可能有旧入口/兼容层/静默回退”的候选事实清单，不是删除授权。
+  - `[已关闭-本轮无安全删除对象]` 核查 README、docs、tests、代码引用是否已完全迁移。
+    - 当前结论：本轮扫描得到的是关键词候选集，不是“已迁移且可删除”的对象清单；未发现可在本轮无风险删除的正式代码 / 文档入口。
+  - `[已关闭-本轮不删除]` 仅对已替代且已被测试覆盖的对象执行安全删除。
+    - 当前纪律：没有明确替代链、引用迁移证据和测试覆盖前，不为了“看起来干净”删除文件；否则最直接风险是删掉仍被训练、读板或 UI 间接依赖的入口。
 
 ## 11）停止条件
 

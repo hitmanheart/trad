@@ -57,10 +57,15 @@ def test_review_memory_report_aggregates_case_pack_history(tmp_path: Path, monke
     assert out["pattern_memory"][0]["paper_hit_count"] == 1
     assert out["pattern_memory"][0]["research_hit_count"] == 0
     assert out["pattern_memory"][0]["evidence_strength"] == "real_supported"
+    assert out["pattern_memory"][0]["evidence_mode"] == "formal_candidate"
     assert out["pattern_memory"][0]["promotion_status"] == "promoted_warning"
     assert out["pattern_memory"][0]["research_candidate"] is False
+    assert out["pattern_memory"][0]["responsibility_layer"] == "upstream_selection"
+    assert out["pattern_memory"][0]["owner_module"] == "zservices/training/stock_selection_quality_service.py"
     assert out["active_experience_warnings"][0]["code"] == "low_conviction_or_no_valid_order"
     assert out["active_experience_warnings"][0]["research_candidate"] is False
+    assert out["active_experience_warnings"][0]["responsibility_layer"] == "upstream_selection"
+    assert out["active_experience_warnings"][0]["evidence_mode"] == "formal_candidate"
     assert (review_root / "review_memory_last.json").exists()
     assert set(out["input_sources"].keys()) == {"review_case_pack_last", "review_case_pack_history_dir"}
 
@@ -89,10 +94,12 @@ def test_review_memory_marks_replay_only_patterns_as_research_candidate(tmp_path
     assert out["pattern_memory"][0]["paper_hit_count"] == 0
     assert out["pattern_memory"][0]["research_hit_count"] == 1
     assert out["pattern_memory"][0]["evidence_strength"] == "research_only"
+    assert out["pattern_memory"][0]["evidence_mode"] == "diagnostic"
     assert out["pattern_memory"][0]["promotion_status"] == "candidate"
     assert out["pattern_memory"][0]["research_candidate"] is True
     assert out["active_experience_warnings"][0]["source_lane"] == "replay"
     assert out["active_experience_warnings"][0]["research_candidate"] is True
+    assert out["active_experience_warnings"][0]["responsibility_layer"] == "cognitive_review"
 
 
 def test_review_memory_tracks_paper_and_real_validation_levels(tmp_path: Path, monkeypatch) -> None:
@@ -126,12 +133,14 @@ def test_review_memory_tracks_paper_and_real_validation_levels(tmp_path: Path, m
     assert rows["paper_execution_gap"]["real_hit_count"] == 0
     assert rows["paper_execution_gap"]["research_hit_count"] == 0
     assert rows["paper_execution_gap"]["evidence_strength"] == "paper_supported"
+    assert rows["paper_execution_gap"]["evidence_mode"] == "shadow"
     assert rows["paper_execution_gap"]["promotion_status"] == "paper_validated"
 
     assert rows["trade_gate_blocked"]["paper_hit_count"] == 0
     assert rows["trade_gate_blocked"]["real_hit_count"] == 1
     assert rows["trade_gate_blocked"]["research_hit_count"] == 0
     assert rows["trade_gate_blocked"]["evidence_strength"] == "real_supported"
+    assert rows["trade_gate_blocked"]["evidence_mode"] == "formal_candidate"
     assert rows["trade_gate_blocked"]["promotion_status"] == "real_validated"
 
 

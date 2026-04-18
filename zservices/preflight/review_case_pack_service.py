@@ -17,6 +17,72 @@ from typing import Any
 
 
 SCHEMA_VERSION = "review_case_pack_v1"
+_CLOUD_REVIEW_FOCUS_ORDER: tuple[str, ...] = (
+    "formal_evaluation",
+    "upstream_selection",
+    "posterior_sizing",
+    "team_gate",
+    "execution_constraints",
+    "cognitive_review",
+)
+_RESPONSIBILITY_SPLIT_SUMMARY: tuple[dict[str, Any], ...] = (
+    {
+        "responsibility_layer": "formal_evaluation",
+        "summary": "先看离线评估与晋升证据，确认这轮到底有没有真实赚钱改善。",
+        "primary_sources": ["trading_plan_offline_eval", "promotion_evidence"],
+    },
+    {
+        "responsibility_layer": "upstream_selection",
+        "summary": "再看选股质量和候选池，确认是不是股票池本身就不适合当前打法。",
+        "primary_sources": ["stock_selection_quality", "trader_universe_policy"],
+    },
+    {
+        "responsibility_layer": "posterior_sizing",
+        "summary": "再看后验与仓位缩放，确认是不是本来有机会，但仓位放缩没跟上。",
+        "primary_sources": ["score_return_calibration", "position_sizing_posterior"],
+    },
+    {
+        "responsibility_layer": "team_gate",
+        "summary": "再看团队调权和治理证据，确认是不是该信谁的判断出了偏差。",
+        "primary_sources": ["market_env_trader_weight_policy", "weekly_governance_review"],
+    },
+    {
+        "responsibility_layer": "execution_constraints",
+        "summary": "再看门禁、风控和执行约束，确认是不是本来能赚但被执行层卡住。",
+        "primary_sources": ["trade_gate", "team_seat_budget", "paper_trading_feedback"],
+    },
+    {
+        "responsibility_layer": "cognitive_review",
+        "summary": "最后看认知层解释与长期记忆，防止重复犯同样的错。",
+        "primary_sources": ["review_case_pack", "review_memory", "strategy_quality"],
+    },
+)
+_COGNITIVE_ISSUE_META: dict[str, dict[str, str]] = {
+    "trade_gate_blocked": {
+        "responsibility_layer": "execution_constraints",
+        "owner_module": "zservices/trading/trading_plan_generation_service.py",
+    },
+    "risk_hard_limits_blocked_no_order": {
+        "responsibility_layer": "execution_constraints",
+        "owner_module": "zservices/trading/trading_plan_generation_service.py",
+    },
+    "low_conviction_or_no_valid_order": {
+        "responsibility_layer": "upstream_selection",
+        "owner_module": "zservices/training/stock_selection_quality_service.py",
+    },
+    "edge_not_proven_by_offline_eval": {
+        "responsibility_layer": "formal_evaluation",
+        "owner_module": "zservices/trading/promotion_evidence_service.py",
+    },
+    "paper_execution_gap": {
+        "responsibility_layer": "execution_constraints",
+        "owner_module": "zservices/preflight/paper_trading_feedback_service.py",
+    },
+    "similar_history_regime_high_risk": {
+        "responsibility_layer": "cognitive_review",
+        "owner_module": "zservices/preflight/review_case_pack_service.py",
+    },
+}
 _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
     {
         "key": "paper_trading_last",
@@ -24,6 +90,9 @@ _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
         "category": "paper_fact",
         "summary": "纸面交易事实明细；用于回看计划到执行是否接近真实链路。",
         "usage_boundary": "只读引用，不得直接替代 paper_feedback 或正式长期记忆结论。",
+        "owner_layer": "formal_evaluation",
+        "owner_module": "zservices/trading/trading_plan_offline_evaluation_service.py",
+        "rl_feedback_policy": "forbid_direct_feedback",
     },
     {
         "key": "rl_training_homogeneity",
@@ -31,6 +100,9 @@ _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
         "category": "training_explainer",
         "summary": "训练同质化摘要；用于判断多个 trader 是否越练越像。",
         "usage_boundary": "只读研究解释，不得直接替代正式赚钱结论或复盘主因结论。",
+        "owner_layer": "training_behavior",
+        "owner_module": "tools/run_rl_training_from_schedule.py",
+        "rl_feedback_policy": "training_diagnostic_only",
     },
     {
         "key": "rl_learning_fields_shadow_report",
@@ -38,6 +110,29 @@ _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
         "category": "training_explainer",
         "summary": "训练解释报告；用于辅助分析动作、风险响应与学习字段是否真的有用。",
         "usage_boundary": "只读研究解释，不得直接替代正式赚钱结论或复盘主因结论。",
+        "owner_layer": "training_behavior",
+        "owner_module": "tools/write_rl_learning_fields_shadow_report.py",
+        "rl_feedback_policy": "training_diagnostic_only",
+    },
+    {
+        "key": "style_fit_shadow_report",
+        "relative_path": "tmp/style_fit_shadow_report_last.json",
+        "category": "training_explainer",
+        "summary": "候选风格适配影子读板；用于判断股票是否开始按 trader 风格分人。",
+        "usage_boundary": "只读研究解释，不得直接替代正式赚钱结论、selector 正式排序或 RL 训练标签。",
+        "owner_layer": "upstream_selection",
+        "owner_module": "zservices/preflight/style_fit_shadow_report_service.py",
+        "rl_feedback_policy": "forbid_direct_feedback",
+    },
+    {
+        "key": "held_action_score_report",
+        "relative_path": "tmp/held_action_score_report_last.json",
+        "category": "training_explainer",
+        "summary": "已持仓动作影子读板；用于解释持仓票更像继续拿、减仓、退出还是候选加仓。",
+        "usage_boundary": "只读研究解释，不得直接替代正式持仓裁决、下单指令、Team Gate 权重或 RL 训练标签。",
+        "owner_layer": "upstream_selection",
+        "owner_module": "zservices/preflight/held_action_score_report_service.py",
+        "rl_feedback_policy": "forbid_direct_feedback",
     },
     {
         "key": "score_return_calibration",
@@ -45,6 +140,9 @@ _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
         "category": "training_explainer",
         "summary": "分数收益校准证据；用于辅助判断分数与真实收益是否仍对得上。",
         "usage_boundary": "只读研究解释，不得直接替代正式赚钱结论或复盘主因结论。",
+        "owner_layer": "posterior_sizing",
+        "owner_module": "zservices/trading/score_return_calibration_service.py",
+        "rl_feedback_policy": "readonly_reference_only",
     },
     {
         "key": "position_sizing_posterior",
@@ -52,8 +150,12 @@ _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
         "category": "training_explainer",
         "summary": "仓位后验证据；用于辅助判断仓位缩放证据是否稳定。",
         "usage_boundary": "只读研究解释，不得直接替代正式赚钱结论或复盘主因结论。",
+        "owner_layer": "posterior_sizing",
+        "owner_module": "zservices/trading/position_sizing_posterior_service.py",
+        "rl_feedback_policy": "readonly_reference_only",
     },
 )
+_RESEARCH_ONLY_LANES = {"backfill", "replay"}
 
 
 def _utc_now_iso() -> str:
@@ -128,9 +230,61 @@ def _build_analysis_appendix_references(*, preferred_root: Path) -> tuple[list[d
                 "as_of_date": _extract_reference_as_of_date(payload),
                 "summary": str(spec["summary"]),
                 "usage_boundary": str(spec["usage_boundary"]),
+                "owner_layer": str(spec.get("owner_layer") or "cognitive_review"),
+                "owner_module": str(spec.get("owner_module") or "zservices/preflight/review_case_pack_service.py"),
+                "rl_feedback_policy": str(spec.get("rl_feedback_policy") or "forbid_direct_feedback"),
             }
         )
     return references, missing
+
+
+def build_cloud_review_focus_order() -> list[str]:
+    return [str(item) for item in _CLOUD_REVIEW_FOCUS_ORDER]
+
+
+def build_responsibility_split_summary() -> list[dict[str, Any]]:
+    return [
+        {
+            "responsibility_layer": str(item.get("responsibility_layer") or ""),
+            "summary": str(item.get("summary") or ""),
+            "primary_sources": [str(source) for source in (item.get("primary_sources") or []) if str(source)],
+        }
+        for item in _RESPONSIBILITY_SPLIT_SUMMARY
+    ]
+
+
+def resolve_cognitive_issue_contract(code: str) -> dict[str, str]:
+    normalized = str(code or "").strip()
+    meta = _COGNITIVE_ISSUE_META.get(
+        normalized,
+        {
+            "responsibility_layer": "cognitive_review",
+            "owner_module": "zservices/preflight/review_case_pack_service.py",
+        },
+    )
+    return {
+        "responsibility_layer": str(meta.get("responsibility_layer") or "cognitive_review"),
+        "owner_module": str(meta.get("owner_module") or "zservices/preflight/review_case_pack_service.py"),
+    }
+
+
+def resolve_cognitive_evidence_mode(*, source_lanes: list[str] | None = None, dominant_source_lane: str | None = None) -> str:
+    normalized = [
+        str(lane or "").strip()
+        for lane in (source_lanes or [])
+        if str(lane or "").strip()
+    ]
+    if not normalized and str(dominant_source_lane or "").strip():
+        normalized = [str(dominant_source_lane or "").strip()]
+    if not normalized:
+        return "diagnostic"
+    if any(lane == "real" for lane in normalized):
+        return "formal_candidate"
+    if any(lane == "paper" for lane in normalized):
+        return "shadow"
+    if all(lane in _RESEARCH_ONLY_LANES for lane in normalized):
+        return "diagnostic"
+    return "shadow"
 
 
 def _build_governance_market_env_summary(
@@ -431,6 +585,8 @@ def generate_review_case_pack_report(
                 weekly_governance=weekly_governance,
                 market_env_validation=market_env_validation,
             ),
+            "responsibility_split_summary": build_responsibility_split_summary(),
+            "cloud_review_focus_order": build_cloud_review_focus_order(),
             "weekly_action_items": weekly_results.get("action_items") if isinstance(weekly_results.get("action_items"), list) else [],
             "trader_style_snapshot": weekly_results.get("trader_style_snapshot") if isinstance(weekly_results.get("trader_style_snapshot"), dict) else {},
             "analysis_appendix_references": analysis_appendix_references,
@@ -454,4 +610,10 @@ def generate_review_case_pack_report(
     return out
 
 
-__all__ = ["generate_review_case_pack_report"]
+__all__ = [
+    "build_cloud_review_focus_order",
+    "build_responsibility_split_summary",
+    "generate_review_case_pack_report",
+    "resolve_cognitive_evidence_mode",
+    "resolve_cognitive_issue_contract",
+]

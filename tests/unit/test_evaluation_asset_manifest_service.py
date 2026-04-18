@@ -64,6 +64,14 @@ def test_generate_evaluation_asset_manifest_reads_formal_assets_and_writes_test_
         },
     )
     _write_json(
+        input_root / "tmp" / "style_fit_shadow_report_last.json",
+        {"as_of_date": "2026-03-29", "status": "ok", "evidence_mode": "shadow"},
+    )
+    _write_json(
+        input_root / "tmp" / "held_action_score_report_last.json",
+        {"as_of_date": "2026-03-29", "status": "ok", "evidence_mode": "shadow"},
+    )
+    _write_json(
         input_root / "rl_attribution_last.json",
         {"as_of_date": "2026-03-29", "status": "ok"},
     )
@@ -96,6 +104,7 @@ def test_generate_evaluation_asset_manifest_reads_formal_assets_and_writes_test_
     assert manifest["recommended_read_order"][:2] == ["trading_plan_offline_eval", "promotion_evidence"]
     assert manifest["missing_required_assets"] == []
     assert manifest["question_guides"][0]["read_first"] == ["trading_plan_offline_eval", "promotion_evidence"]
+    assert manifest["question_guides"][0]["rootcause_layers"] == ["formal_evaluation", "cognitive_review"]
     assert manifest["question_guides"][0]["why_this_order"]
     assert manifest["question_guides"][0]["explain_order"][0]["asset_keys"] == [
         "trading_plan_offline_eval",
@@ -104,11 +113,19 @@ def test_generate_evaluation_asset_manifest_reads_formal_assets_and_writes_test_
     training_guide = manifest["question_guides"][1]
     assert training_guide["then_read"] == ["review_case_pack", "paper_trading_feedback"]
     assert training_guide["explain_order"][0]["label"] == "先看训练侧直接信号"
-    assert training_guide["read_first"][0] == "rl_attribution"
+    assert training_guide["read_first"][:4] == ["rl_attribution", "stock_selection_quality", "style_fit_shadow_report", "held_action_score_report"]
     assert training_guide["resolved_assets"][0]["key"] == "rl_attribution"
-    assert training_guide["explain_order"][2]["asset_keys"][:4] == [
+    assert training_guide["explain_order"][0]["asset_keys"][:4] == [
         "rl_attribution",
         "stock_selection_quality",
+        "style_fit_shadow_report",
+        "held_action_score_report",
+    ]
+    assert training_guide["explain_order"][2]["asset_keys"][:6] == [
+        "rl_attribution",
+        "stock_selection_quality",
+        "style_fit_shadow_report",
+        "held_action_score_report",
         "stock_selection_quality_weekly_rollup",
         "stock_selection_quality_regime_slice",
     ]
@@ -116,6 +133,14 @@ def test_generate_evaluation_asset_manifest_reads_formal_assets_and_writes_test_
     assert training_guide["case_pack_appendix_references"][0]["key"] == "rl_training_homogeneity"
     profit_guide = manifest["question_guides"][2]
     assert profit_guide["read_first"] == ["trading_plan_offline_eval", "promotion_evidence", "profit_path_diagnostics"]
+    assert profit_guide["rootcause_layers"] == [
+        "formal_evaluation",
+        "upstream_selection",
+        "posterior_sizing",
+        "team_gate",
+        "execution_constraints",
+        "cognitive_review",
+    ]
     assert profit_guide["explain_order"][1]["asset_keys"] == ["profit_path_diagnostics"]
     assert (output_root / "evaluation" / "evaluation_asset_manifest_last.json").exists()
     assert not (input_root / "evaluation" / "evaluation_asset_manifest_last.json").exists()
@@ -143,7 +168,7 @@ def test_generate_evaluation_asset_manifest_marks_missing_required_assets(tmp_pa
         "review_memory",
         "strategy_quality",
     ]
-    assert manifest["question_guides"][1]["read_first"][0] == "rl_attribution"
+    assert manifest["question_guides"][1]["read_first"][:4] == ["rl_attribution", "stock_selection_quality", "style_fit_shadow_report", "held_action_score_report"]
     assert manifest["question_guides"][1]["case_pack_appendix_references"] == []
     assert manifest["question_guides"][1]["explain_order"] == []
     assert (output_root / "evaluation" / "evaluation_asset_manifest_last.json").exists()

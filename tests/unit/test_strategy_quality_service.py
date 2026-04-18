@@ -51,6 +51,9 @@ def test_strategy_quality_report_summarizes_top_issue_codes(tmp_path: Path, monk
     assert out["top_issue_codes"][0]["hit_count"] == 2
     assert out["top_issue_codes"][0]["dominant_source_lane"] == "real"
     assert out["top_issue_codes"][0]["research_candidate"] is False
+    assert out["top_issue_codes"][0]["responsibility_layer"] == "upstream_selection"
+    assert out["top_issue_codes"][0]["owner_module"] == "zservices/training/stock_selection_quality_service.py"
+    assert out["top_issue_codes"][0]["evidence_mode"] == "formal_candidate"
     assert (review_root / "strategy_quality_last.json").exists()
     assert set(out["input_sources"].keys()) == {"review_case_pack_last", "review_case_pack_history_dir"}
 
@@ -74,6 +77,7 @@ def test_strategy_quality_marks_research_candidate_issue_when_only_from_backfill
     assert out["recent_case_digest"][0]["is_research_candidate"] is True
     assert out["top_issue_codes"][0]["dominant_source_lane"] == "backfill"
     assert out["top_issue_codes"][0]["research_candidate"] is True
+    assert out["top_issue_codes"][0]["evidence_mode"] == "diagnostic"
 
 
 def test_strategy_quality_missing_case_pack_still_writes_history_when_write_enabled(tmp_path: Path, monkeypatch) -> None:

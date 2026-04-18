@@ -31,6 +31,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "统一复盘案卷正式快照。",
         "tags": ["review", "memory_chain", "formal"],
         "upstream_ssot": ["review_case_pack"],
+        "rootcause_layers": ["cognitive_review", "formal_evaluation"],
     },
     {
         "key": "review_memory",
@@ -42,6 +43,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "长期记忆摘要正式快照。",
         "tags": ["review", "memory_chain", "formal"],
         "upstream_ssot": ["review_case_pack"],
+        "rootcause_layers": ["cognitive_review"],
     },
     {
         "key": "strategy_quality",
@@ -53,6 +55,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "最近窗口质量趋势正式快照。",
         "tags": ["review", "quality", "formal"],
         "upstream_ssot": ["review_case_pack"],
+        "rootcause_layers": ["cognitive_review"],
     },
     {
         "key": "cloud_review",
@@ -64,6 +67,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "云端只读归因快照（可选）。",
         "tags": ["review", "cloud", "optional"],
         "upstream_ssot": ["review_case_pack", "review_memory", "strategy_quality"],
+        "rootcause_layers": ["cognitive_review", "formal_evaluation"],
     },
     {
         "key": "trading_plan_offline_eval",
@@ -75,6 +79,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "正式离线评估快照。",
         "tags": ["evaluation", "formal", "money"],
         "upstream_ssot": ["trading_plan_offline_eval"],
+        "rootcause_layers": ["formal_evaluation"],
     },
     {
         "key": "promotion_evidence",
@@ -86,6 +91,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "正式晋级证据快照。",
         "tags": ["evaluation", "promotion", "formal"],
         "upstream_ssot": ["promotion_evidence"],
+        "rootcause_layers": ["formal_evaluation", "execution_constraints"],
     },
     {
         "key": "trade_gate_offline_compare",
@@ -97,6 +103,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "TradeGate 对照快照。",
         "tags": ["evaluation", "gate", "optional"],
         "upstream_ssot": ["trade_gate_offline_compare"],
+        "rootcause_layers": ["execution_constraints", "formal_evaluation"],
     },
     {
         "key": "weekly_governance_review",
@@ -108,6 +115,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "周度治理聚合快照。",
         "tags": ["governance", "weekly", "formal"],
         "upstream_ssot": ["weekly_governance_review"],
+        "rootcause_layers": ["team_gate", "posterior_sizing", "cognitive_review"],
     },
     {
         "key": "weekly_evidence_progress",
@@ -119,6 +127,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "周度证据推进快照。",
         "tags": ["governance", "progress", "formal"],
         "upstream_ssot": ["weekly_evidence_progress"],
+        "rootcause_layers": ["formal_evaluation"],
     },
     {
         "key": "walk_forward_governance_report",
@@ -174,6 +183,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "MarketEnv 权重策略快照。",
         "tags": ["policy", "market_env", "formal"],
         "upstream_ssot": ["market_env_trader_weight_policy"],
+        "rootcause_layers": ["team_gate"],
     },
     {
         "key": "position_sizing_mode_policy",
@@ -185,6 +195,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "仓位模式策略快照。",
         "tags": ["policy", "position_sizing", "formal"],
         "upstream_ssot": ["position_sizing_mode_policy"],
+        "rootcause_layers": ["posterior_sizing"],
     },
     {
         "key": "position_sizing_rootcause",
@@ -196,6 +207,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "仓位问题根因快照。",
         "tags": ["policy", "rootcause", "formal"],
         "upstream_ssot": ["position_sizing_rootcause"],
+        "rootcause_layers": ["posterior_sizing", "formal_evaluation"],
     },
     {
         "key": "training_history",
@@ -207,6 +219,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "训练历史总账快照。",
         "tags": ["training", "history"],
         "upstream_ssot": ["training_history"],
+        "rootcause_layers": ["training_behavior"],
     },
     {
         "key": "trader_rl_incumbent_registry",
@@ -218,6 +231,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "当前冠军登记快照。",
         "tags": ["training", "registry", "formal"],
         "upstream_ssot": ["trader_rl_incumbent_registry"],
+        "rootcause_layers": ["training_behavior", "formal_evaluation"],
     },
     {
         "key": "stock_selection_quality",
@@ -229,6 +243,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "ICIR 选股质量快照；用于判断上游候选排序是否仍有信息含量。",
         "tags": ["training", "selector_quality", "research"],
         "upstream_ssot": ["stock_selection_quality"],
+        "rootcause_layers": ["upstream_selection"],
     },
     {
         "key": "rl_attribution",
@@ -240,6 +255,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "RL 归因摘要；先看当前更像上游选股、执行、治理还是市场环境在拖累赚钱结果。",
         "tags": ["training", "rl", "attribution", "research"],
         "upstream_ssot": ["rl_attribution", "trading_plan_offline_eval", "promotion_evidence", "stock_selection_quality"],
+        "rootcause_layers": ["upstream_selection", "training_behavior", "team_gate", "execution_constraints"],
     },
     {
         "key": "profit_path_diagnostics",
@@ -251,6 +267,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "赚钱链条诊断；帮助判断 team 是否真增益、哪一层在吃利润、seat 是否挤占 trader 机会。",
         "tags": ["training", "money", "diagnostics", "research"],
         "upstream_ssot": ["profit_path_diagnostics", "trading_plan_offline_eval", "promotion_evidence"],
+        "rootcause_layers": ["formal_evaluation", "upstream_selection", "posterior_sizing", "team_gate", "execution_constraints"],
     },
     {
         "key": "stock_selection_quality_weekly_rollup",
@@ -262,6 +279,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "ICIR 周度汇总；帮助对比真实周度与回放周度的稳定性。",
         "tags": ["training", "selector_quality", "weekly_rollup", "research"],
         "upstream_ssot": ["stock_selection_quality_weekly_rollup"],
+        "rootcause_layers": ["upstream_selection"],
     },
     {
         "key": "stock_selection_quality_regime_slice",
@@ -273,6 +291,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "ICIR 市场环境切片；帮助看不同盘面下排序质量是否稳定。",
         "tags": ["training", "selector_quality", "regime_slice", "research"],
         "upstream_ssot": ["stock_selection_quality_regime_slice"],
+        "rootcause_layers": ["upstream_selection", "team_gate"],
     },
     {
         "key": "stock_selection_factor_governance",
@@ -284,6 +303,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "ICIR 特征组治理只读层；帮助判断哪些特征组更值得继续观察。",
         "tags": ["training", "selector_quality", "factor_governance", "research"],
         "upstream_ssot": ["stock_selection_factor_governance"],
+        "rootcause_layers": ["upstream_selection"],
     },
     {
         "key": "rl_training_homogeneity",
@@ -295,6 +315,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "训练同质化研究快照。",
         "tags": ["training", "homogeneity", "research"],
         "upstream_ssot": ["rl_training_homogeneity"],
+        "rootcause_layers": ["training_behavior"],
     },
     {
         "key": "rl_learning_fields_shadow_report",
@@ -306,6 +327,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "学习字段影子报告快照。",
         "tags": ["training", "shadow", "research"],
         "upstream_ssot": ["rl_learning_fields_shadow_report"],
+        "rootcause_layers": ["training_behavior"],
     },
     {
         "key": "score_return_calibration",
@@ -317,6 +339,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "分数到收益校准快照。",
         "tags": ["training", "calibration", "research"],
         "upstream_ssot": ["score_return_calibration"],
+        "rootcause_layers": ["posterior_sizing"],
     },
     {
         "key": "position_sizing_posterior",
@@ -328,6 +351,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "仓位后验快照。",
         "tags": ["training", "position_sizing", "research"],
         "upstream_ssot": ["position_sizing_posterior"],
+        "rootcause_layers": ["posterior_sizing"],
     },
     {
         "key": "paper_trading",
@@ -339,6 +363,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "纸面交易事实快照。",
         "tags": ["paper", "execution", "research"],
         "upstream_ssot": ["paper_trading"],
+        "rootcause_layers": ["formal_evaluation", "execution_constraints"],
     },
     {
         "key": "paper_trading_feedback",
@@ -350,6 +375,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "纸面交易反馈快照。",
         "tags": ["paper", "feedback", "research"],
         "upstream_ssot": ["paper_trading_feedback"],
+        "rootcause_layers": ["execution_constraints"],
     },
     {
         "key": "stock_selector_registry",
@@ -360,6 +386,31 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "正式选股注册表快照。",
         "tags": ["selector", "registry", "formal"],
         "upstream_ssot": ["stock_selector_registry"],
+        "rootcause_layers": ["upstream_selection"],
+    },
+    {
+        "key": "style_fit_shadow_report",
+        "topic": "selector",
+        "snapshot_path": Path("tmp") / "style_fit_shadow_report_last.json",
+        "history_dir": Path("tmp") / "style_fit_shadow_report_history",
+        "required": False,
+        "priority": 15,
+        "summary": "候选风格适配影子读板快照。",
+        "tags": ["selector", "style_fit", "shadow", "research"],
+        "upstream_ssot": ["style_fit_shadow_report", "stock_selection_history", "stock_selector_registry"],
+        "rootcause_layers": ["upstream_selection"],
+    },
+    {
+        "key": "held_action_score_report",
+        "topic": "selector",
+        "snapshot_path": Path("tmp") / "held_action_score_report_last.json",
+        "history_dir": Path("tmp") / "held_action_score_report_history",
+        "required": False,
+        "priority": 16,
+        "summary": "已持仓动作影子读板快照。",
+        "tags": ["selector", "held_action", "shadow", "research"],
+        "upstream_ssot": ["held_action_score_report", "trader_plans", "held_reasoning_snapshot"],
+        "rootcause_layers": ["upstream_selection", "execution_constraints"],
     },
     {
         "key": "stock_selector_auto_promotion",
@@ -371,6 +422,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "选股自动晋升回执快照。",
         "tags": ["selector", "promotion", "formal"],
         "upstream_ssot": ["stock_selector_auto_promotion"],
+        "rootcause_layers": ["upstream_selection", "formal_evaluation"],
     },
     {
         "key": "candidate_generation_registry",
@@ -382,6 +434,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "候选生成注册表快照。",
         "tags": ["selector", "candidate", "formal"],
         "upstream_ssot": ["candidate_generation_registry"],
+        "rootcause_layers": ["upstream_selection"],
     },
     {
         "key": "stock_behavior",
@@ -393,6 +446,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "股票行为特征快照。",
         "tags": ["selector", "behavior", "formal"],
         "upstream_ssot": ["stock_behavior"],
+        "rootcause_layers": ["upstream_selection"],
     },
     {
         "key": "account_snapshot",
@@ -415,6 +469,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "席位账本快照。",
         "tags": ["accounting", "seat", "formal"],
         "upstream_ssot": ["seat_ledger"],
+        "rootcause_layers": ["execution_constraints"],
     },
     {
         "key": "team_account_exposure",
@@ -426,6 +481,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "团队总账户暴露快照。",
         "tags": ["accounting", "exposure", "formal"],
         "upstream_ssot": ["team_account_exposure"],
+        "rootcause_layers": ["execution_constraints"],
     },
     {
         "key": "team_seat_budget",
@@ -437,6 +493,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "团队席位预算快照。",
         "tags": ["accounting", "budget", "formal"],
         "upstream_ssot": ["team_seat_budget"],
+        "rootcause_layers": ["team_gate", "execution_constraints"],
     },
     {
         "key": "market_env_regime_similarity",
@@ -448,6 +505,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "相似环境快照。",
         "tags": ["market", "regime", "context"],
         "upstream_ssot": ["market_env_regime_similarity"],
+        "rootcause_layers": ["team_gate", "cognitive_review"],
     },
     {
         "key": "trading_plan_brief",
@@ -459,6 +517,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "结构化简报快照。",
         "tags": ["market", "brief", "context"],
         "upstream_ssot": ["trading_plan_brief"],
+        "rootcause_layers": ["cognitive_review", "execution_constraints"],
     },
     {
         "key": "market_env_daily_facts",
@@ -514,6 +573,7 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
         "summary": "交易可执行性快照门禁。",
         "tags": ["data_quality", "gate", "formal"],
         "upstream_ssot": ["trade_executability_snapshot_gate"],
+        "rootcause_layers": ["execution_constraints"],
     },
     {
         "key": "d1_observation_preflight",
@@ -756,6 +816,7 @@ def _build_assets(input_root: Path) -> tuple[list[dict[str, Any]], list[str], di
             "file_size_bytes": snapshot_path.stat().st_size if exists else 0,
             "tags": list(spec["tags"]),
             "upstream_ssot": list(spec["upstream_ssot"]),
+            "rootcause_layers": [str(item) for item in (spec.get("rootcause_layers") or []) if str(item).strip()],
         }
         assets.append(descriptor)
         input_sources[str(spec["key"])] = snapshot_path.as_posix() if exists else None

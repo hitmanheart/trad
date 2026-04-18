@@ -25,6 +25,11 @@ from zui.pages.system_overview_page import (
 )
 
 
+def _safe_metric_text(value: Any, *, default: str = "N/A") -> str:
+    text = str(value or "").strip()
+    return text or default
+
+
 class StockSelectionInfoPage(ZBasePage):
     """正式选股主链信息页（只读事实）"""
 
@@ -98,6 +103,27 @@ class StockSelectionInfoPage(ZBasePage):
             )
         with t4:
             st.metric("标签族版本", str(current_meta.get("label_family_version") or "N/A"))
+
+        s1, s2, s3, s4 = st.columns(4)
+        with s1:
+            st.metric("风格影子来源", _safe_metric_text(current_meta.get("style_fit_source_mode")))
+        with s2:
+            st.metric("风格影子状态", _safe_metric_text(current_meta.get("style_fit_shadow_status")))
+        with s3:
+            st.metric("风格影子版本", _safe_metric_text(current_meta.get("style_fit_shadow_version_id")))
+        with s4:
+            st.metric("风格影子标签版", _safe_metric_text(current_meta.get("style_fit_shadow_label_version")))
+            refreshed_at = _safe_metric_text(current_meta.get("style_fit_shadow_refreshed_at"), default="")
+            if refreshed_at:
+                st.caption(f"refreshed_at: `{refreshed_at}`")
+
+        st.caption(
+            "人话：这里的“风格影子”只是解释层证据，用来帮助看当前股票池和 trader 风格是否匹配；"
+            "它不是正式买卖排序分数。"
+        )
+        style_fit_artifact_path = _safe_metric_text(current_meta.get("style_fit_shadow_artifact_path"), default="")
+        if style_fit_artifact_path:
+            st.caption(f"style_fit_shadow_report: `{style_fit_artifact_path}`")
 
         stock_by_trader = selection_last.get("stock_selection_by_trader")
         if isinstance(stock_by_trader, dict):

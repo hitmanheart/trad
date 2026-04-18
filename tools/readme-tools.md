@@ -230,6 +230,8 @@
     - 用途：统一评价/解释/长期记忆入口地图
   - `tools/diagnostics/build_profit_path_diagnostics.py`
     - 用途：生成“赚钱链条诊断”只读快照，回答 team 是否真增益、哪一层在吃利润、seat 是否挤占 trader 机会
+  - `tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`
+    - 用途：生成 `fix-jiaqiang-1` 阶段 1 根因前置复核报告；只读汇总 `stock_selection_quality / rl_training_homogeneity / offline_eval / promotion_evidence / profit_path_diagnostics / posterior / seat_budget`，不重训、不 adopt、不改正式 latest 以外的策略行为
     - 推荐容器：`app`
     - 结果：`runtime_data/profit_path_diagnostics_last.json`、`runtime_data/profit_path_diagnostics_history/`
     - 关键边界：

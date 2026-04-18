@@ -349,7 +349,21 @@ def _extract_default_diag_from_plan(plan: dict[str, Any] | None) -> dict[str, An
     return out
 
 
-def _build_style_authenticity(plan_diag_by_trader: dict[str, Any], trader_plan_payloads: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def _load_style_fit_shadow_report(input_root: Path) -> dict[str, Any] | None:
+    return _try_read_json(input_root / "tmp" / "style_fit_shadow_report_last.json")
+
+
+def _build_style_authenticity(
+    plan_diag_by_trader: dict[str, Any],
+    trader_plan_payloads: dict[str, dict[str, Any]],
+    style_fit_shadow_report: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    style_fit_root = style_fit_shadow_report if isinstance(style_fit_shadow_report, dict) else {}
+    style_fit_per_trader = (
+        style_fit_root.get("per_trader")
+        if isinstance(style_fit_root.get("per_trader"), dict)
+        else {}
+    )
     rows: list[dict[str, Any]] = []
     symbols_by_trader: dict[str, set[str]] = {}
     active_traders: list[str] = []
@@ -384,6 +398,7 @@ def _build_style_authenticity(plan_diag_by_trader: dict[str, Any], trader_plan_p
         symbols_by_trader[trader] = symbols
         active_traders.append(trader)
         total_actions = int(action_counts.get("buy") or 0) + int(action_counts.get("hold") or 0) + int(action_counts.get("sell") or 0)
+        style_fit_row = style_fit_per_trader.get(trader) if isinstance(style_fit_per_trader.get(trader), dict) else {}
         rows.append(
             {
                 "trader_type": trader,
@@ -402,6 +417,11 @@ def _build_style_authenticity(plan_diag_by_trader: dict[str, Any], trader_plan_p
                 "total_action_count": total_actions,
                 "dominant_mode": str(dominant_mode),
                 "seat_action_mode_counts": dict(mode_counts),
+                "style_fit_status": str(style_fit_row.get("status") or ""),
+                "style_fit_score_0_1": _f(style_fit_row.get("style_fit_score_0_1")),
+                "style_fit_bucket": str(style_fit_row.get("style_fit_bucket") or ""),
+                "feature_scope_by_trader_ref": str(style_fit_row.get("feature_scope_by_trader_ref") or ""),
+                "role_contract_version": str(style_fit_row.get("role_contract_version") or ""),
             }
         )
     overlap_rows: list[dict[str, Any]] = []
@@ -429,6 +449,8 @@ def _build_style_authenticity(plan_diag_by_trader: dict[str, Any], trader_plan_p
                 }
             )
     is_collapsed = collapse_pairs >= 2
+    fit_trader_count = sum(1 for row in rows if str(row.get("style_fit_bucket") or "") == "fit")
+    mismatch_trader_count = sum(1 for row in rows if str(row.get("style_fit_bucket") or "") == "mismatch")
     return {
         "status": "ready" if rows else "missing",
         "headline": (
@@ -442,6 +464,8 @@ def _build_style_authenticity(plan_diag_by_trader: dict[str, Any], trader_plan_p
         "aggregate": {
             "avg_overlap_ratio": _mean([float(x) for x in overlap_values]) if overlap_values else (0.0 if rows else None),
             "collapse_pair_count": int(collapse_pairs),
+            "style_fit_fit_trader_count": int(fit_trader_count),
+            "style_fit_mismatch_trader_count": int(mismatch_trader_count),
         },
         "rows": rows,
     }
@@ -651,6 +675,210 @@ def _build_behavior_quality_watch(promotion_payload: dict[str, Any] | None) -> d
     }
 
 
+def _build_loss_layer_summary(
+    *,
+    team_value_add: dict[str, Any],
+    buy_path_dilution: dict[str, Any],
+    seat_capacity_pressure: dict[str, Any],
+    behavior_quality_watch: dict[str, Any],
+) -> dict[str, Any]:
+    team_aggregate = team_value_add.get("aggregate") if isinstance(team_value_add.get("aggregate"), dict) else {}
+    dilution_aggregate = (
+        buy_path_dilution.get("aggregate") if isinstance(buy_path_dilution.get("aggregate"), dict) else {}
+    )
+    seat_aggregate = (
+        seat_capacity_pressure.get("aggregate")
+        if isinstance(seat_capacity_pressure.get("aggregate"), dict)
+        else {}
+    )
+    team_budget = (
+        seat_capacity_pressure.get("team_budget_summary")
+        if isinstance(seat_capacity_pressure.get("team_budget_summary"), dict)
+        else {}
+    )
+    blockers = (
+        behavior_quality_watch.get("blockers")
+        if isinstance(behavior_quality_watch.get("blockers"), list)
+        else []
+    )
+    blocker_list = [str(item) for item in blockers if str(item).strip()]
+
+    upstream_delta = _f(team_aggregate.get("team_minus_equal_weight_total_return"))
+    if upstream_delta is None:
+        upstream_selection_loss = {
+            "status": "missing_total_return_evidence",
+            "loss_signal": "metric_missing",
+            "metric_key": "team_minus_equal_weight_total_return",
+            "metric_value": None,
+            "headline": "当前还缺 team 相对等权的 total_return 差值，暂时不能只靠这份读板断言上游票池是否拖后腿。",
+            "evidence": [
+                "results.team_value_add.aggregate.team_minus_equal_weight_total_return",
+                "results.behavior_quality_watch.blockers",
+            ],
+            "blockers": blocker_list,
+        }
+    else:
+        upstream_selection_loss = {
+            "status": "ready",
+            "loss_signal": "selection_weaker_than_equal_weight"
+            if upstream_delta < 0
+            else "selection_not_weaker_than_equal_weight",
+            "metric_key": "team_minus_equal_weight_total_return",
+            "metric_value": upstream_delta,
+            "headline": (
+                f"team 相对等权 total_return 差值={upstream_delta:+.6f}；"
+                + ("说明当前票池整体仍在吃利润。" if upstream_delta < 0 else "至少这份窗口里没有显示票池整体弱于等权。")
+            ),
+            "evidence": [
+                "results.team_value_add.aggregate.team_minus_equal_weight_total_return",
+                "results.team_value_add.equal_weight",
+            ],
+            "blockers": blocker_list,
+        }
+
+    sizing_gap = _f(dilution_aggregate.get("sizing_gap_abs_sum"))
+    upstream_gap = _f(dilution_aggregate.get("team_or_upstream_gap_abs_sum"))
+    execution_missing_count = int(dilution_aggregate.get("execution_missing_count") or 0)
+    if sizing_gap is None and upstream_gap is None and execution_missing_count <= 0:
+        posterior_sizing_loss = {
+            "status": "missing_dilution_evidence",
+            "loss_signal": "metric_missing",
+            "metric_key": "sizing_gap_abs_sum",
+            "metric_value": None,
+            "headline": "当前缺少意图→仓位推进链读板，暂时不能判断 posterior / sizing 是否正在稀释 trader 意图。",
+            "evidence": [
+                "results.buy_path_dilution.aggregate.sizing_gap_abs_sum",
+                "results.buy_path_dilution.aggregate.team_or_upstream_gap_abs_sum",
+            ],
+            "execution_missing_count": execution_missing_count,
+        }
+    else:
+        posterior_sizing_loss = {
+            "status": "ready" if execution_missing_count <= 0 else "needs_execution_followup",
+            "loss_signal": "sizing_dilution_detected"
+            if float(sizing_gap or 0.0) > 0.0
+            else "no_material_sizing_dilution_detected",
+            "metric_key": "sizing_gap_abs_sum",
+            "metric_value": sizing_gap,
+            "headline": (
+                f"已看到 posterior / sizing 绝对稀释和={float(sizing_gap or 0.0):.6f}，"
+                f"上游/团队目标改写绝对和={float(upstream_gap or 0.0):.6f}。"
+                + (" 但当前仍缺部分执行事实，后续解释要保守。" if execution_missing_count > 0 else "")
+            ),
+            "evidence": [
+                "results.buy_path_dilution.aggregate.sizing_gap_abs_sum",
+                "results.buy_path_dilution.aggregate.team_or_upstream_gap_abs_sum",
+                "results.buy_path_dilution.aggregate.execution_missing_count",
+            ],
+            "execution_missing_count": execution_missing_count,
+        }
+
+    team_gate_metric_key = "team_minus_off_total_return"
+    team_gate_delta = _f(team_aggregate.get(team_gate_metric_key))
+    if team_gate_delta is None:
+        team_gate_metric_key = "team_minus_best_single_total_return"
+        team_gate_delta = _f(team_aggregate.get(team_gate_metric_key))
+    if team_gate_delta is None:
+        team_gate_loss = {
+            "status": "missing_total_return_evidence",
+            "loss_signal": "metric_missing",
+            "metric_key": team_gate_metric_key,
+            "metric_value": None,
+            "headline": str(team_value_add.get("headline") or "当前缺少 Team Gate 增减益核心差值，暂时不能判断团队调权是否在吃利润。"),
+            "evidence": [
+                "results.team_value_add.aggregate.team_minus_best_single_total_return",
+                "results.team_value_add.aggregate.team_minus_off_total_return",
+            ],
+        }
+    else:
+        team_gate_loss = {
+            "status": "ready",
+            "loss_signal": "team_gate_weaker_than_baseline"
+            if team_gate_delta < 0
+            else "team_gate_not_weaker_than_baseline",
+            "metric_key": team_gate_metric_key,
+            "metric_value": team_gate_delta,
+            "headline": (
+                f"Team Gate / 团队调权差值={team_gate_delta:+.6f}；"
+                + ("当前窗口里更像在吃利润。" if team_gate_delta < 0 else "当前窗口里没有显示团队调权更差。")
+            ),
+            "evidence": [
+                f"results.team_value_add.aggregate.{team_gate_metric_key}",
+                "results.team_value_add.headline",
+            ],
+        }
+
+    frozen_seat_count = int(team_budget.get("frozen_seat_count") or 0)
+    dropped_ranked_symbol_count = int(seat_aggregate.get("total_dropped_ranked_symbol_count") or 0)
+    top_constraints = (
+        team_budget.get("top_constraints") if isinstance(team_budget.get("top_constraints"), list) else []
+    )
+    primary_constraint_reason = (
+        str(top_constraints[0].get("reason") or "").strip()
+        if top_constraints and isinstance(top_constraints[0], dict)
+        else ""
+    )
+    if not team_budget and not seat_aggregate:
+        execution_constraint_loss = {
+            "status": "missing_constraint_evidence",
+            "loss_signal": "metric_missing",
+            "metric_key": "total_dropped_ranked_symbol_count",
+            "metric_value": None,
+            "headline": "当前缺少 seat / 执行约束快照，暂时不能判断是不是执行层把机会挡掉了。",
+            "evidence": [
+                "results.seat_capacity_pressure.team_budget_summary",
+                "results.seat_capacity_pressure.aggregate.total_dropped_ranked_symbol_count",
+            ],
+        }
+    else:
+        execution_constraint_loss = {
+            "status": "ready",
+            "loss_signal": "constraints_active"
+            if dropped_ranked_symbol_count > 0 or frozen_seat_count > 0
+            else "no_material_constraint_detected",
+            "metric_key": "total_dropped_ranked_symbol_count",
+            "metric_value": dropped_ranked_symbol_count,
+            "headline": (
+                f"seat / 执行约束当前冻结席位={frozen_seat_count}，被挤掉的 ranked symbol={dropped_ranked_symbol_count}"
+                + (f"，首要约束={primary_constraint_reason}。" if primary_constraint_reason else "。")
+            ),
+            "evidence": [
+                "results.seat_capacity_pressure.team_budget_summary",
+                "results.seat_capacity_pressure.aggregate.total_dropped_ranked_symbol_count",
+            ],
+            "focus_traders_under_pressure": [
+                str(item)
+                for item in (seat_aggregate.get("focus_traders_under_pressure") or [])
+                if str(item).strip()
+            ],
+        }
+
+    aggregate = {
+        "upstream_selection_loss": upstream_selection_loss,
+        "posterior_sizing_loss": posterior_sizing_loss,
+        "team_gate_loss": team_gate_loss,
+        "execution_constraint_loss": execution_constraint_loss,
+    }
+    dominant_loss_layers = [
+        layer_name
+        for layer_name, node in aggregate.items()
+        if isinstance(node, dict)
+        and str(node.get("loss_signal") or "")
+        in {
+            "selection_weaker_than_equal_weight",
+            "sizing_dilution_detected",
+            "team_gate_weaker_than_baseline",
+            "constraints_active",
+        }
+    ]
+    return {
+        "status": "ready" if aggregate else "missing",
+        "headline": "已把上游票池、posterior/sizing、Team Gate、seat/执行约束四层损耗压成同一张只读总结。",
+        "aggregate": aggregate,
+        "dominant_loss_layers": dominant_loss_layers,
+    }
+
+
 def _load_scene_inputs(
     *,
     scene_type: str,
@@ -801,13 +1029,18 @@ def generate_profit_path_diagnostics(
         window_end=window_end,
         default_plan=plan,
     )
+    style_fit_shadow_report = _load_style_fit_shadow_report(input_root)
 
     team_value_add = (
         _build_team_value_add_for_team_gate(scene_payload)
         if scene_type == "team_gate_long_window_compare"
         else _build_team_value_add_for_offline_eval(offline_eval)
     )
-    style_authenticity = _build_style_authenticity(plan_diag_by_trader, trader_plan_payloads)
+    style_authenticity = _build_style_authenticity(
+        plan_diag_by_trader,
+        trader_plan_payloads,
+        style_fit_shadow_report=style_fit_shadow_report,
+    )
     seat_capacity_pressure = _build_seat_capacity_pressure(
         seat_snapshot_by_trader=seat_snapshot_by_trader,
         default_diagnostics=default_diag,
@@ -815,6 +1048,12 @@ def generate_profit_path_diagnostics(
     )
     buy_path_dilution = _build_buy_path_dilution(plan)
     behavior_quality_watch = _build_behavior_quality_watch(promotion)
+    loss_layer_summary = _build_loss_layer_summary(
+        team_value_add=team_value_add,
+        buy_path_dilution=buy_path_dilution,
+        seat_capacity_pressure=seat_capacity_pressure,
+        behavior_quality_watch=behavior_quality_watch,
+    )
 
     as_of_date = str((promotion or {}).get("as_of_date") or (offline_eval or {}).get("as_of_date") or window_end or "")
     status = "ok" if not missing_inputs else "partial_missing_inputs"
@@ -833,13 +1072,16 @@ def generate_profit_path_diagnostics(
             "style_status": str(style_authenticity.get("status") or ""),
             "dilution_status": str(buy_path_dilution.get("status") or ""),
             "seat_capacity_status": str(seat_capacity_pressure.get("status") or ""),
+            "loss_layer_status": str(loss_layer_summary.get("status") or ""),
         },
+        "aggregate": dict(loss_layer_summary.get("aggregate") or {}),
         "results": {
             "team_value_add": team_value_add,
             "trader_style_authenticity": style_authenticity,
             "buy_path_dilution": buy_path_dilution,
             "seat_capacity_pressure": seat_capacity_pressure,
             "behavior_quality_watch": behavior_quality_watch,
+            "loss_layer_summary": loss_layer_summary,
         },
         "diagnostics": {
             "missing_inputs": missing_inputs,
@@ -847,6 +1089,9 @@ def generate_profit_path_diagnostics(
         "source_refs": {
             "scene_ref": str(scene.get("scene_ref") or ""),
             "promotion_evidence": (input_root / "promotion_evidence_last.json").as_posix() if promotion else None,
+            "style_fit_shadow_report": (input_root / "tmp" / "style_fit_shadow_report_last.json").as_posix()
+            if isinstance(style_fit_shadow_report, dict)
+            else None,
             "trading_plan_default": (plan_root / window_end / "trading_plan_default.json").as_posix()
             if plan and window_end and isinstance(plan_root, Path)
             else None,

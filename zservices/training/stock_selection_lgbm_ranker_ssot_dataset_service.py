@@ -877,6 +877,73 @@ def _finalize_future_return_diag_stats(stats: dict[str, Any]) -> dict[str, Any]:
     return stats
 
 
+def _coerce_feature_value_as_float(value: Any) -> float:
+    if value is None:
+        return float("nan")
+    try:
+        out = float(value)
+    except Exception:
+        return float("nan")
+    return float(out) if math.isfinite(out) else float("nan")
+
+
+def _build_feature_matrix_from_rows(group_rows: list[dict[str, Any]], feature_cols: tuple[str, ...] | list[str]) -> np.ndarray:
+    cols = [str(col) for col in list(feature_cols or [])]
+    if not cols:
+        return np.empty((len(group_rows), 0), dtype=float)
+    matrix = [
+        [_coerce_feature_value_as_float((row if isinstance(row, dict) else {}).get(col)) for col in cols]
+        for row in list(group_rows or [])
+    ]
+    return np.asarray(matrix, dtype=float)
+
+
+def _add_build_profile_elapsed(profile: dict[str, dict[str, float]], phase: str, elapsed_seconds: float) -> None:
+    if not phase:
+        return
+    node = profile.setdefault(str(phase), {"seconds": 0.0, "calls": 0.0})
+    node["seconds"] = float(node.get("seconds") or 0.0) + float(max(0.0, elapsed_seconds))
+    node["calls"] = float(node.get("calls") or 0.0) + 1.0
+
+
+def _finalize_build_profile(profile: dict[str, dict[str, float]], *, total_seconds: float) -> dict[str, Any]:
+    phase_rows: list[dict[str, Any]] = []
+    for phase, node in profile.items():
+        if not isinstance(node, dict):
+            continue
+        seconds = float(node.get("seconds") or 0.0)
+        calls = int(node.get("calls") or 0)
+        phase_rows.append(
+            {
+                "phase": str(phase),
+                "seconds": seconds,
+                "calls": calls,
+                "avg_seconds": (float(seconds / calls) if calls > 0 else None),
+            }
+        )
+    phase_rows.sort(key=lambda item: float(item.get("seconds") or 0.0), reverse=True)
+    return {
+        "total_seconds": float(max(0.0, total_seconds)),
+        "top_hotspots": phase_rows[:8],
+        "phase_rows": phase_rows,
+    }
+
+
+def _frame_row_map_by_date(frame: pd.DataFrame) -> dict[str, dict[str, Any]]:
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        normalized_index = pd.to_datetime(frame.index, errors="coerce").normalize()
+        for idx_value, (_, row) in zip(normalized_index, frame.iterrows(), strict=False):
+            if pd.isna(idx_value):
+                continue
+            out[pd.Timestamp(idx_value).strftime("%Y-%m-%d")] = dict(row.to_dict())
+    except Exception:
+        return {}
+    return out
+
+
 def build_ssot_ranker_datasets_shared_scan(
     *,
     requests: list[SharedTraderDatasetRequest],
@@ -1016,6 +1083,7 @@ def build_ssot_ranker_datasets_shared_scan(
     states: dict[str, _SymbolState] = {}
     groups_emitted_total = 0
     build_started_at = time.time()
+    build_profile: dict[str, dict[str, float]] = {}
     total_snapshot_days = int(len(paths))
     progress_every = max(1, int(progress_interval_days))
 
@@ -1054,7 +1122,9 @@ def build_ssot_ranker_datasets_shared_scan(
     stock_behavior_provider = None
     fina_provider = None
     market_env_frame = pd.DataFrame()
+    market_env_row_by_date: dict[str, dict[str, Any]] = {}
     sector_summary_frame = pd.DataFrame()
+    sector_summary_row_by_date: dict[str, dict[str, Any]] = {}
     if want_v4:
         try:
             from share.utils.fina_indicator_pit import FinaIndicatorPitProvider
@@ -1080,8 +1150,10 @@ def build_ssot_ranker_datasets_shared_scan(
                     end_date=end_ref,
                     member_date=end_ref,
                 )
+                sector_summary_row_by_date = _frame_row_map_by_date(sector_summary_frame)
             except Exception:
                 sector_summary_frame = pd.DataFrame()
+                sector_summary_row_by_date = {}
 
             market_ctx = resolve_active_market_env_model_context()
             if str(market_ctx.get("status") or "") == "ready":
@@ -1092,16 +1164,20 @@ def build_ssot_ranker_datasets_shared_scan(
                     required_start_date=str(_yyyymmdd_to_iso(start_ref)),
                     required_end_date=str(_yyyymmdd_to_iso(end_ref)),
                 )
+                market_env_row_by_date = _frame_row_map_by_date(market_env_frame)
             stock_behavior_provider = StockBehaviorProvider()
         except Exception:
             sector_provider = None
             stock_behavior_provider = None
             market_env_frame = pd.DataFrame()
+            market_env_row_by_date = {}
             sector_summary_frame = pd.DataFrame()
+            sector_summary_row_by_date = {}
 
     for day_idx, p in enumerate(paths):
         as_of_date = _yyyymmdd_to_iso(p.name[:8])
         as_of_yyyymmdd = p.name[:8]
+        stage_started_at = time.perf_counter()
         try:
             df_day = pd.read_csv(
                 p,
@@ -1109,11 +1185,13 @@ def build_ssot_ranker_datasets_shared_scan(
             )
         except Exception:
             continue
+        _add_build_profile_elapsed(build_profile, "daily_snapshot_read", time.perf_counter() - stage_started_at)
         if df_day is None or df_day.empty or "symbol" not in df_day.columns:
             continue
 
         fund_map: dict[str, dict[str, Any]] = {}
         if want_v3:
+            stage_started_at = time.perf_counter()
             try:
                 fp = fundamental_dir / f"{as_of_yyyymmdd}_fundamental.csv"
                 if fp.exists():
@@ -1136,9 +1214,11 @@ def build_ssot_ranker_datasets_shared_scan(
                         fund_map = df_f.set_index("ts_code", drop=True).to_dict(orient="index")
             except Exception:
                 fund_map = {}
+            _add_build_profile_elapsed(build_profile, "fundamental_snapshot_load", time.perf_counter() - stage_started_at)
 
         margin_map: dict[str, dict[str, Any]] = {}
         if want_v3:
+            stage_started_at = time.perf_counter()
             try:
                 mp = margin_dir / f"{as_of_yyyymmdd}_margin.csv"
                 if mp.exists():
@@ -1149,9 +1229,11 @@ def build_ssot_ranker_datasets_shared_scan(
                         margin_map = df_m.set_index("symbol", drop=True).to_dict(orient="index")
             except Exception:
                 margin_map = {}
+            _add_build_profile_elapsed(build_profile, "margin_snapshot_load", time.perf_counter() - stage_started_at)
 
         fina_map: dict[str, dict[str, Any]] = {}
         if want_v4:
+            stage_started_at = time.perf_counter()
             try:
                 if fina_provider is not None:
                     pit_df = fina_provider.build_snapshot_frame(as_of_date=str(as_of_date))
@@ -1165,10 +1247,13 @@ def build_ssot_ranker_datasets_shared_scan(
                     fina_map = pit_df.set_index("symbol", drop=True).to_dict(orient="index")
             except Exception:
                 fina_map = {}
+            _add_build_profile_elapsed(build_profile, "fina_snapshot_load", time.perf_counter() - stage_started_at)
 
         stock_behavior_map: dict[str, dict[str, Any]] = {}
-        sector_summary_row: dict[str, Any] | None = None
+        sector_summary_row: dict[str, Any] | None = sector_summary_row_by_date.get(str(as_of_date))
+        sector_feature_map: dict[str, Any] = {}
         if want_v5 or want_v6:
+            stage_started_at = time.perf_counter()
             try:
                 if sector_provider is not None:
                     sector_provider.warmup_day(as_of_yyyymmdd)
@@ -1178,13 +1263,10 @@ def build_ssot_ranker_datasets_shared_scan(
                     stock_behavior_frame = pd.DataFrame()
                 if isinstance(stock_behavior_frame, pd.DataFrame) and not stock_behavior_frame.empty and "symbol" in stock_behavior_frame.columns:
                     stock_behavior_map = stock_behavior_frame.set_index("symbol", drop=True).to_dict(orient="index")
-                if isinstance(sector_summary_frame, pd.DataFrame) and not sector_summary_frame.empty:
-                    exact_summary = sector_summary_frame.loc[sector_summary_frame.index == pd.Timestamp(as_of_date).normalize()]
-                    if not exact_summary.empty:
-                        sector_summary_row = exact_summary.tail(1).iloc[0].to_dict()
             except Exception:
                 stock_behavior_map = {}
                 sector_summary_row = None
+            _add_build_profile_elapsed(build_profile, "stock_behavior_and_sector_warmup", time.perf_counter() - stage_started_at)
 
         snap = df_day.copy()
         snap["symbol"] = snap["symbol"].astype(str)
@@ -1195,8 +1277,19 @@ def build_ssot_ranker_datasets_shared_scan(
             universe = universe[: int(max_symbols_per_day)]
             market_snapshot = market_snapshot.loc[universe]
 
+        if (want_v5 or want_v6) and sector_provider is not None and universe:
+            stage_started_at = time.perf_counter()
+            try:
+                batch_getter = getattr(sector_provider, "get_stock_sector_features_map", None)
+                if callable(batch_getter):
+                    sector_feature_map = batch_getter(con_codes=list(universe), trade_date=as_of_yyyymmdd) or {}
+            except Exception:
+                sector_feature_map = {}
+            _add_build_profile_elapsed(build_profile, "sector_feature_batch_lookup", time.perf_counter() - stage_started_at)
+
         suspended = load_suspend_snapshot(as_of_yyyymmdd)
         stk_limit = load_stk_limit_snapshot(as_of_yyyymmdd)
+        stage_started_at = time.perf_counter()
         kept, _diag = filter_universe_tradable_as_of_snapshot(
             as_of_date=str(as_of_date),
             universe=list(universe),
@@ -1206,7 +1299,9 @@ def build_ssot_ranker_datasets_shared_scan(
             side="buy",
             price_field="open",
         )
+        _add_build_profile_elapsed(build_profile, "tradability_filter", time.perf_counter() - stage_started_at)
         kept_set = set(str(x) for x in kept if str(x).strip())
+        market_env_row: dict[str, Any] | None = market_env_row_by_date.get(str(as_of_date))
 
         group_rows_by_trader = {tt: [] for tt in req_by_trader}
         group_y_float_by_trader = {tt: [] for tt in req_by_trader}
@@ -1220,6 +1315,7 @@ def build_ssot_ranker_datasets_shared_scan(
             for tt in req_by_trader
         }
 
+        stage_started_at = time.perf_counter()
         for row in df_day.itertuples(index=False):
             try:
                 sym = str(getattr(row, "symbol"))
@@ -1376,7 +1472,8 @@ def build_ssot_ranker_datasets_shared_scan(
                 margin_row = margin_map.get(sym)
                 fina_row = fina_map.get(sym)
                 sector_row: dict[str, Any] | None = None
-                if sector_provider is not None:
+                sector_feature = sector_feature_map.get(sym) if isinstance(sector_feature_map, dict) else None
+                if sector_feature is None and sector_provider is not None:
                     try:
                         sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
                         sector_row = {
@@ -1393,14 +1490,19 @@ def build_ssot_ranker_datasets_shared_scan(
                             sector_row.update(sector_summary_row)
                     except Exception:
                         sector_row = None
-                market_env_row: dict[str, Any] | None = None
-                if isinstance(market_env_frame, pd.DataFrame) and not market_env_frame.empty:
-                    try:
-                        exact = market_env_frame.loc[market_env_frame.index == pd.Timestamp(as_of_date).normalize()]
-                        if not exact.empty:
-                            market_env_row = exact.tail(1).iloc[0].to_dict()
-                    except Exception:
-                        market_env_row = None
+                elif sector_feature is not None:
+                    sector_row = {
+                        "sector_pct_change": getattr(sector_feature, "sector_pct_change", None),
+                        "sector_turnover_rate": getattr(sector_feature, "sector_turnover_rate", None),
+                        "sector_count": getattr(sector_feature, "sector_count", 0),
+                        "industry_net_amount": getattr(sector_feature, "industry_net_amount", None),
+                        "industry_flow_balance_ratio": getattr(sector_feature, "industry_flow_balance_ratio", None),
+                        "industry_net_amount_per_company": getattr(sector_feature, "industry_net_amount_per_company", None),
+                        "concept_net_amount": getattr(sector_feature, "concept_net_amount", None),
+                        "concept_flow_balance_ratio": getattr(sector_feature, "concept_flow_balance_ratio", None),
+                    }
+                    if isinstance(sector_summary_row, dict) and sector_summary_row:
+                        sector_row.update(sector_summary_row)
                 feats_today = _calc_features_from_state_v6(
                     st=st,
                     fund_row=fund_row,
@@ -1418,7 +1520,8 @@ def build_ssot_ranker_datasets_shared_scan(
                 margin_row = margin_map.get(sym)
                 fina_row = fina_map.get(sym)
                 sector_row: dict[str, Any] | None = None
-                if sector_provider is not None:
+                sector_feature = sector_feature_map.get(sym) if isinstance(sector_feature_map, dict) else None
+                if sector_feature is None and sector_provider is not None:
                     try:
                         sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
                         sector_row = {
@@ -1438,14 +1541,22 @@ def build_ssot_ranker_datasets_shared_scan(
                             sector_row.update(sector_summary_row)
                     except Exception:
                         sector_row = None
-                market_env_row: dict[str, Any] | None = None
-                if isinstance(market_env_frame, pd.DataFrame) and not market_env_frame.empty:
-                    try:
-                        exact = market_env_frame.loc[market_env_frame.index == pd.Timestamp(as_of_date).normalize()]
-                        if not exact.empty:
-                            market_env_row = exact.tail(1).iloc[0].to_dict()
-                    except Exception:
-                        market_env_row = None
+                elif sector_feature is not None:
+                    sector_row = {
+                        "sector_pct_change": getattr(sector_feature, "sector_pct_change", None),
+                        "sector_turnover_rate": getattr(sector_feature, "sector_turnover_rate", None),
+                        "sector_count": getattr(sector_feature, "sector_count", 0),
+                        "industry_net_amount": getattr(sector_feature, "industry_net_amount", None),
+                        "industry_net_amount_rate": getattr(sector_feature, "industry_net_amount_rate", None),
+                        "industry_flow_balance_ratio": getattr(sector_feature, "industry_flow_balance_ratio", None),
+                        "industry_net_amount_per_company": getattr(sector_feature, "industry_net_amount_per_company", None),
+                        "concept_net_amount": getattr(sector_feature, "concept_net_amount", None),
+                        "concept_net_amount_rate": getattr(sector_feature, "concept_net_amount_rate", None),
+                        "concept_flow_balance_ratio": getattr(sector_feature, "concept_flow_balance_ratio", None),
+                        "concept_net_amount_per_company": getattr(sector_feature, "concept_net_amount_per_company", None),
+                    }
+                    if isinstance(sector_summary_row, dict) and sector_summary_row:
+                        sector_row.update(sector_summary_row)
                 feats_today = _calc_features_from_state_v5(
                     st=st,
                     fund_row=fund_row,
@@ -1489,9 +1600,11 @@ def build_ssot_ranker_datasets_shared_scan(
                     feats=feats_today,
                 )
             )
+        _add_build_profile_elapsed(build_profile, "per_symbol_feature_build", time.perf_counter() - stage_started_at)
 
         _maybe_report_progress(day_index=day_idx, snapshot_date=as_of_date)
 
+        stage_started_at = time.perf_counter()
         for tt, req in req_by_trader.items():
             lookahead = lookahead_by_trader[tt]
             emit_date = calendar_iso[day_idx - lookahead] if day_idx >= lookahead else None
@@ -1528,11 +1641,7 @@ def build_ssot_ranker_datasets_shared_scan(
             if len(y_int) != len(group_rows):
                 stats["dropped_groups"]["too_small"] = int(stats["dropped_groups"]["too_small"]) + 1
                 continue
-            X = pd.DataFrame(group_rows)
-            for c in req.cfg.feature_cols:
-                if c not in X.columns:
-                    X[c] = np.nan
-            X2 = X[list(req.cfg.feature_cols)].to_numpy(dtype=float)
+            X2 = _build_feature_matrix_from_rows(group_rows, req.cfg.feature_cols)
             y2 = np.asarray([int(x) for x in y_int], dtype=int)
             parts_by_trader[tt]["parts_X"][split].append(X2)
             parts_by_trader[tt]["parts_y"][split].append(y2)
@@ -1560,9 +1669,16 @@ def build_ssot_ranker_datasets_shared_scan(
             )
             stats["splits"][split] = int(stats["splits"][split]) + 1
             groups_emitted_total += 1
+        _add_build_profile_elapsed(build_profile, "group_finalize_numpy", time.perf_counter() - stage_started_at)
 
+    shared_build_profile = _finalize_build_profile(build_profile, total_seconds=float(time.time() - build_started_at))
     for tt, stats in list(stats_by_trader.items()):
         if isinstance(stats, dict):
+            stats["shared_dataset_build_profile"] = {
+                "total_seconds": float(shared_build_profile.get("total_seconds") or 0.0),
+                "top_hotspots": [dict(item) for item in list(shared_build_profile.get("top_hotspots") or [])],
+                "phase_rows": [dict(item) for item in list(shared_build_profile.get("phase_rows") or [])],
+            }
             stats_by_trader[tt] = _finalize_future_return_diag_stats(stats)
     return parts_by_trader, stats_by_trader
 

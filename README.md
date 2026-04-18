@@ -19,6 +19,7 @@
   - 模型特征接入纪律：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
   - RL 归因与报告治理方案：`docs/architecture/RL_ATTRIBUTION_AND_REPORT_GOVERNANCE_PLAN.md`
   - 当前交易能力增强与 RL 减负施工图（重要，实施顺序入口）：`fix-jiaqiang-1.md`
+  - `fix-jiaqiang-1` 阶段 1 状态核对表（重要，先看能力是诊断/影子/正式哪一类）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - ICIR / 选股质量入口：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
   - ICIR 当前实施归档：`docs/architecture/STOCK_SELECTION_QUALITY_ICIR_ARCHIVE.md`
   - 板块资金流候选字段研究入口：`tools/build_sector_moneyflow_feature_research.py`（新增/替换板块资金字段，或板块 raw 补历史/修口径后必须跑一次）
@@ -27,6 +28,7 @@
   - SectorEnv 验证入口：`tools/diagnostics/build_sector_env_validation.py`
   - MarketEnv 根因诊断入口：`tools/diagnostics/build_market_env_rootcause_report.py`
   - 赚钱链条诊断入口：`tools/diagnostics/build_profit_path_diagnostics.py`
+  - `fix-jiaqiang-1` 阶段 1 根因复核入口（重要，只读，不重算第二套收益）：`tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`
   - UI 正式页面口径：
     - `RL训练总览`：正式 RL 主看板；只聚合 `incumbent / training_history / high_budget / offline_eval / promotion_evidence / rl_attribution / training_post_eval cloud review`，不在 UI 内重算第二套训练结论
     - `选股信息`：正式选股主链读板页；只展示 `Universe 最近事实 / 最近选股快照 / 当前 StockSelector 正式版本与 effective_config`，不再把这两块塞回 `系统概览`
@@ -116,7 +118,14 @@
     - `LGBM` 当前训练主线锚点：`design_version=stock_selection_lgbm_fix_lgbm_2_v1`、`feature_set_version=stock_selection_features_v6_sector_top3`、`label_family_version=label_v7`
     - `LGBM` 当前默认特征版本纪律：训练侧默认值必须对齐 `stock_selection_features_v6_sector_top3`；推理侧若模型 payload 缺少 `feature_set_version`，只允许“根据唯一版本标记列显式推断”，推断不出就直接阻断，不允许静默回退到 `v2`。人话：以后不能因为模型少写一个字段，就偷偷退回旧特征口径继续选股。
     - `LGBM` 当前正式训练 profile：`training_profile_id=stock_selection_lgbm_profile_18m_td84_msw_soft_v1`（人话：18 个月窗口 + 时间衰减 + 市场状态软加权这套正式训练参数）
+    - `LGBM` 当前共享备料正式纪律：`paired_control shared_dataset_build` 若实际处理交易日数明显少于窗口应有交易日数，或少到不足以支撑 `61` 日特征预热 + 对应 trader 未来观察窗，则必须直接失败并标明原因；禁止把这种半成品 cache 当正式训练输入继续写盘或继续产出“像是本轮结果”的验收摘要。人话：以后如果训练原料没准备完整，要立刻停下来说明白，不能一边吃坏料一边给人看假成绩单。
+    - `LGBM` 当前因子晋级纪律：因子实验按 4 个 trader 分别判断；对全部 trader 有益则纳入共享因子，对 `1~3` 个 trader 有益则纳入对应 trader 个性因子并允许小步写入正式 selector registry；`profitability_gate=fail` 只保留为整体股票池健康提示，不再一票否决已验证的 per-trader 个性因子。独立机器矩阵为 `runtime_data/stock_selector_factor_matrix.json`，可用 `tools/run_stock_selector_quality_repair.py --rebuild-factor-matrix-from-history` 从历史实验回填，固定说明见 `docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`。
+    - `LGBM` 当前正式个性因子状态：`runtime_data/stock_selector_registry__global.json` 已切到 `lgbm_ranker__2026-04-13__selector_quality_repair__moe_train_20260416_210150`；`trend=trend_minus_legacy_noise_keep_core_v1`，其余 `stable / opportunistic / explorer=shared_scope_all_traders`。人话：趋势交易员已经开始吃自己验证有效的题目，不再只是候选。
     - `LGBM` 当前运行时正式 selector 仍以 `runtime_data/stock_selector_registry__global.json` 为准；自 `2026-03-27` 起，周度正式训练成功后应自动把新 manifest 写入 registry，并在 `runtime_data/stock_selector_auto_promotion_last.json` 留下“已生效、待人工知悉”的通知快照。人话：以后不再靠人手工切正式版本，但 UI 仍会提醒你“这周已经换了哪版模型”。
+    - `LGBM` 当前 `style_fit shadow` 追踪纪律：正式 selector manifest / registry metadata 必须继续带 `style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_status`，registry 还要补 `style_fit_shadow_refreshed_at`；过渡期统一写 `style_fit_source_mode=heuristic`。人话：先把风格影子证据和正式选股版本绑死，避免 AI 复盘时看错版本。
+    - `LGBM` 当前 `style_fit shadow` 自动维护纪律：每日正式 `stock_selection` 成功写出完整 4-trader 快照后，会自动刷新 `runtime_data/tmp/style_fit_shadow_report_last.json`；若只是 partial trader 快照则明确跳过。当前周训若仍是 `heuristic` 模式，只记“等待下一次正式选股刷新”，不会拿旧选股快照冒充新影子结论。人话：以后真正更新风格影子读板的时点，是“重新选完今天的票以后”。
+    - `LGBM` 当前 `style_fit shadow` 周训重训纪律：full-scope 正式周训成功后，会复用现有正式 `stock_selection_history` 与统一特征工具重训一版监督式 `style_fit shadow`；若这次重训失败，则保留上一版成功 shadow 版本并显式写 `style_fit_shadow_status=stale_previous_version_kept`，禁止把失败后空白状态推给消费者。人话：风格影子模型可以更新，但不能因为这次没练好就把昨天还能看的证据弄丢。
+    - `held_action_score shadow` 当前只读落盘入口固定为 `runtime_data/tmp/held_action_score_report_last.json`；它只能复用正式交易计划里的 `held_reasoning_snapshot / seat_state_action_summary / signals[*]` 生成“已持仓动作解释评分”，默认 `formal_use_allowed=false`，不得输出下单指令、不得输出最终目标仓位、不得作为 RL 训练 label、不得进入 Team Gate 正式权重。自 `2026-04-18` 起，每次正式 `trader_plan_export` 成功写出计划文件后，会 best-effort 自动刷新一次；若刷新失败，只记 metadata 和日志，不阻断主链。人话：它只是帮 AI 和人看懂“这只已持仓为什么继续拿、减一点、退出或候选加仓”，不是新的卖出主脑；计划一落盘，解释证据也会顺手更新。
     - `LGBM` 自动晋级主门禁口径：优先看最近 `8` 周上下文；跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须给出 UI 告知。人话：重点是让模型跟上当下市场，而不是被很长历史窗口绑死。
     - `LGBM` 正式训练 runner：当前默认用 `scheduler`；推荐命令：`docker compose exec -T scheduler sh -lc "cd /app && python tools/train_stock_selection_lgbm_ranker_ssot_p0.py --as-of-date <YYYY-MM-DD>"`。人话：这条训练主链会先补 `stock_behavior` 派生文件，当前需要一个“既有 `lightgbm`、又能写派生层”的容器。
     - `RL` 当前版本治理口径：`历史兼容=d1_observation_v3`、`基础冻结=d1_observation_v4`、`历史兼容股性版=d1_observation_v5`、`缺陷历史 probe=d1_observation_v6_market4_probe`、`历史实验（冻结）=d1_observation_v7_behavior5_market4`、`上一正式=d1_observation_v8_sector10`、`当前正式=d1_observation_v9_sector13`
@@ -161,6 +170,7 @@
   - 当前 ML/LGBM 输入与版本纪律（重要）：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`、`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
   - 当前 LGBM 第二阶段收口归档（重要）：`docs/architecture/LGBM_FORMAL_MAINLINE_ARCHIVE.md`
   - 当前交易能力增强与 RL 减负施工图（重要，告诉你后面先做什么、谁接 RL 的职责）：`fix-jiaqiang-1.md`
+  - `fix-jiaqiang-1` 阶段 1 状态核对表（重要，避免把只读诊断误当正式能力）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - 当前 RL 角色契约与去同质化设计（重要，4 trader 当前正式定位唯一入口）：`docs/howto/rl_role_contracts_and_style_divergence.md`
     - 当前长期目标结构（必须记住，不代表今天立刻改生产默认）：监督学习更负责找机会 / 风格适配 / 动作评分；Bayes/Kelly 更负责可信度 / 调仓证据 / 仓位缩放；Team Gate 更负责团队调权；RL 逐步收口到 trader 内局部动态决策。
     - 人话：以后不要再默认“所有不好解释的事情都让 RL 去学”，而是先看它到底属于上游选股、中游证据治理、团队调权，还是 RL 自己的局部动作。
@@ -798,6 +808,7 @@
 - 新人接手前建议先看
   - 当前主线方案与证据路径：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - 当前增强主线施工顺序：`fix-jiaqiang-1.md`
+  - 当前增强主线阶段 1 状态边界：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - 最小稳定契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - 当前 RL 角色契约与最小去同质化设计（4 trader 当前正式定位唯一入口）：`docs/howto/rl_role_contracts_and_style_divergence.md`
   - 固定理解顺序（避免把所有问题都怪到 RL）

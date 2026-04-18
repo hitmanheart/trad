@@ -1,0 +1,261 @@
+"""
+文件路径：tests/unit/test_fix_jiaqiang_stage1_rootcause_service.py
+文件名：test_fix_jiaqiang_stage1_rootcause_service.py
+文件职责：
+- 回归保护：fix-jiaqiang-1 阶段 1 根因复核报告必须保持只读；
+- 锁住阶段 2 分流输出、历史落盘与边界引用。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from zservices.preflight.fix_jiaqiang_stage1_rootcause_service import (
+    generate_fix_jiaqiang_stage1_rootcause_report,
+)
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate_pool_is_weak(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    reports_root = tmp_path / "reports" / "trader_plans"
+
+    _write_json(
+        runtime_root / "stock_selection_quality_last.json",
+        {
+            "generated_at": "2026-04-16T13:31:15Z",
+            "window_end": "2025-12-16",
+            "by_trader": {
+                "trend": {"rank_ic_by_horizon": {"20d": {"rank_ic_mean": -0.01}}},
+                "stable": {"rank_ic_by_horizon": {"20d": {"rank_ic_mean": -0.03}}},
+            },
+        },
+    )
+    _write_json(
+        runtime_root / "promotion_evidence_last.json",
+        {
+            "generated_at": "2026-04-11T20:18:26+00:00",
+            "profitability_gate": {
+                "status": "fail",
+                "reason": "candidate_worse_than_equal_weight: horizons=[20, 60]",
+                "by_horizon": {"20": {}, "60": {}},
+            },
+            "recommendation": {"decision": "propose_pause_and_investigate"},
+        },
+    )
+    _write_json(
+        runtime_root / "stock_selection_quality_weekly_rollup_last.json",
+        {
+            "status": "ok",
+            "as_of_date": "2026-04-16",
+            "summary": {
+                "lane_snapshot_counts": {"real_weekly": 2, "replay_weekly": 8},
+                "lane_week_counts": {"real_weekly": 2, "replay_weekly": 3},
+            },
+        },
+    )
+    _write_json(
+        runtime_root / "stock_selection_quality_regime_slice_last.json",
+        {
+            "status": "ok",
+            "as_of_date": "2026-04-16",
+            "summary": {"slice_row_count": 2},
+            "slice_rows": [
+                {
+                    "trader_type": "trend",
+                    "horizon": "20d",
+                    "slice_kind": "market_environment",
+                    "slice_value": "trend_up",
+                    "ic_ir": 0.32,
+                },
+                {
+                    "trader_type": "trend",
+                    "horizon": "20d",
+                    "slice_kind": "market_environment",
+                    "slice_value": "trend_down",
+                    "ic_ir": -0.11,
+                },
+            ],
+        },
+    )
+    _write_json(
+        runtime_root / "tmp" / "rl_training_homogeneity_last.json",
+        {
+            "as_of_date": "2026-04-15",
+            "summary": {
+                "divergence_alert_level": "ok",
+                "research_gate_status": "pass",
+                "research_gate_summary_line": "行为分化达标",
+            },
+        },
+    )
+    _write_json(
+        runtime_root / "trading_plan_offline_eval_last.json",
+        {"window_end": "2026-04-10", "results": {}},
+    )
+    _write_json(
+        runtime_root / "profit_path_diagnostics_last.json",
+        {
+            "generated_at": "2026-04-12T09:11:50+00:00",
+            "summary": {"headline": "team 已有窗口，但缺少 total_return。"},
+            "aggregate": {
+                "execution_constraint_loss": {
+                    "status": "ready",
+                    "loss_signal": "constraints_active",
+                    "metric_key": "total_dropped_ranked_symbol_count",
+                    "metric_value": 12,
+                }
+            },
+            "results": {
+                "loss_layer_summary": {
+                    "status": "ready",
+                    "aggregate": {
+                        "execution_constraint_loss": {
+                            "status": "ready",
+                            "loss_signal": "constraints_active",
+                            "metric_key": "total_dropped_ranked_symbol_count",
+                            "metric_value": 12,
+                        }
+                    },
+                },
+                "seat_capacity_pressure": {
+                    "team_budget_summary": {"reason": "ok"},
+                },
+                "behavior_quality_watch": {
+                    "blockers": ["stale_plan_inputs_detected", "profitability_gate_failed"],
+                },
+            },
+        },
+    )
+    _write_json(
+        runtime_root / "team_seat_budget_last.json",
+        {
+            "reason": "ok",
+            "apply_mode_effective": "preview",
+            "evidence_source_summary": {"risk_hard_limits": {"status": "risk_capped"}},
+        },
+    )
+    _write_json(
+        runtime_root / "position_sizing_posterior_last.json",
+        {"diagnostics": {"reason": "too_few_windows_per_trader", "ready_for_governed_enforce": False}},
+    )
+    _write_json(
+        runtime_root / "position_sizing_mode_policy_last.json",
+        {
+            "decision": {"mode_selected": "kelly_cap_only"},
+            "diagnostics": {"ready_for_governed_enforce": True},
+        },
+    )
+    _write_json(
+        runtime_root / "market_env_trader_weight_policy_last.json",
+        {"status": "ok", "generated_at": "2026-04-11T21:40:03+00:00"},
+    )
+    _write_json(
+        runtime_root / "stock_selector_factor_matrix.json",
+        {
+            "current_production": {
+                "version_id": "selector_v1",
+                "feature_scope_by_trader": {"trend": "trend_scope_v1"},
+            },
+            "pending_review_experiments": [{}, {}],
+        },
+    )
+    _write_json(
+        reports_root / "2026-04-03" / "trading_plan_default.json",
+        {
+            "diagnostics": {
+                "signal_homogeneity": {
+                    "facts_only": True,
+                    "trader_count": 1,
+                    "avg_pairwise_jaccard": None,
+                }
+            }
+        },
+    )
+    _write_json(
+        reports_root / "2026-04-02" / "trading_plan_default.json",
+        {
+            "diagnostics": {
+                "signal_homogeneity": {
+                    "facts_only": True,
+                    "trader_count": 4,
+                    "avg_pairwise_jaccard": 0.26,
+                    "consensus_count_stats": {"avg": 1.8},
+                    "symbol_count_by_trader": {"stable": 4, "trend": 5, "opportunistic": 3, "explorer": 2},
+                }
+            }
+        },
+    )
+    _write_json(
+        reports_root / "2026-04-01" / "trading_plan_default.json",
+        {
+            "diagnostics": {
+                "signal_homogeneity": {
+                    "facts_only": True,
+                    "trader_count": 4,
+                    "avg_pairwise_jaccard": 0.31,
+                    "consensus_count_stats": {"avg": 2.1},
+                    "symbol_count_by_trader": {"stable": 4, "trend": 4, "opportunistic": 3, "explorer": 3},
+                }
+            }
+        },
+    )
+    _write_json(
+        reports_root / "2026-03-31" / "trading_plan_default.json",
+        {
+            "diagnostics": {
+                "signal_homogeneity": {
+                    "facts_only": True,
+                    "trader_count": 4,
+                    "avg_pairwise_jaccard": 0.28,
+                    "consensus_count_stats": {"avg": 1.9},
+                    "symbol_count_by_trader": {"stable": 3, "trend": 5, "opportunistic": 3, "explorer": 2},
+                }
+            }
+        },
+    )
+
+    report = generate_fix_jiaqiang_stage1_rootcause_report(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        reports_root=reports_root,
+        write=True,
+        history_keep=3,
+    )
+
+    assert report["facts_only"] is True
+    assert report["read_only"] is True
+    assert report["stage2_split"]["decision"] == "prefer_3B_supervised"
+    assert report["quality_section"]["profitability_gate_status"] == "fail"
+    assert report["quality_section"]["weekly_rollup_status"] == "ok"
+    assert report["quality_section"]["weekly_rollup_lane_snapshot_counts"]["replay_weekly"] == 8
+    assert report["quality_section"]["regime_slice_status"] == "ok"
+    assert report["quality_section"]["regime_slice_best_by_trader"]["trend"]["best_slice_value"] == "trend_up"
+    assert report["downstream_section"]["loss_layer_summary"]["status"] == "ready"
+    assert report["boundary_section"]["profitability_gate_boundary"]["status"] == "gate_and_promotion_only"
+    assert report["boundary_section"]["seat_reentry_boundary"]["status"] == "execution_governance_only"
+    history_summary = report["homogeneity_section"]["signal_homogeneity_history_summary"]
+    assert history_summary["sample_count"] == 4
+    assert history_summary["full_trader_sample_count"] == 3
+    assert history_summary["status"] == "historical_ready"
+    assert history_summary["latest_full_trader_sample_as_of_date"] == "2026-04-02"
+    assert history_summary["latest_full_trader_sample_age_days_vs_latest_signal"] == 1
+    assert report["rl_closure_readiness"]["status"] == "not_ready"
+    assert report["rl_closure_readiness"]["formal_mainline_change_allowed"] is False
+    assert report["deferred_candidate_review"]["status"] == "all_deferred"
+    assert {row["key"] for row in report["deferred_candidate_review"]["rows"]} >= {
+        "scarcity_value_score",
+        "replacement_advantage_score",
+        "bandit_shadow",
+        "imitation_learning",
+        "execution_intelligence",
+    }
+    assert report["source_refs"]["status_checklist_doc"] == "docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md"
+    assert report["artifacts"]["last_path"].endswith("runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json")
+    assert (runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json").exists()
+    assert len(list((runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_history").glob("*.json"))) == 1

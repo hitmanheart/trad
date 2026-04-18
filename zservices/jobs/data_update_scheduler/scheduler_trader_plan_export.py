@@ -72,6 +72,62 @@ def _resolve_prefer_governed_output(metadata: dict[str, Any]) -> bool:
     return False if raw is None else bool(raw)
 
 
+def _refresh_held_action_score_shadow_after_plan_export(
+    scheduler: Any,
+    *,
+    task: DataUpdateTask,
+    trace_id: str,
+    as_of_date: str,
+    plan_files: list[str],
+) -> None:
+    trigger_reason = "trader_plan_export_plan_files_persisted"
+    if not plan_files:
+        task.metadata["held_action_score_refresh"] = {
+            "status": "skipped_no_plan_files",
+            "trigger_reason": trigger_reason,
+            "producer_task_type": "trader_plan_export",
+            "producer_trace_id": str(trace_id or ""),
+            "formal_use_allowed": False,
+        }
+        return
+
+    try:
+        from pathlib import Path
+
+        from zservices.preflight.held_action_score_report_service import (
+            build_held_action_score_refresh_summary,
+            generate_held_action_score_report,
+        )
+
+        runtime_dir = get_runtime_dir(scheduler.config.history_dir)
+        reports_root = Path(
+            str(task.metadata.get("plan_output_root") or "reports/trader_plans")
+        )
+        refresh_report = generate_held_action_score_report(
+            input_root=runtime_dir,
+            output_root=runtime_dir,
+            reports_root=reports_root,
+            as_of_date=str(as_of_date),
+            write=True,
+            producer_task_type="trader_plan_export",
+            producer_trace_id=str(trace_id or ""),
+        )
+        refresh_summary = build_held_action_score_refresh_summary(refresh_report)
+        refresh_summary["trigger_reason"] = trigger_reason
+        refresh_summary["plan_files"] = int(len(plan_files))
+        refresh_summary["reports_root"] = reports_root.as_posix()
+        task.metadata["held_action_score_refresh"] = refresh_summary
+    except Exception as exc:  # pragma: no cover - defensive
+        task.metadata["held_action_score_refresh"] = {
+            "status": "held_action_score_refresh_failed",
+            "trigger_reason": trigger_reason,
+            "producer_task_type": "trader_plan_export",
+            "producer_trace_id": str(trace_id or ""),
+            "formal_use_allowed": False,
+            "error": str(exc),
+        }
+
+
 def _plan_path_for(plan_dir: str, trader_type: str | None) -> str:
     name = f"trading_plan_{trader_type}.json" if trader_type else "trading_plan_default.json"
     return os.path.join(plan_dir, name)
@@ -1186,6 +1242,14 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             for p in default_files:
                 if p not in plan_files:
                     plan_files.append(p)
+
+        _refresh_held_action_score_shadow_after_plan_export(
+            scheduler,
+            task=task,
+            trace_id=trace_id,
+            as_of_date=str(as_of_date),
+            plan_files=list(plan_files),
+        )
 
         # Monitoring-only: paper_trading replay summary (local SSOT only).
         # - Does NOT affect plan generation or TradeGate decisions.

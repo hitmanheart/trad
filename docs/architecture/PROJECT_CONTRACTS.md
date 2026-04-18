@@ -380,6 +380,24 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 只要是覆盖 `stable / trend / opportunistic / explorer` 四个 trader 的正式周训，并且四个 trader 都成功产出模型，就允许自动晋级。
   - 跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须在 UI 给出“已知悉”通知。
   - UI 的 ack 仅表示“人已看到”，不阻塞已生效版本，也不回退已生效版本。
+  - 自 `2026-04-17` 起，正式 selector manifest / registry metadata 还必须继续绑定 `style_fit shadow` 的最小追踪字段：
+    - manifest：`style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_trained_at / style_fit_shadow_status`
+    - registry `current.metadata`：在上述字段基础上继续追加 `style_fit_shadow_refreshed_at`
+    - 过渡期若仍是启发式影子证据，必须显式写 `style_fit_source_mode=heuristic`；人话：先把“这份风格证据是谁、哪版、什么时候刷的”说明白，再谈后续升级。
+  - 当前自动维护纪律（2026-04-17 起）：
+    - 正式 `stock_selection` 成功写出完整 4-trader canonical 快照后，必须自动刷新 `runtime_data/tmp/style_fit_shadow_report_last.json`
+    - 若当天只是 partial trader 快照，必须显式跳过刷新，禁止用半成品覆盖正式 `last`
+    - 周训阶段若 `style_fit_source_mode=heuristic`，只允许在任务 metadata 里写明“等待下一次正式 stock_selection 刷新”，不得把“旧选股快照 + 新 selector registry”硬拼成新的影子读板
+    - full-scope 正式周训成功后，允许复用正式 `stock_selection_history` 与统一监督特征工具重训监督式 `style_fit shadow`；成功时必须把 `style_fit_source_mode` 切到 `supervised` 并更新 `style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_trained_at / style_fit_shadow_status`
+    - 若某次监督式 `style_fit shadow` 重训失败，必须保留上一版成功 shadow 元数据并显式写 `style_fit_shadow_status=stale_previous_version_kept`；禁止清空 registry / manifest 里的 shadow 追踪字段
+    - 人话：真正刷新 `style_fit` 影子报告的时点，是“正式选股快照落盘成功之后”，不是“周训刚结束但当天还没重新选股时”。
+  - 自 `2026-04-18` 起，`held_action_score shadow` 只允许作为已持仓动作解释资产存在：
+    - 固定输出：`runtime_data/tmp/held_action_score_report_last.json` 与 `runtime_data/tmp/held_action_score_report_history/*.json`
+    - 固定输入：正式交易计划中的 `signals[*].held_reasoning_snapshot`、`signals[*].seat_action_mode`、`signals[*].owner_trader`、`diagnostics.trader.seat_state_action_summary` 与 `trader_evidence.diagnostics.trader.seat_state_action_summary`
+    - 固定字段：`schema_version=held_action_score_v0`、`evidence_mode=shadow`、`formal_use_allowed=false`、`rl_visibility=readonly_candidate`
+    - 固定刷新入口：`zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py::execute_trader_plan_export`；正式计划文件成功落盘后，必须 best-effort 调用 `generate_held_action_score_report(...)` 刷新 `held_action_score_refresh` metadata，失败只允许记日志与 metadata，不得阻断计划导出主链
+    - 禁止事项：不得输出最终下单指令；不得输出最终目标仓位作为裁决；不得作为 RL 训练 label；不得进入 Team Gate 正式权重；不得覆盖 `held_reasoning_snapshot` 原始事实
+    - 人话：它只能把“已持仓动作为什么这样判断”整理成可读证据，不能把自己升级成新的买卖决策中心。
 
 - 主门禁
   - 正式自动晋级主门禁优先看最近 `8` 周上下文。
@@ -437,15 +455,18 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
               - `market_state_slice_diagnostics_by_trader`（人话：这轮赚钱改善是否只集中在某一种市场状态里）；
             - 这类实验默认只改“老师信号”（标签族 / 行业中性化 / 时间衰减），不得顺手混入因子删改；
             - 人话：先单独验证“老师有没有教偏”，不能一边换老师、一边换题目，不然后面分不清到底谁起作用。
-          - 自 `2026-04-14` 起，selector 正式读板 / adopt 判断新增统一优先级口径：
-            - 第一层硬前提：先看 `20d / 60d topk_avg_return`、`profitability_gate.status`、`profitability_gate.by_horizon[*].mean_cand_minus_eq_ret`；
+          - 自 `2026-04-16` 起，selector 正式读板 / adopt 判断统一到 `selector_money_first_v2`：
+            - 第一层：按 trader 风格加权看 `5d / 10d / 20d / 60d topk_avg_return` 和 `final_score_layer.by_trader[*].weighted_total_score`；
+            - 因子晋级按 4 个 trader 分别判断：全部 trader 受益进入共享因子，`1~3` 个 trader 受益进入对应 trader 个性因子，负面 trader 禁止共享；
+            - `profitability_gate.status` 与 `mean_cand_minus_eq_ret` 只做整体股票池健康提示，不再一票否决已通过正式配对验证的 per-trader 个性因子；
             - 自 `2026-04-14 20:30` 起，允许补充 `topk_avg_max_drawdown / topk_worst_max_drawdown` 作为低权重辅助验收：
               - 只允许做 tie-break / 轻微扣分，不得盖过第一层真钱结果；
               - 人话：先确认“真能赚钱”，再确认“赚钱过程中别回撤太伤”；
-            - 第二层辅助确认：再看 `5d / 10d topk_avg_return` 是否出现明显副作用；
+            - 第二层辅助确认：看 `top20` 宽口径和核心窗口是否出现明显副作用，避免只靠少数运气股；
             - 第三层辅助解释：最后才看 `rank_ic / decile_spread`，禁止单独依靠排序指标支持 adopt；
             - `1d / 3d` 只允许作为异常观察窗口（例如刚改完后是否出现极端短期失真），禁止作为正式 adopt 主判断；
-            - 人话：先确认“拿一段时间真能赚钱”，再看“排序统计是不是也配合变好”，不能反过来。
+            - 固定账本：`docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`；
+            - 人话：每个 trader 按自己的赚钱节奏验收，确认“这个因子到底帮谁赚钱”，不能再用一个长周期硬门把个性因子全部卡死。
           - 人话：以后看到一份计划，不只要知道“用了哪版选股模型”，还要知道“这个 trader 实际吃的是哪组因子”，否则很容易把 4 个 trader 的赚钱风格又混回一锅。
         - `plan_metadata.rl_runtime`：至少记录本次计划实际依赖到的 RL 主线指纹；最小建议字段为 `registry_updated_at / incumbents_by_trader / observation_schema_version`。若当前路径拿不到，必须显式写 `unknown`，禁止留空让下游误判。
         - 人话：以后看到一份计划文件，就要能直接回答“这份计划吃的是哪版大盘环境、哪版选股模型、哪版 RL 主线”。
@@ -698,6 +719,20 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 只允许做路径引用与时间窗口说明
       - 不得把训练解释资产直接并成新的顶层案卷区块
       - 不得把训练解释资产直接写成 `local_hypothesis_candidates`
+    - 当前允许的只读训练解释附录示例：
+      - `runtime_data/tmp/rl_training_homogeneity_last.json`
+      - `runtime_data/tmp/rl_learning_fields_shadow_report_last.json`
+      - `runtime_data/tmp/style_fit_shadow_report_last.json`
+      - `runtime_data/score_return_calibration_last.json`
+      - `runtime_data/position_sizing_posterior_last.json`
+    - `runtime_data/tmp/style_fit_shadow_report_last.json` 的最小追踪字段还必须包含：
+      - `style_fit_source_mode=heuristic|supervised`
+      - `style_fit_shadow_version_id`
+      - `stock_selector_version_id`
+      - `source_manifest_path`
+      - `producer_task_type`
+      - `producer_trace_id`
+    - 人话：以后读 `style_fit` 影子结论时，必须能一眼追到“它绑的是哪版正式 selector、是谁产的”，否则只算半成品解释。
 
 - `trading_plan_brief_last.json` 的长期记忆提醒字段（最小稳定契约）
   - 固定字段名：`active_experience_warnings`
@@ -788,11 +823,12 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
   - 统一读板 / 新窗口 AI 入口强约束
     - `evaluation_asset_manifest / context_hub_manifest / cognitive_asset_manifest` 在训练后问题卡里，必须允许从“先看 RL”收口到“先分层、后归因”的阅读顺序。
-    - `profit_path_diagnostics` 当前正式仍保持原 5 类问题不变；若后续扩展，只允许在只读层新增以下稳定观察维度，不得重造第二套赚钱评估：
+    - `profit_path_diagnostics` 当前正式仍保持原 5 类问题不变；现已在只读层落地以下稳定观察维度，后续扩展也只能沿这条线前进，不得重造第二套赚钱评估：
       - `upstream_selection_loss`
       - `posterior_sizing_loss`
       - `team_gate_loss`
       - `execution_constraint_loss`
+      - `results.loss_layer_summary`
     - 人话：赚钱诊断以后要能看出“利润到底死在票池、可信度、团队调权，还是执行约束”。
 
   - 最小字段与消费者清单（当前实施前先按这个补）
@@ -839,13 +875,14 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 边界：
         - 这些字段只用于复盘、提醒、解释，不得自动改正式交易或训练参数
     - `evaluation_asset_manifest / context_hub / cognitive_asset_manifest / profit_path_diagnostics` 链
-      - 推荐新增字段：
+      - 当前已落地的最小只读字段：
         - `evaluation_asset_manifest.question_cards[*].rootcause_layers`
         - `evaluation_asset_manifest.question_cards[*].recommended_read_order`
         - `profit_path_diagnostics.aggregate.upstream_selection_loss`
         - `profit_path_diagnostics.aggregate.posterior_sizing_loss`
         - `profit_path_diagnostics.aggregate.team_gate_loss`
         - `profit_path_diagnostics.aggregate.execution_constraint_loss`
+        - `profit_path_diagnostics.results.loss_layer_summary`
       - 生成方：
         - `evaluation_asset_manifest_service`
         - `context_hub_manifest_service`

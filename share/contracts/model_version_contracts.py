@@ -30,6 +30,9 @@ STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE = "market_state_soft_v1
 STOCK_SELECTION_SUPERVISED_DESIGN_VERSION = "stock_selection_supervised_baseline_v1"
 STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION = "stock_selection_supervised_features_v1"
 STOCK_SELECTION_SUPERVISED_LABEL_VERSION = "label_v2_open_open_h5"
+STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION = "style_fit_shadow_supervised_v1"
+STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION = "stock_selection_supervised_features_v1"
+STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION = "style_fit_shadow_label_open_open_return_v1"
 STOCK_SELECTION_QUALITY_SCHEMA_VERSION = "stock_selection_quality_v1"
 
 RL_OBSERVATION_SCHEMA_VERSION_LEGACY = "d1_observation_v3"
@@ -144,6 +147,19 @@ def get_stock_selection_supervised_version_contract() -> dict[str, Any]:
     }
 
 
+def get_style_fit_shadow_supervised_version_contract() -> dict[str, Any]:
+    return {
+        "status": "shadow_candidate",
+        "design_version": STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
+        "feature_set_version": STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
+        "label_version": STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
+        "notes": [
+            "只允许作为 selector manifest / registry metadata 的影子版本追踪字段。",
+            "当前不得直接进入正式排序、真钱裁决或 RL 真值标签。",
+        ],
+    }
+
+
 def get_rl_observation_version_contract() -> dict[str, Any]:
     return {
         "status": "formal_plus_candidate",
@@ -240,6 +256,21 @@ def get_model_version_registry() -> dict[str, Any]:
                 "runtime_data/stock_selection_supervised/",
             ],
         },
+        "style_fit_shadow_supervised": {
+            **get_style_fit_shadow_supervised_version_contract(),
+            "sync_files": [
+                "README.md",
+                "docs/architecture/PROJECT_CONTRACTS.md",
+                "docs/architecture/MODEL_VERSION_REGISTRY.md",
+                "fix-rl-3.md",
+                "share/contracts/model_version_contracts.py",
+                "zservices/training/style_fit_shadow_training_service.py",
+                "zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py",
+                "zservices/trading/stock_selector_config_registry.py",
+                "zservices/preflight/style_fit_shadow_report_service.py",
+                "tools/report_model_versions.py",
+            ],
+        },
         "rl_trader_training": {
             **get_rl_observation_version_contract(),
             "sync_files": [
@@ -297,6 +328,9 @@ __all__ = [
     "STOCK_SELECTION_SUPERVISED_DESIGN_VERSION",
     "STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION",
     "STOCK_SELECTION_SUPERVISED_LABEL_VERSION",
+    "STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION",
+    "STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION",
+    "STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION",
     "STOCK_SELECTION_QUALITY_SCHEMA_VERSION",
     "RL_OBSERVATION_SCHEMA_VERSION_LEGACY",
     "RL_OBSERVATION_SCHEMA_VERSION_BASE",
@@ -312,6 +346,7 @@ __all__ = [
     "SECTOR_ENV_MANIFEST_SCHEMA_VERSION",
     "get_stock_selection_lgbm_version_contract",
     "get_stock_selection_supervised_version_contract",
+    "get_style_fit_shadow_supervised_version_contract",
     "get_rl_observation_version_contract",
     "get_market_env_version_contract",
     "get_sector_env_version_contract",

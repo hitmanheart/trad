@@ -27,6 +27,7 @@ from share.contracts.model_version_contracts import (
 
 
 SCHEMA_VERSION = "stock_selector_quality_repair_v1"
+FACTOR_MATRIX_SCHEMA_VERSION = "stock_selector_factor_matrix_v1"
 DEFAULT_TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
 DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS = 6
 PAIRED_CONTROL_BASELINE_ROLE = "baseline_shared"
@@ -950,6 +951,7 @@ def _resolve_paths(runtime_dir: Path) -> dict[str, Path]:
         "repair_last": runtime_dir / "stock_selector_quality_repair_last.json",
         "repair_history": runtime_dir / "stock_selector_quality_repair_history",
         "recent_success_index": runtime_dir / "stock_selector_quality_repair_recent_success_last.json",
+        "factor_matrix": runtime_dir / "stock_selector_factor_matrix.json",
     }
 
 
@@ -1028,6 +1030,394 @@ def _update_recent_success_index(
     }
     _safe_write_json(output_path, out)
     return out
+
+
+def _resolve_existing_report_path(*, runtime_dir: Path, raw_path: str) -> Path | None:
+    raw = str(raw_path or "").strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    candidates = [path]
+    if not path.is_absolute():
+        candidates.append(runtime_dir / raw)
+        candidates.append(runtime_dir.parent / raw)
+    for candidate in candidates:
+        try:
+            if candidate.exists():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def _load_report_manifest_for_factor_matrix(*, runtime_dir: Path, report: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    adopt_result = report.get("adopt_result") if isinstance(report.get("adopt_result"), dict) else {}
+    retrain_result = report.get("retrain_result") if isinstance(report.get("retrain_result"), dict) else {}
+    inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
+    raw_candidates = [
+        str(adopt_result.get("manifest_path") or ""),
+        str(retrain_result.get("manifest_path") or ""),
+        str(inputs.get("manifest_path") or ""),
+    ]
+    for raw_path in raw_candidates:
+        resolved = _resolve_existing_report_path(runtime_dir=runtime_dir, raw_path=raw_path)
+        if resolved is None:
+            continue
+        payload = _safe_read_json(resolved)
+        if isinstance(payload, dict):
+            return payload, str(raw_path or resolved.as_posix())
+    return {}, ""
+
+
+def _extract_scope_details_by_trader(
+    *,
+    manifest_payload: dict[str, Any],
+    current_metadata: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    scope_by_trader = {}
+    raw_scope_by_trader = manifest_payload.get("feature_scope_by_trader")
+    if isinstance(raw_scope_by_trader, dict):
+        scope_by_trader.update({str(key): str(value or "") for key, value in raw_scope_by_trader.items()})
+    raw_current_scope_by_trader = current_metadata.get("feature_scope_by_trader")
+    if isinstance(raw_current_scope_by_trader, dict):
+        for trader_type, scope_id in raw_current_scope_by_trader.items():
+            scope_by_trader.setdefault(str(trader_type), str(scope_id or ""))
+
+    signature_by_trader = {}
+    raw_signature_by_trader = manifest_payload.get("feature_scope_signature_by_trader")
+    if isinstance(raw_signature_by_trader, dict):
+        signature_by_trader.update({str(key): str(value or "") for key, value in raw_signature_by_trader.items()})
+    raw_current_signature_by_trader = current_metadata.get("feature_scope_signature_by_trader")
+    if isinstance(raw_current_signature_by_trader, dict):
+        for trader_type, signature in raw_current_signature_by_trader.items():
+            signature_by_trader.setdefault(str(trader_type), str(signature or ""))
+
+    raw_details_by_trader = manifest_payload.get("feature_scope_details_by_trader")
+    details_by_trader = raw_details_by_trader if isinstance(raw_details_by_trader, dict) else {}
+    out: dict[str, dict[str, Any]] = {}
+    for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+        trader_key = str(trader_type)
+        details = details_by_trader.get(trader_key) if isinstance(details_by_trader.get(trader_key), dict) else {}
+        scope_id = str(details.get("scope_id") or scope_by_trader.get(trader_key) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+        signature = str(
+            details.get("feature_scope_signature")
+            or signature_by_trader.get(trader_key)
+            or scope_id
+        )
+        excluded_features = [
+            str(item)
+            for item in list(details.get("resolved_excluded_feature_names") or details.get("excluded_features") or [])
+            if str(item).strip()
+        ]
+        excluded_feature_groups = [
+            str(item)
+            for item in list(details.get("excluded_feature_groups") or [])
+            if str(item).strip()
+        ]
+        out[trader_key] = {
+            "scope_id": scope_id,
+            "scope_type": "shared_scope" if scope_id == STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID else "per_trader_scope",
+            "feature_scope_signature": signature,
+            "excluded_features": excluded_features,
+            "excluded_feature_groups": excluded_feature_groups,
+            "feature_count": len(list(details.get("feature_cols") or [])) if isinstance(details.get("feature_cols"), list) else None,
+        }
+    return out
+
+
+def _build_factor_matrix_experiment_record(
+    *,
+    report: dict[str, Any],
+    manifest_payload: dict[str, Any],
+    manifest_path: str,
+) -> dict[str, Any]:
+    inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
+    retrain_result = report.get("retrain_result") if isinstance(report.get("retrain_result"), dict) else {}
+    adopt_result = report.get("adopt_result") if isinstance(report.get("adopt_result"), dict) else {}
+    experiment_accounting = report.get("experiment_accounting") if isinstance(report.get("experiment_accounting"), dict) else {}
+    feature_delta_summary = (
+        experiment_accounting.get("feature_delta_summary")
+        if isinstance(experiment_accounting.get("feature_delta_summary"), dict)
+        else {}
+    )
+    paired_control_plan = report.get("paired_control_plan") if isinstance(report.get("paired_control_plan"), dict) else {}
+    acceptance_summary = report.get("acceptance_summary") if isinstance(report.get("acceptance_summary"), dict) else {}
+    final_score_layer = (
+        acceptance_summary.get("final_score_layer")
+        if isinstance(acceptance_summary.get("final_score_layer"), dict)
+        else {}
+    )
+    has_factor_or_label_delta = any(
+        [
+            bool(str(experiment_accounting.get("feature_scope_experiment") or "").strip()),
+            bool(str(experiment_accounting.get("shared_label_domain_experiment") or "").strip()),
+            bool(list(feature_delta_summary.get("effective_scope_delta_traders") or [])),
+            bool(list(feature_delta_summary.get("excluded_features") or [])),
+            bool(list(feature_delta_summary.get("excluded_feature_groups") or [])),
+        ]
+    )
+    if bool(adopt_result.get("success")):
+        record_status = "adopted"
+    elif isinstance(retrain_result, dict) and bool(retrain_result.get("success")) and has_factor_or_label_delta:
+        record_status = "tested_success_pending_review"
+    elif isinstance(retrain_result, dict) and bool(retrain_result.get("success")):
+        record_status = "retrained_reference"
+    elif isinstance(retrain_result, dict) and retrain_result:
+        record_status = "training_failed"
+    else:
+        record_status = "facts_only_reference"
+
+    paired_control_run_id = str(
+        retrain_result.get("paired_control_run_id")
+        or inputs.get("retrain_paired_control_run_id")
+        or ""
+    ).strip()
+    paired_control_role = str(
+        retrain_result.get("paired_control_role")
+        or inputs.get("retrain_paired_control_role")
+        or ""
+    ).strip()
+    dedupe_seed = "|".join(
+        [
+            str(report.get("run_id") or ""),
+            paired_control_run_id,
+            paired_control_role,
+            str(manifest_path or retrain_result.get("manifest_path") or ""),
+            str(adopt_result.get("version_id_after") or ""),
+        ]
+    )
+    return {
+        "dedupe_key": hashlib.sha1(dedupe_seed.encode("utf-8")).hexdigest(),
+        "run_id": str(report.get("run_id") or ""),
+        "generated_at": str(report.get("generated_at") or ""),
+        "as_of_date": str(inputs.get("as_of_date") or ""),
+        "record_status": record_status,
+        "experiment_domain": str(experiment_accounting.get("experiment_domain") or ""),
+        "feature_scope_experiment": str(experiment_accounting.get("feature_scope_experiment") or ""),
+        "shared_label_domain_experiment": str(experiment_accounting.get("shared_label_domain_experiment") or ""),
+        "paired_control_run_id": paired_control_run_id,
+        "paired_control_role": paired_control_role,
+        "target_traders": list(paired_control_plan.get("target_traders") or []),
+        "effective_scope_delta_traders": list(feature_delta_summary.get("effective_scope_delta_traders") or []),
+        "excluded_feature_groups": list(feature_delta_summary.get("excluded_feature_groups") or []),
+        "excluded_features": list(feature_delta_summary.get("excluded_features") or []),
+        "change_items": list(experiment_accounting.get("change_items") or []),
+        "manifest_path": str(manifest_path or retrain_result.get("manifest_path") or ""),
+        "stock_selection_quality_history_path": str(retrain_result.get("stock_selection_quality_history_path") or report.get("stock_selection_quality_history_path") or ""),
+        "training_profile_id": str(
+            retrain_result.get("training_profile_id")
+            or manifest_payload.get("training_profile_id")
+            or ""
+        ),
+        "production_version_id_after": str(adopt_result.get("version_id_after") or ""),
+        "acceptance_status": str(acceptance_summary.get("status") or ""),
+        "final_score_layer": {
+            "status": str(final_score_layer.get("status") or ""),
+            "overall_mean_score": final_score_layer.get("overall_mean_score"),
+            "ranking": list(final_score_layer.get("ranking") or []),
+            "by_trader": list(final_score_layer.get("by_trader") or []),
+        },
+    }
+
+
+def _update_stock_selector_factor_matrix(
+    *,
+    matrix_path: Path,
+    runtime_dir: Path,
+    report: dict[str, Any],
+) -> dict[str, Any]:
+    existing = _safe_read_json(matrix_path)
+    matrix = existing if isinstance(existing, dict) else {}
+    manifest_payload, manifest_path = _load_report_manifest_for_factor_matrix(runtime_dir=runtime_dir, report=report)
+    adopt_result = report.get("adopt_result") if isinstance(report.get("adopt_result"), dict) else {}
+    current = adopt_result.get("current") if isinstance(adopt_result.get("current"), dict) else {}
+    current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    scope_details_by_trader = _extract_scope_details_by_trader(
+        manifest_payload=manifest_payload,
+        current_metadata=current_metadata,
+    )
+    generated_at = _utc_now_iso()
+
+    matrix.setdefault("schema_version", FACTOR_MATRIX_SCHEMA_VERSION)
+    matrix["schema_version"] = FACTOR_MATRIX_SCHEMA_VERSION
+    matrix["updated_at"] = generated_at
+    matrix["file_role"] = "independent_lgbm_factor_design_matrix"
+    matrix["human_readable_contract"] = "docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md"
+
+    if bool(adopt_result.get("success")):
+        matrix["current_production"] = {
+            "updated_at": str(current.get("updated_at") or generated_at),
+            "version_id": str(current.get("version_id") or adopt_result.get("version_id_after") or ""),
+            "registry_path": "runtime_data/stock_selector_registry__global.json",
+            "manifest_path": str(current_metadata.get("manifest_path") or manifest_path),
+            "feature_scope_by_trader": dict(current_metadata.get("feature_scope_by_trader") or {}),
+            "feature_scope_signature_by_trader": dict(current_metadata.get("feature_scope_signature_by_trader") or {}),
+            "scope_evidence_run_ids": list(current_metadata.get("scope_evidence_run_ids") or []),
+            "scope_decision_note": str(current_metadata.get("scope_decision_note") or ""),
+            "note": str(current_metadata.get("note") or ""),
+        }
+        active_scopes_by_trader: dict[str, dict[str, Any]] = {}
+        per_trader_scopes: dict[str, list[dict[str, Any]]] = {}
+        shared_scopes: dict[str, dict[str, Any]] = {}
+        for trader_type, scope_details in scope_details_by_trader.items():
+            active_row = {
+                **scope_details,
+                "status": "active",
+                "production_version_id": str(current.get("version_id") or adopt_result.get("version_id_after") or ""),
+                "manifest_path": str(current_metadata.get("manifest_path") or manifest_path),
+                "scope_evidence_run_ids": list(current_metadata.get("scope_evidence_run_ids") or []),
+                "scope_decision_note": str(current_metadata.get("scope_decision_note") or ""),
+            }
+            active_scopes_by_trader[str(trader_type)] = active_row
+            if active_row["scope_type"] == "shared_scope":
+                shared_scopes.setdefault(
+                    str(active_row["scope_id"]),
+                    {
+                        "scope_id": str(active_row["scope_id"]),
+                        "status": "active",
+                        "traders": [],
+                    },
+                )
+                shared_scopes[str(active_row["scope_id"])]["traders"].append(str(trader_type))
+            else:
+                per_trader_scopes.setdefault(str(trader_type), [])
+                existing_rows = [
+                    row
+                    for row in per_trader_scopes[str(trader_type)]
+                    if str(row.get("scope_id") or "") != str(active_row["scope_id"])
+                ]
+                existing_rows.append(active_row)
+                per_trader_scopes[str(trader_type)] = existing_rows
+        matrix["active_scopes_by_trader"] = active_scopes_by_trader
+        matrix["shared_scopes"] = list(shared_scopes.values())
+        matrix["per_trader_scopes"] = per_trader_scopes
+
+    matrix.setdefault("negative_factors_by_trader", {})
+    matrix.setdefault("rejected_experiments", [])
+    matrix.setdefault("pending_review_experiments", [])
+    record = _build_factor_matrix_experiment_record(
+        report=report,
+        manifest_payload=manifest_payload,
+        manifest_path=manifest_path,
+    )
+    records = [
+        row
+        for row in list(matrix.get("experiment_records") or [])
+        if isinstance(row, dict) and str(row.get("dedupe_key") or "") != str(record.get("dedupe_key") or "")
+    ]
+    records.append(record)
+    matrix["experiment_records"] = sorted(
+        records,
+        key=lambda item: str(item.get("generated_at") or ""),
+        reverse=True,
+    )
+    if record.get("record_status") == "tested_success_pending_review":
+        pending_rows = [
+            row
+            for row in list(matrix.get("pending_review_experiments") or [])
+            if isinstance(row, dict) and str(row.get("dedupe_key") or "") != str(record.get("dedupe_key") or "")
+        ]
+        pending_rows.append(record)
+        matrix["pending_review_experiments"] = sorted(
+            pending_rows,
+            key=lambda item: str(item.get("generated_at") or ""),
+            reverse=True,
+        )
+    if record.get("record_status") == "adopted":
+        matrix["pending_review_experiments"] = [
+            row
+            for row in list(matrix.get("pending_review_experiments") or [])
+            if isinstance(row, dict)
+            and not _matrix_manifest_path_matches(
+                str(row.get("manifest_path") or ""),
+                str(record.get("manifest_path") or ""),
+            )
+        ]
+    _safe_write_json(matrix_path, matrix)
+    return {
+        "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
+        "path": matrix_path.as_posix(),
+        "record_status": str(record.get("record_status") or ""),
+        "experiment_record_count": len(list(matrix.get("experiment_records") or [])),
+        "current_production_version_id": str((matrix.get("current_production") or {}).get("version_id") or ""),
+    }
+
+
+def _matrix_manifest_path_matches(left: str, right: str) -> bool:
+    left_raw = str(left or "").strip()
+    right_raw = str(right or "").strip()
+    if not left_raw or not right_raw:
+        return False
+    if left_raw == right_raw:
+        return True
+    left_path = Path(left_raw)
+    right_path = Path(right_raw)
+    if left_path.as_posix() == right_path.as_posix():
+        return True
+    return bool(left_path.name and left_path.name == right_path.name)
+
+
+def _rebuild_stock_selector_factor_matrix_from_history(
+    *,
+    matrix_path: Path,
+    runtime_dir: Path,
+    repair_history_dir: Path,
+) -> dict[str, Any]:
+    history_rows: list[tuple[str, str, dict[str, Any]]] = []
+    for path in sorted(repair_history_dir.glob("*.json")):
+        payload = _safe_read_json(path)
+        if not isinstance(payload, dict):
+            continue
+        run_id = str(payload.get("run_id") or "").strip()
+        if not run_id:
+            continue
+        generated_at = str(payload.get("generated_at") or path.name)
+        history_rows.append((generated_at, path.as_posix(), payload))
+
+    if not history_rows:
+        return {
+            "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
+            "path": matrix_path.as_posix(),
+            "status": "no_history",
+            "history_reports_scanned": 0,
+            "experiment_record_count": 0,
+        }
+
+    staging_path = matrix_path.with_name(f"{matrix_path.name}.rebuild_tmp")
+    if staging_path.exists():
+        staging_path.unlink()
+
+    update_result: dict[str, Any] = {}
+    for _generated_at, _path, report in sorted(history_rows, key=lambda item: (item[0], item[1])):
+        update_result = _update_stock_selector_factor_matrix(
+            matrix_path=staging_path,
+            runtime_dir=runtime_dir,
+            report=report,
+        )
+
+    staging_payload = _safe_read_json(staging_path)
+    if not isinstance(staging_payload, dict):
+        return {
+            "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
+            "path": matrix_path.as_posix(),
+            "status": "failed",
+            "history_reports_scanned": len(history_rows),
+            "experiment_record_count": 0,
+            "error": "staging_matrix_missing_or_invalid",
+        }
+
+    matrix_path.parent.mkdir(parents=True, exist_ok=True)
+    staging_path.replace(matrix_path)
+    return {
+        "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
+        "path": matrix_path.as_posix(),
+        "status": "rebuilt",
+        "history_reports_scanned": len(history_rows),
+        "experiment_record_count": len(list(staging_payload.get("experiment_records") or [])),
+        "pending_review_count": len(list(staging_payload.get("pending_review_experiments") or [])),
+        "current_production_version_id": str((staging_payload.get("current_production") or {}).get("version_id") or ""),
+        "last_update_result": update_result,
+    }
 
 
 def _pick_horizon_payload(trader_payload: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any]]:
@@ -1218,7 +1608,7 @@ def _build_pool_gate_status(
 def _build_selector_acceptance_protocol() -> dict[str, Any]:
     return {
         "version": "selector_money_first_v2",
-        "summary_line": "先看按 trader 风格加权的 5d/10d/20d/60d 真钱层，再看前排整体宽口径，再看整体股票池三档状态，回撤低权重，最后才看排序解释。",
+        "summary_line": "先看按 trader 风格加权的 5d/10d/20d/60d 真钱层，再看前排整体宽口径；per-trader 因子已验证改善时可小步纳入对应 trader，profitability_gate 只做整体健康提示。",
         "window_weights_by_trader": dict(_TRADER_WINDOW_WEIGHTS),
         "layer_weights_by_trader": dict(_TRADER_LAYER_WEIGHTS),
         "core_horizons_by_trader": dict(_TRADER_CORE_HORIZONS),
@@ -1239,7 +1629,7 @@ def _build_selector_acceptance_protocol() -> dict[str, Any]:
                 "rank": 3,
                 "layer": "pool_health",
                 "fields": ["promotion_evidence_last.profitability_gate.status", "promotion_evidence_last.profitability_gate.by_horizon", "mean_cand_minus_eq_ret"],
-                "note": "整体股票池不再要求永远全面转正；只把明显喂错题列为红线失败，轻微偏弱只做软扣分。",
+                "note": "整体股票池不再要求永远全面转正；profitability_gate 不再一票否决已验证的 per-trader 个性因子，只用于提示整体股票池是否仍需继续修。",
             },
             {
                 "rank": 4,
@@ -1367,6 +1757,57 @@ def _build_selector_acceptance_summary(
         summary_parts.append(gate_reason)
     if not any_drawdown_available:
         summary_parts.append("当前 quality 快照缺少回撤字段，回撤层暂只能留空")
+    scored_rows: list[dict[str, Any]] = []
+    missing_score_rows: list[dict[str, Any]] = []
+    for row in trader_rows:
+        if not isinstance(row, dict):
+            continue
+        trader_type = str(row.get("trader_type") or "").strip()
+        weighted_money_layer = row.get("weighted_money_layer") if isinstance(row.get("weighted_money_layer"), dict) else {}
+        breadth_layer = row.get("breadth_layer") if isinstance(row.get("breadth_layer"), dict) else {}
+        pool_health_layer = row.get("pool_health_layer") if isinstance(row.get("pool_health_layer"), dict) else {}
+        compact_row = {
+            "trader_type": trader_type,
+            "weighted_total_score": _safe_float_or_none(row.get("weighted_total_score")),
+            "weighted_top10_avg_return": _safe_float_or_none(weighted_money_layer.get("weighted_top10_avg_return")),
+            "weighted_status": str(weighted_money_layer.get("status") or ""),
+            "breadth_status": str(breadth_layer.get("status") or ""),
+            "pool_status": str(pool_health_layer.get("status") or ""),
+        }
+        if compact_row["weighted_total_score"] is None:
+            missing_score_rows.append(compact_row)
+        else:
+            scored_rows.append(compact_row)
+    scored_rows.sort(key=lambda item: float(item.get("weighted_total_score") or 0.0), reverse=True)
+    final_score_rows: list[dict[str, Any]] = []
+    for rank, row in enumerate(scored_rows, start=1):
+        row_out = dict(row)
+        row_out["rank"] = int(rank)
+        final_score_rows.append(row_out)
+    for row in missing_score_rows:
+        row_out = dict(row)
+        row_out["rank"] = None
+        final_score_rows.append(row_out)
+    overall_mean_score = (
+        float(sum(float(row.get("weighted_total_score") or 0.0) for row in scored_rows) / len(scored_rows))
+        if scored_rows
+        else None
+    )
+    best_trader = dict(scored_rows[0]) if scored_rows else {}
+    worst_trader = dict(scored_rows[-1]) if scored_rows else {}
+    ranking = [str(row.get("trader_type") or "") for row in scored_rows if str(row.get("trader_type") or "").strip()]
+    final_score_parts: list[str] = []
+    if scored_rows:
+        final_score_parts.append(
+            f"综合总分最高={str(best_trader.get('trader_type') or '')}({float(best_trader.get('weighted_total_score') or 0.0):+.4f})"
+        )
+        final_score_parts.append(
+            f"最低={str(worst_trader.get('trader_type') or '')}({float(worst_trader.get('weighted_total_score') or 0.0):+.4f})"
+        )
+        if overall_mean_score is not None:
+            final_score_parts.append(f"4类 trader 均分={float(overall_mean_score):+.4f}")
+    else:
+        final_score_parts.append("当前缺少可计算的综合总分")
     return {
         "status": status,
         "summary_line": "｜".join(summary_parts) if summary_parts else "当前无可用 selector 验收摘要。",
@@ -1378,6 +1819,15 @@ def _build_selector_acceptance_summary(
             ),
             "by_trader": trader_rows,
         },
+        "final_score_layer": {
+            "status": status,
+            "summary_line": "｜".join(final_score_parts),
+            "overall_mean_score": overall_mean_score,
+            "best_trader": best_trader,
+            "worst_trader": worst_trader,
+            "ranking": ranking,
+            "by_trader": final_score_rows,
+        },
         "profitability_gate_layer": {
             "status": gate_status,
             "reason": gate_reason,
@@ -1388,7 +1838,12 @@ def _build_selector_acceptance_summary(
                 if any_redline
                 else ("soft_penalty_present" if any_soft_penalty else "healthy_or_review")
             ),
-            "policy_note": "整体股票池不再要求永远全面转正；明显喂错题才列为红线失败，轻微偏弱只做软扣分。",
+            "policy_note": "整体股票池不再要求永远全面转正；profitability_gate 只做整体健康提示，不再一票否决已验证的 per-trader 个性因子。",
+        },
+        "factor_adoption_policy_layer": {
+            "status": "per_trader_adopt_allowed_with_evidence",
+            "policy_note": "因子实验按 4 个 trader 分别判断：全部受益进入 shared_scope；1~3 个 trader 受益则进入对应 trader 个性 scope；负面 trader 禁止共享。",
+            "profitability_gate_policy": "global_health_hint_not_per_trader_hard_block",
         },
         "drawdown_tiebreak_layer": {
             "status": "available" if any_drawdown_available else "missing",
@@ -1396,6 +1851,47 @@ def _build_selector_acceptance_summary(
         "ranking_explain_only_layer": {
             "status": "explain_only",
             "note": "排序指标只做解释，不得先于真钱层决定 adopt。",
+        },
+    }
+
+
+def _build_training_failed_acceptance_summary(
+    *,
+    retrain_result: dict[str, Any] | None,
+) -> dict[str, Any]:
+    retrain_node = dict(retrain_result or {}) if isinstance(retrain_result, dict) else {}
+    error_code = str(retrain_node.get("error") or "training_failed").strip() or "training_failed"
+    summary_line = f"本轮 selector 重训失败，暂无新的质量证据；error={error_code}"
+    return {
+        "status": "training_failed_no_fresh_quality",
+        "summary_line": summary_line,
+        "weighted_money_layer": {
+            "status": "missing_due_to_training_failure",
+            "by_trader": [],
+        },
+        "final_score_layer": {
+            "status": "missing_due_to_training_failure",
+            "summary_line": summary_line,
+            "overall_mean_score": None,
+            "best_trader": {},
+            "worst_trader": {},
+            "ranking": [],
+            "by_trader": [],
+        },
+        "profitability_gate_layer": {
+            "status": "training_failed",
+            "reason": error_code,
+        },
+        "pool_health_layer": {
+            "status": "training_failed",
+            "policy_note": "本轮训练没有形成新质量快照，不能把旧快照误读为本轮成绩。",
+        },
+        "drawdown_tiebreak_layer": {
+            "status": "missing_due_to_training_failure",
+        },
+        "ranking_explain_only_layer": {
+            "status": "missing_due_to_training_failure",
+            "note": "本轮训练失败后不再回退旧 quality 快照生成伪本轮解释。",
         },
     }
 
@@ -2106,16 +2602,37 @@ def run_stock_selector_quality_repair(
         refresh_result=refresh_result,
         retrain_result=retrain_result,
     )
-    effective_quality_payload = _safe_read_json(Path(str(quality_evidence_paths.get("stock_selection_quality_frozen_snapshot_path") or "").strip()))
-    if not isinstance(effective_quality_payload, dict):
-        effective_quality_payload = quality_payload if isinstance(quality_payload, dict) else {}
     acceptance_protocol = _build_selector_acceptance_protocol()
-    acceptance_summary = _build_selector_acceptance_summary(
-        runtime_dir=runtime_dir,
-        manifest_path=manifest_path,
-        quality_payload=effective_quality_payload,
-        profitability_gate=profitability_gate,
+    effective_quality_payload = _safe_read_json(Path(str(quality_evidence_paths.get("stock_selection_quality_frozen_snapshot_path") or "").strip()))
+    retrain_quality_paths = _resolve_report_quality_evidence_paths(
+        refresh_result=None,
+        retrain_result=retrain_result,
     )
+    retrain_has_fresh_quality_snapshot = bool(
+        str(retrain_quality_paths.get("stock_selection_quality_snapshot_path") or "").strip()
+        or str(retrain_quality_paths.get("stock_selection_quality_frozen_snapshot_path") or "").strip()
+        or str(retrain_quality_paths.get("stock_selection_quality_history_path") or "").strip()
+    )
+    retrain_failed_without_fresh_quality = bool(
+        bool(run_retrain)
+        and isinstance(retrain_result, dict)
+        and not bool(retrain_result.get("success"))
+        and not retrain_has_fresh_quality_snapshot
+    )
+    if retrain_failed_without_fresh_quality:
+        acceptance_summary = _build_training_failed_acceptance_summary(
+            retrain_result=retrain_result,
+        )
+        effective_quality_payload = {}
+    else:
+        if not isinstance(effective_quality_payload, dict):
+            effective_quality_payload = quality_payload if isinstance(quality_payload, dict) else {}
+        acceptance_summary = _build_selector_acceptance_summary(
+            runtime_dir=runtime_dir,
+            manifest_path=manifest_path,
+            quality_payload=effective_quality_payload,
+            profitability_gate=profitability_gate,
+        )
 
     report = {
         "schema_version": SCHEMA_VERSION,
@@ -2189,6 +2706,12 @@ def run_stock_selector_quality_repair(
             output_path=paths["recent_success_index"],
             keep_count=3,
         )
+        report["factor_matrix_update"] = _update_stock_selector_factor_matrix(
+            matrix_path=paths["factor_matrix"],
+            runtime_dir=runtime_dir,
+            report=report,
+        )
+        report["factor_matrix_path"] = paths["factor_matrix"].as_posix()
         _safe_write_json(paths["repair_last"], report)
         _safe_write_json(paths["repair_history"] / hist_name, report)
     return report
@@ -2258,6 +2781,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS,
         help="公平配对实验历史默认保留最近多少组 run_id；超出的旧 repair history 与其独占冻结快照将自动清理",
     )
+    parser.add_argument(
+        "--rebuild-factor-matrix-from-history",
+        action="store_true",
+        help="只从 stock_selector_quality_repair_history 重建独立因子矩阵；不重训、不 adopt",
+    )
     parser.add_argument("--history-only", action="store_true", help="只打印结果，不落盘 last/history")
     return parser
 
@@ -2271,6 +2799,14 @@ def main() -> int:
     model_dir = Path(str(args.model_dir or "").strip() or str(pm.get_model_dir()))
     as_of_date = str(args.as_of_date or "").strip() or date.today().isoformat()
     manifest_path = Path(str(args.manifest_path).strip()) if str(args.manifest_path or "").strip() else None
+    if bool(args.rebuild_factor_matrix_from_history):
+        report = _rebuild_stock_selector_factor_matrix_from_history(
+            matrix_path=runtime_dir / "stock_selector_factor_matrix.json",
+            runtime_dir=runtime_dir,
+            repair_history_dir=runtime_dir / "stock_selector_quality_repair_history",
+        )
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
 
     report = run_stock_selector_quality_repair(
         runtime_dir=runtime_dir,

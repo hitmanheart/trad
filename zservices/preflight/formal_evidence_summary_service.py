@@ -75,6 +75,13 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
     return {
         "trading_plan_offline_eval": input_root / "trading_plan_offline_eval_last.json",
         "promotion_evidence": input_root / "promotion_evidence_last.json",
+        "stock_selection_quality": input_root / "stock_selection_quality_last.json",
+        "style_fit_shadow_report": input_root / "tmp" / "style_fit_shadow_report_last.json",
+        "held_action_score_report": input_root / "tmp" / "held_action_score_report_last.json",
+        "position_sizing_posterior": input_root / "position_sizing_posterior_last.json",
+        "profit_path_diagnostics": input_root / "profit_path_diagnostics_last.json",
+        "market_env_trader_weight_policy": input_root / "market_env_trader_weight_policy_last.json",
+        "team_seat_budget": input_root / "team_seat_budget_last.json",
     }
 
 
@@ -227,6 +234,184 @@ def _build_promotion_evidence_compact(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def _build_stock_selection_quality_compact(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    by_trader = raw.get("by_trader") if isinstance(raw.get("by_trader"), dict) else {}
+    compact_by_trader: dict[str, Any] = {}
+    for trader_type, item in by_trader.items():
+        if not isinstance(item, dict):
+            continue
+        rank_ic_by_horizon = (
+            item.get("rank_ic_by_horizon") if isinstance(item.get("rank_ic_by_horizon"), dict) else {}
+        )
+        compact_by_trader[str(trader_type)] = {
+            horizon: (
+                (rank_ic_by_horizon.get(horizon) or {}).get("rank_ic_mean")
+                if isinstance(rank_ic_by_horizon.get(horizon), dict)
+                else None
+            )
+            for horizon in ("5d", "10d", "20d", "60d")
+        }
+    return {
+        "generated_at": str(raw.get("generated_at") or ""),
+        "window_end": str(raw.get("window_end") or ""),
+        "feature_set_version": str(raw.get("feature_set_version") or ""),
+        "training_profile_id": str(raw.get("training_profile_id") or ""),
+        "execution_mode": str(raw.get("execution_mode") or ""),
+        "source": str(raw.get("source") or ""),
+        "by_trader": compact_by_trader,
+    }
+
+
+def _build_style_fit_shadow_compact(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    per_trader = raw.get("per_trader") if isinstance(raw.get("per_trader"), dict) else {}
+    compact_by_trader: dict[str, Any] = {}
+    for trader_type, item in per_trader.items():
+        if not isinstance(item, dict):
+            continue
+        compact_by_trader[str(trader_type)] = {
+            "status": str(item.get("status") or ""),
+            "style_fit_score_0_1": item.get("style_fit_score_0_1")
+            if _is_number(item.get("style_fit_score_0_1"))
+            else None,
+            "style_fit_bucket": str(item.get("style_fit_bucket") or ""),
+            "feature_scope_by_trader_ref": str(item.get("feature_scope_by_trader_ref") or ""),
+            "role_contract_version": str(item.get("role_contract_version") or ""),
+        }
+    return {
+        "generated_at": str(raw.get("generated_at") or ""),
+        "as_of_date": str(raw.get("as_of_date") or ""),
+        "evidence_mode": str(raw.get("evidence_mode") or ""),
+        "headline": str(summary.get("headline") or ""),
+        "available_trader_count": int(summary.get("available_trader_count") or 0),
+        "fit_trader_count": int(summary.get("fit_trader_count") or 0),
+        "mismatch_trader_count": int(summary.get("mismatch_trader_count") or 0),
+        "selector_version_id": str(summary.get("selector_version_id") or ""),
+        "by_trader": compact_by_trader,
+    }
+
+
+def _build_held_action_score_compact(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    per_trader = raw.get("per_trader") if isinstance(raw.get("per_trader"), dict) else {}
+    compact_by_trader: dict[str, Any] = {}
+    for trader_type, item in per_trader.items():
+        if not isinstance(item, dict):
+            continue
+        compact_by_trader[str(trader_type)] = {
+            "status": str(item.get("status") or ""),
+            "held_action_count": int(item.get("held_action_count") or 0),
+            "score_0_1_mean": item.get("score_0_1_mean") if _is_number(item.get("score_0_1_mean")) else None,
+            "action_hint_counts": item.get("action_hint_counts") if isinstance(item.get("action_hint_counts"), dict) else {},
+        }
+    return {
+        "generated_at": str(raw.get("generated_at") or ""),
+        "as_of_date": str(raw.get("as_of_date") or ""),
+        "evidence_mode": str(raw.get("evidence_mode") or ""),
+        "formal_use_allowed": bool(raw.get("formal_use_allowed", False)),
+        "rl_visibility": str(raw.get("rl_visibility") or ""),
+        "headline": str(summary.get("headline") or ""),
+        "available_trader_count": int(summary.get("available_trader_count") or 0),
+        "held_action_count": int(summary.get("held_action_count") or 0),
+        "by_trader": compact_by_trader,
+    }
+
+
+def _build_position_sizing_posterior_compact(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    diagnostics = raw.get("diagnostics") if isinstance(raw.get("diagnostics"), dict) else {}
+    governed = raw.get("governed") if isinstance(raw.get("governed"), dict) else {}
+    trader_credibility = (
+        governed.get("trader_credibility_summary")
+        if isinstance(governed.get("trader_credibility_summary"), dict)
+        else {}
+    )
+    regime_credibility = (
+        governed.get("regime_conditional_credibility")
+        if isinstance(governed.get("regime_conditional_credibility"), dict)
+        else {}
+    )
+    rebalance_thresholds = (
+        governed.get("rebalance_evidence_thresholds")
+        if isinstance(governed.get("rebalance_evidence_thresholds"), dict)
+        else {}
+    )
+    return {
+        "generated_at": str(raw.get("generated_at") or ""),
+        "window_end_latest": str(governed.get("window_end_latest") or ""),
+        "ready_for_governed_enforce": bool(diagnostics.get("ready_for_governed_enforce")),
+        "reason": str(diagnostics.get("reason") or ""),
+        "evidence_mix": str(diagnostics.get("evidence_mix") or ""),
+        "windows_used": int(diagnostics.get("windows_used") or 0),
+        "traders_ready_count": int(diagnostics.get("traders_ready_count") or 0),
+        "trader_credibility_summary": trader_credibility,
+        "regime_conditional_credibility": {
+            "status": str(regime_credibility.get("status") or ""),
+            "regime_count": len(regime_credibility.get("by_regime") or {})
+            if isinstance(regime_credibility.get("by_regime"), dict)
+            else 0,
+            "policy": str(regime_credibility.get("policy") or ""),
+        },
+        "rebalance_evidence_thresholds": {
+            "status": str(rebalance_thresholds.get("status") or ""),
+            "threshold_source": str(rebalance_thresholds.get("threshold_source") or ""),
+            "policy": str(rebalance_thresholds.get("policy") or ""),
+        },
+    }
+
+
+def _build_profit_path_compact(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    aggregate = raw.get("aggregate") if isinstance(raw.get("aggregate"), dict) else {}
+    loss_layer_summary = (
+        ((raw.get("results") or {}).get("loss_layer_summary"))
+        if isinstance(raw.get("results"), dict)
+        and isinstance(((raw.get("results") or {}).get("loss_layer_summary")), dict)
+        else {}
+    )
+    return {
+        "generated_at": str(raw.get("generated_at") or ""),
+        "scene_type": str(raw.get("scene_type") or ""),
+        "window_end": str(raw.get("window_end") or ""),
+        "headline": str(summary.get("headline") or ""),
+        "loss_layer_status": str(summary.get("loss_layer_status") or ""),
+        "aggregate": dict(aggregate),
+        "dominant_loss_layers": [
+            str(item) for item in (loss_layer_summary.get("dominant_loss_layers") or []) if str(item).strip()
+        ],
+    }
+
+
+def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> dict[str, Any] | None:
+    if not isinstance(policy_raw, dict) and not isinstance(seat_budget_raw, dict):
+        return None
+    policy = policy_raw if isinstance(policy_raw, dict) else {}
+    seat_budget = seat_budget_raw if isinstance(seat_budget_raw, dict) else {}
+    latest_env = policy.get("market_env_latest") if isinstance(policy.get("market_env_latest"), dict) else {}
+    return {
+        "generated_at": str(policy.get("generated_at") or seat_budget.get("generated_at") or ""),
+        "policy_status": str(policy.get("status") or ""),
+        "window_end_latest": str(policy.get("window_end_latest") or ""),
+        "environment": str(latest_env.get("environment") or ""),
+        "risk_level": str(latest_env.get("risk_level") or ""),
+        "model_version": str(latest_env.get("model_version") or ""),
+        "seat_apply_mode_effective": str(seat_budget.get("apply_mode_effective") or ""),
+        "seat_reason": str(seat_budget.get("reason") or ""),
+        "frozen_seat_count": int(seat_budget.get("change_reason_summary", {}).get("frozen_seat_count") or 0)
+        if isinstance(seat_budget.get("change_reason_summary"), dict)
+        else 0,
+    }
+
+
 def build_formal_evidence_summary(
     *,
     input_root: str | Path = DEFAULT_INPUT_ROOT,
@@ -235,9 +420,25 @@ def build_formal_evidence_summary(
     paths = _formal_evidence_paths(input_root_path)
     offline_eval_raw = _try_read_json(paths["trading_plan_offline_eval"])
     promotion_raw = _try_read_json(paths["promotion_evidence"])
+    stock_selection_quality_raw = _try_read_json(paths["stock_selection_quality"])
+    style_fit_shadow_raw = _try_read_json(paths["style_fit_shadow_report"])
+    held_action_score_raw = _try_read_json(paths["held_action_score_report"])
+    position_sizing_posterior_raw = _try_read_json(paths["position_sizing_posterior"])
+    profit_path_raw = _try_read_json(paths["profit_path_diagnostics"])
+    market_env_trader_weight_policy_raw = _try_read_json(paths["market_env_trader_weight_policy"])
+    team_seat_budget_raw = _try_read_json(paths["team_seat_budget"])
     summary = {
         "offline_eval": _build_offline_eval_compact(offline_eval_raw),
         "promotion_evidence": _build_promotion_evidence_compact(promotion_raw),
+        "stock_selection_quality": _build_stock_selection_quality_compact(stock_selection_quality_raw),
+        "style_fit_shadow_report": _build_style_fit_shadow_compact(style_fit_shadow_raw),
+        "held_action_score_report": _build_held_action_score_compact(held_action_score_raw),
+        "position_sizing_posterior": _build_position_sizing_posterior_compact(position_sizing_posterior_raw),
+        "profit_path": _build_profit_path_compact(profit_path_raw),
+        "team_gate_context": _build_team_gate_context_compact(
+            market_env_trader_weight_policy_raw,
+            team_seat_budget_raw,
+        ),
     }
     return (
         {key: value for key, value in summary.items() if isinstance(value, dict)},

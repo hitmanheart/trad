@@ -796,6 +796,16 @@ def _build_daily_workflow_summary(entry: dict[str, Any]) -> str:
         generated = diag.get("generated")
         if generated is not None:
             return f"workflow={workflow_id}；步骤={step_name}；证据报告生成={'是' if bool(generated) else '否'}"
+    if str(entry.get("task_type") or "") == "stock_selection":
+        refresh = metadata.get("style_fit_shadow_refresh") if isinstance(metadata.get("style_fit_shadow_refresh"), dict) else {}
+        if refresh:
+            fit_count = int(refresh.get("fit_trader_count") or 0)
+            mismatch_count = int(refresh.get("mismatch_trader_count") or 0)
+            return (
+                f"workflow={workflow_id}；步骤={step_name}；"
+                f"shadow={refresh.get('status') or '-'}；"
+                f"fit={fit_count}；mismatch={mismatch_count}"
+            )
     return f"workflow={workflow_id}；步骤={step_name}"
 
 
@@ -823,11 +833,18 @@ def _summarize_periodic_history_entry(entry: dict[str, Any]) -> str:
         )
     if task_type == "lgbm_weekly_training":
         train = metadata.get("lgbm_weekly_training") if isinstance(metadata.get("lgbm_weekly_training"), dict) else {}
+        style_fit_maintenance = train.get("style_fit_shadow_maintenance") if isinstance(train.get("style_fit_shadow_maintenance"), dict) else {}
+        style_fit_part = (
+            f"；style_fit={style_fit_maintenance.get('status') or '-'}"
+            if style_fit_maintenance
+            else ""
+        )
         return (
             f"design={train.get('design_version') or '-'}；"
             f"feature={train.get('feature_set_version') or '-'}；"
             f"traders={train.get('success_trader_count') or 0}/{train.get('trader_count') or 0}；"
             f"manifest={Path(str(train.get('manifest_path') or '-')).name}"
+            f"{style_fit_part}"
         )
     schedule_job_id = str(metadata.get("schedule_job_id") or "").strip()
     if schedule_job_id:

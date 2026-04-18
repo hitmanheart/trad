@@ -62,19 +62,24 @@
   - 当前供给状态提醒（2026-03-26）
     - `stock_behavior`：业务上属正式主链，但当前本地派生层需先补物化
     - `sector` 热度/资金流：当前先按 `candidate/partial` 管理，不直接作为 formal gate 硬依赖
-  - `per-trader feature_scope_by_trader` 治理提醒（2026-04-13 起纳入正式规划）
-    - 当前正式状态：仍是“同一 `feature_set_version` + 4 个 trader 共用同一份特征列范围”
+  - `per-trader feature_scope_by_trader` 治理提醒（2026-04-13 起纳入正式规划，2026-04-16 起已有第一条正式个性 scope）
+    - 当前正式状态：同一 `design_version / feature_set_version / label_family_version` 主干继续共用，但 registry 已允许并记录 trader 个性 scope。
+    - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
+    - 当前正式版本：`lgbm_ranker__2026-04-13__selector_quality_repair__moe_train_20260416_210150`
+    - 当前正式 `feature_scope_by_trader`：`trend=trend_minus_legacy_noise_keep_core_v1`，`stable / opportunistic / explorer=shared_scope_all_traders`
     - 当前证据结论：`stock_behavior` 恢复回来的 3 个股性因子（`amplitude_mean_20d / limit_up_like_freq_60d / crash_tail_ratio_20d`）都没有表现出“全局删除后 4 个 trader 最终赚钱同步变好”的证据
-    - 下一阶段方向：保持 `design_version / feature_set_version / label_family_version / training_profile_id` 主干共用，但补一层 `feature_scope_by_trader`
-    - 人话：以后同一版 selector 可以还是同一家族版本，但必须明确写清楚：`stable / trend / opportunistic / explorer` 实际各自吃了哪些因子，不再默认“四个人同吃一套题”
+    - 下一阶段方向：继续保持主干共用，但按账本小步增加已验证的 shared scope 或 per-trader scope。
+    - 人话：同一版 selector 可以还是同一家族版本，但必须明确写清楚：`stable / trend / opportunistic / explorer` 实际各自吃了哪些因子，不能再默认“四个人同吃一套题”
     - 强制留痕（实现时必须补齐）
       - 训练 manifest：`feature_scope_by_trader / feature_scope_signature_by_trader / scope_evidence_run_ids / scope_decision_note`
       - 公平配对实验：`paired_control_run_id / paired_control_role / stock_selection_quality_frozen_snapshot_path`
       - registry / adopt：至少能查到当前正式 selector 的 `feature_scope_by_trader`
       - 计划侧 `plan_metadata.stock_selection`：至少能看到当前计划依赖的 `feature_scope_by_trader`
+      - `style_fit shadow`：registry metadata 还必须能查到 `style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_status / style_fit_shadow_refreshed_at`
     - 兼容期默认值
       - 若尚未切到真正的 per-trader 输入，必须显式写 `feature_scope_by_trader=shared_scope_all_traders`
       - 禁止留空；否则新窗口 AI 容易误判为“系统已经做了分 trader 输入”
+      - 若当前仍是启发式风格影子证据，必须显式写 `style_fit_source_mode=heuristic`，禁止把它伪装成正式赚钱标签
 
 - `stock_selection_supervised`
   - 状态：`retired_history_only`
@@ -82,6 +87,14 @@
   - 当前特征版本：`stock_selection_supervised_features_v1`
   - 当前标签版本：`label_v2_open_open_h5`
   - 人话：这是历史基线，只保留解释旧结果，不再参与正式选股主链。
+
+- `style_fit_shadow_supervised`
+  - 状态：`shadow_candidate`
+  - 当前设计版本：`style_fit_shadow_supervised_v1`
+  - 当前特征版本：`stock_selection_supervised_features_v1`
+  - 当前标签版本：`style_fit_shadow_label_open_open_return_v1`
+  - 当前绑定纪律：只允许作为 selector manifest / registry metadata 的影子版本追踪字段出现，不得直接进入正式排序或真钱裁决。
+  - 人话：这是给 `style_fit` 升级用的监督式影子模型，只做“风格贴不贴”的解释层证据，不是正式赚钱主分。
 
 - 训练入口命名收口（2026-03-31）
   - 正式 `LGBM / supervised baseline` 训练实现已统一迁到 `zservices/training/lgbm_training_runtime.py`

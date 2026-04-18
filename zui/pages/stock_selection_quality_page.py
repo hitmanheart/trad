@@ -130,6 +130,30 @@ class StockSelectionQualityPage(ZBasePage):
                     "这块回答的是：这轮 selector 改动对哪个 trader 真有帮助。"
                     f" 当前协议：`{str(selector_acceptance_protocol.get('version') or '')}`"
                 )
+            final_score_layer = (
+                selector_acceptance_summary.get("final_score_layer")
+                if isinstance(selector_acceptance_summary.get("final_score_layer"), dict)
+                else {}
+            )
+            if final_score_layer:
+                st.write(f"- **综合总分摘要**：{str(final_score_layer.get('summary_line') or '')}")
+                overall_mean_score = final_score_layer.get("overall_mean_score")
+                if overall_mean_score is not None:
+                    st.write(f"- **4类 trader 综合均分**：`{float(overall_mean_score):+.4f}`")
+                final_score_rows = list(final_score_layer.get("by_trader") or [])
+                if final_score_rows:
+                    final_score_df = pd.DataFrame(final_score_rows)
+                    preferred_cols = [
+                        "rank",
+                        "trader_type",
+                        "weighted_total_score",
+                        "weighted_top10_avg_return",
+                        "weighted_status",
+                        "breadth_status",
+                        "pool_status",
+                    ]
+                    cols = [c for c in preferred_cols if c in final_score_df.columns]
+                    st.dataframe(final_score_df[cols], use_container_width=True, hide_index=True)
             if selector_acceptance_rows:
                 acceptance_df = pd.DataFrame(selector_acceptance_rows)
                 if not acceptance_df.empty:

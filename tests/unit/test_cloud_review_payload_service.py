@@ -63,6 +63,43 @@ def test_generate_cloud_review_payload_reads_required_artifacts_and_writes_test_
         },
     )
     _write_json(
+        input_root / "tmp" / "style_fit_shadow_report_last.json",
+        {
+            "as_of_date": "2026-03-28",
+            "summary": {"fit_trader_count": 1, "mismatch_trader_count": 0},
+            "per_trader": {
+                "stable": {
+                    "status": "ok",
+                    "style_fit_score_0_1": 0.71,
+                    "style_fit_bucket": "fit",
+                }
+            },
+        },
+    )
+    _write_json(
+        input_root / "tmp" / "held_action_score_report_last.json",
+        {
+            "generated_at": "2026-03-28T02:55:00+00:00",
+            "as_of_date": "2026-03-28",
+            "evidence_mode": "shadow",
+            "formal_use_allowed": False,
+            "rl_visibility": "readonly_candidate",
+            "summary": {
+                "headline": "held_action_count=2",
+                "available_trader_count": 2,
+                "held_action_count": 2,
+            },
+            "per_trader": {
+                "stable": {
+                    "status": "ok",
+                    "held_action_count": 1,
+                    "score_0_1_mean": 0.66,
+                    "action_hint_counts": {"add_candidate": 1},
+                }
+            },
+        },
+    )
+    _write_json(
         input_root / "stock_selection_quality_weekly_rollup_last.json",
         {"as_of_date": "2026-03-28", "status": "ok"},
     )
@@ -100,6 +137,7 @@ def test_generate_cloud_review_payload_reads_required_artifacts_and_writes_test_
     assert payload["read_only"] is True
     assert payload["as_of_date"] == "2026-03-28"
     assert payload["review_request"]["evidence_priority"] == ["real", "paper", "backfill", "replay"]
+    assert payload["review_request"]["rootcause_order"] == ["formal_evaluation", "cognitive_review"]
     assert payload["prompt_contract"]["name"] == "cloud_review_reasoning_v1"
     assert "payload=" in payload["prompt_bundle"]["user_prompt"]
     assert set(payload["artifacts"].keys()) == {
@@ -107,6 +145,8 @@ def test_generate_cloud_review_payload_reads_required_artifacts_and_writes_test_
         "review_memory",
         "strategy_quality",
         "stock_selection_quality",
+        "style_fit_shadow_report",
+        "held_action_score_report",
         "stock_selection_quality_weekly_rollup",
         "stock_selection_quality_regime_slice",
         "stock_selection_factor_governance",
@@ -200,6 +240,54 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
             "as_of_date": "2026-03-28",
             "source": "training_manifest_full_features",
             "feature_group_ic": [{"group_name": "stock_daily_state", "ic_mean": 0.03}],
+            "by_trader": {"stable": {"rank_ic_by_horizon": {"20d": {"rank_ic_mean": 0.02}}}},
+        },
+    )
+    _write_json(
+        input_root / "tmp" / "style_fit_shadow_report_last.json",
+        {
+            "generated_at": "2026-03-28T02:50:00+00:00",
+            "as_of_date": "2026-03-28",
+            "evidence_mode": "shadow",
+            "summary": {
+                "headline": "fit=2 mismatch=2",
+                "available_trader_count": 4,
+                "fit_trader_count": 2,
+                "mismatch_trader_count": 2,
+                "selector_version_id": "selector_demo_v1",
+            },
+            "per_trader": {
+                "stable": {
+                    "status": "ok",
+                    "style_fit_score_0_1": 0.81,
+                    "style_fit_bucket": "fit",
+                    "feature_scope_by_trader_ref": "shared_scope_all_traders",
+                    "role_contract_version": "stable_incumbent_v1",
+                }
+            },
+        },
+    )
+    _write_json(
+        input_root / "tmp" / "held_action_score_report_last.json",
+        {
+            "generated_at": "2026-03-28T02:55:00+00:00",
+            "as_of_date": "2026-03-28",
+            "evidence_mode": "shadow",
+            "formal_use_allowed": False,
+            "rl_visibility": "readonly_candidate",
+            "summary": {
+                "headline": "held_action_count=2",
+                "available_trader_count": 2,
+                "held_action_count": 2,
+            },
+            "per_trader": {
+                "stable": {
+                    "status": "ok",
+                    "held_action_count": 1,
+                    "score_0_1_mean": 0.66,
+                    "action_hint_counts": {"add_candidate": 1},
+                }
+            },
         },
     )
     _write_json(
@@ -286,6 +374,59 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         },
     )
     _write_json(
+        input_root / "position_sizing_posterior_last.json",
+        {
+            "generated_at": "2026-03-28T03:06:00+00:00",
+            "governed": {"window_end_latest": "2026-03-28"},
+            "diagnostics": {
+                "ready_for_governed_enforce": False,
+                "reason": "too_few_windows_per_trader",
+                "windows_used": 4,
+                "traders_ready_count": 0,
+            },
+        },
+    )
+    _write_json(
+        input_root / "profit_path_diagnostics_last.json",
+        {
+            "generated_at": "2026-03-28T03:07:00+00:00",
+            "scene_type": "official_offline_eval_latest",
+            "window_end": "2026-03-28",
+            "summary": {"headline": "team 近窗收益一般", "loss_layer_status": "ready"},
+            "aggregate": {
+                "upstream_selection_loss": {"status": "ready", "loss_signal": "selection_weaker_than_equal_weight"},
+                "team_gate_loss": {"status": "ready", "loss_signal": "team_gate_weaker_than_baseline"},
+            },
+            "results": {
+                "loss_layer_summary": {
+                    "dominant_loss_layers": ["upstream_selection_loss", "team_gate_loss"]
+                }
+            },
+        },
+    )
+    _write_json(
+        input_root / "market_env_trader_weight_policy_last.json",
+        {
+            "generated_at": "2026-03-28T03:08:00+00:00",
+            "status": "ok",
+            "window_end_latest": "2026-03-28",
+            "market_env_latest": {
+                "environment": "trend_down",
+                "risk_level": "medium",
+                "model_version": "market_env_demo_v5",
+            },
+        },
+    )
+    _write_json(
+        input_root / "team_seat_budget_last.json",
+        {
+            "generated_at": "2026-03-28T03:09:00+00:00",
+            "apply_mode_effective": "preview",
+            "reason": "ok",
+            "change_reason_summary": {"frozen_seat_count": 2},
+        },
+    )
+    _write_json(
         prompt_path,
         {
             "schema_version": "cloud_review_prompt_v1",
@@ -320,6 +461,29 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert payload["formal_input_sources"]["promotion_evidence"].endswith("runtime_data/promotion_evidence_last.json")
     assert payload["formal_evidence_summary"]["offline_eval"]["by_trader"]["stable"]["candidate"]["total_return"] == 0.11
     assert payload["formal_evidence_summary"]["promotion_evidence"]["recommendation"]["decision"] == "continue_observe"
+    assert payload["formal_evidence_summary"]["stock_selection_quality"]["by_trader"]["stable"]["20d"] == 0.02
+    assert payload["formal_evidence_summary"]["style_fit_shadow_report"]["by_trader"]["stable"]["style_fit_bucket"] == "fit"
+    assert payload["formal_evidence_summary"]["held_action_score_report"]["by_trader"]["stable"]["action_hint_counts"]["add_candidate"] == 1
+    assert payload["formal_evidence_summary"]["held_action_score_report"]["formal_use_allowed"] is False
+    assert payload["formal_evidence_summary"]["position_sizing_posterior"]["reason"] == "too_few_windows_per_trader"
+    assert payload["formal_evidence_summary"]["profit_path"]["dominant_loss_layers"] == [
+        "upstream_selection_loss",
+        "team_gate_loss",
+    ]
+    assert payload["formal_evidence_summary"]["team_gate_context"]["environment"] == "trend_down"
+    assert payload["review_request"]["rootcause_order"][:3] == [
+        "formal_evaluation",
+        "upstream_selection_loss",
+        "team_gate_loss",
+    ]
+    assert payload["review_request"]["responsibility_split_hint"]["upstream_selection"] == [
+        "stock_selection_quality",
+        "style_fit_shadow_report",
+        "held_action_score_report",
+        "profit_path.aggregate.upstream_selection_loss",
+    ]
+    assert payload["artifacts"]["style_fit_shadow_report"]["summary"]["fit_trader_count"] == 2
+    assert payload["artifacts"]["held_action_score_report"]["summary"]["held_action_count"] == 2
     assert "formal_evidence_summary" in payload["prompt_bundle"]["user_prompt"]
     assert "scene_specific_checks" in payload["prompt_bundle"]["user_prompt"]
 

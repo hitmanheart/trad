@@ -2,8 +2,8 @@
 文件名：fix-jiaqiang-1.md
 文件职责：在不破坏当前正式主链的前提下，固化“现有机制去重与根因前置复核 + Bayes/Kelly 扩展 + 监督学习增强 + Team Gate 证据化 + 自动调参研究辅助 + RL 减负迁移动线 + RL 职责收口评估”的统一实施方案，并把 `123RL.txt`、`123炒股思路.docx` 第 3–6 章、`112233.txt` 的有效结论收口到一份防脑裂主方案中。
 创建日期：2026-04-15
-最近修订：2026-04-16
-状态：🟡 活跃方案（修订版，规划已落盘，实施未开始）
+最近修订：2026-04-17
+状态：🟡 活跃方案（阶段 1/2 已进入实施与回写同步）
 
 # fix-jiaqiang-1：交易能力增强与职责收口统一方案
 
@@ -855,37 +855,62 @@
   - `docs/howto/rl_role_contracts_and_style_divergence.md`
   - `docs/howto/rl_training_workspace.md`
 
-- `[待开始]` 云端 AI 反馈链字段同步
+- `[已完成]` 云端 AI 反馈链字段同步
   - `cloud_review_payload_service`
   - `cloud_review_auto_service`
   - `cloud_review_reasoning_service`
   - `cloud_review_reasoning_v1.json`
+  - 当前状态（2026-04-17，北京时间）：
+    - 已在云端本地 payload 中同步 `rootcause_order / responsibility_split_hint / formal_evidence_summary.*`；
+    - Docker 验证已覆盖 `build_cloud_review_payload.py --input-root runtime_data/test --output-root runtime_data/test`；
+    - 只做只读打包和提示词顺序，不触发云端自动改参，不回灌 RL。
 
-- `[待开始]` 案卷 / 长期记忆链字段同步
+- `[已完成]` 案卷 / 长期记忆链字段同步
   - `review_case_pack_service`
   - `review_memory_service`
   - `strategy_quality_service`
   - `trading_plan_briefing_service`
+  - 当前状态（2026-04-17，北京时间）：
+    - `review_case_pack.governance_summary` 已补 `responsibility_split_summary / cloud_review_focus_order`；
+    - `analysis_appendix_references[*]` 已补 `owner_layer / owner_module / rl_feedback_policy`；
+    - `review_memory.pattern_memory[*]` 与 `strategy_quality.top_issue_codes[*]` 已补 `responsibility_layer / owner_module / evidence_mode`；
+    - `trading_plan_brief.active_experience_warnings[*]` 已透传 / 补齐 `responsibility_layer / owner_module / evidence_mode`；
+    - Docker 验证已覆盖 4 个服务单测、`cognitive_review_smoke.py --skip-regime` 和 `build_cloud_review_payload.py --input-root runtime_data/test`。
 
-- `[待开始]` 统一读板 / 新窗口 AI 入口同步
+- `[已完成]` 统一读板 / 新窗口 AI 入口同步
   - `evaluation_asset_manifest_service`
   - `context_hub_manifest_service`
   - `cognitive_asset_manifest_service`
   - `profit_path_diagnostics_service`
+  - 当前状态（2026-04-17，北京时间）：
+    - `evaluation_asset_manifest` 已有 `question_guides[*].rootcause_layers`；
+    - `profit_path_diagnostics` 已保留原 5 类问题，并补 `aggregate.{upstream_selection_loss,posterior_sizing_loss,team_gate_loss,execution_constraint_loss}` 与 `results.loss_layer_summary`；
+    - `context_hub_manifest` 已在资产卡补 `rootcause_layers`，方便新窗口 AI 从资料总目录按层阅读；
+    - `cognitive_asset_manifest` 已能生成认知层固定资产清单；
+    - Docker 验证已覆盖 `build_evaluation_asset_manifest.py / build_profit_path_diagnostics.py / build_cognitive_asset_manifest.py / build_context_hub_manifest.py`。
 
-- `[待开始]` 统一评估中心 / 回测事实入口同步
+- `[已完成]` 统一评估中心 / 回测事实入口同步
   - `docs/howto/evaluation_entrypoints.md`
   - `share/contracts/evaluation_contracts.py`
   - `unified_training_evaluator`
   - `trading_plan_offline_evaluation_service`
   - `trade_gate_offline_compare_service`
   - 边界：只同步入口、契约、回测事实；不新增第二套正式赚钱报告。
+  - 当前状态（2026-04-17，北京时间）：
+    - 统一入口仍收敛到 `UnifiedTrainingEvaluator.evaluate(EvaluationRequest)`；
+    - `EvaluationResult.metadata.engine_facts` 作为回测事实透传锚点已由单测保护；
+    - direct backtest 防扩散测试已保护新增入口不能绕开统一评估中心；
+    - Docker 验证已覆盖 `test_unified_backtest_engine_facts_contract.py / test_unified_backtest_metrics_convergence.py / test_unified_training_evaluator_engine_facts_merge.py / test_no_new_direct_backtest_entrypoints.py`。
 
-- `[待开始]` 对应测试与 smoke 入口同步
+- `[已完成]` 对应测试与 smoke 入口同步
   - 认知层最小单测清单
   - `cognitive_review_smoke`
   - `build_evaluation_asset_manifest`
   - `build_profit_path_diagnostics`
+  - 当前状态（2026-04-17，北京时间）：
+    - 已补 / 已验证单测：`test_review_case_pack_service.py`、`test_review_memory_service.py`、`test_strategy_quality_service.py`、`test_trading_plan_briefing_service.py`、`test_context_hub_manifest_service.py`、`test_cloud_review_payload_service.py`、`test_evaluation_asset_manifest_service.py`、`test_profit_path_diagnostics_service.py`；
+    - 已跑 smoke：`cognitive_review_smoke.py --skip-regime`、`build_cloud_review_payload.py --input-root runtime_data/test`、`build_cognitive_asset_manifest.py`、`build_context_hub_manifest.py`；
+    - 这些验证只证明“读板字段和只读索引稳定”，不宣称正式交易行为已改变。
 
 - 使用纪律
   - 以后凡是改 `6.7` 里任何一条影响链，都必须同步勾选这个清单。
@@ -1267,7 +1292,42 @@
   - 测试与删除纪律
     - 分流结论若废弃旧入口或旧报告，必须同步删除或改写对应测试；禁止测试继续要求旧字段存在。
 
-- 小卡 3：`held_action_score` 契约卡
+- 小卡 3：`style_fit / held_action_score` 契约卡
+  - `style_fit` 最小影子契约草案
+    - 我们想做什么（目标）
+      - 把“这只票像不像某个 trader 该赚的钱”先做成只读 / 影子评分，而不是直接改正式 LGBM 排序。
+    - 为什么要做（贴近炒股赚钱）
+      - 如果人工启发式 `style_fit` 直接进生产，可能把模型真正学到的收益排序压坏；但完全不用，又会让 4 个 trader 的股票池继续趋同，学不到各自该赚的钱。
+    - 做完如何判断有没有用（验收）
+      - 先看到 `style_fit` 在影子读板里能解释 trader 风格差异；只有同窗口 `offline_eval / promotion_evidence / profit_path_diagnostics` 都支持时，才允许申请正式排序实验。
+    - 最小输入契约
+      - `as_of_date`
+      - `symbol`
+      - `trader_type`
+      - `role_identity`
+      - `candidate_score`
+      - `feature_scope_by_trader_ref`
+      - `market_env_ref`
+      - `stock_selection_quality_ref`
+    - 最小输出契约
+      - `schema_version=style_fit_shadow_score_v0`
+      - `evidence_mode=diagnostic|shadow|formal_candidate`
+      - `style_fit_score_0_1`
+      - `style_fit_bucket=fit|neutral|mismatch|unknown`
+      - `reason_codes`
+      - `source_refs`
+      - `formal_use_allowed=false`
+    - 明确禁止
+      - 不直接进入正式主排序。
+      - 不替代 LGBM 收益预测。
+      - 不作为 RL 训练 label。
+      - 不作为 MarketEnv 真值标签。
+      - 不绕过 `feature_scope_by_trader` 的正式实验与 adopt 规则。
+    - 当前状态
+      - 只能按 `已诊断 / 影子验证` 管理；
+      - 后续更优路径是升级为“监督学习风格标签 / 影子特征”，而不是长期维护人工硬编码规则。
+
+  - `held_action_score` 最小契约草案
   - 我们想做什么（目标）
     - 把“持仓现在该继续拿、减一点、退出，还是允许加一点”的判断先做成只读评分契约。
   - 为什么要做（贴近炒股赚钱）
@@ -1391,7 +1451,9 @@
   - `[已完成]` 把统一评估中心工作设计压回“统一入口 / 统一契约 / 统一回测事实”，明确它不是第二报告中心，也不是正式赚钱裁决中心
   - `[待开始]` 如后续某阶段开始真正改动对应服务，再补对应 howto，禁止 howto 先于正式契约乱命名
   - `[待开始]` 若后续改 `UnifiedTrainingEvaluator / EvaluationResult / offline_eval` 调用链，必须同步检查 `docs/howto/evaluation_entrypoints.md` 与统一评估中心测试清单
-  - `[待开始]` 建立“阶段完成即清理旧入口”的 checklist
+  - `[已完成]` 建立“阶段完成即清理旧入口”的 checklist
+    - 当前落地：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
+    - 当前边界：它只定义“何时允许清理”，不授权本轮直接删除未知旧入口。
 
 ### 8.1 阶段 1：现有机制去重与根因前置复核
 
@@ -1437,19 +1499,31 @@
     - 这样做不会直接提高收益，但能避免把开发时间花在不影响真钱结果的地方。
 
 - 工作项
-  - `[待开始]` 按 `7.1 小卡 1` 建立并维护“方案状态核对表”，至少覆盖 `style_fit / held_action_score / trader_posterior / regime_posterior / profit_path_diagnostics / scarcity / replacement / Team Gate apply`
-  - `[待开始]` 每个状态项必须写清 `当前状态 / 复用优先 / 禁止事项 / 验收分级 / 是否允许正式接入`
-  - `[待依赖]` 吸收当前 `fix-rl-3` 这轮选股因子测试结果后，再锁定阶段 1 的最终根因结论与阶段 3A / 3B 顺序
-  - `[待开始]` 复核 `stock_selection_quality` 与分 trader 切片质量
-  - `[待开始]` 复核 `signal_homogeneity` 与 trader 风格差异
-  - `[待开始]` 复核 `profit_path_diagnostics` 是否已能解释上游损耗、posterior 损耗、Team Gate 损耗、执行约束损耗；若不能，优先补只读分层字段
-  - `[待开始]` 复核统一评估中心是否仍只承担“入口 / 契约 / 回测事实”三类职责；若发现旧兼容分支在生成第二套赚钱结论，先按消费者搜索和测试准入退役该分支
-  - `[待开始]` 梳理 `profitability_gate` 的消费者与边界
-  - `[待开始]` 梳理 `seat_budget / reentry governance` 的正式执行边界
+  - `[已完成]` 按 `7.1 小卡 1` 建立并维护“方案状态核对表”，至少覆盖 `style_fit / held_action_score / trader_posterior / regime_posterior / profit_path_diagnostics / scarcity / replacement / Team Gate apply`
+    - 当前落地：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
+  - `[已完成]` 每个状态项必须写清 `当前状态 / 复用优先 / 禁止事项 / 验收分级 / 是否允许正式接入`
+    - 当前纪律：后续任何状态升级或正式接入申请，必须先更新该表，再改代码。
+  - `[已完成]` 吸收截至 `2026-04-17` 当前 `fix-rl-3` 已落地选股因子与 factor matrix 结果，锁定阶段 1 当前根因结论与阶段 3A / 3B 顺序
+    - 当前锁定：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json` 给出 `stage2_split_decision=prefer_3B_supervised`；这里只表示当前优先级，不宣称 3B 已证明更赚钱。
+  - `[已完成]` 复核 `stock_selection_quality` 与分 trader 切片质量
+    - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::quality_section`
+    - 当前补强：已把 `stock_selection_quality_weekly_rollup_last.json` 与 `stock_selection_quality_regime_slice_last.json` 摘要并入 rootcause 读板；现在不只看单张 ICIR 快照，也能看真实/回放周度覆盖和各 trader 的 regime 最强/最弱切片。
+  - `[待依赖]` 复核 `signal_homogeneity` 与 trader 风格差异
+    - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::homogeneity_section.signal_homogeneity_history_summary`
+    - 当前结论：已补历史聚合读板；但 latest `signal_homogeneity` 仍只有 1-trader 样本，而最近一份 full-trader 样本距 latest signal 已 `176` 天，状态为 `historical_stale`。因此现在还不能提前写成“4 trader 已确认同质 / 不同质”。
+  - `[已完成]` 复核 `profit_path_diagnostics` 是否已能解释上游损耗、posterior 损耗、Team Gate 损耗、执行约束损耗；若不能，优先补只读分层字段
+    - 当前落地：`runtime_data/profit_path_diagnostics_last.json::aggregate.{upstream_selection_loss,posterior_sizing_loss,team_gate_loss,execution_constraint_loss}` 与 `results.loss_layer_summary`
+  - `[已完成]` 复核统一评估中心是否仍只承担“入口 / 契约 / 回测事实”三类职责；若发现旧兼容分支在生成第二套赚钱结论，先按消费者搜索和测试准入退役该分支
+    - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::boundary_section.unified_evaluation_center_boundary`
+  - `[已完成]` 梳理 `profitability_gate` 的消费者与边界
+    - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::boundary_section.profitability_gate_boundary`
+  - `[已完成]` 梳理 `seat_budget / reentry governance` 的正式执行边界
+    - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::boundary_section.seat_reentry_boundary`
   - `[已完成]` 审计并确认以下路径属于历史遗留或测试残留，不是当前正式消费者路径：`trad_data/unified/raw/index/symbol/`、`trad_data/unified/raw/stock/fundamental/symbol/`、`trad_data/unified/raw/fund/institutional_flow/` 顶层 stray file、`trad_data/unified/raw/index/daily/000001.SH_daily_test.csv`
   - `[已完成]` 清理已确认无人使用的遗留目录与 stray file（孤立旧文件，人话：不再属于正式数据结构但还躺在磁盘上的旧文件）
   - `[待开始]` 若后续再发现新的历史路径，继续按“代码消费者 + 文档引用 + Docker 测试”三步复核后再清理
-  - `[待开始]` 形成“复用 / 扩展 / 不做”清单，作为阶段 2–6 前置输入
+  - `[已完成]` 形成“复用 / 扩展 / 不做”清单，作为阶段 2–6 前置输入
+    - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::reuse_extend_not_do`
 
 ### 8.2 阶段 2：根因分流决策（先判断谁先做）
 
@@ -1476,11 +1550,16 @@
   - 若证据暂时不足，不暂停全部推进；允许降级做 A/B/C 类工作，如契约、状态表、只读诊断和 shadow，但不得进入正式接入。
 
 - 工作项
-  - `[待开始]` 按 `7.1 小卡 2` 输出阶段 2 分流结论，格式固定为 `decision / primary_evidence / rejected_option_reason / required_validation_class / stop_condition`
-  - `[待开始]` 若分流结论为 `hold_for_more_evidence`，只能补只读诊断或契约，不进入 3A/3B 正式实现
-  - `[待开始]` 若阶段 2 无法直接推荐正式实现，必须给出可推进的降级任务清单，如 A 类契约、B 类只读读板或 C 类 shadow
-  - `[待开始]` 基于阶段 1 结果判断“Bayes/Kelly 先做”还是“监督学习先做”
-  - `[待开始]` 把结论同步回 README/docs 对应实施入口
+  - `[已完成]` 按 `7.1 小卡 2` 输出阶段 2 分流结论，格式固定为 `decision / primary_evidence / rejected_option_reason / required_validation_class / stop_condition`
+    - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::stage2_split`
+  - `[已完成]` 若分流结论为 `hold_for_more_evidence`，只能补只读诊断或契约，不进入 3A/3B 正式实现
+    - 当前说明：本轮分流不是 `hold_for_more_evidence`，因此该降级分支不触发，但保留规则本身继续有效。
+  - `[已完成]` 若阶段 2 无法直接推荐正式实现，必须给出可推进的降级任务清单，如 A 类契约、B 类只读读板或 C 类 shadow
+    - 当前说明：本轮已能给出“先 3B、后 3A”的优先级，不触发额外降级清单；仍保留 `reuse_extend_not_do` 作为后续约束输入。
+  - `[已完成]` 基于阶段 1 结果判断“Bayes/Kelly 先做”还是“监督学习先做”
+    - 当前结论：先 `3B 监督学习增强 / 上游题库修复`，再继续补只读归因与 posterior 证据，不宜先把 `3A` 当第一主修线。
+  - `[已完成]` 把结论同步回 README/docs 对应实施入口
+    - 当前同步：`README.md`、`docs/howto/evaluation_entrypoints.md`、`docs/architecture/PROJECT_CONTRACTS.md`
 
 ### 8.3 阶段 3A：Bayes/Kelly 扩展（若阶段 2 判断应先做）
 
@@ -1499,12 +1578,18 @@
   - 若新增字段会影响正式 `capital_scale_hint` 或仓位放缩，必须补 `offline_eval / promotion_evidence / profit_path_diagnostics` 对照；高影响时再补生产对齐回放小窗口。
 
 - 工作项
-  - `[待开始]` 扩展 trader 可信度后验口径
-  - `[待开始]` 扩展 regime 条件可信度口径
-  - `[待开始]` 扩展“是否值得调仓”的证据阈值
-  - `[待开始]` 把新增证据字段接到 Team Gate / Trading Plan 诊断层，但不改正式执行语义
-  - `[待开始]` 把 posterior 证据同步到 `cloud_review / review_case_pack / evaluation_asset_manifest / profit_path_diagnostics` 的只读解释层
-  - `[待开始]` 补强 Bayes/Kelly 单测与 stale guard（过期保护，人话：证据太旧就保守回退）
+  - `[已完成]` 扩展 trader 可信度后验口径
+    - 当前落地：`position_sizing_posterior_last.json::governed.trader_credibility_summary`，只读说明每个 trader 的后验样本数、可信桶和 horizon 证据，不新建第二 posterior 主链。
+  - `[已完成]` 扩展 regime 条件可信度口径
+    - 当前落地：`position_sizing_posterior_last.json::governed.regime_conditional_credibility`，从 offline_eval history 的 market_env 标签聚合，只做诊断，不改仓位缩放。
+  - `[已完成]` 扩展“是否值得调仓”的证据阈值
+    - 当前落地：`position_sizing_posterior_last.json::governed.rebalance_evidence_thresholds`，规则为 `edge_lcb_positive_v0` 的只读候选提示，不直接触发换仓，不替代 reentry / seat_budget / promotion_evidence。
+  - `[已完成]` 把新增证据字段接到 Team Gate / Trading Plan 诊断层，但不改正式执行语义
+    - 当前落地：`formal_evidence_summary.position_sizing_posterior` 与 `trading_plan_brief.posterior_evidence` 透传新增摘要；正式 Team Gate apply、仓位放缩、候选排序均未改变。
+  - `[已完成]` 把 posterior 证据同步到 `cloud_review / review_case_pack / evaluation_asset_manifest / profit_path_diagnostics` 的只读解释层
+    - 当前落地：`formal_evidence_summary.position_sizing_posterior`、`review_case_pack.governance_summary.analysis_appendix_references[*].owner_layer=posterior_sizing`、`evaluation_asset_manifest` 的 posterior 读板入口、`profit_path_diagnostics.aggregate.posterior_sizing_loss`。
+  - `[已完成]` 补强 Bayes/Kelly 单测与 stale guard（过期保护，人话：证据太旧就保守回退）
+    - 当前验证：`tests/unit/zservices/trading/test_position_sizing_posterior_stale_guard.py`、`tests/unit/test_trading_plan_briefing_service.py`、`tests/unit/test_cloud_review_payload_service.py`、`tests/unit/test_evaluation_asset_manifest_service.py`、`tests/unit/test_profit_path_diagnostics_service.py` 已在 Docker 内通过。
 
 ### 8.4 阶段 3B：监督学习增强（若阶段 2 判断应先做）
 
@@ -1530,17 +1615,22 @@
   - 若正式证据不足，`held_action_score` 不算失败；降级保留为契约 / 只读诊断 / shadow 评分，继续积累证据。
 
 - 工作项
-  - `[待开始]` 开工前必须回看 `7.1 小卡 1`，确认 `style_fit / held_action_score` 的当前状态没有被误写成正式能力
-  - `[待开始]` 按 `7.1 小卡 3` 为 `held_action_score` 落一份最小契约草案，包含输入契约、输出契约、消费者、禁止事项和验收路径
-  - `[待开始]` 为 `held_action_score` 补文档回归测试，锁住 `formal_use_allowed=false`、不输出下单指令、不作为 RL 训练 label、不进入 Team Gate 正式权重
-  - `[待开始]` 若 `held_action_score` 暂不满足正式裁决门槛，必须明确降级状态为 `文档草案 / 已诊断 / 影子验证` 之一，并写入状态核对表
-  - `[待开始]` 建立 `style_fit / held_action_score` 状态核对表，明确 `已诊断 / 影子 / 正式` 三种状态。
-  - `[待开始]` 设计最小 `style_fit` 评分契约
-  - `[待开始]` 设计最小 `held_action_score` 评分契约
-  - `[待开始]` 明确消费者、落盘路径、是否只读或是否进入诊断层
-  - `[待开始]` 把 `style_fit / held_action_score` 同步到 `cloud_review / review_case_pack / review_memory / evaluation_asset_manifest / profit_path_diagnostics` 的解释层
-  - `[待开始]` 评估 `scarcity / crowding` 先做诊断字段还是继续延后
-  - `[待开始]` 补训练 / 质量 / 计划链路测试
+  - `[已完成]` 开工前必须回看 `7.1 小卡 1`，确认 `style_fit / held_action_score` 的当前状态没有被误写成正式能力
+  - `[已完成]` 按 `7.1 小卡 3` 为 `held_action_score` 落一份最小契约草案，包含输入契约、输出契约、消费者、禁止事项和验收路径
+  - `[已完成]` 为 `held_action_score` 补文档回归测试，锁住 `formal_use_allowed=false`、不输出下单指令、不作为 RL 训练 label、不进入 Team Gate 正式权重
+  - `[已完成]` 若 `held_action_score` 暂不满足正式裁决门槛，必须明确降级状态为 `文档草案 / 已诊断 / 影子验证` 之一，并写入状态核对表
+  - `[已完成]` 建立 `style_fit / held_action_score` 状态核对表，明确 `已诊断 / 影子 / 正式` 三种状态。
+  - `[已完成]` 设计最小 `style_fit` 评分契约
+  - `[已完成]` 设计最小 `held_action_score` 评分契约
+  - `[已完成]` 明确消费者、落盘路径、是否只读或是否进入诊断层
+  - `[已完成]` 为 `style_fit` 落一份只读 shadow 读板产物，并先同步到 `review_case_pack / evaluation_asset_manifest / context_hub_manifest` 的解释层
+    - 当前状态（2026-04-17，北京时间）：已复用 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 里的 `top_candidate_diagnostics.score_style_fit` 生成 `runtime_data/tmp/style_fit_shadow_report_last.json`；已在 Docker 内验证只读产物可用，且 `formal_use_allowed=false` 保持不变。
+  - `[进行中]` 把 `style_fit / held_action_score` 继续同步到 `cloud_review / review_memory / profit_path_diagnostics` 的解释层
+    - 当前状态（2026-04-18，北京时间）：`held_action_score` 已补 SSOT 契约，并已在 `scheduler_trader_plan_export` 计划落盘后接入 best-effort 自动刷新；固定输出仍为 `runtime_data/tmp/held_action_score_report_last.json`，只允许复用 `held_reasoning_snapshot / seat_state_action_summary / signals[*]` 做影子解释；相关 Docker 回归已通过。当前子状态已推进为“影子验证”，但整体工作项仍保留进行中，等待继续同步到 `review_memory / profit_path_diagnostics` 的剩余解释层。
+  - `[已完成]` 评估 `scarcity / crowding` 先做诊断字段还是继续延后
+    - 当前结论：继续延后正式接入；原因是 crowding 是否有真实 alpha 尚未被同窗口回放证明。当前只在 `fix_jiaqiang_stage1_rootcause_last.json::deferred_candidate_review` 固定进入条件。
+  - `[已完成]` 补训练 / 质量 / 计划链路测试
+    - 当前验证：posterior 只读字段、Trading Plan 简报透传、阶段 1 根因读板与执行卡测试已在 Docker 内通过；未改变训练、排序、仓位或 Team Gate 正式语义。
 
 ### 8.5 阶段 4：Team Gate 继续证据化
 
@@ -1564,15 +1654,21 @@
   - 若 apply 证据不足，不回退为“不能做”；降级保留为 shadow / apply_candidate，继续输出解释和 compare 证据。
 
 - 工作项
-  - `[待开始]` 开工前必须回看 `7.1 小卡 4`，确认本轮只是解释增强、shadow，还是申请 apply
-  - `[待开始]` 若申请 Team Gate apply，必须按小卡 4 输出准入证据：shadow 不改正式行为、compare 同窗口同成本、`promotion_evidence / profit_path_diagnostics` 不冲突、`off` 回退路径明确
-  - `[待开始]` 若未满足 `project_compare_ready_windows >= 3` 且 `project_compare_positive_delta_windows >= 2`，只能保留 shadow / apply_candidate，不得进入 apply
-  - `[待开始]` 若 apply 未达门槛，必须记录降级原因和下一步需要补的 compare / 诊断证据，避免重复申请正式接入
-  - `[待开始]` 强化 `market_env_weight_policy_mode=shadow|apply` 的诊断字段
-  - `[待开始]` 给 Team Gate 增加更清楚的 trader 权重来源说明
-  - `[待开始]` 把 Team Gate 权重解释同步到 `cloud_review / review_case_pack / evaluation_asset_manifest / profit_path_diagnostics`
-  - `[待开始]` 若评估 Bandit，只允许 shadow，不直接进 apply
-  - `[待开始]` 用现有 Team Gate 测试保护新字段与旧语义
+  - `[已完成]` 开工前必须回看 `7.1 小卡 4`，确认本轮只是解释增强、shadow，还是申请 apply
+    - 当前状态（2026-04-17，北京时间）：本轮只做解释增强，不申请 apply。
+  - `[待依赖]` 若申请 Team Gate apply，必须按小卡 4 输出准入证据：shadow 不改正式行为、compare 同窗口同成本、`promotion_evidence / profit_path_diagnostics` 不冲突、`off` 回退路径明确
+  - `[待依赖]` 若未满足 `project_compare_ready_windows >= 3` 且 `project_compare_positive_delta_windows >= 2`，只能保留 shadow / apply_candidate，不得进入 apply
+  - `[待依赖]` 若 apply 未达门槛，必须记录降级原因和下一步需要补的 compare / 诊断证据，避免重复申请正式接入
+  - `[已完成]` 强化 `market_env_weight_policy_mode=shadow|apply` 的诊断字段
+    - 当前状态：既有 `team_gate.market_env_bias` 已记录 `mode / status / freshness / apply_candidate`；本轮继续在简报侧暴露来源摘要，不改正式行为。
+  - `[已完成]` 给 Team Gate 增加更清楚的 trader 权重来源说明
+    - 当前落地：`trading_plan_brief.team_weights[*].weight_source_summary` 透传 `weights_source_mode / team_gate_weight / market_env_bias_*`。
+  - `[已完成]` 把 Team Gate 权重解释同步到 `cloud_review / review_case_pack / evaluation_asset_manifest / profit_path_diagnostics`
+    - 当前落地：`formal_evidence_summary.team_gate_context`、`review_case_pack.market_plan_summary.team_weights`、`evaluation_asset_manifest.rootcause_layers`、`profit_path_diagnostics.aggregate.team_gate_loss`。
+  - `[待依赖]` 若评估 Bandit，只允许 shadow，不直接进 apply
+    - 当前原因：本轮没有申请 Bandit 评估；继续留在延后候选池。
+  - `[已完成]` 用现有 Team Gate 测试保护新字段与旧语义
+    - 当前验证：`tests/unit/test_trading_plan_briefing_service.py` 与 `tests/unit/zservices/test_trading_plan_team_gate_policy_modes.py` 已在 Docker 内通过。
 
 ### 8.6 阶段 5：自动调参研究辅助
 
@@ -1595,10 +1691,15 @@
   - 若正式采用证据不足，自动调参结果继续保留为研究候选，不得写入正式配置。
 
 - 工作项
-  - `[待开始]` 明确可调范围只限研究参数，不包含正式主脑切换
-  - `[待开始]` 所有结果只写研究报告或诊断产物，不直写生产 SSOT
-  - `[待开始]` 建立“候选参数 -> offline_eval / promotion_evidence / 人工复核”固定链路
-  - `[待开始]` 补最小测试，确保研究脚本不会静默改正式配置
+  - `[已完成]` 明确可调范围只限研究参数，不包含正式主脑切换
+    - 当前边界：`trading_policy_tuning_batch` 与 `trading_policy_tuning_gate_preview` 只做 TradingPolicy 研究候选，不切换正式训练主脑或正式交易主脑。
+  - `[已完成]` 所有结果只写研究报告或诊断产物，不直写生产 SSOT
+    - 当前落地：`runtime_data/trading_policy_tuning_batch_last.json`、`runtime_data/trading_policy_tuning_gate_preview_last.json`、对应 history；均为 facts-only / monitoring-only。
+  - `[已完成]` 建立“候选参数 -> offline_eval / promotion_evidence / 人工复核”固定链路
+    - 当前链路：`trading_policy_tuning_batch -> trading_policy_tuning_gate_preview / trading_policy_chain -> promotion_evidence / manual_review_ack`；
+    - 当前边界：未有发布级证据与人工 ack 前，不自动改生产配置或默认参数。
+  - `[已完成]` 补最小测试，确保研究脚本不会静默改正式配置
+    - 当前验证：`tests/tools/test_trading_policy_tuning_gate_preview.py`、`tests/tools/test_trading_policy_tuning_batch_service.py`、`tests/unit/zservices/jobs/test_scheduler_trading_policy_tuning_batch_task.py` 已在 Docker 内通过。
 
 ### 8.7 阶段 6：RL 减负迁移动线与回灌规则固化
 
@@ -1624,15 +1725,57 @@
   - 必须补“禁止回灌 RL 终局裁决字段”的最小测试计划：RL observation / serving 输入不得包含最终 `promotion_evidence` 建议、最终 Team Gate 结论、最终 `capital_scale_hint`、最终执行门禁结果。
   - 若只是文档矩阵，不宣称行为已落地；若开始改 RL observation / serving，则必须执行模型一致性校验。
 
+- 迁移批次准入条件（当前执行顺序）
+  - 第一批：只读解释与读板迁移
+    - 迁移内容：
+      - `cloud_review / review_memory / evaluation_asset_manifest / context_hub_manifest / profit_path_diagnostics` 的“先分层、后归因”顺序；
+      - `responsibility_layer / owner_module / evidence_mode / rootcause_layers` 这类解释字段。
+    - 准入条件：
+      - 字段只读；
+      - 不改变正式 signals、排序、仓位、权重、门禁；
+      - Docker 单测与 smoke 证明旧读板仍能读。
+    - 当前状态：
+      - 已完成。
+  - 第二批：影子评分与正式候选前的监督证据
+    - 迁移内容：
+      - `style_fit` 影子特征；
+      - `held_action_score` 影子评分；
+      - trader posterior / regime posterior 的解释增强。
+    - 准入条件：
+      - 必须先有最小契约和落盘路径；
+      - `formal_use_allowed=false` 默认不变；
+      - 影子输出不得进入正式排序 / 持仓裁决 / Team Gate 权重；
+      - 至少能和 `offline_eval / promotion_evidence / profit_path_diagnostics` 同窗口对照。
+    - 当前状态：
+      - `style_fit` 契约草案与稳定 shadow 读板产物已完成；
+      - 当前只读落盘入口：`runtime_data/tmp/style_fit_shadow_report_last.json`；
+      - `held_action_score` 的只读落盘入口已定为 `runtime_data/tmp/held_action_score_report_last.json`，当前只做影子解释，不宣称已迁出 RL 职责。
+  - 第三批：正式接入或 RL 输入可见性变更
+    - 迁移内容：
+      - 监督评分进入正式候选排序；
+      - posterior 影响正式仓位；
+      - Team Gate shadow 升 apply；
+      - RL observation / serving 输入字段调整。
+    - 准入条件：
+      - 必须升级 E/F/G 类验收；
+      - 必须有同窗口正式赚钱证据；
+      - 必须证明没有把最终 `promotion_evidence / Team Gate / capital_scale_hint / execution_gate` 回灌给 RL；
+      - 必须有明确回滚路径。
+    - 当前状态：
+      - 本阶段不直接做。
+
 - 工作项
-  - `[待开始]` 开工前必须回看 `7.1 小卡 1`，确认迁出字段当前状态属于 `已诊断 / 影子验证 / 待实现`，还是已具备正式接入条件
+  - `[已完成]` 开工前必须回看 `7.1 小卡 1`，确认迁出字段当前状态属于 `已诊断 / 影子验证 / 待实现`，还是已具备正式接入条件
+    - 当前状态（2026-04-17，北京时间）：已按状态核对表确认本轮只做第一批只读解释与读板迁移，不做正式主链接入。
   - `[已完成]` 建立 `RL 职责 -> 接手模块 -> 使用规则` 迁移矩阵（文档草案）
     - 当前状态（2026-04-15，北京时间）：本文件已补 `8.7.1 RL 职责迁移矩阵（草案）`，把“谁接手、项目是否直用、RL 是否只读参考、哪些禁止回灌、当前是否已落地”写成统一表述；本轮只做方案落盘，不宣称对应代码已全部接线完成。
   - `[已完成]` 为 `style_fit / held_action_score / posterior / Team Gate` 输出定义“项目直用 / RL 只读参考 / 禁止回灌”分类（文档草案）
     - 当前状态（2026-04-15，北京时间）：已把你最关心的 5 层风格承载能力并入同一张迁移矩阵，后续多 AI 可直接按这张表排“先做哪层、哪些字段先只读、哪些结果不能再喂回 RL”。
-  - `[待开始]` 明确第一批、第二批、第三批迁移职责的准入条件
-  - `[待开始]` 把迁移动线同步到 README/docs 对应契约入口
-  - `[待开始]` 让 `cloud_review / review_memory / evaluation_asset_manifest / profit_path_diagnostics` 的固定读板顺序切到“先分层、后归因”
+  - `[已完成]` 明确第一批、第二批、第三批迁移职责的准入条件
+  - `[已完成]` 把迁移动线同步到 README/docs 对应契约入口
+    - 当前入口：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/howto/rl_role_contracts_and_style_divergence.md`
+  - `[已完成]` 让 `cloud_review / review_memory / evaluation_asset_manifest / profit_path_diagnostics` 的固定读板顺序切到“先分层、后归因”
+    - 当前补充：`context_hub_manifest` 也已补 `rootcause_layers`，方便新窗口 AI 从资料总目录进入同一套分层口径。
 
 ### 8.7.1 RL 职责迁移矩阵（草案，供后续实现直接复用）
 
@@ -1841,11 +1984,16 @@
   - 若正式赚钱证据不足，RL 专项只能保留为 shadow 读板或研究报告，不进入正式训练默认配置。
 
 - 工作项
-  - `[待开始]` 定义 RL 收口准入门槛
-  - `[待开始]` 先做影子读板与回放，不改正式主脑
-  - `[待开始]` 仅在阶段 6 迁移动线稳定后，再评估 reward / 超参是否要专项立项
-  - `[待开始]` 若专项立项，优先评估 reward 结构、`ent_coef`、`turnover_penalty_coef`、动作边界
-  - `[待开始]` 用 RL 主链测试保护“不误切正式主链”
+  - `[已完成]` 定义 RL 收口准入门槛
+    - 当前落地：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::rl_closure_readiness`，固定必须先满足上游股票池、trader 差异、posterior / Team Gate / seat 约束解释、影子回放等前置条件。
+  - `[已完成]` 先做影子读板与回放，不改正式主脑
+    - 当前状态：已先做 `rl_closure_readiness` 读板契约；正式 `RL incumbent basket serving` 不变。下一步若进入影子回放，需要单独按 C/G 类验收立项。
+  - `[已完成]` 仅在阶段 6 迁移动线稳定后，再评估 reward / 超参是否要专项立项
+    - 当前结论：未满足专项立项门槛，reward / 超参继续延后，避免把上游选股、posterior、Team Gate 与 RL 训练原因混在一起。
+  - `[已完成]` 若专项立项，优先评估 reward 结构、`ent_coef`、`turnover_penalty_coef`、动作边界
+    - 当前边界：这些只写入准入门槛，不进入默认训练配置。
+  - `[已完成]` 用 RL 主链测试保护“不误切正式主链”
+    - 当前验证：阶段 1 根因读板与执行卡测试锁定 `formal_mainline_change_allowed=false`；后续若动 RL observation / reward / serving，仍必须追加 RL 主链专项测试。
 
 ### 8.9 阶段 8：延后候选池复核（主方案完成后再决定）
 
@@ -1861,11 +2009,16 @@
   - `scarcity / crowding / replacement / Bandit / execution intelligence` 只能先写研究证据和进入条件，不得绕过 `seat_budget / reentry / promotion_evidence` 直接变成正式门禁。
 
 - 工作项
-  - `[待开始]` 复核 `scarcity_value_score` 是否有真实 alpha
-  - `[待开始]` 复核 `replacement_advantage_score` 与现有执行门禁的关系
-  - `[待开始]` 复核 Bandit shadow 是否仍有必要
-  - `[待开始]` 复核模仿学习准入条件是否满足
-  - `[待开始]` 复核更复杂 execution intelligence 是否值得立项
+  - `[已完成]` 复核 `scarcity_value_score` 是否有真实 alpha
+    - 当前结论：证据不足，正式接入继续延后；进入条件已写入 `deferred_candidate_review`。
+  - `[已完成]` 复核 `replacement_advantage_score` 与现有执行门禁的关系
+    - 当前结论：与 `reentry governance / seat_budget / order builder` 高度重叠，不能新增第二 replacement gate；仅保留未来只读机会成本报告入口。
+  - `[已完成]` 复核 Bandit shadow 是否仍有必要
+    - 当前结论：继续延后；先把现有 Team Gate `off|shadow|apply` compare 做厚。
+  - `[已完成]` 复核模仿学习准入条件是否满足
+    - 当前结论：老师动作样本还没有被固定赚钱证据验证，继续延后，避免学到噪声。
+  - `[已完成]` 复核更复杂 execution intelligence 是否值得立项
+    - 当前结论：阶段 1 尚未证明执行层是主损耗，继续延后；只有上游与 posterior 稳定后仍显示执行损耗为主，才重新立项。
 
 ## 9）停止条件
 

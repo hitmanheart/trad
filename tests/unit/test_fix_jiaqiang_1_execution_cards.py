@@ -16,13 +16,18 @@ def _doc() -> str:
     return (root / "fix-jiaqiang-1.md").read_text(encoding="utf-8")
 
 
+def _stage1_status_doc() -> str:
+    root = Path(__file__).resolve().parents[2]
+    return (root / "docs" / "architecture" / "FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md").read_text(encoding="utf-8")
+
+
 def test_fix_jiaqiang_execution_cards_are_present() -> None:
     text = _doc()
 
     required_headings = (
         "小卡 1：方案状态核对表",
         "小卡 2：阶段 2 分流卡",
-        "小卡 3：`held_action_score` 契约卡",
+        "小卡 3：`style_fit / held_action_score` 契约卡",
         "小卡 4：Team Gate apply 准入卡",
     )
     for heading in required_headings:
@@ -87,6 +92,24 @@ def test_held_action_score_contract_stays_diagnostic_first() -> None:
         "不作为 RL 训练 label",
         "不进入 Team Gate 正式权重",
         "不替代 Order Builder 的 seat / reentry / cash 约束",
+    )
+    for marker in required_markers:
+        assert marker in text
+
+
+def test_style_fit_contract_stays_shadow_first() -> None:
+    text = _doc()
+
+    required_markers = (
+        "`schema_version=style_fit_shadow_score_v0`",
+        "`style_fit_score_0_1`",
+        "`style_fit_bucket=fit|neutral|mismatch|unknown`",
+        "`formal_use_allowed=false`",
+        "不直接进入正式主排序",
+        "不替代 LGBM 收益预测",
+        "不作为 RL 训练 label",
+        "不作为 MarketEnv 真值标签",
+        "监督学习风格标签 / 影子特征",
     )
     for marker in required_markers:
         assert marker in text
@@ -186,6 +209,29 @@ def test_fix_jiaqiang_allows_downgraded_progress_without_relaxing_formal_gates()
         "降级保留为契约 / 只读诊断 / shadow 评分",
         "降级保留为 shadow / apply_candidate",
         "自动调参结果继续保留为研究候选，不得写入正式配置",
+    )
+    for marker in required_markers:
+        assert marker in text
+
+
+def test_stage1_status_checklist_doc_exists_and_locks_formal_boundaries() -> None:
+    text = _stage1_status_doc()
+
+    required_markers = (
+        "fix-jiaqiang-1 阶段 1 状态核对表",
+        "`style_fit`",
+        "`held_action_score`",
+        "`trader_posterior`",
+        "`regime_posterior`",
+        "`profit_path_diagnostics` 分层损耗字段",
+        "`scarcity / crowding`",
+        "`replacement`",
+        "`Team Gate apply`",
+        "是否允许正式接入",
+        "不得静默改正式主排序",
+        "不得新建第二 posterior 主链",
+        "不得重算第二套 `offline_eval / promotion_evidence`",
+        "阶段完成即清理 checklist",
     )
     for marker in required_markers:
         assert marker in text

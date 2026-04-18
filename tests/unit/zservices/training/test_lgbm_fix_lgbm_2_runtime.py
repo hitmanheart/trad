@@ -93,6 +93,35 @@ def test_build_sample_weights_prefers_recent_and_same_market_state() -> None:
     assert float(weights["train"][0]) > float(weights["train"][1])
 
 
+def test_validate_shared_dataset_stats_integrity_flags_partial_processed_days() -> None:
+    from zservices.training.lgbm_training_runtime import _validate_shared_dataset_stats_integrity
+
+    out = _validate_shared_dataset_stats_integrity(
+        stats_by_trader={
+            "stable": {
+                "snapshot_days": 352,
+                "lookahead_trading_days": 13,
+                "shared_dataset_build_profile": {
+                    "phase_rows": [
+                        {"phase": "daily_snapshot_read", "calls": 53, "seconds": 1.0},
+                        {"phase": "group_finalize_numpy", "calls": 53, "seconds": 0.1},
+                    ]
+                },
+            }
+        },
+        trader_types=["stable"],
+    )
+
+    assert isinstance(out, dict)
+    assert out["error"] == "shared_dataset_build_incomplete"
+    row = out["by_trader"][0]
+    assert row["trader_type"] == "stable"
+    assert row["expected_snapshot_days"] == 352
+    assert row["processed_snapshot_days"] == 53
+    assert "processed_snapshot_days_mismatch" in row["reasons"]
+    assert "processed_snapshot_days_below_feature_warmup" in row["reasons"]
+
+
 def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path, monkeypatch) -> None:
     import share.contracts.stock_selection_feature_supply_registry as feature_reg
     import zservices.data.stock_behavior_runtime as stock_behavior_runtime
@@ -103,6 +132,8 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     model_dir = tmp_path / "models"
     runtime_dir.mkdir(parents=True, exist_ok=True)
     model_dir.mkdir(parents=True, exist_ok=True)
+    local_cache_root = tmp_path / "local_cache_root"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
     lightgbm_mod = types.ModuleType("lightgbm")
     lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
@@ -238,6 +269,9 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     assert res["success"] is True
     assert res["design_version"] == "stock_selection_lgbm_fix_lgbm_2_v1"
     assert res["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+    assert res["version_id"] == "lgbm_ranker__2026-03-26__demo_job"
+    assert res["style_fit_source_mode"] == "heuristic"
+    assert res["style_fit_shadow_version_id"] == "heuristic_shadow::lgbm_ranker__2026-03-26__demo_job"
     fit_sample_weight = _PickleableDummyRanker.last_fit_kwargs.get("sample_weight")
     assert fit_sample_weight is not None
     assert float(fit_sample_weight[0]) > float(fit_sample_weight[-1])
@@ -245,6 +279,12 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     manifest_path = Path(str(res["manifest_path"]))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+    assert manifest["version_id"] == "lgbm_ranker__2026-03-26__demo_job"
+    assert manifest["style_fit_source_mode"] == "heuristic"
+    assert manifest["style_fit_shadow_version_id"] == "heuristic_shadow::lgbm_ranker__2026-03-26__demo_job"
+    assert manifest["style_fit_shadow_label_version"] == "style_fit_shadow_label_heuristic_v0"
+    assert manifest["style_fit_shadow_artifact_path"] == "runtime_data/tmp/style_fit_shadow_report_last.json"
+    assert manifest["style_fit_shadow_status"] == "heuristic_shadow_bound"
     assert manifest["train_window_months"] == 18
     assert manifest["sample_time_decay_enabled"] is True
     assert manifest["market_state_weight_enabled"] is True
@@ -275,6 +315,8 @@ def test_train_lgbm_runtime_persists_label_spec_overrides_by_trader(tmp_path, mo
     model_dir = tmp_path / "models"
     runtime_dir.mkdir(parents=True, exist_ok=True)
     model_dir.mkdir(parents=True, exist_ok=True)
+    local_cache_root = tmp_path / "local_cache_root"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
     lightgbm_mod = types.ModuleType("lightgbm")
     lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
@@ -978,6 +1020,8 @@ def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_pa
     model_dir = tmp_path / "models"
     runtime_dir.mkdir(parents=True, exist_ok=True)
     model_dir.mkdir(parents=True, exist_ok=True)
+    local_cache_root = tmp_path / "local_cache_root"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
 
     lightgbm_mod = types.ModuleType("lightgbm")
     lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")

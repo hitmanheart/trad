@@ -62,6 +62,9 @@ _PAIRED_CONTROL_BASELINE_ROLE = "baseline_shared"
 _PAIRED_CONTROL_ALL_TRADERS_DELTA_ROLES = {
     "shared_time_decay_half_life_42_delta",
 }
+_STYLE_FIT_SHADOW_HEURISTIC_LABEL_VERSION = "style_fit_shadow_label_heuristic_v0"
+_STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH = "runtime_data/tmp/style_fit_shadow_report_last.json"
+_STYLE_FIT_SHADOW_HEURISTIC_STATUS = "heuristic_shadow_bound"
 
 
 def _emit_lgbm_ranker_progress(payload: dict[str, Any]) -> None:
@@ -358,6 +361,12 @@ def _try_load_paired_control_shared_dataset_cache(
             return None
         if trader_type not in cached_parts_by_trader or trader_type not in cached_stats_by_trader:
             return None
+    integrity = _validate_shared_dataset_stats_integrity(
+        stats_by_trader={trader_type: cached_stats_by_trader.get(trader_type) for trader_type in requested_traders},
+        trader_types=list(requested_traders),
+    )
+    if isinstance(integrity, dict):
+        return None
     return (
         {trader_type: cached_parts_by_trader[trader_type] for trader_type in requested_traders},
         {trader_type: cached_stats_by_trader[trader_type] for trader_type in requested_traders},
@@ -421,6 +430,78 @@ def _persist_paired_control_shared_dataset_cache(
         "cache_key": cache_key,
         "cache_path": str(cache_path.as_posix()),
         "requested_traders": [str(req.trader_type) for req in requests],
+    }
+
+
+def _extract_shared_dataset_phase_call_count(*, stats: dict[str, Any] | None, phase_name: str) -> int:
+    payload = dict(stats or {})
+    profile = payload.get("shared_dataset_build_profile") if isinstance(payload.get("shared_dataset_build_profile"), dict) else {}
+    rows = list(profile.get("phase_rows") or [])
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("phase") or "").strip() != str(phase_name or "").strip():
+            continue
+        try:
+            calls = int(row.get("calls") or 0)
+        except Exception:
+            calls = 0
+        if calls > 0:
+            return calls
+    return 0
+
+
+def _validate_shared_dataset_stats_integrity(
+    *,
+    stats_by_trader: dict[str, Any] | None,
+    trader_types: list[str],
+) -> dict[str, Any] | None:
+    requested = [str(item or "").strip() for item in list(trader_types or []) if str(item or "").strip()]
+    if not requested:
+        return None
+    invalid_rows: list[dict[str, Any]] = []
+    for trader_type in requested:
+        stats = dict((stats_by_trader or {}).get(trader_type) or {})
+        if not stats:
+            continue
+        expected_snapshot_days = int(stats.get("snapshot_days") or 0)
+        lookahead_days = int(stats.get("lookahead_trading_days") or 0)
+        processed_snapshot_days = _extract_shared_dataset_phase_call_count(
+            stats=stats,
+            phase_name="daily_snapshot_read",
+        )
+        if processed_snapshot_days <= 0:
+            processed_snapshot_days = _extract_shared_dataset_phase_call_count(
+                stats=stats,
+                phase_name="group_finalize_numpy",
+            )
+        minimum_required_snapshot_days = int(61 + max(0, lookahead_days))
+        reasons: list[str] = []
+        if expected_snapshot_days > 0 and processed_snapshot_days <= 0:
+            reasons.append("no_snapshot_processed")
+        if expected_snapshot_days > 0 and 0 < processed_snapshot_days < expected_snapshot_days:
+            reasons.append("processed_snapshot_days_mismatch")
+        if 0 < processed_snapshot_days < minimum_required_snapshot_days:
+            reasons.append("processed_snapshot_days_below_feature_warmup")
+        if not reasons:
+            continue
+        invalid_rows.append(
+            {
+                "trader_type": trader_type,
+                "expected_snapshot_days": int(expected_snapshot_days),
+                "processed_snapshot_days": int(processed_snapshot_days),
+                "minimum_required_snapshot_days": int(minimum_required_snapshot_days),
+                "lookahead_trading_days": int(lookahead_days),
+                "reasons": list(reasons),
+            }
+        )
+    if not invalid_rows:
+        return None
+    return {
+        "status": "invalid",
+        "error": "shared_dataset_build_incomplete",
+        "summary_line": "共享备料实际处理交易日不足，不能继续训练或写入正式 cache。",
+        "by_trader": invalid_rows,
     }
 
 
@@ -1940,6 +2021,22 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 requests=group_requests,
                 progress_callback=_group_progress_cb,
             )
+            integrity = _validate_shared_dataset_stats_integrity(
+                stats_by_trader=dict(group_stats or {}),
+                trader_types=[str(req.trader_type) for req in group_requests],
+            )
+            if isinstance(integrity, dict):
+                invalid_map = {
+                    str(item.get("trader_type") or ""): dict(item)
+                    for item in list(integrity.get("by_trader") or [])
+                    if isinstance(item, dict) and str(item.get("trader_type") or "").strip()
+                }
+                for trader_key in [str(req.trader_type) for req in group_requests]:
+                    node = dict((group_stats or {}).get(trader_key) or {})
+                    node["success"] = False
+                    node["error"] = str(integrity.get("error") or "shared_dataset_build_incomplete")
+                    node["shared_dataset_build_validation"] = dict(invalid_map.get(trader_key) or {})
+                    group_stats[trader_key] = node
             if paired_control_run_id:
                 shared_dataset_build_reuse["group_misses"].append(
                     {
@@ -1948,15 +2045,16 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                         "requested_traders": [str(req.trader_type) for req in group_requests],
                     }
                 )
-                cache_write = _persist_paired_control_shared_dataset_cache(
-                    runtime_dir=Path(runtime_dir),
-                    paired_control_run_id=paired_control_run_id,
-                    requests=group_requests,
-                    parts_by_trader=group_parts,
-                    stats_by_trader=group_stats,
-                )
-                if isinstance(cache_write, dict):
-                    shared_dataset_build_reuse["group_writes"].append(dict(cache_write))
+                if not isinstance(integrity, dict):
+                    cache_write = _persist_paired_control_shared_dataset_cache(
+                        runtime_dir=Path(runtime_dir),
+                        paired_control_run_id=paired_control_run_id,
+                        requests=group_requests,
+                        parts_by_trader=group_parts,
+                        stats_by_trader=group_stats,
+                    )
+                    if isinstance(cache_write, dict):
+                        shared_dataset_build_reuse["group_writes"].append(dict(cache_write))
         shared_parts_by_trader.update(dict(group_parts or {}))
         shared_stats_by_trader.update(dict(group_stats or {}))
     shared_dataset_build_reuse["hit_group_count"] = int(len(shared_dataset_build_reuse["group_hits"]))
@@ -2519,6 +2617,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     if manifest_industry_neutral_flags and len(set(manifest_industry_neutral_flags)) == 1:
         manifest_industry_neutral_label = bool(manifest_industry_neutral_flags[0])
 
+    resolved_selector_version_id = f"lgbm_ranker__{as_of_date}__{job_id}"
+    style_fit_shadow_trained_at = datetime.now().isoformat()
+    style_fit_source_mode = "heuristic"
+    style_fit_shadow_version_id = f"{style_fit_source_mode}_shadow::{resolved_selector_version_id}"
     manifest_dir = Path(runtime_dir) / "stock_selection_lgbm_ranker"
     manifest_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = manifest_dir / f"{as_of_date}_lgbm_ranker_manifest__{job_id}.json"
@@ -2528,11 +2630,18 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "timestamp": datetime.now().isoformat(),
                 "as_of_date": as_of_date,
                 "job_id": job_id,
+                "version_id": str(resolved_selector_version_id),
                 "design_version": design_version,
                 "feature_set_version": feature_set_version,
                 "label_family_version": label_family_version,
                 "training_profile_id": str(resolved_training_profile_id),
                 "training_profile_source": str(training_profile_source),
+                "style_fit_source_mode": str(style_fit_source_mode),
+                "style_fit_shadow_version_id": str(style_fit_shadow_version_id),
+                "style_fit_shadow_label_version": str(_STYLE_FIT_SHADOW_HEURISTIC_LABEL_VERSION),
+                "style_fit_shadow_artifact_path": str(_STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH),
+                "style_fit_shadow_trained_at": str(style_fit_shadow_trained_at),
+                "style_fit_shadow_status": str(_STYLE_FIT_SHADOW_HEURISTIC_STATUS),
                 "training_parameter_snapshot": dict(training_parameter_snapshot),
                 "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
                 "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
@@ -2622,10 +2731,29 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
 
     ok = [m for m in models if bool(m.get("success"))]
     err = [m for m in models if not bool(m.get("success"))]
+    shared_build_integrity = _validate_shared_dataset_stats_integrity(
+        stats_by_trader=dict(ds_by_trader or {}),
+        trader_types=list(trader_types),
+    )
+    top_level_error = "" if (bool(ok) and not bool(err)) else ("partial_failure" if ok else "all_failed")
+    if not ok:
+        if isinstance(shared_build_integrity, dict):
+            top_level_error = str(shared_build_integrity.get("error") or top_level_error)
+        else:
+            unique_errors = {
+                str(item.get("error") or "").strip()
+                for item in err
+                if isinstance(item, dict) and str(item.get("error") or "").strip()
+            }
+            if len(unique_errors) == 1:
+                only_error = next(iter(unique_errors))
+                if only_error:
+                    top_level_error = only_error
     # Facts-only: treat "any_success" as success to avoid incorrectly triggering fallback training.
     return {
         "success": bool(ok),
-        "error": "" if (bool(ok) and not bool(err)) else ("partial_failure" if ok else "all_failed"),
+        "error": top_level_error,
+        "version_id": str(resolved_selector_version_id),
         "models": models,
         "manifest_path": str(manifest_path.as_posix()),
         "design_version": design_version,
@@ -2633,6 +2761,12 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "label_family_version": label_family_version,
         "training_profile_id": str(resolved_training_profile_id),
         "training_profile_source": str(training_profile_source),
+        "style_fit_source_mode": str(style_fit_source_mode),
+        "style_fit_shadow_version_id": str(style_fit_shadow_version_id),
+        "style_fit_shadow_label_version": str(_STYLE_FIT_SHADOW_HEURISTIC_LABEL_VERSION),
+        "style_fit_shadow_artifact_path": str(_STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH),
+        "style_fit_shadow_trained_at": str(style_fit_shadow_trained_at),
+        "style_fit_shadow_status": str(_STYLE_FIT_SHADOW_HEURISTIC_STATUS),
         "training_parameter_snapshot": dict(training_parameter_snapshot),
         "label_spec_overrides_by_trader": dict(normalized_label_spec_overrides_by_trader),
         "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
