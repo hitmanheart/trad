@@ -175,3 +175,68 @@ def test_offline_eval_helper_backfills_missing_trader_plans_before_generation(mo
     assert diag["files_written"] == 6
     assert called["end_date"] == "2026-04-03"
     assert called["trader_types"] == ["default", "stable"]
+
+
+def test_offline_eval_helper_refreshes_fix_jiaqiang_downstream_evidence(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_trading_plan_offline_eval as mixin,
+    )
+
+    monkeypatch.setattr(
+        "zservices.preflight.profit_path_diagnostics_service.generate_profit_path_diagnostics",
+        lambda **_kwargs: {
+            "status": "ok",
+            "scene_type": "official_offline_eval_latest",
+            "window_end": "2026-04-18",
+            "artifacts": {
+                "last_path": "runtime_data/profit_path_diagnostics_last.json",
+                "scene_last_path": "runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.fix_jiaqiang_stage1_rootcause_service.generate_fix_jiaqiang_stage1_rootcause_report",
+        lambda **_kwargs: {
+            "status": "ok",
+            "stage2_split": {"decision": "prefer_3B_supervised"},
+            "homogeneity_section": {
+                "trader_style_divergence_review_readiness": {
+                    "status": "fallback_to_latest_informative_sample",
+                    "official_latest_symbol_count_total": 0,
+                }
+            },
+            "artifacts": {
+                "last_path": "runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.context_hub_manifest_service.generate_context_hub_manifest",
+        lambda **_kwargs: {
+            "status": "ok",
+            "as_of_date": "2026-04-18",
+            "missing_required_assets": [],
+        },
+    )
+
+    task = SimpleNamespace(metadata={})
+    summary = mixin._refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+        task=task,
+        trace_id="trace_demo",
+        refresh_context="offline_eval_generated",
+    )
+
+    assert summary["generated"] is True
+    assert summary["refresh_context"] == "offline_eval_generated"
+    assert task.metadata["profit_path_diagnostics"]["generated"] is True
+    assert task.metadata["profit_path_diagnostics"]["scene_type"] == "official_offline_eval_latest"
+    assert task.metadata["fix_jiaqiang_stage1_rootcause"]["stage2_split_decision"] == "prefer_3B_supervised"
+    assert (
+        task.metadata["fix_jiaqiang_stage1_rootcause"]["trader_style_divergence_readiness"]
+        == "fallback_to_latest_informative_sample"
+    )
+    assert task.metadata["context_hub_manifest"]["generated"] is True
+    assert task.metadata["context_hub_manifest"]["output_path"] == "runtime_data/context_hub/manifest/context_hub_last.json"
+    assert task.metadata["fix_jiaqiang_downstream_evidence_refresh"]["items"]["context_hub_manifest"]["status"] == "ok"

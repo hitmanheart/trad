@@ -1530,7 +1530,8 @@
     - 注意：fresh full-trader official 样本还必须有 `latest_signal_homogeneity_symbol_count_total > 0`，否则只能说明 4 个 trader 计划文件齐了，不能说明当天有选票可比较。
     - 当前触发方式：
       - selector 层样本：由正式 `stock_selection` 日常链自动落盘，必要时可直接读取对应交易日 snapshot 做上游初判。
-      - official 层样本：正式 `signal_homogeneity` 由计划生成链自动写入 `trading_plan_default.json::diagnostics`；`fix-jiaqiang-1` 阶段 1 rootcause 仍通过 `tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py` 按需刷新。人话：正式计划会自动产生日常原始样本，但阶段 1 这份汇总读板目前还是“需要看时再刷新”，不是后台常驻重算。
+      - official 层样本：正式 `signal_homogeneity` 由计划生成链自动写入 `trading_plan_default.json::diagnostics`。
+      - 阶段 1 rootcause 汇总读板：自 `2026-04-18` 晚间起，周度 `trading_plan_offline_eval` 成功或“同 window_end 跳过但仍刷新证据”时，会 best-effort 自动刷新 `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json`；`tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py` 继续保留为手动补刷入口。人话：正式计划仍负责每天产生日常原始样本，而阶段 1 这份汇总读板现在也会随周度证据链自动变新，不再只靠人手动跑。
     - 当前推进口径：优先继续积累并读取 `official` 样本（`reports/trader_plans/<YYYY-MM-DD>/...`）；后续若要接入 `production_aligned_replay` 样本，必须单独标注 `scene_type / effective_plan_root`，禁止和 official 样本混在同一条 latest 结论里。
     - 场景边界：
       - selector 样本回答“上游候选层里 4 个 trader 是否开始分化”；
@@ -1545,6 +1546,7 @@
     - 当前读板补强：`homogeneity_section.trader_style_divergence_facts` 会把 official 选票 latest、最近一次 informative 样本，以及 `rl_training_homogeneity` 当前行为分化读板并排放在一起，方便判断“问题主要卡在选票层，还是动作层”。
     - 当前读板补强：`homogeneity_section.trader_style_divergence_review_readiness` 会明确写出“当前够不够正式复核 trader 风格差异、卡在哪、下一步等什么”，避免不同人对同一份样本得出不同结论。
     - 当前收口状态：主动开发已完成；当前阻塞不在代码，而在 official latest 暂无可比选票、最近 informative 样本过薄。后续可继续先用 selector 层样本做上游差异初判，再等待新鲜且有票的 official 样本完成正式事实判断。
+    - 当前快速收口口径（2026-04-18 夜间，北京时间）：可以用历史 `reports/trader_plans/*` 里的 official informative 样本先做阶段性收口，但不能写成“最新正式日已确认”。当前 rootcause 已读到最近一次有票可比样本为 `2026-04-03`，`avg_pairwise_jaccard=0.0`；这说明历史 official 样本里 4 个 trader 选票有明显分化，但 latest `2026-04-17` 仍是 `latest_signal_homogeneity_symbol_count_total=0`，所以最新日只能写“当天无票，不具备比较价值”。人话：历史能先说明系统不是完全同质，最新日还要等有票的正式样本。
   - `[已完成]` 复核 `profit_path_diagnostics` 是否已能解释上游损耗、posterior 损耗、Team Gate 损耗、执行约束损耗；若不能，优先补只读分层字段
     - 当前落地：`runtime_data/profit_path_diagnostics_last.json::aggregate.{upstream_selection_loss,posterior_sizing_loss,team_gate_loss,execution_constraint_loss}` 与 `results.loss_layer_summary`
   - `[已完成]` 复核统一评估中心是否仍只承担“入口 / 契约 / 回测事实”三类职责；若发现旧兼容分支在生成第二套赚钱结论，先按消费者搜索和测试准入退役该分支
@@ -1687,6 +1689,7 @@
     - 当前边界（2026-04-18，北京时间）：虽然来源已经统一为监督式，但 `formal_use_allowed=false` 仍保持不变；人话：现在只是“终于看对了监督式证据”，还不是“已经允许它直接改正式排序赚钱”。
   - `[已完成]` 把 `style_fit / held_action_score` 继续同步到 `cloud_review / review_memory / profit_path_diagnostics` 的解释层
     - 当前状态（2026-04-18，北京时间）：`held_action_score` 已补 SSOT 契约，并已在 `scheduler_trader_plan_export` 计划落盘后接入 best-effort 自动刷新；固定输出仍为 `runtime_data/tmp/held_action_score_report_last.json`，只允许复用 `held_reasoning_snapshot / seat_state_action_summary / signals[*]` 做影子解释；`review_case_pack` 已能把 held 压力提炼成统一问题码并让 `review_memory` 吸收，`profit_path_diagnostics` 已补 `results.held_action_shadow_watch` 只读观察位；相关 Docker 回归已通过。
+    - 当前真环境核对（2026-04-18 夜间，北京时间）：手动 smoke 已能写出 `runtime_data/tmp/held_action_score_report_last.json`；当前状态为 `missing_held_action_score_inputs`，含义是“报告入口可用，但最近正式计划缺少可评分的 held 结构化证据”。这不是代码失败；下一次 `trader_plan_export` 产出带 held 结构化证据的计划后，会 best-effort 自动刷新为可消费摘要。
   - `[已完成]` 评估 `scarcity / crowding` 先做诊断字段还是继续延后
     - 当前结论：继续延后正式接入；原因是 crowding 是否有真实 alpha 尚未被同窗口回放证明。当前只在 `fix_jiaqiang_stage1_rootcause_last.json::deferred_candidate_review` 固定进入条件。
   - `[已完成]` 补训练 / 质量 / 计划链路测试
@@ -1836,6 +1839,7 @@
     - 当前入口：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/howto/rl_role_contracts_and_style_divergence.md`
   - `[已完成]` 让 `cloud_review / review_memory / evaluation_asset_manifest / profit_path_diagnostics` 的固定读板顺序切到“先分层、后归因”
     - 当前补充：`context_hub_manifest` 也已补 `rootcause_layers`，方便新窗口 AI 从资料总目录进入同一套分层口径。
+    - 当前真环境核对（2026-04-18 夜间，北京时间）：`context_hub` 的正式输出路径已统一为 `runtime_data/context_hub/manifest/context_hub_last.json`；周度 `offline_eval` 自动刷新 metadata 已同步改为该路径，避免继续指向旧的 `runtime_data/manifest/context_hub_last.json`。
 
 ### 8.7.1 RL 职责迁移矩阵（草案，供后续实现直接复用）
 

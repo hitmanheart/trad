@@ -32,6 +32,7 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     regime_slice_path = tmp_path / "runtime_data" / "stock_selection_quality_regime_slice_last.json"
     factor_governance_path = tmp_path / "runtime_data" / "stock_selection_factor_governance_last.json"
     selector_quality_repair_path = tmp_path / "runtime_data" / "stock_selector_quality_repair_last.json"
+    fix_jiaqiang_rootcause_path = tmp_path / "runtime_data" / "review" / "fix_jiaqiang_stage1_rootcause_last.json"
     snapshot_path.parent.mkdir(parents=True, exist_ok=True)
     snapshot_path.write_text(
         json.dumps(
@@ -260,6 +261,34 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
         ),
         encoding="utf-8",
     )
+    fix_jiaqiang_rootcause_path.parent.mkdir(parents=True, exist_ok=True)
+    fix_jiaqiang_rootcause_path.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "homogeneity_section": {
+                    "trader_style_divergence_facts": {
+                        "selector_divergence_status": "diverged",
+                        "official_divergence_status": "partially_diverged",
+                    },
+                    "trader_style_divergence_review_readiness": {
+                        "status": "fallback_to_latest_informative_sample",
+                        "summary_line": "latest official 当前无票可比；先参考最近一次 informative 样本 2026-04-03。",
+                        "next_focus": "继续积累 official 样本，确认差异是否被计划链吃掉。",
+                        "official_latest_symbol_count_total": 0,
+                        "latest_informative_sample_as_of_date": "2026-04-03",
+                        "latest_informative_sample_total_symbol_count": 7,
+                    },
+                    "latest_signal_homogeneity": {
+                        "avg_pairwise_jaccard": 0.0356,
+                        "trader_count": 4,
+                    },
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
     cache_root = tmp_path / "runtime_data" / "tmp" / "selector_quality_repair" / "shared_dataset_build_cache"
     cache_dir = cache_root / "pair_demo__12345678"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -269,6 +298,8 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
         "_resolve_project_file",
         lambda _path: selector_quality_repair_path
         if "stock_selector_quality_repair" in str(_path)
+        else fix_jiaqiang_rootcause_path
+        if "fix_jiaqiang_stage1_rootcause_last" in str(_path)
         else factor_governance_path
         if "factor_governance" in str(_path)
         else regime_slice_path
@@ -314,6 +345,9 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     assert out["selector_cache_summary"]["cache_dir_count"] == 1
     assert out["intervention_summary"]["severity"] == "warning"
     assert "人工介入修 selector" in out["intervention_summary"]["title"]
+    assert out["homogeneity_summary"]["review_readiness_status"] == "fallback_to_latest_informative_sample"
+    assert out["homogeneity_summary"]["selector_divergence_status"] == "diverged"
+    assert out["homogeneity_summary"]["latest_informative_sample_as_of_date"] == "2026-04-03"
 
 
 def test_build_production_aligned_replay_view_model_reads_runtime_and_history(tmp_path, monkeypatch) -> None:

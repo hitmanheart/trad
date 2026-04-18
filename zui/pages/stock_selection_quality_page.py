@@ -100,6 +100,7 @@ class StockSelectionQualityPage(ZBasePage):
         selector_scope_rows = list(view.get("selector_scope_rows") or [])
         selector_cache_summary = dict(view.get("selector_cache_summary") or {})
         intervention_summary = dict(view.get("intervention_summary") or {})
+        homogeneity_summary = dict(view.get("homogeneity_summary") or {})
         metadata = dict(view.get("metadata") or {})
 
         if intervention_summary:
@@ -237,6 +238,36 @@ class StockSelectionQualityPage(ZBasePage):
                 preferred_cols = ["cache_key", "size_gb", "size_bytes"]
                 cols = [c for c in preferred_cols if c in cache_df.columns]
                 st.dataframe(cache_df[cols], use_container_width=True, hide_index=True)
+
+        if homogeneity_summary:
+            st.markdown("### Trader 风格差异收口")
+            st.caption(
+                "这块回答的是：4 个 trader 到正式计划层是否还保留了差异。"
+                " 人话：这里只要确认“有一定差异”即可，不追求把重合度压到极低。"
+            )
+            st.write(f"- **根因读板文件**：`{str(homogeneity_summary.get('path') or '')}`")
+            st.write(f"- **收口状态**：`{str(homogeneity_summary.get('review_readiness_status') or '')}`")
+            summary_line = str(homogeneity_summary.get("summary_line") or "").strip()
+            if summary_line:
+                st.write(f"- **当前结论**：{summary_line}")
+            st.write(f"- **Selector 层差异状态**：`{str(homogeneity_summary.get('selector_divergence_status') or '')}`")
+            st.write(f"- **Official 层差异状态**：`{str(homogeneity_summary.get('official_divergence_status') or '')}`")
+            st.write(
+                f"- **latest official 可比较股票数**：`{int(homogeneity_summary.get('official_latest_symbol_count_total') or 0)}`"
+            )
+            informative_day = str(homogeneity_summary.get("latest_informative_sample_as_of_date") or "").strip()
+            informative_count = int(homogeneity_summary.get("latest_informative_sample_total_symbol_count") or 0)
+            if informative_day:
+                st.write(f"- **最近一次有票样本**：`{informative_day}`（symbol_total=`{informative_count}`）")
+            avg_pairwise_jaccard = float(homogeneity_summary.get("avg_pairwise_jaccard") or 0.0)
+            trader_count = int(homogeneity_summary.get("trader_count") or 0)
+            if trader_count > 0:
+                st.write(
+                    f"- **latest 样本平均重合度**：`{avg_pairwise_jaccard:.4f}`（trader_count=`{trader_count}`）"
+                )
+            next_focus = str(homogeneity_summary.get("next_focus") or "").strip()
+            if next_focus:
+                st.info(f"下一步建议：{next_focus}")
 
         if traders:
             st.markdown("### Trader 摘要")

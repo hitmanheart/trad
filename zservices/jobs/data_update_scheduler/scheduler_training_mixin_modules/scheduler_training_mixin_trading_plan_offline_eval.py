@@ -100,6 +100,101 @@ def _maybe_backfill_recent_trader_plans_for_offline_eval(
         return diag
 
 
+def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+    *,
+    task: DataUpdateTask,
+    trace_id: str,
+    refresh_context: str,
+) -> dict[str, Any]:
+    """Refresh facts-only downstream evidence after weekly offline-eval state changes."""
+
+    summary: dict[str, Any] = {
+        "generated": True,
+        "facts_only": True,
+        "refresh_context": str(refresh_context or ""),
+        "trace_id": str(trace_id or ""),
+        "items": {},
+    }
+
+    try:
+        from zservices.preflight.profit_path_diagnostics_service import generate_profit_path_diagnostics
+
+        profit_path = generate_profit_path_diagnostics(
+            scene_type="official_offline_eval_latest",
+            write=True,
+        )
+        artifacts = profit_path.get("artifacts") if isinstance(profit_path.get("artifacts"), dict) else {}
+        item = {
+            "generated": True,
+            "status": str(profit_path.get("status") or ""),
+            "scene_type": str(profit_path.get("scene_type") or "official_offline_eval_latest"),
+            "window_end": str(profit_path.get("window_end") or ""),
+            "output_path": str(artifacts.get("last_path") or "runtime_data/profit_path_diagnostics_last.json"),
+            "scene_last_path": str(
+                artifacts.get("scene_last_path")
+                or "runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json"
+            ),
+        }
+        task.metadata["profit_path_diagnostics"] = item
+        summary["items"]["profit_path_diagnostics"] = item
+    except Exception as exc:  # pragma: no cover - best effort
+        item = {"generated": False, "error": str(exc)}
+        task.metadata["profit_path_diagnostics"] = item
+        summary["items"]["profit_path_diagnostics"] = item
+
+    try:
+        from zservices.preflight.fix_jiaqiang_stage1_rootcause_service import (
+            generate_fix_jiaqiang_stage1_rootcause_report,
+        )
+
+        rootcause = generate_fix_jiaqiang_stage1_rootcause_report(write=True)
+        artifacts = rootcause.get("artifacts") if isinstance(rootcause.get("artifacts"), dict) else {}
+        homogeneity = rootcause.get("homogeneity_section") if isinstance(rootcause.get("homogeneity_section"), dict) else {}
+        readiness = (
+            homogeneity.get("trader_style_divergence_review_readiness")
+            if isinstance(homogeneity.get("trader_style_divergence_review_readiness"), dict)
+            else {}
+        )
+        stage2_split = rootcause.get("stage2_split") if isinstance(rootcause.get("stage2_split"), dict) else {}
+        item = {
+            "generated": True,
+            "status": str(rootcause.get("status") or ""),
+            "output_path": str(
+                artifacts.get("last_path") or "runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json"
+            ),
+            "stage2_split_decision": str(stage2_split.get("decision") or ""),
+            "trader_style_divergence_readiness": str(readiness.get("status") or ""),
+            "official_latest_symbol_count_total": int(readiness.get("official_latest_symbol_count_total") or 0),
+        }
+        task.metadata["fix_jiaqiang_stage1_rootcause"] = item
+        summary["items"]["fix_jiaqiang_stage1_rootcause"] = item
+    except Exception as exc:  # pragma: no cover - best effort
+        item = {"generated": False, "error": str(exc)}
+        task.metadata["fix_jiaqiang_stage1_rootcause"] = item
+        summary["items"]["fix_jiaqiang_stage1_rootcause"] = item
+
+    try:
+        from zservices.preflight.context_hub_manifest_service import generate_context_hub_manifest
+
+        manifest = generate_context_hub_manifest(write=True)
+        item = {
+            "generated": True,
+            "status": str(manifest.get("status") or ""),
+            "as_of_date": str(manifest.get("as_of_date") or ""),
+            "output_path": "runtime_data/context_hub/manifest/context_hub_last.json",
+            "missing_required_assets": list(manifest.get("missing_required_assets") or []),
+        }
+        task.metadata["context_hub_manifest"] = item
+        summary["items"]["context_hub_manifest"] = item
+    except Exception as exc:  # pragma: no cover - best effort
+        item = {"generated": False, "error": str(exc)}
+        task.metadata["context_hub_manifest"] = item
+        summary["items"]["context_hub_manifest"] = item
+
+    task.metadata["fix_jiaqiang_downstream_evidence_refresh"] = summary
+    return summary
+
+
 def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str) -> bool:
     """TradingPlan 离线评估证据任务（周末定时跑；不改变交易行为）。
 
@@ -219,6 +314,11 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                     "generated": False,
                     "error": str(exc),
                 }
+            _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+                task=task,
+                trace_id=trace_id,
+                refresh_context="offline_eval_skipped_same_window",
+            )
             logger.info(
                 "[%s] TradingPlan 离线评估证据跳过（无新 window_end）: latest=%s last=%s",
                 trace_id,
@@ -654,6 +754,11 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "generated": False,
                 "error": str(exc),
             }
+        _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+            task=task,
+            trace_id=trace_id,
+            refresh_context="offline_eval_generated",
+        )
         try:
             review_case_pack_task_id = self.create_task(
                 DataUpdateTaskType.REVIEW_CASE_PACK,

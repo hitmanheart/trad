@@ -343,6 +343,99 @@ def test_build_periodic_non_training_workbench_rows_uses_history_facts() -> None
     assert all(row["job_key"] != "daily_fundamental_analysis" for row in rows)
 
 
+def test_build_periodic_non_training_workbench_rows_surfaces_offline_eval_downstream_refresh() -> None:
+    rows = page._build_periodic_non_training_workbench_rows(
+        schedule={
+            "trading_plan_offline_eval": "10 4 * * sun",
+        },
+        history_entries=[
+            {
+                "task_type": "trading_plan_offline_eval",
+                "status": "completed",
+                "started_at": "2026-04-18T04:10:05",
+                "completed_at": "2026-04-18T04:54:59",
+                "task_id": "offline_eval_2",
+                "_file": "offline_eval_2.json",
+                "metadata": {
+                    "schedule_job_id": "trading_plan_offline_eval",
+                    "fix_jiaqiang_downstream_evidence_refresh": {
+                        "generated": True,
+                        "refresh_context": "offline_eval_generated",
+                        "items": {
+                            "profit_path_diagnostics": {"generated": True, "status": "ok"},
+                            "fix_jiaqiang_stage1_rootcause": {
+                                "generated": True,
+                                "status": "ok",
+                                "stage2_split_decision": "prefer_3B_supervised",
+                                "trader_style_divergence_readiness": "fallback_to_latest_informative_sample",
+                            },
+                            "context_hub_manifest": {"generated": True, "status": "ok"},
+                        },
+                    },
+                },
+            },
+        ],
+    )
+
+    offline_eval = next(row for row in rows if row["job_key"] == "trading_plan_offline_eval")
+    assert "证据刷新=profit:ok/rootcause:ok/context:ok" in offline_eval["last_result_summary"]
+    assert "split=prefer_3B_supervised" in offline_eval["last_result_summary"]
+    assert "homogeneity=fallback_to_latest_informative_sample" in offline_eval["last_result_summary"]
+
+
+def test_build_periodic_non_training_workbench_rows_surfaces_candidate_governance_and_trade_gate_summary() -> None:
+    rows = page._build_periodic_non_training_workbench_rows(
+        schedule={
+            "candidate_generation_governance": "0 6 * * sat",
+            "trade_gate_offline_compare": "30 4 * * sat",
+        },
+        history_entries=[
+            {
+                "task_type": "candidate_generation_governance",
+                "status": "completed",
+                "started_at": "2026-04-18T06:00:00Z",
+                "completed_at": "2026-04-18T06:02:00Z",
+                "task_id": "candidate_governance_1",
+                "_file": "candidate_governance_1.json",
+                "metadata": {
+                    "candidate_generation_governance": {
+                        "env_tag": "global",
+                        "dry_run": True,
+                        "decision": {
+                            "action": "keep_current",
+                            "reason": "challenger_not_better",
+                        },
+                    }
+                },
+            },
+            {
+                "task_type": "trade_gate_offline_compare",
+                "status": "completed",
+                "started_at": "2026-04-18T04:30:00Z",
+                "completed_at": "2026-04-18T04:35:00Z",
+                "task_id": "trade_gate_compare_1",
+                "_file": "trade_gate_compare_1.json",
+                "metadata": {
+                    "trade_gate_offline_compare": {
+                        "window_mode": "calendar_month_last_full",
+                        "window_days": 45,
+                        "recommendation": "keep_shadow_only",
+                        "summary": "governed slightly better but evidence insufficient",
+                    }
+                },
+            },
+        ],
+    )
+
+    candidate_row = next(row for row in rows if row["job_key"] == "candidate_generation_governance")
+    assert "action=keep_current" in candidate_row["last_result_summary"]
+    assert "reason=challenger_not_better" in candidate_row["last_result_summary"]
+
+    trade_gate_row = next(row for row in rows if row["job_key"] == "trade_gate_offline_compare")
+    assert "window=calendar_month_last_full/45d" in trade_gate_row["last_result_summary"]
+    assert "recommendation=keep_shadow_only" in trade_gate_row["last_result_summary"]
+
+
 def test_build_periodic_workbench_rows_hides_legacy_moe_entries(monkeypatch) -> None:
     monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
     monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})

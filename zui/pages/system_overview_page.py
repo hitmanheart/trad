@@ -853,6 +853,76 @@ def _summarize_periodic_history_entry(entry: dict[str, Any]) -> str:
             f"manifest={Path(str(train.get('manifest_path') or '-')).name}"
             f"{style_fit_part}"
         )
+    if task_type == "candidate_generation_governance":
+        governance = (
+            metadata.get("candidate_generation_governance")
+            if isinstance(metadata.get("candidate_generation_governance"), dict)
+            else {}
+        )
+        decision = governance.get("decision") if isinstance(governance.get("decision"), dict) else {}
+        if governance:
+            return (
+                f"env={governance.get('env_tag') or '-'}；"
+                f"dry_run={governance.get('dry_run') if 'dry_run' in governance else '-'}；"
+                f"action={decision.get('action') or '-'}；"
+                f"reason={decision.get('reason') or '-'}"
+            )
+    if task_type == "trade_gate_offline_compare":
+        compare = (
+            metadata.get("trade_gate_offline_compare")
+            if isinstance(metadata.get("trade_gate_offline_compare"), dict)
+            else {}
+        )
+        if compare:
+            return (
+                f"window={compare.get('window_mode') or '-'}"
+                f"/{compare.get('window_days') or '-'}d；"
+                f"recommendation={compare.get('recommendation') or '-'}；"
+                f"summary={compare.get('summary') or '-'}"
+            )
+    if task_type == "trading_plan_offline_eval":
+        schedule_job_id = str(metadata.get("schedule_job_id") or "").strip()
+        refresh = (
+            metadata.get("fix_jiaqiang_downstream_evidence_refresh")
+            if isinstance(metadata.get("fix_jiaqiang_downstream_evidence_refresh"), dict)
+            else {}
+        )
+        refresh_items = refresh.get("items") if isinstance(refresh.get("items"), dict) else {}
+
+        def _refresh_status(item_key: str) -> str:
+            node = refresh_items.get(item_key) if isinstance(refresh_items.get(item_key), dict) else {}
+            status = str(node.get("status") or "").strip()
+            if status:
+                return status
+            if node.get("generated") is True:
+                return "ok"
+            if str(node.get("error") or "").strip():
+                return "error"
+            return "-"
+
+        if refresh_items:
+            parts = [
+                f"schedule_job_id={schedule_job_id or task_type}",
+                f"task_id={entry.get('task_id') or '-'}",
+                (
+                    "证据刷新="
+                    f"profit:{_refresh_status('profit_path_diagnostics')}/"
+                    f"rootcause:{_refresh_status('fix_jiaqiang_stage1_rootcause')}/"
+                    f"context:{_refresh_status('context_hub_manifest')}"
+                ),
+            ]
+            rootcause = (
+                refresh_items.get("fix_jiaqiang_stage1_rootcause")
+                if isinstance(refresh_items.get("fix_jiaqiang_stage1_rootcause"), dict)
+                else {}
+            )
+            split_decision = str(rootcause.get("stage2_split_decision") or "").strip()
+            readiness = str(rootcause.get("trader_style_divergence_readiness") or "").strip()
+            if split_decision:
+                parts.append(f"split={split_decision}")
+            if readiness:
+                parts.append(f"homogeneity={readiness}")
+            return "；".join(parts)
     schedule_job_id = str(metadata.get("schedule_job_id") or "").strip()
     if schedule_job_id:
         return f"schedule_job_id={schedule_job_id}；task_id={entry.get('task_id') or '-'}"
