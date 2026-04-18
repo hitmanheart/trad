@@ -390,6 +390,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 周训阶段若 `style_fit_source_mode=heuristic`，只允许在任务 metadata 里写明“等待下一次正式 stock_selection 刷新”，不得把“旧选股快照 + 新 selector registry”硬拼成新的影子读板
     - full-scope 正式周训成功后，允许复用正式 `stock_selection_history` 与统一监督特征工具重训监督式 `style_fit shadow`；成功时必须把 `style_fit_source_mode` 切到 `supervised` 并更新 `style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_trained_at / style_fit_shadow_status`
     - 若某次监督式 `style_fit shadow` 重训失败，必须保留上一版成功 shadow 元数据并显式写 `style_fit_shadow_status=stale_previous_version_kept`；禁止清空 registry / manifest 里的 shadow 追踪字段
+    - 自 `2026-04-18` 起，正式 registry / manifest 若缺少上述 `style_fit shadow` 追踪字段，必须在下一次 registry bootstrap / adopt 时自动补齐，禁止让 UI、读板或 AI 只能靠运行时猜测当前 shadow 来源
+    - 监督式 `style_fit` 若未来申请进入正式排序，只允许按 `supervised shadow -> historical paired replay -> apply_candidate -> low_weight_production_blend` 路线推进；在完成历史配对回测、`offline_eval / promotion_evidence / profit_path_diagnostics` 同窗口验收前，禁止把监督式 `style_fit` 直接切成正式主分数
+    - 启发式硬编码 `style_fit` 只允许作为过渡期诊断/回退解释层存在；只有当监督式 `style_fit` 已完成正式 registry 绑定、历史配对回测、`apply_candidate` 小权重稳定窗口且确认无消费者依赖旧回退后，才允许先禁用回退、再物理删除启发式实现
     - 人话：真正刷新 `style_fit` 影子报告的时点，是“正式选股快照落盘成功之后”，不是“周训刚结束但当天还没重新选股时”。
   - 自 `2026-04-18` 起，`held_action_score shadow` 只允许作为已持仓动作解释资产存在：
     - 固定输出：`runtime_data/tmp/held_action_score_report_last.json` 与 `runtime_data/tmp/held_action_score_report_history/*.json`

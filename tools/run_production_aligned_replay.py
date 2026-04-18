@@ -75,6 +75,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cleanup-history", action="store_true", help="允许清理离线评估 history")
     parser.add_argument("--refresh-derived", action="store_true", help="回放完成后刷新 promotion/weekly review 等派生产物")
     parser.add_argument("--dry-run", action="store_true", help="只看计划与覆盖率，不执行回放")
+    parser.add_argument("--prepare-only", action="store_true", help="只生成/检查计划，不进入 offline_eval 成绩单")
     parser.add_argument("--no-resume", action="store_true", help="禁用同输入低风险 resume")
     parser.add_argument("--request-source", default="cli", help="请求来源标签（如 cli/ui）")
     return parser
@@ -101,6 +102,7 @@ def main() -> int:
         retention_days=int(args.retention_days),
         refresh_derived=bool(args.refresh_derived),
         dry_run=bool(args.dry_run),
+        prepare_only=bool(args.prepare_only),
         use_resume=not bool(args.no_resume),
         request_source=str(args.request_source),
     )

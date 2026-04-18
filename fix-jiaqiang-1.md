@@ -1326,6 +1326,8 @@
     - 当前状态
       - 只能按 `已诊断 / 影子验证` 管理；
       - 后续更优路径是升级为“监督学习风格标签 / 影子特征”，而不是长期维护人工硬编码规则。
+      - 当前推进路线固定为：`监督式 style_fit shadow -> 历史配对回测 -> apply_candidate -> 小权重进生产排序`。
+      - 启发式 `_style_fit(...)` 只允许作为过渡期诊断/回退解释层存在；若未来监督式版本满足正式证据门槛，必须先显式禁用启发式回退，再物理删除旧硬编码实现，避免生产意外吃回旧规则。
 
   - `held_action_score` 最小契约草案
   - 我们想做什么（目标）
@@ -1657,6 +1659,20 @@
   - `[已完成]` 明确消费者、落盘路径、是否只读或是否进入诊断层
   - `[已完成]` 为 `style_fit` 落一份只读 shadow 读板产物，并先同步到 `review_case_pack / evaluation_asset_manifest / context_hub_manifest` 的解释层
     - 当前状态（2026-04-17，北京时间）：已复用 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 里的 `top_candidate_diagnostics.score_style_fit` 生成 `runtime_data/tmp/style_fit_shadow_report_last.json`；已在 Docker 内验证只读产物可用，且 `formal_use_allowed=false` 保持不变。
+  - `[已完成]` 为正式 selector registry 增加 `style_fit shadow` 元数据自修复
+    - 当前状态（2026-04-18，北京时间）：`runtime_data/stock_selector_registry__global.json` 若是历史旧记录、缺少 `style_fit_source_mode / style_fit_shadow_*` 字段，现已在下一次 registry bootstrap / adopt 时自动回填；人话：以后 UI 和 AI 看正式 selector，不需要再靠“猜这版是启发式还是监督式”。
+  - `[进行中]` 监督式 `style_fit` 进入生产前的正式证据链
+    - 当前路线：`supervised shadow -> historical paired replay -> apply_candidate -> low_weight production blend`
+    - 当前边界：仍保持 `formal_use_allowed=false`，还没有进入正式主排序。
+    - 删除纪律：启发式 `_style_fit(...)` 暂不物理删除；等监督式版本完成历史配对回测、小权重稳定窗口和消费者依赖清理后，再先禁用回退、后删除实现。
+  - `[已完成]` 监督式 `style_fit` 历史配对回放最小入口
+    - 当前状态（2026-04-18，北京时间）：已新增 `tools/run_style_fit_supervised_paired_replay.py`，首版只在隔离目录生成实验版 `stock_selection` 快照，并复用 `production_aligned_replay -> offline_eval -> promotion_evidence -> profit_path_diagnostics`；不修改正式 registry、不覆盖正式 `stock_selection_history`。
+    - 首版边界：`rerank_scope=selected_symbols_only`，只能回答“是否值得做更完整测试”和“完整对比路径是否跑通”，不能单独作为正式上线证据。
+    - 最新实现修订（2026-04-18，北京时间）：
+      - 已补 `shadow_summary -> manifest` 多候选解析；若历史 summary 只剩 `/tmp/...` 临时路径但模型本体已被清理，结果会明确暴露候选路径存在性，避免误判成代码坏了。
+      - 已补“只重排请求 trader”能力；单 trader smoke 不再误重排全部 4 个 trader，减少无意义 I/O。
+      - 已补 `business_acceptance` 明确语义；若完整 compare 路径已跑通，但 `compare_scorecard` 没有可比项，会返回 `partial_error + reason=no_comparable_scorecard_items`。
+      - 当前结论：这条最小 compare 路径的“功能链”已经可跑；但基于 `rebuild_all_with_current_incumbents` 的最小窗口，当前仍容易出现空 scorecard，暂不建议直接放大到长窗夜跑。
   - `[已完成]` 把 `style_fit / held_action_score` 继续同步到 `cloud_review / review_memory / profit_path_diagnostics` 的解释层
     - 当前状态（2026-04-18，北京时间）：`held_action_score` 已补 SSOT 契约，并已在 `scheduler_trader_plan_export` 计划落盘后接入 best-effort 自动刷新；固定输出仍为 `runtime_data/tmp/held_action_score_report_last.json`，只允许复用 `held_reasoning_snapshot / seat_state_action_summary / signals[*]` 做影子解释；`review_case_pack` 已能把 held 压力提炼成统一问题码并让 `review_memory` 吸收，`profit_path_diagnostics` 已补 `results.held_action_shadow_watch` 只读观察位；相关 Docker 回归已通过。
   - `[已完成]` 评估 `scarcity / crowding` 先做诊断字段还是继续延后

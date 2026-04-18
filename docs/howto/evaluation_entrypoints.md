@@ -250,6 +250,53 @@
   - **资料总目录**：若后续云端 AI 或人工需要统一收集“训练 / paper / review / 治理 / 账户 / 市场”入口，先跑 `tools/diagnostics/build_context_hub_manifest.py`；它只做统一目录与元数据汇总，不复制正文，也不负责分析。
   - **阅读顺序纪律**：看问题卡片时，先按卡片给出的“先看什么 / 再看什么 / 为什么这样看”走，先确认正式赚钱证据，再看案卷与长期记忆，最后才把训练解释附录当研究线索。
 
+## 0.6B `style_fit` 监督式最小配对回放（研究入口，非正式生产）
+
+- 我们想做什么（目标）
+  - 用最小、隔离、可回放的一条研究入口，验证“监督式 `style_fit` 值不值得继续做更完整的正式 compare”。
+- 为什么要做（贴近炒股赚钱）
+  - 如果现在直接上长跑，最容易浪费在两件事上：一是链路没接好，跑很久才发现断；二是风格分数只是让股票更分散，但没有让 trader 更赚钱。
+- 做完如何判断有没有用（可执行验收）
+  - 至少同时满足：
+    - 实验快照生成成功；
+    - `production_aligned_replay` 能基于实验快照跑通 `offline_eval / promotion_evidence / profit_path_diagnostics`；
+    - A/B 同窗口对照能明确回答“是否值得进入下一轮更完整测试”。
+
+- 入口
+  - CLI：`tools/run_style_fit_supervised_paired_replay.py`
+
+- 适用场景
+  - 当前 `style_fit` 已有监督式 shadow 模型，但还没有正式进入排序；
+  - 想先做最小对照，回答“值不值得继续做更完整正式测试”；
+  - 想先确认完整 compare 路径能跑通，避免长跑浪费时间。
+
+- 关键边界（强约束）
+  - 这是研究入口，不是正式生产入口；
+  - 不得改写 `runtime_data/stock_selector_registry__global.json`；
+  - 不得把实验快照写回正式 `runtime_data/stock_selection_history/`；
+  - 不得把实验结果伪装成“正式 selector 已切换”；
+  - 首版最小实现只允许在历史快照的 `selected_symbols + scores` 上做重排，并且必须显式写 `rerank_scope=selected_symbols_only`；
+  - 人话：先看“当前已选股票按监督式风格重排后，值不值得继续深挖”，不是一上来就重建整条正式 selector 主链。
+
+- 固定结果入口
+  - 最近一次结果：`runtime_data/style_fit_supervised_paired_replay_last.json`
+  - 历史记录：`runtime_data/style_fit_supervised_paired_replay_history/*.json`
+  - 隔离实验快照：`runtime_data/style_fit_supervised_paired_replay_snapshots/<run_id>/`
+
+- 推荐命令（最小 smoke）
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_style_fit_supervised_paired_replay.py --start-date 2026-01-05 --end-date 2026-04-16 --window-sampling latest_only --replay-mode rebuild_all_with_current_incumbents --blend-alpha 0.05"`
+  - 若 `shadow_summary_path` 只指向历史 `/tmp/...` 临时产物，推荐直接改传 `--shadow-manifest-path runtime_data/style_fit_shadow_supervised/<manifest>.json`
+  - 人话：优先喂“持久化监督式 shadow manifest”，不要把只剩 summary、模型本体已被清理的 `/tmp` 路径当成正式输入。
+
+- 结果阅读顺序
+  - 第 1 看：`runtime_data/style_fit_supervised_paired_replay_last.json`
+  - 第 2 看：其中 `baseline_report_path / experiment_report_path`
+  - 第 3 看：对应 replay 报告里的 `offline_eval_replay`
+  - 第 4 看：对应 `profit_path_diagnostics` 场景结果
+  - 第 5 看：`status / reason / business_acceptance`
+    - 若 `status=partial_error` 且 `reason=no_comparable_scorecard_items`
+    - 人话：链路已经跑通，但这次窗口没有形成可比较成绩单，不值得直接上更长夜跑。
+
 ## 0.7 统一评价主链 vs 解释性资产 vs 认知层（必须区分）
 
 - 我们想做什么（目标）

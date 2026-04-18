@@ -626,6 +626,7 @@ class ProductionAlignedReplayRequest:
     retention_days: int = 365
     refresh_derived: bool = False
     dry_run: bool = False
+    prepare_only: bool = False
     use_resume: bool = True
     request_source: str = "cli"
 
@@ -835,6 +836,15 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
 
         if bool(request.dry_run):
             out["status"] = "dry_run"
+        elif bool(request.prepare_only):
+            out["status"] = "prepare_only"
+            out["reason"] = "prepare_only_stop_after_plan_artifacts"
+            out["results"]["prepare_only"] = {
+                "status": "ok",
+                "selected_window_ends": list(selected_window_ends),
+                "effective_plan_root": str(effective_plan_root).replace("\\", "/"),
+                "facts_only": True,
+            }
         else:
             replay_items: list[dict[str, Any]] = []
             latest_write_day = selected_window_ends[-1] if selected_window_ends else None
@@ -932,7 +942,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
 
         out["duration_seconds"] = round(float(time.monotonic() - started_monotonic), 3)
         _write_report_artifacts(report=out, request=request)
-        if request.write_reports:
+        if request.write_reports and not bool(request.prepare_only):
             try:
                 from zservices.preflight.profit_path_diagnostics_service import (
                     generate_profit_path_diagnostics,

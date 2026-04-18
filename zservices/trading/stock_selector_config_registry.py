@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from share.contracts.model_version_contracts import (
@@ -25,6 +26,15 @@ _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE = "heuristic"
 _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION = "style_fit_shadow_label_heuristic_v0"
 _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH = "runtime_data/tmp/style_fit_shadow_report_last.json"
 _STYLE_FIT_SHADOW_DEFAULT_STATUS = "heuristic_shadow_bound"
+_STYLE_FIT_SHADOW_METADATA_KEYS = (
+    "style_fit_source_mode",
+    "style_fit_shadow_version_id",
+    "style_fit_shadow_label_version",
+    "style_fit_shadow_artifact_path",
+    "style_fit_shadow_trained_at",
+    "style_fit_shadow_status",
+    "style_fit_shadow_refreshed_at",
+)
 
 
 def _resolve_style_fit_shadow_metadata(*, manifest: dict[str, Any], selector_version_id: str) -> dict[str, str]:
@@ -57,6 +67,34 @@ def _resolve_style_fit_shadow_metadata(*, manifest: dict[str, Any], selector_ver
     }
 
 
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    try:
+        if not path.exists() or not path.is_file():
+            return {}
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _style_fit_shadow_metadata_complete(metadata: dict[str, Any]) -> bool:
+    return all(str(metadata.get(key) or "").strip() for key in _STYLE_FIT_SHADOW_METADATA_KEYS)
+
+
+def _resolve_current_style_fit_shadow_metadata(current: dict[str, Any]) -> dict[str, str]:
+    metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    seed: dict[str, Any] = {}
+    manifest_path = str(metadata.get("manifest_path") or "").strip()
+    if manifest_path:
+        seed.update(_read_json_dict(Path(manifest_path)))
+    seed.update(dict(metadata))
+    selector_version_id = str(current.get("version_id") or seed.get("version_id") or "unknown_selector").strip()
+    return _resolve_style_fit_shadow_metadata(
+        manifest=seed,
+        selector_version_id=selector_version_id or "unknown_selector",
+    )
+
+
 class StockSelectorConfigRegistry:
     def __init__(self, *, base_dir: str = "runtime_data") -> None:
         self.base_dir = str(base_dir)
@@ -82,6 +120,7 @@ class StockSelectorConfigRegistry:
 
     def ensure_bootstrap_defaults(self, *, env_tag: str) -> None:
         data = self._load(env_tag)
+        changed = False
         if "current" not in data:
             data["current"] = {
                 "version_id": "lgbm_ranker_formal_default",
@@ -93,7 +132,19 @@ class StockSelectorConfigRegistry:
                     "note": "bootstrap_default_formal_lgbm_18m",
                 },
             }
-        self._save(env_tag, data)
+            changed = True
+        current = data.get("current")
+        if isinstance(current, dict):
+            metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+            if not _style_fit_shadow_metadata_complete(metadata):
+                current["metadata"] = {
+                    **dict(metadata),
+                    **_resolve_current_style_fit_shadow_metadata(current),
+                }
+                data["current"] = current
+                changed = True
+        if changed:
+            self._save(env_tag, data)
 
     def get_current(self, env_tag: str) -> dict[str, Any] | None:
         data = self._load(env_tag)

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 
@@ -149,3 +150,47 @@ def test_adopt_lgbm_manifest_defaults_shared_scope_when_manifest_missing_scope_f
     assert meta.get("style_fit_shadow_artifact_path") == "runtime_data/tmp/style_fit_shadow_report_last.json"
     assert meta.get("style_fit_shadow_status") == "heuristic_shadow_bound"
     assert str(meta.get("style_fit_shadow_refreshed_at") or "").strip()
+
+
+def test_ensure_bootstrap_defaults_backfills_missing_style_fit_shadow_metadata_from_manifest(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    manifest_path = tmp_path / "selector_manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "timestamp": "2026-04-18T10:30:00+08:00",
+                "style_fit_source_mode": "supervised",
+                "style_fit_shadow_version_id": "supervised_shadow::selector_v20260418",
+                "style_fit_shadow_label_version": "style_fit_shadow_label_open_open_return_v1",
+                "style_fit_shadow_artifact_path": "runtime_data/style_fit_shadow_supervised/2026-04-18_selector_shadow.json",
+                "style_fit_shadow_trained_at": "2026-04-18T10:31:00+08:00",
+                "style_fit_shadow_status": "supervised_shadow_trained",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    reg.set_current(
+        env_tag="global",
+        version_id="selector_v20260418",
+        config={"lgbm_ranker_enabled": True},
+        metadata={
+            "selector_engine": "lgbm_ranker",
+            "manifest_path": manifest_path.as_posix(),
+        },
+    )
+
+    reg.ensure_bootstrap_defaults(env_tag="global")
+
+    current = reg.get_current("global") or {}
+    meta = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    assert meta.get("style_fit_source_mode") == "supervised"
+    assert meta.get("style_fit_shadow_version_id") == "supervised_shadow::selector_v20260418"
+    assert meta.get("style_fit_shadow_label_version") == "style_fit_shadow_label_open_open_return_v1"
+    assert meta.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/2026-04-18_selector_shadow.json"
+    assert meta.get("style_fit_shadow_trained_at") == "2026-04-18T10:31:00+08:00"
+    assert meta.get("style_fit_shadow_status") == "supervised_shadow_trained"
+    assert meta.get("style_fit_shadow_refreshed_at") == "2026-04-18T10:31:00+08:00"

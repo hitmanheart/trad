@@ -244,6 +244,71 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert eval_calls[0]["plan_root"] == effective_plan_root
 
 
+def test_production_aligned_replay_prepare_only_stops_after_plan_artifacts(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    snapshot_root = tmp_path / "snapshots"
+    generated_root = tmp_path / "generated"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    trading_days = ["2026-01-05", "2026-01-06"]
+    for day in trading_days:
+        (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return SimpleNamespace(trading_days=list(trading_days), error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        svc,
+        "_build_current_incumbents_snapshot",
+        lambda trader_types: {
+            "stock_selector": {"status": "ok", "model_paths": {"stable": "ok"}},
+            "rl_incumbents": {"status": "ok", "by_trader": {}},
+        },
+    )
+    monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
+
+    def _fake_generate_plan(**kwargs):
+        out_dir = Path(str(kwargs["output_dir"]))
+        for trader_type in list(kwargs["trader_types"]):
+            _write_plan_file(out_dir.parent, out_dir.name, str(trader_type))
+
+    monkeypatch.setattr(svc, "generate_trading_plan_for_date", _fake_generate_plan)
+    called = {"eval": 0}
+
+    def _fake_eval(**kwargs):
+        called["eval"] += 1
+        return {"status": "ok", "summary": "should_not_run", "artifacts": {}}
+
+    monkeypatch.setattr(svc, "generate_trading_plan_offline_evaluation_report", _fake_eval)
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-06",
+        trader_types=["default", "stable"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        snapshot_root=str(snapshot_root),
+        generated_plan_root_base=str(generated_root),
+        prepare_only=True,
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "prepare_only"
+    assert report["reason"] == "prepare_only_stop_after_plan_artifacts"
+    assert report["results"]["prepare_only"]["status"] == "ok"
+    assert report["results"]["selected_window_ends"] == ["2026-01-06"]
+    assert called["eval"] == 0
+
+
 def test_production_aligned_replay_rebuild_all_with_current_incumbents_reuses_historical_account_context(
     tmp_path: Path,
     monkeypatch,
