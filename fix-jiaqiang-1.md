@@ -1326,7 +1326,7 @@
     - 当前状态
       - 只能按 `已诊断 / 影子验证` 管理；
       - 后续更优路径是升级为“监督学习风格标签 / 影子特征”，而不是长期维护人工硬编码规则。
-      - 当前推进路线固定为：`监督式 style_fit shadow -> 历史配对回测 -> apply_candidate -> 小权重进生产排序`。
+      - 当前推进路线固定为：`监督式 style_fit 来源校验 -> supervised_bound 风格读板 -> selector_money_first_v2 辅助读板 -> apply_candidate -> 小权重进生产排序`。
       - 启发式 `_style_fit(...)` 只允许作为过渡期诊断/回退解释层存在；若未来监督式版本满足正式证据门槛，必须先显式禁用启发式回退，再物理删除旧硬编码实现，避免生产意外吃回旧规则。
 
   - `held_action_score` 最小契约草案
@@ -1658,21 +1658,33 @@
   - `[已完成]` 设计最小 `held_action_score` 评分契约
   - `[已完成]` 明确消费者、落盘路径、是否只读或是否进入诊断层
   - `[已完成]` 为 `style_fit` 落一份只读 shadow 读板产物，并先同步到 `review_case_pack / evaluation_asset_manifest / context_hub_manifest` 的解释层
-    - 当前状态（2026-04-17，北京时间）：已复用 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 里的 `top_candidate_diagnostics.score_style_fit` 生成 `runtime_data/tmp/style_fit_shadow_report_last.json`；已在 Docker 内验证只读产物可用，且 `formal_use_allowed=false` 保持不变。
+    - 当前状态（2026-04-18，北京时间）：`runtime_data/tmp/style_fit_shadow_report_last.json` 已优先消费监督式 shadow 模型推理结果；候选项通过 `style_fit_score_source=supervised_shadow_model` 标明来源，且 `formal_use_allowed=false` 保持不变。
   - `[已完成]` 为正式 selector registry 增加 `style_fit shadow` 元数据自修复
-    - 当前状态（2026-04-18，北京时间）：`runtime_data/stock_selector_registry__global.json` 若是历史旧记录、缺少 `style_fit_source_mode / style_fit_shadow_*` 字段，现已在下一次 registry bootstrap / adopt 时自动回填；人话：以后 UI 和 AI 看正式 selector，不需要再靠“猜这版是启发式还是监督式”。
-  - `[进行中]` 监督式 `style_fit` 进入生产前的正式证据链
-    - 当前路线：`supervised shadow -> historical paired replay -> apply_candidate -> low_weight production blend`
+    - 当前状态（2026-04-18，北京时间）：`runtime_data/stock_selector_registry__global.json` 若是历史旧记录、缺少 `style_fit_source_mode / style_fit_shadow_*` 字段，现已在下一次 registry bootstrap / adopt 时自动回填为监督式 shadow 元数据；人话：以后 UI 和 AI 看正式 selector，不需要再猜这份风格证据来源。
+  - `[已完成]` 监督式 `style_fit` 当前生成链收口
+    - 当前路线：`supervised_source_guard -> style_fit_shadow_report(supervised_bound) -> selector_money_first_v2_aux_read -> apply_candidate -> low_weight production blend`
     - 当前边界：仍保持 `formal_use_allowed=false`，还没有进入正式主排序。
-    - 删除纪律：启发式 `_style_fit(...)` 暂不物理删除；等监督式版本完成历史配对回测、小权重稳定窗口和消费者依赖清理后，再先禁用回退、后删除实现。
-  - `[已完成]` 监督式 `style_fit` 历史配对回放最小入口
-    - 当前状态（2026-04-18，北京时间）：已新增 `tools/run_style_fit_supervised_paired_replay.py`，首版只在隔离目录生成实验版 `stock_selection` 快照，并复用 `production_aligned_replay -> offline_eval -> promotion_evidence -> profit_path_diagnostics`；不修改正式 registry、不覆盖正式 `stock_selection_history`。
-    - 首版边界：`rerank_scope=selected_symbols_only`，只能回答“是否值得做更完整测试”和“完整对比路径是否跑通”，不能单独作为正式上线证据。
-    - 最新实现修订（2026-04-18，北京时间）：
-      - 已补 `shadow_summary -> manifest` 多候选解析；若历史 summary 只剩 `/tmp/...` 临时路径但模型本体已被清理，结果会明确暴露候选路径存在性，避免误判成代码坏了。
-      - 已补“只重排请求 trader”能力；单 trader smoke 不再误重排全部 4 个 trader，减少无意义 I/O。
-      - 已补 `business_acceptance` 明确语义；若完整 compare 路径已跑通，但 `compare_scorecard` 没有可比项，会返回 `partial_error + reason=no_comparable_scorecard_items`。
-      - 当前结论：这条最小 compare 路径的“功能链”已经可跑；但基于 `rebuild_all_with_current_incumbents` 的最小窗口，当前仍容易出现空 scorecard，暂不建议直接放大到长窗夜跑。
+    - 当前纪律：旧人工规则 `style_fit` 已从当前主链退役；后续只加强监督式标签、特征、样本质量、标定和小权重生产验证，不再把人工规则作为技术选项。
+  - `[已完成]` 退役 `style_fit` 专用 compare 总分入口
+    - 当前状态（2026-04-18，北京时间）：专用 compare 服务、对应 CLI、对应测试、对应文档描述已删除；原因不是 compare 代码跑不动，而是它会形成第二套 selector 评分口径，长期很容易脑裂。
+    - 当前纪律：以后评估 `style_fit`，不再保留专用 compare 总分；统一改为“先看来源是否 supervised，再看风格是否分对人，再看正式 `selector_money_first_v2` 有没有把真钱层带坏”。
+  - `[已完成]` `style_fit` 正式评估口径固化
+    - 来源前置：`runtime_data/stock_selector_registry__global.json.current.metadata.style_fit_source_mode` 与 `runtime_data/tmp/style_fit_shadow_report_last.json.style_fit_source_mode` 必须同时为 `supervised`；任一缺失、非监督式或冲突，只允许记为研究线索，禁止正式晋级。
+    - 风格主证据：看 `runtime_data/tmp/style_fit_shadow_report_last.json.per_trader[*].style_fit_bucket` 与 `top_candidates[*].style_fit_bucket`；候选项必须写明 `style_fit_score_source=supervised_shadow_model`，否则只能算监督式证据缺失，不得当正式证据。人话：先判断股票有没有分给更适合赚钱的 trader，并确认这次看的真是监督式模型分数。
+    - 训练语义修订（2026-04-18，北京时间）：后续新训练的监督式 `style_fit shadow` 标签升级为 `style_fit_shadow_label_trader_aligned_v1`，不再把 4 个 trader 都按普通 `open_open_return_v1` 教；`opportunistic` 对齐受控进攻，`explorer` 对齐结构修复。
+    - 当前状态（2026-04-18，北京时间，已完成最小闭环）：
+      - 官方 `style_fit_shadow_report_last.json` 已优先消费监督式 shadow 模型推理结果；最新候选项可读 `style_fit_score_source=supervised_shadow_model`。
+      - 最新正式 shadow artifact 已切到 `style_fit_shadow_label_trader_aligned_v1`，并带 `opportunistic / explorer` 的个性化特征列与 `explorer` 的 daily sample cap 降噪信息。
+      - 当前结构已经明确为“4 个 trader = 4 个监督式 shadow 模型”，而不是单一共享 style_fit 模型；其中 `stable / trend` 暂时共享基础特征主干，`opportunistic / explorer` 已补个性化特征列。
+      - 下一步最省心修法：不新开比较服务、不新开第二套评分口径，只把监督式 `style_fit` 的分数解释从“全局固定 sigmoid”收口为“按 trader 自己训练分布标定”；目标是先避免把本来适合某 trader 的票因为全局绝对尺子而错判成 `mismatch`。
+      - 当前最新人工刷新结果（2026-04-18 晚间，北京时间）：在同一正式 selector 版本上重训并刷新了带 trader 分布标定的新 shadow artifact 后，`trend` 已提升到 trader_bucket=`neutral`，`opportunistic` 提升到 trader_bucket=`fit`，`explorer` 仍为 `mismatch` 但 top1 原始分位已接近 `neutral` 边界，`stable` 仍偏弱。人话：以前确实有“尺子不对”的误伤，但 `stable / explorer` 还不能只靠换尺子解决，后面仍要继续补训练语义或特征。
+      - 当前追加一轮最小修复决定（2026-04-18 晚间，北京时间）：本轮只继续修 `explorer`，不同时改 `stable`。原因是 `explorer` 当前最像“定义已对、但输入还不够会识别修复票”；最小增量优先补“短线止跌回稳”的解释特征，例如短期反弹、脱离局部低点、量能修复，再看 shadow 是否改善。人话：先让修复探索型真正看懂“开始修复”的票，这样更像在补赚钱能力，而不是继续把 4 个 trader 一起搅乱。
+      - 该轮最小修复结果（2026-04-18 夜间，北京时间）：已补 `explorer` 的 3 条短线修复特征（`return_5d / rebound_from_10d_low / volume_recovery_ratio_5d`），并在 `scheduler_iofast` 内完成正式 shadow 重训与读板刷新。结果是：`explorer` 的 trader 均值从约 `0.246` 升到约 `0.309`，top 候选首次出现 `fit`，说明“修复启动”特征有一定帮助；但整体 bucket 仍是 `mismatch`，且 validation_corr 未转正，因此本轮记为“有局部改善、但不足以继续连跑多轮”的阶段性结果。
+      - 当前阶段结论（2026-04-18 夜间，北京时间）：`style_fit` 线先阶段性收口，暂不继续连做更多实验；后续若再重启，优先回到“explorer / stable` 的训练语义与样本质量专项复核”，而不是继续小修小补堆更多特征。人话：这条线已经证明有方向感，但还没到值得继续熬更多轮的时候，先收住更省心。
+      - 上一轮未做 trader 分布标定时的人工刷新结果：`opportunistic` 已从“全量 mismatch”改善到 trader_bucket=`neutral`、top1=`fit`；`explorer` 仍是 `mismatch`；`stable / trend` 在那一版 trader-aligned shadow 下也未形成正证据，因此才继续推进本轮“按 trader 训练分布标定”的修法。
+    - 真钱辅助读板：统一复用正式 `stock_selection_quality_last.json.acceptance_summary` 的 `selector_money_first_v2`，重点看 `final_score_layer.by_trader[*].weighted_total_score` 与 `weighted_money_layer.by_trader[*].weighted_top10_avg_return`，禁止为 `style_fit` 再造第二套总分。
+    - 当前结论（2026-04-18，北京时间）：已在正式 runtime 完成一次官方读板刷新；`runtime_data/stock_selector_registry__global.json.current.metadata.style_fit_source_mode`、`runtime_data/tmp/style_fit_shadow_report_last.json.style_fit_source_mode` 与当前正式 selector manifest 已统一切到 `supervised`，正式读板和训练出来的监督式版本已绑定一致。
+    - 当前边界（2026-04-18，北京时间）：虽然来源已经统一为监督式，但 `formal_use_allowed=false` 仍保持不变；人话：现在只是“终于看对了监督式证据”，还不是“已经允许它直接改正式排序赚钱”。
   - `[已完成]` 把 `style_fit / held_action_score` 继续同步到 `cloud_review / review_memory / profit_path_diagnostics` 的解释层
     - 当前状态（2026-04-18，北京时间）：`held_action_score` 已补 SSOT 契约，并已在 `scheduler_trader_plan_export` 计划落盘后接入 best-effort 自动刷新；固定输出仍为 `runtime_data/tmp/held_action_score_report_last.json`，只允许复用 `held_reasoning_snapshot / seat_state_action_summary / signals[*]` 做影子解释；`review_case_pack` 已能把 held 压力提炼成统一问题码并让 `review_memory` 吸收，`profit_path_diagnostics` 已补 `results.held_action_shadow_watch` 只读观察位；相关 Docker 回归已通过。
   - `[已完成]` 评估 `scarcity / crowding` 先做诊断字段还是继续延后

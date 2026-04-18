@@ -54,7 +54,7 @@ def test_periodic_rows_include_stock_behavior_prepare_and_lgbm_weekly(monkeypatc
                     "trader_count": 4,
                     "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
                     "style_fit_shadow_maintenance": {
-                        "status": "skipped_heuristic_mode_wait_daily_stock_selection_refresh"
+                        "status": "supervised_shadow_pending_refresh_wait_daily_stock_selection"
                     },
                 },
             },
@@ -78,7 +78,8 @@ def test_periodic_rows_include_stock_behavior_prepare_and_lgbm_weekly(monkeypatc
     lgbm_row = next(row for row in training_rows if row["job_key"] == "lgbm_weekly_training")
     assert lgbm_row["cron"] == "30 1 * * sat"
     assert "traders=4/4" in str(lgbm_row["last_result_summary"])
-    assert "style_fit=skipped_heuristic_mode_wait_daily_stock_selection_refresh" in str(lgbm_row["last_result_summary"])
+    assert "style_fit=supervised_shadow_pending_refresh_wait_daily_stock_selection" in str(lgbm_row["last_result_summary"])
+    assert "待正式日选刷新" in str(lgbm_row["last_result_summary"])
 
 
 def test_daily_stock_selection_summary_shows_style_fit_shadow_refresh(monkeypatch) -> None:

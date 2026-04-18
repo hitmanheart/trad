@@ -123,6 +123,13 @@
     - 运行态文件：`runtime_data/production_aligned_replay_runtime.json`
     - 锁文件：`runtime_data/locks/production_aligned_replay.lock`
     - 人话：以后判断“有没有人在跑、跑到哪了、还剩多少”，统一先看这两个，不要自己猜。
+  - 运行通道：
+    - 默认通道：`official`，继续使用上面的正式运行态与锁文件；
+    - 研究通道示例：`research_demo`，使用独立运行态 / 独立锁 / 独立 last / 独立 history；
+    - 人话：正式回放和研究回放不能再抢同一条车道，避免把“研究任务占锁”误判成“正式任务异常”。
+  - Trace 追踪：
+    - 每次回放允许传 `trace_id / parent_trace_id`；
+    - 人话：以后看到一份回放结果，能追到它属于哪次外层研究、哪次 baseline / experiment，不靠猜。
   - Web 入口：
     - 页面：`生产对齐回放`
     - 人话：以后如果只是想选时间、发起后台回放、看 ETA 和历史记录，优先用这个页面，不必手敲命令。
@@ -250,52 +257,45 @@
   - **资料总目录**：若后续云端 AI 或人工需要统一收集“训练 / paper / review / 治理 / 账户 / 市场”入口，先跑 `tools/diagnostics/build_context_hub_manifest.py`；它只做统一目录与元数据汇总，不复制正文，也不负责分析。
   - **阅读顺序纪律**：看问题卡片时，先按卡片给出的“先看什么 / 再看什么 / 为什么这样看”走，先确认正式赚钱证据，再看案卷与长期记忆，最后才把训练解释附录当研究线索。
 
-## 0.6B `style_fit` 监督式最小配对回放（研究入口，非正式生产）
+## 0.6B `style_fit` 正式评估口径（固定读板，不再保留专用 compare 总分）
 
 - 我们想做什么（目标）
-  - 用最小、隔离、可回放的一条研究入口，验证“监督式 `style_fit` 值不值得继续做更完整的正式 compare”。
+  - 用一套固定读板顺序，判断当前 `style_fit` 是否真的把股票分给了更适合的 trader，并且没有把正式 selector 的真钱成绩带坏。
 - 为什么要做（贴近炒股赚钱）
-  - 如果现在直接上长跑，最容易浪费在两件事上：一是链路没接好，跑很久才发现断；二是风格分数只是让股票更分散，但没有让 trader 更赚钱。
+  - `style_fit` 的核心问题不是“再算一套新的总分”，而是“票有没有分对人”；如果再保留 `style_fit` 专用 compare 总分，后续很容易出现第二套选股裁判，最后反而看不清哪种股票池更有赚钱能力。
 - 做完如何判断有没有用（可执行验收）
   - 至少同时满足：
-    - 实验快照生成成功；
-    - `production_aligned_replay` 能基于实验快照跑通 `offline_eval / promotion_evidence / profit_path_diagnostics`；
-    - A/B 同窗口对照能明确回答“是否值得进入下一轮更完整测试”。
-
-- 入口
-  - CLI：`tools/run_style_fit_supervised_paired_replay.py`
-
-- 适用场景
-  - 当前 `style_fit` 已有监督式 shadow 模型，但还没有正式进入排序；
-  - 想先做最小对照，回答“值不值得继续做更完整正式测试”；
-  - 想先确认完整 compare 路径能跑通，避免长跑浪费时间。
+    - `style_fit_source_mode` 在正式 registry 与最新 `style_fit_shadow_report_last.json` 里都为 `supervised`；
+    - 4 个 trader 都有可读 `style_fit_bucket / top_candidates[*].style_fit_bucket`，能看出是否“票分对人了”；
+    - 再用正式 `selector_money_first_v2` 读 `stock_selection_quality_last.json`，确认 `weighted_total_score / weighted_top10_avg_return / breadth / pool_health` 没有被明显拉坏；
+    - 若任一前置缺失，只能记为研究线索，不得申请正式晋级。
+  - 人话：这套检查是在回答“票有没有分对 trader、有没有把真钱层带坏”，不是在直接回答“现在就能把它当下单主脑”。
 
 - 关键边界（强约束）
-  - 这是研究入口，不是正式生产入口；
-  - 不得改写 `runtime_data/stock_selector_registry__global.json`；
-  - 不得把实验快照写回正式 `runtime_data/stock_selection_history/`；
-  - 不得把实验结果伪装成“正式 selector 已切换”；
-  - 首版最小实现只允许在历史快照的 `selected_symbols + scores` 上做重排，并且必须显式写 `rerank_scope=selected_symbols_only`；
-  - 人话：先看“当前已选股票按监督式风格重排后，值不值得继续深挖”，不是一上来就重建整条正式 selector 主链。
+  - 不再保留 `style_fit` 专用 compare 总分服务；
+  - 不得为 `style_fit` 再新建第二套 selector 评分口径；
+  - 不得把缺失、非监督式或来源冲突的 `style_fit_shadow_report_last.json` 伪装成监督式正式证据；
+  - 不得再把任何交易计划层专项复核入口当作第一证据链。
 
-- 固定结果入口
-  - 最近一次结果：`runtime_data/style_fit_supervised_paired_replay_last.json`
-  - 历史记录：`runtime_data/style_fit_supervised_paired_replay_history/*.json`
-  - 隔离实验快照：`runtime_data/style_fit_supervised_paired_replay_snapshots/<run_id>/`
+- 固定读取入口
+  - 来源校验：`runtime_data/stock_selector_registry__global.json`
+  - 风格证据：`runtime_data/tmp/style_fit_shadow_report_last.json`
+  - 正式真钱辅助：`runtime_data/stock_selection_quality_last.json`
 
-- 推荐命令（最小 smoke）
-  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_style_fit_supervised_paired_replay.py --start-date 2026-01-05 --end-date 2026-04-16 --window-sampling latest_only --replay-mode rebuild_all_with_current_incumbents --blend-alpha 0.05"`
-  - 若 `shadow_summary_path` 只指向历史 `/tmp/...` 临时产物，推荐直接改传 `--shadow-manifest-path runtime_data/style_fit_shadow_supervised/<manifest>.json`
-  - 人话：优先喂“持久化监督式 shadow manifest”，不要把只剩 summary、模型本体已被清理的 `/tmp` 路径当成正式输入。
+- 固定阅读顺序
+  - 第 1 看：`runtime_data/stock_selector_registry__global.json.current.metadata.style_fit_source_mode`
+  - 第 2 看：`runtime_data/tmp/style_fit_shadow_report_last.json.style_fit_source_mode`
+  - 第 3 看：`runtime_data/tmp/style_fit_shadow_report_last.json.per_trader[*].style_fit_bucket`
+  - 第 4 看：`runtime_data/tmp/style_fit_shadow_report_last.json.per_trader[*].top_candidates[*].style_fit_bucket`
+  - 第 5 看：`runtime_data/stock_selection_quality_last.json.acceptance_summary.final_score_layer.by_trader[*].weighted_total_score`
+  - 第 6 看：`runtime_data/stock_selection_quality_last.json.acceptance_summary.weighted_money_layer.by_trader[*].weighted_top10_avg_return`
+  - 第 7 看：`runtime_data/stock_selection_quality_last.json.acceptance_summary.weighted_money_layer.by_trader[*].breadth_layer / pool_health_layer`
 
-- 结果阅读顺序
-  - 第 1 看：`runtime_data/style_fit_supervised_paired_replay_last.json`
-  - 第 2 看：其中 `baseline_report_path / experiment_report_path`
-  - 第 3 看：对应 replay 报告里的 `offline_eval_replay`
-  - 第 4 看：对应 `profit_path_diagnostics` 场景结果
-  - 第 5 看：`status / reason / business_acceptance`
-    - 若 `status=partial_error` 且 `reason=no_comparable_scorecard_items`
-    - 人话：链路已经跑通，但这次窗口没有形成可比较成绩单，不值得直接上更长夜跑。
+- 当前判定纪律
+  - 只要 `style_fit_source_mode` 不是 `supervised`，或 registry / report / artifact 三者来源不一致，就算某次研究对比看起来赚钱，也不得进入正式生产；
+  - 只有当“来源正确（supervised）+ 风格匹配成立 + 正式 money-first 辅助读板不恶化”同时满足，才允许申请 `apply_candidate`；
+  - 人话：先确认是监督学习版、票也分对人了、真钱层也没变差，才有资格谈晋级。
+  - 当前额外边界：即使上述条件满足，`style_fit` 也仍先按影子证据治理，不直接替代 LGBM 收益预测主分。
 
 ## 0.7 统一评价主链 vs 解释性资产 vs 认知层（必须区分）
 

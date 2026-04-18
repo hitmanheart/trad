@@ -78,6 +78,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prepare-only", action="store_true", help="只生成/检查计划，不进入 offline_eval 成绩单")
     parser.add_argument("--no-resume", action="store_true", help="禁用同输入低风险 resume")
     parser.add_argument("--request-source", default="cli", help="请求来源标签（如 cli/ui）")
+    parser.add_argument("--runtime-channel", default="official", help="运行通道；研究任务应使用独立通道")
+    parser.add_argument("--trace-id", default="", help="本次回放追踪编号")
+    parser.add_argument("--parent-trace-id", default="", help="外层任务追踪编号")
     return parser
 
 
@@ -105,6 +108,9 @@ def main() -> int:
         prepare_only=bool(args.prepare_only),
         use_resume=not bool(args.no_resume),
         request_source=str(args.request_source),
+        runtime_channel=str(args.runtime_channel),
+        trace_id=str(args.trace_id),
+        parent_trace_id=str(args.parent_trace_id),
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if str(report.get("status") or "").lower() not in {"error"} else 2

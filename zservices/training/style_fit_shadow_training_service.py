@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import json
 import pickle
-from datetime import datetime
+from collections import defaultdict
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -27,15 +28,43 @@ from share.contracts.model_version_contracts import (
 )
 from zservices.training.lgbm_training_runtime import (
     _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH,
-    _STYLE_FIT_SHADOW_HEURISTIC_LABEL_VERSION,
-    _STYLE_FIT_SHADOW_HEURISTIC_STATUS,
-    _build_features_and_label,
     _load_selection_samples,
 )
+from share.utils.stock_selection_supervised_features import (
+    build_ranker_label_from_window,
+    build_supervised_features,
+    get_default_lgbm_ranker_label_spec,
+    normalise_ohlcv_df,
+)
+from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
 
 DEFAULT_WINDOW_DAYS = 365
 DEFAULT_MIN_TRAIN_ROWS_PER_TRADER = 12
+_BASE_STYLE_FIT_FEATURE_COLS = ["avg_amount_60d", "avg_volume_60d", "volatility_20d", "return_20d"]
+_STYLE_FIT_EXTRA_FEATURE_COLS_BY_TRADER = {
+    "opportunistic": [
+        "turnover_spike_freq_20d",
+        "gap_up_freq_20d",
+        "amplitude_mean_20d",
+        "return_skew_20d",
+        "trend_persistence_10d",
+    ],
+    "explorer": [
+        "amplitude_mean_20d",
+        "crash_tail_ratio_20d",
+        "return_skew_20d",
+        "pullback_from_20d_high",
+        "trend_persistence_10d",
+        "return_5d",
+        "rebound_from_10d_low",
+        "volume_recovery_ratio_5d",
+    ],
+}
+_STYLE_FIT_MAX_SAMPLES_PER_DAY_BY_TRADER = {
+    "explorer": 30,
+}
+_STYLE_FIT_SCORE_CALIBRATION_QUANTILES = [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0]
 
 
 def _runtime_relative(path: Path, *, runtime_dir: Path) -> str:
@@ -50,6 +79,31 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _build_score_calibration(raw_scores: Any) -> dict[str, Any]:
+    arr = np.asarray(list(raw_scores), dtype=float)
+    arr = arr[np.isfinite(arr)]
+    if arr.size == 0:
+        return {
+            "method": "missing_score_calibration_v1",
+            "sample_count": 0,
+            "quantiles": [],
+            "raw_scores": [],
+            "mean": 0.0,
+            "std": 0.0,
+        }
+    quantiles = [float(item) for item in _STYLE_FIT_SCORE_CALIBRATION_QUANTILES]
+    raw_quantiles = np.quantile(arr, quantiles).astype(float).tolist()
+    std = float(np.std(arr)) if arr.size >= 2 else 0.0
+    return {
+        "method": "empirical_quantile_v1",
+        "sample_count": int(arr.size),
+        "quantiles": quantiles,
+        "raw_scores": [float(item) for item in raw_quantiles],
+        "mean": float(np.mean(arr)),
+        "std": float(std),
+    }
+
+
 def _read_json_dict(path: Path | None) -> dict[str, Any]:
     candidate = Path(path) if path is not None else None
     if candidate is None or not candidate.exists():
@@ -61,28 +115,167 @@ def _read_json_dict(path: Path | None) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def _build_style_fit_feature_row(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> dict[str, float] | None:
+    features = build_supervised_features(ohlcv_df=ohlcv_df, as_of_date=as_of_date)
+    if not isinstance(features, dict):
+        return None
+    df = normalise_ohlcv_df(ohlcv_df)
+    if df.empty or "close" not in df.columns or "volume" not in df.columns:
+        return None
+    base_ts = pd.Timestamp(as_of_date).normalize()
+    try:
+        pos0 = int(df.index.searchsorted(base_ts, side="left"))
+    except Exception:
+        return None
+    if pos0 < 0 or pos0 >= len(df.index):
+        return None
+    hist = df.iloc[: pos0 + 1].copy()
+    if hist.empty:
+        return None
+    close = pd.to_numeric(hist.get("close"), errors="coerce").astype(float)
+    open_ = pd.to_numeric(hist.get("open"), errors="coerce").astype(float) if "open" in hist.columns else close
+    high = pd.to_numeric(hist.get("high"), errors="coerce").astype(float) if "high" in hist.columns else close
+    low = pd.to_numeric(hist.get("low"), errors="coerce").astype(float) if "low" in hist.columns else close
+    volume = pd.to_numeric(hist.get("volume"), errors="coerce").astype(float)
+    rets = close.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
+    if close.empty or volume.empty:
+        return None
+    recent20_close = close.tail(20)
+    recent20_high = high.tail(20)
+    recent20_low = low.tail(20)
+    recent20_rets = rets.tail(20)
+    recent10_rets = rets.tail(10)
+    recent20_volume = volume.tail(20)
+    recent5_volume = volume.tail(5)
+    recent10_low = low.tail(10)
+    amplitude = ((recent20_high - recent20_low) / recent20_close.replace(0.0, np.nan)).replace([np.inf, -np.inf], np.nan)
+    gap = (open_ / close.shift(1) - 1.0).replace([np.inf, -np.inf], np.nan).tail(20)
+    volume_mean = volume.rolling(60, min_periods=5).mean()
+    volume_spike = (volume / volume_mean.replace(0.0, np.nan)).replace([np.inf, -np.inf], np.nan).tail(20)
+    high20 = high.rolling(20, min_periods=5).max()
+    ret_5d_series = close.pct_change(periods=5)
+    ret_5d = float(ret_5d_series.iloc[-1]) if len(ret_5d_series) else float("nan")
+    recent10_low_min = float(recent10_low.min()) if not recent10_low.dropna().empty else float("nan")
+    rebound_from_10d_low = (
+        float(close.iloc[-1] / recent10_low_min - 1.0)
+        if np.isfinite(recent10_low_min) and recent10_low_min > 0.0
+        else float("nan")
+    )
+    volume_recovery_ratio_5d = (
+        float(recent5_volume.mean() / recent20_volume.mean() - 1.0)
+        if not recent5_volume.dropna().empty and not recent20_volume.dropna().empty and float(recent20_volume.mean()) > 0.0
+        else float("nan")
+    )
+    features.update(
+        {
+            "amplitude_mean_20d": float(amplitude.mean()) if not amplitude.dropna().empty else float("nan"),
+            "gap_up_freq_20d": float((gap.dropna() > 0.01).mean()) if not gap.dropna().empty else float("nan"),
+            "turnover_spike_freq_20d": float((volume_spike.dropna() > 1.8).mean()) if not volume_spike.dropna().empty else float("nan"),
+            "return_skew_20d": float(recent20_rets.skew()) if len(recent20_rets.dropna()) >= 3 else float("nan"),
+            "crash_tail_ratio_20d": float((recent20_rets.dropna() < -0.05).mean()) if not recent20_rets.dropna().empty else float("nan"),
+            "trend_persistence_10d": float((recent10_rets.dropna() > 0.0).mean()) if not recent10_rets.dropna().empty else float("nan"),
+            "pullback_from_20d_high": float(close.iloc[-1] / high20.iloc[-1] - 1.0) if len(high20) and float(high20.iloc[-1]) > 0.0 else float("nan"),
+            "return_5d": float(ret_5d) if np.isfinite(ret_5d) else float("nan"),
+            "rebound_from_10d_low": float(rebound_from_10d_low) if np.isfinite(rebound_from_10d_low) else float("nan"),
+            "volume_recovery_ratio_5d": float(volume_recovery_ratio_5d) if np.isfinite(volume_recovery_ratio_5d) else float("nan"),
+        }
+    )
+    return features
+
+
+def _build_style_fit_features_and_label(
+    *,
+    symbol: str,
+    as_of_date: str,
+    trader_type: str,
+    horizon_days: int,
+    lookback_days: int,
+    commission: float,
+    slippage: float,
+) -> tuple[dict[str, float], float, dict[str, Any]] | None:
+    mgr = get_local_unified_data_manager()
+    base_dt = datetime.strptime(as_of_date, "%Y-%m-%d").date()
+    start = (base_dt - timedelta(days=lookback_days + 20)).isoformat()
+    end = (base_dt + timedelta(days=horizon_days + 30)).isoformat()
+    raw = mgr.get_stock_data(symbol=symbol, start_date=start, end_date=end)
+    if not isinstance(raw, pd.DataFrame) or raw.empty:
+        return None
+    features = _build_style_fit_feature_row(ohlcv_df=raw, as_of_date=as_of_date)
+    if features is None:
+        return None
+    df = normalise_ohlcv_df(raw)
+    if df.empty or "open" not in df.columns:
+        return None
+    base_ts = pd.Timestamp(as_of_date).normalize()
+    try:
+        pos0 = int(df.index.searchsorted(base_ts, side="left"))
+    except Exception:
+        return None
+    pos_entry = pos0 + 1
+    pos_exit = pos_entry + int(horizon_days)
+    if pos_entry <= pos0 or pos_exit <= pos_entry or pos_exit >= len(df.index):
+        return None
+    label_spec = get_default_lgbm_ranker_label_spec(trader_type=trader_type, horizon_days=horizon_days)
+    win = df.iloc[pos_entry : pos_exit + 1].copy()
+    label_value = build_ranker_label_from_window(
+        label_family=str(label_spec.get("label_family") or "raw_return_v1"),
+        open_entry=float(df.iloc[pos_entry]["open"]),
+        open_exit=float(df.iloc[pos_exit]["open"]),
+        highs=pd.to_numeric(win.get("high"), errors="coerce").astype(float).tolist() if "high" in win.columns else [],
+        lows=pd.to_numeric(win.get("low"), errors="coerce").astype(float).tolist() if "low" in win.columns else [],
+        commission=float(commission),
+        slippage=float(slippage),
+        epsilon=float(label_spec.get("label_epsilon") or 0.005),
+        tail_risk_threshold=float(label_spec.get("tail_risk_threshold") or 0.08),
+    )
+    if label_value is None:
+        return None
+    return features, float(label_value), dict(label_spec)
+
+
 def _resolve_previous_shadow_metadata(previous_registry_metadata: dict[str, Any] | None) -> dict[str, str] | None:
     meta = dict(previous_registry_metadata or {})
+    source_mode = str(meta.get("style_fit_source_mode") or "").strip().lower()
+    if source_mode != "supervised":
+        return None
     version_id = str(meta.get("style_fit_shadow_version_id") or "").strip()
     if not version_id:
         return None
-    source_mode = str(meta.get("style_fit_source_mode") or "").strip() or "heuristic"
     return {
         "style_fit_source_mode": str(source_mode),
         "style_fit_shadow_version_id": version_id,
         "style_fit_shadow_label_version": str(
             meta.get("style_fit_shadow_label_version")
-            or (
-                STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION
-                if source_mode == "supervised"
-                else _STYLE_FIT_SHADOW_HEURISTIC_LABEL_VERSION
-            )
+            or STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION
         ),
         "style_fit_shadow_artifact_path": str(
             meta.get("style_fit_shadow_artifact_path") or _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH
         ),
         "style_fit_shadow_trained_at": str(meta.get("style_fit_shadow_trained_at") or ""),
         "style_fit_shadow_status": "stale_previous_version_kept",
+    }
+
+
+def _apply_style_fit_sample_cap(*, trader_type: str, samples: list[Any]) -> tuple[list[Any], dict[str, Any]]:
+    cap = int(_STYLE_FIT_MAX_SAMPLES_PER_DAY_BY_TRADER.get(str(trader_type).strip().lower(), 0) or 0)
+    if cap <= 0:
+        return list(samples), {"cap_per_day": None, "days_trimmed": 0, "dropped_samples": 0}
+    grouped: dict[str, list[Any]] = defaultdict(list)
+    for sample in list(samples or []):
+        grouped[str(getattr(sample, "as_of_date", ""))].append(sample)
+    trimmed: list[Any] = []
+    days_trimmed = 0
+    dropped = 0
+    for as_of_date in sorted(grouped.keys()):
+        rows = list(grouped.get(as_of_date) or [])
+        if len(rows) > cap:
+            days_trimmed += 1
+            dropped += len(rows) - cap
+        trimmed.extend(rows[:cap])
+    return trimmed, {
+        "cap_per_day": int(cap),
+        "days_trimmed": int(days_trimmed),
+        "dropped_samples": int(dropped),
     }
 
 
@@ -192,16 +385,26 @@ def train_style_fit_shadow_supervised(
         slippage = 0.0
 
     for trader_type in selected_traders:
-        trader_samples = list(per_trader_rows.get(trader_type) or [])
+        trader_samples_raw = list(per_trader_rows.get(trader_type) or [])
+        trader_samples, sample_cap_meta = _apply_style_fit_sample_cap(
+            trader_type=trader_type,
+            samples=trader_samples_raw,
+        )
         horizon_days = int(horizon_days_by_trader.get(trader_type) or 5)
+        feature_cols = list(_BASE_STYLE_FIT_FEATURE_COLS) + list(_STYLE_FIT_EXTRA_FEATURE_COLS_BY_TRADER.get(trader_type, []))
         rows: list[dict[str, Any]] = []
         labels: list[float] = []
         drop_reasons: dict[str, int] = {}
+        label_spec: dict[str, Any] = get_default_lgbm_ranker_label_spec(
+            trader_type=trader_type,
+            horizon_days=horizon_days,
+        )
 
         for sample in trader_samples:
-            built = _build_features_and_label(
+            built = _build_style_fit_features_and_label(
                 symbol=sample.symbol,
                 as_of_date=sample.as_of_date,
+                trader_type=trader_type,
                 horizon_days=horizon_days,
                 lookback_days=90,
                 commission=commission,
@@ -210,7 +413,20 @@ def train_style_fit_shadow_supervised(
             if built is None:
                 drop_reasons["missing_data"] = int(drop_reasons.get("missing_data") or 0) + 1
                 continue
-            feats, label_value = built
+            feats, label_value, label_spec = built
+            missing_feature = False
+            for col in feature_cols:
+                try:
+                    value = float(feats.get(col))
+                except Exception:
+                    missing_feature = True
+                    break
+                if not np.isfinite(value):
+                    missing_feature = True
+                    break
+            if missing_feature:
+                drop_reasons["missing_style_fit_feature"] = int(drop_reasons.get("missing_style_fit_feature") or 0) + 1
+                continue
             rows.append(
                 {
                     **dict(feats),
@@ -230,12 +446,12 @@ def train_style_fit_shadow_supervised(
                     "required_min_rows": int(min_train_rows_per_trader),
                     "horizon_days": int(horizon_days),
                     "drop_reasons": drop_reasons,
+                    "sample_cap": dict(sample_cap_meta),
                 }
             )
             continue
 
         df = pd.DataFrame(rows).sort_values(["as_of_date", "symbol"], ascending=[True, True])
-        feature_cols = ["avg_amount_60d", "avg_volume_60d", "volatility_20d", "return_20d"]
         X = df[feature_cols].to_numpy(dtype=float)
         y = np.asarray(labels, dtype=float)
         if X.shape[0] != y.shape[0]:
@@ -265,12 +481,14 @@ def train_style_fit_shadow_supervised(
         )
         pipe.fit(X_train, y_train)
         y_pred = pipe.predict(X_val) if len(y_val) > 0 else np.asarray([], dtype=float)
+        all_pred = pipe.predict(X)
         corr = 0.0
         if len(y_val) >= 2:
             try:
                 corr = float(np.corrcoef(y_val, y_pred)[0, 1])
             except Exception:
                 corr = 0.0
+        score_calibration = _build_score_calibration(all_pred)
         model_path = out_dir / f"{trader_type}__{job_id}.pkl"
         with model_path.open("wb") as f:
             pickle.dump(
@@ -283,7 +501,10 @@ def train_style_fit_shadow_supervised(
                     "design_version": STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
                     "feature_set_version": STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
                     "label_version": STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
+                    "label_spec": dict(label_spec),
                     "horizon_days": int(horizon_days),
+                    "sample_cap": dict(sample_cap_meta),
+                    "score_calibration": dict(score_calibration),
                 },
                 f,
             )
@@ -301,9 +522,13 @@ def train_style_fit_shadow_supervised(
                 "label_mean": float(np.mean(y)) if len(y) else 0.0,
                 "label_positive_rate": float(np.mean(y > 0.0)) if len(y) else 0.0,
                 "feature_cols": list(feature_cols),
+                "label_spec": dict(label_spec),
+                "label_version": STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
                 "horizon_days": int(horizon_days),
                 "model_path": model_path.as_posix(),
                 "drop_reasons": drop_reasons,
+                "sample_cap": dict(sample_cap_meta),
+                "score_calibration": dict(score_calibration),
             }
         )
 
@@ -351,6 +576,21 @@ def train_style_fit_shadow_supervised(
         "design_version": STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
         "feature_set_version": STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
         "label_version": STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
+        "label_spec_by_trader": {
+            str(item.get("trader_type") or ""): dict(item.get("label_spec") or {})
+            for item in trained_models
+            if isinstance(item, dict) and item.get("trader_type")
+        },
+        "feature_cols_by_trader": {
+            str(item.get("trader_type") or ""): list(item.get("feature_cols") or [])
+            for item in trained_models
+            if isinstance(item, dict) and item.get("trader_type")
+        },
+        "score_calibration_by_trader": {
+            str(item.get("trader_type") or ""): dict(item.get("score_calibration") or {})
+            for item in trained_models
+            if isinstance(item, dict) and item.get("trader_type")
+        },
         "commission": float(commission),
         "slippage": float(slippage),
         "window_days": int(window_days),

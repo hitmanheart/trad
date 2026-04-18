@@ -834,8 +834,15 @@ def _summarize_periodic_history_entry(entry: dict[str, Any]) -> str:
     if task_type == "lgbm_weekly_training":
         train = metadata.get("lgbm_weekly_training") if isinstance(metadata.get("lgbm_weekly_training"), dict) else {}
         style_fit_maintenance = train.get("style_fit_shadow_maintenance") if isinstance(train.get("style_fit_shadow_maintenance"), dict) else {}
+        style_fit_status = str(style_fit_maintenance.get("status") or "")
+        style_fit_status_human = {
+            "supervised_shadow_pending_refresh_wait_daily_stock_selection": "待正式日选刷新",
+            "supervised_shadow_trained": "监督式影子已更新",
+            "stale_previous_version_kept": "沿用上一版成功影子",
+        }.get(style_fit_status, "")
         style_fit_part = (
-            f"；style_fit={style_fit_maintenance.get('status') or '-'}"
+            f"；style_fit={style_fit_status or '-'}"
+            f"{f'（{style_fit_status_human}）' if style_fit_status_human else ''}"
             if style_fit_maintenance
             else ""
         )

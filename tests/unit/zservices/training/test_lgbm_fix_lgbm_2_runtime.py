@@ -270,8 +270,8 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     assert res["design_version"] == "stock_selection_lgbm_fix_lgbm_2_v1"
     assert res["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
     assert res["version_id"] == "lgbm_ranker__2026-03-26__demo_job"
-    assert res["style_fit_source_mode"] == "heuristic"
-    assert res["style_fit_shadow_version_id"] == "heuristic_shadow::lgbm_ranker__2026-03-26__demo_job"
+    assert res["style_fit_source_mode"] == "supervised"
+    assert res["style_fit_shadow_version_id"] == "supervised_shadow::lgbm_ranker__2026-03-26__demo_job"
     fit_sample_weight = _PickleableDummyRanker.last_fit_kwargs.get("sample_weight")
     assert fit_sample_weight is not None
     assert float(fit_sample_weight[0]) > float(fit_sample_weight[-1])
@@ -280,11 +280,11 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
     assert manifest["version_id"] == "lgbm_ranker__2026-03-26__demo_job"
-    assert manifest["style_fit_source_mode"] == "heuristic"
-    assert manifest["style_fit_shadow_version_id"] == "heuristic_shadow::lgbm_ranker__2026-03-26__demo_job"
-    assert manifest["style_fit_shadow_label_version"] == "style_fit_shadow_label_heuristic_v0"
+    assert manifest["style_fit_source_mode"] == "supervised"
+    assert manifest["style_fit_shadow_version_id"] == "supervised_shadow::lgbm_ranker__2026-03-26__demo_job"
+    assert manifest["style_fit_shadow_label_version"] == "style_fit_shadow_label_trader_aligned_v1"
     assert manifest["style_fit_shadow_artifact_path"] == "runtime_data/tmp/style_fit_shadow_report_last.json"
-    assert manifest["style_fit_shadow_status"] == "heuristic_shadow_bound"
+    assert manifest["style_fit_shadow_status"] == "supervised_shadow_pending_refresh"
     assert manifest["train_window_months"] == 18
     assert manifest["sample_time_decay_enabled"] is True
     assert manifest["market_state_weight_enabled"] is True

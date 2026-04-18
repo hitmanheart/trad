@@ -239,9 +239,9 @@ def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> 
                 train_meta["style_fit_shadow_maintenance"] = style_fit_shadow_maintenance
             else:
                 train_meta["style_fit_shadow_maintenance"] = {
-                    "status": "skipped_heuristic_mode_wait_daily_stock_selection_refresh",
+                    "status": "supervised_shadow_pending_refresh_wait_daily_stock_selection",
                     "trigger_reason": "weekly_lgbm_training_completed",
-                    "style_fit_source_mode": style_fit_source_mode or "heuristic",
+                    "style_fit_source_mode": style_fit_source_mode or "supervised",
                     "selector_version_id": str(train_meta.get("version_id") or ""),
                     "producer_task_type": "lgbm_weekly_training",
                     "producer_trace_id": str(trace_id or ""),

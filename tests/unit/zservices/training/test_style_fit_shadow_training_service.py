@@ -8,9 +8,13 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
+import pandas as pd
+
 from zservices.training.style_fit_shadow_training_service import (
+    _build_style_fit_feature_row,
     train_style_fit_shadow_supervised,
 )
 
@@ -52,10 +56,14 @@ def test_train_style_fit_shadow_supervised_trains_models_and_writes_manifest(tmp
                 "return_20d": 0.01 + seq * 0.002,
             },
             0.03 if seq % 2 == 0 else -0.01,
+            {
+                "label_family": "quality_guard_v2" if kwargs["trader_type"] == "stable" else "trend_retention_v2",
+                "label_version": "demo_label",
+            },
         )
 
     monkeypatch.setattr(
-        "zservices.training.style_fit_shadow_training_service._build_features_and_label",
+        "zservices.training.style_fit_shadow_training_service._build_style_fit_features_and_label",
         _fake_build,
     )
     monkeypatch.setattr(
@@ -85,6 +93,10 @@ def test_train_style_fit_shadow_supervised_trains_models_and_writes_manifest(tmp
     assert artifact_path.exists()
     assert any(item["trader_type"] == "stable" and item["success"] for item in result["models"])
     assert any(item["trader_type"] == "trend" and item["success"] for item in result["models"])
+    assert result["models"][0]["label_version"] == "style_fit_shadow_label_trader_aligned_v1"
+    assert result["models"][0]["score_calibration"]["method"] == "empirical_quantile_v1"
+    artifact_payload = json.loads(artifact_path.read_text(encoding="utf-8"))
+    assert artifact_payload["score_calibration_by_trader"]["stable"]["method"] == "empirical_quantile_v1"
 
 
 def test_train_style_fit_shadow_supervised_keeps_previous_metadata_on_failure(tmp_path, monkeypatch) -> None:
@@ -101,7 +113,7 @@ def test_train_style_fit_shadow_supervised_keeps_previous_metadata_on_failure(tm
         ),
     )
     monkeypatch.setattr(
-        "zservices.training.style_fit_shadow_training_service._build_features_and_label",
+        "zservices.training.style_fit_shadow_training_service._build_style_fit_features_and_label",
         lambda **kwargs: None,
     )
 
@@ -117,7 +129,7 @@ def test_train_style_fit_shadow_supervised_keeps_previous_metadata_on_failure(tm
         previous_registry_metadata={
             "style_fit_source_mode": "supervised",
             "style_fit_shadow_version_id": "supervised_shadow::selector_prev",
-            "style_fit_shadow_label_version": "style_fit_shadow_label_open_open_return_v1",
+            "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
             "style_fit_shadow_artifact_path": "runtime_data/style_fit_shadow_supervised/prev.json",
             "style_fit_shadow_trained_at": "2026-03-30T09:00:00+08:00",
         },
@@ -129,3 +141,92 @@ def test_train_style_fit_shadow_supervised_keeps_previous_metadata_on_failure(tm
     assert shadow_meta["style_fit_source_mode"] == "supervised"
     assert shadow_meta["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"
     assert shadow_meta["style_fit_shadow_status"] == "stale_previous_version_kept"
+
+
+def test_train_style_fit_shadow_supervised_caps_explorer_daily_samples(tmp_path, monkeypatch) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    samples = [
+        SimpleNamespace(as_of_date="2026-03-01", trader_type="explorer", symbol=f"300{i:03d}.SZ")
+        for i in range(50)
+    ]
+
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service._load_selection_samples",
+        lambda **kwargs: (
+            samples,
+            {"selection_record_count": len(samples), "unique_symbols": len(samples), "by_trader_counts": {"explorer": 50}},
+        ),
+    )
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service._build_style_fit_features_and_label",
+        lambda **kwargs: (
+            {
+                "avg_amount_60d": 100.0,
+                "avg_volume_60d": 200.0,
+                "volatility_20d": 0.03,
+                "return_20d": -0.02,
+                "amplitude_mean_20d": 0.05,
+                "crash_tail_ratio_20d": 0.10,
+                "return_skew_20d": -0.20,
+                "pullback_from_20d_high": -0.08,
+                "trend_persistence_10d": 0.4,
+                "return_5d": 0.02,
+                "rebound_from_10d_low": 0.04,
+                "volume_recovery_ratio_5d": 0.15,
+            },
+            0.01,
+            {"label_family": "structural_repair_v1", "label_version": "demo_explorer_label"},
+        ),
+    )
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service.get_backtest_config",
+        lambda: _BacktestCfg(),
+    )
+
+    result = train_style_fit_shadow_supervised(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        selector_manifest={
+            "as_of_date": "2026-03-31",
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
+            "trader_types": ["explorer"],
+            "horizon_days_by_trader": {"explorer": 5},
+        },
+        selector_version_id="lgbm_ranker__2026-03-31__job_demo",
+        job_id="job_demo",
+    )
+
+    assert result["success"] is True
+    model_row = result["models"][0]
+    assert model_row["trader_type"] == "explorer"
+    assert model_row["sample_cap"]["cap_per_day"] == 30
+    assert model_row["sample_cap"]["dropped_samples"] == 20
+    assert model_row["row_count"] == 30
+    assert model_row["score_calibration"]["sample_count"] == 30
+    assert "return_5d" in model_row["feature_cols"]
+    assert "rebound_from_10d_low" in model_row["feature_cols"]
+    assert "volume_recovery_ratio_5d" in model_row["feature_cols"]
+
+
+def test_build_style_fit_feature_row_adds_explorer_repair_features() -> None:
+    dates = [f"2026-03-{day:02d}" for day in range(1, 26)]
+    close = [10.0 + day * 0.1 for day in range(25)]
+    frame = {
+        "date": dates,
+        "open": close,
+        "high": [value * 1.02 for value in close],
+        "low": [value * 0.98 for value in close],
+        "close": close,
+        "volume": [1000 + day * 10 for day in range(25)],
+    }
+
+    features = _build_style_fit_feature_row(ohlcv_df=pd.DataFrame(frame), as_of_date="2026-03-25")
+
+    assert features is not None
+    assert features["return_5d"] > 0.0
+    assert features["rebound_from_10d_low"] > 0.0
+    assert features["volume_recovery_ratio_5d"] > 0.0

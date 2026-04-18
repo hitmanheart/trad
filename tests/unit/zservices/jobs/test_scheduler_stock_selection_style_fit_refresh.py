@@ -82,6 +82,33 @@ def _build_full_by_trader() -> dict[str, dict]:
 def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canonical_snapshot(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
+    score_by_symbol = {
+        "600001.SH": 0.81,
+        "300001.SZ": 0.72,
+        "300002.SZ": 0.31,
+        "300003.SZ": 0.44,
+    }
+    monkeypatch.setattr(
+        "zservices.preflight.style_fit_shadow_report_service._load_supervised_shadow_models",
+        lambda *, input_root, registry_meta: {
+            "status": "ok",
+            "manifest_path": "runtime_data/style_fit_shadow_supervised/selector_v20260417.json",
+            "models": {"stable": object(), "trend": object(), "opportunistic": object(), "explorer": object()},
+            "errors": {},
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.style_fit_shadow_report_service._predict_supervised_style_fit_score",
+        lambda **kwargs: {
+            "score": score_by_symbol[str(kwargs["symbol"])],
+            "raw_score": score_by_symbol[str(kwargs["symbol"])],
+            "raw_percentile": score_by_symbol[str(kwargs["symbol"])],
+            "score_calibration_mode": "empirical_quantile_v1",
+            "score_source": "supervised_shadow_model",
+            "model_path": f"models/style_fit_shadow_supervised/{kwargs['trader_type']}.pkl",
+            "label_version": "style_fit_shadow_label_trader_aligned_v1",
+        },
+    )
     _write_json(
         runtime_dir / "stock_selector_registry__global.json",
         {
@@ -96,12 +123,12 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
                         "opportunistic": "shared_scope_all_traders",
                         "explorer": "shared_scope_all_traders",
                     },
-                    "style_fit_source_mode": "heuristic",
-                    "style_fit_shadow_version_id": "heuristic_shadow::selector_v20260417",
-                    "style_fit_shadow_label_version": "style_fit_shadow_label_heuristic_v0",
+                    "style_fit_source_mode": "supervised",
+                    "style_fit_shadow_version_id": "supervised_shadow::selector_v20260417",
+                    "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
                     "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
                     "style_fit_shadow_trained_at": "2026-04-17T07:59:00+08:00",
-                    "style_fit_shadow_status": "heuristic_shadow_bound",
+                    "style_fit_shadow_status": "supervised_shadow_trained",
                     "style_fit_shadow_refreshed_at": "2026-04-17T07:59:00+08:00",
                 },
             }
@@ -177,6 +204,27 @@ def test_persist_stock_selection_snapshots_skips_style_fit_shadow_refresh_for_pa
 def test_persist_stock_selection_snapshots_refreshes_supervised_style_fit_shadow_metadata(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
+    monkeypatch.setattr(
+        "zservices.preflight.style_fit_shadow_report_service._load_supervised_shadow_models",
+        lambda *, input_root, registry_meta: {
+            "status": "ok",
+            "manifest_path": "runtime_data/style_fit_shadow_supervised/selector_v20260417_supervised.json",
+            "models": {"stable": object(), "trend": object(), "opportunistic": object(), "explorer": object()},
+            "errors": {},
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.style_fit_shadow_report_service._predict_supervised_style_fit_score",
+        lambda **kwargs: {
+            "score": 0.6,
+            "raw_score": 0.6,
+            "raw_percentile": 0.6,
+            "score_calibration_mode": "empirical_quantile_v1",
+            "score_source": "supervised_shadow_model",
+            "model_path": f"models/style_fit_shadow_supervised/{kwargs['trader_type']}.pkl",
+            "label_version": "style_fit_shadow_label_trader_aligned_v1",
+        },
+    )
     _write_json(
         runtime_dir / "stock_selector_registry__global.json",
         {
@@ -193,7 +241,7 @@ def test_persist_stock_selection_snapshots_refreshes_supervised_style_fit_shadow
                     },
                     "style_fit_source_mode": "supervised",
                     "style_fit_shadow_version_id": "supervised_shadow::selector_v20260417_supervised",
-                    "style_fit_shadow_label_version": "style_fit_shadow_label_open_open_return_v1",
+                    "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
                     "style_fit_shadow_artifact_path": "runtime_data/style_fit_shadow_supervised/2026-04-17_style_fit_shadow_manifest__shadow_only_smoke_30d.json",
                     "style_fit_shadow_trained_at": "2026-04-17T23:47:13+08:00",
                     "style_fit_shadow_status": "supervised_shadow_trained",

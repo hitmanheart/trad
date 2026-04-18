@@ -30,6 +30,10 @@ def test_production_aligned_replay_latest_only_uses_latest_complete_day(tmp_path
     import zservices.trading.production_aligned_replay_service as svc
 
     plan_root = tmp_path / "plans"
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_aligned_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
     for day in ["2026-01-05", "2026-01-06", "2026-01-07"]:
         _write_plan_file(plan_root, day, "default")
         _write_plan_file(plan_root, day, "stable")
@@ -71,6 +75,10 @@ def test_production_aligned_replay_weekly_mode_backfills_missing_days(tmp_path: 
 
     plan_root = tmp_path / "plans"
     snapshot_root = tmp_path / "snapshots"
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_aligned_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
     snapshot_root.mkdir(parents=True, exist_ok=True)
 
     trading_days = [
@@ -145,6 +153,10 @@ def test_production_aligned_replay_historical_only_fails_when_plan_days_missing(
     import zservices.trading.production_aligned_replay_service as svc
 
     plan_root = tmp_path / "plans"
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_aligned_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
     _write_plan_file(plan_root, "2026-01-05", "default")
     _write_plan_file(plan_root, "2026-01-05", "stable")
     # 2026-01-06 缺 stable
@@ -430,7 +442,7 @@ def test_production_aligned_replay_resume_reuses_previous_window_result(tmp_path
     monkeypatch.setattr(
         svc,
         "_load_resume_items",
-        lambda request_fingerprint: {
+        lambda **kwargs: {
             "2026-01-06": {
                 "window_end": "2026-01-06",
                 "status": "ok",
@@ -528,3 +540,54 @@ def test_production_aligned_replay_writes_replay_profit_diagnostics_when_reports
     assert diag_calls
     assert diag_calls[-1]["scene_type"] == "production_aligned_replay"
     assert diag_calls[-1]["scene_path"] == tmp_path / "runtime" / "last.json"
+
+
+def test_production_aligned_replay_research_channel_uses_isolated_runtime_paths(tmp_path: Path, monkeypatch) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    plan_root = tmp_path / "plans"
+    for day in ["2026-01-05", "2026-01-06"]:
+        _write_plan_file(plan_root, day, "default")
+        _write_plan_file(plan_root, day, "stable")
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            _ = (start_date, end_date)
+            return SimpleNamespace(trading_days=["2026-01-05", "2026-01-06"], error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_aligned_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "production_aligned_replay_runtime.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "production_aligned_replay_last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "production_aligned_replay_history")
+    monkeypatch.setattr(
+        svc,
+        "generate_trading_plan_offline_evaluation_report",
+        lambda **kwargs: {"status": "ok", "summary": "ok", "artifacts": {}, "window_end": kwargs.get("window_end")},
+    )
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-06",
+        trader_types=["default", "stable"],
+        plan_root=str(plan_root),
+        write_reports=False,
+        write_history=False,
+        runtime_channel="research_demo",
+        trace_id="trace-demo",
+        parent_trace_id="parent-demo",
+    )
+
+    assert report["status"] == "ok"
+    assert report["runtime_channel"] == "research_demo"
+    assert report["trace_id"] == "trace-demo"
+    assert report["parent_trace_id"] == "parent-demo"
+    assert str(report["artifacts"]["runtime_status"]).endswith("production_aligned_replay_runtime__research_demo.json")
+    assert str(report["artifacts"]["lock_path"]).endswith("production_aligned_replay__research_demo.lock")
+
+    runtime_state = json.loads(
+        (tmp_path / "runtime" / "production_aligned_replay_runtime__research_demo.json").read_text(encoding="utf-8")
+    )
+    assert runtime_state["runtime_channel"] == "research_demo"
+    assert runtime_state["trace_id"] == "trace-demo"
+    assert runtime_state["parent_trace_id"] == "parent-demo"

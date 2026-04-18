@@ -46,6 +46,7 @@ SUPPORTED_REPLAY_MODES = {
     "rebuild_all_with_current_incumbents",
 }
 SUPPORTED_WINDOW_SAMPLING = {"latest_only", "weekly"}
+DEFAULT_RUNTIME_CHANNEL = "official"
 
 
 def _utc_now_iso() -> str:
@@ -452,14 +453,51 @@ def _estimate_eta_seconds(*, started_monotonic: float, completed: int, total: in
     return int(max(0.0, rate * float(total - completed)))
 
 
+def _normalize_runtime_channel(raw: str | None) -> str:
+    text = str(raw or DEFAULT_RUNTIME_CHANNEL).strip().lower()
+    if not text:
+        return DEFAULT_RUNTIME_CHANNEL
+    safe = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in text)
+    safe = safe.strip("_-")
+    return safe[:64] or DEFAULT_RUNTIME_CHANNEL
+
+
+def _channel_suffix(runtime_channel: str) -> str:
+    channel = _normalize_runtime_channel(runtime_channel)
+    return "" if channel == DEFAULT_RUNTIME_CHANNEL else f"__{channel}"
+
+
+def _resolve_runtime_paths(runtime_channel: str | None) -> dict[str, Path]:
+    channel = _normalize_runtime_channel(runtime_channel)
+    suffix = _channel_suffix(channel)
+    if not suffix:
+        return {
+            "runtime_status": RUNTIME_STATUS_PATH,
+            "lock": LOCK_PATH,
+            "last": OUT_LAST,
+            "history_dir": OUT_HIST_DIR,
+        }
+    return {
+        "runtime_status": RUNTIME_STATUS_PATH.with_name(
+            f"{RUNTIME_STATUS_PATH.stem}{suffix}{RUNTIME_STATUS_PATH.suffix}"
+        ),
+        "lock": LOCK_PATH.with_name(f"{LOCK_PATH.stem}{suffix}{LOCK_PATH.suffix}"),
+        "last": OUT_LAST.with_name(f"{OUT_LAST.stem}{suffix}{OUT_LAST.suffix}"),
+        "history_dir": OUT_HIST_DIR.with_name(f"{OUT_HIST_DIR.name}{suffix}"),
+    }
+
+
 def _write_runtime_state(payload: dict[str, Any]) -> None:
-    _safe_write_json(RUNTIME_STATUS_PATH, payload)
+    public_payload = dict(payload)
+    raw_path = str(public_payload.pop("_runtime_status_path", "") or "").strip()
+    _safe_write_json(Path(raw_path) if raw_path else RUNTIME_STATUS_PATH, public_payload)
 
 
-def _load_resume_items(*, request_fingerprint: str) -> dict[str, dict[str, Any]]:
-    if not OUT_HIST_DIR.exists():
+def _load_resume_items(*, request_fingerprint: str, history_dir: Path | None = None) -> dict[str, dict[str, Any]]:
+    source_dir = history_dir or OUT_HIST_DIR
+    if not source_dir.exists():
         return {}
-    matched_files = sorted(OUT_HIST_DIR.glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
+    matched_files = sorted(source_dir.glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
     for path in matched_files:
         payload = _read_json_dict(path)
         if str(payload.get("request_fingerprint") or "") != str(request_fingerprint):
@@ -599,12 +637,15 @@ def _rebuild_all_plans_with_current_incumbents(
 def _write_report_artifacts(*, report: dict[str, Any], request: "ProductionAlignedReplayRequest") -> None:
     if not request.write_reports:
         return
-    OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
-    _safe_write_json(OUT_LAST, report)
-    hist_path = OUT_HIST_DIR / f"{request.end_date}_{str(report.get('request_fingerprint') or 'na')}_{str(report.get('run_id') or 'run')}.json"
+    runtime_paths = _resolve_runtime_paths(request.runtime_channel)
+    out_last = runtime_paths["last"]
+    out_hist_dir = runtime_paths["history_dir"]
+    out_hist_dir.mkdir(parents=True, exist_ok=True)
+    _safe_write_json(out_last, report)
+    hist_path = out_hist_dir / f"{request.end_date}_{str(report.get('request_fingerprint') or 'na')}_{str(report.get('run_id') or 'run')}.json"
     _safe_write_json(hist_path, report)
     report.setdefault("artifacts", {})
-    report["artifacts"]["last"] = str(OUT_LAST).replace("\\", "/")
+    report["artifacts"]["last"] = str(out_last).replace("\\", "/")
     report["artifacts"]["history"] = str(hist_path).replace("\\", "/")
 
 
@@ -629,6 +670,9 @@ class ProductionAlignedReplayRequest:
     prepare_only: bool = False
     use_resume: bool = True
     request_source: str = "cli"
+    runtime_channel: str = DEFAULT_RUNTIME_CHANNEL
+    trace_id: str = ""
+    parent_trace_id: str = ""
 
 
 def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> dict[str, Any]:
@@ -637,12 +681,23 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
     horizons = _normalize_horizons(request.horizons)
     replay_mode = str(request.replay_mode or "historical_artifacts_only").strip().lower()
     window_sampling = str(request.window_sampling or "latest_only").strip().lower()
+    runtime_channel = _normalize_runtime_channel(request.runtime_channel)
+    runtime_paths = _resolve_runtime_paths(runtime_channel)
+    runtime_status_path = runtime_paths["runtime_status"]
+    lock_path = runtime_paths["lock"]
+    out_last_path = runtime_paths["last"]
+    out_hist_dir = runtime_paths["history_dir"]
     base_plan_root = Path(str(request.plan_root))
     snapshot_root = Path(str(request.snapshot_root))
     current_incumbents_snapshot: dict[str, Any] | None = None
+    run_id = f"production_aligned_replay_{uuid.uuid4().hex[:12]}"
+    trace_id = str(request.trace_id or "").strip() or run_id
 
     out: dict[str, Any] = {
-        "run_id": f"production_aligned_replay_{uuid.uuid4().hex[:12]}",
+        "run_id": run_id,
+        "trace_id": trace_id,
+        "parent_trace_id": str(request.parent_trace_id or "").strip(),
+        "runtime_channel": runtime_channel,
         "generated_at": _utc_now_iso(),
         "status": "ok",
         "facts_only": True,
@@ -654,8 +709,10 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             "snapshot_root": str(snapshot_root).replace("\\", "/"),
         },
         "artifacts": {
-            "runtime_status": str(RUNTIME_STATUS_PATH).replace("\\", "/"),
-            "lock_path": str(LOCK_PATH).replace("\\", "/"),
+            "runtime_status": str(runtime_status_path).replace("\\", "/"),
+            "lock_path": str(lock_path).replace("\\", "/"),
+            "last": str(out_last_path).replace("\\", "/"),
+            "history_dir": str(out_hist_dir).replace("\\", "/"),
         },
         "results": {},
     }
@@ -685,9 +742,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
     )
     out["results"]["effective_plan_root"] = str(effective_plan_root).replace("\\", "/")
 
-    lock = try_acquire_process_lock(path=str(LOCK_PATH))
+    lock = try_acquire_process_lock(path=str(lock_path))
     if lock is None:
-        busy_payload = _read_json_dict(RUNTIME_STATUS_PATH)
+        busy_payload = _read_json_dict(runtime_status_path)
         return {
             **out,
             "status": "busy",
@@ -699,7 +756,11 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         }
 
     runtime_state: dict[str, Any] = {
+        "_runtime_status_path": str(runtime_status_path),
         "run_id": str(out["run_id"]),
+        "trace_id": str(trace_id),
+        "parent_trace_id": str(request.parent_trace_id or "").strip(),
+        "runtime_channel": str(runtime_channel),
         "request_fingerprint": str(request_fingerprint),
         "status": "running",
         "phase": "initializing",
@@ -848,7 +909,11 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         else:
             replay_items: list[dict[str, Any]] = []
             latest_write_day = selected_window_ends[-1] if selected_window_ends else None
-            resumed_items = _load_resume_items(request_fingerprint=request_fingerprint) if bool(request.use_resume) else {}
+            resumed_items = (
+                _load_resume_items(request_fingerprint=request_fingerprint, history_dir=out_hist_dir)
+                if bool(request.use_resume)
+                else {}
+            )
             resume_hits = 0
             total_windows = int(len(selected_window_ends))
             for index, window_end in enumerate(selected_window_ends, start=1):
@@ -950,7 +1015,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
 
                 profit_diag = generate_profit_path_diagnostics(
                     scene_type="production_aligned_replay",
-                    scene_path=OUT_LAST,
+                    scene_path=out_last_path,
                     write=True,
                 )
                 out["results"]["profit_path_diagnostics"] = {
@@ -982,8 +1047,8 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             "duration_seconds": round(float(time.monotonic() - started_monotonic), 3),
             "result_status": str(out.get("status") or "error"),
             "result_reason": str(out.get("reason") or ""),
-            "report_last_path": str(OUT_LAST).replace("\\", "/") if bool(request.write_reports) else "",
-            "report_history_dir": str(OUT_HIST_DIR).replace("\\", "/"),
+            "report_last_path": str(out_last_path).replace("\\", "/") if bool(request.write_reports) else "",
+            "report_history_dir": str(out_hist_dir).replace("\\", "/"),
         }
         _write_runtime_state(final_runtime)
         try:

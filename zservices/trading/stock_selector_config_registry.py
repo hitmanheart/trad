@@ -20,12 +20,13 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
     STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
+    STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
 )
 
-_STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE = "heuristic"
-_STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION = "style_fit_shadow_label_heuristic_v0"
+_STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE = "supervised"
+_STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION = STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION
 _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH = "runtime_data/tmp/style_fit_shadow_report_last.json"
-_STYLE_FIT_SHADOW_DEFAULT_STATUS = "heuristic_shadow_bound"
+_STYLE_FIT_SHADOW_DEFAULT_STATUS = "supervised_shadow_pending_refresh"
 _STYLE_FIT_SHADOW_METADATA_KEYS = (
     "style_fit_source_mode",
     "style_fit_shadow_version_id",
@@ -35,36 +36,6 @@ _STYLE_FIT_SHADOW_METADATA_KEYS = (
     "style_fit_shadow_status",
     "style_fit_shadow_refreshed_at",
 )
-
-
-def _resolve_style_fit_shadow_metadata(*, manifest: dict[str, Any], selector_version_id: str) -> dict[str, str]:
-    source_mode = str(manifest.get("style_fit_source_mode") or _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE).strip() or _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE
-    fallback_now = datetime.now().isoformat()
-    trained_at = str(
-        manifest.get("style_fit_shadow_trained_at")
-        or manifest.get("timestamp")
-        or manifest.get("generated_at")
-        or fallback_now
-    ).strip()
-    refreshed_at = str(manifest.get("style_fit_shadow_refreshed_at") or trained_at).strip()
-    return {
-        "style_fit_source_mode": str(source_mode),
-        "style_fit_shadow_version_id": str(
-            manifest.get("style_fit_shadow_version_id")
-            or f"{source_mode}_shadow::{selector_version_id}"
-        ).strip(),
-        "style_fit_shadow_label_version": str(
-            manifest.get("style_fit_shadow_label_version") or _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION
-        ).strip(),
-        "style_fit_shadow_artifact_path": str(
-            manifest.get("style_fit_shadow_artifact_path") or _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH
-        ).strip(),
-        "style_fit_shadow_trained_at": str(trained_at),
-        "style_fit_shadow_status": str(
-            manifest.get("style_fit_shadow_status") or _STYLE_FIT_SHADOW_DEFAULT_STATUS
-        ).strip(),
-        "style_fit_shadow_refreshed_at": str(refreshed_at),
-    }
 
 
 def _read_json_dict(path: Path) -> dict[str, Any]:
@@ -77,22 +48,180 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _resolve_path_from_base(*, base_dir: str | Path, raw: str | Path | None) -> Path | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    path = Path(text)
+    if path.is_absolute():
+        return path
+    base = Path(base_dir)
+    candidates: list[Path] = []
+    if base.name == "runtime_data":
+        candidates.append(base.parent / path)
+    candidates.append(base / path)
+    candidates.append(path)
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0] if candidates else None
+
+
+def _runtime_relative_path(*, base_dir: str | Path, path: Path) -> str:
+    base = Path(base_dir)
+    runtime_root = base if base.name == "runtime_data" else (base / "runtime_data")
+    try:
+        return (Path("runtime_data") / path.relative_to(runtime_root)).as_posix()
+    except Exception:
+        return path.as_posix()
+
+
+def _resolve_style_fit_shadow_metadata(*, manifest: dict[str, Any], selector_version_id: str) -> dict[str, str]:
+    source_mode = str(manifest.get("style_fit_source_mode") or _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE).strip().lower() or _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE
+    if source_mode != "supervised":
+        source_mode = _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE
+    fallback_now = datetime.now().isoformat()
+    trained_at = str(
+        manifest.get("style_fit_shadow_trained_at")
+        or manifest.get("timestamp")
+        or manifest.get("generated_at")
+        or fallback_now
+    ).strip()
+    refreshed_at = str(manifest.get("style_fit_shadow_refreshed_at") or trained_at).strip()
+    version_id = str(manifest.get("style_fit_shadow_version_id") or "").strip()
+    if not version_id or not version_id.startswith("supervised_shadow::"):
+        version_id = f"{source_mode}_shadow::{selector_version_id}"
+    label_version = str(
+        manifest.get("style_fit_shadow_label_version") or _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION
+    ).strip()
+    if label_version != _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION:
+        label_version = _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION
+    status = str(
+        manifest.get("style_fit_shadow_status") or _STYLE_FIT_SHADOW_DEFAULT_STATUS
+    ).strip()
+    if (not status) or not status.startswith("supervised_shadow"):
+        status = _STYLE_FIT_SHADOW_DEFAULT_STATUS
+    return {
+        "style_fit_source_mode": str(source_mode),
+        "style_fit_shadow_version_id": str(version_id).strip(),
+        "style_fit_shadow_label_version": str(label_version).strip(),
+        "style_fit_shadow_artifact_path": str(
+            manifest.get("style_fit_shadow_artifact_path") or _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH
+        ).strip(),
+        "style_fit_shadow_trained_at": str(trained_at),
+        "style_fit_shadow_status": str(status).strip(),
+        "style_fit_shadow_refreshed_at": str(refreshed_at),
+    }
+
+
 def _style_fit_shadow_metadata_complete(metadata: dict[str, Any]) -> bool:
     return all(str(metadata.get(key) or "").strip() for key in _STYLE_FIT_SHADOW_METADATA_KEYS)
 
 
-def _resolve_current_style_fit_shadow_metadata(current: dict[str, Any]) -> dict[str, str]:
+def _discover_matching_supervised_shadow_metadata(
+    *,
+    base_dir: str | Path,
+    selector_version_id: str,
+) -> dict[str, str] | None:
+    selector_key = str(selector_version_id or "").strip()
+    if not selector_key:
+        return None
+    base = Path(base_dir)
+    candidate_dirs: list[Path] = []
+    if base.name == "runtime_data":
+        candidate_dirs.append(base / "style_fit_shadow_supervised")
+    else:
+        candidate_dirs.append(base / "runtime_data" / "style_fit_shadow_supervised")
+        candidate_dirs.append(base / "style_fit_shadow_supervised")
+    manifests: list[Path] = []
+    for root in candidate_dirs:
+        if root.exists():
+            manifests.extend(root.glob("*_style_fit_shadow_manifest__*.json"))
+    manifests = sorted(set(manifests), key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in manifests:
+        payload = _read_json_dict(path)
+        if str(payload.get("selector_version_id") or "").strip() != selector_key:
+            continue
+        trained_at = str(payload.get("timestamp") or payload.get("generated_at") or "").strip()
+        artifact_rel = _runtime_relative_path(base_dir=base_dir, path=path)
+        return {
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_version_id": f"supervised_shadow::{selector_key}",
+            "style_fit_shadow_label_version": str(
+                payload.get("label_version") or STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION
+            ).strip(),
+            "style_fit_shadow_artifact_path": str(artifact_rel),
+            "style_fit_shadow_trained_at": str(trained_at),
+            "style_fit_shadow_status": "supervised_shadow_trained",
+            "style_fit_shadow_refreshed_at": str(trained_at),
+        }
+    return None
+
+
+def _write_style_fit_shadow_metadata_to_manifest(
+    *,
+    base_dir: str | Path,
+    manifest_path: str | Path | None,
+    shadow_metadata: dict[str, Any],
+) -> None:
+    path = _resolve_path_from_base(base_dir=base_dir, raw=manifest_path)
+    if path is None or not path.exists() or not path.is_file():
+        return
+    payload = _read_json_dict(path)
+    if not payload:
+        return
+    changed = False
+    for key in (
+        "style_fit_source_mode",
+        "style_fit_shadow_version_id",
+        "style_fit_shadow_label_version",
+        "style_fit_shadow_artifact_path",
+        "style_fit_shadow_trained_at",
+        "style_fit_shadow_status",
+        "style_fit_shadow_refreshed_at",
+    ):
+        new_value = str(shadow_metadata.get(key) or "").strip()
+        if not new_value:
+            continue
+        if str(payload.get(key) or "").strip() == new_value:
+            continue
+        payload[key] = new_value
+        changed = True
+    if changed:
+        _safe_write_json(path, payload)
+
+
+def _resolve_current_style_fit_shadow_metadata(current: dict[str, Any], *, base_dir: str | Path) -> dict[str, str]:
     metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
     seed: dict[str, Any] = {}
     manifest_path = str(metadata.get("manifest_path") or "").strip()
     if manifest_path:
-        seed.update(_read_json_dict(Path(manifest_path)))
+        resolved_manifest = _resolve_path_from_base(base_dir=base_dir, raw=manifest_path)
+        if resolved_manifest is not None:
+            seed.update(_read_json_dict(resolved_manifest))
     seed.update(dict(metadata))
     selector_version_id = str(current.get("version_id") or seed.get("version_id") or "unknown_selector").strip()
-    return _resolve_style_fit_shadow_metadata(
+    resolved = _resolve_style_fit_shadow_metadata(
         manifest=seed,
         selector_version_id=selector_version_id or "unknown_selector",
     )
+    supervised_shadow = _discover_matching_supervised_shadow_metadata(
+        base_dir=base_dir,
+        selector_version_id=selector_version_id or "unknown_selector",
+    )
+    if supervised_shadow:
+        if (
+            str(resolved.get("style_fit_source_mode") or "").strip() != "supervised"
+            or not str(resolved.get("style_fit_shadow_status") or "").strip().startswith("supervised_shadow")
+            or str(resolved.get("style_fit_shadow_artifact_path") or "").strip() == _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH
+        ):
+            resolved = {**dict(resolved), **dict(supervised_shadow)}
+    return resolved
 
 
 class StockSelectorConfigRegistry:
@@ -136,11 +265,20 @@ class StockSelectorConfigRegistry:
         current = data.get("current")
         if isinstance(current, dict):
             metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
-            if not _style_fit_shadow_metadata_complete(metadata):
+            resolved_shadow = _resolve_current_style_fit_shadow_metadata(current, base_dir=self.base_dir)
+            if (
+                not _style_fit_shadow_metadata_complete(metadata)
+                or any(str(metadata.get(key) or "").strip() != str(resolved_shadow.get(key) or "").strip() for key in _STYLE_FIT_SHADOW_METADATA_KEYS)
+            ):
                 current["metadata"] = {
                     **dict(metadata),
-                    **_resolve_current_style_fit_shadow_metadata(current),
+                    **resolved_shadow,
                 }
+                _write_style_fit_shadow_metadata_to_manifest(
+                    base_dir=self.base_dir,
+                    manifest_path=str((current.get("metadata") or {}).get("manifest_path") or metadata.get("manifest_path") or ""),
+                    shadow_metadata=resolved_shadow,
+                )
                 data["current"] = current
                 changed = True
         if changed:

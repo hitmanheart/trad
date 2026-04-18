@@ -47,6 +47,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_SUPERVISED_DESIGN_VERSION,
     STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION,
     STOCK_SELECTION_SUPERVISED_LABEL_VERSION,
+    STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
 )
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 from share.utils.stock_selection_supervised_features import (
@@ -62,9 +63,8 @@ _PAIRED_CONTROL_BASELINE_ROLE = "baseline_shared"
 _PAIRED_CONTROL_ALL_TRADERS_DELTA_ROLES = {
     "shared_time_decay_half_life_42_delta",
 }
-_STYLE_FIT_SHADOW_HEURISTIC_LABEL_VERSION = "style_fit_shadow_label_heuristic_v0"
 _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH = "runtime_data/tmp/style_fit_shadow_report_last.json"
-_STYLE_FIT_SHADOW_HEURISTIC_STATUS = "heuristic_shadow_bound"
+_STYLE_FIT_SHADOW_PENDING_STATUS = "supervised_shadow_pending_refresh"
 
 
 def _emit_lgbm_ranker_progress(payload: dict[str, Any]) -> None:
@@ -2619,7 +2619,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
 
     resolved_selector_version_id = f"lgbm_ranker__{as_of_date}__{job_id}"
     style_fit_shadow_trained_at = datetime.now().isoformat()
-    style_fit_source_mode = "heuristic"
+    style_fit_source_mode = "supervised"
     style_fit_shadow_version_id = f"{style_fit_source_mode}_shadow::{resolved_selector_version_id}"
     manifest_dir = Path(runtime_dir) / "stock_selection_lgbm_ranker"
     manifest_dir.mkdir(parents=True, exist_ok=True)
@@ -2638,10 +2638,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "training_profile_source": str(training_profile_source),
                 "style_fit_source_mode": str(style_fit_source_mode),
                 "style_fit_shadow_version_id": str(style_fit_shadow_version_id),
-                "style_fit_shadow_label_version": str(_STYLE_FIT_SHADOW_HEURISTIC_LABEL_VERSION),
+                "style_fit_shadow_label_version": str(STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION),
                 "style_fit_shadow_artifact_path": str(_STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH),
                 "style_fit_shadow_trained_at": str(style_fit_shadow_trained_at),
-                "style_fit_shadow_status": str(_STYLE_FIT_SHADOW_HEURISTIC_STATUS),
+                "style_fit_shadow_status": str(_STYLE_FIT_SHADOW_PENDING_STATUS),
                 "training_parameter_snapshot": dict(training_parameter_snapshot),
                 "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
                 "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
@@ -2763,10 +2763,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "training_profile_source": str(training_profile_source),
         "style_fit_source_mode": str(style_fit_source_mode),
         "style_fit_shadow_version_id": str(style_fit_shadow_version_id),
-        "style_fit_shadow_label_version": str(_STYLE_FIT_SHADOW_HEURISTIC_LABEL_VERSION),
+        "style_fit_shadow_label_version": str(STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION),
         "style_fit_shadow_artifact_path": str(_STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH),
         "style_fit_shadow_trained_at": str(style_fit_shadow_trained_at),
-        "style_fit_shadow_status": str(_STYLE_FIT_SHADOW_HEURISTIC_STATUS),
+        "style_fit_shadow_status": str(_STYLE_FIT_SHADOW_PENDING_STATUS),
         "training_parameter_snapshot": dict(training_parameter_snapshot),
         "label_spec_overrides_by_trader": dict(normalized_label_spec_overrides_by_trader),
         "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),

@@ -383,16 +383,24 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 自 `2026-04-17` 起，正式 selector manifest / registry metadata 还必须继续绑定 `style_fit shadow` 的最小追踪字段：
     - manifest：`style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_trained_at / style_fit_shadow_status`
     - registry `current.metadata`：在上述字段基础上继续追加 `style_fit_shadow_refreshed_at`
-    - 过渡期若仍是启发式影子证据，必须显式写 `style_fit_source_mode=heuristic`；人话：先把“这份风格证据是谁、哪版、什么时候刷的”说明白，再谈后续升级。
+    - 当前 `style_fit_source_mode` 只允许写 `supervised`；历史旧值或缺字段必须在 registry bootstrap / adopt 时规范化到监督式 shadow 元数据。人话：现在只保留监督学习版风格证据，不再把人工规则当技术选项。
   - 当前自动维护纪律（2026-04-17 起）：
     - 正式 `stock_selection` 成功写出完整 4-trader canonical 快照后，必须自动刷新 `runtime_data/tmp/style_fit_shadow_report_last.json`
     - 若当天只是 partial trader 快照，必须显式跳过刷新，禁止用半成品覆盖正式 `last`
-    - 周训阶段若 `style_fit_source_mode=heuristic`，只允许在任务 metadata 里写明“等待下一次正式 stock_selection 刷新”，不得把“旧选股快照 + 新 selector registry”硬拼成新的影子读板
+    - 周训阶段若监督式 shadow 尚未刷新，必须写明 `supervised_shadow_pending_refresh_wait_daily_stock_selection`，不得把“旧选股快照 + 新 selector registry”硬拼成新的影子读板
     - full-scope 正式周训成功后，允许复用正式 `stock_selection_history` 与统一监督特征工具重训监督式 `style_fit shadow`；成功时必须把 `style_fit_source_mode` 切到 `supervised` 并更新 `style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_trained_at / style_fit_shadow_status`
     - 若某次监督式 `style_fit shadow` 重训失败，必须保留上一版成功 shadow 元数据并显式写 `style_fit_shadow_status=stale_previous_version_kept`；禁止清空 registry / manifest 里的 shadow 追踪字段
     - 自 `2026-04-18` 起，正式 registry / manifest 若缺少上述 `style_fit shadow` 追踪字段，必须在下一次 registry bootstrap / adopt 时自动补齐，禁止让 UI、读板或 AI 只能靠运行时猜测当前 shadow 来源
-    - 监督式 `style_fit` 若未来申请进入正式排序，只允许按 `supervised shadow -> historical paired replay -> apply_candidate -> low_weight_production_blend` 路线推进；在完成历史配对回测、`offline_eval / promotion_evidence / profit_path_diagnostics` 同窗口验收前，禁止把监督式 `style_fit` 直接切成正式主分数
-    - 启发式硬编码 `style_fit` 只允许作为过渡期诊断/回退解释层存在；只有当监督式 `style_fit` 已完成正式 registry 绑定、历史配对回测、`apply_candidate` 小权重稳定窗口且确认无消费者依赖旧回退后，才允许先禁用回退、再物理删除启发式实现
+    - 监督式 `style_fit` 若未来申请进入正式排序，只允许按 `supervised_source_guard -> style_fit_shadow_report(supervised_bound) -> selector_money_first_v2_aux_read -> apply_candidate -> low_weight_production_blend` 路线推进；禁止再保留 `style_fit` 专用 compare 总分服务。
+    - `supervised_source_guard`（人话：先确认当前看的真的是监督学习版风格证据）为硬前置：`runtime_data/stock_selector_registry__global.json` 的 `current.metadata.style_fit_source_mode`、`style_fit_shadow_artifact_path` 与 `runtime_data/tmp/style_fit_shadow_report_last.json.style_fit_source_mode` 必须同时指向 `supervised`；任一缺失、非监督式或互相矛盾，都只允许视为研究线索，禁止做正式晋级判断。
+    - `style_fit_shadow_report(supervised_bound)` 只回答“这批票是否更像对应 trader 该赚的钱”：先看 4 个 trader 的 `style_fit_bucket`，再看各自 `top_candidates[*].style_fit_bucket` 分布；人话：先确认票有没有分对人，再谈值不值得进生产。
+    - 自 `2026-04-18` 起，`style_fit_shadow_report(supervised_bound)` 必须消费监督式 shadow 模型推理结果，并在候选项写明 `style_fit_score_source=supervised_shadow_model`；监督式模型缺失、加载失败或单票特征不可用时，只能显式写 `missing_supervised_shadow_model`，不得回退旧人工规则。人话：不能只把封面写成 supervised，正文还继续读旧分数。
+    - 自 `2026-04-18` 起，监督式 `style_fit shadow` 的训练标签升级为 `style_fit_shadow_label_trader_aligned_v1`：每个 trader 的 shadow 模型必须按自身 LGBM 标签语义构造训练目标，`opportunistic` 对齐 `asymmetric_offense_v2`，`explorer` 对齐 `structural_repair_v1`；禁止继续把 4 个 trader 都当成普通 `open_open_return_v1` 回归。人话：机会型和修复探索型不能再用同一张普通涨跌考卷训练。
+    - 自 `2026-04-18` 起，监督式 `style_fit shadow` 继续保持“4 个 trader = 4 个独立影子模型”的结构：允许共享基础特征主干，但必须允许按 trader 补个性化特征列，并在模型 artifact / manifest 写明 `feature_cols_by_trader` 与 `label_spec_by_trader`。人话：4 个风格不同的交易员，不应该共用一张完全一样的风格考卷。
+    - `style_fit_shadow_report(supervised_bound)` 读取监督式分数时，必须优先按该 trader 模型自己的训练分布做分数标定；artifact 缺少 trader 级标定信息时，只能显式写 `missing_supervised_calibration` 并降低证据等级，不得回退固定人工归一化。人话：先看这个 trader 自己过去考得怎样，再决定今天这只票算不算 fit，不能 4 个人共用一把绝对尺子。
+    - `selector_money_first_v2_aux_read` 只做辅助真钱读板，不得替代风格主证据：统一复用正式 `stock_selection_quality` 的 `acceptance_summary.final_score_layer.by_trader[*].weighted_total_score`、`weighted_money_layer.by_trader[*].weighted_top10_avg_return`、`breadth_layer` 与 `pool_health_layer`；人话：风格票分对了以后，还要确认没有把正式真钱层带坏。
+    - 旧的 `style_fit` 专用 compare 入口与计划层专项复核入口均已退役；人话：不再为 `style_fit` 保留第二套选股评分口径，也不再把交易计划、仓位、执行门禁等后续干扰混进第一证据链。
+    - 旧人工规则 `style_fit` 已退役，当前代码与文档只保留监督式 shadow 路线；后续增强只能围绕监督式标签、特征、样本质量、标定和小权重生产验证推进。
     - 人话：真正刷新 `style_fit` 影子报告的时点，是“正式选股快照落盘成功之后”，不是“周训刚结束但当天还没重新选股时”。
   - 自 `2026-04-18` 起，`held_action_score shadow` 只允许作为已持仓动作解释资产存在：
     - 固定输出：`runtime_data/tmp/held_action_score_report_last.json` 与 `runtime_data/tmp/held_action_score_report_history/*.json`
@@ -729,7 +737,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `runtime_data/score_return_calibration_last.json`
       - `runtime_data/position_sizing_posterior_last.json`
     - `runtime_data/tmp/style_fit_shadow_report_last.json` 的最小追踪字段还必须包含：
-      - `style_fit_source_mode=heuristic|supervised`
+      - `style_fit_source_mode=supervised`
       - `style_fit_shadow_version_id`
       - `stock_selector_version_id`
       - `source_manifest_path`
@@ -1810,6 +1818,19 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
     - 批次/晋级留痕允许新增：`profitability_metric_used`
     - 人话：正式晋级先看扣费后收益，更贴近真钱能不能留下来
   - 离线评估报告：`runtime_data/trading_plan_offline_eval_last.json`（+ history）。
+    - 生产对齐回放运行通道契约（自 `2026-04-18` 起）：
+      - 默认正式通道固定为 `official`，继续使用：
+        - `runtime_data/production_aligned_replay_runtime.json`
+        - `runtime_data/locks/production_aligned_replay.lock`
+        - `runtime_data/production_aligned_replay_last.json`
+        - `runtime_data/production_aligned_replay_history/`
+      - 研究类回放必须传独立 `runtime_channel`，例如 `research_demo`，并写入同名后缀产物：
+        - `runtime_data/production_aligned_replay_runtime__<channel>.json`
+        - `runtime_data/locks/production_aligned_replay__<channel>.lock`
+        - `runtime_data/production_aligned_replay_last__<channel>.json`
+        - `runtime_data/production_aligned_replay_history__<channel>/`
+      - `trace_id / parent_trace_id` 必须原样进入回放报告、运行态和外层研究报告；禁止让研究任务和正式任务只能靠文件时间或人工猜测串联。
+      - 人话：正式赚钱证据和研究证据仍复用同一套回放核心，但必须分车道、能追踪，避免研究长跑占住正式通道或污染读板判断。
     - A4 对照摘要（facts-only，便于 UI/复盘直接看到 off vs shadow/apply 的证据与切换指引）：
       - `inputs.team_arbitration_weight_policy_compare`
     - Phase B v1 团队席位管理摘要（facts-only，仅读板/回放解释，不改交易语义）：

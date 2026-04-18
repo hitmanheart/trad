@@ -2502,7 +2502,7 @@
         - `style_fit_shadow_artifact_path`
         - `style_fit_shadow_refreshed_at`
       - `style_fit_shadow_report_last.json` 后续必须回写：
-        - `style_fit_source_mode=heuristic|supervised`
+        - `style_fit_source_mode=supervised`
         - `style_fit_shadow_version_id`
         - `stock_selector_version_id`
         - `source_manifest_path`
@@ -2518,26 +2518,25 @@
       - 质量解释页：复用 `zui/pages/stock_selection_quality_page.py`
         - 当前已有 `Selector 风格加权验收`；后续再追加监督式 `style_fit` 的摘要时，也只能作为解释层，不得误写成正式赚钱结论。
       - 后台服务页：`zui/pages/background_service_page.py` 当前只适合看服务活着没活着，不适合承载模型版本展示；不要把模型状态塞到这页。
-    - 迁移期必须允许“启发式旧版继续兜底”，但要显式区分来源：
-      - 过渡期 `style_fit_shadow_report_last.json` 必须明确：
-        - 当前是 `heuristic_shadow` 还是 `supervised_shadow`
-        - 当前消费者是否允许正式使用（默认仍 `formal_use_allowed=false`）
-      - 人话：旧启发式可以先继续当“临时手电筒”，但不能冒充“正式导航系统”。
+    - 当前实现已收口为监督式 `style_fit shadow` 单轨：
+      - `style_fit_shadow_report_last.json` 必须明确当前 `supervised_shadow::*` 版本、标签版本、artifact 路径与刷新来源；
+      - 监督式模型缺失、加载失败、单票特征缺失或标定缺失时，只能显式写 `missing_supervised_shadow_model / missing_supervised_calibration`，不得回退旧人工规则；
+      - 当前消费者是否允许正式使用默认仍 `formal_use_allowed=false`。
+      - 人话：现在只保留监督学习版风格证据；证据不够就说不够，不能再用人工规则兜底。
     - 当前推荐实施顺序（防止一次做太散）：
       - 第一步：先补监督式 `style_fit` 的 manifest / registry 契约字段；
       - 第二步：再补周训后自动重训 + 正式选股后自动刷新；
       - 第三步：最后补 UI 展示和 stale / mismatch 提示。
     - 当前工作项状态（2026-04-17，北京时间）：
-      - `[已完成]` 启发式 `style_fit` 影子读板已接入解释层消费者，且仍保持只读边界；
-      - `[已完成]` 监督式 `style_fit` 的 manifest / registry 契约设计与字段落盘已完成最小实现：当前 selector manifest / registry / `style_fit_shadow_report_last.json` 已统一补上 `style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_status`，并保持 `heuristic + formal_use_allowed=false` 的只读边界；
+      - `[已完成]` 旧人工规则 `style_fit` 已从当前主链退役；解释层消费者现在只认监督式 shadow 来源，且仍保持只读边界；
+      - `[已完成]` 监督式 `style_fit` 的 manifest / registry 契约设计与字段落盘已完成最小实现：当前 selector manifest / registry / `style_fit_shadow_report_last.json` 已统一补上 `style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_status`，并保持 `supervised + formal_use_allowed=false` 的只读边界；
       - `[已完成]` 周训后自动重训与正式 stock selection 后自动刷新：已完成“正式 `stock_selection` 成功写出 canonical 4-trader 快照后自动刷新 `style_fit_shadow_report_last.json`”与“full-scope 正式周训成功后自动重训监督式 `style_fit shadow`、失败时保留上一版成功 shadow 元数据并显式写 `stale_previous_version_kept`”的最小闭环；当前仍保持 `formal_use_allowed=false`，只做解释层影子证据，不直接进正式排序。
       - `[已完成]` `stock_selection_info / system_overview` 的版本与周期展示补强已完成最小闭环：`stock_selection_info` 已展示 `style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_status / style_fit_shadow_refreshed_at`，`system_overview` 的每日选股/周训摘要也已同步展示 shadow 刷新与维护状态；后续若进入监督式 `style_fit`，只需在现有展示位继续扩字段，不再新开页面。
 
 - 不推荐方案（备选但更复杂）
   - 直接把 `style_fit` 混进正式排序默认值。
   - 不推荐原因：
-    - 当前 `style_fit` 仍是启发式；
-    - 它主要是 trader 风格匹配启发式，不是已验证的市场环境真值分数；
+    - 当前 `style_fit` 已是监督式 shadow，但仍是“风格贴合影子证据”，不是已验证的正式收益预测主分；
     - 当前 `stock_behavior` 因子本身还在修；
     - 现在直接切正式，会让本轮 selector 修复实验失去同口径比较基础。
   - 当前处理：

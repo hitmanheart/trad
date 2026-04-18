@@ -24,12 +24,12 @@ def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None
             "feature_set_version": "stock_selection_features_v4",
             "label_family_version": "label_v7",
             "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
-            "style_fit_source_mode": "heuristic",
-            "style_fit_shadow_version_id": "heuristic_shadow::selector_custom_v1",
-            "style_fit_shadow_label_version": "style_fit_shadow_label_heuristic_v0",
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_version_id": "supervised_shadow::selector_custom_v1",
+            "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
             "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
             "style_fit_shadow_trained_at": "2026-03-24T18:30:00+08:00",
-            "style_fit_shadow_status": "heuristic_shadow_bound",
+            "style_fit_shadow_status": "supervised_shadow_trained",
             "feature_scope_by_trader": {
                 "stable": "shared_scope_all_traders",
                 "trend": "trend_scope_v1",
@@ -82,12 +82,12 @@ def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None
     assert ((latest.get("metadata") or {}).get("label_family_version") or "") == "label_v7"
     assert ((latest.get("metadata") or {}).get("feature_scope_by_trader") or {}).get("trend") == "trend_scope_v1"
     assert ((latest.get("metadata") or {}).get("feature_scope_signature_by_trader") or {}).get("explorer") == "repair_scope_v1_sig"
-    assert ((latest.get("metadata") or {}).get("style_fit_source_mode") or "") == "heuristic"
-    assert ((latest.get("metadata") or {}).get("style_fit_shadow_version_id") or "") == "heuristic_shadow::selector_custom_v1"
-    assert ((latest.get("metadata") or {}).get("style_fit_shadow_label_version") or "") == "style_fit_shadow_label_heuristic_v0"
+    assert ((latest.get("metadata") or {}).get("style_fit_source_mode") or "") == "supervised"
+    assert ((latest.get("metadata") or {}).get("style_fit_shadow_version_id") or "") == "supervised_shadow::selector_custom_v1"
+    assert ((latest.get("metadata") or {}).get("style_fit_shadow_label_version") or "") == "style_fit_shadow_label_trader_aligned_v1"
     assert ((latest.get("metadata") or {}).get("style_fit_shadow_artifact_path") or "") == "runtime_data/tmp/style_fit_shadow_report_last.json"
     assert ((latest.get("metadata") or {}).get("style_fit_shadow_trained_at") or "") == "2026-03-24T18:30:00+08:00"
-    assert ((latest.get("metadata") or {}).get("style_fit_shadow_status") or "") == "heuristic_shadow_bound"
+    assert ((latest.get("metadata") or {}).get("style_fit_shadow_status") or "") == "supervised_shadow_trained"
     assert ((latest.get("metadata") or {}).get("scope_evidence_run_ids") or []) == [
         "selector_quality_repair_204716",
         "selector_quality_repair_225238",
@@ -144,11 +144,11 @@ def test_adopt_lgbm_manifest_defaults_shared_scope_when_manifest_missing_scope_f
         "opportunistic": "shared_scope_all_traders",
         "explorer": "shared_scope_all_traders",
     }
-    assert meta.get("style_fit_source_mode") == "heuristic"
-    assert meta.get("style_fit_shadow_version_id") == "heuristic_shadow::lgbm_ranker__2026-03-25__job_default_scope"
-    assert meta.get("style_fit_shadow_label_version") == "style_fit_shadow_label_heuristic_v0"
+    assert meta.get("style_fit_source_mode") == "supervised"
+    assert meta.get("style_fit_shadow_version_id") == "supervised_shadow::lgbm_ranker__2026-03-25__job_default_scope"
+    assert meta.get("style_fit_shadow_label_version") == "style_fit_shadow_label_trader_aligned_v1"
     assert meta.get("style_fit_shadow_artifact_path") == "runtime_data/tmp/style_fit_shadow_report_last.json"
-    assert meta.get("style_fit_shadow_status") == "heuristic_shadow_bound"
+    assert meta.get("style_fit_shadow_status") == "supervised_shadow_pending_refresh"
     assert str(meta.get("style_fit_shadow_refreshed_at") or "").strip()
 
 
@@ -163,7 +163,7 @@ def test_ensure_bootstrap_defaults_backfills_missing_style_fit_shadow_metadata_f
                 "timestamp": "2026-04-18T10:30:00+08:00",
                 "style_fit_source_mode": "supervised",
                 "style_fit_shadow_version_id": "supervised_shadow::selector_v20260418",
-                "style_fit_shadow_label_version": "style_fit_shadow_label_open_open_return_v1",
+                "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
                 "style_fit_shadow_artifact_path": "runtime_data/style_fit_shadow_supervised/2026-04-18_selector_shadow.json",
                 "style_fit_shadow_trained_at": "2026-04-18T10:31:00+08:00",
                 "style_fit_shadow_status": "supervised_shadow_trained",
@@ -189,8 +189,73 @@ def test_ensure_bootstrap_defaults_backfills_missing_style_fit_shadow_metadata_f
     meta = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
     assert meta.get("style_fit_source_mode") == "supervised"
     assert meta.get("style_fit_shadow_version_id") == "supervised_shadow::selector_v20260418"
-    assert meta.get("style_fit_shadow_label_version") == "style_fit_shadow_label_open_open_return_v1"
+    assert meta.get("style_fit_shadow_label_version") == "style_fit_shadow_label_trader_aligned_v1"
     assert meta.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/2026-04-18_selector_shadow.json"
     assert meta.get("style_fit_shadow_trained_at") == "2026-04-18T10:31:00+08:00"
     assert meta.get("style_fit_shadow_status") == "supervised_shadow_trained"
     assert meta.get("style_fit_shadow_refreshed_at") == "2026-04-18T10:31:00+08:00"
+
+
+def test_ensure_bootstrap_defaults_upgrades_legacy_shadow_metadata_to_matching_supervised_shadow_manifest(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    runtime_dir = tmp_path / "runtime_data"
+    reg = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
+    selector_manifest = runtime_dir / "stock_selection_lgbm_ranker" / "selector_manifest.json"
+    selector_manifest.parent.mkdir(parents=True, exist_ok=True)
+    selector_manifest.write_text(
+        json.dumps(
+            {
+                "timestamp": "2026-04-18T09:00:00+08:00",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    supervised_manifest = runtime_dir / "style_fit_shadow_supervised" / "2026-04-18_style_fit_shadow_manifest__job123.json"
+    supervised_manifest.parent.mkdir(parents=True, exist_ok=True)
+    supervised_manifest.write_text(
+        json.dumps(
+            {
+                "timestamp": "2026-04-18T10:31:00+08:00",
+                "selector_version_id": "selector_v20260418",
+                "label_version": "style_fit_shadow_label_trader_aligned_v1",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    reg.set_current(
+        env_tag="global",
+        version_id="selector_v20260418",
+        config={"lgbm_ranker_enabled": True},
+        metadata={
+            "selector_engine": "lgbm_ranker",
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/selector_manifest.json",
+            "style_fit_source_mode": "legacy",
+            "style_fit_shadow_version_id": "legacy_shadow::selector_v20260418",
+            "style_fit_shadow_label_version": "legacy_shadow_label_v0",
+            "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
+            "style_fit_shadow_trained_at": "2026-04-18T09:00:00+08:00",
+            "style_fit_shadow_status": "legacy_shadow_bound",
+            "style_fit_shadow_refreshed_at": "2026-04-18T09:00:00+08:00",
+        },
+    )
+
+    reg.ensure_bootstrap_defaults(env_tag="global")
+
+    current = reg.get_current("global") or {}
+    meta = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    assert meta.get("style_fit_source_mode") == "supervised"
+    assert meta.get("style_fit_shadow_version_id") == "supervised_shadow::selector_v20260418"
+    assert meta.get("style_fit_shadow_label_version") == "style_fit_shadow_label_trader_aligned_v1"
+    assert meta.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/2026-04-18_style_fit_shadow_manifest__job123.json"
+    assert meta.get("style_fit_shadow_trained_at") == "2026-04-18T10:31:00+08:00"
+    assert meta.get("style_fit_shadow_status") == "supervised_shadow_trained"
+    assert meta.get("style_fit_shadow_refreshed_at") == "2026-04-18T10:31:00+08:00"
+
+    manifest_payload = json.loads(selector_manifest.read_text(encoding="utf-8"))
+    assert manifest_payload.get("style_fit_source_mode") == "supervised"
+    assert manifest_payload.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/2026-04-18_style_fit_shadow_manifest__job123.json"

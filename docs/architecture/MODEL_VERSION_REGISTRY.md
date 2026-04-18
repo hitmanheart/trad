@@ -79,7 +79,7 @@
     - 兼容期默认值
       - 若尚未切到真正的 per-trader 输入，必须显式写 `feature_scope_by_trader=shared_scope_all_traders`
       - 禁止留空；否则新窗口 AI 容易误判为“系统已经做了分 trader 输入”
-      - 若当前仍是启发式风格影子证据，必须显式写 `style_fit_source_mode=heuristic`，禁止把它伪装成正式赚钱标签
+      - `style_fit shadow` 当前只允许监督式元数据；历史旧值或缺字段必须在 registry bootstrap / adopt 时规范化为 `style_fit_source_mode=supervised` 与对应 `supervised_shadow::*` 追踪字段
 
 - `stock_selection_supervised`
   - 状态：`retired_history_only`
@@ -92,7 +92,10 @@
   - 状态：`shadow_candidate`
   - 当前设计版本：`style_fit_shadow_supervised_v1`
   - 当前特征版本：`stock_selection_supervised_features_v1`
-  - 当前标签版本：`style_fit_shadow_label_open_open_return_v1`
+  - 当前标签版本：`style_fit_shadow_label_trader_aligned_v1`
+  - 迁移说明：历史 `style_fit_shadow_label_open_open_return_v1` 只代表普通 open->open 收益影子标签；自 `2026-04-18` 起，新训练的监督式 `style_fit shadow` 必须按 trader 角色对齐标签，尤其 `opportunistic=asymmetric_offense_v2`、`explorer=structural_repair_v1`。
+  - 当前结构说明：这是 `stable / trend / opportunistic / explorer` 各自 1 个影子模型的集合，不是一个共享单模型；允许共享基础特征主干，但可按 trader 增减特征列。
+  - 当前读板标定说明：监督式读板优先使用各 trader 自己 artifact 内的分数分布标定，再生成 `fit / neutral / mismatch`；缺少标定信息时才允许回退固定 sigmoid。
   - 当前绑定纪律：只允许作为 selector manifest / registry metadata 的影子版本追踪字段出现，不得直接进入正式排序或真钱裁决。
   - 人话：这是给 `style_fit` 升级用的监督式影子模型，只做“风格贴不贴”的解释层证据，不是正式赚钱主分。
 

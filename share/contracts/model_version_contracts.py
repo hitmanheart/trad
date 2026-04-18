@@ -32,7 +32,7 @@ STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION = "stock_selection_supervised_fea
 STOCK_SELECTION_SUPERVISED_LABEL_VERSION = "label_v2_open_open_h5"
 STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION = "style_fit_shadow_supervised_v1"
 STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION = "stock_selection_supervised_features_v1"
-STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION = "style_fit_shadow_label_open_open_return_v1"
+STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION = "style_fit_shadow_label_trader_aligned_v1"
 STOCK_SELECTION_QUALITY_SCHEMA_VERSION = "stock_selection_quality_v1"
 
 RL_OBSERVATION_SCHEMA_VERSION_LEGACY = "d1_observation_v3"

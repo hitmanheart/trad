@@ -117,12 +117,12 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
             "label_family_version": "label_v7",
             "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
             "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "style_fit_source_mode": "heuristic",
-            "style_fit_shadow_version_id": "heuristic_shadow::lgbm_ranker__2026-03-25__job123",
-            "style_fit_shadow_label_version": "style_fit_shadow_label_heuristic_v0",
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_version_id": "supervised_shadow::lgbm_ranker__2026-03-25__job123",
+            "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
             "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
             "style_fit_shadow_trained_at": "2026-03-25T10:30:00+08:00",
-            "style_fit_shadow_status": "heuristic_shadow_bound",
+            "style_fit_shadow_status": "supervised_shadow_pending_refresh",
             "models": [
                 {"trader_type": "stable", "success": True},
                 {"trader_type": "trend", "success": True},
@@ -166,10 +166,10 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
     assert meta["success_trader_count"] == 2
     assert meta["trader_count"] == 3
     assert meta["version_id"] == "lgbm_ranker__2026-03-25__job123"
-    assert meta["style_fit_source_mode"] == "heuristic"
-    assert meta["style_fit_shadow_version_id"] == "heuristic_shadow::lgbm_ranker__2026-03-25__job123"
-    assert meta["style_fit_shadow_status"] == "heuristic_shadow_bound"
-    assert ((meta.get("style_fit_shadow_maintenance") or {}).get("status")) == "skipped_heuristic_mode_wait_daily_stock_selection_refresh"
+    assert meta["style_fit_source_mode"] == "supervised"
+    assert meta["style_fit_shadow_version_id"] == "supervised_shadow::lgbm_ranker__2026-03-25__job123"
+    assert meta["style_fit_shadow_status"] == "supervised_shadow_pending_refresh"
+    assert ((meta.get("style_fit_shadow_maintenance") or {}).get("status")) == "supervised_shadow_pending_refresh_wait_daily_stock_selection"
     assert ((meta.get("auto_promotion") or {}).get("decision") or {}).get("auto_adopted") is True
     assert auto_promotion_captured["manifest_path"] == "runtime_data/stock_selection_lgbm_ranker/demo.json"
 
@@ -230,12 +230,12 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
     manifest_path.write_text(
         json.dumps(
             {
-                "style_fit_source_mode": "heuristic",
-                "style_fit_shadow_version_id": "heuristic_shadow::lgbm_ranker__2026-03-25__job123",
-                "style_fit_shadow_label_version": "style_fit_shadow_label_heuristic_v0",
+                "style_fit_source_mode": "supervised",
+                "style_fit_shadow_version_id": "supervised_shadow::lgbm_ranker__2026-03-25__job123",
+                "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
                 "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
                 "style_fit_shadow_trained_at": "2026-03-25T10:30:00+08:00",
-                "style_fit_shadow_status": "heuristic_shadow_bound",
+                "style_fit_shadow_status": "supervised_shadow_pending_refresh",
             },
             ensure_ascii=False,
         ),
@@ -253,7 +253,7 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
                 "metadata": {
                     "style_fit_source_mode": "supervised",
                     "style_fit_shadow_version_id": "supervised_shadow::selector_prev",
-                    "style_fit_shadow_label_version": "style_fit_shadow_label_open_open_return_v1",
+                    "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
                     "style_fit_shadow_artifact_path": "runtime_data/style_fit_shadow_supervised/prev.json",
                     "style_fit_shadow_trained_at": "2026-03-24T11:00:00+08:00",
                 }
@@ -271,12 +271,12 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
             "label_family_version": "label_v7",
             "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
             "manifest_path": str(manifest_path),
-            "style_fit_source_mode": "heuristic",
-            "style_fit_shadow_version_id": "heuristic_shadow::lgbm_ranker__2026-03-25__job123",
-            "style_fit_shadow_label_version": "style_fit_shadow_label_heuristic_v0",
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_version_id": "supervised_shadow::lgbm_ranker__2026-03-25__job123",
+            "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
             "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
             "style_fit_shadow_trained_at": "2026-03-25T10:30:00+08:00",
-            "style_fit_shadow_status": "heuristic_shadow_bound",
+            "style_fit_shadow_status": "supervised_shadow_pending_refresh",
             "trader_types": ["stable", "trend", "opportunistic", "explorer"],
             "models": [
                 {"trader_type": "stable", "success": True},
@@ -298,7 +298,7 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
             "resolved_shadow_metadata": {
                 "style_fit_source_mode": "supervised",
                 "style_fit_shadow_version_id": "supervised_shadow::lgbm_ranker__2026-03-25__job123",
-                "style_fit_shadow_label_version": "style_fit_shadow_label_open_open_return_v1",
+                "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
                 "style_fit_shadow_artifact_path": "runtime_data/style_fit_shadow_supervised/2026-03-25_style_fit_shadow_manifest__job123.json",
                 "style_fit_shadow_trained_at": "2026-03-25T11:00:00+08:00",
                 "style_fit_shadow_status": "supervised_shadow_trained",
@@ -344,7 +344,7 @@ def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrai
 
     manifest_path = tmp_path / "runtime_data" / "stock_selection_lgbm_ranker" / "demo_stale.json"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(json.dumps({"style_fit_source_mode": "heuristic"}, ensure_ascii=False), encoding="utf-8")
+    manifest_path.write_text(json.dumps({"style_fit_source_mode": "supervised"}, ensure_ascii=False), encoding="utf-8")
 
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
@@ -357,12 +357,12 @@ def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrai
             "success": True,
             "version_id": "lgbm_ranker__2026-03-25__job123",
             "manifest_path": str(manifest_path),
-            "style_fit_source_mode": "heuristic",
-            "style_fit_shadow_version_id": "heuristic_shadow::lgbm_ranker__2026-03-25__job123",
-            "style_fit_shadow_label_version": "style_fit_shadow_label_heuristic_v0",
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_version_id": "supervised_shadow::lgbm_ranker__2026-03-25__job123",
+            "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
             "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
             "style_fit_shadow_trained_at": "2026-03-25T10:30:00+08:00",
-            "style_fit_shadow_status": "heuristic_shadow_bound",
+            "style_fit_shadow_status": "supervised_shadow_pending_refresh",
             "models": [
                 {"trader_type": "stable", "success": True},
                 {"trader_type": "trend", "success": True},
@@ -384,7 +384,7 @@ def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrai
             "resolved_shadow_metadata": {
                 "style_fit_source_mode": "supervised",
                 "style_fit_shadow_version_id": "supervised_shadow::selector_prev",
-                "style_fit_shadow_label_version": "style_fit_shadow_label_open_open_return_v1",
+                "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
                 "style_fit_shadow_artifact_path": "runtime_data/style_fit_shadow_supervised/prev.json",
                 "style_fit_shadow_trained_at": "2026-03-24T11:00:00+08:00",
                 "style_fit_shadow_status": "stale_previous_version_kept",

@@ -91,6 +91,41 @@ from share.utils.stock_selection_features_v2 import (
 from share.utils.stock_selection_supervised_features import parse_date_ymd
 
 
+def _load_current_supervised_style_fit_shadow(*, runtime_dir: Path | None = None) -> dict[str, Any]:
+    try:
+        from zservices.preflight.style_fit_shadow_report_service import _load_supervised_shadow_models
+        from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+        input_root = Path(runtime_dir or "runtime_data")
+        registry = StockSelectorConfigRegistry(base_dir=str(input_root))
+        registry.ensure_bootstrap_defaults(env_tag="global")
+        current = registry.get_current("global") or {}
+        metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+        return _load_supervised_shadow_models(input_root=input_root, registry_meta=dict(metadata))
+    except Exception as exc:
+        return {"status": f"style_fit_supervised_shadow_load_failed:{exc}", "models": {}, "errors": {}}
+
+
+def _predict_current_supervised_style_fit(
+    *,
+    shadow_models: dict[str, Any],
+    trader_type: str,
+    symbol: str,
+    as_of_date: str,
+) -> dict[str, Any] | None:
+    try:
+        from zservices.preflight.style_fit_shadow_report_service import _predict_supervised_style_fit_score
+
+        return _predict_supervised_style_fit_score(
+            shadow_models=shadow_models,
+            trader_type=trader_type,
+            symbol=symbol,
+            as_of_date=as_of_date,
+        )
+    except Exception:
+        return None
+
+
 def _resolve_feature_set_version_from_payload(payload: dict[str, Any]) -> tuple[str | None, str]:
     explicit = str(payload.get("feature_set_version") or "").strip()
     if explicit:
@@ -651,32 +686,13 @@ def score_candidates_with_lgbm_ranker(
                 return 0.5
             return float((v - lo) / (hi - lo))
 
-        def _style_fit(row: pd.Series) -> float:
-            trader = str(trader_type or "").lower().strip()
-            amplitude = float(pd.to_numeric(row.get("amplitude_mean_20d"), errors="coerce")) if "amplitude_mean_20d" in row else float("nan")
-            crash = float(pd.to_numeric(row.get("crash_tail_ratio_20d"), errors="coerce")) if "crash_tail_ratio_20d" in row else float("nan")
-            trend = float(pd.to_numeric(row.get("trend_persistence_10d"), errors="coerce")) if "trend_persistence_10d" in row else float("nan")
-            heat = float(pd.to_numeric(row.get("sector_heat_strength"), errors="coerce")) if "sector_heat_strength" in row else float("nan")
-            spike = float(pd.to_numeric(row.get("turnover_spike_freq_20d"), errors="coerce")) if "turnover_spike_freq_20d" in row else float("nan")
-            gap = float(pd.to_numeric(row.get("gap_up_freq_20d"), errors="coerce")) if "gap_up_freq_20d" in row else float("nan")
-            parts: list[float] = []
-            if trader == "stable":
-                parts.extend([1.0 - max(0.0, min(1.0, amplitude if np.isfinite(amplitude) else 0.5)), 1.0 - max(0.0, min(1.0, crash if np.isfinite(crash) else 0.5)), max(0.0, min(1.0, trend if np.isfinite(trend) else 0.5))])
-            elif trader == "trend":
-                parts.extend([max(0.0, min(1.0, trend if np.isfinite(trend) else 0.5)), max(0.0, min(1.0, (heat + 1.0) / 2.0 if np.isfinite(heat) else 0.5)), 1.0 - max(0.0, min(1.0, crash if np.isfinite(crash) else 0.5))])
-            elif trader == "opportunistic":
-                parts.extend([max(0.0, min(1.0, spike if np.isfinite(spike) else 0.5)), max(0.0, min(1.0, gap if np.isfinite(gap) else 0.5)), max(0.0, min(1.0, (heat + 1.0) / 2.0 if np.isfinite(heat) else 0.5))])
-            elif trader == "explorer":
-                parts.extend([max(0.0, min(1.0, spike if np.isfinite(spike) else 0.5)), max(0.0, min(1.0, amplitude if np.isfinite(amplitude) else 0.5)), 1.0 - max(0.0, min(1.0, crash if np.isfinite(crash) else 0.5))])
-            else:
-                parts.extend([max(0.0, min(1.0, trend if np.isfinite(trend) else 0.5)), 1.0 - max(0.0, min(1.0, crash if np.isfinite(crash) else 0.5))])
-            return float(np.mean(parts)) if parts else 0.0
-
         diagnostics_rows: list[dict[str, Any]] = []
         feature_df = pd.DataFrame(rows)
         feature_df["symbol"] = syms
-        for row in feature_df.to_dict(orient="records"):
-            sym = str(row.get("symbol") or "")
+        feature_rows_by_symbol = {str(row.get("symbol") or ""): dict(row) for row in feature_df.to_dict(orient="records")}
+        style_fit_shadow_models = _load_current_supervised_style_fit_shadow(runtime_dir=Path("runtime_data"))
+        for sym, score in scored[:10]:
+            row = feature_rows_by_symbol.get(str(sym), {})
             score = score_map.get(sym)
             if score is None:
                 continue
@@ -690,18 +706,49 @@ def score_candidates_with_lgbm_ranker(
                     max(0.0, -skew) if np.isfinite(skew) else np.nan,
                 ]
             )
-            style_fit = _style_fit(pd.Series(row))
+            style_fit_prediction = _predict_current_supervised_style_fit(
+                shadow_models=style_fit_shadow_models,
+                trader_type=str(trader_type or ""),
+                symbol=str(sym),
+                as_of_date=str(as_of_date),
+            )
+            style_fit_score = None
+            style_fit_source = "missing_supervised_shadow_model"
+            style_fit_raw_model_score = None
+            style_fit_raw_percentile = None
+            style_fit_calibration_mode = ""
+            style_fit_model_path = ""
+            style_fit_label_version = ""
+            if isinstance(style_fit_prediction, dict):
+                try:
+                    style_fit_score = float(style_fit_prediction.get("score"))
+                except Exception:
+                    style_fit_score = None
+                style_fit_source = str(style_fit_prediction.get("score_source") or "supervised_shadow_model")
+                style_fit_raw_model_score = style_fit_prediction.get("raw_score")
+                style_fit_raw_percentile = style_fit_prediction.get("raw_percentile")
+                style_fit_calibration_mode = str(style_fit_prediction.get("score_calibration_mode") or "")
+                style_fit_model_path = str(style_fit_prediction.get("model_path") or "")
+                style_fit_label_version = str(style_fit_prediction.get("label_version") or "")
             diagnostics_rows.append(
                 {
                     "symbol": sym,
                     "score_composite": float(score),
                     "score_up_prob": float(_score_percentile(float(score))),
                     "score_downside_risk": float(np.clip(downside_risk if np.isfinite(downside_risk) else 0.0, 0.0, 1.0)),
-                    "score_style_fit": float(np.clip(style_fit, 0.0, 1.0)),
+                    "score_style_fit": float(np.clip(style_fit_score, 0.0, 1.0)) if style_fit_score is not None and np.isfinite(float(style_fit_score)) else None,
+                    "score_style_fit_source": style_fit_source,
+                    "score_style_fit_raw_model_score": style_fit_raw_model_score,
+                    "score_style_fit_raw_percentile": style_fit_raw_percentile,
+                    "score_style_fit_calibration_mode": style_fit_calibration_mode,
+                    "score_style_fit_model_path": style_fit_model_path,
+                    "score_style_fit_label_version": style_fit_label_version,
                 }
             )
+        diag["style_fit_shadow_model_load_status"] = str(style_fit_shadow_models.get("status") or "")
+        diag["style_fit_shadow_loaded_trader_count"] = int(len(dict(style_fit_shadow_models.get("models") or {})))
         diagnostics_rows.sort(key=lambda item: float(item.get("score_composite") or 0.0), reverse=True)
-        diag["top_candidate_diagnostics"] = diagnostics_rows[:10]
+        diag["top_candidate_diagnostics"] = diagnostics_rows
 
     diag["status"] = "success"
     diag["sector_features"] = dict(sector_diag)

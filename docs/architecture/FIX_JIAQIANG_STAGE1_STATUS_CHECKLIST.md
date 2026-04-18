@@ -23,7 +23,7 @@
 
 | 能力 | 当前状态 | 复用优先 | 禁止事项 | 验收分级 | 是否允许正式接入 |
 |---|---|---|---|---|---|
-| `style_fit` | `已诊断 / 影子验证 / 契约草案` | 复用 `strategies/stock_selector_lgbm_ranker.py` 的诊断留痕；当前只读落盘入口为 `runtime_data/tmp/style_fit_shadow_report_last.json`；未来优先升级为监督学习风格标签 / 影子特征 | 不得静默改正式主排序；不得写成已接管正式风格适配；不得当市场环境真值分数；不得替代 LGBM 收益预测 | C 类；申请正式排序前升级 E 类 | 当前不允许 |
+| `style_fit` | `已诊断 / 影子验证` | 复用 `strategies/stock_selector_lgbm_ranker.py` 的诊断留痕；当前只读落盘入口为 `runtime_data/tmp/style_fit_shadow_report_last.json`；当前正式解释链已收口为监督学习 shadow 模型 | 不得静默改正式主排序；不得写成已接管正式风格适配；不得当市场环境真值分数；不得替代 LGBM 收益预测 | C 类；申请正式排序前升级 E 类 | 当前不允许 |
 | `held_action_score` | `已诊断 / 影子验证` | 复用 `held_reasoning_snapshot`、trader held 输出骨架、`seat_state_action_summary`、正式交易计划信号；当前固定自动刷新入口为 `scheduler_trader_plan_export` 计划落盘后 best-effort 刷新 | 不得接入正式持仓裁决、Team Gate 或 RL 训练标签；不得输出最终下单指令或最终目标仓位裁决 | C 类；正式持仓裁决前 E/F 类 | 当前不允许 |
 | `trader_posterior` | `已诊断 / 只读落地 / 并入现有 posterior 链` | 复用 `score_return_calibration -> position_sizing_posterior -> position_sizing_mode_policy`；当前入口为 `position_sizing_posterior_last.json::governed.trader_credibility_summary` | 不得新建第二 posterior 主链；不得和 `profitability_gate` 形成双门禁；不得直接改仓位放缩 | D 类；影响仓位缩放前升级 E 类 | 当前只允许只读解释 |
 | `regime_posterior` | `已诊断 / 只读落地 / 成熟地基上渐进增强` | 复用现有 position sizing posterior / mode policy 的 regime 证据链；当前入口为 `position_sizing_posterior_last.json::governed.regime_conditional_credibility` | 不得把最终 `capital_scale_hint` 回灌 RL；不得直接改 Team Gate apply | D 类；影响正式仓位时升级 E 类 | 当前只允许只读解释 |
@@ -53,7 +53,7 @@
 ## 5. 当前阶段 1 结论边界
 
 - 本表只回答“能不能接入正式主链”，不回答“哪个方案已经更赚钱”。
-- `style_fit / held_action_score / scarcity / replacement` 当前都不能直接进入正式交易行为。
+- `style_fit / held_action_score / scarcity / replacement` 当前都不能直接进入正式交易行为；其中 `style_fit` 已经落地为监督式影子证据，但仍不是正式赚钱主分。
 - `profit_path_diagnostics` 当前最适合做只读分层归因，不应变成第二评估中心。
 - `Team Gate apply` 已是正式能力，但只能在既有 `off|shadow|apply` 门禁内增强解释，不允许扩成第二下单中心。
 

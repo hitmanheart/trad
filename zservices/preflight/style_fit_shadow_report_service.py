@@ -2,7 +2,7 @@
 文件路径：zservices/preflight/style_fit_shadow_report_service.py
 文件名：style_fit_shadow_report_service.py
 文件职责：
-- 只读复用正式 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 的 `score_style_fit` 诊断留痕；
+- 只读复用监督式 `style_fit shadow` 模型，为正式选股快照生成风格贴合影子读板；
 - 生成一份给人和 AI 使用的 `style_fit` 影子读板报告；
 - 默认只写 `runtime_data/tmp/style_fit_shadow_report_last.json`，不改变正式排序、训练标签或真钱行为。
 """
@@ -10,11 +10,18 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+import pickle
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
+from share.contracts.model_version_contracts import STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION
+from zservices.training.style_fit_shadow_training_service import _build_style_fit_feature_row
+from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 from zservices.trading.trader_universe_policy import _role_contract_fields_for_trader
+from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
 
 SCHEMA_VERSION = "style_fit_shadow_score_v0"
@@ -22,10 +29,10 @@ DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_HISTORY_KEEP = 10
 DEFAULT_SCAN_LIMIT = 8
-DEFAULT_STYLE_FIT_SOURCE_MODE = "heuristic"
-DEFAULT_STYLE_FIT_SHADOW_LABEL_VERSION = "style_fit_shadow_label_heuristic_v0"
+DEFAULT_STYLE_FIT_SOURCE_MODE = "supervised"
+DEFAULT_STYLE_FIT_SHADOW_LABEL_VERSION = STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION
 DEFAULT_STYLE_FIT_SHADOW_ARTIFACT_PATH = "runtime_data/tmp/style_fit_shadow_report_last.json"
-DEFAULT_STYLE_FIT_SHADOW_STATUS = "heuristic_shadow_bound"
+DEFAULT_STYLE_FIT_SHADOW_STATUS = "supervised_shadow_pending_refresh"
 DEFAULT_PRODUCER_TASK_TYPE = "style_fit_shadow_report_refresh"
 
 
@@ -85,28 +92,36 @@ def _collect_snapshot_paths(snapshot_root: Path, *, limit: int) -> list[Path]:
 
 
 def _load_registry_metadata(input_root: Path) -> dict[str, Any]:
-    payload = _try_read_json(input_root / "stock_selector_registry__global.json") or {}
-    current = payload.get("current") if isinstance(payload.get("current"), dict) else {}
+    registry = StockSelectorConfigRegistry(base_dir=str(input_root))
+    registry.ensure_bootstrap_defaults(env_tag="global")
+    current = registry.get_current("global") or {}
     metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
     out = dict(metadata)
     version_id = str(current.get("version_id") or "")
     updated_at = str(current.get("updated_at") or "")
-    source_mode = str(out.get("style_fit_source_mode") or DEFAULT_STYLE_FIT_SOURCE_MODE).strip() or DEFAULT_STYLE_FIT_SOURCE_MODE
+    source_mode = str(out.get("style_fit_source_mode") or DEFAULT_STYLE_FIT_SOURCE_MODE).strip().lower() or DEFAULT_STYLE_FIT_SOURCE_MODE
+    if source_mode != "supervised":
+        source_mode = DEFAULT_STYLE_FIT_SOURCE_MODE
+    version_id_raw = str(out.get("style_fit_shadow_version_id") or "").strip()
+    if version_id_raw and not version_id_raw.startswith("supervised_shadow::"):
+        version_id_raw = ""
+    label_version = str(out.get("style_fit_shadow_label_version") or DEFAULT_STYLE_FIT_SHADOW_LABEL_VERSION).strip()
+    if label_version != DEFAULT_STYLE_FIT_SHADOW_LABEL_VERSION:
+        label_version = DEFAULT_STYLE_FIT_SHADOW_LABEL_VERSION
+    status = str(out.get("style_fit_shadow_status") or DEFAULT_STYLE_FIT_SHADOW_STATUS).strip()
+    if (not status) or not status.startswith("supervised_shadow"):
+        status = DEFAULT_STYLE_FIT_SHADOW_STATUS
     out["version_id"] = version_id
     out["updated_at"] = updated_at
     out["style_fit_source_mode"] = str(source_mode)
     out["style_fit_shadow_version_id"] = str(
-        out.get("style_fit_shadow_version_id") or f"{source_mode}_shadow::{version_id or 'unknown_selector'}"
+        version_id_raw or f"{source_mode}_shadow::{version_id or 'unknown_selector'}"
     )
-    out["style_fit_shadow_label_version"] = str(
-        out.get("style_fit_shadow_label_version") or DEFAULT_STYLE_FIT_SHADOW_LABEL_VERSION
-    )
+    out["style_fit_shadow_label_version"] = str(label_version)
     out["style_fit_shadow_artifact_path"] = str(
         out.get("style_fit_shadow_artifact_path") or DEFAULT_STYLE_FIT_SHADOW_ARTIFACT_PATH
     )
-    out["style_fit_shadow_status"] = str(
-        out.get("style_fit_shadow_status") or DEFAULT_STYLE_FIT_SHADOW_STATUS
-    )
+    out["style_fit_shadow_status"] = str(status)
     out["style_fit_shadow_trained_at"] = str(
         out.get("style_fit_shadow_trained_at")
         or out.get("manifest_timestamp")
@@ -136,6 +151,171 @@ def _mean(values: list[float]) -> float | None:
     if not values:
         return None
     return float(sum(values) / len(values))
+
+
+def _resolve_repo_path(*, input_root: Path, raw_path: str | Path | None) -> Path | None:
+    text = str(raw_path or "").strip()
+    if not text:
+        return None
+    path = Path(text)
+    if path.is_absolute():
+        return path
+    candidates = [input_root / path, input_root.parent / path, path]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0]
+
+
+def _normalise_supervised_prediction_with_calibration(
+    raw_score: float | None,
+    *,
+    score_calibration: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    if raw_score is None or not np.isfinite(float(raw_score)):
+        return None
+    raw_value = float(raw_score)
+    calibration = dict(score_calibration or {})
+    quantiles = []
+    raw_scores = []
+    try:
+        quantiles = [float(item) for item in list(calibration.get("quantiles") or [])]
+        raw_scores = [float(item) for item in list(calibration.get("raw_scores") or [])]
+    except Exception:
+        quantiles = []
+        raw_scores = []
+    if len(quantiles) >= 2 and len(quantiles) == len(raw_scores):
+        pairs = sorted(zip(raw_scores, quantiles), key=lambda item: item[0])
+        raw_knots: list[float] = []
+        quantile_knots: list[float] = []
+        for raw_knot, quantile in pairs:
+            if raw_knots and abs(raw_knot - raw_knots[-1]) < 1e-12:
+                quantile_knots[-1] = max(quantile_knots[-1], float(quantile))
+                continue
+            raw_knots.append(float(raw_knot))
+            quantile_knots.append(float(quantile))
+        if len(raw_knots) >= 2:
+            percentile = float(
+                np.clip(
+                    np.interp(raw_value, raw_knots, quantile_knots, left=quantile_knots[0], right=quantile_knots[-1]),
+                    0.0,
+                    1.0,
+                )
+            )
+            return {
+                "score": percentile,
+                "raw_percentile": percentile,
+                "calibration_mode": str(calibration.get("method") or "empirical_quantile_v1"),
+            }
+    return None
+
+
+def _load_supervised_shadow_models(*, input_root: Path, registry_meta: dict[str, Any]) -> dict[str, Any]:
+    if str(registry_meta.get("style_fit_source_mode") or "").strip() != "supervised":
+        return {
+            "status": "not_supervised_source",
+            "models": {},
+        }
+    manifest_path = _resolve_repo_path(
+        input_root=input_root,
+        raw_path=str(registry_meta.get("style_fit_shadow_artifact_path") or ""),
+    )
+    manifest = _try_read_json(manifest_path) if manifest_path is not None else None
+    if not isinstance(manifest, dict):
+        return {
+            "status": "missing_supervised_shadow_manifest",
+            "manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
+            "models": {},
+        }
+    models: dict[str, Any] = {}
+    errors: dict[str, str] = {}
+    for item in list(manifest.get("models") or []):
+        if not isinstance(item, dict) or not bool(item.get("success")):
+            continue
+        trader_type = str(item.get("trader_type") or "").strip().lower()
+        model_path = _resolve_repo_path(input_root=input_root, raw_path=str(item.get("model_path") or ""))
+        if not trader_type or model_path is None:
+            continue
+        try:
+            with model_path.open("rb") as f:
+                payload = pickle.load(f)
+        except Exception as exc:
+            errors[trader_type] = f"model_load_failed:{exc}"
+            continue
+        if not isinstance(payload, dict):
+            errors[trader_type] = "model_payload_not_dict"
+            continue
+        pipeline = payload.get("pipeline")
+        feature_cols = [str(col) for col in list(payload.get("feature_cols") or []) if str(col)]
+        if pipeline is None or not feature_cols:
+            errors[trader_type] = "missing_pipeline_or_feature_cols"
+            continue
+        models[trader_type] = {
+            "pipeline": pipeline,
+            "feature_cols": feature_cols,
+            "model_path": model_path.as_posix(),
+            "label_version": str(payload.get("label_version") or manifest.get("label_version") or ""),
+            "score_calibration": dict(payload.get("score_calibration") or {}),
+        }
+    return {
+        "status": "ok" if models else "no_supervised_shadow_models_loaded",
+        "manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
+        "models": models,
+        "errors": errors,
+    }
+
+
+def _predict_supervised_style_fit_score(
+    *,
+    shadow_models: dict[str, Any],
+    trader_type: str,
+    symbol: str,
+    as_of_date: str,
+) -> dict[str, Any] | None:
+    model_payload = dict((shadow_models.get("models") or {}).get(str(trader_type).strip().lower()) or {})
+    pipeline = model_payload.get("pipeline")
+    feature_cols = [str(col) for col in list(model_payload.get("feature_cols") or []) if str(col)]
+    if pipeline is None or not feature_cols:
+        return None
+    try:
+        mgr = get_local_unified_data_manager()
+        base_ts = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
+        start = (base_ts - timedelta(days=110)).isoformat()
+        end = (base_ts + timedelta(days=10)).isoformat()
+    except Exception:
+        return None
+    try:
+        raw = mgr.get_stock_data(symbol=str(symbol), start_date=start, end_date=end)
+        features = _build_style_fit_feature_row(ohlcv_df=raw, as_of_date=str(as_of_date))
+    except Exception:
+        return None
+    if not isinstance(features, dict):
+        return None
+    values: list[float] = []
+    for col in feature_cols:
+        try:
+            values.append(float(features.get(col)))
+        except Exception:
+            values.append(float("nan"))
+    try:
+        raw_score = float(pipeline.predict(np.asarray([values], dtype=float))[0])
+    except Exception:
+        return None
+    score_payload = _normalise_supervised_prediction_with_calibration(
+        raw_score,
+        score_calibration=dict(model_payload.get("score_calibration") or {}),
+    )
+    if not isinstance(score_payload, dict):
+        return None
+    return {
+        "score": float(score_payload.get("score")),
+        "raw_score": float(raw_score),
+        "raw_percentile": score_payload.get("raw_percentile"),
+        "score_calibration_mode": str(score_payload.get("calibration_mode") or ""),
+        "score_source": "supervised_shadow_model",
+        "model_path": str(model_payload.get("model_path") or ""),
+        "label_version": str(model_payload.get("label_version") or ""),
+    }
 
 
 def build_style_fit_shadow_refresh_summary(raw: Any) -> dict[str, Any]:
@@ -192,6 +372,8 @@ def _extract_trader_row(
     registry_path: str,
     quality_path: str,
     feature_scope_ref: str,
+    as_of_date: str,
+    shadow_models: dict[str, Any],
 ) -> dict[str, Any]:
     role_contract_version, role_identity, _divergence_seed_fields = _role_contract_fields_for_trader(trader_type)
     diagnostics = trader_payload.get("diagnostics") if isinstance(trader_payload.get("diagnostics"), dict) else {}
@@ -199,6 +381,7 @@ def _extract_trader_row(
     selected_symbols = trader_payload.get("selected_symbols") if isinstance(trader_payload.get("selected_symbols"), list) else []
     candidate_rows: list[dict[str, Any]] = []
     candidate_scores: list[float] = []
+    calibration_mode_counts: dict[str, int] = {}
     bucket_counts = {"fit": 0, "neutral": 0, "mismatch": 0, "unknown": 0}
     base_source_refs = _candidate_source_refs(
         snapshot_display_path=snapshot_display_path,
@@ -211,21 +394,49 @@ def _extract_trader_row(
     for idx, row in enumerate(top_rows, start=1):
         if not isinstance(row, dict):
             continue
-        score_raw = row.get("score_style_fit")
-        score = float(score_raw) if isinstance(score_raw, (int, float)) else None
+        symbol = str(row.get("symbol") or "")
+        supervised_prediction = _predict_supervised_style_fit_score(
+            shadow_models=shadow_models,
+            trader_type=trader_type,
+            symbol=symbol,
+            as_of_date=as_of_date,
+        )
+        score_source = "missing_supervised_shadow_model"
+        raw_model_score = None
+        raw_percentile = None
+        model_path = ""
+        label_version = ""
+        calibration_mode = "missing_supervised_calibration"
+        if isinstance(supervised_prediction, dict):
+            score = float(supervised_prediction.get("score"))
+            raw_model_score = float(supervised_prediction.get("raw_score"))
+            raw_percentile = supervised_prediction.get("raw_percentile")
+            score_source = str(supervised_prediction.get("score_source") or score_source)
+            model_path = str(supervised_prediction.get("model_path") or "")
+            label_version = str(supervised_prediction.get("label_version") or "")
+            calibration_mode = str(supervised_prediction.get("score_calibration_mode") or calibration_mode)
+        else:
+            score = None
+        calibration_mode_counts[calibration_mode] = int(calibration_mode_counts.get(calibration_mode) or 0) + 1
         bucket = _bucket_from_score(score)
         bucket_counts[bucket] += 1
         if score is not None:
             candidate_scores.append(score)
         candidate_rows.append(
             {
-                "symbol": str(row.get("symbol") or ""),
+                "symbol": symbol,
                 "rank": int(idx),
                 "candidate_score": float(row.get("score_composite") or 0.0) if isinstance(row.get("score_composite"), (int, float)) else None,
                 "style_fit_score_0_1": score,
+                "style_fit_raw_model_score": raw_model_score,
+                "style_fit_raw_percentile": raw_percentile,
                 "style_fit_bucket": bucket,
+                "style_fit_score_source": score_source,
+                "style_fit_score_calibration_mode": calibration_mode,
+                "style_fit_model_path": model_path,
+                "style_fit_label_version": label_version,
                 "reason_codes": [
-                    "style_fit_diag_present",
+                    "style_fit_supervised_inference" if score_source == "supervised_shadow_model" else "style_fit_supervised_missing",
                     f"top_candidate_rank_{idx}",
                     f"bucket_{bucket}",
                 ],
@@ -238,7 +449,7 @@ def _extract_trader_row(
     trader_bucket = _bucket_from_score(mean_score)
     status = "ok" if candidate_rows else "missing_style_fit_diag"
     reason_codes = [
-        "style_fit_diag_present" if candidate_rows else "style_fit_diag_missing",
+        "style_fit_supervised_present" if candidate_scores else "style_fit_supervised_missing",
         f"trader_bucket_{trader_bucket}",
     ]
     if len(candidate_rows) < len(selected_symbols):
@@ -255,6 +466,7 @@ def _extract_trader_row(
         "style_fit_score_0_1": mean_score,
         "style_fit_bucket": trader_bucket,
         "bucket_counts": bucket_counts,
+        "style_fit_score_calibration_modes": calibration_mode_counts,
         "reason_codes": reason_codes,
         "source_refs": dict(base_source_refs),
         "formal_use_allowed": False,
@@ -278,10 +490,12 @@ def generate_style_fit_shadow_report(
     quality_path = input_root / "stock_selection_quality_last.json"
     registry_meta = _load_registry_metadata(input_root)
     quality_meta = _load_quality_metadata(input_root)
+    shadow_models = _load_supervised_shadow_models(input_root=input_root, registry_meta=registry_meta)
 
     latest_snapshot = snapshot_paths[0] if snapshot_paths else None
     latest_display_path = _display_runtime_path(latest_snapshot, input_root=input_root) if latest_snapshot is not None else ""
     latest_payload = _try_read_json(latest_snapshot) if latest_snapshot is not None else None
+    as_of_date = str((latest_payload or {}).get("as_of_date") or (latest_snapshot.name[:10] if latest_snapshot else ""))
     by_trader = (
         latest_payload.get("stock_selection_by_trader")
         if isinstance(latest_payload, dict) and isinstance(latest_payload.get("stock_selection_by_trader"), dict)
@@ -305,6 +519,8 @@ def generate_style_fit_shadow_report(
             registry_path="runtime_data/stock_selector_registry__global.json",
             quality_path="runtime_data/stock_selection_quality_last.json",
             feature_scope_ref=feature_scope_ref,
+            as_of_date=as_of_date,
+            shadow_models=shadow_models,
         )
         history_by_trader[trader_type] = {
             "sample_count": 0,
@@ -329,7 +545,9 @@ def generate_style_fit_shadow_report(
             scores = [
                 float(item.get("score_style_fit"))
                 for item in top_rows
-                if isinstance(item, dict) and isinstance(item.get("score_style_fit"), (int, float))
+                if isinstance(item, dict)
+                and str(item.get("score_style_fit_source") or "") == "supervised_shadow_model"
+                and isinstance(item.get("score_style_fit"), (int, float))
             ]
             row_mean = _mean(scores)
             if row_mean is None:
@@ -356,10 +574,9 @@ def generate_style_fit_shadow_report(
     summary_headline = (
         f"latest {available_trader_count}/4 个 trader 已有 style_fit 影子读板；fit={fit_trader_count} mismatch={mismatch_trader_count}"
         if status == "ok"
-        else "缺少正式选股快照或 style_fit 诊断留痕，暂时无法生成影子读板"
+        else "缺少正式选股快照或监督式 style_fit 影子模型，暂时无法生成影子读板"
     )
 
-    as_of_date = str((latest_payload or {}).get("as_of_date") or (latest_snapshot.name[:10] if latest_snapshot else ""))
     selector_version_id = str(registry_meta.get("version_id") or "")
     resolved_producer_task_type = str(producer_task_type or DEFAULT_PRODUCER_TASK_TYPE).strip() or DEFAULT_PRODUCER_TASK_TYPE
     resolved_producer_trace_id = str(producer_trace_id or "").strip() or (
@@ -379,6 +596,9 @@ def generate_style_fit_shadow_report(
         "style_fit_shadow_status": str(registry_meta.get("style_fit_shadow_status") or ""),
         "style_fit_shadow_trained_at": str(registry_meta.get("style_fit_shadow_trained_at") or ""),
         "style_fit_shadow_refreshed_at": str(registry_meta.get("style_fit_shadow_refreshed_at") or ""),
+        "style_fit_shadow_model_load_status": str(shadow_models.get("status") or ""),
+        "style_fit_shadow_loaded_trader_count": int(len(dict(shadow_models.get("models") or {}))),
+        "style_fit_shadow_model_load_errors": dict(shadow_models.get("errors") or {}),
         "stock_selector_version_id": selector_version_id,
         "source_manifest_path": str(registry_meta.get("source_manifest_path") or ""),
         "producer_task_type": resolved_producer_task_type,
@@ -395,6 +615,8 @@ def generate_style_fit_shadow_report(
             "stock_selection_quality_as_of_date": str(quality_meta.get("as_of_date") or ""),
             "style_fit_source_mode": str(registry_meta.get("style_fit_source_mode") or DEFAULT_STYLE_FIT_SOURCE_MODE),
             "style_fit_shadow_version_id": str(registry_meta.get("style_fit_shadow_version_id") or ""),
+            "style_fit_shadow_model_load_status": str(shadow_models.get("status") or ""),
+            "style_fit_shadow_loaded_trader_count": int(len(dict(shadow_models.get("models") or {}))),
         },
         "per_trader": per_trader,
         "recent_history_summary": {
@@ -407,6 +629,7 @@ def generate_style_fit_shadow_report(
             "stock_selection_quality": "runtime_data/stock_selection_quality_last.json",
             "selector_manifest": str(registry_meta.get("source_manifest_path") or ""),
             "role_contract_helper": "zservices/trading/trader_universe_policy.py",
+            "style_fit_shadow_manifest": str(shadow_models.get("manifest_path") or ""),
         },
         "artifacts": {},
     }

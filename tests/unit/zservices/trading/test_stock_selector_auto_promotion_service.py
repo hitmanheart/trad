@@ -16,6 +16,7 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(tmp_path: Path, monk
         OUT_LAST,
         auto_promote_stock_selector_manifest,
     )
+    import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
     from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 
     runtime_dir = tmp_path / "runtime_data"
@@ -36,6 +37,7 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(tmp_path: Path, monk
         (model_subdir / Path(name).name).write_text("demo", encoding="utf-8")
 
     reg = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
+    monkeypatch.setattr(auto_promotion_service, "get_stock_selector_config_registry", lambda **kwargs: reg)
     reg.set_current(
         env_tag="global",
         version_id="lgbm_ranker__old",
@@ -55,12 +57,12 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(tmp_path: Path, monk
         "feature_set_version": "stock_selection_features_v5",
         "label_family_version": "label_v7",
         "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
-        "style_fit_source_mode": "heuristic",
-        "style_fit_shadow_version_id": "heuristic_shadow::lgbm_ranker__2026-03-27__job_new",
-        "style_fit_shadow_label_version": "style_fit_shadow_label_heuristic_v0",
+        "style_fit_source_mode": "supervised",
+        "style_fit_shadow_version_id": "supervised_shadow::lgbm_ranker__2026-03-27__job_new",
+        "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
         "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
         "style_fit_shadow_trained_at": "2026-03-27T10:00:00+08:00",
-        "style_fit_shadow_status": "heuristic_shadow_bound",
+        "style_fit_shadow_status": "supervised_shadow_trained",
         "models": [
             {"trader_type": "stable", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/stable__new.pkl"},
             {"trader_type": "trend", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/trend__new.pkl"},
@@ -88,8 +90,8 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(tmp_path: Path, monk
     current = reg.get_current("global") or {}
     assert current.get("version_id") == "lgbm_ranker__2026-03-27__job_new"
     assert ((current.get("metadata") or {}).get("feature_scope_by_trader") or {}).get("stable") == "shared_scope_all_traders"
-    assert ((current.get("metadata") or {}).get("style_fit_source_mode") or "") == "heuristic"
-    assert ((current.get("metadata") or {}).get("style_fit_shadow_version_id") or "") == "heuristic_shadow::lgbm_ranker__2026-03-27__job_new"
+    assert ((current.get("metadata") or {}).get("style_fit_source_mode") or "") == "supervised"
+    assert ((current.get("metadata") or {}).get("style_fit_shadow_version_id") or "") == "supervised_shadow::lgbm_ranker__2026-03-27__job_new"
     assert (model_subdir / "stale_unused.pkl").exists() is False
     assert (model_subdir / "stable__old.pkl").exists() is True
     assert (model_subdir / "stable__new.pkl").exists() is True

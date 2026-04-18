@@ -30,6 +30,27 @@ def _safe_metric_text(value: Any, *, default: str = "N/A") -> str:
     return text or default
 
 
+def _style_fit_source_human(value: Any) -> str:
+    source = str(value or "").strip().lower()
+    if source == "supervised":
+        return "监督学习影子证据"
+    if not source:
+        return "来源缺失"
+    return f"非正式来源：{source}"
+
+
+def _style_fit_status_human(value: Any) -> str:
+    status = str(value or "").strip()
+    mapping = {
+        "supervised_shadow_trained": "监督式影子模型已训练完成",
+        "supervised_shadow_pending_refresh": "监督式影子已绑定，等待正式选股刷新读板",
+        "stale_previous_version_kept": "本次重训失败，继续沿用上一版成功影子",
+        "missing_supervised_shadow_model": "当前缺少监督式影子模型",
+        "missing_supervised_calibration": "当前缺少监督式分数标定",
+    }
+    return mapping.get(status, status or "状态缺失")
+
+
 class StockSelectionInfoPage(ZBasePage):
     """正式选股主链信息页（只读事实）"""
 
@@ -120,6 +141,12 @@ class StockSelectionInfoPage(ZBasePage):
         st.caption(
             "人话：这里的“风格影子”只是解释层证据，用来帮助看当前股票池和 trader 风格是否匹配；"
             "它不是正式买卖排序分数。"
+        )
+        st.caption(
+            "当前来源说明："
+            f"{_style_fit_source_human(current_meta.get('style_fit_source_mode'))}；"
+            "当前状态说明："
+            f"{_style_fit_status_human(current_meta.get('style_fit_shadow_status'))}。"
         )
         style_fit_artifact_path = _safe_metric_text(current_meta.get("style_fit_shadow_artifact_path"), default="")
         if style_fit_artifact_path:

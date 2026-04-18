@@ -2,7 +2,7 @@
 """
 文件路径：tools/diagnostics/build_style_fit_shadow_report.py
 文件名：build_style_fit_shadow_report.py
-文件职责：从正式选股历史快照生成 `style_fit` 影子读板报告。
+文件职责：从正式选股历史快照 + 当前监督式 `style_fit shadow` 模型生成只读风格影子报告。
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from zservices.preflight.style_fit_shadow_report_service import (
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="生成 style_fit 影子读板报告")
+    parser = argparse.ArgumentParser(description="生成监督式 style_fit 影子读板报告（只读，不改正式排序）")
     parser.add_argument("--input-root", default=str(DEFAULT_INPUT_ROOT), help="输入根目录（默认：runtime_data）")
     parser.add_argument("--output-root", default=str(DEFAULT_OUTPUT_ROOT), help="输出根目录（默认：runtime_data）")
     parser.add_argument("--history-keep", type=int, default=DEFAULT_HISTORY_KEEP, help="历史最多保留多少份")
