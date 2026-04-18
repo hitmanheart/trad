@@ -94,7 +94,22 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     _write_json(tmp_path / "runtime_data" / "tmp" / "rl_training_homogeneity_last.json", {"batch_as_of_date": as_of, "status": "ok"})
     _write_json(tmp_path / "runtime_data" / "tmp" / "rl_learning_fields_shadow_report_last.json", {"as_of_date": as_of, "status": "ok"})
     _write_json(tmp_path / "runtime_data" / "tmp" / "style_fit_shadow_report_last.json", {"as_of_date": as_of, "status": "ok"})
-    _write_json(tmp_path / "runtime_data" / "tmp" / "held_action_score_report_last.json", {"as_of_date": as_of, "status": "ok", "formal_use_allowed": False})
+    _write_json(
+        tmp_path / "runtime_data" / "tmp" / "held_action_score_report_last.json",
+        {
+            "as_of_date": as_of,
+            "status": "ok",
+            "formal_use_allowed": False,
+            "summary": {"held_action_count": 3},
+            "per_trader": {
+                "stable": {
+                    "status": "ok",
+                    "held_action_count": 3,
+                    "action_hint_counts": {"reduce": 1, "exit": 1, "keep": 0, "add_candidate": 0},
+                }
+            },
+        },
+    )
     _write_json(tmp_path / "runtime_data" / "score_return_calibration_last.json", {"window_end": as_of, "status": "ok"})
     _write_json(tmp_path / "runtime_data" / "position_sizing_posterior_last.json", {"as_of_date": as_of, "status": "ok"})
 
@@ -106,6 +121,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     assert "selected_targets_summary" in out
     assert "realized_outcome_summary" in out
     assert any(item["code"] == "trade_gate_blocked" for item in out["local_hypothesis_candidates"])
+    assert any(item["code"] == "held_positions_reduce_exit_pressure" for item in out["local_hypothesis_candidates"])
     appendix = out["governance_summary"]["analysis_appendix_references"]
     appendix_keys = {str(item["key"]) for item in appendix}
     assert appendix_keys == {

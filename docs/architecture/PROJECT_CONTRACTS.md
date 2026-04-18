@@ -829,6 +829,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `team_gate_loss`
       - `execution_constraint_loss`
       - `results.loss_layer_summary`
+    - `held_action_score shadow` 若同步到 `profit_path_diagnostics`，只允许作为 `results.held_action_shadow_watch` 和 `execution_constraint_loss` 的补充证据；不得单独生成第六套损耗裁决
     - 人话：赚钱诊断以后要能看出“利润到底死在票池、可信度、团队调权，还是执行约束”。
 
   - 最小字段与消费者清单（当前实施前先按这个补）
@@ -1078,6 +1079,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - `review_case_pack` 是 `review_memory / strategy_quality` 的唯一上游输入；禁止 `real / paper / backfill / replay` 直接各自写 memory
     - `review_memory` 至少要能回答“哪些 lesson 在重复出现”；`strategy_quality` 至少要能回答“最近窗口最该优先修的错误类型”
     - 当前允许的 `P4-lite` 只读增强，只能扩展 `review_memory.pattern_memory[*]`，不得新增第二套 memory/promotion SSOT
+    - 若要把 `held_action_score shadow` 同步进长期记忆，只允许先经 `review_case_pack.local_hypothesis_candidates` 提炼统一问题码，再由 `review_memory` 正常吸收；禁止 `review_memory` 直接读取 `runtime_data/tmp/held_action_score_report_last.json`
     - `review_memory.pattern_memory[*]` 当前正式允许新增字段：
       - `first_hit_date`
       - `real_hit_count`

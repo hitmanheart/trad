@@ -353,6 +353,65 @@ def _load_style_fit_shadow_report(input_root: Path) -> dict[str, Any] | None:
     return _try_read_json(input_root / "tmp" / "style_fit_shadow_report_last.json")
 
 
+def _load_held_action_score_report(input_root: Path) -> dict[str, Any] | None:
+    return _try_read_json(input_root / "tmp" / "held_action_score_report_last.json")
+
+
+def _build_held_action_shadow_watch(held_action_score_report: dict[str, Any] | None) -> dict[str, Any]:
+    raw = held_action_score_report if isinstance(held_action_score_report, dict) else {}
+    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    per_trader = raw.get("per_trader") if isinstance(raw.get("per_trader"), dict) else {}
+    rows: list[dict[str, Any]] = []
+    reduce_exit_count = 0
+    add_candidate_count = 0
+    keep_count = 0
+    pressured_traders: list[str] = []
+    for trader in _TRADERS:
+        node = per_trader.get(trader) if isinstance(per_trader.get(trader), dict) else {}
+        if not node:
+            continue
+        action_counts = node.get("action_hint_counts") if isinstance(node.get("action_hint_counts"), dict) else {}
+        reduce_count = int(action_counts.get("reduce") or 0)
+        exit_count = int(action_counts.get("exit") or 0)
+        trader_reduce_exit = reduce_count + exit_count
+        reduce_exit_count += trader_reduce_exit
+        add_candidate_count += int(action_counts.get("add_candidate") or 0)
+        keep_count += int(action_counts.get("keep") or 0)
+        if trader_reduce_exit > 0:
+            pressured_traders.append(trader)
+        rows.append(
+            {
+                "trader_type": trader,
+                "status": str(node.get("status") or ""),
+                "held_action_count": int(node.get("held_action_count") or 0),
+                "score_0_1_mean": _f(node.get("score_0_1_mean")),
+                "reduce_count": reduce_count,
+                "exit_count": exit_count,
+                "keep_count": int(action_counts.get("keep") or 0),
+                "add_candidate_count": int(action_counts.get("add_candidate") or 0),
+            }
+        )
+    return {
+        "status": "ready" if rows else "missing",
+        "headline": (
+            f"已汇总 held_action shadow：reduce/exit={reduce_exit_count}，keep={keep_count}，候选加仓={add_candidate_count}。"
+            if rows
+            else "缺少 held_action_score shadow，暂时无法判断老仓动作压力。"
+        ),
+        "evidence_mode": str(raw.get("evidence_mode") or ""),
+        "formal_use_allowed": bool(raw.get("formal_use_allowed", False)),
+        "aggregate": {
+            "available_trader_count": int(summary.get("available_trader_count") or 0),
+            "held_action_count": int(summary.get("held_action_count") or 0),
+            "reduce_exit_count": int(reduce_exit_count),
+            "keep_count": int(keep_count),
+            "add_candidate_count": int(add_candidate_count),
+            "pressured_traders": list(dict.fromkeys(pressured_traders)),
+        },
+        "rows": rows,
+    }
+
+
 def _build_style_authenticity(
     plan_diag_by_trader: dict[str, Any],
     trader_plan_payloads: dict[str, dict[str, Any]],
@@ -681,6 +740,7 @@ def _build_loss_layer_summary(
     buy_path_dilution: dict[str, Any],
     seat_capacity_pressure: dict[str, Any],
     behavior_quality_watch: dict[str, Any],
+    held_action_shadow_watch: dict[str, Any],
 ) -> dict[str, Any]:
     team_aggregate = team_value_add.get("aggregate") if isinstance(team_value_add.get("aggregate"), dict) else {}
     dilution_aggregate = (
@@ -702,6 +762,11 @@ def _build_loss_layer_summary(
         else []
     )
     blocker_list = [str(item) for item in blockers if str(item).strip()]
+    held_shadow_aggregate = (
+        held_action_shadow_watch.get("aggregate")
+        if isinstance(held_action_shadow_watch.get("aggregate"), dict)
+        else {}
+    )
 
     upstream_delta = _f(team_aggregate.get("team_minus_equal_weight_total_return"))
     if upstream_delta is None:
@@ -845,10 +910,18 @@ def _build_loss_layer_summary(
             "evidence": [
                 "results.seat_capacity_pressure.team_budget_summary",
                 "results.seat_capacity_pressure.aggregate.total_dropped_ranked_symbol_count",
+                "results.held_action_shadow_watch.aggregate.reduce_exit_count",
             ],
             "focus_traders_under_pressure": [
                 str(item)
                 for item in (seat_aggregate.get("focus_traders_under_pressure") or [])
+                if str(item).strip()
+            ],
+            "held_reduce_exit_count": int(held_shadow_aggregate.get("reduce_exit_count") or 0),
+            "held_add_candidate_count": int(held_shadow_aggregate.get("add_candidate_count") or 0),
+            "held_pressured_traders": [
+                str(item)
+                for item in (held_shadow_aggregate.get("pressured_traders") or [])
                 if str(item).strip()
             ],
         }
@@ -1030,6 +1103,7 @@ def generate_profit_path_diagnostics(
         default_plan=plan,
     )
     style_fit_shadow_report = _load_style_fit_shadow_report(input_root)
+    held_action_score_report = _load_held_action_score_report(input_root)
 
     team_value_add = (
         _build_team_value_add_for_team_gate(scene_payload)
@@ -1048,11 +1122,13 @@ def generate_profit_path_diagnostics(
     )
     buy_path_dilution = _build_buy_path_dilution(plan)
     behavior_quality_watch = _build_behavior_quality_watch(promotion)
+    held_action_shadow_watch = _build_held_action_shadow_watch(held_action_score_report)
     loss_layer_summary = _build_loss_layer_summary(
         team_value_add=team_value_add,
         buy_path_dilution=buy_path_dilution,
         seat_capacity_pressure=seat_capacity_pressure,
         behavior_quality_watch=behavior_quality_watch,
+        held_action_shadow_watch=held_action_shadow_watch,
     )
 
     as_of_date = str((promotion or {}).get("as_of_date") or (offline_eval or {}).get("as_of_date") or window_end or "")
@@ -1081,6 +1157,7 @@ def generate_profit_path_diagnostics(
             "buy_path_dilution": buy_path_dilution,
             "seat_capacity_pressure": seat_capacity_pressure,
             "behavior_quality_watch": behavior_quality_watch,
+            "held_action_shadow_watch": held_action_shadow_watch,
             "loss_layer_summary": loss_layer_summary,
         },
         "diagnostics": {
@@ -1091,6 +1168,9 @@ def generate_profit_path_diagnostics(
             "promotion_evidence": (input_root / "promotion_evidence_last.json").as_posix() if promotion else None,
             "style_fit_shadow_report": (input_root / "tmp" / "style_fit_shadow_report_last.json").as_posix()
             if isinstance(style_fit_shadow_report, dict)
+            else None,
+            "held_action_score_report": (input_root / "tmp" / "held_action_score_report_last.json").as_posix()
+            if isinstance(held_action_score_report, dict)
             else None,
             "trading_plan_default": (plan_root / window_end / "trading_plan_default.json").as_posix()
             if plan and window_end and isinstance(plan_root, Path)

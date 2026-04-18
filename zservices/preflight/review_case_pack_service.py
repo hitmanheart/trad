@@ -82,6 +82,10 @@ _COGNITIVE_ISSUE_META: dict[str, dict[str, str]] = {
         "responsibility_layer": "cognitive_review",
         "owner_module": "zservices/preflight/review_case_pack_service.py",
     },
+    "held_positions_reduce_exit_pressure": {
+        "responsibility_layer": "execution_constraints",
+        "owner_module": "zservices/preflight/held_action_score_report_service.py",
+    },
 }
 _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
     {
@@ -403,6 +407,7 @@ def _build_hypotheses(
     offline_eval_summary: dict[str, Any],
     paper_feedback: dict[str, Any] | None,
     regime_hint: dict[str, Any] | None,
+    held_action_score_report: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
     hypotheses: list[dict[str, Any]] = []
     if not bool(trade_gate.get("trade_enabled", True)):
@@ -486,6 +491,39 @@ def _build_hypotheses(
                     "evidence": [str(first.get("trade_date") or ""), str(first.get("market_environment") or "")],
                 }
             )
+    held_report = held_action_score_report if isinstance(held_action_score_report, dict) else {}
+    held_summary = held_report.get("summary") if isinstance(held_report.get("summary"), dict) else {}
+    held_per_trader = held_report.get("per_trader") if isinstance(held_report.get("per_trader"), dict) else {}
+    held_action_count = int(held_summary.get("held_action_count") or 0)
+    reduce_exit_count = 0
+    keep_add_count = 0
+    pressured_traders: list[str] = []
+    for trader_type, node in held_per_trader.items():
+        if not isinstance(node, dict):
+            continue
+        action_counts = node.get("action_hint_counts") if isinstance(node.get("action_hint_counts"), dict) else {}
+        reduce_count = int(action_counts.get("reduce") or 0)
+        exit_count = int(action_counts.get("exit") or 0)
+        keep_count = int(action_counts.get("keep") or 0)
+        add_count = int(action_counts.get("add_candidate") or 0)
+        trader_reduce_exit = reduce_count + exit_count
+        reduce_exit_count += trader_reduce_exit
+        keep_add_count += keep_count + add_count
+        if trader_reduce_exit > 0:
+            pressured_traders.append(str(trader_type))
+    if held_action_count > 0 and reduce_exit_count > 0 and reduce_exit_count >= keep_add_count:
+        hypotheses.append(
+            {
+                "code": "held_positions_reduce_exit_pressure",
+                "confidence": "medium" if reduce_exit_count < max(2, held_action_count) else "high",
+                "evidence": [
+                    f"held_action_count={held_action_count}",
+                    f"reduce_exit_count={reduce_exit_count}",
+                    f"keep_add_count={keep_add_count}",
+                    f"pressured_traders={','.join(sorted(set(pressured_traders)))}",
+                ],
+            }
+        )
     return hypotheses
 
 
@@ -540,6 +578,10 @@ def generate_review_case_pack_report(
         else {}
     )
     analysis_appendix_references, analysis_appendix_missing = _build_analysis_appendix_references(preferred_root=out_root)
+    held_action_score_report = _try_read_runtime_json(
+        relative_path=Path("tmp") / "held_action_score_report_last.json",
+        preferred_root=out_root,
+    )
 
     out = {
         "schema_version": SCHEMA_VERSION,
@@ -600,6 +642,7 @@ def generate_review_case_pack_report(
             offline_eval_summary=offline_eval_summary,
             paper_feedback=paper_feedback,
             regime_hint=regime_hint,
+            held_action_score_report=held_action_score_report,
         ),
     }
 

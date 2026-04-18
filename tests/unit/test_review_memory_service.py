@@ -144,6 +144,32 @@ def test_review_memory_tracks_paper_and_real_validation_levels(tmp_path: Path, m
     assert rows["trade_gate_blocked"]["promotion_status"] == "real_validated"
 
 
+def test_review_memory_absorbs_held_action_issue_via_review_case_pack(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    review_root = tmp_path / "runtime_data" / "test" / "review"
+    _write_json(
+        review_root / "review_case_pack_history" / "2026-03-06__real__held.json",
+        {
+            "case_meta": {"case_id": "2026-03-06__real__held", "as_of_date": "2026-03-06", "source_lane": "real"},
+            "market_plan_summary": {"market_env": {"environment": "sideways"}},
+            "local_hypothesis_candidates": [
+                {
+                    "code": "held_positions_reduce_exit_pressure",
+                    "confidence": "high",
+                    "evidence": ["reduce_exit_count=3"],
+                }
+            ],
+        },
+    )
+
+    out = generate_review_memory_report(as_of_date="2026-03-06", write=False)
+    row = next(item for item in out["pattern_memory"] if str(item.get("code") or "") == "held_positions_reduce_exit_pressure")
+
+    assert row["responsibility_layer"] == "execution_constraints"
+    assert row["owner_module"] == "zservices/preflight/held_action_score_report_service.py"
+    assert row["evidence_mode"] == "formal_candidate"
+
+
 def test_review_memory_missing_case_pack_still_writes_history_when_write_enabled(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     review_root = tmp_path / "runtime_data" / "test" / "review"

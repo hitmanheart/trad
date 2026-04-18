@@ -259,3 +259,140 @@ def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate
     assert report["artifacts"]["last_path"].endswith("runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json")
     assert (runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json").exists()
     assert len(list((runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_history").glob("*.json"))) == 1
+
+
+def test_rootcause_report_reconstructs_latest_full_trader_signal_homogeneity(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    reports_root = tmp_path / "reports" / "trader_plans"
+    day_dir = reports_root / "2026-04-18"
+
+    _write_json(
+        day_dir / "trading_plan_default.json",
+        {"diagnostics": {}},
+    )
+    _write_json(day_dir / "trading_plan_stable.json", {"signals": [{"symbol": "AAA.SZ"}, {"symbol": "BBB.SZ"}]})
+    _write_json(day_dir / "trading_plan_trend.json", {"signals": [{"symbol": "BBB.SZ"}, {"symbol": "CCC.SZ"}]})
+    _write_json(day_dir / "trading_plan_opportunistic.json", {"signals": [{"symbol": "DDD.SZ"}]})
+    _write_json(day_dir / "trading_plan_explorer.json", {"signals": [{"symbol": "AAA.SZ"}, {"symbol": "EEE.SZ"}]})
+    _write_json(
+        reports_root / "2026-04-01" / "trading_plan_default.json",
+        {
+            "diagnostics": {
+                "signal_homogeneity": {
+                    "facts_only": True,
+                    "trader_count": 4,
+                    "avg_pairwise_jaccard": 0.99,
+                }
+            }
+        },
+    )
+
+    report = generate_fix_jiaqiang_stage1_rootcause_report(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        reports_root=reports_root,
+        write=False,
+    )
+
+    homogeneity_section = report["homogeneity_section"]
+    latest_signal_h = homogeneity_section["latest_signal_homogeneity"]
+    latest_informative_summary = homogeneity_section["latest_informative_signal_homogeneity_summary"]
+    divergence_facts = homogeneity_section["trader_style_divergence_facts"]
+    divergence_readiness = homogeneity_section["trader_style_divergence_review_readiness"]
+    history_summary = homogeneity_section["signal_homogeneity_history_summary"]
+
+    assert homogeneity_section["latest_signal_homogeneity_full_trader_ready"] is True
+    assert homogeneity_section["latest_signal_homogeneity_informative"] is True
+    assert homogeneity_section["latest_signal_homogeneity_symbol_count_total"] == 7
+    assert homogeneity_section["latest_signal_homogeneity_path"].endswith("2026-04-18/trading_plan_default.json")
+    assert homogeneity_section["latest_signal_homogeneity_source"] == "reconstructed_from_per_trader_plans"
+    assert latest_signal_h["trader_count"] == 4
+    assert latest_signal_h["symbol_count_by_trader"] == {
+        "explorer": 2,
+        "opportunistic": 1,
+        "stable": 2,
+        "trend": 2,
+    }
+    assert latest_signal_h["source_plan_paths"]["stable"].endswith("trading_plan_stable.json")
+    assert history_summary["sample_count"] == 2
+    assert history_summary["full_trader_sample_count"] == 2
+    assert history_summary["informative_full_trader_sample_count"] == 1
+    assert history_summary["latest_full_trader_sample_as_of_date"] == "2026-04-18"
+    assert history_summary["latest_full_trader_sample"]["source"] == "reconstructed_from_per_trader_plans"
+    assert latest_informative_summary["available"] is True
+    assert latest_informative_summary["as_of_date"] == "2026-04-18"
+    assert latest_informative_summary["path"].endswith("2026-04-18/trading_plan_default.json")
+    assert latest_informative_summary["source"] == "reconstructed_from_per_trader_plans"
+    assert latest_informative_summary["total_symbol_count"] == 7
+    assert latest_informative_summary["age_days_vs_latest_signal"] == 0
+    assert divergence_facts["official_latest_full_trader_ready"] is True
+    assert divergence_facts["official_latest_informative"] is True
+    assert divergence_facts["official_latest_symbol_count_total"] == 7
+    assert divergence_facts["latest_informative_signal_sample"]["as_of_date"] == "2026-04-18"
+    assert divergence_facts["review_focus"] == "observe_latest_official_sample"
+    assert divergence_readiness["status"] == "ready_on_latest_official_sample"
+    assert divergence_readiness["official_latest_informative"] is True
+    assert divergence_readiness["latest_informative_sample_total_symbol_count"] == 7
+    assert divergence_readiness["blocking_reasons"] == []
+    assert "signal_homogeneity_latest_full_trader_sample_ready" in {
+        row["id"] for row in report["confirmed_facts"]
+    }
+    assert "signal_homogeneity_latest_sample_too_thin" not in {
+        row["id"] for row in report["insufficient_evidence"]
+    }
+
+
+def test_rootcause_report_exposes_latest_informative_summary_when_latest_official_has_no_symbols(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    reports_root = tmp_path / "reports" / "trader_plans"
+
+    latest_day = reports_root / "2026-04-18"
+    informative_day = reports_root / "2026-04-17"
+
+    _write_json(latest_day / "trading_plan_default.json", {"diagnostics": {}})
+    _write_json(latest_day / "trading_plan_stable.json", {"signals": []})
+    _write_json(latest_day / "trading_plan_trend.json", {"signals": []})
+    _write_json(latest_day / "trading_plan_opportunistic.json", {"signals": []})
+    _write_json(latest_day / "trading_plan_explorer.json", {"signals": []})
+
+    _write_json(informative_day / "trading_plan_default.json", {"diagnostics": {}})
+    _write_json(informative_day / "trading_plan_stable.json", {"signals": [{"symbol": "AAA.SZ"}]})
+    _write_json(informative_day / "trading_plan_trend.json", {"signals": [{"symbol": "BBB.SZ"}]})
+    _write_json(informative_day / "trading_plan_opportunistic.json", {"signals": [{"symbol": "CCC.SZ"}]})
+    _write_json(informative_day / "trading_plan_explorer.json", {"signals": [{"symbol": "DDD.SZ"}]})
+
+    report = generate_fix_jiaqiang_stage1_rootcause_report(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        reports_root=reports_root,
+        write=False,
+    )
+
+    homogeneity_section = report["homogeneity_section"]
+    latest_informative_summary = homogeneity_section["latest_informative_signal_homogeneity_summary"]
+    divergence_facts = homogeneity_section["trader_style_divergence_facts"]
+    divergence_readiness = homogeneity_section["trader_style_divergence_review_readiness"]
+    history_summary = homogeneity_section["signal_homogeneity_history_summary"]
+
+    assert homogeneity_section["latest_signal_homogeneity_path"].endswith("2026-04-18/trading_plan_default.json")
+    assert homogeneity_section["latest_signal_homogeneity_informative"] is False
+    assert homogeneity_section["latest_signal_homogeneity_symbol_count_total"] == 0
+    assert latest_informative_summary["available"] is True
+    assert latest_informative_summary["as_of_date"] == "2026-04-17"
+    assert latest_informative_summary["path"].endswith("2026-04-17/trading_plan_default.json")
+    assert latest_informative_summary["total_symbol_count"] == 4
+    assert latest_informative_summary["age_days_vs_latest_signal"] == 1
+    assert divergence_facts["official_latest_full_trader_ready"] is True
+    assert divergence_facts["official_latest_informative"] is False
+    assert divergence_facts["official_latest_symbol_count_total"] == 0
+    assert divergence_facts["latest_informative_signal_sample"]["as_of_date"] == "2026-04-17"
+    assert divergence_facts["review_focus"] == "wait_next_official_signal_and_use_latest_informative_sample"
+    assert divergence_readiness["status"] == "fallback_to_latest_informative_sample"
+    assert divergence_readiness["official_latest_informative"] is False
+    assert divergence_readiness["latest_informative_sample_as_of_date"] == "2026-04-17"
+    assert divergence_readiness["latest_informative_sample_total_symbol_count"] == 4
+    assert "official_latest_sample_without_symbols" in set(divergence_readiness["blocking_reasons"])
+    assert history_summary["latest_informative_full_trader_sample_as_of_date"] == "2026-04-17"
+    assert "signal_homogeneity_latest_sample_without_symbols" in {
+        row["id"] for row in report["insufficient_evidence"]
+    }

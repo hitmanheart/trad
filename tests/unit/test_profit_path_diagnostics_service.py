@@ -152,6 +152,26 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
         },
     )
     _write_json(
+        input_root / "tmp" / "held_action_score_report_last.json",
+        {
+            "as_of_date": window_end,
+            "evidence_mode": "shadow",
+            "formal_use_allowed": False,
+            "summary": {
+                "available_trader_count": 1,
+                "held_action_count": 3,
+            },
+            "per_trader": {
+                "stable": {
+                    "status": "ok",
+                    "held_action_count": 3,
+                    "score_0_1_mean": 0.72,
+                    "action_hint_counts": {"reduce": 1, "exit": 1, "keep": 1, "add_candidate": 0},
+                }
+            },
+        },
+    )
+    _write_json(
         reports_root / window_end / "trading_plan_default.json",
         {
             "signals": [
@@ -229,7 +249,11 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
     assert payload["results"]["seat_capacity_pressure"]["aggregate"]["total_projected_symbol_count"] == 1
     assert payload["results"]["seat_capacity_pressure"]["aggregate"]["total_dropped_ranked_symbol_count"] == 1
     assert payload["results"]["behavior_quality_watch"]["recommendation_reason"] == "profitability_gate_failed"
+    assert payload["results"]["held_action_shadow_watch"]["aggregate"]["reduce_exit_count"] == 2
+    assert payload["results"]["held_action_shadow_watch"]["aggregate"]["pressured_traders"] == ["stable"]
+    assert payload["aggregate"]["execution_constraint_loss"]["held_reduce_exit_count"] == 2
     assert payload["source_refs"]["style_fit_shadow_report"].endswith("runtime_data/tmp/style_fit_shadow_report_last.json")
+    assert payload["source_refs"]["held_action_score_report"].endswith("runtime_data/tmp/held_action_score_report_last.json")
     assert (input_root / "profit_path_diagnostics_last.json").exists()
     assert (
         input_root / "profit_path_diagnostics_scene_last" / "official_offline_eval_latest.json"

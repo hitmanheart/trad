@@ -14,10 +14,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_diagnostics import (
+    _compute_team_signal_homogeneity,
+)
+
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_REPORTS_ROOT = Path("reports") / "trader_plans"
 DEFAULT_HISTORY_KEEP = 10
+_FORMAL_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
 
 
 def _utc_now_iso() -> str:
@@ -46,12 +51,95 @@ def _prune_history(history_dir: Path, keep: int) -> None:
             continue
 
 
+def _signal_map_from_plan_payload(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    signals = payload.get("signals")
+    out: dict[str, dict[str, Any]] = {}
+    if isinstance(signals, list):
+        for row in signals:
+            if isinstance(row, dict):
+                symbol = str(row.get("symbol") or "").strip()
+                if symbol:
+                    out[symbol] = dict(row)
+            elif isinstance(row, str) and row.strip():
+                out[row.strip()] = {"symbol": row.strip()}
+    elif isinstance(signals, dict):
+        for key, value in signals.items():
+            symbol = str((value or {}).get("symbol") if isinstance(value, dict) else key).strip()
+            if symbol:
+                out[symbol] = dict(value) if isinstance(value, dict) else {"symbol": symbol}
+    return out
+
+
+def _reconstruct_signal_homogeneity_from_per_trader_plans(day_dir: Path) -> dict[str, Any] | None:
+    per_trader_signals: dict[str, dict[str, dict[str, Any]]] = {}
+    source_paths: dict[str, str] = {}
+    for trader_type in _FORMAL_TRADER_TYPES:
+        path = day_dir / f"trading_plan_{trader_type}.json"
+        payload = _try_read_json(path)
+        if not isinstance(payload, dict):
+            return None
+        per_trader_signals[str(trader_type)] = _signal_map_from_plan_payload(payload)
+        source_paths[str(trader_type)] = path.as_posix()
+
+    consensus_count_by_symbol: dict[str, int] = {}
+    for signal_map in per_trader_signals.values():
+        for symbol in signal_map.keys():
+            consensus_count_by_symbol[str(symbol)] = int(consensus_count_by_symbol.get(str(symbol), 0) + 1)
+
+    ranked = [
+        (symbol, 0.0, int(count), 0.0)
+        for symbol, count in sorted(consensus_count_by_symbol.items())
+    ]
+    chosen = sorted(consensus_count_by_symbol.keys())
+    reconstructed = _compute_team_signal_homogeneity(
+        per_trader_signals=per_trader_signals,
+        ranked=ranked,
+        chosen=chosen,
+    )
+    reconstructed["source"] = "reconstructed_from_per_trader_plans"
+    reconstructed["source_scope"] = "same_day_per_trader_plans"
+    reconstructed["source_plan_paths"] = source_paths
+    return reconstructed
+
+
+def _with_reconstructed_signal_homogeneity_if_needed(
+    *,
+    default_plan_path: Path,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+    signal_h = diag.get("signal_homogeneity") if isinstance(diag.get("signal_homogeneity"), dict) else {}
+    if int((signal_h or {}).get("trader_count") or 0) >= int(len(_FORMAL_TRADER_TYPES)):
+        return payload
+    reconstructed = _reconstruct_signal_homogeneity_from_per_trader_plans(default_plan_path.parent)
+    if not isinstance(reconstructed, dict):
+        return payload
+    copied = dict(payload)
+    copied_diag = dict(diag)
+    copied_diag["signal_homogeneity"] = reconstructed
+    copied["diagnostics"] = copied_diag
+    return copied
+
+
+def _plan_candidate_sort_key(path: Path) -> tuple[Any, float, str]:
+    try:
+        mtime = float(path.stat().st_mtime)
+    except OSError:
+        mtime = 0.0
+    return (
+        _safe_iso_date(str(path.parent.name or "")) or datetime.min.date(),
+        mtime,
+        path.as_posix(),
+    )
+
+
 def _latest_plan_with_signal_homogeneity(reports_root: Path) -> tuple[dict[str, Any] | None, str]:
-    candidates = sorted(reports_root.glob("*/trading_plan_default.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    candidates = sorted(reports_root.glob("*/trading_plan_default.json"), key=_plan_candidate_sort_key, reverse=True)
     for path in candidates:
         payload = _try_read_json(path)
         if not isinstance(payload, dict):
             continue
+        payload = _with_reconstructed_signal_homogeneity_if_needed(default_plan_path=path, payload=payload)
         diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
         if isinstance(diag.get("signal_homogeneity"), dict):
             return payload, path.as_posix()
@@ -64,11 +152,13 @@ def _collect_signal_homogeneity_history(
     keep: int = 24,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    candidates = sorted(reports_root.glob("*/trading_plan_default.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    candidates = sorted(reports_root.glob("*/trading_plan_default.json"), key=_plan_candidate_sort_key, reverse=True)
     for path in candidates:
         payload = _try_read_json(path)
         if not isinstance(payload, dict):
             continue
+        diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+        payload = _with_reconstructed_signal_homogeneity_if_needed(default_plan_path=path, payload=payload)
         diag = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
         signal_h = diag.get("signal_homogeneity") if isinstance(diag.get("signal_homogeneity"), dict) else {}
         if not signal_h:
@@ -96,6 +186,14 @@ def _collect_signal_homogeneity_history(
                     if isinstance(signal_h.get("symbol_count_by_trader"), dict)
                     else {}
                 ),
+                "total_symbol_count": _signal_symbol_count_total(signal_h),
+                "source": str(signal_h.get("source") or "trading_plan_default_diagnostics"),
+                "source_scope": str(signal_h.get("source_scope") or "default_plan_diagnostics"),
+                "source_plan_paths": (
+                    signal_h.get("source_plan_paths")
+                    if isinstance(signal_h.get("source_plan_paths"), dict)
+                    else {}
+                ),
             }
         )
         if len(rows) >= int(max(1, keep)):
@@ -107,6 +205,15 @@ def _mean(values: list[float]) -> float | None:
     if not values:
         return None
     return float(sum(float(v) for v in values) / float(len(values)))
+
+
+def _signal_symbol_count_total(signal_h: dict[str, Any]) -> int:
+    counts = signal_h.get("symbol_count_by_trader") if isinstance(signal_h.get("symbol_count_by_trader"), dict) else {}
+    total = 0
+    for value in counts.values():
+        if isinstance(value, (int, float)):
+            total += int(value)
+    return int(total)
 
 
 def _safe_iso_date(value: str) -> datetime.date | None:
@@ -225,6 +332,7 @@ def _build_homogeneity_section(
     if isinstance(latest_plan, dict):
         diag = latest_plan.get("diagnostics") if isinstance(latest_plan.get("diagnostics"), dict) else {}
         signal_h = diag.get("signal_homogeneity") if isinstance(diag.get("signal_homogeneity"), dict) else {}
+    signal_source = str(signal_h.get("source") or "trading_plan_default_diagnostics") if signal_h else ""
     history = list(signal_homogeneity_history or [])
     avg_jaccards = [
         float(row.get("avg_pairwise_jaccard"))
@@ -232,10 +340,23 @@ def _build_homogeneity_section(
         if isinstance(row.get("avg_pairwise_jaccard"), (int, float))
     ]
     full_trader_rows = [row for row in history if int(row.get("trader_count") or 0) >= 4]
+    informative_full_trader_rows = [
+        row for row in full_trader_rows
+        if int(row.get("total_symbol_count") or 0) > 0
+    ]
     latest_full_trader = None
     if full_trader_rows:
         latest_full_trader = max(
             full_trader_rows,
+            key=lambda row: (
+                _safe_iso_date(str(row.get("as_of_date") or "")) or datetime.min.date(),
+                str(row.get("path") or ""),
+            ),
+        )
+    latest_informative_full_trader = None
+    if informative_full_trader_rows:
+        latest_informative_full_trader = max(
+            informative_full_trader_rows,
             key=lambda row: (
                 _safe_iso_date(str(row.get("as_of_date") or "")) or datetime.min.date(),
                 str(row.get("path") or ""),
@@ -248,28 +369,112 @@ def _build_homogeneity_section(
     ]
     latest_any_date = max(all_history_dates) if all_history_dates else None
     latest_full_date = _safe_iso_date(str((latest_full_trader or {}).get("as_of_date") or ""))
+    latest_informative_full_date = _safe_iso_date(str((latest_informative_full_trader or {}).get("as_of_date") or ""))
     full_trader_age_days = (
         int((latest_any_date - latest_full_date).days)
         if latest_any_date is not None and latest_full_date is not None
         else None
     )
+    informative_full_trader_age_days = (
+        int((latest_any_date - latest_informative_full_date).days)
+        if latest_any_date is not None and latest_informative_full_date is not None
+        else None
+    )
     history_summary = {
         "sample_count": int(len(history)),
         "full_trader_sample_count": int(len(full_trader_rows)),
+        "informative_full_trader_sample_count": int(len(informative_full_trader_rows)),
         "avg_pairwise_jaccard_mean": _mean(avg_jaccards),
         "latest_full_trader_sample_path": str((latest_full_trader or {}).get("path") or ""),
         "latest_full_trader_sample_as_of_date": str((latest_full_trader or {}).get("as_of_date") or ""),
         "latest_full_trader_sample_age_days_vs_latest_signal": full_trader_age_days,
         "latest_full_trader_sample": dict(latest_full_trader or {}),
+        "latest_informative_full_trader_sample_path": str((latest_informative_full_trader or {}).get("path") or ""),
+        "latest_informative_full_trader_sample_as_of_date": str((latest_informative_full_trader or {}).get("as_of_date") or ""),
+        "latest_informative_full_trader_sample_age_days_vs_latest_signal": informative_full_trader_age_days,
+        "latest_informative_full_trader_sample": dict(latest_informative_full_trader or {}),
         "status": (
             "historical_ready"
-            if len(full_trader_rows) >= 3 and (full_trader_age_days is None or full_trader_age_days <= 60)
+            if len(informative_full_trader_rows) >= 3
+            and (informative_full_trader_age_days is None or informative_full_trader_age_days <= 60)
             else "historical_stale"
-            if len(full_trader_rows) >= 3
+            if len(informative_full_trader_rows) >= 3
+            else "full_trader_samples_without_symbols"
+            if len(full_trader_rows) >= 1 and len(informative_full_trader_rows) == 0
             else "insufficient_full_trader_history"
             if history
             else "missing"
         ),
+    }
+    latest_signal_symbol_count = _signal_symbol_count_total(signal_h) if signal_h else 0
+    latest_signal_full_ready = int((signal_h or {}).get("trader_count") or 0) >= int(len(_FORMAL_TRADER_TYPES))
+    latest_informative_summary = {
+        "available": bool(latest_informative_full_trader),
+        "as_of_date": str((latest_informative_full_trader or {}).get("as_of_date") or ""),
+        "path": str((latest_informative_full_trader or {}).get("path") or ""),
+        "source": str((latest_informative_full_trader or {}).get("source") or ""),
+        "avg_pairwise_jaccard": (
+            float((latest_informative_full_trader or {}).get("avg_pairwise_jaccard"))
+            if isinstance((latest_informative_full_trader or {}).get("avg_pairwise_jaccard"), (int, float))
+            else None
+        ),
+        "max_pairwise_jaccard": dict((latest_informative_full_trader or {}).get("max_pairwise_jaccard") or {}),
+        "consensus_count_stats": dict((latest_informative_full_trader or {}).get("consensus_count_stats") or {}),
+        "symbol_count_by_trader": dict((latest_informative_full_trader or {}).get("symbol_count_by_trader") or {}),
+        "total_symbol_count": int((latest_informative_full_trader or {}).get("total_symbol_count") or 0),
+        "age_days_vs_latest_signal": informative_full_trader_age_days,
+    }
+    trader_style_divergence_facts = {
+        "official_latest_path": latest_plan_path,
+        "official_latest_full_trader_ready": latest_signal_full_ready,
+        "official_latest_informative": bool(latest_signal_full_ready and latest_signal_symbol_count > 0),
+        "official_latest_symbol_count_total": latest_signal_symbol_count,
+        "latest_informative_signal_sample": latest_informative_summary,
+        "rl_behavior_divergence_alert_level": str(summary.get("divergence_alert_level") or ""),
+        "rl_behavior_research_gate_status": str(summary.get("research_gate_status") or ""),
+        "rl_behavior_research_gate_summary_line": str(summary.get("research_gate_summary_line") or ""),
+        "review_focus": (
+            "observe_latest_official_sample"
+            if bool(latest_signal_full_ready and latest_signal_symbol_count > 0)
+            else "wait_next_official_signal_and_use_latest_informative_sample"
+            if bool(latest_informative_full_trader)
+            else "collect_more_full_trader_samples"
+        ),
+    }
+    divergence_readiness_reasons: list[str] = []
+    if not latest_signal_full_ready:
+        divergence_readiness_reasons.append("official_latest_not_full_trader_ready")
+    if latest_signal_full_ready and latest_signal_symbol_count <= 0:
+        divergence_readiness_reasons.append("official_latest_sample_without_symbols")
+    if bool(latest_informative_full_trader) and int(latest_informative_summary.get("total_symbol_count") or 0) <= 1:
+        divergence_readiness_reasons.append("latest_informative_sample_too_thin")
+    if str(summary.get("research_gate_status") or "") and str(summary.get("research_gate_status") or "") != "pass":
+        divergence_readiness_reasons.append("rl_behavior_divergence_not_ready")
+    divergence_readiness_status = (
+        "ready_on_latest_official_sample"
+        if bool(latest_signal_full_ready and latest_signal_symbol_count > 0)
+        else "fallback_to_latest_informative_sample"
+        if bool(latest_informative_full_trader)
+        else "insufficient_signal_samples"
+    )
+    divergence_readiness_summary_line = (
+        f"可直接复核 latest official 样本：latest symbol_count_total={latest_signal_symbol_count}。"
+        if divergence_readiness_status == "ready_on_latest_official_sample"
+        else f"latest official 当前无票可比；先参考最近一次 informative 样本 {latest_informative_summary.get('as_of_date') or '-'}。"
+        if divergence_readiness_status == "fallback_to_latest_informative_sample"
+        else "当前还缺少可用于 trader 风格差异复核的 full-trader 信号样本。"
+    )
+    trader_style_divergence_review_readiness = {
+        "status": divergence_readiness_status,
+        "summary_line": divergence_readiness_summary_line,
+        "blocking_reasons": divergence_readiness_reasons,
+        "next_focus": str(trader_style_divergence_facts.get("review_focus") or ""),
+        "official_latest_full_trader_ready": bool(latest_signal_full_ready),
+        "official_latest_informative": bool(latest_signal_full_ready and latest_signal_symbol_count > 0),
+        "official_latest_symbol_count_total": int(latest_signal_symbol_count),
+        "latest_informative_sample_available": bool(latest_informative_full_trader),
+        "latest_informative_sample_as_of_date": str(latest_informative_summary.get("as_of_date") or ""),
+        "latest_informative_sample_total_symbol_count": int(latest_informative_summary.get("total_symbol_count") or 0),
     }
     return {
         "rl_training_homogeneity_as_of_date": str((homogeneity or {}).get("as_of_date") or ""),
@@ -279,6 +484,13 @@ def _build_homogeneity_section(
         "training_schedule_profile_audit": training_audit,
         "compare_score_weight_audit": compare_audit,
         "latest_signal_homogeneity_path": latest_plan_path,
+        "latest_signal_homogeneity_source": signal_source,
+        "latest_signal_homogeneity_full_trader_ready": latest_signal_full_ready,
+        "latest_signal_homogeneity_symbol_count_total": latest_signal_symbol_count,
+        "latest_signal_homogeneity_informative": bool(latest_signal_full_ready and latest_signal_symbol_count > 0),
+        "latest_informative_signal_homogeneity_summary": latest_informative_summary,
+        "trader_style_divergence_facts": trader_style_divergence_facts,
+        "trader_style_divergence_review_readiness": trader_style_divergence_review_readiness,
         "latest_signal_homogeneity": signal_h,
         "signal_homogeneity_history_summary": history_summary,
     }
@@ -613,6 +825,24 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
             ],
         },
     ]
+    latest_signal_h = (
+        homogeneity_section.get("latest_signal_homogeneity")
+        if isinstance(homogeneity_section.get("latest_signal_homogeneity"), dict)
+        else {}
+    )
+    latest_signal_full_ready = int((latest_signal_h or {}).get("trader_count") or 0) >= int(len(_FORMAL_TRADER_TYPES))
+    latest_signal_informative = bool(homogeneity_section.get("latest_signal_homogeneity_informative"))
+    if latest_signal_informative:
+        confirmed_facts.append(
+            {
+                "id": "signal_homogeneity_latest_full_trader_sample_ready",
+                "status": "confirmed",
+                "summary": f"latest signal_homogeneity 已具备 `{latest_signal_h.get('trader_count')}` 个 trader 样本，来源 `{homogeneity_section.get('latest_signal_homogeneity_source')}`；可以用于阶段 1 判断 trader 选票是否同质。",
+                "sources": [
+                    str(homogeneity_section.get("latest_signal_homogeneity_path") or ""),
+                ],
+            }
+        )
 
     high_priority_hypotheses = [
         {
@@ -639,23 +869,6 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
 
     insufficient_evidence = [
         {
-            "id": "signal_homogeneity_latest_sample_too_thin",
-            "status": "insufficient_evidence",
-            "summary": "当前 latest trading_plan 的 signal_homogeneity 不能单独代表 4 trader 是否同质；现在已补历史聚合，但若 full-trader 样本仍不足，也只能保留为待补证据。",
-            "sources": list(
-                dict.fromkeys(
-                    [
-                        path
-                        for path in [
-                            latest_plan_path,
-                            str((homogeneity_section.get("signal_homogeneity_history_summary") or {}).get("latest_full_trader_sample_path") or ""),
-                        ]
-                        if path
-                    ]
-                )
-            ),
-        },
-        {
             "id": "team_value_add_latest_total_return_missing",
             "status": "insufficient_evidence",
             "summary": "当前 profit_path_diagnostics headline 明确提示 team 窗口存在但缺少 total_return；因此不能仅凭这份 latest 断言 Team Gate 已增益或已伤害。",
@@ -664,6 +877,39 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
             ],
         },
     ]
+    if not latest_signal_full_ready:
+        insufficient_evidence.insert(
+            0,
+            {
+                "id": "signal_homogeneity_latest_sample_too_thin",
+                "status": "insufficient_evidence",
+                "summary": "当前 latest trading_plan 的 signal_homogeneity 不能单独代表 4 trader 是否同质；现在已补历史聚合，但若 full-trader 样本仍不足，也只能保留为待补证据。",
+                "sources": list(
+                    dict.fromkeys(
+                        [
+                            path
+                            for path in [
+                                latest_plan_path,
+                                str((homogeneity_section.get("signal_homogeneity_history_summary") or {}).get("latest_full_trader_sample_path") or ""),
+                            ]
+                            if path
+                        ]
+                    )
+                ),
+            },
+        )
+    elif not latest_signal_informative:
+        insufficient_evidence.insert(
+            0,
+            {
+                "id": "signal_homogeneity_latest_sample_without_symbols",
+                "status": "insufficient_evidence",
+                "summary": f"latest signal_homogeneity 虽然已有 `{latest_signal_h.get('trader_count')}` 个 trader 结构，但 `symbol_count_total={homogeneity_section.get('latest_signal_homogeneity_symbol_count_total')}`；这只能说明今天四个计划文件齐了，不能判断 4 个 trader 是否真正分化选票。",
+                "sources": [
+                    str(homogeneity_section.get("latest_signal_homogeneity_path") or ""),
+                ],
+            },
+        )
 
     report = {
         "schema_version": "fix_jiaqiang_stage1_rootcause_v1",

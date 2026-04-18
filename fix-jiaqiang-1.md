@@ -22,7 +22,7 @@
   - 2026-04-16 评估补充：
     - “上游选股质量 / trader 同质化是主根因”当前只能作为高优先级待验证假设，不能在阶段 1 完成前写成已确认事实。
     - `style_fit` 当前代码状态应按“已有诊断留痕 / 未进入正式主排序”理解；不得写成已接管风格适配。
-    - `held_action_score` 当前仍缺最小正式契约；未定义输入、输出、消费者、落盘路径和测试前，不得接入正式裁决。
+    - `held_action_score` 当前最小影子契约、固定落盘路径、计划落盘后 best-effort 自动刷新和解释层同步已完成；但仍是 shadow，不得接入正式持仓裁决。
     - `profit_path_diagnostics` 分层损耗字段当前属于低风险优先补强项；补字段必须保持只读，不得重算第二套收益事实。
   - 当前最需要防的是：
     - 新增 `replacement gate` 与现有 `reentry governance / seat budget` 重叠；
@@ -537,7 +537,7 @@
   - `style_fit` 当前只能按诊断 / 影子候选理解。
     - 代码事实：已有 `diag.top_candidate_diagnostics.score_style_fit` 类留痕，但未进入正式主排序。
     - 禁止误写：不得宣称 `style_fit` 已经接管正式风格适配或正式选股排序。
-  - `held_action_score` 当前仍是待契约化能力。
+  - `held_action_score` 当前已完成最小 shadow 契约和只读落盘，仍禁止当作正式持仓裁决能力。
     - 实施前必须先定义输入、输出、消费者、落盘路径、是否只读、Docker 测试。
     - 未完成前，不得接入正式持仓裁决、Team Gate 或 RL 训练标签。
   - `profit_path_diagnostics` 的分层损耗字段是“契约建议 / 低风险优先项”，不是当前已落地字段。
@@ -1449,8 +1449,8 @@
   - `[已完成]` 把本方案涉及的正式入口同步到 `README.md / docs/architecture/PROJECT_CONTRACTS.md / docs/architecture/RL_MAINLINE_GUIDE.md`
   - `[已完成]` 在真正编码前，为 `cloud_review / review_case_pack / review_memory / evaluation_asset_manifest / profit_path_diagnostics` 写出最小字段命名与消费者对齐清单
   - `[已完成]` 把统一评估中心工作设计压回“统一入口 / 统一契约 / 统一回测事实”，明确它不是第二报告中心，也不是正式赚钱裁决中心
-  - `[待开始]` 如后续某阶段开始真正改动对应服务，再补对应 howto，禁止 howto 先于正式契约乱命名
-  - `[待开始]` 若后续改 `UnifiedTrainingEvaluator / EvaluationResult / offline_eval` 调用链，必须同步检查 `docs/howto/evaluation_entrypoints.md` 与统一评估中心测试清单
+  - `[持续纪律]` 如后续某阶段开始真正改动对应服务，再补对应 howto，禁止 howto 先于正式契约乱命名
+  - `[持续纪律]` 若后续改 `UnifiedTrainingEvaluator / EvaluationResult / offline_eval` 调用链，必须同步检查 `docs/howto/evaluation_entrypoints.md` 与统一评估中心测试清单
   - `[已完成]` 建立“阶段完成即清理旧入口”的 checklist
     - 当前落地：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
     - 当前边界：它只定义“何时允许清理”，不授权本轮直接删除未知旧入口。
@@ -1508,9 +1508,41 @@
   - `[已完成]` 复核 `stock_selection_quality` 与分 trader 切片质量
     - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::quality_section`
     - 当前补强：已把 `stock_selection_quality_weekly_rollup_last.json` 与 `stock_selection_quality_regime_slice_last.json` 摘要并入 rootcause 读板；现在不只看单张 ICIR 快照，也能看真实/回放周度覆盖和各 trader 的 regime 最强/最弱切片。
-  - `[待依赖]` 复核 `signal_homogeneity` 与 trader 风格差异
+  - `[等待样本收口]` 复核 `signal_homogeneity` 与 trader 风格差异
     - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::homogeneity_section.signal_homogeneity_history_summary`
-    - 当前结论：已补历史聚合读板；但 latest `signal_homogeneity` 仍只有 1-trader 样本，而最近一份 full-trader 样本距 latest signal 已 `176` 天，状态为 `historical_stale`。因此现在还不能提前写成“4 trader 已确认同质 / 不同质”。
+    - 当前口径改成“双层判断”，防止“上游已分化、正式计划当天没票”时把整个判断卡死：
+      - `selector` 层（上游候选层）：
+        - 回答的问题：`LGBM / selector` 训练或日常选股后，4 个 trader 收到的股票池是否已经分化。
+        - 当前事实源：`runtime_data/stock_selection_history/<YYYY-MM-DD>_stock_selection_by_trader.json`、`runtime_data/stock_selection_quality_last.json`、`runtime_data/stock_selection_quality_weekly_rollup_last.json`。
+        - 允许用途：用于上游选股质量、per-trader 因子差异、角色风格是否开始分开的“初判”。
+        - 禁止误用：不得把 selector 层初判直接写成“真实正式计划已分化”或“真钱执行层已验证更赚钱”。
+      - `official` 层（正式计划层）：
+        - 回答的问题：在真实日常链路里，加上账户、仓位、门禁、Team Gate、执行约束后，4 个 trader 最终计划是否仍然分化。
+        - 当前事实源：`reports/trader_plans/<YYYY-MM-DD>/trading_plan_*.json` 与 `trading_plan_default.json::diagnostics`。
+        - 正式结论边界：只有 official 层样本，才能回答“真实日常链路里 4 个 trader 是否分化”。
+    - 当前结论：已补历史聚合读板；本轮继续补“latest default 缺失或样本过薄时，从同日 `stable / trend / opportunistic / explorer` plan 重建 fresh full-trader 样本”的只读能力。验收通过后，再据最新样本判断 4 trader 是真分化还是表面分化。
+    - 当前推进顺序：
+      - 第 1 步：先看 selector 层是否已经出现 per-trader 股票池差异，用于判断上游选股是否值得继续细化。
+      - 第 2 步：再看 official 层是否把这些差异保留下来，用于判断真实计划链有没有把差异吃掉。
+      - 第 3 步：若 selector 层已分化、official 层却长期不分化或长期无票，优先排查计划生成 / seat / reentry / Team Gate / 执行约束，而不是回头误判“LGBM 一定没用”。
+    - 注意：fresh full-trader official 样本还必须有 `latest_signal_homogeneity_symbol_count_total > 0`，否则只能说明 4 个 trader 计划文件齐了，不能说明当天有选票可比较。
+    - 当前触发方式：
+      - selector 层样本：由正式 `stock_selection` 日常链自动落盘，必要时可直接读取对应交易日 snapshot 做上游初判。
+      - official 层样本：正式 `signal_homogeneity` 由计划生成链自动写入 `trading_plan_default.json::diagnostics`；`fix-jiaqiang-1` 阶段 1 rootcause 仍通过 `tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py` 按需刷新。人话：正式计划会自动产生日常原始样本，但阶段 1 这份汇总读板目前还是“需要看时再刷新”，不是后台常驻重算。
+    - 当前推进口径：优先继续积累并读取 `official` 样本（`reports/trader_plans/<YYYY-MM-DD>/...`）；后续若要接入 `production_aligned_replay` 样本，必须单独标注 `scene_type / effective_plan_root`，禁止和 official 样本混在同一条 latest 结论里。
+    - 场景边界：
+      - selector 样本回答“上游候选层里 4 个 trader 是否开始分化”；
+      - official 样本回答“真实日常链路里 4 个 trader 是否分化”；
+      - replay 样本回答“固定历史窗口里 4 个 trader 是否稳定分化”。
+      - 三者都能帮助赚钱分析，但不能互相替代。
+    - 后续扩展纪律：若未来把 replay 样本正式并入 rootcause，同步补 `scene_type / effective_plan_root / producer_trace_id(追踪 ID，人话：这份样本是由哪次回放或哪次任务生成的身份标识)`，并补 Docker 测试锁住“不混 official / replay”的消费者口径。
+    - 当前停止条件：
+      - 在 selector 层，可以先写“上游候选是否已分化”的阶段性判断；
+      - 在 official 层，拿到“新鲜且有票”的 latest informative full-trader 样本前，不提前写成“4 trader 已确认同质”或“4 trader 已确认分化”；最多只能写成“结构已补齐，但今日样本不具备比较价值”。
+    - 当前读板补强：`homogeneity_section.latest_informative_signal_homogeneity_summary` 会单独给出“最近一次真正有票可比较”的 4-trader official 样本摘要，避免 latest 当天没票时还要人工翻 history。
+    - 当前读板补强：`homogeneity_section.trader_style_divergence_facts` 会把 official 选票 latest、最近一次 informative 样本，以及 `rl_training_homogeneity` 当前行为分化读板并排放在一起，方便判断“问题主要卡在选票层，还是动作层”。
+    - 当前读板补强：`homogeneity_section.trader_style_divergence_review_readiness` 会明确写出“当前够不够正式复核 trader 风格差异、卡在哪、下一步等什么”，避免不同人对同一份样本得出不同结论。
+    - 当前收口状态：主动开发已完成；当前阻塞不在代码，而在 official latest 暂无可比选票、最近 informative 样本过薄。后续可继续先用 selector 层样本做上游差异初判，再等待新鲜且有票的 official 样本完成正式事实判断。
   - `[已完成]` 复核 `profit_path_diagnostics` 是否已能解释上游损耗、posterior 损耗、Team Gate 损耗、执行约束损耗；若不能，优先补只读分层字段
     - 当前落地：`runtime_data/profit_path_diagnostics_last.json::aggregate.{upstream_selection_loss,posterior_sizing_loss,team_gate_loss,execution_constraint_loss}` 与 `results.loss_layer_summary`
   - `[已完成]` 复核统一评估中心是否仍只承担“入口 / 契约 / 回测事实”三类职责；若发现旧兼容分支在生成第二套赚钱结论，先按消费者搜索和测试准入退役该分支
@@ -1521,7 +1553,7 @@
     - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::boundary_section.seat_reentry_boundary`
   - `[已完成]` 审计并确认以下路径属于历史遗留或测试残留，不是当前正式消费者路径：`trad_data/unified/raw/index/symbol/`、`trad_data/unified/raw/stock/fundamental/symbol/`、`trad_data/unified/raw/fund/institutional_flow/` 顶层 stray file、`trad_data/unified/raw/index/daily/000001.SH_daily_test.csv`
   - `[已完成]` 清理已确认无人使用的遗留目录与 stray file（孤立旧文件，人话：不再属于正式数据结构但还躺在磁盘上的旧文件）
-  - `[待开始]` 若后续再发现新的历史路径，继续按“代码消费者 + 文档引用 + Docker 测试”三步复核后再清理
+  - `[持续纪律]` 若后续再发现新的历史路径，继续按“代码消费者 + 文档引用 + Docker 测试”三步复核后再清理
   - `[已完成]` 形成“复用 / 扩展 / 不做”清单，作为阶段 2–6 前置输入
     - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::reuse_extend_not_do`
 
@@ -1625,8 +1657,8 @@
   - `[已完成]` 明确消费者、落盘路径、是否只读或是否进入诊断层
   - `[已完成]` 为 `style_fit` 落一份只读 shadow 读板产物，并先同步到 `review_case_pack / evaluation_asset_manifest / context_hub_manifest` 的解释层
     - 当前状态（2026-04-17，北京时间）：已复用 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 里的 `top_candidate_diagnostics.score_style_fit` 生成 `runtime_data/tmp/style_fit_shadow_report_last.json`；已在 Docker 内验证只读产物可用，且 `formal_use_allowed=false` 保持不变。
-  - `[进行中]` 把 `style_fit / held_action_score` 继续同步到 `cloud_review / review_memory / profit_path_diagnostics` 的解释层
-    - 当前状态（2026-04-18，北京时间）：`held_action_score` 已补 SSOT 契约，并已在 `scheduler_trader_plan_export` 计划落盘后接入 best-effort 自动刷新；固定输出仍为 `runtime_data/tmp/held_action_score_report_last.json`，只允许复用 `held_reasoning_snapshot / seat_state_action_summary / signals[*]` 做影子解释；相关 Docker 回归已通过。当前子状态已推进为“影子验证”，但整体工作项仍保留进行中，等待继续同步到 `review_memory / profit_path_diagnostics` 的剩余解释层。
+  - `[已完成]` 把 `style_fit / held_action_score` 继续同步到 `cloud_review / review_memory / profit_path_diagnostics` 的解释层
+    - 当前状态（2026-04-18，北京时间）：`held_action_score` 已补 SSOT 契约，并已在 `scheduler_trader_plan_export` 计划落盘后接入 best-effort 自动刷新；固定输出仍为 `runtime_data/tmp/held_action_score_report_last.json`，只允许复用 `held_reasoning_snapshot / seat_state_action_summary / signals[*]` 做影子解释；`review_case_pack` 已能把 held 压力提炼成统一问题码并让 `review_memory` 吸收，`profit_path_diagnostics` 已补 `results.held_action_shadow_watch` 只读观察位；相关 Docker 回归已通过。
   - `[已完成]` 评估 `scarcity / crowding` 先做诊断字段还是继续延后
     - 当前结论：继续延后正式接入；原因是 crowding 是否有真实 alpha 尚未被同窗口回放证明。当前只在 `fix_jiaqiang_stage1_rootcause_last.json::deferred_candidate_review` 固定进入条件。
   - `[已完成]` 补训练 / 质量 / 计划链路测试
@@ -1656,16 +1688,16 @@
 - 工作项
   - `[已完成]` 开工前必须回看 `7.1 小卡 4`，确认本轮只是解释增强、shadow，还是申请 apply
     - 当前状态（2026-04-17，北京时间）：本轮只做解释增强，不申请 apply。
-  - `[待依赖]` 若申请 Team Gate apply，必须按小卡 4 输出准入证据：shadow 不改正式行为、compare 同窗口同成本、`promotion_evidence / profit_path_diagnostics` 不冲突、`off` 回退路径明确
-  - `[待依赖]` 若未满足 `project_compare_ready_windows >= 3` 且 `project_compare_positive_delta_windows >= 2`，只能保留 shadow / apply_candidate，不得进入 apply
-  - `[待依赖]` 若 apply 未达门槛，必须记录降级原因和下一步需要补的 compare / 诊断证据，避免重复申请正式接入
+  - `[条件触发]` 若申请 Team Gate apply，必须按小卡 4 输出准入证据：shadow 不改正式行为、compare 同窗口同成本、`promotion_evidence / profit_path_diagnostics` 不冲突、`off` 回退路径明确
+  - `[条件触发]` 若未满足 `project_compare_ready_windows >= 3` 且 `project_compare_positive_delta_windows >= 2`，只能保留 shadow / apply_candidate，不得进入 apply
+  - `[条件触发]` 若 apply 未达门槛，必须记录降级原因和下一步需要补的 compare / 诊断证据，避免重复申请正式接入
   - `[已完成]` 强化 `market_env_weight_policy_mode=shadow|apply` 的诊断字段
     - 当前状态：既有 `team_gate.market_env_bias` 已记录 `mode / status / freshness / apply_candidate`；本轮继续在简报侧暴露来源摘要，不改正式行为。
   - `[已完成]` 给 Team Gate 增加更清楚的 trader 权重来源说明
     - 当前落地：`trading_plan_brief.team_weights[*].weight_source_summary` 透传 `weights_source_mode / team_gate_weight / market_env_bias_*`。
   - `[已完成]` 把 Team Gate 权重解释同步到 `cloud_review / review_case_pack / evaluation_asset_manifest / profit_path_diagnostics`
     - 当前落地：`formal_evidence_summary.team_gate_context`、`review_case_pack.market_plan_summary.team_weights`、`evaluation_asset_manifest.rootcause_layers`、`profit_path_diagnostics.aggregate.team_gate_loss`。
-  - `[待依赖]` 若评估 Bandit，只允许 shadow，不直接进 apply
+  - `[条件触发]` 若评估 Bandit，只允许 shadow，不直接进 apply
     - 当前原因：本轮没有申请 Bandit 评估；继续留在延后候选池。
   - `[已完成]` 用现有 Team Gate 测试保护新字段与旧语义
     - 当前验证：`tests/unit/test_trading_plan_briefing_service.py` 与 `tests/unit/zservices/test_trading_plan_team_gate_policy_modes.py` 已在 Docker 内通过。
@@ -1844,8 +1876,9 @@
     - 更不能把 `style_fit` 影子混分结果静默写成正式主排序。
   - 当前状态：
     - 部分落地；
-    - `style_fit` 已有最小影子实验设计稿并有诊断留痕；
-    - `held_action_score` 方向已写入方案，但最小正式契约仍待实施。
+    - `style_fit` 已有最小影子实验设计稿、诊断留痕和只读 shadow 读板；
+    - `held_action_score` 已完成最小 shadow 契约、固定输出 `runtime_data/tmp/held_action_score_report_last.json`、计划落盘后 best-effort 自动刷新，并已同步到 `review_case_pack / review_memory / profit_path_diagnostics` 的解释层；
+    - 二者当前仍不得进入正式主排序、正式持仓裁决、Team Gate 正式权重或 RL 训练标签。
   - 工作状态：
     - 当前归类：`影子优先，禁止直接当正式主裁决`
     - 实施前核对：

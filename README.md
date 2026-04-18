@@ -29,6 +29,11 @@
   - MarketEnv 根因诊断入口：`tools/diagnostics/build_market_env_rootcause_report.py`
   - 赚钱链条诊断入口：`tools/diagnostics/build_profit_path_diagnostics.py`
   - `fix-jiaqiang-1` 阶段 1 根因复核入口（重要，只读，不重算第二套收益）：`tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`
+    - `signal_homogeneity` 读板口径：若 latest `trading_plan_default.json` 缺少该字段或只有薄样本（如 `1-trader`），rootcause 会优先尝试用同日 `trading_plan_stable.json / trading_plan_trend.json / trading_plan_opportunistic.json / trading_plan_explorer.json` 重建 fresh full-trader 样本；人话：避免拿一份“只有一个交易员”的最新快照误判 4 个交易员其实都差不多。
+    - 注意：4 个 trader 文件齐只能说明“结构齐”，还必须 `latest_signal_homogeneity_symbol_count_total > 0` 才说明当天确实有选票可比较；否则只能证明今天没新买入信号，不能证明 trader 已经分化或同质。
+    - 想直接看“最近一次真正有票可比较的 4-trader 样本”，优先看 `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::homogeneity_section.latest_informative_signal_homogeneity_summary`；人话：如果 latest 当天没票，这里会自动指向最近一份还能比较 4 个 trader 重合度的样本。
+    - 想一眼判断“官方选票分化”和“RL 行为分化”当前分别是什么状态，优先看 `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::homogeneity_section.trader_style_divergence_facts`；人话：这里会把 official 选票样本、最近一次有票样本、以及 RL 自己的行为分化读板并排放在一起。
+    - 想直接知道“现在够不够正式判断 trader 风格差异”，优先看 `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::homogeneity_section.trader_style_divergence_review_readiness`；人话：这里会明确告诉你当前是“可直接看 latest official”“先回看最近一次 informative 样本”，还是“样本还不够”。 
   - UI 正式页面口径：
     - `RL训练总览`：正式 RL 主看板；只聚合 `incumbent / training_history / high_budget / offline_eval / promotion_evidence / rl_attribution / training_post_eval cloud review`，不在 UI 内重算第二套训练结论
     - `选股信息`：正式选股主链读板页；只展示 `Universe 最近事实 / 最近选股快照 / 当前 StockSelector 正式版本与 effective_config`，不再把这两块塞回 `系统概览`
