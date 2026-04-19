@@ -18,6 +18,8 @@ from zservices.trading.trading_plan_generation_service_modules import (
     trading_plan_generation_service_generate_plan_inputs as _plan_inputs,
 )
 
+_REENTRY_L1_PROBE_POSITION_LIMIT = 0.05
+
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
@@ -77,6 +79,128 @@ def _build_order_builder_seat_state_snapshot(
         load_json=load_json,
     )
     return _extract_plan_input_seat_state_snapshot(enriched, str(trader_type or "default"))
+
+
+def _build_default_order_builder_plan_inputs_with_live_team_budget(
+    *,
+    plan_inputs_payload: dict[str, Any] | None,
+    as_of_date: str,
+    trader_types: list[str] | None,
+    signals: dict[str, dict[str, Any]] | None,
+    account_config: dict[str, Any] | None,
+    cfg: Any,
+    risk_hard_limits: dict[str, Any] | None,
+    load_json,
+) -> dict[str, Any] | None:
+    if not isinstance(account_config, dict):
+        return plan_inputs_payload
+    signals_list = [
+        {"symbol": str(sym), **(row if isinstance(row, dict) else {})}
+        for sym, row in list((signals or {}).items())
+        if str(sym or "").strip()
+    ]
+    if not signals_list:
+        return plan_inputs_payload
+    try:
+        from zservices.trading.team_account_exposure_service import (
+            build_team_account_exposure_snapshot,
+        )
+        from zservices.trading.team_seat_budget_snapshot_service import (
+            build_team_seat_budget_snapshot,
+        )
+    except Exception:
+        return plan_inputs_payload
+
+    budget_trader_types = [str(x) for x in (trader_types or []) if str(x).strip()]
+    if not budget_trader_types:
+        budget_trader_types = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+
+    try:
+        live_account_exposure = build_team_account_exposure_snapshot(
+            as_of_date=str(as_of_date),
+            account_config=account_config,
+            signals_list=list(signals_list),
+        )
+        live_team_budget = build_team_seat_budget_snapshot(
+            as_of_date=str(as_of_date),
+            trader_types=list(budget_trader_types),
+            signals_list=list(signals_list),
+            account_config=account_config,
+            cfg=cfg,
+            risk_hard_limits=dict(risk_hard_limits or {}),
+            account_exposure=dict(live_account_exposure or {}),
+        )
+        return _plan_inputs.with_plan_input_seat_state_snapshot(
+            plan_inputs=plan_inputs_payload,
+            as_of_date=str(as_of_date),
+            trader_type="default",
+            account_config=account_config,
+            diagnostics={
+                "team_account_exposure": dict(live_account_exposure or {}),
+                "team_seat_budget": dict(live_team_budget or {}),
+            },
+            load_json=load_json,
+        )
+    except Exception:
+        return plan_inputs_payload
+
+
+def _maybe_preseed_plan_inputs_with_preview_seat_state_snapshot(
+    *,
+    plan_inputs_payload: dict[str, Any] | None,
+    as_of_date: str,
+    trader_type: str | None,
+    trader_types: list[str] | None,
+    snapshot: dict[str, Any] | None,
+    account_config: dict[str, Any] | None,
+    cfg: Any,
+    risk_hard_limits: dict[str, Any] | None,
+    load_json,
+) -> dict[str, Any] | None:
+    target_label = str(trader_type or "default")
+    if not isinstance(account_config, dict):
+        return plan_inputs_payload
+    if isinstance(_extract_plan_input_seat_state_snapshot(plan_inputs_payload, target_label), dict):
+        return plan_inputs_payload
+
+    preview_trader_types: list[str] = []
+    by_trader = snapshot.get("stock_selection_by_trader") if isinstance(snapshot, dict) else {}
+    if isinstance(by_trader, dict):
+        preview_trader_types.extend(sorted(str(k) for k in by_trader.keys() if str(k).strip()))
+    if isinstance(trader_types, list):
+        preview_trader_types.extend(
+            str(x) for x in trader_types if str(x).strip() and str(x).strip() != "default"
+        )
+    if target_label != "default":
+        preview_trader_types.append(target_label)
+    if not preview_trader_types:
+        preview_trader_types = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
+    preview_trader_types = list(dict.fromkeys(preview_trader_types))
+
+    try:
+        from zservices.trading.team_seat_budget_snapshot_service import (
+            build_team_seat_budget_snapshot,
+        )
+
+        preview_budget = build_team_seat_budget_snapshot(
+            as_of_date=str(as_of_date),
+            trader_types=list(preview_trader_types),
+            signals_list=[],
+            account_config=account_config,
+            cfg=cfg,
+            risk_hard_limits=dict(risk_hard_limits or {}),
+            account_exposure={},
+        )
+        return _plan_inputs.with_plan_input_seat_state_snapshot(
+            plan_inputs=plan_inputs_payload,
+            as_of_date=str(as_of_date),
+            trader_type=str(target_label),
+            account_config=account_config,
+            diagnostics={"team_seat_budget": dict(preview_budget or {})},
+            load_json=load_json,
+        )
+    except Exception:
+        return plan_inputs_payload
 
 
 def _load_market_env_plan_metadata(*, market_env_evidence: dict[str, Any] | None) -> dict[str, Any]:
@@ -165,6 +289,27 @@ def _positive_min(*values: Any) -> float:
     return float(min(parsed)) if parsed else 0.0
 
 
+def _snapshot_positions_symbol_count(snapshot: dict[str, Any] | None) -> int | None:
+    if not isinstance(snapshot, dict):
+        return None
+    positions = snapshot.get("positions")
+    if isinstance(positions, dict):
+        count = 0
+        for value in positions.values():
+            numeric = _safe_float(value, float("nan"))
+            if numeric == numeric:
+                if numeric > 0.0:
+                    count += 1
+            else:
+                count += 1
+        return int(count)
+    explicit = snapshot.get("positions_symbol_count")
+    try:
+        return int(explicit) if explicit is not None else None
+    except Exception:
+        return None
+
+
 def _load_recent_account_recovery_evidence(
     *,
     as_of_date: str,
@@ -202,6 +347,7 @@ def _load_recent_account_recovery_evidence(
                     "as_of_date": str(date_part),
                     "current_portfolio_value": float(current_value),
                     "source": str(path).replace("\\", "/"),
+                    "positions_symbol_count": _snapshot_positions_symbol_count(snap),
                 }
             )
     current_inputs = (
@@ -211,12 +357,25 @@ def _load_recent_account_recovery_evidence(
     )
     current_value = _safe_float(current_inputs.get("current_portfolio_value"), 0.0)
     if current_value > 0.0:
+        existing_same_day = next((row for row in rows if str(row.get("as_of_date") or "") == str(as_of_date)), None)
+        explicit_positions_symbol_count = current_inputs.get("positions_symbol_count")
+        try:
+            current_positions_symbol_count = (
+                int(explicit_positions_symbol_count)
+                if explicit_positions_symbol_count is not None
+                else existing_same_day.get("positions_symbol_count") if isinstance(existing_same_day, dict) else None
+            )
+        except Exception:
+            current_positions_symbol_count = (
+                existing_same_day.get("positions_symbol_count") if isinstance(existing_same_day, dict) else None
+            )
         rows = [row for row in rows if str(row.get("as_of_date") or "") != str(as_of_date)]
         rows.append(
             {
                 "as_of_date": str(as_of_date),
                 "current_portfolio_value": float(current_value),
                 "source": "account_config.risk_inputs",
+                "positions_symbol_count": current_positions_symbol_count,
             }
         )
     rows = sorted(rows, key=lambda row: str(row.get("as_of_date") or ""))[-max(1, int(lookback_days)) :]
@@ -251,21 +410,46 @@ def _load_recent_account_recovery_evidence(
     thresholds = evidence.get("thresholds") if isinstance(evidence.get("thresholds"), dict) else {}
     peak_drawdown = _safe_float(evidence.get("peak_drawdown"), 0.0)
     peak_drawdown_limit = _safe_float(thresholds.get("max_peak_drawdown"), 0.0)
+    peak_drawdown_multiple = (
+        float(peak_drawdown / peak_drawdown_limit)
+        if peak_drawdown_limit > 0.0
+        else None
+    )
+    trailing_rows = list(rows)
+    trailing_flat_days = 0
+    all_rows_have_position_facts = True
+    for row in reversed(trailing_rows):
+        count = row.get("positions_symbol_count")
+        if count is None:
+            all_rows_have_position_facts = False
+            break
+        if int(count) != 0:
+            break
+        trailing_flat_days += 1
+    empty_account_probe_ready = bool(
+        all_rows_have_position_facts and trailing_flat_days >= min(3, len(trailing_rows))
+    )
 
     tier = "weak"
     reason = "rebound_not_confirmed"
     if len(rows) < 2:
         tier = "weak"
         reason = "insufficient_history"
-    elif peak_drawdown_limit > 0.0 and peak_drawdown > peak_drawdown_limit * 2.0:
+    elif peak_drawdown_limit > 0.0 and peak_drawdown > peak_drawdown_limit * 2.5:
         tier = "weak"
-        reason = "peak_drawdown_still_too_deep"
+        reason = "peak_drawdown_extremely_deep"
     elif rebound_from_recent_low >= 0.03 and (vs_prev_change is None or vs_prev_change >= -0.002):
         tier = "strong"
         reason = "account_rebounded_from_recent_low"
     elif rebound_from_recent_low >= 0.01 and (vs_prev_change is None or vs_prev_change >= -0.01):
         tier = "healing"
         reason = "account_stopped_making_new_lows"
+    elif empty_account_probe_ready and peak_drawdown_limit > 0.0 and peak_drawdown >= peak_drawdown_limit:
+        tier = "healing"
+        reason = "account_flat_after_derisking_ready_for_probe"
+    elif peak_drawdown_limit > 0.0 and peak_drawdown > peak_drawdown_limit * 2.0 and (vs_prev_change is None or vs_prev_change >= -0.002):
+        tier = "healing"
+        reason = "deep_drawdown_but_stabilizing"
 
     return {
         "status": "success",
@@ -277,6 +461,14 @@ def _load_recent_account_recovery_evidence(
         "rebound_from_recent_low": float(rebound_from_recent_low),
         "vs_prev_change": float(vs_prev_change) if vs_prev_change is not None else None,
         "latest_as_of_date": str(current_row.get("as_of_date") or ""),
+        "positions_symbol_count": (
+            int(current_row.get("positions_symbol_count"))
+            if current_row.get("positions_symbol_count") is not None
+            else None
+        ),
+        "trailing_flat_days": int(trailing_flat_days),
+        "empty_account_probe_ready": bool(empty_account_probe_ready),
+        "peak_drawdown_multiple": float(peak_drawdown_multiple) if peak_drawdown_multiple is not None else None,
         "max_calendar_gap_days": int(max_calendar_gap_days),
         "sources": [str(row.get("source") or "") for row in rows],
     }
@@ -366,14 +558,27 @@ def _evaluate_market_recovery_evidence(
             "trend_direction": trend_direction or None,
         }
 
+    hard_env_risk_off = (
+        environment in {"trend_down", "panic", "crash"}
+        and confidence >= 0.35
+        and trend_strength >= 0.03
+    )
+    hard_trend_risk_off = (
+        trend_direction in {"down", "downward"}
+        and confidence >= 0.30
+        and trend_strength >= 0.10
+    )
     severe_down = (
         risk_level == "high"
-        or environment in {"trend_down", "panic", "crash"}
-        or (trend_direction in {"down", "downward"} and confidence >= 0.30 and trend_strength >= 0.10)
+        or hard_env_risk_off
+        or hard_trend_risk_off
     )
     if severe_down:
         tier = "weak"
         reason = "market_still_risk_off"
+    elif environment in {"trend_down", "panic", "crash"} or trend_direction in {"down", "downward"}:
+        tier = "healing"
+        reason = "risk_off_signal_low_confidence"
     elif risk_level == "low" and environment not in {"trend_down", "panic", "crash"} and trend_direction not in {"down", "downward"} and confidence >= 0.35:
         tier = "strong"
         reason = "market_recovery_confirmed"
@@ -390,6 +595,12 @@ def _evaluate_market_recovery_evidence(
         "trend_direction": trend_direction or None,
         "confidence": float(confidence),
         "trend_strength": float(trend_strength),
+        "hard_risk_off_thresholds": {
+            "env_confidence_floor": 0.35,
+            "env_trend_strength_floor": 0.03,
+            "trend_confidence_floor": 0.30,
+            "trend_trend_strength_floor": 0.10,
+        },
     }
 
 
@@ -428,7 +639,7 @@ def _apply_reentry_governance_to_risk_hard_limits(
 
     existing_cap = _safe_float(base_risk_hard_limits.get("effective_position_limit"), 0.0)
     cfg_max_position_size = _safe_float(getattr(cfg, "max_position_size", 0.0), 0.0)
-    l1_cap = _positive_min(existing_cap, cfg_max_position_size * 0.25) or existing_cap
+    l1_cap = _positive_min(existing_cap, _REENTRY_L1_PROBE_POSITION_LIMIT) or existing_cap
     l2_cap = _positive_min(existing_cap, cfg_max_position_size * 0.50) or existing_cap
 
     market_tier = str(market_recovery.get("tier") or "weak")
@@ -481,6 +692,7 @@ def _apply_reentry_governance_to_risk_hard_limits(
         "base_effective_position_limit": float(existing_cap),
         "adjusted_effective_position_limit": float(out.get("effective_position_limit") or 0.0),
         "cfg_max_position_size": float(cfg_max_position_size),
+        "l1_probe_position_limit": float(_REENTRY_L1_PROBE_POSITION_LIMIT),
         "market_recovery": dict(market_recovery),
         "account_recovery": dict(account_recovery),
         "sector_recovery": dict(sector_recovery),
@@ -802,6 +1014,7 @@ def generate_trading_plan_for_date(
                 payload.update(trader_payload)
             if isinstance(payload, dict):
                 excluded_symbols = _extract_excluded_symbols_from_plan_inputs_payload(payload)
+                team_signals_plan_inputs = None
                 if excluded_symbols:
                     cp = payload.get("candidate_pool") or {}
                     excluded_info = {
@@ -867,6 +1080,30 @@ def generate_trading_plan_for_date(
                                 "preview": sorted(list(auto_excluded))[:10],
                                 "diagnostics": dict(auto_diag),
                             }
+                team_generation_risk_hard_limits = _apply_reentry_governance_to_risk_hard_limits(
+                    as_of_date=str(as_of_date),
+                    cfg=cfg_effective,
+                    base_risk_hard_limits=risk_hard_limits,
+                    market_env_evidence=dict(market_env_evidence or {}),
+                    account_config=account_config if isinstance(account_config, dict) else None,
+                    snapshot=snapshot,
+                    trader_type=str(tr_type or "default"),
+                )
+                team_signals_plan_inputs = _plan_inputs.without_held_add_experiment_flag_for_trader(
+                    plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
+                    trader_type=str(tr_type) if tr_type else None,
+                )
+                team_signals_plan_inputs = _maybe_preseed_plan_inputs_with_preview_seat_state_snapshot(
+                    plan_inputs_payload=team_signals_plan_inputs,
+                    as_of_date=str(as_of_date),
+                    trader_type=str(tr_type) if tr_type else None,
+                    trader_types=list(trader_types) if isinstance(trader_types, list) else None,
+                    snapshot=snapshot if isinstance(snapshot, dict) else None,
+                    account_config=account_config if isinstance(account_config, dict) else None,
+                    cfg=cfg_effective,
+                    risk_hard_limits=dict(team_generation_risk_hard_limits or {}),
+                    load_json=_try_load_json,
+                )
 
                 if tr_type is None:
                     if snapshot is not None:
@@ -875,7 +1112,7 @@ def generate_trading_plan_for_date(
                             snapshot,
                             as_of_date=str(as_of_date),
                             market_env_trader_suggestions=market_env_trader_suggestions,
-                            plan_inputs=plan_inputs,
+                            plan_inputs=team_signals_plan_inputs,
                             account_config=account_config,
                         )
                         if local_market_data_preflight_diag and isinstance(team_diagnostics, dict):
@@ -981,6 +1218,17 @@ def generate_trading_plan_for_date(
             plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
             trader_type=str(tr_type) if tr_type else None,
         )
+        canonical_plan_inputs = _maybe_preseed_plan_inputs_with_preview_seat_state_snapshot(
+            plan_inputs_payload=canonical_plan_inputs,
+            as_of_date=str(as_of_date),
+            trader_type=str(tr_type) if tr_type else None,
+            trader_types=list(trader_types) if isinstance(trader_types, list) else None,
+            snapshot=snapshot if isinstance(snapshot, dict) else None,
+            account_config=account_config if isinstance(account_config, dict) else None,
+            cfg=cfg_effective,
+            risk_hard_limits=dict(risk_hard_limits or {}),
+            load_json=_try_load_json,
+        )
 
         # Phase B: CandidatePool is NOT an order list.
         # - Per-trader plan: bounded and derived from that trader's scores.
@@ -1020,6 +1268,16 @@ def generate_trading_plan_for_date(
                     }
                     exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
                 else:
+                    order_builder_plan_inputs = _build_default_order_builder_plan_inputs_with_live_team_budget(
+                        plan_inputs_payload=canonical_plan_inputs,
+                        as_of_date=str(as_of_date),
+                        trader_types=list(trader_types) if isinstance(trader_types, list) else None,
+                        signals=dict(signals or {}),
+                        account_config=account_config if isinstance(account_config, dict) else None,
+                        cfg=cfg_effective,
+                        risk_hard_limits=dict(risk_hard_limits or {}),
+                        load_json=_try_load_json,
+                    )
                     # TradingPolicy (赚钱语义基线): apply to default/team plan only.
                     # - Deterministic, local-only, and fully observable in diagnostics.
                     # - Avoid mechanical liquidation: holdings can be carried forward unless budgets require selling.
@@ -1297,7 +1555,7 @@ def generate_trading_plan_for_date(
                         shares_by_symbol=dict(shares_by_symbol),
                         signals=dict(signals or {}),
                         seat_state_snapshot=_build_order_builder_seat_state_snapshot(
-                            plan_inputs_payload=canonical_plan_inputs,
+                            plan_inputs_payload=order_builder_plan_inputs,
                             as_of_date=str(as_of_date),
                             trader_type=str(tr_type) if tr_type else "default",
                             account_config=account_config if isinstance(account_config, dict) else None,

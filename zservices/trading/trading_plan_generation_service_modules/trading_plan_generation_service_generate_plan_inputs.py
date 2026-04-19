@@ -140,16 +140,22 @@ def build_plan_input_seat_state_snapshot(
             if row_owner:
                 owner_trader = row_owner
 
+        budget_deployable_cash = _num(budget_row.get("deployable_cash"), 0.0)
+        budget_deployable_cash_limit = _num(budget_row.get("deployable_cash_limit_value"), -1.0)
         approved_buying_power = _num(budget_row.get("max_new_risk_this_cycle"), -1.0)
+        if (
+            approved_buying_power >= 0.0
+            and budget_deployable_cash_limit >= 0.0
+            and approved_buying_power <= 1.0
+            and budget_deployable_cash_limit > 1.0
+        ):
+            approved_buying_power = float(budget_deployable_cash_limit)
         if approved_buying_power < 0.0:
             approved_buying_power = _num(budget_row.get("deployable_cash_limit_value"), -1.0)
         if approved_buying_power < 0.0:
             approved_buying_power = _num(budget_row.get("deployable_cash"), 0.0)
         if approved_buying_power < 0.0:
             approved_buying_power = 0.0
-
-        budget_deployable_cash = _num(budget_row.get("deployable_cash"), 0.0)
-        budget_deployable_cash_limit = _num(budget_row.get("deployable_cash_limit_value"), -1.0)
         if ledger_row:
             deployable_cash = _num(ledger_row.get("deployable_cash"), budget_deployable_cash)
             deployable_cash_source = "seat_ledger.deployable_cash"
@@ -160,6 +166,8 @@ def build_plan_input_seat_state_snapshot(
             else:
                 deployable_cash = float(budget_deployable_cash)
                 deployable_cash_source = "team_seat_budget.deployable_cash"
+        if not ledger_row and approved_buying_power <= 0.0 and budget_deployable_cash_limit >= 0.0:
+            approved_buying_power = float(budget_deployable_cash_limit)
         reserved_cash = _num(ledger_row.get("reserved_cash"), _num(budget_row.get("reserved_cash"), 0.0))
         approved_buying_power = float(max(0.0, approved_buying_power))
         total_capital_estimate = float(max(1.0, committed_capital + deployable_cash + reserved_cash, approved_buying_power))

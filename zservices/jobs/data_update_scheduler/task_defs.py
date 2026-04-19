@@ -171,6 +171,11 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
         "use_full_market": False,
         "description": "认知层统一复盘案卷生成（facts-only）",
     },
+    DataUpdateTaskType.TRADING_ACCOUNT_RESET: {
+        "data_type": "accounting",
+        "use_full_market": False,
+        "description": "纸面账户完整重置（高危维护任务）",
+    },
 }
 
 __all__ = [

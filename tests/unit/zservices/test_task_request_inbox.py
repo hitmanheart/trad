@@ -640,6 +640,136 @@ def test_task_request_inbox_accepts_max_position_size_offline_compare(tmp_path: 
     assert receipt.get('created_task_ids') == ['task_1']
 
 
+def test_task_request_inbox_trading_account_reset_creates_emergency_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRADING_ACCOUNT_RESET_PASSWORD", "unit-secret")
+
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    request_id = "req_reset_unit"
+    from zservices.jobs.data_update_scheduler.task_request_inbox import (
+        _build_trading_account_reset_auth_proof,
+    )
+
+    req = submit_task_request(
+        request_type="trading_account_reset",
+        payload={
+            "reset_at": "2026-04-17",
+            "initial_capital": 100000.0,
+            "confirm_text": "确认重置",
+            "auth_proof": _build_trading_account_reset_auth_proof(
+                request_id=request_id,
+                reset_at="2026-04-17",
+                initial_capital=100000.0,
+                confirm_text="确认重置",
+                secret="unit-secret",
+            ),
+            "reason": "unit_test",
+        },
+        source="test",
+        request_id=request_id,
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    assert len(scheduler.created) == 1
+
+    task_type, priority, metadata = scheduler.created[0]
+    assert task_type == DataUpdateTaskType.TRADING_ACCOUNT_RESET
+    assert priority == TaskPriority.EMERGENCY
+    assert metadata["reset_at"] == "2026-04-17"
+    assert metadata["initial_capital"] == 100000.0
+    assert metadata["confirm_text_verified"] is True
+    assert "password" not in json.dumps(metadata, ensure_ascii=False).lower()
+
+    receipt = try_read_task_request_receipt(request_id=str(req.get("request_id") or ""), paths=paths)
+    assert isinstance(receipt, dict)
+    assert receipt.get("status") == "accepted"
+    assert receipt.get("created_task_ids") == ["task_1"]
+
+
+def test_task_request_inbox_trading_account_reset_rejects_missing_confirm_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRADING_ACCOUNT_RESET_PASSWORD", "unit-secret")
+
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="trading_account_reset",
+        payload={
+            "reset_at": "2026-04-17",
+            "initial_capital": 100000.0,
+            "confirm_text": "reset",
+        },
+        source="test",
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["rejected"] == 1
+    assert scheduler.created == []
+    receipt = try_read_task_request_receipt(request_id=str(req.get("request_id") or ""), paths=paths)
+    assert isinstance(receipt, dict)
+    assert receipt.get("status") == "rejected"
+    assert "trading_account_reset_requires_confirm_text" in str(receipt.get("reasons"))
+
+
+def test_task_request_inbox_trading_account_reset_rejects_bad_auth_proof(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRADING_ACCOUNT_RESET_PASSWORD", "unit-secret")
+
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="trading_account_reset",
+        payload={
+            "reset_at": "2026-04-17",
+            "initial_capital": 100000.0,
+            "confirm_text": "确认重置",
+            "auth_proof": "bad",
+        },
+        source="test",
+        request_id="req_bad_auth",
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["rejected"] == 1
+    assert scheduler.created == []
+    receipt = try_read_task_request_receipt(request_id=str(req.get("request_id") or ""), paths=paths)
+    assert isinstance(receipt, dict)
+    assert receipt.get("status") == "rejected"
+    assert "trading_account_reset_auth_failed" in str(receipt.get("reasons"))
+
+
 def test_task_request_inbox_accepts_exit_policy_offline_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 

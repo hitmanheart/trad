@@ -2,7 +2,7 @@
 文件名：fix-jiaqiang-1.md
 文件职责：在不破坏当前正式主链的前提下，固化“现有机制去重与根因前置复核 + Bayes/Kelly 扩展 + 监督学习增强 + Team Gate 证据化 + 自动调参研究辅助 + RL 减负迁移动线 + RL 职责收口评估”的统一实施方案，并把 `123RL.txt`、`123炒股思路.docx` 第 3–6 章、`112233.txt` 的有效结论收口到一份防脑裂主方案中。
 创建日期：2026-04-15
-最近修订：2026-04-17
+最近修订：2026-04-19
 状态：🟡 活跃方案（阶段 1/2 已进入实施与回写同步）
 
 # fix-jiaqiang-1：交易能力增强与职责收口统一方案
@@ -1545,8 +1545,10 @@
     - 当前读板补强：`homogeneity_section.latest_informative_signal_homogeneity_summary` 会单独给出“最近一次真正有票可比较”的 4-trader official 样本摘要，避免 latest 当天没票时还要人工翻 history。
     - 当前读板补强：`homogeneity_section.trader_style_divergence_facts` 会把 official 选票 latest、最近一次 informative 样本，以及 `rl_training_homogeneity` 当前行为分化读板并排放在一起，方便判断“问题主要卡在选票层，还是动作层”。
     - 当前读板补强：`homogeneity_section.trader_style_divergence_review_readiness` 会明确写出“当前够不够正式复核 trader 风格差异、卡在哪、下一步等什么”，避免不同人对同一份样本得出不同结论。
-    - 当前收口状态：主动开发已完成；当前阻塞不在代码，而在 official latest 暂无可比选票、最近 informative 样本过薄。后续可继续先用 selector 层样本做上游差异初判，再等待新鲜且有票的 official 样本完成正式事实判断。
+    - 当前收口状态：主动开发已完成；`official` 层买票差异只保留为弱信息跟进，不再作为 `fix-jiaqiang-1` 的重要阻塞项。原因是正式买票会被资金、风险再入场、仓位、Team Gate、执行约束、RL 动作等多层因素干扰，一次或少数几次买票不能稳定证明 trader 风格是否分化。主判断继续以前置的 `selector` 层股票池差异、风格化评分、分 trader 赚钱证据为准；`official` 层只用于观察真实计划链是否把上游差异完全吃掉。
     - 当前快速收口口径（2026-04-18 夜间，北京时间）：可以用历史 `reports/trader_plans/*` 里的 official informative 样本先做阶段性收口，但不能写成“最新正式日已确认”。当前 rootcause 已读到最近一次有票可比样本为 `2026-04-03`，`avg_pairwise_jaccard=0.0`；这说明历史 official 样本里 4 个 trader 选票有明显分化，但 latest `2026-04-17` 仍是 `latest_signal_homogeneity_symbol_count_total=0`，所以最新日只能写“当天无票，不具备比较价值”。人话：历史能先说明系统不是完全同质，最新日还要等有票的正式样本。
+    - 当前手动补样本复核（2026-04-18 夜间，北京时间）：已用正式入口 `tools/run_trader_plan_export_once.py --as-of-date 2026-04-17 --plan-mode force_regenerate` 重导近最新 official 样本；`runtime_data/stock_selection_history/2026-04-17_stock_selection_by_trader.json` 中 4 个 trader 各有 20 只上游候选，但重导后的 `reports/trader_plans/2026-04-17/trading_plan_default.json / trading_plan_stable.json / trading_plan_trend.json / trading_plan_opportunistic.json / trading_plan_explorer.json` 均为 `orders=0 / signals=0`。因此这一天不是“没跑导出”，而是正式计划层无新买票，仍不能作为 official 分化判断样本；后续不要重复用同一天补样本，应等待或生成真正有新买票的 official 样本。
+    - 当前反复杂化结论（2026-04-18 夜间，北京时间）：不新增“压制资金/仓位来强行诱导 4 trader 买票”的实验路径。若未来确需复核真实计划层差异，只复用已有正式计划导出、生产对齐回放或 selector 层评分链路，不新增第二套报告中心或专用口径。
   - `[已完成]` 复核 `profit_path_diagnostics` 是否已能解释上游损耗、posterior 损耗、Team Gate 损耗、执行约束损耗；若不能，优先补只读分层字段
     - 当前落地：`runtime_data/profit_path_diagnostics_last.json::aggregate.{upstream_selection_loss,posterior_sizing_loss,team_gate_loss,execution_constraint_loss}` 与 `results.loss_layer_summary`
   - `[已完成]` 复核统一评估中心是否仍只承担“入口 / 契约 / 回测事实”三类职责；若发现旧兼容分支在生成第二套赚钱结论，先按消费者搜索和测试准入退役该分支
@@ -1555,6 +1557,50 @@
     - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::boundary_section.profitability_gate_boundary`
   - `[已完成]` 梳理 `seat_budget / reentry governance` 的正式执行边界
     - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::boundary_section.seat_reentry_boundary`
+    - 当前根因复核（2026-04-18 深夜，北京时间）：`2026-04-17` 不是“没钱/满仓”导致不下单，而是再入场治理把 `base_effective_position_limit=0.05` 进一步压成了 `adjusted_effective_position_limit=0.0`。关键事实：账户当日 `positions_symbol_count=0`、现金约 `9.17w`，但 `peak_drawdown≈20.99%` 超过 `10%` 阈值后进入 `risk_capped`；随后 `market_env=trend_down` 且 `account_recovery.reason=peak_drawdown_still_too_deep`，最终落到 `stage=wait / sell_only`。人话：这是“规则把恢复卡死了”，不是“没钱买”。
+    - 当前修订方向（已确认，优先级高）：
+      - `[已完成]` 第 1 步：空仓恢复特判。账户若已连续数日空仓，不再要求只能靠净值继续反弹来证明恢复；满足“市场未明显继续恶化 + 上游证据可用”时，允许进入 `l1` 微仓试探。
+      - `[已完成]` 第 2 步：低置信度 `trend_down` 软化。`market_env` 只有在 `confidence / trend_strength` 都足够高时，才允许作为 `risk-off` 硬阻断；低把握度下降标签只保留为谨慎信号。
+      - `[已完成]` 第 3 步：深回撤阈值渐进化。`peak_drawdown > 2x max_peak_drawdown` 不再一刀切继续 `weak`；改为更深回撤才硬压，边界区结合空仓与近几日修复事实决定是否放行 `l1`。
+    - 当前停止条件：`reentry_governance` 在“空仓 + 现金充足 + 市场未继续恶化”的场景下，不再长期锁死为 `wait/sell_only`；同时仍保留大回撤后的谨慎恢复，不允许直接回到满仓。
+    - 当前真环境验收（2026-04-18 深夜，北京时间）：重导 `2026-04-17` 后，`risk_reentry_governance` 已从旧结论 `stage=wait / adjusted_effective_position_limit=0.0 / sell_only` 变为 `stage=l1 / adjusted_effective_position_limit=0.025 / partial_recovery_confirmed`；`market_recovery.reason=risk_off_signal_low_confidence`，`account_recovery.reason=account_flat_after_derisking_ready_for_probe`。当天仍无订单的直接原因已变成 `no_trader_signals`，不再是风控把仓位压成 0。人话：风控死锁已解开，剩下是 RL/信号层当天没决定出手。
+    - 当前二次根因复核（2026-04-19 清晨，北京时间）：`no_trader_signals` 的直接根因不是“RL 模型没学会”，而是 `default/team` 计划在进入 `TeamDecisionCoordinator / per-trader RL serving` 前，没有先给 4 个 trader 预置命名 `seat_state_snapshot`；同时账户快照里只有 `legacy_unassigned`，没有 `stable/trend/opportunistic/explorer` 的命名席位。结果是 RL serving 先看到 `approved_buying_power=0`，4 个 trader 一起退成 `hold`。人话：这是“席位资金视图缺位”，不是“模型不会买”。
+    - 当前二次修法（2026-04-19 清晨，北京时间，已完成）：
+      - `[已完成]` 在 `default/team` 计划进入 `TeamDecisionCoordinator` 前，若 `plan_inputs.default.portfolio_context.seat_state_snapshot` 还缺失，先按 `account_config + preview team_seat_budget` 预置 4 个命名席位快照。
+      - `[已完成]` 当账本只有 `legacy_unassigned`、named seat 在 ledger 缺位时，允许 `seat_state_snapshot` 用 `team_seat_budget.deployable_cash_limit_value` 回退生成 `approved_buying_power`，避免“明明有现金，席位却看见 0 元预算”。
+      - `[已完成]` 为上述两步补 Docker 单测：保护“默认计划预置命名席位快照”和“named seat 缺位时预算上限回退”两条主链，防止以后回归。
+    - 当前三次根因复核（2026-04-19 早晨，北京时间）：预置席位后，`rl_serving_no_actionable_signals` 已消失，但正式链路一度仍落到 `no_executable_orders`。继续下钻发现不是“又没钱了”，而是 `team_seat_budget.max_new_risk_this_cycle` 在正式消费者里被当成现金金额使用，但它实际是治理比例/预算提示；例如 `0.19125` 被误当成 `0.19125 元`，把 stable/opportunistic/explorer 的可买预算压成了几毛钱。人话：字段单位混了，真钱预算被误缩小了。
+    - 当前三次修法（2026-04-19 早晨，北京时间，已完成）：
+      - `[已完成]` 明确 `max_new_risk_this_cycle` 只当治理读板字段，不再让 `seat_state_snapshot / order_builder` 直接把它当现金金额。
+      - `[已完成]` 当 `deployable_cash_limit_value` 与 `max_new_risk_this_cycle` 同时存在、且后者明显是比例（`<=1.0`）时，正式可买金额优先按 `deployable_cash_limit_value` 解释。
+      - `[已完成]` 补 Docker 单测，保护“比例字段不能被误当现金金额”这条规则。
+    - 当前最新真环境验收（2026-04-19 早晨，北京时间）：再次重导 `2026-04-17` 后，4 个 trader 的 `rl_serving_summary` 已恢复为 `reason=ok`，且都有 `selected_new_buy_count > 0`；正式导出已从“全部无信号/无订单”推进到“成功生成 3 笔订单、总额约 5731 元”。其中 `stable` 成功下 1 笔、`explorer` 成功下 2 笔；`trend / opportunistic` 仍无单，但当时原因已缩小为“单票价格较高 + `effective_position_limit=0.025` + A 股一手 100 股规则”共同作用，导致目标仓位折算后还买不到一手。人话：系统死锁已经拆开，剩余是更细的仓位/标的价格匹配问题。
+    - 当前四次修法（2026-04-19 上午，北京时间，已完成）：按最新业务决策，不再新增“可买性检查”这类复杂第二规则，改为把 `risk_reentry_governance.stage=l1` 的正式单票试探上限统一提升到“总资产 5% 且不高于 base effective_position_limit”。人话：先让系统在微仓恢复期真正买得进去，再看赚钱效果，而不是继续叠加复杂判断。
+    - 当前四次真环境验收（2026-04-19 上午，北京时间）：重导 `2026-04-17` 后，`risk_reentry_governance.adjusted_effective_position_limit=0.05`、`l1_probe_position_limit=0.05`；正式订单仍为 3 笔，但总金额从约 `5731` 元提升到 `12841` 元，其中 `stable` 1 笔约 `4137` 元，`explorer` 2 笔约 `8704` 元。`trend` 仍无单的最新直接约束已变成 `team_seat_budget.status=limited / constraints_applied=no_owned_signals_today`，`opportunistic` 仍主要受高价候选与一手规则影响；二者不在本次“5% 微仓试探上限”修法里继续扩张。
+    - 当前五次根因复核（2026-04-19 上午，北京时间）：`trend` 继续无单并不是“5% 还不够”，而是 `seat_state_snapshot` 复用了 team/default 预览预算快照；当 team/default 最终没选中 `trend` 的 owned signal 时，快照把 `trend` 标成了 `limited + no_owned_signals_today`，订单层又把它直接解释成 0 预算。与此同时，`trend` 自己的 trader 信号里其实已经带着正的 `approved_buying_power / deployable_cash`，并且 `601698.SH` 的一手成本约 `3398` 元，本来在 5% 口径下可以买。人话：这是旧快照把真预算盖掉了，不是 `trend` 真没钱。
+    - 当前五次修法（2026-04-19 上午，北京时间，已完成）：
+      - `[已完成]` 在 `order_builder` 增加最小 `signal_meta_budget_fallback`：仅当 seat 快照是 `limited + no_owned_signals_today`，但当前信号自己已给出正的 `approved_buying_power / deployable_cash` 时，允许用这条信号的预算恢复买单。
+      - `[已完成]` 严格限制该回退边界：不对 `frozen / sell_only / global_risk_blocked` 生效，避免绕开正式风控。
+      - `[已完成]` 补 Docker 单测，保护“stale seat snapshot 误杀时允许恢复”这条链路。
+    - 当前五次真环境验收（2026-04-19 上午，北京时间）：再次重导 `2026-04-17` 后，正式订单从 `3` 笔增至 `6` 笔，总金额从约 `12841` 元进一步提升到 `18415` 元；其中 `trend` 已恢复 1 笔 `601698.SH`、100 股、约 `3398` 元。`opportunistic` 仍为 0 单，但当前原因已经收敛为“高价票在 5% 单票试探上限下依然买不起 1 手”，不是 seat budget 快照误杀。
+    - 当前六次根因复核（2026-04-19 上午，北京时间）：`default/team` 这条线也曾触发 `signal_meta_budget_fallback`，说明仅靠订单层回退并没有完全解决根因。继续下钻后确认，真正的上游根因是：default/team 订单层在构建可执行订单时，使用的是更早为 `TeamDecisionCoordinator / RL serving` 预置的 preview `seat_state_snapshot`；而真正基于最终团队信号生成的 `team_account_exposure / team_seat_budget` 要到订单层之后才生成并回写到 diagnostics。人话：系统先拿“预览预算”下单，真正的“最终预算”却晚了一步。
+    - 当前六次修法（2026-04-19 上午，北京时间，已完成）：
+      - `[已完成]` `default/team` 在进入订单层前，先基于“当前最终团队信号”现算 live `team_account_exposure + team_seat_budget`，再生成这一步专用的 `seat_state_snapshot`。
+      - `[已完成]` 保留第五次的 `signal_meta_budget_fallback` 作为安全护栏，但它不再承担 `default/team` 的主修法职责。
+      - `[已完成]` 补 Docker 生成链路单测，保护“default/team order builder 必须吃 live team budget snapshot”这条正式语义。
+    - 当前六次真环境验收（2026-04-19 上午，北京时间）：再次重导 `2026-04-17` 后，`default/team diagnostics.executable_orders.seat_budget_signal_fallback_count=0`，说明正式团队订单层已不再依赖回退兜底；正式总结果继续保持 `6` 笔订单、总额约 `18415` 元。当前剩余真实约束继续收敛为：`opportunistic` 候选票一手太贵、在 `5%` 微仓试探上限下仍不可执行。
+    - 当前挂起待办（2026-04-19 上午，北京时间）：`opportunistic` 在恢复期 `l1` 仍存在“RL 最终挑中的高价强票，本身看起来不错，但在 `5%` 单票上限 + A 股一手规则下完全买不进”的真实缺口。
+      - 当前事实：这不是 seat snapshot、team budget、字段单位误用或 preview/live 预算错位造成的假问题；这些根因已修完后，`opportunistic` 仍因高价票不可执行而 0 单。
+      - 当前边界：先不在 `order_builder / reentry governance` 再新增“高置信度特批一手”之类第二规则，避免把执行层做成第二选股/第二风控中心。
+      - 后续推荐动作：优先作为 `selector / RL` 上游待评估项处理，复核“账户规模适配 / 一手可执行性 / 高价票暴露”是否应进入机会型 trader 的候选排序、训练特征、观察输入或奖励约束。
+      - 当前验收口径：只有当历史同窗评估能证明“这类高价强票放宽后，机会型 trader 的赚钱得分改善且回撤没有明显变差”，才允许再讨论是否进入正式生产；在此之前，这条只保留为主方案待办，不得被新人或新 AI 误读为“已解决”。
+    - 当前七次根因复核（2026-04-19 上午，北京时间，已完成）：账户从 `11 万+` 到 `9 万+` 的回撤分析里，又确认了一条“证据链脏数据”根因：`paper_trading_last -> account_events -> account_snapshot` 这条官方纸面账本链，历史上没有把“正式 default/team 计划”和“per-trader / replay / compare 证据计划”彻底隔离，且 `fill.event_id` 身份只带 `epoch_id + trader_type + trade_signature`，不足以防止不同来源或重复回放混写。人话：有些亏损记录里混进了“不是这条正式计划该写的钱包流水”。
+    - 当前七次修法（2026-04-19 上午，北京时间，已完成）：
+      - `[已完成]` 在项目契约里写死：官方 `account_events.jsonl` 只允许由正式 `reports/trader_plans/<date>/trading_plan_default.json` 驱动；per-trader/replay/compare 只保留证据角色。
+      - `[已完成]` 纸面回放 `fill` 增加 `source_scope / source_plan_root / source_plan_identity / source_epoch_id` 身份字段，并把它纳入稳定 `event_id` 计算边界。
+      - `[已完成]` `generate_paper_trading_last_report(...)` 增加“官方账本写入护栏”：非官方 plan root 或非 `default` trader 只生成报告，不再写官方账本。
+      - `[已完成]` 补 Docker 单测，保护“官方计划重复回放不重复入账、非官方计划不污染官方账本”两条主链。
+    - 备选方案评估（暂不推进）：若继续做“恢复评分模型”（把历史回撤、市场环境、selector 质量、近期命中率、账户修复合成一个分数），潜在收益是更平滑、更像专业风控；但风险是会新增一层模型治理、训练/验证/版本追踪、UI 解释和回放验收，容易和现有 `risk_hard_limits / reentry_governance / market_env` 职责重叠。当前最省心方案已解除死锁且保留解释性，备选方案先作为后续研究项，不进入本阶段实施。
   - `[已完成]` 审计并确认以下路径属于历史遗留或测试残留，不是当前正式消费者路径：`trad_data/unified/raw/index/symbol/`、`trad_data/unified/raw/stock/fundamental/symbol/`、`trad_data/unified/raw/fund/institutional_flow/` 顶层 stray file、`trad_data/unified/raw/index/daily/000001.SH_daily_test.csv`
   - `[已完成]` 清理已确认无人使用的遗留目录与 stray file（孤立旧文件，人话：不再属于正式数据结构但还躺在磁盘上的旧文件）
   - `[持续纪律]` 若后续再发现新的历史路径，继续按“代码消费者 + 文档引用 + Docker 测试”三步复核后再清理
@@ -1722,6 +1768,7 @@
   - `[条件触发]` 若申请 Team Gate apply，必须按小卡 4 输出准入证据：shadow 不改正式行为、compare 同窗口同成本、`promotion_evidence / profit_path_diagnostics` 不冲突、`off` 回退路径明确
   - `[条件触发]` 若未满足 `project_compare_ready_windows >= 3` 且 `project_compare_positive_delta_windows >= 2`，只能保留 shadow / apply_candidate，不得进入 apply
   - `[条件触发]` 若 apply 未达门槛，必须记录降级原因和下一步需要补的 compare / 诊断证据，避免重复申请正式接入
+    - 当前真环境复核（2026-04-18 夜间，北京时间）：现有 `runtime_data/promotion_evidence_last.json` 未给出满足 `project_compare_ready_windows >= 3 && project_compare_positive_delta_windows >= 2` 的 Team Gate apply 证据；历史 `temp/*/team_gate_apply_18m/final_summary.json` 多为 `partial / summary_only`，不足以当正式 apply 依据；同时 `fix_jiaqiang_stage1_rootcause_last.json` 当前读到 `team_gate_loss.metric_value=-0.080332`、`loss_signal=team_gate_weaker_than_baseline`。因此当前正式结论是：继续停在 `shadow / apply_candidate`，不进入 apply。人话：现在没有足够证据证明“开 Team Gate 正式调权会更赚钱”，反而已有迹象说明它可能在吃利润。
   - `[已完成]` 强化 `market_env_weight_policy_mode=shadow|apply` 的诊断字段
     - 当前状态：既有 `team_gate.market_env_bias` 已记录 `mode / status / freshness / apply_candidate`；本轮继续在简报侧暴露来源摘要，不改正式行为。
   - `[已完成]` 给 Team Gate 增加更清楚的 trader 权重来源说明

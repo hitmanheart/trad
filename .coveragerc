@@ -2,6 +2,7 @@
 [run]
 source = .
 data_file = reports/coverage/.coverage
+parallel = true
 omit =
     */tests/*
     */venv/*

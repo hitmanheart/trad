@@ -30,6 +30,7 @@
 
 - 覆盖率产物已统一到 `reports/coverage/`
   - `reports/coverage/.coverage`
+  - 本地默认 `pytest` 并发隔离分片：`reports/coverage/.coverage.pytest.*`
   - `reports/coverage/coverage.xml`
   - `reports/coverage/htmlcov/`
 

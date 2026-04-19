@@ -50,6 +50,19 @@ class DataUpdateSchedulerCoreMixin:
             plan_dir / f"trading_plan_{trader_type}.json" for trader_type in _FORMAL_TRADER_TYPES
         ]
 
+    @staticmethod
+    def _startup_gap_account_epoch_reset_day() -> str | None:
+        try:
+            from zservices.trading.trading_plan_offline_evaluation_service import (
+                _load_account_epoch,
+                _resolve_epoch_reset_day,
+            )
+
+            reset_day = _resolve_epoch_reset_day(_load_account_epoch())
+            return str(reset_day).strip() if reset_day else None
+        except Exception:
+            return None
+
     def _collect_recent_formal_plan_gap_days_on_startup(
         self,
         *,
@@ -115,7 +128,9 @@ class DataUpdateSchedulerCoreMixin:
             "status": "skipped",
             "latest_common_trade_date": latest_common,
             "scanned_recent_trading_days": int(_STARTUP_PLAN_GAP_SCAN_TRADING_DAYS),
+            "account_epoch_reset_day": None,
             "gap_days": [],
+            "skipped_before_account_reset": [],
             "repaired_days": [],
             "failed_days": [],
             "evidence_refresh": {},
@@ -128,9 +143,23 @@ class DataUpdateSchedulerCoreMixin:
             latest_common_trade_date=latest_common,
             recent_trading_days=_STARTUP_PLAN_GAP_SCAN_TRADING_DAYS,
         )
+        reset_day = self._startup_gap_account_epoch_reset_day()
+        out["account_epoch_reset_day"] = reset_day
+        if reset_day:
+            skipped_before_reset = [
+                dict(gap)
+                for gap in gap_days
+                if str((gap or {}).get("as_of_date") or "").strip() < str(reset_day)
+            ]
+            gap_days = [
+                gap
+                for gap in gap_days
+                if str((gap or {}).get("as_of_date") or "").strip() >= str(reset_day)
+            ]
+            out["skipped_before_account_reset"] = skipped_before_reset
         out["gap_days"] = gap_days
         if not gap_days:
-            out["reason"] = "no_recent_gaps"
+            out["reason"] = "all_recent_gaps_before_account_reset" if out["skipped_before_account_reset"] else "no_recent_gaps"
             return out
 
         from zservices.preflight.profit_path_diagnostics_service import generate_profit_path_diagnostics
@@ -401,6 +430,7 @@ class DataUpdateSchedulerCoreMixin:
         def _execute_market_env_regime_similarity(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_trading_plan_briefing(self, task: DataUpdateTask, trace_id: str) -> bool: ...
         def _execute_review_case_pack(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+        def _execute_trading_account_reset(self, task: DataUpdateTask, trace_id: str) -> bool: ...
 
     def _init_executor(self, max_workers: int):
         from concurrent.futures import ThreadPoolExecutor

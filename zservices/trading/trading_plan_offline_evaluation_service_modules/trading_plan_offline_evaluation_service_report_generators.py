@@ -448,6 +448,14 @@ def generate_paper_trading_last_report(
     order_history = oh if isinstance(oh, list) else []
 
     owner_snapshots_by_date = svc._build_signal_owner_snapshots(raw_signals_by_date=raw_signals_by_date)
+    fill_source_context = svc._build_paper_fill_source_context(
+        plan_root=plan_root_path,
+        trader_type=str(trader_type),
+        window_end=str(window_end2),
+    )
+    out.setdefault("accounting", {})
+    if isinstance(out.get("accounting"), dict):
+        out["accounting"]["paper_fill_source"] = dict(fill_source_context)
 
     out["status"] = "partial_data" if dropped else "ok"
     out["result"] = {
@@ -598,13 +606,25 @@ def generate_paper_trading_last_report(
 
     if write:
         try:
-            ingest = svc._append_paper_trade_fills_to_account_ledger(
-                trade_history=trade_history,
-                owner_snapshots_by_date=owner_snapshots_by_date,
-                trader_type=str(trader_type),
-                epoch=epoch if isinstance(epoch, dict) else None,
-            )
-            out.setdefault("accounting", {})
+            if bool(fill_source_context.get("allow_account_ledger_write")):
+                ingest = svc._append_paper_trade_fills_to_account_ledger(
+                    trade_history=trade_history,
+                    owner_snapshots_by_date=owner_snapshots_by_date,
+                    trader_type=str(trader_type),
+                    epoch=epoch if isinstance(epoch, dict) else None,
+                    source_scope=str(fill_source_context.get("source_scope") or ""),
+                    source_plan_root=str(fill_source_context.get("source_plan_root") or ""),
+                    source_plan_identity=str(fill_source_context.get("source_plan_identity") or ""),
+                    source_trace_id=str(run_id),
+                )
+            else:
+                ingest = {
+                    "status": "skipped",
+                    "reason": str(fill_source_context.get("block_reason") or "paper_fill_ingest_blocked"),
+                    "source_scope": str(fill_source_context.get("source_scope") or ""),
+                    "source_plan_identity": str(fill_source_context.get("source_plan_identity") or ""),
+                    "facts_only": True,
+                }
             if isinstance(out.get("accounting"), dict) and isinstance(ingest, dict):
                 out["accounting"]["paper_fill_ingest"] = dict(ingest)
         except Exception as exc:  # pragma: no cover

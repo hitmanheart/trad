@@ -299,7 +299,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 失败请求归档：`runtime_data/task_requests/failed/{request_id}.json`
   - request JSON schema（稳定字段；可扩展但不得改语义）：
     - `request_id`（str，建议 uuid hex）
-    - `request_type`（str，白名单：`data_download` / `trader_plan_export` / `trading_plan_offline_eval` / `trade_gate_offline_compare` / `team_gate_long_window_compare`）
+    - `request_type`（str，白名单：`data_download` / `trader_plan_export` / `trading_plan_offline_eval` / `trade_gate_offline_compare` / `team_gate_long_window_compare` / `trading_account_reset`）
     - `source`（str，例如 `ui:data_management` / `ui:trading_plan` / `cli`）
     - `requested_at`（str，UTC ISO8601）
     - `not_before`（str，可选，UTC ISO8601；仅表示“这个 request 最早何时允许被 scheduler 消费”）
@@ -316,6 +316,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - UI 触发白名单（当前只开放 2 类，强约束）
     - `data_download`：创建 `DataUpdateTaskType.STOCK_PRICE`（支持 `download_mode=initial_download/daily/weekly_redownload`）
     - `trader_plan_export`：创建 `DataUpdateTaskType.TRADER_PLAN_EXPORT`（默认 `plan_generation.mode=generate_if_missing`，避免覆盖 daily_workflow 的当日计划）
+    - `trading_account_reset`：创建 `DataUpdateTaskType.TRADING_ACCOUNT_RESET`；UI 只允许提交请求，禁止在 UI 进程内直接归档/删除/播种账户。请求必须带 `confirm_text="确认重置"` 和基于 `TRADING_ACCOUNT_RESET_PASSWORD` 计算的 `auth_proof`；口令只允许来自环境变量/`.env`，不得写入 Git 跟踪文件、runtime JSON 或请求 payload。
   - `data_download` 延迟/补缺语义（发布级，确定性）
     - `not_before` 只用于“稍后再消费同一条正式 request”，不是第二套调度系统；scheduler 在 `not_before > now_utc` 时必须保留 inbox 原文件，等未来 tick 再消费。
     - `margin` 若出现“当日空返回/空表”且其余日更硬依赖已满足，允许 scheduler 自动追加当日定向补拉 request：先延迟 `2` 小时，再延迟 `3` 小时；只补 `margin`，不阻断其余正式日更主链。
@@ -931,6 +932,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 若环境里装了 `make`，允许使用等价别名：`make unit-fast TESTS='tests/unit/...'`
     - 人话说明：这不是第二套测试框架，只是给“小改动快速验收”关闭覆盖率总账，避免被损坏/残留的 `reports/coverage/.coverage*` 分片拖住。
     - 禁止误用：全量质量闸门、覆盖率基线、CI 总体验收仍使用默认 `pytest -q`
+    - 自 `2026-04-19` 起，默认 `pytest -q` 若未显式设置 `COVERAGE_FILE`，会在 Python 启动层自动为每个 pytest 进程分配独立 coverage 基础文件，并只保留最近一批本地 pytest 分片；人话：以后就算同时开两条 Docker pytest，也不会再因为共写一个 coverage sqlite 假失败。若 CI/人工明确设置了 `COVERAGE_FILE`，则显式值优先。
     - 页面认知层推荐样例：`docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_conftest_coverage_fragment_guard.py tests/unit/test_trading_plan_page_cognitive_readout.py tests/unit/test_system_overview_cognitive_readout.py tests/unit/test_promotion_review_cognitive_readout.py"`
   - 推荐统一入口：`tools/diagnostics/cognitive_review_smoke.py`
     - 默认只读正式 SSOT，但输出根目录固定默认 `runtime_data/test`
@@ -1174,11 +1176,17 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 最小结构：`budget_version / mode / apply_mode_requested / apply_mode_effective / inputs / global_budget / performance_evidence / seats.{seat_id}`
     - `performance_evidence` 语义：只读吸收 `runtime_data/trading_plan_offline_eval_last.json` 的 `5/20/60/120` 交易日表现摘要，供团队席位管理器读板/回放解释；不得直接改写 canonical `signals/orders`
     - `seats.{seat_id}` 最小建议包含：`status / nav_target_ratio / max_gross_exposure / max_new_risk_this_cycle / constraints_applied`
+    - `max_new_risk_this_cycle` 当前只保证是治理读板字段（可为比例/预算提示），不保证直接等于现金金额；若消费者需要“今天还能买多少钱”，必须优先读取 `deployable_cash_limit_value` 或后续下游已换算好的 `approved_buying_power`
     - Phase B v1 口径写死：只允许 `equal_weight + hard_limits` 的 preview/facts-only 预算快照；不得直接改写 canonical `orders/signals`
+  - 再入场治理（正式执行口径，强约束）
+    - 当 `risk_hard_limits.status=risk_capped` 且 `risk_reentry_governance.stage=l1` 时，正式消费者读取的 `effective_position_limit` 必须解释为“单票最多可用总资产 5%，且不得高于 base effective_position_limit”。
+    - 人话：微仓试探要足够小，避免一下子回到大仓；但也不能小到连 1 手都永远买不进，导致系统明明想买却长期出不了单。
   - 账户事件（仅用于“出入金/成交回执”）：`runtime_data/accounting/account_events.jsonl`
     - `fill` 事件兼容期允许附带 `owner_trader / seat_id / policy_scope / override_reason`；若缺失则统一归入 `legacy_unassigned`，禁止 snapshot/accounting 层二次猜 owner
     - 当来源是 `paper_trading_last.json` 的纸面交易回放成交时：只允许把 `trade_history` 的事实成交回写为 `fill` 事件，禁止把候选信号/目标仓位直接写成成交
-    - 纸面回放 `fill.event_id` 必须在同一 `epoch_id + trader_type + trade_signature` 下稳定可复现，用于防止重复回放时重复入账；重复检测只允许按 `event_id` 去重，禁止按 snapshot 结果反推删除历史事件
+    - 官方纸面账本只允许由 `reports/trader_plans/<date>/trading_plan_default.json` 这条 `default/team` 正式计划驱动；`per-trader` 计划、`production_aligned_replay`、`team_gate_long_window_compare`、其他 compare/实验目录默认只能生成证据，不得写入官方 `account_events.jsonl`
+    - 纸面回放 `fill` 必须带明确来源身份：至少包含 `source_scope / source_plan_root / source_plan_identity / source_epoch_id`（人话：这笔纸面成交到底是哪个正式计划、哪次账户 epoch 写进去的身份证）
+    - 纸面回放 `fill.event_id` 必须在同一 `source_scope + source_plan_identity + epoch_id + trader_type + trade_signature` 下稳定可复现，用于防止重复回放时重复入账；重复检测只允许按 `event_id` 去重，禁止按 snapshot 结果反推删除历史事件
   - 初始化/重置标记（清零持仓、重置初始资金）：`runtime_data/accounting/account_epoch.json`
 
 - 时间对齐（防穿越，强约束）
@@ -1191,6 +1199,8 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
 - 调度器行为（强约束）
   - `TRADER_PLAN_EXPORT` 在生成计划前必须确保 `account_config` 可用（默认优先使用 PaperTrading 派生快照）；缺失时 fail-fast，禁止静默回退为默认资金值。
+  - scheduler 启动补洞必须尊重 `account_epoch.reset_at`：若近期缺口日期早于 reset_at，只能跳过并记录为旧纪元缺口，禁止尝试补旧纪元正式计划。
+  - `TRADING_ACCOUNT_RESET` 是高危维护任务，只允许由 scheduler 消费 `trading_account_reset` request 执行；最小流程必须包含归档旧资产、清理账户/污染证据、写新 epoch、播种空仓账户、显式 `account_config` 导出首批正式计划、post-check 回写任务 metadata。人话：UI 可以发起重置，但真正动账本只能由 scheduler 正式链做。
   - 交易可执行性快照门禁（强约束，赚钱语义优先）
     - 目的：避免在“停牌/涨跌停证据缺失”时生成次日计划（否则会把不可成交机会当成可成交，污染离线评估与策略选择）。
     - required_keys SSOT：`config/config.json::trading_plan_generation.trade_executability_snapshot_gate.required_keys`
@@ -1546,6 +1556,8 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
     - 强约束：即使该 trader 本次没有买入信号、没有正分候选、或提前被评估过滤，也必须输出同 schema 的零值摘要，禁止字段忽有忽无
     - team/default diagnostics 应额外提供 `learned_fields_team_summary`，用于聚合 `per_trader.*.learned_fields_summary` 的总览事实；建议至少汇总 `hook / learning_fields_emitted / training_evidence_ready / shadow_symbol` 的 trader 数，以及 `trader_intended_target_position / urgency / training_reference` 等计数总量；若已进入 D1-V2 桶位实验，也应继续汇总 `seat_target_bucket_count_counts / bucket_experiment_label_counts / dominant_seat_target_bucket_count / dominant_bucket_experiment_label`，避免把 5/6/7/8 档实验结果混读。该字段只做汇总展示，不得反向改写 trader 或执行层语义。当前它已纳入 `TradingPlanArtifact.validate_minimal()` 的最小契约校验，避免关键读板静默脑裂。
     - team/default diagnostics 建议继续给 `per_trader.{trader}.team_seat_budget_feedback` 提供只读席位回传摘要，至少包含 `seat_id / status / constraints_applied / deployable_cash / performance_evidence_status / evidence_source_summary.*`，用于回答“这个 trader 今天为什么受限、还能动多少、证据是否齐全”；该字段只做团队到席位的事实回传，不得直接驱动订单语义。
+    - default/team 正式下单前（2026-04-19 起写死）：若订单层要消费 `seat_state_snapshot`，则该快照必须优先基于“当前最终团队信号”现算 live `team_account_exposure + team_seat_budget` 后生成；不得继续直接复用更早阶段为 RL/team build 预置的 preview 快照。
+    - 订单层最小修正规则（2026-04-19 起写死，避免 stale snapshot 误杀）：若 `seat_state_snapshot.seats.{seat_id}.status=limited` 且 `constraints_applied` 包含 `no_owned_signals_today`，但当前信号本身已经携带正的 `approved_buying_power / deployable_cash`，则 `order_builder` 允许仅对该信号使用 `signal_meta_budget_fallback` 作为预算上限。该回退不得用于 `frozen / risk_blocked / sell_only / global_risk_blocked` 场景。
     - `plan_inputs.default.portfolio_context.seat_state_snapshot`：Phase B→C1 的唯一正式输入命名（文档先行，强约束）。
     - Phase C1 最小统一消费契约：canonical prediction adapter 统一按 `generate_signals(ohlcv, **kwargs)` 尝试向 trader 传入 `portfolio_context`；`stable / trend / opportunistic / explorer` 都必须接受同一参数，禁止私自发明 `stable_budget_context / approved_state_input` 等别名。
     - Phase C1 第二刀（证据先行）：允许 `diagnostics.trader.seat_state_action_summary` 与 `trader_evidence.diagnostics.trader.seat_state_action_summary` 只读输出 `action_counts / seat_action_mode_counts / seat_blocked_count / held_add_count / cash_reserve_ratio_* / sellable_symbol_count_max / locked_symbol_count_max / non_buy_reason_counts`，用于回答“今天为什么没买/少买、有没有已持仓后继续保守加仓、保留现金大概多少、是否已有可卖仓位准备”；该字段只做解释与回放，不得直接改订单执行。

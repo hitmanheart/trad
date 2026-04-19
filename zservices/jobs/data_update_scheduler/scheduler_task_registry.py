@@ -124,6 +124,9 @@ class SchedulerTaskRegistry:
         handlers[DataUpdateTaskType.REVIEW_CASE_PACK] = self._make_business_handler(
             host._execute_review_case_pack
         )
+        handlers[DataUpdateTaskType.TRADING_ACCOUNT_RESET] = self._make_business_handler(
+            host._execute_trading_account_reset
+        )
 
         return handlers
 

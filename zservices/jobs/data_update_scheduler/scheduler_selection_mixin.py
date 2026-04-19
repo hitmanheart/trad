@@ -515,6 +515,12 @@ class DataUpdateSchedulerSelectionMixin:
 
         return execute_trader_plan_export(self, task, trace_id)
 
+    def _execute_trading_account_reset(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行纸面账户完整重置任务（高危维护；逻辑已拆分到 scheduler_trading_account_reset）。"""
+        from .scheduler_trading_account_reset import execute_trading_account_reset
+
+        return execute_trading_account_reset(self, task, trace_id)
+
     def _execute_d1d2_evidence_check(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行 D1/D2 证据链护栏任务（facts-only）。
 

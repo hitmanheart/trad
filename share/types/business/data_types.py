@@ -458,6 +458,7 @@ class DataUpdateTaskType(Enum):
     MARKET_ENV_REGIME_SIMILARITY = "market_env_regime_similarity"  # 认知层：历史相似环境检索（facts-only）
     TRADING_PLAN_BRIEFING = "trading_plan_briefing"  # 认知层：每日结构化简报（facts-only）
     REVIEW_CASE_PACK = "review_case_pack"  # 认知层：统一复盘案卷（facts-only）
+    TRADING_ACCOUNT_RESET = "trading_account_reset"  # 高危维护：纸面账户完整重置
 
     # ✅ 每日工作流业务任务（2025-10-20新增）
     STOCK_POOL_UPDATE = "stock_pool_update"  # 股票池更新

@@ -23,6 +23,18 @@ DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_REPORTS_ROOT = Path("reports") / "trader_plans"
 DEFAULT_HISTORY_KEEP = 10
 _FORMAL_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
+_TRADER_WINDOW_WEIGHTS: dict[str, dict[str, float]] = {
+    "stable": {"5d": 0.05, "10d": 0.15, "20d": 0.40, "60d": 0.40},
+    "trend": {"5d": 0.10, "10d": 0.25, "20d": 0.40, "60d": 0.25},
+    "opportunistic": {"5d": 0.40, "10d": 0.35, "20d": 0.20, "60d": 0.05},
+    "explorer": {"5d": 0.25, "10d": 0.35, "20d": 0.30, "60d": 0.10},
+}
+_TRADER_CORE_HORIZONS: dict[str, list[str]] = {
+    "stable": ["20d", "60d"],
+    "trend": ["10d", "20d", "60d"],
+    "opportunistic": ["5d", "10d"],
+    "explorer": ["10d", "20d"],
+}
 
 
 def _utc_now_iso() -> str:
@@ -207,6 +219,28 @@ def _mean(values: list[float]) -> float | None:
     return float(sum(float(v) for v in values) / float(len(values)))
 
 
+def _safe_float_or_none(value: Any) -> float | None:
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if out == out else None
+
+
+def _weighted_metric_from_map(metric_map: dict[str, Any], weights: dict[str, float]) -> float | None:
+    weighted_sum = 0.0
+    weight_sum = 0.0
+    for horizon, weight in dict(weights or {}).items():
+        value = _safe_float_or_none(metric_map.get(str(horizon)))
+        if value is None:
+            continue
+        weighted_sum += float(value) * float(weight)
+        weight_sum += float(weight)
+    if weight_sum <= 0.0:
+        return None
+    return float(weighted_sum / weight_sum)
+
+
 def _signal_symbol_count_total(signal_h: dict[str, Any]) -> int:
     counts = signal_h.get("symbol_count_by_trader") if isinstance(signal_h.get("symbol_count_by_trader"), dict) else {}
     total = 0
@@ -254,6 +288,108 @@ def _search_text_refs(repo_root: Path, pattern: str, *, limit: int = 8) -> list[
     return refs
 
 
+def _build_selector_money_first_summary(
+    *,
+    by_trader: dict[str, Any],
+    selector_repair: dict[str, Any] | None,
+) -> dict[str, Any]:
+    protocol = selector_repair.get("acceptance_protocol") if isinstance(selector_repair, dict) and isinstance(selector_repair.get("acceptance_protocol"), dict) else {}
+    repair_summary = selector_repair.get("acceptance_summary") if isinstance(selector_repair, dict) and isinstance(selector_repair.get("acceptance_summary"), dict) else {}
+    window_weights_by_trader = protocol.get("window_weights_by_trader") if isinstance(protocol.get("window_weights_by_trader"), dict) else _TRADER_WINDOW_WEIGHTS
+    core_horizons_by_trader = protocol.get("core_horizons_by_trader") if isinstance(protocol.get("core_horizons_by_trader"), dict) else _TRADER_CORE_HORIZONS
+
+    rows: list[dict[str, Any]] = []
+    for trader_type in _FORMAL_TRADER_TYPES:
+        payload = by_trader.get(trader_type) if isinstance(by_trader.get(trader_type), dict) else {}
+        topk_map = payload.get("topk_quality_by_horizon") if isinstance(payload.get("topk_quality_by_horizon"), dict) else {}
+        rank_map = payload.get("rank_ic_by_horizon") if isinstance(payload.get("rank_ic_by_horizon"), dict) else {}
+        decile_map = payload.get("decile_spread_by_horizon") if isinstance(payload.get("decile_spread_by_horizon"), dict) else {}
+        weights_raw = window_weights_by_trader.get(trader_type) if isinstance(window_weights_by_trader, dict) else {}
+        weights = {
+            str(k): float(v)
+            for k, v in dict(weights_raw or _TRADER_WINDOW_WEIGHTS.get(trader_type, {})).items()
+            if _safe_float_or_none(v) is not None
+        }
+        top10_by_horizon: dict[str, float] = {}
+        rank_ic_by_horizon: dict[str, float] = {}
+        decile_spread_by_horizon: dict[str, float] = {}
+        sample_days_by_horizon: dict[str, int] = {}
+        for horizon in ("5d", "10d", "20d", "60d"):
+            topk_payload = topk_map.get(horizon) if isinstance(topk_map.get(horizon), dict) else {}
+            rank_payload = rank_map.get(horizon) if isinstance(rank_map.get(horizon), dict) else {}
+            decile_payload = decile_map.get(horizon) if isinstance(decile_map.get(horizon), dict) else {}
+            topk_avg = _safe_float_or_none(topk_payload.get("avg_return"))
+            if topk_avg is not None:
+                top10_by_horizon[horizon] = float(topk_avg)
+            rank_ic = _safe_float_or_none(rank_payload.get("rank_ic_mean"))
+            if rank_ic is not None:
+                rank_ic_by_horizon[horizon] = float(rank_ic)
+            decile_spread = _safe_float_or_none(decile_payload.get("spread"))
+            if decile_spread is not None:
+                decile_spread_by_horizon[horizon] = float(decile_spread)
+            try:
+                sample_days_by_horizon[horizon] = int(rank_payload.get("sample_days") or 0)
+            except Exception:
+                sample_days_by_horizon[horizon] = 0
+
+        weighted_top10 = _weighted_metric_from_map(top10_by_horizon, weights)
+        weighted_rank_ic = _weighted_metric_from_map(rank_ic_by_horizon, weights)
+        rows.append(
+            {
+                "trader_type": trader_type,
+                "window_weights": dict(weights),
+                "core_horizons": list((core_horizons_by_trader or {}).get(trader_type) or _TRADER_CORE_HORIZONS.get(trader_type, [])),
+                "weighted_top10_avg_return": weighted_top10,
+                "weighted_rank_ic_mean": weighted_rank_ic,
+                "top10_avg_return_by_horizon": dict(top10_by_horizon),
+                "rank_ic_by_horizon": dict(rank_ic_by_horizon),
+                "decile_spread_by_horizon": dict(decile_spread_by_horizon),
+                "sample_days_by_horizon": dict(sample_days_by_horizon),
+                "status": (
+                    "positive_or_flat"
+                    if weighted_top10 is not None and weighted_top10 >= 0.0
+                    else ("negative" if weighted_top10 is not None else "missing")
+                ),
+            }
+        )
+
+    scored_rows = [row for row in rows if row.get("weighted_top10_avg_return") is not None]
+    scored_rows.sort(key=lambda row: float(row.get("weighted_top10_avg_return") or 0.0), reverse=True)
+    best = dict(scored_rows[0]) if scored_rows else {}
+    worst = dict(scored_rows[-1]) if scored_rows else {}
+    negative_count = sum(1 for row in scored_rows if float(row.get("weighted_top10_avg_return") or 0.0) < 0.0)
+    status = (
+        "missing"
+        if not scored_rows
+        else "mixed"
+        if 0 < negative_count < len(scored_rows)
+        else "negative"
+        if negative_count == len(scored_rows)
+        else "positive_or_flat"
+    )
+    summary_line = (
+        f"selector_money_first_v2: best={best.get('trader_type')}({float(best.get('weighted_top10_avg_return') or 0.0):+.4f})；"
+        f"worst={worst.get('trader_type')}({float(worst.get('weighted_top10_avg_return') or 0.0):+.4f})；"
+        "按 trader 风格权重先看 5d/10d/20d/60d 真钱层，再看整体 profitability_gate。"
+        if scored_rows
+        else "selector_money_first_v2: 缺少可计算的 per-trader 多周期真钱层。"
+    )
+    return {
+        "policy_version": str(protocol.get("version") or "selector_money_first_v2"),
+        "status": status,
+        "summary_line": summary_line,
+        "source": "stock_selection_quality_last + stock_selector_quality_repair_last.acceptance_protocol",
+        "repair_acceptance_status": str(repair_summary.get("status") or ""),
+        "repair_acceptance_summary_line": str(repair_summary.get("summary_line") or ""),
+        "window_weights_by_trader": dict(window_weights_by_trader or {}),
+        "core_horizons_by_trader": dict(core_horizons_by_trader or {}),
+        "by_trader": rows,
+        "ranking_by_weighted_top10": [str(row.get("trader_type") or "") for row in scored_rows],
+        "best_trader": best,
+        "worst_trader": worst,
+    }
+
+
 def _build_quality_section(
     *,
     quality: dict[str, Any] | None,
@@ -261,6 +397,7 @@ def _build_quality_section(
     factor_matrix: dict[str, Any] | None,
     weekly_rollup: dict[str, Any] | None = None,
     regime_slice: dict[str, Any] | None = None,
+    selector_repair: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     by_trader = quality.get("by_trader") if isinstance(quality, dict) and isinstance(quality.get("by_trader"), dict) else {}
     rank_ic_by_trader: dict[str, dict[str, float | None]] = {}
@@ -271,6 +408,10 @@ def _build_quality_section(
             for horizon in ("5d", "10d", "20d", "60d")
         }
 
+    selector_money_first = _build_selector_money_first_summary(
+        by_trader=by_trader,
+        selector_repair=selector_repair,
+    )
     gate = promotion.get("profitability_gate") if isinstance(promotion, dict) and isinstance(promotion.get("profitability_gate"), dict) else {}
     current_prod = factor_matrix.get("current_production") if isinstance(factor_matrix, dict) and isinstance(factor_matrix.get("current_production"), dict) else {}
     weekly_summary = weekly_rollup.get("summary") if isinstance(weekly_rollup, dict) and isinstance(weekly_rollup.get("summary"), dict) else {}
@@ -304,6 +445,7 @@ def _build_quality_section(
         "profitability_gate_reason": str(gate.get("reason") or ""),
         "profitability_gate_core_horizons": sorted([str(k) for k in list(gate.get("by_horizon") or {})]) if isinstance(gate.get("by_horizon"), dict) else [],
         "rank_ic_by_trader": rank_ic_by_trader,
+        "selector_money_first_v2": selector_money_first,
         "current_selector_version": str(current_prod.get("version_id") or ""),
         "feature_scope_by_trader": dict(current_prod.get("feature_scope_by_trader") or {}),
         "pending_factor_review_count": len(list((factor_matrix or {}).get("pending_review_experiments") or [])),
@@ -596,19 +738,21 @@ def _build_stage2_split(
     behavior_watch = downstream_section.get("behavior_quality_watch") if isinstance(downstream_section.get("behavior_quality_watch"), dict) else {}
     blockers = list(behavior_watch.get("blockers") or []) if isinstance(behavior_watch, dict) else []
     homogeneity_line = str(homogeneity_section.get("research_gate_summary_line") or "")
+    money_first = quality_section.get("selector_money_first_v2") if isinstance(quality_section.get("selector_money_first_v2"), dict) else {}
 
     if gate_fail:
         return {
             "decision": "prefer_3B_supervised",
             "primary_evidence": [
+                f"selector_money_first_v2={money_first.get('status')}:{money_first.get('summary_line')}",
                 f"profitability_gate={quality_section.get('profitability_gate_status')}:{quality_section.get('profitability_gate_reason')}",
                 f"current_selector_version={quality_section.get('current_selector_version')}",
                 f"training_homogeneity={homogeneity_line}",
                 f"behavior_blockers={blockers}",
             ],
-            "rejected_option_reason": "posterior 当前仍是 insufficient_posterior_data；若先做 3A，更像在放大或解释弱股票池，而不是先改善真实题目质量。",
+            "rejected_option_reason": "posterior 当前仍是 insufficient_posterior_data；阶段 3B 必须先按 trader 风格权重看 5d/10d/20d/60d 真钱层，再决定修哪类题库；若先做 3A，更像在放大或解释弱输入。",
             "required_validation_class": "A/B 先行；3B 正式实现前至少补到 D/E 类",
-            "stop_condition": "若后续 stock_selection_quality、per-trader 质量切片与 profit_path 不能继续支持“上游更弱”结论，则退回 hold_for_more_evidence。",
+            "stop_condition": "若后续 selector_money_first_v2、stock_selection_quality、per-trader 质量切片与 profit_path 不能继续支持“上游更弱或题库需修”结论，则退回 hold_for_more_evidence。",
         }
     if posterior_ready and seat_block:
         return {
@@ -624,6 +768,7 @@ def _build_stage2_split(
     return {
         "decision": "hold_for_more_evidence",
         "primary_evidence": [
+            f"selector_money_first_v2={money_first.get('status')}",
             f"profitability_gate={quality_section.get('profitability_gate_status')}",
             f"posterior_ready={posterior_diag.get('ready_for_governed_enforce')}",
             f"behavior_blockers={blockers}",
@@ -738,6 +883,7 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
     factor_matrix = _try_read_json(input_root / "stock_selector_factor_matrix.json")
     weekly_rollup = _try_read_json(input_root / "stock_selection_quality_weekly_rollup_last.json")
     regime_slice = _try_read_json(input_root / "stock_selection_quality_regime_slice_last.json")
+    selector_repair = _try_read_json(input_root / "stock_selector_quality_repair_last.json")
     latest_plan, latest_plan_path = _latest_plan_with_signal_homogeneity(reports_root)
     signal_homogeneity_history = _collect_signal_homogeneity_history(reports_root)
 
@@ -747,6 +893,7 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
         factor_matrix=factor_matrix,
         weekly_rollup=weekly_rollup,
         regime_slice=regime_slice,
+        selector_repair=selector_repair,
     )
     homogeneity_section = _build_homogeneity_section(
         homogeneity=homogeneity,
@@ -780,10 +927,11 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
         {
             "id": "upstream_candidate_pool_still_weak",
             "status": "confirmed",
-            "summary": f"promotion_evidence 的 profitability_gate 当前为 `{quality_section.get('profitability_gate_status')}`，原因 `{quality_section.get('profitability_gate_reason')}`；说明最近窗口里候选池整体仍弱于等权基线。",
+            "summary": f"selector_money_first_v2 当前为 `{((quality_section.get('selector_money_first_v2') or {}).get('status') if isinstance(quality_section.get('selector_money_first_v2'), dict) else '')}`；promotion_evidence 的 profitability_gate 当前为 `{quality_section.get('profitability_gate_status')}`，原因 `{quality_section.get('profitability_gate_reason')}`。阶段 3B 必须先按 trader 风格权重看 5d/10d/20d/60d 真钱层，再判断整体股票池健康。",
             "sources": [
                 "runtime_data/promotion_evidence_last.json",
                 "runtime_data/stock_selection_quality_last.json",
+                "runtime_data/stock_selector_quality_repair_last.json",
             ],
         },
         {
@@ -848,11 +996,12 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
         {
             "id": "supervised_should_still_be_first_fix_lane",
             "status": "high_priority_hypothesis",
-            "summary": "当前更像“先把股票池和 trader 题目修好”，再做仓位可信度放大；否则容易变成更会解释弱题库。",
+            "summary": "当前更像“先把股票池和 trader 题目修好”，再做仓位可信度放大；修题库时必须使用 selector_money_first_v2 的 per-trader 多周期权重，不能只拿 20d/60d 粗判。",
             "sources": [
                 "runtime_data/promotion_evidence_last.json",
                 "runtime_data/stock_selector_factor_matrix.json",
                 "runtime_data/profit_path_diagnostics_last.json",
+                "runtime_data/stock_selector_quality_repair_last.json",
             ],
         },
         {
@@ -921,7 +1070,7 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
             "headline": "阶段 1 当前更适合先走监督学习增强/上游题库修复，再继续补只读归因，不宜先把 3A 当第一主修线。",
             "stage2_split_decision": str(stage2_split.get("decision") or ""),
             "claim_boundary": "本报告只做阶段 1 根因复核与阶段 2 分流输入，不宣称已经提升收益。",
-            "next_focus": "继续补只读根因归因、统一评估边界复核和下游执行边界说明；正式收益判断仍看 offline_eval / promotion_evidence。",
+            "next_focus": "继续补只读根因归因、统一评估边界复核和下游执行边界说明；3B 读板先看 selector_money_first_v2 的 5d/10d/20d/60d trader 风格加权真钱层，正式收益判断仍看 offline_eval / promotion_evidence。",
         },
         "quality_section": quality_section,
         "homogeneity_section": homogeneity_section,
@@ -965,6 +1114,7 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
             "position_sizing_mode_policy_last": (input_root / "position_sizing_mode_policy_last.json").as_posix() if mode_policy else None,
             "market_env_trader_weight_policy_last": (input_root / "market_env_trader_weight_policy_last.json").as_posix() if team_policy else None,
             "stock_selector_factor_matrix": (input_root / "stock_selector_factor_matrix.json").as_posix() if factor_matrix else None,
+            "stock_selector_quality_repair_last": (input_root / "stock_selector_quality_repair_last.json").as_posix() if selector_repair else None,
             "latest_signal_homogeneity_plan": latest_plan_path or None,
             "status_checklist_doc": "docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md",
             "fix_plan_doc": "fix-jiaqiang-1.md",

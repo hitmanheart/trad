@@ -10,6 +10,7 @@ import json
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pandas as pd
 
@@ -736,3 +737,254 @@ def test_window_end_plan_diagnostics_snapshot_includes_team_budget_and_exposure_
     assert reduce_summary.get("reduce_order_count") == 1
     assert reduce_summary.get("missing_reduce_order_count") == 0
     assert reduce_summary.get("owner_traders_preview") == ["trend"]
+
+
+def test_default_plan_preseeds_named_seat_snapshot_before_team_build(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+    import zinfra.persistence.unified_data_manager as udm
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRAD_DATA_DIR", str((tmp_path / "trad_data").as_posix()))
+    monkeypatch.setattr(
+        m,
+        "_try_get_market_env_evidence",
+        lambda **_kwargs: {"status": "success", "risk_level": "low", "confidence": 0.7},
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
+
+    seat_ledger_path = tmp_path / "runtime_data" / "accounting" / "seat_ledger_last.json"
+    seat_ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    seat_ledger_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "as_of_date": "2026-04-17",
+                "status": "ok",
+                "seats": {
+                    "legacy_unassigned": {
+                        "cash": 91741.71,
+                        "reserved_cash": 0.0,
+                        "deployable_cash": 91741.71,
+                        "positions": {},
+                    }
+                },
+                "summary": {
+                    "facts_only": True,
+                    "owned_symbols": [],
+                    "shared_symbols": [],
+                    "legacy_unassigned_symbols": [],
+                    "owner_assignment_method": "snapshot_position_rows_v1",
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    snapshot = {
+        "stock_selection_by_trader": {
+            "stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]},
+            "trend": {"selected_symbols": ["000002.SZ"], "scores": [1.0]},
+            "opportunistic": {"selected_symbols": ["000003.SZ"], "scores": [1.0]},
+            "explorer": {"selected_symbols": ["000004.SZ"], "scores": [1.0]},
+        }
+    }
+    snapshot_path = tmp_path / "snapshot.json"
+    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    captured: dict[str, Any] = {}
+
+    def _fake_build_team_signals(self, snapshot, *, as_of_date, market_env_trader_suggestions=None, plan_inputs=None, account_config=None):
+        _ = (self, snapshot, as_of_date, market_env_trader_suggestions, account_config)
+        default_payload = plan_inputs.get("default") if isinstance(plan_inputs, dict) and isinstance(plan_inputs.get("default"), dict) else {}
+        portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
+        captured["seat_state_snapshot"] = portfolio_context.get("seat_state_snapshot")
+        return {}, {"reason": "captured_no_team_signals"}
+
+    monkeypatch.setattr(m.TeamDecisionCoordinator, "build_team_signals", _fake_build_team_signals)
+
+    cfg = m.TradingPlanGenerationConfig(
+        max_orders_per_trader=3,
+        enable_offline_eval_weights=False,
+        candidate_ohlcv_lookback_days=30,
+    )
+    out_dir = tmp_path / "plans"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    m.generate_trading_plan_for_date(
+        as_of_date="2026-04-17",
+        trader_types=None,
+        account_config={
+            "source": "ssot(runtime_data/accounting)",
+            "total_value": 91741.71,
+            "available_cash": 91741.71,
+            "positions": {},
+            "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+            "seat_ownership_summary": {
+                "owned_symbols": [],
+                "shared_symbols": [],
+                "legacy_unassigned_symbols": [],
+                "owner_assignment_method": "snapshot_position_rows_v1",
+            },
+        },
+        output_dir=str(out_dir),
+        plan_inputs={
+            "default": {
+                "candidate_pool": {
+                    "stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}
+                }
+            }
+        },
+        config=cfg,
+        prefer_governed_output=False,
+    )
+
+    seat_state_snapshot = captured.get("seat_state_snapshot") if isinstance(captured.get("seat_state_snapshot"), dict) else {}
+    seats = seat_state_snapshot.get("seats") if isinstance(seat_state_snapshot.get("seats"), dict) else {}
+    assert float(((seats.get("stable") or {}).get("approved_buying_power")) or 0.0) > 0.0
+    assert float(((seats.get("trend") or {}).get("approved_buying_power")) or 0.0) > 0.0
+    assert float(((seats.get("opportunistic") or {}).get("approved_buying_power")) or 0.0) > 0.0
+    assert float(((seats.get("explorer") or {}).get("approved_buying_power")) or 0.0) > 0.0
+
+
+def test_default_order_builder_uses_live_team_budget_snapshot(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRAD_DATA_DIR", str((tmp_path / "trad_data").as_posix()))
+    monkeypatch.setattr(
+        "zservices.trading.team_account_exposure_service.get_local_unified_data_manager",
+        lambda force_new=False: _FakeLocalExposureUDM(),
+    )
+    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: _FakeUnifiedDataManager())
+    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+    _prepare_stock_basic_snapshot(tmp_path, as_of_yyyymmdd="20260417")
+
+    runtime_dir = tmp_path / "runtime_data"
+    accounting_dir = runtime_dir / "accounting"
+    accounting_dir.mkdir(parents=True, exist_ok=True)
+    seat_ledger_path = accounting_dir / "seat_ledger_last.json"
+    seat_ledger_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "as_of_date": "2026-04-17",
+                "status": "ok",
+                "seats": {
+                    "legacy_unassigned": {
+                        "cash": 91741.71,
+                        "reserved_cash": 0.0,
+                        "deployable_cash": 91741.71,
+                        "positions": {},
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    snapshot = {
+        "stock_selection_by_trader": {
+            "stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]},
+            "trend": {"selected_symbols": ["000002.SZ"], "scores": [1.0]},
+            "opportunistic": {"selected_symbols": ["000003.SZ"], "scores": [1.0]},
+            "explorer": {"selected_symbols": ["000004.SZ"], "scores": [1.0]},
+        }
+    }
+    snapshot_path = tmp_path / "snapshot.json"
+    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    captured: dict[str, Any] = {}
+
+    def _fake_build_team_signals(
+        self,
+        snapshot,
+        *,
+        as_of_date,
+        market_env_trader_suggestions=None,
+        plan_inputs=None,
+        account_config=None,
+    ):
+        _ = (self, snapshot, as_of_date, market_env_trader_suggestions, plan_inputs, account_config)
+        return (
+            {
+                "000001.SZ": {"target_position": 0.04, "owner_trader": "stable", "seat_id": "stable"},
+                "000002.SZ": {"target_position": 0.04, "owner_trader": "trend", "seat_id": "trend"},
+                "000004.SZ": {"target_position": 0.04, "owner_trader": "explorer", "seat_id": "explorer"},
+            },
+            {
+                "per_trader": {
+                    "stable": {},
+                    "trend": {},
+                    "opportunistic": {},
+                    "explorer": {},
+                }
+            },
+        )
+
+    def _fake_build_executable_orders_from_signals(
+        *,
+        as_of_date,
+        cfg,
+        portfolio,
+        shares_by_symbol,
+        signals,
+        seat_state_snapshot=None,
+        risk_hard_limits=None,
+        enable_rebalance=False,
+    ):
+        _ = (as_of_date, cfg, portfolio, shares_by_symbol, signals, risk_hard_limits, enable_rebalance)
+        captured["seat_state_snapshot"] = seat_state_snapshot
+        return [], {"status": "captured", "summary": {"status": "success", "reason_code": "no_orders"}}
+
+    monkeypatch.setattr(m.TeamDecisionCoordinator, "build_team_signals", _fake_build_team_signals)
+    monkeypatch.setattr(m, "_build_executable_orders_from_signals", _fake_build_executable_orders_from_signals)
+
+    cfg = m.TradingPlanGenerationConfig(
+        max_orders_per_trader=3,
+        enable_offline_eval_weights=False,
+        enable_local_market_data_preflight=False,
+        candidate_ohlcv_lookback_days=30,
+    )
+    out_dir = tmp_path / "plans"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    m.generate_trading_plan_for_date(
+        as_of_date="2026-04-17",
+        trader_types=None,
+        account_config={
+            "source": "ssot(runtime_data/accounting)",
+            "total_value": 91741.71,
+            "available_cash": 91741.71,
+            "positions": {},
+            "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+            "seat_ownership_summary": {
+                "owned_symbols": [],
+                "shared_symbols": [],
+                "legacy_unassigned_symbols": [],
+                "owner_assignment_method": "snapshot_position_rows_v1",
+            },
+        },
+        output_dir=str(out_dir),
+        plan_inputs={
+            "default": {
+                "candidate_pool": {
+                    "stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}
+                }
+            }
+        },
+        config=cfg,
+        prefer_governed_output=False,
+    )
+
+    seat_state_snapshot = captured.get("seat_state_snapshot") if isinstance(captured.get("seat_state_snapshot"), dict) else {}
+    seats = seat_state_snapshot.get("seats") if isinstance(seat_state_snapshot.get("seats"), dict) else {}
+    trend_row = (seats.get("trend") if isinstance(seats, dict) else {}) or {}
+    explorer_row = (seats.get("explorer") if isinstance(seats, dict) else {}) or {}
+    assert trend_row.get("status") == "active"
+    assert "no_owned_signals_today" not in list(trend_row.get("constraints_applied") or [])
+    assert float(trend_row.get("approved_buying_power") or 0.0) > 0.0
+    assert explorer_row.get("status") == "active"

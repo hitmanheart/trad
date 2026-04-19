@@ -1,0 +1,253 @@
+文件路径：docs/howto/trading_account_reset.md
+文件名：trading_account_reset.md
+文件职责：定义“纸面账户从头开始”的正式重置规范，指导后续新人或新 AI 在确认账本脏数据后，如何安全重置到总资产 100000、4 个 trader 当前持仓为 0，并清理受污染的计划/回放产物。
+
+# 交易重置规范流程
+
+- **结论小结**
+  - 本规范要做的事，是把纸面账户切到一个全新的起点：总资产 `100000`、当前持仓 `0`、4 个 trader 都从空仓开始重新生成正式计划。
+  - 为什么要这样做：如果历史账本已经被重复成交、来源混写或脏回放污染，继续沿用旧账户只会误判“策略是否真的能赚钱”。
+  - 做完怎么判断有没有用：`account_snapshot_last.json` 显示现金约 `100000`、`positions={}`，`seat_ledger_last.json` 无旧持仓，下一次 `default/team` 正式计划在空仓背景下重新生成。
+
+## 1. 适用场景
+
+- 只在以下场景触发本流程：
+  - 已确认 `paper_trading_last -> account_events -> account_snapshot` 证据链存在脏数据；
+  - 业务目标不是“保留旧纸面账户继续修补”，而是“从一个干净起点重新验证交易能力”；
+  - 已确认旧正式交易计划、旧 replay 计划与旧回放 summary 的解释价值，低于“重新建立一套干净新证据链”的价值。
+- 不适用场景：
+  - 只是修一个单日计划；
+  - 只是补一份回放；
+  - 只是想继续保留历史纸面资金曲线做长期比较。
+
+## 2. 核心原则
+
+- **原则 1：先归档，再删除**
+  - 不允许先直接硬删。
+  - 人话：先把旧脏资产打包留底，后面万一要回看“当时为什么脏”，还有证据。
+- **原则 2：重置主对象是 accounting，不是模型**
+  - 本流程不改 RL、LGBM、Trader 风格、Reward、MarketEnv。
+  - 人话：这是重置账户与证据链，不是重训模型。
+- **原则 3：真正从头开始时，旧 `account_events.jsonl` 必须进入标准清理范围**
+  - 不能只写一个新的 `account_epoch.json`。
+  - 人话：旧成交事件还留着，未来同票再次出现时，旧席位归属和旧 lot 可能又被带回来。
+- **原则 4：历史正式计划与 replay 产物若建立在脏账本规则上，也视为受污染证据**
+  - 当本次目标是“完全从头开始”时，标准建议是：归档后删除旧正式计划与旧 replay 产物。
+  - 人话：既然账户起点换了，旧计划和旧 replay 继续放在当前工作目录里，只会混淆“这是旧脏纪元，还是新干净纪元”。
+
+## 3. 当前代码事实（执行前必须知道）
+
+- `account_epoch` 是正式的账户新纪元标记：
+  - 契约：`docs/architecture/PROJECT_CONTRACTS.md`
+  - 代码读取：`zservices/trading/trading_plan_offline_evaluation_service.py`
+- `paper_trading_last` 会应用 `account_epoch.reset_at / initial_capital`：
+  - 代码：`zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_report_generators.py`
+- `account_snapshot_last` 是从 `paper_trading_last.json` 派生主体账户，再从 `account_events.jsonl` 补席位持仓事实：
+  - 代码：`zservices/accounting/account_snapshot_service.py`
+- `seat_ledger_last` 是从 `account_snapshot_last` 派生：
+  - 代码：`zservices/accounting/seat_ledger_service.py`
+- 正式计划导出时会自动尝试刷新 `paper_trading_last`：
+  - 代码：`zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py`
+- 当前没有专用的一键 reset 工具：
+  - 若通过 UI 触发，只允许提交 `trading_account_reset` 后台请求，由 scheduler 正式链执行；禁止 UI 进程直接删文件或播种账户。
+- 正式计划目录与 runtime 目录默认不进 Git：
+  - `.gitignore` 已忽略 `reports/`、`runtime_data/`
+
+## 4. 标准清理范围
+
+- **4.1 必须清理：当前账户状态层**
+  - `runtime_data/accounting/account_events.jsonl`
+  - `runtime_data/accounting/account_snapshot_last.json`
+  - `runtime_data/accounting/account_snapshot_history/`
+  - `runtime_data/accounting/seat_ledger_last.json`
+  - `runtime_data/accounting/seat_ledger_history/`
+  - `runtime_data/paper_trading_last.json`
+  - `runtime_data/paper_trading_history/`
+- 为什么必须清理：
+  - 这些文件共同定义“当前纸面钱包和持仓长什么样”。
+  - 不清理它们，就算写了新 `epoch`，也可能继续读到旧 lot、旧席位归属、旧纸面快照。
+
+- **4.2 建议清理：受污染的计划与 replay 证据**
+  - `reports/trader_plans/`
+  - `runtime_data/production_aligned_replay_last.json`
+  - `runtime_data/production_aligned_replay_history/`
+  - `runtime_data/production_aligned_replay_last__<channel>.json`
+  - `runtime_data/production_aligned_replay_history__<channel>/`
+  - `runtime_data/production_aligned_replay_generated_plans/`
+  - 其他实验型 replay 计划根（如以 `*_paired_replay_*`、`*_generated_plans*` 命名的目录）
+  - 说明：
+    - 若这些产物是在脏账本语义下生成，建议归档后删除。
+    - 人话：新纪元里不要继续把旧纪元的正式计划和 replay 结果摆在当前工作目录里，容易误读。
+
+- **4.3 建议一并失效/重刷：下游派生证据**
+  - 以下文件不一定都要手工删除，但必须视为“旧纪元证据”，后续应重新生成：
+  - `runtime_data/trading_plan_offline_eval_last.json`
+  - `runtime_data/trading_plan_offline_eval_history/`
+  - `runtime_data/promotion_evidence_last.json`
+  - `runtime_data/profit_path_diagnostics_last.json`
+  - `runtime_data/profit_path_diagnostics_scene_last/`
+  - `runtime_data/paper_trading_feedback_last.json`
+  - `runtime_data/review/` 下依赖旧账户/旧计划的读板产物
+- 人话：
+  - 这些不是主账本，但它们是从旧账本和旧计划推出来的，留在 latest 很容易让人误判。
+
+- **4.4 不要动：模型与正式版本登记**
+  - `runtime_data/trader_rl_incumbent_registry.json`
+  - `runtime_data/stock_selector_registry__global.json`
+  - `runtime_data/training_runs/`
+  - `models/`
+- 原因：
+  - 本流程是重置纸面账户，不是重训系统，不应把模型主线一起抹掉。
+
+## 5. 正式执行步骤
+
+- **步骤 1：停止相关长跑或周期写入**
+  - 确保没有正在运行的 `trader_plan_export`、`paper_trading`、`production_aligned_replay`、`offline_eval` 任务。
+  - 人话：先停笔，再换账本；否则一边删一边写，会把状态写乱。
+
+- **步骤 2：归档旧纪元**
+  - 建议在仓库外或专门归档目录保存一份：
+    - `runtime_data/accounting/`
+    - `runtime_data/paper_trading_last.json`
+    - `runtime_data/paper_trading_history/`
+    - `reports/trader_plans/`
+    - `runtime_data/production_aligned_replay_last.json`
+    - `runtime_data/production_aligned_replay_history/`
+    - `runtime_data/production_aligned_replay_last__<channel>.json`
+    - `runtime_data/production_aligned_replay_history__<channel>/`
+    - `runtime_data/production_aligned_replay_generated_plans/`
+    - 其他实验型 replay 计划根（如自定义 `generated_plan_root_base`）
+  - 归档命名建议包含：
+    - 操作日期
+    - 原因（如 `dirty_accounting_reset`）
+    - 操作者或 trace
+  - 人话：让后续人一看就知道“这批旧证据为什么被下线”。
+
+- **步骤 3：写入新的 `account_epoch.json`**
+  - 最小推荐内容：
+    - `schema_version: 1`
+    - `epoch_id: trading_reset_<YYYYMMDD_HHMMSS>`
+    - `reset_at: <新起点日期>`
+    - `initial_capital: 100000.0`
+  - 业务语义：
+    - 从 `reset_at` 起，旧回放历史和旧出入金事件不再参与新纪元账户计算。
+
+- **步骤 4：清空当前账户状态层**
+  - 删除或清空：
+    - `runtime_data/accounting/account_events.jsonl`
+    - `runtime_data/accounting/account_snapshot_last.json`
+    - `runtime_data/accounting/account_snapshot_history/`
+    - `runtime_data/accounting/seat_ledger_last.json`
+    - `runtime_data/accounting/seat_ledger_history/`
+    - `runtime_data/paper_trading_last.json`
+    - `runtime_data/paper_trading_history/`
+  - 这一步是**标准动作**，不是可选项。
+
+- **步骤 5：清理旧正式计划与 replay 产物**
+  - 当本次目标是“真正从头开始”时，建议删除：
+    - `reports/trader_plans/`
+    - `runtime_data/production_aligned_replay_last.json`
+    - `runtime_data/production_aligned_replay_history/`
+    - `runtime_data/production_aligned_replay_last__<channel>.json`
+    - `runtime_data/production_aligned_replay_history__<channel>/`
+    - `runtime_data/production_aligned_replay_generated_plans/`
+    - 其他实验型 replay 计划根（如自定义 `generated_plan_root_base`）
+  - 原因：
+    - 它们是旧纪元计划和旧纪元 replay 结果，留在当前目录会和新纪元混淆。
+
+- **步骤 6：失效旧派生证据**
+  - 建议删除或挪走 latest：
+    - `runtime_data/trading_plan_offline_eval_last.json`
+    - `runtime_data/promotion_evidence_last.json`
+    - `runtime_data/profit_path_diagnostics_last.json`
+    - `runtime_data/paper_trading_feedback_last.json`
+  - history 可按空间和审计需要决定是否归档后删除。
+
+- **步骤 7：播种新纪元首日账户**
+  - 推荐先写一份“空仓 + 100000 现金”的种子 `paper_trading_last.json`
+  - 再派生：
+    - `account_snapshot_last.json`
+    - `seat_ledger_last.json`
+  - 目的：
+    - 让新纪元第一天就有一个可消费的 `account_config`
+  - 人话：
+    - 先把新钱包和空仓事实立住，再开始生第一天正式计划。
+
+- **步骤 8：手动导出首批正式计划（显式带 `account_config`）**
+  - 当 `reports/trader_plans/` 已被清空时，第一次正式 `trader_plan_export` 不应完全依赖默认主链自动推导账户。
+  - 原因：
+    - 默认导出链会尝试先基于 `reports/trader_plans` 刷 `paper_trading_last`；如果计划根目录还是空的，可能先卡在 `account_config_missing`
+  - 正确做法：
+    - 第一次手动导出时，显式传入“新纪元空仓账户”的 `account_config`
+    - 导出成功后，新的 `reports/trader_plans/<as_of_date>/trading_plan_*.json` 才重新成为正式基线
+
+- **步骤 9：重新启动正式链**
+  - 首批正式计划写出后，再恢复周期性主链
+  - scheduler 启动补洞应只补 `account_epoch.reset_at` 当日及之后的缺口；早于 reset_at 的旧纪元缺口应跳过，不应再尝试生成旧正式计划。
+  - 再确认自动刷新：
+    - `paper_trading_last.json`
+    - `account_snapshot_last.json`
+    - `seat_ledger_last.json`
+  - 再补：
+    - `offline_eval`
+    - `promotion_evidence`
+    - `profit_path_diagnostics`
+
+## 6. 推荐验收口径
+
+- **账户验收**
+  - `runtime_data/accounting/account_snapshot_last.json`
+    - `cash ≈ 100000`
+    - `positions = {}`
+    - `current_portfolio_value ≈ 100000`
+- **席位验收**
+  - `runtime_data/accounting/seat_ledger_last.json`
+    - 4 个 trader 无旧持仓残留
+    - 不应继续看到旧 symbol ownership
+- **计划验收**
+  - 新生成的 `reports/trader_plans/<新日期>/trading_plan_default.json`
+    - 应基于空仓新账户生成
+- **证据链验收**
+  - 新的 `paper_trading_last.json`、`offline_eval`、`promotion_evidence` 都应来自新纪元，不得继续引用旧 replay/旧正式计划目录
+
+## 7. 风险提醒
+
+- **风险 1：只写新 epoch，不清旧 `account_events`**
+  - 后果：
+    - 旧席位 lot 和旧成交归属可能继续影响新 snapshot
+  - 正确做法：
+    - 旧 `account_events.jsonl` 必须归档后清空
+
+- **风险 2：保留旧正式计划与旧 replay 目录**
+  - 后果：
+    - 新人或新 AI 很容易把旧纪元计划误读成新纪元的正式事实
+  - 正确做法：
+    - 若目标是“完全从头开始”，建议一起归档后删除
+
+- **风险 3：把模型也一起重置**
+  - 后果：
+    - 把“重置纸面账户”误做成“全系统回滚”，成本高且无必要
+  - 正确做法：
+    - 模型 registry / manifest / training_runs 不在本流程范围内
+
+- **风险 4：scheduler 启动补洞误补旧纪元日期**
+  - 后果：
+    - 重置后 scheduler 可能尝试补 `reset_at` 之前的旧正式计划，虽然会因新账户快照缺失而失败，但日志会误导新人以为新纪元账户异常。
+  - 正确做法：
+    - 启动补洞只允许处理 `account_epoch.reset_at` 当日及之后的缺口；旧纪元缺口只记录跳过，不再重建。
+
+## 8. 后续纪律
+
+- 以后只要确认“纸面账户脏到不值得继续修补”，就按本规范执行，不要临时发明第二套 reset 流程。
+- UI 触发重置必须同时满足：
+  - 用户输入固定确认词 `确认重置`；
+  - 用户输入的口令与环境变量 `TRADING_ACCOUNT_RESET_PASSWORD` 一致；
+  - UI 只提交 request，不直接删除、归档、播种或导出计划；request 内只能写入 `auth_proof`，禁止写真实口令；
+  - scheduler 消费 inbox 时必须复核 `auth_proof`，避免手工写 request 绕过 UI；
+  - scheduler receipt / task metadata 返回成功后，UI 才能展示“重置完成”。
+- 若 `TRADING_ACCOUNT_RESET_PASSWORD` 未配置，UI 应禁用提交按钮，并提示维护者在 `.env` 或容器环境变量里设置；不得在 UI 里临时设置或保存真实口令。
+- 若未来要把本流程工具化，必须满足：
+  - 先归档后删除；
+  - 明确 trace/操作原因；
+  - 不触碰模型主线；
+  - Docker 内可正式执行与验证。

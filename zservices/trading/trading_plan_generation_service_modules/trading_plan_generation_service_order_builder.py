@@ -72,9 +72,34 @@ def _build_seat_budget_state(
             "approved_buying_power": approved,
             "deployable_cash": deployable,
             "reserved_cash": reserved,
+            "constraints_applied": list(row.get("constraints_applied") or []),
         }
 
     return budgets, sources, owner_alias, diag
+
+
+def _try_signal_budget_fallback(
+    *,
+    signal_meta: dict[str, Any] | None,
+    seat_diag_row: dict[str, Any] | None,
+) -> tuple[float | None, str | None]:
+    meta = signal_meta if isinstance(signal_meta, dict) else {}
+    seat_row = seat_diag_row if isinstance(seat_diag_row, dict) else {}
+    status = str(seat_row.get("status") or "").strip().lower()
+    constraints = [str(x) for x in (seat_row.get("constraints_applied") or []) if str(x)]
+    if status != "limited":
+        return None, None
+    if "no_owned_signals_today" not in constraints:
+        return None, None
+    if meta.get("seat_budget_ok") is False:
+        return None, None
+
+    approved = _safe_float(meta.get("approved_buying_power"))
+    deployable = _safe_float(meta.get("deployable_cash"))
+    candidates = [value for value in (approved, deployable) if value is not None and value >= 0.0]
+    if not candidates:
+        return None, None
+    return float(min(candidates)), "signal_meta_budget_fallback"
 
 
 def _resolve_signal_seat_id(
@@ -674,6 +699,8 @@ def _build_executable_orders_from_signals(
     diag.setdefault("seat_budget_buy_qty_adjusted_count", 0)
     diag.setdefault("seat_budget_buy_qty_blocked_count", 0)
     diag.setdefault("seat_budget_buy_qty_adjusted_preview", [])
+    diag.setdefault("seat_budget_signal_fallback_count", 0)
+    diag.setdefault("seat_budget_signal_fallback_preview", [])
     seat_budget_remaining, seat_budget_sources, seat_owner_alias, seat_budget_diag = _build_seat_budget_state(
         seat_state_snapshot
     )
@@ -742,6 +769,42 @@ def _build_executable_orders_from_signals(
                 seat_budget_cash_cap: float | None = None
                 if signal_seat_id and signal_seat_id in seat_budget_remaining:
                     seat_budget_cash_cap = float(max(0.0, float(seat_budget_remaining.get(signal_seat_id) or 0.0)))
+                    if seat_budget_cash_cap <= 0.0:
+                        fallback_cap, fallback_source = _try_signal_budget_fallback(
+                            signal_meta=signal_meta,
+                            seat_diag_row=seat_budget_diag.get(signal_seat_id)
+                            if isinstance(seat_budget_diag, dict)
+                            else None,
+                        )
+                        if fallback_cap is not None and fallback_cap > 0.0:
+                            seat_budget_cash_cap = float(fallback_cap)
+                            seat_budget_remaining[signal_seat_id] = float(fallback_cap)
+                            seat_budget_sources[signal_seat_id] = str(
+                                fallback_source or "signal_meta_budget_fallback"
+                            )
+                            diag["seat_budget_signal_fallback_count"] = int(
+                                diag.get("seat_budget_signal_fallback_count") or 0
+                            ) + 1
+                            prev = diag.get("seat_budget_signal_fallback_preview")
+                            if isinstance(prev, list) and len(prev) < 10:
+                                prev.append(
+                                    {
+                                        "symbol": str(sym),
+                                        "seat_id": str(signal_seat_id),
+                                        "fallback_budget": float(fallback_cap),
+                                        "fallback_source": str(
+                                            fallback_source or "signal_meta_budget_fallback"
+                                        ),
+                                        "seat_status_before": str(
+                                            (
+                                                (seat_budget_diag.get(signal_seat_id) or {}).get("status")
+                                                if isinstance(seat_budget_diag, dict)
+                                                else ""
+                                            )
+                                            or ""
+                                        ),
+                                    }
+                                )
                     max_cash = float(min(max_cash, seat_budget_cash_cap))
                 seat_budget_binding = bool(
                     seat_budget_cash_cap is not None and seat_budget_cash_cap + 1e-9 < float(cash_now) * 0.99

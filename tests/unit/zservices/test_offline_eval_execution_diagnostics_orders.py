@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
 from zservices.trading.trading_plan_offline_evaluation_service import (
     _append_paper_trade_fills_to_account_ledger,
@@ -108,6 +110,9 @@ def test_append_paper_trade_fills_to_account_ledger_preserves_owner_seat_and_is_
         trader_type="default",
         epoch={"epoch_id": "epoch_a"},
         ledger_paths=ledger_paths,
+        source_scope="official_default_plan",
+        source_plan_root="reports/trader_plans",
+        source_plan_identity="official_default_plan|reports/trader_plans|default|2026-01-02",
     )
     second = _append_paper_trade_fills_to_account_ledger(
         trade_history=trade_history,
@@ -115,6 +120,9 @@ def test_append_paper_trade_fills_to_account_ledger_preserves_owner_seat_and_is_
         trader_type="default",
         epoch={"epoch_id": "epoch_a"},
         ledger_paths=ledger_paths,
+        source_scope="official_default_plan",
+        source_plan_root="reports/trader_plans",
+        source_plan_identity="official_default_plan|reports/trader_plans|default|2026-01-02",
     )
 
     ledger = AccountLedger(paths=ledger_paths)
@@ -133,3 +141,49 @@ def test_append_paper_trade_fills_to_account_ledger_preserves_owner_seat_and_is_
     assert payload["policy_scope"] == "seat"
     assert payload["source"] == "paper_trading_replay"
     assert payload["source_epoch_id"] == "epoch_a"
+    assert payload["source_scope"] == "official_default_plan"
+    assert payload["source_plan_root"] == "reports/trader_plans"
+    assert payload["source_plan_identity"] == "official_default_plan|reports/trader_plans|default|2026-01-02"
+
+
+def test_append_paper_trade_fills_to_account_ledger_separates_source_identities(tmp_path: Path) -> None:
+    base_dir = tmp_path / "runtime_data" / "accounting"
+    ledger_paths = AccountLedgerPaths(base_dir=base_dir)
+    trade_history = [
+        {
+            "asset_id": "000001.SZ",
+            "executed_quantity": 100.0,
+            "executed_price": 10.0,
+            "execution_time": "2026-01-02T09:30:00",
+            "fees": 0.12,
+            "action": "buy",
+        }
+    ]
+
+    official = _append_paper_trade_fills_to_account_ledger(
+        trade_history=trade_history,
+        owner_snapshots_by_date={},
+        trader_type="default",
+        epoch={"epoch_id": "epoch_a"},
+        ledger_paths=ledger_paths,
+        source_scope="official_default_plan",
+        source_plan_root="reports/trader_plans",
+        source_plan_identity="official_default_plan|reports/trader_plans|default|2026-01-02",
+    )
+    replay = _append_paper_trade_fills_to_account_ledger(
+        trade_history=trade_history,
+        owner_snapshots_by_date={},
+        trader_type="default",
+        epoch={"epoch_id": "epoch_a"},
+        ledger_paths=ledger_paths,
+        source_scope="production_aligned_replay",
+        source_plan_root="runtime_data/production_aligned_replay/effective_plan_root",
+        source_plan_identity="production_aligned_replay|runtime_data/production_aligned_replay/effective_plan_root|default|2026-01-02",
+    )
+
+    ledger = AccountLedger(paths=ledger_paths)
+    events = ledger.load_events()
+
+    assert official["appended"] == 1
+    assert replay["appended"] == 1
+    assert len(events) == 2

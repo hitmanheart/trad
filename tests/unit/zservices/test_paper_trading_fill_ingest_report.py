@@ -137,6 +137,9 @@ def test_generate_paper_trading_last_report_writes_fill_into_account_ledger(tmp_
     assert ingest.get("status") == "ok"
     assert ingest.get("appended") == 1
     assert ingest.get("skipped_existing") == 0
+    source = (out.get("accounting") or {}).get("paper_fill_source") if isinstance(out.get("accounting"), dict) else {}
+    assert source.get("source_scope") == "official_default_plan"
+    assert source.get("allow_account_ledger_write") is True
 
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
     events = ledger.load_events()
@@ -146,3 +149,61 @@ def test_generate_paper_trading_last_report_writes_fill_into_account_ledger(tmp_
     assert payload["owner_trader"] == "stable"
     assert payload["seat_id"] == "stable"
     assert payload["source"] == "paper_trading_replay"
+    assert payload["source_scope"] == "official_default_plan"
+    assert payload["source_plan_identity"].endswith("|default|2025-01-03")
+    assert payload["source_trace_id"] == out["run_id"]
+
+
+def test_generate_paper_trading_last_report_skips_non_official_plan_ingest(tmp_path: Path, monkeypatch) -> None:
+    import zservices.trading.trading_plan_offline_evaluation_service as svc
+    from config import unified_config_v2 as cfg_mod
+    from zinfra.utils import offline_mode as offline_mode_mod
+
+    monkeypatch.chdir(tmp_path)
+
+    plan_root = tmp_path / "runtime_data" / "compare" / "plans_apply"
+    (plan_root / "2025-01-02").mkdir(parents=True, exist_ok=True)
+    (plan_root / "2025-01-03").mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
+    monkeypatch.setattr(
+        svc,
+        "_resolve_cost_model_for_report",
+        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+    )
+    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
+    monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
+    monkeypatch.setattr(svc, "_plan_path_for", lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_default.json")
+    monkeypatch.setattr(
+        svc,
+        "_try_read_json_dict",
+        lambda _p: {"signals": [{"symbol": "AAA", "target_position": 0.1, "owner_trader": "stable", "seat_id": "stable"}]},
+    )
+    monkeypatch.setattr(svc, "_filter_universe_for_calendar_alignment", lambda **_kw: (["AAA"], []))
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", lambda *args, **kwargs: _DummyResult())
+    monkeypatch.setattr(svc, "compute_basic_metrics", lambda _res: {"success": True})
+    monkeypatch.setattr(svc, "_compute_periodic_return_summaries_from_portfolio_history", lambda _ph: {"facts_only": True})
+    monkeypatch.setattr(svc, "_extract_execution_diagnostics", lambda **_kw: {"facts_only": True, "hints": []})
+    monkeypatch.setattr(svc, "_build_plan_fs_diagnostics", lambda **_kw: {"facts_only": True, "counts": {}})
+    monkeypatch.setattr(svc, "_build_trader_plan_export_history_diagnostics", lambda **_kw: {"facts_only": True})
+    monkeypatch.setattr(offline_mode_mod, "enforce_offline_env", _noop_offline_env)
+
+    out = generate_paper_trading_last_report(
+        plan_root=str(plan_root),
+        trader_type="default",
+        window_end="2025-01-03",
+        horizon=2,
+        retention_days=3,
+        write=True,
+    )
+
+    source = (out.get("accounting") or {}).get("paper_fill_source") if isinstance(out.get("accounting"), dict) else {}
+    ingest = (out.get("accounting") or {}).get("paper_fill_ingest") if isinstance(out.get("accounting"), dict) else {}
+    assert source.get("source_scope") == "evidence_only_plan"
+    assert source.get("allow_account_ledger_write") is False
+    assert ingest.get("status") == "skipped"
+    assert ingest.get("reason") == "non_official_plan_root_evidence_only"
+
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
+    assert ledger.load_events() == []

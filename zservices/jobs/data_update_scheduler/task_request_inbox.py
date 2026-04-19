@@ -13,7 +13,9 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import os
 import time
 import uuid
 from dataclasses import dataclass
@@ -63,9 +65,49 @@ _ALLOWED_REQUEST_TYPES: set[str] = {
     "phase0_offline_compare",
     "trading_policy_tuning_batch",
     "weekly_governance_review",
+    "trading_account_reset",
 }
 
 _DATA_DOWNLOAD_MODES: set[str] = {"daily", "initial_download", "weekly_redownload"}
+_RESET_CONFIRM_TEXT = "确认重置"
+_RESET_PASSWORD_ENV = "TRADING_ACCOUNT_RESET_PASSWORD"
+
+
+def _read_env_file_value(key: str, *, env_path: Path = Path(".env")) -> str:
+    try:
+        if not env_path.exists():
+            return ""
+        prefix = f"{key}="
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            raw = line.strip()
+            if not raw or raw.startswith("#") or not raw.startswith(prefix):
+                continue
+            return raw[len(prefix) :].strip().strip('"').strip("'")
+    except Exception:
+        return ""
+    return ""
+
+
+def _read_trading_account_reset_password() -> str:
+    return str(os.environ.get(_RESET_PASSWORD_ENV) or "").strip() or _read_env_file_value(_RESET_PASSWORD_ENV)
+
+
+def _build_trading_account_reset_auth_proof(
+    *,
+    request_id: str,
+    reset_at: str,
+    initial_capital: float,
+    confirm_text: str,
+    secret: str,
+) -> str:
+    payload = {
+        "confirm_text": str(confirm_text),
+        "initial_capital": float(initial_capital),
+        "request_id": str(request_id),
+        "reset_at": str(reset_at),
+    }
+    raw = _json_dumps_stable(payload).encode("utf-8")
+    return hmac.new(str(secret).encode("utf-8"), raw, hashlib.sha256).hexdigest()
 
 
 def submit_task_request(
@@ -934,6 +976,52 @@ def process_task_request_inbox(
                         DataUpdateTaskType.WEEKLY_GOVERNANCE_REVIEW,
                         priority=TaskPriority.LOW,
                         metadata=md5,
+                    )
+                )
+
+            elif rtype == "trading_account_reset":
+                reset_at = str(payload.get("reset_at") or "").strip()
+                confirm_text = str(payload.get("confirm_text") or "").strip()
+                if confirm_text != _RESET_CONFIRM_TEXT:
+                    raise RuntimeError("trading_account_reset_requires_confirm_text")
+                if not reset_at:
+                    raise RuntimeError("trading_account_reset_requires_reset_at")
+                initial_capital = float(payload.get("initial_capital", 100000.0) or 100000.0)
+                if initial_capital <= 0:
+                    raise RuntimeError("trading_account_reset_initial_capital_must_be_positive")
+                reset_secret = _read_trading_account_reset_password()
+                if not reset_secret:
+                    raise RuntimeError("trading_account_reset_password_not_configured")
+                auth_proof = str(payload.get("auth_proof") or "").strip()
+                expected_proof = _build_trading_account_reset_auth_proof(
+                    request_id=rid,
+                    reset_at=reset_at,
+                    initial_capital=initial_capital,
+                    confirm_text=confirm_text,
+                    secret=reset_secret,
+                )
+                if not auth_proof or not hmac.compare_digest(auth_proof, expected_proof):
+                    raise RuntimeError("trading_account_reset_auth_failed")
+                md6: dict[str, Any] = {
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                    "reset_at": reset_at,
+                    "initial_capital": initial_capital,
+                    "reason": str(payload.get("reason") or "").strip(),
+                    "confirm_text_verified": True,
+                }
+                resolved.update(
+                    {
+                        "reset_at": reset_at,
+                        "initial_capital": initial_capital,
+                        "confirm_text_verified": True,
+                    }
+                )
+                created_task_ids.append(
+                    scheduler.create_task(
+                        DataUpdateTaskType.TRADING_ACCOUNT_RESET,
+                        priority=TaskPriority.EMERGENCY,
+                        metadata=md6,
                     )
                 )
 

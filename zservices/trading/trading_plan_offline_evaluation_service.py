@@ -1591,6 +1591,52 @@ def _build_signal_owner_snapshots(
     return out
 
 
+def _normalize_identity_path(value: Path | str) -> str:
+    try:
+        return str(Path(value).resolve(strict=False)).replace("\\", "/")
+    except Exception:
+        return str(Path(value)).replace("\\", "/")
+
+
+def _build_paper_fill_source_context(
+    *,
+    plan_root: Path | str,
+    trader_type: str,
+    window_end: str | None = None,
+) -> dict[str, Any]:
+    trader = str(trader_type or "").strip().lower() or "default"
+    normalized_plan_root = _normalize_identity_path(plan_root)
+    official_plan_root = _normalize_identity_path(Path("reports") / "trader_plans")
+    is_official_default = trader == "default" and normalized_plan_root == official_plan_root
+    source_scope = "official_default_plan" if is_official_default else "evidence_only_plan"
+    plan_identity = "|".join(
+        [
+            source_scope,
+            normalized_plan_root,
+            trader,
+            str(window_end or "latest"),
+        ]
+    )
+    out: dict[str, Any] = {
+        "facts_only": True,
+        "source_scope": source_scope,
+        "source_plan_root": normalized_plan_root,
+        "source_plan_identity": plan_identity,
+        "trader_type": trader,
+        "window_end": str(window_end or ""),
+        "official_plan_root": official_plan_root,
+        "allow_account_ledger_write": bool(is_official_default),
+    }
+    if not is_official_default:
+        if trader != "default":
+            out["block_reason"] = "non_default_trader_evidence_only"
+        elif normalized_plan_root != official_plan_root:
+            out["block_reason"] = "non_official_plan_root_evidence_only"
+        else:
+            out["block_reason"] = "paper_fill_ingest_blocked"
+    return out
+
+
 def _append_paper_trade_fills_to_account_ledger(
     *,
     trade_history: list[dict[str, Any]],
@@ -1598,6 +1644,10 @@ def _append_paper_trade_fills_to_account_ledger(
     trader_type: str,
     epoch: dict[str, Any] | None = None,
     ledger_paths: Any | None = None,
+    source_scope: str = "legacy_paper_trading",
+    source_plan_root: str | None = None,
+    source_plan_identity: str | None = None,
+    source_trace_id: str | None = None,
 ) -> dict[str, Any]:
     try:
         from zservices.accounting.account_ledger import AccountLedger
@@ -1611,6 +1661,12 @@ def _append_paper_trade_fills_to_account_ledger(
         existing_ids = set()
 
     epoch_id = str((epoch or {}).get("epoch_id") or "legacy")
+    normalized_source_scope = str(source_scope or "legacy_paper_trading").strip() or "legacy_paper_trading"
+    normalized_source_plan_root = str(source_plan_root or "").strip()
+    normalized_source_plan_identity = str(source_plan_identity or "").strip() or "|".join(
+        [normalized_source_scope, normalized_source_plan_root, str(trader_type or ""), "legacy"]
+    )
+    normalized_source_trace_id = str(source_trace_id or "").strip()
     appended = 0
     skipped_existing = 0
     invalid_rows = 0
@@ -1641,6 +1697,8 @@ def _append_paper_trade_fills_to_account_ledger(
         override_reason = str((owner_meta or {}).get("override_reason") or "").strip()
 
         signature = "|".join([
+            normalized_source_scope,
+            normalized_source_plan_identity,
             epoch_id,
             str(trader_type),
             str(trade_day),
@@ -1671,6 +1729,9 @@ def _append_paper_trade_fills_to_account_ledger(
             "source": "paper_trading_replay",
             "source_trader_type": str(trader_type),
             "source_epoch_id": epoch_id,
+            "source_scope": normalized_source_scope,
+            "source_plan_root": normalized_source_plan_root,
+            "source_plan_identity": normalized_source_plan_identity,
         }
         try:
             payload["fees_total"] = float(fees_total or 0.0)
@@ -1678,6 +1739,8 @@ def _append_paper_trade_fills_to_account_ledger(
             payload["fees_total"] = 0.0
         if override_reason:
             payload["override_reason"] = override_reason
+        if normalized_source_trace_id:
+            payload["source_trace_id"] = normalized_source_trace_id
 
         ledger.append_event(
             {
@@ -1694,6 +1757,8 @@ def _append_paper_trade_fills_to_account_ledger(
         "status": "ok",
         "epoch_id": epoch_id,
         "trader_type": str(trader_type),
+        "source_scope": normalized_source_scope,
+        "source_plan_identity": normalized_source_plan_identity,
         "appended": int(appended),
         "skipped_existing": int(skipped_existing),
         "invalid_rows": int(invalid_rows),

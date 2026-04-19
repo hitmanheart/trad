@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import json
 import hashlib
+import hmac
 import logging
+import os
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -33,6 +35,60 @@ from zui.base import ZBasePage
 logger = logging.getLogger(__name__)
 
 _EXPECTED_TRADER_TYPES: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
+_RESET_CONFIRM_TEXT = "确认重置"
+_RESET_PASSWORD_ENV = "TRADING_ACCOUNT_RESET_PASSWORD"
+
+
+def _read_env_file_value(key: str, *, env_path: Path = Path(".env")) -> str:
+    try:
+        if not env_path.exists():
+            return ""
+        prefix = f"{key}="
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            raw = line.strip()
+            if not raw or raw.startswith("#") or not raw.startswith(prefix):
+                continue
+            return raw[len(prefix) :].strip().strip('"').strip("'")
+    except Exception:
+        return ""
+    return ""
+
+
+def _read_trading_account_reset_password() -> str:
+    return str(os.environ.get(_RESET_PASSWORD_ENV) or "").strip() or _read_env_file_value(_RESET_PASSWORD_ENV)
+
+
+def _build_trading_account_reset_auth_proof(
+    *,
+    request_id: str,
+    reset_at: str,
+    initial_capital: float,
+    confirm_text: str,
+    secret: str,
+) -> str:
+    payload = {
+        "confirm_text": str(confirm_text),
+        "initial_capital": float(initial_capital),
+        "request_id": str(request_id),
+        "reset_at": str(reset_at),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hmac.new(str(secret).encode("utf-8"), raw, hashlib.sha256).hexdigest()
+
+
+def _load_data_update_task_history(task_id: str) -> dict[str, Any] | None:
+    tid = str(task_id or "").strip()
+    if not tid:
+        return None
+    try:
+        from zservices.jobs.data_update_scheduler.defaults import resolve_history_dir
+
+        history_dir = Path(str(resolve_history_dir())).expanduser()
+        if not history_dir.is_absolute():
+            history_dir = (Path("/app") / history_dir).resolve()
+    except Exception:
+        history_dir = Path("/app/data_cache/data_update_history")
+    return _try_read_json_dict(history_dir / f"{tid}.json")
 
 
 def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
@@ -638,6 +694,7 @@ class TradingPlanPage(ZBasePage):
             epoch_path = Path("runtime_data") / "accounting" / "account_epoch.json"
             epoch = _try_read_json_dict(epoch_path) or {}
             epoch_initial = float(epoch.get("initial_capital") or 100000.0)
+            reset_password_secret = _read_trading_account_reset_password()
 
             col_a, col_b, col_c = st.columns([2, 2, 1])
             with col_a:
@@ -655,35 +712,147 @@ class TradingPlanPage(ZBasePage):
                     help="建议选择当前计划日；重置会让模拟盘从该日开始重新累计。",
                 )
             with col_c:
-                do_reset = st.button("🧹 初始化/重置", use_container_width=True)
+                st.caption("高危操作")
+
+            st.warning(
+                "完整重置会归档并清理当前纸面账户、旧正式计划与旧 replay 证据，"
+                "然后由 scheduler 重新播种空仓账户并导出首批正式计划。"
+            )
+            confirm_text = st.text_input(
+                "输入固定确认词",
+                value="",
+                placeholder=_RESET_CONFIRM_TEXT,
+                help=f"必须精确输入：{_RESET_CONFIRM_TEXT}",
+                key="trading_account_reset_confirm_text",
+            )
+            reset_password_input = st.text_input(
+                "输入重置口令",
+                value="",
+                type="password",
+                help=f"口令来自环境变量或 .env：{_RESET_PASSWORD_ENV}",
+                key="trading_account_reset_password_input",
+            )
+            if not reset_password_secret:
+                st.error(
+                    f"未配置 `{_RESET_PASSWORD_ENV}`，已禁用完整重置。"
+                    "请在项目 `.env` 中添加该变量；本地开发环境会从 `.env` 读取。"
+                )
+            confirm_ok = str(confirm_text or "").strip() == _RESET_CONFIRM_TEXT
+            password_ok = bool(reset_password_secret) and hmac.compare_digest(
+                str(reset_password_input or "").strip(),
+                str(reset_password_secret),
+            )
+            do_reset = st.button(
+                "🧹 提交完整重置请求",
+                use_container_width=True,
+                disabled=not (confirm_ok and password_ok),
+                help="必须先输入固定确认词和正确口令；实际执行由 scheduler 后台完成。",
+            )
 
             if do_reset:
                 try:
-                    tz_name = "Asia/Shanghai"
-                    try:
-                        from config.unified_config_v2 import get_system_config
+                    from zservices.jobs.data_update_scheduler.task_request_inbox import (
+                        submit_task_request,
+                    )
 
-                        tz_name = str(get_system_config().timezone or tz_name)
-                    except Exception:
-                        tz_name = "Asia/Shanghai"
-
+                    reason = (
+                        "ui_trading_plan_page_full_account_reset"
+                        f"; previous_snapshot_status={status}; previous_snapshot_date={snap_as_of or '-'}"
+                    )
+                    request_id = uuid.uuid4().hex
+                    auth_proof = _build_trading_account_reset_auth_proof(
+                        request_id=request_id,
+                        reset_at=reset_day.isoformat(),
+                        initial_capital=float(init_capital),
+                        confirm_text=_RESET_CONFIRM_TEXT,
+                        secret=reset_password_secret,
+                    )
                     payload = {
-                        "schema_version": 1,
-                        "epoch_id": uuid.uuid4().hex[:12],
                         "reset_at": reset_day.isoformat(),
                         "initial_capital": float(init_capital),
-                        "updated_at": datetime.now(tz=ZoneInfo(tz_name)).isoformat(timespec="seconds"),
+                        "confirm_text": _RESET_CONFIRM_TEXT,
+                        "auth_proof": auth_proof,
+                        "reason": reason,
                     }
-                    epoch_path.parent.mkdir(parents=True, exist_ok=True)
-                    epoch_path.write_text(
-                        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-                        encoding="utf-8",
+                    req = submit_task_request(
+                        request_type="trading_account_reset",
+                        payload=payload,
+                        source="ui:trading_plan",
+                        request_id=request_id,
                     )
-                    st.success(
-                        f"✅ 已写入重置标记：{epoch_path.as_posix()}（下次计划生成会生效）"
-                    )
+                    rid = str(req.get("request_id") or "").strip()
+                    if rid:
+                        st.session_state["trading_account_reset_request_id"] = rid
+                    st.success(f"✅ 已提交完整重置后台请求（request_id={rid}）")
+                    st.info("请等待 scheduler receipt 和任务完成状态；页面将刷新展示最新账户快照。")
+                    st.rerun()
                 except Exception as exc:
-                    st.error(f"❌ 写入重置标记失败：{exc}")
+                    st.error(f"❌ 提交完整重置请求失败：{exc}")
+
+            rid = str(st.session_state.get("trading_account_reset_request_id") or "").strip()
+            if rid:
+                try:
+                    from zservices.jobs.data_update_scheduler.task_request_inbox import (
+                        try_read_task_request_receipt,
+                    )
+
+                    receipt = try_read_task_request_receipt(request_id=rid)
+                except Exception as exc:
+                    receipt = {"status": "error", "error": str(exc)}
+                with st.expander("最近一次完整重置请求回执", expanded=True):
+                    st.write(
+                        {
+                            "request_id": rid,
+                            "receipt_status": receipt.get("status") if isinstance(receipt, dict) else None,
+                            "created_task_ids": receipt.get("created_task_ids") if isinstance(receipt, dict) else None,
+                            "reasons": receipt.get("reasons") if isinstance(receipt, dict) else None,
+                            "resolved": receipt.get("resolved") if isinstance(receipt, dict) else None,
+                        }
+                    )
+                    created_task_ids = (
+                        receipt.get("created_task_ids")
+                        if isinstance(receipt, dict) and isinstance(receipt.get("created_task_ids"), list)
+                        else []
+                    )
+                    reset_task_id = str(created_task_ids[0] if created_task_ids else "").strip()
+                    if reset_task_id:
+                        task_history = _load_data_update_task_history(reset_task_id)
+                        if isinstance(task_history, dict):
+                            st.write(
+                                {
+                                    "task_id": reset_task_id,
+                                    "task_status": task_history.get("status"),
+                                    "completed_at": task_history.get("completed_at"),
+                                    "error_message": task_history.get("error_message"),
+                                }
+                            )
+                            metadata = task_history.get("metadata") if isinstance(task_history.get("metadata"), dict) else {}
+                            reset_meta = metadata.get("trading_account_reset") if isinstance(metadata.get("trading_account_reset"), dict) else {}
+                            export_meta = (
+                                metadata.get("trading_account_reset_initial_export")
+                                if isinstance(metadata.get("trading_account_reset_initial_export"), dict)
+                                else {}
+                            )
+                            if reset_meta:
+                                st.json(
+                                    {
+                                        "archive_root": reset_meta.get("archive_root"),
+                                        "epoch_id": reset_meta.get("epoch_id"),
+                                        "postcheck": reset_meta.get("postcheck"),
+                                        "initial_export": {
+                                            "status": export_meta.get("status"),
+                                            "plan_dirs": export_meta.get("plan_dirs"),
+                                        },
+                                    }
+                                )
+                            if (
+                                str(task_history.get("status") or "") == "completed"
+                                and str(st.session_state.get("trading_account_reset_done_rerun") or "") != reset_task_id
+                            ):
+                                st.session_state["trading_account_reset_done_rerun"] = reset_task_id
+                                st.rerun()
+                        else:
+                            st.info("后台任务已创建，但任务历史尚未完成落盘；稍后刷新页面查看。")
 
             st.markdown("---")
             col_x, col_y, col_d, col_z = st.columns([1, 2, 2, 1])

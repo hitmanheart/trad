@@ -31,8 +31,59 @@ def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate
             "generated_at": "2026-04-16T13:31:15Z",
             "window_end": "2025-12-16",
             "by_trader": {
-                "trend": {"rank_ic_by_horizon": {"20d": {"rank_ic_mean": -0.01}}},
-                "stable": {"rank_ic_by_horizon": {"20d": {"rank_ic_mean": -0.03}}},
+                "trend": {
+                    "rank_ic_by_horizon": {
+                        "5d": {"rank_ic_mean": 0.02, "sample_days": 5},
+                        "10d": {"rank_ic_mean": 0.04, "sample_days": 5},
+                        "20d": {"rank_ic_mean": -0.01, "sample_days": 5},
+                        "60d": {"rank_ic_mean": -0.02, "sample_days": 5},
+                    },
+                    "topk_quality_by_horizon": {
+                        "5d": {"avg_return": 0.02},
+                        "10d": {"avg_return": 0.03},
+                        "20d": {"avg_return": -0.01},
+                        "60d": {"avg_return": -0.02},
+                    },
+                    "decile_spread_by_horizon": {"10d": {"spread": 0.01}},
+                },
+                "stable": {
+                    "rank_ic_by_horizon": {
+                        "5d": {"rank_ic_mean": 0.01, "sample_days": 5},
+                        "10d": {"rank_ic_mean": 0.02, "sample_days": 5},
+                        "20d": {"rank_ic_mean": -0.03, "sample_days": 5},
+                        "60d": {"rank_ic_mean": -0.04, "sample_days": 5},
+                    },
+                    "topk_quality_by_horizon": {
+                        "5d": {"avg_return": 0.01},
+                        "10d": {"avg_return": 0.02},
+                        "20d": {"avg_return": -0.03},
+                        "60d": {"avg_return": -0.04},
+                    },
+                },
+            },
+        },
+    )
+    _write_json(
+        runtime_root / "stock_selector_quality_repair_last.json",
+        {
+            "acceptance_protocol": {
+                "version": "selector_money_first_v2",
+                "window_weights_by_trader": {
+                    "stable": {"5d": 0.05, "10d": 0.15, "20d": 0.40, "60d": 0.40},
+                    "trend": {"5d": 0.10, "10d": 0.25, "20d": 0.40, "60d": 0.25},
+                    "opportunistic": {"5d": 0.40, "10d": 0.35, "20d": 0.20, "60d": 0.05},
+                    "explorer": {"5d": 0.25, "10d": 0.35, "20d": 0.30, "60d": 0.10},
+                },
+                "core_horizons_by_trader": {
+                    "stable": ["20d", "60d"],
+                    "trend": ["10d", "20d", "60d"],
+                    "opportunistic": ["5d", "10d"],
+                    "explorer": ["10d", "20d"],
+                },
+            },
+            "acceptance_summary": {
+                "status": "weighted_money_soft_penalty",
+                "summary_line": "先看按 trader 风格加权后的 5d/10d/20d/60d 真钱层。",
             },
         },
     )
@@ -232,6 +283,14 @@ def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate
     assert report["read_only"] is True
     assert report["stage2_split"]["decision"] == "prefer_3B_supervised"
     assert report["quality_section"]["profitability_gate_status"] == "fail"
+    money_first = report["quality_section"]["selector_money_first_v2"]
+    assert money_first["policy_version"] == "selector_money_first_v2"
+    assert money_first["core_horizons_by_trader"]["opportunistic"] == ["5d", "10d"]
+    assert money_first["ranking_by_weighted_top10"][0] == "trend"
+    trend_money = next(row for row in money_first["by_trader"] if row["trader_type"] == "trend")
+    assert trend_money["window_weights"]["10d"] == 0.25
+    assert trend_money["weighted_top10_avg_return"] > 0.0
+    assert "selector_money_first_v2=" in report["stage2_split"]["primary_evidence"][0]
     assert report["quality_section"]["weekly_rollup_status"] == "ok"
     assert report["quality_section"]["weekly_rollup_lane_snapshot_counts"]["replay_weekly"] == 8
     assert report["quality_section"]["regime_slice_status"] == "ok"

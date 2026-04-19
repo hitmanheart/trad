@@ -100,6 +100,7 @@ exclude = '(build|dist|venv|.venv|node_modules|migrations|contracts|666|app\.py)
 
 [tool.coverage.run]
 branch = true
+parallel = true
 source = ["."]
 omit = [
   "tests/*",

@@ -14,6 +14,7 @@
   - 交易计划配置治理：`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
   - 交易计划配置速查卡：`docs/howto/trading_plan_config_quick_card.md`
   - 交易计划配置变更清单：`docs/howto/trading_plan_config_change_checklist.md`
+  - 交易账户从头重置规范（重要，遇到账本脏数据先看）：`docs/howto/trading_account_reset.md`
   - 配置登记清单：`docs/architecture/CONFIG_INVENTORY.md`
   - 当前模型版本总表：`docs/architecture/MODEL_VERSION_REGISTRY.md`
   - 模型特征接入纪律：`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
@@ -30,8 +31,12 @@
   - 赚钱链条诊断入口：`tools/diagnostics/build_profit_path_diagnostics.py`
   - `fix-jiaqiang-1` 阶段 1 根因复核入口（重要，只读，不重算第二套收益）：`tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`
     - 自 `2026-04-18` 晚间起，周度 `trading_plan_offline_eval` 证据链会 best-effort 自动刷新 `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json`；这个工具继续保留为手动补刷入口。
+    - 当前特别待办提醒（2026-04-19 上午，北京时间）：`opportunistic` 在恢复期 `l1` 仍可能出现“选中了高价强票，但 `5%` 单票上限 + A 股一手规则下完全买不进”的真实缺口；正式待办与边界统一收口在 `fix-jiaqiang-1.md` 阶段 1 的 `seat_budget / reentry governance` 根因复核条目中。人话：这件事已经被确认存在，但还没正式解决；新人或新 AI 不要误以为“恢复期执行问题已全部收口”，也不要自己临时再加一套特批规则。
     - 同日起，`系统概览 -> 周期性工作` 的 `交易计划离线评估` 行，也会直接显示这轮顺手刷新的 `profit_path_diagnostics / fix_jiaqiang_stage1_rootcause / context_hub_manifest` 状态摘要。人话：以后不必翻 JSON，也能先看出“周度证据链这次到底有没有把下游读板一起刷好”。
     - 同一工作台里，`候选生成治理` 现在会直显 `action / reason`，`Trade Gate 离线对照` 会直显 `recommendation / window`。人话：以后不只知道“周任务跑过了”，还能先看出“它建议继续沿用、还是该谨慎推进”。
+    - `reentry governance`（再入场治理，人话：大回撤后什么时候允许重新试仓）当前正式口径：`risk_hard_limits` 仍负责先做历史回撤刹车，但 `risk_reentry_governance` 不再允许“空仓后只能靠净值反弹才能恢复”的死锁；若账户已连续数日空仓、市场未明显继续恶化、且上游 snapshot/sector 证据可用，则允许先走 `l1` 微仓试探，而不是长期 `sell_only`。自 `2026-04-19` 起，`l1` 微仓试探的单票上限固定按“总资产 5% 且不高于 base effective_position_limit”执行，不再额外叠加第二套“可买性检查”。
+    - `market_env` 当前正式口径：`trend_down` 只有在置信度和趋势强度都足够高时，才允许作为 `risk-off` 硬阻断；低置信度 `trend_down` 只能降级为“偏谨慎观察”，不能直接把再入场压成 0。人话：市场环境模型自己也会看错，低把握度时不能把它当绝对红灯。
+    - `account_recovery` 当前正式口径：深回撤不再使用“刚超过 2x 阈值就一刀切继续 weak”的悬崖规则，而是改为渐进恢复；只有明显更深的回撤才继续硬压，边界区域允许结合空仓状态与近几日修复事实进入 `l1`。人话：20.1% 和 35% 都算大回撤，但不该用完全同一把锤子。
     - `signal_homogeneity` 读板口径：若 latest `trading_plan_default.json` 缺少该字段或只有薄样本（如 `1-trader`），rootcause 会优先尝试用同日 `trading_plan_stable.json / trading_plan_trend.json / trading_plan_opportunistic.json / trading_plan_explorer.json` 重建 fresh full-trader 样本；人话：避免拿一份“只有一个交易员”的最新快照误判 4 个交易员其实都差不多。
     - 注意：4 个 trader 文件齐只能说明“结构齐”，还必须 `latest_signal_homogeneity_symbol_count_total > 0` 才说明当天确实有选票可比较；否则只能证明今天没新买入信号，不能证明 trader 已经分化或同质。
     - 想直接看“最近一次真正有票可比较的 4-trader 样本”，优先看 `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::homogeneity_section.latest_informative_signal_homogeneity_summary`；人话：如果 latest 当天没票，这里会自动指向最近一份还能比较 4 个 trader 重合度的样本。
@@ -58,6 +63,7 @@
   - UI 入口：统一从 Web `诊断 -> 生产对齐回放` 页面进入；运行态看 `runtime_data/production_aligned_replay_runtime.json`，历史结果看 `runtime_data/production_aligned_replay_history/`
   - 回放成功且 `write_reports=True` 时，会自动刷新 `production_aligned_replay` 场景的赚钱诊断 latest；不会覆盖正式 `official_offline_eval_latest`
   - `production_aligned_replay` 场景的赚钱诊断，必须优先读取 replay 自己的 `effective_plan_root` 下生成的 `trading_plan_default.json` 与 per-trader plans，不得偷偷退回正式 `reports/trader_plans/*` 误判当前回放结论。人话：看回放赚钱诊断时，要先看这次回放自己生成的计划，不要混进正式历史计划。
+  - 自 `2026-04-19` 起，`paper_trading_last.json -> account_events.jsonl -> account_snapshot_last.json` 这条官方纸面账本链，只允许由正式 `reports/trader_plans/<date>/trading_plan_default.json` 驱动；`per-trader` 计划和任何 replay/compare 实验目录都只能当证据，不得写官方账本。人话：以后默认正式钱包只认“团队正式计划”，不再让诊断实验顺手改钱包余额。
   - 回放方案归档：`docs/archive/FIX_HUICE_1_ARCHIVE.md`
   - RL 高预算统一外壳：`docs/howto/rl_high_budget_training.md`
   - RL 训练总览页说明：`docs/howto/rl_training_workspace.md`
@@ -244,6 +250,11 @@
       - 自 `2026-04-02` 起，4 个 trader 的 held `reasoning`（人话：给人看“为什么这么操作”的解释串）也必须继续沿同一模板生成：各 trader 只补自己的风格信号字段，共享基座统一追加 `sellable / locked / current_position_ratio / avg_cost` 这组公共持仓事实；若是 held add，再统一追加 `approved_buying_power / deployable_cash`。人话：以后看诊断或回放时，不会再出现“同样是减仓，4 个人说法顺序和内容都不一样”，更方便判断哪条规则真在帮你赚钱、哪条规则在制造噪音。
       - 自 `2026-04-02` 起，held 动作还允许并要求并行输出 `held_reasoning_snapshot`（人话：机器更容易读的结构化解释），至少统一包含 `reasoning_key / style_metrics / sellable_shares / locked_shares_today / current_position_ratio / avg_cost`；若是 held add，再补 `approved_buying_power / deployable_cash`。人话：这样以后页面、报告、验收脚本不用再靠拆字符串猜原因，能更稳地判断“这次减仓/加仓到底是不是按我们想要的规则发生的”。
       - 自 `2026-04-02` 起，team/default 诊断层也必须只读透传 held 结构化证据：`diagnostics.trader.seat_state_action_summary` 与 `trader_evidence.diagnostics.trader.seat_state_action_summary` 允许继续补 `held_reasoning_snapshot_examples / held_reasoning_snapshot_reason_counts`；单条计划信号也允许 best-effort 带 `held_reasoning_snapshot`。人话：以后你看计划页、系统概览、离线验收时，不只知道“发生了减仓”，还知道“它是按哪组风格指标触发的减仓”。
+      - 自 `2026-04-19` 起，`default/team` 计划在进入 `per-trader RL serving / TeamDecisionCoordinator` 之前，若 `plan_inputs.default.portfolio_context.seat_state_snapshot` 还缺失，必须先按当前 `account_config + risk_hard_limits + preview team_seat_budget` 预置一份 4 个 trader 的命名席位快照。人话：不能再等“无信号”以后才补席位快照，否则 RL 会先看到 `approved_buying_power=0`，4 个 trader 一起误判成“今天全都不能买”。
+      - 同样自 `2026-04-19` 起，若账户账本里只有 `legacy_unassigned`，但 `team_seat_budget` 已给出 named seat 的 `deployable_cash_limit_value`，则 `seat_state_snapshot` 在 named seat 缺位时必须把这条预算上限视作 `approved_buying_power` 的正式回退来源。人话：这是补“席位视图还没分账完成”时的预算视图，不是绕开真实风控；真正下单时仍要继续经过 `risk_hard_limits / order_builder`。
+      - 另外，`team_seat_budget.max_new_risk_this_cycle` 当前在正式读板里继续保留“治理口径字段”（人话：更像比例/策略预算提示），不能再被 `seat_state_snapshot / order_builder` 直接当成现金金额使用；当同时存在 `deployable_cash_limit_value` 时，正式可买金额必须优先按后者解释。人话：`0.19125` 代表 19.125% 仓位，不是 0.19125 元。
+      - 自 `2026-04-19` 起，`default/team` 在真正进入订单层前，必须基于“当前最终团队信号”现算一份 live `team_account_exposure + team_seat_budget + seat_state_snapshot`，而不是继续复用更早阶段的 preview 快照。人话：团队最终决定了谁的票进正式池，就要用这份最终结果再算一次席位预算，不能拿预览快照去下单。
+      - 同样自 `2026-04-19` 起，若 `seat_state_snapshot` 因 team/default 预览仍把某个 trader 标成 `limited + no_owned_signals_today`，但当前这条 trader 信号本身已明确带出正的 `approved_buying_power / deployable_cash`，则 `order_builder` 允许仅对该条信号做一次“signal_meta_budget_fallback`（信号级预算回退，人话：信号自己已证明有预算，就不要再被旧快照误杀）”。该回退只允许修正 `limited + no_owned_signals_today` 这种 stale 预算快照，禁止绕开 `frozen / sell_only / global risk blocked`。
       - 当前刻意保留的差异：4 个 trader 已统一核心输入、买入侧预算约束、最小 held 卖出核心契约；当前只保留“该差异的差异”——`stable` 额外具备最小 `held_add`，`explorer` 暂不补 `held_add`，并继续通过更严格预算上限、触发条件和失效阈值维持探索型边界。
       - UI/读板当前验收口径：交易计划页 / 系统概览 / 晋升审核页现在都必须能把 `seat_action_mode` 读成人话——`blocked=冻结阻断新买入`、`limited_buy=席位限制缩买`、`active_buy=今天以正常新增买入为主`；禁止继续只显示“buy/hold/sell”而不解释预算原因。
       - 禁止误读：当前仍不能宣称“4 个 trader 已在买入/加仓/持有/减仓/卖出三侧完全同构”；更准确的口径是“4 个 trader 输入契约统一、买入侧预算约束统一、最小 held 卖出核心统一，但目前只有 `stable` 额外进入最小 `held_add`”。

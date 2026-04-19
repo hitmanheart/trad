@@ -122,9 +122,10 @@ def test_reentry_governance_enters_l1_when_account_and_market_stop_worsening(tmp
     permissions = out.get("trade_permissions") or {}
     assert permissions.get("allow_new_buy") is True
     assert permissions.get("permission_mode") == "capped_reentry_l1"
-    assert float(out.get("effective_position_limit") or 0.0) == 0.025
+    assert float(out.get("effective_position_limit") or 0.0) == 0.05
     reentry = ((out.get("evidence") or {}).get("reentry_governance") or {})
     assert reentry.get("stage") == "l1"
+    assert float(reentry.get("l1_probe_position_limit") or 0.0) == 0.05
 
 
 def test_reentry_governance_enters_l2_when_market_account_and_sector_are_stronger(tmp_path, monkeypatch) -> None:
@@ -187,3 +188,108 @@ def test_reentry_governance_skips_non_risk_capped_status() -> None:
     permissions = out.get("trade_permissions") or {}
     assert out.get("status") == "risk_blocked"
     assert permissions.get("permission_mode") == "sell_only"
+
+
+def test_reentry_governance_allows_l1_probe_when_account_has_been_flat_for_days(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    for d in ["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08"]:
+        _write_json(
+            tmp_path / "runtime_data" / "accounting" / "account_snapshot_history" / f"{d}_account_snapshot.json",
+            {"current_portfolio_value": 80.0, "positions": {}},
+        )
+    out = mod._apply_reentry_governance_to_risk_hard_limits(
+        as_of_date="2026-01-08",
+        cfg=SimpleNamespace(max_position_size=0.1),
+        base_risk_hard_limits=_base_risk_capped(),
+        market_env_evidence={
+            "status": "success",
+            "risk_level": "medium",
+            "environment": "neutral",
+            "trend_direction": "sideways",
+            "confidence": 0.2,
+            "trend_strength": 0.01,
+        },
+        account_config={"risk_inputs": {"current_portfolio_value": 80.0}},
+        snapshot=_sector_snapshot(nonnull=10, turnover=10, nonzero=8),
+        trader_type="stable",
+    )
+    permissions = out.get("trade_permissions") or {}
+    reentry = ((out.get("evidence") or {}).get("reentry_governance") or {})
+    assert permissions.get("allow_new_buy") is True
+    assert permissions.get("permission_mode") == "capped_reentry_l1"
+    assert float(out.get("effective_position_limit") or 0.0) == 0.05
+    assert float(reentry.get("l1_probe_position_limit") or 0.0) == 0.05
+    assert ((reentry.get("account_recovery") or {}).get("reason")) == "account_flat_after_derisking_ready_for_probe"
+    assert bool((reentry.get("account_recovery") or {}).get("empty_account_probe_ready")) is True
+
+
+def test_reentry_governance_low_confidence_trend_down_does_not_force_wait(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_json(
+        tmp_path / "runtime_data" / "accounting" / "account_snapshot_history" / "2026-01-06_account_snapshot.json",
+        {"current_portfolio_value": 78.0, "positions": {"600000.SH": 100}},
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "accounting" / "account_snapshot_history" / "2026-01-07_account_snapshot.json",
+        {"current_portfolio_value": 79.0, "positions": {"600000.SH": 100}},
+    )
+    out = mod._apply_reentry_governance_to_risk_hard_limits(
+        as_of_date="2026-01-08",
+        cfg=SimpleNamespace(max_position_size=0.1),
+        base_risk_hard_limits=_base_risk_capped(),
+        market_env_evidence={
+            "status": "success",
+            "risk_level": "medium",
+            "environment": "trend_down",
+            "trend_direction": "sideways",
+            "confidence": 0.28,
+            "trend_strength": 0.02,
+        },
+        account_config={"risk_inputs": {"current_portfolio_value": 80.0}},
+        snapshot=_sector_snapshot(nonnull=10, turnover=10, nonzero=8),
+        trader_type="stable",
+    )
+    permissions = out.get("trade_permissions") or {}
+    reentry = ((out.get("evidence") or {}).get("reentry_governance") or {})
+    market_recovery = reentry.get("market_recovery") or {}
+    assert permissions.get("allow_new_buy") is True
+    assert permissions.get("permission_mode") == "capped_reentry_l1"
+    assert market_recovery.get("tier") == "healing"
+    assert market_recovery.get("reason") == "risk_off_signal_low_confidence"
+
+
+def test_reentry_governance_softens_just_over_2x_peak_drawdown_when_stable(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_json(
+        tmp_path / "runtime_data" / "accounting" / "account_snapshot_history" / "2026-01-06_account_snapshot.json",
+        {"current_portfolio_value": 79.8, "positions": {"600000.SH": 100}},
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "accounting" / "account_snapshot_history" / "2026-01-07_account_snapshot.json",
+        {"current_portfolio_value": 79.9, "positions": {"600000.SH": 100}},
+    )
+    base = _base_risk_capped()
+    base["evidence"]["peak_drawdown"] = 0.205
+    out = mod._apply_reentry_governance_to_risk_hard_limits(
+        as_of_date="2026-01-08",
+        cfg=SimpleNamespace(max_position_size=0.1),
+        base_risk_hard_limits=base,
+        market_env_evidence={
+            "status": "success",
+            "risk_level": "medium",
+            "environment": "neutral",
+            "trend_direction": "sideways",
+            "confidence": 0.3,
+            "trend_strength": 0.02,
+        },
+        account_config={"risk_inputs": {"current_portfolio_value": 79.9}},
+        snapshot=_sector_snapshot(nonnull=10, turnover=10, nonzero=8),
+        trader_type="stable",
+    )
+    permissions = out.get("trade_permissions") or {}
+    reentry = ((out.get("evidence") or {}).get("reentry_governance") or {})
+    account_recovery = reentry.get("account_recovery") or {}
+    assert permissions.get("allow_new_buy") is True
+    assert permissions.get("permission_mode") == "capped_reentry_l1"
+    assert account_recovery.get("tier") == "healing"
+    assert account_recovery.get("reason") == "deep_drawdown_but_stabilizing"

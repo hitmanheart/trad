@@ -6,6 +6,7 @@ Provide global configuration, fixtures, and utility functions needed for testing
 import asyncio
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -24,6 +25,7 @@ from _pytest.warning_types import PytestReturnNotNoneWarning, PytestUnknownMarkW
 # Set project root path
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
+_PYTEST_COVERAGE_FRAGMENT_KEEP = 80
 
 # Ensure coverage output dir exists when coverage is enabled.
 # Note: coverage data/xml paths are configured under reports/coverage (see .coveragerc / CI).
@@ -68,6 +70,42 @@ def _quarantine_invalid_main_coverage_file(coverage_dir: Path) -> str | None:
         return "deleted_invalid_main_coverage"
 
 
+def _extract_coverage_fragment_pid(path: Path) -> int | None:
+    match = re.search(r"\.pid(\d+)\.", path.name)
+    if match is None:
+        return None
+    try:
+        return int(match.group(1))
+    except Exception:
+        return None
+
+
+def _is_process_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _should_preserve_live_coverage_fragment(path: Path) -> bool:
+    """避免并发 pytest 互删仍在写入中的 coverage 分片。
+
+    触发场景：
+    - `coverage parallel=true` 后，每个 pytest 进程会创建 `.coverage.<host>.pid<id>.*`
+    - 另一条并发 pytest 在启动 cleanup 时，可能看到对方分片“尚未完成 sqlite 初始化”
+    - 若此时直接按“非法 sqlite”删除，会把仍在运行中的那条测试写坏
+    """
+    pid = _extract_coverage_fragment_pid(path)
+    return pid is not None and _is_process_alive(pid)
+
+
 def _cleanup_invalid_coverage_fragments() -> None:
     """清理损坏的 coverage 总账/临时分片，避免 pytest-cov 被坏 sqlite 卡死。
 
@@ -85,6 +123,8 @@ def _cleanup_invalid_coverage_fragments() -> None:
                 continue
             if path.name.startswith(".coverage.corrupt."):
                 continue
+            if _should_preserve_live_coverage_fragment(path):
+                continue
             if path.stat().st_size == 0:
                 path.unlink(missing_ok=True)
                 continue
@@ -95,6 +135,28 @@ def _cleanup_invalid_coverage_fragments() -> None:
                 path.unlink(missing_ok=True)
             except Exception:
                 pass
+
+    _prune_old_pytest_coverage_fragments(coverage_dir, keep=_PYTEST_COVERAGE_FRAGMENT_KEEP)
+
+
+def _prune_old_pytest_coverage_fragments(coverage_dir: Path, *, keep: int = _PYTEST_COVERAGE_FRAGMENT_KEEP) -> None:
+    """限制本地并发 pytest 自动分流 coverage 文件数量。"""
+    if keep <= 0:
+        return
+    candidates: list[Path] = []
+    for path in coverage_dir.glob(".coverage.pytest.*"):
+        try:
+            if not path.is_file() or _should_preserve_live_coverage_fragment(path):
+                continue
+            candidates.append(path)
+        except Exception:
+            continue
+    candidates.sort(key=lambda item: item.stat().st_mtime if item.exists() else 0.0, reverse=True)
+    for path in candidates[keep:]:
+        try:
+            path.unlink(missing_ok=True)
+        except Exception:
+            pass
 
 # Default test data root (disposable, non-SSOT).
 #

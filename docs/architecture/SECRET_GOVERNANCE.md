@@ -28,6 +28,7 @@
 - 当前首批纳管的敏感项：
   - `TUSHARE_TOKEN`
   - `OPENAI_API_KEY`
+  - `TRADING_ACCOUNT_RESET_PASSWORD`
   - Cloud Review Provider 的 `api_key`
   - `TRAD_MONGO_URI`（若未来带用户名/密码，按敏感项治理）
   - 其他未来新增的第三方 Provider Key / Token
@@ -122,6 +123,10 @@
   - 改为保存 `secret_ref` 或 `api_key_env`
   - UI 只允许新增 / 修订 / 删除 provider profile 的“引用信息”（如 `api_key_env / base_url / model`），不允许在 UI 中保存真实 API Key
   - 删除 provider profile 只删除运行期引用，不自动删除 `.env` / 容器环境变量中的真实值；真实值生命周期仍由环境管理
+- Trading Account Reset：
+  - `TRADING_ACCOUNT_RESET_PASSWORD` 只允许存在于 `.env` / 容器环境变量；
+  - UI 只允许用密码框读取用户输入并与环境变量做本次校验，禁止把真实口令写入 `runtime_data/**/*.json`、请求 payload、日志或文档；
+  - 未配置该环境变量时，UI 必须禁用正式重置提交。
 - OpenAI / 其他未来 Provider：
   - 一律按同一规则接入，不允许单独开旁路
 

@@ -15,7 +15,10 @@ Policy:
 from __future__ import annotations
 
 import importlib
+import os
+import socket
 import sys
+import uuid
 from pathlib import Path
 
 
@@ -68,6 +71,42 @@ def _stabilize_config_import(repo_root: Path) -> None:
         )
 
 
+def _looks_like_pytest_invocation(argv: list[str]) -> bool:
+    if not argv:
+        return False
+    argv0 = Path(str(argv[0])).name.lower()
+    if argv0.startswith("pytest"):
+        return True
+    return "-m" in argv and any(str(arg) == "pytest" for arg in argv)
+
+
+def _build_pytest_coverage_file(repo_root: Path, *, pid: int | None = None, host: str | None = None) -> Path:
+    safe_host = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in (host or socket.gethostname()))
+    process_id = int(pid if pid is not None else os.getpid())
+    unique = uuid.uuid4().hex[:8]
+    return repo_root / "reports" / "coverage" / f".coverage.pytest.{safe_host}.pid{process_id}.{unique}"
+
+
+def _configure_pytest_coverage_file(repo_root: Path) -> None:
+    """Give ad-hoc pytest runs an isolated coverage base file.
+
+    This keeps concurrent Docker pytest invocations from racing on the same
+    sqlite coverage database. Explicit COVERAGE_FILE values (for CI or a manual
+    full coverage combine flow) always win.
+    """
+    if os.environ.get("COVERAGE_FILE"):
+        return
+    if not _looks_like_pytest_invocation(sys.argv):
+        return
+    try:
+        coverage_file = _build_pytest_coverage_file(repo_root)
+        coverage_file.parent.mkdir(parents=True, exist_ok=True)
+        os.environ["COVERAGE_FILE"] = str(coverage_file)
+    except Exception:
+        return
+
+
 _REPO_ROOT = Path(__file__).resolve().parent
 _ensure_repo_root_on_syspath(_REPO_ROOT)
+_configure_pytest_coverage_file(_REPO_ROOT)
 _stabilize_config_import(_REPO_ROOT)
