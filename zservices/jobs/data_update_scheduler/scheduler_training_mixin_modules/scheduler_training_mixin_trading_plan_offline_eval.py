@@ -165,6 +165,11 @@ def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
             "stage2_split_decision": str(stage2_split.get("decision") or ""),
             "trader_style_divergence_readiness": str(readiness.get("status") or ""),
             "official_latest_symbol_count_total": int(readiness.get("official_latest_symbol_count_total") or 0),
+            "rl_closure_readiness_status": str(
+                ((rootcause.get("rl_closure_readiness") or {}).get("status"))
+                if isinstance(rootcause.get("rl_closure_readiness"), dict)
+                else ""
+            ),
         }
         task.metadata["fix_jiaqiang_stage1_rootcause"] = item
         summary["items"]["fix_jiaqiang_stage1_rootcause"] = item

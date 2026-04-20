@@ -389,6 +389,137 @@ def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(tmp_p
     assert rows[0]["分数来源"] == "trader_rl_serving_composite_v1"
 
 
+def test_build_position_sizing_reason_sheet_surfaces_portfolio_context_guard_readout(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    out = _build_position_sizing_reason_sheet(
+        {
+            "diagnostics": {
+                "position_sizing": {
+                    "mode_effective": "kelly_cap_only",
+                },
+                "per_trader": {
+                    "stable": {
+                        "decision_source": "trader_rl_incumbent_serving",
+                        "rl_serving_summary": {
+                            "decision_source": "trader_rl_incumbent_serving",
+                            "portfolio_context_guard": {
+                                "status": "ready",
+                                "policy": "seat_state_snapshot_only_v1",
+                                "input_keys": ["seat_state_snapshot", "team_gate", "promotion_evidence"],
+                                "kept_keys": ["seat_state_snapshot"],
+                                "dropped_keys": ["team_gate", "promotion_evidence"],
+                                "dropped_terminal_like_keys": ["team_gate", "promotion_evidence"],
+                            },
+                        },
+                    },
+                    "trend": {
+                        "decision_source": "trader_rl_incumbent_serving",
+                        "rl_serving_summary": {
+                            "decision_source": "trader_rl_incumbent_serving",
+                            "portfolio_context_guard": {
+                                "status": "ready",
+                                "policy": "seat_state_snapshot_only_v1",
+                                "input_keys": ["seat_state_snapshot", "capital_scale_hint"],
+                                "kept_keys": ["seat_state_snapshot"],
+                                "dropped_keys": ["capital_scale_hint"],
+                                "dropped_terminal_like_keys": ["capital_scale_hint"],
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    )
+
+    guard = out.get("portfolio_context_guard") if isinstance(out.get("portfolio_context_guard"), dict) else {}
+    assert "已核对 2 个 RL 席位输入护栏" in str(guard.get("summary_line") or "")
+    assert "统一保留=seat_state_snapshot" in str(guard.get("summary_line") or "")
+    assert "本次共挡掉 3 个终局类字段" in str(guard.get("summary_line") or "")
+    assert "只该看席位快照" in str(guard.get("note") or "")
+    rows = guard.get("rows") if isinstance(guard.get("rows"), list) else []
+    assert rows[0]["席位"] == "稳健席位"
+    assert rows[0]["护栏策略"] == "seat_state_snapshot_only_v1"
+    assert rows[0]["保留输入"] == "seat_state_snapshot"
+    assert rows[0]["挡掉终局类字段"] == "team_gate、promotion_evidence"
+    assert rows[1]["席位"] == "趋势席位"
+    assert rows[1]["挡掉终局类字段"] == "capital_scale_hint"
+
+
+def test_build_position_sizing_reason_sheet_surfaces_step_c_shadow_readout(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    out = _build_position_sizing_reason_sheet(
+        {
+            "diagnostics": {
+                "position_sizing": {
+                    "mode_effective": "kelly_cap_only",
+                },
+                "per_trader": {
+                    "stable": {
+                        "decision_source": "trader_rl_incumbent_serving",
+                        "rl_serving_summary": {
+                            "decision_source": "trader_rl_incumbent_serving",
+                            "step_c_shadow_summary": {
+                                "status": "ready",
+                                "field_under_test": "selection_scores_raw",
+                                "row_contract_stable": True,
+                                "projection_stable": True,
+                                "action_counts_stable": True,
+                                "seat_action_mode_counts_stable": True,
+                                "local_shadow_passed": True,
+                                "difference_symbol_count": 0,
+                                "allowed_difference_symbol_count": 0,
+                                "unexpected_difference_symbol_count": 0,
+                                "attribution_hint": "selection_scores_raw_only_affects_diagnostics",
+                            },
+                        },
+                    },
+                    "trend": {
+                        "decision_source": "trader_rl_incumbent_serving",
+                        "rl_serving_summary": {
+                            "decision_source": "trader_rl_incumbent_serving",
+                            "step_c_shadow_summary": {
+                                "status": "attention",
+                                "field_under_test": "ranked_symbols",
+                                "row_contract_stable": False,
+                                "projection_stable": False,
+                                "action_counts_stable": True,
+                                "seat_action_mode_counts_stable": False,
+                                "local_shadow_passed": False,
+                                "difference_symbol_count": 2,
+                                "allowed_difference_symbol_count": 0,
+                                "unexpected_difference_symbol_count": 2,
+                                "shadow_ranked_symbols_source": "effective_scores_then_selection_scores_raw_then_symbol",
+                                "attribution_hint": "ranked_symbols_shadow_difference_requires_projection_review",
+                            },
+                        },
+                    },
+                },
+            },
+        }
+    )
+
+    shadow = out.get("step_c_shadow_readout") if isinstance(out.get("step_c_shadow_readout"), dict) else {}
+    assert "已核对 2 个 RL 席位的 Step C 局部 shadow" in str(shadow.get("summary_line") or "")
+    assert "通过=1" in str(shadow.get("summary_line") or "")
+    assert "字段=ranked_symbols、selection_scores_raw" in str(shadow.get("summary_line") or "")
+    assert "不是比谁更赚钱" in str(shadow.get("note") or "")
+    rows = shadow.get("rows") if isinstance(shadow.get("rows"), list) else []
+    assert rows[0]["席位"] == "稳健席位"
+    assert rows[0]["测试字段"] == "selection_scores_raw"
+    assert rows[0]["结果"] == "通过"
+    assert rows[0]["骨架稳定"] == "是"
+    assert rows[0]["投影稳定"] == "是"
+    assert rows[0]["归因提示"] == "原始分数只影响说明字段，没有带坏正式骨架"
+    assert rows[1]["席位"] == "趋势席位"
+    assert rows[1]["测试字段"] == "ranked_symbols"
+    assert rows[1]["结果"] == "关注"
+    assert rows[1]["骨架稳定"] == "否"
+    assert rows[1]["投影稳定"] == "否"
+    assert "异常差异=2" in str(rows[1]["差异摘要"] or "")
+    assert "替代顺序=effective_scores_then_selection_scores_raw_then_symbol" in str(rows[1]["差异摘要"] or "")
+    assert rows[1]["归因提示"] == "候选顺序替代后投影异常，需要继续复核"
+
+
 def test_build_d1_observation_contract_brief_surfaces_schema_and_mixed_feature_sets() -> None:
     out = _build_d1_observation_contract_brief(
         {

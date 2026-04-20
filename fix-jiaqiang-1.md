@@ -21,7 +21,7 @@
   - 若 `fix-rl-3` 当前这轮选股因子测试仍在进行，本方案不等待它“全部实施完成”，但阶段 1 的最终根因结论要先吸收该轮测试结果，再正式锁定。
   - 2026-04-16 评估补充：
     - “上游选股质量 / trader 同质化是主根因”当前只能作为高优先级待验证假设，不能在阶段 1 完成前写成已确认事实。
-    - `style_fit` 当前代码状态应按“已有诊断留痕 / 未进入正式主排序”理解；不得写成已接管风格适配。
+    - `style_fit` 当前代码状态（2026-04-19，北京时间）应按“监督式来源门禁 + 小权重正式排序主分 + diagnostics 留痕”理解；不得写成旧启发式规则仍可回退。
     - `held_action_score` 当前最小影子契约、固定落盘路径、计划落盘后 best-effort 自动刷新和解释层同步已完成；但仍是 shadow，不得接入正式持仓裁决。
     - `profit_path_diagnostics` 分层损耗字段当前属于低风险优先补强项；补字段必须保持只读，不得重算第二套收益事实。
   - 当前最需要防的是：
@@ -534,9 +534,9 @@
   - 阶段 1 前不得把“上游选股质量和 trader 同质化”写成已确认主根因。
     - 正确口径：这是优先复核假设。
     - 验证锚点：`stock_selection_quality`、`signal_homogeneity / rl_training_homogeneity`、`profit_path_diagnostics`、`promotion_evidence.execution_sanity`。
-  - `style_fit` 当前只能按诊断 / 影子候选理解。
-    - 代码事实：已有 `diag.top_candidate_diagnostics.score_style_fit` 类留痕，但未进入正式主排序。
-    - 禁止误写：不得宣称 `style_fit` 已经接管正式风格适配或正式选股排序。
+  - `style_fit` 当前只能按监督式小权重正式混分理解。
+    - 代码事实：正式 LGBMRanker 主分已接入监督式 `style_fit`，并在 `diag.top_candidate_diagnostics` 留下 `score_lgbm_raw / score_lgbm_percentile / score_style_fit / score_final`。
+    - 禁止误写：不得宣称旧启发式 `style_fit` 仍可作为正式排序回退，也不得宣称 `style_fit` 已替代 LGBM 收益预测。
   - `held_action_score` 当前已完成最小 shadow 契约和只读落盘，仍禁止当作正式持仓裁决能力。
     - 实施前必须先定义输入、输出、消费者、落盘路径、是否只读、Docker 测试。
     - 未完成前，不得接入正式持仓裁决、Team Gate 或 RL 训练标签。
@@ -1293,13 +1293,13 @@
     - 分流结论若废弃旧入口或旧报告，必须同步删除或改写对应测试；禁止测试继续要求旧字段存在。
 
 - 小卡 3：`style_fit / held_action_score` 契约卡
-  - `style_fit` 最小影子契约草案
+  - `style_fit` 监督式正式混分契约
     - 我们想做什么（目标）
-      - 把“这只票像不像某个 trader 该赚的钱”先做成只读 / 影子评分，而不是直接改正式 LGBM 排序。
+      - 把“这只票像不像某个 trader 该赚的钱”用监督式模型小权重接入正式 LGBM 排序主分。
     - 为什么要做（贴近炒股赚钱）
-      - 如果人工启发式 `style_fit` 直接进生产，可能把模型真正学到的收益排序压坏；但完全不用，又会让 4 个 trader 的股票池继续趋同，学不到各自该赚的钱。
+      - LGBM 继续负责收益排序，监督式 `style_fit` 只轻微调整“票和 trader 是否匹配”，目标是减少 4 个 trader 股票池同质化，让各自更容易学到适合自己的赚钱方式。
     - 做完如何判断有没有用（验收）
-      - 先看到 `style_fit` 在影子读板里能解释 trader 风格差异；只有同窗口 `offline_eval / promotion_evidence / profit_path_diagnostics` 都支持时，才允许申请正式排序实验。
+      - 看正式选股 diagnostics 是否同时输出 raw/final 分数、监督式来源、混分计数；后续再看 `selector_money_first_v2 / promotion_evidence / profit_path_diagnostics` 是否没有被带坏。
     - 最小输入契约
       - `as_of_date`
       - `symbol`
@@ -1316,18 +1316,17 @@
       - `style_fit_bucket=fit|neutral|mismatch|unknown`
       - `reason_codes`
       - `source_refs`
-      - `formal_use_allowed=false`
+      - `style_fit_formal_blend_weight=0.10`
+      - `score_lgbm_raw / score_lgbm_percentile / score_style_fit / score_final`
     - 明确禁止
-      - 不直接进入正式主排序。
+      - 不回退旧启发式规则。
       - 不替代 LGBM 收益预测。
       - 不作为 RL 训练 label。
       - 不作为 MarketEnv 真值标签。
       - 不绕过 `feature_scope_by_trader` 的正式实验与 adopt 规则。
     - 当前状态
-      - 只能按 `已诊断 / 影子验证` 管理；
-      - 后续更优路径是升级为“监督学习风格标签 / 影子特征”，而不是长期维护人工硬编码规则。
-      - 当前推进路线固定为：`监督式 style_fit 来源校验 -> supervised_bound 风格读板 -> selector_money_first_v2 辅助读板 -> apply_candidate -> 小权重进生产排序`。
-      - 启发式 `_style_fit(...)` 只允许作为过渡期诊断/回退解释层存在；若未来监督式版本满足正式证据门槛，必须先显式禁用启发式回退，再物理删除旧硬编码实现，避免生产意外吃回旧规则。
+      - 当前推进路线已走到：`监督式 style_fit 来源校验 -> supervised_bound 风格读板 -> selector_money_first_v2 辅助读板 -> 小权重进生产排序`。
+      - 旧启发式 `_style_fit(...)` 不再作为技术选项；缺监督式证据时只能回退纯 LGBM 分位排序。
 
   - `held_action_score` 最小契约草案
   - 我们想做什么（目标）
@@ -1412,6 +1411,7 @@
     - 费后收益不劣于 baseline。
     - 最大回撤不明显恶化。
     - Turnover（换手率，人话：交易频繁程度，太高会被手续费吃掉利润）不明显恶化。
+    - 不允许靠明显更高的换手或“隔天频繁替换持仓”换取表面收益；若 `trade_count / turnover / fees_total / avg_holding_stability`（平均持有稳定性，人话：买到票后有没有拿住，而不是刚买就换）明显变差，视为不满足 apply 准入。
     - 若已有服务或专项文档定义更严格阈值，以更严格者为准。
   - 升级路径
     - `off`：正式权重不受市场环境偏置影响。
@@ -1445,6 +1445,45 @@
 
 - 验收方式
   - `fix-jiaqiang-1.md` 已明确主线、映射、延后、放弃、测试、清理纪律。
+
+- 当前阶段状态总览（防漏报，后续汇报先看这里）
+  - 我们想做什么（目标）
+    - 把整份方案当前哪些已经完成、哪些只是文档/契约完成、哪些正式行为还没做完，先在这里一次说明白。
+  - 为什么要做（贴近炒股赚钱）
+    - 如果阶段状态写得不清楚，后续很容易误把“只是文档写清楚了”当成“正式交易能力已经落地了”，这会直接影响开发顺序，也会让赚钱主线判断失真。
+  - 做完如何判断有没有用（验收）
+    - 任何新人或新 AI 只看这一小节，就能先知道哪些阶段还能继续推进、哪些阶段只是观察项、哪些阶段绝不能误报为已完成。
+  - 当前总览（2026-04-19，北京时间）
+    - 阶段 0：`已完成`
+      - 人话：方案入口、契约入口、前置护栏和清理 checklist 已落盘。
+    - 阶段 1：`已完成 + 1 个观察项`
+      - 已完成：根因复核、预算/席位/账本一致性修复、遗留清理、状态核对表。
+      - 观察项：`signal_homogeneity` 的 official full-trader 样本，只保留弱跟进，不再卡主线。
+    - 阶段 2：`已完成`
+      - 人话：先做 Bayes/Kelly 还是监督学习增强，分流结论已经定稿。
+    - 阶段 3A：`已完成`
+      - 人话：posterior / Bayes/Kelly 的扩展地基、解释链和测试已落地。
+    - 阶段 3B：`已完成`
+      - 人话：监督式 `style_fit` 已接入正式排序主分；`held_action_score` 仍是 shadow，但这不构成阶段未完成，因为它本来就被设计成“本阶段只做到影子解释”。
+    - 阶段 4：`已完成`
+      - 人话：Team Gate 当前完成的是证据化和解释增强，不代表已经开更多激进 apply 方案。
+    - 阶段 5：`已完成`
+      - 人话：自动调参研究辅助已经有固定链路，但只做研究，不直改正式配置。
+    - 阶段 6：`文档/边界已完成，正式行为未完成`
+      - 人话：RL 减负的施工图、红线、迁移矩阵已经有了，但 `RL observation / serving` 还没有按这套方案真正收口，不能误报成“RL 已经减负完成”。
+    - 阶段 7：`门槛/契约已完成，正式收口未完成`
+      - 人话：已经有“什么时候才允许讨论 RL 进一步缩责”的门槛，但还没有正式影子结论，更没有改默认 reward / observation / serving。
+    - 阶段 8：`已完成（延后复核结论）`
+      - 人话：这是延后候选池，不是当前必须继续施工的主线。
+  - 当前仍应视为“未完成主线”的只有 2 类
+    - `阶段 6`：RL 减负正式输入可见性收口。
+    - `阶段 7`：RL 正式缩责是否成立的影子评估与后续专项参数适配。
+  - 当前仍保留但不应卡主线的观察项
+    - `阶段 1 / signal_homogeneity official full-trader 样本`
+      - 人话：这项更多是认知补强，不是当前赚钱主线必须先做完的阻塞项。
+  - 当前仍保留但不应并入主线的挂起待办
+    - `阶段 1 / opportunistic 恢复期高价票可成交性缺口`
+      - 人话：这是恢复期资金上限和 A 股一手规则叠加后，导致强票可能完全买不进的真实问题；当前已明确先挂起，不为了这一个 trader 的恢复期场景打乱主线设计。
 
 - 工作项
   - `[已完成]` 新建并修订根目录方案文档 `fix-jiaqiang-1.md`
@@ -1510,7 +1549,7 @@
   - `[已完成]` 复核 `stock_selection_quality` 与分 trader 切片质量
     - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::quality_section`
     - 当前补强：已把 `stock_selection_quality_weekly_rollup_last.json` 与 `stock_selection_quality_regime_slice_last.json` 摘要并入 rootcause 读板；现在不只看单张 ICIR 快照，也能看真实/回放周度覆盖和各 trader 的 regime 最强/最弱切片。
-  - `[等待样本收口]` 复核 `signal_homogeneity` 与 trader 风格差异
+  - `[观察项 / 弱跟进]` 复核 `signal_homogeneity` 与 trader 风格差异
     - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::homogeneity_section.signal_homogeneity_history_summary`
     - 当前口径改成“双层判断”，防止“上游已分化、正式计划当天没票”时把整个判断卡死：
       - `selector` 层（上游候选层）：
@@ -1546,6 +1585,7 @@
     - 当前读板补强：`homogeneity_section.trader_style_divergence_facts` 会把 official 选票 latest、最近一次 informative 样本，以及 `rl_training_homogeneity` 当前行为分化读板并排放在一起，方便判断“问题主要卡在选票层，还是动作层”。
     - 当前读板补强：`homogeneity_section.trader_style_divergence_review_readiness` 会明确写出“当前够不够正式复核 trader 风格差异、卡在哪、下一步等什么”，避免不同人对同一份样本得出不同结论。
     - 当前收口状态：主动开发已完成；`official` 层买票差异只保留为弱信息跟进，不再作为 `fix-jiaqiang-1` 的重要阻塞项。原因是正式买票会被资金、风险再入场、仓位、Team Gate、执行约束、RL 动作等多层因素干扰，一次或少数几次买票不能稳定证明 trader 风格是否分化。主判断继续以前置的 `selector` 层股票池差异、风格化评分、分 trader 赚钱证据为准；`official` 层只用于观察真实计划链是否把上游差异完全吃掉。
+    - 当前阶段结论：这条现在属于“有新鲜 informative 样本就顺手更新，没有也不阻塞主线”的观察项；后续新人或新 AI 不要再把它当成本阶段的关键卡点。
     - 当前快速收口口径（2026-04-18 夜间，北京时间）：可以用历史 `reports/trader_plans/*` 里的 official informative 样本先做阶段性收口，但不能写成“最新正式日已确认”。当前 rootcause 已读到最近一次有票可比样本为 `2026-04-03`，`avg_pairwise_jaccard=0.0`；这说明历史 official 样本里 4 个 trader 选票有明显分化，但 latest `2026-04-17` 仍是 `latest_signal_homogeneity_symbol_count_total=0`，所以最新日只能写“当天无票，不具备比较价值”。人话：历史能先说明系统不是完全同质，最新日还要等有票的正式样本。
     - 当前手动补样本复核（2026-04-18 夜间，北京时间）：已用正式入口 `tools/run_trader_plan_export_once.py --as-of-date 2026-04-17 --plan-mode force_regenerate` 重导近最新 official 样本；`runtime_data/stock_selection_history/2026-04-17_stock_selection_by_trader.json` 中 4 个 trader 各有 20 只上游候选，但重导后的 `reports/trader_plans/2026-04-17/trading_plan_default.json / trading_plan_stable.json / trading_plan_trend.json / trading_plan_opportunistic.json / trading_plan_explorer.json` 均为 `orders=0 / signals=0`。因此这一天不是“没跑导出”，而是正式计划层无新买票，仍不能作为 official 分化判断样本；后续不要重复用同一天补样本，应等待或生成真正有新买票的 official 样本。
     - 当前反复杂化结论（2026-04-18 夜间，北京时间）：不新增“压制资金/仓位来强行诱导 4 trader 买票”的实验路径。若未来确需复核真实计划层差异，只复用已有正式计划导出、生产对齐回放或 selector 层评分链路，不新增第二套报告中心或专用口径。
@@ -1591,9 +1631,10 @@
     - 当前六次真环境验收（2026-04-19 上午，北京时间）：再次重导 `2026-04-17` 后，`default/team diagnostics.executable_orders.seat_budget_signal_fallback_count=0`，说明正式团队订单层已不再依赖回退兜底；正式总结果继续保持 `6` 笔订单、总额约 `18415` 元。当前剩余真实约束继续收敛为：`opportunistic` 候选票一手太贵、在 `5%` 微仓试探上限下仍不可执行。
     - 当前挂起待办（2026-04-19 上午，北京时间）：`opportunistic` 在恢复期 `l1` 仍存在“RL 最终挑中的高价强票，本身看起来不错，但在 `5%` 单票上限 + A 股一手规则下完全买不进”的真实缺口。
       - 当前事实：这不是 seat snapshot、team budget、字段单位误用或 preview/live 预算错位造成的假问题；这些根因已修完后，`opportunistic` 仍因高价票不可执行而 0 单。
+      - 当前业务判断：这条更像“恢复期风险边界下的待评估项”，不是当前必须立刻修掉的正式 bug。原因是 `opportunistic` 本来就偏高弹性，账户刚经历较大回撤时，不应为了“让它买得进去”就在执行层或再入场层继续放宽风险。
       - 当前边界：先不在 `order_builder / reentry governance` 再新增“高置信度特批一手”之类第二规则，避免把执行层做成第二选股/第二风控中心。
-      - 后续推荐动作：优先作为 `selector / RL` 上游待评估项处理，复核“账户规模适配 / 一手可执行性 / 高价票暴露”是否应进入机会型 trader 的候选排序、训练特征、观察输入或奖励约束。
-      - 当前验收口径：只有当历史同窗评估能证明“这类高价强票放宽后，机会型 trader 的赚钱得分改善且回撤没有明显变差”，才允许再讨论是否进入正式生产；在此之前，这条只保留为主方案待办，不得被新人或新 AI 误读为“已解决”。
+      - 后续推荐动作：若后面仍要优化，优先作为 `selector / RL` 上游待评估项处理，复核“账户规模适配 / 一手可执行性 / 高价票暴露”是否应进入机会型 trader 的候选排序、训练特征、观察输入或奖励约束；不优先走执行层放宽。
+      - 当前验收口径：只有当历史同窗评估能证明“这类高价强票调整后，机会型 trader 的赚钱得分改善、最大回撤没有明显变差、且没有把恢复期风险重新放大”，才允许再讨论是否进入正式生产；在此之前，这条只保留为主方案待评估项，不得被新人或新 AI 误读为“必须马上修复”或“已解决”。
     - 当前七次根因复核（2026-04-19 上午，北京时间，已完成）：账户从 `11 万+` 到 `9 万+` 的回撤分析里，又确认了一条“证据链脏数据”根因：`paper_trading_last -> account_events -> account_snapshot` 这条官方纸面账本链，历史上没有把“正式 default/team 计划”和“per-trader / replay / compare 证据计划”彻底隔离，且 `fill.event_id` 身份只带 `epoch_id + trader_type + trade_signature`，不足以防止不同来源或重复回放混写。人话：有些亏损记录里混进了“不是这条正式计划该写的钱包流水”。
     - 当前七次修法（2026-04-19 上午，北京时间，已完成）：
       - `[已完成]` 在项目契约里写死：官方 `account_events.jsonl` 只允许由正式 `reports/trader_plans/<date>/trading_plan_default.json` 驱动；per-trader/replay/compare 只保留证据角色。
@@ -1686,11 +1727,11 @@
   - 这一步最接近“直接改善选股和动作质量”，但必须建立在阶段 1–2 已厘清边界的前提上。
 
 - 验收方式
-  - 验收分级：`style_fit` 诊断 / 影子按 C 类；`held_action_score` 契约按 A 类；若进入正式排序或持仓裁决，则升级为 E 类。
+  - 验收分级：`style_fit` 已进入正式排序主分，按 E 类管理；`held_action_score` 契约按 A 类，若进入正式持仓裁决再升级为 E 类。
   - `style_fit` 与 `held_action_score` 有明确输入输出契约；
   - 不把评分增强误做成第二交易主脑；
   - 选股质量和相关计划链路测试通过。
-  - `style_fit` 若仍只做诊断或影子混分，报告必须明确写出“未进入正式主排序”。
+  - `style_fit` 报告必须明确写出监督式来源、混分权重、raw/final 分数和缺失回退策略。
   - `held_action_score` 在最小契约和测试完成前，只能写入文档草案或诊断方案，不能进入正式持仓裁决。
   - 影子阶段必须证明不会静默改变正式候选排序、正式持仓动作、Team Gate 或 RL 训练标签。
   - 若未来申请进入正式候选链或持仓裁决，必须补同窗口 `offline_eval / promotion_evidence`，并视影响面补生产对齐回放。
@@ -1711,8 +1752,21 @@
     - 当前状态（2026-04-18，北京时间）：`runtime_data/stock_selector_registry__global.json` 若是历史旧记录、缺少 `style_fit_source_mode / style_fit_shadow_*` 字段，现已在下一次 registry bootstrap / adopt 时自动回填为监督式 shadow 元数据；人话：以后 UI 和 AI 看正式 selector，不需要再猜这份风格证据来源。
   - `[已完成]` 监督式 `style_fit` 当前生成链收口
     - 当前路线：`supervised_source_guard -> style_fit_shadow_report(supervised_bound) -> selector_money_first_v2_aux_read -> apply_candidate -> low_weight production blend`
-    - 当前边界：仍保持 `formal_use_allowed=false`，还没有进入正式主排序。
-    - 当前纪律：旧人工规则 `style_fit` 已从当前主链退役；后续只加强监督式标签、特征、样本质量、标定和小权重生产验证，不再把人工规则作为技术选项。
+    - 当前边界（2026-04-19，北京时间）：用户已授权进入正式排序主分；正式 LGBMRanker 只允许消费监督式 `style_fit` 小权重混分，`formal_use_allowed=false` 继续保留为历史读板字段，不再代表排序层不可使用。
+    - 当前纪律：旧人工规则 `style_fit` 已从当前主链退役；正式排序不得回退旧启发式规则。缺监督式模型、缺单票特征或来源不是 `supervised_shadow_model` 时，只能回退纯 LGBM 分位排序，并在 diagnostics 留痕。
+  - `[已完成]` 监督式 `style_fit` 接入正式排序主分
+    - 契约：默认 `style_fit_formal_blend_weight=0.10`；正式返回 `scores` 为最终混分主分；diagnostics 必须保留 `score_lgbm_raw / score_lgbm_percentile / score_style_fit / score_final / style_fit_formal_blend_*`。
+    - 人话：LGBM 仍负责判断“哪只票更可能赚钱”，监督式 `style_fit` 只轻微调整“这只票更适合哪个 trader 去赚”。
+    - 当前正式验收（2026-04-19，北京时间）：
+      - 已走正式 `scheduler` 入口完成一次官方 smoke，结果写入 `runtime_data/tmp/style_fit_formal_smoke_last.json`；有效交易日自动解析到 `2026-04-17`，4 个 trader 全部成功，且 `style_fit_formal_blend_applied_count` 与各自 candidate 数量对齐。
+      - 已完成同日、同候选快照、同正式选股链的前后对照，结果写入 `runtime_data/tmp/style_fit_formal_vs_baseline_compare_last.json`；本次只把 `style_fit_formal_blend_weight` 临时设为 `0.0` 重放纯 LGBM 基线，其余条件不变。
+      - 当前对照结论：4 个 trader 的 top20 `style_fit` 均值都上升，`stable=+0.188144`、`trend=+0.088289`、`opportunistic=+0.040996`、`explorer=+0.034763`。人话：这次接入不是“只有解释好看”，而是真把股票更往各自 trader 风格上拉了一步。
+      - 当前风险提醒：整体 top20 两两平均重合度从 `10.8333%` 小幅升到 `11.6667%`，主要来自 `stable__explorer` 这对从 `15%` 升到 `25%`；`opportunistic__explorer` 仍维持 `25%` 未改善。人话：这次更像是 `stable` 变强了，但 `explorer` 自己独特会赚的题材边界还不够清。
+      - 当前根因拆解（基于同窗口正式快照）：
+        - `000725.SZ`、`601390.SH` 是被 `stable` 这侧新增拉进 top20 的关键票，而 `explorer` 这侧本来就已在 top20；
+        - `601669.SH` 在 `stable` 里也被明显前推，但在 `explorer` 里本来就靠前；
+        - `002916.SZ`、`301308.SZ` 更像两边本来都不低、`style_fit` 只做轻微微调。
+      - 当前业务判断：暂不回退正式接入；后续优先修 `explorer` 的监督式标签、样本与特征边界，让它更会识别“修复型 / 错杀修复型”票，而不是让 `stable` 把共享强票继续吸走。
   - `[已完成]` 退役 `style_fit` 专用 compare 总分入口
     - 当前状态（2026-04-18，北京时间）：专用 compare 服务、对应 CLI、对应测试、对应文档描述已删除；原因不是 compare 代码跑不动，而是它会形成第二套 selector 评分口径，长期很容易脑裂。
     - 当前纪律：以后评估 `style_fit`，不再保留专用 compare 总分；统一改为“先看来源是否 supervised，再看风格是否分对人，再看正式 `selector_money_first_v2` 有没有把真钱层带坏”。
@@ -1728,11 +1782,20 @@
       - 当前最新人工刷新结果（2026-04-18 晚间，北京时间）：在同一正式 selector 版本上重训并刷新了带 trader 分布标定的新 shadow artifact 后，`trend` 已提升到 trader_bucket=`neutral`，`opportunistic` 提升到 trader_bucket=`fit`，`explorer` 仍为 `mismatch` 但 top1 原始分位已接近 `neutral` 边界，`stable` 仍偏弱。人话：以前确实有“尺子不对”的误伤，但 `stable / explorer` 还不能只靠换尺子解决，后面仍要继续补训练语义或特征。
       - 当前追加一轮最小修复决定（2026-04-18 晚间，北京时间）：本轮只继续修 `explorer`，不同时改 `stable`。原因是 `explorer` 当前最像“定义已对、但输入还不够会识别修复票”；最小增量优先补“短线止跌回稳”的解释特征，例如短期反弹、脱离局部低点、量能修复，再看 shadow 是否改善。人话：先让修复探索型真正看懂“开始修复”的票，这样更像在补赚钱能力，而不是继续把 4 个 trader 一起搅乱。
       - 该轮最小修复结果（2026-04-18 夜间，北京时间）：已补 `explorer` 的 3 条短线修复特征（`return_5d / rebound_from_10d_low / volume_recovery_ratio_5d`），并在 `scheduler_iofast` 内完成正式 shadow 重训与读板刷新。结果是：`explorer` 的 trader 均值从约 `0.246` 升到约 `0.309`，top 候选首次出现 `fit`，说明“修复启动”特征有一定帮助；但整体 bucket 仍是 `mismatch`，且 validation_corr 未转正，因此本轮记为“有局部改善、但不足以继续连跑多轮”的阶段性结果。
+      - 当前追加二轮最小修复结果（2026-04-19 下午，北京时间）：已在同一条监督式 `style_fit shadow` 训练链上继续补 `explorer` 的“修复区间 + 止跌回稳”非线性特征，不另开新训练框架。新增特征为 `return_10d / repair_zone_score_20d / repair_overheat_excess_20d / repair_falling_knife_excess_20d / volatility_contraction_ratio_5d_20d`，对应候选 artifact 为 `runtime_data/style_fit_shadow_supervised/2026-04-13_style_fit_shadow_manifest__style_fit_explorer_repair_zone_20260419_1408.json`。
+      - 当前训练层证据（2026-04-19 下午，北京时间）：在完整 `365d` 样本窗口下，`explorer` 的候选版监督模型 `validation_corr` 已从旧 `45d` artifact 的约 `-0.0536` 提升到约 `+0.0934`，且样本行数从约 `659` 提升到约 `6553`。人话：这次不是只把分数调漂亮，而是模型在更大样本上终于更像学到了“什么叫修复型机会”。
+      - 当前同窗口静态重排证据（2026-04-19 下午，北京时间）：在 `2026-04-17` 同一批正式 candidate snapshot 上，只替换 `explorer` 的新旧 `style_fit` 候选模型，`explorer` top20 出现 `3/20` 个换票，`002916.SZ / 600028.SH` 明显前推，说明新特征已经能改变正式 top20 的排序细节；但与 `stable` 的重合仍是 `5` 只，没有下降。人话：新模型开始会挑不同的修复票了，但还没强到把 `stable` 和 `explorer` 真正分开。
+      - 当前结论（2026-04-19 下午，北京时间，已按用户口径 adopt）：共享强票不再作为这轮 `explorer` 修法的硬阻断；当前 adopt 依据改为“训练层证据是否继续明显改善、正式候选 top20 是否确实发生有意义重排、且不引入第二套评分系统”。按这条口径，这轮代码修法保留、候选 artifact 保留，并允许进入正式 registry 作为当前 `style_fit shadow` 版本。人话：这次我们接受“有些强票本来就可以同时适合多个 trader”，重点不再是硬追求完全不重合，而是先让修复探索型更会学自己的赚钱题。
+      - 当前追加根因审计结论（2026-04-19 下午，北京时间）：已补 `runtime_data/tmp/style_fit_stable_explorer_shared_strong_audit_last.json`。审计结论是：`explorer` 新模型并非“完全没动”，但共享的 `000725.SZ / 002916.SZ / 301308.SZ / 601390.SH / 601669.SH` 这 5 只强票仍全部保留；其中 `002916.SZ` 更像“短线过热强票”，`601390.SH / 601669.SH` 更像“平滑稳健大票”，都不是理想的 `explorer_repair_v1` 专属样本。人话：当前根因已经从“特征太弱”进一步收口到“训练时还没有让 explorer 更重视真正修复型样本、也没有足够压低和 stable 重叠的题”。
+      - 当前补做的最小候选修法（2026-04-19 下午，北京时间，已 adopt）：我又试了一轮“只在现有监督式训练链里给 `explorer` 样本加修复型权重”的候选实验，输出为 `runtime_data/tmp/style_fit_explorer_repair_weighted_candidate_last.json`。结果是：训练层 `validation_corr` 进一步升到约 `+0.1245`，较上一轮候选约 `+0.0934` 继续提升，且 `explorer` top20 继续发生 `3/20` 的正式候选重排。人话：这轮不是只把分数做漂亮，而是在现有正式排序链里继续把 explorer 往“修复型”方向推了一步，因此值得进入主链。
+      - 当前纪律（2026-04-19 下午，北京时间）：这轮“explorer 样本权重版”正式保留在生产代码实现里，并写入监督式 `style_fit shadow` 契约；后续继续加强时，仍必须沿现有训练链小步改，不得为 explorer 新开第二套 selector 或第二套风格 compare。人话：这次修法正式收下，但以后还得继续按一条主线做，不准越修越分叉。
+      - 当前正式绑定结果（2026-04-19 下午，北京时间）：为了避免只绑定 explorer-only artifact 造成其他 3 个 trader 静默降级，正式 registry 已切到 4-trader 混合 artifact `runtime_data/style_fit_shadow_supervised/2026-04-13_style_fit_shadow_manifest__style_fit_explorer_repair_weighted_formal_20260419.json`：`stable / trend / opportunistic` 继续沿用上一版正式 shadow，`explorer` 切到本轮加权版新模型。人话：正式系统已经吃到 explorer 的新修法，但不会顺手把另外 3 个 trader 弄坏。
       - 当前阶段结论（2026-04-18 夜间，北京时间）：`style_fit` 线先阶段性收口，暂不继续连做更多实验；后续若再重启，优先回到“explorer / stable` 的训练语义与样本质量专项复核”，而不是继续小修小补堆更多特征。人话：这条线已经证明有方向感，但还没到值得继续熬更多轮的时候，先收住更省心。
       - 上一轮未做 trader 分布标定时的人工刷新结果：`opportunistic` 已从“全量 mismatch”改善到 trader_bucket=`neutral`、top1=`fit`；`explorer` 仍是 `mismatch`；`stable / trend` 在那一版 trader-aligned shadow 下也未形成正证据，因此才继续推进本轮“按 trader 训练分布标定”的修法。
     - 真钱辅助读板：统一复用正式 `stock_selection_quality_last.json.acceptance_summary` 的 `selector_money_first_v2`，重点看 `final_score_layer.by_trader[*].weighted_total_score` 与 `weighted_money_layer.by_trader[*].weighted_top10_avg_return`，禁止为 `style_fit` 再造第二套总分。
     - 当前结论（2026-04-18，北京时间）：已在正式 runtime 完成一次官方读板刷新；`runtime_data/stock_selector_registry__global.json.current.metadata.style_fit_source_mode`、`runtime_data/tmp/style_fit_shadow_report_last.json.style_fit_source_mode` 与当前正式 selector manifest 已统一切到 `supervised`，正式读板和训练出来的监督式版本已绑定一致。
-    - 当前边界（2026-04-18，北京时间）：虽然来源已经统一为监督式，但 `formal_use_allowed=false` 仍保持不变；人话：现在只是“终于看对了监督式证据”，还不是“已经允许它直接改正式排序赚钱”。
+    - 当前边界收口（2026-04-19，北京时间）：`formal_use_allowed=false` 继续只作为历史影子读板字段保留，不再代表“禁止进入正式排序”；当前正式排序是否可用，统一以 `supervised_source_guard + formal_blend_contract` 为准。人话：现在已经不是“只能看不能用”，而是“只要来源真是监督学习版，就允许小权重进正式排序”；这个旧字段以后只拿来兼容历史读板，不再单独决定业务结论。
+    - 当前补充收口（2026-04-19，北京时间）：`promotion_evidence_last.json::stock_selection_adopt_priority` 已同步切到 `selector_money_first_v2` 正式口径；以后正式晋级读板先按 trader 风格权重看 `5d/10d/20d/60d` 真钱层，再把 `profitability_gate` 当整体股票池健康提示，不再保留“先看 `20d/60d` 再看别的”的旧读法。
   - `[已完成]` 把 `style_fit / held_action_score` 继续同步到 `cloud_review / review_memory / profit_path_diagnostics` 的解释层
     - 当前状态（2026-04-18，北京时间）：`held_action_score` 已补 SSOT 契约，并已在 `scheduler_trader_plan_export` 计划落盘后接入 best-effort 自动刷新；固定输出仍为 `runtime_data/tmp/held_action_score_report_last.json`，只允许复用 `held_reasoning_snapshot / seat_state_action_summary / signals[*]` 做影子解释；`review_case_pack` 已能把 held 压力提炼成统一问题码并让 `review_memory` 吸收，`profit_path_diagnostics` 已补 `results.held_action_shadow_watch` 只读观察位；相关 Docker 回归已通过。
     - 当前真环境核对（2026-04-18 夜间，北京时间）：手动 smoke 已能写出 `runtime_data/tmp/held_action_score_report_last.json`；当前状态为 `missing_held_action_score_inputs`，含义是“报告入口可用，但最近正式计划缺少可评分的 held 结构化证据”。这不是代码失败；下一次 `trader_plan_export` 产出带 held 结构化证据的计划后，会 best-effort 自动刷新为可消费摘要。
@@ -1769,6 +1832,7 @@
   - `[条件触发]` 若未满足 `project_compare_ready_windows >= 3` 且 `project_compare_positive_delta_windows >= 2`，只能保留 shadow / apply_candidate，不得进入 apply
   - `[条件触发]` 若 apply 未达门槛，必须记录降级原因和下一步需要补的 compare / 诊断证据，避免重复申请正式接入
     - 当前真环境复核（2026-04-18 夜间，北京时间）：现有 `runtime_data/promotion_evidence_last.json` 未给出满足 `project_compare_ready_windows >= 3 && project_compare_positive_delta_windows >= 2` 的 Team Gate apply 证据；历史 `temp/*/team_gate_apply_18m/final_summary.json` 多为 `partial / summary_only`，不足以当正式 apply 依据；同时 `fix_jiaqiang_stage1_rootcause_last.json` 当前读到 `team_gate_loss.metric_value=-0.080332`、`loss_signal=team_gate_weaker_than_baseline`。因此当前正式结论是：继续停在 `shadow / apply_candidate`，不进入 apply。人话：现在没有足够证据证明“开 Team Gate 正式调权会更赚钱”，反而已有迹象说明它可能在吃利润。
+    - 口径澄清：这里的“继续停在 `shadow / apply_candidate`，不进入 apply”指的是**本阶段不新增或强化新的 Team Gate apply 方案**；不等于否认仓库里既有 `market_env_weight_policy_mode=apply` 的基础正式能力。后者是当前生产已有地基，前者是本方案下“是否允许继续加强/重准入”的结论，两者不要混读。
   - `[已完成]` 强化 `market_env_weight_policy_mode=shadow|apply` 的诊断字段
     - 当前状态：既有 `team_gate.market_env_bias` 已记录 `mode / status / freshness / apply_candidate`；本轮继续在简报侧暴露来源摘要，不改正式行为。
   - `[已完成]` 给 Team Gate 增加更清楚的 trader 权重来源说明
@@ -1823,6 +1887,11 @@
 - 为什么放到后面
   - 只有当前 1–5 阶段把上游、中游和 Team Gate 的证据地基做稳后，才知道 RL 真该卸什么职责，而不是瞎减负。
 
+- 当前阶段状态（防误读）
+  - `[已完成-文档/边界]` 迁移动线、五层职责矩阵、禁止回灌边界、阶段顺序与回滚原则已落盘。
+  - `[未完成-正式行为]` `RL observation / serving` 的正式输入可见性还没有按减负方案真正收口；当前不能宣称“RL 已整体完成减负”。
+  - 人话：这一阶段现在完成的是“施工图和红线”，不是“已经把 RL 身上的活都卸下来了”。
+
 - 验收方式
   - 验收分级：迁移矩阵按 A 类；涉及 RL 输入可见性或禁止回灌测试时按 G 类。
   - 形成一份 `RL 职责迁移矩阵`，至少写清：
@@ -1857,9 +1926,9 @@
       - 影子输出不得进入正式排序 / 持仓裁决 / Team Gate 权重；
       - 至少能和 `offline_eval / promotion_evidence / profit_path_diagnostics` 同窗口对照。
     - 当前状态：
-      - `style_fit` 契约草案与稳定 shadow 读板产物已完成；
-      - 当前只读落盘入口：`runtime_data/tmp/style_fit_shadow_report_last.json`；
-      - `held_action_score` 的只读落盘入口已定为 `runtime_data/tmp/held_action_score_report_last.json`，当前只做影子解释，不宣称已迁出 RL 职责。
+      - 这批的“地基工作”已完成：`style_fit` 与 `held_action_score` 都已有最小契约、固定落盘路径与解释层消费者；
+      - `style_fit` 的影子读板入口为 `runtime_data/tmp/style_fit_shadow_report_last.json`，且已在后续小权重正式排序接入时继续保留 diagnostics 留痕；
+      - `held_action_score` 的只读落盘入口已定为 `runtime_data/tmp/held_action_score_report_last.json`，当前仍只做影子解释，不宣称已迁出 RL 职责。
   - 第三批：正式接入或 RL 输入可见性变更
     - 迁移内容：
       - 监督评分进入正式候选排序；
@@ -1872,13 +1941,15 @@
       - 必须证明没有把最终 `promotion_evidence / Team Gate / capital_scale_hint / execution_gate` 回灌给 RL；
       - 必须有明确回滚路径。
     - 当前状态：
-      - 本阶段不直接做。
+      - 本阶段不做“RL observation / serving 输入字段调整”；
+      - 但其中的 `style_fit -> 正式候选排序小权重混分` 已在后续监督式证据稳定后小步落地，当前正式排序允许在 `supervised_source_guard` 下消费监督式 `style_fit`；
+      - `held_action_score`、Team Gate 新 apply 方案与 RL 输入可见性变更，当前仍未进入这批正式迁移。
 
 - 工作项
   - `[已完成]` 开工前必须回看 `7.1 小卡 1`，确认迁出字段当前状态属于 `已诊断 / 影子验证 / 待实现`，还是已具备正式接入条件
-    - 当前状态（2026-04-17，北京时间）：已按状态核对表确认本轮只做第一批只读解释与读板迁移，不做正式主链接入。
+    - 当前状态（2026-04-19，北京时间）：本轮先完成第一批只读解释与读板迁移，并把第二批所需契约/落盘路径补齐；后续 `style_fit` 已在独立监督式证据满足后进入第三批里的“小权重正式排序”子项，但这不代表 RL observation / serving 已整体完成减负迁移。
   - `[已完成]` 建立 `RL 职责 -> 接手模块 -> 使用规则` 迁移矩阵（文档草案）
-    - 当前状态（2026-04-15，北京时间）：本文件已补 `8.7.1 RL 职责迁移矩阵（草案）`，把“谁接手、项目是否直用、RL 是否只读参考、哪些禁止回灌、当前是否已落地”写成统一表述；本轮只做方案落盘，不宣称对应代码已全部接线完成。
+    - 当前状态（2026-04-19，北京时间）：本文件已补 `8.7.1 RL 职责迁移矩阵（草案）`，把“谁接手、项目是否直用、RL 是否只读参考、哪些禁止回灌、当前是否已落地”写成统一表述；当前必须明确区分“迁移动线/边界已落盘”与“RL 正式行为已大量外迁”是两件事，禁止混写成“阶段 6 做完 = RL 已减负完成”。
   - `[已完成]` 为 `style_fit / held_action_score / posterior / Team Gate` 输出定义“项目直用 / RL 只读参考 / 禁止回灌”分类（文档草案）
     - 当前状态（2026-04-15，北京时间）：已把你最关心的 5 层风格承载能力并入同一张迁移矩阵，后续多 AI 可直接按这张表排“先做哪层、哪些字段先只读、哪些结果不能再喂回 RL”。
   - `[已完成]` 明确第一批、第二批、第三批迁移职责的准入条件
@@ -1902,8 +1973,575 @@
     - 要按这 5 层一起看，避免把本来已迁出的职责又写回 RL。
   - 实施纪律：
     - 后续凡是涉及这 5 层职责迁移、解释字段落地、RL 输入调整、Team Gate / posterior / held 语义变更的任务，立项前必须先对照本矩阵对应层的“工作状态 / 实施前核对 / 验收锚点”；
-    - 若实施方案与本矩阵不一致，必须先回写本节或上层契约文档，再进入代码改动；
-    - 未引用本矩阵就直接改代码，视为高风险乱作，不应进入正式实现。
+  - 若实施方案与本矩阵不一致，必须先回写本节或上层契约文档，再进入代码改动；
+  - 未引用本矩阵就直接改代码，视为高风险乱作，不应进入正式实现。
+
+### 8.7.2 RL 减负执行版分步方案（当前推荐顺序）
+
+- 我们想做什么（目标）
+  - 把 RL 减负从“方向”变成“能按步骤施工的方案”，让后续实施时知道先减什么、后减什么、每一步怎么验收、失败怎么停。
+- 为什么要做（贴近炒股赚钱）
+  - RL 现在仍是正式 trader 主脑；如果减负时一次动太多，很容易把本来还能赚钱的局部动作能力一起砍掉，导致正式选股、持仓、调权、执行解释同时失真。
+- 做完如何判断有没有用（验收）
+  - 每一步都必须能回答 3 个问题：
+    - 这一步是不是只动了一层；
+    - 正式赚钱证据有没有被带坏；
+    - 回滚后能不能回到上一步稳定状态。
+
+- 总原则（必须同时满足）
+  - 一次只动一层，不允许“候选池 + posterior + Team Gate + RL reward”同批混改。
+  - 先让替代模块稳定直用，再减少 RL 对应职责；不允许“接手者还没站稳，就先砍 RL”。
+  - 先改项目直用链，再决定 RL 是否只读参考；最后才讨论 reward / observation / serving 适配。
+  - 减负的目标不是“让 RL 变弱”，而是“让 RL 只做它最擅长、最难被规则稳定接管的局部动作”。
+
+- 与五层职责迁移矩阵的对应关系（防遗漏）
+  - 第 1 层：上游候选池 / 角色题库
+    - 对应 `Step B1`；先稳住候选池风格分化，再谈 RL 少看什么。
+  - 第 2 层：`style_fit / held_action_score`
+    - 对应 `Step B2`；`style_fit` 可先小权重正式直用，`held_action_score` 继续 shadow。
+  - 第 3 层：posterior / 仓位可信度
+    - 对应 `Step B3`；先让仓位可信度与 regime 解释稳定归位。
+  - 第 4 层：Team Gate / 团队调权
+    - 对应 `Step B3 + Step C`；先做解释和证据，再审计哪些中间字段未来允许 RL 只读参考。
+  - 第 5 层：RL 保留层 / trader 内局部动作与 held 微调
+    - 对应 `Step D`；这是最终收口对象，不应提前削弱。
+  - 结论：
+    - 当前 `A-D` 已覆盖五层矩阵，没有漏掉“RL 仍需保留的第 5 层”；
+    - 但执行时必须继续坚持“先 1–4 层稳定，再动第 5 层”，否则会伤到正式交易能力。
+
+- Step A：固定边界，不做 RL 行为改动
+  - 目标：
+    - 把“哪些层项目直接用、哪些层 RL 只读参考、哪些层禁止回灌”写死，防止假减负。
+  - 当前对应：
+    - 已由 `8.7 / 8.7.1`、`README.md`、`docs/architecture/PROJECT_CONTRACTS.md` 完成大部分落地。
+  - 本步不允许做的事：
+    - 不改 `RL incumbent basket serving`；
+    - 不改 reward；
+    - 不改 observation 输入；
+    - 不改动作空间。
+  - 停止条件：
+    - 若还答不清“这层是项目直用、RL 只读、还是禁止回灌”，不能进入 Step B。
+
+- Step B：先让非 RL 层稳定接手“解释与辅助排序职责”
+  - 目标：
+    - 先把最适合由非 RL 层承担的职责做稳，例如候选池风格分化、`style_fit` 风格适配、posterior 仓位可信度、Team Gate 权重解释。
+  - 当前推荐顺序：
+    - B1：上游候选池 / `feature_scope_by_trader`
+    - B2：`style_fit` 小权重正式排序 + `held_action_score` 继续 shadow
+    - B3：posterior / Team Gate trader 级解释
+  - 验收锚点：
+    - `stock_selection_quality`
+    - `selector_money_first_v2`
+    - `promotion_evidence`
+    - `profit_path_diagnostics`
+  - 进入下一步前必须满足：
+    - 至少有一层替代模块已经稳定直用；
+    - 没有明显拖坏正式收益质量、回撤、换手或持有稳定性。
+
+- Step C：只在“替代层已稳定”后，才评估 RL 是否真的可以少看/少管
+  - 目标：
+    - 不是立刻改 RL，而是先判断：某项职责是否已经被别的层接稳，RL 是否可以从“直接承担”降为“只读参考”或“完全不看”。
+  - 当前重点对象：
+    - C1：最终候选裁决结果，禁止再回灌 RL
+    - C2：最终 `Team Gate` 结论，禁止再回灌 RL
+    - C3：最终 `capital_scale_hint / execution_gate`，禁止再回灌 RL
+    - C4：中间稳定证据字段，才允许讨论是否作为 RL 只读参考
+  - 本步允许的改动：
+    - 只做“输入可见性审计 / 回灌边界测试 / 影子回放”
+  - 本步不允许的改动：
+    - 不直接改正式 reward 默认值；
+    - 不直接改正式训练默认 observation；
+    - 不直接改 RL serving 主语义。
+  - 进入下一步前必须满足：
+    - `rl_closure_readiness` 显示前置条件满足；
+    - 已有对应 G 类测试与模型一致性校验路径。
+
+### 8.7.3 Step C：RL 输入可见性审计清单（真正开始减负前必须逐项核对）
+
+- 我们想做什么（目标）
+  - 在真正调整 `RL observation / serving` 前，先把“RL 现在能看到什么、以后不该再看到什么、哪些中间证据可以考虑只读参考”查清楚。
+- 为什么要做（贴近炒股赚钱）
+  - 如果不先做这份清单，最容易出现的坏结果就是：表面上别的模块接手了，实际上最终候选、最终调权、最终门禁结果还在偷偷喂给 RL，系统会变成假减负。
+- 做完如何判断有没有用（验收）
+  - 看这份清单能不能把每个输入字段明确归入 4 类：`保留`、`候选只读`、`禁止回灌`、`待裁定`；并且能落到代码入口、测试和回滚路径。
+
+- 审计范围（必须覆盖）
+  - `RL observation builder`
+  - `RL serving runtime`
+  - `trader_signals_snapshot`
+  - `trading_plan_generation_service_trader_rl_serving`
+  - 与 `TeamDecisionCoordinator / Team Gate / posterior / execution gate` 相邻的输入拼装点
+
+- 每个字段必须回答的 6 个问题
+  - 这是谁生产的？
+  - 这是中间证据，还是最终裁决？
+  - 项目是否已经直接使用它？
+  - RL 当前是否在读它？
+  - 若继续给 RL 读，它是“稳定中间证据”还是“最终答案伪装”？
+  - 去掉后是否会破坏当前正式主链语义？
+
+- 4 类审计结论（固定标签）
+  - `keep_in_rl`
+    - 人话：这是 RL 当前仍应保留的局部动作上下文，不能随意拿掉。
+  - `readonly_candidate_for_rl`
+    - 人话：这是稳定中间证据，未来可以讨论只读参考，但不能直接当最终答案。
+  - `forbidden_feedback_to_rl`
+    - 人话：这是项目最终裁决层结果，绝不能再回灌 RL。
+  - `need_manual_decision`
+    - 人话：当前还说不清是中间证据还是最终答案，必须单独立项判断。
+
+- 当前默认应判为 `forbidden_feedback_to_rl` 的内容
+  - 最终候选裁决结果
+  - 最终 `Team Gate` 结论
+  - 最终 `capital_scale_hint`
+  - 最终执行门禁结果
+  - 最终 `promotion_evidence` 建议
+  - 任何已经带有“系统最终批准/拒绝/放大/缩小”语义的字段
+
+- 当前可优先评估为 `readonly_candidate_for_rl` 的内容
+  - 稳定版 trader 身份摘要
+  - 候选池范围摘要
+  - 非最终的 posterior 中间解释字段
+  - 非最终的 regime 条件证据字段
+  - 不直接带最终裁决语义的持仓上下文统计
+
+- 当前默认应继续 `keep_in_rl` 的内容
+  - `trader_intended_target_position`
+  - `urgency`
+  - `held_keep / held_reduce / held_exit / held_add` 局部动作上下文
+  - trader 内局部持仓/现金/槽位约束中，确属局部动作必需的非最终统计
+
+- 审计输出格式（后续实施固定照抄）
+  - 字段名
+  - 生产模块
+  - 消费模块
+  - 当前分类：`keep_in_rl | readonly_candidate_for_rl | forbidden_feedback_to_rl | need_manual_decision`
+  - 业务理由
+  - 相关测试
+  - 移除/保留后的回滚方式
+
+- 进入 Step D 前，Step C 必须满足的完成定义
+  - 至少完成一版“RL 输入可见性审计表”
+  - 至少补一组“禁止回灌 RL 终局裁决字段”测试
+  - 至少确认一批字段属于 `forbidden_feedback_to_rl`
+  - 没有出现“删掉后正式赚钱链路直接坏掉，但原因说不清”的情况
+
+- 当前基于真实代码入口的 RL 输入审计表草案（2026-04-19，北京时间）
+  - 入口 1：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py`
+    - 当前职责：
+      - 把上游 per-trader 候选与账户/持仓上下文喂给 `predict_trader_rl_target_rows(...)`，再把 RL 输出映射成正式 `signals`。
+    - 当前真实输入组：
+      - `ranked_symbols`
+      - `selection_scores_raw`
+      - `effective_scores`
+      - `symbol_to_df`
+      - `portfolio_context`
+      - `owned_symbol_positions`
+    - 当前审计判断：
+      - `ranked_symbols / selection_scores_raw / effective_scores` → `readonly_candidate_for_rl`
+        - 人话：这是上游候选范围和相对强弱摘要，当前可作为 RL 的局部上下文参考；它们不是最终团队裁决，也不是最终下单答案。
+      - `symbol_to_df / owned_symbol_positions / portfolio_context` → `keep_in_rl`
+        - 人话：这是 RL 做局部目标仓位判断的基础市场与持仓上下文，短期不能直接拿掉。
+  - 入口 2：`zservices/training/rl_serving_runtime.py`
+    - 当前职责：
+      - 把 live state 注入正式 seat env，构造 observation，调用 incumbent 模型，输出每个 symbol 的 `target_position / action_hint / urgency`。
+    - 当前真实依赖：
+      - manifest / registry signature（`observation_schema_version / feature_set_id / env_family / action_space_family / seat_symbol_count`）
+      - live seat state（`approved_buying_power / deployable_cash / reserved_cash / committed_capital`）
+      - live holding state（`shares_total / sellable_shares / locked_shares_today / avg_cost / current_position_ratio`）
+      - selection context（`ranked_symbols / effective_scores / selection_scores_raw`）
+    - 当前审计判断：
+      - manifest/signature → `keep_in_rl`
+        - 人话：这是保证模型和输入配方一致的基本契约，不属于减负优先删除对象。
+      - live seat state / live holding state → `keep_in_rl`
+        - 人话：这是 RL 做局部动作必须知道的席位预算和持仓事实。
+      - selection context → `readonly_candidate_for_rl`
+        - 人话：可以给 RL 看“有哪些候选、相对谁更强”，但不应升级成“系统已经替 RL 做完最终答案”。
+  - 入口 3：`zservices/training/rl_serving_runtime_observation.py`
+    - 当前职责：
+      - 把 `portfolio_context + owned_symbol_positions + ranked_symbols + symbol_to_df` 投影成 live seat state 和 active symbols。
+    - 当前真实输入组：
+      - `seat_state.deployable_cash / reserved_cash / approved_buying_power / committed_capital`
+      - `position_rows.shares_total / sellable_shares / locked_shares_today / avg_cost`
+      - `ranked_symbols`
+      - `symbol_to_df.close`
+    - 当前审计判断：
+      - seat / position / latest price → `keep_in_rl`
+      - ranked_symbols → `readonly_candidate_for_rl`
+    - 重点提醒：
+      - 这里当前没有读 `promotion_evidence`、最终 `Team Gate` 结论、最终 `capital_scale_hint` 或最终执行门禁结果；后续若这些字段出现在这里，默认按高风险处理。
+  - 入口 4：正式最终裁决结果（当前应持续禁入 RL）
+    - 当前默认应保持 `forbidden_feedback_to_rl`：
+      - 最终 `promotion_evidence` 建议
+      - 最终 `Team Gate` 结论
+      - 最终 `capital_scale_hint`
+      - 最终执行门禁结果
+      - 最终下单批准/拒绝结果
+    - 人话：
+      - 这些都属于“项目已经替 RL 做完决定”的答案，若再喂回 RL，就不是减负，而是换名字继续让 RL 学系统最终裁决。
+  - 入口 5：消费者已核对、当前可以收口的字段
+    - 当前归类 `forbidden_feedback_to_rl`：
+      - `policy_entry_score`
+      - `seat_action_mode`
+      - `seat_budget_ok`
+      - `budget_block_reason`
+    - 当前新增边界读板：
+      - `portfolio_context_guard`
+      - 固定策略名：`seat_state_snapshot_only_v1`
+      - 人话：这是“RL 入口这次到底保留了哪些 portfolio_context key、又挡掉了哪些 key”的边界摘要，只负责说明护栏有没有生效，不参与任何交易裁决。
+    - 当前仍保留 `need_manual_decision`：
+      - 未来若出现的 `team_gate.market_env_bias` 中间解释字段
+    - 人话：
+      - 上面 4 个字段现在已经确认是“项目正式输出给下游策略/合同/读板使用的后处理字段”，不应再回灌给 RL；真正还没判清的，只剩未来可能出现的新中间解释字段。
+
+- 当前 4 个边界字段的消费者核对结论（2026-04-19，北京时间）
+  - 字段：`policy_entry_score`
+    - 当前正式消费者：
+      - `zservices/trading/trading_policy_service.py`
+      - `zservices/trading/score_return_calibration_service.py`
+      - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_exit_policy.py`
+      - `docs/architecture/PROJECT_CONTRACTS.md` 固定契约
+    - 业务结论：
+      - 这是项目下游直接使用的“稳定入场可比较分数”，不是 RL observation 该回看的原始环境事实。
+    - 为什么不能回灌 RL：
+      - 它已经是 RL 输出与上游选股强度、目标缺口等做完组合后的下游消费分；若再喂回 RL，会把“项目后处理判断”倒灌回主脑。
+    - 当前归类：
+      - `forbidden_feedback_to_rl`
+  - 字段：`seat_action_mode`
+    - 当前正式消费者：
+      - `zservices/trading/contracts/trading_plan_contracts.py`
+      - `zservices/preflight/profit_path_diagnostics_service.py`
+      - `docs/architecture/PROJECT_CONTRACTS.md`
+      - 多个 UI / evidence / offline_eval 读板测试
+    - 业务结论：
+      - 这是正式计划对“当前动作属于 blocked / active_buy / held_keep / held_reduce / held_exit”的执行语义标签，属于项目输出解释层。
+    - 为什么不能回灌 RL：
+      - 它是 RL action 与预算/持仓事实组合后的后处理标签，不是原始局部上下文；回灌会把执行解释结果再喂回主脑。
+    - 当前归类：
+      - `forbidden_feedback_to_rl`
+  - 字段：`seat_budget_ok`
+    - 当前正式消费者：
+      - `zservices/trading/contracts/trading_plan_contracts.py`
+      - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py`
+      - `docs/architecture/PROJECT_CONTRACTS.md`
+      - 交易计划页 / overview / evidence 读板测试
+    - 业务结论：
+      - 这是把 live seat 预算事实压缩成“当前是否允许该加仓动作”的后处理布尔结论，给项目下游合同和解释链直接使用。
+    - 为什么不能回灌 RL：
+      - RL 已经能直接看到 `approved_buying_power / deployable_cash / reserved_cash / committed_capital`；再看这个布尔结果，只会学到下游预算判断答案。
+    - 当前归类：
+      - `forbidden_feedback_to_rl`
+  - 字段：`budget_block_reason`
+    - 当前正式消费者：
+      - `zservices/trading/contracts/trading_plan_contracts.py`
+      - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py`
+      - `docs/architecture/PROJECT_CONTRACTS.md`
+      - 交易计划页 / evidence / profit_path diagnostics 读板
+    - 业务结论：
+      - 这是给人和下游诊断解释“为什么没买成/为什么被预算卡住”的明确原因字段。
+    - 为什么不能回灌 RL：
+      - 这不是环境原始事实，而是已经做完预算判读后的解释答案；回灌只会让 RL 读到“系统已经帮你总结好的原因”。
+    - 当前归类：
+      - `forbidden_feedback_to_rl`
+
+- `team_gate.market_env_bias` 系列字段的当前收口与未来新增规则（2026-04-19，北京时间）
+  - 当前已知真实消费者：
+    - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py`
+    - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py`
+    - `zservices/preflight/trading_plan_briefing_service.py`
+    - `zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_report_generators.py`
+  - 当前业务结论：
+    - 这类字段现在主要承担 Team Gate 权重来源解释、briefing 摘要和 offline_eval 报告留痕职责。
+    - 人话：现在它是“给人看懂为什么 Team Gate 这样偏”的说明材料，不是 RL 该直接消费的交易上下文。
+  - 当前默认状态：
+    - `diagnostics_only`
+    - `need_manual_decision`
+  - 当前硬边界：
+    - 未完成字段级消费者核对前，不得进入 `predict_trader_rl_target_rows(...)`、`build_live_seat_runtime_state(...)`、`build_trader_signals_from_rl_serving(...)` 的正式输入。
+    - 未完成同窗口 `offline_eval / promotion_evidence / profit_path_diagnostics` 复核前，不得从 `diagnostics_only` 升级成 `readonly_candidate_for_rl`。
+    - 若未来字段语义已经接近“最终 Team Gate 结论 / 最终权重缩放答案”，直接按 `forbidden_feedback_to_rl` 处理，不再走灰区。
+  - 新增字段即审计规则（固定执行）
+    - 只要新增 `team_gate.market_env_bias*` 同族字段，必须先回写本节，再改代码。
+    - 每个新增字段必须至少写清：
+      - 字段名
+      - 生产模块
+      - 消费模块
+      - 当前分类
+      - 业务后果（贴近炒股赚钱）
+      - 相关测试
+      - 回滚方式
+    - 若只进入 briefing / offline_eval / diagnostics / UI 解释层，可暂留 `diagnostics_only + need_manual_decision`。
+    - 若申请进入 RL 只读输入，必须先补：
+      - 字段消费者核对
+      - “不等于最终 Team Gate 裁决”的业务说明
+      - 最小禁止回灌测试
+      - 必要时的同窗口正式证据复核
+  - 最小测试计划（当前先锁规则，不改行为）
+    - 文档回归：`tests/unit/test_fix_jiaqiang_1_execution_cards.py`
+    - RL 入口边界：`tests/unit/zservices/test_rl_serving_runtime.py`
+    - Team Gate 现有模式/解释链地基：`tests/unit/zservices/test_trading_plan_team_gate_policy_modes.py`
+  - Step C 附卡：`market_env_bias_*` 升级为 RL 只读输入的准入清单
+    - 目标：
+      - 只在确有业务价值时，才允许某个 `market_env_bias_*` 字段从 `diagnostics_only` 升到 `readonly_candidate_for_rl`。
+    - 为什么要做（贴近炒股赚钱）：
+      - 如果把 Team Gate 的解释字段过早喂给 RL，最直接的坏处不是“多一个字段”，而是 RL 会学到系统已经做过的权重判断，后面真实交易更可能变成重复系统答案，而不是学更好的局部动作。
+    - 5 个必须同时满足的准入条件：
+      - 第 1 条：字段消费者已核对
+        - 必须明确写出生产模块、消费模块、当前只在哪些 briefing / diagnostics / offline_eval 路径出现。
+      - 第 2 条：字段不等于最终 Team Gate 裁决
+        - 必须用易懂中文说明：它只是中间解释，不是最终 `weights_by_trader`、最终 `apply` 结论、最终缩放答案。
+      - 第 3 条：同窗口正式证据不冲突
+        - 必须核对 `offline_eval / promotion_evidence / profit_path_diagnostics`，确认没有出现“解释字段看着很好，但正式赚钱证据反而变差”的冲突。
+      - 第 4 条：最小禁止回灌测试已补
+        - 必须补 RL 入口边界测试，确保只允许申请中的那一个字段进入讨论，不把同族终局字段一并带进来。
+      - 第 5 条：回滚路径明确
+        - 必须能一键退回 `diagnostics_only + need_manual_decision`，且不影响 Team Gate 现有 briefing / offline_eval 解释链。
+    - 任一条不满足时的默认动作：
+      - 不升级；
+      - 保持 `diagnostics_only + need_manual_decision`；
+      - 只允许继续写解释层，不允许进入 RL 正式输入。
+    - 当前阶段结论：
+      - 截至 `2026-04-19`，`market_env_bias_*` 还不满足上述 5 条同时成立，因此当前不申请升级为 `readonly_candidate_for_rl`。
+
+- 当前字段级审计表（最小固定版，后续新增字段先补这里）
+  - 字段：`ranked_symbols`
+    - 生产模块：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py`
+    - 消费模块：`zservices/training/rl_serving_runtime.py`、`zservices/training/rl_serving_runtime_observation.py`
+    - 当前分类：`readonly_candidate_for_rl`
+    - 业务理由：候选池范围摘要可以给 RL 看“有哪些题”，但它不是最终放行答案。
+    - 相关测试：`tests/unit/zservices/test_rl_serving_runtime.py`
+    - 回滚方式：若后续发现它造成假减负误读，可先退回“只保留 held symbols + 必要 live state”，不影响正式 Team Gate / promotion 主链。
+  - 字段：`selection_scores_raw`
+    - 生产模块：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py`
+    - 消费模块：`zservices/training/rl_serving_runtime.py`
+    - 当前分类：`readonly_candidate_for_rl`
+    - 业务理由：这是上游原始强弱摘要，不是系统最终批准/拒绝结果。
+    - 相关测试：`tests/unit/zservices/test_rl_serving_runtime.py`
+    - 回滚方式：若后续怀疑它仍过近最终答案，可先只保留 `ranked_symbols`，移除 raw score 但不改正式排序主链。
+  - 字段：`effective_scores`
+    - 生产模块：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py`
+    - 消费模块：`zservices/training/rl_serving_runtime.py`
+    - 当前分类：`readonly_candidate_for_rl`
+    - 业务理由：这是候选相对强弱的稳定中间证据，不等于最终团队裁决。
+    - 相关测试：`tests/unit/zservices/test_rl_serving_runtime.py`
+    - 回滚方式：若后续要进一步减负，可先改成“不传 effective 只传 ranked order”，正式候选池不回滚。
+  - 字段：`symbol_to_df.close`
+    - 生产模块：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py`
+    - 消费模块：`zservices/training/rl_serving_runtime_observation.py`
+    - 当前分类：`keep_in_rl`
+    - 业务理由：这是 RL 计算局部目标仓位、持仓比例和 T+1 可卖状态的市场事实，短期不能拿掉。
+    - 相关测试：`tests/unit/zservices/test_rl_serving_runtime.py`
+    - 回滚方式：不回滚；若要改，只能在模型契约升级时连同 observation contract 一起改。
+  - 字段：`portfolio_context.seat_state_snapshot.{approved_buying_power,deployable_cash,reserved_cash,committed_capital}`
+    - 生产模块：`TeamDecisionCoordinator / trading plan inputs` 组装链
+    - 消费模块：`zservices/training/rl_serving_runtime.py`、`zservices/training/rl_serving_runtime_observation.py`
+    - 当前分类：`keep_in_rl`
+    - 业务理由：这是 RL 做局部动作时看到的席位预算事实，不是最终晋级建议。
+    - 相关测试：`tests/unit/zservices/test_rl_serving_runtime.py`、`tests/unit/zservices/test_trading_plan_generation_rl_serving_switch.py`
+    - 回滚方式：不直接回滚；若以后收口，必须先证明替代层已稳定接手局部预算判断。
+  - 字段：`owned_symbol_positions.{shares_total,sellable_shares,locked_shares_today,avg_cost}`
+    - 生产模块：持仓快照/账户上下文链
+    - 消费模块：`zservices/training/rl_serving_runtime.py`、`zservices/training/rl_serving_runtime_observation.py`
+    - 当前分类：`keep_in_rl`
+    - 业务理由：这是 RL 管已持仓微调必须知道的真实持仓事实。
+    - 相关测试：`tests/unit/zservices/test_rl_serving_runtime.py`
+    - 回滚方式：不直接回滚；若要减少，只能在“RL 不再负责 held 微调”被证实后另立项。
+  - 字段：`policy_entry_score`
+    - 生产模块：`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py`
+    - 消费模块：`zservices/trading/trading_policy_service.py`、`zservices/trading/score_return_calibration_service.py`、`trading_plan_generation_service_exit_policy.py`
+    - 当前分类：`forbidden_feedback_to_rl`
+    - 业务理由：它已被正式策略与评估链直接消费，是 RL 输出经下游稳定组合后的项目直用分数，不再属于 observation 原始上下文。
+    - 相关测试：`tests/zservices/trading/test_trading_policy_service.py`、`tests/unit/zservices/test_rl_serving_runtime.py`
+    - 回滚方式：若后续有人误接回 RL，优先回退 observation/serving 入口改动，保留它在正式策略/评估链的消费职责不变。
+  - 字段：`seat_action_mode / seat_budget_ok / budget_block_reason`
+    - 生产模块：`zservices/training/rl_serving_runtime.py`
+    - 消费模块：`zservices/trading/contracts/trading_plan_contracts.py`、`trading_plan_generation_service_team_signals.py`、交易计划页 / diagnostics / evidence 读板
+    - 当前分类：`forbidden_feedback_to_rl`
+    - 业务理由：这是 RL action 经预算/持仓事实判读后的正式执行语义与解释结果，项目下游直接消费，但不应回喂主脑。
+    - 相关测试：`tests/unit/zservices/test_rl_serving_runtime.py`、`tests/unit/zservices/test_phaseA_seat_contracts.py`
+    - 回滚方式：若后续有人误把这组字段接回 RL，回退 RL 输入改动；同时继续保留它们在正式合同/读板中的解释职责。
+  - 字段：最终 `promotion_evidence` 建议
+    - 生产模块：`zservices/trading/promotion_evidence_service.py`
+    - 消费模块：正式晋级审查链
+    - 当前分类：`forbidden_feedback_to_rl`
+    - 业务理由：这是系统已经给出的“是否值得继续投入/放行”的最终答案，不能喂回 RL。
+    - 相关测试：当前以 `tests/unit/test_fix_jiaqiang_1_execution_cards.py` 文档护栏 + `tests/unit/zservices/test_promotion_evidence_service.py` 正式职责边界保护
+    - 回滚方式：若未来有人尝试接入，必须先回退该入口改动，并恢复“promotion 只读正式证据链”边界。
+  - 字段：最终 `Team Gate` 结论 / 最终 `capital_scale_hint` / 最终执行门禁结果
+    - 生产模块：Team Gate / posterior / execution gate 正式裁决链
+    - 消费模块：正式团队调权、仓位缩放、执行约束链
+    - 当前分类：`forbidden_feedback_to_rl`
+    - 业务理由：这些都属于系统最终裁决层结果，若回灌 RL，会让 RL 学到“系统最后怎么判我”，不是学更好的局部动作。
+    - 相关测试：当前以 `tests/unit/test_fix_jiaqiang_1_execution_cards.py` 文档护栏 + RL serving 正式入口参数边界测试保护
+    - 回滚方式：若未来误接入，优先从 RL serving / observation 入口移除，再复跑 RL 主链回归测试确认主线未污染。
+
+- `readonly_candidate_for_rl` 后续若继续缩减的建议顺序（2026-04-19，北京时间）
+  - 我们想做什么（目标）
+    - 给后续 RL 减负一个稳妥顺序，明确先减哪组、后减哪组，避免一次删错把正式交易链带坏。
+  - 为什么要做（贴近炒股赚钱）
+    - 这 3 组字段都来自候选池上下文，但它们对正式交易输出的影响轻重不同；先删影响最轻的，才能减少对真钱计划、回放解释和下游评分的破坏。
+  - 做完如何判断有没有用（验收）
+    - 后续若真开始缩减，必须按这个顺序逐项尝试；每减一项，都要看 `offline_eval / promotion_evidence / profit_path_diagnostics` 有没有被带坏。
+  - 第 1 优先：`selection_scores_raw`
+    - 推荐先减原因：
+      - 它当前主要用于 `dropped_ranked_symbols_examples` 和正式输出里的 `selection_score_raw` 留痕；
+      - 不直接参与 RL 模型 observation；
+      - 也不直接参与 `action_hint / target_position` 的生成。
+    - 人话：
+      - 它更像“原始分数说明”，不是当前 RL 局部动作必需的骨架字段。
+    - 开减前必须补：
+      - 确认下游读板/解释层允许缺少 raw score，或已有替代摘要。
+  - 第 2 优先：`effective_scores`
+    - 推荐第二个减原因：
+      - 它虽然不直接进 observation，但当前会参与 `confidence / raw_strength / dropped_ranked_score_*` 这类后处理输出；
+      - 比 `selection_scores_raw` 更接近正式输出质量，所以不宜先动。
+    - 人话：
+      - 它不是最底层 observation，但已经会影响“系统怎么看这笔动作有多强”，所以要晚于 raw score 再减。
+    - 开减前必须补：
+      - 明确 `confidence / raw_strength` 改由什么稳定替代；
+      - 确认交易计划页与 diagnostics 不会因此失去关键解释。
+  - 第 3 优先：`ranked_symbols`
+    - 推荐最后再碰原因：
+      - 它当前参与 active symbols 投影，是 RL seeing 哪些候选票、哪些 held 之外新票能进 slots 的结构性输入；
+      - 过早拿掉，最容易直接造成“只有 held，没有新候选”或 observation slots 失真。
+    - 人话：
+      - 这是当前 3 组里最接近骨架的一个，不能先删。
+    - 开减前必须补：
+      - 先有稳定的替代投影机制，例如确定性的 slot 候选摘要或更窄但可复现的候选集合；
+      - 确认 `no_active_symbols_for_rl_serving / projection_loss` 不会明显恶化。
+  - 当前最省心结论：
+    - 若阶段 6 后续真要继续减 `readonly_candidate_for_rl`，推荐顺序固定为：
+      - `selection_scores_raw` → `effective_scores` → `ranked_symbols`
+    - 未按这个顺序推进时，必须先在本节补“为什么要跳步”的业务理由。
+  - `readonly_candidate_for_rl` 缩减时的最小 shadow 实验验收清单（固定口径）
+    - 我们想做什么（目标）
+      - 验证“这项责任拆出去后，系统主链没有被破坏，替代承担方能稳定接住这部分职责”，而不是证明“比 RL 更赚钱”。
+    - 为什么要做（贴近炒股赚钱）
+      - RL 减负是在做职责迁移，不是在做新的赚钱 PK；局部 shadow 若被误做成“必须更赚钱”，最容易把职责迁移和系统级收益归因混在一起，最后既说不清哪里坏了，也补不准新责任承担方。
+    - 基础总原则（适用于所有 RL 拆职责，除非单独写明特殊原因）
+      - 局部 shadow：只看稳定与可归因。
+      - 正式删除前：再看系统级业务证据。
+      - 局部 shadow 是“定位器”，不是“正式删除审批器”。
+      - 人话：先看“主链有没有被带坏、差距能不能定位”，再看“整套系统最终赚钱证据是否仍成立”。
+    - 局部 shadow 的最小对比要求
+      - 同窗口
+      - 同模型
+      - 同上游候选
+      - 同下游 Team Gate / posterior / order builder / offline_eval 口径
+      - 只改一个变量（本轮申请删除的那一个字段）
+      - 人话：一次只动一个旋钮，才能知道差异到底是不是这项字段造成的。
+    - 局部 shadow 必看 4 类验收点
+      - 第 1 类：主链合同是否稳定
+        - 不能出现 signal 缺字段、异常 fallback、正式契约破坏。
+      - 第 2 类：局部动作是否失真
+        - 重点看 `action_hint / target_position / confidence / raw_strength / urgency` 是否异常跳变。
+      - 第 3 类：候选投影是否恶化
+        - 重点看 `no_active_symbols_for_rl_serving`、`projection_loss_status`、`dropped_ranked_score_*` 是否明显恶化。
+      - 第 4 类：差距是否可归因
+        - 若出现变化，必须能说明更像是“替代承担方还没接稳”，还是“字段本身本来就不能删”。
+    - 局部 shadow 明确不作为硬门槛的内容
+      - 不要求“这一步单独必须更赚钱”
+      - 不要求“这一步单独必须优于旧版 RL 输入”
+      - 人话：局部实验不是比赛，是看拆责任后系统有没有散架。
+    - 正式删除前的系统级验收
+      - 必须再看 `offline_eval / promotion_evidence / profit_path_diagnostics`
+      - 必须确认没有出现系统级收益质量、回撤、换手、解释链明显恶化
+      - 若系统级证据不足，只允许继续保留 shadow 结论，不得正式删除该字段
+    - 当前固定推进口径
+      - 局部 shadow 通过 ≠ 可以直接正式删除
+      - 局部 shadow 失败 ≠ RL 永远不能减负
+      - 正确动作是：若局部 shadow 暴露缺口，优先补新的责任承担方，而不是直接把职责塞回 RL
+      - 真正决定“能不能正式删”的，仍是后面的系统级业务证据，而不是局部 shadow 单次胜负。
+
+- 当前最省心的 Step C 落地顺序
+  - 第一步：先把当前真实输入字段按上面 4 类固定到审计表，不改代码。
+  - 第二步：补“禁止回灌 RL 终局裁决字段”的测试，只防守，不减行为。
+  - 第三步：只挑一小批最像最终答案的字段做可见性核查，不一次动所有输入。
+  - 第四步：若测试和影子回放都稳定，再讨论哪些 `readonly_candidate_for_rl` 字段以后可以进一步缩减。
+  - 当前最小实现（2026-04-19，北京时间）
+    - 当前统一入口已改成 `TradingPlanGenerationConfig.rl_serving_readonly_candidate_shadow_field`：默认 `off`，当前允许值 `off | selection_scores_raw | effective_scores | ranked_symbols`；旧的 `rl_serving_selection_scores_raw_shadow_mode` 只保留兼容回读，不再作为正式写入口。
+    - 当前新增固定护栏（2026-04-19 夜间，北京时间）：正式 RL serving 入口会先把 `portfolio_context` 收口成最小白名单再下传 runtime；当前白名单只允许 `seat_state_snapshot`，不允许 `team_gate / market_env_bias* / promotion* / capital_scale_hint / execution_gate` 这类终局或解释字段借道混入 RL。人话：以后就算外层计划输入里多带了 Team Gate 或晋级解释字段，RL 也只会看到席位状态，不会偷偷把系统终局答案一起学回去。
+    - 当前新增读板（2026-04-19 夜间，北京时间）：`rl_serving_summary.portfolio_context_guard` 会固定输出这次 `portfolio_context` 原始 key、保留 key、以及被白名单挡掉的 key；固定策略名为 `seat_state_snapshot_only_v1`。人话：以后想知道 RL 入口到底有没有被偷偷塞进 Team Gate / promotion 之类字段，直接看这块就够了。
+    - 当前 UI 已上浮到正式读板（2026-04-19 夜间，北京时间）：`TradingPlanPage -> 📏 仓位原因解释 -> RL 输入边界护栏` 会直接展示每个 RL trader 原始输入、保留输入、以及被挡掉的终局类字段。人话：现在不用翻原始 JSON，也能一眼看出 RL 入口是不是只看了席位快照。
+    - `selection_scores_raw` 已先落“局部 shadow compare”最小实现：显式打开 `rl_serving_readonly_candidate_shadow_field=selection_scores_raw` 时，会在现有 `rl_serving` 诊断里附着局部 compare 摘要。
+    - 当前附着位置：`diag.rl_step_c_shadow_summary` 与 `diag.rl_serving_summary.step_c_shadow_summary`。
+    - 当前 UI 已上浮局部 shadow 读板（2026-04-19 夜间，北京时间）：`TradingPlanPage -> 📏 仓位原因解释 -> Step C 局部 shadow 验收` 会直接展示每个 RL trader 正在减哪项输入、局部 shadow 是否通过、骨架/投影是否稳定、以及归因提示。人话：以后继续减 `selection_scores_raw / effective_scores / ranked_symbols` 时，不用翻 JSON 也能先看“主链有没有被带坏”。
+    - 当前隔离真环境读板复核（2026-04-19 夜间，北京时间）：复用 `reports/trader_plans/2026-04-17/trading_plan_default.json` 的真实 `plan_inputs`，但只写隔离目录 `runtime_data/test/step_c_readout_smoke/`，不覆盖正式计划；`off` lane 的 4 个 trader 均能读到 `portfolio_context_guard`，且统一只保留 `seat_state_snapshot`；`ranked_symbols` lane 的 4 个 trader 均能读到 `step_c_shadow_summary`，`local_shadow_passed=true`，UI 同款读板函数输出 `已核对 4 个 RL 席位的 Step C 局部 shadow｜通过=4｜字段=ranked_symbols`。人话：当前代码在真实输入上能把“护栏”和“局部 shadow 验收”展示出来；但旧的正式 `reports/trader_plans/2026-04-17/*` 是补代码前生成的旧产物，缺少这些新字段本身不代表代码失败，下次正式重导后才会自然带上。
+    - 当前补齐剩余两条 lane 的隔离真环境读板复核（2026-04-20 凌晨，北京时间）：继续复用同一份真实 `plan_inputs`，只写 `runtime_data/test/step_c_readout_smoke/selection_scores_raw/` 与 `runtime_data/test/step_c_readout_smoke/effective_scores/`，不覆盖正式计划。结果是：4 个 trader 在 `selection_scores_raw` lane 全部 `local_shadow_passed=true`，且 `difference_symbol_count=0`、UI 同款读板输出 `已核对 4 个 RL 席位的 Step C 局部 shadow｜通过=4｜字段=selection_scores_raw`；4 个 trader 在 `effective_scores` lane 也全部 `local_shadow_passed=true`，`difference_symbol_count=8 / allowed_difference_symbol_count=8 / unexpected_difference_symbol_count=0`，UI 同款读板输出 `已核对 4 个 RL 席位的 Step C 局部 shadow｜通过=4｜字段=effective_scores`。人话：现在 3 条 `readonly_candidate_for_rl` 研究 lane（`selection_scores_raw / effective_scores / ranked_symbols`）都已经在真实输入上证明“护栏存在、局部 shadow 可读、且主链没有被带坏”；其中 `effective_scores` 的差异只落在允许的强弱说明层，不是正式交易骨架被改坏。
+    - 当前删除候选讨论准入结论（2026-04-20，北京时间）
+      - 我们想做什么（目标）
+        - 把 Step C 当前到底到了哪一步写死：现在已经具备“进入删除候选讨论”的资格，但还不具备“正式删 RL 输入字段”的资格。
+      - 为什么要做（贴近炒股赚钱）
+        - 如果把“局部 shadow 通过”误当成“已经能正式删字段”，最直接的后果不是文档难看，而是可能把 RL 还在用的局部动作骨架提前删掉，导致正式交易计划失真、真钱证据变差，后面连亏在哪里都说不清。
+      - 做完如何判断有没有用（验收）
+        - 后续任何人只要看这一节，就能立刻回答 4 个问题：现在是否允许讨论删除候选、是否允许正式删除、下一步能做什么、下一步不能做什么；并且这些答案要和 `TradingPlanPage` 读板、隔离 smoke 结果、以及 `tests/unit/test_fix_jiaqiang_1_execution_cards.py` 一致。
+      - 当前已满足的条件
+        - 已有固定版 `RL 输入可见性审计表`，并明确 `keep_in_rl / readonly_candidate_for_rl / forbidden_feedback_to_rl / need_manual_decision` 四类边界。
+        - 已补“禁止回灌 RL 终局裁决字段”的正式边界与测试地基，且 `portfolio_context` 已被正式白名单护栏收口为只允许 `seat_state_snapshot`。
+        - `TradingPlanPage -> 📏 仓位原因解释` 已能直接读到 `RL 输入边界护栏` 与 `Step C 局部 shadow 验收`，不需要翻原始 JSON 才能复核。
+        - 3 条 `readonly_candidate_for_rl` 研究 lane（`selection_scores_raw / effective_scores / ranked_symbols`）都已在同一份真实 `plan_inputs` 上完成隔离真环境复核，并证明 `local_shadow_passed=true` 或差异仍在允许归因范围内。
+      - 当前仍未满足的条件
+        - 还没有补齐同窗口 `offline_eval / promotion_evidence / profit_path_diagnostics` 的系统级证据复核，所以现在还不能宣称“正式删掉该字段后，整套赚钱链仍成立”。
+        - 旧的正式 `reports/trader_plans/2026-04-17/*` 仍是补代码前生成的历史产物，没有自然带上新字段；这不影响当前隔离 smoke 结论，但也不能拿旧正式文件缺字段当成“正式删除已完成”的证据。
+        - 还没有任何一个 `readonly_candidate_for_rl` 字段完成“删后正式链系统级不恶化”的审批闭环，因此 Step C 目前只到“可讨论删除候选”，还没有到“批准正式删除”。
+      - 当前正式结论
+        - `ready_for_deletion_discussion = yes`
+        - `ready_for_formal_deletion = no`
+        - 人话：现在可以认真讨论“下一项先试着减谁、怎么减更稳”，但还不能直接改正式 RL serving 输入，把字段真删掉。
+      - 当前允许做的下一步
+        - 继续基于这套固定读板与隔离 smoke 口径，准备某个 `readonly_candidate_for_rl` 字段的同窗口系统级复核方案。
+        - 继续保留并复用 `portfolio_context_guard`、`step_c_shadow_summary`、隔离 `runtime_data/test/step_c_readout_smoke/` 这条证据链，不新开第二套 compare / 第二套评分 / 第二套读板。
+      - 当前不允许做的下一步
+        - 不允许仅凭 `local_shadow_passed=true`，就把 `selection_scores_raw / effective_scores / ranked_symbols` 从正式 RL serving 输入中删除。
+        - 不允许覆盖正式 `reports/trader_plans/*` 历史产物来“补做”证据；若要正式带上新字段，只能等下次正式重导自然生成。
+        - 不允许把 Step C 的局部 shadow 结论包装成系统级赚钱证明；正式删字段前，仍必须回到 `offline_eval / promotion_evidence / profit_path_diagnostics`。
+    - 当前验收重点：`row_contract_stable / projection_stable / action_counts_stable / seat_action_mode_counts_stable / local_shadow_passed`。
+    - 当前根因复核结论（2026-04-19 晚间，北京时间）：`selection_scores_raw` 的 shadow 差异，主因不是字段本身影响了 RL 目标仓位，而是 `predict_trader_rl_target_rows(...)` 在 serving 过程中会给传入的 `symbol_to_df` DataFrame 原地补列（如 `market_environment_code / gap_up_freq_20d` 等），导致 baseline 用的是“原始输入”，shadow 第二次调用吃到的是“已被补列后的脏输入”。人话：不是这项字段真的让 RL 想法变了，而是两次比较时喂给 RL 的材料已经不是同一份。
+    - 当前修法（2026-04-19 晚间，北京时间）：正式 serving 入口已改成先隔离复制 `symbol_to_df`，确保每次调用都基于干净 DataFrame；后续 Step C 的局部 shadow 先按这条口径继续推进，不再把这种共享状态污染误判成字段影响。
+    - 当前新增最小实现（2026-04-19 晚间，北京时间）：`effective_scores` 已接入同一条 Step C shadow 主线；这项字段当前允许“只影响后处理强弱字段（如 `confidence / raw_strength / effective_selection_score`）”，但不允许把 `target_position / action_hint / projection` 这类骨架字段带坏。人话：这次不是要求去掉 `effective_scores` 后一点变化都没有，而是要求变化只出现在“解释强弱”这一层，不能把正式交易骨架搞乱。
+    - 当前新增最小实现（2026-04-19 夜间，北京时间）：`ranked_symbols` 已接入同一条 Step C shadow 主线；但这项字段不做“直接置空”，而是改用确定性的替代候选顺序（`effective_scores → selection_scores_raw → symbol`）进入局部 shadow。验收重点固定看：`projection` 是否稳定、有没有把“有票可看”打成 `no_active_symbols_for_rl_serving`、以及差异是否仍可归因。人话：这一步不是要直接删掉候选池顺序，而是先验证“更窄、更稳定的候选替代方式能不能接住这部分职责”。
+    - 当前真实 Docker smoke（2026-04-19 夜间，北京时间，`scheduler_iofast`）：复用 `reports/trader_plans/2026-04-17` 的正式 `plan_inputs`，只打开 `rl_serving_readonly_candidate_shadow_field=ranked_symbols`，4 个 trader（`stable / trend / opportunistic / explorer`）全部得到 `local_shadow_passed=true`，并且 `row_contract_stable / projection_stable / action_counts_stable / seat_action_mode_counts_stable` 全部为 `true`。人话：这说明按当前正式股票池和正式 RL 模型，`ranked_symbols` 这项输入先换成“稳定替代顺序”后，主交易链没有被带坏。
+    - 人话：先看“去掉这个字段可见性后，正式信号有没有乱、投影有没有坏、差距是否能归因”；不是拿这一步单独去比谁更赚钱。
+
+- Step D：最后才做 RL 专项收口与训练适配
+  - 目标：
+    - 当上游、中游、调权、仓位解释都更稳定后，再决定 RL 是否要进一步缩回“局部目标仓位意图 / 已持仓微调 / trader 内局部动作”。
+  - 当前允许做的事：
+    - 影子回放；
+    - `reward_candidate` 研究；
+    - `ent_coef / turnover_penalty_coef / 动作边界` 等专项评估。
+  - 当前不允许做的事：
+    - 在还没证明替代层稳定前，直接把 reward 当成主要修法；
+    - 把最终项目裁决结果改头换面喂回 RL。
+  - 正式推进前必须看：
+    - `offline_eval`
+    - `promotion_evidence`
+    - 收益质量 / 回撤 / 换手 / 稳定性
+
+- 每一步的固定停止条件（防止越改越乱）
+  - 任一步若出现以下任一情况，必须先停，不继续减负：
+    - 正式收益证据明显变差；
+    - 回撤明显变差；
+    - 换手明显升高但收益没有同步改善；
+    - 新模块解释不清，无法说清谁在负责什么；
+    - 需要一次跨两层以上同时改动才能“看起来成立”。
+
+- 每一步的固定回滚原则
+  - Step B 出问题：
+    - 回滚到“替代模块只留 diagnostics / shadow，不影响正式链”。
+  - Step C 出问题：
+    - 回滚到“RL 输入不变，只保留回灌边界审计结果”。
+  - Step D 出问题：
+    - 回滚到“现有 RL incumbent basket serving + 现有正式 reward / observation / serving 契约”。
+
+- 当前最省心的实施判断
+  - 现在最适合的位置是：
+    - Step A 已完成；
+    - Step B 部分完成，其中 `style_fit` 已进入正式小权重排序，`held_action_score` 仍在 shadow；
+    - Step C 只完成了边界与准入门槛，还没有正式开始改 `RL observation / serving`；
+    - Step D 仍是后置研究，不应提前。
+  - 人话：
+    - 现在不是“赶紧去砍 RL 输入”，而是“先确认外面的接手模块真的站稳了，再决定 RL 还能少管哪些事”。
 
 - 第 1 层：上游候选池 / 角色题库
   - 当前职责：
@@ -1946,20 +2584,21 @@
     - `held_action_score`
     - 后续进入 `cloud_review / review_case_pack / review_memory / evaluation_asset_manifest / profit_path_diagnostics` 的解释层。
   - 项目是否直接使用：
-    - 当前先以诊断 / 影子方式使用；
-    - 后续若证据稳定，再决定是否进入更正式的候选或持仓评分链。
+    - `style_fit`：是；当前已按监督式来源门禁小权重进入正式 `LGBMRanker` 排序主分，同时保留 `style_fit_shadow_report` 与 diagnostics 解释链；
+    - `held_action_score`：否；当前仍只做影子解释与读板，不进入正式持仓裁决。
   - RL 是否只读参考：
     - 允许；这是当前最典型的“项目先用、RL 可只读参考”的第二类字段。
   - 禁止回灌原因：
-    - 当前仍属中间证据，不应让 RL 直接学习最终业务裁决；
-    - 更不能把 `style_fit` 影子混分结果静默写成正式主排序。
+    - 当前仍不能把这层的最终业务结论直接喂给 RL 学“系统已经裁好的答案”；
+    - `style_fit` 虽已进入正式小权重排序，但它服务的是项目正式选股，不代表可以把最终混分结果反向当成 RL 训练真值；
+    - `held_action_score` 仍属中间证据，更不能越过契约直接变成 RL 标签或正式持仓裁决。
   - 当前状态：
     - 部分落地；
-    - `style_fit` 已有最小影子实验设计稿、诊断留痕和只读 shadow 读板；
+    - `style_fit` 已从“只读影子”推进到“监督式小权重正式排序 + 影子读板并存”；当前正式排序以 `score_lgbm_raw / score_lgbm_percentile / score_style_fit / score_final` 留痕，缺监督式证据时只回退纯 LGBM；
     - `held_action_score` 已完成最小 shadow 契约、固定输出 `runtime_data/tmp/held_action_score_report_last.json`、计划落盘后 best-effort 自动刷新，并已同步到 `review_case_pack / review_memory / profit_path_diagnostics` 的解释层；
-    - 二者当前仍不得进入正式主排序、正式持仓裁决、Team Gate 正式权重或 RL 训练标签。
+    - 当前仍不得把 `held_action_score`、最终 `style_fit` 混分结果、Team Gate 正式权重或最终持仓裁决回灌成 RL 训练标签。
   - 工作状态：
-    - 当前归类：`影子优先，禁止直接当正式主裁决`
+    - 当前归类：`部分直用 + 部分影子，禁止夸大为已正式接管 RL 职责`
     - 实施前核对：
       - 先核对这次改动是“影子评分/解释字段”，还是“正式主排序/正式执行字段”；
       - 若涉及正式排序或正式持仓裁决，必须先补最小契约与 Docker 回归；
@@ -1969,7 +2608,7 @@
       - `cloud_review / review_case_pack / review_memory / evaluation_asset_manifest / profit_path_diagnostics`
       - 后续最小契约测试
   - 回滚条件：
-    - 若影子评分加入后不能改善 `offline_eval / promotion_evidence / homogeneity`，则退回“只留诊断、不进执行”状态。
+    - 若 `style_fit` 正式混分后不能改善正式赚钱证据、或引入明显副作用，则回退到“纯 LGBM 正式排序 + 保留监督式影子读板”状态；`held_action_score` 若证据不足，则继续停留在只读 shadow。
 
 - 第 3 层：Bayes / Kelly / posterior / 仓位可信度
   - 当前职责：
@@ -2068,9 +2707,11 @@
 - 当前阶段的最小业务结论
   - 不同 trader 的风格不会因为 RL 减负自动消失；
   - 真正要防的是：迁移后把 4 个 trader 做成同一套候选、同一套持仓阈值、同一套 Team Gate 解释；
+  - 阶段 6 当前完成的是“迁移动线、边界和禁止回灌规则”；不能把它误读成“RL observation / serving 已整体完成减负”；
+  - 当前更准确的现状是：部分职责已由上游/中游模块承担或增强，但 RL 仍保留局部动作与 held 相关核心职责。
   - 当前最省心的推进顺序仍是：
     - 先把上游候选与角色身份做实；
-    - 再做 `style_fit / held_action_score` 影子证据；
+    - 再继续增强 `held_action_score` 影子证据，并按正式口径继续验证 `style_fit` 小权重混分是否持续有益；
     - 再补 posterior / Team Gate 的 trader 级解释；
     - 最后再裁定 RL 还剩多少局部职责。
 
@@ -2086,6 +2727,11 @@
 - 为什么放到阶段 6 后面
   - 没有迁移动线和回灌规则，直接做影子验证或调参数，容易把职责又混回去。
 
+- 当前阶段状态（防误读）
+  - `[已完成-门槛/契约]` `rl_closure_readiness`、影子读板入口、G 类保护边界已落盘。
+  - `[未完成-正式收口]` 还没有形成“RL 可以正式进一步缩责”的影子回放结论，更没有进入默认 reward / observation / serving 变更。
+  - 人话：第 7 阶段现在是“准备好什么时候可以评估 RL 收口”，不是“已经把 RL 收口做完了”。
+
 - 验收方式
   - 验收分级：影子读板按 C/G 类；reward / 超参专项按 G 类；若要宣称更赚钱，必须补 D/E 类正式证据。
   - 形成“继续维持 / 局部收口 / 明确不收口”的证据结论；
@@ -2100,6 +2746,8 @@
     - 当前落地：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::rl_closure_readiness`，固定必须先满足上游股票池、trader 差异、posterior / Team Gate / seat 约束解释、影子回放等前置条件。
   - `[已完成]` 先做影子读板与回放，不改正式主脑
     - 当前状态：已先做 `rl_closure_readiness` 读板契约；正式 `RL incumbent basket serving` 不变。下一步若进入影子回放，需要单独按 C/G 类验收立项。
+    - 当前新增（2026-04-19 夜间，北京时间）：`rl_closure_readiness` 已同步进入 `formal_evidence_summary.rl_closure_readiness`，`cloud_review` 和后续 AI 读板时可以直接看见“RL 主脑当前是否允许继续动、为什么不允许、下一步差什么”；仍只作门槛说明，不包装成赚钱证据。
+    - 当前补刷验证（2026-04-19 夜间，北京时间，`scheduler_iofast`）：已按正式链补齐 `runtime_data/review/review_case_pack_last.json`、`runtime_data/review/review_memory_last.json`、`runtime_data/review/strategy_quality_last.json`，随后重新执行 `python tools/diagnostics/build_cloud_review_payload.py --input-root runtime_data --output-root runtime_data/test` 得到 `status=ok`。当前 `runtime_data/test/review/cloud_review_payload_last.json` 已能读到 `formal_evidence_summary.rl_closure_readiness`，并带上 `review_case_pack / review_memory / strategy_quality / fix_jiaqiang_stage1_rootcause` 这条正式证据链。人话：现在不是 payload 缺件，而是门槛链已经能被 AI 正式读到，只是 `rl_closure_readiness.status` 仍是 `not_ready`，说明 RL 主脑暂时还不该乱动。
   - `[已完成]` 仅在阶段 6 迁移动线稳定后，再评估 reward / 超参是否要专项立项
     - 当前结论：未满足专项立项门槛，reward / 超参继续延后，避免把上游选股、posterior、Team Gate 与 RL 训练原因混在一起。
   - `[已完成]` 若专项立项，优先评估 reward 结构、`ent_coef`、`turnover_penalty_coef`、动作边界

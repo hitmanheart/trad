@@ -4,7 +4,7 @@
 文件职责：
 - 只读复用监督式 `style_fit shadow` 模型，为正式选股快照生成风格贴合影子读板；
 - 生成一份给人和 AI 使用的 `style_fit` 影子读板报告；
-- 默认只写 `runtime_data/tmp/style_fit_shadow_report_last.json`，不改变正式排序、训练标签或真钱行为。
+- 本服务自身只写 `runtime_data/tmp/style_fit_shadow_report_last.json`，不直接改变训练标签或真钱行为；正式排序若消费本服务同源监督式模型，必须在 ranker 层显式留痕。
 """
 
 from __future__ import annotations

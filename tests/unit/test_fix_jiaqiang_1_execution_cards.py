@@ -97,19 +97,20 @@ def test_held_action_score_contract_stays_diagnostic_first() -> None:
         assert marker in text
 
 
-def test_style_fit_contract_stays_shadow_first() -> None:
+def test_style_fit_contract_uses_supervised_formal_blend_guardrails() -> None:
     text = _doc()
 
     required_markers = (
         "`schema_version=style_fit_shadow_score_v0`",
         "`style_fit_score_0_1`",
         "`style_fit_bucket=fit|neutral|mismatch|unknown`",
-        "`formal_use_allowed=false`",
-        "不直接进入正式主排序",
+        "`style_fit_formal_blend_weight=0.10`",
+        "正式返回 `scores` 为最终混分主分",
+        "不得回退旧启发式规则",
         "不替代 LGBM 收益预测",
         "不作为 RL 训练 label",
         "不作为 MarketEnv 真值标签",
-        "监督学习风格标签 / 影子特征",
+        "监督式 `style_fit` 接入正式排序主分",
     )
     for marker in required_markers:
         assert marker in text
@@ -232,6 +233,73 @@ def test_stage1_status_checklist_doc_exists_and_locks_formal_boundaries() -> Non
         "不得新建第二 posterior 主链",
         "不得重算第二套 `offline_eval / promotion_evidence`",
         "阶段完成即清理 checklist",
+    )
+    for marker in required_markers:
+        assert marker in text
+
+
+def test_stage6_step_c_rl_input_audit_table_is_locked() -> None:
+    text = _doc()
+
+    required_markers = (
+        "Step C：RL 输入可见性审计清单",
+        "当前字段级审计表（最小固定版，后续新增字段先补这里）",
+        "`keep_in_rl`",
+        "`readonly_candidate_for_rl`",
+        "`forbidden_feedback_to_rl`",
+        "`need_manual_decision`",
+        "`ranked_symbols`",
+        "`selection_scores_raw`",
+        "`effective_scores`",
+        "`symbol_to_df.close`",
+        "`portfolio_context.seat_state_snapshot.{approved_buying_power,deployable_cash,reserved_cash,committed_capital}`",
+        "`owned_symbol_positions.{shares_total,sellable_shares,locked_shares_today,avg_cost}`",
+        "`policy_entry_score`",
+        "`seat_action_mode / seat_budget_ok / budget_block_reason`",
+        "最终 `promotion_evidence` 建议",
+        "最终 `Team Gate` 结论 / 最终 `capital_scale_hint` / 最终执行门禁结果",
+        "当前 4 个边界字段的消费者核对结论",
+        "`policy_entry_score`",
+        "`seat_action_mode`",
+        "`seat_budget_ok`",
+        "`budget_block_reason`",
+        "`portfolio_context` 收口成最小白名单",
+        "当前白名单只允许 `seat_state_snapshot`",
+        "`portfolio_context_guard`",
+        "`seat_state_snapshot_only_v1`",
+        "当前归类 `forbidden_feedback_to_rl`：",
+        "当前分类：`forbidden_feedback_to_rl`",
+        "`team_gate.market_env_bias` 系列字段的当前收口与未来新增规则",
+        "当前默认状态：",
+        "`diagnostics_only`",
+        "`need_manual_decision`",
+        "新增字段即审计规则（固定执行）",
+        "Step C 附卡：`market_env_bias_*` 升级为 RL 只读输入的准入清单",
+        "5 个必须同时满足的准入条件：",
+        "第 1 条：字段消费者已核对",
+        "第 2 条：字段不等于最终 Team Gate 裁决",
+        "第 3 条：同窗口正式证据不冲突",
+        "第 4 条：最小禁止回灌测试已补",
+        "第 5 条：回滚路径明确",
+        "截至 `2026-04-19`，`market_env_bias_*` 还不满足上述 5 条同时成立",
+        "`readonly_candidate_for_rl` 后续若继续缩减的建议顺序",
+        "第 1 优先：`selection_scores_raw`",
+        "第 2 优先：`effective_scores`",
+        "第 3 优先：`ranked_symbols`",
+        "`selection_scores_raw` → `effective_scores` → `ranked_symbols`",
+        "`readonly_candidate_for_rl` 缩减时的最小 shadow 实验验收清单",
+        "验证“这项责任拆出去后，系统主链没有被破坏，替代承担方能稳定接住这部分职责”",
+        "局部 shadow：只看稳定与可归因。",
+        "正式删除前：再看系统级业务证据。",
+        "局部 shadow 是“定位器”，不是“正式删除审批器”",
+        "不要求“这一步单独必须更赚钱”",
+        "不要求“这一步单独必须优于旧版 RL 输入”",
+        "必须再看 `offline_eval / promotion_evidence / profit_path_diagnostics`",
+        "若局部 shadow 暴露缺口，优先补新的责任承担方，而不是直接把职责塞回 RL",
+        "真正决定“能不能正式删”的，仍是后面的系统级业务证据",
+        "文档回归：`tests/unit/test_fix_jiaqiang_1_execution_cards.py`",
+        "RL 入口边界：`tests/unit/zservices/test_rl_serving_runtime.py`",
+        "Team Gate 现有模式/解释链地基：`tests/unit/zservices/test_trading_plan_team_gate_policy_modes.py`",
     )
     for marker in required_markers:
         assert marker in text

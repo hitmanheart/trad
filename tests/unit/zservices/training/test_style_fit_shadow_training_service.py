@@ -95,8 +95,11 @@ def test_train_style_fit_shadow_supervised_trains_models_and_writes_manifest(tmp
     assert any(item["trader_type"] == "trend" and item["success"] for item in result["models"])
     assert result["models"][0]["label_version"] == "style_fit_shadow_label_trader_aligned_v1"
     assert result["models"][0]["score_calibration"]["method"] == "empirical_quantile_v1"
+    assert result["models"][0]["sample_weight_policy"] == "uniform_v1"
+    assert result["models"][0]["sample_weight_summary"]["mean"] == 1.0
     artifact_payload = json.loads(artifact_path.read_text(encoding="utf-8"))
     assert artifact_payload["score_calibration_by_trader"]["stable"]["method"] == "empirical_quantile_v1"
+    assert artifact_payload["sample_weight_policy_by_trader"]["stable"] == "uniform_v1"
 
 
 def test_train_style_fit_shadow_supervised_keeps_previous_metadata_on_failure(tmp_path, monkeypatch) -> None:
@@ -175,8 +178,13 @@ def test_train_style_fit_shadow_supervised_caps_explorer_daily_samples(tmp_path,
                 "pullback_from_20d_high": -0.08,
                 "trend_persistence_10d": 0.4,
                 "return_5d": 0.02,
+                "return_10d": 0.01,
                 "rebound_from_10d_low": 0.04,
                 "volume_recovery_ratio_5d": 0.15,
+                "repair_zone_score_20d": 0.85,
+                "repair_overheat_excess_20d": 0.0,
+                "repair_falling_knife_excess_20d": 0.0,
+                "volatility_contraction_ratio_5d_20d": 0.20,
             },
             0.01,
             {"label_family": "structural_repair_v1", "label_version": "demo_explorer_label"},
@@ -207,9 +215,16 @@ def test_train_style_fit_shadow_supervised_caps_explorer_daily_samples(tmp_path,
     assert model_row["sample_cap"]["dropped_samples"] == 20
     assert model_row["row_count"] == 30
     assert model_row["score_calibration"]["sample_count"] == 30
+    assert model_row["sample_weight_policy"] == "explorer_repair_focus_v1"
+    assert 0.15 <= float(model_row["sample_weight_summary"]["min"]) <= float(model_row["sample_weight_summary"]["max"]) <= 2.5
     assert "return_5d" in model_row["feature_cols"]
+    assert "return_10d" in model_row["feature_cols"]
     assert "rebound_from_10d_low" in model_row["feature_cols"]
     assert "volume_recovery_ratio_5d" in model_row["feature_cols"]
+    assert "repair_zone_score_20d" in model_row["feature_cols"]
+    assert "repair_overheat_excess_20d" in model_row["feature_cols"]
+    assert "repair_falling_knife_excess_20d" in model_row["feature_cols"]
+    assert "volatility_contraction_ratio_5d_20d" in model_row["feature_cols"]
 
 
 def test_build_style_fit_feature_row_adds_explorer_repair_features() -> None:
@@ -228,5 +243,10 @@ def test_build_style_fit_feature_row_adds_explorer_repair_features() -> None:
 
     assert features is not None
     assert features["return_5d"] > 0.0
+    assert features["return_10d"] > 0.0
     assert features["rebound_from_10d_low"] > 0.0
     assert features["volume_recovery_ratio_5d"] > 0.0
+    assert 0.0 <= features["repair_zone_score_20d"] <= 1.0
+    assert features["repair_overheat_excess_20d"] > 0.0
+    assert features["repair_falling_knife_excess_20d"] == 0.0
+    assert features["volatility_contraction_ratio_5d_20d"] <= 1.0

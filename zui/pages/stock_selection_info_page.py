@@ -51,6 +51,28 @@ def _style_fit_status_human(value: Any) -> str:
     return mapping.get(status, status or "状态缺失")
 
 
+def _load_style_fit_artifact_summary(current_meta: dict[str, Any]) -> dict[str, Any]:
+    raw = str(current_meta.get("style_fit_shadow_artifact_path") or "").strip()
+    if not raw:
+        return {}
+    path = Path(raw)
+    if not path.exists():
+        return {}
+    payload = _try_read_json_dict(path)
+    if not isinstance(payload, dict) or not payload:
+        return {}
+    sample_weight_policy_by_trader = (
+        payload.get("sample_weight_policy_by_trader")
+        if isinstance(payload.get("sample_weight_policy_by_trader"), dict)
+        else {}
+    )
+    return {
+        "artifact_path": raw,
+        "successful_traders": list(payload.get("successful_traders") or []),
+        "sample_weight_policy_by_trader": dict(sample_weight_policy_by_trader),
+    }
+
+
 class StockSelectionInfoPage(ZBasePage):
     """正式选股主链信息页（只读事实）"""
 
@@ -139,8 +161,8 @@ class StockSelectionInfoPage(ZBasePage):
                 st.caption(f"refreshed_at: `{refreshed_at}`")
 
         st.caption(
-            "人话：这里的“风格影子”只是解释层证据，用来帮助看当前股票池和 trader 风格是否匹配；"
-            "它不是正式买卖排序分数。"
+            "人话：当前正式选股已经把监督式 style_fit 以小权重混入 LGBM 主分；"
+            "它不是新的下单主脑，但也不再只是纯解释层。"
         )
         st.caption(
             "当前来源说明："
@@ -151,6 +173,28 @@ class StockSelectionInfoPage(ZBasePage):
         style_fit_artifact_path = _safe_metric_text(current_meta.get("style_fit_shadow_artifact_path"), default="")
         if style_fit_artifact_path:
             st.caption(f"style_fit_shadow_report: `{style_fit_artifact_path}`")
+        artifact_summary = _load_style_fit_artifact_summary(current_meta)
+        if artifact_summary:
+            successful_traders = list(artifact_summary.get("successful_traders") or [])
+            sample_weight_policy_by_trader = (
+                artifact_summary.get("sample_weight_policy_by_trader")
+                if isinstance(artifact_summary.get("sample_weight_policy_by_trader"), dict)
+                else {}
+            )
+            if successful_traders:
+                st.caption(
+                    "当前正式 artifact 说明："
+                    f"已绑定 `{len(successful_traders)}/4` 个 trader 模型，当前文件为 "
+                    f"`{str(artifact_summary.get('artifact_path') or '')}`。"
+                )
+            explorer_weight_policy = str(sample_weight_policy_by_trader.get("explorer") or "").strip()
+            if explorer_weight_policy:
+                st.caption(
+                    "当前 trader 训练权重说明："
+                    f"`stable/trend/opportunistic=uniform_v1`；"
+                    f"`explorer={explorer_weight_policy}`。"
+                    "人话：修复探索型现在会更重点学习“错杀后修复”的历史样本。"
+                )
 
         stock_by_trader = selection_last.get("stock_selection_by_trader")
         if isinstance(stock_by_trader, dict):

@@ -14,7 +14,11 @@ from typing import Any
 
 from zservices.training.rl_serving_runtime import (
     TraderRlServingRuntimeError,
+    build_effective_scores_shadow_summary,
+    build_ranked_symbols_shadow_summary,
+    build_selection_scores_raw_shadow_summary,
     predict_trader_rl_target_rows,
+    sanitize_portfolio_context_for_rl,
 )
 
 
@@ -49,6 +53,14 @@ def _compute_policy_entry_score(row: dict[str, Any]) -> float:
     return float(_clamp01(0.50 * confidence + 0.30 * selection_component + 0.20 * urgency))
 
 
+def _resolve_readonly_candidate_shadow_field(cfg: Any) -> str:
+    raw = getattr(cfg, "rl_serving_readonly_candidate_shadow_field", None)
+    if raw in {None, ""}:
+        raw = getattr(cfg, "rl_serving_selection_scores_raw_shadow_mode", "off")
+    text = str(raw or "").strip().lower()
+    return text if text in {"off", "selection_scores_raw", "effective_scores", "ranked_symbols"} else "off"
+
+
 def build_trader_signals_from_rl_serving(
     *,
     trader_type: str,
@@ -61,6 +73,7 @@ def build_trader_signals_from_rl_serving(
     portfolio_context: dict[str, Any] | None,
     owned_symbol_positions: dict[str, dict[str, Any]] | None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    safe_portfolio_context = sanitize_portfolio_context_for_rl(portfolio_context)
     result = predict_trader_rl_target_rows(
         trader_type=str(trader_type),
         as_of_date=str(as_of_date),
@@ -68,10 +81,11 @@ def build_trader_signals_from_rl_serving(
         effective_scores=dict(effective_scores or {}),
         selection_scores_raw=dict(selection_scores_raw or {}),
         symbol_to_df=dict(symbol_to_df or {}),
-        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, dict) else None),
+        portfolio_context=dict(safe_portfolio_context),
         owned_symbol_positions=dict(owned_symbol_positions or {}),
         registry_path=str(getattr(cfg, "trader_rl_serving_registry_path", "runtime_data/trader_rl_incumbent_registry.json")),
     )
+    shadow_field = _resolve_readonly_candidate_shadow_field(cfg)
     rows = list(result.get("rows") or [])
     diag = dict(result.get("diagnostics") or {})
     training_run_id = str(diag.get("training_run_id") or "").strip()
@@ -185,7 +199,27 @@ def build_trader_signals_from_rl_serving(
             "rl_signature_summary": dict(rl_signature_summary),
         }
     )
-    return signals, {
+    shadow_summary: dict[str, Any] | None = None
+    if shadow_field in {"selection_scores_raw", "effective_scores", "ranked_symbols"} and str(result.get("status") or "") == "ready":
+        shadow_builder = {
+            "selection_scores_raw": build_selection_scores_raw_shadow_summary,
+            "effective_scores": build_effective_scores_shadow_summary,
+            "ranked_symbols": build_ranked_symbols_shadow_summary,
+        }[shadow_field]
+        shadow_summary = shadow_builder(
+            trader_type=str(trader_type),
+            as_of_date=str(as_of_date),
+            ranked_symbols=list(ranked_symbols or []),
+            effective_scores=dict(effective_scores or {}),
+            selection_scores_raw=dict(selection_scores_raw or {}),
+            symbol_to_df=dict(symbol_to_df or {}),
+            portfolio_context=dict(safe_portfolio_context),
+            owned_symbol_positions=dict(owned_symbol_positions or {}),
+            registry_path=str(getattr(cfg, "trader_rl_serving_registry_path", "runtime_data/trader_rl_incumbent_registry.json")),
+            baseline_result=dict(result),
+        )
+        diag["step_c_shadow_summary"] = dict(shadow_summary)
+    out_diag = {
         "reason": "ok" if signals else "rl_serving_no_actionable_signals",
         "decision_source": "trader_rl_incumbent_serving",
         "training_run_id": str(training_run_id or ""),
@@ -194,6 +228,9 @@ def build_trader_signals_from_rl_serving(
         "rl_serving_summary": dict(diag),
         "learned_fields_summary": _build_empty_learned_fields_summary(),
     }
+    if isinstance(shadow_summary, dict) and shadow_summary:
+        out_diag["rl_step_c_shadow_summary"] = dict(shadow_summary)
+    return signals, out_diag
 
 
 def try_build_trader_signals_from_rl_serving(

@@ -1096,7 +1096,7 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
             ],
             "not_do_now": [
                 "不新建第二 posterior 主链",
-                "不把 style_fit 直接推进正式排序",
+                "不把旧启发式 style_fit 或缺监督证据的 style_fit 推进正式排序",
                 "不把 scarcity/replacement 直接推进正式门禁",
                 "不把统一评估中心扩成第二赚钱结论中心",
             ],

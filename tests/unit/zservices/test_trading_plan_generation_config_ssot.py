@@ -24,6 +24,7 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
         "trading_plan_generation.offline_eval_max_staleness_trading_days": 11,
         "trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days": 33,
         "trading_plan_generation.trader_rl_serving_registry_path": "runtime_data/custom_trader_rl_registry.json",
+        "trading_plan_generation.rl_serving_readonly_candidate_shadow_field": "ranked_symbols",
         "trading_plan_generation.market_env_weight_policy_mode": "apply",
         "trading_plan_generation.market_env_weight_policy_path": "runtime_data/custom_market_env_policy.json",
         "trading_plan_generation.market_env_weight_policy_min_samples": 8,
@@ -57,6 +58,7 @@ def test_trading_plan_generation_config_reads_b1_fields_from_ssot(monkeypatch) -
     assert int(cfg.offline_eval_max_staleness_trading_days) == 11
     assert int(cfg.offline_eval_carry_forward_max_staleness_trading_days) == 33
     assert str(cfg.trader_rl_serving_registry_path) == "runtime_data/custom_trader_rl_registry.json"
+    assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "ranked_symbols"
     assert str(cfg.market_env_weight_policy_mode) == "apply"
     assert str(cfg.market_env_weight_policy_path) == "runtime_data/custom_market_env_policy.json"
     assert int(cfg.market_env_weight_policy_min_samples) == 8
@@ -81,6 +83,7 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
         "trading_plan_generation.offline_eval_max_staleness_trading_days": "-1",
         "trading_plan_generation.offline_eval_carry_forward_max_staleness_trading_days": "bad",
         "trading_plan_generation.trader_rl_serving_registry_path": "",
+        "trading_plan_generation.rl_serving_readonly_candidate_shadow_field": "weird",
         "trading_plan_generation.market_env_weight_policy_mode": "weird",
         "trading_plan_generation.market_env_weight_policy_clip": "2.0",
     }
@@ -115,6 +118,7 @@ def test_trading_plan_generation_config_sanitizes_invalid_ssot_values(monkeypatc
         default_cfg.offline_eval_carry_forward_max_staleness_trading_days
     )
     assert str(cfg.trader_rl_serving_registry_path) == str(default_cfg.trader_rl_serving_registry_path)
+    assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "off"
     assert str(cfg.market_env_weight_policy_mode) == "shadow"
     assert float(cfg.market_env_weight_policy_clip) == 1.0
 
@@ -161,4 +165,25 @@ def test_trading_plan_generation_config_no_longer_exposes_trader_rl_mode_switch(
 
     assert not hasattr(cfg, "trader_rl_serving_mode")
     assert str(cfg.trader_rl_serving_registry_path) == "runtime_data/trader_rl_incumbent_registry.json"
+    assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "off"
     assert "trader_rl_serving_mode" not in trading_plan_cfg
+
+
+def test_trading_plan_generation_config_reads_legacy_step_c_shadow_key_as_compat(monkeypatch) -> None:
+    values = {
+        "trading_plan_generation.rl_serving_readonly_candidate_shadow_field": None,
+        "trading_plan_generation.rl_serving_selection_scores_raw_shadow_mode": "selection_scores_raw",
+    }
+
+    monkeypatch.setattr(
+        "config.unified_config_v2.get_config_value",
+        lambda path, default=None: values.get(path, default),
+    )
+
+    from zservices.trading.trading_plan_generation_service import (
+        _try_build_trading_plan_generation_config_from_ssot,
+    )
+
+    cfg = _try_build_trading_plan_generation_config_from_ssot()
+
+    assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "selection_scores_raw"

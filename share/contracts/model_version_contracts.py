@@ -149,13 +149,15 @@ def get_stock_selection_supervised_version_contract() -> dict[str, Any]:
 
 def get_style_fit_shadow_supervised_version_contract() -> dict[str, Any]:
     return {
-        "status": "shadow_candidate",
+        "status": "formal_blend_enabled",
         "design_version": STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
         "feature_set_version": STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
         "label_version": STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
         "notes": [
-            "只允许作为 selector manifest / registry metadata 的影子版本追踪字段。",
-            "当前不得直接进入正式排序、真钱裁决或 RL 真值标签。",
+            "正式排序允许在监督式来源门禁下按小权重混入 LGBM 主分，并继续保留 diagnostics 留痕。",
+            "缺监督式模型、缺单票特征、缺标定或来源不是 supervised_shadow_model 时，只能回退纯 LGBM 分位排序。",
+            "监督式训练允许按 trader 留痕 sample_weight_policy_by_trader；当前 explorer 可使用 explorer_repair_focus_v1 强化修复型样本。",
+            "当前仍不得直接进入真钱裁决或 RL 真值标签。",
         ],
     }
 

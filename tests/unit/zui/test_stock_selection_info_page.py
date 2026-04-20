@@ -97,9 +97,24 @@ def test_stock_selection_info_page_renders_formal_selector_facts(monkeypatch) ->
                     "style_fit_shadow_version_id": "supervised_shadow::lgbm_ranker_formal_v6",
                     "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
                     "style_fit_shadow_refreshed_at": "2026-04-09T10:05:00+08:00",
-                    "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
+                    "style_fit_shadow_artifact_path": "runtime_data/style_fit_shadow_supervised/formal_style_fit.json",
                 },
             }
+        },
+        raising=True,
+    )
+    monkeypatch.setattr(
+        page,
+        "_load_style_fit_artifact_summary",
+        lambda _meta: {
+            "artifact_path": "runtime_data/style_fit_shadow_supervised/formal_style_fit.json",
+            "successful_traders": ["stable", "trend", "opportunistic", "explorer"],
+            "sample_weight_policy_by_trader": {
+                "stable": "uniform_v1",
+                "trend": "uniform_v1",
+                "opportunistic": "uniform_v1",
+                "explorer": "explorer_repair_focus_v1",
+            },
         },
         raising=True,
     )
@@ -132,3 +147,5 @@ def test_stock_selection_info_page_renders_formal_selector_facts(monkeypatch) ->
     assert any("style_fit_shadow_report" in item for item in fake_st.captions)
     assert any("监督学习影子证据" in item for item in fake_st.captions)
     assert any("监督式影子模型已训练完成" in item for item in fake_st.captions)
+    assert any("已绑定 `4/4` 个 trader 模型" in item for item in fake_st.captions)
+    assert any("explorer=explorer_repair_focus_v1" in item for item in fake_st.captions)

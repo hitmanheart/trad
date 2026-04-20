@@ -89,15 +89,16 @@
   - 人话：这是历史基线，只保留解释旧结果，不再参与正式选股主链。
 
 - `style_fit_shadow_supervised`
-  - 状态：`shadow_candidate`
+  - 状态：`formal_blend_enabled`
   - 当前设计版本：`style_fit_shadow_supervised_v1`
   - 当前特征版本：`stock_selection_supervised_features_v1`
   - 当前标签版本：`style_fit_shadow_label_trader_aligned_v1`
   - 迁移说明：历史 `style_fit_shadow_label_open_open_return_v1` 只代表普通 open->open 收益影子标签；自 `2026-04-18` 起，新训练的监督式 `style_fit shadow` 必须按 trader 角色对齐标签，尤其 `opportunistic=asymmetric_offense_v2`、`explorer=structural_repair_v1`。
   - 当前结构说明：这是 `stable / trend / opportunistic / explorer` 各自 1 个影子模型的集合，不是一个共享单模型；允许共享基础特征主干，但可按 trader 增减特征列。
+  - 当前训练权重说明（2026-04-19 下午 adopt）：监督式 `style_fit shadow` 继续复用同一条训练链，但允许按 trader 记录 `sample_weight_policy_by_trader / sample_weight_summary_by_trader`；当前默认 `stable / trend / opportunistic=uniform_v1`，`explorer=explorer_repair_focus_v1`。人话：修复探索型现在会更重点学习“错杀后修复”的历史样本，而不是和其他 trader 永远吃同一份训练样本权重。
   - 当前读板标定说明：监督式读板优先使用各 trader 自己 artifact 内的分数分布标定，再生成 `fit / neutral / mismatch`；缺少标定信息时才允许回退固定 sigmoid。
-  - 当前绑定纪律：只允许作为 selector manifest / registry metadata 的影子版本追踪字段出现，不得直接进入正式排序或真钱裁决。
-  - 人话：这是给 `style_fit` 升级用的监督式影子模型，只做“风格贴不贴”的解释层证据，不是正式赚钱主分。
+  - 当前绑定纪律：正式排序允许在监督式来源门禁下按小权重混入 LGBM 主分；缺监督式模型、缺单票特征、缺标定或来源不是 `supervised_shadow_model` 时，必须回退纯 LGBM 分位排序，禁止回退旧启发式规则，也不得直接进入真钱裁决或 RL 真值标签。
+  - 人话：它现在已经能小权重帮助正式选股，但仍不是新的下单主脑；证据缺了就退回纯 LGBM。
 
 - 训练入口命名收口（2026-03-31）
   - 正式 `LGBM / supervised baseline` 训练实现已统一迁到 `zservices/training/lgbm_training_runtime.py`

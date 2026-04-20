@@ -82,6 +82,7 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
         "profit_path_diagnostics": input_root / "profit_path_diagnostics_last.json",
         "market_env_trader_weight_policy": input_root / "market_env_trader_weight_policy_last.json",
         "team_seat_budget": input_root / "team_seat_budget_last.json",
+        "fix_jiaqiang_stage1_rootcause": input_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
     }
 
 
@@ -412,6 +413,32 @@ def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> d
     }
 
 
+def _build_rl_closure_readiness_compact(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    readiness = raw.get("rl_closure_readiness") if isinstance(raw.get("rl_closure_readiness"), dict) else {}
+    if not readiness:
+        return None
+    current_evidence = readiness.get("current_evidence") if isinstance(readiness.get("current_evidence"), dict) else {}
+    return {
+        "status": str(readiness.get("status") or ""),
+        "reason": str(readiness.get("reason") or ""),
+        "formal_mainline_change_allowed": bool(readiness.get("formal_mainline_change_allowed", False)),
+        "rl_feedback_policy": str(readiness.get("rl_feedback_policy") or ""),
+        "must_hold_before_reward_project": [
+            str(item) for item in (readiness.get("must_hold_before_reward_project") or []) if str(item).strip()
+        ],
+        "current_evidence": {
+            "profitability_gate_status": str(current_evidence.get("profitability_gate_status") or ""),
+            "homogeneity_research_gate_status": str(current_evidence.get("homogeneity_research_gate_status") or ""),
+            "posterior_ready_for_governed_enforce": bool(current_evidence.get("posterior_ready_for_governed_enforce")),
+            "behavior_blockers": [
+                str(item) for item in (current_evidence.get("behavior_blockers") or []) if str(item).strip()
+            ],
+        },
+    }
+
+
 def build_formal_evidence_summary(
     *,
     input_root: str | Path = DEFAULT_INPUT_ROOT,
@@ -427,6 +454,7 @@ def build_formal_evidence_summary(
     profit_path_raw = _try_read_json(paths["profit_path_diagnostics"])
     market_env_trader_weight_policy_raw = _try_read_json(paths["market_env_trader_weight_policy"])
     team_seat_budget_raw = _try_read_json(paths["team_seat_budget"])
+    rootcause_raw = _try_read_json(paths["fix_jiaqiang_stage1_rootcause"])
     summary = {
         "offline_eval": _build_offline_eval_compact(offline_eval_raw),
         "promotion_evidence": _build_promotion_evidence_compact(promotion_raw),
@@ -435,6 +463,7 @@ def build_formal_evidence_summary(
         "held_action_score_report": _build_held_action_score_compact(held_action_score_raw),
         "position_sizing_posterior": _build_position_sizing_posterior_compact(position_sizing_posterior_raw),
         "profit_path": _build_profit_path_compact(profit_path_raw),
+        "rl_closure_readiness": _build_rl_closure_readiness_compact(rootcause_raw),
         "team_gate_context": _build_team_gate_context_compact(
             market_env_trader_weight_policy_raw,
             team_seat_budget_raw,

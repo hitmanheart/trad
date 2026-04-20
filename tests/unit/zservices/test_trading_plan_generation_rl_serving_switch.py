@@ -221,6 +221,362 @@ def test_trader_rl_serving_success_surfaces_top_level_diagnostics(monkeypatch) -
     assert str(((diag.get("rl_serving_summary") or {}).get("decision_source")) or "") == "trader_rl_incumbent_serving"
 
 
+def test_trader_rl_serving_strips_terminal_fields_before_runtime_call(monkeypatch) -> None:
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+
+    captured: dict[str, object] = {}
+
+    def _capture_predict(**kwargs):
+        captured["portfolio_context"] = kwargs.get("portfolio_context")
+        return {
+            "status": "ready",
+            "rows": [],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+            },
+        }
+
+    monkeypatch.setattr(rl_mod, "predict_trader_rl_target_rows", _capture_predict)
+
+    class _Cfg:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+
+    signals, diag = rl_mod.build_trader_signals_from_rl_serving(
+        trader_type="explorer",
+        as_of_date="2026-04-03",
+        cfg=_Cfg(),
+        ranked_symbols=["AAA.SZ"],
+        selection_scores_raw={"AAA.SZ": 0.2},
+        effective_scores={"AAA.SZ": 0.8},
+        symbol_to_df={"AAA.SZ": _build_df()},
+        portfolio_context={
+            "seat_state_snapshot": {"seats": {"explorer": {"deployable_cash": 1.0}}},
+            "team_gate": {"market_env_bias": {"mode": "apply"}},
+            "promotion_evidence": {"decision": "hold"},
+            "capital_scale_hint": 0.25,
+        },
+        owned_symbol_positions={},
+    )
+
+    assert signals == {}
+    assert str(diag.get("reason") or "") == "rl_serving_no_actionable_signals"
+    safe_ctx = captured.get("portfolio_context")
+    assert isinstance(safe_ctx, dict)
+    assert set(safe_ctx.keys()) == {"seat_state_snapshot"}
+    assert "team_gate" not in safe_ctx
+    assert "promotion_evidence" not in safe_ctx
+    assert "capital_scale_hint" not in safe_ctx
+
+
+def test_trader_rl_serving_surfaces_portfolio_context_guard_summary(monkeypatch) -> None:
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+
+    monkeypatch.setattr(
+        rl_mod,
+        "predict_trader_rl_target_rows",
+        lambda **kwargs: {
+            "status": "ready",
+            "rows": [],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+                "portfolio_context_guard": {
+                    "status": "ready",
+                    "policy": "seat_state_snapshot_only_v1",
+                    "input_keys": ["seat_state_snapshot", "team_gate"],
+                    "kept_keys": ["seat_state_snapshot"],
+                    "dropped_keys": ["team_gate"],
+                    "dropped_terminal_like_keys": ["team_gate"],
+                },
+            },
+        },
+    )
+
+    class _Cfg:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+
+    _signals, diag = rl_mod.build_trader_signals_from_rl_serving(
+        trader_type="explorer",
+        as_of_date="2026-04-03",
+        cfg=_Cfg(),
+        ranked_symbols=["AAA.SZ"],
+        selection_scores_raw={"AAA.SZ": 0.2},
+        effective_scores={"AAA.SZ": 0.8},
+        symbol_to_df={"AAA.SZ": _build_df()},
+        portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
+        owned_symbol_positions={},
+    )
+
+    summary = ((diag.get("rl_serving_summary") or {}).get("portfolio_context_guard") or {})
+    assert str(summary.get("policy") or "") == "seat_state_snapshot_only_v1"
+    assert summary.get("kept_keys") == ["seat_state_snapshot"]
+
+
+def test_trader_rl_serving_can_attach_selection_scores_raw_step_c_shadow_summary(monkeypatch) -> None:
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+
+    monkeypatch.setattr(
+        rl_mod,
+        "predict_trader_rl_target_rows",
+        lambda **kwargs: {
+            "status": "ready",
+            "rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "action_hint": "buy",
+                    "target_position": 0.05,
+                    "raw_strength": 0.3,
+                    "confidence": 0.7,
+                    "effective_selection_score": 0.8,
+                    "selection_score_raw": 0.2,
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 100000.0,
+                    "deployable_cash": 80000.0,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.05,
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "has_position": False,
+                    "urgency": 0.6,
+                    "urgency_source": "rl_target_gap_v1",
+                    "reasoning": "demo",
+                    "training_run_id": "rl_demo_001",
+                    "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                }
+            ],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+                "training_run_id": "rl_demo_001",
+                "manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                "rl_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                "artifact_id": "artifact-demo-001",
+                "rl_artifact_id": "artifact-demo-001",
+                "signature_summary": {},
+                "rl_signature_summary": {},
+            },
+        },
+    )
+    monkeypatch.setattr(
+        rl_mod,
+        "build_selection_scores_raw_shadow_summary",
+        lambda **kwargs: {
+            "status": "ready",
+            "field_under_test": "selection_scores_raw",
+            "local_shadow_passed": True,
+        },
+    )
+
+    class _Cfg:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+        rl_serving_readonly_candidate_shadow_field = "selection_scores_raw"
+
+    _signals, diag = rl_mod.build_trader_signals_from_rl_serving(
+        trader_type="explorer",
+        as_of_date="2026-04-03",
+        cfg=_Cfg(),
+        ranked_symbols=["AAA.SZ"],
+        selection_scores_raw={"AAA.SZ": 0.2},
+        effective_scores={"AAA.SZ": 0.8},
+        symbol_to_df={"AAA.SZ": _build_df() },
+        portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
+        owned_symbol_positions={},
+    )
+
+    top_level = diag.get("rl_step_c_shadow_summary") if isinstance(diag.get("rl_step_c_shadow_summary"), dict) else {}
+    nested = ((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary")) if isinstance((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary"), dict) else {}
+    assert str(top_level.get("field_under_test") or "") == "selection_scores_raw"
+    assert top_level.get("local_shadow_passed") is True
+    assert str(nested.get("field_under_test") or "") == "selection_scores_raw"
+
+
+def test_trader_rl_serving_can_attach_effective_scores_step_c_shadow_summary(monkeypatch) -> None:
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+
+    monkeypatch.setattr(
+        rl_mod,
+        "predict_trader_rl_target_rows",
+        lambda **kwargs: {
+            "status": "ready",
+            "rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "action_hint": "buy",
+                    "target_position": 0.05,
+                    "raw_strength": 0.3,
+                    "confidence": 0.7,
+                    "effective_selection_score": 0.8,
+                    "selection_score_raw": 0.2,
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 100000.0,
+                    "deployable_cash": 80000.0,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.05,
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "has_position": False,
+                    "urgency": 0.6,
+                    "urgency_source": "rl_target_gap_v1",
+                    "reasoning": "demo",
+                    "training_run_id": "rl_demo_001",
+                    "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                }
+            ],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+                "training_run_id": "rl_demo_001",
+                "manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                "rl_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                "artifact_id": "artifact-demo-001",
+                "rl_artifact_id": "artifact-demo-001",
+                "signature_summary": {},
+                "rl_signature_summary": {},
+            },
+        },
+    )
+    monkeypatch.setattr(
+        rl_mod,
+        "build_effective_scores_shadow_summary",
+        lambda **kwargs: {
+            "status": "ready",
+            "field_under_test": "effective_scores",
+            "local_shadow_passed": True,
+            "difference_symbol_count": 1,
+            "allowed_difference_symbol_count": 1,
+            "unexpected_difference_symbol_count": 0,
+        },
+    )
+
+    class _Cfg:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+        rl_serving_readonly_candidate_shadow_field = "effective_scores"
+
+    _signals, diag = rl_mod.build_trader_signals_from_rl_serving(
+        trader_type="explorer",
+        as_of_date="2026-04-03",
+        cfg=_Cfg(),
+        ranked_symbols=["AAA.SZ"],
+        selection_scores_raw={"AAA.SZ": 0.2},
+        effective_scores={"AAA.SZ": 0.8},
+        symbol_to_df={"AAA.SZ": _build_df()},
+        portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
+        owned_symbol_positions={},
+    )
+
+    top_level = diag.get("rl_step_c_shadow_summary") if isinstance(diag.get("rl_step_c_shadow_summary"), dict) else {}
+    nested = ((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary")) if isinstance((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary"), dict) else {}
+    assert str(top_level.get("field_under_test") or "") == "effective_scores"
+    assert top_level.get("local_shadow_passed") is True
+    assert int(top_level.get("allowed_difference_symbol_count") or 0) == 1
+    assert str(nested.get("field_under_test") or "") == "effective_scores"
+
+
+def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monkeypatch) -> None:
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+
+    monkeypatch.setattr(
+        rl_mod,
+        "predict_trader_rl_target_rows",
+        lambda **kwargs: {
+            "status": "ready",
+            "rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "action_hint": "buy",
+                    "target_position": 0.05,
+                    "raw_strength": 0.3,
+                    "confidence": 0.7,
+                    "effective_selection_score": 0.8,
+                    "selection_score_raw": 0.2,
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 100000.0,
+                    "deployable_cash": 80000.0,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.05,
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "has_position": False,
+                    "urgency": 0.6,
+                    "urgency_source": "rl_target_gap_v1",
+                    "reasoning": "demo",
+                    "training_run_id": "rl_demo_001",
+                    "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                }
+            ],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+                "training_run_id": "rl_demo_001",
+                "manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                "rl_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                "artifact_id": "artifact-demo-001",
+                "rl_artifact_id": "artifact-demo-001",
+                "signature_summary": {},
+                "rl_signature_summary": {},
+            },
+        },
+    )
+    monkeypatch.setattr(
+        rl_mod,
+        "build_ranked_symbols_shadow_summary",
+        lambda **kwargs: {
+            "status": "ready",
+            "field_under_test": "ranked_symbols",
+            "local_shadow_passed": True,
+            "shadow_ranked_symbols_source": "effective_scores_then_selection_scores_raw_then_symbol",
+        },
+    )
+
+    class _Cfg:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+        rl_serving_readonly_candidate_shadow_field = "ranked_symbols"
+
+    _signals, diag = rl_mod.build_trader_signals_from_rl_serving(
+        trader_type="explorer",
+        as_of_date="2026-04-03",
+        cfg=_Cfg(),
+        ranked_symbols=["AAA.SZ"],
+        selection_scores_raw={"AAA.SZ": 0.2},
+        effective_scores={"AAA.SZ": 0.8},
+        symbol_to_df={"AAA.SZ": _build_df()},
+        portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
+        owned_symbol_positions={},
+    )
+
+    top_level = diag.get("rl_step_c_shadow_summary") if isinstance(diag.get("rl_step_c_shadow_summary"), dict) else {}
+    nested = ((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary")) if isinstance((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary"), dict) else {}
+    assert str(top_level.get("field_under_test") or "") == "ranked_symbols"
+    assert top_level.get("local_shadow_passed") is True
+    assert str(top_level.get("shadow_ranked_symbols_source") or "") == "effective_scores_then_selection_scores_raw_then_symbol"
+    assert str(nested.get("field_under_test") or "") == "ranked_symbols"
+
+
 def test_generate_trading_plan_explicit_default_target_uses_team_semantics(tmp_path, monkeypatch) -> None:
     import zservices.trading.trading_plan_generation_service as svc
 

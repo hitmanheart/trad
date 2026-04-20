@@ -387,6 +387,28 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         },
     )
     _write_json(
+        input_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "status": "ok",
+            "rl_closure_readiness": {
+                "status": "not_ready",
+                "reason": "upstream_or_posterior_or_behavior_evidence_not_ready",
+                "formal_mainline_change_allowed": False,
+                "rl_feedback_policy": "readonly_shadow_only",
+                "must_hold_before_reward_project": [
+                    "上游股票池不再持续弱于等权基线",
+                    "trader 风格差异与 selector 个性化输入已有稳定证据",
+                ],
+                "current_evidence": {
+                    "profitability_gate_status": "pass",
+                    "homogeneity_research_gate_status": "fail",
+                    "posterior_ready_for_governed_enforce": False,
+                    "behavior_blockers": ["team_gate_loss_unexplained"],
+                },
+            },
+        },
+    )
+    _write_json(
         input_root / "profit_path_diagnostics_last.json",
         {
             "generated_at": "2026-03-28T03:07:00+00:00",
@@ -459,6 +481,7 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert payload["scene_input_sources"]["training_history"].endswith("runtime_data/training_history.json")
     assert payload["formal_input_sources"]["trading_plan_offline_eval"].endswith("runtime_data/trading_plan_offline_eval_last.json")
     assert payload["formal_input_sources"]["promotion_evidence"].endswith("runtime_data/promotion_evidence_last.json")
+    assert payload["formal_input_sources"]["fix_jiaqiang_stage1_rootcause"].endswith("runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json")
     assert payload["formal_evidence_summary"]["offline_eval"]["by_trader"]["stable"]["candidate"]["total_return"] == 0.11
     assert payload["formal_evidence_summary"]["promotion_evidence"]["recommendation"]["decision"] == "continue_observe"
     assert payload["formal_evidence_summary"]["stock_selection_quality"]["by_trader"]["stable"]["20d"] == 0.02
@@ -466,6 +489,8 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert payload["formal_evidence_summary"]["held_action_score_report"]["by_trader"]["stable"]["action_hint_counts"]["add_candidate"] == 1
     assert payload["formal_evidence_summary"]["held_action_score_report"]["formal_use_allowed"] is False
     assert payload["formal_evidence_summary"]["position_sizing_posterior"]["reason"] == "too_few_windows_per_trader"
+    assert payload["formal_evidence_summary"]["rl_closure_readiness"]["status"] == "not_ready"
+    assert payload["formal_evidence_summary"]["rl_closure_readiness"]["formal_mainline_change_allowed"] is False
     assert payload["formal_evidence_summary"]["profit_path"]["dominant_loss_layers"] == [
         "upstream_selection_loss",
         "team_gate_loss",

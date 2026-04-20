@@ -377,6 +377,160 @@ def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[li
     return rows, summary
 
 
+def _build_portfolio_context_guard_readout(full_plan: dict[str, Any] | None) -> dict[str, Any] | None:
+    payload = full_plan if isinstance(full_plan, dict) else {}
+    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+    per_trader = diagnostics.get("per_trader") if isinstance(diagnostics.get("per_trader"), dict) else {}
+    if not per_trader:
+        return None
+
+    ordered_traders = [
+        key for key in ["stable", "trend", "opportunistic", "explorer"] if key in per_trader
+    ] + [key for key in per_trader.keys() if key not in {"stable", "trend", "opportunistic", "explorer", "data_manager"}]
+
+    rows: list[dict[str, Any]] = []
+    dropped_terminal_total = 0
+
+    for trader_name in ordered_traders:
+        diag = per_trader.get(trader_name) if isinstance(per_trader.get(trader_name), dict) else {}
+        rl_summary = diag.get("rl_serving_summary") if isinstance(diag.get("rl_serving_summary"), dict) else {}
+        decision_source = str(
+            rl_summary.get("decision_source")
+            or diag.get("decision_source")
+            or ""
+        ).strip()
+        if decision_source != "trader_rl_incumbent_serving":
+            continue
+        guard = rl_summary.get("portfolio_context_guard") if isinstance(rl_summary.get("portfolio_context_guard"), dict) else {}
+        if not guard:
+            continue
+
+        input_keys = [str(x).strip() for x in (guard.get("input_keys") or []) if str(x).strip()]
+        kept_keys = [str(x).strip() for x in (guard.get("kept_keys") or []) if str(x).strip()]
+        dropped_terminal_keys = [
+            str(x).strip() for x in (guard.get("dropped_terminal_like_keys") or []) if str(x).strip()
+        ]
+        dropped_terminal_total += len(dropped_terminal_keys)
+        rows.append(
+            {
+                "席位": _label_trader(trader_name),
+                "护栏策略": str(guard.get("policy") or "未知"),
+                "原始输入": "、".join(input_keys) if input_keys else "未记录",
+                "保留输入": "、".join(kept_keys) if kept_keys else "无",
+                "挡掉终局类字段": "、".join(dropped_terminal_keys) if dropped_terminal_keys else "无",
+            }
+        )
+
+    if not rows:
+        return None
+
+    summary_bits = [f"已核对 {len(rows)} 个 RL 席位输入护栏"]
+    if rows:
+        kept_union = sorted(
+            {
+                str(key).strip()
+                for row in rows
+                for key in str(row.get("保留输入") or "").split("、")
+                if str(key).strip() and str(key).strip() != "无"
+            }
+        )
+        if kept_union:
+            summary_bits.append("统一保留=" + "、".join(kept_union))
+    if dropped_terminal_total > 0:
+        summary_bits.append(f"本次共挡掉 {dropped_terminal_total} 个终局类字段")
+
+    return {
+        "summary_line": "｜".join(summary_bits),
+        "note": "人话：RL 正式入口现在只该看席位快照这类当前位置事实，Team Gate / promotion 这类最终裁决字段若出现在输入里，会被这道护栏挡掉。",
+        "rows": rows,
+    }
+
+
+def _humanize_step_c_shadow_attribution_hint(value: Any) -> str:
+    key = str(value or "").strip()
+    mapping = {
+        "selection_scores_raw_only_affects_diagnostics": "原始分数只影响说明字段，没有带坏正式骨架",
+        "selection_scores_raw_shadow_difference_requires_rootcause": "原始分数被拿掉后出现非预期差异，需要继续查根因",
+        "effective_scores_affects_post_processing_only": "有效分数只影响强弱说明，没有带坏正式骨架",
+        "effective_scores_shadow_difference_requires_rootcause": "有效分数被拿掉后出现非预期差异，需要继续查根因",
+        "ranked_symbols_replaced_by_deterministic_shadow_order": "候选顺序已换成确定性替代顺序，主链仍稳定",
+        "ranked_symbols_shadow_difference_requires_projection_review": "候选顺序替代后投影异常，需要继续复核",
+    }
+    return mapping.get(key, key or "未记录")
+
+
+def _build_step_c_shadow_readout(full_plan: dict[str, Any] | None) -> dict[str, Any] | None:
+    payload = full_plan if isinstance(full_plan, dict) else {}
+    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+    per_trader = diagnostics.get("per_trader") if isinstance(diagnostics.get("per_trader"), dict) else {}
+    if not per_trader:
+        return None
+
+    ordered_traders = [
+        key for key in ["stable", "trend", "opportunistic", "explorer"] if key in per_trader
+    ] + [key for key in per_trader.keys() if key not in {"stable", "trend", "opportunistic", "explorer", "data_manager"}]
+
+    rows: list[dict[str, Any]] = []
+    field_names: set[str] = set()
+    passed_count = 0
+
+    for trader_name in ordered_traders:
+        diag = per_trader.get(trader_name) if isinstance(per_trader.get(trader_name), dict) else {}
+        rl_summary = diag.get("rl_serving_summary") if isinstance(diag.get("rl_serving_summary"), dict) else {}
+        shadow = rl_summary.get("step_c_shadow_summary") if isinstance(rl_summary.get("step_c_shadow_summary"), dict) else {}
+        if not shadow:
+            shadow = diag.get("rl_step_c_shadow_summary") if isinstance(diag.get("rl_step_c_shadow_summary"), dict) else {}
+        if not shadow:
+            continue
+        field_name = str(shadow.get("field_under_test") or "").strip()
+        if field_name:
+            field_names.add(field_name)
+        local_shadow_passed = bool(shadow.get("local_shadow_passed"))
+        if local_shadow_passed:
+            passed_count += 1
+        difference_symbol_count = int(shadow.get("difference_symbol_count") or 0)
+        allowed_difference_symbol_count = int(shadow.get("allowed_difference_symbol_count") or 0)
+        unexpected_difference_symbol_count = int(shadow.get("unexpected_difference_symbol_count") or 0)
+        diff_summary_parts: list[str] = [f"差异标的={difference_symbol_count}"]
+        if allowed_difference_symbol_count > 0:
+            diff_summary_parts.append(f"允许差异={allowed_difference_symbol_count}")
+        if unexpected_difference_symbol_count > 0:
+            diff_summary_parts.append(f"异常差异={unexpected_difference_symbol_count}")
+        if str(field_name) == "ranked_symbols":
+            source = str(shadow.get("shadow_ranked_symbols_source") or "").strip()
+            if source:
+                diff_summary_parts.append(f"替代顺序={source}")
+
+        rows.append(
+            {
+                "席位": _label_trader(trader_name),
+                "测试字段": field_name or "未知",
+                "结果": "通过" if local_shadow_passed else "关注",
+                "骨架稳定": (
+                    "是"
+                    if bool(shadow.get("row_contract_stable")) and bool(shadow.get("action_counts_stable")) and bool(shadow.get("seat_action_mode_counts_stable"))
+                    else "否"
+                ),
+                "投影稳定": "是" if bool(shadow.get("projection_stable")) else "否",
+                "差异摘要": "｜".join(diff_summary_parts),
+                "归因提示": _humanize_step_c_shadow_attribution_hint(shadow.get("attribution_hint")),
+            }
+        )
+
+    if not rows:
+        return None
+
+    summary_bits = [f"已核对 {len(rows)} 个 RL 席位的 Step C 局部 shadow", f"通过={passed_count}"]
+    if field_names:
+        summary_bits.append("字段=" + "、".join(sorted(field_names)))
+
+    return {
+        "summary_line": "｜".join(summary_bits),
+        "note": "人话：这块不是比谁更赚钱，而是看把某项输入缩掉后，RL 主链有没有被带坏，差异能不能清楚归因。",
+        "rows": rows,
+    }
+
+
 def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dict[str, Any]:
     payload = full_plan if isinstance(full_plan, dict) else {}
     diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
@@ -478,6 +632,8 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
         )
     per_symbol_rows.sort(key=lambda r: (0 if r.get("base") != r.get("final") else 1, str(r.get("symbol") or "")))
     rl_signal_rows, rl_signal_summary_line = _build_rl_position_reason_rows(payload)
+    portfolio_context_guard = _build_portfolio_context_guard_readout(payload)
+    step_c_shadow_readout = _build_step_c_shadow_readout(payload)
 
     mode_effective = str(ps.get("mode_effective") or "未知")
     headline = f"今天最终仓位模式：{mode_effective}"
@@ -494,6 +650,8 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
         "per_symbol_rows": per_symbol_rows[:12],
         "rl_signal_rows": rl_signal_rows[:20],
         "rl_signal_summary_line": rl_signal_summary_line,
+        "portfolio_context_guard": portfolio_context_guard,
+        "step_c_shadow_readout": step_c_shadow_readout,
         "facts_only": True,
     }
 
@@ -524,6 +682,22 @@ def render_position_sizing_reason_sheet(*, full_plan: dict[str, Any]) -> None:
         if sheet.get("rl_signal_summary_line"):
             st.caption(str(sheet.get("rl_signal_summary_line") or ""))
         st.table(sheet.get("rl_signal_rows"))
+    portfolio_context_guard = sheet.get("portfolio_context_guard") if isinstance(sheet.get("portfolio_context_guard"), dict) else {}
+    if portfolio_context_guard:
+        st.markdown("**RL 输入边界护栏**")
+        if portfolio_context_guard.get("summary_line"):
+            st.caption(str(portfolio_context_guard.get("summary_line") or ""))
+        if portfolio_context_guard.get("note"):
+            st.caption(str(portfolio_context_guard.get("note") or ""))
+        st.table(portfolio_context_guard.get("rows") or [])
+    step_c_shadow_readout = sheet.get("step_c_shadow_readout") if isinstance(sheet.get("step_c_shadow_readout"), dict) else {}
+    if step_c_shadow_readout:
+        st.markdown("**Step C 局部 shadow 验收**")
+        if step_c_shadow_readout.get("summary_line"):
+            st.caption(str(step_c_shadow_readout.get("summary_line") or ""))
+        if step_c_shadow_readout.get("note"):
+            st.caption(str(step_c_shadow_readout.get("note") or ""))
+        st.table(step_c_shadow_readout.get("rows") or [])
     if sheet.get("per_symbol_rows"):
         st.markdown("**单票缩放过程（最多 12 只）**")
         st.table(sheet.get("per_symbol_rows"))

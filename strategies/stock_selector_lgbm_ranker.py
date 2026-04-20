@@ -91,6 +91,11 @@ from share.utils.stock_selection_features_v2 import (
 from share.utils.stock_selection_supervised_features import parse_date_ymd
 
 
+DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT = 0.10
+MAX_STYLE_FIT_FORMAL_BLEND_WEIGHT = 0.25
+STYLE_FIT_FORMAL_SCORE_CONTRACT_VERSION = "lgbm_ranker_style_fit_formal_blend_v1"
+
+
 def _load_current_supervised_style_fit_shadow(*, runtime_dir: Path | None = None) -> dict[str, Any]:
     try:
         from zservices.preflight.style_fit_shadow_report_service import _load_supervised_shadow_models
@@ -162,6 +167,27 @@ def _nanmean_or_nan(values: list[float]) -> float:
     if not finite:
         return float("nan")
     return float(np.mean(finite))
+
+
+def _clip01(value: float | int | None) -> float | None:
+    try:
+        v = float(value)
+    except Exception:
+        return None
+    if not np.isfinite(v):
+        return None
+    return float(np.clip(v, 0.0, 1.0))
+
+
+def _resolve_style_fit_formal_blend_weight(payload: dict[str, Any]) -> float:
+    raw = payload.get("style_fit_formal_blend_weight", DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT)
+    try:
+        value = float(raw)
+    except Exception:
+        value = DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT
+    if not np.isfinite(value):
+        value = DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT
+    return float(np.clip(value, 0.0, MAX_STYLE_FIT_FORMAL_BLEND_WEIGHT))
 
 
 def resolve_lgbm_ranker_model_path(*, config: dict[str, Any], trader_type: str) -> Path | None:
@@ -665,37 +691,96 @@ def score_candidates_with_lgbm_ranker(
     except Exception as exc:
         return [], {"status": "error", "reason": f"predict_failed:{exc}", **diag}
 
-    scored: list[tuple[str, float]] = []
+    raw_score_by_symbol: dict[str, float] = {}
     for sym, sc in zip(syms, scores, strict=True):
         try:
-            scored.append((str(sym), float(sc)))
+            raw_score_by_symbol[str(sym)] = float(sc)
         except Exception:
             continue
+
+    finite_raw_scores = [float(v) for v in raw_score_by_symbol.values() if np.isfinite(v)]
+    if finite_raw_scores:
+        lo = float(min(finite_raw_scores))
+        hi = float(max(finite_raw_scores))
+    else:
+        lo = 0.0
+        hi = 0.0
+
+    def _score_percentile(v: float) -> float:
+        if not np.isfinite(v):
+            return 0.0
+        if hi - lo <= 1e-12:
+            return 0.5
+        return float((v - lo) / (hi - lo))
+
+    lgbm_percentile_by_symbol: dict[str, float] = {
+        str(sym): _score_percentile(float(score)) for sym, score in raw_score_by_symbol.items()
+    }
+    feature_df = pd.DataFrame(rows)
+    feature_df["symbol"] = syms
+    feature_rows_by_symbol = {str(row.get("symbol") or ""): dict(row) for row in feature_df.to_dict(orient="records")}
+    style_fit_shadow_models = _load_current_supervised_style_fit_shadow(runtime_dir=Path("runtime_data"))
+    style_models = dict(style_fit_shadow_models.get("models") or {})
+    trader_style_model_loaded = str(trader_type or "").strip().lower() in style_models
+    style_fit_blend_weight = _resolve_style_fit_formal_blend_weight(payload)
+    style_fit_blend_enabled = bool(trader_style_model_loaded and style_fit_blend_weight > 0.0)
+    style_fit_by_symbol: dict[str, dict[str, Any]] = {}
+    if style_fit_blend_enabled:
+        for sym in raw_score_by_symbol.keys():
+            style_fit_prediction = _predict_current_supervised_style_fit(
+                shadow_models=style_fit_shadow_models,
+                trader_type=str(trader_type or ""),
+                symbol=str(sym),
+                as_of_date=str(as_of_date),
+            )
+            style_fit_by_symbol[str(sym)] = dict(style_fit_prediction) if isinstance(style_fit_prediction, dict) else {}
+
+    scored: list[tuple[str, float]] = []
+    style_fit_blend_applied_count = 0
+    style_fit_blend_missing_count = 0
+    final_score_by_symbol: dict[str, float] = {}
+    for sym, lgbm_percentile in lgbm_percentile_by_symbol.items():
+        style_fit_prediction = style_fit_by_symbol.get(str(sym), {})
+        style_fit_source = str(style_fit_prediction.get("score_source") or "")
+        style_fit_score = _clip01(style_fit_prediction.get("score"))
+        can_blend = bool(
+            style_fit_blend_enabled
+            and style_fit_source == "supervised_shadow_model"
+            and style_fit_score is not None
+        )
+        if can_blend:
+            final_score = float(
+                ((1.0 - style_fit_blend_weight) * float(lgbm_percentile))
+                + (style_fit_blend_weight * float(style_fit_score))
+            )
+            style_fit_blend_applied_count += 1
+        else:
+            final_score = float(lgbm_percentile)
+            if style_fit_blend_enabled:
+                style_fit_blend_missing_count += 1
+        final_score = float(np.clip(final_score, 0.0, 1.0))
+        final_score_by_symbol[str(sym)] = final_score
+        scored.append((str(sym), final_score))
     scored.sort(key=lambda x: x[1], reverse=True)
 
+    diag["score_contract_version"] = STYLE_FIT_FORMAL_SCORE_CONTRACT_VERSION
+    diag["score_contract"] = "scores_are_final_style_fit_blended_score; raw_lgbm_score_is_in_diagnostics"
+    diag["style_fit_formal_blend_enabled"] = bool(style_fit_blend_enabled)
+    diag["style_fit_formal_blend_weight"] = float(style_fit_blend_weight)
+    diag["style_fit_formal_blend_source"] = "supervised_shadow_model"
+    diag["style_fit_missing_policy"] = "fallback_to_lgbm_percentile_without_heuristic"
+    diag["style_fit_formal_blend_applied_count"] = int(style_fit_blend_applied_count)
+    diag["style_fit_formal_blend_missing_count"] = int(style_fit_blend_missing_count)
+    diag["style_fit_shadow_model_load_status"] = str(style_fit_shadow_models.get("status") or "")
+    diag["style_fit_shadow_loaded_trader_count"] = int(len(style_models))
+    diag["style_fit_shadow_trader_model_loaded"] = bool(trader_style_model_loaded)
+
     if scored:
-        score_map = {str(sym): float(sc) for sym, sc in scored}
-        ordered_scores = np.asarray([float(x[1]) for x in scored], dtype=float)
-        lo = float(np.nanmin(ordered_scores))
-        hi = float(np.nanmax(ordered_scores))
-
-        def _score_percentile(v: float) -> float:
-            if not np.isfinite(v):
-                return 0.0
-            if hi - lo <= 1e-12:
-                return 0.5
-            return float((v - lo) / (hi - lo))
-
         diagnostics_rows: list[dict[str, Any]] = []
-        feature_df = pd.DataFrame(rows)
-        feature_df["symbol"] = syms
-        feature_rows_by_symbol = {str(row.get("symbol") or ""): dict(row) for row in feature_df.to_dict(orient="records")}
-        style_fit_shadow_models = _load_current_supervised_style_fit_shadow(runtime_dir=Path("runtime_data"))
-        for sym, score in scored[:10]:
+        for sym, final_score in scored[:10]:
             row = feature_rows_by_symbol.get(str(sym), {})
-            score = score_map.get(sym)
-            if score is None:
-                continue
+            raw_lgbm_score = raw_score_by_symbol.get(str(sym), float("nan"))
+            lgbm_percentile = lgbm_percentile_by_symbol.get(str(sym), 0.0)
             crash = float(pd.to_numeric(row.get("crash_tail_ratio_20d"), errors="coerce")) if "crash_tail_ratio_20d" in row else float("nan")
             amplitude = float(pd.to_numeric(row.get("amplitude_mean_20d"), errors="coerce")) if "amplitude_mean_20d" in row else float("nan")
             skew = float(pd.to_numeric(row.get("return_skew_20d"), errors="coerce")) if "return_skew_20d" in row else float("nan")
@@ -706,48 +791,48 @@ def score_candidates_with_lgbm_ranker(
                     max(0.0, -skew) if np.isfinite(skew) else np.nan,
                 ]
             )
-            style_fit_prediction = _predict_current_supervised_style_fit(
-                shadow_models=style_fit_shadow_models,
-                trader_type=str(trader_type or ""),
-                symbol=str(sym),
-                as_of_date=str(as_of_date),
-            )
-            style_fit_score = None
+            style_fit_prediction = style_fit_by_symbol.get(str(sym), {})
+            style_fit_score = _clip01(style_fit_prediction.get("score"))
             style_fit_source = "missing_supervised_shadow_model"
             style_fit_raw_model_score = None
             style_fit_raw_percentile = None
             style_fit_calibration_mode = ""
             style_fit_model_path = ""
             style_fit_label_version = ""
-            if isinstance(style_fit_prediction, dict):
-                try:
-                    style_fit_score = float(style_fit_prediction.get("score"))
-                except Exception:
-                    style_fit_score = None
+            if isinstance(style_fit_prediction, dict) and style_fit_prediction:
+                style_fit_score = _clip01(style_fit_prediction.get("score"))
                 style_fit_source = str(style_fit_prediction.get("score_source") or "supervised_shadow_model")
                 style_fit_raw_model_score = style_fit_prediction.get("raw_score")
                 style_fit_raw_percentile = style_fit_prediction.get("raw_percentile")
                 style_fit_calibration_mode = str(style_fit_prediction.get("score_calibration_mode") or "")
                 style_fit_model_path = str(style_fit_prediction.get("model_path") or "")
                 style_fit_label_version = str(style_fit_prediction.get("label_version") or "")
+            style_fit_blend_applied = bool(
+                style_fit_blend_enabled
+                and style_fit_source == "supervised_shadow_model"
+                and style_fit_score is not None
+            )
             diagnostics_rows.append(
                 {
                     "symbol": sym,
-                    "score_composite": float(score),
-                    "score_up_prob": float(_score_percentile(float(score))),
+                    "score_composite": float(final_score),
+                    "score_final": float(final_score),
+                    "score_lgbm_raw": float(raw_lgbm_score) if np.isfinite(float(raw_lgbm_score)) else None,
+                    "score_lgbm_percentile": float(lgbm_percentile),
+                    "score_up_prob": float(lgbm_percentile),
                     "score_downside_risk": float(np.clip(downside_risk if np.isfinite(downside_risk) else 0.0, 0.0, 1.0)),
-                    "score_style_fit": float(np.clip(style_fit_score, 0.0, 1.0)) if style_fit_score is not None and np.isfinite(float(style_fit_score)) else None,
+                    "score_style_fit": float(style_fit_score) if style_fit_score is not None else None,
                     "score_style_fit_source": style_fit_source,
                     "score_style_fit_raw_model_score": style_fit_raw_model_score,
                     "score_style_fit_raw_percentile": style_fit_raw_percentile,
                     "score_style_fit_calibration_mode": style_fit_calibration_mode,
                     "score_style_fit_model_path": style_fit_model_path,
                     "score_style_fit_label_version": style_fit_label_version,
+                    "style_fit_formal_blend_weight": float(style_fit_blend_weight),
+                    "style_fit_formal_blend_applied": bool(style_fit_blend_applied),
                 }
             )
-        diag["style_fit_shadow_model_load_status"] = str(style_fit_shadow_models.get("status") or "")
-        diag["style_fit_shadow_loaded_trader_count"] = int(len(dict(style_fit_shadow_models.get("models") or {})))
-        diagnostics_rows.sort(key=lambda item: float(item.get("score_composite") or 0.0), reverse=True)
+        diagnostics_rows.sort(key=lambda item: float(item.get("score_final") or 0.0), reverse=True)
         diag["top_candidate_diagnostics"] = diagnostics_rows
 
     diag["status"] = "success"

@@ -392,11 +392,13 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - full-scope 正式周训成功后，允许复用正式 `stock_selection_history` 与统一监督特征工具重训监督式 `style_fit shadow`；成功时必须把 `style_fit_source_mode` 切到 `supervised` 并更新 `style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_trained_at / style_fit_shadow_status`
     - 若某次监督式 `style_fit shadow` 重训失败，必须保留上一版成功 shadow 元数据并显式写 `style_fit_shadow_status=stale_previous_version_kept`；禁止清空 registry / manifest 里的 shadow 追踪字段
     - 自 `2026-04-18` 起，正式 registry / manifest 若缺少上述 `style_fit shadow` 追踪字段，必须在下一次 registry bootstrap / adopt 时自动补齐，禁止让 UI、读板或 AI 只能靠运行时猜测当前 shadow 来源
-    - 监督式 `style_fit` 若未来申请进入正式排序，只允许按 `supervised_source_guard -> style_fit_shadow_report(supervised_bound) -> selector_money_first_v2_aux_read -> apply_candidate -> low_weight_production_blend` 路线推进；禁止再保留 `style_fit` 专用 compare 总分服务。
+    - 自 `2026-04-19` 起，监督式 `style_fit` 已进入正式排序小权重混分：只允许消费 `supervised_shadow_model` 来源，默认 `style_fit_formal_blend_weight=0.10`，正式 `scores` 表示混分后的最终排序分；原始 LGBM 分、LGBM 分位、`style_fit` 分、最终分和缺失原因必须留在 diagnostics。禁止再保留 `style_fit` 专用 compare 总分服务。
+    - 正式混分缺失策略：当前 trader 没有监督式模型、单票特征缺失、标定缺失或来源不是 `supervised_shadow_model` 时，候选票必须 fail-closed 到纯 LGBM 分位排序；不得回退旧人工启发式 `_style_fit`，不得把缺证据包装成 `fit`。
     - `supervised_source_guard`（人话：先确认当前看的真的是监督学习版风格证据）为硬前置：`runtime_data/stock_selector_registry__global.json` 的 `current.metadata.style_fit_source_mode`、`style_fit_shadow_artifact_path` 与 `runtime_data/tmp/style_fit_shadow_report_last.json.style_fit_source_mode` 必须同时指向 `supervised`；任一缺失、非监督式或互相矛盾，都只允许视为研究线索，禁止做正式晋级判断。
     - `style_fit_shadow_report(supervised_bound)` 只回答“这批票是否更像对应 trader 该赚的钱”：先看 4 个 trader 的 `style_fit_bucket`，再看各自 `top_candidates[*].style_fit_bucket` 分布；人话：先确认票有没有分对人，再谈值不值得进生产。
     - 自 `2026-04-18` 起，`style_fit_shadow_report(supervised_bound)` 必须消费监督式 shadow 模型推理结果，并在候选项写明 `style_fit_score_source=supervised_shadow_model`；监督式模型缺失、加载失败或单票特征不可用时，只能显式写 `missing_supervised_shadow_model`，不得回退旧人工规则。人话：不能只把封面写成 supervised，正文还继续读旧分数。
     - 自 `2026-04-18` 起，监督式 `style_fit shadow` 的训练标签升级为 `style_fit_shadow_label_trader_aligned_v1`：每个 trader 的 shadow 模型必须按自身 LGBM 标签语义构造训练目标，`opportunistic` 对齐 `asymmetric_offense_v2`，`explorer` 对齐 `structural_repair_v1`；禁止继续把 4 个 trader 都当成普通 `open_open_return_v1` 回归。人话：机会型和修复探索型不能再用同一张普通涨跌考卷训练。
+    - 自 `2026-04-19` 下午起，监督式 `style_fit shadow` 训练还必须显式留痕 `sample_weight_policy_by_trader / sample_weight_summary_by_trader`：默认 `stable / trend / opportunistic=uniform_v1`，`explorer=explorer_repair_focus_v1`。`explorer_repair_focus_v1` 只允许在现有监督式训练链里通过样本权重强调“修复区间、止跌回稳、适度错杀后修复”的历史样本，并压低“过热追涨、接 falling knife（人话：一路下坠还没止住就去接）、过于平滑的稳健强票”样本；禁止为此新开第二套 selector 或第二套风格总分。人话：修复探索型不是完全推翻原来的收益标签，而是在同一张考卷上，重点多看真正像修复机会的历史题目。
     - 自 `2026-04-18` 起，监督式 `style_fit shadow` 继续保持“4 个 trader = 4 个独立影子模型”的结构：允许共享基础特征主干，但必须允许按 trader 补个性化特征列，并在模型 artifact / manifest 写明 `feature_cols_by_trader` 与 `label_spec_by_trader`。人话：4 个风格不同的交易员，不应该共用一张完全一样的风格考卷。
     - `style_fit_shadow_report(supervised_bound)` 读取监督式分数时，必须优先按该 trader 模型自己的训练分布做分数标定；artifact 缺少 trader 级标定信息时，只能显式写 `missing_supervised_calibration` 并降低证据等级，不得回退固定人工归一化。人话：先看这个 trader 自己过去考得怎样，再决定今天这只票算不算 fit，不能 4 个人共用一把绝对尺子。
     - `selector_money_first_v2_aux_read` 只做辅助真钱读板，不得替代风格主证据：统一复用正式 `stock_selection_quality` 的 `acceptance_summary.final_score_layer.by_trader[*].weighted_total_score`、`weighted_money_layer.by_trader[*].weighted_top10_avg_return`、`breadth_layer` 与 `pool_health_layer`；人话：风格票分对了以后，还要确认没有把正式真钱层带坏。
@@ -796,6 +798,27 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `promotion_evidence` 最终建议
       - `profitability_gate` 最终通过 / 失败结论
       - 最终 replacement / execution enforce 结果
+
+  - Step C 局部 shadow 固定入口（2026-04-19，强约束）
+    - 当前正式开关只认：`TradingPlanGenerationConfig.rl_serving_readonly_candidate_shadow_field`
+    - 当前正式允许值：`off | selection_scores_raw | effective_scores | ranked_symbols`
+    - 旧键 `rl_serving_selection_scores_raw_shadow_mode` 只允许兼容回读，不再作为正式写入口
+    - 人话：以后继续做 RL 输入减负时，必须沿这一个入口往下推，不能再为每个字段临时加一套新开关。
+    - 当前正式 RL serving 入口还必须先把 `portfolio_context` 收口成最小白名单，再下传 `predict_trader_rl_target_rows(...)`：
+      - 当前白名单只允许：`seat_state_snapshot`
+      - 当前不得借道混入：`team_gate`、`market_env_bias*`、`promotion*`、`capital_scale_hint`、最终执行门禁或其他终局裁决字段
+      - 当前读板留痕：`rl_serving_summary.portfolio_context_guard`
+        - 固定策略名：`seat_state_snapshot_only_v1`
+        - 固定回答：这次输入原本带了哪些 key、实际保留了哪些 key、又挡掉了哪些终局/解释 key
+        - 当前正式 UI 读板入口：`TradingPlanPage -> 📏 仓位原因解释 -> RL 输入边界护栏`
+      - 当前 Step C 局部 shadow 读板留痕：`rl_serving_summary.step_c_shadow_summary`
+        - 固定回答：当前测试字段、`row_contract_stable / projection_stable / action_counts_stable / seat_action_mode_counts_stable / local_shadow_passed`、以及 `attribution_hint`
+        - 当前正式 UI 读板入口：`TradingPlanPage -> 📏 仓位原因解释 -> Step C 局部 shadow 验收`
+      - 人话：以后哪怕外层 `plan_inputs.default.portfolio_context` 继续长字段，RL 入口也只能吃席位状态这块最小事实，不能顺手把系统终局答案一起喂进去。
+    - `ranked_symbols` 当前只允许走“确定性 shadow 候选顺序”验证：
+      - 替代顺序固定来自 `effective_scores → selection_scores_raw → symbol`
+      - 验收重点固定看：`projection` 是否稳定、`no_active_symbols_for_rl_serving` 是否恶化、差异是否仍可归因
+      - 人话：这一步不是直接把候选股票列表拔掉，而是先验证“换一个更窄、更稳定的替代顺序后，主链会不会被带坏”。
       - 人话：这些属于后验裁决结果，喂回 RL 很容易变成“学系统怎么判我”，而不是“学更好的交易动作”。
 
   - 云端 AI 复盘链（`cloud_review`）强约束
@@ -853,6 +876,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - `formal_evidence_summary.position_sizing_posterior`
         - `formal_evidence_summary.team_gate_context`
         - `formal_evidence_summary.profit_path`
+        - `formal_evidence_summary.rl_closure_readiness`
       - 生成方：
         - `zservices/preflight/cloud_review_payload_service.py`
       - 消费方：
@@ -862,6 +886,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 边界：
         - 这些字段是项目解释层输入，不是 RL 训练标签
         - 不得直接回灌 RL
+        - `rl_closure_readiness` 只回答“当前能不能继续动 RL 主脑”，不得包装成“已经证明 RL 更赚钱”
     - `review_case_pack / review_memory / strategy_quality / trading_plan_brief` 链
       - 推荐新增字段：
         - `review_case_pack.governance_summary.responsibility_split_summary`

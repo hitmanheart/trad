@@ -3,7 +3,7 @@
 文件名：style_fit_shadow_training_service.py
 文件职责：
 - 在正式 LGBM full-scope 周训成功后，复用现有选股历史与统一特征工具重训监督式 `style_fit shadow`；
-- 只产出影子模型与版本留痕，不改变正式排序、真钱裁决或 RL 真值标签；
+- 只产出监督式 style_fit 模型与版本留痕；本服务自身不直接改变真钱裁决或 RL 真值标签；
 - 当本次重训失败时，优先保留上一版成功 shadow 元数据，避免消费者读到空白状态。
 """
 
@@ -57,14 +57,25 @@ _STYLE_FIT_EXTRA_FEATURE_COLS_BY_TRADER = {
         "pullback_from_20d_high",
         "trend_persistence_10d",
         "return_5d",
+        "return_10d",
         "rebound_from_10d_low",
         "volume_recovery_ratio_5d",
+        "repair_zone_score_20d",
+        "repair_overheat_excess_20d",
+        "repair_falling_knife_excess_20d",
+        "volatility_contraction_ratio_5d_20d",
     ],
 }
 _STYLE_FIT_MAX_SAMPLES_PER_DAY_BY_TRADER = {
     "explorer": 30,
 }
 _STYLE_FIT_SCORE_CALIBRATION_QUANTILES = [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0]
+_STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER = {
+    "stable": "uniform_v1",
+    "trend": "uniform_v1",
+    "opportunistic": "uniform_v1",
+    "explorer": "explorer_repair_focus_v1",
+}
 
 
 def _runtime_relative(path: Path, *, runtime_dir: Path) -> str:
@@ -101,6 +112,93 @@ def _build_score_calibration(raw_scores: Any) -> dict[str, Any]:
         "raw_scores": [float(item) for item in raw_quantiles],
         "mean": float(np.mean(arr)),
         "std": float(std),
+    }
+
+
+def _clip01(value: Any) -> float | None:
+    try:
+        out = float(value)
+    except Exception:
+        return None
+    if not np.isfinite(out):
+        return None
+    return float(np.clip(out, 0.0, 1.0))
+
+
+def _finite_float(value: Any) -> float | None:
+    try:
+        out = float(value)
+    except Exception:
+        return None
+    return float(out) if np.isfinite(out) else None
+
+
+def _summarise_sample_weights(weights: list[float]) -> dict[str, Any]:
+    arr = np.asarray(list(weights or []), dtype=float)
+    arr = arr[np.isfinite(arr)]
+    if arr.size == 0:
+        return {
+            "sample_count": 0,
+            "mean": None,
+            "min": None,
+            "p25": None,
+            "p50": None,
+            "p75": None,
+            "max": None,
+        }
+    return {
+        "sample_count": int(arr.size),
+        "mean": float(np.mean(arr)),
+        "min": float(np.min(arr)),
+        "p25": float(np.quantile(arr, 0.25)),
+        "p50": float(np.quantile(arr, 0.50)),
+        "p75": float(np.quantile(arr, 0.75)),
+        "max": float(np.max(arr)),
+    }
+
+
+def _compute_style_fit_sample_weight(*, trader_type: str, features: dict[str, Any]) -> tuple[float, dict[str, Any]]:
+    tt = str(trader_type or "").strip().lower()
+    policy = str(_STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER.get(tt) or "uniform_v1")
+    if policy != "explorer_repair_focus_v1":
+        return 1.0, {"policy": policy}
+
+    repair_zone = _clip01(features.get("repair_zone_score_20d")) or 0.0
+    rebound = _clip01((_finite_float(features.get("rebound_from_10d_low")) or 0.0) / 0.12) or 0.0
+    vol_contract = _clip01(features.get("volatility_contraction_ratio_5d_20d")) or 0.0
+    crash_tail = _clip01((_finite_float(features.get("crash_tail_ratio_20d")) or 0.0) / 0.10) or 0.0
+    amplitude = _clip01((_finite_float(features.get("amplitude_mean_20d")) or 0.0) / 0.05) or 0.0
+    pullback_raw = _finite_float(features.get("pullback_from_20d_high")) or 0.0
+    pullback = _clip01(abs(min(pullback_raw, 0.0)) / 0.12) or 0.0
+    overheat = _clip01((_finite_float(features.get("repair_overheat_excess_20d")) or 0.0) / 0.05) or 0.0
+    falling = _clip01((_finite_float(features.get("repair_falling_knife_excess_20d")) or 0.0) / 0.05) or 0.0
+    ret_10d = _finite_float(features.get("return_10d")) or 0.0
+    short_chase = _clip01(max(ret_10d - 0.15, 0.0) / 0.12) or 0.0
+    low_dislocation_penalty = 1.0 if crash_tail <= 0.05 and amplitude <= 0.50 else 0.0
+    dislocation = float(np.clip((crash_tail + amplitude + pullback) / 3.0, 0.0, 1.0))
+
+    weight = (
+        0.35
+        + 0.70 * repair_zone
+        + 0.25 * rebound
+        + 0.20 * vol_contract
+        + 0.25 * dislocation
+        - 0.55 * overheat
+        - 0.45 * falling
+        - 0.35 * short_chase
+        - 0.20 * low_dislocation_penalty
+    )
+    weight = float(np.clip(weight, 0.15, 2.50))
+    return weight, {
+        "policy": policy,
+        "repair_zone_score": float(repair_zone),
+        "rebound_score": float(rebound),
+        "volatility_contraction_score": float(vol_contract),
+        "dislocation_score": float(dislocation),
+        "overheat_penalty": float(overheat),
+        "falling_knife_penalty": float(falling),
+        "short_chase_penalty": float(short_chase),
+        "low_dislocation_penalty": float(low_dislocation_penalty),
     }
 
 
@@ -144,6 +242,7 @@ def _build_style_fit_feature_row(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> 
     recent20_high = high.tail(20)
     recent20_low = low.tail(20)
     recent20_rets = rets.tail(20)
+    recent5_rets = rets.tail(5)
     recent10_rets = rets.tail(10)
     recent20_volume = volume.tail(20)
     recent5_volume = volume.tail(5)
@@ -154,7 +253,14 @@ def _build_style_fit_feature_row(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> 
     volume_spike = (volume / volume_mean.replace(0.0, np.nan)).replace([np.inf, -np.inf], np.nan).tail(20)
     high20 = high.rolling(20, min_periods=5).max()
     ret_5d_series = close.pct_change(periods=5)
+    ret_10d_series = close.pct_change(periods=10)
     ret_5d = float(ret_5d_series.iloc[-1]) if len(ret_5d_series) else float("nan")
+    ret_10d = float(ret_10d_series.iloc[-1]) if len(ret_10d_series) else float("nan")
+    try:
+        ret_20d_raw = float(features.get("return_20d"))
+    except Exception:
+        ret_20d_raw = float("nan")
+    ret_20d = float(ret_20d_raw) if np.isfinite(ret_20d_raw) else float("nan")
     recent10_low_min = float(recent10_low.min()) if not recent10_low.dropna().empty else float("nan")
     rebound_from_10d_low = (
         float(close.iloc[-1] / recent10_low_min - 1.0)
@@ -164,6 +270,22 @@ def _build_style_fit_feature_row(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> 
     volume_recovery_ratio_5d = (
         float(recent5_volume.mean() / recent20_volume.mean() - 1.0)
         if not recent5_volume.dropna().empty and not recent20_volume.dropna().empty and float(recent20_volume.mean()) > 0.0
+        else float("nan")
+    )
+    repair_zone_mid = 0.02
+    repair_zone_half_width = 0.12
+    repair_zone_score_20d = (
+        float(max(1.0 - abs(ret_20d - repair_zone_mid) / repair_zone_half_width, 0.0))
+        if np.isfinite(ret_20d)
+        else float("nan")
+    )
+    repair_overheat_excess_20d = float(max(ret_20d - 0.12, 0.0)) if np.isfinite(ret_20d) else float("nan")
+    repair_falling_knife_excess_20d = float(max(-ret_20d - 0.10, 0.0)) if np.isfinite(ret_20d) else float("nan")
+    recent5_vol = float(recent5_rets.std(ddof=0)) if len(recent5_rets.dropna()) >= 2 else float("nan")
+    recent20_vol = float(recent20_rets.std(ddof=0)) if len(recent20_rets.dropna()) >= 2 else float("nan")
+    volatility_contraction_ratio_5d_20d = (
+        float(1.0 - recent5_vol / max(recent20_vol, 1e-6))
+        if np.isfinite(recent5_vol) and np.isfinite(recent20_vol) and recent20_vol > 0.0
         else float("nan")
     )
     features.update(
@@ -176,8 +298,13 @@ def _build_style_fit_feature_row(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> 
             "trend_persistence_10d": float((recent10_rets.dropna() > 0.0).mean()) if not recent10_rets.dropna().empty else float("nan"),
             "pullback_from_20d_high": float(close.iloc[-1] / high20.iloc[-1] - 1.0) if len(high20) and float(high20.iloc[-1]) > 0.0 else float("nan"),
             "return_5d": float(ret_5d) if np.isfinite(ret_5d) else float("nan"),
+            "return_10d": float(ret_10d) if np.isfinite(ret_10d) else float("nan"),
             "rebound_from_10d_low": float(rebound_from_10d_low) if np.isfinite(rebound_from_10d_low) else float("nan"),
             "volume_recovery_ratio_5d": float(volume_recovery_ratio_5d) if np.isfinite(volume_recovery_ratio_5d) else float("nan"),
+            "repair_zone_score_20d": float(repair_zone_score_20d) if np.isfinite(repair_zone_score_20d) else float("nan"),
+            "repair_overheat_excess_20d": float(repair_overheat_excess_20d) if np.isfinite(repair_overheat_excess_20d) else float("nan"),
+            "repair_falling_knife_excess_20d": float(repair_falling_knife_excess_20d) if np.isfinite(repair_falling_knife_excess_20d) else float("nan"),
+            "volatility_contraction_ratio_5d_20d": float(volatility_contraction_ratio_5d_20d) if np.isfinite(volatility_contraction_ratio_5d_20d) else float("nan"),
         }
     )
     return features
@@ -394,6 +521,7 @@ def train_style_fit_shadow_supervised(
         feature_cols = list(_BASE_STYLE_FIT_FEATURE_COLS) + list(_STYLE_FIT_EXTRA_FEATURE_COLS_BY_TRADER.get(trader_type, []))
         rows: list[dict[str, Any]] = []
         labels: list[float] = []
+        sample_weights: list[float] = []
         drop_reasons: dict[str, int] = {}
         label_spec: dict[str, Any] = get_default_lgbm_ranker_label_spec(
             trader_type=trader_type,
@@ -435,6 +563,11 @@ def train_style_fit_shadow_supervised(
                 }
             )
             labels.append(float(label_value))
+            sample_weight, _sample_weight_diag = _compute_style_fit_sample_weight(
+                trader_type=trader_type,
+                features=feats,
+            )
+            sample_weights.append(float(sample_weight))
 
         if len(rows) < int(min_train_rows_per_trader):
             trained_models.append(
@@ -447,6 +580,8 @@ def train_style_fit_shadow_supervised(
                     "horizon_days": int(horizon_days),
                     "drop_reasons": drop_reasons,
                     "sample_cap": dict(sample_cap_meta),
+                    "sample_weight_policy": str(_STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER.get(trader_type) or "uniform_v1"),
+                    "sample_weight_summary": _summarise_sample_weights(sample_weights),
                 }
             )
             continue
@@ -454,6 +589,7 @@ def train_style_fit_shadow_supervised(
         df = pd.DataFrame(rows).sort_values(["as_of_date", "symbol"], ascending=[True, True])
         X = df[feature_cols].to_numpy(dtype=float)
         y = np.asarray(labels, dtype=float)
+        weights = np.asarray(sample_weights, dtype=float)
         if X.shape[0] != y.shape[0]:
             trained_models.append(
                 {
@@ -472,6 +608,7 @@ def train_style_fit_shadow_supervised(
             split = max(1, len(y) - 1)
         X_train, y_train = X[:split], y[:split]
         X_val, y_val = X[split:], y[split:]
+        w_train = weights[:split]
 
         pipe = Pipeline(
             steps=[
@@ -479,7 +616,7 @@ def train_style_fit_shadow_supervised(
                 ("model", Ridge(alpha=1.0)),
             ]
         )
-        pipe.fit(X_train, y_train)
+        pipe.fit(X_train, y_train, model__sample_weight=w_train)
         y_pred = pipe.predict(X_val) if len(y_val) > 0 else np.asarray([], dtype=float)
         all_pred = pipe.predict(X)
         corr = 0.0
@@ -504,6 +641,8 @@ def train_style_fit_shadow_supervised(
                     "label_spec": dict(label_spec),
                     "horizon_days": int(horizon_days),
                     "sample_cap": dict(sample_cap_meta),
+                    "sample_weight_policy": str(_STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER.get(trader_type) or "uniform_v1"),
+                    "sample_weight_summary": _summarise_sample_weights(sample_weights),
                     "score_calibration": dict(score_calibration),
                 },
                 f,
@@ -528,6 +667,8 @@ def train_style_fit_shadow_supervised(
                 "model_path": model_path.as_posix(),
                 "drop_reasons": drop_reasons,
                 "sample_cap": dict(sample_cap_meta),
+                "sample_weight_policy": str(_STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER.get(trader_type) or "uniform_v1"),
+                "sample_weight_summary": _summarise_sample_weights(sample_weights),
                 "score_calibration": dict(score_calibration),
             }
         )
@@ -588,6 +729,16 @@ def train_style_fit_shadow_supervised(
         },
         "score_calibration_by_trader": {
             str(item.get("trader_type") or ""): dict(item.get("score_calibration") or {})
+            for item in trained_models
+            if isinstance(item, dict) and item.get("trader_type")
+        },
+        "sample_weight_policy_by_trader": {
+            str(item.get("trader_type") or ""): str(item.get("sample_weight_policy") or "uniform_v1")
+            for item in trained_models
+            if isinstance(item, dict) and item.get("trader_type")
+        },
+        "sample_weight_summary_by_trader": {
+            str(item.get("trader_type") or ""): dict(item.get("sample_weight_summary") or {})
             for item in trained_models
             if isinstance(item, dict) and item.get("trader_type")
         },

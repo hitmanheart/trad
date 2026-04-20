@@ -57,6 +57,9 @@ class TradingPlanGenerationConfig:
     # Calendar lookback window for loading local OHLCV when generating trader signals.
     candidate_ohlcv_lookback_days: int = 180
     trader_rl_serving_registry_path: str = "runtime_data/trader_rl_incumbent_registry.json"
+    # Phase 6 / Step C minimal shadow: keep formal RL mainline unchanged; only attach a local compare
+    # summary for "remove readonly_candidate_for_rl field visibility" when explicitly enabled.
+    rl_serving_readonly_candidate_shadow_field: str = "off"  # off|selection_scores_raw|effective_scores|ranked_symbols
     # Local-only data preflight (long-term default): prevent "short history" or missing-market-data symbols
     # from silently entering the plan generation chain.
     enable_local_market_data_preflight: bool = True
@@ -204,6 +207,18 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
             str(raw_trader_rl_registry_path or "").strip()
             or "runtime_data/trader_rl_incumbent_registry.json"
         )
+        raw_rl_shadow_field = get_config_value(
+            "trading_plan_generation.rl_serving_readonly_candidate_shadow_field",
+            None,
+        )
+        if raw_rl_shadow_field in {None, ""}:
+            raw_rl_shadow_field = get_config_value(
+                "trading_plan_generation.rl_serving_selection_scores_raw_shadow_mode",
+                getattr(cfg, "rl_serving_readonly_candidate_shadow_field", "off"),
+            )
+        rl_shadow_field = str(raw_rl_shadow_field or "").strip().lower() or "off"
+        if rl_shadow_field not in {"off", "selection_scores_raw", "effective_scores", "ranked_symbols"}:
+            rl_shadow_field = "off"
 
         overrides = {
             "max_position_size": _coerce_float(
@@ -322,6 +337,7 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
             "market_env_weight_policy_clip": float(me_clip),
             "market_env_weight_policy_max_window_end_lag_days": int(me_lag),
             "trader_rl_serving_registry_path": str(trader_rl_registry_path),
+            "rl_serving_readonly_candidate_shadow_field": str(rl_shadow_field),
         }
         return replace(cfg, **overrides)
     except Exception:

@@ -18,6 +18,15 @@ class _DummyRanker:
         return np.asarray(list(reversed(range(n))), dtype=float)
 
 
+class _FixedScoreRanker:
+    def __init__(self, scores: list[float]) -> None:
+        self._scores = list(scores)
+
+    def predict(self, X: Any) -> np.ndarray:  # noqa: ANN401
+        n = int(getattr(X, "shape", [0])[0])
+        return np.asarray(self._scores[:n], dtype=float)
+
+
 class _StubDataManager:
     def __init__(self, data_by_symbol: dict[str, pd.DataFrame]) -> None:
         self._data = dict(data_by_symbol)
@@ -492,3 +501,121 @@ def test_lgbm_ranker_rejects_missing_feature_set_version_when_no_unique_marker_c
     assert scored == []
     assert diag.get("status") == "error"
     assert diag.get("reason") == "missing_feature_set_version_no_unique_marker_cols"
+
+
+def test_lgbm_ranker_blends_supervised_style_fit_into_formal_score(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    as_of = "2026-01-26"
+    dates = pd.date_range("2025-09-01", periods=160, freq="D")
+
+    def _mk_df(base_price: float) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "open": base_price + np.linspace(0, 1, len(dates)),
+                "high": base_price + 1.0,
+                "low": base_price - 1.0,
+                "close": base_price + np.linspace(0, 1, len(dates)),
+                "volume": np.full(len(dates), 1000.0),
+            },
+            index=dates,
+        )
+
+    from strategies import stock_selector_lgbm_ranker as ranker
+
+    monkeypatch.setattr(
+        ranker,
+        "_load_current_supervised_style_fit_shadow",
+        lambda *, runtime_dir=None: {"status": "ok", "models": {"stable": {"model_path": "shadow.pkl"}}},
+    )
+    style_scores = {"AAA": 0.0, "BBB": 0.0, "CCC": 1.0}
+
+    def _predict_style_fit(**kwargs: Any) -> dict[str, Any]:
+        symbol = str(kwargs.get("symbol") or "")
+        return {
+            "score": float(style_scores.get(symbol, 0.0)),
+            "raw_score": float(style_scores.get(symbol, 0.0)),
+            "raw_percentile": float(style_scores.get(symbol, 0.0)),
+            "score_calibration_mode": "unit_test",
+            "score_source": "supervised_shadow_model",
+            "model_path": "shadow.pkl",
+            "label_version": "style_fit_shadow_label_trader_aligned_v1",
+        }
+
+    monkeypatch.setattr(ranker, "_predict_current_supervised_style_fit", _predict_style_fit)
+
+    dm = _StubDataManager({"AAA": _mk_df(10.0), "BBB": _mk_df(20.0), "CCC": _mk_df(30.0)})
+    scored, diag = ranker.score_candidates_with_lgbm_ranker(
+        data_manager=dm,
+        candidates=["AAA", "BBB", "CCC"],
+        as_of_date=as_of,
+        payload={
+            "model": _FixedScoreRanker([1.0, 0.76, 0.75]),
+            "feature_cols": ["avg_amount_60d", "avg_volume_60d", "volatility_20d", "return_20d", "return_5d"],
+            "feature_set_version": "stock_selection_features_v2",
+            "label_version": "label_v2_open_open_h5",
+            "style_fit_formal_blend_weight": 0.25,
+        },
+        trader_type="stable",
+    )
+
+    assert [symbol for symbol, _score in scored] == ["AAA", "CCC", "BBB"]
+    assert diag.get("score_contract_version") == "lgbm_ranker_style_fit_formal_blend_v1"
+    assert diag.get("style_fit_formal_blend_enabled") is True
+    assert diag.get("style_fit_formal_blend_applied_count") == 3
+    by_symbol = {row["symbol"]: row for row in diag.get("top_candidate_diagnostics") or []}
+    assert by_symbol["CCC"]["score_style_fit"] == 1.0
+    assert by_symbol["CCC"]["style_fit_formal_blend_applied"] is True
+    assert by_symbol["CCC"]["score_lgbm_raw"] == 0.75
+    assert by_symbol["CCC"]["score_final"] > by_symbol["BBB"]["score_final"]
+
+
+def test_lgbm_ranker_falls_back_to_lgbm_percentile_without_supervised_style_fit(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    as_of = "2026-01-26"
+    dates = pd.date_range("2025-09-01", periods=160, freq="D")
+
+    def _mk_df(base_price: float) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "open": base_price + np.linspace(0, 1, len(dates)),
+                "high": base_price + 1.0,
+                "low": base_price - 1.0,
+                "close": base_price + np.linspace(0, 1, len(dates)),
+                "volume": np.full(len(dates), 1000.0),
+            },
+            index=dates,
+        )
+
+    from strategies import stock_selector_lgbm_ranker as ranker
+
+    monkeypatch.setattr(
+        ranker,
+        "_load_current_supervised_style_fit_shadow",
+        lambda *, runtime_dir=None: {"status": "not_supervised_source", "models": {}},
+    )
+
+    dm = _StubDataManager({"AAA": _mk_df(10.0), "BBB": _mk_df(20.0), "CCC": _mk_df(30.0)})
+    scored, diag = ranker.score_candidates_with_lgbm_ranker(
+        data_manager=dm,
+        candidates=["AAA", "BBB", "CCC"],
+        as_of_date=as_of,
+        payload={
+            "model": _FixedScoreRanker([1.0, 0.76, 0.75]),
+            "feature_cols": ["avg_amount_60d", "avg_volume_60d", "volatility_20d", "return_20d", "return_5d"],
+            "feature_set_version": "stock_selection_features_v2",
+            "label_version": "label_v2_open_open_h5",
+            "style_fit_formal_blend_weight": 0.25,
+        },
+        trader_type="stable",
+    )
+
+    assert [symbol for symbol, _score in scored] == ["AAA", "BBB", "CCC"]
+    assert diag.get("style_fit_formal_blend_enabled") is False
+    assert diag.get("style_fit_formal_blend_applied_count") == 0
+    assert diag.get("style_fit_shadow_model_load_status") == "not_supervised_source"
+    by_symbol = {row["symbol"]: row for row in diag.get("top_candidate_diagnostics") or []}
+    assert by_symbol["AAA"]["score_final"] == 1.0
+    assert by_symbol["CCC"]["score_final"] == 0.0
+    assert by_symbol["CCC"]["score_style_fit_source"] == "missing_supervised_shadow_model"

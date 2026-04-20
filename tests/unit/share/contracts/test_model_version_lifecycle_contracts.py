@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from share.contracts.model_version_contracts import (
+    get_style_fit_shadow_supervised_version_contract,
     get_rl_observation_schema_lifecycle,
     get_stock_selection_feature_set_lifecycle,
 )
@@ -40,3 +41,12 @@ def test_rl_observation_schema_lifecycle_marks_v5_history_only_and_v9_formal() -
         "history_only": False,
         "is_formal": True,
     }
+
+
+def test_style_fit_shadow_version_contract_matches_current_formal_blend_boundary() -> None:
+    contract = get_style_fit_shadow_supervised_version_contract()
+
+    assert contract["status"] == "formal_blend_enabled"
+    notes = list(contract.get("notes") or [])
+    assert any("小权重混入 LGBM 主分" in str(item) for item in notes)
+    assert any("不得直接进入真钱裁决或 RL 真值标签" in str(item) for item in notes)

@@ -1312,6 +1312,30 @@ def test_promotion_evidence_reads_stock_selection_quality_reference_without_reco
             },
         },
     )
+    _write_json(
+        runtime_dir / "stock_selector_quality_repair_last.json",
+        {
+            "acceptance_protocol": {
+                "version": "selector_money_first_v2",
+                "window_weights_by_trader": {
+                    "stable": {"5d": 0.05, "10d": 0.15, "20d": 0.40, "60d": 0.40},
+                    "trend": {"5d": 0.10, "10d": 0.25, "20d": 0.40, "60d": 0.25},
+                    "opportunistic": {"5d": 0.40, "10d": 0.35, "20d": 0.20, "60d": 0.05},
+                    "explorer": {"5d": 0.25, "10d": 0.35, "20d": 0.30, "60d": 0.10},
+                },
+                "core_horizons_by_trader": {
+                    "stable": ["20d", "60d"],
+                    "trend": ["10d", "20d", "60d"],
+                    "opportunistic": ["5d", "10d"],
+                    "explorer": ["10d", "20d"],
+                },
+            },
+            "acceptance_summary": {
+                "status": "candidate_only",
+                "summary_line": "先按 trader 风格权重看真钱层，再把整体 gate 当健康提示。",
+            },
+        },
+    )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, preferred_horizon=60, write=False)
     ref = out.get("stock_selection_quality_reference") if isinstance(out.get("stock_selection_quality_reference"), dict) else {}
@@ -1324,15 +1348,22 @@ def test_promotion_evidence_reads_stock_selection_quality_reference_without_reco
     assert ((ref.get("weekly_rollup") or {}).get("lane_snapshot_counts") or {}).get("replay_weekly") == 3
     assert ((ref.get("preferred_horizon_by_trader") or {}).get("stable") or {}).get("rank_ic_mean") == pytest.approx(0.11)
     assert ((ref.get("preferred_horizon_by_trader") or {}).get("stable") or {}).get("selected_horizon_key") == "60d"
-    assert adopt_priority.get("policy_version") == "selector_profit_priority_v1"
-    assert adopt_priority.get("hard_profit_horizons") == [20, 60]
-    assert adopt_priority.get("soft_profit_horizons") == [5, 10]
+    assert adopt_priority.get("policy_version") == "selector_money_first_v2"
+    assert adopt_priority.get("status") == "positive_or_flat"
+    assert ((adopt_priority.get("window_weights_by_trader") or {}).get("stable") or {}).get("60d") == pytest.approx(0.40)
+    assert ((adopt_priority.get("core_horizons_by_trader") or {}).get("opportunistic") or []) == ["5d", "10d"]
     assert adopt_priority.get("observation_only_horizons") == [1, 3]
     assert adopt_priority.get("profitability_gate_status") == "pass"
-    assert "先看 20d/60d" in str(adopt_priority.get("summary_line") or "")
-    stable_priority = (adopt_priority.get("by_trader") or {}).get("stable") or {}
-    assert ((stable_priority.get("hard_profit_windows") or {}).get("60d") or {}).get("topk_avg_return") == pytest.approx(0.08)
-    assert ((stable_priority.get("hard_profit_windows") or {}).get("60d") or {}).get("rank_ic_mean") == pytest.approx(0.11)
+    assert "按 trader 风格权重看 5d/10d/20d/60d 真钱层" in str(adopt_priority.get("summary_line") or "")
+    assert adopt_priority.get("repair_acceptance_status") == "candidate_only"
+    stable_priority = next(
+        row for row in (adopt_priority.get("by_trader") or []) if row.get("trader_type") == "stable"
+    )
+    assert stable_priority.get("weighted_top10_avg_return") == pytest.approx(0.08)
+    assert stable_priority.get("weighted_rank_ic_mean") == pytest.approx(0.11)
+    assert ((stable_priority.get("top10_avg_return_by_horizon") or {}).get("60d")) == pytest.approx(0.08)
+    assert adopt_priority.get("ranking_by_weighted_top10") == ["stable"]
     assert ref_inputs.get("status") == "ready"
     assert str(ref_inputs.get("snapshot_path") or "").endswith("runtime_data/stock_selection_quality_last.json")
+    assert str(ref_inputs.get("selector_repair_path") or "").endswith("runtime_data/stock_selector_quality_repair_last.json")
     assert recommendation.get("decision") == "propose_enforce_governed"

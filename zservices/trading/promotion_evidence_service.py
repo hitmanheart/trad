@@ -29,11 +29,25 @@ OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
 OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 STOCK_SELECTION_QUALITY_LAST = RUNTIME_DIR / "stock_selection_quality_last.json"
 STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST = RUNTIME_DIR / "stock_selection_quality_weekly_rollup_last.json"
+STOCK_SELECTOR_QUALITY_REPAIR_LAST = RUNTIME_DIR / "stock_selector_quality_repair_last.json"
 
 OUT_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "promotion_evidence_history"
 RL_TRAINING_BATCH_LAST = RUNTIME_DIR / "tmp" / "rl_training_batch_last.json"
 REQUIRED_OPEN_DAY_GAP_REPAIR_LAST = RUNTIME_DIR / "required_open_day_snapshot_gap_repair_last.json"
+_FORMAL_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
+_TRADER_WINDOW_WEIGHTS: dict[str, dict[str, float]] = {
+    "stable": {"5d": 0.05, "10d": 0.15, "20d": 0.40, "60d": 0.40},
+    "trend": {"5d": 0.10, "10d": 0.25, "20d": 0.40, "60d": 0.25},
+    "opportunistic": {"5d": 0.40, "10d": 0.35, "20d": 0.20, "60d": 0.05},
+    "explorer": {"5d": 0.25, "10d": 0.35, "20d": 0.30, "60d": 0.10},
+}
+_TRADER_CORE_HORIZONS: dict[str, list[str]] = {
+    "stable": ["20d", "60d"],
+    "trend": ["10d", "20d", "60d"],
+    "opportunistic": ["5d", "10d"],
+    "explorer": ["10d", "20d"],
+}
 
 
 def _utc_now_iso() -> str:
@@ -354,6 +368,21 @@ def _extract_stock_selection_window_summary(
     }
 
 
+def _weighted_metric_from_map(metric_map: dict[str, Any], weights: dict[str, Any] | None) -> float | None:
+    weighted_sum = 0.0
+    weight_sum = 0.0
+    for horizon, weight in dict(weights or {}).items():
+        value = _safe_float(metric_map.get(str(horizon)))
+        numeric_weight = _safe_float(weight)
+        if value is None or numeric_weight is None:
+            continue
+        weighted_sum += float(value) * float(numeric_weight)
+        weight_sum += float(numeric_weight)
+    if weight_sum <= 0.0:
+        return None
+    return float(weighted_sum / weight_sum)
+
+
 def _build_stock_selection_adopt_priority_reference(
     *,
     stock_selection_quality_reference: dict[str, Any],
@@ -364,25 +393,79 @@ def _build_stock_selection_adopt_priority_reference(
     snapshot_path = Path(str(snapshot.get("path") or ""))
     snapshot_obj = _try_read_json_dict(snapshot_path)
     by_trader = snapshot_obj.get("by_trader") if isinstance(snapshot_obj, dict) and isinstance(snapshot_obj.get("by_trader"), dict) else {}
+    selector_repair = _try_read_json_dict(Path(str(STOCK_SELECTOR_QUALITY_REPAIR_LAST)))
+    protocol = (
+        selector_repair.get("acceptance_protocol")
+        if isinstance(selector_repair, dict) and isinstance(selector_repair.get("acceptance_protocol"), dict)
+        else {}
+    )
+    repair_summary = (
+        selector_repair.get("acceptance_summary")
+        if isinstance(selector_repair, dict) and isinstance(selector_repair.get("acceptance_summary"), dict)
+        else {}
+    )
+    window_weights_by_trader = (
+        protocol.get("window_weights_by_trader")
+        if isinstance(protocol.get("window_weights_by_trader"), dict)
+        else _TRADER_WINDOW_WEIGHTS
+    )
+    core_horizons_by_trader = (
+        protocol.get("core_horizons_by_trader")
+        if isinstance(protocol.get("core_horizons_by_trader"), dict)
+        else _TRADER_CORE_HORIZONS
+    )
 
-    per_trader: dict[str, Any] = {}
-    for trader_type, trader_payload in by_trader.items():
-        if not isinstance(trader_payload, dict):
-            continue
-        per_trader[str(trader_type)] = {
-            "hard_profit_windows": {
-                "20d": _extract_stock_selection_window_summary(trader_payload=trader_payload, horizon_key="20d"),
-                "60d": _extract_stock_selection_window_summary(trader_payload=trader_payload, horizon_key="60d"),
-            },
-            "soft_profit_windows": {
-                "5d": _extract_stock_selection_window_summary(trader_payload=trader_payload, horizon_key="5d"),
-                "10d": _extract_stock_selection_window_summary(trader_payload=trader_payload, horizon_key="10d"),
-            },
-            "observation_only_windows": {
-                "1d": _extract_stock_selection_window_summary(trader_payload=trader_payload, horizon_key="1d"),
-                "3d": _extract_stock_selection_window_summary(trader_payload=trader_payload, horizon_key="3d"),
-            },
+    rows: list[dict[str, Any]] = []
+    for trader_type in _FORMAL_TRADER_TYPES:
+        trader_payload = by_trader.get(trader_type) if isinstance(by_trader.get(trader_type), dict) else {}
+        topk_map = trader_payload.get("topk_quality_by_horizon") if isinstance(trader_payload.get("topk_quality_by_horizon"), dict) else {}
+        rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
+        decile_map = trader_payload.get("decile_spread_by_horizon") if isinstance(trader_payload.get("decile_spread_by_horizon"), dict) else {}
+        weights_raw = window_weights_by_trader.get(trader_type) if isinstance(window_weights_by_trader, dict) else {}
+        weights = {
+            str(k): float(v)
+            for k, v in dict(weights_raw or _TRADER_WINDOW_WEIGHTS.get(trader_type, {})).items()
+            if _safe_float(v) is not None
         }
+        top10_by_horizon: dict[str, float] = {}
+        rank_ic_by_horizon: dict[str, float] = {}
+        decile_spread_by_horizon: dict[str, float] = {}
+        sample_days_by_horizon: dict[str, int] = {}
+        for horizon in ("5d", "10d", "20d", "60d"):
+            topk_payload = topk_map.get(horizon) if isinstance(topk_map.get(horizon), dict) else {}
+            rank_payload = rank_map.get(horizon) if isinstance(rank_map.get(horizon), dict) else {}
+            decile_payload = decile_map.get(horizon) if isinstance(decile_map.get(horizon), dict) else {}
+            top10_avg = _safe_float(topk_payload.get("avg_return"))
+            rank_ic_mean = _safe_float(rank_payload.get("rank_ic_mean"))
+            decile_spread = _safe_float(decile_payload.get("spread"))
+            sample_days = _safe_int(rank_payload.get("sample_days")) or 0
+            if top10_avg is not None:
+                top10_by_horizon[horizon] = float(top10_avg)
+            if rank_ic_mean is not None:
+                rank_ic_by_horizon[horizon] = float(rank_ic_mean)
+            if decile_spread is not None:
+                decile_spread_by_horizon[horizon] = float(decile_spread)
+            sample_days_by_horizon[horizon] = int(sample_days)
+        weighted_top10 = _weighted_metric_from_map(top10_by_horizon, weights)
+        weighted_rank_ic = _weighted_metric_from_map(rank_ic_by_horizon, weights)
+        rows.append(
+            {
+                "trader_type": trader_type,
+                "window_weights": dict(weights),
+                "core_horizons": list((core_horizons_by_trader or {}).get(trader_type) or _TRADER_CORE_HORIZONS.get(trader_type, [])),
+                "weighted_top10_avg_return": weighted_top10,
+                "weighted_rank_ic_mean": weighted_rank_ic,
+                "top10_avg_return_by_horizon": dict(top10_by_horizon),
+                "rank_ic_by_horizon": dict(rank_ic_by_horizon),
+                "decile_spread_by_horizon": dict(decile_spread_by_horizon),
+                "sample_days_by_horizon": dict(sample_days_by_horizon),
+                "status": (
+                    "positive_or_flat"
+                    if weighted_top10 is not None and weighted_top10 >= 0.0
+                    else ("negative" if weighted_top10 is not None else "missing")
+                ),
+            }
+        )
 
     gate = profitability_gate if isinstance(profitability_gate, dict) else {}
     gate_by_horizon_raw = gate.get("by_horizon") if isinstance(gate.get("by_horizon"), dict) else {}
@@ -406,20 +489,42 @@ def _build_stock_selection_adopt_priority_reference(
             "used_weeks": int(len(valid_weeks)),
         }
 
+    scored_rows = [row for row in rows if row.get("weighted_top10_avg_return") is not None]
+    scored_rows.sort(key=lambda row: float(row.get("weighted_top10_avg_return") or 0.0), reverse=True)
+    best = dict(scored_rows[0]) if scored_rows else {}
+    worst = dict(scored_rows[-1]) if scored_rows else {}
+    negative_count = sum(1 for row in scored_rows if float(row.get("weighted_top10_avg_return") or 0.0) < 0.0)
+    status = (
+        "missing"
+        if not scored_rows
+        else "mixed"
+        if 0 < negative_count < len(scored_rows)
+        else "negative"
+        if negative_count == len(scored_rows)
+        else "positive_or_flat"
+    )
+
     return {
-        "policy_version": "selector_profit_priority_v1",
+        "policy_version": str(protocol.get("version") or "selector_money_first_v2"),
         "summary_line": (
-            "正式 adopt 先看 20d/60d 赚钱结果与 profitability_gate，"
-            "再看 5d/10d 是否有副作用，最后才看 rank_ic/decile_spread。"
+            "正式 adopt 先按 trader 风格权重看 5d/10d/20d/60d 真钱层；"
+            "profitability_gate 只作为整体股票池健康提示；rank_ic/decile_spread 继续只做排序辅助解释。"
         ),
-        "hard_profit_horizons": [20, 60],
-        "soft_profit_horizons": [5, 10],
+        "source": "stock_selection_quality_last + stock_selector_quality_repair_last.acceptance_protocol",
+        "repair_acceptance_status": str(repair_summary.get("status") or ""),
+        "repair_acceptance_summary_line": str(repair_summary.get("summary_line") or ""),
+        "status": status,
+        "window_weights_by_trader": dict(window_weights_by_trader or {}),
+        "core_horizons_by_trader": dict(core_horizons_by_trader or {}),
         "observation_only_horizons": [1, 3],
         "sorting_diagnostics_only": ["rank_ic_mean", "decile_spread"],
         "profitability_gate_status": str(gate.get("status") or "unknown"),
         "profitability_gate_mean_key": str(gate_mean_key),
         "profitability_gate_by_horizon": gate_by_horizon,
-        "by_trader": per_trader,
+        "by_trader": rows,
+        "ranking_by_weighted_top10": [str(row.get("trader_type") or "") for row in scored_rows],
+        "best_trader": best,
+        "worst_trader": worst,
     }
 
 
@@ -2042,6 +2147,7 @@ def generate_promotion_evidence_report(
                 "weekly_rollup_path": str(
                     ((stock_selection_quality_reference.get("weekly_rollup") or {}).get("path") or "")
                 ),
+                "selector_repair_path": str(STOCK_SELECTOR_QUALITY_REPAIR_LAST).replace("\\", "/"),
                 "preferred_horizon": int(preferred_horizon),
             },
         },

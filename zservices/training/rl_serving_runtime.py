@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,43 @@ _STRICT_SIGNATURE_KEYS = (
     "seat_symbol_count",
 )
 
+_STEP_C_SHADOW_ROW_COMPARE_FIELDS = (
+    "symbol",
+    "slot_index",
+    "target_position",
+    "target_position_ratio_raw",
+    "target_bucket_id",
+    "current_position",
+    "delta_target_position",
+    "action_hint",
+    "seat_action_mode",
+    "seat_state_applied",
+    "seat_budget_ok",
+    "budget_block_reason",
+    "approved_buying_power",
+    "deployable_cash",
+    "confidence",
+    "urgency",
+    "urgency_source",
+    "raw_strength",
+    "effective_selection_score",
+    "has_position",
+    "sellable_shares",
+    "locked_shares_today",
+    "avg_cost",
+    "reasoning",
+)
+
+_STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS: dict[str, set[str]] = {
+    "selection_scores_raw": set(),
+    "effective_scores": {
+        "confidence",
+        "raw_strength",
+        "effective_selection_score",
+    },
+    "ranked_symbols": set(),
+}
+
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
     try:
@@ -64,6 +102,130 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
 
 def _clamp01(value: Any) -> float:
     return float(max(0.0, min(1.0, _safe_float(value, 0.0))))
+
+
+def _round_shadow_value(value: Any) -> Any:
+    if isinstance(value, float):
+        return round(float(value), 8)
+    return value
+
+
+def _clone_symbol_to_df_frames(symbol_to_df: dict[str, Any] | None) -> dict[str, Any]:
+    frames = dict(symbol_to_df or {})
+    cloned: dict[str, Any] = {}
+    for sym, value in frames.items():
+        if isinstance(value, pd.DataFrame):
+            cloned[str(sym)] = value.copy(deep=True)
+        else:
+            cloned[str(sym)] = value
+    return cloned
+
+
+def sanitize_portfolio_context_for_rl(portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
+    payload = portfolio_context if isinstance(portfolio_context, dict) else {}
+    out: dict[str, Any] = {}
+    seat_state_snapshot = payload.get("seat_state_snapshot")
+    if isinstance(seat_state_snapshot, dict):
+        out["seat_state_snapshot"] = deepcopy(seat_state_snapshot)
+    return out
+
+
+def build_portfolio_context_guard_summary(
+    portfolio_context: dict[str, Any] | None,
+    sanitized_portfolio_context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    raw = portfolio_context if isinstance(portfolio_context, dict) else {}
+    safe = (
+        sanitized_portfolio_context
+        if isinstance(sanitized_portfolio_context, dict)
+        else sanitize_portfolio_context_for_rl(raw)
+    )
+    input_keys = sorted(str(key) for key in raw.keys())
+    kept_keys = sorted(str(key) for key in safe.keys())
+    dropped_keys = sorted(str(key) for key in raw.keys() if str(key) not in set(kept_keys))
+    return {
+        "status": "ready",
+        "policy": "seat_state_snapshot_only_v1",
+        "input_keys": list(input_keys),
+        "kept_keys": list(kept_keys),
+        "dropped_keys": list(dropped_keys),
+        "dropped_terminal_like_keys": [
+            str(key)
+            for key in dropped_keys
+            if any(token in str(key).lower() for token in ("team", "promotion", "capital", "gate", "market_env"))
+        ],
+    }
+
+
+def _normalize_step_c_shadow_row(row: dict[str, Any] | None) -> dict[str, Any]:
+    payload = dict(row or {}) if isinstance(row, dict) else {}
+    return {
+        str(key): _round_shadow_value(payload.get(key))
+        for key in _STEP_C_SHADOW_ROW_COMPARE_FIELDS
+    }
+
+
+def _normalize_step_c_shadow_projection(projection: dict[str, Any] | None) -> dict[str, Any]:
+    payload = dict(projection or {}) if isinstance(projection, dict) else {}
+    keys = (
+        "status",
+        "reason",
+        "held_symbol_count",
+        "projected_symbol_count",
+        "seat_symbol_count",
+        "held_symbols",
+        "ranked_symbol_count",
+        "new_candidate_slots_available",
+        "selected_ranked_symbol_count",
+        "dropped_ranked_symbol_count",
+        "dropped_ranked_symbols_sample",
+        "projection_loss_status",
+    )
+    return {
+        str(key): payload.get(key)
+        for key in keys
+    }
+
+
+def _derive_ranked_symbols_shadow_order(
+    *,
+    effective_scores: dict[str, float] | None,
+    selection_scores_raw: dict[str, float] | None,
+    symbol_to_df: dict[str, Any] | None,
+) -> list[str]:
+    effective = {str(sym): float(value or 0.0) for sym, value in dict(effective_scores or {}).items() if str(sym).strip()}
+    raw_scores = {
+        str(sym): float(value or 0.0)
+        for sym, value in dict(selection_scores_raw or {}).items()
+        if str(sym).strip()
+    }
+    available_symbols = sorted({str(sym) for sym in dict(symbol_to_df or {}).keys() if str(sym).strip()})
+    decorated: list[tuple[int, float, float, str]] = []
+    for sym in available_symbols:
+        has_any_score = sym in effective or sym in raw_scores
+        decorated.append(
+            (
+                0 if has_any_score else 1,
+                -float(effective.get(sym, 0.0)),
+                -float(raw_scores.get(sym, 0.0)),
+                str(sym),
+            )
+        )
+    decorated.sort()
+    return [str(sym) for *_prefix, sym in decorated]
+
+
+def _diff_step_c_shadow_row_fields(
+    left: dict[str, Any] | None,
+    right: dict[str, Any] | None,
+) -> list[str]:
+    left_row = _normalize_step_c_shadow_row(left)
+    right_row = _normalize_step_c_shadow_row(right)
+    return [
+        str(key)
+        for key in _STEP_C_SHADOW_ROW_COMPARE_FIELDS
+        if left_row.get(str(key)) != right_row.get(str(key))
+    ]
 
 
 def _derive_budget_block_reason(*, delta_target: float, approved_buying_power: float, deployable_cash: float) -> str | None:
@@ -397,27 +559,33 @@ def predict_trader_rl_target_rows(
     owned_symbol_positions: dict[str, dict[str, Any]] | None,
     registry_path: str | Path,
 ) -> dict[str, Any]:
+    safe_symbol_to_df = _clone_symbol_to_df_frames(symbol_to_df)
+    safe_portfolio_context = sanitize_portfolio_context_for_rl(portfolio_context)
+    portfolio_context_guard = build_portfolio_context_guard_summary(
+        portfolio_context=portfolio_context,
+        sanitized_portfolio_context=safe_portfolio_context,
+    )
     bundle = _load_serving_bundle(trader_type=str(trader_type), registry_path=Path(registry_path))
     live_state = build_live_seat_runtime_state(
         trader_type=str(trader_type),
         as_of_date=str(as_of_date),
-        symbol_to_df=dict(symbol_to_df),
+        symbol_to_df=dict(safe_symbol_to_df),
         ranked_symbols=list(ranked_symbols or []),
         owned_symbol_positions=dict(owned_symbol_positions or {}),
-        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, dict) else None),
+        portfolio_context=dict(safe_portfolio_context),
         seat_symbol_count=int(bundle.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT),
     )
     if str(live_state.get("status") or "") != "ready":
         raise TraderRlServingRuntimeError(str(live_state.get("reason") or "live_state_not_ready"))
     active_symbols = list(live_state.get("active_symbols") or [])
-    missing_frames = [str(sym) for sym in active_symbols if str(sym) not in symbol_to_df]
+    missing_frames = [str(sym) for sym in active_symbols if str(sym) not in safe_symbol_to_df]
     if missing_frames:
         raise TraderRlServingRuntimeError(f"missing_symbol_frames:{','.join(missing_frames)}")
     prediction = _predict_live_target_position_ratios(
         bundle=dict(bundle),
         active_symbols=list(active_symbols),
         live_state=dict(live_state),
-        symbol_to_df={str(sym): symbol_to_df[str(sym)] for sym in active_symbols},
+        symbol_to_df={str(sym): safe_symbol_to_df[str(sym)] for sym in active_symbols},
     )
     projection = dict(live_state.get("projection") or {})
     dropped_ranked_symbols = [str(sym) for sym in (projection.get("dropped_ranked_symbols") or []) if str(sym).strip()]
@@ -540,6 +708,7 @@ def predict_trader_rl_target_rows(
             "signature_summary": dict(bundle.get("signature_summary") or {}),
             "rl_signature_summary": dict(bundle.get("signature_summary") or {}),
             "projection": dict(projection),
+            "portfolio_context_guard": dict(portfolio_context_guard),
             "active_symbols": list(active_symbols),
             "live_total_capital_estimate": float(live_state.get("total_capital_estimate") or 0.0),
             "live_balance_cash": float(live_state.get("balance_cash") or 0.0),
@@ -561,3 +730,246 @@ def predict_trader_rl_target_rows(
             },
         },
     }
+
+
+def build_readonly_candidate_shadow_summary(
+    *,
+    field_under_test: str,
+    trader_type: str,
+    as_of_date: str,
+    ranked_symbols: list[str],
+    effective_scores: dict[str, float],
+    selection_scores_raw: dict[str, float],
+    symbol_to_df: dict[str, pd.DataFrame],
+    portfolio_context: dict[str, Any] | None,
+    owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    registry_path: str | Path,
+    baseline_result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    field_name = str(field_under_test or "").strip().lower()
+    if field_name not in _STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS:
+        raise TraderRlServingRuntimeError(f"unsupported_step_c_shadow_field:{field_name or 'missing'}")
+    safe_portfolio_context = sanitize_portfolio_context_for_rl(portfolio_context)
+
+    baseline = dict(baseline_result or {})
+    if str(baseline.get("status") or "") != "ready":
+        baseline = predict_trader_rl_target_rows(
+            trader_type=str(trader_type),
+            as_of_date=str(as_of_date),
+            ranked_symbols=list(ranked_symbols or []),
+            effective_scores=dict(effective_scores or {}),
+            selection_scores_raw=dict(selection_scores_raw or {}),
+            symbol_to_df=dict(symbol_to_df or {}),
+            portfolio_context=dict(safe_portfolio_context),
+            owned_symbol_positions=dict(owned_symbol_positions or {}),
+            registry_path=registry_path,
+        )
+
+    shadow_kwargs = {
+        "trader_type": str(trader_type),
+        "as_of_date": str(as_of_date),
+        "ranked_symbols": list(ranked_symbols or []),
+        "effective_scores": dict(effective_scores or {}),
+        "selection_scores_raw": dict(selection_scores_raw or {}),
+        "symbol_to_df": dict(symbol_to_df or {}),
+        "portfolio_context": dict(safe_portfolio_context),
+        "owned_symbol_positions": dict(owned_symbol_positions or {}),
+        "registry_path": registry_path,
+    }
+    if field_name == "selection_scores_raw":
+        shadow_kwargs["selection_scores_raw"] = {}
+    elif field_name == "effective_scores":
+        shadow_kwargs["effective_scores"] = {}
+    elif field_name == "ranked_symbols":
+        shadow_kwargs["ranked_symbols"] = _derive_ranked_symbols_shadow_order(
+            effective_scores=dict(effective_scores or {}),
+            selection_scores_raw=dict(selection_scores_raw or {}),
+            symbol_to_df=dict(symbol_to_df or {}),
+        )
+
+    shadow = predict_trader_rl_target_rows(**shadow_kwargs)
+
+    baseline_rows = {
+        str((row or {}).get("symbol") or ""): _normalize_step_c_shadow_row(row if isinstance(row, dict) else {})
+        for row in list(baseline.get("rows") or [])
+        if str((row or {}).get("symbol") or "").strip()
+    }
+    shadow_rows = {
+        str((row or {}).get("symbol") or ""): _normalize_step_c_shadow_row(row if isinstance(row, dict) else {})
+        for row in list(shadow.get("rows") or [])
+        if str((row or {}).get("symbol") or "").strip()
+    }
+    all_symbols = sorted(set(baseline_rows.keys()) | set(shadow_rows.keys()))
+    allowed_diff_fields = set(_STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS.get(field_name) or set())
+    differing_symbols: list[str] = []
+    allowed_difference_symbols: list[str] = []
+    unexpected_difference_symbols: list[str] = []
+    differing_examples: list[dict[str, Any]] = []
+    for sym in all_symbols:
+        left = baseline_rows.get(sym)
+        right = shadow_rows.get(sym)
+        diff_fields = _diff_step_c_shadow_row_fields(left, right)
+        if not diff_fields:
+            continue
+        differing_symbols.append(str(sym))
+        unexpected_diff_fields = [str(field) for field in diff_fields if str(field) not in allowed_diff_fields]
+        if unexpected_diff_fields:
+            unexpected_difference_symbols.append(str(sym))
+        else:
+            allowed_difference_symbols.append(str(sym))
+        if len(differing_examples) < 3:
+            differing_examples.append(
+                {
+                    "symbol": str(sym),
+                    "baseline": dict(left or {}),
+                    "shadow": dict(right or {}),
+                    "diff_fields": list(diff_fields),
+                    "unexpected_diff_fields": list(unexpected_diff_fields),
+                }
+            )
+
+    baseline_diag = dict(baseline.get("diagnostics") or {})
+    shadow_diag = dict(shadow.get("diagnostics") or {})
+    projection_stable = _normalize_step_c_shadow_projection(baseline_diag.get("projection")) == _normalize_step_c_shadow_projection(
+        shadow_diag.get("projection")
+    )
+    action_counts_stable = dict(baseline_diag.get("action_counts") or {}) == dict(shadow_diag.get("action_counts") or {})
+    seat_action_mode_counts_stable = dict(baseline_diag.get("seat_action_mode_counts") or {}) == dict(
+        shadow_diag.get("seat_action_mode_counts") or {}
+    )
+    row_contract_stable = not unexpected_difference_symbols
+    local_shadow_passed = bool(
+        str(baseline.get("status") or "") == "ready"
+        and str(shadow.get("status") or "") == "ready"
+        and row_contract_stable
+        and projection_stable
+        and action_counts_stable
+        and seat_action_mode_counts_stable
+    )
+    if field_name == "selection_scores_raw":
+        attribution_hint = (
+            "selection_scores_raw_only_affects_diagnostics"
+            if local_shadow_passed
+            else "selection_scores_raw_shadow_difference_requires_rootcause"
+        )
+    elif field_name == "effective_scores":
+        attribution_hint = (
+            "effective_scores_affects_post_processing_only"
+            if local_shadow_passed
+            else "effective_scores_shadow_difference_requires_rootcause"
+        )
+    else:
+        attribution_hint = (
+            "ranked_symbols_replaced_by_deterministic_shadow_order"
+            if local_shadow_passed
+            else "ranked_symbols_shadow_difference_requires_projection_review"
+        )
+    summary = {
+        "status": "ready" if local_shadow_passed else "attention",
+        "field_under_test": str(field_name),
+        "shadow_mode": "drop_input_visibility_only",
+        "baseline_status": str(baseline.get("status") or ""),
+        "shadow_status": str(shadow.get("status") or ""),
+        "row_contract_stable": bool(row_contract_stable),
+        "projection_stable": bool(projection_stable),
+        "action_counts_stable": bool(action_counts_stable),
+        "seat_action_mode_counts_stable": bool(seat_action_mode_counts_stable),
+        "local_shadow_passed": bool(local_shadow_passed),
+        "baseline_row_count": int(len(baseline_rows)),
+        "shadow_row_count": int(len(shadow_rows)),
+        "difference_symbol_count": int(len(differing_symbols)),
+        "allowed_difference_symbol_count": int(len(allowed_difference_symbols)),
+        "unexpected_difference_symbol_count": int(len(unexpected_difference_symbols)),
+        "difference_symbols_sample": list(differing_symbols[:5]),
+        "difference_examples": list(differing_examples),
+        "attribution_hint": str(attribution_hint),
+    }
+    if field_name == "ranked_symbols":
+        summary["shadow_ranked_symbols_source"] = "effective_scores_then_selection_scores_raw_then_symbol"
+        summary["shadow_ranked_symbol_count"] = int(len(list(shadow_kwargs.get("ranked_symbols") or [])))
+        summary["shadow_ranked_symbols_sample"] = list(list(shadow_kwargs.get("ranked_symbols") or [])[:5])
+    return summary
+
+
+def build_selection_scores_raw_shadow_summary(
+    *,
+    trader_type: str,
+    as_of_date: str,
+    ranked_symbols: list[str],
+    effective_scores: dict[str, float],
+    selection_scores_raw: dict[str, float],
+    symbol_to_df: dict[str, pd.DataFrame],
+    portfolio_context: dict[str, Any] | None,
+    owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    registry_path: str | Path,
+    baseline_result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return build_readonly_candidate_shadow_summary(
+        field_under_test="selection_scores_raw",
+        trader_type=str(trader_type),
+        as_of_date=str(as_of_date),
+        ranked_symbols=list(ranked_symbols or []),
+        effective_scores=dict(effective_scores or {}),
+        selection_scores_raw=dict(selection_scores_raw or {}),
+        symbol_to_df=dict(symbol_to_df or {}),
+        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, dict) else None),
+        owned_symbol_positions=dict(owned_symbol_positions or {}),
+        registry_path=registry_path,
+        baseline_result=(dict(baseline_result) if isinstance(baseline_result, dict) else baseline_result),
+    )
+
+
+def build_effective_scores_shadow_summary(
+    *,
+    trader_type: str,
+    as_of_date: str,
+    ranked_symbols: list[str],
+    effective_scores: dict[str, float],
+    selection_scores_raw: dict[str, float],
+    symbol_to_df: dict[str, pd.DataFrame],
+    portfolio_context: dict[str, Any] | None,
+    owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    registry_path: str | Path,
+    baseline_result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return build_readonly_candidate_shadow_summary(
+        field_under_test="effective_scores",
+        trader_type=str(trader_type),
+        as_of_date=str(as_of_date),
+        ranked_symbols=list(ranked_symbols or []),
+        effective_scores=dict(effective_scores or {}),
+        selection_scores_raw=dict(selection_scores_raw or {}),
+        symbol_to_df=dict(symbol_to_df or {}),
+        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, dict) else None),
+        owned_symbol_positions=dict(owned_symbol_positions or {}),
+        registry_path=registry_path,
+        baseline_result=(dict(baseline_result) if isinstance(baseline_result, dict) else baseline_result),
+    )
+
+
+def build_ranked_symbols_shadow_summary(
+    *,
+    trader_type: str,
+    as_of_date: str,
+    ranked_symbols: list[str],
+    effective_scores: dict[str, float],
+    selection_scores_raw: dict[str, float],
+    symbol_to_df: dict[str, pd.DataFrame],
+    portfolio_context: dict[str, Any] | None,
+    owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    registry_path: str | Path,
+    baseline_result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return build_readonly_candidate_shadow_summary(
+        field_under_test="ranked_symbols",
+        trader_type=str(trader_type),
+        as_of_date=str(as_of_date),
+        ranked_symbols=list(ranked_symbols or []),
+        effective_scores=dict(effective_scores or {}),
+        selection_scores_raw=dict(selection_scores_raw or {}),
+        symbol_to_df=dict(symbol_to_df or {}),
+        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, dict) else None),
+        owned_symbol_positions=dict(owned_symbol_positions or {}),
+        registry_path=registry_path,
+        baseline_result=(dict(baseline_result) if isinstance(baseline_result, dict) else baseline_result),
+    )
