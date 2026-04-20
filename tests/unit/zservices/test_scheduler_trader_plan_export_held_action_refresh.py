@@ -94,6 +94,19 @@ def test_execute_trader_plan_export_refreshes_held_action_score_shadow(tmp_path,
         "zservices.preflight.held_action_score_report_service.generate_held_action_score_report",
         _fake_generate,
     )
+    monkeypatch.setattr(
+        "zservices.preflight.held_action_formal_candidate_evidence_service.generate_held_action_formal_candidate_evidence",
+        lambda **kwargs: {
+            "status": "ok",
+            "summary": {"headline": "formal candidate evidence ok"},
+            "totals": {
+                "dates_scanned": 3,
+                "held_action_count": 2,
+                "formal_candidate_allowed_count": 1,
+            },
+            "artifacts": {"last_path": "runtime_data/tmp/held_action_formal_candidate_evidence_last.json"},
+        },
+    )
 
     task = DataUpdateTask(
         task_id="plan_held_ok",
@@ -112,6 +125,12 @@ def test_execute_trader_plan_export_refreshes_held_action_score_shadow(tmp_path,
     assert refresh["plan_files"] == 1
     assert refresh["reports_root"] == "reports/trader_plans"
     assert refresh["formal_use_allowed"] is False
+    evidence_refresh = task.metadata.get("held_action_formal_candidate_evidence_refresh") or {}
+    assert evidence_refresh["status"] == "ok"
+    assert evidence_refresh["trigger_reason"] == "trader_plan_export_plan_files_persisted"
+    assert evidence_refresh["held_action_count"] == 2
+    assert evidence_refresh["formal_candidate_allowed_count"] == 1
+    assert evidence_refresh["formal_use_allowed"] is False
 
 
 def test_execute_trader_plan_export_held_action_refresh_failure_does_not_block_mainline(tmp_path, monkeypatch) -> None:
@@ -141,6 +160,10 @@ def test_execute_trader_plan_export_held_action_refresh_failure_does_not_block_m
         "zservices.preflight.held_action_score_report_service.generate_held_action_score_report",
         lambda **kwargs: (_ for _ in ()).throw(RuntimeError("held shadow boom")),
     )
+    monkeypatch.setattr(
+        "zservices.preflight.held_action_formal_candidate_evidence_service.generate_held_action_formal_candidate_evidence",
+        lambda **kwargs: (_ for _ in ()).throw(RuntimeError("formal candidate evidence boom")),
+    )
 
     task = DataUpdateTask(
         task_id="plan_held_fail",
@@ -157,3 +180,9 @@ def test_execute_trader_plan_export_held_action_refresh_failure_does_not_block_m
     assert refresh["producer_task_type"] == "trader_plan_export"
     assert refresh["formal_use_allowed"] is False
     assert "held shadow boom" in str(refresh.get("error") or "")
+    evidence_refresh = task.metadata.get("held_action_formal_candidate_evidence_refresh") or {}
+    assert evidence_refresh["status"] == "held_action_formal_candidate_evidence_refresh_failed"
+    assert evidence_refresh["trigger_reason"] == "trader_plan_export_plan_files_persisted"
+    assert evidence_refresh["producer_task_type"] == "trader_plan_export"
+    assert evidence_refresh["formal_use_allowed"] is False
+    assert "formal candidate evidence boom" in str(evidence_refresh.get("error") or "")

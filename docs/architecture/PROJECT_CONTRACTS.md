@@ -412,6 +412,62 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 固定刷新入口：`zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py::execute_trader_plan_export`；正式计划文件成功落盘后，必须 best-effort 调用 `generate_held_action_score_report(...)` 刷新 `held_action_score_refresh` metadata，失败只允许记日志与 metadata，不得阻断计划导出主链
     - 禁止事项：不得输出最终下单指令；不得输出最终目标仓位作为裁决；不得作为 RL 训练 label；不得进入 Team Gate 正式权重；不得覆盖 `held_reasoning_snapshot` 原始事实
     - 人话：它只能把“已持仓动作为什么这样判断”整理成可读证据，不能把自己升级成新的买卖决策中心。
+  - 自 `2026-04-20` 起，`held_action_score` 若继续升级为监督学习 shadow，必须遵守以下生产化治理：
+    - 训练频率默认只允许 `weekly shadow retrain`；禁止挂到每日计划导出后做日更重训。
+    - 训练前必须先刷新 `runtime_data/tmp/held_action_label_learnability_last.json`，并显式判断本周是否有足够新增有效样本；样本不足时允许跳过重训，只刷新读板。
+    - 训练样本来源只允许来自正式语义一致的三层：`reports/trader_plans` official 历史、正式语义 replay/alignment 历史、`runtime_data/reset_archives/trading_reset_*/reports__trader_plans`；禁止混入无法确认语义的一次性 sandbox 计划。
+    - 训练 artifact / manifest 必须显式留痕：
+      - `held_action_source_mode=supervised_shadow`
+      - `held_action_shadow_version_id`
+      - `held_action_shadow_label_version`
+      - `held_action_shadow_artifact_path`
+      - `held_action_shadow_trained_at`
+      - `sample_window_months`
+      - `sample_sources`
+      - `sample_count_by_trader`
+      - `label_horizons`
+      - `feature_cols_by_trader`
+    - 保留策略：至少保留 `latest + 最近 3 次成功版本`；若本轮重训失败，只允许写 `held_action_shadow_status=stale_previous_version_kept` 并继续保留上一版成功 artifact，禁止清空 `latest`。
+    - 4 个 trader 必须共用同一训练入口、同一 manifest 结构与同一读板协议；允许成熟度不同，但不得长期拆成两套体系。
+    - 当前成熟度：`trend / explorer` 已可训练出第一版 supervised shadow；`stable / opportunistic` 若样本不足，必须在同一份 artifact 内显式写 `insufficient_samples` 与 `fallback_reason`，并允许读板回退 `rule_shadow_baseline`。
+    - 标签策略允许因 trader 而不同：`explorer` 可先进入第一版 supervised shadow，`trend` 若类别仍严重偏向 `keep`，只允许先做 `keep_vs_nonkeep` 或 `hold_quality_score`，不得硬上失衡三分类。
+    - 监督式 held 当前仍只允许做 shadow 消费：可进入读板/解释/UI/AI 归因，禁止直接进入正式持仓裁决、最终下单、Team Gate 正式权重或 RL 训练标签。
+    - `formal_candidate` 历史证据只允许作为只读汇总资产存在：
+      - 固定输出：`runtime_data/tmp/held_action_formal_candidate_evidence_last.json` 与 `runtime_data/tmp/held_action_formal_candidate_evidence_history/*.json`
+      - 固定输入：`reports/trader_plans` official 历史、`runtime_data/reset_archives/trading_reset_*/reports__trader_plans`、以及“带历史账户持仓快照”的 replay/alignment 历史；禁止把缺持仓上下文的 replay 空计划当作 held 能力失败证据
+      - 固定刷新入口：正式 `trader_plan_export` 成功落盘计划文件后，允许 best-effort 刷新一次 evidence latest；失败只允许写 task metadata，不得阻断计划导出主链
+      - 固定口径：内部逐日复用 `generate_held_action_score_report(..., evidence_mode=formal_candidate, write=False)`，只统计 `same_direction_with_formal_plan` 与 `formal_candidate_allowed`，不得新建第二套评分算法
+      - 固定边界：汇总产物必须保持 `formal_use_allowed=false`，不得触发下单、不得进入正式持仓裁决、不得作为 RL 训练 label
+      - 固定解释消费：`held_action_formal_candidate_evidence_last.json` 必须进入 `formal_evidence_summary.held_action_formal_candidate_evidence` 与 `review_case_pack.governance_summary.analysis_appendix_references`；云端 AI / 新窗口复盘必须能直接看到“样本仍少、扫描窗口是什么、哪些 trader 有同向候选”。人话：不把它接进交易主链，但要接进复盘主入口，避免后续忘记继续观察。
+      - 人话：它只是把“历史上监督式 held 有没有和正式计划同方向”做成可重复成绩单，不是新的卖出主脑。
+    - `held_action_score` 若未来申请进入生产持仓链路，必须按以下阶梯推进，禁止从 shadow 一步跳到独立买卖主脑：
+      - `H0 shadow`：只读解释，`formal_use_allowed=false`。
+      - `H1 formal_candidate`：只读正式候选证据，只统计与正式计划同方向，不改交易。
+      - `H2 same_direction_assist`：只能在正式主链已经给出同方向 held 动作时做有界辅助；冲突时不得覆盖正式主链，只能写 conflict diagnostics。
+      - `H3 independent_override`：独立覆盖正式 held 动作属于重大行为变更，当前禁止；若未来申请，必须另走正式方案、系统级赚钱证据和人工审批。
+    - `H2 same_direction_assist` 的最低门槛：
+      - 统一框架内 4 个 trader 都必须有 readiness 留痕；允许按 trader 单独开关，但未成熟 trader 只能 `formal_disabled_with_reason`，不得拆成第二套实现。
+      - 目标 trader 不能处于 `insufficient_samples`；样本必须来自 official、reset archive 或带隔离账户快照的 replay。
+      - 必须有连续版本 evidence：`same_direction_rate / conflict_rate / formal_candidate_allowed_rate / by_trader`，并保留 trace_id。
+      - 必须通过系统级复核：`offline_eval / promotion_evidence / profit_path_diagnostics` 不新增明显收益、回撤、换手、费用损害。
+      - UI / AI 读板必须显示当前处于 `shadow | formal_candidate | same_direction_assist` 哪一档。
+    - `held_action_score` 的 replay 补样本只能走隔离账户快照：
+      - 现有 `production_aligned_replay(rebuild_all_with_current_incumbents)` 只能读取 `runtime_data/accounting/account_snapshot_history` 中已有历史快照；如果该目录没有对应日期持仓，它不会凭空知道“那天手里拿着什么票”。
+      - 现有 `paper_trading_last` 能从计划序列生成 `portfolio_history / trade_history`，但非 official plan root 只能做 evidence-only，禁止写官方账户账本。
+      - 推荐新增或扩展一条隔离研究链：`replay plan root -> paper trading portfolio_history -> isolated account_snapshot_history -> replay rebuild with account_snapshot_root`；所有产物必须落在独立 trace 目录，不得覆盖 `runtime_data/accounting/*` 或 `reports/trader_plans/*`。
+      - 人话：可以用回放模拟历史持仓，但必须放在独立沙盒里生成“研究用账户快照”，不能污染正式钱包和正式交易历史。
+    - 当前代码已落地的最小实现（2026-04-20，北京时间）：
+      - 训练入口：`tools/diagnostics/train_held_action_shadow_supervised.py`
+      - formal_candidate 历史证据入口：`tools/diagnostics/build_held_action_formal_candidate_evidence.py`
+      - 训练服务：`zservices/training/held_action_shadow_training_service.py`
+      - formal_candidate 历史证据服务：`zservices/preflight/held_action_formal_candidate_evidence_service.py`
+      - 共享特征/标签/标定：`zservices/training/held_action_shadow_shared.py`
+      - 读板服务：`zservices/preflight/held_action_score_report_service.py`
+      - 当前状态：4 个 trader 已进入统一监督学习外壳；当前真实 readiness 为 `trend / explorer=trained`、`stable / opportunistic=insufficient_samples`，对应 fallback 会写入同一份训练 summary / report。
+      - 当前最小验证命令必须走 Docker：
+        - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/test_held_action_score_report_service.py"`
+        - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/zservices/training/test_held_action_shadow_training_service.py"`
+      - 人话：现在这条线已经不是“只有文档设计”，而是代码和测试都已经接通；但它仍只是解释层，不是正式交易主脑。
 
 - 主门禁
   - 正式自动晋级主门禁优先看最近 `8` 周上下文。
@@ -817,9 +873,45 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 人话：以后哪怕外层 `plan_inputs.default.portfolio_context` 继续长字段，RL 入口也只能吃席位状态这块最小事实，不能顺手把系统终局答案一起喂进去。
     - `ranked_symbols` 当前只允许走“确定性 shadow 候选顺序”验证：
       - 替代顺序固定来自 `effective_scores → selection_scores_raw → symbol`
+      - 不得置空候选池，不得把有票可看的状态打成 `no_active_symbols_for_rl_serving`
       - 验收重点固定看：`projection` 是否稳定、`no_active_symbols_for_rl_serving` 是否恶化、差异是否仍可归因
       - 人话：这一步不是直接把候选股票列表拔掉，而是先验证“换一个更窄、更稳定的替代顺序后，主链会不会被带坏”。
       - 人话：这些属于后验裁决结果，喂回 RL 很容易变成“学系统怎么判我”，而不是“学更好的交易动作”。
+
+  - Step C 正式删除前系统级复核固定入口（2026-04-20，强约束）
+    - 目标：
+      - 任何 `readonly_candidate_for_rl` 字段从“删除候选讨论”进入“正式删除”前，必须先复用现有正式 SSOT 做同窗口系统级复核。
+    - 固定输入：
+      - 当前申请字段：`selection_scores_raw | effective_scores | ranked_symbols`
+      - 当前局部 shadow 证据：`rl_serving_summary.step_c_shadow_summary`
+      - 当前边界护栏证据：`rl_serving_summary.portfolio_context_guard`
+      - 当前系统级证据：`runtime_data/trading_plan_offline_eval_last.json`、`runtime_data/promotion_evidence_last.json`、`runtime_data/profit_path_diagnostics_last.json`
+    - 固定禁止：
+      - 不得新建第二套 `offline_eval / promotion_evidence / profit_path_diagnostics`
+      - 上一条不包括“局部 shadow 已证明 `difference_symbol_count>0` 且 `unexpected_difference_symbol_count=0` 后，按固定隔离目录重放 `candidate_lane` 的审批专用隔离证据”；该隔离证据只允许服务当前字段审批，不得覆盖正式 latest
+      - 不得覆盖正式 `reports/trader_plans/*` 历史产物来补证据
+      - 不得仅凭 `local_shadow_passed=true` 正式删除 RL 输入字段
+    - 固定判断：
+      - `ready_for_deletion_discussion=yes` 只代表可以讨论下一项候选怎么减。
+      - `ready_for_formal_deletion=yes` 必须同时满足局部 shadow 稳定、系统级收益质量不恶化、回撤不明显恶化、换手/费用不明显恶化、晋级证据不反对、赚钱路径归因不新增明显损耗。
+    - 人话：
+      - 局部 shadow 只能证明“拆这根线时主链没有马上散架”；正式删除必须再证明“整套交易系统扣费后仍然更稳、更会赚钱，或者至少没有被这次删除带坏”。
+
+  - 阶段 7 RL 职责收口准入固定入口（2026-04-20，强约束）
+    - 固定读板：
+      - `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::rl_closure_readiness`
+      - `runtime_data/trading_plan_offline_eval_last.json`
+      - `runtime_data/promotion_evidence_last.json`
+      - `runtime_data/profit_path_diagnostics_last.json`
+    - 固定允许：
+      - 当 `rl_closure_readiness.status=not_ready` 或 `formal_mainline_change_allowed=false` 时，只允许保留只读 shadow、读板和候选讨论。
+      - `rl_feedback_policy=readonly_shadow_only` 时，不得把阶段 7 解释成 RL 正式缩责已经完成。
+    - 固定禁止：
+      - 不得改默认 `reward / observation / serving`。
+      - 不得直接删除 `selection_scores_raw / effective_scores / ranked_symbols`。
+      - 不得新建第二套 `promotion_evidence / profit_path_diagnostics / RL 评分中心` 来绕过正式 latest。
+    - 人话：
+      - 阶段 7 的目标是判断“RL 主脑还能不能继续减负”，不是为了把 RL 强行削弱；只有上游选股、trader 差异、posterior / Team Gate / seat 约束和正式赚钱证据都站稳后，才允许讨论正式缩责。
 
   - 云端 AI 复盘链（`cloud_review`）强约束
     - `training_post_eval` 场景必须固定按以下顺序判断：

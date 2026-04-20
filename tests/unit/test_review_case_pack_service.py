@@ -110,6 +110,16 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
             },
         },
     )
+    _write_json(
+        tmp_path / "runtime_data" / "tmp" / "held_action_formal_candidate_evidence_last.json",
+        {
+            "as_of_date": as_of,
+            "status": "ok",
+            "evidence_mode": "formal_candidate",
+            "formal_use_allowed": False,
+            "summary": {"headline": "扫描 10 个交易日，held 动作 3 条，同向候选 1 条"},
+        },
+    )
     _write_json(tmp_path / "runtime_data" / "score_return_calibration_last.json", {"window_end": as_of, "status": "ok"})
     _write_json(tmp_path / "runtime_data" / "position_sizing_posterior_last.json", {"as_of_date": as_of, "status": "ok"})
 
@@ -130,6 +140,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
         "rl_learning_fields_shadow_report",
         "style_fit_shadow_report",
         "held_action_score_report",
+        "held_action_formal_candidate_evidence",
         "score_return_calibration",
         "position_sizing_posterior",
     }
@@ -150,6 +161,8 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     assert appendix_meta["style_fit_shadow_report"]["rl_feedback_policy"] == "forbid_direct_feedback"
     assert appendix_meta["held_action_score_report"]["owner_module"] == "zservices/preflight/held_action_score_report_service.py"
     assert appendix_meta["held_action_score_report"]["rl_feedback_policy"] == "forbid_direct_feedback"
+    assert appendix_meta["held_action_formal_candidate_evidence"]["owner_module"] == "zservices/preflight/held_action_formal_candidate_evidence_service.py"
+    assert appendix_meta["held_action_formal_candidate_evidence"]["rl_feedback_policy"] == "forbid_direct_feedback"
     current_market_env_governance = out["governance_summary"]["current_market_env_governance_summary"]
     assert current_market_env_governance["scope"] == "current_governance_fact"
     assert current_market_env_governance["feature_profile"] == "index_core_v5"
@@ -192,6 +205,7 @@ def test_review_case_pack_report_marks_missing_analysis_appendix_assets(tmp_path
         "rl_learning_fields_shadow_report",
         "style_fit_shadow_report",
         "held_action_score_report",
+        "held_action_formal_candidate_evidence",
         "score_return_calibration",
         "position_sizing_posterior",
     ]

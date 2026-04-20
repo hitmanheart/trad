@@ -1,0 +1,359 @@
+"""
+文件路径：zservices/trading/held_action_replay_sandbox_service.py
+文件名：held_action_replay_sandbox_service.py
+文件职责：
+- 编排“隔离 replay -> 隔离 paper -> 隔离账户快照 -> 第二轮 replay -> held evidence”的最小研究闭环；
+- 所有产物只落在隔离 sandbox 目录，禁止污染正式 `runtime_data/accounting/*` 和 `reports/trader_plans/*`；
+- 为 held_action_score 补研究样本，不直接改变正式持仓裁决。
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from zservices.preflight.held_action_formal_candidate_evidence_service import (
+    generate_held_action_formal_candidate_evidence,
+)
+from zservices.trading.production_aligned_replay_service import (
+    generate_production_aligned_replay_report,
+)
+from zservices.trading.trading_plan_offline_evaluation_service import (
+    generate_paper_trading_last_report,
+)
+
+
+DEFAULT_RUNTIME_INPUT_ROOT = Path("runtime_data")
+DEFAULT_SANDBOX_ROOT = DEFAULT_RUNTIME_INPUT_ROOT / "held_action_replay_sandboxes"
+DEFAULT_TRADER_TYPES = ["default", "stable", "trend", "opportunistic", "explorer"]
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _normalize_trader_types(trader_types: list[str] | None) -> list[str]:
+    rows = [str(item).strip() for item in (trader_types or DEFAULT_TRADER_TYPES) if str(item).strip()]
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in rows:
+        if item in seen:
+            continue
+        seen.add(item)
+        out.append(item)
+    return out or list(DEFAULT_TRADER_TYPES)
+
+
+def _normalize_trace_id(trace_id: str | None) -> str:
+    text = str(trace_id or "").strip()
+    if not text:
+        text = f"held_action_replay_{uuid.uuid4().hex[:12]}"
+    safe = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in text)
+    return safe[:64] or f"held_action_replay_{uuid.uuid4().hex[:12]}"
+
+
+def _build_paper_diagnostics_summary(paper_payload: dict[str, Any]) -> dict[str, Any]:
+    inputs = paper_payload.get("inputs") if isinstance(paper_payload.get("inputs"), dict) else {}
+    result = paper_payload.get("result") if isinstance(paper_payload.get("result"), dict) else {}
+    execution = (
+        result.get("execution_diagnostics")
+        if isinstance(result.get("execution_diagnostics"), dict)
+        else {}
+    )
+    portfolio_history = result.get("portfolio_history") if isinstance(result.get("portfolio_history"), list) else []
+    trade_history = result.get("trade_history") if isinstance(result.get("trade_history"), list) else []
+    order_history = result.get("order_history") if isinstance(result.get("order_history"), list) else []
+    signals_window = execution.get("signals_window") if isinstance(execution.get("signals_window"), dict) else {}
+    signals_last_day = execution.get("signals_last_day") if isinstance(execution.get("signals_last_day"), dict) else {}
+    cash_utilization = (
+        execution.get("cash_utilization") if isinstance(execution.get("cash_utilization"), dict) else {}
+    )
+    plan_coverage = execution.get("plan_coverage") if isinstance(execution.get("plan_coverage"), dict) else {}
+    portfolio_positions_nonzero_days = 0
+    for row in portfolio_history:
+        if not isinstance(row, dict):
+            continue
+        positions = row.get("positions") if isinstance(row.get("positions"), dict) else {}
+        if any(float(qty or 0.0) > 0.0 for qty in positions.values()):
+            portfolio_positions_nonzero_days += 1
+    hints = execution.get("hints") if isinstance(execution.get("hints"), list) else []
+    root_cause_tags: list[str] = []
+    if int(len(trade_history)) == 0:
+        root_cause_tags.append("trade_history_empty")
+    if portfolio_positions_nonzero_days == 0:
+        root_cause_tags.append("portfolio_never_held")
+    if int(signals_window.get("days_with_any_signal") or 0) <= 1 and (
+        int(len(trade_history)) == 0 or portfolio_positions_nonzero_days == 0
+    ):
+        root_cause_tags.append("signals_concentrated_or_sparse")
+    if int(order_history and len(order_history) or 0) == 0 and int(signals_last_day.get("nonzero_count") or 0) > 0:
+        root_cause_tags.append("last_day_signals_not_filled_within_window")
+    if float(cash_utilization.get("avg_cash_ratio") or 0.0) >= 0.99:
+        root_cause_tags.append("cash_almost_unused")
+    return {
+        "status": str(paper_payload.get("status") or ""),
+        "window_end": str(paper_payload.get("window_end") or ""),
+        "plan_root": str(inputs.get("plan_root") or ""),
+        "plan_days_available": int(inputs.get("plan_days_available") or 0),
+        "calendar_days_available": int(inputs.get("calendar_days_available") or 0),
+        "portfolio_days": int(len(portfolio_history)),
+        "portfolio_nonzero_position_days": int(portfolio_positions_nonzero_days),
+        "trade_count": int(len(trade_history)),
+        "order_count": int(len(order_history)),
+        "signals_days_total": int(signals_window.get("days_total") or 0),
+        "signals_days_with_any_signal": int(signals_window.get("days_with_any_signal") or 0),
+        "signals_last_day_nonzero_count": int(signals_last_day.get("nonzero_count") or 0),
+        "avg_cash_ratio": float(cash_utilization.get("avg_cash_ratio") or 0.0),
+        "avg_invested_ratio": float(cash_utilization.get("avg_invested_ratio") or 0.0),
+        "plan_window_start": str(plan_coverage.get("window_start") or ""),
+        "plan_window_end": str(plan_coverage.get("window_end") or ""),
+        "hints": [str(item) for item in hints[:5]],
+        "root_cause_tags": root_cause_tags,
+        "headline": (
+            f"paper窗口 {str(plan_coverage.get('window_start') or '')}→"
+            f"{str(plan_coverage.get('window_end') or str(paper_payload.get('window_end') or ''))}，"
+            f"信号日 {int(signals_window.get('days_with_any_signal') or 0)}/"
+            f"{int(signals_window.get('days_total') or 0)}，"
+            f"成交 {int(len(trade_history))} 笔，"
+            f"持仓非空日 {int(portfolio_positions_nonzero_days)} 天"
+        ),
+        "facts_only": True,
+    }
+
+
+def build_isolated_account_snapshots_from_portfolio_history(
+    *,
+    portfolio_history: list[dict[str, Any]],
+    snapshot_root: Path,
+    trace_id: str,
+    paper_payload_path: str,
+) -> dict[str, Any]:
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    written = 0
+    latest_path: Path | None = None
+    peak_value = 0.0
+    dates: list[str] = []
+    for row in portfolio_history or []:
+        if not isinstance(row, dict):
+            continue
+        as_of_date = str(row.get("date") or "").strip()
+        if not as_of_date:
+            continue
+        try:
+            portfolio_value = float(row.get("portfolio_value") or 0.0)
+            cash = float(row.get("cash") or 0.0)
+        except Exception:
+            continue
+        peak_value = max(float(peak_value), float(portfolio_value))
+        positions_raw = row.get("positions") if isinstance(row.get("positions"), dict) else {}
+        positions: dict[str, Any] = {}
+        for symbol, qty in positions_raw.items():
+            symbol_text = str(symbol or "").strip()
+            if not symbol_text:
+                continue
+            try:
+                shares = float(qty or 0.0)
+            except Exception:
+                shares = 0.0
+            if shares <= 0.0:
+                continue
+            positions[symbol_text] = {"shares": float(shares), "cost_price": 0.0}
+        payload = {
+            "as_of_date": as_of_date,
+            "timezone": "Asia/Shanghai",
+            "status": "ok",
+            "cash": float(cash),
+            "positions": positions,
+            "current_portfolio_value": float(portfolio_value),
+            "peak_portfolio_value": float(peak_value),
+            "day_start_portfolio_value": float(portfolio_value),
+            "intraday_peak_portfolio_value": float(portfolio_value),
+            "evidence": {
+                "source": "held_action_replay_sandbox.paper_trading",
+                "trace_id": str(trace_id),
+                "paper_payload_path": str(paper_payload_path),
+            },
+        }
+        latest_path = snapshot_root / f"{as_of_date}_account_snapshot.json"
+        _safe_write_json(latest_path, payload)
+        written += 1
+        dates.append(as_of_date)
+
+    last_payload = {
+        "generated_at": _utc_now_iso(),
+        "trace_id": str(trace_id),
+        "status": "ok" if written else "no_portfolio_history",
+        "snapshot_count": int(written),
+        "snapshot_dates": list(dates[-20:]),
+        "snapshot_root": snapshot_root.as_posix(),
+        "paper_payload_path": str(paper_payload_path),
+    }
+    _safe_write_json(snapshot_root.parent / "account_snapshot_build_last.json", last_payload)
+    if latest_path is not None and latest_path.exists():
+        snapshot_last = json.loads(latest_path.read_text(encoding="utf-8"))
+        _safe_write_json(snapshot_root.parent / "account_snapshot_last.json", snapshot_last)
+
+    return {
+        "status": "ok" if written else "no_portfolio_history",
+        "snapshot_count": int(written),
+        "snapshot_root": snapshot_root.as_posix(),
+        "latest_snapshot_path": latest_path.as_posix() if latest_path is not None else "",
+        "facts_only": True,
+    }
+
+
+def run_held_action_replay_sandbox(
+    *,
+    start_date: str,
+    end_date: str,
+    snapshot_root: str = "runtime_data/stock_selection_history",
+    runtime_input_root: str = str(DEFAULT_RUNTIME_INPUT_ROOT),
+    sandbox_root_base: str = str(DEFAULT_SANDBOX_ROOT),
+    trader_types: list[str] | None = None,
+    max_dates_per_root: int = 120,
+    paper_horizon: int = 120,
+    example_limit: int = 20,
+    trace_id: str | None = None,
+) -> dict[str, Any]:
+    normalized_trace_id = _normalize_trace_id(trace_id)
+    trader_types_resolved = _normalize_trader_types(trader_types)
+    runtime_input_root_path = Path(runtime_input_root)
+    sandbox_root = Path(sandbox_root_base) / normalized_trace_id
+    sandbox_root.mkdir(parents=True, exist_ok=True)
+
+    round1_dir = sandbox_root / "round1"
+    round2_dir = sandbox_root / "round2"
+    paper_dir = sandbox_root / "paper"
+    snapshots_dir = sandbox_root / "accounting" / "account_snapshot_history"
+
+    round1 = generate_production_aligned_replay_report(
+        start_date=str(start_date),
+        end_date=str(end_date),
+        trader_types=list(trader_types_resolved),
+        replay_mode="rebuild_all_with_current_incumbents",
+        window_sampling="latest_only",
+        snapshot_root=str(snapshot_root),
+        generated_plan_root_base=str(round1_dir / "generated_plans"),
+        prepare_only=True,
+        write_reports=False,
+        write_last=False,
+        write_history=False,
+        runtime_channel=f"held_action_replay_{normalized_trace_id[:24]}_r1",
+        trace_id=f"{normalized_trace_id}__round1",
+    )
+
+    round1_plan_root = Path(str(((round1.get("results") or {}).get("effective_plan_root") or ""))).resolve()
+    paper_payload = generate_paper_trading_last_report(
+        plan_root=str(round1_plan_root),
+        trader_type="default",
+        window_end=str(end_date),
+        horizon=int(paper_horizon),
+        apply_epoch_reset=False,
+        write=False,
+    )
+    paper_payload_path = paper_dir / "paper_trading_last.json"
+    _safe_write_json(paper_payload_path, paper_payload)
+
+    paper_history_path = paper_dir / f"{str(end_date)}_{normalized_trace_id}_paper_trading.json"
+    _safe_write_json(paper_history_path, paper_payload)
+
+    portfolio_history = (
+        (((paper_payload.get("result") or {}).get("portfolio_history")))
+        if isinstance((paper_payload.get("result") or {}).get("portfolio_history"), list)
+        else []
+    )
+    snapshots = build_isolated_account_snapshots_from_portfolio_history(
+        portfolio_history=portfolio_history,
+        snapshot_root=snapshots_dir,
+        trace_id=normalized_trace_id,
+        paper_payload_path=paper_payload_path.as_posix(),
+    )
+
+    round2 = generate_production_aligned_replay_report(
+        start_date=str(start_date),
+        end_date=str(end_date),
+        trader_types=list(trader_types_resolved),
+        replay_mode="rebuild_all_with_current_incumbents",
+        window_sampling="latest_only",
+        snapshot_root=str(snapshot_root),
+        account_snapshot_root=str(snapshots_dir),
+        generated_plan_root_base=str(round2_dir / "generated_plans"),
+        prepare_only=True,
+        write_reports=False,
+        write_last=False,
+        write_history=False,
+        runtime_channel=f"held_action_replay_{normalized_trace_id[:24]}_r2",
+        trace_id=f"{normalized_trace_id}__round2",
+    )
+    round2_plan_root = Path(str(((round2.get("results") or {}).get("effective_plan_root") or ""))).resolve()
+
+    evidence_output_root = round2_dir / "evidence"
+    evidence = generate_held_action_formal_candidate_evidence(
+        input_root=runtime_input_root_path,
+        output_root=evidence_output_root,
+        reports_roots=[round2_plan_root],
+        reports_root_contexts={
+            round2_plan_root.as_posix(): {
+                "source_lane": "replay",
+                "trace_id": normalized_trace_id,
+                "effective_plan_root": round2_plan_root.as_posix(),
+            }
+        },
+        max_dates_per_root=int(max_dates_per_root),
+        write=True,
+        example_limit=int(example_limit),
+    )
+    paper_summary = _build_paper_diagnostics_summary(paper_payload)
+
+    payload = {
+        "schema_version": "held_action_replay_sandbox_v0",
+        "generated_at": _utc_now_iso(),
+        "status": "ok",
+        "trace_id": normalized_trace_id,
+        "source_lane": "replay",
+        "inputs": {
+            "start_date": str(start_date),
+            "end_date": str(end_date),
+            "trader_types": list(trader_types_resolved),
+            "snapshot_root": str(snapshot_root),
+            "runtime_input_root": runtime_input_root_path.as_posix(),
+            "paper_horizon": int(paper_horizon),
+            "max_dates_per_root": int(max_dates_per_root),
+        },
+        "artifacts": {
+            "sandbox_root": sandbox_root.as_posix(),
+            "round1_plan_root": round1_plan_root.as_posix(),
+            "paper_payload_path": paper_payload_path.as_posix(),
+            "paper_history_path": paper_history_path.as_posix(),
+            "account_snapshot_root": snapshots_dir.as_posix(),
+            "round2_plan_root": round2_plan_root.as_posix(),
+            "evidence_last_path": str(((evidence.get("artifacts") or {}).get("last_path") or "")),
+        },
+        "round1": round1,
+        "paper_trading": {
+            **paper_summary,
+        },
+        "snapshots": snapshots,
+        "round2": round2,
+        "evidence": evidence,
+    }
+
+    _safe_write_json(sandbox_root / "held_action_replay_sandbox_last.json", payload)
+    return payload
+
+
+__all__ = [
+    "DEFAULT_RUNTIME_INPUT_ROOT",
+    "DEFAULT_SANDBOX_ROOT",
+    "DEFAULT_TRADER_TYPES",
+    "build_isolated_account_snapshots_from_portfolio_history",
+    "run_held_action_replay_sandbox",
+]

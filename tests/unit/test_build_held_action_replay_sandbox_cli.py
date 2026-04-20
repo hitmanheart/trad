@@ -1,0 +1,45 @@
+"""
+文件路径：tests/unit/test_build_held_action_replay_sandbox_cli.py
+文件名：test_build_held_action_replay_sandbox_cli.py
+文件职责：保护 held_action replay sandbox CLI 的最小契约。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+
+def _load_module():
+    path = Path("tools/diagnostics/build_held_action_replay_sandbox.py")
+    spec = importlib.util.spec_from_file_location("build_held_action_replay_sandbox", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_build_held_action_replay_sandbox_cli_defaults_and_output(capsys, monkeypatch) -> None:
+    module = _load_module()
+
+    monkeypatch.setattr(
+        module,
+        "run_held_action_replay_sandbox",
+        lambda **kwargs: {
+            "trace_id": "demo_trace",
+            "artifacts": {
+                "sandbox_root": "runtime_data/held_action_replay_sandboxes/demo_trace",
+                "round2_plan_root": "runtime_data/held_action_replay_sandboxes/demo_trace/round2/generated_plans/fp2",
+                "evidence_last_path": "runtime_data/held_action_replay_sandboxes/demo_trace/round2/evidence/tmp/held_action_formal_candidate_evidence_last.json",
+            },
+            "evidence": {"summary": {"headline": "扫描 2 个交易日，held 动作 1 条，同向候选 1 条"}},
+        },
+    )
+
+    rc = module.main(["--start-date", "2026-01-05", "--end-date", "2026-01-06"])
+    captured = capsys.readouterr().out
+
+    assert rc == 0
+    assert "build_held_action_replay_sandbox ok" in captured
+    assert "trace_id demo_trace" in captured
+    assert "sandbox_root runtime_data/held_action_replay_sandboxes/demo_trace" in captured

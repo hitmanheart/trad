@@ -2176,6 +2176,7 @@ def generate_paper_trading_last_report(
     window_end: str | None = None,
     horizon: int = 60,
     retention_days: int = 90,
+    apply_epoch_reset: bool = True,
     write: bool = True,
 ) -> dict[str, Any]:
     """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
@@ -2183,7 +2184,15 @@ def generate_paper_trading_last_report(
         generate_paper_trading_last_report as _impl,
     )
 
-    return _impl(plan_root=plan_root, trader_type=trader_type, window_end=window_end, horizon=horizon, retention_days=retention_days, write=write)
+    return _impl(
+        plan_root=plan_root,
+        trader_type=trader_type,
+        window_end=window_end,
+        horizon=horizon,
+        retention_days=retention_days,
+        apply_epoch_reset=apply_epoch_reset,
+        write=write,
+    )
 
 
 def generate_trading_plan_offline_evaluation_report(

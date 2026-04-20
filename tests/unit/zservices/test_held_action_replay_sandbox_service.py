@@ -1,0 +1,154 @@
+"""
+文件路径：tests/unit/zservices/test_held_action_replay_sandbox_service.py
+文件名：test_held_action_replay_sandbox_service.py
+文件职责：
+- 保护 held_action replay sandbox 的最小编排契约；
+- 确保隔离 replay / paper / account_snapshot / evidence 链路不会误写正式账本。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+
+def test_build_isolated_account_snapshots_from_portfolio_history_writes_history_and_last(tmp_path: Path) -> None:
+    from zservices.trading.held_action_replay_sandbox_service import (
+        build_isolated_account_snapshots_from_portfolio_history,
+    )
+
+    snapshot_root = tmp_path / "sandbox" / "accounting" / "account_snapshot_history"
+    out = build_isolated_account_snapshots_from_portfolio_history(
+        portfolio_history=[
+            {
+                "date": "2026-01-05",
+                "portfolio_value": 100000.0,
+                "cash": 90000.0,
+                "positions": {"000001.SZ": 1000.0},
+            },
+            {
+                "date": "2026-01-06",
+                "portfolio_value": 101500.0,
+                "cash": 91000.0,
+                "positions": {"000001.SZ": 1000.0, "000002.SZ": 500.0},
+            },
+        ],
+        snapshot_root=snapshot_root,
+        trace_id="demo_trace",
+        paper_payload_path="runtime_data/demo/paper_trading_last.json",
+    )
+
+    assert out["status"] == "ok"
+    assert out["snapshot_count"] == 2
+    latest = json.loads((snapshot_root.parent / "account_snapshot_last.json").read_text(encoding="utf-8"))
+    assert latest["as_of_date"] == "2026-01-06"
+    assert latest["positions"]["000002.SZ"]["shares"] == 500.0
+
+
+def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, monkeypatch) -> None:
+    import zservices.trading.held_action_replay_sandbox_service as svc
+
+    calls: dict[str, list[dict]] = {"replay": [], "paper": [], "evidence": []}
+
+    def _fake_replay(**kwargs):
+        calls["replay"].append(dict(kwargs))
+        trace_id = str(kwargs.get("trace_id") or "")
+        if trace_id.endswith("__round1"):
+            root = tmp_path / "sandbox" / "trace_demo" / "round1" / "generated_plans" / "fp1"
+        else:
+            root = tmp_path / "sandbox" / "trace_demo" / "round2" / "generated_plans" / "fp2"
+        root.mkdir(parents=True, exist_ok=True)
+        return {
+            "status": "prepare_only",
+            "results": {
+                "effective_plan_root": root.as_posix(),
+                "selected_window_ends": ["2026-01-06"],
+            },
+        }
+
+    def _fake_paper(**kwargs):
+        calls["paper"].append(dict(kwargs))
+        return {
+            "status": "ok",
+            "window_end": "2026-01-06",
+            "inputs": {
+                "plan_root": str(kwargs.get("plan_root") or ""),
+                "plan_days_available": 2,
+                "calendar_days_available": 20,
+            },
+            "result": {
+                "portfolio_history": [
+                    {
+                        "date": "2026-01-05",
+                        "portfolio_value": 100000.0,
+                        "cash": 90000.0,
+                        "positions": {"000001.SZ": 1000.0},
+                    },
+                    {
+                        "date": "2026-01-06",
+                        "portfolio_value": 101000.0,
+                        "cash": 91000.0,
+                        "positions": {"000001.SZ": 1000.0},
+                    },
+                ],
+                "trade_history": [{"symbol": "000001.SZ", "action": "buy"}],
+                "order_history": [{"symbol": "000001.SZ", "action": "buy"}],
+                "execution_diagnostics": {
+                    "signals_window": {
+                        "days_total": 2,
+                        "days_with_any_signal": 1,
+                    },
+                    "signals_last_day": {
+                        "nonzero_count": 1,
+                    },
+                    "cash_utilization": {
+                        "avg_cash_ratio": 0.905,
+                        "avg_invested_ratio": 0.095,
+                    },
+                    "plan_coverage": {
+                        "window_start": "2026-01-05",
+                        "window_end": "2026-01-06",
+                    },
+                    "hints": ["窗口平均现金占比偏高。"],
+                },
+            },
+        }
+
+    def _fake_evidence(**kwargs):
+        calls["evidence"].append(dict(kwargs))
+        output_root = Path(str(kwargs["output_root"]))
+        return {
+            "status": "ok",
+            "summary": {"headline": "扫描 2 个交易日，held 动作 1 条，同向候选 1 条"},
+            "artifacts": {
+                "last_path": (output_root / "tmp" / "held_action_formal_candidate_evidence_last.json").as_posix()
+            },
+        }
+
+    monkeypatch.setattr(svc, "generate_production_aligned_replay_report", _fake_replay)
+    monkeypatch.setattr(svc, "generate_paper_trading_last_report", _fake_paper)
+    monkeypatch.setattr(svc, "generate_held_action_formal_candidate_evidence", _fake_evidence)
+
+    out = svc.run_held_action_replay_sandbox(
+        start_date="2026-01-05",
+        end_date="2026-01-06",
+        snapshot_root="runtime_data/stock_selection_history",
+        sandbox_root_base=str(tmp_path / "sandbox"),
+        trace_id="trace_demo",
+    )
+
+    assert out["status"] == "ok"
+    assert len(calls["replay"]) == 2
+    assert calls["replay"][1]["account_snapshot_root"].endswith("account_snapshot_history")
+    assert calls["paper"][0]["trader_type"] == "default"
+    assert calls["paper"][0]["apply_epoch_reset"] is False
+    assert calls["evidence"][0]["reports_root_contexts"]
+    context = next(iter(calls["evidence"][0]["reports_root_contexts"].values()))
+    assert context["source_lane"] == "replay"
+    assert context["trace_id"] == "trace_demo"
+    assert out["paper_trading"]["trade_count"] == 1
+    assert out["paper_trading"]["portfolio_nonzero_position_days"] == 2
+    assert out["paper_trading"]["signals_days_with_any_signal"] == 1
+    assert out["paper_trading"]["root_cause_tags"] == []
+    assert (tmp_path / "sandbox" / "trace_demo" / "paper" / "paper_trading_last.json").exists()
+    assert (tmp_path / "sandbox" / "trace_demo" / "accounting" / "account_snapshot_history" / "2026-01-06_account_snapshot.json").exists()

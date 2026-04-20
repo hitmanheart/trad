@@ -243,6 +243,15 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     assert "`strategies/moe` 目录当前已完全退出正式代码面" in contracts
     assert "`strategies/ai_traders/expert_contracts.py`" in contracts
     assert "`config/config.json` 不再保留 `moe / moe_detailed`" in readme
+    assert "Step C 正式删除前系统级复核固定入口" in contracts
+    assert "不得仅凭 `local_shadow_passed=true` 正式删除 RL 输入字段" in contracts
+    assert "`ready_for_formal_deletion=yes` 必须同时满足局部 shadow 稳定" in contracts
+    assert "按固定隔离目录重放 `candidate_lane` 的审批专用隔离证据" in contracts
+    assert "不得置空候选池，不得把有票可看的状态打成 `no_active_symbols_for_rl_serving`" in contracts
+    assert "阶段 7 RL 职责收口准入固定入口" in contracts
+    assert "`rl_feedback_policy=readonly_shadow_only` 时，不得把阶段 7 解释成 RL 正式缩责已经完成" in contracts
+    assert "不得改默认 `reward / observation / serving`" in contracts
+    assert "不得新建第二套 `promotion_evidence / profit_path_diagnostics / RL 评分中心`" in contracts
     assert "`strategies/moe/gating_network.py`、`strategies/moe/moe_coordinator.py` 与 `strategies/moe/moe_metrics_collector.py` 当前已物理删除" in contracts
     assert "`strategies/moe/__init__.py` 与 `strategies/moe/interfaces.py` 当前也已物理删除" in contracts
     assert "`config/config.json` 当前不再保留 `moe / moe_detailed`" in contracts

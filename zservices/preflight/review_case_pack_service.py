@@ -139,6 +139,16 @@ _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
         "rl_feedback_policy": "forbid_direct_feedback",
     },
     {
+        "key": "held_action_formal_candidate_evidence",
+        "relative_path": "tmp/held_action_formal_candidate_evidence_last.json",
+        "category": "training_explainer",
+        "summary": "已持仓动作正式候选证据；用于观察监督式 held 与正式计划是否同方向。",
+        "usage_boundary": "只读历史证据，不得直接替代正式持仓裁决、下单指令、Team Gate 权重或 RL 训练标签。",
+        "owner_layer": "upstream_selection",
+        "owner_module": "zservices/preflight/held_action_formal_candidate_evidence_service.py",
+        "rl_feedback_policy": "forbid_direct_feedback",
+    },
+    {
         "key": "score_return_calibration",
         "relative_path": "score_return_calibration_last.json",
         "category": "training_explainer",

@@ -10,9 +10,29 @@
 from __future__ import annotations
 
 import json
+import pickle
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+import numpy as np
+
+from share.contracts.model_version_contracts import HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION
+from zservices.training.held_action_shadow_shared import (
+    DEFAULT_HELD_ACTION_SOURCE_MODE_RULE,
+    DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED,
+    HELD_ACTION_MODEL_READINESS_INSUFFICIENT,
+    HELD_ACTION_MODEL_READINESS_PENDING,
+    HELD_ACTION_MODEL_READINESS_STALE,
+    HELD_ACTION_MODEL_READINESS_TRAINED,
+    HELD_ACTION_SCORE_SOURCE_RULE,
+    HELD_ACTION_SCORE_SOURCE_SUPERVISED,
+    HELD_ACTION_SCORE_SOURCE_SUPERVISED_PENDING,
+    build_held_action_feature_row,
+    held_action_hint_from_score,
+    load_ohlcv_df_for_shadow,
+    normalise_shadow_score_with_calibration,
+)
 
 
 SCHEMA_VERSION = "held_action_score_v0"
@@ -21,6 +41,7 @@ DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_REPORTS_ROOT = Path("reports") / "trader_plans"
 DEFAULT_HISTORY_KEEP = 10
 DEFAULT_PRODUCER_TASK_TYPE = "held_action_score_report_refresh"
+DEFAULT_HELD_ACTION_SHADOW_LABEL_VERSION = HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION
 _TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _ACTION_HINT_BY_REASON = {
     "held_keep_minimal": "keep",
@@ -78,6 +99,160 @@ def _mean(values: list[float]) -> float | None:
     if not values:
         return None
     return round(float(sum(values) / float(len(values))), 6)
+
+
+def _safe_feature_value(value: Any) -> float:
+    try:
+        if value is None:
+            return 0.0
+        out = float(np.nan_to_num(value, nan=0.0))
+    except Exception:
+        return 0.0
+    return out if np.isfinite(out) else 0.0
+
+
+def _resolve_repo_path(*, input_root: Path, raw_path: str | Path | None) -> Path | None:
+    text = str(raw_path or "").strip()
+    if not text:
+        return None
+    path = Path(text)
+    if path.is_absolute():
+        return path
+    candidates = [input_root / path, input_root.parent / path, path]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0]
+
+
+def _load_held_action_shadow_training_metadata(input_root: Path) -> dict[str, Any]:
+    path = input_root / "tmp" / "held_action_shadow_training_last.json"
+    payload = _try_read_json(path) or {}
+    out = dict(payload)
+    source_mode = str(out.get("held_action_source_mode") or DEFAULT_HELD_ACTION_SOURCE_MODE_RULE).strip().lower()
+    if source_mode not in {DEFAULT_HELD_ACTION_SOURCE_MODE_RULE, DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED}:
+        source_mode = DEFAULT_HELD_ACTION_SOURCE_MODE_RULE
+    out["held_action_source_mode"] = source_mode
+    out["held_action_shadow_label_version"] = str(
+        out.get("held_action_shadow_label_version") or DEFAULT_HELD_ACTION_SHADOW_LABEL_VERSION
+    )
+    return out
+
+
+def _load_supervised_shadow_models(*, input_root: Path, training_meta: dict[str, Any]) -> dict[str, Any]:
+    if str(training_meta.get("held_action_source_mode") or "") != DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED:
+        return {
+            "status": "rule_shadow_only",
+            "models": {},
+            "model_readiness_by_trader": {},
+            "fallback_reason_by_trader": {},
+        }
+    manifest_path = _resolve_repo_path(input_root=input_root, raw_path=str(training_meta.get("held_action_shadow_artifact_path") or ""))
+    manifest = _try_read_json(manifest_path) if manifest_path is not None else None
+    if not isinstance(manifest, dict):
+        return {
+            "status": "missing_supervised_shadow_manifest",
+            "manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
+            "models": {},
+            "model_readiness_by_trader": {},
+            "fallback_reason_by_trader": {},
+        }
+    models: dict[str, Any] = {}
+    errors: dict[str, str] = {}
+    manifest_readiness = manifest.get("model_readiness_by_trader") if isinstance(manifest.get("model_readiness_by_trader"), dict) else {}
+    manifest_fallback = manifest.get("fallback_reason_by_trader") if isinstance(manifest.get("fallback_reason_by_trader"), dict) else {}
+    for item in list(manifest.get("models") or []):
+        if not isinstance(item, dict) or not bool(item.get("success")):
+            continue
+        trader_type = str(item.get("trader_type") or "").strip().lower()
+        model_path = _resolve_repo_path(input_root=input_root, raw_path=str(item.get("model_path") or ""))
+        if not trader_type or model_path is None:
+            continue
+        try:
+            with model_path.open("rb") as f:
+                payload = pickle.load(f)
+        except Exception as exc:
+            errors[trader_type] = f"model_load_failed:{exc}"
+            continue
+        if not isinstance(payload, dict):
+            errors[trader_type] = "model_payload_not_dict"
+            continue
+        pipeline = payload.get("pipeline")
+        feature_cols = [str(col) for col in list(payload.get("feature_cols") or []) if str(col)]
+        if pipeline is None or not feature_cols:
+            errors[trader_type] = "missing_pipeline_or_feature_cols"
+            continue
+        models[trader_type] = {
+            "pipeline": pipeline,
+            "feature_cols": feature_cols,
+            "model_path": model_path.as_posix(),
+            "label_version": str(payload.get("label_version") or manifest.get("label_version") or ""),
+            "label_spec": dict(payload.get("label_spec") or {}),
+            "score_calibration": dict(payload.get("score_calibration") or {}),
+        }
+    return {
+        "status": "ok" if models else "no_supervised_shadow_models_loaded",
+        "manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
+        "models": models,
+        "errors": errors,
+        "model_readiness_by_trader": {
+            str(k): str(v) for k, v in manifest_readiness.items() if str(k).strip()
+        },
+        "fallback_reason_by_trader": {
+            str(k): str(v) for k, v in manifest_fallback.items() if str(k).strip()
+        },
+    }
+
+
+def _predict_supervised_held_action_score(
+    *,
+    shadow_models: dict[str, Any],
+    trader_type: str,
+    action_row: dict[str, Any],
+    as_of_date: str,
+) -> dict[str, Any] | None:
+    model_payload = dict((shadow_models.get("models") or {}).get(str(trader_type).strip().lower()) or {})
+    pipeline = model_payload.get("pipeline")
+    feature_cols = [str(col) for col in list(model_payload.get("feature_cols") or []) if str(col)]
+    if pipeline is None or not feature_cols:
+        return None
+    symbol = str(action_row.get("symbol") or "").strip()
+    if not symbol:
+        return None
+    ohlcv_df = load_ohlcv_df_for_shadow(symbol=symbol, as_of_date=as_of_date)
+    if ohlcv_df is None:
+        return None
+    features = build_held_action_feature_row(
+        action_row=action_row,
+        trader_type=trader_type,
+        as_of_date=as_of_date,
+        ohlcv_df=ohlcv_df,
+    )
+    if not isinstance(features, dict):
+        return None
+    values = [_safe_feature_value(features.get(col)) for col in feature_cols]
+    try:
+        raw_score = float(pipeline.predict(np.asarray([values], dtype=float))[0])
+    except Exception:
+        return None
+    score_payload = normalise_shadow_score_with_calibration(
+        raw_score,
+        score_calibration=dict(model_payload.get("score_calibration") or {}),
+    )
+    if not isinstance(score_payload, dict):
+        return None
+    score = float(score_payload.get("score"))
+    return {
+        "score": score,
+        "raw_score": float(raw_score),
+        "raw_percentile": score_payload.get("raw_percentile"),
+        "score_calibration_mode": str(score_payload.get("calibration_mode") or ""),
+        "score_source": "supervised_shadow_model",
+        "predicted_action_hint": held_action_hint_from_score(trader_type=trader_type, score_0_1=score),
+        "model_path": str(model_payload.get("model_path") or ""),
+        "label_version": str(model_payload.get("label_version") or ""),
+        "label_spec": dict(model_payload.get("label_spec") or {}),
+    }
 
 
 def _display_report_path(path: Path, *, reports_root: Path) -> str:
@@ -210,15 +385,39 @@ def _extract_summary(plan_payload: dict[str, Any]) -> dict[str, Any]:
 
 def _build_trader_report(
     *,
+    input_root: Path,
     trader_type: str,
     plan_path: Path | None,
     reports_root: Path,
     plan_payload: dict[str, Any] | None,
+    as_of_date: str,
+    shadow_models: dict[str, Any],
+    action_preview_limit: int | None,
+    evidence_mode: str,
 ) -> dict[str, Any]:
     payload = plan_payload if isinstance(plan_payload, dict) else {}
     plan_display_path = _display_report_path(plan_path, reports_root=reports_root) if plan_path is not None else ""
     signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
     action_rows: list[dict[str, Any]] = []
+    supervised_mode_active = str(shadow_models.get("status") or "").strip().lower() != "rule_shadow_only"
+    trader_model_readiness = str(
+        ((shadow_models.get("model_readiness_by_trader") or {}).get(trader_type))
+        or (
+            HELD_ACTION_MODEL_READINESS_TRAINED
+            if isinstance((shadow_models.get("models") or {}).get(trader_type), dict)
+            else (
+                HELD_ACTION_MODEL_READINESS_PENDING
+                if str(shadow_models.get("status") or "") == "ok"
+                else (
+                    HELD_ACTION_MODEL_READINESS_STALE
+                    if str(shadow_models.get("status") or "") == "stale_previous_version_kept"
+                    else HELD_ACTION_MODEL_READINESS_PENDING
+                )
+            )
+        )
+    ).strip()
+    trader_fallback_reason = str(((shadow_models.get("fallback_reason_by_trader") or {}).get(trader_type)) or "").strip()
+    allow_formal_candidate = str(evidence_mode or "").strip().lower() == "formal_candidate"
     for row_index, raw_signal in enumerate(signals):
         if not isinstance(raw_signal, dict):
             continue
@@ -232,6 +431,53 @@ def _build_trader_report(
             row_index=row_index,
         )
         if isinstance(row, dict):
+            row["formal_plan_action_hint"] = str(row.get("action_hint") or "")
+            supervised_prediction = _predict_supervised_held_action_score(
+                shadow_models=shadow_models,
+                trader_type=trader_type,
+                action_row=row,
+                as_of_date=as_of_date,
+            )
+            if isinstance(supervised_prediction, dict):
+                row["rule_shadow_score_0_1"] = float(row.get("score_0_1") or 0.0)
+                row["rule_shadow_action_hint"] = str(row.get("action_hint") or "")
+                row["score_0_1"] = float(supervised_prediction.get("score"))
+                row["action_hint"] = str(supervised_prediction.get("predicted_action_hint") or row.get("action_hint") or "")
+                row["score_source"] = str(supervised_prediction.get("score_source") or HELD_ACTION_SCORE_SOURCE_SUPERVISED)
+                row["score_raw_model"] = float(supervised_prediction.get("raw_score"))
+                row["score_raw_percentile"] = supervised_prediction.get("raw_percentile")
+                row["score_calibration_mode"] = str(supervised_prediction.get("score_calibration_mode") or "")
+                row["label_version"] = str(supervised_prediction.get("label_version") or "")
+                row["label_horizons"] = dict((supervised_prediction.get("label_spec") or {}).get("label_horizons") or {})
+                row["model_readiness"] = HELD_ACTION_MODEL_READINESS_TRAINED
+                row["fallback_reason"] = ""
+                row["same_direction_with_formal_plan"] = bool(
+                    str(row.get("formal_plan_action_hint") or "") == str(row.get("action_hint") or "")
+                )
+                row["formal_candidate_allowed"] = bool(allow_formal_candidate and row.get("same_direction_with_formal_plan"))
+                row["formal_candidate_mode"] = "same_direction_only"
+            else:
+                row["score_source"] = (
+                    HELD_ACTION_SCORE_SOURCE_SUPERVISED_PENDING
+                    if supervised_mode_active
+                    else HELD_ACTION_SCORE_SOURCE_RULE
+                )
+                row["score_calibration_mode"] = "rule_shadow_default"
+                row["label_version"] = ""
+                row["label_horizons"] = {}
+                row["model_readiness"] = trader_model_readiness
+                row["fallback_reason"] = trader_fallback_reason or (
+                    "insufficient_samples"
+                    if trader_model_readiness == HELD_ACTION_MODEL_READINESS_INSUFFICIENT
+                    else (
+                        "missing_supervised_shadow_model"
+                        if supervised_mode_active
+                        else ""
+                    )
+                )
+                row["same_direction_with_formal_plan"] = None
+                row["formal_candidate_allowed"] = False
+                row["formal_candidate_mode"] = "same_direction_only"
             action_rows.append(row)
 
     action_counts = {"keep": 0, "reduce": 0, "exit": 0, "add_candidate": 0, "unknown": 0}
@@ -244,6 +490,8 @@ def _build_trader_report(
     return {
         "status": status,
         "trader_type": trader_type,
+        "model_readiness": trader_model_readiness,
+        "fallback_reason": trader_fallback_reason,
         "plan_path": plan_display_path,
         "held_action_count": int(len(action_rows)),
         "score_0_1_mean": _mean(scores),
@@ -257,8 +505,12 @@ def _build_trader_report(
             else {},
             "held_add_count": int(seat_summary.get("held_add_count") or 0) if seat_summary else 0,
         },
-        "actions": action_rows[:20],
+        "actions": action_rows if action_preview_limit is None else action_rows[: int(max(0, action_preview_limit))],
         "formal_use_allowed": False,
+        "formal_candidate_allowed": bool(
+            allow_formal_candidate
+            and any(bool(item.get("formal_candidate_allowed")) for item in action_rows if isinstance(item, dict))
+        ),
     }
 
 
@@ -276,6 +528,10 @@ def build_held_action_score_refresh_summary(raw: Any) -> dict[str, Any]:
         "evidence_mode": str(raw.get("evidence_mode") or ""),
         "formal_use_allowed": bool(raw.get("formal_use_allowed", False)),
         "rl_visibility": str(raw.get("rl_visibility") or ""),
+        "held_action_source_mode": str(raw.get("held_action_source_mode") or ""),
+        "held_action_shadow_version_id": str(raw.get("held_action_shadow_version_id") or ""),
+        "held_action_shadow_status": str(raw.get("held_action_shadow_status") or ""),
+        "held_action_shadow_loaded_trader_count": int(raw.get("held_action_shadow_loaded_trader_count") or 0),
         "headline": str(summary.get("headline") or ""),
         "available_trader_count": int(summary.get("available_trader_count") or 0),
         "held_action_count": int(summary.get("held_action_count") or 0),
@@ -291,20 +547,32 @@ def generate_held_action_score_report(
     as_of_date: str | None = None,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
+    action_preview_limit: int | None = 20,
     producer_task_type: str | None = None,
     producer_trace_id: str | None = None,
+    evidence_mode: str = "shadow",
 ) -> dict[str, Any]:
+    resolved_evidence_mode = str(evidence_mode or "shadow").strip().lower() or "shadow"
+    if resolved_evidence_mode not in {"diagnostic", "shadow", "formal_candidate"}:
+        resolved_evidence_mode = "shadow"
     date_dir = _resolve_plan_date_dir(reports_root, as_of_date)
     resolved_as_of_date = str(as_of_date or (date_dir.name if date_dir is not None else ""))
+    training_meta = _load_held_action_shadow_training_metadata(input_root)
+    shadow_models = _load_supervised_shadow_models(input_root=input_root, training_meta=training_meta)
     per_trader: dict[str, Any] = {}
     for trader_type in _TRADERS:
         plan_path = date_dir / f"trading_plan_{trader_type}.json" if date_dir is not None else None
         plan_payload = _try_read_json(plan_path) if plan_path is not None else None
         per_trader[trader_type] = _build_trader_report(
+            input_root=input_root,
             trader_type=trader_type,
             plan_path=plan_path,
             reports_root=reports_root,
             plan_payload=plan_payload,
+            as_of_date=resolved_as_of_date,
+            shadow_models=shadow_models,
+            action_preview_limit=action_preview_limit,
+            evidence_mode=resolved_evidence_mode,
         )
 
     available_trader_count = sum(1 for row in per_trader.values() if str(row.get("status") or "") == "ok")
@@ -324,9 +592,23 @@ def generate_held_action_score_report(
         "status": status,
         "generated_at": _utc_now_iso(),
         "as_of_date": resolved_as_of_date,
-        "evidence_mode": "shadow",
+        "evidence_mode": resolved_evidence_mode,
         "formal_use_allowed": False,
         "rl_visibility": "readonly_candidate",
+        "held_action_source_mode": str(
+            training_meta.get("held_action_source_mode")
+            or (DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED if dict(shadow_models.get("models") or {}) else DEFAULT_HELD_ACTION_SOURCE_MODE_RULE)
+        ),
+        "held_action_shadow_version_id": str(training_meta.get("held_action_shadow_version_id") or ""),
+        "held_action_shadow_label_version": str(training_meta.get("held_action_shadow_label_version") or ""),
+        "held_action_shadow_artifact_path": str(training_meta.get("held_action_shadow_artifact_path") or ""),
+        "held_action_shadow_trained_at": str(training_meta.get("held_action_shadow_trained_at") or ""),
+        "held_action_shadow_status": str(training_meta.get("held_action_shadow_status") or ""),
+        "held_action_shadow_model_load_status": str(shadow_models.get("status") or ""),
+        "held_action_shadow_loaded_trader_count": int(len(dict(shadow_models.get("models") or {}))),
+        "held_action_shadow_model_load_errors": dict(shadow_models.get("errors") or {}),
+        "held_action_model_readiness_by_trader": dict(shadow_models.get("model_readiness_by_trader") or {}),
+        "held_action_fallback_reason_by_trader": dict(shadow_models.get("fallback_reason_by_trader") or {}),
         "producer_task_type": resolved_producer_task_type,
         "producer_trace_id": resolved_producer_trace_id,
         "summary": {
@@ -338,12 +620,21 @@ def generate_held_action_score_report(
             "available_trader_count": int(available_trader_count),
             "held_action_count": int(held_action_count),
             "latest_plan_dir": latest_plan_dir,
+            "held_action_source_mode": str(
+                training_meta.get("held_action_source_mode")
+                or (DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED if dict(shadow_models.get("models") or {}) else DEFAULT_HELD_ACTION_SOURCE_MODE_RULE)
+            ),
+            "held_action_shadow_model_load_status": str(shadow_models.get("status") or ""),
+            "held_action_shadow_loaded_trader_count": int(len(dict(shadow_models.get("models") or {}))),
+            "held_action_model_readiness_by_trader": dict(shadow_models.get("model_readiness_by_trader") or {}),
         },
         "per_trader": per_trader,
         "source_refs": {
             "reports_root": reports_root.as_posix(),
             "latest_plan_dir": latest_plan_dir,
             "held_contract": "docs/architecture/PROJECT_CONTRACTS.md::held_action_score shadow",
+            "held_action_shadow_manifest": str(shadow_models.get("manifest_path") or ""),
+            "held_action_shadow_training_last": "runtime_data/tmp/held_action_shadow_training_last.json",
         },
         "artifacts": {},
     }

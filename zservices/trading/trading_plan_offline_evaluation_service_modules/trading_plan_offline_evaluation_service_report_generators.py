@@ -29,6 +29,7 @@ def generate_paper_trading_last_report(
     window_end: str | None = None,
     horizon: int = 60,
     retention_days: int = 90,
+    apply_epoch_reset: bool = True,
     write: bool = True,
 ) -> dict[str, Any]:
     """Generate paper_trading replay artifacts from trading plans (monitoring-only).
@@ -152,7 +153,7 @@ def generate_paper_trading_last_report(
     out["window_end"] = window_end2
 
     # Apply epoch reset marker (facts-only): start the replay from reset_day with a new initial capital.
-    epoch = svc._load_account_epoch()
+    epoch = svc._load_account_epoch() if bool(apply_epoch_reset) else {}
     reset_day = svc._resolve_epoch_reset_day(epoch)
     if reset_day:
         if reset_day > window_end2:

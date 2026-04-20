@@ -78,6 +78,9 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
         "stock_selection_quality": input_root / "stock_selection_quality_last.json",
         "style_fit_shadow_report": input_root / "tmp" / "style_fit_shadow_report_last.json",
         "held_action_score_report": input_root / "tmp" / "held_action_score_report_last.json",
+        "held_action_formal_candidate_evidence": input_root
+        / "tmp"
+        / "held_action_formal_candidate_evidence_last.json",
         "position_sizing_posterior": input_root / "position_sizing_posterior_last.json",
         "profit_path_diagnostics": input_root / "profit_path_diagnostics_last.json",
         "market_env_trader_weight_policy": input_root / "market_env_trader_weight_policy_last.json",
@@ -324,6 +327,72 @@ def _build_held_action_score_compact(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    totals = raw.get("totals") if isinstance(raw.get("totals"), dict) else {}
+    by_trader = raw.get("by_trader") if isinstance(raw.get("by_trader"), dict) else {}
+    compact_by_trader: dict[str, Any] = {}
+    for trader_type, item in by_trader.items():
+        if not isinstance(item, dict):
+            continue
+        compact_by_trader[str(trader_type)] = {
+            "held_action_count": int(item.get("held_action_count") or 0),
+            "supervised_action_count": int(item.get("supervised_action_count") or 0),
+            "same_direction_count": int(item.get("same_direction_count") or 0),
+            "formal_candidate_allowed_count": int(item.get("formal_candidate_allowed_count") or 0),
+            "rule_fallback_count": int(item.get("rule_fallback_count") or 0),
+        }
+    examples: list[dict[str, Any]] = []
+    for item in raw.get("examples") if isinstance(raw.get("examples"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        examples.append(
+            {
+                "source_kind": str(item.get("source_kind") or ""),
+                "as_of_date": str(item.get("as_of_date") or ""),
+                "trader_type": str(item.get("trader_type") or ""),
+                "symbol": str(item.get("symbol") or ""),
+                "formal_plan_action_hint": str(item.get("formal_plan_action_hint") or ""),
+                "model_action_hint": str(item.get("model_action_hint") or ""),
+                "same_direction_with_formal_plan": bool(item.get("same_direction_with_formal_plan")),
+                "formal_candidate_allowed": bool(item.get("formal_candidate_allowed")),
+                "score_source": str(item.get("score_source") or ""),
+                "model_readiness": str(item.get("model_readiness") or ""),
+            }
+        )
+        if len(examples) >= 3:
+            break
+    return {
+        "generated_at": str(raw.get("generated_at") or ""),
+        "status": str(raw.get("status") or ""),
+        "evidence_mode": str(raw.get("evidence_mode") or ""),
+        "formal_use_allowed": bool(raw.get("formal_use_allowed", False)),
+        "headline": str(summary.get("headline") or ""),
+        "formal_candidate_allowed_rate": summary.get("formal_candidate_allowed_rate")
+        if _is_number(summary.get("formal_candidate_allowed_rate"))
+        else None,
+        "same_direction_rate": summary.get("same_direction_rate")
+        if _is_number(summary.get("same_direction_rate"))
+        else None,
+        "supervised_action_rate": summary.get("supervised_action_rate")
+        if _is_number(summary.get("supervised_action_rate"))
+        else None,
+        "totals": {
+            "dates_scanned": int(totals.get("dates_scanned") or 0),
+            "dates_with_held_actions": int(totals.get("dates_with_held_actions") or 0),
+            "held_action_count": int(totals.get("held_action_count") or 0),
+            "supervised_action_count": int(totals.get("supervised_action_count") or 0),
+            "same_direction_count": int(totals.get("same_direction_count") or 0),
+            "formal_candidate_allowed_count": int(totals.get("formal_candidate_allowed_count") or 0),
+            "rule_fallback_count": int(totals.get("rule_fallback_count") or 0),
+        },
+        "by_trader": compact_by_trader,
+        "examples": examples,
+    }
+
+
 def _build_position_sizing_posterior_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -450,6 +519,7 @@ def build_formal_evidence_summary(
     stock_selection_quality_raw = _try_read_json(paths["stock_selection_quality"])
     style_fit_shadow_raw = _try_read_json(paths["style_fit_shadow_report"])
     held_action_score_raw = _try_read_json(paths["held_action_score_report"])
+    held_action_formal_candidate_evidence_raw = _try_read_json(paths["held_action_formal_candidate_evidence"])
     position_sizing_posterior_raw = _try_read_json(paths["position_sizing_posterior"])
     profit_path_raw = _try_read_json(paths["profit_path_diagnostics"])
     market_env_trader_weight_policy_raw = _try_read_json(paths["market_env_trader_weight_policy"])
@@ -461,6 +531,9 @@ def build_formal_evidence_summary(
         "stock_selection_quality": _build_stock_selection_quality_compact(stock_selection_quality_raw),
         "style_fit_shadow_report": _build_style_fit_shadow_compact(style_fit_shadow_raw),
         "held_action_score_report": _build_held_action_score_compact(held_action_score_raw),
+        "held_action_formal_candidate_evidence": _build_held_action_formal_candidate_evidence_compact(
+            held_action_formal_candidate_evidence_raw
+        ),
         "position_sizing_posterior": _build_position_sizing_posterior_compact(position_sizing_posterior_raw),
         "profit_path": _build_profit_path_compact(profit_path_raw),
         "rl_closure_readiness": _build_rl_closure_readiness_compact(rootcause_raw),

@@ -128,6 +128,79 @@ def _refresh_held_action_score_shadow_after_plan_export(
         }
 
 
+def _refresh_held_action_formal_candidate_evidence_after_plan_export(
+    scheduler: Any,
+    *,
+    task: DataUpdateTask,
+    trace_id: str,
+    plan_files: list[str],
+) -> None:
+    trigger_reason = "trader_plan_export_plan_files_persisted"
+    if not plan_files:
+        task.metadata["held_action_formal_candidate_evidence_refresh"] = {
+            "status": "skipped_no_plan_files",
+            "trigger_reason": trigger_reason,
+            "producer_task_type": "trader_plan_export",
+            "producer_trace_id": str(trace_id or ""),
+            "formal_use_allowed": False,
+        }
+        return
+
+    try:
+        from pathlib import Path
+
+        from zservices.preflight.held_action_formal_candidate_evidence_service import (
+            generate_held_action_formal_candidate_evidence,
+        )
+
+        runtime_dir = get_runtime_dir(scheduler.config.history_dir)
+        reports_root = Path(
+            str(task.metadata.get("plan_output_root") or "reports/trader_plans")
+        )
+        reports_roots = [reports_root]
+        reset_archives_root = runtime_dir / "reset_archives"
+        if reset_archives_root.exists():
+            for candidate in sorted(reset_archives_root.glob("trading_reset_*/reports__trader_plans")):
+                if candidate.is_dir():
+                    reports_roots.append(candidate)
+        max_dates_per_root = int(task.metadata.get("held_formal_candidate_max_dates_per_root") or 30)
+        evidence = generate_held_action_formal_candidate_evidence(
+            input_root=runtime_dir,
+            output_root=runtime_dir,
+            reports_roots=reports_roots,
+            max_dates_per_root=max_dates_per_root,
+            write=True,
+            history_keep=10,
+            example_limit=20,
+        )
+        summary = evidence.get("summary") if isinstance(evidence.get("summary"), dict) else {}
+        totals = evidence.get("totals") if isinstance(evidence.get("totals"), dict) else {}
+        artifacts = evidence.get("artifacts") if isinstance(evidence.get("artifacts"), dict) else {}
+        task.metadata["held_action_formal_candidate_evidence_refresh"] = {
+            "status": str(evidence.get("status") or ""),
+            "trigger_reason": trigger_reason,
+            "producer_task_type": "trader_plan_export",
+            "producer_trace_id": str(trace_id or ""),
+            "formal_use_allowed": False,
+            "headline": str(summary.get("headline") or ""),
+            "dates_scanned": int(totals.get("dates_scanned") or 0),
+            "held_action_count": int(totals.get("held_action_count") or 0),
+            "formal_candidate_allowed_count": int(totals.get("formal_candidate_allowed_count") or 0),
+            "reports_root_count": int(len(reports_roots)),
+            "max_dates_per_root": int(max_dates_per_root),
+            "last_path": str(artifacts.get("last_path") or ""),
+        }
+    except Exception as exc:  # pragma: no cover - defensive
+        task.metadata["held_action_formal_candidate_evidence_refresh"] = {
+            "status": "held_action_formal_candidate_evidence_refresh_failed",
+            "trigger_reason": trigger_reason,
+            "producer_task_type": "trader_plan_export",
+            "producer_trace_id": str(trace_id or ""),
+            "formal_use_allowed": False,
+            "error": str(exc),
+        }
+
+
 def _plan_path_for(plan_dir: str, trader_type: str | None) -> str:
     name = f"trading_plan_{trader_type}.json" if trader_type else "trading_plan_default.json"
     return os.path.join(plan_dir, name)
@@ -1248,6 +1321,12 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             task=task,
             trace_id=trace_id,
             as_of_date=str(as_of_date),
+            plan_files=list(plan_files),
+        )
+        _refresh_held_action_formal_candidate_evidence_after_plan_export(
+            scheduler,
+            task=task,
+            trace_id=trace_id,
             plan_files=list(plan_files),
         )
 

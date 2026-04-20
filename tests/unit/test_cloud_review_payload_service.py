@@ -100,6 +100,53 @@ def test_generate_cloud_review_payload_reads_required_artifacts_and_writes_test_
         },
     )
     _write_json(
+        input_root / "tmp" / "held_action_formal_candidate_evidence_last.json",
+        {
+            "generated_at": "2026-03-28T02:56:00+00:00",
+            "status": "ok",
+            "evidence_mode": "formal_candidate",
+            "formal_use_allowed": False,
+            "summary": {
+                "headline": "扫描 12 个交易日，held 动作 5 条，同向候选 2 条",
+                "formal_candidate_allowed_rate": 0.4,
+                "same_direction_rate": 0.4,
+                "supervised_action_rate": 0.8,
+            },
+            "totals": {
+                "dates_scanned": 12,
+                "dates_with_held_actions": 4,
+                "held_action_count": 5,
+                "supervised_action_count": 4,
+                "same_direction_count": 2,
+                "formal_candidate_allowed_count": 2,
+                "rule_fallback_count": 1,
+            },
+            "by_trader": {
+                "stable": {
+                    "held_action_count": 2,
+                    "supervised_action_count": 2,
+                    "same_direction_count": 1,
+                    "formal_candidate_allowed_count": 1,
+                    "rule_fallback_count": 0,
+                }
+            },
+            "examples": [
+                {
+                    "source_kind": "reset_archive",
+                    "as_of_date": "2026-03-06",
+                    "trader_type": "stable",
+                    "symbol": "300164.SZ",
+                    "formal_plan_action_hint": "exit",
+                    "model_action_hint": "exit",
+                    "same_direction_with_formal_plan": True,
+                    "formal_candidate_allowed": True,
+                    "score_source": "supervised_shadow_model",
+                    "model_readiness": "trained",
+                }
+            ],
+        },
+    )
+    _write_json(
         input_root / "stock_selection_quality_weekly_rollup_last.json",
         {"as_of_date": "2026-03-28", "status": "ok"},
     )
@@ -288,6 +335,53 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
                     "action_hint_counts": {"add_candidate": 1},
                 }
             },
+        },
+    )
+    _write_json(
+        input_root / "tmp" / "held_action_formal_candidate_evidence_last.json",
+        {
+            "generated_at": "2026-03-28T02:56:00+00:00",
+            "status": "ok",
+            "evidence_mode": "formal_candidate",
+            "formal_use_allowed": False,
+            "summary": {
+                "headline": "扫描 12 个交易日，held 动作 5 条，同向候选 2 条",
+                "formal_candidate_allowed_rate": 0.4,
+                "same_direction_rate": 0.4,
+                "supervised_action_rate": 0.8,
+            },
+            "totals": {
+                "dates_scanned": 12,
+                "dates_with_held_actions": 4,
+                "held_action_count": 5,
+                "supervised_action_count": 4,
+                "same_direction_count": 2,
+                "formal_candidate_allowed_count": 2,
+                "rule_fallback_count": 1,
+            },
+            "by_trader": {
+                "stable": {
+                    "held_action_count": 2,
+                    "supervised_action_count": 2,
+                    "same_direction_count": 1,
+                    "formal_candidate_allowed_count": 1,
+                    "rule_fallback_count": 0,
+                }
+            },
+            "examples": [
+                {
+                    "source_kind": "reset_archive",
+                    "as_of_date": "2026-03-06",
+                    "trader_type": "stable",
+                    "symbol": "300164.SZ",
+                    "formal_plan_action_hint": "exit",
+                    "model_action_hint": "exit",
+                    "same_direction_with_formal_plan": True,
+                    "formal_candidate_allowed": True,
+                    "score_source": "supervised_shadow_model",
+                    "model_readiness": "trained",
+                }
+            ],
         },
     )
     _write_json(
@@ -488,6 +582,14 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert payload["formal_evidence_summary"]["style_fit_shadow_report"]["by_trader"]["stable"]["style_fit_bucket"] == "fit"
     assert payload["formal_evidence_summary"]["held_action_score_report"]["by_trader"]["stable"]["action_hint_counts"]["add_candidate"] == 1
     assert payload["formal_evidence_summary"]["held_action_score_report"]["formal_use_allowed"] is False
+    assert payload["formal_input_sources"]["held_action_formal_candidate_evidence"].endswith(
+        "runtime_data/tmp/held_action_formal_candidate_evidence_last.json"
+    )
+    held_candidate = payload["formal_evidence_summary"]["held_action_formal_candidate_evidence"]
+    assert held_candidate["formal_use_allowed"] is False
+    assert held_candidate["totals"]["held_action_count"] == 5
+    assert held_candidate["by_trader"]["stable"]["formal_candidate_allowed_count"] == 1
+    assert held_candidate["examples"][0]["same_direction_with_formal_plan"] is True
     assert payload["formal_evidence_summary"]["position_sizing_posterior"]["reason"] == "too_few_windows_per_trader"
     assert payload["formal_evidence_summary"]["rl_closure_readiness"]["status"] == "not_ready"
     assert payload["formal_evidence_summary"]["rl_closure_readiness"]["formal_mainline_change_allowed"] is False
@@ -505,6 +607,7 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         "stock_selection_quality",
         "style_fit_shadow_report",
         "held_action_score_report",
+        "held_action_formal_candidate_evidence",
         "profit_path.aggregate.upstream_selection_loss",
     ]
     assert payload["artifacts"]["style_fit_shadow_report"]["summary"]["fit_trader_count"] == 2

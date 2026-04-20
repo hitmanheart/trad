@@ -100,6 +100,32 @@
   - 当前绑定纪律：正式排序允许在监督式来源门禁下按小权重混入 LGBM 主分；缺监督式模型、缺单票特征、缺标定或来源不是 `supervised_shadow_model` 时，必须回退纯 LGBM 分位排序，禁止回退旧启发式规则，也不得直接进入真钱裁决或 RL 真值标签。
   - 人话：它现在已经能小权重帮助正式选股，但仍不是新的下单主脑；证据缺了就退回纯 LGBM。
 
+- `held_action_shadow_supervised`
+  - 状态：`shadow_candidate`
+  - 当前设计版本：`held_action_shadow_supervised_v1`
+  - 当前特征版本：`held_action_shadow_features_v1`
+  - 当前标签版本：`held_action_shadow_label_hold_quality_v1`
+  - 当前实现范围：4 个 trader 统一进入同一套监督学习 shadow 外壳；当前真实成熟度为 `trend / explorer=trained`、`stable / opportunistic=insufficient_samples`，样本不足时允许显式回退 `rule_shadow_baseline`，但不得长期演变为第二套平行方案
+  - 当前训练结构：共享基础 held 特征主干 + per-trader 个性特征列 + per-trader 分数标定
+  - 当前标签方向：
+    - `trend`：以 `5d / 10d / 20d` 收益与对应风险惩罚构成 `hold_quality_score`
+    - `explorer`：以 `3d / 5d / 10d` 收益与对应风险惩罚构成 `hold_quality_score`
+  - 当前产物纪律：
+    - latest：`runtime_data/tmp/held_action_shadow_training_last.json`
+    - history：`runtime_data/tmp/held_action_shadow_training_history/`
+    - manifest：`runtime_data/held_action_shadow_supervised/*_held_action_shadow_manifest__*.json`
+    - model：`models/held_action_shadow_supervised/*.pkl`
+  - 当前读板纪律：
+    - 正式 held 解释报告优先读取监督式 shadow；缺模型、缺 manifest、缺特征或预测失败时，只允许回退 `rule_shadow_baseline`
+    - 报告必须显式留痕：`held_action_source_mode / held_action_shadow_version_id / held_action_shadow_label_version / held_action_shadow_artifact_path / held_action_shadow_status / held_action_shadow_model_load_status`
+  - 当前失败回退纪律：
+    - 某次训练失败时必须保留上一版成功 artifact，并显式写 `stale_previous_version_kept`
+    - 禁止因为本轮没训好就把消费者打回空白状态
+  - 当前消费者边界：
+    - 可读：held 读板、review case pack、AI 解释、只读诊断
+    - 不可读：正式持仓裁决、最终下单、Team Gate 正式权重、RL 训练 label
+  - 人话：它现在能帮系统更像“懂得该继续拿还是该减/退”，但还只是解释层助手，不是新的卖出主脑。
+
 - 训练入口命名收口（2026-03-31）
   - 正式 `LGBM / supervised baseline` 训练实现已统一迁到 `zservices/training/lgbm_training_runtime.py`
   - 旧 `MOE` 命名训练入口已删除，后续所有正式说明、脚本、测试都只能使用新路径

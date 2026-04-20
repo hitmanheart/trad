@@ -97,6 +97,78 @@ def test_held_action_score_contract_stays_diagnostic_first() -> None:
         assert marker in text
 
 
+def test_stage_b_closure_checklist_locks_style_fit_and_held_boundaries() -> None:
+    text = _doc()
+
+    required_markers = (
+        "Stage B 当前收口清单（2026-04-20，北京时间）",
+        "`已接稳`",
+        "`影子中`",
+        "`禁止前推`",
+        "`style_fit`：监督式来源门禁 + 小权重正式排序主分 + diagnostics 留痕",
+        "`held_action_score`：最小契约、固定落盘、计划落盘后 best-effort 自动刷新、解释层同步都已完成，但当前仍只做 shadow",
+        "不得把 `held_action_score` 接入正式持仓裁决",
+        "不得把 `held_action_score`、最终 `style_fit` 混分结果、最终 Team Gate 权重或最终持仓裁决回灌成 RL 训练 label",
+        "不得把“Stage B 部分完成”误写成“已正式接管 RL 职责”",
+        "不得因为 `style_fit` 已正式化，就跳过 Stage C 的系统级审批卡直接删 RL 输入字段",
+        "Stage B 不是“没做”，而是“部分正式直用 + 部分影子收口”",
+        "`style_fit` 算“已接稳的正式辅助排序职责”",
+        "`held_action_score` 算“影子中的持仓解释职责”",
+    )
+    for marker in required_markers:
+        assert marker in text
+
+
+def test_stage_b_held_supervised_upgrade_plan_is_locked() -> None:
+    text = _doc()
+
+    required_markers = (
+        "`held_action_score` 监督学习升级预案（2026-04-20，北京时间）",
+        "`runtime_data/tmp/held_action_score_archive_summary_last.json`",
+        "`runtime_data/tmp/held_action_label_learnability_last.json`",
+        "`dates_scanned=297`",
+        "`total_held_action_count=200`",
+        "`trend=109`、`explorer=68`、`opportunistic=14`、`stable=9`",
+        "`3d=191`、`5d=191`、`10d=187`、`20d=183`",
+        "`explorer` 现在最适合先做第一版监督学习 shadow",
+        "输入输出契约基本不变、内部实现升级",
+        "`score_source=rule_shadow|supervised_shadow`、`label_horizons`",
+        "`还没有`",
+        "固定训练触发频率",
+        "固定训练样本范围",
+        "固定版本留痕",
+        "固定保留策略",
+        "固定失败回退策略",
+        "`H0 shadow`",
+        "`H1 formal_candidate`",
+        "`H2 same_direction_assist`",
+        "`H3 independent_override`",
+        "当前仍停在 `H1 formal_candidate`，下一步应先补 replay held 样本，而不是直接开 `H2`",
+        "replay 补 held 样本的正确路线（2026-04-20，北京时间）",
+        "`production_aligned_replay(rebuild_all_with_current_incumbents)` 已能按当前正式主链重建历史计划",
+        "`generate_paper_trading_last_report(...)` 已能从某个 plan root 做纸面成交回放",
+        "隔离 `account_snapshot_history`",
+        "`account_snapshot_root` 参数",
+        "`source_lane=replay`",
+        "禁止把 replay 生成的持仓快照写入 `runtime_data/accounting/*` 正式账户目录",
+        "weekly shadow retrain",
+        "默认滚动窗口先取最近 `18` 个月",
+        "`explorer`：优先做 `keep / reduce / exit` 监督式 shadow",
+        "`trend`：先做 `keep_vs_nonkeep` 或 `hold_quality_score`",
+        "至少保留 `latest + 最近 3 次成功版本`",
+        "`held_action_source_mode=supervised_shadow`",
+        "现在先做：方案固化 + 归档历史影子补证据 + 标签设计，不立刻切生产实现",
+        "模型结构走“共享基础 held 特征 + per-trader 个性化判断”",
+        "共享基础窗口：`3d / 5d / 10d`",
+        "辅助风险窗口：`20d`",
+        "`60d` 当前只建议做后验业务观察，不建议进 held 主训练标签",
+        "`stable / trend`：`5d / 10d / 20d` 权重更高",
+        "`opportunistic / explorer`：`3d / 5d / 10d` 权重更高",
+    )
+    for marker in required_markers:
+        assert marker in text
+
+
 def test_style_fit_contract_uses_supervised_formal_blend_guardrails() -> None:
     text = _doc()
 
@@ -242,6 +314,10 @@ def test_stage6_step_c_rl_input_audit_table_is_locked() -> None:
     text = _doc()
 
     required_markers = (
+        "状态：🟡 活跃方案（阶段 0–5 已完成；阶段 6 文档/边界/审批卡已完成但正式行为阻断；阶段 7 门槛/契约已完成但正式收口未做）",
+        "阶段 6：`文档/边界/审批卡已完成，正式行为未完成`",
+        "`selection_scores_raw / effective_scores / ranked_symbols` 三张 Step C 系统级复核模板均已补齐",
+        "`system_review_status=blocked / ready_for_formal_deletion=no`",
         "Step C：RL 输入可见性审计清单",
         "当前字段级审计表（最小固定版，后续新增字段先补这里）",
         "`keep_in_rl`",
@@ -297,9 +373,71 @@ def test_stage6_step_c_rl_input_audit_table_is_locked() -> None:
         "必须再看 `offline_eval / promotion_evidence / profit_path_diagnostics`",
         "若局部 shadow 暴露缺口，优先补新的责任承担方，而不是直接把职责塞回 RL",
         "真正决定“能不能正式删”的，仍是后面的系统级业务证据",
+        "当前删除候选讨论准入结论",
+        "`ready_for_deletion_discussion = yes`",
+        "`ready_for_formal_deletion = no`",
+        "Step C 系统级复核执行卡",
+        "本轮只允许填 1 个字段，禁止一次删多项",
+        "只读引用现有正式 SSOT",
+        "`runtime_data/trading_plan_offline_eval_last.json`",
+        "`runtime_data/promotion_evidence_last.json`",
+        "`runtime_data/profit_path_diagnostics_last.json`",
+        "不得出现明确暂停、延后、反对晋级或要求人工阻断的结论",
+        "不得新增明显的上游选股损耗、posterior 仓位损耗、Team Gate 损耗或执行约束损耗",
+        "需要重算第二套 `offline_eval / promotion_evidence / profit_path_diagnostics` 才能解释结论，停止正式删除",
+        "按固定隔离目录重放 `candidate_lane` 的审批专用隔离证据",
+        "`selection_scores_raw` 同窗口系统级复核模板",
+        "`step_c_selection_scores_raw_system_review_v1`",
+        "`baseline_lane`",
+        "`candidate_lane`",
+        "`field_under_test=selection_scores_raw`",
+        "若 `difference_symbol_count=0`，说明正式信号/订单预计不会变化",
+        "若 `difference_symbol_count>0`，必须进入隔离生产对齐回放",
+        "`effective_scores` 同窗口系统级复核模板",
+        "`step_c_effective_scores_system_review_v1`",
+        "`field_under_test=effective_scores`",
+        "差异只允许落在 `confidence / raw_strength / effective_selection_score`",
+        "`unexpected_difference_symbol_count>0`，直接判失败",
+        "`attribution_hint=effective_scores_affects_post_processing_only`",
+        "`ranked_symbols` 同窗口系统级复核模板",
+        "`step_c_ranked_symbols_system_review_v1`",
+        "`field_under_test=ranked_symbols`",
+        "`shadow_ranked_symbols_source=effective_scores_then_selection_scores_raw_then_symbol`",
+        "不得置空候选池",
+        "没有把“有票可看”打成 `no_active_symbols_for_rl_serving`",
+        "`ranked_symbols_replaced_by_deterministic_shadow_order`",
+        "`system_review_status=pending | passed | failed | blocked`",
+        "`system_review_status=blocked`",
+        "`recommendation.decision=propose_pause_and_investigate`",
+        "`reason=paper_trading_feedback_insufficient_days`",
+        "`team_minus_equal_weight_total_return=-0.004146`",
+        "不采用替代证据：`runtime_data/reset_archives/*` 与 `runtime_data/*_history/*`",
+        "`rollback_plan=restore_rl_input_unchanged_keep_audit_only`",
         "文档回归：`tests/unit/test_fix_jiaqiang_1_execution_cards.py`",
         "RL 入口边界：`tests/unit/zservices/test_rl_serving_runtime.py`",
         "Team Gate 现有模式/解释链地基：`tests/unit/zservices/test_trading_plan_team_gate_policy_modes.py`",
+    )
+    for marker in required_markers:
+        assert marker in text
+
+
+def test_stage7_rl_closure_readiness_gate_blocks_formal_mainline_changes() -> None:
+    text = _doc()
+
+    required_markers = (
+        "阶段 7：`门槛/契约已完成，正式收口未完成`",
+        "阶段 7 不具备进入正式缩责、reward 调整、observation 调整、serving 默认输入变更的条件",
+        "`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::rl_closure_readiness.status=not_ready`",
+        "`formal_mainline_change_allowed=false`",
+        "`reason=upstream_or_posterior_or_behavior_evidence_not_ready`",
+        "`rl_feedback_policy=readonly_shadow_only`",
+        "`recommendation.status=pending_review`",
+        "`recommendation.decision=propose_pause_and_investigate`",
+        "`reason=paper_trading_feedback_insufficient_days`",
+        "`team_minus_equal_weight_total_return=-0.004146`",
+        "只允许更新读板状态、保留只读 shadow 证据",
+        "不得新开第二套 RL 评分、第二套 promotion evidence 或第二套 profit path 口径",
+        "不能升级为“正式收口完成”",
     )
     for marker in required_markers:
         assert marker in text

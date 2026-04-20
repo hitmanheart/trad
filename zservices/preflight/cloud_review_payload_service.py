@@ -373,7 +373,13 @@ def _build_rootcause_order(formal_evidence_summary: dict[str, Any]) -> list[str]
 def _build_responsibility_split_hint(formal_evidence_summary: dict[str, Any]) -> dict[str, list[str]]:
     hint = {
         "formal_evaluation": ["offline_eval", "promotion_evidence"],
-        "upstream_selection": ["stock_selection_quality", "style_fit_shadow_report", "held_action_score_report", "profit_path.aggregate.upstream_selection_loss"],
+        "upstream_selection": [
+            "stock_selection_quality",
+            "style_fit_shadow_report",
+            "held_action_score_report",
+            "held_action_formal_candidate_evidence",
+            "profit_path.aggregate.upstream_selection_loss",
+        ],
         "posterior_sizing": ["position_sizing_posterior", "profit_path.aggregate.posterior_sizing_loss"],
         "team_gate": ["team_gate_context", "profit_path.aggregate.team_gate_loss"],
         "execution_constraints": ["promotion_evidence.execution_sanity", "profit_path.aggregate.execution_constraint_loss"],
@@ -398,6 +404,10 @@ def _build_responsibility_split_hint(formal_evidence_summary: dict[str, Any]) ->
             or (
                 name == "held_action_score_report"
                 and isinstance(formal_evidence_summary.get("held_action_score_report"), dict)
+            )
+            or (
+                name == "held_action_formal_candidate_evidence"
+                and isinstance(formal_evidence_summary.get("held_action_formal_candidate_evidence"), dict)
             )
             or (
                 name == "position_sizing_posterior"

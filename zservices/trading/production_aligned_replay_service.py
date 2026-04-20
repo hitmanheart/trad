@@ -384,9 +384,27 @@ def _build_plan_inputs_for_snapshot(snapshot_path: Path, trader_types: list[str]
     return {str(trader_type): dict(payload) for trader_type in trader_types}
 
 
-def _build_historical_account_config_for_replay_day(*, as_of_date: str) -> dict[str, Any] | None:
-    accounting_dir = RUNTIME_DIR / "accounting"
-    snapshot_path = accounting_dir / "account_snapshot_history" / f"{as_of_date}_account_snapshot.json"
+def _resolve_accounting_dir(*, account_snapshot_root: Path | None = None) -> Path:
+    if isinstance(account_snapshot_root, Path):
+        root = Path(account_snapshot_root)
+        if root.name == "account_snapshot_history":
+            return root.parent
+        return root
+    return RUNTIME_DIR / "accounting"
+
+
+def _build_historical_account_config_for_replay_day(
+    *,
+    as_of_date: str,
+    account_snapshot_root: Path | None = None,
+) -> dict[str, Any] | None:
+    accounting_dir = _resolve_accounting_dir(account_snapshot_root=account_snapshot_root)
+    snapshot_history_dir = (
+        Path(account_snapshot_root)
+        if isinstance(account_snapshot_root, Path)
+        else accounting_dir / "account_snapshot_history"
+    )
+    snapshot_path = snapshot_history_dir / f"{as_of_date}_account_snapshot.json"
     snapshot = _read_json_dict(snapshot_path)
     if str(snapshot.get("status") or "").strip().lower() != "ok":
         return None
@@ -528,6 +546,7 @@ def _rebuild_all_plans_with_current_incumbents(
     *,
     plan_root: Path,
     snapshot_root: Path,
+    account_snapshot_root: Path | None,
     trading_days: list[str],
     trader_types: list[str],
     use_resume: bool,
@@ -581,7 +600,10 @@ def _rebuild_all_plans_with_current_incumbents(
             continue
 
         try:
-            account_config = _build_historical_account_config_for_replay_day(as_of_date=day.isoformat())
+            account_config = _build_historical_account_config_for_replay_day(
+                as_of_date=day.isoformat(),
+                account_snapshot_root=account_snapshot_root,
+            )
             if not isinstance(account_config, dict):
                 days_with_missing_account_snapshot += 1
             generate_trading_plan_for_date(
@@ -660,6 +682,7 @@ class ProductionAlignedReplayRequest:
     plan_root: str = "reports/trader_plans"
     snapshot_root: str = "runtime_data/stock_selection_history"
     generated_plan_root_base: str = str(GENERATED_PLAN_ROOT).replace("\\", "/")
+    account_snapshot_root: str | None = None
     write_reports: bool = True
     write_last: bool = False
     write_history: bool = True
@@ -840,6 +863,11 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                 backfill_summary = _rebuild_all_plans_with_current_incumbents(
                     plan_root=effective_plan_root,
                     snapshot_root=snapshot_root,
+                    account_snapshot_root=(
+                        Path(str(request.account_snapshot_root))
+                        if str(request.account_snapshot_root or "").strip()
+                        else None
+                    ),
                     trading_days=trading_days,
                     trader_types=trader_types,
                     use_resume=bool(request.use_resume),

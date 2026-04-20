@@ -33,6 +33,9 @@ STOCK_SELECTION_SUPERVISED_LABEL_VERSION = "label_v2_open_open_h5"
 STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION = "style_fit_shadow_supervised_v1"
 STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION = "stock_selection_supervised_features_v1"
 STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION = "style_fit_shadow_label_trader_aligned_v1"
+HELD_ACTION_SHADOW_SUPERVISED_DESIGN_VERSION = "held_action_shadow_supervised_v1"
+HELD_ACTION_SHADOW_SUPERVISED_FEATURE_SET_VERSION = "held_action_shadow_features_v1"
+HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION = "held_action_shadow_label_hold_quality_v1"
 STOCK_SELECTION_QUALITY_SCHEMA_VERSION = "stock_selection_quality_v1"
 
 RL_OBSERVATION_SCHEMA_VERSION_LEGACY = "d1_observation_v3"
@@ -162,6 +165,21 @@ def get_style_fit_shadow_supervised_version_contract() -> dict[str, Any]:
     }
 
 
+def get_held_action_shadow_supervised_version_contract() -> dict[str, Any]:
+    return {
+        "status": "shadow_candidate",
+        "design_version": HELD_ACTION_SHADOW_SUPERVISED_DESIGN_VERSION,
+        "feature_set_version": HELD_ACTION_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
+        "label_version": HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION,
+        "notes": [
+            "当前 held_action_score 监督学习只允许作为 shadow 解释能力，禁止直接进入正式持仓裁决。",
+            "第一批最小实现优先覆盖 trend/explorer；stable/opportunistic 样本不足时允许继续停留在 rule_shadow_baseline。",
+            "训练失败时必须保留上一版成功 artifact，并显式写 stale_previous_version_kept。",
+            "监督式 held 允许进入读板、review case pack、AI 归因，但不得进入 RL 训练 label、Team Gate 正式权重或最终下单。",
+        ],
+    }
+
+
 def get_rl_observation_version_contract() -> dict[str, Any]:
     return {
         "status": "formal_plus_candidate",
@@ -273,6 +291,23 @@ def get_model_version_registry() -> dict[str, Any]:
                 "tools/report_model_versions.py",
             ],
         },
+        "held_action_shadow_supervised": {
+            **get_held_action_shadow_supervised_version_contract(),
+            "sync_files": [
+                "README.md",
+                "AGENTS.md",
+                "DESIGN.md",
+                "docs/architecture/PROJECT_CONTRACTS.md",
+                "docs/architecture/MODEL_VERSION_REGISTRY.md",
+                "fix-jiaqiang-1.md",
+                "share/contracts/model_version_contracts.py",
+                "zservices/training/held_action_shadow_shared.py",
+                "zservices/training/held_action_shadow_training_service.py",
+                "zservices/preflight/held_action_score_report_service.py",
+                "tools/diagnostics/train_held_action_shadow_supervised.py",
+                "tools/report_model_versions.py",
+            ],
+        },
         "rl_trader_training": {
             **get_rl_observation_version_contract(),
             "sync_files": [
@@ -333,6 +368,9 @@ __all__ = [
     "STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION",
     "STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION",
     "STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION",
+    "HELD_ACTION_SHADOW_SUPERVISED_DESIGN_VERSION",
+    "HELD_ACTION_SHADOW_SUPERVISED_FEATURE_SET_VERSION",
+    "HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION",
     "STOCK_SELECTION_QUALITY_SCHEMA_VERSION",
     "RL_OBSERVATION_SCHEMA_VERSION_LEGACY",
     "RL_OBSERVATION_SCHEMA_VERSION_BASE",
@@ -349,6 +387,7 @@ __all__ = [
     "get_stock_selection_lgbm_version_contract",
     "get_stock_selection_supervised_version_contract",
     "get_style_fit_shadow_supervised_version_contract",
+    "get_held_action_shadow_supervised_version_contract",
     "get_rl_observation_version_contract",
     "get_market_env_version_contract",
     "get_sector_env_version_contract",
