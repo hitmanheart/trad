@@ -260,6 +260,28 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
     ).exists()
 
 
+def test_profit_path_diagnostics_can_write_scene_without_global_last(tmp_path: Path) -> None:
+    from zservices.preflight.profit_path_diagnostics_service import generate_profit_path_diagnostics
+
+    input_root = tmp_path / "runtime_data"
+    reports_root = tmp_path / "reports" / "trader_plans"
+    payload = generate_profit_path_diagnostics(
+        input_root=input_root,
+        output_root=input_root,
+        reports_root=reports_root,
+        scene_type="production_aligned_replay",
+        write=True,
+        write_global_last=False,
+    )
+
+    assert payload["artifacts"]["global_last_written"] is False
+    assert payload["artifacts"]["last_path"] is None
+    assert not (input_root / "profit_path_diagnostics_last.json").exists()
+    assert (
+        input_root / "profit_path_diagnostics_scene_last" / "production_aligned_replay.json"
+    ).exists()
+
+
 def test_profit_path_dominant_layers_ignore_inconclusive_no_exposure_and_projection_watch(
     tmp_path: Path,
 ) -> None:

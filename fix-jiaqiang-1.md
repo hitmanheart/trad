@@ -49,6 +49,40 @@
   - 这段只服务本轮 `fix-jiaqiang-1` 实施，不是长期 README 入口替代。
   - 若你是新窗口 AI 或新的实施者，先按下面顺序读，不要直接跳某个阶段开做。
 
+- 当前窗口推进决策卡（2026-04-22，基于 `123trad.txt` 对话截图复核）
+  - 结论：
+    - 后续实施以当前窗口的 `apply_path + 五层职责矩阵` 为准推进；
+    - `123trad.txt` 只作为上轮设计依据和决策来源，不作为回退实现口径；
+    - 不按截图里的旧四门字段重新开工，不恢复 `capability_migration_ready / zero_behavior_apply_allowed / formal_behavior_apply_allowed / money_gate_status` 作为新人主入口。
+  - 我们想做什么（目标）
+    - 把 `fix-jiaqiang-1` 的 RL 减负继续收口到五层职责迁移：先判断属于哪一层，再判断本次是 `readonly_or_zero_behavior`、`bounded_responsibility_transfer`，还是 `capital_behavior_change`。
+  - 为什么要做（贴近炒股赚钱）
+    - 如果按旧截图反复重启脚本和审批字段，最直接的坏处是“看起来在推进 RL 减负”，但真正会影响买卖、仓位和收益的边界又被重新搅乱；后续亏了也说不清是选股、held、Team Gate、posterior 还是 RL 本身造成的。
+  - 做完如何判断有没有用（验收）
+    - 新窗口先看 `formal_evidence_summary.responsibility_layers_completion_overview`、`rl_step_c_next_apply_candidate.apply_path`、`apply_path_status`、`system_review_status`、`ready_for_formal_deletion`；
+    - 能明确回答“这是输入瘦身、职责迁移，还是真钱行为变化”；
+    - 能明确回答“Money Gate 是不是只卡正式行为，不卡零行为字段瘦身”。
+  - 架构执行口径
+    - 当前结构：第 1-5 层 completion card、H0-H3 held 权限阶梯、Step C 系统级复核卡、正式摘要/交易简报/review case pack 读板已经存在。
+    - 目标结构：继续复用这些入口，不新建第二套 compare、第二套 promotion evidence、第二套 profit path、第二套 RL 减负读板。
+    - 迁移动线：先做 `selection_scores_raw` 的 `readonly_or_zero_behavior` 零行为候选收口；若要让新模块真正接走 RL 职责，优先直接更新五层职责矩阵的对应层进度，并改走 `bounded_responsibility_transfer`。
+  - 军师结论
+    - 支持当前窗口方案。
+    - 主要支持点：它已经吸收 `123trad.txt` 的能力门 / 行为门拆分，但用 `apply_path` 降低理解成本。
+    - 主要反对点：不能把 `readonly_or_zero_behavior` 包装成 RL 职责迁移完成，也不能为了推进速度绕过正式赚钱证据。
+    - 短期风险：文档显示“可推进”后，执行者可能误删正式 RL serving 输入；控制方式是继续要求 `ready_for_formal_deletion=yes` 才允许正式删除。
+    - 长期风险：若继续追加脚本，读板会越来越多但责任归属不清；控制方式是默认复用现有入口，新增脚本必须先证明现有入口无法覆盖。
+    - 最省心替代方案：只补当前决策卡和测试锚点，不改正式交易逻辑。
+    - 更强但更复杂备选方案：重做完整五层执行包、逐层补产物和回放；当前不推荐，因为会拖入长回测/长训练和大量脚本重建。
+  - 效率纪律（本轮强约束）
+    - 不新增脚本、不新增 latest/history、不重建已有 replay/sandbox/diagnostic 链。
+    - 优先复用 `build_rl_step_c_system_review.py`、`build_held_action_same_direction_assist_apply_candidate_compare.py`、`build_held_action_h3_independent_override_readiness.py`、`build_held_quality_for_team_gate_shadow.py`。
+    - 不跑长训练、不跑全量长回测、不做大批量重算；确实需要长跑时，必须先说明容器、命令、预计时长和验收指标。
+  - 停止条件
+    - 若说不清本次属于五层职责矩阵哪一层，停止编码。
+    - 若说不清本次 `apply_path`，停止编码。
+    - 若需要改变订单、仓位、目标持仓或正式裁决，但没有 Money Gate / promotion evidence / profit path 正式证据，停止正式接线。
+
 - 推荐阅读顺序
   - 第一步：先看 `0）结论小结`
     - 先理解这轮到底想解决什么、为什么和赚钱有关、验收看哪些指标。
@@ -2510,6 +2544,27 @@
     - 仅把最终裁决字段回灌给 RL 不算有效 RL 减负，而且会制造假减负。
     - 仅追求单次 Money Gate 更赚钱，不写清职责归属、边界、回滚，也不算有效 RL 减负。
     - 人话：有效工作必须让某一层职责更清楚、更可验收、更可回滚；否则就是把时间花在看起来忙的地方。
+  - 当前进度直写规则（2026-04-22，北京时间）
+    - 结论：后续优先在本矩阵对应层直接更新进度，不默认新增“下一张执行小卡”。
+    - 我们想做什么（目标）：让五层职责迁移的当前进展集中在一处，避免 `fix-jiaqiang-1` 后续被越补越多的表分散。
+    - 为什么要做（贴近炒股赚钱）：表越多，越容易出现“某张表说能推进、另一张表说要冻结”的冲突，最后真正会影响收益的订单、仓位、Team Gate、posterior 和 RL serving 边界反而没人敢动或被误动。
+    - 做完如何判断有没有用（验收）：新窗口只要看本矩阵对应层的 `当前进度 / 下一步 / 禁止越界`，再看 `responsibility_layers_completion_overview` 和 `rl_step_c_next_apply_candidate`，就能判断该推进、等待还是停止。
+    - 默认写法：
+      - `当前进度`：写这层已经完成到哪一步；
+      - `下一步`：只写 1 个最小推进点；
+      - `禁止越界`：写清不得改变哪些正式行为；
+      - `验证锚点`：写现有测试或现有 latest，不新增脚本。
+    - 只有以下情况才允许补执行小卡：
+      - 本矩阵字段已无法说清职责、消费者、回滚或行为差异；
+      - 本次会改变订单、仓位、目标持仓、Team Gate 正式权重、posterior enforce、RL reward、observation 或 serving 默认输入；
+      - 需要跨层协调，单层矩阵行已经不足以表达风险。
+    - 当前推荐推进点：
+      - 第 1 优先仍是 `selection_scores_raw`；
+      - 所属层：第 1 层 selector 输入可见性与第 5 层 RL serving 边界交界，但本次只按 Step C 输入瘦身处理，不宣称职责外迁完成；
+      - `apply_path=readonly_or_zero_behavior`；
+      - 当前只允许更新矩阵进度和复核状态，不允许正式删除 RL serving 输入；
+      - 验收继续看 `row_contract_stable / projection_stable / action_counts_stable / seat_action_mode_counts_stable / local_shadow_passed`，以及 `ready_for_formal_deletion=no` 是否仍被保守保持。
+    - 人话：这次不是再加一张表，而是把“现在走到哪、下一步只准做什么、什么时候必须停”直接写回五层矩阵。
 
 ### 8.7.2 RL 减负执行版分步方案（当前推荐顺序）
 
@@ -3067,7 +3122,7 @@
       - 当前允许做的下一步
         - 继续基于这套固定读板与隔离 smoke 口径，准备某个 `readonly_candidate_for_rl` 字段的同窗口系统级复核方案。
         - 对 `selection_scores_raw` 优先走 `apply_path=readonly_or_zero_behavior` 路径：只允许做零行为字段清理，验收看正式信号、订单、目标仓位、动作提示和候选投影不变。
-        - 若目标是让新模块真正接走 RL 的某段职责，必须另建五层职责矩阵对应小卡，并补齐 `owner_module / source_of_truth / behavior_delta_scope / risk_bounds / rollback_plan / system_evidence_status`。
+        - 若目标是让新模块真正接走 RL 的某段职责，优先直接更新五层职责矩阵对应层的 `当前进度 / 下一步 / 禁止越界 / 验证锚点`；只有矩阵字段已经无法说清职责、消费者、回滚或行为差异时，才补额外执行小卡。
         - 继续保留并复用 `portfolio_context_guard`、`step_c_shadow_summary`、隔离 `runtime_data/test/step_c_readout_smoke/` 这条证据链，不新开第二套 compare / 第二套评分 / 第二套读板。
       - 当前不允许做的下一步
         - 不允许仅凭 `local_shadow_passed=true`，就把 `selection_scores_raw / effective_scores / ranked_symbols` 从正式 RL serving 输入中删除。
@@ -3414,6 +3469,24 @@
     - 完成口径：`status=complete_readonly_selector_responsibility_strict_money_split / apply_path=bounded_responsibility_transfer / selector_responsibility_review_ready=true` 只代表 selector 已接住 `stock_selection_quality`、监督式 `style_fit` 和上游修题优先级读板职责。
     - 严格边界：`formal_selector_model_change_allowed=false / formal_selector_registry_change_allowed=false / formal_selector_money_improvement_confirmed=false`；正式训练修法、registry 切换和赚钱改善仍需 pair 对照、`selector_money_first_v2`、promotion / profit_path 证据放行。
     - 人话：第 1 层可以给“找票与分票责任已由 selector 承担”打勾，但不会把 explorer/opportunistic 尚需验证的训练修法包装成赚钱完成。
+  - 当前进度直写（2026-04-22，北京时间，`selection_scores_raw`）
+    - 当前进度：`selection_scores_raw` 已进入 Step C 第一优先零行为候选，读法固定为 `apply_path=readonly_or_zero_behavior / apply_path_status=ready_for_zero_behavior_cleanup / system_review_status=blocked`。
+    - 所属职责：第 1 层只承认“原始 selector 分数可见性已具备候选瘦身条件”，不承认“selector 已完成正式赚钱改善”。
+    - 下一步：继续复用现有 `rl_step_c_next_apply_candidate` 和 `rl_step_c_selection_scores_raw_system_review`；当前不因“等自然刷新”卡住五层矩阵推进，但正式删除 `selection_scores_raw` 仍必须等正式证据或等价隔离证据明确放行，默认继续保持 `ready_for_formal_deletion=no`。
+    - 禁止越界：不得改 selector registry，不得训练新 selector，不得把 `selection_scores_raw` 正式删除包装成第 1 层职责外迁完成。
+    - 验证锚点：`runtime_data/test/step_c_readout_smoke/selection_scores_raw/2026-04-17/trading_plan_default.json`、`runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_last.json`、`tests/unit/test_fix_jiaqiang_1_execution_cards.py`。
+    - 人话：这一步只是说明“这项 selector 原始分数对 RL 来说已经像可瘦身输入”，不是说选股层已经变得更赚钱。
+  - 研究链快速证据（2026-04-22，北京时间，隔离 replay）
+    - 目标：不等周日正式证据自然刷新，先用现有 `production_aligned_replay` 快速补一份开发参考证据。
+    - 隔离标签：`runtime_channel=research_step_c_selection_scores_raw / request_source=step_c_selection_scores_raw_research / scene_type=production_aligned_replay`。
+    - 覆盖结论：`2026-04-13..2026-04-17` 的 `historical_artifacts_only` dry-run 因 4 个交易日缺正式 plan 文件而停止；不允许把它当成完整周度证据。
+    - 缺口解释：当前本地 `reports/trader_plans/` 在该窗口只保留 `2026-04-17` 正式计划，`historical_artifacts_only` 的职责就是只读真实历史计划；它停止是为了防止把不存在的 4/13-4/16 计划当成真钱历史事实。
+    - 回补边界：若只是为了 Step C 开发判断，可以用 `rebuild_all_with_current_incumbents` 写入隔离 replay 目录补研究证据；不建议把 4/13-4/16 直接回写成正式 `reports/trader_plans` 历史计划，除非另走正式 backfill 立项、写明 rebuilt 来源、同步消费者和测试。
+    - 已跑通窗口：`2026-04-17..2026-04-17` 单窗口 dry-run 覆盖完整，正式 replay 为 `status=ok / selected_window_ends=[2026-04-17] / offline_eval_replay.ok_count=1 / error_count=0`。
+    - 研究产物：`runtime_data/production_aligned_replay_last__research_step_c_selection_scores_raw.json`、`runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json`。
+    - 生产隔离修复：本轮已修 `production_aligned_replay` 的 research channel，后续非 official 通道只写 replay 场景诊断，不再覆盖 `runtime_data/profit_path_diagnostics_last.json`；对应测试为 `tests/unit/zservices/test_production_aligned_replay_service.py` 与 `tests/unit/test_profit_path_diagnostics_service.py`。
+    - 当前判断：这份证据只能说明“单窗口隔离 replay 链路可用，未发现回放执行错误”，不能替代正式 `promotion_evidence / profit_path_diagnostics / offline_eval` 的发布级放行，也不能把 `ready_for_formal_deletion` 改成 `yes`。
+    - 清理纪律：若后续确认这条研究链不再使用，可按 `research_step_c_selection_scores_raw` 清理 replay runtime / last / history 与 `production_aligned_replay` 场景诊断；清理前不得删除正式 official latest。
   - 工作状态：
     - 当前归类：`部分落地，可继续增强`
     - 实施前核对：
@@ -3556,6 +3629,13 @@
     - 当前归类：`正式保留层，短中期不外迁`
     - 当前落地：`formal_evidence_summary.responsibility_layer_5_completion`、`trading_plan_brief_last.json.responsibility_layer_5_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_5_completion`。
     - 当前完成口径：`status=complete_rl_retention_boundary_readonly / apply_path=bounded_responsibility_transfer` 只代表 RL 保留层边界已写清；`formal_rl_mainline_change_allowed` 仍只跟随 `rl_closure_readiness`，不得因此改 reward / observation / serving。
+    - 当前进度直写（2026-04-22，北京时间，`selection_scores_raw`）
+    - 当前进度：第 5 层只允许把 `selection_scores_raw` 记为 `readonly_or_zero_behavior` 的输入瘦身候选；RL 仍保留正式局部动作、目标仓位意图和 held 微调职责。
+    - 下一步：继续观察 `rl_step_c_next_apply_candidate.apply_path_status=ready_for_zero_behavior_cleanup` 与 `ready_for_formal_deletion=no` 是否一致；若正式证据转好，再按既有 Step C 系统级复核卡判断，不新增脚本。
+    - 禁止越界：不得改 RL reward、observation、serving 默认输入、动作空间、订单、目标仓位、`action_hint` 或 held 主裁决。
+    - 验证锚点：`row_contract_stable / projection_stable / action_counts_stable / seat_action_mode_counts_stable / local_shadow_passed` 必须继续为稳定；`ready_for_formal_deletion=yes` 前不得删除正式输入。
+      - 已补研究链证据：`production_aligned_replay_last__research_step_c_selection_scores_raw.json` 仅作为 research replay 证据；`rl_step_c_selection_scores_raw_system_review_last.json` 仍为 `system_review_status=blocked / ready_for_formal_deletion=false / blocking_reason=rl_closure_readiness_not_ready`。
+      - 人话：RL 可以少看一项原始分数说明的候选条件已经出现，但 RL 还没有、也不应该在这一步丢掉真正会影响买卖的本职工作。
     - 实施前核对：
       - 先核对改动是否仍属于 `trader_intended_target_position / urgency / held_keep/reduce/exit/add` 这类局部动作；
       - 先核对是否把上游最终候选、最终 Team Gate、最终门禁结果伪装成这层输入；

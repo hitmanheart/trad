@@ -1106,6 +1106,7 @@ def generate_profit_path_diagnostics(
     reports_root: Path = DEFAULT_REPORTS_ROOT,
     scene_path: Path | None = None,
     write: bool = True,
+    write_global_last: bool = True,
 ) -> dict[str, Any]:
     scene = _load_scene_inputs(
         scene_type=scene_type,
@@ -1254,7 +1255,8 @@ def generate_profit_path_diagnostics(
         scene_tag = str(scene_type or "unknown").replace("/", "_")
         date_tag = window_end or as_of_date or datetime.now(tz=timezone.utc).date().isoformat()
         out_hist = hist_dir / f"{date_tag}_profit_path_diagnostics__{scene_tag}.json"
-        _safe_write_json(out_last, payload)
+        if bool(write_global_last):
+            _safe_write_json(out_last, payload)
         _safe_write_json(out_scene_last, payload)
         _safe_write_json(out_hist, payload)
         history_files = sorted(hist_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
@@ -1264,9 +1266,10 @@ def generate_profit_path_diagnostics(
             except Exception:
                 pass
         payload["artifacts"] = {
-            "last_path": out_last.as_posix(),
+            "last_path": out_last.as_posix() if bool(write_global_last) else None,
             "scene_last_path": out_scene_last.as_posix(),
             "history_path": out_hist.as_posix(),
+            "global_last_written": bool(write_global_last),
         }
     return payload
 

@@ -1045,6 +1045,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                     scene_type="production_aligned_replay",
                     scene_path=out_last_path,
                     write=True,
+                    write_global_last=(runtime_channel == DEFAULT_RUNTIME_CHANNEL),
                 )
                 out["results"]["profit_path_diagnostics"] = {
                     "status": str(profit_diag.get("status") or "ok"),

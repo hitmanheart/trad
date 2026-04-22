@@ -627,6 +627,69 @@ def test_production_aligned_replay_writes_replay_profit_diagnostics_when_reports
     assert diag_calls
     assert diag_calls[-1]["scene_type"] == "production_aligned_replay"
     assert diag_calls[-1]["scene_path"] == tmp_path / "runtime" / "last.json"
+    assert diag_calls[-1]["write_global_last"] is True
+
+
+def test_production_aligned_replay_research_channel_keeps_profit_diagnostics_off_global_last(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    plan_root = tmp_path / "plans"
+    for day in ["2026-01-05", "2026-01-06"]:
+        _write_plan_file(plan_root, day, "default")
+        _write_plan_file(plan_root, day, "stable")
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            _ = (start_date, end_date)
+            return SimpleNamespace(trading_days=["2026-01-05", "2026-01-06"], error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+    monkeypatch.setattr(
+        svc,
+        "generate_trading_plan_offline_evaluation_report",
+        lambda **kwargs: {
+            "status": "ok",
+            "summary": "ok",
+            "artifacts": {"history": "runtime_data/demo_offline_eval.json"},
+            "window_end": kwargs.get("window_end"),
+        },
+    )
+
+    diag_calls: list[dict] = []
+    monkeypatch.setattr(
+        "zservices.preflight.profit_path_diagnostics_service.generate_profit_path_diagnostics",
+        lambda **kwargs: diag_calls.append(dict(kwargs))
+        or {
+            "status": "ok",
+            "artifacts": {
+                "scene_last_path": "runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json",
+                "global_last_written": False,
+            },
+        },
+    )
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-06",
+        trader_types=["default", "stable"],
+        plan_root=str(plan_root),
+        write_reports=True,
+        write_history=False,
+        refresh_derived=False,
+        runtime_channel="research_step_c_selection_scores_raw",
+    )
+
+    assert report["status"] == "ok"
+    assert diag_calls
+    assert diag_calls[-1]["scene_type"] == "production_aligned_replay"
+    assert diag_calls[-1]["write_global_last"] is False
 
 
 def test_production_aligned_replay_research_channel_uses_isolated_runtime_paths(tmp_path: Path, monkeypatch) -> None:
