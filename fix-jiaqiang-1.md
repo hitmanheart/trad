@@ -3484,6 +3484,10 @@
     - 回补边界：若只是为了 Step C 开发判断，可以用 `rebuild_all_with_current_incumbents` 写入隔离 replay 目录补研究证据；不建议把 4/13-4/16 直接回写成正式 `reports/trader_plans` 历史计划，除非另走正式 backfill 立项、写明 rebuilt 来源、同步消费者和测试。
     - 已跑通窗口：`2026-04-17..2026-04-17` 单窗口 dry-run 覆盖完整，正式 replay 为 `status=ok / selected_window_ends=[2026-04-17] / offline_eval_replay.ok_count=1 / error_count=0`。
     - 研究产物：`runtime_data/production_aligned_replay_last__research_step_c_selection_scores_raw.json`、`runtime_data/profit_path_diagnostics_scene_last/production_aligned_replay.json`。
+    - 已按授权完成隔离回补（2026-04-22，北京时间）：使用 `rebuild_all_with_current_incumbents` 把 `2026-04-13..2026-04-17` 写入独立 replay 根 `runtime_data/production_aligned_replay_generated_plans/5c7a205a4e6efc53`，不回写正式 `reports/trader_plans`。
+    - 隔离回补结果：`runtime_data/production_aligned_replay_last__research_step_c_selection_scores_raw_backfill_20260413_20260417.json` 显示 `status=ok / backfill.status=ok / files_written=25 / plan_coverage_after.trading_days_complete_for_all_traders=5 / selected_window_ends=[2026-04-17] / offline_eval_replay.ok_count=1 / error_count=0`。
+    - 归档原因复核：`runtime_data/reset_archives/trading_reset_20260419_091327/reports__trader_plans/2026-04-13..2026-04-17` 均存在计划文件；因此根目录缺 `4/13-4/16` 的直接解释是 `2026-04-19` 交易重置归档后根目录只保留新周期计划，不应误判为 4/13-4/16 计划任务自身失效。
+    - 人话：这条隔离回补只证明“用当前正式主链能重建那一周并完成 replay 验证”，不是正式真钱历史计划，也不是批准删除 `selection_scores_raw`。
     - 生产隔离修复：本轮已修 `production_aligned_replay` 的 research channel，后续非 official 通道只写 replay 场景诊断，不再覆盖 `runtime_data/profit_path_diagnostics_last.json`；对应测试为 `tests/unit/zservices/test_production_aligned_replay_service.py` 与 `tests/unit/test_profit_path_diagnostics_service.py`。
     - 当前判断：这份证据只能说明“单窗口隔离 replay 链路可用，未发现回放执行错误”，不能替代正式 `promotion_evidence / profit_path_diagnostics / offline_eval` 的发布级放行，也不能把 `ready_for_formal_deletion` 改成 `yes`。
     - 清理纪律：若后续确认这条研究链不再使用，可按 `research_step_c_selection_scores_raw` 清理 replay runtime / last / history 与 `production_aligned_replay` 场景诊断；清理前不得删除正式 official latest。
@@ -3528,6 +3532,11 @@
       - `style_fit` 算“已接稳的正式辅助排序职责”；
       - `held_action_score` 算“影子中的持仓解释职责”；
       - 这两项合起来仍不能写成“Stage B 已把 RL 职责整体接走”。
+    - 当前进度直写（2026-04-22，北京时间，第 2 层）
+      - 当前进度：`style_fit` 已进入监督式小权重正式排序；`held_action_score` 已完成 H0-H2 只读 / 同方向辅助闭环，H3 独立覆盖继续冻结。
+      - 下一步：继续观察 `style_fit` 小权重混分的正式赚钱证据，并补厚 `held_action_score` 的 H2 apply_candidate compare；不新增第二 held 主脑。
+      - 禁止越界：不得把 `score_final / held_action_score / same_direction_assist` 回灌成 RL 训练 label，不得接管正式持仓裁决，不得进入 Team Gate 正式权重。
+      - 验证锚点：`runtime_data/tmp/style_fit_shadow_report_last.json`、`runtime_data/tmp/held_action_score_report_last.json`、`runtime_data/tmp/held_action_formal_candidate_evidence_last.json`、`runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json`。
     - 实施前核对：
       - 先核对这次改动是“影子评分/解释字段”，还是“正式主排序/正式执行字段”；
       - 若涉及正式排序或正式持仓裁决，必须先补最小契约与 Docker 回归；
@@ -3561,6 +3570,11 @@
     - 后续重点是 trader 风格差异如何更稳定进入 posterior，而不是另起第二 posterior 主链。
   - 工作状态：
     - 当前归类：`成熟地基上渐进增强`
+    - 当前进度直写（2026-04-22，北京时间，第 3 层）
+      - 当前进度：posterior 已承担 trader 可信度、regime 条件可信度和调仓阈值解释的只读职责；正式仓位 enforce 仍按 `ready_for_governed_enforce` 严格放行。
+      - 下一步：只在现有 `score_return_calibration -> position_sizing_posterior -> position_sizing_mode_policy` 链内补 trader 级解释，不新建第二 posterior / sizing 主链。
+      - 禁止越界：不得把最终 `capital_scale_hint`、最终仓位放缩结论或 posterior enforce 结果回灌给 RL；不得用 Step C 读板绕过真钱仓位门禁。
+      - 验证锚点：`runtime_data/position_sizing_posterior_last.json`、`runtime_data/score_return_calibration_last.json`、`tests/unit/zservices/trading/test_position_sizing_posterior_stale_guard.py`。
     - 实施前核对：
       - 先核对新增字段是否并入现有 `score_return_calibration -> position_sizing_posterior -> position_sizing_mode_policy` 链；
       - 先核对是否会改变正式仓位缩放语义；
@@ -3594,10 +3608,16 @@
   - 本轮当前阶段完成卡（2026-04-21，北京时间）：
     - 当前落地：`formal_evidence_summary.responsibility_layer_4_completion`、`trading_plan_brief_last.json.responsibility_layer_4_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_4_completion`。
     - 完成口径：`status=complete_readonly_team_coordination_strict_apply_split / apply_path=bounded_responsibility_transfer / team_gate_coordination_review_ready=true` 只代表 Team Gate 已接住市场环境权重策略、席位预算、风险边界的只读协调职责。
+    - 风险边界澄清（2026-04-22，北京时间）：`risk_hard_limits_status=risk_capped` 只表示当前风险边界在主动收紧，不代表 Team Gate 没读到这条边界；因此它不应单独阻止第 4 层“只读协调职责已接住”的完成卡。真正仍被冻结的是正式团队权重 apply 与席位行为变化。
     - 严格边界：`formal_team_weight_change_allowed=false / formal_seat_budget_behavior_change_allowed=false`；正式团队权重 apply 仍需 Team Gate 长窗 compare、promotion / profit_path / Money Gate 证据放行。
     - 人话：第 4 层可以给“团队协同解释职责已由 Team Gate 承担”打勾，但不会偷偷改变真钱团队权重、席位预算或订单。
   - 工作状态：
     - 当前归类：`可继续证据化，但不得越权下单`
+    - 当前进度直写（2026-04-22，北京时间，第 4 层）
+      - 当前进度：Team Gate 已接住市场环境权重策略、席位预算和风险边界的只读协调职责；正式团队权重 apply 与席位行为变化仍未放行。
+      - 下一步：继续补 Team Gate trader 级权重来源解释和长窗 compare；若要改变正式权重，必须先看 `promotion_evidence / profit_path_diagnostics / Money Gate` 是否不反对。
+      - 禁止越界：不得把最终 Team Gate 结论回灌 RL，不得把 Team Gate 扩成第二下单中心，不得绕过 `seat_budget / reentry / profitability_gate / promotion_evidence`。
+      - 验证锚点：`market_env_weight_policy_mode=off|shadow|apply`、Team Gate compare / explain 输出、`risk_hard_limits_status=risk_capped` 时第 4 层仍可保持只读完成、`tests/unit/zservices/test_trading_plan_team_gate_policy_modes.py`。
     - 实施前核对：
       - 先核对本次改动属于权重解释/影子 compare，还是正式执行裁决；
       - 先核对是否碰到 `seat_budget / reentry / profitability_gate / promotion_evidence` 的边界；

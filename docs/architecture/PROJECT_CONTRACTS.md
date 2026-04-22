@@ -1023,6 +1023,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 固定读板：`formal_evidence_summary.responsibility_layer_4_completion`、`trading_plan_brief_last.json.responsibility_layer_4_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_4_completion`。
     - 完成状态：`status=complete_readonly_team_coordination_strict_apply_split`，且 `apply_path=bounded_responsibility_transfer`。
     - 完成含义：Team Gate 已只读承担 `market_env_trader_weight_policy / team_seat_budget / risk_hard_limits` 的团队协调解释职责；这不等于允许正式团队权重或席位行为变化。
+    - 风险边界口径：若 `risk_hard_limits.status=risk_capped`，仍可视为“风险边界已被 Team Gate 读到并纳入只读协调”，不得单独把第 4 层当前阶段完成卡打回未完成；真正继续冻结的，是 `formal_team_weight_change_allowed=false` 与 `formal_seat_budget_behavior_change_allowed=false`。只有风险边界缺失、异常或 seat budget/policy 证据本身未就绪，才阻断这张只读完成卡。
     - 严格边界：`formal_team_weight_change_allowed=false` 与 `formal_seat_budget_behavior_change_allowed=false` 必须保留；正式 Team Gate apply 仍需长窗 compare、promotion / profit_path / Money Gate 证据放行。
     - 人话：这张卡证明“当前市场该更信谁、谁受席位限制、风险边界在哪里”已经有 Team Gate 承担；但真正改团队权重和真钱订单仍要另走严格门禁。
 

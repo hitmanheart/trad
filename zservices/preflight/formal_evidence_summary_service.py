@@ -2023,7 +2023,7 @@ def build_responsibility_layer_4_completion_summary(
         blockers.append("team_seat_budget_not_ready")
     if seat_count <= 0:
         blockers.append("team_seat_budget_seats_missing")
-    if risk_hard_limits_status and risk_hard_limits_status not in {"ok", "pass", "success"}:
+    if risk_hard_limits_status and risk_hard_limits_status not in {"ok", "pass", "success", "risk_capped"}:
         blockers.append("risk_hard_limits_not_ok")
 
     soft_warnings: list[str] = []
@@ -2031,6 +2031,8 @@ def build_responsibility_layer_4_completion_summary(
         soft_warnings.append(f"seat_apply_mode_effective={seat_apply_mode or 'missing'}")
     if performance_evidence_status and performance_evidence_status != "ok":
         soft_warnings.append(f"performance_evidence_status={performance_evidence_status}")
+    if risk_hard_limits_status == "risk_capped":
+        soft_warnings.append("risk_hard_limits_status=risk_capped")
     if frozen_seat_count > 0:
         soft_warnings.append(f"frozen_seat_count={frozen_seat_count}")
     if len(policy_trader_types) and len(policy_trader_types) < 4:

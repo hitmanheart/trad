@@ -576,6 +576,34 @@ def test_build_responsibility_layer_4_completion_keeps_team_gate_apply_strict() 
     assert "team_gate_long_window_compare_required_before_apply" in out["risk_bounds"]
 
 
+def test_build_responsibility_layer_4_completion_accepts_risk_capped_for_readonly_stage() -> None:
+    out = build_responsibility_layer_4_completion_summary(
+        team_gate_context={
+            "policy_status": "ok",
+            "policy_environment_count": 3,
+            "policy_trader_types": ["stable", "trend", "opportunistic", "explorer"],
+            "environment": "trend_down",
+            "risk_level": "medium",
+            "seat_budget_status": "success",
+            "seat_apply_mode_effective": "preview",
+            "seat_count": 4,
+            "active_seat_count": 0,
+            "limited_seat_count": 0,
+            "frozen_seat_count": 4,
+            "performance_evidence_status": "ok",
+            "risk_hard_limits_status": "risk_capped",
+        },
+    )
+
+    assert out["status"] == "complete_readonly_team_coordination_strict_apply_split"
+    assert out["team_gate_coordination_review_ready"] is True
+    assert out["formal_team_weight_change_allowed"] is False
+    assert out["formal_seat_budget_behavior_change_allowed"] is False
+    assert out["blockers"] == []
+    assert "risk_hard_limits_status=risk_capped" in out["soft_warnings"]
+    assert "frozen_seat_count=4" in out["soft_warnings"]
+
+
 def test_build_responsibility_layer_5_completion_keeps_rl_retention_boundary_readonly() -> None:
     out = build_responsibility_layer_5_completion_summary(
         rl_closure_readiness={
