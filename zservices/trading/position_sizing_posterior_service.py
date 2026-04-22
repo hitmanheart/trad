@@ -25,6 +25,10 @@ from zcore.position_sizing.bayes_posterior import (
     compute_edge_posterior,
     compute_win_posterior,
 )
+from zservices.trading.offline_eval_history_source_policy import (
+    classify_offline_eval_history_source,
+    summarize_offline_eval_history_sources,
+)
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "position_sizing_posterior_last.json"
@@ -314,6 +318,7 @@ def generate_position_sizing_posterior_report(
     window_end_modes_seen: dict[str, set[str]] = {}
     window_ends_all: list[str] = []
     evidence_modes_all: list[str] = []
+    source_policy_reports: list[dict[str, Any]] = []
 
     for p in files:
         d = _parse_day_prefix(p.name)
@@ -322,12 +327,18 @@ def generate_position_sizing_posterior_report(
         payload = _load_json_dict(p)
         if not payload:
             continue
+        payload = dict(payload)
+        payload["_path"] = str(p).replace("\\", "/")
         we = str(payload.get("window_end") or "").strip()
         if not we:
             continue
         em = _infer_evidence_mode(payload)
+        source_policy = classify_offline_eval_history_source(payload)
+        payload["_source_policy"] = dict(source_policy)
+        source_policy_reports.append(payload)
         by_window_end.setdefault(we, []).append((p, payload, em))
-        window_end_modes_seen.setdefault(we, set()).add(str(em))
+        if bool(source_policy.get("formal_like")):
+            window_end_modes_seen.setdefault(we, set()).add(str(em))
         window_ends_all.append(we)
         evidence_modes_all.append(str(em))
 
@@ -351,7 +362,10 @@ def generate_position_sizing_posterior_report(
     def _payload_for_window_end(we: str, *, kind: str) -> dict[str, Any] | None:
         cands = by_window_end.get(str(we), [])
         if kind == "governed":
-            return _pick_best_payload_by_mode(candidates=list(cands), prefer_modes=["real_weekly", "replay_weekly"])
+            formal_cands = [
+                t for t in cands if bool((t[1].get("_source_policy") or {}).get("formal_like"))
+            ]
+            return _pick_best_payload_by_mode(candidates=list(formal_cands), prefer_modes=["real_weekly", "replay_weekly"])
         return _pick_best_payload_by_mode(candidates=list(cands), prefer_modes=None)
 
     # Infer trader_types/horizons if not provided.
@@ -544,6 +558,22 @@ def generate_position_sizing_posterior_report(
         # Default / contract v1
         label_def = "edge = candidate.total_return - baseline.equal_weight.total_return (net after costs; from offline_eval_history)"
 
+    governed_trader_credibility = (
+        governed_out.get("trader_credibility_summary")
+        if isinstance(governed_out.get("trader_credibility_summary"), dict)
+        else {}
+    )
+    governed_trader_rows = (
+        governed_trader_credibility.get("by_trader")
+        if isinstance(governed_trader_credibility.get("by_trader"), dict)
+        else {}
+    )
+    governed_traders_ready_count = sum(
+        1
+        for row in governed_trader_rows.values()
+        if isinstance(row, dict) and int(row.get("ready_horizons") or 0) > 0
+    )
+
     out: dict[str, Any] = {
         "schema_id": "position_sizing_posterior_v1",
         "schema_version": 1,
@@ -567,6 +597,10 @@ def generate_position_sizing_posterior_report(
                 "z_lcb": float(inputs.bayes_cfg.z_lcb),
             },
             "label_definition": str(label_def),
+            "offline_eval_history_source_policy": {
+                "official_like_only_for_governed": True,
+                **summarize_offline_eval_history_sources(source_policy_reports),
+            },
         },
         "governed": dict(governed_out),
         "paper": dict(paper_out),
@@ -575,6 +609,9 @@ def generate_position_sizing_posterior_report(
             "reason": str(governed_out.get("diagnostics", {}).get("reason") or ""),
             "ready_for_governed_enforce": bool(governed_out.get("diagnostics", {}).get("ready")),
             "ready_for_paper_enforce": bool(paper_out.get("diagnostics", {}).get("ready")),
+            "windows_used": int(len(governed_out.get("window_ends_used") or [])),
+            "traders_ready_count": int(governed_traders_ready_count),
+            "min_windows_per_trader": int(inputs.min_windows_per_trader),
         },
     }
 

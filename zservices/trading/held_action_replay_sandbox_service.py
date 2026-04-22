@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.accounting.seat_ledger_service import SeatLedgerPaths, SeatLedgerService
 from zservices.preflight.held_action_formal_candidate_evidence_service import (
     generate_held_action_formal_candidate_evidence,
 )
@@ -29,6 +30,10 @@ from zservices.trading.trading_plan_offline_evaluation_service import (
 DEFAULT_RUNTIME_INPUT_ROOT = Path("runtime_data")
 DEFAULT_SANDBOX_ROOT = DEFAULT_RUNTIME_INPUT_ROOT / "held_action_replay_sandboxes"
 DEFAULT_TRADER_TYPES = ["default", "stable", "trend", "opportunistic", "explorer"]
+SUPPORTED_ROUND1_REPLAY_MODES = {
+    "rebuild_all_with_current_incumbents",
+    "historical_artifacts_only",
+}
 
 
 def _utc_now_iso() -> str:
@@ -58,6 +63,28 @@ def _normalize_trace_id(trace_id: str | None) -> str:
         text = f"held_action_replay_{uuid.uuid4().hex[:12]}"
     safe = "".join(ch if ch.isalnum() or ch in {"_", "-"} else "_" for ch in text)
     return safe[:64] or f"held_action_replay_{uuid.uuid4().hex[:12]}"
+
+
+def _normalize_paper_trader_type(*, paper_trader_type: str | None, trader_types: list[str]) -> str:
+    trader = str(paper_trader_type or "default").strip().lower()
+    if not trader:
+        trader = "default"
+    allowed = {str(item).strip().lower() for item in trader_types if str(item).strip()}
+    if trader not in allowed:
+        raise ValueError(
+            f"paper_trader_type_not_in_trader_types:{trader}:allowed={sorted(allowed)}"
+        )
+    return trader
+
+
+def _normalize_round1_replay_mode(round1_replay_mode: str | None) -> str:
+    mode = str(round1_replay_mode or "rebuild_all_with_current_incumbents").strip().lower()
+    if mode not in SUPPORTED_ROUND1_REPLAY_MODES:
+        raise ValueError(
+            "unsupported_round1_replay_mode:"
+            f"{mode}:allowed={sorted(SUPPORTED_ROUND1_REPLAY_MODES)}"
+        )
+    return mode
 
 
 def _build_paper_diagnostics_summary(paper_payload: dict[str, Any]) -> dict[str, Any]:
@@ -135,9 +162,13 @@ def build_isolated_account_snapshots_from_portfolio_history(
     snapshot_root: Path,
     trace_id: str,
     paper_payload_path: str,
+    owner_trader: str,
 ) -> dict[str, Any]:
     snapshot_root.mkdir(parents=True, exist_ok=True)
+    accounting_root = snapshot_root.parent
+    seat_ledger_service = SeatLedgerService(paths=SeatLedgerPaths(base_dir=accounting_root))
     written = 0
+    seat_ledger_written = 0
     latest_path: Path | None = None
     peak_value = 0.0
     dates: list[str] = []
@@ -165,13 +196,29 @@ def build_isolated_account_snapshots_from_portfolio_history(
                 shares = 0.0
             if shares <= 0.0:
                 continue
-            positions[symbol_text] = {"shares": float(shares), "cost_price": 0.0}
+            positions[symbol_text] = {
+                "shares": float(shares),
+                "cost_price": 0.0,
+                "seat_holdings": [
+                    {
+                        "owner_trader": str(owner_trader),
+                        "seat_id": str(owner_trader),
+                        "shares_total": float(shares),
+                        "sellable_shares": float(shares),
+                        "locked_shares_today": 0.0,
+                        "avg_cost": 0.0,
+                    }
+                ],
+            }
         payload = {
             "as_of_date": as_of_date,
             "timezone": "Asia/Shanghai",
             "status": "ok",
             "cash": float(cash),
             "positions": positions,
+            "seat_cash_by_id": {str(owner_trader): float(max(0.0, cash))},
+            "seat_reserved_cash_by_id": {str(owner_trader): 0.0},
+            "seat_deployable_cash_by_id": {str(owner_trader): float(max(0.0, cash))},
             "current_portfolio_value": float(portfolio_value),
             "peak_portfolio_value": float(peak_value),
             "day_start_portfolio_value": float(portfolio_value),
@@ -184,7 +231,9 @@ def build_isolated_account_snapshots_from_portfolio_history(
         }
         latest_path = snapshot_root / f"{as_of_date}_account_snapshot.json"
         _safe_write_json(latest_path, payload)
+        seat_ledger_service.build_and_persist_from_snapshot(as_of_date=as_of_date, snapshot=dict(payload))
         written += 1
+        seat_ledger_written += 1
         dates.append(as_of_date)
 
     last_payload = {
@@ -195,6 +244,7 @@ def build_isolated_account_snapshots_from_portfolio_history(
         "snapshot_dates": list(dates[-20:]),
         "snapshot_root": snapshot_root.as_posix(),
         "paper_payload_path": str(paper_payload_path),
+        "owner_trader": str(owner_trader),
     }
     _safe_write_json(snapshot_root.parent / "account_snapshot_build_last.json", last_payload)
     if latest_path is not None and latest_path.exists():
@@ -206,6 +256,8 @@ def build_isolated_account_snapshots_from_portfolio_history(
         "snapshot_count": int(written),
         "snapshot_root": snapshot_root.as_posix(),
         "latest_snapshot_path": latest_path.as_posix() if latest_path is not None else "",
+        "seat_ledger_count": int(seat_ledger_written),
+        "seat_ledger_history_dir": seat_ledger_service.paths.history_dir.as_posix(),
         "facts_only": True,
     }
 
@@ -214,6 +266,8 @@ def run_held_action_replay_sandbox(
     *,
     start_date: str,
     end_date: str,
+    plan_root: str = "reports/trader_plans",
+    round1_replay_mode: str = "rebuild_all_with_current_incumbents",
     snapshot_root: str = "runtime_data/stock_selection_history",
     runtime_input_root: str = str(DEFAULT_RUNTIME_INPUT_ROOT),
     sandbox_root_base: str = str(DEFAULT_SANDBOX_ROOT),
@@ -221,10 +275,16 @@ def run_held_action_replay_sandbox(
     max_dates_per_root: int = 120,
     paper_horizon: int = 120,
     example_limit: int = 20,
+    paper_trader_type: str = "default",
     trace_id: str | None = None,
 ) -> dict[str, Any]:
     normalized_trace_id = _normalize_trace_id(trace_id)
     trader_types_resolved = _normalize_trader_types(trader_types)
+    paper_trader_type_resolved = _normalize_paper_trader_type(
+        paper_trader_type=paper_trader_type,
+        trader_types=trader_types_resolved,
+    )
+    round1_replay_mode_resolved = _normalize_round1_replay_mode(round1_replay_mode)
     runtime_input_root_path = Path(runtime_input_root)
     sandbox_root = Path(sandbox_root_base) / normalized_trace_id
     sandbox_root.mkdir(parents=True, exist_ok=True)
@@ -238,8 +298,9 @@ def run_held_action_replay_sandbox(
         start_date=str(start_date),
         end_date=str(end_date),
         trader_types=list(trader_types_resolved),
-        replay_mode="rebuild_all_with_current_incumbents",
+        replay_mode=str(round1_replay_mode_resolved),
         window_sampling="latest_only",
+        plan_root=str(plan_root),
         snapshot_root=str(snapshot_root),
         generated_plan_root_base=str(round1_dir / "generated_plans"),
         prepare_only=True,
@@ -253,7 +314,7 @@ def run_held_action_replay_sandbox(
     round1_plan_root = Path(str(((round1.get("results") or {}).get("effective_plan_root") or ""))).resolve()
     paper_payload = generate_paper_trading_last_report(
         plan_root=str(round1_plan_root),
-        trader_type="default",
+        trader_type=str(paper_trader_type_resolved),
         window_end=str(end_date),
         horizon=int(paper_horizon),
         apply_epoch_reset=False,
@@ -275,6 +336,7 @@ def run_held_action_replay_sandbox(
         snapshot_root=snapshots_dir,
         trace_id=normalized_trace_id,
         paper_payload_path=paper_payload_path.as_posix(),
+        owner_trader=str(paper_trader_type_resolved),
     )
 
     round2 = generate_production_aligned_replay_report(
@@ -283,6 +345,7 @@ def run_held_action_replay_sandbox(
         trader_types=list(trader_types_resolved),
         replay_mode="rebuild_all_with_current_incumbents",
         window_sampling="latest_only",
+        plan_root=str(plan_root),
         snapshot_root=str(snapshot_root),
         account_snapshot_root=str(snapshots_dir),
         generated_plan_root_base=str(round2_dir / "generated_plans"),
@@ -323,10 +386,13 @@ def run_held_action_replay_sandbox(
             "start_date": str(start_date),
             "end_date": str(end_date),
             "trader_types": list(trader_types_resolved),
+            "plan_root": str(plan_root),
+            "round1_replay_mode": str(round1_replay_mode_resolved),
             "snapshot_root": str(snapshot_root),
             "runtime_input_root": runtime_input_root_path.as_posix(),
             "paper_horizon": int(paper_horizon),
             "max_dates_per_root": int(max_dates_per_root),
+            "paper_trader_type": str(paper_trader_type_resolved),
         },
         "artifacts": {
             "sandbox_root": sandbox_root.as_posix(),
@@ -340,6 +406,7 @@ def run_held_action_replay_sandbox(
         "round1": round1,
         "paper_trading": {
             **paper_summary,
+            "paper_trader_type": str(paper_trader_type_resolved),
         },
         "snapshots": snapshots,
         "round2": round2,

@@ -438,12 +438,179 @@ def _build_quality_section(
             "worst_slice_value": str(worst.get("slice_value") or ""),
             "worst_ic_ir": float(worst.get("ic_ir") or 0.0),
         }
+    money_first_rows = selector_money_first.get("by_trader") if isinstance(selector_money_first.get("by_trader"), list) else []
+    money_first_by_trader = {
+        str(row.get("trader_type") or ""): row
+        for row in money_first_rows
+        if isinstance(row, dict) and str(row.get("trader_type") or "").strip()
+    }
+    profitability_tail_summary_by_horizon: dict[str, Any] = {}
+    gate_by_horizon = gate.get("by_horizon") if isinstance(gate.get("by_horizon"), dict) else {}
+    for horizon, horizon_payload in gate_by_horizon.items():
+        payload = horizon_payload if isinstance(horizon_payload, dict) else {}
+        tail_diag = payload.get("tail_diagnostics") if isinstance(payload.get("tail_diagnostics"), dict) else {}
+        weakest = tail_diag.get("weakest_traders") if isinstance(tail_diag.get("weakest_traders"), list) else []
+        profitability_tail_summary_by_horizon[str(horizon)] = {
+            "tail_mean_cand_minus_eq_ret": tail_diag.get("tail_mean_cand_minus_eq_ret"),
+            "tail_window_ends": [
+                str(item or "")
+                for item in (tail_diag.get("tail_window_ends") or [])
+                if str(item or "").strip()
+            ],
+            "weakest_traders": [
+                {
+                    "trader_type": str(row.get("trader_type") or ""),
+                    "mean_cand_minus_eq_ret": row.get("mean_cand_minus_eq_ret"),
+                    "negative_weeks": int(row.get("negative_weeks") or 0),
+                    "weeks_used": int(row.get("weeks_used") or 0),
+                }
+                for row in weakest[:4]
+                if isinstance(row, dict)
+            ],
+        }
+    upstream_selection_rootcause = {
+        "status": "ready" if profitability_tail_summary_by_horizon else "missing",
+        "summary_line": (
+            "已上浮 promotion tail 拖后腿 trader："
+            + "；".join(
+                [
+                    f"{horizon}d={','.join([str(row.get('trader_type') or '') for row in payload.get('weakest_traders', []) if str(row.get('trader_type') or '')]) or '-'}"
+                    for horizon, payload in profitability_tail_summary_by_horizon.items()
+                ]
+            )
+            if profitability_tail_summary_by_horizon
+            else "缺少 promotion tail rootcause"
+        ),
+        "by_horizon": dict(profitability_tail_summary_by_horizon),
+    }
+    tail_rows_by_trader: dict[str, list[dict[str, Any]]] = {}
+    for horizon, payload in profitability_tail_summary_by_horizon.items():
+        weakest_rows = payload.get("weakest_traders") if isinstance(payload.get("weakest_traders"), list) else []
+        for row in weakest_rows:
+            if not isinstance(row, dict):
+                continue
+            trader_type = str(row.get("trader_type") or "").strip()
+            if not trader_type:
+                continue
+            copied = dict(row)
+            copied["horizon"] = str(horizon)
+            tail_rows_by_trader.setdefault(trader_type, []).append(copied)
+
+    priority_rows: list[dict[str, Any]] = []
+    tier_rank = {"high": 0, "medium": 1, "observe": 2}
+    all_traders = sorted(
+        {
+            *[str(key) for key in by_trader.keys()],
+            *[str(key) for key in money_first_by_trader.keys()],
+            *_FORMAL_TRADER_TYPES,
+        }
+    )
+    for trader_type in all_traders:
+        weakest_rows = list(tail_rows_by_trader.get(trader_type) or [])
+        blocking_horizons = sorted(
+            {
+                str(row.get("horizon") or "")
+                for row in weakest_rows
+                if str(row.get("horizon") or "").strip()
+            },
+            key=lambda item: (int(item) if str(item).isdigit() else 9999, str(item)),
+        )
+        blocking_horizon_labels = [f"{h}d" if str(h).isdigit() else str(h) for h in blocking_horizons]
+        tail_negative_signal_count = int(len(blocking_horizons))
+        tail_negative_weeks = int(sum(int(row.get("negative_weeks") or 0) for row in weakest_rows))
+        avg_tail_cand_minus_eq = _mean(
+            [
+                float(row.get("mean_cand_minus_eq_ret"))
+                for row in weakest_rows
+                if isinstance(row.get("mean_cand_minus_eq_ret"), (int, float))
+            ]
+        )
+        money_row = money_first_by_trader.get(trader_type) if isinstance(money_first_by_trader.get(trader_type), dict) else {}
+        weighted_top10_avg_return = _safe_float_or_none((money_row or {}).get("weighted_top10_avg_return"))
+        weighted_rank_ic_mean = _safe_float_or_none((money_row or {}).get("weighted_rank_ic_mean"))
+        if tail_negative_signal_count >= 2:
+            priority_tier = "high"
+        elif tail_negative_signal_count == 1:
+            priority_tier = "medium"
+        else:
+            priority_tier = "observe"
+        reason_parts: list[str] = []
+        if tail_negative_signal_count >= 2:
+            reason_parts.append(f"同时出现在 {','.join(blocking_horizon_labels)} promotion tail")
+        elif tail_negative_signal_count == 1:
+            reason_parts.append(f"出现在 {blocking_horizon_labels[0]} promotion tail")
+        else:
+            reason_parts.append("当前不在 promotion tail weakest traders")
+        if weighted_top10_avg_return is None:
+            reason_parts.append("selector_money_first_v2 缺少加权真钱层")
+        elif weighted_top10_avg_return < 0.0:
+            reason_parts.append(f"selector_money_first_v2 加权真钱层为负({weighted_top10_avg_return:+.4f})")
+        else:
+            reason_parts.append(f"selector_money_first_v2 加权真钱层为正({weighted_top10_avg_return:+.4f})")
+        regime_hint = regime_best_by_trader.get(trader_type) if isinstance(regime_best_by_trader.get(trader_type), dict) else {}
+        priority_rows.append(
+            {
+                "trader_type": trader_type,
+                "priority_tier": priority_tier,
+                "blocking_horizons": blocking_horizon_labels,
+                "tail_negative_signal_count": tail_negative_signal_count,
+                "tail_negative_weeks": tail_negative_weeks,
+                "avg_tail_cand_minus_eq_ret": avg_tail_cand_minus_eq,
+                "weighted_top10_avg_return": weighted_top10_avg_return,
+                "weighted_rank_ic_mean": weighted_rank_ic_mean,
+                "money_first_status": str((money_row or {}).get("status") or "missing"),
+                "reason": "；".join(reason_parts),
+                "next_focus": (
+                    "优先做该 trader 的 feature_scope / 弱因子修订配对实验"
+                    if priority_tier == "high"
+                    else "单线修复并继续观察是否扩散到更多 horizon"
+                    if priority_tier == "medium"
+                    else "暂不抢占主修复顺位，保留观察与证据冻结"
+                ),
+                "best_regime_hint": (
+                    {
+                        "slice_kind": str(regime_hint.get("best_slice_kind") or ""),
+                        "slice_value": str(regime_hint.get("best_slice_value") or ""),
+                        "best_ic_ir": _safe_float_or_none(regime_hint.get("best_ic_ir")),
+                    }
+                    if regime_hint
+                    else {}
+                ),
+            }
+        )
+    priority_rows.sort(
+        key=lambda row: (
+            tier_rank.get(str(row.get("priority_tier") or "observe"), 9),
+            -int(row.get("tail_negative_signal_count") or 0),
+            float(row.get("weighted_top10_avg_return") or 999.0),
+            str(row.get("trader_type") or ""),
+        )
+    )
+    tier_groups: dict[str, list[str]] = {"high": [], "medium": [], "observe": []}
+    for row in priority_rows:
+        tier_groups.setdefault(str(row.get("priority_tier") or "observe"), []).append(str(row.get("trader_type") or ""))
+    summary_parts: list[str] = []
+    if tier_groups["high"]:
+        summary_parts.append(f"先修={'/'.join([item for item in tier_groups['high'] if item])}")
+    if tier_groups["medium"]:
+        summary_parts.append(f"次修={'/'.join([item for item in tier_groups['medium'] if item])}")
+    if tier_groups["observe"]:
+        summary_parts.append(f"观察={'/'.join([item for item in tier_groups['observe'] if item])}")
+    upstream_selection_repair_priority = {
+        "status": "ready" if priority_rows else "missing",
+        "summary_line": "；".join(summary_parts) if summary_parts else "缺少 upstream selection repair priority",
+        "priority_rows": priority_rows,
+        "priority_rule": "同现 20d/60d weakest_traders=high；单 horizon=medium；其余=observe；同 tier 内按加权真钱层更差者优先。",
+    }
     return {
         "stock_selection_quality_generated_at": str((quality or {}).get("generated_at") or ""),
         "stock_selection_window_end": str((quality or {}).get("window_end") or ""),
         "profitability_gate_status": str(gate.get("status") or ""),
         "profitability_gate_reason": str(gate.get("reason") or ""),
         "profitability_gate_core_horizons": sorted([str(k) for k in list(gate.get("by_horizon") or {})]) if isinstance(gate.get("by_horizon"), dict) else [],
+        "profitability_tail_summary_by_horizon": dict(profitability_tail_summary_by_horizon),
+        "upstream_selection_rootcause": upstream_selection_rootcause,
+        "upstream_selection_repair_priority": upstream_selection_repair_priority,
         "rank_ic_by_trader": rank_ic_by_trader,
         "selector_money_first_v2": selector_money_first,
         "current_selector_version": str(current_prod.get("version_id") or ""),
@@ -457,6 +624,33 @@ def _build_quality_section(
         "regime_slice_as_of_date": str((regime_slice or {}).get("as_of_date") or ""),
         "regime_slice_row_count": int(regime_summary.get("slice_row_count") or 0),
         "regime_slice_best_by_trader": regime_best_by_trader,
+    }
+
+
+def _build_posterior_step_c_review(posterior_diag: dict[str, Any]) -> dict[str, Any]:
+    windows_used = int(posterior_diag.get("windows_used") or 0)
+    traders_ready_count = int(posterior_diag.get("traders_ready_count") or 0)
+    min_windows_required = 12
+    min_traders_required = 4
+    blocking_reasons: list[str] = []
+    if windows_used < min_windows_required:
+        blocking_reasons.append("project_windows_below_minimum")
+    if traders_ready_count < min_traders_required:
+        blocking_reasons.append("trader_ready_count_below_minimum")
+    ready = not blocking_reasons
+    return {
+        "ready": bool(ready),
+        "reason": "" if ready else ",".join(blocking_reasons),
+        "summary_line": (
+            f"Step C posterior 评审已满足项目级最小样本：windows_used={windows_used}，traders_ready_count={traders_ready_count}。"
+            if ready
+            else f"Step C posterior 评审仍未满足项目级最小样本：windows_used={windows_used}/{min_windows_required}，traders_ready_count={traders_ready_count}/{min_traders_required}。"
+        ),
+        "min_windows_required": int(min_windows_required),
+        "min_traders_required": int(min_traders_required),
+        "windows_used": int(windows_used),
+        "traders_ready_count": int(traders_ready_count),
+        "blocking_reasons": blocking_reasons,
     }
 
 
@@ -790,9 +984,10 @@ def _build_rl_closure_readiness(
     blockers = list(behavior_watch.get("blockers") or []) if isinstance(behavior_watch, dict) else []
     gate_status = str(quality_section.get("profitability_gate_status") or "")
     homogeneity_status = str(homogeneity_section.get("research_gate_status") or "")
+    posterior_step_c_review = _build_posterior_step_c_review(posterior_diag)
     ready = (
         gate_status == "pass"
-        and bool(posterior_diag.get("ready_for_governed_enforce"))
+        and bool(posterior_step_c_review.get("ready"))
         and homogeneity_status == "pass"
         and not blockers
     )
@@ -800,6 +995,7 @@ def _build_rl_closure_readiness(
         "schema_version": "rl_closure_readiness_v0",
         "status": "ready_for_shadow_replay" if ready else "not_ready",
         "formal_mainline_change_allowed": False,
+        "step_c_review_ready": bool(ready),
         "reason": "prerequisites_ready_for_shadow_only" if ready else "upstream_or_posterior_or_behavior_evidence_not_ready",
         "must_hold_before_reward_project": [
             "上游股票池不再持续弱于等权基线",
@@ -809,8 +1005,30 @@ def _build_rl_closure_readiness(
         ],
         "current_evidence": {
             "profitability_gate_status": gate_status,
+            "profitability_gate_reason": str(quality_section.get("profitability_gate_reason") or ""),
+            "profitability_gate_core_horizons": [
+                str(item or "")
+                for item in (quality_section.get("profitability_gate_core_horizons") or [])
+                if str(item or "")
+            ],
+            "upstream_selection_rootcause": dict(
+                quality_section.get("upstream_selection_rootcause") or {}
+            )
+            if isinstance(quality_section.get("upstream_selection_rootcause"), dict)
+            else {},
+            "profitability_tail_summary_by_horizon": dict(
+                quality_section.get("profitability_tail_summary_by_horizon") or {}
+            )
+            if isinstance(quality_section.get("profitability_tail_summary_by_horizon"), dict)
+            else {},
             "homogeneity_research_gate_status": homogeneity_status,
             "posterior_ready_for_governed_enforce": bool(posterior_diag.get("ready_for_governed_enforce")),
+            "posterior_step_c_review_ready": bool(posterior_step_c_review.get("ready")),
+            "posterior_step_c_review_reason": str(posterior_step_c_review.get("reason") or ""),
+            "posterior_step_c_review_summary_line": str(posterior_step_c_review.get("summary_line") or ""),
+            "posterior_reason": str(posterior_diag.get("reason") or ""),
+            "posterior_windows_used": int(posterior_diag.get("windows_used") or 0),
+            "posterior_traders_ready_count": int(posterior_diag.get("traders_ready_count") or 0),
             "behavior_blockers": blockers,
         },
         "rl_feedback_policy": "readonly_shadow_only",

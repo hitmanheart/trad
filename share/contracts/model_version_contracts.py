@@ -36,6 +36,19 @@ STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION = "style_fit_shadow_label_trader_align
 HELD_ACTION_SHADOW_SUPERVISED_DESIGN_VERSION = "held_action_shadow_supervised_v1"
 HELD_ACTION_SHADOW_SUPERVISED_FEATURE_SET_VERSION = "held_action_shadow_features_v1"
 HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION = "held_action_shadow_label_hold_quality_v1"
+HELD_ACTION_RL_FEEDBACK_POLICY_ID = "forbid_direct_feedback_except_auxiliary_context_experiment"
+HELD_ACTION_RL_ALLOWED_RESEARCH_MODE = "auxiliary_context_experiment"
+HELD_ACTION_RL_FORBIDDEN_SURFACES = ("reward", "observation", "training_label", "serving")
+HELD_ACTION_RL_DIRECT_SOURCE_KEYS = (
+    "held_action_score",
+    "held_action_score_report",
+    "held_action_formal_candidate_evidence",
+    "held_action_same_direction_assist",
+    "held_action_h3_independent_override_readiness",
+    "held_quality_for_team_gate_shadow",
+    "final_held_decision",
+    "team_gate_formal_weight_from_held",
+)
 STOCK_SELECTION_QUALITY_SCHEMA_VERSION = "stock_selection_quality_v1"
 
 RL_OBSERVATION_SCHEMA_VERSION_LEGACY = "d1_observation_v3"
@@ -176,7 +189,79 @@ def get_held_action_shadow_supervised_version_contract() -> dict[str, Any]:
             "第一批最小实现优先覆盖 trend/explorer；stable/opportunistic 样本不足时允许继续停留在 rule_shadow_baseline。",
             "训练失败时必须保留上一版成功 artifact，并显式写 stale_previous_version_kept。",
             "监督式 held 允许进入读板、review case pack、AI 归因，但不得进入 RL 训练 label、Team Gate 正式权重或最终下单。",
+            "H3 Step 4 起，held 到 RL 的反馈边界固定由 get_held_action_rl_feedback_policy_contract() 管理。",
         ],
+    }
+
+
+def get_held_action_rl_feedback_policy_contract() -> dict[str, Any]:
+    return {
+        "policy_id": HELD_ACTION_RL_FEEDBACK_POLICY_ID,
+        "status": "formal_guardrail",
+        "default_rl_feedback_allowed": False,
+        "formal_rl_feedback_allowed": False,
+        "allowed_research_mode": HELD_ACTION_RL_ALLOWED_RESEARCH_MODE,
+        "forbidden_surfaces": list(HELD_ACTION_RL_FORBIDDEN_SURFACES),
+        "direct_source_keys": list(HELD_ACTION_RL_DIRECT_SOURCE_KEYS),
+        "metric_semantics": {
+            "same_direction_rate": (
+                "compatibility_with_current_formal_plan_direction_only_not_correctness_or_profitability"
+            ),
+            "conflict_rate": "conflict_with_current_formal_plan_direction_only_not_correctness_or_profitability",
+            "baseline_warning": (
+                "if_current_formal_plan_direction_is_wrong_same_direction_only_means_consistent_with_wrong_baseline"
+            ),
+        },
+        "notes": [
+            "held_action_score / H3 readiness / Team Gate held shadow 默认不得进入 RL reward、observation、训练 label 或 serving。",
+            "仅允许显式 auxiliary_context_experiment 做只读研究上下文，不得改变默认训练、默认推理或正式交易行为。",
+            "same_direction_rate / conflict_rate 只表示与当前正式计划原始方向的相容性或冲突度，不代表正确性、收益能力或原始方向合理。",
+        ],
+    }
+
+
+def validate_held_action_rl_feedback_request(
+    *,
+    source_key: str | None,
+    target_surface: str | None,
+    research_mode: str | None = None,
+) -> dict[str, Any]:
+    source = str(source_key or "").strip()
+    surface = str(target_surface or "").strip()
+    mode = str(research_mode or "").strip()
+    source_lower = source.lower()
+    surface_lower = surface.lower()
+    source_is_held_feedback = any(marker in source_lower for marker in HELD_ACTION_RL_DIRECT_SOURCE_KEYS)
+    surface_is_forbidden = surface_lower in HELD_ACTION_RL_FORBIDDEN_SURFACES
+    auxiliary_allowed = bool(
+        source_is_held_feedback
+        and surface_is_forbidden
+        and mode == HELD_ACTION_RL_ALLOWED_RESEARCH_MODE
+    )
+    blocked = bool(source_is_held_feedback and surface_is_forbidden and not auxiliary_allowed)
+    if blocked:
+        status = "blocked_direct_held_feedback_to_rl"
+    elif auxiliary_allowed:
+        status = "allowed_auxiliary_context_experiment_only"
+    elif source_is_held_feedback:
+        status = "allowed_non_rl_forbidden_surface"
+    else:
+        status = "allowed_not_held_action_feedback"
+    hard_blockers: list[str] = []
+    if blocked:
+        hard_blockers.append("held_action_feedback_to_rl_mainline_forbidden")
+    return {
+        "allowed": not blocked,
+        "status": status,
+        "policy_id": HELD_ACTION_RL_FEEDBACK_POLICY_ID,
+        "source_key": source,
+        "target_surface": surface,
+        "research_mode": mode,
+        "default_rl_feedback_allowed": False,
+        "formal_rl_feedback_allowed": False,
+        "hard_blockers": hard_blockers,
+        "allowed_research_mode": HELD_ACTION_RL_ALLOWED_RESEARCH_MODE,
+        "forbidden_surfaces": list(HELD_ACTION_RL_FORBIDDEN_SURFACES),
     }
 
 
@@ -371,6 +456,10 @@ __all__ = [
     "HELD_ACTION_SHADOW_SUPERVISED_DESIGN_VERSION",
     "HELD_ACTION_SHADOW_SUPERVISED_FEATURE_SET_VERSION",
     "HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION",
+    "HELD_ACTION_RL_FEEDBACK_POLICY_ID",
+    "HELD_ACTION_RL_ALLOWED_RESEARCH_MODE",
+    "HELD_ACTION_RL_FORBIDDEN_SURFACES",
+    "HELD_ACTION_RL_DIRECT_SOURCE_KEYS",
     "STOCK_SELECTION_QUALITY_SCHEMA_VERSION",
     "RL_OBSERVATION_SCHEMA_VERSION_LEGACY",
     "RL_OBSERVATION_SCHEMA_VERSION_BASE",
@@ -388,6 +477,8 @@ __all__ = [
     "get_stock_selection_supervised_version_contract",
     "get_style_fit_shadow_supervised_version_contract",
     "get_held_action_shadow_supervised_version_contract",
+    "get_held_action_rl_feedback_policy_contract",
+    "validate_held_action_rl_feedback_request",
     "get_rl_observation_version_contract",
     "get_market_env_version_contract",
     "get_sector_env_version_contract",

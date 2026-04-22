@@ -1655,10 +1655,15 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "group_misses": [],
         "group_writes": [],
     }
+    raw_label_change_hints_by_trader = {
+        str(trader_type): dict((label_spec_overrides_by_trader or {}).get(trader_type) or {})
+        for trader_type in list(trader_types or [])
+        if str(trader_type or "").strip()
+    }
     paired_control_target_traders = _detect_paired_control_target_traders(
         trader_types=list(trader_types),
         feature_scope_tracking=feature_scope_tracking,
-        normalized_label_spec_overrides_by_trader=normalized_label_spec_overrides_by_trader,
+        normalized_label_spec_overrides_by_trader=raw_label_change_hints_by_trader,
         paired_control_role=paired_control_role,
     )
     paired_control_frozen_traders = [

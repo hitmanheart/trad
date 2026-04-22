@@ -147,6 +147,79 @@ def test_generate_cloud_review_payload_reads_required_artifacts_and_writes_test_
         },
     )
     _write_json(
+        input_root / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_last.json",
+        {
+            "generated_at": "2026-03-28T03:05:00+00:00",
+            "status": "ok",
+            "field": "same_direction_assist_apply_candidate",
+            "system_review_status": "pending",
+            "formal_apply_candidate_allowed": False,
+            "blocking_reason": "same_direction_assist_apply_candidate_compare_not_run",
+            "headline": "same_direction_assist apply_candidate compare 当前负责收口自动接线事实；满足门槛后自动进入正式同方向辅助，不需要人工拍板。",
+            "rollback_plan": "keep_formal_candidate_readonly_disable_apply_candidate",
+            "hard_blockers": [],
+            "compare_failures": [],
+            "pending_reasons": ["same_direction_assist_apply_candidate_compare_not_run"],
+            "soft_warnings": [],
+            "candidate_compare": {
+                "status": "",
+                "compare_scope": "",
+                "structural_contract_ok": False,
+                "mainline_semantics_ok": False,
+                "attribution_explained": False,
+            },
+            "evidence_refs": {},
+            "artifacts": {
+                "last_path": "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json",
+                "history_dir": "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_history",
+            },
+        },
+    )
+    _write_json(
+        input_root / "tmp" / "rl_step_c_selection_scores_raw_system_review_last.json",
+        {
+            "status": "ok",
+            "field": "selection_scores_raw",
+            "system_review_status": "blocked",
+            "capability_migration_ready": True,
+            "formal_behavior_apply_allowed": False,
+            "zero_behavior_gate_status": "passed",
+            "zero_behavior_apply_allowed": True,
+            "zero_behavior_blockers": [],
+            "zero_behavior_scope": "formal_signals_orders_positions_unchanged",
+            "ready_for_deletion_discussion": True,
+            "ready_for_formal_deletion": False,
+            "blocking_reason": "rl_closure_readiness_not_ready",
+            "headline": "Step C 系统级复核：selection_scores_raw 当前为 blocked，ready_for_deletion_discussion=yes，ready_for_formal_deletion=no",
+            "hard_blockers": ["rl_closure_readiness_not_ready"],
+            "soft_warnings": [],
+            "local_shadow": {
+                "status": "ready",
+                "field_under_test": "selection_scores_raw",
+                "traders_total": 4,
+                "traders_with_summary": 4,
+                "local_shadow_passed_count": 4,
+                "unexpected_difference_symbol_count_total": 0,
+                "summary_line": "已核对 4/4 个 RL 席位的 Step C 局部 shadow｜通过=4｜字段=selection_scores_raw",
+            },
+            "system_review_gate": {
+                "rl_closure_readiness_status": "not_ready",
+                "formal_mainline_change_allowed": False,
+                "rl_closure_reason": "upstream_or_posterior_or_behavior_evidence_not_ready",
+                "rl_feedback_policy": "readonly_shadow_only",
+                "offline_eval_status": "ready",
+                "promotion_evidence_status": "ready",
+                "profit_path_status": "ready",
+                "promotion_decision": "continue_observe",
+                "dominant_loss_layers": [],
+            },
+            "artifacts": {
+                "last_path": "runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_last.json",
+                "history_dir": "runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_history",
+            },
+        },
+    )
+    _write_json(
         input_root / "stock_selection_quality_weekly_rollup_last.json",
         {"as_of_date": "2026-03-28", "status": "ok"},
     )
@@ -495,8 +568,13 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
                 ],
                 "current_evidence": {
                     "profitability_gate_status": "pass",
+                    "profitability_gate_reason": "candidate_beats_equal_weight",
+                    "profitability_gate_core_horizons": ["20", "60"],
                     "homogeneity_research_gate_status": "fail",
                     "posterior_ready_for_governed_enforce": False,
+                    "posterior_reason": "too_few_windows_per_trader",
+                    "posterior_windows_used": 4,
+                    "posterior_traders_ready_count": 0,
                     "behavior_blockers": ["team_gate_loss_unexplained"],
                 },
             },
@@ -517,6 +595,185 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
                 "loss_layer_summary": {
                     "dominant_loss_layers": ["upstream_selection_loss", "team_gate_loss"]
                 }
+            },
+        },
+    )
+    _write_json(
+        input_root / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_last.json",
+        {
+            "generated_at": "2026-03-28T03:05:00+00:00",
+            "status": "ok",
+            "field": "same_direction_assist_apply_candidate",
+            "system_review_status": "pending",
+            "formal_apply_candidate_allowed": False,
+            "blocking_reason": "same_direction_assist_apply_candidate_compare_not_run",
+            "headline": "same_direction_assist apply_candidate compare 当前负责收口自动接线事实；满足门槛后自动进入正式同方向辅助，不需要人工拍板。",
+            "rollback_plan": "keep_formal_candidate_readonly_disable_apply_candidate",
+            "hard_blockers": [],
+            "compare_failures": [],
+            "pending_reasons": ["same_direction_assist_apply_candidate_compare_not_run"],
+            "soft_warnings": [],
+            "candidate_compare": {
+                "status": "",
+                "compare_scope": "",
+                "structural_contract_ok": False,
+                "mainline_semantics_ok": False,
+                "attribution_explained": False,
+            },
+            "evidence_refs": {},
+            "artifacts": {
+                "last_path": "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json",
+                "history_dir": "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_history",
+            },
+        },
+    )
+    _write_json(
+        input_root / "tmp" / "rl_step_c_selection_scores_raw_system_review_last.json",
+        {
+            "status": "ok",
+            "field": "selection_scores_raw",
+            "system_review_status": "blocked",
+            "capability_migration_ready": True,
+            "formal_behavior_apply_allowed": False,
+            "zero_behavior_gate_status": "passed",
+            "zero_behavior_apply_allowed": True,
+            "zero_behavior_blockers": [],
+            "zero_behavior_scope": "formal_signals_orders_positions_unchanged",
+            "ready_for_deletion_discussion": True,
+            "ready_for_formal_deletion": False,
+            "blocking_reason": "rl_closure_readiness_not_ready",
+            "headline": "Step C 系统级复核：selection_scores_raw 当前为 blocked，ready_for_deletion_discussion=yes，ready_for_formal_deletion=no",
+            "hard_blockers": ["rl_closure_readiness_not_ready"],
+            "soft_warnings": [],
+            "local_shadow": {
+                "status": "ready",
+                "field_under_test": "selection_scores_raw",
+                "traders_total": 4,
+                "traders_with_summary": 4,
+                "local_shadow_passed_count": 4,
+                "unexpected_difference_symbol_count_total": 0,
+                "summary_line": "已核对 4/4 个 RL 席位的 Step C 局部 shadow｜通过=4｜字段=selection_scores_raw",
+            },
+                "system_review_gate": {
+                    "rl_closure_readiness_status": "not_ready",
+                    "formal_mainline_change_allowed": False,
+                    "rl_closure_reason": "upstream_or_posterior_or_behavior_evidence_not_ready",
+                    "rl_feedback_policy": "readonly_shadow_only",
+                "offline_eval_status": "ready",
+                "promotion_evidence_status": "ready",
+                    "profit_path_status": "ready",
+                    "promotion_decision": "continue_observe",
+                    "dominant_loss_layers": ["upstream_selection_loss", "team_gate_loss"],
+                    "profitability_gate_reason": "candidate_beats_equal_weight",
+                    "profitability_gate_core_horizons": ["20", "60"],
+                    "posterior_reason": "too_few_windows_per_trader",
+                    "posterior_windows_used": 4,
+                    "posterior_traders_ready_count": 0,
+                    "rl_closure_current_evidence": {
+                        "profitability_gate_status": "pass",
+                        "profitability_gate_reason": "candidate_beats_equal_weight",
+                        "profitability_gate_core_horizons": ["20", "60"],
+                        "homogeneity_research_gate_status": "fail",
+                        "posterior_ready_for_governed_enforce": False,
+                        "posterior_reason": "too_few_windows_per_trader",
+                        "posterior_windows_used": 4,
+                        "posterior_traders_ready_count": 0,
+                        "behavior_blockers": ["team_gate_loss_unexplained"],
+                    },
+                    "rl_closure_must_hold_before_reward_project": [
+                        "上游股票池不再持续弱于等权基线",
+                        "trader 风格差异与 selector 个性化输入已有稳定证据",
+                    ],
+                },
+                "artifacts": {
+                    "last_path": "runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_last.json",
+                    "history_dir": "runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_history",
+                },
+        },
+    )
+    _write_json(
+        input_root / "tmp" / "rl_step_c_effective_scores_system_review_last.json",
+        {
+            "status": "ok",
+            "field": "effective_scores",
+            "system_review_status": "blocked",
+            "ready_for_deletion_discussion": False,
+            "ready_for_formal_deletion": False,
+            "blocking_reason": "rl_closure_readiness_not_ready",
+            "headline": "Step C 系统级复核：effective_scores 当前为 blocked，ready_for_deletion_discussion=no，ready_for_formal_deletion=no",
+            "hard_blockers": ["rl_closure_readiness_not_ready"],
+            "soft_warnings": ["effective_scores_is_heavier_than_selection_scores_raw"],
+            "local_shadow": {
+                "status": "ready",
+                "field_under_test": "effective_scores",
+                "traders_total": 4,
+                "traders_with_summary": 4,
+                "local_shadow_passed_count": 4,
+                "unexpected_difference_symbol_count_total": 0,
+                "summary_line": "已核对 4/4 个 RL 席位的 Step C 局部 shadow｜通过=4｜字段=effective_scores",
+            },
+                "system_review_gate": {
+                    "rl_closure_readiness_status": "not_ready",
+                    "formal_mainline_change_allowed": False,
+                    "rl_closure_reason": "upstream_or_posterior_or_behavior_evidence_not_ready",
+                    "rl_feedback_policy": "readonly_shadow_only",
+                "offline_eval_status": "ready",
+                "promotion_evidence_status": "ready",
+                    "profit_path_status": "ready",
+                    "promotion_decision": "continue_observe",
+                    "dominant_loss_layers": ["upstream_selection_loss", "team_gate_loss"],
+                    "profitability_gate_reason": "candidate_beats_equal_weight",
+                    "profitability_gate_core_horizons": ["20", "60"],
+                    "posterior_reason": "too_few_windows_per_trader",
+                    "posterior_windows_used": 4,
+                    "posterior_traders_ready_count": 0,
+                },
+                "artifacts": {
+                    "last_path": "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json",
+                    "history_dir": "runtime_data/tmp/rl_step_c_effective_scores_system_review_history",
+                },
+        },
+    )
+    _write_json(
+        input_root / "tmp" / "rl_step_c_ranked_symbols_system_review_last.json",
+        {
+            "status": "ok",
+            "field": "ranked_symbols",
+            "system_review_status": "blocked",
+            "ready_for_deletion_discussion": False,
+            "ready_for_formal_deletion": False,
+            "blocking_reason": "rl_closure_readiness_not_ready",
+            "headline": "Step C 系统级复核：ranked_symbols 当前为 blocked，ready_for_deletion_discussion=no，ready_for_formal_deletion=no",
+            "hard_blockers": ["rl_closure_readiness_not_ready"],
+            "soft_warnings": ["ranked_symbols_is_heavier_than_selection_scores_raw"],
+            "local_shadow": {
+                "status": "ready",
+                "field_under_test": "ranked_symbols",
+                "traders_total": 4,
+                "traders_with_summary": 4,
+                "local_shadow_passed_count": 4,
+                "unexpected_difference_symbol_count_total": 0,
+                "summary_line": "已核对 4/4 个 RL 席位的 Step C 局部 shadow｜通过=4｜字段=ranked_symbols",
+            },
+                "system_review_gate": {
+                    "rl_closure_readiness_status": "not_ready",
+                    "formal_mainline_change_allowed": False,
+                    "rl_closure_reason": "upstream_or_posterior_or_behavior_evidence_not_ready",
+                    "rl_feedback_policy": "readonly_shadow_only",
+                "offline_eval_status": "ready",
+                "promotion_evidence_status": "ready",
+                    "profit_path_status": "ready",
+                    "promotion_decision": "continue_observe",
+                    "dominant_loss_layers": ["upstream_selection_loss", "team_gate_loss"],
+                    "profitability_gate_reason": "candidate_beats_equal_weight",
+                    "profitability_gate_core_horizons": ["20", "60"],
+                    "posterior_reason": "too_few_windows_per_trader",
+                    "posterior_windows_used": 4,
+                    "posterior_traders_ready_count": 0,
+                },
+            "artifacts": {
+                "last_path": "runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json",
+                "history_dir": "runtime_data/tmp/rl_step_c_ranked_symbols_system_review_history",
             },
         },
     )
@@ -585,14 +842,95 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert payload["formal_input_sources"]["held_action_formal_candidate_evidence"].endswith(
         "runtime_data/tmp/held_action_formal_candidate_evidence_last.json"
     )
+    assert payload["formal_input_sources"]["held_action_same_direction_assist_apply_candidate_compare"].endswith(
+        "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json"
+    )
+    assert payload["formal_input_sources"]["rl_step_c_selection_scores_raw_system_review"].endswith(
+        "runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_last.json"
+    )
+    assert payload["formal_input_sources"]["rl_step_c_effective_scores_system_review"].endswith(
+        "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
+    )
+    assert payload["formal_input_sources"]["rl_step_c_ranked_symbols_system_review"].endswith(
+        "runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json"
+    )
     held_candidate = payload["formal_evidence_summary"]["held_action_formal_candidate_evidence"]
     assert held_candidate["formal_use_allowed"] is False
+    assert held_candidate["same_direction_assist_stage"] == ""
     assert held_candidate["totals"]["held_action_count"] == 5
     assert held_candidate["by_trader"]["stable"]["formal_candidate_allowed_count"] == 1
+    assert held_candidate["same_direction_assist_stage_by_trader"] == {}
+    assert held_candidate["h2_candidate_by_trader"] == {}
     assert held_candidate["examples"][0]["same_direction_with_formal_plan"] is True
+    held_gate = payload["formal_evidence_summary"]["held_action_same_direction_assist_gate"]
+    assert held_gate["formal_apply_candidate_allowed"] is False
+    assert held_gate["status"] == "blocked_by_structure"
+    assert "same_direction_assist_compare_not_run" in held_gate["system_blockers"]
+    held_compare = payload["formal_evidence_summary"]["held_action_same_direction_assist_apply_candidate_compare"]
+    assert held_compare["system_review_status"] == "pending"
+    assert held_compare["blocking_reason"] == "same_direction_assist_apply_candidate_compare_not_run"
+    held_apply_request = payload["formal_evidence_summary"]["held_action_same_direction_assist_apply_request"]
+    assert held_apply_request["request_status"] == "blocked"
+    assert held_apply_request["formal_apply_candidate_allowed"] is False
+    assert held_apply_request["manual_decision_required"] is False
+    assert held_apply_request["gate_status"] == "blocked_by_structure"
+    assert held_apply_request["next_action"] == "keep_formal_candidate_readonly_disable_apply_candidate"
     assert payload["formal_evidence_summary"]["position_sizing_posterior"]["reason"] == "too_few_windows_per_trader"
+    assert payload["formal_evidence_summary"]["position_sizing_posterior"]["min_windows_per_trader"] == 0
+    assert payload["formal_evidence_summary"]["position_sizing_posterior"]["insufficient_windows_sample"] == []
     assert payload["formal_evidence_summary"]["rl_closure_readiness"]["status"] == "not_ready"
     assert payload["formal_evidence_summary"]["rl_closure_readiness"]["formal_mainline_change_allowed"] is False
+    assert (
+        payload["formal_evidence_summary"]["rl_closure_readiness"]["current_evidence"][
+            "profitability_gate_reason"
+        ]
+        == "candidate_beats_equal_weight"
+    )
+    assert payload["formal_evidence_summary"]["rl_closure_readiness"]["current_evidence"][
+        "profitability_gate_core_horizons"
+    ] == ["20", "60"]
+    assert payload["formal_evidence_summary"]["rl_closure_readiness"]["current_evidence"]["posterior_reason"] == "too_few_windows_per_trader"
+    step_c_review = payload["formal_evidence_summary"]["rl_step_c_selection_scores_raw_system_review"]
+    assert step_c_review["apply_path"] == "readonly_or_zero_behavior"
+    assert step_c_review["apply_path_status"] == "ready_for_zero_behavior_cleanup"
+    assert step_c_review["path_blockers"] == []
+    assert step_c_review["system_review_status"] == "blocked"
+    assert step_c_review["local_shadow"]["local_shadow_passed_count"] == 4
+    for retired_key in (
+        "capability_migration_ready",
+        "zero_behavior_apply_allowed",
+        "formal_behavior_apply_allowed",
+        "money_gate_status",
+    ):
+        assert retired_key not in step_c_review
+    step_c_next = payload["formal_evidence_summary"]["rl_step_c_next_apply_candidate"]
+    assert step_c_next["field"] == "selection_scores_raw"
+    assert step_c_next["apply_path"] == "readonly_or_zero_behavior"
+    assert step_c_next["apply_path_status"] == "ready_for_zero_behavior_cleanup"
+    assert step_c_next["request_status"] == "zero_behavior_ready_for_apply"
+    assert step_c_next["path_blockers"] == []
+    for retired_key in (
+        "capability_migration_ready",
+        "zero_behavior_apply_allowed",
+        "formal_behavior_apply_allowed",
+        "money_gate_status",
+    ):
+        assert retired_key not in step_c_next
+    assert step_c_next["why_this_next"] == "lightest_candidate_first"
+    assert step_c_next["next_action"] == "apply_zero_behavior_serving_cleanup"
+    assert step_c_next["same_window_evidence_preparation"]["status"] == "not_needed_for_zero_behavior_apply"
+    assert step_c_next["same_window_evidence_preparation"]["system_gate_snapshot"]["profitability_gate_reason"] == "candidate_beats_equal_weight"
+    assert step_c_next["same_window_evidence_preparation"]["system_gate_snapshot"]["posterior_reason"] == "too_few_windows_per_trader"
+    assert step_c_next["same_window_evidence_preparation"]["system_gate_snapshot"]["posterior_windows_used"] == 4
+    assert "fix_jiaqiang_stage1_rootcause_last" in step_c_next["same_window_evidence_preparation"]["required_sources"]
+    effective_review = payload["formal_evidence_summary"]["rl_step_c_effective_scores_system_review"]
+    assert effective_review["field"] == "effective_scores"
+    assert effective_review["soft_warnings"] == ["effective_scores_is_heavier_than_selection_scores_raw"]
+    assert payload["formal_evidence_summary"]["rl_step_c_system_reviews"]["effective_scores"]["system_review_status"] == "blocked"
+    ranked_review = payload["formal_evidence_summary"]["rl_step_c_ranked_symbols_system_review"]
+    assert ranked_review["field"] == "ranked_symbols"
+    assert ranked_review["soft_warnings"] == ["ranked_symbols_is_heavier_than_selection_scores_raw"]
+    assert payload["formal_evidence_summary"]["rl_step_c_system_reviews"]["ranked_symbols"]["system_review_status"] == "blocked"
     assert payload["formal_evidence_summary"]["profit_path"]["dominant_loss_layers"] == [
         "upstream_selection_loss",
         "team_gate_loss",
@@ -608,7 +946,14 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         "style_fit_shadow_report",
         "held_action_score_report",
         "held_action_formal_candidate_evidence",
+        "held_action_same_direction_assist_apply_candidate_compare",
+        "held_action_h3_independent_override_readiness",
         "profit_path.aggregate.upstream_selection_loss",
+    ]
+    assert payload["review_request"]["responsibility_split_hint"]["team_gate"] == [
+        "team_gate_context",
+        "held_quality_for_team_gate_shadow",
+        "profit_path.aggregate.team_gate_loss",
     ]
     assert payload["artifacts"]["style_fit_shadow_report"]["summary"]["fit_trader_count"] == 2
     assert payload["artifacts"]["held_action_score_report"]["summary"]["held_action_count"] == 2

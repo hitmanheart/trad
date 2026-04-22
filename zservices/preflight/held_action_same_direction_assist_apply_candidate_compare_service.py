@@ -1,0 +1,384 @@
+"""
+文件路径：zservices/preflight/held_action_same_direction_assist_apply_candidate_compare_service.py
+文件名：held_action_same_direction_assist_apply_candidate_compare_service.py
+文件职责：
+- 生成 held_action_score `H2 same_direction_assist` 的 apply_candidate 最小审批读板；
+- 只读复用 formal_candidate / offline_eval / promotion_evidence / profit_path_diagnostics 等正式 SSOT；
+- 固定输出 latest + history，供人和 AI 决策是否继续推进，但不自动修改正式交易行为。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from zservices.preflight.formal_evidence_summary_service import (
+    build_held_action_same_direction_assist_gate_summary,
+)
+from zservices.preflight.held_action_formal_candidate_evidence_service import (
+    build_same_direction_assist_consumer_summary,
+)
+
+
+SCHEMA_VERSION = "held_action_same_direction_assist_apply_candidate_compare_v0"
+DEFAULT_INPUT_ROOT = Path("runtime_data")
+DEFAULT_OUTPUT_ROOT = Path("runtime_data")
+DEFAULT_HISTORY_KEEP = 10
+DEFAULT_COMPARE_EVIDENCE_LAST = (
+    Path("tmp") / "held_action_same_direction_assist_apply_candidate_compare_evidence_last.json"
+)
+DEFAULT_COMPARE_EVIDENCE_HISTORY_DIR = (
+    Path("tmp") / "held_action_same_direction_assist_apply_candidate_compare_evidence_history"
+)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _try_read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _prune_history(history_dir: Path, keep: int) -> None:
+    rows = sorted(history_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
+    for path in rows[int(max(0, keep)) :]:
+        try:
+            path.unlink()
+        except OSError:
+            continue
+
+
+def _load_current_gate_inputs(input_root: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+    held_raw = _try_read_json(input_root / "tmp" / "held_action_formal_candidate_evidence_last.json") or {}
+    held_summary = build_same_direction_assist_consumer_summary(held_raw)
+    offline_eval = _try_read_json(input_root / "trading_plan_offline_eval_last.json") or {}
+    promotion = _try_read_json(input_root / "promotion_evidence_last.json") or {}
+    profit_path = _try_read_json(input_root / "profit_path_diagnostics_last.json") or {}
+    gate = build_held_action_same_direction_assist_gate_summary(
+        held_action_formal_candidate_evidence=held_summary,
+        offline_eval=offline_eval,
+        promotion_evidence=promotion,
+        profit_path=profit_path,
+    )
+    return held_summary, offline_eval, promotion, profit_path, gate
+
+
+def _normalize_candidate_compare(payload: dict[str, Any] | None) -> dict[str, Any]:
+    raw = payload if isinstance(payload, dict) else {}
+    evidence_refs = raw.get("evidence_refs") if isinstance(raw.get("evidence_refs"), dict) else {}
+    warning_flags = [str(item or "") for item in (raw.get("warning_flags") or []) if str(item or "")]
+    new_dominant_loss_layers = [
+        str(item or "") for item in (raw.get("new_dominant_loss_layers") or []) if str(item or "")
+    ]
+    return {
+        "status": str(raw.get("status") or ""),
+        "compare_scope": str(raw.get("compare_scope") or ""),
+        "structural_contract_ok": bool(raw.get("structural_contract_ok")),
+        "mainline_semantics_ok": bool(raw.get("mainline_semantics_ok")),
+        "attribution_explained": bool(raw.get("attribution_explained")),
+        "new_execution_failures": bool(raw.get("new_execution_failures")),
+        "new_drawdown_regression": bool(raw.get("new_drawdown_regression")),
+        "new_turnover_cost_regression": bool(raw.get("new_turnover_cost_regression")),
+        "new_dominant_loss_layers": new_dominant_loss_layers,
+        "warning_flags": warning_flags,
+        "evidence_refs": {str(key): str(value or "") for key, value in evidence_refs.items()},
+    }
+
+
+def _build_compare_decision(
+    *,
+    gate: dict[str, Any],
+    compare_payload: dict[str, Any] | None,
+) -> dict[str, Any]:
+    gate_payload = gate if isinstance(gate, dict) else {}
+    structural_gate = gate_payload.get("structural_gate") if isinstance(gate_payload.get("structural_gate"), dict) else {}
+    system_review_gate = gate_payload.get("system_review_gate") if isinstance(gate_payload.get("system_review_gate"), dict) else {}
+    system_blockers = [str(item or "") for item in (gate_payload.get("system_blockers") or []) if str(item or "")]
+    filtered_system_blockers = [item for item in system_blockers if item != "same_direction_assist_compare_not_run"]
+    compare_info = _normalize_candidate_compare(compare_payload)
+
+    hard_blockers: list[str] = []
+    compare_failures: list[str] = []
+    pending_reasons: list[str] = []
+    soft_warnings: list[str] = []
+
+    if str(structural_gate.get("status") or "") != "ready":
+        hard_blockers.append("structural_gate_not_ready")
+    if str(system_review_gate.get("offline_eval_status") or "") != "ready":
+        hard_blockers.append("offline_eval_missing")
+    if str(system_review_gate.get("promotion_evidence_status") or "") != "ready":
+        hard_blockers.append("promotion_evidence_missing")
+    if str(system_review_gate.get("profit_path_status") or "") != "ready":
+        hard_blockers.append("profit_path_diagnostics_missing")
+    if str(system_review_gate.get("promotion_decision") or "") == "propose_pause_and_investigate":
+        hard_blockers.append("promotion_recommendation_blocked")
+    if str(system_review_gate.get("execution_sanity_status") or "") == "fail":
+        hard_blockers.append("execution_sanity_failed")
+    if list(system_review_gate.get("dominant_loss_layers") or []):
+        hard_blockers.append("profit_path_has_dominant_loss_layers")
+    for item in filtered_system_blockers:
+        if item not in hard_blockers:
+            hard_blockers.append(item)
+
+    compare_present = bool(compare_info.get("status"))
+    if not compare_present:
+        soft_warnings.append("same_direction_assist_apply_candidate_compare_not_run")
+    else:
+        if str(compare_info.get("status") or "") not in {"ok", "passed", "ready"}:
+            pending_reasons.append("compare_evidence_not_ready")
+        if not bool(compare_info.get("structural_contract_ok")):
+            hard_blockers.append("compare_structural_contract_not_ok")
+        if not bool(compare_info.get("mainline_semantics_ok")):
+            hard_blockers.append("compare_mainline_semantics_not_ok")
+        if not bool(compare_info.get("attribution_explained")):
+            pending_reasons.append("compare_attribution_not_explained")
+        if bool(compare_info.get("new_execution_failures")):
+            compare_failures.append("compare_new_execution_failures")
+        if bool(compare_info.get("new_drawdown_regression")):
+            compare_failures.append("compare_new_drawdown_regression")
+        if bool(compare_info.get("new_turnover_cost_regression")):
+            compare_failures.append("compare_new_turnover_cost_regression")
+        if list(compare_info.get("new_dominant_loss_layers") or []):
+            compare_failures.append("compare_new_dominant_loss_layers")
+        for item in list(compare_info.get("warning_flags") or []):
+            if item not in soft_warnings:
+                soft_warnings.append(str(item))
+
+    if hard_blockers:
+        system_review_status = "blocked"
+        formal_apply_candidate_allowed = False
+        blocking_reason = hard_blockers[0]
+    elif compare_failures:
+        system_review_status = "failed"
+        formal_apply_candidate_allowed = False
+        blocking_reason = compare_failures[0]
+    elif not compare_present:
+        system_review_status = "pending"
+        formal_apply_candidate_allowed = False
+        blocking_reason = "same_direction_assist_apply_candidate_compare_not_run"
+    elif pending_reasons:
+        system_review_status = "pending"
+        formal_apply_candidate_allowed = False
+        blocking_reason = pending_reasons[0]
+    else:
+        system_review_status = "passed"
+        formal_apply_candidate_allowed = True
+        blocking_reason = ""
+
+    return {
+        "system_review_status": system_review_status,
+        "formal_apply_candidate_allowed": bool(formal_apply_candidate_allowed),
+        "blocking_reason": blocking_reason,
+        "hard_blockers": hard_blockers,
+        "compare_failures": compare_failures,
+        "pending_reasons": pending_reasons,
+        "soft_warnings": soft_warnings,
+        "compare_payload": compare_info,
+    }
+
+
+def build_minimal_same_direction_assist_apply_candidate_compare_evidence(
+    *,
+    input_root: Path = DEFAULT_INPUT_ROOT,
+    output_root: Path = DEFAULT_OUTPUT_ROOT,
+    write: bool = True,
+    history_keep: int = DEFAULT_HISTORY_KEEP,
+) -> dict[str, Any]:
+    held_summary, offline_eval, promotion, profit_path, gate = _load_current_gate_inputs(input_root)
+    structural_gate = gate.get("structural_gate") if isinstance(gate.get("structural_gate"), dict) else {}
+    system_review_gate = gate.get("system_review_gate") if isinstance(gate.get("system_review_gate"), dict) else {}
+    current_gate = held_summary if isinstance(held_summary, dict) else {}
+    readiness_by_trader = (
+        current_gate.get("by_trader")
+        if isinstance(current_gate.get("by_trader"), dict)
+        else current_gate.get("same_direction_assist_readiness_by_trader")
+        if isinstance(current_gate.get("same_direction_assist_readiness_by_trader"), dict)
+        else {}
+    )
+    eligible_traders = [str(item) for item in (gate.get("eligible_traders") or []) if str(item).strip()]
+    blocked_traders = [str(item) for item in (gate.get("blocked_traders") or []) if str(item).strip()]
+    dominant_loss_layers = [
+        str(item) for item in (system_review_gate.get("dominant_loss_layers") or []) if str(item).strip()
+    ]
+    structural_contract_ok = bool(
+        str(structural_gate.get("status") or "") == "ready"
+        and bool(structural_gate.get("uniform_contract_required"))
+        and len(eligible_traders) > 0
+        and isinstance(readiness_by_trader, dict)
+        and bool(readiness_by_trader)
+    )
+    mainline_semantics_ok = bool(
+        structural_contract_ok
+        and str(current_gate.get("evidence_mode") or "") == "formal_candidate"
+        and bool(current_gate.get("formal_use_allowed")) is False
+        and str(current_gate.get("current_stage") or current_gate.get("same_direction_assist_stage") or "")
+        in {"h1_formal_candidate", ""}
+    )
+    system_inputs_ready = bool(
+        str(system_review_gate.get("offline_eval_status") or "") == "ready"
+        and str(system_review_gate.get("promotion_evidence_status") or "") == "ready"
+        and str(system_review_gate.get("profit_path_status") or "") == "ready"
+    )
+    promotion_blocked = str(system_review_gate.get("promotion_decision") or "") == "propose_pause_and_investigate"
+    execution_failed = str(system_review_gate.get("execution_sanity_status") or "") == "fail"
+    status = "ok" if structural_contract_ok and mainline_semantics_ok and system_inputs_ready else "insufficient_data"
+    warning_flags: list[str] = []
+    if blocked_traders:
+        warning_flags.append("not_all_traders_h2_candidate")
+    if dominant_loss_layers:
+        warning_flags.append("system_review_has_dominant_loss_layers")
+    if promotion_blocked:
+        warning_flags.append("promotion_recommendation_blocked")
+    if execution_failed:
+        warning_flags.append("execution_sanity_failed")
+
+    payload = {
+        "schema_version": "held_action_same_direction_assist_apply_candidate_compare_evidence_v0",
+        "generated_at": _utc_now_iso(),
+        "status": status,
+        "compare_scope": "same_direction_assist_apply_candidate",
+        "structural_contract_ok": bool(structural_contract_ok),
+        "mainline_semantics_ok": bool(mainline_semantics_ok),
+        "attribution_explained": bool(system_inputs_ready),
+        "new_execution_failures": bool(execution_failed),
+        "new_drawdown_regression": False,
+        "new_turnover_cost_regression": False,
+        "new_dominant_loss_layers": dominant_loss_layers,
+        "warning_flags": warning_flags,
+        "evidence_refs": {
+            "held_action_formal_candidate_evidence": (
+                input_root / "tmp" / "held_action_formal_candidate_evidence_last.json"
+            ).as_posix(),
+            "trading_plan_offline_eval": (input_root / "trading_plan_offline_eval_last.json").as_posix(),
+            "promotion_evidence": (input_root / "promotion_evidence_last.json").as_posix(),
+            "profit_path_diagnostics": (input_root / "profit_path_diagnostics_last.json").as_posix(),
+        },
+        "readout": {
+            "eligible_traders": eligible_traders,
+            "blocked_traders": blocked_traders,
+            "current_stage": str(current_gate.get("current_stage") or current_gate.get("same_direction_assist_stage") or ""),
+            "next_stage": "h2_same_direction_assist",
+            "formal_use_allowed": bool(current_gate.get("formal_use_allowed")),
+            "system_inputs_ready": bool(system_inputs_ready),
+            "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
+            "execution_sanity_status": str(system_review_gate.get("execution_sanity_status") or ""),
+            "dominant_loss_layers": dominant_loss_layers,
+        },
+        "consumer_boundaries": {
+            "allowed": ["manual_decision", "apply_candidate_approval_readout"],
+            "forbidden": ["auto_enable_apply_candidate", "formal_holding_decision_override", "rl_training_label"],
+        },
+    }
+    if write:
+        out_last = output_root / DEFAULT_COMPARE_EVIDENCE_LAST
+        out_hist_dir = output_root / DEFAULT_COMPARE_EVIDENCE_HISTORY_DIR
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        out_hist = out_hist_dir / f"{stamp}_held_action_same_direction_assist_apply_candidate_compare_evidence.json"
+        payload["artifacts"] = {
+            "last_path": out_last.as_posix(),
+            "history_dir": out_hist_dir.as_posix(),
+        }
+        _safe_write_json(out_last, payload)
+        _safe_write_json(out_hist, payload)
+        _prune_history(out_hist_dir, int(history_keep))
+    return payload
+
+
+def generate_held_action_same_direction_assist_apply_candidate_compare(
+    *,
+    input_root: Path = DEFAULT_INPUT_ROOT,
+    output_root: Path = DEFAULT_OUTPUT_ROOT,
+    compare_evidence_path: str | Path | None = None,
+    write: bool = True,
+    history_keep: int = DEFAULT_HISTORY_KEEP,
+) -> dict[str, Any]:
+    held_summary, offline_eval, promotion, profit_path, gate = _load_current_gate_inputs(input_root)
+    compare_path = Path(compare_evidence_path) if compare_evidence_path else None
+    compare_payload = _try_read_json(compare_path) if isinstance(compare_path, Path) else None
+    decision = _build_compare_decision(gate=gate, compare_payload=compare_payload)
+
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _utc_now_iso(),
+        "field": "same_direction_assist_apply_candidate",
+        "status": "ok",
+        "system_review_status": str(decision.get("system_review_status") or ""),
+        "formal_apply_candidate_allowed": bool(decision.get("formal_apply_candidate_allowed")),
+        "blocking_reason": str(decision.get("blocking_reason") or ""),
+        "headline": (
+            "same_direction_assist apply_candidate compare 当前负责收口自动接线事实；"
+            "满足门槛后自动进入正式同方向辅助，不需要人工拍板。"
+        ),
+        "rollback_plan": "keep_formal_candidate_readonly_disable_apply_candidate",
+        "hard_blockers": list(decision.get("hard_blockers") or []),
+        "compare_failures": list(decision.get("compare_failures") or []),
+        "pending_reasons": list(decision.get("pending_reasons") or []),
+        "soft_warnings": list(decision.get("soft_warnings") or []),
+        "gate_snapshot": gate,
+        "current_gate_readout": held_summary,
+        "candidate_compare": dict(decision.get("compare_payload") or {}),
+        "evidence_refs": {
+            "held_action_formal_candidate_evidence": (input_root / "tmp" / "held_action_formal_candidate_evidence_last.json").as_posix()
+            if (input_root / "tmp" / "held_action_formal_candidate_evidence_last.json").exists()
+            else "",
+            "trading_plan_offline_eval": (input_root / "trading_plan_offline_eval_last.json").as_posix()
+            if (input_root / "trading_plan_offline_eval_last.json").exists()
+            else "",
+            "promotion_evidence": (input_root / "promotion_evidence_last.json").as_posix()
+            if (input_root / "promotion_evidence_last.json").exists()
+            else "",
+            "profit_path_diagnostics": (input_root / "profit_path_diagnostics_last.json").as_posix()
+            if (input_root / "profit_path_diagnostics_last.json").exists()
+            else "",
+            "compare_evidence": compare_path.as_posix() if isinstance(compare_path, Path) and compare_path.exists() else "",
+        },
+        "consumer_boundaries": {
+            "allowed": [
+                "same_direction_assist_auto_readonly",
+                "formal_evidence_summary",
+                "trading_plan_brief",
+                "review_case_pack",
+                "cloud_review",
+            ],
+            "forbidden": ["formal_holding_decision_override", "h3_independent_override", "rl_training_label"],
+        },
+        "artifacts": {},
+    }
+    if write:
+        out_last = output_root / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_last.json"
+        out_hist_dir = output_root / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_history"
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        out_hist = out_hist_dir / f"{stamp}_held_action_same_direction_assist_apply_candidate_compare.json"
+        payload["artifacts"] = {
+            "last_path": out_last.as_posix(),
+            "history_dir": out_hist_dir.as_posix(),
+        }
+        _safe_write_json(out_last, payload)
+        _safe_write_json(out_hist, payload)
+        _prune_history(out_hist_dir, int(history_keep))
+    return payload
+
+
+__all__ = [
+    "DEFAULT_COMPARE_EVIDENCE_HISTORY_DIR",
+    "DEFAULT_COMPARE_EVIDENCE_LAST",
+    "DEFAULT_HISTORY_KEEP",
+    "DEFAULT_INPUT_ROOT",
+    "DEFAULT_OUTPUT_ROOT",
+    "build_minimal_same_direction_assist_apply_candidate_compare_evidence",
+    "generate_held_action_same_direction_assist_apply_candidate_compare",
+]

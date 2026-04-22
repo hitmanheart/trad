@@ -207,3 +207,77 @@ def test_generate_paper_trading_last_report_skips_non_official_plan_ingest(tmp_p
 
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
     assert ledger.load_events() == []
+
+
+def test_generate_paper_trading_last_report_no_data_when_epoch_reset_window_has_one_day(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.trading_plan_offline_evaluation_service as svc
+    from config import unified_config_v2 as cfg_mod
+
+    monkeypatch.chdir(tmp_path)
+
+    plan_root = tmp_path / "reports" / "trader_plans"
+    (plan_root / "2026-04-17").mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2026, 4, 17)])
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2026-04-17"]))
+    monkeypatch.setattr(
+        svc,
+        "_resolve_cost_model_for_report",
+        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+    )
+    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
+    monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
+    monkeypatch.setattr(
+        svc,
+        "_load_account_epoch",
+        lambda: {
+            "epoch_id": "trading_reset_20260419_091327",
+            "reset_day": "2026-04-17",
+            "initial_capital": 100000.0,
+        },
+    )
+    monkeypatch.setattr(svc, "_resolve_epoch_reset_day", lambda epoch: str(epoch.get("reset_day") or ""))
+    monkeypatch.setattr(
+        svc,
+        "_plan_path_for",
+        lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_default.json",
+    )
+    monkeypatch.setattr(
+        svc,
+        "_try_read_json_dict",
+        lambda _p: {
+            "signals": [
+                {"symbol": "AAA", "target_position": 0.1, "owner_trader": "stable", "seat_id": "stable"},
+                {"symbol": "BBB", "target_position": 0.1, "owner_trader": "explorer", "seat_id": "explorer"},
+            ]
+        },
+    )
+
+    def _fail_if_backtest_called(*_args, **_kwargs):
+        raise AssertionError("single-day reset window must not call replay backtest")
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fail_if_backtest_called)
+
+    out = generate_paper_trading_last_report(
+        plan_root=str(plan_root),
+        trader_type="default",
+        window_end="2026-04-17",
+        horizon=60,
+        retention_days=3,
+        write=True,
+    )
+
+    assert out["status"] == "no_data"
+    assert out["reasons"] == ["paper_window_too_short_after_epoch_reset"]
+    assert out["window_start"] == "2026-04-17"
+    assert out["window_end"] == "2026-04-17"
+    assert out["epoch"]["epoch_id"] == "trading_reset_20260419_091327"
+    assert out["plan_days_expected"] == 1
+    assert out["plan_days_present"] == 1
+    assert out["plan_coverage_ratio"] == 1.0
+    assert out["universe_size"] == 2
+    assert out["result"]["metrics"]["reason"] == "paper_window_too_short_after_epoch_reset"
+    assert (tmp_path / "runtime_data" / "paper_trading_last.json").exists()

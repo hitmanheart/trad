@@ -244,8 +244,69 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     assert "`strategies/ai_traders/expert_contracts.py`" in contracts
     assert "`config/config.json` 不再保留 `moe / moe_detailed`" in readme
     assert "Step C 正式删除前系统级复核固定入口" in contracts
+    assert "Step C 与五层职责迁移的关系（防误读）" in contracts
+    assert "Step A-D 与 H0-H3 的推进关系" in contracts
+    assert "posterior enforce 分层" in contracts
+    assert "formal_evidence_summary.responsibility_layer_1_completion" in contracts
+    assert "trading_plan_brief_last.json.responsibility_layer_1_completion" in contracts
+    assert "review_case_pack_last.json.governance_summary.responsibility_layer_1_completion" in contracts
+    assert "complete_readonly_selector_responsibility_strict_money_split" in contracts
+    assert "formal_evidence_summary.responsibility_layer_1_capability_handoff" in contracts
+    assert "trading_plan_brief_last.json.responsibility_layer_1_capability_handoff" in contracts
+    assert "review_case_pack_last.json.governance_summary.responsibility_layer_1_capability_handoff" in contracts
+    assert "ready_for_selector_repair_plan_readonly" in contracts
+    assert "不得新增脚本、不得新增独立 latest/history" in contracts
+    assert "formal_evidence_summary.responsibility_layer_2_completion" in contracts
+    assert "trading_plan_brief_last.json.responsibility_layer_2_completion" in contracts
+    assert "review_case_pack_last.json.governance_summary.responsibility_layer_2_completion" in contracts
+    assert "complete_h0_to_h2_readonly_assist_h3_frozen" in contracts
+    assert "formal_evidence_summary.responsibility_layer_3_completion" in contracts
+    assert "trading_plan_brief_last.json.responsibility_layer_3_completion" in contracts
+    assert "review_case_pack_last.json.governance_summary.responsibility_layer_3_completion" in contracts
+    assert "complete_readonly_posterior_confidence_strict_enforce_split" in contracts
+    assert "formal_evidence_summary.responsibility_layer_4_completion" in contracts
+    assert "trading_plan_brief_last.json.responsibility_layer_4_completion" in contracts
+    assert "review_case_pack_last.json.governance_summary.responsibility_layer_4_completion" in contracts
+    assert "complete_readonly_team_coordination_strict_apply_split" in contracts
+    assert "formal_evidence_summary.responsibility_layer_5_completion" in contracts
+    assert "trading_plan_brief_last.json.responsibility_layer_5_completion" in contracts
+    assert "review_case_pack_last.json.governance_summary.responsibility_layer_5_completion" in contracts
+    assert "complete_rl_retention_boundary_readonly" in contracts
+    assert "formal_evidence_summary.responsibility_layers_completion_overview" in contracts
+    assert "trading_plan_brief_last.json.responsibility_layers_completion_overview" in contracts
+    assert "review_case_pack_last.json.governance_summary.responsibility_layers_completion_overview" in contracts
+    assert "complete_all_five_layers_current_phase_readonly_overview" in contracts
+    assert "不得新增脚本" in contracts
+    assert "不得新增独立 latest/history" in contracts
+    assert "formal_rl_mainline_change_allowed" in contracts
+    assert "trader_intended_target_position / urgency" in contracts
+    assert "`H3 independent_override` 实施工作项" in contracts
+    assert "held_action_h3_independent_override_readiness" in contracts
+    assert "held_quality_for_team_gate_shadow" in contracts
+    assert "formal_evidence_summary.held_action_h3_stage_completion" in contracts
+    assert "trading_plan_brief_last.json.held_action_h3_stage_completion" in contracts
+    assert "review_case_pack_last.json.governance_summary.held_action_h3_stage_completion" in contracts
+    assert "complete_readonly_h3_research_scaffold_formal_override_frozen" in contracts
+    assert "rl_mainline_feedback_allowed=false" in contracts
+    assert "4 个 trader 必须一齐启用或一齐不启用" in contracts
+    assert "same_direction_rate / conflict_rate` 只表示监督式 held 建议与“当前正式计划原始 held 方向”的相容性/冲突度" in contracts
+    assert "不能作为放行 H3、RL 训练或 Team Gate 正式权重的证据" in contracts
+    assert "get_held_action_rl_feedback_policy_contract()" in contracts
+    assert "policy_id=forbid_direct_feedback_except_auxiliary_context_experiment" in contracts
+    assert "仅显式 `research_mode=auxiliary_context_experiment` 的只读研究上下文" in contracts
+    assert "业务核心方法、训练入口、服务入口、CLI、读板、测试入口和 gate 口径必须一致" in contracts
+    assert "共享 held 因子 + trader 个性化特征" in contracts
+    assert "Step C 执行者只看 `apply_path`" in contracts
+    assert "`apply_path=readonly_or_zero_behavior`" in contracts
+    assert "`apply_path=bounded_responsibility_transfer`" in contracts
+    assert "`apply_path=capital_behavior_change`" in contracts
+    assert "旧公开字段 `capability_migration_ready / zero_behavior_apply_allowed / formal_behavior_apply_allowed / money_gate_status` 不再出现在 `rl_step_c_next_apply_candidate` 正式摘要" in contracts
+    assert "`apply_path=readonly_or_zero_behavior` 只代表输入瘦身或旧解释字段退场" in contracts
+    assert "`apply_path=bounded_responsibility_transfer` 代表有界职责迁移" in contracts
     assert "不得仅凭 `local_shadow_passed=true` 正式删除 RL 输入字段" in contracts
-    assert "`ready_for_formal_deletion=yes` 必须同时满足局部 shadow 稳定" in contracts
+    assert "`apply_path=capital_behavior_change` 代表真钱行为变化" in contracts
+    assert "Step C / RL 减负评审不得直接复用这道真钱仓位严门" in contracts
+    assert "当前没有正式 `H4` 定义" in contracts
     assert "按固定隔离目录重放 `candidate_lane` 的审批专用隔离证据" in contracts
     assert "不得置空候选池，不得把有票可看的状态打成 `no_active_symbols_for_rl_serving`" in contracts
     assert "阶段 7 RL 职责收口准入固定入口" in contracts
@@ -264,6 +325,25 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     assert "sac_candidate" not in readme
     assert "sac_candidate" not in contracts
     assert "sac_candidate" not in rl_mainline
+
+
+def test_rl_mainline_observation_and_serving_do_not_consume_held_feedback() -> None:
+    forbidden_markers = (
+        "held_action_score",
+        "held_action_formal_candidate_evidence",
+        "held_action_h3_independent_override_readiness",
+        "held_quality_for_team_gate_shadow",
+    )
+    rl_mainline_files = (
+        "zservices/training/rl_training_runtime_observation.py",
+        "zservices/training/rl_serving_runtime_observation.py",
+        "zservices/training/rl_serving_runtime.py",
+    )
+
+    for path in rl_mainline_files:
+        text = _read_text(path)
+        for marker in forbidden_markers:
+            assert marker not in text, f"held feedback should not enter RL mainline surface: {path} -> {marker}"
 
 
 def test_training_entry_no_longer_accepts_sac_candidate_lane() -> None:

@@ -69,8 +69,58 @@
 |---|---:|---|---|---|---|---|---|
 | `pair_20260416_fscope_t_retry_20260416_1958` | 2026-04-16 | `FScope-T`: `trend` 排除 5 个历史高噪声旧股性因子，保留趋势骨架因子 | `trend`：综合总分 `-0.0187 -> +0.0102`，加权 top10 `-0.0540 -> +0.0429`，5d/10d/20d/60d 全部改善 | `stable / opportunistic / explorer` 分数完全不变 | 无 | `per_trader_scope`：纳入 `trend` 个性因子 | 已写入正式 selector registry，其他 trader 继续共享 scope |
 
+## 5.1 当前待修优先级（2026-04-22）
+
+- 我们想做什么：继续修 `explorer / opportunistic` 的上游选股题目，但不再重复旧的“直接删 amplitude”方案，也不把已证伪的标签阈值方案继续当候选。
+- 为什么要做：门禁现在已经改成按 trader 风格加权看真钱层，但如果股票池本身给错题，门禁放宽也只是“更公平地看到弱点”，不会自动让 trader 更会赚钱。
+- 怎么判断有没有用：看 `formal_evidence_summary.responsibility_layer_1_capability_handoff.tested_selector_repair_pair_reviews` 是否能写清“哪条路线已测、能不能 adopt、下一步是否需要换新假设”。
+- 当前固定结论：
+  - `trend`：`FScope-T` 已证实有效，已进入正式个性因子。
+  - `explorer`：旧 `FScope-E`（删除 `amplitude_mean_20d`）在 paired control 下为负，不 adopt。
+  - `opportunistic`：旧 `FScope-O`（删除 `amplitude_mean_20d`）在 paired control 下为负，不 adopt。
+  - 人话：说明 `amplitude_mean_20d` 对 `explorer / opportunistic` 不是“简单删掉就更好”，它大概率仍有识别机会票/修复票的价值。
+- 当前标签路线复核：
+  - `explorer`：`label_e_repair_tail_guard_008` 已完成 paired control；最新复核口径下 `explorer` 加权 top10 未改善，不 adopt。
+  - `opportunistic`：`label_o_tail_guard_007` 已完成 paired control；`opportunistic` 加权 top10 从 `-0.0241` 变为 `-0.0383`，delta=`-0.0142`，不 adopt。
+  - 统一纪律：这些 `label_domain`（老师信号实验，人话：先改“模型学什么题”，不改“它看到哪些原料”）结果只作为证据留痕，不得静默接入正式 selector registry。
+- 已用统一入口：
+  - `tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment label_e_repair_tail_guard_008`
+  - `tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment label_o_tail_guard_007`
+  - 人话：以后 `explorer / opportunistic` 再看到“旧删 amplitude 为负”，不能再直接重复这两条标签阈值实验；应先提出新的风格题假设，再走 paired control。
+- 下一组假设（已实现训练 preset，待 paired control 验证）：
+  - `explorer`：`selector_explorer_repair_confirmation_v1`
+    - 我们想做什么：让 `explorer` 更会找“错杀后开始修复、但还没过热”的票。
+    - 为什么要做：这类票更贴近修复探索型赚钱方式；继续只调尾部风险阈值，会把“修复确认”和“纯波动/下跌飞刀”混在一起。
+    - 怎么判断有没有用：paired control 下 `explorer` 的 `weighted_top10_avg_return / weighted_total_score` 至少明显少负，20d/60d 不再继续拖尾。
+    - 当前实现：`tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment selector_explorer_repair_confirmation_v1`；只改 `explorer` 标签题，正式 registry 不变。
+  - `opportunistic`：`selector_opportunistic_executable_quality_breakout_v1`
+    - 我们想做什么：让 `opportunistic` 更会找“短中期机会明确、价格和波动更可执行”的票。
+    - 为什么要做：机会型 trader 如果拿到高价高波动但真钱买不进或买后回撤扩大的票，RL 后面只能在坏候选里选。
+    - 怎么判断有没有用：paired control 下 `opportunistic` 的 `weighted_top10_avg_return / weighted_total_score` 改善，同时 5d/10d 不以牺牲 20d/60d 大幅恶化换分。
+    - 当前实现：`tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment selector_opportunistic_executable_quality_breakout_v1`；只改 `opportunistic` 标签题，正式 registry 不变。
+
 ## 6. 不重复测试规则
 
 - `FScope-T / trend_minus_legacy_noise_keep_core_v1` 已证明对 `trend` 有益，后续不再重复问“是否只是候选”。
+- `FScope-O / FScope-E` 的“直接删 `amplitude_mean_20d`”已被 paired control 证伪，后续不再重复跑同 preset；除非先出现新的反证，否则默认转去对应 `label_domain` 实验。
+- `label_e_repair_tail_guard_008 / label_o_tail_guard_007` 已被当前 paired control 证实不能直接 adopt；除非先改假设或补更强反证，否则不得把它们继续当“下一条轻量修法”重复跑。
 - 若要复测，只能用于确认“是否继续保持生产效果”或“是否升级共享因子”，不能当成从零开始的重复实验。
 - 若未来发现该 scope 在生产或回放中退化，应记录新实验，不直接覆盖本结论。
+
+## 7. 阶段化评价与平台期
+
+- 我们想做什么：把 selector 因子/标签实验的评价标准，从“每轮都要把分数继续抬高”改成“先修弱点，再看稳定，最后允许进入平台期”。
+- 为什么要做：真实炒股里，模型和因子不可能无限提高同一个分数；若硬要求每轮继续创新高，最容易把实验做成历史窗口刷分，而不是提高未来赚钱能力。
+- 怎么判断有没有用：每轮实验都必须说明当前属于 `修复阶段 / 增强阶段 / 维护阶段` 哪一档，并说明是否已经接近平台期。
+- 当前固定标准：
+  - `修复阶段`：目标 trader 还明显偏弱时，首要目标是把 `weighted_top10_avg_return / weighted_total_score` 从明显负面修到可接受区间。
+  - `增强阶段`：目标 trader 已脱离明显弱组后，再看是否还有稳定、可重复、超过噪音的边际改善。
+  - `维护阶段`：若连续数轮新增修法只带来很小改善，或改善幅度接近噪音，就转入维护，不再要求继续抬高同一个分数。
+- 当前统一通过标准：
+  - 不是“必须永远提高某个数值”；
+  - 而是“是否修复当前主要弱点 + 是否超过噪音 + 是否在独立确认里仍成立 + 是否没有带来新伤害”。
+- 当前平台期停止条件：
+  - 目标 trader 已脱离当前 tail weakest group，且 `weighted_top10_avg_return` 不再明显为负；
+  - 连续两轮新增修法只有很小改善，接近噪音；
+  - 或继续投入该线的收益，已经不如推进别的主线工作项。
+- 人话：以后这张账本不鼓励“为了把分数再抬一点点而无限做实验”，而是鼓励“修到够用、修到稳定、到了平台期就先停”。

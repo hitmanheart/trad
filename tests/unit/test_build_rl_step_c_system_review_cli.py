@@ -1,0 +1,62 @@
+"""
+文件路径：tests/unit/test_build_rl_step_c_system_review_cli.py
+文件名：test_build_rl_step_c_system_review_cli.py
+文件职责：保护 Step C 系统级复核 CLI 的最小契约。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+
+def _load_module():
+    path = Path("tools/diagnostics/build_rl_step_c_system_review.py")
+    spec = importlib.util.spec_from_file_location("build_rl_step_c_system_review", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_build_rl_step_c_system_review_cli_defaults_and_output(monkeypatch, capsys) -> None:
+    module = _load_module()
+
+    def _fake_generate(**kwargs):
+        assert kwargs["field"] == "selection_scores_raw"
+        return {
+            "field": "selection_scores_raw",
+            "apply_path": "readonly_or_zero_behavior",
+            "apply_path_status": "ready_for_zero_behavior_cleanup",
+            "path_blockers": [],
+            "system_review_status": "blocked",
+            "blocking_reason": "rl_closure_readiness_not_ready",
+            "artifacts": {
+                "last_path": "runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_last.json",
+            },
+        }
+
+    monkeypatch.setattr(module, "generate_rl_step_c_system_review", _fake_generate)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build_rl_step_c_system_review.py",
+            "--field",
+            "selection_scores_raw",
+        ],
+    )
+
+    module.main()
+    captured = capsys.readouterr().out
+    assert "build_rl_step_c_system_review ok field=selection_scores_raw" in captured
+    assert "apply_path readonly_or_zero_behavior" in captured
+    assert "apply_path_status ready_for_zero_behavior_cleanup" in captured
+    assert "system_review_status blocked" in captured
+    assert "blocking_reason rl_closure_readiness_not_ready" in captured
+    assert "capability_migration_ready" not in captured
+    assert "zero_behavior_apply_allowed" not in captured
+    assert "formal_behavior_apply_allowed" not in captured
+    assert "money_gate_status" not in captured

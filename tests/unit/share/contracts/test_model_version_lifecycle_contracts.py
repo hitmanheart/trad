@@ -7,9 +7,11 @@
 from __future__ import annotations
 
 from share.contracts.model_version_contracts import (
+    get_held_action_rl_feedback_policy_contract,
     get_style_fit_shadow_supervised_version_contract,
     get_rl_observation_schema_lifecycle,
     get_stock_selection_feature_set_lifecycle,
+    validate_held_action_rl_feedback_request,
 )
 
 
@@ -50,3 +52,41 @@ def test_style_fit_shadow_version_contract_matches_current_formal_blend_boundary
     notes = list(contract.get("notes") or [])
     assert any("小权重混入 LGBM 主分" in str(item) for item in notes)
     assert any("不得直接进入真钱裁决或 RL 真值标签" in str(item) for item in notes)
+
+
+def test_held_action_rl_feedback_policy_blocks_default_rl_surfaces() -> None:
+    contract = get_held_action_rl_feedback_policy_contract()
+
+    assert contract["policy_id"] == "forbid_direct_feedback_except_auxiliary_context_experiment"
+    assert contract["default_rl_feedback_allowed"] is False
+    assert contract["formal_rl_feedback_allowed"] is False
+    assert contract["allowed_research_mode"] == "auxiliary_context_experiment"
+    assert set(contract["forbidden_surfaces"]) == {"reward", "observation", "training_label", "serving"}
+    assert (
+        contract["metric_semantics"]["same_direction_rate"]
+        == "compatibility_with_current_formal_plan_direction_only_not_correctness_or_profitability"
+    )
+
+
+def test_held_action_rl_feedback_validator_allows_only_auxiliary_context_experiment() -> None:
+    blocked = validate_held_action_rl_feedback_request(
+        source_key="held_quality_for_team_gate_shadow",
+        target_surface="reward",
+    )
+    allowed = validate_held_action_rl_feedback_request(
+        source_key="held_quality_for_team_gate_shadow",
+        target_surface="reward",
+        research_mode="auxiliary_context_experiment",
+    )
+    non_rl_surface = validate_held_action_rl_feedback_request(
+        source_key="held_action_score",
+        target_surface="review_case_pack",
+    )
+
+    assert blocked["allowed"] is False
+    assert blocked["status"] == "blocked_direct_held_feedback_to_rl"
+    assert blocked["hard_blockers"] == ["held_action_feedback_to_rl_mainline_forbidden"]
+    assert allowed["allowed"] is True
+    assert allowed["status"] == "allowed_auxiliary_context_experiment_only"
+    assert non_rl_surface["allowed"] is True
+    assert non_rl_surface["status"] == "allowed_non_rl_forbidden_surface"

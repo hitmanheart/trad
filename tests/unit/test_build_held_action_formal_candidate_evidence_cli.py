@@ -22,7 +22,12 @@ def _load_module():
 def test_build_held_action_formal_candidate_evidence_cli_defaults_and_output(capsys, monkeypatch, tmp_path) -> None:
     module = _load_module()
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(module, "discover_default_reports_roots", lambda **kwargs: [Path("reports/trader_plans")])
+    captured_discover: dict[str, object] = {}
+    monkeypatch.setattr(
+        module,
+        "discover_formal_candidate_reports_roots",
+        lambda **kwargs: captured_discover.update(kwargs) or [Path("reports/trader_plans")],
+    )
 
     def _fake_generate(**kwargs):
         assert kwargs["write"] is True
@@ -38,6 +43,7 @@ def test_build_held_action_formal_candidate_evidence_cli_defaults_and_output(cap
     captured = capsys.readouterr().out
 
     assert exit_code == 0
+    assert captured_discover["include_replay"] is False
     assert "build_held_action_formal_candidate_evidence ok" in captured
     assert "headline formal candidate ok" in captured
     assert "runtime_data/tmp/held_action_formal_candidate_evidence_last.json" in captured

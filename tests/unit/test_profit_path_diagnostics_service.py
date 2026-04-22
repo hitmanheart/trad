@@ -260,6 +260,135 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
     ).exists()
 
 
+def test_profit_path_dominant_layers_ignore_inconclusive_no_exposure_and_projection_watch(
+    tmp_path: Path,
+) -> None:
+    input_root = tmp_path / "runtime_data"
+    reports_root = tmp_path / "reports" / "trader_plans"
+    window_end = "2026-04-17"
+
+    _write_json(
+        input_root / "trading_plan_offline_eval_last.json",
+        {
+            "as_of_date": window_end,
+            "window_end": window_end,
+            "results": {
+                "default__20": {
+                    "window_end": window_end,
+                    "horizon": 20,
+                    "candidate": {
+                        "metrics": {
+                            "success": True,
+                            "total_return": 0.0,
+                            "max_drawdown": 0.0,
+                            "sharpe_ratio": 0.0,
+                            "trade_count": 0,
+                        },
+                        "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.0}},
+                    },
+                    "baselines": {
+                        "equal_weight": {
+                            "metrics": {
+                                "success": True,
+                                "total_return": 0.01,
+                                "max_drawdown": -0.02,
+                                "sharpe_ratio": 0.7,
+                            }
+                        }
+                    },
+                },
+                "stable__20": {
+                    "window_end": window_end,
+                    "horizon": 20,
+                    "candidate": {
+                        "metrics": {
+                            "success": True,
+                            "total_return": 0.0,
+                            "max_drawdown": 0.0,
+                            "sharpe_ratio": 0.0,
+                            "trade_count": 0,
+                        },
+                        "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.0}},
+                    },
+                },
+            },
+        },
+    )
+    _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end})
+    _write_json(
+        input_root / "tmp" / "held_action_score_report_last.json",
+        {
+            "as_of_date": window_end,
+            "summary": {"held_action_count": 0},
+            "per_trader": {},
+        },
+    )
+    _write_json(
+        reports_root / window_end / "trading_plan_default.json",
+        {
+            "signals": [
+                {
+                    "symbol": "000001.SZ",
+                    "owner_trader": "stable",
+                    "seat_action_mode": "active_buy",
+                    "current_position": 0.0,
+                    "target_position": 0.10,
+                    "final_target_position": 0.10,
+                }
+            ],
+            "diagnostics": {
+                "per_trader": {
+                    "stable": {
+                        "rl_serving_summary": {
+                            "status": "ready",
+                            "projection": {
+                                "status": "ready",
+                                "held_symbol_count": 0,
+                                "projected_symbol_count": 1,
+                                "seat_symbol_count": 1,
+                                "new_candidate_slots_available": 1,
+                                "projection_loss_status": "seat_blocking_new_candidates",
+                                "dropped_ranked_symbol_count": 3,
+                                "dropped_ranked_symbols_sample": ["000777.SZ"],
+                                "dropped_ranked_score_sum": 0.82,
+                            },
+                        }
+                    }
+                },
+                "team_seat_budget": {
+                    "frozen_seat_count": 0,
+                    "top_constraints": [{"reason": "industry_crowding", "seat_count": 1}],
+                    "seats": {"stable": {"status": "active"}},
+                },
+                "rebalance_scheduler": {
+                    "per_symbol": {
+                        "000001.SZ": {
+                            "scheduled_target_today": 0.05,
+                            "target_position_source": "upstream_final_target_position_fallback",
+                            "urgency_source": "static_urgency_v1_fallback",
+                        }
+                    }
+                },
+            },
+        },
+    )
+
+    payload = generate_profit_path_diagnostics(
+        input_root=input_root,
+        output_root=input_root,
+        reports_root=reports_root,
+        write=False,
+    )
+
+    loss_summary = payload["results"]["loss_layer_summary"]
+    assert loss_summary["dominant_loss_layers"] == []
+    assert payload["aggregate"]["upstream_selection_loss"]["loss_signal"] == "team_not_deployed_vs_equal_weight"
+    assert payload["aggregate"]["posterior_sizing_loss"]["loss_signal"] == "sizing_dilution_pending_execution_evidence"
+    assert payload["aggregate"]["posterior_sizing_loss"]["all_execution_facts_missing"] is True
+    assert payload["aggregate"]["execution_constraint_loss"]["loss_signal"] == "candidate_projection_pressure_watch"
+    assert payload["aggregate"]["execution_constraint_loss"]["hard_seat_pressure"] is False
+
+
 def test_generate_profit_path_diagnostics_supports_team_gate_summary_only_scene(tmp_path: Path) -> None:
     input_root = tmp_path / "runtime_data"
     summary_path = input_root / "experiments" / "team_gate_apply_18m" / "final_summary.json"

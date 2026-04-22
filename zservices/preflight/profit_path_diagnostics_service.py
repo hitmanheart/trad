@@ -769,6 +769,16 @@ def _build_loss_layer_summary(
     )
 
     upstream_delta = _f(team_aggregate.get("team_minus_equal_weight_total_return"))
+    default_team = team_value_add.get("default") if isinstance(team_value_add.get("default"), dict) else {}
+    default_trade_count = int(default_team.get("trade_count") or 0)
+    default_avg_invested_ratio = _f(default_team.get("avg_invested_ratio"))
+    default_has_market_exposure = bool(
+        default_trade_count > 0
+        or (
+            _is_number(default_avg_invested_ratio)
+            and float(default_avg_invested_ratio or 0.0) > 0.0
+        )
+    )
     if upstream_delta is None:
         upstream_selection_loss = {
             "status": "missing_total_return_evidence",
@@ -781,6 +791,25 @@ def _build_loss_layer_summary(
                 "results.behavior_quality_watch.blockers",
             ],
             "blockers": blocker_list,
+        }
+    elif upstream_delta < 0 and not default_has_market_exposure:
+        upstream_selection_loss = {
+            "status": "insufficient_team_exposure",
+            "loss_signal": "team_not_deployed_vs_equal_weight",
+            "metric_key": "team_minus_equal_weight_total_return",
+            "metric_value": upstream_delta,
+            "headline": (
+                f"team 相对等权 total_return 差值={upstream_delta:+.6f}，"
+                "但 default/team 当前窗口没有实际成交或持仓暴露；这只能说明系统没下场，不能直接归因成选股弱。"
+            ),
+            "evidence": [
+                "results.team_value_add.default.trade_count",
+                "results.team_value_add.default.avg_invested_ratio",
+                "results.team_value_add.aggregate.team_minus_equal_weight_total_return",
+            ],
+            "blockers": blocker_list,
+            "default_trade_count": int(default_trade_count),
+            "default_avg_invested_ratio": default_avg_invested_ratio,
         }
     else:
         upstream_selection_loss = {
@@ -804,6 +833,10 @@ def _build_loss_layer_summary(
     sizing_gap = _f(dilution_aggregate.get("sizing_gap_abs_sum"))
     upstream_gap = _f(dilution_aggregate.get("team_or_upstream_gap_abs_sum"))
     execution_missing_count = int(dilution_aggregate.get("execution_missing_count") or 0)
+    dilution_symbol_count = int(dilution_aggregate.get("symbol_count") or 0)
+    all_execution_facts_missing = bool(
+        dilution_symbol_count > 0 and execution_missing_count >= dilution_symbol_count
+    )
     if sizing_gap is None and upstream_gap is None and execution_missing_count <= 0:
         posterior_sizing_loss = {
             "status": "missing_dilution_evidence",
@@ -820,15 +853,25 @@ def _build_loss_layer_summary(
     else:
         posterior_sizing_loss = {
             "status": "ready" if execution_missing_count <= 0 else "needs_execution_followup",
-            "loss_signal": "sizing_dilution_detected"
-            if float(sizing_gap or 0.0) > 0.0
-            else "no_material_sizing_dilution_detected",
+            "loss_signal": (
+                "sizing_dilution_pending_execution_evidence"
+                if all_execution_facts_missing and float(sizing_gap or 0.0) > 0.0
+                else (
+                    "sizing_dilution_detected"
+                    if float(sizing_gap or 0.0) > 0.0
+                    else "no_material_sizing_dilution_detected"
+                )
+            ),
             "metric_key": "sizing_gap_abs_sum",
             "metric_value": sizing_gap,
             "headline": (
                 f"已看到 posterior / sizing 绝对稀释和={float(sizing_gap or 0.0):.6f}，"
                 f"上游/团队目标改写绝对和={float(upstream_gap or 0.0):.6f}。"
-                + (" 但当前仍缺部分执行事实，后续解释要保守。" if execution_missing_count > 0 else "")
+                + (
+                    " 但当前所有 symbol 都缺执行事实，只能先当观察项，不能直接当成已证明的赚钱损耗。"
+                    if all_execution_facts_missing
+                    else (" 但当前仍缺部分执行事实，后续解释要保守。" if execution_missing_count > 0 else "")
+                )
             ),
             "evidence": [
                 "results.buy_path_dilution.aggregate.sizing_gap_abs_sum",
@@ -836,6 +879,8 @@ def _build_loss_layer_summary(
                 "results.buy_path_dilution.aggregate.execution_missing_count",
             ],
             "execution_missing_count": execution_missing_count,
+            "symbol_count": dilution_symbol_count,
+            "all_execution_facts_missing": bool(all_execution_facts_missing),
         }
 
     team_gate_metric_key = "team_minus_off_total_return"
@@ -875,6 +920,7 @@ def _build_loss_layer_summary(
 
     frozen_seat_count = int(team_budget.get("frozen_seat_count") or 0)
     dropped_ranked_symbol_count = int(seat_aggregate.get("total_dropped_ranked_symbol_count") or 0)
+    seat_rows = seat_capacity_pressure.get("rows") if isinstance(seat_capacity_pressure.get("rows"), list) else []
     top_constraints = (
         team_budget.get("top_constraints") if isinstance(team_budget.get("top_constraints"), list) else []
     )
@@ -896,16 +942,38 @@ def _build_loss_layer_summary(
             ],
         }
     else:
+        held_reduce_exit_count = int(held_shadow_aggregate.get("reduce_exit_count") or 0)
+        hard_seat_pressure = bool(
+            frozen_seat_count > 0
+            or held_reduce_exit_count > 0
+            or any(
+                isinstance(row, dict)
+                and (
+                    str(row.get("status") or "") == "frozen"
+                    or str(row.get("projection_loss_status") or "") == "held_symbols_exceed_seat_capacity"
+                )
+                for row in seat_rows
+            )
+        )
+        if hard_seat_pressure:
+            constraint_loss_signal = "constraints_active"
+        elif dropped_ranked_symbol_count > 0:
+            constraint_loss_signal = "candidate_projection_pressure_watch"
+        else:
+            constraint_loss_signal = "no_material_constraint_detected"
         execution_constraint_loss = {
-            "status": "ready",
-            "loss_signal": "constraints_active"
-            if dropped_ranked_symbol_count > 0 or frozen_seat_count > 0
-            else "no_material_constraint_detected",
+            "status": "ready" if hard_seat_pressure else "watch",
+            "loss_signal": constraint_loss_signal,
             "metric_key": "total_dropped_ranked_symbol_count",
             "metric_value": dropped_ranked_symbol_count,
             "headline": (
                 f"seat / 执行约束当前冻结席位={frozen_seat_count}，被挤掉的 ranked symbol={dropped_ranked_symbol_count}"
                 + (f"，首要约束={primary_constraint_reason}。" if primary_constraint_reason else "。")
+                + (
+                    " 目前缺少冻结席位、超容量持仓或 held reduce/exit 压力，所以这更像候选容量观察，不直接当成执行层主损耗。"
+                    if constraint_loss_signal == "candidate_projection_pressure_watch"
+                    else ""
+                )
             ),
             "evidence": [
                 "results.seat_capacity_pressure.team_budget_summary",
@@ -917,13 +985,14 @@ def _build_loss_layer_summary(
                 for item in (seat_aggregate.get("focus_traders_under_pressure") or [])
                 if str(item).strip()
             ],
-            "held_reduce_exit_count": int(held_shadow_aggregate.get("reduce_exit_count") or 0),
+            "held_reduce_exit_count": held_reduce_exit_count,
             "held_add_candidate_count": int(held_shadow_aggregate.get("add_candidate_count") or 0),
             "held_pressured_traders": [
                 str(item)
                 for item in (held_shadow_aggregate.get("pressured_traders") or [])
                 if str(item).strip()
             ],
+            "hard_seat_pressure": bool(hard_seat_pressure),
         }
 
     aggregate = {

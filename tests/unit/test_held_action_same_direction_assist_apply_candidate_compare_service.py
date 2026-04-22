@@ -1,0 +1,225 @@
+"""
+文件路径：tests/unit/test_held_action_same_direction_assist_apply_candidate_compare_service.py
+文件名：test_held_action_same_direction_assist_apply_candidate_compare_service.py
+文件职责：保护 held_action_score H2 apply_candidate compare 审批卡的固定状态机契约。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from zservices.preflight.held_action_same_direction_assist_apply_candidate_compare_service import (
+    build_minimal_same_direction_assist_apply_candidate_compare_evidence,
+    generate_held_action_same_direction_assist_apply_candidate_compare,
+)
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _write_gate_inputs(runtime_root: Path, *, promotion_decision: str = "continue_observe") -> None:
+    _write_json(
+        runtime_root / "tmp" / "held_action_formal_candidate_evidence_last.json",
+        {
+            "status": "ok",
+            "evidence_mode": "formal_candidate",
+            "formal_use_allowed": False,
+            "same_direction_assist_stage": "h1_formal_candidate",
+            "summary": {"headline": "stable 已具备 H2 候选"},
+            "h2_readiness_summary": {
+                "current_stage": "h1_formal_candidate",
+                "next_stage": "h2_same_direction_assist",
+                "uniform_contract_required": True,
+                "apply_mode": "auto_when_compare_passed",
+                "eligible_trader_count": 1,
+                "eligible_traders": ["stable"],
+                "blocked_traders": ["trend", "opportunistic", "explorer"],
+            },
+            "same_direction_assist_readiness_by_trader": {
+                "stable": {
+                    "same_direction_assist_stage": "h2_candidate",
+                    "h2_candidate": True,
+                    "formal_disabled_with_reason": "system_level_apply_not_requested",
+                    "model_readiness": "trained",
+                    "held_action_count": 8,
+                    "same_direction_count": 5,
+                    "formal_candidate_allowed_count": 4,
+                    "same_direction_rate": 0.625,
+                    "formal_candidate_allowed_rate": 0.5,
+                }
+            },
+        },
+    )
+    _write_json(
+        runtime_root / "trading_plan_offline_eval_last.json",
+        {
+            "window_end": "2026-03-28",
+            "results": {
+                "stable__20": {
+                    "trader_type": "stable",
+                    "horizon": 20,
+                    "candidate": {"metrics": {"success": True, "total_return": 0.08}},
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}},
+                }
+            },
+        },
+    )
+    _write_json(
+        runtime_root / "promotion_evidence_last.json",
+        {
+            "recommendation": {"decision": promotion_decision, "reason": "baseline_watch", "blockers": []},
+            "profitability_gate": {"status": "pass"},
+            "execution_sanity": {"status": "pass"},
+        },
+    )
+    _write_json(
+        runtime_root / "profit_path_diagnostics_last.json",
+        {
+            "scene_type": "official_offline_eval_latest",
+            "window_end": "2026-03-28",
+            "results": {"loss_layer_summary": {"dominant_loss_layers": []}},
+        },
+    )
+
+
+def test_generate_compare_defaults_to_pending_when_compare_not_run(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    _write_gate_inputs(runtime_root)
+
+    out = generate_held_action_same_direction_assist_apply_candidate_compare(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        write=True,
+    )
+
+    assert out["system_review_status"] == "pending"
+    assert out["formal_apply_candidate_allowed"] is False
+    assert out["blocking_reason"] == "same_direction_assist_apply_candidate_compare_not_run"
+    assert out["artifacts"]["last_path"].endswith(
+        "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json"
+    )
+    saved = json.loads(
+        (runtime_root / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_last.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert saved["artifacts"]["history_dir"].endswith(
+        "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_history"
+    )
+
+
+def test_generate_compare_marks_passed_when_compare_and_system_gate_are_clean(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    compare_path = tmp_path / "compare_ok.json"
+    _write_gate_inputs(runtime_root)
+    _write_json(
+        compare_path,
+        {
+            "status": "ok",
+            "compare_scope": "same_direction_assist_apply_candidate",
+            "structural_contract_ok": True,
+            "mainline_semantics_ok": True,
+            "attribution_explained": True,
+            "new_execution_failures": False,
+            "new_drawdown_regression": False,
+            "new_turnover_cost_regression": False,
+            "new_dominant_loss_layers": [],
+            "warning_flags": [],
+            "evidence_refs": {"compare_trace": "runtime_data/tmp/demo_compare.json"},
+        },
+    )
+
+    out = generate_held_action_same_direction_assist_apply_candidate_compare(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        compare_evidence_path=compare_path,
+        write=False,
+    )
+
+    assert out["system_review_status"] == "passed"
+    assert out["formal_apply_candidate_allowed"] is True
+    assert out["blocking_reason"] == ""
+
+
+def test_generate_compare_marks_blocked_when_promotion_recommends_pause(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    compare_path = tmp_path / "compare_ok.json"
+    _write_gate_inputs(runtime_root, promotion_decision="propose_pause_and_investigate")
+    _write_json(
+        compare_path,
+        {
+            "status": "ok",
+            "compare_scope": "same_direction_assist_apply_candidate",
+            "structural_contract_ok": True,
+            "mainline_semantics_ok": True,
+            "attribution_explained": True,
+        },
+    )
+
+    out = generate_held_action_same_direction_assist_apply_candidate_compare(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        compare_evidence_path=compare_path,
+        write=False,
+    )
+
+    assert out["system_review_status"] == "blocked"
+    assert out["formal_apply_candidate_allowed"] is False
+    assert out["blocking_reason"] == "promotion_recommendation_blocked"
+
+
+def test_generate_compare_marks_failed_when_compare_adds_new_drawdown_regression(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    compare_path = tmp_path / "compare_failed.json"
+    _write_gate_inputs(runtime_root)
+    _write_json(
+        compare_path,
+        {
+            "status": "ok",
+            "compare_scope": "same_direction_assist_apply_candidate",
+            "structural_contract_ok": True,
+            "mainline_semantics_ok": True,
+            "attribution_explained": True,
+            "new_drawdown_regression": True,
+        },
+    )
+
+    out = generate_held_action_same_direction_assist_apply_candidate_compare(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        compare_evidence_path=compare_path,
+        write=False,
+    )
+
+    assert out["system_review_status"] == "failed"
+    assert out["formal_apply_candidate_allowed"] is False
+    assert out["blocking_reason"] == "compare_new_drawdown_regression"
+
+
+def test_build_minimal_compare_evidence_uses_existing_gate_without_enabling_formal_action(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    _write_gate_inputs(runtime_root)
+
+    evidence = build_minimal_same_direction_assist_apply_candidate_compare_evidence(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        write=True,
+    )
+
+    assert evidence["status"] == "ok"
+    assert evidence["compare_scope"] == "same_direction_assist_apply_candidate"
+    assert evidence["structural_contract_ok"] is True
+    assert evidence["mainline_semantics_ok"] is True
+    assert evidence["attribution_explained"] is True
+    assert evidence["new_execution_failures"] is False
+    assert evidence["new_drawdown_regression"] is False
+    assert evidence["new_turnover_cost_regression"] is False
+    assert evidence["new_dominant_loss_layers"] == []
+    assert evidence["readout"]["formal_use_allowed"] is False
+    assert "auto_enable_apply_candidate" in evidence["consumer_boundaries"]["forbidden"]
+    assert (runtime_root / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_evidence_last.json").exists()

@@ -176,6 +176,60 @@ def generate_paper_trading_last_report(
             ic = 0.0
         if ic > 0.0:
             out["inputs"]["initial_capital"] = float(ic)
+        if len(days2) < 2:
+            missing_days_before_replay: list[str] = []
+            uni_syms_before_replay: list[str] = []
+            for d in days2:
+                p = svc._plan_path_for(
+                    plan_root=plan_root_path,
+                    as_of=date.fromisoformat(d),
+                    trader_type=str(trader_type),
+                )
+                payload = svc._try_read_json_dict(p)
+                if payload is None:
+                    missing_days_before_replay.append(d)
+                    continue
+                sig_list = svc._extract_signals_list(payload)
+                uni_syms_before_replay.extend([str(x.get("symbol") or "") for x in sig_list])
+
+            expected_days = int(len(days2))
+            missing_cnt = int(len(missing_days_before_replay))
+            present_days = int(max(0, expected_days - missing_cnt))
+            universe_before_replay = svc._dedup_keep_order([s for s in uni_syms_before_replay if s])
+
+            out["status"] = "no_data"
+            out["reasons"].append("paper_window_too_short_after_epoch_reset")
+            out["window_start"] = str(days2[0])
+            out["window_end"] = str(days2[-1])
+            out["missing_days"] = list(missing_days_before_replay)
+            out["plan_days_expected"] = expected_days
+            out["plan_days_present"] = present_days
+            out["plan_missing_days_count"] = missing_cnt
+            out["plan_coverage_ratio"] = (
+                float(present_days) / float(expected_days) if expected_days > 0 else 0.0
+            )
+            out["universe"] = universe_before_replay
+            out["universe_size"] = int(len(universe_before_replay))
+            out["inputs"]["effective_window_trading_days"] = expected_days
+            out["inputs"]["min_effective_window_trading_days_for_replay"] = 2
+            out["result"] = {
+                "metrics": {
+                    "success": False,
+                    "reason": "paper_window_too_short_after_epoch_reset",
+                },
+                "facts_only": True,
+            }
+            if write:
+                svc._cleanup_paper_history(retention_days=int(retention_days))
+                svc._safe_write_json(svc.PAPER_OUT_LAST, out)
+                svc.PAPER_OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
+                hist_path = svc.PAPER_OUT_HIST_DIR / f"{out['window_end']}_{run_id}_paper_trading.json"
+                svc._safe_write_json(hist_path, out)
+                out.setdefault("artifacts", {})
+                if isinstance(out["artifacts"], dict):
+                    out["artifacts"]["last"] = str(svc.PAPER_OUT_LAST).replace("\\", "/")
+                    out["artifacts"]["history"] = str(hist_path).replace("\\", "/")
+            return out
 
     # Build signals_by_date and universe from recorded plan files.
     #

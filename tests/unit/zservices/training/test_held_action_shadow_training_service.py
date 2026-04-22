@@ -213,7 +213,14 @@ def test_discover_default_reports_roots_includes_production_aligned_replay_plan_
     replay_root.mkdir(parents=True, exist_ok=True)
     (runtime_dir / "production_aligned_replay_history").mkdir(parents=True, exist_ok=True)
     (runtime_dir / "production_aligned_replay_last.json").write_text(
-        json.dumps({"results": {"effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/demo_run"}}),
+        json.dumps(
+            {
+                "request": {
+                    "account_snapshot_root": "runtime_data/held_action_replay_sandboxes/demo/accounting/account_snapshot_history"
+                },
+                "results": {"effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/demo_run"},
+            }
+        ),
         encoding="utf-8",
     )
 

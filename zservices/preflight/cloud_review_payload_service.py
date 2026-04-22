@@ -378,10 +378,12 @@ def _build_responsibility_split_hint(formal_evidence_summary: dict[str, Any]) ->
             "style_fit_shadow_report",
             "held_action_score_report",
             "held_action_formal_candidate_evidence",
+            "held_action_same_direction_assist_apply_candidate_compare",
+            "held_action_h3_independent_override_readiness",
             "profit_path.aggregate.upstream_selection_loss",
         ],
         "posterior_sizing": ["position_sizing_posterior", "profit_path.aggregate.posterior_sizing_loss"],
-        "team_gate": ["team_gate_context", "profit_path.aggregate.team_gate_loss"],
+        "team_gate": ["team_gate_context", "held_quality_for_team_gate_shadow", "profit_path.aggregate.team_gate_loss"],
         "execution_constraints": ["promotion_evidence.execution_sanity", "profit_path.aggregate.execution_constraint_loss"],
         "cognitive_review": ["review_case_pack", "review_memory", "strategy_quality"],
     }
@@ -408,6 +410,24 @@ def _build_responsibility_split_hint(formal_evidence_summary: dict[str, Any]) ->
             or (
                 name == "held_action_formal_candidate_evidence"
                 and isinstance(formal_evidence_summary.get("held_action_formal_candidate_evidence"), dict)
+            )
+            or (
+                name == "held_action_same_direction_assist_apply_candidate_compare"
+                and isinstance(
+                    formal_evidence_summary.get("held_action_same_direction_assist_apply_candidate_compare"),
+                    dict,
+                )
+            )
+            or (
+                name == "held_action_h3_independent_override_readiness"
+                and isinstance(
+                    formal_evidence_summary.get("held_action_h3_independent_override_readiness"),
+                    dict,
+                )
+            )
+            or (
+                name == "held_quality_for_team_gate_shadow"
+                and isinstance(formal_evidence_summary.get("held_quality_for_team_gate_shadow"), dict)
             )
             or (
                 name == "position_sizing_posterior"

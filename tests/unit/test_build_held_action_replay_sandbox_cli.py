@@ -21,11 +21,12 @@ def _load_module():
 
 def test_build_held_action_replay_sandbox_cli_defaults_and_output(capsys, monkeypatch) -> None:
     module = _load_module()
+    captured_kwargs: dict[str, object] = {}
 
     monkeypatch.setattr(
         module,
         "run_held_action_replay_sandbox",
-        lambda **kwargs: {
+        lambda **kwargs: captured_kwargs.update(kwargs) or {
             "trace_id": "demo_trace",
             "artifacts": {
                 "sandbox_root": "runtime_data/held_action_replay_sandboxes/demo_trace",
@@ -40,6 +41,9 @@ def test_build_held_action_replay_sandbox_cli_defaults_and_output(capsys, monkey
     captured = capsys.readouterr().out
 
     assert rc == 0
+    assert captured_kwargs["plan_root"] == "reports/trader_plans"
+    assert captured_kwargs["round1_replay_mode"] == "rebuild_all_with_current_incumbents"
+    assert captured_kwargs["paper_trader_type"] == "default"
     assert "build_held_action_replay_sandbox ok" in captured
     assert "trace_id demo_trace" in captured
     assert "sandbox_root runtime_data/held_action_replay_sandboxes/demo_trace" in captured

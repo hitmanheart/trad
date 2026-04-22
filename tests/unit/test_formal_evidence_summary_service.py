@@ -1,0 +1,765 @@
+"""
+文件路径：tests/unit/test_formal_evidence_summary_service.py
+文件名：test_formal_evidence_summary_service.py
+文件职责：保护 formal_evidence_summary 的最小申请摘要契约，避免 Step C / H2 读板回退成靠人脑拼接判断。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from zservices.preflight.formal_evidence_summary_service import (
+    build_formal_evidence_summary,
+    build_held_action_same_direction_assist_gate_summary,
+    build_held_action_same_direction_assist_apply_request_summary,
+    build_held_action_h3_stage_completion_summary,
+    build_responsibility_layer_1_capability_handoff_summary,
+    build_responsibility_layer_1_completion_summary,
+    build_responsibility_layer_2_completion_summary,
+    build_responsibility_layer_3_completion_summary,
+    build_responsibility_layer_4_completion_summary,
+    build_responsibility_layer_5_completion_summary,
+    build_responsibility_layers_completion_overview,
+    build_rl_step_c_next_apply_candidate_summary,
+)
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
+def test_build_rl_step_c_next_apply_candidate_summary_prefers_lightest_field_first() -> None:
+    out = build_rl_step_c_next_apply_candidate_summary(
+        {
+            "selection_scores_raw": {
+                "field": "selection_scores_raw",
+                "capability_gate_status": "passed",
+                "capability_migration_ready": True,
+                "formal_behavior_gate_status": "blocked",
+                "formal_behavior_apply_allowed": False,
+                "formal_behavior_blockers": ["rl_closure_readiness_not_ready"],
+                "zero_behavior_gate_status": "passed",
+                "zero_behavior_apply_allowed": True,
+                "zero_behavior_blockers": [],
+                "zero_behavior_scope": "formal_signals_orders_positions_unchanged",
+                "money_gate_status": "passed",
+                "money_gate_blockers": [],
+                "system_review_status": "blocked",
+                "ready_for_deletion_discussion": True,
+                "ready_for_formal_deletion": False,
+                "blocking_reason": "rl_closure_readiness_not_ready",
+            },
+            "effective_scores": {
+                "field": "effective_scores",
+                "system_review_status": "blocked",
+                "ready_for_deletion_discussion": False,
+                "ready_for_formal_deletion": False,
+                "blocking_reason": "rl_closure_readiness_not_ready",
+            },
+        }
+    )
+
+    assert out is not None
+    assert out["field"] == "selection_scores_raw"
+    assert out["apply_path"] == "readonly_or_zero_behavior"
+    assert out["apply_path_status"] == "ready_for_zero_behavior_cleanup"
+    assert out["request_status"] == "zero_behavior_ready_for_apply"
+    assert out["path_blockers"] == []
+    for retired_key in (
+        "capability_migration_ready",
+        "zero_behavior_apply_allowed",
+        "formal_behavior_apply_allowed",
+        "money_gate_status",
+    ):
+        assert retired_key not in out
+    assert out["why_this_next"] == "lightest_candidate_first"
+    assert out["next_action"] == "apply_zero_behavior_serving_cleanup"
+    assert out["same_window_evidence_preparation"]["status"] == "not_needed_for_zero_behavior_apply"
+    assert out["same_window_evidence_preparation"]["open_blockers"] == []
+    assert "offline_eval_not_worse" in out["same_window_evidence_preparation"]["required_checks"]
+    assert "rl_closure_readiness_allows_formal_mainline_change" in out["same_window_evidence_preparation"]["required_checks"]
+
+
+def test_build_h2_apply_request_summary_auto_enables_when_gate_and_compare_pass() -> None:
+    out = build_held_action_same_direction_assist_apply_request_summary(
+        held_action_same_direction_assist={
+            "current_stage": "h1_formal_candidate",
+            "eligible_traders": ["stable", "explorer"],
+            "blocked_traders": ["trend", "opportunistic"],
+        },
+        held_action_same_direction_assist_gate={
+            "status": "passed",
+            "current_stage": "h1_formal_candidate",
+            "next_stage": "h2_same_direction_assist",
+            "reason": "",
+            "formal_apply_candidate_allowed": True,
+            "eligible_traders": ["stable", "explorer"],
+            "blocked_traders": ["trend", "opportunistic"],
+        },
+        held_action_same_direction_assist_apply_candidate_compare={
+            "system_review_status": "passed",
+            "formal_apply_candidate_allowed": True,
+            "blocking_reason": "",
+            "soft_warnings": ["not_all_traders_h2_candidate"],
+        },
+    )
+
+    assert out is not None
+    assert out["request_status"] == "auto_apply_active"
+    assert out["formal_apply_candidate_allowed"] is True
+    assert out["manual_decision_required"] is False
+    assert out["auto_apply_enabled"] is True
+    assert out["blocking_reason"] == ""
+    assert out["next_action"] == "keep_same_direction_assist_auto_enabled"
+    assert "自动进入正式同方向辅助层" in out["headline"]
+
+
+def test_build_h2_apply_request_summary_blocks_when_compare_passed_but_gate_blocked() -> None:
+    out = build_held_action_same_direction_assist_apply_request_summary(
+        held_action_same_direction_assist={"current_stage": "h1_formal_candidate"},
+        held_action_same_direction_assist_gate={
+            "status": "blocked_pending_system_review",
+            "current_stage": "h1_formal_candidate",
+            "next_stage": "h2_same_direction_assist",
+            "reason": "promotion_recommendation_blocked",
+            "formal_apply_candidate_allowed": False,
+            "eligible_traders": ["stable"],
+            "blocked_traders": ["trend", "opportunistic", "explorer"],
+        },
+        held_action_same_direction_assist_apply_candidate_compare={
+            "system_review_status": "passed",
+            "formal_apply_candidate_allowed": True,
+            "blocking_reason": "",
+            "soft_warnings": [],
+        },
+    )
+
+    assert out is not None
+    assert out["request_status"] == "blocked"
+    assert out["formal_apply_candidate_allowed"] is False
+    assert out["auto_apply_enabled"] is False
+    assert out["blocking_reason"] == "promotion_recommendation_blocked"
+    assert out["gate_status"] == "blocked_pending_system_review"
+    assert "当前未自动进入正式同方向辅助层" in out["headline"]
+    assert "compare 通过只代表证据来源可用" in out["headline"]
+
+
+def test_build_h2_gate_summary_reflects_compare_passed_when_summary_exists() -> None:
+    out = build_held_action_same_direction_assist_gate_summary(
+        held_action_formal_candidate_evidence={
+            "current_stage": "h1_formal_candidate",
+            "eligible_traders": ["stable", "explorer"],
+            "blocked_traders": ["trend", "opportunistic"],
+            "uniform_contract_required": True,
+            "apply_mode": "auto_when_compare_passed",
+            "by_trader": {
+                "stable": {"h2_candidate": True},
+                "explorer": {"h2_candidate": True},
+                "trend": {"h2_candidate": False},
+                "opportunistic": {"h2_candidate": False},
+            },
+        },
+        offline_eval={"by_trader": {"stable": {"status": "ready"}}},
+        promotion_evidence={"recommendation": {"decision": "no_action", "reason": ""}},
+        profit_path={"results": {"loss_layer_summary": {"dominant_loss_layers": []}}},
+        held_action_same_direction_assist_apply_candidate_compare={
+            "system_review_status": "passed",
+            "formal_apply_candidate_allowed": True,
+        },
+    )
+
+    assert out["status"] == "passed"
+    assert out["reason"] == ""
+    assert out["formal_apply_candidate_allowed"] is True
+    assert out["compare_system_review_status"] == "passed"
+    assert "same_direction_assist_compare_not_run" not in out["system_blockers"]
+
+
+def test_build_h2_gate_summary_treats_profitability_capital_block_as_scoped_block() -> None:
+    out = build_held_action_same_direction_assist_gate_summary(
+        held_action_formal_candidate_evidence={
+            "current_stage": "h1_formal_candidate",
+            "eligible_traders": ["stable"],
+            "blocked_traders": [],
+            "uniform_contract_required": True,
+            "apply_mode": "auto_when_compare_passed",
+            "by_trader": {"stable": {"h2_candidate": True}},
+        },
+        offline_eval={"by_trader": {"stable": {"status": "ready"}}},
+        promotion_evidence={
+            "recommendation": {
+                "decision": "propose_keep_default",
+                "reason": "test_fixture",
+                "capital_action_blockers": ["profitability_gate_capital_block"],
+                "formal_capital_action_allowed": False,
+                "readonly_diagnostics_allowed": True,
+            },
+            "profitability_gate": {
+                "status": "fail",
+                "reason": "candidate_worse_than_equal_weight: horizons=[60]",
+                "decision_level": "capital_block",
+                "attribution_status": "insufficient_exposure",
+                "blocks_formal_capital_action": True,
+                "blocks_readonly_diagnostics": False,
+            },
+        },
+        profit_path={"results": {"loss_layer_summary": {"dominant_loss_layers": []}}},
+        held_action_same_direction_assist_apply_candidate_compare={
+            "system_review_status": "passed",
+            "formal_apply_candidate_allowed": True,
+        },
+    )
+
+    assert out["status"] == "capital_action_blocked"
+    assert out["reason"] == "profitability_gate_capital_block"
+    assert out["formal_apply_candidate_allowed"] is False
+    assert out["formal_capital_action_allowed"] is False
+    assert out["readonly_diagnostics_allowed"] is True
+    assert "profitability_gate_failed" not in out["system_blockers"]
+    assert "profitability_gate_capital_block" in out["system_capital_action_blockers"]
+
+
+def test_build_responsibility_layer_2_completion_freezes_h3_and_marks_current_phase_done() -> None:
+    out = build_responsibility_layer_2_completion_summary(
+        style_fit_shadow_report={
+            "evidence_mode": "supervised",
+            "available_trader_count": 4,
+        },
+        held_action_score_report={
+            "evidence_mode": "supervised_shadow",
+            "formal_use_allowed": False,
+            "available_trader_count": 4,
+        },
+        held_action_formal_candidate_evidence={
+            "evidence_mode": "formal_candidate",
+            "same_direction_assist_stage": "h1_formal_candidate",
+            "h2_candidate_by_trader": {"stable": True, "explorer": True},
+        },
+        held_action_same_direction_assist_gate={
+            "status": "blocked_pending_system_review",
+            "reason": "promotion_recommendation_blocked",
+        },
+        held_action_same_direction_assist_apply_request={
+            "request_status": "blocked",
+            "next_stage": "h2_same_direction_assist",
+            "auto_apply_enabled": False,
+            "blocking_reason": "promotion_recommendation_blocked",
+        },
+    )
+
+    assert out["status"] == "complete_h0_to_h2_readonly_assist_h3_frozen"
+    assert out["apply_path"] == "bounded_responsibility_transfer"
+    assert out["h2_auto_apply_enabled"] is False
+    assert out["h2_request_status"] == "blocked"
+    assert out["h3_independent_override_allowed"] is False
+    assert "no_order_change" in out["risk_bounds"]
+    assert out["blockers"] == []
+
+
+def test_build_held_action_h3_stage_completion_marks_readonly_scaffold_done() -> None:
+    out = build_held_action_h3_stage_completion_summary(
+        responsibility_layer_2_completion={
+            "status": "complete_h0_to_h2_readonly_assist_h3_frozen",
+        },
+        held_action_h3_independent_override_readiness={
+            "status": "blocked_h3_frozen",
+            "current_stage": "h3_research_readiness",
+            "apply_path": "capital_behavior_change",
+            "rl_feedback_policy": "forbid_direct_feedback_except_auxiliary_context_experiment",
+            "default_rl_feedback_allowed": False,
+            "global_h3_enable_allowed": False,
+            "formal_apply_allowed": False,
+            "behavior_changed": False,
+            "formal_holding_decision_override": False,
+            "all_trader_enable_policy": "all_or_none",
+            "ready_trader_count": 0,
+            "blocked_trader_count": 4,
+            "shared_feature_count": 3,
+            "feature_scope_mode": "shared_held_factors_plus_trader_specific_features",
+            "global_blockers": ["formal_h3_disabled_by_contract", "h3_compare_not_ready"],
+        },
+        held_quality_for_team_gate_shadow={
+            "status": "shadow_ready",
+            "current_stage": "h3_team_gate_held_shadow",
+            "apply_path": "capital_behavior_change",
+            "rl_feedback_policy": "forbid_direct_feedback_except_auxiliary_context_experiment",
+            "default_rl_feedback_allowed": False,
+            "team_gate_shadow_allowed": True,
+            "team_gate_formal_weight_allowed": False,
+            "behavior_changed": False,
+            "formal_holding_decision_override": False,
+            "usable_trader_count": 2,
+            "blocked_trader_count": 2,
+        },
+    )
+
+    assert out["status"] == "complete_readonly_h3_research_scaffold_formal_override_frozen"
+    assert out["apply_path"] == "capital_behavior_change"
+    assert out["step_statuses"]["step1_layer2_completion_kept"] == "passed"
+    assert out["step_statuses"]["step2_h3_readiness_card"] == "passed"
+    assert out["step_statuses"]["step3_team_gate_held_shadow"] == "passed"
+    assert out["step_statuses"]["step4_rl_feedback_guard"] == "passed"
+    assert out["step_statuses"]["step5_formal_h3_request"] == "frozen_pending_h3_compare_and_capital_behavior_gate"
+    assert out["global_h3_enable_allowed"] is False
+    assert out["formal_apply_allowed"] is False
+    assert out["team_gate_formal_weight_allowed"] is False
+    assert out["rl_mainline_feedback_allowed"] is False
+    assert out["blockers"] == []
+    assert "h3_compare_required_before_any_formal_request" in out["risk_bounds"]
+
+
+def test_build_responsibility_layer_1_completion_keeps_money_claim_strict() -> None:
+    out = build_responsibility_layer_1_completion_summary(
+        stock_selection_quality={
+            "quality_run_id": "selector_quality_demo",
+            "feature_set_version": "stock_selection_features_v6_sector_top3",
+            "label_family_version": "label_v7",
+            "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+            "execution_mode": "training_runtime",
+            "trader_count": 4,
+            "by_trader": {"stable": {}, "trend": {}, "opportunistic": {}, "explorer": {}},
+        },
+        style_fit_shadow_report={
+            "evidence_mode": "shadow",
+            "formal_use_allowed": False,
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_model_load_status": "ok",
+            "style_fit_shadow_loaded_trader_count": 4,
+            "available_trader_count": 4,
+            "fit_trader_count": 1,
+            "mismatch_trader_count": 2,
+        },
+        upstream_selection_repair_priority={
+            "status": "ready",
+            "summary_line": "先修=explorer/opportunistic/trend/stable",
+            "priority_rows": [
+                {"trader_type": "explorer", "priority_tier": "high"},
+                {"trader_type": "opportunistic", "priority_tier": "high"},
+            ],
+        },
+    )
+
+    assert out["responsibility_layer"] == "layer_1_selector_upstream_candidate_quality"
+    assert out["status"] == "complete_readonly_selector_responsibility_strict_money_split"
+    assert out["apply_path"] == "bounded_responsibility_transfer"
+    assert out["selector_responsibility_review_ready"] is True
+    assert out["formal_selector_model_change_allowed"] is False
+    assert out["formal_selector_registry_change_allowed"] is False
+    assert out["formal_selector_money_improvement_confirmed"] is False
+    assert out["priority_traders"] == ["explorer", "opportunistic"]
+    assert out["blockers"] == []
+    assert "selector_pair_evidence_required_before_money_claim" in out["risk_bounds"]
+
+
+def test_build_responsibility_layer_1_capability_handoff_reuses_existing_evidence_without_script() -> None:
+    out = build_responsibility_layer_1_capability_handoff_summary(
+        stock_selection_quality={
+            "quality_run_id": "selector_quality_demo",
+            "feature_set_version": "stock_selection_features_v6_sector_top3",
+            "label_family_version": "label_v7",
+            "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+        },
+        style_fit_shadow_report={
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_loaded_trader_count": 4,
+            "per_trader": {
+                "explorer": {"style_fit_bucket": "mismatch"},
+                "opportunistic": {"style_fit_bucket": "mismatch"},
+            },
+        },
+        upstream_selection_repair_priority={
+            "status": "ready",
+            "summary_line": "先修=explorer/opportunistic",
+            "priority_rows": [
+                {
+                    "trader_type": "explorer",
+                    "priority_tier": "high",
+                    "blocking_horizons": ["20d", "60d"],
+                    "tail_negative_weeks": 7,
+                    "weighted_top10_avg_return": -0.0626,
+                    "weighted_rank_ic_mean": 0.0635,
+                    "money_first_status": "negative",
+                    "reason": "selector_money_first_v2 加权真钱层为负",
+                    "next_focus": "优先做该 trader 的 feature_scope 修订配对实验",
+                },
+                {
+                    "trader_type": "opportunistic",
+                    "priority_tier": "high",
+                    "blocking_horizons": ["20d", "60d"],
+                    "tail_negative_weeks": 6,
+                    "weighted_top10_avg_return": -0.0241,
+                    "money_first_status": "negative",
+                },
+            ],
+        },
+        responsibility_layer_1_completion={
+            "status": "complete_readonly_selector_responsibility_strict_money_split",
+        },
+    )
+
+    assert out["status"] == "ready_for_selector_repair_plan_readonly"
+    assert out["apply_path"] == "bounded_responsibility_transfer"
+    assert out["script_added"] is False
+    assert out["new_latest_or_history_added"] is False
+    assert out["existing_evidence_sufficient_for_next_step"] is True
+    assert out["selected_repair_traders"] == ["explorer", "opportunistic"]
+    assert out["top_weaknesses"][0]["weakness_type"] == "selector_money_first_negative"
+    assert out["style_fit_mismatch_traders"] == ["explorer", "opportunistic"]
+    assert out["formal_selector_model_change_allowed"] is False
+    assert out["formal_selector_registry_change_allowed"] is False
+    assert out["formal_selector_money_claim_allowed"] is False
+    assert "no_rl_reward_observation_serving_feedback" in out["risk_bounds"]
+    assert out["blockers"] == []
+
+
+def test_build_responsibility_layer_1_capability_handoff_marks_negative_selector_pair_do_not_adopt() -> None:
+    out = build_responsibility_layer_1_capability_handoff_summary(
+        stock_selection_quality={
+            "quality_run_id": "selector_quality_demo",
+            "feature_set_version": "stock_selection_features_v6_sector_top3",
+            "label_family_version": "label_v7",
+            "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+        },
+        style_fit_shadow_report={
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_loaded_trader_count": 4,
+            "per_trader": {"opportunistic": {"style_fit_bucket": "mismatch"}},
+        },
+        upstream_selection_repair_priority={
+            "status": "ready",
+            "summary_line": "先修=opportunistic",
+            "priority_rows": [
+                {
+                    "trader_type": "opportunistic",
+                    "priority_tier": "high",
+                    "blocking_horizons": ["20d", "60d"],
+                    "weighted_top10_avg_return": -0.0241,
+                    "money_first_status": "negative",
+                },
+            ],
+        },
+        responsibility_layer_1_completion={
+            "status": "complete_readonly_selector_responsibility_strict_money_split",
+        },
+        stock_selector_factor_matrix={
+            "experiment_records": [
+                {
+                    "run_id": "selector_quality_repair__baseline",
+                    "generated_at": "2026-04-21T18:26:22+00:00",
+                    "record_status": "retrained_reference",
+                    "experiment_domain": "",
+                    "paired_control_run_id": "pair_label_o",
+                    "paired_control_role": "baseline_shared",
+                    "target_traders": [],
+                    "stock_selection_quality_history_path": "/app/runtime_data/baseline.json",
+                    "final_score_layer": {
+                        "by_trader": [
+                            {
+                                "trader_type": "opportunistic",
+                                "weighted_total_score": -0.0074,
+                                "weighted_top10_avg_return": -0.0241,
+                                "weighted_status": "negative",
+                            }
+                        ]
+                    },
+                },
+                {
+                    "run_id": "selector_quality_repair__label_o",
+                    "generated_at": "2026-04-21T19:12:44+00:00",
+                    "record_status": "tested_success_pending_review",
+                    "experiment_domain": "label_domain",
+                    "label_domain_experiment": "label_o_tail_guard_007",
+                    "trader_label_domain_experiment": "label_o_tail_guard_007",
+                    "paired_control_run_id": "pair_label_o",
+                    "paired_control_role": "opportunistic_label_only_delta",
+                    "target_traders": ["opportunistic"],
+                    "stock_selection_quality_history_path": "/app/runtime_data/candidate.json",
+                    "final_score_layer": {
+                        "by_trader": [
+                            {
+                                "trader_type": "opportunistic",
+                                "weighted_total_score": -0.0170,
+                                "weighted_top10_avg_return": -0.0383,
+                                "weighted_status": "negative",
+                            }
+                        ]
+                    },
+                },
+            ]
+        },
+    )
+
+    assert out["selector_repair_pair_review_status"] == "latest_selected_pairs_negative"
+    assert out["recommended_next_action"] == "design_next_selector_repair_hypothesis_for_negative_pairs"
+    assert out["tested_selector_repair_pair_reviews"][0]["review_status"] == "negative"
+    assert out["tested_selector_repair_pair_reviews"][0]["adoption_recommendation"] == "do_not_adopt"
+    assert abs(out["tested_selector_repair_pair_reviews"][0]["delta_weighted_top10_avg_return"] + 0.0142) < 1e-12
+    assert out["rejected_selector_repair_hypotheses"][0]["trader_label_domain_experiment"] == "label_o_tail_guard_007"
+    assert out["selector_repair_next_hypotheses"][0]["hypothesis_id"] == (
+        "selector_opportunistic_executable_quality_breakout_v1"
+    )
+    assert out["selector_repair_next_hypotheses"][0]["implementation_status"] == (
+        "implemented_preset_pending_paired_control"
+    )
+    assert out["selector_repair_next_hypotheses"][0]["formal_selector_registry_change_allowed"] is False
+    assert out["selector_repair_next_hypotheses"][0]["paired_control_training_allowed"] is True
+    assert "label_o_tail_guard_007" in out["selector_repair_next_hypotheses"][0]["forbidden_repeats"]
+
+
+def test_build_responsibility_layer_3_completion_splits_readonly_review_from_strict_enforce() -> None:
+    out = build_responsibility_layer_3_completion_summary(
+        position_sizing_posterior={
+            "generated_at": "2026-04-21T04:39:37+00:00",
+            "window_end_latest": "2026-04-17",
+            "ready_for_governed_enforce": False,
+            "reason": "too_few_windows_per_trader",
+            "windows_used": 14,
+            "traders_ready_count": 4,
+            "trader_credibility_summary": {
+                "status": "ready",
+                "min_windows_per_trader": 12,
+                "by_trader": {"stable": {"ready_horizons": 2}},
+            },
+            "regime_conditional_credibility": {
+                "status": "missing_regime_labels",
+                "regime_count": 0,
+                "policy": "readonly_reference_only",
+            },
+            "rebalance_evidence_thresholds": {
+                "status": "readonly_diagnostic",
+                "threshold_source": "edge_lcb_positive_v0",
+                "policy": "只读诊断，不直接触发换仓",
+            },
+        },
+    )
+
+    assert out["responsibility_layer"] == "layer_3_posterior_position_confidence"
+    assert out["status"] == "complete_readonly_posterior_confidence_strict_enforce_split"
+    assert out["apply_path"] == "bounded_responsibility_transfer"
+    assert out["posterior_step_c_review_ready"] is True
+    assert out["formal_position_sizing_enforce_allowed"] is False
+    assert out["ready_for_governed_enforce"] is False
+    assert out["enforce_reason"] == "too_few_windows_per_trader"
+    assert out["blockers"] == []
+    assert "regime_conditional_credibility_status=missing_regime_labels" in out["soft_warnings"]
+    assert "ready_for_governed_enforce_remains_strict" in out["risk_bounds"]
+
+
+def test_build_responsibility_layer_4_completion_keeps_team_gate_apply_strict() -> None:
+    out = build_responsibility_layer_4_completion_summary(
+        team_gate_context={
+            "policy_status": "ok",
+            "policy_environment_count": 3,
+            "policy_trader_types": ["stable", "trend", "opportunistic", "explorer"],
+            "environment": "trend_down",
+            "risk_level": "medium",
+            "seat_budget_status": "success",
+            "seat_apply_mode_effective": "preview",
+            "seat_count": 4,
+            "active_seat_count": 3,
+            "limited_seat_count": 1,
+            "frozen_seat_count": 0,
+            "performance_evidence_status": "ok",
+            "risk_hard_limits_status": "ok",
+        },
+    )
+
+    assert out["responsibility_layer"] == "layer_4_team_gate_trader_weight_coordination"
+    assert out["status"] == "complete_readonly_team_coordination_strict_apply_split"
+    assert out["apply_path"] == "bounded_responsibility_transfer"
+    assert out["team_gate_coordination_review_ready"] is True
+    assert out["formal_team_weight_change_allowed"] is False
+    assert out["formal_seat_budget_behavior_change_allowed"] is False
+    assert out["blockers"] == []
+    assert "team_gate_long_window_compare_required_before_apply" in out["risk_bounds"]
+
+
+def test_build_responsibility_layer_5_completion_keeps_rl_retention_boundary_readonly() -> None:
+    out = build_responsibility_layer_5_completion_summary(
+        rl_closure_readiness={
+            "status": "not_ready",
+            "reason": "upstream_or_posterior_or_behavior_evidence_not_ready",
+            "formal_mainline_change_allowed": False,
+            "step_c_review_ready": True,
+            "rl_feedback_policy": "readonly_shadow_only",
+        },
+    )
+
+    assert out["responsibility_layer"] == "layer_5_rl_retained_local_action_and_held_adjustment"
+    assert out["status"] == "complete_rl_retention_boundary_readonly"
+    assert out["apply_path"] == "bounded_responsibility_transfer"
+    assert out["rl_retention_boundary_review_ready"] is True
+    assert out["formal_rl_mainline_change_allowed"] is False
+    assert "trader_intended_target_position" in out["retained_responsibilities"]
+    assert "held_exit" in out["retained_responsibilities"]
+    assert "final_team_gate_decision" in out["forbidden_feedback_to_rl"]
+    assert "no_reward_change" in out["risk_bounds"]
+    assert out["blockers"] == []
+
+
+def test_build_responsibility_layers_completion_overview_reuses_existing_cards_without_script() -> None:
+    out = build_responsibility_layers_completion_overview(
+        responsibility_layer_1_completion={
+            "status": "complete_readonly_selector_responsibility_strict_money_split",
+            "apply_path": "bounded_responsibility_transfer",
+            "blockers": [],
+        },
+        responsibility_layer_2_completion={
+            "status": "complete_h0_to_h2_readonly_assist_h3_frozen",
+            "apply_path": "bounded_responsibility_transfer",
+            "blockers": [],
+        },
+        responsibility_layer_3_completion={
+            "status": "complete_readonly_posterior_confidence_strict_enforce_split",
+            "apply_path": "bounded_responsibility_transfer",
+            "blockers": [],
+        },
+        responsibility_layer_4_completion={
+            "status": "complete_readonly_team_coordination_strict_apply_split",
+            "apply_path": "bounded_responsibility_transfer",
+            "blockers": [],
+        },
+        responsibility_layer_5_completion={
+            "status": "complete_rl_retention_boundary_readonly",
+            "apply_path": "bounded_responsibility_transfer",
+            "blockers": [],
+        },
+        held_action_h3_stage_completion={
+            "status": "complete_readonly_h3_research_scaffold_formal_override_frozen",
+            "formal_apply_allowed": False,
+            "global_h3_enable_allowed": False,
+            "team_gate_formal_weight_allowed": False,
+            "rl_mainline_feedback_allowed": False,
+        },
+    )
+
+    assert out["status"] == "complete_all_five_layers_current_phase_readonly_overview"
+    assert out["apply_path"] == "bounded_responsibility_transfer"
+    assert out["script_added"] is False
+    assert out["new_latest_or_history_added"] is False
+    assert out["completed_layer_count"] == 5
+    assert out["incomplete_layer_count"] == 0
+    assert out["all_layers_current_phase_completed"] is True
+    assert out["h3_formal_override_frozen"] is True
+    assert out["formal_behavior_change_allowed"] is False
+    assert out["rl_overall_burden_reduction_claim_allowed"] is False
+    assert "no_new_script" in out["risk_bounds"]
+    assert "no_new_latest_or_history" in out["risk_bounds"]
+    assert out["blockers"] == []
+
+
+def test_build_formal_evidence_summary_reads_h3_independent_override_readiness(tmp_path: Path) -> None:
+    runtime = tmp_path / "runtime_data"
+    _write_json(
+        runtime / "tmp" / "style_fit_shadow_report_last.json",
+        {
+            "evidence_mode": "supervised",
+            "summary": {"available_trader_count": 4},
+        },
+    )
+    _write_json(
+        runtime / "tmp" / "held_action_score_report_last.json",
+        {
+            "evidence_mode": "supervised_shadow",
+            "formal_use_allowed": False,
+            "summary": {"available_trader_count": 4, "held_action_count": 2},
+        },
+    )
+    _write_json(
+        runtime / "tmp" / "held_action_formal_candidate_evidence_last.json",
+        {
+            "evidence_mode": "formal_candidate",
+            "formal_use_allowed": False,
+            "same_direction_assist_stage": "h1_formal_candidate",
+            "h2_readiness_summary": {
+                "current_stage": "h1_formal_candidate",
+                "next_stage": "h2_same_direction_assist",
+                "uniform_contract_required": True,
+                "apply_mode": "auto_when_compare_passed",
+                "eligible_trader_count": 1,
+                "eligible_traders": ["stable"],
+                "blocked_traders": ["trend", "opportunistic", "explorer"],
+            },
+            "h2_candidate_by_trader": {"stable": True},
+            "by_trader": {"stable": {"h2_candidate": True}},
+        },
+    )
+    _write_json(
+        runtime / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_last.json",
+        {
+            "system_review_status": "passed",
+            "formal_apply_candidate_allowed": True,
+        },
+    )
+    _write_json(runtime / "trading_plan_offline_eval_last.json", {"results": {}, "by_trader": {"stable": {}}})
+    _write_json(runtime / "promotion_evidence_last.json", {"recommendation": {"decision": "no_action"}})
+    _write_json(runtime / "profit_path_diagnostics_last.json", {"results": {"loss_layer_summary": {"dominant_loss_layers": []}}})
+    _write_json(
+        runtime / "tmp" / "held_action_h3_independent_override_readiness_last.json",
+        {
+            "status": "blocked_h3_frozen",
+            "current_stage": "h3_research_readiness",
+            "apply_path": "capital_behavior_change",
+            "rl_feedback_policy": "forbid_direct_feedback_except_auxiliary_context_experiment",
+            "default_rl_feedback_allowed": False,
+            "global_h3_enable_allowed": False,
+            "formal_apply_allowed": False,
+            "behavior_changed": False,
+            "formal_holding_decision_override": False,
+            "all_trader_enable_policy": "all_or_none",
+            "summary": {"headline": "H3 frozen", "ready_trader_count": 0, "blocked_trader_count": 4},
+            "global_blockers": ["h3_compare_not_ready"],
+            "shared_feature_cols": ["confidence_0_1", "return_5d"],
+            "feature_scope_mode": "shared_held_factors_plus_trader_specific_features",
+            "by_trader": {
+                "stable": {
+                    "h3_candidate": False,
+                    "readiness_status": "blocked",
+                    "sample_count": 10,
+                    "feature_count": 2,
+                    "readiness_block_reasons": ["h3_compare_not_ready"],
+                }
+            },
+        },
+    )
+    _write_json(
+        runtime / "tmp" / "held_quality_for_team_gate_shadow_last.json",
+        {
+            "status": "shadow_ready",
+            "current_stage": "h3_team_gate_held_shadow",
+            "apply_path": "capital_behavior_change",
+            "rl_feedback_policy": "forbid_direct_feedback_except_auxiliary_context_experiment",
+            "default_rl_feedback_allowed": False,
+            "team_gate_shadow_allowed": True,
+            "team_gate_formal_weight_allowed": False,
+            "behavior_changed": False,
+            "formal_holding_decision_override": False,
+            "summary": {"headline": "shadow only", "usable_trader_count": 1, "blocked_trader_count": 3},
+            "global_blockers": ["team_gate_formal_weight_change_forbidden"],
+            "by_trader": {"stable": {"held_action_count": 2, "same_direction_count": 1, "conflict_count": 1}},
+        },
+    )
+
+    summary, sources = build_formal_evidence_summary(input_root=runtime)
+
+    h3 = summary["held_action_h3_independent_override_readiness"]
+    assert h3["status"] == "blocked_h3_frozen"
+    assert h3["apply_path"] == "capital_behavior_change"
+    assert h3["global_h3_enable_allowed"] is False
+    assert h3["shared_feature_count"] == 2
+    assert sources["held_action_h3_independent_override_readiness"].endswith(
+        "runtime_data/tmp/held_action_h3_independent_override_readiness_last.json"
+    )
+    held_quality = summary["held_quality_for_team_gate_shadow"]
+    assert held_quality["status"] == "shadow_ready"
+    assert held_quality["team_gate_formal_weight_allowed"] is False
+    assert held_quality["by_trader"]["stable"]["held_action_count"] == 2
+    h3_completion = summary["held_action_h3_stage_completion"]
+    assert h3_completion["status"] == "complete_readonly_h3_research_scaffold_formal_override_frozen"
+    assert h3_completion["formal_apply_allowed"] is False
+    assert h3_completion["rl_mainline_feedback_allowed"] is False
+    assert sources["held_quality_for_team_gate_shadow"].endswith(
+        "runtime_data/tmp/held_quality_for_team_gate_shadow_last.json"
+    )

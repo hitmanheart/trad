@@ -25,6 +25,9 @@ from share.contracts.model_version_contracts import (
     HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION,
 )
 from zservices.preflight.held_action_score_report_service import generate_held_action_score_report
+from zservices.preflight.held_action_formal_candidate_evidence_service import (
+    discover_formal_candidate_reports_roots,
+)
 from zservices.training.held_action_shadow_shared import (
     DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED,
     HELD_ACTION_MODEL_READINESS_INSUFFICIENT,
@@ -93,41 +96,11 @@ def load_previous_training_summary(runtime_dir: Path) -> dict[str, Any]:
 
 
 def discover_default_reports_roots(*, repo_root: Path, runtime_dir: Path) -> list[Path]:
-    roots: list[Path] = []
-    official = repo_root / "reports" / "trader_plans"
-    if official.exists():
-        roots.append(official)
-    reset_archives_root = runtime_dir / "reset_archives"
-    if reset_archives_root.exists():
-        for candidate in sorted(reset_archives_root.glob("trading_reset_*/reports__trader_plans")):
-            if candidate.is_dir():
-                roots.append(candidate)
-    replay_candidates = [
-        runtime_dir / "production_aligned_replay_last.json",
-        *sorted((runtime_dir / "production_aligned_replay_history").glob("*.json"), reverse=True)[:20],
-    ]
-    for candidate in replay_candidates:
-        if not candidate.exists():
-            continue
-        try:
-            payload = json.loads(candidate.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        effective_plan_root = str(((payload.get("results") or {}).get("effective_plan_root")) or "").strip()
-        if not effective_plan_root:
-            continue
-        plan_root = repo_root / effective_plan_root if not Path(effective_plan_root).is_absolute() else Path(effective_plan_root)
-        if plan_root.exists() and plan_root.is_dir():
-            roots.append(plan_root)
-    deduped: list[Path] = []
-    seen: set[str] = set()
-    for root in roots:
-        key = root.as_posix()
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(root)
-    return deduped
+    return discover_formal_candidate_reports_roots(
+        repo_root=repo_root,
+        runtime_dir=runtime_dir,
+        include_replay=True,
+    )
 
 
 def _collect_training_rows(

@@ -1,0 +1,44 @@
+"""
+文件路径：tools/diagnostics/build_rl_step_c_system_review.py
+文件名：build_rl_step_c_system_review.py
+文件职责：手动构建 Step C `readonly_candidate_for_rl` 字段的系统级复核卡。
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from zservices.preflight.rl_step_c_system_review_service import (
+    ALLOWED_FIELDS,
+    generate_rl_step_c_system_review,
+)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Build RL Step C system review artifact.")
+    parser.add_argument("--field", choices=sorted(ALLOWED_FIELDS), required=True)
+    parser.add_argument("--input-root", default="runtime_data")
+    parser.add_argument("--output-root", default="runtime_data")
+    parser.add_argument("--history-keep", type=int, default=10)
+    args = parser.parse_args()
+
+    payload = generate_rl_step_c_system_review(
+        field=str(args.field),
+        input_root=Path(args.input_root),
+        output_root=Path(args.output_root),
+        write=True,
+        history_keep=int(args.history_keep),
+    )
+    print(f"build_rl_step_c_system_review ok field={str(payload.get('field') or '')}")
+    print(f"apply_path {str(payload.get('apply_path') or '')}")
+    print(f"apply_path_status {str(payload.get('apply_path_status') or '')}")
+    print(f"system_review_status {str(payload.get('system_review_status') or '')}")
+    print(f"blocking_reason {str(payload.get('blocking_reason') or '')}")
+    print(f"path_blockers {','.join(str(item or '') for item in (payload.get('path_blockers') or []))}")
+    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    print(f"last_path {str(artifacts.get('last_path') or '')}")
+
+
+if __name__ == "__main__":
+    main()

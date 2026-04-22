@@ -15,6 +15,12 @@ from pathlib import Path
 from typing import Any
 
 from zservices.preflight.held_action_score_report_service import generate_held_action_score_report
+from zservices.training.held_action_shadow_shared import (
+    HELD_ACTION_MODEL_READINESS_INSUFFICIENT,
+    HELD_ACTION_MODEL_READINESS_PENDING,
+    HELD_ACTION_MODEL_READINESS_STALE,
+    HELD_ACTION_MODEL_READINESS_TRAINED,
+)
 
 
 SCHEMA_VERSION = "held_action_formal_candidate_evidence_v0"
@@ -23,7 +29,14 @@ DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_REPORTS_ROOT = Path("reports") / "trader_plans"
 DEFAULT_HISTORY_KEEP = 10
 DEFAULT_MAX_DATES_PER_ROOT = 60
+DEFAULT_INCLUDE_REPLAY_ROOTS = False
 _TRADERS = ("stable", "trend", "opportunistic", "explorer")
+_READINESS_PRIORITY = (
+    HELD_ACTION_MODEL_READINESS_TRAINED,
+    HELD_ACTION_MODEL_READINESS_STALE,
+    HELD_ACTION_MODEL_READINESS_PENDING,
+    HELD_ACTION_MODEL_READINESS_INSUFFICIENT,
+)
 
 
 def _utc_now_iso() -> str:
@@ -55,6 +68,79 @@ def _root_kind(root: Path) -> str:
     return "unknown"
 
 
+def _resolve_effective_plan_root(*, repo_root: Path, payload: dict[str, Any]) -> Path | None:
+    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    effective_plan_root = str(results.get("effective_plan_root") or "").strip()
+    if not effective_plan_root:
+        return None
+    root = Path(effective_plan_root)
+    if not root.is_absolute():
+        root = repo_root / root
+    return root if root.exists() and root.is_dir() else None
+
+
+def _payload_has_replay_account_context(payload: dict[str, Any]) -> bool:
+    request = payload.get("request") if isinstance(payload.get("request"), dict) else {}
+    account_snapshot_root = str(request.get("account_snapshot_root") or "").strip()
+    if account_snapshot_root:
+        return True
+    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    backfill = results.get("backfill") if isinstance(results.get("backfill"), dict) else {}
+    if str(backfill.get("status") or "") != "ok":
+        return False
+    considered_days = int(backfill.get("considered_days") or 0)
+    missing_snapshot_days = int(backfill.get("days_with_missing_account_snapshot") or 0)
+    return considered_days > 0 and missing_snapshot_days < considered_days
+
+
+def discover_formal_candidate_reports_roots(
+    *,
+    repo_root: Path,
+    runtime_dir: Path,
+    include_replay: bool = DEFAULT_INCLUDE_REPLAY_ROOTS,
+) -> list[Path]:
+    roots: list[Path] = []
+    official = repo_root / DEFAULT_REPORTS_ROOT
+    if official.exists():
+        roots.append(official)
+
+    reset_archives_root = runtime_dir / "reset_archives"
+    if reset_archives_root.exists():
+        for candidate in sorted(reset_archives_root.glob("trading_reset_*/reports__trader_plans")):
+            if candidate.is_dir():
+                roots.append(candidate)
+
+    if bool(include_replay):
+        replay_candidates = [
+            runtime_dir / "production_aligned_replay_last.json",
+            *sorted((runtime_dir / "production_aligned_replay_history").glob("*.json"), reverse=True)[:20],
+        ]
+        for candidate in replay_candidates:
+            if not candidate.exists():
+                continue
+            try:
+                payload = json.loads(candidate.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if not _payload_has_replay_account_context(payload):
+                continue
+            resolved_root = _resolve_effective_plan_root(repo_root=repo_root, payload=payload)
+            if resolved_root is not None:
+                roots.append(resolved_root)
+
+    deduped: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        key = root.as_posix()
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(root)
+    return deduped
+
+
 def _date_dirs(root: Path, max_dates: int) -> list[Path]:
     if not root.exists() or not root.is_dir():
         return []
@@ -77,11 +163,147 @@ def _empty_trader_row() -> dict[str, Any]:
         "same_direction_count": 0,
         "formal_candidate_allowed_count": 0,
         "rule_fallback_count": 0,
+        "model_readiness_counts": {},
     }
 
 
 def _inc(row: dict[str, Any], key: str, amount: int = 1) -> None:
     row[key] = int(row.get(key) or 0) + int(amount)
+
+
+def _inc_nested_count(row: dict[str, Any], key: str, nested_key: str, amount: int = 1) -> None:
+    bucket = row.get(key)
+    if not isinstance(bucket, dict):
+        bucket = {}
+        row[key] = bucket
+    normalized_key = str(nested_key or "").strip() or "unknown"
+    bucket[normalized_key] = int(bucket.get(normalized_key) or 0) + int(amount)
+
+
+def _resolve_model_readiness(model_readiness_counts: dict[str, Any]) -> str:
+    if not isinstance(model_readiness_counts, dict) or not model_readiness_counts:
+        return HELD_ACTION_MODEL_READINESS_INSUFFICIENT
+    for candidate in _READINESS_PRIORITY:
+        if int(model_readiness_counts.get(candidate) or 0) > 0:
+            return candidate
+    rows = sorted(
+        ((str(key), int(value or 0)) for key, value in model_readiness_counts.items()),
+        key=lambda item: (-item[1], item[0]),
+    )
+    return rows[0][0] if rows else HELD_ACTION_MODEL_READINESS_INSUFFICIENT
+
+
+def _build_same_direction_assist_readiness(
+    *,
+    trader_type: str,
+    row: dict[str, Any],
+) -> dict[str, Any]:
+    held_action_count = int(row.get("held_action_count") or 0)
+    supervised_action_count = int(row.get("supervised_action_count") or 0)
+    same_direction_count = int(row.get("same_direction_count") or 0)
+    formal_candidate_allowed_count = int(row.get("formal_candidate_allowed_count") or 0)
+    rule_fallback_count = int(row.get("rule_fallback_count") or 0)
+    model_readiness_counts = row.get("model_readiness_counts") if isinstance(row.get("model_readiness_counts"), dict) else {}
+    model_readiness = _resolve_model_readiness(model_readiness_counts)
+    if held_action_count <= 0:
+        reason = "no_held_actions_in_window"
+        stage = "h1_formal_candidate"
+        eligible = False
+    elif model_readiness == HELD_ACTION_MODEL_READINESS_INSUFFICIENT:
+        reason = "insufficient_samples"
+        stage = "h1_formal_candidate"
+        eligible = False
+    elif model_readiness == HELD_ACTION_MODEL_READINESS_PENDING:
+        reason = "pending_training"
+        stage = "h1_formal_candidate"
+        eligible = False
+    elif model_readiness == HELD_ACTION_MODEL_READINESS_STALE:
+        reason = "stale_previous_version_kept"
+        stage = "h1_formal_candidate"
+        eligible = False
+    elif supervised_action_count <= 0:
+        reason = "supervised_actions_missing"
+        stage = "h1_formal_candidate"
+        eligible = False
+    elif same_direction_count <= 0:
+        reason = "same_direction_evidence_missing"
+        stage = "h1_formal_candidate"
+        eligible = False
+    elif formal_candidate_allowed_count <= 0:
+        reason = "formal_candidate_allowed_missing"
+        stage = "h1_formal_candidate"
+        eligible = False
+    else:
+        reason = "system_level_apply_not_requested"
+        stage = "h2_candidate"
+        eligible = True
+    return {
+        "trader_type": trader_type,
+        "same_direction_assist_stage": stage,
+        "h2_candidate": bool(eligible),
+        "formal_disabled_with_reason": reason,
+        "model_readiness": model_readiness,
+        "held_action_count": held_action_count,
+        "supervised_action_count": supervised_action_count,
+        "same_direction_count": same_direction_count,
+        "formal_candidate_allowed_count": formal_candidate_allowed_count,
+        "rule_fallback_count": rule_fallback_count,
+        "same_direction_rate": round(float(same_direction_count) / float(held_action_count), 6) if held_action_count else None,
+        "formal_candidate_allowed_rate": (
+            round(float(formal_candidate_allowed_count) / float(held_action_count), 6) if held_action_count else None
+        ),
+        "supervised_action_rate": (
+            round(float(supervised_action_count) / float(held_action_count), 6) if held_action_count else None
+        ),
+        "rule_fallback_rate": round(float(rule_fallback_count) / float(held_action_count), 6) if held_action_count else None,
+    }
+
+
+def build_same_direction_assist_consumer_summary(raw: dict[str, Any] | None) -> dict[str, Any]:
+    payload = raw if isinstance(raw, dict) else {}
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    h2_readiness_summary = (
+        payload.get("h2_readiness_summary")
+        if isinstance(payload.get("h2_readiness_summary"), dict)
+        else {}
+    )
+    readiness_by_trader = (
+        payload.get("same_direction_assist_readiness_by_trader")
+        if isinstance(payload.get("same_direction_assist_readiness_by_trader"), dict)
+        else {}
+    )
+    by_trader: dict[str, Any] = {}
+    for trader in _TRADERS:
+        item = readiness_by_trader.get(trader) if isinstance(readiness_by_trader.get(trader), dict) else {}
+        by_trader[str(trader)] = {
+            "same_direction_assist_stage": str(item.get("same_direction_assist_stage") or "h1_formal_candidate"),
+            "h2_candidate": bool(item.get("h2_candidate")),
+            "formal_disabled_with_reason": str(item.get("formal_disabled_with_reason") or ""),
+            "model_readiness": str(item.get("model_readiness") or ""),
+            "held_action_count": int(item.get("held_action_count") or 0),
+            "same_direction_count": int(item.get("same_direction_count") or 0),
+            "formal_candidate_allowed_count": int(item.get("formal_candidate_allowed_count") or 0),
+            "same_direction_rate": item.get("same_direction_rate"),
+            "formal_candidate_allowed_rate": item.get("formal_candidate_allowed_rate"),
+        }
+    return {
+        "status": str(payload.get("status") or "missing"),
+        "evidence_mode": str(payload.get("evidence_mode") or ""),
+        "formal_use_allowed": bool(payload.get("formal_use_allowed", False)),
+        "current_stage": str(payload.get("same_direction_assist_stage") or ""),
+        "next_stage": str(h2_readiness_summary.get("next_stage") or ""),
+        "headline": str(summary.get("headline") or ""),
+        "uniform_contract_required": bool(h2_readiness_summary.get("uniform_contract_required")),
+        "apply_mode": str(h2_readiness_summary.get("apply_mode") or ""),
+        "eligible_trader_count": int(h2_readiness_summary.get("eligible_trader_count") or 0),
+        "eligible_traders": [
+            str(item or "") for item in (h2_readiness_summary.get("eligible_traders") or []) if str(item or "")
+        ],
+        "blocked_traders": [
+            str(item or "") for item in (h2_readiness_summary.get("blocked_traders") or []) if str(item or "")
+        ],
+        "by_trader": by_trader,
+    }
 
 
 def generate_held_action_formal_candidate_evidence(
@@ -164,6 +386,11 @@ def generate_held_action_formal_candidate_evidence(
                     else:
                         _inc(totals, "rule_fallback_count")
                         _inc(by_trader[trader_key], "rule_fallback_count")
+                    _inc_nested_count(
+                        by_trader[trader_key],
+                        "model_readiness_counts",
+                        str(action.get("model_readiness") or ""),
+                    )
                     if action.get("same_direction_with_formal_plan") is True:
                         _inc(totals, "same_direction_count")
                         _inc(by_trader[trader_key], "same_direction_count")
@@ -214,12 +441,27 @@ def generate_held_action_formal_candidate_evidence(
             round(float(totals["supervised_action_count"]) / float(held_total), 6) if held_total else None
         ),
     }
+    same_direction_assist_by_trader = {
+        trader: _build_same_direction_assist_readiness(trader_type=trader, row=row)
+        for trader, row in by_trader.items()
+    }
+    h2_candidate_by_trader = {
+        trader: bool(item.get("h2_candidate"))
+        for trader, item in same_direction_assist_by_trader.items()
+    }
+    formal_disabled_with_reason_by_trader = {
+        trader: str(item.get("formal_disabled_with_reason") or "")
+        for trader, item in same_direction_assist_by_trader.items()
+    }
+    eligible_traders = [trader for trader, ready in h2_candidate_by_trader.items() if ready]
+    blocked_traders = [trader for trader in _TRADERS if trader not in eligible_traders]
     payload = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": generated_at,
         "status": "ok" if held_total else "no_held_actions_found",
         "evidence_mode": "formal_candidate",
         "formal_use_allowed": False,
+        "same_direction_assist_stage": "h1_formal_candidate",
         "producer_task_type": "held_action_formal_candidate_evidence_refresh",
         "inputs": {
             "reports_roots": [root.as_posix() for root in resolved_roots],
@@ -228,6 +470,23 @@ def generate_held_action_formal_candidate_evidence(
         "summary": summary,
         "totals": totals,
         "by_trader": by_trader,
+        "same_direction_assist_stage_by_trader": {
+            trader: str(item.get("same_direction_assist_stage") or "h1_formal_candidate")
+            for trader, item in same_direction_assist_by_trader.items()
+        },
+        "h2_candidate_by_trader": h2_candidate_by_trader,
+        "formal_disabled_with_reason_by_trader": formal_disabled_with_reason_by_trader,
+        "h2_readiness_summary": {
+            "current_stage": "h1_formal_candidate",
+            "next_stage": "h2_same_direction_assist",
+            "uniform_contract_required": True,
+            "apply_mode": "auto_when_compare_passed",
+            "eligible_trader_count": int(len(eligible_traders)),
+            "eligible_traders": eligible_traders,
+            "blocked_traders": blocked_traders,
+            "reason_by_trader": formal_disabled_with_reason_by_trader,
+        },
+        "same_direction_assist_readiness_by_trader": same_direction_assist_by_trader,
         "by_root": by_root,
         "examples": examples,
         "consumer_boundaries": {
@@ -251,9 +510,12 @@ def generate_held_action_formal_candidate_evidence(
 
 __all__ = [
     "DEFAULT_HISTORY_KEEP",
+    "DEFAULT_INCLUDE_REPLAY_ROOTS",
     "DEFAULT_INPUT_ROOT",
     "DEFAULT_MAX_DATES_PER_ROOT",
     "DEFAULT_OUTPUT_ROOT",
     "DEFAULT_REPORTS_ROOT",
+    "build_same_direction_assist_consumer_summary",
+    "discover_formal_candidate_reports_roots",
     "generate_held_action_formal_candidate_evidence",
 ]

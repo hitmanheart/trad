@@ -1,0 +1,205 @@
+"""
+文件路径：tests/unit/test_rl_step_c_system_review_service.py
+文件名：test_rl_step_c_system_review_service.py
+文件职责：保护 Step C 系统级复核卡的最小契约与阻断逻辑。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from zservices.preflight.rl_step_c_system_review_service import (
+    generate_rl_step_c_system_review,
+)
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _write_step_c_smoke_plan(runtime_root: Path, field: str) -> None:
+    _write_json(
+        runtime_root / "test" / "step_c_readout_smoke" / field / "2026-04-17" / "trading_plan_default.json",
+        {
+            "diagnostics": {
+                "per_trader": {
+                    "stable": {
+                        "rl_step_c_shadow_summary": {
+                            "status": "ready",
+                            "field_under_test": field,
+                            "local_shadow_passed": True,
+                            "row_contract_stable": True,
+                            "projection_stable": True,
+                            "action_counts_stable": True,
+                            "seat_action_mode_counts_stable": True,
+                            "difference_symbol_count": 0,
+                            "allowed_difference_symbol_count": 0,
+                            "unexpected_difference_symbol_count": 0,
+                            "attribution_hint": "selection_scores_raw_only_affects_diagnostics",
+                        }
+                    },
+                    "trend": {
+                        "rl_step_c_shadow_summary": {
+                            "status": "ready",
+                            "field_under_test": field,
+                            "local_shadow_passed": True,
+                            "row_contract_stable": True,
+                            "projection_stable": True,
+                            "action_counts_stable": True,
+                            "seat_action_mode_counts_stable": True,
+                            "difference_symbol_count": 0,
+                            "allowed_difference_symbol_count": 0,
+                            "unexpected_difference_symbol_count": 0,
+                            "attribution_hint": "selection_scores_raw_only_affects_diagnostics",
+                        }
+                    },
+                }
+            }
+        },
+    )
+
+
+def test_generate_rl_step_c_system_review_blocks_when_rl_closure_not_ready(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    _write_step_c_smoke_plan(runtime_root, "selection_scores_raw")
+    _write_json(
+        runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "rl_closure_readiness": {
+                "status": "not_ready",
+                "formal_mainline_change_allowed": False,
+                "reason": "upstream_or_posterior_or_behavior_evidence_not_ready",
+                "rl_feedback_policy": "readonly_shadow_only",
+                "step_c_review_ready": False,
+                "current_evidence": {
+                    "profitability_gate_status": "insufficient_data",
+                    "profitability_gate_reason": "missing_required_weeks_or_data: horizons=[20, 60]",
+                    "profitability_gate_core_horizons": ["20", "60"],
+                    "homogeneity_research_gate_status": "pass",
+                    "posterior_ready_for_governed_enforce": False,
+                    "posterior_step_c_review_ready": False,
+                    "posterior_step_c_review_reason": "project_windows_below_minimum,trader_ready_count_below_minimum",
+                    "posterior_reason": "too_few_windows_per_trader",
+                    "posterior_windows_used": 0,
+                    "posterior_traders_ready_count": 0,
+                    "behavior_blockers": [],
+                },
+            }
+        },
+    )
+    _write_json(runtime_root / "trading_plan_offline_eval_last.json", {"results": {"stable__20": {"ok": True}}})
+    _write_json(
+        runtime_root / "promotion_evidence_last.json",
+        {
+            "recommendation": {"decision": "continue_observe", "reason": "shadow_only"},
+            "profitability_gate": {
+                "status": "insufficient_data",
+                "reason": "missing_required_weeks_or_data: horizons=[20, 60]",
+                "by_horizon": {"20": {}, "60": {}},
+            },
+        },
+    )
+    _write_json(
+        runtime_root / "profit_path_diagnostics_last.json",
+        {"results": {"loss_layer_summary": {"dominant_loss_layers": []}}},
+    )
+    _write_json(
+        runtime_root / "position_sizing_posterior_last.json",
+        {
+            "diagnostics": {
+                "status": "insufficient_posterior_data",
+                "reason": "too_few_windows_per_trader",
+                "ready_for_governed_enforce": False,
+                "windows_used": 0,
+                "traders_ready_count": 0,
+            }
+        },
+    )
+
+    out = generate_rl_step_c_system_review(
+        field="selection_scores_raw",
+        input_root=runtime_root,
+        output_root=runtime_root,
+        write=True,
+    )
+
+    assert out["field"] == "selection_scores_raw"
+    assert out["apply_path"] == "readonly_or_zero_behavior"
+    assert out["apply_path_status"] == "ready_for_zero_behavior_cleanup"
+    assert out["path_blockers"] == []
+    assert out["capability_gate_status"] == "passed"
+    assert out["capability_migration_ready"] is True
+    assert out["capability_blockers"] == []
+    assert out["formal_behavior_gate_status"] == "blocked"
+    assert out["formal_behavior_apply_allowed"] is False
+    assert out["formal_behavior_blockers"] == ["rl_closure_readiness_not_ready"]
+    assert out["zero_behavior_gate_status"] == "passed"
+    assert out["zero_behavior_apply_allowed"] is True
+    assert out["zero_behavior_blockers"] == []
+    assert out["money_gate_status"] == "passed"
+    assert out["money_gate_blockers"] == []
+    assert out["system_review_status"] == "blocked"
+    assert out["ready_for_deletion_discussion"] is True
+    assert out["ready_for_formal_deletion"] is False
+    assert out["blocking_reason"] == "rl_closure_readiness_not_ready"
+    assert "rl_closure_readiness_not_ready" in out["hard_blockers"]
+    assert out["local_shadow"]["status"] == "ready"
+    assert out["local_shadow"]["local_shadow_passed_count"] == 2
+    assert out["system_review_gate"]["profitability_gate_reason"] == "missing_required_weeks_or_data: horizons=[20, 60]"
+    assert out["system_review_gate"]["profitability_gate_core_horizons"] == ["20", "60"]
+    assert out["system_review_gate"]["posterior_reason"] == "too_few_windows_per_trader"
+    assert out["system_review_gate"]["posterior_step_c_review_ready"] is False
+    assert out["system_review_gate"]["posterior_windows_used"] == 0
+    assert out["system_review_gate"]["posterior_traders_ready_count"] == 0
+    assert (runtime_root / "tmp" / "rl_step_c_selection_scores_raw_system_review_last.json").exists()
+
+
+def test_generate_rl_step_c_system_review_can_pass_when_all_gates_ready(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    _write_step_c_smoke_plan(runtime_root, "selection_scores_raw")
+    _write_json(
+        runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "rl_closure_readiness": {
+                "status": "ready_for_shadow_replay",
+                "formal_mainline_change_allowed": True,
+                "reason": "prerequisites_ready_for_shadow_only",
+                "rl_feedback_policy": "readonly_shadow_only",
+            }
+        },
+    )
+    _write_json(runtime_root / "trading_plan_offline_eval_last.json", {"results": {"stable__20": {"ok": True}}})
+    _write_json(
+        runtime_root / "promotion_evidence_last.json",
+        {"recommendation": {"decision": "continue_observe", "reason": "ok"}},
+    )
+    _write_json(
+        runtime_root / "profit_path_diagnostics_last.json",
+        {"results": {"loss_layer_summary": {"dominant_loss_layers": []}}},
+    )
+
+    out = generate_rl_step_c_system_review(
+        field="selection_scores_raw",
+        input_root=runtime_root,
+        output_root=runtime_root,
+        write=False,
+    )
+
+    assert out["system_review_status"] == "passed"
+    assert out["apply_path"] == "readonly_or_zero_behavior"
+    assert out["apply_path_status"] == "ready_for_zero_behavior_cleanup"
+    assert out["path_blockers"] == []
+    assert out["capability_gate_status"] == "passed"
+    assert out["capability_migration_ready"] is True
+    assert out["formal_behavior_gate_status"] == "passed"
+    assert out["formal_behavior_apply_allowed"] is True
+    assert out["zero_behavior_gate_status"] == "passed"
+    assert out["zero_behavior_apply_allowed"] is True
+    assert out["money_gate_status"] == "passed"
+    assert out["ready_for_deletion_discussion"] is True
+    assert out["ready_for_formal_deletion"] is True
+    assert out["blocking_reason"] == ""
+    assert out["hard_blockers"] == []
+    assert out["compare_failures"] == []

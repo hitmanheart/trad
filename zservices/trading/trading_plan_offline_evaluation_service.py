@@ -912,6 +912,8 @@ def _list_plan_days(plan_root: Path) -> list[date]:
     for p in plan_root.iterdir():
         if not p.is_dir():
             continue
+        if not any(p.glob("trading_plan*.json")):
+            continue
         d = _parse_day_dirname(p.name)
         if d is not None:
             days.append(d)

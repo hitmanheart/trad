@@ -13,8 +13,37 @@ import json
 from pathlib import Path
 from typing import Any
 
+from zservices.preflight.held_action_h3_independent_override_readiness_service import (
+    build_h3_independent_override_readiness_summary,
+)
+from zservices.preflight.held_quality_for_team_gate_shadow_service import (
+    build_held_quality_for_team_gate_shadow_summary,
+)
+
 
 DEFAULT_INPUT_ROOT = Path("runtime_data")
+_RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
+    "selection_scores_raw",
+    "effective_scores",
+    "ranked_symbols",
+)
+_RL_STEP_C_NEXT_APPLY_REASON_BY_FIELD: dict[str, str] = {
+    "selection_scores_raw": "lightest_candidate_first",
+    "effective_scores": "selection_scores_raw_reviewed_first",
+    "ranked_symbols": "selection_and_effective_reviewed_first",
+}
+_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES: tuple[str, ...] = (
+    "trading_plan_offline_eval_last",
+    "promotion_evidence_last",
+    "profit_path_diagnostics_last",
+    "fix_jiaqiang_stage1_rootcause_last",
+)
+_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS: tuple[str, ...] = (
+    "offline_eval_not_worse",
+    "promotion_evidence_not_blocked",
+    "profit_path_no_new_dominant_loss",
+    "rl_closure_readiness_allows_formal_mainline_change",
+)
 
 
 def _try_read_json(path: Path) -> dict[str, Any] | None:
@@ -72,21 +101,293 @@ def _extract_delta_summary(*, left: dict[str, Any], right: dict[str, Any]) -> di
 
 
 def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
-    return {
+    paths = {
         "trading_plan_offline_eval": input_root / "trading_plan_offline_eval_last.json",
         "promotion_evidence": input_root / "promotion_evidence_last.json",
         "stock_selection_quality": input_root / "stock_selection_quality_last.json",
+        "stock_selector_factor_matrix": input_root / "stock_selector_factor_matrix.json",
         "style_fit_shadow_report": input_root / "tmp" / "style_fit_shadow_report_last.json",
         "held_action_score_report": input_root / "tmp" / "held_action_score_report_last.json",
         "held_action_formal_candidate_evidence": input_root
         / "tmp"
         / "held_action_formal_candidate_evidence_last.json",
+        "held_action_same_direction_assist_apply_candidate_compare": input_root
+        / "tmp"
+        / "held_action_same_direction_assist_apply_candidate_compare_last.json",
+        "held_action_h3_independent_override_readiness": input_root
+        / "tmp"
+        / "held_action_h3_independent_override_readiness_last.json",
+        "held_quality_for_team_gate_shadow": input_root
+        / "tmp"
+        / "held_quality_for_team_gate_shadow_last.json",
         "position_sizing_posterior": input_root / "position_sizing_posterior_last.json",
         "profit_path_diagnostics": input_root / "profit_path_diagnostics_last.json",
         "market_env_trader_weight_policy": input_root / "market_env_trader_weight_policy_last.json",
         "team_seat_budget": input_root / "team_seat_budget_last.json",
         "fix_jiaqiang_stage1_rootcause": input_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
     }
+    for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS:
+        paths[f"rl_step_c_{field}_system_review"] = (
+            input_root / "tmp" / f"rl_step_c_{field}_system_review_last.json"
+        )
+    return paths
+
+
+def _extract_trader_final_score(record: dict[str, Any], trader_type: str) -> dict[str, Any]:
+    final_score_layer = (
+        record.get("final_score_layer")
+        if isinstance(record.get("final_score_layer"), dict)
+        else {}
+    )
+    rows = final_score_layer.get("by_trader") if isinstance(final_score_layer.get("by_trader"), list) else []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("trader_type") or "") != trader_type:
+            continue
+        return {
+            "weighted_total_score": row.get("weighted_total_score"),
+            "weighted_top10_avg_return": row.get("weighted_top10_avg_return"),
+            "weighted_status": str(row.get("weighted_status") or ""),
+            "breadth_status": str(row.get("breadth_status") or ""),
+            "pool_status": str(row.get("pool_status") or ""),
+            "rank": row.get("rank"),
+        }
+    return {}
+
+
+def _score_delta(candidate_score: dict[str, Any], baseline_score: dict[str, Any], key: str) -> float | None:
+    candidate_value = candidate_score.get(key)
+    baseline_value = baseline_score.get(key)
+    if _is_number(candidate_value) and _is_number(baseline_value):
+        return float(candidate_value) - float(baseline_value)
+    return None
+
+
+def _build_selector_repair_pair_reviews(
+    *,
+    stock_selector_factor_matrix: dict[str, Any] | None,
+    selected_repair_traders: list[str],
+) -> list[dict[str, Any]]:
+    matrix = stock_selector_factor_matrix if isinstance(stock_selector_factor_matrix, dict) else {}
+    records = matrix.get("experiment_records") if isinstance(matrix.get("experiment_records"), list) else []
+    if not records or not selected_repair_traders:
+        return []
+
+    records_by_pair_role: dict[tuple[str, str], dict[str, Any]] = {}
+    candidate_records: list[dict[str, Any]] = []
+    selected_set = {str(item) for item in selected_repair_traders if str(item or "").strip()}
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        pair_id = str(record.get("paired_control_run_id") or "")
+        role = str(record.get("paired_control_role") or "")
+        if pair_id and role:
+            records_by_pair_role[(pair_id, role)] = record
+        targets = [
+            str(item)
+            for item in (record.get("target_traders") or [])
+            if str(item or "").strip()
+        ]
+        if not targets or not selected_set.intersection(targets):
+            continue
+        if role == "baseline_shared":
+            continue
+        candidate_records.append(record)
+
+    latest_by_trader: dict[str, dict[str, Any]] = {}
+    for record in sorted(
+        candidate_records,
+        key=lambda item: str(item.get("generated_at") or ""),
+        reverse=True,
+    ):
+        targets = [
+            str(item)
+            for item in (record.get("target_traders") or [])
+            if str(item or "").strip()
+        ]
+        for trader_type in targets:
+            if trader_type not in selected_set or trader_type in latest_by_trader:
+                continue
+            latest_by_trader[trader_type] = record
+
+    reviews: list[dict[str, Any]] = []
+    for trader_type in selected_repair_traders:
+        trader_type = str(trader_type or "")
+        if not trader_type:
+            continue
+        candidate = latest_by_trader.get(trader_type)
+        if not isinstance(candidate, dict):
+            reviews.append(
+                {
+                    "trader_type": trader_type,
+                    "review_status": "not_run",
+                    "adoption_recommendation": "run_paired_selector_repair_before_adopt",
+                    "paired_control_run_id": "",
+                    "candidate_run_id": "",
+                    "baseline_run_id": "",
+                }
+            )
+            continue
+        pair_id = str(candidate.get("paired_control_run_id") or "")
+        baseline = records_by_pair_role.get((pair_id, "baseline_shared"), {})
+        candidate_score = _extract_trader_final_score(candidate, trader_type)
+        baseline_score = _extract_trader_final_score(baseline, trader_type) if isinstance(baseline, dict) else {}
+        top10_delta = _score_delta(candidate_score, baseline_score, "weighted_top10_avg_return")
+        total_delta = _score_delta(candidate_score, baseline_score, "weighted_total_score")
+        if not baseline_score:
+            review_status = "missing_baseline"
+            adoption = "do_not_adopt_until_baseline_pair_exists"
+        elif top10_delta is not None and top10_delta < 0:
+            review_status = "negative"
+            adoption = "do_not_adopt"
+        elif total_delta is not None and total_delta < 0:
+            review_status = "mixed_or_weak"
+            adoption = "manual_review_required_before_adopt"
+        elif top10_delta is not None and top10_delta > 0:
+            review_status = "positive_pending_review"
+            adoption = "manual_review_required_before_adopt"
+        else:
+            review_status = "neutral"
+            adoption = "design_next_hypothesis_or_keep_observing"
+        reviews.append(
+            {
+                "trader_type": trader_type,
+                "review_status": review_status,
+                "adoption_recommendation": adoption,
+                "experiment_domain": str(candidate.get("experiment_domain") or ""),
+                "label_domain_experiment": str(candidate.get("label_domain_experiment") or ""),
+                "trader_label_domain_experiment": str(candidate.get("trader_label_domain_experiment") or ""),
+                "feature_scope_experiment": str(candidate.get("feature_scope_experiment") or ""),
+                "paired_control_run_id": pair_id,
+                "candidate_role": str(candidate.get("paired_control_role") or ""),
+                "candidate_run_id": str(candidate.get("run_id") or ""),
+                "baseline_run_id": str(baseline.get("run_id") or "") if isinstance(baseline, dict) else "",
+                "candidate_record_status": str(candidate.get("record_status") or ""),
+                "baseline_record_status": str(baseline.get("record_status") or "") if isinstance(baseline, dict) else "",
+                "candidate_weighted_top10_avg_return": candidate_score.get("weighted_top10_avg_return"),
+                "baseline_weighted_top10_avg_return": baseline_score.get("weighted_top10_avg_return"),
+                "delta_weighted_top10_avg_return": top10_delta,
+                "candidate_weighted_total_score": candidate_score.get("weighted_total_score"),
+                "baseline_weighted_total_score": baseline_score.get("weighted_total_score"),
+                "delta_weighted_total_score": total_delta,
+                "candidate_quality_history_path": str(candidate.get("stock_selection_quality_history_path") or ""),
+                "baseline_quality_history_path": (
+                    str(baseline.get("stock_selection_quality_history_path") or "")
+                    if isinstance(baseline, dict)
+                    else ""
+                ),
+            }
+        )
+    return reviews
+
+
+_SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
+    "explorer": {
+        "hypothesis_id": "selector_explorer_repair_confirmation_v1",
+        "target_failure": "explorer_top10_20d_60d_negative_after_fscope_and_tail_guard_failed",
+        "intended_behavior": (
+            "prefer_confirmed_repair_setup_after_drawdown; "
+            "avoid_pure_volatility_overheat_and_falling_knife"
+        ),
+        "proposed_change_kind": "implemented_preset_label_domain_only",
+        "business_reason": "explorer 应更像修复确认腿，不能继续把纯高波动或过热强票当修复探索题。",
+        "acceptance_checks": [
+            "paired_control_required",
+            "explorer_weighted_top10_avg_return_delta_positive_or_materially_less_negative",
+            "explorer_weighted_total_score_not_worse",
+            "20d_60d_tail_no_new_material_degradation",
+            "non_target_traders_unchanged_or_explicitly_reviewed",
+        ],
+        "stop_conditions": [
+            "weighted_top10_avg_return_delta_negative",
+            "20d_or_60d_tail_degrades_materially",
+            "candidate_pool_collapses_into_stable_or_trend_style",
+        ],
+        "forbidden_repeats": [
+            "fscope_e",
+            "label_e_repair_tail_guard_008",
+            "delete_amplitude_mean_20d_only",
+        ],
+    },
+    "opportunistic": {
+        "hypothesis_id": "selector_opportunistic_executable_quality_breakout_v1",
+        "target_failure": "opportunistic_top10_negative_and_label_o_tail_guard_007_worse_than_baseline",
+        "intended_behavior": (
+            "prefer_executable_high_conviction_short_mid_term_opportunity; "
+            "avoid_high_price_high_volatility_fake_breakout"
+        ),
+        "proposed_change_kind": "implemented_preset_label_domain_only",
+        "business_reason": "opportunistic 应更像可执行的高确定性机会腿，不能继续把真钱买不进或回撤放大的高价波动票交给 RL。",
+        "acceptance_checks": [
+            "paired_control_required",
+            "opportunistic_weighted_top10_avg_return_delta_positive_or_materially_less_negative",
+            "opportunistic_weighted_total_score_not_worse",
+            "5d_10d_improvement_must_not_buy_20d_60d_material_degradation",
+            "non_target_traders_unchanged_or_explicitly_reviewed",
+        ],
+        "stop_conditions": [
+            "weighted_top10_avg_return_delta_negative",
+            "20d_or_60d_degrades_to_pay_for_short_window_score",
+            "candidate_pool_prefers_unexecutable_high_price_names",
+        ],
+        "forbidden_repeats": [
+            "fscope_o",
+            "label_o_tail_guard_007",
+            "delete_amplitude_mean_20d_only",
+        ],
+    },
+}
+
+
+def _build_selector_repair_next_hypotheses(
+    *,
+    selected_repair_traders: list[str],
+    rejected_pair_reviews: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    rejected_traders = {
+        str(row.get("trader_type") or "")
+        for row in rejected_pair_reviews
+        if isinstance(row, dict) and str(row.get("trader_type") or "")
+    }
+    out: list[dict[str, Any]] = []
+    for trader_type in selected_repair_traders:
+        trader_type = str(trader_type or "")
+        if not trader_type or trader_type not in rejected_traders:
+            continue
+        template = _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES.get(trader_type)
+        if not isinstance(template, dict):
+            continue
+        out.append(
+            {
+                "trader_type": trader_type,
+                "hypothesis_id": str(template.get("hypothesis_id") or ""),
+                "target_failure": str(template.get("target_failure") or ""),
+                "intended_behavior": str(template.get("intended_behavior") or ""),
+                "proposed_change_kind": str(template.get("proposed_change_kind") or ""),
+                "business_reason": str(template.get("business_reason") or ""),
+                "acceptance_checks": [
+                    str(item)
+                    for item in (template.get("acceptance_checks") or [])
+                    if str(item or "").strip()
+                ],
+                "stop_conditions": [
+                    str(item)
+                    for item in (template.get("stop_conditions") or [])
+                    if str(item or "").strip()
+                ],
+                "forbidden_repeats": [
+                    str(item)
+                    for item in (template.get("forbidden_repeats") or [])
+                    if str(item or "").strip()
+                ],
+                "implementation_status": "implemented_preset_pending_paired_control",
+                "formal_selector_registry_change_allowed": False,
+                "training_run_allowed_without_contract_update": False,
+                "paired_control_training_allowed": True,
+            }
+        )
+    return out
 
 
 def _build_offline_eval_compact(raw: Any) -> dict[str, Any] | None:
@@ -220,6 +521,18 @@ def _build_promotion_evidence_compact(raw: Any) -> dict[str, Any] | None:
         "profitability_gate": {
             "status": str(profitability_gate.get("status") or ""),
             "reason": str(profitability_gate.get("reason") or ""),
+            "decision_level": str(profitability_gate.get("decision_level") or ""),
+            "attribution_status": str(profitability_gate.get("attribution_status") or ""),
+            "blocks_formal_capital_action": bool(profitability_gate.get("blocks_formal_capital_action")),
+            "blocks_readonly_diagnostics": bool(profitability_gate.get("blocks_readonly_diagnostics")),
+            "core_horizons": sorted([str(key) for key in list(profitability_gate.get("by_horizon") or {})])
+            if isinstance(profitability_gate.get("by_horizon"), dict)
+            else [],
+            "min_weeks": (
+                int(((profitability_gate.get("config") or {}).get("min_weeks") or 0))
+                if isinstance(profitability_gate.get("config"), dict)
+                else 0
+            ),
         },
         "execution_sanity": {
             "status": str(execution_sanity.get("status") or ""),
@@ -258,12 +571,16 @@ def _build_stock_selection_quality_compact(raw: Any) -> dict[str, Any] | None:
             for horizon in ("5d", "10d", "20d", "60d")
         }
     return {
+        "quality_run_id": str(raw.get("quality_run_id") or ""),
         "generated_at": str(raw.get("generated_at") or ""),
+        "as_of_date": str(raw.get("as_of_date") or ""),
         "window_end": str(raw.get("window_end") or ""),
         "feature_set_version": str(raw.get("feature_set_version") or ""),
+        "label_family_version": str(raw.get("label_family_version") or ""),
         "training_profile_id": str(raw.get("training_profile_id") or ""),
         "execution_mode": str(raw.get("execution_mode") or ""),
         "source": str(raw.get("source") or ""),
+        "trader_count": len(compact_by_trader),
         "by_trader": compact_by_trader,
     }
 
@@ -290,6 +607,12 @@ def _build_style_fit_shadow_compact(raw: Any) -> dict[str, Any] | None:
         "generated_at": str(raw.get("generated_at") or ""),
         "as_of_date": str(raw.get("as_of_date") or ""),
         "evidence_mode": str(raw.get("evidence_mode") or ""),
+        "formal_use_allowed": bool(raw.get("formal_use_allowed", False)),
+        "style_fit_source_mode": str(raw.get("style_fit_source_mode") or summary.get("style_fit_source_mode") or ""),
+        "style_fit_shadow_status": str(raw.get("style_fit_shadow_status") or ""),
+        "style_fit_shadow_model_load_status": str(raw.get("style_fit_shadow_model_load_status") or ""),
+        "style_fit_shadow_loaded_trader_count": int(raw.get("style_fit_shadow_loaded_trader_count") or 0),
+        "stock_selector_version_id": str(raw.get("stock_selector_version_id") or ""),
         "headline": str(summary.get("headline") or ""),
         "available_trader_count": int(summary.get("available_trader_count") or 0),
         "fit_trader_count": int(summary.get("fit_trader_count") or 0),
@@ -343,7 +666,35 @@ def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, 
             "same_direction_count": int(item.get("same_direction_count") or 0),
             "formal_candidate_allowed_count": int(item.get("formal_candidate_allowed_count") or 0),
             "rule_fallback_count": int(item.get("rule_fallback_count") or 0),
+            "model_readiness_counts": item.get("model_readiness_counts")
+            if isinstance(item.get("model_readiness_counts"), dict)
+            else {},
         }
+    readiness_by_trader = (
+        raw.get("same_direction_assist_readiness_by_trader")
+        if isinstance(raw.get("same_direction_assist_readiness_by_trader"), dict)
+        else {}
+    )
+    compact_readiness_by_trader: dict[str, Any] = {}
+    for trader_type, item in readiness_by_trader.items():
+        if not isinstance(item, dict):
+            continue
+        compact_readiness_by_trader[str(trader_type)] = {
+            "same_direction_assist_stage": str(item.get("same_direction_assist_stage") or ""),
+            "h2_candidate": bool(item.get("h2_candidate")),
+            "formal_disabled_with_reason": str(item.get("formal_disabled_with_reason") or ""),
+            "model_readiness": str(item.get("model_readiness") or ""),
+            "same_direction_rate": item.get("same_direction_rate")
+            if _is_number(item.get("same_direction_rate"))
+            else None,
+            "formal_candidate_allowed_rate": item.get("formal_candidate_allowed_rate")
+            if _is_number(item.get("formal_candidate_allowed_rate"))
+            else None,
+            "supervised_action_rate": item.get("supervised_action_rate")
+            if _is_number(item.get("supervised_action_rate"))
+            else None,
+        }
+    h2_readiness_summary = raw.get("h2_readiness_summary") if isinstance(raw.get("h2_readiness_summary"), dict) else {}
     examples: list[dict[str, Any]] = []
     for item in raw.get("examples") if isinstance(raw.get("examples"), list) else []:
         if not isinstance(item, dict):
@@ -369,6 +720,7 @@ def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, 
         "status": str(raw.get("status") or ""),
         "evidence_mode": str(raw.get("evidence_mode") or ""),
         "formal_use_allowed": bool(raw.get("formal_use_allowed", False)),
+        "same_direction_assist_stage": str(raw.get("same_direction_assist_stage") or ""),
         "headline": str(summary.get("headline") or ""),
         "formal_candidate_allowed_rate": summary.get("formal_candidate_allowed_rate")
         if _is_number(summary.get("formal_candidate_allowed_rate"))
@@ -389,6 +741,44 @@ def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, 
             "rule_fallback_count": int(totals.get("rule_fallback_count") or 0),
         },
         "by_trader": compact_by_trader,
+        "same_direction_assist_stage_by_trader": {
+            str(key): str(value or "")
+            for key, value in (raw.get("same_direction_assist_stage_by_trader") or {}).items()
+        }
+        if isinstance(raw.get("same_direction_assist_stage_by_trader"), dict)
+        else {},
+        "h2_candidate_by_trader": {
+            str(key): bool(value)
+            for key, value in (raw.get("h2_candidate_by_trader") or {}).items()
+        }
+        if isinstance(raw.get("h2_candidate_by_trader"), dict)
+        else {},
+        "formal_disabled_with_reason_by_trader": {
+            str(key): str(value or "")
+            for key, value in (raw.get("formal_disabled_with_reason_by_trader") or {}).items()
+        }
+        if isinstance(raw.get("formal_disabled_with_reason_by_trader"), dict)
+        else {},
+        "h2_readiness_summary": {
+            "current_stage": str(h2_readiness_summary.get("current_stage") or ""),
+            "next_stage": str(h2_readiness_summary.get("next_stage") or ""),
+            "uniform_contract_required": bool(h2_readiness_summary.get("uniform_contract_required")),
+            "apply_mode": str(h2_readiness_summary.get("apply_mode") or ""),
+            "eligible_trader_count": int(h2_readiness_summary.get("eligible_trader_count") or 0),
+            "eligible_traders": [
+                str(item or "") for item in (h2_readiness_summary.get("eligible_traders") or []) if str(item or "")
+            ],
+            "blocked_traders": [
+                str(item or "") for item in (h2_readiness_summary.get("blocked_traders") or []) if str(item or "")
+            ],
+            "reason_by_trader": {
+                str(key): str(value or "")
+                for key, value in (h2_readiness_summary.get("reason_by_trader") or {}).items()
+            }
+            if isinstance(h2_readiness_summary.get("reason_by_trader"), dict)
+            else {},
+        },
+        "same_direction_assist_readiness_by_trader": compact_readiness_by_trader,
         "examples": examples,
     }
 
@@ -421,6 +811,18 @@ def _build_position_sizing_posterior_compact(raw: Any) -> dict[str, Any] | None:
         "evidence_mix": str(diagnostics.get("evidence_mix") or ""),
         "windows_used": int(diagnostics.get("windows_used") or 0),
         "traders_ready_count": int(diagnostics.get("traders_ready_count") or 0),
+        "min_windows_per_trader": (
+            int(trader_credibility.get("min_windows_per_trader") or 0)
+            if isinstance(trader_credibility, dict)
+            else 0
+        ),
+        "insufficient_windows_sample": [
+            str(item or "")
+            for item in ((governed.get("diagnostics") or {}).get("insufficient_windows") or [])[:8]
+            if str(item or "")
+        ]
+        if isinstance(governed.get("diagnostics"), dict)
+        else [],
         "trader_credibility_summary": trader_credibility,
         "regime_conditional_credibility": {
             "status": str(regime_credibility.get("status") or ""),
@@ -434,6 +836,1456 @@ def _build_position_sizing_posterior_compact(raw: Any) -> dict[str, Any] | None:
             "threshold_source": str(rebalance_thresholds.get("threshold_source") or ""),
             "policy": str(rebalance_thresholds.get("policy") or ""),
         },
+    }
+
+
+def build_held_action_same_direction_assist_apply_candidate_compare_summary(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    evidence_refs = raw.get("evidence_refs") if isinstance(raw.get("evidence_refs"), dict) else {}
+    candidate_compare = raw.get("candidate_compare") if isinstance(raw.get("candidate_compare"), dict) else {}
+    artifacts = raw.get("artifacts") if isinstance(raw.get("artifacts"), dict) else {}
+    return {
+        "generated_at": str(raw.get("generated_at") or ""),
+        "status": str(raw.get("status") or ""),
+        "field": str(raw.get("field") or ""),
+        "system_review_status": str(raw.get("system_review_status") or ""),
+        "formal_apply_candidate_allowed": bool(raw.get("formal_apply_candidate_allowed")),
+        "blocking_reason": str(raw.get("blocking_reason") or ""),
+        "headline": str(raw.get("headline") or ""),
+        "rollback_plan": str(raw.get("rollback_plan") or ""),
+        "hard_blockers": [str(item or "") for item in (raw.get("hard_blockers") or []) if str(item or "")],
+        "compare_failures": [str(item or "") for item in (raw.get("compare_failures") or []) if str(item or "")],
+        "pending_reasons": [str(item or "") for item in (raw.get("pending_reasons") or []) if str(item or "")],
+        "soft_warnings": [str(item or "") for item in (raw.get("soft_warnings") or []) if str(item or "")],
+        "candidate_compare": {
+            "status": str(candidate_compare.get("status") or ""),
+            "compare_scope": str(candidate_compare.get("compare_scope") or ""),
+            "structural_contract_ok": bool(candidate_compare.get("structural_contract_ok")),
+            "mainline_semantics_ok": bool(candidate_compare.get("mainline_semantics_ok")),
+            "attribution_explained": bool(candidate_compare.get("attribution_explained")),
+            "new_execution_failures": bool(candidate_compare.get("new_execution_failures")),
+            "new_drawdown_regression": bool(candidate_compare.get("new_drawdown_regression")),
+            "new_turnover_cost_regression": bool(candidate_compare.get("new_turnover_cost_regression")),
+            "new_dominant_loss_layers": [
+                str(item or "")
+                for item in (candidate_compare.get("new_dominant_loss_layers") or [])
+                if str(item or "")
+            ],
+            "warning_flags": [
+                str(item or "") for item in (candidate_compare.get("warning_flags") or []) if str(item or "")
+            ],
+        },
+        "evidence_refs": {
+            str(key): str(value or "")
+            for key, value in evidence_refs.items()
+        },
+        "artifacts": {
+            "last_path": str(artifacts.get("last_path") or ""),
+            "history_dir": str(artifacts.get("history_dir") or ""),
+        },
+    }
+
+
+def build_rl_step_c_next_apply_candidate_summary(
+    reviews_by_field: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    reviews = reviews_by_field if isinstance(reviews_by_field, dict) else {}
+    selected_field = ""
+    selected_review: dict[str, Any] | None = None
+    reviewed_fields: list[str] = []
+    ready_fields: list[str] = []
+    capability_ready_fields: list[str] = []
+    for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS:
+        row = reviews.get(field)
+        if not isinstance(row, dict):
+            continue
+        reviewed_fields.append(field)
+        row_apply_path_status = str(row.get("apply_path_status") or "")
+        if bool(row.get("capability_migration_ready", row.get("ready_for_deletion_discussion"))) or row_apply_path_status in {
+            "ready_for_zero_behavior_cleanup",
+            "ready_for_bounded_transfer_review",
+            "ready_for_capital_behavior_review",
+        }:
+            capability_ready_fields.append(field)
+        if bool(row.get("ready_for_formal_deletion")) or row_apply_path_status == "ready_for_capital_behavior_review":
+            ready_fields.append(field)
+            continue
+        if selected_review is None:
+            selected_field = field
+            selected_review = row
+    if selected_review is None:
+        if not reviewed_fields:
+            return None
+        selected_field = reviewed_fields[-1]
+        selected_review = reviews.get(selected_field) if isinstance(reviews.get(selected_field), dict) else {}
+
+    system_review_status = str(selected_review.get("system_review_status") or "")
+    ready_for_deletion_discussion = bool(selected_review.get("ready_for_deletion_discussion"))
+    ready_for_formal_deletion = bool(selected_review.get("ready_for_formal_deletion"))
+    capability_migration_ready = bool(
+        selected_review.get("capability_migration_ready", ready_for_deletion_discussion)
+    )
+    formal_behavior_apply_allowed = bool(
+        selected_review.get("formal_behavior_apply_allowed", ready_for_formal_deletion)
+    )
+    capability_gate_status = str(selected_review.get("capability_gate_status") or "")
+    formal_behavior_gate_status = str(selected_review.get("formal_behavior_gate_status") or "")
+    money_gate_status = str(selected_review.get("money_gate_status") or "")
+    zero_behavior_apply_allowed = bool(selected_review.get("zero_behavior_apply_allowed", False))
+    zero_behavior_gate_status = str(selected_review.get("zero_behavior_gate_status") or "")
+    capability_scope = str(selected_review.get("capability_scope") or "")
+    replacement_owner_module = str(selected_review.get("replacement_owner_module") or "")
+    field_weight = str(selected_review.get("field_weight") or "")
+    apply_path = str(selected_review.get("apply_path") or "")
+    if not apply_path:
+        if zero_behavior_apply_allowed:
+            apply_path = "readonly_or_zero_behavior"
+        elif formal_behavior_apply_allowed or ready_for_formal_deletion:
+            apply_path = "capital_behavior_change"
+        elif capability_migration_ready:
+            apply_path = "bounded_responsibility_transfer"
+        else:
+            apply_path = "readonly_or_zero_behavior"
+    apply_path_status = str(selected_review.get("apply_path_status") or "")
+    if apply_path_status == "ready_for_zero_behavior_cleanup":
+        request_status = "zero_behavior_ready_for_apply"
+        next_action = "apply_zero_behavior_serving_cleanup"
+    elif apply_path_status == "ready_for_bounded_transfer_review":
+        request_status = "bounded_transfer_ready_for_review"
+        next_action = "review_bounded_responsibility_transfer"
+    elif apply_path_status == "ready_for_capital_behavior_review":
+        request_status = "ready_for_manual_deletion_request"
+        next_action = "manual_review_formal_deletion_candidate"
+    elif apply_path_status.startswith("blocked"):
+        request_status = "blocked"
+        next_action = "fix_apply_path_blockers"
+    elif formal_behavior_apply_allowed or system_review_status == "passed":
+        request_status = "ready_for_manual_deletion_request"
+        next_action = "manual_review_formal_deletion_candidate"
+    elif zero_behavior_apply_allowed:
+        request_status = "zero_behavior_ready_for_apply"
+        next_action = "apply_zero_behavior_serving_cleanup"
+    elif capability_migration_ready and not formal_behavior_apply_allowed:
+        request_status = "capability_ready_waiting_formal_behavior_gate"
+        next_action = "keep_capability_migration_ready_wait_formal_behavior_gate"
+    elif system_review_status == "blocked":
+        request_status = "blocked"
+        next_action = "fix_system_review_blockers_before_formal_deletion"
+    elif system_review_status == "failed":
+        request_status = "failed"
+        next_action = "fix_compare_failures_before_formal_deletion"
+    elif system_review_status == "pending":
+        request_status = "pending"
+        next_action = "complete_pending_evidence_before_formal_deletion"
+    else:
+        request_status = "missing"
+        next_action = "inspect_step_c_system_review_first"
+
+    local_shadow = selected_review.get("local_shadow") if isinstance(selected_review.get("local_shadow"), dict) else {}
+    system_review_gate = (
+        selected_review.get("system_review_gate") if isinstance(selected_review.get("system_review_gate"), dict) else {}
+    )
+    hard_blockers = [str(item or "") for item in (selected_review.get("hard_blockers") or []) if str(item or "").strip()]
+    formal_behavior_blockers = [
+        str(item or "")
+        for item in (selected_review.get("formal_behavior_blockers") or hard_blockers)
+        if str(item or "").strip()
+    ]
+    money_gate_blockers = [
+        str(item or "") for item in (selected_review.get("money_gate_blockers") or []) if str(item or "").strip()
+    ]
+    zero_behavior_blockers = [
+        str(item or "") for item in (selected_review.get("zero_behavior_blockers") or []) if str(item or "").strip()
+    ]
+    zero_behavior_scope = str(selected_review.get("zero_behavior_scope") or "")
+    capability_blockers = [
+        str(item or "") for item in (selected_review.get("capability_blockers") or []) if str(item or "").strip()
+    ]
+    compare_failures = [
+        str(item or "") for item in (selected_review.get("compare_failures") or []) if str(item or "").strip()
+    ]
+    path_blockers = [
+        str(item or "") for item in (selected_review.get("path_blockers") or []) if str(item or "").strip()
+    ]
+    if not path_blockers:
+        if apply_path == "readonly_or_zero_behavior":
+            path_blockers = zero_behavior_blockers or compare_failures
+        elif apply_path == "bounded_responsibility_transfer":
+            path_blockers = formal_behavior_blockers or hard_blockers or money_gate_blockers
+        elif apply_path == "capital_behavior_change":
+            path_blockers = money_gate_blockers or formal_behavior_blockers or hard_blockers
+    apply_path_status = str(selected_review.get("apply_path_status") or "")
+    if not apply_path_status:
+        if apply_path == "readonly_or_zero_behavior" and zero_behavior_apply_allowed:
+            apply_path_status = "ready_for_zero_behavior_cleanup"
+        elif apply_path == "readonly_or_zero_behavior" and path_blockers:
+            apply_path_status = "blocked_by_local_compare"
+        elif apply_path == "bounded_responsibility_transfer" and not path_blockers:
+            apply_path_status = "ready_for_bounded_transfer_review"
+        elif apply_path == "bounded_responsibility_transfer":
+            apply_path_status = "blocked_by_system_evidence"
+        elif apply_path == "capital_behavior_change" and formal_behavior_apply_allowed:
+            apply_path_status = "ready_for_capital_behavior_review"
+        elif apply_path == "capital_behavior_change":
+            apply_path_status = "blocked_by_money_gate"
+        elif system_review_status == "pending":
+            apply_path_status = "pending"
+        else:
+            apply_path_status = system_review_status or "missing"
+    if ready_for_formal_deletion or apply_path_status == "ready_for_capital_behavior_review":
+        same_window_evidence_preparation = {
+            "status": "not_needed",
+            "summary": "当前字段已到正式删除候选阶段，不再需要额外的同窗口证据准备摘要。",
+            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
+            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
+            "open_blockers": [],
+            "local_shadow_ready": True,
+            "system_gate_snapshot": {
+                "offline_eval_status": str(system_review_gate.get("offline_eval_status") or ""),
+                "promotion_evidence_status": str(system_review_gate.get("promotion_evidence_status") or ""),
+                "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
+                "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
+                "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
+                "rl_feedback_policy": str(system_review_gate.get("rl_feedback_policy") or ""),
+                "rl_closure_reason": str(system_review_gate.get("rl_closure_reason") or ""),
+                "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
+                "dominant_loss_layers": [
+                    str(item or "") for item in (system_review_gate.get("dominant_loss_layers") or []) if str(item or "")
+                ],
+                "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
+                "profitability_gate_core_horizons": [
+                    str(item or "") for item in (system_review_gate.get("profitability_gate_core_horizons") or []) if str(item or "")
+                ],
+                "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
+                "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
+                "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
+                "rl_closure_current_evidence": dict(system_review_gate.get("rl_closure_current_evidence") or {})
+                if isinstance(system_review_gate.get("rl_closure_current_evidence"), dict)
+                else {},
+                "rl_closure_must_hold_before_reward_project": [
+                    str(item or "")
+                    for item in (system_review_gate.get("rl_closure_must_hold_before_reward_project") or [])
+                    if str(item or "")
+                ],
+            },
+        }
+    elif zero_behavior_apply_allowed or apply_path_status == "ready_for_zero_behavior_cleanup":
+        same_window_evidence_preparation = {
+            "status": "not_needed_for_zero_behavior_apply",
+            "summary": "零行为影响已放行；本次只允许做不改变正式交易结果的 serving 瘦身或字段删除，Money Gate 不再作为阻断。",
+            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
+            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
+            "open_blockers": [],
+            "money_gate_blockers": money_gate_blockers,
+            "local_shadow_ready": True,
+            "system_gate_snapshot": {
+                "offline_eval_status": str(system_review_gate.get("offline_eval_status") or ""),
+                "promotion_evidence_status": str(system_review_gate.get("promotion_evidence_status") or ""),
+                "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
+                "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
+                "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
+                "rl_feedback_policy": str(system_review_gate.get("rl_feedback_policy") or ""),
+                "rl_closure_reason": str(system_review_gate.get("rl_closure_reason") or ""),
+                "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
+                "dominant_loss_layers": [
+                    str(item or "") for item in (system_review_gate.get("dominant_loss_layers") or []) if str(item or "")
+                ],
+                "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
+                "profitability_gate_core_horizons": [
+                    str(item or "") for item in (system_review_gate.get("profitability_gate_core_horizons") or []) if str(item or "")
+                ],
+                "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
+                "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
+                "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
+            },
+        }
+    elif capability_migration_ready or apply_path == "bounded_responsibility_transfer":
+        same_window_evidence_preparation = {
+            "status": "required",
+            "summary": "能力迁移已成立；下一步只补正式行为门和 Money Gate，不再否认替代模块已接住这项 RL 输入能力。",
+            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
+            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
+            "open_blockers": formal_behavior_blockers or hard_blockers,
+            "money_gate_blockers": money_gate_blockers,
+            "local_shadow_ready": bool(
+                str(local_shadow.get("status") or "") == "ready"
+                and int(local_shadow.get("traders_total") or 0) > 0
+                and int(local_shadow.get("local_shadow_passed_count") or 0) == int(local_shadow.get("traders_with_summary") or 0)
+                and int(local_shadow.get("unexpected_difference_symbol_count_total") or 0) == 0
+            ),
+            "system_gate_snapshot": {
+                "offline_eval_status": str(system_review_gate.get("offline_eval_status") or ""),
+                "promotion_evidence_status": str(system_review_gate.get("promotion_evidence_status") or ""),
+                "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
+                "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
+                "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
+                "rl_feedback_policy": str(system_review_gate.get("rl_feedback_policy") or ""),
+                "rl_closure_reason": str(system_review_gate.get("rl_closure_reason") or ""),
+                "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
+                "dominant_loss_layers": [
+                    str(item or "") for item in (system_review_gate.get("dominant_loss_layers") or []) if str(item or "")
+                ],
+                "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
+                "profitability_gate_core_horizons": [
+                    str(item or "") for item in (system_review_gate.get("profitability_gate_core_horizons") or []) if str(item or "")
+                ],
+                "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
+                "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
+                "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
+                "rl_closure_current_evidence": dict(system_review_gate.get("rl_closure_current_evidence") or {})
+                if isinstance(system_review_gate.get("rl_closure_current_evidence"), dict)
+                else {},
+                "rl_closure_must_hold_before_reward_project": [
+                    str(item or "")
+                    for item in (system_review_gate.get("rl_closure_must_hold_before_reward_project") or [])
+                    if str(item or "")
+                ],
+            },
+        }
+    elif compare_failures:
+        same_window_evidence_preparation = {
+            "status": "blocked_by_compare_failures",
+            "summary": "当前连局部 shadow 对照都没完全站稳，先修 compare_failures，再谈同窗口系统级证据。",
+            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
+            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
+            "open_blockers": capability_blockers or compare_failures,
+            "money_gate_blockers": money_gate_blockers,
+            "local_shadow_ready": False,
+            "system_gate_snapshot": {
+                "offline_eval_status": str(system_review_gate.get("offline_eval_status") or ""),
+                "promotion_evidence_status": str(system_review_gate.get("promotion_evidence_status") or ""),
+                "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
+                "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
+                "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
+                "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
+                "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
+                "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
+                "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
+            },
+        }
+    else:
+        same_window_evidence_preparation = {
+            "status": "pending_review",
+            "summary": "当前还没进入同窗口系统级证据准备阶段，先完成现有 Step C 审批卡所需的基础复核。",
+            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
+            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
+            "open_blockers": capability_blockers or formal_behavior_blockers or compare_failures,
+            "money_gate_blockers": money_gate_blockers,
+            "local_shadow_ready": False,
+            "system_gate_snapshot": {
+                "offline_eval_status": str(system_review_gate.get("offline_eval_status") or ""),
+                "promotion_evidence_status": str(system_review_gate.get("promotion_evidence_status") or ""),
+                "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
+                "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
+                "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
+                "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
+                "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
+                "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
+                "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
+            },
+        }
+
+    return {
+        "apply_path": apply_path,
+        "apply_path_status": apply_path_status,
+        "request_status": request_status,
+        "field": str(selected_review.get("field") or selected_field),
+        "capability_scope": capability_scope,
+        "replacement_owner_module": replacement_owner_module,
+        "field_weight": field_weight,
+        "path_blockers": path_blockers,
+        "system_review_status": system_review_status,
+        "ready_for_deletion_discussion": ready_for_deletion_discussion,
+        "ready_for_formal_deletion": ready_for_formal_deletion,
+        "blocking_reason": str(selected_review.get("blocking_reason") or ""),
+        "manual_decision_required": bool(
+            apply_path_status
+            in {
+                "ready_for_zero_behavior_cleanup",
+                "ready_for_bounded_transfer_review",
+                "ready_for_capital_behavior_review",
+            }
+            or system_review_status == "passed"
+        ),
+        "why_this_next": str(
+            _RL_STEP_C_NEXT_APPLY_REASON_BY_FIELD.get(selected_field) or "follow_contract_order"
+        ),
+        "next_action": next_action,
+        "same_window_evidence_preparation": same_window_evidence_preparation,
+        "candidate_order": list(_RL_STEP_C_SYSTEM_REVIEW_FIELDS),
+        "reviewed_fields": reviewed_fields,
+        "ready_fields": ready_fields,
+        "capability_ready_fields": capability_ready_fields,
+        "headline": (
+            f"Step C 下一条正式删除申请候选固定先看 {str(selected_review.get('field') or selected_field)}；"
+            f"apply_path={apply_path}；"
+            f"apply_path_status={apply_path_status}。"
+        ),
+    }
+
+
+def build_held_action_same_direction_assist_apply_request_summary(
+    *,
+    held_action_same_direction_assist: dict[str, Any] | None,
+    held_action_same_direction_assist_gate: dict[str, Any] | None,
+    held_action_same_direction_assist_apply_candidate_compare: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    held = held_action_same_direction_assist if isinstance(held_action_same_direction_assist, dict) else {}
+    gate = held_action_same_direction_assist_gate if isinstance(held_action_same_direction_assist_gate, dict) else {}
+    compare = (
+        held_action_same_direction_assist_apply_candidate_compare
+        if isinstance(held_action_same_direction_assist_apply_candidate_compare, dict)
+        else {}
+    )
+    current_stage = str(held.get("current_stage") or held.get("same_direction_assist_stage") or gate.get("current_stage") or "")
+    next_stage = str(gate.get("next_stage") or "h2_same_direction_assist")
+    compare_status = str(compare.get("system_review_status") or "")
+    gate_status = str(gate.get("status") or "")
+    formal_apply_candidate_allowed = bool(gate.get("formal_apply_candidate_allowed"))
+    auto_apply_enabled = bool(formal_apply_candidate_allowed and gate_status == "passed")
+    if auto_apply_enabled:
+        request_status = "auto_apply_active"
+        next_action = "keep_same_direction_assist_auto_enabled"
+        blocking_reason = ""
+    elif gate_status in {"blocked_by_structure", "blocked_pending_system_review", "capital_action_blocked"}:
+        request_status = "blocked"
+        next_action = "keep_formal_candidate_readonly_disable_apply_candidate"
+        blocking_reason = str(gate.get("reason") or compare.get("blocking_reason") or "")
+    elif gate_status in {"missing_system_evidence", "await_apply_candidate_compare"}:
+        request_status = "pending"
+        next_action = "wait_for_compare_or_missing_evidence"
+        blocking_reason = str(gate.get("reason") or compare.get("blocking_reason") or "")
+    elif compare_status == "blocked":
+        request_status = "blocked"
+        next_action = "keep_formal_candidate_readonly_disable_apply_candidate"
+        blocking_reason = str(compare.get("blocking_reason") or gate.get("reason") or "")
+    elif compare_status == "failed":
+        request_status = "failed"
+        next_action = "keep_formal_candidate_readonly_disable_apply_candidate"
+        blocking_reason = str(compare.get("blocking_reason") or gate.get("reason") or "")
+    elif compare_status == "pending":
+        request_status = "pending"
+        next_action = "wait_for_compare_or_missing_evidence"
+        blocking_reason = str(compare.get("blocking_reason") or gate.get("reason") or "")
+    else:
+        request_status = "missing"
+        next_action = "build_apply_candidate_compare_first"
+        blocking_reason = str(compare.get("blocking_reason") or gate.get("reason") or "")
+    if auto_apply_enabled:
+        headline = (
+            "H2 same_direction_assist 当前按客观门槛自动进入正式同方向辅助层："
+            "满足条件就自动生效，但仍不会自动改正式持仓动作。"
+        )
+    elif request_status == "blocked":
+        headline = (
+            "H2 same_direction_assist 当前未自动进入正式同方向辅助层："
+            f"总 gate={gate_status or 'missing'}；阻断={blocking_reason or 'unknown'}；"
+            "compare 通过只代表证据来源可用，不能绕过总 gate。"
+        )
+    elif request_status == "pending":
+        headline = (
+            "H2 same_direction_assist 当前等待证据补齐："
+            f"总 gate={gate_status or 'missing'}；compare={compare_status or 'missing'}；"
+            "未满足前只保留 formal_candidate 只读状态。"
+        )
+    else:
+        headline = (
+            "H2 same_direction_assist 当前缺少正式申请摘要证据："
+            "先补 gate 与 apply_candidate compare，再判断是否允许自动接线。"
+        )
+    return {
+        "request_status": request_status,
+        "current_stage": current_stage,
+        "next_stage": next_stage,
+        "formal_apply_candidate_allowed": formal_apply_candidate_allowed,
+        "manual_decision_required": False,
+        "auto_apply_enabled": auto_apply_enabled,
+        "behavior_changed": False,
+        "formal_holding_decision_override": False,
+        "eligible_traders": [
+            str(item or "") for item in (gate.get("eligible_traders") or held.get("eligible_traders") or []) if str(item or "")
+        ],
+        "blocked_traders": [
+            str(item or "") for item in (gate.get("blocked_traders") or held.get("blocked_traders") or []) if str(item or "")
+        ],
+        "compare_system_review_status": compare_status,
+        "gate_status": gate_status,
+        "blocking_reason": blocking_reason,
+        "soft_warnings": [
+            *[str(item or "") for item in (gate.get("system_warnings") or []) if str(item or "")],
+            *[str(item or "") for item in (compare.get("soft_warnings") or []) if str(item or "")],
+        ],
+        "next_action": next_action,
+        "headline": headline,
+    }
+
+
+def build_upstream_selection_repair_priority_summary(rootcause: dict[str, Any] | None) -> dict[str, Any]:
+    quality_section = (
+        rootcause.get("quality_section")
+        if isinstance(rootcause, dict) and isinstance(rootcause.get("quality_section"), dict)
+        else {}
+    )
+    priority = (
+        quality_section.get("upstream_selection_repair_priority")
+        if isinstance(quality_section.get("upstream_selection_repair_priority"), dict)
+        else {}
+    )
+    if priority:
+        rows = priority.get("priority_rows") if isinstance(priority.get("priority_rows"), list) else []
+        return {
+            "status": str(priority.get("status") or "ready"),
+            "summary_line": str(priority.get("summary_line") or ""),
+            "priority_rule": str(priority.get("priority_rule") or ""),
+            "priority_rows": [
+                {
+                    "trader_type": str(row.get("trader_type") or ""),
+                    "priority_tier": str(row.get("priority_tier") or ""),
+                    "blocking_horizons": list(row.get("blocking_horizons") or []),
+                    "tail_negative_signal_count": int(row.get("tail_negative_signal_count") or 0),
+                    "tail_negative_weeks": int(row.get("tail_negative_weeks") or 0),
+                    "avg_tail_cand_minus_eq_ret": row.get("avg_tail_cand_minus_eq_ret"),
+                    "weighted_top10_avg_return": row.get("weighted_top10_avg_return"),
+                    "weighted_rank_ic_mean": row.get("weighted_rank_ic_mean"),
+                    "money_first_status": str(row.get("money_first_status") or ""),
+                    "reason": str(row.get("reason") or ""),
+                    "next_focus": str(row.get("next_focus") or ""),
+                    "best_regime_hint": (
+                        dict(row.get("best_regime_hint") or {})
+                        if isinstance(row.get("best_regime_hint"), dict)
+                        else {}
+                    ),
+                }
+                for row in rows[:4]
+                if isinstance(row, dict)
+            ],
+        }
+    return {
+        "status": "missing",
+        "summary_line": "缺少 upstream selection repair priority。",
+        "priority_rule": "",
+        "priority_rows": [],
+    }
+
+
+def build_responsibility_layer_1_completion_summary(
+    *,
+    stock_selection_quality: dict[str, Any] | None,
+    style_fit_shadow_report: dict[str, Any] | None,
+    upstream_selection_repair_priority: dict[str, Any] | None,
+) -> dict[str, Any]:
+    quality = stock_selection_quality if isinstance(stock_selection_quality, dict) else {}
+    style_fit = style_fit_shadow_report if isinstance(style_fit_shadow_report, dict) else {}
+    repair_priority = (
+        upstream_selection_repair_priority
+        if isinstance(upstream_selection_repair_priority, dict)
+        else {}
+    )
+    style_summary = style_fit.get("summary") if isinstance(style_fit.get("summary"), dict) else {}
+
+    quality_trader_count = int(quality.get("trader_count") or len(quality.get("by_trader") or {}))
+    style_fit_available_count = int(
+        style_fit.get("available_trader_count")
+        or style_summary.get("available_trader_count")
+        or 0
+    )
+    style_fit_loaded_count = int(style_fit.get("style_fit_shadow_loaded_trader_count") or 0)
+    style_fit_source_mode = str(style_fit.get("style_fit_source_mode") or style_summary.get("style_fit_source_mode") or "")
+    repair_priority_status = str(repair_priority.get("status") or "")
+    priority_rows = repair_priority.get("priority_rows") if isinstance(repair_priority.get("priority_rows"), list) else []
+
+    blockers: list[str] = []
+    if not quality:
+        blockers.append("stock_selection_quality_missing")
+    if quality and quality_trader_count < 4:
+        blockers.append("stock_selection_quality_not_4_trader")
+    if not str(quality.get("feature_set_version") or ""):
+        blockers.append("selector_feature_set_version_missing")
+    if not style_fit:
+        blockers.append("style_fit_shadow_report_missing")
+    if style_fit and style_fit_source_mode != "supervised":
+        blockers.append("style_fit_source_not_supervised")
+    if style_fit and style_fit_available_count < 4:
+        blockers.append("style_fit_not_4_trader")
+    if style_fit and style_fit_loaded_count > 0 and style_fit_loaded_count < 4:
+        blockers.append("style_fit_model_not_4_trader")
+    if repair_priority_status != "ready":
+        blockers.append("upstream_selection_repair_priority_not_ready")
+    if repair_priority_status == "ready" and not priority_rows:
+        blockers.append("upstream_selection_repair_priority_rows_missing")
+
+    soft_warnings: list[str] = []
+    if bool(style_fit.get("formal_use_allowed", False)):
+        soft_warnings.append("style_fit_shadow_formal_use_allowed_unexpected")
+    style_fit_mismatch_count = int(
+        style_fit.get("mismatch_trader_count")
+        or style_summary.get("mismatch_trader_count")
+        or 0
+    )
+    if style_fit_mismatch_count > 0:
+        soft_warnings.append(f"style_fit_mismatch_trader_count={style_fit_mismatch_count}")
+    if quality and str(quality.get("execution_mode") or "") != "training_runtime":
+        soft_warnings.append(f"stock_selection_quality_execution_mode={str(quality.get('execution_mode') or 'missing')}")
+
+    selector_responsibility_review_ready = not blockers
+    status = (
+        "complete_readonly_selector_responsibility_strict_money_split"
+        if selector_responsibility_review_ready
+        else "in_progress"
+    )
+    return {
+        "responsibility_layer": "layer_1_selector_upstream_candidate_quality",
+        "owner_modules": [
+            "strategies/stock_selector_lgbm_ranker.py",
+            "zservices/training/stock_selection_quality_service.py",
+            "zservices/preflight/style_fit_shadow_report_service.py",
+            "tools/run_stock_selector_quality_repair.py",
+        ],
+        "completion_scope": "current_phase_readonly_selector_quality_style_fit_and_repair_priority",
+        "status": status,
+        "apply_path": "bounded_responsibility_transfer",
+        "selector_responsibility_review_ready": selector_responsibility_review_ready,
+        "formal_selector_model_change_allowed": False,
+        "formal_selector_registry_change_allowed": False,
+        "formal_selector_money_improvement_confirmed": False,
+        "stock_selection_quality_ready": bool(quality) and quality_trader_count >= 4,
+        "stock_selection_quality_trader_count": quality_trader_count,
+        "feature_set_version": str(quality.get("feature_set_version") or ""),
+        "label_family_version": str(quality.get("label_family_version") or ""),
+        "training_profile_id": str(quality.get("training_profile_id") or ""),
+        "style_fit_ready": bool(style_fit) and style_fit_source_mode == "supervised" and style_fit_available_count >= 4,
+        "style_fit_source_mode": style_fit_source_mode,
+        "style_fit_available_trader_count": style_fit_available_count,
+        "style_fit_shadow_loaded_trader_count": style_fit_loaded_count,
+        "style_fit_fit_trader_count": int(style_fit.get("fit_trader_count") or style_summary.get("fit_trader_count") or 0),
+        "style_fit_mismatch_trader_count": style_fit_mismatch_count,
+        "upstream_selection_repair_priority_status": repair_priority_status,
+        "upstream_selection_repair_priority_summary": str(repair_priority.get("summary_line") or ""),
+        "priority_traders": [
+            str(row.get("trader_type") or "") for row in priority_rows if isinstance(row, dict) and str(row.get("trader_type") or "")
+        ],
+        "behavior_delta_scope": (
+            "readonly_selector_quality_style_fit_repair_priority_only;"
+            "no_selector_training_or_registry_change"
+        ),
+        "risk_bounds": [
+            "behavior_changed=false",
+            "formal_selector_model_change_allowed=false",
+            "formal_selector_registry_change_allowed=false",
+            "formal_selector_money_improvement_confirmed=false",
+            "no_order_change",
+            "no_target_position_change",
+            "no_rl_training_label_feedback",
+            "selector_pair_evidence_required_before_money_claim",
+        ],
+        "rollback_plan": "ignore_responsibility_layer_1_completion_card_keep_existing_selector_registry_and_quality_reports",
+        "system_evidence_status": "not_blocking_readonly_completion"
+        if selector_responsibility_review_ready
+        else "missing_current_phase_evidence",
+        "blockers": blockers,
+        "soft_warnings": soft_warnings,
+        "headline": (
+            "第 1 层当前阶段已完成：selector 已有 stock_selection_quality、监督式 style_fit 和上游修题优先级读板；正式模型/registry 改动与真钱改善结论仍需 pair 证据另行放行。"
+            if selector_responsibility_review_ready
+            else "第 1 层当前阶段尚未完成：先补齐 stock_selection_quality、监督式 style_fit 和上游修题优先级读板。"
+        ),
+    }
+
+
+def build_responsibility_layer_1_capability_handoff_summary(
+    *,
+    stock_selection_quality: dict[str, Any] | None,
+    style_fit_shadow_report: dict[str, Any] | None,
+    upstream_selection_repair_priority: dict[str, Any] | None,
+    responsibility_layer_1_completion: dict[str, Any] | None,
+    stock_selector_factor_matrix: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    quality = stock_selection_quality if isinstance(stock_selection_quality, dict) else {}
+    style_fit = style_fit_shadow_report if isinstance(style_fit_shadow_report, dict) else {}
+    repair_priority = (
+        upstream_selection_repair_priority
+        if isinstance(upstream_selection_repair_priority, dict)
+        else {}
+    )
+    completion = responsibility_layer_1_completion if isinstance(responsibility_layer_1_completion, dict) else {}
+    priority_rows = repair_priority.get("priority_rows") if isinstance(repair_priority.get("priority_rows"), list) else []
+    per_trader = style_fit.get("per_trader") if isinstance(style_fit.get("per_trader"), dict) else {}
+    mismatch_traders = [
+        str(trader)
+        for trader, row in per_trader.items()
+        if isinstance(row, dict) and str(row.get("style_fit_bucket") or "") == "mismatch"
+    ]
+    if not mismatch_traders:
+        mismatch_traders = [
+            str(row.get("trader_type") or "")
+            for row in priority_rows
+            if isinstance(row, dict) and str(row.get("trader_type") or "")
+        ][:0]
+
+    top_weaknesses: list[dict[str, Any]] = []
+    for row in priority_rows[:2]:
+        if not isinstance(row, dict):
+            continue
+        trader_type = str(row.get("trader_type") or "")
+        if not trader_type:
+            continue
+        weighted_return = row.get("weighted_top10_avg_return")
+        money_first_status = str(row.get("money_first_status") or "")
+        weakness_type = (
+            "selector_money_first_negative"
+            if money_first_status == "negative"
+            else "promotion_tail_priority"
+        )
+        top_weaknesses.append(
+            {
+                "trader_type": trader_type,
+                "priority_tier": str(row.get("priority_tier") or ""),
+                "weakness_type": weakness_type,
+                "blocking_horizons": list(row.get("blocking_horizons") or []),
+                "tail_negative_weeks": int(row.get("tail_negative_weeks") or 0),
+                "weighted_top10_avg_return": weighted_return,
+                "weighted_rank_ic_mean": row.get("weighted_rank_ic_mean"),
+                "money_first_status": money_first_status,
+                "style_fit_bucket": (
+                    str((per_trader.get(trader_type) or {}).get("style_fit_bucket") or "")
+                    if isinstance(per_trader.get(trader_type), dict)
+                    else ""
+                ),
+                "reason": str(row.get("reason") or ""),
+                "next_focus": str(row.get("next_focus") or ""),
+            }
+        )
+
+    blockers: list[str] = []
+    if completion.get("status") != "complete_readonly_selector_responsibility_strict_money_split":
+        blockers.append("responsibility_layer_1_completion_not_ready")
+    if not quality:
+        blockers.append("stock_selection_quality_missing")
+    if not style_fit:
+        blockers.append("style_fit_shadow_report_missing")
+    if repair_priority.get("status") != "ready":
+        blockers.append("upstream_selection_repair_priority_not_ready")
+    if not top_weaknesses:
+        blockers.append("top_selector_weaknesses_missing")
+
+    ready = not blockers
+    selected_repair_traders = [
+        str(row.get("trader_type") or "") for row in top_weaknesses if str(row.get("trader_type") or "")
+    ]
+    pair_reviews = _build_selector_repair_pair_reviews(
+        stock_selector_factor_matrix=stock_selector_factor_matrix,
+        selected_repair_traders=selected_repair_traders,
+    )
+    negative_pair_reviews = [
+        row for row in pair_reviews if isinstance(row, dict) and row.get("adoption_recommendation") == "do_not_adopt"
+    ]
+    next_hypotheses = _build_selector_repair_next_hypotheses(
+        selected_repair_traders=selected_repair_traders,
+        rejected_pair_reviews=negative_pair_reviews,
+    )
+    has_pair_review = bool(pair_reviews)
+    if negative_pair_reviews and len(negative_pair_reviews) >= len(selected_repair_traders):
+        recommended_next_action = "design_next_selector_repair_hypothesis_for_negative_pairs"
+        pair_review_status = "latest_selected_pairs_negative"
+    elif negative_pair_reviews:
+        recommended_next_action = "do_not_adopt_negative_pairs_and_continue_remaining_selector_repair_pairs"
+        pair_review_status = "negative_pair_evidence_present"
+    elif has_pair_review:
+        recommended_next_action = "review_selector_repair_pair_evidence_before_any_adopt"
+        pair_review_status = "pair_evidence_present_pending_review"
+    else:
+        recommended_next_action = (
+            "run_existing_selector_quality_repair_pair_for_selected_repair_traders"
+            if ready
+            else "complete_existing_layer_1_evidence_first"
+        )
+        pair_review_status = "no_selected_pair_review_yet"
+    return {
+        "responsibility_layer": "layer_1_selector_upstream_candidate_quality",
+        "status": "ready_for_selector_repair_plan_readonly" if ready else "in_progress",
+        "apply_path": "bounded_responsibility_transfer",
+        "capability_scope": "selector_candidate_quality_style_fit_repair_priority",
+        "script_added": False,
+        "new_latest_or_history_added": False,
+        "existing_evidence_sufficient_for_next_step": ready,
+        "formal_selector_model_change_allowed": False,
+        "formal_selector_registry_change_allowed": False,
+        "formal_selector_money_claim_allowed": False,
+        "source_of_truth": [
+            "runtime_data/stock_selection_quality_last.json",
+            "runtime_data/tmp/style_fit_shadow_report_last.json",
+            "runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::quality_section.upstream_selection_repair_priority",
+            "runtime_data/stock_selector_factor_matrix.json::experiment_records",
+            "formal_evidence_summary.responsibility_layer_1_completion",
+        ],
+        "selected_repair_traders": selected_repair_traders,
+        "top_weaknesses": top_weaknesses,
+        "selector_repair_pair_review_status": pair_review_status,
+        "tested_selector_repair_pair_reviews": pair_reviews,
+        "rejected_selector_repair_hypotheses": negative_pair_reviews,
+        "selector_repair_next_hypotheses": next_hypotheses,
+        "style_fit_mismatch_traders": mismatch_traders,
+        "quality_run_id": str(quality.get("quality_run_id") or ""),
+        "feature_set_version": str(quality.get("feature_set_version") or ""),
+        "label_family_version": str(quality.get("label_family_version") or ""),
+        "training_profile_id": str(quality.get("training_profile_id") or ""),
+        "style_fit_source_mode": str(style_fit.get("style_fit_source_mode") or ""),
+        "style_fit_shadow_loaded_trader_count": int(style_fit.get("style_fit_shadow_loaded_trader_count") or 0),
+        "recommended_next_action": recommended_next_action,
+        "rl_responsibility_transfer_progress": [
+            "selector_owns_candidate_quality_review",
+            "style_fit_owns_trader_style_matching_review",
+            "upstream_repair_priority_owns_next_trader_repair_order",
+        ],
+        "behavior_delta_scope": (
+            "readonly_selector_capability_handoff_plan_only;"
+            "no_selector_training_registry_or_formal_trading_change"
+        ),
+        "risk_bounds": [
+            "behavior_changed=false",
+            "script_added=false",
+            "new_latest_or_history_added=false",
+            "formal_selector_model_change_allowed=false",
+            "formal_selector_registry_change_allowed=false",
+            "formal_selector_money_claim_allowed=false",
+            "no_order_change",
+            "no_target_position_change",
+            "no_rl_reward_observation_serving_feedback",
+        ],
+        "rollback_plan": "ignore_responsibility_layer_1_capability_handoff_keep_existing_layer_1_completion_card",
+        "system_evidence_status": "ready_for_readonly_selector_repair_plan" if ready else "missing_layer_1_capability_evidence",
+        "blockers": blockers,
+        "headline": (
+            "第 1 层能力交接可继续推进：现有读板足够指出优先修题 trader，下一步用既有 selector 修题链做配对验证；当前不新增脚本、不改正式 registry。"
+            if ready
+            else "第 1 层能力交接暂不能推进：先补齐 selector 质量、监督式 style_fit 或上游修题优先级证据。"
+        ),
+    }
+
+
+def build_responsibility_layer_2_completion_summary(
+    *,
+    style_fit_shadow_report: dict[str, Any] | None,
+    held_action_score_report: dict[str, Any] | None,
+    held_action_formal_candidate_evidence: dict[str, Any] | None,
+    held_action_same_direction_assist_gate: dict[str, Any] | None,
+    held_action_same_direction_assist_apply_request: dict[str, Any] | None,
+) -> dict[str, Any]:
+    style_fit = style_fit_shadow_report if isinstance(style_fit_shadow_report, dict) else {}
+    held_shadow = held_action_score_report if isinstance(held_action_score_report, dict) else {}
+    held_candidate = (
+        held_action_formal_candidate_evidence
+        if isinstance(held_action_formal_candidate_evidence, dict)
+        else {}
+    )
+    h2_gate = (
+        held_action_same_direction_assist_gate
+        if isinstance(held_action_same_direction_assist_gate, dict)
+        else {}
+    )
+    h2_request = (
+        held_action_same_direction_assist_apply_request
+        if isinstance(held_action_same_direction_assist_apply_request, dict)
+        else {}
+    )
+
+    style_fit_ready = bool(style_fit)
+    held_shadow_ready = bool(held_shadow) and not bool(held_shadow.get("formal_use_allowed")) and str(held_shadow.get("evidence_mode") or "") in {
+        "diagnostic",
+        "formal_candidate",
+        "shadow",
+        "supervised_shadow",
+    }
+    held_formal_candidate_ready = bool(held_candidate) and str(held_candidate.get("evidence_mode") or "") in {
+        "formal_candidate",
+        "supervised_formal_candidate",
+    }
+    h2_readboard_ready = bool(h2_gate) and bool(h2_request) and str(h2_request.get("next_stage") or "") == "h2_same_direction_assist"
+    h3_frozen = True
+    blockers: list[str] = []
+    if not style_fit_ready:
+        blockers.append("style_fit_readboard_missing")
+    if not held_shadow_ready:
+        blockers.append("held_action_score_shadow_missing")
+    if not held_formal_candidate_ready:
+        blockers.append("held_action_formal_candidate_missing")
+    if not h2_readboard_ready:
+        blockers.append("h2_same_direction_assist_readboard_missing")
+    status = "complete_h0_to_h2_readonly_assist_h3_frozen" if not blockers and h3_frozen else "in_progress"
+    h2_auto_apply_enabled = bool(h2_request.get("auto_apply_enabled"))
+    h2_request_status = str(h2_request.get("request_status") or "")
+    return {
+        "responsibility_layer": "layer_2_style_fit_held_action_score",
+        "owner_modules": [
+            "style_fit",
+            "zservices/preflight/held_action_score_report_service.py",
+            "zservices/preflight/held_action_formal_candidate_evidence_service.py",
+            "zservices/preflight/held_action_same_direction_assist_apply_candidate_compare_service.py",
+        ],
+        "completion_scope": "current_phase_h0_to_h2_readonly_or_same_direction_assist",
+        "status": status,
+        "apply_path": "bounded_responsibility_transfer",
+        "style_fit_ready": style_fit_ready,
+        "held_shadow_ready": held_shadow_ready,
+        "held_formal_candidate_ready": held_formal_candidate_ready,
+        "h2_readboard_ready": h2_readboard_ready,
+        "h2_auto_apply_enabled": h2_auto_apply_enabled,
+        "h2_request_status": h2_request_status,
+        "h2_gate_status": str(h2_gate.get("status") or ""),
+        "h2_blocking_reason": str(h2_request.get("blocking_reason") or h2_gate.get("reason") or ""),
+        "h3_independent_override_allowed": False,
+        "h3_freeze_reason": "independent_override_changes_formal_held_decision_and_requires_capital_behavior_change_review",
+        "behavior_delta_scope": (
+            "style_fit_small_weight_sorting_and_held_same_direction_assist_only;"
+            "no_target_position_or_order_override"
+        ),
+        "risk_bounds": [
+            "behavior_changed=false",
+            "formal_holding_decision_override=false",
+            "no_order_change",
+            "no_target_position_change",
+            "no_rl_training_label_feedback",
+        ],
+        "rollback_plan": "disable_h2_same_direction_assist_keep_h0_h1_readonly_evidence",
+        "system_evidence_status": "not_blocking_readonly_completion"
+        if status.startswith("complete_")
+        else "missing_current_phase_evidence",
+        "blockers": blockers,
+        "headline": (
+            "第 2 层当前阶段已完成：style_fit 与 held_action_score 已形成 H0-H2 只读/同方向辅助闭环，H3 独立覆盖继续冻结。"
+            if status.startswith("complete_")
+            else "第 2 层当前阶段尚未完成：先补齐 style_fit、held shadow、formal_candidate 与 H2 读板。"
+        ),
+    }
+
+
+def build_held_action_h3_stage_completion_summary(
+    *,
+    responsibility_layer_2_completion: dict[str, Any] | None,
+    held_action_h3_independent_override_readiness: dict[str, Any] | None,
+    held_quality_for_team_gate_shadow: dict[str, Any] | None,
+) -> dict[str, Any]:
+    layer2 = responsibility_layer_2_completion if isinstance(responsibility_layer_2_completion, dict) else {}
+    h3_readiness = (
+        held_action_h3_independent_override_readiness
+        if isinstance(held_action_h3_independent_override_readiness, dict)
+        else {}
+    )
+    held_quality = (
+        held_quality_for_team_gate_shadow
+        if isinstance(held_quality_for_team_gate_shadow, dict)
+        else {}
+    )
+
+    expected_policy = "forbid_direct_feedback_except_auxiliary_context_experiment"
+    layer2_ready = str(layer2.get("status") or "") == "complete_h0_to_h2_readonly_assist_h3_frozen"
+    readiness_card_ready = (
+        str(h3_readiness.get("status") or "") == "blocked_h3_frozen"
+        and str(h3_readiness.get("current_stage") or "") == "h3_research_readiness"
+        and str(h3_readiness.get("all_trader_enable_policy") or "") == "all_or_none"
+    )
+    h3_formal_frozen = (
+        not bool(h3_readiness.get("global_h3_enable_allowed"))
+        and not bool(h3_readiness.get("formal_apply_allowed"))
+        and not bool(h3_readiness.get("behavior_changed"))
+        and not bool(h3_readiness.get("formal_holding_decision_override"))
+    )
+    feature_scope_ready = (
+        int(h3_readiness.get("shared_feature_count") or 0) > 0
+        and str(h3_readiness.get("feature_scope_mode") or "")
+        == "shared_held_factors_plus_trader_specific_features"
+    )
+    team_gate_shadow_ready = (
+        str(held_quality.get("current_stage") or "") == "h3_team_gate_held_shadow"
+        and bool(held_quality.get("team_gate_shadow_allowed"))
+        and not bool(held_quality.get("team_gate_formal_weight_allowed"))
+        and not bool(held_quality.get("behavior_changed"))
+        and not bool(held_quality.get("formal_holding_decision_override"))
+    )
+    rl_feedback_guard_ready = (
+        str(h3_readiness.get("rl_feedback_policy") or "") == expected_policy
+        and str(held_quality.get("rl_feedback_policy") or "") == expected_policy
+        and not bool(h3_readiness.get("default_rl_feedback_allowed"))
+        and not bool(held_quality.get("default_rl_feedback_allowed"))
+    )
+
+    blockers: list[str] = []
+    if not layer2_ready:
+        blockers.append("responsibility_layer_2_completion_not_ready")
+    if not readiness_card_ready:
+        blockers.append("h3_independent_override_readiness_card_not_ready")
+    if not h3_formal_frozen:
+        blockers.append("h3_formal_override_not_frozen")
+    if not feature_scope_ready:
+        blockers.append("h3_shared_plus_trader_specific_feature_scope_missing")
+    if not team_gate_shadow_ready:
+        blockers.append("held_quality_for_team_gate_shadow_not_ready")
+    if not rl_feedback_guard_ready:
+        blockers.append("held_action_rl_feedback_guard_not_ready")
+
+    status = (
+        "complete_readonly_h3_research_scaffold_formal_override_frozen"
+        if not blockers
+        else "in_progress"
+    )
+    return {
+        "current_stage": "h3_independent_override_research_scaffold",
+        "status": status,
+        "apply_path": "capital_behavior_change",
+        "completion_scope": "h3_steps_1_to_4_readonly_research_and_step5_strict_formal_request_frozen",
+        "step_statuses": {
+            "step1_layer2_completion_kept": "passed" if layer2_ready else "blocked",
+            "step2_h3_readiness_card": "passed" if readiness_card_ready and feature_scope_ready else "blocked",
+            "step3_team_gate_held_shadow": "passed" if team_gate_shadow_ready else "blocked",
+            "step4_rl_feedback_guard": "passed" if rl_feedback_guard_ready else "blocked",
+            "step5_formal_h3_request": "frozen_pending_h3_compare_and_capital_behavior_gate",
+        },
+        "global_h3_enable_allowed": False,
+        "formal_apply_allowed": False,
+        "formal_holding_decision_override_allowed": False,
+        "team_gate_formal_weight_allowed": False,
+        "rl_mainline_feedback_allowed": False,
+        "all_trader_enable_policy": str(h3_readiness.get("all_trader_enable_policy") or ""),
+        "ready_trader_count": int(h3_readiness.get("ready_trader_count") or 0),
+        "blocked_trader_count": int(h3_readiness.get("blocked_trader_count") or 0),
+        "shared_feature_count": int(h3_readiness.get("shared_feature_count") or 0),
+        "feature_scope_mode": str(h3_readiness.get("feature_scope_mode") or ""),
+        "team_gate_shadow_status": str(held_quality.get("status") or ""),
+        "team_gate_shadow_usable_trader_count": int(held_quality.get("usable_trader_count") or 0),
+        "team_gate_shadow_blocked_trader_count": int(held_quality.get("blocked_trader_count") or 0),
+        "formal_apply_blockers": [
+            str(item)
+            for item in (
+                h3_readiness.get("global_blockers")
+                if isinstance(h3_readiness.get("global_blockers"), list)
+                else []
+            )
+            if str(item or "").strip()
+        ],
+        "behavior_delta_scope": (
+            "readonly_h3_research_readiness_and_team_gate_held_shadow_only;"
+            "no_formal_held_override_no_team_gate_weight_change_no_rl_mainline_feedback"
+        ),
+        "risk_bounds": [
+            "behavior_changed=false",
+            "global_h3_enable_allowed=false",
+            "formal_apply_allowed=false",
+            "formal_holding_decision_override_allowed=false",
+            "team_gate_formal_weight_allowed=false",
+            "rl_mainline_feedback_allowed=false",
+            "h3_compare_required_before_any_formal_request",
+            "capital_behavior_gate_required_before_formal_override",
+        ],
+        "rollback_plan": "ignore_held_action_h3_stage_completion_keep_h0_h2_outputs_and_h3_readonly_artifacts",
+        "system_evidence_status": (
+            "not_blocking_readonly_h3_research_completion"
+            if not blockers
+            else "missing_h3_research_scaffold_evidence"
+        ),
+        "blockers": blockers,
+        "headline": (
+            "H3 当前阶段已完成只读研究脚手架：H2 完成卡保持、H3 readiness 与 Team Gate held shadow 已接入读板，RL 直接反馈继续禁止；正式 independent_override 仍冻结。"
+            if not blockers
+            else "H3 当前阶段尚未完成：先补齐 H2 完成卡、H3 readiness、Team Gate held shadow 与 RL 反馈护栏。"
+        ),
+    }
+
+
+def build_responsibility_layer_3_completion_summary(
+    *,
+    position_sizing_posterior: dict[str, Any] | None,
+) -> dict[str, Any]:
+    posterior = position_sizing_posterior if isinstance(position_sizing_posterior, dict) else {}
+    if posterior and "trader_credibility_summary" not in posterior:
+        posterior = _build_position_sizing_posterior_compact(posterior) or {}
+    trader_credibility = (
+        posterior.get("trader_credibility_summary")
+        if isinstance(posterior.get("trader_credibility_summary"), dict)
+        else {}
+    )
+    regime_credibility = (
+        posterior.get("regime_conditional_credibility")
+        if isinstance(posterior.get("regime_conditional_credibility"), dict)
+        else {}
+    )
+    rebalance_thresholds = (
+        posterior.get("rebalance_evidence_thresholds")
+        if isinstance(posterior.get("rebalance_evidence_thresholds"), dict)
+        else {}
+    )
+
+    windows_used = int(posterior.get("windows_used") or 0)
+    traders_ready_count = int(posterior.get("traders_ready_count") or 0)
+    trader_credibility_status = str(trader_credibility.get("status") or "")
+    regime_status = str(regime_credibility.get("status") or "")
+    rebalance_status = str(rebalance_thresholds.get("status") or "")
+    ready_for_governed_enforce = bool(posterior.get("ready_for_governed_enforce"))
+    enforce_reason = str(posterior.get("reason") or "")
+
+    blockers: list[str] = []
+    if not posterior:
+        blockers.append("position_sizing_posterior_missing")
+    if windows_used <= 0:
+        blockers.append("posterior_windows_missing")
+    if traders_ready_count <= 0:
+        blockers.append("posterior_trader_ready_missing")
+    if trader_credibility_status != "ready":
+        blockers.append("trader_credibility_summary_not_ready")
+    if rebalance_status != "readonly_diagnostic":
+        blockers.append("rebalance_evidence_thresholds_not_readonly")
+
+    soft_warnings: list[str] = []
+    if regime_status and regime_status != "ready":
+        soft_warnings.append(f"regime_conditional_credibility_status={regime_status}")
+    elif not regime_status:
+        soft_warnings.append("regime_conditional_credibility_missing")
+
+    posterior_step_c_review_ready = not blockers
+    status = (
+        "complete_readonly_posterior_confidence_strict_enforce_split"
+        if posterior_step_c_review_ready
+        else "in_progress"
+    )
+    return {
+        "responsibility_layer": "layer_3_posterior_position_confidence",
+        "owner_modules": [
+            "zservices/trading/score_return_calibration_service.py",
+            "zservices/trading/position_sizing_posterior_service.py",
+            "zservices/trading/position_sizing_mode_policy_service.py",
+        ],
+        "completion_scope": "current_phase_readonly_posterior_confidence_and_strict_enforce_split",
+        "status": status,
+        "apply_path": "bounded_responsibility_transfer",
+        "posterior_step_c_review_ready": posterior_step_c_review_ready,
+        "formal_position_sizing_enforce_allowed": ready_for_governed_enforce,
+        "ready_for_governed_enforce": ready_for_governed_enforce,
+        "enforce_reason": enforce_reason,
+        "windows_used": windows_used,
+        "traders_ready_count": traders_ready_count,
+        "trader_credibility_status": trader_credibility_status,
+        "regime_conditional_credibility_status": regime_status,
+        "rebalance_evidence_thresholds_status": rebalance_status,
+        "behavior_delta_scope": (
+            "readonly_trader_credibility_regime_credibility_rebalance_thresholds_only;"
+            "formal_position_sizing_enforce_stays_strict"
+        ),
+        "risk_bounds": [
+            "behavior_changed=false",
+            "formal_position_size_override=false",
+            "no_order_change",
+            "no_target_position_change",
+            "no_team_gate_formal_weight_change",
+            "no_rl_training_label_feedback",
+            "ready_for_governed_enforce_remains_strict",
+        ],
+        "rollback_plan": "ignore_responsibility_layer_3_completion_card_keep_position_sizing_posterior_latest",
+        "system_evidence_status": "not_blocking_readonly_completion"
+        if posterior_step_c_review_ready
+        else "missing_current_phase_evidence",
+        "blockers": blockers,
+        "soft_warnings": soft_warnings,
+        "headline": (
+            "第 3 层当前阶段已完成：posterior 已承担 trader 可信度、regime 条件可信度和调仓阈值解释的只读职责；正式仓位 enforce 仍按 ready_for_governed_enforce 严格放行。"
+            if posterior_step_c_review_ready
+            else "第 3 层当前阶段尚未完成：先补齐 posterior 样本、trader 可信度摘要与只读调仓阈值。"
+        ),
+    }
+
+
+def build_responsibility_layer_4_completion_summary(
+    *,
+    team_gate_context: dict[str, Any] | None,
+) -> dict[str, Any]:
+    team_gate = team_gate_context if isinstance(team_gate_context, dict) else {}
+    policy_status = str(team_gate.get("policy_status") or "")
+    seat_budget_status = str(team_gate.get("seat_budget_status") or "")
+    seat_apply_mode = str(team_gate.get("seat_apply_mode_effective") or "")
+    performance_evidence_status = str(team_gate.get("performance_evidence_status") or "")
+    risk_hard_limits_status = str(team_gate.get("risk_hard_limits_status") or "")
+    policy_environment_count = int(team_gate.get("policy_environment_count") or 0)
+    seat_count = int(team_gate.get("seat_count") or 0)
+    active_seat_count = int(team_gate.get("active_seat_count") or 0)
+    limited_seat_count = int(team_gate.get("limited_seat_count") or 0)
+    frozen_seat_count = int(team_gate.get("frozen_seat_count") or 0)
+    policy_trader_types = [
+        str(item or "") for item in (team_gate.get("policy_trader_types") or []) if str(item or "")
+    ]
+
+    blockers: list[str] = []
+    if not team_gate:
+        blockers.append("team_gate_context_missing")
+    if policy_status != "ok":
+        blockers.append("market_env_trader_weight_policy_not_ok")
+    if policy_environment_count <= 0:
+        blockers.append("market_env_policy_environment_buckets_missing")
+    if seat_budget_status not in {"success", "ok"}:
+        blockers.append("team_seat_budget_not_ready")
+    if seat_count <= 0:
+        blockers.append("team_seat_budget_seats_missing")
+    if risk_hard_limits_status and risk_hard_limits_status not in {"ok", "pass", "success"}:
+        blockers.append("risk_hard_limits_not_ok")
+
+    soft_warnings: list[str] = []
+    if seat_apply_mode != "preview":
+        soft_warnings.append(f"seat_apply_mode_effective={seat_apply_mode or 'missing'}")
+    if performance_evidence_status and performance_evidence_status != "ok":
+        soft_warnings.append(f"performance_evidence_status={performance_evidence_status}")
+    if frozen_seat_count > 0:
+        soft_warnings.append(f"frozen_seat_count={frozen_seat_count}")
+    if len(policy_trader_types) and len(policy_trader_types) < 4:
+        soft_warnings.append(f"policy_trader_type_count={len(policy_trader_types)}")
+
+    team_gate_coordination_review_ready = not blockers
+    status = (
+        "complete_readonly_team_coordination_strict_apply_split"
+        if team_gate_coordination_review_ready
+        else "in_progress"
+    )
+    return {
+        "responsibility_layer": "layer_4_team_gate_trader_weight_coordination",
+        "owner_modules": [
+            "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_arbitration_weights.py",
+            "zservices/trading/team_seat_budget_snapshot_service.py",
+            "zservices/trading/team_gate_long_window_compare_service.py",
+        ],
+        "completion_scope": "current_phase_readonly_team_coordination_and_strict_apply_split",
+        "status": status,
+        "apply_path": "bounded_responsibility_transfer",
+        "team_gate_coordination_review_ready": team_gate_coordination_review_ready,
+        "formal_team_weight_change_allowed": False,
+        "formal_seat_budget_behavior_change_allowed": False,
+        "policy_status": policy_status,
+        "policy_environment_count": policy_environment_count,
+        "policy_trader_types": policy_trader_types,
+        "environment": str(team_gate.get("environment") or ""),
+        "risk_level": str(team_gate.get("risk_level") or ""),
+        "seat_budget_status": seat_budget_status,
+        "seat_apply_mode_effective": seat_apply_mode,
+        "seat_count": seat_count,
+        "active_seat_count": active_seat_count,
+        "limited_seat_count": limited_seat_count,
+        "frozen_seat_count": frozen_seat_count,
+        "performance_evidence_status": performance_evidence_status,
+        "risk_hard_limits_status": risk_hard_limits_status,
+        "behavior_delta_scope": (
+            "readonly_team_weight_policy_seat_budget_coordination_only;"
+            "formal_team_weight_apply_and_seat_budget_behavior_change_stay_strict"
+        ),
+        "risk_bounds": [
+            "behavior_changed=false",
+            "formal_team_weight_change_allowed=false",
+            "formal_seat_budget_behavior_change_allowed=false",
+            "no_order_change",
+            "no_target_position_change",
+            "no_team_gate_formal_weight_change",
+            "no_rl_training_label_feedback",
+            "team_gate_long_window_compare_required_before_apply",
+        ],
+        "rollback_plan": "ignore_responsibility_layer_4_completion_card_keep_existing_team_gate_and_seat_budget_outputs",
+        "system_evidence_status": "not_blocking_readonly_completion"
+        if team_gate_coordination_review_ready
+        else "missing_current_phase_evidence",
+        "blockers": blockers,
+        "soft_warnings": soft_warnings,
+        "headline": (
+            "第 4 层当前阶段已完成：Team Gate 已有市场环境权重策略、席位预算和风险边界的只读协调职责；正式团队权重 apply 与席位行为变化仍需另走严格证据。"
+            if team_gate_coordination_review_ready
+            else "第 4 层当前阶段尚未完成：先补齐市场环境权重策略、席位预算和风险边界读板。"
+        ),
+    }
+
+
+def build_responsibility_layer_5_completion_summary(
+    *,
+    rl_closure_readiness: dict[str, Any] | None,
+) -> dict[str, Any]:
+    closure = rl_closure_readiness if isinstance(rl_closure_readiness, dict) else {}
+    closure_status = str(closure.get("status") or "")
+    closure_reason = str(closure.get("reason") or "")
+    formal_rl_mainline_change_allowed = bool(closure.get("formal_mainline_change_allowed"))
+    rl_feedback_policy = str(closure.get("rl_feedback_policy") or "")
+
+    blockers: list[str] = []
+    if not closure:
+        blockers.append("rl_closure_readiness_missing")
+    if not closure_status:
+        blockers.append("rl_closure_status_missing")
+
+    boundary_review_ready = not blockers
+    status = "complete_rl_retention_boundary_readonly" if boundary_review_ready else "in_progress"
+    return {
+        "responsibility_layer": "layer_5_rl_retained_local_action_and_held_adjustment",
+        "owner_modules": [
+            "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py",
+            "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_signals_snapshot.py",
+            "strategies/ai_traders/trader_runtime_base.py",
+            "zservices/training/rl_training_runtime.py",
+        ],
+        "completion_scope": "current_phase_rl_retention_boundary_readonly_no_mainline_change",
+        "status": status,
+        "apply_path": "bounded_responsibility_transfer",
+        "rl_retention_boundary_review_ready": boundary_review_ready,
+        "rl_closure_status": closure_status,
+        "rl_closure_reason": closure_reason,
+        "formal_rl_mainline_change_allowed": formal_rl_mainline_change_allowed,
+        "step_c_review_ready": bool(closure.get("step_c_review_ready")),
+        "rl_feedback_policy": rl_feedback_policy,
+        "retained_responsibilities": [
+            "trader_intended_target_position",
+            "urgency",
+            "trader_local_action_intent",
+            "held_keep",
+            "held_reduce",
+            "held_exit",
+            "held_add",
+        ],
+        "transferred_or_external_responsibilities": [
+            "upstream_candidate_selection",
+            "trader_style_fit",
+            "posterior_position_confidence",
+            "team_gate_trader_weight_coordination",
+            "promotion_and_profitability_final_decision",
+            "execution_gate_final_decision",
+        ],
+        "forbidden_feedback_to_rl": [
+            "final_upstream_candidate_decision",
+            "final_team_gate_decision",
+            "final_promotion_evidence_decision",
+            "final_profitability_gate_decision",
+            "final_capital_scale_hint",
+            "final_execution_gate_decision",
+            "h3_independent_override_final_decision",
+        ],
+        "behavior_delta_scope": (
+            "readonly_rl_retention_boundary_only;"
+            "no_reward_observation_serving_training_label_or_action_space_change"
+        ),
+        "risk_bounds": [
+            "behavior_changed=false",
+            "formal_rl_mainline_change_allowed_follows_rl_closure_readiness",
+            "no_reward_change",
+            "no_observation_change",
+            "no_serving_change",
+            "no_training_label_change",
+            "no_action_space_change",
+            "no_final_decision_feedback_to_rl",
+        ],
+        "rollback_plan": "ignore_responsibility_layer_5_completion_card_keep_existing_rl_incumbent_basket_serving",
+        "system_evidence_status": "not_blocking_readonly_retention_boundary"
+        if boundary_review_ready
+        else "missing_rl_retention_boundary_evidence",
+        "blockers": blockers,
+        "headline": (
+            "第 5 层当前阶段已完成：RL 保留层边界已写清，RL 继续承担 trader 内局部动作与 held 微调；正式 RL 主线是否允许变更仍只看 rl_closure_readiness。"
+            if boundary_review_ready
+            else "第 5 层当前阶段尚未完成：先补齐 rl_closure_readiness，避免误删 RL 保留职责。"
+        ),
+    }
+
+
+def build_responsibility_layers_completion_overview(
+    *,
+    responsibility_layer_1_completion: dict[str, Any] | None,
+    responsibility_layer_2_completion: dict[str, Any] | None,
+    responsibility_layer_3_completion: dict[str, Any] | None,
+    responsibility_layer_4_completion: dict[str, Any] | None,
+    responsibility_layer_5_completion: dict[str, Any] | None,
+    held_action_h3_stage_completion: dict[str, Any] | None,
+) -> dict[str, Any]:
+    layer_rows = {
+        "layer_1_selector_upstream_candidate_quality": (
+            responsibility_layer_1_completion if isinstance(responsibility_layer_1_completion, dict) else {}
+        ),
+        "layer_2_style_fit_held_action_score": (
+            responsibility_layer_2_completion if isinstance(responsibility_layer_2_completion, dict) else {}
+        ),
+        "layer_3_posterior_position_confidence": (
+            responsibility_layer_3_completion if isinstance(responsibility_layer_3_completion, dict) else {}
+        ),
+        "layer_4_team_gate_trader_weight_coordination": (
+            responsibility_layer_4_completion if isinstance(responsibility_layer_4_completion, dict) else {}
+        ),
+        "layer_5_rl_retained_local_action_and_held_adjustment": (
+            responsibility_layer_5_completion if isinstance(responsibility_layer_5_completion, dict) else {}
+        ),
+    }
+    h3 = held_action_h3_stage_completion if isinstance(held_action_h3_stage_completion, dict) else {}
+    by_layer: dict[str, Any] = {}
+    completed_layers: list[str] = []
+    incomplete_layers: list[str] = []
+    for layer_key, row in layer_rows.items():
+        status = str(row.get("status") or "missing")
+        completed = bool(status.startswith("complete_"))
+        if completed:
+            completed_layers.append(layer_key)
+        else:
+            incomplete_layers.append(layer_key)
+        by_layer[layer_key] = {
+            "status": status,
+            "apply_path": str(row.get("apply_path") or ""),
+            "completed_current_phase": completed,
+            "system_evidence_status": str(row.get("system_evidence_status") or ""),
+            "blockers": [
+                str(item) for item in (row.get("blockers") or []) if str(item or "").strip()
+            ],
+            "headline": str(row.get("headline") or ""),
+        }
+
+    h3_status = str(h3.get("status") or "missing")
+    h3_frozen = (
+        h3_status == "complete_readonly_h3_research_scaffold_formal_override_frozen"
+        and not bool(h3.get("formal_apply_allowed"))
+        and not bool(h3.get("global_h3_enable_allowed"))
+        and not bool(h3.get("team_gate_formal_weight_allowed"))
+        and not bool(h3.get("rl_mainline_feedback_allowed"))
+    )
+    all_layers_completed = len(completed_layers) == 5
+    status = "complete_all_five_layers_current_phase_readonly_overview" if all_layers_completed else "in_progress"
+    return {
+        "status": status,
+        "apply_path": "bounded_responsibility_transfer",
+        "script_added": False,
+        "new_latest_or_history_added": False,
+        "overview_scope": "readonly_summary_of_existing_layer_completion_cards",
+        "layers_total": 5,
+        "completed_layer_count": len(completed_layers),
+        "incomplete_layer_count": len(incomplete_layers),
+        "completed_layers": completed_layers,
+        "incomplete_layers": incomplete_layers,
+        "all_layers_current_phase_completed": all_layers_completed,
+        "h3_stage_status": h3_status,
+        "h3_formal_override_frozen": h3_frozen,
+        "formal_behavior_change_allowed": False,
+        "rl_overall_burden_reduction_claim_allowed": False,
+        "by_layer": by_layer,
+        "read_first_order": [
+            "responsibility_layers_completion_overview",
+            "responsibility_layer_1_completion",
+            "responsibility_layer_2_completion",
+            "held_action_h3_stage_completion",
+            "responsibility_layer_3_completion",
+            "responsibility_layer_4_completion",
+            "responsibility_layer_5_completion",
+            "rl_closure_readiness",
+            "rl_step_c_next_apply_candidate",
+        ],
+        "risk_bounds": [
+            "readonly_overview_only",
+            "no_new_script",
+            "no_new_latest_or_history",
+            "no_order_change",
+            "no_target_position_change",
+            "no_team_gate_formal_weight_change",
+            "no_rl_reward_observation_serving_change",
+            "not_a_claim_that_rl_overall_burden_reduction_is_done",
+        ],
+        "blockers": [] if all_layers_completed else incomplete_layers,
+        "headline": (
+            "五层职责迁移当前阶段已有完整只读总览：第 1-5 层边界卡齐备，H3 正式独立覆盖仍冻结；这不是正式交易行为放行。"
+            if all_layers_completed
+            else "五层职责迁移总览尚未完成：先补齐缺失层的完成卡，再判断下一步 apply_path。"
+        ),
     }
 
 
@@ -461,12 +2313,208 @@ def _build_profit_path_compact(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def build_held_action_same_direction_assist_gate_summary(
+    *,
+    held_action_formal_candidate_evidence: dict[str, Any] | None,
+    offline_eval: dict[str, Any] | None,
+    promotion_evidence: dict[str, Any] | None,
+    profit_path: dict[str, Any] | None,
+    held_action_same_direction_assist_apply_candidate_compare: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    held = held_action_formal_candidate_evidence if isinstance(held_action_formal_candidate_evidence, dict) else {}
+    offline = offline_eval if isinstance(offline_eval, dict) else {}
+    promotion = promotion_evidence if isinstance(promotion_evidence, dict) else {}
+    profit = profit_path if isinstance(profit_path, dict) else {}
+    compare = (
+        held_action_same_direction_assist_apply_candidate_compare
+        if isinstance(held_action_same_direction_assist_apply_candidate_compare, dict)
+        else {}
+    )
+
+    h2_readiness_summary = held.get("h2_readiness_summary") if isinstance(held.get("h2_readiness_summary"), dict) else {}
+    by_trader = held.get("by_trader") if isinstance(held.get("by_trader"), dict) else {}
+    eligible_traders = [str(item or "") for item in (h2_readiness_summary.get("eligible_traders") or held.get("eligible_traders") or []) if str(item or "")]
+    if not eligible_traders and by_trader:
+        eligible_traders = [
+            str(trader)
+            for trader, item in by_trader.items()
+            if isinstance(item, dict) and bool(item.get("h2_candidate"))
+        ]
+    blocked_traders = [str(item or "") for item in (h2_readiness_summary.get("blocked_traders") or held.get("blocked_traders") or []) if str(item or "")]
+    if not blocked_traders and by_trader:
+        blocked_traders = [
+            str(trader)
+            for trader, item in by_trader.items()
+            if isinstance(item, dict) and not bool(item.get("h2_candidate"))
+        ]
+    promotion_rec = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
+    profitability_gate = promotion.get("profitability_gate") if isinstance(promotion.get("profitability_gate"), dict) else {}
+    execution_sanity = promotion.get("execution_sanity") if isinstance(promotion.get("execution_sanity"), dict) else {}
+    promotion_blockers = [str(item or "") for item in (promotion_rec.get("blockers") or []) if str(item or "")]
+    profit_results = profit.get("results") if isinstance(profit.get("results"), dict) else {}
+    profit_loss_layer_summary = (
+        profit_results.get("loss_layer_summary")
+        if isinstance(profit_results.get("loss_layer_summary"), dict)
+        else {}
+    )
+    dominant_loss_layers = [
+        str(item or "")
+        for item in (
+            profit.get("dominant_loss_layers")
+            or profit_loss_layer_summary.get("dominant_loss_layers")
+            or []
+        )
+        if str(item or "")
+    ]
+
+    structural_ready = bool(eligible_traders)
+    offline_by_trader = offline.get("by_trader") if isinstance(offline.get("by_trader"), dict) else {}
+    offline_results = offline.get("results") if isinstance(offline.get("results"), dict) else {}
+    offline_ready = bool(offline_by_trader) or bool(offline_results)
+    promotion_ready = bool(promotion)
+    profit_ready = bool(profit)
+    compare_status = str(compare.get("system_review_status") or "")
+    compare_passed = bool(compare.get("formal_apply_candidate_allowed")) and compare_status == "passed"
+    profitability_decision_level = str(profitability_gate.get("decision_level") or "")
+    profitability_blocks_formal_capital_action = bool(
+        profitability_gate.get("blocks_formal_capital_action")
+        if "blocks_formal_capital_action" in profitability_gate
+        else str(profitability_gate.get("status") or "") == "fail"
+    )
+
+    system_blockers: list[str] = []
+    system_capital_action_blockers: list[str] = []
+    system_warnings: list[str] = []
+    if not structural_ready:
+        system_blockers.append("no_h2_candidate_trader")
+    if not offline_ready:
+        system_blockers.append("offline_eval_missing")
+    if not promotion_ready:
+        system_blockers.append("promotion_evidence_missing")
+    if not profit_ready:
+        system_blockers.append("profit_path_diagnostics_missing")
+    if str(promotion_rec.get("decision") or "") == "propose_pause_and_investigate":
+        if (
+            str(promotion_rec.get("reason") or "") == "profitability_gate_failed"
+            and profitability_decision_level == "capital_block"
+        ):
+            system_capital_action_blockers.append("profitability_gate_capital_block")
+        else:
+            system_blockers.append("promotion_recommendation_blocked")
+    if str(profitability_gate.get("status") or "") == "fail":
+        if profitability_decision_level == "capital_block":
+            if "profitability_gate_capital_block" not in system_capital_action_blockers:
+                system_capital_action_blockers.append("profitability_gate_capital_block")
+            system_warnings.append("profitability_gate_failed_without_attributable_deployed_exposure")
+        else:
+            system_blockers.append("profitability_gate_failed")
+    if str(execution_sanity.get("status") or "") == "fail":
+        system_blockers.append("execution_sanity_failed")
+    if dominant_loss_layers:
+        system_blockers.append("profit_path_has_dominant_loss_layers")
+    if not compare_passed:
+        system_blockers.append("same_direction_assist_compare_not_run")
+    if profitability_blocks_formal_capital_action and profitability_decision_level == "capital_block":
+        if "profitability_gate_capital_block" not in system_capital_action_blockers:
+            system_capital_action_blockers.append("profitability_gate_capital_block")
+
+    if not structural_ready:
+        status = "blocked_by_structure"
+        reason = "no_h2_candidate_trader"
+    elif not offline_ready or not promotion_ready or not profit_ready:
+        status = "missing_system_evidence"
+        reason = "system_review_inputs_incomplete"
+    elif system_blockers and not (len(system_blockers) == 1 and system_blockers[0] == "same_direction_assist_compare_not_run"):
+        status = "blocked_pending_system_review"
+        reason = system_blockers[0]
+    elif system_capital_action_blockers:
+        status = "capital_action_blocked"
+        reason = system_capital_action_blockers[0]
+    elif compare_passed:
+        status = "passed"
+        reason = ""
+    else:
+        status = "await_apply_candidate_compare"
+        reason = "same_direction_assist_compare_not_run"
+    final_apply_candidate_allowed = bool(compare_passed and not system_blockers and not system_capital_action_blockers)
+
+    return {
+        "status": status,
+        "reason": reason,
+        "formal_apply_candidate_allowed": final_apply_candidate_allowed,
+        "formal_capital_action_allowed": bool(not system_blockers and not system_capital_action_blockers),
+        "readonly_diagnostics_allowed": True,
+        "current_stage": str(held.get("same_direction_assist_stage") or held.get("current_stage") or ""),
+        "next_stage": "h2_same_direction_assist",
+        "headline": (
+            "H2 结构门槛与 compare 审批卡已汇总；当前摘要只用于说明是否已具备正式同方向辅助接线条件，"
+            "不会自动改正式持仓动作。"
+        ),
+        "eligible_traders": eligible_traders,
+        "blocked_traders": blocked_traders,
+        "system_blockers": system_blockers,
+        "system_capital_action_blockers": system_capital_action_blockers,
+        "system_warnings": system_warnings,
+        "compare_system_review_status": compare_status,
+        "structural_gate": {
+            "status": "ready" if structural_ready else "blocked",
+            "eligible_trader_count": int(len(eligible_traders)),
+            "blocked_trader_count": int(len(blocked_traders)),
+            "uniform_contract_required": bool(h2_readiness_summary.get("uniform_contract_required") or held.get("uniform_contract_required")),
+            "apply_mode": str(h2_readiness_summary.get("apply_mode") or held.get("apply_mode") or ""),
+        },
+        "system_review_gate": {
+            "status": "ready" if offline_ready and promotion_ready and profit_ready else "missing",
+            "offline_eval_status": "ready" if offline_ready else "missing",
+            "promotion_evidence_status": "ready" if promotion_ready else "missing",
+            "profit_path_status": "ready" if profit_ready else "missing",
+            "promotion_decision": str(promotion_rec.get("decision") or ""),
+            "promotion_reason": str(promotion_rec.get("reason") or ""),
+            "promotion_blockers": promotion_blockers,
+            "profitability_gate_status": str(profitability_gate.get("status") or ""),
+            "profitability_gate_decision_level": profitability_decision_level,
+            "profitability_gate_attribution_status": str(profitability_gate.get("attribution_status") or ""),
+            "profitability_blocks_formal_capital_action": bool(profitability_blocks_formal_capital_action),
+            "execution_sanity_status": str(execution_sanity.get("status") or ""),
+            "dominant_loss_layers": dominant_loss_layers,
+        },
+        "apply_candidate_required_evidence": [
+            "same_direction_assist_apply_candidate_compare",
+            "offline_eval_not_worse",
+            "promotion_evidence_not_blocked",
+            "profitability_gate_not_capital_blocked",
+            "profit_path_no_new_dominant_loss",
+        ],
+    }
+
+
 def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> dict[str, Any] | None:
     if not isinstance(policy_raw, dict) and not isinstance(seat_budget_raw, dict):
         return None
     policy = policy_raw if isinstance(policy_raw, dict) else {}
     seat_budget = seat_budget_raw if isinstance(seat_budget_raw, dict) else {}
     latest_env = policy.get("market_env_latest") if isinstance(policy.get("market_env_latest"), dict) else {}
+    by_environment = (
+        (policy.get("policy") or {}).get("by_environment")
+        if isinstance(policy.get("policy"), dict)
+        else {}
+    )
+    seats = seat_budget.get("seats") if isinstance(seat_budget.get("seats"), dict) else {}
+    performance_evidence = (
+        seat_budget.get("performance_evidence")
+        if isinstance(seat_budget.get("performance_evidence"), dict)
+        else {}
+    )
+    evidence_sources = (
+        seat_budget.get("evidence_source_summary")
+        if isinstance(seat_budget.get("evidence_source_summary"), dict)
+        else {}
+    )
+    change_reasons = (
+        seat_budget.get("change_reason_summary")
+        if isinstance(seat_budget.get("change_reason_summary"), dict)
+        else {}
+    )
     return {
         "generated_at": str(policy.get("generated_at") or seat_budget.get("generated_at") or ""),
         "policy_status": str(policy.get("status") or ""),
@@ -474,12 +2522,30 @@ def _build_team_gate_context_compact(policy_raw: Any, seat_budget_raw: Any) -> d
         "environment": str(latest_env.get("environment") or ""),
         "risk_level": str(latest_env.get("risk_level") or ""),
         "model_version": str(latest_env.get("model_version") or ""),
+        "policy_environment_count": len(by_environment) if isinstance(by_environment, dict) else 0,
+        "policy_trader_types": [
+            str(item or "") for item in ((policy.get("inputs") or {}).get("trader_types") or []) if str(item or "")
+        ]
+        if isinstance(policy.get("inputs"), dict)
+        else [],
+        "seat_budget_status": str(seat_budget.get("status") or ""),
         "seat_apply_mode_effective": str(seat_budget.get("apply_mode_effective") or ""),
         "seat_reason": str(seat_budget.get("reason") or ""),
-        "frozen_seat_count": int(seat_budget.get("change_reason_summary", {}).get("frozen_seat_count") or 0)
-        if isinstance(seat_budget.get("change_reason_summary"), dict)
-        else 0,
+        "seat_count": len(seats),
+        "frozen_seat_count": int(change_reasons.get("frozen_seat_count") or 0),
+        "limited_seat_count": int(change_reasons.get("limited_seat_count") or 0),
+        "active_seat_count": int(change_reasons.get("active_seat_count") or 0),
+        "performance_evidence_status": str(performance_evidence.get("status") or ""),
+        "risk_hard_limits_status": str(
+            ((evidence_sources.get("risk_hard_limits") or {}).get("status") or "")
+            if isinstance(evidence_sources.get("risk_hard_limits"), dict)
+            else ""
+        ),
     }
+
+
+def build_team_gate_context_summary(policy_raw: Any, seat_budget_raw: Any) -> dict[str, Any] | None:
+    return _build_team_gate_context_compact(policy_raw, seat_budget_raw)
 
 
 def _build_rl_closure_readiness_compact(raw: Any) -> dict[str, Any] | None:
@@ -493,17 +2559,132 @@ def _build_rl_closure_readiness_compact(raw: Any) -> dict[str, Any] | None:
         "status": str(readiness.get("status") or ""),
         "reason": str(readiness.get("reason") or ""),
         "formal_mainline_change_allowed": bool(readiness.get("formal_mainline_change_allowed", False)),
+        "step_c_review_ready": bool(readiness.get("step_c_review_ready", False)),
         "rl_feedback_policy": str(readiness.get("rl_feedback_policy") or ""),
         "must_hold_before_reward_project": [
             str(item) for item in (readiness.get("must_hold_before_reward_project") or []) if str(item).strip()
         ],
         "current_evidence": {
             "profitability_gate_status": str(current_evidence.get("profitability_gate_status") or ""),
+            "profitability_gate_reason": str(current_evidence.get("profitability_gate_reason") or ""),
+            "profitability_gate_core_horizons": [
+                str(item) for item in (current_evidence.get("profitability_gate_core_horizons") or []) if str(item).strip()
+            ],
             "homogeneity_research_gate_status": str(current_evidence.get("homogeneity_research_gate_status") or ""),
             "posterior_ready_for_governed_enforce": bool(current_evidence.get("posterior_ready_for_governed_enforce")),
+            "posterior_step_c_review_ready": bool(current_evidence.get("posterior_step_c_review_ready")),
+            "posterior_step_c_review_reason": str(current_evidence.get("posterior_step_c_review_reason") or ""),
+            "posterior_step_c_review_summary_line": str(current_evidence.get("posterior_step_c_review_summary_line") or ""),
+            "posterior_reason": str(current_evidence.get("posterior_reason") or ""),
+            "posterior_windows_used": int(current_evidence.get("posterior_windows_used") or 0),
+            "posterior_traders_ready_count": int(current_evidence.get("posterior_traders_ready_count") or 0),
             "behavior_blockers": [
                 str(item) for item in (current_evidence.get("behavior_blockers") or []) if str(item).strip()
             ],
+        },
+    }
+
+
+def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    local_shadow = raw.get("local_shadow") if isinstance(raw.get("local_shadow"), dict) else {}
+    system_review_gate = raw.get("system_review_gate") if isinstance(raw.get("system_review_gate"), dict) else {}
+    evidence_refs = raw.get("evidence_refs") if isinstance(raw.get("evidence_refs"), dict) else {}
+    artifacts = raw.get("artifacts") if isinstance(raw.get("artifacts"), dict) else {}
+    apply_path = str(raw.get("apply_path") or "")
+    if not apply_path:
+        if bool(raw.get("zero_behavior_apply_allowed")):
+            apply_path = "readonly_or_zero_behavior"
+        elif bool(raw.get("formal_behavior_apply_allowed", raw.get("ready_for_formal_deletion"))):
+            apply_path = "capital_behavior_change"
+        elif bool(raw.get("capability_migration_ready", raw.get("ready_for_deletion_discussion"))):
+            apply_path = "bounded_responsibility_transfer"
+        else:
+            apply_path = "readonly_or_zero_behavior"
+    path_blockers = [str(item) for item in (raw.get("path_blockers") or []) if str(item or "").strip()]
+    if not path_blockers:
+        path_blockers = [
+            str(item)
+            for item in (
+                raw.get("zero_behavior_blockers")
+                or raw.get("formal_behavior_blockers")
+                or raw.get("money_gate_blockers")
+                or raw.get("compare_failures")
+                or []
+            )
+            if str(item or "").strip()
+        ]
+    apply_path_status = str(raw.get("apply_path_status") or "")
+    if not apply_path_status:
+        if apply_path == "readonly_or_zero_behavior" and bool(raw.get("zero_behavior_apply_allowed")):
+            apply_path_status = "ready_for_zero_behavior_cleanup"
+        elif apply_path == "bounded_responsibility_transfer":
+            apply_path_status = "blocked_by_system_evidence" if path_blockers else "ready_for_bounded_transfer_review"
+        elif apply_path == "capital_behavior_change":
+            apply_path_status = (
+                "ready_for_capital_behavior_review"
+                if bool(raw.get("formal_behavior_apply_allowed", raw.get("ready_for_formal_deletion")))
+                else "blocked_by_money_gate"
+            )
+        else:
+            apply_path_status = str(raw.get("system_review_status") or "pending")
+    return {
+        "generated_at": str(raw.get("generated_at") or ""),
+        "field": str(raw.get("field") or ""),
+        "status": str(raw.get("status") or ""),
+        "apply_path": apply_path,
+        "apply_path_status": apply_path_status,
+        "path_blockers": path_blockers,
+        "capability_scope": str(raw.get("capability_scope") or ""),
+        "replacement_owner_module": str(raw.get("replacement_owner_module") or ""),
+        "field_weight": str(raw.get("field_weight") or ""),
+        "system_review_status": str(raw.get("system_review_status") or ""),
+        "ready_for_deletion_discussion": bool(raw.get("ready_for_deletion_discussion")),
+        "ready_for_formal_deletion": bool(raw.get("ready_for_formal_deletion")),
+        "blocking_reason": str(raw.get("blocking_reason") or ""),
+        "headline": str(raw.get("headline") or ""),
+        "rollback_plan": str(raw.get("rollback_plan") or ""),
+        "hard_blockers": [str(item) for item in (raw.get("hard_blockers") or []) if str(item or "").strip()],
+        "compare_failures": [
+            str(item) for item in (raw.get("compare_failures") or []) if str(item or "").strip()
+        ],
+        "soft_warnings": [str(item) for item in (raw.get("soft_warnings") or []) if str(item or "").strip()],
+        "local_shadow": {
+            "status": str(local_shadow.get("status") or ""),
+            "field_under_test": str(local_shadow.get("field_under_test") or ""),
+            "traders_total": int(local_shadow.get("traders_total") or 0),
+            "traders_with_summary": int(local_shadow.get("traders_with_summary") or 0),
+            "local_shadow_passed_count": int(local_shadow.get("local_shadow_passed_count") or 0),
+            "unexpected_difference_symbol_count_total": int(
+                local_shadow.get("unexpected_difference_symbol_count_total") or 0
+            ),
+            "summary_line": str(local_shadow.get("summary_line") or ""),
+        },
+        "system_review_gate": {
+            "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
+            "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
+            "rl_closure_reason": str(system_review_gate.get("rl_closure_reason") or ""),
+            "rl_feedback_policy": str(system_review_gate.get("rl_feedback_policy") or ""),
+            "offline_eval_status": str(system_review_gate.get("offline_eval_status") or ""),
+            "promotion_evidence_status": str(system_review_gate.get("promotion_evidence_status") or ""),
+            "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
+            "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
+            "dominant_loss_layers": [
+                str(item) for item in (system_review_gate.get("dominant_loss_layers") or []) if str(item or "").strip()
+            ],
+            "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
+            "profitability_gate_core_horizons": [
+                str(item or "") for item in (system_review_gate.get("profitability_gate_core_horizons") or []) if str(item or "")
+            ],
+            "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
+            "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
+            "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
+        },
+        "evidence_refs": {str(key): str(value or "") for key, value in evidence_refs.items()},
+        "artifacts": {
+            "last_path": str(artifacts.get("last_path") or ""),
+            "history_dir": str(artifacts.get("history_dir") or ""),
         },
     }
 
@@ -517,14 +2698,39 @@ def build_formal_evidence_summary(
     offline_eval_raw = _try_read_json(paths["trading_plan_offline_eval"])
     promotion_raw = _try_read_json(paths["promotion_evidence"])
     stock_selection_quality_raw = _try_read_json(paths["stock_selection_quality"])
+    stock_selector_factor_matrix_raw = _try_read_json(paths["stock_selector_factor_matrix"])
     style_fit_shadow_raw = _try_read_json(paths["style_fit_shadow_report"])
     held_action_score_raw = _try_read_json(paths["held_action_score_report"])
     held_action_formal_candidate_evidence_raw = _try_read_json(paths["held_action_formal_candidate_evidence"])
+    held_action_same_direction_assist_apply_candidate_compare_raw = _try_read_json(
+        paths["held_action_same_direction_assist_apply_candidate_compare"]
+    )
+    held_action_h3_independent_override_readiness_raw = _try_read_json(
+        paths["held_action_h3_independent_override_readiness"]
+    )
+    held_quality_for_team_gate_shadow_raw = _try_read_json(paths["held_quality_for_team_gate_shadow"])
     position_sizing_posterior_raw = _try_read_json(paths["position_sizing_posterior"])
     profit_path_raw = _try_read_json(paths["profit_path_diagnostics"])
     market_env_trader_weight_policy_raw = _try_read_json(paths["market_env_trader_weight_policy"])
     team_seat_budget_raw = _try_read_json(paths["team_seat_budget"])
     rootcause_raw = _try_read_json(paths["fix_jiaqiang_stage1_rootcause"])
+    rl_step_c_system_review_raw_by_field = {
+        field: _try_read_json(paths[f"rl_step_c_{field}_system_review"])
+        for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
+    }
+    rl_step_c_system_reviews = {
+        field: compact
+        for field, compact in (
+            (
+                field,
+                _build_rl_step_c_system_review_compact(
+                    rl_step_c_system_review_raw_by_field.get(field)
+                ),
+            )
+            for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
+        )
+        if isinstance(compact, dict)
+    }
     summary = {
         "offline_eval": _build_offline_eval_compact(offline_eval_raw),
         "promotion_evidence": _build_promotion_evidence_compact(promotion_raw),
@@ -534,6 +2740,15 @@ def build_formal_evidence_summary(
         "held_action_formal_candidate_evidence": _build_held_action_formal_candidate_evidence_compact(
             held_action_formal_candidate_evidence_raw
         ),
+        "held_action_same_direction_assist_apply_candidate_compare": build_held_action_same_direction_assist_apply_candidate_compare_summary(
+            held_action_same_direction_assist_apply_candidate_compare_raw
+        ),
+        "held_action_h3_independent_override_readiness": build_h3_independent_override_readiness_summary(
+            held_action_h3_independent_override_readiness_raw
+        ),
+        "held_quality_for_team_gate_shadow": build_held_quality_for_team_gate_shadow_summary(
+            held_quality_for_team_gate_shadow_raw
+        ),
         "position_sizing_posterior": _build_position_sizing_posterior_compact(position_sizing_posterior_raw),
         "profit_path": _build_profit_path_compact(profit_path_raw),
         "rl_closure_readiness": _build_rl_closure_readiness_compact(rootcause_raw),
@@ -541,7 +2756,71 @@ def build_formal_evidence_summary(
             market_env_trader_weight_policy_raw,
             team_seat_budget_raw,
         ),
+        "upstream_selection_repair_priority_summary": build_upstream_selection_repair_priority_summary(rootcause_raw),
+        "rl_step_c_system_reviews": rl_step_c_system_reviews,
     }
+    for field, compact in rl_step_c_system_reviews.items():
+        summary[f"rl_step_c_{field}_system_review"] = compact
+    summary["rl_step_c_next_apply_candidate"] = build_rl_step_c_next_apply_candidate_summary(
+        rl_step_c_system_reviews
+    )
+    summary["responsibility_layer_1_completion"] = build_responsibility_layer_1_completion_summary(
+        stock_selection_quality=summary.get("stock_selection_quality"),
+        style_fit_shadow_report=summary.get("style_fit_shadow_report"),
+        upstream_selection_repair_priority=summary.get("upstream_selection_repair_priority_summary"),
+    )
+    summary["responsibility_layer_1_capability_handoff"] = build_responsibility_layer_1_capability_handoff_summary(
+        stock_selection_quality=summary.get("stock_selection_quality"),
+        style_fit_shadow_report=summary.get("style_fit_shadow_report"),
+        upstream_selection_repair_priority=summary.get("upstream_selection_repair_priority_summary"),
+        responsibility_layer_1_completion=summary.get("responsibility_layer_1_completion"),
+        stock_selector_factor_matrix=stock_selector_factor_matrix_raw,
+    )
+    summary["held_action_same_direction_assist_gate"] = build_held_action_same_direction_assist_gate_summary(
+        held_action_formal_candidate_evidence=summary.get("held_action_formal_candidate_evidence"),
+        offline_eval=summary.get("offline_eval"),
+        promotion_evidence=summary.get("promotion_evidence"),
+        profit_path=summary.get("profit_path"),
+        held_action_same_direction_assist_apply_candidate_compare=summary.get(
+            "held_action_same_direction_assist_apply_candidate_compare"
+        ),
+    )
+    summary["held_action_same_direction_assist_apply_request"] = build_held_action_same_direction_assist_apply_request_summary(
+        held_action_same_direction_assist=summary.get("held_action_formal_candidate_evidence"),
+        held_action_same_direction_assist_gate=summary.get("held_action_same_direction_assist_gate"),
+        held_action_same_direction_assist_apply_candidate_compare=summary.get(
+            "held_action_same_direction_assist_apply_candidate_compare"
+        ),
+    )
+    summary["responsibility_layer_2_completion"] = build_responsibility_layer_2_completion_summary(
+        style_fit_shadow_report=summary.get("style_fit_shadow_report"),
+        held_action_score_report=summary.get("held_action_score_report"),
+        held_action_formal_candidate_evidence=summary.get("held_action_formal_candidate_evidence"),
+        held_action_same_direction_assist_gate=summary.get("held_action_same_direction_assist_gate"),
+        held_action_same_direction_assist_apply_request=summary.get("held_action_same_direction_assist_apply_request"),
+    )
+    summary["held_action_h3_stage_completion"] = build_held_action_h3_stage_completion_summary(
+        responsibility_layer_2_completion=summary.get("responsibility_layer_2_completion"),
+        held_action_h3_independent_override_readiness=summary.get("held_action_h3_independent_override_readiness"),
+        held_quality_for_team_gate_shadow=summary.get("held_quality_for_team_gate_shadow"),
+    )
+    summary["responsibility_layer_3_completion"] = build_responsibility_layer_3_completion_summary(
+        position_sizing_posterior=summary.get("position_sizing_posterior"),
+    )
+    summary["responsibility_layer_4_completion"] = build_responsibility_layer_4_completion_summary(
+        team_gate_context=summary.get("team_gate_context"),
+    )
+    summary["responsibility_layer_5_completion"] = build_responsibility_layer_5_completion_summary(
+        rl_closure_readiness=summary.get("rl_closure_readiness"),
+    )
+    summary["responsibility_layers_completion_overview"] = build_responsibility_layers_completion_overview(
+        responsibility_layer_1_completion=summary.get("responsibility_layer_1_completion"),
+        responsibility_layer_2_completion=summary.get("responsibility_layer_2_completion"),
+        responsibility_layer_3_completion=summary.get("responsibility_layer_3_completion"),
+        responsibility_layer_4_completion=summary.get("responsibility_layer_4_completion"),
+        responsibility_layer_5_completion=summary.get("responsibility_layer_5_completion"),
+        held_action_h3_stage_completion=summary.get("held_action_h3_stage_completion"),
+    )
     return (
         {key: value for key, value in summary.items() if isinstance(value, dict)},
         {
@@ -550,5 +2829,23 @@ def build_formal_evidence_summary(
         },
     )
 
-
-__all__ = ["DEFAULT_INPUT_ROOT", "build_formal_evidence_summary"]
+__all__ = [
+    "DEFAULT_INPUT_ROOT",
+    "build_formal_evidence_summary",
+    "build_held_action_same_direction_assist_gate_summary",
+    "build_held_action_same_direction_assist_apply_candidate_compare_summary",
+    "build_held_action_same_direction_assist_apply_request_summary",
+    "build_h3_independent_override_readiness_summary",
+    "build_held_quality_for_team_gate_shadow_summary",
+    "build_held_action_h3_stage_completion_summary",
+    "build_team_gate_context_summary",
+    "build_upstream_selection_repair_priority_summary",
+    "build_responsibility_layer_1_completion_summary",
+    "build_responsibility_layer_1_capability_handoff_summary",
+    "build_responsibility_layer_2_completion_summary",
+    "build_responsibility_layer_3_completion_summary",
+    "build_responsibility_layer_4_completion_summary",
+    "build_responsibility_layer_5_completion_summary",
+    "build_responsibility_layers_completion_overview",
+    "build_rl_step_c_next_apply_candidate_summary",
+]

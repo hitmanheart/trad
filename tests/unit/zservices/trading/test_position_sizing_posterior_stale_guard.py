@@ -335,11 +335,90 @@ def test_position_sizing_posterior_adds_readonly_trader_regime_and_rebalance_evi
     )
 
     governed = out["governed"]
+    diagnostics = out["diagnostics"]
     assert governed["trader_credibility_summary"]["status"] == "ready"
     assert governed["trader_credibility_summary"]["by_trader"]["stable"]["ready_horizons"] == 1
     assert governed["regime_conditional_credibility"]["status"] == "ready"
     assert "trend_up" in governed["regime_conditional_credibility"]["by_regime"]
+    assert diagnostics["windows_used"] == 2
+    assert diagnostics["traders_ready_count"] == 1
+    assert diagnostics["min_windows_per_trader"] == 2
     assert (
         governed["rebalance_evidence_thresholds"]["policy"]
         == "只读诊断，不直接触发换仓、不替代 reentry/seat_budget/promotion_evidence"
     )
+
+
+def test_position_sizing_posterior_ignores_research_replay_for_governed_samples(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from zservices.trading.position_sizing_posterior_service import (
+        PositionSizingPosteriorInputs,
+        generate_position_sizing_posterior_report,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    hist = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    hist.mkdir(parents=True, exist_ok=True)
+
+    def _payload(day: str, edge: float, plan_root: str, generated_hour: int) -> dict:
+        return {
+            "generated_at": f"{day}T{generated_hour:02d}:00:00+00:00",
+            "window_end": day,
+            "inputs": {
+                "evidence_mode": "replay_weekly",
+                "plan_root": plan_root,
+            },
+            "results": {
+                "stable__20": {
+                    "trader_type": "stable",
+                    "horizon": 20,
+                    "candidate": {"metrics": {"success": True, "total_return": 0.10 + float(edge)}},
+                    "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.10}}},
+                }
+            },
+        }
+
+    for day, edge in [("2026-04-01", 0.04), ("2026-04-02", 0.03)]:
+        (hist / f"{day}_official_trading_plan_offline_eval.json").write_text(
+            json.dumps(_payload(day, edge, "reports/trader_plans", 1), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        (hist / f"{day}_research_trading_plan_offline_eval.json").write_text(
+            json.dumps(
+                _payload(
+                    day,
+                    -0.30,
+                    "runtime_data/held_action_replay_sandboxes/demo/round2/generated_plans/abc",
+                    2,
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    out = generate_position_sizing_posterior_report(
+        inputs=PositionSizingPosteriorInputs(
+            offline_eval_history_dir=hist.as_posix(),
+            max_windows=8,
+            retention_days=30,
+            horizons_days=[20],
+            trader_types=["stable"],
+            min_windows_per_trader=2,
+            max_age_days=60,
+        ),
+        write=False,
+    )
+
+    source_policy = (out.get("inputs") or {}).get("offline_eval_history_source_policy") or {}
+    edge = (((out.get("governed") or {}).get("posteriors") or {}).get("stable") or {}).get("20") or {}
+    edge_stats = edge.get("edge") if isinstance(edge.get("edge"), dict) else {}
+
+    assert source_policy.get("official_like_only_for_governed") is True
+    assert int(source_policy.get("research_only_reports_total") or 0) == 2
+    assert "held_action_replay_sandbox" in (source_policy.get("source_lane_counts") or {})
+    assert int(edge_stats.get("n") or 0) == 2
+    assert float(edge_stats.get("mean_shrunk") or 0.0) > 0.0

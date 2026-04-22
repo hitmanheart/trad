@@ -2,7 +2,7 @@
 文件名：fix-jiaqiang-1.md
 文件职责：在不破坏当前正式主链的前提下，固化“现有机制去重与根因前置复核 + Bayes/Kelly 扩展 + 监督学习增强 + Team Gate 证据化 + 自动调参研究辅助 + RL 减负迁移动线 + RL 职责收口评估”的统一实施方案，并把 `123RL.txt`、`123炒股思路.docx` 第 3–6 章、`112233.txt` 的有效结论收口到一份防脑裂主方案中。
 创建日期：2026-04-15
-最近修订：2026-04-20
+最近修订：2026-04-21
 状态：🟡 活跃方案（阶段 0–5 已完成；阶段 6 文档/边界/审批卡已完成但正式行为阻断；阶段 7 门槛/契约已完成但正式收口未做）
 
 # fix-jiaqiang-1：交易能力增强与职责收口统一方案
@@ -35,6 +35,13 @@
   - 本文档只定义实施顺序、职责边界、映射结论、测试回归与清理纪律。
   - 本文档不授权新增第二套正式训练主链、第二套正式交易主脑、第二套正式评估中心。
   - 本文档不直接替代 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/RL_MAINLINE_GUIDE.md` 的正式契约。
+  - 本文档所有 Gate（门禁，人话：是否放行下一步的规则）、验收和晋级口径，必须遵守 `DESIGN.md` 的通用门禁设计原则：
+    - 不要求某个代理指标无限单调提升；
+    - 不要求所有指标每次同时变好；
+    - 必须区分修复、增强、维护 / 平台期；
+    - 必须区分硬阻断、软提示和只读诊断提醒；
+    - 只读诊断、影子实验、证据补齐、局部职责迁移，不得被最终赚钱类硬门禁一票否决。
+  - 人话：本方案追求的是“真实业务能力逐步变强、职责更清楚、风险可回滚”，不是让每个阶段都刷出更高分。
 
 ## 本轮实施者阅读顺序（开工前先看）
 
@@ -72,12 +79,12 @@
   - 如果现在同时按三份文档各起一套机制，最直接的后果不是“能力更多”，而是“同一件事被多层重复裁决”，最后会出现换仓多、解释多、回测层层加分，但费后收益和晋级证据没有同步变好。
 
 - 做完如何判断有没有用（验收）
-  - 至少同时满足：
-    - `profitability_after_fee`（费后收益）与正式晋级通过率改善；
-    - `stock_selection_quality`（选股质量）和按 trader 切片的质量报表改善；
-    - 4 个 trader 的同质化指标不再长期高位卡死；
-    - `Team Gate / Bayes / PositionSizing / Promotion Evidence` 的判断理由都能从同一套 SSOT（单一事实源，人话：全项目只认这一份正式口径）追溯；
-    - 新能力都能通过 Docker 内正式命令验证，旧重复脚本能按删除纪律安全清理。
+  - 采用分层验收，不要求每个工作项都同时让所有指标变好：
+    - 资金 / 订单 / 仓位 / 正式裁决类改动：必须看 `profitability_after_fee`（费后收益）、回撤、换手、正式晋级证据和回滚路径。
+    - 上游选股修题类改动：优先看 `stock_selection_quality`（选股质量）、按 trader 切片质量、`selector_money_first_v2` 的分阶段修复结果。
+    - trader 分化 / 风格适配类改动：优先看候选池是否分对人、4 个 trader 是否不再长期同质化，再确认没有把真钱层带坏。
+    - 只读诊断 / 影子实验 / 证据补齐类改动：优先看职责是否接稳、证据是否可追溯、正式行为是否未被静默改变，不要求单步立刻更赚钱。
+    - 通用底线：`Team Gate / Bayes / PositionSizing / Promotion Evidence` 的判断理由都能从同一套 SSOT（单一事实源，人话：全项目只认这一份正式口径）追溯；新能力都能通过 Docker 内正式命令验证；旧重复脚本能按删除纪律安全清理。
 
 ## 1）Step 1：需求理解
 
@@ -1477,7 +1484,17 @@
       - 人话：这是延后候选池，不是当前必须继续施工的主线。
   - 当前仍应视为“未完成主线”的只有 2 类
     - `阶段 6`：RL 减负正式输入可见性收口。
-      - 当前最新收口（2026-04-20，北京时间）：`selection_scores_raw / effective_scores / ranked_symbols` 三张 Step C 系统级复核模板均已补齐，且都固定为 `system_review_status=blocked / ready_for_formal_deletion=no`；下一步只能等正式赚钱证据变健康后逐项重跑审批卡，不允许直接删字段。
+      - 当前最新收口（2026-04-21，北京时间）：`selection_scores_raw / effective_scores / ranked_symbols` 三张 Step C 系统级复核卡改为只看 `apply_path`。当前 `selection_scores_raw` 应显式读成 `apply_path=readonly_or_zero_behavior / apply_path_status=ready_for_zero_behavior_cleanup / system_review_status=blocked`。人话：它不是“完全不能推进”，而是“可以走不改变正式交易结果的字段瘦身；但不能借此改变订单、仓位或交易行为”。
+      - 旧四门字段退役（2026-04-21，北京时间）：`capability_migration_ready / zero_behavior_apply_allowed / formal_behavior_apply_allowed / money_gate_status` 不再出现在 `rl_step_c_next_apply_candidate` 正式摘要里；需要排障时只看底层 system review raw，不再作为新人或新 AI 的判断入口。
+      - 本轮关键纠偏（2026-04-21，北京时间）：`apply_path=readonly_or_zero_behavior` 只代表输入瘦身/字段清理可以推进，不能误报为 RL 减负完成；真正让新模块接走 RL 职责，必须进入 `apply_path=bounded_responsibility_transfer` 或五层职责矩阵对应小卡。人话：少喂字段是清理桌面，接走“谁选题、谁判断风格、谁判断 held、谁调权、谁给仓位可信度”才是真减负。
+      - 本轮新增最小申请摘要（2026-04-21，北京时间）：正式读板将补 `rl_step_c_next_apply_candidate.apply_path`，只回答“当前属于只读/零行为清理、有界职责迁移、还是真钱行为变化”，不新开第二套审批卡。人话：以后不需要让新人或新 AI 自己翻三张卡再猜顺序，系统会直接告诉你先看 `selection_scores_raw` 且这次是 `readonly_or_zero_behavior`，Money Gate 只挡会改变交易结果的正式行为，不挡零行为字段瘦身。
+      - 本轮补强同窗口证据准备摘要（2026-04-21，北京时间）：`rl_step_c_next_apply_candidate.same_window_evidence_preparation.system_gate_snapshot` 现在还会继续透传 `profitability_gate_reason / profitability_gate_core_horizons / posterior_reason / posterior_windows_used / posterior_traders_ready_count`，且 `rl_closure_current_evidence` 新增 `profitability_tail_summary_by_horizon`，直接列出最近 tail 窗口里哪几个 trader 在拖 `20d / 60d`。人话：Step C 不再只说“RL 主线没放行”，还会直接告诉你“是 trend / explorer / stable 哪条线在拖真钱层”。
+      - 本轮口径修订（2026-04-21，北京时间）：`position_sizing_posterior.ready_for_governed_enforce` 继续只服务“仓位正式主链严格放行”，但 `Step C / RL 减负评审` 不再直接复用这道严门；阶段 6 读板改为看单独的 `posterior_step_c_review_ready`（只要求项目级周窗与 4-trader 基础样本齐备），防止被 `stable__5` 这类仓位主链专用细颗粒门槛误卡。人话：仓位主链可以继续严，但 RL 减负评审不能因为一条更细的仓位证据还没满额，就被误判成“完全不能推进”。
+      - 本轮真环境补证据进展（2026-04-21，北京时间，已执行）：正式复用 `runtime_data/reset_archives/trading_reset_20260419_091327/reports__trader_plans` 这条 4-trader reset archive 计划根，把 governed-safe 周窗继续补到 `2026-01-09 ~ 2026-04-17`；当前 `weekly_evidence_progress_last.json` 已推进到 `unique_window_ends=14 / weeks_remaining=0`。同时 `tools/replay_weekly_offline_eval_history.py --refresh-derived` 与 `tools/backfill_weekly_offline_eval_history.py --refresh-derived` 已补成会自动刷新 `score_return_calibration / position_sizing_posterior / promotion_evidence`，不再出现“history 已补齐但 posterior latest 还是旧值”的假阻断。
+      - 当前最新真实 blocker（2026-04-21，北京时间，补证据后）：`promotion_evidence.profitability_gate` 现为正式失败 `candidate_worse_than_equal_weight: horizons=[20, 60]`；其中最近 4 个正式 tail 窗口里，`20d` 主要由 `trend / explorer / opportunistic` 拖后腿，`60d` 主要由 `trend / explorer / stable` 拖后腿，且 `tail_exposure_summary.exposure_sufficient_for_attribution=true`，说明不是“没真正出手”导致的假弱。`position_sizing_posterior_last.json` 已推进到 `windows_used=14 / traders_ready_count=4`，但正式 diagnostics 仍是 `too_few_windows_per_trader`，因为 `stable__5` 目前只有 `10 < 12` 个样本，posterior 主链仍按全 horizon 严格 fail-close。人话：现在卡住 Step C 的，不再是“样本没补齐”，而是上游真钱层 `20/60d` 真的弱，同时 posterior 还被 `stable 5d` 的正式样本数卡住。
+      - 本轮 H2 统一门禁修订（2026-04-21，北京时间）：`held_action_same_direction_assist_apply_request` 与正式 plan 生成都必须以 `held_action_same_direction_assist_gate` 为唯一放行口径；`same_direction_assist apply_candidate compare` 只保留为证据来源说明，不再单独决定自动接线。人话：以后不会再出现“compare 单卡说能上，但总 gate 明明 blocked，正式计划却还显示可自动接线”的语义裂缝。
+      - 本轮必须顺手修正的证据口径（2026-04-21，北京时间）：`H2 held_action_replay_sandboxes` 只能作为研究补样本链路，不能抢占 `promotion_evidence / position_sizing_posterior` 的正式 latest；正式 gate / posterior 只允许消费 `reports/trader_plans` 与 `runtime_data/reset_archives/**/reports__trader_plans` 这类 `official_like` 计划根，沙盒 replay 只进入来源诊断。人话：可以借沙盒方法减少开发等待，但不能把沙盒计划收益当真钱主链证据，否则会误判 Step C 是否真的可以删 RL 输入。
+      - `promotion 60d` 当前修法边界：先修“正式/研究证据混用”与“60d 拖累来源可读”，再判断是否确实需要继续改 LGBM 因子；不得直接把 `opportunistic / explorer` 的待复核 scope 写入生产 registry 来掩盖 gate 失败。验收看 `promotion_evidence_last.json.profitability_gate.inputs` 是否能读到 official/research 来源统计，以及 `60d` 失败是否仍存在、由哪些 trader / 哪类来源造成。
     - `阶段 7`：RL 正式缩责是否成立的影子评估与后续专项参数适配。
       - 当前最新复核（2026-04-20，北京时间）：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::rl_closure_readiness.status=not_ready`，`formal_mainline_change_allowed=false`，`reason=upstream_or_posterior_or_behavior_evidence_not_ready`，`rl_feedback_policy=readonly_shadow_only`；因此阶段 7 只能保留门槛/读板/只读影子准备，不允许改默认 reward / observation / serving。
   - 当前仍保留但不应卡主线的观察项
@@ -1488,6 +1505,8 @@
       - 人话：这是恢复期资金上限和 A 股一手规则叠加后，导致强票可能完全买不进的真实问题；当前已明确先挂起，不为了这一个 trader 的恢复期场景打乱主线设计。
 
 - 工作项
+  - `[待收尾 / 不能忘]` 当 `fix-jiaqiang-1` 主线完成并确认不再需要阶段 1 专项根因读板后，删除/归档 `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json` 与对应 history/手动补刷入口，并同步移除 `README.md` 中的专项入口说明。
+    - 人话：`fix_jiaqiang_stage1_rootcause` 是施工期诊断件，不是长期正式报告；专项收尾后必须退场，避免新人或新 AI 把它误当常驻主链。
   - `[已完成]` 新建并修订根目录方案文档 `fix-jiaqiang-1.md`
   - `[已完成]` 把本方案涉及的正式入口同步到 `README.md / docs/architecture/PROJECT_CONTRACTS.md / docs/architecture/RL_MAINLINE_GUIDE.md`
   - `[已完成]` 在真正编码前，为 `cloud_review / review_case_pack / review_memory / evaluation_asset_manifest / profit_path_diagnostics` 写出最小字段命名与消费者对齐清单
@@ -1551,6 +1570,33 @@
   - `[已完成]` 复核 `stock_selection_quality` 与分 trader 切片质量
     - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::quality_section`
     - 当前补强：已把 `stock_selection_quality_weekly_rollup_last.json` 与 `stock_selection_quality_regime_slice_last.json` 摘要并入 rootcause 读板；现在不只看单张 ICIR 快照，也能看真实/回放周度覆盖和各 trader 的 regime 最强/最弱切片。
+    - 当前新增：`quality_section.upstream_selection_repair_priority` 会基于 `promotion profitability tail weakest_traders + selector_money_first_v2` 给出“先修 / 次修 / 观察”的统一顺序；`trading_plan_brief_last.json::upstream_selection_repair_priority_summary` 与 `review_case_pack_last.json::governance_summary.upstream_selection_repair_priority_summary` 只读引用它，不再各自重算一套优先级。人话：后面修选股质量时，先看这一条就知道先救哪条 trader 线。
+    - 当前收口修订（2026-04-21，北京时间）：晋级门禁虽然已经改成按 `selector_money_first_v2` 的 per-trader 多周期真钱权重来判断，不再被整体 `profitability_gate` 一票否决；但这不等于“上游选股修复可以停”。人话：门禁变公平了，只是避免好改动被误杀；如果 `explorer / opportunistic` 的股票池本身仍偏弱，还是要继续修题库，否则 RL 也只能在错误股票池里做选择。
+    - 当前下一轮实验纪律（2026-04-21，北京时间）：
+      - `trend`：继续保留已 adopt 的 `trend_minus_legacy_noise_keep_core_v1`，不回退。
+      - `explorer / opportunistic`：旧 `FScope-E / FScope-O` 的“直接删 `amplitude_mean_20d`”已经在 paired control 下证实为负，不再重复跑同 preset。
+      - 新路线改为 `label_domain only`：保留 amplitude 等股性输入，只单独调整老师信号里的 `tail_risk_threshold`，分别用 `label_e_repair_tail_guard_008`、`label_o_tail_guard_007` 进入下一轮最小正式实验。
+      - 统一边界：`feature_scope_experiment` 与 `label_domain_experiment` 禁止同轮混跑，避免归因失真。
+    - 当前统一入口补强（2026-04-21，北京时间）：`tools/run_stock_selector_quality_repair.py` 已新增 `--retrain-trader-label-domain-experiment`，并且 `priority_repair_plan` 在识别到旧 `FScope-O/E` 为负后，会直接给出 fallback label 实验建议，而不是继续提示“设计新 feature scope”。人话：以后看到 `explorer / opportunistic` 的旧删因子方案被证伪，工具会直接告诉你该跑哪个新标签实验，不用再靠人记忆。
+    - 当前评价标准修订（2026-04-21，北京时间）：
+      - 目标：把上游选股修题的判断标准，从“每轮都要把某个分数继续抬高”改成“分阶段修复、稳定后收口”。
+      - 原因：真实炒股里，因子修订不可能无限提高同一个分数；越往后越容易进入边际收益变小的平台期。若继续要求“必须再创新高”，会把实验逼向过拟合历史窗口，而不是改善未来赚钱能力。
+      - 验收：后续每轮 selector 修题结果，必须能明确回答“当前处于修复阶段、增强阶段还是维护阶段”，并能说明是否已经接近平台期。
+      - 三阶段口径：
+        - `修复阶段`：当前目标 trader 明显偏弱或明显拖后腿时，首要目标是把 `weighted_top10_avg_return / weighted_total_score` 从明显负面修到可接受区间；不要求直接成为最强。
+        - `增强阶段`：目标 trader 已脱离明显弱组后，才继续看是否还有稳定、可重复、超过噪音的边际改善。
+        - `维护阶段`：若连续数轮新增修法只带来很小改善，或改善幅度已接近噪音，则转入维护，不再要求继续抬高同一个分数；后续主要看是否退化、是否需要回滚或等待新市场变化。
+      - 当前统一通过标准：
+        - 不是“必须继续提高某个数值”；
+        - 而是“是否修复当前主要弱点 + 是否超过噪音 + 是否在独立确认里仍成立 + 是否没有带来新伤害”。
+      - 当前平台期停止条件：
+        - 目标 trader 已脱离 tail weakest group，且 `weighted_top10_avg_return` 不再明显为负；
+        - 连续两轮新增修法只有很小改善，已接近噪音；
+        - 或继续投入的收益明显低于推进其他主线工作项的收益。
+      - 当前纪律：
+        - selector 修题实验的第一用途是“发现值得继续确认的候选”，不是“要求分数永远上涨”；
+        - 若进入平台期，应先收口并保持当前最好版本，再等待新市场窗口或新证据，而不是机械地继续堆实验次数。
+      - 人话：以后不是看“这次有没有再涨一点分”，而是看“这次有没有把弱点修掉、有没有修稳、是否已经到该先停手的时候”。
   - `[观察项 / 弱跟进]` 复核 `signal_homogeneity` 与 trader 风格差异
     - 当前入口：`runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::homogeneity_section.signal_homogeneity_history_summary`
     - 当前口径改成“双层判断”，防止“上游已分化、正式计划当天没票”时把整个判断卡死：
@@ -1713,6 +1759,10 @@
     - 当前落地：`formal_evidence_summary.position_sizing_posterior` 与 `trading_plan_brief.posterior_evidence` 透传新增摘要；正式 Team Gate apply、仓位放缩、候选排序均未改变。
   - `[已完成]` 把 posterior 证据同步到 `cloud_review / review_case_pack / evaluation_asset_manifest / profit_path_diagnostics` 的只读解释层
     - 当前落地：`formal_evidence_summary.position_sizing_posterior`、`review_case_pack.governance_summary.analysis_appendix_references[*].owner_layer=posterior_sizing`、`evaluation_asset_manifest` 的 posterior 读板入口、`profit_path_diagnostics.aggregate.posterior_sizing_loss`。
+  - `[已完成]` 补第 3 层当前阶段完成卡，防止 posterior 严格真钱门误卡 RL 职责迁移
+    - 当前落地：`formal_evidence_summary.responsibility_layer_3_completion`、`trading_plan_brief_last.json.responsibility_layer_3_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_3_completion`。
+    - 完成口径：`status=complete_readonly_posterior_confidence_strict_enforce_split / apply_path=bounded_responsibility_transfer / posterior_step_c_review_ready=true` 只代表 posterior 已接住只读可信度解释职责；`formal_position_sizing_enforce_allowed` 仍严格跟随 `position_sizing_posterior.ready_for_governed_enforce`。
+    - 人话：第 3 层可以给“职责迁移已完成当前阶段”打勾，但不会偷偷改变真钱仓位。
   - `[已完成]` 补强 Bayes/Kelly 单测与 stale guard（过期保护，人话：证据太旧就保守回退）
     - 当前验证：`tests/unit/zservices/trading/test_position_sizing_posterior_stale_guard.py`、`tests/unit/test_trading_plan_briefing_service.py`、`tests/unit/test_cloud_review_payload_service.py`、`tests/unit/test_evaluation_asset_manifest_service.py`、`tests/unit/test_profit_path_diagnostics_service.py` 已在 Docker 内通过。
 
@@ -1812,11 +1862,20 @@
       - `style_fit`：监督式来源门禁 + 小权重正式排序主分 + diagnostics 留痕，当前已经属于“项目正式直用”。
       - `style_fit` 当前正式职责只到“辅助判断这只票更适合哪个 trader 去赚”，不替代 LGBM 收益排序，不回退旧启发式规则。
     - `影子中`
-      - `held_action_score`：最小契约、固定落盘、计划落盘后 best-effort 自动刷新、解释层同步都已完成，但当前仍只做 shadow。
-      - `held_action_score` 当前代码状态（2026-04-20，北京时间）：4 个 trader 已统一进入最小监督学习 shadow 外壳；其中 `trend / explorer` 已落地最小监督学习训练 + 读板，`stable / opportunistic` 当前会在同一份 artifact / report 中显式写 `insufficient_samples` 与 `fallback_reason`，而不是长期停留在第二套独立实现。
-      - 当前运行态状态（2026-04-20，北京时间）：已完成 4-trader 真实 runtime bootstrap，最新 `held_action_shadow_version_id=supervised_shadow::held_shadow_bootstrap_20260420_4traders`；`runtime_data/tmp/held_action_shadow_training_last.json` 已写出 `stable=insufficient_samples / trend=trained / opportunistic=insufficient_samples / explorer=trained` 与对应 `fallback_reason`。
+      - `held_action_score`：最小契约、固定落盘、计划落盘后 best-effort 自动刷新、解释层同步都已完成；当前正式裁决仍是 `shadow / formal_candidate / same_direction_assist 只读辅助`，尚未接管 held 买卖裁决。
+      - `held_action_score` 当前代码状态（2026-04-20，北京时间）：4 个 trader 已统一进入最小监督学习 shadow 外壳，不再允许只对 `trend / explorer` 走单独实现；`stable / opportunistic` 也已通过 replay 补样本并并入同一套训练入口。
+      - 当前运行态状态（2026-04-20，北京时间）：最新统一训练结果已推进到 `stable / trend / opportunistic / explorer = trained`；最新训练指针看 `runtime_data/tmp/held_action_shadow_training_last.json`，最新 artifact 为 `runtime_data/held_action_shadow_supervised/2026-04-21_held_action_shadow_manifest__held_shadow_all4_replay_patch4_20260421.json`，样本数为 `stable=66 / trend=139 / opportunistic=25 / explorer=77`；正式 latest 仍维持 conservative 读板，不把研究 replay 静默混进 official。
       - 当前读板状态（2026-04-20，北京时间）：最新 official plan 仍缺 held 结构化动作，所以 `runtime_data/tmp/held_action_score_report_last.json` 仍可能显示 `missing_held_action_score_inputs`；这不代表模型加载失败，报告里已能读到 `held_action_source_mode=supervised_shadow`、`held_action_shadow_model_load_status=ok`。
       - 当前 `formal_candidate` 最小证据（2026-04-20，北京时间）：已用归档 official 样本 `runtime_data/reset_archives/trading_reset_20260419_091327/reports__trader_plans/2026-03-06` 生成隔离读板 `runtime_data/test/held_fc_probe_official_archive_2026-03-06_final/tmp/held_action_score_report_last.json`；结果为 `explorer / 300164.SZ / formal_plan_action_hint=exit / model_action_hint=exit / same_direction_with_formal_plan=true / formal_candidate_allowed=true / score_source=supervised_shadow_model / formal_use_allowed=false`。人话：监督式 held 已能在“和正式计划同方向”时给出候选增强证据，但仍不直接改下单。
+      - 当前正式读板状态（2026-04-20，北京时间）：`runtime_data/trading_plan_brief_last.json` 已新增 `held_action_same_direction_assist`，`runtime_data/review/review_case_pack_last.json` 已新增 `governance_summary.held_action_same_direction_assist`。人话：现在不是只有研究文件里能看到 `H2` 候选，正式简报和复盘案卷也能直接看到 4 个 trader 的统一成熟度与阻断原因。
+      - 当前系统级门槛读板状态（2026-04-20，北京时间）：`runtime_data/trading_plan_brief_last.json` 已新增 `held_action_same_direction_assist_gate`，`runtime_data/review/review_case_pack_last.json` 已新增 `governance_summary.held_action_same_direction_assist_gate`，`formal_evidence_summary` 也会固定带出同名摘要。人话：现在正式入口不只会告诉你“谁具备 H2 候选”，还会告诉你“为什么现在还不能直接申请进正式持仓”。
+      - 当前 `H2 apply_candidate compare` 落地状态（2026-04-20，北京时间）：已新增统一服务 `zservices/preflight/held_action_same_direction_assist_apply_candidate_compare_service.py` 与手动入口 `tools/diagnostics/build_held_action_same_direction_assist_apply_candidate_compare.py`；固定 latest/history 已落在 `runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json` 与 `runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_history/`；`formal_evidence_summary`、`trading_plan_brief_last.json`、`review_case_pack_last.json.governance_summary` 均已接同一份摘要。人话：这一步已经从设计稿变成正式可读的审批卡，但仍只读，不会自动打开正式持仓辅助。
+      - 本轮收口为自动接线摘要（2026-04-21，北京时间）：正式读板补 `held_action_same_direction_assist_apply_request`，统一回答“现在是否已具备 H2 最小自动接线条件、当前是否已自动进入正式同方向辅助层”；它只复用 `formal_candidate + gate + apply_candidate compare` 三份正式摘要，不允许绕开 compare 结果自行放行，也不允许越权改 held 主裁决。只有总 gate 与 compare 同时通过，才允许 `auto_apply_enabled=true`；若总 gate blocked，headline 必须写“未自动进入”。人话：以后不是看到 compare 单卡 `formal_apply_candidate_allowed=true` 就能自动接线，而是系统按总门槛判断，继续保证不改仓位动作。
+      - 本轮第 2 层当前阶段完成卡（2026-04-21，北京时间）：正式摘要补 `formal_evidence_summary.responsibility_layer_2_completion`，把 `style_fit + held_action_score` 作为五层职责矩阵的第 2 层统一验收；当前允许完成到 `status=complete_h0_to_h2_readonly_assist_h3_frozen`。人话：这层可以先算“风格适配 + held 同方向辅助”完成，给团队一点确定进展；但 `H3 independent_override` 继续冻结，不能为了追求完整而直接接管正式卖买主脑。
+      - 当前 `H2 same_direction_assist` 最小生产接线状态（2026-04-20，北京时间）：正式 `trading plan` 生成链已开始把 `held_action_same_direction_assist` 只读摘要写进 `signals[*]`、`diagnostics.held_action_same_direction_assist` 与 `trader_evidence.held_action_same_direction_assist`；前提是 signal 本身已是 `held_keep / held_reduce / held_exit / held_add` 这类 held 动作。固定写死 `behavior_changed=false / formal_holding_decision_override=false`，不得改 `target_position`、不得改订单骨架。人话：现在这项能力已经真正进了正式计划文件，后续 UI / AI / 复盘都能直接消费，但它仍只是“辅助说明与同方向增强”，不是新的持仓主脑。
+      - 当前对 RL 减负的真实定位（2026-04-20，北京时间）：`held_action_score` 现在还不能算“已经帮 RL 正式减负”，因为它尚未接管正式 held 裁决；当前只完成了“替代承担方的可读、可审、可解释、可门禁”的地基。人话：这条线的价值是先把未来可能拆出去的职责练出来、看清楚、卡好门，而不是现在就宣称 RL 已经少背了一块正式交易责任。
+      - `trend / opportunistic` 的样本薄解决路线（2026-04-20，北京时间）：继续优先走 `reset_archive / official 历史计划 -> 隔离 replay / paper 持仓 -> 统一 shadow 训练` 这条补样本链，而不是为样本薄 trader 单独新开一套正式逻辑。本轮已额外用 `trace_id=held_trend_h2_recheck_20260420` 补出 `trend` 研究证据 `held_action_count=23 / formal_candidate_allowed_count=7 / same_direction_rate=0.304348`，并复用 `trace_id=smoke_held_opportunistic_archive_20260420_b` 的 `opportunistic` 研究证据 `held_action_count=10 / formal_candidate_allowed_count=4`。样本补足只意味着更接近稳定 H2，不等于可以直接推进 `H3 independent_override`；后者仍需额外满足正式赚钱证据、主链一致性和人工审批。人话：先把题库补够，再谈给更高权限；不能因为某个 trader 终于有样本了，就立刻让它接管正式卖出主脑。
+      - 当前清理纪律（2026-04-20，北京时间）：`held_action_score_report / held_action_formal_candidate_evidence / held_action_same_direction_assist_apply_candidate_compare / held_action_replay_sandbox` 这些核心链仍承担 latest、门禁、补样本和正式读板职责，当前不删除；只允许后续按需清理 `runtime_data/test/*` 一次性验证产物和不再被文档引用的临时 trace。人话：保持项目干净，不是把还在工作的工具删掉，而是把一次性实验垃圾清走。
       - 当前 replay 补样本核对（2026-04-20，北京时间）：已用 `rebuild_all_with_current_incumbents + prepare_only` 在隔离目录 `runtime_data/production_aligned_replay_generated_plans/f956918c2c48c71c` 生成 `2026-03-16` 计划；计划覆盖完整但 signals/held 均为 0，根因是 `runtime_data/accounting/account_snapshot_history` 当前只保留 `2026-04-13` 到 `2026-04-17` 且 holdings=0，缺少 2026-03 历史持仓快照。后续若要让 replay 稳定补 held 样本，必须先补历史账户快照或明确只用 reset archive / official 历史作样本来源。
       - `held_action_score` 当前业务职责只到“解释这只已持仓更像继续拿、减一点、退出还是允许加一点”，不是正式卖买指令。
     - `禁止前推`
@@ -1844,7 +1903,7 @@
         - `trend=109`、`explorer=68`、`opportunistic=14`、`stable=9`
       - 人话：
         - `trend / explorer` 已经有一批可用旧 held 样本，可先训练出第一版监督式影子模型；
-        - `stable / opportunistic` 当前仍偏稀疏，但现在不是被排除在框架外，而是统一纳入同一训练外壳后标记为 `insufficient_samples`，后续继续靠 replay / official / reset archive 补厚。
+        - `stable / opportunistic` 已通过 replay 补样本进入同一训练外壳的 `trained` 状态；但 `opportunistic.row_count=25` 仍只是刚越过最小门槛，后续仍应靠 replay / official / reset archive 继续补厚，禁止因此直接升级正式持仓裁决。
       - 归档标签可学性盘点：`runtime_data/tmp/held_action_label_learnability_last.json`
       - 当前读数：
         - `3d=191`、`5d=191`、`10d=187`、`20d=183`
@@ -1855,7 +1914,7 @@
       - 人话：
         - `explorer` 现在最适合先做第一版监督学习 shadow；
         - `trend` 虽然样本量够大，但动作极度偏向 `keep`，直接硬做三分类会学偏；
-        - `stable / opportunistic` 还要靠正式语义回放或后续 official 样本继续补厚，但补样本后仍回到同一份监督式 artifact / manifest，不新开第二套持仓评分体系。
+        - `stable / opportunistic` 已回到同一份监督式 artifact / manifest；后续继续补厚样本时仍必须复用同一训练入口，不新开第二套持仓评分体系。
     - 技术判断
       - 当前规则型实现可以继续保留为 `rule_shadow_baseline`：
         - 它适合解释、回放、读板和 AI 归因；
@@ -1888,7 +1947,7 @@
       - 下一阶段再做：基于“归档历史 + 当前 official 样本”为主补齐样本；正式语义 replay 只有在历史账户快照足够时再作为补样本来源。
       - 暂不建议现在直接改成监督学习正式生产：
         - 原因 1：当前最新正式窗口空仓，实时 held 样本不足；
-        - 原因 2：`stable / opportunistic` 样本仍稀疏，短期只能先以 `insufficient_samples` 身份留在统一框架里；
+        - 原因 2：`opportunistic` 虽已越过最小训练门槛，但样本仍薄、验证相关性仍不稳定；短期只能先以研究证据方式留在统一框架里；
         - 原因 3：Stage C / D 还没到正式删 RL 输入或正式收口的时候。
       - 人话：
         - 这条线应该现在先写方案、补样本、做 shadow；等证据厚了，再让它真正帮 RL 减负。
@@ -1921,7 +1980,7 @@
         - 当前优先训练成功的 trader：
           - `explorer`：优先做 `keep / reduce / exit` 监督式 shadow；
           - `trend`：先做 `keep_vs_nonkeep` 或 `hold_quality_score`，避免被 `keep=100` 的类别失衡带歪；
-        - `stable / opportunistic` 当前保留在同一框架内的 `insufficient_samples + rule_shadow_baseline`，等待 replay / official 补样本后再进入训练成功态。
+        - `stable / opportunistic` 当前已进入同一框架内的 `trained + supervised_shadow`，但 `opportunistic` 仍需继续补厚样本；若未来某次训练样本不足，才回退为 `insufficient_samples + rule_shadow_baseline`。
       - 版本与产物留痕
         - 未来监督式 held artifact 必须显式写：
           - `held_action_source_mode=supervised_shadow`
@@ -1958,17 +2017,176 @@
         - `H1 formal_candidate`：当前正在补强；只统计“监督式 held 与正式计划是否同方向”，不改交易。
         - `H2 same_direction_assist`：下一档可申请的最小生产接入；只允许在正式主链已经给出同方向 held 动作时做有界辅助，冲突时只写诊断不覆盖主链。
         - `H3 independent_override`：独立覆盖正式 held 动作；当前禁止，不属于本阶段收口目标，未来若要做必须另立重大行为变更方案。
+        - 当前没有正式 `H4` 定义；后续若有人提出 `H4`，必须先写清它是否接管 held 主裁决、是否改变真钱行为、对应 `apply_path`、回滚方式和 Docker 验证命令。
+        - `H3 independent_override` 实施工作项（五步，2026-04-21，北京时间）
+          - 我们想做什么（目标）：把 `H3` 从“禁止概念”推进到“可研究、可审计、可回滚的重大行为变更候选”，但在证据齐备前不接正式主链。
+          - 为什么要做（贴近炒股赚钱）：`H3` 会影响已经持有股票的拿、减、卖；如果没有统一框架和系统级证据，最容易把该拿住的票卖飞，或把该退出的票继续死扛。
+          - 做完如何判断有没有用（验收）：必须能在正式读板看到 4 个 trader 共用一套 H3 readiness、compare、shadow、冻结/启用状态和回滚路径；H3 正式启用只能一齐启用或一齐不启用，任何 trader 未准备好都会让全局保持冻结。
+          - 第 1 步：保持第 2 层当前完成状态
+            - 固定读板：`formal_evidence_summary.responsibility_layer_2_completion`
+            - 固定状态：`status=complete_h0_to_h2_readonly_assist_h3_frozen`
+            - 禁止动作：不得因为第 2 层完成，就把 `held_action_score` 接成正式卖买主脑。
+            - 本轮读板收口（2026-04-21，北京时间）：同一完成卡已进入 `trading_plan_brief_last.json.responsibility_layer_2_completion` 与 `review_case_pack_last.json.governance_summary.responsibility_layer_2_completion`；后续窗口看这两个正式读板即可判断第 2 层当前阶段已完成，H3 冻结不是本层缺口。
+          - 第 2 步：新增 H3 准入研究卡
+            - 统一字段建议：`held_action_h3_independent_override_readiness`
+            - 必须覆盖 4 个 trader：`stable / trend / opportunistic / explorer`
+            - 必须共用同一套 schema、同一套服务入口、同一套 latest/history、同一套读板和同一套全局启用开关；只允许 `readiness_by_trader`、样本证据和特征列清单不同。
+            - 固定最小字段：`schema_version / current_stage / apply_path / global_h3_enable_allowed / h3_candidate_by_trader / readiness_block_reason_by_trader / sample_count_by_trader / shared_feature_cols / feature_cols_by_trader / allowed_override_scope / forbidden_override_scope / rollback_plan / evidence_refs`
+            - 默认 `apply_path=capital_behavior_change`，默认 `formal_apply_allowed=false`。
+            - 本轮落地入口（2026-04-21，北京时间）：`tools/diagnostics/build_held_action_h3_independent_override_readiness.py` 生成 `runtime_data/tmp/held_action_h3_independent_override_readiness_last.json` 与 `runtime_data/tmp/held_action_h3_independent_override_readiness_history/`；正式摘要、交易简报、复盘案卷只读引用，不改变正式交易计划。
+          - 第 3 步：做 Team Gate held 聚合 shadow
+            - 统一字段建议：`held_quality_for_team_gate_shadow`
+            - 只允许聚合 trader 级 held 稳定度、冲突率、同向率、样本覆盖度。
+            - 禁止把单票 held 建议直接变成 Team Gate 权重，禁止改变正式 Team Gate `off|shadow|apply` 语义。
+            - 输出必须进入 `formal_evidence_summary / trading_plan_brief / review_case_pack`，先只读。
+            - 本轮落地入口（2026-04-21，北京时间）：`tools/diagnostics/build_held_quality_for_team_gate_shadow.py` 生成 `runtime_data/tmp/held_quality_for_team_gate_shadow_last.json` 与 `runtime_data/tmp/held_quality_for_team_gate_shadow_history/`；固定 `team_gate_formal_weight_allowed=false / behavior_changed=false`，不得输出单票 held 建议或 Team Gate 正式权重。
+            - 指标解释（2026-04-21，北京时间）：`same_direction_rate / conflict_rate` 只对比“监督式 held 建议”和“当前正式计划原始 held 方向”；它们只能说明相容性/冲突度，不能说明谁正确、谁更赚钱，也不能证明原始正式方向合理。若原始正式动作本身错误，同向率高只代表“和错误基线一致”，不得包装成 H3 放行证据。
+          - 第 4 步：禁止把 `held_action_score` 作为 RL 主 label
+            - 只允许研究 `auxiliary_context_experiment`，不得改默认 reward、observation、训练 label 或 serving。
+            - 若未来要让 RL 看到 held 相关信息，只能先作为只读候选上下文，并明确禁止回灌最终 held 裁决。
+            - 本轮落地契约（2026-04-21，北京时间）：固定使用 `share/contracts/model_version_contracts.py::get_held_action_rl_feedback_policy_contract()` 与 `validate_held_action_rl_feedback_request(...)`；策略为 `policy_id=forbid_direct_feedback_except_auxiliary_context_experiment`，默认禁止 `reward / observation / training_label / serving` 四类直接反馈。
+            - 验收：单测必须证明 `held_action_score / held_quality_for_team_gate_shadow / held_action_h3_independent_override_readiness` 不能直接进入 RL 主训练或正式 serving；只有显式 `research_mode=auxiliary_context_experiment` 时才允许作为只读研究上下文。
+            - 人话：held 模块接走职责后，不能再把它的答案喂回 RL，让 RL 重新学回来。
+          - 第 5 步：H3 小范围正式申请
+            - 前置条件：H2 连续稳定、H3 readiness 4 trader 同框齐备、Team Gate held shadow 不反对、系统级 `offline_eval / promotion_evidence / profit_path_diagnostics` 没有可归因新伤害。
+            - 申请方式：只能先按 action scope / 资金隔离 / 时间窗口做小范围申请，仍使用统一实现和全局开关；不得按 trader 单独开 H3，任何 trader 未成熟都必须让 `global_h3_enable_allowed=false`。
+            - 必须补 H3 专用 compare：`baseline_lane` 保持正式 held 主裁决，`candidate_lane` 只在隔离目录模拟 H3 override；不得覆盖正式 `reports/trader_plans/*` 或账户账本。
+            - 通过后仍需人工审批或发布级 gate，不能自动从 H2 跳 H3。
+          - 统一 4 trader 纪律（强约束）
+            - 4 个 trader 必须一齐启用或一齐不启用，不允许 per-trader H3 正式启用开关。
+            - 4 个 trader 的业务核心方法、训练入口、服务入口、CLI、读板、测试入口和 gate 口径必须一致。
+            - 特征不要求完全一致；必须采用“共享 held 因子 + trader 个性化特征”的结构，并在 artifact/manifest 写明 `shared_feature_cols / feature_cols_by_trader`。
+            - 不允许 `stable/explorer` 走一套实现、`trend/opportunistic` 走另一套实现。
+            - 不允许为样本薄 trader 写临时特判；只能写 `insufficient_samples / no_held_actions_in_window / h3_compare_not_ready` 等 readiness 状态，并让全局 H3 保持冻结。
+            - 人话：四个交易风格可以看不同特征，但用的是同一套考试制度；只要一个 trader 没考过，就不能让 H3 接管真钱 held 主脑。
+          - H3 当前阶段完成卡（2026-04-21，北京时间）
+            - 当前落地：`formal_evidence_summary.held_action_h3_stage_completion`、`trading_plan_brief_last.json.held_action_h3_stage_completion`、`review_case_pack_last.json.governance_summary.held_action_h3_stage_completion`。
+            - 完成口径：`status=complete_readonly_h3_research_scaffold_formal_override_frozen / apply_path=capital_behavior_change` 只代表第 1-4 步只读研究脚手架完成；第 5 步正式申请继续冻结。
+            - 严格边界：`formal_apply_allowed=false / global_h3_enable_allowed=false / team_gate_formal_weight_allowed=false / rl_mainline_feedback_allowed=false` 必须保留；正式 H3 必须另跑 H3 专用隔离 compare、资金行为门禁与人工审批。
+            - 人话：H3 现在有完成卡能证明“研究制度和护栏已经搭好”，但还没有、也不该现在接管真钱 held 主裁决。
         - `H2` 最低门槛：
-          - 4 个 trader 都在统一监督式框架内留痕；可以按 trader 单独开正式开关，但未成熟 trader 必须写 `formal_disabled_with_reason`，不能拆第二套实现。
+          - 4 个 trader 都在统一监督式框架内留痕；可以按 trader 显示 readiness 和候选状态差异，但正式启用必须走统一 gate，不得只给某个 trader 单独开正式开关；未成熟 trader 必须写 `formal_disabled_with_reason`，不能拆第二套实现。
           - 被申请接入的 trader 不能是 `insufficient_samples`。
           - 样本来源必须可追踪：official、reset archive、或带隔离账户快照的 replay；每次 evidence 必须带 `trace_id / source_lane / effective_plan_root`。
           - 连续版本读板必须给出：`same_direction_rate / conflict_rate / formal_candidate_allowed_rate / by_trader`。
           - 系统级复核不能反对：`offline_eval / promotion_evidence / profit_path_diagnostics` 不得新增明显收益、回撤、换手、费用损害。
           - UI / AI 读板必须显示 `shadow | formal_candidate | same_direction_assist` 档位。
-        - 当前结论：
-          - `held_action_score` 的文档收口不是“必须现在接正式裁决”，而是必须把接生产的阶梯和门槛写死。
-          - 当前仍停在 `H1 formal_candidate`，下一步应先补 replay held 样本，而不是直接开 `H2`。
-          - 上面这句在 2026-04-20 的进一步收口是：replay 补样本链路本身已经打通，但真正短板不是回放代码，而是 `default/team` 计划在研究窗口里长期空仓，导致 replay 补不出 held 样本；因此后续不能盲目继续扩窗，而要先确认 held 研究样本是否允许从 `per-trader` 计划或其他已归档 official/reset 来源补充。
+          - 当前结论：
+            - `held_action_score` 的文档收口不是“必须现在接正式裁决”，而是必须把接生产的阶梯和门槛写死。
+            - 当前仍停在 `H1 formal_candidate`，下一步应先补 replay held 样本，而不是直接开 `H2`。
+            - 上面这句在 2026-04-20 的进一步收口是：replay 补样本链路本身已经打通，但真正短板不是回放代码，而是 `default/team` 计划在研究窗口里长期空仓，导致 replay 补不出 held 样本；因此后续不能盲目继续扩窗，而要先确认 held 研究样本是否允许从 `per-trader` 计划或其他已归档 official/reset 来源补充。
+        - `H2 readiness` 统一读板（2026-04-20，北京时间）
+          - 我们想做什么（目标）：把“哪些 trader 已具备申请 `H2 same_direction_assist` 的局部证据、哪些还不够”收口成统一字段，而不是以后再写 `trend / explorer` 特判。
+          - 为什么要做（贴近炒股赚钱）：持仓判断一旦开始影响真钱计划，最怕的是系统里同时存在“统一主链”和“临时特判分叉”；那样未来补 `stable / opportunistic` 时最容易接错线，最后把该拿住的票卖飞、把该减仓的票继续死扛。
+          - 做完如何判断有没有用（验收）：`runtime_data/tmp/held_action_formal_candidate_evidence_last.json` 必须同时输出 `same_direction_assist_stage / same_direction_assist_stage_by_trader / h2_candidate_by_trader / formal_disabled_with_reason_by_trader / h2_readiness_summary / same_direction_assist_readiness_by_trader`，且 4 个 trader 都有状态。
+          - 当前最小正式接线（2026-04-20，北京时间）：`trading_plan_brief_last.json.held_action_same_direction_assist` 与 `review_case_pack_last.json.governance_summary.held_action_same_direction_assist` 已固定读取 latest evidence，并保持“只读消费、不改正式动作”。人话：先让正式入口都能看到同一套成熟度，再决定以后是否申请更深一档生产接线。
+          - 当前系统级门槛卡（2026-04-20，北京时间）：`held_action_same_direction_assist_gate` 会固定把 `H2` 申请门槛拆成两层：
+            - 第一层：结构门槛，回答“有没有成熟 trader、是不是统一 4 trader 契约、有没有明确阻断原因”；
+            - 第二层：系统级复核，回答“offline_eval / promotion_evidence / profit_path_diagnostics` 有没有缺失或明显反对信号”。
+          - `same_direction_assist apply_candidate compare` 最小设计稿（2026-04-20，北京时间）
+            - 我们想做什么（目标）：给 `H2 same_direction_assist` 从“局部候选成熟”进入“可申请正式 apply_candidate”补一张最小审批卡。
+            - 为什么要做（贴近炒股赚钱）：held 辅助影响的是“已经买进来的票该继续拿、减一点还是退出”；这类职责一旦接到正式链，最怕的不是短期没多赚一点，而是把主链动作骨架带坏、让本来能拿住的票提前被卖掉。
+            - 做完如何判断有没有用（验收）：审批卡必须明确输出 `system_review_status`、`formal_apply_candidate_allowed`、`blocking_reason`、`evidence_refs`；并且必须把“能力是否具备”和“系统级是否允许推进”分开写。
+            - 固定目标：
+              - 不是先证明“接上后更赚钱”；
+              - 而是先证明“same_direction_assist 这项职责如果进入 `apply_candidate`，替代承担方能不能稳定接住，且不会把正式主链明显带坏”。
+            - 固定输入：
+              - 结构证据：`held_action_same_direction_assist`
+              - 系统门槛卡：`held_action_same_direction_assist_gate`
+              - 正式只读 SSOT：`runtime_data/trading_plan_offline_eval_last.json`、`runtime_data/promotion_evidence_last.json`、`runtime_data/profit_path_diagnostics_last.json`
+              - 候选审批专用隔离证据（后续补跑后才允许引用）：`same_direction_assist apply_candidate compare` 的隔离产物；没有这份 compare 时，默认不能宣称进入正式申请。
+            - 状态语义（固定复用 Step C，不再新发明一套）：
+              - `system_review_status=blocked`
+                - 人话：硬反对，当前不能进入 `apply_candidate`。
+                - 典型条件：
+                  - 缺少必要正式 SSOT；
+                  - `promotion_evidence.recommendation.decision=propose_pause_and_investigate`；
+                  - `execution_sanity.status=fail`；
+                  - `profit_path_diagnostics` 出现明确新增主损耗层，且能归因到这次 held 接线；
+                  - 正式交易骨架/执行语义被带坏。
+              - `system_review_status=pending`
+                - 人话：软提醒 / 证据未齐，不能宣称正式推进，但不否定这项能力本身。
+                - 典型条件：
+                  - 结构门槛已成熟，但 `apply_candidate compare` 还没跑；
+                  - 正式证据存在，但仍是旧 baseline latest，不是候选审批专用隔离证据；
+                  - 收益类指标有波动，但还不能证明是这次职责替换造成的明确新伤害。
+              - `system_review_status=failed`
+                - 人话：compare 已经跑过，且结果显示“替代职责虽然接上了，但这次正式推进会引入可归因的新副作用”。
+                - 典型条件：
+                  - `apply_candidate compare` 已完成；
+                  - 局部职责本身可工作，但系统级证据显示新引入了明显回撤/换手/费用/执行恶化，且能归因到这次接线。
+              - `system_review_status=passed`
+                - 人话：可推进到下一步正式申请。
+                - 典型条件：
+                  - 局部职责接稳；
+                  - `apply_candidate compare` 已完成；
+                  - 正式 SSOT 没有给出明确反对；
+                  - 没有新出现、且能归因到本次接线的明显副作用。
+            - 指标使用原则（防止又退回“必须先更赚钱”）：
+              - `offline_eval / promotion_evidence / profit_path_diagnostics` 只作为“系统级反对证据”与“副作用检查”；
+              - 不作为“能力具备”的第一判定条件；
+              - 不允许把“收益没有立刻更高”本身写成硬阻断；
+              - 只有当收益质量、回撤、换手、费用、执行归因出现“明显新恶化且能归因”时，才允许进入 `blocked / failed`。
+            - 固定看板指标：
+              - `offline_eval`：看扣费后收益、最大回撤、换手、费用、交易次数、胜率、profit_factor；
+              - `promotion_evidence`：看 `recommendation.decision / reason / blockers / execution_sanity.status`；
+              - `profit_path_diagnostics`：看是否新增可归因的 `upstream_selection_loss / posterior_sizing_loss / team_gate_loss / execution_constraint_loss`；
+              - `TradingPlanPage / review_case_pack / trading_plan_brief`：继续能看到 `held_action_same_direction_assist` 与 `held_action_same_direction_assist_gate`。
+            - 输出结论格式（固定）：
+              - `field=same_direction_assist_apply_candidate`
+              - `system_review_status=pending | passed | failed | blocked`
+              - `formal_apply_candidate_allowed=yes | no`
+              - `blocking_reason`
+              - `evidence_refs`
+              - `rollback_plan=keep_formal_candidate_readonly_disable_apply_candidate`
+            - 固定产物与入口：
+              - latest：`runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json`
+              - history：`runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_history/`
+              - 手动入口：`tools/diagnostics/build_held_action_same_direction_assist_apply_candidate_compare.py`
+              - 最小隔离 compare evidence：`runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_evidence_last.json`
+              - 固定要求：脚本只负责产统一事实，不自动推进正式 `apply_candidate`；若使用 `--build-minimal-evidence`，也只是生成审批证据，不修改正式持仓动作。
+            - 当前代码落地（2026-04-20，北京时间）：
+              - `[已完成]` 服务层：`zservices/preflight/held_action_same_direction_assist_apply_candidate_compare_service.py`
+              - `[已完成]` CLI 入口：`tools/diagnostics/build_held_action_same_direction_assist_apply_candidate_compare.py`
+              - `[已完成]` 读板接线：`formal_evidence_summary`、`trading_plan_brief_last.json`、`review_case_pack_last.json.governance_summary`
+              - `[已完成]` Docker 验证：`pytest tests/unit/test_held_action_same_direction_assist_apply_candidate_compare_service.py tests/unit/test_build_held_action_same_direction_assist_apply_candidate_compare_cli.py tests/unit/test_trading_plan_briefing_service.py tests/unit/test_review_case_pack_service.py tests/unit/test_cloud_review_payload_service.py -q`
+            - 初始默认状态（compare 未跑前）：
+              - `system_review_status=pending`
+              - `formal_apply_candidate_allowed=no`
+              - `blocking_reason=same_direction_assist_apply_candidate_compare_not_run`
+              - 人话：这不是在否定 held 方向，而是在明确“只要专门 compare 还没跑，就不能说已经过了正式申请审批”。
+            - 历史正式刷新记录（2026-04-20，北京时间，已被后续 compare 覆盖）：
+              - `runtime_data/paper_trading_last.json` 已把“epoch reset 后只有 1 个交易日”从技术错误改成 `status=no_data / reason=paper_window_too_short_after_epoch_reset`
+              - `runtime_data/paper_trading_feedback_last.json` 已同步收敛为 `status=no_data / reason=paper_last_no_data`，不再误报 `paper_trading_feedback_error`
+              - `runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json` 当时为 `system_review_status=blocked / formal_apply_candidate_allowed=false / blocking_reason=profit_path_has_dominant_loss_layers`
+              - 人话：这条记录用于说明曾经的阻断来源，不能再当作最新结论；最新结论看下方 `H2 apply_candidate compare`。
+            - 当前最新分级修复结果（2026-04-20，北京时间）：
+              - `profit_path` 已把无成交暴露下的等权差异标成 `upstream_selection_loss.status=insufficient_team_exposure / loss_signal=team_not_deployed_vs_equal_weight`
+              - `profit_path` 已把全量缺执行事实下的 sizing 差异标成 `posterior_sizing_loss.status=needs_execution_followup / loss_signal=sizing_dilution_pending_execution_evidence`
+              - `profit_path` 已把仅 ranked 候选截断、无冻结/超容量/held reduce-exit 压力的 seat 现象标成 `execution_constraint_loss.status=watch / loss_signal=candidate_projection_pressure_watch`
+              - 当前 `dominant_loss_layers=[]`，`H2` 审批卡已从 `profit_path_has_dominant_loss_layers` 收敛，并已通过 `same_direction_assist apply_candidate compare` 最小证据复核。
+              - 人话：这一步没有让 held 直接进生产，只是把“假主损耗”和“未跑 compare”从硬阻断里移出；后续接线仍必须保持同方向辅助，不得覆盖主链。
+            - 当前 `H2 apply_candidate compare` 最小证据结果（2026-04-20，北京时间）：
+              - 已通过 `tools/diagnostics/build_held_action_same_direction_assist_apply_candidate_compare.py --build-minimal-evidence` 生成隔离 evidence。
+              - `runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json` 当前为 `system_review_status=passed / formal_apply_candidate_allowed=true / blocking_reason=空`
+              - `candidate_compare` 显示 `structural_contract_ok=true / mainline_semantics_ok=true / attribution_explained=true / new_execution_failures=false / new_drawdown_regression=false / new_turnover_cost_regression=false / new_dominant_loss_layers=[]`
+              - 当前正式 latest 仍保留软提醒 `not_all_traders_h2_candidate`：`stable / explorer` 已具备 H2 候选，`trend / opportunistic` 在 conservative 正式近窗里仍因无 held 动作停在 H1；但研究 replay 已分别补出 `trend / opportunistic` 的 H2 候选证据，后续若申请 H2 应明确区分“正式 latest”与“研究 replay”。
+              - 人话：这表示 held 可以进入“同方向辅助”的下一步正式接线设计，但不是直接允许它覆盖主链买卖；接线时仍必须只在主链已有同方向动作时辅助，不得独立反向裁决。
+            - `profit_path` 阻断分级修订原则（2026-04-20，北京时间）：
+              - `dominant_loss_layers` 只能放“证据充分且可能真实拖累赚钱主链”的损耗；不能把证据不足、未成交事实缺失、候选池正常截断直接当成硬阻断。
+              - 若 default/team 在窗口里 `trade_count=0` 且 `avg_invested_ratio=0`，即使等权对照上涨，也只能说明“系统没实际投入市场”，不能直接归因成“选股弱于等权”。
+              - 若 `buy_path_dilution` 的所有 symbol 都缺执行事实，只能标记为 `needs_execution_followup` 观察，不能直接当成 sizing 已真实吃掉利润。
+              - 若 `dropped_ranked_symbol_count>0` 只是 RL/seat 在有限席位里截断 ranked 候选，而没有冻结席位、超容量持仓、强制 reduce/exit 等真钱执行压力，只能标记为候选容量观察，不能直接当成执行约束主损耗。
+              - 人话：这不是放松风控，而是避免把“没证据 / 正常候选截断”误写成“已经证明拖累赚钱”，否则 `H2` 审批会被假损耗长期卡住。
+          - 当前默认语义：
+            - `same_direction_assist apply_candidate compare` 已允许写出 `formal_apply_candidate_allowed=true`，但这只代表“可进入 H2 同方向辅助接线申请”；
+            - 仍不得自动修改正式持仓动作、不得独立覆盖主链、不得作为 RL 训练 label；
+            - 这样能避免“局部样本看起来不错”就被误推进成正式持仓主脑。
+          - 当前真实语义：
+            - 总档位仍固定写 `same_direction_assist_stage=h1_formal_candidate`，表示系统尚未真正进入 `H2`。
+            - 单 trader 允许写 `same_direction_assist_stage_by_trader.<trader>=h2_candidate`，表示“这名 trader 的局部证据已经够申请下一档”，但仍未正式接交易主链。
+            - 未成熟 trader 不能消失，必须明确写 `formal_disabled_with_reason`，典型值如 `insufficient_samples / no_held_actions_in_window / same_direction_evidence_missing`。
+            - 这不是新开一套交易实现，而是给未来统一 `H2` 接线先打好 4 trader 共用的契约和回退理由。
       - replay 补 held 样本的正确路线（2026-04-20，北京时间）
         - 我们想做什么（目标）：用已有回放能力生成“研究用历史持仓上下文”，补厚 held 样本，而不是只等真实时间慢慢积累。
         - 为什么要做（贴近炒股赚钱）：held 模型学的是老仓动作；如果历史样本太少，模型无法学会“哪些票该继续拿、哪些票该及时减/卖”，也就不能安全替 RL 分担持仓管理职责。
@@ -1999,9 +2217,67 @@
               - 链路同样跑通，paper/evidence 均成功写出。
               - 但 `paper_trading.headline` 明确显示：`信号日 1/20，成交 0 笔，持仓非空日 0 天`；`root_cause_tags` 包含 `trade_history_empty / portfolio_never_held / signals_concentrated_or_sparse / last_day_signals_not_filled_within_window / cash_almost_unused`。
               - 业务结论：当前 replay 补样本的真正瓶颈不是代码，而是 `default/team` 计划本身在该研究窗口几乎始终空仓；继续只对 `default` 计划扩窗，不能稳定补出 held 样本。
+            - 样本根口径补强（2026-04-20，北京时间）：
+              - `reports/trader_plans` 这个 official 根已经天然包含 4 个 per-trader 计划文件，因此“放开 per-trader 样本”不等于新加 4 个目录根，而是继续在 official 根内读取 `trading_plan_{stable|trend|opportunistic|explorer}.json`。
+              - `held_action_formal_candidate_evidence` 自动 latest 继续默认聚合 `official + reset_archive`，避免被任意 replay 结果污染。
+              - 若要把 replay 样本纳入 held 研究，只允许在手工入口显式开启，且 replay 必须带历史账户持仓上下文；没有 `account_snapshot` 语义的 replay 空计划，禁止拿来当 held 能力失败证据。
+            - 单 `trader replay lane` 最小实现补强（2026-04-20，北京时间）：
+              - 当前 `held_action_replay_sandbox` 已补 `paper_trader_type`，推荐用法固定为：`--trader-types trend --paper-trader-type trend`。
+              - 当前 `held_action_replay_sandbox` 已补 `plan_root + round1_replay_mode` 外壳参数：默认仍是 `reports/trader_plans + rebuild_all_with_current_incumbents`；若要显式拿历史官方计划补 held 样本，固定用法改为 `--plan-root runtime_data/reset_archives/.../reports__trader_plans --round1-replay-mode historical_artifacts_only`。
+              - 业务语义：这不是新加第二套交易系统，而是让第一轮 replay、paper 回放、第二轮 replay 在同一位 trader 的研究车道内闭环，避免把 `trend` 的纸面持仓误当成 `stable / explorer` 也持有过。
+              - 为什么还要配 `round1_replay_mode`：仅仅改 `plan_root` 不够，因为默认第一轮会用 current incumbents 重建整段历史；只有显式切到 `historical_artifacts_only`，第一轮 paper 才会真正吃到 archive 里的原始历史计划，从而补出已有持仓。
+              - 账户隔离要求：不能只写 `account_snapshot_history`；必须同步写隔离 `seat_ledger_history`，并在 `positions[*].seat_holdings` 写明 `owner_trader / seat_id`。
+              - 原因：第二轮 `production_aligned_replay` 在“已有仓位/席位现金/可卖份额”判断时，会同时读取账户快照和席位账本；若只补一半，最直接后果是 replay 会把真实已持仓误读成“无仓位或无席位上下文”，最终让 held 样本继续为空。
             - 当前阶段建议：
               - 先保留这条隔离 replay sandox 作为“链路已通”的固定入口。
               - 后续若要继续补 held 样本，应优先评估：是否允许从 `per-trader` 计划、reset archive 或 official 归档中补“已有持仓”研究样本，而不是先继续拉长 `default/team` paper 窗口。
+              - 新进展（2026-04-20，北京时间）：
+                - 已新增 `plan_root + round1_replay_mode` 外壳；并用 `trace_id=smoke_held_trend_archive_20260420` 跑通 `reset_archive + historical_artifacts_only + trend 单 trader lane`。
+                - 这轮 `paper_trading` 读板：`成交 11 笔 / 持仓非空日 7 天 / root_cause_tags=[]`，说明第一轮历史计划确实形成了可用持仓上下文。
+                - 这轮 `round2 formal_candidate evidence`：`dates_with_held_actions=7 / held_action_count=7 / same_direction_count=5 / formal_candidate_allowed_count=5 / by_trader.trend=7`。
+                - 同日第二条复核：`trace_id=smoke_held_explorer_archive_20260420` 也已跑通 `reset_archive + historical_artifacts_only + explorer 单 trader lane`。
+                - 这轮 `paper_trading` 读板：`成交 18 笔 / 持仓非空日 8 天 / root_cause_tags=[]`，说明 explorer 的 archive 历史计划同样能形成可用持仓上下文。
+                - 这轮 `round2 formal_candidate evidence`：`dates_with_held_actions=7 / held_action_count=9 / same_direction_count=5 / formal_candidate_allowed_count=5 / by_trader.explorer=9`。
+                - 同日晚间第三条复核：`trace_id=smoke_held_stable_archive_20260420` 已跑通 `reset_archive + historical_artifacts_only + stable 单 trader lane`。
+                - 这轮 `paper_trading` 读板：`成交 146 笔 / 持仓非空日 29 天 / root_cause_tags=[]`，第一轮 evidence 先拿到 `held_action_count=57 / rule_fallback_count=57 / formal_candidate_allowed_count=0`，明确告诉我们“stable 的短板已经不是没有样本，而是还没把监督式模型训出来”。
+                - 基于 `trend / explorer / stable / opportunistic` 四条 replay lane，把 replay 根和 `official + reset_archive` 一并喂给统一训练入口 `train_held_action_shadow_supervised` 后，最新训练读板 `runtime_data/tmp/held_action_shadow_training_last.json` 已更新为：`stable / trend / opportunistic / explorer=trained`；最新 patch4 样本数为 `stable=66 / trend=139 / opportunistic=25 / explorer=77`，均越过 `min_train_rows_per_trader=24`。
+                - 在 `stable` 新模型训出后，对同一条 `stable` replay root 重算 formal_candidate evidence（输出到 `runtime_data/test/held_fc_recheck_stable_20260420/`）得到：`held_action_count=57 / formal_candidate_allowed_count=25`。人话：`stable` 已经从“样本不够，只能规则兜底”推进到“监督式 held 已能在研究线给出一批同向候选”。
+                - 同日晚间第四条复核：`trace_id=smoke_held_opportunistic_archive_20260420` 也已跑通 `reset_archive + historical_artifacts_only + opportunistic 单 trader lane`。
+                - 这轮 `paper_trading` 读板：`成交 4 笔 / 持仓非空日 1 天 / root_cause_tags=[]`，evidence 只有 `held_action_count=1 / formal_candidate_allowed_count=0`；第一次并入统一训练后，`opportunistic.row_count=15`，仍低于最小训练门槛 `24`。人话：这一步说明 `opportunistic` 的问题不是主链断了，而是历史里可学持仓还太少。
+                - 随后按归档扫描结果，把 `2025-03-12~03-20` 与 `2025-05-07~05-15` 两段高密度 held 日期合并成第二个 `opportunistic` replay 窗口，`trace_id=smoke_held_opportunistic_archive_20260420_b`。
+                - 这轮 `paper_trading` 读板：`信号日 11/55 / 持仓非空日 11 天 / root_cause_tags=[]`，第一轮 evidence 拿到 `held_action_count=10 / formal_candidate_allowed_count=0`。
+                - 把这条新 replay 根正确并入统一训练后，最新 `runtime_data/tmp/held_action_shadow_training_last.json` 已更新为：`stable / trend / opportunistic / explorer=trained`；其中 `opportunistic.row_count=25`，已越过 `min_train_rows_per_trader=24`。
+                - 再对同一条 `opportunistic` replay root 重算 formal_candidate evidence（输出到 `runtime_data/test/held_fc_recheck_opportunistic_b_20260420/`）得到：`held_action_count=10 / formal_candidate_allowed_count=4`。人话：机会型现在也已经不再是“只有样本、没有同向候选”，而是进入了“训练后开始出现监督式同向 held 候选”的阶段。
+                - 本轮补充复核：`trace_id=held_trend_h2_recheck_20260420` 虽然长跑 shell 超时，但已留下可用 round2 计划；对 `runtime_data/held_action_replay_sandboxes/held_trend_h2_recheck_20260420/round2/generated_plans/1a5214ed1e6c2616` 重算研究 evidence（输出到 `runtime_data/test/held_trend_h2_recheck_20260420_evidence/`）得到：`held_action_count=23 / formal_candidate_allowed_count=7 / same_direction_rate=0.304348`。随后把这条新 trend 根并入 patch4 统一训练，`trend` 样本数提升到 `139`。
+                - 业务结论：单 `trader replay lane` 只有在“第一轮显式吃历史官方计划 + 第二轮 current-incumbent replay 读取隔离 seat ledger/account snapshot”时，才真正具备补 held 样本的能力；这条链已经从“可运行”升级为“可补样本”。
+                - 进一步结论：当前已在 `trend + explorer + stable + opportunistic` 四条线上都证明“补样本 -> 统一训练 -> evidence 重算”这条链是成立的；4 个 trader 已全部纳入同一套监督式 held 训练外壳，不再存在“只有两个人成熟”的结构性短板。
+                - 当前最省心的后续使用原则：
+                  - latest official 太空时，不要再盲目扩 official 窗口；
+                  - 优先选 `reset_archive` 中 held 较厚的 trader / 窗口，走 `historical_artifacts_only`；
+                  - 若目标是把“样本不够”推进到“已训练”，优先策略就是先扫归档 held 日期、再合并成高密度 replay 窗口，而不是盲目把一个长空窗越拉越长；
+                  - 仍然只把结果当 `formal_candidate` 研究证据，不直接接正式持仓裁决。
+            - 保留 / 待退役清单（2026-04-20，北京时间）
+              - 继续保留（属于正式治理或当前唯一统一入口）：
+                - `runtime_data/tmp/held_action_score_report_last.json`
+                - `runtime_data/tmp/held_action_formal_candidate_evidence_last.json`
+                - `scheduler_trader_plan_export` 里的 best-effort 自动刷新
+                - `tools/diagnostics/train_held_action_shadow_supervised.py`
+                - `zservices/trading/held_action_replay_sandbox_service.py`
+                - `tools/diagnostics/build_held_action_replay_sandbox.py`
+              - 原因：
+                - 前 4 项分别承担“正式 latest 读板 / formal_candidate latest 读板 / 自动积累 / 统一训练入口”，即使后续进入 `H2 same_direction_assist` 也仍然需要。
+                - 后 2 项当前仍是“补 held 样本”的唯一统一研究入口；在 `stable / opportunistic` 样本仍薄、且 replay 补样本还会继续用的阶段，不能删。
+              - 可以在后续考虑退役（不是现在）：
+                - `runtime_data/held_action_replay_sandboxes/smoke_*`
+                - `runtime_data/test/held_fc_probe_*`
+                - 其他只服务单次验证、且不再被 README / fix 文档 / 测试引用的临时 trace 目录
+              - 退役前提：
+                - `held_action_score` 至少已进入稳定 `H2 same_direction_assist` 或被明确冻结在 `H1`；
+                - 4 个 trader 的补样本路径已明确，不再依赖手工 smoke；
+                - README、`fix-jiaqiang-1`、测试文件都已不再把这些一次性 trace 当作入口或样例。
+              - 人话：
+                - 研究脚本不是“进生产后马上全删”；真正该删的是“一次性 smoke 结果目录”和“没人再用的临时 probe”。
+                - 统一训练入口、统一补样本入口、latest 读板入口，哪怕正式接入了，也通常还要保留做治理和排障。
           - 代价：两轮回放会比单轮慢，但复用现有计划生成、纸面成交、offline_eval 口径，脑裂风险最低。
         - 备选方案（更强但更复杂）
           - 做“逐日顺序 replay 引擎”：每天先读前一日隔离账户快照，生成当天计划，再按 T+1 执行更新隔离账户，进入下一天。
@@ -2211,8 +2487,29 @@
     - 要按这 5 层一起看，避免把本来已迁出的职责又写回 RL。
   - 实施纪律：
     - 后续凡是涉及这 5 层职责迁移、解释字段落地、RL 输入调整、Team Gate / posterior / held 语义变更的任务，立项前必须先对照本矩阵对应层的“工作状态 / 实施前核对 / 验收锚点”；
-  - 若实施方案与本矩阵不一致，必须先回写本节或上层契约文档，再进入代码改动；
-  - 未引用本矩阵就直接改代码，视为高风险乱作，不应进入正式实现。
+    - 每次实施必须先声明属于五层职责矩阵哪一层，再声明本次 `apply_path` 是 `readonly_or_zero_behavior`、`bounded_responsibility_transfer`，还是 `capital_behavior_change`；
+    - 若实施方案与本矩阵不一致，必须先回写本节或上层契约文档，再进入代码改动；
+    - 未引用本矩阵就直接改代码，视为高风险乱作，不应进入正式实现。
+  - 实施状态口径（每层迁移卡必须写全）
+    - `owner_module`：谁正式接手这段职责。
+    - `source_of_truth`：latest / history / manifest / 版本 / 读板入口在哪里。
+    - `behavior_delta_scope`：允许哪些输出变化，禁止哪些输出变化。
+    - `risk_bounds`：不得扩大未授权资金暴露，不得绕过 seat / reentry / execution gate。
+    - `rollback_plan`：失败后读回哪一版、关闭哪个开关、恢复哪些输入。
+    - `system_evidence_status`：系统级证据是否强烈反对；不要求每次单独更赚钱，但不得出现明确收益质量、回撤、换手、费用、执行损耗强阻断。
+    - 人话：以后不能只写“某模块已接手”，必须写清“谁接、读哪里、允许变什么、坏了怎么退”。
+  - 防走偏规则
+    - `apply_path` 是第一判断字段；旧的 `capability_migration_ready / zero_behavior_apply_allowed / formal_behavior_apply_allowed / money_gate_status` 不再进入正式摘要。
+    - `apply_path=readonly_or_zero_behavior` 只代表输入瘦身或旧解释字段退场，不代表 RL 职责已迁移。
+    - `apply_path=bounded_responsibility_transfer` 才代表某层职责可以在边界内交给新模块，并允许可解释的小范围输出变化。
+    - 不能把 `request_status=zero_behavior_ready_for_apply` 误报为 RL 减负完成。
+    - 不能把“Money Gate 当前 blocked”理解为所有职责迁移都禁止；它只强挡会改变真钱行为的发布级变更。
+  - 无效劳动判定（发现后必须修订）
+    - 仅刷读板不算有效 RL 减负。
+    - 仅新增不被正式消费者使用的报告不算有效 RL 减负。
+    - 仅把最终裁决字段回灌给 RL 不算有效 RL 减负，而且会制造假减负。
+    - 仅追求单次 Money Gate 更赚钱，不写清职责归属、边界、回滚，也不算有效 RL 减负。
+    - 人话：有效工作必须让某一层职责更清楚、更可验收、更可回滚；否则就是把时间花在看起来忙的地方。
 
 ### 8.7.2 RL 减负执行版分步方案（当前推荐顺序）
 
@@ -2231,6 +2528,7 @@
   - 先让替代模块稳定直用，再减少 RL 对应职责；不允许“接手者还没站稳，就先砍 RL”。
   - 先改项目直用链，再决定 RL 是否只读参考；最后才讨论 reward / observation / serving 适配。
   - 减负的目标不是“让 RL 变弱”，而是“让 RL 只做它最擅长、最难被规则稳定接管的局部动作”。
+  - 执行入口统一先看 `apply_path`：`readonly_or_zero_behavior`、`bounded_responsibility_transfer`、`capital_behavior_change`。
 
 - 与五层职责迁移矩阵的对应关系（防遗漏）
   - 第 1 层：上游候选池 / 角色题库
@@ -2246,6 +2544,43 @@
   - 结论：
     - 当前 `A-D` 已覆盖五层矩阵，没有漏掉“RL 仍需保留的第 5 层”；
     - 但执行时必须继续坚持“先 1–4 层稳定，再动第 5 层”，否则会伤到正式交易能力。
+
+- Step A-D 与 H0-H3 的关系（2026-04-21，北京时间）
+  - `Step A-D` 是横向施工顺序：
+    - `A` 先固定边界；
+    - `B` 让非 RL 层接手解释、排序、posterior、Team Gate；
+    - `C` 只做 RL 输入可见性、回灌边界与字段瘦身审计；
+    - `D` 最后才评估 RL reward / observation / serving 专项收口。
+  - `H0-H3` 是 `held_action_score` 这条 held 能力的纵向权限阶梯：
+    - `H0/H1` 只读；
+    - `H2` 只允许同方向辅助；
+    - `H3` 独立覆盖正式 held 动作，当前禁止；
+    - 当前没有正式 `H4`，不得按口头 H4 推进实现。
+  - 为完成五层职责迁移，第一判断口径必须是“五层职责矩阵 + apply_path”，不是单独看 Step C，也不是单独看 H2。
+  - 人话：A-D 告诉你施工顺序，五层矩阵告诉你谁接职责，H0-H3 只告诉你 held 这条能力目前最多能走到哪一档。
+
+- 第 2 层当前阶段完成定义（2026-04-21，北京时间）
+  - 完成范围：
+    - `style_fit` 已能作为正式辅助排序职责存在；
+    - `held_action_score` 已形成 `H0 shadow / H1 formal_candidate / H2 same_direction_assist` 的只读与同方向辅助闭环；
+    - 正式摘要固定输出 `formal_evidence_summary.responsibility_layer_2_completion`。
+  - 当前完成状态：
+    - 允许写 `status=complete_h0_to_h2_readonly_assist_h3_frozen`。
+    - `apply_path=bounded_responsibility_transfer`，但行为范围固定为不改订单、不改目标仓位、不覆盖 held 主裁决。
+    - 若最新正式交易日没有 held 动作，`held_action_score_report_last` 可以显示无 held 结构化证据；这不否定第 2 层当前阶段完成，因为完成卡看的是 held shadow 资产、formal_candidate 历史证据和 H2 读板是否齐备。
+  - 当前不包括：
+    - 不包括 `H3 independent_override`；
+    - 不包括把 `held_action_score` 作为 RL 训练 label；
+    - 不包括把 held 辅助接成 Team Gate 正式权重。
+  - 人话：先干完一层，指的是先把第 2 层“能看、能解释、能同方向辅助”做完；不是现在就让它替 RL 决定卖不卖。
+
+- posterior enforce 分层修订（2026-04-21，北京时间）
+  - `position_sizing_posterior.ready_for_governed_enforce` 继续服务正式仓位主链，允许保持严格，因为它会影响真钱仓位放缩。
+  - `Step C / RL 减负评审` 不再直接复用这道严门；它只看 `posterior_step_c_review_ready` 或同等轻量评审字段。
+  - 若本轮是 `apply_path=readonly_or_zero_behavior`，posterior 正式 enforce 未通过不得阻止字段瘦身。
+  - 若本轮是 `apply_path=bounded_responsibility_transfer`，posterior 只作为系统级反对证据之一，不能单独否认替代职责能力。
+  - 若本轮是 `apply_path=capital_behavior_change`，才回到正式 enforce、Money Gate 与发布级正式证据。
+  - 人话：真钱仓位要严；但只做读板、字段瘦身或职责迁移评审时，不能被仓位主链的最严口径长期卡死。
 
 - Step A：固定边界，不做 RL 行为改动
   - 目标：
@@ -2712,7 +3047,7 @@
       - 为什么要做（贴近炒股赚钱）
         - 如果把“局部 shadow 通过”误当成“已经能正式删字段”，最直接的后果不是文档难看，而是可能把 RL 还在用的局部动作骨架提前删掉，导致正式交易计划失真、真钱证据变差，后面连亏在哪里都说不清。
       - 做完如何判断有没有用（验收）
-        - 后续任何人只要看这一节，就能立刻回答 4 个问题：现在是否允许讨论删除候选、是否允许正式删除、下一步能做什么、下一步不能做什么；并且这些答案要和 `TradingPlanPage` 读板、隔离 smoke 结果、以及 `tests/unit/test_fix_jiaqiang_1_execution_cards.py` 一致。
+        - 后续任何人只要先看 `apply_path`，就能立刻回答 6 个问题：这属于只读/零行为清理、有界职责迁移还是真钱行为变化，输入能力是否已迁移，Money Gate 是否只卡正式行为，是否允许正式删除，下一步能做什么，下一步不能做什么；并且这些答案要和 `TradingPlanPage` 读板、隔离 smoke 结果、以及 `tests/unit/test_fix_jiaqiang_1_execution_cards.py` 一致。
       - 当前已满足的条件
         - 已有固定版 `RL 输入可见性审计表`，并明确 `keep_in_rl / readonly_candidate_for_rl / forbidden_feedback_to_rl / need_manual_decision` 四类边界。
         - 已补“禁止回灌 RL 终局裁决字段”的正式边界与测试地基，且 `portfolio_context` 已被正式白名单护栏收口为只允许 `seat_state_snapshot`。
@@ -2721,16 +3056,22 @@
       - 当前仍未满足的条件
         - 还没有补齐同窗口 `offline_eval / promotion_evidence / profit_path_diagnostics` 的系统级证据复核，所以现在还不能宣称“正式删掉该字段后，整套赚钱链仍成立”。
         - 旧的正式 `reports/trader_plans/2026-04-17/*` 仍是补代码前生成的历史产物，没有自然带上新字段；这不影响当前隔离 smoke 结论，但也不能拿旧正式文件缺字段当成“正式删除已完成”的证据。
-        - 还没有任何一个 `readonly_candidate_for_rl` 字段完成“删后正式链系统级不恶化”的审批闭环，因此 Step C 目前只到“可讨论删除候选”，还没有到“批准正式删除”。
+        - 还没有任何一个 `readonly_candidate_for_rl` 字段完成“删后正式链系统级不恶化”的审批闭环，因此 Step C 目前只到“能力迁移 / 删除候选讨论”，还没有到“批准正式删除”。
       - 当前正式结论
+        - `apply_path = readonly_or_zero_behavior`
+        - `apply_path_status = ready_for_zero_behavior_cleanup`
         - `ready_for_deletion_discussion = yes`
         - `ready_for_formal_deletion = no`
-        - 人话：现在可以认真讨论“下一项先试着减谁、怎么减更稳”，但还不能直接改正式 RL serving 输入，把字段真删掉。
+        - 旧四门字段不再进入 `rl_step_c_next_apply_candidate` 正式摘要。
+        - 人话：现在可以认真讨论“下一项先试着减谁、怎么减更稳”，也可以把 `selection_scores_raw` 记为输入能力已迁移，并推进不改变正式交易结果的 serving 瘦身；但不能借这条路径改变订单、仓位、动作或资金行为。
       - 当前允许做的下一步
         - 继续基于这套固定读板与隔离 smoke 口径，准备某个 `readonly_candidate_for_rl` 字段的同窗口系统级复核方案。
+        - 对 `selection_scores_raw` 优先走 `apply_path=readonly_or_zero_behavior` 路径：只允许做零行为字段清理，验收看正式信号、订单、目标仓位、动作提示和候选投影不变。
+        - 若目标是让新模块真正接走 RL 的某段职责，必须另建五层职责矩阵对应小卡，并补齐 `owner_module / source_of_truth / behavior_delta_scope / risk_bounds / rollback_plan / system_evidence_status`。
         - 继续保留并复用 `portfolio_context_guard`、`step_c_shadow_summary`、隔离 `runtime_data/test/step_c_readout_smoke/` 这条证据链，不新开第二套 compare / 第二套评分 / 第二套读板。
       - 当前不允许做的下一步
         - 不允许仅凭 `local_shadow_passed=true`，就把 `selection_scores_raw / effective_scores / ranked_symbols` 从正式 RL serving 输入中删除。
+        - 不允许把输入字段清理包装成“RL 职责已经被新模块接走”。
         - 不允许覆盖正式 `reports/trader_plans/*` 历史产物来“补做”证据；若要正式带上新字段，只能等下次正式重导自然生成。
         - 不允许把 Step C 的局部 shadow 结论包装成系统级赚钱证明；正式删字段前，仍必须回到 `offline_eval / promotion_evidence / profit_path_diagnostics`。
     - Step C 系统级复核执行卡（正式删除前固定口径，2026-04-20，北京时间）
@@ -2740,6 +3081,21 @@
         - RL 减负的目的不是为了少传几个字段，而是让系统职责更清楚、交易更稳；如果删除字段后收益质量、回撤、换手或执行归因变差，就说明替代承担方还没接稳，不能为了“看起来减负”牺牲真实赚钱能力。
       - 做完如何判断有没有用（验收）
         - 后续任何删除申请都必须按这张卡逐项填证据；若证据缺失或冲突，只能继续保留 shadow / 讨论状态，不得正式删字段。
+      - 通用职责替换说明（本节为通用原则，不限单字段）
+        - 执行者优先看 `apply_path`，不要再把旧四门字段当成并列必跑流程。
+        - `readonly_or_zero_behavior`：只读或零行为清理，验收正式行为骨架不变，不要求 Money Gate。
+        - `bounded_responsibility_transfer`：有界职责迁移，验收职责归属、SSOT、允许变化范围、风险边界、回滚和系统证据不强烈反对。
+        - `capital_behavior_change`：真钱行为变化，必须看 Money Gate 与发布级正式证据。
+        - 第一层先看“职责替换稳不稳”，不是先看“它自己能不能更赚钱”。
+        - 人话：职责替换先回答“替代承担方有没有把这段业务语义稳定接住、主链有没有被带坏、差异能不能解释清楚”；这一步通过，才说明“能力具备”。
+        - 第二层再看“系统级赚钱证据有没有反对”。人话：这是正式推进前的业务复核，不是拿来证明“这个能力本身是否存在”。
+        - 若本节从“输入字段删除”升级为“新模块接手原 RL 职责”，必须改走 `apply_path=bounded_responsibility_transfer`，不能继续只拿 `readonly_or_zero_behavior` 说事。
+        - 禁止把这两层混成一句话：
+          - 不能因为系统级赚钱证据还不够，就说“替代模块没有能力”；
+          - 也不能因为局部 shadow 很稳，就说“正式赚钱一定更好”。
+        - 固定理解：
+          - `能力具备` = 职责边界清楚、输入输出契约稳定、主链语义不被破坏、局部差异可归因、回滚明确。
+          - `允许正式推进` = 在“能力具备”基础上，再补系统级 `offline_eval / promotion_evidence / profit_path_diagnostics` 不反对。
       - 适用字段
         - `selection_scores_raw`
         - `effective_scores`
@@ -3053,6 +3409,11 @@
     - 部分落地；
     - 已有正式模块、角色契约文档、Docker 验收口径；
     - 后续仍需继续强化 per-trader 倾向与 `feature_scope_by_trader` 正式实验。
+  - 本轮当前阶段完成卡（2026-04-21，北京时间）：
+    - 当前落地：`formal_evidence_summary.responsibility_layer_1_completion`、`trading_plan_brief_last.json.responsibility_layer_1_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_1_completion`。
+    - 完成口径：`status=complete_readonly_selector_responsibility_strict_money_split / apply_path=bounded_responsibility_transfer / selector_responsibility_review_ready=true` 只代表 selector 已接住 `stock_selection_quality`、监督式 `style_fit` 和上游修题优先级读板职责。
+    - 严格边界：`formal_selector_model_change_allowed=false / formal_selector_registry_change_allowed=false / formal_selector_money_improvement_confirmed=false`；正式训练修法、registry 切换和赚钱改善仍需 pair 对照、`selector_money_first_v2`、promotion / profit_path 证据放行。
+    - 人话：第 1 层可以给“找票与分票责任已由 selector 承担”打勾，但不会把 explorer/opportunistic 尚需验证的训练修法包装成赚钱完成。
   - 工作状态：
     - 当前归类：`部分落地，可继续增强`
     - 实施前核对：
@@ -3157,6 +3518,11 @@
     - 部分落地偏成熟；
     - 正式地基、任务入口、契约边界都已存在；
     - 后续主要补 trader 权重来源解释、影子证据和认知链同步。
+  - 本轮当前阶段完成卡（2026-04-21，北京时间）：
+    - 当前落地：`formal_evidence_summary.responsibility_layer_4_completion`、`trading_plan_brief_last.json.responsibility_layer_4_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_4_completion`。
+    - 完成口径：`status=complete_readonly_team_coordination_strict_apply_split / apply_path=bounded_responsibility_transfer / team_gate_coordination_review_ready=true` 只代表 Team Gate 已接住市场环境权重策略、席位预算、风险边界的只读协调职责。
+    - 严格边界：`formal_team_weight_change_allowed=false / formal_seat_budget_behavior_change_allowed=false`；正式团队权重 apply 仍需 Team Gate 长窗 compare、promotion / profit_path / Money Gate 证据放行。
+    - 人话：第 4 层可以给“团队协同解释职责已由 Team Gate 承担”打勾，但不会偷偷改变真钱团队权重、席位预算或订单。
   - 工作状态：
     - 当前归类：`可继续证据化，但不得越权下单`
     - 实施前核对：
@@ -3188,6 +3554,8 @@
     - 未来阶段 7 再评估是否继续维持、进一步局部收口，还是明确不再扩职责。
   - 工作状态：
     - 当前归类：`正式保留层，短中期不外迁`
+    - 当前落地：`formal_evidence_summary.responsibility_layer_5_completion`、`trading_plan_brief_last.json.responsibility_layer_5_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_5_completion`。
+    - 当前完成口径：`status=complete_rl_retention_boundary_readonly / apply_path=bounded_responsibility_transfer` 只代表 RL 保留层边界已写清；`formal_rl_mainline_change_allowed` 仍只跟随 `rl_closure_readiness`，不得因此改 reward / observation / serving。
     - 实施前核对：
       - 先核对改动是否仍属于 `trader_intended_target_position / urgency / held_keep/reduce/exit/add` 这类局部动作；
       - 先核对是否把上游最终候选、最终 Team Gate、最终门禁结果伪装成这层输入；
@@ -3204,6 +3572,12 @@
   - 真正要防的是：迁移后把 4 个 trader 做成同一套候选、同一套持仓阈值、同一套 Team Gate 解释；
   - 阶段 6 当前完成的是“迁移动线、边界和禁止回灌规则”；不能把它误读成“RL observation / serving 已整体完成减负”；
   - 当前更准确的现状是：部分职责已由上游/中游模块承担或增强，但 RL 仍保留局部动作与 held 相关核心职责。
+  - 当前新增总览（2026-04-21，北京时间）：`formal_evidence_summary.responsibility_layers_completion_overview`、`trading_plan_brief_last.json.responsibility_layers_completion_overview`、`review_case_pack_last.json.governance_summary.responsibility_layers_completion_overview` 只复用既有第 1-5 层完成卡与 H3 当前阶段完成卡，不新增脚本、不新增 latest/history。
+  - 人话：以后先看这张总表判断属于哪一层、哪条 `apply_path`；但它只是目录总表，不等于 RL 已整体减负完成，也不等于正式交易行为已经放行。
+  - 当前第 1 层能力交接推进（2026-04-22，北京时间）：`formal_evidence_summary.responsibility_layer_1_capability_handoff`、`trading_plan_brief_last.json.responsibility_layer_1_capability_handoff`、`review_case_pack_last.json.governance_summary.responsibility_layer_1_capability_handoff` 只复用现有 `stock_selection_quality_last`、`style_fit_shadow_report_last`、`upstream_selection_repair_priority`、`stock_selector_factor_matrix` 和第 1 层完成卡，不新增脚本、不新增 latest/history。
+  - 最新 selector 修题复核（2026-04-22，北京时间）：`label_o_tail_guard_007` 对 `opportunistic` 的 paired control 已完成，目标 trader 加权 top10 从 `-0.0241` 变为 `-0.0383`，delta=`-0.0142`，不得 adopt；`label_e_repair_tail_guard_008` 对 `explorer` 的最新复核也未形成改善，不得直接 adopt。
+  - 下一 selector 修题假设（2026-04-22，北京时间）：`selector_explorer_repair_confirmation_v1`、`selector_opportunistic_executable_quality_breakout_v1` 已落成 `tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment` 的可执行 preset；正式读板只能写成 `implemented_preset_pending_paired_control`，不得写成已通过训练、不得静默训练、不得接入正式 registry。
+  - 人话：第 1 层现在不只说“selector 负责找票”，还会把当前最该修的 1-2 条 trader 线、风格错配、下一步 selector 修题动作、以及已经失败的修法写进正式读板；但它仍不训练新模型、不改 registry、不宣称赚钱改善。
   - 当前最省心的推进顺序仍是：
     - 先把上游候选与角色身份做实；
     - 再继续增强 `held_action_score` 影子证据，并按正式口径继续验证 `style_fit` 小权重混分是否持续有益；
@@ -3236,6 +3610,8 @@
 
 - 验收方式
   - 验收分级：影子读板按 C/G 类；reward / 超参专项按 G 类；若要宣称更赚钱，必须补 D/E 类正式证据。
+  - 通用口径：RL 减负 / 职责替换的第一验收目标，是“替换后主链稳不稳、职责有没有被正确接住”；不是要求每个被拆出去的能力单独证明“更赚钱”。
+  - 人话：能力替换是否成立，先看它有没有把这部分业务安全接住；是否值得正式推进，才再看系统级赚钱证据。
   - 形成“继续维持 / 局部收口 / 明确不收口”的证据结论；
   - 若进入 reward / 超参专项，必须能单独归因；
   - 不误切正式主链。

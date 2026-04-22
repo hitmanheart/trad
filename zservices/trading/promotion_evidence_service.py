@@ -23,6 +23,10 @@ from zservices.preflight.paper_trading_feedback_service import (
     load_paper_feedback_gate_config,
 )
 from zservices.preflight.raw_snapshot_coverage_audit_service import OUT_LAST_DEFAULT as RAW_SNAPSHOT_COVERAGE_LAST
+from zservices.trading.offline_eval_history_source_policy import (
+    filter_official_like_offline_eval_reports,
+    summarize_offline_eval_history_sources,
+)
 
 RUNTIME_DIR = Path("runtime_data")
 OFFLINE_EVAL_LAST = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
@@ -1623,6 +1627,10 @@ def _compute_profitability_gate(
             window_end = str(rep.get("window_end") or "").strip() or None
             diffs: list[float] = []
             missing_traders: list[str] = []
+            by_trader_diffs: dict[str, float] = {}
+            candidate_trade_count_total = 0
+            candidate_avg_invested_values: list[float] = []
+            candidate_exposure_fields_seen = False
             for tt in trader_types:
                 key = f"{tt}__{int(h)}"
                 item = results.get(key)
@@ -1642,7 +1650,17 @@ def _compute_profitability_gate(
                 if cand_ret is None or eq_ret is None:
                     missing_traders.append(tt)
                     continue
-                diffs.append(float(cand_ret - eq_ret))
+                diff = float(cand_ret - eq_ret)
+                diffs.append(diff)
+                by_trader_diffs[str(tt)] = diff
+                trade_count = _safe_int(cand_m.get("trade_count"))
+                avg_invested_ratio = _safe_float(cand_m.get("avg_invested_ratio"))
+                if trade_count is not None:
+                    candidate_exposure_fields_seen = True
+                    candidate_trade_count_total += max(0, int(trade_count))
+                if avg_invested_ratio is not None:
+                    candidate_exposure_fields_seen = True
+                    candidate_avg_invested_values.append(max(0.0, float(avg_invested_ratio)))
 
             mean_diff = (sum(diffs) / float(len(diffs))) if diffs else None
             weeks.append(
@@ -1651,22 +1669,110 @@ def _compute_profitability_gate(
                     mean_key: mean_diff,
                     "traders_used": int(len(diffs)),
                     "traders_missing": missing_traders,
+                    "by_trader_cand_minus_eq_ret": dict(by_trader_diffs),
+                    "candidate_exposure_fields_seen": bool(candidate_exposure_fields_seen),
+                    "candidate_trade_count_total": int(candidate_trade_count_total),
+                    "candidate_avg_invested_ratio_mean": (
+                        sum(candidate_avg_invested_values) / float(len(candidate_avg_invested_values))
+                        if candidate_avg_invested_values
+                        else None
+                    ),
                 }
             )
         by_horizon[int(h)] = {"weeks": weeks}
 
     missing_horizons: list[int] = []
     failed_horizons: list[int] = []
+    tail_exposure_by_horizon: dict[int, dict[str, Any]] = {}
     for h, payload in by_horizon.items():
         weeks = payload.get("weeks")
         if not isinstance(weeks, list) or not weeks:
             missing_horizons.append(int(h))
             continue
         valid = [w for w in weeks if isinstance(w, dict) and w.get(mean_key) is not None]
+        tail_for_diagnostics = valid[-int(min_weeks) :] if len(valid) >= int(min_weeks) else list(valid)
+        trader_tail_values: dict[str, list[float]] = {}
+        trader_negative_weeks: dict[str, int] = {}
+        for row in tail_for_diagnostics:
+            trader_map = (
+                row.get("by_trader_cand_minus_eq_ret")
+                if isinstance(row.get("by_trader_cand_minus_eq_ret"), dict)
+                else {}
+            )
+            for trader_type, raw_value in trader_map.items():
+                value = _safe_float(raw_value)
+                if value is None:
+                    continue
+                trader_tail_values.setdefault(str(trader_type), []).append(float(value))
+                if float(value) < -float(epsilon_ret):
+                    trader_negative_weeks[str(trader_type)] = int(trader_negative_weeks.get(str(trader_type), 0)) + 1
+        weakest_traders: list[dict[str, Any]] = []
+        for trader_type, values in trader_tail_values.items():
+            if not values:
+                continue
+            weakest_traders.append(
+                {
+                    "trader_type": str(trader_type),
+                    "weeks_used": int(len(values)),
+                    "negative_weeks": int(trader_negative_weeks.get(str(trader_type), 0)),
+                    "mean_cand_minus_eq_ret": float(sum(values) / float(len(values))),
+                }
+            )
+        weakest_traders.sort(
+            key=lambda item: (
+                float(item.get("mean_cand_minus_eq_ret") or 0.0),
+                -int(item.get("negative_weeks") or 0),
+                str(item.get("trader_type") or ""),
+            )
+        )
+        payload["tail_diagnostics"] = {
+            "min_weeks_required": int(min_weeks),
+            "tail_window_ends": [
+                str(row.get("window_end") or "")
+                for row in tail_for_diagnostics
+                if isinstance(row, dict) and str(row.get("window_end") or "").strip()
+            ],
+            "tail_mean_cand_minus_eq_ret": (
+                float(
+                    sum(float(row.get(mean_key) or 0.0) for row in tail_for_diagnostics)
+                    / float(len(tail_for_diagnostics))
+                )
+                if tail_for_diagnostics
+                else None
+            ),
+            "weakest_traders": weakest_traders,
+        }
         if len(valid) < int(min_weeks):
             missing_horizons.append(int(h))
             continue
         tail = valid[-int(min_weeks) :]
+        exposure_fields_seen = any(bool(w.get("candidate_exposure_fields_seen")) for w in tail if isinstance(w, dict))
+        trade_count_total = 0
+        avg_invested_values: list[float] = []
+        for w in tail:
+            if not isinstance(w, dict):
+                continue
+            try:
+                trade_count_total += max(0, int(w.get("candidate_trade_count_total") or 0))
+            except Exception:
+                pass
+            avg_invested_ratio = _safe_float(w.get("candidate_avg_invested_ratio_mean"))
+            if avg_invested_ratio is not None:
+                avg_invested_values.append(max(0.0, float(avg_invested_ratio)))
+        max_avg_invested_ratio = max(avg_invested_values) if avg_invested_values else None
+        exposure_sufficient_for_attribution = bool(
+            (not exposure_fields_seen)
+            or trade_count_total > 0
+            or (max_avg_invested_ratio is not None and float(max_avg_invested_ratio) > 0.0)
+        )
+        tail_exposure_by_horizon[int(h)] = {
+            "weeks_used": int(len(tail)),
+            "exposure_fields_seen": bool(exposure_fields_seen),
+            "candidate_trade_count_total": int(trade_count_total),
+            "candidate_max_avg_invested_ratio": max_avg_invested_ratio,
+            "exposure_sufficient_for_attribution": bool(exposure_sufficient_for_attribution),
+        }
+        payload["tail_exposure_summary"] = dict(tail_exposure_by_horizon[int(h)])
         if any(float(w[mean_key]) < -float(epsilon_ret) for w in tail):  # type: ignore[arg-type]
             failed_horizons.append(int(h))
 
@@ -1680,10 +1786,41 @@ def _compute_profitability_gate(
         status = "pass"
         reason = "ok"
 
+    insufficient_exposure_horizons = [
+        int(h)
+        for h in failed_horizons
+        if isinstance(tail_exposure_by_horizon.get(int(h)), dict)
+        and bool(tail_exposure_by_horizon[int(h)].get("exposure_fields_seen"))
+        and not bool(tail_exposure_by_horizon[int(h)].get("exposure_sufficient_for_attribution"))
+    ]
+    if status == "fail":
+        if failed_horizons and set(failed_horizons).issubset(set(insufficient_exposure_horizons)):
+            decision_level = "capital_block"
+            attribution_status = "insufficient_exposure"
+            decision_reason = "profitability_underperformance_without_deployed_exposure"
+        else:
+            decision_level = "hard_block"
+            attribution_status = "attributable_to_candidate_vs_baseline"
+            decision_reason = "profitability_underperformance_with_attributable_evidence"
+    elif status == "pass":
+        decision_level = "pass"
+        attribution_status = "not_applicable"
+        decision_reason = "ok"
+    else:
+        decision_level = "no_block"
+        attribution_status = "insufficient_data"
+        decision_reason = str(reason)
+
     return {
         "facts_only": True,
         "status": status,
         "reason": reason,
+        "decision_level": decision_level,
+        "attribution_status": attribution_status,
+        "decision_reason": decision_reason,
+        "blocks_formal_capital_action": bool(status == "fail"),
+        "blocks_readonly_diagnostics": False,
+        "insufficient_exposure_horizons": insufficient_exposure_horizons,
         "config": {
             "block_key": str(block_key),
             "mean_key": str(mean_key),
@@ -1906,14 +2043,17 @@ def generate_promotion_evidence_report(
     last_rep["_path"] = str(src_path).replace("\\", "/")
     if not any(str(r.get("_path") or "") == str(last_rep.get("_path") or "") for r in history_reports):
         history_reports.append(last_rep)
+    history_source_summary_all = summarize_offline_eval_history_sources(history_reports)
+    formal_history_reports = filter_official_like_offline_eval_reports(history_reports)
+    history_source_summary_formal = summarize_offline_eval_history_sources(formal_history_reports)
     gate_horizons = profit_gate_horizons if profit_gate_horizons is not None else [20, 60]
-    evidence_sources = _summarize_weekly_evidence_sources(history_reports)
+    evidence_sources = _summarize_weekly_evidence_sources(formal_history_reports)
     publish_min_weeks = int(profit_gate_min_weeks)
     publish_ready_real_weekly = bool(
         int(evidence_sources.get("real_weekly_unique_window_ends") or 0) >= publish_min_weeks
     )
     profitability_gate = _compute_profitability_gate(
-        reports=history_reports,
+        reports=formal_history_reports,
         trader_types=list(trader_types),
         horizons=list(gate_horizons),
         min_weeks=int(profit_gate_min_weeks),
@@ -1922,6 +2062,14 @@ def generate_promotion_evidence_report(
         mean_key="mean_cand_minus_eq_ret",
         reason_prefix="candidate",
     )
+    if isinstance(profitability_gate, dict):
+        gate_inputs = profitability_gate.get("inputs") if isinstance(profitability_gate.get("inputs"), dict) else {}
+        gate_inputs["source_policy"] = {
+            "official_like_only": True,
+            "all_reports": dict(history_source_summary_all),
+            "formal_reports_used": dict(history_source_summary_formal),
+        }
+        profitability_gate["inputs"] = gate_inputs
 
     execution_sanity = _compute_execution_sanity(
         results=results,
@@ -1933,7 +2081,7 @@ def generate_promotion_evidence_report(
     )
 
     execution_sanity_calibration = _compute_execution_sanity_calibration(
-        reports=history_reports,
+        reports=formal_history_reports,
         trader_types=list(trader_types),
         preferred_horizon=int(preferred_horizon),
         rejected_ratio_fail=float(execution_sanity_rejected_ratio_fail),
@@ -1975,6 +2123,8 @@ def generate_promotion_evidence_report(
             recommendation["reason"] = "insufficient_real_weekly_weeks_for_publish"
 
     blockers: list[str] = []
+    capital_action_blockers: list[str] = []
+    warnings: list[str] = []
     raw_snapshot_coverage_gate = _read_raw_snapshot_coverage_gate(path=Path(str(RAW_SNAPSHOT_COVERAGE_LAST)))
     required_open_day_gap_repair_gate = _read_required_open_day_gap_repair_gate(
         path=Path(str(REQUIRED_OPEN_DAY_GAP_REPAIR_LAST)),
@@ -2050,9 +2200,16 @@ def generate_promotion_evidence_report(
     elif p_status not in {"missing", "no_data", ""}:
         blockers.append("paper_trading_feedback_unknown_status")
 
-    # Apply profitability gate override (conservative): if gate FAILs, pause.
+    # Apply profitability gate override (conservative, but scoped):
+    # hard_block pauses the whole promotion recommendation; capital_block only prevents
+    # formal capital-changing actions while leaving read-only diagnostics usable.
     if isinstance(profitability_gate, dict) and profitability_gate.get("status") == "fail":
-        blockers.append("profitability_gate_failed")
+        profit_decision_level = str(profitability_gate.get("decision_level") or "hard_block")
+        if profit_decision_level == "hard_block":
+            blockers.append("profitability_gate_failed")
+        else:
+            capital_action_blockers.append("profitability_gate_capital_block")
+            warnings.append("profitability_gate_failed_but_attribution_insufficient_for_global_block")
 
     # Apply execution sanity override: reject/partial-fill signals indicate tradability/cost issues.
     if isinstance(execution_sanity, dict) and execution_sanity.get("status") == "fail":
@@ -2063,10 +2220,22 @@ def generate_promotion_evidence_report(
         recommendation["decision"] = "propose_pause_and_investigate"
         recommendation["reason"] = blockers[0]
         recommendation["blockers"] = list(blockers)
+    if capital_action_blockers:
+        recommendation["capital_action_blockers"] = list(capital_action_blockers)
+    if warnings:
+        recommendation["warnings"] = list(warnings)
 
     recommendation["profitability_gate_status"] = str(
         profitability_gate.get("status") if isinstance(profitability_gate, dict) else "unknown"
     )
+    recommendation["profitability_gate_decision_level"] = str(
+        profitability_gate.get("decision_level") if isinstance(profitability_gate, dict) else "unknown"
+    )
+    recommendation["profitability_gate_attribution_status"] = str(
+        profitability_gate.get("attribution_status") if isinstance(profitability_gate, dict) else "unknown"
+    )
+    recommendation["formal_capital_action_allowed"] = bool(not blockers and not capital_action_blockers)
+    recommendation["readonly_diagnostics_allowed"] = True
     recommendation["execution_sanity_status"] = str(
         execution_sanity.get("status") if isinstance(execution_sanity, dict) else "unknown"
     )
@@ -2120,6 +2289,11 @@ def generate_promotion_evidence_report(
                 "epsilon_ret": float(profit_gate_epsilon_ret),
             },
             "weekly_evidence_sources": dict(evidence_sources),
+            "offline_eval_history_source_policy": {
+                "official_like_only_for_formal_gate": True,
+                "all_reports": dict(history_source_summary_all),
+                "formal_reports_used": dict(history_source_summary_formal),
+            },
             "publish_gate": {
                 "min_real_weekly_weeks": int(publish_min_weeks),
                 "ready_real_weekly": bool(publish_ready_real_weekly),
@@ -2172,7 +2346,7 @@ def generate_promotion_evidence_report(
             recommendation=recommendation,
             execution_sanity=execution_sanity,
             trader_evidence_window_end=trader_evidence_window_end,
-            history_reports=history_reports,
+            history_reports=formal_history_reports,
         ),
         "trend_held_add_gate": _build_trend_held_add_gate(
             results=results,
@@ -2182,7 +2356,7 @@ def generate_promotion_evidence_report(
             recommendation=recommendation,
             execution_sanity=execution_sanity,
             trader_evidence_window_end=trader_evidence_window_end,
-            history_reports=history_reports,
+            history_reports=formal_history_reports,
         ),
         "opportunistic_held_add_gate": _build_opportunistic_held_add_gate(
             results=results,
@@ -2192,7 +2366,7 @@ def generate_promotion_evidence_report(
             recommendation=recommendation,
             execution_sanity=execution_sanity,
             trader_evidence_window_end=trader_evidence_window_end,
-            history_reports=history_reports,
+            history_reports=formal_history_reports,
         ),
         "recommendation": recommendation,
     }

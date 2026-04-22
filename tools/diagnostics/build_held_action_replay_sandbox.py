@@ -21,6 +21,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="运行隔离 held_action replay sandbox")
     parser.add_argument("--start-date", required=True)
     parser.add_argument("--end-date", required=True)
+    parser.add_argument("--plan-root", default="reports/trader_plans")
+    parser.add_argument("--round1-replay-mode", default="rebuild_all_with_current_incumbents")
     parser.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
     parser.add_argument("--runtime-input-root", default=str(DEFAULT_RUNTIME_INPUT_ROOT))
     parser.add_argument("--sandbox-root-base", default=str(DEFAULT_SANDBOX_ROOT))
@@ -28,6 +30,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-dates-per-root", type=int, default=120)
     parser.add_argument("--paper-horizon", type=int, default=120)
     parser.add_argument("--example-limit", type=int, default=20)
+    parser.add_argument("--paper-trader-type", default="default")
     parser.add_argument("--trace-id", default="")
     return parser.parse_args(argv)
 
@@ -38,6 +41,8 @@ def main(argv: list[str] | None = None) -> int:
     payload = run_held_action_replay_sandbox(
         start_date=str(args.start_date),
         end_date=str(args.end_date),
+        plan_root=str(args.plan_root),
+        round1_replay_mode=str(args.round1_replay_mode),
         snapshot_root=str(args.snapshot_root),
         runtime_input_root=str(args.runtime_input_root),
         sandbox_root_base=str(args.sandbox_root_base),
@@ -45,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         max_dates_per_root=int(args.max_dates_per_root),
         paper_horizon=int(args.paper_horizon),
         example_limit=int(args.example_limit),
+        paper_trader_type=str(args.paper_trader_type or "default"),
         trace_id=str(args.trace_id or ""),
     )
     artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}

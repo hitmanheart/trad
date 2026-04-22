@@ -150,6 +150,7 @@ def _refresh_held_action_formal_candidate_evidence_after_plan_export(
         from pathlib import Path
 
         from zservices.preflight.held_action_formal_candidate_evidence_service import (
+            discover_formal_candidate_reports_roots,
             generate_held_action_formal_candidate_evidence,
         )
 
@@ -157,12 +158,13 @@ def _refresh_held_action_formal_candidate_evidence_after_plan_export(
         reports_root = Path(
             str(task.metadata.get("plan_output_root") or "reports/trader_plans")
         )
-        reports_roots = [reports_root]
-        reset_archives_root = runtime_dir / "reset_archives"
-        if reset_archives_root.exists():
-            for candidate in sorted(reset_archives_root.glob("trading_reset_*/reports__trader_plans")):
-                if candidate.is_dir():
-                    reports_roots.append(candidate)
+        reports_roots = discover_formal_candidate_reports_roots(
+            repo_root=Path.cwd(),
+            runtime_dir=runtime_dir,
+            include_replay=False,
+        )
+        if reports_root.exists():
+            reports_roots = [reports_root, *[item for item in reports_roots if item.as_posix() != reports_root.as_posix()]]
         max_dates_per_root = int(task.metadata.get("held_formal_candidate_max_dates_per_root") or 30)
         evidence = generate_held_action_formal_candidate_evidence(
             input_root=runtime_dir,
@@ -176,6 +178,13 @@ def _refresh_held_action_formal_candidate_evidence_after_plan_export(
         summary = evidence.get("summary") if isinstance(evidence.get("summary"), dict) else {}
         totals = evidence.get("totals") if isinstance(evidence.get("totals"), dict) else {}
         artifacts = evidence.get("artifacts") if isinstance(evidence.get("artifacts"), dict) else {}
+        by_root = evidence.get("by_root") if isinstance(evidence.get("by_root"), list) else []
+        source_kind_counts: dict[str, int] = {}
+        for row in by_root:
+            if not isinstance(row, dict):
+                continue
+            key = str(row.get("source_kind") or "unknown")
+            source_kind_counts[key] = int(source_kind_counts.get(key) or 0) + 1
         task.metadata["held_action_formal_candidate_evidence_refresh"] = {
             "status": str(evidence.get("status") or ""),
             "trigger_reason": trigger_reason,
@@ -187,6 +196,7 @@ def _refresh_held_action_formal_candidate_evidence_after_plan_export(
             "held_action_count": int(totals.get("held_action_count") or 0),
             "formal_candidate_allowed_count": int(totals.get("formal_candidate_allowed_count") or 0),
             "reports_root_count": int(len(reports_roots)),
+            "reports_root_source_kind_counts": source_kind_counts,
             "max_dates_per_root": int(max_dates_per_root),
             "last_path": str(artifacts.get("last_path") or ""),
         }

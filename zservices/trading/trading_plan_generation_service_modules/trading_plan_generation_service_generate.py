@@ -19,6 +19,14 @@ from zservices.trading.trading_plan_generation_service_modules import (
 )
 
 _REENTRY_L1_PROBE_POSITION_LIMIT = 0.05
+_HELD_ACTION_FORMAL_CANDIDATE_EVIDENCE_LAST = (
+    Path("runtime_data") / "tmp" / "held_action_formal_candidate_evidence_last.json"
+)
+_HELD_ACTION_SAME_DIRECTION_ASSIST_APPLY_CANDIDATE_COMPARE_LAST = (
+    Path("runtime_data") / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_last.json"
+)
+_PROMOTION_EVIDENCE_LAST = Path("runtime_data") / "promotion_evidence_last.json"
+_HELD_ACTION_SIGNAL_ACTION_MODES = {"held_keep", "held_reduce", "held_exit", "held_add"}
 
 
 def _utc_now_iso() -> str:
@@ -42,6 +50,296 @@ def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
 def _norm_path(value: Any) -> str | None:
     s = str(value or "").strip()
     return s.replace("\\", "/") if s else None
+
+
+def _default_held_action_same_direction_assist_compare_summary() -> dict[str, Any]:
+    return {
+        "generated_at": "",
+        "status": "missing",
+        "field": "same_direction_assist_apply_candidate",
+        "system_review_status": "missing",
+        "formal_apply_candidate_allowed": False,
+        "blocking_reason": "same_direction_assist_apply_candidate_compare_missing",
+        "headline": "",
+        "rollback_plan": "",
+        "hard_blockers": [],
+        "compare_failures": [],
+        "pending_reasons": ["same_direction_assist_apply_candidate_compare_missing"],
+        "soft_warnings": ["same_direction_assist_apply_candidate_compare_missing"],
+        "candidate_compare": {
+            "status": "missing",
+            "compare_scope": "same_direction_assist_apply_candidate",
+            "structural_contract_ok": False,
+            "mainline_semantics_ok": False,
+            "attribution_explained": False,
+            "new_execution_failures": False,
+            "new_drawdown_regression": False,
+            "new_turnover_cost_regression": False,
+            "new_dominant_loss_layers": [],
+            "warning_flags": [],
+        },
+        "evidence_refs": {},
+        "artifacts": {
+            "last_path": "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json",
+            "history_dir": "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_history",
+        },
+    }
+
+
+def _load_formal_capital_action_control() -> dict[str, Any]:
+    promotion = _try_read_json_dict(_PROMOTION_EVIDENCE_LAST)
+    if not isinstance(promotion, dict) or not promotion:
+        return {
+            "status": "missing",
+            "formal_capital_action_allowed": False,
+            "capital_action_blockers": ["promotion_evidence_missing"],
+            "warnings": [],
+            "profitability_gate_status": "unknown",
+            "profitability_gate_decision_level": "unknown",
+            "profitability_gate_attribution_status": "unknown",
+            "source_ref": _norm_path(_PROMOTION_EVIDENCE_LAST),
+        }
+    rec = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
+    gate = promotion.get("profitability_gate") if isinstance(promotion.get("profitability_gate"), dict) else {}
+    capital_action_blockers = [
+        str(item or "") for item in (rec.get("capital_action_blockers") or []) if str(item or "").strip()
+    ]
+    warnings = [str(item or "") for item in (rec.get("warnings") or []) if str(item or "").strip()]
+    gate_status = str(gate.get("status") or "unknown")
+    gate_decision_level = str(gate.get("decision_level") or ("hard_block" if gate_status == "fail" else "unknown"))
+    gate_blocks_capital = bool(
+        gate.get("blocks_formal_capital_action")
+        if "blocks_formal_capital_action" in gate
+        else gate_status == "fail"
+    )
+    rec_allows_capital = bool(rec.get("formal_capital_action_allowed")) if "formal_capital_action_allowed" in rec else True
+    if gate_blocks_capital and "profitability_gate_capital_block" not in capital_action_blockers:
+        capital_action_blockers.append(
+            "profitability_gate_capital_block" if gate_decision_level == "capital_block" else "profitability_gate_failed"
+        )
+    formal_capital_action_allowed = bool(rec_allows_capital and not capital_action_blockers)
+    return {
+        "status": "ready",
+        "formal_capital_action_allowed": bool(formal_capital_action_allowed),
+        "capital_action_blockers": capital_action_blockers,
+        "warnings": warnings,
+        "profitability_gate_status": gate_status,
+        "profitability_gate_decision_level": gate_decision_level,
+        "profitability_gate_attribution_status": str(gate.get("attribution_status") or "unknown"),
+        "source_ref": _norm_path(_PROMOTION_EVIDENCE_LAST),
+    }
+
+
+def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str) -> dict[str, Any]:
+    try:
+        from zservices.preflight.formal_evidence_summary_service import (
+            build_held_action_same_direction_assist_apply_candidate_compare_summary,
+            build_held_action_same_direction_assist_gate_summary,
+        )
+        from zservices.preflight.held_action_formal_candidate_evidence_service import (
+            build_same_direction_assist_consumer_summary,
+        )
+    except Exception:
+        build_held_action_same_direction_assist_apply_candidate_compare_summary = None
+        build_held_action_same_direction_assist_gate_summary = None
+        build_same_direction_assist_consumer_summary = None
+
+    evidence_raw = _try_read_json_dict(_HELD_ACTION_FORMAL_CANDIDATE_EVIDENCE_LAST) or {}
+    compare_raw = _try_read_json_dict(_HELD_ACTION_SAME_DIRECTION_ASSIST_APPLY_CANDIDATE_COMPARE_LAST) or {}
+    offline_eval_raw = _try_read_json_dict(Path("runtime_data") / "trading_plan_offline_eval_last.json") or {}
+    promotion_raw = _try_read_json_dict(_PROMOTION_EVIDENCE_LAST) or {}
+    profit_path_raw = _try_read_json_dict(Path("runtime_data") / "profit_path_diagnostics_last.json") or {}
+    capital_action_control = _load_formal_capital_action_control()
+
+    assist_summary = (
+        build_same_direction_assist_consumer_summary(evidence_raw)
+        if callable(build_same_direction_assist_consumer_summary)
+        else {"status": "missing", "by_trader": {}}
+    )
+    compare_summary = (
+        build_held_action_same_direction_assist_apply_candidate_compare_summary(compare_raw)
+        if compare_raw and callable(build_held_action_same_direction_assist_apply_candidate_compare_summary)
+        else None
+    ) or _default_held_action_same_direction_assist_compare_summary()
+    gate_summary = (
+        build_held_action_same_direction_assist_gate_summary(
+            held_action_formal_candidate_evidence=evidence_raw,
+            offline_eval=offline_eval_raw,
+            promotion_evidence=promotion_raw,
+            profit_path=profit_path_raw,
+            held_action_same_direction_assist_apply_candidate_compare=compare_summary,
+        )
+        if callable(build_held_action_same_direction_assist_gate_summary)
+        else None
+    ) or {
+        "status": "missing",
+        "reason": "same_direction_assist_gate_summary_missing",
+        "formal_apply_candidate_allowed": False,
+        "formal_capital_action_allowed": bool(capital_action_control.get("formal_capital_action_allowed")),
+        "system_blockers": [],
+        "system_capital_action_blockers": list(capital_action_control.get("capital_action_blockers") or []),
+        "system_review_gate": {
+            "profitability_gate_status": str(capital_action_control.get("profitability_gate_status") or "unknown"),
+            "profitability_gate_decision_level": str(
+                capital_action_control.get("profitability_gate_decision_level") or "unknown"
+            ),
+        },
+    }
+
+    by_trader = assist_summary.get("by_trader") if isinstance(assist_summary.get("by_trader"), dict) else {}
+    trader_row = by_trader.get(str(trader_type or "").strip()) if isinstance(by_trader.get(str(trader_type or "").strip()), dict) else {}
+    eligible_traders = [
+        str(item or "") for item in (assist_summary.get("eligible_traders") or []) if str(item or "").strip()
+    ]
+    blocked_traders = [
+        str(item or "") for item in (assist_summary.get("blocked_traders") or []) if str(item or "").strip()
+    ]
+    compare_formal_apply_candidate_allowed = bool(compare_summary.get("formal_apply_candidate_allowed"))
+    gate_formal_apply_candidate_allowed = bool(gate_summary.get("formal_apply_candidate_allowed"))
+    formal_capital_action_allowed = bool(gate_summary.get("formal_capital_action_allowed"))
+    formal_apply_candidate_allowed = bool(gate_formal_apply_candidate_allowed)
+    gate_status = str(gate_summary.get("status") or "missing")
+    gate_reason = str(gate_summary.get("reason") or "")
+    gate_system_review = gate_summary.get("system_review_gate") if isinstance(gate_summary.get("system_review_gate"), dict) else {}
+
+    return {
+        "assist_summary": dict(assist_summary or {}),
+        "compare_summary": dict(compare_summary or {}),
+        "gate_summary": dict(gate_summary or {}),
+        "capital_action_control": dict(capital_action_control or {}),
+        "current_stage": str(
+            assist_summary.get("current_stage") or assist_summary.get("same_direction_assist_stage") or "h1_formal_candidate"
+        ),
+        "trader_type": str(trader_type or ""),
+        "trader_stage": str(trader_row.get("same_direction_assist_stage") or "h1_formal_candidate"),
+        "trader_h2_candidate": bool(trader_row.get("h2_candidate")),
+        "trader_block_reason": str(trader_row.get("formal_disabled_with_reason") or ""),
+        "compare_formal_apply_candidate_allowed": bool(compare_formal_apply_candidate_allowed),
+        "gate_formal_apply_candidate_allowed": bool(gate_formal_apply_candidate_allowed),
+        "gate_status": gate_status,
+        "formal_capital_action_allowed": bool(formal_capital_action_allowed),
+        "formal_apply_candidate_allowed": bool(formal_apply_candidate_allowed),
+        "system_review_status": str(compare_summary.get("system_review_status") or "missing"),
+        "blocking_reason": str(
+            gate_reason
+            or compare_summary.get("blocking_reason")
+            or (",".join(gate_summary.get("system_capital_action_blockers") or []) if not formal_capital_action_allowed else "")
+            or ""
+        ),
+        "eligible_traders": eligible_traders,
+        "blocked_traders": blocked_traders,
+        "status": str(assist_summary.get("status") or "missing"),
+        "source_refs": {
+            "formal_candidate_evidence_last": _norm_path(_HELD_ACTION_FORMAL_CANDIDATE_EVIDENCE_LAST),
+            "apply_candidate_compare_last": _norm_path(_HELD_ACTION_SAME_DIRECTION_ASSIST_APPLY_CANDIDATE_COMPARE_LAST),
+            "promotion_evidence_last": _norm_path(_PROMOTION_EVIDENCE_LAST),
+        },
+        "profitability_gate_status": str(gate_system_review.get("profitability_gate_status") or "unknown"),
+        "profitability_gate_decision_level": str(gate_system_review.get("profitability_gate_decision_level") or "unknown"),
+    }
+
+
+def _is_held_action_signal(signal_row: dict[str, Any] | None) -> bool:
+    row = signal_row if isinstance(signal_row, dict) else {}
+    seat_action_mode = str(row.get("seat_action_mode") or "").strip().lower()
+    if seat_action_mode in _HELD_ACTION_SIGNAL_ACTION_MODES:
+        return True
+    return isinstance(row.get("held_reasoning_snapshot"), dict)
+
+
+def _attach_held_action_same_direction_assist_to_signals(
+    *,
+    signals_list: list[dict[str, Any]],
+    trader_type: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    runtime_summary = _load_held_action_same_direction_assist_runtime_summary(trader_type=str(trader_type or "default"))
+    compare_summary = runtime_summary.get("compare_summary") if isinstance(runtime_summary.get("compare_summary"), dict) else {}
+    gate_summary = runtime_summary.get("gate_summary") if isinstance(runtime_summary.get("gate_summary"), dict) else {}
+    trader_h2_candidate = bool(runtime_summary.get("trader_h2_candidate"))
+    compare_formal_apply_candidate_allowed = bool(runtime_summary.get("compare_formal_apply_candidate_allowed"))
+    gate_formal_apply_candidate_allowed = bool(runtime_summary.get("gate_formal_apply_candidate_allowed"))
+    formal_capital_action_allowed = bool(runtime_summary.get("formal_capital_action_allowed"))
+    formal_apply_candidate_allowed = bool(runtime_summary.get("formal_apply_candidate_allowed"))
+    system_review_status = str(runtime_summary.get("system_review_status") or "missing")
+    gate_status = str(runtime_summary.get("gate_status") or "missing")
+    blocking_reason = str(runtime_summary.get("blocking_reason") or "")
+    trader_block_reason = str(runtime_summary.get("trader_block_reason") or "")
+    capital_action_control = (
+        runtime_summary.get("capital_action_control") if isinstance(runtime_summary.get("capital_action_control"), dict) else {}
+    )
+
+    attached_rows: list[dict[str, Any]] = []
+    held_signal_count = 0
+    attached_count = 0
+    applied_count = 0
+    for row in signals_list:
+        if not isinstance(row, dict):
+            attached_rows.append(row)
+            continue
+        if not _is_held_action_signal(row):
+            attached_rows.append(dict(row))
+            continue
+        held_signal_count += 1
+        applied_to_signal = bool(gate_status == "passed" and formal_apply_candidate_allowed and trader_h2_candidate)
+        if not formal_apply_candidate_allowed:
+            reason = blocking_reason or "same_direction_assist_apply_candidate_not_allowed"
+        elif not trader_h2_candidate:
+            reason = f"trader_not_h2_candidate:{trader_block_reason or 'insufficient_trader_readiness'}"
+        else:
+            reason = "same_direction_assist_ready"
+        row_out = dict(row)
+        row_out["held_action_same_direction_assist"] = {
+            "stage": "h2_same_direction_assist",
+            "mode": "same_direction_only",
+            "current_stage": str(runtime_summary.get("current_stage") or "h1_formal_candidate"),
+            "trader_stage": str(runtime_summary.get("trader_stage") or "h1_formal_candidate"),
+            "system_review_status": system_review_status,
+            "gate_status": gate_status,
+            "compare_formal_apply_candidate_allowed": bool(compare_formal_apply_candidate_allowed),
+            "gate_formal_apply_candidate_allowed": bool(gate_formal_apply_candidate_allowed),
+            "formal_capital_action_allowed": bool(formal_capital_action_allowed),
+            "formal_apply_candidate_allowed": bool(formal_apply_candidate_allowed),
+            "trader_h2_candidate": bool(trader_h2_candidate),
+            "applied_to_signal": bool(applied_to_signal),
+            "reason": str(reason),
+            "source_refs": dict(runtime_summary.get("source_refs") or {}),
+        }
+        attached_rows.append(row_out)
+        attached_count += 1
+        if applied_to_signal:
+            applied_count += 1
+
+    summary = {
+        "status": "ready" if attached_count > 0 else str(runtime_summary.get("status") or "missing"),
+        "stage": "h2_same_direction_assist",
+        "mode": "same_direction_only",
+        "behavior_changed": False,
+        "formal_holding_decision_override": False,
+        "current_stage": str(runtime_summary.get("current_stage") or "h1_formal_candidate"),
+        "system_review_status": system_review_status,
+        "gate_status": gate_status,
+        "compare_formal_apply_candidate_allowed": bool(compare_formal_apply_candidate_allowed),
+        "gate_formal_apply_candidate_allowed": bool(gate_formal_apply_candidate_allowed),
+        "formal_capital_action_allowed": bool(formal_capital_action_allowed),
+        "formal_apply_candidate_allowed": bool(formal_apply_candidate_allowed),
+        "blocking_reason": blocking_reason or None,
+        "capital_action_blockers": list(gate_summary.get("system_capital_action_blockers") or capital_action_control.get("capital_action_blockers") or []),
+        "system_blockers": list(gate_summary.get("system_blockers") or []),
+        "profitability_gate_status": str(runtime_summary.get("profitability_gate_status") or "unknown"),
+        "profitability_gate_decision_level": str(runtime_summary.get("profitability_gate_decision_level") or "unknown"),
+        "trader_type": str(trader_type or "default"),
+        "trader_stage": str(runtime_summary.get("trader_stage") or "h1_formal_candidate"),
+        "trader_h2_candidate": bool(trader_h2_candidate),
+        "trader_block_reason": trader_block_reason or None,
+        "eligible_traders": list(runtime_summary.get("eligible_traders") or []),
+        "blocked_traders": list(runtime_summary.get("blocked_traders") or []),
+        "held_signal_count": int(held_signal_count),
+        "signal_assist_attached_count": int(attached_count),
+        "signal_assist_applied_count": int(applied_count),
+        "compare_status": str(compare_summary.get("status") or "missing"),
+        "source_refs": dict(runtime_summary.get("source_refs") or {}),
+    }
+    return attached_rows, summary
 
 
 def _extract_plan_input_seat_state_snapshot(
@@ -2028,6 +2326,12 @@ def generate_trading_plan_for_date(
             plan_diagnostics["executable_orders"] = {"status": "skipped", "reason": "exec_diag_error"}
 
         signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
+        signals_list, held_action_same_direction_assist_summary = _attach_held_action_same_direction_assist_to_signals(
+            signals_list=list(signals_list),
+            trader_type=str(tr_type) if tr_type else "default",
+        )
+        if isinstance(plan_diagnostics, dict):
+            plan_diagnostics["held_action_same_direction_assist"] = dict(held_action_same_direction_assist_summary)
         if isinstance(plan_diagnostics, dict) and "seat_ownership_summary" not in plan_diagnostics:
             seat_summary = _plan_inputs.build_seat_ownership_summary_from_signals_list(signals_list)
             if isinstance(seat_summary, dict) and seat_summary:
@@ -2628,6 +2932,13 @@ def generate_trading_plan_for_date(
 
             gov_signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()]
             gov_plan_diagnostics: dict[str, Any] = dict(plan_diagnostics or {})
+            gov_signals_list, gov_held_action_same_direction_assist_summary = _attach_held_action_same_direction_assist_to_signals(
+                signals_list=list(gov_signals_list),
+                trader_type=str(tr_type) if tr_type else "default",
+            )
+            gov_plan_diagnostics["held_action_same_direction_assist"] = dict(
+                gov_held_action_same_direction_assist_summary
+            )
             if "seat_ownership_summary" not in gov_plan_diagnostics:
                 gov_seat_summary = _plan_inputs.build_seat_ownership_summary_from_signals_list(gov_signals_list)
                 if isinstance(gov_seat_summary, dict) and gov_seat_summary:

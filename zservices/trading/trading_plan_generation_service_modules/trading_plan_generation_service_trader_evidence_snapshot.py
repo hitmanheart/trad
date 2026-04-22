@@ -217,4 +217,30 @@ def _build_trader_evidence_snapshot(
         out["seat_state_snapshot_summary"] = seat_state_snapshot_summary
     if seat_state_snapshot_summary_by_trader:
         out["seat_state_snapshot_summary_by_trader"] = seat_state_snapshot_summary_by_trader
+    held_action_same_direction_assist = (
+        diag.get("held_action_same_direction_assist")
+        if isinstance(diag.get("held_action_same_direction_assist"), dict)
+        else {}
+    )
+    if held_action_same_direction_assist:
+        out["held_action_same_direction_assist"] = _pick_keys(
+            dict(held_action_same_direction_assist),
+            [
+                "status",
+                "stage",
+                "mode",
+                "behavior_changed",
+                "formal_holding_decision_override",
+                "current_stage",
+                "system_review_status",
+                "formal_apply_candidate_allowed",
+                "blocking_reason",
+                "trader_type",
+                "trader_stage",
+                "trader_h2_candidate",
+                "trader_block_reason",
+                "signal_assist_attached_count",
+                "signal_assist_applied_count",
+            ],
+        )
     return out

@@ -1143,8 +1143,12 @@ def _copy_rl_owner_metadata(*, target: dict[str, Any], source: dict[str, Any] | 
         target["approved_buying_power"] = float(src.get("approved_buying_power") or 0.0)
     if src.get("deployable_cash") is not None:
         target["deployable_cash"] = float(src.get("deployable_cash") or 0.0)
+    if src.get("cash_reserve_ratio_hint") is not None:
+        target["cash_reserve_ratio_hint"] = float(src.get("cash_reserve_ratio_hint") or 0.0)
     if src.get("current_position") is not None:
         target["current_position"] = float(src.get("current_position") or 0.0)
+    if isinstance(src.get("current_symbol_position"), dict):
+        target["current_symbol_position"] = dict(src.get("current_symbol_position") or {})
     if src.get("delta_target_position") is not None:
         target["delta_target_position"] = float(src.get("delta_target_position") or 0.0)
     if src.get("urgency") is not None:

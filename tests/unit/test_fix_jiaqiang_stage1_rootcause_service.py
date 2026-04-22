@@ -94,7 +94,42 @@ def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate
             "profitability_gate": {
                 "status": "fail",
                 "reason": "candidate_worse_than_equal_weight: horizons=[20, 60]",
-                "by_horizon": {"20": {}, "60": {}},
+                "by_horizon": {
+                    "20": {
+                        "tail_diagnostics": {
+                            "tail_mean_cand_minus_eq_ret": -0.06,
+                            "tail_window_ends": ["2026-04-03", "2026-04-10"],
+                            "weakest_traders": [
+                                {
+                                    "trader_type": "trend",
+                                    "mean_cand_minus_eq_ret": -0.08,
+                                    "negative_weeks": 2,
+                                    "weeks_used": 2,
+                                },
+                                {
+                                    "trader_type": "stable",
+                                    "mean_cand_minus_eq_ret": -0.04,
+                                    "negative_weeks": 2,
+                                    "weeks_used": 2,
+                                },
+                            ],
+                        }
+                    },
+                    "60": {
+                        "tail_diagnostics": {
+                            "tail_mean_cand_minus_eq_ret": -0.09,
+                            "tail_window_ends": ["2026-04-03", "2026-04-10"],
+                            "weakest_traders": [
+                                {
+                                    "trader_type": "trend",
+                                    "mean_cand_minus_eq_ret": -0.12,
+                                    "negative_weeks": 2,
+                                    "weeks_used": 2,
+                                }
+                            ],
+                        }
+                    },
+                },
             },
             "recommendation": {"decision": "propose_pause_and_investigate"},
         },
@@ -193,7 +228,14 @@ def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate
     )
     _write_json(
         runtime_root / "position_sizing_posterior_last.json",
-        {"diagnostics": {"reason": "too_few_windows_per_trader", "ready_for_governed_enforce": False}},
+        {
+            "diagnostics": {
+                "reason": "too_few_windows_per_trader",
+                "ready_for_governed_enforce": False,
+                "windows_used": 14,
+                "traders_ready_count": 4,
+            }
+        },
     )
     _write_json(
         runtime_root / "position_sizing_mode_policy_last.json",
@@ -306,6 +348,16 @@ def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate
     assert history_summary["latest_full_trader_sample_age_days_vs_latest_signal"] == 1
     assert report["rl_closure_readiness"]["status"] == "not_ready"
     assert report["rl_closure_readiness"]["formal_mainline_change_allowed"] is False
+    assert report["rl_closure_readiness"]["step_c_review_ready"] is False
+    assert report["rl_closure_readiness"]["current_evidence"]["posterior_step_c_review_ready"] is True
+    assert report["quality_section"]["upstream_selection_rootcause"]["status"] == "ready"
+    repair_priority = report["quality_section"]["upstream_selection_repair_priority"]
+    assert repair_priority["status"] == "ready"
+    assert repair_priority["priority_rows"][0]["trader_type"] == "trend"
+    assert repair_priority["priority_rows"][0]["priority_tier"] == "high"
+    assert repair_priority["priority_rows"][0]["blocking_horizons"] == ["20d", "60d"]
+    assert repair_priority["priority_rows"][1]["trader_type"] == "stable"
+    assert repair_priority["priority_rows"][1]["priority_tier"] == "medium"
     assert report["deferred_candidate_review"]["status"] == "all_deferred"
     assert {row["key"] for row in report["deferred_candidate_review"]["rows"]} >= {
         "scarcity_value_score",

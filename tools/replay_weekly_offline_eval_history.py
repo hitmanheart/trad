@@ -20,6 +20,34 @@ from pathlib import Path
 from typing import Any
 
 
+def _refresh_derived_reports() -> None:
+    """Refresh facts-only derived SSOTs after replay writes new history windows."""
+
+    from zservices.preflight.weekly_evidence_progress_service import generate_weekly_evidence_progress_report
+    from zservices.trading.market_env_trader_weight_calibration_service import (
+        generate_market_env_trader_weight_policy_report,
+    )
+    from zservices.trading.position_sizing_posterior_service import (
+        PositionSizingPosteriorInputs,
+        generate_position_sizing_posterior_report,
+    )
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+    from zservices.trading.score_return_calibration_service import generate_score_return_calibration_report
+
+    generate_weekly_evidence_progress_report(write=True)
+    generate_market_env_trader_weight_policy_report(write=True)
+    generate_score_return_calibration_report(write=True)
+    generate_position_sizing_posterior_report(
+        inputs=PositionSizingPosteriorInputs(
+            max_windows=52,
+            retention_days=400,
+            horizons_days=[5, 20, 60],
+        ),
+        write=True,
+    )
+    generate_promotion_evidence_report(write=True)
+
+
 def _plan_path_for(*, plan_dir: Path, trader_type: str) -> Path:
     if str(trader_type) == "default":
         return plan_dir / "trading_plan_default.json"
@@ -134,7 +162,10 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument(
         "--refresh-derived",
         action="store_true",
-        help="After replay: refresh weekly_evidence_progress / promotion_evidence / market_env policy (writes *_last.json)",
+        help=(
+            "After replay: refresh weekly_evidence_progress / market_env policy / "
+            "score_return_calibration / position_sizing_posterior / promotion_evidence (writes *_last.json)"
+        ),
     )
     ap.add_argument(
         "--allow-missing-weeks",
@@ -251,13 +282,7 @@ def main() -> int:
 
     if bool(args.refresh_derived):
         # These are facts-only SSOT refreshes; they do not change production trading behavior.
-        from zservices.preflight.weekly_evidence_progress_service import generate_weekly_evidence_progress_report
-        from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
-        from zservices.trading.market_env_trader_weight_calibration_service import generate_market_env_trader_weight_policy_report
-
-        generate_weekly_evidence_progress_report(write=True)
-        generate_market_env_trader_weight_policy_report(write=True)
-        generate_promotion_evidence_report(write=True)
+        _refresh_derived_reports()
         print("refresh_derived_done")
 
     return 0 if fail == 0 else 2

@@ -40,6 +40,7 @@ def _mk_offline_eval_report(
     eq: float,
     gov: float,
     evidence_mode: str | None = None,
+    plan_root: str | None = None,
 ) -> dict:
     # Minimal shape required by PromotionEvidence (results + window_end).
     def _row() -> dict:
@@ -55,12 +56,133 @@ def _mk_offline_eval_report(
         "window_end": window_end,
         "results": {},
     }
-    if evidence_mode is not None:
-        out["inputs"] = {"evidence_mode": str(evidence_mode)}
+    if evidence_mode is not None or plan_root is not None:
+        out["inputs"] = {}
+        if evidence_mode is not None:
+            out["inputs"]["evidence_mode"] = str(evidence_mode)
+        if plan_root is not None:
+            out["inputs"]["plan_root"] = str(plan_root)
     for h in (20, 60):
         out["results"][f"stable__{h}"] = _row()
         out["results"][f"trend__{h}"] = _row()
     return out
+
+
+def test_promotion_evidence_ignores_research_replay_for_formal_profitability_gate(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = runtime_dir / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        _mk_offline_eval_report(
+            window_end="2026-01-26",
+            cand=0.12,
+            eq=0.10,
+            gov=0.13,
+            evidence_mode="replay_weekly",
+            plan_root="reports/trader_plans",
+        ),
+    )
+
+    hist_dir = runtime_dir / "trading_plan_offline_eval_history"
+    for day in ["2026-01-05", "2026-01-12", "2026-01-19", "2026-01-26"]:
+        official = _mk_offline_eval_report(
+            window_end=day,
+            cand=0.12,
+            eq=0.10,
+            gov=0.13,
+            evidence_mode="replay_weekly",
+            plan_root="reports/trader_plans",
+        )
+        official["generated_at"] = f"{day}T01:00:00+00:00"
+        _write_json(hist_dir / f"{day}_official_trading_plan_offline_eval.json", official)
+
+        research = _mk_offline_eval_report(
+            window_end=day,
+            cand=-0.20,
+            eq=0.10,
+            gov=0.13,
+            evidence_mode="replay_weekly",
+            plan_root="runtime_data/held_action_replay_sandboxes/demo/round2/generated_plans/abc",
+        )
+        research["generated_at"] = f"{day}T02:00:00+00:00"
+        _write_json(hist_dir / f"{day}_research_trading_plan_offline_eval.json", research)
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    gate = out.get("profitability_gate") if isinstance(out.get("profitability_gate"), dict) else {}
+    source_policy = ((gate.get("inputs") or {}).get("source_policy") or {})
+    formal_summary = source_policy.get("formal_reports_used") if isinstance(source_policy, dict) else {}
+    all_summary = source_policy.get("all_reports") if isinstance(source_policy, dict) else {}
+
+    assert gate.get("status") == "pass"
+    assert int((formal_summary or {}).get("formal_like_reports_total") or 0) >= 4
+    assert int((all_summary or {}).get("research_only_reports_total") or 0) == 4
+    assert "held_action_replay_sandbox" in ((all_summary or {}).get("source_lane_counts") or {})
+    assert ((out.get("inputs") or {}).get("offline_eval_history_source_policy") or {}).get(
+        "official_like_only_for_formal_gate"
+    ) is True
+
+
+def test_promotion_evidence_profitability_gate_surfaces_tail_weakest_traders_for_60d(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = runtime_dir / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        _mk_offline_eval_report(
+            window_end="2026-01-26",
+            cand=0.12,
+            eq=0.10,
+            gov=0.13,
+            evidence_mode="replay_weekly",
+            plan_root="reports/trader_plans",
+        ),
+    )
+
+    hist_dir = runtime_dir / "trading_plan_offline_eval_history"
+    for idx, day in enumerate(["2026-01-05", "2026-01-12", "2026-01-19", "2026-01-26"], start=1):
+        rep = _mk_offline_eval_report(
+            window_end=day,
+            cand=0.12,
+            eq=0.10,
+            gov=0.13,
+            evidence_mode="replay_weekly",
+            plan_root="reports/trader_plans",
+        )
+        rep["generated_at"] = f"{day}T0{idx}:00:00+00:00"
+        for trader_type, diff_60 in {"stable": -0.09, "trend": -0.03}.items():
+            rep["results"][f"{trader_type}__60"]["candidate"]["metrics"]["total_return"] = 0.10 + diff_60
+            rep["results"][f"{trader_type}__20"]["candidate"]["metrics"]["total_return"] = 0.12
+        _write_json(hist_dir / f"{day}_official_trading_plan_offline_eval.json", rep)
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    gate = out.get("profitability_gate") if isinstance(out.get("profitability_gate"), dict) else {}
+    by_horizon = gate.get("by_horizon") if isinstance(gate.get("by_horizon"), dict) else {}
+    sixty = by_horizon.get(60) if isinstance(by_horizon.get(60), dict) else {}
+    tail_diag = sixty.get("tail_diagnostics") if isinstance(sixty.get("tail_diagnostics"), dict) else {}
+    weakest = tail_diag.get("weakest_traders") if isinstance(tail_diag.get("weakest_traders"), list) else []
+
+    assert gate.get("status") == "fail"
+    assert gate.get("reason") == "candidate_worse_than_equal_weight: horizons=[60]"
+    assert tail_diag.get("tail_window_ends") == ["2026-01-05", "2026-01-12", "2026-01-19", "2026-01-26"]
+    assert abs(float(tail_diag.get("tail_mean_cand_minus_eq_ret") or 0.0) - (-0.06)) < 1e-12
+    assert [row.get("trader_type") for row in weakest[:2]] == ["stable", "trend"]
+    assert abs(float(weakest[0].get("mean_cand_minus_eq_ret") or 0.0) - (-0.09)) < 1e-12
+    assert int(weakest[0].get("negative_weeks") or 0) == 4
 
 
 def _mk_opportunistic_held_add_compare_report(
@@ -273,6 +395,65 @@ def test_profitability_gate_failure_overrides_recommendation(tmp_path: Path, mon
     rec = out["recommendation"]
     assert rec["decision"] == "propose_pause_and_investigate"
     assert rec["reason"] == "profitability_gate_failed"
+
+
+def test_profitability_gate_failure_without_exposure_only_blocks_capital_action(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    def _zero_exposure(rep: dict) -> dict:
+        for item in (rep.get("results") or {}).values():
+            if not isinstance(item, dict):
+                continue
+            metrics = ((item.get("candidate") or {}).get("metrics") or {})
+            if isinstance(metrics, dict):
+                metrics["trade_count"] = 0
+                metrics["avg_invested_ratio"] = 0.0
+        return rep
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        _zero_exposure(_mk_offline_eval_report(window_end="2026-01-10", cand=0.12, eq=0.10, gov=0.15)),
+    )
+
+    hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
+    _write_json(
+        hist_dir / "2026-01-06_offline_eval.json",
+        _zero_exposure(_mk_offline_eval_report(window_end="2026-01-06", cand=0.12, eq=0.10, gov=0.15)),
+    )
+    _write_json(
+        hist_dir / "2026-01-05_offline_eval.json",
+        _zero_exposure(_mk_offline_eval_report(window_end="2026-01-05", cand=0.12, eq=0.10, gov=0.15)),
+    )
+    _write_json(
+        hist_dir / "2026-01-04_offline_eval.json",
+        _zero_exposure(_mk_offline_eval_report(window_end="2026-01-04", cand=0.08, eq=0.10, gov=0.15)),
+    )
+    _write_json(
+        hist_dir / "2026-01-03_offline_eval.json",
+        _zero_exposure(_mk_offline_eval_report(window_end="2026-01-03", cand=0.12, eq=0.10, gov=0.15)),
+    )
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+
+    gate = out["profitability_gate"]
+    assert gate["status"] == "fail"
+    assert gate["decision_level"] == "capital_block"
+    assert gate["attribution_status"] == "insufficient_exposure"
+    assert gate["blocks_formal_capital_action"] is True
+    assert gate["blocks_readonly_diagnostics"] is False
+    rec = out["recommendation"]
+    assert rec["decision"] != "propose_pause_and_investigate"
+    assert "profitability_gate_failed" not in rec.get("blockers", [])
+    assert "profitability_gate_capital_block" in rec.get("capital_action_blockers", [])
+    assert rec["formal_capital_action_allowed"] is False
+    assert rec["readonly_diagnostics_allowed"] is True
 
 
 def test_profitability_gate_dedup_window_end(tmp_path: Path, monkeypatch) -> None:

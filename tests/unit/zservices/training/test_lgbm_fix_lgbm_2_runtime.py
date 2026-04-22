@@ -1169,3 +1169,163 @@ def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_pa
     baseline_quality = json.loads(Path(str(baseline_res["stock_selection_quality_history_path"])).read_text(encoding="utf-8"))
     delta_quality = json.loads(Path(str(delta_res["stock_selection_quality_history_path"])).read_text(encoding="utf-8"))
     assert delta_quality["by_trader"]["trend"] == baseline_quality["by_trader"]["trend"]
+
+
+def test_train_lgbm_runtime_label_only_paired_control_trains_target_trader(tmp_path, monkeypatch) -> None:
+    import zservices.data.stock_behavior_runtime as stock_behavior_runtime
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
+
+    runtime_dir = tmp_path / "runtime"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+    local_cache_root = tmp_path / "local_cache_root"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
+
+    lightgbm_mod = types.ModuleType("lightgbm")
+    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
+    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+
+    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
+    monkeypatch.setattr(
+        runtime_mod,
+        "get_default_lgbm_ranker_label_spec",
+        lambda **kwargs: {
+            "label_version": f"label_v7_{kwargs.get('trader_type')}",
+            "label_family": "quality_guard_v2",
+            "label_epsilon": 0.005,
+            "tail_risk_threshold": 0.08,
+            "industry_neutral_label": True,
+        },
+    )
+    monkeypatch.setattr(
+        stock_behavior_runtime,
+        "ensure_stock_behavior_range_ready",
+        lambda **kwargs: {"success": True, "expected_days": 10, "ready_days": 10, "missing_days": 0, "refreshed_days": 0},
+    )
+    monkeypatch.setattr(
+        dataset_service,
+        "evaluate_new_feature_coverage_gate",
+        lambda **kwargs: {"passed": True, "failing_features": [], "min_non_nan_ratio": 0.5},
+    )
+
+    build_calls: list[list[str]] = []
+
+    def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
+        requests = list(kwargs["requests"])
+        build_calls.append([str(req.trader_type) for req in requests])
+        feature_cols = list(requests[0].cfg.feature_cols)
+        idx_env = feature_cols.index("market_environment_code")
+        idx_conf = feature_cols.index("market_env_confidence")
+        idx_risk = feature_cols.index("market_risk_level_code")
+        idx_trend = feature_cols.index("market_trend_direction_code")
+
+        def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
+            arr = np.zeros((2, len(feature_cols)), dtype=float)
+            arr[:, idx_env] = env
+            arr[:, idx_conf] = conf
+            arr[:, idx_risk] = risk
+            arr[:, idx_trend] = trend
+            return arr
+
+        shared_parts: dict[str, object] = {}
+        shared_stats: dict[str, object] = {}
+        for req in requests:
+            trader_type = str(req.trader_type)
+            shared_parts[trader_type] = {
+                "parts_X": {
+                    "train": [_group(1.0, 1.0, 1.0, 1.0), _group(3.0, 1.0, 3.0, -1.0)],
+                    "val": [_group(1.0, 1.0, 1.0, 1.0)],
+                    "test": [_group(1.0, 1.0, 1.0, 1.0)],
+                },
+                "parts_y": {
+                    "train": [np.asarray([4, 1], dtype=int), np.asarray([3, 0], dtype=int)],
+                    "val": [np.asarray([4, 1], dtype=int)],
+                    "test": [np.asarray([4, 1], dtype=int)],
+                },
+                "group_sizes": {"train": [2, 2], "val": [2], "test": [2]},
+                "group_as_of_dates": {
+                    "train": ["2026-02-03", "2025-02-03"],
+                    "val": ["2026-03-03"],
+                    "test": ["2026-03-10"],
+                },
+                "future_return_parts": {
+                    "train": {"5d": [np.asarray([0.08, 0.01]), np.asarray([0.05, -0.02])], "10d": [], "20d": [], "60d": []},
+                    "val": {
+                        "5d": [np.asarray([0.10, 0.02])],
+                        "10d": [np.asarray([0.12, 0.03])],
+                        "20d": [np.asarray([0.15, 0.04])],
+                        "60d": [np.asarray([0.20, 0.05])],
+                    },
+                    "test": {"5d": [np.asarray([0.09, 0.01])], "10d": [], "20d": [], "60d": [np.asarray([0.18, 0.03])]},
+                },
+                "future_max_drawdown_parts": {
+                    "train": {"5d": [np.asarray([0.03, 0.08]), np.asarray([0.04, 0.11])], "10d": [], "20d": [], "60d": []},
+                    "val": {
+                        "5d": [np.asarray([0.02, 0.06])],
+                        "10d": [np.asarray([0.03, 0.07])],
+                        "20d": [np.asarray([0.04, 0.08])],
+                        "60d": [np.asarray([0.05, 0.09])],
+                    },
+                    "test": {"5d": [np.asarray([0.03, 0.07])], "10d": [], "20d": [], "60d": [np.asarray([0.06, 0.10])]},
+                },
+            }
+            shared_stats[trader_type] = {
+                "success": True,
+                "industry_code_map": {},
+                "config": {},
+                "future_return_diagnostics": {
+                    "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 4}},
+                    "val": {
+                        "5d": {"future_return_mean": 0.06, "future_return_count": 2},
+                        "20d": {"future_return_mean": 0.095, "future_return_count": 2},
+                        "60d": {"future_return_mean": 0.125, "future_return_count": 2},
+                    },
+                    "test": {"5d": {"future_return_mean": 0.05, "future_return_count": 2}},
+                },
+            }
+        return shared_parts, shared_stats
+
+    monkeypatch.setattr(dataset_service, "build_ssot_ranker_datasets_shared_scan", _fake_build_shared_scan)
+
+    baseline_res = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-03-26",
+        job_id="demo_job_label_baseline",
+        trader_types=["stable", "trend"],
+        feature_scope_spec_by_trader={
+            "paired_control_run_id": "pair_demo_label_001",
+            "paired_control_role": "baseline_shared",
+        },
+    )
+    delta_res = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-03-26",
+        job_id="demo_job_label_delta",
+        trader_types=["stable", "trend"],
+        feature_scope_spec_by_trader={
+            "paired_control_run_id": "pair_demo_label_001",
+            "paired_control_role": "stable_only_delta",
+        },
+        label_spec_overrides_by_trader={
+            "stable": {
+                "tail_risk_threshold": 0.03,
+            }
+        },
+    )
+
+    assert baseline_res["success"] is True
+    assert delta_res["success"] is True
+    assert build_calls == [["stable", "trend"], ["stable", "trend"]]
+    baseline_stable = next(item for item in baseline_res["models"] if item["trader_type"] == "stable")
+    delta_stable = next(item for item in delta_res["models"] if item["trader_type"] == "stable")
+    baseline_trend = next(item for item in baseline_res["models"] if item["trader_type"] == "trend")
+    delta_trend = next(item for item in delta_res["models"] if item["trader_type"] == "trend")
+    assert delta_stable["model_path"] != baseline_stable["model_path"]
+    assert delta_stable["tail_risk_threshold"] == 0.03
+    assert delta_trend["model_path"] == baseline_trend["model_path"]

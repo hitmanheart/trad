@@ -1,0 +1,527 @@
+"""
+文件路径：zservices/preflight/rl_step_c_system_review_service.py
+文件名：rl_step_c_system_review_service.py
+文件职责：
+- 为 Step C 的 `readonly_candidate_for_rl` 字段生成系统级正式删除前复核卡；
+- 复用现有局部 shadow 产物、正式赚钱证据和 `rl_closure_readiness` 门槛；
+- 固定输出 latest + history，供 AI / 人类 / 正式读板统一消费。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+SCHEMA_VERSION = "rl_step_c_system_review_v0"
+DEFAULT_INPUT_ROOT = Path("runtime_data")
+DEFAULT_OUTPUT_ROOT = Path("runtime_data")
+DEFAULT_HISTORY_KEEP = 10
+ALLOWED_FIELDS = {"selection_scores_raw", "effective_scores", "ranked_symbols"}
+
+_CAPABILITY_SCOPE_BY_FIELD: dict[str, str] = {
+    "selection_scores_raw": "raw_selector_score_visibility",
+    "effective_scores": "post_processing_strength_explanation",
+    "ranked_symbols": "candidate_order_projection",
+}
+
+_REPLACEMENT_OWNER_BY_FIELD: dict[str, str] = {
+    "selection_scores_raw": "StockSelector/LGBMRanker/style_fit/stock_selection_quality",
+    "effective_scores": "StockSelector effective scoring + RL post-processing diagnostics",
+    "ranked_symbols": "StockSelector deterministic candidate order projection",
+}
+
+_FIELD_WEIGHT_BY_FIELD: dict[str, str] = {
+    "selection_scores_raw": "light",
+    "effective_scores": "medium",
+    "ranked_symbols": "heavy",
+}
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _try_read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _prune_history(history_dir: Path, keep: int) -> None:
+    rows = sorted(history_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
+    for path in rows[int(max(0, keep)) :]:
+        try:
+            path.unlink()
+        except OSError:
+            continue
+
+
+def _artifact_name(field: str) -> str:
+    return f"rl_step_c_{str(field).strip()}_system_review"
+
+
+def _resolve_smoke_plan_path(*, input_root: Path, field: str) -> Path | None:
+    smoke_root = input_root / "test" / "step_c_readout_smoke" / str(field)
+    if not smoke_root.exists():
+        return None
+    date_dirs = [item for item in smoke_root.iterdir() if item.is_dir()]
+    if not date_dirs:
+        return None
+    latest = sorted(date_dirs, key=lambda item: item.name, reverse=True)[0]
+    candidate = latest / "trading_plan_default.json"
+    return candidate if candidate.exists() else None
+
+
+def _extract_shadow_summary(row: dict[str, Any] | None, field: str) -> dict[str, Any] | None:
+    payload = row if isinstance(row, dict) else {}
+    top_level = payload.get("rl_step_c_shadow_summary") if isinstance(payload.get("rl_step_c_shadow_summary"), dict) else {}
+    nested = (
+        ((payload.get("rl_serving_summary") or {}).get("step_c_shadow_summary"))
+        if isinstance(payload.get("rl_serving_summary"), dict)
+        and isinstance(((payload.get("rl_serving_summary") or {}).get("step_c_shadow_summary")), dict)
+        else {}
+    )
+    for candidate in (top_level, nested):
+        if isinstance(candidate, dict) and str(candidate.get("field_under_test") or "") == str(field):
+            return dict(candidate)
+    return None
+
+
+def _build_local_shadow_summary(*, input_root: Path, field: str) -> dict[str, Any]:
+    plan_path = _resolve_smoke_plan_path(input_root=input_root, field=field)
+    if plan_path is None:
+        return {
+            "status": "missing",
+            "field_under_test": str(field),
+            "traders_total": 0,
+            "traders_with_summary": 0,
+            "local_shadow_passed_count": 0,
+            "row_contract_stable_count": 0,
+            "projection_stable_count": 0,
+            "action_counts_stable_count": 0,
+            "seat_action_mode_counts_stable_count": 0,
+            "difference_symbol_count_total": 0,
+            "allowed_difference_symbol_count_total": 0,
+            "unexpected_difference_symbol_count_total": 0,
+            "summary_line": "缺少 Step C 局部 shadow 隔离计划产物",
+            "by_trader": {},
+            "artifacts": {"plan_path": None},
+        }
+
+    payload = _try_read_json(plan_path) or {}
+    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+    per_trader = diagnostics.get("per_trader") if isinstance(diagnostics.get("per_trader"), dict) else {}
+    by_trader: dict[str, Any] = {}
+    for trader_type, row in per_trader.items():
+        trader_name = str(trader_type or "").strip()
+        if not trader_name or trader_name == "data_manager" or not isinstance(row, dict):
+            continue
+        summary = _extract_shadow_summary(row, str(field))
+        if isinstance(summary, dict):
+            by_trader[trader_name] = summary
+
+    traders_total = len([key for key in per_trader.keys() if str(key or "").strip() and str(key) != "data_manager"])
+    traders_with_summary = len(by_trader)
+    local_shadow_passed_count = sum(1 for row in by_trader.values() if bool(row.get("local_shadow_passed")))
+    row_contract_stable_count = sum(1 for row in by_trader.values() if bool(row.get("row_contract_stable")))
+    projection_stable_count = sum(1 for row in by_trader.values() if bool(row.get("projection_stable")))
+    action_counts_stable_count = sum(1 for row in by_trader.values() if bool(row.get("action_counts_stable")))
+    seat_action_mode_counts_stable_count = sum(
+        1 for row in by_trader.values() if bool(row.get("seat_action_mode_counts_stable"))
+    )
+    difference_symbol_count_total = sum(int(row.get("difference_symbol_count") or 0) for row in by_trader.values())
+    allowed_difference_symbol_count_total = sum(
+        int(row.get("allowed_difference_symbol_count") or 0) for row in by_trader.values()
+    )
+    unexpected_difference_symbol_count_total = sum(
+        int(row.get("unexpected_difference_symbol_count") or 0) for row in by_trader.values()
+    )
+    status = "ready" if traders_with_summary > 0 else "missing"
+    summary_line = (
+        f"已核对 {int(traders_with_summary)}/{int(traders_total)} 个 RL 席位的 Step C 局部 shadow｜"
+        f"通过={int(local_shadow_passed_count)}｜字段={field}"
+        if traders_with_summary > 0
+        else "缺少 Step C 局部 shadow 隔离计划产物"
+    )
+    return {
+        "status": status,
+        "field_under_test": str(field),
+        "traders_total": int(traders_total),
+        "traders_with_summary": int(traders_with_summary),
+        "local_shadow_passed_count": int(local_shadow_passed_count),
+        "row_contract_stable_count": int(row_contract_stable_count),
+        "projection_stable_count": int(projection_stable_count),
+        "action_counts_stable_count": int(action_counts_stable_count),
+        "seat_action_mode_counts_stable_count": int(seat_action_mode_counts_stable_count),
+        "difference_symbol_count_total": int(difference_symbol_count_total),
+        "allowed_difference_symbol_count_total": int(allowed_difference_symbol_count_total),
+        "unexpected_difference_symbol_count_total": int(unexpected_difference_symbol_count_total),
+        "summary_line": summary_line,
+        "by_trader": by_trader,
+        "artifacts": {"plan_path": plan_path.as_posix()},
+    }
+
+
+def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
+    rootcause = _try_read_json(input_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json") or {}
+    readiness = rootcause.get("rl_closure_readiness") if isinstance(rootcause.get("rl_closure_readiness"), dict) else {}
+    current_evidence = readiness.get("current_evidence") if isinstance(readiness.get("current_evidence"), dict) else {}
+    offline_eval = _try_read_json(input_root / "trading_plan_offline_eval_last.json") or {}
+    promotion = _try_read_json(input_root / "promotion_evidence_last.json") or {}
+    profit_path = _try_read_json(input_root / "profit_path_diagnostics_last.json") or {}
+    posterior = _try_read_json(input_root / "position_sizing_posterior_last.json") or {}
+
+    offline_results = offline_eval.get("results") if isinstance(offline_eval.get("results"), dict) else {}
+    promotion_rec = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
+    profitability_gate = promotion.get("profitability_gate") if isinstance(promotion.get("profitability_gate"), dict) else {}
+    posterior_diag = posterior.get("diagnostics") if isinstance(posterior.get("diagnostics"), dict) else {}
+    profit_results = profit_path.get("results") if isinstance(profit_path.get("results"), dict) else {}
+    loss_layer_summary = (
+        profit_results.get("loss_layer_summary")
+        if isinstance(profit_results.get("loss_layer_summary"), dict)
+        else {}
+    )
+    dominant_loss_layers = [
+        str(item or "")
+        for item in (loss_layer_summary.get("dominant_loss_layers") or profit_path.get("dominant_loss_layers") or [])
+        if str(item or "").strip()
+    ]
+    return {
+        "rl_closure_readiness_status": str(readiness.get("status") or "missing"),
+        "formal_mainline_change_allowed": bool(readiness.get("formal_mainline_change_allowed")),
+        "step_c_review_ready": bool(
+            readiness.get("step_c_review_ready")
+            if "step_c_review_ready" in readiness
+            else readiness.get("formal_mainline_change_allowed")
+        ),
+        "rl_closure_reason": str(readiness.get("reason") or ""),
+        "rl_feedback_policy": str(readiness.get("rl_feedback_policy") or ""),
+        "rl_closure_current_evidence": dict(readiness.get("current_evidence") or {})
+        if isinstance(readiness.get("current_evidence"), dict)
+        else {},
+        "rl_closure_must_hold_before_reward_project": [
+            str(item or "")
+            for item in (readiness.get("must_hold_before_reward_project") or [])
+            if str(item or "").strip()
+        ],
+        "profitability_gate_reason": str(
+            current_evidence.get("profitability_gate_reason")
+            or profitability_gate.get("reason")
+            or ""
+        ),
+        "profitability_gate_core_horizons": [
+            str(item or "")
+            for item in (
+                current_evidence.get("profitability_gate_core_horizons")
+                or list((profitability_gate.get("by_horizon") or {}).keys())
+                if isinstance(profitability_gate.get("by_horizon"), dict)
+                else []
+            )
+            if str(item or "").strip()
+        ],
+        "posterior_reason": str(current_evidence.get("posterior_reason") or posterior_diag.get("reason") or ""),
+        "posterior_step_c_review_ready": bool(current_evidence.get("posterior_step_c_review_ready")),
+        "posterior_step_c_review_reason": str(current_evidence.get("posterior_step_c_review_reason") or ""),
+        "posterior_windows_used": int(
+            current_evidence.get("posterior_windows_used")
+            or posterior_diag.get("windows_used")
+            or 0
+        ),
+        "posterior_traders_ready_count": int(
+            current_evidence.get("posterior_traders_ready_count")
+            or posterior_diag.get("traders_ready_count")
+            or 0
+        ),
+        "offline_eval_status": "ready" if offline_results else "missing",
+        "promotion_evidence_status": "ready" if promotion else "missing",
+        "profit_path_status": "ready" if profit_path else "missing",
+        "promotion_decision": str(promotion_rec.get("decision") or ""),
+        "promotion_reason": str(promotion_rec.get("reason") or ""),
+        "dominant_loss_layers": dominant_loss_layers,
+    }
+
+
+def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_gate: dict[str, Any]) -> dict[str, Any]:
+    formal_behavior_blockers: list[str] = []
+    money_gate_blockers: list[str] = []
+    soft_warnings: list[str] = []
+    compare_failures: list[str] = []
+
+    if str(local_shadow.get("status") or "") != "ready":
+        return {
+            "apply_path": "readonly_or_zero_behavior",
+            "apply_path_status": "pending_local_shadow",
+            "path_blockers": ["step_c_local_shadow_missing"],
+            "capability_gate_status": "pending",
+            "capability_migration_ready": False,
+            "capability_blockers": ["step_c_local_shadow_missing"],
+            "capability_scope": str(_CAPABILITY_SCOPE_BY_FIELD.get(str(field), "")),
+            "replacement_owner_module": str(_REPLACEMENT_OWNER_BY_FIELD.get(str(field), "")),
+            "field_weight": str(_FIELD_WEIGHT_BY_FIELD.get(str(field), "")),
+            "formal_behavior_gate_status": "pending",
+            "formal_behavior_apply_allowed": False,
+            "formal_behavior_blockers": [],
+            "zero_behavior_gate_status": "pending",
+            "zero_behavior_apply_allowed": False,
+            "zero_behavior_blockers": ["step_c_local_shadow_missing"],
+            "zero_behavior_scope": "formal_signals_orders_positions_unchanged",
+            "money_gate_status": "pending",
+            "money_gate_blockers": [],
+            "system_review_status": "pending",
+            "ready_for_deletion_discussion": False,
+            "ready_for_formal_deletion": False,
+            "blocking_reason": "step_c_local_shadow_missing",
+            "hard_blockers": [],
+            "compare_failures": [],
+            "soft_warnings": ["step_c_local_shadow_missing"],
+        }
+
+    traders_total = int(local_shadow.get("traders_total") or 0)
+    traders_with_summary = int(local_shadow.get("traders_with_summary") or 0)
+    local_shadow_passed_count = int(local_shadow.get("local_shadow_passed_count") or 0)
+    row_contract_stable_count = int(local_shadow.get("row_contract_stable_count") or 0)
+    projection_stable_count = int(local_shadow.get("projection_stable_count") or 0)
+    action_counts_stable_count = int(local_shadow.get("action_counts_stable_count") or 0)
+    seat_action_mode_counts_stable_count = int(local_shadow.get("seat_action_mode_counts_stable_count") or 0)
+    unexpected_difference_symbol_count_total = int(local_shadow.get("unexpected_difference_symbol_count_total") or 0)
+
+    if traders_total <= 0 or traders_with_summary <= 0:
+        return {
+            "apply_path": "readonly_or_zero_behavior",
+            "apply_path_status": "pending_local_shadow",
+            "path_blockers": ["step_c_local_shadow_missing"],
+            "capability_gate_status": "pending",
+            "capability_migration_ready": False,
+            "capability_blockers": ["step_c_local_shadow_missing"],
+            "capability_scope": str(_CAPABILITY_SCOPE_BY_FIELD.get(str(field), "")),
+            "replacement_owner_module": str(_REPLACEMENT_OWNER_BY_FIELD.get(str(field), "")),
+            "field_weight": str(_FIELD_WEIGHT_BY_FIELD.get(str(field), "")),
+            "formal_behavior_gate_status": "pending",
+            "formal_behavior_apply_allowed": False,
+            "formal_behavior_blockers": [],
+            "zero_behavior_gate_status": "pending",
+            "zero_behavior_apply_allowed": False,
+            "zero_behavior_blockers": ["step_c_local_shadow_missing"],
+            "zero_behavior_scope": "formal_signals_orders_positions_unchanged",
+            "money_gate_status": "pending",
+            "money_gate_blockers": [],
+            "system_review_status": "pending",
+            "ready_for_deletion_discussion": False,
+            "ready_for_formal_deletion": False,
+            "blocking_reason": "step_c_local_shadow_missing",
+            "hard_blockers": [],
+            "compare_failures": [],
+            "soft_warnings": ["step_c_local_shadow_missing"],
+        }
+    if traders_with_summary < traders_total:
+        compare_failures.append("local_shadow_summary_missing_for_some_traders")
+    if local_shadow_passed_count < traders_with_summary:
+        compare_failures.append("local_shadow_not_passed_for_all_traders")
+    if unexpected_difference_symbol_count_total > 0:
+        compare_failures.append("unexpected_difference_symbols_detected")
+
+    if str(system_review_gate.get("offline_eval_status") or "") != "ready":
+        money_gate_blockers.append("offline_eval_missing")
+    if str(system_review_gate.get("promotion_evidence_status") or "") != "ready":
+        money_gate_blockers.append("promotion_evidence_missing")
+    if str(system_review_gate.get("profit_path_status") or "") != "ready":
+        money_gate_blockers.append("profit_path_diagnostics_missing")
+    if not bool(system_review_gate.get("step_c_review_ready")):
+        formal_behavior_blockers.append("rl_closure_readiness_not_ready")
+    if str(system_review_gate.get("promotion_decision") or "") == "propose_pause_and_investigate":
+        money_gate_blockers.append("promotion_recommendation_blocked")
+    if list(system_review_gate.get("dominant_loss_layers") or []):
+        money_gate_blockers.append("profit_path_has_dominant_loss_layers")
+
+    if str(field) in {"effective_scores", "ranked_symbols"}:
+        soft_warnings.append(f"{field}_is_heavier_than_selection_scores_raw")
+
+    capability_migration_ready = not compare_failures
+    capability_gate_status = "passed" if capability_migration_ready else "failed"
+    zero_behavior_blockers: list[str] = list(compare_failures)
+    if row_contract_stable_count < traders_with_summary:
+        zero_behavior_blockers.append("row_contract_changed")
+    if projection_stable_count < traders_with_summary:
+        zero_behavior_blockers.append("projection_changed")
+    if action_counts_stable_count < traders_with_summary:
+        zero_behavior_blockers.append("action_counts_changed")
+    if seat_action_mode_counts_stable_count < traders_with_summary:
+        zero_behavior_blockers.append("seat_action_mode_counts_changed")
+    zero_behavior_blockers = list(dict.fromkeys(zero_behavior_blockers))
+    zero_behavior_apply_allowed = bool(capability_migration_ready and not zero_behavior_blockers)
+    zero_behavior_gate_status = (
+        "passed" if zero_behavior_apply_allowed else ("failed" if zero_behavior_blockers else capability_gate_status)
+    )
+    formal_behavior_blockers = list(dict.fromkeys(formal_behavior_blockers + money_gate_blockers))
+    money_gate_status = "passed" if not money_gate_blockers else "blocked"
+    formal_behavior_apply_allowed = bool(capability_migration_ready and not formal_behavior_blockers)
+    ready_for_deletion_discussion = bool(capability_migration_ready)
+    blocking_reason = (formal_behavior_blockers or compare_failures or [""])[0]
+    if zero_behavior_apply_allowed:
+        apply_path = "readonly_or_zero_behavior"
+        apply_path_status = "ready_for_zero_behavior_cleanup"
+        path_blockers: list[str] = []
+    elif capability_migration_ready:
+        apply_path = "bounded_responsibility_transfer"
+        apply_path_status = "blocked_by_system_evidence" if formal_behavior_blockers else "ready_for_bounded_transfer_review"
+        path_blockers = list(formal_behavior_blockers)
+    else:
+        apply_path = "readonly_or_zero_behavior"
+        apply_path_status = "blocked_by_local_compare"
+        path_blockers = list(compare_failures or zero_behavior_blockers)
+
+    base = {
+        "apply_path": apply_path,
+        "apply_path_status": apply_path_status,
+        "path_blockers": path_blockers,
+        "capability_gate_status": capability_gate_status,
+        "capability_migration_ready": bool(capability_migration_ready),
+        "capability_blockers": list(compare_failures),
+        "capability_scope": str(_CAPABILITY_SCOPE_BY_FIELD.get(str(field), "")),
+        "replacement_owner_module": str(_REPLACEMENT_OWNER_BY_FIELD.get(str(field), "")),
+        "field_weight": str(_FIELD_WEIGHT_BY_FIELD.get(str(field), "")),
+        "formal_behavior_gate_status": "passed" if formal_behavior_apply_allowed else ("blocked" if formal_behavior_blockers else capability_gate_status),
+        "formal_behavior_apply_allowed": bool(formal_behavior_apply_allowed),
+        "formal_behavior_blockers": formal_behavior_blockers,
+        "zero_behavior_gate_status": zero_behavior_gate_status,
+        "zero_behavior_apply_allowed": bool(zero_behavior_apply_allowed),
+        "zero_behavior_blockers": zero_behavior_blockers,
+        "zero_behavior_scope": "formal_signals_orders_positions_unchanged",
+        "money_gate_status": money_gate_status,
+        "money_gate_blockers": money_gate_blockers,
+        "hard_blockers": formal_behavior_blockers,
+        "compare_failures": compare_failures,
+        "soft_warnings": soft_warnings,
+    }
+
+    if formal_behavior_blockers:
+        return {
+            **base,
+            "system_review_status": "blocked",
+            "ready_for_deletion_discussion": ready_for_deletion_discussion,
+            "ready_for_formal_deletion": False,
+            "blocking_reason": blocking_reason,
+        }
+    if compare_failures:
+        return {
+            **base,
+            "system_review_status": "failed",
+            "ready_for_deletion_discussion": False,
+            "ready_for_formal_deletion": False,
+            "blocking_reason": compare_failures[0],
+        }
+    return {
+        **base,
+        "system_review_status": "passed",
+        "ready_for_deletion_discussion": True,
+        "ready_for_formal_deletion": True,
+        "blocking_reason": "",
+    }
+
+
+def generate_rl_step_c_system_review(
+    *,
+    field: str,
+    input_root: Path = DEFAULT_INPUT_ROOT,
+    output_root: Path = DEFAULT_OUTPUT_ROOT,
+    write: bool = True,
+    history_keep: int = DEFAULT_HISTORY_KEEP,
+) -> dict[str, Any]:
+    field_name = str(field or "").strip()
+    if field_name not in ALLOWED_FIELDS:
+        raise ValueError(f"unsupported field: {field_name}")
+
+    artifact_name = _artifact_name(field_name)
+    local_shadow = _build_local_shadow_summary(input_root=input_root, field=field_name)
+    system_review_gate = _build_system_review_gate(input_root=input_root)
+    decision = _build_decision(field=field_name, local_shadow=local_shadow, system_review_gate=system_review_gate)
+
+    headline = (
+        f"Step C 系统级复核：{field_name} 当前为 {decision['system_review_status']}，"
+        f"ready_for_deletion_discussion={'yes' if decision['ready_for_deletion_discussion'] else 'no'}，"
+        f"ready_for_formal_deletion={'yes' if decision['ready_for_formal_deletion'] else 'no'}"
+    )
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "generated_at": _utc_now_iso(),
+        "field": field_name,
+        "status": "ok",
+        "apply_path": str(decision.get("apply_path") or ""),
+        "apply_path_status": str(decision.get("apply_path_status") or ""),
+        "path_blockers": list(decision.get("path_blockers") or []),
+        "capability_gate_status": str(decision.get("capability_gate_status") or ""),
+        "capability_migration_ready": bool(decision.get("capability_migration_ready")),
+        "capability_blockers": list(decision.get("capability_blockers") or []),
+        "capability_scope": str(decision.get("capability_scope") or ""),
+        "replacement_owner_module": str(decision.get("replacement_owner_module") or ""),
+        "field_weight": str(decision.get("field_weight") or ""),
+        "formal_behavior_gate_status": str(decision.get("formal_behavior_gate_status") or ""),
+        "formal_behavior_apply_allowed": bool(decision.get("formal_behavior_apply_allowed")),
+        "formal_behavior_blockers": list(decision.get("formal_behavior_blockers") or []),
+        "zero_behavior_gate_status": str(decision.get("zero_behavior_gate_status") or ""),
+        "zero_behavior_apply_allowed": bool(decision.get("zero_behavior_apply_allowed")),
+        "zero_behavior_blockers": list(decision.get("zero_behavior_blockers") or []),
+        "zero_behavior_scope": str(decision.get("zero_behavior_scope") or ""),
+        "money_gate_status": str(decision.get("money_gate_status") or ""),
+        "money_gate_blockers": list(decision.get("money_gate_blockers") or []),
+        "system_review_status": str(decision.get("system_review_status") or ""),
+        "ready_for_deletion_discussion": bool(decision.get("ready_for_deletion_discussion")),
+        "ready_for_formal_deletion": bool(decision.get("ready_for_formal_deletion")),
+        "blocking_reason": str(decision.get("blocking_reason") or ""),
+        "headline": headline,
+        "rollback_plan": "keep_rl_default_inputs_and_continue_readonly_shadow",
+        "hard_blockers": list(decision.get("hard_blockers") or []),
+        "compare_failures": list(decision.get("compare_failures") or []),
+        "soft_warnings": list(decision.get("soft_warnings") or []),
+        "local_shadow": local_shadow,
+        "system_review_gate": system_review_gate,
+        "evidence_refs": {
+            "local_shadow_plan_path": (
+                ((local_shadow.get("artifacts") or {}).get("plan_path"))
+                if isinstance(local_shadow.get("artifacts"), dict)
+                else None
+            ),
+            "offline_eval_last": (input_root / "trading_plan_offline_eval_last.json").as_posix(),
+            "promotion_evidence_last": (input_root / "promotion_evidence_last.json").as_posix(),
+            "profit_path_diagnostics_last": (input_root / "profit_path_diagnostics_last.json").as_posix(),
+            "fix_jiaqiang_stage1_rootcause_last": (
+                input_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json"
+            ).as_posix(),
+        },
+        "artifacts": {
+            "last_path": (output_root / "tmp" / f"{artifact_name}_last.json").as_posix(),
+            "history_dir": (output_root / "tmp" / f"{artifact_name}_history").as_posix(),
+        },
+    }
+
+    if write:
+        out_last = output_root / "tmp" / f"{artifact_name}_last.json"
+        out_hist_dir = output_root / "tmp" / f"{artifact_name}_history"
+        stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        out_hist = out_hist_dir / f"{stamp}_{artifact_name}.json"
+        _safe_write_json(out_last, payload)
+        _safe_write_json(out_hist, payload)
+        _prune_history(out_hist_dir, int(history_keep))
+    return payload
+
+
+__all__ = [
+    "ALLOWED_FIELDS",
+    "DEFAULT_HISTORY_KEEP",
+    "DEFAULT_INPUT_ROOT",
+    "DEFAULT_OUTPUT_ROOT",
+    "SCHEMA_VERSION",
+    "generate_rl_step_c_system_review",
+]

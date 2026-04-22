@@ -96,6 +96,67 @@ def test_run_stock_selector_quality_repair_builds_review_report(tmp_path: Path) 
             }
         },
     )
+    _write_json(
+        runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "quality_section": {
+                "upstream_selection_repair_priority": {
+                    "status": "ready",
+                    "summary_line": "先修=explorer/opportunistic/trend",
+                    "priority_rows": [
+                        {
+                            "trader_type": "explorer",
+                            "priority_tier": "high",
+                            "blocking_horizons": ["20d", "60d"],
+                            "weighted_top10_avg_return": -0.06,
+                            "reason": "explorer 同时出现在 promotion tail",
+                        },
+                        {
+                            "trader_type": "opportunistic",
+                            "priority_tier": "high",
+                            "blocking_horizons": ["20d", "60d"],
+                            "weighted_top10_avg_return": -0.02,
+                            "reason": "opportunistic 同时出现在 promotion tail",
+                        },
+                        {
+                            "trader_type": "trend",
+                            "priority_tier": "high",
+                            "blocking_horizons": ["20d", "60d"],
+                            "weighted_top10_avg_return": 0.04,
+                            "reason": "trend 同时出现在 promotion tail",
+                        },
+                    ],
+                }
+            }
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selector_factor_matrix.json",
+        {
+            "current_production": {
+                "feature_scope_by_trader": {
+                    "stable": "shared_scope_all_traders",
+                    "trend": "trend_minus_legacy_noise_keep_core_v1",
+                    "opportunistic": "shared_scope_all_traders",
+                    "explorer": "shared_scope_all_traders",
+                }
+            },
+            "pending_review_experiments": [
+                {
+                    "run_id": "selector_quality_repair__pending_explorer",
+                    "feature_scope_experiment": "fscope_e",
+                    "target_traders": ["explorer"],
+                }
+            ],
+            "experiment_records": [
+                {
+                    "run_id": "selector_quality_repair__adopted_trend",
+                    "feature_scope_experiment": "fscope_t",
+                    "target_traders": ["trend"],
+                }
+            ],
+        },
+    )
 
     out = run_stock_selector_quality_repair(
         runtime_dir=runtime_dir,
@@ -128,6 +189,14 @@ def test_run_stock_selector_quality_repair_builds_review_report(tmp_path: Path) 
     assert final_score_layer["ranking"] == ["trend", "stable"]
     assert final_score_layer["best_trader"]["trader_type"] == "trend"
     assert final_score_layer["worst_trader"]["trader_type"] == "stable"
+    priority_plan = out["priority_repair_plan"]
+    assert priority_plan["status"] == "ready"
+    rows_by_trader = {str(item["trader_type"]): item for item in priority_plan["recommendations"]}
+    assert rows_by_trader["opportunistic"]["recommendation_status"] == "ready_to_run"
+    assert rows_by_trader["opportunistic"]["feature_scope_experiment"] == "fscope_o"
+    assert rows_by_trader["explorer"]["recommendation_status"] == "pending_review"
+    assert rows_by_trader["trend"]["recommendation_status"] == "already_active_in_production"
+    assert "opportunistic" in priority_plan["focus_order"]
     assert out["inputs"]["paired_control_history_keep_runs"] == 6
     assert (runtime_dir / "stock_selector_quality_repair_last.json").exists()
 
@@ -141,6 +210,116 @@ def test_shared_dataset_cache_root_prefers_env_override(tmp_path: Path, monkeypa
     out = repair_tool._paired_control_shared_dataset_cache_root(tmp_path / "runtime_data")
 
     assert out == override_root
+
+
+def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_path: Path) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    _write_json(
+        runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "quality_section": {
+                "upstream_selection_repair_priority": {
+                    "status": "ready",
+                    "priority_rows": [
+                        {
+                            "trader_type": "explorer",
+                            "priority_tier": "high",
+                            "blocking_horizons": ["20d", "60d"],
+                            "weighted_top10_avg_return": -0.06,
+                            "reason": "explorer 拖累 tail",
+                        }
+                    ],
+                }
+            }
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selection_quality_history" / "baseline.json",
+        {
+            "by_trader": {
+                "explorer": {
+                    "topk_quality_by_horizon": {
+                        "5d": {"avg_return": 0.01},
+                        "10d": {"avg_return": -0.01},
+                        "20d": {"avg_return": -0.02},
+                        "60d": {"avg_return": -0.03},
+                    }
+                }
+            }
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selection_quality_history" / "candidate.json",
+        {
+            "by_trader": {
+                "explorer": {
+                    "topk_quality_by_horizon": {
+                        "5d": {"avg_return": -0.01},
+                        "10d": {"avg_return": -0.03},
+                        "20d": {"avg_return": -0.04},
+                        "60d": {"avg_return": -0.05},
+                    }
+                }
+            }
+        },
+    )
+    matrix = {
+        "current_production": {
+            "feature_scope_by_trader": {
+                "explorer": "shared_scope_all_traders",
+            }
+        },
+        "pending_review_experiments": [
+            {
+                "run_id": "candidate_run",
+                "feature_scope_experiment": "fscope_e",
+                "paired_control_run_id": "pair_demo",
+                "paired_control_role": "explorer_only_delta",
+                "target_traders": ["explorer"],
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate.json",
+            }
+        ],
+        "experiment_records": [
+            {
+                "run_id": "baseline_run",
+                "paired_control_run_id": "pair_demo",
+                "paired_control_role": "baseline_shared",
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/baseline.json",
+            },
+            {
+                "run_id": "candidate_run",
+                "feature_scope_experiment": "fscope_e",
+                "paired_control_run_id": "pair_demo",
+                "paired_control_role": "explorer_only_delta",
+                "target_traders": ["explorer"],
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate.json",
+            },
+        ],
+    }
+
+    plan = repair_tool._build_priority_repair_plan(
+        runtime_dir=runtime_dir,
+        as_of_date="2026-04-21",
+        rootcause_payload=json.loads((runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json").read_text(encoding="utf-8")),
+        factor_matrix_payload=matrix,
+    )
+
+    row = plan["recommendations"][0]
+    assert row["trader_type"] == "explorer"
+    assert row["recommendation_status"] == "pending_review_negative_do_not_adopt"
+    assert row["next_action"] == "do_not_adopt_same_preset_run_fallback_label_domain_experiment"
+    assert row["suggested_command"] == ""
+    assert row["fallback_label_domain_experiment"] == "selector_explorer_repair_confirmation_v1"
+    assert row["fallback_label_paired_control_role"] == "explorer_label_only_delta"
+    assert (
+        "--retrain-trader-label-domain-experiment selector_explorer_repair_confirmation_v1"
+        in row["fallback_label_suggested_command"]
+    )
+    assert row["paired_target_delta_summaries"][0]["delta_weighted_top10_avg_return"] < 0.0
+    assert "旧方案为负需新设计=explorer" in plan["summary_line"]
+    assert "标签新方案可跑=explorer" in plan["summary_line"]
 
 
 def test_run_stock_selector_quality_repair_can_retrain_and_adopt(tmp_path: Path, monkeypatch) -> None:
@@ -1369,11 +1548,176 @@ def test_run_stock_selector_quality_repair_applies_shared_label_domain_experimen
     assert out["reference_classification"]["reference_kind"] == "paired_control_formal_reference"
     assert out["paired_control_plan"]["effective_scope_ids_by_trader"]["stable"] == "shared_scope_all_traders"
     assert out["experiment_accounting"]["experiment_domain"] == "label_domain"
+    assert out["experiment_accounting"]["label_domain_experiment"] == "l4_raw_return_plus_no_industry_neutral"
+    assert out["experiment_accounting"]["label_domain_experiment_kind"] == "shared_label_domain"
     assert out["experiment_accounting"]["shared_label_domain_experiment"] == "l4_raw_return_plus_no_industry_neutral"
+    assert out["experiment_accounting"]["trader_label_domain_experiment"] == ""
     assert out["experiment_accounting"]["has_label_domain_delta"] is True
     assert out["experiment_accounting"]["has_factor_domain_delta"] is False
     assert out["retrain_result"]["label_distribution_by_trader"]["stable"]["train"]["p50"] == 0.01
     assert out["retrain_result"]["market_state_slice_diagnostics_by_trader"]["stable"]["val"]["20d"]["by_market_trend_direction"][0]["slice_value"] == "bullish"
+
+
+def test_run_stock_selector_quality_repair_applies_trader_label_domain_experiment_preset(tmp_path: Path, monkeypatch) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
+    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
+    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
+    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+
+    captured: dict[str, object] = {}
+
+    def _fake_retrain(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        return {
+            "success": True,
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
+            "training_profile_id": "profile_demo__trader_label_domain",
+            "paired_control_run_id": "pair_demo_label_e_001",
+            "paired_control_role": "explorer_label_only_delta",
+            "label_spec_overrides_by_trader": dict(kwargs.get("label_spec_overrides_by_trader") or {}),
+            "training_parameter_snapshot": {
+                "sample_time_decay_half_life_days": kwargs.get("sample_time_decay_half_life_days"),
+                "label_spec_overrides_by_trader": dict(kwargs.get("label_spec_overrides_by_trader") or {}),
+            },
+            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
+            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
+            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
+            "stock_selection_quality_summary_by_trader": {},
+            "models": [],
+        }
+
+    monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
+
+    out = repair_tool.run_stock_selector_quality_repair(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-04-21",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        refresh_training_manifest_snapshot=False,
+        manifest_path=None,
+        run_retrain=True,
+        auto_adopt=False,
+        env_tag="global",
+        note="demo",
+        write=False,
+        retrain_trader_label_domain_experiment="label_e_repair_tail_guard_008",
+        retrain_paired_control_run_id="pair_demo_label_e_001",
+    )
+
+    assert captured["sample_time_decay_half_life_days"] == 84
+    overrides = dict(captured["label_spec_overrides_by_trader"] or {})
+    assert list(overrides.keys()) == ["explorer"]
+    assert overrides["explorer"]["label_family"] == "structural_repair_v1"
+    assert overrides["explorer"]["tail_risk_threshold"] == 0.08
+    assert out["inputs"]["retrain_label_domain_experiment"] == "label_e_repair_tail_guard_008"
+    assert out["inputs"]["retrain_shared_label_domain_experiment"] == ""
+    assert out["inputs"]["retrain_trader_label_domain_experiment"] == "label_e_repair_tail_guard_008"
+    assert out["inputs"]["retrain_paired_control_role"] == "explorer_label_only_delta"
+    assert out["reference_classification"]["reference_kind"] == "paired_control_formal_reference"
+    assert out["paired_control_plan"]["target_traders"] == ["explorer"]
+    assert out["paired_control_plan"]["effective_scope_ids_by_trader"]["explorer"] == "shared_scope_all_traders"
+    assert out["experiment_accounting"]["experiment_domain"] == "label_domain"
+    assert out["experiment_accounting"]["label_domain_experiment"] == "label_e_repair_tail_guard_008"
+    assert out["experiment_accounting"]["label_domain_experiment_kind"] == "per_trader_label_domain"
+    assert out["experiment_accounting"]["shared_label_domain_experiment"] == ""
+    assert out["experiment_accounting"]["trader_label_domain_experiment"] == "label_e_repair_tail_guard_008"
+    assert out["experiment_accounting"]["label_override_traders"] == ["explorer"]
+
+
+def test_run_stock_selector_quality_repair_applies_next_selector_hypothesis_presets(tmp_path: Path, monkeypatch) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
+    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
+    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
+    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+
+    captured_runs: list[dict[str, object]] = []
+
+    def _fake_retrain(**kwargs):  # noqa: ANN003
+        captured_runs.append(dict(kwargs))
+        role = str(kwargs.get("paired_control_role") or "")
+        overrides = dict(kwargs.get("label_spec_overrides_by_trader") or {})
+        return {
+            "success": True,
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
+            "training_profile_id": "profile_demo__next_selector_hypothesis",
+            "paired_control_run_id": str(kwargs.get("paired_control_run_id") or ""),
+            "paired_control_role": role,
+            "label_spec_overrides_by_trader": overrides,
+            "training_parameter_snapshot": {
+                "sample_time_decay_half_life_days": kwargs.get("sample_time_decay_half_life_days"),
+                "label_spec_overrides_by_trader": overrides,
+            },
+            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
+            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
+            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
+            "stock_selection_quality_summary_by_trader": {},
+            "models": [],
+        }
+
+    monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
+
+    explorer_out = repair_tool.run_stock_selector_quality_repair(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-04-21",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        refresh_training_manifest_snapshot=False,
+        manifest_path=None,
+        run_retrain=True,
+        auto_adopt=False,
+        env_tag="global",
+        note="demo",
+        write=False,
+        retrain_trader_label_domain_experiment="selector_explorer_repair_confirmation_v1",
+        retrain_paired_control_run_id="pair_demo_selector_e_001",
+    )
+    opportunistic_out = repair_tool.run_stock_selector_quality_repair(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-04-21",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        refresh_training_manifest_snapshot=False,
+        manifest_path=None,
+        run_retrain=True,
+        auto_adopt=False,
+        env_tag="global",
+        note="demo",
+        write=False,
+        retrain_trader_label_domain_experiment="selector_opportunistic_executable_quality_breakout_v1",
+        retrain_paired_control_run_id="pair_demo_selector_o_001",
+    )
+
+    explorer_overrides = dict(captured_runs[0]["label_spec_overrides_by_trader"] or {})
+    assert list(explorer_overrides.keys()) == ["explorer"]
+    assert explorer_overrides["explorer"]["label_family"] == "structural_repair_v1"
+    assert explorer_overrides["explorer"]["label_epsilon"] == 0.008
+    assert explorer_overrides["explorer"]["tail_risk_threshold"] == 0.10
+    assert explorer_out["inputs"]["retrain_paired_control_role"] == "explorer_label_only_delta"
+    assert explorer_out["experiment_accounting"]["trader_label_domain_experiment"] == (
+        "selector_explorer_repair_confirmation_v1"
+    )
+    assert explorer_out["paired_control_plan"]["target_traders"] == ["explorer"]
+
+    opportunistic_overrides = dict(captured_runs[1]["label_spec_overrides_by_trader"] or {})
+    assert list(opportunistic_overrides.keys()) == ["opportunistic"]
+    assert opportunistic_overrides["opportunistic"]["label_family"] == "asymmetric_offense_v2"
+    assert opportunistic_overrides["opportunistic"]["label_epsilon"] == 0.007
+    assert opportunistic_overrides["opportunistic"]["tail_risk_threshold"] == 0.09
+    assert opportunistic_out["inputs"]["retrain_paired_control_role"] == "opportunistic_label_only_delta"
+    assert opportunistic_out["experiment_accounting"]["trader_label_domain_experiment"] == (
+        "selector_opportunistic_executable_quality_breakout_v1"
+    )
+    assert opportunistic_out["paired_control_plan"]["target_traders"] == ["opportunistic"]
 
 
 def test_run_stock_selector_quality_repair_applies_feature_scope_experiment_preset(tmp_path: Path, monkeypatch) -> None:
@@ -1467,7 +1811,7 @@ def test_run_stock_selector_quality_repair_blocks_mixing_feature_scope_and_label
     _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
     _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
 
-    with pytest.raises(ValueError, match="feature_scope_experiment_conflicts_with_shared_label_domain_experiment"):
+    with pytest.raises(ValueError, match="feature_scope_experiment_conflicts_with_label_domain_experiment"):
         repair_tool.run_stock_selector_quality_repair(
             runtime_dir=runtime_dir,
             model_dir=model_dir,

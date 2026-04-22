@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 from zservices.preflight.held_action_formal_candidate_evidence_service import (
+    discover_formal_candidate_reports_roots,
     generate_held_action_formal_candidate_evidence,
 )
 
@@ -84,9 +85,17 @@ def test_generate_held_action_formal_candidate_evidence_summarises_existing_repo
     assert out["totals"]["same_direction_count"] == 1
     assert out["totals"]["formal_candidate_allowed_count"] == 1
     assert out["by_trader"]["explorer"]["formal_candidate_allowed_count"] == 1
+    assert out["same_direction_assist_stage"] == "h1_formal_candidate"
+    assert out["h2_candidate_by_trader"]["explorer"] is True
+    assert out["h2_candidate_by_trader"]["trend"] is False
+    assert out["formal_disabled_with_reason_by_trader"]["explorer"] == "system_level_apply_not_requested"
+    assert out["formal_disabled_with_reason_by_trader"]["trend"] == "same_direction_evidence_missing"
+    assert out["same_direction_assist_readiness_by_trader"]["explorer"]["same_direction_assist_stage"] == "h2_candidate"
+    assert out["same_direction_assist_readiness_by_trader"]["trend"]["same_direction_assist_stage"] == "h1_formal_candidate"
     assert calls and all(call["evidence_mode"] == "formal_candidate" and call["write"] is False for call in calls)
     saved = json.loads((output_root / "tmp" / "held_action_formal_candidate_evidence_last.json").read_text(encoding="utf-8"))
     assert saved["consumer_boundaries"]["forbidden"][0] == "formal holding decision"
+    assert saved["h2_readiness_summary"]["uniform_contract_required"] is True
 
 
 def test_generate_held_action_formal_candidate_evidence_handles_no_actions(tmp_path, monkeypatch) -> None:
@@ -106,6 +115,8 @@ def test_generate_held_action_formal_candidate_evidence_handles_no_actions(tmp_p
     assert out["status"] == "no_held_actions_found"
     assert out["formal_use_allowed"] is False
     assert out["summary"]["formal_candidate_allowed_rate"] is None
+    assert out["h2_candidate_by_trader"]["explorer"] is False
+    assert out["formal_disabled_with_reason_by_trader"]["explorer"] == "no_held_actions_in_window"
 
 
 def test_generate_held_action_formal_candidate_evidence_supports_contexts_and_custom_output_root(
@@ -155,6 +166,56 @@ def test_generate_held_action_formal_candidate_evidence_supports_contexts_and_cu
     assert out["by_root"][0]["trace_id"] == "demo_trace"
     assert out["examples"][0]["source_lane"] == "replay"
     assert out["examples"][0]["trace_id"] == "demo_trace"
+    assert out["h2_readiness_summary"]["eligible_traders"] == ["explorer"]
     assert out["artifacts"]["last_path"].endswith(
         "runtime_data/held_action_replay_sandboxes/demo_trace/round2/evidence/tmp/held_action_formal_candidate_evidence_last.json"
     )
+
+
+def test_discover_formal_candidate_reports_roots_prefers_official_reset_and_vetted_replay(tmp_path) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_dir = repo_root / "runtime_data"
+    official = repo_root / "reports" / "trader_plans"
+    reset_root = runtime_dir / "reset_archives" / "trading_reset_demo" / "reports__trader_plans"
+    replay_root = runtime_dir / "production_aligned_replay_generated_plans" / "demo_run"
+    replay_bad_root = runtime_dir / "production_aligned_replay_generated_plans" / "bad_run"
+    official.mkdir(parents=True, exist_ok=True)
+    reset_root.mkdir(parents=True, exist_ok=True)
+    replay_root.mkdir(parents=True, exist_ok=True)
+    replay_bad_root.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "production_aligned_replay_history").mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "production_aligned_replay_last.json").write_text(
+        json.dumps(
+            {
+                "request": {"account_snapshot_root": "runtime_data/held_action_replay_sandboxes/demo/accounting/account_snapshot_history"},
+                "results": {"effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/demo_run"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (runtime_dir / "production_aligned_replay_history" / "bad.json").write_text(
+        json.dumps(
+            {
+                "request": {"account_snapshot_root": ""},
+                "results": {"effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/bad_run"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    roots_without_replay = discover_formal_candidate_reports_roots(
+        repo_root=repo_root,
+        runtime_dir=runtime_dir,
+        include_replay=False,
+    )
+    roots_with_replay = discover_formal_candidate_reports_roots(
+        repo_root=repo_root,
+        runtime_dir=runtime_dir,
+        include_replay=True,
+    )
+
+    assert official in roots_without_replay
+    assert reset_root in roots_without_replay
+    assert replay_root not in roots_without_replay
+    assert replay_root in roots_with_replay
+    assert replay_bad_root not in roots_with_replay

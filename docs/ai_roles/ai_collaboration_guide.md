@@ -141,7 +141,7 @@
 - **主要职责**：
   - 指标服务：
     - 基于回测/评估结果统一计算绩效指标（如 total_return、sharpe_ratio、max_drawdown 等）；
-    - 在 SSOT 模式与 Backtest 模式下统一 Sharpe + risk_free_rate 等关键计算方式（与 `fix-metric1.md` 对齐）。
+    - 在 SSOT 模式与 Backtest 模式下统一 Sharpe + risk_free_rate 等关键计算方式（以 `PerformanceMetricsService`、`PROJECT_CONTRACTS.md` 与当前测试治理记录为准）。
   - 自进化监控：
     - 从统一评估结果中提取代际表现（fitness、收敛性、多样性等），为可视化与参数调整提供输入；
     - 遵守 `EvolutionGenerationRecord` / `EvolutionSummaryStats` 等契约。

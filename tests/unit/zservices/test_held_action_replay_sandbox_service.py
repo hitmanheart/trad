@@ -36,13 +36,20 @@ def test_build_isolated_account_snapshots_from_portfolio_history_writes_history_
         snapshot_root=snapshot_root,
         trace_id="demo_trace",
         paper_payload_path="runtime_data/demo/paper_trading_last.json",
+        owner_trader="trend",
     )
 
     assert out["status"] == "ok"
     assert out["snapshot_count"] == 2
+    assert out["seat_ledger_count"] == 2
     latest = json.loads((snapshot_root.parent / "account_snapshot_last.json").read_text(encoding="utf-8"))
     assert latest["as_of_date"] == "2026-01-06"
     assert latest["positions"]["000002.SZ"]["shares"] == 500.0
+    assert latest["positions"]["000002.SZ"]["seat_holdings"][0]["seat_id"] == "trend"
+    seat_ledger = json.loads(
+        (snapshot_root.parent / "seat_ledger_history" / "2026-01-06_seat_ledger.json").read_text(encoding="utf-8")
+    )
+    assert seat_ledger["seats"]["trend"]["positions"]["000002.SZ"]["shares_total"] == 500.0
 
 
 def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, monkeypatch) -> None:
@@ -132,23 +139,34 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, m
     out = svc.run_held_action_replay_sandbox(
         start_date="2026-01-05",
         end_date="2026-01-06",
+        plan_root="runtime_data/reset_archives/demo/reports__trader_plans",
+        round1_replay_mode="historical_artifacts_only",
         snapshot_root="runtime_data/stock_selection_history",
         sandbox_root_base=str(tmp_path / "sandbox"),
+        paper_trader_type="trend",
         trace_id="trace_demo",
     )
 
     assert out["status"] == "ok"
     assert len(calls["replay"]) == 2
+    assert calls["replay"][0]["plan_root"] == "runtime_data/reset_archives/demo/reports__trader_plans"
+    assert calls["replay"][1]["plan_root"] == "runtime_data/reset_archives/demo/reports__trader_plans"
+    assert calls["replay"][0]["replay_mode"] == "historical_artifacts_only"
+    assert calls["replay"][1]["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert calls["replay"][1]["account_snapshot_root"].endswith("account_snapshot_history")
-    assert calls["paper"][0]["trader_type"] == "default"
+    assert calls["paper"][0]["trader_type"] == "trend"
     assert calls["paper"][0]["apply_epoch_reset"] is False
     assert calls["evidence"][0]["reports_root_contexts"]
     context = next(iter(calls["evidence"][0]["reports_root_contexts"].values()))
     assert context["source_lane"] == "replay"
     assert context["trace_id"] == "trace_demo"
     assert out["paper_trading"]["trade_count"] == 1
+    assert out["paper_trading"]["paper_trader_type"] == "trend"
     assert out["paper_trading"]["portfolio_nonzero_position_days"] == 2
     assert out["paper_trading"]["signals_days_with_any_signal"] == 1
     assert out["paper_trading"]["root_cause_tags"] == []
+    assert out["inputs"]["plan_root"] == "runtime_data/reset_archives/demo/reports__trader_plans"
+    assert out["inputs"]["round1_replay_mode"] == "historical_artifacts_only"
     assert (tmp_path / "sandbox" / "trace_demo" / "paper" / "paper_trading_last.json").exists()
     assert (tmp_path / "sandbox" / "trace_demo" / "accounting" / "account_snapshot_history" / "2026-01-06_account_snapshot.json").exists()
+    assert (tmp_path / "sandbox" / "trace_demo" / "accounting" / "seat_ledger_history" / "2026-01-06_seat_ledger.json").exists()
