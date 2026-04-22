@@ -136,7 +136,7 @@
   - 当前正式模型版本入口（给新窗口 / 新 AI 先看）
     - `LGBM` 当前训练主线锚点：`design_version=stock_selection_lgbm_fix_lgbm_2_v1`、`feature_set_version=stock_selection_features_v6_sector_top3`、`label_family_version=label_v7`
     - `LGBM` 当前默认特征版本纪律：训练侧默认值必须对齐 `stock_selection_features_v6_sector_top3`；推理侧若模型 payload 缺少 `feature_set_version`，只允许“根据唯一版本标记列显式推断”，推断不出就直接阻断，不允许静默回退到 `v2`。人话：以后不能因为模型少写一个字段，就偷偷退回旧特征口径继续选股。
-    - `LGBM` 当前正式训练 profile：`training_profile_id=stock_selection_lgbm_profile_18m_td84_msw_soft_v1`（人话：18 个月窗口 + 时间衰减 + 市场状态软加权这套正式训练参数）
+    - `LGBM` 当前正式训练 profile：以 `runtime_data/stock_selector_registry__global.json::current.metadata.training_profile_id` 为准；当前为 `stock_selection_lgbm_fix_lgbm_2_v1__tw18_vw4_te4__tdon_84_0.35_2.00__mswon_market_state_soft_v1__stable:shared_scope_all_traders__trend:fx_gap_up_freq_20d_long_upper_shadow_freq_20d_long_lower_shadow_freq_20d_turnover_spike_freq_20d_return_skew_20d__opportunistic:shared_scope_all_traders__explorer:shared_scope_all_traders`。人话：当前正式训练参数不再只是旧短名，而是同时绑定时间窗口、时间衰减、市场状态软加权和 per-trader feature scope。
     - `LGBM` 当前共享备料正式纪律：`paired_control shared_dataset_build` 若实际处理交易日数明显少于窗口应有交易日数，或少到不足以支撑 `61` 日特征预热 + 对应 trader 未来观察窗，则必须直接失败并标明原因；禁止把这种半成品 cache 当正式训练输入继续写盘或继续产出“像是本轮结果”的验收摘要。人话：以后如果训练原料没准备完整，要立刻停下来说明白，不能一边吃坏料一边给人看假成绩单。
     - `LGBM` 当前因子晋级纪律：因子实验按 4 个 trader 分别判断；对全部 trader 有益则纳入共享因子，对 `1~3` 个 trader 有益则纳入对应 trader 个性因子并允许小步写入正式 selector registry；`profitability_gate=fail` 只保留为整体股票池健康提示，不再一票否决已验证的 per-trader 个性因子。独立机器矩阵为 `runtime_data/stock_selector_factor_matrix.json`，可用 `tools/run_stock_selector_quality_repair.py --rebuild-factor-matrix-from-history` 从历史实验回填，固定说明见 `docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`。
     - `LGBM` 当前 selector 修题评价纪律（2026-04-21 收口）：不再要求“每轮都把某个分数继续抬高”。正式口径改为三阶段：先修复弱点，再看稳定增强，最后允许进入维护/平台期；统一通过标准是“修复当前主要弱点 + 超过噪音 + 独立确认仍成立 + 没有带来新伤害”。人话：不是一直刷分，而是修到够用、修到稳定、到了平台期就先停。
@@ -355,7 +355,7 @@
   - 门禁对照（facts-only）：`zservices/trading/trade_gate_offline_compare_service.py`
   - 选股正式主链（facts-only）
     - 当前正式主线：`18m LGBM ranker`
-    - 当前正式训练 manifest：`runtime_data/stock_selection_lgbm_ranker/2026-03-26_lgbm_ranker_manifest__fix_lgbm2_18m_20260326.json`
+    - 当前正式训练 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准；当前为 `runtime_data/stock_selection_lgbm_ranker/2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260416_210150.json`
     - 当前正式绑定注册表：`runtime_data/stock_selector_registry__global.json`
     - 正式切换工具：`tools/adopt_stock_selector_lgbm_candidate.py`
     - 人话：以后默认只围绕正式 `LGBM` 主链工作，不再保留 `SL vs LGBM` 自动 compare 主链，也不再把 `24m` 当作正式默认方案。
@@ -1358,13 +1358,13 @@
           - 截至 `2026-03-13`，交接回执也会继续单列 `Observation 配方（本轮训练到底看了什么）`，直接显示 `observation_builder_id + 输入配方 + latest_complete_trade_date`。人话：换窗口接手时，不用再先翻 manifest 才知道这轮训练到底看了哪套 D1 输入。
         - 截至 `2026-03-14`，训练 runtime 已开始启用“训练前准备缓存（最小稳妥版）”
           - 缓存内容：先只缓存“股票日线 CSV 解析后的标准 DataFrame”，不缓存模型、不改采样、不改 observation 契约。
-          - 缓存目录：`cache/rl_training_prepared/ohlcv_parsed/`
+          - 缓存目录：优先使用 `RL_TRAINING_PREPARED_CACHE_ROOT`；`scheduler_iofast/heavy` 当前正式默认指向 `/tmp/rl_training_prepared/ohlcv_parsed/`，未配置该环境变量时才回落到项目 cache manager 的 `cache/rl_training_prepared/ohlcv_parsed/`。
           - 生效边界：同一份 `stock_daily` 源文件未变化时，后续 formal / regression / OOS 批跑可复用解析结果；源文件一旦变化，会自动按文件签名换新缓存，禁止偷吃旧数据。
           - 人话：这一步只是少做重复读盘和重复日期解析，让训练更快，不会把“模型今天看见了什么”偷偷改掉。
         - 截至 `2026-03-14`，训练 runtime 继续启用“训练前准备缓存（第二刀，最小稳妥版）”
           - 缓存内容：在 `ohlcv_parsed` 之上，再缓存“按 `window_days + as_of_date + min_rows_required` 切好的训练用 OHLCV 窗口”。
-          - 缓存目录：`cache/rl_training_prepared/ohlcv_window/`
-        - 截至 `2026-04-04`，`cache/rl_training_prepared/` 已补目录级容量治理（最小稳妥版）
+          - 缓存目录：优先使用 `RL_TRAINING_PREPARED_CACHE_ROOT`；`scheduler_iofast/heavy` 当前正式默认指向 `/tmp/rl_training_prepared/ohlcv_window/`，未配置该环境变量时才回落到项目 cache manager 的 `cache/rl_training_prepared/ohlcv_window/`。
+        - 截至 `2026-04-04`，`cache/rl_training_prepared/` 这个未配置环境变量时的 fallback 根目录已补目录级容量治理（最小稳妥版）；截至 `2026-04-11`，长跑容器正式默认改走 `/tmp/rl_training_prepared`
           - `ohlcv_parsed` 默认上限：`256 MB`
           - `ohlcv_window` 默认上限：`512 MB`
           - 清理策略：仅在成功写入新缓存后触发；若目录超上限，则按“最旧文件优先”裁剪到约 `80%` 安全水位。
@@ -1469,7 +1469,7 @@
 - 密钥登记清单：`docs/architecture/SECRET_INVENTORY.md`
 - 配置治理设计：`docs/architecture/CONFIG_GOVERNANCE.md`
 - 配置登记清单：`docs/architecture/CONFIG_INVENTORY.md`
-- AutoGen 当前正式边界：`README.md` + `docs/architecture/PROJECT_CONTRACTS.md`
+- AutoGen 历史退役边界 / 清理标准：`docs/architecture/PROJECT_CONTRACTS.md` 的“历史 AutoGen champions/evidence lane：已从当前正式主链删除”；README 只保留入口提醒，不得再把 AutoGen 当当前正式主链能力。
 - 当前阶段正式实施入口（优先看这些）：
   - `docs/architecture/RL_MAINLINE_GUIDE.md`
   - `docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`

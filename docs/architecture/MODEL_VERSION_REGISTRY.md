@@ -40,18 +40,18 @@
   - 当前设计版本：`stock_selection_lgbm_fix_lgbm_2_v1`
   - 当前特征版本：`stock_selection_features_v6_sector_top3`
   - 当前训练标签族版本：`label_v7`
-  - 当前训练 profile：`stock_selection_lgbm_profile_18m_td84_msw_soft_v1`
+  - 当前训练 profile：以 `runtime_data/stock_selector_registry__global.json::current.metadata.training_profile_id` 为准；当前为 `stock_selection_lgbm_fix_lgbm_2_v1__tw18_vw4_te4__tdon_84_0.35_2.00__mswon_market_state_soft_v1__stable:shared_scope_all_traders__trend:fx_gap_up_freq_20d_long_upper_shadow_freq_20d_long_lower_shadow_freq_20d_turnover_spike_freq_20d_return_skew_20d__opportunistic:shared_scope_all_traders__explorer:shared_scope_all_traders`
   - 当前正式训练参数：
     - `train_window_months=18`
     - `val_window_months=4`
     - `test_window_months=4`
     - `sample_time_decay=enabled(half_life_days=84, weight_min=0.35, weight_max=2.0)`
     - `market_state_weight=enabled(profile=market_state_soft_v1)`
-  - 人话：这是原 `fix-lgbm-2` 收口后固化下来的当前训练主线设计；以后先认 `design_version + label_family_version + training_profile_id`，当前默认正式口径固定是 `18m`。
+  - 人话：这是原 `fix-lgbm-2` 收口后继续演进出的当前训练主线设计；以后先认 `design_version + feature_set_version + label_family_version + registry current.training_profile_id`，当前默认正式口径仍是 `18m`，但 profile 已同时绑定验证窗口、时间衰减、市场状态软加权和 per-trader feature scope。
   - 运行时提醒（2026-03-27）
     - 训练契约已经升级到 `label_v7`
     - 但当前运行时已 adopted 的 selector 是否已经吃到 `label_v7`，仍要看 `runtime_data/stock_selector_registry__global.json`
-    - 如果 registry 里还是 `2026-03-26` 那批 LGBM manifest，对应的仍是旧 `label_v6` 产物
+    - 当前 registry 已切到 `2026-04-13` 这批 LGBM manifest；若未来回滚到 `2026-03-26` 那批 manifest，对应的就是旧 `feature_set_version=stock_selection_features_v5 / label_family_version=label_v6` 产物
     - 正式周训成功后，应自动更新 `runtime_data/stock_selector_registry__global.json`
     - 同时会生成 `runtime_data/stock_selector_auto_promotion_last.json`，用于 UI “已知悉”通知，不阻塞已生效版本
   - `label_v7` 的新增语义
