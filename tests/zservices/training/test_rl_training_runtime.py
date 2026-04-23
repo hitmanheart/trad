@@ -146,6 +146,30 @@ def _write_stock_daily_csv(path: Path, symbol: str, *, n: int = 220) -> None:
     df.to_csv(path, index=False)
 
 
+def _prepare_training_runtime_fixture(
+    tmp_path: Path,
+    *,
+    symbols: list[str] | None = None,
+    candidate_symbols_by_trader: dict[str, list[str]] | None = None,
+) -> tuple[Path, Path, list[str]]:
+    symbols_eff = list(symbols or ["000001.SZ", "000002.SZ"])
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+    for sym in symbols_eff:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+    if candidate_symbols_by_trader is not None:
+        runtime_dir.mkdir(parents=True, exist_ok=True)
+        (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+            json.dumps(
+                {"candidate_symbols_by_trader": candidate_symbols_by_trader},
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    return data_root, runtime_dir, symbols_eff
+
+
 def test_normalize_reward_mode_defaults_to_formal_and_rejects_unknown() -> None:
     assert _normalize_reward_mode("") == RL_REWARD_MODE_FORMAL
     assert _normalize_reward_mode(None) == RL_REWARD_MODE_FORMAL
@@ -405,18 +429,9 @@ def test_write_rl_training_prepared_cache_pickle_throttles_prune_calls(
 
 
 def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None:
-    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
-    runtime_dir = tmp_path / "runtime_data"
-
-    symbols = ["000001.SZ", "000002.SZ"]
-    for sym in symbols:
-        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
-
-    # Candidate SSOT snapshot (fine stage)
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"opportunistic":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        candidate_symbols_by_trader={"opportunistic": ["000001.SZ", "000002.SZ"]},
     )
 
     res = run_scheduled_trader_rl_training_job(
@@ -540,18 +555,12 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     )
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(300)
 def test_rl_training_runtime_records_dummy_vector_env_manifest(tmp_path: Path) -> None:
-    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
-    runtime_dir = tmp_path / "runtime_data"
-
-    symbols = ["000001.SZ", "000002.SZ"]
-    for sym in symbols:
-        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
-
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
     )
 
     res = run_scheduled_trader_rl_training_job(

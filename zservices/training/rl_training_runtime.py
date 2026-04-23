@@ -5984,6 +5984,37 @@ def _detach_env(model: BaseAlgorithm) -> None:
         pass
 
 
+def _initialize_training_runtime_contract_metadata(
+    meta: dict[str, Any],
+) -> dict[str, Any]:
+    observation_profile_diag = _resolve_observation_profile(meta)
+    env_family_diag = _resolve_env_family(meta)
+    meta["observation_profile"] = str(
+        observation_profile_diag.get("observation_profile") or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    )
+    meta["observation_schema_version"] = str(
+        observation_profile_diag.get("observation_schema_version")
+        or meta.get("observation_profile")
+        or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    )
+    observation_schema_lifecycle = get_rl_observation_schema_lifecycle(meta.get("observation_schema_version"))
+    meta["observation_schema_lifecycle"] = str(observation_schema_lifecycle.get("lifecycle") or "unknown")
+    meta["observation_schema_history_only"] = bool(observation_schema_lifecycle.get("history_only"))
+    meta["observation_selector_source"] = str(observation_profile_diag.get("selector_source") or "observation_profile")
+    meta["observation_profile_alias_status"] = str(observation_profile_diag.get("profile_alias_status") or "exact")
+    meta["observation_profile_expected_switches"] = dict(observation_profile_diag.get("expected_switches") or {})
+    meta["env_family"] = str(env_family_diag.get("env_family") or _LEGACY_ENV_FAMILY_ID)
+    meta["seat_symbol_count"] = int(env_family_diag.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
+    action_space_family_diag = _resolve_action_space_family(
+        meta,
+        env_family=str(meta.get("env_family") or _LEGACY_ENV_FAMILY_ID),
+    )
+    meta["action_space_family"] = str(
+        action_space_family_diag.get("action_space_family") or _LEGACY_ACTION_SPACE_FAMILY_ID
+    )
+    return observation_profile_diag
+
+
 @dataclass
 class TraderRLTrainingRunManifest:
     run_id: str
@@ -6013,33 +6044,7 @@ def run_scheduled_trader_rl_training_job(
     extra_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     meta = dict(extra_metadata or {})
-    observation_profile_diag = _resolve_observation_profile(meta)
-    env_family_diag = _resolve_env_family(meta)
-    meta["observation_profile"] = str(
-        observation_profile_diag.get("observation_profile") or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    )
-    meta["observation_schema_version"] = str(
-        observation_profile_diag.get("observation_schema_version")
-        or meta.get("observation_profile")
-        or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-    )
-    observation_schema_lifecycle = get_rl_observation_schema_lifecycle(meta.get("observation_schema_version"))
-    meta["observation_schema_lifecycle"] = str(observation_schema_lifecycle.get("lifecycle") or "unknown")
-    meta["observation_schema_history_only"] = bool(observation_schema_lifecycle.get("history_only"))
-    meta["observation_selector_source"] = str(observation_profile_diag.get("selector_source") or "observation_profile")
-    meta["observation_profile_alias_status"] = str(observation_profile_diag.get("profile_alias_status") or "exact")
-    meta["observation_profile_expected_switches"] = dict(
-        observation_profile_diag.get("expected_switches") or {}
-    )
-    meta["env_family"] = str(env_family_diag.get("env_family") or _LEGACY_ENV_FAMILY_ID)
-    meta["seat_symbol_count"] = int(env_family_diag.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
-    action_space_family_diag = _resolve_action_space_family(
-        meta,
-        env_family=str(meta.get("env_family") or _LEGACY_ENV_FAMILY_ID),
-    )
-    meta["action_space_family"] = str(
-        action_space_family_diag.get("action_space_family") or _LEGACY_ACTION_SPACE_FAMILY_ID
-    )
+    observation_profile_diag = _initialize_training_runtime_contract_metadata(meta)
     pm = get_path_manager()
     runtime_dir = Path(str(meta.get("runtime_dir") or pm.get_runtime_dir()))
     # Prefer canonical PathManager raw root. Callers may override via meta["data_root"].

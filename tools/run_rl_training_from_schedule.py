@@ -2962,6 +2962,44 @@ def _build_training_preflight_or_blocked(
         }, None
 
 
+def _resolve_batch_input_context(
+    *,
+    args: argparse.Namespace,
+    sched: dict[str, Any],
+    sched_path: Path,
+    traders: list[str],
+    batch_id: str,
+) -> dict[str, Any]:
+    receipts_dir = Path("runtime_data/tmp/run_receipts")
+    auto_ymd = _latest_snapshot_trade_date_ymd_from_receipts(receipts_dir=receipts_dir)
+    auto_iso = _ymd_to_iso(auto_ymd) if auto_ymd else None
+    as_of_date = str(args.as_of_date or "").strip() or str(auto_iso or date.today().isoformat())
+    reuse_selection_map = _parse_reuse_selection_mapping(str(args.reuse_selection_from_run_id or ""), traders)
+    compare_baseline_map = _parse_run_id_mapping(
+        str(args.compare_baseline_run_id or ""),
+        traders,
+        arg_name="compare_baseline_run_id",
+    )
+    training_preflight, blocked_preflight_payload = _build_training_preflight_or_blocked(
+        args=args,
+        sched=sched,
+        sched_path=sched_path,
+        traders=traders,
+        batch_id=batch_id,
+        as_of_date=str(as_of_date),
+        reuse_selection_map=reuse_selection_map,
+        compare_baseline_map=compare_baseline_map,
+    )
+    return {
+        "auto_ymd": auto_ymd,
+        "as_of_date": str(as_of_date),
+        "reuse_selection_map": reuse_selection_map,
+        "compare_baseline_map": compare_baseline_map,
+        "training_preflight": training_preflight,
+        "blocked_preflight_payload": blocked_preflight_payload,
+    }
+
+
 def _run_regression_mode(
     *,
     args: argparse.Namespace,
@@ -3247,27 +3285,20 @@ def main() -> int:
             )
             return 2
 
-        receipts_dir = Path("runtime_data/tmp/run_receipts")
-        auto_ymd = _latest_snapshot_trade_date_ymd_from_receipts(receipts_dir=receipts_dir)
-        auto_iso = _ymd_to_iso(auto_ymd) if auto_ymd else None
-        as_of_date = str(args.as_of_date or "").strip() or str(auto_iso or date.today().isoformat())
-        reuse_selection_map = _parse_reuse_selection_mapping(str(args.reuse_selection_from_run_id or ""), traders)
-        compare_baseline_map = _parse_run_id_mapping(
-            str(args.compare_baseline_run_id or ""),
-            traders,
-            arg_name="compare_baseline_run_id",
-        )
-        training_preflight, blocked_preflight_payload = _build_training_preflight_or_blocked(
+        batch_context = _resolve_batch_input_context(
             args=args,
             sched=sched,
             sched_path=sched_path,
             traders=traders,
             batch_id=batch_id,
-            as_of_date=str(as_of_date),
-            reuse_selection_map=reuse_selection_map,
-            compare_baseline_map=compare_baseline_map,
         )
-        if blocked_preflight_payload is not None:
+        auto_ymd = str(batch_context.get("auto_ymd") or "")
+        as_of_date = str(batch_context.get("as_of_date") or "")
+        reuse_selection_map = dict(batch_context.get("reuse_selection_map") or {})
+        compare_baseline_map = dict(batch_context.get("compare_baseline_map") or {})
+        training_preflight = dict(batch_context.get("training_preflight") or {})
+        blocked_preflight_payload = batch_context.get("blocked_preflight_payload")
+        if isinstance(blocked_preflight_payload, dict):
             print(json.dumps(blocked_preflight_payload, ensure_ascii=False, indent=2))
             return 2
 
