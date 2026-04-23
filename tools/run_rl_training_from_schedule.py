@@ -26,6 +26,7 @@ import os
 import re
 import time
 import uuid
+from collections.abc import Callable
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -1776,6 +1777,72 @@ def _extract_child_batch_payload(child_node: dict[str, Any]) -> tuple[dict[str, 
     return batch_obj, batch_result_path
 
 
+def _build_child_batch_execution_record(
+    *,
+    trader_type: str,
+    child_node: dict[str, Any],
+) -> dict[str, Any]:
+    child_record: dict[str, Any] = {
+        "trader": str(trader_type),
+        "returncode": int(child_node.get("returncode") or 0),
+        "wall_seconds": float(child_node.get("wall_seconds") or 0.0),
+        "command": list(child_node.get("command") or []),
+    }
+    if int(child_record["returncode"]) != 0:
+        child_record["stderr"] = str(child_node.get("stderr") or "").strip()
+    return child_record
+
+
+def _merge_parallel_child_batch_results(
+    *,
+    traders: list[str],
+    execution: dict[str, Any],
+    results: dict[str, Any],
+    write_results: Callable[[], None],
+) -> dict[str, dict[str, Any]]:
+    failed_children: dict[str, dict[str, Any]] = {}
+    results_by_trader = results.get("results_by_trader_type")
+    results_by_trader = results_by_trader if isinstance(results_by_trader, dict) else {}
+    execution_results_by_trader = execution.get("results_by_trader") or {}
+    execution_results_by_trader = execution_results_by_trader if isinstance(execution_results_by_trader, dict) else {}
+    execution_node = results.get("execution") if isinstance(results.get("execution"), dict) else {}
+    child_batches = execution_node.get("child_batches") if isinstance(execution_node.get("child_batches"), list) else []
+    execution_node["child_batches"] = child_batches
+    results["execution"] = execution_node
+
+    for tt in traders:
+        child_node = execution_results_by_trader.get(str(tt)) or {}
+        child_node = child_node if isinstance(child_node, dict) else {}
+        child_record = _build_child_batch_execution_record(
+            trader_type=str(tt),
+            child_node=child_node,
+        )
+        if int(child_record["returncode"]) != 0:
+            failed_children[str(tt)] = dict(child_node)
+        try:
+            batch_obj, batch_result_path = _extract_child_batch_payload(child_node)
+            batch_nodes = (
+                batch_obj.get("results_by_trader_type")
+                if isinstance(batch_obj.get("results_by_trader_type"), dict)
+                else {}
+            )
+            child_record["child_batch_id"] = str(batch_obj.get("batch_id") or "")
+            child_record["child_result_path"] = (
+                str(batch_result_path.as_posix()) if isinstance(batch_result_path, Path) else ""
+            )
+            results_by_trader[str(tt)] = (
+                batch_nodes.get(str(tt))
+                if isinstance(batch_nodes.get(str(tt)), dict)
+                else results_by_trader.get(str(tt), {})
+            )
+        except Exception as exc:
+            child_record["extract_error"] = str(exc)
+        child_batches.append(child_record)
+        write_results()
+    results["results_by_trader_type"] = results_by_trader
+    return failed_children
+
+
 def _build_trader_plan_context(
     *,
     trader_type: str,
@@ -1925,6 +1992,165 @@ def _build_parallel_child_command(
     if bool(getattr(args, "new_standard_precheck", False)):
         command.append("--new-standard-precheck")
     return command
+
+
+def _build_initial_batch_results(
+    *,
+    mode: str,
+    bid: str,
+    as_of_date: str,
+    args: argparse.Namespace,
+    traders: list[str],
+    training_preflight: dict[str, Any],
+    out_path: Path,
+) -> dict[str, Any]:
+    return {
+        "status": "running",
+        "batch_id": bid,
+        "mode": str(mode),
+        "as_of_date": as_of_date,
+        "device": str(args.device),
+        "seed": int(args.seed),
+        "trader_types": list(traders),
+        "results_by_trader_type": {},
+        "training_preflight": dict(training_preflight),
+        "is_stub": False,
+        "execution": {
+            "requested_max_parallel_traders": int(args.max_parallel_traders),
+            "effective_max_parallel_traders": 1,
+            "serial_fallback": True,
+            "parallelized_by_batch_runner": False,
+            "wave_count": 0,
+            "waves": [],
+            "clean_after": True,
+            "preflight_before": [],
+            "preflight_after": [],
+            "child_batches": [],
+        },
+        "result_path": str(out_path.as_posix()),
+        "last_path": "runtime_data/tmp/rl_training_batch_last.json",
+    }
+
+
+def _write_batch_results(*, results: dict[str, Any], out_path: Path) -> None:
+    tmp = out_path.with_suffix(out_path.suffix + ".tmp")
+    tmp.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    tmp.replace(out_path)
+    # Stable "last" pointer for handoff (NOTE: regression mode will overwrite it twice).
+    Path("runtime_data/tmp/rl_training_batch_last.json").write_text(
+        json.dumps(results, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def _mark_batch_terminal(
+    *,
+    results: dict[str, Any],
+    status: str,
+    reason: str | None = None,
+) -> None:
+    results["status"] = str(status)
+    results["finished_at_utc"] = _utc_now_iso()
+    if reason is None:
+        results.pop("reason", None)
+    else:
+        results["reason"] = str(reason)
+
+
+def _build_active_training_profile_by_trader(
+    *,
+    traders: list[str],
+    results: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    profile_by_trader: dict[str, dict[str, Any]] = {}
+    results_by_trader = results.get("results_by_trader_type") or {}
+    results_by_trader = results_by_trader if isinstance(results_by_trader, dict) else {}
+    for tt in traders:
+        node = results_by_trader.get(str(tt))
+        node = node if isinstance(node, dict) else {}
+        planned = node.get("planned") if isinstance(node.get("planned"), dict) else {}
+        meta = planned.get("meta") if isinstance(planned.get("meta"), dict) else {}
+        repeat_summary = node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {}
+        profile_by_trader[str(tt)] = {
+            "window_days": int(planned.get("window_days") or 0),
+            "formal_repeat_runs": int(repeat_summary.get("repeat_runs_planned") or 0),
+            "observation_schema_version": str(meta.get("observation_schema_version") or ""),
+            "stage1_timesteps": int(meta.get("stage1_timesteps") or 0),
+            "stage2_timesteps": int(meta.get("stage2_timesteps") or 0),
+        }
+    return profile_by_trader
+
+
+def _build_active_training_task_payload(
+    *,
+    status: str,
+    mode: str,
+    bid: str,
+    traders: list[str],
+    active_traders: list[str],
+    completed_units: int,
+    batch_started_at: float,
+    args: argparse.Namespace,
+    results: dict[str, Any],
+    as_of_date: str,
+    sched_path: Path,
+    out_path: Path,
+    last_event: str,
+    last_event_detail: dict[str, Any] | None = None,
+    effective_max_parallel_traders_override: int | None = None,
+) -> dict[str, Any]:
+    total_units = max(len(traders), 1)
+    completed = max(0, min(int(completed_units), total_units))
+    elapsed = max(time.monotonic() - batch_started_at, 0.0)
+    eta_seconds = None
+    if completed > 0 and completed < total_units and elapsed > 0:
+        eta_seconds = elapsed * (float(total_units - completed) / float(completed))
+    return {
+        "status": str(status),
+        "training_kind": str(mode),
+        "batch_id": str(bid),
+        "targets": list(traders),
+        "active_traders": list(active_traders),
+        "completed_units": int(completed),
+        "total_units": int(total_units),
+        "progress_pct": round(float(completed) / float(total_units) * 100.0, 2),
+        "elapsed_seconds": round(float(elapsed), 3),
+        "eta_seconds": round(float(eta_seconds), 3) if eta_seconds is not None else None,
+        "started_at_utc": str(results.get("started_at_utc") or _utc_now_iso()),
+        "as_of_date": str(as_of_date),
+        "schedule_path": str(sched_path.as_posix()),
+        "device": str(args.device),
+        "requested_max_parallel_traders": int(args.max_parallel_traders),
+        "effective_max_parallel_traders": int(
+            effective_max_parallel_traders_override
+            or ((results.get("execution") or {}).get("effective_max_parallel_traders"))
+            or (1 if not active_traders else min(int(args.max_parallel_traders), len(traders)))
+        ),
+        "last_event": str(last_event),
+        "last_event_detail": dict(last_event_detail or {}),
+        "profile_by_trader": _build_active_training_profile_by_trader(
+            traders=traders,
+            results=results,
+        ),
+        "result_path": str(out_path.as_posix()),
+    }
+
+
+def _update_active_training_task(
+    *,
+    should_publish: bool,
+    job_key: str,
+    task_id: str,
+    payload: dict[str, Any],
+) -> None:
+    if not should_publish:
+        return
+    upsert_active_training_task(
+        job_key=job_key,
+        task_id=str(task_id),
+        payload=payload,
+    )
 
 
 def _derive_training_job_key(*, mode: str) -> str:
@@ -3068,39 +3294,21 @@ def main() -> int:
                 },
             )
 
-            results: dict[str, Any] = {
-                "status": "running",
-                "batch_id": bid,
-                "mode": str(mode),
-                "as_of_date": as_of_date,
-                "device": str(args.device),
-                "seed": int(args.seed),
-                "trader_types": list(traders),
-                "results_by_trader_type": {},
-                "training_preflight": dict(training_preflight),
-                "is_stub": False,
-                "execution": {
-                    "requested_max_parallel_traders": int(args.max_parallel_traders),
-                    "effective_max_parallel_traders": 1,
-                    "serial_fallback": True,
-                    "parallelized_by_batch_runner": False,
-                    "wave_count": 0,
-                    "waves": [],
-                    "clean_after": True,
-                    "preflight_before": [],
-                    "preflight_after": [],
-                    "child_batches": [],
-                },
-            }
-
             out_dir = Path("runtime_data/tmp/rl_training_batch")
             out_dir.mkdir(parents=True, exist_ok=True)
             out_path = out_dir / f"{bid}.json"
-            results["result_path"] = str(out_path.as_posix())
-            results["last_path"] = "runtime_data/tmp/rl_training_batch_last.json"
+            results: dict[str, Any] = _build_initial_batch_results(
+                mode=str(mode),
+                bid=bid,
+                as_of_date=str(as_of_date),
+                args=args,
+                traders=traders,
+                training_preflight=training_preflight,
+                out_path=out_path,
+            )
             should_publish_active_training_task = not bool(args.inner_child_run)
 
-            def _update_active_training_task(
+            def _publish_active_training_task(
                 *,
                 status: str,
                 completed_units: int,
@@ -3109,81 +3317,35 @@ def main() -> int:
                 last_event_detail: dict[str, Any] | None = None,
                 effective_max_parallel_traders_override: int | None = None,
             ) -> None:
-                if not should_publish_active_training_task:
-                    return
-                total_units = max(len(traders), 1)
-                completed = max(0, min(int(completed_units), total_units))
-                elapsed = max(time.monotonic() - batch_started_at, 0.0)
-                eta_seconds = None
-                if completed > 0 and completed < total_units and elapsed > 0:
-                    eta_seconds = elapsed * (float(total_units - completed) / float(completed))
-                profile_by_trader: dict[str, dict[str, Any]] = {}
-                for tt in traders:
-                    node = (results.get("results_by_trader_type") or {}).get(str(tt))
-                    node = node if isinstance(node, dict) else {}
-                    planned = node.get("planned") if isinstance(node.get("planned"), dict) else {}
-                    meta = planned.get("meta") if isinstance(planned.get("meta"), dict) else {}
-                    repeat_summary = (
-                        node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {}
-                    )
-                    profile_by_trader[str(tt)] = {
-                        "window_days": int(planned.get("window_days") or 0),
-                        "formal_repeat_runs": int(repeat_summary.get("repeat_runs_planned") or 0),
-                        "observation_schema_version": str(meta.get("observation_schema_version") or ""),
-                        "stage1_timesteps": int(meta.get("stage1_timesteps") or 0),
-                        "stage2_timesteps": int(meta.get("stage2_timesteps") or 0),
-                    }
-                upsert_active_training_task(
+                _update_active_training_task(
+                    should_publish=should_publish_active_training_task,
                     job_key=job_key,
                     task_id=str(bid),
-                    payload={
-                        "status": str(status),
-                        "training_kind": str(mode),
-                        "batch_id": str(bid),
-                        "targets": list(traders),
-                        "active_traders": list(active_traders),
-                        "completed_units": int(completed),
-                        "total_units": int(total_units),
-                        "progress_pct": round(float(completed) / float(total_units) * 100.0, 2),
-                        "elapsed_seconds": round(float(elapsed), 3),
-                        "eta_seconds": round(float(eta_seconds), 3) if eta_seconds is not None else None,
-                        "started_at_utc": str(results.get("started_at_utc") or _utc_now_iso()),
-                        "as_of_date": str(as_of_date),
-                        "schedule_path": str(sched_path.as_posix()),
-                        "device": str(args.device),
-                        "requested_max_parallel_traders": int(args.max_parallel_traders),
-                        "effective_max_parallel_traders": int(
-                            effective_max_parallel_traders_override
-                            or ((results.get("execution") or {}).get("effective_max_parallel_traders"))
-                            or (1 if not active_traders else min(int(args.max_parallel_traders), len(traders)))
-                        ),
-                        "last_event": str(last_event),
-                        "last_event_detail": dict(last_event_detail or {}),
-                        "profile_by_trader": profile_by_trader,
-                        "result_path": str(out_path.as_posix()),
-                    },
+                    payload=_build_active_training_task_payload(
+                        status=status,
+                        mode=str(mode),
+                        bid=bid,
+                        traders=traders,
+                        active_traders=active_traders,
+                        completed_units=completed_units,
+                        batch_started_at=batch_started_at,
+                        args=args,
+                        results=results,
+                        as_of_date=str(as_of_date),
+                        sched_path=sched_path,
+                        out_path=out_path,
+                        last_event=last_event,
+                        last_event_detail=last_event_detail,
+                        effective_max_parallel_traders_override=effective_max_parallel_traders_override,
+                    ),
                 )
 
             def _write_results() -> None:
-                tmp = out_path.with_suffix(out_path.suffix + ".tmp")
-                tmp.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-                tmp.replace(out_path)
-                # Stable "last" pointer for handoff (NOTE: regression mode will overwrite it twice).
-                Path("runtime_data/tmp/rl_training_batch_last.json").write_text(
-                    json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
-                )
-
-            def _mark_batch_terminal(*, status: str, reason: str | None = None) -> None:
-                results["status"] = str(status)
-                results["finished_at_utc"] = _utc_now_iso()
-                if reason is None:
-                    results.pop("reason", None)
-                else:
-                    results["reason"] = str(reason)
+                _write_batch_results(results=results, out_path=out_path)
 
             results["started_at_utc"] = _utc_now_iso()
             _write_results()
-            _update_active_training_task(
+            _publish_active_training_task(
                 status="running",
                 completed_units=0,
                 active_traders=[],
@@ -3246,7 +3408,7 @@ def main() -> int:
                             event=event,
                             total_traders=traders,
                         )
-                        _update_active_training_task(
+                        _publish_active_training_task(
                             status="running",
                             completed_units=int(payload.get("completed_units") or 0),
                             active_traders=list(payload.get("active_traders") or []),
@@ -3265,6 +3427,7 @@ def main() -> int:
                         )
                     except ResidualTrainingProcessesError as exc:
                         _mark_batch_terminal(
+                            results=results,
                             status="blocked",
                             reason="residual_training_process_detected",
                         )
@@ -3295,32 +3458,14 @@ def main() -> int:
                         "preflight_after": list(execution.get("preflight_after") or []),
                         "child_batches": [],
                     }
-                    failed_children: dict[str, dict[str, Any]] = {}
-                    for tt in traders:
-                        child_node = (execution.get("results_by_trader") or {}).get(str(tt)) or {}
-                        child_record = {
-                            "trader": str(tt),
-                            "returncode": int(child_node.get("returncode") or 0),
-                            "wall_seconds": float(child_node.get("wall_seconds") or 0.0),
-                            "command": list(child_node.get("command") or []),
-                        }
-                        if int(child_record["returncode"]) != 0:
-                            failed_children[str(tt)] = dict(child_node)
-                            child_record["stderr"] = str(child_node.get("stderr") or "").strip()
-                        try:
-                            batch_obj, batch_result_path = _extract_child_batch_payload(child_node)
-                            batch_nodes = batch_obj.get("results_by_trader_type") if isinstance(batch_obj.get("results_by_trader_type"), dict) else {}
-                            child_record["child_batch_id"] = str(batch_obj.get("batch_id") or "")
-                            child_record["child_result_path"] = str(batch_result_path.as_posix()) if isinstance(batch_result_path, Path) else ""
-                            results["results_by_trader_type"][str(tt)] = (
-                                batch_nodes.get(str(tt)) if isinstance(batch_nodes.get(str(tt)), dict) else results["results_by_trader_type"].get(str(tt), {})
-                            )
-                        except Exception as exc:
-                            child_record["extract_error"] = str(exc)
-                        results["execution"]["child_batches"].append(child_record)
-                        _write_results()
+                    failed_children = _merge_parallel_child_batch_results(
+                        traders=traders,
+                        execution=execution,
+                        results=results,
+                        write_results=_write_results,
+                    )
                     if failed_children:
-                        _mark_batch_terminal(status="failed", reason="child_batch_failed")
+                        _mark_batch_terminal(results=results, status="failed", reason="child_batch_failed")
                         _write_results()
                         return results
                 else:
@@ -3487,7 +3632,7 @@ def main() -> int:
                     # best-effort only; never break training batch.
                     pass
 
-                _mark_batch_terminal(status="finished")
+                _mark_batch_terminal(results=results, status="finished")
                 _write_results()
 
                 if not bool(args.inner_child_run):
