@@ -1004,10 +1004,20 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 完成状态：`status=ready_for_selector_repair_plan_readonly`，且 `apply_path=bounded_responsibility_transfer`。
     - 固定实现原则：不得新增脚本、不得新增独立 latest/history；只允许复用 `stock_selection_quality_last`、`style_fit_shadow_report_last`、`fix_jiaqiang_stage1_rootcause_last.quality_section.upstream_selection_repair_priority`、`stock_selector_factor_matrix.experiment_records` 和第 1 层完成卡。
     - 完成含义：用于一眼列出第 1 层当前最该修的 1-2 个 trader、风格错配 trader、现有证据是否足够支撑下一步 selector 修题计划；若已有配对实验被证伪，必须写入 `tested_selector_repair_pair_reviews / rejected_selector_repair_hypotheses`，避免新人或新 AI 重复跑负向路线。
+    - selector 修题 adopt 材料性口径（2026-04-22，强约束）：`tested_selector_repair_pair_reviews` 必须使用 `selector_repair_pair_materiality_v1`，并写出 `pair_review_materiality_policy / top10_delta_materiality / total_score_delta_materiality / materiality_thresholds`。`weighted_top10_avg_return` 的材料性阈值固定为 `0.002`，`weighted_total_score` 的材料性阈值固定为 `0.001`；小于阈值的正负波动只能视为 `noise_band`，不得直接写成 `do_not_adopt`，但也不得包装成已经通过 adopt。
+      - 硬阻断：若 `weighted_top10_avg_return` 明显负向超过阈值，必须 `review_status=negative / adoption_recommendation=do_not_adopt`。
+      - 人工复核：若 `weighted_top10_avg_return` 明显正向但 `weighted_total_score` 明显负向，或主指标未明显改善但综合分明显负向，只能 `manual_review_required_before_adopt`。
+      - 观察区间：若主指标落在噪音带且综合分未明显负向，只能 `neutral_or_noise / design_next_hypothesis_or_keep_observing`。
+      - 人话：门禁不是要求每次分数无限上涨；它要防的是“把更容易亏钱、回撤更深的票推到真钱前排”。小波动可以继续观察，明显拖坏真钱前排必须拦。
     - 下一假设字段（2026-04-22，强约束）：若最新已测路线为负，必须输出 `selector_repair_next_hypotheses`。若假设尚未落成训练入口，只能写成“候选假设”；若已落成训练 preset，只能写成 `implemented_preset_pending_paired_control`，不得伪装成已通过训练或可接入正式 registry。字段必须写清 `hypothesis_id / trader_type / target_failure / intended_behavior / proposed_change_kind / acceptance_checks / stop_conditions / forbidden_repeats / implementation_status`。
       - `explorer` 下一假设默认方向：`selector_explorer_repair_confirmation_v1`，目标是让候选更像“结构修复确认”，而不是纯高波动、过热强票或下跌飞刀。
-      - `opportunistic` 下一假设默认方向：`selector_opportunistic_executable_quality_breakout_v1`，目标是让候选更像“短中期高确定性机会且可执行”，而不是高价高波动但真钱买不进或回撤放大的假机会。
-      - 当前训练入口（2026-04-22，北京时间）：以上两个假设已在 `tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment` 中作为单 trader 标签域 preset 落地，只允许用于 paired control，不允许直接 adopt。
+      - `opportunistic` 当前已证伪方向：`selector_opportunistic_executable_quality_breakout_v1` 已完成 paired control，但把更深回撤、更差 20d/60d 的票推到前排；不得重复作为下一假设。
+      - `opportunistic` 当前新增证伪方向（2026-04-23，北京时间）：`selector_opportunistic_front_row_drawdown_guard_v1` 已完成 paired control，但把 `weighted_top10_avg_return` 从 `-0.0241` 拉到 `-0.0662`、`weighted_total_score` 从 `-0.0074` 拉到 `-0.0317`；最新 20 个 val 日差异样本 `runtime_data/tmp/opportunistic_pair_top10_diff_sample_20260422_front_row.json` 显示，candidate 前 10 平均只和 baseline 重合 `1.05/10`，新增票平均 `20d=-0.1709 / 60d=-0.2843`、`20d_dd=0.2460 / 60d_dd=0.3673`，显著差于 baseline 被挤出票；不得 adopt，也不得继续作为默认下一假设。
+      - `opportunistic` 下一假设默认方向：`selector_opportunistic_style_horizon_weighting_v1`（候选假设，尚未实现 preset），目标是按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重新定义收益与回撤惩罚，保留短中期弹性，但禁止把北交所/小票深回撤轮动股大批推入前 10。
+        - 设计期固定权重：收益权重暂定 `5d=0.30 / 10d=0.35 / 20d=0.25 / 60d=0.10`；人话：机会型更看短中期赚钱，但不能完全不看 20d/60d 后劲。
+        - 设计期风险惩罚：回撤惩罚暂定 `20d=0.45 / 60d=0.55`，终点大亏惩罚暂定 `20d=0.40 / 60d=0.60`；若 `20d_return < -0.12`、`60d_return < -0.20`、`20d_max_drawdown > 0.25` 或 `60d_max_drawdown > 0.35`，不得被高 5d/10d 弹性直接抵消。
+        - 实现前置条件：当前标签构造入口主要吃单一 `horizon_days=5` 的 entry/exit 窗口；若不能先扩展为多周期 outcome 输入，禁止把该假设落成 preset，避免用单周期标签伪装成多周期风格题。
+      - 当前训练入口（2026-04-23，北京时间）：`selector_explorer_repair_confirmation_v1` 仍已在 `tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment` 中作为单 trader 标签域 preset 落地，只允许用于 paired control，不允许直接 adopt；`selector_opportunistic_front_row_drawdown_guard_v1` 虽仍保留为历史可复盘 preset，但不得再作为 priority repair 默认下一条训练入口。
       - 验收方式：仍必须走 paired control（配对对照，人话：同一批窗口只改一个假设，和 baseline 公平比较），目标 trader 的 `weighted_top10_avg_return / weighted_total_score` 至少转正或明显少负，且非目标 trader 不得被静默带坏。
     - 严格边界：该卡不得改变正式 selector registry、不得训练新模型、不得改订单/仓位、不得把 `selector_money_first_v2` 或最终 promotion 结论回灌 RL。
     - 人话：这是“下一步先修哪条选股题、哪些修法已经失败”的施工卡，不是新模型，也不是赚钱放行单。

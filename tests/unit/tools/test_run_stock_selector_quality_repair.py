@@ -1693,7 +1693,7 @@ def test_run_stock_selector_quality_repair_applies_next_selector_hypothesis_pres
         env_tag="global",
         note="demo",
         write=False,
-        retrain_trader_label_domain_experiment="selector_opportunistic_executable_quality_breakout_v1",
+        retrain_trader_label_domain_experiment="selector_opportunistic_front_row_drawdown_guard_v1",
         retrain_paired_control_run_id="pair_demo_selector_o_001",
     )
 
@@ -1710,12 +1710,12 @@ def test_run_stock_selector_quality_repair_applies_next_selector_hypothesis_pres
 
     opportunistic_overrides = dict(captured_runs[1]["label_spec_overrides_by_trader"] or {})
     assert list(opportunistic_overrides.keys()) == ["opportunistic"]
-    assert opportunistic_overrides["opportunistic"]["label_family"] == "asymmetric_offense_v2"
+    assert opportunistic_overrides["opportunistic"]["label_family"] == "front_row_drawdown_guard_v1"
     assert opportunistic_overrides["opportunistic"]["label_epsilon"] == 0.007
-    assert opportunistic_overrides["opportunistic"]["tail_risk_threshold"] == 0.09
+    assert opportunistic_overrides["opportunistic"]["tail_risk_threshold"] == 0.08
     assert opportunistic_out["inputs"]["retrain_paired_control_role"] == "opportunistic_label_only_delta"
     assert opportunistic_out["experiment_accounting"]["trader_label_domain_experiment"] == (
-        "selector_opportunistic_executable_quality_breakout_v1"
+        "selector_opportunistic_front_row_drawdown_guard_v1"
     )
     assert opportunistic_out["paired_control_plan"]["target_traders"] == ["opportunistic"]
 

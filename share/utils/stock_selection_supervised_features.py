@@ -321,6 +321,18 @@ DEFAULT_LGBM_RANKER_LABEL_FAMILY_BY_TRADER: dict[str, str] = {
     "explorer": "structural_repair_v1",
 }
 
+MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
+    {
+        "style_horizon_weighting_v1",
+        "opportunistic_style_horizon_weighting_v1",
+    }
+)
+
+
+def is_multi_horizon_ranker_label_family(label_family: str) -> bool:
+    family = str(label_family or "").strip().lower()
+    return family in MULTI_HORIZON_RANKER_LABEL_FAMILIES
+
 
 def calc_terminal_loss_penalty(*, ret_open_h: float) -> float:
     """终点亏损惩罚：负收益越大，惩罚越重。"""
@@ -592,6 +604,30 @@ def build_ranker_label_from_window(
                 - 0.95 * float(terminal_loss_penalty)
                 - 1.95 * float(deep_loss_penalty)
             )
+    elif family == "front_row_drawdown_guard_v1":
+        if mae is None:
+            out = float(
+                ret_open_h
+                + 0.30 * float(mfe)
+                + 0.72 * float(big_gain_bonus)
+                + 0.08 * float(retention_ratio)
+                - 1.20 * float(terminal_loss_penalty)
+                - 2.45 * float(deep_loss_penalty)
+                - 0.72 * float(retrace)
+            )
+        else:
+            tail_excess = max(float(mae) - float(tail_risk_threshold), 0.0)
+            out = float(
+                ret_open_h
+                + 0.30 * float(mfe)
+                + 0.72 * float(big_gain_bonus)
+                + 0.08 * float(retention_ratio)
+                - 0.78 * float(mae)
+                - 2.20 * float(tail_excess)
+                - 0.92 * float(retrace)
+                - 1.20 * float(terminal_loss_penalty)
+                - 2.55 * float(deep_loss_penalty)
+            )
     elif family == "discovery_balance_v2":
         if mae is None:
             out = float(
@@ -639,6 +675,115 @@ def build_ranker_label_from_window(
             )
     else:
         out = float(ret_open_h)
+    return float(out) if np.isfinite(out) else None
+
+
+def build_ranker_label_from_multi_horizon_outcomes(
+    *,
+    label_family: str,
+    future_returns_by_horizon: dict[str | int, float],
+    future_max_drawdowns_by_horizon: dict[str | int, float] | None = None,
+    return_horizon_weights: dict[str | int, float] | None = None,
+    drawdown_penalty_weights: dict[str | int, float] | None = None,
+    terminal_loss_penalty_weights: dict[str | int, float] | None = None,
+    hard_risk_guards: dict[str, float] | None = None,
+) -> float | None:
+    """从多周期 future outcome 聚合单标量标签。
+
+    当前只用于 `selector_opportunistic_style_horizon_weighting_v1` 的设计期最小能力：
+    - 输入直接消费 `future_returns_by_horizon / future_max_drawdowns_by_horizon`
+    - 不接训练入口，不改正式 default label family
+    - 若关键 horizon 缺失，则返回 None，禁止伪造多周期标签
+    """
+    family = str(label_family or "").strip().lower()
+    if not is_multi_horizon_ranker_label_family(family):
+        return None
+
+    def _normalize_horizon_key(raw: str | int) -> str:
+        if isinstance(raw, int):
+            return f"{int(raw)}d"
+        text = str(raw or "").strip().lower()
+        if not text:
+            return ""
+        if text.endswith("d"):
+            return text
+        try:
+            return f"{int(text)}d"
+        except Exception:
+            return text
+
+    norm_returns = {
+        _normalize_horizon_key(key): float(val)
+        for key, val in dict(future_returns_by_horizon or {}).items()
+        if _normalize_horizon_key(key) and safe_float(val) is not None
+    }
+    norm_drawdowns = {
+        _normalize_horizon_key(key): float(val)
+        for key, val in dict(future_max_drawdowns_by_horizon or {}).items()
+        if _normalize_horizon_key(key) and safe_float(val) is not None
+    }
+
+    resolved_return_weights = {
+        _normalize_horizon_key(key): float(val)
+        for key, val in dict(return_horizon_weights or {"5d": 0.30, "10d": 0.35, "20d": 0.25, "60d": 0.10}).items()
+        if _normalize_horizon_key(key) and safe_float(val) is not None and float(val) > 0.0
+    }
+    resolved_drawdown_weights = {
+        _normalize_horizon_key(key): float(val)
+        for key, val in dict(drawdown_penalty_weights or {"20d": 0.45, "60d": 0.55}).items()
+        if _normalize_horizon_key(key) and safe_float(val) is not None and float(val) > 0.0
+    }
+    resolved_terminal_loss_weights = {
+        _normalize_horizon_key(key): float(val)
+        for key, val in dict(terminal_loss_penalty_weights or {"20d": 0.40, "60d": 0.60}).items()
+        if _normalize_horizon_key(key) and safe_float(val) is not None and float(val) > 0.0
+    }
+    required_return_horizons = sorted(resolved_return_weights.keys())
+    if any(h not in norm_returns for h in required_return_horizons):
+        return None
+
+    guards = {
+        "20d_return_floor": -0.12,
+        "60d_return_floor": -0.20,
+        "20d_max_drawdown_ceiling": 0.25,
+        "60d_max_drawdown_ceiling": 0.35,
+    }
+    guards.update(
+        {
+            str(key): float(val)
+            for key, val in dict(hard_risk_guards or {}).items()
+            if str(key or "").strip() and safe_float(val) is not None
+        }
+    )
+
+    weighted_return = float(
+        sum(float(norm_returns[horizon]) * float(weight) for horizon, weight in resolved_return_weights.items())
+    )
+    drawdown_penalty = float(
+        sum(
+            float(norm_drawdowns.get(horizon, 0.0)) * float(weight)
+            for horizon, weight in resolved_drawdown_weights.items()
+        )
+    )
+    terminal_loss_penalty = float(
+        sum(
+            calc_terminal_loss_penalty(ret_open_h=float(norm_returns.get(horizon, 0.0))) * float(weight)
+            for horizon, weight in resolved_terminal_loss_weights.items()
+        )
+    )
+
+    hard_penalty = 0.0
+    for horizon in ("20d", "60d"):
+        ret_floor = safe_float(guards.get(f"{horizon}_return_floor"))
+        ret_value = safe_float(norm_returns.get(horizon))
+        if ret_floor is not None and ret_value is not None and ret_value < ret_floor:
+            hard_penalty += float(ret_floor - ret_value) * 4.0
+        dd_ceiling = safe_float(guards.get(f"{horizon}_max_drawdown_ceiling"))
+        dd_value = safe_float(norm_drawdowns.get(horizon))
+        if dd_ceiling is not None and dd_value is not None and dd_value > dd_ceiling:
+            hard_penalty += float(dd_value - dd_ceiling) * 4.0
+
+    out = float(weighted_return - drawdown_penalty - terminal_loss_penalty - hard_penalty)
     return float(out) if np.isfinite(out) else None
 
 

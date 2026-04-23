@@ -34,8 +34,10 @@ from share.contracts.sector_moneyflow_feature_contracts import (
 )
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 from share.utils.stock_selection_supervised_features import (
+    build_ranker_label_from_multi_horizon_outcomes,
     build_ranker_label_from_window,
     calc_max_intraday_drawdown,
+    is_multi_horizon_ranker_label_family,
     neutralize_labels_by_industry,
 )
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
@@ -173,6 +175,7 @@ class SSOTRankerDatasetConfig:
     risk_adjusted_epsilon: float = 0.005
     industry_neutral_label: bool = False
     tail_risk_threshold: float = 0.08
+    allow_experimental_multi_horizon_label: bool = False
 
     # Features semantics（默认必须对齐当前正式 SSOT，而不是历史 v2）
     feature_set_version: str = STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
@@ -691,6 +694,9 @@ def _init_ranker_dataset_stats(
             "risk_adjusted_epsilon": float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005),
             "industry_neutral_label": bool(getattr(cfg, "industry_neutral_label", False)),
             "tail_risk_threshold": float(getattr(cfg, "tail_risk_threshold", 0.08) or 0.08),
+            "allow_experimental_multi_horizon_label": bool(
+                getattr(cfg, "allow_experimental_multi_horizon_label", False)
+            ),
             "feature_set_version": str(getattr(cfg, "feature_set_version", STOCK_SELECTION_LGBM_FEATURE_SET_VERSION)),
             "feature_cols": list(cfg.feature_cols),
             "train_months": [int(cfg.train_month_start), int(cfg.train_month_end)],
@@ -704,6 +710,15 @@ def _init_ranker_dataset_stats(
             "embargo_trading_days": int(cfg.embargo_trading_days),
         },
     }
+
+
+def _validate_label_family_preflight(*, cfg: SSOTRankerDatasetConfig) -> str | None:
+    label_family = str(getattr(cfg, "label_family", "") or "").strip().lower()
+    if is_multi_horizon_ranker_label_family(label_family) and not bool(
+        getattr(cfg, "allow_experimental_multi_horizon_label", False)
+    ):
+        return f"multi_horizon_label_family_requires_research_only_gate:{label_family}"
+    return None
 
 
 def _calc_r1_future_returns_from_open_hist(
@@ -959,6 +974,25 @@ def build_ssot_ranker_datasets_shared_scan(
     if not reqs:
         return {}, {}
 
+    daily_dir = _resolve_stock_daily_daily_snapshot_dir()
+    preflight_stats: dict[str, Any] = {}
+    for req in reqs:
+        preflight_error = _validate_label_family_preflight(cfg=req.cfg)
+        if not preflight_error:
+            continue
+        stats = _init_ranker_dataset_stats(
+            cfg=req.cfg,
+            daily_dir=daily_dir,
+            snapshot_days=0,
+            lookahead=int(req.cfg.entry_delay_days) + int(req.cfg.horizon_days),
+            purge_set_days=0,
+        )
+        stats["success"] = False
+        stats["error"] = str(preflight_error)
+        preflight_stats[str(req.trader_type)] = stats
+    if preflight_stats:
+        return {}, preflight_stats
+
     first_cfg = reqs[0].cfg
     feature_cols_ref = tuple(first_cfg.feature_cols)
     feature_set_version_ref = str(first_cfg.feature_set_version)
@@ -973,7 +1007,6 @@ def build_ssot_ranker_datasets_shared_scan(
         if str(cfg.start_yyyymmdd) != start_ref or str(cfg.end_yyyymmdd) != end_ref:
             raise ValueError("shared_scan_requires_same_date_window")
 
-    daily_dir = _resolve_stock_daily_daily_snapshot_dir()
     fundamental_dir = _resolve_fundamental_daily_snapshot_dir()
     margin_dir = _resolve_margin_daily_snapshot_dir()
     paths = _iter_stock_daily_snapshot_paths(
@@ -1407,6 +1440,12 @@ def build_ssot_ranker_datasets_shared_scan(
                                 except Exception:
                                     y2 = None
                                 y = y2 if (y2 is not None and math.isfinite(float(y2))) else None
+                elif is_multi_horizon_ranker_label_family(label_family):
+                    y = build_ranker_label_from_multi_horizon_outcomes(
+                        label_family=label_family,
+                        future_returns_by_horizon=future_returns,
+                        future_max_drawdowns_by_horizon=future_max_drawdowns,
+                    )
                 else:
                     y = build_ranker_label_from_window(
                         label_family=label_family,
@@ -1701,6 +1740,8 @@ def iter_ssot_cross_section_ranker_groups(
     - X: np.ndarray shape (n, n_features)
     - y: np.ndarray shape (n,) int relevance labels
     - symbols: list[str]
+    - future_returns_by_horizon: dict[str, np.ndarray]
+    - future_max_drawdowns_by_horizon: dict[str, np.ndarray]
     """
     lookahead = int(cfg.entry_delay_days) + int(cfg.horizon_days)
     if lookahead <= 0:
@@ -1727,6 +1768,11 @@ def iter_ssot_cross_section_ranker_groups(
         lookahead=lookahead,
         purge_set_days=len(purge_set),
     )
+    preflight_error = _validate_label_family_preflight(cfg=cfg)
+    if preflight_error:
+        stats["success"] = False
+        stats["error"] = str(preflight_error)
+        return iter(()), stats
 
     if not paths:
         stats["success"] = False
@@ -2038,6 +2084,17 @@ def iter_ssot_cross_section_ranker_groups(
                     label_family = str(getattr(cfg, "label_family", "raw_return_v1") or "raw_return_v1")
                     highs = [float(x) for x in list(st.high_hist)]
                     lows = [float(x) for x in list(st.low_hist)]
+                    future_returns = _calc_r1_future_returns_from_open_hist(
+                        open_hist=st.open_hist,
+                        entry_delay_days=int(cfg.entry_delay_days),
+                        commission=float(cfg.commission),
+                        slippage=float(cfg.slippage),
+                    )
+                    future_max_drawdowns = _calc_r1_future_max_drawdowns_from_window(
+                        high_hist=st.high_hist,
+                        low_hist=st.low_hist,
+                        entry_delay_days=int(cfg.entry_delay_days),
+                    )
                     if label_family in {"raw_return_v1", "open_open_return_v1"} and bool(
                         getattr(cfg, "risk_adjusted_label", False)
                     ):
@@ -2061,6 +2118,12 @@ def iter_ssot_cross_section_ranker_groups(
                                     except Exception:
                                         y2 = None
                                     y = y2 if (y2 is not None and math.isfinite(float(y2))) else None
+                    elif is_multi_horizon_ranker_label_family(label_family):
+                        y = build_ranker_label_from_multi_horizon_outcomes(
+                            label_family=label_family,
+                            future_returns_by_horizon=future_returns,
+                            future_max_drawdowns_by_horizon=future_max_drawdowns,
+                        )
                     else:
                         y = build_ranker_label_from_window(
                             label_family=label_family,
@@ -2080,17 +2143,6 @@ def iter_ssot_cross_section_ranker_groups(
                     elif pending.feats is None:
                         stats["dropped_rows"]["missing_features"] = int(stats["dropped_rows"]["missing_features"]) + 1
                     else:
-                        future_returns = _calc_r1_future_returns_from_open_hist(
-                            open_hist=st.open_hist,
-                            entry_delay_days=int(cfg.entry_delay_days),
-                            commission=float(cfg.commission),
-                            slippage=float(cfg.slippage),
-                        )
-                        future_max_drawdowns = _calc_r1_future_max_drawdowns_from_window(
-                            high_hist=st.high_hist,
-                            low_hist=st.low_hist,
-                            entry_delay_days=int(cfg.entry_delay_days),
-                        )
                         group_rows.append(dict(pending.feats))
                         group_y_float.append(float(y))
                         group_symbols.append(str(sym))
@@ -2324,6 +2376,13 @@ def iter_ssot_cross_section_ranker_groups(
                 "X": X2,
                 "y": y2,
                 "symbols": list(group_symbols),
+                "future_returns_by_horizon": {
+                    f"{int(horizon)}d": np.asarray(
+                        [float(v) for v in list(group_future_returns.get(int(horizon)) or [])],
+                        dtype=float,
+                    )
+                    for horizon in _R1_FUTURE_RETURN_HORIZONS
+                },
                 "future_max_drawdowns_by_horizon": {
                     f"{int(horizon)}d": np.asarray(
                         [float(v) for v in list(group_future_max_drawdowns.get(int(horizon)) or [])],

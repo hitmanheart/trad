@@ -87,23 +87,31 @@
   - `tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment label_e_repair_tail_guard_008`
   - `tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment label_o_tail_guard_007`
   - 人话：以后 `explorer / opportunistic` 再看到“旧删 amplitude 为负”，不能再直接重复这两条标签阈值实验；应先提出新的风格题假设，再走 paired control。
-- 下一组假设（已实现训练 preset，待 paired control 验证）：
+- 下一组假设（按当前证据分层）：
   - `explorer`：`selector_explorer_repair_confirmation_v1`
     - 我们想做什么：让 `explorer` 更会找“错杀后开始修复、但还没过热”的票。
     - 为什么要做：这类票更贴近修复探索型赚钱方式；继续只调尾部风险阈值，会把“修复确认”和“纯波动/下跌飞刀”混在一起。
     - 怎么判断有没有用：paired control 下 `explorer` 的 `weighted_top10_avg_return / weighted_total_score` 至少明显少负，20d/60d 不再继续拖尾。
     - 当前实现：`tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment selector_explorer_repair_confirmation_v1`；只改 `explorer` 标签题，正式 registry 不变。
-  - `opportunistic`：`selector_opportunistic_executable_quality_breakout_v1`
-    - 我们想做什么：让 `opportunistic` 更会找“短中期机会明确、价格和波动更可执行”的票。
-    - 为什么要做：机会型 trader 如果拿到高价高波动但真钱买不进或买后回撤扩大的票，RL 后面只能在坏候选里选。
-    - 怎么判断有没有用：paired control 下 `opportunistic` 的 `weighted_top10_avg_return / weighted_total_score` 改善，同时 5d/10d 不以牺牲 20d/60d 大幅恶化换分。
-    - 当前实现：`tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment selector_opportunistic_executable_quality_breakout_v1`；只改 `opportunistic` 标签题，正式 registry 不变。
+  - `opportunistic` 已证伪路线：`selector_opportunistic_front_row_drawdown_guard_v1`
+    - 我们想做什么：原本想让 `opportunistic` 少把“短期像突破、后面深回撤或终点大亏”的票排进前 10。
+    - 为什么没通过：paired control 下 `weighted_top10_avg_return` 从 `-0.0241` 变到 `-0.0662`，`weighted_total_score` 从 `-0.0074` 变到 `-0.0317`；最新 20 个 val 日里 candidate 前 10 平均只和 baseline 重合 `1.05/10`，新增票平均 `20d=-0.1709 / 60d=-0.2843`，明显差于 baseline 被挤出票的 `20d=-0.0966 / 60d=-0.0598`。
+    - 怎么判断有没有用：本轮已经判断“没有用”，证据固定看 `runtime_data/tmp/opportunistic_pair_top10_diff_sample_20260422_front_row.json` 与 paired control frozen quality history。
+    - 当前状态：保留为历史可复盘 preset，但不得再作为下一条默认训练入口。
+  - `opportunistic` 下一候选假设（未实现 preset）：`selector_opportunistic_style_horizon_weighting_v1`
+    - 我们想做什么：按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重做标签，让短中期弹性有奖励，但对 20d/60d 深回撤、终点大亏、北交所/小票高波动轮动做显式约束。
+    - 为什么要做：前两条已证伪路线都说明，光靠“更像突破”或“前排深回撤惩罚”都可能把真钱前排带向错误的高波动小票；机会型 trader 真正要的是贴合风格的时间维度收益结构。
+    - 怎么判断有没有用：只有在实现 preset 后，paired control 下 `weighted_top10_avg_return / weighted_total_score` 不再材料性变差，且 candidate 新增前排票的 `20d/60d` 收益与回撤优于 baseline 被挤出票，才允许继续推进。
+    - 设计权重：收益权重暂定 `5d=0.30 / 10d=0.35 / 20d=0.25 / 60d=0.10`；回撤惩罚暂定 `20d=0.45 / 60d=0.55`；终点大亏惩罚暂定 `20d=0.40 / 60d=0.60`。
+    - 硬风险线：`20d_return < -0.12`、`60d_return < -0.20`、`20d_max_drawdown > 0.25` 或 `60d_max_drawdown > 0.35` 时，不允许被高 `5d/10d` 弹性完全抵消。
+    - 实现边界：当前标签函数仍以单一 `horizon_days=5` 为主；没有多周期 outcome 输入前，不得把该候选假设注册成 `--retrain-trader-label-domain-experiment` preset。
 
 ## 6. 不重复测试规则
 
 - `FScope-T / trend_minus_legacy_noise_keep_core_v1` 已证明对 `trend` 有益，后续不再重复问“是否只是候选”。
 - `FScope-O / FScope-E` 的“直接删 `amplitude_mean_20d`”已被 paired control 证伪，后续不再重复跑同 preset；除非先出现新的反证，否则默认转去对应 `label_domain` 实验。
 - `label_e_repair_tail_guard_008 / label_o_tail_guard_007` 已被当前 paired control 证实不能直接 adopt；除非先改假设或补更强反证，否则不得把它们继续当“下一条轻量修法”重复跑。
+- `selector_opportunistic_executable_quality_breakout_v1` 已被当前 paired control 证实不能直接 adopt；除非先补强反证，否则不得重复作为 `opportunistic` 下一假设。
 - 若要复测，只能用于确认“是否继续保持生产效果”或“是否升级共享因子”，不能当成从零开始的重复实验。
 - 若未来发现该 scope 在生产或回放中退化，应记录新实验，不直接覆盖本结论。
 

@@ -54,6 +54,7 @@ from share.utils.stock_selection_supervised_features import (
     build_supervised_features,
     build_open_to_open_return_label,
     get_default_lgbm_ranker_label_spec,
+    is_multi_horizon_ranker_label_family,
 )
 from share.utils.stock_selection_features_v2 import build_stock_selection_features_v2
 
@@ -1401,6 +1402,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     feature_scope_spec_by_trader: dict[str, Any] | None = None,
     label_spec_overrides_by_trader: dict[str, Any] | None = None,
     new_feature_coverage_gate_mode: str = "strict",
+    allow_experimental_research_label_families: bool = False,
 ) -> dict[str, Any]:
     """从 stock_daily/daily SSOT 重建历史截面，按 K7 切分训练 LGBMRanker（阶段一）。"""
     try:
@@ -1613,6 +1615,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "market_state_weight_enabled": bool(market_state_weight_enabled),
         "market_state_weight_profile": str(market_state_weight_profile or ""),
         "new_feature_coverage_gate_mode": str(new_feature_coverage_gate_mode or "strict"),
+        "allow_experimental_research_label_families": bool(allow_experimental_research_label_families),
         "excluded_feature_groups": list(excluded_feature_groups or []),
         "excluded_features": list(excluded_features or []),
         "resolved_excluded_feature_names": [],
@@ -1802,6 +1805,39 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         label_family = str(label_spec.get("label_family") or "raw_return_v1")
         label_epsilon = float(label_spec.get("label_epsilon") or risk_adjusted_epsilon)
         tail_risk_threshold = float(label_spec.get("tail_risk_threshold") or 0.08)
+        if is_multi_horizon_ranker_label_family(label_family) and not bool(
+            allow_experimental_research_label_families
+        ):
+            return {
+                "success": False,
+                "error": f"research_only_multi_horizon_label_family_blocked:{tt}:{label_family}",
+                "models": [],
+                "design_version": design_version,
+                "feature_set_version": feature_set_version,
+                "label_family_version": label_family_version,
+                "training_profile_id": str(resolved_training_profile_id),
+                "training_profile_source": str(training_profile_source),
+                "training_parameter_snapshot": dict(training_parameter_snapshot),
+                "label_spec_overrides_by_trader": dict(normalized_label_spec_overrides_by_trader),
+                "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
+                "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
+                "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
+                "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
+                "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
+                "paired_control_run_id": str(paired_control_run_id),
+                "paired_control_role": str(paired_control_role),
+                "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
+                "blocked_trader_type": str(tt),
+                "blocked_label_family": str(label_family),
+                "allow_experimental_research_label_families": False,
+                "stock_behavior_preflight": {},
+                "stock_selection_quality_snapshot_path": "",
+                "stock_selection_quality_frozen_snapshot_path": "",
+                "stock_selection_quality_history_path": "",
+                "stock_selection_quality_summary_by_trader": {},
+                "market_state_slice_diagnostics_by_trader": {},
+                "label_distribution_by_trader": {},
+            }
 
         # Gate TS1: embargo derived from max forward horizon / holding period.
         embargo_days = int(entry_delay_days + horizon_days)
@@ -1820,6 +1856,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             risk_adjusted_epsilon=float(label_epsilon),
             industry_neutral_label=bool(label_spec.get("industry_neutral_label", industry_neutral_label)),
             tail_risk_threshold=float(tail_risk_threshold),
+            allow_experimental_multi_horizon_label=bool(allow_experimental_research_label_families),
             feature_set_version=feature_set_version,
             feature_cols=tuple(trader_feature_cols),
             train_month_start=int(window_cfg["train_month_start"]),
@@ -1842,6 +1879,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             "label_epsilon": float(label_epsilon),
             "tail_risk_threshold": float(tail_risk_threshold),
             "horizon_days": int(horizon_days),
+            "allow_experimental_multi_horizon_label": bool(allow_experimental_research_label_families),
             "label_spec": dict(label_spec),
             "feature_scope": dict(trader_scope),
         }

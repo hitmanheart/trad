@@ -495,17 +495,127 @@ def test_build_responsibility_layer_1_capability_handoff_marks_negative_selector
     assert out["recommended_next_action"] == "design_next_selector_repair_hypothesis_for_negative_pairs"
     assert out["tested_selector_repair_pair_reviews"][0]["review_status"] == "negative"
     assert out["tested_selector_repair_pair_reviews"][0]["adoption_recommendation"] == "do_not_adopt"
+    assert out["tested_selector_repair_pair_reviews"][0]["pair_review_materiality_policy"] == (
+        "selector_repair_pair_materiality_v1"
+    )
+    assert out["tested_selector_repair_pair_reviews"][0]["top10_delta_materiality"] == "material_negative"
+    assert out["tested_selector_repair_pair_reviews"][0]["materiality_thresholds"] == {
+        "weighted_top10_avg_return": 0.002,
+        "weighted_total_score": 0.001,
+    }
     assert abs(out["tested_selector_repair_pair_reviews"][0]["delta_weighted_top10_avg_return"] + 0.0142) < 1e-12
     assert out["rejected_selector_repair_hypotheses"][0]["trader_label_domain_experiment"] == "label_o_tail_guard_007"
     assert out["selector_repair_next_hypotheses"][0]["hypothesis_id"] == (
-        "selector_opportunistic_executable_quality_breakout_v1"
+        "selector_opportunistic_style_horizon_weighting_v1"
     )
     assert out["selector_repair_next_hypotheses"][0]["implementation_status"] == (
-        "implemented_preset_pending_paired_control"
+        "candidate_hypothesis_pending_contract_and_preset"
+    )
+    assert out["selector_repair_next_hypotheses"][0]["proposed_label_contract"]["contract_status"] == (
+        "design_only_not_trainable"
+    )
+    assert out["selector_repair_next_hypotheses"][0]["proposed_label_contract"]["return_horizon_weights"] == {
+        "5d": 0.30,
+        "10d": 0.35,
+        "20d": 0.25,
+        "60d": 0.10,
+    }
+    assert (
+        "extend_label_builder_to_support_multi_horizon_outcomes_or_stop"
+        in out["selector_repair_next_hypotheses"][0]["implementation_prerequisites"]
     )
     assert out["selector_repair_next_hypotheses"][0]["formal_selector_registry_change_allowed"] is False
-    assert out["selector_repair_next_hypotheses"][0]["paired_control_training_allowed"] is True
+    assert out["selector_repair_next_hypotheses"][0]["paired_control_training_allowed"] is False
     assert "label_o_tail_guard_007" in out["selector_repair_next_hypotheses"][0]["forbidden_repeats"]
+    assert "selector_opportunistic_executable_quality_breakout_v1" in (
+        out["selector_repair_next_hypotheses"][0]["forbidden_repeats"]
+    )
+    assert "selector_opportunistic_front_row_drawdown_guard_v1" in (
+        out["selector_repair_next_hypotheses"][0]["forbidden_repeats"]
+    )
+
+
+def test_build_responsibility_layer_1_capability_handoff_keeps_noise_band_pair_out_of_do_not_adopt() -> None:
+    out = build_responsibility_layer_1_capability_handoff_summary(
+        stock_selection_quality={
+            "quality_run_id": "selector_quality_demo",
+            "feature_set_version": "stock_selection_features_v6_sector_top3",
+            "label_family_version": "label_v7",
+            "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+        },
+        style_fit_shadow_report={
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_loaded_trader_count": 4,
+            "per_trader": {"opportunistic": {"style_fit_bucket": "mismatch"}},
+        },
+        upstream_selection_repair_priority={
+            "status": "ready",
+            "summary_line": "先修=opportunistic",
+            "priority_rows": [
+                {
+                    "trader_type": "opportunistic",
+                    "priority_tier": "high",
+                    "blocking_horizons": ["20d", "60d"],
+                    "weighted_top10_avg_return": -0.0241,
+                    "money_first_status": "negative",
+                }
+            ],
+        },
+        responsibility_layer_1_completion={
+            "status": "complete_readonly_selector_responsibility_strict_money_split",
+        },
+        stock_selector_factor_matrix={
+            "experiment_records": [
+                {
+                    "run_id": "selector_quality_repair__baseline",
+                    "generated_at": "2026-04-21T18:26:22+00:00",
+                    "record_status": "retrained_reference",
+                    "paired_control_run_id": "pair_noise_band",
+                    "paired_control_role": "baseline_shared",
+                    "target_traders": [],
+                    "final_score_layer": {
+                        "by_trader": [
+                            {
+                                "trader_type": "opportunistic",
+                                "weighted_total_score": -0.0074,
+                                "weighted_top10_avg_return": -0.0241,
+                            }
+                        ]
+                    },
+                },
+                {
+                    "run_id": "selector_quality_repair__noise_band",
+                    "generated_at": "2026-04-21T19:12:44+00:00",
+                    "record_status": "tested_success_pending_review",
+                    "experiment_domain": "label_domain",
+                    "trader_label_domain_experiment": "label_o_small_noise",
+                    "paired_control_run_id": "pair_noise_band",
+                    "paired_control_role": "opportunistic_label_only_delta",
+                    "target_traders": ["opportunistic"],
+                    "final_score_layer": {
+                        "by_trader": [
+                            {
+                                "trader_type": "opportunistic",
+                                "weighted_total_score": -0.0078,
+                                "weighted_top10_avg_return": -0.0250,
+                            }
+                        ]
+                    },
+                },
+            ]
+        },
+    )
+
+    review = out["tested_selector_repair_pair_reviews"][0]
+    assert out["selector_repair_pair_review_status"] == "pair_evidence_present_pending_review"
+    assert out["recommended_next_action"] == "review_selector_repair_pair_evidence_before_any_adopt"
+    assert review["review_status"] == "neutral_or_noise"
+    assert review["adoption_recommendation"] == "design_next_hypothesis_or_keep_observing"
+    assert review["top10_delta_materiality"] == "noise_band"
+    assert review["total_score_delta_materiality"] == "noise_band"
+    assert abs(review["delta_weighted_top10_avg_return"] + 0.0009) < 1e-12
+    assert out["rejected_selector_repair_hypotheses"] == []
+    assert out["selector_repair_next_hypotheses"] == []
 
 
 def test_build_responsibility_layer_3_completion_splits_readonly_review_from_strict_enforce() -> None:

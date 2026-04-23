@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from share.utils.stock_selection_supervised_features import (
+    build_ranker_label_from_multi_horizon_outcomes,
     build_ranker_label_from_window,
     get_default_lgbm_ranker_label_spec,
 )
@@ -169,3 +170,107 @@ def test_quality_guard_v2_penalizes_terminal_losses_more_than_small_wins() -> No
     )
     assert y_small_win is not None and y_terminal_loss is not None
     assert float(y_small_win) > float(y_terminal_loss)
+
+
+def test_front_row_drawdown_guard_penalizes_same_return_with_deeper_drawdown() -> None:
+    y_controlled = build_ranker_label_from_window(
+        label_family="front_row_drawdown_guard_v1",
+        open_entry=100.0,
+        open_exit=108.0,
+        highs=[106.0, 110.0],
+        lows=[97.0, 98.0],
+        commission=0.0,
+        slippage=0.0,
+        tail_risk_threshold=0.08,
+    )
+    y_deep_drawdown = build_ranker_label_from_window(
+        label_family="front_row_drawdown_guard_v1",
+        open_entry=100.0,
+        open_exit=108.0,
+        highs=[106.0, 110.0],
+        lows=[84.0, 86.0],
+        commission=0.0,
+        slippage=0.0,
+        tail_risk_threshold=0.08,
+    )
+    assert y_controlled is not None and y_deep_drawdown is not None
+    assert float(y_controlled) > float(y_deep_drawdown)
+
+
+def test_front_row_drawdown_guard_penalizes_terminal_loss_more_than_asymmetric_offense() -> None:
+    guarded = build_ranker_label_from_window(
+        label_family="front_row_drawdown_guard_v1",
+        open_entry=100.0,
+        open_exit=94.0,
+        highs=[107.0, 109.0],
+        lows=[88.0, 90.0],
+        commission=0.0,
+        slippage=0.0,
+        tail_risk_threshold=0.08,
+    )
+    old_offense = build_ranker_label_from_window(
+        label_family="asymmetric_offense_v2",
+        open_entry=100.0,
+        open_exit=94.0,
+        highs=[107.0, 109.0],
+        lows=[88.0, 90.0],
+        commission=0.0,
+        slippage=0.0,
+        tail_risk_threshold=0.08,
+    )
+    assert guarded is not None and old_offense is not None
+    assert float(guarded) < float(old_offense)
+
+
+def test_multi_horizon_opportunistic_label_requires_all_weighted_returns() -> None:
+    out = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="opportunistic_style_horizon_weighting_v1",
+        future_returns_by_horizon={"5d": 0.06, "10d": 0.08, "20d": -0.02},
+        future_max_drawdowns_by_horizon={"20d": 0.10, "60d": 0.12},
+    )
+    assert out is None
+
+
+def test_multi_horizon_opportunistic_label_rewards_balanced_short_term_upside() -> None:
+    balanced = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="opportunistic_style_horizon_weighting_v1",
+        future_returns_by_horizon={"5d": 0.06, "10d": 0.08, "20d": 0.03, "60d": 0.01},
+        future_max_drawdowns_by_horizon={"20d": 0.09, "60d": 0.12},
+    )
+    brittle = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="opportunistic_style_horizon_weighting_v1",
+        future_returns_by_horizon={"5d": 0.07, "10d": 0.09, "20d": -0.10, "60d": -0.18},
+        future_max_drawdowns_by_horizon={"20d": 0.20, "60d": 0.28},
+    )
+    assert balanced is not None and brittle is not None
+    assert float(balanced) > float(brittle)
+
+
+def test_multi_horizon_opportunistic_label_hard_risk_guard_overrides_short_term_pop() -> None:
+    guarded = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="opportunistic_style_horizon_weighting_v1",
+        future_returns_by_horizon={"5d": 0.18, "10d": 0.20, "20d": -0.18, "60d": -0.28},
+        future_max_drawdowns_by_horizon={"20d": 0.31, "60d": 0.42},
+    )
+    controlled = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="opportunistic_style_horizon_weighting_v1",
+        future_returns_by_horizon={"5d": 0.10, "10d": 0.12, "20d": 0.02, "60d": -0.01},
+        future_max_drawdowns_by_horizon={"20d": 0.14, "60d": 0.20},
+    )
+    assert guarded is not None and controlled is not None
+    assert float(controlled) > float(guarded)
+
+
+def test_multi_horizon_opportunistic_label_penalizes_deeper_long_horizon_drawdown() -> None:
+    shallow = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="opportunistic_style_horizon_weighting_v1",
+        future_returns_by_horizon={"5d": 0.05, "10d": 0.07, "20d": 0.01, "60d": -0.02},
+        future_max_drawdowns_by_horizon={"20d": 0.10, "60d": 0.16},
+    )
+    deep = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="opportunistic_style_horizon_weighting_v1",
+        future_returns_by_horizon={"5d": 0.05, "10d": 0.07, "20d": 0.01, "60d": -0.02},
+        future_max_drawdowns_by_horizon={"20d": 0.24, "60d": 0.34},
+    )
+    assert shallow is not None and deep is not None
+    assert float(shallow) > float(deep)

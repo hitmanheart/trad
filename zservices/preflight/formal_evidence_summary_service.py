@@ -22,6 +22,9 @@ from zservices.preflight.held_quality_for_team_gate_shadow_service import (
 
 
 DEFAULT_INPUT_ROOT = Path("runtime_data")
+SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY = "selector_repair_pair_materiality_v1"
+SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD = 0.002
+SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD = 0.001
 _RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
     "selection_scores_raw",
     "effective_scores",
@@ -164,6 +167,16 @@ def _score_delta(candidate_score: dict[str, Any], baseline_score: dict[str, Any]
     return None
 
 
+def _selector_pair_delta_materiality(delta: float | None, threshold: float) -> str:
+    if delta is None:
+        return "missing"
+    if delta <= -threshold:
+        return "material_negative"
+    if delta >= threshold:
+        return "material_positive"
+    return "noise_band"
+
+
 def _build_selector_repair_pair_reviews(
     *,
     stock_selector_factor_matrix: dict[str, Any] | None,
@@ -223,6 +236,13 @@ def _build_selector_repair_pair_reviews(
                     "trader_type": trader_type,
                     "review_status": "not_run",
                     "adoption_recommendation": "run_paired_selector_repair_before_adopt",
+                    "pair_review_materiality_policy": SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY,
+                    "top10_delta_materiality": "missing",
+                    "total_score_delta_materiality": "missing",
+                    "materiality_thresholds": {
+                        "weighted_top10_avg_return": SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD,
+                        "weighted_total_score": SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD,
+                    },
                     "paired_control_run_id": "",
                     "candidate_run_id": "",
                     "baseline_run_id": "",
@@ -235,26 +255,41 @@ def _build_selector_repair_pair_reviews(
         baseline_score = _extract_trader_final_score(baseline, trader_type) if isinstance(baseline, dict) else {}
         top10_delta = _score_delta(candidate_score, baseline_score, "weighted_top10_avg_return")
         total_delta = _score_delta(candidate_score, baseline_score, "weighted_total_score")
+        top10_materiality = _selector_pair_delta_materiality(
+            top10_delta,
+            SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD,
+        )
+        total_materiality = _selector_pair_delta_materiality(
+            total_delta,
+            SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD,
+        )
         if not baseline_score:
             review_status = "missing_baseline"
             adoption = "do_not_adopt_until_baseline_pair_exists"
-        elif top10_delta is not None and top10_delta < 0:
+        elif top10_materiality == "material_negative":
             review_status = "negative"
             adoption = "do_not_adopt"
-        elif total_delta is not None and total_delta < 0:
-            review_status = "mixed_or_weak"
-            adoption = "manual_review_required_before_adopt"
-        elif top10_delta is not None and top10_delta > 0:
+        elif top10_materiality == "material_positive" and total_materiality != "material_negative":
             review_status = "positive_pending_review"
             adoption = "manual_review_required_before_adopt"
+        elif total_materiality == "material_negative":
+            review_status = "mixed_or_weak"
+            adoption = "manual_review_required_before_adopt"
         else:
-            review_status = "neutral"
+            review_status = "neutral_or_noise"
             adoption = "design_next_hypothesis_or_keep_observing"
         reviews.append(
             {
                 "trader_type": trader_type,
                 "review_status": review_status,
                 "adoption_recommendation": adoption,
+                "pair_review_materiality_policy": SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY,
+                "top10_delta_materiality": top10_materiality,
+                "total_score_delta_materiality": total_materiality,
+                "materiality_thresholds": {
+                    "weighted_top10_avg_return": SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD,
+                    "weighted_total_score": SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD,
+                },
                 "experiment_domain": str(candidate.get("experiment_domain") or ""),
                 "label_domain_experiment": str(candidate.get("label_domain_experiment") or ""),
                 "trader_label_domain_experiment": str(candidate.get("trader_label_domain_experiment") or ""),
@@ -311,31 +346,68 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
         ],
     },
     "opportunistic": {
-        "hypothesis_id": "selector_opportunistic_executable_quality_breakout_v1",
-        "target_failure": "opportunistic_top10_negative_and_label_o_tail_guard_007_worse_than_baseline",
-        "intended_behavior": (
-            "prefer_executable_high_conviction_short_mid_term_opportunity; "
-            "avoid_high_price_high_volatility_fake_breakout"
+        "hypothesis_id": "selector_opportunistic_style_horizon_weighting_v1",
+        "target_failure": (
+            "opportunistic_top10_negative_and_front_row_drawdown_guard_v1_shifted_into_deeper_drawdown_smallcap_names"
         ),
-        "proposed_change_kind": "implemented_preset_label_domain_only",
-        "business_reason": "opportunistic 应更像可执行的高确定性机会腿，不能继续把真钱买不进或回撤放大的高价波动票交给 RL。",
+        "intended_behavior": (
+            "preserve_opportunistic_5d_10d_upside_using_trader_style_weighted_5d_10d_20d_60d_returns; "
+            "avoid_smallcap_rotation_names_with_deep_20d_60d_drawdown_or_terminal_loss"
+        ),
+        "proposed_change_kind": "candidate_hypothesis_not_implemented",
+        "business_reason": (
+            "opportunistic 可以要短中期弹性，但前排应更贴近 trader 风格的 5d/10d/20d/60d 权重收益，"
+            "不能继续把北交所/小票高波动深回撤轮动股交给 RL。"
+        ),
+        "proposed_label_contract": {
+            "contract_status": "design_only_not_trainable",
+            "required_dataset_change": "multi_horizon_label_inputs_required",
+            "return_horizon_weights": {"5d": 0.30, "10d": 0.35, "20d": 0.25, "60d": 0.10},
+            "drawdown_penalty_weights": {"20d": 0.45, "60d": 0.55},
+            "terminal_loss_penalty_weights": {"20d": 0.40, "60d": 0.60},
+            "hard_risk_guards": {
+                "20d_return_floor": -0.12,
+                "60d_return_floor": -0.20,
+                "20d_max_drawdown_ceiling": 0.25,
+                "60d_max_drawdown_ceiling": 0.35,
+            },
+            "front_row_pool_guards": [
+                "candidate_new_top10_bj_or_low_liquidity_names_must_not_dominate",
+                "candidate_new_top10_20d_60d_drawdown_not_worse_than_displaced_names",
+                "candidate_new_top10_must_keep_5d_10d_upside_edge",
+            ],
+        },
+        "implementation_prerequisites": [
+            "update_project_contract_before_preset",
+            "extend_label_builder_to_support_multi_horizon_outcomes_or_stop",
+            "add_unit_tests_for_weighted_multi_horizon_label",
+            "run_paired_control_baseline_then_candidate_serially_in_scheduler_iofast",
+        ],
         "acceptance_checks": [
-            "paired_control_required",
-            "opportunistic_weighted_top10_avg_return_delta_positive_or_materially_less_negative",
-            "opportunistic_weighted_total_score_not_worse",
-            "5d_10d_improvement_must_not_buy_20d_60d_material_degradation",
+            "contract_update_and_preset_required_before_training",
+            "paired_control_required_after_implementation",
+            "opportunistic_weighted_top10_avg_return_not_materially_worse",
+            "opportunistic_weighted_total_score_not_materially_worse",
+            "candidate_new_top10_20d_60d_drawdown_not_worse_than_displaced_names",
+            "5d_10d_upside_matches_opportunistic_style_weights",
+            "smallcap_bj_rotation_not_dominate_new_top10",
             "non_target_traders_unchanged_or_explicitly_reviewed",
         ],
         "stop_conditions": [
-            "weighted_top10_avg_return_delta_negative",
-            "20d_or_60d_degrades_to_pay_for_short_window_score",
-            "candidate_pool_prefers_unexecutable_high_price_names",
+            "weighted_top10_avg_return_material_negative",
+            "weighted_total_score_material_negative",
+            "20d_or_60d_drawdown_remains_materially_worse_than_baseline_displaced_names",
+            "candidate_pool_collapses_into_smallcap_rotation_without_opportunistic_upside",
         ],
         "forbidden_repeats": [
             "fscope_o",
             "label_o_tail_guard_007",
+            "selector_opportunistic_executable_quality_breakout_v1",
+            "selector_opportunistic_front_row_drawdown_guard_v1",
             "delete_amplitude_mean_20d_only",
         ],
+        "implementation_status": "candidate_hypothesis_pending_contract_and_preset",
+        "paired_control_training_allowed": False,
     },
 }
 
@@ -366,6 +438,16 @@ def _build_selector_repair_next_hypotheses(
                 "intended_behavior": str(template.get("intended_behavior") or ""),
                 "proposed_change_kind": str(template.get("proposed_change_kind") or ""),
                 "business_reason": str(template.get("business_reason") or ""),
+                "proposed_label_contract": (
+                    dict(template.get("proposed_label_contract") or {})
+                    if isinstance(template.get("proposed_label_contract"), dict)
+                    else {}
+                ),
+                "implementation_prerequisites": [
+                    str(item)
+                    for item in (template.get("implementation_prerequisites") or [])
+                    if str(item or "").strip()
+                ],
                 "acceptance_checks": [
                     str(item)
                     for item in (template.get("acceptance_checks") or [])
@@ -381,10 +463,18 @@ def _build_selector_repair_next_hypotheses(
                     for item in (template.get("forbidden_repeats") or [])
                     if str(item or "").strip()
                 ],
-                "implementation_status": "implemented_preset_pending_paired_control",
-                "formal_selector_registry_change_allowed": False,
-                "training_run_allowed_without_contract_update": False,
-                "paired_control_training_allowed": True,
+                "implementation_status": str(
+                    template.get("implementation_status") or "implemented_preset_pending_paired_control"
+                ),
+                "formal_selector_registry_change_allowed": bool(
+                    template.get("formal_selector_registry_change_allowed", False)
+                ),
+                "training_run_allowed_without_contract_update": bool(
+                    template.get("training_run_allowed_without_contract_update", False)
+                ),
+                "paired_control_training_allowed": bool(
+                    template.get("paired_control_training_allowed", True)
+                ),
             }
         )
     return out

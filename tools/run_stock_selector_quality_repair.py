@@ -228,9 +228,24 @@ TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
             "label_epsilon 设为 0.007，验证机会型候选是否更偏可执行高把握突破，而不是旧 0.07 路线压掉有效弹性。"
         ),
     },
+    "selector_opportunistic_front_row_drawdown_guard_v1": {
+        "paired_control_role": "opportunistic_label_only_delta",
+        "label_spec_overrides_by_trader": {
+            "opportunistic": {
+                "label_family": "front_row_drawdown_guard_v1",
+                "label_epsilon": 0.007,
+                "tail_risk_threshold": 0.08,
+            }
+        },
+        "sample_time_decay_half_life_days": 84,
+        "experiment_note": (
+            "Selector-Hyp-O2: opportunistic 改用 front_row_drawdown_guard_v1，"
+            "保留机会型弹性，但更重惩罚前排深回撤、终点大亏和大涨后回吐，"
+            "验证是否能避免上一轮把 20d/60d 更差股票推到 top10。"
+        ),
+    },
 }
 _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS: dict[str, str] = {
-    "opportunistic": "selector_opportunistic_executable_quality_breakout_v1",
     "explorer": "selector_explorer_repair_confirmation_v1",
 }
 PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES: set[str] = {
@@ -3233,7 +3248,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "可选：单 trader 标签域配对实验预设，支持 label_o_tail_guard_007 / "
             "label_e_repair_tail_guard_008 / selector_explorer_repair_confirmation_v1 / "
-            "selector_opportunistic_executable_quality_breakout_v1"
+            "selector_opportunistic_executable_quality_breakout_v1 / "
+            "selector_opportunistic_front_row_drawdown_guard_v1"
         ),
     )
     parser.add_argument(
