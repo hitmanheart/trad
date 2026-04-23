@@ -334,3 +334,33 @@ def test_multi_horizon_stable_quality_floor_positive_return_floor_blocks_smooth_
     )
     assert guarded is not None and qualified is not None
     assert float(qualified) > float(guarded)
+
+
+def test_multi_horizon_explorer_repair_confirmation_penalizes_short_pop_without_follow_through() -> None:
+    confirmed = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="explorer_repair_horizon_confirmation_v1",
+        future_returns_by_horizon={"5d": 0.03, "10d": 0.06, "20d": 0.08, "60d": 0.06},
+        future_max_drawdowns_by_horizon={"20d": 0.12, "60d": 0.18},
+    )
+    fake_repair = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="explorer_repair_horizon_confirmation_v1",
+        future_returns_by_horizon={"5d": 0.14, "10d": 0.01, "20d": -0.09, "60d": -0.14},
+        future_max_drawdowns_by_horizon={"20d": 0.23, "60d": 0.31},
+    )
+    assert confirmed is not None and fake_repair is not None
+    assert float(confirmed) > float(fake_repair)
+
+
+def test_multi_horizon_explorer_repair_confirmation_rewards_same_repair_with_better_tail_control() -> None:
+    controlled = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="explorer_repair_horizon_confirmation_v1",
+        future_returns_by_horizon={"5d": 0.02, "10d": 0.05, "20d": 0.07, "60d": 0.04},
+        future_max_drawdowns_by_horizon={"20d": 0.13, "60d": 0.20},
+    )
+    brittle = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="explorer_repair_horizon_confirmation_v1",
+        future_returns_by_horizon={"5d": 0.02, "10d": 0.05, "20d": 0.07, "60d": 0.04},
+        future_max_drawdowns_by_horizon={"20d": 0.22, "60d": 0.33},
+    )
+    assert controlled is not None and brittle is not None
+    assert float(controlled) > float(brittle)

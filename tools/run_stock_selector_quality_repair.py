@@ -259,6 +259,17 @@ TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
             "label_epsilon 设为 0.008，验证修复确认是否比旧 0.08 过度收紧路线更少追飞刀且不丢掉可修复弹性。"
         ),
     ),
+    "selector_explorer_repair_horizon_confirmation_v1": _build_trader_label_domain_experiment_preset(
+        paired_control_role="explorer_label_only_delta",
+        trader_type="explorer",
+        trader_overrides={"label_family": "explorer_repair_horizon_confirmation_v1"},
+        sample_time_decay_half_life_days=84,
+        experiment_note=(
+            "Selector-Hyp-E2: explorer 改用 repair_horizon_confirmation 多周期标签，"
+            "弱化纯 5d 弹一下的修复假象，要求 10d/20d/60d 更连续的修复跟随，"
+            "并对 20d/60d 深回撤与终点失败修复做更强约束。"
+        ),
+    ),
     "selector_opportunistic_executable_quality_breakout_v1": _build_trader_label_domain_experiment_preset(
         paired_control_role="opportunistic_label_only_delta",
         trader_type="opportunistic",
@@ -340,7 +351,7 @@ RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] 
 _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS: dict[str, str] = {
     "stable": "selector_stable_compounding_quality_floor_v1",
     "opportunistic": "selector_opportunistic_style_horizon_weighting_v1",
-    "explorer": "selector_explorer_repair_confirmation_v1",
+    "explorer": "selector_explorer_repair_horizon_confirmation_v1",
 }
 _TRADER_RESEARCH_LABEL_DOMAIN_PRIORITY_PRESETS: dict[str, str] = {
     "opportunistic": "selector_opportunistic_style_horizon_weighting_v1",
@@ -4044,65 +4055,47 @@ def _merge_paired_control_metadata(
     return payload
 
 
-def run_stock_selector_quality_repair(
+def _resolve_training_manifest_snapshot_step(
     *,
     runtime_dir: Path,
-    model_dir: Path,
-    as_of_date: str,
+    manifest_path: Path | None,
     trader_types: list[str],
     refresh_training_manifest_snapshot: bool,
-    manifest_path: Path | None,
-    run_retrain: bool,
-    auto_adopt: bool,
-    env_tag: str,
-    note: str,
-    write: bool,
-    retrain_exclude_feature_groups: list[str] | None = None,
-    retrain_exclude_features: list[str] | None = None,
-    retrain_feature_scope_spec_by_trader: dict[str, Any] | None = None,
-    retrain_feature_scope_experiment: str = "",
-    retrain_label_spec_overrides_by_trader: dict[str, Any] | None = None,
-    retrain_shared_label_domain_experiment: str = "",
-    retrain_trader_label_domain_experiment: str = "",
-    retrain_research_trader_label_domain_experiment: str = "",
-    retrain_sample_time_decay_half_life_days: int | None = None,
-    retrain_paired_control_run_id: str = "",
-    retrain_paired_control_role: str = "",
-    retrain_new_feature_coverage_gate_mode: str = "repair_soft_drop",
-    retrain_max_date_yyyymmdd: str = "",
-    paired_control_history_keep_runs: int = DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS,
-) -> dict[str, Any]:
-    paths = _resolve_paths(runtime_dir)
-    run_id = f"selector_quality_repair__{datetime.now(tz=timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
-    refresh_result: dict[str, Any] | None = None
-    retrain_result: dict[str, Any] | None = None
-    adopt_result: dict[str, Any] | None = None
-
+    job_id: str,
+) -> dict[str, Any] | None:
     if bool(refresh_training_manifest_snapshot):
         try:
-            refresh_result = _refresh_training_manifest_snapshot(
+            return _refresh_training_manifest_snapshot(
                 runtime_dir=runtime_dir,
                 manifest_path=manifest_path,
                 trader_types=list(trader_types),
-                job_id=run_id,
+                job_id=job_id,
             )
         except Exception as exc:
-            refresh_result = {"success": False, "error": str(exc)}
-    else:
-        refresh_result = _reuse_existing_training_snapshot_only(
-            runtime_dir=runtime_dir,
-            manifest_path=manifest_path,
-            trader_types=list(trader_types),
-        )
+            return {"success": False, "error": str(exc)}
+    return _reuse_existing_training_snapshot_only(
+        runtime_dir=runtime_dir,
+        manifest_path=manifest_path,
+        trader_types=list(trader_types),
+    )
 
-    quality_payload = _safe_read_json(paths["quality"])
-    weekly_rollup_payload = _safe_read_json(paths["weekly_rollup"])
-    factor_governance_payload = _safe_read_json(paths["factor_governance"])
-    promotion_evidence_payload = _safe_read_json(paths["promotion_evidence"])
-    rootcause_payload = _safe_read_json(paths["rootcause"])
-    factor_matrix_payload = _safe_read_json(paths["factor_matrix"])
 
-    weak_traders = _collect_weak_traders(quality_payload)
+def _load_selector_quality_repair_payloads(paths: dict[str, Path]) -> dict[str, Any]:
+    return {
+        "quality_payload": _safe_read_json(paths["quality"]),
+        "weekly_rollup_payload": _safe_read_json(paths["weekly_rollup"]),
+        "factor_governance_payload": _safe_read_json(paths["factor_governance"]),
+        "promotion_evidence_payload": _safe_read_json(paths["promotion_evidence"]),
+        "rootcause_payload": _safe_read_json(paths["rootcause"]),
+        "factor_matrix_payload": _safe_read_json(paths["factor_matrix"]),
+    }
+
+
+def _select_effective_group_candidates(
+    *,
+    refresh_result: dict[str, Any] | None,
+    factor_governance_payload: dict[str, Any] | None,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     global_group_candidates = _collect_group_candidates(factor_governance_payload)
     training_group_candidates = (
         dict((refresh_result or {}).get("training_group_candidates") or {})
@@ -4114,11 +4107,29 @@ def run_stock_selector_quality_repair(
         if list(training_group_candidates.get("risk_groups") or []) or list(training_group_candidates.get("keep_observe_groups") or [])
         else global_group_candidates
     )
-    profitability_gate = (
-        promotion_evidence_payload.get("profitability_gate")
-        if isinstance(promotion_evidence_payload, dict) and isinstance(promotion_evidence_payload.get("profitability_gate"), dict)
-        else {}
-    )
+    return global_group_candidates, training_group_candidates, group_candidates
+
+
+def _extract_profitability_gate(promotion_evidence_payload: dict[str, Any] | None) -> dict[str, Any]:
+    if isinstance(promotion_evidence_payload, dict) and isinstance(promotion_evidence_payload.get("profitability_gate"), dict):
+        return dict(promotion_evidence_payload.get("profitability_gate") or {})
+    return {}
+
+
+def _resolve_selector_quality_repair_retrain_context(
+    *,
+    trader_types: list[str],
+    auto_adopt: bool,
+    retrain_feature_scope_spec_by_trader: dict[str, Any] | None,
+    retrain_feature_scope_experiment: str,
+    retrain_label_spec_overrides_by_trader: dict[str, Any] | None,
+    retrain_shared_label_domain_experiment: str,
+    retrain_trader_label_domain_experiment: str,
+    retrain_research_trader_label_domain_experiment: str,
+    retrain_sample_time_decay_half_life_days: int | None,
+    retrain_paired_control_run_id: str,
+    retrain_paired_control_role: str,
+) -> dict[str, Any]:
     resolved_shared_label_domain = _resolve_shared_label_domain_experiment(
         experiment_code=str(retrain_shared_label_domain_experiment or ""),
         trader_types=list(trader_types),
@@ -4191,7 +4202,37 @@ def run_stock_selector_quality_repair(
         paired_control_run_id=str(retrain_paired_control_run_id or ""),
         paired_control_role=resolved_paired_control_role,
     )
+    return {
+        "resolved_label_domain": resolved_label_domain,
+        "resolved_feature_scope_experiment": resolved_feature_scope_experiment,
+        "resolved_paired_control_role": resolved_paired_control_role,
+        "merged_feature_scope_spec": merged_feature_scope_spec,
+        "effective_feature_scope_spec": effective_feature_scope_spec,
+        "paired_control_plan": paired_control_plan,
+    }
 
+
+def _run_selector_quality_repair_execution(
+    *,
+    runtime_dir: Path,
+    model_dir: Path,
+    manifest_path: Path | None,
+    as_of_date: str,
+    trader_types: list[str],
+    run_retrain: bool,
+    auto_adopt: bool,
+    env_tag: str,
+    note: str,
+    retrain_exclude_feature_groups: list[str] | None,
+    retrain_exclude_features: list[str] | None,
+    retrain_new_feature_coverage_gate_mode: str,
+    retrain_max_date_yyyymmdd: str,
+    retrain_context: dict[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    retrain_result: dict[str, Any] | None = None
+    adopt_result: dict[str, Any] | None = None
+    resolved_label_domain = dict(retrain_context.get("resolved_label_domain") or {})
+    effective_feature_scope_spec = dict(retrain_context.get("effective_feature_scope_spec") or {})
     if bool(run_retrain):
         retrain_result = _run_lgbm_retrain(
             runtime_dir=runtime_dir,
@@ -4209,7 +4250,6 @@ def run_stock_selector_quality_repair(
             ),
             max_date_yyyymmdd_override=str(retrain_max_date_yyyymmdd or "").strip(),
         )
-
     if bool(auto_adopt):
         manifest_for_adopt = Path(str((retrain_result or {}).get("manifest_path") or "")) if retrain_result else manifest_path
         if manifest_for_adopt is None or not str(manifest_for_adopt).strip():
@@ -4219,6 +4259,246 @@ def run_stock_selector_quality_repair(
             env_tag=str(env_tag or "global"),
             note=str(note or "selector_quality_repair"),
         )
+    return retrain_result, adopt_result
+
+
+def _build_selector_quality_repair_report_inputs(
+    *,
+    runtime_dir: Path,
+    model_dir: Path,
+    as_of_date: str,
+    trader_types: list[str],
+    paths: dict[str, Path],
+    manifest_path: Path | None,
+    retrain_exclude_feature_groups: list[str] | None,
+    retrain_exclude_features: list[str] | None,
+    retrain_new_feature_coverage_gate_mode: str,
+    retrain_max_date_yyyymmdd: str,
+    paired_control_history_keep_runs: int,
+    retrain_paired_control_run_id: str,
+    retrain_context: dict[str, Any],
+) -> dict[str, Any]:
+    resolved_label_domain = dict(retrain_context.get("resolved_label_domain") or {})
+    resolved_feature_scope_experiment = dict(retrain_context.get("resolved_feature_scope_experiment") or {})
+    merged_feature_scope_spec = dict(retrain_context.get("merged_feature_scope_spec") or {})
+    effective_feature_scope_spec = dict(retrain_context.get("effective_feature_scope_spec") or {})
+    resolved_paired_control_role = str(retrain_context.get("resolved_paired_control_role") or "")
+    return {
+        "runtime_dir": runtime_dir.as_posix(),
+        "model_dir": model_dir.as_posix(),
+        "as_of_date": str(as_of_date),
+        "trader_types": list(trader_types),
+        "quality_path": paths["quality"].as_posix(),
+        "weekly_rollup_path": paths["weekly_rollup"].as_posix(),
+        "factor_governance_path": paths["factor_governance"].as_posix(),
+        "promotion_evidence_path": paths["promotion_evidence"].as_posix(),
+        "manifest_path": manifest_path.as_posix() if isinstance(manifest_path, Path) else "",
+        "retrain_exclude_feature_groups": list(retrain_exclude_feature_groups or []),
+        "retrain_exclude_features": list(retrain_exclude_features or []),
+        "retrain_feature_scope_spec_by_trader": dict(merged_feature_scope_spec or {}),
+        "retrain_feature_scope_experiment": str(resolved_feature_scope_experiment.get("experiment_code") or ""),
+        "retrain_feature_scope_experiment_note": str(resolved_feature_scope_experiment.get("experiment_note") or ""),
+        "retrain_effective_feature_scope_spec_by_trader": dict(effective_feature_scope_spec or {}),
+        "retrain_label_spec_overrides_by_trader": dict(resolved_label_domain.get("label_spec_overrides_by_trader") or {}),
+        "retrain_label_domain_experiment": str(resolved_label_domain.get("experiment_code") or ""),
+        "retrain_label_domain_experiment_kind": str(resolved_label_domain.get("experiment_kind") or ""),
+        "retrain_shared_label_domain_experiment": (
+            str(resolved_label_domain.get("experiment_code") or "")
+            if str(resolved_label_domain.get("experiment_kind") or "") == "shared_label_domain"
+            else ""
+        ),
+        "retrain_trader_label_domain_experiment": (
+            str(resolved_label_domain.get("experiment_code") or "")
+            if str(resolved_label_domain.get("experiment_kind") or "") == "per_trader_label_domain"
+            else ""
+        ),
+        "retrain_research_trader_label_domain_experiment": (
+            str(resolved_label_domain.get("experiment_code") or "")
+            if str(resolved_label_domain.get("experiment_kind") or "") == "research_only_trader_label_domain"
+            else ""
+        ),
+        "retrain_label_domain_experiment_note": str(resolved_label_domain.get("experiment_note") or ""),
+        "retrain_shared_label_domain_experiment_note": (
+            str(resolved_label_domain.get("experiment_note") or "")
+            if str(resolved_label_domain.get("experiment_kind") or "") == "shared_label_domain"
+            else ""
+        ),
+        "retrain_trader_label_domain_experiment_note": (
+            str(resolved_label_domain.get("experiment_note") or "")
+            if str(resolved_label_domain.get("experiment_kind") or "") == "per_trader_label_domain"
+            else ""
+        ),
+        "retrain_research_trader_label_domain_experiment_note": (
+            str(resolved_label_domain.get("experiment_note") or "")
+            if str(resolved_label_domain.get("experiment_kind") or "") == "research_only_trader_label_domain"
+            else ""
+        ),
+        "retrain_allow_experimental_research_label_families": bool(
+            resolved_label_domain.get("allow_experimental_research_label_families", False)
+        ),
+        "retrain_sample_time_decay_half_life_days": (
+            int(resolved_label_domain.get("sample_time_decay_half_life_days"))
+            if resolved_label_domain.get("sample_time_decay_half_life_days") is not None
+            else None
+        ),
+        "retrain_paired_control_run_id": str(retrain_paired_control_run_id or ""),
+        "retrain_paired_control_role": resolved_paired_control_role,
+        "retrain_new_feature_coverage_gate_mode": str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
+        "retrain_max_date_yyyymmdd": str(retrain_max_date_yyyymmdd or ""),
+        "paired_control_history_keep_runs": int(paired_control_history_keep_runs),
+    }
+
+
+def _apply_adopt_headline_to_acceptance_summary(
+    acceptance_summary: dict[str, Any],
+    *,
+    adopt_headline: str,
+) -> dict[str, Any]:
+    if not str(adopt_headline or "").strip():
+        return acceptance_summary
+    out = dict(acceptance_summary)
+    raw_summary_line = str(out.get("summary_line") or "").strip()
+    out["summary_line"] = (
+        f"{adopt_headline}｜{raw_summary_line}"
+        if raw_summary_line and raw_summary_line != adopt_headline
+        else str(adopt_headline)
+    )
+    return out
+
+
+def _write_selector_quality_repair_report_snapshot(
+    *,
+    paths: dict[str, Path],
+    hist_name: str,
+    report: dict[str, Any],
+) -> None:
+    _safe_write_json(paths["repair_last"], report)
+    _safe_write_json(paths["repair_history"] / hist_name, report)
+
+
+def _persist_selector_quality_repair_report(
+    *,
+    report: dict[str, Any],
+    write: bool,
+    paths: dict[str, Path],
+    runtime_dir: Path,
+    as_of_date: str,
+    paired_control_history_keep_runs: int,
+) -> dict[str, Any]:
+    if not bool(write):
+        return report
+    hist_name = f"{str(as_of_date or 'unknown')}__{str(report.get('run_id') or 'unknown')}.json"
+    _write_selector_quality_repair_report_snapshot(paths=paths, hist_name=hist_name, report=report)
+    report["paired_control_retention"] = _prune_paired_control_history(
+        runtime_dir=runtime_dir,
+        repair_history_dir=paths["repair_history"],
+        current_report=report,
+        keep_run_count=int(paired_control_history_keep_runs),
+    )
+    _write_selector_quality_repair_report_snapshot(paths=paths, hist_name=hist_name, report=report)
+    report["recent_success_index"] = _update_recent_success_index(
+        repair_history_dir=paths["repair_history"],
+        output_path=paths["recent_success_index"],
+        keep_count=3,
+    )
+    report["factor_matrix_update"] = _update_stock_selector_factor_matrix(
+        matrix_path=paths["factor_matrix"],
+        runtime_dir=runtime_dir,
+        report=report,
+    )
+    report["factor_matrix_path"] = paths["factor_matrix"].as_posix()
+    _write_selector_quality_repair_report_snapshot(paths=paths, hist_name=hist_name, report=report)
+    return report
+
+
+def run_stock_selector_quality_repair(
+    *,
+    runtime_dir: Path,
+    model_dir: Path,
+    as_of_date: str,
+    trader_types: list[str],
+    refresh_training_manifest_snapshot: bool,
+    manifest_path: Path | None,
+    run_retrain: bool,
+    auto_adopt: bool,
+    env_tag: str,
+    note: str,
+    write: bool,
+    retrain_exclude_feature_groups: list[str] | None = None,
+    retrain_exclude_features: list[str] | None = None,
+    retrain_feature_scope_spec_by_trader: dict[str, Any] | None = None,
+    retrain_feature_scope_experiment: str = "",
+    retrain_label_spec_overrides_by_trader: dict[str, Any] | None = None,
+    retrain_shared_label_domain_experiment: str = "",
+    retrain_trader_label_domain_experiment: str = "",
+    retrain_research_trader_label_domain_experiment: str = "",
+    retrain_sample_time_decay_half_life_days: int | None = None,
+    retrain_paired_control_run_id: str = "",
+    retrain_paired_control_role: str = "",
+    retrain_new_feature_coverage_gate_mode: str = "repair_soft_drop",
+    retrain_max_date_yyyymmdd: str = "",
+    paired_control_history_keep_runs: int = DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS,
+) -> dict[str, Any]:
+    paths = _resolve_paths(runtime_dir)
+    run_id = f"selector_quality_repair__{datetime.now(tz=timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    refresh_result = _resolve_training_manifest_snapshot_step(
+        runtime_dir=runtime_dir,
+        manifest_path=manifest_path,
+        trader_types=list(trader_types),
+        refresh_training_manifest_snapshot=bool(refresh_training_manifest_snapshot),
+        job_id=run_id,
+    )
+    payloads = _load_selector_quality_repair_payloads(paths)
+    quality_payload = payloads["quality_payload"]
+    weekly_rollup_payload = payloads["weekly_rollup_payload"]
+    factor_governance_payload = payloads["factor_governance_payload"]
+    promotion_evidence_payload = payloads["promotion_evidence_payload"]
+    rootcause_payload = payloads["rootcause_payload"]
+    factor_matrix_payload = payloads["factor_matrix_payload"]
+
+    weak_traders = _collect_weak_traders(quality_payload)
+    global_group_candidates, training_group_candidates, group_candidates = _select_effective_group_candidates(
+        refresh_result=refresh_result if isinstance(refresh_result, dict) else None,
+        factor_governance_payload=factor_governance_payload if isinstance(factor_governance_payload, dict) else None,
+    )
+    profitability_gate = _extract_profitability_gate(
+        promotion_evidence_payload if isinstance(promotion_evidence_payload, dict) else None
+    )
+    retrain_context = _resolve_selector_quality_repair_retrain_context(
+        trader_types=list(trader_types),
+        auto_adopt=bool(auto_adopt),
+        retrain_feature_scope_spec_by_trader=retrain_feature_scope_spec_by_trader,
+        retrain_feature_scope_experiment=str(retrain_feature_scope_experiment or ""),
+        retrain_label_spec_overrides_by_trader=retrain_label_spec_overrides_by_trader,
+        retrain_shared_label_domain_experiment=str(retrain_shared_label_domain_experiment or ""),
+        retrain_trader_label_domain_experiment=str(retrain_trader_label_domain_experiment or ""),
+        retrain_research_trader_label_domain_experiment=str(retrain_research_trader_label_domain_experiment or ""),
+        retrain_sample_time_decay_half_life_days=retrain_sample_time_decay_half_life_days,
+        retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
+        retrain_paired_control_role=str(retrain_paired_control_role or ""),
+    )
+    resolved_label_domain = dict(retrain_context.get("resolved_label_domain") or {})
+    resolved_feature_scope_experiment = dict(retrain_context.get("resolved_feature_scope_experiment") or {})
+    resolved_paired_control_role = str(retrain_context.get("resolved_paired_control_role") or "")
+    merged_feature_scope_spec = dict(retrain_context.get("merged_feature_scope_spec") or {})
+    effective_feature_scope_spec = dict(retrain_context.get("effective_feature_scope_spec") or {})
+    paired_control_plan = dict(retrain_context.get("paired_control_plan") or {})
+    retrain_result, adopt_result = _run_selector_quality_repair_execution(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        manifest_path=manifest_path,
+        as_of_date=str(as_of_date),
+        trader_types=list(trader_types),
+        run_retrain=bool(run_retrain),
+        auto_adopt=bool(auto_adopt),
+        env_tag=str(env_tag or "global"),
+        note=str(note or "selector_quality_repair"),
+        retrain_exclude_feature_groups=retrain_exclude_feature_groups,
+        retrain_exclude_features=retrain_exclude_features,
+        retrain_new_feature_coverage_gate_mode=str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
+        retrain_max_date_yyyymmdd=str(retrain_max_date_yyyymmdd or ""),
+        retrain_context=retrain_context,
+    )
 
     intervention_summary = _build_intervention_summary(
         profitability_gate=profitability_gate,
@@ -4302,15 +4582,10 @@ def run_stock_selector_quality_repair(
         retrain_result=retrain_result,
         paired_control_plan=paired_control_plan,
     )
-    adopt_headline = str(adopt_readiness.get("headline") or "").strip()
-    if adopt_headline:
-        acceptance_summary = dict(acceptance_summary)
-        raw_summary_line = str(acceptance_summary.get("summary_line") or "").strip()
-        acceptance_summary["summary_line"] = (
-            f"{adopt_headline}｜{raw_summary_line}"
-            if raw_summary_line and raw_summary_line != adopt_headline
-            else adopt_headline
-        )
+    acceptance_summary = _apply_adopt_headline_to_acceptance_summary(
+        dict(acceptance_summary),
+        adopt_headline=str(adopt_readiness.get("headline") or "").strip(),
+    )
 
     report = {
         "schema_version": SCHEMA_VERSION,
@@ -4318,70 +4593,21 @@ def run_stock_selector_quality_repair(
         "generated_at": _utc_now_iso(),
         "facts_only": not bool(run_retrain or auto_adopt),
         "status": str(intervention_summary.get("status") or "unknown"),
-        "inputs": {
-            "runtime_dir": runtime_dir.as_posix(),
-            "model_dir": model_dir.as_posix(),
-            "as_of_date": str(as_of_date),
-            "trader_types": list(trader_types),
-            "quality_path": paths["quality"].as_posix(),
-            "weekly_rollup_path": paths["weekly_rollup"].as_posix(),
-            "factor_governance_path": paths["factor_governance"].as_posix(),
-            "promotion_evidence_path": paths["promotion_evidence"].as_posix(),
-            "manifest_path": manifest_path.as_posix() if isinstance(manifest_path, Path) else "",
-            "retrain_exclude_feature_groups": list(retrain_exclude_feature_groups or []),
-            "retrain_exclude_features": list(retrain_exclude_features or []),
-            "retrain_feature_scope_spec_by_trader": dict(merged_feature_scope_spec or {}),
-            "retrain_feature_scope_experiment": str(resolved_feature_scope_experiment.get("experiment_code") or ""),
-            "retrain_feature_scope_experiment_note": str(resolved_feature_scope_experiment.get("experiment_note") or ""),
-            "retrain_effective_feature_scope_spec_by_trader": dict(effective_feature_scope_spec or {}),
-            "retrain_label_spec_overrides_by_trader": dict(resolved_label_domain.get("label_spec_overrides_by_trader") or {}),
-            "retrain_label_domain_experiment": str(resolved_label_domain.get("experiment_code") or ""),
-            "retrain_label_domain_experiment_kind": str(resolved_label_domain.get("experiment_kind") or ""),
-            "retrain_shared_label_domain_experiment": (
-                str(resolved_label_domain.get("experiment_code") or "")
-                if str(resolved_label_domain.get("experiment_kind") or "") == "shared_label_domain"
-                else ""
-            ),
-            "retrain_trader_label_domain_experiment": (
-                str(resolved_label_domain.get("experiment_code") or "")
-                if str(resolved_label_domain.get("experiment_kind") or "") == "per_trader_label_domain"
-                else ""
-            ),
-            "retrain_research_trader_label_domain_experiment": (
-                str(resolved_label_domain.get("experiment_code") or "")
-                if str(resolved_label_domain.get("experiment_kind") or "") == "research_only_trader_label_domain"
-                else ""
-            ),
-            "retrain_label_domain_experiment_note": str(resolved_label_domain.get("experiment_note") or ""),
-            "retrain_shared_label_domain_experiment_note": (
-                str(resolved_label_domain.get("experiment_note") or "")
-                if str(resolved_label_domain.get("experiment_kind") or "") == "shared_label_domain"
-                else ""
-            ),
-            "retrain_trader_label_domain_experiment_note": (
-                str(resolved_label_domain.get("experiment_note") or "")
-                if str(resolved_label_domain.get("experiment_kind") or "") == "per_trader_label_domain"
-                else ""
-            ),
-            "retrain_research_trader_label_domain_experiment_note": (
-                str(resolved_label_domain.get("experiment_note") or "")
-                if str(resolved_label_domain.get("experiment_kind") or "") == "research_only_trader_label_domain"
-                else ""
-            ),
-            "retrain_allow_experimental_research_label_families": bool(
-                resolved_label_domain.get("allow_experimental_research_label_families", False)
-            ),
-            "retrain_sample_time_decay_half_life_days": (
-                int(resolved_label_domain.get("sample_time_decay_half_life_days"))
-                if resolved_label_domain.get("sample_time_decay_half_life_days") is not None
-                else None
-            ),
-            "retrain_paired_control_run_id": str(retrain_paired_control_run_id or ""),
-            "retrain_paired_control_role": str(resolved_paired_control_role or ""),
-            "retrain_new_feature_coverage_gate_mode": str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
-            "retrain_max_date_yyyymmdd": str(retrain_max_date_yyyymmdd or ""),
-            "paired_control_history_keep_runs": int(paired_control_history_keep_runs),
-        },
+        "inputs": _build_selector_quality_repair_report_inputs(
+            runtime_dir=runtime_dir,
+            model_dir=model_dir,
+            as_of_date=str(as_of_date),
+            trader_types=list(trader_types),
+            paths=paths,
+            manifest_path=manifest_path,
+            retrain_exclude_feature_groups=retrain_exclude_feature_groups,
+            retrain_exclude_features=retrain_exclude_features,
+            retrain_new_feature_coverage_gate_mode=str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
+            retrain_max_date_yyyymmdd=str(retrain_max_date_yyyymmdd or ""),
+            paired_control_history_keep_runs=int(paired_control_history_keep_runs),
+            retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
+            retrain_context=retrain_context,
+        ),
         "decision": decision,
         "reference_classification": reference_classification,
         "experiment_accounting": experiment_accounting,
@@ -4403,33 +4629,14 @@ def run_stock_selector_quality_repair(
         "retrain_result": retrain_result,
         "adopt_result": adopt_result,
     }
-
-    if bool(write):
-        _safe_write_json(paths["repair_last"], report)
-        hist_name = f"{str(as_of_date or 'unknown')}__{run_id}.json"
-        _safe_write_json(paths["repair_history"] / hist_name, report)
-        report["paired_control_retention"] = _prune_paired_control_history(
-            runtime_dir=runtime_dir,
-            repair_history_dir=paths["repair_history"],
-            current_report=report,
-            keep_run_count=int(paired_control_history_keep_runs),
-        )
-        _safe_write_json(paths["repair_last"], report)
-        _safe_write_json(paths["repair_history"] / hist_name, report)
-        report["recent_success_index"] = _update_recent_success_index(
-            repair_history_dir=paths["repair_history"],
-            output_path=paths["recent_success_index"],
-            keep_count=3,
-        )
-        report["factor_matrix_update"] = _update_stock_selector_factor_matrix(
-            matrix_path=paths["factor_matrix"],
-            runtime_dir=runtime_dir,
-            report=report,
-        )
-        report["factor_matrix_path"] = paths["factor_matrix"].as_posix()
-        _safe_write_json(paths["repair_last"], report)
-        _safe_write_json(paths["repair_history"] / hist_name, report)
-    return report
+    return _persist_selector_quality_repair_report(
+        report=report,
+        write=bool(write),
+        paths=paths,
+        runtime_dir=runtime_dir,
+        as_of_date=str(as_of_date),
+        paired_control_history_keep_runs=int(paired_control_history_keep_runs),
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -4476,9 +4683,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "可选：单 trader 标签域配对实验预设，支持 label_o_tail_guard_007 / "
             "label_e_repair_tail_guard_008 / selector_explorer_repair_confirmation_v1 / "
+            "selector_explorer_repair_horizon_confirmation_v1 / "
             "selector_opportunistic_executable_quality_breakout_v1 / "
             "selector_opportunistic_front_row_drawdown_guard_v1 / "
-            "selector_opportunistic_style_horizon_weighting_v1"
+            "selector_opportunistic_style_horizon_weighting_v1 / "
+            "selector_stable_compounding_quality_floor_v1"
         ),
     )
     parser.add_argument(

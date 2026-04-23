@@ -746,6 +746,105 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_stable_next_hy
     assert "selector_stable_compounding_consistency_v1" in hypothesis["forbidden_repeats"]
 
 
+def test_build_responsibility_layer_1_capability_handoff_surfaces_explorer_new_multi_horizon_hypothesis() -> None:
+    out = build_responsibility_layer_1_capability_handoff_summary(
+        stock_selection_quality={
+            "quality_run_id": "selector_quality_demo",
+            "feature_set_version": "stock_selection_features_v6_sector_top3",
+            "label_family_version": "label_v7",
+            "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+        },
+        style_fit_shadow_report={
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_loaded_trader_count": 4,
+            "per_trader": {"explorer": {"style_fit_bucket": "mismatch"}},
+        },
+        upstream_selection_repair_priority={
+            "status": "ready",
+            "summary_line": "先修=explorer",
+            "priority_rows": [
+                {
+                    "trader_type": "explorer",
+                    "priority_tier": "high",
+                    "blocking_horizons": ["20d", "60d"],
+                    "weighted_top10_avg_return": -0.0626,
+                    "money_first_status": "negative",
+                }
+            ],
+        },
+        responsibility_layer_1_completion={
+            "status": "complete_readonly_selector_responsibility_strict_money_split",
+        },
+        stock_selector_factor_matrix={
+            "experiment_records": [
+                {
+                    "run_id": "selector_quality_repair__explorer_baseline",
+                    "generated_at": "2026-04-22T01:28:50+00:00",
+                    "record_status": "retrained_reference",
+                    "paired_control_run_id": "pair_explorer_weak",
+                    "paired_control_role": "baseline_shared",
+                    "target_traders": [],
+                    "final_score_layer": {
+                        "by_trader": [
+                            {
+                                "trader_type": "explorer",
+                                "weighted_total_score": -0.0163,
+                                "weighted_top10_avg_return": -0.0650,
+                            }
+                        ]
+                    },
+                },
+                {
+                    "run_id": "selector_quality_repair__explorer_weak",
+                    "generated_at": "2026-04-22T02:19:55+00:00",
+                    "record_status": "tested_success_pending_review",
+                    "experiment_domain": "label_domain",
+                    "trader_label_domain_experiment": "selector_explorer_repair_confirmation_v1",
+                    "paired_control_run_id": "pair_explorer_weak",
+                    "paired_control_role": "explorer_label_only_delta",
+                    "target_traders": ["explorer"],
+                    "final_score_layer": {
+                        "by_trader": [
+                            {
+                                "trader_type": "explorer",
+                                "weighted_total_score": -0.0180,
+                                "weighted_top10_avg_return": -0.0675,
+                            }
+                        ]
+                    },
+                },
+            ]
+        },
+    )
+
+    review = out["tested_selector_repair_pair_reviews"][0]
+    hypothesis = out["selector_repair_next_hypotheses"][0]
+    assert out["selector_repair_pair_review_status"] == "latest_selected_pairs_negative"
+    assert out["recommended_next_action"] == "design_next_selector_repair_hypothesis_for_negative_pairs"
+    assert review["review_status"] == "negative"
+    assert review["adoption_recommendation"] == "do_not_adopt"
+    assert hypothesis["trader_type"] == "explorer"
+    assert hypothesis["hypothesis_id"] == "selector_explorer_repair_horizon_confirmation_v1"
+    assert hypothesis["implementation_status"] == "formal_preset_ready"
+    assert hypothesis["paired_control_training_allowed"] is True
+    assert hypothesis["research_execution_entry_ready"] is True
+    assert hypothesis["proposed_label_contract"]["return_horizon_weights"] == {
+        "5d": 0.10,
+        "10d": 0.30,
+        "20d": 0.35,
+        "60d": 0.25,
+    }
+    assert hypothesis["proposed_label_contract"]["hard_risk_guards"] == {
+        "20d_return_floor": -0.04,
+        "60d_return_floor": -0.08,
+        "20d_max_drawdown_ceiling": 0.18,
+        "60d_max_drawdown_ceiling": 0.28,
+    }
+    assert hypothesis["formal_preset_precheck"]["status"] == "formal_preset_trainable_by_default"
+    assert "selector_explorer_repair_confirmation_v1" in hypothesis["forbidden_repeats"]
+    assert "label_e_repair_tail_guard_008" in hypothesis["forbidden_repeats"]
+
+
 def test_build_responsibility_layer_1_capability_handoff_marks_positive_research_as_production_candidate() -> None:
     out = build_responsibility_layer_1_capability_handoff_summary(
         stock_selection_quality={

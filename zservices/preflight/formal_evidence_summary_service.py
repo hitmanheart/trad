@@ -485,31 +485,101 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
         "research_execution_entry_ready": True,
     },
     "explorer": {
-        "hypothesis_id": "selector_explorer_repair_confirmation_v1",
+        "hypothesis_id": "selector_explorer_repair_horizon_confirmation_v1",
         "target_failure": "explorer_top10_20d_60d_negative_after_fscope_and_tail_guard_failed",
         "intended_behavior": (
-            "prefer_confirmed_repair_setup_after_drawdown; "
-            "avoid_pure_volatility_overheat_and_falling_knife"
+            "prefer_confirmed_repair_setup_with_10d_20d_60d_follow_through_after_drawdown; "
+            "avoid_pure_5d_volatility_pop_overheat_and_falling_knife"
         ),
         "proposed_change_kind": "implemented_preset_label_domain_only",
-        "business_reason": "explorer 应更像修复确认腿，不能继续把纯高波动或过热强票当修复探索题。",
+        "business_reason": (
+            "explorer 应更像修复确认腿，不能继续让短期 5d 反弹掩盖 20d/60d 失败修复；"
+            "下一步要优先奖励中短周期连续修复，而不是纯高波动弹一下。"
+        ),
+        "proposed_label_contract": {
+            "contract_status": "formal_preset_trainable",
+            "required_dataset_change": "",
+            "return_horizon_weights": {"5d": 0.10, "10d": 0.30, "20d": 0.35, "60d": 0.25},
+            "drawdown_penalty_weights": {"20d": 0.55, "60d": 0.45},
+            "terminal_loss_penalty_weights": {"20d": 0.60, "60d": 0.40},
+            "hard_risk_guards": {
+                "20d_return_floor": -0.04,
+                "60d_return_floor": -0.08,
+                "20d_max_drawdown_ceiling": 0.18,
+                "60d_max_drawdown_ceiling": 0.28,
+            },
+            "front_row_pool_guards": [
+                "candidate_new_top10_must_improve_20d_60d_follow_through_over_baseline",
+                "candidate_new_top10_must_not_replace_repair_winners_with_short_pop_failures",
+                "candidate_new_top10_drawdown_must_not_materially_worsen_on_20d_60d",
+            ],
+        },
+        "implementation_prerequisites": [
+            "formal_preset_exists",
+            "multi_horizon_label_builder_exists",
+            "unit_tests_for_weighted_multi_horizon_label_exist",
+            "run_paired_control_before_any_adopt",
+        ],
+        "formal_preset_precheck": {
+            "status": "formal_preset_trainable_by_default",
+            "evidence_strength": "formal_preset",
+            "headline": (
+                "当前已允许正式训练入口识别 explorer 多周期修复确认标签；"
+                "下一步应直接跑 paired control，看是否能把弱正向推进成材料性改善。"
+            ),
+            "dataset_precheck": {
+                "status": "allowed_by_default",
+                "required_allow_flag": "",
+                "default_block_error": "",
+                "dataset_semantics": (
+                    "shared_scan 与 iter_groups 两条入口可构建该正式多周期 label；"
+                    "不需要新增 research_only 开关。"
+                ),
+            },
+            "training_precheck": {
+                "status": "allowed_by_default",
+                "required_allow_flag": "",
+                "default_block_error": "",
+                "training_semantics": (
+                    "正式训练入口不会因该 label family 返回 research_only 阻断；"
+                    "paired control 结果仍必须写入 manifest / factor matrix / repair history。"
+                ),
+            },
+            "formal_apply_blockers": [
+                "manual_adopt_not_executed_yet",
+                "rollback_manifest_must_remain_available",
+            ],
+            "next_required_evidence": [
+                "positive_or_materially_less_negative_paired_control_evidence",
+                "new_top10_names_not_weaker_than_displaced_names_on_20d_60d",
+                "explorer_pool_breadth_not_worse_than_current_confirmation_route",
+            ],
+        },
+        "research_only_precheck": {"status": "retired_after_formal_preset"},
         "acceptance_checks": [
+            "formal_preset_exists_before_training",
             "paired_control_required",
             "explorer_weighted_top10_avg_return_delta_positive_or_materially_less_negative",
             "explorer_weighted_total_score_not_worse",
             "20d_60d_tail_no_new_material_degradation",
+            "candidate_new_top10_20d_60d_follow_through_not_weaker_than_displaced_names",
             "non_target_traders_unchanged_or_explicitly_reviewed",
         ],
         "stop_conditions": [
             "weighted_top10_avg_return_delta_negative",
+            "weighted_total_score_material_negative",
             "20d_or_60d_tail_degrades_materially",
             "candidate_pool_collapses_into_stable_or_trend_style",
         ],
         "forbidden_repeats": [
             "fscope_e",
             "label_e_repair_tail_guard_008",
+            "selector_explorer_repair_confirmation_v1",
             "delete_amplitude_mean_20d_only",
         ],
+        "implementation_status": "formal_preset_ready",
+        "paired_control_training_allowed": True,
+        "research_execution_entry_ready": True,
     },
     "opportunistic": {
         "hypothesis_id": "selector_opportunistic_style_horizon_weighting_v1",

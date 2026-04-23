@@ -312,10 +312,10 @@ def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_p
     assert row["recommendation_status"] == "pending_review_negative_do_not_adopt"
     assert row["next_action"] == "do_not_adopt_same_preset_run_fallback_label_domain_experiment"
     assert row["suggested_command"] == ""
-    assert row["fallback_label_domain_experiment"] == "selector_explorer_repair_confirmation_v1"
+    assert row["fallback_label_domain_experiment"] == "selector_explorer_repair_horizon_confirmation_v1"
     assert row["fallback_label_paired_control_role"] == "explorer_label_only_delta"
     assert (
-        "--retrain-trader-label-domain-experiment selector_explorer_repair_confirmation_v1"
+        "--retrain-trader-label-domain-experiment selector_explorer_repair_horizon_confirmation_v1"
         in row["fallback_label_suggested_command"]
     )
     assert row["paired_target_delta_summaries"][0]["delta_weighted_top10_avg_return"] < 0.0
@@ -442,14 +442,13 @@ def test_priority_repair_plan_marks_old_explorer_scope_insufficient_and_observes
     )
 
     row = plan["recommendations"][0]
-    assert row["recommendation_status"] == "label_domain_evidence_weak_observe"
-    assert row["next_action"] == "observe_weak_label_evidence_or_design_new_hypothesis"
+    assert row["recommendation_status"] == "old_pending_evidence_insufficient"
+    assert row["next_action"] == "mark_old_evidence_insufficient_do_not_rerun_same_scope_without_new_hypothesis"
     assert row["old_scope_evidence_status"] == "old_pending_evidence_insufficient"
     assert "old_fscope_e_without_delta" in row["pending_review_run_ids"]
-    assert "candidate_label_weak" in row["pending_review_run_ids"]
-    assert row["paired_target_delta_summaries"][1]["top10_delta_materiality"] == "noise_band"
-    assert "弱证据观察=explorer" in plan["summary_line"]
-    assert "旧scope证据不足=explorer" in plan["summary_line"]
+    assert row["paired_target_delta_summaries"][0]["status"] == "missing"
+    assert row["paired_target_delta_summaries"][0]["paired_control_run_id"] == "pair_old_missing"
+    assert "旧证据不足=explorer" in plan["summary_line"]
 
 
 def test_priority_repair_plan_suggests_formal_label_for_negative_opportunistic_scope(tmp_path: Path) -> None:
@@ -2100,6 +2099,7 @@ def test_run_stock_selector_quality_repair_supports_explorer_only_factor_delta(t
 
 def test_run_stock_selector_quality_repair_prunes_old_paired_control_history(tmp_path: Path) -> None:
     import os
+
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir = tmp_path / "runtime_data"
@@ -2364,7 +2364,7 @@ def test_run_stock_selector_quality_repair_applies_next_selector_hypothesis_pres
         env_tag="global",
         note="demo",
         write=False,
-        retrain_trader_label_domain_experiment="selector_explorer_repair_confirmation_v1",
+        retrain_trader_label_domain_experiment="selector_explorer_repair_horizon_confirmation_v1",
         retrain_paired_control_run_id="pair_demo_selector_e_001",
     )
     opportunistic_out = repair_tool.run_stock_selector_quality_repair(
@@ -2385,12 +2385,10 @@ def test_run_stock_selector_quality_repair_applies_next_selector_hypothesis_pres
 
     explorer_overrides = dict(captured_runs[0]["label_spec_overrides_by_trader"] or {})
     assert list(explorer_overrides.keys()) == ["explorer"]
-    assert explorer_overrides["explorer"]["label_family"] == "structural_repair_v1"
-    assert explorer_overrides["explorer"]["label_epsilon"] == 0.008
-    assert explorer_overrides["explorer"]["tail_risk_threshold"] == 0.10
+    assert explorer_overrides["explorer"]["label_family"] == "explorer_repair_horizon_confirmation_v1"
     assert explorer_out["inputs"]["retrain_paired_control_role"] == "explorer_label_only_delta"
     assert explorer_out["experiment_accounting"]["trader_label_domain_experiment"] == (
-        "selector_explorer_repair_confirmation_v1"
+        "selector_explorer_repair_horizon_confirmation_v1"
     )
     assert explorer_out["paired_control_plan"]["target_traders"] == ["explorer"]
 
@@ -2484,6 +2482,7 @@ def test_run_stock_selector_quality_repair_blocks_auto_adopt_for_research_only_l
     tmp_path: Path,
 ) -> None:
     import pytest
+
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir = tmp_path / "runtime_data"
@@ -2593,6 +2592,7 @@ def test_run_stock_selector_quality_repair_applies_feature_scope_experiment_pres
 
 def test_run_stock_selector_quality_repair_blocks_mixing_feature_scope_and_label_presets(tmp_path: Path) -> None:
     import pytest
+
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir = tmp_path / "runtime_data"

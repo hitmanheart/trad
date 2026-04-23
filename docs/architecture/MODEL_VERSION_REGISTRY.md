@@ -62,7 +62,7 @@
   - 运行时提醒（2026-03-27）
     - 训练契约已经升级到 `label_v7`
     - 但当前运行时已 adopted 的 selector 是否已经吃到 `label_v7`，仍要看 `runtime_data/stock_selector_registry__global.json`
-    - 当前 registry 已切到 `2026-04-13` 这批 LGBM manifest；若未来回滚到 `2026-03-26` 那批 manifest，对应的就是旧 `feature_set_version=stock_selection_features_v5 / label_family_version=label_v6` 产物
+    - 当前 registry 已切到 `2026-04-23` 这批 LGBM manifest；若未来回滚到 `2026-03-26` 那批 manifest，对应的就是旧 `feature_set_version=stock_selection_features_v5 / label_family_version=label_v6` 产物
     - 正式周训成功后，应自动更新 `runtime_data/stock_selector_registry__global.json`
     - 同时会生成 `runtime_data/stock_selector_auto_promotion_last.json`，用于 UI “已知悉”通知，不阻塞已生效版本
   - `label_v7` 的新增语义
@@ -76,8 +76,9 @@
   - `per-trader feature_scope_by_trader` 治理提醒（2026-04-13 起纳入正式规划，2026-04-16 起已有第一条正式个性 scope）
     - 当前正式状态：同一 `design_version / feature_set_version / label_family_version` 主干继续共用，但 registry 已允许并记录 trader 个性 scope。
     - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
-    - 当前正式版本：`lgbm_ranker__2026-04-13__selector_quality_repair__moe_train_20260416_210150`
+    - 当前正式版本：`lgbm_ranker__2026-04-23__selector_stable_compounding_quality_floor_v1_targeted_adopt_20260424_064823`
     - 当前正式 `feature_scope_by_trader`：`trend=trend_minus_legacy_noise_keep_core_v1`，`stable / opportunistic / explorer=shared_scope_all_traders`
+    - 当前正式 `label_version_by_trader`：`stable=label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12`，`trend=label_v7_industry_neutral_trend_retention_v2_h10`，`opportunistic=label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5`，`explorer=label_v7_industry_neutral_structural_repair_v1_h5`
     - 当前证据结论：`stock_behavior` 恢复回来的 3 个股性因子（`amplitude_mean_20d / limit_up_like_freq_60d / crash_tail_ratio_20d`）都没有表现出“全局删除后 4 个 trader 最终赚钱同步变好”的证据
     - 下一阶段方向：继续保持主干共用，但按账本小步增加已验证的 shared scope 或 per-trader scope。
     - 人话：同一版 selector 可以还是同一家族版本，但必须明确写清楚：`stable / trend / opportunistic / explorer` 实际各自吃了哪些因子，不能再默认“四个人同吃一套题”
