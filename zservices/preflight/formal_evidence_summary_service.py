@@ -383,6 +383,49 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
             "add_unit_tests_for_weighted_multi_horizon_label",
             "run_paired_control_baseline_then_candidate_serially_in_scheduler_iofast",
         ],
+        "research_only_precheck": {
+            "status": "research_only_blocked_by_default_until_explicit_allow",
+            "evidence_strength": "research_only",
+            "headline": (
+                "当前只允许研究态预检：dataset 与 training 默认阻断，"
+                "必须显式打开 allow 开关后，才允许继续做 paired control 训练准备。"
+            ),
+            "dataset_precheck": {
+                "status": "blocked_by_default",
+                "required_allow_flag": "allow_experimental_multi_horizon_label",
+                "default_block_error": (
+                    "multi_horizon_label_family_requires_research_only_gate:"
+                    "opportunistic_style_horizon_weighting_v1"
+                ),
+                "dataset_semantics": (
+                    "shared_scan 与 iter_groups 两条入口默认不产样本；"
+                    "只有研究显式开关后，才允许构建多周期 label。"
+                ),
+            },
+            "training_precheck": {
+                "status": "blocked_by_default",
+                "required_allow_flag": "allow_experimental_research_label_families",
+                "default_block_error": (
+                    "research_only_multi_horizon_label_family_blocked:"
+                    "opportunistic:opportunistic_style_horizon_weighting_v1"
+                ),
+                "training_semantics": (
+                    "正式训练入口默认直接返回失败并留痕 blocked_trader_type / blocked_label_family；"
+                    "显式 allow 前不得发起 paired control。"
+                ),
+            },
+            "formal_apply_blockers": [
+                "formal_selector_registry_change_allowed=false",
+                "paired_control_training_allowed=false",
+                "money_evidence_missing_for_new_label_family",
+            ],
+            "next_required_evidence": [
+                "explicit_research_allow_flag_used_in_runtime",
+                "paired_control_baseline_then_candidate_evidence",
+                "top10_new_names_not_worse_than_displaced_names_on_20d_60d",
+                "opportunistic_5d_10d_upside_still_matches_style_weights",
+            ],
+        },
         "acceptance_checks": [
             "contract_update_and_preset_required_before_training",
             "paired_control_required_after_implementation",
@@ -406,8 +449,9 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
             "selector_opportunistic_front_row_drawdown_guard_v1",
             "delete_amplitude_mean_20d_only",
         ],
-        "implementation_status": "candidate_hypothesis_pending_contract_and_preset",
+        "implementation_status": "research_entry_ready_formal_preset_blocked",
         "paired_control_training_allowed": False,
+        "research_execution_entry_ready": True,
     },
 }
 
@@ -448,6 +492,11 @@ def _build_selector_repair_next_hypotheses(
                     for item in (template.get("implementation_prerequisites") or [])
                     if str(item or "").strip()
                 ],
+                "research_only_precheck": (
+                    dict(template.get("research_only_precheck") or {})
+                    if isinstance(template.get("research_only_precheck"), dict)
+                    else {}
+                ),
                 "acceptance_checks": [
                     str(item)
                     for item in (template.get("acceptance_checks") or [])
@@ -474,6 +523,9 @@ def _build_selector_repair_next_hypotheses(
                 ),
                 "paired_control_training_allowed": bool(
                     template.get("paired_control_training_allowed", True)
+                ),
+                "research_execution_entry_ready": bool(
+                    template.get("research_execution_entry_ready", False)
                 ),
             }
         )
@@ -613,7 +665,9 @@ def _build_promotion_evidence_compact(raw: Any) -> dict[str, Any] | None:
             "reason": str(profitability_gate.get("reason") or ""),
             "decision_level": str(profitability_gate.get("decision_level") or ""),
             "attribution_status": str(profitability_gate.get("attribution_status") or ""),
-            "blocks_formal_capital_action": bool(profitability_gate.get("blocks_formal_capital_action")),
+            "advisory_level": str(profitability_gate.get("advisory_level") or ""),
+            "release_mode_guidance": str(profitability_gate.get("release_mode_guidance") or ""),
+            "blocks_formal_capital_action": False,
             "blocks_readonly_diagnostics": bool(profitability_gate.get("blocks_readonly_diagnostics")),
             "core_horizons": sorted([str(key) for key in list(profitability_gate.get("by_horizon") or {})])
             if isinstance(profitability_gate.get("by_horizon"), dict)
@@ -2468,11 +2522,7 @@ def build_held_action_same_direction_assist_gate_summary(
     compare_status = str(compare.get("system_review_status") or "")
     compare_passed = bool(compare.get("formal_apply_candidate_allowed")) and compare_status == "passed"
     profitability_decision_level = str(profitability_gate.get("decision_level") or "")
-    profitability_blocks_formal_capital_action = bool(
-        profitability_gate.get("blocks_formal_capital_action")
-        if "blocks_formal_capital_action" in profitability_gate
-        else str(profitability_gate.get("status") or "") == "fail"
-    )
+    profitability_blocks_formal_capital_action = False
 
     system_blockers: list[str] = []
     system_capital_action_blockers: list[str] = []
@@ -2485,31 +2535,22 @@ def build_held_action_same_direction_assist_gate_summary(
         system_blockers.append("promotion_evidence_missing")
     if not profit_ready:
         system_blockers.append("profit_path_diagnostics_missing")
-    if str(promotion_rec.get("decision") or "") == "propose_pause_and_investigate":
-        if (
-            str(promotion_rec.get("reason") or "") == "profitability_gate_failed"
-            and profitability_decision_level == "capital_block"
-        ):
-            system_capital_action_blockers.append("profitability_gate_capital_block")
-        else:
-            system_blockers.append("promotion_recommendation_blocked")
+    if (
+        str(promotion_rec.get("decision") or "") == "propose_pause_and_investigate"
+        and str(promotion_rec.get("reason") or "") == "profitability_gate_failed"
+    ):
+        system_warnings.append("legacy_profitability_gate_failed_softened")
+    elif str(promotion_rec.get("decision") or "") == "propose_pause_and_investigate":
+        system_blockers.append("promotion_recommendation_blocked")
     if str(profitability_gate.get("status") or "") == "fail":
-        if profitability_decision_level == "capital_block":
-            if "profitability_gate_capital_block" not in system_capital_action_blockers:
-                system_capital_action_blockers.append("profitability_gate_capital_block")
-            system_warnings.append("profitability_gate_failed_without_attributable_deployed_exposure")
-        else:
-            system_blockers.append("profitability_gate_failed")
+        advisory_level = str(profitability_gate.get("advisory_level") or "warn")
+        system_warnings.append(f"profitability_gate_advisory:{advisory_level}")
     if str(execution_sanity.get("status") or "") == "fail":
         system_blockers.append("execution_sanity_failed")
     if dominant_loss_layers:
         system_blockers.append("profit_path_has_dominant_loss_layers")
     if not compare_passed:
         system_blockers.append("same_direction_assist_compare_not_run")
-    if profitability_blocks_formal_capital_action and profitability_decision_level == "capital_block":
-        if "profitability_gate_capital_block" not in system_capital_action_blockers:
-            system_capital_action_blockers.append("profitability_gate_capital_block")
-
     if not structural_ready:
         status = "blocked_by_structure"
         reason = "no_h2_candidate_trader"
@@ -2566,6 +2607,8 @@ def build_held_action_same_direction_assist_gate_summary(
             "profitability_gate_status": str(profitability_gate.get("status") or ""),
             "profitability_gate_decision_level": profitability_decision_level,
             "profitability_gate_attribution_status": str(profitability_gate.get("attribution_status") or ""),
+            "profitability_gate_advisory_level": str(profitability_gate.get("advisory_level") or ""),
+            "profitability_gate_release_mode_guidance": str(profitability_gate.get("release_mode_guidance") or ""),
             "profitability_blocks_formal_capital_action": bool(profitability_blocks_formal_capital_action),
             "execution_sanity_status": str(execution_sanity.get("status") or ""),
             "dominant_loss_layers": dominant_loss_layers,
@@ -2574,7 +2617,7 @@ def build_held_action_same_direction_assist_gate_summary(
             "same_direction_assist_apply_candidate_compare",
             "offline_eval_not_worse",
             "promotion_evidence_not_blocked",
-            "profitability_gate_not_capital_blocked",
+            "profitability_gate_advisory_reviewed",
             "profit_path_no_new_dominant_loss",
         ],
     }

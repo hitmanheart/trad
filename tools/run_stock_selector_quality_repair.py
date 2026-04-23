@@ -245,8 +245,29 @@ TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
         ),
     },
 }
+RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
+    "selector_opportunistic_style_horizon_weighting_v1": {
+        "paired_control_role": "opportunistic_label_only_delta",
+        "label_spec_overrides_by_trader": {
+            "opportunistic": {
+                "label_family": "opportunistic_style_horizon_weighting_v1",
+            }
+        },
+        "sample_time_decay_half_life_days": 84,
+        "allow_experimental_research_label_families": True,
+        "evidence_strength": "research_only",
+        "experiment_note": (
+            "Research-Only Selector-Hyp-O3: opportunistic 改用 style_horizon_weighting 多周期标签，"
+            "把 5d/10d/20d/60d 风格权重收益、20d/60d 回撤惩罚和终点大亏约束接进研究态 paired control；"
+            "当前只允许研究，不允许正式 adopt 或 registry 变更。"
+        ),
+    },
+}
 _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS: dict[str, str] = {
     "explorer": "selector_explorer_repair_confirmation_v1",
+}
+_TRADER_RESEARCH_LABEL_DOMAIN_PRIORITY_PRESETS: dict[str, str] = {
+    "opportunistic": "selector_opportunistic_style_horizon_weighting_v1",
 }
 PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES: set[str] = {
     str(item.get("paired_control_role") or "").strip()
@@ -585,6 +606,59 @@ def _resolve_trader_label_domain_experiment(
     }
 
 
+def _resolve_research_trader_label_domain_experiment(
+    *,
+    experiment_code: str,
+    trader_types: list[str],
+    manual_label_spec_overrides_by_trader: dict[str, Any] | None,
+    manual_sample_time_decay_half_life_days: int | None,
+    manual_paired_control_role: str,
+) -> dict[str, Any]:
+    code = str(experiment_code or "").strip().lower()
+    normalized_traders = _normalize_trader_types(trader_types)
+    manual_overrides = _normalize_label_spec_overrides_by_trader(manual_label_spec_overrides_by_trader)
+    manual_half_life = int(manual_sample_time_decay_half_life_days) if int(manual_sample_time_decay_half_life_days or 0) > 0 else None
+    if not code:
+        return {
+            "experiment_code": "",
+            "experiment_kind": "",
+            "label_spec_overrides_by_trader": manual_overrides,
+            "sample_time_decay_half_life_days": manual_half_life,
+            "paired_control_role": str(manual_paired_control_role or "").strip(),
+            "allow_experimental_research_label_families": False,
+            "evidence_strength": "",
+            "experiment_note": "",
+        }
+    preset = dict(RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(code) or {})
+    if not preset:
+        raise ValueError(f"unsupported_research_trader_label_domain_experiment:{code}")
+    preset_overrides = _normalize_label_spec_overrides_by_trader(preset.get("label_spec_overrides_by_trader"))
+    filtered_preset_overrides = {
+        str(trader_type): dict(preset_overrides.get(str(trader_type), {}))
+        for trader_type in normalized_traders
+        if dict(preset_overrides.get(str(trader_type), {}))
+    }
+    if not filtered_preset_overrides:
+        raise ValueError(f"research_trader_label_domain_experiment_target_not_in_trader_types:{code}")
+    merged_overrides = _merge_label_spec_overrides(filtered_preset_overrides, manual_overrides)
+    return {
+        "experiment_code": code,
+        "experiment_kind": "research_only_trader_label_domain",
+        "label_spec_overrides_by_trader": merged_overrides,
+        "sample_time_decay_half_life_days": (
+            manual_half_life
+            if manual_half_life is not None
+            else int(preset.get("sample_time_decay_half_life_days") or 0) or None
+        ),
+        "paired_control_role": str(manual_paired_control_role or preset.get("paired_control_role") or "").strip(),
+        "allow_experimental_research_label_families": bool(
+            preset.get("allow_experimental_research_label_families", False)
+        ),
+        "evidence_strength": str(preset.get("evidence_strength") or "research_only"),
+        "experiment_note": str(preset.get("experiment_note") or "").strip(),
+    }
+
+
 def _resolve_feature_scope_experiment(
     *,
     experiment_code: str,
@@ -650,6 +724,7 @@ def _build_reference_classification(
     effective_feature_scope_spec: dict[str, Any],
     retrain_exclude_feature_groups: list[str] | None,
     retrain_exclude_features: list[str] | None,
+    label_domain_experiment_kind: str = "",
 ) -> dict[str, Any]:
     role = str(paired_control_role or "").strip()
     run_id = str(paired_control_run_id or "").strip()
@@ -662,6 +737,12 @@ def _build_reference_classification(
     )
     has_global_delta = bool(list(retrain_exclude_feature_groups or []) or list(retrain_exclude_features or []))
     supported_roles = _paired_control_supported_roles()
+    if run_id and role in supported_roles and str(label_domain_experiment_kind or "") == "research_only_trader_label_domain":
+        return {
+            "reference_kind": "paired_control_research_only_reference",
+            "can_support_formal_adopt": False,
+            "reason": "研究态公平配对已显式留痕，但当前只能支持研究结论，不能直接进入正式 adopt。",
+        }
     if run_id and (
         role in supported_roles
     ):
@@ -789,7 +870,11 @@ def _build_experiment_accounting(
         accounting_note = "本轮同时改了老师信号与因子输入，结论只能看方向，不应用来单点归因。"
     elif has_label_domain_delta:
         experiment_domain = "label_domain"
-        accounting_note = "本轮主要在改老师信号定义，适合回答标签是否把真钱收益教偏。"
+        accounting_note = (
+            "本轮主要在改老师信号定义，适合回答标签是否把真钱收益教偏。"
+            if label_experiment_kind != "research_only_trader_label_domain"
+            else "本轮主要在改研究态老师信号定义，只能回答下一标签假设是否值得继续，不得直接当正式 adopt 依据。"
+        )
     elif has_factor_domain_delta:
         experiment_domain = "factor_domain"
         accounting_note = "本轮主要在改因子输入，适合回答哪些因子在拖后腿或帮助赚钱。"
@@ -805,6 +890,10 @@ def _build_experiment_accounting(
         "label_domain_experiment_kind": label_experiment_kind,
         "shared_label_domain_experiment": label_experiment_code if label_experiment_kind == "shared_label_domain" else "",
         "trader_label_domain_experiment": label_experiment_code if label_experiment_kind == "per_trader_label_domain" else "",
+        "research_only_label_domain_experiment": (
+            label_experiment_code if label_experiment_kind == "research_only_trader_label_domain" else ""
+        ),
+        "evidence_strength": "research_only" if label_experiment_kind == "research_only_trader_label_domain" else "",
         "feature_scope_experiment": feature_scope_experiment_code,
         "sample_time_decay_half_life_days": int(sample_half_life) if sample_half_life is not None else None,
         "label_override_traders": sorted(label_overrides.keys()),
@@ -1380,6 +1469,19 @@ def _build_priority_repair_plan(
             f'--run-retrain --retrain-trader-label-domain-experiment {fallback_label_preset_code} '
             f'--retrain-paired-control-run-id {fallback_label_run_id}"'
         ) if fallback_label_preset_code else ""
+        research_label_preset_code = str(_TRADER_RESEARCH_LABEL_DOMAIN_PRIORITY_PRESETS.get(trader_type) or "").strip()
+        research_label_preset = dict(RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(research_label_preset_code) or {})
+        research_label_run_id = (
+            f"pair_{str(as_of_date).replace('-', '')}_{research_label_preset_code}_priority_repair"
+            if research_label_preset_code
+            else ""
+        )
+        research_label_command = (
+            'docker compose exec -T app sh -lc "cd /app && '
+            f'python tools/run_stock_selector_quality_repair.py --as-of-date {as_of_date} '
+            f'--run-retrain --retrain-research-trader-label-domain-experiment {research_label_preset_code} '
+            f'--retrain-paired-control-run-id {research_label_run_id}"'
+        ) if research_label_preset_code else ""
         recommendations.append(
             {
                 "trader_type": trader_type,
@@ -1425,11 +1527,39 @@ def _build_priority_repair_plan(
                 "fallback_label_suggested_command": (
                     fallback_label_command if recommendation_status == "pending_review_negative_do_not_adopt" else ""
                 ),
+                "research_label_domain_experiment": (
+                    research_label_preset_code if recommendation_status == "pending_review_negative_do_not_adopt" else ""
+                ),
+                "research_label_paired_control_role": (
+                    str(research_label_preset.get("paired_control_role") or "")
+                    if recommendation_status == "pending_review_negative_do_not_adopt"
+                    else ""
+                ),
+                "research_label_evidence_strength": (
+                    str(research_label_preset.get("evidence_strength") or "")
+                    if recommendation_status == "pending_review_negative_do_not_adopt"
+                    else ""
+                ),
+                "research_label_experiment_note": (
+                    str(research_label_preset.get("experiment_note") or "")
+                    if recommendation_status == "pending_review_negative_do_not_adopt"
+                    else ""
+                ),
+                "research_label_suggested_paired_control_run_id": (
+                    research_label_run_id if recommendation_status == "pending_review_negative_do_not_adopt" else ""
+                ),
+                "research_label_suggested_command": (
+                    research_label_command if recommendation_status == "pending_review_negative_do_not_adopt" else ""
+                ),
                 "next_action": (
                     "adopt_review_before_registry_write"
                     if recommendation_status == "pending_review_positive_needs_adopt_review"
                     else "do_not_adopt_same_preset_run_fallback_label_domain_experiment"
                     if recommendation_status == "pending_review_negative_do_not_adopt"
+                    and bool(fallback_label_preset_code)
+                    else "do_not_adopt_same_preset_run_research_only_label_domain_experiment"
+                    if recommendation_status == "pending_review_negative_do_not_adopt"
+                    and bool(research_label_preset_code)
                     else "run_suggested_command"
                     if recommendation_status == "ready_to_run"
                     else "no_action"
@@ -1469,6 +1599,15 @@ def _build_priority_repair_plan(
         if label_ready:
             summary_parts.append(
                 f"标签新方案可跑={'/'.join(str(item.get('trader_type') or '') for item in label_ready if str(item.get('trader_type') or ''))}"
+            )
+        research_ready = [
+            item
+            for item in redesign_rows
+            if str(item.get("research_label_domain_experiment") or "").strip()
+        ]
+        if research_ready:
+            summary_parts.append(
+                f"研究标签新方案可跑={'/'.join(str(item.get('trader_type') or '') for item in research_ready if str(item.get('trader_type') or ''))}"
             )
     if positive_review_rows:
         summary_parts.append(f"正向待adopt复核={'/'.join(str(item.get('trader_type') or '') for item in positive_review_rows if str(item.get('trader_type') or ''))}")
@@ -1592,8 +1731,16 @@ def _build_factor_matrix_experiment_record(
             bool(list(feature_delta_summary.get("excluded_feature_groups") or [])),
         ]
     )
+    label_domain_experiment_kind = str(experiment_accounting.get("label_domain_experiment_kind") or "").strip()
     if bool(adopt_result.get("success")):
         record_status = "adopted"
+    elif (
+        isinstance(retrain_result, dict)
+        and bool(retrain_result.get("success"))
+        and has_factor_or_label_delta
+        and label_domain_experiment_kind == "research_only_trader_label_domain"
+    ):
+        record_status = "research_only_tested_pending_review"
     elif isinstance(retrain_result, dict) and bool(retrain_result.get("success")) and has_factor_or_label_delta:
         record_status = "tested_success_pending_review"
     elif isinstance(retrain_result, dict) and bool(retrain_result.get("success")):
@@ -1629,11 +1776,15 @@ def _build_factor_matrix_experiment_record(
         "as_of_date": str(inputs.get("as_of_date") or ""),
         "record_status": record_status,
         "experiment_domain": str(experiment_accounting.get("experiment_domain") or ""),
+        "evidence_strength": str(experiment_accounting.get("evidence_strength") or ""),
+        "reference_kind": str(((report.get("reference_classification") or {}).get("reference_kind") or "")),
+        "can_support_formal_adopt": bool(((report.get("reference_classification") or {}).get("can_support_formal_adopt"))),
         "label_domain_experiment": str(experiment_accounting.get("label_domain_experiment") or ""),
         "label_domain_experiment_kind": str(experiment_accounting.get("label_domain_experiment_kind") or ""),
         "feature_scope_experiment": str(experiment_accounting.get("feature_scope_experiment") or ""),
         "shared_label_domain_experiment": str(experiment_accounting.get("shared_label_domain_experiment") or ""),
         "trader_label_domain_experiment": str(experiment_accounting.get("trader_label_domain_experiment") or ""),
+        "research_only_label_domain_experiment": str(experiment_accounting.get("research_only_label_domain_experiment") or ""),
         "paired_control_run_id": paired_control_run_id,
         "paired_control_role": paired_control_role,
         "target_traders": list(paired_control_plan.get("target_traders") or []),
@@ -1750,7 +1901,7 @@ def _update_stock_selector_factor_matrix(
         key=lambda item: str(item.get("generated_at") or ""),
         reverse=True,
     )
-    if record.get("record_status") == "tested_success_pending_review":
+    if record.get("record_status") in {"tested_success_pending_review", "research_only_tested_pending_review"}:
         pending_rows = [
             row
             for row in list(matrix.get("pending_review_experiments") or [])
@@ -2790,6 +2941,7 @@ def _run_lgbm_retrain(
     new_feature_coverage_gate_mode: str = "repair_soft_drop",
     label_spec_overrides_by_trader: dict[str, Any] | None = None,
     sample_time_decay_half_life_days: int | None = None,
+    allow_experimental_research_label_families: bool = False,
 ) -> dict[str, Any]:
     from zservices.training.lgbm_training_runtime import _new_job_id, _train_lgbm_ranker_models_from_ssot_daily_snapshots
 
@@ -2805,6 +2957,7 @@ def _run_lgbm_retrain(
         feature_scope_spec_by_trader=dict(feature_scope_spec_by_trader or {}),
         new_feature_coverage_gate_mode=str(new_feature_coverage_gate_mode or "repair_soft_drop"),
         label_spec_overrides_by_trader=dict(label_spec_overrides_by_trader or {}),
+        allow_experimental_research_label_families=bool(allow_experimental_research_label_families),
         sample_time_decay_half_life_days=(
             int(sample_time_decay_half_life_days)
             if int(sample_time_decay_half_life_days or 0) > 0
@@ -2818,6 +2971,9 @@ def _run_lgbm_retrain(
         "manifest_path": str(out.get("manifest_path") or ""),
         "training_profile_id": str(out.get("training_profile_id") or ""),
         "training_parameter_snapshot": dict(out.get("training_parameter_snapshot") or {}),
+        "allow_experimental_research_label_families": bool(
+            out.get("allow_experimental_research_label_families", allow_experimental_research_label_families)
+        ),
         "feature_scope_by_trader": dict(out.get("feature_scope_by_trader") or {}),
         "feature_scope_signature_by_trader": dict(out.get("feature_scope_signature_by_trader") or {}),
         "feature_scope_details_by_trader": dict(out.get("feature_scope_details_by_trader") or {}),
@@ -2897,6 +3053,7 @@ def run_stock_selector_quality_repair(
     retrain_label_spec_overrides_by_trader: dict[str, Any] | None = None,
     retrain_shared_label_domain_experiment: str = "",
     retrain_trader_label_domain_experiment: str = "",
+    retrain_research_trader_label_domain_experiment: str = "",
     retrain_sample_time_decay_half_life_days: int | None = None,
     retrain_paired_control_run_id: str = "",
     retrain_paired_control_role: str = "",
@@ -2964,15 +3121,36 @@ def run_stock_selector_quality_repair(
         manual_sample_time_decay_half_life_days=retrain_sample_time_decay_half_life_days,
         manual_paired_control_role=str(retrain_paired_control_role or ""),
     )
+    resolved_research_trader_label_domain = _resolve_research_trader_label_domain_experiment(
+        experiment_code=str(retrain_research_trader_label_domain_experiment or ""),
+        trader_types=list(trader_types),
+        manual_label_spec_overrides_by_trader=dict(retrain_label_spec_overrides_by_trader or {}),
+        manual_sample_time_decay_half_life_days=retrain_sample_time_decay_half_life_days,
+        manual_paired_control_role=str(retrain_paired_control_role or ""),
+    )
+    label_domain_experiment_total = sum(
+        1
+        for item in (
+            str(retrain_shared_label_domain_experiment or "").strip(),
+            str(retrain_trader_label_domain_experiment or "").strip(),
+            str(retrain_research_trader_label_domain_experiment or "").strip(),
+        )
+        if item
+    )
+    if label_domain_experiment_total > 1:
+        raise ValueError("shared_label_domain_experiment_conflicts_with_trader_label_domain_experiment")
     if str(retrain_shared_label_domain_experiment or "").strip() and str(retrain_trader_label_domain_experiment or "").strip():
         raise ValueError("shared_label_domain_experiment_conflicts_with_trader_label_domain_experiment")
     if str(retrain_feature_scope_experiment or "").strip() and (
         str(retrain_shared_label_domain_experiment or "").strip()
         or str(retrain_trader_label_domain_experiment or "").strip()
+        or str(retrain_research_trader_label_domain_experiment or "").strip()
     ):
         raise ValueError("feature_scope_experiment_conflicts_with_label_domain_experiment")
     resolved_label_domain = (
-        resolved_trader_label_domain
+        resolved_research_trader_label_domain
+        if str(retrain_research_trader_label_domain_experiment or "").strip()
+        else resolved_trader_label_domain
         if str(retrain_trader_label_domain_experiment or "").strip()
         else resolved_shared_label_domain
     )
@@ -2988,6 +3166,8 @@ def run_stock_selector_quality_repair(
         or retrain_paired_control_role
         or ""
     ).strip()
+    if bool(auto_adopt) and str(resolved_label_domain.get("experiment_kind") or "") == "research_only_trader_label_domain":
+        raise ValueError("research_only_label_domain_experiment_cannot_auto_adopt")
     merged_feature_scope_spec = _merge_paired_control_metadata(
         feature_scope_spec_by_trader=dict(resolved_feature_scope_experiment.get("feature_scope_spec_by_trader") or {}),
         paired_control_run_id=str(retrain_paired_control_run_id or ""),
@@ -3012,6 +3192,9 @@ def run_stock_selector_quality_repair(
             new_feature_coverage_gate_mode=str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),
             label_spec_overrides_by_trader=dict(resolved_label_domain.get("label_spec_overrides_by_trader") or {}),
             sample_time_decay_half_life_days=resolved_label_domain.get("sample_time_decay_half_life_days"),
+            allow_experimental_research_label_families=bool(
+                resolved_label_domain.get("allow_experimental_research_label_families", False)
+            ),
         )
 
     if bool(auto_adopt):
@@ -3048,6 +3231,7 @@ def run_stock_selector_quality_repair(
         effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
         retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
         retrain_exclude_features=list(retrain_exclude_features or []),
+        label_domain_experiment_kind=str(resolved_label_domain.get("experiment_kind") or ""),
     )
     experiment_accounting = _build_experiment_accounting(
         resolved_label_domain=dict(resolved_label_domain or {}),
@@ -3134,6 +3318,11 @@ def run_stock_selector_quality_repair(
                 if str(resolved_label_domain.get("experiment_kind") or "") == "per_trader_label_domain"
                 else ""
             ),
+            "retrain_research_trader_label_domain_experiment": (
+                str(resolved_label_domain.get("experiment_code") or "")
+                if str(resolved_label_domain.get("experiment_kind") or "") == "research_only_trader_label_domain"
+                else ""
+            ),
             "retrain_label_domain_experiment_note": str(resolved_label_domain.get("experiment_note") or ""),
             "retrain_shared_label_domain_experiment_note": (
                 str(resolved_label_domain.get("experiment_note") or "")
@@ -3144,6 +3333,14 @@ def run_stock_selector_quality_repair(
                 str(resolved_label_domain.get("experiment_note") or "")
                 if str(resolved_label_domain.get("experiment_kind") or "") == "per_trader_label_domain"
                 else ""
+            ),
+            "retrain_research_trader_label_domain_experiment_note": (
+                str(resolved_label_domain.get("experiment_note") or "")
+                if str(resolved_label_domain.get("experiment_kind") or "") == "research_only_trader_label_domain"
+                else ""
+            ),
+            "retrain_allow_experimental_research_label_families": bool(
+                resolved_label_domain.get("allow_experimental_research_label_families", False)
             ),
             "retrain_sample_time_decay_half_life_days": (
                 int(resolved_label_domain.get("sample_time_decay_half_life_days"))
@@ -3253,6 +3450,14 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--retrain-research-trader-label-domain-experiment",
+        default="",
+        help=(
+            "可选：研究态单 trader 标签域实验预设，当前支持 selector_opportunistic_style_horizon_weighting_v1；"
+            "只允许研究 compare，不允许正式 auto-adopt。"
+        ),
+    )
+    parser.add_argument(
         "--retrain-sample-time-decay-half-life-days",
         type=int,
         default=0,
@@ -3324,6 +3529,9 @@ def main() -> int:
         retrain_label_spec_overrides_by_trader=_load_json_text_or_path(args.retrain_label_spec_overrides_by_trader_json),
         retrain_shared_label_domain_experiment=str(args.retrain_shared_label_domain_experiment or ""),
         retrain_trader_label_domain_experiment=str(args.retrain_trader_label_domain_experiment or ""),
+        retrain_research_trader_label_domain_experiment=str(
+            args.retrain_research_trader_label_domain_experiment or ""
+        ),
         retrain_sample_time_decay_half_life_days=(
             int(args.retrain_sample_time_decay_half_life_days)
             if int(args.retrain_sample_time_decay_half_life_days or 0) > 0

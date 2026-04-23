@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import hashlib
 import logging
@@ -18,6 +19,7 @@ import math
 import os
 import pickle
 import re
+import shutil
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -424,13 +426,92 @@ def _persist_paired_control_shared_dataset_cache(
         "cache_storage_mode": "compact_numeric_arrays",
         "updated_at": datetime.now().isoformat(),
     }
-    cache_path.write_bytes(pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL))
+    serialized_payload = pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL)
+    cleanup_result: dict[str, Any] | None = None
+    for attempt_index in range(2):
+        try:
+            cache_path.write_bytes(serialized_payload)
+            break
+        except OSError as exc:
+            no_space_left = getattr(exc, "errno", None) == errno.ENOSPC or "No space left on device" in str(exc)
+            if not no_space_left or attempt_index > 0:
+                raise
+            cleanup_result = _recover_paired_control_shared_dataset_cache_capacity(
+                runtime_dir=runtime_dir,
+                paired_control_run_id=run_id,
+                current_cache_path=cache_path,
+            )
+            logger.warning(
+                "paired_control_shared_dataset_cache_enospc_recovered",
+                extra={
+                    "paired_control_run_id": run_id,
+                    "cache_path": str(cache_path.as_posix()),
+                    "capacity_recovery": cleanup_result,
+                },
+            )
     return {
         "status": "written",
         "paired_control_run_id": run_id,
         "cache_key": cache_key,
         "cache_path": str(cache_path.as_posix()),
         "requested_traders": [str(req.trader_type) for req in requests],
+        "capacity_recovery": dict(cleanup_result or {}),
+    }
+
+
+def _recover_paired_control_shared_dataset_cache_capacity(
+    *,
+    runtime_dir: Path,
+    paired_control_run_id: str,
+    current_cache_path: Path,
+) -> dict[str, Any]:
+    cache_root = _paired_control_shared_dataset_cache_root(runtime_dir)
+    cache_root.mkdir(parents=True, exist_ok=True)
+    current_run_dir = cache_root / _safe_path_segment(paired_control_run_id)
+    try:
+        root_resolved = cache_root.resolve(strict=False)
+    except Exception:
+        root_resolved = cache_root
+    try:
+        current_run_resolved = current_run_dir.resolve(strict=False)
+    except Exception:
+        current_run_resolved = current_run_dir
+
+    released_current_cache_path = False
+    try:
+        current_cache_resolved = current_cache_path.resolve(strict=False)
+    except Exception:
+        current_cache_resolved = current_cache_path
+    if current_cache_resolved.exists():
+        try:
+            current_cache_resolved.unlink()
+            released_current_cache_path = True
+        except OSError:
+            released_current_cache_path = False
+
+    pruned_run_cache_dirs: list[str] = []
+    for candidate in sorted(cache_root.iterdir(), key=lambda item: item.stat().st_mtime if item.exists() else 0.0):
+        if not candidate.is_dir():
+            continue
+        try:
+            resolved = candidate.resolve(strict=False)
+        except Exception:
+            continue
+        if resolved.parent != root_resolved:
+            continue
+        if resolved == current_run_resolved:
+            continue
+        try:
+            shutil.rmtree(resolved)
+            pruned_run_cache_dirs.append(resolved.as_posix())
+        except OSError:
+            continue
+
+    return {
+        "released_current_cache_path": bool(released_current_cache_path),
+        "pruned_run_cache_dirs": pruned_run_cache_dirs,
+        "cache_root": str(cache_root.as_posix()),
+        "kept_paired_control_run_id": str(paired_control_run_id),
     }
 
 

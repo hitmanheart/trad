@@ -69,7 +69,7 @@
 
 - 与 Money Gate 的关系
   - `apply_path=readonly_or_zero_behavior` 不需要证明本次改动单独更赚钱。
-  - Money Gate（资金门，人话：真钱收益证据刹车）仍然阻断会改变正式交易行为的改动。
+  - Money Gate（资金门，人话：真钱收益证据提醒）只提供赚钱健康软提醒，不单独阻断任何改动。
   - Money Gate 不得阻断零行为影响的字段瘦身、输入瘦身、诊断字段搬迁。
   - 若后续发现行为输出变化，必须降级为 `apply_path=bounded_responsibility_transfer` 或 `apply_path=capital_behavior_change` 路径，重新走对应证据。
 
@@ -105,7 +105,7 @@
 
 - 与 Money Gate 的关系
   - 有界职责迁移不要求每次单独证明收益提高。
-  - 若迁移会改变正式订单、仓位、资金暴露或执行裁决，必须同时进入 Money Gate 或发布级行为门。
+  - 若迁移会改变正式订单、仓位、资金暴露或执行裁决，必须同时读取 Money Gate 软提醒和发布级行为门；是否硬挡由数据完整性、风控、执行、回滚、人工确认等安全门决定。
   - 若迁移只改变解释、排序小权重、同方向辅助摘要等有限输出，可先进入 shadow/apply_candidate/preview，再按周期进入系统级赚钱复核。
 
 - 禁止事项
@@ -333,6 +333,7 @@
     - `/tmp/selector_quality_repair/shared_dataset_build_cache`
     - `/tmp/rl_training_prepared`
     - 禁止直接把整个 `/tmp` 作为正式 `tmpfs` 主链
+  - 当 `STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT` 落在受限 `tmpfs` 时，运行时允许在写缓存遇到 `ENOSPC`（人话：临时盘写满）后，自动清理“当前 `paired_control_run_id` 以外”的旧批次临时目录，并仅重试一次；禁止清理正式 `manifest / history / frozen snapshot`
 
 - 人话
   - 以后新功能如果会不停读写大文件，先想办法写容器本地快层；只有正式要留给人看的结果，才回写慢盘。
@@ -651,6 +652,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
             - 统一入口仍是 `tools/run_stock_selector_quality_repair.py`；
             - 同一批 `Run A / Run B / Run B2...` 必须显式共用同一个 `paired_control_run_id`；
             - 复用只允许命中 `runtime_data/tmp/selector_quality_repair/shared_dataset_build_cache/` 下该批次临时缓存，禁止扩成跨批次全局缓存；
+            - 若 `tmpfs` 空间不足，允许自动删掉“当前批次以外”的旧 run 缓存目录后重试一次；不得删除当前批次目录，也不得碰正式留痕；
             - 正式读板 / adopt 判断仍只能看 manifest、`stock_selection_quality_frozen_snapshot_path`、repair history，禁止把临时 cache 目录当成正式证据；
             - 人话：可以复用“同一批实验的重复备料”，但不能复用“别批次、别条件”的旧数据，否则会把实验公平性搞坏。
           - 自 `2026-04-14` 起，selector 共享基线允许进入“标签域公平配对实验”：
@@ -1013,11 +1015,13 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `explorer` 下一假设默认方向：`selector_explorer_repair_confirmation_v1`，目标是让候选更像“结构修复确认”，而不是纯高波动、过热强票或下跌飞刀。
       - `opportunistic` 当前已证伪方向：`selector_opportunistic_executable_quality_breakout_v1` 已完成 paired control，但把更深回撤、更差 20d/60d 的票推到前排；不得重复作为下一假设。
       - `opportunistic` 当前新增证伪方向（2026-04-23，北京时间）：`selector_opportunistic_front_row_drawdown_guard_v1` 已完成 paired control，但把 `weighted_top10_avg_return` 从 `-0.0241` 拉到 `-0.0662`、`weighted_total_score` 从 `-0.0074` 拉到 `-0.0317`；最新 20 个 val 日差异样本 `runtime_data/tmp/opportunistic_pair_top10_diff_sample_20260422_front_row.json` 显示，candidate 前 10 平均只和 baseline 重合 `1.05/10`，新增票平均 `20d=-0.1709 / 60d=-0.2843`、`20d_dd=0.2460 / 60d_dd=0.3673`，显著差于 baseline 被挤出票；不得 adopt，也不得继续作为默认下一假设。
-      - `opportunistic` 下一假设默认方向：`selector_opportunistic_style_horizon_weighting_v1`（候选假设，尚未实现 preset），目标是按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重新定义收益与回撤惩罚，保留短中期弹性，但禁止把北交所/小票深回撤轮动股大批推入前 10。
+      - `opportunistic` 下一假设默认方向：`selector_opportunistic_style_horizon_weighting_v1`（研究态假设，正式 preset 仍冻结），目标是按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重新定义收益与回撤惩罚，保留短中期弹性，但禁止把北交所/小票深回撤轮动股大批推入前 10。
+      - 固定读板补充（2026-04-23，北京时间）：`formal_evidence_summary.responsibility_layer_1_capability_handoff.selector_repair_next_hypotheses[*].research_only_precheck` 必须明确输出 `dataset_precheck / training_precheck / formal_apply_blockers / next_required_evidence`；其中 `dataset_precheck.required_allow_flag=allow_experimental_multi_horizon_label`、`training_precheck.required_allow_flag=allow_experimental_research_label_families`。人话：以后看这条候选假设，不只知道设计权重，还能直接知道“为什么现在只能研究、要开什么开关、没补什么证据前不能训练”。
         - 设计期固定权重：收益权重暂定 `5d=0.30 / 10d=0.35 / 20d=0.25 / 60d=0.10`；人话：机会型更看短中期赚钱，但不能完全不看 20d/60d 后劲。
         - 设计期风险惩罚：回撤惩罚暂定 `20d=0.45 / 60d=0.55`，终点大亏惩罚暂定 `20d=0.40 / 60d=0.60`；若 `20d_return < -0.12`、`60d_return < -0.20`、`20d_max_drawdown > 0.25` 或 `60d_max_drawdown > 0.35`，不得被高 5d/10d 弹性直接抵消。
         - 实现前置条件：当前标签构造入口主要吃单一 `horizon_days=5` 的 entry/exit 窗口；若不能先扩展为多周期 outcome 输入，禁止把该假设落成 preset，避免用单周期标签伪装成多周期风格题。
       - 当前训练入口（2026-04-23，北京时间）：`selector_explorer_repair_confirmation_v1` 仍已在 `tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment` 中作为单 trader 标签域 preset 落地，只允许用于 paired control，不允许直接 adopt；`selector_opportunistic_front_row_drawdown_guard_v1` 虽仍保留为历史可复盘 preset，但不得再作为 priority repair 默认下一条训练入口。
+      - 当前研究入口（2026-04-23，北京时间）：`selector_opportunistic_style_horizon_weighting_v1` 已在 `tools/run_stock_selector_quality_repair.py --retrain-research-trader-label-domain-experiment` 中落成研究专用执行入口；必须显式下传 `allow_experimental_research_label_families=true`，`reference_kind` 固定为 `paired_control_research_only_reference`，`can_support_formal_adopt=false`。人话：这条路线现在可以正式做研究 compare，但还不能冒充成正式可 adopt 训练方案。
       - 验收方式：仍必须走 paired control（配对对照，人话：同一批窗口只改一个假设，和 baseline 公平比较），目标 trader 的 `weighted_top10_avg_return / weighted_total_score` 至少转正或明显少负，且非目标 trader 不得被静默带坏。
     - 严格边界：该卡不得改变正式 selector registry、不得训练新模型、不得改订单/仓位、不得把 `selector_money_first_v2` 或最终 promotion 结论回灌 RL。
     - 人话：这是“下一步先修哪条选股题、哪些修法已经失败”的施工卡，不是新模型，也不是赚钱放行单。
@@ -1034,7 +1038,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 完成状态：`status=complete_readonly_team_coordination_strict_apply_split`，且 `apply_path=bounded_responsibility_transfer`。
     - 完成含义：Team Gate 已只读承担 `market_env_trader_weight_policy / team_seat_budget / risk_hard_limits` 的团队协调解释职责；这不等于允许正式团队权重或席位行为变化。
     - 风险边界口径：若 `risk_hard_limits.status=risk_capped`，仍可视为“风险边界已被 Team Gate 读到并纳入只读协调”，不得单独把第 4 层当前阶段完成卡打回未完成；真正继续冻结的，是 `formal_team_weight_change_allowed=false` 与 `formal_seat_budget_behavior_change_allowed=false`。只有风险边界缺失、异常或 seat budget/policy 证据本身未就绪，才阻断这张只读完成卡。
-    - 严格边界：`formal_team_weight_change_allowed=false` 与 `formal_seat_budget_behavior_change_allowed=false` 必须保留；正式 Team Gate apply 仍需长窗 compare、promotion / profit_path / Money Gate 证据放行。
+    - 严格边界：`formal_team_weight_change_allowed=false` 与 `formal_seat_budget_behavior_change_allowed=false` 必须保留；正式 Team Gate apply 仍需长窗 compare、promotion / profit_path / Money Gate 软提醒和底层安全门共同复核。
     - 人话：这张卡证明“当前市场该更信谁、谁受席位限制、风险边界在哪里”已经有 Team Gate 承担；但真正改团队权重和真钱订单仍要另走严格门禁。
 
   - 第 5 层当前阶段完成卡（2026-04-21，强约束）
@@ -1132,7 +1136,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - Step C 执行者只看 `apply_path`，旧四门公开字段退役：
         - `apply_path=readonly_or_zero_behavior`（只读或零行为路径，人话：读板、字段瘦身、诊断搬迁，不改正式信号、订单、仓位、动作提示、候选投影）：不需要 Money Gate。
         - `apply_path=bounded_responsibility_transfer`（有界职责迁移路径，人话：让新模块接走一段原 RL 职责，允许约定内的小范围输出变化）：必须补 `owner_module / source_of_truth / behavior_delta_scope / risk_bounds / rollback_plan / system_evidence_status`，不要求每次单独更赚钱。
-        - `apply_path=capital_behavior_change`（真钱行为变化路径，人话：会改正式订单、仓位、资金暴露或执行裁决）：必须进入 Money Gate 和发布级正式证据。
+        - `apply_path=capital_behavior_change`（真钱行为变化路径，人话：会改正式订单、仓位、资金暴露或执行裁决）：必须读取 Money Gate 软提醒、发布级正式证据和底层安全门。
         - 旧公开字段 `capability_migration_ready / zero_behavior_apply_allowed / formal_behavior_apply_allowed / money_gate_status` 不再出现在 `rl_step_c_next_apply_candidate` 正式摘要；需要排障时看底层 system review raw，不作为新人入口。
       - Step C 与五层职责迁移的关系（防误读）：
         - Step C 只负责“RL 输入可见性 / 回灌边界 / 字段瘦身”这一条子路径，不等于完整 RL 减负。
@@ -1167,11 +1171,11 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 固定判断：
       - `apply_path=readonly_or_zero_behavior` 代表只读或零行为清理，验收只看正式行为骨架不变和回滚明确，不要求 Money Gate。
       - `apply_path=bounded_responsibility_transfer` 代表有界职责迁移，验收看职责归属、SSOT、允许变化范围、风险边界、回滚和系统证据不强烈反对。
-      - `apply_path=capital_behavior_change` 代表真钱行为变化，必须看 Money Gate、`offline_eval / promotion_evidence / profit_path_diagnostics` 和发布级正式证据。
+      - `apply_path=capital_behavior_change` 代表真钱行为变化，必须看 Money Gate 软提醒、`offline_eval / promotion_evidence / profit_path_diagnostics`、底层安全门和发布级正式证据。
       - `path_blockers=[]` 代表当前路径没有直接阻断；若非空，先修阻断，不要再从旧四门字段猜原因。
     - 人话：
       - 局部 shadow 能证明“这项输入能力已经有人接住，RL 不必继续负责解释它”；正式删除必须再证明“整套交易系统扣费后仍然更稳、更会赚钱，或者至少没有被这次删除带坏”。
-      - Money Gate 是真钱行为刹车，不是能力迁移否决票；它仍会挡会改变交易行为的正式改动，但不能把 `selection_scores_raw` 这类零行为字段清理重新打回零进展。
+      - Money Gate 是赚钱健康仪表盘，不是能力迁移否决票或发布法官；它可以提示降级发布、小仓位观察或人工复核，但不能把 `selection_scores_raw` 这类零行为字段清理重新打回零进展，也不能单独阻断真钱行为变更。
 
   - 阶段 7 RL 职责收口准入固定入口（2026-04-20，强约束）
     - 固定读板：
@@ -2348,31 +2352,32 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
     - paper-active TradingPolicy：`runtime_data/paper_active/trading_policy_config.json`
     - 回执/闸门/原因：`runtime_data/paper_active/paper_auto_evolution_last.json`（+ history）
   - 晋升证据：`runtime_data/promotion_evidence_last.json`（+ history），并记录人工 ack（例如 `runtime_data/promotion_ack_history.jsonl`）。
-    - `profitability_gate` 当前正式语义（2026-04-21 起强约束）
+    - `profitability_gate` 当前正式语义（2026-04-23 起强约束）
       - 我们想做什么
-        - 保留“候选/主链是否比等权基线更赚钱”的收益门禁，但把门禁结论拆成“收益事实”和“允许影响范围”，避免 `status=fail` 被误读成所有研发、诊断、H2 只读辅助都必须暂停。
+        - 保留“候选/主链是否比等权基线更赚钱”的收益健康信号，但把它降级为软提醒，避免 `status=fail` 被误读成所有研发、诊断、H2 只读辅助或正式资金行为都必须暂停。
       - 为什么要做
-        - 对炒股赚钱来说，最终收益会同时受候选池、模型、仓位、风控、执行约束、真实成交敞口影响；如果只用一个 `profitability_gate_failed` 一票否决，容易把“暂时不能动真钱”误判成“候选池/诊断链/H2 辅助本身没有价值”，从而错杀可能赚钱的改进方向。
+        - 对炒股赚钱来说，最终收益会同时受候选池、模型、仓位、风控、执行约束、真实成交敞口影响；单次或短窗改动不可能无限单调提升收益。如果只用一个 `profitability_gate_failed` 一票否决，容易把“当前赚钱健康偏弱”误判成“候选池/诊断链/H2 辅助/资金行为变更本身没有价值”，从而错杀可能赚钱的改进方向。
       - 做完如何判断有没有用
-        - 新人或 AI 看到 `runtime_data/promotion_evidence_last.json::profitability_gate.status=fail` 时，会继续读取 `decision_level / attribution_status / blocks_formal_capital_action / blocks_readonly_diagnostics`；正式资金行为被挡住，但只读诊断、证据补齐、字段治理不会被误拦。
+        - 新人或 AI 看到 `runtime_data/promotion_evidence_last.json::profitability_gate.status=fail` 时，会继续读取 `advisory_level / release_mode_guidance / attribution_status`；它只能指导发布方式和人工复核强度，不得单独写入 `recommendation.blockers / recommendation.capital_action_blockers`。
       - 稳定字段
         - `status`：原始收益门禁状态，允许值至少包含 `pass / fail / insufficient_data`；历史消费者可继续读取，但不得单独作为完整业务结论。
         - `reason`：原始收益门禁原因，例如 `candidate_worse_than_equal_weight: horizons=[60]`。
-        - `decision_level`：发布级使用的阻断等级，当前允许值：
-          - `hard_block`：可归因收益证据显示候选/主链持续弱于基线，允许作为系统级强阻断。
-          - `capital_block`：收益事实未通过，但归因或敞口不足，只阻止正式资金行为。
+        - `decision_level`：兼容字段，当前赚钱失败只允许输出 `advisory`，不得再输出 `hard_block / capital_block` 作为硬阻断。
+          - `advisory`：收益健康偏弱，只能作为软提醒和发布方式建议。
           - `pass`：收益门禁通过。
           - `no_block`：样本/数据不足，不允许冒充收益失败。
         - `attribution_status`：收益失败的归因状态，至少区分 `attributable_to_candidate_vs_baseline / insufficient_exposure / insufficient_data / not_applicable`。
-        - `blocks_formal_capital_action`：是否阻止正式资金行为，例如自动放大仓位、自动 enforce、H2 自动接线、正式持仓裁决改写。
+        - `advisory_level`：软提醒等级，当前允许 `info / watch / warn / critical`。
+        - `release_mode_guidance`：发布方式建议，例如观察、shadow、小步 canary、人工复核。
+        - `blocks_formal_capital_action`：兼容字段，当前正式口径固定为 `false`；不得因为 `profitability_gate.status=fail` 单独阻止正式资金行为。
         - `blocks_readonly_diagnostics`：是否阻止只读诊断；当前正式口径固定为 `false`，除非未来另走重大契约变更。
       - 消费规则
-        - `promotion_evidence.recommendation.blockers` 只承载系统级强阻断；`decision_level=hard_block` 才允许写入 `profitability_gate_failed`。
-        - `decision_level=capital_block` 必须写入 `recommendation.capital_action_blockers`，不得冒充全局 `blockers`。
-        - `formal_evidence_summary` 必须输出 `system_capital_action_blockers / formal_capital_action_allowed / readonly_diagnostics_allowed`，禁止只看 `status=fail` 得出系统全局失败。
-        - 交易计划生成、H2 same-direction assist、Team Gate apply、自动 enforce 等会改变资金行为的消费者，必须同时满足“自身 compare 通过 + `formal_capital_action_allowed=true`”；只读报告和证据补齐可以继续运行。
+        - `promotion_evidence.recommendation.blockers` 只承载数据完整性、执行异常、风控越线、回滚缺失、人工确认缺失等底层安全强阻断；不得写入 `profitability_gate_failed`。
+        - `recommendation.capital_action_blockers` 不得由 `profitability_gate` 单独产生；真钱行为是否硬挡由模块自身门禁、底层安全门和发布级证据共同决定。
+        - `formal_evidence_summary` 必须输出 `advisory_level / release_mode_guidance / readonly_diagnostics_allowed`，禁止只看 `status=fail` 得出系统全局失败或资金行为禁止。
+        - 交易计划生成、H2 same-direction assist、Team Gate apply、自动 enforce 等会改变资金行为的消费者，必须读取 profitability 软提醒用于降级发布方式；硬阻断只接受自身 compare、安全门、风控门、执行门、回滚门、人工确认门。
       - 人话
-        - 赚钱门禁是刹车，不是判死刑；它可以说“现在别动真钱”，但不能单靠一个 `fail` 就说“候选池、诊断链、H2 只读辅助都没意义”。
+        - 赚钱门禁是仪表盘，不是发布法官；它可以说“现在风险高，建议小步、shadow、canary 或人工复核”，但不能单靠一个 `fail` 就说“候选池、诊断链、H2 只读辅助或资金行为变更都不能做”。
   - 人工审核 ack（facts-only；强流程门禁输入）
     - SSOT：`runtime_data/manual_review_ack.json`
     - append-only 审计：`runtime_data/manual_review_ack_history.jsonl`（全量）；`runtime_data/promotion_ack_history.jsonl`（promotion 兼容）

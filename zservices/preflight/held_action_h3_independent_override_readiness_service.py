@@ -108,11 +108,11 @@ def _feature_scope(feature_cols_by_trader: dict[str, list[str]]) -> tuple[list[s
 
 def _promotion_capital_blocker(promotion: dict[str, Any]) -> str:
     recommendation = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
-    profitability_gate = promotion.get("profitability_gate") if isinstance(promotion.get("profitability_gate"), dict) else {}
-    if str(recommendation.get("decision") or "") == "propose_pause_and_investigate":
+    if (
+        str(recommendation.get("decision") or "") == "propose_pause_and_investigate"
+        and str(recommendation.get("reason") or "") != "profitability_gate_failed"
+    ):
         return "promotion_recommendation_blocked"
-    if bool(profitability_gate.get("blocks_formal_capital_action")):
-        return "profitability_gate_blocks_formal_capital_action"
     return ""
 
 

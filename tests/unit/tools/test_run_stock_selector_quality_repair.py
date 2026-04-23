@@ -322,6 +322,114 @@ def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_p
     assert "标签新方案可跑=explorer" in plan["summary_line"]
 
 
+def test_priority_repair_plan_suggests_research_only_label_for_negative_opportunistic_scope(tmp_path: Path) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    _write_json(
+        runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "quality_section": {
+                "upstream_selection_repair_priority": {
+                    "status": "ready",
+                    "priority_rows": [
+                        {
+                            "trader_type": "opportunistic",
+                            "priority_tier": "high",
+                            "blocking_horizons": ["20d", "60d"],
+                            "weighted_top10_avg_return": -0.04,
+                            "reason": "opportunistic 拖累真钱前排",
+                        }
+                    ],
+                }
+            }
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selection_quality_history" / "baseline_o.json",
+        {
+            "by_trader": {
+                "opportunistic": {
+                    "topk_quality_by_horizon": {
+                        "5d": {"avg_return": 0.03},
+                        "10d": {"avg_return": 0.01},
+                        "20d": {"avg_return": -0.02},
+                        "60d": {"avg_return": -0.03},
+                    }
+                }
+            }
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selection_quality_history" / "candidate_o.json",
+        {
+            "by_trader": {
+                "opportunistic": {
+                    "topk_quality_by_horizon": {
+                        "5d": {"avg_return": 0.00},
+                        "10d": {"avg_return": -0.02},
+                        "20d": {"avg_return": -0.06},
+                        "60d": {"avg_return": -0.08},
+                    }
+                }
+            }
+        },
+    )
+    matrix = {
+        "current_production": {
+            "feature_scope_by_trader": {
+                "opportunistic": "shared_scope_all_traders",
+            }
+        },
+        "pending_review_experiments": [
+            {
+                "run_id": "candidate_run_o",
+                "feature_scope_experiment": "fscope_o",
+                "paired_control_run_id": "pair_demo_o",
+                "paired_control_role": "opportunistic_only_delta",
+                "target_traders": ["opportunistic"],
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate_o.json",
+            }
+        ],
+        "experiment_records": [
+            {
+                "run_id": "baseline_run_o",
+                "paired_control_run_id": "pair_demo_o",
+                "paired_control_role": "baseline_shared",
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/baseline_o.json",
+            },
+            {
+                "run_id": "candidate_run_o",
+                "feature_scope_experiment": "fscope_o",
+                "paired_control_run_id": "pair_demo_o",
+                "paired_control_role": "opportunistic_only_delta",
+                "target_traders": ["opportunistic"],
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate_o.json",
+            },
+        ],
+    }
+
+    plan = repair_tool._build_priority_repair_plan(
+        runtime_dir=runtime_dir,
+        as_of_date="2026-04-23",
+        rootcause_payload=json.loads((runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json").read_text(encoding="utf-8")),
+        factor_matrix_payload=matrix,
+    )
+
+    row = plan["recommendations"][0]
+    assert row["trader_type"] == "opportunistic"
+    assert row["recommendation_status"] == "pending_review_negative_do_not_adopt"
+    assert row["next_action"] == "do_not_adopt_same_preset_run_research_only_label_domain_experiment"
+    assert row["research_label_domain_experiment"] == "selector_opportunistic_style_horizon_weighting_v1"
+    assert row["research_label_paired_control_role"] == "opportunistic_label_only_delta"
+    assert row["research_label_evidence_strength"] == "research_only"
+    assert (
+        "--retrain-research-trader-label-domain-experiment selector_opportunistic_style_horizon_weighting_v1"
+        in row["research_label_suggested_command"]
+    )
+    assert "研究标签新方案可跑=opportunistic" in plan["summary_line"]
+
+
 def test_run_stock_selector_quality_repair_can_retrain_and_adopt(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
@@ -1718,6 +1826,112 @@ def test_run_stock_selector_quality_repair_applies_next_selector_hypothesis_pres
         "selector_opportunistic_front_row_drawdown_guard_v1"
     )
     assert opportunistic_out["paired_control_plan"]["target_traders"] == ["opportunistic"]
+
+
+def test_run_stock_selector_quality_repair_applies_research_only_trader_label_domain_experiment(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
+    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
+    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
+    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+
+    captured: dict[str, object] = {}
+
+    def _fake_retrain(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        return {
+            "success": True,
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
+            "training_profile_id": "profile_demo__research_only_trader_label_domain",
+            "paired_control_run_id": "pair_demo_research_o_001",
+            "paired_control_role": "opportunistic_label_only_delta",
+            "training_parameter_snapshot": {
+                "allow_experimental_research_label_families": kwargs.get(
+                    "allow_experimental_research_label_families"
+                ),
+                "label_spec_overrides_by_trader": dict(kwargs.get("label_spec_overrides_by_trader") or {}),
+            },
+            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
+            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
+            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
+            "stock_selection_quality_summary_by_trader": {},
+            "models": [],
+        }
+
+    monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
+
+    out = repair_tool.run_stock_selector_quality_repair(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-04-23",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        refresh_training_manifest_snapshot=False,
+        manifest_path=None,
+        run_retrain=True,
+        auto_adopt=False,
+        env_tag="global",
+        note="demo",
+        write=False,
+        retrain_research_trader_label_domain_experiment="selector_opportunistic_style_horizon_weighting_v1",
+        retrain_paired_control_run_id="pair_demo_research_o_001",
+    )
+
+    overrides = dict(captured["label_spec_overrides_by_trader"] or {})
+    assert list(overrides.keys()) == ["opportunistic"]
+    assert overrides["opportunistic"]["label_family"] == "opportunistic_style_horizon_weighting_v1"
+    assert captured["allow_experimental_research_label_families"] is True
+    assert out["inputs"]["retrain_research_trader_label_domain_experiment"] == (
+        "selector_opportunistic_style_horizon_weighting_v1"
+    )
+    assert out["inputs"]["retrain_allow_experimental_research_label_families"] is True
+    assert out["inputs"]["retrain_paired_control_role"] == "opportunistic_label_only_delta"
+    assert out["reference_classification"]["reference_kind"] == "paired_control_research_only_reference"
+    assert out["reference_classification"]["can_support_formal_adopt"] is False
+    assert out["experiment_accounting"]["label_domain_experiment_kind"] == "research_only_trader_label_domain"
+    assert out["experiment_accounting"]["research_only_label_domain_experiment"] == (
+        "selector_opportunistic_style_horizon_weighting_v1"
+    )
+    assert out["experiment_accounting"]["evidence_strength"] == "research_only"
+    assert out["paired_control_plan"]["target_traders"] == ["opportunistic"]
+
+
+def test_run_stock_selector_quality_repair_blocks_auto_adopt_for_research_only_label_experiment(
+    tmp_path: Path,
+) -> None:
+    import pytest
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
+    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
+    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
+    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+
+    with pytest.raises(ValueError, match="research_only_label_domain_experiment_cannot_auto_adopt"):
+        repair_tool.run_stock_selector_quality_repair(
+            runtime_dir=runtime_dir,
+            model_dir=model_dir,
+            as_of_date="2026-04-23",
+            trader_types=["stable", "trend", "opportunistic", "explorer"],
+            refresh_training_manifest_snapshot=False,
+            manifest_path=None,
+            run_retrain=False,
+            auto_adopt=True,
+            env_tag="global",
+            note="demo",
+            write=False,
+            retrain_research_trader_label_domain_experiment="selector_opportunistic_style_horizon_weighting_v1",
+            retrain_paired_control_run_id="pair_demo_research_o_002",
+        )
 
 
 def test_run_stock_selector_quality_repair_applies_feature_scope_experiment_preset(tmp_path: Path, monkeypatch) -> None:

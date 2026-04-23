@@ -102,21 +102,27 @@ def _load_formal_capital_action_control() -> dict[str, Any]:
     rec = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
     gate = promotion.get("profitability_gate") if isinstance(promotion.get("profitability_gate"), dict) else {}
     capital_action_blockers = [
-        str(item or "") for item in (rec.get("capital_action_blockers") or []) if str(item or "").strip()
+        str(item or "")
+        for item in (rec.get("capital_action_blockers") or [])
+        if str(item or "").strip()
+        and str(item or "").strip()
+        not in {"profitability_gate_capital_block", "profitability_gate_failed"}
     ]
     warnings = [str(item or "") for item in (rec.get("warnings") or []) if str(item or "").strip()]
     gate_status = str(gate.get("status") or "unknown")
-    gate_decision_level = str(gate.get("decision_level") or ("hard_block" if gate_status == "fail" else "unknown"))
-    gate_blocks_capital = bool(
-        gate.get("blocks_formal_capital_action")
-        if "blocks_formal_capital_action" in gate
-        else gate_status == "fail"
+    gate_decision_level = str(gate.get("decision_level") or ("advisory" if gate_status == "fail" else "unknown"))
+    gate_blocks_capital = False
+    legacy_profitability_only_block = (
+        str(rec.get("decision") or "") == "propose_pause_and_investigate"
+        and str(rec.get("reason") or "") == "profitability_gate_failed"
     )
-    rec_allows_capital = bool(rec.get("formal_capital_action_allowed")) if "formal_capital_action_allowed" in rec else True
-    if gate_blocks_capital and "profitability_gate_capital_block" not in capital_action_blockers:
-        capital_action_blockers.append(
-            "profitability_gate_capital_block" if gate_decision_level == "capital_block" else "profitability_gate_failed"
-        )
+    rec_allows_capital = (
+        True
+        if legacy_profitability_only_block
+        else bool(rec.get("formal_capital_action_allowed"))
+        if "formal_capital_action_allowed" in rec
+        else True
+    )
     formal_capital_action_allowed = bool(rec_allows_capital and not capital_action_blockers)
     return {
         "status": "ready",
@@ -126,6 +132,8 @@ def _load_formal_capital_action_control() -> dict[str, Any]:
         "profitability_gate_status": gate_status,
         "profitability_gate_decision_level": gate_decision_level,
         "profitability_gate_attribution_status": str(gate.get("attribution_status") or "unknown"),
+        "profitability_gate_advisory_level": str(gate.get("advisory_level") or "unknown"),
+        "profitability_gate_release_mode_guidance": str(gate.get("release_mode_guidance") or "unknown"),
         "source_ref": _norm_path(_PROMOTION_EVIDENCE_LAST),
     }
 

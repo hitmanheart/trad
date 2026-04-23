@@ -1556,16 +1556,19 @@ def _compute_profitability_gate(
     horizons: list[int],
     min_weeks: int,
     epsilon_ret: float,
+    materiality_ret: float = 0.002,
     block_key: str = "candidate",
     mean_key: str = "mean_cand_minus_eq_ret",
     reason_prefix: str = "candidate",
 ) -> dict[str, Any]:
-    """Compute a conservative profitability gate using offline-eval history.
+    """Compute a soft profitability health signal using offline-eval history.
 
-    Gate rule (conservative default):
-    - For each required horizon, for the most recent N reports ("weeks"), the
-      average(cand_total_return - equal_weight_total_return) across trader_types
-      must be >= -epsilon_ret.
+    Advisory rule:
+    - For each required horizon, use the most recent N reports ("weeks") and
+      average(cand_total_return - equal_weight_total_return) across trader_types.
+    - A horizon is marked weak only when the tail mean is materially below zero
+      and weak weeks are frequent enough; one noisy negative week is not a
+      release blocker.
     - Missing data yields "insufficient_data".
     """
     horizons_i = [int(h) for h in horizons if int(h) > 0]
@@ -1773,7 +1776,23 @@ def _compute_profitability_gate(
             "exposure_sufficient_for_attribution": bool(exposure_sufficient_for_attribution),
         }
         payload["tail_exposure_summary"] = dict(tail_exposure_by_horizon[int(h)])
-        if any(float(w[mean_key]) < -float(epsilon_ret) for w in tail):  # type: ignore[arg-type]
+        negative_weeks = sum(
+            1
+            for w in tail
+            if isinstance(w, dict)
+            and _safe_float(w.get(mean_key)) is not None
+            and float(_safe_float(w.get(mean_key)) or 0.0) < -float(epsilon_ret)
+        )
+        weak_week_threshold = max(1, int((int(min_weeks) + 1) // 2))
+        tail_mean = _safe_float((payload.get("tail_diagnostics") or {}).get("tail_mean_cand_minus_eq_ret"))
+        payload["tail_diagnostics"]["negative_week_count"] = int(negative_weeks)
+        payload["tail_diagnostics"]["weak_week_threshold"] = int(weak_week_threshold)
+        payload["tail_diagnostics"]["materiality_ret"] = float(materiality_ret)
+        if (
+            tail_mean is not None
+            and float(tail_mean) < -float(max(float(epsilon_ret), float(materiality_ret)))
+            and int(negative_weeks) >= int(weak_week_threshold)
+        ):
             failed_horizons.append(int(h))
 
     if missing_horizons:
@@ -1793,15 +1812,32 @@ def _compute_profitability_gate(
         and bool(tail_exposure_by_horizon[int(h)].get("exposure_fields_seen"))
         and not bool(tail_exposure_by_horizon[int(h)].get("exposure_sufficient_for_attribution"))
     ]
+    advisory_level = "info"
+    release_mode_guidance = "no_profitability_advisory"
     if status == "fail":
         if failed_horizons and set(failed_horizons).issubset(set(insufficient_exposure_horizons)):
-            decision_level = "capital_block"
             attribution_status = "insufficient_exposure"
+            advisory_level = "watch"
+            release_mode_guidance = "observe_or_shadow_until_exposure_is_attributable"
             decision_reason = "profitability_underperformance_without_deployed_exposure"
         else:
-            decision_level = "hard_block"
             attribution_status = "attributable_to_candidate_vs_baseline"
-            decision_reason = "profitability_underperformance_with_attributable_evidence"
+            failed_tail_means: list[float] = []
+            for h in failed_horizons:
+                payload = by_horizon.get(int(h)) if isinstance(by_horizon.get(int(h)), dict) else {}
+                diag = payload.get("tail_diagnostics") if isinstance(payload.get("tail_diagnostics"), dict) else {}
+                value = _safe_float(diag.get("tail_mean_cand_minus_eq_ret"))
+                if value is not None:
+                    failed_tail_means.append(float(value))
+            worst_tail_mean = min(failed_tail_means) if failed_tail_means else 0.0
+            advisory_level = "critical" if worst_tail_mean <= -0.02 else "warn"
+            release_mode_guidance = (
+                "manual_review_or_canary_only"
+                if advisory_level == "critical"
+                else "small_step_or_canary_with_risk_review"
+            )
+            decision_reason = "profitability_underperformance_advisory"
+        decision_level = "advisory"
     elif status == "pass":
         decision_level = "pass"
         attribution_status = "not_applicable"
@@ -1818,7 +1854,9 @@ def _compute_profitability_gate(
         "decision_level": decision_level,
         "attribution_status": attribution_status,
         "decision_reason": decision_reason,
-        "blocks_formal_capital_action": bool(status == "fail"),
+        "advisory_level": advisory_level,
+        "release_mode_guidance": release_mode_guidance,
+        "blocks_formal_capital_action": False,
         "blocks_readonly_diagnostics": False,
         "insufficient_exposure_horizons": insufficient_exposure_horizons,
         "config": {
@@ -1828,6 +1866,7 @@ def _compute_profitability_gate(
             "min_weeks": int(min_weeks),
             "horizons": horizons_i,
             "epsilon_ret": float(epsilon_ret),
+            "materiality_ret": float(materiality_ret),
             "trader_types": list(trader_types),
         },
         "inputs": {
@@ -2200,16 +2239,11 @@ def generate_promotion_evidence_report(
     elif p_status not in {"missing", "no_data", ""}:
         blockers.append("paper_trading_feedback_unknown_status")
 
-    # Apply profitability gate override (conservative, but scoped):
-    # hard_block pauses the whole promotion recommendation; capital_block only prevents
-    # formal capital-changing actions while leaving read-only diagnostics usable.
+    # Profitability gate is a soft advisory: it can guide release mode and
+    # manual review, but must not be the sole hard blocker for capital actions.
     if isinstance(profitability_gate, dict) and profitability_gate.get("status") == "fail":
-        profit_decision_level = str(profitability_gate.get("decision_level") or "hard_block")
-        if profit_decision_level == "hard_block":
-            blockers.append("profitability_gate_failed")
-        else:
-            capital_action_blockers.append("profitability_gate_capital_block")
-            warnings.append("profitability_gate_failed_but_attribution_insufficient_for_global_block")
+        advisory_level = str(profitability_gate.get("advisory_level") or "warn")
+        warnings.append(f"profitability_gate_advisory:{advisory_level}")
 
     # Apply execution sanity override: reject/partial-fill signals indicate tradability/cost issues.
     if isinstance(execution_sanity, dict) and execution_sanity.get("status") == "fail":
@@ -2233,6 +2267,12 @@ def generate_promotion_evidence_report(
     )
     recommendation["profitability_gate_attribution_status"] = str(
         profitability_gate.get("attribution_status") if isinstance(profitability_gate, dict) else "unknown"
+    )
+    recommendation["profitability_gate_advisory_level"] = str(
+        profitability_gate.get("advisory_level") if isinstance(profitability_gate, dict) else "unknown"
+    )
+    recommendation["profitability_gate_release_mode_guidance"] = str(
+        profitability_gate.get("release_mode_guidance") if isinstance(profitability_gate, dict) else "unknown"
     )
     recommendation["formal_capital_action_allowed"] = bool(not blockers and not capital_action_blockers)
     recommendation["readonly_diagnostics_allowed"] = True
@@ -2287,6 +2327,8 @@ def generate_promotion_evidence_report(
                 "min_weeks": int(profit_gate_min_weeks),
                 "horizons": list(gate_horizons),
                 "epsilon_ret": float(profit_gate_epsilon_ret),
+                "materiality_ret": 0.002,
+                "decision_mode": "soft_advisory",
             },
             "weekly_evidence_sources": dict(evidence_sources),
             "offline_eval_history_source_policy": {

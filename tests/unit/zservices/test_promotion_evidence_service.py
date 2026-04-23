@@ -374,7 +374,7 @@ def test_manual_review_ack_roundtrip(tmp_path: Path, monkeypatch, decision: str)
     assert is_acknowledged(item_id=item_id) is True
 
 
-def test_profitability_gate_failure_overrides_recommendation(tmp_path: Path, monkeypatch) -> None:
+def test_profitability_gate_failure_is_soft_advisory(tmp_path: Path, monkeypatch) -> None:
     from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
 
     monkeypatch.chdir(tmp_path)
@@ -385,19 +385,23 @@ def test_profitability_gate_failure_overrides_recommendation(tmp_path: Path, mon
 
     hist_dir = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
     _write_json(hist_dir / "2026-01-06_offline_eval.json", _mk_offline_eval_report(window_end="2026-01-06", cand=0.12, eq=0.10, gov=0.15))
-    _write_json(hist_dir / "2026-01-05_offline_eval.json", _mk_offline_eval_report(window_end="2026-01-05", cand=0.12, eq=0.10, gov=0.15))
-    # One failing week: candidate underperforms equal_weight.
-    _write_json(hist_dir / "2026-01-04_offline_eval.json", _mk_offline_eval_report(window_end="2026-01-04", cand=0.08, eq=0.10, gov=0.15))
+    _write_json(hist_dir / "2026-01-05_offline_eval.json", _mk_offline_eval_report(window_end="2026-01-05", cand=0.06, eq=0.10, gov=0.15))
+    # Two material failing weeks: enough for a soft advisory, not a hard blocker.
+    _write_json(hist_dir / "2026-01-04_offline_eval.json", _mk_offline_eval_report(window_end="2026-01-04", cand=0.06, eq=0.10, gov=0.15))
     _write_json(hist_dir / "2026-01-03_offline_eval.json", _mk_offline_eval_report(window_end="2026-01-03", cand=0.12, eq=0.10, gov=0.15))
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
     assert out["profitability_gate"]["status"] == "fail"
+    assert out["profitability_gate"]["decision_level"] == "advisory"
+    assert out["profitability_gate"]["blocks_formal_capital_action"] is False
     rec = out["recommendation"]
-    assert rec["decision"] == "propose_pause_and_investigate"
-    assert rec["reason"] == "profitability_gate_failed"
+    assert rec["decision"] != "propose_pause_and_investigate"
+    assert "profitability_gate_failed" not in rec.get("blockers", [])
+    assert "profitability_gate_advisory:" in ",".join(rec.get("warnings", []))
+    assert rec["formal_capital_action_allowed"] is True
 
 
-def test_profitability_gate_failure_without_exposure_only_blocks_capital_action(
+def test_profitability_gate_failure_without_exposure_only_warns(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -429,11 +433,11 @@ def test_profitability_gate_failure_without_exposure_only_blocks_capital_action(
     )
     _write_json(
         hist_dir / "2026-01-05_offline_eval.json",
-        _zero_exposure(_mk_offline_eval_report(window_end="2026-01-05", cand=0.12, eq=0.10, gov=0.15)),
+            _zero_exposure(_mk_offline_eval_report(window_end="2026-01-05", cand=0.06, eq=0.10, gov=0.15)),
     )
     _write_json(
         hist_dir / "2026-01-04_offline_eval.json",
-        _zero_exposure(_mk_offline_eval_report(window_end="2026-01-04", cand=0.08, eq=0.10, gov=0.15)),
+            _zero_exposure(_mk_offline_eval_report(window_end="2026-01-04", cand=0.06, eq=0.10, gov=0.15)),
     )
     _write_json(
         hist_dir / "2026-01-03_offline_eval.json",
@@ -444,15 +448,16 @@ def test_profitability_gate_failure_without_exposure_only_blocks_capital_action(
 
     gate = out["profitability_gate"]
     assert gate["status"] == "fail"
-    assert gate["decision_level"] == "capital_block"
+    assert gate["decision_level"] == "advisory"
     assert gate["attribution_status"] == "insufficient_exposure"
-    assert gate["blocks_formal_capital_action"] is True
+    assert gate["advisory_level"] == "watch"
+    assert gate["blocks_formal_capital_action"] is False
     assert gate["blocks_readonly_diagnostics"] is False
     rec = out["recommendation"]
     assert rec["decision"] != "propose_pause_and_investigate"
     assert "profitability_gate_failed" not in rec.get("blockers", [])
-    assert "profitability_gate_capital_block" in rec.get("capital_action_blockers", [])
-    assert rec["formal_capital_action_allowed"] is False
+    assert "profitability_gate_capital_block" not in rec.get("capital_action_blockers", [])
+    assert rec["formal_capital_action_allowed"] is True
     assert rec["readonly_diagnostics_allowed"] is True
 
 

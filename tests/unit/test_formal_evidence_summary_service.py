@@ -177,7 +177,7 @@ def test_build_h2_gate_summary_reflects_compare_passed_when_summary_exists() -> 
     assert "same_direction_assist_compare_not_run" not in out["system_blockers"]
 
 
-def test_build_h2_gate_summary_treats_profitability_capital_block_as_scoped_block() -> None:
+def test_build_h2_gate_summary_treats_profitability_fail_as_soft_advisory() -> None:
     out = build_held_action_same_direction_assist_gate_summary(
         held_action_formal_candidate_evidence={
             "current_stage": "h1_formal_candidate",
@@ -192,16 +192,18 @@ def test_build_h2_gate_summary_treats_profitability_capital_block_as_scoped_bloc
             "recommendation": {
                 "decision": "propose_keep_default",
                 "reason": "test_fixture",
-                "capital_action_blockers": ["profitability_gate_capital_block"],
-                "formal_capital_action_allowed": False,
+                "warnings": ["profitability_gate_advisory:watch"],
+                "formal_capital_action_allowed": True,
                 "readonly_diagnostics_allowed": True,
             },
             "profitability_gate": {
                 "status": "fail",
                 "reason": "candidate_worse_than_equal_weight: horizons=[60]",
-                "decision_level": "capital_block",
+                "decision_level": "advisory",
                 "attribution_status": "insufficient_exposure",
-                "blocks_formal_capital_action": True,
+                "advisory_level": "watch",
+                "release_mode_guidance": "observe_or_shadow_until_exposure_is_attributable",
+                "blocks_formal_capital_action": False,
                 "blocks_readonly_diagnostics": False,
             },
         },
@@ -212,13 +214,14 @@ def test_build_h2_gate_summary_treats_profitability_capital_block_as_scoped_bloc
         },
     )
 
-    assert out["status"] == "capital_action_blocked"
-    assert out["reason"] == "profitability_gate_capital_block"
-    assert out["formal_apply_candidate_allowed"] is False
-    assert out["formal_capital_action_allowed"] is False
+    assert out["status"] == "passed"
+    assert out["reason"] == ""
+    assert out["formal_apply_candidate_allowed"] is True
+    assert out["formal_capital_action_allowed"] is True
     assert out["readonly_diagnostics_allowed"] is True
     assert "profitability_gate_failed" not in out["system_blockers"]
-    assert "profitability_gate_capital_block" in out["system_capital_action_blockers"]
+    assert "profitability_gate_capital_block" not in out["system_capital_action_blockers"]
+    assert "profitability_gate_advisory:watch" in out["system_warnings"]
 
 
 def test_build_responsibility_layer_2_completion_freezes_h3_and_marks_current_phase_done() -> None:
@@ -509,7 +512,7 @@ def test_build_responsibility_layer_1_capability_handoff_marks_negative_selector
         "selector_opportunistic_style_horizon_weighting_v1"
     )
     assert out["selector_repair_next_hypotheses"][0]["implementation_status"] == (
-        "candidate_hypothesis_pending_contract_and_preset"
+        "research_entry_ready_formal_preset_blocked"
     )
     assert out["selector_repair_next_hypotheses"][0]["proposed_label_contract"]["contract_status"] == (
         "design_only_not_trainable"
@@ -524,8 +527,37 @@ def test_build_responsibility_layer_1_capability_handoff_marks_negative_selector
         "extend_label_builder_to_support_multi_horizon_outcomes_or_stop"
         in out["selector_repair_next_hypotheses"][0]["implementation_prerequisites"]
     )
+    assert out["selector_repair_next_hypotheses"][0]["research_only_precheck"]["status"] == (
+        "research_only_blocked_by_default_until_explicit_allow"
+    )
+    assert out["selector_repair_next_hypotheses"][0]["research_only_precheck"]["evidence_strength"] == "research_only"
+    assert out["selector_repair_next_hypotheses"][0]["research_only_precheck"]["dataset_precheck"] == {
+        "status": "blocked_by_default",
+        "required_allow_flag": "allow_experimental_multi_horizon_label",
+        "default_block_error": (
+            "multi_horizon_label_family_requires_research_only_gate:"
+            "opportunistic_style_horizon_weighting_v1"
+        ),
+        "dataset_semantics": (
+            "shared_scan 与 iter_groups 两条入口默认不产样本；"
+            "只有研究显式开关后，才允许构建多周期 label。"
+        ),
+    }
+    assert out["selector_repair_next_hypotheses"][0]["research_only_precheck"]["training_precheck"] == {
+        "status": "blocked_by_default",
+        "required_allow_flag": "allow_experimental_research_label_families",
+        "default_block_error": (
+            "research_only_multi_horizon_label_family_blocked:"
+            "opportunistic:opportunistic_style_horizon_weighting_v1"
+        ),
+        "training_semantics": (
+            "正式训练入口默认直接返回失败并留痕 blocked_trader_type / blocked_label_family；"
+            "显式 allow 前不得发起 paired control。"
+        ),
+    }
     assert out["selector_repair_next_hypotheses"][0]["formal_selector_registry_change_allowed"] is False
     assert out["selector_repair_next_hypotheses"][0]["paired_control_training_allowed"] is False
+    assert out["selector_repair_next_hypotheses"][0]["research_execution_entry_ready"] is True
     assert "label_o_tail_guard_007" in out["selector_repair_next_hypotheses"][0]["forbidden_repeats"]
     assert "selector_opportunistic_executable_quality_breakout_v1" in (
         out["selector_repair_next_hypotheses"][0]["forbidden_repeats"]

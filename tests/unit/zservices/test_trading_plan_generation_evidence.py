@@ -1277,7 +1277,7 @@ def test_held_action_same_direction_assist_attaches_read_only_signal_evidence_wh
     assert int(evidence_summary.get("signal_assist_applied_count") or 0) >= 1
 
 
-def test_held_action_same_direction_assist_respects_profitability_capital_block(tmp_path, monkeypatch) -> None:
+def test_held_action_same_direction_assist_ignores_profitability_soft_advisory(tmp_path, monkeypatch) -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as gen,
     )
@@ -1296,17 +1296,19 @@ def test_held_action_same_direction_assist_respects_profitability_capital_block(
                 "recommendation": {
                     "status": "pending_review",
                     "decision": "propose_keep_default",
-                    "reason": "profitability_gate_capital_block",
-                    "capital_action_blockers": ["profitability_gate_capital_block"],
-                    "formal_capital_action_allowed": False,
+                    "reason": "profitability_gate_advisory",
+                    "warnings": ["profitability_gate_advisory:watch"],
+                    "formal_capital_action_allowed": True,
                     "readonly_diagnostics_allowed": True,
                 },
                 "profitability_gate": {
                     "status": "fail",
                     "reason": "candidate_worse_than_equal_weight: horizons=[60]",
-                    "decision_level": "capital_block",
+                    "decision_level": "advisory",
                     "attribution_status": "insufficient_exposure",
-                    "blocks_formal_capital_action": True,
+                    "advisory_level": "watch",
+                    "release_mode_guidance": "observe_or_shadow_until_exposure_is_attributable",
+                    "blocks_formal_capital_action": False,
                     "blocks_readonly_diagnostics": False,
                 },
             },
@@ -1331,16 +1333,16 @@ def test_held_action_same_direction_assist_respects_profitability_capital_block(
     assist = rows[0].get("held_action_same_direction_assist")
     assert isinstance(assist, dict)
     assert bool(assist.get("compare_formal_apply_candidate_allowed")) is True
-    assert bool(assist.get("gate_formal_apply_candidate_allowed")) is False
-    assert str(assist.get("gate_status") or "") == "capital_action_blocked"
-    assert bool(assist.get("formal_capital_action_allowed")) is False
-    assert bool(assist.get("formal_apply_candidate_allowed")) is False
-    assert bool(assist.get("applied_to_signal")) is False
-    assert "profitability_gate_capital_block" in summary.get("capital_action_blockers", [])
-    assert summary["profitability_gate_decision_level"] == "capital_block"
+    assert bool(assist.get("gate_formal_apply_candidate_allowed")) is True
+    assert str(assist.get("gate_status") or "") == "passed"
+    assert bool(assist.get("formal_capital_action_allowed")) is True
+    assert bool(assist.get("formal_apply_candidate_allowed")) is True
+    assert bool(assist.get("applied_to_signal")) is True
+    assert "profitability_gate_capital_block" not in summary.get("capital_action_blockers", [])
+    assert summary["profitability_gate_decision_level"] == "advisory"
 
 
-def test_held_action_same_direction_assist_does_not_apply_when_gate_blocked_even_if_compare_passed(tmp_path, monkeypatch) -> None:
+def test_held_action_same_direction_assist_ignores_legacy_profitability_block_when_compare_passed(tmp_path, monkeypatch) -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as gen,
     )
@@ -1367,9 +1369,11 @@ def test_held_action_same_direction_assist_does_not_apply_when_gate_blocked_even
                 "profitability_gate": {
                     "status": "fail",
                     "reason": "candidate_worse_than_equal_weight: horizons=[20]",
-                    "decision_level": "hard_block",
+                    "decision_level": "advisory",
                     "attribution_status": "ready",
-                    "blocks_formal_capital_action": True,
+                    "advisory_level": "critical",
+                    "release_mode_guidance": "manual_review_or_canary_only",
+                    "blocks_formal_capital_action": False,
                     "blocks_readonly_diagnostics": False,
                 },
             },
@@ -1394,10 +1398,10 @@ def test_held_action_same_direction_assist_does_not_apply_when_gate_blocked_even
     assist = rows[0].get("held_action_same_direction_assist")
     assert isinstance(assist, dict)
     assert bool(assist.get("compare_formal_apply_candidate_allowed")) is True
-    assert bool(assist.get("formal_apply_candidate_allowed")) is False
-    assert str(assist.get("gate_status") or "") == "blocked_pending_system_review"
-    assert bool(assist.get("applied_to_signal")) is False
-    assert "promotion_recommendation_blocked" in summary.get("system_blockers", [])
+    assert bool(assist.get("formal_apply_candidate_allowed")) is True
+    assert str(assist.get("gate_status") or "") == "passed"
+    assert bool(assist.get("applied_to_signal")) is True
+    assert "promotion_recommendation_blocked" not in summary.get("system_blockers", [])
 
 
 def test_held_action_same_direction_assist_only_blocks_without_changing_behavior_when_trader_not_ready(tmp_path, monkeypatch) -> None:

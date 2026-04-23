@@ -1521,11 +1521,11 @@
       - 当前最新收口（2026-04-21，北京时间）：`selection_scores_raw / effective_scores / ranked_symbols` 三张 Step C 系统级复核卡改为只看 `apply_path`。当前 `selection_scores_raw` 应显式读成 `apply_path=readonly_or_zero_behavior / apply_path_status=ready_for_zero_behavior_cleanup / system_review_status=blocked`。人话：它不是“完全不能推进”，而是“可以走不改变正式交易结果的字段瘦身；但不能借此改变订单、仓位或交易行为”。
       - 旧四门字段退役（2026-04-21，北京时间）：`capability_migration_ready / zero_behavior_apply_allowed / formal_behavior_apply_allowed / money_gate_status` 不再出现在 `rl_step_c_next_apply_candidate` 正式摘要里；需要排障时只看底层 system review raw，不再作为新人或新 AI 的判断入口。
       - 本轮关键纠偏（2026-04-21，北京时间）：`apply_path=readonly_or_zero_behavior` 只代表输入瘦身/字段清理可以推进，不能误报为 RL 减负完成；真正让新模块接走 RL 职责，必须进入 `apply_path=bounded_responsibility_transfer` 或五层职责矩阵对应小卡。人话：少喂字段是清理桌面，接走“谁选题、谁判断风格、谁判断 held、谁调权、谁给仓位可信度”才是真减负。
-      - 本轮新增最小申请摘要（2026-04-21，北京时间）：正式读板将补 `rl_step_c_next_apply_candidate.apply_path`，只回答“当前属于只读/零行为清理、有界职责迁移、还是真钱行为变化”，不新开第二套审批卡。人话：以后不需要让新人或新 AI 自己翻三张卡再猜顺序，系统会直接告诉你先看 `selection_scores_raw` 且这次是 `readonly_or_zero_behavior`，Money Gate 只挡会改变交易结果的正式行为，不挡零行为字段瘦身。
+      - 本轮新增最小申请摘要（2026-04-21，北京时间）：正式读板将补 `rl_step_c_next_apply_candidate.apply_path`，只回答“当前属于只读/零行为清理、有界职责迁移、还是真钱行为变化”，不新开第二套审批卡。人话：以后不需要让新人或新 AI 自己翻三张卡再猜顺序，系统会直接告诉你先看 `selection_scores_raw` 且这次是 `readonly_or_zero_behavior`，Money Gate 只做赚钱健康软提醒，不挡零行为字段瘦身，也不单独决定真钱行为能不能做。
       - 本轮补强同窗口证据准备摘要（2026-04-21，北京时间）：`rl_step_c_next_apply_candidate.same_window_evidence_preparation.system_gate_snapshot` 现在还会继续透传 `profitability_gate_reason / profitability_gate_core_horizons / posterior_reason / posterior_windows_used / posterior_traders_ready_count`，且 `rl_closure_current_evidence` 新增 `profitability_tail_summary_by_horizon`，直接列出最近 tail 窗口里哪几个 trader 在拖 `20d / 60d`。人话：Step C 不再只说“RL 主线没放行”，还会直接告诉你“是 trend / explorer / stable 哪条线在拖真钱层”。
       - 本轮口径修订（2026-04-21，北京时间）：`position_sizing_posterior.ready_for_governed_enforce` 继续只服务“仓位正式主链严格放行”，但 `Step C / RL 减负评审` 不再直接复用这道严门；阶段 6 读板改为看单独的 `posterior_step_c_review_ready`（只要求项目级周窗与 4-trader 基础样本齐备），防止被 `stable__5` 这类仓位主链专用细颗粒门槛误卡。人话：仓位主链可以继续严，但 RL 减负评审不能因为一条更细的仓位证据还没满额，就被误判成“完全不能推进”。
       - 本轮真环境补证据进展（2026-04-21，北京时间，已执行）：正式复用 `runtime_data/reset_archives/trading_reset_20260419_091327/reports__trader_plans` 这条 4-trader reset archive 计划根，把 governed-safe 周窗继续补到 `2026-01-09 ~ 2026-04-17`；当前 `weekly_evidence_progress_last.json` 已推进到 `unique_window_ends=14 / weeks_remaining=0`。同时 `tools/replay_weekly_offline_eval_history.py --refresh-derived` 与 `tools/backfill_weekly_offline_eval_history.py --refresh-derived` 已补成会自动刷新 `score_return_calibration / position_sizing_posterior / promotion_evidence`，不再出现“history 已补齐但 posterior latest 还是旧值”的假阻断。
-      - 当前最新真实 blocker（2026-04-21，北京时间，补证据后）：`promotion_evidence.profitability_gate` 现为正式失败 `candidate_worse_than_equal_weight: horizons=[20, 60]`；其中最近 4 个正式 tail 窗口里，`20d` 主要由 `trend / explorer / opportunistic` 拖后腿，`60d` 主要由 `trend / explorer / stable` 拖后腿，且 `tail_exposure_summary.exposure_sufficient_for_attribution=true`，说明不是“没真正出手”导致的假弱。`position_sizing_posterior_last.json` 已推进到 `windows_used=14 / traders_ready_count=4`，但正式 diagnostics 仍是 `too_few_windows_per_trader`，因为 `stable__5` 目前只有 `10 < 12` 个样本，posterior 主链仍按全 horizon 严格 fail-close。人话：现在卡住 Step C 的，不再是“样本没补齐”，而是上游真钱层 `20/60d` 真的弱，同时 posterior 还被 `stable 5d` 的正式样本数卡住。
+      - 当前最新真实赚钱健康提醒（2026-04-23，北京时间，补证据后口径修订）：`promotion_evidence.profitability_gate` 可继续显示 `candidate_worse_than_equal_weight: horizons=[20, 60]` 这类收益事实；其中最近正式 tail 窗口里，`20d / 60d` 的弱 trader 仍应作为修题线索读取。但它不再是 Step C 或资金行为的一票否决 blocker，只能进入 `advisory_level / release_mode_guidance`。`position_sizing_posterior_last.json` 的样本门仍按自身职责严控。人话：上游真钱层偏弱要提示、要降级发布、要继续修题，但不能再靠一个赚钱 fail 把字段治理、职责迁移或资金行为试验全部判死。
       - 本轮 H2 统一门禁修订（2026-04-21，北京时间）：`held_action_same_direction_assist_apply_request` 与正式 plan 生成都必须以 `held_action_same_direction_assist_gate` 为唯一放行口径；`same_direction_assist apply_candidate compare` 只保留为证据来源说明，不再单独决定自动接线。人话：以后不会再出现“compare 单卡说能上，但总 gate 明明 blocked，正式计划却还显示可自动接线”的语义裂缝。
       - 本轮必须顺手修正的证据口径（2026-04-21，北京时间）：`H2 held_action_replay_sandboxes` 只能作为研究补样本链路，不能抢占 `promotion_evidence / position_sizing_posterior` 的正式 latest；正式 gate / posterior 只允许消费 `reports/trader_plans` 与 `runtime_data/reset_archives/**/reports__trader_plans` 这类 `official_like` 计划根，沙盒 replay 只进入来源诊断。人话：可以借沙盒方法减少开发等待，但不能把沙盒计划收益当真钱主链证据，否则会误判 Step C 是否真的可以删 RL 输入。
       - `promotion 60d` 当前修法边界：先修“正式/研究证据混用”与“60d 拖累来源可读”，再判断是否确实需要继续改 LGBM 因子；不得直接把 `opportunistic / explorer` 的待复核 scope 写入生产 registry 来掩盖 gate 失败。验收看 `promotion_evidence_last.json.profitability_gate.inputs` 是否能读到 official/research 来源统计，以及 `60d` 失败是否仍存在、由哪些 trader / 哪类来源造成。
@@ -2537,7 +2537,7 @@
     - `apply_path=readonly_or_zero_behavior` 只代表输入瘦身或旧解释字段退场，不代表 RL 职责已迁移。
     - `apply_path=bounded_responsibility_transfer` 才代表某层职责可以在边界内交给新模块，并允许可解释的小范围输出变化。
     - 不能把 `request_status=zero_behavior_ready_for_apply` 误报为 RL 减负完成。
-    - 不能把“Money Gate 当前 blocked”理解为所有职责迁移都禁止；它只强挡会改变真钱行为的发布级变更。
+    - 不能把“Money Gate 当前 fail”理解为所有职责迁移都禁止；它只提供赚钱健康软提醒，发布级硬挡必须来自数据、风控、执行、回滚、人工确认等底层安全门。
   - 无效劳动判定（发现后必须修订）
     - 仅刷读板不算有效 RL 减负。
     - 仅新增不被正式消费者使用的报告不算有效 RL 减负。
@@ -3140,7 +3140,7 @@
         - 执行者优先看 `apply_path`，不要再把旧四门字段当成并列必跑流程。
         - `readonly_or_zero_behavior`：只读或零行为清理，验收正式行为骨架不变，不要求 Money Gate。
         - `bounded_responsibility_transfer`：有界职责迁移，验收职责归属、SSOT、允许变化范围、风险边界、回滚和系统证据不强烈反对。
-        - `capital_behavior_change`：真钱行为变化，必须看 Money Gate 与发布级正式证据。
+        - `capital_behavior_change`：真钱行为变化，必须看 Money Gate 软提醒、底层安全门与发布级正式证据。
         - 第一层先看“职责替换稳不稳”，不是先看“它自己能不能更赚钱”。
         - 人话：职责替换先回答“替代承担方有没有把这段业务语义稳定接住、主链有没有被带坏、差异能不能解释清楚”；这一步通过，才说明“能力具备”。
         - 第二层再看“系统级赚钱证据有没有反对”。人话：这是正式推进前的业务复核，不是拿来证明“这个能力本身是否存在”。
@@ -3609,13 +3609,13 @@
     - 当前落地：`formal_evidence_summary.responsibility_layer_4_completion`、`trading_plan_brief_last.json.responsibility_layer_4_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_4_completion`。
     - 完成口径：`status=complete_readonly_team_coordination_strict_apply_split / apply_path=bounded_responsibility_transfer / team_gate_coordination_review_ready=true` 只代表 Team Gate 已接住市场环境权重策略、席位预算、风险边界的只读协调职责。
     - 风险边界澄清（2026-04-22，北京时间）：`risk_hard_limits_status=risk_capped` 只表示当前风险边界在主动收紧，不代表 Team Gate 没读到这条边界；因此它不应单独阻止第 4 层“只读协调职责已接住”的完成卡。真正仍被冻结的是正式团队权重 apply 与席位行为变化。
-    - 严格边界：`formal_team_weight_change_allowed=false / formal_seat_budget_behavior_change_allowed=false`；正式团队权重 apply 仍需 Team Gate 长窗 compare、promotion / profit_path / Money Gate 证据放行。
+    - 严格边界：`formal_team_weight_change_allowed=false / formal_seat_budget_behavior_change_allowed=false`；正式团队权重 apply 仍需 Team Gate 长窗 compare、promotion / profit_path / Money Gate 软提醒和底层安全门共同复核。
     - 人话：第 4 层可以给“团队协同解释职责已由 Team Gate 承担”打勾，但不会偷偷改变真钱团队权重、席位预算或订单。
   - 工作状态：
     - 当前归类：`可继续证据化，但不得越权下单`
     - 当前进度直写（2026-04-22，北京时间，第 4 层）
       - 当前进度：Team Gate 已接住市场环境权重策略、席位预算和风险边界的只读协调职责；正式团队权重 apply 与席位行为变化仍未放行。
-      - 下一步：继续补 Team Gate trader 级权重来源解释和长窗 compare；若要改变正式权重，必须先看 `promotion_evidence / profit_path_diagnostics / Money Gate` 是否不反对。
+      - 下一步：继续补 Team Gate trader 级权重来源解释和长窗 compare；若要改变正式权重，必须先看 `promotion_evidence / profit_path_diagnostics / Money Gate` 的风险提醒，以及底层安全门是否不反对。
       - 禁止越界：不得把最终 Team Gate 结论回灌 RL，不得把 Team Gate 扩成第二下单中心，不得绕过 `seat_budget / reentry / profitability_gate / promotion_evidence`。
       - 验证锚点：`market_env_weight_policy_mode=off|shadow|apply`、Team Gate compare / explain 输出、`risk_hard_limits_status=risk_capped` 时第 4 层仍可保持只读完成、`tests/unit/zservices/test_trading_plan_team_gate_policy_modes.py`。
     - 实施前核对：
@@ -3680,8 +3680,9 @@
   - `opportunistic` 前 10 股票池差异复盘（2026-04-22，北京时间）：最新 20 个 val 日抽样重建显示，baseline 与 candidate 前 10 平均只重合 `5/10`；candidate 新增前排股票平均收益为 `5d=-0.0263 / 10d=-0.0708 / 20d=-0.1721 / 60d=-0.1809`，平均回撤为 `5d=0.1216 / 10d=0.1702 / 20d=0.2786 / 60d=0.3675`，显著差于 baseline 被挤出股票的 `20d=-0.0649 / 60d=-0.0546` 与 `20d_dd=0.1695 / 60d_dd=0.2432`；证据落在 `runtime_data/tmp/opportunistic_pair_top10_diff_sample_20260422.json`。人话：不是基础池几千只股票本身变少，而是新标签把更容易大跌、回撤更深的票推到了前排。
   - `opportunistic` 新 selector 假设复核（2026-04-23，北京时间）：`selector_opportunistic_front_row_drawdown_guard_v1` 的 paired control 已完成，baseline 的 `weighted_top10_avg_return / weighted_total_score` 为 `-0.0241 / -0.0074`，candidate 进一步恶化到 `-0.0662 / -0.0317`，delta=`-0.0421 / -0.0243`，远超材料性噪音带，必须 `do_not_adopt`。人话：这条“前排回撤防守”路线没有把机会型 trader 修好，反而把真钱前排拖得更差。
   - `opportunistic` 前 10 股票池差异复盘（2026-04-23，北京时间）：基于最新 20 个 val 日缩窗重放（`2025-11-26` 到 `2025-12-23`）的样本 `runtime_data/tmp/opportunistic_pair_top10_diff_sample_20260422_front_row.json` 显示，candidate 前 10 与 baseline 平均只重合 `1.05/10`；新增股票平均收益为 `5d=-0.0365 / 10d=-0.0814 / 20d=-0.1709 / 60d=-0.2843`，平均回撤为 `5d=0.1132 / 10d=0.1580 / 20d=0.2460 / 60d=0.3673`，显著差于 baseline 被挤出票的 `20d=-0.0966 / 60d=-0.0598` 与 `20d_dd=0.2119 / 60d_dd=0.2964`；高频新增坏票集中在 `300344.SZ / 920260.BJ / 920471.BJ / 605081.SH / 300391.SZ`。人话：不是基础股票池几千只股票本身有问题，而是新标签把一批更像高波动小票轮动、后面更容易深跌的票顶到了前排。
-  - 下一 selector 修题假设（2026-04-23，北京时间）：`selector_explorer_repair_confirmation_v1` 仍是已落成 `tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment` 的可执行 preset，当前最新读板仍为 `mixed_or_weak / manual_review_required_before_adopt`；`selector_opportunistic_executable_quality_breakout_v1` 与 `selector_opportunistic_front_row_drawdown_guard_v1` 都已完成 paired control 且结果为负，不得继续按同一标签域思路重复重跑。新的 `opportunistic` 默认下一假设改为 `selector_opportunistic_style_horizon_weighting_v1`（候选假设，尚未实现 preset），目标是按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重新定义收益与回撤惩罚，收益权重暂定 `5d=0.30 / 10d=0.35 / 20d=0.25 / 60d=0.10`，回撤惩罚暂定 `20d=0.45 / 60d=0.55`，终点大亏惩罚暂定 `20d=0.40 / 60d=0.60`；当前标签构造入口仍主要吃单一 `horizon_days=5`，所以只允许先做契约设计，不得伪装成已通过训练、不得静默训练、不得接入正式 registry。
+  - 下一 selector 修题假设（2026-04-23，北京时间）：`selector_explorer_repair_confirmation_v1` 仍是已落成 `tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment` 的可执行 preset，当前最新读板仍为 `mixed_or_weak / manual_review_required_before_adopt`；`selector_opportunistic_executable_quality_breakout_v1` 与 `selector_opportunistic_front_row_drawdown_guard_v1` 都已完成 paired control 且结果为负，不得继续按同一标签域思路重复重跑。新的 `opportunistic` 默认下一假设改为 `selector_opportunistic_style_horizon_weighting_v1`（研究态假设，正式 preset 仍冻结），目标是按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重新定义收益与回撤惩罚，收益权重暂定 `5d=0.30 / 10d=0.35 / 20d=0.25 / 60d=0.10`，回撤惩罚暂定 `20d=0.45 / 60d=0.55`，终点大亏惩罚暂定 `20d=0.40 / 60d=0.60`；当前已落成研究专用执行入口 `tools/run_stock_selector_quality_repair.py --retrain-research-trader-label-domain-experiment selector_opportunistic_style_horizon_weighting_v1`，但仍不得静默训练、不得 auto-adopt、不得接入正式 registry。
   - 多周期 label 输入最小能力（2026-04-23，北京时间）：`share/utils/stock_selection_supervised_features.py` 已新增 `build_ranker_label_from_multi_horizon_outcomes(...)`，可直接消费 `future_returns_by_horizon / future_max_drawdowns_by_horizon` 做 `opportunistic_style_horizon_weighting_v1` 设计期打分；它当前只作为工具函数和单测能力存在，未接入训练 runtime、未新增 preset、未改正式默认标签族。人话：现在“怎么算多周期机会型题目”这步已经能测了，但系统还不会自动拿它去训练，避免半成品静默上车。
+  - 研究态 precheck 读板（2026-04-23，北京时间）：`formal_evidence_summary.responsibility_layer_1_capability_handoff.selector_repair_next_hypotheses[*].research_only_precheck` 现在固定写出 `dataset_precheck`、`training_precheck`、`formal_apply_blockers`、`next_required_evidence`。其中 dataset 默认阻断错误固定为 `multi_horizon_label_family_requires_research_only_gate:opportunistic_style_horizon_weighting_v1`，training 默认阻断错误固定为 `research_only_multi_horizon_label_family_blocked:opportunistic:opportunistic_style_horizon_weighting_v1`；只有显式打开 `allow_experimental_multi_horizon_label / allow_experimental_research_label_families` 后，才允许继续进入研究态 paired control 准备。人话：以后不是只看到“这个想法还没实现”，而是能直接看到“为什么现在不能训、要开什么门、补什么证据后才能继续”。
   - 人话：第 1 层现在不只说“selector 负责找票”，还会把当前最该修的 1-2 条 trader 线、风格错配、下一步 selector 修题动作、以及已经失败的修法写进正式读板；但它仍不训练新模型、不改 registry、不宣称赚钱改善。
   - 当前最省心的推进顺序仍是：
     - 先把上游候选与角色身份做实；

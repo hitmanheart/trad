@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import pickle
 import sys
 import types
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -1525,3 +1527,106 @@ def test_train_lgbm_runtime_label_only_paired_control_trains_target_trader(tmp_p
     assert delta_stable["model_path"] != baseline_stable["model_path"]
     assert delta_stable["tail_risk_threshold"] == 0.03
     assert delta_trend["model_path"] == baseline_trend["model_path"]
+
+
+def test_recover_paired_control_shared_dataset_cache_capacity_prunes_other_runs_only(tmp_path, monkeypatch) -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    cache_root = tmp_path / "cache_root"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(cache_root))
+
+    old_run_dir = cache_root / runtime_mod._safe_path_segment("pair_old")
+    old_run_dir.mkdir(parents=True, exist_ok=True)
+    (old_run_dir / "old.pkl").write_bytes(b"legacy")
+
+    current_run_dir = cache_root / runtime_mod._safe_path_segment("pair_current")
+    current_run_dir.mkdir(parents=True, exist_ok=True)
+    current_cache_path = current_run_dir / "current.pkl"
+    current_cache_path.write_bytes(b"partial")
+
+    result = runtime_mod._recover_paired_control_shared_dataset_cache_capacity(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="pair_current",
+        current_cache_path=current_cache_path,
+    )
+
+    assert result["released_current_cache_path"] is True
+    assert current_run_dir.exists() is True
+    assert current_cache_path.exists() is False
+    assert old_run_dir.exists() is False
+    assert any(path.endswith(runtime_mod._safe_path_segment("pair_old")) for path in result["pruned_run_cache_dirs"])
+
+
+def test_persist_paired_control_shared_dataset_cache_retries_after_enospc(tmp_path, monkeypatch) -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    cache_root = tmp_path / "cache_root"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(cache_root))
+
+    @dataclass
+    class _DummyCfg:
+        feature_set_version: str = "fs_v1"
+        feature_cols: list[str] | None = None
+        train_month_start: int = 202401
+        train_month_end: int = 202412
+        val_month_start: int = 202501
+        val_month_end: int = 202502
+        test_month_start: int = 202503
+        test_month_end: int = 202504
+        start_yyyymmdd: str = "20240101"
+        end_yyyymmdd: str = "20250430"
+
+        def __post_init__(self) -> None:
+            if self.feature_cols is None:
+                self.feature_cols = ["f1", "f2"]
+
+    class _DummyRequest:
+        trader_type = "stable"
+        cfg = _DummyCfg()
+        include_splits = ("train", "val", "test")
+
+        @staticmethod
+        def encode_relevance(values):  # noqa: ANN001
+            return values
+
+    requests = [_DummyRequest()]
+    parts_by_trader = {"stable": {"parts_X": {"train": [np.zeros((1, 2), dtype=float)]}}}
+    stats_by_trader = {"stable": {"snapshot_days": 1, "lookahead_trading_days": 0}}
+
+    current_dir = cache_root / runtime_mod._safe_path_segment("pair_current")
+    current_dir.mkdir(parents=True, exist_ok=True)
+    stale_dir = cache_root / runtime_mod._safe_path_segment("pair_old")
+    stale_dir.mkdir(parents=True, exist_ok=True)
+    (stale_dir / "stale.pkl").write_bytes(b"legacy")
+
+    original_write_bytes = Path.write_bytes
+    call_counter = {"count": 0}
+
+    def _fake_write_bytes(path_obj: Path, data: bytes) -> int:
+        if path_obj.parent == current_dir and call_counter["count"] == 0:
+            call_counter["count"] += 1
+            original_write_bytes(path_obj, b"partial-cache")
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return original_write_bytes(path_obj, data)
+
+    monkeypatch.setattr(Path, "write_bytes", _fake_write_bytes)
+
+    out = runtime_mod._persist_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="pair_current",
+        requests=requests,
+        parts_by_trader=parts_by_trader,
+        stats_by_trader=stats_by_trader,
+    )
+
+    assert out is not None
+    assert out["status"] == "written"
+    assert out["capacity_recovery"]["released_current_cache_path"] is True
+    assert any(path.endswith(runtime_mod._safe_path_segment("pair_old")) for path in out["capacity_recovery"]["pruned_run_cache_dirs"])
+    assert stale_dir.exists() is False
+    written_payload = pickle.loads(Path(str(out["cache_path"])).read_bytes())
+    assert written_payload["paired_control_run_id"] == "pair_current"
