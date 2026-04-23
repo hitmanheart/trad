@@ -15,6 +15,54 @@ def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _prepare_selector_repair_runtime(
+    tmp_path: Path,
+    *,
+    quality_payload: dict | None = None,
+    factor_governance_payload: dict | None = None,
+    promotion_gate: dict | None = None,
+) -> tuple[Path, Path]:
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(runtime_dir / "stock_selection_quality_last.json", quality_payload or {"by_trader": {}})
+    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
+    _write_json(
+        runtime_dir / "stock_selection_factor_governance_last.json",
+        factor_governance_payload or {"status": "ok", "group_rollups": []},
+    )
+    _write_json(
+        runtime_dir / "promotion_evidence_last.json",
+        {"profitability_gate": promotion_gate or {"status": "pass", "reason": "ok"}},
+    )
+    return runtime_dir, model_dir
+
+
+def _successful_retrain_result(
+    *,
+    training_profile_id: str = "profile_demo",
+    paired_control_run_id: str = "",
+    paired_control_role: str = "",
+    **extra: object,
+) -> dict:
+    payload = {
+        "success": True,
+        "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
+        "training_profile_id": training_profile_id,
+        "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
+        "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
+        "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
+        "stock_selection_quality_summary_by_trader": {},
+        "models": [],
+    }
+    if paired_control_run_id:
+        payload["paired_control_run_id"] = paired_control_run_id
+    if paired_control_role:
+        payload["paired_control_role"] = paired_control_role
+    payload.update(extra)
+    return payload
+
+
 def test_run_stock_selector_quality_repair_builds_review_report(tmp_path: Path) -> None:
     from tools.run_stock_selector_quality_repair import run_stock_selector_quality_repair
 
@@ -741,33 +789,20 @@ def test_run_stock_selector_quality_repair_applies_stable_compounding_quality_fl
 ) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     captured: dict[str, object] = {}
 
     def _fake_retrain(**kwargs):  # noqa: ANN003
         captured.update(kwargs)
-        return {
-            "success": True,
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "training_profile_id": "profile_demo__stable_compounding_quality_floor_label",
-            "paired_control_run_id": "pair_demo_selector_s_001",
-            "paired_control_role": "stable_label_only_delta",
-            "training_parameter_snapshot": {
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__stable_compounding_quality_floor_label",
+            paired_control_run_id="pair_demo_selector_s_001",
+            paired_control_role="stable_label_only_delta",
+            training_parameter_snapshot={
                 "label_spec_overrides_by_trader": dict(kwargs.get("label_spec_overrides_by_trader") or {}),
             },
-            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
-            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_summary_by_trader": {},
-            "models": [],
-        }
+        )
 
     monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
 
@@ -938,13 +973,7 @@ def test_priority_repair_plan_marks_positive_research_only_result_as_production_
 def test_run_stock_selector_quality_repair_can_retrain_and_adopt(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     manifest_path = runtime_dir / "stock_selection_lgbm_ranker" / "2026-04-13_lgbm_ranker_manifest__demo.json"
     _write_json(manifest_path, {"as_of_date": "2026-04-13", "models": []})
@@ -952,16 +981,7 @@ def test_run_stock_selector_quality_repair_can_retrain_and_adopt(tmp_path: Path,
     monkeypatch.setattr(
         repair_tool,
         "_run_lgbm_retrain",
-        lambda **kwargs: {
-            "success": True,
-            "manifest_path": str(manifest_path.as_posix()),
-            "training_profile_id": "profile_demo",
-            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
-            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_summary_by_trader": {},
-            "models": [],
-        },
+        lambda **kwargs: _successful_retrain_result(manifest_path=str(manifest_path.as_posix())),
     )
     monkeypatch.setattr(
         repair_tool,
@@ -991,13 +1011,7 @@ def test_run_stock_selector_quality_repair_can_retrain_and_adopt(tmp_path: Path,
 def test_run_stock_selector_quality_repair_updates_independent_factor_matrix(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     manifest_path = runtime_dir / "stock_selection_lgbm_ranker" / "2026-04-13_lgbm_ranker_manifest__demo_scope.json"
     manifest_payload = {
@@ -1222,13 +1236,7 @@ def test_rebuild_factor_matrix_from_history_records_pending_experiments(tmp_path
 def test_run_stock_selector_quality_repair_report_prefers_frozen_snapshot_path(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     monkeypatch.setattr(
         repair_tool,
@@ -1394,13 +1402,7 @@ def test_build_report_adopt_readiness_returns_missing_baseline_pair_when_baselin
 def test_run_stock_selector_quality_repair_report_uses_refresh_history_when_only_refresh_snapshot(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     monkeypatch.setattr(
         repair_tool,
@@ -1437,32 +1439,19 @@ def test_run_stock_selector_quality_repair_report_uses_refresh_history_when_only
 def test_run_stock_selector_quality_repair_passes_retrain_scope(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     captured: dict[str, object] = {}
 
     def _fake_retrain(**kwargs):  # noqa: ANN003
         captured.update(kwargs)
         return {
-            "success": True,
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "training_profile_id": "profile_demo__fgx_stock_behavior_daily_frame",
+            **_successful_retrain_result(training_profile_id="profile_demo__fgx_stock_behavior_daily_frame"),
             "training_parameter_snapshot": {"excluded_feature_groups": ["stock_behavior_daily_frame"]},
-            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
-            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_summary_by_trader": {},
             "label_distribution_by_trader": {"stable": {"train": {"p50": 0.01}}},
             "market_state_slice_diagnostics_by_trader": {
                 "stable": {"val": {"20d": {"by_market_trend_direction": [{"slice_value": "bullish"}]}}}
             },
-            "models": [],
         }
 
     monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
@@ -1498,13 +1487,7 @@ def test_run_stock_selector_quality_repair_passes_retrain_scope(tmp_path: Path, 
 def test_run_stock_selector_quality_repair_passes_per_trader_feature_scope_spec(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     captured: dict[str, object] = {}
 
@@ -1625,18 +1608,11 @@ def test_run_stock_selector_quality_repair_merges_paired_control_metadata_withou
 
     def _fake_retrain(**kwargs):  # noqa: ANN003
         captured.update(kwargs)
-        return {
-            "success": True,
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "training_profile_id": "profile_demo__baseline_shared",
-            "paired_control_run_id": "pair_20260414_demo",
-            "paired_control_role": "baseline_shared",
-            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
-            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_summary_by_trader": {},
-            "models": [],
-        }
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__baseline_shared",
+            paired_control_run_id="pair_20260414_demo",
+            paired_control_role="baseline_shared",
+        )
 
     monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
 
@@ -1684,10 +1660,6 @@ def test_run_stock_selector_quality_repair_merges_paired_control_metadata_withou
 def test_run_stock_selector_quality_repair_reuses_training_snapshot_without_polluting_live_latest(tmp_path: Path) -> None:
     from tools.run_stock_selector_quality_repair import run_stock_selector_quality_repair
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-
     live_latest = {
         "source": "candidate_history_live_scores",
         "by_trader": {
@@ -1698,10 +1670,11 @@ def test_run_stock_selector_quality_repair_reuses_training_snapshot_without_poll
             }
         },
     }
-    _write_json(runtime_dir / "stock_selection_quality_last.json", live_latest)
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "fail", "reason": "candidate_worse_than_equal_weight"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(
+        tmp_path,
+        quality_payload=live_latest,
+        promotion_gate={"status": "fail", "reason": "candidate_worse_than_equal_weight"},
+    )
 
     manifest_path = runtime_dir / "stock_selection_lgbm_ranker" / "2026-04-03_lgbm_ranker_manifest__demo.json"
     _write_json(manifest_path, {"as_of_date": "2026-04-03"})
@@ -1767,30 +1740,17 @@ def test_run_stock_selector_quality_repair_reuses_training_snapshot_without_poll
 def test_run_stock_selector_quality_repair_forces_non_target_traders_back_to_shared_scope(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     captured: dict[str, object] = {}
 
     def _fake_retrain(**kwargs):  # noqa: ANN003
         captured.update(kwargs)
-        return {
-            "success": True,
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "training_profile_id": "profile_demo__paired_control",
-            "paired_control_run_id": "pair_demo_002",
-            "paired_control_role": "stable_only_delta",
-            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
-            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_summary_by_trader": {},
-            "models": [],
-        }
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__paired_control",
+            paired_control_run_id="pair_demo_002",
+            paired_control_role="stable_only_delta",
+        )
 
     monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
 
@@ -1833,30 +1793,17 @@ def test_run_stock_selector_quality_repair_forces_non_target_traders_back_to_sha
 def test_run_stock_selector_quality_repair_supports_label_only_delta_roles(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     captured: dict[str, object] = {}
 
     def _fake_retrain(**kwargs):  # noqa: ANN003
         captured.update(kwargs)
-        return {
-            "success": True,
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "training_profile_id": "profile_demo__label_delta",
-            "paired_control_run_id": "pair_demo_label_001",
-            "paired_control_role": "explorer_label_only_delta",
-            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
-            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_summary_by_trader": {},
-            "models": [],
-        }
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__label_delta",
+            paired_control_run_id="pair_demo_label_001",
+            paired_control_role="explorer_label_only_delta",
+        )
 
     monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
 
@@ -1895,30 +1842,17 @@ def test_run_stock_selector_quality_repair_supports_label_only_delta_roles(tmp_p
 def test_run_stock_selector_quality_repair_supports_multi_target_label_only_delta_roles(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     captured: dict[str, object] = {}
 
     def _fake_retrain(**kwargs):  # noqa: ANN003
         captured.update(kwargs)
-        return {
-            "success": True,
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "training_profile_id": "profile_demo__multi_label_delta",
-            "paired_control_run_id": "pair_demo_mix1_001",
-            "paired_control_role": "stable_opportunistic_label_delta",
-            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
-            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_summary_by_trader": {},
-            "models": [],
-        }
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__multi_label_delta",
+            paired_control_run_id="pair_demo_mix1_001",
+            paired_control_role="stable_opportunistic_label_delta",
+        )
 
     monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
 
@@ -1964,30 +1898,17 @@ def test_run_stock_selector_quality_repair_supports_multi_target_label_only_delt
 def test_run_stock_selector_quality_repair_supports_opportunistic_only_factor_delta(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     captured: dict[str, object] = {}
 
     def _fake_retrain(**kwargs):  # noqa: ANN003
         captured.update(kwargs)
-        return {
-            "success": True,
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "training_profile_id": "profile_demo__opportunistic_scope",
-            "paired_control_run_id": "pair_demo_o_scope_001",
-            "paired_control_role": "opportunistic_only_delta",
-            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
-            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_summary_by_trader": {},
-            "models": [],
-        }
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__opportunistic_scope",
+            paired_control_run_id="pair_demo_o_scope_001",
+            paired_control_role="opportunistic_only_delta",
+        )
 
     monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
 
@@ -2032,30 +1953,17 @@ def test_run_stock_selector_quality_repair_supports_opportunistic_only_factor_de
 def test_run_stock_selector_quality_repair_supports_explorer_only_factor_delta(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     captured: dict[str, object] = {}
 
     def _fake_retrain(**kwargs):  # noqa: ANN003
         captured.update(kwargs)
-        return {
-            "success": True,
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "training_profile_id": "profile_demo__explorer_scope",
-            "paired_control_run_id": "pair_demo_e_scope_001",
-            "paired_control_role": "explorer_only_delta",
-            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
-            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_summary_by_trader": {},
-            "models": [],
-        }
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__explorer_scope",
+            paired_control_run_id="pair_demo_e_scope_001",
+            paired_control_role="explorer_only_delta",
+        )
 
     monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
 
@@ -2102,13 +2010,7 @@ def test_run_stock_selector_quality_repair_prunes_old_paired_control_history(tmp
 
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     history_dir = runtime_dir / "stock_selector_quality_repair_history"
     frozen_dir = runtime_dir / "stock_selection_quality_history"
@@ -2247,35 +2149,22 @@ def test_run_stock_selector_quality_repair_applies_shared_label_domain_experimen
 def test_run_stock_selector_quality_repair_applies_trader_label_domain_experiment_preset(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     captured: dict[str, object] = {}
 
     def _fake_retrain(**kwargs):  # noqa: ANN003
         captured.update(kwargs)
-        return {
-            "success": True,
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "training_profile_id": "profile_demo__trader_label_domain",
-            "paired_control_run_id": "pair_demo_label_e_001",
-            "paired_control_role": "explorer_label_only_delta",
-            "label_spec_overrides_by_trader": dict(kwargs.get("label_spec_overrides_by_trader") or {}),
-            "training_parameter_snapshot": {
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__trader_label_domain",
+            paired_control_run_id="pair_demo_label_e_001",
+            paired_control_role="explorer_label_only_delta",
+            label_spec_overrides_by_trader=dict(kwargs.get("label_spec_overrides_by_trader") or {}),
+            training_parameter_snapshot={
                 "sample_time_decay_half_life_days": kwargs.get("sample_time_decay_half_life_days"),
                 "label_spec_overrides_by_trader": dict(kwargs.get("label_spec_overrides_by_trader") or {}),
             },
-            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
-            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_summary_by_trader": {},
-            "models": [],
-        }
+        )
 
     monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
 
@@ -2318,13 +2207,7 @@ def test_run_stock_selector_quality_repair_applies_trader_label_domain_experimen
 def test_run_stock_selector_quality_repair_applies_next_selector_hypothesis_presets(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     captured_runs: list[dict[str, object]] = []
 
@@ -2332,23 +2215,16 @@ def test_run_stock_selector_quality_repair_applies_next_selector_hypothesis_pres
         captured_runs.append(dict(kwargs))
         role = str(kwargs.get("paired_control_role") or "")
         overrides = dict(kwargs.get("label_spec_overrides_by_trader") or {})
-        return {
-            "success": True,
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "training_profile_id": "profile_demo__next_selector_hypothesis",
-            "paired_control_run_id": str(kwargs.get("paired_control_run_id") or ""),
-            "paired_control_role": role,
-            "label_spec_overrides_by_trader": overrides,
-            "training_parameter_snapshot": {
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__next_selector_hypothesis",
+            paired_control_run_id=str(kwargs.get("paired_control_run_id") or ""),
+            paired_control_role=role,
+            label_spec_overrides_by_trader=overrides,
+            training_parameter_snapshot={
                 "sample_time_decay_half_life_days": kwargs.get("sample_time_decay_half_life_days"),
                 "label_spec_overrides_by_trader": overrides,
             },
-            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
-            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_summary_by_trader": {},
-            "models": [],
-        }
+        )
 
     monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
 
@@ -2410,36 +2286,23 @@ def test_run_stock_selector_quality_repair_applies_research_only_trader_label_do
 ) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     captured: dict[str, object] = {}
 
     def _fake_retrain(**kwargs):  # noqa: ANN003
         captured.update(kwargs)
-        return {
-            "success": True,
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "training_profile_id": "profile_demo__research_only_trader_label_domain",
-            "paired_control_run_id": "pair_demo_research_o_001",
-            "paired_control_role": "opportunistic_label_only_delta",
-            "training_parameter_snapshot": {
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__research_only_trader_label_domain",
+            paired_control_run_id="pair_demo_research_o_001",
+            paired_control_role="opportunistic_label_only_delta",
+            training_parameter_snapshot={
                 "allow_experimental_research_label_families": kwargs.get(
                     "allow_experimental_research_label_families"
                 ),
                 "label_spec_overrides_by_trader": dict(kwargs.get("label_spec_overrides_by_trader") or {}),
             },
-            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
-            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_summary_by_trader": {},
-            "models": [],
-        }
+        )
 
     monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
 
@@ -2485,13 +2348,7 @@ def test_run_stock_selector_quality_repair_blocks_auto_adopt_for_research_only_l
 
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     with pytest.raises(ValueError, match="research_only_label_domain_experiment_cannot_auto_adopt"):
         repair_tool.run_stock_selector_quality_repair(
@@ -2514,48 +2371,35 @@ def test_run_stock_selector_quality_repair_blocks_auto_adopt_for_research_only_l
 def test_run_stock_selector_quality_repair_applies_feature_scope_experiment_preset(tmp_path: Path, monkeypatch) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     captured: dict[str, object] = {}
 
     def _fake_retrain(**kwargs):  # noqa: ANN003
         captured.update(kwargs)
-        return {
-            "success": True,
-            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
-            "training_profile_id": "profile_demo__fscope_s",
-            "paired_control_run_id": "pair_demo_fscope_s_001",
-            "paired_control_role": "stable_only_delta",
-            "feature_scope_by_trader": {
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__fscope_s",
+            paired_control_run_id="pair_demo_fscope_s_001",
+            paired_control_role="stable_only_delta",
+            feature_scope_by_trader={
                 "stable": "stable_minus_crash_tail_v2",
                 "trend": "shared_scope_all_traders",
                 "opportunistic": "shared_scope_all_traders",
                 "explorer": "shared_scope_all_traders",
             },
-            "feature_scope_signature_by_trader": {
+            feature_scope_signature_by_trader={
                 "stable": "stable_minus_crash_tail_v2",
                 "trend": "shared_scope_all_traders",
                 "opportunistic": "shared_scope_all_traders",
                 "explorer": "shared_scope_all_traders",
             },
-            "feature_scope_details_by_trader": {
+            feature_scope_details_by_trader={
                 "stable": {
                     "scope_id": "stable_minus_crash_tail_v2",
                     "excluded_features": ["crash_tail_ratio_20d"],
                 }
             },
-            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
-            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
-            "stock_selection_quality_summary_by_trader": {},
-            "models": [],
-        }
+        )
 
     monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
 
@@ -2595,13 +2439,7 @@ def test_run_stock_selector_quality_repair_blocks_mixing_feature_scope_and_label
 
     import tools.run_stock_selector_quality_repair as repair_tool
 
-    runtime_dir = tmp_path / "runtime_data"
-    model_dir = tmp_path / "models"
-    model_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
-    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
-    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
-    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
 
     with pytest.raises(ValueError, match="feature_scope_experiment_conflicts_with_label_domain_experiment"):
         repair_tool.run_stock_selector_quality_repair(

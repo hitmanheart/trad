@@ -38,6 +38,55 @@ class _FakeUnifiedDataManager:
         return df
 
 
+def _ohlcv_frame(close: list[float], *, high_low_spread: float = 0.03, open_offset: float = 0.01) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "open": [x + open_offset for x in close],
+            "high": [x + high_low_spread for x in close],
+            "low": [x - high_low_spread for x in close],
+            "close": close,
+            "volume": [1_000_000 + i * 500 for i in range(len(close))],
+        }
+    )
+
+
+class _StaticOHLCVDataManager:
+    def __init__(self, close: list[float], *, high_low_spread: float = 0.03, open_offset: float = 0.01) -> None:
+        self._close = list(close)
+        self._high_low_spread = float(high_low_spread)
+        self._open_offset = float(open_offset)
+
+    def get_stock_data(
+        self,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+        with_indicators: bool = False,  # noqa: FBT001
+    ) -> pd.DataFrame:
+        _ = (symbol, start_date, end_date, with_indicators)
+        return _ohlcv_frame(
+            self._close,
+            high_low_spread=self._high_low_spread,
+            open_offset=self._open_offset,
+        )
+
+
+def _basic_trading_plan_config(m, **overrides):
+    kwargs = {
+        "max_orders_per_trader": 3,
+        "enable_offline_eval_weights": False,
+        "candidate_ohlcv_lookback_days": 30,
+        "enable_local_market_data_preflight": False,
+    }
+    kwargs.update(overrides)
+    return m.TradingPlanGenerationConfig(**kwargs)
+
+
+def _write_json_file(path: Path, payload: dict) -> Path:
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
 def _test_effective_scores(symbols: list[str], scores: dict[str, float]) -> tuple[dict[str, float], dict]:
     rows: list[tuple[str, float]] = []
     for sym in symbols:
@@ -528,8 +577,8 @@ def _write_held_action_same_direction_assist_runtime_inputs(
 
 
 def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.chdir(tmp_path)
     (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
@@ -635,11 +684,8 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(tmp_pat
         }
     }
 
-    cfg = m.TradingPlanGenerationConfig(
-        max_orders_per_trader=3,
-        enable_offline_eval_weights=False,  # avoid filesystem dependence
-        candidate_ohlcv_lookback_days=30,
-        enable_local_market_data_preflight=False,
+    cfg = _basic_trading_plan_config(
+        m,
         commission=0.00011,
         slippage=0.00022,
     )
@@ -755,8 +801,8 @@ def test_trading_plan_market_env_metadata_prefers_pointer_model_version_over_sta
     tmp_path,
     monkeypatch,
 ) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.chdir(tmp_path)
     (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
@@ -826,12 +872,7 @@ def test_trading_plan_market_env_metadata_prefers_pointer_model_version_over_sta
             "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}
         }
     }
-    cfg = m.TradingPlanGenerationConfig(
-        max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
-        candidate_ohlcv_lookback_days=30,
-        enable_local_market_data_preflight=False,
-    )
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -854,8 +895,8 @@ def test_trading_plan_market_env_metadata_prefers_pointer_model_version_over_sta
 
 
 def test_trader_plan_keeps_ranker_candidates_when_all_raw_scores_negative(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.chdir(tmp_path)
     (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
@@ -890,12 +931,7 @@ def test_trader_plan_keeps_ranker_candidates_when_all_raw_scores_negative(tmp_pa
 
     out_dir = tmp_path / "plans_negative_scores"
     out_dir.mkdir(parents=True, exist_ok=True)
-    cfg = m.TradingPlanGenerationConfig(
-        max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
-        candidate_ohlcv_lookback_days=30,
-        enable_local_market_data_preflight=False,
-    )
+    cfg = _basic_trading_plan_config(m)
 
     m.generate_trading_plan_for_date(
         as_of_date="2026-01-08",
@@ -920,8 +956,8 @@ def test_trader_plan_keeps_ranker_candidates_when_all_raw_scores_negative(tmp_pa
 
 
 def test_stable_plan_surfaces_seat_state_action_summary_when_budget_blocks_new_buy(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _FakeUnifiedDataManager())
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _FakeUnifiedDataManager())
@@ -984,12 +1020,7 @@ def test_stable_plan_surfaces_seat_state_action_summary_when_budget_blocks_new_b
         }
     }
 
-    cfg = m.TradingPlanGenerationConfig(
-        max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
-        candidate_ohlcv_lookback_days=30,
-        enable_local_market_data_preflight=False,
-    )
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1022,25 +1053,16 @@ def test_stable_plan_surfaces_seat_state_action_summary_when_budget_blocks_new_b
 
 
 def test_stable_plan_emits_sell_signal_for_owned_sellable_holding_when_trend_breaks(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _DowntrendDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.05 for i in range(30)] + [11.0, 10.7, 10.3, 10.0, 9.8, 9.6, 9.4, 9.2, 9.1, 9.0]
-            return pd.DataFrame(
-                {
-                    "open": [x + 0.02 for x in close],
-                    "high": [x + 0.05 for x in close],
-                    "low": [x - 0.05 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + i * 1_000 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _DowntrendDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _DowntrendDM())
+    data_manager = _StaticOHLCVDataManager(
+        [10.0 + i * 0.05 for i in range(30)] + [11.0, 10.7, 10.3, 10.0, 9.8, 9.6, 9.4, 9.2, 9.1, 9.0],
+        high_low_spread=0.05,
+        open_offset=0.02,
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {
         "stock_selection_by_trader": {
@@ -1086,12 +1108,7 @@ def test_stable_plan_emits_sell_signal_for_owned_sellable_holding_when_trend_bre
         "seat_ledger": {"path": str(seat_ledger_path)},
     }
 
-    cfg = m.TradingPlanGenerationConfig(
-        max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
-        candidate_ohlcv_lookback_days=30,
-        enable_local_market_data_preflight=False,
-    )
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1119,19 +1136,19 @@ def test_stable_plan_emits_sell_signal_for_owned_sellable_holding_when_trend_bre
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int((summary.get("sell_signal_symbol_count") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0)) >= 1
-    assert int(((summary.get("non_buy_reason_counts") or {}).get("held_exit_minimal") or 0)) >= 1
-    assert int(((summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_exit_minimal") or 0)) >= 1
+    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0) >= 1
+    assert int((summary.get("non_buy_reason_counts") or {}).get("held_exit_minimal") or 0) >= 1
+    assert int((summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_exit_minimal") or 0) >= 1
     examples = summary.get("held_reasoning_snapshot_examples") if isinstance(summary.get("held_reasoning_snapshot_examples"), list) else []
     assert any(str((row or {}).get("reasoning_key") or "") == "held_exit_minimal" for row in examples if isinstance(row, dict))
 
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
     ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
     ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
-    assert int((ev_summary.get("sell_signal_symbol_count") or 0)) >= 1
-    assert int(((ev_summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0)) >= 1
-    assert int(((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_exit_minimal") or 0)) >= 1
+    assert int(ev_summary.get("sell_signal_symbol_count") or 0) >= 1
+    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0) >= 1
+    assert int((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_exit_minimal") or 0) >= 1
 
 
 def test_held_action_same_direction_assist_attaches_read_only_signal_evidence_when_ready(tmp_path, monkeypatch) -> None:
@@ -1242,12 +1259,7 @@ def test_held_action_same_direction_assist_attaches_read_only_signal_evidence_wh
         account_config=account_config,
         output_dir=str(out_dir),
         plan_inputs=plan_inputs,
-        config=m.TradingPlanGenerationConfig(
-            max_orders_per_trader=3,
-            enable_offline_eval_weights=False,
-            candidate_ohlcv_lookback_days=30,
-            enable_local_market_data_preflight=False,
-        ),
+        config=_basic_trading_plan_config(m),
         prefer_governed_output=False,
     )
 
@@ -1512,12 +1524,7 @@ def test_held_action_same_direction_assist_only_blocks_without_changing_behavior
         account_config=account_config,
         output_dir=str(out_dir),
         plan_inputs=plan_inputs,
-        config=m.TradingPlanGenerationConfig(
-            max_orders_per_trader=3,
-            enable_offline_eval_weights=False,
-            candidate_ohlcv_lookback_days=30,
-            enable_local_market_data_preflight=False,
-        ),
+        config=_basic_trading_plan_config(m),
         prefer_governed_output=False,
     )
 
@@ -1543,25 +1550,14 @@ def test_held_action_same_direction_assist_only_blocks_without_changing_behavior
 
 
 def test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _SoftWeakDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.05 for i in range(30)] + [11.50, 11.52, 11.50, 11.45, 11.40, 11.36, 11.33, 11.30, 11.26, 11.22]
-            return pd.DataFrame(
-                {
-                    "open": [x + 0.01 for x in close],
-                    "high": [x + 0.03 for x in close],
-                    "low": [x - 0.03 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + (i % 3) * 1_000 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _SoftWeakDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _SoftWeakDM())
+    data_manager = _StaticOHLCVDataManager(
+        [10.0 + i * 0.05 for i in range(30)] + [11.50, 11.52, 11.50, 11.45, 11.40, 11.36, 11.33, 11.30, 11.26, 11.22]
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {
         "stock_selection_by_trader": {
@@ -1634,12 +1630,7 @@ def test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp
         "seat_ledger": {"path": str(seat_ledger_path)},
     }
 
-    cfg = m.TradingPlanGenerationConfig(
-        max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
-        candidate_ohlcv_lookback_days=30,
-        enable_local_market_data_preflight=False,
-    )
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1669,37 +1660,27 @@ def test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int((summary.get("sell_signal_symbol_count") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0)) >= 1
-    assert int(((summary.get("non_buy_reason_counts") or {}).get("held_reduce_minimal") or 0)) >= 1
+    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
+    assert int((summary.get("non_buy_reason_counts") or {}).get("held_reduce_minimal") or 0) >= 1
 
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
     ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
     ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
-    assert int((ev_summary.get("sell_signal_symbol_count") or 0)) >= 1
-    assert int(((ev_summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0)) >= 1
+    assert int(ev_summary.get("sell_signal_symbol_count") or 0) >= 1
+    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
 
 
 def test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _UptrendDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.06 for i in range(30)] + [11.9, 12.0, 12.05, 12.12, 12.18, 12.24, 12.30, 12.36, 12.42, 12.48]
-            return pd.DataFrame(
-                {
-                    "open": [x - 0.01 for x in close],
-                    "high": [x + 0.03 for x in close],
-                    "low": [x - 0.03 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + (i % 5) * 2_000 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _UptrendDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _UptrendDM())
+    data_manager = _StaticOHLCVDataManager(
+        [10.0 + i * 0.06 for i in range(30)] + [11.9, 12.0, 12.05, 12.12, 12.18, 12.24, 12.30, 12.36, 12.42, 12.48],
+        open_offset=-0.01,
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {
         "stock_selection_by_trader": {
@@ -1772,12 +1753,7 @@ def test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tm
         "seat_ledger": {"path": str(seat_ledger_path)},
     }
 
-    cfg = m.TradingPlanGenerationConfig(
-        max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
-        candidate_ohlcv_lookback_days=30,
-        enable_local_market_data_preflight=False,
-    )
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1810,37 +1786,27 @@ def test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tm
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int((summary.get("held_add_count") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("active_buy") or 0)) >= 1
-    assert int(((summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_add_minimal") or 0)) >= 1
+    assert int(summary.get("held_add_count") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("active_buy") or 0) >= 1
+    assert int((summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_add_minimal") or 0) >= 1
 
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
     ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
     ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
-    assert int((ev_summary.get("held_add_count") or 0)) >= 1
-    assert int(((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_add_minimal") or 0)) >= 1
+    assert int(ev_summary.get("held_add_count") or 0) >= 1
+    assert int((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_add_minimal") or 0) >= 1
 
 
 def test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_sufficient(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _UptrendDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.06 for i in range(30)] + [11.9, 12.0, 12.05, 12.12, 12.18, 12.24, 12.30, 12.36, 12.42, 12.48]
-            return pd.DataFrame(
-                {
-                    "open": [x - 0.01 for x in close],
-                    "high": [x + 0.03 for x in close],
-                    "low": [x - 0.03 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + (i % 5) * 2_000 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _UptrendDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _UptrendDM())
+    data_manager = _StaticOHLCVDataManager(
+        [10.0 + i * 0.06 for i in range(30)] + [11.9, 12.0, 12.05, 12.12, 12.18, 12.24, 12.30, 12.36, 12.42, 12.48],
+        open_offset=-0.01,
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {
         "stock_selection_by_trader": {
@@ -1913,12 +1879,7 @@ def test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_suff
         "seat_ledger": {"path": str(seat_ledger_path)},
     }
 
-    cfg = m.TradingPlanGenerationConfig(
-        max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
-        candidate_ohlcv_lookback_days=30,
-        enable_local_market_data_preflight=False,
-    )
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1933,45 +1894,34 @@ def test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_suff
     )
 
     payload = json.loads((out_dir / "trading_plan_stable.json").read_text(encoding="utf-8"))
-    assert str(((payload.get("trading_plan") or {}).get("status") or "")) == "no_signals"
+    assert str((payload.get("trading_plan") or {}).get("status") or "") == "no_signals"
     signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
     assert signals == []
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int(((summary.get("action_counts") or {}).get("hold") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0)) >= 1
-    assert int((summary.get("sell_signal_symbol_count") or 0)) == 0
-    assert int(((summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_keep_minimal") or 0)) >= 1
+    assert int((summary.get("action_counts") or {}).get("hold") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
+    assert int(summary.get("sell_signal_symbol_count") or 0) == 0
+    assert int((summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_keep_minimal") or 0) >= 1
 
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
     ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
     ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
-    assert int(((ev_summary.get("action_counts") or {}).get("hold") or 0)) >= 1
-    assert int(((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0)) >= 1
-    assert int(((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_keep_minimal") or 0)) >= 1
+    assert int((ev_summary.get("action_counts") or {}).get("hold") or 0) >= 1
+    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
+    assert int((ev_summary.get("held_reasoning_snapshot_reason_counts") or {}).get("held_keep_minimal") or 0) >= 1
 
 
 def test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _TrendReduceDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.04 for i in range(34)] + [11.30, 11.24, 11.18, 11.12, 11.06, 11.00]
-            return pd.DataFrame(
-                {
-                    "open": [x + 0.01 for x in close],
-                    "high": [x + 0.03 for x in close],
-                    "low": [x - 0.03 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + i * 500 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _TrendReduceDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _TrendReduceDM())
+    data_manager = _StaticOHLCVDataManager(
+        [10.0 + i * 0.04 for i in range(34)] + [11.30, 11.24, 11.18, 11.12, 11.06, 11.00]
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {"stock_selection_by_trader": {"trend": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}}
     snapshot_path = tmp_path / "snapshot_trend_reduce.json"
@@ -2040,7 +1990,7 @@ def test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_
         "seat_ledger": {"path": str(seat_ledger_path)},
     }
 
-    cfg = m.TradingPlanGenerationConfig(max_orders_per_trader=3, enable_offline_eval_weights=False, candidate_ohlcv_lookback_days=30, enable_local_market_data_preflight=False)
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -2062,36 +2012,25 @@ def test_trend_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp_
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int((summary.get("sell_signal_symbol_count") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0)) >= 1
+    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
 
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
     ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
     ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
-    assert int((ev_summary.get("sell_signal_symbol_count") or 0)) >= 1
-    assert int(((ev_summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0)) >= 1
+    assert int(ev_summary.get("sell_signal_symbol_count") or 0) >= 1
+    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
 
 
 def test_trend_plan_emits_sell_order_for_owned_holding_when_trend_breaks_hard(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _TrendExitDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.04 for i in range(34)] + [11.10, 10.95, 10.80, 10.60, 10.40, 10.20]
-            return pd.DataFrame(
-                {
-                    "open": [x + 0.01 for x in close],
-                    "high": [x + 0.03 for x in close],
-                    "low": [x - 0.03 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + i * 500 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _TrendExitDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _TrendExitDM())
+    data_manager = _StaticOHLCVDataManager(
+        [10.0 + i * 0.04 for i in range(34)] + [11.10, 10.95, 10.80, 10.60, 10.40, 10.20]
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {"stock_selection_by_trader": {"trend": {"selected_symbols": [], "scores": []}}}
     snapshot_path = tmp_path / "snapshot_trend_exit.json"
@@ -2121,7 +2060,7 @@ def test_trend_plan_emits_sell_order_for_owned_holding_when_trend_breaks_hard(tm
     }
     account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
 
-    cfg = m.TradingPlanGenerationConfig(max_orders_per_trader=3, enable_offline_eval_weights=False, candidate_ohlcv_lookback_days=30, enable_local_market_data_preflight=False)
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
     m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["trend"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
@@ -2140,30 +2079,17 @@ def test_trend_plan_emits_sell_order_for_owned_holding_when_trend_breaks_hard(tm
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int((summary.get("sell_signal_symbol_count") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0)) >= 1
+    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0) >= 1
 
 
 def test_trend_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _TrendAddDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.05 for i in range(40)]
-            return pd.DataFrame(
-                {
-                    "open": [x + 0.01 for x in close],
-                    "high": [x + 0.03 for x in close],
-                    "low": [x - 0.03 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + i * 500 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _TrendAddDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _TrendAddDM())
+    data_manager = _StaticOHLCVDataManager([10.0 + i * 0.05 for i in range(40)])
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {"stock_selection_by_trader": {"trend": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}}
     snapshot_path = tmp_path / "snapshot_trend_held_add.json"
@@ -2232,7 +2158,7 @@ def test_trend_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tmp
     }
     account_config = {"available_cash": 30000.0, "positions": {"000001.SZ": {"shares": 50.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
 
-    cfg = m.TradingPlanGenerationConfig(max_orders_per_trader=3, enable_offline_eval_weights=False, candidate_ohlcv_lookback_days=30, enable_local_market_data_preflight=False)
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
     m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["trend"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
@@ -2253,35 +2179,24 @@ def test_trend_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tmp
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int((summary.get("held_add_count") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("active_buy") or 0)) >= 1
+    assert int(summary.get("held_add_count") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("active_buy") or 0) >= 1
 
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
     ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
     ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
-    assert int((ev_summary.get("held_add_count") or 0)) >= 1
+    assert int(ev_summary.get("held_add_count") or 0) >= 1
 
 
 def test_trend_plan_keeps_holding_when_trend_stays_strong(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _TrendKeepDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.05 for i in range(34)] + [11.58, 11.64, 11.70, 11.76, 11.82, 11.88]
-            return pd.DataFrame(
-                {
-                    "open": [x + 0.01 for x in close],
-                    "high": [x + 0.03 for x in close],
-                    "low": [x - 0.03 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + i * 500 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _TrendKeepDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _TrendKeepDM())
+    data_manager = _StaticOHLCVDataManager(
+        [10.0 + i * 0.05 for i in range(34)] + [11.58, 11.64, 11.70, 11.76, 11.82, 11.88]
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {"stock_selection_by_trader": {"trend": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}}
     snapshot_path = tmp_path / "snapshot_trend_keep.json"
@@ -2311,48 +2226,37 @@ def test_trend_plan_keeps_holding_when_trend_stays_strong(tmp_path, monkeypatch)
     }
     account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
 
-    cfg = m.TradingPlanGenerationConfig(max_orders_per_trader=3, enable_offline_eval_weights=False, candidate_ohlcv_lookback_days=30, enable_local_market_data_preflight=False)
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
     m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["trend"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
 
     payload = json.loads((out_dir / "trading_plan_trend.json").read_text(encoding="utf-8"))
-    assert str(((payload.get("trading_plan") or {}).get("status") or "")) == "no_signals"
+    assert str((payload.get("trading_plan") or {}).get("status") or "") == "no_signals"
     signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
     assert signals == []
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int(((summary.get("action_counts") or {}).get("hold") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0)) >= 1
+    assert int((summary.get("action_counts") or {}).get("hold") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
 
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
     ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
     ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
-    assert int(((ev_summary.get("action_counts") or {}).get("hold") or 0)) >= 1
-    assert int(((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0)) >= 1
+    assert int((ev_summary.get("action_counts") or {}).get("hold") or 0) >= 1
+    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
 
 
 def test_opportunistic_plan_emits_reduce_order_for_owned_holding_when_short_term_edge_weakens(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _OppReduceDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.05 for i in range(35)] + [11.78, 11.70, 11.62, 11.55, 11.49]
-            return pd.DataFrame(
-                {
-                    "open": [x + 0.01 for x in close],
-                    "high": [x + 0.03 for x in close],
-                    "low": [x - 0.03 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + i * 500 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _OppReduceDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _OppReduceDM())
+    data_manager = _StaticOHLCVDataManager(
+        [10.0 + i * 0.05 for i in range(35)] + [11.78, 11.70, 11.62, 11.55, 11.49]
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {"stock_selection_by_trader": {"opportunistic": {"selected_symbols": [], "scores": []}}}
     snapshot_path = tmp_path / "snapshot_opp_reduce.json"
@@ -2382,7 +2286,7 @@ def test_opportunistic_plan_emits_reduce_order_for_owned_holding_when_short_term
     }
     account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
 
-    cfg = m.TradingPlanGenerationConfig(max_orders_per_trader=3, enable_offline_eval_weights=False, candidate_ohlcv_lookback_days=30, enable_local_market_data_preflight=False)
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
     m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["opportunistic"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
@@ -2403,36 +2307,25 @@ def test_opportunistic_plan_emits_reduce_order_for_owned_holding_when_short_term
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int((summary.get("sell_signal_symbol_count") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0)) >= 1
+    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
 
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
     ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
     ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
-    assert int((ev_summary.get("sell_signal_symbol_count") or 0)) >= 1
-    assert int(((ev_summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0)) >= 1
+    assert int(ev_summary.get("sell_signal_symbol_count") or 0) >= 1
+    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
 
 
 def test_opportunistic_plan_emits_sell_order_for_owned_holding_when_short_term_breaks_hard(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _OppExitDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.05 for i in range(35)] + [11.60, 11.35, 11.05, 10.80, 10.55]
-            return pd.DataFrame(
-                {
-                    "open": [x + 0.01 for x in close],
-                    "high": [x + 0.03 for x in close],
-                    "low": [x - 0.03 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + i * 500 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _OppExitDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _OppExitDM())
+    data_manager = _StaticOHLCVDataManager(
+        [10.0 + i * 0.05 for i in range(35)] + [11.60, 11.35, 11.05, 10.80, 10.55]
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {"stock_selection_by_trader": {"opportunistic": {"selected_symbols": [], "scores": []}}}
     snapshot_path = tmp_path / "snapshot_opp_exit.json"
@@ -2462,7 +2355,7 @@ def test_opportunistic_plan_emits_sell_order_for_owned_holding_when_short_term_b
     }
     account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
 
-    cfg = m.TradingPlanGenerationConfig(max_orders_per_trader=3, enable_offline_eval_weights=False, candidate_ohlcv_lookback_days=30, enable_local_market_data_preflight=False)
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
     m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["opportunistic"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
@@ -2481,30 +2374,19 @@ def test_opportunistic_plan_emits_sell_order_for_owned_holding_when_short_term_b
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int((summary.get("sell_signal_symbol_count") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0)) >= 1
+    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0) >= 1
 
 
 def test_opportunistic_plan_keeps_holding_when_short_term_edge_stays_good(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _OppKeepDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.05 for i in range(35)] + [11.95, 12.02, 12.10, 12.18, 12.26]
-            return pd.DataFrame(
-                {
-                    "open": [x + 0.01 for x in close],
-                    "high": [x + 0.03 for x in close],
-                    "low": [x - 0.03 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + i * 500 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _OppKeepDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _OppKeepDM())
+    data_manager = _StaticOHLCVDataManager(
+        [10.0 + i * 0.05 for i in range(35)] + [11.95, 12.02, 12.10, 12.18, 12.26]
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {"stock_selection_by_trader": {"opportunistic": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}}
     snapshot_path = tmp_path / "snapshot_opp_keep.json"
@@ -2534,48 +2416,37 @@ def test_opportunistic_plan_keeps_holding_when_short_term_edge_stays_good(tmp_pa
     }
     account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
 
-    cfg = m.TradingPlanGenerationConfig(max_orders_per_trader=3, enable_offline_eval_weights=False, candidate_ohlcv_lookback_days=30, enable_local_market_data_preflight=False)
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
     m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["opportunistic"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
 
     payload = json.loads((out_dir / "trading_plan_opportunistic.json").read_text(encoding="utf-8"))
-    assert str(((payload.get("trading_plan") or {}).get("status") or "")) == "no_signals"
+    assert str((payload.get("trading_plan") or {}).get("status") or "") == "no_signals"
     signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
     assert signals == []
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int(((summary.get("action_counts") or {}).get("hold") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0)) >= 1
+    assert int((summary.get("action_counts") or {}).get("hold") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
 
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
     ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
     ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
-    assert int(((ev_summary.get("action_counts") or {}).get("hold") or 0)) >= 1
-    assert int(((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0)) >= 1
+    assert int((ev_summary.get("action_counts") or {}).get("hold") or 0) >= 1
+    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
 
 
 def test_explorer_plan_emits_reduce_order_for_owned_holding_when_anomaly_fades(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _ExplorerReduceDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.05 for i in range(34)] + [11.74, 11.72, 11.70, 11.69, 11.68, 11.69]
-            return pd.DataFrame(
-                {
-                    "open": [x + 0.01 for x in close],
-                    "high": [x + 0.03 for x in close],
-                    "low": [x - 0.03 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + i * 500 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _ExplorerReduceDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _ExplorerReduceDM())
+    data_manager = _StaticOHLCVDataManager(
+        [10.0 + i * 0.05 for i in range(34)] + [11.74, 11.72, 11.70, 11.69, 11.68, 11.69]
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {"stock_selection_by_trader": {"explorer": {"selected_symbols": [], "scores": []}}}
     snapshot_path = tmp_path / "snapshot_explorer_reduce.json"
@@ -2605,7 +2476,7 @@ def test_explorer_plan_emits_reduce_order_for_owned_holding_when_anomaly_fades(t
     }
     account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
 
-    cfg = m.TradingPlanGenerationConfig(max_orders_per_trader=3, enable_offline_eval_weights=False, candidate_ohlcv_lookback_days=30, enable_local_market_data_preflight=False)
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
     m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["explorer"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
@@ -2624,30 +2495,19 @@ def test_explorer_plan_emits_reduce_order_for_owned_holding_when_anomaly_fades(t
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int((summary.get("sell_signal_symbol_count") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0)) >= 1
+    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("held_reduce") or 0) >= 1
 
 
 def test_explorer_plan_emits_exit_order_for_owned_holding_when_anomaly_breaks_down(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _ExplorerExitDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.05 for i in range(34)] + [11.62, 11.45, 11.20, 10.95, 10.78, 10.60]
-            return pd.DataFrame(
-                {
-                    "open": [x + 0.01 for x in close],
-                    "high": [x + 0.03 for x in close],
-                    "low": [x - 0.03 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + i * 500 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _ExplorerExitDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _ExplorerExitDM())
+    data_manager = _StaticOHLCVDataManager(
+        [10.0 + i * 0.05 for i in range(34)] + [11.62, 11.45, 11.20, 10.95, 10.78, 10.60]
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {"stock_selection_by_trader": {"explorer": {"selected_symbols": [], "scores": []}}}
     snapshot_path = tmp_path / "snapshot_explorer_exit.json"
@@ -2677,7 +2537,7 @@ def test_explorer_plan_emits_exit_order_for_owned_holding_when_anomaly_breaks_do
     }
     account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
 
-    cfg = m.TradingPlanGenerationConfig(max_orders_per_trader=3, enable_offline_eval_weights=False, candidate_ohlcv_lookback_days=30, enable_local_market_data_preflight=False)
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
     m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["explorer"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
@@ -2696,30 +2556,19 @@ def test_explorer_plan_emits_exit_order_for_owned_holding_when_anomaly_breaks_do
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int((summary.get("sell_signal_symbol_count") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0)) >= 1
+    assert int(summary.get("sell_signal_symbol_count") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("held_exit") or 0) >= 1
 
 
 def test_explorer_plan_keeps_holding_when_anomaly_stays_alive(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
-    class _ExplorerKeepDM:
-        def get_stock_data(self, symbol: str, start_date: str, end_date: str, with_indicators: bool = False) -> pd.DataFrame:
-            _ = (symbol, start_date, end_date, with_indicators)
-            close = [10.0 + i * 0.05 for i in range(35)] + [11.96, 12.05, 12.14, 12.24, 12.35]
-            return pd.DataFrame(
-                {
-                    "open": [x + 0.01 for x in close],
-                    "high": [x + 0.03 for x in close],
-                    "low": [x - 0.03 for x in close],
-                    "close": close,
-                    "volume": [1_000_000 + i * 500 for i in range(len(close))],
-                }
-            )
-
-    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: _ExplorerKeepDM())
-    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _ExplorerKeepDM())
+    data_manager = _StaticOHLCVDataManager(
+        [10.0 + i * 0.05 for i in range(35)] + [11.96, 12.05, 12.14, 12.24, 12.35]
+    )
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
+    monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
     snapshot = {"stock_selection_by_trader": {"explorer": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}}
     snapshot_path = tmp_path / "snapshot_explorer_keep.json"
@@ -2749,30 +2598,30 @@ def test_explorer_plan_keeps_holding_when_anomaly_stays_alive(tmp_path, monkeypa
     }
     account_config = {"available_cash": 0.0, "positions": {"000001.SZ": {"shares": 600.0, "cost_price": 10.2}}, "seat_ledger": {"path": str(seat_ledger_path)}}
 
-    cfg = m.TradingPlanGenerationConfig(max_orders_per_trader=3, enable_offline_eval_weights=False, candidate_ohlcv_lookback_days=30, enable_local_market_data_preflight=False)
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
     m.generate_trading_plan_for_date(as_of_date="2026-01-23", trader_types=["explorer"], account_config=account_config, output_dir=str(out_dir), plan_inputs=plan_inputs, config=cfg, prefer_governed_output=False)
 
     payload = json.loads((out_dir / "trading_plan_explorer.json").read_text(encoding="utf-8"))
-    assert str(((payload.get("trading_plan") or {}).get("status") or "")) == "no_signals"
+    assert str((payload.get("trading_plan") or {}).get("status") or "") == "no_signals"
     signals = payload.get("signals") if isinstance(payload.get("signals"), list) else []
     assert signals == []
 
     trader_diag = (((payload.get("diagnostics") or {}).get("trader")) if isinstance((payload.get("diagnostics") or {}).get("trader"), dict) else {})
     summary = trader_diag.get("seat_state_action_summary") if isinstance(trader_diag.get("seat_state_action_summary"), dict) else {}
-    assert int(((summary.get("action_counts") or {}).get("hold") or 0)) >= 1
-    assert int(((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0)) >= 1
+    assert int((summary.get("action_counts") or {}).get("hold") or 0) >= 1
+    assert int((summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
 
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
     ev_trader = (((trader_evidence.get("diagnostics") or {}).get("trader")) if isinstance((trader_evidence.get("diagnostics") or {}).get("trader"), dict) else {})
     ev_summary = ev_trader.get("seat_state_action_summary") if isinstance(ev_trader.get("seat_state_action_summary"), dict) else {}
-    assert int(((ev_summary.get("action_counts") or {}).get("hold") or 0)) >= 1
-    assert int(((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0)) >= 1
+    assert int((ev_summary.get("action_counts") or {}).get("hold") or 0) >= 1
+    assert int((ev_summary.get("seat_action_mode_counts") or {}).get("held_keep") or 0) >= 1
 
 def test_explorer_plan_writes_held_add_experiment_artifact(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _FakeUnifiedDataManager())
@@ -2839,12 +2688,7 @@ def test_explorer_plan_writes_held_add_experiment_artifact(tmp_path, monkeypatch
         "available_cash": 50000.0,
     }
 
-    cfg = m.TradingPlanGenerationConfig(
-        max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
-        candidate_ohlcv_lookback_days=30,
-        enable_local_market_data_preflight=False,
-    )
+    cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -2900,8 +2744,8 @@ def test_explorer_plan_writes_held_add_experiment_artifact(tmp_path, monkeypatch
 
 
 def test_opportunistic_plan_writes_held_add_experiment_artifact_only_when_flag_enabled(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _FakeUnifiedDataManager())
@@ -3003,12 +2847,7 @@ def test_opportunistic_plan_writes_held_add_experiment_artifact_only_when_flag_e
         "total_value": 100000.0,
         "available_cash": 50000.0,
     }
-    cfg = m.TradingPlanGenerationConfig(
-        max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
-        candidate_ohlcv_lookback_days=30,
-        enable_local_market_data_preflight=False,
-    )
+    cfg = _basic_trading_plan_config(m)
 
     out_dir_no_flag = tmp_path / "plans_no_flag_opp"
     out_dir_no_flag.mkdir(parents=True, exist_ok=True)
@@ -3085,8 +2924,8 @@ def test_opportunistic_plan_writes_held_add_experiment_artifact_only_when_flag_e
     assert exp_flags.get("opportunistic_held_add") is True
 
 def test_trend_plan_writes_held_add_experiment_artifact_only_when_flag_enabled(tmp_path, monkeypatch) -> None:
-    from zservices.trading import trading_plan_generation_service as m
     import zinfra.persistence.unified_data_manager as udm
+    from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _FakeUnifiedDataManager())
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: _FakeUnifiedDataManager())
@@ -3188,12 +3027,7 @@ def test_trend_plan_writes_held_add_experiment_artifact_only_when_flag_enabled(t
         "total_value": 100000.0,
         "available_cash": 50000.0,
     }
-    cfg = m.TradingPlanGenerationConfig(
-        max_orders_per_trader=3,
-        enable_offline_eval_weights=False,
-        candidate_ohlcv_lookback_days=30,
-        enable_local_market_data_preflight=False,
-    )
+    cfg = _basic_trading_plan_config(m)
 
     out_dir_no_flag = tmp_path / "plans_no_flag"
     out_dir_no_flag.mkdir(parents=True, exist_ok=True)
