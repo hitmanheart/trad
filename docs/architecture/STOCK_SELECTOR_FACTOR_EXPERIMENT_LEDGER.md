@@ -43,6 +43,9 @@
   - 即便某轮测试后忘记手工改文档，矩阵也应留下机器可读记录。
 - 最小字段：
   - `current_production`：当前正式 registry 里每个 trader 吃什么 scope；
+  - `current_production.shared_selector_base`：共享底座（人话：所有 trader 默认继承的训练/特征/标签基础版本）；
+  - `current_production.per_trader_overrides`：个性覆盖（人话：只记录某个 trader 已验证后和共享底座不同的地方）；
+  - `current_production.selector_model_matrix_by_trader`：逐 trader 模型矩阵，必须写清 `model_path / feature_scope_id / label_version / override_kinds`；
   - `active_scopes_by_trader`：当前每个 trader 生效的共享 / 个性 scope；
   - `experiment_records`：每轮实验的时间、run id、manifest、quality 证据、改动对象、生产动作；
   - `negative_factors_by_trader`：明确不适合某 trader 的因子；
@@ -53,7 +56,7 @@
 
 - `shared_scope_all_traders`
   - 当前职责：所有 trader 默认共享的基础因子范围。
-  - 当前状态：继续作为 `stable / opportunistic / explorer` 默认 scope。
+  - 当前状态：继续作为 `stable / opportunistic / explorer` 默认 feature scope；其中 `opportunistic` 仍继承共享 feature scope，但已使用自己的 `opportunistic_style_horizon_weighting_v1` 标签版本。
 - `trend_minus_legacy_noise_keep_core_v1`
   - 当前职责：`trend` 个性因子范围。
   - 因子改动：排除 `gap_up_freq_20d / long_upper_shadow_freq_20d / long_lower_shadow_freq_20d / turnover_spike_freq_20d / return_skew_20d`。
@@ -62,12 +65,22 @@
   - 当前正式版本：`lgbm_ranker__2026-04-13__selector_quality_repair__moe_train_20260416_210150`。
   - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`。
   - 当前正式 manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-13_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260416_210150.json`。
+- `opportunistic_style_horizon_weighting_v1`
+  - 当前职责：`opportunistic` 个性标签版本。
+  - 标签改动：按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重定义收益与回撤惩罚。
+  - 业务解释：保留短中期弹性，但避免把 20d/60d 深回撤或终点大亏的高波动票推到真钱前排。
+  - 当前状态：已有同窗口 paired control 强正向，已通过 targeted adopt 接入 `opportunistic` 生产；`stable / trend / explorer` 继续继承原生产模型与配置。
+  - 当前正式版本：`lgbm_ranker__2026-04-23__selector_opportunistic_style_horizon_weighting_v1_targeted_adopt_20260423_155725`。
+  - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`。
+  - 当前正式 manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_opportunistic_style_horizon_weighting_v1_targeted_adopt_20260423_155725.json`。
 
 ## 5. 实验记录
 
 | 实验ID | 日期 | 改动 | 受益 trader | 无变化 trader | 负面 trader | 结论 | 生产动作 |
 |---|---:|---|---|---|---|---|---|
 | `pair_20260416_fscope_t_retry_20260416_1958` | 2026-04-16 | `FScope-T`: `trend` 排除 5 个历史高噪声旧股性因子，保留趋势骨架因子 | `trend`：综合总分 `-0.0187 -> +0.0102`，加权 top10 `-0.0540 -> +0.0429`，5d/10d/20d/60d 全部改善 | `stable / opportunistic / explorer` 分数完全不变 | 无 | `per_trader_scope`：纳入 `trend` 个性因子 | 已写入正式 selector registry，其他 trader 继续共享 scope |
+| `pair_20260423_selector_opportunistic_style_horizon_weighting_v1_research` | 2026-04-23 | `opportunistic` 多周期风格标签权重 | `opportunistic`：加权 top10 `-0.0241 -> +0.1027`，综合分 `-0.0074 -> +0.0535` | `stable / trend / explorer` 不作为本轮目标 | 无 | `per_trader_label_version`：纳入 `opportunistic` 个性标签版本 | 已 targeted adopt 到正式 registry，只替换 `opportunistic`，保留其他 trader 生产模型 |
+| `pair_20260423_fscope_s_priority_repair` | 2026-04-23 | `FScope-S`: `stable` 排除 `crash_tail_ratio_20d` | 无 | 无 | `stable`：加权 top10 `+0.0414 -> -0.1101`，综合分 `+0.0075 -> -0.0296`，且两项都属材料性负向 | `rejected_do_not_adopt`：修复数据完整性并锁同窗口后，正式证伪 | 不 adopt；不再重复跑同 preset；下一步改做更贴合 `stable` 复利/稳回撤的标签假设 |
 
 ## 5.1 当前待修优先级（2026-04-22）
 
@@ -78,6 +91,7 @@
   - `trend`：`FScope-T` 已证实有效，已进入正式个性因子。
   - `explorer`：旧 `FScope-E`（删除 `amplitude_mean_20d`）在 paired control 下为负，不 adopt。
   - `opportunistic`：旧 `FScope-O`（删除 `amplitude_mean_20d`）在 paired control 下为负，不 adopt。
+  - `stable`：`FScope-S / stable_minus_crash_tail_v2` 在修复 `shared_dataset_build_incomplete` 后按同窗口公平复跑，`weighted_top10_avg_return / weighted_total_score` 都材料性转负，正式记为已证伪，不 adopt，不再重复跑同 preset。
   - 人话：说明 `amplitude_mean_20d` 对 `explorer / opportunistic` 不是“简单删掉就更好”，它大概率仍有识别机会票/修复票的价值。
 - 当前标签路线复核：
   - `explorer`：`label_e_repair_tail_guard_008` 已完成 paired control；最新复核口径下 `explorer` 加权 top10 未改善，不 adopt。
@@ -91,24 +105,30 @@
   - `explorer`：`selector_explorer_repair_confirmation_v1`
     - 我们想做什么：让 `explorer` 更会找“错杀后开始修复、但还没过热”的票。
     - 为什么要做：这类票更贴近修复探索型赚钱方式；继续只调尾部风险阈值，会把“修复确认”和“纯波动/下跌飞刀”混在一起。
-    - 怎么判断有没有用：paired control 下 `explorer` 的 `weighted_top10_avg_return / weighted_total_score` 至少明显少负，20d/60d 不再继续拖尾。
-    - 当前实现：`tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment selector_explorer_repair_confirmation_v1`；只改 `explorer` 标签题，正式 registry 不变。
+    - 怎么判断有没有用：paired control 下 `explorer` 的 `weighted_top10_avg_return / weighted_total_score` 至少明显少负，且改善超过材料性噪音带。
+    - 当前实现与证据状态：`tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment selector_explorer_repair_confirmation_v1` 已跑过；当前只属于弱证据观察，不能 adopt。旧 `FScope-E` pending 若缺 baseline/final_score/frozen quality delta，报告必须标 `old_pending_evidence_insufficient`，不得继续卡在泛化的 `pending_review`。
   - `opportunistic` 已证伪路线：`selector_opportunistic_front_row_drawdown_guard_v1`
     - 我们想做什么：原本想让 `opportunistic` 少把“短期像突破、后面深回撤或终点大亏”的票排进前 10。
     - 为什么没通过：paired control 下 `weighted_top10_avg_return` 从 `-0.0241` 变到 `-0.0662`，`weighted_total_score` 从 `-0.0074` 变到 `-0.0317`；最新 20 个 val 日里 candidate 前 10 平均只和 baseline 重合 `1.05/10`，新增票平均 `20d=-0.1709 / 60d=-0.2843`，明显差于 baseline 被挤出票的 `20d=-0.0966 / 60d=-0.0598`。
     - 怎么判断有没有用：本轮已经判断“没有用”，证据固定看 `runtime_data/tmp/opportunistic_pair_top10_diff_sample_20260422_front_row.json` 与 paired control frozen quality history。
     - 当前状态：保留为历史可复盘 preset，但不得再作为下一条默认训练入口。
-  - `opportunistic` 下一候选假设（未实现 preset）：`selector_opportunistic_style_horizon_weighting_v1`
+  - `opportunistic` 已 adopt 个性标签：`selector_opportunistic_style_horizon_weighting_v1`
     - 我们想做什么：按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重做标签，让短中期弹性有奖励，但对 20d/60d 深回撤、终点大亏、北交所/小票高波动轮动做显式约束。
     - 为什么要做：前两条已证伪路线都说明，光靠“更像突破”或“前排深回撤惩罚”都可能把真钱前排带向错误的高波动小票；机会型 trader 真正要的是贴合风格的时间维度收益结构。
-    - 怎么判断有没有用：只有在实现 preset 后，paired control 下 `weighted_top10_avg_return / weighted_total_score` 不再材料性变差，且 candidate 新增前排票的 `20d/60d` 收益与回撤优于 baseline 被挤出票，才允许继续推进。
+    - 怎么判断有没有用：当前已用 paired control 证明强正向；后续看正式 registry 是否只替换 `opportunistic`，以及回放/周度读板中该 trader 的前排收益是否继续不退化。
     - 设计权重：收益权重暂定 `5d=0.30 / 10d=0.35 / 20d=0.25 / 60d=0.10`；回撤惩罚暂定 `20d=0.45 / 60d=0.55`；终点大亏惩罚暂定 `20d=0.40 / 60d=0.60`。
     - 硬风险线：`20d_return < -0.12`、`60d_return < -0.20`、`20d_max_drawdown > 0.25` 或 `60d_max_drawdown > 0.35` 时，不允许被高 `5d/10d` 弹性完全抵消。
-    - 实现边界：当前标签函数仍以单一 `horizon_days=5` 为主；没有多周期 outcome 输入前，不得把该候选假设注册成 `--retrain-trader-label-domain-experiment` preset。
+    - 实现边界：已从研究态推进为正式 preset 并 targeted adopt；后续不得重复跑同口径 formal paired control，除非训练代码、样本窗口或数据源发生实质变化。
+  - `stable` 下一条新假设：`selector_stable_compounding_consistency_v1`
+    - 我们想做什么：把 `stable` 的老师标签改成更偏“20d/60d 持续为正、回撤较浅、终点不大亏、收益更平滑”的复利型题目，而不是继续靠简单删单个因子。
+    - 为什么要做：`stable` 真正想赚的是中长稳收益；如果只是删一个 `crash_tail_ratio_20d`，很容易把该赚的稳健票也一起删掉，最后真钱前排反而更差。
+    - 怎么判断有没有用：paired control 下 `stable weighted_top10_avg_return` 至少转正或明显少亏，`weighted_total_score` 不材料性变差，且 `20d/60d` 回撤约束不恶化。
+    - 当前状态：只作为下一条正式设计假设，尚未实现为训练 preset；实现前不得把它包装成 `ready_to_run` 或正式生产配置。
 
 ## 6. 不重复测试规则
 
 - `FScope-T / trend_minus_legacy_noise_keep_core_v1` 已证明对 `trend` 有益，后续不再重复问“是否只是候选”。
+- `FScope-S / stable_minus_crash_tail_v2` 已在修复完整性并锁同窗口后正式证伪；除非先改业务假设或标签语义，否则不得继续重复跑同 preset。
 - `FScope-O / FScope-E` 的“直接删 `amplitude_mean_20d`”已被 paired control 证伪，后续不再重复跑同 preset；除非先出现新的反证，否则默认转去对应 `label_domain` 实验。
 - `label_e_repair_tail_guard_008 / label_o_tail_guard_007` 已被当前 paired control 证实不能直接 adopt；除非先改假设或补更强反证，否则不得把它们继续当“下一条轻量修法”重复跑。
 - `selector_opportunistic_executable_quality_breakout_v1` 已被当前 paired control 证实不能直接 adopt；除非先补强反证，否则不得重复作为 `opportunistic` 下一假设。

@@ -56,7 +56,7 @@ from share.utils.stock_selection_supervised_features import (
     build_supervised_features,
     build_open_to_open_return_label,
     get_default_lgbm_ranker_label_spec,
-    is_multi_horizon_ranker_label_family,
+    requires_experimental_multi_horizon_label_gate,
 )
 from share.utils.stock_selection_features_v2 import build_stock_selection_features_v2
 
@@ -548,21 +548,31 @@ def _validate_shared_dataset_stats_integrity(
             continue
         expected_snapshot_days = int(stats.get("snapshot_days") or 0)
         lookahead_days = int(stats.get("lookahead_trading_days") or 0)
-        processed_snapshot_days = _extract_shared_dataset_phase_call_count(
-            stats=stats,
-            phase_name="daily_snapshot_read",
-        )
+        processed_snapshot_days = int(stats.get("snapshot_read_success_days") or 0)
+        if processed_snapshot_days <= 0:
+            processed_snapshot_days = _extract_shared_dataset_phase_call_count(
+                stats=stats,
+                phase_name="daily_snapshot_read",
+            )
         if processed_snapshot_days <= 0:
             processed_snapshot_days = _extract_shared_dataset_phase_call_count(
                 stats=stats,
                 phase_name="group_finalize_numpy",
             )
+        snapshot_read_failed_days = int(stats.get("snapshot_read_failed_days") or 0)
+        snapshot_read_failure_samples = [
+            dict(item)
+            for item in list(stats.get("snapshot_read_failure_samples") or [])
+            if isinstance(item, dict)
+        ]
         minimum_required_snapshot_days = int(61 + max(0, lookahead_days))
         reasons: list[str] = []
         if expected_snapshot_days > 0 and processed_snapshot_days <= 0:
             reasons.append("no_snapshot_processed")
         if expected_snapshot_days > 0 and 0 < processed_snapshot_days < expected_snapshot_days:
             reasons.append("processed_snapshot_days_mismatch")
+        if snapshot_read_failed_days > 0:
+            reasons.append("snapshot_read_failures_present")
         if 0 < processed_snapshot_days < minimum_required_snapshot_days:
             reasons.append("processed_snapshot_days_below_feature_warmup")
         if not reasons:
@@ -572,17 +582,24 @@ def _validate_shared_dataset_stats_integrity(
                 "trader_type": trader_type,
                 "expected_snapshot_days": int(expected_snapshot_days),
                 "processed_snapshot_days": int(processed_snapshot_days),
+                "snapshot_read_failed_days": int(snapshot_read_failed_days),
                 "minimum_required_snapshot_days": int(minimum_required_snapshot_days),
                 "lookahead_trading_days": int(lookahead_days),
                 "reasons": list(reasons),
+                "snapshot_read_failure_samples": snapshot_read_failure_samples[:3],
             }
         )
     if not invalid_rows:
         return None
+    has_snapshot_read_failure = any(int(item.get("snapshot_read_failed_days") or 0) > 0 for item in invalid_rows)
     return {
         "status": "invalid",
         "error": "shared_dataset_build_incomplete",
-        "summary_line": "共享备料实际处理交易日不足，不能继续训练或写入正式 cache。",
+        "summary_line": (
+            "共享备料存在日快照读取失败，实际处理交易日不足；当前不能继续训练或写入正式 cache。"
+            if has_snapshot_read_failure
+            else "共享备料实际处理交易日不足，不能继续训练或写入正式 cache。"
+        ),
         "by_trader": invalid_rows,
     }
 
@@ -1484,6 +1501,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     label_spec_overrides_by_trader: dict[str, Any] | None = None,
     new_feature_coverage_gate_mode: str = "strict",
     allow_experimental_research_label_families: bool = False,
+    max_date_yyyymmdd_override: str | None = None,
 ) -> dict[str, Any]:
     """从 stock_daily/daily SSOT 重建历史截面，按 K7 切分训练 LGBMRanker（阶段一）。"""
     try:
@@ -1641,7 +1659,12 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         uniq_trader_types.append(x)
     trader_types = uniq_trader_types or ["stable"]
 
-    mx = _try_get_local_stock_daily_max_date_yyyymmdd(runtime_dir=runtime_dir)
+    mx = str(max_date_yyyymmdd_override or "").strip().replace("-", "")
+    max_date_source = "override" if mx else "local_runtime_data"
+    if mx and (len(mx) < 8 or not mx[:8].isdigit()):
+        return {"success": False, "error": f"invalid_max_date_override:{max_date_yyyymmdd_override}", "models": []}
+    if not mx:
+        mx = _try_get_local_stock_daily_max_date_yyyymmdd(runtime_dir=runtime_dir)
     if mx is None:
         return {"success": False, "error": "local_max_date_unknown", "models": []}
     try:
@@ -1695,6 +1718,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "sample_time_decay_weight_max": float(sample_time_decay_weight_max),
         "market_state_weight_enabled": bool(market_state_weight_enabled),
         "market_state_weight_profile": str(market_state_weight_profile or ""),
+        "max_date_yyyymmdd": str(mx),
+        "max_date_source": str(max_date_source),
         "new_feature_coverage_gate_mode": str(new_feature_coverage_gate_mode or "strict"),
         "allow_experimental_research_label_families": bool(allow_experimental_research_label_families),
         "excluded_feature_groups": list(excluded_feature_groups or []),
@@ -1886,7 +1911,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         label_family = str(label_spec.get("label_family") or "raw_return_v1")
         label_epsilon = float(label_spec.get("label_epsilon") or risk_adjusted_epsilon)
         tail_risk_threshold = float(label_spec.get("tail_risk_threshold") or 0.08)
-        if is_multi_horizon_ranker_label_family(label_family) and not bool(
+        requires_experimental_label_gate = requires_experimental_multi_horizon_label_gate(label_family)
+        if requires_experimental_label_gate and not bool(
             allow_experimental_research_label_families
         ):
             return {
@@ -1961,6 +1987,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             "tail_risk_threshold": float(tail_risk_threshold),
             "horizon_days": int(horizon_days),
             "allow_experimental_multi_horizon_label": bool(allow_experimental_research_label_families),
+            "requires_experimental_multi_horizon_label_gate": bool(requires_experimental_label_gate),
             "label_spec": dict(label_spec),
             "feature_scope": dict(trader_scope),
         }

@@ -103,6 +103,29 @@ from zservices.training.rl_training_runtime_market_env import (
     _attach_market_env_feature_frame_to_symbol_map,
     _build_market_env_feature_frame_for_symbol_map,
 )
+from zservices.training.rl_training_runtime_metadata import (
+    _apply_optimization_context_metadata,
+    _build_completed_manifest_metrics,
+    _build_completed_manifest_stages,
+    _build_completed_training_history_entry,
+    _build_completed_training_result_payload,
+    _build_failed_training_history_entry,
+    _build_failed_training_result_payload,
+    _build_optimization_summary_line,
+    _build_selection_reuse_summary_line,
+    _normalize_optimization_lane,
+    _resolve_optimization_context,
+)
+from zservices.training.rl_training_runtime_promotion import (
+    _build_compare_formula_payload,
+    _build_eval_compare_summary,
+    _compute_compare_score,
+    _compute_compare_score_with_details,
+    _evaluate_promotion_decision,
+    _evaluate_registry_write_gate,
+    _resolve_compare_config,
+    _resolve_compare_profitability_metric,
+)
 from zservices.training.rl_training_runtime_schedule import (
     build_repeat_candidate_report_from_training_result as _build_repeat_candidate_report_from_training_result,
     build_training_schedule_arrangement_summary as _build_training_schedule_arrangement_summary,
@@ -124,11 +147,6 @@ _RL_TRAINING_PREPARED_CACHE_PRUNE_INTERVAL_SECONDS = 120.0
 _RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT: dict[str, float] = {}
 
 
-_OPTIMIZATION_LANE_LABELS = {
-    "baseline": "基线续训",
-    "algo_tune": "算法调优",
-    "reward_candidate": "奖励候选",
-}
 _FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP = 0.25
 _ALGO_OVERRIDE_ALLOWED_KEYS = (
     "gamma",
@@ -949,430 +967,6 @@ def _signature_matches(candidate: dict[str, Any], required_signature: dict[str, 
         if candidate.get(key) != expected:
             return False
     return True
-
-
-def _resolve_compare_config(meta: dict[str, Any]) -> dict[str, Any]:
-    weights_raw = meta.get("compare_score_weights") if isinstance(meta.get("compare_score_weights"), dict) else {}
-    weights = {
-        "profitability": _safe_float(weights_raw.get("profitability"), 0.35),
-        "risk_adjusted_return": _safe_float(weights_raw.get("risk_adjusted_return"), 0.30),
-        "max_drawdown": _safe_float(weights_raw.get("max_drawdown"), 0.20),
-        "win_rate": _safe_float(weights_raw.get("win_rate"), 0.10),
-        "trade_win_rate": _safe_float(weights_raw.get("trade_win_rate"), 0.0),
-        "turnover_cost": _safe_float(weights_raw.get("turnover_cost"), 0.05),
-    }
-    return {
-        "weights": weights,
-        "min_improvement_threshold": _safe_float(meta.get("min_improvement_threshold"), 0.02),
-        "max_drawdown_degrade_tolerance": _safe_float(meta.get("max_drawdown_degrade_tolerance"), 0.02),
-        "turnover_cost_degrade_tolerance": _safe_float(meta.get("turnover_cost_degrade_tolerance"), 0.002),
-    }
-
-
-def _build_compare_formula_payload(compare_cfg: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "type": "weighted_score_v1",
-        "weights": dict(compare_cfg.get("weights") or {}),
-        "win_rate_metric_name": "positive_day_rate",
-        "trade_win_rate_metric_name": "trade_win_rate",
-        "min_improvement_threshold": float(compare_cfg.get("min_improvement_threshold") or 0.0),
-        "max_drawdown_degrade_tolerance": float(compare_cfg.get("max_drawdown_degrade_tolerance") or 0.0),
-        "turnover_cost_degrade_tolerance": float(compare_cfg.get("turnover_cost_degrade_tolerance") or 0.0),
-    }
-
-
-def _normalize_optimization_lane(raw: Any) -> str:
-    lane = _safe_str(raw).lower()
-    if lane in _OPTIMIZATION_LANE_LABELS:
-        return lane
-    return "baseline"
-
-
-def _build_optimization_summary_line(
-    *,
-    lane: str,
-    pack_id: str,
-    compare_baseline_run_id: str | None,
-    compare_baseline_artifact_id: str | None,
-) -> str:
-    label = str(_OPTIMIZATION_LANE_LABELS.get(str(lane), "基线续训"))
-    parts = [f"优化类型={label}", f"优化包={str(pack_id)}"]
-    baseline_run_id = _safe_str(compare_baseline_run_id)
-    baseline_artifact_id = _safe_str(compare_baseline_artifact_id)
-    if baseline_run_id:
-        parts.append(f"对照基线={baseline_run_id}")
-    elif baseline_artifact_id:
-        parts.append(f"对照基线工件={baseline_artifact_id}")
-    else:
-        parts.append("对照基线=无 incumbent（首轮冷启动）")
-    return "｜".join(parts)
-
-
-def _build_selection_reuse_summary_line(
-    *,
-    selection_reuse_run_id: str | None,
-    selection_reuse_required: bool,
-) -> str:
-    run_id = _safe_str(selection_reuse_run_id)
-    if run_id:
-        return f"选股池=复用 run_id={run_id}"
-    if selection_reuse_required:
-        return "选股池=要求复用，但未提供 run_id"
-    return "选股池=独立采样"
-
-
-def _resolve_optimization_context(
-    *,
-    meta: dict[str, Any],
-    trader_type: str,
-    as_of_date: str | None,
-    incumbent_candidate: dict[str, Any] | None,
-    incumbent_source: str,
-) -> dict[str, Any]:
-    lane = _normalize_optimization_lane(meta.get("optimization_lane"))
-    pack_id = _safe_str(meta.get("optimization_pack_id")) or f"{lane}__{str(trader_type)}__{str(as_of_date or 'unknown')}"
-    explicit_baseline_run_id = _safe_str(meta.get("compare_baseline_run_id"))
-    explicit_baseline_artifact_id = _safe_str(meta.get("compare_baseline_artifact_id"))
-    baseline_manifest_path = _safe_str(meta.get("compare_baseline_manifest_path"))
-    selection_reuse_run_id = _safe_str(meta.get("selection_reuse_run_id"))
-    selection_reuse_required = bool(meta.get("selection_reuse_required"))
-    baseline_source = "none"
-    baseline_run_id = explicit_baseline_run_id
-    baseline_artifact_id = explicit_baseline_artifact_id
-    if baseline_run_id or baseline_artifact_id:
-        baseline_source = "explicit_metadata"
-        if (
-            selection_reuse_required
-            and selection_reuse_run_id
-            and baseline_run_id
-            and selection_reuse_run_id == baseline_run_id
-        ):
-            baseline_source = "selection_reuse_control"
-    else:
-        incumbent = dict(incumbent_candidate or {}) if isinstance(incumbent_candidate, dict) else {}
-        baseline_artifact_id = _safe_str(incumbent.get("artifact_id"))
-        baseline_manifest_path = _safe_str(incumbent.get("manifest_path"))
-        incumbent_manifest = _read_json_dict(Path(baseline_manifest_path)) if baseline_manifest_path else None
-        baseline_run_id = _safe_str((incumbent_manifest or {}).get("run_id"))
-        baseline_source = str(incumbent_source or "none")
-    summary_line = _build_optimization_summary_line(
-        lane=str(lane),
-        pack_id=str(pack_id),
-        compare_baseline_run_id=(baseline_run_id or None),
-        compare_baseline_artifact_id=(baseline_artifact_id or None),
-    )
-    selection_reuse_summary_line = _build_selection_reuse_summary_line(
-        selection_reuse_run_id=(selection_reuse_run_id or None),
-        selection_reuse_required=bool(selection_reuse_required),
-    )
-    return {
-        "facts_only": True,
-        "optimization_lane": str(lane),
-        "optimization_lane_label": str(_OPTIMIZATION_LANE_LABELS.get(str(lane), "基线续训")),
-        "optimization_pack_id": str(pack_id),
-        "compare_baseline_run_id": (str(baseline_run_id) if baseline_run_id else None),
-        "compare_baseline_artifact_id": (str(baseline_artifact_id) if baseline_artifact_id else None),
-        "compare_baseline_manifest_path": (str(baseline_manifest_path) if baseline_manifest_path else None),
-        "compare_baseline_source": str(baseline_source or "none"),
-        "optimization_summary_line": str(summary_line),
-        "selection_reuse_run_id": (str(selection_reuse_run_id) if selection_reuse_run_id else None),
-        "selection_reuse_required": bool(selection_reuse_required),
-        "selection_reuse_summary_line": str(selection_reuse_summary_line),
-    }
-
-
-def _build_eval_compare_summary(
-    *,
-    eval_metrics: dict[str, Any],
-    quality_passed: bool,
-    evidence_gate: dict[str, Any],
-) -> dict[str, Any]:
-    eval_metrics = eval_metrics if isinstance(eval_metrics, dict) else {}
-    cost_diag = eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics.get("cost_diagnostics"), dict) else {}
-    action_diag = eval_metrics.get("action_diagnostics") if isinstance(eval_metrics.get("action_diagnostics"), dict) else {}
-    fee_ratio = (
-        cost_diag.get("estimated_fees_ratio_of_notional")
-        if isinstance(cost_diag.get("estimated_fees_ratio_of_notional"), dict)
-        else {}
-    )
-    errors: list[str] = []
-    notes: list[str] = []
-    turnover_cost_ratio = 0.0
-    turnover_cost_ratio_source = "default_zero_missing_cost_diagnostics"
-    try:
-        fee_ratio_value = fee_ratio.get("realistic_with_min_commission") if isinstance(fee_ratio, dict) else None
-        if fee_ratio_value is None:
-            errors.append("turnover_cost_ratio_missing_from_cost_diagnostics")
-        else:
-            turnover_cost_ratio = float(fee_ratio_value)
-            turnover_cost_ratio_source = (
-                "cost_diagnostics.estimated_fees_ratio_of_notional.realistic_with_min_commission"
-            )
-    except Exception as exc:
-        errors.append(f"turnover_cost_ratio_parse_failed:{exc}")
-    cost_diag_status = str(cost_diag.get("status") or ("missing" if not cost_diag else "ready"))
-    cost_diag_errors = [str(x) for x in list(cost_diag.get("errors") or []) if str(x)]
-    action_diag_state = (
-        action_diag.get("diagnostics_state")
-        if isinstance(action_diag.get("diagnostics_state"), dict)
-        else {}
-    )
-    action_diag_status = str(
-        action_diag_state.get("status")
-        or action_diag.get("status")
-        or ("missing" if not action_diag else "ready")
-    )
-    action_diag_errors = [str(x) for x in list(action_diag.get("errors") or []) if str(x)]
-    if cost_diag_status not in {"ready", "not_applicable"}:
-        notes.append(f"cost_diagnostics_status={cost_diag_status}")
-    if action_diag_status not in {"ready", "not_applicable"}:
-        notes.append(f"action_diagnostics_status={action_diag_status}")
-    profitability_after_fee = None
-    profitability_after_fee_source = "missing"
-    try:
-        profitability_after_fee_raw = eval_metrics.get("profitability_after_fee")
-        if isinstance(profitability_after_fee_raw, (int, float)):
-            profitability_after_fee = float(profitability_after_fee_raw)
-            profitability_after_fee_source = "eval_metrics.profitability_after_fee"
-        else:
-            profitability_after_fee_estimate = (
-                eval_metrics.get("profitability_after_fee_estimate")
-                if isinstance(eval_metrics.get("profitability_after_fee_estimate"), dict)
-                else {}
-            )
-            profitability_after_fee_est = (
-                profitability_after_fee_estimate.get("realistic_with_min_commission")
-                if isinstance(profitability_after_fee_estimate, dict)
-                else None
-            )
-            if isinstance(profitability_after_fee_est, (int, float)):
-                profitability_after_fee = float(profitability_after_fee_est)
-                profitability_after_fee_source = (
-                    "eval_metrics.profitability_after_fee_estimate.realistic_with_min_commission"
-                )
-    except Exception as exc:
-        errors.append(f"profitability_after_fee_parse_failed:{exc}")
-    status = (
-        "degraded"
-        if (
-            errors
-            or cost_diag_status not in {"ready", "not_applicable"}
-            or action_diag_status not in {"ready", "not_applicable"}
-        )
-        else "ready"
-    )
-    return {
-        "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
-        "profitability_after_fee": (
-            float(profitability_after_fee) if isinstance(profitability_after_fee, (int, float)) else None
-        ),
-        "profitability_after_fee_source": str(profitability_after_fee_source),
-        "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
-        "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
-        "win_rate_mean": float(eval_metrics.get("win_rate_mean") or 0.0),
-        "positive_day_rate_mean": float(
-            eval_metrics.get("positive_day_rate_mean")
-            if eval_metrics.get("positive_day_rate_mean") is not None
-            else (eval_metrics.get("win_rate_mean") or 0.0)
-        ),
-        "trade_win_rate_mean": float(eval_metrics.get("trade_win_rate_mean") or 0.0),
-        "turnover_cost_ratio": float(turnover_cost_ratio),
-        "turnover_cost_ratio_source": str(turnover_cost_ratio_source),
-        "quality_gate_passed": bool(quality_passed),
-        "evidence_gate_passed": bool((evidence_gate or {}).get("passed")),
-        "status": str(status),
-        "errors": list(errors),
-        "notes": list(notes),
-        "diagnostics_state": {
-            "status": str(status),
-            "cost_diagnostics": {
-                "status": str(cost_diag_status),
-                "errors": list(cost_diag_errors),
-            },
-            "action_diagnostics": {
-                "status": str(action_diag_status),
-                "errors": list(action_diag_errors),
-            },
-            "turnover_cost_ratio_source": str(turnover_cost_ratio_source),
-        },
-    }
-
-
-def _resolve_compare_profitability_metric(summary: dict[str, Any]) -> tuple[float, str]:
-    profitability_after_fee = summary.get("profitability_after_fee")
-    if isinstance(profitability_after_fee, (int, float)):
-        return float(profitability_after_fee), "profitability_after_fee"
-    return _safe_float(summary.get("profitability_mean"), 0.0), "profitability_mean"
-
-
-def _compute_compare_score_with_details(summary: dict[str, Any], compare_cfg: dict[str, Any]) -> tuple[float, str]:
-    weights = compare_cfg.get("weights") if isinstance(compare_cfg.get("weights"), dict) else {}
-    profitability_value, profitability_metric_used = _resolve_compare_profitability_metric(summary)
-    return (
-        profitability_value * _safe_float(weights.get("profitability"), 0.35)
-        + _safe_float(summary.get("risk_adjusted_return_mean"), 0.0)
-        * _safe_float(weights.get("risk_adjusted_return"), 0.30)
-        + _safe_float(summary.get("max_drawdown_mean"), 0.0) * _safe_float(weights.get("max_drawdown"), 0.20)
-        + _safe_float(summary.get("win_rate_mean"), 0.0) * _safe_float(weights.get("win_rate"), 0.10)
-        + _safe_float(summary.get("trade_win_rate_mean"), 0.0) * _safe_float(weights.get("trade_win_rate"), 0.0)
-        - _safe_float(summary.get("turnover_cost_ratio"), 0.0) * _safe_float(weights.get("turnover_cost"), 0.05),
-        str(profitability_metric_used),
-    )
-
-
-def _compute_compare_score(summary: dict[str, Any], compare_cfg: dict[str, Any]) -> float:
-    score, _ = _compute_compare_score_with_details(summary, compare_cfg)
-    return float(score)
-
-
-def _evaluate_promotion_decision(
-    *,
-    challenger_artifact_id: str,
-    challenger_summary: dict[str, Any],
-    incumbent_candidate: dict[str, Any] | None,
-    compare_cfg: dict[str, Any],
-) -> dict[str, Any]:
-    compare_formula = _build_compare_formula_payload(compare_cfg)
-    challenger_score, challenger_profitability_metric_used = _compute_compare_score_with_details(
-        challenger_summary, compare_cfg
-    )
-    challenger_compare_status = str(challenger_summary.get("status") or "ready").strip().lower()
-
-    if challenger_compare_status != "ready":
-        return {
-            "decision": "keep_incumbent",
-            "promoted": False,
-            "reason": "challenger_compare_summary_not_ready",
-            "decision_reasons": ["challenger_compare_summary_not_ready"],
-            "challenger_artifact_id": str(challenger_artifact_id),
-            "incumbent_artifact_id": (
-                str(incumbent_candidate.get("artifact_id") or "")
-                if isinstance(incumbent_candidate, dict)
-                else ""
-            ),
-            "challenger_compare_summary": dict(challenger_summary),
-            "challenger_compare_score": float(challenger_score),
-            "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
-            "compare_score_formula": compare_formula,
-            "rollback_ready": True,
-        }
-
-    if not isinstance(incumbent_candidate, dict):
-        return {
-            "decision": "promote_initial_incumbent",
-            "promoted": True,
-            "reason": "no_incumbent_available",
-            "decision_reasons": ["no_incumbent_available"],
-            "challenger_artifact_id": str(challenger_artifact_id),
-            "challenger_compare_summary": dict(challenger_summary),
-            "challenger_compare_score": float(challenger_score),
-            "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
-            "compare_score_formula": compare_formula,
-            "rollback_ready": True,
-        }
-
-    if not bool(challenger_summary.get("quality_gate_passed")):
-        return {
-            "decision": "keep_incumbent",
-            "promoted": False,
-            "reason": "challenger_quality_gate_failed",
-            "decision_reasons": ["challenger_quality_gate_failed"],
-            "challenger_artifact_id": str(challenger_artifact_id),
-            "challenger_compare_summary": dict(challenger_summary),
-            "challenger_compare_score": float(challenger_score),
-            "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
-            "compare_score_formula": compare_formula,
-            "rollback_ready": True,
-        }
-    if not bool(challenger_summary.get("evidence_gate_passed")):
-        return {
-            "decision": "keep_incumbent",
-            "promoted": False,
-            "reason": "challenger_evidence_gate_failed",
-            "decision_reasons": ["challenger_evidence_gate_failed"],
-            "challenger_artifact_id": str(challenger_artifact_id),
-            "challenger_compare_summary": dict(challenger_summary),
-            "challenger_compare_score": float(challenger_score),
-            "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
-            "compare_score_formula": compare_formula,
-            "rollback_ready": True,
-        }
-
-    incumbent_summary = (
-        incumbent_candidate.get("summary") if isinstance(incumbent_candidate.get("summary"), dict) else {}
-    )
-    incumbent_score_fallback, incumbent_profitability_metric_used = _compute_compare_score_with_details(
-        incumbent_summary, compare_cfg
-    )
-    incumbent_score = float(incumbent_candidate.get("compare_score") or incumbent_score_fallback)
-    decision_reasons: list[str] = []
-
-    max_dd_tol = float(compare_cfg.get("max_drawdown_degrade_tolerance") or 0.0)
-    if _safe_float(challenger_summary.get("max_drawdown_mean"), 0.0) < (
-        _safe_float(incumbent_summary.get("max_drawdown_mean"), 0.0) - max_dd_tol
-    ):
-        decision_reasons.append("max_drawdown_degraded_too_much")
-
-    cost_tol = float(compare_cfg.get("turnover_cost_degrade_tolerance") or 0.0)
-    if _safe_float(challenger_summary.get("turnover_cost_ratio"), 0.0) > (
-        _safe_float(incumbent_summary.get("turnover_cost_ratio"), 0.0) + cost_tol
-    ):
-        decision_reasons.append("turnover_cost_degraded_too_much")
-
-    improvement = float(challenger_score - incumbent_score)
-    min_improvement = float(compare_cfg.get("min_improvement_threshold") or 0.0)
-    promoted = (not decision_reasons) and improvement >= min_improvement
-    if not promoted and not decision_reasons:
-        decision_reasons.append("score_improvement_below_threshold")
-
-    return {
-        "decision": "promote" if promoted else "keep_incumbent",
-        "promoted": bool(promoted),
-        "reason": "challenger_outperforms_incumbent" if promoted else str(decision_reasons[0]),
-        "decision_reasons": list(decision_reasons or ["challenger_outperforms_incumbent"]),
-        "challenger_artifact_id": str(challenger_artifact_id),
-        "incumbent_artifact_id": str(incumbent_candidate.get("artifact_id") or ""),
-        "challenger_compare_summary": dict(challenger_summary),
-        "incumbent_compare_summary": dict(incumbent_summary),
-        "challenger_compare_score": float(challenger_score),
-        "challenger_profitability_metric_used": str(challenger_profitability_metric_used),
-        "incumbent_compare_score": float(incumbent_score),
-        "incumbent_profitability_metric_used": str(incumbent_profitability_metric_used),
-        "score_improvement": float(improvement),
-        "compare_score_formula": compare_formula,
-        "rollback_ready": True,
-    }
-
-
-def _evaluate_registry_write_gate(
-    *,
-    promotion_decision: dict[str, Any] | None,
-    challenger_summary: dict[str, Any] | None,
-) -> dict[str, Any]:
-    promotion_decision = promotion_decision if isinstance(promotion_decision, dict) else {}
-    challenger_summary = challenger_summary if isinstance(challenger_summary, dict) else {}
-    compare_status = str(challenger_summary.get("status") or "ready").strip().lower()
-    promotion_reason = str(promotion_decision.get("reason") or "").strip().lower()
-    if compare_status != "ready" or promotion_reason == "challenger_compare_summary_not_ready":
-        return {
-            "allowed": False,
-            "status": "blocked",
-            "reason": "compare_summary_not_ready",
-            "compare_summary_status": str(compare_status or "unknown"),
-        }
-    if not bool(promotion_decision.get("promoted")):
-        return {
-            "allowed": False,
-            "status": "blocked",
-            "reason": "promotion_decision_not_promoted",
-            "compare_summary_status": str(compare_status or "ready"),
-        }
-    return {
-        "allowed": True,
-        "status": "allowed",
-        "reason": "promotion_and_compare_summary_ready",
-        "compare_summary_status": str(compare_status),
-    }
 
 
 def _emit_registry_write_gate_audit(
@@ -7654,17 +7248,7 @@ def run_scheduled_trader_rl_training_job(
             incumbent_candidate=incumbent_candidate,
             incumbent_source=incumbent_source,
         )
-        meta["optimization_context"] = dict(optimization_context)
-        meta["optimization_lane"] = str(optimization_context.get("optimization_lane") or "baseline")
-        meta["optimization_pack_id"] = str(optimization_context.get("optimization_pack_id") or "")
-        meta["compare_baseline_run_id"] = str(optimization_context.get("compare_baseline_run_id") or "")
-        meta["compare_baseline_artifact_id"] = str(optimization_context.get("compare_baseline_artifact_id") or "")
-        meta["compare_baseline_manifest_path"] = str(optimization_context.get("compare_baseline_manifest_path") or "")
-        meta["compare_baseline_source"] = str(optimization_context.get("compare_baseline_source") or "none")
-        meta["optimization_summary_line"] = str(optimization_context.get("optimization_summary_line") or "")
-        meta["selection_reuse_run_id"] = optimization_context.get("selection_reuse_run_id")
-        meta["selection_reuse_required"] = bool(optimization_context.get("selection_reuse_required"))
-        meta["selection_reuse_summary_line"] = str(optimization_context.get("selection_reuse_summary_line") or "")
+        _apply_optimization_context_metadata(meta, optimization_context)
         incumbent_artifact_id_before_run = (
             str((incumbent_candidate or {}).get("artifact_id") or "").strip() if isinstance(incumbent_candidate, dict) else ""
         )
@@ -9628,24 +9212,25 @@ def run_scheduled_trader_rl_training_job(
 
         manifest.status = "completed"
         manifest.finished_at_utc = _utc_now_iso()
-        manifest.stages = {
-            "stage1": {"timesteps": int(stage1_steps), "broad_stats": broad_stats},
-            "stage2": {"timesteps": int(stage2_steps), "fine_stats": fine_stats},
-            "artifact": {"model_key": model_key, "artifact_id": str(artifact_id)},
-        }
-        manifest.metrics = {
-            "eval": eval_metrics,
-            "quality_gate": dict(quality_gate_payload),
-            # Facts-only: used for promotion evidence / interpretation; does not affect training itself.
-            "evidence_gate": dict(evidence_gate),
-            "compare": {
-                "challenger_summary": dict(challenger_compare_summary),
-                "challenger_score": float(challenger_compare_score),
-                "incumbent_candidate": dict(incumbent_candidate or {}) if isinstance(incumbent_candidate, dict) else None,
-                "optimization_context": dict(optimization_context),
-                "promotion_decision": dict(promotion_decision),
-            },
-        }
+        manifest_path = run_dir / "manifest.json"
+        manifest.stages = _build_completed_manifest_stages(
+            stage1_steps=int(stage1_steps),
+            stage2_steps=int(stage2_steps),
+            broad_stats=broad_stats,
+            fine_stats=fine_stats,
+            model_key=model_key,
+            artifact_id=str(artifact_id),
+        )
+        manifest.metrics = _build_completed_manifest_metrics(
+            eval_metrics=eval_metrics,
+            quality_gate_payload=dict(quality_gate_payload),
+            evidence_gate=dict(evidence_gate),
+            challenger_compare_summary=dict(challenger_compare_summary),
+            challenger_compare_score=float(challenger_compare_score),
+            incumbent_candidate=dict(incumbent_candidate or {}) if isinstance(incumbent_candidate, dict) else None,
+            optimization_context=dict(optimization_context),
+            promotion_decision=dict(promotion_decision),
+        )
         _record_timing("total_runtime", run_total_started)
         try:
             vector_timing = runtime_timing.setdefault("vector_env", {})
@@ -9668,38 +9253,14 @@ def run_scheduled_trader_rl_training_job(
         manifest.metadata["parent_artifact_id"] = str(parent_artifact_id or "")
         manifest.metadata["parent_trader_type"] = str(parent_trader_type or "")
         manifest.metadata["incumbent_artifact_id_before_run"] = str(incumbent_artifact_id_before_run or "")
-        manifest.metadata["optimization_context"] = dict(optimization_context)
-        manifest.metadata["optimization_lane"] = str(optimization_context.get("optimization_lane") or "baseline")
-        manifest.metadata["optimization_pack_id"] = str(optimization_context.get("optimization_pack_id") or "")
-        manifest.metadata["compare_baseline_run_id"] = str(optimization_context.get("compare_baseline_run_id") or "")
-        manifest.metadata["compare_baseline_artifact_id"] = str(optimization_context.get("compare_baseline_artifact_id") or "")
-        manifest.metadata["compare_baseline_manifest_path"] = str(
-            optimization_context.get("compare_baseline_manifest_path") or ""
-        )
-        manifest.metadata["compare_baseline_source"] = str(optimization_context.get("compare_baseline_source") or "none")
-        manifest.metadata["optimization_summary_line"] = str(optimization_context.get("optimization_summary_line") or "")
-        manifest.metadata["selection_reuse_run_id"] = optimization_context.get("selection_reuse_run_id")
-        manifest.metadata["selection_reuse_required"] = bool(optimization_context.get("selection_reuse_required"))
-        manifest.metadata["selection_reuse_summary_line"] = str(
-            optimization_context.get("selection_reuse_summary_line") or ""
-        )
+        _apply_optimization_context_metadata(manifest.metadata, optimization_context)
         manifest.metadata["model_compatibility_signature"] = dict(compatibility_signature)
         manifest.metadata["compare_summary"] = dict(challenger_compare_summary)
         manifest.metadata["compare_score"] = float(challenger_compare_score)
         manifest.metadata["promotion_decision"] = dict(promotion_decision)
         manifest.metadata["bootstrap_incumbent_decision"] = dict(bootstrap_incumbent_decision)
         manifest.metadata["disable_incumbent_resolution"] = bool(disable_incumbent_resolution)
-        meta["optimization_context"] = dict(optimization_context)
-        meta["optimization_lane"] = str(optimization_context.get("optimization_lane") or "baseline")
-        meta["optimization_pack_id"] = str(optimization_context.get("optimization_pack_id") or "")
-        meta["compare_baseline_run_id"] = str(optimization_context.get("compare_baseline_run_id") or "")
-        meta["compare_baseline_artifact_id"] = str(optimization_context.get("compare_baseline_artifact_id") or "")
-        meta["compare_baseline_manifest_path"] = str(optimization_context.get("compare_baseline_manifest_path") or "")
-        meta["compare_baseline_source"] = str(optimization_context.get("compare_baseline_source") or "none")
-        meta["optimization_summary_line"] = str(optimization_context.get("optimization_summary_line") or "")
-        meta["selection_reuse_run_id"] = optimization_context.get("selection_reuse_run_id")
-        meta["selection_reuse_required"] = bool(optimization_context.get("selection_reuse_required"))
-        meta["selection_reuse_summary_line"] = str(optimization_context.get("selection_reuse_summary_line") or "")
+        _apply_optimization_context_metadata(meta, optimization_context)
         meta["compare_summary"] = dict(challenger_compare_summary)
         meta["compare_score"] = float(challenger_compare_score)
         meta["promotion_decision"] = dict(promotion_decision)
@@ -9807,26 +9368,25 @@ def run_scheduled_trader_rl_training_job(
         if isinstance(snapshot_sync_result, dict) and snapshot_sync_result:
             manifest.metadata["serving_model_snapshots"] = dict(snapshot_sync_result)
             meta["serving_model_snapshots"] = dict(snapshot_sync_result)
-        (run_dir / "manifest.json").write_text(
+        manifest_path.write_text(
             json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
 
-        hist_entry = {
-            "timestamp": manifest.finished_at_utc,
-            "status": "completed",
-            "trainer": "trader_rl_runtime",
-            "trader_type": tt,
-            "window_days": int(window),
-            "as_of_date": as_of_date,
-            "run_id": run_id,
-            "run_dir": str(run_dir.as_posix()),
-            "manifest_path": str((run_dir / "manifest.json").as_posix()),
-            "artifact_id": str(artifact_id),
-            "metrics": {"eval": eval_metrics, "compare": {"promotion_decision": dict(promotion_decision)}},
-            "selection": selection_fact,
-            "metadata": meta,
-        }
+        hist_entry = _build_completed_training_history_entry(
+            finished_at_utc=manifest.finished_at_utc,
+            trader_type=tt,
+            window_days=int(window),
+            as_of_date=as_of_date,
+            run_id=run_id,
+            run_dir=run_dir,
+            manifest_path=manifest_path,
+            artifact_id=str(artifact_id),
+            eval_metrics=eval_metrics,
+            promotion_decision=dict(promotion_decision),
+            selection_fact=selection_fact,
+            metadata=meta,
+        )
         _append_history(history_path=history_path, entry=hist_entry)
 
         finished_at_utc = manifest.finished_at_utc
@@ -9848,7 +9408,7 @@ def run_scheduled_trader_rl_training_job(
                 "started_at_utc": started_at,
                 "finished_at_utc": finished_at_utc,
                 "duration_sec": duration_sec,
-                "manifest_path": str((run_dir / "manifest.json").as_posix()),
+                "manifest_path": str(manifest_path.as_posix()),
                 "artifact_id": str(artifact_id),
                 "quality_gate_passed": bool(quality_passed),
                 "evidence_gate": dict(evidence_gate),
@@ -9891,18 +9451,17 @@ def run_scheduled_trader_rl_training_job(
                 "bootstrap_incumbent_decision": dict(bootstrap_incumbent_decision),
             }
         )
-        return {
-            "success": True,
-            "run_id": run_id,
-            "trader_type": tt,
-            "artifact_id": str(artifact_id),
-            "manifest_path": str((run_dir / "manifest.json").as_posix()),
-            "history_path": str(history_path.as_posix()),
-            "metrics": {"eval": eval_metrics},
-            "evidence_gate": dict(evidence_gate),
-            "promotion_decision": dict(promotion_decision),
-            "bootstrap_incumbent_decision": dict(bootstrap_incumbent_decision),
-        }
+        return _build_completed_training_result_payload(
+            run_id=run_id,
+            trader_type=tt,
+            artifact_id=str(artifact_id),
+            manifest_path=manifest_path,
+            history_path=history_path,
+            eval_metrics=eval_metrics,
+            evidence_gate=dict(evidence_gate),
+            promotion_decision=dict(promotion_decision),
+            bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
+        )
 
     except Exception as exc:
         observation_runtime_consistency = meta.setdefault(
@@ -9918,24 +9477,23 @@ def run_scheduled_trader_rl_training_job(
         manifest.finished_at_utc = _utc_now_iso()
         manifest.error = str(exc)
         manifest.metadata = dict(meta)
-        (run_dir / "manifest.json").write_text(
+        manifest_path = run_dir / "manifest.json"
+        manifest_path.write_text(
             json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
-        hist_entry = {
-            "timestamp": manifest.finished_at_utc,
-            "status": "failed",
-            "trainer": "trader_rl_runtime",
-            "trader_type": tt,
-            "window_days": int(window),
-            "as_of_date": as_of_date,
-            "run_id": run_id,
-            "run_dir": str(run_dir.as_posix()),
-            "manifest_path": str((run_dir / "manifest.json").as_posix()),
-            "error": str(exc),
-            "selection": selection_fact,
-            "metadata": meta,
-        }
+        hist_entry = _build_failed_training_history_entry(
+            finished_at_utc=manifest.finished_at_utc,
+            trader_type=tt,
+            window_days=int(window),
+            as_of_date=as_of_date,
+            run_id=run_id,
+            run_dir=run_dir,
+            manifest_path=manifest_path,
+            error=str(exc),
+            selection_fact=selection_fact,
+            metadata=meta,
+        )
         try:
             _append_history(history_path=history_path, entry=hist_entry)
         except Exception:
@@ -9960,7 +9518,7 @@ def run_scheduled_trader_rl_training_job(
                 "finished_at_utc": finished_at_utc,
                 "duration_sec": duration_sec,
                 "error": str(exc),
-                "manifest_path": str((run_dir / "manifest.json").as_posix()),
+                "manifest_path": str(manifest_path.as_posix()),
                 "progress_path": str(progress_path.as_posix()),
             },
         )
@@ -9986,14 +9544,13 @@ def run_scheduled_trader_rl_training_job(
                 "error": str(exc),
             }
         )
-        return {
-            "success": False,
-            "error": str(exc),
-            "run_id": run_id,
-            "trader_type": tt,
-            "manifest_path": str((run_dir / "manifest.json").as_posix()),
-            "history_path": str(history_path.as_posix()),
-        }
+        return _build_failed_training_result_payload(
+            error=str(exc),
+            run_id=run_id,
+            trader_type=tt,
+            manifest_path=manifest_path,
+            history_path=history_path,
+        )
     finally:
         seen_env_ids: set[int] = set()
         for env_obj in (env1, env2):

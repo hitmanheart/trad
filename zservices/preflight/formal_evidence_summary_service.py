@@ -25,6 +25,11 @@ DEFAULT_INPUT_ROOT = Path("runtime_data")
 SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY = "selector_repair_pair_materiality_v1"
 SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD = 0.002
 SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD = 0.001
+FORMAL_SELECTOR_PRODUCTION_CANDIDATE_LABEL_DOMAIN_EXPERIMENTS: frozenset[str] = frozenset(
+    {
+        "selector_opportunistic_style_horizon_weighting_v1",
+    }
+)
 _RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
     "selection_scores_raw",
     "effective_scores",
@@ -266,6 +271,24 @@ def _build_selector_repair_pair_reviews(
         if not baseline_score:
             review_status = "missing_baseline"
             adoption = "do_not_adopt_until_baseline_pair_exists"
+        elif (
+            top10_materiality == "material_positive"
+            and total_materiality != "material_negative"
+            and str(candidate.get("record_status") or "") == "research_only_tested_pending_review"
+            and not bool(candidate.get("can_support_formal_adopt"))
+        ):
+            candidate_experiment = str(
+                candidate.get("research_only_label_domain_experiment")
+                or candidate.get("label_domain_experiment")
+                or candidate.get("trader_label_domain_experiment")
+                or ""
+            ).strip()
+            if candidate_experiment in FORMAL_SELECTOR_PRODUCTION_CANDIDATE_LABEL_DOMAIN_EXPERIMENTS:
+                review_status = "positive_ready_for_production_candidate"
+                adoption = "manual_adopt_positive_manifest_to_production"
+            else:
+                review_status = "positive_observe_until_formal_preset_exists"
+                adoption = "observe_positive_until_formal_preset_exists"
         elif top10_materiality == "material_negative":
             review_status = "negative"
             adoption = "do_not_adopt"
@@ -300,6 +323,11 @@ def _build_selector_repair_pair_reviews(
                 "baseline_run_id": str(baseline.get("run_id") or "") if isinstance(baseline, dict) else "",
                 "candidate_record_status": str(candidate.get("record_status") or ""),
                 "baseline_record_status": str(baseline.get("record_status") or "") if isinstance(baseline, dict) else "",
+                "candidate_reference_kind": str(candidate.get("reference_kind") or ""),
+                "candidate_can_support_formal_adopt": bool(candidate.get("can_support_formal_adopt")),
+                "candidate_research_only_label_domain_experiment": str(
+                    candidate.get("research_only_label_domain_experiment") or ""
+                ),
                 "candidate_weighted_top10_avg_return": candidate_score.get("weighted_top10_avg_return"),
                 "baseline_weighted_top10_avg_return": baseline_score.get("weighted_top10_avg_return"),
                 "delta_weighted_top10_avg_return": top10_delta,
@@ -317,7 +345,132 @@ def _build_selector_repair_pair_reviews(
     return reviews
 
 
+def _build_selector_repair_production_candidates(
+    *,
+    pair_reviews: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for row in pair_reviews:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("adoption_recommendation") or "") != "manual_adopt_positive_manifest_to_production":
+            continue
+        out.append(
+            {
+                "trader_type": str(row.get("trader_type") or ""),
+                "hypothesis_id": str(
+                    row.get("candidate_research_only_label_domain_experiment")
+                    or row.get("label_domain_experiment")
+                    or row.get("trader_label_domain_experiment")
+                    or ""
+                ),
+                "source_run_id": str(row.get("candidate_run_id") or ""),
+                "paired_control_run_id": str(row.get("paired_control_run_id") or ""),
+                "candidate_record_status": str(row.get("candidate_record_status") or ""),
+                "candidate_reference_kind": str(row.get("candidate_reference_kind") or ""),
+                "candidate_can_support_formal_adopt": bool(row.get("candidate_can_support_formal_adopt")),
+                "delta_weighted_top10_avg_return": row.get("delta_weighted_top10_avg_return"),
+                "delta_weighted_total_score": row.get("delta_weighted_total_score"),
+                "top10_delta_materiality": str(row.get("top10_delta_materiality") or ""),
+                "total_score_delta_materiality": str(row.get("total_score_delta_materiality") or ""),
+                "next_required_action": "manual_adopt_positive_manifest_to_production",
+                "production_candidate_reason": "research_only paired control 已材料性正向，且正式 preset 已补齐；允许进入人工显式 adopt",
+                "adopt_blockers": [
+                    "manual_adopt_not_executed_yet",
+                    "rollback_manifest_must_remain_available",
+                ],
+            }
+        )
+    return out
+
+
 _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
+    "stable": {
+        "hypothesis_id": "selector_stable_compounding_consistency_v1",
+        "target_failure": "stable_top10_turns_material_negative_after_delete_crash_tail_ratio_20d_only",
+        "intended_behavior": (
+            "prefer_compounding_candidates_with_consistent_20d_60d_positive_returns_and_shallower_drawdown; "
+            "avoid_names_with_terminal_loss_or_spiky_path_that_breaks_stable_compounding_profile"
+        ),
+        "proposed_change_kind": "candidate_hypothesis_not_implemented",
+        "business_reason": (
+            "stable 应更像复利腿：追求中长周期持续赚钱、少吃大亏、回撤更稳；"
+            "简单删除单个 crash tail 因子已经被证明会把真钱前排带坏。"
+        ),
+        "proposed_label_contract": {
+            "contract_status": "draft_not_implemented",
+            "required_dataset_change": "may_require_multi_horizon_compounding_label_columns",
+            "return_horizon_weights": {"5d": 0.10, "10d": 0.20, "20d": 0.35, "60d": 0.35},
+            "drawdown_penalty_weights": {"20d": 0.45, "60d": 0.55},
+            "terminal_loss_penalty_weights": {"20d": 0.35, "60d": 0.65},
+            "path_consistency_guards": [
+                "20d_60d_positive_return_consistency_should_rank_above_single_spike_names",
+                "candidate_new_top10_should_not_raise_20d_60d_drawdown_materially",
+                "terminal_loss_names_must_not_be_rescued_by_short_horizon_spikes",
+            ],
+        },
+        "implementation_prerequisites": [
+            "define_formal_label_contract_for_stable_compounding",
+            "implement_multi_horizon_compounding_label_builder",
+            "add_unit_tests_for_compounding_consistency_label",
+            "wire_formal_preset_after_contract_review",
+        ],
+        "research_only_precheck": {
+            "status": "design_first_not_ready",
+            "required_allow_flag": "",
+            "default_block_error": "stable_compounding_label_hypothesis_not_implemented_yet",
+            "reason": "当前只允许把它作为下一条正式设计假设，不允许误判成现成训练入口。",
+        },
+        "formal_preset_precheck": {
+            "status": "contract_and_preset_missing",
+            "evidence_strength": "hypothesis_only",
+            "headline": "当前只有方向性设计结论：旧删因子方案已证伪，下一步应先补 stable 复利型标签契约，再谈 paired control。",
+            "dataset_precheck": {
+                "status": "blocked_until_contract_added",
+                "required_allow_flag": "",
+                "default_block_error": "stable_compounding_label_contract_missing",
+                "dataset_semantics": "需要先明确 20d/60d 持续收益、回撤、终点亏损与路径平滑度如何写成可训练标签。",
+            },
+            "training_precheck": {
+                "status": "blocked_until_preset_added",
+                "required_allow_flag": "",
+                "default_block_error": "stable_compounding_formal_preset_missing",
+                "training_semantics": "未补 formal preset 前，不允许把该假设包装成 ready_to_run 或正式训练默认口径。",
+            },
+            "formal_apply_blockers": [
+                "formal_preset_not_implemented",
+                "paired_control_not_run",
+                "manual_adopt_not_applicable_yet",
+            ],
+            "next_required_evidence": [
+                "stable_label_contract_reviewed",
+                "paired_control_shows_top10_not_materially_worse",
+                "20d_60d_drawdown_constraints_hold",
+            ],
+        },
+        "acceptance_checks": [
+            "paired_control_required_after_formal_preset_exists",
+            "stable_weighted_top10_avg_return_delta_positive_or_materially_less_negative",
+            "stable_weighted_total_score_not_materially_worse",
+            "20d_60d_return_stability_improves",
+            "20d_60d_drawdown_not_worse",
+            "non_target_traders_unchanged_or_explicitly_reviewed",
+        ],
+        "stop_conditions": [
+            "weighted_top10_avg_return_material_negative",
+            "weighted_total_score_material_negative",
+            "20d_or_60d_drawdown_materially_worse",
+            "candidate_pool_overrotates_into_low_beta_without_compounding_edge",
+        ],
+        "forbidden_repeats": [
+            "fscope_s",
+            "stable_minus_crash_tail_v2",
+            "delete_crash_tail_ratio_20d_only",
+        ],
+        "implementation_status": "hypothesis_defined_not_implemented",
+        "paired_control_training_allowed": False,
+        "research_execution_entry_ready": False,
+    },
     "explorer": {
         "hypothesis_id": "selector_explorer_repair_confirmation_v1",
         "target_failure": "explorer_top10_20d_60d_negative_after_fscope_and_tail_guard_failed",
@@ -354,14 +507,14 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
             "preserve_opportunistic_5d_10d_upside_using_trader_style_weighted_5d_10d_20d_60d_returns; "
             "avoid_smallcap_rotation_names_with_deep_20d_60d_drawdown_or_terminal_loss"
         ),
-        "proposed_change_kind": "candidate_hypothesis_not_implemented",
+        "proposed_change_kind": "implemented_preset_label_domain_only",
         "business_reason": (
             "opportunistic 可以要短中期弹性，但前排应更贴近 trader 风格的 5d/10d/20d/60d 权重收益，"
             "不能继续把北交所/小票高波动深回撤轮动股交给 RL。"
         ),
         "proposed_label_contract": {
-            "contract_status": "design_only_not_trainable",
-            "required_dataset_change": "multi_horizon_label_inputs_required",
+            "contract_status": "formal_preset_trainable",
+            "required_dataset_change": "",
             "return_horizon_weights": {"5d": 0.30, "10d": 0.35, "20d": 0.25, "60d": 0.10},
             "drawdown_penalty_weights": {"20d": 0.45, "60d": 0.55},
             "terminal_loss_penalty_weights": {"20d": 0.40, "60d": 0.60},
@@ -378,57 +531,50 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
             ],
         },
         "implementation_prerequisites": [
-            "update_project_contract_before_preset",
-            "extend_label_builder_to_support_multi_horizon_outcomes_or_stop",
-            "add_unit_tests_for_weighted_multi_horizon_label",
-            "run_paired_control_baseline_then_candidate_serially_in_scheduler_iofast",
+            "formal_preset_exists",
+            "multi_horizon_label_builder_exists",
+            "unit_tests_for_weighted_multi_horizon_label_exist",
+            "run_paired_control_if_existing_positive_research_pair_is_not_reused",
         ],
-        "research_only_precheck": {
-            "status": "research_only_blocked_by_default_until_explicit_allow",
-            "evidence_strength": "research_only",
+        "formal_preset_precheck": {
+            "status": "formal_preset_trainable_by_default",
+            "evidence_strength": "formal_preset",
             "headline": (
-                "当前只允许研究态预检：dataset 与 training 默认阻断，"
-                "必须显式打开 allow 开关后，才允许继续做 paired control 训练准备。"
+                "当前已允许正式训练入口识别 opportunistic 多周期标签；"
+                "已有正向 paired control 可直接推进生产候选，未复用旧证据时才补跑 paired control。"
             ),
             "dataset_precheck": {
-                "status": "blocked_by_default",
-                "required_allow_flag": "allow_experimental_multi_horizon_label",
-                "default_block_error": (
-                    "multi_horizon_label_family_requires_research_only_gate:"
-                    "opportunistic_style_horizon_weighting_v1"
-                ),
+                "status": "allowed_by_default",
+                "required_allow_flag": "",
+                "default_block_error": "",
                 "dataset_semantics": (
-                    "shared_scan 与 iter_groups 两条入口默认不产样本；"
-                    "只有研究显式开关后，才允许构建多周期 label。"
+                    "shared_scan 与 iter_groups 两条入口可构建该正式多周期 label；"
+                    "未列入 formal family 的其他多周期标签仍需研究开关。"
                 ),
             },
             "training_precheck": {
-                "status": "blocked_by_default",
-                "required_allow_flag": "allow_experimental_research_label_families",
-                "default_block_error": (
-                    "research_only_multi_horizon_label_family_blocked:"
-                    "opportunistic:opportunistic_style_horizon_weighting_v1"
-                ),
+                "status": "allowed_by_default",
+                "required_allow_flag": "",
+                "default_block_error": "",
                 "training_semantics": (
-                    "正式训练入口默认直接返回失败并留痕 blocked_trader_type / blocked_label_family；"
-                    "显式 allow 前不得发起 paired control。"
+                    "正式训练入口不再因该 label family 返回 research_only 阻断；"
+                    "仍会在 manifest / factor matrix 中留痕 label family 与 paired control 来源。"
                 ),
             },
             "formal_apply_blockers": [
-                "formal_selector_registry_change_allowed=false",
-                "paired_control_training_allowed=false",
-                "money_evidence_missing_for_new_label_family",
+                "manual_adopt_not_executed_yet",
+                "rollback_manifest_must_remain_available",
             ],
             "next_required_evidence": [
-                "explicit_research_allow_flag_used_in_runtime",
-                "paired_control_baseline_then_candidate_evidence",
+                "positive_paired_control_evidence_or_new_formal_pair",
                 "top10_new_names_not_worse_than_displaced_names_on_20d_60d",
                 "opportunistic_5d_10d_upside_still_matches_style_weights",
             ],
         },
+        "research_only_precheck": {"status": "retired_after_formal_preset"},
         "acceptance_checks": [
-            "contract_update_and_preset_required_before_training",
-            "paired_control_required_after_implementation",
+            "formal_preset_exists_before_training",
+            "paired_control_required_unless_existing_positive_research_pair_is_reused_as_production_candidate",
             "opportunistic_weighted_top10_avg_return_not_materially_worse",
             "opportunistic_weighted_total_score_not_materially_worse",
             "candidate_new_top10_20d_60d_drawdown_not_worse_than_displaced_names",
@@ -449,8 +595,8 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
             "selector_opportunistic_front_row_drawdown_guard_v1",
             "delete_amplitude_mean_20d_only",
         ],
-        "implementation_status": "research_entry_ready_formal_preset_blocked",
-        "paired_control_training_allowed": False,
+        "implementation_status": "formal_preset_ready",
+        "paired_control_training_allowed": True,
         "research_execution_entry_ready": True,
     },
 }
@@ -495,6 +641,11 @@ def _build_selector_repair_next_hypotheses(
                 "research_only_precheck": (
                     dict(template.get("research_only_precheck") or {})
                     if isinstance(template.get("research_only_precheck"), dict)
+                    else {}
+                ),
+                "formal_preset_precheck": (
+                    dict(template.get("formal_preset_precheck") or {})
+                    if isinstance(template.get("formal_preset_precheck"), dict)
                     else {}
                 ),
                 "acceptance_checks": [
@@ -1721,6 +1872,7 @@ def build_responsibility_layer_1_capability_handoff_summary(
         stock_selector_factor_matrix=stock_selector_factor_matrix,
         selected_repair_traders=selected_repair_traders,
     )
+    production_candidates = _build_selector_repair_production_candidates(pair_reviews=pair_reviews)
     negative_pair_reviews = [
         row for row in pair_reviews if isinstance(row, dict) and row.get("adoption_recommendation") == "do_not_adopt"
     ]
@@ -1729,7 +1881,13 @@ def build_responsibility_layer_1_capability_handoff_summary(
         rejected_pair_reviews=negative_pair_reviews,
     )
     has_pair_review = bool(pair_reviews)
-    if negative_pair_reviews and len(negative_pair_reviews) >= len(selected_repair_traders):
+    if production_candidates and negative_pair_reviews:
+        recommended_next_action = "manual_adopt_positive_candidates_and_record_negative_pairs"
+        pair_review_status = "mixed_positive_candidate_and_negative"
+    elif production_candidates:
+        recommended_next_action = "manual_adopt_positive_manifest_to_production"
+        pair_review_status = "positive_ready_for_production_candidate"
+    elif negative_pair_reviews and len(negative_pair_reviews) >= len(selected_repair_traders):
         recommended_next_action = "design_next_selector_repair_hypothesis_for_negative_pairs"
         pair_review_status = "latest_selected_pairs_negative"
     elif negative_pair_reviews:
@@ -1769,6 +1927,7 @@ def build_responsibility_layer_1_capability_handoff_summary(
         "tested_selector_repair_pair_reviews": pair_reviews,
         "rejected_selector_repair_hypotheses": negative_pair_reviews,
         "selector_repair_next_hypotheses": next_hypotheses,
+        "selector_repair_production_candidates": production_candidates,
         "style_fit_mismatch_traders": mismatch_traders,
         "quality_run_id": str(quality.get("quality_run_id") or ""),
         "feature_set_version": str(quality.get("feature_set_version") or ""),

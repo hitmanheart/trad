@@ -124,6 +124,65 @@ def test_validate_shared_dataset_stats_integrity_flags_partial_processed_days() 
     assert "processed_snapshot_days_below_feature_warmup" in row["reasons"]
 
 
+def test_validate_shared_dataset_stats_integrity_surfaces_snapshot_read_failures() -> None:
+    from zservices.training.lgbm_training_runtime import _validate_shared_dataset_stats_integrity
+
+    out = _validate_shared_dataset_stats_integrity(
+        stats_by_trader={
+            "stable": {
+                "snapshot_days": 10,
+                "snapshot_read_success_days": 9,
+                "snapshot_read_failed_days": 1,
+                "snapshot_read_failure_samples": [
+                    {
+                        "snapshot_date": "20260401",
+                        "snapshot_file": "/tmp/20260401_stock_daily.csv",
+                        "error_type": "ParserError",
+                        "error_message": "bad csv",
+                        "attempts": 3,
+                    }
+                ],
+                "lookahead_trading_days": 5,
+            }
+        },
+        trader_types=["stable"],
+    )
+
+    assert isinstance(out, dict)
+    assert "日快照读取失败" in str(out["summary_line"])
+    row = out["by_trader"][0]
+    assert row["snapshot_read_failed_days"] == 1
+    assert "snapshot_read_failures_present" in row["reasons"]
+    assert row["snapshot_read_failure_samples"][0]["snapshot_date"] == "20260401"
+
+
+def test_train_lgbm_runtime_prefers_explicit_max_date_override(monkeypatch, tmp_path: Path) -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+
+    captured: dict[str, object] = {}
+
+    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260423")
+
+    def _fake_resolve_lgbm_train_window(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        raise RuntimeError("stop_after_window_capture")
+
+    monkeypatch.setattr(runtime_mod, "_resolve_lgbm_train_window", _fake_resolve_lgbm_train_window)
+
+    out = runtime_mod._train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        as_of_date="2026-04-23",
+        job_id="demo_job",
+        trader_types=["stable"],
+        max_date_yyyymmdd_override="20260422",
+    )
+
+    assert out["success"] is False
+    assert "stop_after_window_capture" in str(out["error"])
+    assert captured["max_date_yyyymmdd"] == "20260422"
+
+
 def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path, monkeypatch) -> None:
     import share.contracts.stock_selection_feature_supply_registry as feature_reg
     import zservices.data.stock_behavior_runtime as stock_behavior_runtime
@@ -449,7 +508,7 @@ def test_train_lgbm_runtime_blocks_research_only_multi_horizon_label_by_default(
         trader_types=["opportunistic"],
         label_spec_overrides_by_trader={
             "opportunistic": {
-                "label_family": "opportunistic_style_horizon_weighting_v1",
+                "label_family": "style_horizon_weighting_v1",
             }
         },
     )
@@ -457,14 +516,14 @@ def test_train_lgbm_runtime_blocks_research_only_multi_horizon_label_by_default(
     assert res["success"] is False
     assert res["error"] == (
         "research_only_multi_horizon_label_family_blocked:"
-        "opportunistic:opportunistic_style_horizon_weighting_v1"
+        "opportunistic:style_horizon_weighting_v1"
     )
     assert res["blocked_trader_type"] == "opportunistic"
-    assert res["blocked_label_family"] == "opportunistic_style_horizon_weighting_v1"
+    assert res["blocked_label_family"] == "style_horizon_weighting_v1"
     assert res["allow_experimental_research_label_families"] is False
 
 
-def test_train_lgbm_runtime_allows_research_only_multi_horizon_label_when_explicitly_enabled(
+def test_train_lgbm_runtime_allows_formal_multi_horizon_label_by_default(
     tmp_path,
     monkeypatch,
 ) -> None:
@@ -576,7 +635,7 @@ def test_train_lgbm_runtime_allows_research_only_multi_horizon_label_when_explic
             "opportunistic": {
                 "success": True,
                 "industry_code_map": {},
-                "config": {"allow_experimental_multi_horizon_label": True},
+                "config": {"allow_experimental_multi_horizon_label": False},
                 "future_return_diagnostics": {
                     "train": {"5d": {"future_return_mean": 0.045, "future_return_count": 2}},
                     "val": {"5d": {"future_return_mean": 0.055, "future_return_count": 2}},
@@ -599,13 +658,12 @@ def test_train_lgbm_runtime_allows_research_only_multi_horizon_label_when_explic
                 "label_family": "opportunistic_style_horizon_weighting_v1",
             }
         },
-        allow_experimental_research_label_families=True,
     )
 
     assert res["success"] is True
-    assert captured_cfg["allow_experimental_multi_horizon_label"] is True
+    assert captured_cfg["allow_experimental_multi_horizon_label"] is False
     assert captured_cfg["label_family"] == "opportunistic_style_horizon_weighting_v1"
-    assert res["training_parameter_snapshot"]["allow_experimental_research_label_families"] is True
+    assert res["training_parameter_snapshot"]["allow_experimental_research_label_families"] is False
 
 
 def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tmp_path, monkeypatch) -> None:

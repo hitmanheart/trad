@@ -1,0 +1,2385 @@
+"""
+Path: tests/zservices/training/test_rl_training_runtime_runs.py
+File: test_rl_training_runtime_runs.py
+Role: manifest, history, registry, and scheduled-run coverage for trader RL training runtime
+"""
+
+from __future__ import annotations
+
+# ruff: noqa: F403,F405
+from tests.zservices.rl_training_runtime_test_support import *
+
+
+@pytest.fixture(autouse=True)
+def _fast_training_runtime(monkeypatch) -> None:
+    _install_fast_training_stub(monkeypatch)
+
+
+def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None:
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        candidate_symbols_by_trader={"opportunistic": ["000001.SZ", "000002.SZ"]},
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 64,
+            "stage2_timesteps": 32,
+            "eval_episodes": 2,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest_path = Path(str(res.get("manifest_path")))
+    assert manifest_path.exists()
+    history_path = Path(str(res.get("history_path")))
+    assert history_path.exists()
+    assert res.get("artifact_id")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    metrics = manifest.get("metrics") if isinstance(manifest, dict) else {}
+    quality_gate = metrics.get("quality_gate") if isinstance(metrics, dict) else {}
+    eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
+    observation_contract = (meta or {}).get("observation_contract") if isinstance(meta, dict) else {}
+    observation_runtime_consistency = (
+        (meta or {}).get("observation_runtime_consistency") if isinstance(meta, dict) else {}
+    )
+    shadow_path = Path(str((meta or {}).get("learned_fields_artifact_path") or ""))
+    assert shadow_path.exists()
+    assert isinstance(quality_gate, dict)
+    assert "passed" in quality_gate
+    assert "reasons" in quality_gate
+    assert str(quality_gate.get("win_rate_metric_name") or "") == "positive_day_rate"
+    assert "positive_day_rate_mean" in quality_gate
+    assert "trade_win_rate_mean" in quality_gate
+    assert isinstance(eval_metrics, dict)
+    assert "positive_day_rate_mean" in eval_metrics
+    assert "trade_win_rate_mean" in eval_metrics
+    sell_diag = eval_metrics.get("sell_execution_diagnostics") if isinstance(eval_metrics, dict) else {}
+    assert isinstance(sell_diag, dict)
+    assert "trade_win_rate_mean" in sell_diag
+    assert "sell_profit_trade_count_mean" in sell_diag
+    assert "sell_loss_trade_count_mean" in sell_diag
+    assert str((meta or {}).get("optimization_lane") or "") == "baseline"
+    assert str((meta or {}).get("optimization_pack_id") or "").startswith("baseline__stable__")
+    assert str((meta or {}).get("compare_baseline_source") or "") != ""
+    assert str((meta or {}).get("optimization_summary_line") or "").startswith("优化类型=基线续训｜")
+    assert str((meta or {}).get("observation_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert str((meta or {}).get("observation_profile_effective") or "") == f"custom_from_{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"
+    assert str((meta or {}).get("observation_profile_status") or "") == "explicit_flag_override"
+    assert str((meta or {}).get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert str((meta or {}).get("observation_schema_lifecycle") or "") == "formal"
+    assert bool((meta or {}).get("observation_schema_history_only")) is False
+    assert str((meta or {}).get("feature_set_id") or "") == (
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__behavior5__portfolio5"
+    )
+    assert str((meta or {}).get("observation_builder_id") or "") == "stable_trading_env_v6"
+    assert isinstance(observation_contract, dict)
+    assert int(observation_contract.get("feature_count") or 0) == 37
+    assert int(((observation_contract.get("feature_group_counts") or {}).get("technical") or 0)) == 21
+    assert int(((observation_contract.get("feature_group_counts") or {}).get("market_env") or 0)) == 6
+    assert int(((observation_contract.get("feature_group_counts") or {}).get("market_env_probe") or 0)) == 0
+    assert int(((observation_contract.get("feature_group_counts") or {}).get("stock_behavior") or 0)) == 5
+    assert int(((observation_contract.get("feature_group_counts") or {}).get("portfolio") or 0)) == 5
+    assert isinstance(observation_runtime_consistency, dict)
+    assert observation_runtime_consistency.get("status") == "ok"
+    entries = observation_runtime_consistency.get("entries")
+    assert isinstance(entries, list)
+    assert len(entries) >= 3
+    assert {str(item.get("stage") or "") for item in entries} >= {"stage1_train_env", "stage2_train_env", "eval_env"}
+    runtime_timing = (meta or {}).get("runtime_timing") if isinstance(meta, dict) else {}
+    segments = (runtime_timing or {}).get("segments") if isinstance(runtime_timing, dict) else {}
+    assert isinstance(runtime_timing, dict)
+    assert str(runtime_timing.get("started_at_utc") or "").endswith("Z")
+    assert isinstance(segments, dict)
+    for key in (
+        "selection_broad_load",
+        "selection_and_data_prep_total",
+        "warm_start_total",
+        "stage1_learn",
+        "stage1_progress_write",
+        "stage2_env_build",
+        "stage2_contract_checks",
+        "stage2_set_env",
+        "stage2_learn",
+        "stage2_progress_write",
+        "eval_total",
+        "artifact_save",
+        "learning_fields_shadow",
+        "total_runtime",
+    ):
+        seg = segments.get(key)
+        assert isinstance(seg, dict)
+        assert float(seg.get("seconds") or 0.0) >= 0.0
+    shadow = json.loads(shadow_path.read_text(encoding="utf-8"))
+    assert shadow.get("mode") == "shadow"
+    assert shadow.get("trader_type") == "stable"
+    assert shadow.get("run_id") == manifest.get("run_id")
+    symbols_payload = shadow.get("symbols") if isinstance(shadow.get("symbols"), dict) else {}
+    assert isinstance(symbols_payload, dict)
+    assert symbols_payload
+    first = symbols_payload.get("000001.SZ") or next(iter(symbols_payload.values()))
+    assert isinstance(first, dict)
+    assert "trader_intended_target_position" in first
+    assert "urgency" in first
+    assert str(first.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert str(first.get("feature_set_id") or "") == (
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__behavior5__portfolio5"
+    )
+
+
+def test_rl_training_runtime_records_dummy_vector_env_manifest(tmp_path: Path, monkeypatch) -> None:
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 64,
+            "stage2_timesteps": 32,
+            "eval_episodes": 2,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+            "env_family": "seat_portfolio_v1",
+            "action_space_family": "continuous_target_position",
+            "seat_symbol_count": 2,
+            "vector_env_enabled": True,
+            "vector_env_backend": "dummy",
+            "vector_env_num_envs": 2,
+            "vector_env_mode": "diagnostic_only",
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    assert isinstance(meta, dict)
+
+    vector_env = meta.get("vector_env")
+    assert isinstance(vector_env, dict)
+    assert vector_env.get("enabled_requested") is True
+    assert vector_env.get("enabled_effective") is True
+    assert str(vector_env.get("backend_effective") or "") == "dummy"
+    assert int(vector_env.get("num_envs_effective") or 0) == 2
+    assert str(vector_env.get("mode") or "") == "diagnostic_only"
+
+    vector_consistency = meta.get("vector_env_consistency")
+    assert isinstance(vector_consistency, dict)
+    assert vector_consistency.get("observation_contract_check_passed") is True
+    assert vector_consistency.get("action_space_contract_check_passed") is True
+
+    runtime_timing = meta.get("runtime_timing")
+    assert isinstance(runtime_timing, dict)
+    vector_timing = runtime_timing.get("vector_env")
+    assert isinstance(vector_timing, dict)
+    assert float(vector_timing.get("env_build_sec") or 0.0) >= 0.0
+    assert float(vector_timing.get("learn_wall_time_sec") or 0.0) > 0.0
+    assert float(vector_timing.get("eval_wall_time_sec") or 0.0) >= 0.0
+    assert float(vector_timing.get("steps_per_sec") or 0.0) > 0.0
+
+    stage_breakdown = vector_timing.get("stage_breakdown")
+    assert isinstance(stage_breakdown, dict)
+    assert str(((stage_breakdown.get("stage1") or {}).get("env_class")) or "") == "DummyVecEnv"
+    assert int(((stage_breakdown.get("stage1") or {}).get("num_envs")) or 0) == 2
+    assert str(((stage_breakdown.get("stage2") or {}).get("env_class")) or "") == "DummyVecEnv"
+    assert int(((stage_breakdown.get("stage2") or {}).get("num_envs")) or 0) == 2
+
+
+def test_rl_training_runtime_manifest_records_sector_env_calibration_snapshot(tmp_path: Path, monkeypatch) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    class _FakeSectorProvider:
+        def __init__(self, udm) -> None:  # noqa: ANN001
+            self._udm = udm
+
+        def prepare_range(self, *, start_date, end_date, member_date=None) -> None:  # noqa: ANN001
+            _ = start_date, end_date, member_date
+
+        def diagnostics(self) -> dict[str, object]:
+            return {
+                "member_snapshot_fallback_used": False,
+                "member_snapshot_earliest_anchor_used": False,
+                "member_snapshot_requested_date": "20260101",
+                "member_snapshot_effective_date": "20260101",
+            }
+
+        def attach_sector_features_to_stock_df(self, *, stock_df, con_code, member_date=None):  # noqa: ANN001
+            out = stock_df.copy()
+            out["sector_pct_change"] = 0.1
+            out["sector_turnover_rate"] = 0.2
+            out["sector_count"] = 1.0
+            out["industry_net_amount"] = 1.0
+            out["industry_net_amount_rate"] = 0.1
+            out["concept_net_amount"] = 0.5
+            out["concept_net_amount_rate"] = 0.05
+            out["sector_heat_level_code"] = 0.0
+            out["sector_heat_strength"] = 0.2
+            out["sector_heat_persistence"] = 0.2
+            out["sector_breadth_ratio"] = 0.6
+            out["sector_concentration_hhi"] = 0.2
+            out["industry_moneyflow_strength"] = 0.1
+            out["concept_moneyflow_strength"] = 0.05
+            return out
+
+    monkeypatch.setattr(
+        "zinfra.persistence.unified_data_manager.get_local_unified_data_manager",
+        lambda: object(),
+    )
+    monkeypatch.setattr(
+        "zservices.sector.sector_feature_provider.SectorFeatureProvider",
+        _FakeSectorProvider,
+    )
+    monkeypatch.setattr(
+        "zservices.sector.sector_feature_provider.load_sector_env_calibration_snapshot",
+        lambda **kwargs: {
+            "ready": True,
+            "status": "ready",
+            "reason": "",
+            "model_version_id": "sector_env_v_test",
+            "artifact_path": "runtime_data/sector_env_training_runs/sector_env_v_test/manifest.json",
+            "calibration": {"heat_strength_high": 0.3},
+            "source": "runtime_data/sector_env_model_last.json",
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.d1_observation_preflight_service.run_d1_observation_preflight",
+        lambda **kwargs: {
+            "status": "success",
+            "reason": "",
+            "latest_complete_trade_date": "2025-12-31",
+        },
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": True,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 64,
+            "stage2_timesteps": 32,
+            "eval_episodes": 2,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    assert bool((meta or {}).get("sector_env_calibration_ready")) is True
+    assert str((meta or {}).get("sector_env_calibration_status") or "") == "ready"
+    assert str((meta or {}).get("sector_env_model_version_id") or "") == "sector_env_v_test"
+    assert str((meta or {}).get("sector_env_calibration_source") or "") == "runtime_data/sector_env_model_last.json"
+
+
+def test_rl_training_runtime_clamps_risk_pressure_reward_scale_in_formal_mode(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+            "schedule_mode": "formal",
+            "risk_pressure_reward_scale": 1.0,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    reward_params = (meta or {}).get("reward_params_effective") if isinstance(meta, dict) else {}
+    assert float((meta or {}).get("risk_pressure_reward_scale_requested") or 0.0) == 1.0
+    assert float((meta or {}).get("formal_risk_pressure_reward_scale_cap") or 0.0) == 0.25
+    assert float((meta or {}).get("risk_pressure_reward_scale_effective") or 0.0) == 0.25
+    assert float((meta or {}).get("risk_pressure_reward_scale") or 0.0) == 0.25
+    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 0.25
+    assert str((meta or {}).get("reward_shaping_guardrail_status") or "") == "clamped_to_formal_cap"
+    assert str((meta or {}).get("reward_shaping_guardrail_reason") or "") == "formal_training_caps_runtime_reward_shaping"
+    assert str((meta or {}).get("reward_shaping_guardrail_mode_source") or "") == "schedule_mode"
+    assert str((meta or {}).get("reward_shaping_guardrail_mode_value") or "") == "formal"
+
+
+def test_rl_training_runtime_keeps_small_risk_pressure_reward_scale_in_formal_mode(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+            "schedule_mode": "formal",
+            "risk_pressure_reward_scale": 0.25,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    reward_params = (meta or {}).get("reward_params_effective") if isinstance(meta, dict) else {}
+    assert float((meta or {}).get("risk_pressure_reward_scale_effective") or 0.0) == 0.25
+    assert float((meta or {}).get("risk_pressure_reward_scale") or 0.0) == 0.25
+    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 0.25
+
+
+def test_rl_training_runtime_persists_holding_style_reward_params(tmp_path: Path, monkeypatch) -> None:
+    _install_fast_training_stub(monkeypatch)
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+    symbols = [f"{i:06d}.SZ" for i in range(1, 4)]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        json.dumps({"candidate_symbols_by_trader": {"stable": symbols}}) + "\n",
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "as_of_date": "2025-08-01",
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "enable_market_env_features": False,
+            "enable_stock_behavior_features": False,
+            "max_broad_symbols": 3,
+            "max_fine_symbols": 3,
+            "stage1_timesteps": 64,
+            "stage2_timesteps": 32,
+            "eval_episodes": 2,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 42,
+            "preferred_holding_count_min": 1,
+            "preferred_holding_count_max": 2,
+            "holding_count_penalty_coef": 0.02,
+            "disable_incumbent_resolution": True,
+            "registry_write_enabled": False,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = dict(manifest.get("metadata") or {})
+    reward_params = dict(meta.get("reward_params_effective") or {})
+    selection = dict(manifest.get("selection") or {})
+    assert int(meta.get("preferred_holding_count_min") or 0) == 1
+    assert int(meta.get("preferred_holding_count_max") or 0) == 2
+    assert float(meta.get("holding_count_penalty_coef_requested") or 0.0) == 0.02
+    assert float(meta.get("holding_count_penalty_coef") or 0.0) == 0.01
+    assert float(reward_params.get("holding_count_penalty_coef") or 0.0) == 0.01
+    assert float(selection.get("holdout_ratio") or 0.0) == 0.2
+    assert str(selection.get("holdout_strategy") or "") == "seeded_ratio_split_v1"
+    assert str((meta or {}).get("reward_shaping_guardrail_status") or "") == "formal_within_cap"
+    assert str((meta or {}).get("reward_shaping_guardrail_reason") or "") == "formal_training_allows_weak_runtime_reward_shaping_with_cap"
+
+
+def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_path: Path, monkeypatch) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._evaluate_promotion_decision",
+        lambda **_kwargs: {
+            "decision": "promote_initial_incumbent",
+            "promoted": True,
+            "reason": "forced_promote_for_registry_write_test",
+            "decision_reasons": ["forced_promote_for_registry_write_test"],
+            "challenger_artifact_id": "forced",
+            "challenger_compare_summary": {},
+            "challenger_compare_score": 0.0,
+            "compare_score_formula": {},
+            "rollback_ready": True,
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._evaluate_registry_write_gate",
+        lambda **_kwargs: {
+            "allowed": True,
+            "status": "allowed",
+            "reason": "forced_allowed_for_registry_write_test",
+            "compare_summary_status": "ready",
+        },
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 32,
+            "stage2_timesteps": 16,
+            "cold_start_stage1_timesteps": 48,
+            "cold_start_stage2_timesteps": 24,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 7,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    compare = (manifest.get("metrics") or {}).get("compare") if isinstance(manifest, dict) else {}
+    registry_path = Path(str((meta or {}).get("incumbent_registry_path") or ""))
+    assert str((meta or {}).get("training_mode") or "") == "scratch"
+    assert int((meta or {}).get("stage1_timesteps_effective") or 0) == 48
+    assert int((meta or {}).get("stage2_timesteps_effective") or 0) == 24
+    assert str(registry_path).strip()
+    assert registry_path.is_file()
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    incumbents = registry.get("incumbents") if isinstance(registry, dict) else {}
+    stable_row = incumbents.get("stable") if isinstance(incumbents, dict) else {}
+    assert isinstance(stable_row, dict)
+    assert str(stable_row.get("artifact_id") or "") == str(res.get("artifact_id") or "")
+    decision = (compare or {}).get("promotion_decision") if isinstance(compare, dict) else {}
+    assert str((decision or {}).get("decision") or "") == "promote_initial_incumbent"
+    assert bool((decision or {}).get("promoted")) is True
+
+
+def test_runtime_registry_lock_paths_are_stable(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    assert _build_incumbent_registry_lock_path(runtime_dir).as_posix().endswith(
+        "runtime_data/tmp/locks/trader_rl_incumbent_registry.lock"
+    )
+    assert _build_bootstrap_incumbent_registry_lock_path(runtime_dir).as_posix().endswith(
+        "runtime_data/tmp/locks/trader_rl_bootstrap_incumbent_registry.lock"
+    )
+
+
+def test_acquire_runtime_process_lock_with_retry_retries_until_available(monkeypatch, tmp_path: Path) -> None:
+    from zservices.training import rl_training_runtime as mod
+
+    events: list[str] = []
+
+    class _DummyLock:
+        def release(self) -> None:
+            events.append("release")
+
+    calls = {"count": 0}
+
+    def _fake_try_acquire_process_lock(*, path: str):
+        calls["count"] += 1
+        events.append(path)
+        if calls["count"] < 3:
+            return None
+        return _DummyLock()
+
+    monkeypatch.setattr(mod, "try_acquire_process_lock", _fake_try_acquire_process_lock)
+    monkeypatch.setattr(mod.time, "sleep", lambda *_args, **_kwargs: None)
+    lock = _acquire_runtime_process_lock_with_retry(
+        path=tmp_path / "runtime_data" / "tmp" / "locks" / "x.lock",
+        timeout_seconds=0.01,
+        poll_seconds=0.0,
+    )
+
+    assert calls["count"] == 3
+    assert isinstance(lock, _DummyLock)
+
+
+def test_rl_training_runtime_reuses_incumbent_with_continue_settings(tmp_path: Path, monkeypatch) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+
+    first = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 11,
+        },
+    )
+    assert first.get("success") is True
+    first_manifest_path = Path(str(first.get("manifest_path")))
+    first_manifest = json.loads(first_manifest_path.read_text(encoding="utf-8"))
+    first_meta = first_manifest.get("metadata") if isinstance(first_manifest, dict) else {}
+    first_compare = (first_manifest.get("metrics") or {}).get("compare") if isinstance(first_manifest, dict) else {}
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-03-17T00:00:00Z",
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": str(first.get("artifact_id") or ""),
+                        "trader_type": "stable",
+                        "as_of_date": str(first.get("as_of_date") or "2026-03-17"),
+                        "manifest_path": str(first_manifest_path.as_posix()),
+                        "signature": dict((first_meta or {}).get("model_compatibility_signature") or {}),
+                        "summary": dict((first_compare or {}).get("challenger_summary") or {}),
+                        "compare_score": float((first_compare or {}).get("challenger_score") or 0.0),
+                        "promotion_decision": {
+                            "decision": "promote_initial_incumbent",
+                            "promoted": True,
+                            "reason": "test_seed_registry_bootstrap",
+                        },
+                        "updated_at_utc": "2026-03-17T00:00:00Z",
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    second = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "continue_stage1_scale": 0.5,
+            "continue_stage2_scale": 0.5,
+            "continue_lr_scale": 0.25,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 12,
+        },
+    )
+
+    assert second.get("success") is True
+    manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    compare = (manifest.get("metrics") or {}).get("compare") if isinstance(manifest, dict) else {}
+    decision = (compare or {}).get("promotion_decision") if isinstance(compare, dict) else {}
+    assert str((meta or {}).get("training_mode") or "") == "self_bootstrap_continue"
+    assert str((meta or {}).get("parent_artifact_id") or "") == str(first.get("artifact_id") or "")
+    assert str((meta or {}).get("incumbent_artifact_id_before_run") or "") == str(first.get("artifact_id") or "")
+    assert str((meta or {}).get("optimization_lane") or "") == "baseline"
+    assert str((meta or {}).get("compare_baseline_run_id") or "") == str(first_manifest.get("run_id") or "")
+    assert str((meta or {}).get("compare_baseline_source") or "") == "registry"
+    assert str((meta or {}).get("optimization_summary_line") or "").startswith("优化类型=基线续训｜")
+    assert int((meta or {}).get("stage1_timesteps_effective") or 0) == 12
+    assert int((meta or {}).get("stage2_timesteps_effective") or 0) == 6
+    assert float((meta or {}).get("continue_lr_scale") or 0.0) == pytest.approx(0.25)
+    algo_cfg_effective = (meta or {}).get("algo_cfg_effective") if isinstance(meta, dict) else {}
+    assert float((algo_cfg_effective or {}).get("learning_rate") or 0.0) > 0.0
+    assert isinstance(compare, dict)
+    assert isinstance(decision, dict)
+    assert str((meta or {}).get("incumbent_candidate_source") or "") == "registry"
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    stable_row = ((registry.get("incumbents") or {}).get("stable") if isinstance(registry, dict) else None) or {}
+    assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
+
+
+def test_rl_training_runtime_disable_incumbent_resolution_ignores_existing_registry(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"opportunistic":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    first = run_scheduled_trader_rl_training_job(
+        trader_type="opportunistic",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 21,
+        },
+    )
+    assert first.get("success") is True
+    first_manifest = json.loads(Path(str(first.get("manifest_path"))).read_text(encoding="utf-8"))
+    first_meta = first_manifest.get("metadata") if isinstance(first_manifest, dict) else {}
+    first_compare = (first_manifest.get("metrics") or {}).get("compare") if isinstance(first_manifest, dict) else {}
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-03-24T00:00:00Z",
+                "incumbents": {
+                    "opportunistic": {
+                        "artifact_id": str(first.get("artifact_id") or ""),
+                        "trader_type": "opportunistic",
+                        "as_of_date": "2026-03-24",
+                        "manifest_path": str(first.get("manifest_path") or ""),
+                        "signature": dict((first_meta or {}).get("model_compatibility_signature") or {}),
+                        "summary": dict((first_compare or {}).get("challenger_summary") or {}),
+                        "compare_score": float((first_compare or {}).get("challenger_score") or 0.0),
+                        "promotion_decision": {"decision": "promote_initial_incumbent", "promoted": True},
+                        "updated_at_utc": "2026-03-24T00:00:00Z",
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    second = run_scheduled_trader_rl_training_job(
+        trader_type="opportunistic",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 22,
+            "disable_incumbent_resolution": True,
+            "registry_write_enabled": False,
+            "optimization_lane": "algo_tune",
+            "optimization_pack_id": "opportunistic_algo_tune_disable_resolution",
+        },
+    )
+
+    assert second.get("success") is True
+    second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
+    second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
+    assert bool((second_meta or {}).get("disable_incumbent_resolution")) is True
+    assert str((second_meta or {}).get("incumbent_candidate_source") or "") == "disabled_by_metadata"
+    assert str((second_meta or {}).get("incumbent_artifact_id_before_run") or "") == ""
+    assert str((second_meta or {}).get("optimization_lane") or "") == "algo_tune"
+    assert str((second_meta or {}).get("optimization_summary_line") or "").startswith("优化类型=算法调优｜")
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    opp_row = ((registry.get("incumbents") or {}).get("opportunistic") if isinstance(registry, dict) else None) or {}
+    assert str(opp_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
+
+
+def test_rl_training_runtime_records_explicit_optimization_context(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+            "optimization_lane": "algo_tune",
+            "optimization_pack_id": "stable_algo_tune_v1",
+            "compare_baseline_run_id": "rl_stable_baseline_manual",
+            "compare_baseline_artifact_id": "artifact_manual_baseline",
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    compare = (manifest.get("metrics") or {}).get("compare") if isinstance(manifest, dict) else {}
+    optimization_context = (meta or {}).get("optimization_context") if isinstance(meta, dict) else {}
+    assert str((meta or {}).get("optimization_lane") or "") == "algo_tune"
+    assert str((meta or {}).get("optimization_pack_id") or "") == "stable_algo_tune_v1"
+    assert str((meta or {}).get("compare_baseline_run_id") or "") == "rl_stable_baseline_manual"
+    assert str((meta or {}).get("compare_baseline_artifact_id") or "") == "artifact_manual_baseline"
+    assert str((meta or {}).get("compare_baseline_source") or "") == "explicit_metadata"
+    assert "优化类型=算法调优" in str((meta or {}).get("optimization_summary_line") or "")
+    assert isinstance(optimization_context, dict)
+    assert str((optimization_context or {}).get("optimization_pack_id") or "") == "stable_algo_tune_v1"
+    assert str((((compare or {}).get("optimization_context") or {}).get("compare_baseline_run_id") or "")) == "rl_stable_baseline_manual"
+
+
+def test_resolve_shadow_reset_policy_triggers_on_streak_and_drift(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    history_path = runtime_dir / "training_history.json"
+    history_path.write_text(
+        json.dumps(
+            [
+                {
+                    "trader_type": "stable",
+                    "metadata": {
+                        "training_mode": "self_bootstrap_continue",
+                        "compare_summary": {"quality_gate_passed": False},
+                        "promotion_decision": {
+                            "promoted": False,
+                            "reason": "challenger_quality_gate_failed",
+                            "score_improvement": -0.03,
+                        },
+                    },
+                },
+                {
+                    "trader_type": "stable",
+                    "metadata": {
+                        "training_mode": "self_bootstrap_continue",
+                        "compare_summary": {"quality_gate_passed": False},
+                        "promotion_decision": {
+                            "promoted": False,
+                            "reason": "max_drawdown_degraded_too_much",
+                            "score_improvement": -0.01,
+                        },
+                    },
+                },
+            ],
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    selection_path = tmp_path / "selection_symbols.json"
+    selection_path.write_text(
+        json.dumps({"fine_symbols": ["000001.SZ", "000002.SZ", "000003.SZ"]}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "metadata": {
+                    "selection_artifact_path": str(selection_path.as_posix()),
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    policy = _resolve_shadow_reset_policy(
+        history_path=history_path,
+        trader_type="stable",
+        incumbent_candidate={"manifest_path": str(manifest_path.as_posix())},
+        current_fine_symbols=["000888.SZ", "000999.SZ"],
+        meta={
+            "shadow_reset_enabled": True,
+            "shadow_reset_min_spacing_runs": 1,
+            "shadow_reset_trigger_no_promotion_streak": 2,
+            "shadow_reset_trigger_regression_streak": 2,
+            "shadow_reset_trigger_quality_fail_streak": 2,
+            "shadow_reset_trigger_fine_symbol_overlap_min": 0.35,
+        },
+    )
+    assert bool(policy.get("triggered")) is True
+    assert "no_promotion_streak_exceeded" in list(policy.get("reasons") or [])
+    assert "regression_streak_exceeded" in list(policy.get("reasons") or [])
+    assert "quality_fail_streak_exceeded" in list(policy.get("reasons") or [])
+    assert "fine_symbol_pool_overlap_below_min" in list(policy.get("reasons") or [])
+
+
+def test_resolve_shadow_reset_policy_can_be_forced_for_explicit_diagnostic(tmp_path: Path) -> None:
+    incumbent_run_dir = tmp_path / "runtime_data" / "training_runs" / "incumbent_run"
+    incumbent_run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = incumbent_run_dir / "manifest.json"
+    manifest_path.write_text(json.dumps({"metadata": {}}, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    policy = _resolve_shadow_reset_policy(
+        history_path=tmp_path / "runtime_data" / "training_history.json",
+        trader_type="trend",
+        incumbent_candidate={"artifact_id": "artifact_old", "manifest_path": str(manifest_path)},
+        current_fine_symbols=["000001.SZ"],
+        meta={
+            "shadow_reset_enabled": True,
+            "force_shadow_reset_candidate": True,
+        },
+    )
+
+    assert policy["forced"] is True
+    assert policy["triggered"] is True
+    assert "forced_shadow_reset_candidate" in list(policy.get("reasons") or [])
+
+
+def test_rl_training_runtime_uses_shadow_reset_candidate_without_overwriting_registry(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+
+    first = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 21,
+        },
+    )
+    assert first.get("success") is True
+    first_manifest = json.loads(Path(str(first.get("manifest_path"))).read_text(encoding="utf-8"))
+    first_meta = first_manifest.get("metadata") if isinstance(first_manifest, dict) else {}
+    first_compare = (first_manifest.get("metrics") or {}).get("compare") if isinstance(first_manifest, dict) else {}
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-03-17T00:00:00Z",
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": str(first.get("artifact_id") or ""),
+                        "trader_type": "stable",
+                        "as_of_date": "2026-03-17",
+                        "manifest_path": str(first.get("manifest_path") or ""),
+                        "signature": dict((first_meta or {}).get("model_compatibility_signature") or {}),
+                        "summary": dict((first_compare or {}).get("challenger_summary") or {}),
+                        "compare_score": float((first_compare or {}).get("challenger_score") or 0.0),
+                        "promotion_decision": {"decision": "promote_initial_incumbent", "promoted": True},
+                        "updated_at_utc": "2026-03-17T00:00:00Z",
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    second = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "shadow_reset_enabled": True,
+            "shadow_reset_min_spacing_runs": 1,
+            "shadow_reset_trigger_no_promotion_streak": 1,
+            "shadow_reset_trigger_regression_streak": 1,
+            "shadow_reset_trigger_quality_fail_streak": 1,
+            "shadow_reset_stage1_timesteps": 30,
+            "shadow_reset_stage2_timesteps": 14,
+            "shadow_reset_trigger_fine_symbol_overlap_min": 1.0,
+            "allow_stable_shadow_reset": True,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 22,
+        },
+    )
+
+    assert second.get("success") is True
+    second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
+    second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
+    second_decision = (((second_manifest.get("metrics") or {}).get("compare") or {}).get("promotion_decision") or {})
+    assert str((second_meta or {}).get("training_mode") or "") == "shadow_reset_candidate"
+    assert int((second_meta or {}).get("stage1_timesteps_effective") or 0) == 30
+    assert int((second_meta or {}).get("stage2_timesteps_effective") or 0) == 14
+    assert str((second_meta or {}).get("parent_artifact_id") or "") == ""
+    assert str((second_meta or {}).get("incumbent_artifact_id_before_run") or "") == str(first.get("artifact_id") or "")
+    assert bool(((second_meta or {}).get("shadow_reset_policy") or {}).get("triggered")) is True
+    assert bool((((second_meta or {}).get("stable_shadow_reset_guard") or {}).get("explicit_opt_in"))) is True
+    assert str((second_decision or {}).get("reason") or "") == "shadow_reset_candidate_observation_only"
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    stable_row = ((registry.get("incumbents") or {}).get("stable") if isinstance(registry, dict) else None) or {}
+    assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
+
+
+def test_rl_training_runtime_blocks_stable_shadow_reset_without_explicit_opt_in(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+
+    first = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 31,
+        },
+    )
+    assert first.get("success") is True
+    first_manifest = json.loads(Path(str(first.get("manifest_path"))).read_text(encoding="utf-8"))
+    first_meta = first_manifest.get("metadata") if isinstance(first_manifest, dict) else {}
+    first_compare = (first_manifest.get("metrics") or {}).get("compare") if isinstance(first_manifest, dict) else {}
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-03-17T00:00:00Z",
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": str(first.get("artifact_id") or ""),
+                        "trader_type": "stable",
+                        "as_of_date": "2026-03-17",
+                        "manifest_path": str(first.get("manifest_path") or ""),
+                        "signature": dict((first_meta or {}).get("model_compatibility_signature") or {}),
+                        "summary": dict((first_compare or {}).get("challenger_summary") or {}),
+                        "compare_score": float((first_compare or {}).get("challenger_score") or 0.0),
+                        "promotion_decision": {"decision": "promote_initial_incumbent", "promoted": True},
+                        "updated_at_utc": "2026-03-17T00:00:00Z",
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    second = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "shadow_reset_enabled": True,
+            "shadow_reset_min_spacing_runs": 1,
+            "shadow_reset_trigger_no_promotion_streak": 1,
+            "shadow_reset_trigger_regression_streak": 1,
+            "shadow_reset_trigger_quality_fail_streak": 1,
+            "shadow_reset_stage1_timesteps": 30,
+            "shadow_reset_stage2_timesteps": 14,
+            "shadow_reset_trigger_fine_symbol_overlap_min": 1.0,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 32,
+        },
+    )
+
+    assert second.get("success") is False
+    assert "stable_shadow_reset_requires_explicit_opt_in" in str(second.get("error") or "")
+    second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
+    second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
+    assert str(second_manifest.get("status") or "") == "failed"
+    assert bool((((second_meta or {}).get("stable_shadow_reset_guard") or {}).get("blocked"))) is True
+    assert bool((((second_meta or {}).get("stable_shadow_reset_guard") or {}).get("explicit_opt_in"))) is False
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    stable_row = ((registry.get("incumbents") or {}).get("stable") if isinstance(registry, dict) else None) or {}
+    assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
+
+
+def test_rl_training_runtime_keeps_risk_pressure_reward_scale_for_non_formal_mode(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+            "schedule_mode": "smoke",
+            "risk_pressure_reward_scale": 1.0,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    reward_params = (meta or {}).get("reward_params_effective") if isinstance(meta, dict) else {}
+    assert float((meta or {}).get("risk_pressure_reward_scale_requested") or 0.0) == 1.0
+    assert float((meta or {}).get("risk_pressure_reward_scale_effective") or 0.0) == 1.0
+    assert float((meta or {}).get("risk_pressure_reward_scale") or 0.0) == 1.0
+    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 1.0
+    assert str((meta or {}).get("reward_shaping_guardrail_status") or "") == "inactive"
+    assert str((meta or {}).get("reward_shaping_guardrail_reason") or "") == "non_formal_mode"
+    assert str((meta or {}).get("reward_shaping_guardrail_mode_source") or "") == "schedule_mode"
+    assert str((meta or {}).get("reward_shaping_guardrail_mode_value") or "") == "smoke"
+
+
+def test_rl_training_runtime_ignores_bootstrap_registry_when_no_formal_incumbent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+
+    first = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 31,
+        },
+    )
+
+    assert first.get("success") is True
+    first_manifest = json.loads(Path(str(first.get("manifest_path"))).read_text(encoding="utf-8"))
+    first_meta = first_manifest.get("metadata") if isinstance(first_manifest, dict) else {}
+    first_compare = (first_manifest.get("metrics") or {}).get("compare") if isinstance(first_manifest, dict) else {}
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    if registry_path.exists():
+        registry_path.write_text('{"schema_version":1,"updated_at_utc":"2026-03-18T00:00:00Z","incumbents":{}}\n', encoding="utf-8")
+    bootstrap_registry_path = _build_bootstrap_incumbent_registry_path(runtime_dir)
+    bootstrap_registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-03-18T00:00:00Z",
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": str(first.get("artifact_id") or ""),
+                        "trader_type": "stable",
+                        "as_of_date": "2026-03-18",
+                        "manifest_path": str(first.get("manifest_path") or ""),
+                        "signature": dict((first_meta or {}).get("model_compatibility_signature") or {}),
+                        "summary": dict((first_compare or {}).get("challenger_summary") or {}),
+                        "compare_score": float((first_compare or {}).get("challenger_score") or 0.0),
+                        "bootstrap_decision": {
+                            "decision": "skip_bootstrap_incumbent",
+                            "recorded": False,
+                            "reason": "bootstrap_registry_retired_from_mainline",
+                        },
+                        "updated_at_utc": "2026-03-18T00:00:00Z",
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    second = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 32,
+        },
+    )
+
+    assert second.get("success") is True
+    second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
+    second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
+    assert str((second_meta or {}).get("training_mode") or "") == "scratch"
+    assert str((second_meta or {}).get("parent_artifact_id") or "") == ""
+    assert str((second_meta or {}).get("incumbent_candidate_source") or "") == "none"
+
+
+def test_resolve_incumbent_candidate_ignores_bootstrap_and_uses_fallback_best(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    bootstrap_registry_path = _build_bootstrap_incumbent_registry_path(runtime_dir)
+    bootstrap_registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-03-20T00:00:00Z",
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": "bootstrap_artifact",
+                        "trader_type": "stable",
+                        "manifest_path": "/tmp/bootstrap_manifest.json",
+                        "signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+                        "compare_score": 0.12,
+                    }
+                },
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.find_best_incumbent_model",
+        lambda *args, **kwargs: {
+            "artifact_id": "fallback_artifact",
+            "manifest_path": "/tmp/fallback_manifest.json",
+            "signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+            "compare_score": 0.42,
+        },
+    )
+
+    candidate, source = _resolve_incumbent_candidate(
+        store=object(),
+        runtime_dir=runtime_dir,
+        trader_type="stable",
+        required_signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        compare_cfg={},
+    )
+
+    assert str(source) == "fallback_best_eligible"
+    assert str((candidate or {}).get("artifact_id") or "") == "fallback_artifact"
+
+
+def test_resolve_forced_continue_candidate_reads_manifest_signature(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "metadata": {
+                    "model_compatibility_signature": {
+                        "trader_type": "stable",
+                        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                        "feature_set_id": "abc",
+                        "action_space_family": "continuous_target_position",
+                    },
+                    "compare_score": 1.23,
+                },
+                "metrics": {
+                    "compare": {
+                        "challenger_summary": {
+                            "profitability_mean": 0.12,
+                        }
+                    }
+                },
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    candidate, source = _resolve_forced_continue_candidate(
+        meta={
+            "force_continue_artifact_id": "artifact_x",
+            "force_continue_manifest_path": str(manifest_path),
+        },
+        required_signature={
+            "trader_type": "stable",
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "feature_set_id": "abc",
+            "action_space_family": "continuous_target_position",
+        },
+    )
+
+    assert source == "forced_continue_artifact"
+    assert isinstance(candidate, dict)
+    assert str(candidate.get("artifact_id") or "") == "artifact_x"
+    assert float(candidate.get("compare_score") or 0.0) == pytest.approx(1.23)
+
+
+def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        '{"metadata":{"model_compatibility_signature":{"observation_schema_version":"d1_observation_v2"}}}\n',
+        encoding="utf-8",
+    )
+
+    candidate, source = _resolve_forced_continue_candidate(
+        meta={
+            "force_continue_artifact_id": "artifact_y",
+            "force_continue_manifest_path": str(manifest_path),
+        },
+        required_signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+    )
+
+    assert candidate is None
+    assert source == "forced_continue_incompatible"
+
+    meta2 = {
+        'algo_overrides': {
+            'gamma': 0.995,
+            'ent_coef': 0.01,
+            'learning_rate': 0.0002,
+            'gae_lambda': 0.92,
+            'vf_coef': 0.7,
+            'max_grad_norm': 0.8,
+            'clip_range': 0.15,
+            'n_steps': 1024,
+            'batch_size': 128,
+        }
+    }
+    _algo_cls2, algo_cfg2 = _select_algo(
+        'stable',
+        meta=meta2,
+    )
+    assert abs(float(algo_cfg2['gamma']) - 0.995) < 1e-9
+    assert abs(float(algo_cfg2['ent_coef']) - 0.01) < 1e-9
+    assert abs(float(algo_cfg2['learning_rate']) - 0.0002) < 1e-12
+    assert abs(float(algo_cfg2['gae_lambda']) - 0.92) < 1e-9
+    assert abs(float(algo_cfg2['vf_coef']) - 0.7) < 1e-9
+    assert abs(float(algo_cfg2['max_grad_norm']) - 0.8) < 1e-9
+    assert abs(float(algo_cfg2['clip_range']) - 0.15) < 1e-9
+    assert int(algo_cfg2['n_steps']) == 1024
+    assert int(algo_cfg2['batch_size']) == 128
+    contract2 = meta2.get("algo_override_contract") if isinstance(meta2.get("algo_override_contract"), dict) else {}
+    assert str(contract2.get("status") or "") == "all_accepted"
+    assert "clip_range" in list(contract2.get("accepted_keys") or [])
+
+    meta3 = {
+        'algo_overrides': {
+            'gamma': 1.2,
+            'ent_coef': -0.1,
+            'learning_rate': 0.0,
+            'gae_lambda': 1.5,
+            'vf_coef': -1,
+            'max_grad_norm': 0.0,
+            'clip_range': 2.0,
+            'n_steps': 1,
+            'batch_size': 2,
+            'policy_kwargs': {'net_arch': [64, 64]},
+        }
+    }
+    _algo_cls3, algo_cfg3 = _select_algo(
+        'stable',
+        meta=meta3,
+    )
+    assert abs(float(algo_cfg3['gamma']) - 0.99) < 1e-9
+    assert abs(float(algo_cfg3['ent_coef']) - 0.005) < 1e-9
+    assert 'learning_rate' not in algo_cfg3
+    assert 'gae_lambda' not in algo_cfg3
+    assert 'vf_coef' not in algo_cfg3
+    assert 'max_grad_norm' not in algo_cfg3
+    assert 'clip_range' not in algo_cfg3
+    assert 'n_steps' not in algo_cfg3
+    assert 'batch_size' not in algo_cfg3
+    contract3 = meta3.get("algo_override_contract") if isinstance(meta3.get("algo_override_contract"), dict) else {}
+    assert str(contract3.get("status") or "") == "all_rejected"
+    assert "policy_kwargs" in dict(contract3.get("rejected_overrides") or {})
+    assert str(((contract3.get("rejected_overrides") or {}).get("policy_kwargs") or {}).get("reason") or "") == "not_in_formal_allowlist"
+
+    meta4 = {'algo_overrides': {'clip_range': 0.1, 'n_steps': 64, 'learning_rate': 0.0003}}
+    algo_cls4, algo_cfg4 = _select_algo(
+        'opportunistic',
+        meta=meta4,
+    )
+    assert algo_cls4.__name__ == 'PPO'
+    assert abs(float(algo_cfg4['clip_range']) - 0.1) < 1e-9
+    assert int(algo_cfg4['n_steps']) == 64
+    assert abs(float(algo_cfg4['learning_rate']) - 0.0003) < 1e-12
+    contract4 = meta4.get("algo_override_contract") if isinstance(meta4.get("algo_override_contract"), dict) else {}
+    assert str(contract4.get("status") or "") == "all_accepted"
+    assert "clip_range" in list(contract4.get("accepted_keys") or [])
+
+    meta5 = {"algo_family_override": "ppo"}
+    algo_cls5, algo_cfg5 = _select_algo(
+        'opportunistic',
+        meta=meta5,
+    )
+    assert algo_cls5.__name__ == 'PPO'
+    assert abs(float(algo_cfg5['gamma']) - 0.99) < 1e-9
+    assert abs(float(algo_cfg5['ent_coef']) - 0.02) < 1e-9
+    assert str(meta5.get("algo_family_effective") or "") == "ppo"
+
+
+def test_rl_training_runtime_defaults_universe_to_stock_pool_and_restricts_candidates(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    all_symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
+    for sym in all_symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000002.SZ","000003.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._load_universe_symbols_from_stock_pool",
+        lambda: ["000001.SZ", "000002.SZ"],
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 32,
+            "stage2_timesteps": 16,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    selection = manifest.get("selection") if isinstance(manifest, dict) else {}
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    filters = (meta.get("selection_pool_filters") or {}) if isinstance(meta, dict) else {}
+
+    assert selection.get("universe_source") == "stock_pool_manager"
+    assert int(selection.get("universe_symbol_count") or 0) == 2
+    assert set(selection.get("broad_symbols") or []) <= {"000001.SZ", "000002.SZ"}
+    assert set(selection.get("fine_symbols") or []) <= {"000001.SZ", "000002.SZ"}
+    assert int(((filters.get("candidate_formal_stock_pool") or {}).get("removed_count") or 0)) == 1
+
+
+def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        "{\"candidate_symbols_by_trader\":{\"stable\":[\"000001.SZ\",\"000002.SZ\",\"000003.SZ\"]}}\n",
+        encoding="utf-8",
+    )
+
+    common_meta = {
+        "runtime_dir": str(runtime_dir),
+        "data_root": str(data_root),
+        "universe_symbols": symbols,
+        "enable_sector_features": False,
+        "enable_cyq_features": False,
+        "max_broad_symbols": 3,
+        "max_fine_symbols": 3,
+        "stage1_timesteps": 64,
+        "stage2_timesteps": 32,
+        "eval_episodes": 2,
+        "window_size": 20,
+        "initial_balance": 10_000.0,
+    }
+
+    res_a = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={**common_meta, "seed": 123},
+    )
+    assert res_a.get("success") is True
+    manifest_a = json.loads(Path(str(res_a.get("manifest_path"))).read_text(encoding="utf-8"))
+    run_id_a = str(manifest_a.get("run_id"))
+    selection_a = manifest_a.get("selection") if isinstance(manifest_a.get("selection"), dict) else {}
+    meta_a = manifest_a.get("metadata") if isinstance(manifest_a.get("metadata"), dict) else {}
+    selection_artifact_a = Path(str(meta_a.get("selection_artifact_path") or ""))
+    assert selection_artifact_a.exists()
+
+    res_b = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            **common_meta,
+            "seed": 7,
+            "optimization_lane": "algo_tune",
+            "selection_reuse_run_id": run_id_a,
+            "selection_reuse_required": True,
+            "compare_baseline_run_id": run_id_a,
+        },
+    )
+    assert res_b.get("success") is True
+    manifest_b = json.loads(Path(str(res_b.get("manifest_path"))).read_text(encoding="utf-8"))
+    selection_b = manifest_b.get("selection") if isinstance(manifest_b.get("selection"), dict) else {}
+    meta_b = manifest_b.get("metadata") if isinstance(manifest_b.get("metadata"), dict) else {}
+    compare_b = ((manifest_b.get("metrics") or {}).get("compare") or {}) if isinstance(manifest_b, dict) else {}
+    optimization_context_b = (
+        compare_b.get("optimization_context") if isinstance(compare_b.get("optimization_context"), dict) else {}
+    )
+
+    assert selection_a.get("broad_symbols_hash") == selection_b.get("broad_symbols_hash")
+    assert selection_a.get("fine_symbols_hash") == selection_b.get("fine_symbols_hash")
+    assert selection_b.get("selection_mode") == "reused_artifact"
+    assert selection_b.get("selection_reuse_run_id") == run_id_a
+    assert (meta_b.get("selection_control") or {}).get("mode") == "reused_artifact"
+    assert str(meta_b.get("selection_reuse_run_id") or "") == run_id_a
+    assert bool(meta_b.get("selection_reuse_required")) is True
+    assert "选股池=复用" in str(meta_b.get("selection_reuse_summary_line") or "")
+    assert str(meta_b.get("compare_baseline_run_id") or "") == run_id_a
+    assert str(meta_b.get("compare_baseline_source") or "") == "selection_reuse_control"
+    assert str(optimization_context_b.get("selection_reuse_run_id") or "") == run_id_a
+    assert bool(optimization_context_b.get("selection_reuse_required")) is True
+
+
+def test_rl_training_runtime_prioritizes_trader_candidate_order_for_stage2(tmp_path: Path, monkeypatch) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ", "000003.SZ", "000004.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        json.dumps(
+            {
+                "candidate_symbols_by_trader": {
+                    "stable": ["000004.SZ", "000003.SZ", "000002.SZ", "000001.SZ"]
+                }
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._load_universe_symbols_from_stock_pool",
+        lambda: list(symbols),
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 4,
+            "max_fine_symbols": 2,
+            "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
+            "fine_selection_priority_ratio": 1.0,
+            "fine_selection_min_ordered_count": 2,
+            "fine_selection_backfill_shuffle": True,
+            "stage1_timesteps": 32,
+            "stage2_timesteps": 16,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    selection = manifest.get("selection") if isinstance(manifest, dict) else {}
+    fine_stats = selection.get("fine_data_stats") if isinstance(selection, dict) else {}
+    selection_artifact_path = Path(str(((manifest.get("metadata") or {}).get("selection_artifact_path") or "")))
+    artifact = json.loads(selection_artifact_path.read_text(encoding="utf-8"))
+
+    assert artifact.get("fine_symbols") == ["000004.SZ", "000003.SZ"]
+    assert str(fine_stats.get("priority_mode") or "") == "candidate_order_prefix_then_seeded_backfill"
+    assert bool(fine_stats.get("preserve_candidate_order")) is True
+    assert int(fine_stats.get("ordered_prefix_loaded") or 0) == 2
+    assert (selection.get("fine_selection_policy") or {}).get("mode") == "candidate_order_prefix_then_seeded_backfill"
+
+
+def test_rl_training_runtime_manifest_records_candidate_snapshot_facts(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    candidate_path = runtime_dir / "candidate_symbols_by_trader__partial_stable__demo.json"
+    candidate_path.write_text(
+        json.dumps(
+            {
+                "request": {
+                    "as_of_date": "2026-03-26",
+                    "trader_types": ["stable"],
+                },
+                "diagnostics": {
+                    "config": {
+                        "config_version_id": "baseline",
+                    }
+                },
+                "candidate_symbols_by_trader": {
+                    "stable": ["000001.SZ", "000002.SZ"],
+                },
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "candidate_snapshot_path": str(candidate_path),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 32,
+            "stage2_timesteps": 16,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    selection = manifest.get("selection") if isinstance(manifest, dict) else {}
+
+    assert str(selection.get("candidate_snapshot_name") or "") == candidate_path.name
+    assert str(selection.get("candidate_snapshot_as_of_date") or "") == "2026-03-26"
+    assert str(selection.get("candidate_generation_version_id") or "") == "baseline"
+    assert bool(selection.get("candidate_snapshot_is_partial")) is True
+    assert str(selection.get("candidate_snapshot_history_suffix") or "") == "partial_stable__demo"
+    assert (selection.get("candidate_snapshot_trader_counts") or {}).get("stable") == 2
+
+
+def test_rl_training_runtime_writes_shadow_artifact_for_opportunistic(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"opportunistic":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="opportunistic",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 64,
+            "stage2_timesteps": 32,
+            "eval_episodes": 2,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest_path = Path(str(res.get("manifest_path")))
+    assert manifest_path.exists()
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    shadow_path = Path(str((meta or {}).get("learned_fields_artifact_path") or ""))
+    assert shadow_path.exists()
+
+    shadow = json.loads(shadow_path.read_text(encoding="utf-8"))
+    assert shadow.get("mode") == "shadow"
+    assert shadow.get("trader_type") == "opportunistic"
+    assert shadow.get("run_id") == manifest.get("run_id")
+    symbols_payload = shadow.get("symbols") if isinstance(shadow.get("symbols"), dict) else {}
+    assert isinstance(symbols_payload, dict)
+    assert symbols_payload
+
+
+def test_rl_training_runtime_writes_shadow_artifact_for_explorer(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"explorer":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="explorer",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 64,
+            "stage2_timesteps": 32,
+            "eval_episodes": 2,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest_path = Path(str(res.get("manifest_path")))
+    assert manifest_path.exists()
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    shadow_path = Path(str((meta or {}).get("learned_fields_artifact_path") or ""))
+    assert shadow_path.exists()
+
+    shadow = json.loads(shadow_path.read_text(encoding="utf-8"))
+    assert shadow.get("mode") == "shadow"
+    assert shadow.get("trader_type") == "explorer"
+    assert shadow.get("run_id") == manifest.get("run_id")
+    symbols_payload = shadow.get("symbols") if isinstance(shadow.get("symbols"), dict) else {}
+    assert isinstance(symbols_payload, dict)
+    assert symbols_payload
+
+
+def test_rl_training_runtime_records_seat_env_manifest_and_shadow(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ","000003.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "env_family": "seat_portfolio_v1",
+            "seat_symbol_count": 2,
+            "seat_target_position_buckets": [0.0, 0.2, 0.4, 0.7, 0.9, 1.0],
+            "max_broad_symbols": 3,
+            "max_fine_symbols": 3,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    assert str((meta or {}).get("env_family") or "") == "seat_portfolio_v1"
+    assert str((meta or {}).get("env_family_effective") or "") == "seat_portfolio_v1"
+    assert int((meta or {}).get("seat_symbol_count") or 0) == 2
+    assert int((meta or {}).get("seat_symbol_count_effective") or 0) == 2
+    assert int((meta or {}).get("seat_target_bucket_count_effective") or 0) == 6
+    assert list((meta or {}).get("seat_target_position_buckets_effective") or []) == [0.0, 0.2, 0.4, 0.7, 0.9, 1.0]
+    assert str((meta or {}).get("action_space_family") or "") == "bucketed_target_position"
+    assert str((meta or {}).get("action_space_version") or "") == "v1"
+    assert str((meta or {}).get("action_space_projection_mode") or "") == "target_position_ratio_v1"
+    assert "envseat_portfolio_v1" in str((meta or {}).get("feature_set_id") or "")
+    assert "__slotctx7" in str((meta or {}).get("feature_set_id") or "")
+    assert "__tb6" in str((meta or {}).get("feature_set_id") or "")
+    assert str((meta or {}).get("observation_builder_id") or "") == "seat_portfolio_env_v1"
+    observation_contract = (meta or {}).get("observation_contract") if isinstance(meta, dict) else {}
+    assert int(((observation_contract or {}).get("feature_group_counts") or {}).get("seat_position_context") or 0) == 7
+    assert int(((observation_contract or {}).get("feature_group_counts") or {}).get("seat_summary") or 0) == 13
+    assert int((observation_contract or {}).get("seat_target_bucket_count") or 0) == 6
+    feature_names = list((observation_contract or {}).get("feature_names") or [])
+    assert "slot0.slot_unrealized_pnl_ratio" in feature_names
+    assert "slot0.slot_stop_loss_flag" in feature_names
+    assert "slot0.slot_stop_loss_progress_ratio" in feature_names
+    assert "slot0.slot_take_profit_progress_ratio" in feature_names
+    assert "seat_sellable_position_ratio" in feature_names
+    assert "seat_locked_position_ratio" in feature_names
+    assert "seat_top_position_ratio" in feature_names
+    assert "seat_position_concentration_hhi" in feature_names
+    assert "seat_cash_reserve_surplus_ratio" in feature_names
+    assert "seat_cash_reserve_gap_ratio" in feature_names
+    reward_params = (meta or {}).get("reward_params_effective") if isinstance(meta, dict) else {}
+    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 0.25
+    eval_metrics = (manifest.get("metrics") or {}).get("eval") if isinstance(manifest, dict) else {}
+    action_diagnostics = (eval_metrics or {}).get("action_diagnostics") if isinstance(eval_metrics, dict) else {}
+    bucket_usage = (action_diagnostics or {}).get("bucket_action_usage") if isinstance(action_diagnostics, dict) else {}
+    risk_response_diagnostics = (eval_metrics or {}).get("risk_response_diagnostics") if isinstance(eval_metrics, dict) else {}
+    buy_execution_diagnostics = (eval_metrics or {}).get("buy_execution_diagnostics") if isinstance(eval_metrics, dict) else {}
+    cash_reserve_diagnostics = (eval_metrics or {}).get("cash_reserve_diagnostics") if isinstance(eval_metrics, dict) else {}
+    assert isinstance(bucket_usage, dict)
+    assert isinstance(risk_response_diagnostics, dict)
+    assert isinstance(buy_execution_diagnostics, dict)
+    assert isinstance(cash_reserve_diagnostics, dict)
+    action_space_summary = (action_diagnostics or {}).get("action_space_summary") if isinstance(action_diagnostics, dict) else {}
+    assert isinstance(action_space_summary, dict)
+    assert str((action_space_summary or {}).get("family") or "") == "bucketed_target_position"
+    assert str((action_space_summary or {}).get("version") or "") == "v1"
+    assert str((action_space_summary or {}).get("projection_mode") or "") == "target_position_ratio_v1"
+    assert "动作空间=目标仓位桶(v1)" in str((action_space_summary or {}).get("summary_line") or "")
+    assert int(bucket_usage.get("configured_bucket_count") or 0) == 6
+    assert list(bucket_usage.get("configured_target_position_buckets") or []) == [0.0, 0.2, 0.4, 0.7, 0.9, 1.0]
+    assert int(bucket_usage.get("bucket_action_total") or 0) > 0
+    counts = bucket_usage.get("bucket_action_counts") if isinstance(bucket_usage.get("bucket_action_counts"), dict) else {}
+    rates = bucket_usage.get("bucket_action_rates") if isinstance(bucket_usage.get("bucket_action_rates"), dict) else {}
+    assert isinstance(counts, dict)
+    assert isinstance(rates, dict)
+    assert list(sorted(counts.keys())) == [f"bucket_{idx}" for idx in range(6)]
+    assert abs(sum(float(v or 0.0) for v in rates.values()) - 1.0) < 1e-6
+    by_signal = (risk_response_diagnostics or {}).get("by_signal") if isinstance(risk_response_diagnostics, dict) else {}
+    assert isinstance(by_signal, dict)
+    assert set(by_signal.keys()) == {"stop_loss", "take_profit"}
+    assert "buy_reallocation_fill_count_mean" in buy_execution_diagnostics
+    assert "buy_reallocated_value_total_mean" in buy_execution_diagnostics
+    assert "cash_reserve_ratio_mean" in cash_reserve_diagnostics
+    assert "reserved_cash_target_mean" in cash_reserve_diagnostics
+    assert "deployable_cash_target_hint_mean" in cash_reserve_diagnostics
+
+    shadow_path = Path(str((meta or {}).get("learned_fields_artifact_path") or ""))
+    shadow = json.loads(shadow_path.read_text(encoding="utf-8"))
+    symbols_payload = shadow.get("symbols") if isinstance(shadow.get("symbols"), dict) else {}
+    first = symbols_payload.get("000001.SZ") or next(iter(symbols_payload.values()))
+    assert isinstance(first, dict)
+    assert str(first.get("env_family") or "") == "seat_portfolio_v1"
+    assert isinstance(first.get("shadow_context_symbols"), list)
+    assert len(list(first.get("shadow_context_symbols") or [])) >= 1
+    assert "target_bucket_id" in first
+    assert "target_bucket_ratio" in first
+
+
+def test_rl_training_runtime_records_continuous_action_space_identity(tmp_path: Path) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ","000003.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "env_family": "seat_portfolio_v1",
+            "action_space_family": "continuous_target_position",
+            "seat_symbol_count": 2,
+            "seat_target_position_buckets": [0.0, 0.2, 0.4, 0.7, 0.9, 1.0],
+            "max_broad_symbols": 3,
+            "max_fine_symbols": 3,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    assert str((meta or {}).get("action_space_family") or "") == "continuous_target_position"
+    assert str((meta or {}).get("action_space_version") or "") == "v1"
+    assert str((meta or {}).get("action_space_projection_mode") or "") == "target_position_ratio_v1"
+
+    eval_metrics = (manifest.get("metrics") or {}).get("eval") if isinstance(manifest, dict) else {}
+    action_diagnostics = (eval_metrics or {}).get("action_diagnostics") if isinstance(eval_metrics, dict) else {}
+    bucket_usage = (action_diagnostics or {}).get("bucket_action_usage") if isinstance(action_diagnostics, dict) else None
+    action_space_summary = (action_diagnostics or {}).get("action_space_summary") if isinstance(action_diagnostics, dict) else {}
+    assert bucket_usage in (None, {})
+    assert isinstance(action_space_summary, dict)
+    assert str((action_space_summary or {}).get("family") or "") == "continuous_target_position"
+    assert str((action_space_summary or {}).get("version") or "") == "v1"
+    assert str((action_space_summary or {}).get("projection_mode") or "") == "target_position_ratio_v1"
+    assert "动作空间=连续目标仓位(v1)" in str((action_space_summary or {}).get("summary_line") or "")
+    assert "贴0边占比=" in str((action_space_summary or {}).get("summary_line") or "")
+    assert "贴1边占比=" in str((action_space_summary or {}).get("summary_line") or "")
+    assert "中间仓位占比=" in str((action_space_summary or {}).get("summary_line") or "")
+    assert (action_space_summary or {}).get("lower_boundary_hit_rate") is not None
+    assert (action_space_summary or {}).get("upper_boundary_hit_rate") is not None
+    assert (action_space_summary or {}).get("non_boundary_rate") is not None
+
+    shadow_path = Path(str((meta or {}).get("learned_fields_artifact_path") or ""))
+    shadow = json.loads(shadow_path.read_text(encoding="utf-8"))
+    symbols_payload = shadow.get("symbols") if isinstance(shadow.get("symbols"), dict) else {}
+    first = symbols_payload.get("000001.SZ") or next(iter(symbols_payload.values()))
+    assert isinstance(first, dict)
+    assert str(first.get("env_family") or "") == "seat_portfolio_v1"
+    assert "target_bucket_id" not in first
+    assert "target_bucket_ratio" not in first
+    assert "target_position_ratio_raw" in first
+
+
+def test_rl_training_runtime_marks_action_diagnostics_degraded_when_action_space_summary_build_fails(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ", "000003.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ","000003.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    original = _build_action_space_identity
+    call_counter = {"count": 0}
+
+    def _patched_action_space_identity(*args, **kwargs):
+        call_counter["count"] = int(call_counter["count"]) + 1
+        if int(call_counter["count"]) >= 2:
+            raise RuntimeError("simulated_action_space_summary_failure")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._build_action_space_identity",
+        _patched_action_space_identity,
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._evaluate_promotion_decision",
+        lambda **_kwargs: {
+            "decision": "promote_initial_incumbent",
+            "promoted": True,
+            "reason": "forced_promote_for_registry_gate_test",
+            "decision_reasons": ["forced_promote_for_registry_gate_test"],
+            "challenger_artifact_id": "forced",
+            "challenger_compare_summary": {},
+            "challenger_compare_score": 0.0,
+            "compare_score_formula": {},
+            "rollback_ready": True,
+        },
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "env_family": "seat_portfolio_v1",
+            "action_space_family": "bucketed_target_position",
+            "seat_symbol_count": 2,
+            "seat_target_position_buckets": [0.0, 0.2, 0.4, 0.7, 0.9, 1.0],
+            "max_broad_symbols": 3,
+            "max_fine_symbols": 3,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
+    eval_metrics = (manifest.get("metrics") or {}).get("eval") if isinstance(manifest, dict) else {}
+    action_diagnostics = (eval_metrics or {}).get("action_diagnostics") if isinstance(eval_metrics, dict) else {}
+    assert str((action_diagnostics or {}).get("status") or "") == "degraded"
+    assert "action_space_summary_build_failed:simulated_action_space_summary_failure" in list(
+        (action_diagnostics or {}).get("errors") or []
+    )
+    diag_state = (
+        (action_diagnostics or {}).get("diagnostics_state")
+        if isinstance((action_diagnostics or {}).get("diagnostics_state"), dict)
+        else {}
+    )
+    components = (diag_state or {}).get("components") if isinstance((diag_state or {}).get("components"), dict) else {}
+    action_space_state = (
+        (components or {}).get("action_space_summary")
+        if isinstance((components or {}).get("action_space_summary"), dict)
+        else {}
+    )
+    assert str((action_space_state or {}).get("status") or "") == "error"
+    reward_report = (manifest.get("metadata") or {}).get("reward_decomposition_report") if isinstance(manifest, dict) else {}
+    assert str((reward_report or {}).get("status") or "") == "degraded"
+    reward_audit = (manifest.get("metadata") or {}).get("reward_knob_influence_audit") if isinstance(manifest, dict) else {}
+    assert bool((reward_audit or {}).get("facts_only")) is True
+    assert str((reward_audit or {}).get("status") or "") in {"ready", "degraded"}
+    knob_snapshot = (reward_audit or {}).get("knob_snapshot") if isinstance((reward_audit or {}).get("knob_snapshot"), dict) else {}
+    influence = (reward_audit or {}).get("influence_estimates") if isinstance((reward_audit or {}).get("influence_estimates"), dict) else {}
+    ratios = (reward_audit or {}).get("relative_ratio_vs_profitability_abs") if isinstance((reward_audit or {}).get("relative_ratio_vs_profitability_abs"), dict) else {}
+    assert "ent_coef" in knob_snapshot
+    assert "turnover_proxy_estimate" in influence
+    assert "holding_count_penalty_last_mean_vs_profitability_abs" in ratios
+    assert "近似影响占比审计" in " ".join(str(x) for x in ((reward_audit or {}).get("limitations") or []))
+    compare_summary = (manifest.get("metadata") or {}).get("compare_summary") if isinstance(manifest, dict) else {}
+    assert str((compare_summary or {}).get("status") or "") == "degraded"
+    compare = (manifest.get("metrics") or {}).get("compare") if isinstance(manifest, dict) else {}
+    decision = (compare or {}).get("promotion_decision") if isinstance(compare, dict) else {}
+    assert str((decision or {}).get("decision") or "") == "promote_initial_incumbent"
+    assert bool((decision or {}).get("promoted")) is True
+    assert str((decision or {}).get("reason") or "") == "forced_promote_for_registry_gate_test"
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    assert not str((meta or {}).get("incumbent_registry_path") or "").strip()
+    registry_gate = (meta or {}).get("registry_write_gate") if isinstance(meta, dict) else {}
+    assert bool((registry_gate or {}).get("allowed")) is False
+    assert str((registry_gate or {}).get("reason") or "") == "compare_summary_not_ready"
+    assert bool((meta or {}).get("registry_write_skipped")) is True
+    assert str((meta or {}).get("registry_write_skip_reason") or "") == "compare_summary_not_ready"
+    serving_snapshots = (meta or {}).get("serving_model_snapshots") if isinstance(meta, dict) else {}
+    assert str((serving_snapshots or {}).get("status") or "") == "skipped"
+    assert str((serving_snapshots or {}).get("reason") or "") == "compare_summary_not_ready"
+
+
+def test_rl_training_runtime_audits_registry_gate_block_when_compare_summary_not_ready(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    audit_events: list[dict[str, Any]] = []
+
+    def _record_audit(*args, **kwargs):
+        audit_events.append({"args": args, "kwargs": kwargs})
+
+    monkeypatch.setattr("zservices.training.rl_training_runtime.audit_logger.log", _record_audit)
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.generate_trace_id",
+        lambda: "test-trace-id",
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._evaluate_promotion_decision",
+        lambda **_kwargs: {
+            "decision": "promote_initial_incumbent",
+            "promoted": True,
+            "reason": "forced_promote_for_audit_test",
+            "decision_reasons": ["forced_promote_for_audit_test"],
+            "challenger_artifact_id": "forced",
+            "challenger_compare_summary": {},
+            "challenger_compare_score": 0.0,
+            "compare_score_formula": {},
+            "rollback_ready": True,
+        },
+    )
+
+    test_rl_training_runtime_marks_action_diagnostics_degraded_when_action_space_summary_build_fails(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+    )
+
+    matched = [
+        row
+        for row in audit_events
+        if str(((row.get("kwargs") or {}).get("resource") or "")) == "rl_training_registry_write_gate"
+    ]
+    assert matched
+    details = (matched[-1].get("kwargs") or {}).get("details") if isinstance((matched[-1].get("kwargs") or {}).get("details"), dict) else {}
+    assert str((details or {}).get("event") or "") == "registry_write_gate_blocked"
+    assert str((details or {}).get("trace_id") or "") == "test-trace-id"
+    gate = (details or {}).get("gate") if isinstance((details or {}).get("gate"), dict) else {}
+    assert str((gate or {}).get("reason") or "") == "compare_summary_not_ready"
+
+
+def test_rl_training_runtime_can_disable_continue_and_registry_writes(tmp_path: Path, monkeypatch) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+
+    first = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 11,
+        },
+    )
+    assert first.get("success") is True
+    first_manifest = json.loads(Path(str(first.get("manifest_path"))).read_text(encoding="utf-8"))
+    first_meta = first_manifest.get("metadata") if isinstance(first_manifest, dict) else {}
+    first_compare = (first_manifest.get("metrics") or {}).get("compare") if isinstance(first_manifest, dict) else {}
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-03-21T00:00:00Z",
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": str(first.get("artifact_id") or ""),
+                        "trader_type": "stable",
+                        "as_of_date": "2026-03-21",
+                        "manifest_path": str(first.get("manifest_path") or ""),
+                        "signature": dict((first_meta or {}).get("model_compatibility_signature") or {}),
+                        "summary": dict((first_compare or {}).get("challenger_summary") or {}),
+                        "compare_score": float((first_compare or {}).get("challenger_score") or 0.0),
+                        "promotion_decision": {"decision": "promote_initial_incumbent", "promoted": True},
+                        "updated_at_utc": "2026-03-21T00:00:00Z",
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    second = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 12,
+            "disable_incumbent_continue": True,
+            "registry_write_enabled": False,
+        },
+    )
+    assert second.get("success") is True
+    second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
+    second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
+    assert str((second_meta or {}).get("training_mode") or "") == "scratch_no_continue"
+    assert bool((second_meta or {}).get("disable_incumbent_continue")) is True
+    assert bool((second_meta or {}).get("registry_write_enabled")) is False
+    assert bool((second_meta or {}).get("registry_write_skipped")) is True
+    assert str((second_meta or {}).get("parent_artifact_id") or "") == ""
+    assert str((second_meta or {}).get("incumbent_artifact_id_before_run") or "") == str(first.get("artifact_id") or "")
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    stable_row = ((registry.get("incumbents") or {}).get("stable") if isinstance(registry, dict) else None) or {}
+    assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")

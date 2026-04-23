@@ -33,6 +33,17 @@
   - 代码：训练入口 / manifest 落盘 / adopt
   - 测试：契约测试 / 默认值测试 / manifest 留痕测试
 
+- 统一总表 + 各模型机器状态文件（强约束）
+  - 统一人读总表继续固定为：`docs/architecture/MODEL_VERSION_REGISTRY.md`
+  - 各模型机器状态文件继续各自维护，不强行合并成一个大 JSON
+    - selector：`runtime_data/stock_selector_registry__global.json`、`runtime_data/stock_selector_factor_matrix.json`
+    - RL：`runtime_data/trader_rl_incumbent_registry.json`
+  - 同步纪律：只要正式模型版本、正式 manifest、per-trader scope、label family 或训练 profile 发生变化，必须在同一次改动里同时更新：
+    - 对应机器状态文件
+    - 本总表当前正式版本入口
+    - `README.md` / `PROJECT_CONTRACTS.md` 中引用到的正式入口
+  - 人话：机器文件负责“系统真正在读哪一版”，总表负责“人一眼看懂现在是哪一版”；两边必须一起改，避免一边已经换版、另一边还停留在旧说法。
+
 ## 2）当前正式版本入口
 
 - `stock_selection_lgbm_ranker`

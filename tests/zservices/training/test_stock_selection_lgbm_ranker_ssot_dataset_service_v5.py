@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from pandas.errors import ParserError
 
 
 def test_ssot_ranker_dataset_config_default_feature_version_matches_formal_contract() -> None:
@@ -1281,3 +1282,74 @@ def test_build_ssot_ranker_datasets_shared_scan_records_profile_and_prefers_sect
     assert market_env_calls["count"] == 1
     assert float(profile["total_seconds"]) >= 0.0
     assert "daily_snapshot_read" in hotspot_names
+
+
+def test_build_ssot_ranker_datasets_shared_scan_retries_transient_snapshot_read_failure(monkeypatch, tmp_path) -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    daily_dir, fundamental_dir, margin_dir, basic_dir, _symbols, ymds = _prepare_minimal_ranker_raw_fixture(tmp_path)
+    monkeypatch.setattr(ds, "_resolve_stock_daily_daily_snapshot_dir", lambda: daily_dir)
+    monkeypatch.setattr(ds, "_resolve_fundamental_daily_snapshot_dir", lambda: fundamental_dir)
+    monkeypatch.setattr(ds, "_resolve_margin_daily_snapshot_dir", lambda: margin_dir)
+    monkeypatch.setattr(ds, "_resolve_stock_basic_dir", lambda: basic_dir)
+    monkeypatch.setattr(ds, "load_suspend_snapshot", lambda _yyyymmdd: set())
+    monkeypatch.setattr(ds, "load_stk_limit_snapshot", lambda _yyyymmdd: {})
+
+    original_read_csv = pd.read_csv
+    failed_once: set[str] = set()
+
+    def _fake_read_csv(*args, **kwargs):  # noqa: ANN002, ANN003
+        path_str = str(args[0])
+        if path_str.endswith(f"{ymds[0]}_stock_daily.csv") and path_str not in failed_once:
+            failed_once.add(path_str)
+            raise ParserError("transient parse failure")
+        return original_read_csv(*args, **kwargs)
+
+    monkeypatch.setattr(ds.pd, "read_csv", _fake_read_csv)
+
+    cfg = ds.SSOTRankerDatasetConfig(
+        label_family="controlled_offensive_v1",
+        feature_set_version="stock_selection_features_v3",
+        feature_cols=(
+            "avg_amount_60d",
+            "avg_volume_60d",
+            "volatility_20d",
+            "return_5d",
+            "return_10d",
+            "return_20d",
+            "return_60d",
+            "atr_20d",
+            "pe_ttm",
+            "pb",
+            "industry_code",
+            "margin_balance_ratio",
+            "roe",
+            "ma_spread_5_20",
+        ),
+        horizon_days=5,
+        train_month_start=202501,
+        train_month_end=202503,
+        val_month_start=209901,
+        val_month_end=209901,
+        test_month_start=209902,
+        test_month_end=209902,
+        start_yyyymmdd=ymds[0],
+        end_yyyymmdd=ymds[-1],
+        embargo_trading_days=0,
+    )
+
+    _parts_by_trader, stats_by_trader = ds.build_ssot_ranker_datasets_shared_scan(
+        requests=[
+            ds.SharedTraderDatasetRequest(
+                trader_type="stable",
+                cfg=cfg,
+                encode_relevance=lambda ys: [1 if y > 0 else 0 for y in ys],
+                include_splits=("train",),
+            )
+        ],
+    )
+
+    stats = stats_by_trader["stable"]
+    assert stats["snapshot_read_success_days"] == len(ymds)
+    assert stats["snapshot_read_failed_days"] == 0
+    assert stats["snapshot_read_failure_samples"] == []

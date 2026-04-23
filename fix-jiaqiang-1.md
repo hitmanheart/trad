@@ -3680,11 +3680,15 @@
   - `opportunistic` 前 10 股票池差异复盘（2026-04-22，北京时间）：最新 20 个 val 日抽样重建显示，baseline 与 candidate 前 10 平均只重合 `5/10`；candidate 新增前排股票平均收益为 `5d=-0.0263 / 10d=-0.0708 / 20d=-0.1721 / 60d=-0.1809`，平均回撤为 `5d=0.1216 / 10d=0.1702 / 20d=0.2786 / 60d=0.3675`，显著差于 baseline 被挤出股票的 `20d=-0.0649 / 60d=-0.0546` 与 `20d_dd=0.1695 / 60d_dd=0.2432`；证据落在 `runtime_data/tmp/opportunistic_pair_top10_diff_sample_20260422.json`。人话：不是基础池几千只股票本身变少，而是新标签把更容易大跌、回撤更深的票推到了前排。
   - `opportunistic` 新 selector 假设复核（2026-04-23，北京时间）：`selector_opportunistic_front_row_drawdown_guard_v1` 的 paired control 已完成，baseline 的 `weighted_top10_avg_return / weighted_total_score` 为 `-0.0241 / -0.0074`，candidate 进一步恶化到 `-0.0662 / -0.0317`，delta=`-0.0421 / -0.0243`，远超材料性噪音带，必须 `do_not_adopt`。人话：这条“前排回撤防守”路线没有把机会型 trader 修好，反而把真钱前排拖得更差。
   - `opportunistic` 前 10 股票池差异复盘（2026-04-23，北京时间）：基于最新 20 个 val 日缩窗重放（`2025-11-26` 到 `2025-12-23`）的样本 `runtime_data/tmp/opportunistic_pair_top10_diff_sample_20260422_front_row.json` 显示，candidate 前 10 与 baseline 平均只重合 `1.05/10`；新增股票平均收益为 `5d=-0.0365 / 10d=-0.0814 / 20d=-0.1709 / 60d=-0.2843`，平均回撤为 `5d=0.1132 / 10d=0.1580 / 20d=0.2460 / 60d=0.3673`，显著差于 baseline 被挤出票的 `20d=-0.0966 / 60d=-0.0598` 与 `20d_dd=0.2119 / 60d_dd=0.2964`；高频新增坏票集中在 `300344.SZ / 920260.BJ / 920471.BJ / 605081.SH / 300391.SZ`。人话：不是基础股票池几千只股票本身有问题，而是新标签把一批更像高波动小票轮动、后面更容易深跌的票顶到了前排。
-  - 下一 selector 修题假设（2026-04-23，北京时间）：`selector_explorer_repair_confirmation_v1` 仍是已落成 `tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment` 的可执行 preset，当前最新读板仍为 `mixed_or_weak / manual_review_required_before_adopt`；`selector_opportunistic_executable_quality_breakout_v1` 与 `selector_opportunistic_front_row_drawdown_guard_v1` 都已完成 paired control 且结果为负，不得继续按同一标签域思路重复重跑。新的 `opportunistic` 默认下一假设改为 `selector_opportunistic_style_horizon_weighting_v1`（研究态假设，正式 preset 仍冻结），目标是按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重新定义收益与回撤惩罚，收益权重暂定 `5d=0.30 / 10d=0.35 / 20d=0.25 / 60d=0.10`，回撤惩罚暂定 `20d=0.45 / 60d=0.55`，终点大亏惩罚暂定 `20d=0.40 / 60d=0.60`；当前已落成研究专用执行入口 `tools/run_stock_selector_quality_repair.py --retrain-research-trader-label-domain-experiment selector_opportunistic_style_horizon_weighting_v1`，但仍不得静默训练、不得 auto-adopt、不得接入正式 registry。
+  - 下一 selector 修题假设（2026-04-23，北京时间）：`selector_explorer_repair_confirmation_v1` 仍是已落成 `tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment` 的可执行 preset，当前最新读板仍为 `mixed_or_weak / manual_review_required_before_adopt`；`selector_opportunistic_executable_quality_breakout_v1` 与 `selector_opportunistic_front_row_drawdown_guard_v1` 都已完成 paired control 且结果为负，不得继续按同一标签域思路重复重跑。新的 `opportunistic` 默认方向为 `selector_opportunistic_style_horizon_weighting_v1`（已推进为正式 preset），目标是按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重新定义收益与回撤惩罚，收益权重暂定 `5d=0.30 / 10d=0.35 / 20d=0.25 / 60d=0.10`，回撤惩罚暂定 `20d=0.45 / 60d=0.55`，终点大亏惩罚暂定 `20d=0.40 / 60d=0.60`；当前同时保留研究复盘入口与正式训练 preset，但正式 registry 仍需人工显式 adopt，不做静默上线。
   - 多周期 label 输入最小能力（2026-04-23，北京时间）：`share/utils/stock_selection_supervised_features.py` 已新增 `build_ranker_label_from_multi_horizon_outcomes(...)`，可直接消费 `future_returns_by_horizon / future_max_drawdowns_by_horizon` 做 `opportunistic_style_horizon_weighting_v1` 设计期打分；它当前只作为工具函数和单测能力存在，未接入训练 runtime、未新增 preset、未改正式默认标签族。人话：现在“怎么算多周期机会型题目”这步已经能测了，但系统还不会自动拿它去训练，避免半成品静默上车。
-  - 研究态 precheck 读板（2026-04-23，北京时间）：`formal_evidence_summary.responsibility_layer_1_capability_handoff.selector_repair_next_hypotheses[*].research_only_precheck` 现在固定写出 `dataset_precheck`、`training_precheck`、`formal_apply_blockers`、`next_required_evidence`。其中 dataset 默认阻断错误固定为 `multi_horizon_label_family_requires_research_only_gate:opportunistic_style_horizon_weighting_v1`，training 默认阻断错误固定为 `research_only_multi_horizon_label_family_blocked:opportunistic:opportunistic_style_horizon_weighting_v1`；只有显式打开 `allow_experimental_multi_horizon_label / allow_experimental_research_label_families` 后，才允许继续进入研究态 paired control 准备。人话：以后不是只看到“这个想法还没实现”，而是能直接看到“为什么现在不能训、要开什么门、补什么证据后才能继续”。
+  - 正式 preset precheck 读板（2026-04-23，北京时间）：`formal_evidence_summary.responsibility_layer_1_capability_handoff.selector_repair_next_hypotheses[*].formal_preset_precheck` 现在固定写出 `dataset_precheck`、`training_precheck`、`formal_apply_blockers`、`next_required_evidence`。其中 `selector_opportunistic_style_horizon_weighting_v1` 的 dataset 与 training 默认放行，不再需要 `allow_experimental_multi_horizon_label / allow_experimental_research_label_families`；未列入 formal family 的其他多周期标签仍保持研究开关。人话：以后不是只看到“这个想法还没实现”，而是能直接看到“现在能正式训，但上线前还要人工 adopt 和保留回滚 manifest”。
   - 临时缓存治理（2026-04-23，北京时间）：`STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT=/tmp/selector_quality_repair/shared_dataset_build_cache` 在重跑 `pair_20260423_selector_opportunistic_style_horizon_weighting_v1` baseline 时被 3 个旧研究缓存占满；已清理旧临时缓存，并在 `zservices/training/lgbm_training_runtime.py` 增加 `ENOSPC` 自动恢复：只删除当前 `paired_control_run_id` 以外的旧 run 缓存目录，释放当前半写入缓存文件，并仅重试一次。人话：以后这类研究长跑不应再因为旧临时文件把 4GB 快盘塞满而白跑，正式 `manifest / history / frozen snapshot` 不受影响。
   - `selector_opportunistic_style_horizon_weighting_v1` baseline 结果（2026-04-23，北京时间，`scheduler_iofast`）：已完成 `baseline_shared`，`run_id=selector_quality_repair__20260423T043914Z`，`paired_control_run_id=pair_20260423_selector_opportunistic_style_horizon_weighting_v1`，`manifest=/app/runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260423_123915.json`，`quality_history=/app/runtime_data/stock_selection_quality_history/2026-04-23_stock_selection_quality__selector_quality_repair__moe_train_20260423_123915.json`；factor matrix 记录 `record_status=retrained_reference`，`opportunistic` baseline 的 `weighted_top10_avg_return=-0.0240991213`、`weighted_total_score=-0.0074399056`。人话：第 1 层研究对照组已经补齐，下一步可以只跑 research-only candidate，不要重复跑 baseline。
+  - `selector_opportunistic_style_horizon_weighting_v1` research-only candidate 结果（2026-04-23，北京时间，`scheduler_iofast`）：已完成 `opportunistic_label_only_delta`，`run_id=selector_quality_repair__20260423T053347Z`，`reference_kind=paired_control_research_only_reference`，`record_status=research_only_tested_pending_review`，`can_support_formal_adopt=false`；`opportunistic` 的 `weighted_top10_avg_return` 从 `-0.0240991213` 提升到 `0.1027017950`，`weighted_total_score` 从 `-0.0074399056` 提升到 `0.0535496294`，delta=`+0.1268009163 / +0.0609895349`，远超当前材料性噪音带。人话：这次不是“略好一点”，而是机会型 trader 的真钱前排从负收益翻到了明显正收益，说明“按 5/10/20/60d 风格权重重定义老师标签”很可能抓对了方向。
+  - 多周期风格权重为什么有效（2026-04-23，北京时间）：相对 baseline，`opportunistic` 的前 10 质量在 `10d / 20d / 60d` 全面改善：`10d avg_return` 从 `-0.0297` 提升到 `0.1013`，`20d` 从 `-0.0577` 提升到 `0.2094`，`60d` 从 `-0.0329` 提升到 `0.4293`；`20d/60d` 平均回撤也从 `0.2060/0.2991` 降到 `0.1497/0.1891`，同时 `rank_ic_mean` 与 `decile spread` 明显增强。唯一要继续盯的是 `5d avg_max_drawdown` 从 `0.1035` 小幅升到 `0.1182`。人话：新标签没有只做“更敢冲”，而是把中周期赚钱和大回撤控制一起拉正了，但短 5 天波动还要继续盯。
+  - 当前门禁结论（2026-04-23，北京时间）：这次结果足以支持“继续推进第 1 层 selector 职责迁移”，并把 `selector_opportunistic_style_horizon_weighting_v1` 从研究态推进为生产候选；不再强制重复跑一轮同口径 formal paired control。人话：方向已经用同批窗口证明对 `opportunistic` 前排收益有明显帮助，下一步要做的是显式 adopt 与回滚留痕，而不是重复消耗训练时间。
+  - 研究正向生产候选机制（2026-04-23，北京时间）：`priority_repair_plan` 与 `formal_evidence_summary.responsibility_layer_1_capability_handoff` 改为输出 `positive_ready_for_production_candidate / selector_repair_production_candidates`；正向结果推进生产候选，微小正向进入观察，噪音或负向记录/证伪。人话：这次强正向结果以后会被系统顶到生产候选队列，不靠人记忆；但它仍不会绕过人工显式 adopt 直接进正式 registry。
   - 人话：第 1 层现在不只说“selector 负责找票”，还会把当前最该修的 1-2 条 trader 线、风格错配、下一步 selector 修题动作、以及已经失败的修法写进正式读板；但它仍不训练新模型、不改 registry、不宣称赚钱改善。
   - 当前最省心的推进顺序仍是：
     - 先把上游候选与角色身份做实；
@@ -3766,6 +3770,38 @@
     - 当前结论：老师动作样本还没有被固定赚钱证据验证，继续延后，避免学到噪声。
   - `[已完成]` 复核更复杂 execution intelligence 是否值得立项
     - 当前结论：阶段 1 尚未证明执行层是主损耗，继续延后；只有上游与 posterior 稳定后仍显示执行损耗为主，才重新立项。
+
+### 8.10 selector 第 1 层推进补充：targeted adopt 与 explorer 证据复核
+
+- 当前结论（2026-04-23，北京时间）
+  - `opportunistic` 已通过 targeted adopt 接入 `selector_opportunistic_style_horizon_weighting_v1`，只替换该 trader 的模型与标签版本。
+  - `stable / trend / explorer` 必须继续继承原生产模型；其中 `trend` 保留 `trend_minus_legacy_noise_keep_core_v1` 个性 feature scope。
+  - `explorer` 旧 `FScope-E` pending 若缺 baseline / final_score / frozen quality delta，统一标为 `old_pending_evidence_insufficient`；`selector_explorer_repair_confirmation_v1` 当前只属于弱证据观察，不能 adopt。
+
+- 工程表达
+  - registry / 因子矩阵必须按 `shared_selector_base + per_trader_overrides + selector_model_matrix_by_trader` 记录当前状态。
+  - 人话：这不是四套乱模型，而是共享底座上保留每个 trader 已验证过的个性题目。
+
+- 验收方式
+  - Docker 单测必须覆盖 targeted adopt：单 trader 上线时，非目标 trader 的 `model_path / feature_scope / label_version` 不变。
+  - priority report 必须不再把 explorer 旧缺证据记录写成泛化 `pending_review`；应明确 `old_pending_evidence_insufficient` 或 `label_domain_evidence_weak_observe`。
+
+- stable 补跑结果（2026-04-23，北京时间，`scheduler_iofast`）
+  - 已先修复 `shared_dataset_build_incomplete` 的工程根因，再做同窗口公平复跑：最终 report 为 `runtime_data/stock_selector_quality_repair_history/2026-04-23__selector_quality_repair__20260423T121542Z.json`。
+  - 公平复跑结论：`stable weighted_top10_avg_return` 为 `0.0414272849 -> -0.1101202086`，delta=`-0.1515474935`；`stable weighted_total_score` 为 `0.0074618651 -> -0.0296085610`，delta=`-0.0370704261`。
+  - 材料性判断：`top10_delta_materiality=material_negative`，`total_score_delta_materiality=material_negative`。
+  - 产物完整性：candidate manifest 已完整，`snapshot_days=357 / snapshot_read_success_days=357 / snapshot_read_failed_days=0`；这次已经不是“数据不完整”，而是业务结果本身为负。
+  - 当前结论：`fscope_s / stable_minus_crash_tail_v2` 正式记为已证伪、不可 adopt、不得重复跑同 preset。
+  - 下一步方向：改做 `selector_stable_compounding_consistency_v1` 一类更贴合 `stable`“复利、持续盈利、回撤更稳”的标签假设，不再继续围绕“简单删一个 crash_tail 因子”打转。
+  - `stable` 下一条标签契约草案（2026-04-23，北京时间）
+    - 我们想做什么：把 `stable` 的老师标签从“删一个风险因子”改成“奖励中长周期持续赚钱、惩罚深回撤和终点大亏”的复利型题目。
+    - 为什么要做：`stable` 真正想赚的是慢慢赚、稳着赚；如果只删一个 `crash_tail_ratio_20d`，会误删本来能稳定复利的票，结果真钱前排反而更差。
+    - 做完如何判断有没有用：未来 paired control 要重点看 `stable weighted_top10_avg_return` 是否转正或明显少亏、`weighted_total_score` 是否不被材料性拖坏、`20d / 60d` 回撤是否不恶化。
+    - 当前设计权重：收益权重暂定 `5d=0.10 / 10d=0.20 / 20d=0.35 / 60d=0.35`。
+    - 当前风险约束：回撤惩罚暂定 `20d=0.45 / 60d=0.55`，终点大亏惩罚暂定 `20d=0.35 / 60d=0.65`。
+    - 路径守则：`20d / 60d` 持续为正、回撤更浅、终点不大亏的票，必须排在“短期冲一下但后面转差”的票前面。
+    - 当前工程边界：本轮只做契约设计，不接训练入口、不改正式 registry、不新增 latest/history。
+    - 当前停止条件：若后续 paired control 出现 `weighted_top10_avg_return` 或 `weighted_total_score` 材料性负向，或 `20d / 60d` 回撤明显变差，必须停止，不得包装成“更稳”。
 
 ## 9）停止条件
 

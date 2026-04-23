@@ -647,6 +647,8 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - 自 `2026-04-13` 起，`plan_metadata.stock_selection` 进入 `feature_scope_by_trader` 治理准备期：
           - 一旦 selector 正式进入按 trader 区分输入范围，计划元数据必须继续追加 `feature_scope_by_trader / feature_scope_signature_by_trader`；
           - 若当前仍是统一输入，必须显式写 `feature_scope_by_trader=shared_scope_all_traders`，禁止留空；
+          - 自 `2026-04-23` 起，正式 selector registry / 因子矩阵必须按“共享底座 + trader 个性覆盖”表达：`shared_selector_base` 记录共同训练底座，`per_trader_overrides` 只记录发生个性覆盖的 trader，`selector_model_matrix_by_trader` 逐 trader 写清 `model_path / feature_scope_id / label_version / override_kinds`。人话：不要把 4 个 trader 看成四套散乱模型；要能一眼看出谁沿用共享题目、谁验证后改了自己的题目。
+          - 单 trader 正向结果进入生产时，registry adopt 必须支持 `target_trader_types` 或等价 targeted manifest；非目标 trader 的 `model_path / feature_scope_by_trader / label_version_by_trader` 必须从当前生产版本继承，禁止被 candidate manifest 里的同名字段误覆盖。验收看 targeted adopt 单测和 registry history 回滚记录。
           - 若当前 selector / repair 实验进入正式公平配对口径，相关 manifest / repair 报告必须继续留痕 `paired_control_run_id / paired_control_role / stock_selection_quality_frozen_snapshot_path`，禁止只看会被覆盖的 `last.json`；
           - 自 `2026-04-14` 起，同批正式公平配对实验允许复用 `shared_dataset_build` 临时缓存，但必须同时满足：
             - 统一入口仍是 `tools/run_stock_selector_quality_repair.py`；
@@ -1012,17 +1014,32 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 观察区间：若主指标落在噪音带且综合分未明显负向，只能 `neutral_or_noise / design_next_hypothesis_or_keep_observing`。
       - 人话：门禁不是要求每次分数无限上涨；它要防的是“把更容易亏钱、回撤更深的票推到真钱前排”。小波动可以继续观察，明显拖坏真钱前排必须拦。
     - 下一假设字段（2026-04-22，强约束）：若最新已测路线为负，必须输出 `selector_repair_next_hypotheses`。若假设尚未落成训练入口，只能写成“候选假设”；若已落成训练 preset，只能写成 `implemented_preset_pending_paired_control`，不得伪装成已通过训练或可接入正式 registry。字段必须写清 `hypothesis_id / trader_type / target_failure / intended_behavior / proposed_change_kind / acceptance_checks / stop_conditions / forbidden_repeats / implementation_status`。
+    - 研究正向生产候选简化口径（2026-04-23，强约束）：若 `research_only` 的 paired control 已出现正向结果，且对应正式 preset / label family 已补齐契约、产物留痕、消费者边界与回退说明，`formal_evidence_summary.responsibility_layer_1_capability_handoff` 与 `priority_repair_plan` 必须同步输出 `selector_repair_production_candidates` 或等价生产候选状态；不得强制重复跑同一口径 formal paired control。显式 adopt 仍必须人工触发，禁止静默写正式 registry。人话：研究链已经用同批窗口证明更会帮真钱前排选股时，下一步应推进生产候选，而不是重复消耗一轮同样训练。
       - `explorer` 下一假设默认方向：`selector_explorer_repair_confirmation_v1`，目标是让候选更像“结构修复确认”，而不是纯高波动、过热强票或下跌飞刀。
       - `opportunistic` 当前已证伪方向：`selector_opportunistic_executable_quality_breakout_v1` 已完成 paired control，但把更深回撤、更差 20d/60d 的票推到前排；不得重复作为下一假设。
       - `opportunistic` 当前新增证伪方向（2026-04-23，北京时间）：`selector_opportunistic_front_row_drawdown_guard_v1` 已完成 paired control，但把 `weighted_top10_avg_return` 从 `-0.0241` 拉到 `-0.0662`、`weighted_total_score` 从 `-0.0074` 拉到 `-0.0317`；最新 20 个 val 日差异样本 `runtime_data/tmp/opportunistic_pair_top10_diff_sample_20260422_front_row.json` 显示，candidate 前 10 平均只和 baseline 重合 `1.05/10`，新增票平均 `20d=-0.1709 / 60d=-0.2843`、`20d_dd=0.2460 / 60d_dd=0.3673`，显著差于 baseline 被挤出票；不得 adopt，也不得继续作为默认下一假设。
-      - `opportunistic` 下一假设默认方向：`selector_opportunistic_style_horizon_weighting_v1`（研究态假设，正式 preset 仍冻结），目标是按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重新定义收益与回撤惩罚，保留短中期弹性，但禁止把北交所/小票深回撤轮动股大批推入前 10。
-      - 固定读板补充（2026-04-23，北京时间）：`formal_evidence_summary.responsibility_layer_1_capability_handoff.selector_repair_next_hypotheses[*].research_only_precheck` 必须明确输出 `dataset_precheck / training_precheck / formal_apply_blockers / next_required_evidence`；其中 `dataset_precheck.required_allow_flag=allow_experimental_multi_horizon_label`、`training_precheck.required_allow_flag=allow_experimental_research_label_families`。人话：以后看这条候选假设，不只知道设计权重，还能直接知道“为什么现在只能研究、要开什么开关、没补什么证据前不能训练”。
+      - `opportunistic` 当前生产候选方向：`selector_opportunistic_style_horizon_weighting_v1`（已从研究态假设推进为正式 preset 候选），目标是按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重新定义收益与回撤惩罚，保留短中期弹性，但禁止把北交所/小票深回撤轮动股大批推入前 10。
+      - `stable` 当前已证伪方向（2026-04-23，北京时间）：`fscope_s / stable_minus_crash_tail_v2` 在修复 `shared_dataset_build_incomplete` 后已按同窗口公平复跑；`weighted_top10_avg_return` 从 `0.0414` 降到 `-0.1101`、`weighted_total_score` 从 `0.0075` 降到 `-0.0296`，两项都属材料性负向；必须 `review_status=negative / adoption_recommendation=do_not_adopt`，且不得继续重复跑同 preset。人话：这条“简单删 `crash_tail_ratio_20d`”的路已经正式证明会把 `stable` 真钱前排带坏，不要再浪费训练轮次。
+      - `stable` 下一假设默认方向（2026-04-23，北京时间）：`selector_stable_compounding_consistency_v1`，目标是让候选更像“中长周期持续赚钱、回撤较浅、终点不大亏、收益路径更平滑”的复利腿，而不是继续靠单因子删减碰运气。
+      - `stable` 标签契约草案（2026-04-23，北京时间，强约束）
+        - 当前定位：`label_domain only`（老师信号实验，人话：先改模型学什么题，不改它看到哪些原料），且 `implementation_status=hypothesis_defined_not_implemented`。
+        - 当前训练目标：优先奖励 `20d / 60d` 持续正收益与路径平滑度；允许参考 `5d / 10d`，但不得让短期冲高掩盖中长周期不稳或终点大亏。
+        - 设计期固定权重：收益权重暂定 `5d=0.10 / 10d=0.20 / 20d=0.35 / 60d=0.35`；人话：`stable` 更看“慢慢赚、持续赚”，不是只看短期爆一下。
+        - 设计期风险惩罚：回撤惩罚暂定 `20d=0.45 / 60d=0.55`，终点大亏惩罚暂定 `20d=0.35 / 60d=0.65`；短期高弹性不得直接抵消中长周期深回撤或终点大亏。
+        - 路径一致性守则：`20d / 60d` 持续为正且回撤较浅的票，必须排在“靠单日冲高拉分、但后面回撤大或终点转亏”的票前面；candidate 新前 10 不得因为低波动假象而失去真实复利边。
+        - 业务验收：paired control 下至少满足 `stable_weighted_top10_avg_return_delta_positive_or_materially_less_negative`、`stable_weighted_total_score_not_materially_worse`、`20d_60d_return_stability_improves`、`20d_60d_drawdown_not_worse`、`non_target_traders_unchanged_or_explicitly_reviewed`。
+        - 停止条件：若出现 `weighted_top10_avg_return_material_negative`、`weighted_total_score_material_negative`、`20d_or_60d_drawdown_materially_worse`、`candidate_pool_overrotates_into_low_beta_without_compounding_edge`，必须停止，不得包装成“更稳”。
+        - 当前工程边界：在 formal preset、label family、manifest 留痕与最小单测补齐前，`formal_preset_precheck.status` 必须保持 `contract_and_preset_missing`；不得显示为 `ready_to_run`，也不得进入正式 registry。
+        - 固定禁止重复：`fscope_s`、`stable_minus_crash_tail_v2`、`delete_crash_tail_ratio_20d_only`。
+      - 固定读板补充（2026-04-23，北京时间）：`formal_evidence_summary.responsibility_layer_1_capability_handoff.selector_repair_next_hypotheses[*].formal_preset_precheck` 必须明确输出 `dataset_precheck / training_precheck / formal_apply_blockers / next_required_evidence`；`selector_opportunistic_style_horizon_weighting_v1` 当前为正式 preset，dataset 与 training 默认放行；未列入 formal family 的其他多周期标签仍必须走研究开关。人话：以后看这条候选假设，要能直接知道“能不能正式训、为什么能训、上线前还缺哪一步人工 adopt 与回滚留痕”。
         - 设计期固定权重：收益权重暂定 `5d=0.30 / 10d=0.35 / 20d=0.25 / 60d=0.10`；人话：机会型更看短中期赚钱，但不能完全不看 20d/60d 后劲。
         - 设计期风险惩罚：回撤惩罚暂定 `20d=0.45 / 60d=0.55`，终点大亏惩罚暂定 `20d=0.40 / 60d=0.60`；若 `20d_return < -0.12`、`60d_return < -0.20`、`20d_max_drawdown > 0.25` 或 `60d_max_drawdown > 0.35`，不得被高 5d/10d 弹性直接抵消。
         - 实现前置条件：当前标签构造入口主要吃单一 `horizon_days=5` 的 entry/exit 窗口；若不能先扩展为多周期 outcome 输入，禁止把该假设落成 preset，避免用单周期标签伪装成多周期风格题。
       - 当前训练入口（2026-04-23，北京时间）：`selector_explorer_repair_confirmation_v1` 仍已在 `tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment` 中作为单 trader 标签域 preset 落地，只允许用于 paired control，不允许直接 adopt；`selector_opportunistic_front_row_drawdown_guard_v1` 虽仍保留为历史可复盘 preset，但不得再作为 priority repair 默认下一条训练入口。
-      - 当前研究入口（2026-04-23，北京时间）：`selector_opportunistic_style_horizon_weighting_v1` 已在 `tools/run_stock_selector_quality_repair.py --retrain-research-trader-label-domain-experiment` 中落成研究专用执行入口；必须显式下传 `allow_experimental_research_label_families=true`，`reference_kind` 固定为 `paired_control_research_only_reference`，`can_support_formal_adopt=false`。人话：这条路线现在可以正式做研究 compare，但还不能冒充成正式可 adopt 训练方案。
-      - 验收方式：仍必须走 paired control（配对对照，人话：同一批窗口只改一个假设，和 baseline 公平比较），目标 trader 的 `weighted_top10_avg_return / weighted_total_score` 至少转正或明显少负，且非目标 trader 不得被静默带坏。
+      - 当前正式入口（2026-04-23，北京时间）：`selector_opportunistic_style_horizon_weighting_v1` 必须同时保留研究复盘入口与正式 preset 入口；正式训练不再需要 `allow_experimental_research_label_families=true`，但仍必须在 manifest / factor matrix / repair history 中留痕 label family、paired control 来源、生产候选原因与回滚 manifest。人话：研究能力已经转成可复核工程能力，但上线仍要看得见、退得回。
+      - 简化推进动作（2026-04-23，北京时间）：正向结果直接推进 `positive_ready_for_production_candidate`；微小正向进入观察；噪音或负向只记录/证伪，不再发明多层 formalize 待办。人话：门禁负责防止坏票进真钱前排，不负责让项目在重复流程里空转。
+      - 验收方式：已有 paired control（配对对照，人话：同一批窗口只改一个假设，和 baseline 公平比较）可作为生产候选证据；目标 trader 的 `weighted_top10_avg_return / weighted_total_score` 正向，且非目标 trader 不得被静默带坏。若未来样本窗口、训练代码或数据源发生实质变化，才需要补跑 formal paired control。
+      - 旧证据处理（2026-04-23，北京时间）：若 `pending_review` 记录缺 baseline、final_score 或 frozen quality delta，必须写成 `old_pending_evidence_insufficient`，不得继续占用“待复核”状态；若同一 trader 已有更新的 label-domain paired control，但改善只落在噪音带，只能写 `label_domain_evidence_weak_observe`。人话：旧证据不够就说不够，弱正向就观察，不能让报告看起来像“马上可以 adopt”。
     - 严格边界：该卡不得改变正式 selector registry、不得训练新模型、不得改订单/仓位、不得把 `selector_money_first_v2` 或最终 promotion 结论回灌 RL。
     - 人话：这是“下一步先修哪条选股题、哪些修法已经失败”的施工卡，不是新模型，也不是赚钱放行单。
 
@@ -1975,6 +1992,14 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
       - D1 observation 冻结清单（`2026-03-13` 起写死，防止训练输入偷偷漂移）
         - 当前版本总表入口固定为：`docs/architecture/MODEL_VERSION_REGISTRY.md`
           - 人话：以后模型版本规范先看这张总表，不要再靠零散 README 句子或旧记忆判断。
+        - 统一总表与机器状态文件同步纪律（2026-04-23，强约束）
+          - 人读总表固定为：`docs/architecture/MODEL_VERSION_REGISTRY.md`
+          - selector / RL 等模型继续保留各自机器状态文件，不合并成一个跨模型大状态文件
+          - 只要正式模型版本、manifest、per-trader scope、label family、training profile 或 registry current 发生变化，必须在同一次改动里同步更新：
+            - 对应机器状态文件
+            - `MODEL_VERSION_REGISTRY.md`
+            - `README.md` 与本契约中引用到的正式入口
+          - 禁止“机器状态已切换，但总表仍是旧版本”或“总表已写新版本，但机器状态仍未真正切换”。
         - 训练入口的 canonical 选择器改为 `extra_metadata.observation_schema_version`
           - 当前正式允许值先只保留一个：`d1_observation_v9_sector13`
           - 人话：以后要表达“训练到底吃哪套输入”，先看这个内部版本号，再看实际落盘的 `feature_set_id`，不再靠脚本名或零散开关猜。
@@ -2417,6 +2442,7 @@ Goal: provide replayable evolution monitoring facts for Web/UI without impacting
   - Trader RL 训练闭环（Phase C1，契约优先）
     - canonical 入口：`zservices/training/rl_training_runtime.py`
       - 只允许读取本地 SSOT（最小：本地 OHLCV + 交易日历）；禁止触网取数（RL 训练属于红线层，必须确定性可回放）。
+      - 内部纯 helper 允许按职责拆到 `zservices/training/rl_training_runtime_*.py`；正式训练入口、manifest 字段、latest/history 路径、promotion/registry 语义仍以 `rl_training_runtime.py` 对外行为为准。人话：可以把大文件里的计算小零件拆出去，但不能借拆文件改变谁能上岗、报告字段或落盘位置。
       - 必须以“两级火箭”的思想落地二级火箭：先 broad（多股票泛化训练）→ 再 fine（按 trader 候选池/风格适配微调）。
       - 必须落盘可回放事实：run manifest/history + 模型产物指针 + 评估摘要（多 horizon 指标）。
       - `stable / trend / opportunistic / explorer` trader 类的正式职责统一只认 `generate_signals(...) + generate_learning_fields(...)`；`StableTrader` 的历史 `predict_action(...)` 兼容壳已退役删除，不得再把 trader 类误读为还保留第二套推理入口。

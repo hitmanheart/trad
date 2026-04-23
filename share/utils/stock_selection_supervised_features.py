@@ -328,10 +328,21 @@ MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
     }
 )
 
+FORMAL_MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
+    {
+        "opportunistic_style_horizon_weighting_v1",
+    }
+)
+
 
 def is_multi_horizon_ranker_label_family(label_family: str) -> bool:
     family = str(label_family or "").strip().lower()
     return family in MULTI_HORIZON_RANKER_LABEL_FAMILIES
+
+
+def requires_experimental_multi_horizon_label_gate(label_family: str) -> bool:
+    family = str(label_family or "").strip().lower()
+    return is_multi_horizon_ranker_label_family(family) and family not in FORMAL_MULTI_HORIZON_RANKER_LABEL_FAMILIES
 
 
 def calc_terminal_loss_penalty(*, ret_open_h: float) -> float:

@@ -39,11 +39,15 @@ from share.utils.stock_selection_supervised_features import (
     calc_max_intraday_drawdown,
     is_multi_horizon_ranker_label_family,
     neutralize_labels_by_industry,
+    requires_experimental_multi_horizon_label_gate,
 )
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from zservices.trading.stock_selection_service import filter_universe_tradable_as_of_snapshot
 
 _R1_FUTURE_RETURN_HORIZONS = (5, 10, 20, 60)
+_DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS = 3
+_DAILY_SNAPSHOT_READ_RETRY_SLEEP_SECONDS = 0.15
+_DAILY_SNAPSHOT_READ_FAILURE_SAMPLE_LIMIT = 12
 
 
 def _yyyymmdd_to_iso(yyyymmdd: str) -> str:
@@ -91,6 +95,52 @@ def _iter_stock_daily_snapshot_paths(
         out.append(p)
     out.sort(key=lambda x: x.name)
     return out
+
+
+def _read_daily_snapshot_csv_with_retry(path: Path) -> tuple[pd.DataFrame | None, dict[str, Any] | None]:
+    last_error: Exception | None = None
+    for attempt in range(1, int(_DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS) + 1):
+        try:
+            frame = pd.read_csv(
+                path,
+                usecols=["trade_date", "symbol", "open", "high", "low", "close", "volume", "amount"],
+            )
+            return frame, None
+        except Exception as exc:  # pragma: no cover
+            last_error = exc
+            if attempt >= int(_DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS):
+                break
+            time.sleep(float(_DAILY_SNAPSHOT_READ_RETRY_SLEEP_SECONDS))
+    error = last_error if isinstance(last_error, Exception) else RuntimeError("daily_snapshot_read_failed")
+    return None, {
+        "snapshot_file": str(path).replace("\\", "/"),
+        "snapshot_date": str(path.name[:8]),
+        "error_type": type(error).__name__,
+        "error_message": str(error),
+        "attempts": int(_DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS),
+    }
+
+
+def _record_snapshot_read_success(stats: dict[str, Any]) -> None:
+    stats["snapshot_read_success_days"] = int(stats.get("snapshot_read_success_days") or 0) + 1
+
+
+def _record_snapshot_read_failure(*, stats: dict[str, Any], failure: dict[str, Any]) -> None:
+    stats["snapshot_read_failed_days"] = int(stats.get("snapshot_read_failed_days") or 0) + 1
+    samples = stats.get("snapshot_read_failure_samples")
+    if not isinstance(samples, list):
+        samples = []
+    if len(samples) < int(_DAILY_SNAPSHOT_READ_FAILURE_SAMPLE_LIMIT):
+        samples.append(
+            {
+                "snapshot_date": str(failure.get("snapshot_date") or ""),
+                "snapshot_file": str(failure.get("snapshot_file") or ""),
+                "error_type": str(failure.get("error_type") or ""),
+                "error_message": str(failure.get("error_message") or ""),
+                "attempts": int(failure.get("attempts") or 0),
+            }
+        )
+    stats["snapshot_read_failure_samples"] = samples
 
 
 def _resolve_stock_daily_daily_snapshot_dir() -> Path:
@@ -662,6 +712,10 @@ def _init_ranker_dataset_stats(
         "error": "",
         "daily_snapshot_dir": str(daily_dir).replace("\\", "/"),
         "snapshot_days": int(snapshot_days),
+        "snapshot_read_success_days": 0,
+        "snapshot_read_failed_days": 0,
+        "snapshot_read_failure_samples": [],
+        "snapshot_read_retry_attempts": int(_DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS),
         "lookahead_trading_days": int(lookahead),
         "purge_set_days": int(purge_set_days),
         "splits": {"train": 0, "val": 0, "test": 0},
@@ -714,7 +768,7 @@ def _init_ranker_dataset_stats(
 
 def _validate_label_family_preflight(*, cfg: SSOTRankerDatasetConfig) -> str | None:
     label_family = str(getattr(cfg, "label_family", "") or "").strip().lower()
-    if is_multi_horizon_ranker_label_family(label_family) and not bool(
+    if requires_experimental_multi_horizon_label_gate(label_family) and not bool(
         getattr(cfg, "allow_experimental_multi_horizon_label", False)
     ):
         return f"multi_horizon_label_family_requires_research_only_gate:{label_family}"
@@ -1211,14 +1265,16 @@ def build_ssot_ranker_datasets_shared_scan(
         as_of_date = _yyyymmdd_to_iso(p.name[:8])
         as_of_yyyymmdd = p.name[:8]
         stage_started_at = time.perf_counter()
-        try:
-            df_day = pd.read_csv(
-                p,
-                usecols=["trade_date", "symbol", "open", "high", "low", "close", "volume", "amount"],
-            )
-        except Exception:
+        df_day, snapshot_failure = _read_daily_snapshot_csv_with_retry(p)
+        if snapshot_failure is not None:
+            for stats in stats_by_trader.values():
+                if isinstance(stats, dict):
+                    _record_snapshot_read_failure(stats=stats, failure=snapshot_failure)
             continue
         _add_build_profile_elapsed(build_profile, "daily_snapshot_read", time.perf_counter() - stage_started_at)
+        for stats in stats_by_trader.values():
+            if isinstance(stats, dict):
+                _record_snapshot_read_success(stats)
         if df_day is None or df_day.empty or "symbol" not in df_day.columns:
             continue
 
@@ -1904,14 +1960,11 @@ def iter_ssot_cross_section_ranker_groups(
             as_of_yyyymmdd = p.name[:8]
 
             # Load daily cross-section snapshot (facts-only; local SSOT).
-            try:
-                df_day = pd.read_csv(
-                    p,
-                    usecols=["trade_date", "symbol", "open", "high", "low", "close", "volume", "amount"],
-                )
-            except Exception:
-                # If a snapshot file is corrupted/unreadable, skip the whole day (facts-only degradation).
+            df_day, snapshot_failure = _read_daily_snapshot_csv_with_retry(p)
+            if snapshot_failure is not None:
+                _record_snapshot_read_failure(stats=stats, failure=snapshot_failure)
                 continue
+            _record_snapshot_read_success(stats)
 
             if df_day is None or df_day.empty or "symbol" not in df_day.columns:
                 continue

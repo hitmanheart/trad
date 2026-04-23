@@ -256,6 +256,11 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     assert "review_case_pack_last.json.governance_summary.responsibility_layer_1_capability_handoff" in contracts
     assert "ready_for_selector_repair_plan_readonly" in contracts
     assert "不得新增脚本、不得新增独立 latest/history" in contracts
+    assert "stable` 当前已证伪方向" in contracts
+    assert "selector_stable_compounding_consistency_v1" in contracts
+    assert "label_domain only" in contracts
+    assert "5d=0.10 / 10d=0.20 / 20d=0.35 / 60d=0.35" in contracts
+    assert "stable_minus_crash_tail_v2" in contracts
     assert "formal_evidence_summary.responsibility_layer_2_completion" in contracts
     assert "trading_plan_brief_last.json.responsibility_layer_2_completion" in contracts
     assert "review_case_pack_last.json.governance_summary.responsibility_layer_2_completion" in contracts

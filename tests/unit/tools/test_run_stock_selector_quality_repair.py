@@ -194,7 +194,8 @@ def test_run_stock_selector_quality_repair_builds_review_report(tmp_path: Path) 
     rows_by_trader = {str(item["trader_type"]): item for item in priority_plan["recommendations"]}
     assert rows_by_trader["opportunistic"]["recommendation_status"] == "ready_to_run"
     assert rows_by_trader["opportunistic"]["feature_scope_experiment"] == "fscope_o"
-    assert rows_by_trader["explorer"]["recommendation_status"] == "pending_review"
+    assert rows_by_trader["explorer"]["recommendation_status"] == "old_pending_evidence_insufficient"
+    assert rows_by_trader["explorer"]["next_action"] == "mark_old_evidence_insufficient_do_not_rerun_same_scope_without_new_hypothesis"
     assert rows_by_trader["trend"]["recommendation_status"] == "already_active_in_production"
     assert "opportunistic" in priority_plan["focus_order"]
     assert out["inputs"]["paired_control_history_keep_runs"] == 6
@@ -322,7 +323,136 @@ def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_p
     assert "标签新方案可跑=explorer" in plan["summary_line"]
 
 
-def test_priority_repair_plan_suggests_research_only_label_for_negative_opportunistic_scope(tmp_path: Path) -> None:
+def test_priority_repair_plan_marks_old_explorer_scope_insufficient_and_observes_weak_label_evidence(tmp_path: Path) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    _write_json(
+        runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "quality_section": {
+                "upstream_selection_repair_priority": {
+                    "status": "ready",
+                    "priority_rows": [
+                        {
+                            "trader_type": "explorer",
+                            "priority_tier": "high",
+                            "blocking_horizons": ["20d", "60d"],
+                            "weighted_top10_avg_return": -0.06,
+                            "reason": "explorer 拖累 tail",
+                        }
+                    ],
+                }
+            }
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selection_quality_history" / "baseline_label.json",
+        {
+            "by_trader": {
+                "explorer": {
+                    "topk_quality_by_horizon": {
+                        "5d": {"avg_return": -0.060},
+                        "10d": {"avg_return": -0.060},
+                        "20d": {"avg_return": -0.060},
+                        "60d": {"avg_return": -0.060},
+                    }
+                }
+            }
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selection_quality_history" / "candidate_label.json",
+        {
+            "by_trader": {
+                "explorer": {
+                    "topk_quality_by_horizon": {
+                        "5d": {"avg_return": -0.059},
+                        "10d": {"avg_return": -0.059},
+                        "20d": {"avg_return": -0.059},
+                        "60d": {"avg_return": -0.059},
+                    }
+                }
+            }
+        },
+    )
+    matrix = {
+        "current_production": {
+            "feature_scope_by_trader": {
+                "explorer": "shared_scope_all_traders",
+            }
+        },
+        "pending_review_experiments": [
+            {
+                "run_id": "old_fscope_e_without_delta",
+                "feature_scope_experiment": "fscope_e",
+                "paired_control_run_id": "pair_old_missing",
+                "paired_control_role": "explorer_only_delta",
+                "target_traders": ["explorer"],
+            },
+            {
+                "run_id": "candidate_label_weak",
+                "label_domain_experiment": "selector_explorer_repair_confirmation_v1",
+                "trader_label_domain_experiment": "selector_explorer_repair_confirmation_v1",
+                "paired_control_run_id": "pair_label_weak",
+                "paired_control_role": "explorer_label_only_delta",
+                "target_traders": ["explorer"],
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate_label.json",
+                "final_score_layer": {
+                    "by_trader": [
+                        {"trader_type": "explorer", "weighted_total_score": -0.0169},
+                    ]
+                },
+            },
+        ],
+        "experiment_records": [
+            {
+                "run_id": "baseline_label_weak",
+                "paired_control_run_id": "pair_label_weak",
+                "paired_control_role": "baseline_shared",
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/baseline_label.json",
+                "final_score_layer": {
+                    "by_trader": [
+                        {"trader_type": "explorer", "weighted_total_score": -0.0165},
+                    ]
+                },
+            },
+            {
+                "run_id": "candidate_label_weak",
+                "label_domain_experiment": "selector_explorer_repair_confirmation_v1",
+                "trader_label_domain_experiment": "selector_explorer_repair_confirmation_v1",
+                "paired_control_run_id": "pair_label_weak",
+                "paired_control_role": "explorer_label_only_delta",
+                "target_traders": ["explorer"],
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate_label.json",
+                "final_score_layer": {
+                    "by_trader": [
+                        {"trader_type": "explorer", "weighted_total_score": -0.0169},
+                    ]
+                },
+            },
+        ],
+    }
+
+    plan = repair_tool._build_priority_repair_plan(
+        runtime_dir=runtime_dir,
+        as_of_date="2026-04-23",
+        rootcause_payload=json.loads((runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json").read_text(encoding="utf-8")),
+        factor_matrix_payload=matrix,
+    )
+
+    row = plan["recommendations"][0]
+    assert row["recommendation_status"] == "label_domain_evidence_weak_observe"
+    assert row["next_action"] == "observe_weak_label_evidence_or_design_new_hypothesis"
+    assert row["old_scope_evidence_status"] == "old_pending_evidence_insufficient"
+    assert "old_fscope_e_without_delta" in row["pending_review_run_ids"]
+    assert "candidate_label_weak" in row["pending_review_run_ids"]
+    assert row["paired_target_delta_summaries"][1]["top10_delta_materiality"] == "noise_band"
+    assert "弱证据观察=explorer" in plan["summary_line"]
+    assert "旧scope证据不足=explorer" in plan["summary_line"]
+
+
+def test_priority_repair_plan_suggests_formal_label_for_negative_opportunistic_scope(tmp_path: Path) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir = tmp_path / "runtime_data"
@@ -419,15 +549,325 @@ def test_priority_repair_plan_suggests_research_only_label_for_negative_opportun
     row = plan["recommendations"][0]
     assert row["trader_type"] == "opportunistic"
     assert row["recommendation_status"] == "pending_review_negative_do_not_adopt"
-    assert row["next_action"] == "do_not_adopt_same_preset_run_research_only_label_domain_experiment"
-    assert row["research_label_domain_experiment"] == "selector_opportunistic_style_horizon_weighting_v1"
-    assert row["research_label_paired_control_role"] == "opportunistic_label_only_delta"
-    assert row["research_label_evidence_strength"] == "research_only"
+    assert row["next_action"] == "do_not_adopt_same_preset_run_fallback_label_domain_experiment"
+    assert row["fallback_label_domain_experiment"] == "selector_opportunistic_style_horizon_weighting_v1"
+    assert row["fallback_label_paired_control_role"] == "opportunistic_label_only_delta"
     assert (
-        "--retrain-research-trader-label-domain-experiment selector_opportunistic_style_horizon_weighting_v1"
-        in row["research_label_suggested_command"]
+        "--retrain-trader-label-domain-experiment selector_opportunistic_style_horizon_weighting_v1"
+        in row["fallback_label_suggested_command"]
     )
-    assert "研究标签新方案可跑=opportunistic" in plan["summary_line"]
+    assert "标签新方案可跑=opportunistic" in plan["summary_line"]
+
+
+def test_priority_repair_plan_marks_latest_negative_stable_scope_as_do_not_adopt_without_rerun(tmp_path: Path) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    _write_json(
+        runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "quality_section": {
+                "upstream_selection_repair_priority": {
+                    "status": "ready",
+                    "priority_rows": [
+                        {
+                            "trader_type": "stable",
+                            "priority_tier": "high",
+                            "blocking_horizons": ["20d", "60d"],
+                            "weighted_top10_avg_return": -0.03,
+                            "reason": "stable 前排真钱层转负",
+                        }
+                    ],
+                }
+            }
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selection_quality_history" / "baseline_stable.json",
+        {
+            "by_trader": {
+                "stable": {
+                    "topk_quality_by_horizon": {
+                        "5d": {"avg_return": 0.02},
+                        "10d": {"avg_return": 0.03},
+                        "20d": {"avg_return": 0.04},
+                        "60d": {"avg_return": 0.05},
+                    }
+                }
+            }
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selection_quality_history" / "candidate_flat_stable.json",
+        {
+            "by_trader": {
+                "stable": {
+                    "topk_quality_by_horizon": {
+                        "5d": {"avg_return": 0.02},
+                        "10d": {"avg_return": 0.03},
+                        "20d": {"avg_return": 0.04},
+                        "60d": {"avg_return": 0.05},
+                    }
+                }
+            }
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selection_quality_history" / "candidate_negative_stable.json",
+        {
+            "by_trader": {
+                "stable": {
+                    "topk_quality_by_horizon": {
+                        "5d": {"avg_return": -0.01},
+                        "10d": {"avg_return": -0.02},
+                        "20d": {"avg_return": -0.10},
+                        "60d": {"avg_return": -0.14},
+                    }
+                }
+            }
+        },
+    )
+    matrix = {
+        "current_production": {
+            "feature_scope_by_trader": {
+                "stable": "shared_scope_all_traders",
+            }
+        },
+        "pending_review_experiments": [
+            {
+                "run_id": "stable_old_flat",
+                "generated_at": "2026-04-23T09:40:06+00:00",
+                "feature_scope_experiment": "fscope_s",
+                "paired_control_run_id": "pair_stable_old",
+                "paired_control_role": "stable_only_delta",
+                "target_traders": ["stable"],
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate_flat_stable.json",
+            },
+            {
+                "run_id": "stable_latest_negative",
+                "generated_at": "2026-04-23T12:15:42+00:00",
+                "feature_scope_experiment": "fscope_s",
+                "paired_control_run_id": "pair_stable_latest",
+                "paired_control_role": "stable_only_delta",
+                "target_traders": ["stable"],
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate_negative_stable.json",
+                "final_score_layer": {
+                    "by_trader": [
+                        {"trader_type": "stable", "weighted_total_score": -0.0296},
+                    ]
+                },
+            },
+        ],
+        "experiment_records": [
+            {
+                "run_id": "baseline_stable_old",
+                "generated_at": "2026-04-23T08:50:41+00:00",
+                "paired_control_run_id": "pair_stable_old",
+                "paired_control_role": "baseline_shared",
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/baseline_stable.json",
+                "final_score_layer": {
+                    "by_trader": [
+                        {"trader_type": "stable", "weighted_total_score": 0.0075},
+                    ]
+                },
+            },
+            {
+                "run_id": "stable_old_flat",
+                "generated_at": "2026-04-23T09:40:06+00:00",
+                "feature_scope_experiment": "fscope_s",
+                "paired_control_run_id": "pair_stable_old",
+                "paired_control_role": "stable_only_delta",
+                "target_traders": ["stable"],
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate_flat_stable.json",
+                "final_score_layer": {
+                    "by_trader": [
+                        {"trader_type": "stable", "weighted_total_score": 0.0075},
+                    ]
+                },
+            },
+            {
+                "run_id": "baseline_stable_latest",
+                "generated_at": "2026-04-23T12:00:00+00:00",
+                "paired_control_run_id": "pair_stable_latest",
+                "paired_control_role": "baseline_shared",
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/baseline_stable.json",
+                "final_score_layer": {
+                    "by_trader": [
+                        {"trader_type": "stable", "weighted_total_score": 0.0075},
+                    ]
+                },
+            },
+            {
+                "run_id": "stable_latest_negative",
+                "generated_at": "2026-04-23T12:15:42+00:00",
+                "feature_scope_experiment": "fscope_s",
+                "paired_control_run_id": "pair_stable_latest",
+                "paired_control_role": "stable_only_delta",
+                "target_traders": ["stable"],
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate_negative_stable.json",
+                "final_score_layer": {
+                    "by_trader": [
+                        {"trader_type": "stable", "weighted_total_score": -0.0296},
+                    ]
+                },
+            },
+        ],
+    }
+
+    plan = repair_tool._build_priority_repair_plan(
+        runtime_dir=runtime_dir,
+        as_of_date="2026-04-23",
+        rootcause_payload=json.loads((runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json").read_text(encoding="utf-8")),
+        factor_matrix_payload=matrix,
+    )
+
+    row = plan["recommendations"][0]
+    assert row["trader_type"] == "stable"
+    assert row["recommendation_status"] == "pending_review_negative_do_not_adopt"
+    assert row["next_action"] == "do_not_adopt_same_preset_design_new_hypothesis"
+    assert row["fallback_label_domain_experiment"] == ""
+    assert row["fallback_label_suggested_command"] == ""
+    assert row["paired_target_delta_summaries"][-1]["candidate_run_id"] == "stable_latest_negative"
+    assert row["paired_target_delta_summaries"][-1]["top10_delta_materiality"] == "material_negative"
+    assert "旧方案为负需新设计=stable" in plan["summary_line"]
+
+
+def test_priority_repair_plan_marks_positive_research_only_result_as_production_candidate(tmp_path: Path) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    _write_json(
+        runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        {
+            "quality_section": {
+                "upstream_selection_repair_priority": {
+                    "status": "ready",
+                    "priority_rows": [
+                        {
+                            "trader_type": "opportunistic",
+                            "priority_tier": "high",
+                            "blocking_horizons": ["20d", "60d"],
+                            "weighted_top10_avg_return": -0.0241,
+                            "reason": "opportunistic 拖累真钱前排",
+                        }
+                    ],
+                }
+            }
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selection_quality_history" / "baseline_o_pos.json",
+        {
+            "by_trader": {
+                "opportunistic": {
+                    "topk_quality_by_horizon": {
+                        "5d": {"avg_return": -0.0013},
+                        "10d": {"avg_return": -0.0297},
+                        "20d": {"avg_return": -0.0577},
+                        "60d": {"avg_return": -0.0329},
+                    }
+                }
+            }
+        },
+    )
+    _write_json(
+        runtime_dir / "stock_selection_quality_history" / "candidate_o_pos.json",
+        {
+            "by_trader": {
+                "opportunistic": {
+                    "topk_quality_by_horizon": {
+                        "5d": {"avg_return": 0.0098},
+                        "10d": {"avg_return": 0.1013},
+                        "20d": {"avg_return": 0.2094},
+                        "60d": {"avg_return": 0.4293},
+                    }
+                }
+            }
+        },
+    )
+    matrix = {
+        "current_production": {
+            "feature_scope_by_trader": {
+                "opportunistic": "shared_scope_all_traders",
+            }
+        },
+        "pending_review_experiments": [
+            {
+                "run_id": "candidate_run_o_pos",
+                "label_domain_experiment": "selector_opportunistic_style_horizon_weighting_v1",
+                "research_only_label_domain_experiment": "selector_opportunistic_style_horizon_weighting_v1",
+                "record_status": "research_only_tested_pending_review",
+                "reference_kind": "paired_control_research_only_reference",
+                "can_support_formal_adopt": False,
+                "paired_control_run_id": "pair_demo_o_pos",
+                "paired_control_role": "opportunistic_label_only_delta",
+                "target_traders": ["opportunistic"],
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate_o_pos.json",
+                "final_score_layer": {
+                    "by_trader": [
+                        {
+                            "trader_type": "opportunistic",
+                            "weighted_total_score": 0.0535,
+                            "weighted_top10_avg_return": 0.1027,
+                        }
+                    ]
+                },
+            }
+        ],
+        "experiment_records": [
+            {
+                "run_id": "baseline_run_o_pos",
+                "record_status": "retrained_reference",
+                "paired_control_run_id": "pair_demo_o_pos",
+                "paired_control_role": "baseline_shared",
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/baseline_o_pos.json",
+                "final_score_layer": {
+                    "by_trader": [
+                        {
+                            "trader_type": "opportunistic",
+                            "weighted_total_score": -0.0074,
+                            "weighted_top10_avg_return": -0.0241,
+                        }
+                    ]
+                },
+            },
+            {
+                "run_id": "candidate_run_o_pos",
+                "label_domain_experiment": "selector_opportunistic_style_horizon_weighting_v1",
+                "research_only_label_domain_experiment": "selector_opportunistic_style_horizon_weighting_v1",
+                "record_status": "research_only_tested_pending_review",
+                "reference_kind": "paired_control_research_only_reference",
+                "can_support_formal_adopt": False,
+                "paired_control_run_id": "pair_demo_o_pos",
+                "paired_control_role": "opportunistic_label_only_delta",
+                "target_traders": ["opportunistic"],
+                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate_o_pos.json",
+                "final_score_layer": {
+                    "by_trader": [
+                        {
+                            "trader_type": "opportunistic",
+                            "weighted_total_score": 0.0535,
+                            "weighted_top10_avg_return": 0.1027,
+                        }
+                    ]
+                },
+            },
+        ],
+    }
+
+    plan = repair_tool._build_priority_repair_plan(
+        runtime_dir=runtime_dir,
+        as_of_date="2026-04-23",
+        rootcause_payload=json.loads((runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json").read_text(encoding="utf-8")),
+        factor_matrix_payload=matrix,
+    )
+
+    row = plan["recommendations"][0]
+    assert row["recommendation_status"] == "positive_ready_for_production_candidate"
+    assert row["next_action"] == "manual_adopt_positive_manifest_to_production"
+    assert row["production_candidate_label_domain_experiment"] == "selector_opportunistic_style_horizon_weighting_v1"
+    assert row["production_candidate_run_ids"] == ["candidate_run_o_pos"]
+    assert "正向可进生产候选=opportunistic" in plan["summary_line"]
 
 
 def test_run_stock_selector_quality_repair_can_retrain_and_adopt(tmp_path: Path, monkeypatch) -> None:
@@ -815,6 +1255,8 @@ def test_run_stock_selector_quality_repair_failed_retrain_does_not_fallback_to_o
     assert out["acceptance_summary"]["status"] == "training_failed_no_fresh_quality"
     assert out["acceptance_summary"]["final_score_layer"]["ranking"] == []
     assert "shared_dataset_build_incomplete" in out["acceptance_summary"]["summary_line"]
+    assert out["adopt_readiness"]["status"] == "blocked_artifact_incomplete"
+    assert "当前不能 adopt" in out["adopt_readiness"]["headline"]
 
 
 def test_run_stock_selector_quality_repair_report_uses_refresh_history_when_only_refresh_snapshot(tmp_path: Path, monkeypatch) -> None:
@@ -908,12 +1350,15 @@ def test_run_stock_selector_quality_repair_passes_retrain_scope(tmp_path: Path, 
         retrain_exclude_feature_groups=["stock_behavior_daily_frame"],
         retrain_exclude_features=[],
         retrain_new_feature_coverage_gate_mode="repair_soft_drop",
+        retrain_max_date_yyyymmdd="20260412",
     )
 
     assert captured["excluded_feature_groups"] == ["stock_behavior_daily_frame"]
     assert captured["new_feature_coverage_gate_mode"] == "repair_soft_drop"
+    assert captured["max_date_yyyymmdd_override"] == "20260412"
     assert out["inputs"]["retrain_exclude_feature_groups"] == ["stock_behavior_daily_frame"]
     assert out["inputs"]["retrain_new_feature_coverage_gate_mode"] == "repair_soft_drop"
+    assert out["inputs"]["retrain_max_date_yyyymmdd"] == "20260412"
     assert out["retrain_result"]["training_parameter_snapshot"]["excluded_feature_groups"] == ["stock_behavior_daily_frame"]
     assert out["retrain_result"]["stock_selection_quality_frozen_snapshot_path"].endswith("stock_selection_quality_history/demo.json")
 

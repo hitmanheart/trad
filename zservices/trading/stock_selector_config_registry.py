@@ -123,6 +123,68 @@ def _style_fit_shadow_metadata_complete(metadata: dict[str, Any]) -> bool:
     return all(str(metadata.get(key) or "").strip() for key in _STYLE_FIT_SHADOW_METADATA_KEYS)
 
 
+def _selector_model_matrix_metadata_complete(metadata: dict[str, Any]) -> bool:
+    return (
+        isinstance(metadata.get("shared_selector_base"), dict)
+        and isinstance(metadata.get("per_trader_overrides"), dict)
+        and isinstance(metadata.get("selector_model_matrix_by_trader"), dict)
+    )
+
+
+def _build_selector_model_matrix_metadata(
+    *,
+    model_paths_by_trader: dict[str, Any],
+    feature_scope_by_trader: dict[str, Any],
+    feature_scope_signature_by_trader: dict[str, Any],
+    label_version_by_trader: dict[str, Any],
+    training_profile_id: str,
+    feature_set_version: str,
+    label_family_version: str,
+    target_traders: set[str] | None = None,
+) -> dict[str, Any]:
+    targets = set(target_traders or set())
+    shared_selector_base: dict[str, Any] = {
+        "selector_engine": "lgbm_ranker",
+        "feature_scope_id": STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
+        "training_profile_id": str(training_profile_id or ""),
+        "feature_set_version": str(feature_set_version or ""),
+        "label_family_version": str(label_family_version or ""),
+    }
+    selector_model_matrix_by_trader: dict[str, dict[str, Any]] = {}
+    per_trader_overrides: dict[str, dict[str, Any]] = {}
+    shared_traders: list[str] = []
+    for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+        trader_key = str(trader_type)
+        scope_id = str(feature_scope_by_trader.get(trader_key) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+        label_version = str(label_version_by_trader.get(trader_key) or "")
+        model_path = str(model_paths_by_trader.get(trader_key) or "")
+        override_kinds: list[str] = []
+        if scope_id != STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID:
+            override_kinds.append("feature_scope")
+        if label_version:
+            override_kinds.append("label_version")
+        if trader_key in targets:
+            override_kinds.append("targeted_adopt")
+        selector_model_matrix_by_trader[trader_key] = {
+            "model_path": model_path,
+            "feature_scope_id": scope_id,
+            "feature_scope_signature": str(feature_scope_signature_by_trader.get(trader_key) or ""),
+            "label_version": label_version,
+            "inherits_shared_feature_scope": scope_id == STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
+            "override_kinds": list(dict.fromkeys(override_kinds)),
+        }
+        if scope_id == STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID:
+            shared_traders.append(trader_key)
+        if override_kinds:
+            per_trader_overrides[trader_key] = dict(selector_model_matrix_by_trader[trader_key])
+    shared_selector_base["traders_using_shared_feature_scope"] = shared_traders
+    return {
+        "shared_selector_base": shared_selector_base,
+        "per_trader_overrides": per_trader_overrides,
+        "selector_model_matrix_by_trader": selector_model_matrix_by_trader,
+    }
+
+
 def _discover_matching_supervised_shadow_metadata(
     *,
     base_dir: str | Path,
@@ -281,6 +343,42 @@ class StockSelectorConfigRegistry:
                 )
                 data["current"] = current
                 changed = True
+            metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+            current_config = current.get("config") if isinstance(current.get("config"), dict) else {}
+            model_paths = (
+                current_config.get("lgbm_ranker_model_paths")
+                if isinstance(current_config.get("lgbm_ranker_model_paths"), dict)
+                else {}
+            )
+            if model_paths and not _selector_model_matrix_metadata_complete(metadata):
+                matrix_metadata = _build_selector_model_matrix_metadata(
+                    model_paths_by_trader=dict(model_paths),
+                    feature_scope_by_trader=(
+                        metadata.get("feature_scope_by_trader")
+                        if isinstance(metadata.get("feature_scope_by_trader"), dict)
+                        else {}
+                    ),
+                    feature_scope_signature_by_trader=(
+                        metadata.get("feature_scope_signature_by_trader")
+                        if isinstance(metadata.get("feature_scope_signature_by_trader"), dict)
+                        else {}
+                    ),
+                    label_version_by_trader=(
+                        metadata.get("label_version_by_trader")
+                        if isinstance(metadata.get("label_version_by_trader"), dict)
+                        else {}
+                    ),
+                    training_profile_id=str(metadata.get("training_profile_id") or ""),
+                    feature_set_version=str(metadata.get("feature_set_version") or ""),
+                    label_family_version=str(metadata.get("label_family_version") or ""),
+                    target_traders=set(metadata.get("targeted_adopt_trader_types") or []),
+                )
+                current["metadata"] = {
+                    **dict(metadata),
+                    **matrix_metadata,
+                }
+                data["current"] = current
+                changed = True
         if changed:
             self._save(env_tag, data)
 
@@ -332,12 +430,22 @@ class StockSelectorConfigRegistry:
         manifest_path: str | None = None,
         version_id: str | None = None,
         note: str | None = None,
+        target_trader_types: list[str] | tuple[str, ...] | None = None,
     ) -> dict[str, Any]:
         if not isinstance(manifest, dict):
             raise ValueError("invalid_manifest")
         raw_models = manifest.get("models")
         if not isinstance(raw_models, list):
             raise ValueError("invalid_manifest:no_models")
+
+        target_traders = {
+            str(item or "").strip().lower()
+            for item in list(target_trader_types or [])
+            if str(item or "").strip()
+        }
+        unknown_targets = sorted(target_traders.difference({str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES}))
+        if unknown_targets:
+            raise ValueError(f"invalid_target_trader_types:{','.join(unknown_targets)}")
 
         adopted_paths: dict[str, str] = {}
         label_version_by_trader: dict[str, str] = {}
@@ -355,8 +463,37 @@ class StockSelectorConfigRegistry:
             if label_version:
                 label_version_by_trader[trader_type] = label_version
 
-        if not adopted_paths:
+        candidate_adopted_paths = dict(adopted_paths)
+        if not candidate_adopted_paths:
             raise ValueError("invalid_manifest:no_successful_model_paths")
+        if target_traders:
+            missing_targets = sorted(target_traders.difference(set(candidate_adopted_paths.keys())))
+            if missing_targets:
+                raise ValueError(f"targeted_adopt_manifest_missing_trader_models:{','.join(missing_targets)}")
+
+            current = self.get_current(env_tag) or {}
+            current_config = current.get("config") if isinstance(current.get("config"), dict) else {}
+            current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+            current_paths = (
+                current_config.get("lgbm_ranker_model_paths")
+                if isinstance(current_config.get("lgbm_ranker_model_paths"), dict)
+                else {}
+            )
+            current_labels = (
+                current_metadata.get("label_version_by_trader")
+                if isinstance(current_metadata.get("label_version_by_trader"), dict)
+                else {}
+            )
+            for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+                trader_key = str(trader_type)
+                if trader_key in target_traders:
+                    continue
+                current_path = str(current_paths.get(trader_key) or "").strip()
+                if current_path:
+                    adopted_paths[trader_key] = current_path
+                current_label = str(current_labels.get(trader_key) or "").strip()
+                if current_label:
+                    label_version_by_trader[trader_key] = current_label
 
         raw_feature_scope_by_trader = manifest.get("feature_scope_by_trader")
         feature_scope_by_trader: dict[str, str] = {}
@@ -371,6 +508,22 @@ class StockSelectorConfigRegistry:
                 str(trader_type): STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
                 for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
             }
+        if target_traders:
+            current = self.get_current(env_tag) or {}
+            current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+            current_scopes = (
+                current_metadata.get("feature_scope_by_trader")
+                if isinstance(current_metadata.get("feature_scope_by_trader"), dict)
+                else {}
+            )
+            for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+                trader_key = str(trader_type)
+                if trader_key in target_traders:
+                    continue
+                feature_scope_by_trader[trader_key] = (
+                    str(current_scopes.get(trader_key) or "").strip()
+                    or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
+                )
 
         raw_feature_scope_signature_by_trader = manifest.get("feature_scope_signature_by_trader")
         feature_scope_signature_by_trader: dict[str, str] = {}
@@ -385,6 +538,22 @@ class StockSelectorConfigRegistry:
                 str(trader_type): str(feature_scope_by_trader.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
                 for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
             }
+        if target_traders:
+            current = self.get_current(env_tag) or {}
+            current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+            current_signatures = (
+                current_metadata.get("feature_scope_signature_by_trader")
+                if isinstance(current_metadata.get("feature_scope_signature_by_trader"), dict)
+                else {}
+            )
+            for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+                trader_key = str(trader_type)
+                if trader_key in target_traders:
+                    continue
+                feature_scope_signature_by_trader[trader_key] = (
+                    str(current_signatures.get(trader_key) or "").strip()
+                    or str(feature_scope_by_trader.get(trader_key) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+                )
 
         raw_scope_evidence_run_ids = manifest.get("scope_evidence_run_ids")
         scope_evidence_run_ids = [
@@ -405,6 +574,16 @@ class StockSelectorConfigRegistry:
             "lgbm_ranker_enabled": True,
             "lgbm_ranker_model_paths": dict(adopted_paths),
         }
+        selector_matrix_metadata = _build_selector_model_matrix_metadata(
+            model_paths_by_trader=adopted_paths,
+            feature_scope_by_trader=feature_scope_by_trader,
+            feature_scope_signature_by_trader=feature_scope_signature_by_trader,
+            label_version_by_trader=label_version_by_trader,
+            training_profile_id=str(manifest.get("training_profile_id") or ""),
+            feature_set_version=str(manifest.get("feature_set_version") or ""),
+            label_family_version=str(manifest.get("label_family_version") or ""),
+            target_traders=target_traders,
+        )
         metadata = {
             "selector_engine": "lgbm_ranker",
             "manifest_path": str(manifest_path or ""),
@@ -420,6 +599,10 @@ class StockSelectorConfigRegistry:
             "label_version_by_trader": dict(label_version_by_trader),
             "feature_scope_by_trader": dict(feature_scope_by_trader),
             "feature_scope_signature_by_trader": dict(feature_scope_signature_by_trader),
+            "shared_selector_base": dict(selector_matrix_metadata.get("shared_selector_base") or {}),
+            "per_trader_overrides": dict(selector_matrix_metadata.get("per_trader_overrides") or {}),
+            "selector_model_matrix_by_trader": dict(selector_matrix_metadata.get("selector_model_matrix_by_trader") or {}),
+            "targeted_adopt_trader_types": sorted(target_traders),
             "scope_evidence_run_ids": list(scope_evidence_run_ids),
             "scope_decision_note": str(scope_decision_note),
             "note": str(note or ""),

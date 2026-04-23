@@ -152,6 +152,93 @@ def test_adopt_lgbm_manifest_defaults_shared_scope_when_manifest_missing_scope_f
     assert str(meta.get("style_fit_shadow_refreshed_at") or "").strip()
 
 
+def test_targeted_lgbm_manifest_adopt_preserves_other_trader_models(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    reg.ensure_bootstrap_defaults(env_tag="global")
+    reg.adopt_lgbm_ranker_manifest(
+        env_tag="global",
+        manifest={
+            "as_of_date": "2026-04-13",
+            "job_id": "old_prod",
+            "training_profile_id": "profile_old",
+            "feature_set_version": "features_old",
+            "label_family_version": "label_v7",
+            "models": [
+                {"success": True, "trader_type": "stable", "model_path": "/models/stable_old.pkl", "label_version": "label_v7_quality_guard_v2"},
+                {"success": True, "trader_type": "trend", "model_path": "/models/trend_old.pkl", "label_version": "label_v7_trend_retention_v2"},
+                {"success": True, "trader_type": "opportunistic", "model_path": "/models/opportunistic_old.pkl", "label_version": "label_v7_asymmetric_offense_v2"},
+                {"success": True, "trader_type": "explorer", "model_path": "/models/explorer_old.pkl", "label_version": "label_v7_structural_repair_v1"},
+            ],
+            "feature_scope_by_trader": {
+                "stable": "shared_scope_all_traders",
+                "trend": "trend_minus_legacy_noise_keep_core_v1",
+                "opportunistic": "shared_scope_all_traders",
+                "explorer": "shared_scope_all_traders",
+            },
+            "feature_scope_signature_by_trader": {
+                "stable": "shared_scope_all_traders",
+                "trend": "trend_noise_sig",
+                "opportunistic": "shared_scope_all_traders",
+                "explorer": "shared_scope_all_traders",
+            },
+        },
+        manifest_path="runtime_data/old_prod_manifest.json",
+        note="old_prod",
+    )
+
+    current = reg.adopt_lgbm_ranker_manifest(
+        env_tag="global",
+        manifest={
+            "as_of_date": "2026-04-23",
+            "job_id": "opportunistic_candidate",
+            "training_profile_id": "profile_new",
+            "feature_set_version": "features_new",
+            "label_family_version": "label_v7",
+            "models": [
+                {"success": True, "trader_type": "stable", "model_path": "/models/stable_candidate_should_not_apply.pkl", "label_version": "label_v7_quality_guard_v9"},
+                {"success": True, "trader_type": "trend", "model_path": "/models/trend_candidate_should_not_apply.pkl", "label_version": "label_v7_trend_noise_v9"},
+                {"success": True, "trader_type": "opportunistic", "model_path": "/models/opportunistic_new.pkl", "label_version": "label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5"},
+                {"success": True, "trader_type": "explorer", "model_path": "/models/explorer_candidate_should_not_apply.pkl", "label_version": "label_v7_explorer_v9"},
+            ],
+            "feature_scope_by_trader": {
+                "stable": "shared_scope_all_traders",
+                "trend": "shared_scope_all_traders",
+                "opportunistic": "shared_scope_all_traders",
+                "explorer": "shared_scope_all_traders",
+            },
+            "feature_scope_signature_by_trader": {
+                "stable": "shared_scope_all_traders",
+                "trend": "shared_scope_all_traders",
+                "opportunistic": "shared_scope_all_traders",
+                "explorer": "shared_scope_all_traders",
+            },
+        },
+        manifest_path="runtime_data/opportunistic_candidate_manifest.json",
+        note="targeted_opportunistic",
+        target_trader_types=["opportunistic"],
+    )
+
+    model_paths = (current.get("config") or {}).get("lgbm_ranker_model_paths") or {}
+    metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    labels = metadata.get("label_version_by_trader") or {}
+    scopes = metadata.get("feature_scope_by_trader") or {}
+    matrix = metadata.get("selector_model_matrix_by_trader") or {}
+
+    assert model_paths["opportunistic"] == "/models/opportunistic_new.pkl"
+    assert model_paths["stable"] == "/models/stable_old.pkl"
+    assert model_paths["trend"] == "/models/trend_old.pkl"
+    assert model_paths["explorer"] == "/models/explorer_old.pkl"
+    assert labels["opportunistic"] == "label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5"
+    assert labels["trend"] == "label_v7_trend_retention_v2"
+    assert scopes["trend"] == "trend_minus_legacy_noise_keep_core_v1"
+    assert metadata["targeted_adopt_trader_types"] == ["opportunistic"]
+    assert matrix["trend"]["feature_scope_id"] == "trend_minus_legacy_noise_keep_core_v1"
+    assert matrix["opportunistic"]["model_path"] == "/models/opportunistic_new.pkl"
+    assert "targeted_adopt" in matrix["opportunistic"]["override_kinds"]
+
+
 def test_ensure_bootstrap_defaults_backfills_missing_style_fit_shadow_metadata_from_manifest(tmp_path: Path) -> None:
     from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 
