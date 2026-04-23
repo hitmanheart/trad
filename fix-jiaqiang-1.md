@@ -3792,16 +3792,32 @@
   - 材料性判断：`top10_delta_materiality=material_negative`，`total_score_delta_materiality=material_negative`。
   - 产物完整性：candidate manifest 已完整，`snapshot_days=357 / snapshot_read_success_days=357 / snapshot_read_failed_days=0`；这次已经不是“数据不完整”，而是业务结果本身为负。
   - 当前结论：`fscope_s / stable_minus_crash_tail_v2` 正式记为已证伪、不可 adopt、不得重复跑同 preset。
-  - 下一步方向：改做 `selector_stable_compounding_consistency_v1` 一类更贴合 `stable`“复利、持续盈利、回撤更稳”的标签假设，不再继续围绕“简单删一个 crash_tail 因子”打转。
-  - `stable` 下一条标签契约草案（2026-04-23，北京时间）
+  - 当时下一步方向：改做 `selector_stable_compounding_consistency_v1` 一类更贴合 `stable`“复利、持续盈利、回撤更稳”的标签假设，不再继续围绕“简单删一个 crash_tail 因子”打转。
+  - `stable` 当时标签契约草案（2026-04-23，北京时间；已于 2026-04-24 完成 paired control 并证伪）
     - 我们想做什么：把 `stable` 的老师标签从“删一个风险因子”改成“奖励中长周期持续赚钱、惩罚深回撤和终点大亏”的复利型题目。
     - 为什么要做：`stable` 真正想赚的是慢慢赚、稳着赚；如果只删一个 `crash_tail_ratio_20d`，会误删本来能稳定复利的票，结果真钱前排反而更差。
     - 做完如何判断有没有用：未来 paired control 要重点看 `stable weighted_top10_avg_return` 是否转正或明显少亏、`weighted_total_score` 是否不被材料性拖坏、`20d / 60d` 回撤是否不恶化。
     - 当前设计权重：收益权重暂定 `5d=0.10 / 10d=0.20 / 20d=0.35 / 60d=0.35`。
     - 当前风险约束：回撤惩罚暂定 `20d=0.45 / 60d=0.55`，终点大亏惩罚暂定 `20d=0.35 / 60d=0.65`。
+    - 当前硬风险线：`20d_return_floor=-0.08`、`60d_return_floor=-0.12`、`20d_max_drawdown_ceiling=0.18`、`60d_max_drawdown_ceiling=0.24`。
     - 路径守则：`20d / 60d` 持续为正、回撤更浅、终点不大亏的票，必须排在“短期冲一下但后面转差”的票前面。
-    - 当前工程边界：本轮只做契约设计，不接训练入口、不改正式 registry、不新增 latest/history。
+    - 当前工程边界：formal preset 设计稿已接入训练入口，但还没跑 paired control；当前不改正式 registry、不新增 latest/history。
     - 当前停止条件：若后续 paired control 出现 `weighted_top10_avg_return` 或 `weighted_total_score` 材料性负向，或 `20d / 60d` 回撤明显变差，必须停止，不得包装成“更稳”。
+  - `stable` 新标签复核结果（2026-04-24，北京时间，`scheduler_iofast`）
+    - 已对 `selector_stable_compounding_consistency_v1` 做同窗口 paired control：最终 report 为 `runtime_data/stock_selector_quality_repair_history/2026-04-23__selector_quality_repair__20260423T140759Z.json`，前排差异样本为 `runtime_data/tmp/stable_pair_top10_diff_sample_20260423.json`。
+    - 结论先说：当前不能 adopt。首页已明确写成 `当前不能 adopt：stable 前排真钱层未改善(delta_top10=-0.0259)`。
+    - 关键 delta：`stable delta_weighted_top10_avg_return=-0.0259457276`，`stable delta_weighted_total_score=+0.0093611187`。人话：综合分有一点改善，但真钱前排收益反而更差。
+    - 前排差异复盘：最近 20 个 val 日里，candidate 与 baseline 前 10 平均只重合 `0.05/10`；高频被换入前排的票集中在 `600710.SH / 000498.SZ / 600507.SH / 000950.SZ / 002258.SZ`。
+    - 样本平均画像：candidate 新增前排股票平均 `5d=+0.0028 / 10d=+0.0041 / 20d=-0.0058 / 60d=+0.0505`，baseline 被挤出票平均 `5d=+0.0104 / 10d=+0.0211 / 20d=+0.0210 / 60d=+0.0759`。人话：新题更偏“更平”，但把本来更能持续赚钱的票挤掉了。
+    - 最差样本日：`2025-12-01` 与 `2025-12-05` 都出现 `overlap_count=0`，candidate 新增票 `20d` 平均分别为 `-0.0700 / -0.0518`，而 baseline 被挤出票 `20d` 平均为 `+0.0548 / +0.0120`。人话：不是基础股票池的问题，而是排序方向把更弱的票推到了真钱前排。
+    - 当前业务结论：`selector_stable_compounding_consistency_v1` 正式记为已证伪、不可 adopt、不得重复跑同 preset；失败根因不是“更稳没意义”，而是“只强调更稳，导致中长复利边被压没”。
+  - `stable` 下一条标签契约草案（2026-04-24，北京时间）
+    - 新 hypothesis：`selector_stable_compounding_quality_floor_v1`
+    - 我们想做什么：先给 `20d / 60d` 中长复利收益设硬地板，只有先守住真实赚钱能力，才允许再用“较浅回撤、路径更平滑”去加分。
+    - 为什么要做：这次失败已经证明，单纯奖励“更平滑、更稳”会把低波动但赚钱不够的票推到前排；`stable` 要的是“稳稳赚钱”，不是“看起来稳定但实际复利变弱”。
+    - 做完如何判断有没有用：未来 paired control 要重点看 `stable weighted_top10_avg_return` 是否转正或明显少亏、`weighted_total_score` 是否不被材料性拖坏、candidate 新增前排股票的 `20d / 60d` 平均收益是否不低于 baseline 被挤出票、以及前 10 不再出现这种近乎整排换人的过度旋转。
+    - 当前设计方向：把“收益地板”放在“平滑度奖励”之前，避免 `candidate_pool_overrotates_into_low_beta_without_compounding_edge`（人话：不要再把低波动但后面赚不出来的票，当成 stable 前排优等生）。
+    - 当前工程边界：formal preset 设计稿、训练入口、formal precheck 与最小单测已补齐；当前仍不改正式 registry、不新增 latest/history，下一步必须先跑 paired control。
 
 ## 9）停止条件
 

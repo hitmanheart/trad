@@ -274,3 +274,63 @@ def test_multi_horizon_opportunistic_label_penalizes_deeper_long_horizon_drawdow
     )
     assert shallow is not None and deep is not None
     assert float(shallow) > float(deep)
+
+
+def test_multi_horizon_stable_label_rewards_compounding_consistency_over_short_spike() -> None:
+    consistent = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_compounding_consistency_v1",
+        future_returns_by_horizon={"5d": 0.02, "10d": 0.04, "20d": 0.08, "60d": 0.14},
+        future_max_drawdowns_by_horizon={"20d": 0.08, "60d": 0.12},
+    )
+    brittle = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_compounding_consistency_v1",
+        future_returns_by_horizon={"5d": 0.09, "10d": 0.10, "20d": -0.02, "60d": -0.04},
+        future_max_drawdowns_by_horizon={"20d": 0.16, "60d": 0.22},
+    )
+    assert consistent is not None and brittle is not None
+    assert float(consistent) > float(brittle)
+
+
+def test_multi_horizon_stable_label_hard_risk_guard_blocks_deep_drawdown_path() -> None:
+    guarded = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_compounding_consistency_v1",
+        future_returns_by_horizon={"5d": 0.03, "10d": 0.05, "20d": -0.10, "60d": -0.16},
+        future_max_drawdowns_by_horizon={"20d": 0.24, "60d": 0.31},
+    )
+    controlled = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_compounding_consistency_v1",
+        future_returns_by_horizon={"5d": 0.02, "10d": 0.04, "20d": 0.06, "60d": 0.10},
+        future_max_drawdowns_by_horizon={"20d": 0.09, "60d": 0.14},
+    )
+    assert guarded is not None and controlled is not None
+    assert float(controlled) > float(guarded)
+
+
+def test_multi_horizon_stable_quality_floor_rewards_real_compounding_edge_over_low_beta_flat_path() -> None:
+    compounding = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_compounding_quality_floor_v1",
+        future_returns_by_horizon={"5d": 0.01, "10d": 0.03, "20d": 0.07, "60d": 0.13},
+        future_max_drawdowns_by_horizon={"20d": 0.08, "60d": 0.13},
+    )
+    flat = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_compounding_quality_floor_v1",
+        future_returns_by_horizon={"5d": 0.01, "10d": 0.02, "20d": 0.01, "60d": 0.03},
+        future_max_drawdowns_by_horizon={"20d": 0.04, "60d": 0.07},
+    )
+    assert compounding is not None and flat is not None
+    assert float(compounding) > float(flat)
+
+
+def test_multi_horizon_stable_quality_floor_positive_return_floor_blocks_smooth_but_weak_path() -> None:
+    guarded = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_compounding_quality_floor_v1",
+        future_returns_by_horizon={"5d": 0.02, "10d": 0.02, "20d": 0.00, "60d": 0.04},
+        future_max_drawdowns_by_horizon={"20d": 0.05, "60d": 0.08},
+    )
+    qualified = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_compounding_quality_floor_v1",
+        future_returns_by_horizon={"5d": 0.01, "10d": 0.03, "20d": 0.05, "60d": 0.10},
+        future_max_drawdowns_by_horizon={"20d": 0.08, "60d": 0.12},
+    )
+    assert guarded is not None and qualified is not None
+    assert float(qualified) > float(guarded)

@@ -722,21 +722,28 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_stable_next_hy
     assert review["review_status"] == "negative"
     assert review["adoption_recommendation"] == "do_not_adopt"
     assert hypothesis["trader_type"] == "stable"
-    assert hypothesis["hypothesis_id"] == "selector_stable_compounding_consistency_v1"
-    assert hypothesis["proposed_change_kind"] == "candidate_hypothesis_not_implemented"
-    assert hypothesis["implementation_status"] == "hypothesis_defined_not_implemented"
-    assert hypothesis["formal_preset_precheck"]["status"] == "contract_and_preset_missing"
-    assert hypothesis["formal_preset_precheck"]["evidence_strength"] == "hypothesis_only"
-    assert hypothesis["paired_control_training_allowed"] is False
-    assert hypothesis["research_execution_entry_ready"] is False
-    assert hypothesis["proposed_label_contract"]["contract_status"] == "draft_not_implemented"
+    assert hypothesis["hypothesis_id"] == "selector_stable_compounding_quality_floor_v1"
+    assert hypothesis["proposed_change_kind"] == "implemented_preset_label_domain_only"
+    assert hypothesis["implementation_status"] == "implemented_preset_pending_paired_control"
+    assert hypothesis["formal_preset_precheck"]["status"] == "formal_preset_trainable_by_default"
+    assert hypothesis["formal_preset_precheck"]["evidence_strength"] == "formal_preset"
+    assert hypothesis["paired_control_training_allowed"] is True
+    assert hypothesis["research_execution_entry_ready"] is True
+    assert hypothesis["proposed_label_contract"]["contract_status"] == "formal_preset_trainable"
     assert hypothesis["proposed_label_contract"]["return_horizon_weights"] == {
-        "5d": 0.10,
-        "10d": 0.20,
+        "5d": 0.05,
+        "10d": 0.15,
         "20d": 0.35,
-        "60d": 0.35,
+        "60d": 0.45,
+    }
+    assert hypothesis["proposed_label_contract"]["hard_risk_guards"] == {
+        "20d_return_floor": 0.02,
+        "60d_return_floor": 0.06,
+        "20d_max_drawdown_ceiling": 0.16,
+        "60d_max_drawdown_ceiling": 0.22,
     }
     assert "stable_minus_crash_tail_v2" in hypothesis["forbidden_repeats"]
+    assert "selector_stable_compounding_consistency_v1" in hypothesis["forbidden_repeats"]
 
 
 def test_build_responsibility_layer_1_capability_handoff_marks_positive_research_as_production_candidate() -> None:

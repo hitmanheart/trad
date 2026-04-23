@@ -724,12 +724,78 @@ def test_priority_repair_plan_marks_latest_negative_stable_scope_as_do_not_adopt
     row = plan["recommendations"][0]
     assert row["trader_type"] == "stable"
     assert row["recommendation_status"] == "pending_review_negative_do_not_adopt"
-    assert row["next_action"] == "do_not_adopt_same_preset_design_new_hypothesis"
-    assert row["fallback_label_domain_experiment"] == ""
-    assert row["fallback_label_suggested_command"] == ""
+    assert row["next_action"] == "do_not_adopt_same_preset_run_fallback_label_domain_experiment"
+    assert row["fallback_label_domain_experiment"] == "selector_stable_compounding_quality_floor_v1"
+    assert (
+        "--retrain-trader-label-domain-experiment selector_stable_compounding_quality_floor_v1"
+        in row["fallback_label_suggested_command"]
+    )
     assert row["paired_target_delta_summaries"][-1]["candidate_run_id"] == "stable_latest_negative"
     assert row["paired_target_delta_summaries"][-1]["top10_delta_materiality"] == "material_negative"
     assert "旧方案为负需新设计=stable" in plan["summary_line"]
+    assert "标签新方案可跑=stable" in plan["summary_line"]
+
+
+def test_run_stock_selector_quality_repair_applies_stable_compounding_quality_floor_label_domain_experiment(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    _write_json(runtime_dir / "stock_selection_quality_last.json", {"by_trader": {}})
+    _write_json(runtime_dir / "stock_selection_quality_weekly_rollup_last.json", {"status": "ok"})
+    _write_json(runtime_dir / "stock_selection_factor_governance_last.json", {"status": "ok", "group_rollups": []})
+    _write_json(runtime_dir / "promotion_evidence_last.json", {"profitability_gate": {"status": "pass", "reason": "ok"}})
+
+    captured: dict[str, object] = {}
+
+    def _fake_retrain(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        return {
+            "success": True,
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
+            "training_profile_id": "profile_demo__stable_compounding_quality_floor_label",
+            "paired_control_run_id": "pair_demo_selector_s_001",
+            "paired_control_role": "stable_label_only_delta",
+            "training_parameter_snapshot": {
+                "label_spec_overrides_by_trader": dict(kwargs.get("label_spec_overrides_by_trader") or {}),
+            },
+            "stock_selection_quality_snapshot_path": "runtime_data/stock_selection_quality_last.json",
+            "stock_selection_quality_frozen_snapshot_path": "runtime_data/stock_selection_quality_history/demo.json",
+            "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/demo.json",
+            "stock_selection_quality_summary_by_trader": {},
+            "models": [],
+        }
+
+    monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
+
+    out = repair_tool.run_stock_selector_quality_repair(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-04-23",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        refresh_training_manifest_snapshot=False,
+        manifest_path=None,
+        run_retrain=True,
+        auto_adopt=False,
+        env_tag="global",
+        note="demo",
+        write=False,
+        retrain_trader_label_domain_experiment="selector_stable_compounding_quality_floor_v1",
+        retrain_paired_control_run_id="pair_demo_selector_s_001",
+    )
+
+    overrides = dict(captured["label_spec_overrides_by_trader"] or {})
+    assert list(overrides.keys()) == ["stable"]
+    assert overrides["stable"]["label_family"] == "stable_compounding_quality_floor_v1"
+    assert out["inputs"]["retrain_paired_control_role"] == "stable_label_only_delta"
+    assert out["experiment_accounting"]["trader_label_domain_experiment"] == (
+        "selector_stable_compounding_quality_floor_v1"
+    )
+    assert out["paired_control_plan"]["target_traders"] == ["stable"]
 
 
 def test_priority_repair_plan_marks_positive_research_only_result_as_production_candidate(tmp_path: Path) -> None:
@@ -1257,6 +1323,73 @@ def test_run_stock_selector_quality_repair_failed_retrain_does_not_fallback_to_o
     assert "shared_dataset_build_incomplete" in out["acceptance_summary"]["summary_line"]
     assert out["adopt_readiness"]["status"] == "blocked_artifact_incomplete"
     assert "当前不能 adopt" in out["adopt_readiness"]["headline"]
+
+
+def test_build_report_adopt_readiness_returns_not_paired_control_candidate_when_pair_identity_missing() -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    out = repair_tool._build_report_adopt_readiness(
+        factor_matrix_payload={},
+        effective_quality_payload={},
+        acceptance_summary={},
+        retrain_result={},
+        paired_control_plan={},
+    )
+
+    assert out["status"] == "not_paired_control_candidate"
+    assert out["paired_control_run_id"] == ""
+    assert out["paired_control_role"] == ""
+    assert out["target_traders"] == []
+
+
+def test_build_report_adopt_readiness_returns_missing_baseline_pair_when_baseline_absent(tmp_path: Path) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    candidate_path = runtime_dir / "stock_selection_quality_history" / "candidate.json"
+    _write_json(
+        candidate_path,
+        {
+            "by_trader": {
+                "stable": {
+                    "topk_quality_by_horizon": {
+                        "20d": {"avg_return": 0.02},
+                        "60d": {"avg_return": 0.03},
+                    }
+                }
+            }
+        },
+    )
+
+    out = repair_tool._build_report_adopt_readiness(
+        factor_matrix_payload={
+            "experiment_records": [
+                {
+                    "run_id": "candidate_only",
+                    "paired_control_run_id": "pair_demo_missing_base",
+                    "paired_control_role": "stable_only_delta",
+                    "stock_selection_quality_history_path": candidate_path.as_posix(),
+                }
+            ]
+        },
+        effective_quality_payload={},
+        acceptance_summary={},
+        retrain_result={
+            "success": True,
+            "paired_control_run_id": "pair_demo_missing_base",
+            "paired_control_role": "stable_only_delta",
+        },
+        paired_control_plan={
+            "paired_control_run_id": "pair_demo_missing_base",
+            "paired_control_role": "stable_only_delta",
+            "target_traders": ["stable"],
+        },
+    )
+
+    assert out["status"] == "missing_baseline_pair"
+    assert out["paired_control_run_id"] == "pair_demo_missing_base"
+    assert out["paired_control_role"] == "stable_only_delta"
+    assert out["reasons"] == ["missing_baseline_shared_record"]
 
 
 def test_run_stock_selector_quality_repair_report_uses_refresh_history_when_only_refresh_snapshot(tmp_path: Path, monkeypatch) -> None:

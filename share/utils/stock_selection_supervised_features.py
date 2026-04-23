@@ -325,14 +325,54 @@ MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
     {
         "style_horizon_weighting_v1",
         "opportunistic_style_horizon_weighting_v1",
+        "stable_compounding_consistency_v1",
+        "stable_compounding_quality_floor_v1",
     }
 )
 
 FORMAL_MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
     {
         "opportunistic_style_horizon_weighting_v1",
+        "stable_compounding_consistency_v1",
+        "stable_compounding_quality_floor_v1",
     }
 )
+
+MULTI_HORIZON_RANKER_LABEL_DEFAULTS: dict[str, dict[str, Any]] = {
+    "opportunistic_style_horizon_weighting_v1": {
+        "return_horizon_weights": {"5d": 0.30, "10d": 0.35, "20d": 0.25, "60d": 0.10},
+        "drawdown_penalty_weights": {"20d": 0.45, "60d": 0.55},
+        "terminal_loss_penalty_weights": {"20d": 0.40, "60d": 0.60},
+        "hard_risk_guards": {
+            "20d_return_floor": -0.12,
+            "60d_return_floor": -0.20,
+            "20d_max_drawdown_ceiling": 0.25,
+            "60d_max_drawdown_ceiling": 0.35,
+        },
+    },
+    "stable_compounding_consistency_v1": {
+        "return_horizon_weights": {"5d": 0.10, "10d": 0.20, "20d": 0.35, "60d": 0.35},
+        "drawdown_penalty_weights": {"20d": 0.45, "60d": 0.55},
+        "terminal_loss_penalty_weights": {"20d": 0.35, "60d": 0.65},
+        "hard_risk_guards": {
+            "20d_return_floor": -0.08,
+            "60d_return_floor": -0.12,
+            "20d_max_drawdown_ceiling": 0.18,
+            "60d_max_drawdown_ceiling": 0.24,
+        },
+    },
+    "stable_compounding_quality_floor_v1": {
+        "return_horizon_weights": {"5d": 0.05, "10d": 0.15, "20d": 0.35, "60d": 0.45},
+        "drawdown_penalty_weights": {"20d": 0.40, "60d": 0.60},
+        "terminal_loss_penalty_weights": {"20d": 0.30, "60d": 0.70},
+        "hard_risk_guards": {
+            "20d_return_floor": 0.02,
+            "60d_return_floor": 0.06,
+            "20d_max_drawdown_ceiling": 0.16,
+            "60d_max_drawdown_ceiling": 0.22,
+        },
+    },
+}
 
 
 def is_multi_horizon_ranker_label_family(label_family: str) -> bool:
@@ -701,9 +741,10 @@ def build_ranker_label_from_multi_horizon_outcomes(
 ) -> float | None:
     """从多周期 future outcome 聚合单标量标签。
 
-    当前只用于 `selector_opportunistic_style_horizon_weighting_v1` 的设计期最小能力：
+    当前用于多周期 trader 标签族的最小能力：
     - 输入直接消费 `future_returns_by_horizon / future_max_drawdowns_by_horizon`
-    - 不接训练入口，不改正式 default label family
+    - 支持按 `label_family` 固定不同的收益权重、回撤惩罚和硬风险线
+    - 不改默认 trader baseline label family；只有显式 override/preset 才会启用
     - 若关键 horizon 缺失，则返回 None，禁止伪造多周期标签
     """
     family = str(label_family or "").strip().lower()
@@ -734,19 +775,32 @@ def build_ranker_label_from_multi_horizon_outcomes(
         if _normalize_horizon_key(key) and safe_float(val) is not None
     }
 
+    family_defaults = dict(MULTI_HORIZON_RANKER_LABEL_DEFAULTS.get(family) or {})
     resolved_return_weights = {
         _normalize_horizon_key(key): float(val)
-        for key, val in dict(return_horizon_weights or {"5d": 0.30, "10d": 0.35, "20d": 0.25, "60d": 0.10}).items()
+        for key, val in dict(
+            return_horizon_weights
+            or family_defaults.get("return_horizon_weights")
+            or {"5d": 0.30, "10d": 0.35, "20d": 0.25, "60d": 0.10}
+        ).items()
         if _normalize_horizon_key(key) and safe_float(val) is not None and float(val) > 0.0
     }
     resolved_drawdown_weights = {
         _normalize_horizon_key(key): float(val)
-        for key, val in dict(drawdown_penalty_weights or {"20d": 0.45, "60d": 0.55}).items()
+        for key, val in dict(
+            drawdown_penalty_weights
+            or family_defaults.get("drawdown_penalty_weights")
+            or {"20d": 0.45, "60d": 0.55}
+        ).items()
         if _normalize_horizon_key(key) and safe_float(val) is not None and float(val) > 0.0
     }
     resolved_terminal_loss_weights = {
         _normalize_horizon_key(key): float(val)
-        for key, val in dict(terminal_loss_penalty_weights or {"20d": 0.40, "60d": 0.60}).items()
+        for key, val in dict(
+            terminal_loss_penalty_weights
+            or family_defaults.get("terminal_loss_penalty_weights")
+            or {"20d": 0.40, "60d": 0.60}
+        ).items()
         if _normalize_horizon_key(key) and safe_float(val) is not None and float(val) > 0.0
     }
     required_return_horizons = sorted(resolved_return_weights.keys())
@@ -759,6 +813,13 @@ def build_ranker_label_from_multi_horizon_outcomes(
         "20d_max_drawdown_ceiling": 0.25,
         "60d_max_drawdown_ceiling": 0.35,
     }
+    guards.update(
+        {
+            str(key): float(val)
+            for key, val in dict(family_defaults.get("hard_risk_guards") or {}).items()
+            if str(key or "").strip() and safe_float(val) is not None
+        }
+    )
     guards.update(
         {
             str(key): float(val)

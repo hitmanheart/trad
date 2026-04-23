@@ -261,6 +261,7 @@ def test_readme_and_contracts_lock_default_mainline_boundary() -> None:
     assert "label_domain only" in contracts
     assert "5d=0.10 / 10d=0.20 / 20d=0.35 / 60d=0.35" in contracts
     assert "stable_minus_crash_tail_v2" in contracts
+    assert "formal_preset_trainable_by_default" in contracts
     assert "formal_evidence_summary.responsibility_layer_2_completion" in contracts
     assert "trading_plan_brief_last.json.responsibility_layer_2_completion" in contracts
     assert "review_case_pack_last.json.governance_summary.responsibility_layer_2_completion" in contracts

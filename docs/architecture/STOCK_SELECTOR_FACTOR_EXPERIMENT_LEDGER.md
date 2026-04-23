@@ -119,16 +119,22 @@
     - 设计权重：收益权重暂定 `5d=0.30 / 10d=0.35 / 20d=0.25 / 60d=0.10`；回撤惩罚暂定 `20d=0.45 / 60d=0.55`；终点大亏惩罚暂定 `20d=0.40 / 60d=0.60`。
     - 硬风险线：`20d_return < -0.12`、`60d_return < -0.20`、`20d_max_drawdown > 0.25` 或 `60d_max_drawdown > 0.35` 时，不允许被高 `5d/10d` 弹性完全抵消。
     - 实现边界：已从研究态推进为正式 preset 并 targeted adopt；后续不得重复跑同口径 formal paired control，除非训练代码、样本窗口或数据源发生实质变化。
-  - `stable` 下一条新假设：`selector_stable_compounding_consistency_v1`
-    - 我们想做什么：把 `stable` 的老师标签改成更偏“20d/60d 持续为正、回撤较浅、终点不大亏、收益更平滑”的复利型题目，而不是继续靠简单删单个因子。
+  - `stable` 已证伪标签：`selector_stable_compounding_consistency_v1`
+    - 我们想做什么：原本想把 `stable` 的老师标签改成更偏“20d/60d 持续为正、回撤较浅、终点不大亏、收益更平滑”的复利型题目，而不是继续靠简单删单个因子。
     - 为什么要做：`stable` 真正想赚的是中长稳收益；如果只是删一个 `crash_tail_ratio_20d`，很容易把该赚的稳健票也一起删掉，最后真钱前排反而更差。
-    - 怎么判断有没有用：paired control 下 `stable weighted_top10_avg_return` 至少转正或明显少亏，`weighted_total_score` 不材料性变差，且 `20d/60d` 回撤约束不恶化。
-    - 当前状态：只作为下一条正式设计假设，尚未实现为训练 preset；实现前不得把它包装成 `ready_to_run` 或正式生产配置。
+    - 怎么判断有没有用：本轮已经判断“没有用”，固定看 `runtime_data/stock_selector_quality_repair_history/2026-04-23__selector_quality_repair__20260423T140759Z.json` 与 `runtime_data/tmp/stable_pair_top10_diff_sample_20260423.json`。
+    - 当前状态：paired control 已完成，但 `stable weighted_top10_avg_return=-0.0259`、`weighted_total_score=+0.0094`，且最近 20 个 val 日前 10 平均只重合 `0.05/10`；candidate 新增前排股票平均 `20d=-0.0058 / 60d=+0.0505`，弱于 baseline 被挤出票的 `20d=+0.0210 / 60d=+0.0759`。人话：这条题把前排几乎整排换成了“更平但更弱”的票，只能 `do_not_adopt`，且不得重复跑同 preset。
+  - `stable` 下一条新假设：`selector_stable_compounding_quality_floor_v1`
+    - 我们想做什么：先给 `stable` 的 `20d / 60d` 真实复利收益加“收益地板”，只有先守住中长赚钱能力，才允许再用路径平滑和较浅回撤去加分。
+    - 为什么要做：这次失败说明只强调“更稳、更平滑”会把低波动但赚钱不够的票顶到前排；`stable` 真正要的是“稳稳赚钱”，不是“看起来很稳但少赚甚至不赚”。
+    - 怎么判断有没有用：paired control 下至少同时满足 `stable weighted_top10_avg_return` 转正或明显少亏、`weighted_total_score` 不材料性变差、candidate 新增前排股票的 `20d/60d` 平均收益不低于 baseline 被挤出票、且前 10 不再出现近乎整排翻桌。
+    - 当前状态：已推进为 formal preset 设计稿，训练入口可识别、formal precheck 可直接放行；当前仍不得 adopt，不得写正式 registry，下一步必须先跑 paired control。
 
 ## 6. 不重复测试规则
 
 - `FScope-T / trend_minus_legacy_noise_keep_core_v1` 已证明对 `trend` 有益，后续不再重复问“是否只是候选”。
 - `FScope-S / stable_minus_crash_tail_v2` 已在修复完整性并锁同窗口后正式证伪；除非先改业务假设或标签语义，否则不得继续重复跑同 preset。
+- `selector_stable_compounding_consistency_v1` 已完成 paired control 且证明会把 `stable` 前排几乎整排换成更弱的票；除非先改收益地板语义或标签结构，否则不得重复跑同 preset。
 - `FScope-O / FScope-E` 的“直接删 `amplitude_mean_20d`”已被 paired control 证伪，后续不再重复跑同 preset；除非先出现新的反证，否则默认转去对应 `label_domain` 实验。
 - `label_e_repair_tail_guard_008 / label_o_tail_guard_007` 已被当前 paired control 证实不能直接 adopt；除非先改假设或补更强反证，否则不得把它们继续当“下一条轻量修法”重复跑。
 - `selector_opportunistic_executable_quality_breakout_v1` 已被当前 paired control 证实不能直接 adopt；除非先补强反证，否则不得重复作为 `opportunistic` 下一假设。

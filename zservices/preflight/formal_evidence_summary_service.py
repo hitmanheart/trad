@@ -386,90 +386,103 @@ def _build_selector_repair_production_candidates(
 
 _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
     "stable": {
-        "hypothesis_id": "selector_stable_compounding_consistency_v1",
-        "target_failure": "stable_top10_turns_material_negative_after_delete_crash_tail_ratio_20d_only",
+        "hypothesis_id": "selector_stable_compounding_quality_floor_v1",
+        "target_failure": "stable_top10_rotates_into_flatter_but_weaker_names_after_compounding_consistency_label",
         "intended_behavior": (
-            "prefer_compounding_candidates_with_consistent_20d_60d_positive_returns_and_shallower_drawdown; "
-            "avoid_names_with_terminal_loss_or_spiky_path_that_breaks_stable_compounding_profile"
+            "preserve_real_20d_60d_compounding_edge_before_rewarding_smoother_path_and_shallower_drawdown; "
+            "avoid_low_beta_names_without_enough_mid_long_horizon_return"
         ),
-        "proposed_change_kind": "candidate_hypothesis_not_implemented",
+        "proposed_change_kind": "implemented_preset_label_domain_only",
         "business_reason": (
-            "stable 应更像复利腿：追求中长周期持续赚钱、少吃大亏、回撤更稳；"
-            "简单删除单个 crash tail 因子已经被证明会把真钱前排带坏。"
+            "stable 应更像稳健复利腿：先守住 20d/60d 中长收益地板，再追求更平滑、更稳的路径；"
+            "上一条 compounding_consistency 已证明只强调更稳会把真钱前排带向更弱股票。"
         ),
         "proposed_label_contract": {
-            "contract_status": "draft_not_implemented",
-            "required_dataset_change": "may_require_multi_horizon_compounding_label_columns",
-            "return_horizon_weights": {"5d": 0.10, "10d": 0.20, "20d": 0.35, "60d": 0.35},
-            "drawdown_penalty_weights": {"20d": 0.45, "60d": 0.55},
-            "terminal_loss_penalty_weights": {"20d": 0.35, "60d": 0.65},
+            "contract_status": "formal_preset_trainable",
+            "required_dataset_change": "",
+            "return_horizon_weights": {"5d": 0.05, "10d": 0.15, "20d": 0.35, "60d": 0.45},
+            "drawdown_penalty_weights": {"20d": 0.40, "60d": 0.60},
+            "terminal_loss_penalty_weights": {"20d": 0.30, "60d": 0.70},
+            "hard_risk_guards": {
+                "20d_return_floor": 0.02,
+                "60d_return_floor": 0.06,
+                "20d_max_drawdown_ceiling": 0.16,
+                "60d_max_drawdown_ceiling": 0.22,
+            },
             "path_consistency_guards": [
-                "20d_60d_positive_return_consistency_should_rank_above_single_spike_names",
-                "candidate_new_top10_should_not_raise_20d_60d_drawdown_materially",
-                "terminal_loss_names_must_not_be_rescued_by_short_horizon_spikes",
+                "candidate_new_top10_should_keep_20d_60d_compounding_edge_above_removed_names",
+                "low_beta_without_compounding_edge_must_not_rank_above_real_compounding_candidates",
+                "candidate_new_top10_should_not_full_churn_without_mid_long_horizon_gain",
             ],
         },
         "implementation_prerequisites": [
-            "define_formal_label_contract_for_stable_compounding",
-            "implement_multi_horizon_compounding_label_builder",
-            "add_unit_tests_for_compounding_consistency_label",
-            "wire_formal_preset_after_contract_review",
+            "formal_preset_exists",
+            "multi_horizon_label_builder_exists",
+            "unit_tests_for_compounding_quality_floor_label_exist",
+            "paired_control_required_before_any_adopt",
         ],
-        "research_only_precheck": {
-            "status": "design_first_not_ready",
-            "required_allow_flag": "",
-            "default_block_error": "stable_compounding_label_hypothesis_not_implemented_yet",
-            "reason": "当前只允许把它作为下一条正式设计假设，不允许误判成现成训练入口。",
-        },
+        "research_only_precheck": {"status": "retired_after_formal_preset"},
         "formal_preset_precheck": {
-            "status": "contract_and_preset_missing",
-            "evidence_strength": "hypothesis_only",
-            "headline": "当前只有方向性设计结论：旧删因子方案已证伪，下一步应先补 stable 复利型标签契约，再谈 paired control。",
+            "status": "formal_preset_trainable_by_default",
+            "evidence_strength": "formal_preset",
+            "headline": (
+                "当前已允许正式训练入口识别 stable 多周期收益地板标签；"
+                "但它还只是 formal preset 设计稿，下一步必须先跑 paired control，不能直接 adopt。"
+            ),
             "dataset_precheck": {
-                "status": "blocked_until_contract_added",
+                "status": "allowed_by_default",
                 "required_allow_flag": "",
-                "default_block_error": "stable_compounding_label_contract_missing",
-                "dataset_semantics": "需要先明确 20d/60d 持续收益、回撤、终点亏损与路径平滑度如何写成可训练标签。",
+                "default_block_error": "",
+                "dataset_semantics": (
+                    "shared_scan 与 iter_groups 两条入口已支持 stable 多周期收益地板标签；"
+                    "训练样本必须同时具备 5d/10d/20d/60d future return 与 20d/60d drawdown。"
+                ),
             },
             "training_precheck": {
-                "status": "blocked_until_preset_added",
+                "status": "allowed_by_default",
                 "required_allow_flag": "",
-                "default_block_error": "stable_compounding_formal_preset_missing",
-                "training_semantics": "未补 formal preset 前，不允许把该假设包装成 ready_to_run 或正式训练默认口径。",
+                "default_block_error": "",
+                "training_semantics": (
+                    "正式训练入口不再因该 label family 返回 research_only 阻断；"
+                    "但当前仍必须把 paired control 结果写入 manifest / factor matrix / repair history，且不能跳过人工 adopt。"
+                ),
             },
             "formal_apply_blockers": [
-                "formal_preset_not_implemented",
                 "paired_control_not_run",
-                "manual_adopt_not_applicable_yet",
+                "manual_adopt_not_executed_yet",
+                "rollback_manifest_must_remain_available",
             ],
             "next_required_evidence": [
-                "stable_label_contract_reviewed",
-                "paired_control_shows_top10_not_materially_worse",
+                "paired_control_shows_stable_top10_not_materially_worse",
                 "20d_60d_drawdown_constraints_hold",
+                "new_top10_names_do_not_break_compounding_profile",
             ],
         },
         "acceptance_checks": [
             "paired_control_required_after_formal_preset_exists",
             "stable_weighted_top10_avg_return_delta_positive_or_materially_less_negative",
             "stable_weighted_total_score_not_materially_worse",
-            "20d_60d_return_stability_improves",
+            "candidate_added_20d_60d_avg_not_weaker_than_removed",
+            "front_row_not_full_churn_without_gain",
             "20d_60d_drawdown_not_worse",
             "non_target_traders_unchanged_or_explicitly_reviewed",
         ],
         "stop_conditions": [
             "weighted_top10_avg_return_material_negative",
             "weighted_total_score_material_negative",
+            "candidate_added_20d_60d_avg_weaker_than_removed",
+            "front_row_almost_full_replacement_without_compounding_gain",
             "20d_or_60d_drawdown_materially_worse",
-            "candidate_pool_overrotates_into_low_beta_without_compounding_edge",
         ],
         "forbidden_repeats": [
             "fscope_s",
             "stable_minus_crash_tail_v2",
             "delete_crash_tail_ratio_20d_only",
+            "selector_stable_compounding_consistency_v1",
         ],
-        "implementation_status": "hypothesis_defined_not_implemented",
-        "paired_control_training_allowed": False,
-        "research_execution_entry_ready": False,
+        "implementation_status": "implemented_preset_pending_paired_control",
+        "paired_control_training_allowed": True,
+        "research_execution_entry_ready": True,
     },
     "explorer": {
         "hypothesis_id": "selector_explorer_repair_confirmation_v1",
