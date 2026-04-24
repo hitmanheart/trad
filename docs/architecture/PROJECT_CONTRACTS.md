@@ -1377,6 +1377,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 固定回答：
       - 最新交易计划窗口是哪一天；
       - `trading_plan_offline_eval / promotion_evidence / profit_path_diagnostics / trading_plan_brief / review_case_pack / team_seat_budget` 分别对应哪一天；
+      - 最新 `stock_selector_registry` 版本是否已经进入最新交易计划与最新 `stock_selection_history`；
       - 哪些资产是“新生成时间 + 旧 window_end”；
       - 下一步应先刷新哪一环。
     - 强约束：
@@ -1384,6 +1385,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 不覆盖任何正式 `runtime_data/*_last.json`
       - 不改变订单、仓位、Team Gate 权重、RL reward、RL observation、训练 label 或正式 selector registry
       - 若 `offline_eval_last.window_end` 落后于最新 `reports/trader_plans/<date>`，必须标记 `trading_plan_offline_eval_stale_vs_latest_plan`，并禁止据此宣称 post-adopt selector 已经改善或未改善真钱主链
+      - 若最新交易计划或最新 `stock_selection_history` 的 `stock_selector_version_id` 落后于 `runtime_data/stock_selector_registry__global.json::current.version_id`，必须标记 `stale_vs_registry`，并禁止据此宣称最新 targeted adopt 已经改善或未改善真钱主链
   - 若只是想统一查看“谁在赚钱、谁在吃利润、team 是否真的增益、仓位/执行哪层在稀释 trader 意图”，推荐统一入口：`tools/diagnostics/build_profit_path_diagnostics.py`
     - 默认读取正式 `runtime_data/*` 与 `reports/trader_plans/*`
     - 默认写入 `runtime_data/profit_path_diagnostics_last.json`

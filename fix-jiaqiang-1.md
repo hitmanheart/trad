@@ -4759,6 +4759,221 @@
     - 若要跑 `tools/run_weekend_offline_eval_once.py`，必须按长跑规则先说明容器、命令、预计时长、输入输出和验收指标；
     - 若要把 freshness 从只读诊断升级为正式硬门禁，必须另做 Gate（门禁，人话：是否放行下一步的规则）合理性校验。
 
+- `offline_eval` 对齐刷新与 freshness 闭环结果（2026-04-24，北京时间）
+  - 我们想做什么（目标）：
+    - 按 freshness 指出的下一步，先把 `trading_plan_offline_eval` 刷到最新计划窗口，再补齐 `promotion_evidence / profit_path_diagnostics`，让 post-adopt selector 的真钱证据可判断。
+  - 为什么要做（贴近赚钱）：
+    - 新鲜度检查本身不会自动赚钱，也不会自动刷新；它的价值是防止系统继续用旧收益报告下结论，并明确“先刷哪一环”。本轮验证后，旧阻断确实来自 `offline_eval` 落后，不是 freshness 工具误报。
+  - 做完如何判断有没有用（可执行验收）：
+    - `runtime_data/test/evaluation/evidence_chain_freshness_last.json::status=ok`；
+    - `trading_plan_offline_eval / promotion_evidence / profit_path_diagnostics` 均对齐 `window_end=2026-04-23`；
+    - `promotion_evidence` 与 `profit_path_diagnostics` 能给出最新真钱阻断，而不是继续停在 `2026-04-20`。
+  - 本轮执行过程：
+    - 先跑完整 scheduler 手动入口：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_weekend_offline_eval_once.py"`；
+    - 结果：该命令在 `20` 分钟超时，未形成可用完成回执，且 `trading_plan_offline_eval_last.json` 仍停在 `2026-04-20`；
+    - 随后改走更窄的正式服务入口，显式生成 `window_end=2026-04-23` 的 `offline_eval`；
+    - 再手动刷新 `promotion_evidence` 与 `profit_path_diagnostics`；
+    - 最后重跑 `build_evidence_chain_freshness.py` 复查窗口闭环。
+  - Docker 正式命令：
+    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_weekend_offline_eval_once.py"`
+    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python - <<'PY'\nfrom zservices.trading.trading_plan_offline_evaluation_service import generate_trading_plan_offline_evaluation_report\nrep = generate_trading_plan_offline_evaluation_report(window_end='2026-04-23', horizons=[5,20,60], write=True)\nprint(rep.get('window_end'), rep.get('run_id'))\nPY"`
+    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python - <<'PY'\nfrom zservices.trading.promotion_evidence_service import generate_promotion_evidence_report\nrep = generate_promotion_evidence_report(write=True)\nprint((rep.get('inputs') or {}).get('offline_eval_window_end'))\nPY\npython tools/diagnostics/build_profit_path_diagnostics.py --scene-type official_offline_eval_latest --input-root runtime_data --output-root runtime_data --reports-root reports/trader_plans\npython tools/diagnostics/build_evidence_chain_freshness.py --input-root runtime_data --output-root runtime_data/test --reports-root reports/trader_plans"`
+  - 刷新后的关键读数：
+    - `runtime_data/trading_plan_offline_eval_last.json::window_end=2026-04-23`
+    - `runtime_data/trading_plan_offline_eval_last.json::run_id=58fd9d065ac3`
+    - `available_days_tail=[2026-04-17, 2026-04-20, 2026-04-21, 2026-04-22, 2026-04-23]`
+    - `runtime_data/promotion_evidence_last.json::inputs.offline_eval_window_end=2026-04-23`
+    - `promotion_evidence.recommendation=propose_pause_and_investigate / pending_review`
+    - `promotion_evidence.profitability_gate.status=fail`
+    - `promotion_evidence.profitability_gate.reason=candidate_worse_than_equal_weight: horizons=[20, 60]`
+    - `runtime_data/profit_path_diagnostics_last.json::window_end=2026-04-23`
+    - `profit_path_diagnostics.summary.headline=team 近窗收益=-0.0010，相对最强单 Trader 差值=-0.0392`
+    - `profit_path_diagnostics.aggregate.upstream_selection_loss.metric_value=-0.012012`
+    - `profit_path_diagnostics.aggregate.team_gate_loss.metric_value=-0.039153`
+    - `profit_path_diagnostics.aggregate.execution_constraint_loss.metric_value=49`
+    - `profit_path_diagnostics.results.loss_layer_summary.dominant_loss_layers=[upstream_selection_loss, team_gate_loss]`
+    - `runtime_data/test/evaluation/evidence_chain_freshness_last.json::status=ok`
+  - 当前判断：
+    - freshness 检查的意义已经被验证：它没有自动刷新，但准确指出了第一阻断环节，避免继续拿旧窗口误判；
+    - 自动级联仍然值得后续解决，但不应在本轮直接做，因为完整 scheduler 链路已经出现 `20` 分钟超时，说明盲目加自动级联会放大黑盒等待和失败面；
+    - 最新真钱结论不是“selector 已明显改善”，而是：证据已对齐后，`promotion_evidence` 仍未过盈利门，主导损耗仍是 `upstream_selection_loss + team_gate_loss`；
+    - `execution_constraint_loss=49` 仍需跟踪，但最新 dominant loss 已不把它列为主导层。
+  - 当前结构 → 目标结构：
+    - 当前结构：freshness 只负责发现旧证据，offline_eval / promotion / profit_path 仍需要手动或调度分别刷新；
+    - 目标结构：先保留只读 freshness，等确认 scheduler 超时根因后，再考虑“offline_eval 成功后自动补刷下游 + 最后自动复查 freshness”；
+    - 迁移动线：先用 freshness 定位刷新顺序，再修主线真钱弱点；若人工刷新仍频繁，单独立项自动级联，不和 selector / Team Gate 修复混在一起。
+  - 下一步建议：
+    - 推荐方案（最省心）：回到主线真钱弱点，优先分析 `upstream_selection_loss=-0.012012`，确认 stable/explorer post-adopt 后为何仍输给 equal-weight，再决定是否需要新的 selector 假设；
+    - 备选方案（更强但更复杂）：并行立项调度级自动级联，但只做“offline_eval 成功后触发 promotion/profit_path/freshness”的最小闭环，先不加正式硬门禁。
+  - 停止条件：
+    - 不应把 freshness 做成“自动万能修复器”；它只负责发现旧证据和刷新顺序；
+    - 未定位完整 scheduler 超时根因前，不应直接扩大自动级联；
+    - 若下一步改 selector 或 Team Gate，必须继续按 RL 五层职责边界，不得动正式 held 主裁决。
+
+- `selector registry` 版本新鲜度补查（2026-04-24，北京时间）
+  - 我们想做什么（目标）：
+    - 检查 `2026-04-23` 最新计划虽然窗口已对齐，是否真的吃到了当前最新 selector registry。
+  - 为什么要做（贴近赚钱）：
+    - 如果计划日期是新的，但里面用的 selector 版本还是旧的，就不能拿这份真钱报告判断 stable/explorer 最新 targeted adopt 有没有赚钱；否则会把“旧模型计划”的亏赚误算到“新模型”头上。
+  - 做完如何判断有没有用（可执行验收）：
+    - 看 `runtime_data/test/evaluation/evidence_chain_freshness_last.json::latest_stock_selector_registry_version_id`；
+    - 看 `latest_plan_stock_selector_version_id` 和 `latest_stock_selection_version_id` 是否等于 registry 当前版本；
+    - 若不相等，freshness 必须输出 `stale_vs_registry` 和 `refresh_stock_selection_and_trading_plan`。
+  - 本次发现：
+    - `latest_stock_selector_registry_version_id=lgbm_ranker__2026-04-23__selector_explorer_repair_horizon_confirmation_v1_targeted_adopt_20260424_091051`
+    - `latest_plan_stock_selector_version_id=lgbm_ranker__2026-04-23__selector_opportunistic_style_horizon_weighting_v1_targeted_adopt_20260423_155725`
+    - `latest_stock_selection_version_id=lgbm_ranker__2026-04-23__selector_opportunistic_style_horizon_weighting_v1_targeted_adopt_20260423_155725`
+    - `latest_trading_plan.status=stale_vs_registry`
+    - `latest_stock_selection.status=stale_vs_registry`
+    - `next_refresh_action=refresh_stock_selection_and_trading_plan`
+  - 关键业务结论：
+    - `2026-04-23` 的 `offline_eval / promotion_evidence / profit_path_diagnostics` 只能说明“opportunistic targeted adopt 版本下的最新正式计划仍未过盈利门”；
+    - 它不能证明 `stable_compounding_quality_floor_v1` 或 `explorer_repair_horizon_confirmation_v1` 已改善 / 未改善真钱主链，因为最新计划与最新 stock_selection 还没吃到 `2026-04-24 09:10:51` 的 explorer targeted adopt registry；
+    - 因此，下一步不应急着设计新 stable/explorer 假设，也不应直接否定 stable/explorer adopt。
+  - 本次是复用 / 扩展 / 替换：
+    - 复用：`runtime_data/stock_selector_registry__global.json`、`reports/trader_plans/<latest>/trading_plan_default.json`、`runtime_data/stock_selection_history/<latest>_stock_selection_by_trader.json`；
+    - 扩展：`evidence_chain_freshness` 新增 selector registry 版本一致性检查；
+    - 替换：不替换 selector registry、不重生成正式计划、不覆盖订单或仓位。
+  - 数据源有哪些：
+    - `runtime_data/stock_selector_registry__global.json`
+    - `reports/trader_plans/2026-04-23/trading_plan_default.json`
+    - `runtime_data/stock_selection_history/2026-04-23_stock_selection_by_trader.json`
+    - `runtime_data/test/evaluation/evidence_chain_freshness_last.json`
+  - 消费者有哪些：
+    - 直接消费者：`fix-jiaqiang-1.md` 后续实施者、新窗口 AI、人工复盘者；
+    - 正式生产消费者：无；
+    - 诊断消费者：freshness 只读报告、selector post-adopt 复盘。
+  - 直接受影响模块有哪些：
+    - `zservices/preflight/evidence_chain_freshness_service.py`
+    - `tools/diagnostics/build_evidence_chain_freshness.py`
+    - `tests/unit/test_evidence_chain_freshness_service.py`
+    - `tests/unit/test_build_evidence_chain_freshness_cli.py`
+    - `README.md`
+    - `docs/architecture/PROJECT_CONTRACTS.md`
+  - 间接受影响模块有哪些：
+    - 后续 selector post-adopt 评估会先要求计划/选股快照吃到当前 registry，再刷新 offline_eval；
+    - 影响止于只读诊断层，因为没有改 registry、计划生成、订单、仓位、Team Gate 权重或 RL 模型。
+  - Docker 验证：
+    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_evidence_chain_freshness_service.py tests/unit/test_build_evidence_chain_freshness_cli.py && python tools/diagnostics/build_evidence_chain_freshness.py --input-root runtime_data --output-root runtime_data/test --reports-root reports/trader_plans"`
+    - 结果：`5 passed, 1 warning`
+    - 真实读板：`status=stale_required_evidence`，`next_refresh_action=refresh_stock_selection_and_trading_plan`
+  - 下一步建议：
+    - 推荐方案（最省心）：不要直接重跑 `offline_eval`；先等下一次正式交易计划生成，或单独走正式计划刷新流程，让 `stock_selection_history / trading_plan_default` 吃到当前 registry，再刷新赚钱证据；
+    - 备选方案（更强但更复杂）：做隔离 plan/replay 对照，专门比较 `opportunistic_adopt_20260423` 与 `explorer_adopt_20260424` 后的股票池与计划差异，但必须写隔离目录，不覆盖正式 latest。
+  - 停止条件：
+    - 在 `latest_plan_stock_selector_version_id != latest_stock_selector_registry_version_id` 前，禁止宣称最新 `stable/explorer` adopt 已改善或未改善真钱主链；
+    - 若要重生成正式 `reports/trader_plans/2026-04-23`，必须另走正式调度说明和人工确认，不能由 freshness 自动触发。
+
+- `selector registry fresh` 20 日隔离 replay 结论与下一条 selector 假设（2026-04-24，北京时间）
+  - 我们想做什么（目标）：
+    - 不等现实时间刷新，使用当前最新 selector registry 重算 `2026-03-26..2026-04-23` 的隔离选股快照与隔离计划，再用 Docker 内离线评估看 `stable / explorer / opportunistic / default` 的 5 日与 20 日真钱表现。
+    - 把结果收口为第 1 层 selector 下一步，不推进第 5 层 held 主裁决放权，也不改正式 Team Gate（团队门控，人话：决定更信哪个 trader 的规则）权重。
+  - 为什么要做（贴近赚钱）：
+    - 旧正式计划虽然窗口是 `2026-04-23`，但 selector 版本仍停在 `opportunistic_style_horizon_weighting_v1_targeted_adopt_20260423_155725`，不能评价 `explorer_repair_horizon_confirmation_v1_targeted_adopt_20260424_091051` 的真钱效果；
+    - 1 日隔离计划虽然能证明版本对齐，但 20/60 日收益覆盖率太低，会把系统误判成“空仓不赚钱”；
+    - 20 日隔离重算后，计划覆盖率已到 `1.0`，可以作为“下一步修哪个 selector / 是否直接调 Team Gate”的低污染证据。
+  - 做完如何判断有没有用（可执行验收）：
+    - 隔离 replay last 显示 `write_last=false`，不覆盖正式 `runtime_data/trading_plan_offline_eval_last.json`；
+    - 隔离计划 `plan_coverage_after.per_trader.*.coverage_ratio=1.0`；
+    - 计划元数据 `stock_selector_version_id / registry_current_version_id` 均等于 `lgbm_ranker__2026-04-23__selector_explorer_repair_horizon_confirmation_v1_targeted_adopt_20260424_091051`；
+    - 20 日评估可看到 candidate 与 equal_weight 的收益差，而不是只有 `coverage_ratio` 不足或 `snapshot_scores_schema_legacy_unmigrated`。
+  - 反脑裂检索关键词：
+    - `stock_selection_snapshot_paths`
+    - `runtime_history`
+    - `rebuild_all_with_current_incumbents`
+    - `_replay_stock_selection_history_for_days`
+    - `stock_selector_version_id`
+    - `stable selector`
+    - `explorer_repair_horizon_confirmation`
+    - `Team Gate`
+    - `upstream_selection_loss`
+    - `production_aligned_replay`
+  - 关键命中摘要：
+    - `production_aligned_replay` 的 `rebuild_all_with_current_incumbents` 只重建计划，不会自动重算 `stock_selection_history`；
+    - `trading_plan_generation_service` 优先从 `plan_inputs.candidate_pool.stock_selection_snapshot_paths.runtime_history` 读选股快照；
+    - `_replay_stock_selection_history_for_days` 可复用正式 SL 选股链写隔离 `stock_selection_history`；
+    - `tools/migrate_stock_selection_snapshots_to_v2.py` 是计划生成前必须复用的快照 schema 迁移工具；
+    - `production_aligned_replay` 不加 `--write-last` 默认不覆盖正式 offline_eval last；
+    - 非默认 `runtime_channel` 会写独立 `production_aligned_replay_last__<channel>.json`；
+    - `fix-jiaqiang-1.md` 已明确 `stable_exit_protection_semantics_v1` 只保留在 `research_positive / evidence_chain_blocked_upstream / research_only`；
+    - 既有 Team Gate 复盘已要求先看 post-adopt selector 证据，不直接把正式权重偏向单个强势 trader。
+  - 本次是复用 / 扩展 / 替换：
+    - 复用：`_replay_stock_selection_history_for_days`、`tools/migrate_stock_selection_snapshots_to_v2.py`、`tools/run_production_aligned_replay.py`、`generate_trading_plan_offline_evaluation_report(write=False)`；
+    - 扩展：把 `selector registry` 版本对齐后的隔离 replay 作为 post-adopt selector 读板证据；
+    - 替换：不替换正式计划生成、正式 selector registry、正式 Team Gate、正式订单、正式 held 主裁决。
+  - 数据源有哪些：
+    - `runtime_data/stock_selector_registry__global.json`
+    - 本地行情与交易日历；
+    - 隔离选股快照：`temp/selector_registry_fresh_replay_20d/stock_selection_history`
+    - 隔离计划根：`temp/selector_registry_fresh_replay_20d/generated_plans/cad774cb9cabe0a9`
+    - 隔离 replay last：`runtime_data/production_aligned_replay_last__selector_registry_fresh_probe_20d.json`
+  - 消费者有哪些：
+    - 直接消费者：本节主线复盘、后续 stable selector 假设设计、explorer 旧证据复核、Team Gate 调权复盘；
+    - 诊断 / 研究消费者：后续 production_aligned_replay 场景读板；
+    - 正式生产消费者：无。
+  - 直接影响面：
+    - 只新增 / 覆盖 `temp/selector_registry_fresh_replay_20d/*` 与隔离 channel 的 `runtime_data/production_aligned_replay_last__selector_registry_fresh_probe_20d.json`；
+    - 不改变输入字段、输出字段、正式 latest 指针、正式 history、schema、manifest、配置项、调度入口。
+  - 间接影响面：
+    - 后续 selector 假设优先级会从“等待正式刷新”切到“基于 20 日隔离证据设计 stable 下一条真钱假设”；
+    - 影响可以止于文档与研究证据层，因为没有改正式代码、没有改正式运行配置、没有改正式消费者读取路径。
+  - 已确认不受影响模块：
+    - 正式订单、正式仓位、正式 Team Gate 权重、正式 held 主裁决、RL reward / observation / label、正式 selector registry 均不受影响；
+    - 原因是本轮只写隔离 `temp` 与隔离 `runtime_channel`，离线评估使用 `write=False / write_last=False / write_history=False`。
+  - Docker 执行口径：
+    - 生成 20 日隔离 stock selection：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python - <<'PY'\nfrom pathlib import Path\nfrom zinfra.utils.offline_mode import enforce_offline_env\nfrom zservices.preflight.data_readiness_service import ensure_trading_calendar_ready\nfrom zservices.trading.team_gate_long_window_compare_service import _replay_stock_selection_history_for_days\nwith enforce_offline_env(reason='selector_registry_fresh_20d_calendar', enabled=True):\n    days = list(ensure_trading_calendar_ready(start_date='2026-03-26', end_date='2026-04-23', context={'tool':'selector_registry_fresh_20d'}))\nres = _replay_stock_selection_history_for_days(trading_days=days, trader_types=['stable','trend','opportunistic','explorer'], snapshot_out_dir=Path('temp/selector_registry_fresh_replay_20d/stock_selection_history'), overwrite=True, progress_path=None, stage_input_fingerprint='selector_registry_fresh_probe_20d_20260424')\nprint(res)\nPY"`
+    - 迁移 v2 与生成隔离计划：`python tools/migrate_stock_selection_snapshots_to_v2.py --snapshot-root temp/selector_registry_fresh_replay_20d/stock_selection_history --backup-dir temp/selector_registry_fresh_replay_20d/stock_selection_history_v1_backup && python tools/run_production_aligned_replay.py --start-date 2026-03-26 --end-date 2026-04-23 --trader-types default,stable,trend,opportunistic,explorer --horizons 5,20 --replay-mode rebuild_all_with_current_incumbents --window-sampling latest_only --snapshot-root temp/selector_registry_fresh_replay_20d/stock_selection_history --generated-plan-root-base temp/selector_registry_fresh_replay_20d/generated_plans --prepare-only --runtime-channel selector_registry_fresh_probe_20d --trace-id selector_registry_fresh_probe_20d_20260424 --no-resume`
+    - 评估隔离计划：`generate_trading_plan_offline_evaluation_report(plan_root='temp/selector_registry_fresh_replay_20d/generated_plans/cad774cb9cabe0a9', window_end='2026-04-23', trader_types=['default','stable','trend','opportunistic','explorer'], horizons=[5,20], write=False, write_last=False, write_history=False, evidence_mode='production_aligned_replay')`
+  - 隔离生成验收：
+    - `status=prepare_only`
+    - `effective_plan_root=temp/selector_registry_fresh_replay_20d/generated_plans/cad774cb9cabe0a9`
+    - `backfill.files_written=100`
+    - `backfill.errors=0`
+    - `plan_coverage_after.trading_days_complete_for_all_traders=20`
+    - `plan_coverage_after.per_trader.default/stable/trend/opportunistic/explorer.coverage_ratio=1.0`
+    - `write_last=false`
+  - 20 日隔离评估关键读数：
+    - `default__20`: candidate `+0.001519`，equal_weight `+0.003604`，delta `-0.002085`，说明 team/default 仍没吃满单 trader 机会；
+    - `stable__20`: candidate `+0.001776`，equal_weight `-0.004140`，delta `+0.005916`，回撤 `-0.002217`，说明 stable 本轮有真钱改善信号；
+    - `opportunistic__20`: candidate `+0.010212`，equal_weight `+0.010295`，delta `-0.000083`，基本持平；
+    - `explorer__20`: candidate `+0.011334`，equal_weight `+0.009190`，delta `+0.002144`，说明 explorer targeted adopt 旧证据仍可继续使用；
+    - `trend__20`: candidate / equal_weight 为空，当前窗口趋势 lane 没有形成可评估贡献。
+  - stable selector 下一条新假设设计：
+    - 假设名：`selector_stable_drawdown_aware_compounding_quality_v2`
+    - 所属层级：第 1 层 selector 票池质量；
+    - 当前模型职责：selector 只负责把更适合 stable 的候选票排到前面，不负责最终仓位、不负责 Team Gate 调权、不负责 held exit / reduce / keep 主裁决；
+    - 业务目标：保留 stable 当前“20 日相对等权正超额”的方向，同时提高信号持续性和资金利用，不靠过度空仓取得表面低回撤；
+    - 想鼓励的行为：优先选出 `10d/20d/60d` 收益连续性更好、最大回撤更浅、波动不过度放大的稳健复利票；
+    - 想抑制的行为：只因短期防跌好看就选出长期收益边不足的票，或通过极少信号 / 高现金占比把回撤做低；
+    - 训练 / 评估目标一致性：训练假设必须同时看 `20d excess_return`、`max_drawdown`、`signal_days / coverage`，正式考核继续看 `offline_eval / promotion_evidence / profit_path_diagnostics`；
+    - 与正式考核一致性：不能只优化 ICIR 或单日 top10 回报；必须在隔离 replay 中证明 `stable__20 candidate_total_return - equal_weight_total_return > 0`，且回撤没有明显恶化；
+    - 停止条件：若 stable 的 20 日超额消失、回撤优势消失、或信号覆盖继续过低导致候选几乎不成交，则停止该假设，不进入 targeted adopt。
+  - explorer 旧证据复核结论：
+    - 当前结论：可继续，但只能作为第 1 层 selector 证据，不得包装成 held 第 5 层放权；
+    - 证据支持：`explorer__20 delta_vs_equal_weight=+0.002144`，且 5 日窗口 `explorer__5 delta_vs_equal_weight=+0.008663`；
+    - 证据边界：20 日样本仍偏短，且 explorer 最大回撤 `-0.00849` 大于 stable，需要后续 60 日或正式 post-refresh 再确认；
+    - 旧证据是否还能用：能用，原因是隔离计划已吃到最新 registry，且不再是旧 selector 版本误判；
+    - 不足之处：还不能证明 team/default 会自动受益，因为 default 20 日仍落后等权。
+  - Team Gate 调权复盘表：
+    - `stable`：20 日相对等权 `+0.005916`，但交易次数 `6`、信号天数 `3`，更像低频稳健贡献；不宜直接给过高权重，否则可能放大空仓和低覆盖；
+    - `explorer`：20 日相对等权 `+0.002144`，5 日更强，但回撤更深；适合继续作为机会补充，不宜替代 stable 的稳健职责；
+    - `opportunistic`：20 日几乎持平，5 日强；说明它是短窗强势，但当前不支持单独把 Team Gate 大幅偏向它；
+    - `default/team`：20 日落后等权 `-0.002085`，说明团队融合没有把强 trader 的边际优势完整转成收益；
+    - 复盘结论：当前不支持直接改正式 Team Gate 权重，推荐先设计 selector 层 stable 新假设，再用隔离 replay 验证 team/default 是否跟着改善；
+    - 若后续连续窗口仍出现 `best_single > default/team`，且执行冻结不是主因，再立项 Team Gate 调权假设。
+  - 推荐方案（最省心）：
+    - 已把 `selector_stable_drawdown_aware_compounding_quality_v2` 落成可执行 preset / 实验草案：只扩展 `tools/stock_selector_quality_repair_presets.py` 的手动 `TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS`，复用 `stable_compounding_quality_floor_v1` label family，不新增训练标签语义，不改 `_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"]`，仍只走 research / targeted candidate，不直接 adopt；
+    - 已补最小单测覆盖该 preset 只影响 `stable`、paired control role 为 `stable_label_only_delta`、且 stable 默认 priority 仍停在 `selector_stable_compounding_quality_floor_v1`；
+    - 同时保留 `explorer_repair_horizon_confirmation_v1` 为“可继续观察”的 selector 证据，不重复跑旧 preset。
+  - 备选方案（更强但更复杂）：
+    - 生成 `60` 个交易日隔离快照和计划，再跑 60 日 replay 对照，专门验证 stable / explorer 的中长窗收益与回撤；
+    - 代价是长跑更久，且当前 20 日已足够支持“先修 stable selector，而不是直接改 Team Gate 权重”。
+  - 停止条件：
+    - 若后续要写代码或 preset，必须先做完整影响面调研，说明训练数据、manifest、registry、latest/history、消费者与回退；
+    - 若要 targeted adopt，必须补 Docker 内对照验证和版本登记；
+    - 若要改正式 Team Gate 权重，必须另做 Gate 合理性校验，不得借本轮隔离结果直接改正式权重；
+    - `stable_exit_protection_semantics_v1` 仍保持 `research_positive / evidence_chain_blocked_upstream / research_only`，不得升格为正式 held 主裁决。
+
 ## 9）停止条件
 
 - 若以下任一项不清晰，必须暂停，不允许边改边猜

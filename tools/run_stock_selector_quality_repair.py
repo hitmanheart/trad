@@ -1282,6 +1282,158 @@ def _build_priority_repair_paired_delta_summary(
     }
 
 
+def _build_priority_repair_recommendation_from_priority_row(
+    *,
+    runtime_dir: Path,
+    as_of_date: str,
+    priority_row: dict[str, Any],
+    current_scopes: dict[str, str],
+    current_label_versions: dict[str, str],
+    pending_rows: list[dict[str, Any]],
+    experiment_rows: list[dict[str, Any]],
+) -> tuple[dict[str, Any] | None, str | None]:
+    trader_type = _normalize_trader_key(str(priority_row.get("trader_type") or ""))
+    if not trader_type:
+        return None, None
+    preset_code = str(_TRADER_FEATURE_SCOPE_PRIORITY_PRESETS.get(trader_type) or "").strip()
+    if not preset_code:
+        return None, None
+    preset = dict(FEATURE_SCOPE_EXPERIMENT_PRESETS.get(preset_code) or {})
+    preset_scope_spec = _normalize_feature_scope_spec_by_trader(preset.get("feature_scope_spec_by_trader"))
+    trader_scope_spec = (
+        (preset_scope_spec.get("by_trader") or {}).get(trader_type)
+        if isinstance(preset_scope_spec.get("by_trader"), dict)
+        else {}
+    )
+    target_scope_id = str((trader_scope_spec or {}).get("scope_id") or "").strip()
+    current_scope_id = str(current_scopes.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID).strip()
+    current_label_version = str(current_label_versions.get(trader_type) or "").strip()
+    research_label_preset_code = str(_TRADER_RESEARCH_LABEL_DOMAIN_PRIORITY_PRESETS.get(trader_type) or "").strip()
+    priority_label_preset_code = str(_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS.get(trader_type) or "").strip()
+    priority_label_preset = dict(TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(priority_label_preset_code) or {})
+    priority_label_overrides = dict(priority_label_preset.get("label_spec_overrides_by_trader") or {})
+    priority_label_family = str((priority_label_overrides.get(trader_type) or {}).get("label_family") or "").strip()
+    matching_pending, matching_label_domain_pending, matching_research_label_pending = (
+        _collect_priority_repair_pending_matches(
+            pending_rows=pending_rows,
+            trader_type=trader_type,
+            preset_code=preset_code,
+            research_label_preset_code=research_label_preset_code,
+            priority_label_preset_code=priority_label_preset_code,
+        )
+    )
+    matching_history = [
+        item
+        for item in experiment_rows
+        if isinstance(item, dict)
+        and str(item.get("feature_scope_experiment") or "").strip() == preset_code
+        and _priority_repair_record_targets_trader(item, trader_type)
+    ]
+    matching_review_records = _dedupe_priority_repair_review_records(
+        matching_pending,
+        matching_label_domain_pending,
+        matching_research_label_pending,
+    )
+    paired_delta_summaries = [
+        _build_priority_repair_paired_delta_summary(
+            candidate_record=item,
+            trader_type=trader_type,
+            experiment_rows=experiment_rows,
+            runtime_dir=runtime_dir,
+        )
+        for item in matching_review_records
+    ]
+    latest_scope_summary = _resolve_priority_repair_latest_scope_summary(
+        paired_delta_summaries=paired_delta_summaries,
+        preset_code=preset_code,
+    )
+    review_state = _analyze_priority_repair_review_state(
+        paired_delta_summaries=paired_delta_summaries,
+        matching_pending=matching_pending,
+        priority_label_preset_code=priority_label_preset_code,
+    )
+    old_scope_evidence_insufficient = bool(review_state.get("old_scope_evidence_insufficient"))
+    weak_or_noise_label_pending = list(review_state.get("weak_or_noise_label_pending") or [])
+    research_positive_pending = list(review_state.get("research_positive_pending") or [])
+    production_candidate_pending = list(review_state.get("production_candidate_pending") or [])
+    positive_pending = list(review_state.get("positive_pending") or [])
+    active_scope_match = bool(target_scope_id and current_scope_id == target_scope_id)
+    active_label_match = bool(
+        priority_label_preset_code == "selector_opportunistic_style_horizon_weighting_v1"
+        and priority_label_family
+        and priority_label_family in current_label_version
+    )
+    recommendation_status = _resolve_priority_repair_recommendation_status(
+        active_scope_match=active_scope_match,
+        active_label_match=active_label_match,
+        latest_scope_summary=latest_scope_summary,
+        production_candidate_pending=production_candidate_pending,
+        research_positive_pending=research_positive_pending,
+        weak_or_noise_label_pending=weak_or_noise_label_pending,
+        positive_pending=positive_pending,
+        old_scope_evidence_insufficient=old_scope_evidence_insufficient,
+        matching_pending=matching_pending,
+        matching_label_domain_pending=matching_label_domain_pending,
+    )
+    old_scope_evidence_status = (
+        "old_pending_evidence_insufficient"
+        if old_scope_evidence_insufficient and recommendation_status != "already_active_in_production"
+        else "usable_or_not_applicable"
+    )
+    suggested_run_id, suggested_command = _build_priority_repair_command(
+        as_of_date=as_of_date,
+        arg_name="retrain-feature-scope-experiment",
+        experiment_code=preset_code,
+    )
+    fallback_label_preset_code = str(_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS.get(trader_type) or "").strip()
+    fallback_label_preset = dict(TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(fallback_label_preset_code) or {})
+    fallback_label_run_id, fallback_label_command = _build_priority_repair_command(
+        as_of_date=as_of_date,
+        arg_name="retrain-trader-label-domain-experiment",
+        experiment_code=fallback_label_preset_code,
+    )
+    research_label_preset = dict(RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(research_label_preset_code) or {})
+    research_label_run_id, research_label_command = _build_priority_repair_command(
+        as_of_date=as_of_date,
+        arg_name="retrain-research-trader-label-domain-experiment",
+        experiment_code=research_label_preset_code,
+    )
+    followup_fields = _build_priority_repair_followup_fields(
+        recommendation_status=recommendation_status,
+        fallback_label_preset_code=fallback_label_preset_code,
+        fallback_label_preset=fallback_label_preset,
+        fallback_label_run_id=fallback_label_run_id,
+        fallback_label_command=fallback_label_command,
+        research_label_preset_code=research_label_preset_code,
+        research_label_preset=research_label_preset,
+        research_label_run_id=research_label_run_id,
+        research_label_command=research_label_command,
+        production_candidate_pending=production_candidate_pending,
+    )
+    recommendation = _build_priority_repair_recommendation_row(
+        trader_type=trader_type,
+        priority_row=priority_row,
+        recommendation_status=recommendation_status,
+        preset_code=preset_code,
+        preset=preset,
+        current_scope_id=current_scope_id,
+        target_scope_id=target_scope_id,
+        current_label_version=current_label_version,
+        priority_label_family=priority_label_family,
+        trader_scope_spec=trader_scope_spec,
+        matching_review_records=matching_review_records,
+        old_scope_evidence_status=old_scope_evidence_status,
+        matching_history=matching_history,
+        paired_delta_summaries=paired_delta_summaries,
+        suggested_run_id=suggested_run_id,
+        suggested_command=suggested_command,
+        followup_fields=followup_fields,
+        has_fallback_label_preset=bool(fallback_label_preset_code),
+    )
+    focus_trader = trader_type if _priority_repair_should_focus_row(recommendation_status) else None
+    return recommendation, focus_trader
+
+
 def _build_priority_repair_plan(
     *,
     runtime_dir: Path,
@@ -1309,158 +1461,31 @@ def _build_priority_repair_plan(
         if isinstance(factor_matrix_payload, dict) and isinstance(factor_matrix_payload.get("pending_review_experiments"), list)
         else []
     )
-    experiment_rows = (
+    raw_experiment_rows = (
         factor_matrix_payload.get("experiment_records")
         if isinstance(factor_matrix_payload, dict) and isinstance(factor_matrix_payload.get("experiment_records"), list)
         else []
     )
+    experiment_rows = [item for item in raw_experiment_rows if isinstance(item, dict)]
     recommendations: list[dict[str, Any]] = []
     focus_order: list[str] = []
     for row in priority_rows:
         if not isinstance(row, dict):
             continue
-        trader_type = _normalize_trader_key(str(row.get("trader_type") or ""))
-        if not trader_type:
-            continue
-        preset_code = str(_TRADER_FEATURE_SCOPE_PRIORITY_PRESETS.get(trader_type) or "").strip()
-        if not preset_code:
-            continue
-        preset = dict(FEATURE_SCOPE_EXPERIMENT_PRESETS.get(preset_code) or {})
-        preset_scope_spec = _normalize_feature_scope_spec_by_trader(preset.get("feature_scope_spec_by_trader"))
-        trader_scope_spec = (
-            (preset_scope_spec.get("by_trader") or {}).get(trader_type)
-            if isinstance(preset_scope_spec.get("by_trader"), dict)
-            else {}
-        )
-        target_scope_id = str((trader_scope_spec or {}).get("scope_id") or "").strip()
-        current_scope_id = str(current_scopes.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID).strip()
-        current_label_version = str(current_label_versions.get(trader_type) or "").strip()
-        research_label_preset_code = str(_TRADER_RESEARCH_LABEL_DOMAIN_PRIORITY_PRESETS.get(trader_type) or "").strip()
-        priority_label_preset_code = str(_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS.get(trader_type) or "").strip()
-        priority_label_preset = dict(TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(priority_label_preset_code) or {})
-        priority_label_overrides = dict(priority_label_preset.get("label_spec_overrides_by_trader") or {})
-        priority_label_family = str(
-            (priority_label_overrides.get(trader_type) or {}).get("label_family") or ""
-        ).strip()
-        matching_pending, matching_label_domain_pending, matching_research_label_pending = _collect_priority_repair_pending_matches(
+        recommendation, focus_trader = _build_priority_repair_recommendation_from_priority_row(
+            runtime_dir=runtime_dir,
+            as_of_date=as_of_date,
+            priority_row=row,
+            current_scopes=current_scopes,
+            current_label_versions=current_label_versions,
             pending_rows=pending_rows,
-            trader_type=trader_type,
-            preset_code=preset_code,
-            research_label_preset_code=research_label_preset_code,
-            priority_label_preset_code=priority_label_preset_code,
+            experiment_rows=experiment_rows,
         )
-        matching_history = [
-            item
-            for item in experiment_rows
-            if isinstance(item, dict)
-            and str(item.get("feature_scope_experiment") or "").strip() == preset_code
-            and _priority_repair_record_targets_trader(item, trader_type)
-        ]
-        matching_review_records = _dedupe_priority_repair_review_records(
-            matching_pending,
-            matching_label_domain_pending,
-            matching_research_label_pending,
-        )
-        paired_delta_summaries = [
-            _build_priority_repair_paired_delta_summary(
-                candidate_record=item,
-                trader_type=trader_type,
-                experiment_rows=[row for row in experiment_rows if isinstance(row, dict)],
-                runtime_dir=runtime_dir,
-            )
-            for item in matching_review_records
-        ]
-        latest_scope_summary = _resolve_priority_repair_latest_scope_summary(
-            paired_delta_summaries=paired_delta_summaries,
-            preset_code=preset_code,
-        )
-        review_state = _analyze_priority_repair_review_state(
-            paired_delta_summaries=paired_delta_summaries,
-            matching_pending=matching_pending,
-            priority_label_preset_code=priority_label_preset_code,
-        )
-        old_scope_evidence_insufficient = bool(review_state.get("old_scope_evidence_insufficient"))
-        weak_or_noise_label_pending = list(review_state.get("weak_or_noise_label_pending") or [])
-        research_positive_pending = list(review_state.get("research_positive_pending") or [])
-        production_candidate_pending = list(review_state.get("production_candidate_pending") or [])
-        positive_pending = list(review_state.get("positive_pending") or [])
-        active_scope_match = bool(target_scope_id and current_scope_id == target_scope_id)
-        active_label_match = bool(
-            priority_label_preset_code == "selector_opportunistic_style_horizon_weighting_v1"
-            and priority_label_family
-            and priority_label_family in current_label_version
-        )
-        recommendation_status = _resolve_priority_repair_recommendation_status(
-            active_scope_match=active_scope_match,
-            active_label_match=active_label_match,
-            latest_scope_summary=latest_scope_summary,
-            production_candidate_pending=production_candidate_pending,
-            research_positive_pending=research_positive_pending,
-            weak_or_noise_label_pending=weak_or_noise_label_pending,
-            positive_pending=positive_pending,
-            old_scope_evidence_insufficient=old_scope_evidence_insufficient,
-            matching_pending=matching_pending,
-            matching_label_domain_pending=matching_label_domain_pending,
-        )
-        old_scope_evidence_status = (
-            "old_pending_evidence_insufficient"
-            if old_scope_evidence_insufficient and recommendation_status != "already_active_in_production"
-            else "usable_or_not_applicable"
-        )
-        suggested_run_id, suggested_command = _build_priority_repair_command(
-            as_of_date=as_of_date,
-            arg_name="retrain-feature-scope-experiment",
-            experiment_code=preset_code,
-        )
-        fallback_label_preset_code = str(_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS.get(trader_type) or "").strip()
-        fallback_label_preset = dict(TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(fallback_label_preset_code) or {})
-        fallback_label_run_id, fallback_label_command = _build_priority_repair_command(
-            as_of_date=as_of_date,
-            arg_name="retrain-trader-label-domain-experiment",
-            experiment_code=fallback_label_preset_code,
-        )
-        research_label_preset = dict(RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(research_label_preset_code) or {})
-        research_label_run_id, research_label_command = _build_priority_repair_command(
-            as_of_date=as_of_date,
-            arg_name="retrain-research-trader-label-domain-experiment",
-            experiment_code=research_label_preset_code,
-        )
-        followup_fields = _build_priority_repair_followup_fields(
-            recommendation_status=recommendation_status,
-            fallback_label_preset_code=fallback_label_preset_code,
-            fallback_label_preset=fallback_label_preset,
-            fallback_label_run_id=fallback_label_run_id,
-            fallback_label_command=fallback_label_command,
-            research_label_preset_code=research_label_preset_code,
-            research_label_preset=research_label_preset,
-            research_label_run_id=research_label_run_id,
-            research_label_command=research_label_command,
-            production_candidate_pending=production_candidate_pending,
-        )
-        recommendations.append(
-            _build_priority_repair_recommendation_row(
-                trader_type=trader_type,
-                priority_row=row,
-                recommendation_status=recommendation_status,
-                preset_code=preset_code,
-                preset=preset,
-                current_scope_id=current_scope_id,
-                target_scope_id=target_scope_id,
-                current_label_version=current_label_version,
-                priority_label_family=priority_label_family,
-                trader_scope_spec=trader_scope_spec,
-                matching_review_records=matching_review_records,
-                old_scope_evidence_status=old_scope_evidence_status,
-                matching_history=matching_history,
-                paired_delta_summaries=paired_delta_summaries,
-                suggested_run_id=suggested_run_id,
-                suggested_command=suggested_command,
-                followup_fields=followup_fields,
-                has_fallback_label_preset=bool(fallback_label_preset_code),
-            )
-        )
-        if _priority_repair_should_focus_row(recommendation_status):
-            focus_order.append(trader_type)
+        if recommendation is None:
+            continue
+        recommendations.append(recommendation)
+        if focus_trader:
+            focus_order.append(focus_trader)
     return {
         "status": _resolve_priority_repair_plan_status(recommendations),
         "source": "fix_jiaqiang_stage1_rootcause + stock_selector_factor_matrix",
@@ -1656,85 +1681,75 @@ def _build_factor_matrix_experiment_record(
     }
 
 
-def _update_stock_selector_factor_matrix(
+def _apply_factor_matrix_current_production(
     *,
-    matrix_path: Path,
-    runtime_dir: Path,
-    report: dict[str, Any],
-) -> dict[str, Any]:
-    existing = _safe_read_json(matrix_path)
-    matrix = existing if isinstance(existing, dict) else {}
-    manifest_payload, manifest_path = _load_report_manifest_for_factor_matrix(runtime_dir=runtime_dir, report=report)
-    adopt_result = report.get("adopt_result") if isinstance(report.get("adopt_result"), dict) else {}
-    current = adopt_result.get("current") if isinstance(adopt_result.get("current"), dict) else {}
-    current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
-    scope_details_by_trader = _extract_scope_details_by_trader(
-        manifest_payload=manifest_payload,
-        current_metadata=current_metadata,
-    )
-    generated_at = _utc_now_iso()
-
-    matrix.setdefault("schema_version", FACTOR_MATRIX_SCHEMA_VERSION)
-    matrix["schema_version"] = FACTOR_MATRIX_SCHEMA_VERSION
-    matrix["updated_at"] = generated_at
-    matrix["file_role"] = "independent_lgbm_factor_design_matrix"
-    matrix["human_readable_contract"] = "docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md"
-
-    if bool(adopt_result.get("success")):
-        matrix["current_production"] = {
-            "updated_at": str(current.get("updated_at") or generated_at),
-            "version_id": str(current.get("version_id") or adopt_result.get("version_id_after") or ""),
-            "registry_path": "runtime_data/stock_selector_registry__global.json",
+    matrix: dict[str, Any],
+    adopt_result: dict[str, Any],
+    current: dict[str, Any],
+    current_metadata: dict[str, Any],
+    manifest_path: str,
+    scope_details_by_trader: dict[str, dict[str, Any]],
+    generated_at: str,
+) -> None:
+    matrix["current_production"] = {
+        "updated_at": str(current.get("updated_at") or generated_at),
+        "version_id": str(current.get("version_id") or adopt_result.get("version_id_after") or ""),
+        "registry_path": "runtime_data/stock_selector_registry__global.json",
+        "manifest_path": str(current_metadata.get("manifest_path") or manifest_path),
+        "feature_scope_by_trader": dict(current_metadata.get("feature_scope_by_trader") or {}),
+        "feature_scope_signature_by_trader": dict(current_metadata.get("feature_scope_signature_by_trader") or {}),
+        "label_version_by_trader": dict(current_metadata.get("label_version_by_trader") or {}),
+        "shared_selector_base": dict(current_metadata.get("shared_selector_base") or {}),
+        "per_trader_overrides": dict(current_metadata.get("per_trader_overrides") or {}),
+        "selector_model_matrix_by_trader": dict(current_metadata.get("selector_model_matrix_by_trader") or {}),
+        "scope_evidence_run_ids": list(current_metadata.get("scope_evidence_run_ids") or []),
+        "scope_decision_note": str(current_metadata.get("scope_decision_note") or ""),
+        "note": str(current_metadata.get("note") or ""),
+    }
+    active_scopes_by_trader: dict[str, dict[str, Any]] = {}
+    per_trader_scopes: dict[str, list[dict[str, Any]]] = {}
+    shared_scopes: dict[str, dict[str, Any]] = {}
+    for trader_type, scope_details in scope_details_by_trader.items():
+        active_row = {
+            **scope_details,
+            "status": "active",
+            "production_version_id": str(current.get("version_id") or adopt_result.get("version_id_after") or ""),
             "manifest_path": str(current_metadata.get("manifest_path") or manifest_path),
-            "feature_scope_by_trader": dict(current_metadata.get("feature_scope_by_trader") or {}),
-            "feature_scope_signature_by_trader": dict(current_metadata.get("feature_scope_signature_by_trader") or {}),
-            "label_version_by_trader": dict(current_metadata.get("label_version_by_trader") or {}),
-            "shared_selector_base": dict(current_metadata.get("shared_selector_base") or {}),
-            "per_trader_overrides": dict(current_metadata.get("per_trader_overrides") or {}),
-            "selector_model_matrix_by_trader": dict(current_metadata.get("selector_model_matrix_by_trader") or {}),
             "scope_evidence_run_ids": list(current_metadata.get("scope_evidence_run_ids") or []),
             "scope_decision_note": str(current_metadata.get("scope_decision_note") or ""),
-            "note": str(current_metadata.get("note") or ""),
         }
-        active_scopes_by_trader: dict[str, dict[str, Any]] = {}
-        per_trader_scopes: dict[str, list[dict[str, Any]]] = {}
-        shared_scopes: dict[str, dict[str, Any]] = {}
-        for trader_type, scope_details in scope_details_by_trader.items():
-            active_row = {
-                **scope_details,
-                "status": "active",
-                "production_version_id": str(current.get("version_id") or adopt_result.get("version_id_after") or ""),
-                "manifest_path": str(current_metadata.get("manifest_path") or manifest_path),
-                "scope_evidence_run_ids": list(current_metadata.get("scope_evidence_run_ids") or []),
-                "scope_decision_note": str(current_metadata.get("scope_decision_note") or ""),
-            }
-            active_scopes_by_trader[str(trader_type)] = active_row
-            if active_row["scope_type"] == "shared_scope":
-                shared_scopes.setdefault(
-                    str(active_row["scope_id"]),
-                    {
-                        "scope_id": str(active_row["scope_id"]),
-                        "status": "active",
-                        "traders": [],
-                    },
-                )
-                shared_scopes[str(active_row["scope_id"])]["traders"].append(str(trader_type))
-            else:
-                per_trader_scopes.setdefault(str(trader_type), [])
-                existing_rows = [
-                    row
-                    for row in per_trader_scopes[str(trader_type)]
-                    if str(row.get("scope_id") or "") != str(active_row["scope_id"])
-                ]
-                existing_rows.append(active_row)
-                per_trader_scopes[str(trader_type)] = existing_rows
-        matrix["active_scopes_by_trader"] = active_scopes_by_trader
-        matrix["shared_scopes"] = list(shared_scopes.values())
-        matrix["per_trader_scopes"] = per_trader_scopes
+        active_scopes_by_trader[str(trader_type)] = active_row
+        if active_row["scope_type"] == "shared_scope":
+            shared_scopes.setdefault(
+                str(active_row["scope_id"]),
+                {
+                    "scope_id": str(active_row["scope_id"]),
+                    "status": "active",
+                    "traders": [],
+                },
+            )
+            shared_scopes[str(active_row["scope_id"])]["traders"].append(str(trader_type))
+        else:
+            per_trader_scopes.setdefault(str(trader_type), [])
+            existing_rows = [
+                row
+                for row in per_trader_scopes[str(trader_type)]
+                if str(row.get("scope_id") or "") != str(active_row["scope_id"])
+            ]
+            existing_rows.append(active_row)
+            per_trader_scopes[str(trader_type)] = existing_rows
+    matrix["active_scopes_by_trader"] = active_scopes_by_trader
+    matrix["shared_scopes"] = list(shared_scopes.values())
+    matrix["per_trader_scopes"] = per_trader_scopes
 
-    matrix.setdefault("negative_factors_by_trader", {})
-    matrix.setdefault("rejected_experiments", [])
-    matrix.setdefault("pending_review_experiments", [])
+
+def _apply_factor_matrix_experiment_record(
+    *,
+    matrix: dict[str, Any],
+    report: dict[str, Any],
+    manifest_payload: dict[str, Any],
+    manifest_path: str,
+) -> dict[str, Any]:
     record = _build_factor_matrix_experiment_record(
         report=report,
         manifest_payload=manifest_payload,
@@ -1773,6 +1788,53 @@ def _update_stock_selector_factor_matrix(
                 str(record.get("manifest_path") or ""),
             )
         ]
+    return record
+
+
+def _update_stock_selector_factor_matrix(
+    *,
+    matrix_path: Path,
+    runtime_dir: Path,
+    report: dict[str, Any],
+) -> dict[str, Any]:
+    existing = _safe_read_json(matrix_path)
+    matrix = existing if isinstance(existing, dict) else {}
+    manifest_payload, manifest_path = _load_report_manifest_for_factor_matrix(runtime_dir=runtime_dir, report=report)
+    adopt_result = report.get("adopt_result") if isinstance(report.get("adopt_result"), dict) else {}
+    current = adopt_result.get("current") if isinstance(adopt_result.get("current"), dict) else {}
+    current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    scope_details_by_trader = _extract_scope_details_by_trader(
+        manifest_payload=manifest_payload,
+        current_metadata=current_metadata,
+    )
+    generated_at = _utc_now_iso()
+
+    matrix.setdefault("schema_version", FACTOR_MATRIX_SCHEMA_VERSION)
+    matrix["schema_version"] = FACTOR_MATRIX_SCHEMA_VERSION
+    matrix["updated_at"] = generated_at
+    matrix["file_role"] = "independent_lgbm_factor_design_matrix"
+    matrix["human_readable_contract"] = "docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md"
+
+    if bool(adopt_result.get("success")):
+        _apply_factor_matrix_current_production(
+            matrix=matrix,
+            adopt_result=adopt_result,
+            current=current,
+            current_metadata=current_metadata,
+            manifest_path=manifest_path,
+            scope_details_by_trader=scope_details_by_trader,
+            generated_at=generated_at,
+        )
+
+    matrix.setdefault("negative_factors_by_trader", {})
+    matrix.setdefault("rejected_experiments", [])
+    matrix.setdefault("pending_review_experiments", [])
+    record = _apply_factor_matrix_experiment_record(
+        matrix=matrix,
+        report=report,
+        manifest_payload=manifest_payload,
+        manifest_path=manifest_path,
+    )
     _safe_write_json(matrix_path, matrix)
     return {
         "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
@@ -2579,11 +2641,9 @@ def _build_selector_acceptance_compact_score_row(row: dict[str, Any]) -> dict[st
     }
 
 
-def _build_selector_acceptance_final_score_layer(
-    *,
-    status: str,
+def _split_selector_acceptance_score_rows(
     trader_rows: list[dict[str, Any]],
-) -> dict[str, Any]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     scored_rows: list[dict[str, Any]] = []
     missing_score_rows: list[dict[str, Any]] = []
     for row in trader_rows:
@@ -2595,7 +2655,14 @@ def _build_selector_acceptance_final_score_layer(
         else:
             scored_rows.append(compact_row)
     scored_rows.sort(key=lambda item: float(item.get("weighted_total_score") or 0.0), reverse=True)
+    return scored_rows, missing_score_rows
 
+
+def _build_selector_acceptance_ranked_score_rows(
+    *,
+    scored_rows: list[dict[str, Any]],
+    missing_score_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     final_score_rows: list[dict[str, Any]] = []
     for rank, row in enumerate(scored_rows, start=1):
         row_out = dict(row)
@@ -2605,15 +2672,16 @@ def _build_selector_acceptance_final_score_layer(
         row_out = dict(row)
         row_out["rank"] = None
         final_score_rows.append(row_out)
+    return final_score_rows
 
-    overall_mean_score = (
-        float(sum(float(row.get("weighted_total_score") or 0.0) for row in scored_rows) / len(scored_rows))
-        if scored_rows
-        else None
-    )
-    best_trader = dict(scored_rows[0]) if scored_rows else {}
-    worst_trader = dict(scored_rows[-1]) if scored_rows else {}
-    ranking = [str(row.get("trader_type") or "") for row in scored_rows if str(row.get("trader_type") or "").strip()]
+
+def _build_selector_acceptance_final_score_summary_line(
+    *,
+    scored_rows: list[dict[str, Any]],
+    overall_mean_score: float | None,
+    best_trader: dict[str, Any],
+    worst_trader: dict[str, Any],
+) -> str:
     final_score_parts: list[str] = []
     if scored_rows:
         final_score_parts.append(
@@ -2626,15 +2694,79 @@ def _build_selector_acceptance_final_score_layer(
             final_score_parts.append(f"4类 trader 均分={float(overall_mean_score):+.4f}")
     else:
         final_score_parts.append("当前缺少可计算的综合总分")
+    return "｜".join(final_score_parts)
+
+
+def _build_selector_acceptance_final_score_layer(
+    *,
+    status: str,
+    trader_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    scored_rows, missing_score_rows = _split_selector_acceptance_score_rows(trader_rows)
+    final_score_rows = _build_selector_acceptance_ranked_score_rows(
+        scored_rows=scored_rows,
+        missing_score_rows=missing_score_rows,
+    )
+    overall_mean_score = (
+        float(sum(float(row.get("weighted_total_score") or 0.0) for row in scored_rows) / len(scored_rows))
+        if scored_rows
+        else None
+    )
+    best_trader = dict(scored_rows[0]) if scored_rows else {}
+    worst_trader = dict(scored_rows[-1]) if scored_rows else {}
+    ranking = [str(row.get("trader_type") or "") for row in scored_rows if str(row.get("trader_type") or "").strip()]
+    summary_line = _build_selector_acceptance_final_score_summary_line(
+        scored_rows=scored_rows,
+        overall_mean_score=overall_mean_score,
+        best_trader=best_trader,
+        worst_trader=worst_trader,
+    )
     return {
         "status": status,
-        "summary_line": "｜".join(final_score_parts),
+        "summary_line": summary_line,
         "overall_mean_score": overall_mean_score,
         "best_trader": best_trader,
         "worst_trader": worst_trader,
         "ranking": ranking,
         "by_trader": final_score_rows,
     }
+
+
+def _resolve_selector_acceptance_summary_status(
+    *,
+    any_redline: bool,
+    any_soft_penalty: bool,
+    gate_status: str,
+) -> str:
+    if any_redline:
+        return "weighted_money_redline_blocked"
+    if any_soft_penalty:
+        return "weighted_money_soft_penalty"
+    if gate_status in {"pass", "ok"}:
+        return "weighted_money_ready"
+    return "weighted_money_review"
+
+
+def _build_selector_acceptance_summary_line(
+    *,
+    any_redline: bool,
+    any_soft_penalty: bool,
+    gate_status: str,
+    gate_reason: str,
+    any_drawdown_available: bool,
+) -> str:
+    summary_parts = []
+    if any_redline:
+        summary_parts.append("目标 trader 加权真钱层或整体股票池触发红线失败，禁止 adopt")
+    elif any_soft_penalty:
+        summary_parts.append("整体股票池仅轻微偏弱，当前只允许继续观察，不直接 adopt")
+    if gate_status:
+        summary_parts.append(f"profitability_gate={gate_status}")
+    if gate_reason:
+        summary_parts.append(gate_reason)
+    if not any_drawdown_available:
+        summary_parts.append("当前 quality 快照缺少回撤字段，回撤层暂只能留空")
+    return "｜".join(summary_parts) if summary_parts else "当前无可用 selector 验收摘要。"
 
 
 def _build_selector_acceptance_summary(
@@ -2676,29 +2808,22 @@ def _build_selector_acceptance_summary(
     gate = profitability_gate if isinstance(profitability_gate, dict) else {}
     gate_status = str(gate.get("status") or "missing")
     gate_reason = str(gate.get("reason") or "").strip()
-    if any_redline:
-        status = "weighted_money_redline_blocked"
-    elif any_soft_penalty:
-        status = "weighted_money_soft_penalty"
-    elif gate_status in {"pass", "ok"}:
-        status = "weighted_money_ready"
-    else:
-        status = "weighted_money_review"
-    summary_parts = []
-    if any_redline:
-        summary_parts.append("目标 trader 加权真钱层或整体股票池触发红线失败，禁止 adopt")
-    elif any_soft_penalty:
-        summary_parts.append("整体股票池仅轻微偏弱，当前只允许继续观察，不直接 adopt")
-    if gate_status:
-        summary_parts.append(f"profitability_gate={gate_status}")
-    if gate_reason:
-        summary_parts.append(gate_reason)
-    if not any_drawdown_available:
-        summary_parts.append("当前 quality 快照缺少回撤字段，回撤层暂只能留空")
+    status = _resolve_selector_acceptance_summary_status(
+        any_redline=any_redline,
+        any_soft_penalty=any_soft_penalty,
+        gate_status=gate_status,
+    )
+    summary_line = _build_selector_acceptance_summary_line(
+        any_redline=any_redline,
+        any_soft_penalty=any_soft_penalty,
+        gate_status=gate_status,
+        gate_reason=gate_reason,
+        any_drawdown_available=any_drawdown_available,
+    )
     final_score_layer = _build_selector_acceptance_final_score_layer(status=status, trader_rows=trader_rows)
     return {
         "status": status,
-        "summary_line": "｜".join(summary_parts) if summary_parts else "当前无可用 selector 验收摘要。",
+        "summary_line": summary_line,
         "weighted_money_layer": {
             "status": (
                 "redline_fail_present"
@@ -4001,7 +4126,8 @@ def _build_parser() -> argparse.ArgumentParser:
             "selector_opportunistic_executable_quality_breakout_v1 / "
             "selector_opportunistic_front_row_drawdown_guard_v1 / "
             "selector_opportunistic_style_horizon_weighting_v1 / "
-            "selector_stable_compounding_quality_floor_v1"
+            "selector_stable_compounding_quality_floor_v1 / "
+            "selector_stable_drawdown_aware_compounding_quality_v2"
         ),
     )
     parser.add_argument(

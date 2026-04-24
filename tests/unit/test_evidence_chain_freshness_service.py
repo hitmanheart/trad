@@ -87,3 +87,38 @@ def test_default_write_goes_to_runtime_data_test_without_formal_latest(tmp_path:
     assert report["artifacts"]["last_path"] == test_last.as_posix()
     assert test_last.exists()
     assert not formal_last.exists()
+
+
+def test_marks_latest_plan_stale_when_selector_registry_moved_after_plan(tmp_path: Path) -> None:
+    _write_json(
+        tmp_path / "runtime_data" / "stock_selector_registry__global.json",
+        {"current": {"version_id": "selector_v2"}},
+    )
+    _write_json(
+        tmp_path / "reports" / "trader_plans" / "2026-04-23" / "trading_plan_default.json",
+        {
+            "window_end": "2026-04-23",
+            "plan_metadata": {
+                "as_of_date": "2026-04-23",
+                "stock_selection": {"stock_selector_version_id": "selector_v1"},
+            },
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "stock_selection_history" / "2026-04-23_stock_selection_by_trader.json",
+        {"as_of_date": "2026-04-23", "stock_selector_version_id": "selector_v1"},
+    )
+    _write_required_evidence(tmp_path, "2026-04-23")
+
+    report = generate_evidence_chain_freshness_report(
+        input_root=tmp_path / "runtime_data",
+        output_root=tmp_path / "runtime_data" / "test",
+        reports_root=tmp_path / "reports" / "trader_plans",
+        write=False,
+    )
+
+    assert report["status"] == "stale_required_evidence"
+    assert report["latest_stock_selector_registry_version_id"] == "selector_v2"
+    assert _asset_by_key(report, "latest_trading_plan")["status"] == "stale_vs_registry"
+    assert _asset_by_key(report, "latest_stock_selection")["status"] == "stale_vs_registry"
+    assert report["summary"]["next_refresh_action"]["action"] == "refresh_stock_selection_and_trading_plan"

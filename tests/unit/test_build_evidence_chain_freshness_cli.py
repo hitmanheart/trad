@@ -36,6 +36,9 @@ def test_build_evidence_chain_freshness_cli_defaults_and_output(capsys, monkeypa
             "status": "stale_required_evidence",
             "latest_plan_window_end": "2026-04-23",
             "latest_stock_selection_window_end": "2026-04-23",
+            "latest_stock_selector_registry_version_id": "selector_v2",
+            "latest_plan_stock_selector_version_id": "selector_v1",
+            "latest_stock_selection_version_id": "selector_v1",
             "summary": {
                 "next_refresh_action": {
                     "action": "refresh_trading_plan_offline_eval",
@@ -49,6 +52,8 @@ def test_build_evidence_chain_freshness_cli_defaults_and_output(capsys, monkeypa
                     "status": "stale_vs_latest_plan",
                     "window_end": "2026-04-20",
                     "target_window_end": "2026-04-23",
+                    "stock_selector_version_id": "",
+                    "target_stock_selector_version_id": "",
                 }
             ],
         }
@@ -64,6 +69,8 @@ def test_build_evidence_chain_freshness_cli_defaults_and_output(capsys, monkeypa
     assert "output_root runtime_data/test" in captured
     assert "reports_root reports/trader_plans" in captured
     assert "latest_plan_window_end 2026-04-23" in captured
+    assert "latest_stock_selector_registry_version_id selector_v2" in captured
+    assert "latest_plan_stock_selector_version_id selector_v1" in captured
     assert "next_refresh_action refresh_trading_plan_offline_eval" in captured
     assert "只检查窗口新鲜度，不重算收益，不覆盖正式 latest" in captured
     assert calls == [("runtime_data", "runtime_data/test", "reports/trader_plans", True)]

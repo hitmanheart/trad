@@ -16,6 +16,7 @@ SCHEMA_VERSION = "evidence_chain_freshness_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
 DEFAULT_REPORTS_ROOT = Path("reports") / "trader_plans"
+BLOCKING_STATUSES = {"missing_required", "stale_vs_latest_plan", "stale_vs_registry", "window_unknown"}
 
 
 def _utc_now_iso() -> str:
@@ -106,6 +107,31 @@ def _extract_generated_at(payload: dict[str, Any] | None) -> str:
     return str(payload.get("generated_at") or payload.get("updated_at") or "")
 
 
+def _extract_registry_current_version(input_root: Path) -> str:
+    payload = _try_read_json(input_root / "stock_selector_registry__global.json")
+    current = payload.get("current") if isinstance(payload, dict) and isinstance(payload.get("current"), dict) else {}
+    return str(current.get("version_id") or "")
+
+
+def _extract_stock_selection_version(payload: dict[str, Any] | None) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    return str(payload.get("stock_selector_version_id") or payload.get("snapshot_stock_selector_version_id") or "")
+
+
+def _extract_plan_stock_selection_version(payload: dict[str, Any] | None) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    plan_metadata = payload.get("plan_metadata") if isinstance(payload.get("plan_metadata"), dict) else {}
+    stock_selection = plan_metadata.get("stock_selection") if isinstance(plan_metadata.get("stock_selection"), dict) else {}
+    return str(
+        stock_selection.get("stock_selector_version_id")
+        or stock_selection.get("snapshot_stock_selector_version_id")
+        or stock_selection.get("registry_current_version_id")
+        or ""
+    )
+
+
 def _asset_node(
     *,
     key: str,
@@ -142,13 +168,19 @@ def _build_next_action(assets: list[dict[str, Any]], latest_plan_date: str) -> d
 
     def stale_or_missing(key: str) -> bool:
         status = str((assets_by_key.get(key) or {}).get("status") or "")
-        return status in {"missing_required", "stale_vs_latest_plan", "window_unknown"}
+        return status in BLOCKING_STATUSES
 
     if not latest_plan_date:
         return {
             "action": "restore_or_generate_trading_plan",
             "reason": "latest_trading_plan_missing",
             "command_hint": "",
+        }
+    if stale_or_missing("latest_trading_plan") or stale_or_missing("latest_stock_selection"):
+        return {
+            "action": "refresh_stock_selection_and_trading_plan",
+            "reason": "selector_registry_not_reflected_by_latest_plan_or_selection",
+            "command_hint": "只读诊断已发现最新 selector registry 未进入最新计划/选股快照；是否重生成正式计划必须另走正式调度和人工确认。",
         }
     if stale_or_missing("trading_plan_offline_eval"):
         return {
@@ -189,6 +221,11 @@ def generate_evidence_chain_freshness_report(
     reports_root_path = Path(reports_root)
     latest_plan_date, latest_plan_path = _latest_plan_date(reports_root_path)
     latest_selection_date, latest_selection_path = _latest_stock_selection_date(input_root_path)
+    registry_version_id = _extract_registry_current_version(input_root_path)
+    latest_plan_payload = _try_read_json(Path(latest_plan_path)) if latest_plan_path else None
+    latest_selection_payload = _try_read_json(Path(latest_selection_path)) if latest_selection_path else None
+    latest_plan_selector_version_id = _extract_plan_stock_selection_version(latest_plan_payload)
+    latest_selection_selector_version_id = _extract_stock_selection_version(latest_selection_payload)
 
     asset_specs = [
         ("trading_plan_offline_eval", input_root_path / "trading_plan_offline_eval_last.json", True),
@@ -213,35 +250,63 @@ def generate_evidence_chain_freshness_report(
             "key": "latest_trading_plan",
             "required": True,
             "exists": bool(latest_plan_date),
-            "status": "fresh" if latest_plan_date else "missing_required",
+            "status": (
+                "missing_required"
+                if not latest_plan_date
+                else (
+                    "stale_vs_registry"
+                    if registry_version_id
+                    and latest_plan_selector_version_id
+                    and latest_plan_selector_version_id != registry_version_id
+                    else "fresh"
+                )
+            ),
             "snapshot_path": latest_plan_path,
             "window_end": latest_plan_date,
             "generated_at": "",
             "target_window_end": latest_plan_date,
+            "stock_selector_version_id": latest_plan_selector_version_id,
+            "target_stock_selector_version_id": registry_version_id,
         },
     )
     assets.append(
         {
             "key": "latest_stock_selection",
-            "required": False,
+            "required": bool(registry_version_id),
             "exists": bool(latest_selection_date),
-            "status": "fresh" if (not latest_plan_date or latest_selection_date >= latest_plan_date) else "stale_vs_latest_plan",
+            "status": (
+                "missing_required"
+                if registry_version_id and not latest_selection_date
+                else (
+                    "stale_vs_latest_plan"
+                    if latest_plan_date and latest_selection_date and latest_selection_date < latest_plan_date
+                    else (
+                        "stale_vs_registry"
+                        if registry_version_id
+                        and latest_selection_selector_version_id
+                        and latest_selection_selector_version_id != registry_version_id
+                        else "fresh"
+                    )
+                )
+            ),
             "snapshot_path": latest_selection_path,
             "window_end": latest_selection_date,
             "generated_at": "",
             "target_window_end": latest_plan_date,
+            "stock_selector_version_id": latest_selection_selector_version_id,
+            "target_stock_selector_version_id": registry_version_id,
         }
     )
 
     blockers = [
         f"{item['key']}_{item['status']}"
         for item in assets
-        if str(item.get("status") or "") in {"missing_required", "stale_vs_latest_plan", "window_unknown"}
+        if str(item.get("status") or "") in BLOCKING_STATUSES
     ]
     required_blockers = [
         f"{item['key']}_{item['status']}"
         for item in assets
-        if bool(item.get("required")) and str(item.get("status") or "") in {"missing_required", "stale_vs_latest_plan", "window_unknown"}
+        if bool(item.get("required")) and str(item.get("status") or "") in BLOCKING_STATUSES
     ]
     status = "ok" if not required_blockers else "stale_required_evidence"
     next_action = _build_next_action(assets, latest_plan_date)
@@ -259,6 +324,9 @@ def generate_evidence_chain_freshness_report(
         "reports_root": reports_root_path.as_posix(),
         "latest_plan_window_end": latest_plan_date,
         "latest_stock_selection_window_end": latest_selection_date,
+        "latest_stock_selector_registry_version_id": registry_version_id,
+        "latest_plan_stock_selector_version_id": latest_plan_selector_version_id,
+        "latest_stock_selection_version_id": latest_selection_selector_version_id,
         "artifacts": {
             "last_path": out_last.as_posix(),
             "history_dir": out_hist.as_posix(),
@@ -278,6 +346,7 @@ def generate_evidence_chain_freshness_report(
             "本报告只检查窗口新鲜度，不重算收益。",
             "本报告默认写 runtime_data/test，不覆盖正式 latest。",
             "offline_eval 未对齐最新计划前，不得宣称 post-adopt selector 已改善或未改善真钱主链。",
+            "最新计划或选股快照未吃到当前 selector registry 前，不得宣称最新 selector adopt 已改善或未改善真钱主链。",
         ],
     }
     if write:

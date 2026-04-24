@@ -45,6 +45,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"reports_root {Path(args.reports_root).as_posix()}")
     print(f"latest_plan_window_end {str(payload.get('latest_plan_window_end') or '')}")
     print(f"latest_stock_selection_window_end {str(payload.get('latest_stock_selection_window_end') or '')}")
+    print(f"latest_stock_selector_registry_version_id {str(payload.get('latest_stock_selector_registry_version_id') or '')}")
+    print(f"latest_plan_stock_selector_version_id {str(payload.get('latest_plan_stock_selector_version_id') or '')}")
+    print(f"latest_stock_selection_version_id {str(payload.get('latest_stock_selection_version_id') or '')}")
     print(f"next_refresh_action {str(next_action.get('action') or '')}")
     print(f"next_refresh_reason {str(next_action.get('reason') or '')}")
     print(f"wrote {str(artifacts.get('last_path') or '')}")
@@ -59,7 +62,9 @@ def main(argv: list[str] | None = None) -> int:
             f"{str(item.get('key') or '')} "
             f"status={str(item.get('status') or '')} "
             f"window_end={str(item.get('window_end') or '')} "
-            f"target={str(item.get('target_window_end') or '')}"
+            f"target={str(item.get('target_window_end') or '')} "
+            f"selector_version={str(item.get('stock_selector_version_id') or '')} "
+            f"target_selector={str(item.get('target_stock_selector_version_id') or '')}"
         )
     return 0 if status in {"ok", "stale_required_evidence"} else 1
 

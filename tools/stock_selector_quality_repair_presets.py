@@ -318,6 +318,18 @@ TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
             "目标是避免把低波动但赚钱偏弱的票误推到 stable 前排。"
         ),
     ),
+    "selector_stable_drawdown_aware_compounding_quality_v2": _build_trader_label_domain_experiment_preset(
+        paired_control_role="stable_label_only_delta",
+        trader_type="stable",
+        trader_overrides={"label_family": "stable_compounding_quality_floor_v1"},
+        sample_time_decay_half_life_days=84,
+        experiment_note=(
+            "Selector-Hyp-S3: stable 基于 selector registry fresh 20 日隔离 replay 后续复测；"
+            "先复用已正式支持的 compounding_quality_floor 多周期标签，不新增训练语义，"
+            "用于验证 stable 是否能在保留中长复利收益地板的同时继续约束回撤和终点亏损；"
+            "当前只是手动 paired-control 实验入口，不改变 stable 默认 priority，也不直接 adopt。"
+        ),
+    ),
 }
 RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
     "selector_opportunistic_style_horizon_weighting_v1": _build_trader_label_domain_experiment_preset(

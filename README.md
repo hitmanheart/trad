@@ -28,7 +28,7 @@
   - MarketEnv 验证入口：`tools/diagnostics/build_market_env_validation.py`
   - SectorEnv 验证入口：`tools/diagnostics/build_sector_env_validation.py`
   - MarketEnv 根因诊断入口：`tools/diagnostics/build_market_env_rootcause_report.py`
-  - 赚钱证据链新鲜度检查入口：`tools/diagnostics/build_evidence_chain_freshness.py`（只读写 `runtime_data/test/evaluation/evidence_chain_freshness_last.json`，不重算收益、不覆盖正式 latest）
+  - 赚钱证据链新鲜度检查入口：`tools/diagnostics/build_evidence_chain_freshness.py`（只读写 `runtime_data/test/evaluation/evidence_chain_freshness_last.json`，不重算收益、不覆盖正式 latest；同时检查最新交易计划 / stock_selection 是否吃到当前 selector registry）
   - 赚钱链条诊断入口：`tools/diagnostics/build_profit_path_diagnostics.py`
   - `fix-jiaqiang-1` 阶段 1 根因复核入口（重要，只读，不重算第二套收益）：`tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`
     - 自 `2026-04-18` 晚间起，周度 `trading_plan_offline_eval` 证据链会 best-effort 自动刷新 `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json`；这个工具继续保留为手动补刷入口。

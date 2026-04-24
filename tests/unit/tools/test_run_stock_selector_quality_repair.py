@@ -832,6 +832,57 @@ def test_run_stock_selector_quality_repair_applies_stable_compounding_quality_fl
     assert out["paired_control_plan"]["target_traders"] == ["stable"]
 
 
+def test_run_stock_selector_quality_repair_applies_stable_drawdown_aware_compounding_quality_v2_as_manual_preset(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools.stock_selector_quality_repair_presets import _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
+
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+
+    captured: dict[str, object] = {}
+
+    def _fake_retrain(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__stable_drawdown_aware_compounding_quality_v2",
+            paired_control_run_id="pair_demo_selector_s3_001",
+            paired_control_role="stable_label_only_delta",
+            training_parameter_snapshot={
+                "label_spec_overrides_by_trader": dict(kwargs.get("label_spec_overrides_by_trader") or {}),
+            },
+        )
+
+    monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
+
+    out = repair_tool.run_stock_selector_quality_repair(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-04-23",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        refresh_training_manifest_snapshot=False,
+        manifest_path=None,
+        run_retrain=True,
+        auto_adopt=False,
+        env_tag="global",
+        note="demo",
+        write=False,
+        retrain_trader_label_domain_experiment="selector_stable_drawdown_aware_compounding_quality_v2",
+        retrain_paired_control_run_id="pair_demo_selector_s3_001",
+    )
+
+    overrides = dict(captured["label_spec_overrides_by_trader"] or {})
+    assert list(overrides.keys()) == ["stable"]
+    assert overrides["stable"]["label_family"] == "stable_compounding_quality_floor_v1"
+    assert out["inputs"]["retrain_paired_control_role"] == "stable_label_only_delta"
+    assert out["experiment_accounting"]["trader_label_domain_experiment"] == (
+        "selector_stable_drawdown_aware_compounding_quality_v2"
+    )
+    assert out["paired_control_plan"]["target_traders"] == ["stable"]
+    assert _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"] == "selector_stable_compounding_quality_floor_v1"
+
+
 def test_priority_repair_plan_marks_positive_research_only_result_as_production_candidate(tmp_path: Path) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 
