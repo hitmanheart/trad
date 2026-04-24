@@ -4479,7 +4479,7 @@
     - `team_gate_loss` 应排第二，因为即使有强 trader（当前 `opportunistic`），团队合成后仍明显吃利润。
     - `execution_constraint_loss` 要继续盯，但它更像阶段性放大器；是否优先于 Team Gate，要看后续新窗口里 `global_risk_blocked` 是否持续出现。
   - 推荐修复顺序：
-    - 第 1 优先：继续第 1 层 selector 主线，先修 `stable / explorer` 的票池质量；
+    - 第 1 优先：继续第 1 层 selector 主线，但先从“生产后观察 / 证据刷新”切入，确认 `stable_compounding_quality_floor_v1` 与 `explorer_repair_horizon_confirmation_v1` targeted adopt 后是否真正改善正式真钱层；
     - 第 2 优先：复核 Team Gate / 团队调权为什么没有更偏向当前强势 trader；
     - 第 3 优先：跟踪执行约束是否持续把机会票挡掉，若 `global_risk_blocked` 连续出现，再单开一条执行约束根因修线。
   - 为什么这不是边缘工作：
@@ -4487,10 +4487,277 @@
     - 所以先拆这三层，就是在给第 2 层和后面的 RL 五层迁移清障，不是绕路。
   - 下一步建议：
     - 推荐方案（最省心）：
-      - 先回到第 1 层 selector 主线，按当前证据优先做 `stable` 新假设与 `explorer` 旧证据复核/新证据补齐；
-      - 同时抽一张 Team Gate 调权复盘表，核对为什么没有更贴近 `opportunistic` 的强窗口。
+      - 先回到第 1 层 selector 主线，但当前不再优先设计新的 `stable` 假设或复核 `explorer` 旧证据；两者已于 `2026-04-24` targeted adopt 进入生产，下一步应先刷新 / 等待 post-adopt 的 `stock_selection_quality / promotion_evidence / profit_path_diagnostics` 证据；
+      - 同时抽一张 Team Gate 调权复盘表，核对为什么没有更贴近 `opportunistic` 的强窗口；
+      - 若 post-adopt 证据仍显示 `upstream_selection_loss` 未改善，再按最新弱点 trader 重新设计下一条 selector 假设，禁止重复 `fscope_s / stable_minus_crash_tail_v2 / selector_stable_compounding_consistency_v1 / selector_explorer_repair_confirmation_v1`。
     - 备选方案（更强但更复杂）：
       - 直接补一套 `team_gate_loss + execution_constraint_loss` 联合复盘，把 `2026-04-20` 这类 `global_risk_blocked` 全冻结窗口拆到 seat / constraint / dropped symbols 明细，再判断是否值得先修执行门。
+
+- Team Gate 调权复盘与执行约束联合结论（2026-04-24，北京时间）
+  - 我们想做什么（目标）：
+    - 解释为什么当前窗口 `opportunistic` 单 trader 更强，但 team/default 没有明显偏向它，并判断是否应立即调正式 Team Gate（团队门控，人话：决定更信哪个 trader 的规则）权重。
+  - 为什么要做（贴近赚钱）：
+    - 如果只是看到 `opportunistic` 赚钱就直接提高正式权重，最直接风险是把一个短窗口强势样本当成长期规律；如果忽略执行约束，又会误以为“团队没选对人”，实际可能是“风险门和席位冻结让好票根本买不进”。
+  - 做完如何判断有没有用（可执行验收）：
+    - 看 `profit_path_diagnostics_last.json` 中 `team_minus_best_single_total_return` 是否继续为负；
+    - 看 `seat_capacity_pressure.team_budget_summary.frozen_seat_count / top_constraints` 是否仍显示全席位冻结；
+    - 看后续 post-adopt selector 证据刷新后，`upstream_selection_loss / team_gate_loss / execution_constraint_loss` 是否同步下降。
+  - 本轮检索关键词：
+    - `team_value_add`
+    - `team_minus_best_single`
+    - `market_env_trader_weight_policy`
+    - `trading_plan_arbitration_weights`
+    - `team_gate_loss`
+    - `seat_capacity_pressure`
+    - `global_risk_blocked`
+    - `opportunistic`
+    - `turnover`
+    - `fees`
+  - 关键命中摘要：
+    - `runtime_data/profit_path_diagnostics_last.json`：`best_single_trader.role=opportunistic`，`best_single_trader.total_return=0.037426`，`default.total_return=0.000120`，`team_minus_best_single_total_return=-0.037307`；
+    - 同文件：team/default 的 `turnover=6313.28`、`fees_total=0.7576`，而 `opportunistic` 单 trader 的 `turnover=66873.36`、`fees_total=8.0248`，说明强 trader 伴随更高换手和费用，不能只看收益；
+    - 同文件：`seat_capacity_pressure.team_budget_summary.frozen_seat_count=4`，`top_constraints[0].reason=global_risk_blocked`，说明 `2026-04-20` 窗口不是单纯调权问题；
+    - 同文件：`opportunistic` seat 为 `frozen`，`dropped_ranked_symbol_count=12`，约束包含 `global_risk_blocked / no_owned_signals_today / seat_ledger_named_seat_missing_budget_limit_fallback`；
+    - `runtime_data/market_env_trader_weight_policy_last.json`：最新策略窗口为 `2026-04-17`，market_env 显示 `environment=trend_down` 但 `confidence=0.286955`，属于低置信市场状态，不适合据此强行放大某个 trader；
+    - `runtime_data/trading_plan_arbitration_weights_last.json`：权重快照为 `2026-04-17`，`explorer=0.542982 / stable=0.264675 / opportunistic=0.115009 / trend=0.077334`，与 `2026-04-20` 最新强势 trader 不一致，存在窗口滞后；
+    - `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json` 仍停在 `offline_eval_window_end=2026-04-17`，当时 `team_gate_loss.metric_value=0.0`，说明最新 `2026-04-20` 损耗是新窗口变化，不应拿旧 rootcause 结论硬解释；
+    - `runtime_data/promotion_evidence_last.json` 仍有 `paper_trading_feedback_insufficient_days` 与 `profitability_gate_failed`，说明正式资金动作仍不能靠单窗口强 trader 直接放行。
+  - 架构结论：
+    - 当前结构：Team Gate 已有只读调权证据、arbitration weight 快照、profit path 损耗读板和 seat capacity 压力读板；
+    - 目标结构：先把 Team Gate 损耗与执行约束放在同一张复盘里判断，不新建第二套权重中心，不改正式 Team Gate 权重；
+    - 迁移动线：先刷新 post-adopt selector 证据，再复核 `2026-04-20` 是否仍是全席位 `global_risk_blocked`；若连续窗口仍显示 `team_minus_best_single<0` 且非执行冻结导致，再设计 Team Gate 调权假设。
+  - 军师结论：
+    - 是否支持当前直接偏向 `opportunistic`：不支持；
+    - 主要支持点：`opportunistic` 在当前窗口确实是最强单 trader，收益 `0.037426` 明显高于 team/default；
+    - 主要反对点：该窗口同时存在全席位冻结、权重快照滞后、market_env 低置信、paper 样本不足和更高换手费用，直接调正式权重会把执行约束问题误写成调权问题；
+    - 短期风险：如果直接调权，可能在 `global_risk_blocked` 未解除时仍买不进，导致看起来“调权无效”；
+    - 长期风险：如果用单窗口强 trader 重写权重，可能造成团队长期追随短期噪声，增加换手和费用，损伤复利。
+  - 本次是复用 / 扩展 / 替换：
+    - 复用：`profit_path_diagnostics`、`market_env_trader_weight_policy`、`trading_plan_arbitration_weights`、`promotion_evidence`、`seat_capacity_pressure`；
+    - 扩展：只扩展主线文档中的复盘结论；
+    - 替换：不替换任何正式权重、latest、history、manifest 或调度入口。
+  - 这次改动的数据源有哪些：
+    - `runtime_data/profit_path_diagnostics_last.json`
+    - `runtime_data/market_env_trader_weight_policy_last.json`
+    - `runtime_data/trading_plan_arbitration_weights_last.json`
+    - `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json`
+    - `runtime_data/promotion_evidence_last.json`
+  - 这次改动的消费者有哪些：
+    - 直接消费者：`fix-jiaqiang-1.md` 的后续实施者、新窗口 AI、人工复盘读者；
+    - 正式生产消费者：无，因为不改代码、不改 runtime latest、不改权重；
+    - 诊断 / 研究消费者：后续 Team Gate 复盘与执行约束下钻。
+  - 直接受影响模块有哪些：
+    - 只有 `fix-jiaqiang-1.md` 文档结论受影响；
+    - `Team Gate` 正式权重、订单、仓位、held 主裁决、RL reward / observation / label 均不受影响。
+  - 间接受影响模块有哪些：
+    - 后续工作优先级会从“直接调 Team Gate 权重”改成“先刷新 selector post-adopt 证据 + 联合下钻执行冻结”；
+    - 影响可以止于文档层，因为没有改任何 schema、服务入口、latest 指针、history 落盘或正式消费者读取口径。
+  - 需要同步修订的代码 / 文档 / 测试有哪些：
+    - 代码：本轮不需要；
+    - 文档：只补本节复盘结论；
+    - 测试：本轮不需要新增单测，后续若要生成自动复盘表或改 Team Gate 权重，必须补 Docker 内最小验证。
+  - 当前判断：
+    - 推荐方案给出了关键答案：当前不应直接把 Team Gate 权重更偏向 `opportunistic`；
+    - 但推荐方案不足以解释全部真钱损耗，因为 `execution_constraint_loss` 同时为 `49`，且全席位被 `global_risk_blocked` 冻结；
+    - 因此已进入备选方案的轻量结论：下一步要联合看 `team_gate_loss + execution_constraint_loss`，而不是只调权。
+  - 下一步建议：
+    - 推荐方案（最省心）：先刷新 / 等待 post-adopt selector 证据，再重刷 `profit_path_diagnostics`；如果 `global_risk_blocked` 消失但 `team_minus_best_single_total_return` 仍持续为负，再立项 Team Gate 调权假设；
+    - 备选方案（更强但更复杂）：直接做 `2026-04-20` 的 `global_risk_blocked` 联合下钻，按 trader 拆 `dropped_ranked_symbols_sample / constraints_applied / approved_buying_power`，确认到底是风险硬门、席位账本缺口，还是主题拥挤导致机会票进不了组合。
+  - 停止条件：
+    - 若只有单窗口 `opportunistic` 强，但没有连续窗口证据，禁止改正式 Team Gate 权重；
+    - 若 `global_risk_blocked` 仍冻结全部 seat，禁止把 Team Gate 调权失败写成唯一根因；
+    - 若要改变正式权重、资金、订单或仓位，必须另走正式门禁、Docker 验证和人工确认。
+
+- `global_risk_blocked` 轻量下钻结论（2026-04-24，北京时间）
+  - 我们想做什么（目标）：
+    - 判断 `2026-04-20` 的全席位冻结是当前持续阻断，还是历史单窗口风险状态。
+  - 为什么要做（贴近赚钱）：
+    - 如果它是持续阻断，就应该先修执行 / 风险门；如果它只是单日风险态，当前继续围着它改代码会偏离真正赚钱主线，反而拖慢 selector post-adopt 证据验证和 Team Gate 复盘。
+  - 做完如何判断有没有用（可执行验收）：
+    - 看 `runtime_data/team_seat_budget_history/*_team_seat_budget.json` 最近窗口里 `global_risk_blocked / allow_new_buy / permission_mode / frozen_seat_count` 是否连续异常；
+    - 看最新 `runtime_data/team_seat_budget_last.json` 是否仍为 `risk_hard_limits.status=risk_capped`；
+    - 看最新正式计划是否已有订单和信号，避免把历史冻结误读成当前买不进。
+  - 本轮检索关键词：
+    - `global_risk_blocked`
+    - `risk_hard_limits`
+    - `allow_new_buy`
+    - `permission_mode`
+    - `team_seat_budget`
+    - `seat_ledger_named_seat_missing_budget_limit_fallback`
+    - `theme_crowding`
+    - `industry_crowding`
+    - `no_owned_signals_today`
+    - `holdings_without_new_signal`
+  - 关键命中摘要：
+    - `runtime_data/team_seat_budget_history/2026-04-20_team_seat_budget.json` 显示 `risk_status=risk_capped / global_risk_blocked=true / allow_new_buy=false / permission_mode=sell_only / frozen=4`；
+    - `runtime_data/team_seat_budget_history/2026-04-21_team_seat_budget.json` 已恢复 `risk_status=ok / global_risk_blocked=false / allow_new_buy=true / permission_mode=normal / frozen=0`；
+    - `2026-04-22` 与 `2026-04-23` 继续保持 `risk_status=ok / global_risk_blocked=false / allow_new_buy=true / permission_mode=normal`；
+    - 最新 `runtime_data/team_seat_budget_last.json` 为 `as_of_date=2026-04-23`，`frozen_seat_count=0 / limited_seat_count=1 / active_seat_count=3`；
+    - 最新 top constraints 已变为 `theme_crowding:3 / industry_crowding:1 / no_owned_signals_today:1`，不再是 `global_risk_blocked:4`；
+    - 最新 `reports/trader_plans/2026-04-23/trading_plan_default.json` 已有 `order_count=5 / signal_count=9`，`risk_hard_limits.trade_permissions.allow_new_buy=true / permission_mode=normal`；
+    - `runtime_data/team_account_exposure_last.json` 显示当前主要拥挤来自主题 `700001.TI` 覆盖 `9` 个信号、行业拥挤集中在 `半导体`。
+  - 架构结论：
+    - 当前结构：风险硬门、席位预算、账户暴露和 profit path 已有各自 SSOT（单一事实源，人话：正式读板只认这些文件）；
+    - 目标结构：不新增执行约束复盘脚本，先复用 `team_seat_budget_history / team_account_exposure_last / profit_path_diagnostics_last` 做只读判断；
+    - 迁移动线：`global_risk_blocked` 仅作为 `2026-04-20` 历史窗口解释，不作为当前第一编码修复对象；当前继续看 post-adopt selector 和主题/行业拥挤是否拖累机会票。
+  - 军师结论：
+    - 是否支持立刻修 `global_risk_blocked` 代码：不支持；
+    - 主要支持点：`2026-04-20` 确实全席位冻结，解释了当日执行约束损耗；
+    - 主要反对点：冻结没有连续出现，`2026-04-21` 后已恢复正常买入权限；当前继续改风险硬门会把单日风险状态误当系统性 bug；
+    - 短期风险：如果忽略这点，后续可能把 Team Gate / selector 的真钱效果误归因给风控；
+    - 长期风险：如果为了避免单日冻结而放松硬风控，可能在大回撤或风险上升时买入过多，直接扩大亏损。
+  - 本次是复用 / 扩展 / 替换：
+    - 复用：`team_seat_budget_history`、`team_seat_budget_last`、`team_account_exposure_last`、`trading_plan_default`、`profit_path_diagnostics_last`；
+    - 扩展：只扩展主线文档的下钻结论；
+    - 替换：不替换风险硬门、席位预算、订单生成、正式 Team Gate 权重或任何 latest/history/manifest。
+  - 这次改动的数据源有哪些：
+    - `runtime_data/team_seat_budget_history/*_team_seat_budget.json`
+    - `runtime_data/team_seat_budget_last.json`
+    - `runtime_data/team_account_exposure_last.json`
+    - `reports/trader_plans/2026-04-20/trading_plan_default.json`
+    - `reports/trader_plans/2026-04-23/trading_plan_default.json`
+  - 这次改动的消费者有哪些：
+    - 直接消费者：`fix-jiaqiang-1.md` 后续实施者、新窗口 AI、人工复盘读者；
+    - 正式生产消费者：无；
+    - 诊断 / 研究消费者：后续 selector post-adopt 证据刷新、Team Gate 调权复盘、主题/行业拥挤复盘。
+  - 直接受影响模块有哪些：
+    - 只有 `fix-jiaqiang-1.md` 文档结论受影响。
+  - 间接受影响模块有哪些：
+    - 后续优先级会从“修 `global_risk_blocked`”降级为“观察是否再出现连续冻结”，同时继续看 selector 与 Team Gate；
+    - 影响可以止于文档层，因为没有改代码、schema、配置、调度入口、latest 指针、history 落盘或正式消费者。
+  - 需要同步修订的代码 / 文档 / 测试有哪些：
+    - 代码：本轮不需要；
+    - 文档：只补本节；
+    - 测试：本轮不需要；若未来要改风险硬门或席位预算，必须补 Docker 内 `team_seat_budget / order_builder / risk_hard_limits` 相关定向测试。
+  - 当前判断：
+    - `global_risk_blocked` 不是当前最值得先编码修的点；
+    - 当前更值得先做的是：等待 / 刷新 post-adopt selector 正式证据，并跟踪 `theme_crowding / industry_crowding` 是否持续挤掉 `opportunistic / explorer` 机会票；
+    - 若后续连续多个窗口再次出现 `global_risk_blocked=true / frozen_seat_count=4`，再单独立项执行约束根因修线。
+  - 下一步建议：
+    - 推荐方案（最省心）：先不改风控；下一轮优先重刷 `profit_path_diagnostics`，看 `2026-04-23` 正常买入权限下 `team_gate_loss / upstream_selection_loss / execution_constraint_loss` 是否改善；
+    - 备选方案（更强但更复杂）：若需要继续下钻执行约束，改查 `theme_crowding / industry_crowding` 对 `opportunistic / explorer` 被挤掉 ranked symbols 的影响，而不是继续围绕 `global_risk_blocked`。
+  - 停止条件：
+    - 只要最新 `team_seat_budget_last.json` 仍是 `risk_status=ok / allow_new_buy=true / frozen_seat_count=0`，就不应先改风险硬门；
+    - 只有连续窗口再次出现 `global_risk_blocked=true`，才把执行约束提升为第一优先编码对象。
+
+- `profit_path_diagnostics` Docker 重刷结果（2026-04-24，北京时间）
+  - 我们想做什么（目标）：
+    - 用 Docker 正式命令重刷 `profit_path_diagnostics`，确认 post-adopt selector 与最新执行权限恢复后，三层真钱损耗是否已经改善。
+  - 为什么要做（贴近赚钱）：
+    - 如果只看旧 `profit_path_diagnostics_last.json`，容易把 `2026-04-20` 的单日全局风控冻结误当成当前仍在吃钱；重刷可以确认最新正式读板到底用的是哪一个 `offline_eval` 窗口。
+  - 做完如何判断有没有用（可执行验收）：
+    - 看命令输出的 `window_end` 是否前进到 `2026-04-23`；
+    - 看 `dominant_loss_layers` 是否仍包含 `upstream_selection_loss / team_gate_loss / execution_constraint_loss`；
+    - 看 `frozen_seat_count / top_constraints` 是否仍显示 `global_risk_blocked`。
+  - Docker 正式命令：
+    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/build_profit_path_diagnostics.py --scene-type official_offline_eval_latest --input-root runtime_data --output-root runtime_data --reports-root reports/trader_plans"`
+  - 本轮执行结果：
+    - 命令成功，输出 `build_profit_path_diagnostics ok`；
+    - 写入 `runtime_data/profit_path_diagnostics_last.json`；
+    - 新生成时间为 `2026-04-24T18:52:19+08:00`；
+    - 但 `window_end` 仍为 `2026-04-20`，不是 `2026-04-23`。
+  - 关键读数：
+    - `headline=team 近窗收益=0.0001，相对最强单 Trader 差值=-0.0373`；
+    - `dominant_loss_layers=upstream_selection_loss,team_gate_loss,execution_constraint_loss`；
+    - `upstream_selection_loss.metric_value=-0.016176`；
+    - `team_gate_loss.metric_value=-0.037307`；
+    - `execution_constraint_loss.metric_value=49`；
+    - `seat_capacity_pressure.team_budget_summary.frozen_seat_count=4`；
+    - `top_constraints[0].reason=global_risk_blocked`。
+  - 输入窗口阻断：
+    - `runtime_data/trading_plan_offline_eval_last.json` 仍是 `run_id=0fbed6e6de25 / window_end=2026-04-20 / generated_at=2026-04-22T11:29:52+08:00`；
+    - `available_days` 尾部为 `2026-02-24 / 2026-04-17 / 2026-04-20`，尚未包含 `2026-04-23` 的正式 offline_eval latest；
+    - 因此本次重刷只是“用旧考题重算最新诊断壳”，不能证明 `2026-04-23` 正常买入权限下的真实改善。
+  - 当前判断：
+    - post-adopt selector 的正式真钱效果尚未被 `profit_path_diagnostics_last.json` 验证；
+    - 当前不能把 `2026-04-20` 的 `global_risk_blocked` 继续写成“最新仍持续阻断”；
+    - 下一步若要得到真钱结论，必须先刷新 `trading_plan_offline_eval` 到覆盖 `2026-04-23` 的正式窗口，再重刷 `profit_path_diagnostics`。
+  - 这次改动的数据源有哪些：
+    - `runtime_data/trading_plan_offline_eval_last.json`
+    - `runtime_data/promotion_evidence_last.json`
+    - `runtime_data/team_seat_budget_last.json`
+    - `reports/trader_plans`
+    - `runtime_data/profit_path_diagnostics_last.json`
+  - 这次改动的消费者有哪些：
+    - 正式只读消费者：赚钱诊断页、`formal_evidence_summary`、`trading_plan_brief`、`review_case_pack`；
+    - 文档消费者：主线实施者、新窗口 AI、人工复盘读者；
+    - 正式交易消费者：无，因为本轮只写诊断 latest，不改订单、仓位、权重或模型。
+  - 直接受影响模块有哪些：
+    - `runtime_data/profit_path_diagnostics_last.json` 与 `runtime_data/profit_path_diagnostics_history/*` 被刷新；
+    - `fix-jiaqiang-1.md` 记录本轮刷新结论。
+  - 间接受影响模块有哪些：
+    - 后续读板会继续看到 `2026-04-20` 的损耗结论；
+    - 影响可以止于只读证据层，因为没有改正式交易计划生成、没有改风险门、没有改 Team Gate 权重。
+  - 需要同步修订的代码 / 文档 / 测试有哪些：
+    - 代码：本轮不需要；
+    - 文档：本节记录；
+    - 测试：本轮不需要；若后续刷新 `trading_plan_offline_eval` 或改其调度入口，必须按 Docker 正式命令验证。
+  - 下一步建议：
+    - 推荐方案（最省心）：先刷新 `trading_plan_offline_eval` 到最新可用窗口，再重刷 `profit_path_diagnostics`；
+    - 备选方案（更强但更复杂）：如果刷新 `offline_eval` 属于长跑，则先做只读预检查，确认 `reports/trader_plans/2026-04-23`、`runtime_data/team_seat_budget_last.json`、`stock_selection_history/2026-04-23_stock_selection_by_trader.json` 都齐，再提交正式长跑。
+  - 停止条件：
+    - 在 `offline_eval_last.window_end` 仍停在 `2026-04-20` 前，禁止宣称 post-adopt selector 已经改善或未改善真钱主链；
+    - 若需要跑 offline_eval 长测，必须先说明容器、命令、预计时长和验收指标。
+
+- `evidence_chain_freshness` 轻量新鲜度检查落地（2026-04-24，北京时间）
+  - 我们想做什么（目标）：
+    - 用一个只读工具先回答“最新交易计划、offline_eval、promotion_evidence、profit_path_diagnostics 是否同窗口”，减少人工反复猜应该先刷新哪份报告。
+  - 为什么要做（贴近赚钱）：
+    - 如果拿 `2026-04-20` 的收益证据去判断 `2026-04-23` 的 selector 上线效果，就会把旧风控冻结、旧 Team Gate 损耗误当成最新真钱结果，后续容易修错方向。
+  - 做完如何判断有没有用（可执行验收）：
+    - 看 `runtime_data/test/evaluation/evidence_chain_freshness_last.json::status`；
+    - 看 `latest_plan_window_end` 是否大于各 required 证据的 `window_end`；
+    - 看 `summary.next_refresh_action.action` 是否明确指出下一环先刷什么。
+  - 本次是复用 / 扩展 / 替换：
+    - 复用：`runtime_data/trading_plan_offline_eval_last.json`、`runtime_data/promotion_evidence_last.json`、`runtime_data/profit_path_diagnostics_last.json`、`runtime_data/trading_plan_brief_last.json`、`runtime_data/review/review_case_pack_last.json`、`runtime_data/team_seat_budget_last.json`、`reports/trader_plans/*`、`runtime_data/stock_selection_history/*`；
+    - 扩展：新增只读 freshness 服务与 CLI，专门检查窗口新鲜度；
+    - 替换：不替换 `offline_eval / promotion_evidence / profit_path_diagnostics`，不替换正式 latest、history、manifest 或调度入口。
+  - 数据源有哪些：
+    - `runtime_data/*_last.json`
+    - `runtime_data/review/review_case_pack_last.json`
+    - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
+    - `reports/trader_plans/*/trading_plan_default.json`
+  - 消费者有哪些：
+    - 直接消费者：新窗口 AI、人工复盘者、后续刷新决策；
+    - 诊断消费者：`fix-jiaqiang-1` 主线文档和只读报告；
+    - 正式生产消费者：无，因为默认只写 `runtime_data/test/evaluation/evidence_chain_freshness_last.json`。
+  - 直接受影响模块有哪些：
+    - `zservices/preflight/evidence_chain_freshness_service.py`
+    - `tools/diagnostics/build_evidence_chain_freshness.py`
+    - `tests/unit/test_evidence_chain_freshness_service.py`
+    - `tests/unit/test_build_evidence_chain_freshness_cli.py`
+    - `README.md`
+    - `docs/architecture/PROJECT_CONTRACTS.md`
+  - 间接受影响模块有哪些：
+    - 后续人工会先按 freshness 的 `next_refresh_action` 决定刷新顺序；
+    - 影响止于诊断层，因为本工具不改订单、仓位、Team Gate 权重、RL reward、RL observation、训练 label、正式 selector registry，也不覆盖正式 `runtime_data/*_last.json`。
+  - 需要同步修订的代码 / 文档 / 测试有哪些：
+    - 代码：新增服务和 CLI；
+    - 文档：`PROJECT_CONTRACTS.md` 已登记契约，`README.md` 已登记入口，本节记录主线结论；
+    - 测试：新增服务单测和 CLI 单测。
+  - Docker 验证：
+    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_evidence_chain_freshness_service.py tests/unit/test_build_evidence_chain_freshness_cli.py"`
+    - 结果：`4 passed, 1 warning in 3.30s`
+    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/build_evidence_chain_freshness.py --input-root runtime_data --output-root runtime_data/test --reports-root reports/trader_plans"`
+    - 结果：`status=stale_required_evidence`，`latest_plan_window_end=2026-04-23`，`next_refresh_action=refresh_trading_plan_offline_eval`。
+  - 当前真实读板：
+    - `latest_trading_plan.window_end=2026-04-23 / status=fresh`
+    - `latest_stock_selection.window_end=2026-04-23 / status=fresh`
+    - `trading_plan_offline_eval.window_end=2026-04-20 / status=stale_vs_latest_plan`
+    - `promotion_evidence.window_end=2026-04-20 / status=stale_vs_latest_plan`
+    - `profit_path_diagnostics.window_end=2026-04-20 / status=stale_vs_latest_plan`
+    - `trading_plan_brief / review_case_pack / team_seat_budget` 均已对齐 `2026-04-23`。
+  - 当前判断：
+    - 之前“这么多手动刷新”的问题不是单纯临时需求，而是证据链自动级联和 freshness guard（新鲜度护栏，人话：防止拿旧报告判断新计划）不够显式；
+    - 本轮已先补最小护栏，不做自动级联刷新，避免误改正式调度和 latest；
+    - 现在不能宣称 post-adopt selector 已改善或未改善真钱主链，必须先让 `trading_plan_offline_eval` 覆盖 `2026-04-23`。
+  - 下一步建议：
+    - 推荐方案（最省心）：先按 freshness 建议刷新 `trading_plan_offline_eval`，再联动或手动重刷 `promotion_evidence / profit_path_diagnostics`；
+    - 备选方案（更强但更复杂）：如果手动刷新仍频繁发生，再立项“offline_eval 成功后自动级联 freshness 复检 + 衍生报告补刷”，但必须先做调度影响面调研。
+  - 停止条件：
+    - `offline_eval_last.window_end` 未对齐 `2026-04-23` 前，禁止把 selector post-adopt 效果写成真钱结论；
+    - 若要跑 `tools/run_weekend_offline_eval_once.py`，必须按长跑规则先说明容器、命令、预计时长、输入输出和验收指标；
+    - 若要把 freshness 从只读诊断升级为正式硬门禁，必须另做 Gate（门禁，人话：是否放行下一步的规则）合理性校验。
 
 ## 9）停止条件
 

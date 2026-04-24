@@ -20,7 +20,6 @@ from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     build_held_quality_for_team_gate_shadow_summary,
 )
 
-
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY = "selector_repair_pair_materiality_v1"
 SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD = 0.002
@@ -139,6 +138,45 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
             input_root / "tmp" / f"rl_step_c_{field}_system_review_last.json"
         )
     return paths
+
+
+def _load_formal_evidence_raw_inputs(paths: dict[str, Path]) -> dict[str, Any]:
+    raw_inputs = {
+        "offline_eval": _try_read_json(paths["trading_plan_offline_eval"]),
+        "promotion": _try_read_json(paths["promotion_evidence"]),
+        "stock_selection_quality": _try_read_json(paths["stock_selection_quality"]),
+        "stock_selector_factor_matrix": _try_read_json(paths["stock_selector_factor_matrix"]),
+        "style_fit_shadow": _try_read_json(paths["style_fit_shadow_report"]),
+        "held_action_score": _try_read_json(paths["held_action_score_report"]),
+        "held_action_formal_candidate_evidence": _try_read_json(paths["held_action_formal_candidate_evidence"]),
+        "held_action_same_direction_assist_apply_candidate_compare": _try_read_json(
+            paths["held_action_same_direction_assist_apply_candidate_compare"]
+        ),
+        "held_action_h3_independent_override_readiness": _try_read_json(
+            paths["held_action_h3_independent_override_readiness"]
+        ),
+        "held_quality_for_team_gate_shadow": _try_read_json(paths["held_quality_for_team_gate_shadow"]),
+        "position_sizing_posterior": _try_read_json(paths["position_sizing_posterior"]),
+        "profit_path": _try_read_json(paths["profit_path_diagnostics"]),
+        "market_env_trader_weight_policy": _try_read_json(paths["market_env_trader_weight_policy"]),
+        "team_seat_budget": _try_read_json(paths["team_seat_budget"]),
+        "rootcause": _try_read_json(paths["fix_jiaqiang_stage1_rootcause"]),
+    }
+    raw_inputs["rl_step_c_system_reviews_by_field"] = {
+        field: _try_read_json(paths[f"rl_step_c_{field}_system_review"])
+        for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
+    }
+    return raw_inputs
+
+
+def _build_rl_step_c_system_reviews_from_raw(raw_by_field: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    raw_reviews = raw_by_field if isinstance(raw_by_field, dict) else {}
+    reviews: dict[str, dict[str, Any]] = {}
+    for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS:
+        compact = _build_rl_step_c_system_review_compact(raw_reviews.get(field))
+        if isinstance(compact, dict):
+            reviews[field] = compact
+    return reviews
 
 
 def _extract_trader_final_score(record: dict[str, Any], trader_type: str) -> dict[str, Any]:
@@ -907,7 +945,7 @@ def _build_promotion_evidence_compact(raw: Any) -> dict[str, Any] | None:
             if isinstance(profitability_gate.get("by_horizon"), dict)
             else [],
             "min_weeks": (
-                int(((profitability_gate.get("config") or {}).get("min_weeks") or 0))
+                int((profitability_gate.get("config") or {}).get("min_weeks") or 0)
                 if isinstance(profitability_gate.get("config"), dict)
                 else 0
             ),
@@ -1307,11 +1345,7 @@ def build_rl_step_c_next_apply_candidate_summary(
     formal_behavior_apply_allowed = bool(
         selected_review.get("formal_behavior_apply_allowed", ready_for_formal_deletion)
     )
-    capability_gate_status = str(selected_review.get("capability_gate_status") or "")
-    formal_behavior_gate_status = str(selected_review.get("formal_behavior_gate_status") or "")
-    money_gate_status = str(selected_review.get("money_gate_status") or "")
     zero_behavior_apply_allowed = bool(selected_review.get("zero_behavior_apply_allowed", False))
-    zero_behavior_gate_status = str(selected_review.get("zero_behavior_gate_status") or "")
     capability_scope = str(selected_review.get("capability_scope") or "")
     replacement_owner_module = str(selected_review.get("replacement_owner_module") or "")
     field_weight = str(selected_review.get("field_weight") or "")
@@ -1376,7 +1410,6 @@ def build_rl_step_c_next_apply_candidate_summary(
     zero_behavior_blockers = [
         str(item or "") for item in (selected_review.get("zero_behavior_blockers") or []) if str(item or "").strip()
     ]
-    zero_behavior_scope = str(selected_review.get("zero_behavior_scope") or "")
     capability_blockers = [
         str(item or "") for item in (selected_review.get("capability_blockers") or []) if str(item or "").strip()
     ]
@@ -3072,68 +3105,36 @@ def build_formal_evidence_summary(
 ) -> tuple[dict[str, Any], dict[str, str | None]]:
     input_root_path = Path(input_root)
     paths = _formal_evidence_paths(input_root_path)
-    offline_eval_raw = _try_read_json(paths["trading_plan_offline_eval"])
-    promotion_raw = _try_read_json(paths["promotion_evidence"])
-    stock_selection_quality_raw = _try_read_json(paths["stock_selection_quality"])
-    stock_selector_factor_matrix_raw = _try_read_json(paths["stock_selector_factor_matrix"])
-    style_fit_shadow_raw = _try_read_json(paths["style_fit_shadow_report"])
-    held_action_score_raw = _try_read_json(paths["held_action_score_report"])
-    held_action_formal_candidate_evidence_raw = _try_read_json(paths["held_action_formal_candidate_evidence"])
-    held_action_same_direction_assist_apply_candidate_compare_raw = _try_read_json(
-        paths["held_action_same_direction_assist_apply_candidate_compare"]
+    raw_inputs = _load_formal_evidence_raw_inputs(paths)
+    rl_step_c_system_reviews = _build_rl_step_c_system_reviews_from_raw(
+        raw_inputs.get("rl_step_c_system_reviews_by_field")
     )
-    held_action_h3_independent_override_readiness_raw = _try_read_json(
-        paths["held_action_h3_independent_override_readiness"]
-    )
-    held_quality_for_team_gate_shadow_raw = _try_read_json(paths["held_quality_for_team_gate_shadow"])
-    position_sizing_posterior_raw = _try_read_json(paths["position_sizing_posterior"])
-    profit_path_raw = _try_read_json(paths["profit_path_diagnostics"])
-    market_env_trader_weight_policy_raw = _try_read_json(paths["market_env_trader_weight_policy"])
-    team_seat_budget_raw = _try_read_json(paths["team_seat_budget"])
-    rootcause_raw = _try_read_json(paths["fix_jiaqiang_stage1_rootcause"])
-    rl_step_c_system_review_raw_by_field = {
-        field: _try_read_json(paths[f"rl_step_c_{field}_system_review"])
-        for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
-    }
-    rl_step_c_system_reviews = {
-        field: compact
-        for field, compact in (
-            (
-                field,
-                _build_rl_step_c_system_review_compact(
-                    rl_step_c_system_review_raw_by_field.get(field)
-                ),
-            )
-            for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
-        )
-        if isinstance(compact, dict)
-    }
     summary = {
-        "offline_eval": _build_offline_eval_compact(offline_eval_raw),
-        "promotion_evidence": _build_promotion_evidence_compact(promotion_raw),
-        "stock_selection_quality": _build_stock_selection_quality_compact(stock_selection_quality_raw),
-        "style_fit_shadow_report": _build_style_fit_shadow_compact(style_fit_shadow_raw),
-        "held_action_score_report": _build_held_action_score_compact(held_action_score_raw),
+        "offline_eval": _build_offline_eval_compact(raw_inputs.get("offline_eval")),
+        "promotion_evidence": _build_promotion_evidence_compact(raw_inputs.get("promotion")),
+        "stock_selection_quality": _build_stock_selection_quality_compact(raw_inputs.get("stock_selection_quality")),
+        "style_fit_shadow_report": _build_style_fit_shadow_compact(raw_inputs.get("style_fit_shadow")),
+        "held_action_score_report": _build_held_action_score_compact(raw_inputs.get("held_action_score")),
         "held_action_formal_candidate_evidence": _build_held_action_formal_candidate_evidence_compact(
-            held_action_formal_candidate_evidence_raw
+            raw_inputs.get("held_action_formal_candidate_evidence")
         ),
         "held_action_same_direction_assist_apply_candidate_compare": build_held_action_same_direction_assist_apply_candidate_compare_summary(
-            held_action_same_direction_assist_apply_candidate_compare_raw
+            raw_inputs.get("held_action_same_direction_assist_apply_candidate_compare")
         ),
         "held_action_h3_independent_override_readiness": build_h3_independent_override_readiness_summary(
-            held_action_h3_independent_override_readiness_raw
+            raw_inputs.get("held_action_h3_independent_override_readiness")
         ),
         "held_quality_for_team_gate_shadow": build_held_quality_for_team_gate_shadow_summary(
-            held_quality_for_team_gate_shadow_raw
+            raw_inputs.get("held_quality_for_team_gate_shadow")
         ),
-        "position_sizing_posterior": _build_position_sizing_posterior_compact(position_sizing_posterior_raw),
-        "profit_path": _build_profit_path_compact(profit_path_raw),
-        "rl_closure_readiness": _build_rl_closure_readiness_compact(rootcause_raw),
+        "position_sizing_posterior": _build_position_sizing_posterior_compact(raw_inputs.get("position_sizing_posterior")),
+        "profit_path": _build_profit_path_compact(raw_inputs.get("profit_path")),
+        "rl_closure_readiness": _build_rl_closure_readiness_compact(raw_inputs.get("rootcause")),
         "team_gate_context": _build_team_gate_context_compact(
-            market_env_trader_weight_policy_raw,
-            team_seat_budget_raw,
+            raw_inputs.get("market_env_trader_weight_policy"),
+            raw_inputs.get("team_seat_budget"),
         ),
-        "upstream_selection_repair_priority_summary": build_upstream_selection_repair_priority_summary(rootcause_raw),
+        "upstream_selection_repair_priority_summary": build_upstream_selection_repair_priority_summary(raw_inputs.get("rootcause")),
         "rl_step_c_system_reviews": rl_step_c_system_reviews,
     }
     for field, compact in rl_step_c_system_reviews.items():
@@ -3151,7 +3152,7 @@ def build_formal_evidence_summary(
         style_fit_shadow_report=summary.get("style_fit_shadow_report"),
         upstream_selection_repair_priority=summary.get("upstream_selection_repair_priority_summary"),
         responsibility_layer_1_completion=summary.get("responsibility_layer_1_completion"),
-        stock_selector_factor_matrix=stock_selector_factor_matrix_raw,
+        stock_selector_factor_matrix=raw_inputs.get("stock_selector_factor_matrix"),
     )
     summary["held_action_same_direction_assist_gate"] = build_held_action_same_direction_assist_gate_summary(
         held_action_formal_candidate_evidence=summary.get("held_action_formal_candidate_evidence"),

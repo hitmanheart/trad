@@ -3636,6 +3636,77 @@ def _apply_adopt_headline_to_acceptance_summary(
     return out
 
 
+def _build_selector_quality_repair_decision(
+    *,
+    intervention_summary: dict[str, Any],
+    refresh_result: dict[str, Any],
+    profitability_gate: dict[str, Any] | None,
+    weak_traders: list[dict[str, Any]],
+) -> dict[str, Any]:
+    intervention_status = str(intervention_summary.get("status") or "unknown")
+    return {
+        "status": intervention_status,
+        "manual_review_required": bool(intervention_summary.get("manual_review_required")),
+        "should_refresh_training_manifest_snapshot": not bool(
+            isinstance(refresh_result, dict) and refresh_result.get("success")
+        ),
+        "should_retrain_selector": bool(
+            str((profitability_gate or {}).get("status") or "") == "fail"
+            or any(str(item.get("status") or "") == "weak" for item in weak_traders)
+        ),
+        "should_adopt_new_version": bool(intervention_status == "retrained_pending_adopt"),
+    }
+
+
+def _build_selector_quality_repair_acceptance_context(
+    *,
+    runtime_dir: Path,
+    manifest_path: Path | None,
+    refresh_result: dict[str, Any],
+    retrain_result: dict[str, Any],
+    quality_payload: dict[str, Any] | None,
+    profitability_gate: dict[str, Any] | None,
+    run_retrain: bool,
+) -> tuple[dict[str, str], dict[str, Any], dict[str, Any]]:
+    quality_evidence_paths = _resolve_report_quality_evidence_paths(
+        refresh_result=refresh_result,
+        retrain_result=retrain_result,
+    )
+    effective_quality_payload = _safe_read_json(
+        Path(str(quality_evidence_paths.get("stock_selection_quality_frozen_snapshot_path") or "").strip())
+    )
+    retrain_quality_paths = _resolve_report_quality_evidence_paths(
+        refresh_result=None,
+        retrain_result=retrain_result,
+    )
+    retrain_has_fresh_quality_snapshot = bool(
+        str(retrain_quality_paths.get("stock_selection_quality_snapshot_path") or "").strip()
+        or str(retrain_quality_paths.get("stock_selection_quality_frozen_snapshot_path") or "").strip()
+        or str(retrain_quality_paths.get("stock_selection_quality_history_path") or "").strip()
+    )
+    retrain_failed_without_fresh_quality = bool(
+        bool(run_retrain)
+        and isinstance(retrain_result, dict)
+        and not bool(retrain_result.get("success"))
+        and not retrain_has_fresh_quality_snapshot
+    )
+    if retrain_failed_without_fresh_quality:
+        return (
+            quality_evidence_paths,
+            {},
+            _build_training_failed_acceptance_summary(retrain_result=retrain_result),
+        )
+    if not isinstance(effective_quality_payload, dict):
+        effective_quality_payload = quality_payload if isinstance(quality_payload, dict) else {}
+    acceptance_summary = _build_selector_acceptance_summary(
+        runtime_dir=runtime_dir,
+        manifest_path=manifest_path,
+        quality_payload=effective_quality_payload,
+        profitability_gate=profitability_gate,
+    )
+    return quality_evidence_paths, effective_quality_payload, acceptance_summary
+
+
 def _write_selector_quality_repair_report_snapshot(
     *,
     paths: dict[str, Path],
@@ -3778,16 +3849,12 @@ def run_stock_selector_quality_repair(
         retrain_result=retrain_result,
         adopt_result=adopt_result,
     )
-    decision = {
-        "status": str(intervention_summary.get("status") or "unknown"),
-        "manual_review_required": bool(intervention_summary.get("manual_review_required")),
-        "should_refresh_training_manifest_snapshot": not bool(isinstance(refresh_result, dict) and refresh_result.get("success")),
-        "should_retrain_selector": bool(
-            str((profitability_gate or {}).get("status") or "") == "fail"
-            or any(str(item.get("status") or "") == "weak" for item in weak_traders)
-        ),
-        "should_adopt_new_version": bool(str(intervention_summary.get("status") or "") == "retrained_pending_adopt"),
-    }
+    decision = _build_selector_quality_repair_decision(
+        intervention_summary=intervention_summary,
+        refresh_result=refresh_result,
+        profitability_gate=profitability_gate,
+        weak_traders=weak_traders,
+    )
     reference_classification = _build_reference_classification(
         paired_control_run_id=str(retrain_paired_control_run_id or ""),
         paired_control_role=str(resolved_paired_control_role or ""),
@@ -3810,41 +3877,18 @@ def run_stock_selector_quality_repair(
         rootcause_payload=rootcause_payload,
         factor_matrix_payload=factor_matrix_payload,
     )
-    quality_evidence_paths = _resolve_report_quality_evidence_paths(
-        refresh_result=refresh_result,
-        retrain_result=retrain_result,
-    )
     acceptance_protocol = _build_selector_acceptance_protocol()
-    effective_quality_payload = _safe_read_json(Path(str(quality_evidence_paths.get("stock_selection_quality_frozen_snapshot_path") or "").strip()))
-    retrain_quality_paths = _resolve_report_quality_evidence_paths(
-        refresh_result=None,
-        retrain_result=retrain_result,
-    )
-    retrain_has_fresh_quality_snapshot = bool(
-        str(retrain_quality_paths.get("stock_selection_quality_snapshot_path") or "").strip()
-        or str(retrain_quality_paths.get("stock_selection_quality_frozen_snapshot_path") or "").strip()
-        or str(retrain_quality_paths.get("stock_selection_quality_history_path") or "").strip()
-    )
-    retrain_failed_without_fresh_quality = bool(
-        bool(run_retrain)
-        and isinstance(retrain_result, dict)
-        and not bool(retrain_result.get("success"))
-        and not retrain_has_fresh_quality_snapshot
-    )
-    if retrain_failed_without_fresh_quality:
-        acceptance_summary = _build_training_failed_acceptance_summary(
-            retrain_result=retrain_result,
-        )
-        effective_quality_payload = {}
-    else:
-        if not isinstance(effective_quality_payload, dict):
-            effective_quality_payload = quality_payload if isinstance(quality_payload, dict) else {}
-        acceptance_summary = _build_selector_acceptance_summary(
+    quality_evidence_paths, effective_quality_payload, acceptance_summary = (
+        _build_selector_quality_repair_acceptance_context(
             runtime_dir=runtime_dir,
             manifest_path=manifest_path,
-            quality_payload=effective_quality_payload,
+            refresh_result=refresh_result,
+            retrain_result=retrain_result,
+            quality_payload=quality_payload,
             profitability_gate=profitability_gate,
+            run_retrain=bool(run_retrain),
         )
+    )
     adopt_readiness = _build_report_adopt_readiness(
         factor_matrix_payload=factor_matrix_payload,
         effective_quality_payload=effective_quality_payload,

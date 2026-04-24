@@ -1,0 +1,89 @@
+"""
+文件路径：tests/unit/test_evidence_chain_freshness_service.py
+文件名：test_evidence_chain_freshness_service.py
+文件职责：保护赚钱证据链窗口新鲜度检查的只读口径、阻断识别和默认输出路径。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from zservices.preflight.evidence_chain_freshness_service import generate_evidence_chain_freshness_report
+
+
+def _write_json(path: Path, payload: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _asset_by_key(report: dict, key: str) -> dict:
+    assets = report.get("assets") if isinstance(report.get("assets"), list) else []
+    for item in assets:
+        if isinstance(item, dict) and item.get("key") == key:
+            return item
+    raise AssertionError(f"asset missing: {key}")
+
+
+def _write_plan(path: Path, as_of_date: str) -> None:
+    _write_json(
+        path / "reports" / "trader_plans" / as_of_date / "trading_plan_default.json",
+        {"window_end": as_of_date, "plan_metadata": {"as_of_date": as_of_date}},
+    )
+
+
+def _write_required_evidence(path: Path, window_end: str) -> None:
+    _write_json(path / "runtime_data" / "trading_plan_offline_eval_last.json", {"window_end": window_end})
+    _write_json(
+        path / "runtime_data" / "promotion_evidence_last.json",
+        {"inputs": {"offline_eval_window_end": window_end}, "generated_at": "2026-04-24T10:00:00+00:00"},
+    )
+    _write_json(path / "runtime_data" / "profit_path_diagnostics_last.json", {"window_end": window_end})
+
+
+def test_marks_required_evidence_stale_when_offline_eval_lags_latest_plan(tmp_path: Path) -> None:
+    _write_plan(tmp_path, "2026-04-23")
+    _write_required_evidence(tmp_path, "2026-04-20")
+
+    report = generate_evidence_chain_freshness_report(
+        input_root=tmp_path / "runtime_data",
+        output_root=tmp_path / "runtime_data" / "test",
+        reports_root=tmp_path / "reports" / "trader_plans",
+        write=False,
+    )
+
+    assert report["status"] == "stale_required_evidence"
+    assert report["latest_plan_window_end"] == "2026-04-23"
+    assert _asset_by_key(report, "trading_plan_offline_eval")["status"] == "stale_vs_latest_plan"
+    assert report["summary"]["next_refresh_action"]["action"] == "refresh_trading_plan_offline_eval"
+    assert "trading_plan_offline_eval_stale_vs_latest_plan" in report["summary"]["required_blockers"]
+
+
+def test_reports_ok_when_required_evidence_matches_latest_plan(tmp_path: Path) -> None:
+    _write_plan(tmp_path, "2026-04-23")
+    _write_required_evidence(tmp_path, "2026-04-23")
+
+    report = generate_evidence_chain_freshness_report(
+        input_root=tmp_path / "runtime_data",
+        output_root=tmp_path / "runtime_data" / "test",
+        reports_root=tmp_path / "reports" / "trader_plans",
+        write=False,
+    )
+
+    assert report["status"] == "ok"
+    assert report["summary"]["required_blockers"] == []
+    assert report["summary"]["next_refresh_action"]["action"] == "no_action"
+
+
+def test_default_write_goes_to_runtime_data_test_without_formal_latest(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_plan(tmp_path, "2026-04-23")
+    _write_required_evidence(tmp_path, "2026-04-23")
+
+    report = generate_evidence_chain_freshness_report(write=True)
+
+    test_last = Path("runtime_data/test/evaluation/evidence_chain_freshness_last.json")
+    formal_last = Path("runtime_data/evidence_chain_freshness_last.json")
+    assert report["artifacts"]["last_path"] == test_last.as_posix()
+    assert test_last.exists()
+    assert not formal_last.exists()

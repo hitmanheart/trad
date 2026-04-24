@@ -3209,6 +3209,82 @@ def _run_regression_mode(
     return 0
 
 
+def _print_json_payload(payload: dict[str, Any]) -> None:
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def _build_diagnostic_schedule_block_payload(
+    *,
+    sched_path: Path,
+    schedule_warning_flags: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "status": "blocked",
+        "reason": "diagnostic_schedule_requires_allow_flag",
+        "schedule_path": str(sched_path.as_posix()),
+        "schedule_warning_flags": dict(schedule_warning_flags),
+        "hint": "如确实要运行临时诊断 schedule，请显式加 --allow-diagnostic-schedule",
+    }
+
+
+def _build_already_running_payload(
+    *,
+    busy_trader: str,
+    lock_paths: dict[str, str],
+) -> dict[str, Any]:
+    return {
+        "status": "skipped",
+        "reason": "already_running",
+        "busy_trader": str(busy_trader),
+        "lock_path": str((lock_paths or {}).get(str(busy_trader)) or ""),
+        "lock_paths": dict(lock_paths),
+    }
+
+
+def _build_schedule_validation_block_payload(
+    *,
+    exc: ValueError,
+    sched_path: Path,
+    traders: list[str],
+) -> dict[str, Any]:
+    reason = str(exc).split(":", 1)[0] if str(exc) else "schedule_validation_failed"
+    return {
+        "status": "blocked",
+        "reason": str(reason),
+        "message": str(exc),
+        "schedule_path": str(sched_path.as_posix()),
+        "trader_types": list(traders),
+    }
+
+
+def _build_finish_receipt_results_by_trader(
+    *,
+    results: dict[str, Any],
+    traders: list[str],
+) -> dict[str, Any]:
+    receipt_results: dict[str, Any] = {}
+    try:
+        rb = results.get("results_by_trader_type", {})
+        rb = rb if isinstance(rb, dict) else {}
+        for tt in traders:
+            node = rb.get(str(tt), {})
+            node = node if isinstance(node, dict) else {}
+            if node.get("status") != "done":
+                continue
+            r = node.get("result") if isinstance(node.get("result"), dict) else {}
+            eg = r.get("evidence_gate") if isinstance(r.get("evidence_gate"), dict) else {}
+            receipt_results[str(tt)] = {
+                "run_id": r.get("run_id"),
+                "manifest_path": r.get("manifest_path"),
+                "success": r.get("success"),
+                "evidence_gate_passed": eg.get("passed"),
+                "repeat_summary": node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {},
+            }
+    except Exception:
+        return {}
+    return receipt_results
+
+
 def main() -> int:
     args = _build_parser().parse_args()
 
@@ -3219,17 +3295,10 @@ def main() -> int:
         sched=sched,
     )
     if schedule_requires_allow and not bool(args.allow_diagnostic_schedule):
-        print(
-            json.dumps(
-                {
-                    "status": "blocked",
-                    "reason": "diagnostic_schedule_requires_allow_flag",
-                    "schedule_path": str(sched_path.as_posix()),
-                    "schedule_warning_flags": dict(schedule_warning_flags),
-                    "hint": "如确实要运行临时诊断 schedule，请显式加 --allow-diagnostic-schedule",
-                },
-                ensure_ascii=False,
-                indent=2,
+        _print_json_payload(
+            _build_diagnostic_schedule_block_payload(
+                sched_path=sched_path,
+                schedule_warning_flags=schedule_warning_flags,
             )
         )
         return 2
@@ -3243,17 +3312,10 @@ def main() -> int:
     if not bool(args.inner_child_run):
         locks, lock_paths, busy_trader = _acquire_trader_locks(traders=traders)
         if busy_trader:
-            print(
-                json.dumps(
-                    {
-                        "status": "skipped",
-                        "reason": "already_running",
-                        "busy_trader": str(busy_trader),
-                        "lock_path": str((lock_paths or {}).get(str(busy_trader)) or ""),
-                        "lock_paths": dict(lock_paths),
-                    },
-                    ensure_ascii=False,
-                    indent=2,
+            _print_json_payload(
+                _build_already_running_payload(
+                    busy_trader=str(busy_trader),
+                    lock_paths=lock_paths,
                 )
             )
             return 0
@@ -3269,18 +3331,11 @@ def main() -> int:
                 dry_run=bool(args.dry_run),
             )
         except ValueError as exc:
-            reason = str(exc).split(":", 1)[0] if str(exc) else "schedule_validation_failed"
-            print(
-                json.dumps(
-                    {
-                        "status": "blocked",
-                        "reason": str(reason),
-                        "message": str(exc),
-                        "schedule_path": str(sched_path.as_posix()),
-                        "trader_types": list(traders),
-                    },
-                    ensure_ascii=False,
-                    indent=2,
+            _print_json_payload(
+                _build_schedule_validation_block_payload(
+                    exc=exc,
+                    sched_path=sched_path,
+                    traders=traders,
                 )
             )
             return 2
@@ -3683,26 +3738,10 @@ def main() -> int:
                     _write_results()
 
                 # Keep finish receipt payload thin but actionable for handoff (avoid "必须再去翻 batch.json 才知道 run_id" brain-split).
-                receipt_results: dict[str, Any] = {}
-                try:
-                    rb = results.get("results_by_trader_type", {})
-                    rb = rb if isinstance(rb, dict) else {}
-                    for tt in traders:
-                        node = rb.get(str(tt), {})
-                        node = node if isinstance(node, dict) else {}
-                        if node.get("status") != "done":
-                            continue
-                        r = node.get("result") if isinstance(node.get("result"), dict) else {}
-                        eg = r.get("evidence_gate") if isinstance(r.get("evidence_gate"), dict) else {}
-                        receipt_results[str(tt)] = {
-                            "run_id": r.get("run_id"),
-                            "manifest_path": r.get("manifest_path"),
-                            "success": r.get("success"),
-                            "evidence_gate_passed": eg.get("passed"),
-                            "repeat_summary": node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {},
-                        }
-                except Exception:
-                    receipt_results = {}
+                receipt_results = _build_finish_receipt_results_by_trader(
+                    results=results,
+                    traders=traders,
+                )
 
                 best_effort_write_run_receipt(
                     tool="run_rl_training_from_schedule",

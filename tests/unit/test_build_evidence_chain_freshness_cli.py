@@ -1,0 +1,69 @@
+"""
+文件路径：tests/unit/test_build_evidence_chain_freshness_cli.py
+文件名：test_build_evidence_chain_freshness_cli.py
+文件职责：保护赚钱证据链新鲜度 CLI 的默认读写口径与诊断输出。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+
+def _load_module():
+    path = Path("tools/diagnostics/build_evidence_chain_freshness.py")
+    spec = importlib.util.spec_from_file_location("build_evidence_chain_freshness", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_build_evidence_chain_freshness_cli_defaults_and_output(capsys, monkeypatch) -> None:
+    module = _load_module()
+    calls: list[tuple[str, str, str, bool]] = []
+
+    def _fake_generate(*, input_root=None, output_root=None, reports_root=None, write=False):
+        calls.append(
+            (
+                Path(input_root).as_posix(),
+                Path(output_root).as_posix(),
+                Path(reports_root).as_posix(),
+                bool(write),
+            )
+        )
+        return {
+            "status": "stale_required_evidence",
+            "latest_plan_window_end": "2026-04-23",
+            "latest_stock_selection_window_end": "2026-04-23",
+            "summary": {
+                "next_refresh_action": {
+                    "action": "refresh_trading_plan_offline_eval",
+                    "reason": "offline_eval_not_aligned_with_latest_plan",
+                }
+            },
+            "artifacts": {"last_path": "runtime_data/test/evaluation/evidence_chain_freshness_last.json"},
+            "assets": [
+                {
+                    "key": "trading_plan_offline_eval",
+                    "status": "stale_vs_latest_plan",
+                    "window_end": "2026-04-20",
+                    "target_window_end": "2026-04-23",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(module, "generate_evidence_chain_freshness_report", _fake_generate)
+
+    code = module.main([])
+    captured = capsys.readouterr().out
+
+    assert code == 0
+    assert "build_evidence_chain_freshness stale_required_evidence" in captured
+    assert "input_root runtime_data" in captured
+    assert "output_root runtime_data/test" in captured
+    assert "reports_root reports/trader_plans" in captured
+    assert "latest_plan_window_end 2026-04-23" in captured
+    assert "next_refresh_action refresh_trading_plan_offline_eval" in captured
+    assert "只检查窗口新鲜度，不重算收益，不覆盖正式 latest" in captured
+    assert calls == [("runtime_data", "runtime_data/test", "reports/trader_plans", True)]

@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/diagnostics/build_evidence_chain_freshness.py
+文件名：build_evidence_chain_freshness.py
+文件职责：生成赚钱证据链窗口新鲜度只读检查，避免用旧证据误判最新交易计划效果。
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from zservices.preflight.evidence_chain_freshness_service import (
+    DEFAULT_INPUT_ROOT,
+    DEFAULT_OUTPUT_ROOT,
+    DEFAULT_REPORTS_ROOT,
+    generate_evidence_chain_freshness_report,
+)
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="构造赚钱证据链窗口新鲜度只读检查")
+    parser.add_argument("--input-root", default=str(DEFAULT_INPUT_ROOT), help="输入根目录（默认：runtime_data）")
+    parser.add_argument("--output-root", default=str(DEFAULT_OUTPUT_ROOT), help="输出根目录（默认：runtime_data/test）")
+    parser.add_argument("--reports-root", default=str(DEFAULT_REPORTS_ROOT), help="trader plans 根目录（默认：reports/trader_plans）")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    payload = generate_evidence_chain_freshness_report(
+        input_root=Path(args.input_root),
+        output_root=Path(args.output_root),
+        reports_root=Path(args.reports_root),
+        write=True,
+    )
+    status = str(payload.get("status") or "")
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    next_action = summary.get("next_refresh_action") if isinstance(summary.get("next_refresh_action"), dict) else {}
+    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+
+    print(f"build_evidence_chain_freshness {status}")
+    print(f"input_root {Path(args.input_root).as_posix()}")
+    print(f"output_root {Path(args.output_root).as_posix()}")
+    print(f"reports_root {Path(args.reports_root).as_posix()}")
+    print(f"latest_plan_window_end {str(payload.get('latest_plan_window_end') or '')}")
+    print(f"latest_stock_selection_window_end {str(payload.get('latest_stock_selection_window_end') or '')}")
+    print(f"next_refresh_action {str(next_action.get('action') or '')}")
+    print(f"next_refresh_reason {str(next_action.get('reason') or '')}")
+    print(f"wrote {str(artifacts.get('last_path') or '')}")
+    print("只检查窗口新鲜度，不重算收益，不覆盖正式 latest。")
+
+    assets = payload.get("assets") if isinstance(payload.get("assets"), list) else []
+    for item in assets:
+        if not isinstance(item, dict):
+            continue
+        print(
+            "asset "
+            f"{str(item.get('key') or '')} "
+            f"status={str(item.get('status') or '')} "
+            f"window_end={str(item.get('window_end') or '')} "
+            f"target={str(item.get('target_window_end') or '')}"
+        )
+    return 0 if status in {"ok", "stale_required_evidence"} else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

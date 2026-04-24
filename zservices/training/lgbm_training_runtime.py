@@ -70,6 +70,96 @@ _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH = "runtime_data/tmp/style_fit_shadow_rep
 _STYLE_FIT_SHADOW_PENDING_STATUS = "supervised_shadow_pending_refresh"
 
 
+def _default_lgbm_trader_horizon_days() -> dict[str, int]:
+    return {"stable": 12, "trend": 10, "opportunistic": 5, "explorer": 5}
+
+
+def _default_lgbm_ranker_feature_cols() -> list[str]:
+    return [
+        # v2 (OHLCV)
+        "atr_20d",
+        "avg_amount_60d",
+        "avg_volume_60d",
+        "return_5d",
+        "return_10d",
+        "return_20d",
+        "return_60d",
+        "volatility_20d",
+        # A1: fundamental (daily_basic snapshot)
+        "pe_ttm",
+        "pb",
+        "ps_ttm",
+        "dv_ttm",
+        "turnover_rate_f",
+        "total_mv_log",
+        "circ_mv_log",
+        # A2: industry
+        "industry_code",
+        # A3: margin
+        "margin_balance_ratio",
+        "margin_buy_chg_5d",
+        # A4: fina_indicator (quarterly PIT)
+        "roe",
+        "gross_margin",
+        "debt_to_assets",
+        "ocf_to_or",
+        "current_ratio",
+        # v5: 趋势结构 / 风险收益比
+        "ma_spread_5_20",
+        "ma_spread_20_60",
+        "trend_persistence_10d",
+        "pullback_from_20d_high",
+        "upside_capture_5d",
+        "downside_capture_5d",
+        "mfe_5d",
+        "mae_5d",
+        "profit_loss_asymmetry_5d",
+        # v6: 板块热度 / Top3 资金流
+        "sector_pct_change",
+        "sector_turnover_rate",
+        "sector_count",
+        "industry_net_amount",
+        "industry_flow_balance_ratio",
+        "industry_net_amount_per_company",
+        "concept_net_amount",
+        "concept_flow_balance_ratio",
+        "sector_heat_level_code",
+        "sector_heat_strength",
+        "sector_heat_persistence",
+        "sector_breadth_ratio",
+        "sector_concentration_hhi",
+        # v5: 市场阶段
+        "market_environment_code",
+        "market_env_confidence",
+        "market_risk_level_code",
+        "market_trend_direction_code",
+        "market_trend_strength",
+        "market_volatility_state_code",
+        # v5: 股性
+        "amplitude_mean_20d",
+        "gap_up_freq_20d",
+        "limit_up_like_freq_60d",
+        "long_upper_shadow_freq_20d",
+        "long_lower_shadow_freq_20d",
+        "turnover_spike_freq_20d",
+        "return_skew_20d",
+        "crash_tail_ratio_20d",
+    ]
+
+
+def _base_v2_lgbm_ranker_feature_cols() -> tuple[str, ...]:
+    return (
+        "atr_20d",
+        "avg_amount_60d",
+        "avg_volume_60d",
+        "return_5d",
+        "return_10d",
+        "return_20d",
+        "return_60d",
+        "volatility_20d",
+    )
+
+
 def _emit_lgbm_ranker_progress(payload: dict[str, Any]) -> None:
     try:
         print("lgbm_ranker_progress", json.dumps(payload, ensure_ascii=False, sort_keys=True), flush=True)
@@ -1584,94 +1674,16 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     # B1: per-trader horizon（对齐持仓语义；可被自进化校准工作项进一步优化）
     # 军师决策（fix-xuangu-2 实验）：stable 从 20 降到 12，用更接近“周调仓B”节奏的标签去训练，
     # 观察 stable 的 LGBM 在 deep backtest 上是否改善。
-    TRADER_HORIZON = {"stable": 12, "trend": 10, "opportunistic": 5, "explorer": 5}
+    TRADER_HORIZON = _default_lgbm_trader_horizon_days()
     target_encoding = "per_group_quantile_0_4"
     # 阶段 B（fix-ml-1）：默认训练 v5。
     # 人话：在 v4 基础上，正式把股性、市场环境、风险收益结构接进 LGBM 主链。
     design_version = STOCK_SELECTION_LGBM_DESIGN_VERSION
     feature_set_version = STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
     label_family_version = STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION
-    feature_cols = [
-        # v2 (OHLCV)
-        "atr_20d",
-        "avg_amount_60d",
-        "avg_volume_60d",
-        "return_5d",
-        "return_10d",
-        "return_20d",
-        "return_60d",
-        "volatility_20d",
-        # A1: fundamental (daily_basic snapshot)
-        "pe_ttm",
-        "pb",
-        "ps_ttm",
-        "dv_ttm",
-        "turnover_rate_f",
-        "total_mv_log",
-        "circ_mv_log",
-        # A2: industry
-        "industry_code",
-        # A3: margin
-        "margin_balance_ratio",
-        "margin_buy_chg_5d",
-        # A4: fina_indicator (quarterly PIT)
-        "roe",
-        "gross_margin",
-        "debt_to_assets",
-        "ocf_to_or",
-        "current_ratio",
-        # v5: 趋势结构 / 风险收益比
-        "ma_spread_5_20",
-        "ma_spread_20_60",
-        "trend_persistence_10d",
-        "pullback_from_20d_high",
-        "upside_capture_5d",
-        "downside_capture_5d",
-        "mfe_5d",
-        "mae_5d",
-        "profit_loss_asymmetry_5d",
-        # v6: 板块热度 / Top3 资金流
-        "sector_pct_change",
-        "sector_turnover_rate",
-        "sector_count",
-        "industry_net_amount",
-        "industry_flow_balance_ratio",
-        "industry_net_amount_per_company",
-        "concept_net_amount",
-        "concept_flow_balance_ratio",
-        "sector_heat_level_code",
-        "sector_heat_strength",
-        "sector_heat_persistence",
-        "sector_breadth_ratio",
-        "sector_concentration_hhi",
-        # v5: 市场阶段
-        "market_environment_code",
-        "market_env_confidence",
-        "market_risk_level_code",
-        "market_trend_direction_code",
-        "market_trend_strength",
-        "market_volatility_state_code",
-        # v5: 股性
-        "amplitude_mean_20d",
-        "gap_up_freq_20d",
-        "limit_up_like_freq_60d",
-        "long_upper_shadow_freq_20d",
-        "long_lower_shadow_freq_20d",
-        "turnover_spike_freq_20d",
-        "return_skew_20d",
-        "crash_tail_ratio_20d",
-    ]
+    feature_cols = _default_lgbm_ranker_feature_cols()
     # fix-xuangu-2 DoD: "新增特征非 NaN 覆盖率门禁" uses v2 as the baseline reference.
-    _BASE_V2_FEATURE_COLS = (
-        "atr_20d",
-        "avg_amount_60d",
-        "avg_volume_60d",
-        "return_5d",
-        "return_10d",
-        "return_20d",
-        "return_60d",
-        "volatility_20d",
-    )
+    _BASE_V2_FEATURE_COLS = _base_v2_lgbm_ranker_feature_cols()
     _MIN_NEW_FEATURE_NON_NAN_RATIO = 0.50
 
     trader_types = _normalize_lgbm_trader_types(trader_types)
