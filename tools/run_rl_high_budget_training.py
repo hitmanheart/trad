@@ -1309,7 +1309,7 @@ def _build_high_budget_report_profile_from_args(args: argparse.Namespace) -> dic
     return profile
 
 
-def main() -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="标准化执行 RL 高预算长跑训练并输出固定验收报告")
     parser.add_argument("--trader-types", default="stable,trend,opportunistic,explorer")
     parser.add_argument("--device", default="cpu")
@@ -1334,8 +1334,10 @@ def main() -> int:
     parser.add_argument("--allow-index-daily-attention", action="store_true")
     parser.add_argument("--allow-selector-quality-risk", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
+    return parser
 
+
+def _build_screening_profile_from_args(args: argparse.Namespace) -> tuple[bool, bool, dict[str, Any]]:
     screening_requested = any(
         int(value) > 0
         for value in (
@@ -1361,6 +1363,52 @@ def main() -> int:
         "selection_policy": "fee_first_v1",
         "selection_policy_summary_line": "筛选口径=先看费后收益，再看平均收益，最后才看 compare_score / 回撤",
     }
+    return screening_requested, screening_enabled, screening_profile
+
+
+def _build_initial_screening_summary(
+    *,
+    screening_requested: bool,
+    screening_enabled: bool,
+    screening_profile: dict[str, Any],
+    dry_run: bool,
+    traders: tuple[str, ...],
+) -> dict[str, Any]:
+    return {
+        "requested": bool(screening_requested),
+        "enabled": bool(screening_enabled),
+        "status": "disabled" if not screening_enabled else ("dry_run_planned" if bool(dry_run) else "pending"),
+        "profile": dict(screening_profile),
+        "selection_policy": str(screening_profile.get("selection_policy") or "fee_first_v1"),
+        "selection_policy_summary_line": str(screening_profile.get("selection_policy_summary_line") or ""),
+        "generated_schedule_path": "",
+        "command": [],
+        "inner_batch_result_path": "",
+        "inner_batch_id": "",
+        "selected_traders": [],
+        "missing_traders": list(traders) if screening_enabled else [],
+        "by_trader": {},
+    }
+
+
+def _build_initial_paired_same_pool_diagnostic_summary(*, requested: bool, dry_run: bool) -> dict[str, Any]:
+    return {
+        "requested": bool(requested),
+        "status": "disabled" if not bool(requested) else ("dry_run_planned" if bool(dry_run) else "pending"),
+        "diagnostic_kind": "same_pool_paired_control",
+        "formal_result_is_official": True,
+        "same_pool_result_is_diagnostic_only": True,
+        "generated_schedule_path": "",
+        "command": [],
+        "inner_batch_result_path": "",
+        "inner_batch_id": "",
+        "summary_line": "same_pool 对照只做控制变量诊断；正式成绩仍只看 new_pool 主结果。",
+    }
+
+
+def main() -> int:
+    args = _build_parser().parse_args()
+    screening_requested, screening_enabled, screening_profile = _build_screening_profile_from_args(args)
     if screening_requested and not screening_enabled:
         report = {
             "status": "blocked",
@@ -1691,34 +1739,18 @@ def main() -> int:
         print(json.dumps({"status": "blocked", "reason": "continue_source_not_ready", "report_path": str(report_path.as_posix())}, ensure_ascii=False, indent=2))
         return 2
 
-    screening_summary: dict[str, Any] = {
-        "requested": bool(screening_requested),
-        "enabled": bool(screening_enabled),
-        "status": "disabled" if not screening_enabled else ("dry_run_planned" if bool(args.dry_run) else "pending"),
-        "profile": dict(screening_profile),
-        "selection_policy": str(screening_profile.get("selection_policy") or "fee_first_v1"),
-        "selection_policy_summary_line": str(screening_profile.get("selection_policy_summary_line") or ""),
-        "generated_schedule_path": "",
-        "command": [],
-        "inner_batch_result_path": "",
-        "inner_batch_id": "",
-        "selected_traders": [],
-        "missing_traders": list(traders) if screening_enabled else [],
-        "by_trader": {},
-    }
+    screening_summary: dict[str, Any] = _build_initial_screening_summary(
+        screening_requested=screening_requested,
+        screening_enabled=screening_enabled,
+        screening_profile=screening_profile,
+        dry_run=bool(args.dry_run),
+        traders=traders,
+    )
     initial_continue_overrides: dict[str, dict[str, Any]] = {}
-    paired_same_pool_diagnostic_summary: dict[str, Any] = {
-        "requested": bool(args.paired_same_pool_diagnostic),
-        "status": "disabled" if not bool(args.paired_same_pool_diagnostic) else ("dry_run_planned" if bool(args.dry_run) else "pending"),
-        "diagnostic_kind": "same_pool_paired_control",
-        "formal_result_is_official": True,
-        "same_pool_result_is_diagnostic_only": True,
-        "generated_schedule_path": "",
-        "command": [],
-        "inner_batch_result_path": "",
-        "inner_batch_id": "",
-        "summary_line": "same_pool 对照只做控制变量诊断；正式成绩仍只看 new_pool 主结果。",
-    }
+    paired_same_pool_diagnostic_summary: dict[str, Any] = _build_initial_paired_same_pool_diagnostic_summary(
+        requested=bool(args.paired_same_pool_diagnostic),
+        dry_run=bool(args.dry_run),
+    )
     screening_schedule_path = _GENERATED_SCHEDULE_DIR / f"{bid}__screening.json"
     if screening_enabled:
         screening_schedule = _build_high_budget_schedule(

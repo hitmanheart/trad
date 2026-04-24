@@ -1033,11 +1033,11 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `stable` 当前已证伪方向（2026-04-23，北京时间）：`fscope_s / stable_minus_crash_tail_v2` 在修复 `shared_dataset_build_incomplete` 后已按同窗口公平复跑；`weighted_top10_avg_return` 从 `0.0414` 降到 `-0.1101`、`weighted_total_score` 从 `0.0075` 降到 `-0.0296`，两项都属材料性负向；必须 `review_status=negative / adoption_recommendation=do_not_adopt`，且不得继续重复跑同 preset。人话：这条“简单删 `crash_tail_ratio_20d`”的路已经正式证明会把 `stable` 真钱前排带坏，不要再浪费训练轮次。
       - `stable` 当前新增证伪方向（2026-04-24，北京时间）：`selector_stable_compounding_consistency_v1` 已完成 paired control，但最新报告 `runtime_data/stock_selector_quality_repair_history/2026-04-23__selector_quality_repair__20260423T140759Z.json` 显示 `delta_weighted_top10_avg_return=-0.0259`、`delta_weighted_total_score=+0.0094`；前排差异样本 `runtime_data/tmp/stable_pair_top10_diff_sample_20260423.json` 显示最新 20 个 val 日前 10 平均只重合 `0.05/10`，candidate 新增票平均 `20d=-0.0058 / 60d=+0.0505`，弱于 baseline 被挤出票的 `20d=+0.0210 / 60d=+0.0759`。必须 `review_status=negative / adoption_recommendation=do_not_adopt`，且不得继续重复跑同 preset。人话：这条题不是“更稳更赚”，而是把 `stable` 前排 almost 全换成了更平但更弱的票。
       - `stable` 当前生产标签（2026-04-24，北京时间）：`selector_stable_compounding_quality_floor_v1` 已完成 paired control 并人工显式 targeted adopt，正式 registry 当前仍读该生产版本。
-      - `stable` 下一候选方向（2026-04-25，北京时间）：`selector_stable_high_certainty_trade_quality_v1`，目标是把 stable 明确定义为“高确定性小赚交易”，奖励 `5d / 10d / 20d` 温和正收益、低回撤和低亏损尾部，并对过高收益做封顶；该方向只允许 paired-control 验证，不得直接 adopt。
+      - `stable` 下一候选方向（2026-04-25，北京时间）：`selector_stable_high_certainty_trade_quality_v1`，目标是把 stable 明确定义为“高确定性小赚交易”，奖励 `5d / 10d / 20d` 温和正收益、低回撤和低亏损尾部，并对过高收益只做训练奖励封顶；该方向只允许 paired-control 验证，不得直接 adopt，不得解释为止盈、卖出或 held 主裁决规则。
       - `stable` 下一条标签契约草案（2026-04-24，北京时间，强约束）
         - 当前定位：`label_domain only`（老师信号实验，人话：先改模型学什么题，不改它看到哪些原料），且 `implementation_status=implemented_preset_pending_paired_control`。
-        - 当前训练目标：奖励高确定性的小幅正收益，而不是奖励越大的后验涨幅；收益超过小赚目标后只封顶计分，亏损、深回撤和尾部亏损要重罚。
-        - 设计期固定权重：收益权重暂定 `5d=0.20 / 10d=0.35 / 20d=0.35 / 60d=0.10`；收益封顶暂定 `5d=0.015 / 10d=0.030 / 20d=0.050 / 60d=0.080`。
+        - 当前训练目标：奖励高确定性的小幅正收益，而不是奖励越大的后验涨幅；收益超过小赚目标后只做训练奖励封顶计分，亏损、深回撤和尾部亏损要重罚。
+        - 设计期固定权重：收益权重暂定 `5d=0.20 / 10d=0.35 / 20d=0.35 / 60d=0.10`；训练奖励封顶暂定 `5d=0.015 / 10d=0.030 / 20d=0.050 / 60d=0.080`。
         - 设计期风险惩罚：终点亏损惩罚暂定 `5d=0.15 / 10d=0.25 / 20d=0.35 / 60d=0.25`，回撤惩罚暂定 `5d=0.10 / 10d=0.30 / 20d=0.40 / 60d=0.20`。
         - 设计期硬约束：`5d_return_floor=-0.01 / 10d_return_floor=-0.01 / 20d_return_floor=0.00 / 60d_return_floor=-0.03`，回撤上限 `5d=0.06 / 10d=0.08 / 20d=0.12 / 60d=0.18`。
         - 路径一致性守则：候选前排必须更像“高把握小赚”，不能只靠单个大涨样本或 `60d` 后验好看拉高平均分。

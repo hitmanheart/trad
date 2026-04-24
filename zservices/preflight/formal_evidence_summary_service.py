@@ -2591,6 +2591,19 @@ def build_responsibility_layer_5_completion_summary(
     }
 
 
+def _build_responsibility_layer_overview_row(row: dict[str, Any]) -> dict[str, Any]:
+    status = str(row.get("status") or "missing")
+    completed = bool(status.startswith("complete_"))
+    return {
+        "status": status,
+        "apply_path": str(row.get("apply_path") or ""),
+        "completed_current_phase": completed,
+        "system_evidence_status": str(row.get("system_evidence_status") or ""),
+        "blockers": _clean_string_list(row.get("blockers") or []),
+        "headline": str(row.get("headline") or ""),
+    }
+
+
 def build_responsibility_layers_completion_overview(
     *,
     responsibility_layer_1_completion: dict[str, Any] | None,
@@ -2622,22 +2635,13 @@ def build_responsibility_layers_completion_overview(
     completed_layers: list[str] = []
     incomplete_layers: list[str] = []
     for layer_key, row in layer_rows.items():
-        status = str(row.get("status") or "missing")
-        completed = bool(status.startswith("complete_"))
+        overview_row = _build_responsibility_layer_overview_row(row)
+        completed = bool(overview_row.get("completed_current_phase"))
         if completed:
             completed_layers.append(layer_key)
         else:
             incomplete_layers.append(layer_key)
-        by_layer[layer_key] = {
-            "status": status,
-            "apply_path": str(row.get("apply_path") or ""),
-            "completed_current_phase": completed,
-            "system_evidence_status": str(row.get("system_evidence_status") or ""),
-            "blockers": [
-                str(item) for item in (row.get("blockers") or []) if str(item or "").strip()
-            ],
-            "headline": str(row.get("headline") or ""),
-        }
+        by_layer[layer_key] = overview_row
 
     h3_status = str(h3.get("status") or "missing")
     h3_frozen = (

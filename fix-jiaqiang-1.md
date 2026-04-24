@@ -5050,8 +5050,8 @@
     - 业务判断：S4 `selector_stable_short_mid_confirmation_floor_v1` 虽然修正了 S3 的短中期弱票问题，但仍偏“短中期确认 + 中长复利”，与用户定义的“高确定性小赚”不完全一致，因此不应作为默认下一条长跑入口；
     - 当前处理：保留 S4 作为历史手动 preset 和语义待校正候选，但 `_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"]` 已改为 `selector_stable_high_certainty_trade_quality_v1`；
     - 新候选：`selector_stable_high_certainty_trade_quality_v1`，只覆盖 `stable.label_family=stable_high_certainty_trade_quality_v1`，`paired_control_role=stable_label_only_delta`；
-    - 新标签目标：奖励 `5d/10d/20d` 温和正收益、低回撤和低亏损尾部；超过小赚目标后的收益封顶计分，防止少数暴涨样本把 stable 训练成温和波段；
-    - 代码参数：`return_horizon_weights={5d:0.20,10d:0.35,20d:0.35,60d:0.10}`，`return_reward_caps={5d:0.015,10d:0.030,20d:0.050,60d:0.080}`；
+    - 新标签目标：奖励 `5d/10d/20d` 温和正收益、低回撤和低亏损尾部；超过小赚目标后只做训练奖励封顶计分，防止少数暴涨样本把 stable 训练成温和波段；这不是止盈、卖出或 held 主裁决规则；
+    - 代码参数：`return_horizon_weights={5d:0.20,10d:0.35,20d:0.35,60d:0.10}`，`return_reward_caps={5d:0.015,10d:0.030,20d:0.050,60d:0.080}`，字段含义固定为“训练奖励封顶”；
     - 风险参数：`drawdown_penalty_weights={5d:0.10,10d:0.30,20d:0.40,60d:0.20}`，`terminal_loss_penalty_weights={5d:0.15,10d:0.25,20d:0.35,60d:0.25}`；
     - hard guard：`5d_return_floor=-0.01 / 10d_return_floor=-0.01 / 20d_return_floor=0.00 / 60d_return_floor=-0.03`，回撤上限 `5d=0.06 / 10d=0.08 / 20d=0.12 / 60d=0.18`；
     - formal evidence 读板：stable 下一假设已改为 `selector_stable_high_certainty_trade_quality_v1`，验收重点从“平均收益更高”调整为 `top10_positive_rate / avg_loss_when_negative / tail_loss_p10 / drawdown / monthly_consistency`；

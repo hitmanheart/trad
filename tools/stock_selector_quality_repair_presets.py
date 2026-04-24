@@ -349,7 +349,7 @@ TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
         sample_time_decay_half_life_days=84,
         experiment_note=(
             "Selector-Hyp-S5: stable 改用 high_certainty_trade_quality 多周期标签，"
-            "奖励 5d/10d/20d 温和正收益与低回撤，超过小赚目标后收益封顶，"
+            "奖励 5d/10d/20d 温和正收益与低回撤，超过小赚目标后只做训练奖励封顶，"
             "重罚短中期亏损、深回撤和尾部亏损；"
             "目标是让 stable 做高确定性小赚交易，而不是温和波段。"
         ),

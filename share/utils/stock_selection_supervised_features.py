@@ -853,7 +853,7 @@ def build_ranker_label_from_multi_horizon_outcomes(
     required_return_horizons = sorted(resolved_return_weights.keys())
     if any(h not in norm_returns for h in required_return_horizons):
         return None
-    resolved_return_caps = {
+    resolved_return_reward_caps = {
         _normalize_horizon_key(key): float(val)
         for key, val in dict(family_defaults.get("return_reward_caps") or {}).items()
         if _normalize_horizon_key(key) and safe_float(val) is not None and float(val) > 0.0
@@ -882,7 +882,7 @@ def build_ranker_label_from_multi_horizon_outcomes(
 
     weighted_return = float(
         sum(
-            min(float(norm_returns[horizon]), float(resolved_return_caps.get(horizon, float("inf")))) * float(weight)
+            min(float(norm_returns[horizon]), float(resolved_return_reward_caps.get(horizon, float("inf")))) * float(weight)
             for horizon, weight in resolved_return_weights.items()
         )
     )
