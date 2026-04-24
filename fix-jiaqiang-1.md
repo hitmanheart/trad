@@ -5045,6 +5045,19 @@
     - 验收口径：paired-control 必须满足 `delta_weighted_top10_avg_return >= +0.002`、`delta_weighted_total_score >= +0.001`，并用 `tools/diagnostics/build_selector_pair_top10_symbol_diff.py` 复查 candidate 新增票相对被挤出票的 `5d/10d/20d/60d` 质量；
     - 停止条件：若 S4 仍重复 S3 式“60d 更好但 5d/10d/20d 更差”，即使综合分更高也不得 adopt；
     - 回退方式：本轮失败时继续读当前正式 `stable_compounding_quality_floor_v1`，不改 registry、不改 latest、不改订单。
+  - `stable` 业务语义校正与 S5 高确定性交易质量候选（2026-04-25，北京时间）：
+    - 用户纠偏：`stable` 的“复利”不是指单票拿很久一直赚钱，也不是温和波段；而是只做确定性高的交易，单月收益可以低于 `5%`，但要稳定、少亏、尾部风险小；
+    - 业务判断：S4 `selector_stable_short_mid_confirmation_floor_v1` 虽然修正了 S3 的短中期弱票问题，但仍偏“短中期确认 + 中长复利”，与用户定义的“高确定性小赚”不完全一致，因此不应作为默认下一条长跑入口；
+    - 当前处理：保留 S4 作为历史手动 preset 和语义待校正候选，但 `_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"]` 已改为 `selector_stable_high_certainty_trade_quality_v1`；
+    - 新候选：`selector_stable_high_certainty_trade_quality_v1`，只覆盖 `stable.label_family=stable_high_certainty_trade_quality_v1`，`paired_control_role=stable_label_only_delta`；
+    - 新标签目标：奖励 `5d/10d/20d` 温和正收益、低回撤和低亏损尾部；超过小赚目标后的收益封顶计分，防止少数暴涨样本把 stable 训练成温和波段；
+    - 代码参数：`return_horizon_weights={5d:0.20,10d:0.35,20d:0.35,60d:0.10}`，`return_reward_caps={5d:0.015,10d:0.030,20d:0.050,60d:0.080}`；
+    - 风险参数：`drawdown_penalty_weights={5d:0.10,10d:0.30,20d:0.40,60d:0.20}`，`terminal_loss_penalty_weights={5d:0.15,10d:0.25,20d:0.35,60d:0.25}`；
+    - hard guard：`5d_return_floor=-0.01 / 10d_return_floor=-0.01 / 20d_return_floor=0.00 / 60d_return_floor=-0.03`，回撤上限 `5d=0.06 / 10d=0.08 / 20d=0.12 / 60d=0.18`；
+    - formal evidence 读板：stable 下一假设已改为 `selector_stable_high_certainty_trade_quality_v1`，验收重点从“平均收益更高”调整为 `top10_positive_rate / avg_loss_when_negative / tail_loss_p10 / drawdown / monthly_consistency`；
+    - 文档同步：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md` 均已明确 S5 是下一默认候选，当前正式 stable 仍读 S2；
+    - 停止条件：如果 paired-control 改善只来自少数大涨票、胜率下降、亏损尾部扩大或回撤变深，即使 `weighted_top10_avg_return` 变好也不得 adopt；
+    - 回退方式：本轮失败时继续读当前正式 `stable_compounding_quality_floor_v1`，不改 registry、不改 latest、不改订单。
   - 备选方案（更强但更复杂）：
     - 生成 `60` 个交易日隔离快照和计划，再跑 60 日 replay 对照，专门验证 stable / explorer 的中长窗收益与回撤；
     - 代价是长跑更久，且当前 20 日已足够支持“先修 stable selector，而不是直接改 Team Gate 权重”。

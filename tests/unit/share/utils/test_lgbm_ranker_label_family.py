@@ -358,6 +358,32 @@ def test_multi_horizon_stable_short_mid_confirmation_floor_is_formal_label_famil
     assert requires_experimental_multi_horizon_label_gate("stable_short_mid_confirmation_floor_v1") is False
 
 
+def test_multi_horizon_stable_high_certainty_caps_large_winner_and_prefers_low_loss_tail() -> None:
+    steady = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_high_certainty_trade_quality_v1",
+        future_returns_by_horizon={"5d": 0.012, "10d": 0.025, "20d": 0.040, "60d": 0.060},
+        future_max_drawdowns_by_horizon={"5d": 0.02, "10d": 0.04, "20d": 0.06, "60d": 0.10},
+    )
+    volatile_big_winner = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_high_certainty_trade_quality_v1",
+        future_returns_by_horizon={"5d": 0.080, "10d": 0.120, "20d": 0.180, "60d": 0.300},
+        future_max_drawdowns_by_horizon={"5d": 0.08, "10d": 0.12, "20d": 0.18, "60d": 0.26},
+    )
+    weak_loss_tail = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_high_certainty_trade_quality_v1",
+        future_returns_by_horizon={"5d": -0.015, "10d": -0.020, "20d": -0.030, "60d": 0.100},
+        future_max_drawdowns_by_horizon={"5d": 0.03, "10d": 0.05, "20d": 0.08, "60d": 0.12},
+    )
+    assert steady is not None and volatile_big_winner is not None and weak_loss_tail is not None
+    assert float(steady) > float(volatile_big_winner)
+    assert float(steady) > float(weak_loss_tail)
+
+
+def test_multi_horizon_stable_high_certainty_is_formal_label_family() -> None:
+    assert is_multi_horizon_ranker_label_family("stable_high_certainty_trade_quality_v1") is True
+    assert requires_experimental_multi_horizon_label_gate("stable_high_certainty_trade_quality_v1") is False
+
+
 def test_multi_horizon_explorer_repair_confirmation_penalizes_short_pop_without_follow_through() -> None:
     confirmed = build_ranker_label_from_multi_horizon_outcomes(
         label_family="explorer_repair_horizon_confirmation_v1",

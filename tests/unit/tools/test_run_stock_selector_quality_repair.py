@@ -766,9 +766,9 @@ def test_priority_repair_plan_marks_latest_negative_stable_scope_as_do_not_adopt
     assert row["trader_type"] == "stable"
     assert row["recommendation_status"] == "pending_review_negative_do_not_adopt"
     assert row["next_action"] == "do_not_adopt_same_preset_run_fallback_label_domain_experiment"
-    assert row["fallback_label_domain_experiment"] == "selector_stable_short_mid_confirmation_floor_v1"
+    assert row["fallback_label_domain_experiment"] == "selector_stable_high_certainty_trade_quality_v1"
     assert (
-        "--retrain-trader-label-domain-experiment selector_stable_short_mid_confirmation_floor_v1"
+        "--retrain-trader-label-domain-experiment selector_stable_high_certainty_trade_quality_v1"
         in row["fallback_label_suggested_command"]
     )
     assert row["paired_target_delta_summaries"][-1]["candidate_run_id"] == "stable_latest_negative"
@@ -874,7 +874,58 @@ def test_run_stock_selector_quality_repair_applies_stable_short_mid_confirmation
         "selector_stable_short_mid_confirmation_floor_v1"
     )
     assert out["paired_control_plan"]["target_traders"] == ["stable"]
-    assert _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"] == "selector_stable_short_mid_confirmation_floor_v1"
+    assert _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"] == "selector_stable_high_certainty_trade_quality_v1"
+
+
+def test_run_stock_selector_quality_repair_applies_stable_high_certainty_trade_quality_label_domain_experiment(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools.stock_selector_quality_repair_presets import _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
+
+    runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)
+
+    captured: dict[str, object] = {}
+
+    def _fake_retrain(**kwargs):  # noqa: ANN003
+        captured.update(kwargs)
+        return _successful_retrain_result(
+            training_profile_id="profile_demo__stable_high_certainty_trade_quality_label",
+            paired_control_run_id="pair_demo_selector_s5_001",
+            paired_control_role="stable_label_only_delta",
+            training_parameter_snapshot={
+                "label_spec_overrides_by_trader": dict(kwargs.get("label_spec_overrides_by_trader") or {}),
+            },
+        )
+
+    monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
+
+    out = repair_tool.run_stock_selector_quality_repair(
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        as_of_date="2026-04-23",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        refresh_training_manifest_snapshot=False,
+        manifest_path=None,
+        run_retrain=True,
+        auto_adopt=False,
+        env_tag="global",
+        note="demo",
+        write=False,
+        retrain_trader_label_domain_experiment="selector_stable_high_certainty_trade_quality_v1",
+        retrain_paired_control_run_id="pair_demo_selector_s5_001",
+    )
+
+    overrides = dict(captured["label_spec_overrides_by_trader"] or {})
+    assert list(overrides.keys()) == ["stable"]
+    assert overrides["stable"]["label_family"] == "stable_high_certainty_trade_quality_v1"
+    assert out["inputs"]["retrain_paired_control_role"] == "stable_label_only_delta"
+    assert out["experiment_accounting"]["trader_label_domain_experiment"] == (
+        "selector_stable_high_certainty_trade_quality_v1"
+    )
+    assert out["paired_control_plan"]["target_traders"] == ["stable"]
+    assert _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"] == "selector_stable_high_certainty_trade_quality_v1"
 
 
 def test_run_stock_selector_quality_repair_applies_stable_drawdown_aware_compounding_quality_v2_as_manual_preset(
@@ -925,7 +976,7 @@ def test_run_stock_selector_quality_repair_applies_stable_drawdown_aware_compoun
         "selector_stable_drawdown_aware_compounding_quality_v2"
     )
     assert out["paired_control_plan"]["target_traders"] == ["stable"]
-    assert _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"] == "selector_stable_short_mid_confirmation_floor_v1"
+    assert _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"] == "selector_stable_high_certainty_trade_quality_v1"
 
 
 def test_priority_repair_plan_marks_positive_research_only_result_as_production_candidate(tmp_path: Path) -> None:

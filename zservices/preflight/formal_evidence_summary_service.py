@@ -424,42 +424,44 @@ def _build_selector_repair_production_candidates(
 
 _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
     "stable": {
-        "hypothesis_id": "selector_stable_short_mid_confirmation_floor_v1",
-        "target_failure": "stable_s3_top10_rotates_into_short_mid_weaker_names_despite_better_60d_and_drawdown",
+        "hypothesis_id": "selector_stable_high_certainty_trade_quality_v1",
+        "target_failure": "stable_role_semantics_drifted_toward_mild_swing_instead_of_high_certainty_small_gain",
         "intended_behavior": (
-            "preserve_real_20d_60d_compounding_edge while requiring 5d_10d_20d short_mid_confirmation; "
-            "avoid names whose 60d posterior looks better but 5d_10d_20d front_row_money_quality is weaker"
+            "prefer high_probability_small_gain trades with capped upside reward, low drawdown and tight loss tail; "
+            "avoid using 60d posterior upside as the main stable reward proxy"
         ),
         "proposed_change_kind": "implemented_preset_label_domain_only",
         "business_reason": (
-            "stable 应更像稳健复利腿：既要守住 20d/60d 中长收益地板，也不能把 5d/10d/20d 已经明显走弱的票推到前排；"
-            "S3 symbol 级报告已证明只继续偏向 60 日和低回撤，会牺牲短中期真钱前排收益。"
+            "stable 应更像高确定性小赚腿：可以一个月只赚少量，但要少亏、少大回撤、可重复；"
+            "继续把 20d/60d 大收益当主要奖励，会把 stable 推向温和波段而不是稳定复利。"
         ),
         "proposed_label_contract": {
             "contract_status": "formal_preset_trainable",
             "required_dataset_change": "",
-            "return_horizon_weights": {"5d": 0.12, "10d": 0.23, "20d": 0.35, "60d": 0.30},
-            "drawdown_penalty_weights": {"10d": 0.25, "20d": 0.35, "60d": 0.40},
-            "terminal_loss_penalty_weights": {"5d": 0.15, "10d": 0.20, "20d": 0.30, "60d": 0.35},
+            "return_horizon_weights": {"5d": 0.20, "10d": 0.35, "20d": 0.35, "60d": 0.10},
+            "return_reward_caps": {"5d": 0.015, "10d": 0.030, "20d": 0.050, "60d": 0.080},
+            "drawdown_penalty_weights": {"5d": 0.10, "10d": 0.30, "20d": 0.40, "60d": 0.20},
+            "terminal_loss_penalty_weights": {"5d": 0.15, "10d": 0.25, "20d": 0.35, "60d": 0.25},
             "hard_risk_guards": {
-                "5d_return_floor": -0.03,
-                "10d_return_floor": -0.02,
-                "20d_return_floor": 0.02,
-                "60d_return_floor": 0.06,
-                "10d_max_drawdown_ceiling": 0.16,
-                "20d_max_drawdown_ceiling": 0.18,
-                "60d_max_drawdown_ceiling": 0.24,
+                "5d_return_floor": -0.01,
+                "10d_return_floor": -0.01,
+                "20d_return_floor": 0.00,
+                "60d_return_floor": -0.03,
+                "5d_max_drawdown_ceiling": 0.06,
+                "10d_max_drawdown_ceiling": 0.08,
+                "20d_max_drawdown_ceiling": 0.12,
+                "60d_max_drawdown_ceiling": 0.18,
             },
             "path_consistency_guards": [
-                "candidate_new_top10_5d_avg_not_materially_weaker_than_removed_names",
-                "candidate_new_top10_10d_20d_avg_should_not_be_negative_vs_removed_names",
-                "candidate_new_top10_60d_gain_must_not_hide_short_mid_confirmation_failure",
+                "candidate_new_top10_positive_rate_should_improve",
+                "candidate_new_top10_tail_loss_should_shrink",
+                "large_single_winner_must_not_dominate_average_return",
             ],
         },
         "implementation_prerequisites": [
             "formal_preset_exists",
             "multi_horizon_label_builder_exists",
-            "unit_tests_for_short_mid_confirmation_floor_label_exist",
+            "unit_tests_for_high_certainty_trade_quality_label_exist",
             "symbol_level_top10_diff_report_available",
             "paired_control_required_before_any_adopt",
         ],
@@ -468,16 +470,16 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
             "status": "formal_preset_trainable_by_default",
             "evidence_strength": "formal_preset",
             "headline": (
-                "当前已允许正式训练入口识别 stable 多周期收益地板标签；"
-                "但 S4 还只是下一条 formal preset 候选，必须先跑 paired control，不能直接 adopt。"
+                "当前已允许正式训练入口识别 stable 高确定性交易质量标签；"
+                "但 S5 还只是下一条 formal preset 候选，必须先跑 paired control，不能直接 adopt。"
             ),
             "dataset_precheck": {
                 "status": "allowed_by_default",
                 "required_allow_flag": "",
                 "default_block_error": "",
                 "dataset_semantics": (
-                    "shared_scan 与 iter_groups 两条入口已支持 stable 多周期短中期确认标签；"
-                    "训练样本必须同时具备 5d/10d/20d/60d future return 与 10d/20d/60d drawdown。"
+                    "shared_scan 与 iter_groups 两条入口已支持 stable 多周期确定性交易质量标签；"
+                    "训练样本必须同时具备 5d/10d/20d/60d future return 与 5d/10d/20d/60d drawdown。"
                 ),
             },
             "training_precheck": {
@@ -495,27 +497,27 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
                 "rollback_manifest_must_remain_available",
             ],
             "next_required_evidence": [
-                "paired_control_shows_stable_top10_materially_better",
-                "symbol_level_candidate_added_5d_10d_20d_not_weaker_than_removed",
-                "new_top10_names_do_not_repeat_s3_short_mid_weakness",
+                "paired_control_shows_stable_top10_positive_rate_or_tail_loss_improves",
+                "symbol_level_candidate_added_tail_loss_not_worse_than_removed",
+                "new_top10_names_do_not_depend_on_large_single_winner",
             ],
         },
         "acceptance_checks": [
             "paired_control_required_after_formal_preset_exists",
-            "stable_weighted_top10_avg_return_delta_gte_0_002",
-            "stable_weighted_total_score_delta_gte_0_001",
-            "candidate_added_5d_avg_not_materially_weaker_than_removed",
-            "candidate_added_10d_20d_60d_avg_not_weaker_than_removed",
-            "front_row_not_full_churn_without_short_mid_gain",
-            "drawdown_not_materially_worse_than_removed",
+            "stable_top10_positive_rate_improves_or_holds",
+            "stable_avg_loss_when_negative_shrinks",
+            "stable_tail_loss_p10_shrinks",
+            "stable_weighted_top10_avg_return_not_materially_worse",
+            "candidate_added_drawdown_not_worse_than_removed",
             "non_target_traders_unchanged_or_explicitly_reviewed",
         ],
         "stop_conditions": [
             "weighted_top10_avg_return_material_negative",
             "weighted_total_score_material_negative",
-            "candidate_added_5d_10d_20d_avg_weaker_than_removed",
-            "front_row_almost_full_replacement_without_short_mid_gain",
-            "only_60d_or_lower_drawdown_improves_while_short_mid_money_worsens",
+            "positive_rate_worse",
+            "avg_loss_when_negative_worse",
+            "tail_loss_p10_worse",
+            "large_single_winner_drives_all_improvement",
             "drawdown_materially_worse",
         ],
         "forbidden_repeats": [
@@ -524,6 +526,7 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
             "delete_crash_tail_ratio_20d_only",
             "selector_stable_compounding_consistency_v1",
             "selector_stable_drawdown_aware_compounding_quality_v2",
+            "selector_stable_short_mid_confirmation_floor_v1",
         ],
         "implementation_status": "implemented_preset_pending_paired_control",
         "paired_control_training_allowed": True,

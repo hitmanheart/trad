@@ -722,7 +722,7 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_stable_next_hy
     assert review["review_status"] == "negative"
     assert review["adoption_recommendation"] == "do_not_adopt"
     assert hypothesis["trader_type"] == "stable"
-    assert hypothesis["hypothesis_id"] == "selector_stable_short_mid_confirmation_floor_v1"
+    assert hypothesis["hypothesis_id"] == "selector_stable_high_certainty_trade_quality_v1"
     assert hypothesis["proposed_change_kind"] == "implemented_preset_label_domain_only"
     assert hypothesis["implementation_status"] == "implemented_preset_pending_paired_control"
     assert hypothesis["formal_preset_precheck"]["status"] == "formal_preset_trainable_by_default"
@@ -731,23 +731,31 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_stable_next_hy
     assert hypothesis["research_execution_entry_ready"] is True
     assert hypothesis["proposed_label_contract"]["contract_status"] == "formal_preset_trainable"
     assert hypothesis["proposed_label_contract"]["return_horizon_weights"] == {
-        "5d": 0.12,
-        "10d": 0.23,
+        "5d": 0.20,
+        "10d": 0.35,
         "20d": 0.35,
-        "60d": 0.30,
+        "60d": 0.10,
+    }
+    assert hypothesis["proposed_label_contract"]["return_reward_caps"] == {
+        "5d": 0.015,
+        "10d": 0.030,
+        "20d": 0.050,
+        "60d": 0.080,
     }
     assert hypothesis["proposed_label_contract"]["hard_risk_guards"] == {
-        "5d_return_floor": -0.03,
-        "10d_return_floor": -0.02,
-        "20d_return_floor": 0.02,
-        "60d_return_floor": 0.06,
-        "10d_max_drawdown_ceiling": 0.16,
-        "20d_max_drawdown_ceiling": 0.18,
-        "60d_max_drawdown_ceiling": 0.24,
+        "5d_return_floor": -0.01,
+        "10d_return_floor": -0.01,
+        "20d_return_floor": 0.00,
+        "60d_return_floor": -0.03,
+        "5d_max_drawdown_ceiling": 0.06,
+        "10d_max_drawdown_ceiling": 0.08,
+        "20d_max_drawdown_ceiling": 0.12,
+        "60d_max_drawdown_ceiling": 0.18,
     }
     assert "stable_minus_crash_tail_v2" in hypothesis["forbidden_repeats"]
     assert "selector_stable_compounding_consistency_v1" in hypothesis["forbidden_repeats"]
     assert "selector_stable_drawdown_aware_compounding_quality_v2" in hypothesis["forbidden_repeats"]
+    assert "selector_stable_short_mid_confirmation_floor_v1" in hypothesis["forbidden_repeats"]
 
 
 def test_build_responsibility_layer_1_capability_handoff_surfaces_explorer_new_multi_horizon_hypothesis() -> None:
