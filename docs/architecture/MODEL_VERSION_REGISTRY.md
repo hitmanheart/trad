@@ -76,9 +76,9 @@
   - `per-trader feature_scope_by_trader` 治理提醒（2026-04-13 起纳入正式规划，2026-04-16 起已有第一条正式个性 scope）
     - 当前正式状态：同一 `design_version / feature_set_version / label_family_version` 主干继续共用，但 registry 已允许并记录 trader 个性 scope。
     - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`
-    - 当前正式版本：`lgbm_ranker__2026-04-23__selector_stable_compounding_quality_floor_v1_targeted_adopt_20260424_064823`
+    - 当前正式版本：`lgbm_ranker__2026-04-23__selector_explorer_repair_horizon_confirmation_v1_targeted_adopt_20260424_091051`
     - 当前正式 `feature_scope_by_trader`：`trend=trend_minus_legacy_noise_keep_core_v1`，`stable / opportunistic / explorer=shared_scope_all_traders`
-    - 当前正式 `label_version_by_trader`：`stable=label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12`，`trend=label_v7_industry_neutral_trend_retention_v2_h10`，`opportunistic=label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5`，`explorer=label_v7_industry_neutral_structural_repair_v1_h5`
+    - 当前正式 `label_version_by_trader`：`stable=label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12`，`trend=label_v7_industry_neutral_trend_retention_v2_h10`，`opportunistic=label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5`，`explorer=label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5`
     - 当前证据结论：`stock_behavior` 恢复回来的 3 个股性因子（`amplitude_mean_20d / limit_up_like_freq_60d / crash_tail_ratio_20d`）都没有表现出“全局删除后 4 个 trader 最终赚钱同步变好”的证据
     - 下一阶段方向：继续保持主干共用，但按账本小步增加已验证的 shared scope 或 per-trader scope。
     - 人话：同一版 selector 可以还是同一家族版本，但必须明确写清楚：`stable / trend / opportunistic / explorer` 实际各自吃了哪些因子，不能再默认“四个人同吃一套题”
@@ -92,6 +92,71 @@
       - 若尚未切到真正的 per-trader 输入，必须显式写 `feature_scope_by_trader=shared_scope_all_traders`
       - 禁止留空；否则新窗口 AI 容易误判为“系统已经做了分 trader 输入”
       - `style_fit shadow` 当前只允许监督式元数据；历史旧值或缺字段必须在 registry bootstrap / adopt 时规范化为 `style_fit_source_mode=supervised` 与对应 `supervised_shadow::*` 追踪字段
+  - `selector` 第 1 层统一矩阵（2026-04-24 收口）
+    - 我们想做什么（目标）
+      - 用一张统一人读表说清楚：当前 selector 共享底座是什么、4 个 trader 各自挂了什么个性覆盖、哪些旧路线已正式证伪。
+    - 为什么要做（贴近赚钱）
+      - 如果连“谁吃共享题、谁吃个性题、哪些坏题已经证伪”都说不清，后面就容易重复把坏路线推回前排，浪费训练时间，也会拖慢真钱层修复。
+    - 做完如何判断有没有用（可执行验收）
+      - 新窗口只看本节，就能回答：当前第 1 层 selector 已交接到什么程度、当前生产里每个 trader 实际吃哪一版、回滚时看哪里。
+    - 共享底座
+      - `shared_selector_base.selector_engine=lgbm_ranker`
+      - `shared_selector_base.feature_scope_id=shared_scope_all_traders`
+      - `shared_selector_base.training_profile_id=stock_selection_lgbm_profile_18m_td84_msw_soft_v1`
+      - `shared_selector_base.feature_set_version=stock_selection_features_v6_sector_top3`
+      - `shared_selector_base.label_family_version=label_v7`
+      - `shared_selector_base.traders_using_shared_feature_scope=stable / opportunistic / explorer`
+      - 人话：当前还是“一套正式底座”为主，只对已经证明有用的 trader 做小步个性覆盖。
+    - 当前生产矩阵
+      - `stable`
+        - 当前职责：偏复利、偏中长稳收益的 selector 个性标签覆盖。
+        - 共享/个性：继承共享 feature scope，个性覆盖 `label_version=label_v7_industry_neutral_stable_compounding_quality_floor_v1_h12`
+        - 当前生产模型：`/app/models/stock_selection_lgbm_ranker/stable__selector_quality_repair__moe_train_20260424_014752.pkl`
+        - 当前 override：`label_version`
+        - 当前证据状态：已 adopt 进入生产
+      - `trend`
+        - 当前职责：偏趋势延续、降低旧高噪声股性因子干扰。
+        - 共享/个性：个性覆盖 `feature_scope_id=trend_minus_legacy_noise_keep_core_v1`，并沿用 `label_v7_industry_neutral_trend_retention_v2_h10`
+        - 当前生产模型：`/app/models/stock_selection_lgbm_ranker/trend__selector_quality_repair__moe_train_20260416_210150.pkl`
+        - 当前 override：`feature_scope + label_version`
+        - 当前证据状态：已 adopt 进入生产
+      - `opportunistic`
+        - 当前职责：偏短中周期弹性机会、但抑制 20d/60d 深回撤坏票。
+        - 共享/个性：继承共享 feature scope，个性覆盖 `label_version=label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5`
+        - 当前生产模型：`/app/models/stock_selection_lgbm_ranker/opportunistic__selector_quality_repair__moe_train_20260423_133348.pkl`
+        - 当前 override：`label_version`
+        - 当前证据状态：已 adopt 进入生产
+      - `explorer`
+        - 当前职责：偏“错杀后修复、且后续还能跟随”的修复探索题。
+        - 共享/个性：继承共享 feature scope，个性覆盖 `label_version=label_v7_industry_neutral_explorer_repair_horizon_confirmation_v1_h5`
+        - 当前生产模型：`/app/models/stock_selection_lgbm_ranker/explorer__selector_quality_repair__moe_train_20260424_081520.pkl`
+        - 当前 override：`label_version + targeted_adopt`
+        - 当前证据状态：已 adopt 进入生产
+      - 人话：现在不是 4 套乱模型，而是 `1` 套共享底座 + `4` 条 trader 各自已验证过的个性覆盖。
+    - 当前回滚与定位入口
+      - 正式 registry：`runtime_data/stock_selector_registry__global.json`
+      - 机器矩阵：`runtime_data/stock_selector_factor_matrix.json`
+      - 人读实验账本：`docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`
+      - 第 1 层主线说明：`fix-jiaqiang-1.md`
+      - 当前正式 manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260424_081520.json`
+      - 人话：要看“系统现在真正在读哪版”看 registry；要看“这版为什么会变成这样”看机器矩阵和实验账本。
+    - 当前已证伪 / 不再重复路线
+      - `explorer`：旧 `FScope-E` 删除 `amplitude_mean_20d`，paired control 为负，不 adopt。
+      - `opportunistic`：旧 `FScope-O` 删除 `amplitude_mean_20d`，paired control 为负，不 adopt。
+      - `opportunistic`：`label_o_tail_guard_007`，paired control 为负，不 adopt。
+      - `opportunistic`：`selector_opportunistic_front_row_drawdown_guard_v1`，paired control 为负，不 adopt。
+      - `stable`：`fscope_s / stable_minus_crash_tail_v2`，修复数据完整性后公平复跑为材料性负向，不 adopt。
+      - `stable`：`selector_stable_compounding_consistency_v1`，综合分小幅改善但真钱前排更差，不 adopt。
+      - 人话：这些路线不是“暂时没空看”，而是已经有证据说明当前方向不该再重复消耗训练时间。
+    - 第 1 层当前业务结论
+      - 当前第 1 层已经能稳定表达“共享底座 + trader 个性覆盖 + 已证伪路线 + 生产入口”。
+      - 当前第 1 层还不等于“selector 彻底修完”；后续仍应优先继续找 `trend / stable / opportunistic / explorer` 中剩余弱项的下一条正向新假设。
+      - 后续凡是单 trader adopt，必须同步更新：
+        - `runtime_data/stock_selector_registry__global.json`
+        - `runtime_data/stock_selector_factor_matrix.json`
+        - `docs/architecture/MODEL_VERSION_REGISTRY.md`
+        - `README.md` 与主线 fix 文档中引用到的当前生产入口
+      - 人话：以后别再靠聊天记忆当前状态，统一以这张总表 + 两个机器文件为准。
 
 - `stock_selection_supervised`
   - 状态：`retired_history_only`
@@ -115,24 +180,40 @@
 - `held_action_shadow_supervised`
   - 状态：`shadow_candidate`
   - 当前设计版本：`held_action_shadow_supervised_v1`
-  - 当前特征版本：`held_action_shadow_features_v1`
-  - 当前标签版本：`held_action_shadow_label_hold_quality_v1`
-  - 当前实现范围：4 个 trader 统一进入同一套监督学习 shadow 外壳；当前真实成熟度为 `trend / explorer=trained`、`stable / opportunistic=insufficient_samples`，样本不足时允许显式回退 `rule_shadow_baseline`，但不得长期演变为第二套平行方案
+  - 当前特征版本：`held_action_shadow_features_v2`
+  - 当前代码研究标签版本：`held_action_shadow_label_hold_quality_v3`
+  - 当前正式 latest 标签版本：`held_action_shadow_label_hold_quality_v1`
+  - 当前实现范围：4 个 trader 统一进入同一套监督学习 shadow 外壳；当前正式 latest 成熟度为 `stable / trend / opportunistic / explorer=trained`，样本不足时允许显式回退 `rule_shadow_baseline`，但不得长期演变为第二套平行方案
   - 当前训练结构：共享基础 held 特征主干 + per-trader 个性特征列 + per-trader 分数标定
   - 当前标签方向：
-    - `trend`：以 `5d / 10d / 20d` 收益与对应风险惩罚构成 `hold_quality_score`
+    - `trend`：正式 latest 仍读取 `trend_hold_quality_v1`；代码研究侧新增 `trend_hold_quality_frontloaded_risk_v2`，会把 `3d / 5d / 10d / 20d` 收益与对应风险惩罚一起计入，并额外惩罚前排回撤与短期连续走弱
+    - `stable`：代码研究侧新增 `stable_exit_protection_semantics_v1`，会把 `5d / 10d / 20d` 的中期复利质量与回撤破坏一起计入，并在 `formal_plan_action_hint in {reduce, exit}` 且未来中期路径确实走弱时，有限下调 `hold_quality` 目标并提高样本权重；它当前只服务第 2 层 `research-only` 验证
     - `explorer`：以 `3d / 5d / 10d` 收益与对应风险惩罚构成 `hold_quality_score`
   - 当前产物纪律：
     - latest：`runtime_data/tmp/held_action_shadow_training_last.json`
     - history：`runtime_data/tmp/held_action_shadow_training_history/`
     - manifest：`runtime_data/held_action_shadow_supervised/*_held_action_shadow_manifest__*.json`
     - model：`models/held_action_shadow_supervised/*.pkl`
+  - 当前正式 latest 指针：
+    - `runtime_data/tmp/held_action_shadow_training_last.json -> runtime_data/held_action_shadow_supervised/2026-04-21_held_action_shadow_manifest__held_shadow_all4_replay_patch4_20260421.json`
+  - 当前研究结论（2026-04-24，北京时间）：
+    - `trend_held_exit_alignment_v1` 四阶段已完成，replay 有正样本，但 official latest 仍未修掉 `2026-04-23 / 603687.SH / formal=exit / model=keep`
+    - 研究重训后系统级 `same_direction_count` 从 `5` 降到 `2`
+    - 因此 `held_action_shadow_label_hold_quality_v2` 当前结论为 `research_only / not_adopt / do_not_point_latest`
+    - `stable_exit_protection_semantics_v1` 已从 `code_prepared / evidence_pending` 推进到 `research_positive / evidence_chain_blocked_upstream / research_only`
+    - 当前最新隔离 research 证据：
+      - `runtime_data/test/stable_exit_protection_semantics_v1_rerun2_20260424T162313/tmp/held_action_formal_candidate_evidence_last.json`
+      - `stable=held_action_count 67 / same_direction_count 21 / formal_candidate_allowed_count 21`
+      - `runtime_data/test/stable_exit_protection_semantics_v1_rerun2_20260424T162313/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json`
+      - 首页阻断原因固定为 `promotion_recommendation_blocked`，同时仍有 `profit_path_has_dominant_loss_layers` 与 `compare_new_dominant_loss_layers`
+    - 结论：这条方向当前不是“先被证伪”，也不是“可正式 adopt”；它已经拿到研究正向，但仍被上游系统证据链阻断，不得指向正式 latest
   - 当前读板纪律：
     - 正式 held 解释报告优先读取监督式 shadow；缺模型、缺 manifest、缺特征或预测失败时，只允许回退 `rule_shadow_baseline`
     - 报告必须显式留痕：`held_action_source_mode / held_action_shadow_version_id / held_action_shadow_label_version / held_action_shadow_artifact_path / held_action_shadow_status / held_action_shadow_model_load_status`
   - 当前失败回退纪律：
     - 某次训练失败时必须保留上一版成功 artifact，并显式写 `stale_previous_version_kept`
     - 禁止因为本轮没训好就把消费者打回空白状态
+    - 自 `2026-04-24` 起，成功训练后的 artifact 裁剪还必须保护“上一版成功 manifest”，避免刚跑完研究负向版本就发现上一版已被历史裁剪删掉、无法一键回退
   - 当前消费者边界：
     - 可读：held 读板、review case pack、AI 解释、只读诊断
     - 不可读：正式持仓裁决、最终下单、Team Gate 正式权重、RL 训练 label

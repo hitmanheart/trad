@@ -178,12 +178,17 @@ def test_discover_formal_candidate_reports_roots_prefers_official_reset_and_vett
     official = repo_root / "reports" / "trader_plans"
     reset_root = runtime_dir / "reset_archives" / "trading_reset_demo" / "reports__trader_plans"
     replay_root = runtime_dir / "production_aligned_replay_generated_plans" / "demo_run"
+    replay_history_extra_root = runtime_dir / "production_aligned_replay_generated_plans" / "research_run"
     replay_bad_root = runtime_dir / "production_aligned_replay_generated_plans" / "bad_run"
+    sandbox_root = runtime_dir / "held_action_replay_sandboxes" / "demo_trace" / "round2" / "generated_plans" / "demo_fp"
     official.mkdir(parents=True, exist_ok=True)
     reset_root.mkdir(parents=True, exist_ok=True)
     replay_root.mkdir(parents=True, exist_ok=True)
+    replay_history_extra_root.mkdir(parents=True, exist_ok=True)
     replay_bad_root.mkdir(parents=True, exist_ok=True)
+    sandbox_root.mkdir(parents=True, exist_ok=True)
     (runtime_dir / "production_aligned_replay_history").mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "production_aligned_replay_history__research_demo").mkdir(parents=True, exist_ok=True)
     (runtime_dir / "production_aligned_replay_last.json").write_text(
         json.dumps(
             {
@@ -193,11 +198,33 @@ def test_discover_formal_candidate_reports_roots_prefers_official_reset_and_vett
         ),
         encoding="utf-8",
     )
+    (runtime_dir / "production_aligned_replay_history__research_demo" / "good.json").write_text(
+        json.dumps(
+            {
+                "request": {"account_snapshot_root": "runtime_data/held_action_replay_sandboxes/research/accounting/account_snapshot_history"},
+                "results": {"effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/research_run"},
+            }
+        ),
+        encoding="utf-8",
+    )
     (runtime_dir / "production_aligned_replay_history" / "bad.json").write_text(
         json.dumps(
             {
                 "request": {"account_snapshot_root": ""},
                 "results": {"effective_plan_root": "runtime_data/production_aligned_replay_generated_plans/bad_run"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (
+        runtime_dir / "held_action_replay_sandboxes" / "demo_trace" / "held_action_replay_sandbox_last.json"
+    ).write_text(
+        json.dumps(
+            {
+                "artifacts": {
+                    "account_snapshot_root": "runtime_data/held_action_replay_sandboxes/demo_trace/accounting/account_snapshot_history",
+                    "round2_plan_root": "runtime_data/held_action_replay_sandboxes/demo_trace/round2/generated_plans/demo_fp",
+                }
             }
         ),
         encoding="utf-8",
@@ -218,4 +245,6 @@ def test_discover_formal_candidate_reports_roots_prefers_official_reset_and_vett
     assert reset_root in roots_without_replay
     assert replay_root not in roots_without_replay
     assert replay_root in roots_with_replay
+    assert replay_history_extra_root in roots_with_replay
+    assert sandbox_root in roots_with_replay
     assert replay_bad_root not in roots_with_replay

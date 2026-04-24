@@ -36,6 +36,15 @@ DEFAULT_STYLE_FIT_SHADOW_STATUS = "supervised_shadow_pending_refresh"
 DEFAULT_PRODUCER_TASK_TYPE = "style_fit_shadow_report_refresh"
 
 
+def _is_valid_style_fit_shadow_status(status: str | None) -> bool:
+    text = str(status or "").strip()
+    return bool(text) and (
+        text.startswith("supervised_shadow")
+        or text == "stale_previous_version_kept"
+        or text == "supervised_shadow_train_failed_keep_current"
+    )
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -109,7 +118,7 @@ def _load_registry_metadata(input_root: Path) -> dict[str, Any]:
     if label_version != DEFAULT_STYLE_FIT_SHADOW_LABEL_VERSION:
         label_version = DEFAULT_STYLE_FIT_SHADOW_LABEL_VERSION
     status = str(out.get("style_fit_shadow_status") or DEFAULT_STYLE_FIT_SHADOW_STATUS).strip()
-    if (not status) or not status.startswith("supervised_shadow"):
+    if not _is_valid_style_fit_shadow_status(status):
         status = DEFAULT_STYLE_FIT_SHADOW_STATUS
     out["version_id"] = version_id
     out["updated_at"] = updated_at

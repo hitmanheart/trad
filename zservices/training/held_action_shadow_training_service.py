@@ -32,6 +32,7 @@ from zservices.training.held_action_shadow_shared import (
     DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED,
     HELD_ACTION_MODEL_READINESS_INSUFFICIENT,
     HELD_ACTION_MODEL_READINESS_TRAINED,
+    apply_formal_action_hint_target_shaping,
     build_held_action_feature_row,
     build_held_action_shadow_label,
     build_score_calibration,
@@ -39,7 +40,8 @@ from zservices.training.held_action_shadow_shared import (
     default_feature_cols_for_trader,
     load_ohlcv_df_for_shadow,
     prune_history_dir,
-    prune_successful_shadow_artifacts,
+    prune_successful_shadow_artifacts_with_protection,
+    required_forward_days_for_shadow_label,
     runtime_relative,
     safe_write_json,
     summarise_sample_weights,
@@ -193,6 +195,22 @@ def _resolve_model_readiness(*, success: bool, row_count: int, min_rows: int, st
     return "pending_training"
 
 
+def _resolve_previous_artifact_path(
+    *,
+    runtime_dir: Path,
+    previous_training_metadata: dict[str, Any] | None,
+) -> Path | None:
+    raw_path = str((previous_training_metadata or {}).get("held_action_shadow_artifact_path") or "").strip()
+    if not raw_path:
+        return None
+    path = Path(raw_path)
+    candidates = [path, runtime_dir / path, runtime_dir.parent / path]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return None
+
+
 def train_held_action_shadow_supervised(
     *,
     runtime_dir: Path,
@@ -251,13 +269,23 @@ def train_held_action_shadow_supervised(
         weights: list[float] = []
         label_spec: dict[str, Any] | None = None
         action_distribution: dict[str, int] = {}
+        target_shaping_summary = {
+            "applied_count": 0,
+            "exit_applied_count": 0,
+            "reduce_applied_count": 0,
+            "max_weight_multiplier": 1.0,
+        }
         for sample in trader_rows:
             action_row = dict(sample.get("action_row") or {})
             symbol = str(action_row.get("symbol") or "").strip()
             as_of_date = str(sample.get("as_of_date") or "").strip()
             if not symbol or not as_of_date:
                 continue
-            ohlcv_df = load_ohlcv_df_for_shadow(symbol=symbol, as_of_date=as_of_date)
+            ohlcv_df = load_ohlcv_df_for_shadow(
+                symbol=symbol,
+                as_of_date=as_of_date,
+                forward_days=required_forward_days_for_shadow_label(trader_type),
+            )
             if ohlcv_df is None:
                 continue
             feature_row = build_held_action_feature_row(
@@ -274,12 +302,43 @@ def train_held_action_shadow_supervised(
             if feature_row is None or built_label is None:
                 continue
             label_score, label_meta = built_label
-            action_hint = str(action_row.get("action_hint") or "unknown")
+            formal_action_hint = str(action_row.get("formal_plan_action_hint") or "").strip().lower()
+            label_score, target_shaping_diag = apply_formal_action_hint_target_shaping(
+                trader_type=trader_type,
+                formal_action_hint=formal_action_hint,
+                label_score_0_1=float(label_score),
+                label_meta=dict(label_meta or {}),
+            )
+            action_hint = str(
+                action_row.get("formal_plan_action_hint")
+                or action_row.get("rule_shadow_action_hint")
+                or action_row.get("action_hint")
+                or "unknown"
+            )
             sample_weight, _weight_diag = compute_held_action_sample_weight(
                 trader_type=trader_type,
                 action_hint=action_hint,
                 label_score_0_1=label_score,
             )
+            if bool(target_shaping_diag.get("applied")):
+                sample_weight = float(
+                    np.clip(
+                        float(sample_weight) * float(target_shaping_diag.get("weight_multiplier") or 1.0),
+                        0.25,
+                        2.5,
+                    )
+                )
+                target_shaping_summary["applied_count"] = int(target_shaping_summary.get("applied_count") or 0) + 1
+                if formal_action_hint == "exit":
+                    target_shaping_summary["exit_applied_count"] = int(target_shaping_summary.get("exit_applied_count") or 0) + 1
+                elif formal_action_hint == "reduce":
+                    target_shaping_summary["reduce_applied_count"] = int(target_shaping_summary.get("reduce_applied_count") or 0) + 1
+                target_shaping_summary["max_weight_multiplier"] = float(
+                    max(
+                        float(target_shaping_summary.get("max_weight_multiplier") or 1.0),
+                        float(target_shaping_diag.get("weight_multiplier") or 1.0),
+                    )
+                )
             feature_rows.append({**dict(feature_row), "symbol": symbol, "as_of_date": as_of_date})
             labels.append(float(label_score))
             weights.append(float(sample_weight))
@@ -300,6 +359,7 @@ def train_held_action_shadow_supervised(
                     "row_count": int(len(feature_rows)),
                     "required_min_rows": int(min_train_rows_per_trader),
                     "action_distribution": action_distribution,
+                    "formal_hint_target_shaping_summary": dict(target_shaping_summary),
                     "sample_weight_policy": policy_name,
                     "sample_weight_summary": summarise_sample_weights(weights),
                 }
@@ -349,6 +409,7 @@ def train_held_action_shadow_supervised(
                     "label_spec": dict(label_spec or {}),
                     "score_calibration": build_score_calibration(all_pred),
                     "action_distribution": action_distribution,
+                    "formal_hint_target_shaping_summary": dict(target_shaping_summary),
                     "sample_weight_policy": policy_name,
                     "sample_weight_summary": summarise_sample_weights(weights),
                 },
@@ -373,6 +434,7 @@ def train_held_action_shadow_supervised(
                 "label_version": HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION,
                 "model_path": model_path.as_posix(),
                 "action_distribution": action_distribution,
+                "formal_hint_target_shaping_summary": dict(target_shaping_summary),
                 "sample_weight_policy": policy_name,
                 "sample_weight_summary": summarise_sample_weights(weights),
                 "score_calibration": build_score_calibration(all_pred),
@@ -448,7 +510,15 @@ def train_held_action_shadow_supervised(
         },
     }
     safe_write_json(artifact_path, artifact_payload)
-    prune_successful_shadow_artifacts(artifact_dir=artifact_dir, keep_successful=int(max(1, history_keep_successful)))
+    previous_artifact_path = _resolve_previous_artifact_path(
+        runtime_dir=runtime_dir,
+        previous_training_metadata=previous_training_metadata,
+    )
+    prune_successful_shadow_artifacts_with_protection(
+        artifact_dir=artifact_dir,
+        keep_successful=int(max(1, history_keep_successful)),
+        protect_manifest_paths=[previous_artifact_path] if previous_artifact_path is not None else [],
+    )
     out = {
         "success": True,
         "status": "supervised_shadow_trained",

@@ -3464,6 +3464,11 @@
     - 部分落地；
     - 已有正式模块、角色契约文档、Docker 验收口径；
     - 后续仍需继续强化 per-trader 倾向与 `feature_scope_by_trader` 正式实验。
+    - 当前统一矩阵入口（2026-04-24，北京时间）：
+      - 人读总表：`docs/architecture/MODEL_VERSION_REGISTRY.md`
+      - 机器状态：`runtime_data/stock_selector_registry__global.json`、`runtime_data/stock_selector_factor_matrix.json`
+      - 当前矩阵结论：共享底座仍为 `shared_scope_all_traders + stock_selection_lgbm_profile_18m_td84_msw_soft_v1 + stock_selection_features_v6_sector_top3 + label_v7`；`trend` 挂个性 feature scope，`stable / opportunistic / explorer` 挂各自已验证的个性标签版本。
+      - 当前业务含义：第 1 层现在已经能明确回答“谁在生产里吃什么题、哪些旧题已正式证伪、回滚时该看哪份 manifest / registry”；后续推进不再靠零散口头状态。
   - 本轮当前阶段完成卡（2026-04-21，北京时间）：
     - 当前落地：`formal_evidence_summary.responsibility_layer_1_completion`、`trading_plan_brief_last.json.responsibility_layer_1_completion`、`review_case_pack_last.json.governance_summary.responsibility_layer_1_completion`。
     - 完成口径：`status=complete_readonly_selector_responsibility_strict_money_split / apply_path=bounded_responsibility_transfer / selector_responsibility_review_ready=true` 只代表 selector 已接住 `stock_selection_quality`、监督式 `style_fit` 和上游修题优先级读板职责。
@@ -3528,6 +3533,26 @@
     - 当前仍不得把 `held_action_score`、最终 `style_fit` 混分结果、Team Gate 正式权重或最终持仓裁决回灌成 RL 训练标签。
   - 工作状态：
     - 当前归类：`部分直用 + 部分影子，禁止夸大为已正式接管 RL 职责`
+    - 当前 bridge 收口（2026-04-24，北京时间，第 2 层）
+      - `trend`
+        - 当前状态：`H2 same_direction_assist` 的过渡 bridge 已有明确正证据；
+        - 证据：`runtime_data/tmp/held_action_bridge_post_compare_20260424.json` 中 `held_action_count=170 / bridge_applied_count=35 / raw_same_direction_rate=0.464706 -> bridged_same_direction_rate=0.641176 / post_bridge_conflict_count=0`；
+        - 人话：趋势型在“正式已经提示该减/退”时，bridge 已经能比较稳定地把 shadow 从唱反调拉回同方向。
+      - `explorer`
+        - 当前状态：有小幅正证据，保留观察；
+        - 证据：`held_action_count=78 / bridge_applied_count=4 / raw_same_direction_rate=0.615385 -> bridged_same_direction_rate=0.653846 / post_bridge_conflict_count=0`；
+        - 人话：探索型也有帮助，但力度明显小于 trend，当前还不能写成“这层结构问题已经解决”。
+      - `stable`
+        - 当前状态：official/reset 主证据里暂未看到强冲突，但研究 replay 已暴露冲突，bridge 当前未开启；
+        - 证据：总计 `held_action_count=67 / raw_conflict_count=30 / post_bridge_conflict_count=25 / bridge_applied_count=0`，主要来自 `runtime_data/held_action_replay_sandboxes/smoke_held_stable_archive_20260420/round2/generated_plans/a90638781bec49d2`；
+        - 人话：不能再把 stable 简化成“完全没问题”，更准确是“正式主证据还没看到，研究线已经看到，但这轮 bridge 还没覆盖它”。
+      - `opportunistic`
+        - 当前状态：bridge 未覆盖；
+        - 证据：`held_action_count=25 / raw_conflict_count=5 / post_bridge_conflict_count=5 / bridge_applied_count=0`；
+        - 人话：机会型现在不能拿 bridge 说改善，因为它根本还没被这套过渡桥接处理。
+      - 当前阶段结论：
+        - 第 2 层可以把 `trend=已验证过渡桥接`、`explorer=观察中`、`stable=研究冲突待判`、`opportunistic=未覆盖` 正式挂到矩阵；
+        - 这仍只代表“解释/辅助职责前进了一步”，不代表可以打开 `H3 independent_override` 或正式持仓主裁决。
     - Stage B 收口提醒（2026-04-20，北京时间）：
       - `style_fit` 算“已接稳的正式辅助排序职责”；
       - `held_action_score` 算“影子中的持仓解释职责”；
@@ -3537,6 +3562,230 @@
       - 下一步：继续观察 `style_fit` 小权重混分的正式赚钱证据，并补厚 `held_action_score` 的 H2 apply_candidate compare；不新增第二 held 主脑。
       - 禁止越界：不得把 `score_final / held_action_score / same_direction_assist` 回灌成 RL 训练 label，不得接管正式持仓裁决，不得进入 Team Gate 正式权重。
       - 验证锚点：`runtime_data/tmp/style_fit_shadow_report_last.json`、`runtime_data/tmp/held_action_score_report_last.json`、`runtime_data/tmp/held_action_formal_candidate_evidence_last.json`、`runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json`。
+    - 当前第 2 层阻塞拆解与下一条主假设（2026-04-24，北京时间）
+      - 当前问题定义：
+        - `trend` 不是“完全不会赚钱”，而是“held 同向证据太薄，且当前唯一 official held 样本是反向样本”。
+        - 直接事实：`runtime_data/tmp/held_action_formal_candidate_evidence_last.json` 当前显示 `trend.held_action_count=1 / same_direction_count=0 / formal_disabled_with_reason=same_direction_evidence_missing`；唯一反向样本为 `2026-04-23 / 603687.SH / formal_plan_action_hint=exit / model_action_hint=keep`。
+        - 人话：这更像“该走时没走”的 held/exit 问题，不像“选股主线彻底失灵”；它更接近会拖累回撤控制和盈利兑现的真钱问题。
+      - 推荐方案（最省心）：
+        - 先做 `trend_held_exit_alignment_v1` 定向假设，不新建第二 held 主脑，只复用现有 `held_action_score -> formal_candidate -> same_direction_assist` 链。
+        - 假设内容：让 `trend` 在已持仓场景下，对“短期走弱但尚未完全破位”的 `keep -> reduce / exit` 切换更敏感；优先修“该 exit 却继续 keep”的反向样本，而不是继续加大买入侧复杂度。
+        - 工程边界：优先改第 2 层 held 证据与 compare 口径，不直接改正式 Team Gate、posterior、资金行为，不把结论回灌给 RL label。
+        - 业务收益：若这条假设成立，最直接的收益不是“多买更多票”，而是减少 trend 持仓里该减不减、该走不走的拖累，更贴近回撤和利润兑现。
+      - 备选方案（更强但更复杂）：
+        - 做 `trend` 的 held/exit 阈值修法与 `team_gate / execution_constraint` 联合复盘并行推进。
+        - 额外收益：能一起判断“trend 自己没及时 exit”与“就算 exit 对了也被团队调权/席位约束吃掉”分别占多大责任。
+        - 额外代价：分析链更长，短期推进速度不如先打单点 `trend held` 问题。
+      - 当前支持点：
+        - 现有契约已支持 `trend` 的最小 `held_add / held_reduce / held_exit` 语义，不需要为这条假设另起新模块或第二套动作字段。
+        - 当前系统级 `dominant_loss_layers` 同时含 `upstream_selection_loss / team_gate_loss / execution_constraint_loss`，说明第 2 层可以继续修，但不能把系统总阻塞误读成“trend 单点修好就可直接自动接线”。
+      - 短期风险：
+        - 当前 `trend` official held 样本仍少；若后续窗口仍只有极少数样本，单次正向不能过度解读成已稳定赚钱。
+      - 长期风险：
+        - 若把 `trend` 的 held/exit 修法直接做成正式资金行为，而不先经过 `formal_candidate / compare`，容易把第 2 层 again 变成“解释层偷偷夺权”。
+      - 本轮验收指标：
+        - 先看 `trend` 是否从 `same_direction_count=0/1` 改善为至少出现同向正样本；
+        - 再看 `trend.same_direction_rate`、`trend.formal_candidate_allowed_count`、`trend.same_direction_assist_stage` 是否从 `h1_formal_candidate` 向 `h2_candidate` 推进；
+        - 系统级继续观察 `runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json` 中 `hard_blockers / dominant_loss_layers` 是否新增更坏的层，不要求一次性全部消失。
+      - 停止条件：
+        - 若连续新增 official_like held 样本后，`trend` 仍反复出现“formal=exit/reduce、model=keep”的同类反向模式，则暂停继续微调阈值，改回去检查上游候选、Team Gate 或执行约束是否才是主因。
+        - 若修法只能在 replay/sandbox 里变好、在 official_like 证据里没有新增同向样本，则只保留为研究候选，不得包装成第 2 层已完成。
+      - 执行稿（2026-04-24，北京时间）
+        - 目标：
+          - 不新增第二 held 主脑，不改 H2/H3 契约；只在现有 `trend` held 语义里测试“更早从 keep 切到 reduce/exit”是否能减少反向样本。
+        - 修改边界（最小入侵）：
+          - 只允许动 `strategies/ai_traders/trader_trend.py` 的 held 分支判定阈值；
+          - 当前优先观察字段：`combined_signal / trend_strength / momentum_strength / trend_gap`；
+          - 不改买入侧候选池、不改 Team Gate、不改 posterior、不改订单构建契约。
+        - 第一阶段：本地最小契约验证（必须先过）
+          - 目标：先证明 `trend` 的 held 逻辑改动仍满足既有最小 held 契约，不会把 `held_reduce / held_exit / held_keep` 骨架弄坏。
+          - Docker 命令：
+            - `docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' tests/strategies/ai_traders/test_trend_trader_position_contract.py tests/unit/zservices/test_trading_plan_generation_evidence.py -k trend"`
+          - 验收：
+            - `held_reduce_minimal` 相关用例仍通过；
+            - `held_exit_minimal` 相关用例仍通过；
+            - 不允许把原本的 `held_reduce` 全部打成 `held_exit`，也不允许把 `held_exit` 退回 `held_keep`。
+        - 第二阶段：official_like 证据重刷（必须走正式口径）
+          - 目标：在不改正式资金行为的前提下，刷新 `held_action_score -> formal_candidate -> same_direction_assist compare` 读板，观察 `trend` 是否新增同向证据。
+          - Docker 命令：
+            - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/build_held_action_score_report.py --as-of-date 2026-04-23 && python tools/diagnostics/build_held_action_formal_candidate_evidence.py --runtime-dir runtime_data --output-root runtime_data && python tools/diagnostics/build_held_action_same_direction_assist_apply_candidate_compare.py --runtime-dir runtime_data --output-root runtime_data --build-minimal-evidence"`
+          - 验收：
+            - `runtime_data/tmp/held_action_formal_candidate_evidence_last.json` 中 `trend.same_direction_count` 不再长期停留 `0`；
+            - `trend.formal_disabled_with_reason` 若仍是 `same_direction_evidence_missing`，必须解释是“样本未新增”还是“新增后仍反向”。
+        - 第三阶段：样本补厚（只限研究链，不冒充正式 latest）
+          - 触发条件：若 official_like 近期 held 样本仍太薄，无法判断修法方向。
+          - 目标：用隔离 replay sandbox 补 `trend` held 样本，只做研究判断，不回写正式 `reports/trader_plans`。
+          - Docker 命令示例：
+            - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/build_held_action_replay_sandbox.py --start-date 2026-04-13 --end-date 2026-04-23 --plan-root reports/trader_plans --round1-replay-mode rebuild_all_with_current_incumbents --snapshot-root runtime_data/stock_selection_history --runtime-input-root runtime_data --sandbox-root-base runtime_data/held_action_replay_sandboxes --trader-types trend --paper-horizon 120 --example-limit 20 --trace-id trend_held_exit_alignment_v1_probe"`
+          - 研究边界：
+            - 只允许进入 sandbox 产物与附录解释；
+            - 不得覆盖正式 latest；
+            - 不得把 replay 正向直接包装成“已可 H2 自动接线”。
+        - 第四阶段：若研究方向成立，再决定是否补监督式 shadow 样本
+          - 目标：只有当 `trend` 的 held/exit 方向在 official_like 或 replay 中都显示同向改善时，才考虑补训练样本，提升第 2 层读板稳定性。
+          - Docker 命令示例：
+            - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/train_held_action_shadow_supervised.py --runtime-dir runtime_data --model-dir models --traders trend --sample-window-months 18 --min-train-rows-per-trader 8 --job-id trend_held_exit_alignment_v1"`
+          - 严格边界：
+            - 这是 shadow 训练，不是正式持仓接线；
+            - 训练成功后也必须继续走 `formal_candidate / compare` 读板，不能跳过。
+        - 当前最省心的执行顺序：
+          - 先做第一阶段单测；
+          - 再做第二阶段正式读板重刷；
+          - 只有样本不够时才做第三阶段 replay 补样本；
+          - 只有方向已被重复支持时，才进入第四阶段 shadow 训练。
+      - 当前不建议直接做的事：
+          - 不建议先改 H2 gate；
+          - 不建议先加新的 experiment flag；
+          - 不建议先做 `trend held add` 路线，因为当前真钱问题核心是“该 exit 却 keep”，不是“该加没加”。
+      - 四阶段实跑结果与收口（2026-04-24，北京时间）
+        - 我们想做什么（目标）：
+          - 把 `trend_held_exit_alignment_v1` 按既定四阶段完整跑完，并判断它是否真的能帮助第 2 层减少“该走不走”的真钱拖累。
+        - 为什么要做（贴近赚钱）：
+          - 如果这条修法只在研究沙盒里看起来更像 exit、却不能改善 official 反向样本，那它就不能算真正帮你减少回撤或更早兑现利润。
+        - 做完如何判断有没有用（可执行验收）：
+          - 先看 official latest 里的 `trend.same_direction_count / same_direction_rate / formal_disabled_with_reason` 是否改善；
+          - 再看系统级 `held_action_same_direction_assist_apply_candidate_compare` 是否没有新增更坏阻断；
+          - 最后看核心反向样本 `2026-04-23 / 603687.SH` 是否从 `formal=exit / model=keep` 变成同向。
+        - 第一性原理纠偏：
+          - 先核对正式主链后确认：`strategies/ai_traders/trader_trend.py` 不是当前 `trend held shadow` 的正式证据入口，直接改它不会改变当前 official latest。
+          - 因此本轮实际落点改为第 2 层 `held_action_score shadow / formal_candidate / same_direction_assist` 链本身，而不是去改一条不会进入正式证据的旧 trader 路径。
+        - 第一阶段结果：代码与定向单测
+          - 已完成 `held_action_shadow_label_hold_quality_v2`、`formal_plan_action_hint` 优先加权、缺 `held_reasoning_snapshot` 时回退读 signal 顶层 held 字段这 3 项改动。
+          - Docker 定向单测命令已过：`docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_held_action_score_report_service.py tests/unit/zservices/training/test_held_action_shadow_training_service.py"`。
+          - 结果：`12 passed`。
+        - 第二阶段结果：official latest 重刷
+          - 已执行 `build_held_action_score_report.py --as-of-date 2026-04-23`、`build_held_action_formal_candidate_evidence.py`、`build_held_action_same_direction_assist_apply_candidate_compare.py --build-minimal-evidence`。
+          - official headline 为：`扫描 88 个交易日，held 动作 21 条，同向候选 5 条`。
+          - `trend` 仍是 `held_action_count=1 / same_direction_count=0 / formal_disabled_with_reason=same_direction_evidence_missing`。
+          - 核心反向样本仍是 `2026-04-23 / 603687.SH / formal_plan_action_hint=exit / model_action_hint=keep`。
+        - 第三阶段结果：replay 补样本
+          - 已执行 `trace_id=trend_held_exit_alignment_v1_probe` 的隔离 replay sandbox。
+          - replay headline 为：`扫描 9 个交易日，held 动作 8 条，同向候选 2 条`。
+          - replay 下 `trend` 提升到 `held_action_count=8 / same_direction_count=2 / same_direction_rate=0.25 / same_direction_assist_stage=h2_candidate`。
+          - 正向样本已有 `2026-04-23 / 000547.SZ / formal=exit / model=exit`、`2026-04-22 / 002792.SZ / formal=exit / model=exit`，但仍残留 `000762.SZ / formal=reduce / model=keep`、`002436.SZ / formal=exit / model=keep`、`603259.SH / formal=exit / model=keep`。
+        - 第四阶段结果：shadow 重训
+          - 先尝试单 `trend` 重训后，确认当前 `held_action_shadow` 是 4 trader 共用统一 artifact；若只重训单 trader，会让其他 trader latest 暂时掉成“缺模型”。
+          - 因此改成统一 4 trader 重训：`held_shadow_all4_trend_exit_alignment_v1`。
+          - 重训后最新研究 artifact 为 `runtime_data/held_action_shadow_supervised/2026-04-24_held_action_shadow_manifest__held_shadow_all4_trend_exit_alignment_v1.json`，4 个 trader 都显示 `trained`。
+        - 最终 official 业务结论：
+          - replay 方向有研究价值，但没有转化成 official latest 改善。
+          - `runtime_data/tmp/held_action_score_report_last.json` 里 `603687.SH` 仍是 `formal=exit / rule_shadow=exit / supervised=keep / score_0_1=0.9538889382062448`。
+          - `runtime_data/tmp/held_action_formal_candidate_evidence_last.json` 在研究重训后反而从系统级 `same_direction_count=5` 掉到 `2`，`trend.same_direction_count` 仍是 `0`。
+          - `runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json` 仍为 `blocked`，`hard_blockers` 仍含 `promotion_recommendation_blocked / profit_path_has_dominant_loss_layers`。
+        - adopt 结论：
+          - 本轮固定记为 `research_completed / not_adopt / do_not_adopt`。
+          - 不允许把 `held_action_shadow_label_hold_quality_v2` 这轮 artifact 当作当前正式 latest 长期挂板。
+          - 正式 latest 应回退到 `runtime_data/held_action_shadow_supervised/2026-04-21_held_action_shadow_manifest__held_shadow_all4_replay_patch4_20260421.json`；`v2` 只保留为 research history，供下一条假设复用，不得包装成已上线。
+        - 当前支持点：
+          - 这轮已经证明“前排回撤 / 短期走弱”标签修法能在 replay 里生成一批更像样的同向样本，所以不是纯空跑。
+        - 当前反对点：
+          - 它没有打中 official 核心反向样本；
+          - 还把系统级同向候选从 `5` 压到 `2`，说明对真钱层当前主问题不是净正向。
+        - 短期风险：
+          - 如果不回退 latest，后续读板会误以为 `v2` 已被接受，从而混淆“研究结果”和“正式状态”。
+        - 长期风险：
+          - 若继续围绕“单纯更重罚前排回撤”反复微调，容易把第 2 层调成只会更早 exit，却依旧打不中真正的 official 反向结构。
+        - 推荐下一步（最省心）：
+          - 停止继续重复这条 `trend_held_exit_alignment_v1`；
+          - 记录为已证伪或至少“本轮不成立”，再换下一条更贴近 official 反向样本结构的新假设。
+        - 备选方案（更强但更复杂）：
+          - 下一条假设直接围绕 `formal=exit/reduce` 冲突样本做辅助监督，而不是继续只改 label 风险惩罚。
+          - 代价是需要更清楚地写明它仍属于第 2 层解释/辅助职责，不能越界回灌到 RL 主标签。
+        - 下一条执行假设（2026-04-24，北京时间）
+          - 名称：`trend_formal_exit_conflict_targeted_v1`
+          - 我们想做什么（目标）：
+            - 只在第 2 层 shadow 训练里，对 `trend` 的 official `exit/reduce` 冲突样本做更直接的“该走就别再学成 keep”教学修正。
+          - 为什么要做（贴近赚钱）：
+            - 当前最伤真钱的不是“标签略微不够平滑”，而是 official 已经提示该减/退、模型却仍给 keep；这会直接拖慢止盈止损和回撤控制。
+          - 做完如何判断有没有用（可执行验收）：
+            - 单测必须证明：只有当 `formal_plan_action_hint in {exit, reduce}` 且未来短期路径也偏弱时，训练目标才会被压低、样本权重才会被抬高；
+            - 非 `trend` trader 不受影响；
+            - 现有第 2 层读板、formal_candidate、same_direction_assist 契约保持不变。
+          - 推荐方案（最省心）：
+            - 保留现有 `held_action_shadow_label_hold_quality_v2`；
+            - 训练时新增“official 冲突软性 target shaping（人话：不直接抄正式答案，只在正式本来就想走、而且未来也确实走弱时，把学习目标再往 reduce/exit 方向压一层）”；
+            - 同时对这些样本做有限额外加权，避免少量关键冲突样本被大量普通 keep 样本淹没。
+          - 备选方案（更强但更复杂）：
+            - 直接把 `formal_plan_action_hint` 作为显式辅助标签头或第二任务监督。
+            - 代价是工程复杂度更高，也更容易越界成“把 formal 答案硬灌给模型”。
+          - 停止条件：
+            - 若只靠这层 soft shaping 仍不能改善 official 核心反向样本，下一步就不再继续堆权重，而是改查 feature 表达是否缺“短期转弱 / 卖点压力”信息。
+          - 本轮实跑结论（2026-04-24，北京时间）
+            - 我们想做什么（目标）：
+              - 用与 patch4 同口径的数据集验证：只靠 `formal exit/reduce` 冲突样本的 soft shaping，能不能把 `trend` 的“该走不走”修掉。
+            - 为什么要做（贴近赚钱）：
+              - 如果这条路成立，最直接收益就是减少 trend 持仓里已经该减/退、却还继续拿着不动的亏钱拖累。
+            - 做完如何判断有没有用（可执行验收）：
+              - 看 official `603687.SH` 是否从 `formal=exit / model=keep` 转成同向；
+              - 看 official `trend.same_direction_count` 是否增加；
+              - 看 trend replay 研究 evidence 是否至少不低于前一轮的 `same_direction_count=2/8`。
+            - 训练结果：
+              - 已完成统一 4-trader 研究重训，artifact 为 `runtime_data/held_action_shadow_supervised/2026-04-24_held_action_shadow_manifest__held_shadow_all4_trend_formal_exit_conflict_targeted_v1.json`。
+              - `trend` 样本数为 `135`，`formal_hint_target_shaping_summary` 显示已对 `29` 条样本生效，其中 `exit=25 / reduce=4 / max_weight_multiplier=1.45`。
+            - official 结果：
+              - `runtime_data/tmp/held_action_score_report_last.json` 中 `603687.SH` 仍是 `formal=exit / rule_shadow=exit / supervised=keep / score_0_1=0.9489331292910879`。
+              - `runtime_data/tmp/held_action_formal_candidate_evidence_last.json` 仍是 `trend.same_direction_count=0 / trend.same_direction_assist_stage=h1_formal_candidate / trend.formal_disabled_with_reason=same_direction_evidence_missing`。
+              - 系统级仍是 `same_direction_count=5`，没有改善。
+            - replay 结果：
+              - `runtime_data/test/held_fc_trend_formal_exit_conflict_targeted_v1/tmp/held_action_formal_candidate_evidence_last.json` 显示 `扫描 9 个交易日，held 动作 8 条，同向候选 0 条`。
+              - 与前一轮 `trend_held_exit_alignment_v1_probe` 的 `same_direction_count=2/8` 相比，出现明显退化。
+            - adopt 结论：
+              - 本轮固定记为 `research_completed / do_not_adopt / do_not_point_latest`。
+            - 失败根因更像“仅靠 soft shaping 还不够，当前 feature 表达仍缺能稳定识别短期卖点/转弱的结构信息”，而不是“权重还可以继续机械加大”。
+            - 下一步建议（最省心）：
+              - 停止继续堆这条 `formal hint target shaping`；
+              - 下一条新假设改查 `trend` 的 held feature 侧，重点补“短期转弱、跌破跟随、卖压强化”表达。
+          - 下一条 feature 假设（2026-04-24，北京时间）
+            - 名称：`trend_exit_pressure_feature_bridge_v1`
+            - 我们想做什么（目标）：
+              - 把正式 signal 里已经存在、但 held shadow 目前没充分消费的“退出压力上下文”桥接进第 2 层特征，同时补最小的短期失速价格特征。
+            - 为什么要做（贴近赚钱）：
+              - 当前 `603687.SH` 这类 official 反向样本并不是完全没证据；正式 signal 已经写出 `signal_action=sell / seat_action_mode=held_exit / delta_target_position<0 / urgency>confidence`，但 held shadow 主要还在看 OHLCV 通用特征，导致“该走不走”的真钱信息没有被充分学进去。
+            - 做完如何判断有没有用（可执行验收）：
+              - 定向测试必须证明：当 `held_reasoning_snapshot` 缺失时，action row 仍能带出 signal 侧 exit pressure 特征；
+              - `trend` 训练特征里新增 `signal_exit_pressure / signal_target_zero_flag / short_return_1d / close_vs_ma5` 等卖点表达；
+              - 后续研究长跑里至少要看 `603687.SH` 不再继续高分 keep，trend replay 同向证据不低于当前水平。
+            - 推荐方案（最省心）：
+              - 不改正式裁决；
+              - 只扩展第 2 层 `held_action_score` 的训练/读板 action row：把 `signal_action / seat_action_mode / target_position / delta_target_position / raw_strength / signal_strength / urgency-confidence gap` 桥接成 held shadow 可读特征；
+              - 价格侧只补少量短期失速表达，如 `1d/2d return`、`close_vs_ma5/10`、`breakdown_from_5d_high`。
+            - 备选方案（更强但更复杂）：
+              - 直接给 `trend` held shadow 新增单独 `feature_set_version` 和更大一组卖点特征。
+              - 代价是解释成本更高，也更难区分“到底是 signal 上下文起作用，还是纯技术特征起作用”。
+            - 停止条件：
+              - 若补完桥接后 `603687.SH` 这类 official 冲突样本仍长期高分 keep，则说明问题不只在 held shadow 特征，而要回到 RL serving 输出或更上游职责边界继续查。
+          - 最小回滚保留策略（2026-04-24，北京时间）
+            - 我们想做什么（目标）：
+              - 保证每次新训练成功后，上一版成功 held shadow artifact 至少还能回退一次，不会因为裁剪直接消失。
+            - 为什么要做（贴近赚钱）：
+              - 如果研究新版本变差，却发现旧 manifest / model 已被清掉，就会失去快速回退到已知更稳版本的能力，直接拖慢真钱修复节奏。
+            - 做完如何判断有没有用（可执行验收）：
+              - 新训练完成后，历史裁剪不能删掉“上一版成功 manifest”；
+              - 单测要能证明 prune 时会保护上一版成功 artifact。
+          - `trend_exit_pressure_feature_bridge_v1` 实跑结论（2026-04-24，北京时间）
+            - 我们想做什么（目标）：
+              - 把正式 signal 里的退出压力字段桥接进 held shadow，并补少量短期失速特征，看看能否修掉 official 的 `trend exit vs keep` 冲突。
+            - 为什么要做（贴近赚钱）：
+              - 如果这条路成立，直接收益就是让系统更快识别“已经该减/退”的票，减少 trend 的利润回吐和回撤拖累。
+            - 做完如何判断有没有用（可执行验收）：
+              - 看 official `603687.SH` 是否不再是 `formal=exit / model=keep`；
+              - 看 `trend.same_direction_count` 是否增加；
+              - 看 replay `same_direction_count` 是否不低于上一轮。
+            - 训练结果：
+              - 已生成 artifact：`runtime_data/held_action_shadow_supervised/2026-04-24_held_action_shadow_manifest__held_shadow_all4_trend_exit_pressure_feature_bridge_v1.json`。
+              - 新增的 signal bridge 与回滚保护都已通过 Docker 定向测试，合计 `17 passed`。
+            - official 结果：
+              - `runtime_data/tmp/held_action_score_report_last.json` 中 `603687.SH` 仍是 `formal=exit / model=keep`。
+              - `runtime_data/tmp/held_action_formal_candidate_evidence_last.json` 仍为系统级 `same_direction_count=5`，`trend.same_direction_count=0`，没有改善。
+            - replay 结果：
+              - `runtime_data/test/held_fc_trend_exit_pressure_feature_bridge_v1/tmp/held_action_formal_candidate_evidence_last.json` 仍为 `held_action_count=8 / same_direction_count=0`。
+              - 相比上一轮 replay 的 `same_direction_count=2`，没有恢复。
+            - adopt 结论：
+              - 本轮固定记为 `research_completed / do_not_adopt`。
+              - 失败含义不是“signal bridge 毫无信息”，而是“仅靠当前这些 signal/短期失速特征仍不足以把冲突样本推到同向”。
+            - 当前最合理的下一步：
+              - 不再继续堆这条 bridge 特征；
+              - 下一条假设改查更上游的 `RL serving exit 语义` 或补更强的 `trend 卖点结构特征`，例如“跟随失败、跌破关键均线后未收回、连续弱势确认”等。
     - 实施前核对：
       - 先核对这次改动是“影子评分/解释字段”，还是“正式主排序/正式执行字段”；
       - 若涉及正式排序或正式持仓裁决，必须先补最小契约与 Docker 回归；
@@ -3656,6 +3905,17 @@
     - 验证锚点：`row_contract_stable / projection_stable / action_counts_stable / seat_action_mode_counts_stable / local_shadow_passed` 必须继续为稳定；`ready_for_formal_deletion=yes` 前不得删除正式输入。
       - 已补研究链证据：`production_aligned_replay_last__research_step_c_selection_scores_raw.json` 仅作为 research replay 证据；`rl_step_c_selection_scores_raw_system_review_last.json` 仍为 `system_review_status=blocked / ready_for_formal_deletion=false / blocking_reason=rl_closure_readiness_not_ready`。
       - 人话：RL 可以少看一项原始分数说明的候选条件已经出现，但 RL 还没有、也不应该在这一步丢掉真正会影响买卖的本职工作。
+    - 当前进度直写（2026-04-24，北京时间，held bridge 与第 5 层边界）
+    - 当前进度：第 5 层仍是 `RL 正式保留层`；本轮 `formal_exit_semantics_bridge_v1` 只证明第 2 层在 `trend / explorer` 上能做有界同方向辅助，不代表 RL 已可以交出 held 主裁决。
+    - 按 trader 的矩阵状态：
+      - `trend`：已出现 `35` 条 bridge 命中，`raw_conflict_count=35 -> post_bridge_conflict_count=0`；结论是“第 2 层辅助已前进”，不是“第 5 层可外迁”。
+      - `explorer`：已出现 `4` 条 bridge 命中，`raw_conflict_count=4 -> post_bridge_conflict_count=0`；结论是“可保留观察”，不是“正式 held 主脑已可交接”。
+      - `stable`：研究 replay 已暴露 `30` 条 raw conflict、bridge 尚未覆盖；当前更说明第 5 层还不能因为 official/reset 暂时平静就轻判可缩责。
+      - `opportunistic`：研究 replay 仍有 `5` 条未解决冲突且未覆盖 bridge；当前更不能写成“第 5 层已稳定外迁”。
+    - 下一步：继续保留 `trend / explorer` bridge 作为 `H2 same_direction_assist` 过渡件；`stable / opportunistic` 先走各自 research-only 新假设，不做统一扩桥，更不打开正式 held 主裁决迁移。
+    - 禁止越界：不得把 bridge、formal_candidate 或 replay 正向样本包装成 `formal_rl_mainline_change_allowed=true`；不得改正式 `held_keep / held_reduce / held_exit / held_add` 主裁决归属。
+    - 验证锚点：`runtime_data/tmp/held_action_bridge_post_compare_20260424.json`、`runtime_data/tmp/held_action_score_report_last.json`、`runtime_data/tmp/held_action_formal_candidate_evidence_last.json`。
+    - 人话：这轮更像“第 2 层已经能帮 RL 减少一部分唱反调”，而不是“RL 已经可以把 held 方向主脑交出去”。
     - 实施前核对：
       - 先核对改动是否仍属于 `trader_intended_target_position / urgency / held_keep/reduce/exit/add` 这类局部动作；
       - 先核对是否把上游最终候选、最终 Team Gate、最终门禁结果伪装成这层输入；
@@ -3674,6 +3934,7 @@
   - 当前更准确的现状是：部分职责已由上游/中游模块承担或增强，但 RL 仍保留局部动作与 held 相关核心职责。
   - 当前新增总览（2026-04-21，北京时间）：`formal_evidence_summary.responsibility_layers_completion_overview`、`trading_plan_brief_last.json.responsibility_layers_completion_overview`、`review_case_pack_last.json.governance_summary.responsibility_layers_completion_overview` 只复用既有第 1-5 层完成卡与 H3 当前阶段完成卡，不新增脚本、不新增 latest/history。
   - 人话：以后先看这张总表判断属于哪一层、哪条 `apply_path`；但它只是目录总表，不等于 RL 已整体减负完成，也不等于正式交易行为已经放行。
+  - 当前新增矩阵收口（2026-04-24，北京时间）：第 5 层现在应正式读成“`trend` 的 held bridge 已验证正向、`explorer` 小幅正向观察、`stable` 研究 replay 已暴露未解冲突、`opportunistic` 当前未覆盖”；因此五层总览仍应保持“第 2 层有辅助前进，第 5 层主裁决边界继续保留”。人话：这轮是把‘谁可以继续试、谁还不能放权’说清楚，不是把 RL 一刀切掉。
   - 当前第 1 层能力交接推进（2026-04-22，北京时间）：`formal_evidence_summary.responsibility_layer_1_capability_handoff`、`trading_plan_brief_last.json.responsibility_layer_1_capability_handoff`、`review_case_pack_last.json.governance_summary.responsibility_layer_1_capability_handoff` 只复用现有 `stock_selection_quality_last`、`style_fit_shadow_report_last`、`upstream_selection_repair_priority`、`stock_selector_factor_matrix` 和第 1 层完成卡，不新增脚本、不新增 latest/history。
   - 最新 selector 修题复核（2026-04-22，北京时间）：`label_o_tail_guard_007` 对 `opportunistic` 的 paired control 已完成，目标 trader 加权 top10 从 `-0.0241` 变为 `-0.0383`，delta=`-0.0142`，不得 adopt；`label_e_repair_tail_guard_008` 对 `explorer` 的最新复核也未形成改善，不得直接 adopt；`selector_opportunistic_executable_quality_breakout_v1` 的最新 paired control 也已完成，`opportunistic` 加权 top10 从 `-0.0241` 进一步变为 `-0.0459`，delta=`-0.0218`，加权总分从 `-0.0074` 变为 `-0.0175`，delta=`-0.0101`，同样不得 adopt。
   - selector 修题 adopt 标准贯彻（2026-04-22，北京时间）：第 1 层能力交接推进卡开始使用 `selector_repair_pair_materiality_v1`，`weighted_top10_avg_return` 的材料性阈值为 `0.002`，`weighted_total_score` 的材料性阈值为 `0.001`；小于阈值的正负波动只写成 `noise_band`，不再直接 `do_not_adopt`，但也不能包装成已通过 adopt。人话：小波动不应误杀一个可能有效的方向，明显把真钱前排拖差才必须硬拦；本轮 `opportunistic` 的 `-0.0218 / -0.0101` 远超噪音带，所以结论仍是不得 adopt。
@@ -3818,6 +4079,418 @@
     - 做完如何判断有没有用：本轮 paired control 结果为 `stable weighted_top10_avg_return=0.0405 -> 0.0545`、`weighted_total_score=0.0020 -> 0.0383`，两项都属材料性正向；报告首页已给出 `manual_adopt_candidate`。
     - 当前业务结论：已完成 paired control，并于 `2026-04-24` 人工显式 targeted adopt 进入正式生产；本次只替换 `stable`，`trend / opportunistic / explorer` 继续继承当前生产模型与配置。
     - 当前工程留痕：`runtime_data/stock_selector_registry__global.json` 与 `runtime_data/stock_selector_factor_matrix.json` 已同步切到 `lgbm_ranker__2026-04-23__selector_stable_compounding_quality_floor_v1_targeted_adopt_20260424_064823`。
+  - `explorer` 标签新路线落地（2026-04-24，北京时间）
+    - 新 hypothesis：`selector_explorer_repair_horizon_confirmation_v1`
+    - 我们想做什么：把 `explorer` 从“纯看 5d 反弹”改成“更看 10d / 20d / 60d 连续修复确认”的选股题。
+    - 为什么要做：旧 `selector_explorer_repair_confirmation_v1` 只给出弱证据，说明继续微调单周期修复题收益有限；真正能赚钱的修复探索，更需要后续跟随而不是弹一下就结束。
+    - 做完如何判断有没有用：本轮 paired control 结果为 `explorer weighted_top10_avg_return=-0.0650 -> +0.1129`、`weighted_total_score=-0.0163 -> +0.0520`，两项都属材料性正向；报告首页已给出 `manual_adopt_candidate`。
+    - 当前业务结论：已完成 paired control，并于 `2026-04-24` 人工显式 targeted adopt 进入正式生产；本次只替换 `explorer`，`stable / trend / opportunistic` 继续继承 adopt 前生产模型与配置。
+    - 当前工程留痕：`runtime_data/stock_selector_registry__global.json` 与 `runtime_data/stock_selector_factor_matrix.json` 已同步切到 `lgbm_ranker__2026-04-23__selector_explorer_repair_horizon_confirmation_v1_targeted_adopt_20260424_091051`。
+    - 前 10 股票池差异复盘：最近 `20` 个 val 日抽样重建显示，candidate 与 baseline 前 `10` 平均重合数为 `0/10`；说明这次不是“前排微调”，而是把 explorer 的真钱前排几乎整排重排。
+    - 新增前排平均画像：candidate 新换入股票平均 `5d=+0.0148 / 10d=+0.0649 / 20d=+0.0975 / 60d=+0.2490`，平均最大回撤 `20d=0.0991 / 60d=0.1797`；baseline 被挤出票平均 `5d=-0.0169 / 10d=-0.0592 / 20d=-0.1312 / 60d=-0.1690`，平均最大回撤 `20d=0.2129 / 60d=0.3042`。人话：新前排不是“涨得更快一点”，而是中期更能涨、回撤也更浅。
+    - 高频换入好票：集中在 `600549.SH / 600362.SH / 601899.SH / 000807.SZ / 603993.SH / 600522.SH`。这些票的共同点更像“已经开始修复，并且 10d/20d/60d 还能继续走”的修复型机会。
+    - 高频换出坏票：集中在 `300391.SZ / 300029.SZ / 601390.SH / 605081.SH / 601868.SH / 688184.SH / 920305.BJ`。这些票整体更像“短线噪声反弹、后续修复跟不上、回撤更深”的假修复或弱修复。
+    - 本轮成功模板：对 `explorer` 来说，真正有效的不是继续追更强 `5d` 反弹，而是优先把“10d/20d/60d 连续修复更强、20d/60d 回撤更浅”的票顶到前排；这比继续收紧单周期尾部阈值更贴近其赚钱方式。
+    - 后续复用经验：下一轮再给 `explorer` 设计新题时，应优先围绕“修复连续性、修复后跟随质量、深回撤失败修复惩罚”扩展，而不是回头重复“简单删因子”或“只修一个 5d 阈值”的旧路线。
+
+### 8.11 trend held shadow 根因更新：不是字段没到，而是考卷在考“继续拿值不值”
+
+- 当前结论（2026-04-24，北京时间）
+  - `trend_formal_exit_conflict_targeted_v1` 与 `trend_exit_pressure_feature_bridge_v1` 都已完成研究并证伪；这两条路都没有把 `trend.same_direction_count` 拉起来，当前结论均为 `do_not_adopt`。
+  - 根因更新：`held_action_score` 当前已经能读到 `signal_action=sell / seat_action_mode=held_exit / target_position=0 / delta_target_position<0 / trader_intended_target_position=0` 这组正式 exit 语义；问题不再主要是“字段没传到”，而是监督式 shadow 训练目标仍偏向“未来继续持有质量”，不是“是否应与正式 exit 方向一致”。
+  - 人话：系统已经知道“正式计划想卖”，但监督模型还在回答“这票如果再拿几天值不值”；这两道题不是一回事，所以它会把一部分正式 exit 样本又打回 `keep`。
+
+- 代表样本（2026-04-23 official）
+  - `reports/trader_plans/2026-04-23/trading_plan_trend.json` 中的 `603687.SH` 已明确给出：
+    - `signal_action=sell`
+    - `seat_action_mode=held_exit`
+    - `target_position=0.0`
+    - `delta_target_position<0`
+    - `trader_intended_target_position=0.0`
+    - `decision_source=trader_rl_incumbent_serving`
+  - 但 `runtime_data/tmp/held_action_score_report_last.json` 里，这个样本的监督式 `held_action_score` 仍被预测为 `action_hint=keep`，并出现 `formal_plan_action_hint=exit -> model_action_hint=keep` 的反向冲突。
+
+- 业务解释
+  - 我们想做什么：把“正式 exit 语义”和“继续持有质量”这两类问题明确分开，不再把一张 `hold_quality` 分数硬翻译成全部 `keep/reduce/exit` 决策。
+  - 为什么要做：如果该卖的时候，模型却因为“未来 10~20 天也许还会涨”而唱反调，就会拖累真钱层减仓/清仓执行，直接影响回撤和资金效率。
+  - 做完如何判断有没有用：要看 `held_action_score_report` 是否能直接标出“强 formal exit 语义冲突票”，以及后续新假设能否把这类冲突数量与 `same_direction_count` 一起拉正。
+
+- 当前最省心推进
+  - 先不改正式交易行为，只补只读诊断：
+    - `formal_action_semantics`
+    - `same_sell_family_with_formal_plan`
+    - `strong_formal_action_semantics_conflict`
+  - 先让报告能一眼看出：哪些票是“正式 plan 已经明确要减/清，但监督式 shadow 还在反向唱票”。
+  - 下一条最小假设不再优先堆末端小特征，而是优先考虑：
+    - `formal_exit_semantics_bridge_v1`（先把正式卖出语义独立桥出来）
+    - 或 `direction_vs_hold_quality_dual_head_v1`（把“方向一致性”和“继续持有质量”拆成两张考卷）
+
+- 与 RL 五层矩阵的关系
+  - 这次更新对应第 5 层“RL 保留层 / 已持仓微调职责”的边界澄清，不是边缘工作。
+  - 当前新增结论：第 5 层里，RL/正式 plan 的 `held_exit / held_reduce / target_position` 语义表达已经基本到位；真正未接稳的是“shadow 读板如何解释并辅助这些语义”。
+  - 人话：不是 RL 不会表达“卖”，而是解释层还没学会在“正式要卖”时少唱反调。
+
+- 冲突样本复盘（2026-04-24，北京时间）
+  - 扫描范围：
+    - official：`reports/trader_plans` 共 `28` 个日期目录
+    - reset archive：`runtime_data/reset_archives/trading_reset_20260419_091327/reports__trader_plans` 共 `297` 个日期目录
+    - 汇总产物：`runtime_data/tmp/held_action_semantics_conflict_review_20260424.json`
+  - 当前强 formal 卖出语义 vs shadow 反唱统计：
+    - `trend`：`strong_semantics_count=3`，其中 `strong_conflict_count=1`
+    - `explorer`：`strong_semantics_count=4`，其中 `strong_conflict_count=2`
+    - `stable`：`strong_semantics_count=1`，其中 `strong_conflict_count=0`
+  - 人话：当前不是 4 个 trader 都一样糟；冲突主要集中在 `trend / explorer`，`stable` 暂时没有看到“正式明确想减/清，但 shadow 反向 keep”的强冲突。
+  - `trend` 代表样本：
+    - `2026-04-23 / 603687.SH`
+    - formal 证据：`exit + held_exit + sell + target_position=0 + trader_intended_target_position=0 + delta_target_position<0 + urgency>=confidence`
+    - shadow 输出：`keep`
+    - 结论：这是一张“正式强 exit 语义”被 `hold_quality` 高分压回 `keep` 的标准样本。
+  - `explorer` 代表样本：
+    - `2025-05-14 / 603083.SH`
+      - formal 证据：`reduce + held_reduce + signal_action=reduce + target_position>0`
+      - shadow 输出：`keep`
+    - `2026-04-03 / 002471.SZ`
+      - formal 证据：`exit + held_exit + sell + target_position=0 + delta_target_position=-1.0`
+      - shadow 输出：`keep`
+    - 结论：`explorer` 不只是 exit，连部分强 reduce 语义也会被 shadow 误唱成 `keep`。
+  - `stable` 当前观察：
+    - 全扫描里仅发现 `1` 个强 formal 卖出语义样本，当前没有出现强冲突。
+    - 这更像“当前稳定型样本里，shadow 与正式减/清方向暂时没明显打架”；不是说 `stable` 永远没问题，只是当前优先级不如 `trend / explorer`。
+  - 当前最小业务判断：
+    - 下一条假设应优先服务 `trend / explorer`，不要把时间继续花在 `stable` 的 held shadow 冲突上。
+    - `trend` 优先看 `formal_exit_semantics_bridge_v1`
+    - `explorer` 优先看“reduce/exit 同一卖方家族”桥接，而不是只看极端 exit。
+
+- `formal_exit_semantics_bridge_v1` 最小落地（2026-04-24，北京时间）
+  - 我们想做什么：在监督式 `held_action_score` 推理之后、`same_direction` 判断之前，加一层只读语义桥接：当正式 plan 已给出强 `exit/reduce` 语义，而 shadow 原始输出仍是 `keep` 时，把最终 shadow `action_hint` 有界收口到正式卖方家族。
+  - 为什么要做：当前主矛盾不是“字段没传到”，而是“模型原始分数在考继续持有质量”，会把强 `exit/reduce` 语义重新抹平；先把这层桥接补上，才能更快验证第 5 层 held 职责是不是能被 shadow 同向辅助接住。
+  - 做完如何判断有没有用：看 `raw_model_action_hint` 是否仍保留、`action_bridge_applied` 是否显式留痕、以及 `same_direction_count` 是否被拉正。
+  - 当前工程实现：
+    - `zservices/preflight/held_action_score_report_service.py` 已新增：
+      - `raw_model_action_hint / raw_model_score_0_1`
+      - `raw_model_same_sell_family_with_formal_plan`
+      - `action_bridge_applied / action_bridge_version / action_bridge_reason`
+      - `formal_action_semantics_summary.bridge_applied_count`
+    - `zservices/training/held_action_shadow_shared.py` 已新增 trader 阈值读取 helper，避免 report 层手写第二套阈值。
+  - 当前边界：
+    - 只对 `trend / explorer` 开启；
+    - 只在 `formal_action_semantics.strong_semantics=true` 且原始模型与正式卖方语义冲突时触发；
+    - 只服务 `shadow / formal_candidate / H2 same_direction_assist`，不改正式计划、不改订单。
+  - 当前短验证：
+    - latest official `2026-04-23 / 603687.SH`
+      - `formal=exit`
+      - `raw_model=keep`
+      - `final_action=exit`
+      - `action_bridge_applied=true`
+      - `same_direction=true`
+    - `generate_held_action_formal_candidate_evidence(write=False)` 当前已显示：
+      - `trend_held_action_count=1`
+      - `trend_same_direction_count=1`
+      - overall `same_direction_rate=1.0`
+  - 当前业务结论：
+    - `formal_exit_semantics_bridge_v1` 已证明能把最关键的 official 反向样本先拉回同向；
+    - 下一步不应马上宣称正式赚钱改善，而应继续做 replay / reset archive 对照，确认这不是只修好单一 official 样本。
+  - replay-inclusive 复盘补充（2026-04-24，北京时间）
+    - 我们想做什么：把 `bridge` 对照复盘从“只看 official + reset_archive”补成“同时看 official + reset_archive + vetted replay roots”。
+    - 为什么要做：如果 replay 根漏掉，我们会把 bridge 误看成只修好 1 个 official 样本；这会直接误导第 5 层 held 职责迁移到底值不值得继续投入。
+    - 做完如何判断有没有用：看 `runtime_data/tmp/held_action_bridge_post_compare_20260424.json` 是否出现 replay 来源，并复核 `bridge_applied_count / bridged_same_direction_rate / post_bridge_conflict_count`。
+    - 本轮先修的根因：
+      - 原来的 `discover_formal_candidate_reports_roots(...)` 只扫描默认 `runtime_data/production_aligned_replay_last.json` 与 `runtime_data/production_aligned_replay_history/*.json`。
+      - 项目里真实存在的研究 replay 来源还包括：
+        - `runtime_data/production_aligned_replay_history__*`
+        - `runtime_data/held_action_replay_sandboxes/*/held_action_replay_sandbox_last.json`
+      - 因此上轮 bridge 复盘不是“replay 没数据”，而是“发现逻辑漏认研究隔离 replay”。
+    - 当前补齐后的根集合：
+      - `official`: `reports/trader_plans`
+      - `reset_archive`: `runtime_data/reset_archives/trading_reset_20260419_091327/reports__trader_plans`
+      - `production_aligned_replay`: `runtime_data/production_aligned_replay_generated_plans/5c7a205a4e6efc53`
+      - `held_action_replay_sandbox`: 共 `11` 条 round2 generated plan roots
+    - 当前 trader 总结论：
+      - `trend`
+        - `held_action_count=170`
+        - `raw_same_direction_rate=0.464706 -> bridged_same_direction_rate=0.641176`
+        - `bridge_applied_count=35`
+        - `raw_conflict_count=35 -> post_bridge_conflict_count=0`
+        - 业务判断：这不再是“只修 1 张 official 样本”，而是对 trend 的 replay/sandbox 样本也持续拉正，说明这条桥接对 trend 的 held 同向辅助有真实价值。
+      - `explorer`
+        - `held_action_count=78`
+        - `raw_same_direction_rate=0.615385 -> bridged_same_direction_rate=0.653846`
+        - `bridge_applied_count=4`
+        - `raw_conflict_count=4 -> post_bridge_conflict_count=0`
+        - 业务判断：explorer 仍是正向，但改善幅度明显小于 trend；当前更像“应该保留桥接”，还不足以单靠这条证据宣称 explorer 结构性问题已经解决。
+      - `stable`
+        - `held_action_count=67`
+        - `raw_same_direction_rate=0.582090 -> bridged_same_direction_rate=0.582090`
+        - `bridge_applied_count=0`
+        - `raw_conflict_count=30 -> post_bridge_conflict_count=25`
+        - 来源说明：这些冲突几乎全部来自 `runtime_data/held_action_replay_sandboxes/smoke_held_stable_archive_20260420/round2/generated_plans/a90638781bec49d2` 这条研究 replay root，不是当前 official/reset 主证据。
+        - 业务判断：不能再把 stable 简化成“当前完全没问题”；更准确的说法是“official/reset 里暂未看到强冲突，但研究 replay 已暴露出一批未解决冲突，只是当前 bridge 尚未对 stable 开启”。
+      - `opportunistic`
+        - `held_action_count=25`
+        - `raw_same_direction_rate=0.600000 -> bridged_same_direction_rate=0.600000`
+        - `bridge_applied_count=0`
+        - `raw_conflict_count=5 -> post_bridge_conflict_count=5`
+        - 来源说明：主要来自 `runtime_data/held_action_replay_sandboxes/smoke_held_opportunistic_archive_20260420_b/round2/generated_plans/2aba93c6bf60c4f5`
+        - 业务判断：当前 bridge 明确没有覆盖 opportunistic，这条线不能拿 bridge 结果宣称改善。
+- 当前阶段判断：
+  - 这轮补证据后，可以把 `formal_exit_semantics_bridge_v1` 的业务定位收紧为：
+    - `trend`: 明确正向，值得保留并继续作为 H2 same_direction_assist 的过渡桥接；
+    - `explorer`: 小幅正向，值得保留观察；
+    - `stable / opportunistic`: 当前未覆盖，不应包装成“全 trader 通用解法”。
+  - 这说明 bridge 是“有效过渡件”，不是“长期总解决方案”；后续若要继续推进第 5 层主线，优先顺序应为：
+    - 先保留 trend/explorer bridge
+    - 再决定 stable/opportunistic 是否需要单独策略
+    - 长期仍回到 `direction_vs_hold_quality_dual_head_v1` 这类更正交的结构设计
+
+- `stable` 下一条 `research-only` 假设设计（2026-04-24，北京时间）
+  - 我们想做什么（目标）：
+    - 设计 `stable_exit_protection_semantics_v1`，只服务第 2 层 `held_action_score` 的研究链，不新开第二 held 主脑，也不直接给 `stable` 打开当前 bridge。
+    - 目标不是让 `stable` 更激进卖出，而是让它在“中长稳收益已经破坏、正式 plan 已出现 `reduce/exit` 语义”时，不再把这类样本高分判成 `keep`。
+  - 为什么要做（贴近赚钱）：
+    - `stable` 想赚的钱不是“偶尔冲一下”，而是“中长时间更稳地复利、回撤别炸”；如果正式已经提示该减/退，但 shadow 仍把它判成高质量继续持有，就会把该止盈止损的动作拖慢，伤到复利和回撤控制。
+    - 当前 replay-inclusive 证据已经说明，这不是“没有样本”的问题，而是 `stable` 有一批“正式该减/退、shadow 还高分 keep”的未解样本，例如 `2026-01-20 / 603993.SH / formal=exit / raw=keep / score_0_1=0.8967`、`2026-01-26 / 603019.SH / formal=reduce / raw=keep / score_0_1=0.9440`。
+  - 做完如何判断有没有用（可执行验收）：
+    - 先看 `runtime_data/tmp/held_action_bridge_post_compare_20260424.json` 里 `stable.raw_conflict_count` 是否从 `30` 明显下降，`post_bridge_conflict_count` 是否同步下降；
+    - 再看 `stable` 的高分冲突样本是否减少，尤其是 `formal_plan_action_hint in {exit, reduce}`、`raw_model_action_hint=keep` 且 `score_0_1>0.85` 这类样本；
+    - 最后看这条修法是否只改善 `stable`，而不伤到统一 4-trader 训练入口与其他 trader 的既有读板。
+  - 当前模型治理定位：
+    - 当前模型名称与职责：`held_action_score`，职责是第 2 层 held 解释 / 同方向辅助，不是正式 held 主裁决；
+    - 当前生产者：`tools/diagnostics/train_held_action_shadow_supervised.py` 与对应训练服务；
+    - 当前消费者：
+      - 正式/只读消费者：`held_action_score_report_last`、`held_action_formal_candidate_evidence_last`、`held_action_same_direction_assist_apply_candidate_compare_last`；
+      - 研究消费者：`held_action_replay_sandboxes/*`、研究 replay compare 产物；
+    - 当前版本契约位置：`fix-jiaqiang-1.md` 第 2 层 / 第 5 层、`runtime_data/tmp/held_action_shadow_training_last.json`；
+    - 当前产物位置：`runtime_data/held_action_shadow_supervised/*manifest*.json`、`runtime_data/tmp/held_action_score_report_last.json`、`runtime_data/tmp/held_action_formal_candidate_evidence_last.json`；
+    - 当前失败回退方式：继续读 `runtime_data/held_action_shadow_supervised/2026-04-21_held_action_shadow_manifest__held_shadow_all4_replay_patch4_20260421.json`，不得把研究版静默顶成正式 latest。
+  - 当前训练目标 / 正式考核目标 / 业务目标一致性校验：
+    - 当前模型职责：第 2 层只读 held 质量判断与同方向辅助；
+    - 当前训练目标：学习“已持仓下继续持有是否仍有质量”，并输出 `keep / reduce / exit` 倾向；
+    - 当前正式考核目标：看 `formal_candidate / same_direction_assist` 是否能减少“正式想减/退，shadow 却继续 keep”的冲突；
+    - 当前业务目标：让 `stable` 更贴近“中长稳收益 + 回撤约束”的真钱目标，而不是只优化一个漂亮的中间分数；
+    - 当前结论：方向上应一致，但 `stable` replay 样本暴露出“训练仍在奖励一部分已经失去复利质量的 keep”，所以需要 research-only 修正；禁止把正式 `exit/reduce` 直接硬灌成训练真值。
+  - 支持当前方案的点：
+    - 已有统一 4-trader 训练入口，不需要新建第二套 held 体系；
+    - 冲突样本集中且可解释，说明这条假设不是盲猜；
+    - 这条路线更贴近 `stable` 的真钱目标：守住中长复利、提前识别“继续持有已不划算”的票。
+  - 反对点 / 风险提醒：
+    - 当前强冲突主要来自研究 replay root，official/reset 主证据还没有同等厚度；因此这轮只能写成 `research-only`，不能包装成 stable 已可正式接桥；
+    - 若直接给 `stable` 开 bridge，虽然表面冲突会下降，但容易把第 2 层做成“用 formal 答案强压输出”，掩盖根因，也会越界到第 5 层 held 主裁决边界；
+    - 若只是简单删因子或继续单纯更重罚短期回撤，容易重复 `selector_stable_compounding_consistency_v1` 那种“更稳了，但赚钱边也一起被压掉”的失败路径。
+  - 推荐方案（最省心）：
+    - 保持 `research-only`；
+    - 复用统一 `held_action_score -> formal_candidate -> same_direction_assist` 链；
+    - 只对 `stable` 增加有限的“exit 保护语义” shaping：
+      - 当 `formal_plan_action_hint in {exit, reduce}`；
+      - 且样本同时出现“中期走弱 + 复利质量破坏 + 回撤约束失守”信号时；
+      - 下调 `hold_quality` 学习目标并适度抬高样本权重，防止高分 keep 淹没这些关键样本；
+    - 特征方向优先看：
+      - `10d / 20d / 60d` 收益延续转弱；
+      - `20d / 60d` 回撤扩张；
+      - `close_vs_ma10 / close_vs_ma20`、阶段高点回落、波动放大等“稳定性破坏”表达；
+      - 若已有 signal / plan 侧 exit 上下文，可只做 research bridge 进 action row，不直接改正式裁决。
+  - 备选方案（更强但更复杂）：
+    - 做 `stable` 专项 bounded bridge：当正式 plan 已明显 `exit/reduce` 时，把最终 `action_hint` 向卖方家族收口；
+    - 额外收益：冲突下降会更快；
+    - 额外代价：更容易把第 2 层伪装成第 5 层主裁决替身，长期设计风险更大，因此当前不推荐先走这条路。
+  - 影响面与联动修订判断：
+    - 本轮数据源：`runtime_data/tmp/held_action_bridge_post_compare_20260424.json`、`runtime_data/held_action_replay_sandboxes/smoke_held_stable_archive_20260420/...`、既有 `held_action_score` / `formal_candidate` / `same_direction_assist` 产物；
+    - 本轮消费者：当前仅是 `fix-jiaqiang-1.md` 的主线设计读者与后续研究执行者；
+    - 直接受影响模块：当前只有 `fix-jiaqiang-1.md` 文档主线；
+    - 间接受影响模块：暂无代码级间接影响，因为本轮不改脚本、不改 latest、不改 manifest；
+    - 需要同步修订的代码 / 文档 / 测试：本轮仅补主线文档；待后续真做研究实现时，再同步补训练服务、诊断脚本与 Docker 验证命令；
+    - 已确认不受影响模块：正式订单、正式 Team Gate、正式 `held_keep / held_reduce / held_exit / held_add` 主裁决、bridge 当前开关，原因是本轮只做文档设计，不改运行逻辑。
+  - 停止条件：
+    - 若后续只能靠“直接抄 formal 卖出答案”才能改善冲突，则暂停，不允许把第 2 层做成第 5 层替身；
+    - 若 replay 样本改善，但 official_like 读板长期没有任何新增正证据，则只保留为研究结论，不得申请 adopt；
+    - 若这条修法会让非 `stable` trader 的统一 artifact 明显退化，则暂停，优先回到统一训练边界复核。
+  - 下一步建议：
+    - 推荐方案（最省心）：后续先做 `stable_exit_protection_semantics_v1` 的 research 设计稿与最小训练/诊断命令草案，但仍不开始正式长跑；
+    - 备选方案（更强但更复杂）：若后续 replay 证据继续增厚，再单独评估是否需要 `stable` bounded bridge 原型，但必须再次明确第 5 层边界。
+  - 执行稿（2026-04-24，北京时间）
+    - 我们想做什么（目标）：
+      - 把 `stable_exit_protection_semantics_v1` 落成可执行的 research-only 四阶段方案，但当前先只写执行稿，不启动长跑。
+    - 为什么要做（贴近赚钱）：
+      - `stable` 这条线最怕的是“该退出的坏票还被当成高质量持有”，因为这会慢慢吞掉复利；先把执行顺序、验收锚点和回滚口径写清楚，后面才能更稳地验证是不是在真修这个问题。
+    - 做完如何判断有没有用（可执行验收）：
+      - 文档里要明确：先验什么、后跑什么、什么情况停止；
+      - 真正执行时只要按这份稿看 `stable` 冲突数、高分 keep 冲突样本、统一 4-trader artifact 是否被误伤，就能判断是否继续推进。
+    - 长跑预告模板（供后续真正执行时直接复用）：
+      - 本次长跑想做什么：验证 `stable` 的 exit 保护语义 shaping 是否能减少 replay/official_like 的“formal 想减退、shadow 仍 keep”冲突；
+      - 为什么现在要跑：不先验证，就无法判断 `stable` 的问题到底是标签/特征能修，还是必须回到更上游职责边界；
+      - 准备怎么跑：统一使用 `scheduler_iofast`，命令口径全部走 `docker compose exec -T scheduler_iofast sh -lc "<cmd>"`，先定向验证，再决定是否进入统一 4-trader 重训；
+      - 预计时长：前两阶段约 `5-15` 分钟；若进入 replay 重算约 `20-60` 分钟；若进入统一 4-trader shadow 重训约 `60-180` 分钟，时长受样本窗口、I/O 与模型重训影响；
+      - 跑完看什么：`held_action_score_report_last`、`held_action_formal_candidate_evidence_last`、`held_action_same_direction_assist_apply_candidate_compare_last`、`stable` 冲突明细样本。
+    - 第一阶段：冲突样本与契约核对（必须先过）
+      - 目标：
+        - 先证明这条假设打的是“stable replay 高分 keep 冲突”这类真实问题，而不是误把别的层问题搬到第 2 层。
+      - Docker 命令草案：
+        - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/build_held_action_score_report.py --as-of-date 2026-04-23 && python tools/diagnostics/build_held_action_formal_candidate_evidence.py --runtime-dir runtime_data --output-root runtime_data"`
+      - 验收：
+        - 能在 `runtime_data/tmp/held_action_score_report_last.json` 或对应研究产物里继续定位 `stable` 的高分冲突样本；
+        - `held_action_score` 第 2 层契约不变，仍只输出解释/辅助结果，不改正式主裁决；
+        - 若这一步已发现冲突样本主要不是 `stable`，则停止，不进入下一阶段。
+    - 第二阶段：research-only shaping 设计与单测（必须只限第 2 层）
+      - 目标：
+        - 仅在统一 held shadow 训练链中加入 `stable` 的 exit 保护语义 shaping，不改正式 bridge、不改 Team Gate、不改 RL serving。
+      - 最小入侵边界：
+        - 优先改训练侧 label/weight shaping 与少量 action row 特征桥接；
+        - 不改单独 trader 新训练入口；
+        - 不新增第二套 held artifact 契约。
+      - Docker 命令草案：
+        - `docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' tests/unit/test_held_action_score_report_service.py tests/unit/zservices/training/test_held_action_shadow_training_service.py -k stable"`
+      - 验收：
+        - 单测证明：只在 `trader_type=stable` 且 `formal_plan_action_hint in {exit, reduce}`、并伴随中期走弱/回撤扩张时才触发 shaping；
+        - 非 `stable` trader 不受影响；
+        - 统一 4-trader 训练入口仍保持单一。
+    - 第三阶段：研究证据重刷（先 replay，后 official_like 读板）
+      - 目标：
+        - 在不动正式 latest 的前提下，先验证研究证据是否真能减少 `stable` 高分 keep 冲突。
+      - Docker 命令草案：
+        - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/build_held_action_replay_sandbox.py --start-date 2026-01-01 --end-date 2026-04-23 --plan-root reports/trader_plans --round1-replay-mode rebuild_all_with_current_incumbents --snapshot-root runtime_data/stock_selection_history --runtime-input-root runtime_data --sandbox-root-base runtime_data/held_action_replay_sandboxes --trader-types stable --paper-horizon 120 --example-limit 20 --trace-id stable_exit_protection_semantics_v1_probe && python tools/diagnostics/build_held_action_formal_candidate_evidence.py --runtime-dir runtime_data/test/held_fc_stable_exit_protection_semantics_v1 --output-root runtime_data/test/held_fc_stable_exit_protection_semantics_v1"`
+      - 验收：
+        - `stable.raw_conflict_count` 相比当前基线 `30` 有下降；
+        - `formal=exit/reduce、raw=keep、score_0_1>0.85` 的样本数下降；
+        - 若 replay 改善但 official_like 读板完全无新增正证据，只记研究正向，不申请 adopt。
+      - 研究边界：
+        - 产物只允许进入 `runtime_data/test/*` 或 sandbox 路径；
+        - 不得覆盖 `runtime_data/tmp/*last.json` 的正式最新基线解释；
+        - 不得把 replay 正向直接写成“stable 已可 H2 正式接桥”。
+    - 第四阶段：统一 4-trader shadow 重训评估（只有前三阶段支持时才允许）
+      - 目标：
+        - 只有当前三阶段都支持“stable 冲突下降且未明显误伤其他 trader”时，才进入统一 4-trader 重训，检查是否能形成更稳定的第 2 层读板提升。
+      - Docker 命令草案：
+        - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/train_held_action_shadow_supervised.py --runtime-dir runtime_data --model-dir models --traders stable,trend,opportunistic,explorer --sample-window-months 18 --min-train-rows-per-trader 24 --job-id held_shadow_all4_stable_exit_protection_semantics_v1"`
+      - 验收：
+        - `stable` 冲突下降；
+        - 其他 trader 的 `same_direction_count / same_direction_rate` 不出现明显退化；
+        - 若统一 artifact 明显伤到其他 trader，则本轮只保留 research history，不得顶替正式 latest。
+    - 当前最省心的执行顺序：
+      - 先做第一阶段冲突核对；
+      - 再做第二阶段定向单测；
+      - 只有定向单测支持时，才进入第三阶段 replay 研究重刷；
+      - 只有 replay/official_like 都看到支持信号时，才评估第四阶段统一重训。
+    - 当前不建议直接做的事：
+      - 不建议先给 `stable` 开 bridge；
+      - 不建议先改第 5 层 held 主裁决；
+      - 不建议先新开 stable 专属第二套 held 训练入口；
+      - 不建议把 selector 侧“稳健复利”旧思路直接照搬到 held，避免重复已经证伪的“更稳但不更赚”路线。
+    - 回滚口径（执行前先写清）：
+      - 若任一阶段失败，正式读取仍维持 `runtime_data/held_action_shadow_supervised/2026-04-21_held_action_shadow_manifest__held_shadow_all4_replay_patch4_20260421.json`；
+      - 新研究 artifact 只保留在 history，不改正式 registry、不改正式 latest。
+
+- `stable_exit_protection_semantics_v1` 第三轮隔离 research 结果更新（2026-04-24，北京时间）
+  - 我们想做什么（目标）：
+    - 把这轮 `stable` research 的真实结论写清楚，避免后续把“工程阻断已修掉”和“已经能正式 adopt”混为一谈。
+  - 为什么要做（贴近赚钱）：
+    - 对炒股赚钱来说，最怕的是把一个其实已经出现正向信号的修法误判成失败，也怕把还没过系统级真钱证据的研究结果过早接进正式链，前者会错过有效改进，后者会把整条主链的收益判断搞脏。
+  - 做完如何判断有没有用（可执行验收）：
+    - 先看 `runtime_data/test/stable_exit_protection_semantics_v1_rerun2_20260424T162313/tmp/held_action_formal_candidate_evidence_last.json` 是否明确写出 `stable=held_action_count 67 / same_direction_count 21 / formal_candidate_allowed_count 21`；
+    - 再看 `runtime_data/test/stable_exit_protection_semantics_v1_rerun2_20260424T162313/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json` 首页阻断原因是否已经不再是 `offline_eval_missing`，而是更真实的系统级阻断；
+    - 最后看主线文档是否明确写出“当前不能 adopt 的原因”，避免后面忘记。
+  - 本轮检索关键词：
+    - `stable_exit_protection_semantics_v1`
+    - `offline_eval_missing`
+    - `promotion_recommendation_blocked`
+    - `profit_path_has_dominant_loss_layers`
+    - `held_action_same_direction_assist_apply_candidate_compare`
+    - `held_action_formal_candidate_evidence`
+    - `held_action_shadow_training`
+  - 关键命中摘要：
+    - 第三轮 research 训练已成功，`model_readiness_by_trader` 为 `stable / trend / opportunistic / explorer=trained`；
+    - `stable.row_count` 已恢复为 `66`，不再是“训不出来”；
+    - `stable_formal_candidate` 已到 `held_action_count 67 / same_direction_count 21 / formal_candidate_allowed_count 21`；
+    - 原 compare 阻断 `offline_eval_missing` 的根因不是业务失败，而是隔离 research 根没有复用正式 `offline_eval / promotion / profit_path` SSOT；
+    - 修复后，research compare 首页真实阻断已更新为 `promotion_recommendation_blocked`，并显式列出 `profit_path_has_dominant_loss_layers / compare_new_dominant_loss_layers`。
+  - 当前结论：
+    - 这是扩展，不是替换：继续沿用第 2 层统一 `held_action_score -> formal_candidate -> same_direction_assist` 主链，只补 research 根对正式系统证据的复用；
+    - `stable_exit_protection_semantics_v1` 当前状态应从 `code_prepared / evidence_pending` 改判为 `research_positive / evidence_chain_blocked_upstream / research_only`；
+    - 当前不是 `do_not_adopt`，因为方向本身没有先被证伪；
+    - 当前也不是 `can_adopt`，因为系统级 compare 首页已明确写出 `blocking_reason=promotion_recommendation_blocked`。
+  - 这次改动的数据源有哪些：
+    - 研究根：`runtime_data/test/stable_exit_protection_semantics_v1_rerun2_20260424T162313/tmp/held_action_formal_candidate_evidence_last.json`
+    - 正式 SSOT：`runtime_data/trading_plan_offline_eval_last.json`
+    - 正式 SSOT：`runtime_data/promotion_evidence_last.json`
+    - 正式 SSOT：`runtime_data/profit_path_diagnostics_last.json`
+  - 这次改动的消费者有哪些：
+    - 直接消费者：`held_action_same_direction_assist_apply_candidate_compare_last` 审批卡
+    - 正式/只读消费者：`formal_evidence_summary`、`trading_plan_brief_last.json`、`review_case_pack_last.json`
+    - 文档消费者：`README.md`、`MODEL_VERSION_REGISTRY.md`、当前主线文档读者
+  - 直接受影响模块有哪些：
+    - `zservices/preflight/held_action_same_direction_assist_apply_candidate_compare_service.py`
+    - `tests/unit/test_held_action_same_direction_assist_apply_candidate_compare_service.py`
+    - `README.md`
+    - `docs/architecture/MODEL_VERSION_REGISTRY.md`
+    - `docs/architecture/PROJECT_CONTRACTS.md`
+    - `fix-jiaqiang-1.md`
+  - 间接受影响模块有哪些：
+    - `formal_evidence_summary / trading_plan_brief / review_case_pack` 会读到更真实的 compare 阻断理由；
+    - 本次影响可以止于这一层，因为没有改正式交易计划生成、没有改 RL reward、没有改正式 held 主裁决、没有改 Team Gate 正式权重。
+  - 需要同步修订的代码 / 文档 / 测试有哪些：
+    - 代码：research compare 服务增加“优先研究根，缺失时回退正式 runtime_data SSOT”；
+    - 文档：README、模型版本登记、项目契约、主线文档；
+    - 测试：新增 research 根缺系统证据时复用正式 SSOT 的单测。
+  - 已确认不受影响模块：
+    - 正式订单、正式仓位、正式 Team Gate 权重、正式 `held_keep / held_reduce / held_exit / held_add` 主裁决不受影响，因为本轮只修 research compare 读板与文档状态；
+    - `held_action_score` 第 5 层放权不受影响，因为这次仍停留在第 2 层 `research-only`。
+  - 当前不能 adopt 的原因（直接写首页口径）：
+    - `runtime_data/test/stable_exit_protection_semantics_v1_rerun2_20260424T162313/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json` 首页当前固定为：
+      - `system_review_status=blocked`
+      - `blocking_reason=promotion_recommendation_blocked`
+      - `hard_blockers` 包含 `profit_path_has_dominant_loss_layers`
+      - `compare_failures` 包含 `compare_new_dominant_loss_layers`
+    - 人话：不是这条 `stable` 修法自己先崩了，而是正式系统层仍在提醒“当前票池 / Team Gate / 执行约束这些真钱损失层还在拖后腿”，所以不能把 research 正向直接包装成正式放行。
+  - 下一步建议：
+    - 推荐方案（最省心）：
+      - 暂停重复重跑同一条 `stable` 标签修法；
+      - 下一步改查 `promotion_recommendation_blocked` 和 `dominant_loss_layers` 的直接成因，重点看 `upstream_selection_loss / team_gate_loss / execution_constraint_loss` 为何同时出现；
+      - 继续把 `stable_exit_protection_semantics_v1` 留在 `research_positive / evidence_chain_blocked_upstream`，不忘记、但也不抢跑 adopt。
+    - 备选方案（更强但更复杂）：
+      - 额外补一张 `stable` 冲突样本复盘表，拆出 `21` 条同向候选主要来自哪些票、哪些原始高分 keep 还没修掉，再决定下一条 research 假设更该打标签、上游票池还是执行约束。
+
+- `promotion_recommendation_blocked` 本轮下钻结论（2026-04-24，北京时间）
+  - 我们想做什么（目标）：
+    - 把当前卡住 `stable_exit_protection_semantics_v1` 继续往正式链推进的系统级阻断拆成“样本不足”“票池弱”“团队调权弱”“执行约束过紧”四类，不再笼统写成一个 fail。
+  - 为什么要做（贴近赚钱）：
+    - 对炒股赚钱来说，研究层已经出现正向，但真钱层不放行，真正该修的是拖钱的主层；如果继续围着 stable 标签打转，只会重复消耗时间，不能增加真钱放行概率。
+  - 做完如何判断有没有用（可执行验收）：
+    - 看 `runtime_data/promotion_evidence_last.json` 的 `recommendation` 是否还被 `paper_trading_feedback_insufficient_days / profitability_gate_failed` 卡住；
+    - 看 `runtime_data/profit_path_diagnostics_last.json` 的三层 `dominant_loss_layers` 是否减少；
+    - 看对应上游模块修完后，research compare 首页是否能从 `blocked` 进入 `pending/passed`。
+  - 当前根因拆解：
+    - `样本不足`：
+      - `runtime_data/paper_trading_feedback_last.json` 当前只有 `portfolio_days=4`；
+      - `plan_coverage_ratio_recent_60d=0.4`，低于门禁要求的 `0.9`；
+      - 这会直接触发 `promotion_evidence_last.json` 的 `recommendation.reason=paper_trading_feedback_insufficient_days`。
+    - `票池整体偏弱`：
+      - `runtime_data/profit_path_diagnostics_last.json` 显示 `upstream_selection_loss.metric_value=-0.016176`，即 team 相对等权仍在吃利润；
+      - `runtime_data/promotion_evidence_last.json` 的 `profitability_gate.status=fail`，原因是 `candidate_worse_than_equal_weight: horizons=[20, 60]`；
+      - 最近 4 个尾部窗口 `tail_mean_cand_minus_eq_ret=-0.0683919343`；
+      - 其中弱点 trader 依次是 `explorer=-0.1042`、`trend=-0.0980`、`stable=-0.0588`、`opportunistic=-0.0125`。
+    - `团队调权偏弱`：
+      - `runtime_data/profit_path_diagnostics_last.json` 显示 `team_gate_loss.metric_value=-0.037307`；
+      - 人话：当前团队合成结果比最强单 trader（本窗口是 `opportunistic`）差了 `3.73%`，说明“怎么合并各 trader”这一步仍在吃利润。
+    - `执行约束过紧`：
+      - `runtime_data/profit_path_diagnostics_last.json` 当前 `execution_constraint_loss.metric_value=49`；
+      - 同文件显示离线评估窗口内 `冻结席位=4`、`被挤掉 ranked symbol=49`、首要约束是 `global_risk_blocked`；
+      - 这会让本来有机会赚钱的票根本进不了组合。
+  - 业务判断：
+    - 当前 `paper_trading_feedback_insufficient_days` 更像“样本还不够”，不是第一优先编码对象；它更多需要时间继续累积。
+    - 当前最值得优先修的是 `upstream_selection_loss`，因为它已经在 `20d/60d` 明确拖真钱层，而且是 `profitability_gate_failed` 的直接来源。
+    - `team_gate_loss` 应排第二，因为即使有强 trader（当前 `opportunistic`），团队合成后仍明显吃利润。
+    - `execution_constraint_loss` 要继续盯，但它更像阶段性放大器；是否优先于 Team Gate，要看后续新窗口里 `global_risk_blocked` 是否持续出现。
+  - 推荐修复顺序：
+    - 第 1 优先：继续第 1 层 selector 主线，先修 `stable / explorer` 的票池质量；
+    - 第 2 优先：复核 Team Gate / 团队调权为什么没有更偏向当前强势 trader；
+    - 第 3 优先：跟踪执行约束是否持续把机会票挡掉，若 `global_risk_blocked` 连续出现，再单开一条执行约束根因修线。
+  - 为什么这不是边缘工作：
+    - `stable_exit_protection_semantics_v1` 当前不能继续往前，不是因为 held research 没信号，而是因为正式 compare 已明确把阻断上抛到 `promotion / profit_path / execution` 层；
+    - 所以先拆这三层，就是在给第 2 层和后面的 RL 五层迁移清障，不是绕路。
+  - 下一步建议：
+    - 推荐方案（最省心）：
+      - 先回到第 1 层 selector 主线，按当前证据优先做 `stable` 新假设与 `explorer` 旧证据复核/新证据补齐；
+      - 同时抽一张 Team Gate 调权复盘表，核对为什么没有更贴近 `opportunistic` 的强窗口。
+    - 备选方案（更强但更复杂）：
+      - 直接补一套 `team_gate_loss + execution_constraint_loss` 联合复盘，把 `2026-04-20` 这类 `global_risk_blocked` 全冻结窗口拆到 seat / constraint / dropped symbols 明细，再判断是否值得先修执行门。
 
 ## 9）停止条件
 

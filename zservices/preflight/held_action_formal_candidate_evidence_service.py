@@ -61,6 +61,8 @@ def _root_kind(root: Path) -> str:
     text = root.as_posix()
     if "reset_archives/" in text:
         return "reset_archive"
+    if "held_action_replay_sandboxes/" in text:
+        return "held_action_replay_sandbox"
     if "production_aligned_replay" in text:
         return "production_aligned_replay"
     if text.rstrip("/").endswith("reports/trader_plans"):
@@ -68,21 +70,69 @@ def _root_kind(root: Path) -> str:
     return "unknown"
 
 
-def _resolve_effective_plan_root(*, repo_root: Path, payload: dict[str, Any]) -> Path | None:
-    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-    effective_plan_root = str(results.get("effective_plan_root") or "").strip()
-    if not effective_plan_root:
+def _normalize_plan_root(*, repo_root: Path, candidate: str) -> Path | None:
+    normalized = str(candidate or "").strip()
+    if not normalized:
         return None
-    root = Path(effective_plan_root)
-    if not root.is_absolute():
-        root = repo_root / root
+    if normalized == "/app":
+        root = repo_root
+    elif normalized.startswith("/app/"):
+        root = repo_root / normalized.removeprefix("/app/")
+    else:
+        root = Path(normalized)
+        if not root.is_absolute():
+            root = repo_root / root
     return root if root.exists() and root.is_dir() else None
+
+
+def _candidate_effective_plan_roots(payload: dict[str, Any]) -> list[str]:
+    candidates: list[str] = []
+    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    round1 = payload.get("round1") if isinstance(payload.get("round1"), dict) else {}
+    round2 = payload.get("round2") if isinstance(payload.get("round2"), dict) else {}
+    round1_artifacts = round1.get("artifacts") if isinstance(round1.get("artifacts"), dict) else {}
+    round1_results = round1.get("results") if isinstance(round1.get("results"), dict) else {}
+    round2_artifacts = round2.get("artifacts") if isinstance(round2.get("artifacts"), dict) else {}
+    round2_results = round2.get("results") if isinstance(round2.get("results"), dict) else {}
+
+    for value in (
+        artifacts.get("round2_plan_root"),
+        round2_results.get("effective_plan_root"),
+        round2_artifacts.get("round2_plan_root"),
+        results.get("effective_plan_root"),
+        artifacts.get("round1_plan_root"),
+        round1_results.get("effective_plan_root"),
+        round1_artifacts.get("round1_plan_root"),
+    ):
+        text = str(value or "").strip()
+        if text:
+            candidates.append(text)
+    return candidates
+
+
+def _resolve_effective_plan_root(*, repo_root: Path, payload: dict[str, Any]) -> Path | None:
+    for candidate in _candidate_effective_plan_roots(payload):
+        root = _normalize_plan_root(repo_root=repo_root, candidate=candidate)
+        if root is not None:
+            return root
+    return None
 
 
 def _payload_has_replay_account_context(payload: dict[str, Any]) -> bool:
     request = payload.get("request") if isinstance(payload.get("request"), dict) else {}
     account_snapshot_root = str(request.get("account_snapshot_root") or "").strip()
     if account_snapshot_root:
+        return True
+    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    if str(artifacts.get("account_snapshot_root") or "").strip():
+        return True
+    round2 = payload.get("round2") if isinstance(payload.get("round2"), dict) else {}
+    round2_request = round2.get("request") if isinstance(round2.get("request"), dict) else {}
+    if str(round2_request.get("account_snapshot_root") or "").strip():
+        return True
+    round2_artifacts = round2.get("artifacts") if isinstance(round2.get("artifacts"), dict) else {}
+    if str(round2_artifacts.get("account_snapshot_root") or "").strip():
         return True
     results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
     backfill = results.get("backfill") if isinstance(results.get("backfill"), dict) else {}
@@ -91,6 +141,48 @@ def _payload_has_replay_account_context(payload: dict[str, Any]) -> bool:
     considered_days = int(backfill.get("considered_days") or 0)
     missing_snapshot_days = int(backfill.get("days_with_missing_account_snapshot") or 0)
     return considered_days > 0 and missing_snapshot_days < considered_days
+
+
+def _discover_replay_payload_files(runtime_dir: Path) -> list[Path]:
+    candidates: list[Path] = []
+
+    for last_path in sorted(runtime_dir.glob("production_aligned_replay_last*.json"), reverse=True):
+        if last_path.is_file():
+            candidates.append(last_path)
+
+    history_dirs = [
+        path
+        for path in sorted(runtime_dir.glob("production_aligned_replay_history*"), reverse=True)
+        if path.is_dir()
+    ]
+    for history_dir in history_dirs:
+        candidates.extend(
+            [
+                path
+                for path in sorted(history_dir.glob("*.json"), reverse=True)[:20]
+                if path.is_file()
+            ]
+        )
+
+    sandbox_root = runtime_dir / "held_action_replay_sandboxes"
+    if sandbox_root.exists():
+        candidates.extend(
+            [
+                path
+                for path in sorted(sandbox_root.glob("*/held_action_replay_sandbox_last.json"), reverse=True)
+                if path.is_file()
+            ]
+        )
+
+    deduped: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        key = candidate.as_posix()
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(candidate)
+    return deduped
 
 
 def discover_formal_candidate_reports_roots(
@@ -111,13 +203,8 @@ def discover_formal_candidate_reports_roots(
                 roots.append(candidate)
 
     if bool(include_replay):
-        replay_candidates = [
-            runtime_dir / "production_aligned_replay_last.json",
-            *sorted((runtime_dir / "production_aligned_replay_history").glob("*.json"), reverse=True)[:20],
-        ]
+        replay_candidates = _discover_replay_payload_files(runtime_dir)
         for candidate in replay_candidates:
-            if not candidate.exists():
-                continue
             try:
                 payload = json.loads(candidate.read_text(encoding="utf-8"))
             except Exception:

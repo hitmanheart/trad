@@ -1929,6 +1929,95 @@ def _build_priority_repair_summary_line(recommendations: list[dict[str, Any]]) -
     return "；".join(summary_parts) if summary_parts else "缺少 rootcause priority 或 factor matrix，暂时无法生成正式下一轮修复计划。"
 
 
+def _load_priority_repair_record_quality_payload(*, runtime_dir: Path, record: dict[str, Any]) -> dict[str, Any]:
+    raw_path = str(record.get("stock_selection_quality_history_path") or "").strip()
+    resolved = _resolve_existing_report_path(runtime_dir=runtime_dir, raw_path=raw_path)
+    return _safe_read_json(resolved) if isinstance(resolved, Path) else {}
+
+
+def _priority_repair_delta_status(delta: float | None) -> str:
+    if delta is None:
+        return "missing"
+    if delta < 0.0:
+        return "negative"
+    if delta > 0.0:
+        return "positive"
+    return "flat"
+
+
+def _build_priority_repair_paired_delta_summary(
+    *,
+    runtime_dir: Path,
+    candidate_record: dict[str, Any],
+    trader_type: str,
+    experiment_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    pair_id = str(candidate_record.get("paired_control_run_id") or "").strip()
+    if not pair_id:
+        return {"status": "missing", "reason": "missing_paired_control_run_id"}
+    baseline_record = next(
+        (
+            item
+            for item in experiment_rows
+            if isinstance(item, dict)
+            and str(item.get("paired_control_run_id") or "").strip() == pair_id
+            and str(item.get("paired_control_role") or "").strip() == PAIRED_CONTROL_BASELINE_ROLE
+        ),
+        None,
+    )
+    if not isinstance(baseline_record, dict):
+        return {"status": "missing", "reason": "missing_baseline_shared_record", "paired_control_run_id": pair_id}
+
+    baseline_quality = _load_priority_repair_record_quality_payload(runtime_dir=runtime_dir, record=baseline_record)
+    candidate_quality = _load_priority_repair_record_quality_payload(runtime_dir=runtime_dir, record=candidate_record)
+    baseline_score = _weighted_top10_from_quality_payload(baseline_quality, trader_type)
+    candidate_score = _weighted_top10_from_quality_payload(candidate_quality, trader_type)
+    base_value = _safe_float_or_none(baseline_score.get("weighted_top10_avg_return"))
+    cand_value = _safe_float_or_none(candidate_score.get("weighted_top10_avg_return"))
+    baseline_final = _extract_final_score_row(
+        baseline_record.get("final_score_layer") if isinstance(baseline_record.get("final_score_layer"), dict) else {},
+        trader_type,
+    )
+    candidate_final = _extract_final_score_row(
+        candidate_record.get("final_score_layer") if isinstance(candidate_record.get("final_score_layer"), dict) else {},
+        trader_type,
+    )
+    baseline_total = _safe_float_or_none(baseline_final.get("weighted_total_score"))
+    candidate_total = _safe_float_or_none(candidate_final.get("weighted_total_score"))
+    delta = None if base_value is None or cand_value is None else float(cand_value - base_value)
+    total_delta = None if baseline_total is None or candidate_total is None else float(candidate_total - baseline_total)
+
+    return {
+        "status": _priority_repair_delta_status(delta),
+        "paired_control_run_id": pair_id,
+        "baseline_run_id": str(baseline_record.get("run_id") or ""),
+        "candidate_run_id": str(candidate_record.get("run_id") or ""),
+        "candidate_generated_at": str(candidate_record.get("generated_at") or ""),
+        "baseline_weighted_top10_avg_return": base_value,
+        "candidate_weighted_top10_avg_return": cand_value,
+        "delta_weighted_top10_avg_return": delta,
+        "baseline_weighted_total_score": baseline_total,
+        "candidate_weighted_total_score": candidate_total,
+        "delta_weighted_total_score": total_delta,
+        "top10_delta_materiality": _delta_materiality(delta, SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD),
+        "total_score_delta_materiality": _delta_materiality(
+            total_delta,
+            SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD,
+        ),
+        "candidate_record_status": str(candidate_record.get("record_status") or ""),
+        "candidate_reference_kind": str(candidate_record.get("reference_kind") or ""),
+        "candidate_can_support_formal_adopt": bool(candidate_record.get("can_support_formal_adopt")),
+        "candidate_feature_scope_experiment": str(candidate_record.get("feature_scope_experiment") or ""),
+        "candidate_label_domain_experiment": str(candidate_record.get("label_domain_experiment") or ""),
+        "candidate_trader_label_domain_experiment": str(candidate_record.get("trader_label_domain_experiment") or ""),
+        "candidate_research_only_label_domain_experiment": str(
+            candidate_record.get("research_only_label_domain_experiment") or ""
+        ),
+        "baseline_by_horizon": dict(baseline_score.get("top10_avg_return_by_horizon") or {}),
+        "candidate_by_horizon": dict(candidate_score.get("top10_avg_return_by_horizon") or {}),
+    }
+
+
 def _build_priority_repair_plan(
     *,
     runtime_dir: Path,
@@ -1936,121 +2025,6 @@ def _build_priority_repair_plan(
     rootcause_payload: dict[str, Any] | None,
     factor_matrix_payload: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    def _record_quality_payload(record: dict[str, Any]) -> dict[str, Any]:
-        raw_path = str(record.get("stock_selection_quality_history_path") or "").strip()
-        resolved = _resolve_existing_report_path(runtime_dir=runtime_dir, raw_path=raw_path)
-        return _safe_read_json(resolved) if isinstance(resolved, Path) else {}
-
-    def _weighted_top10_from_quality(payload: dict[str, Any], trader_type: str) -> dict[str, Any]:
-        trader_payload = (
-            (payload.get("by_trader") or {}).get(trader_type)
-            if isinstance(payload.get("by_trader"), dict)
-            else {}
-        )
-        topk = trader_payload.get("topk_quality_by_horizon") if isinstance(trader_payload, dict) and isinstance(trader_payload.get("topk_quality_by_horizon"), dict) else {}
-        values: dict[str, float] = {}
-        for horizon in ("5d", "10d", "20d", "60d"):
-            node = topk.get(horizon) if isinstance(topk.get(horizon), dict) else {}
-            value = _safe_float_or_none(node.get("avg_return"))
-            if value is not None:
-                values[horizon] = float(value)
-        return {
-            "weighted_top10_avg_return": _weighted_metric_from_map(
-                values,
-                dict(_TRADER_WINDOW_WEIGHTS.get(trader_type) or _TRADER_WINDOW_WEIGHTS["stable"]),
-            ),
-            "top10_avg_return_by_horizon": values,
-        }
-
-    def _paired_target_delta_summary(
-        *,
-        candidate_record: dict[str, Any],
-        trader_type: str,
-        experiment_rows: list[dict[str, Any]],
-    ) -> dict[str, Any]:
-        def _extract_trader_final_score(record: dict[str, Any], trader_name: str) -> dict[str, Any]:
-            layer = record.get("final_score_layer") if isinstance(record.get("final_score_layer"), dict) else {}
-            rows = list(layer.get("by_trader") or [])
-            for item in rows:
-                if not isinstance(item, dict):
-                    continue
-                if str(item.get("trader_type") or "").strip() != trader_name:
-                    continue
-                return dict(item)
-            return {}
-
-        def _delta_materiality(delta: float | None, threshold: float) -> str:
-            if delta is None:
-                return "missing"
-            if delta <= -float(threshold):
-                return "material_negative"
-            if delta >= float(threshold):
-                return "material_positive"
-            return "noise_band"
-
-        pair_id = str(candidate_record.get("paired_control_run_id") or "").strip()
-        if not pair_id:
-            return {"status": "missing", "reason": "missing_paired_control_run_id"}
-        baseline_record = next(
-            (
-                item
-                for item in experiment_rows
-                if isinstance(item, dict)
-                and str(item.get("paired_control_run_id") or "").strip() == pair_id
-                and str(item.get("paired_control_role") or "").strip() == PAIRED_CONTROL_BASELINE_ROLE
-            ),
-            None,
-        )
-        if not isinstance(baseline_record, dict):
-            return {"status": "missing", "reason": "missing_baseline_shared_record", "paired_control_run_id": pair_id}
-        baseline_quality = _record_quality_payload(baseline_record)
-        candidate_quality = _record_quality_payload(candidate_record)
-        baseline_score = _weighted_top10_from_quality(baseline_quality, trader_type)
-        candidate_score = _weighted_top10_from_quality(candidate_quality, trader_type)
-        base_value = _safe_float_or_none(baseline_score.get("weighted_top10_avg_return"))
-        cand_value = _safe_float_or_none(candidate_score.get("weighted_top10_avg_return"))
-        baseline_final = _extract_trader_final_score(baseline_record, trader_type)
-        candidate_final = _extract_trader_final_score(candidate_record, trader_type)
-        baseline_total = _safe_float_or_none(baseline_final.get("weighted_total_score"))
-        candidate_total = _safe_float_or_none(candidate_final.get("weighted_total_score"))
-        delta = None if base_value is None or cand_value is None else float(cand_value - base_value)
-        total_delta = None if baseline_total is None or candidate_total is None else float(candidate_total - baseline_total)
-        top10_materiality = _delta_materiality(delta, SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD)
-        total_materiality = _delta_materiality(total_delta, SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD)
-        status = "ready" if delta is not None else "missing"
-        if delta is not None and delta < 0.0:
-            status = "negative"
-        elif delta is not None and delta > 0.0:
-            status = "positive"
-        elif delta == 0.0:
-            status = "flat"
-        return {
-            "status": status,
-            "paired_control_run_id": pair_id,
-            "baseline_run_id": str(baseline_record.get("run_id") or ""),
-            "candidate_run_id": str(candidate_record.get("run_id") or ""),
-            "candidate_generated_at": str(candidate_record.get("generated_at") or ""),
-            "baseline_weighted_top10_avg_return": base_value,
-            "candidate_weighted_top10_avg_return": cand_value,
-            "delta_weighted_top10_avg_return": delta,
-            "baseline_weighted_total_score": baseline_total,
-            "candidate_weighted_total_score": candidate_total,
-            "delta_weighted_total_score": total_delta,
-            "top10_delta_materiality": top10_materiality,
-            "total_score_delta_materiality": total_materiality,
-            "candidate_record_status": str(candidate_record.get("record_status") or ""),
-            "candidate_reference_kind": str(candidate_record.get("reference_kind") or ""),
-            "candidate_can_support_formal_adopt": bool(candidate_record.get("can_support_formal_adopt")),
-            "candidate_feature_scope_experiment": str(candidate_record.get("feature_scope_experiment") or ""),
-            "candidate_label_domain_experiment": str(candidate_record.get("label_domain_experiment") or ""),
-            "candidate_trader_label_domain_experiment": str(candidate_record.get("trader_label_domain_experiment") or ""),
-            "candidate_research_only_label_domain_experiment": str(
-                candidate_record.get("research_only_label_domain_experiment") or ""
-            ),
-            "baseline_by_horizon": dict(baseline_score.get("top10_avg_return_by_horizon") or {}),
-            "candidate_by_horizon": dict(candidate_score.get("top10_avg_return_by_horizon") or {}),
-        }
-
     quality_section = (
         rootcause_payload.get("quality_section")
         if isinstance(rootcause_payload, dict) and isinstance(rootcause_payload.get("quality_section"), dict)
@@ -2124,10 +2098,11 @@ def _build_priority_repair_plan(
             matching_research_label_pending,
         )
         paired_delta_summaries = [
-            _paired_target_delta_summary(
+            _build_priority_repair_paired_delta_summary(
                 candidate_record=item,
                 trader_type=trader_type,
                 experiment_rows=[row for row in experiment_rows if isinstance(row, dict)],
+                runtime_dir=runtime_dir,
             )
             for item in matching_review_records
         ]
@@ -3257,138 +3232,106 @@ def _build_selector_acceptance_protocol() -> dict[str, Any]:
     }
 
 
-def _build_selector_acceptance_summary(
+def _build_selector_acceptance_trader_row(
     *,
-    runtime_dir: Path,
-    manifest_path: Path | None,
-    quality_payload: dict[str, Any] | None,
+    trader_type: str,
+    trader_payload: dict[str, Any],
+    future_diag_by_trader: dict[str, Any],
     profitability_gate: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    payload = quality_payload if isinstance(quality_payload, dict) else {}
-    by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
-    future_diag_by_trader = _read_manifest_future_diag_by_trader(runtime_dir, manifest_path)
-    trader_rows: list[dict[str, Any]] = []
-    any_redline = False
-    any_soft_penalty = False
-    any_drawdown_available = False
-    for trader_type, trader_payload in by_trader.items():
-        if not isinstance(trader_payload, dict):
-            continue
-        trader_key = _normalize_trader_key(str(trader_type))
-        window_weights = dict(_TRADER_WINDOW_WEIGHTS.get(trader_key) or _TRADER_WINDOW_WEIGHTS["stable"])
-        layer_weights = dict(_TRADER_LAYER_WEIGHTS.get(trader_key) or _TRADER_LAYER_WEIGHTS["stable"])
-        top10_by_horizon: dict[str, float] = {}
-        ranking_explain: dict[str, Any] = {}
-        for horizon in ("5d", "10d", "20d", "60d"):
-            rank_payload, topk_payload, decile_payload = _extract_topk_payload_by_horizon(trader_payload, horizon)
-            top10_val = _safe_float_or_none(topk_payload.get("avg_return"))
-            if top10_val is not None:
-                top10_by_horizon[horizon] = float(top10_val)
-            ranking_explain[horizon] = {
-                "rank_ic_mean": _safe_float_or_none(rank_payload.get("rank_ic_mean")),
-                "decile_spread": _safe_float_or_none(decile_payload.get("spread")),
-            }
-        weighted_top10 = _weighted_metric_from_map(top10_by_horizon, window_weights)
-        top20_summary = _build_top20_future_diag_summary(
-            diag_by_horizon=future_diag_by_trader.get(trader_key),
-            weights=window_weights,
-        )
-        pool_gate = _build_pool_gate_status(trader_type=trader_key, profitability_gate=profitability_gate)
-        layer_score_parts: list[float] = []
-        if weighted_top10 is not None:
-            layer_score_parts.append(float(weighted_top10) * float(layer_weights.get("top10", 0.0)))
-        top20_score = _safe_float_or_none(top20_summary.get("weighted_excess_return_score"))
-        if top20_score is not None:
-            layer_score_parts.append(float(top20_score) * float(layer_weights.get("top20", 0.0)))
-        pool_score = _safe_float_or_none(pool_gate.get("core_mean_cand_minus_eq_ret"))
-        if pool_score is not None:
-            layer_score_parts.append(float(pool_score) * float(layer_weights.get("pool", 0.0)))
-        weighted_total_score = float(sum(layer_score_parts)) if layer_score_parts else None
-        avg_mdd = _safe_float_or_none(
-            (trader_payload.get("topk_quality_by_horizon") or {}).get("20d", {}).get("avg_max_drawdown")
-            if isinstance((trader_payload.get("topk_quality_by_horizon") or {}).get("20d"), dict)
-            else None
-        )
-        worst_mdd = _safe_float_or_none(
-            (trader_payload.get("topk_quality_by_horizon") or {}).get("60d", {}).get("worst_max_drawdown")
-            if isinstance((trader_payload.get("topk_quality_by_horizon") or {}).get("60d"), dict)
-            else None
-        )
-        if avg_mdd is not None or worst_mdd is not None:
-            any_drawdown_available = True
-        if str(pool_gate.get("status") or "") == "redline_fail":
-            any_redline = True
-        elif str(pool_gate.get("status") or "") == "soft_penalty":
-            any_soft_penalty = True
-        trader_rows.append(
-            {
-                "trader_type": str(trader_key),
-                "window_weights": dict(window_weights),
-                "layer_weights": dict(layer_weights),
-                "weighted_money_layer": {
-                    "weighted_top10_avg_return": weighted_top10,
-                    "top10_avg_return_by_horizon": dict(top10_by_horizon),
-                    "status": (
-                        "improving_or_flat"
-                        if weighted_top10 is not None and weighted_top10 >= 0.0
-                        else ("negative" if weighted_top10 is not None else "missing")
-                    ),
-                },
-                "breadth_layer": dict(top20_summary),
-                "pool_health_layer": dict(pool_gate),
-                "weighted_total_score": weighted_total_score,
-                "drawdown_tiebreak": {
-                    "avg_max_drawdown": avg_mdd,
-                    "worst_max_drawdown": worst_mdd,
-                    "status": "available" if avg_mdd is not None or worst_mdd is not None else "missing",
-                },
-                "ranking_explain_only": dict(ranking_explain),
-            }
-        )
-    gate = profitability_gate if isinstance(profitability_gate, dict) else {}
-    gate_status = str(gate.get("status") or "missing")
-    gate_reason = str(gate.get("reason") or "").strip()
-    if any_redline:
-        status = "weighted_money_redline_blocked"
-    elif any_soft_penalty:
-        status = "weighted_money_soft_penalty"
-    elif gate_status in {"pass", "ok"}:
-        status = "weighted_money_ready"
-    else:
-        status = "weighted_money_review"
-    summary_parts = []
-    if any_redline:
-        summary_parts.append("目标 trader 加权真钱层或整体股票池触发红线失败，禁止 adopt")
-    elif any_soft_penalty:
-        summary_parts.append("整体股票池仅轻微偏弱，当前只允许继续观察，不直接 adopt")
-    if gate_status:
-        summary_parts.append(f"profitability_gate={gate_status}")
-    if gate_reason:
-        summary_parts.append(gate_reason)
-    if not any_drawdown_available:
-        summary_parts.append("当前 quality 快照缺少回撤字段，回撤层暂只能留空")
+    trader_key = _normalize_trader_key(str(trader_type))
+    window_weights = dict(_TRADER_WINDOW_WEIGHTS.get(trader_key) or _TRADER_WINDOW_WEIGHTS["stable"])
+    layer_weights = dict(_TRADER_LAYER_WEIGHTS.get(trader_key) or _TRADER_LAYER_WEIGHTS["stable"])
+    top10_by_horizon: dict[str, float] = {}
+    ranking_explain: dict[str, Any] = {}
+    for horizon in ("5d", "10d", "20d", "60d"):
+        rank_payload, topk_payload, decile_payload = _extract_topk_payload_by_horizon(trader_payload, horizon)
+        top10_val = _safe_float_or_none(topk_payload.get("avg_return"))
+        if top10_val is not None:
+            top10_by_horizon[horizon] = float(top10_val)
+        ranking_explain[horizon] = {
+            "rank_ic_mean": _safe_float_or_none(rank_payload.get("rank_ic_mean")),
+            "decile_spread": _safe_float_or_none(decile_payload.get("spread")),
+        }
+    weighted_top10 = _weighted_metric_from_map(top10_by_horizon, window_weights)
+    top20_summary = _build_top20_future_diag_summary(
+        diag_by_horizon=future_diag_by_trader.get(trader_key),
+        weights=window_weights,
+    )
+    pool_gate = _build_pool_gate_status(trader_type=trader_key, profitability_gate=profitability_gate)
+    layer_score_parts: list[float] = []
+    if weighted_top10 is not None:
+        layer_score_parts.append(float(weighted_top10) * float(layer_weights.get("top10", 0.0)))
+    top20_score = _safe_float_or_none(top20_summary.get("weighted_excess_return_score"))
+    if top20_score is not None:
+        layer_score_parts.append(float(top20_score) * float(layer_weights.get("top20", 0.0)))
+    pool_score = _safe_float_or_none(pool_gate.get("core_mean_cand_minus_eq_ret"))
+    if pool_score is not None:
+        layer_score_parts.append(float(pool_score) * float(layer_weights.get("pool", 0.0)))
+    weighted_total_score = float(sum(layer_score_parts)) if layer_score_parts else None
+    topk_quality = trader_payload.get("topk_quality_by_horizon")
+    topk_quality = topk_quality if isinstance(topk_quality, dict) else {}
+    topk_20d = topk_quality.get("20d") if isinstance(topk_quality.get("20d"), dict) else {}
+    topk_60d = topk_quality.get("60d") if isinstance(topk_quality.get("60d"), dict) else {}
+    avg_mdd = _safe_float_or_none(topk_20d.get("avg_max_drawdown"))
+    worst_mdd = _safe_float_or_none(topk_60d.get("worst_max_drawdown"))
+    return {
+        "trader_type": str(trader_key),
+        "window_weights": dict(window_weights),
+        "layer_weights": dict(layer_weights),
+        "weighted_money_layer": {
+            "weighted_top10_avg_return": weighted_top10,
+            "top10_avg_return_by_horizon": dict(top10_by_horizon),
+            "status": (
+                "improving_or_flat"
+                if weighted_top10 is not None and weighted_top10 >= 0.0
+                else ("negative" if weighted_top10 is not None else "missing")
+            ),
+        },
+        "breadth_layer": dict(top20_summary),
+        "pool_health_layer": dict(pool_gate),
+        "weighted_total_score": weighted_total_score,
+        "drawdown_tiebreak": {
+            "avg_max_drawdown": avg_mdd,
+            "worst_max_drawdown": worst_mdd,
+            "status": "available" if avg_mdd is not None or worst_mdd is not None else "missing",
+        },
+        "ranking_explain_only": dict(ranking_explain),
+    }
+
+
+def _build_selector_acceptance_compact_score_row(row: dict[str, Any]) -> dict[str, Any]:
+    trader_type = str(row.get("trader_type") or "").strip()
+    weighted_money_layer = row.get("weighted_money_layer") if isinstance(row.get("weighted_money_layer"), dict) else {}
+    breadth_layer = row.get("breadth_layer") if isinstance(row.get("breadth_layer"), dict) else {}
+    pool_health_layer = row.get("pool_health_layer") if isinstance(row.get("pool_health_layer"), dict) else {}
+    return {
+        "trader_type": trader_type,
+        "weighted_total_score": _safe_float_or_none(row.get("weighted_total_score")),
+        "weighted_top10_avg_return": _safe_float_or_none(weighted_money_layer.get("weighted_top10_avg_return")),
+        "weighted_status": str(weighted_money_layer.get("status") or ""),
+        "breadth_status": str(breadth_layer.get("status") or ""),
+        "pool_status": str(pool_health_layer.get("status") or ""),
+    }
+
+
+def _build_selector_acceptance_final_score_layer(
+    *,
+    status: str,
+    trader_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
     scored_rows: list[dict[str, Any]] = []
     missing_score_rows: list[dict[str, Any]] = []
     for row in trader_rows:
         if not isinstance(row, dict):
             continue
-        trader_type = str(row.get("trader_type") or "").strip()
-        weighted_money_layer = row.get("weighted_money_layer") if isinstance(row.get("weighted_money_layer"), dict) else {}
-        breadth_layer = row.get("breadth_layer") if isinstance(row.get("breadth_layer"), dict) else {}
-        pool_health_layer = row.get("pool_health_layer") if isinstance(row.get("pool_health_layer"), dict) else {}
-        compact_row = {
-            "trader_type": trader_type,
-            "weighted_total_score": _safe_float_or_none(row.get("weighted_total_score")),
-            "weighted_top10_avg_return": _safe_float_or_none(weighted_money_layer.get("weighted_top10_avg_return")),
-            "weighted_status": str(weighted_money_layer.get("status") or ""),
-            "breadth_status": str(breadth_layer.get("status") or ""),
-            "pool_status": str(pool_health_layer.get("status") or ""),
-        }
+        compact_row = _build_selector_acceptance_compact_score_row(row)
         if compact_row["weighted_total_score"] is None:
             missing_score_rows.append(compact_row)
         else:
             scored_rows.append(compact_row)
     scored_rows.sort(key=lambda item: float(item.get("weighted_total_score") or 0.0), reverse=True)
+
     final_score_rows: list[dict[str, Any]] = []
     for rank, row in enumerate(scored_rows, start=1):
         row_out = dict(row)
@@ -3398,6 +3341,7 @@ def _build_selector_acceptance_summary(
         row_out = dict(row)
         row_out["rank"] = None
         final_score_rows.append(row_out)
+
     overall_mean_score = (
         float(sum(float(row.get("weighted_total_score") or 0.0) for row in scored_rows) / len(scored_rows))
         if scored_rows
@@ -3420,6 +3364,76 @@ def _build_selector_acceptance_summary(
         final_score_parts.append("当前缺少可计算的综合总分")
     return {
         "status": status,
+        "summary_line": "｜".join(final_score_parts),
+        "overall_mean_score": overall_mean_score,
+        "best_trader": best_trader,
+        "worst_trader": worst_trader,
+        "ranking": ranking,
+        "by_trader": final_score_rows,
+    }
+
+
+def _build_selector_acceptance_summary(
+    *,
+    runtime_dir: Path,
+    manifest_path: Path | None,
+    quality_payload: dict[str, Any] | None,
+    profitability_gate: dict[str, Any] | None,
+) -> dict[str, Any]:
+    payload = quality_payload if isinstance(quality_payload, dict) else {}
+    by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    future_diag_by_trader = _read_manifest_future_diag_by_trader(runtime_dir, manifest_path)
+    trader_rows: list[dict[str, Any]] = []
+    any_redline = False
+    any_soft_penalty = False
+    any_drawdown_available = False
+    for trader_type, trader_payload in by_trader.items():
+        if not isinstance(trader_payload, dict):
+            continue
+        trader_row = _build_selector_acceptance_trader_row(
+            trader_type=str(trader_type),
+            trader_payload=trader_payload,
+            future_diag_by_trader=future_diag_by_trader,
+            profitability_gate=profitability_gate,
+        )
+        drawdown_tiebreak = (
+            trader_row.get("drawdown_tiebreak") if isinstance(trader_row.get("drawdown_tiebreak"), dict) else {}
+        )
+        pool_gate = trader_row.get("pool_health_layer") if isinstance(trader_row.get("pool_health_layer"), dict) else {}
+        avg_mdd = _safe_float_or_none(drawdown_tiebreak.get("avg_max_drawdown"))
+        worst_mdd = _safe_float_or_none(drawdown_tiebreak.get("worst_max_drawdown"))
+        if avg_mdd is not None or worst_mdd is not None:
+            any_drawdown_available = True
+        if str(pool_gate.get("status") or "") == "redline_fail":
+            any_redline = True
+        elif str(pool_gate.get("status") or "") == "soft_penalty":
+            any_soft_penalty = True
+        trader_rows.append(trader_row)
+    gate = profitability_gate if isinstance(profitability_gate, dict) else {}
+    gate_status = str(gate.get("status") or "missing")
+    gate_reason = str(gate.get("reason") or "").strip()
+    if any_redline:
+        status = "weighted_money_redline_blocked"
+    elif any_soft_penalty:
+        status = "weighted_money_soft_penalty"
+    elif gate_status in {"pass", "ok"}:
+        status = "weighted_money_ready"
+    else:
+        status = "weighted_money_review"
+    summary_parts = []
+    if any_redline:
+        summary_parts.append("目标 trader 加权真钱层或整体股票池触发红线失败，禁止 adopt")
+    elif any_soft_penalty:
+        summary_parts.append("整体股票池仅轻微偏弱，当前只允许继续观察，不直接 adopt")
+    if gate_status:
+        summary_parts.append(f"profitability_gate={gate_status}")
+    if gate_reason:
+        summary_parts.append(gate_reason)
+    if not any_drawdown_available:
+        summary_parts.append("当前 quality 快照缺少回撤字段，回撤层暂只能留空")
+    final_score_layer = _build_selector_acceptance_final_score_layer(status=status, trader_rows=trader_rows)
+    return {
+        "status": status,
         "summary_line": "｜".join(summary_parts) if summary_parts else "当前无可用 selector 验收摘要。",
         "weighted_money_layer": {
             "status": (
@@ -3429,15 +3443,7 @@ def _build_selector_acceptance_summary(
             ),
             "by_trader": trader_rows,
         },
-        "final_score_layer": {
-            "status": status,
-            "summary_line": "｜".join(final_score_parts),
-            "overall_mean_score": overall_mean_score,
-            "best_trader": best_trader,
-            "worst_trader": worst_trader,
-            "ranking": ranking,
-            "by_trader": final_score_rows,
-        },
+        "final_score_layer": final_score_layer,
         "profitability_gate_layer": {
             "status": gate_status,
             "reason": gate_reason,

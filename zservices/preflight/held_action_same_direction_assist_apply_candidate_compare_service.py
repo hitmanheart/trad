@@ -62,19 +62,56 @@ def _prune_history(history_dir: Path, keep: int) -> None:
             continue
 
 
-def _load_current_gate_inputs(input_root: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
-    held_raw = _try_read_json(input_root / "tmp" / "held_action_formal_candidate_evidence_last.json") or {}
+def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> tuple[dict[str, Any] | None, Path | None]:
+    candidates = [preferred_root / relative_path]
+    runtime_root = Path("runtime_data")
+    fallback = runtime_root / relative_path
+    if fallback not in candidates:
+        candidates.append(fallback)
+    for path in candidates:
+        payload = _try_read_json(path)
+        if isinstance(payload, dict):
+            return payload, path
+    return None, None
+
+
+def _load_current_gate_inputs(
+    input_root: Path,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, str]]:
+    held_raw, held_path = _try_read_runtime_json(
+        relative_path=Path("tmp") / "held_action_formal_candidate_evidence_last.json",
+        preferred_root=input_root,
+    )
+    held_raw = held_raw or {}
     held_summary = build_same_direction_assist_consumer_summary(held_raw)
-    offline_eval = _try_read_json(input_root / "trading_plan_offline_eval_last.json") or {}
-    promotion = _try_read_json(input_root / "promotion_evidence_last.json") or {}
-    profit_path = _try_read_json(input_root / "profit_path_diagnostics_last.json") or {}
+    offline_eval, offline_eval_path = _try_read_runtime_json(
+        relative_path=Path("trading_plan_offline_eval_last.json"),
+        preferred_root=input_root,
+    )
+    promotion, promotion_path = _try_read_runtime_json(
+        relative_path=Path("promotion_evidence_last.json"),
+        preferred_root=input_root,
+    )
+    profit_path, profit_path_path = _try_read_runtime_json(
+        relative_path=Path("profit_path_diagnostics_last.json"),
+        preferred_root=input_root,
+    )
+    offline_eval = offline_eval or {}
+    promotion = promotion or {}
+    profit_path = profit_path or {}
     gate = build_held_action_same_direction_assist_gate_summary(
         held_action_formal_candidate_evidence=held_summary,
         offline_eval=offline_eval,
         promotion_evidence=promotion,
         profit_path=profit_path,
     )
-    return held_summary, offline_eval, promotion, profit_path, gate
+    evidence_refs = {
+        "held_action_formal_candidate_evidence": held_path.as_posix() if isinstance(held_path, Path) else "",
+        "trading_plan_offline_eval": offline_eval_path.as_posix() if isinstance(offline_eval_path, Path) else "",
+        "promotion_evidence": promotion_path.as_posix() if isinstance(promotion_path, Path) else "",
+        "profit_path_diagnostics": profit_path_path.as_posix() if isinstance(profit_path_path, Path) else "",
+    }
+    return held_summary, offline_eval, promotion, profit_path, gate, evidence_refs
 
 
 def _normalize_candidate_compare(payload: dict[str, Any] | None) -> dict[str, Any]:
@@ -198,7 +235,7 @@ def build_minimal_same_direction_assist_apply_candidate_compare_evidence(
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
 ) -> dict[str, Any]:
-    held_summary, offline_eval, promotion, profit_path, gate = _load_current_gate_inputs(input_root)
+    held_summary, offline_eval, promotion, profit_path, gate, source_refs = _load_current_gate_inputs(input_root)
     structural_gate = gate.get("structural_gate") if isinstance(gate.get("structural_gate"), dict) else {}
     system_review_gate = gate.get("system_review_gate") if isinstance(gate.get("system_review_gate"), dict) else {}
     current_gate = held_summary if isinstance(held_summary, dict) else {}
@@ -259,14 +296,7 @@ def build_minimal_same_direction_assist_apply_candidate_compare_evidence(
         "new_turnover_cost_regression": False,
         "new_dominant_loss_layers": dominant_loss_layers,
         "warning_flags": warning_flags,
-        "evidence_refs": {
-            "held_action_formal_candidate_evidence": (
-                input_root / "tmp" / "held_action_formal_candidate_evidence_last.json"
-            ).as_posix(),
-            "trading_plan_offline_eval": (input_root / "trading_plan_offline_eval_last.json").as_posix(),
-            "promotion_evidence": (input_root / "promotion_evidence_last.json").as_posix(),
-            "profit_path_diagnostics": (input_root / "profit_path_diagnostics_last.json").as_posix(),
-        },
+        "evidence_refs": dict(source_refs),
         "readout": {
             "eligible_traders": eligible_traders,
             "blocked_traders": blocked_traders,
@@ -306,7 +336,7 @@ def generate_held_action_same_direction_assist_apply_candidate_compare(
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
 ) -> dict[str, Any]:
-    held_summary, offline_eval, promotion, profit_path, gate = _load_current_gate_inputs(input_root)
+    held_summary, offline_eval, promotion, profit_path, gate, source_refs = _load_current_gate_inputs(input_root)
     compare_path = Path(compare_evidence_path) if compare_evidence_path else None
     compare_payload = _try_read_json(compare_path) if isinstance(compare_path, Path) else None
     decision = _build_compare_decision(gate=gate, compare_payload=compare_payload)
@@ -332,18 +362,7 @@ def generate_held_action_same_direction_assist_apply_candidate_compare(
         "current_gate_readout": held_summary,
         "candidate_compare": dict(decision.get("compare_payload") or {}),
         "evidence_refs": {
-            "held_action_formal_candidate_evidence": (input_root / "tmp" / "held_action_formal_candidate_evidence_last.json").as_posix()
-            if (input_root / "tmp" / "held_action_formal_candidate_evidence_last.json").exists()
-            else "",
-            "trading_plan_offline_eval": (input_root / "trading_plan_offline_eval_last.json").as_posix()
-            if (input_root / "trading_plan_offline_eval_last.json").exists()
-            else "",
-            "promotion_evidence": (input_root / "promotion_evidence_last.json").as_posix()
-            if (input_root / "promotion_evidence_last.json").exists()
-            else "",
-            "profit_path_diagnostics": (input_root / "profit_path_diagnostics_last.json").as_posix()
-            if (input_root / "profit_path_diagnostics_last.json").exists()
-            else "",
+            **source_refs,
             "compare_evidence": compare_path.as_posix() if isinstance(compare_path, Path) and compare_path.exists() else "",
         },
         "consumer_boundaries": {

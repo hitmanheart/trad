@@ -507,6 +507,8 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 固定输出：`runtime_data/tmp/held_action_score_report_last.json` 与 `runtime_data/tmp/held_action_score_report_history/*.json`
     - 固定输入：正式交易计划中的 `signals[*].held_reasoning_snapshot`、`signals[*].seat_action_mode`、`signals[*].owner_trader`、`diagnostics.trader.seat_state_action_summary` 与 `trader_evidence.diagnostics.trader.seat_state_action_summary`
     - 固定字段：`schema_version=held_action_score_v0`、`evidence_mode=shadow`、`formal_use_allowed=false`、`rl_visibility=readonly_candidate`
+    - 允许追加只读冲突诊断：`formal_action_semantics / same_sell_family_with_formal_plan / strong_formal_action_semantics_conflict` 只用于提示“正式 plan 已明确减仓/清仓，但监督式 shadow 仍唱反调”的样本；不得据此直接改正式持仓裁决或下单。
+    - 允许在 `shadow / formal_candidate / H2 same_direction_assist` 范围内追加有界语义桥接：若正式 plan 已给出强 `exit/reduce` 语义，而监督式 shadow 仍输出 `keep`，可以只读方式补 `raw_model_action_hint / action_bridge_applied / action_bridge_version / action_bridge_reason`，并把最终 `action_hint` 有界收口到正式卖方家族；该桥接只能服务同向辅助证据，不得直接改正式订单或把 shadow 升级成主裁决。
     - 固定刷新入口：`zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py::execute_trader_plan_export`；正式计划文件成功落盘后，必须 best-effort 调用 `generate_held_action_score_report(...)` 刷新 `held_action_score_refresh` metadata，失败只允许记日志与 metadata，不得阻断计划导出主链
     - 禁止事项：不得输出最终下单指令；不得输出最终目标仓位作为裁决；不得作为 RL 训练 label；不得进入 Team Gate 正式权重；不得覆盖 `held_reasoning_snapshot` 原始事实
     - 人话：它只能把“已持仓动作为什么这样判断”整理成可读证据，不能把自己升级成新的买卖决策中心。
@@ -602,6 +604,12 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 共享特征/标签/标定：`zservices/training/held_action_shadow_shared.py`
       - 读板服务：`zservices/preflight/held_action_score_report_service.py`
       - 当前状态：4 个 trader 已进入统一监督学习外壳；当前最新训练指针为 `runtime_data/tmp/held_action_shadow_training_last.json`，最新 artifact 为 `runtime_data/held_action_shadow_supervised/2026-04-21_held_action_shadow_manifest__held_shadow_all4_replay_patch4_20260421.json`，当前 readiness 为 `stable / trend / opportunistic / explorer=trained`。正式 latest 仍默认只聚合 `official + reset_archive`，研究 replay 只在手工研究入口显式纳入。
+      - 自 `2026-04-24` 起，代码研究版 held shadow 已升级到 `held_action_shadow_features_v2 + held_action_shadow_label_hold_quality_v3`：
+        - `trend` 继续保留 `held_action_shadow_label_hold_quality_v2` 那条“`3d / 5d / 10d / 20d` 前排回撤 + 短期走弱”修法；
+        - `stable` 新增 `stable_exit_protection_semantics_v1`，会把 `5d / 10d / 20d` 中期复利质量与回撤破坏一起纳入，并在 `formal_plan_action_hint in {reduce, exit}` 且未来中期路径确实走弱时，有限下调 `hold_quality` 目标并提高样本权重；
+        - 截至 `2026-04-24` 最新隔离 research，`stable_exit_protection_semantics_v1` 已拿到研究正向：`stable=held_action_count 67 / same_direction_count 21 / formal_candidate_allowed_count 21`；但 research compare 首页阻断原因已明确为 `promotion_recommendation_blocked`，且仍伴随 `profit_path_has_dominant_loss_layers / compare_new_dominant_loss_layers`，因此当前状态固定为 `research_positive / evidence_chain_blocked_upstream / research_only`，不得 adopt、不得切正式 latest。
+        - 上述能力当前都只属于第 2 层 `research-only` 训练/读板能力，禁止直接包装成正式 latest、正式 bridge 或第 5 层 held 主裁决迁移。
+      - 人话：趋势票继续学“前面几天已经转弱就别硬扛”，稳定票开始学“中期复利已经坏了就别再高分继续拿着”；但这两条都还只是研究修法，不是新的正式卖出主脑。
       - 当前最小验证命令必须走 Docker：
         - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/test_held_action_score_report_service.py"`
         - `docker compose exec -T app sh -lc "cd /app && pytest -q --no-cov tests/unit/zservices/training/test_held_action_shadow_training_service.py"`

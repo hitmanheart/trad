@@ -30,6 +30,7 @@ from zservices.training.held_action_shadow_shared import (
     HELD_ACTION_SCORE_SOURCE_SUPERVISED_PENDING,
     build_held_action_feature_row,
     held_action_hint_from_score,
+    held_action_thresholds_for_trader,
     load_ohlcv_df_for_shadow,
     normalise_shadow_score_with_calibration,
 )
@@ -56,6 +57,8 @@ _SCORE_BY_ACTION_HINT = {
     "add_candidate": 0.65,
     "unknown": 0.5,
 }
+_FORMAL_EXIT_SEMANTICS_BRIDGE_VERSION = "formal_exit_semantics_bridge_v1"
+_FORMAL_EXIT_SEMANTICS_BRIDGE_ENABLED_TRADERS = {"trend", "explorer"}
 
 
 def _utc_now_iso() -> str:
@@ -109,6 +112,184 @@ def _safe_feature_value(value: Any) -> float:
     except Exception:
         return 0.0
     return out if np.isfinite(out) else 0.0
+
+
+def _safe_float(value: Any) -> float | None:
+    try:
+        if value is None:
+            return None
+        out = float(value)
+    except Exception:
+        return None
+    return out if np.isfinite(out) else None
+
+
+def _same_sell_family_with_formal_plan(*, formal_action_hint: str, model_action_hint: str) -> bool | None:
+    formal = str(formal_action_hint or "").strip().lower()
+    model = str(model_action_hint or "").strip().lower()
+    if not formal or not model:
+        return None
+    if formal == model:
+        return True
+    sell_family = {"reduce", "exit"}
+    return bool(formal in sell_family and model in sell_family)
+
+
+def _derive_formal_action_semantics(*, action_row: dict[str, Any]) -> dict[str, Any]:
+    formal_action_hint = str(action_row.get("formal_plan_action_hint") or action_row.get("action_hint") or "").strip().lower()
+    signal_metrics = action_row.get("signal_metrics") if isinstance(action_row.get("signal_metrics"), dict) else {}
+    seat_action_mode = str(signal_metrics.get("seat_action_mode") or "").strip().lower()
+    signal_action = str(signal_metrics.get("signal_action") or "").strip().lower()
+    target_position = _safe_float(signal_metrics.get("target_position"))
+    delta_target_position = _safe_float(signal_metrics.get("delta_target_position"))
+    intended_target_position = _safe_float(signal_metrics.get("trader_intended_target_position"))
+    urgency = _clamp01(action_row.get("urgency_0_1"))
+    confidence = _clamp01(action_row.get("confidence_0_1"))
+    evidence_codes: list[str] = []
+    strength = 0.0
+
+    if formal_action_hint == "exit":
+        strength += 0.25
+        evidence_codes.append("formal_plan_exit")
+        if seat_action_mode == "held_exit":
+            strength += 0.25
+            evidence_codes.append("seat_action_mode_held_exit")
+        if signal_action == "sell":
+            strength += 0.15
+            evidence_codes.append("signal_action_sell")
+        if target_position is not None and target_position <= 1e-9:
+            strength += 0.10
+            evidence_codes.append("target_position_zero")
+        if intended_target_position is not None and intended_target_position <= 1e-9:
+            strength += 0.10
+            evidence_codes.append("trader_intended_target_zero")
+        if delta_target_position is not None and delta_target_position < -0.0025:
+            strength += 0.10
+            evidence_codes.append("delta_target_negative")
+        if urgency is not None and confidence is not None and urgency >= confidence:
+            strength += 0.05
+            evidence_codes.append("urgency_ge_confidence")
+    elif formal_action_hint == "reduce":
+        strength += 0.25
+        evidence_codes.append("formal_plan_reduce")
+        if seat_action_mode == "held_reduce":
+            strength += 0.25
+            evidence_codes.append("seat_action_mode_held_reduce")
+        if signal_action == "reduce":
+            strength += 0.15
+            evidence_codes.append("signal_action_reduce")
+        if target_position is not None and target_position > 1e-9:
+            strength += 0.10
+            evidence_codes.append("target_position_positive")
+        if intended_target_position is not None and intended_target_position > 1e-9:
+            strength += 0.05
+            evidence_codes.append("trader_intended_target_positive")
+        if delta_target_position is not None and delta_target_position < -0.0025:
+            strength += 0.10
+            evidence_codes.append("delta_target_negative")
+        if urgency is not None and confidence is not None and urgency >= confidence:
+            strength += 0.05
+            evidence_codes.append("urgency_ge_confidence")
+
+    strength = float(max(0.0, min(1.0, strength)))
+    strong_threshold = 0.75 if formal_action_hint == "exit" else (0.65 if formal_action_hint == "reduce" else 1.01)
+    return {
+        "direction": formal_action_hint or "unknown",
+        "strength_0_1": float(strength),
+        "strong_semantics": bool(formal_action_hint in {"exit", "reduce"} and strength >= strong_threshold),
+        "evidence_codes": evidence_codes,
+    }
+
+
+def _derive_formal_action_semantics_conflict(*, action_row: dict[str, Any]) -> tuple[bool, str]:
+    formal_action_hint = str(action_row.get("formal_plan_action_hint") or "").strip().lower()
+    model_action_hint = str(action_row.get("action_hint") or "").strip().lower()
+    semantics = action_row.get("formal_action_semantics") if isinstance(action_row.get("formal_action_semantics"), dict) else {}
+    if formal_action_hint not in {"exit", "reduce"}:
+        return False, ""
+    if not bool(semantics.get("strong_semantics")):
+        return False, ""
+    if formal_action_hint == "exit":
+        return (model_action_hint != "exit"), ("strong_exit_semantics_but_model_not_exit" if model_action_hint != "exit" else "")
+    sell_family_aligned = _same_sell_family_with_formal_plan(
+        formal_action_hint=formal_action_hint,
+        model_action_hint=model_action_hint,
+    )
+    if sell_family_aligned is False:
+        return True, "strong_reduce_semantics_but_model_not_sell_family"
+    return False, ""
+
+
+def _apply_formal_exit_semantics_bridge(
+    *,
+    trader_type: str,
+    action_row: dict[str, Any],
+    raw_model_action_hint: str,
+    raw_model_score_0_1: float | None,
+) -> dict[str, Any]:
+    trader = str(trader_type or "").strip().lower()
+    formal_action_hint = str(action_row.get("formal_plan_action_hint") or "").strip().lower()
+    raw_action = str(raw_model_action_hint or "").strip().lower()
+    raw_score = _safe_float(raw_model_score_0_1)
+    semantics = action_row.get("formal_action_semantics") if isinstance(action_row.get("formal_action_semantics"), dict) else {}
+    thresholds = held_action_thresholds_for_trader(trader)
+    raw_conflict, raw_conflict_reason = _derive_formal_action_semantics_conflict(
+        action_row={**dict(action_row), "action_hint": raw_action}
+    )
+    out = {
+        "action_hint": raw_action or "unknown",
+        "score_0_1": float(raw_score) if raw_score is not None else None,
+        "applied": False,
+        "bridge_version": "",
+        "bridge_reason": "bridge_not_needed",
+        "raw_model_action_hint": raw_action or "unknown",
+        "raw_model_score_0_1": float(raw_score) if raw_score is not None else None,
+        "raw_model_same_sell_family_with_formal_plan": _same_sell_family_with_formal_plan(
+            formal_action_hint=formal_action_hint,
+            model_action_hint=raw_action,
+        ),
+        "raw_model_strong_formal_action_semantics_conflict": bool(raw_conflict),
+        "raw_model_strong_formal_action_semantics_conflict_reason": str(raw_conflict_reason or ""),
+    }
+    if trader not in _FORMAL_EXIT_SEMANTICS_BRIDGE_ENABLED_TRADERS:
+        out["bridge_reason"] = "trader_not_enabled"
+        return out
+    if formal_action_hint not in {"reduce", "exit"}:
+        out["bridge_reason"] = "formal_action_not_reduce_exit"
+        return out
+    if not bool(semantics.get("strong_semantics")):
+        out["bridge_reason"] = "formal_semantics_not_strong"
+        return out
+    if formal_action_hint == "reduce" and out["raw_model_same_sell_family_with_formal_plan"] is not False:
+        out["bridge_reason"] = "raw_model_already_in_sell_family"
+        return out
+    if formal_action_hint == "exit" and raw_action == "exit":
+        out["bridge_reason"] = "raw_model_already_exit"
+        return out
+
+    reduce_threshold = float(thresholds.get("reduce") or 0.44)
+    keep_threshold = float(thresholds.get("keep") or 0.60)
+    if formal_action_hint == "exit":
+        bridged_score = float(max(0.0, min(float(raw_score if raw_score is not None else 0.0), reduce_threshold - 0.01)))
+        bridged_action = "exit"
+    else:
+        lower = float(min(reduce_threshold + 0.01, keep_threshold - 0.01))
+        upper = float(max(reduce_threshold + 0.01, keep_threshold - 0.01))
+        base_score = float(raw_score if raw_score is not None else lower)
+        bridged_score = float(min(max(base_score, lower), upper))
+        bridged_action = "reduce"
+    out.update(
+        {
+            "action_hint": bridged_action,
+            "score_0_1": float(bridged_score),
+            "applied": True,
+            "bridge_version": _FORMAL_EXIT_SEMANTICS_BRIDGE_VERSION,
+            "bridge_reason": (
+                "strong_exit_semantics_bridge_applied" if formal_action_hint == "exit" else "strong_reduce_semantics_bridge_applied"
+            ),
+        }
+    )
+    return out
 
 
 def _resolve_repo_path(*, input_root: Path, raw_path: str | Path | None) -> Path | None:
@@ -300,8 +481,9 @@ def _action_hint_for(*, reason_key: str, seat_action_mode: str) -> str:
     return "unknown"
 
 
-def _extract_snapshot_metrics(snapshot: dict[str, Any]) -> dict[str, Any]:
+def _extract_snapshot_metrics(snapshot: dict[str, Any], *, signal: dict[str, Any] | None = None) -> dict[str, Any]:
     style_metrics = snapshot.get("style_metrics") if isinstance(snapshot.get("style_metrics"), dict) else {}
+    raw_signal = signal if isinstance(signal, dict) else {}
     out: dict[str, Any] = {}
     for key in (
         "current_position_ratio",
@@ -312,6 +494,11 @@ def _extract_snapshot_metrics(snapshot: dict[str, Any]) -> dict[str, Any]:
         "deployable_cash",
     ):
         value = snapshot.get(key)
+        if value is None:
+            if key == "current_position_ratio":
+                value = raw_signal.get("current_position")
+            else:
+                value = raw_signal.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             out[key] = float(value)
     compact_style_metrics: dict[str, float] = {}
@@ -364,7 +551,17 @@ def _build_action_row(
             "signal_ref": f"{plan_display_path}::signals[{row_index}]",
             "held_reasoning_snapshot_ref": f"{plan_display_path}::signals[{row_index}].held_reasoning_snapshot",
         },
-        "snapshot_metrics": _extract_snapshot_metrics(snapshot),
+        "snapshot_metrics": _extract_snapshot_metrics(snapshot, signal=signal),
+        "signal_metrics": {
+            "signal_action": str(signal.get("signal_action") or ""),
+            "seat_action_mode": str(seat_action_mode or ""),
+            "target_position": signal.get("target_position"),
+            "delta_target_position": signal.get("delta_target_position"),
+            "signal_strength": signal.get("signal_strength"),
+            "raw_strength": signal.get("raw_strength"),
+            "policy_entry_score": signal.get("policy_entry_score"),
+            "trader_intended_target_position": signal.get("trader_intended_target_position"),
+        },
         "rl_visibility": "readonly_candidate",
         "formal_use_allowed": False,
     }
@@ -432,6 +629,7 @@ def _build_trader_report(
         )
         if isinstance(row, dict):
             row["formal_plan_action_hint"] = str(row.get("action_hint") or "")
+            row["formal_action_semantics"] = _derive_formal_action_semantics(action_row=row)
             supervised_prediction = _predict_supervised_held_action_score(
                 shadow_models=shadow_models,
                 trader_type=trader_type,
@@ -441,18 +639,44 @@ def _build_trader_report(
             if isinstance(supervised_prediction, dict):
                 row["rule_shadow_score_0_1"] = float(row.get("score_0_1") or 0.0)
                 row["rule_shadow_action_hint"] = str(row.get("action_hint") or "")
-                row["score_0_1"] = float(supervised_prediction.get("score"))
-                row["action_hint"] = str(supervised_prediction.get("predicted_action_hint") or row.get("action_hint") or "")
+                bridge_payload = _apply_formal_exit_semantics_bridge(
+                    trader_type=trader_type,
+                    action_row=row,
+                    raw_model_action_hint=str(supervised_prediction.get("predicted_action_hint") or row.get("action_hint") or ""),
+                    raw_model_score_0_1=_safe_float(supervised_prediction.get("score")),
+                )
+                row["score_0_1"] = float(
+                    _safe_float(bridge_payload.get("score_0_1"))
+                    if _safe_float(bridge_payload.get("score_0_1")) is not None
+                    else float(supervised_prediction.get("score"))
+                )
+                row["action_hint"] = str(bridge_payload.get("action_hint") or supervised_prediction.get("predicted_action_hint") or row.get("action_hint") or "")
                 row["score_source"] = str(supervised_prediction.get("score_source") or HELD_ACTION_SCORE_SOURCE_SUPERVISED)
                 row["score_raw_model"] = float(supervised_prediction.get("raw_score"))
                 row["score_raw_percentile"] = supervised_prediction.get("raw_percentile")
                 row["score_calibration_mode"] = str(supervised_prediction.get("score_calibration_mode") or "")
                 row["label_version"] = str(supervised_prediction.get("label_version") or "")
                 row["label_horizons"] = dict((supervised_prediction.get("label_spec") or {}).get("label_horizons") or {})
+                row["raw_model_action_hint"] = str(bridge_payload.get("raw_model_action_hint") or "")
+                row["raw_model_score_0_1"] = bridge_payload.get("raw_model_score_0_1")
+                row["raw_model_same_sell_family_with_formal_plan"] = bridge_payload.get("raw_model_same_sell_family_with_formal_plan")
+                row["raw_model_strong_formal_action_semantics_conflict"] = bool(
+                    bridge_payload.get("raw_model_strong_formal_action_semantics_conflict")
+                )
+                row["raw_model_strong_formal_action_semantics_conflict_reason"] = str(
+                    bridge_payload.get("raw_model_strong_formal_action_semantics_conflict_reason") or ""
+                )
+                row["action_bridge_applied"] = bool(bridge_payload.get("applied"))
+                row["action_bridge_version"] = str(bridge_payload.get("bridge_version") or "")
+                row["action_bridge_reason"] = str(bridge_payload.get("bridge_reason") or "")
                 row["model_readiness"] = HELD_ACTION_MODEL_READINESS_TRAINED
                 row["fallback_reason"] = ""
                 row["same_direction_with_formal_plan"] = bool(
                     str(row.get("formal_plan_action_hint") or "") == str(row.get("action_hint") or "")
+                )
+                row["same_sell_family_with_formal_plan"] = _same_sell_family_with_formal_plan(
+                    formal_action_hint=str(row.get("formal_plan_action_hint") or ""),
+                    model_action_hint=str(row.get("action_hint") or ""),
                 )
                 row["formal_candidate_allowed"] = bool(allow_formal_candidate and row.get("same_direction_with_formal_plan"))
                 row["formal_candidate_mode"] = "same_direction_only"
@@ -465,6 +689,14 @@ def _build_trader_report(
                 row["score_calibration_mode"] = "rule_shadow_default"
                 row["label_version"] = ""
                 row["label_horizons"] = {}
+                row["raw_model_action_hint"] = ""
+                row["raw_model_score_0_1"] = None
+                row["raw_model_same_sell_family_with_formal_plan"] = None
+                row["raw_model_strong_formal_action_semantics_conflict"] = False
+                row["raw_model_strong_formal_action_semantics_conflict_reason"] = ""
+                row["action_bridge_applied"] = False
+                row["action_bridge_version"] = ""
+                row["action_bridge_reason"] = "supervised_prediction_missing"
                 row["model_readiness"] = trader_model_readiness
                 row["fallback_reason"] = trader_fallback_reason or (
                     "insufficient_samples"
@@ -476,14 +708,43 @@ def _build_trader_report(
                     )
                 )
                 row["same_direction_with_formal_plan"] = None
+                row["same_sell_family_with_formal_plan"] = _same_sell_family_with_formal_plan(
+                    formal_action_hint=str(row.get("formal_plan_action_hint") or ""),
+                    model_action_hint=str(row.get("action_hint") or ""),
+                )
                 row["formal_candidate_allowed"] = False
                 row["formal_candidate_mode"] = "same_direction_only"
+            row["strong_formal_action_semantics_conflict"] = bool(row.get("raw_model_strong_formal_action_semantics_conflict"))
+            row["strong_formal_action_semantics_conflict_reason"] = str(
+                row.get("raw_model_strong_formal_action_semantics_conflict_reason") or ""
+            )
             action_rows.append(row)
 
     action_counts = {"keep": 0, "reduce": 0, "exit": 0, "add_candidate": 0, "unknown": 0}
     for row in action_rows:
         hint = str(row.get("action_hint") or "unknown")
         action_counts[hint] = int(action_counts.get(hint) or 0) + 1
+    strong_semantics_count = sum(
+        1
+        for row in action_rows
+        if isinstance((row.get("formal_action_semantics") if isinstance(row, dict) else None), dict)
+        and bool((row.get("formal_action_semantics") or {}).get("strong_semantics"))
+    )
+    strong_conflict_count = sum(
+        1
+        for row in action_rows
+        if isinstance(row, dict) and bool(row.get("strong_formal_action_semantics_conflict"))
+    )
+    bridge_applied_count = sum(
+        1
+        for row in action_rows
+        if isinstance(row, dict) and bool(row.get("action_bridge_applied"))
+    )
+    sell_family_mismatch_count = sum(
+        1
+        for row in action_rows
+        if isinstance(row, dict) and row.get("same_sell_family_with_formal_plan") is False
+    )
     seat_summary = _extract_summary(payload)
     status = "ok" if action_rows or seat_summary else "missing_held_action_inputs"
     scores = [float(row["score_0_1"]) for row in action_rows if isinstance(row.get("score_0_1"), (int, float))]
@@ -504,6 +765,12 @@ def _build_trader_report(
             if isinstance(seat_summary.get("held_reasoning_snapshot_reason_counts"), dict)
             else {},
             "held_add_count": int(seat_summary.get("held_add_count") or 0) if seat_summary else 0,
+        },
+        "formal_action_semantics_summary": {
+            "strong_semantics_count": int(strong_semantics_count),
+            "strong_conflict_count": int(strong_conflict_count),
+            "bridge_applied_count": int(bridge_applied_count),
+            "sell_family_mismatch_count": int(sell_family_mismatch_count),
         },
         "actions": action_rows if action_preview_limit is None else action_rows[: int(max(0, action_preview_limit))],
         "formal_use_allowed": False,
@@ -577,6 +844,26 @@ def generate_held_action_score_report(
 
     available_trader_count = sum(1 for row in per_trader.values() if str(row.get("status") or "") == "ok")
     held_action_count = sum(int(row.get("held_action_count") or 0) for row in per_trader.values())
+    strong_semantics_count = sum(
+        int(((row.get("formal_action_semantics_summary") or {}).get("strong_semantics_count")) or 0)
+        for row in per_trader.values()
+        if isinstance(row, dict)
+    )
+    strong_conflict_count = sum(
+        int(((row.get("formal_action_semantics_summary") or {}).get("strong_conflict_count")) or 0)
+        for row in per_trader.values()
+        if isinstance(row, dict)
+    )
+    bridge_applied_count = sum(
+        int(((row.get("formal_action_semantics_summary") or {}).get("bridge_applied_count")) or 0)
+        for row in per_trader.values()
+        if isinstance(row, dict)
+    )
+    sell_family_mismatch_count = sum(
+        int(((row.get("formal_action_semantics_summary") or {}).get("sell_family_mismatch_count")) or 0)
+        for row in per_trader.values()
+        if isinstance(row, dict)
+    )
     status = "ok" if available_trader_count > 0 else "missing_held_action_score_inputs"
     resolved_producer_task_type = str(producer_task_type or DEFAULT_PRODUCER_TASK_TYPE).strip() or DEFAULT_PRODUCER_TASK_TYPE
     resolved_producer_trace_id = str(producer_trace_id or "").strip() or (
@@ -627,6 +914,12 @@ def generate_held_action_score_report(
             "held_action_shadow_model_load_status": str(shadow_models.get("status") or ""),
             "held_action_shadow_loaded_trader_count": int(len(dict(shadow_models.get("models") or {}))),
             "held_action_model_readiness_by_trader": dict(shadow_models.get("model_readiness_by_trader") or {}),
+            "formal_action_semantics_summary": {
+                "strong_semantics_count": int(strong_semantics_count),
+                "strong_conflict_count": int(strong_conflict_count),
+                "bridge_applied_count": int(bridge_applied_count),
+                "sell_family_mismatch_count": int(sell_family_mismatch_count),
+            },
         },
         "per_trader": per_trader,
         "source_refs": {

@@ -38,6 +38,42 @@ _STYLE_FIT_SHADOW_METADATA_KEYS = (
 )
 
 
+def _is_valid_style_fit_shadow_status(status: str | None) -> bool:
+    text = str(status or "").strip()
+    return bool(text) and (
+        text.startswith("supervised_shadow")
+        or text == "stale_previous_version_kept"
+        or text == "supervised_shadow_train_failed_keep_current"
+    )
+
+
+def _extract_valid_style_fit_shadow_metadata(metadata: dict[str, Any] | None) -> dict[str, str] | None:
+    meta = dict(metadata or {})
+    source_mode = str(meta.get("style_fit_source_mode") or "").strip().lower()
+    if source_mode != "supervised":
+        return None
+    version_id = str(meta.get("style_fit_shadow_version_id") or "").strip()
+    artifact_path = str(meta.get("style_fit_shadow_artifact_path") or "").strip()
+    if not version_id or not artifact_path or artifact_path == _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH:
+        return None
+    status = str(meta.get("style_fit_shadow_status") or "").strip()
+    if not _is_valid_style_fit_shadow_status(status):
+        return None
+    return {
+        "style_fit_source_mode": "supervised",
+        "style_fit_shadow_version_id": version_id,
+        "style_fit_shadow_label_version": str(
+            meta.get("style_fit_shadow_label_version") or _STYLE_FIT_SHADOW_DEFAULT_LABEL_VERSION
+        ).strip(),
+        "style_fit_shadow_artifact_path": artifact_path,
+        "style_fit_shadow_trained_at": str(meta.get("style_fit_shadow_trained_at") or "").strip(),
+        "style_fit_shadow_status": status,
+        "style_fit_shadow_refreshed_at": str(
+            meta.get("style_fit_shadow_refreshed_at") or meta.get("style_fit_shadow_trained_at") or ""
+        ).strip(),
+    }
+
+
 def _read_json_dict(path: Path) -> dict[str, Any]:
     try:
         if not path.exists() or not path.is_file():
@@ -104,7 +140,7 @@ def _resolve_style_fit_shadow_metadata(*, manifest: dict[str, Any], selector_ver
     status = str(
         manifest.get("style_fit_shadow_status") or _STYLE_FIT_SHADOW_DEFAULT_STATUS
     ).strip()
-    if (not status) or not status.startswith("supervised_shadow"):
+    if not _is_valid_style_fit_shadow_status(status):
         status = _STYLE_FIT_SHADOW_DEFAULT_STATUS
     return {
         "style_fit_source_mode": str(source_mode),
@@ -258,7 +294,12 @@ def _write_style_fit_shadow_metadata_to_manifest(
         _safe_write_json(path, payload)
 
 
-def _resolve_current_style_fit_shadow_metadata(current: dict[str, Any], *, base_dir: str | Path) -> dict[str, str]:
+def _resolve_current_style_fit_shadow_metadata(
+    current: dict[str, Any],
+    *,
+    base_dir: str | Path,
+    history: list[dict[str, Any]] | None = None,
+) -> dict[str, str]:
     metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
     seed: dict[str, Any] = {}
     manifest_path = str(metadata.get("manifest_path") or "").strip()
@@ -279,10 +320,23 @@ def _resolve_current_style_fit_shadow_metadata(current: dict[str, Any], *, base_
     if supervised_shadow:
         if (
             str(resolved.get("style_fit_source_mode") or "").strip() != "supervised"
-            or not str(resolved.get("style_fit_shadow_status") or "").strip().startswith("supervised_shadow")
+            or not _is_valid_style_fit_shadow_status(str(resolved.get("style_fit_shadow_status") or ""))
             or str(resolved.get("style_fit_shadow_artifact_path") or "").strip() == _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH
         ):
             resolved = {**dict(resolved), **dict(supervised_shadow)}
+    if str(resolved.get("style_fit_shadow_artifact_path") or "").strip() == _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH:
+        fallback = _extract_valid_style_fit_shadow_metadata(metadata)
+        if not fallback:
+            for row in list(history or [])[::-1]:
+                row_meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+                fallback = _extract_valid_style_fit_shadow_metadata(row_meta)
+                if fallback:
+                    break
+        if fallback:
+            resolved = {
+                **dict(fallback),
+                "style_fit_shadow_status": "stale_previous_version_kept",
+            }
     return resolved
 
 
@@ -327,7 +381,12 @@ class StockSelectorConfigRegistry:
         current = data.get("current")
         if isinstance(current, dict):
             metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
-            resolved_shadow = _resolve_current_style_fit_shadow_metadata(current, base_dir=self.base_dir)
+            history = data.get("history") if isinstance(data.get("history"), list) else []
+            resolved_shadow = _resolve_current_style_fit_shadow_metadata(
+                current,
+                base_dir=self.base_dir,
+                history=history,
+            )
             if (
                 not _style_fit_shadow_metadata_complete(metadata)
                 or any(str(metadata.get(key) or "").strip() != str(resolved_shadow.get(key) or "").strip() for key in _STYLE_FIT_SHADOW_METADATA_KEYS)
@@ -446,6 +505,9 @@ class StockSelectorConfigRegistry:
         unknown_targets = sorted(target_traders.difference({str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES}))
         if unknown_targets:
             raise ValueError(f"invalid_target_trader_types:{','.join(unknown_targets)}")
+        current = self.get_current(env_tag) or {}
+        current_config = current.get("config") if isinstance(current.get("config"), dict) else {}
+        current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
 
         adopted_paths: dict[str, str] = {}
         label_version_by_trader: dict[str, str] = {}
@@ -471,9 +533,6 @@ class StockSelectorConfigRegistry:
             if missing_targets:
                 raise ValueError(f"targeted_adopt_manifest_missing_trader_models:{','.join(missing_targets)}")
 
-            current = self.get_current(env_tag) or {}
-            current_config = current.get("config") if isinstance(current.get("config"), dict) else {}
-            current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
             current_paths = (
                 current_config.get("lgbm_ranker_model_paths")
                 if isinstance(current_config.get("lgbm_ranker_model_paths"), dict)
@@ -509,8 +568,6 @@ class StockSelectorConfigRegistry:
                 for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
             }
         if target_traders:
-            current = self.get_current(env_tag) or {}
-            current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
             current_scopes = (
                 current_metadata.get("feature_scope_by_trader")
                 if isinstance(current_metadata.get("feature_scope_by_trader"), dict)
@@ -539,8 +596,6 @@ class StockSelectorConfigRegistry:
                 for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
             }
         if target_traders:
-            current = self.get_current(env_tag) or {}
-            current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
             current_signatures = (
                 current_metadata.get("feature_scope_signature_by_trader")
                 if isinstance(current_metadata.get("feature_scope_signature_by_trader"), dict)
@@ -613,6 +668,14 @@ class StockSelectorConfigRegistry:
                 selector_version_id=resolved_version_id,
             )
         )
+        current_shadow = _extract_valid_style_fit_shadow_metadata(current_metadata)
+        if current_shadow and str(metadata.get("style_fit_shadow_artifact_path") or "").strip() == _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH:
+            metadata.update(
+                {
+                    **dict(current_shadow),
+                    "style_fit_shadow_status": "stale_previous_version_kept",
+                }
+            )
         return self.set_current(
             env_tag=env_tag,
             version_id=resolved_version_id,

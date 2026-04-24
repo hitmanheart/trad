@@ -62,17 +62,29 @@
   - 因子改动：排除 `gap_up_freq_20d / long_upper_shadow_freq_20d / long_lower_shadow_freq_20d / turnover_spike_freq_20d / return_skew_20d`。
   - 业务解释：保留趋势骨架因子，降低跳空、长影线、换手尖峰、偏度噪声对 trend 的干扰。
   - 当前状态：已验证改善，已进入 `trend` 个性因子，并继续保留在当前正式 selector registry。
-  - 当前正式版本：`lgbm_ranker__2026-04-23__selector_stable_compounding_quality_floor_v1_targeted_adopt_20260424_064823`。
+  - 当前正式版本：`lgbm_ranker__2026-04-23__selector_explorer_repair_horizon_confirmation_v1_targeted_adopt_20260424_091051`。
   - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`。
-  - 当前正式 manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260424_014752.json`。
+  - 当前正式 manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260424_081520.json`。
 - `opportunistic_style_horizon_weighting_v1`
   - 当前职责：`opportunistic` 个性标签版本。
   - 标签改动：按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重定义收益与回撤惩罚。
   - 业务解释：保留短中期弹性，但避免把 20d/60d 深回撤或终点大亏的高波动票推到真钱前排。
-  - 当前状态：已有同窗口 paired control 强正向，已通过 targeted adopt 接入 `opportunistic` 生产；当前正式状态下 `stable` 也已切到 `stable_compounding_quality_floor_v1` 个性标签版本，`trend / explorer` 保持既有配置。
-  - 当前正式版本：`lgbm_ranker__2026-04-23__selector_stable_compounding_quality_floor_v1_targeted_adopt_20260424_064823`。
+  - 当前状态：已有同窗口 paired control 强正向，已通过 targeted adopt 接入 `opportunistic` 生产；当前正式状态下 `stable` 已切到 `stable_compounding_quality_floor_v1` 个性标签版本，`explorer` 已切到 `explorer_repair_horizon_confirmation_v1` 个性标签版本，`trend` 保持既有配置。
+  - 当前正式版本：`lgbm_ranker__2026-04-23__selector_explorer_repair_horizon_confirmation_v1_targeted_adopt_20260424_091051`。
   - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`。
-  - 当前正式 manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260424_014752.json`。
+  - 当前正式 manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260424_081520.json`。
+- `explorer_repair_horizon_confirmation_v1`
+  - 当前职责：`explorer` 个性标签版本。
+  - 标签改动：按修复探索型 trader 的 `10d / 20d / 60d` 连续确认逻辑重定义收益与风险惩罚，弱化纯 `5d` 弹一下的假修复。
+  - 业务解释：优先把“错杀后开始修复、并且后续能跟随”的票推到真钱前排，减少追逐纯短期波动反弹。
+  - 当前状态：已完成同窗口 paired control 强正向，并于 `2026-04-24` 通过 targeted adopt 接入 `explorer` 生产；本次只替换 `explorer`，`stable / trend / opportunistic` 继续继承 adopt 前生产模型与配置。
+  - 当前正式版本：`lgbm_ranker__2026-04-23__selector_explorer_repair_horizon_confirmation_v1_targeted_adopt_20260424_091051`。
+  - 当前正式 registry：`runtime_data/stock_selector_registry__global.json`。
+  - 当前正式 manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260424_081520.json`。
+  - 前排复盘摘要：最近 `20` 个 val 日里，candidate 与 baseline 前 `10` 平均重合 `0/10`；新增前排股票平均 `10d/20d/60d` 收益为 `+0.0649 / +0.0975 / +0.2490`，明显优于 baseline 被挤出票的 `-0.0592 / -0.1312 / -0.1690`，且 `20d/60d` 平均最大回撤从 `0.2129 / 0.3042` 明显降到 `0.0991 / 0.1797`。
+  - 高频换入：`600549.SH / 600362.SH / 601899.SH / 000807.SZ / 603993.SH / 600522.SH`。
+  - 高频换出：`300391.SZ / 300029.SZ / 601390.SH / 605081.SH / 601868.SH / 688184.SH / 920305.BJ`。
+  - 成功模板：`explorer` 更适合“多周期连续修复确认 + 中期回撤更浅”的排序方向，不适合继续围绕单一 `5d` 反弹或简单删因子反复重跑。
 
 ## 5. 实验记录
 
@@ -81,6 +93,7 @@
 | `pair_20260416_fscope_t_retry_20260416_1958` | 2026-04-16 | `FScope-T`: `trend` 排除 5 个历史高噪声旧股性因子，保留趋势骨架因子 | `trend`：综合总分 `-0.0187 -> +0.0102`，加权 top10 `-0.0540 -> +0.0429`，5d/10d/20d/60d 全部改善 | `stable / opportunistic / explorer` 分数完全不变 | 无 | `per_trader_scope`：纳入 `trend` 个性因子 | 已写入正式 selector registry，其他 trader 继续共享 scope |
 | `pair_20260423_selector_opportunistic_style_horizon_weighting_v1_research` | 2026-04-23 | `opportunistic` 多周期风格标签权重 | `opportunistic`：加权 top10 `-0.0241 -> +0.1027`，综合分 `-0.0074 -> +0.0535` | `stable / trend / explorer` 不作为本轮目标 | 无 | `per_trader_label_version`：纳入 `opportunistic` 个性标签版本 | 已 targeted adopt 到正式 registry，只替换 `opportunistic`，保留其他 trader 生产模型 |
 | `pair_20260423_selector_stable_compounding_quality_floor_v1_priority_repair` | 2026-04-23 | `stable` 多周期复利收益地板标签 | `stable`：加权 top10 `0.0405 -> 0.0545`，综合分 `0.0020 -> 0.0383`，两项都属材料性正向 | `trend / opportunistic / explorer` 保持既有生产模型与配置 | 无 | `per_trader_label_version`：纳入 `stable` 个性标签版本 | 已 targeted adopt 到正式 registry，只替换 `stable`，保留其他 trader 生产模型 |
+| `pair_20260423_selector_explorer_repair_horizon_confirmation_v1_priority_repair` | 2026-04-23 | `explorer` 多周期修复确认标签 | `explorer`：加权 top10 `-0.0650 -> +0.1129`，综合分 `-0.0163 -> +0.0520`，两项都属材料性正向 | `stable / trend / opportunistic` 保持 adopt 前生产模型与配置 | 无 | `per_trader_label_version`：纳入 `explorer` 个性标签版本 | 已 targeted adopt 到正式 registry，只替换 `explorer`，保留其他 trader 生产模型 |
 | `pair_20260423_fscope_s_priority_repair` | 2026-04-23 | `FScope-S`: `stable` 排除 `crash_tail_ratio_20d` | 无 | 无 | `stable`：加权 top10 `+0.0414 -> -0.1101`，综合分 `+0.0075 -> -0.0296`，且两项都属材料性负向 | `rejected_do_not_adopt`：修复数据完整性并锁同窗口后，正式证伪 | 不 adopt；不再重复跑同 preset；下一步改做更贴合 `stable` 复利/稳回撤的标签假设 |
 
 ## 5.1 当前待修优先级（2026-04-22）

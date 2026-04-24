@@ -239,6 +239,56 @@ def test_targeted_lgbm_manifest_adopt_preserves_other_trader_models(tmp_path: Pa
     assert "targeted_adopt" in matrix["opportunistic"]["override_kinds"]
 
 
+def test_targeted_adopt_keeps_previous_valid_style_fit_shadow_metadata_when_new_manifest_only_has_placeholder(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    reg.ensure_bootstrap_defaults(env_tag="global")
+    reg.adopt_lgbm_ranker_manifest(
+        env_tag="global",
+        manifest={
+            "as_of_date": "2026-04-13",
+            "job_id": "old_prod",
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_version_id": "supervised_shadow::selector_old",
+            "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
+            "style_fit_shadow_artifact_path": "runtime_data/style_fit_shadow_supervised/prev_shadow.json",
+            "style_fit_shadow_trained_at": "2026-04-13T21:00:00+08:00",
+            "style_fit_shadow_status": "supervised_shadow_trained",
+            "models": [
+                {"success": True, "trader_type": "stable", "model_path": "/models/stable_old.pkl"},
+                {"success": True, "trader_type": "trend", "model_path": "/models/trend_old.pkl"},
+                {"success": True, "trader_type": "opportunistic", "model_path": "/models/opportunistic_old.pkl"},
+                {"success": True, "trader_type": "explorer", "model_path": "/models/explorer_old.pkl"},
+            ],
+        },
+        manifest_path="runtime_data/old_prod_manifest.json",
+        note="old_prod",
+    )
+
+    current = reg.adopt_lgbm_ranker_manifest(
+        env_tag="global",
+        manifest={
+            "as_of_date": "2026-04-23",
+            "job_id": "opportunistic_candidate",
+            "models": [
+                {"success": True, "trader_type": "stable", "model_path": "/models/stable_candidate_should_not_apply.pkl"},
+                {"success": True, "trader_type": "trend", "model_path": "/models/trend_candidate_should_not_apply.pkl"},
+                {"success": True, "trader_type": "opportunistic", "model_path": "/models/opportunistic_new.pkl"},
+                {"success": True, "trader_type": "explorer", "model_path": "/models/explorer_candidate_should_not_apply.pkl"},
+            ],
+        },
+        manifest_path="runtime_data/opportunistic_candidate_manifest.json",
+        note="targeted_opportunistic",
+        target_trader_types=["opportunistic"],
+    )
+
+    metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    assert metadata.get("style_fit_shadow_version_id") == "supervised_shadow::selector_old"
+    assert metadata.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/prev_shadow.json"
+    assert metadata.get("style_fit_shadow_status") == "stale_previous_version_kept"
+
+
 def test_ensure_bootstrap_defaults_backfills_missing_style_fit_shadow_metadata_from_manifest(tmp_path: Path) -> None:
     from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 
@@ -346,3 +396,63 @@ def test_ensure_bootstrap_defaults_upgrades_legacy_shadow_metadata_to_matching_s
     manifest_payload = json.loads(selector_manifest.read_text(encoding="utf-8"))
     assert manifest_payload.get("style_fit_source_mode") == "supervised"
     assert manifest_payload.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/2026-04-18_style_fit_shadow_manifest__job123.json"
+
+
+def test_ensure_bootstrap_defaults_recovers_previous_valid_style_fit_shadow_metadata_from_history(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    registry_path = runtime_dir / "stock_selector_registry__global.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "current": {
+                    "version_id": "selector_new",
+                    "config": {"lgbm_ranker_enabled": True},
+                    "updated_at": "2026-04-24T09:10:52+08:00",
+                    "metadata": {
+                        "selector_engine": "lgbm_ranker",
+                        "manifest_path": "runtime_data/stock_selection_lgbm_ranker/selector_new_manifest.json",
+                        "style_fit_source_mode": "supervised",
+                        "style_fit_shadow_version_id": "supervised_shadow::selector_new",
+                        "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
+                        "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
+                        "style_fit_shadow_trained_at": "2026-04-24T09:03:14+08:00",
+                        "style_fit_shadow_status": "supervised_shadow_pending_refresh",
+                        "style_fit_shadow_refreshed_at": "2026-04-24T09:03:14+08:00",
+                    },
+                },
+                "history": [
+                    {
+                        "version_id": "selector_prev",
+                        "config": {"lgbm_ranker_enabled": True},
+                        "updated_at": "2026-04-23T15:58:06+08:00",
+                        "metadata": {
+                            "selector_engine": "lgbm_ranker",
+                            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/selector_prev_manifest.json",
+                            "style_fit_source_mode": "supervised",
+                            "style_fit_shadow_version_id": "supervised_shadow::selector_prev",
+                            "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
+                            "style_fit_shadow_artifact_path": "runtime_data/style_fit_shadow_supervised/prev_shadow.json",
+                            "style_fit_shadow_trained_at": "2026-04-23T15:40:00+08:00",
+                            "style_fit_shadow_status": "supervised_shadow_trained",
+                            "style_fit_shadow_refreshed_at": "2026-04-23T15:40:00+08:00",
+                        },
+                    }
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    reg = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
+    reg.ensure_bootstrap_defaults(env_tag="global")
+
+    current = reg.get_current("global") or {}
+    meta = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    assert meta.get("style_fit_shadow_version_id") == "supervised_shadow::selector_prev"
+    assert meta.get("style_fit_shadow_artifact_path") == "runtime_data/style_fit_shadow_supervised/prev_shadow.json"
+    assert meta.get("style_fit_shadow_status") == "stale_previous_version_kept"

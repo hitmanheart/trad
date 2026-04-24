@@ -223,3 +223,44 @@ def test_build_minimal_compare_evidence_uses_existing_gate_without_enabling_form
     assert evidence["readout"]["formal_use_allowed"] is False
     assert "auto_enable_apply_candidate" in evidence["consumer_boundaries"]["forbidden"]
     assert (runtime_root / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_evidence_last.json").exists()
+
+
+def test_generate_compare_reuses_official_system_evidence_when_research_root_missing_system_snapshots(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    runtime_root = tmp_path / "runtime_data"
+    research_root = runtime_root / "test" / "stable_research"
+    compare_path = tmp_path / "compare_ok.json"
+    _write_gate_inputs(runtime_root)
+    held_payload = json.loads(
+        (runtime_root / "tmp" / "held_action_formal_candidate_evidence_last.json").read_text(encoding="utf-8")
+    )
+    _write_json(research_root / "tmp" / "held_action_formal_candidate_evidence_last.json", held_payload)
+    _write_json(
+        compare_path,
+        {
+            "status": "ok",
+            "compare_scope": "same_direction_assist_apply_candidate",
+            "structural_contract_ok": True,
+            "mainline_semantics_ok": True,
+            "attribution_explained": True,
+        },
+    )
+
+    out = generate_held_action_same_direction_assist_apply_candidate_compare(
+        input_root=research_root,
+        output_root=research_root,
+        compare_evidence_path=compare_path,
+        write=False,
+    )
+
+    assert out["system_review_status"] == "passed"
+    assert out["formal_apply_candidate_allowed"] is True
+    assert out["evidence_refs"]["held_action_formal_candidate_evidence"].endswith(
+        "runtime_data/test/stable_research/tmp/held_action_formal_candidate_evidence_last.json"
+    )
+    assert out["evidence_refs"]["trading_plan_offline_eval"].endswith("runtime_data/trading_plan_offline_eval_last.json")
+    assert out["evidence_refs"]["promotion_evidence"].endswith("runtime_data/promotion_evidence_last.json")
+    assert out["evidence_refs"]["profit_path_diagnostics"].endswith("runtime_data/profit_path_diagnostics_last.json")
