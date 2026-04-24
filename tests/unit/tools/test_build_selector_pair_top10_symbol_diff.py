@@ -1,0 +1,159 @@
+"""
+文件路径：tests/unit/tools/test_build_selector_pair_top10_symbol_diff.py
+文件名：test_build_selector_pair_top10_symbol_diff.py
+文件职责：验证 selector paired-control 前排换票诊断工具输出 symbol 级只读差异报告。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+class _FakeModel:
+    def __init__(self, scores: list[float]) -> None:
+        self._scores = list(scores)
+
+    def predict(self, feature_matrix: np.ndarray) -> np.ndarray:
+        assert feature_matrix.shape[0] == len(self._scores)
+        return np.asarray(self._scores, dtype=float)
+
+
+def test_build_selector_pair_topk_symbol_diff_outputs_symbols_and_readonly_contract(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.diagnostics.build_selector_pair_top10_symbol_diff as diff_tool
+
+    baseline_manifest_path = tmp_path / "runtime_data" / "baseline_manifest.json"
+    candidate_manifest_path = tmp_path / "runtime_data" / "candidate_manifest.json"
+    baseline_model_path = tmp_path / "models" / "baseline.pkl"
+    candidate_model_path = tmp_path / "models" / "candidate.pkl"
+    baseline_model_path.parent.mkdir(parents=True, exist_ok=True)
+    baseline_model_path.write_bytes(b"baseline")
+    candidate_model_path.write_bytes(b"candidate")
+    _write_json(baseline_manifest_path, {"version_id": "baseline_v1"})
+    _write_json(candidate_manifest_path, {"version_id": "candidate_v1"})
+
+    def _fake_build_request_from_manifest(*, manifest, trader_type: str, split: str):
+        model_path = baseline_model_path if manifest.get("version_id") == "baseline_v1" else candidate_model_path
+        return (
+            SimpleNamespace(cfg=SimpleNamespace(), encode_relevance=lambda values: [0 for _ in values], include_splits=(split,)),
+            ["return_5d", "total_mv_log"],
+            {"model_path": str(model_path)},
+        )
+
+    def _fake_load_model(model_path: Path):
+        if Path(model_path) == baseline_model_path:
+            return _FakeModel([0.90, 0.80, 0.10])
+        if Path(model_path) == candidate_model_path:
+            return _FakeModel([0.20, 0.70, 0.95])
+        raise AssertionError(f"unexpected_model_path:{model_path}")
+
+    def _fake_iter_ranker_groups(*, request, split: str, max_groups, max_symbols_per_day):
+        assert split == "val"
+        assert max_groups is None
+        assert max_symbols_per_day is None
+        group = {
+            "as_of_date": "2026-04-23",
+            "split": "val",
+            "X": np.asarray(
+                [
+                    [0.11, 10.0],
+                    [0.22, 20.0],
+                    [0.33, 30.0],
+                ],
+                dtype=float,
+            ),
+            "symbols": ["000001.SZ", "000002.SZ", "000003.SZ"],
+            "future_returns_by_horizon": {
+                "5d": np.asarray([0.01, 0.02, -0.03], dtype=float),
+                "10d": np.asarray([0.04, 0.05, -0.06], dtype=float),
+            },
+            "future_max_drawdowns_by_horizon": {
+                "5d": np.asarray([0.08, 0.07, 0.02], dtype=float),
+                "10d": np.asarray([0.09, 0.08, 0.03], dtype=float),
+            },
+        }
+        return iter([group]), {"success": True, "source": "fake"}
+
+    monkeypatch.setattr(diff_tool, "_build_request_from_manifest", _fake_build_request_from_manifest)
+    monkeypatch.setattr(diff_tool, "_load_model", _fake_load_model)
+    monkeypatch.setattr(diff_tool, "_iter_ranker_groups", _fake_iter_ranker_groups)
+
+    payload = diff_tool.build_selector_pair_topk_symbol_diff(
+        baseline_manifest_path=baseline_manifest_path,
+        candidate_manifest_path=candidate_manifest_path,
+        trader_type="stable",
+        split="val",
+        top_k=2,
+        profile_feature_cols=("return_5d", "total_mv_log"),
+    )
+
+    assert payload["contract"]["writes_formal_latest_or_history"] is False
+    assert payload["contract"]["changes_selector_registry"] is False
+    assert payload["contract"]["changes_orders_team_gate_or_held_decision"] is False
+    assert payload["summary"]["group_count"] == 1
+    assert payload["summary"]["avg_topk_overlap_count"] == 1.0
+    assert payload["candidate_added_rows"][0]["symbol"] == "000003.SZ"
+    assert payload["candidate_added_rows"][0]["future_returns_by_horizon"]["10d"] == -0.06
+    assert payload["candidate_added_rows"][0]["profile_features"]["total_mv_log"] == 30.0
+    assert payload["baseline_removed_rows"][0]["symbol"] == "000001.SZ"
+    assert payload["baseline_removed_rows"][0]["future_max_drawdowns_by_horizon"]["5d"] == 0.08
+    assert payload["summary"]["delta_added_minus_removed"]["avg_return_by_horizon"]["10d"] == -0.10
+    assert payload["per_group"][0]["candidate_added_symbols"] == ["000003.SZ"]
+    assert payload["per_group"][0]["baseline_removed_symbols"] == ["000001.SZ"]
+
+
+def test_main_writes_report_to_explicit_output(tmp_path: Path, monkeypatch, capsys) -> None:
+    import tools.diagnostics.build_selector_pair_top10_symbol_diff as diff_tool
+
+    output_path = tmp_path / "temp" / "selector_diff.json"
+
+    def _fake_build_selector_pair_topk_symbol_diff(**kwargs):
+        return {
+            "metadata": {
+                "diagnostic_version": "selector_pair_top10_symbol_diff_v1",
+                "trader_type": kwargs["trader_type"],
+                "split": kwargs["split"],
+            },
+            "summary": {
+                "group_count": 1,
+                "candidate_added_row_count": 1,
+                "baseline_removed_row_count": 1,
+                "avg_topk_overlap_count": 1.0,
+            },
+        }
+
+    monkeypatch.setattr(diff_tool, "build_selector_pair_topk_symbol_diff", _fake_build_selector_pair_topk_symbol_diff)
+
+    exit_code = diff_tool.main(
+        [
+            "--baseline-manifest",
+            str(tmp_path / "baseline.json"),
+            "--candidate-manifest",
+            str(tmp_path / "candidate.json"),
+            "--trader-type",
+            "stable",
+            "--split",
+            "val",
+            "--top-k",
+            "10",
+            "--output",
+            str(output_path),
+        ]
+    )
+
+    assert exit_code == 0
+    payload = json.loads(output_path.read_text(encoding="utf-8"))
+    assert payload["metadata"]["trader_type"] == "stable"
+    stdout = capsys.readouterr().out
+    assert "只读诊断" in stdout

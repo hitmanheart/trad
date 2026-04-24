@@ -328,6 +328,8 @@ MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
         "explorer_repair_horizon_confirmation_v1",
         "stable_compounding_consistency_v1",
         "stable_compounding_quality_floor_v1",
+        "stable_short_mid_confirmation_floor_v1",
+        "stable_high_certainty_trade_quality_v1",
     }
 )
 
@@ -337,6 +339,8 @@ FORMAL_MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
         "explorer_repair_horizon_confirmation_v1",
         "stable_compounding_consistency_v1",
         "stable_compounding_quality_floor_v1",
+        "stable_short_mid_confirmation_floor_v1",
+        "stable_high_certainty_trade_quality_v1",
     }
 )
 
@@ -383,6 +387,36 @@ MULTI_HORIZON_RANKER_LABEL_DEFAULTS: dict[str, dict[str, Any]] = {
             "60d_return_floor": 0.06,
             "20d_max_drawdown_ceiling": 0.16,
             "60d_max_drawdown_ceiling": 0.22,
+        },
+    },
+    "stable_short_mid_confirmation_floor_v1": {
+        "return_horizon_weights": {"5d": 0.12, "10d": 0.23, "20d": 0.35, "60d": 0.30},
+        "drawdown_penalty_weights": {"10d": 0.25, "20d": 0.35, "60d": 0.40},
+        "terminal_loss_penalty_weights": {"5d": 0.15, "10d": 0.20, "20d": 0.30, "60d": 0.35},
+        "hard_risk_guards": {
+            "5d_return_floor": -0.03,
+            "10d_return_floor": -0.02,
+            "20d_return_floor": 0.02,
+            "60d_return_floor": 0.06,
+            "10d_max_drawdown_ceiling": 0.16,
+            "20d_max_drawdown_ceiling": 0.18,
+            "60d_max_drawdown_ceiling": 0.24,
+        },
+    },
+    "stable_high_certainty_trade_quality_v1": {
+        "return_horizon_weights": {"5d": 0.20, "10d": 0.35, "20d": 0.35, "60d": 0.10},
+        "return_reward_caps": {"5d": 0.015, "10d": 0.030, "20d": 0.050, "60d": 0.080},
+        "drawdown_penalty_weights": {"5d": 0.10, "10d": 0.30, "20d": 0.40, "60d": 0.20},
+        "terminal_loss_penalty_weights": {"5d": 0.15, "10d": 0.25, "20d": 0.35, "60d": 0.25},
+        "hard_risk_guards": {
+            "5d_return_floor": -0.01,
+            "10d_return_floor": -0.01,
+            "20d_return_floor": 0.00,
+            "60d_return_floor": -0.03,
+            "5d_max_drawdown_ceiling": 0.06,
+            "10d_max_drawdown_ceiling": 0.08,
+            "20d_max_drawdown_ceiling": 0.12,
+            "60d_max_drawdown_ceiling": 0.18,
         },
     },
 }
@@ -819,6 +853,11 @@ def build_ranker_label_from_multi_horizon_outcomes(
     required_return_horizons = sorted(resolved_return_weights.keys())
     if any(h not in norm_returns for h in required_return_horizons):
         return None
+    resolved_return_caps = {
+        _normalize_horizon_key(key): float(val)
+        for key, val in dict(family_defaults.get("return_reward_caps") or {}).items()
+        if _normalize_horizon_key(key) and safe_float(val) is not None and float(val) > 0.0
+    }
 
     guards = {
         "20d_return_floor": -0.12,
@@ -842,7 +881,10 @@ def build_ranker_label_from_multi_horizon_outcomes(
     )
 
     weighted_return = float(
-        sum(float(norm_returns[horizon]) * float(weight) for horizon, weight in resolved_return_weights.items())
+        sum(
+            min(float(norm_returns[horizon]), float(resolved_return_caps.get(horizon, float("inf")))) * float(weight)
+            for horizon, weight in resolved_return_weights.items()
+        )
     )
     drawdown_penalty = float(
         sum(
@@ -858,7 +900,15 @@ def build_ranker_label_from_multi_horizon_outcomes(
     )
 
     hard_penalty = 0.0
-    for horizon in ("20d", "60d"):
+    guard_horizons = sorted(
+        {
+            str(key).split("_", 1)[0]
+            for key in guards
+            if str(key).endswith(("_return_floor", "_max_drawdown_ceiling"))
+            and str(key).split("_", 1)[0]
+        }
+    )
+    for horizon in guard_horizons:
         ret_floor = safe_float(guards.get(f"{horizon}_return_floor"))
         ret_value = safe_float(norm_returns.get(horizon))
         if ret_floor is not None and ret_value is not None and ret_value < ret_floor:

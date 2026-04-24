@@ -665,6 +665,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
             - 若 `tmpfs` 空间不足，允许自动删掉“当前批次以外”的旧 run 缓存目录后重试一次；不得删除当前批次目录，也不得碰正式留痕；
             - 正式读板 / adopt 判断仍只能看 manifest、`stock_selection_quality_frozen_snapshot_path`、repair history，禁止把临时 cache 目录当成正式证据；
             - 人话：可以复用“同一批实验的重复备料”，但不能复用“别批次、别条件”的旧数据，否则会把实验公平性搞坏。
+            - paired-control 失败或混合信号需要解释“为什么少赚钱”时，允许使用只读诊断入口 `tools/diagnostics/build_selector_pair_top10_symbol_diff.py` 重建同窗口 SSOT 分组并比较两份 manifest 的同一 trader topK 差异；输出只能落到 `temp/` 或显式 `--output` 指定路径，默认消费者是研究复盘 / 人工评审，不得作为正式 adopt 证据替代 `manifest / frozen quality snapshot / repair history`。
+            - 该诊断报告可以列出 candidate 新增票、baseline 被挤出票的 `symbol / as_of_date / score / future_return / future_max_drawdown / profile_features`；它不写 selector registry，不更新 latest/history，不改变订单、Team Gate 权重或 held 主裁决。
+            - 人话：正式能不能上线还是看正规成绩单；这个工具只负责把“哪几只股票被换掉导致赚钱变差或更稳”讲清楚。
           - 自 `2026-04-14` 起，selector 共享基线允许进入“标签域公平配对实验”：
             - 统一入口仍是 `tools/run_stock_selector_quality_repair.py`；
             - 当前最小预设只允许 `l1_raw_return_all / l2_industry_neutral_off_all / l3_time_decay_half_life_42 / l4_raw_return_plus_no_industry_neutral`；
@@ -1029,18 +1032,19 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `opportunistic` 当前生产候选方向：`selector_opportunistic_style_horizon_weighting_v1`（已从研究态假设推进为正式 preset 候选），目标是按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重新定义收益与回撤惩罚，保留短中期弹性，但禁止把北交所/小票深回撤轮动股大批推入前 10。
       - `stable` 当前已证伪方向（2026-04-23，北京时间）：`fscope_s / stable_minus_crash_tail_v2` 在修复 `shared_dataset_build_incomplete` 后已按同窗口公平复跑；`weighted_top10_avg_return` 从 `0.0414` 降到 `-0.1101`、`weighted_total_score` 从 `0.0075` 降到 `-0.0296`，两项都属材料性负向；必须 `review_status=negative / adoption_recommendation=do_not_adopt`，且不得继续重复跑同 preset。人话：这条“简单删 `crash_tail_ratio_20d`”的路已经正式证明会把 `stable` 真钱前排带坏，不要再浪费训练轮次。
       - `stable` 当前新增证伪方向（2026-04-24，北京时间）：`selector_stable_compounding_consistency_v1` 已完成 paired control，但最新报告 `runtime_data/stock_selector_quality_repair_history/2026-04-23__selector_quality_repair__20260423T140759Z.json` 显示 `delta_weighted_top10_avg_return=-0.0259`、`delta_weighted_total_score=+0.0094`；前排差异样本 `runtime_data/tmp/stable_pair_top10_diff_sample_20260423.json` 显示最新 20 个 val 日前 10 平均只重合 `0.05/10`，candidate 新增票平均 `20d=-0.0058 / 60d=+0.0505`，弱于 baseline 被挤出票的 `20d=+0.0210 / 60d=+0.0759`。必须 `review_status=negative / adoption_recommendation=do_not_adopt`，且不得继续重复跑同 preset。人话：这条题不是“更稳更赚”，而是把 `stable` 前排 almost 全换成了更平但更弱的票。
-      - `stable` 下一假设默认方向（2026-04-24，北京时间）：`selector_stable_compounding_quality_floor_v1`，目标是先守住 `20d / 60d` 中长复利收益地板，再用较浅回撤和路径平滑度加分，避免低波动但赚钱不够的票被顶到前排。
+      - `stable` 当前生产标签（2026-04-24，北京时间）：`selector_stable_compounding_quality_floor_v1` 已完成 paired control 并人工显式 targeted adopt，正式 registry 当前仍读该生产版本。
+      - `stable` 下一候选方向（2026-04-25，北京时间）：`selector_stable_short_mid_confirmation_floor_v1`，目标是在保留 `20d / 60d` 中长复利收益地板时，把 `5d / 10d / 20d` 短中期确认纳入硬风险线，防止 `selector_stable_drawdown_aware_compounding_quality_v2` 暴露出的“60 日后验更好但 5d/10d/20d 前排赚钱明显变差”的换票问题；该方向只允许 paired-control 验证，不得直接 adopt。
       - `stable` 下一条标签契约草案（2026-04-24，北京时间，强约束）
         - 当前定位：`label_domain only`（老师信号实验，人话：先改模型学什么题，不改它看到哪些原料），且 `implementation_status=implemented_preset_pending_paired_control`。
-        - 当前训练目标：先奖励 `20d / 60d` 持续正收益与真实复利边，再在此基础上奖励路径平滑与较浅回撤；允许参考 `5d / 10d`，但不得让“低波动假象”掩盖中长收益偏弱。
-        - 设计期固定权重：收益权重建议向 `20d / 60d` 倾斜，并新增 `20d / 60d` 收益地板优先级；人话：`stable` 先看“能不能慢慢赚”，再看“是不是更平”。
-        - 设计期风险惩罚：回撤惩罚继续保留，但必须排在“收益地板”之后；若票的 `20d / 60d` 收益已经明显弱于 baseline 前排，不得仅凭较浅回撤获得高排序。
-        - 设计期硬约束：candidate 新增前排股票的 `20d / 60d` 平均收益不得系统性弱于 baseline 被挤出票；前 10 不得再次出现 `avg_overlap_count` 接近 `0` 的过度翻桌。
-        - 路径一致性守则：`20d / 60d` 持续为正且回撤较浅的票，必须排在“低波动但后续复利边不足”的票前面；candidate 新前 10 必须继续保留真实复利边，而不是只保留“看起来更稳”。
-        - 业务验收：paired control 下至少满足 `stable_weighted_top10_avg_return_delta_positive_or_materially_less_negative`、`stable_weighted_total_score_not_materially_worse`、`candidate_added_20d_60d_avg_not_weaker_than_removed`、`front_row_not_full_churn_without_gain`、`non_target_traders_unchanged_or_explicitly_reviewed`。
-        - 停止条件：若出现 `weighted_top10_avg_return_material_negative`、`weighted_total_score_material_negative`、`candidate_added_20d_60d_avg_weaker_than_removed`、`front_row_almost_full_replacement_without_compounding_gain`，必须停止，不得包装成“更稳”。
+        - 当前训练目标：奖励 `5d / 10d / 20d / 60d` 连续确认后的复利质量，惩罚短中期已转弱、终点亏损和不可接受回撤；不得让单纯低回撤或 60 日后验掩盖 `5d/10d/20d` 前排赚钱变差。
+        - 设计期固定权重：收益权重暂定 `5d=0.12 / 10d=0.23 / 20d=0.35 / 60d=0.30`；人话：`stable` 仍重视中长复利，但不能无视短中期已经变弱。
+        - 设计期风险惩罚：终点亏损惩罚暂定 `5d=0.15 / 10d=0.20 / 20d=0.30 / 60d=0.35`，回撤硬线暂定 `10d=0.16 / 20d=0.18 / 60d=0.24`。
+        - 设计期硬约束：`5d_return_floor=-0.03 / 10d_return_floor=-0.02 / 20d_return_floor=0.02 / 60d_return_floor=0.06`；candidate 新增前排股票不得再次系统性弱于 baseline 被挤出票。
+        - 路径一致性守则：短中期确认与中长复利必须同时成立；不能只靠 `60d` 更好和更低回撤，把 `5d/10d/20d` 更弱的票推到 stable 前排。
+        - 业务验收：paired control 下至少满足 `delta_weighted_top10_avg_return >= +0.002`、`delta_weighted_total_score >= +0.001`、symbol 级新增票相对被挤出票 `avg_ret_5d >= -0.005 / avg_ret_10d >= 0 / avg_ret_20d >= 0 / avg_ret_60d >= 0`。
+        - 停止条件：若出现 `5d/10d/20d` 新增票显著弱于被挤出票，或只靠更高 60 日后验 / 更低回撤换分，即使综合分改善也不得 adopt。
         - 当前工程边界：formal preset、label family 与最小单测已补齐，`formal_preset_precheck.status` 固定为 `formal_preset_trainable_by_default`；但在 paired control 证据落地前，`formal_selector_registry_change_allowed=false` 必须保留，禁止直接 adopt。
-        - 固定禁止重复：`fscope_s`、`stable_minus_crash_tail_v2`、`delete_crash_tail_ratio_20d_only`、`selector_stable_compounding_consistency_v1`。
+        - 固定禁止重复：`fscope_s`、`stable_minus_crash_tail_v2`、`delete_crash_tail_ratio_20d_only`、`selector_stable_compounding_consistency_v1`、`selector_stable_drawdown_aware_compounding_quality_v2`。
       - 固定读板补充（2026-04-23，北京时间）：`formal_evidence_summary.responsibility_layer_1_capability_handoff.selector_repair_next_hypotheses[*].formal_preset_precheck` 必须明确输出 `dataset_precheck / training_precheck / formal_apply_blockers / next_required_evidence`；`selector_opportunistic_style_horizon_weighting_v1` 当前为正式 preset，dataset 与 training 默认放行；未列入 formal family 的其他多周期标签仍必须走研究开关。人话：以后看这条候选假设，要能直接知道“能不能正式训、为什么能训、上线前还缺哪一步人工 adopt 与回滚留痕”。
         - 设计期固定权重：收益权重暂定 `5d=0.30 / 10d=0.35 / 20d=0.25 / 60d=0.10`；人话：机会型更看短中期赚钱，但不能完全不看 20d/60d 后劲。
         - 设计期风险惩罚：回撤惩罚暂定 `20d=0.45 / 60d=0.55`，终点大亏惩罚暂定 `20d=0.40 / 60d=0.60`；若 `20d_return < -0.12`、`60d_return < -0.20`、`20d_max_drawdown > 0.25` 或 `60d_max_drawdown > 0.35`，不得被高 5d/10d 弹性直接抵消。

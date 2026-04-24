@@ -4989,6 +4989,22 @@
     - 新 stable 假设建议：`selector_stable_short_mid_confirmation_floor_v1`，目标不是继续加重 60 日和低回撤，而是在保留复利与回撤约束时加入 `5d/10d/20d` 短中期确认地板，防止把“短中期已经明显走弱、只剩 60 日后验好看”的票推到 stable 前排；
     - 职责边界：仍属于第 1 层 selector 票池质量，只改候选排序假设；不得改 Team Gate 权重、正式订单、正式 held 主裁决；
     - 停止条件：如果下一条假设不能同时改善 `5d/10d/20d` 新增票质量，或只靠更高回撤换收益，禁止 targeted adopt。
+  - S3 symbol 级前排差异诊断工具落地与报告（2026-04-25，北京时间）：
+    - 新增只读工具：`tools/diagnostics/build_selector_pair_top10_symbol_diff.py`，用于 paired-control 后重建同窗口 SSOT 验证/测试分组，比较 baseline 与 candidate 同一 trader 的每日 topK 前排换票；
+    - 契约位置已补：`README.md` 的 LGBM 工具入口、`docs/architecture/PROJECT_CONTRACTS.md` 的 selector paired-control 纪律段；
+    - Docker 单测：`docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' tests/unit/tools/test_build_selector_pair_top10_symbol_diff.py"`，结果 `2 passed, 1 warning`；
+    - S3 正式只读生成命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/build_selector_pair_top10_symbol_diff.py --baseline-manifest runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260424_220939.json --candidate-manifest runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260424_225953.json --trader-type stable --split val --top-k 10 --output temp/stable_s3_pair_b_top10_symbol_diff.json"`；
+    - 报告产物：`temp/stable_s3_pair_b_top10_symbol_diff.json`，只写 `temp`，不写正式 `latest/history`，不改 selector registry、订单、Team Gate 权重或 held 主裁决；
+    - 报告样本：`56` 个验证日，candidate 新增前排 `552` 条，baseline 被挤出前排 `552` 条，平均 top10 重合仅 `0.142857/10`；
+    - 新增票平均收益：`5d=-0.0173608854 / 10d=-0.0314261487 / 20d=+0.0106244688 / 60d=+0.1435928463`；
+    - 被挤出票平均收益：`5d=+0.0134634708 / 10d=+0.0295929335 / 20d=+0.0373899013 / 60d=+0.0991449277`；
+    - 新增减被挤出收益差：`5d=-0.0308243562 / 10d=-0.0610190821 / 20d=-0.0267654325 / 60d=+0.0444479185`；
+    - 新增减被挤出回撤差：`5d=-0.0122293926 / 10d=-0.0151063196 / 20d=-0.0197613692 / 60d=-0.0565903944`；
+    - 反复新增前排票：`603056.SH` 出现 `48` 次但 `20d=-0.0457 / 60d=-0.0999`，`002236.SZ` 出现 `48` 次但 `10d=-0.0208 / 20d=-0.0126`，`002415.SZ` 出现 `46` 次但 `10d=-0.0128 / 20d=-0.0146`，说明 S3 不是只偶然错一两只票，而是系统性把若干短中期偏弱票顶到 stable 前排；
+    - 极端风险样本：`600200.SH` 在 candidate 新增前排中出现 `15` 次，平均 `5d=-0.2456 / 10d=-0.4175 / 20d=-0.4516 / 60d=-0.4768 / 20d_dd=0.6113`，其中 `2025-12-03` 样本 `10d=-0.7184 / 20d=-0.6398 / 60d=-0.6506`；
+    - 被挤出票中存在明显赚钱样本：如 `688109.SH` 在 `2025-09-19` 的 `10d=+1.5147 / 20d=+1.9181 / 60d=+2.7138` 被 baseline 选中但 candidate 挤出，`605178.SH` 在 `2025-10-13` 的 `10d=+1.1217 / 20d=+1.7203 / 60d=+2.2919` 被挤出；
+    - 业务结论：S3 不是稳定增强，不能 adopt；它确实降低平均回撤并提高 60 日后验，但代价是显著牺牲 `5d/10d/20d` 前排赚钱能力，还把少数后续暴跌票反复推入 stable 前排；
+    - 对下一假设的约束：`selector_stable_short_mid_confirmation_floor_v1` 必须显式防止短中期已弱化的票进入前排，不能只继续提高 60 日和低回撤权重；后续验收必须同时看 symbol 级新增票清单，而不能只看总分。
   - `selector_stable_short_mid_confirmation_floor_v1` contract-first 设计（2026-04-25，北京时间）：
     - 目标：把 S3 暴露出的“短中期明显走弱但 60 日后验好看”的前排误选挡住，让 stable 回到“稳稳赚钱，而不是只看远期和低回撤”的职责；
     - 当前结构：`stable_compounding_quality_floor_v1` 的 hard guard 只实际覆盖 `20d/60d`，且 S3 复用 S2 后仍把 `5d/10d/20d` 更差的行顶到前排；
@@ -5012,6 +5028,22 @@
     - 隔离真钱验收：若 paired-control 通过，再跑隔离 replay，要求 `stable__20 candidate_total_return - equal_weight_total_return > 0`，且 team/default 不因 stable 改动进一步恶化；
     - 门禁性质：这是 research / targeted candidate 门禁，不是正式资金硬门禁；任何 `fail` 只阻断 adopt，不影响当前生产 selector 继续使用 S2；
     - 停止条件：若仍出现 S3 式 `5d/10d/20d` 新增票显著弱于被挤出票，即使 `60d` 或综合分更好，也不得 adopt；
+    - 回退方式：本轮失败时继续读当前正式 `stable_compounding_quality_floor_v1`，不改 registry、不改 latest、不改订单。
+  - `selector_stable_short_mid_confirmation_floor_v1` 工程落地（2026-04-25，北京时间）：
+    - 本次实现范围：把 S4 从 contract-first 设计推进为可执行 formal preset 候选；仍只允许 paired-control 验证，不自动 adopt，不改正式 selector registry；
+    - 代码改动：`share/utils/stock_selection_supervised_features.py` 新增 `stable_short_mid_confirmation_floor_v1` 到 multi-horizon / formal multi-horizon 标签族，默认参数为 `return_horizon_weights={5d:0.12,10d:0.23,20d:0.35,60d:0.30}`、`terminal_loss_penalty_weights={5d:0.15,10d:0.20,20d:0.30,60d:0.35}`、`hard_risk_guards={5d_return_floor:-0.03,10d_return_floor:-0.02,20d_return_floor:0.02,60d_return_floor:0.06,10d_max_drawdown_ceiling:0.16,20d_max_drawdown_ceiling:0.18,60d_max_drawdown_ceiling:0.24}`；
+    - hard guard 修复：多周期 hard guard 从固定只检查 `20d/60d` 改为按配置 key 自动识别 horizon，因此 S4 的 `5d/10d` 地板会真实生效，不再只是软权重；
+    - preset 改动：`tools/stock_selector_quality_repair_presets.py` 新增 `selector_stable_short_mid_confirmation_floor_v1`，`paired_control_role=stable_label_only_delta`，只覆盖 `stable.label_family=stable_short_mid_confirmation_floor_v1`；
+    - repair priority：`_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"]` 已从 S2 更新为 S4；含义是下一条修题建议改为 S4，不代表正式生产切换，当前正式生产仍读 S2；
+    - CLI 入口：`tools/run_stock_selector_quality_repair.py --retrain-trader-label-domain-experiment selector_stable_short_mid_confirmation_floor_v1`；
+    - formal evidence 读板：`zservices/preflight/formal_evidence_summary_service.py` 的 stable 下一假设已同步改为 S4，并把验收从“20d/60d 不弱”升级为“5d/10d/20d/60d symbol 新增票质量都要过线”；
+    - 文档同步：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md` 已明确 S4 是下一候选，不是当前正式生产版本；
+    - Docker 定向验证 1：`docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' tests/unit/share/utils/test_lgbm_ranker_label_family.py tests/unit/tools/test_run_stock_selector_quality_repair.py -k 'stable_short_mid or stable_compounding_quality_floor_label_domain_experiment or stable_drawdown_aware_compounding_quality_v2 or stable_scope' tests/unit/test_formal_evidence_summary_service.py -k 'stable'"`，结果 `11 passed, 66 deselected, 1 warning`；
+    - Docker 定向验证 2：`docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' tests/unit/zservices/training/test_lgbm_fix_lgbm_2_runtime.py -k 'multi_horizon_label or stable_quality_floor or formal_stable'"`，结果 `5 passed, 15 deselected, 1 warning`；
+    - Docker 完整相关验证：`docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' tests/unit/share/utils/test_lgbm_ranker_label_family.py tests/unit/tools/test_run_stock_selector_quality_repair.py tests/unit/test_formal_evidence_summary_service.py tests/unit/tools/test_build_selector_pair_top10_symbol_diff.py"`，结果 `79 passed, 1 warning`；
+    - 下一步执行命令草案：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-trader-label-domain-experiment selector_stable_short_mid_confirmation_floor_v1 --retrain-paired-control-run-id <pair_id> --retrain-max-date-yyyymmdd 20260423 --no-auto-adopt"`；
+    - 验收口径：paired-control 必须满足 `delta_weighted_top10_avg_return >= +0.002`、`delta_weighted_total_score >= +0.001`，并用 `tools/diagnostics/build_selector_pair_top10_symbol_diff.py` 复查 candidate 新增票相对被挤出票的 `5d/10d/20d/60d` 质量；
+    - 停止条件：若 S4 仍重复 S3 式“60d 更好但 5d/10d/20d 更差”，即使综合分更高也不得 adopt；
     - 回退方式：本轮失败时继续读当前正式 `stable_compounding_quality_floor_v1`，不改 registry、不改 latest、不改订单。
   - 备选方案（更强但更复杂）：
     - 生成 `60` 个交易日隔离快照和计划，再跑 60 日 replay 对照，专门验证 stable / explorer 的中长窗收益与回撤；

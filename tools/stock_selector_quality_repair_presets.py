@@ -330,6 +330,30 @@ TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
             "当前只是手动 paired-control 实验入口，不改变 stable 默认 priority，也不直接 adopt。"
         ),
     ),
+    "selector_stable_short_mid_confirmation_floor_v1": _build_trader_label_domain_experiment_preset(
+        paired_control_role="stable_label_only_delta",
+        trader_type="stable",
+        trader_overrides={"label_family": "stable_short_mid_confirmation_floor_v1"},
+        sample_time_decay_half_life_days=84,
+        experiment_note=(
+            "Selector-Hyp-S4: stable 改用 short_mid_confirmation_floor 多周期标签，"
+            "在保留 20d/60d 中长复利收益地板时加入 5d/10d/20d 短中期确认硬线，"
+            "防止短中期已明显走弱、只剩 60 日后验好看的票进入 stable 前排；"
+            "当前只是手动 paired-control 实验入口，不直接 adopt。"
+        ),
+    ),
+    "selector_stable_high_certainty_trade_quality_v1": _build_trader_label_domain_experiment_preset(
+        paired_control_role="stable_label_only_delta",
+        trader_type="stable",
+        trader_overrides={"label_family": "stable_high_certainty_trade_quality_v1"},
+        sample_time_decay_half_life_days=84,
+        experiment_note=(
+            "Selector-Hyp-S5: stable 改用 high_certainty_trade_quality 多周期标签，"
+            "奖励 5d/10d/20d 温和正收益与低回撤，超过小赚目标后收益封顶，"
+            "重罚短中期亏损、深回撤和尾部亏损；"
+            "目标是让 stable 做高确定性小赚交易，而不是温和波段。"
+        ),
+    ),
 }
 RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
     "selector_opportunistic_style_horizon_weighting_v1": _build_trader_label_domain_experiment_preset(
@@ -347,7 +371,7 @@ RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] 
     ),
 }
 _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS: dict[str, str] = {
-    "stable": "selector_stable_compounding_quality_floor_v1",
+    "stable": "selector_stable_high_certainty_trade_quality_v1",
     "opportunistic": "selector_opportunistic_style_horizon_weighting_v1",
     "explorer": "selector_explorer_repair_horizon_confirmation_v1",
 }

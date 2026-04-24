@@ -1,0 +1,517 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/diagnostics/build_selector_pair_top10_symbol_diff.py
+文件名：build_selector_pair_top10_symbol_diff.py
+文件职责：只读生成 selector paired-control 前排换票 symbol 级差异报告。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import pickle
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+
+_DIAGNOSTIC_VERSION = "selector_pair_top10_symbol_diff_v1"
+_DEFAULT_PROFILE_FEATURES = (
+    "avg_amount_60d",
+    "total_mv_log",
+    "circ_mv_log",
+    "return_5d",
+    "return_10d",
+    "return_20d",
+    "return_60d",
+    "volatility_20d",
+    "pullback_from_20d_high",
+    "sector_heat_strength",
+    "industry_flow_balance_ratio",
+    "market_risk_level_code",
+    "crash_tail_ratio_20d",
+)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"json_payload_not_object:{Path(path).as_posix()}")
+    return payload
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _safe_float(value: Any) -> float | None:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(parsed):
+        return None
+    return parsed
+
+
+def _safe_mean(values: list[float | None]) -> float | None:
+    clean_values = [float(item) for item in values if item is not None and math.isfinite(float(item))]
+    if not clean_values:
+        return None
+    return float(sum(clean_values) / len(clean_values))
+
+
+def _normalize_horizon_map(raw_map: Any, row_index: int) -> dict[str, float | None]:
+    if not isinstance(raw_map, dict):
+        return {}
+    output: dict[str, float | None] = {}
+    for horizon_key, horizon_values in raw_map.items():
+        try:
+            output[str(horizon_key)] = _safe_float(horizon_values[row_index])
+        except (IndexError, TypeError, KeyError):
+            output[str(horizon_key)] = None
+    return output
+
+
+def _resolve_model_path(raw_path: str, *, manifest_path: Path) -> Path:
+    model_path = Path(str(raw_path))
+    if model_path.exists():
+        return model_path
+    cwd_path = Path.cwd() / model_path
+    if cwd_path.exists():
+        return cwd_path
+    manifest_relative_path = manifest_path.parent / model_path
+    if manifest_relative_path.exists():
+        return manifest_relative_path
+    raise FileNotFoundError(f"model_path_not_found:{raw_path}")
+
+
+def _extract_model(bundle: Any) -> Any:
+    if isinstance(bundle, dict):
+        for key in ("model", "ranker", "estimator"):
+            model = bundle.get(key)
+            if model is not None and hasattr(model, "predict"):
+                return model
+    if hasattr(bundle, "predict"):
+        return bundle
+    raise ValueError("invalid_model_bundle_missing_predict")
+
+
+def _load_model(model_path: Path) -> Any:
+    return _extract_model(pickle.loads(Path(model_path).read_bytes()))
+
+
+def _build_request_from_manifest(
+    *,
+    manifest: dict[str, Any],
+    trader_type: str,
+    split: str,
+) -> tuple[Any, list[str], dict[str, Any]]:
+    from zservices.training.stock_selection_quality_service import _build_shared_requests_from_manifest
+
+    requests, model_entry_by_trader, feature_cols = _build_shared_requests_from_manifest(
+        manifest=manifest,
+        trader_filter={str(trader_type).strip().lower()},
+    )
+    if not requests:
+        raise ValueError(f"manifest_has_no_request_for_trader:{trader_type}")
+    request = requests[0]
+    return request, list(feature_cols), dict(model_entry_by_trader[str(trader_type).strip().lower()])
+
+
+def _iter_ranker_groups(
+    *,
+    request: Any,
+    split: str,
+    max_groups: int | None,
+    max_symbols_per_day: int | None,
+) -> tuple[Any, dict[str, Any]]:
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import iter_ssot_cross_section_ranker_groups
+
+    return iter_ssot_cross_section_ranker_groups(
+        cfg=request.cfg,
+        encode_relevance=request.encode_relevance,
+        include_splits=(str(split),),
+        max_groups=max_groups,
+        max_symbols_per_day=max_symbols_per_day,
+    )
+
+
+def _feature_snapshot(
+    *,
+    feature_matrix: np.ndarray,
+    row_index: int,
+    feature_cols: list[str],
+    profile_feature_cols: tuple[str, ...],
+) -> dict[str, float | None]:
+    if not profile_feature_cols:
+        return {}
+    position_by_feature = {str(feature_name): feature_index for feature_index, feature_name in enumerate(feature_cols)}
+    snapshot: dict[str, float | None] = {}
+    for feature_name in profile_feature_cols:
+        feature_index = position_by_feature.get(str(feature_name))
+        if feature_index is None:
+            continue
+        try:
+            snapshot[str(feature_name)] = _safe_float(feature_matrix[row_index, feature_index])
+        except (IndexError, TypeError):
+            snapshot[str(feature_name)] = None
+    return snapshot
+
+
+def _build_row_payload(
+    *,
+    as_of_date: str,
+    symbol: str,
+    row_index: int,
+    baseline_score: float,
+    candidate_score: float,
+    future_returns_by_horizon: dict[str, Any],
+    future_max_drawdowns_by_horizon: dict[str, Any],
+    feature_matrix: np.ndarray,
+    feature_cols: list[str],
+    profile_feature_cols: tuple[str, ...],
+) -> dict[str, Any]:
+    return {
+        "as_of_date": str(as_of_date),
+        "symbol": str(symbol),
+        "row_index": int(row_index),
+        "baseline_score": _safe_float(baseline_score),
+        "candidate_score": _safe_float(candidate_score),
+        "score_delta": _safe_float(float(candidate_score) - float(baseline_score)),
+        "future_returns_by_horizon": _normalize_horizon_map(future_returns_by_horizon, row_index),
+        "future_max_drawdowns_by_horizon": _normalize_horizon_map(future_max_drawdowns_by_horizon, row_index),
+        "profile_features": _feature_snapshot(
+            feature_matrix=feature_matrix,
+            row_index=int(row_index),
+            feature_cols=feature_cols,
+            profile_feature_cols=profile_feature_cols,
+        ),
+    }
+
+
+def _top_indices(scores: np.ndarray, *, top_k: int) -> list[int]:
+    if scores.size == 0:
+        return []
+    limit = min(int(top_k), int(scores.size))
+    ranked_indices = np.argsort(-np.asarray(scores, dtype=float), kind="mergesort")
+    return [int(item) for item in ranked_indices[:limit]]
+
+
+def _summarize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    horizon_keys = sorted(
+        {
+            str(horizon_key)
+            for row in rows
+            for horizon_key in (row.get("future_returns_by_horizon") or {}).keys()
+        }
+    )
+    feature_keys = sorted(
+        {
+            str(feature_key)
+            for row in rows
+            for feature_key in (row.get("profile_features") or {}).keys()
+        }
+    )
+    return {
+        "row_count": int(len(rows)),
+        "avg_return_by_horizon": {
+            horizon_key: _safe_mean(
+                [
+                    (row.get("future_returns_by_horizon") or {}).get(horizon_key)
+                    for row in rows
+                ]
+            )
+            for horizon_key in horizon_keys
+        },
+        "avg_max_drawdown_by_horizon": {
+            horizon_key: _safe_mean(
+                [
+                    (row.get("future_max_drawdowns_by_horizon") or {}).get(horizon_key)
+                    for row in rows
+                ]
+            )
+            for horizon_key in horizon_keys
+        },
+        "avg_profile_features": {
+            feature_key: _safe_mean(
+                [
+                    (row.get("profile_features") or {}).get(feature_key)
+                    for row in rows
+                ]
+            )
+            for feature_key in feature_keys
+        },
+    }
+
+
+def _diff_numeric_maps(left: dict[str, Any], right: dict[str, Any]) -> dict[str, float | None]:
+    keys = sorted(set(left.keys()) | set(right.keys()))
+    output: dict[str, float | None] = {}
+    for key in keys:
+        left_value = _safe_float(left.get(key))
+        right_value = _safe_float(right.get(key))
+        if left_value is None or right_value is None:
+            output[key] = None
+        else:
+            output[key] = float(left_value - right_value)
+    return output
+
+
+def _trim_rows(rows: list[dict[str, Any]], *, max_rows: int) -> list[dict[str, Any]]:
+    if int(max_rows) <= 0:
+        return []
+    return list(rows[: int(max_rows)])
+
+
+def _sort_rows_by_return(rows: list[dict[str, Any]], *, horizon: str, reverse: bool, limit: int) -> list[dict[str, Any]]:
+    def _row_sort_key(row: dict[str, Any]) -> float:
+        value = _safe_float((row.get("future_returns_by_horizon") or {}).get(horizon))
+        if value is None:
+            return float("-inf") if reverse else float("inf")
+        return float(value)
+
+    return list(sorted(rows, key=_row_sort_key, reverse=bool(reverse))[: int(limit)])
+
+
+def build_selector_pair_topk_symbol_diff(
+    *,
+    baseline_manifest_path: Path,
+    candidate_manifest_path: Path,
+    trader_type: str,
+    split: str = "val",
+    top_k: int = 10,
+    max_groups: int | None = None,
+    max_symbols_per_day: int | None = None,
+    profile_feature_cols: tuple[str, ...] = _DEFAULT_PROFILE_FEATURES,
+    max_output_rows_per_side: int = 1000,
+) -> dict[str, Any]:
+    baseline_manifest = _read_json(Path(baseline_manifest_path))
+    candidate_manifest = _read_json(Path(candidate_manifest_path))
+    baseline_request, baseline_feature_cols, baseline_model_entry = _build_request_from_manifest(
+        manifest=baseline_manifest,
+        trader_type=trader_type,
+        split=split,
+    )
+    _, candidate_feature_cols, candidate_model_entry = _build_request_from_manifest(
+        manifest=candidate_manifest,
+        trader_type=trader_type,
+        split=split,
+    )
+    if baseline_feature_cols != candidate_feature_cols:
+        raise ValueError("manifest_feature_cols_mismatch_for_symbol_diff")
+
+    baseline_model_path = _resolve_model_path(str(baseline_model_entry.get("model_path") or ""), manifest_path=Path(baseline_manifest_path))
+    candidate_model_path = _resolve_model_path(str(candidate_model_entry.get("model_path") or ""), manifest_path=Path(candidate_manifest_path))
+    baseline_model = _load_model(baseline_model_path)
+    candidate_model = _load_model(candidate_model_path)
+
+    group_iterator, dataset_stats = _iter_ranker_groups(
+        request=baseline_request,
+        split=split,
+        max_groups=max_groups,
+        max_symbols_per_day=max_symbols_per_day,
+    )
+    if isinstance(dataset_stats, dict) and dataset_stats.get("success") is False:
+        raise ValueError(f"dataset_rebuild_failed:{dataset_stats.get('error')}")
+
+    group_count = 0
+    overlap_counts: list[int] = []
+    candidate_added_rows: list[dict[str, Any]] = []
+    baseline_removed_rows: list[dict[str, Any]] = []
+    per_group: list[dict[str, Any]] = []
+
+    for group in group_iterator:
+        if str(group.get("split") or "") != str(split):
+            continue
+        feature_matrix = np.asarray(group.get("X"), dtype=float)
+        symbols = [str(item) for item in list(group.get("symbols") or [])]
+        if feature_matrix.ndim != 2 or feature_matrix.shape[0] != len(symbols):
+            raise ValueError(f"group_shape_symbol_mismatch:{group.get('as_of_date')}")
+        baseline_scores = np.asarray(baseline_model.predict(feature_matrix), dtype=float)
+        candidate_scores = np.asarray(candidate_model.predict(feature_matrix), dtype=float)
+        if baseline_scores.shape[0] != len(symbols) or candidate_scores.shape[0] != len(symbols):
+            raise ValueError(f"model_score_symbol_mismatch:{group.get('as_of_date')}")
+
+        baseline_top_indices = _top_indices(baseline_scores, top_k=top_k)
+        candidate_top_indices = _top_indices(candidate_scores, top_k=top_k)
+        baseline_top_set = set(baseline_top_indices)
+        candidate_top_set = set(candidate_top_indices)
+        candidate_added_indices = [row_index for row_index in candidate_top_indices if row_index not in baseline_top_set]
+        baseline_removed_indices = [row_index for row_index in baseline_top_indices if row_index not in candidate_top_set]
+        overlap_count = len(baseline_top_set & candidate_top_set)
+        overlap_counts.append(int(overlap_count))
+        group_count += 1
+
+        common_payload = {
+            "as_of_date": str(group.get("as_of_date") or ""),
+            "future_returns_by_horizon": group.get("future_returns_by_horizon") if isinstance(group.get("future_returns_by_horizon"), dict) else {},
+            "future_max_drawdowns_by_horizon": group.get("future_max_drawdowns_by_horizon") if isinstance(group.get("future_max_drawdowns_by_horizon"), dict) else {},
+            "feature_matrix": feature_matrix,
+            "feature_cols": baseline_feature_cols,
+            "profile_feature_cols": profile_feature_cols,
+        }
+        for row_index in candidate_added_indices:
+            candidate_added_rows.append(
+                _build_row_payload(
+                    **common_payload,
+                    symbol=symbols[row_index],
+                    row_index=row_index,
+                    baseline_score=float(baseline_scores[row_index]),
+                    candidate_score=float(candidate_scores[row_index]),
+                )
+            )
+        for row_index in baseline_removed_indices:
+            baseline_removed_rows.append(
+                _build_row_payload(
+                    **common_payload,
+                    symbol=symbols[row_index],
+                    row_index=row_index,
+                    baseline_score=float(baseline_scores[row_index]),
+                    candidate_score=float(candidate_scores[row_index]),
+                )
+            )
+        per_group.append(
+            {
+                "as_of_date": str(group.get("as_of_date") or ""),
+                "baseline_top_symbols": [symbols[row_index] for row_index in baseline_top_indices],
+                "candidate_top_symbols": [symbols[row_index] for row_index in candidate_top_indices],
+                "candidate_added_symbols": [symbols[row_index] for row_index in candidate_added_indices],
+                "baseline_removed_symbols": [symbols[row_index] for row_index in baseline_removed_indices],
+                "topk_overlap_count": int(overlap_count),
+            }
+        )
+
+    candidate_added_summary = _summarize_rows(candidate_added_rows)
+    baseline_removed_summary = _summarize_rows(baseline_removed_rows)
+    return {
+        "metadata": {
+            "diagnostic_version": _DIAGNOSTIC_VERSION,
+            "generated_at": _utc_now_iso(),
+            "diagnostic_scope": "readonly_selector_paired_control_explanation",
+            "formal_use_allowed": False,
+            "adoption_decision_source": False,
+            "trader_type": str(trader_type).strip().lower(),
+            "split": str(split),
+            "top_k": int(top_k),
+            "max_groups": max_groups,
+            "max_symbols_per_day": max_symbols_per_day,
+            "baseline_manifest_path": Path(baseline_manifest_path).as_posix(),
+            "candidate_manifest_path": Path(candidate_manifest_path).as_posix(),
+            "baseline_model_path": baseline_model_path.as_posix(),
+            "candidate_model_path": candidate_model_path.as_posix(),
+            "baseline_version_id": str(baseline_manifest.get("version_id") or ""),
+            "candidate_version_id": str(candidate_manifest.get("version_id") or ""),
+            "profile_feature_cols": list(profile_feature_cols),
+        },
+        "contract": {
+            "data_sources": [
+                "baseline_lgbm_manifest",
+                "candidate_lgbm_manifest",
+                "baseline_model_pickle",
+                "candidate_model_pickle",
+                "ssot_ranker_dataset_rebuild",
+            ],
+            "consumers": ["research_diagnostics", "paired_control_review", "manual_selector_repair_review"],
+            "writes_formal_latest_or_history": False,
+            "changes_selector_registry": False,
+            "changes_orders_team_gate_or_held_decision": False,
+        },
+        "dataset_stats": dataset_stats if isinstance(dataset_stats, dict) else {},
+        "summary": {
+            "group_count": int(group_count),
+            "candidate_added_row_count": int(len(candidate_added_rows)),
+            "baseline_removed_row_count": int(len(baseline_removed_rows)),
+            "avg_topk_overlap_count": _safe_mean([float(item) for item in overlap_counts]),
+            "avg_topk_overlap_ratio": (
+                _safe_mean([float(item) / float(top_k) for item in overlap_counts]) if int(top_k) > 0 else None
+            ),
+            "candidate_added_summary": candidate_added_summary,
+            "baseline_removed_summary": baseline_removed_summary,
+            "delta_added_minus_removed": {
+                "avg_return_by_horizon": _diff_numeric_maps(
+                    dict(candidate_added_summary.get("avg_return_by_horizon") or {}),
+                    dict(baseline_removed_summary.get("avg_return_by_horizon") or {}),
+                ),
+                "avg_max_drawdown_by_horizon": _diff_numeric_maps(
+                    dict(candidate_added_summary.get("avg_max_drawdown_by_horizon") or {}),
+                    dict(baseline_removed_summary.get("avg_max_drawdown_by_horizon") or {}),
+                ),
+                "avg_profile_features": _diff_numeric_maps(
+                    dict(candidate_added_summary.get("avg_profile_features") or {}),
+                    dict(baseline_removed_summary.get("avg_profile_features") or {}),
+                ),
+            },
+        },
+        "examples": {
+            "worst_candidate_added_by_10d": _sort_rows_by_return(candidate_added_rows, horizon="10d", reverse=False, limit=20),
+            "best_baseline_removed_by_10d": _sort_rows_by_return(baseline_removed_rows, horizon="10d", reverse=True, limit=20),
+        },
+        "candidate_added_rows": _trim_rows(candidate_added_rows, max_rows=max_output_rows_per_side),
+        "baseline_removed_rows": _trim_rows(baseline_removed_rows, max_rows=max_output_rows_per_side),
+        "per_group": per_group,
+    }
+
+
+def _parse_profile_feature_cols(raw_value: str) -> tuple[str, ...]:
+    value = str(raw_value or "").strip()
+    if not value:
+        return _DEFAULT_PROFILE_FEATURES
+    if value.lower() in {"none", "off", "false"}:
+        return ()
+    return tuple(item.strip() for item in value.split(",") if item.strip())
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="生成 selector paired-control topK symbol 级换票差异只读报告")
+    parser.add_argument("--baseline-manifest", required=True, help="baseline LGBM manifest 路径")
+    parser.add_argument("--candidate-manifest", required=True, help="candidate LGBM manifest 路径")
+    parser.add_argument("--trader-type", required=True, help="trader 类型：stable/trend/opportunistic/explorer")
+    parser.add_argument("--split", default="val", choices=("train", "val", "test"), help="重放 split，默认 val")
+    parser.add_argument("--top-k", type=int, default=10, help="比较每日前 K 名，默认 10")
+    parser.add_argument("--max-groups", type=int, default=None, help="最多重建多少个交易日分组；默认全量")
+    parser.add_argument("--max-symbols-per-day", type=int, default=None, help="每个交易日最多纳入多少只股票；默认全量")
+    parser.add_argument("--profile-feature-cols", default=",".join(_DEFAULT_PROFILE_FEATURES), help="画像特征列，逗号分隔；none 表示不输出")
+    parser.add_argument("--max-output-rows-per-side", type=int, default=1000, help="每侧最多输出多少条明细；默认 1000")
+    parser.add_argument("--output", required=True, help="输出 JSON 路径；建议 temp/<name>.json")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    payload = build_selector_pair_topk_symbol_diff(
+        baseline_manifest_path=Path(args.baseline_manifest),
+        candidate_manifest_path=Path(args.candidate_manifest),
+        trader_type=str(args.trader_type),
+        split=str(args.split),
+        top_k=int(args.top_k),
+        max_groups=args.max_groups,
+        max_symbols_per_day=args.max_symbols_per_day,
+        profile_feature_cols=_parse_profile_feature_cols(str(args.profile_feature_cols)),
+        max_output_rows_per_side=int(args.max_output_rows_per_side),
+    )
+    output_path = Path(args.output)
+    _write_json(output_path, payload)
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    print(f"build_selector_pair_top10_symbol_diff wrote {output_path.as_posix()}")
+    print(f"diagnostic_version {str((payload.get('metadata') or {}).get('diagnostic_version') or '')}")
+    print(f"trader_type {str((payload.get('metadata') or {}).get('trader_type') or '')}")
+    print(f"split {str((payload.get('metadata') or {}).get('split') or '')}")
+    print(f"group_count {int(summary.get('group_count') or 0)}")
+    print(f"candidate_added_row_count {int(summary.get('candidate_added_row_count') or 0)}")
+    print(f"baseline_removed_row_count {int(summary.get('baseline_removed_row_count') or 0)}")
+    print(f"avg_topk_overlap_count {summary.get('avg_topk_overlap_count')}")
+    print("只读诊断：不写正式 latest/history，不改 selector registry、订单、Team Gate 或 held 主裁决。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

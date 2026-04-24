@@ -3527,6 +3527,31 @@ def _extract_profitability_gate(promotion_evidence_payload: dict[str, Any] | Non
     return {}
 
 
+def _build_selector_quality_repair_context(
+    *,
+    paths: dict[str, Path],
+    refresh_result: dict[str, Any] | None,
+) -> dict[str, Any]:
+    payloads = _load_selector_quality_repair_payloads(paths)
+    quality_payload = payloads["quality_payload"]
+    factor_governance_payload = payloads["factor_governance_payload"]
+    promotion_evidence_payload = payloads["promotion_evidence_payload"]
+    global_group_candidates, training_group_candidates, group_candidates = _select_effective_group_candidates(
+        refresh_result=refresh_result if isinstance(refresh_result, dict) else None,
+        factor_governance_payload=factor_governance_payload if isinstance(factor_governance_payload, dict) else None,
+    )
+    return {
+        **payloads,
+        "weak_traders": _collect_weak_traders(quality_payload),
+        "global_group_candidates": global_group_candidates,
+        "training_group_candidates": training_group_candidates,
+        "group_candidates": group_candidates,
+        "profitability_gate": _extract_profitability_gate(
+            promotion_evidence_payload if isinstance(promotion_evidence_payload, dict) else None
+        ),
+    }
+
+
 def _resolve_selector_quality_repair_retrain_context(
     *,
     trader_types: list[str],
@@ -3802,6 +3827,70 @@ def _build_selector_quality_repair_decision(
     }
 
 
+def _build_selector_quality_repair_report_decision_context(
+    *,
+    runtime_dir: Path,
+    as_of_date: str,
+    retrain_paired_control_run_id: str,
+    retrain_context: dict[str, Any],
+    retrain_exclude_feature_groups: list[str] | None,
+    retrain_exclude_features: list[str] | None,
+    refresh_result: dict[str, Any],
+    retrain_result: dict[str, Any] | None,
+    adopt_result: dict[str, Any] | None,
+    rootcause_payload: dict[str, Any] | None,
+    factor_matrix_payload: dict[str, Any] | None,
+    profitability_gate: dict[str, Any] | None,
+    weak_traders: list[dict[str, Any]],
+    group_candidates: list[dict[str, Any]],
+) -> dict[str, Any]:
+    resolved_label_domain = dict(retrain_context.get("resolved_label_domain") or {})
+    resolved_feature_scope_experiment = dict(retrain_context.get("resolved_feature_scope_experiment") or {})
+    resolved_paired_control_role = str(retrain_context.get("resolved_paired_control_role") or "")
+    merged_feature_scope_spec = dict(retrain_context.get("merged_feature_scope_spec") or {})
+    effective_feature_scope_spec = dict(retrain_context.get("effective_feature_scope_spec") or {})
+    intervention_summary = _build_intervention_summary(
+        profitability_gate=profitability_gate,
+        weak_traders=weak_traders,
+        group_candidates=group_candidates,
+        refresh_result=refresh_result,
+        retrain_result=retrain_result,
+        adopt_result=adopt_result,
+    )
+    return {
+        "paired_control_plan": dict(retrain_context.get("paired_control_plan") or {}),
+        "intervention_summary": intervention_summary,
+        "decision": _build_selector_quality_repair_decision(
+            intervention_summary=intervention_summary,
+            refresh_result=refresh_result,
+            profitability_gate=profitability_gate,
+            weak_traders=weak_traders,
+        ),
+        "reference_classification": _build_reference_classification(
+            paired_control_run_id=str(retrain_paired_control_run_id or ""),
+            paired_control_role=str(resolved_paired_control_role or ""),
+            effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
+            retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
+            retrain_exclude_features=list(retrain_exclude_features or []),
+            label_domain_experiment_kind=str(resolved_label_domain.get("experiment_kind") or ""),
+        ),
+        "experiment_accounting": _build_experiment_accounting(
+            resolved_label_domain=dict(resolved_label_domain or {}),
+            resolved_feature_scope_experiment=dict(resolved_feature_scope_experiment or {}),
+            retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
+            retrain_exclude_features=list(retrain_exclude_features or []),
+            merged_feature_scope_spec=dict(merged_feature_scope_spec or {}),
+            effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
+        ),
+        "priority_repair_plan": _build_priority_repair_plan(
+            runtime_dir=runtime_dir,
+            as_of_date=str(as_of_date),
+            rootcause_payload=rootcause_payload,
+            factor_matrix_payload=factor_matrix_payload,
+        ),
+    }
+
+
 def _build_selector_quality_repair_acceptance_context(
     *,
     runtime_dir: Path,
@@ -3929,47 +4018,21 @@ def _build_selector_quality_repair_report(
     group_candidates: list[dict[str, Any]],
     profitability_gate: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    resolved_label_domain = dict(retrain_context.get("resolved_label_domain") or {})
-    resolved_feature_scope_experiment = dict(retrain_context.get("resolved_feature_scope_experiment") or {})
-    resolved_paired_control_role = str(retrain_context.get("resolved_paired_control_role") or "")
-    merged_feature_scope_spec = dict(retrain_context.get("merged_feature_scope_spec") or {})
-    effective_feature_scope_spec = dict(retrain_context.get("effective_feature_scope_spec") or {})
-    paired_control_plan = dict(retrain_context.get("paired_control_plan") or {})
-    intervention_summary = _build_intervention_summary(
-        profitability_gate=profitability_gate,
-        weak_traders=weak_traders,
-        group_candidates=group_candidates,
+    decision_context = _build_selector_quality_repair_report_decision_context(
+        runtime_dir=runtime_dir,
+        as_of_date=str(as_of_date),
+        retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
+        retrain_context=retrain_context,
+        retrain_exclude_feature_groups=retrain_exclude_feature_groups,
+        retrain_exclude_features=retrain_exclude_features,
         refresh_result=refresh_result,
         retrain_result=retrain_result,
         adopt_result=adopt_result,
-    )
-    decision = _build_selector_quality_repair_decision(
-        intervention_summary=intervention_summary,
-        refresh_result=refresh_result,
-        profitability_gate=profitability_gate,
-        weak_traders=weak_traders,
-    )
-    reference_classification = _build_reference_classification(
-        paired_control_run_id=str(retrain_paired_control_run_id or ""),
-        paired_control_role=str(resolved_paired_control_role or ""),
-        effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
-        retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
-        retrain_exclude_features=list(retrain_exclude_features or []),
-        label_domain_experiment_kind=str(resolved_label_domain.get("experiment_kind") or ""),
-    )
-    experiment_accounting = _build_experiment_accounting(
-        resolved_label_domain=dict(resolved_label_domain or {}),
-        resolved_feature_scope_experiment=dict(resolved_feature_scope_experiment or {}),
-        retrain_exclude_feature_groups=list(retrain_exclude_feature_groups or []),
-        retrain_exclude_features=list(retrain_exclude_features or []),
-        merged_feature_scope_spec=dict(merged_feature_scope_spec or {}),
-        effective_feature_scope_spec=dict(effective_feature_scope_spec or {}),
-    )
-    priority_repair_plan = _build_priority_repair_plan(
-        runtime_dir=runtime_dir,
-        as_of_date=str(as_of_date),
         rootcause_payload=rootcause_payload,
         factor_matrix_payload=factor_matrix_payload,
+        profitability_gate=profitability_gate,
+        weak_traders=weak_traders,
+        group_candidates=group_candidates,
     )
     quality_evidence_paths, effective_quality_payload, acceptance_summary = (
         _build_selector_quality_repair_acceptance_context(
@@ -3987,7 +4050,7 @@ def _build_selector_quality_repair_report(
         effective_quality_payload=effective_quality_payload,
         acceptance_summary=acceptance_summary,
         retrain_result=retrain_result,
-        paired_control_plan=paired_control_plan,
+        paired_control_plan=decision_context["paired_control_plan"],
     )
     acceptance_summary = _apply_adopt_headline_to_acceptance_summary(
         dict(acceptance_summary),
@@ -3998,7 +4061,7 @@ def _build_selector_quality_repair_report(
         "run_id": run_id,
         "generated_at": _utc_now_iso(),
         "facts_only": not bool(run_retrain or auto_adopt),
-        "status": str(intervention_summary.get("status") or "unknown"),
+        "status": str(decision_context["intervention_summary"].get("status") or "unknown"),
         "inputs": _build_selector_quality_repair_report_inputs(
             runtime_dir=runtime_dir,
             model_dir=model_dir,
@@ -4014,11 +4077,11 @@ def _build_selector_quality_repair_report(
             retrain_paired_control_run_id=str(retrain_paired_control_run_id or ""),
             retrain_context=retrain_context,
         ),
-        "decision": decision,
-        "reference_classification": reference_classification,
-        "experiment_accounting": experiment_accounting,
-        "priority_repair_plan": priority_repair_plan,
-        "paired_control_plan": paired_control_plan,
+        "decision": decision_context["decision"],
+        "reference_classification": decision_context["reference_classification"],
+        "experiment_accounting": decision_context["experiment_accounting"],
+        "priority_repair_plan": decision_context["priority_repair_plan"],
+        "paired_control_plan": decision_context["paired_control_plan"],
         "acceptance_protocol": _build_selector_acceptance_protocol(),
         "adopt_readiness": adopt_readiness,
         "acceptance_summary": acceptance_summary,
@@ -4030,7 +4093,7 @@ def _build_selector_quality_repair_report(
         "global_group_candidates": global_group_candidates,
         "training_group_candidates": training_group_candidates,
         "group_candidates": group_candidates,
-        "intervention_summary": intervention_summary,
+        "intervention_summary": decision_context["intervention_summary"],
         "refresh_training_manifest_snapshot_result": refresh_result,
         "retrain_result": retrain_result,
         "adopt_result": adopt_result,
@@ -4074,22 +4137,21 @@ def run_stock_selector_quality_repair(
         refresh_training_manifest_snapshot=bool(refresh_training_manifest_snapshot),
         job_id=run_id,
     )
-    payloads = _load_selector_quality_repair_payloads(paths)
-    quality_payload = payloads["quality_payload"]
-    weekly_rollup_payload = payloads["weekly_rollup_payload"]
-    factor_governance_payload = payloads["factor_governance_payload"]
-    promotion_evidence_payload = payloads["promotion_evidence_payload"]
-    rootcause_payload = payloads["rootcause_payload"]
-    factor_matrix_payload = payloads["factor_matrix_payload"]
-
-    weak_traders = _collect_weak_traders(quality_payload)
-    global_group_candidates, training_group_candidates, group_candidates = _select_effective_group_candidates(
+    report_context = _build_selector_quality_repair_context(
+        paths=paths,
         refresh_result=refresh_result if isinstance(refresh_result, dict) else None,
-        factor_governance_payload=factor_governance_payload if isinstance(factor_governance_payload, dict) else None,
     )
-    profitability_gate = _extract_profitability_gate(
-        promotion_evidence_payload if isinstance(promotion_evidence_payload, dict) else None
-    )
+    quality_payload = report_context["quality_payload"]
+    weekly_rollup_payload = report_context["weekly_rollup_payload"]
+    factor_governance_payload = report_context["factor_governance_payload"]
+    promotion_evidence_payload = report_context["promotion_evidence_payload"]
+    rootcause_payload = report_context["rootcause_payload"]
+    factor_matrix_payload = report_context["factor_matrix_payload"]
+    weak_traders = report_context["weak_traders"]
+    global_group_candidates = report_context["global_group_candidates"]
+    training_group_candidates = report_context["training_group_candidates"]
+    group_candidates = report_context["group_candidates"]
+    profitability_gate = report_context["profitability_gate"]
     retrain_context = _resolve_selector_quality_repair_retrain_context(
         trader_types=list(trader_types),
         auto_adopt=bool(auto_adopt),
@@ -4210,7 +4272,9 @@ def _build_parser() -> argparse.ArgumentParser:
             "selector_opportunistic_front_row_drawdown_guard_v1 / "
             "selector_opportunistic_style_horizon_weighting_v1 / "
             "selector_stable_compounding_quality_floor_v1 / "
-            "selector_stable_drawdown_aware_compounding_quality_v2"
+            "selector_stable_drawdown_aware_compounding_quality_v2 / "
+            "selector_stable_short_mid_confirmation_floor_v1 / "
+            "selector_stable_high_certainty_trade_quality_v1"
         ),
     )
     parser.add_argument(

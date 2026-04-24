@@ -10,6 +10,8 @@ from share.utils.stock_selection_supervised_features import (
     build_ranker_label_from_multi_horizon_outcomes,
     build_ranker_label_from_window,
     get_default_lgbm_ranker_label_spec,
+    is_multi_horizon_ranker_label_family,
+    requires_experimental_multi_horizon_label_gate,
 )
 
 
@@ -334,6 +336,26 @@ def test_multi_horizon_stable_quality_floor_positive_return_floor_blocks_smooth_
     )
     assert guarded is not None and qualified is not None
     assert float(qualified) > float(guarded)
+
+
+def test_multi_horizon_stable_short_mid_confirmation_floor_blocks_weak_near_term_path() -> None:
+    confirmed = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_short_mid_confirmation_floor_v1",
+        future_returns_by_horizon={"5d": 0.01, "10d": 0.03, "20d": 0.06, "60d": 0.12},
+        future_max_drawdowns_by_horizon={"10d": 0.05, "20d": 0.09, "60d": 0.13},
+    )
+    weak_short_mid = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_short_mid_confirmation_floor_v1",
+        future_returns_by_horizon={"5d": -0.04, "10d": -0.05, "20d": -0.01, "60d": 0.20},
+        future_max_drawdowns_by_horizon={"10d": 0.04, "20d": 0.07, "60d": 0.10},
+    )
+    assert confirmed is not None and weak_short_mid is not None
+    assert float(confirmed) > float(weak_short_mid)
+
+
+def test_multi_horizon_stable_short_mid_confirmation_floor_is_formal_label_family() -> None:
+    assert is_multi_horizon_ranker_label_family("stable_short_mid_confirmation_floor_v1") is True
+    assert requires_experimental_multi_horizon_label_gate("stable_short_mid_confirmation_floor_v1") is False
 
 
 def test_multi_horizon_explorer_repair_confirmation_penalizes_short_pop_without_follow_through() -> None:
