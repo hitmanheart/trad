@@ -13,6 +13,94 @@ from trad_data.sources.akshare.akshare_loader import AkshareLoader
 from trad_data.sources.baostock.baostock_loader import BaostockLoader
 
 
+def _mock_result(df: pd.DataFrame) -> Mock:
+    result = Mock()
+    result.error_code = "0"
+    result.get_data.return_value = df
+    return result
+
+
+def _mock_baostock_basic_result(stocks: list[tuple[str, str, str]]) -> Mock:
+    return _mock_result(
+        pd.DataFrame(
+            [
+                {
+                    "code": code,
+                    "code_name": name,
+                    "ipoDate": ipo_date,
+                    "outDate": "",
+                    "type": "1",
+                    "status": "1",
+                }
+                for code, name, ipo_date in stocks
+            ]
+        )
+    )
+
+
+def _mock_baostock_daily_result(
+    rows: list[tuple[str, object, object, object, object, object, object | None]],
+    *,
+    last_field: str = "amount",
+) -> Mock:
+    return _mock_result(
+        pd.DataFrame(
+            [
+                {
+                    "date": date,
+                    "open": open_,
+                    "high": high,
+                    "low": low,
+                    "close": close,
+                    "volume": volume,
+                    last_field: last_value,
+                }
+                for date, open_, high, low, close, volume, last_value in rows
+            ]
+        )
+    )
+
+
+def _akshare_spot_df(stocks: list[tuple[str, str, float, float, int, int]]) -> pd.DataFrame:
+    return pd.DataFrame(
+        [
+            {"代码": code, "名称": name, "最新价": price, "涨跌幅": pct, "成交量": volume, "成交额": amount}
+            for code, name, price, pct, volume, amount in stocks
+        ]
+    )
+
+
+def _akshare_hist_df() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "日期": ["2024-01-01"],
+            "开盘": [10.0],
+            "最高": [11.0],
+            "最低": [9.0],
+            "收盘": [10.5],
+            "成交量": [1000],
+        }
+    )
+
+
+def _assert_non_empty(df: pd.DataFrame | None, source: str) -> None:
+    assert df is not None and not df.empty, f"{source} returns empty data"
+
+
+def _assert_complete_symbol_format(df: pd.DataFrame, source: str) -> None:
+    assert "symbol" in df.columns, f"{source} missing symbol field"
+    for symbol in df["symbol"]:
+        assert "." in symbol, f"{source} symbol missing exchange suffix: {symbol}"
+        assert symbol.endswith((".SH", ".SZ")), f"{source} symbol exchange suffix format error: {symbol}"
+        assert len(symbol.split(".")[0]) == 6, f"{source} symbol code part length error: {symbol}"
+
+
+def _assert_no_six_digit_symbols(df: pd.DataFrame, source: str) -> None:
+    for symbol in df["symbol"]:
+        assert not symbol.isdigit(), f"{source} regression to 6-digit format: {symbol}"
+        assert len(symbol) > 6, f"{source} symbol length insufficient: {symbol}"
+
+
 class TestDataSourceSymbolUnificationE2E:
     """E2E tests for data source symbol format unification"""
 
@@ -25,58 +113,30 @@ class TestDataSourceSymbolUnificationE2E:
         ):
             # Mock BaostockLoader data
             mock_bs.login.return_value = Mock(error_code="0")
-            mock_basic_result = Mock()
-            mock_basic_result.error_code = "0"
-            mock_basic_result.get_data.return_value = pd.DataFrame(
-                {
-                    "code": ["sz.000001", "sh.600000"],
-                    "code_name": ["平安银行", "浦发银行"],
-                    "ipoDate": ["1991-04-03", "1999-11-10"],
-                    "outDate": ["", ""],
-                    "type": ["1", "1"],
-                    "status": ["1", "1"],
-                }
+            mock_bs.query_stock_basic.return_value = _mock_baostock_basic_result(
+                [
+                    ("sz.000001", "平安银行", "1991-04-03"),
+                    ("sh.600000", "浦发银行", "1999-11-10"),
+                ]
             )
-            mock_bs.query_stock_basic.return_value = mock_basic_result
 
             # Mock AkshareLoader data
-            mock_spot.return_value = pd.DataFrame(
-                {
-                    "代码": ["000001", "600000"],
-                    "名称": ["平安银行", "浦发银行"],
-                    "最新价": [10.5, 11.2],
-                    "涨跌幅": [1.5, 2.1],
-                    "成交量": [1000, 2000],
-                    "成交额": [10500, 22400],
-                }
+            mock_spot.return_value = _akshare_spot_df(
+                [
+                    ("000001", "平安银行", 10.5, 1.5, 1000, 10500),
+                    ("600000", "浦发银行", 11.2, 2.1, 2000, 22400),
+                ]
             )
 
             # Mock BaostockLoader historical data query
-            mock_daily_result = Mock()
-            mock_daily_result.error_code = "0"
-            mock_daily_result.get_data.return_value = pd.DataFrame(
-                {
-                    "date": ["2024-01-01", "2024-01-02"],
-                    "open": ["10.0", "10.2"],
-                    "high": ["11.0", "11.2"],
-                    "low": ["9.0", "9.2"],
-                    "close": ["10.5", "10.7"],
-                    "volume": ["1000", "1100"],
-                    "amount": ["10500", "11770"],
-                }
+            mock_bs.query_history_k_data_plus.return_value = _mock_baostock_daily_result(
+                [
+                    ("2024-01-01", "10.0", "11.0", "9.0", "10.5", "1000", "10500"),
+                    ("2024-01-02", "10.2", "11.2", "9.2", "10.7", "1100", "11770"),
+                ]
             )
-            mock_bs.query_history_k_data_plus.return_value = mock_daily_result
 
-            mock_hist.return_value = pd.DataFrame(
-                {
-                    "日期": ["2024-01-01"],
-                    "开盘": [10.0],
-                    "最高": [11.0],
-                    "最低": [9.0],
-                    "收盘": [10.5],
-                    "成交量": [1000],
-                }
-            )
+            mock_hist.return_value = _akshare_hist_df()
 
             # Initialize data sources
             baostock_loader = BaostockLoader()
@@ -87,35 +147,12 @@ class TestDataSourceSymbolUnificationE2E:
             akshare_list = akshare_loader.fetch_stock_list()
 
             # Verify data sources return valid data
-            assert baostock_list is not None and not baostock_list.empty, (
-                "BaostockLoader returns empty data"
-            )
-            assert akshare_list is not None and not akshare_list.empty, (
-                "AkshareLoader returns empty data"
-            )
-
-            # Verify symbol field exists
-            assert "symbol" in baostock_list.columns, "BaostockLoader missing symbol field"
-            assert "symbol" in akshare_list.columns, "AkshareLoader missing symbol field"
+            _assert_non_empty(baostock_list, "BaostockLoader")
+            _assert_non_empty(akshare_list, "AkshareLoader")
 
             # Verify symbol format unification
-            for symbol in baostock_list["symbol"]:
-                assert "." in symbol, f"BaostockLoader symbol missing exchange suffix: {symbol}"
-                assert symbol.endswith((".SH", ".SZ")), (
-                    f"BaostockLoader symbol exchange suffix format error: {symbol}"
-                )
-                assert len(symbol.split(".")[0]) == 6, (
-                    f"BaostockLoader symbol code part length error: {symbol}"
-                )
-
-            for symbol in akshare_list["symbol"]:
-                assert "." in symbol, f"AkshareLoader symbol missing exchange suffix: {symbol}"
-                assert symbol.endswith((".SH", ".SZ")), (
-                    f"AkshareLoader symbol exchange suffix format error: {symbol}"
-                )
-                assert len(symbol.split(".")[0]) == 6, (
-                    f"AkshareLoader symbol code part length error: {symbol}"
-                )
+            _assert_complete_symbol_format(baostock_list, "BaostockLoader")
+            _assert_complete_symbol_format(akshare_list, "AkshareLoader")
 
             # Verify historical data symbol format
             test_symbol = "000001.SZ"
@@ -150,56 +187,20 @@ class TestDataSourceSymbolUnificationE2E:
         ):
             # Mock data setup
             mock_bs.login.return_value = Mock(error_code="0")
-            mock_basic_result = Mock()
-            mock_basic_result.error_code = "0"
-            mock_basic_result.get_data.return_value = pd.DataFrame(
-                {
-                    "code": ["sz.000001"],
-                    "code_name": ["平安银行"],
-                    "ipoDate": ["1991-04-03"],
-                    "outDate": [""],
-                    "type": ["1"],
-                    "status": ["1"],
-                }
-            )
-            mock_bs.query_stock_basic.return_value = mock_basic_result
-
-            mock_hist_result = Mock()
-            mock_hist_result.error_code = "0"
-            mock_hist_result.get_data.return_value = pd.DataFrame(
-                {
-                    "date": ["2024-01-01"],
-                    "open": [10.0],
-                    "high": [11.0],
-                    "low": [9.0],
-                    "close": [10.5],
-                    "volume": [1000],
-                    "code": ["sz.000001"],
-                }
-            )
-            mock_bs.query_history_k_data_plus.return_value = mock_hist_result
-
-            mock_spot.return_value = pd.DataFrame(
-                {
-                    "代码": ["000001"],
-                    "名称": ["平安银行"],
-                    "最新价": [10.5],
-                    "涨跌幅": [1.5],
-                    "成交量": [1000],
-                    "成交额": [10500],
-                }
+            mock_bs.query_stock_basic.return_value = _mock_baostock_basic_result(
+                [("sz.000001", "平安银行", "1991-04-03")]
             )
 
-            mock_hist.return_value = pd.DataFrame(
-                {
-                    "日期": ["2024-01-01"],
-                    "开盘": [10.0],
-                    "最高": [11.0],
-                    "最低": [9.0],
-                    "收盘": [10.5],
-                    "成交量": [1000],
-                }
+            mock_bs.query_history_k_data_plus.return_value = _mock_baostock_daily_result(
+                [("2024-01-01", 10.0, 11.0, 9.0, 10.5, 1000, "sz.000001")],
+                last_field="code",
             )
+
+            mock_spot.return_value = _akshare_spot_df(
+                [("000001", "平安银行", 10.5, 1.5, 1000, 10500)]
+            )
+
+            mock_hist.return_value = _akshare_hist_df()
 
             # Test BaostockLoader method consistency
             baostock_loader = BaostockLoader()
@@ -240,29 +241,20 @@ class TestDataSourceSymbolUnificationE2E:
         ):
             # Mock data setup
             mock_bs.login.return_value = Mock(error_code="0")
-            mock_basic_result = Mock()
-            mock_basic_result.error_code = "0"
-            mock_basic_result.get_data.return_value = pd.DataFrame(
-                {
-                    "code": ["sz.000001", "sh.600000", "sz.000002"],
-                    "code_name": ["平安银行", "浦发银行", "万科A"],
-                    "ipoDate": ["1991-04-03", "1999-11-10", "1991-01-29"],
-                    "outDate": ["", "", ""],
-                    "type": ["1", "1", "1"],
-                    "status": ["1", "1", "1"],
-                }
+            mock_bs.query_stock_basic.return_value = _mock_baostock_basic_result(
+                [
+                    ("sz.000001", "平安银行", "1991-04-03"),
+                    ("sh.600000", "浦发银行", "1999-11-10"),
+                    ("sz.000002", "万科A", "1991-01-29"),
+                ]
             )
-            mock_bs.query_stock_basic.return_value = mock_basic_result
 
-            mock_spot.return_value = pd.DataFrame(
-                {
-                    "代码": ["000001", "600000", "000002"],
-                    "名称": ["平安银行", "浦发银行", "万科A"],
-                    "最新价": [10.5, 11.2, 25.8],
-                    "涨跌幅": [1.5, 2.1, -0.5],
-                    "成交量": [1000, 2000, 1500],
-                    "成交额": [10500, 22400, 38700],
-                }
+            mock_spot.return_value = _akshare_spot_df(
+                [
+                    ("000001", "平安银行", 10.5, 1.5, 1000, 10500),
+                    ("600000", "浦发银行", 11.2, 2.1, 2000, 22400),
+                    ("000002", "万科A", 25.8, -0.5, 1500, 38700),
+                ]
             )
 
             # Get data
@@ -273,23 +265,12 @@ class TestDataSourceSymbolUnificationE2E:
             akshare_list = akshare_loader.fetch_stock_list()
 
             # Verify data sources return valid data
-            assert baostock_list is not None and not baostock_list.empty, (
-                "BaostockLoader returns empty data"
-            )
-            assert akshare_list is not None and not akshare_list.empty, (
-                "AkshareLoader returns empty data"
-            )
+            _assert_non_empty(baostock_list, "BaostockLoader")
+            _assert_non_empty(akshare_list, "AkshareLoader")
 
             # Regression verification: ensure no 6-digit format symbols
-            for symbol in baostock_list["symbol"]:
-                assert not symbol.isdigit(), (
-                    f"BaostockLoader regression to 6-digit format: {symbol}"
-                )
-                assert len(symbol) > 6, f"BaostockLoader symbol length insufficient: {symbol}"
-
-            for symbol in akshare_list["symbol"]:
-                assert not symbol.isdigit(), f"AkshareLoader regression to 6-digit format: {symbol}"
-                assert len(symbol) > 6, f"AkshareLoader symbol length insufficient: {symbol}"
+            _assert_no_six_digit_symbols(baostock_list, "BaostockLoader")
+            _assert_no_six_digit_symbols(akshare_list, "AkshareLoader")
 
             # Verify specific format requirements
             expected_symbols = {"000001.SZ", "600000.SH", "000002.SZ"}

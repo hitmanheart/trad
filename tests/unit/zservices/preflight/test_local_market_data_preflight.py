@@ -17,6 +17,33 @@ def _write_json(path: Path, obj: dict) -> None:
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _write_trading_calendar(data_dir: Path, dates: list[str]) -> None:
+    (data_dir / "trading_calendar.csv").write_text(
+        "cal_date,is_open\n" + "".join(f"{day},1\n" for day in dates),
+        encoding="utf-8",
+    )
+
+
+def _write_stock_daily(raw: Path, symbol: str, dates: list[str]) -> None:
+    sym_dir = raw / "stock" / "stock_daily" / "symbol"
+    sym_dir.mkdir(parents=True, exist_ok=True)
+    (sym_dir / f"{symbol}_stock_daily.csv").write_text(
+        "trade_date,symbol,open,high,low,close,volume\n"
+        + "".join(f"{day},{symbol},10,10,10,10,1\n" for day in dates),
+        encoding="utf-8",
+    )
+
+
+def _write_index_daily(raw: Path, dates: list[str]) -> None:
+    idx_dir = raw / "index" / "daily"
+    idx_dir.mkdir(parents=True, exist_ok=True)
+    (idx_dir / "000300.SH_daily.csv").write_text(
+        "symbol,date,close,open,high,low,volume,amount\n"
+        + "".join(f"000300.SH,{day} 00:00:00,1,1,1,1,1,1\n" for day in dates),
+        encoding="utf-8",
+    )
+
+
 def test_resolve_effective_as_of_date_from_snapshot_paths_success(tmp_path: Path) -> None:
     from zservices.preflight.local_data_coverage_service import (
         resolve_effective_as_of_date_from_snapshot_paths,
@@ -62,14 +89,7 @@ def test_ensure_local_stock_daily_covers_as_of_date_success(monkeypatch, tmp_pat
 
     pm = PathManager()
     raw = pm.get_data_dir("raw")
-    sym_dir = raw / "stock" / "stock_daily" / "symbol"
-    sym_dir.mkdir(parents=True, exist_ok=True)
-    (sym_dir / "000001.SZ_stock_daily.csv").write_text(
-        "trade_date,symbol,open,high,low,close,volume\n"
-        "2026-01-22,000001.SZ,10,10,10,10,1\n"
-        "2026-01-23,000001.SZ,10,10,10,10,1\n",
-        encoding="utf-8",
-    )
+    _write_stock_daily(raw, "000001.SZ", ["2026-01-22", "2026-01-23"])
 
     diag = ensure_local_stock_daily_covers_as_of_date(
         symbols=["000001.SZ"],
@@ -89,13 +109,7 @@ def test_ensure_local_stock_daily_covers_as_of_date_behind(monkeypatch, tmp_path
 
     pm = PathManager()
     raw = pm.get_data_dir("raw")
-    sym_dir = raw / "stock" / "stock_daily" / "symbol"
-    sym_dir.mkdir(parents=True, exist_ok=True)
-    (sym_dir / "000001.SZ_stock_daily.csv").write_text(
-        "trade_date,symbol,open,high,low,close,volume\n"
-        "2026-01-22,000001.SZ,10,10,10,10,1\n",
-        encoding="utf-8",
-    )
+    _write_stock_daily(raw, "000001.SZ", ["2026-01-22"])
 
     with pytest.raises(LocalMarketDataCoverageError) as exc:
         ensure_local_stock_daily_covers_as_of_date(
@@ -117,24 +131,10 @@ def test_ensure_local_stock_daily_covers_trading_day_window_success(monkeypatch,
 
     pm = PathManager()
     data_dir = pm.get_data_dir()
-    (data_dir / "trading_calendar.csv").write_text(
-        "cal_date,is_open\n"
-        "2026-01-21,1\n"
-        "2026-01-22,1\n"
-        "2026-01-23,1\n",
-        encoding="utf-8",
-    )
+    _write_trading_calendar(data_dir, ["2026-01-21", "2026-01-22", "2026-01-23"])
 
     raw = pm.get_data_dir("raw")
-    sym_dir = raw / "stock" / "stock_daily" / "symbol"
-    sym_dir.mkdir(parents=True, exist_ok=True)
-    (sym_dir / "000001.SZ_stock_daily.csv").write_text(
-        "trade_date,symbol,open,high,low,close,volume\n"
-        "2026-01-21,000001.SZ,10,10,10,10,1\n"
-        "2026-01-22,000001.SZ,10,10,10,10,1\n"
-        "2026-01-23,000001.SZ,10,10,10,10,1\n",
-        encoding="utf-8",
-    )
+    _write_stock_daily(raw, "000001.SZ", ["2026-01-21", "2026-01-22", "2026-01-23"])
 
     diag = ensure_local_stock_daily_covers_trading_day_window(
         symbols=["000001.SZ"],
@@ -156,23 +156,10 @@ def test_ensure_local_stock_daily_covers_trading_day_window_insufficient_history
 
     pm = PathManager()
     data_dir = pm.get_data_dir()
-    (data_dir / "trading_calendar.csv").write_text(
-        "cal_date,is_open\n"
-        "2026-01-21,1\n"
-        "2026-01-22,1\n"
-        "2026-01-23,1\n",
-        encoding="utf-8",
-    )
+    _write_trading_calendar(data_dir, ["2026-01-21", "2026-01-22", "2026-01-23"])
 
     raw = pm.get_data_dir("raw")
-    sym_dir = raw / "stock" / "stock_daily" / "symbol"
-    sym_dir.mkdir(parents=True, exist_ok=True)
-    (sym_dir / "000001.SZ_stock_daily.csv").write_text(
-        "trade_date,symbol,open,high,low,close,volume\n"
-        "2026-01-22,000001.SZ,10,10,10,10,1\n"
-        "2026-01-23,000001.SZ,10,10,10,10,1\n",
-        encoding="utf-8",
-    )
+    _write_stock_daily(raw, "000001.SZ", ["2026-01-22", "2026-01-23"])
 
     with pytest.raises(LocalMarketDataCoverageError) as exc:
         ensure_local_stock_daily_covers_trading_day_window(
@@ -199,25 +186,8 @@ def test_trading_day_window_fallback_to_local_index_daily(monkeypatch, tmp_path:
     raw = pm.get_data_dir("raw")
 
     # No trading_calendar.csv on purpose -> fallback to raw/index/daily/000300.SH_daily.csv
-    idx_dir = raw / "index" / "daily"
-    idx_dir.mkdir(parents=True, exist_ok=True)
-    (idx_dir / "000300.SH_daily.csv").write_text(
-        "symbol,date,close,open,high,low,volume,amount\n"
-        "000300.SH,2026-01-21 00:00:00,1,1,1,1,1,1\n"
-        "000300.SH,2026-01-22 00:00:00,1,1,1,1,1,1\n"
-        "000300.SH,2026-01-23 00:00:00,1,1,1,1,1,1\n",
-        encoding="utf-8",
-    )
-
-    sym_dir = raw / "stock" / "stock_daily" / "symbol"
-    sym_dir.mkdir(parents=True, exist_ok=True)
-    (sym_dir / "000001.SZ_stock_daily.csv").write_text(
-        "trade_date,symbol,open,high,low,close,volume\n"
-        "2026-01-21,000001.SZ,10,10,10,10,1\n"
-        "2026-01-22,000001.SZ,10,10,10,10,1\n"
-        "2026-01-23,000001.SZ,10,10,10,10,1\n",
-        encoding="utf-8",
-    )
+    _write_index_daily(raw, ["2026-01-21", "2026-01-22", "2026-01-23"])
+    _write_stock_daily(raw, "000001.SZ", ["2026-01-21", "2026-01-22", "2026-01-23"])
 
     diag = ensure_local_stock_daily_covers_trading_day_window(
         symbols=["000001.SZ"],
@@ -241,27 +211,14 @@ def test_trading_day_window_calendar_lookback_can_extend_start(monkeypatch, tmp_
     pm = PathManager()
     data_dir = pm.get_data_dir()
     # Provide older open days so calendar lookback can extend the start.
-    (data_dir / "trading_calendar.csv").write_text(
-        "cal_date,is_open\n"
-        "2025-12-25,1\n"
-        "2025-12-26,1\n"
-        "2026-01-21,1\n"
-        "2026-01-22,1\n"
-        "2026-01-23,1\n",
-        encoding="utf-8",
+    _write_trading_calendar(
+        data_dir,
+        ["2025-12-25", "2025-12-26", "2026-01-21", "2026-01-22", "2026-01-23"],
     )
 
     raw = pm.get_data_dir("raw")
-    sym_dir = raw / "stock" / "stock_daily" / "symbol"
-    sym_dir.mkdir(parents=True, exist_ok=True)
     # Stock data only covers the last 3 open days.
-    (sym_dir / "000001.SZ_stock_daily.csv").write_text(
-        "trade_date,symbol,open,high,low,close,volume\n"
-        "2026-01-21,000001.SZ,10,10,10,10,1\n"
-        "2026-01-22,000001.SZ,10,10,10,10,1\n"
-        "2026-01-23,000001.SZ,10,10,10,10,1\n",
-        encoding="utf-8",
-    )
+    _write_stock_daily(raw, "000001.SZ", ["2026-01-21", "2026-01-22", "2026-01-23"])
 
     # horizon=3 would normally start at 2026-01-21, but calendar lookback extends start to 2025-12-25.
     with pytest.raises(LocalMarketDataCoverageError) as exc:
@@ -289,32 +246,13 @@ def test_trading_day_window_allows_excluding_a_few_insufficient_history_symbols(
 
     pm = PathManager()
     data_dir = pm.get_data_dir()
-    (data_dir / "trading_calendar.csv").write_text(
-        "cal_date,is_open\n"
-        "2026-01-21,1\n"
-        "2026-01-22,1\n"
-        "2026-01-23,1\n",
-        encoding="utf-8",
-    )
+    _write_trading_calendar(data_dir, ["2026-01-21", "2026-01-22", "2026-01-23"])
 
     raw = pm.get_data_dir("raw")
-    sym_dir = raw / "stock" / "stock_daily" / "symbol"
-    sym_dir.mkdir(parents=True, exist_ok=True)
 
     # 000001.SZ has full coverage; 000002.SZ is insufficient (missing 2026-01-21).
-    (sym_dir / "000001.SZ_stock_daily.csv").write_text(
-        "trade_date,symbol,open,high,low,close,volume\n"
-        "2026-01-21,000001.SZ,10,10,10,10,1\n"
-        "2026-01-22,000001.SZ,10,10,10,10,1\n"
-        "2026-01-23,000001.SZ,10,10,10,10,1\n",
-        encoding="utf-8",
-    )
-    (sym_dir / "000002.SZ_stock_daily.csv").write_text(
-        "trade_date,symbol,open,high,low,close,volume\n"
-        "2026-01-22,000002.SZ,10,10,10,10,1\n"
-        "2026-01-23,000002.SZ,10,10,10,10,1\n",
-        encoding="utf-8",
-    )
+    _write_stock_daily(raw, "000001.SZ", ["2026-01-21", "2026-01-22", "2026-01-23"])
+    _write_stock_daily(raw, "000002.SZ", ["2026-01-22", "2026-01-23"])
 
     diag = ensure_local_stock_daily_covers_trading_day_window(
         symbols=["000001.SZ", "000002.SZ"],
@@ -342,24 +280,11 @@ def test_trading_day_window_fails_fast_when_too_many_insufficient_history_symbol
 
     pm = PathManager()
     data_dir = pm.get_data_dir()
-    (data_dir / "trading_calendar.csv").write_text(
-        "cal_date,is_open\n"
-        "2026-01-21,1\n"
-        "2026-01-22,1\n"
-        "2026-01-23,1\n",
-        encoding="utf-8",
-    )
+    _write_trading_calendar(data_dir, ["2026-01-21", "2026-01-22", "2026-01-23"])
 
     raw = pm.get_data_dir("raw")
-    sym_dir = raw / "stock" / "stock_daily" / "symbol"
-    sym_dir.mkdir(parents=True, exist_ok=True)
     for sym in ["000001.SZ", "000002.SZ", "000003.SZ"]:
-        (sym_dir / f"{sym}_stock_daily.csv").write_text(
-            "trade_date,symbol,open,high,low,close,volume\n"
-            f"2026-01-22,{sym},10,10,10,10,1\n"
-            f"2026-01-23,{sym},10,10,10,10,1\n",
-            encoding="utf-8",
-        )
+        _write_stock_daily(raw, sym, ["2026-01-22", "2026-01-23"])
 
     with pytest.raises(LocalMarketDataCoverageError) as exc:
         ensure_local_stock_daily_covers_trading_day_window(
@@ -385,32 +310,13 @@ def test_trading_day_window_allows_excluding_a_few_behind_symbols(monkeypatch, t
 
     pm = PathManager()
     data_dir = pm.get_data_dir()
-    (data_dir / "trading_calendar.csv").write_text(
-        "cal_date,is_open\n"
-        "2026-01-21,1\n"
-        "2026-01-22,1\n"
-        "2026-01-23,1\n",
-        encoding="utf-8",
-    )
+    _write_trading_calendar(data_dir, ["2026-01-21", "2026-01-22", "2026-01-23"])
 
     raw = pm.get_data_dir("raw")
-    sym_dir = raw / "stock" / "stock_daily" / "symbol"
-    sym_dir.mkdir(parents=True, exist_ok=True)
 
     # 000001.SZ covers need_end; 000002.SZ is behind (missing 2026-01-23).
-    (sym_dir / "000001.SZ_stock_daily.csv").write_text(
-        "trade_date,symbol,open,high,low,close,volume\n"
-        "2026-01-21,000001.SZ,10,10,10,10,1\n"
-        "2026-01-22,000001.SZ,10,10,10,10,1\n"
-        "2026-01-23,000001.SZ,10,10,10,10,1\n",
-        encoding="utf-8",
-    )
-    (sym_dir / "000002.SZ_stock_daily.csv").write_text(
-        "trade_date,symbol,open,high,low,close,volume\n"
-        "2026-01-21,000002.SZ,10,10,10,10,1\n"
-        "2026-01-22,000002.SZ,10,10,10,10,1\n",
-        encoding="utf-8",
-    )
+    _write_stock_daily(raw, "000001.SZ", ["2026-01-21", "2026-01-22", "2026-01-23"])
+    _write_stock_daily(raw, "000002.SZ", ["2026-01-21", "2026-01-22"])
 
     diag = ensure_local_stock_daily_covers_trading_day_window(
         symbols=["000001.SZ", "000002.SZ"],
@@ -440,24 +346,11 @@ def test_trading_day_window_fails_fast_when_too_many_behind_symbols(monkeypatch,
 
     pm = PathManager()
     data_dir = pm.get_data_dir()
-    (data_dir / "trading_calendar.csv").write_text(
-        "cal_date,is_open\n"
-        "2026-01-21,1\n"
-        "2026-01-22,1\n"
-        "2026-01-23,1\n",
-        encoding="utf-8",
-    )
+    _write_trading_calendar(data_dir, ["2026-01-21", "2026-01-22", "2026-01-23"])
 
     raw = pm.get_data_dir("raw")
-    sym_dir = raw / "stock" / "stock_daily" / "symbol"
-    sym_dir.mkdir(parents=True, exist_ok=True)
     for sym in ["000001.SZ", "000002.SZ", "000003.SZ"]:
-        (sym_dir / f"{sym}_stock_daily.csv").write_text(
-            "trade_date,symbol,open,high,low,close,volume\n"
-            f"2026-01-21,{sym},10,10,10,10,1\n"
-            f"2026-01-22,{sym},10,10,10,10,1\n",
-            encoding="utf-8",
-        )
+        _write_stock_daily(raw, sym, ["2026-01-21", "2026-01-22"])
 
     with pytest.raises(LocalMarketDataCoverageError) as exc:
         ensure_local_stock_daily_covers_trading_day_window(
