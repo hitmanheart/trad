@@ -1303,6 +1303,50 @@ def build_held_action_same_direction_assist_apply_candidate_compare_summary(raw:
     }
 
 
+def _clean_string_list(values: Any) -> list[str]:
+    return [str(item or "") for item in (values or []) if str(item or "")]
+
+
+def _build_step_c_system_gate_snapshot(
+    system_review_gate: dict[str, Any],
+    *,
+    include_policy_details: bool,
+    include_profitability_core_horizons: bool,
+    include_rl_closure_details: bool,
+) -> dict[str, Any]:
+    snapshot: dict[str, Any] = {
+        "offline_eval_status": str(system_review_gate.get("offline_eval_status") or ""),
+        "promotion_evidence_status": str(system_review_gate.get("promotion_evidence_status") or ""),
+        "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
+        "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
+        "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
+        "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
+        "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
+        "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
+        "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
+    }
+    if include_policy_details:
+        snapshot.update(
+            {
+                "rl_feedback_policy": str(system_review_gate.get("rl_feedback_policy") or ""),
+                "rl_closure_reason": str(system_review_gate.get("rl_closure_reason") or ""),
+                "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
+                "dominant_loss_layers": _clean_string_list(system_review_gate.get("dominant_loss_layers")),
+            }
+        )
+    if include_profitability_core_horizons:
+        snapshot["profitability_gate_core_horizons"] = _clean_string_list(
+            system_review_gate.get("profitability_gate_core_horizons")
+        )
+    if include_rl_closure_details:
+        current_evidence = system_review_gate.get("rl_closure_current_evidence")
+        snapshot["rl_closure_current_evidence"] = dict(current_evidence) if isinstance(current_evidence, dict) else {}
+        snapshot["rl_closure_must_hold_before_reward_project"] = _clean_string_list(
+            system_review_gate.get("rl_closure_must_hold_before_reward_project")
+        )
+    return snapshot
+
+
 def build_rl_step_c_next_apply_candidate_summary(
     reviews_by_field: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
@@ -1452,34 +1496,12 @@ def build_rl_step_c_next_apply_candidate_summary(
             "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
             "open_blockers": [],
             "local_shadow_ready": True,
-            "system_gate_snapshot": {
-                "offline_eval_status": str(system_review_gate.get("offline_eval_status") or ""),
-                "promotion_evidence_status": str(system_review_gate.get("promotion_evidence_status") or ""),
-                "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
-                "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
-                "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
-                "rl_feedback_policy": str(system_review_gate.get("rl_feedback_policy") or ""),
-                "rl_closure_reason": str(system_review_gate.get("rl_closure_reason") or ""),
-                "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
-                "dominant_loss_layers": [
-                    str(item or "") for item in (system_review_gate.get("dominant_loss_layers") or []) if str(item or "")
-                ],
-                "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
-                "profitability_gate_core_horizons": [
-                    str(item or "") for item in (system_review_gate.get("profitability_gate_core_horizons") or []) if str(item or "")
-                ],
-                "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
-                "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
-                "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
-                "rl_closure_current_evidence": dict(system_review_gate.get("rl_closure_current_evidence") or {})
-                if isinstance(system_review_gate.get("rl_closure_current_evidence"), dict)
-                else {},
-                "rl_closure_must_hold_before_reward_project": [
-                    str(item or "")
-                    for item in (system_review_gate.get("rl_closure_must_hold_before_reward_project") or [])
-                    if str(item or "")
-                ],
-            },
+            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
+                system_review_gate,
+                include_policy_details=True,
+                include_profitability_core_horizons=True,
+                include_rl_closure_details=True,
+            ),
         }
     elif zero_behavior_apply_allowed or apply_path_status == "ready_for_zero_behavior_cleanup":
         same_window_evidence_preparation = {
@@ -1490,26 +1512,12 @@ def build_rl_step_c_next_apply_candidate_summary(
             "open_blockers": [],
             "money_gate_blockers": money_gate_blockers,
             "local_shadow_ready": True,
-            "system_gate_snapshot": {
-                "offline_eval_status": str(system_review_gate.get("offline_eval_status") or ""),
-                "promotion_evidence_status": str(system_review_gate.get("promotion_evidence_status") or ""),
-                "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
-                "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
-                "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
-                "rl_feedback_policy": str(system_review_gate.get("rl_feedback_policy") or ""),
-                "rl_closure_reason": str(system_review_gate.get("rl_closure_reason") or ""),
-                "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
-                "dominant_loss_layers": [
-                    str(item or "") for item in (system_review_gate.get("dominant_loss_layers") or []) if str(item or "")
-                ],
-                "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
-                "profitability_gate_core_horizons": [
-                    str(item or "") for item in (system_review_gate.get("profitability_gate_core_horizons") or []) if str(item or "")
-                ],
-                "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
-                "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
-                "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
-            },
+            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
+                system_review_gate,
+                include_policy_details=True,
+                include_profitability_core_horizons=True,
+                include_rl_closure_details=False,
+            ),
         }
     elif capability_migration_ready or apply_path == "bounded_responsibility_transfer":
         same_window_evidence_preparation = {
@@ -1525,34 +1533,12 @@ def build_rl_step_c_next_apply_candidate_summary(
                 and int(local_shadow.get("local_shadow_passed_count") or 0) == int(local_shadow.get("traders_with_summary") or 0)
                 and int(local_shadow.get("unexpected_difference_symbol_count_total") or 0) == 0
             ),
-            "system_gate_snapshot": {
-                "offline_eval_status": str(system_review_gate.get("offline_eval_status") or ""),
-                "promotion_evidence_status": str(system_review_gate.get("promotion_evidence_status") or ""),
-                "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
-                "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
-                "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
-                "rl_feedback_policy": str(system_review_gate.get("rl_feedback_policy") or ""),
-                "rl_closure_reason": str(system_review_gate.get("rl_closure_reason") or ""),
-                "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
-                "dominant_loss_layers": [
-                    str(item or "") for item in (system_review_gate.get("dominant_loss_layers") or []) if str(item or "")
-                ],
-                "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
-                "profitability_gate_core_horizons": [
-                    str(item or "") for item in (system_review_gate.get("profitability_gate_core_horizons") or []) if str(item or "")
-                ],
-                "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
-                "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
-                "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
-                "rl_closure_current_evidence": dict(system_review_gate.get("rl_closure_current_evidence") or {})
-                if isinstance(system_review_gate.get("rl_closure_current_evidence"), dict)
-                else {},
-                "rl_closure_must_hold_before_reward_project": [
-                    str(item or "")
-                    for item in (system_review_gate.get("rl_closure_must_hold_before_reward_project") or [])
-                    if str(item or "")
-                ],
-            },
+            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
+                system_review_gate,
+                include_policy_details=True,
+                include_profitability_core_horizons=True,
+                include_rl_closure_details=True,
+            ),
         }
     elif compare_failures:
         same_window_evidence_preparation = {
@@ -1563,17 +1549,12 @@ def build_rl_step_c_next_apply_candidate_summary(
             "open_blockers": capability_blockers or compare_failures,
             "money_gate_blockers": money_gate_blockers,
             "local_shadow_ready": False,
-            "system_gate_snapshot": {
-                "offline_eval_status": str(system_review_gate.get("offline_eval_status") or ""),
-                "promotion_evidence_status": str(system_review_gate.get("promotion_evidence_status") or ""),
-                "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
-                "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
-                "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
-                "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
-                "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
-                "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
-                "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
-            },
+            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
+                system_review_gate,
+                include_policy_details=False,
+                include_profitability_core_horizons=False,
+                include_rl_closure_details=False,
+            ),
         }
     else:
         same_window_evidence_preparation = {
@@ -1584,17 +1565,12 @@ def build_rl_step_c_next_apply_candidate_summary(
             "open_blockers": capability_blockers or formal_behavior_blockers or compare_failures,
             "money_gate_blockers": money_gate_blockers,
             "local_shadow_ready": False,
-            "system_gate_snapshot": {
-                "offline_eval_status": str(system_review_gate.get("offline_eval_status") or ""),
-                "promotion_evidence_status": str(system_review_gate.get("promotion_evidence_status") or ""),
-                "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
-                "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
-                "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
-                "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
-                "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
-                "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
-                "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
-            },
+            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
+                system_review_gate,
+                include_policy_details=False,
+                include_profitability_core_horizons=False,
+                include_rl_closure_details=False,
+            ),
         }
 
     return {
@@ -3099,17 +3075,12 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
     }
 
 
-def build_formal_evidence_summary(
+def _build_formal_evidence_base_summary(
     *,
-    input_root: str | Path = DEFAULT_INPUT_ROOT,
-) -> tuple[dict[str, Any], dict[str, str | None]]:
-    input_root_path = Path(input_root)
-    paths = _formal_evidence_paths(input_root_path)
-    raw_inputs = _load_formal_evidence_raw_inputs(paths)
-    rl_step_c_system_reviews = _build_rl_step_c_system_reviews_from_raw(
-        raw_inputs.get("rl_step_c_system_reviews_by_field")
-    )
-    summary = {
+    raw_inputs: dict[str, Any],
+    rl_step_c_system_reviews: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    return {
         "offline_eval": _build_offline_eval_compact(raw_inputs.get("offline_eval")),
         "promotion_evidence": _build_promotion_evidence_compact(raw_inputs.get("promotion")),
         "stock_selection_quality": _build_stock_selection_quality_compact(raw_inputs.get("stock_selection_quality")),
@@ -3134,14 +3105,30 @@ def build_formal_evidence_summary(
             raw_inputs.get("market_env_trader_weight_policy"),
             raw_inputs.get("team_seat_budget"),
         ),
-        "upstream_selection_repair_priority_summary": build_upstream_selection_repair_priority_summary(raw_inputs.get("rootcause")),
+        "upstream_selection_repair_priority_summary": build_upstream_selection_repair_priority_summary(
+            raw_inputs.get("rootcause")
+        ),
         "rl_step_c_system_reviews": rl_step_c_system_reviews,
     }
+
+
+def _add_rl_step_c_formal_summary_fields(
+    summary: dict[str, Any],
+    *,
+    rl_step_c_system_reviews: dict[str, dict[str, Any]],
+) -> None:
     for field, compact in rl_step_c_system_reviews.items():
         summary[f"rl_step_c_{field}_system_review"] = compact
     summary["rl_step_c_next_apply_candidate"] = build_rl_step_c_next_apply_candidate_summary(
         rl_step_c_system_reviews
     )
+
+
+def _add_responsibility_layer_formal_summary_fields(
+    summary: dict[str, Any],
+    *,
+    raw_inputs: dict[str, Any],
+) -> None:
     summary["responsibility_layer_1_completion"] = build_responsibility_layer_1_completion_summary(
         stock_selection_quality=summary.get("stock_selection_quality"),
         style_fit_shadow_report=summary.get("style_fit_shadow_report"),
@@ -3199,6 +3186,24 @@ def build_formal_evidence_summary(
         responsibility_layer_5_completion=summary.get("responsibility_layer_5_completion"),
         held_action_h3_stage_completion=summary.get("held_action_h3_stage_completion"),
     )
+
+
+def build_formal_evidence_summary(
+    *,
+    input_root: str | Path = DEFAULT_INPUT_ROOT,
+) -> tuple[dict[str, Any], dict[str, str | None]]:
+    input_root_path = Path(input_root)
+    paths = _formal_evidence_paths(input_root_path)
+    raw_inputs = _load_formal_evidence_raw_inputs(paths)
+    rl_step_c_system_reviews = _build_rl_step_c_system_reviews_from_raw(
+        raw_inputs.get("rl_step_c_system_reviews_by_field")
+    )
+    summary = _build_formal_evidence_base_summary(
+        raw_inputs=raw_inputs,
+        rl_step_c_system_reviews=rl_step_c_system_reviews,
+    )
+    _add_rl_step_c_formal_summary_fields(summary, rl_step_c_system_reviews=rl_step_c_system_reviews)
+    _add_responsibility_layer_formal_summary_fields(summary, raw_inputs=raw_inputs)
     return (
         {key: value for key, value in summary.items() if isinstance(value, dict)},
         {
