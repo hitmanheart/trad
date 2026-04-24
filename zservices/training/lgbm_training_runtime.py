@@ -1475,6 +1475,35 @@ def _try_get_local_stock_daily_max_date_yyyymmdd(*, runtime_dir: Path) -> str | 
         return None
 
 
+def _normalize_lgbm_trader_types(trader_types: list[str] | None) -> list[str]:
+    raw = ["stable", "trend", "opportunistic", "explorer"] if trader_types is None else list(trader_types or [])
+    normalized = [str(x).lower().strip() for x in raw if str(x).strip()]
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in normalized:
+        if item in seen:
+            continue
+        seen.add(item)
+        out.append(item)
+    return out or ["stable"]
+
+
+def _resolve_lgbm_training_max_date(
+    *,
+    runtime_dir: Path,
+    max_date_yyyymmdd_override: str | None,
+) -> tuple[str | None, str, str | None]:
+    max_date = str(max_date_yyyymmdd_override or "").strip().replace("-", "")
+    source = "override" if max_date else "local_runtime_data"
+    if max_date and (len(max_date) < 8 or not max_date[:8].isdigit()):
+        return None, source, f"invalid_max_date_override:{max_date_yyyymmdd_override}"
+    if not max_date:
+        max_date = _try_get_local_stock_daily_max_date_yyyymmdd(runtime_dir=runtime_dir) or ""
+    if not max_date:
+        return None, source, "local_max_date_unknown"
+    return str(max_date), source, None
+
+
 def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     *,
     runtime_dir: Path,
@@ -1645,28 +1674,15 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     )
     _MIN_NEW_FEATURE_NON_NAN_RATIO = 0.50
 
-    # Default trader types for the ranker training task (stage-1 scope).
-    if trader_types is None:
-        trader_types = ["stable", "trend", "opportunistic", "explorer"]
-    trader_types = [str(x).lower().strip() for x in list(trader_types or []) if str(x).strip()]
-    # Dedup but keep order deterministic.
-    seen: set[str] = set()
-    uniq_trader_types: list[str] = []
-    for x in trader_types:
-        if x in seen:
-            continue
-        seen.add(x)
-        uniq_trader_types.append(x)
-    trader_types = uniq_trader_types or ["stable"]
+    trader_types = _normalize_lgbm_trader_types(trader_types)
 
-    mx = str(max_date_yyyymmdd_override or "").strip().replace("-", "")
-    max_date_source = "override" if mx else "local_runtime_data"
-    if mx and (len(mx) < 8 or not mx[:8].isdigit()):
-        return {"success": False, "error": f"invalid_max_date_override:{max_date_yyyymmdd_override}", "models": []}
-    if not mx:
-        mx = _try_get_local_stock_daily_max_date_yyyymmdd(runtime_dir=runtime_dir)
-    if mx is None:
-        return {"success": False, "error": "local_max_date_unknown", "models": []}
+    mx, max_date_source, max_date_error = _resolve_lgbm_training_max_date(
+        runtime_dir=runtime_dir,
+        max_date_yyyymmdd_override=max_date_yyyymmdd_override,
+    )
+    if max_date_error:
+        return {"success": False, "error": max_date_error, "models": []}
+    assert mx is not None
     try:
         window_cfg = _resolve_lgbm_train_window(
             max_month=int(mx[:6]),

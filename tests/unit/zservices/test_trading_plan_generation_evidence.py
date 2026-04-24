@@ -87,6 +87,116 @@ def _write_json_file(path: Path, payload: dict) -> Path:
     return path
 
 
+def _write_stock_selection_snapshot(path: Path, *, trader_type: str = "stable", symbols: list[str] | None = None) -> Path:
+    return _write_json_file(
+        path,
+        {
+            "stock_selection_by_trader": {
+                str(trader_type): {
+                    "selected_symbols": list(symbols or []),
+                    "scores": [1.0 for _ in list(symbols or [])],
+                }
+            }
+        },
+    )
+
+
+def _write_seat_ledger(
+    path: Path,
+    *,
+    trader_type: str = "stable",
+    shares_total: float = 100.0,
+    sellable_shares: float | None = None,
+    locked_shares_today: float = 0.0,
+    avg_cost: float = 10.2,
+) -> Path:
+    sellable = shares_total if sellable_shares is None else sellable_shares
+    return _write_json_file(
+        path,
+        {
+            "schema_version": 1,
+            "as_of_date": "2026-01-08",
+            "status": "ok",
+            "seats": {
+                str(trader_type): {
+                    "positions": {
+                        "000001.SZ": {
+                            "owner_trader": str(trader_type),
+                            "shares_total": float(shares_total),
+                            "sellable_shares": float(sellable),
+                            "locked_shares_today": float(locked_shares_today),
+                            "avg_cost": float(avg_cost),
+                        }
+                    }
+                }
+            },
+        },
+    )
+
+
+def _single_seat_plan_inputs(
+    *,
+    snapshot_path: Path,
+    trader_type: str = "stable",
+    deployable_cash: float = 10000.0,
+    approved_buying_power: float = 10000.0,
+    committed_capital: float = 10000.0,
+    reserved_cash: float = 0.0,
+    symbol_count: int = 1,
+    sellable_symbol_count: int = 1,
+    locked_symbol_count: int = 0,
+) -> dict:
+    trader = str(trader_type)
+    return {
+        "default": {
+            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
+            "portfolio_context": {
+                "seat_state_snapshot": {
+                    "facts_only": True,
+                    "read_only": True,
+                    "as_of_date": "2026-01-08",
+                    "source_versions": {},
+                    "artifacts": {},
+                    "seats": {
+                        trader: {
+                            "owner_trader": trader,
+                            "status": "active",
+                            "deployable_cash": float(deployable_cash),
+                            "reserved_cash": float(reserved_cash),
+                            "committed_capital": float(committed_capital),
+                            "approved_buying_power": float(approved_buying_power),
+                            "constraints_applied": [],
+                            "override_reason": "",
+                            "performance_evidence_status": "ok",
+                            "evidence_source_summary": {},
+                            "positions_summary": {
+                                "symbol_count": int(symbol_count),
+                                "sellable_symbol_count": int(sellable_symbol_count),
+                                "locked_symbol_count": int(locked_symbol_count),
+                            },
+                        }
+                    },
+                }
+            },
+        },
+        trader: {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}},
+    }
+
+
+def _single_position_account_config(
+    *,
+    seat_ledger_path: Path,
+    shares: float = 100.0,
+    cost_price: float = 10.2,
+    available_cash: float = 0.0,
+) -> dict:
+    return {
+        "available_cash": float(available_cash),
+        "positions": {"000001.SZ": {"shares": float(shares), "cost_price": float(cost_price)}},
+        "seat_ledger": {"path": str(seat_ledger_path)},
+    }
+
+
 def _test_effective_scores(symbols: list[str], scores: dict[str, float]) -> tuple[dict[str, float], dict]:
     rows: list[tuple[str, float]] = []
     for sym in symbols:
@@ -1186,70 +1296,12 @@ def test_held_action_same_direction_assist_attaches_read_only_signal_evidence_wh
         ),
     )
 
-    snapshot = {"stock_selection_by_trader": {"stable": {"selected_symbols": [], "scores": []}}}
     snapshot_path = tmp_path / "snapshot_h2_sell.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_stock_selection_snapshot(snapshot_path)
     seat_ledger_path = tmp_path / "seat_ledger_h2_sell.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-08",
-                "status": "ok",
-                "seats": {
-                    "stable": {
-                        "positions": {
-                            "000001.SZ": {
-                                "owner_trader": "stable",
-                                "shares_total": 100.0,
-                                "sellable_shares": 100.0,
-                                "locked_shares_today": 0.0,
-                                "avg_cost": 10.2,
-                            }
-                        }
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {
-                "seat_state_snapshot": {
-                    "facts_only": True,
-                    "read_only": True,
-                    "as_of_date": "2026-01-08",
-                    "source_versions": {},
-                    "artifacts": {},
-                    "seats": {
-                        "stable": {
-                            "owner_trader": "stable",
-                            "status": "active",
-                            "deployable_cash": 10000.0,
-                            "reserved_cash": 0.0,
-                            "committed_capital": 10000.0,
-                            "approved_buying_power": 10000.0,
-                            "constraints_applied": [],
-                            "override_reason": "",
-                            "performance_evidence_status": "ok",
-                            "evidence_source_summary": {},
-                            "positions_summary": {"symbol_count": 1, "sellable_symbol_count": 1, "locked_symbol_count": 0},
-                        }
-                    },
-                }
-            },
-        },
-        "stable": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}},
-    }
-    account_config = {
-        "available_cash": 0.0,
-        "positions": {"000001.SZ": {"shares": 100.0, "cost_price": 10.2}},
-        "seat_ledger": {"path": str(seat_ledger_path)},
-    }
+    _write_seat_ledger(seat_ledger_path)
+    plan_inputs = _single_seat_plan_inputs(snapshot_path=snapshot_path)
+    account_config = _single_position_account_config(seat_ledger_path=seat_ledger_path)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1451,70 +1503,12 @@ def test_held_action_same_direction_assist_only_blocks_without_changing_behavior
         ),
     )
 
-    snapshot = {"stock_selection_by_trader": {"stable": {"selected_symbols": [], "scores": []}}}
     snapshot_path = tmp_path / "snapshot_h2_blocked.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_stock_selection_snapshot(snapshot_path)
     seat_ledger_path = tmp_path / "seat_ledger_h2_blocked.json"
-    seat_ledger_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "as_of_date": "2026-01-08",
-                "status": "ok",
-                "seats": {
-                    "stable": {
-                        "positions": {
-                            "000001.SZ": {
-                                "owner_trader": "stable",
-                                "shares_total": 100.0,
-                                "sellable_shares": 100.0,
-                                "locked_shares_today": 0.0,
-                                "avg_cost": 10.2,
-                            }
-                        }
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {
-                "seat_state_snapshot": {
-                    "facts_only": True,
-                    "read_only": True,
-                    "as_of_date": "2026-01-08",
-                    "source_versions": {},
-                    "artifacts": {},
-                    "seats": {
-                        "stable": {
-                            "owner_trader": "stable",
-                            "status": "active",
-                            "deployable_cash": 10000.0,
-                            "reserved_cash": 0.0,
-                            "committed_capital": 10000.0,
-                            "approved_buying_power": 10000.0,
-                            "constraints_applied": [],
-                            "override_reason": "",
-                            "performance_evidence_status": "ok",
-                            "evidence_source_summary": {},
-                            "positions_summary": {"symbol_count": 1, "sellable_symbol_count": 1, "locked_symbol_count": 0},
-                        }
-                    },
-                }
-            },
-        },
-        "stable": {"candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}},
-    }
-    account_config = {
-        "available_cash": 0.0,
-        "positions": {"000001.SZ": {"shares": 100.0, "cost_price": 10.2}},
-        "seat_ledger": {"path": str(seat_ledger_path)},
-    }
+    _write_seat_ledger(seat_ledger_path)
+    plan_inputs = _single_seat_plan_inputs(snapshot_path=snapshot_path)
+    account_config = _single_position_account_config(seat_ledger_path=seat_ledger_path)
     out_dir = tmp_path / "plans"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1559,76 +1553,23 @@ def test_stable_plan_emits_reduce_order_for_owned_holding_when_trend_softens(tmp
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
-    snapshot = {
-        "stock_selection_by_trader": {
-            "stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]},
-        }
-    }
     snapshot_path = tmp_path / "snapshot_reduce.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_stock_selection_snapshot(snapshot_path, symbols=["000001.SZ"])
 
-    seat_ledger = {
-        "schema_version": 1,
-        "as_of_date": "2026-01-08",
-        "status": "ok",
-        "seats": {
-            "stable": {
-                "positions": {
-                    "000001.SZ": {
-                        "owner_trader": "stable",
-                        "shares_total": 200.0,
-                        "sellable_shares": 200.0,
-                        "locked_shares_today": 0.0,
-                        "avg_cost": 10.8,
-                    }
-                }
-            }
-        }
-    }
     seat_ledger_path = tmp_path / "seat_ledger_last.json"
-    seat_ledger_path.write_text(json.dumps(seat_ledger, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_seat_ledger(seat_ledger_path, shares_total=200.0, avg_cost=10.8)
 
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {
-                "seat_state_snapshot": {
-                    "facts_only": True,
-                    "read_only": True,
-                    "as_of_date": "2026-01-08",
-                    "source_versions": {},
-                    "artifacts": {},
-                    "seats": {
-                        "stable": {
-                            "owner_trader": "stable",
-                            "status": "active",
-                            "deployable_cash": 0.0,
-                            "reserved_cash": 0.0,
-                            "committed_capital": 10000.0,
-                            "approved_buying_power": 0.0,
-                            "constraints_applied": [],
-                            "override_reason": "",
-                            "performance_evidence_status": "ok",
-                            "evidence_source_summary": {},
-                            "positions_summary": {
-                                "symbol_count": 1,
-                                "sellable_symbol_count": 1,
-                                "locked_symbol_count": 0,
-                            },
-                        }
-                    },
-                }
-            },
-        },
-        "stable": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}
-        }
-    }
-    account_config = {
-        "available_cash": 0.0,
-        "positions": {"000001.SZ": {"shares": 200.0, "cost_price": 10.8}},
-        "seat_ledger": {"path": str(seat_ledger_path)},
-    }
+    plan_inputs = _single_seat_plan_inputs(
+        snapshot_path=snapshot_path,
+        deployable_cash=0.0,
+        approved_buying_power=0.0,
+        committed_capital=10000.0,
+    )
+    account_config = _single_position_account_config(
+        seat_ledger_path=seat_ledger_path,
+        shares=200.0,
+        cost_price=10.8,
+    )
 
     cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
@@ -1682,76 +1623,25 @@ def test_stable_plan_emits_buy_order_for_owned_holding_when_held_add_triggers(tm
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
-    snapshot = {
-        "stock_selection_by_trader": {
-            "stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]},
-        }
-    }
     snapshot_path = tmp_path / "snapshot_held_add.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_stock_selection_snapshot(snapshot_path, symbols=["000001.SZ"])
 
-    seat_ledger = {
-        "schema_version": 1,
-        "as_of_date": "2026-01-08",
-        "status": "ok",
-        "seats": {
-            "stable": {
-                "positions": {
-                    "000001.SZ": {
-                        "owner_trader": "stable",
-                        "shares_total": 50.0,
-                        "sellable_shares": 50.0,
-                        "locked_shares_today": 0.0,
-                        "avg_cost": 10.8,
-                    }
-                }
-            }
-        }
-    }
     seat_ledger_path = tmp_path / "seat_ledger_last.json"
-    seat_ledger_path.write_text(json.dumps(seat_ledger, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_seat_ledger(seat_ledger_path, shares_total=50.0, avg_cost=10.8)
 
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {
-                "seat_state_snapshot": {
-                    "facts_only": True,
-                    "read_only": True,
-                    "as_of_date": "2026-01-08",
-                    "source_versions": {},
-                    "artifacts": {},
-                    "seats": {
-                        "stable": {
-                            "owner_trader": "stable",
-                            "status": "active",
-                            "deployable_cash": 10000.0,
-                            "reserved_cash": 5000.0,
-                            "committed_capital": 20000.0,
-                            "approved_buying_power": 5000.0,
-                            "constraints_applied": [],
-                            "override_reason": "",
-                            "performance_evidence_status": "ok",
-                            "evidence_source_summary": {},
-                            "positions_summary": {
-                                "symbol_count": 1,
-                                "sellable_symbol_count": 1,
-                                "locked_symbol_count": 0,
-                            },
-                        }
-                    },
-                }
-            },
-        },
-        "stable": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}
-        }
-    }
-    account_config = {
-        "available_cash": 30000.0,
-        "positions": {"000001.SZ": {"shares": 50.0, "cost_price": 10.8}},
-        "seat_ledger": {"path": str(seat_ledger_path)},
-    }
+    plan_inputs = _single_seat_plan_inputs(
+        snapshot_path=snapshot_path,
+        deployable_cash=10000.0,
+        approved_buying_power=5000.0,
+        committed_capital=20000.0,
+        reserved_cash=5000.0,
+    )
+    account_config = _single_position_account_config(
+        seat_ledger_path=seat_ledger_path,
+        shares=50.0,
+        cost_price=10.8,
+        available_cash=30000.0,
+    )
 
     cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"
@@ -1808,76 +1698,23 @@ def test_stable_plan_keeps_holding_when_trend_still_ok_but_position_already_suff
     monkeypatch.setattr(udm, "get_unified_data_manager", lambda *args, **kwargs: data_manager)
     monkeypatch.setattr(udm, "get_local_unified_data_manager", lambda *args, **kwargs: data_manager)
 
-    snapshot = {
-        "stock_selection_by_trader": {
-            "stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]},
-        }
-    }
     snapshot_path = tmp_path / "snapshot_held_keep.json"
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_stock_selection_snapshot(snapshot_path, symbols=["000001.SZ"])
 
-    seat_ledger = {
-        "schema_version": 1,
-        "as_of_date": "2026-01-08",
-        "status": "ok",
-        "seats": {
-            "stable": {
-                "positions": {
-                    "000001.SZ": {
-                        "owner_trader": "stable",
-                        "shares_total": 300.0,
-                        "sellable_shares": 300.0,
-                        "locked_shares_today": 0.0,
-                        "avg_cost": 10.8,
-                    }
-                }
-            }
-        }
-    }
     seat_ledger_path = tmp_path / "seat_ledger_last.json"
-    seat_ledger_path.write_text(json.dumps(seat_ledger, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_seat_ledger(seat_ledger_path, shares_total=300.0, avg_cost=10.8)
 
-    plan_inputs = {
-        "default": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}},
-            "portfolio_context": {
-                "seat_state_snapshot": {
-                    "facts_only": True,
-                    "read_only": True,
-                    "as_of_date": "2026-01-08",
-                    "source_versions": {},
-                    "artifacts": {},
-                    "seats": {
-                        "stable": {
-                            "owner_trader": "stable",
-                            "status": "active",
-                            "deployable_cash": 0.0,
-                            "reserved_cash": 0.0,
-                            "committed_capital": 3000.0,
-                            "approved_buying_power": 0.0,
-                            "constraints_applied": [],
-                            "override_reason": "",
-                            "performance_evidence_status": "ok",
-                            "evidence_source_summary": {},
-                            "positions_summary": {
-                                "symbol_count": 1,
-                                "sellable_symbol_count": 1,
-                                "locked_symbol_count": 0,
-                            },
-                        }
-                    },
-                }
-            },
-        },
-        "stable": {
-            "candidate_pool": {"stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}}
-        }
-    }
-    account_config = {
-        "available_cash": 0.0,
-        "positions": {"000001.SZ": {"shares": 300.0, "cost_price": 10.8}},
-        "seat_ledger": {"path": str(seat_ledger_path)},
-    }
+    plan_inputs = _single_seat_plan_inputs(
+        snapshot_path=snapshot_path,
+        deployable_cash=0.0,
+        approved_buying_power=0.0,
+        committed_capital=3000.0,
+    )
+    account_config = _single_position_account_config(
+        seat_ledger_path=seat_ledger_path,
+        shares=300.0,
+        cost_price=10.8,
+    )
 
     cfg = _basic_trading_plan_config(m)
     out_dir = tmp_path / "plans"

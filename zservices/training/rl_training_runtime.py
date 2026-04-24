@@ -643,6 +643,35 @@ def _assert_formal_schedule_does_not_use_legacy_env_family(
     )
 
 
+def _init_cyq_feature_provider(
+    *,
+    enabled_requested: bool,
+) -> tuple[bool, Any | None, str | None]:
+    if not enabled_requested:
+        return False, None, None
+    try:
+        from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+        from zservices.providers.cyq_feature_provider import CyqFeatureProvider
+
+        return True, CyqFeatureProvider(get_local_unified_data_manager()), None
+    except Exception as exc:
+        return False, None, f"cyq_provider_init_failed:{exc}"
+
+
+def _init_stock_behavior_feature_provider(
+    *,
+    enabled_requested: bool,
+) -> tuple[bool, Any | None, str | None]:
+    if not enabled_requested:
+        return False, None, None
+    try:
+        from zservices.providers.stock_behavior_provider import StockBehaviorProvider
+
+        return True, StockBehaviorProvider(), None
+    except Exception as exc:
+        return False, None, f"stock_behavior_provider_init_failed:{exc}"
+
+
 def _extract_repeat_quality_gate_passed(result: dict[str, Any] | None) -> bool | None:
     if not isinstance(result, dict):
         return None
@@ -5779,19 +5808,9 @@ def run_scheduled_trader_rl_training_job(
     enable_cyq_features_requested = bool(
         (observation_profile_diag.get("requested_switches") or {}).get("enable_cyq_features", True)
     )
-    enable_cyq_features = bool(enable_cyq_features_requested)
-    cyq_provider = None
-    cyq_disabled_reason: str | None = None
-    if enable_cyq_features:
-        try:
-            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-            from zservices.providers.cyq_feature_provider import CyqFeatureProvider
-
-            cyq_provider = CyqFeatureProvider(get_local_unified_data_manager())
-        except Exception as exc:
-            enable_cyq_features = False
-            cyq_provider = None
-            cyq_disabled_reason = f"cyq_provider_init_failed:{exc}"
+    enable_cyq_features, cyq_provider, cyq_disabled_reason = _init_cyq_feature_provider(
+        enabled_requested=bool(enable_cyq_features_requested),
+    )
 
     meta.setdefault(
         "cyq_features",
@@ -5807,18 +5826,13 @@ def run_scheduled_trader_rl_training_job(
     enable_stock_behavior_features_requested = bool(
         (observation_profile_diag.get("requested_switches") or {}).get("enable_stock_behavior_features", False)
     )
-    enable_stock_behavior_features = bool(enable_stock_behavior_features_requested)
-    stock_behavior_provider = None
-    stock_behavior_disabled_reason: str | None = None
-    if enable_stock_behavior_features:
-        try:
-            from zservices.providers.stock_behavior_provider import StockBehaviorProvider
-
-            stock_behavior_provider = StockBehaviorProvider()
-        except Exception as exc:
-            enable_stock_behavior_features = False
-            stock_behavior_provider = None
-            stock_behavior_disabled_reason = f"stock_behavior_provider_init_failed:{exc}"
+    (
+        enable_stock_behavior_features,
+        stock_behavior_provider,
+        stock_behavior_disabled_reason,
+    ) = _init_stock_behavior_feature_provider(
+        enabled_requested=bool(enable_stock_behavior_features_requested),
+    )
 
     meta.setdefault(
         "stock_behavior_features",
