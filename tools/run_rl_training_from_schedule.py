@@ -3285,9 +3285,52 @@ def _build_finish_receipt_results_by_trader(
     return receipt_results
 
 
-def main() -> int:
-    args = _build_parser().parse_args()
+def _write_finish_receipt_for_batch(
+    *,
+    args: argparse.Namespace,
+    bid: str,
+    as_of_date: str,
+    out_path: Path,
+    results: dict[str, Any],
+    traders: list[str],
+) -> None:
+    best_effort_write_run_receipt(
+        tool="run_rl_training_from_schedule",
+        kind="rl_training_batch",
+        stage="finish",
+        receipt_id=bid,
+        payload={
+            "batch_id": bid,
+            "status": "finished",
+            "mode": str(args.mode),
+            "as_of_date": str(as_of_date),
+            "device": str(args.device),
+            "seed": int(args.seed),
+            "trader_types": list(traders),
+            "result_path": str(out_path.as_posix()),
+            "last_path": "runtime_data/tmp/rl_training_batch_last.json",
+            "homogeneity_report_last_path": results.get("homogeneity_report_last_path"),
+            "training_preflight_summary": dict(
+                ((results.get("training_preflight") or {}).get("summary") or {})
+                if isinstance(results.get("training_preflight"), dict)
+                else {}
+            ),
+            "results_by_trader_type": _build_finish_receipt_results_by_trader(
+                results=results,
+                traders=traders,
+            ),
+            "cloud_review_training_post_eval": (
+                dict(results.get("cloud_review_training_post_eval"))
+                if isinstance(results.get("cloud_review_training_post_eval"), dict)
+                else {}
+            ),
+        },
+    )
 
+
+def _load_schedule_and_selected_traders(
+    args: argparse.Namespace,
+) -> tuple[Path, dict[str, Any], list[str], dict[str, Any] | None]:
     sched_path = Path(str(args.schedule_path or "config/training_schedule.json"))
     sched = _read_json(sched_path)
     schedule_requires_allow, schedule_warning_flags = _schedule_requires_explicit_allow(
@@ -3295,17 +3338,24 @@ def main() -> int:
         sched=sched,
     )
     if schedule_requires_allow and not bool(args.allow_diagnostic_schedule):
-        _print_json_payload(
-            _build_diagnostic_schedule_block_payload(
-                sched_path=sched_path,
-                schedule_warning_flags=schedule_warning_flags,
-            )
+        return sched_path, sched, [], _build_diagnostic_schedule_block_payload(
+            sched_path=sched_path,
+            schedule_warning_flags=schedule_warning_flags,
         )
-        return 2
 
     traders = _split_csv(str(args.trader_types))
     if not traders:
         traders = list(_DEFAULT_TRADERS)
+    return sched_path, sched, traders, None
+
+
+def main() -> int:
+    args = _build_parser().parse_args()
+
+    sched_path, sched, traders, diagnostic_schedule_block = _load_schedule_and_selected_traders(args)
+    if isinstance(diagnostic_schedule_block, dict):
+        _print_json_payload(diagnostic_schedule_block)
+        return 2
     locks: list[Any] = []
     lock_paths: dict[str, str] = {}
     busy_trader: str | None = None
@@ -3738,39 +3788,13 @@ def main() -> int:
                     _write_results()
 
                 # Keep finish receipt payload thin but actionable for handoff (avoid "必须再去翻 batch.json 才知道 run_id" brain-split).
-                receipt_results = _build_finish_receipt_results_by_trader(
+                _write_finish_receipt_for_batch(
+                    args=args,
+                    bid=bid,
+                    as_of_date=str(as_of_date),
+                    out_path=out_path,
                     results=results,
                     traders=traders,
-                )
-
-                best_effort_write_run_receipt(
-                    tool="run_rl_training_from_schedule",
-                    kind="rl_training_batch",
-                    stage="finish",
-                    receipt_id=bid,
-                    payload={
-                        "batch_id": bid,
-                        "status": "finished",
-                        "mode": str(mode),
-                        "as_of_date": str(as_of_date),
-                        "device": str(args.device),
-                        "seed": int(args.seed),
-                        "trader_types": list(traders),
-                        "result_path": str(out_path.as_posix()),
-                        "last_path": "runtime_data/tmp/rl_training_batch_last.json",
-                        "homogeneity_report_last_path": results.get("homogeneity_report_last_path"),
-                        "training_preflight_summary": dict(
-                            ((results.get("training_preflight") or {}).get("summary") or {})
-                            if isinstance(results.get("training_preflight"), dict)
-                            else {}
-                        ),
-                        "results_by_trader_type": receipt_results,
-                        "cloud_review_training_post_eval": (
-                            dict(results.get("cloud_review_training_post_eval"))
-                            if isinstance(results.get("cloud_review_training_post_eval"), dict)
-                            else {}
-                        ),
-                    },
                 )
                 return results
             finally:

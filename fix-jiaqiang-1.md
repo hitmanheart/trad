@@ -4965,6 +4965,17 @@
     - 已把 `selector_stable_drawdown_aware_compounding_quality_v2` 落成可执行 preset / 实验草案：只扩展 `tools/stock_selector_quality_repair_presets.py` 的手动 `TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS`，复用 `stable_compounding_quality_floor_v1` label family，不新增训练标签语义，不改 `_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"]`，仍只走 research / targeted candidate，不直接 adopt；
     - 已补最小单测覆盖该 preset 只影响 `stable`、paired control role 为 `stable_label_only_delta`、且 stable 默认 priority 仍停在 `selector_stable_compounding_quality_floor_v1`；
     - 同时保留 `explorer_repair_horizon_confirmation_v1` 为“可继续观察”的 selector 证据，不重复跑旧 preset。
+  - `selector_stable_drawdown_aware_compounding_quality_v2` 分段 paired-control 复测（2026-04-24，北京时间）：
+    - 执行方式：按用户授权的备选方案 B 拆成 `baseline_shared` 与 `stable_label_only_delta` 两段 Docker 长跑，均使用 `scheduler_iofast`，函数入口 `write=False`，单独写 `temp` 报告，不覆盖正式 `stock_selector_quality_repair_last/history`；
+    - baseline 报告：`temp/stable_s3_pair_b_baseline.json`，`paired_control_run_id=pair_20260423_stable_s3_manual_b`，`success=true`，manifest=`runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260424_220939.json`；
+    - candidate 报告：`temp/stable_s3_pair_b_candidate.json`，preset=`selector_stable_drawdown_aware_compounding_quality_v2`，`success=true`，manifest=`runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260424_225953.json`；
+    - 汇总报告：`temp/stable_s3_pair_b_summary.json`；
+    - baseline stable：`weighted_top10_avg_return=0.0580687145`，`weighted_total_score=0.0075347910`，`5d=0.0131767957 / 10d=0.0289596841 / 20d=0.0362339047 / 60d=0.0964309006`；
+    - candidate stable：`weighted_top10_avg_return=0.0544993586`，`weighted_total_score=0.0383463270`，`5d=-0.0172072125 / 10d=-0.0311876969 / 20d=0.0098508355 / 60d=0.1402438489`；
+    - delta：`delta_weighted_top10_avg_return=-0.0035693559`，`delta_weighted_total_score=+0.0308115360`；
+    - 业务判断：这是“综合分改善但前排加权收益变差”的混合信号，不能包装成明确正向，也不应直接 targeted adopt；它更像对已生产 `stable_compounding_quality_floor_v1` 的复测证据，而不是一条真正新的 stable v2 边际收益；
+    - 对备选新增 label family 的判断：暂不推进真正 `stable_drawdown_aware_compounding_quality_v2` label family，因为当前复用 S2 的验证并未证明 top10 收益边继续增强，直接新增标签会扩大训练语义和版本治理影响面；
+    - 下一步：若继续打 stable，应设计“不是简单复用 S2”的新假设，并先用 20 日隔离 replay 找 candidate 新增票与 baseline 被挤出票的差异，而不是继续重复跑同一 S2 标签。
   - 备选方案（更强但更复杂）：
     - 生成 `60` 个交易日隔离快照和计划，再跑 60 日 replay 对照，专门验证 stable / explorer 的中长窗收益与回撤；
     - 代价是长跑更久，且当前 20 日已足够支持“先修 stable selector，而不是直接改 Team Gate 权重”。

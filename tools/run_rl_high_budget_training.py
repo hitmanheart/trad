@@ -25,8 +25,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from tools.rl_formal_batch_runner import _ensure_allow_diagnostic_schedule_flag
 from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
+from tools.rl_formal_batch_runner import _ensure_allow_diagnostic_schedule_flag
 from tools.run_rl_training_from_schedule import (
     _build_stock_selection_quality_quickcheck,
     _build_training_schedule_profile_audit,
@@ -34,17 +34,17 @@ from tools.run_rl_training_from_schedule import (
 )
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
+from zservices.training.rl_training_runtime_schedule import (
+    build_continue_overrides_from_candidate_reports as _shared_build_continue_overrides_from_candidate_reports,
+    build_repeat_candidate_report_from_training_result as _shared_build_repeat_candidate_report_from_training_result,
+    build_repeat_search_reuse_diagnostics as _shared_build_repeat_search_reuse_diagnostics,
+    build_repeat_search_signature as _shared_build_repeat_search_signature,
+    merge_best_repeat_candidate_reports as _shared_merge_best_repeat_candidate_reports,
+)
 from zservices.training.training_activity_runtime import (
     list_active_training_tasks,
     remove_active_training_task,
     upsert_active_training_task,
-)
-from zservices.training.rl_training_runtime_schedule import (
-    build_repeat_candidate_report_from_training_result as _shared_build_repeat_candidate_report_from_training_result,
-    build_continue_overrides_from_candidate_reports as _shared_build_continue_overrides_from_candidate_reports,
-    build_repeat_search_reuse_diagnostics as _shared_build_repeat_search_reuse_diagnostics,
-    build_repeat_search_signature as _shared_build_repeat_search_signature,
-    merge_best_repeat_candidate_reports as _shared_merge_best_repeat_candidate_reports,
 )
 
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
@@ -1173,7 +1173,7 @@ def _build_per_trader_min_profile_summary(
     audit = _build_training_schedule_profile_audit(sched=sched, traders=traders)
     by_trader_audit = audit.get("by_trader") if isinstance(audit.get("by_trader"), dict) else {}
     by_trader = {
-        str(trader): dict((node.get("profile") or {}))
+        str(trader): dict(node.get("profile") or {})
         for trader, node in by_trader_audit.items()
         if isinstance(node, dict)
     }
@@ -1273,6 +1273,40 @@ def _build_training_vs_live_metric_summary(
         },
         "by_trader": by_trader,
     }
+
+
+def _build_high_budget_profile_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    profile = {
+        "formal_repeat_runs": int(args.formal_repeat_runs),
+        "stage1_timesteps": int(args.stage1_timesteps),
+        "stage2_timesteps": int(args.stage2_timesteps),
+        "eval_episodes": int(args.eval_episodes),
+        "base_seed": int(args.base_seed),
+        "pass_seed_stride": int(args.pass_seed_stride),
+    }
+    if hasattr(args, "max_parallel_traders"):
+        profile["max_parallel_traders"] = int(args.max_parallel_traders)
+    if hasattr(args, "sequential_passes"):
+        profile["sequential_passes"] = int(args.sequential_passes)
+    if hasattr(args, "disable_shadow_reset"):
+        profile["disable_shadow_reset"] = bool(args.disable_shadow_reset)
+    if hasattr(args, "require_continue_source"):
+        profile["require_continue_source"] = bool(args.require_continue_source)
+    return profile
+
+
+def _build_high_budget_report_profile_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    profile = _build_high_budget_profile_from_args(args)
+    profile.update(
+        {
+            "screening_formal_repeat_runs": int(args.screening_formal_repeat_runs),
+            "screening_stage1_timesteps": int(args.screening_stage1_timesteps),
+            "screening_stage2_timesteps": int(args.screening_stage2_timesteps),
+            "screening_eval_episodes": int(args.screening_eval_episodes),
+            "paired_same_pool_diagnostic": bool(args.paired_same_pool_diagnostic),
+        }
+    )
+    return profile
 
 
 def main() -> int:
@@ -1411,14 +1445,7 @@ def main() -> int:
             "market_env_daily_facts_preflight": dict(market_env_preflight),
             "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
             "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
-            "profile": {
-                "formal_repeat_runs": int(args.formal_repeat_runs),
-                "stage1_timesteps": int(args.stage1_timesteps),
-                "stage2_timesteps": int(args.stage2_timesteps),
-                "eval_episodes": int(args.eval_episodes),
-                "base_seed": int(args.base_seed),
-                "pass_seed_stride": int(args.pass_seed_stride),
-            },
+            "profile": _build_high_budget_profile_from_args(args),
         }
         report_path = _REPORT_ROOT / f"{bid}.json"
         _write_json(report_path, report)
@@ -1491,14 +1518,7 @@ def main() -> int:
             "market_env_daily_facts_preflight": dict(market_env_preflight),
             "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
             "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
-            "profile": {
-                "formal_repeat_runs": int(args.formal_repeat_runs),
-                "stage1_timesteps": int(args.stage1_timesteps),
-                "stage2_timesteps": int(args.stage2_timesteps),
-                "eval_episodes": int(args.eval_episodes),
-                "base_seed": int(args.base_seed),
-                "pass_seed_stride": int(args.pass_seed_stride),
-            },
+            "profile": _build_high_budget_profile_from_args(args),
         }
         report_path = _REPORT_ROOT / f"{bid}.json"
         _write_json(report_path, report)
@@ -1546,14 +1566,7 @@ def main() -> int:
             "market_env_daily_facts_preflight": dict(market_env_preflight),
             "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
             "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
-            "profile": {
-                "formal_repeat_runs": int(args.formal_repeat_runs),
-                "stage1_timesteps": int(args.stage1_timesteps),
-                "stage2_timesteps": int(args.stage2_timesteps),
-                "eval_episodes": int(args.eval_episodes),
-                "base_seed": int(args.base_seed),
-                "pass_seed_stride": int(args.pass_seed_stride),
-            },
+            "profile": _build_high_budget_profile_from_args(args),
             "override_hint": "--allow-selector-quality-risk",
         }
         report_path = _REPORT_ROOT / f"{bid}.json"
@@ -1631,18 +1644,7 @@ def main() -> int:
                 "blocked_traders": list(blocked_continue_traders),
                 "traders": dict(continue_source_snapshot),
             },
-            "profile": {
-                "formal_repeat_runs": int(args.formal_repeat_runs),
-                "stage1_timesteps": int(args.stage1_timesteps),
-                "stage2_timesteps": int(args.stage2_timesteps),
-                "eval_episodes": int(args.eval_episodes),
-                "max_parallel_traders": int(args.max_parallel_traders),
-                "sequential_passes": int(args.sequential_passes),
-                "base_seed": int(args.base_seed),
-                "pass_seed_stride": int(args.pass_seed_stride),
-                "disable_shadow_reset": bool(args.disable_shadow_reset),
-                "require_continue_source": bool(args.require_continue_source),
-            },
+            "profile": _build_high_budget_profile_from_args(args),
         }
         report_path = _REPORT_ROOT / f"{bid}.json"
         _write_json(report_path, report)
@@ -1996,24 +1998,7 @@ def main() -> int:
             "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
             "screening": dict(screening_summary),
             "paired_same_pool_diagnostic": dict(paired_same_pool_diagnostic_summary),
-            "paired_same_pool_diagnostic": dict(paired_same_pool_diagnostic_summary),
-            "profile": {
-                "formal_repeat_runs": int(args.formal_repeat_runs),
-                "stage1_timesteps": int(args.stage1_timesteps),
-                "stage2_timesteps": int(args.stage2_timesteps),
-                "eval_episodes": int(args.eval_episodes),
-                "max_parallel_traders": int(args.max_parallel_traders),
-                "sequential_passes": int(args.sequential_passes),
-                "base_seed": int(args.base_seed),
-                "pass_seed_stride": int(args.pass_seed_stride),
-                "screening_formal_repeat_runs": int(args.screening_formal_repeat_runs),
-                "screening_stage1_timesteps": int(args.screening_stage1_timesteps),
-                "screening_stage2_timesteps": int(args.screening_stage2_timesteps),
-                "screening_eval_episodes": int(args.screening_eval_episodes),
-                "paired_same_pool_diagnostic": bool(args.paired_same_pool_diagnostic),
-                "disable_shadow_reset": bool(args.disable_shadow_reset),
-                "require_continue_source": bool(args.require_continue_source),
-            },
+            "profile": _build_high_budget_report_profile_from_args(args),
             "continue_source_preflight": {
                 "required": bool(args.require_continue_source),
                 "requested_observation_schema_version": str(args.observation_schema_version or ""),
@@ -2443,23 +2428,7 @@ def main() -> int:
             "inner_batch_id": str(inner_batches[0].get("inner_batch_id") or "") if len(inner_batches) == 1 else "",
             "inner_batches": list(inner_batches),
             "observation_schema_version_requested": str(args.observation_schema_version or ""),
-            "profile": {
-                "formal_repeat_runs": int(args.formal_repeat_runs),
-                "stage1_timesteps": int(args.stage1_timesteps),
-                "stage2_timesteps": int(args.stage2_timesteps),
-                "eval_episodes": int(args.eval_episodes),
-                "max_parallel_traders": int(args.max_parallel_traders),
-                "sequential_passes": int(args.sequential_passes),
-                "base_seed": int(args.base_seed),
-                "pass_seed_stride": int(args.pass_seed_stride),
-                "screening_formal_repeat_runs": int(args.screening_formal_repeat_runs),
-                "screening_stage1_timesteps": int(args.screening_stage1_timesteps),
-                "screening_stage2_timesteps": int(args.screening_stage2_timesteps),
-                "screening_eval_episodes": int(args.screening_eval_episodes),
-                "paired_same_pool_diagnostic": bool(args.paired_same_pool_diagnostic),
-                "disable_shadow_reset": bool(args.disable_shadow_reset),
-                "require_continue_source": bool(args.require_continue_source),
-            },
+            "profile": _build_high_budget_report_profile_from_args(args),
             "preflight": dict(preflight),
             "market_env_daily_facts_preflight": dict(market_env_preflight),
             "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),

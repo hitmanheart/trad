@@ -2,47 +2,47 @@ import json
 import sys
 from pathlib import Path
 
-from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 import tools.show_rl_training_batch_summary as show_batch_summary_mod
 import tools.write_rl_training_handoff as write_handoff_mod
-from tools.show_rl_training_batch_summary import (
-    _build_fundamental_runtime_summary as build_batch_fundamental_runtime_summary,
-    _build_new_standard_precheck_summary as build_batch_new_standard_precheck_summary,
-    _build_registry_write_gate_summary as build_batch_registry_write_gate_summary,
-    _build_reward_knob_audit_summary as build_batch_reward_knob_audit_summary,
-    _build_role_behavior_summary as build_batch_role_behavior_summary,
-    _build_market_env_summary as build_batch_market_env_summary,
-    _build_sector_env_summary as build_batch_sector_env_summary,
-)
-from tools.write_rl_training_handoff import (
-    _build_fundamental_runtime_summary as build_handoff_fundamental_runtime_summary,
-    _build_new_standard_precheck_summary as build_handoff_new_standard_precheck_summary,
-    _build_registry_write_gate_summary as build_handoff_registry_write_gate_summary,
-    _build_reward_knob_audit_summary as build_handoff_reward_knob_audit_summary,
-    _build_role_behavior_summary as build_handoff_role_behavior_summary,
-    _build_market_env_summary as build_handoff_market_env_summary,
-    _build_sector_env_summary as build_handoff_sector_env_summary,
-)
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tools.rl_evaluation_p1_facts import build_market_stage_fit_facts
 from tools.run_rl_high_budget_training import (
-    _build_registry_write_gate_summary_line,
-    _build_high_budget_schedule,
-    _build_per_trader_min_profile_summary,
-    _build_same_pool_paired_diagnostic_schedule,
-    _build_progress_payload,
-    _estimate_high_budget_eta_from_child_task,
-    _build_training_vs_live_metric_summary,
-    _build_search_reuse_diagnostics,
-    _collect_market_env_cache_targets,
-    _build_index_daily_preflight,
-    _collect_local_index_daily_coverage,
-    _build_continue_source_snapshot,
     _build_continue_overrides_from_trader_reports,
+    _build_continue_source_snapshot,
+    _build_high_budget_schedule,
+    _build_index_daily_preflight,
+    _build_per_trader_min_profile_summary,
+    _build_progress_payload,
+    _build_registry_write_gate_summary_line,
+    _build_same_pool_paired_diagnostic_schedule,
+    _build_search_reuse_diagnostics,
+    _build_training_vs_live_metric_summary,
+    _collect_local_index_daily_coverage,
+    _collect_market_env_cache_targets,
+    _estimate_high_budget_eta_from_child_task,
     _extract_child_batch_payload,
     _extract_turnover_cost_ratio,
     _load_monthly_return_summary_for_trader,
     _merge_best_trader_reports,
     _select_screening_candidates_from_batch,
+)
+from tools.show_rl_training_batch_summary import (
+    _build_fundamental_runtime_summary as build_batch_fundamental_runtime_summary,
+    _build_market_env_summary as build_batch_market_env_summary,
+    _build_new_standard_precheck_summary as build_batch_new_standard_precheck_summary,
+    _build_registry_write_gate_summary as build_batch_registry_write_gate_summary,
+    _build_reward_knob_audit_summary as build_batch_reward_knob_audit_summary,
+    _build_role_behavior_summary as build_batch_role_behavior_summary,
+    _build_sector_env_summary as build_batch_sector_env_summary,
+)
+from tools.write_rl_training_handoff import (
+    _build_fundamental_runtime_summary as build_handoff_fundamental_runtime_summary,
+    _build_market_env_summary as build_handoff_market_env_summary,
+    _build_new_standard_precheck_summary as build_handoff_new_standard_precheck_summary,
+    _build_registry_write_gate_summary as build_handoff_registry_write_gate_summary,
+    _build_reward_knob_audit_summary as build_handoff_reward_knob_audit_summary,
+    _build_role_behavior_summary as build_handoff_role_behavior_summary,
+    _build_sector_env_summary as build_handoff_sector_env_summary,
 )
 
 

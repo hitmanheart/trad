@@ -41,7 +41,7 @@ def test_execute_review_case_pack_calls_cloud_review_auto(monkeypatch) -> None:
     )
     monkeypatch.setattr(
         "zservices.review.cloud_review_auto_service.run_cloud_review_auto",
-        lambda **kwargs: {"status": "ok", "active_profile": "pengui_openai_response", "model": "gpt-5.4"},
+        lambda **kwargs: {"status": "ok", "active_profile": "pengui_openai_response", "model": "gpt-5.5"},
     )
 
     ok = _execute_review_case_pack(_DummyScheduler(), task, "trace-1")
@@ -49,4 +49,4 @@ def test_execute_review_case_pack_calls_cloud_review_auto(monkeypatch) -> None:
     assert ok is True
     assert task.metadata["review_case_pack"]["generated"] is True
     assert task.metadata["cloud_review"]["status"] == "ok"
-    assert task.metadata["cloud_review"]["model"] == "gpt-5.4"
+    assert task.metadata["cloud_review"]["model"] == "gpt-5.5"

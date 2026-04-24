@@ -2769,16 +2769,12 @@ def _build_selector_acceptance_summary_line(
     return "｜".join(summary_parts) if summary_parts else "当前无可用 selector 验收摘要。"
 
 
-def _build_selector_acceptance_summary(
+def _collect_selector_acceptance_trader_rows(
     *,
-    runtime_dir: Path,
-    manifest_path: Path | None,
-    quality_payload: dict[str, Any] | None,
+    by_trader: dict[str, Any],
+    future_diag_by_trader: dict[str, Any],
     profitability_gate: dict[str, Any] | None,
-) -> dict[str, Any]:
-    payload = quality_payload if isinstance(quality_payload, dict) else {}
-    by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
-    future_diag_by_trader = _read_manifest_future_diag_by_trader(runtime_dir, manifest_path)
+) -> tuple[list[dict[str, Any]], bool, bool, bool]:
     trader_rows: list[dict[str, Any]] = []
     any_redline = False
     any_soft_penalty = False
@@ -2805,6 +2801,26 @@ def _build_selector_acceptance_summary(
         elif str(pool_gate.get("status") or "") == "soft_penalty":
             any_soft_penalty = True
         trader_rows.append(trader_row)
+    return trader_rows, any_redline, any_soft_penalty, any_drawdown_available
+
+
+def _build_selector_acceptance_summary(
+    *,
+    runtime_dir: Path,
+    manifest_path: Path | None,
+    quality_payload: dict[str, Any] | None,
+    profitability_gate: dict[str, Any] | None,
+) -> dict[str, Any]:
+    payload = quality_payload if isinstance(quality_payload, dict) else {}
+    by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    future_diag_by_trader = _read_manifest_future_diag_by_trader(runtime_dir, manifest_path)
+    trader_rows, any_redline, any_soft_penalty, any_drawdown_available = (
+        _collect_selector_acceptance_trader_rows(
+            by_trader=by_trader,
+            future_diag_by_trader=future_diag_by_trader,
+            profitability_gate=profitability_gate,
+        )
+    )
     gate = profitability_gate if isinstance(profitability_gate, dict) else {}
     gate_status = str(gate.get("status") or "missing")
     gate_reason = str(gate.get("reason") or "").strip()

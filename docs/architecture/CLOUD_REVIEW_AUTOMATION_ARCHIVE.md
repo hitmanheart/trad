@@ -69,7 +69,7 @@
     - 方便未来 AI 按“训练后复盘 / 纸面窗口 / 治理案卷”直接定位最新结果
 
 - 已验证
-  - `Pengui + OpenAI-Response + gpt-5.4` 最小联通已成功
+  - `Pengui + OpenAI-Response + gpt-5.5` 最小联通已成功
   - Docker 定向测试已通过
   - 云端失败不阻断本地认知主链
   - `scheduler` 正式口径下已成功生成有效 `cloud_review_last.json`

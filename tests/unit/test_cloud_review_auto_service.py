@@ -35,7 +35,7 @@ def test_run_cloud_review_auto_writes_formal_last_and_trims_history(tmp_path: Pa
                     "provider_kind": "openai_responses",
                     "base_url": "https://api.example.com",
                     "api_key_env": "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY",
-                    "model": "gpt-5.4",
+                    "model": "gpt-5.5",
                     "timeout_seconds": 30,
                     "enabled": True,
                 }
@@ -138,7 +138,7 @@ def test_run_cloud_review_auto_fail_closed_when_auto_send_disabled(tmp_path: Pat
                     "provider_kind": "openai_responses",
                     "base_url": "https://api.example.com",
                     "api_key_env": "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY",
-                    "model": "gpt-5.4",
+                    "model": "gpt-5.5",
                     "timeout_seconds": 30,
                     "enabled": True,
                 }
@@ -177,7 +177,7 @@ def test_run_cloud_review_auto_accepts_realistic_model_json_shape(tmp_path: Path
                     "provider_kind": "openai_responses",
                     "base_url": "https://api.example.com",
                     "api_key_env": "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY",
-                    "model": "gpt-5.4",
+                    "model": "gpt-5.5",
                     "timeout_seconds": 30,
                     "enabled": True,
                 }
@@ -257,7 +257,7 @@ def test_run_cloud_review_auto_accepts_legacy_inline_api_key_for_transition(tmp_
                     "provider_kind": "openai_responses",
                     "base_url": "https://api.example.com",
                     "api_key": "sk-inline-legacy",
-                    "model": "gpt-5.4",
+                    "model": "gpt-5.5",
                     "timeout_seconds": 30,
                     "enabled": True,
                 }

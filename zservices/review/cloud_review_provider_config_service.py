@@ -67,7 +67,7 @@ def _default_profiles() -> dict[str, dict[str, Any]]:
             "provider_kind": "openai_responses",
             "base_url": "https://api.penguinsaichat.dpdns.org",
             "api_key_env": default_cloud_review_api_key_env_name("pengui_openai_response"),
-            "model": "gpt-5.4",
+            "model": "gpt-5.5",
             "timeout_seconds": 45,
             "enabled": True,
         },

@@ -32,7 +32,7 @@ def test_cloud_review_provider_config_roundtrip_and_masking(tmp_path: Path, monk
                 "provider_kind": "openai_responses",
                 "base_url": "https://api.example.com",
                 "api_key_env": "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY",
-                "model": "gpt-5.4",
+                "model": "gpt-5.5",
                 "timeout_seconds": 66,
                 "enabled": True,
             }
@@ -65,7 +65,7 @@ def test_create_clone_and_set_active_profile(tmp_path: Path) -> None:
                 "provider_kind": "openai_responses",
                 "base_url": "https://api.example.com",
                 "api_key_env": "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY",
-                "model": "gpt-5.4",
+                "model": "gpt-5.5",
                 "timeout_seconds": 66,
                 "enabled": True,
             }
@@ -111,7 +111,7 @@ def test_delete_cloud_review_provider_profile_switches_active_and_keeps_one_rema
                 "provider_kind": "openai_responses",
                 "base_url": "https://api.example.com",
                 "api_key_env": "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY",
-                "model": "gpt-5.4",
+                "model": "gpt-5.5",
                 "timeout_seconds": 66,
                 "enabled": True,
             },
@@ -150,7 +150,7 @@ def test_delete_cloud_review_provider_profile_rejects_last_remaining_profile(tmp
                 "provider_kind": "openai_responses",
                 "base_url": "https://api.example.com",
                 "api_key_env": "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY",
-                "model": "gpt-5.4",
+                "model": "gpt-5.5",
                 "timeout_seconds": 66,
                 "enabled": True,
             }
@@ -187,7 +187,7 @@ def test_cloud_review_provider_config_loads_legacy_inline_key_but_save_strips_it
       "provider_kind": "openai_responses",
       "base_url": "https://api.example.com",
       "api_key": "sk-inline-legacy",
-      "model": "gpt-5.4",
+      "model": "gpt-5.5",
       "timeout_seconds": 30,
       "enabled": true
     }
@@ -220,7 +220,7 @@ def test_cloud_review_provider_config_loads_legacy_inline_key_but_save_strips_it
                 "provider_kind": "openai_responses",
                 "base_url": "https://api.example.com",
                 "api_key_env": "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY",
-                "model": "gpt-5.4",
+                "model": "gpt-5.5",
                 "timeout_seconds": 30,
                 "enabled": True,
             }

@@ -31,6 +31,52 @@ class _PickleableDummyRanker:
         return np.arange(len(X), dtype=float)
 
 
+def _prepare_lgbm_runtime_dirs(tmp_path: Path) -> tuple[Path, Path]:
+    runtime_dir = tmp_path / "runtime"
+    model_dir = tmp_path / "models"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    model_dir.mkdir(parents=True, exist_ok=True)
+    return runtime_dir, model_dir
+
+
+def _install_dummy_lightgbm(monkeypatch) -> None:
+    lightgbm_mod = types.ModuleType("lightgbm")
+    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
+    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
+    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
+    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
+
+
+def _patch_lgbm_runtime_defaults(
+    *,
+    monkeypatch,
+    tmp_path: Path,
+    feature_reg,
+    runtime_mod,
+    stock_behavior_runtime=None,
+    dataset_service=None,
+    label_spec: dict[str, object] | None = None,
+) -> None:
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(tmp_path / "local_cache_root"))
+    _install_dummy_lightgbm(monkeypatch)
+    monkeypatch.setattr(feature_reg, "get_stock_selection_feature_supply_registry", lambda **kwargs: {})
+    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
+    if label_spec is not None:
+        monkeypatch.setattr(runtime_mod, "get_default_lgbm_ranker_label_spec", lambda **kwargs: dict(label_spec))
+    if stock_behavior_runtime is not None:
+        monkeypatch.setattr(
+            stock_behavior_runtime,
+            "ensure_stock_behavior_range_ready",
+            lambda **kwargs: {"success": True, "expected_days": 10, "ready_days": 10, "missing_days": 0, "refreshed_days": 0},
+        )
+    if dataset_service is not None:
+        monkeypatch.setattr(
+            dataset_service,
+            "evaluate_new_feature_coverage_gate",
+            lambda **kwargs: {"passed": True, "failing_features": [], "min_non_nan_ratio": 0.5},
+        )
+
+
 def test_resolve_lgbm_train_window_uses_single_training_entrypoint() -> None:
     from zservices.training.lgbm_training_runtime import _resolve_lgbm_train_window
 
@@ -189,21 +235,7 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     import zservices.training.lgbm_training_runtime as runtime_mod
     import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
 
-    runtime_dir = tmp_path / "runtime"
-    model_dir = tmp_path / "models"
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    model_dir.mkdir(parents=True, exist_ok=True)
-    local_cache_root = tmp_path / "local_cache_root"
-    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
-
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
-
-    monkeypatch.setattr(feature_reg, "get_stock_selection_feature_supply_registry", lambda **kwargs: {})
-    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
+    runtime_dir, model_dir = _prepare_lgbm_runtime_dirs(tmp_path)
     monkeypatch.setattr(
         runtime_mod,
         "_load_market_state_slice_lookup",
@@ -216,10 +248,14 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
             }
         },
     )
-    monkeypatch.setattr(
-        runtime_mod,
-        "get_default_lgbm_ranker_label_spec",
-        lambda **kwargs: {
+    _patch_lgbm_runtime_defaults(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        feature_reg=feature_reg,
+        runtime_mod=runtime_mod,
+        stock_behavior_runtime=stock_behavior_runtime,
+        dataset_service=dataset_service,
+        label_spec={
             "label_version": "label_v7_stable",
             "label_family": "quality_guard_v2",
             "label_epsilon": 0.005,
@@ -227,19 +263,9 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
             "industry_neutral_label": True,
         },
     )
-    monkeypatch.setattr(
-        stock_behavior_runtime,
-        "ensure_stock_behavior_range_ready",
-        lambda **kwargs: {"success": True, "expected_days": 10, "ready_days": 10, "missing_days": 0, "refreshed_days": 0},
-    )
-    monkeypatch.setattr(
-        dataset_service,
-        "evaluate_new_feature_coverage_gate",
-        lambda **kwargs: {"passed": True, "failing_features": [], "min_non_nan_ratio": 0.5},
-    )
 
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
-        feature_cols = list((kwargs["requests"][0].cfg.feature_cols))
+        feature_cols = list(kwargs["requests"][0].cfg.feature_cols)
         idx_env = feature_cols.index("market_environment_code")
         idx_conf = feature_cols.index("market_env_confidence")
         idx_risk = feature_cols.index("market_risk_level_code")
@@ -372,25 +398,15 @@ def test_train_lgbm_runtime_persists_label_spec_overrides_by_trader(tmp_path, mo
     import zservices.training.lgbm_training_runtime as runtime_mod
     import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
 
-    runtime_dir = tmp_path / "runtime"
-    model_dir = tmp_path / "models"
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    model_dir.mkdir(parents=True, exist_ok=True)
-    local_cache_root = tmp_path / "local_cache_root"
-    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
-
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
-
-    monkeypatch.setattr(feature_reg, "get_stock_selection_feature_supply_registry", lambda **kwargs: {})
-    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
-    monkeypatch.setattr(
-        runtime_mod,
-        "get_default_lgbm_ranker_label_spec",
-        lambda **kwargs: {
+    runtime_dir, model_dir = _prepare_lgbm_runtime_dirs(tmp_path)
+    _patch_lgbm_runtime_defaults(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        feature_reg=feature_reg,
+        runtime_mod=runtime_mod,
+        stock_behavior_runtime=stock_behavior_runtime,
+        dataset_service=dataset_service,
+        label_spec={
             "label_version": "label_v7_industry_neutral_quality_guard_v2_h12",
             "label_family": "quality_guard_v2",
             "label_epsilon": 0.005,
@@ -398,19 +414,9 @@ def test_train_lgbm_runtime_persists_label_spec_overrides_by_trader(tmp_path, mo
             "industry_neutral_label": True,
         },
     )
-    monkeypatch.setattr(
-        stock_behavior_runtime,
-        "ensure_stock_behavior_range_ready",
-        lambda **kwargs: {"success": True, "expected_days": 10, "ready_days": 10, "missing_days": 0, "refreshed_days": 0},
-    )
-    monkeypatch.setattr(
-        dataset_service,
-        "evaluate_new_feature_coverage_gate",
-        lambda **kwargs: {"passed": True, "failing_features": [], "min_non_nan_ratio": 0.5},
-    )
 
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
-        feature_cols = list((kwargs["requests"][0].cfg.feature_cols))
+        feature_cols = list(kwargs["requests"][0].cfg.feature_cols)
         zeros = np.zeros((2, len(feature_cols)), dtype=float)
         shared_parts = {
             "stable": {
@@ -475,23 +481,13 @@ def test_train_lgbm_runtime_blocks_research_only_multi_horizon_label_by_default(
     import share.contracts.stock_selection_feature_supply_registry as feature_reg
     import zservices.training.lgbm_training_runtime as runtime_mod
 
-    runtime_dir = tmp_path / "runtime"
-    model_dir = tmp_path / "models"
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    model_dir.mkdir(parents=True, exist_ok=True)
-
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
-
-    monkeypatch.setattr(feature_reg, "get_stock_selection_feature_supply_registry", lambda **kwargs: {})
-    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
-    monkeypatch.setattr(
-        runtime_mod,
-        "get_default_lgbm_ranker_label_spec",
-        lambda **kwargs: {
+    runtime_dir, model_dir = _prepare_lgbm_runtime_dirs(tmp_path)
+    _patch_lgbm_runtime_defaults(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        feature_reg=feature_reg,
+        runtime_mod=runtime_mod,
+        label_spec={
             "label_version": "label_v7_opportunistic",
             "label_family": "asymmetric_offense_v2",
             "label_epsilon": 0.005,
@@ -532,41 +528,21 @@ def test_train_lgbm_runtime_allows_formal_multi_horizon_label_by_default(
     import zservices.training.lgbm_training_runtime as runtime_mod
     import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
 
-    runtime_dir = tmp_path / "runtime"
-    model_dir = tmp_path / "models"
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    model_dir.mkdir(parents=True, exist_ok=True)
-    local_cache_root = tmp_path / "local_cache_root"
-    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(local_cache_root))
-
-    lightgbm_mod = types.ModuleType("lightgbm")
-    lightgbm_sklearn_mod = types.ModuleType("lightgbm.sklearn")
-    lightgbm_sklearn_mod.LGBMRanker = _PickleableDummyRanker
-    monkeypatch.setitem(sys.modules, "lightgbm", lightgbm_mod)
-    monkeypatch.setitem(sys.modules, "lightgbm.sklearn", lightgbm_sklearn_mod)
-
-    monkeypatch.setattr(feature_reg, "get_stock_selection_feature_supply_registry", lambda **kwargs: {})
-    monkeypatch.setattr(runtime_mod, "_try_get_local_stock_daily_max_date_yyyymmdd", lambda **kwargs: "20260320")
-    monkeypatch.setattr(
-        runtime_mod,
-        "get_default_lgbm_ranker_label_spec",
-        lambda **kwargs: {
+    runtime_dir, model_dir = _prepare_lgbm_runtime_dirs(tmp_path)
+    _patch_lgbm_runtime_defaults(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        feature_reg=feature_reg,
+        runtime_mod=runtime_mod,
+        stock_behavior_runtime=stock_behavior_runtime,
+        dataset_service=dataset_service,
+        label_spec={
             "label_version": "label_v7_opportunistic",
             "label_family": "asymmetric_offense_v2",
             "label_epsilon": 0.005,
             "tail_risk_threshold": 0.08,
             "industry_neutral_label": True,
         },
-    )
-    monkeypatch.setattr(
-        stock_behavior_runtime,
-        "ensure_stock_behavior_range_ready",
-        lambda **kwargs: {"success": True, "expected_days": 10, "ready_days": 10, "missing_days": 0, "refreshed_days": 0},
-    )
-    monkeypatch.setattr(
-        dataset_service,
-        "evaluate_new_feature_coverage_gate",
-        lambda **kwargs: {"passed": True, "failing_features": [], "min_non_nan_ratio": 0.5},
     )
 
     captured_cfg: dict[str, object] = {}

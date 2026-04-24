@@ -1594,6 +1594,57 @@ def _resolve_lgbm_training_max_date(
     return str(max_date), source, None
 
 
+def _build_lgbm_ranker_failure_payload(
+    *,
+    error: str,
+    design_version: str,
+    feature_set_version: str,
+    label_family_version: str,
+    training_profile_id: str,
+    training_profile_source: str,
+    training_parameter_snapshot: dict[str, Any],
+    label_spec_overrides_by_trader: dict[str, dict[str, Any]],
+    feature_scope_tracking: dict[str, Any],
+    paired_control_run_id: str = "",
+    paired_control_role: str = "",
+    shared_dataset_build_reuse: dict[str, Any] | None = None,
+    stock_behavior_preflight: dict[str, Any] | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "success": False,
+        "error": str(error),
+        "models": [],
+        "design_version": design_version,
+        "feature_set_version": feature_set_version,
+        "label_family_version": label_family_version,
+        "training_profile_id": str(training_profile_id),
+        "training_profile_source": str(training_profile_source),
+        "training_parameter_snapshot": dict(training_parameter_snapshot),
+        "label_spec_overrides_by_trader": dict(label_spec_overrides_by_trader),
+        "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
+        "feature_scope_signature_by_trader": dict(
+            feature_scope_tracking.get("feature_scope_signature_by_trader") or {}
+        ),
+        "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
+        "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
+        "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
+        "paired_control_run_id": str(paired_control_run_id),
+        "paired_control_role": str(paired_control_role),
+        "shared_dataset_build_reuse": dict(shared_dataset_build_reuse or {}),
+        "stock_behavior_preflight": dict(stock_behavior_preflight or {}),
+        "stock_selection_quality_snapshot_path": "",
+        "stock_selection_quality_frozen_snapshot_path": "",
+        "stock_selection_quality_history_path": "",
+        "stock_selection_quality_summary_by_trader": {},
+        "market_state_slice_diagnostics_by_trader": {},
+        "label_distribution_by_trader": {},
+    }
+    if isinstance(extra, dict):
+        payload.update(extra)
+    return payload
+
+
 def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     *,
     runtime_dir: Path,
@@ -1792,6 +1843,30 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         "group_misses": [],
         "group_writes": [],
     }
+
+    def _failure_payload(
+        error: str,
+        *,
+        stock_behavior_preflight: dict[str, Any] | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return _build_lgbm_ranker_failure_payload(
+            error=error,
+            design_version=design_version,
+            feature_set_version=feature_set_version,
+            label_family_version=label_family_version,
+            training_profile_id=str(resolved_training_profile_id),
+            training_profile_source=str(training_profile_source),
+            training_parameter_snapshot=training_parameter_snapshot,
+            label_spec_overrides_by_trader=normalized_label_spec_overrides_by_trader,
+            feature_scope_tracking=feature_scope_tracking,
+            paired_control_run_id=paired_control_run_id,
+            paired_control_role=paired_control_role,
+            shared_dataset_build_reuse=shared_dataset_build_reuse,
+            stock_behavior_preflight=stock_behavior_preflight,
+            extra=extra,
+        )
+
     raw_label_change_hints_by_trader = {
         str(trader_type): dict((label_spec_overrides_by_trader or {}).get(trader_type) or {})
         for trader_type in list(trader_types or [])
@@ -1818,33 +1893,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         else None
     )
     if paired_control_frozen_traders and not baseline_bundle:
-        return {
-            "success": False,
-            "error": "paired_control_baseline_missing",
-            "models": [],
-            "design_version": design_version,
-            "feature_set_version": feature_set_version,
-            "label_family_version": label_family_version,
-            "training_profile_id": str(resolved_training_profile_id),
-            "training_profile_source": str(training_profile_source),
-            "training_parameter_snapshot": dict(training_parameter_snapshot),
-            "label_spec_overrides_by_trader": dict(normalized_label_spec_overrides_by_trader),
-            "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
-            "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
-            "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
-            "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
-            "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
-            "paired_control_run_id": str(paired_control_run_id),
-            "paired_control_role": str(paired_control_role),
-            "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
-            "stock_behavior_preflight": {},
-            "stock_selection_quality_snapshot_path": "",
-            "stock_selection_quality_frozen_snapshot_path": "",
-            "stock_selection_quality_history_path": "",
-            "stock_selection_quality_summary_by_trader": {},
-            "market_state_slice_diagnostics_by_trader": {},
-            "label_distribution_by_trader": {},
-        }
+        return _failure_payload("paired_control_baseline_missing")
     baseline_manifest = dict((baseline_bundle or {}).get("manifest") or {})
     baseline_quality_payload = dict((baseline_bundle or {}).get("quality_payload") or {})
     baseline_models_by_trader = {
@@ -1860,33 +1909,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         if trader_type not in baseline_models_by_trader or trader_type not in baseline_quality_by_trader
     ]
     if missing_frozen_traders:
-        return {
-            "success": False,
-            "error": f"paired_control_baseline_incomplete:{','.join(missing_frozen_traders)}",
-            "models": [],
-            "design_version": design_version,
-            "feature_set_version": feature_set_version,
-            "label_family_version": label_family_version,
-            "training_profile_id": str(resolved_training_profile_id),
-            "training_profile_source": str(training_profile_source),
-            "training_parameter_snapshot": dict(training_parameter_snapshot),
-            "label_spec_overrides_by_trader": dict(normalized_label_spec_overrides_by_trader),
-            "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
-            "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
-            "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
-            "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
-            "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
-            "paired_control_run_id": str(paired_control_run_id),
-            "paired_control_role": str(paired_control_role),
-            "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
-            "stock_behavior_preflight": {},
-            "stock_selection_quality_snapshot_path": "",
-            "stock_selection_quality_frozen_snapshot_path": "",
-            "stock_selection_quality_history_path": "",
-            "stock_selection_quality_summary_by_trader": {},
-            "market_state_slice_diagnostics_by_trader": {},
-            "label_distribution_by_trader": {},
-        }
+        return _failure_payload(f"paired_control_baseline_incomplete:{','.join(missing_frozen_traders)}")
 
     trader_runtime_specs: dict[str, dict[str, Any]] = {}
     shared_request_groups: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -1943,36 +1966,14 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         if requires_experimental_label_gate and not bool(
             allow_experimental_research_label_families
         ):
-            return {
-                "success": False,
-                "error": f"research_only_multi_horizon_label_family_blocked:{tt}:{label_family}",
-                "models": [],
-                "design_version": design_version,
-                "feature_set_version": feature_set_version,
-                "label_family_version": label_family_version,
-                "training_profile_id": str(resolved_training_profile_id),
-                "training_profile_source": str(training_profile_source),
-                "training_parameter_snapshot": dict(training_parameter_snapshot),
-                "label_spec_overrides_by_trader": dict(normalized_label_spec_overrides_by_trader),
-                "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
-                "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
-                "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
-                "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
-                "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
-                "paired_control_run_id": str(paired_control_run_id),
-                "paired_control_role": str(paired_control_role),
-                "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
-                "blocked_trader_type": str(tt),
-                "blocked_label_family": str(label_family),
-                "allow_experimental_research_label_families": False,
-                "stock_behavior_preflight": {},
-                "stock_selection_quality_snapshot_path": "",
-                "stock_selection_quality_frozen_snapshot_path": "",
-                "stock_selection_quality_history_path": "",
-                "stock_selection_quality_summary_by_trader": {},
-                "market_state_slice_diagnostics_by_trader": {},
-                "label_distribution_by_trader": {},
-            }
+            return _failure_payload(
+                f"research_only_multi_horizon_label_family_blocked:{tt}:{label_family}",
+                extra={
+                    "blocked_trader_type": str(tt),
+                    "blocked_label_family": str(label_family),
+                    "allow_experimental_research_label_families": False,
+                },
+            )
 
         # Gate TS1: embargo derived from max forward horizon / holding period.
         embargo_days = int(entry_delay_days + horizon_days)
@@ -2090,33 +2091,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             }
         )
         if not bool(stock_behavior_preflight.get("success")):
-            return {
-                "success": False,
-                "error": "stock_behavior_preflight_failed",
-                "models": [],
-                "design_version": design_version,
-                "feature_set_version": feature_set_version,
-                "label_family_version": label_family_version,
-                "training_profile_id": str(resolved_training_profile_id),
-                "training_profile_source": str(training_profile_source),
-                "training_parameter_snapshot": dict(training_parameter_snapshot),
-                "label_spec_overrides_by_trader": dict(normalized_label_spec_overrides_by_trader),
-                "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
-                "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
-                "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
-                "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
-                "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
-                "paired_control_run_id": str(paired_control_run_id),
-                "paired_control_role": str(paired_control_role),
-                "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
-                "stock_behavior_preflight": dict(stock_behavior_preflight),
-                "stock_selection_quality_snapshot_path": "",
-                "stock_selection_quality_frozen_snapshot_path": "",
-                "stock_selection_quality_history_path": "",
-                "stock_selection_quality_summary_by_trader": {},
-                "market_state_slice_diagnostics_by_trader": {},
-                "label_distribution_by_trader": {},
-            }
+            return _failure_payload(
+                "stock_behavior_preflight_failed",
+                stock_behavior_preflight=stock_behavior_preflight,
+            )
 
     def _shared_progress_cb(evt: dict[str, Any]) -> None:
         phase_pct = float(evt.get("phase_progress_pct") or 0.0)
