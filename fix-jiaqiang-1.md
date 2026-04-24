@@ -4976,6 +4976,43 @@
     - 业务判断：这是“综合分改善但前排加权收益变差”的混合信号，不能包装成明确正向，也不应直接 targeted adopt；它更像对已生产 `stable_compounding_quality_floor_v1` 的复测证据，而不是一条真正新的 stable v2 边际收益；
     - 对备选新增 label family 的判断：暂不推进真正 `stable_drawdown_aware_compounding_quality_v2` label family，因为当前复用 S2 的验证并未证明 top10 收益边继续增强，直接新增标签会扩大训练语义和版本治理影响面；
     - 下一步：若继续打 stable，应设计“不是简单复用 S2”的新假设，并先用 20 日隔离 replay 找 candidate 新增票与 baseline 被挤出票的差异，而不是继续重复跑同一 S2 标签。
+  - S3 前排差异画像补查（2026-04-25，北京时间）：
+    - 产物：`temp/stable_s3_pair_b_top10_row_diff_profile.json`；
+    - 方法：复用 paired-control 共享验证集缓存与两份 stable 模型，对同一 `val` 分组重新打分，比较每日 top10 的 candidate 新增行与 baseline 被挤出行；当前缓存未保存 `symbol`，因此本报告只做“前排行画像”，不声称具体股票代码；
+    - 样本：`56` 个验证日，candidate 新增前排行 `552` 条，baseline 被挤出前排行 `552` 条，平均 top10 重合仅 `0.142857/10`，说明 S3 几乎重排 stable 前排；
+    - candidate 新增行平均收益：`5d=-0.0173608853 / 10d=-0.0314261486 / 20d=+0.0106244688 / 60d=+0.1435928467`；
+    - baseline 被挤出行平均收益：`5d=+0.0134634705 / 10d=+0.0295929336 / 20d=+0.0373899010 / 60d=+0.0991449274`；
+    - 新增减被挤出收益差：`5d=-0.0308243558 / 10d=-0.0610190821 / 20d=-0.0267654323 / 60d=+0.0444479193`；
+    - 新增减被挤出回撤差：`5d=-0.0122293925 / 10d=-0.0151063190 / 20d=-0.0197613691 / 60d=-0.0565903930`；
+    - 业务解释：S3 的方向不是“完全错”，它确实更偏低回撤和 60 日后验收益；但它牺牲了 `5d/10d/20d` 的前排赚钱能力，这正是 stable 20 日 top10 加权收益变差的直接来源；
+    - 特征画像：candidate 新增行更偏大成交额 / 大市值 / 近 10-60 日涨幅更强 / 回撤更浅；baseline 被挤出行短中期收益更强但回撤更大；
+    - 新 stable 假设建议：`selector_stable_short_mid_confirmation_floor_v1`，目标不是继续加重 60 日和低回撤，而是在保留复利与回撤约束时加入 `5d/10d/20d` 短中期确认地板，防止把“短中期已经明显走弱、只剩 60 日后验好看”的票推到 stable 前排；
+    - 职责边界：仍属于第 1 层 selector 票池质量，只改候选排序假设；不得改 Team Gate 权重、正式订单、正式 held 主裁决；
+    - 停止条件：如果下一条假设不能同时改善 `5d/10d/20d` 新增票质量，或只靠更高回撤换收益，禁止 targeted adopt。
+  - `selector_stable_short_mid_confirmation_floor_v1` contract-first 设计（2026-04-25，北京时间）：
+    - 目标：把 S3 暴露出的“短中期明显走弱但 60 日后验好看”的前排误选挡住，让 stable 回到“稳稳赚钱，而不是只看远期和低回撤”的职责；
+    - 当前结构：`stable_compounding_quality_floor_v1` 的 hard guard 只实际覆盖 `20d/60d`，且 S3 复用 S2 后仍把 `5d/10d/20d` 更差的行顶到前排；
+    - 目标结构：新增 `stable_short_mid_confirmation_floor_v1` label family，并把多周期 hard guard 从固定 `20d/60d` 扩展为按配置 horizon 生效，使 `5d/10d/20d` 短中期确认不再只是软权重；
+    - 数据源：paired-control 共享验证集缓存、两份 stable 模型、`future_return_parts`、`future_max_drawdown_parts`、`stock_selection_quality_history`、后续正式 `offline_eval / promotion_evidence / profit_path_diagnostics`；
+    - 消费者：手动 selector quality repair preset、paired-control retrain flow、质量报告、后续人工 targeted adopt 评审；正式生产消费者在 adopt 前不会读取；
+    - 直接影响面：若实现，需要改 `share/utils/stock_selection_supervised_features.py` 的 label family 清单、默认参数和 hard guard 计算；新增 `tools/stock_selector_quality_repair_presets.py` 手动 preset；补 label family 单测与 repair preset 单测；
+    - 间接影响面：后续训练 manifest 会出现新 `label_version=label_v7_industry_neutral_stable_short_mid_confirmation_floor_v1_h12`；若不 adopt，正式 registry、正式计划、订单、Team Gate、held 主裁决均不受影响；
+    - 当前模型职责：selector 只负责候选票排序，不能接管仓位、Team Gate 调权、held exit / reduce / keep 主裁决；
+    - 当前训练目标：奖励稳定复利收益，同时惩罚短中期亏损、终点亏损和不可接受回撤；
+    - 当前正式考核目标：paired-control 的 `weighted_top10_avg_return / weighted_total_score`、前排差异画像的 `5d/10d/20d` 新增票质量、以及后续隔离 replay 的 `stable__20 candidate - equal_weight`；
+    - 一致性判断：方向一致；它修的是第 1 层 stable 票池质量，不把 Team Gate 或 held 主裁决职责偷回 selector；
+    - 推荐参数草案：`return_horizon_weights={5d:0.12,10d:0.23,20d:0.35,60d:0.30}`，相对 S2 降低 60 日独占权重、提高 5/10 日确认权重；
+    - 推荐惩罚草案：`terminal_loss_penalty_weights={5d:0.15,10d:0.20,20d:0.30,60d:0.35}`，让 5/10 日转负不再被 60 日收益完全掩盖；
+    - 推荐地板草案：`5d_return_floor=-0.03 / 10d_return_floor=-0.02 / 20d_return_floor=0.02 / 60d_return_floor=0.06`，其中 `5d/10d` 是防明显走弱，`20d/60d` 继续守 stable 复利；
+    - 推荐回撤草案：`10d_max_drawdown_ceiling=0.16 / 20d_max_drawdown_ceiling=0.18 / 60d_max_drawdown_ceiling=0.24`，不比 S2 盲目更严，避免重复“更稳但更不赚钱”的失败路径；
+    - 推荐方案（最省心）：先实现通用 horizon hard guard，再新增正式可测 label family 和手动 preset；不改 stable 默认 priority，不 auto-adopt；
+    - 备选方案（更强但更复杂）：先重建 symbol 级前排差异映射，再按行业 / 市值 / 资金流分层设计更细标签；代价是再跑一次接近数据构建成本的重 I/O；
+    - 验收门槛：candidate 相对 baseline 的 `delta_weighted_top10_avg_return >= +0.002` 且 `delta_weighted_total_score >= +0.001`；
+    - 前排差异验收：candidate 新增行减 baseline 被挤出行的 `avg_ret_5d >= -0.005`、`avg_ret_10d >= 0`、`avg_ret_20d >= 0`、`avg_ret_60d >= 0`，且不能靠新增回撤明显恶化换收益；
+    - 隔离真钱验收：若 paired-control 通过，再跑隔离 replay，要求 `stable__20 candidate_total_return - equal_weight_total_return > 0`，且 team/default 不因 stable 改动进一步恶化；
+    - 门禁性质：这是 research / targeted candidate 门禁，不是正式资金硬门禁；任何 `fail` 只阻断 adopt，不影响当前生产 selector 继续使用 S2；
+    - 停止条件：若仍出现 S3 式 `5d/10d/20d` 新增票显著弱于被挤出票，即使 `60d` 或综合分更好，也不得 adopt；
+    - 回退方式：本轮失败时继续读当前正式 `stable_compounding_quality_floor_v1`，不改 registry、不改 latest、不改订单。
   - 备选方案（更强但更复杂）：
     - 生成 `60` 个交易日隔离快照和计划，再跑 60 日 replay 对照，专门验证 stable / explorer 的中长窗收益与回撤；
     - 代价是长跑更久，且当前 20 日已足够支持“先修 stable selector，而不是直接改 Team Gate 权重”。

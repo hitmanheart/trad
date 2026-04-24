@@ -2137,6 +2137,91 @@ def _build_active_training_task_payload(
     }
 
 
+def _write_json_atomic_and_last(
+    *,
+    path: Path,
+    payload: dict[str, Any],
+    last_path: Path | None = None,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    tmp.replace(path)
+    if last_path is not None:
+        last_path.parent.mkdir(parents=True, exist_ok=True)
+        last_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+
+def _persist_style_divergence_report(
+    *,
+    batch_id: str,
+    report: dict[str, Any],
+) -> Path:
+    homo_path = Path("runtime_data/tmp/rl_training_homogeneity") / f"{batch_id}.json"
+    _write_json_atomic_and_last(
+        path=homo_path,
+        payload=report,
+        last_path=Path("runtime_data/tmp/rl_training_homogeneity_last.json"),
+    )
+    return homo_path
+
+
+def _write_style_divergence_manifest_metadata(
+    *,
+    batch_id: str,
+    as_of_date: str,
+    mode: str,
+    homo_path: Path,
+    homo_report: dict[str, Any],
+    training_schedule_profile_audit: dict[str, Any],
+    results: dict[str, Any],
+) -> None:
+    by_tt = homo_report.get("by_trader") if isinstance(homo_report.get("by_trader"), dict) else {}
+    tts = [str(x) for x in (homo_report.get("traders") or []) if str(x).strip()]
+    pairs = homo_report.get("pairwise") if isinstance(homo_report.get("pairwise"), list) else []
+    research_gate = (
+        homo_report.get("research_divergence_gate")
+        if isinstance(homo_report.get("research_divergence_gate"), dict)
+        else {}
+    )
+    results_by_trader = results.get("results_by_trader_type") if isinstance(results.get("results_by_trader_type"), dict) else {}
+    schedule_profiles = (
+        training_schedule_profile_audit.get("by_trader")
+        if isinstance(training_schedule_profile_audit.get("by_trader"), dict)
+        else {}
+    )
+    for tt in tts:
+        own_metrics = dict(by_tt.get(tt) or {})
+        mp0 = str(own_metrics.get("manifest_path") or "")
+        if not mp0:
+            continue
+        result_node = results_by_trader.get(str(tt)) if isinstance(results_by_trader.get(str(tt)), dict) else {}
+        schedule_node = schedule_profiles.get(str(tt)) if isinstance(schedule_profiles.get(str(tt)), dict) else {}
+        _apply_style_divergence_manifest_metadata(
+            manifest_path=_host_path_from_container_path(mp0),
+            trader_type=str(tt),
+            batch_id=str(batch_id),
+            as_of_date=str(as_of_date),
+            mode=str(mode),
+            homo_path=homo_path,
+            own_metrics=own_metrics,
+            pairs=pairs,
+            research_gate=dict(research_gate or {}),
+            training_schedule_profile=(
+                schedule_node.get("profile") if isinstance(schedule_node.get("profile"), dict) else {}
+            ),
+            result_node=(result_node.get("result") if isinstance(result_node.get("result"), dict) else {}),
+        )
+
+
 def _update_active_training_task(
     *,
     should_publish: bool,
@@ -3708,58 +3793,16 @@ def main() -> int:
                         compare_score_weight_audit=compare_score_weight_audit,
                         training_schedule_profile_audit=training_schedule_profile_audit,
                     )
-                    by_tt = homo_report.get("by_trader") if isinstance(homo_report.get("by_trader"), dict) else {}
-                    tts = [str(x) for x in (homo_report.get("traders") or []) if str(x).strip()]
-                    pairs = homo_report.get("pairwise") if isinstance(homo_report.get("pairwise"), list) else []
-                    research_gate = (
-                        homo_report.get("research_divergence_gate")
-                        if isinstance(homo_report.get("research_divergence_gate"), dict)
-                        else {}
+                    homo_path = _persist_style_divergence_report(batch_id=str(bid), report=homo_report)
+                    _write_style_divergence_manifest_metadata(
+                        batch_id=str(bid),
+                        as_of_date=str(as_of_date),
+                        mode=str(mode),
+                        homo_path=homo_path,
+                        homo_report=homo_report,
+                        training_schedule_profile_audit=training_schedule_profile_audit,
+                        results=results,
                     )
-
-                    homo_dir = Path("runtime_data/tmp/rl_training_homogeneity")
-                    homo_dir.mkdir(parents=True, exist_ok=True)
-                    homo_path = homo_dir / f"{bid}.json"
-                    tmp = homo_path.with_suffix(homo_path.suffix + ".tmp")
-                    tmp.write_text(
-                        json.dumps(homo_report, ensure_ascii=False, indent=2) + "\n",
-                        encoding="utf-8",
-                        newline="\n",
-                    )
-                    tmp.replace(homo_path)
-                    Path("runtime_data/tmp/rl_training_homogeneity_last.json").write_text(
-                        json.dumps(homo_report, ensure_ascii=False, indent=2) + "\n",
-                        encoding="utf-8",
-                        newline="\n",
-                    )
-
-                    # Write per-trader slice back into each manifest.metadata (facts-only).
-                    for tt in tts:
-                        mp0 = str((by_tt.get(tt) or {}).get("manifest_path") or "")
-                        if not mp0:
-                            continue
-                        mp = _host_path_from_container_path(mp0)
-                        _apply_style_divergence_manifest_metadata(
-                            manifest_path=mp,
-                            trader_type=str(tt),
-                            batch_id=str(bid),
-                            as_of_date=str(as_of_date),
-                            mode=str(mode),
-                            homo_path=homo_path,
-                            own_metrics=dict(by_tt.get(tt) or {}),
-                            pairs=pairs,
-                            research_gate=dict(research_gate or {}),
-                            training_schedule_profile=(
-                                ((training_schedule_profile_audit.get("by_trader") or {}).get(str(tt)) or {}).get("profile")
-                                if isinstance(training_schedule_profile_audit, dict)
-                                else {}
-                            ),
-                            result_node=(
-                                ((results.get("results_by_trader_type") or {}).get(str(tt)) or {}).get("result")
-                                if isinstance((results.get("results_by_trader_type") or {}).get(str(tt)), dict)
-                                else {}
-                            ),
-                        )
 
                     results["homogeneity_report_path"] = str(homo_path.as_posix())
                     results["homogeneity_report_last_path"] = "runtime_data/tmp/rl_training_homogeneity_last.json"

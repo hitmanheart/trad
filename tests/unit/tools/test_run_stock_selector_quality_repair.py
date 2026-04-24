@@ -15,6 +15,62 @@ def _write_json(path: Path, payload: dict) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _write_priority_rootcause(
+    runtime_dir: Path,
+    *,
+    trader_type: str,
+    weighted_top10_avg_return: float,
+    reason: str,
+    blocking_horizons: list[str] | None = None,
+) -> dict:
+    payload = {
+        "quality_section": {
+            "upstream_selection_repair_priority": {
+                "status": "ready",
+                "priority_rows": [
+                    {
+                        "trader_type": trader_type,
+                        "priority_tier": "high",
+                        "blocking_horizons": list(blocking_horizons or ["20d", "60d"]),
+                        "weighted_top10_avg_return": float(weighted_top10_avg_return),
+                        "reason": reason,
+                    }
+                ],
+            }
+        }
+    }
+    _write_json(runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json", payload)
+    return payload
+
+
+def _quality_by_horizon(trader_type: str, returns: dict[str, float]) -> dict:
+    return {
+        "by_trader": {
+            trader_type: {
+                "topk_quality_by_horizon": {
+                    horizon: {"avg_return": float(value)}
+                    for horizon, value in returns.items()
+                }
+            }
+        }
+    }
+
+
+def _write_quality_history(
+    runtime_dir: Path,
+    name: str,
+    *,
+    trader_type: str,
+    returns: dict[str, float],
+) -> str:
+    rel_path = f"runtime_data/stock_selection_quality_history/{name}"
+    _write_json(
+        runtime_dir / "stock_selection_quality_history" / name,
+        _quality_by_horizon(trader_type, returns),
+    )
+    return rel_path
+
+
 def _prepare_selector_repair_runtime(
     tmp_path: Path,
     *,
@@ -265,54 +321,23 @@ def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_p
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir = tmp_path / "runtime_data"
-    _write_json(
-        runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
-        {
-            "quality_section": {
-                "upstream_selection_repair_priority": {
-                    "status": "ready",
-                    "priority_rows": [
-                        {
-                            "trader_type": "explorer",
-                            "priority_tier": "high",
-                            "blocking_horizons": ["20d", "60d"],
-                            "weighted_top10_avg_return": -0.06,
-                            "reason": "explorer 拖累 tail",
-                        }
-                    ],
-                }
-            }
-        },
+    rootcause_payload = _write_priority_rootcause(
+        runtime_dir,
+        trader_type="explorer",
+        weighted_top10_avg_return=-0.06,
+        reason="explorer 拖累 tail",
     )
-    _write_json(
-        runtime_dir / "stock_selection_quality_history" / "baseline.json",
-        {
-            "by_trader": {
-                "explorer": {
-                    "topk_quality_by_horizon": {
-                        "5d": {"avg_return": 0.01},
-                        "10d": {"avg_return": -0.01},
-                        "20d": {"avg_return": -0.02},
-                        "60d": {"avg_return": -0.03},
-                    }
-                }
-            }
-        },
+    baseline_quality_path = _write_quality_history(
+        runtime_dir,
+        "baseline.json",
+        trader_type="explorer",
+        returns={"5d": 0.01, "10d": -0.01, "20d": -0.02, "60d": -0.03},
     )
-    _write_json(
-        runtime_dir / "stock_selection_quality_history" / "candidate.json",
-        {
-            "by_trader": {
-                "explorer": {
-                    "topk_quality_by_horizon": {
-                        "5d": {"avg_return": -0.01},
-                        "10d": {"avg_return": -0.03},
-                        "20d": {"avg_return": -0.04},
-                        "60d": {"avg_return": -0.05},
-                    }
-                }
-            }
-        },
+    candidate_quality_path = _write_quality_history(
+        runtime_dir,
+        "candidate.json",
+        trader_type="explorer",
+        returns={"5d": -0.01, "10d": -0.03, "20d": -0.04, "60d": -0.05},
     )
     matrix = {
         "current_production": {
@@ -327,7 +352,7 @@ def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_p
                 "paired_control_run_id": "pair_demo",
                 "paired_control_role": "explorer_only_delta",
                 "target_traders": ["explorer"],
-                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate.json",
+                "stock_selection_quality_history_path": candidate_quality_path,
             }
         ],
         "experiment_records": [
@@ -335,7 +360,7 @@ def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_p
                 "run_id": "baseline_run",
                 "paired_control_run_id": "pair_demo",
                 "paired_control_role": "baseline_shared",
-                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/baseline.json",
+                "stock_selection_quality_history_path": baseline_quality_path,
             },
             {
                 "run_id": "candidate_run",
@@ -343,7 +368,7 @@ def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_p
                 "paired_control_run_id": "pair_demo",
                 "paired_control_role": "explorer_only_delta",
                 "target_traders": ["explorer"],
-                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate.json",
+                "stock_selection_quality_history_path": candidate_quality_path,
             },
         ],
     }
@@ -351,7 +376,7 @@ def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_p
     plan = repair_tool._build_priority_repair_plan(
         runtime_dir=runtime_dir,
         as_of_date="2026-04-21",
-        rootcause_payload=json.loads((runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json").read_text(encoding="utf-8")),
+        rootcause_payload=rootcause_payload,
         factor_matrix_payload=matrix,
     )
 
@@ -503,54 +528,23 @@ def test_priority_repair_plan_suggests_formal_label_for_negative_opportunistic_s
     import tools.run_stock_selector_quality_repair as repair_tool
 
     runtime_dir = tmp_path / "runtime_data"
-    _write_json(
-        runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
-        {
-            "quality_section": {
-                "upstream_selection_repair_priority": {
-                    "status": "ready",
-                    "priority_rows": [
-                        {
-                            "trader_type": "opportunistic",
-                            "priority_tier": "high",
-                            "blocking_horizons": ["20d", "60d"],
-                            "weighted_top10_avg_return": -0.04,
-                            "reason": "opportunistic 拖累真钱前排",
-                        }
-                    ],
-                }
-            }
-        },
+    rootcause_payload = _write_priority_rootcause(
+        runtime_dir,
+        trader_type="opportunistic",
+        weighted_top10_avg_return=-0.04,
+        reason="opportunistic 拖累真钱前排",
     )
-    _write_json(
-        runtime_dir / "stock_selection_quality_history" / "baseline_o.json",
-        {
-            "by_trader": {
-                "opportunistic": {
-                    "topk_quality_by_horizon": {
-                        "5d": {"avg_return": 0.03},
-                        "10d": {"avg_return": 0.01},
-                        "20d": {"avg_return": -0.02},
-                        "60d": {"avg_return": -0.03},
-                    }
-                }
-            }
-        },
+    baseline_quality_path = _write_quality_history(
+        runtime_dir,
+        "baseline_o.json",
+        trader_type="opportunistic",
+        returns={"5d": 0.03, "10d": 0.01, "20d": -0.02, "60d": -0.03},
     )
-    _write_json(
-        runtime_dir / "stock_selection_quality_history" / "candidate_o.json",
-        {
-            "by_trader": {
-                "opportunistic": {
-                    "topk_quality_by_horizon": {
-                        "5d": {"avg_return": 0.00},
-                        "10d": {"avg_return": -0.02},
-                        "20d": {"avg_return": -0.06},
-                        "60d": {"avg_return": -0.08},
-                    }
-                }
-            }
-        },
+    candidate_quality_path = _write_quality_history(
+        runtime_dir,
+        "candidate_o.json",
+        trader_type="opportunistic",
+        returns={"5d": 0.00, "10d": -0.02, "20d": -0.06, "60d": -0.08},
     )
     matrix = {
         "current_production": {
@@ -565,7 +559,7 @@ def test_priority_repair_plan_suggests_formal_label_for_negative_opportunistic_s
                 "paired_control_run_id": "pair_demo_o",
                 "paired_control_role": "opportunistic_only_delta",
                 "target_traders": ["opportunistic"],
-                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate_o.json",
+                "stock_selection_quality_history_path": candidate_quality_path,
             }
         ],
         "experiment_records": [
@@ -573,7 +567,7 @@ def test_priority_repair_plan_suggests_formal_label_for_negative_opportunistic_s
                 "run_id": "baseline_run_o",
                 "paired_control_run_id": "pair_demo_o",
                 "paired_control_role": "baseline_shared",
-                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/baseline_o.json",
+                "stock_selection_quality_history_path": baseline_quality_path,
             },
             {
                 "run_id": "candidate_run_o",
@@ -581,7 +575,7 @@ def test_priority_repair_plan_suggests_formal_label_for_negative_opportunistic_s
                 "paired_control_run_id": "pair_demo_o",
                 "paired_control_role": "opportunistic_only_delta",
                 "target_traders": ["opportunistic"],
-                "stock_selection_quality_history_path": "runtime_data/stock_selection_quality_history/candidate_o.json",
+                "stock_selection_quality_history_path": candidate_quality_path,
             },
         ],
     }
@@ -589,7 +583,7 @@ def test_priority_repair_plan_suggests_formal_label_for_negative_opportunistic_s
     plan = repair_tool._build_priority_repair_plan(
         runtime_dir=runtime_dir,
         as_of_date="2026-04-23",
-        rootcause_payload=json.loads((runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json").read_text(encoding="utf-8")),
+        rootcause_payload=rootcause_payload,
         factor_matrix_payload=matrix,
     )
 
