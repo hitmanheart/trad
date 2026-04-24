@@ -12,19 +12,19 @@
 from __future__ import annotations
 
 import errno
-import json
 import hashlib
+import json
 import logging
 import math
 import os
 import pickle
 import re
 import shutil
+import time
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
-import time
 
 import numpy as np
 import pandas as pd
@@ -51,14 +51,14 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_SUPERVISED_LABEL_VERSION,
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
 )
-from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+from share.utils.stock_selection_features_v2 import build_stock_selection_features_v2
 from share.utils.stock_selection_supervised_features import (
-    build_supervised_features,
     build_open_to_open_return_label,
+    build_supervised_features,
     get_default_lgbm_ranker_label_spec,
     requires_experimental_multi_horizon_label_gate,
 )
-from share.utils.stock_selection_features_v2 import build_stock_selection_features_v2
+from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
 logger = logging.getLogger(__name__)
 
@@ -1544,25 +1544,25 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             STOCK_BEHAVIOR_FEATURE_COLUMNS,
             ensure_stock_behavior_range_ready,
         )
-        from zservices.training.stock_selection_quality_service import (
-            build_stock_selection_quality_snapshot_from_ranker_parts,
-            build_trader_quality_manifest_summary,
-            persist_stock_selection_quality_snapshot,
-        )
-        from zservices.training.stock_selection_quality_regime_slice_service import (
-            generate_stock_selection_quality_regime_slice,
-        )
         from zservices.training.stock_selection_factor_governance_service import (
             generate_stock_selection_factor_governance,
-        )
-        from zservices.training.stock_selection_quality_weekly_rollup_service import (
-            generate_stock_selection_quality_weekly_rollup,
         )
         from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
             SharedTraderDatasetRequest,
             SSOTRankerDatasetConfig,
             build_ssot_ranker_datasets_shared_scan,
             evaluate_new_feature_coverage_gate,
+        )
+        from zservices.training.stock_selection_quality_regime_slice_service import (
+            generate_stock_selection_quality_regime_slice,
+        )
+        from zservices.training.stock_selection_quality_service import (
+            build_stock_selection_quality_snapshot_from_ranker_parts,
+            build_trader_quality_manifest_summary,
+            persist_stock_selection_quality_snapshot,
+        )
+        from zservices.training.stock_selection_quality_weekly_rollup_service import (
+            generate_stock_selection_quality_weekly_rollup,
         )
     except Exception as exc:
         return {"success": False, "error": f"dataset_service_unavailable:{exc}", "models": []}
@@ -1766,8 +1766,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     out_dir.mkdir(parents=True, exist_ok=True)
     total_traders = int(len(trader_types))
     total_started_at = time.time()
-    paired_control_run_id = str((feature_scope_tracking.get("paired_control_run_id") or "")).strip()
-    paired_control_role = str((feature_scope_tracking.get("paired_control_role") or "")).strip()
+    paired_control_run_id = str(feature_scope_tracking.get("paired_control_run_id") or "").strip()
+    paired_control_role = str(feature_scope_tracking.get("paired_control_role") or "").strip()
     shared_dataset_build_reuse = {
         "enabled": bool(paired_control_run_id),
         "paired_control_run_id": paired_control_run_id,
@@ -2230,7 +2230,6 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
 
     def _train_one(*, trader_type: str, trader_index: int) -> tuple[dict[str, Any], dict[str, Any] | None]:
         tt = str(trader_type or "").lower().strip() or "stable"
-        trader_started_at = time.time()
         spec = dict(trader_runtime_specs.get(tt) or {})
         cfg = spec.get("cfg")
         label_version = str(spec.get("label_version") or "")

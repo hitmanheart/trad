@@ -20,14 +20,13 @@ Notes:
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import inspect
 import json
 import logging
 import os
-import time
 import subprocess
+import time
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
@@ -53,8 +52,8 @@ from share.contracts.cost_assumptions_contract import (
     build_a_share_rate_only_fee_assumptions,
     build_a_share_reward_fee_assumptions,
     build_env_cost_proxy_snapshot,
-    estimate_a_share_trade_fee_reward,
     estimate_a_share_trade_fee_rate_only,
+    estimate_a_share_trade_fee_reward,
 )
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
@@ -73,18 +72,29 @@ from zinfra.persistence.model_artifact_store import ModelArtifactStore
 from zinfra.persistence.model_artifact_utils import find_best_incumbent_model
 from zinfra.utils.process_lock import ProcessLockBusy, try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
+from zservices.training.rl_training_runtime_market_env import (
+    _attach_market_env_feature_frame_to_symbol_map,
+    _build_market_env_feature_frame_for_symbol_map,
+)
+from zservices.training.rl_training_runtime_metadata import (
+    _apply_optimization_context_metadata,
+    _build_completed_manifest_metrics,
+    _build_completed_manifest_stages,
+    _build_completed_training_history_entry,
+    _build_completed_training_result_payload,
+    _build_failed_training_history_entry,
+    _build_failed_training_result_payload,
+    _resolve_optimization_context,
+)
 from zservices.training.rl_training_runtime_observation import (
-    _ACTION_SPACE_VERSION_V1,
     _CONTINUOUS_ACTION_EDGE_EPSILON,
     _DEFAULT_SEAT_SYMBOL_COUNT,
     _LEGACY_ACTION_SPACE_FAMILY_ID,
     _LEGACY_ENV_FAMILY_ID,
     _OBS_BUILDER_ID,
-    _SEAT_ACTION_SPACE_PROJECTION_MODE,
     _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
     _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
     _SEAT_ENV_FAMILY_ID,
-    _SEAT_OBS_BUILDER_ID,
     _SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES,
     _SEAT_SUMMARY_FEATURE_NAMES,
     _SEAT_TARGET_POSITION_BUCKETS,
@@ -98,43 +108,24 @@ from zservices.training.rl_training_runtime_observation import (
     _resolve_env_family,
     _resolve_observation_profile,
 )
-from zservices.training.serving_model_snapshots import sync_rl_serving_model_snapshots_for_trader
-from zservices.training.rl_training_runtime_market_env import (
-    _attach_market_env_feature_frame_to_symbol_map,
-    _build_market_env_feature_frame_for_symbol_map,
-)
-from zservices.training.rl_training_runtime_metadata import (
-    _apply_optimization_context_metadata,
-    _build_completed_manifest_metrics,
-    _build_completed_manifest_stages,
-    _build_completed_training_history_entry,
-    _build_completed_training_result_payload,
-    _build_failed_training_history_entry,
-    _build_failed_training_result_payload,
-    _build_optimization_summary_line,
-    _build_selection_reuse_summary_line,
-    _normalize_optimization_lane,
-    _resolve_optimization_context,
-)
 from zservices.training.rl_training_runtime_promotion import (
     _build_compare_formula_payload,
     _build_eval_compare_summary,
     _compute_compare_score,
-    _compute_compare_score_with_details,
     _evaluate_promotion_decision,
     _evaluate_registry_write_gate,
     _resolve_compare_config,
-    _resolve_compare_profitability_metric,
 )
 from zservices.training.rl_training_runtime_schedule import (
     build_repeat_candidate_report_from_training_result as _build_repeat_candidate_report_from_training_result,
     build_training_schedule_arrangement_summary as _build_training_schedule_arrangement_summary,
     normalize_repeat_selection_mode as _normalize_repeat_selection_mode,
     normalize_training_schedule_mode as _normalize_training_schedule_mode,
-    resolve_training_repeat_selection_mode as _resolve_training_repeat_selection_mode,
     resolve_training_repeat_runs as _resolve_training_repeat_runs,
     resolve_training_repeat_seed_stride as _resolve_training_repeat_seed_stride,
+    resolve_training_repeat_selection_mode as _resolve_training_repeat_selection_mode,
 )
+from zservices.training.serving_model_snapshots import sync_rl_serving_model_snapshots_for_trader
 
 logger = logging.getLogger(__name__)
 
@@ -782,9 +773,9 @@ def _summarize_training_repeat_results(
         "repeat_group_id": str(first_plan.get("repeat_group_id") or ""),
         "base_seed": int(first_plan.get("seed") or 0) if first_plan else None,
         "primary_repeat_index": int(primary.get("repeat_index") or (1 if results else primary_repeat_index)),
-        "primary_run_id": str(((primary.get("result") or {}).get("run_id") or "")) if primary else "",
+        "primary_run_id": str((primary.get("result") or {}).get("run_id") or "") if primary else "",
         "primary_repeat_selection_mode": _normalize_repeat_selection_mode(primary.get("repeat_selection_mode")),
-        "latest_run_id": str(((latest.get("result") or {}).get("run_id") or "")) if latest else "",
+        "latest_run_id": str((latest.get("result") or {}).get("run_id") or "") if latest else "",
         "latest_repeat_index": int(latest.get("repeat_index") or 0) if latest else 0,
         "latest_repeat_selection_mode": _normalize_repeat_selection_mode(latest.get("repeat_selection_mode")),
         "best_repeat_index": int(best_repeat_index),
@@ -1199,7 +1190,7 @@ def _detect_filesystem_type_for_path(path: Path) -> str:
     target = path.resolve()
     mounts: list[tuple[Path, str]] = []
     try:
-        with open("/proc/mounts", "r", encoding="utf-8") as fh:
+        with open("/proc/mounts", encoding="utf-8") as fh:
             for raw in fh:
                 parts = raw.strip().split()
                 if len(parts) < 3:
@@ -1618,11 +1609,11 @@ def _resolve_shadow_reset_policy(
     history = _filter_history_by_trader(_load_history_entries(history_path), trader_type)
     no_promotion_streak = _count_recent_streak(
         history,
-        predicate=lambda row: not bool((((row.get("metadata") or {}).get("promotion_decision") or {}).get("promoted"))),
+        predicate=lambda row: not bool(((row.get("metadata") or {}).get("promotion_decision") or {}).get("promoted")),
     )
     quality_fail_streak = _count_recent_streak(
         history,
-        predicate=lambda row: not bool((((row.get("metadata") or {}).get("compare_summary") or {}).get("quality_gate_passed"))),
+        predicate=lambda row: not bool(((row.get("metadata") or {}).get("compare_summary") or {}).get("quality_gate_passed")),
     )
     regression_streak = _count_recent_streak(
         history,
@@ -1640,7 +1631,7 @@ def _resolve_shadow_reset_policy(
 
     runs_since_last_shadow = 10**9
     for idx, row in enumerate(reversed(history), start=1):
-        tmode = str((((row.get("metadata") or {}).get("training_mode")) or "")).strip()
+        tmode = str(((row.get("metadata") or {}).get("training_mode")) or "").strip()
         if tmode == "shadow_reset_candidate":
             runs_since_last_shadow = int(idx - 1)
             break
@@ -1741,7 +1732,7 @@ def _load_candidate_snapshot_facts(
     candidate_generation_version_id = safe_str(payload.get("candidate_generation_version_id"))
     if not candidate_generation_version_id:
         candidate_generation_version_id = safe_str(
-            ((diagnostics.get("config") or {}).get("config_version_id") if isinstance(diagnostics, dict) else "")
+            (diagnostics.get("config") or {}).get("config_version_id") if isinstance(diagnostics, dict) else ""
         )
     if not candidate_generation_version_id and isinstance(per_trader_diag, dict):
         versions: set[str] = set()
