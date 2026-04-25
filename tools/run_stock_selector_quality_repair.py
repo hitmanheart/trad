@@ -4231,6 +4231,39 @@ def _run_selector_quality_repair_adopt_step(
     )
 
 
+def _build_selector_report_label_domain_input_fields(
+    *,
+    resolved_label_domain: dict[str, Any],
+) -> dict[str, Any]:
+    label_experiment = str(resolved_label_domain.get("experiment_code") or "")
+    label_kind = str(resolved_label_domain.get("experiment_kind") or "")
+    label_note = str(resolved_label_domain.get("experiment_note") or "")
+    return {
+        "retrain_label_spec_overrides_by_trader": dict(resolved_label_domain.get("label_spec_overrides_by_trader") or {}),
+        "retrain_label_domain_experiment": label_experiment,
+        "retrain_label_domain_experiment_kind": label_kind,
+        "retrain_shared_label_domain_experiment": label_experiment if label_kind == "shared_label_domain" else "",
+        "retrain_trader_label_domain_experiment": label_experiment if label_kind == "per_trader_label_domain" else "",
+        "retrain_research_trader_label_domain_experiment": (
+            label_experiment if label_kind == "research_only_trader_label_domain" else ""
+        ),
+        "retrain_label_domain_experiment_note": label_note,
+        "retrain_shared_label_domain_experiment_note": label_note if label_kind == "shared_label_domain" else "",
+        "retrain_trader_label_domain_experiment_note": label_note if label_kind == "per_trader_label_domain" else "",
+        "retrain_research_trader_label_domain_experiment_note": (
+            label_note if label_kind == "research_only_trader_label_domain" else ""
+        ),
+        "retrain_allow_experimental_research_label_families": bool(
+            resolved_label_domain.get("allow_experimental_research_label_families", False)
+        ),
+        "retrain_sample_time_decay_half_life_days": (
+            int(resolved_label_domain.get("sample_time_decay_half_life_days"))
+            if resolved_label_domain.get("sample_time_decay_half_life_days") is not None
+            else None
+        ),
+    }
+
+
 def _build_selector_quality_repair_report_inputs(
     *,
     runtime_dir: Path,
@@ -4252,9 +4285,6 @@ def _build_selector_quality_repair_report_inputs(
     merged_feature_scope_spec = dict(retrain_context.get("merged_feature_scope_spec") or {})
     effective_feature_scope_spec = dict(retrain_context.get("effective_feature_scope_spec") or {})
     resolved_paired_control_role = str(retrain_context.get("resolved_paired_control_role") or "")
-    label_experiment = str(resolved_label_domain.get("experiment_code") or "")
-    label_kind = str(resolved_label_domain.get("experiment_kind") or "")
-    label_note = str(resolved_label_domain.get("experiment_note") or "")
     return {
         "runtime_dir": runtime_dir.as_posix(),
         "model_dir": model_dir.as_posix(),
@@ -4271,48 +4301,7 @@ def _build_selector_quality_repair_report_inputs(
         "retrain_feature_scope_experiment": str(resolved_feature_scope_experiment.get("experiment_code") or ""),
         "retrain_feature_scope_experiment_note": str(resolved_feature_scope_experiment.get("experiment_note") or ""),
         "retrain_effective_feature_scope_spec_by_trader": dict(effective_feature_scope_spec or {}),
-        "retrain_label_spec_overrides_by_trader": dict(resolved_label_domain.get("label_spec_overrides_by_trader") or {}),
-        "retrain_label_domain_experiment": label_experiment,
-        "retrain_label_domain_experiment_kind": label_kind,
-        "retrain_shared_label_domain_experiment": (
-            label_experiment
-            if label_kind == "shared_label_domain"
-            else ""
-        ),
-        "retrain_trader_label_domain_experiment": (
-            label_experiment
-            if label_kind == "per_trader_label_domain"
-            else ""
-        ),
-        "retrain_research_trader_label_domain_experiment": (
-            label_experiment
-            if label_kind == "research_only_trader_label_domain"
-            else ""
-        ),
-        "retrain_label_domain_experiment_note": label_note,
-        "retrain_shared_label_domain_experiment_note": (
-            label_note
-            if label_kind == "shared_label_domain"
-            else ""
-        ),
-        "retrain_trader_label_domain_experiment_note": (
-            label_note
-            if label_kind == "per_trader_label_domain"
-            else ""
-        ),
-        "retrain_research_trader_label_domain_experiment_note": (
-            label_note
-            if label_kind == "research_only_trader_label_domain"
-            else ""
-        ),
-        "retrain_allow_experimental_research_label_families": bool(
-            resolved_label_domain.get("allow_experimental_research_label_families", False)
-        ),
-        "retrain_sample_time_decay_half_life_days": (
-            int(resolved_label_domain.get("sample_time_decay_half_life_days"))
-            if resolved_label_domain.get("sample_time_decay_half_life_days") is not None
-            else None
-        ),
+        **_build_selector_report_label_domain_input_fields(resolved_label_domain=resolved_label_domain),
         "retrain_paired_control_run_id": str(retrain_paired_control_run_id or ""),
         "retrain_paired_control_role": resolved_paired_control_role,
         "retrain_new_feature_coverage_gate_mode": str(retrain_new_feature_coverage_gate_mode or "repair_soft_drop"),

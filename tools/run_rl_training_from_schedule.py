@@ -3315,32 +3315,12 @@ def _run_regression_mode(
             baseline_ok = False
             baseline_notes.append("baseline_read_failed")
 
-    deltas: dict[str, Any] = {}
-    for tt in traders:
-        cur = new_sum.get(str(tt), {}) if isinstance(new_sum.get(str(tt)), dict) else {}
-        base = (baseline_sum or {}).get(str(tt), {}) if baseline_ok else {}
-        base = base if isinstance(base, dict) else {}
-        deltas[str(tt)] = {
-            "profitability_mean": _diff_num(cur.get("profitability_mean"), base.get("profitability_mean") if baseline_ok else None),
-            "net0": _diff_num(
-                (cur.get("profitability_after_fee_estimate") or {}).get("net0") if isinstance(cur.get("profitability_after_fee_estimate"), dict) else None,
-                (base.get("profitability_after_fee_estimate") or {}).get("net0") if isinstance(base.get("profitability_after_fee_estimate"), dict) else None,
-            )
-            if baseline_ok
-            else None,
-            "net5": _diff_num(
-                (cur.get("profitability_after_fee_estimate") or {}).get("net5") if isinstance(cur.get("profitability_after_fee_estimate"), dict) else None,
-                (base.get("profitability_after_fee_estimate") or {}).get("net5") if isinstance(base.get("profitability_after_fee_estimate"), dict) else None,
-            )
-            if baseline_ok
-            else None,
-            "buy_rate": _diff_num(cur.get("buy_rate"), base.get("buy_rate") if baseline_ok else None),
-            "executed_total": (
-                int(cur.get("executed_total") or 0) - int(base.get("executed_total") or 0)
-                if baseline_ok and cur.get("executed_total") is not None and base.get("executed_total") is not None
-                else None
-            ),
-        }
+    deltas = _build_regression_delta_summary_by_trader(
+        traders=traders,
+        new_sum=new_sum,
+        baseline_sum=baseline_sum,
+        baseline_ok=bool(baseline_ok),
+    )
 
     report = _build_regression_report_payload(
         reg_id=reg_id,
@@ -3578,6 +3558,45 @@ def _write_finish_receipt_for_batch(
             ),
         },
     )
+
+
+def _build_regression_delta_summary_by_trader(
+    *,
+    traders: list[str],
+    new_sum: dict[str, Any],
+    baseline_sum: dict[str, Any] | None,
+    baseline_ok: bool,
+) -> dict[str, Any]:
+    deltas: dict[str, Any] = {}
+    for tt in traders:
+        cur = new_sum.get(str(tt), {}) if isinstance(new_sum.get(str(tt)), dict) else {}
+        base = (baseline_sum or {}).get(str(tt), {}) if baseline_ok else {}
+        base = base if isinstance(base, dict) else {}
+        cur_fee = cur.get("profitability_after_fee_estimate") if isinstance(cur.get("profitability_after_fee_estimate"), dict) else {}
+        base_fee = (
+            base.get("profitability_after_fee_estimate")
+            if isinstance(base.get("profitability_after_fee_estimate"), dict)
+            else {}
+        )
+        deltas[str(tt)] = {
+            "profitability_mean": _diff_num(
+                cur.get("profitability_mean"),
+                base.get("profitability_mean") if baseline_ok else None,
+            ),
+            "net0": _diff_num(cur_fee.get("net0"), base_fee.get("net0") if baseline_ok else None)
+            if baseline_ok
+            else None,
+            "net5": _diff_num(cur_fee.get("net5"), base_fee.get("net5") if baseline_ok else None)
+            if baseline_ok
+            else None,
+            "buy_rate": _diff_num(cur.get("buy_rate"), base.get("buy_rate") if baseline_ok else None),
+            "executed_total": (
+                int(cur.get("executed_total") or 0) - int(base.get("executed_total") or 0)
+                if baseline_ok and cur.get("executed_total") is not None and base.get("executed_total") is not None
+                else None
+            ),
+        }
+    return deltas
 
 
 def _load_schedule_and_selected_traders(

@@ -264,6 +264,40 @@ def _write_progress(payload: dict[str, Any]) -> None:
     _write_json(_PROGRESS_LAST_PATH, payload)
 
 
+def _build_active_high_budget_training_task_payload(
+    *,
+    status: str,
+    bid: str,
+    traders: list[str],
+    payload: dict[str, Any],
+    args: argparse.Namespace,
+    effective_max_parallel_traders_override: int | None,
+    report_path: str,
+) -> dict[str, Any]:
+    return {
+        "status": str(status),
+        "training_kind": "high_budget",
+        "batch_id": str(bid),
+        "targets": list(traders),
+        "active_traders": list(payload.get("active_traders") or []),
+        "completed_units": int(payload.get("completed_units") or 0),
+        "total_units": int(payload.get("total_units") or 0),
+        "progress_pct": payload.get("progress_pct"),
+        "elapsed_seconds": payload.get("elapsed_seconds"),
+        "eta_seconds": payload.get("eta_seconds"),
+        "started_at_utc": str(payload.get("started_at_utc") or ""),
+        "finished_at_utc": str(payload.get("finished_at_utc") or ""),
+        "last_event": str(payload.get("last_event") or ""),
+        "last_event_detail": dict(payload.get("last_event_detail") or {}),
+        "requested_max_parallel_traders": int(args.max_parallel_traders),
+        "effective_max_parallel_traders": int(effective_max_parallel_traders_override or args.max_parallel_traders),
+        "sequential_passes": int(args.sequential_passes),
+        "current_pass_index": payload.get("current_pass_index"),
+        "observation_schema_version": str(args.observation_schema_version or ""),
+        "result_path": str(report_path or _PROGRESS_LAST_PATH.as_posix()),
+    }
+
+
 def _find_matching_active_formal_batch_task(*, schedule_path: str) -> dict[str, Any]:
     target = str(schedule_path or "").strip()
     if not target:
@@ -1973,31 +2007,15 @@ def main() -> int:
         upsert_active_training_task(
             job_key="rl_high_budget_training",
             task_id=str(bid),
-            payload={
-                "status": str(status),
-                "training_kind": "high_budget",
-                "batch_id": str(bid),
-                "targets": list(traders),
-                "active_traders": list(payload.get("active_traders") or []),
-                "completed_units": int(payload.get("completed_units") or 0),
-                "total_units": int(payload.get("total_units") or 0),
-                "progress_pct": payload.get("progress_pct"),
-                "elapsed_seconds": payload.get("elapsed_seconds"),
-                "eta_seconds": payload.get("eta_seconds"),
-                "started_at_utc": str(payload.get("started_at_utc") or ""),
-                "finished_at_utc": str(payload.get("finished_at_utc") or ""),
-                "last_event": str(payload.get("last_event") or ""),
-                "last_event_detail": dict(payload.get("last_event_detail") or {}),
-                "requested_max_parallel_traders": int(args.max_parallel_traders),
-                "effective_max_parallel_traders": int(
-                    effective_max_parallel_traders_override
-                    or args.max_parallel_traders
-                ),
-                "sequential_passes": int(args.sequential_passes),
-                "current_pass_index": payload.get("current_pass_index"),
-                "observation_schema_version": str(args.observation_schema_version or ""),
-                "result_path": str(report_path or _PROGRESS_LAST_PATH.as_posix()),
-            },
+            payload=_build_active_high_budget_training_task_payload(
+                status=status,
+                bid=bid,
+                traders=traders,
+                payload=payload,
+                args=args,
+                effective_max_parallel_traders_override=effective_max_parallel_traders_override,
+                report_path=report_path,
+            ),
         )
         if str(status).strip().lower() != "running":
             remove_active_training_task(job_key="rl_high_budget_training", task_id=str(bid))
