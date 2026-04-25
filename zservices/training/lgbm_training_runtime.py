@@ -600,7 +600,7 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
                 continue
             raw_labels: list[float] = []
             kept_indices: list[int] = []
-            for row_index, symbol in enumerate(symbols):
+            for row_index, _symbol in enumerate(symbols):
                 future_returns_by_horizon = {}
                 for horizon_key, horizon_groups in dict(split_future or {}).items():
                     horizon_list = list(horizon_groups or [])
@@ -1888,6 +1888,32 @@ def _run_lgbm_stock_behavior_preflight_if_needed(
     return dict(stock_behavior_preflight or {})
 
 
+def _resolve_lgbm_cost_assumptions() -> tuple[float, float, str]:
+    # 成本口径（SSOT）：优先读取统一配置 config.backtest，避免训练/回测口径漂移。
+    try:
+        from config.unified_config_v2 import get_backtest_config
+
+        bt = get_backtest_config()
+        return float(bt.commission), float(bt.slippage), "ssot(config.backtest)"
+    except Exception:
+        return 0.0, 0.0, "fallback(0)"
+
+
+def _build_lgbm_ranker_formal_context() -> dict[str, Any]:
+    feature_cols = _default_lgbm_ranker_feature_cols()
+    return {
+        "entry_delay_days": 1,
+        "trader_horizon_days": _default_lgbm_trader_horizon_days(),
+        "target_encoding": "per_group_quantile_0_4",
+        "design_version": STOCK_SELECTION_LGBM_DESIGN_VERSION,
+        "feature_set_version": STOCK_SELECTION_LGBM_FEATURE_SET_VERSION,
+        "label_family_version": STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION,
+        "feature_cols": feature_cols,
+        "base_v2_feature_cols": _base_v2_lgbm_ranker_feature_cols(),
+        "min_new_feature_non_nan_ratio": 0.50,
+    }
+
+
 def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     *,
     runtime_dir: Path,
@@ -1951,34 +1977,17 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     except Exception as exc:
         return {"success": False, "error": f"dataset_service_unavailable:{exc}", "models": []}
 
-    # 成本口径（SSOT）：优先读取统一配置 config.backtest，避免训练/回测口径漂移。
-    try:
-        from config.unified_config_v2 import get_backtest_config
-
-        bt = get_backtest_config()
-        commission = float(bt.commission)
-        slippage = float(bt.slippage)
-        cost_source = "ssot(config.backtest)"
-    except Exception:
-        commission = 0.0
-        slippage = 0.0
-        cost_source = "fallback(0)"
-
-    entry_delay_days = 1
-    # B1: per-trader horizon（对齐持仓语义；可被自进化校准工作项进一步优化）
-    # 军师决策（fix-xuangu-2 实验）：stable 从 20 降到 12，用更接近“周调仓B”节奏的标签去训练，
-    # 观察 stable 的 LGBM 在 deep backtest 上是否改善。
-    TRADER_HORIZON = _default_lgbm_trader_horizon_days()
-    target_encoding = "per_group_quantile_0_4"
-    # 阶段 B（fix-ml-1）：默认训练 v5。
-    # 人话：在 v4 基础上，正式把股性、市场环境、风险收益结构接进 LGBM 主链。
-    design_version = STOCK_SELECTION_LGBM_DESIGN_VERSION
-    feature_set_version = STOCK_SELECTION_LGBM_FEATURE_SET_VERSION
-    label_family_version = STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION
-    feature_cols = _default_lgbm_ranker_feature_cols()
-    # fix-xuangu-2 DoD: "新增特征非 NaN 覆盖率门禁" uses v2 as the baseline reference.
-    _BASE_V2_FEATURE_COLS = _base_v2_lgbm_ranker_feature_cols()
-    _MIN_NEW_FEATURE_NON_NAN_RATIO = 0.50
+    commission, slippage, cost_source = _resolve_lgbm_cost_assumptions()
+    formal_context = _build_lgbm_ranker_formal_context()
+    entry_delay_days = int(formal_context["entry_delay_days"])
+    TRADER_HORIZON = dict(formal_context["trader_horizon_days"])
+    target_encoding = str(formal_context["target_encoding"])
+    design_version = str(formal_context["design_version"])
+    feature_set_version = str(formal_context["feature_set_version"])
+    label_family_version = str(formal_context["label_family_version"])
+    feature_cols = list(formal_context["feature_cols"])
+    _BASE_V2_FEATURE_COLS = tuple(formal_context["base_v2_feature_cols"])
+    _MIN_NEW_FEATURE_NON_NAN_RATIO = float(formal_context["min_new_feature_non_nan_ratio"])
 
     trader_types = _normalize_lgbm_trader_types(trader_types)
 

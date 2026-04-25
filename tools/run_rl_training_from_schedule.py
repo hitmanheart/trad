@@ -3633,6 +3633,48 @@ def _build_batch_success_payload(*, batch_id: str, results: dict[str, Any]) -> d
     return {"status": "success", "batch_id": batch_id, "result_path": results.get("result_path")}
 
 
+def _write_style_divergence_for_batch(
+    *,
+    sched: dict[str, Any],
+    traders: list[str],
+    batch_id: str,
+    mode: str,
+    as_of_date: str,
+    results: dict[str, Any],
+    write_results: Callable[[], None],
+) -> None:
+    compare_score_weight_audit = _build_compare_score_weight_audit(
+        sched=sched if isinstance(sched, dict) else {},
+        traders=traders,
+    )
+    training_schedule_profile_audit = _build_training_schedule_profile_audit(
+        sched=sched if isinstance(sched, dict) else {},
+        traders=traders,
+    )
+    homo_report = _build_style_divergence_report(
+        batch_id=str(batch_id),
+        mode=str(mode),
+        as_of_date=str(as_of_date),
+        results_by_trader_type=results.get("results_by_trader_type") if isinstance(results, dict) else {},
+        compare_score_weight_audit=compare_score_weight_audit,
+        training_schedule_profile_audit=training_schedule_profile_audit,
+    )
+    homo_path = _persist_style_divergence_report(batch_id=str(batch_id), report=homo_report)
+    _write_style_divergence_manifest_metadata(
+        batch_id=str(batch_id),
+        as_of_date=str(as_of_date),
+        mode=str(mode),
+        homo_path=homo_path,
+        homo_report=homo_report,
+        training_schedule_profile_audit=training_schedule_profile_audit,
+        results=results,
+    )
+
+    results["homogeneity_report_path"] = str(homo_path.as_posix())
+    results["homogeneity_report_last_path"] = "runtime_data/tmp/rl_training_homogeneity_last.json"
+    write_results()
+
+
 def _release_locks(locks: list[Any]) -> None:
     for lock in reversed(locks):
         try:
@@ -3932,36 +3974,15 @@ def main() -> int:
 
                 # ── Cross-trader style divergence report (facts-only) ─────────────────
                 try:
-                    compare_score_weight_audit = _build_compare_score_weight_audit(
-                        sched=sched if isinstance(sched, dict) else {},
+                    _write_style_divergence_for_batch(
+                        sched=sched,
                         traders=traders,
-                    )
-                    training_schedule_profile_audit = _build_training_schedule_profile_audit(
-                        sched=sched if isinstance(sched, dict) else {},
-                        traders=traders,
-                    )
-                    homo_report = _build_style_divergence_report(
                         batch_id=str(bid),
                         mode=str(mode),
                         as_of_date=str(as_of_date),
-                        results_by_trader_type=results.get("results_by_trader_type") if isinstance(results, dict) else {},
-                        compare_score_weight_audit=compare_score_weight_audit,
-                        training_schedule_profile_audit=training_schedule_profile_audit,
-                    )
-                    homo_path = _persist_style_divergence_report(batch_id=str(bid), report=homo_report)
-                    _write_style_divergence_manifest_metadata(
-                        batch_id=str(bid),
-                        as_of_date=str(as_of_date),
-                        mode=str(mode),
-                        homo_path=homo_path,
-                        homo_report=homo_report,
-                        training_schedule_profile_audit=training_schedule_profile_audit,
                         results=results,
+                        write_results=_write_results,
                     )
-
-                    results["homogeneity_report_path"] = str(homo_path.as_posix())
-                    results["homogeneity_report_last_path"] = "runtime_data/tmp/rl_training_homogeneity_last.json"
-                    _write_results()
                 except Exception:
                     # best-effort only; never break training batch.
                     pass

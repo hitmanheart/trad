@@ -310,6 +310,52 @@ def _build_experiment_accounting(
     }
 
 
+def _effective_scope_ids_by_trader(
+    *,
+    traders: list[str],
+    scope_by_trader: dict[str, Any],
+) -> dict[str, str]:
+    return {
+        str(trader_type): str(
+            _normalize_scope_node(scope_by_trader.get(str(trader_type), {})).get("scope_id")
+            or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
+        )
+        for trader_type in traders
+    }
+
+
+def _build_paired_control_scope_audit(
+    *,
+    enabled: bool,
+    run_id: str,
+    role: str,
+    target_trader: str,
+    target_traders: list[str],
+    scope_by_trader: dict[str, Any],
+    normalized_traders: list[str],
+    ignored_override_traders: list[str],
+) -> dict[str, Any]:
+    return {
+        "enabled": bool(enabled),
+        "paired_control_run_id": str(run_id),
+        "paired_control_role": str(role),
+        "target_trader": str(target_trader),
+        "target_traders": list(target_traders),
+        "effective_scope_ids_by_trader": _effective_scope_ids_by_trader(
+            traders=normalized_traders,
+            scope_by_trader=scope_by_trader,
+        ),
+        "ignored_override_traders": list(ignored_override_traders),
+        "warning": (
+            "baseline_shared 会忽略所有 by_trader 定制项；"
+            "factor delta 角色只允许目标 trader 保留输入范围差异；"
+            "label delta 角色会强制所有 trader 继续使用 shared scope，只保留目标 trader 的标签差异。"
+            if enabled and ignored_override_traders
+            else ""
+        ),
+    }
+
+
 def _build_effective_paired_control_scope_spec(
     *,
     trader_types: list[str],
@@ -340,24 +386,16 @@ def _build_effective_paired_control_scope_spec(
             paired_control_run_id=run_id,
             paired_control_role=role,
         )
-        return merged, {
-            "enabled": False,
-            "paired_control_run_id": run_id,
-            "paired_control_role": role,
-            "target_trader": "",
-            "target_traders": [],
-            "effective_scope_ids_by_trader": {
-                str(trader_type): str(
-                    
-                        _normalize_scope_node(raw_by_trader.get(str(trader_type), {})).get("scope_id")
-                        or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
-                    
-                )
-                for trader_type in normalized_traders
-            },
-            "ignored_override_traders": [],
-            "warning": "",
-        }
+        return merged, _build_paired_control_scope_audit(
+            enabled=False,
+            run_id=run_id,
+            role=role,
+            target_trader="",
+            target_traders=[],
+            scope_by_trader=raw_by_trader,
+            normalized_traders=normalized_traders,
+            ignored_override_traders=[],
+        )
 
     if role == PAIRED_CONTROL_BASELINE_ROLE or role in PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES:
         effective_by_trader = {str(trader_type): _build_shared_scope_node() for trader_type in normalized_traders}
@@ -399,30 +437,16 @@ def _build_effective_paired_control_scope_spec(
         "paired_control_run_id": run_id,
         "paired_control_role": role,
     }
-    return effective_spec, {
-        "enabled": True,
-        "paired_control_run_id": run_id,
-        "paired_control_role": role,
-        "target_trader": target_trader,
-        "target_traders": list(target_traders),
-        "effective_scope_ids_by_trader": {
-            str(trader_type): str(
-                
-                    _normalize_scope_node(effective_by_trader.get(str(trader_type), {})).get("scope_id")
-                    or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
-                
-            )
-            for trader_type in normalized_traders
-        },
-        "ignored_override_traders": ignored_override_traders,
-        "warning": (
-            "baseline_shared 会忽略所有 by_trader 定制项；"
-            "factor delta 角色只允许目标 trader 保留输入范围差异；"
-            "label delta 角色会强制所有 trader 继续使用 shared scope，只保留目标 trader 的标签差异。"
-            if ignored_override_traders
-            else ""
-        ),
-    }
+    return effective_spec, _build_paired_control_scope_audit(
+        enabled=True,
+        run_id=run_id,
+        role=role,
+        target_trader=target_trader,
+        target_traders=list(target_traders),
+        scope_by_trader=effective_by_trader,
+        normalized_traders=normalized_traders,
+        ignored_override_traders=ignored_override_traders,
+    )
 
 
 def _extract_paired_control_identity(report: dict[str, Any] | None) -> tuple[str, str]:
