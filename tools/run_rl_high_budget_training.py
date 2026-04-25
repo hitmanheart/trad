@@ -431,6 +431,34 @@ def _build_high_budget_schedule(
     return out
 
 
+def _build_high_budget_pass_schedule(
+    *,
+    args: argparse.Namespace,
+    bid: str,
+    base_schedule: dict[str, Any],
+    traders: list[str],
+    pass_index: int,
+    continue_overrides: dict[str, dict[str, Any]],
+) -> tuple[Path, dict[str, Any]]:
+    generated_schedule_path = _GENERATED_SCHEDULE_DIR / f"{bid}__pass{int(pass_index)}.json"
+    derived_schedule = _build_high_budget_schedule(
+        base_schedule=base_schedule,
+        traders=traders,
+        observation_schema_version=str(args.observation_schema_version or "").strip() or None,
+        formal_repeat_runs=int(args.formal_repeat_runs),
+        stage1_timesteps=int(args.stage1_timesteps),
+        stage2_timesteps=int(args.stage2_timesteps),
+        eval_episodes=int(args.eval_episodes),
+        disable_shadow_reset=bool(args.disable_shadow_reset),
+        base_seed=int(args.base_seed),
+        pass_index=int(pass_index),
+        pass_seed_stride=int(args.pass_seed_stride),
+        continue_overrides_by_trader=continue_overrides,
+    )
+    _write_json(generated_schedule_path, derived_schedule)
+    return generated_schedule_path, derived_schedule
+
+
 def _collect_local_index_daily_coverage(*, dataset_dir: Path) -> dict[str, Any]:
     pat = re.compile(r"^(\d{8})_index_daily\.csv$")
     dates: list[str] = []
@@ -1071,6 +1099,29 @@ def _build_high_budget_pass_report_entry(
         "traders": dict(trader_reports),
         "all_self_bootstrap_continue": not bool(non_continue_traders),
         "non_continue_traders": list(non_continue_traders),
+    }
+
+
+def _build_high_budget_final_execution_summary(
+    *,
+    final_execution: dict[str, Any],
+    pass_reports: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "requested_max_parallel_traders": int(final_execution.get("requested_max_parallel_traders") or 1),
+        "effective_max_parallel_traders": int(final_execution.get("effective_max_parallel_traders") or 1),
+        "serial_fallback": bool(final_execution.get("serial_fallback")),
+        "wave_count": int(final_execution.get("wave_count") or 0),
+        "waves": list(final_execution.get("waves") or []),
+        "wall_seconds": float(
+            sum(
+                float((node.get("execution") or {}).get("wall_seconds") or 0.0)
+                for node in pass_reports
+            )
+        ),
+        "preflight_before": list(final_execution.get("preflight_before") or []),
+        "preflight_after": list(final_execution.get("preflight_after") or []),
+        "clean_after": bool(final_execution.get("clean_after")),
     }
 
 
@@ -2166,22 +2217,14 @@ def main() -> int:
                 continue_overrides = _build_continue_overrides_from_trader_reports(
                     trader_reports=best_pass_trader_reports,
                 )
-                generated_schedule_path = _GENERATED_SCHEDULE_DIR / f"{bid}__pass{pass_index}.json"
-                derived_schedule = _build_high_budget_schedule(
+                generated_schedule_path, derived_schedule = _build_high_budget_pass_schedule(
+                    args=args,
+                    bid=bid,
                     base_schedule=base_schedule,
                     traders=traders,
-                    observation_schema_version=str(args.observation_schema_version or "").strip() or None,
-                    formal_repeat_runs=int(args.formal_repeat_runs),
-                    stage1_timesteps=int(args.stage1_timesteps),
-                    stage2_timesteps=int(args.stage2_timesteps),
-                    eval_episodes=int(args.eval_episodes),
-                    disable_shadow_reset=bool(args.disable_shadow_reset),
-                    base_seed=int(args.base_seed),
                     pass_index=int(pass_index),
-                    pass_seed_stride=int(args.pass_seed_stride),
-                    continue_overrides_by_trader=continue_overrides,
+                    continue_overrides=continue_overrides,
                 )
-                _write_json(generated_schedule_path, derived_schedule)
                 pass_schedule_paths.append(str(generated_schedule_path.as_posix()))
                 command = _build_high_budget_inner_training_command(
                     args=args,
@@ -2548,17 +2591,10 @@ def main() -> int:
                 "blocked_traders": list(blocked_continue_traders),
                 "traders": dict(continue_source_snapshot),
             },
-            "execution": {
-                "requested_max_parallel_traders": int(final_execution.get("requested_max_parallel_traders") or 1),
-                "effective_max_parallel_traders": int(final_execution.get("effective_max_parallel_traders") or 1),
-                "serial_fallback": bool(final_execution.get("serial_fallback")),
-                "wave_count": int(final_execution.get("wave_count") or 0),
-                "waves": list(final_execution.get("waves") or []),
-                "wall_seconds": float(sum(float((node.get("execution") or {}).get("wall_seconds") or 0.0) for node in pass_reports)),
-                "preflight_before": list(final_execution.get("preflight_before") or []),
-                "preflight_after": list(final_execution.get("preflight_after") or []),
-                "clean_after": bool(final_execution.get("clean_after")),
-            },
+            "execution": _build_high_budget_final_execution_summary(
+                final_execution=final_execution,
+                pass_reports=pass_reports,
+            ),
             "passes": list(pass_reports),
             "training_schedule_profile_audit": dict(training_schedule_profile_audit),
             "per_trader_min_profile": dict(per_trader_min_profile),
