@@ -1836,6 +1836,35 @@ def _build_lgbm_training_parameter_snapshot(
     }
 
 
+def _apply_lgbm_label_spec_overrides(
+    *,
+    label_spec: dict[str, Any],
+    raw_label_overrides: dict[str, Any],
+) -> dict[str, Any]:
+    normalized_label_overrides: dict[str, Any] = {}
+    label_family_override = str(raw_label_overrides.get("label_family") or "").strip()
+    if label_family_override:
+        label_spec["label_family"] = label_family_override
+        normalized_label_overrides["label_family"] = label_family_override
+    if "industry_neutral_label" in raw_label_overrides:
+        industry_neutral_label = bool(raw_label_overrides.get("industry_neutral_label"))
+        label_spec["industry_neutral_label"] = industry_neutral_label
+        normalized_label_overrides["industry_neutral_label"] = industry_neutral_label
+    for raw_key, target_key in (
+        ("label_epsilon", "label_epsilon"),
+        ("tail_risk_threshold", "tail_risk_threshold"),
+    ):
+        if raw_key not in raw_label_overrides:
+            continue
+        try:
+            value = float(raw_label_overrides.get(raw_key))
+        except Exception:
+            continue
+        label_spec[target_key] = value
+        normalized_label_overrides[target_key] = value
+    return normalized_label_overrides
+
+
 def _run_lgbm_stock_behavior_preflight_if_needed(
     *,
     job_id: str,
@@ -2176,26 +2205,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             if isinstance(label_spec_overrides_by_trader, dict)
             else {}
         )
-        normalized_label_overrides: dict[str, Any] = {}
-        label_family_override = str(raw_label_overrides.get("label_family") or "").strip()
-        if label_family_override:
-            label_spec["label_family"] = label_family_override
-            normalized_label_overrides["label_family"] = label_family_override
-        if "industry_neutral_label" in raw_label_overrides:
-            label_spec["industry_neutral_label"] = bool(raw_label_overrides.get("industry_neutral_label"))
-            normalized_label_overrides["industry_neutral_label"] = bool(raw_label_overrides.get("industry_neutral_label"))
-        if "label_epsilon" in raw_label_overrides:
-            try:
-                label_spec["label_epsilon"] = float(raw_label_overrides.get("label_epsilon"))
-                normalized_label_overrides["label_epsilon"] = float(raw_label_overrides.get("label_epsilon"))
-            except Exception:
-                pass
-        if "tail_risk_threshold" in raw_label_overrides:
-            try:
-                label_spec["tail_risk_threshold"] = float(raw_label_overrides.get("tail_risk_threshold"))
-                normalized_label_overrides["tail_risk_threshold"] = float(raw_label_overrides.get("tail_risk_threshold"))
-            except Exception:
-                pass
+        normalized_label_overrides = _apply_lgbm_label_spec_overrides(
+            label_spec=label_spec,
+            raw_label_overrides=raw_label_overrides,
+        )
         resolved_label_family = str(label_spec.get("label_family") or "raw_return_v1").strip() or "raw_return_v1"
         resolved_industry_neutral = bool(label_spec.get("industry_neutral_label", industry_neutral_label))
         label_prefix = "industry_neutral_" if resolved_industry_neutral else ""

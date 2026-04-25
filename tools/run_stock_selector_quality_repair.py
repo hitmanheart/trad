@@ -3367,16 +3367,17 @@ def _build_selector_acceptance_summary(
         gate_reason=gate_reason,
         any_drawdown_available=any_drawdown_available,
     )
+    policy_layers = _build_selector_acceptance_policy_layers(
+        any_redline=any_redline,
+        any_soft_penalty=any_soft_penalty,
+        any_drawdown_available=any_drawdown_available,
+    )
     final_score_layer = _build_selector_acceptance_final_score_layer(status=status, trader_rows=trader_rows)
     return {
         "status": status,
         "summary_line": summary_line,
         "weighted_money_layer": {
-            "status": (
-                "redline_fail_present"
-                if any_redline
-                else ("soft_penalty_present" if any_soft_penalty else "healthy_or_review")
-            ),
+            "status": policy_layers["money_status"],
             "by_trader": trader_rows,
         },
         "final_score_layer": final_score_layer,
@@ -3384,12 +3385,28 @@ def _build_selector_acceptance_summary(
             "status": gate_status,
             "reason": gate_reason,
         },
+        "pool_health_layer": policy_layers["pool_health_layer"],
+        "factor_adoption_policy_layer": policy_layers["factor_adoption_policy_layer"],
+        "drawdown_tiebreak_layer": policy_layers["drawdown_tiebreak_layer"],
+        "ranking_explain_only_layer": policy_layers["ranking_explain_only_layer"],
+    }
+
+
+def _build_selector_acceptance_policy_layers(
+    *,
+    any_redline: bool,
+    any_soft_penalty: bool,
+    any_drawdown_available: bool,
+) -> dict[str, Any]:
+    money_status = (
+        "redline_fail_present"
+        if any_redline
+        else ("soft_penalty_present" if any_soft_penalty else "healthy_or_review")
+    )
+    return {
+        "money_status": money_status,
         "pool_health_layer": {
-            "status": (
-                "redline_fail_present"
-                if any_redline
-                else ("soft_penalty_present" if any_soft_penalty else "healthy_or_review")
-            ),
+            "status": money_status,
             "policy_note": "整体股票池不再要求永远全面转正；profitability_gate 只做整体健康提示，不再一票否决已验证的 per-trader 个性因子。",
         },
         "factor_adoption_policy_layer": {

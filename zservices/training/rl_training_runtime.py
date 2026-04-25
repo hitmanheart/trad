@@ -5355,6 +5355,43 @@ def _initialize_sector_feature_runtime(
     }
 
 
+def _apply_observation_profile_effective_metadata(
+    *,
+    meta: dict[str, Any],
+    observation_profile_diag: dict[str, Any],
+    effective_switches: dict[str, bool],
+) -> None:
+    observation_profile_status_parts: list[str] = []
+    explicit_override_keys = list(observation_profile_diag.get("explicit_override_keys") or [])
+    if explicit_override_keys:
+        observation_profile_status_parts.append("explicit_flag_override")
+    requested_switches = dict(observation_profile_diag.get("requested_switches") or {})
+    ignored_compat_only_keys = list(observation_profile_diag.get("ignored_compat_only_keys") or [])
+    if ignored_compat_only_keys:
+        observation_profile_status_parts.append("compat_only_override_ignored")
+    if effective_switches != requested_switches:
+        observation_profile_status_parts.append("runtime_degraded")
+
+    meta["observation_profile_effective_switches"] = dict(effective_switches)
+    meta["observation_profile_effective"] = _build_observation_profile_effective_id(
+        base_profile=str(meta.get("observation_profile") or RL_OBSERVATION_SCHEMA_VERSION_FORMAL),
+        switches=effective_switches,
+    )
+    meta["observation_profile_status"] = (
+        "__and__".join(observation_profile_status_parts)
+        if observation_profile_status_parts
+        else "exact"
+    )
+    if explicit_override_keys:
+        meta["observation_profile_override_keys"] = list(explicit_override_keys)
+    else:
+        meta.pop("observation_profile_override_keys", None)
+    if ignored_compat_only_keys:
+        meta["observation_profile_ignored_compat_only_keys"] = list(ignored_compat_only_keys)
+    else:
+        meta.pop("observation_profile_ignored_compat_only_keys", None)
+
+
 @dataclass
 class TraderRLTrainingRunManifest:
     run_id: str
@@ -5580,34 +5617,11 @@ def run_scheduled_trader_rl_training_job(
         "enable_market_env_probe_features": bool(enable_market_env_probe_features),
         "enable_stock_behavior_features": bool(enable_stock_behavior_features),
     }
-    observation_profile_status_parts: list[str] = []
-    explicit_override_keys = list(observation_profile_diag.get("explicit_override_keys") or [])
-    if explicit_override_keys:
-        observation_profile_status_parts.append("explicit_flag_override")
-    requested_switches = dict(observation_profile_diag.get("requested_switches") or {})
-    ignored_compat_only_keys = list(observation_profile_diag.get("ignored_compat_only_keys") or [])
-    if ignored_compat_only_keys:
-        observation_profile_status_parts.append("compat_only_override_ignored")
-    if observation_profile_effective_switches != requested_switches:
-        observation_profile_status_parts.append("runtime_degraded")
-    meta["observation_profile_effective_switches"] = dict(observation_profile_effective_switches)
-    meta["observation_profile_effective"] = _build_observation_profile_effective_id(
-        base_profile=str(meta.get("observation_profile") or RL_OBSERVATION_SCHEMA_VERSION_FORMAL),
-        switches=observation_profile_effective_switches,
+    _apply_observation_profile_effective_metadata(
+        meta=meta,
+        observation_profile_diag=observation_profile_diag,
+        effective_switches=observation_profile_effective_switches,
     )
-    meta["observation_profile_status"] = (
-        "__and__".join(observation_profile_status_parts)
-        if observation_profile_status_parts
-        else "exact"
-    )
-    if explicit_override_keys:
-        meta["observation_profile_override_keys"] = list(explicit_override_keys)
-    else:
-        meta.pop("observation_profile_override_keys", None)
-    if ignored_compat_only_keys:
-        meta["observation_profile_ignored_compat_only_keys"] = list(ignored_compat_only_keys)
-    else:
-        meta.pop("observation_profile_ignored_compat_only_keys", None)
 
     # ── Reward + observation standardization (training-domain only; facts-only manifest) ──
     # Contract-first: persist "effective" values for replayability and to prevent brain-split.
