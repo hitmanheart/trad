@@ -97,6 +97,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_training_progress_exception_payload,
     _build_training_progress_finish_payload,
     _build_training_progress_reset_payload,
+    _build_warm_start_metadata,
     _resolve_optimization_context,
 )
 from zservices.training.rl_training_runtime_observation import (
@@ -7159,12 +7160,10 @@ def run_scheduled_trader_rl_training_job(
         )
         model: BaseAlgorithm | None = None
 
-        warm_start: dict[str, Any] = {
-            "enabled": False,
-            "source": "none",
-            "disabled_reason": "removed_from_mainline",
-            "obs_builder_id": _OBS_BUILDER_ID,
-        }
+        warm_start: dict[str, Any] = _build_warm_start_metadata(
+            disabled_reason="removed_from_mainline",
+            obs_builder_id=_OBS_BUILDER_ID,
+        )
         warm_start_started = time.perf_counter()
         if training_mode == "self_bootstrap_continue" and parent_artifact_id:
             try:

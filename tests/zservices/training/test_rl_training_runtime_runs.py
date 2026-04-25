@@ -18,6 +18,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_training_progress_exception_payload,
     _build_training_progress_finish_payload,
     _build_training_progress_reset_payload,
+    _build_warm_start_metadata,
 )
 from zservices.training.rl_training_runtime_schedule import summarize_training_repeat_results
 
@@ -309,6 +310,20 @@ def test_training_budget_effective_metadata_preserves_contract_shape() -> None:
             "stage1_timesteps": 128,
             "stage2_timesteps": 64,
         },
+    }
+
+
+def test_warm_start_metadata_preserves_contract_shape() -> None:
+    payload = _build_warm_start_metadata(
+        disabled_reason="removed_from_mainline",
+        obs_builder_id="stable_trading_env_v6",
+    )
+
+    assert payload == {
+        "enabled": False,
+        "source": "none",
+        "disabled_reason": "removed_from_mainline",
+        "obs_builder_id": "stable_trading_env_v6",
     }
 
 

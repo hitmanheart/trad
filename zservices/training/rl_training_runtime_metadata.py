@@ -103,6 +103,22 @@ def _build_training_budget_effective_metadata(
     }
 
 
+def _build_warm_start_metadata(
+    *,
+    disabled_reason: str,
+    obs_builder_id: str | None = None,
+) -> dict[str, Any]:
+    """构建 warm_start 兼容留痕字段；不参与 incumbent 选择或模型加载。"""
+    payload: dict[str, Any] = {
+        "enabled": False,
+        "source": "none",
+        "disabled_reason": str(disabled_reason),
+    }
+    if obs_builder_id is not None:
+        payload["obs_builder_id"] = str(obs_builder_id)
+    return payload
+
+
 def _build_optimization_summary_line(
     *,
     lane: str,
