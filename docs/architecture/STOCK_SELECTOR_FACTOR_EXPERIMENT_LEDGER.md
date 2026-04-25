@@ -49,7 +49,8 @@
   - `active_scopes_by_trader`：当前每个 trader 生效的共享 / 个性 scope；
   - `experiment_records`：每轮实验的时间、run id、manifest、quality 证据、改动对象、生产动作；
   - `negative_factors_by_trader`：明确不适合某 trader 的因子；
-  - `rejected_experiments`：已测但无明显改善的实验，短期不重复跑。
+  - `rejected_experiments`：已测但无明显改善、材料性负向、旧证据不足或只适合观察的实验，短期不重复跑。
+  - `pending_review_experiments`：只保留材料性正向但尚未人工 adopt 的候选；已进入当前生产、`do_not_adopt`、`old_pending_evidence_insufficient`、`label_domain_evidence_weak_observe` 不得继续挂在这里。
 - 人话：这是“因子设计账本”，不是“最近一次测试成绩单”；项目丢失或某次 adopt 中断时，应优先用它恢复 LGBM trader 因子设计。
 
 ## 4. 当前正式因子状态

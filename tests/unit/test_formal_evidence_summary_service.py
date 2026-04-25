@@ -11,9 +11,9 @@ from pathlib import Path
 
 from zservices.preflight.formal_evidence_summary_service import (
     build_formal_evidence_summary,
-    build_held_action_same_direction_assist_gate_summary,
-    build_held_action_same_direction_assist_apply_request_summary,
     build_held_action_h3_stage_completion_summary,
+    build_held_action_same_direction_assist_apply_request_summary,
+    build_held_action_same_direction_assist_gate_summary,
     build_responsibility_layer_1_capability_handoff_summary,
     build_responsibility_layer_1_completion_summary,
     build_responsibility_layer_2_completion_summary,
@@ -933,6 +933,74 @@ def test_build_responsibility_layer_1_capability_handoff_marks_positive_research
     assert out["selector_repair_next_hypotheses"] == []
     assert out["selector_repair_production_candidates"][0]["trader_type"] == "opportunistic"
     assert out["selector_repair_production_candidates"][0]["hypothesis_id"] == "selector_opportunistic_style_horizon_weighting_v1"
+
+
+def test_build_responsibility_layer_1_capability_handoff_does_not_re_adopt_current_production() -> None:
+    out = build_responsibility_layer_1_capability_handoff_summary(
+        stock_selection_quality={
+            "quality_run_id": "selector_quality_demo",
+            "feature_set_version": "stock_selection_features_v6_sector_top3",
+            "label_family_version": "label_v7",
+            "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+        },
+        style_fit_shadow_report={
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_loaded_trader_count": 4,
+            "per_trader": {"opportunistic": {"style_fit_bucket": "mismatch"}},
+        },
+        upstream_selection_repair_priority={
+            "status": "ready",
+            "priority_rows": [
+                {
+                    "trader_type": "opportunistic",
+                    "priority_tier": "high",
+                    "blocking_horizons": ["20d", "60d"],
+                    "weighted_top10_avg_return": -0.0241,
+                    "money_first_status": "negative",
+                }
+            ],
+        },
+        responsibility_layer_1_completion={
+            "status": "complete_readonly_selector_responsibility_strict_money_split",
+        },
+        stock_selector_factor_matrix={
+            "current_production": {
+                "label_version_by_trader": {
+                    "opportunistic": "label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5"
+                }
+            },
+            "experiment_records": [
+                {
+                    "run_id": "selector_quality_repair__research_positive",
+                    "generated_at": "2026-04-23T06:23:27+00:00",
+                    "record_status": "research_only_tested_pending_review",
+                    "experiment_domain": "label_domain",
+                    "label_domain_experiment": "selector_opportunistic_style_horizon_weighting_v1",
+                    "research_only_label_domain_experiment": "selector_opportunistic_style_horizon_weighting_v1",
+                    "paired_control_run_id": "pair_research_positive",
+                    "paired_control_role": "opportunistic_label_only_delta",
+                    "target_traders": ["opportunistic"],
+                    "final_score_layer": {
+                        "by_trader": [
+                            {
+                                "trader_type": "opportunistic",
+                                "weighted_total_score": 0.0535496294,
+                                "weighted_top10_avg_return": 0.1027017950,
+                            }
+                        ]
+                    },
+                },
+            ],
+        },
+    )
+
+    review = out["tested_selector_repair_pair_reviews"][0]
+    assert out["selector_repair_pair_review_status"] == "selected_pairs_already_in_current_production"
+    assert out["recommended_next_action"] == "monitor_current_selector_production_effect"
+    assert review["review_status"] == "adopted_in_current_production"
+    assert review["adoption_recommendation"] == "already_adopted_in_current_production"
+    assert out["selector_repair_production_candidates"] == []
+    assert out["selector_repair_next_hypotheses"] == []
 
 
 def test_build_responsibility_layer_3_completion_splits_readonly_review_from_strict_enforce() -> None:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -1327,18 +1328,149 @@ def test_rebuild_factor_matrix_from_history_records_pending_experiments(tmp_path
     matrix = json.loads((runtime_dir / "stock_selector_factor_matrix.json").read_text(encoding="utf-8"))
     assert out["status"] == "rebuilt"
     assert out["experiment_record_count"] == 2
-    assert out["pending_review_count"] == 1
+    assert out["pending_review_count"] == 0
     assert {row["record_status"] for row in matrix["experiment_records"]} == {
         "retrained_reference",
         "tested_success_pending_review",
     }
-    assert matrix["pending_review_experiments"][0]["record_status"] == "tested_success_pending_review"
-    assert matrix["pending_review_experiments"][0]["paired_control_role"] == "opportunistic_only_delta"
-    assert matrix["pending_review_experiments"][0]["excluded_features"] == ["amplitude_mean_20d"]
+    assert matrix["pending_review_experiments"] == []
+    assert matrix["rejected_experiments"][0]["record_status"] == "old_pending_evidence_insufficient"
+    assert matrix["rejected_experiments"][0]["paired_control_role"] == "opportunistic_only_delta"
+    assert matrix["rejected_experiments"][0]["excluded_features"] == ["amplitude_mean_20d"]
+    assert matrix["rejected_experiments"][0]["adoption_recommendation"] == (
+        "do_not_adopt_until_complete_pair_exists"
+    )
     assert repair_tool._matrix_manifest_path_matches(
         "/app/runtime_data/stock_selection_lgbm_ranker/demo_pending_manifest.json",
         "runtime_data/stock_selection_lgbm_ranker/demo_pending_manifest.json",
     )
+
+
+def test_factor_matrix_rebuild_splits_rejected_and_weak_observe_from_pending(tmp_path: Path) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    runtime_dir = tmp_path / "runtime_data"
+    history_dir = runtime_dir / "stock_selector_quality_repair_history"
+    manifest_path = runtime_dir / "stock_selection_lgbm_ranker" / "demo_pending_manifest.json"
+    _write_json(manifest_path, {"training_profile_id": "profile_pending"})
+
+    def _report(
+        *,
+        name: str,
+        generated_at: str,
+        pair_id: str,
+        role: str,
+        trader: str,
+        top10: float,
+        total: float,
+        label_domain_experiment: str = "",
+    ) -> dict[str, Any]:
+        return {
+            "run_id": f"selector_quality_repair__{name}",
+            "generated_at": generated_at,
+            "inputs": {"as_of_date": "2026-04-23"},
+            "experiment_accounting": {
+                "experiment_domain": "label_domain" if label_domain_experiment else "baseline_or_replay",
+                "label_domain_experiment": label_domain_experiment,
+                "trader_label_domain_experiment": label_domain_experiment,
+                "feature_delta_summary": {
+                    "effective_scope_delta_traders": [],
+                    "excluded_features": [],
+                    "excluded_feature_groups": [],
+                },
+            },
+            "paired_control_plan": {"target_traders": [trader] if role != "baseline_shared" else []},
+            "retrain_result": {
+                "success": True,
+                "manifest_path": manifest_path.as_posix(),
+                "training_profile_id": "profile_pending",
+                "paired_control_run_id": pair_id,
+                "paired_control_role": role,
+                "stock_selection_quality_history_path": f"/app/runtime_data/{name}.json",
+            },
+            "acceptance_summary": {
+                "status": "weighted_money_soft_penalty",
+                "final_score_layer": {
+                    "status": "weighted_money_soft_penalty",
+                    "by_trader": [
+                        {
+                            "trader_type": trader,
+                            "weighted_total_score": total,
+                            "weighted_top10_avg_return": top10,
+                        }
+                    ],
+                },
+            },
+            "adopt_result": {"success": False},
+        }
+
+    _write_json(
+        history_dir / "2026-04-23__baseline_negative.json",
+        _report(
+            name="baseline_negative",
+            generated_at="2026-04-23T00:00:00+00:00",
+            pair_id="pair_negative",
+            role="baseline_shared",
+            trader="stable",
+            top10=0.0405,
+            total=0.0020,
+        ),
+    )
+    _write_json(
+        history_dir / "2026-04-23__candidate_negative.json",
+        _report(
+            name="candidate_negative",
+            generated_at="2026-04-23T00:10:00+00:00",
+            pair_id="pair_negative",
+            role="stable_label_only_delta",
+            trader="stable",
+            top10=-0.0121,
+            total=-0.0053,
+            label_domain_experiment="selector_stable_high_certainty_trade_quality_v1",
+        ),
+    )
+    _write_json(
+        history_dir / "2026-04-23__baseline_weak.json",
+        _report(
+            name="baseline_weak",
+            generated_at="2026-04-23T01:00:00+00:00",
+            pair_id="pair_weak",
+            role="baseline_shared",
+            trader="explorer",
+            top10=-0.0650,
+            total=-0.0163,
+        ),
+    )
+    _write_json(
+        history_dir / "2026-04-23__candidate_weak.json",
+        _report(
+            name="candidate_weak",
+            generated_at="2026-04-23T01:10:00+00:00",
+            pair_id="pair_weak",
+            role="explorer_label_only_delta",
+            trader="explorer",
+            top10=-0.0639,
+            total=-0.0170,
+            label_domain_experiment="selector_explorer_repair_confirmation_v1",
+        ),
+    )
+
+    out = repair_tool._rebuild_stock_selector_factor_matrix_from_history(
+        matrix_path=runtime_dir / "stock_selector_factor_matrix.json",
+        runtime_dir=runtime_dir,
+        repair_history_dir=history_dir,
+    )
+
+    matrix = json.loads((runtime_dir / "stock_selector_factor_matrix.json").read_text(encoding="utf-8"))
+    rejected_statuses = {row["record_status"] for row in matrix["rejected_experiments"]}
+    assert out["pending_review_count"] == 0
+    assert matrix["pending_review_experiments"] == []
+    assert "tested_rejected_do_not_adopt" in rejected_statuses
+    assert "label_domain_evidence_weak_observe" in rejected_statuses
+    assert {
+        row["adoption_recommendation"]
+        for row in matrix["rejected_experiments"]
+    } == {"do_not_adopt", "design_next_hypothesis_or_keep_observing"}
 
 
 def test_run_stock_selector_quality_repair_report_prefers_frozen_snapshot_path(tmp_path: Path, monkeypatch) -> None:

@@ -220,6 +220,54 @@ def _selector_pair_delta_materiality(delta: float | None, threshold: float) -> s
     return "noise_band"
 
 
+def _selector_record_matches_current_production(
+    *,
+    record: dict[str, Any],
+    current_production: dict[str, Any],
+) -> bool:
+    targets = [
+        str(item)
+        for item in (record.get("target_traders") or [])
+        if str(item or "").strip()
+    ]
+    if not targets:
+        return False
+    label_by_trader = (
+        current_production.get("label_version_by_trader")
+        if isinstance(current_production.get("label_version_by_trader"), dict)
+        else {}
+    )
+    scope_by_trader = (
+        current_production.get("feature_scope_by_trader")
+        if isinstance(current_production.get("feature_scope_by_trader"), dict)
+        else {}
+    )
+    label_code = str(
+        record.get("trader_label_domain_experiment")
+        or record.get("label_domain_experiment")
+        or record.get("research_only_label_domain_experiment")
+        or ""
+    ).strip()
+    label_code_variants = {label_code, label_code.removeprefix("selector_")} if label_code else set()
+    if label_code_variants and all(
+        any(variant and variant in str(label_by_trader.get(trader) or "") for variant in label_code_variants)
+        for trader in targets
+    ):
+        return True
+    scope_ids_by_trader: dict[str, str] = {}
+    for item in list(record.get("change_items") or []):
+        if not isinstance(item, dict) or not isinstance(item.get("scope_ids_by_trader"), dict):
+            continue
+        for trader, scope_id in item["scope_ids_by_trader"].items():
+            scope_ids_by_trader[str(trader)] = str(scope_id)
+    if scope_ids_by_trader and all(
+        str(scope_by_trader.get(trader) or "") == str(scope_ids_by_trader.get(trader) or "")
+        for trader in targets
+    ):
+        return True
+    return False
+
+
 def _build_selector_repair_pair_reviews(
     *,
     stock_selector_factor_matrix: dict[str, Any] | None,
@@ -227,6 +275,9 @@ def _build_selector_repair_pair_reviews(
 ) -> list[dict[str, Any]]:
     matrix = stock_selector_factor_matrix if isinstance(stock_selector_factor_matrix, dict) else {}
     records = matrix.get("experiment_records") if isinstance(matrix.get("experiment_records"), list) else []
+    current_production = (
+        matrix.get("current_production") if isinstance(matrix.get("current_production"), dict) else {}
+    )
     if not records or not selected_repair_traders:
         return []
 
@@ -293,8 +344,50 @@ def _build_selector_repair_pair_reviews(
             )
             continue
         pair_id = str(candidate.get("paired_control_run_id") or "")
-        baseline = records_by_pair_role.get((pair_id, "baseline_shared"), {})
         candidate_score = _extract_trader_final_score(candidate, trader_type)
+        if _selector_record_matches_current_production(
+            record=candidate,
+            current_production=current_production,
+        ):
+            reviews.append(
+                {
+                    "trader_type": trader_type,
+                    "review_status": "adopted_in_current_production",
+                    "adoption_recommendation": "already_adopted_in_current_production",
+                    "pair_review_materiality_policy": SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY,
+                    "top10_delta_materiality": "already_adopted",
+                    "total_score_delta_materiality": "already_adopted",
+                    "materiality_thresholds": {
+                        "weighted_top10_avg_return": SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD,
+                        "weighted_total_score": SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD,
+                    },
+                    "experiment_domain": str(candidate.get("experiment_domain") or ""),
+                    "label_domain_experiment": str(candidate.get("label_domain_experiment") or ""),
+                    "trader_label_domain_experiment": str(candidate.get("trader_label_domain_experiment") or ""),
+                    "feature_scope_experiment": str(candidate.get("feature_scope_experiment") or ""),
+                    "paired_control_run_id": pair_id,
+                    "candidate_role": str(candidate.get("paired_control_role") or ""),
+                    "candidate_run_id": str(candidate.get("run_id") or ""),
+                    "baseline_run_id": "",
+                    "candidate_record_status": str(candidate.get("record_status") or ""),
+                    "baseline_record_status": "",
+                    "candidate_reference_kind": str(candidate.get("reference_kind") or ""),
+                    "candidate_can_support_formal_adopt": bool(candidate.get("can_support_formal_adopt")),
+                    "candidate_research_only_label_domain_experiment": str(
+                        candidate.get("research_only_label_domain_experiment") or ""
+                    ),
+                    "candidate_weighted_top10_avg_return": candidate_score.get("weighted_top10_avg_return"),
+                    "baseline_weighted_top10_avg_return": None,
+                    "delta_weighted_top10_avg_return": None,
+                    "candidate_weighted_total_score": candidate_score.get("weighted_total_score"),
+                    "baseline_weighted_total_score": None,
+                    "delta_weighted_total_score": None,
+                    "candidate_quality_history_path": str(candidate.get("stock_selection_quality_history_path") or ""),
+                    "baseline_quality_history_path": "",
+                }
+            )
+            continue
+        baseline = records_by_pair_role.get((pair_id, "baseline_shared"), {})
         baseline_score = _extract_trader_final_score(baseline, trader_type) if isinstance(baseline, dict) else {}
         top10_delta = _score_delta(candidate_score, baseline_score, "weighted_top10_avg_return")
         total_delta = _score_delta(candidate_score, baseline_score, "weighted_total_score")
@@ -1983,6 +2076,12 @@ def build_responsibility_layer_1_capability_handoff_summary(
     negative_pair_reviews = [
         row for row in pair_reviews if isinstance(row, dict) and row.get("adoption_recommendation") == "do_not_adopt"
     ]
+    adopted_pair_reviews = [
+        row
+        for row in pair_reviews
+        if isinstance(row, dict)
+        and row.get("adoption_recommendation") == "already_adopted_in_current_production"
+    ]
     next_hypotheses = _build_selector_repair_next_hypotheses(
         selected_repair_traders=selected_repair_traders,
         rejected_pair_reviews=negative_pair_reviews,
@@ -2000,6 +2099,12 @@ def build_responsibility_layer_1_capability_handoff_summary(
     elif negative_pair_reviews:
         recommended_next_action = "do_not_adopt_negative_pairs_and_continue_remaining_selector_repair_pairs"
         pair_review_status = "negative_pair_evidence_present"
+    elif adopted_pair_reviews and len(adopted_pair_reviews) >= len(selected_repair_traders):
+        recommended_next_action = "monitor_current_selector_production_effect"
+        pair_review_status = "selected_pairs_already_in_current_production"
+    elif adopted_pair_reviews:
+        recommended_next_action = "monitor_adopted_pairs_and_continue_remaining_selector_repair_pairs"
+        pair_review_status = "adopted_pair_evidence_present"
     elif has_pair_review:
         recommended_next_action = "review_selector_repair_pair_evidence_before_any_adopt"
         pair_review_status = "pair_evidence_present_pending_review"

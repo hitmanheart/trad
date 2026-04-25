@@ -1823,29 +1823,195 @@ def _apply_factor_matrix_experiment_record(
         key=lambda item: str(item.get("generated_at") or ""),
         reverse=True,
     )
-    if record.get("record_status") in {"tested_success_pending_review", "research_only_tested_pending_review"}:
-        pending_rows = [
-            row
-            for row in list(matrix.get("pending_review_experiments") or [])
-            if isinstance(row, dict) and str(row.get("dedupe_key") or "") != str(record.get("dedupe_key") or "")
-        ]
-        pending_rows.append(record)
-        matrix["pending_review_experiments"] = sorted(
-            pending_rows,
-            key=lambda item: str(item.get("generated_at") or ""),
-            reverse=True,
-        )
-    if record.get("record_status") == "adopted":
-        matrix["pending_review_experiments"] = [
-            row
-            for row in list(matrix.get("pending_review_experiments") or [])
-            if isinstance(row, dict)
-            and not _matrix_manifest_path_matches(
-                str(row.get("manifest_path") or ""),
-                str(record.get("manifest_path") or ""),
-            )
-        ]
+    _refresh_factor_matrix_experiment_buckets(matrix)
     return record
+
+
+def _extract_matrix_trader_final_score(record: dict[str, Any], trader_type: str) -> dict[str, Any]:
+    final_score_layer = record.get("final_score_layer") if isinstance(record.get("final_score_layer"), dict) else {}
+    for row in list(final_score_layer.get("by_trader") or []):
+        if isinstance(row, dict) and str(row.get("trader_type") or "") == str(trader_type):
+            return row
+    return {}
+
+
+def _matrix_pair_record_map(records: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in records:
+        pair_id = str(row.get("paired_control_run_id") or "").strip()
+        role = str(row.get("paired_control_role") or "").strip()
+        if pair_id and role:
+            out[(pair_id, role)] = row
+    return out
+
+
+def _matrix_record_matches_current_production(
+    *,
+    record: dict[str, Any],
+    current_production: dict[str, Any],
+) -> bool:
+    targets = [str(item) for item in list(record.get("target_traders") or []) if str(item or "").strip()]
+    if not targets:
+        return False
+    label_by_trader = (
+        current_production.get("label_version_by_trader")
+        if isinstance(current_production.get("label_version_by_trader"), dict)
+        else {}
+    )
+    scope_by_trader = (
+        current_production.get("feature_scope_by_trader")
+        if isinstance(current_production.get("feature_scope_by_trader"), dict)
+        else {}
+    )
+    label_code = str(
+        record.get("trader_label_domain_experiment")
+        or record.get("label_domain_experiment")
+        or record.get("research_only_label_domain_experiment")
+        or ""
+    ).strip()
+    label_code_variants = {label_code, label_code.removeprefix("selector_")} if label_code else set()
+    if label_code_variants and all(
+        any(variant and variant in str(label_by_trader.get(trader) or "") for variant in label_code_variants)
+        for trader in targets
+    ):
+        return True
+    scope_ids_by_trader: dict[str, str] = {}
+    for item in list(record.get("change_items") or []):
+        if not isinstance(item, dict) or not isinstance(item.get("scope_ids_by_trader"), dict):
+            continue
+        for trader, scope_id in item["scope_ids_by_trader"].items():
+            scope_ids_by_trader[str(trader)] = str(scope_id)
+    if scope_ids_by_trader and all(
+        str(scope_by_trader.get(trader) or "") == str(scope_ids_by_trader.get(trader) or "")
+        for trader in targets
+    ):
+        return True
+    return False
+
+
+def _matrix_review_record(
+    *,
+    record: dict[str, Any],
+    records_by_pair_role: dict[tuple[str, str], dict[str, Any]],
+    current_production: dict[str, Any],
+) -> dict[str, Any]:
+    review = dict(record)
+    targets = [str(item) for item in list(record.get("target_traders") or []) if str(item or "").strip()]
+    pair_id = str(record.get("paired_control_run_id") or "").strip()
+    if _matrix_record_matches_current_production(record=record, current_production=current_production):
+        review["record_status"] = "adopted_in_current_production"
+        review["factor_matrix_review_status"] = "adopted_in_current_production"
+        review["adoption_recommendation"] = "already_adopted_in_current_production"
+        return review
+    if not pair_id or not targets:
+        review["record_status"] = "old_pending_evidence_insufficient"
+        review["factor_matrix_review_status"] = "old_pending_evidence_insufficient"
+        review["adoption_recommendation"] = "do_not_adopt_until_complete_pair_exists"
+        return review
+    baseline = records_by_pair_role.get((pair_id, "baseline_shared"), {})
+    trader_type = targets[0]
+    candidate_score = _extract_matrix_trader_final_score(record, trader_type)
+    baseline_score = _extract_matrix_trader_final_score(baseline, trader_type) if isinstance(baseline, dict) else {}
+    candidate_top10 = _safe_float_or_none(candidate_score.get("weighted_top10_avg_return"))
+    baseline_top10 = _safe_float_or_none(baseline_score.get("weighted_top10_avg_return"))
+    candidate_total = _safe_float_or_none(candidate_score.get("weighted_total_score"))
+    baseline_total = _safe_float_or_none(baseline_score.get("weighted_total_score"))
+    top10_delta = None if candidate_top10 is None or baseline_top10 is None else candidate_top10 - baseline_top10
+    total_delta = None if candidate_total is None or baseline_total is None else candidate_total - baseline_total
+    top10_materiality = _delta_materiality(top10_delta, SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD)
+    total_materiality = _delta_materiality(total_delta, SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD)
+    review.update(
+        {
+            "factor_matrix_review_status": "",
+            "adoption_recommendation": "",
+            "baseline_run_id": str(baseline.get("run_id") or "") if isinstance(baseline, dict) else "",
+            "delta_weighted_top10_avg_return": top10_delta,
+            "delta_weighted_total_score": total_delta,
+            "top10_delta_materiality": top10_materiality,
+            "total_score_delta_materiality": total_materiality,
+        }
+    )
+    if top10_materiality == "missing" or total_materiality == "missing":
+        review["record_status"] = "old_pending_evidence_insufficient"
+        review["factor_matrix_review_status"] = "old_pending_evidence_insufficient"
+        review["adoption_recommendation"] = "do_not_adopt_until_complete_pair_exists"
+    elif top10_materiality == "material_negative":
+        review["record_status"] = "tested_rejected_do_not_adopt"
+        review["factor_matrix_review_status"] = "do_not_adopt"
+        review["adoption_recommendation"] = "do_not_adopt"
+    elif top10_materiality == "material_positive" and total_materiality != "material_negative":
+        review["factor_matrix_review_status"] = "positive_pending_review"
+        review["adoption_recommendation"] = "manual_review_required_before_adopt"
+    else:
+        review["record_status"] = "label_domain_evidence_weak_observe"
+        review["factor_matrix_review_status"] = "label_domain_evidence_weak_observe"
+        review["adoption_recommendation"] = "design_next_hypothesis_or_keep_observing"
+    return review
+
+
+def _refresh_factor_matrix_experiment_buckets(matrix: dict[str, Any]) -> None:
+    records = [row for row in list(matrix.get("experiment_records") or []) if isinstance(row, dict)]
+    records_by_pair_role = _matrix_pair_record_map(records)
+    current_production = (
+        matrix.get("current_production") if isinstance(matrix.get("current_production"), dict) else {}
+    )
+    pending_rows: list[dict[str, Any]] = []
+    rejected_rows: list[dict[str, Any]] = []
+    for row in records:
+        status = str(row.get("record_status") or "")
+        if status not in {"tested_success_pending_review", "research_only_tested_pending_review"}:
+            continue
+        reviewed = _matrix_review_record(
+            record=row,
+            records_by_pair_role=records_by_pair_role,
+            current_production=current_production,
+        )
+        review_status = str(reviewed.get("factor_matrix_review_status") or "")
+        if review_status == "positive_pending_review":
+            pending_rows.append(reviewed)
+        elif review_status != "adopted_in_current_production":
+            rejected_rows.append(reviewed)
+    matrix["pending_review_experiments"] = sorted(
+        pending_rows,
+        key=lambda item: str(item.get("generated_at") or ""),
+        reverse=True,
+    )
+    matrix["rejected_experiments"] = sorted(
+        rejected_rows,
+        key=lambda item: str(item.get("generated_at") or ""),
+        reverse=True,
+    )
+
+
+def _sync_factor_matrix_current_production_from_registry(
+    *,
+    matrix: dict[str, Any],
+    runtime_dir: Path,
+    generated_at: str,
+) -> None:
+    registry_payload = _safe_read_json(runtime_dir / "stock_selector_registry__global.json")
+    if not isinstance(registry_payload, dict):
+        return
+    current = registry_payload.get("current") if isinstance(registry_payload.get("current"), dict) else {}
+    current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    if not current or not current_metadata:
+        return
+    manifest_path = str(current_metadata.get("manifest_path") or "").strip()
+    manifest_payload = _safe_read_json(Path(manifest_path)) if manifest_path else {}
+    if not isinstance(manifest_payload, dict):
+        manifest_payload = {}
+    _apply_factor_matrix_current_production(
+        matrix=matrix,
+        adopt_result={"success": True, "current": current, "version_id_after": str(current.get("version_id") or "")},
+        current=current,
+        current_metadata=current_metadata,
+        manifest_path=manifest_path,
+        scope_details_by_trader=_extract_scope_details_by_trader(
+            manifest_payload=manifest_payload,
+            current_metadata=current_metadata,
+        ),
+        generated_at=generated_at,
+    )
 
 
 def _update_stock_selector_factor_matrix(
@@ -1965,7 +2131,14 @@ def _rebuild_stock_selector_factor_matrix_from_history(
             "error": "staging_matrix_missing_or_invalid",
         }
 
+    _sync_factor_matrix_current_production_from_registry(
+        matrix=staging_payload,
+        runtime_dir=runtime_dir,
+        generated_at=_utc_now_iso(),
+    )
+    _refresh_factor_matrix_experiment_buckets(staging_payload)
     matrix_path.parent.mkdir(parents=True, exist_ok=True)
+    _safe_write_json(staging_path, staging_payload)
     staging_path.replace(matrix_path)
     return {
         "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
