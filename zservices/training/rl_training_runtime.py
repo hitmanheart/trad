@@ -155,6 +155,18 @@ _VECTOR_ENV_ALLOWED_MODES = ("disabled", "diagnostic_only", "active")
 _BROAD_HOLDOUT_RATIO = 0.2
 _BROAD_HOLDOUT_STRATEGY = "seeded_ratio_split_v1"
 _FORMAL_HOLDING_COUNT_PENALTY_COEF_CAP = 0.01
+_OPTIMIZATION_LANE_LABELS = {
+    "baseline": "基线续训",
+    "algo_tune": "算法调优",
+    "reward_candidate": "奖励候选",
+}
+
+
+def _normalize_optimization_lane(raw: Any) -> str:
+    lane = str(raw or "").strip().lower()
+    if lane in _OPTIMIZATION_LANE_LABELS:
+        return lane
+    return "baseline"
 
 
 def _normalize_reward_mode(value: Any) -> str:

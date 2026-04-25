@@ -330,6 +330,7 @@ MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
         "stable_compounding_quality_floor_v1",
         "stable_short_mid_confirmation_floor_v1",
         "stable_high_certainty_trade_quality_v1",
+        "stable_positive_rate_return_floor_v1",
     }
 )
 
@@ -341,6 +342,7 @@ FORMAL_MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
         "stable_compounding_quality_floor_v1",
         "stable_short_mid_confirmation_floor_v1",
         "stable_high_certainty_trade_quality_v1",
+        "stable_positive_rate_return_floor_v1",
     }
 )
 
@@ -417,6 +419,22 @@ MULTI_HORIZON_RANKER_LABEL_DEFAULTS: dict[str, dict[str, Any]] = {
             "10d_max_drawdown_ceiling": 0.08,
             "20d_max_drawdown_ceiling": 0.12,
             "60d_max_drawdown_ceiling": 0.18,
+        },
+    },
+    "stable_positive_rate_return_floor_v1": {
+        "return_horizon_weights": {"5d": 0.15, "10d": 0.30, "20d": 0.35, "60d": 0.20},
+        "return_reward_caps": {"5d": 0.035, "10d": 0.060, "20d": 0.100, "60d": 0.160},
+        "drawdown_penalty_weights": {"5d": 0.06, "10d": 0.18, "20d": 0.26, "60d": 0.14},
+        "terminal_loss_penalty_weights": {"5d": 0.10, "10d": 0.18, "20d": 0.25, "60d": 0.18},
+        "hard_risk_guards": {
+            "5d_return_floor": -0.02,
+            "10d_return_floor": -0.015,
+            "20d_return_floor": -0.005,
+            "60d_return_floor": -0.04,
+            "5d_max_drawdown_ceiling": 0.08,
+            "10d_max_drawdown_ceiling": 0.10,
+            "20d_max_drawdown_ceiling": 0.14,
+            "60d_max_drawdown_ceiling": 0.22,
         },
     },
 }

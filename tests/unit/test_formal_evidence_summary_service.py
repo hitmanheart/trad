@@ -724,12 +724,12 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_stable_next_hy
     assert hypothesis["trader_type"] == "stable"
     assert hypothesis["hypothesis_id"] == "selector_stable_positive_rate_return_floor_v1"
     assert hypothesis["proposed_change_kind"] == "design_only_after_s5_negative_paired_control"
-    assert hypothesis["implementation_status"] == "design_required_after_s5_negative"
+    assert hypothesis["implementation_status"] == "implemented_manual_preset_pending_paired_control"
     assert hypothesis["formal_preset_precheck"]["status"] == "blocked_until_new_contract"
     assert hypothesis["formal_preset_precheck"]["evidence_strength"] == "s5_negative_formal_paired_control"
-    assert hypothesis["paired_control_training_allowed"] is False
-    assert hypothesis["research_execution_entry_ready"] is False
-    assert hypothesis["proposed_label_contract"]["contract_status"] == "design_required_not_trainable_yet"
+    assert hypothesis["paired_control_training_allowed"] is True
+    assert hypothesis["research_execution_entry_ready"] is True
+    assert hypothesis["proposed_label_contract"]["contract_status"] == "formal_preset_trainable"
     assert hypothesis["proposed_label_contract"]["return_horizon_weights"] == {
         "5d": 0.15,
         "10d": 0.30,

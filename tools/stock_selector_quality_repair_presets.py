@@ -354,6 +354,17 @@ TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
             "目标是让 stable 做高确定性小赚交易，而不是温和波段。"
         ),
     ),
+    "selector_stable_positive_rate_return_floor_v1": _build_trader_label_domain_experiment_preset(
+        paired_control_role="stable_label_only_delta",
+        trader_type="stable",
+        trader_overrides={"label_family": "stable_positive_rate_return_floor_v1"},
+        sample_time_decay_half_life_days=84,
+        experiment_note=(
+            "Selector-Hyp-S6: stable 改用 positive_rate_return_floor 多周期标签，"
+            "在保留 S5 尾部亏损约束收益的同时，显式保护 5d/10d/20d 前排正收益率和平均收益地板；"
+            "当前只是手动 paired-control 实验入口，不改变 stable 默认 priority，也不直接 adopt。"
+        ),
+    ),
 }
 RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] = {
     "selector_opportunistic_style_horizon_weighting_v1": _build_trader_label_domain_experiment_preset(

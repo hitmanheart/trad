@@ -384,6 +384,32 @@ def test_multi_horizon_stable_high_certainty_is_formal_label_family() -> None:
     assert requires_experimental_multi_horizon_label_gate("stable_high_certainty_trade_quality_v1") is False
 
 
+def test_multi_horizon_stable_positive_rate_return_floor_preserves_profit_floor() -> None:
+    steady_positive = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_positive_rate_return_floor_v1",
+        future_returns_by_horizon={"5d": 0.020, "10d": 0.040, "20d": 0.070, "60d": 0.090},
+        future_max_drawdowns_by_horizon={"5d": 0.03, "10d": 0.05, "20d": 0.08, "60d": 0.13},
+    )
+    low_tail_but_losing = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_positive_rate_return_floor_v1",
+        future_returns_by_horizon={"5d": -0.025, "10d": -0.020, "20d": -0.015, "60d": -0.020},
+        future_max_drawdowns_by_horizon={"5d": 0.02, "10d": 0.03, "20d": 0.05, "60d": 0.08},
+    )
+    volatile_big_winner = build_ranker_label_from_multi_horizon_outcomes(
+        label_family="stable_positive_rate_return_floor_v1",
+        future_returns_by_horizon={"5d": 0.120, "10d": 0.180, "20d": 0.260, "60d": 0.360},
+        future_max_drawdowns_by_horizon={"5d": 0.10, "10d": 0.14, "20d": 0.20, "60d": 0.28},
+    )
+    assert steady_positive is not None and low_tail_but_losing is not None and volatile_big_winner is not None
+    assert float(steady_positive) > float(low_tail_but_losing)
+    assert float(steady_positive) > float(volatile_big_winner)
+
+
+def test_multi_horizon_stable_positive_rate_return_floor_is_formal_label_family() -> None:
+    assert is_multi_horizon_ranker_label_family("stable_positive_rate_return_floor_v1") is True
+    assert requires_experimental_multi_horizon_label_gate("stable_positive_rate_return_floor_v1") is False
+
+
 def test_multi_horizon_explorer_repair_confirmation_penalizes_short_pop_without_follow_through() -> None:
     confirmed = build_ranker_label_from_multi_horizon_outcomes(
         label_family="explorer_repair_horizon_confirmation_v1",

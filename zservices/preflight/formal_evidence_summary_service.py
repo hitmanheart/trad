@@ -436,7 +436,7 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
             "下一题必须先保证小赚概率和收益地板，再谈低回撤，否则会变成少亏但不赚钱。"
         ),
         "proposed_label_contract": {
-            "contract_status": "design_required_not_trainable_yet",
+            "contract_status": "formal_preset_trainable",
             "required_dataset_change": "",
             "return_horizon_weights": {"5d": 0.15, "10d": 0.30, "20d": 0.35, "60d": 0.20},
             "return_reward_caps": {"5d": 0.035, "10d": 0.060, "20d": 0.100, "60d": 0.160},
@@ -497,10 +497,9 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
             },
             "formal_apply_blockers": [
                 "s5_paired_control_material_negative",
-                "s6_contract_not_designed",
-                "s6_preset_not_implemented",
-                "manual_adopt_not_executed_yet",
-                "rollback_manifest_must_remain_available",
+            "s6_paired_control_not_run",
+            "manual_adopt_not_executed_yet",
+            "rollback_manifest_must_remain_available",
             ],
             "next_required_evidence": [
                 "s6_contract_explains_how_positive_rate_and_return_floor_are_protected",
@@ -534,9 +533,9 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
             "selector_stable_short_mid_confirmation_floor_v1",
             "selector_stable_high_certainty_trade_quality_v1",
         ],
-        "implementation_status": "design_required_after_s5_negative",
-        "paired_control_training_allowed": False,
-        "research_execution_entry_ready": False,
+        "implementation_status": "implemented_manual_preset_pending_paired_control",
+        "paired_control_training_allowed": True,
+        "research_execution_entry_ready": True,
     },
     "explorer": {
         "hypothesis_id": "selector_explorer_repair_horizon_confirmation_v1",
