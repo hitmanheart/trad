@@ -86,6 +86,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_completed_training_result_payload,
     _build_failed_training_history_entry,
     _build_failed_training_result_payload,
+    _build_incumbent_registry_entry_payload,
     _resolve_optimization_context,
 )
 from zservices.training.rl_training_runtime_observation import (
@@ -9123,17 +9124,17 @@ def run_scheduled_trader_rl_training_job(
             try:
                 registry_payload = _load_incumbent_registry(registry_path)
                 incumbents = registry_payload.get("incumbents") if isinstance(registry_payload.get("incumbents"), dict) else {}
-                incumbents[str(tt)] = {
-                    "artifact_id": str(artifact_id),
-                    "trader_type": str(tt),
-                    "as_of_date": str(as_of_date),
-                    "manifest_path": str((run_dir / "manifest.json").as_posix()),
-                    "signature": dict(compatibility_signature),
-                    "summary": dict(challenger_compare_summary),
-                    "compare_score": float(challenger_compare_score),
-                    "promotion_decision": dict(promotion_decision),
-                    "updated_at_utc": str(manifest.finished_at_utc or _utc_now_iso()),
-                }
+                incumbents[str(tt)] = _build_incumbent_registry_entry_payload(
+                    artifact_id=str(artifact_id),
+                    trader_type=str(tt),
+                    as_of_date=str(as_of_date),
+                    manifest_path=run_dir / "manifest.json",
+                    signature=dict(compatibility_signature),
+                    summary=dict(challenger_compare_summary),
+                    compare_score=float(challenger_compare_score),
+                    promotion_decision=dict(promotion_decision),
+                    updated_at_utc=str(manifest.finished_at_utc or _utc_now_iso()),
+                )
                 registry_payload["incumbents"] = dict(incumbents)
                 registry_payload["updated_at_utc"] = str(manifest.finished_at_utc or _utc_now_iso())
                 _write_incumbent_registry(registry_path, registry_payload)

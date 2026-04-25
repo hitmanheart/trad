@@ -300,3 +300,28 @@ def _build_failed_training_result_payload(
         "manifest_path": str(manifest_path.as_posix()),
         "history_path": str(history_path.as_posix()),
     }
+
+
+def _build_incumbent_registry_entry_payload(
+    *,
+    artifact_id: str,
+    trader_type: str,
+    as_of_date: str,
+    manifest_path: Path,
+    signature: dict[str, Any],
+    summary: dict[str, Any],
+    compare_score: float,
+    promotion_decision: dict[str, Any],
+    updated_at_utc: str,
+) -> dict[str, Any]:
+    return {
+        "artifact_id": str(artifact_id),
+        "trader_type": str(trader_type),
+        "as_of_date": str(as_of_date),
+        "manifest_path": str(manifest_path.as_posix()),
+        "signature": dict(signature),
+        "summary": dict(summary),
+        "compare_score": float(compare_score),
+        "promotion_decision": dict(promotion_decision),
+        "updated_at_utc": str(updated_at_utc),
+    }

@@ -125,6 +125,44 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
         seg = segments.get(key)
         assert isinstance(seg, dict)
         assert float(seg.get("seconds") or 0.0) >= 0.0
+    history = json.loads(history_path.read_text(encoding="utf-8"))
+    assert isinstance(history, list)
+    latest_history = history[-1]
+    assert list(latest_history.keys()) == [
+        "timestamp",
+        "status",
+        "trainer",
+        "trader_type",
+        "window_days",
+        "as_of_date",
+        "run_id",
+        "run_dir",
+        "manifest_path",
+        "artifact_id",
+        "metrics",
+        "selection",
+        "metadata",
+    ]
+    assert latest_history["status"] == "completed"
+    assert latest_history["trainer"] == "trader_rl_runtime"
+    assert latest_history["manifest_path"] == manifest_path.as_posix()
+    history_compare = latest_history.get("metrics", {}).get("compare", {})
+    assert sorted(history_compare.keys()) == ["promotion_decision"]
+    assert isinstance(history_compare.get("promotion_decision"), dict)
+    assert set(res.keys()) == {
+        "success",
+        "run_id",
+        "trader_type",
+        "artifact_id",
+        "manifest_path",
+        "history_path",
+        "metrics",
+        "evidence_gate",
+        "promotion_decision",
+        "bootstrap_incumbent_decision",
+    }
+    assert res["manifest_path"] == manifest_path.as_posix()
+    assert res["history_path"] == history_path.as_posix()
     shadow = json.loads(shadow_path.read_text(encoding="utf-8"))
     assert shadow.get("mode") == "shadow"
     assert shadow.get("trader_type") == "stable"
@@ -547,7 +585,25 @@ def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_
     incumbents = registry.get("incumbents") if isinstance(registry, dict) else {}
     stable_row = incumbents.get("stable") if isinstance(incumbents, dict) else {}
     assert isinstance(stable_row, dict)
+    assert list(stable_row.keys()) == [
+        "artifact_id",
+        "trader_type",
+        "as_of_date",
+        "manifest_path",
+        "signature",
+        "summary",
+        "compare_score",
+        "promotion_decision",
+        "updated_at_utc",
+    ]
     assert str(stable_row.get("artifact_id") or "") == str(res.get("artifact_id") or "")
+    assert str(stable_row.get("trader_type") or "") == "stable"
+    assert str(stable_row.get("manifest_path") or "") == Path(str(res.get("manifest_path"))).as_posix()
+    assert isinstance(stable_row.get("signature"), dict)
+    assert isinstance(stable_row.get("summary"), dict)
+    assert isinstance(stable_row.get("promotion_decision"), dict)
+    assert isinstance(stable_row.get("compare_score"), float)
+    assert str(stable_row.get("updated_at_utc") or "").endswith("Z")
     decision = (compare or {}).get("promotion_decision") if isinstance(compare, dict) else {}
     assert str((decision or {}).get("decision") or "") == "promote_initial_incumbent"
     assert bool((decision or {}).get("promoted")) is True
