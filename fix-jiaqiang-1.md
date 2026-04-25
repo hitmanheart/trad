@@ -5159,6 +5159,47 @@
     - 若要 targeted adopt，必须补 Docker 内对照验证和版本登记；
     - 若要改正式 Team Gate 权重，必须另做 Gate 合理性校验，不得借本轮隔离结果直接改正式权重；
     - `stable_exit_protection_semantics_v1` 仍保持 `research_positive / evidence_chain_blocked_upstream / research_only`，不得升格为正式 held 主裁决。
+  - official post-adopt refresh 与五层矩阵收口复核（2026-04-25，北京时间）：
+    - 目标：按用户授权完成 `stock_selection_history / trader_plans / offline_eval / promotion / profit_path / freshness` 六步刷新，并把主线从 stable selector 拉回 RL 五层职责迁移完成度；
+    - 为什么要做：如果 `2026-04-23` 正式快照和计划没有吃到 registry current，就不能判断最新 selector 对真钱链路的影响，也不能把第 1 层 stale 当作第 2/第 5 层阻断；
+    - 先发现的工程缺口：`tools/replay_weekly_stock_selection_history.py` 复用的 `_replay_stock_selection_history_for_days` 只用基础 selector 配置，导致重放快照顶层缺 `stock_selector_version_id`，计划生成侧虽补上 registry current，但选股快照本身无法证明实际使用当前模型；
+    - 修复方式：`zservices/trading/team_gate_long_window_compare_service.py` 的 replay runner 复用 `load_effective_stock_selector_config`，并在 `runtime_data/stock_selection_history/<day>_stock_selection_by_trader.json` 顶层写入 `stock_selector_version_id`；
+    - 契约同步：`README.md` 与 `docs/architecture/PROJECT_CONTRACTS.md` 已补“正式 replay 必须复用 selector registry current 且快照顶层留版本”的规则，防止后续再出现计划版本与快照真实配置脑裂；
+    - Docker 定向测试：`docker compose exec -T scheduler_iofast sh -lc "cd /app && pytest -q -o addopts='' tests/unit/zservices/test_team_gate_long_window_compare_service.py::test_team_gate_long_window_compare_service_replay_writes_snapshots_without_moe_service tests/unit/test_evidence_chain_freshness_service.py tests/unit/test_build_evidence_chain_freshness_cli.py"`，结果 `7 passed, 1 warning`；
+    - official refresh 命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/replay_weekly_stock_selection_history.py --start-day 2026-04-23 --end-day 2026-04-23 --granularity daily --overwrite && python tools/run_trader_plan_export_once.py --as-of-date 2026-04-23 --plan-mode force_regenerate && python tools/diagnostics/build_evidence_chain_freshness.py --input-root runtime_data --output-root runtime_data/test --reports-root reports/trader_plans"`；
+    - official refresh 结果：`stock_selection_history/2026-04-23_stock_selection_by_trader.json::stock_selector_version_id`、`trading_plan_default.plan_metadata.stock_selection.stock_selector_version_id`、`snapshot_stock_selector_version_id` 均等于 `lgbm_ranker__2026-04-23__selector_explorer_repair_horizon_confirmation_v1_targeted_adopt_20260424_091051`；
+    - freshness 验收：`post_adopt_freshness_status=aligned_with_registry_current`，`required_blockers=[]`，`latest_plan_stock_selector_version_id == latest_stock_selection_version_id == latest_stock_selector_registry_version_id`；
+    - 收益证据链刷新命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_weekend_offline_eval_once.py && python -c \"from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report; rep=generate_promotion_evidence_report(write=True); print('promotion_window', ((rep.get('inputs') or {}).get('offline_eval_window_end')))\" && python tools/diagnostics/build_profit_path_diagnostics.py --scene-type official_offline_eval_latest --input-root runtime_data --output-root runtime_data --reports-root reports/trader_plans && python tools/diagnostics/build_evidence_chain_freshness.py --input-root runtime_data --output-root runtime_data/test --reports-root reports/trader_plans"`；
+    - offline_eval 结果：`runtime_data/trading_plan_offline_eval_last.json::window_end=2026-04-23`，`inputs.plan_input_consistency_window_end.status=ok`，`stale_plan_inputs=false`，5 个计划文件版本一致；
+    - promotion 结果：`runtime_data/promotion_evidence_last.json::inputs.offline_eval_window_end=2026-04-23`，`recommendation.status=pending_review`，`decision=propose_pause_and_investigate`，`reason=paper_trading_feedback_insufficient_days`，`formal_capital_action_allowed=false`；
+    - profitability 结果：`profitability_gate.status=fail`，`reason=candidate_worse_than_equal_weight: horizons=[20, 60]`，`advisory_level=critical`，`release_mode_guidance=manual_review_or_canary_only`；这仍是资金行为阻断，不是五层只读职责迁移失败；
+    - profit_path 结果：`runtime_data/profit_path_diagnostics_last.json::window_end=2026-04-23`，`upstream_selection_loss.metric_value=-0.012541`，`team_gate_loss.metric_value=-0.039153`，`execution_constraint_loss.metric_value=0`，主导损耗仍是 `upstream_selection_loss + team_gate_loss`；
+    - readboard 一致性：`trading_plan_brief_last.json` 与 `review_case_pack_last.json.governance_summary` 均读到五层完成卡；`formal_evidence_summary` 为内存构建摘要而非独立 last 文件，当前可由 `build_formal_evidence_summary(input_root=runtime_data)` 复现；
+    - 五层当前结论：`responsibility_layers_completion_overview.status=complete_all_five_layers_current_phase_readonly_overview`，`completed_layer_count=5`，`all_layers_current_phase_completed=true`，但 `formal_behavior_change_allowed=false`，`rl_overall_burden_reduction_claim_allowed=false`；
+    - 第 1 层结论：`responsibility_layer_1_completion.status=complete_readonly_selector_responsibility_strict_money_split`；当前足够支撑继续五层收口，但不证明 selector 钱效已经改善；
+    - 第 2 层结论：`responsibility_layer_2_completion.status=complete_h0_to_h2_readonly_assist_h3_frozen`，`h2_blocking_reason=promotion_recommendation_blocked`；`stable_exit_protection_semantics_v1` 仍保持 `research_positive / evidence_chain_blocked_upstream / research_only`；
+    - 第 5 层结论：`responsibility_layer_5_completion.status=complete_rl_retention_boundary_readonly`，`rl_closure_status=not_ready`，`formal_rl_mainline_change_allowed=false`，`rl_feedback_policy=readonly_shadow_only`；
+    - Step C 边界：`rl_step_c_next_apply_candidate.field=selection_scores_raw`，`ready_for_formal_deletion=false`，不得删除 `selection_scores_raw / effective_scores / ranked_symbols` 等正式 RL serving 输入；
+    - 业务结论：本轮已经解除第 1 层 stale_plan_inputs 硬缺口，五层“当前阶段只读职责迁移”可以收口；但真钱主链仍不允许正式资金放权、Team Gate 调权、held H3 override 或 RL 主线变更；
+    - 下一步建议：推荐方案（最省心）是把 `fix-jiaqiang-1` 下一节改成“五层矩阵当前阶段收口 + 保留红线”，不再继续围绕 stable selector 造新标签；备选方案（更强但更复杂）是单独立项 Team Gate / upstream_selection_loss 钱效修复，但不能作为五层只读迁移完成的硬前置。
+  - 五层矩阵当前阶段收口卡（2026-04-25，北京时间）：
+    - 我们想做什么：把 `fix-jiaqiang-1` 从 stable selector 连续试验收回到 RL 职责五层迁移矩阵，明确“当前阶段完成”和“正式放权未完成”的边界；
+    - 为什么要做：职责迁移解决的是“RL 不再背上所有最终裁决职责”，不是要求每条真钱能力都马上变强；如果把真钱优化当作五层迁移硬门，会导致项目长期卡在选股/Team Gate 调参里；
+    - 做完如何判断：读 `formal_evidence_summary.responsibility_layers_completion_overview`、`trading_plan_brief_last.json`、`review_case_pack_last.json.governance_summary`，应看到 5 层当前阶段均完成，同时所有正式行为红线仍为 false；
+    - 第 1 层 selector：当前阶段 `complete_readonly_selector_responsibility_strict_money_split`；它已能承担票池质量、style fit、修题优先级解释，但不证明最新 selector 已改善真钱；
+    - 第 2 层 style_fit / held_action_score：当前阶段 `complete_h0_to_h2_readonly_assist_h3_frozen`；H2 同方向辅助读板完成，H3 independent override 仍冻结；
+    - 第 3 层 posterior / sizing：当前阶段 `complete_readonly_posterior_confidence_strict_enforce_split`；posterior 解释职责完成，正式仓位 enforce 仍看真钱仓位门禁；
+    - 第 4 层 Team Gate：当前阶段 `complete_readonly_team_coordination_strict_apply_split`；团队协调解释职责完成，正式 Team Gate 权重和席位行为不得改；
+    - 第 5 层 RL 保留层：当前阶段 `complete_rl_retention_boundary_readonly`；RL 保留 trader 内局部动作、urgency、held 微调意图，但正式 RL 主线变更仍未放行；
+    - 总览结论：`complete_all_five_layers_current_phase_readonly_overview` 可以作为本阶段主线收口结论；这不是 `formal_behavior_change_allowed=true`，也不是 `rl_overall_burden_reduction_claim_allowed=true`；
+    - 继续冻结红线：`formal_capital_action_allowed=false`、`formal_selector_registry_change_allowed=false`、`formal_team_weight_change_allowed=false`、`formal_holding_decision_override_allowed=false`、`formal_rl_mainline_change_allowed=false`；
+    - 钱效现状：`profitability_gate.status=fail` 与 `promotion_recommendation_blocked` 仍说明正式资金动作不能放行；这会阻断 adopt / capital behavior change，但不推翻五层只读职责迁移完成；
+    - 主导真钱弱点：当前仍是 `upstream_selection_loss + team_gate_loss`；执行约束本轮 `execution_constraint_loss=0`，只继续观察；
+    - 对 stable selector 的处理：S5/S6 已证伪，后续不再把“继续造 stable 近似标签”作为主线默认下一步；若将来重启 stable，必须先有非同质化证据；
+    - 对 `stable_exit_protection_semantics_v1` 的处理：继续保持 `research_positive / evidence_chain_blocked_upstream / research_only`，不得写成 `do_not_adopt`，也不得升格为第 5 层正式 held 主裁决；
+    - 推荐方案（最省心）：把本阶段标为“RL 五层当前阶段只读职责迁移完成，正式行为放权未完成”，下一步转入收尾检查、红线守护和必要的真钱弱点独立立项；
+    - 备选方案（更强但更复杂）：单独开启 `upstream_selection_loss / team_gate_loss` 钱效修复项目，但它属于赚钱能力增强，不再作为本阶段 RL 五层职责迁移收口的硬前置；
+    - 停止条件：若下一步要改订单、仓位、Team Gate 权重、held H3 override、RL reward / observation / serving 输入，必须另立正式行为变更任务并重新跑对应 Money Gate（真钱门禁，人话：影响资金动作前必须证明不会伤钱）。
 
 ## 9）停止条件
 

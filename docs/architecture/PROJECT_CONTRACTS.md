@@ -653,6 +653,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         - `plan_metadata.plan_type`：当前固定只允许 `official / governed / held_add_experiment`；禁止把临时验证结果直接伪装成正式计划。
         - `plan_metadata.market_env`：必须记录 `feature_profile / model_version / pointer_generated_at / pointer_path`。
         - `plan_metadata.stock_selection`：必须记录 `stock_selector_version_id / manifest_path / design_version / feature_set_version / label_family_version / training_profile_id`；若来源于 `stock_selection_snapshot` 的快照事实，也应尽量补 `candidate_generation_version_id / stock_selector_version_id`。
+        - 正式 replay 入口 `tools/replay_weekly_stock_selection_history.py` / `_replay_stock_selection_history_for_days` 必须复用 `load_effective_stock_selector_config` 的当前 selector registry 配置，并在 `runtime_data/stock_selection_history/{day}_stock_selection_by_trader.json` 顶层写入 `stock_selector_version_id`；禁止用基础配置重放后再让计划生成侧用 registry current “补版本号”。人话：重放出来的选股快照本身就要说明“实际用的是哪版选股模型”，不能让下游计划文件替它猜。
         - 自 `2026-04-13` 起，`plan_metadata.stock_selection` 进入 `feature_scope_by_trader` 治理准备期：
           - 一旦 selector 正式进入按 trader 区分输入范围，计划元数据必须继续追加 `feature_scope_by_trader / feature_scope_signature_by_trader`；
           - 若当前仍是统一输入，必须显式写 `feature_scope_by_trader=shared_scope_all_traders`，禁止留空；
@@ -1037,6 +1038,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 正式生产仍以 `runtime_data/stock_selector_registry__global.json` 为准，详细版本看 `docs/architecture/MODEL_VERSION_REGISTRY.md`；
       - 已验证正向可进入生产候选或已 targeted adopt，但必须人工显式 adopt，不得静默写 registry；
       - 已证伪路线必须写入 `rejected_selector_repair_hypotheses / stock_selector_factor_matrix / STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER`，不得重复作为默认下一候选；
+      - `stable` 当前已证伪方向索引：`selector_stable_compounding_consistency_v1` 属于 `label_domain only` 历史假设，权重草案 `5d=0.10 / 10d=0.20 / 20d=0.35 / 60d=0.35` 不得继续作为默认下一候选；`stable_minus_crash_tail_v2` 也已证伪，禁止因其曾是 `formal_preset_trainable_by_default` 而重复运行或包装成待 adopt。
       - S5/S6 stable 近似标签均已负向，正式 stable 仍读 `stable_compounding_quality_floor_v1`，后续 stable 标签题进入维护/观察，除非先有非同质化新证据；
       - paired-control 加速缓存只代表工程效率，不替代 `manifest / frozen quality snapshot / repair history / factor matrix` 的正式证据。
       - 简化推进动作（2026-04-23，北京时间）：正向结果直接推进 `positive_ready_for_production_candidate`；微小正向进入观察；噪音或负向只记录/证伪，不再发明多层 formalize 待办。人话：门禁负责防止坏票进真钱前排，不负责让项目在重复流程里空转。

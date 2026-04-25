@@ -137,9 +137,12 @@ class _SelectionRunnerContext:
     data_manager: Any
     stock_pool: Any | None
     selector_cache: dict[str, Any]
+    selector_config: dict[str, Any]
+    selector_version_id: str
 
 
 def _build_selection_runner_context(*, trace_id: str) -> _SelectionRunnerContext:
+    from config import get_config_value
     from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
     from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
     from zservices.data.unified_symbol_service import UnifiedSymbolService
@@ -170,11 +173,32 @@ def _build_selection_runner_context(*, trace_id: str) -> _SelectionRunnerContext
     except Exception as exc:  # pragma: no cover
         logger.warning("Team Gate stock pool 初始化失败，回退到 SSOT universe 截断: %s [trace_id=%s]", exc, trace_id)
 
+    selector_config = get_config_value("stock_selector", {})
+    if not isinstance(selector_config, dict):
+        selector_config = {}
+    selector_version_id = ""
+    try:
+        from zservices.trading.stock_selector_config_registry import load_effective_stock_selector_config
+
+        selector_config, resolved_version_id = load_effective_stock_selector_config(
+            selector_config,
+            env_tag="global",
+        )
+        selector_version_id = str(resolved_version_id or "")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Team Gate replay 加载 StockSelector 配置版本失败，将继续使用基础配置: %s [trace_id=%s]",
+            exc,
+            trace_id,
+        )
+
     return _SelectionRunnerContext(
         universe=universe,
         data_manager=data_manager,
         stock_pool=stock_pool,
         selector_cache={},
+        selector_config=dict(selector_config),
+        selector_version_id=str(selector_version_id),
     )
 
 
@@ -312,7 +336,8 @@ def _run_sl_selection(
 
     selector = ctx.selector_cache.get("sl")
     if selector is None:
-        selector = create_stock_selector({"supervised_enabled": True}, data_manager=ctx.data_manager)
+        selector_cfg = dict(getattr(ctx, "selector_config", {}) or {})
+        selector = create_stock_selector(selector_cfg, data_manager=ctx.data_manager)
         ctx.selector_cache["sl"] = selector
 
     req = build_stock_selection_request(
@@ -397,6 +422,7 @@ def _replay_stock_selection_history_for_days(
     trace_id = f"team_gate_apply_18m:{_utc_now_iso()}"
     snapshot_out_dir.mkdir(parents=True, exist_ok=True)
     runner_ctx = _build_selection_runner_context(trace_id=trace_id)
+    selector_version_id = str(getattr(runner_ctx, "selector_version_id", "") or "")
     res: dict[str, Any] = {
         "success": True,
         "generated_at": datetime.now().isoformat(),
@@ -510,6 +536,7 @@ def _replay_stock_selection_history_for_days(
                 "as_of_date": str(day),
                 "generated_at": datetime.now().isoformat(),
                 "trace_id": str(trace_id),
+                "stock_selector_version_id": selector_version_id,
                 "candidate_universe": _dedup_keep_order(cand_union_raw, cap=600),
                 "candidate_universe_tradable": _dedup_keep_order(cand_union_tradable, cap=600),
                 "stock_selection_by_trader": by_trader_sl,

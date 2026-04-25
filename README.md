@@ -461,6 +461,7 @@
   - `market_env_validation` 当前还会额外输出 `confidence_calibration`（置信度校准，人话：分数有没有说真话）：至少包含 `calibrated_low_confidence_rate_mean`、`confidence_ece_proxy_mean`、`confidence_overconfidence_rate_mean`、`confidence_underconfidence_rate_mean`。它们只服务验证/治理，不反写训练或交易计划主链。人话：以后看到 `V5` 原始低置信度偏高时，要先看它是不是“更谨慎但其实更准”，不能再只凭一个比例否掉。
   - `trading_plan_default.json` / `trading_plan_governed_default.json` 的真实订单列表在 `trading_plan.orders`；`signals` 是并列证据字段，不是订单列表。
   - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 的 trader 主数据字段是 `stock_selection_by_trader`，后续实现不要再发明第二套字段名。
+  - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 顶层必须写 `stock_selector_version_id`；正式 replay 重放必须复用当前 selector registry 配置，不能用旧/基础 selector 跑完后让计划生成侧补一个版本号。人话：选股快照本身要能证明“实际用了哪版选股模型”。
   - `review_case_pack` 是后续长期记忆唯一上游；`real / paper / backfill / replay` 禁止绕过它直接写 `review_memory / strategy_quality`。
   - `review_case_pack.market_plan_summary.market_env` 只保留“当时交易计划生成时看到的历史快照”，禁止被周治理或后验审计结果反写覆盖。人话：这样才能回看“当时为什么会那样判断”。
   - `review_case_pack.governance_summary` 允许单独追加“当前治理市场环境摘要”这类只读再审计事实，用来说明“现在回头看，这套市场环境模型最近表现如何、当前正式 profile 是什么”；它只能补充解释，不能改写历史计划事实。人话：同一份案卷里允许同时看到“当时怎么想”和“现在复盘怎么看”，但必须分开写清楚。
