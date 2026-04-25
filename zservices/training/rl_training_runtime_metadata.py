@@ -637,6 +637,20 @@ def _build_training_progress_exception_payload(
     }
 
 
+def _build_serving_model_snapshots_metadata(
+    *,
+    status: str,
+    reason: str,
+    trader_type: str,
+) -> dict[str, Any]:
+    """构建 serving 模型快照同步留痕；不触发同步动作或 registry 写入。"""
+    return {
+        "status": str(status),
+        "reason": str(reason),
+        "trader_type": str(trader_type),
+    }
+
+
 def _build_failed_training_history_entry(
     *,
     finished_at_utc: str | None,

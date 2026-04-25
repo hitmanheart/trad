@@ -14,6 +14,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_run_receipt_exception_payload,
     _build_run_receipt_finish_payload,
     _build_run_receipt_start_payload,
+    _build_serving_model_snapshots_metadata,
     _build_training_budget_effective_metadata,
     _build_training_progress_exception_payload,
     _build_training_progress_finish_payload,
@@ -440,6 +441,20 @@ def test_run_receipt_payloads_preserve_contract_shape(tmp_path: Path) -> None:
     ]
     assert exception_payload["status"] == "failed"
     assert exception_payload["error"] == "boom"
+
+
+def test_serving_model_snapshots_metadata_preserves_contract_shape() -> None:
+    payload = _build_serving_model_snapshots_metadata(
+        status="skipped",
+        reason="compare_summary_not_ready",
+        trader_type="stable",
+    )
+
+    assert payload == {
+        "status": "skipped",
+        "reason": "compare_summary_not_ready",
+        "trader_type": "stable",
+    }
 
 
 def test_training_progress_payloads_preserve_contract_shape(tmp_path: Path) -> None:

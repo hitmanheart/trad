@@ -93,6 +93,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_run_receipt_exception_payload,
     _build_run_receipt_finish_payload,
     _build_run_receipt_start_payload,
+    _build_serving_model_snapshots_metadata,
     _build_training_budget_effective_metadata,
     _build_training_progress_exception_payload,
     _build_training_progress_finish_payload,
@@ -8976,23 +8977,23 @@ def run_scheduled_trader_rl_training_job(
                     runtime_dir=runtime_dir,
                 )
             except Exception as exc:
-                snapshot_sync_result = {
-                    "status": "error",
-                    "reason": str(exc),
-                    "trader_type": str(tt),
-                }
+                snapshot_sync_result = _build_serving_model_snapshots_metadata(
+                    status="error",
+                    reason=str(exc),
+                    trader_type=str(tt),
+                )
         elif bool(registry_write_enabled):
-            snapshot_sync_result = {
-                "status": "skipped",
-                "reason": str(registry_write_gate.get("reason") or "registry_write_gate_blocked"),
-                "trader_type": str(tt),
-            }
+            snapshot_sync_result = _build_serving_model_snapshots_metadata(
+                status="skipped",
+                reason=str(registry_write_gate.get("reason") or "registry_write_gate_blocked"),
+                trader_type=str(tt),
+            )
         else:
-            snapshot_sync_result = {
-                "status": "skipped",
-                "reason": "registry_write_disabled",
-                "trader_type": str(tt),
-            }
+            snapshot_sync_result = _build_serving_model_snapshots_metadata(
+                status="skipped",
+                reason="registry_write_disabled",
+                trader_type=str(tt),
+            )
         if isinstance(snapshot_sync_result, dict) and snapshot_sync_result:
             manifest.metadata["serving_model_snapshots"] = dict(snapshot_sync_result)
             meta["serving_model_snapshots"] = dict(snapshot_sync_result)
