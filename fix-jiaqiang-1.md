@@ -5286,6 +5286,14 @@
     - 字段补证顺序：先补 `selection_scores_raw`，再补 `effective_scores`，最后补 `ranked_symbols`；原因是 `selection_scores_raw` 最轻，`effective_scores` 会影响解释强弱字段，`ranked_symbols` 更接近 RL 候选顺序，误删风险最高；
     - 最小补证动作：复用现有 `build_rl_step_c_system_review.py` 和三张 latest，不新增脚本；先复核 system review 是否把 `rl_closure_readiness_not_ready` 过度用作零行为删除硬阻断，再按同窗口证明正式信号、订单、目标仓位、动作提示、候选投影和回滚路径稳定；只有该字段对应职责已有接手模块、行为骨架稳定、回滚明确，才允许把单字段推进到 `ready_for_formal_deletion=true`；
     - 停止条件：只要任一字段 `ready_for_formal_deletion=false`，不得删除该正式 RL serving 输入；只要 `rl_closure_readiness.status=not_ready`，不得改 reward / observation / action space 或 RL serving 主线行为；任何 H2/H3 held 结果仍不得回灌 RL。
+  - Step C 门禁语义修订卡（2026-04-25，北京时间）：
+    - 我们想做什么：把 Step C system review 的两个判断拆清楚：`zero_behavior_cleanup_allowed` 判断零行为输入瘦身能不能继续，`formal_behavior_apply_allowed` 判断真钱主线行为能不能改变；
+    - 为什么要做：对炒股赚钱来说，职责减负的正确顺序是“职责先被其他模块接住 -> 再减少 RL 输入依赖 -> 若会影响真钱行为才看完整赚钱证据”；如果把零行为输入瘦身也卡在完整赚钱门上，RL 职责迁移会被真钱弱点长期拖住；
+    - 当前实现状态：`rl_step_c_system_review_service` 已能同时输出 `zero_behavior_apply_allowed=true / apply_path_status=ready_for_zero_behavior_cleanup` 与 `formal_behavior_blockers=[rl_closure_readiness_not_ready]`，但仍把 `system_review_status=blocked / ready_for_formal_deletion=false` 作为总读法，容易让执行者误以为零行为瘦身也必须等完整 RL 主线放权；
+    - 语义修订目标：`rl_closure_readiness_not_ready` 继续阻止 reward / observation / action space / serving 主线行为变更；但当 `apply_path=readonly_or_zero_behavior`、外部职责接手明确、正式交易骨架稳定、回滚明确时，不应被解释为零行为输入瘦身的永久硬阻断；
+    - 推荐实现方向：先不改正式交易逻辑，只在下一轮代码任务中拆出更清楚的读板字段，例如 `zero_behavior_cleanup_allowed / zero_behavior_cleanup_blockers / formal_behavior_apply_allowed / formal_behavior_blockers`；若保留 `ready_for_formal_deletion`，必须明确它指的是“零行为正式字段删除”，不能混成“RL 主线正式行为放权”；
+    - 验收条件：三读板必须能同时回答“是否允许零行为输入瘦身”和“是否允许 RL 主线行为变更”；前者看职责承接、行为骨架和回滚，后者才看 `rl_closure_readiness`、promotion、profit path 和完整资金门；
+    - 停止条件：在读板字段未拆清前，不得把 `ready_for_formal_deletion=false` 继续解释成“职责迁移失败”；也不得反过来把 `zero_behavior_apply_allowed=true` 解释成“可以改变订单、仓位、reward、observation 或 action space”。
 
 ## 9）停止条件
 
