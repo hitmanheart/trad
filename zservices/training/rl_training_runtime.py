@@ -708,6 +708,41 @@ def _extract_repeat_evidence_gate_passed(result: dict[str, Any] | None) -> bool 
     return None
 
 
+def _repeat_result_payload(item: dict[str, Any]) -> dict[str, Any]:
+    result = item.get("result") if isinstance(item.get("result"), dict) else {}
+    return result if isinstance(result, dict) else {}
+
+
+def _build_repeat_candidate_rank(
+    *,
+    item: dict[str, Any],
+    result: dict[str, Any],
+) -> tuple[tuple[int, int, int, float, float, float], int, str, float | None]:
+    run_id = _safe_str(result.get("run_id"))
+    candidate = _build_repeat_candidate_report_from_training_result(
+        trader_type=str(result.get("trader_type") or ""),
+        result=result,
+    )
+    metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
+    compare_score = candidate.get("compare_score")
+    profitability_after_fee = metrics.get("profitability_after_fee")
+    profitability = metrics.get("profitability_mean")
+    rank = (
+        1 if bool(candidate.get("artifact_id")) and bool(candidate.get("manifest_path")) else 0,
+        1 if candidate.get("quality_gate_passed") is True else 0,
+        1 if candidate.get("evidence_gate_passed") is True else 0,
+        float(compare_score if isinstance(compare_score, (int, float)) else float("-inf")),
+        float(profitability_after_fee if isinstance(profitability_after_fee, (int, float)) else float("-inf")),
+        float(profitability if isinstance(profitability, (int, float)) else float("-inf")),
+    )
+    return (
+        rank,
+        int(item.get("repeat_index") or 0),
+        str(run_id or ""),
+        float(profitability_after_fee) if isinstance(profitability_after_fee, (int, float)) else None,
+    )
+
+
 def _summarize_training_repeat_results(
     *,
     repeat_plan: list[dict[str, Any]] | None,
@@ -739,7 +774,7 @@ def _summarize_training_repeat_results(
     best_rank: tuple[int, int, int, float, float, float] | None = None
     repeat_selection_modes: list[str] = []
     for item in results:
-        result = item.get("result") if isinstance(item.get("result"), dict) else {}
+        result = _repeat_result_payload(item)
         if bool(result.get("success")):
             success_count += 1
         if _extract_repeat_quality_gate_passed(result) is True:
@@ -755,29 +790,15 @@ def _summarize_training_repeat_results(
         selection_mode = _normalize_repeat_selection_mode(item.get("repeat_selection_mode"))
         if selection_mode not in repeat_selection_modes:
             repeat_selection_modes.append(selection_mode)
-        candidate = _build_repeat_candidate_report_from_training_result(
-            trader_type=str(result.get("trader_type") or ""),
+        rank, candidate_repeat_index, candidate_run_id, candidate_net5 = _build_repeat_candidate_rank(
+            item=item,
             result=result,
-        )
-        metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
-        compare_score = candidate.get("compare_score")
-        profitability_after_fee = metrics.get("profitability_after_fee")
-        profitability = metrics.get("profitability_mean")
-        rank = (
-            1 if bool(candidate.get("artifact_id")) and bool(candidate.get("manifest_path")) else 0,
-            1 if candidate.get("quality_gate_passed") is True else 0,
-            1 if candidate.get("evidence_gate_passed") is True else 0,
-            float(compare_score if isinstance(compare_score, (int, float)) else float("-inf")),
-            float(profitability_after_fee if isinstance(profitability_after_fee, (int, float)) else float("-inf")),
-            float(profitability if isinstance(profitability, (int, float)) else float("-inf")),
         )
         if best_rank is None or rank >= best_rank:
             best_rank = rank
-            best_repeat_index = int(item.get("repeat_index") or 0)
-            best_repeat_run_id = str(run_id or "")
-            best_repeat_net5 = (
-                float(profitability_after_fee) if isinstance(profitability_after_fee, (int, float)) else None
-            )
+            best_repeat_index = candidate_repeat_index
+            best_repeat_run_id = candidate_run_id
+            best_repeat_net5 = candidate_net5
     return {
         "repeat_runs_planned": int(planned),
         "repeat_runs_completed": int(completed),

@@ -37,6 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     status = str(payload.get("status") or "")
     summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
     next_action = summary.get("next_refresh_action") if isinstance(summary.get("next_refresh_action"), dict) else {}
+    post_adopt = payload.get("post_adopt_freshness") if isinstance(payload.get("post_adopt_freshness"), dict) else {}
     artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
 
     print(f"build_evidence_chain_freshness {status}")
@@ -48,6 +49,17 @@ def main(argv: list[str] | None = None) -> int:
     print(f"latest_stock_selector_registry_version_id {str(payload.get('latest_stock_selector_registry_version_id') or '')}")
     print(f"latest_plan_stock_selector_version_id {str(payload.get('latest_plan_stock_selector_version_id') or '')}")
     print(f"latest_stock_selection_version_id {str(payload.get('latest_stock_selection_version_id') or '')}")
+    print(f"post_adopt_freshness_status {str(post_adopt.get('status') or '')}")
+    print(f"post_adopt_required_actions {','.join(str(item) for item in (post_adopt.get('required_actions') or []))}")
+    refresh_plan = post_adopt.get("refresh_plan") if isinstance(post_adopt.get("refresh_plan"), dict) else {}
+    print(f"post_adopt_preflight_command {str(refresh_plan.get('preflight_command') or '')}")
+    print(
+        "post_adopt_formal_refresh_requires_confirmation "
+        f"{str(post_adopt.get('formal_refresh_requires_confirmation') or False)}"
+    )
+    for idx, command in enumerate(refresh_plan.get("formal_refresh_commands_require_confirmation") or [], start=1):
+        print(f"post_adopt_formal_refresh_command_{idx} {str(command)}")
+    print(f"post_adopt_validation_command {str(refresh_plan.get('validation_command') or '')}")
     print(f"next_refresh_action {str(next_action.get('action') or '')}")
     print(f"next_refresh_reason {str(next_action.get('reason') or '')}")
     print(f"wrote {str(artifacts.get('last_path') or '')}")

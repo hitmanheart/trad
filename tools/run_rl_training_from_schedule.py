@@ -3173,6 +3173,72 @@ def _resolve_batch_input_context(
     }
 
 
+def _build_regression_report_payload(
+    *,
+    reg_id: str,
+    as_of_date: str,
+    args: argparse.Namespace,
+    traders: list[str],
+    base_path: Path,
+    baseline_ok: bool,
+    baseline_notes: list[str],
+    smoke_id: str,
+    smoke_res: dict[str, Any],
+    formal_id: str,
+    formal_res: dict[str, Any],
+    new_sum: dict[str, Any],
+    deltas: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "status": "finished",
+        "schema_version": 1,
+        "regression_id": reg_id,
+        "as_of_date": str(as_of_date),
+        "device": str(args.device),
+        "seed": int(args.seed),
+        "trader_types": list(traders),
+        "baseline_path": str(base_path.as_posix()),
+        "baseline_comparable": bool(baseline_ok),
+        "baseline_mismatch_notes": ([] if baseline_ok else (baseline_notes or ["baseline_missing_or_not_comparable"])),
+        "smoke_batch_id": smoke_id,
+        "smoke_result_path": smoke_res.get("result_path"),
+        "formal_batch_id": formal_id,
+        "formal_result_path": formal_res.get("result_path"),
+        "summary_by_trader_type": new_sum,
+        "deltas_vs_baseline": deltas,
+    }
+
+
+def _build_regression_baseline_payload(
+    *,
+    as_of_date: str,
+    args: argparse.Namespace,
+    traders: list[str],
+    formal_id: str,
+    formal_res: dict[str, Any],
+    new_sum: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "as_of_date": str(as_of_date),
+        "device": str(args.device),
+        "seed": int(args.seed),
+        "trader_types": list(traders),
+        "formal_batch_id": formal_id,
+        "formal_result_path": formal_res.get("result_path"),
+        "summary_by_trader_type": new_sum,
+    }
+
+
+def _write_regression_report_outputs(*, reg_out: Path, report: dict[str, Any]) -> None:
+    tmp = reg_out.with_suffix(reg_out.suffix + ".tmp")
+    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    tmp.replace(reg_out)
+    Path("runtime_data/tmp/rl_reward_regression_last.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
+
+
 def _run_regression_mode(
     *,
     args: argparse.Namespace,
@@ -3276,47 +3342,37 @@ def _run_regression_mode(
             ),
         }
 
-    report: dict[str, Any] = {
-        "status": "finished",
-        "schema_version": 1,
-        "regression_id": reg_id,
-        "as_of_date": str(as_of_date),
-        "device": str(args.device),
-        "seed": int(args.seed),
-        "trader_types": list(traders),
-        "baseline_path": str(base_path.as_posix()),
-        "baseline_comparable": bool(baseline_ok),
-        "baseline_mismatch_notes": ([] if baseline_ok else (baseline_notes or ["baseline_missing_or_not_comparable"])),
-        "smoke_batch_id": smoke_id,
-        "smoke_result_path": smoke_res.get("result_path"),
-        "formal_batch_id": formal_id,
-        "formal_result_path": formal_res.get("result_path"),
-        "summary_by_trader_type": new_sum,
-        "deltas_vs_baseline": deltas,
-    }
+    report = _build_regression_report_payload(
+        reg_id=reg_id,
+        as_of_date=str(as_of_date),
+        args=args,
+        traders=traders,
+        base_path=base_path,
+        baseline_ok=baseline_ok,
+        baseline_notes=baseline_notes,
+        smoke_id=smoke_id,
+        smoke_res=smoke_res,
+        formal_id=formal_id,
+        formal_res=formal_res,
+        new_sum=new_sum,
+        deltas=deltas,
+    )
 
     if bool(args.update_baseline) or (not base_path.exists()):
-        baseline_payload = {
-            "schema_version": 1,
-            "as_of_date": str(as_of_date),
-            "device": str(args.device),
-            "seed": int(args.seed),
-            "trader_types": list(traders),
-            "formal_batch_id": formal_id,
-            "formal_result_path": formal_res.get("result_path"),
-            "summary_by_trader_type": new_sum,
-        }
+        baseline_payload = _build_regression_baseline_payload(
+            as_of_date=str(as_of_date),
+            args=args,
+            traders=traders,
+            formal_id=formal_id,
+            formal_res=formal_res,
+            new_sum=new_sum,
+        )
         base_path.write_text(json.dumps(baseline_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
         report["baseline_updated"] = True
     else:
         report["baseline_updated"] = False
 
-    tmp = reg_out.with_suffix(reg_out.suffix + ".tmp")
-    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-    tmp.replace(reg_out)
-    Path("runtime_data/tmp/rl_reward_regression_last.json").write_text(
-        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
-    )
+    _write_regression_report_outputs(reg_out=reg_out, report=report)
 
     print(
         f"[REGRESSION] as_of_date={as_of_date} seed={int(args.seed)} "

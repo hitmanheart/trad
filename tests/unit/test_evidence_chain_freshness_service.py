@@ -122,3 +122,57 @@ def test_marks_latest_plan_stale_when_selector_registry_moved_after_plan(tmp_pat
     assert _asset_by_key(report, "latest_trading_plan")["status"] == "stale_vs_registry"
     assert _asset_by_key(report, "latest_stock_selection")["status"] == "stale_vs_registry"
     assert report["summary"]["next_refresh_action"]["action"] == "refresh_stock_selection_and_trading_plan"
+    assert report["summary"]["post_adopt_freshness_status"] == "post_adopt_refresh_required"
+    post_adopt = report["post_adopt_freshness"]
+    assert post_adopt["registry_current_version_id"] == "selector_v2"
+    assert post_adopt["latest_plan_stock_selector_version_id"] == "selector_v1"
+    assert post_adopt["latest_stock_selection_version_id"] == "selector_v1"
+    assert post_adopt["plan_matches_registry_current"] is False
+    assert post_adopt["stock_selection_matches_registry_current"] is False
+    assert post_adopt["formal_refresh_performed"] is False
+    assert post_adopt["formal_refresh_requires_confirmation"] is True
+    assert "refresh_stock_selection_history_with_registry_current_or_wait_next_trading_day" in post_adopt["required_actions"]
+    refresh_plan = post_adopt["refresh_plan"]
+    assert refresh_plan["status"] == "not_executed"
+    assert "--dry-run" in refresh_plan["preflight_command"]
+    assert "--overwrite" in refresh_plan["formal_refresh_commands_require_confirmation"][0]
+    assert "--plan-mode force_regenerate" in refresh_plan["formal_refresh_commands_require_confirmation"][1]
+    assert "build_evidence_chain_freshness.py" in refresh_plan["validation_command"]
+
+
+def test_post_adopt_freshness_aligned_when_plan_and_selection_match_registry(tmp_path: Path) -> None:
+    _write_json(
+        tmp_path / "runtime_data" / "stock_selector_registry__global.json",
+        {"current": {"version_id": "selector_v2", "updated_at": "2026-04-24T09:10:52"}},
+    )
+    _write_json(
+        tmp_path / "reports" / "trader_plans" / "2026-04-24" / "trading_plan_default.json",
+        {
+            "window_end": "2026-04-24",
+            "plan_metadata": {
+                "as_of_date": "2026-04-24",
+                "stock_selection": {"stock_selector_version_id": "selector_v2"},
+            },
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "stock_selection_history" / "2026-04-24_stock_selection_by_trader.json",
+        {"as_of_date": "2026-04-24", "stock_selector_version_id": "selector_v2"},
+    )
+    _write_required_evidence(tmp_path, "2026-04-24")
+
+    report = generate_evidence_chain_freshness_report(
+        input_root=tmp_path / "runtime_data",
+        output_root=tmp_path / "runtime_data" / "test",
+        reports_root=tmp_path / "reports" / "trader_plans",
+        write=False,
+    )
+
+    assert report["status"] == "ok"
+    post_adopt = report["post_adopt_freshness"]
+    assert post_adopt["status"] == "aligned_with_registry_current"
+    assert post_adopt["plan_matches_registry_current"] is True
+    assert post_adopt["stock_selection_matches_registry_current"] is True
+    assert post_adopt["required_actions"] == []
+    assert post_adopt["formal_refresh_requires_confirmation"] is True
+    assert post_adopt["refresh_plan"]["status"] == "not_executed"

@@ -107,10 +107,15 @@ def _extract_generated_at(payload: dict[str, Any] | None) -> str:
     return str(payload.get("generated_at") or payload.get("updated_at") or "")
 
 
-def _extract_registry_current_version(input_root: Path) -> str:
+def _extract_registry_current(input_root: Path) -> dict[str, Any]:
     payload = _try_read_json(input_root / "stock_selector_registry__global.json")
     current = payload.get("current") if isinstance(payload, dict) and isinstance(payload.get("current"), dict) else {}
-    return str(current.get("version_id") or "")
+    metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    return {
+        "version_id": str(current.get("version_id") or ""),
+        "updated_at": str(current.get("updated_at") or ""),
+        "manifest_path": str(metadata.get("manifest_path") or ""),
+    }
 
 
 def _extract_stock_selection_version(payload: dict[str, Any] | None) -> str:
@@ -209,6 +214,99 @@ def _build_next_action(assets: list[dict[str, Any]], latest_plan_date: str) -> d
     return {"action": "no_action", "reason": "evidence_chain_windows_aligned", "command_hint": ""}
 
 
+def _build_post_adopt_freshness(
+    *,
+    registry_current: dict[str, Any],
+    latest_plan_date: str,
+    latest_selection_date: str,
+    latest_plan_selector_version_id: str,
+    latest_selection_selector_version_id: str,
+) -> dict[str, Any]:
+    registry_version_id = str(registry_current.get("version_id") or "").strip()
+    plan_matches = bool(
+        registry_version_id
+        and latest_plan_selector_version_id
+        and latest_plan_selector_version_id == registry_version_id
+    )
+    selection_matches = bool(
+        registry_version_id
+        and latest_selection_selector_version_id
+        and latest_selection_selector_version_id == registry_version_id
+    )
+    if not registry_version_id:
+        status = "registry_missing"
+    elif plan_matches and selection_matches:
+        status = "aligned_with_registry_current"
+    else:
+        status = "post_adopt_refresh_required"
+    refresh_day = str(latest_plan_date or latest_selection_date or "<YYYY-MM-DD>")
+    preflight_command = (
+        'docker compose exec -T scheduler_iofast sh -lc "cd /app && '
+        f'python tools/replay_weekly_stock_selection_history.py --start-day {refresh_day} --end-day {refresh_day} '
+        '--granularity daily --dry-run && '
+        'python tools/diagnostics/build_evidence_chain_freshness.py --input-root runtime_data '
+        '--output-root runtime_data/test --reports-root reports/trader_plans"'
+    )
+    stock_selection_refresh_command = (
+        'docker compose exec -T scheduler_iofast sh -lc "cd /app && '
+        f'python tools/replay_weekly_stock_selection_history.py --start-day {refresh_day} --end-day {refresh_day} '
+        '--granularity daily --overwrite"'
+    )
+    trader_plan_refresh_command = (
+        'docker compose exec -T scheduler_iofast sh -lc "cd /app && '
+        f'python tools/run_trader_plan_export_once.py --as-of-date {refresh_day} --plan-mode force_regenerate"'
+    )
+    validation_command = (
+        'docker compose exec -T scheduler_iofast sh -lc "cd /app && '
+        'python tools/diagnostics/build_evidence_chain_freshness.py --input-root runtime_data '
+        '--output-root runtime_data/test --reports-root reports/trader_plans"'
+    )
+    return {
+        "status": status,
+        "read_only": True,
+        "behavior_changed": False,
+        "formal_refresh_performed": False,
+        "formal_behavior_change_allowed": False,
+        "formal_refresh_requires_confirmation": True,
+        "registry_current_version_id": registry_version_id,
+        "registry_updated_at": str(registry_current.get("updated_at") or ""),
+        "registry_manifest_path": str(registry_current.get("manifest_path") or ""),
+        "latest_plan_window_end": str(latest_plan_date or ""),
+        "latest_stock_selection_window_end": str(latest_selection_date or ""),
+        "latest_plan_stock_selector_version_id": str(latest_plan_selector_version_id or ""),
+        "latest_stock_selection_version_id": str(latest_selection_selector_version_id or ""),
+        "plan_matches_registry_current": bool(plan_matches),
+        "stock_selection_matches_registry_current": bool(selection_matches),
+        "required_actions": (
+            []
+            if status == "aligned_with_registry_current"
+            else [
+                "refresh_stock_selection_history_with_registry_current_or_wait_next_trading_day",
+                "regenerate_trader_plans_from_matching_stock_selection_snapshot",
+                "rerun_evidence_chain_freshness_before_claiming_post_adopt_money_effect",
+            ]
+        ),
+        "refresh_plan": {
+            "status": "not_executed",
+            "preflight_command": preflight_command,
+            "formal_refresh_commands_require_confirmation": [
+                stock_selection_refresh_command,
+                trader_plan_refresh_command,
+            ],
+            "validation_command": validation_command,
+            "acceptance_criteria": [
+                "latest_plan_stock_selector_version_id == registry_current_version_id",
+                "latest_stock_selection_version_id == registry_current_version_id",
+                "post_adopt_freshness.status == aligned_with_registry_current",
+            ],
+        },
+        "claim_boundary": (
+            "本字段只说明 latest 计划和选股快照是否吃到 registry current；"
+            "它不重算收益、不覆盖正式 latest、不允许改订单/仓位。"
+        ),
+    }
+
+
 def generate_evidence_chain_freshness_report(
     *,
     input_root: str | Path = DEFAULT_INPUT_ROOT,
@@ -221,7 +319,8 @@ def generate_evidence_chain_freshness_report(
     reports_root_path = Path(reports_root)
     latest_plan_date, latest_plan_path = _latest_plan_date(reports_root_path)
     latest_selection_date, latest_selection_path = _latest_stock_selection_date(input_root_path)
-    registry_version_id = _extract_registry_current_version(input_root_path)
+    registry_current = _extract_registry_current(input_root_path)
+    registry_version_id = str(registry_current.get("version_id") or "")
     latest_plan_payload = _try_read_json(Path(latest_plan_path)) if latest_plan_path else None
     latest_selection_payload = _try_read_json(Path(latest_selection_path)) if latest_selection_path else None
     latest_plan_selector_version_id = _extract_plan_stock_selection_version(latest_plan_payload)
@@ -310,6 +409,13 @@ def generate_evidence_chain_freshness_report(
     ]
     status = "ok" if not required_blockers else "stale_required_evidence"
     next_action = _build_next_action(assets, latest_plan_date)
+    post_adopt_freshness = _build_post_adopt_freshness(
+        registry_current=registry_current,
+        latest_plan_date=latest_plan_date,
+        latest_selection_date=latest_selection_date,
+        latest_plan_selector_version_id=latest_plan_selector_version_id,
+        latest_selection_selector_version_id=latest_selection_selector_version_id,
+    )
     out_last = output_root_path / "evaluation" / "evidence_chain_freshness_last.json"
     out_hist = output_root_path / "evaluation" / "evidence_chain_freshness_history"
 
@@ -340,7 +446,9 @@ def generate_evidence_chain_freshness_report(
             "required_blockers": required_blockers,
             "all_blockers": blockers,
             "next_refresh_action": next_action,
+            "post_adopt_freshness_status": str(post_adopt_freshness.get("status") or ""),
         },
+        "post_adopt_freshness": post_adopt_freshness,
         "assets": assets,
         "redlines": [
             "本报告只检查窗口新鲜度，不重算收益。",
