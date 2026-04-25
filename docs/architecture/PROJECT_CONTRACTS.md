@@ -665,7 +665,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
             - 若 `tmpfs` 空间不足，允许自动删掉“当前批次以外”的旧 run 缓存目录后重试一次；不得删除当前批次目录，也不得碰正式留痕；
             - 正式读板 / adopt 判断仍只能看 manifest、`stock_selection_quality_frozen_snapshot_path`、repair history，禁止把临时 cache 目录当成正式证据；
             - 人话：可以复用“同一批实验的重复备料”，但不能复用“别批次、别条件”的旧数据，否则会把实验公平性搞坏。
-            - paired-control 失败或混合信号需要解释“为什么少赚钱”时，允许使用只读诊断入口 `tools/diagnostics/build_selector_pair_top10_symbol_diff.py` 重建同窗口 SSOT 分组并比较两份 manifest 的同一 trader topK 差异；输出只能落到 `temp/` 或显式 `--output` 指定路径，默认消费者是研究复盘 / 人工评审，不得作为正式 adopt 证据替代 `manifest / frozen quality snapshot / repair history`。
+            - paired-control 失败或混合信号需要解释“为什么少赚钱”时，允许使用只读诊断入口 `tools/diagnostics/build_selector_pair_top10_symbol_diff.py` 比较两份 manifest 的同一 trader topK 差异；工具必须优先读取 paired-control 共享数据缓存里的 `group_symbols / parts_X / future_return_parts / future_max_drawdown_parts`，命中后不得重建 SSOT；缓存不存在或旧缓存缺 symbol 时才允许回退重建。同一报告输出只能落到 `temp/` 或显式 `--output` 指定路径，默认消费者是研究复盘 / 人工评审，不得作为正式 adopt 证据替代 `manifest / frozen quality snapshot / repair history`。
             - 该诊断报告可以列出 candidate 新增票、baseline 被挤出票的 `symbol / as_of_date / score / future_return / future_max_drawdown / profile_features`；它不写 selector registry，不更新 latest/history，不改变订单、Team Gate 权重或 held 主裁决。
             - 人话：正式能不能上线还是看正规成绩单；这个工具只负责把“哪几只股票被换掉导致赚钱变差或更稳”讲清楚。
           - 自 `2026-04-14` 起，selector 共享基线允许进入“标签域公平配对实验”：
@@ -1035,6 +1035,8 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - `stable` 当前生产标签（2026-04-24，北京时间）：`selector_stable_compounding_quality_floor_v1` 已完成 paired control 并人工显式 targeted adopt，正式 registry 当前仍读该生产版本。
       - `stable` 最新证伪方向（2026-04-25，北京时间）：`selector_stable_high_certainty_trade_quality_v1` 已完成 paired-control，`weighted_top10_avg_return=0.0405 -> -0.0121`、`weighted_total_score=0.0020 -> -0.0053`，且 top10 正收益率在 `5d/10d/20d/60d` 均下降；必须 `review_status=negative / adoption_recommendation=do_not_adopt`，不得继续作为默认下一候选。人话：S5 少亏了一些，但更不赚钱，不符合 stable 复利目标。
       - `stable` 下一设计方向（2026-04-25，北京时间）：`selector_stable_positive_rate_return_floor_v1` 仅是 design-required 占位，目标是在保留 S5 尾部亏损约束收益的同时，显式保护 top10 正收益率和平均收益地板；当前没有可直接训练 preset，不得直接长跑或 adopt。
+        - S6 contract-first 草案：`return_horizon_weights={5d:0.15,10d:0.30,20d:0.35,60d:0.20}`，`return_reward_caps={5d:0.035,10d:0.060,20d:0.100,60d:0.160}`，`drawdown_penalty_weights={5d:0.06,10d:0.18,20d:0.26,60d:0.14}`，`terminal_loss_penalty_weights={5d:0.10,10d:0.18,20d:0.25,60d:0.18}`；该草案相对 S5 放松过低收益封顶和过强尾部惩罚，避免再次把 stable 训练成“不亏但也不赚钱”。
+        - S6 paired-control 前置加速门：训练侧必须能从同组 baseline 缓存复用特征矩阵和未来收益，仅对多周期标签重编码；诊断侧 `top10_symbol_diff` 必须优先读缓存。若缓存缺 `group_symbols` 或重编码失败，可以回退慢路径，但必须在报告里写明没有命中加速。
       - `stable` 下一条标签契约草案（2026-04-24，北京时间，强约束）
         - 当前定位：`label_domain only`（老师信号实验，人话：先改模型学什么题，不改它看到哪些原料），且 `implementation_status=implemented_preset_pending_paired_control`。
         - 当前训练目标：奖励高确定性的小幅正收益，而不是奖励越大的后验涨幅；收益超过小赚目标后只做训练奖励封顶计分，亏损、深回撤和尾部亏损要重罚。

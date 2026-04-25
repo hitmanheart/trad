@@ -8,9 +8,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
+import os
 import pickle
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -109,6 +112,24 @@ def _load_model(model_path: Path) -> Any:
     return _extract_model(pickle.loads(Path(model_path).read_bytes()))
 
 
+def _safe_path_segment(text: str) -> str:
+    raw = str(text or "").strip()
+    if not raw:
+        return "__empty__"
+    sanitized = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw).strip("._")
+    if not sanitized:
+        sanitized = "__empty__"
+    suffix = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+    return f"{sanitized[:48]}__{suffix}"
+
+
+def _shared_dataset_cache_root() -> Path:
+    override_root = str(os.getenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", "") or "").strip()
+    if override_root:
+        return Path(override_root).expanduser()
+    return Path("/tmp/selector_quality_repair/shared_dataset_build_cache")
+
+
 def _build_request_from_manifest(
     *,
     manifest: dict[str, Any],
@@ -143,6 +164,124 @@ def _iter_ranker_groups(
         max_groups=max_groups,
         max_symbols_per_day=max_symbols_per_day,
     )
+
+
+def _iter_cached_ranker_groups_from_parts(
+    *,
+    cached_parts: dict[str, Any],
+    split: str,
+    max_groups: int | None,
+) -> tuple[Any, dict[str, Any]] | None:
+    parts_X = cached_parts.get("parts_X") if isinstance(cached_parts.get("parts_X"), dict) else {}
+    group_symbols = cached_parts.get("group_symbols") if isinstance(cached_parts.get("group_symbols"), dict) else {}
+    group_as_of_dates = (
+        cached_parts.get("group_as_of_dates") if isinstance(cached_parts.get("group_as_of_dates"), dict) else {}
+    )
+    future_return_parts = (
+        cached_parts.get("future_return_parts") if isinstance(cached_parts.get("future_return_parts"), dict) else {}
+    )
+    future_max_drawdown_parts = (
+        cached_parts.get("future_max_drawdown_parts")
+        if isinstance(cached_parts.get("future_max_drawdown_parts"), dict)
+        else {}
+    )
+    split_key = str(split)
+    split_X = list(parts_X.get(split_key) or [])
+    split_symbols = list(group_symbols.get(split_key) or [])
+    split_dates = [str(item) for item in list(group_as_of_dates.get(split_key) or [])]
+    if not split_X or not split_symbols or not split_dates:
+        return None
+    group_count = min(len(split_X), len(split_symbols), len(split_dates))
+    if max_groups is not None:
+        group_count = min(group_count, max(0, int(max_groups)))
+    groups: list[dict[str, Any]] = []
+    for group_index in range(group_count):
+        feature_matrix = np.asarray(split_X[group_index], dtype=float)
+        symbols = [str(item) for item in list(split_symbols[group_index] or [])]
+        if feature_matrix.ndim != 2 or feature_matrix.shape[0] != len(symbols):
+            return None
+        future_returns_by_horizon = {}
+        split_future_parts = future_return_parts.get(split_key) if isinstance(future_return_parts.get(split_key), dict) else {}
+        for horizon_key, horizon_groups in dict(split_future_parts or {}).items():
+            horizon_list = list(horizon_groups or [])
+            if group_index < len(horizon_list):
+                future_returns_by_horizon[str(horizon_key)] = np.asarray(horizon_list[group_index], dtype=float)
+        future_max_drawdowns_by_horizon = {}
+        split_dd_parts = (
+            future_max_drawdown_parts.get(split_key)
+            if isinstance(future_max_drawdown_parts.get(split_key), dict)
+            else {}
+        )
+        for horizon_key, horizon_groups in dict(split_dd_parts or {}).items():
+            horizon_list = list(horizon_groups or [])
+            if group_index < len(horizon_list):
+                future_max_drawdowns_by_horizon[str(horizon_key)] = np.asarray(horizon_list[group_index], dtype=float)
+        groups.append(
+            {
+                "as_of_date": str(split_dates[group_index]),
+                "split": str(split_key),
+                "X": feature_matrix,
+                "symbols": symbols,
+                "future_returns_by_horizon": future_returns_by_horizon,
+                "future_max_drawdowns_by_horizon": future_max_drawdowns_by_horizon,
+            }
+        )
+    return iter(groups), {
+        "success": True,
+        "source": "paired_control_shared_dataset_cache",
+        "group_count": int(group_count),
+        "requires_ssot_rebuild": False,
+    }
+
+
+def _try_iter_ranker_groups_from_shared_dataset_cache(
+    *,
+    baseline_manifest: dict[str, Any],
+    candidate_manifest: dict[str, Any],
+    trader_type: str,
+    split: str,
+    feature_cols: list[str],
+    max_groups: int | None,
+    max_symbols_per_day: int | None,
+) -> tuple[Any, dict[str, Any]] | None:
+    if max_symbols_per_day is not None:
+        return None
+    baseline_pair_id = str(baseline_manifest.get("paired_control_run_id") or "").strip()
+    candidate_pair_id = str(candidate_manifest.get("paired_control_run_id") or "").strip()
+    paired_control_run_id = candidate_pair_id or baseline_pair_id
+    if not paired_control_run_id or (baseline_pair_id and candidate_pair_id and baseline_pair_id != candidate_pair_id):
+        return None
+    cache_dir = _shared_dataset_cache_root() / _safe_path_segment(paired_control_run_id)
+    if not cache_dir.exists():
+        return None
+    trader_key = str(trader_type).strip().lower()
+    for cache_path in sorted(cache_dir.glob("*.pkl"), key=lambda item: item.stat().st_mtime, reverse=True):
+        try:
+            payload = pickle.loads(cache_path.read_bytes())
+        except Exception:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        cached_parts_by_trader = dict(payload.get("parts_by_trader") or {})
+        cached_parts = cached_parts_by_trader.get(trader_key)
+        if not isinstance(cached_parts, dict):
+            continue
+        cached_feature_cols = [str(item) for item in list(cached_parts.get("feature_cols") or [])]
+        if cached_feature_cols and cached_feature_cols != [str(item) for item in list(feature_cols or [])]:
+            continue
+        cached_groups = _iter_cached_ranker_groups_from_parts(
+            cached_parts=cached_parts,
+            split=str(split),
+            max_groups=max_groups,
+        )
+        if cached_groups is None:
+            continue
+        group_iter, stats = cached_groups
+        stats = dict(stats)
+        stats["paired_control_run_id"] = paired_control_run_id
+        stats["cache_path"] = cache_path.as_posix()
+        return group_iter, stats
+    return None
 
 
 def _feature_snapshot(
@@ -314,12 +453,24 @@ def build_selector_pair_topk_symbol_diff(
     baseline_model = _load_model(baseline_model_path)
     candidate_model = _load_model(candidate_model_path)
 
-    group_iterator, dataset_stats = _iter_ranker_groups(
-        request=baseline_request,
+    cached_groups = _try_iter_ranker_groups_from_shared_dataset_cache(
+        baseline_manifest=baseline_manifest,
+        candidate_manifest=candidate_manifest,
+        trader_type=trader_type,
         split=split,
+        feature_cols=baseline_feature_cols,
         max_groups=max_groups,
         max_symbols_per_day=max_symbols_per_day,
     )
+    if cached_groups is not None:
+        group_iterator, dataset_stats = cached_groups
+    else:
+        group_iterator, dataset_stats = _iter_ranker_groups(
+            request=baseline_request,
+            split=split,
+            max_groups=max_groups,
+            max_symbols_per_day=max_symbols_per_day,
+        )
     if isinstance(dataset_stats, dict) and dataset_stats.get("success") is False:
         raise ValueError(f"dataset_rebuild_failed:{dataset_stats.get('error')}")
 

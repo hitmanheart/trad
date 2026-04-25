@@ -5073,6 +5073,25 @@
     - 下一设计占位：`selector_stable_positive_rate_return_floor_v1`，目标是保留 S5 的尾部亏损收益，但必须显式保护 `top10_positive_rate` 与 `weighted_top10_avg_return`，当前只是 design-required，占位不是可训练 preset；
     - 文档 / 读板同步：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、`zservices/preflight/formal_evidence_summary_service.py` 已把 stable 下一步从“继续跑 S5”改成“先设计 S6 收益地板 + 正收益率约束”；
     - 回退方式：正式 stable 继续读 `stable_compounding_quality_floor_v1`，本轮不改 `runtime_data/stock_selector_registry__global.json`、不改正式订单、不改 Team Gate 权重、不改 held 主裁决。
+  - paired-control 与换票诊断加速前置（2026-04-25，北京时间）：
+    - 用户问题：baseline 与 candidate 每次都重扫 SSOT，单轮接近一小时；换票诊断工具也重新扫 SSOT，导致对比后解释继续很慢；
+    - 业务判断：这是 S6 前必须先修的工程阻断；否则后续每条 stable 假设都会把时间浪费在重复 I/O 和重复特征构建上，而不是花在真正判断“能不能赚钱”上；
+    - 训练侧加速：`zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py` 的共享缓存新增 `group_symbols`，并在 `stats` 中留 `industry_by_symbol`；`zservices/training/lgbm_training_runtime.py` 支持 candidate 在同组 baseline 缓存命中时复用 `parts_X / future_return_parts / future_max_drawdown_parts / group_symbols`，只对多周期标签重编码；
+    - 诊断侧加速：`tools/diagnostics/build_selector_pair_top10_symbol_diff.py` 优先读取 paired-control 共享数据缓存；缓存中有 `group_symbols` 时直接构造验证分组并预测 topK，不再调用 `iter_ssot_cross_section_ranker_groups` 重建 SSOT；
+    - 风险边界：加速不改训练目标、不改模型参数、不改正式 registry、不改订单、不改 Team Gate、不改 held 主裁决；缓存缺失、旧缓存缺 `group_symbols`、或重编码失败时自动回退慢路径，不强行使用不完整缓存；
+    - 验收：Docker 定向测试 `tests/unit/tools/test_build_selector_pair_top10_symbol_diff.py` 与 `tests/unit/zservices/training/test_lgbm_fix_lgbm_2_runtime.py -k shared_dataset_cache_reencodes` 已覆盖“缓存命中不重建 SSOT”和“多周期标签可从缓存重编码”；
+    - 人话结论：下一轮 S6 的 baseline 首次仍需构建缓存，但 candidate 不应再完整重扫；换票解释也应直接读缓存给出“到底换了哪些票”。
+  - `selector_stable_positive_rate_return_floor_v1` contract-first 设计（2026-04-25，北京时间）：
+    - 当前结构：S5 证明“低收益封顶 + 强尾部惩罚”能压小 `q10_return / max_loss`，但会显著压坏 top10 胜率和平均收益；
+    - 目标结构：S6 不追求更严风控，而是把“正收益率 / 收益地板 / 尾部风险”三者同时写进 stable 标签与验收，避免再次变成少亏但不赚钱；
+    - 推荐标签权重：`return_horizon_weights={5d:0.15,10d:0.30,20d:0.35,60d:0.20}`，仍以 `10d/20d` 为主，`60d` 只做辅助确认；
+    - 推荐收益封顶：`return_reward_caps={5d:0.035,10d:0.060,20d:0.100,60d:0.160}`，相对 S5 放松封顶，避免把真实可赚钱样本全部压平；
+    - 推荐回撤惩罚：`drawdown_penalty_weights={5d:0.06,10d:0.18,20d:0.26,60d:0.14}`，相对 S5 降低惩罚强度，避免训练只学会躲风险；
+    - 推荐亏损尾部惩罚：`terminal_loss_penalty_weights={5d:0.10,10d:0.18,20d:0.25,60d:0.18}`，保留 S5 的少亏方向，但不让它压过收益地板；
+    - 推荐 hard guard：`5d_return_floor=-0.02 / 10d_return_floor=-0.015 / 20d_return_floor=-0.005 / 60d_return_floor=-0.04`，回撤上限 `5d=0.08 / 10d=0.10 / 20d=0.14 / 60d=0.22`；
+    - paired-control 验收门：`top10_positive_rate_delta` 在 `5d/10d/20d` 不得低于 `-0.01`，`60d` 不得低于 `-0.03`；`delta_weighted_top10_avg_return >= -0.005`，`delta_weighted_total_score >= -0.002`，且尾部亏损不能恶化；
+    - 当前状态：design-required，不编码、不训练、不 adopt；必须先确认加速链路在 Docker 内通过，再进入 S6 preset 实现；
+    - 停止条件：如果 S6 仍牺牲正收益率和平均收益来换尾部风险改善，必须判负，不得用“更安全”包装成 stable 复利增强。
   - 备选方案（更强但更复杂）：
     - 生成 `60` 个交易日隔离快照和计划，再跑 60 日 replay 对照，专门验证 stable / explorer 的中长窗收益与回撤；
     - 代价是长跑更久，且当前 20 日已足够支持“先修 stable selector，而不是直接改 Team Gate 权重”。

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import pickle
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -157,3 +158,105 @@ def test_main_writes_report_to_explicit_output(tmp_path: Path, monkeypatch, caps
     assert payload["metadata"]["trader_type"] == "stable"
     stdout = capsys.readouterr().out
     assert "只读诊断" in stdout
+
+
+def test_build_selector_pair_topk_symbol_diff_reuses_shared_dataset_cache(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import tools.diagnostics.build_selector_pair_top10_symbol_diff as diff_tool
+
+    cache_root = tmp_path / "cache"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(cache_root))
+    paired_control_run_id = "pair_demo_stable_cache"
+    cache_dir = cache_root / diff_tool._safe_path_segment(paired_control_run_id)
+    cache_dir.mkdir(parents=True)
+
+    baseline_manifest_path = tmp_path / "runtime_data" / "baseline_manifest.json"
+    candidate_manifest_path = tmp_path / "runtime_data" / "candidate_manifest.json"
+    baseline_model_path = tmp_path / "models" / "baseline.pkl"
+    candidate_model_path = tmp_path / "models" / "candidate.pkl"
+    baseline_model_path.parent.mkdir(parents=True, exist_ok=True)
+    baseline_model_path.write_bytes(b"baseline")
+    candidate_model_path.write_bytes(b"candidate")
+    _write_json(
+        baseline_manifest_path,
+        {"version_id": "baseline_v1", "paired_control_run_id": paired_control_run_id},
+    )
+    _write_json(
+        candidate_manifest_path,
+        {"version_id": "candidate_v1", "paired_control_run_id": paired_control_run_id},
+    )
+    (cache_dir / "demo.pkl").write_bytes(
+        pickle.dumps(
+            {
+                "parts_by_trader": {
+                    "stable": {
+                        "feature_cols": ["return_5d", "total_mv_log"],
+                        "parts_X": {
+                            "val": [
+                                np.asarray(
+                                    [
+                                        [0.11, 10.0],
+                                        [0.22, 20.0],
+                                        [0.33, 30.0],
+                                    ],
+                                    dtype=float,
+                                )
+                            ]
+                        },
+                        "group_symbols": {"val": [["000001.SZ", "000002.SZ", "000003.SZ"]]},
+                        "group_as_of_dates": {"val": ["2026-04-23"]},
+                        "future_return_parts": {
+                            "val": {
+                                "5d": [np.asarray([0.01, 0.02, -0.03], dtype=float)],
+                                "10d": [np.asarray([0.04, 0.05, -0.06], dtype=float)],
+                            }
+                        },
+                        "future_max_drawdown_parts": {
+                            "val": {
+                                "5d": [np.asarray([0.08, 0.07, 0.02], dtype=float)],
+                                "10d": [np.asarray([0.09, 0.08, 0.03], dtype=float)],
+                            }
+                        },
+                    }
+                }
+            }
+        )
+    )
+
+    def _fake_build_request_from_manifest(*, manifest, trader_type: str, split: str):
+        model_path = baseline_model_path if manifest.get("version_id") == "baseline_v1" else candidate_model_path
+        return (
+            SimpleNamespace(cfg=SimpleNamespace(), encode_relevance=lambda values: [0 for _ in values], include_splits=(split,)),
+            ["return_5d", "total_mv_log"],
+            {"model_path": str(model_path)},
+        )
+
+    def _fake_load_model(model_path: Path):
+        if Path(model_path) == baseline_model_path:
+            return _FakeModel([0.90, 0.80, 0.10])
+        if Path(model_path) == candidate_model_path:
+            return _FakeModel([0.20, 0.70, 0.95])
+        raise AssertionError(f"unexpected_model_path:{model_path}")
+
+    def _fail_iter_ranker_groups(**_kwargs):
+        raise AssertionError("cache hit should avoid ssot rebuild")
+
+    monkeypatch.setattr(diff_tool, "_build_request_from_manifest", _fake_build_request_from_manifest)
+    monkeypatch.setattr(diff_tool, "_load_model", _fake_load_model)
+    monkeypatch.setattr(diff_tool, "_iter_ranker_groups", _fail_iter_ranker_groups)
+
+    payload = diff_tool.build_selector_pair_topk_symbol_diff(
+        baseline_manifest_path=baseline_manifest_path,
+        candidate_manifest_path=candidate_manifest_path,
+        trader_type="stable",
+        split="val",
+        top_k=2,
+        profile_feature_cols=("return_5d", "total_mv_log"),
+    )
+
+    assert payload["dataset_stats"]["source"] == "paired_control_shared_dataset_cache"
+    assert payload["dataset_stats"]["requires_ssot_rebuild"] is False
+    assert payload["candidate_added_rows"][0]["symbol"] == "000003.SZ"
+    assert payload["baseline_removed_rows"][0]["symbol"] == "000001.SZ"

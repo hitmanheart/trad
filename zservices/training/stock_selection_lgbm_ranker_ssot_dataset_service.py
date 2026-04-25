@@ -1137,11 +1137,13 @@ def build_ssot_ranker_datasets_shared_scan(
         )
         stats["stock_basic_snapshot"] = dict(stock_basic_diag)
         stats["industry_code_map"] = dict(industry_code_map)
+        stats["industry_by_symbol"] = dict(industry_by_symbol)
         stats_by_trader[tt] = stats
         parts_by_trader[tt] = {
             "feature_cols": list(cfg.feature_cols),
             "parts_X": {"train": [], "val": [], "test": []},
             "parts_y": {"train": [], "val": [], "test": []},
+            "group_symbols": {"train": [], "val": [], "test": []},
             "group_sizes": {"train": [], "val": [], "test": []},
             "group_as_of_dates": {"train": [], "val": [], "test": []},
             "future_return_parts": {
@@ -1740,6 +1742,7 @@ def build_ssot_ranker_datasets_shared_scan(
             y2 = np.asarray([int(x) for x in y_int], dtype=int)
             parts_by_trader[tt]["parts_X"][split].append(X2)
             parts_by_trader[tt]["parts_y"][split].append(y2)
+            parts_by_trader[tt]["group_symbols"][split].append([str(item) for item in list(group_symbols)])
             parts_by_trader[tt]["group_sizes"][split].append(int(X2.shape[0]))
             parts_by_trader[tt]["group_as_of_dates"][split].append(str(emit_date))
             for horizon in _R1_FUTURE_RETURN_HORIZONS:

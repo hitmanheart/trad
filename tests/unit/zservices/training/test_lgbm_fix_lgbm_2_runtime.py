@@ -1656,6 +1656,131 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
     assert compact_payload_size < expanded_payload_size
 
 
+def test_paired_control_shared_dataset_cache_reencodes_multi_horizon_label_without_rebuild(tmp_path, monkeypatch) -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        SSOTRankerDatasetConfig,
+        SharedTraderDatasetRequest,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    cache_root = tmp_path / "cache"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(cache_root))
+
+    def _cfg(label_family: str) -> SSOTRankerDatasetConfig:
+        return SSOTRankerDatasetConfig(
+            label_version=f"label_v7_{label_family}",
+            label_family=label_family,
+            industry_neutral_label=False,
+            feature_cols=("return_5d", "total_mv_log"),
+            train_month_start=202501,
+            train_month_end=202501,
+            val_month_start=202502,
+            val_month_end=202502,
+            test_month_start=202503,
+            test_month_end=202503,
+            start_yyyymmdd="20250101",
+            end_yyyymmdd="20250331",
+        )
+
+    def _encode(values):  # noqa: ANN001
+        return [4 if float(value) > 0.0 else 0 for value in values]
+
+    baseline_request = SharedTraderDatasetRequest(
+        trader_type="stable",
+        cfg=_cfg("stable_compounding_quality_floor_v1"),
+        encode_relevance=_encode,
+    )
+    candidate_request = SharedTraderDatasetRequest(
+        trader_type="stable",
+        cfg=_cfg("stable_high_certainty_trade_quality_v1"),
+        encode_relevance=_encode,
+    )
+    parts_by_trader = {
+        "stable": {
+            "feature_cols": ["return_5d", "total_mv_log"],
+            "parts_X": {
+                "train": [np.asarray([[0.01, 10.0], [0.02, 20.0]], dtype=float)],
+                "val": [np.asarray([[0.03, 30.0], [0.04, 40.0]], dtype=float)],
+                "test": [],
+            },
+            "parts_y": {
+                "train": [np.asarray([4, 4], dtype=int)],
+                "val": [np.asarray([4, 4], dtype=int)],
+                "test": [],
+            },
+            "group_symbols": {
+                "train": [["000001.SZ", "000002.SZ"]],
+                "val": [["000003.SZ", "000004.SZ"]],
+                "test": [],
+            },
+            "group_sizes": {"train": [2], "val": [2], "test": []},
+            "group_as_of_dates": {"train": ["2025-01-20"], "val": ["2025-02-20"], "test": []},
+            "future_return_parts": {
+                "train": {
+                    "5d": [np.asarray([0.02, -0.03], dtype=float)],
+                    "10d": [np.asarray([0.03, -0.04], dtype=float)],
+                    "20d": [np.asarray([0.04, -0.05], dtype=float)],
+                    "60d": [np.asarray([0.05, -0.06], dtype=float)],
+                },
+                "val": {
+                    "5d": [np.asarray([0.02, -0.03], dtype=float)],
+                    "10d": [np.asarray([0.03, -0.04], dtype=float)],
+                    "20d": [np.asarray([0.04, -0.05], dtype=float)],
+                    "60d": [np.asarray([0.05, -0.06], dtype=float)],
+                },
+                "test": {"5d": [], "10d": [], "20d": [], "60d": []},
+            },
+            "future_max_drawdown_parts": {
+                "train": {
+                    "5d": [np.asarray([0.01, 0.02], dtype=float)],
+                    "10d": [np.asarray([0.01, 0.02], dtype=float)],
+                    "20d": [np.asarray([0.02, 0.03], dtype=float)],
+                    "60d": [np.asarray([0.03, 0.04], dtype=float)],
+                },
+                "val": {
+                    "5d": [np.asarray([0.01, 0.02], dtype=float)],
+                    "10d": [np.asarray([0.01, 0.02], dtype=float)],
+                    "20d": [np.asarray([0.02, 0.03], dtype=float)],
+                    "60d": [np.asarray([0.03, 0.04], dtype=float)],
+                },
+                "test": {"5d": [], "10d": [], "20d": [], "60d": []},
+            },
+        }
+    }
+    stats_by_trader = {
+        "stable": {
+            "success": True,
+            "config": {"label_family": "stable_compounding_quality_floor_v1"},
+            "splits": {"train": 1, "val": 1, "test": 0},
+            "industry_by_symbol": {},
+        }
+    }
+
+    runtime_mod._persist_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="pair_reencode_demo",
+        requests=[baseline_request],
+        parts_by_trader=parts_by_trader,
+        stats_by_trader=stats_by_trader,
+    )
+
+    loaded = runtime_mod._try_load_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="pair_reencode_demo",
+        requests=[candidate_request],
+    )
+
+    assert loaded is not None
+    loaded_parts, loaded_stats, event = loaded
+    assert event["status"] == "hit_reencoded"
+    assert event["reencoded_traders"] == ["stable"]
+    assert loaded_stats["stable"]["config"]["label_family"] == "stable_high_certainty_trade_quality_v1"
+    assert loaded_stats["stable"]["cache_reencoded_from_feature_parts"] is True
+    assert loaded_parts["stable"]["group_symbols"]["val"] == [["000003.SZ", "000004.SZ"]]
+    assert loaded_parts["stable"]["parts_y"]["val"][0].shape == (2,)
+
+
 def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_path, monkeypatch) -> None:
     import zservices.data.stock_behavior_runtime as stock_behavior_runtime
     import zservices.training.lgbm_training_runtime as runtime_mod

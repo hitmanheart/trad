@@ -10,8 +10,8 @@
 
 ## 领域分组（逻辑分包，不改变路径）
 
-- MOE training
-  - `scheduler_training_mixin_moe_training.py`
+- CandidateGeneration governance
+  - `scheduler_training_mixin_candidate_generation_governance.py`
 
 - MarketEnv training
   - `scheduler_training_mixin_market_env_training.py`

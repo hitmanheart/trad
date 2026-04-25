@@ -54,8 +54,11 @@ from share.contracts.model_version_contracts import (
 from share.utils.stock_selection_features_v2 import build_stock_selection_features_v2
 from share.utils.stock_selection_supervised_features import (
     build_open_to_open_return_label,
+    build_ranker_label_from_multi_horizon_outcomes,
     build_supervised_features,
     get_default_lgbm_ranker_label_spec,
+    is_multi_horizon_ranker_label_family,
+    neutralize_labels_by_industry,
     requires_experimental_multi_horizon_label_gate,
 )
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
@@ -449,28 +452,227 @@ def _try_load_paired_control_shared_dataset_cache(
     cached_parts_by_trader = dict(payload.get("parts_by_trader") or {})
     cached_stats_by_trader = dict(payload.get("stats_by_trader") or {})
     requested_traders = [str(req.trader_type) for req in requests]
+    resolved_parts_by_trader: dict[str, Any] = {}
+    resolved_stats_by_trader: dict[str, Any] = {}
+    reencoded_traders: list[str] = []
+    request_by_trader = {str(req.trader_type): req for req in requests}
     for trader_type, expected_signature in request_signatures.items():
-        if str(cached_request_signatures.get(trader_type) or "") != str(expected_signature):
-            return None
         if trader_type not in cached_parts_by_trader or trader_type not in cached_stats_by_trader:
             return None
+        if str(cached_request_signatures.get(trader_type) or "") == str(expected_signature):
+            resolved_parts_by_trader[trader_type] = cached_parts_by_trader[trader_type]
+            resolved_stats_by_trader[trader_type] = cached_stats_by_trader[trader_type]
+            continue
+        reencoded = _try_reencode_cached_multi_horizon_dataset_parts(
+            request=request_by_trader[trader_type],
+            cached_parts=dict(cached_parts_by_trader.get(trader_type) or {}),
+            cached_stats=dict(cached_stats_by_trader.get(trader_type) or {}),
+        )
+        if reencoded is None:
+            return None
+        resolved_parts_by_trader[trader_type], resolved_stats_by_trader[trader_type] = reencoded
+        reencoded_traders.append(str(trader_type))
     integrity = _validate_shared_dataset_stats_integrity(
-        stats_by_trader={trader_type: cached_stats_by_trader.get(trader_type) for trader_type in requested_traders},
+        stats_by_trader={trader_type: resolved_stats_by_trader.get(trader_type) for trader_type in requested_traders},
         trader_types=list(requested_traders),
     )
     if isinstance(integrity, dict):
         return None
     return (
-        {trader_type: cached_parts_by_trader[trader_type] for trader_type in requested_traders},
-        {trader_type: cached_stats_by_trader[trader_type] for trader_type in requested_traders},
+        {trader_type: resolved_parts_by_trader[trader_type] for trader_type in requested_traders},
+        {trader_type: resolved_stats_by_trader[trader_type] for trader_type in requested_traders},
         {
-            "status": "hit",
+            "status": "hit_reencoded" if reencoded_traders else "hit",
             "paired_control_run_id": run_id,
             "cache_key": cache_key,
             "cache_path": str(cache_path.as_posix()),
             "requested_traders": requested_traders,
+            "reencoded_traders": list(reencoded_traders),
         },
     )
+
+
+def _label_distribution_from_values(values_by_split: dict[str, list[float]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for split, values in dict(values_by_split or {}).items():
+        arr = np.asarray([float(v) for v in list(values or []) if math.isfinite(float(v))], dtype=float)
+        if arr.size <= 0:
+            out[str(split)] = {
+                "count": 0,
+                "p01": None,
+                "p50": None,
+                "p99": None,
+                "positive_rate": None,
+                "extreme_tail_share_p01_p99": None,
+                "pre_neutral_variance_mean": None,
+                "post_neutral_variance_mean": None,
+                "variance_ratio_post_vs_pre": None,
+            }
+            continue
+        p01 = float(np.quantile(arr, 0.01))
+        p50 = float(np.quantile(arr, 0.50))
+        p99 = float(np.quantile(arr, 0.99))
+        out[str(split)] = {
+            "count": int(arr.size),
+            "p01": float(p01),
+            "p50": float(p50),
+            "p99": float(p99),
+            "positive_rate": float(np.mean(arr > 0.0)),
+            "extreme_tail_share_p01_p99": float(np.mean((arr <= p01) | (arr >= p99))),
+            "pre_neutral_variance_mean": None,
+            "post_neutral_variance_mean": None,
+            "variance_ratio_post_vs_pre": None,
+        }
+    return out
+
+
+def _try_reencode_cached_multi_horizon_dataset_parts(
+    *,
+    request: Any,
+    cached_parts: dict[str, Any],
+    cached_stats: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    cfg = getattr(request, "cfg", None)
+    label_family = str(getattr(cfg, "label_family", "") or "").strip()
+    if not label_family or not is_multi_horizon_ranker_label_family(label_family):
+        return None
+    parts_X = cached_parts.get("parts_X") if isinstance(cached_parts.get("parts_X"), dict) else {}
+    group_symbols = cached_parts.get("group_symbols") if isinstance(cached_parts.get("group_symbols"), dict) else {}
+    group_as_of_dates = (
+        cached_parts.get("group_as_of_dates") if isinstance(cached_parts.get("group_as_of_dates"), dict) else {}
+    )
+    future_return_parts = (
+        cached_parts.get("future_return_parts") if isinstance(cached_parts.get("future_return_parts"), dict) else {}
+    )
+    future_max_drawdown_parts = (
+        cached_parts.get("future_max_drawdown_parts")
+        if isinstance(cached_parts.get("future_max_drawdown_parts"), dict)
+        else {}
+    )
+    if not parts_X or not group_symbols or not future_return_parts or not future_max_drawdown_parts:
+        return None
+    industry_by_symbol = dict(cached_stats.get("industry_by_symbol") or {})
+    if bool(getattr(cfg, "industry_neutral_label", False)) and not industry_by_symbol:
+        return None
+    new_parts: dict[str, Any] = {
+        "feature_cols": list(cached_parts.get("feature_cols") or getattr(cfg, "feature_cols", []) or []),
+        "parts_X": {"train": [], "val": [], "test": []},
+        "parts_y": {"train": [], "val": [], "test": []},
+        "group_symbols": {"train": [], "val": [], "test": []},
+        "group_sizes": {"train": [], "val": [], "test": []},
+        "group_as_of_dates": {"train": [], "val": [], "test": []},
+        "future_return_parts": {
+            split: {str(horizon): [] for horizon in dict(future_return_parts.get(split) or {}).keys()}
+            for split in ("train", "val", "test")
+        },
+        "future_max_drawdown_parts": {
+            split: {str(horizon): [] for horizon in dict(future_max_drawdown_parts.get(split) or {}).keys()}
+            for split in ("train", "val", "test")
+        },
+    }
+    new_stats = dict(cached_stats)
+    new_stats["cache_reencoded_label_family"] = str(label_family)
+    new_stats["cache_reencoded_from_feature_parts"] = True
+    new_stats["config"] = dict(new_stats.get("config") or {})
+    new_stats["config"]["label_family"] = str(label_family)
+    new_stats["config"]["label_version"] = str(getattr(cfg, "label_version", "") or "")
+    new_stats["splits"] = {"train": 0, "val": 0, "test": 0}
+    new_stats["dropped_groups"] = {"purged": 0, "unknown_split": 0, "too_small": 0, "max_groups": 0}
+    new_stats["dropped_rows"] = {"not_tradable": 0, "missing_features": 0, "missing_label": 0}
+    label_values_by_split: dict[str, list[float]] = {"train": [], "val": [], "test": []}
+
+    for split in ("train", "val", "test"):
+        split_X = list(parts_X.get(split) or [])
+        split_symbols = list(group_symbols.get(split) or [])
+        split_dates = [str(item) for item in list(group_as_of_dates.get(split) or [])]
+        split_future = future_return_parts.get(split) if isinstance(future_return_parts.get(split), dict) else {}
+        split_dd = (
+            future_max_drawdown_parts.get(split)
+            if isinstance(future_max_drawdown_parts.get(split), dict)
+            else {}
+        )
+        group_count = min(len(split_X), len(split_symbols), len(split_dates))
+        for group_index in range(group_count):
+            X_group = np.asarray(split_X[group_index], dtype=float)
+            symbols = [str(item) for item in list(split_symbols[group_index] or [])]
+            if X_group.ndim != 2 or X_group.shape[0] != len(symbols):
+                new_stats["dropped_groups"]["too_small"] += 1
+                continue
+            raw_labels: list[float] = []
+            kept_indices: list[int] = []
+            for row_index, symbol in enumerate(symbols):
+                future_returns_by_horizon = {}
+                for horizon_key, horizon_groups in dict(split_future or {}).items():
+                    horizon_list = list(horizon_groups or [])
+                    if group_index >= len(horizon_list):
+                        continue
+                    try:
+                        future_returns_by_horizon[str(horizon_key)] = float(np.asarray(horizon_list[group_index], dtype=float)[row_index])
+                    except Exception:
+                        future_returns_by_horizon[str(horizon_key)] = float("nan")
+                future_max_drawdowns_by_horizon = {}
+                for horizon_key, horizon_groups in dict(split_dd or {}).items():
+                    horizon_list = list(horizon_groups or [])
+                    if group_index >= len(horizon_list):
+                        continue
+                    try:
+                        future_max_drawdowns_by_horizon[str(horizon_key)] = float(np.asarray(horizon_list[group_index], dtype=float)[row_index])
+                    except Exception:
+                        future_max_drawdowns_by_horizon[str(horizon_key)] = float("nan")
+                label_value = build_ranker_label_from_multi_horizon_outcomes(
+                    label_family=label_family,
+                    future_returns_by_horizon=future_returns_by_horizon,
+                    future_max_drawdowns_by_horizon=future_max_drawdowns_by_horizon,
+                )
+                if label_value is None or not math.isfinite(float(label_value)):
+                    new_stats["dropped_rows"]["missing_label"] += 1
+                    continue
+                raw_labels.append(float(label_value))
+                kept_indices.append(int(row_index))
+            if len(kept_indices) < 2:
+                new_stats["dropped_groups"]["too_small"] += 1
+                continue
+            kept_symbols = [symbols[index] for index in kept_indices]
+            label_values = list(raw_labels)
+            if bool(getattr(cfg, "industry_neutral_label", False)):
+                try:
+                    labels_by_symbol = {
+                        str(symbol): float(label_value)
+                        for symbol, label_value in zip(kept_symbols, raw_labels, strict=True)
+                    }
+                    neutral = neutralize_labels_by_industry(labels=labels_by_symbol, industry_map=industry_by_symbol)
+                    if neutral:
+                        label_values = [float(neutral.get(str(symbol), raw_value)) for symbol, raw_value in zip(kept_symbols, raw_labels, strict=True)]
+                except Exception:
+                    label_values = list(raw_labels)
+            y_int = request.encode_relevance(list(label_values))
+            if len(y_int) != len(kept_indices):
+                new_stats["dropped_groups"]["too_small"] += 1
+                continue
+            X2 = X_group[kept_indices, :]
+            new_parts["parts_X"][split].append(X2)
+            new_parts["parts_y"][split].append(np.asarray([int(item) for item in y_int], dtype=int))
+            new_parts["group_symbols"][split].append(list(kept_symbols))
+            new_parts["group_sizes"][split].append(int(X2.shape[0]))
+            new_parts["group_as_of_dates"][split].append(str(split_dates[group_index]))
+            for horizon_key, horizon_groups in dict(split_future or {}).items():
+                horizon_list = list(horizon_groups or [])
+                if group_index < len(horizon_list):
+                    new_parts["future_return_parts"][split].setdefault(str(horizon_key), []).append(
+                        np.asarray(horizon_list[group_index], dtype=float)[kept_indices]
+                    )
+            for horizon_key, horizon_groups in dict(split_dd or {}).items():
+                horizon_list = list(horizon_groups or [])
+                if group_index < len(horizon_list):
+                    new_parts["future_max_drawdown_parts"][split].setdefault(str(horizon_key), []).append(
+                        np.asarray(horizon_list[group_index], dtype=float)[kept_indices]
+                    )
+            label_values_by_split[split].extend(float(item) for item in label_values)
+            new_stats["splits"][split] += 1
+    if not any(new_parts["parts_X"][split] for split in ("train", "val", "test")):
+        return None
+    new_stats["label_distribution_by_split"] = _label_distribution_from_values(label_values_by_split)
+    return new_parts, new_stats
 
 
 def _persist_paired_control_shared_dataset_cache(

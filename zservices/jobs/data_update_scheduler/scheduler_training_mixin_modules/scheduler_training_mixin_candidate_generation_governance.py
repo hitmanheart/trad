@@ -1,7 +1,7 @@
 """
-文件路径：zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_moe_training.py
-文件名：scheduler_training_mixin_moe_training.py
-文件职责：从 scheduler_training_mixin.py 拆分：当前仅保留 CandidateGeneration 治理逻辑。
+文件路径：zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_candidate_generation_governance.py
+文件名：scheduler_training_mixin_candidate_generation_governance.py
+文件职责：从 scheduler_training_mixin.py 拆分：CandidateGeneration shadow 治理任务实现。
 """
 
 from __future__ import annotations
@@ -9,14 +9,10 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import TYPE_CHECKING, Any
 
 from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
-
-if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
 
 
 def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_id: str) -> bool:
@@ -48,7 +44,7 @@ def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_i
         # 默认仅做评估与落盘，不自动晋升（readiness gate 复杂度过高；需要人工决策）。
         dry_run = bool(task.metadata.get("dry_run", True))
 
-        # 确保注册表已 bootstrap（无文件时也能生成 baseline/challenger）
+        # 确保注册表已 bootstrap（无文件时也能生成 baseline/challenger）。
         reg = get_candidate_generation_config_registry(bootstrap=True)
         reg.ensure_bootstrap_defaults(env_tag=env_tag)
 
@@ -70,7 +66,7 @@ def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_i
             "decision": decision.to_dict(),
         }
 
-        # 快照落盘：便于不看日志也能快速确认“上次治理结论与原因”
+        # 快照落盘：便于不看日志也能快速确认“上次治理结论与原因”。
         try:
             runtime_dir = os.path.join(self.config.history_dir, "..", "..", "runtime_data")
             os.makedirs(runtime_dir, exist_ok=True)

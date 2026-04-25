@@ -731,11 +731,18 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_stable_next_hy
     assert hypothesis["research_execution_entry_ready"] is False
     assert hypothesis["proposed_label_contract"]["contract_status"] == "design_required_not_trainable_yet"
     assert hypothesis["proposed_label_contract"]["return_horizon_weights"] == {
-        "5d": "design_required",
-        "10d": "design_required",
-        "20d": "design_required",
-        "60d": "auxiliary_only",
+        "5d": 0.15,
+        "10d": 0.30,
+        "20d": 0.35,
+        "60d": 0.20,
     }
+    assert hypothesis["proposed_label_contract"]["return_reward_caps"] == {
+        "5d": 0.035,
+        "10d": 0.060,
+        "20d": 0.100,
+        "60d": 0.160,
+    }
+    assert hypothesis["proposed_label_contract"]["paired_control_gate"]["weighted_top10_avg_return_delta_floor"] == -0.005
     assert "stable_minus_crash_tail_v2" in hypothesis["forbidden_repeats"]
     assert "selector_stable_compounding_consistency_v1" in hypothesis["forbidden_repeats"]
     assert "selector_stable_drawdown_aware_compounding_quality_v2" in hypothesis["forbidden_repeats"]

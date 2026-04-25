@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -116,6 +117,9 @@ class _Host:
     def _execute_review_case_pack(self, task, trace_id):
         return True
 
+    def _execute_trading_account_reset(self, task, trace_id):
+        return True
+
 
 def test_task_registry_builds_cognitive_task_handlers() -> None:
     registry = SchedulerTaskRegistry(host=_Host())
@@ -127,6 +131,19 @@ def test_task_registry_builds_cognitive_task_handlers() -> None:
         DataUpdateTaskType.REVIEW_CASE_PACK,
     ):
         assert task_type in handlers
+
+
+def test_candidate_generation_governance_registry_and_wrapper_use_new_module_name() -> None:
+    registry = SchedulerTaskRegistry(host=_Host())
+    handlers = registry.build_task_handlers()
+    scheduler_training_mixin = Path(
+        "zservices/jobs/data_update_scheduler/scheduler_training_mixin.py"
+    ).read_text(encoding="utf-8")
+
+    assert DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE in handlers
+    assert "_execute_candidate_generation_governance" in scheduler_training_mixin
+    assert "scheduler_training_mixin_candidate_generation_governance" in scheduler_training_mixin
+    assert "scheduler_training_mixin_moe_training" not in scheduler_training_mixin
 
 
 def test_task_registry_business_handler_raises_when_execute_returns_false() -> None:
