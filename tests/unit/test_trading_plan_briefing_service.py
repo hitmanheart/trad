@@ -402,10 +402,14 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
             "zero_behavior_gate_status": "passed",
             "zero_behavior_apply_allowed": True,
             "zero_behavior_blockers": [],
+            "zero_behavior_cleanup_allowed": True,
+            "zero_behavior_cleanup_blockers": [],
             "zero_behavior_scope": "formal_signals_orders_positions_unchanged",
+            "formal_behavior_blockers": ["rl_closure_readiness_not_ready"],
             "ready_for_deletion_discussion": True,
             "ready_for_formal_deletion": False,
             "blocking_reason": "rl_closure_readiness_not_ready",
+            "blocking_scope": "formal_behavior_only",
             "headline": "Step C 系统级复核：selection_scores_raw 当前为 blocked，ready_for_deletion_discussion=yes，ready_for_formal_deletion=no",
             "hard_blockers": ["rl_closure_readiness_not_ready"],
             "soft_warnings": [],
@@ -584,11 +588,15 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert step_c_review["apply_path_status"] == "ready_for_zero_behavior_cleanup"
     assert step_c_review["path_blockers"] == []
     assert step_c_review["system_review_status"] == "blocked"
+    assert step_c_review["zero_behavior_cleanup_allowed"] is True
+    assert step_c_review["zero_behavior_cleanup_blockers"] == []
+    assert step_c_review["formal_behavior_apply_allowed"] is False
+    assert step_c_review["formal_behavior_blockers"] == ["rl_closure_readiness_not_ready"]
     assert step_c_review["blocking_reason"] == "rl_closure_readiness_not_ready"
+    assert step_c_review["blocking_scope"] == "formal_behavior_only"
     for retired_key in (
         "capability_migration_ready",
         "zero_behavior_apply_allowed",
-        "formal_behavior_apply_allowed",
         "money_gate_status",
     ):
         assert retired_key not in step_c_review

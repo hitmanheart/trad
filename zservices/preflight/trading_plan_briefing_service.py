@@ -139,18 +139,25 @@ def _summarize_rl_step_c_system_review(
                 apply_path = "readonly_or_zero_behavior"
         path_blockers = [str(item) for item in (raw.get("path_blockers") or []) if str(item or "").strip()]
         if not path_blockers:
-            path_blockers = [
-                str(item)
-                for item in (
-                    raw.get("zero_behavior_cleanup_blockers")
-                    or raw.get("zero_behavior_blockers")
-                    or raw.get("formal_behavior_blockers")
-                    or raw.get("money_gate_blockers")
-                    or raw.get("compare_failures")
-                    or []
-                )
-                if str(item or "").strip()
-            ]
+            if apply_path == "readonly_or_zero_behavior":
+                path_blockers = [
+                    str(item)
+                    for item in (
+                        raw.get("zero_behavior_cleanup_blockers", raw.get("zero_behavior_blockers")) or []
+                    )
+                    if str(item or "").strip()
+                ]
+            else:
+                path_blockers = [
+                    str(item)
+                    for item in (
+                        raw.get("formal_behavior_blockers")
+                        or raw.get("money_gate_blockers")
+                        or raw.get("compare_failures")
+                        or []
+                    )
+                    if str(item or "").strip()
+                ]
         apply_path_status = str(raw.get("apply_path_status") or "")
         if not apply_path_status:
             if apply_path == "readonly_or_zero_behavior" and bool(

@@ -138,12 +138,15 @@ def test_generate_rl_step_c_system_review_blocks_when_rl_closure_not_ready(tmp_p
     assert out["zero_behavior_gate_status"] == "passed"
     assert out["zero_behavior_apply_allowed"] is True
     assert out["zero_behavior_blockers"] == []
+    assert out["zero_behavior_cleanup_allowed"] is True
+    assert out["zero_behavior_cleanup_blockers"] == []
     assert out["money_gate_status"] == "passed"
     assert out["money_gate_blockers"] == []
     assert out["system_review_status"] == "blocked"
     assert out["ready_for_deletion_discussion"] is True
     assert out["ready_for_formal_deletion"] is False
     assert out["blocking_reason"] == "rl_closure_readiness_not_ready"
+    assert out["blocking_scope"] == "formal_behavior_only"
     assert "rl_closure_readiness_not_ready" in out["hard_blockers"]
     assert out["local_shadow"]["status"] == "ready"
     assert out["local_shadow"]["local_shadow_passed_count"] == 2
@@ -197,9 +200,12 @@ def test_generate_rl_step_c_system_review_can_pass_when_all_gates_ready(tmp_path
     assert out["formal_behavior_apply_allowed"] is True
     assert out["zero_behavior_gate_status"] == "passed"
     assert out["zero_behavior_apply_allowed"] is True
+    assert out["zero_behavior_cleanup_allowed"] is True
+    assert out["zero_behavior_cleanup_blockers"] == []
     assert out["money_gate_status"] == "passed"
     assert out["ready_for_deletion_discussion"] is True
     assert out["ready_for_formal_deletion"] is True
     assert out["blocking_reason"] == ""
+    assert out["blocking_scope"] == ""
     assert out["hard_blockers"] == []
     assert out["compare_failures"] == []
