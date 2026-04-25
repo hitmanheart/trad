@@ -42,6 +42,15 @@ def test_build_evidence_chain_freshness_cli_defaults_and_output(capsys, monkeypa
             "post_adopt_freshness": {
                 "status": "post_adopt_refresh_required",
                 "required_actions": ["refresh_stock_selection_history_with_registry_current_or_wait_next_trading_day"],
+                "formal_refresh_requires_confirmation": True,
+                "refresh_plan": {
+                    "preflight_command": "docker compose exec -T scheduler_iofast sh -lc \"cd /app && preflight\"",
+                    "formal_refresh_commands_require_confirmation": [
+                        "docker compose exec -T scheduler_iofast sh -lc \"cd /app && refresh selection\"",
+                        "docker compose exec -T scheduler_iofast sh -lc \"cd /app && refresh plans\"",
+                    ],
+                    "validation_command": "docker compose exec -T scheduler_iofast sh -lc \"cd /app && validate\"",
+                },
             },
             "summary": {
                 "next_refresh_action": {
@@ -77,6 +86,11 @@ def test_build_evidence_chain_freshness_cli_defaults_and_output(capsys, monkeypa
     assert "latest_plan_stock_selector_version_id selector_v1" in captured
     assert "post_adopt_freshness_status post_adopt_refresh_required" in captured
     assert "post_adopt_required_actions refresh_stock_selection_history_with_registry_current_or_wait_next_trading_day" in captured
+    assert "post_adopt_preflight_command docker compose exec -T scheduler_iofast" in captured
+    assert "post_adopt_formal_refresh_requires_confirmation True" in captured
+    assert "post_adopt_formal_refresh_command_1 docker compose exec -T scheduler_iofast" in captured
+    assert "post_adopt_formal_refresh_command_2 docker compose exec -T scheduler_iofast" in captured
+    assert "post_adopt_validation_command docker compose exec -T scheduler_iofast" in captured
     assert "next_refresh_action refresh_trading_plan_offline_eval" in captured
     assert "只检查窗口新鲜度，不重算收益，不覆盖正式 latest" in captured
     assert calls == [("runtime_data", "runtime_data/test", "reports/trader_plans", True)]
