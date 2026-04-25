@@ -9,6 +9,7 @@ from __future__ import annotations
 # ruff: noqa: F403,F405
 from tests.zservices.rl_training_runtime_test_support import *
 from zservices.training.rl_training_runtime_metadata import (
+    _apply_completed_manifest_metadata,
     _build_artifact_save_metadata_payload,
     _build_initial_progress_payload,
     _build_run_receipt_exception_payload,
@@ -326,6 +327,71 @@ def test_warm_start_metadata_preserves_contract_shape() -> None:
         "disabled_reason": "removed_from_mainline",
         "obs_builder_id": "stable_trading_env_v6",
     }
+
+
+def test_completed_manifest_metadata_helper_preserves_mirrored_fields(tmp_path: Path) -> None:
+    manifest_metadata: dict[str, Any] = {
+        "observation_runtime_consistency": {
+            "status": "pending",
+            "failure_reason": "not_checked",
+        }
+    }
+    runtime_metadata: dict[str, Any] = {}
+    optimization_context = {
+        "optimization_lane": "baseline",
+        "optimization_pack_id": "pack_1",
+        "compare_baseline_run_id": "run_old",
+        "compare_baseline_artifact_id": "artifact_old",
+        "compare_baseline_manifest_path": "runtime_data/training_runs/old/manifest.json",
+        "compare_baseline_source": "registry",
+        "optimization_summary_line": "优化类型=基线续训",
+        "selection_reuse_run_id": None,
+        "selection_reuse_required": False,
+        "selection_reuse_summary_line": "选股池=独立采样",
+    }
+
+    _apply_completed_manifest_metadata(
+        manifest_metadata=manifest_metadata,
+        runtime_metadata=runtime_metadata,
+        learned_fields_artifact_path=tmp_path / "learning_fields_shadow.json",
+        learning_fields_shadow_summary={"status": "ready", "symbol_count": 2},
+        training_mode="self_bootstrap_continue",
+        parent_artifact_id="parent_1",
+        parent_trader_type="stable",
+        incumbent_artifact_id_before_run="incumbent_1",
+        optimization_context=optimization_context,
+        compatibility_signature={"algo": "PPO"},
+        challenger_compare_summary={"quality_gate_passed": True},
+        challenger_compare_score=1.25,
+        promotion_decision={"promoted": True},
+        bootstrap_incumbent_decision={"reason": "registry_mainline"},
+        disable_incumbent_resolution=False,
+    )
+
+    assert manifest_metadata["learned_fields_artifact_path"] == (tmp_path / "learning_fields_shadow.json").as_posix()
+    assert manifest_metadata["learning_fields_shadow"] == {"status": "ready", "symbol_count": 2}
+    assert manifest_metadata["observation_runtime_consistency"] == {
+        "status": "ok",
+        "failure_reason": None,
+    }
+    assert manifest_metadata["training_mode"] == "self_bootstrap_continue"
+    assert manifest_metadata["parent_artifact_id"] == "parent_1"
+    assert manifest_metadata["parent_trader_type"] == "stable"
+    assert manifest_metadata["incumbent_artifact_id_before_run"] == "incumbent_1"
+    assert manifest_metadata["model_compatibility_signature"] == {"algo": "PPO"}
+    assert manifest_metadata["compare_summary"] == {"quality_gate_passed": True}
+    assert manifest_metadata["compare_score"] == 1.25
+    assert manifest_metadata["promotion_decision"] == {"promoted": True}
+    assert manifest_metadata["bootstrap_incumbent_decision"] == {"reason": "registry_mainline"}
+    assert manifest_metadata["disable_incumbent_resolution"] is False
+    assert runtime_metadata["compare_summary"] == manifest_metadata["compare_summary"]
+    assert runtime_metadata["compare_score"] == manifest_metadata["compare_score"]
+    assert runtime_metadata["promotion_decision"] == manifest_metadata["promotion_decision"]
+    assert runtime_metadata["bootstrap_incumbent_decision"] == manifest_metadata["bootstrap_incumbent_decision"]
+    assert runtime_metadata["disable_incumbent_resolution"] is False
+    assert runtime_metadata["optimization_pack_id"] == "pack_1"
+    assert "learned_fields_artifact_path" not in runtime_metadata
+    assert "learning_fields_shadow" not in runtime_metadata
 
 
 def test_run_receipt_payloads_preserve_contract_shape(tmp_path: Path) -> None:

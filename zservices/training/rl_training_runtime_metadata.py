@@ -230,6 +230,52 @@ def _apply_optimization_context_metadata(
     return target
 
 
+def _apply_completed_manifest_metadata(
+    *,
+    manifest_metadata: dict[str, Any],
+    runtime_metadata: dict[str, Any],
+    learned_fields_artifact_path: Path,
+    learning_fields_shadow_summary: dict[str, Any],
+    training_mode: str,
+    parent_artifact_id: str | None,
+    parent_trader_type: str | None,
+    incumbent_artifact_id_before_run: str | None,
+    optimization_context: dict[str, Any],
+    compatibility_signature: dict[str, Any],
+    challenger_compare_summary: dict[str, Any],
+    challenger_compare_score: float,
+    promotion_decision: dict[str, Any],
+    bootstrap_incumbent_decision: dict[str, Any],
+    disable_incumbent_resolution: bool,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """集中应用完成态 manifest metadata 镜像字段；不改变字段名或训练语义。"""
+    manifest_metadata["learned_fields_artifact_path"] = str(learned_fields_artifact_path.as_posix())
+    manifest_metadata["learning_fields_shadow"] = dict(learning_fields_shadow_summary or {})
+    observation_runtime_consistency = manifest_metadata.get("observation_runtime_consistency")
+    if isinstance(observation_runtime_consistency, dict):
+        observation_runtime_consistency["status"] = "ok"
+        observation_runtime_consistency["failure_reason"] = None
+    manifest_metadata["training_mode"] = str(training_mode)
+    manifest_metadata["parent_artifact_id"] = str(parent_artifact_id or "")
+    manifest_metadata["parent_trader_type"] = str(parent_trader_type or "")
+    manifest_metadata["incumbent_artifact_id_before_run"] = str(incumbent_artifact_id_before_run or "")
+    _apply_optimization_context_metadata(manifest_metadata, optimization_context)
+    manifest_metadata["model_compatibility_signature"] = dict(compatibility_signature)
+    manifest_metadata["compare_summary"] = dict(challenger_compare_summary)
+    manifest_metadata["compare_score"] = float(challenger_compare_score)
+    manifest_metadata["promotion_decision"] = dict(promotion_decision)
+    manifest_metadata["bootstrap_incumbent_decision"] = dict(bootstrap_incumbent_decision)
+    manifest_metadata["disable_incumbent_resolution"] = bool(disable_incumbent_resolution)
+
+    _apply_optimization_context_metadata(runtime_metadata, optimization_context)
+    runtime_metadata["compare_summary"] = dict(challenger_compare_summary)
+    runtime_metadata["compare_score"] = float(challenger_compare_score)
+    runtime_metadata["promotion_decision"] = dict(promotion_decision)
+    runtime_metadata["bootstrap_incumbent_decision"] = dict(bootstrap_incumbent_decision)
+    runtime_metadata["disable_incumbent_resolution"] = bool(disable_incumbent_resolution)
+    return manifest_metadata, runtime_metadata
+
+
 def _build_completed_manifest_stages(
     *,
     stage1_steps: int,

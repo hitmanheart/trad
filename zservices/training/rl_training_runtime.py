@@ -79,6 +79,7 @@ from zservices.training.rl_training_runtime_market_env import (
     _reconcile_market_env_preflight_effective_state,
 )
 from zservices.training.rl_training_runtime_metadata import (
+    _apply_completed_manifest_metadata,
     _apply_optimization_context_metadata,
     _build_artifact_save_metadata_payload,
     _build_completed_manifest_metrics,
@@ -8872,29 +8873,23 @@ def run_scheduled_trader_rl_training_job(
             meta["runtime_timing"] = runtime_timing
         except Exception:
             pass
-        manifest.metadata["learned_fields_artifact_path"] = str(learning_fields_shadow_path.as_posix())
-        manifest.metadata["learning_fields_shadow"] = dict(learning_fields_shadow_summary or {})
-        observation_runtime_consistency = manifest.metadata.get("observation_runtime_consistency")
-        if isinstance(observation_runtime_consistency, dict):
-            observation_runtime_consistency["status"] = "ok"
-            observation_runtime_consistency["failure_reason"] = None
-        manifest.metadata["training_mode"] = str(training_mode)
-        manifest.metadata["parent_artifact_id"] = str(parent_artifact_id or "")
-        manifest.metadata["parent_trader_type"] = str(parent_trader_type or "")
-        manifest.metadata["incumbent_artifact_id_before_run"] = str(incumbent_artifact_id_before_run or "")
-        _apply_optimization_context_metadata(manifest.metadata, optimization_context)
-        manifest.metadata["model_compatibility_signature"] = dict(compatibility_signature)
-        manifest.metadata["compare_summary"] = dict(challenger_compare_summary)
-        manifest.metadata["compare_score"] = float(challenger_compare_score)
-        manifest.metadata["promotion_decision"] = dict(promotion_decision)
-        manifest.metadata["bootstrap_incumbent_decision"] = dict(bootstrap_incumbent_decision)
-        manifest.metadata["disable_incumbent_resolution"] = bool(disable_incumbent_resolution)
-        _apply_optimization_context_metadata(meta, optimization_context)
-        meta["compare_summary"] = dict(challenger_compare_summary)
-        meta["compare_score"] = float(challenger_compare_score)
-        meta["promotion_decision"] = dict(promotion_decision)
-        meta["bootstrap_incumbent_decision"] = dict(bootstrap_incumbent_decision)
-        meta["disable_incumbent_resolution"] = bool(disable_incumbent_resolution)
+        _apply_completed_manifest_metadata(
+            manifest_metadata=manifest.metadata,
+            runtime_metadata=meta,
+            learned_fields_artifact_path=learning_fields_shadow_path,
+            learning_fields_shadow_summary=dict(learning_fields_shadow_summary or {}),
+            training_mode=str(training_mode),
+            parent_artifact_id=parent_artifact_id,
+            parent_trader_type=parent_trader_type,
+            incumbent_artifact_id_before_run=incumbent_artifact_id_before_run,
+            optimization_context=dict(optimization_context),
+            compatibility_signature=dict(compatibility_signature),
+            challenger_compare_summary=dict(challenger_compare_summary),
+            challenger_compare_score=float(challenger_compare_score),
+            promotion_decision=dict(promotion_decision),
+            bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
+            disable_incumbent_resolution=bool(disable_incumbent_resolution),
+        )
         registry_write_gate = _evaluate_registry_write_gate(
             promotion_decision=dict(promotion_decision),
             challenger_summary=dict(challenger_compare_summary),
