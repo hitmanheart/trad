@@ -1036,6 +1036,65 @@ def _build_execution_by_trader_compact(raw: Any) -> dict[str, Any]:
     return out
 
 
+def _build_promotion_evidence_compact_row(item: dict[str, Any]) -> dict[str, Any]:
+    compact_row: dict[str, Any] = {
+        "trader_type": str(item.get("trader_type") or ""),
+        "horizon_used": item.get("horizon_used"),
+        "reason": str(item.get("reason") or ""),
+    }
+    for key in (
+        "cand_ret",
+        "eq_ret",
+        "gov_ret",
+        "cand_minus_eq_ret",
+        "gov_minus_cand_ret",
+        "gov_minus_eq_ret",
+        "cand_fitness",
+        "eq_fitness",
+        "gov_fitness",
+    ):
+        value = item.get(key)
+        if _is_number(value):
+            compact_row[key] = value
+    return compact_row
+
+
+def _build_profitability_gate_compact(profitability_gate: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "status": str(profitability_gate.get("status") or ""),
+        "reason": str(profitability_gate.get("reason") or ""),
+        "decision_level": str(profitability_gate.get("decision_level") or ""),
+        "attribution_status": str(profitability_gate.get("attribution_status") or ""),
+        "advisory_level": str(profitability_gate.get("advisory_level") or ""),
+        "release_mode_guidance": str(profitability_gate.get("release_mode_guidance") or ""),
+        "blocks_formal_capital_action": False,
+        "blocks_readonly_diagnostics": bool(profitability_gate.get("blocks_readonly_diagnostics")),
+        "core_horizons": sorted([str(key) for key in list(profitability_gate.get("by_horizon") or {})])
+        if isinstance(profitability_gate.get("by_horizon"), dict)
+        else [],
+        "min_weeks": (
+            int((profitability_gate.get("config") or {}).get("min_weeks") or 0)
+            if isinstance(profitability_gate.get("config"), dict)
+            else 0
+        ),
+    }
+
+
+def _build_execution_sanity_compact(execution_sanity: dict[str, Any]) -> dict[str, Any]:
+    execution_summary = execution_sanity.get("summary") if isinstance(execution_sanity.get("summary"), dict) else {}
+    execution_by_trader = _build_execution_by_trader_compact(
+        execution_sanity.get("by_trader") if isinstance(execution_sanity.get("by_trader"), dict) else {}
+    )
+    return {
+        "status": str(execution_sanity.get("status") or ""),
+        "orders_total": execution_summary.get("orders_total") if _is_number(execution_summary.get("orders_total")) else None,
+        "orders_rejected": execution_summary.get("orders_rejected") if _is_number(execution_summary.get("orders_rejected")) else None,
+        "cash_constrained_partial_fill": execution_summary.get("cash_constrained_partial_fill") if _is_number(execution_summary.get("cash_constrained_partial_fill")) else None,
+        "top_rejection_reason_categories": execution_summary.get("top_rejection_reason_categories") if isinstance(execution_summary.get("top_rejection_reason_categories"), list) else [],
+        "by_trader": execution_by_trader,
+    }
+
+
 def _build_promotion_evidence_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -1047,31 +1106,8 @@ def _build_promotion_evidence_compact(raw: Any) -> dict[str, Any] | None:
     for item in rows:
         if not isinstance(item, dict):
             continue
-        compact_row: dict[str, Any] = {
-            "trader_type": str(item.get("trader_type") or ""),
-            "horizon_used": item.get("horizon_used"),
-            "reason": str(item.get("reason") or ""),
-        }
-        for key in (
-            "cand_ret",
-            "eq_ret",
-            "gov_ret",
-            "cand_minus_eq_ret",
-            "gov_minus_cand_ret",
-            "gov_minus_eq_ret",
-            "cand_fitness",
-            "eq_fitness",
-            "gov_fitness",
-        ):
-            value = item.get(key)
-            if _is_number(value):
-                compact_row[key] = value
-        compact_rows.append(compact_row)
+        compact_rows.append(_build_promotion_evidence_compact_row(item))
     summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
-    execution_summary = execution_sanity.get("summary") if isinstance(execution_sanity.get("summary"), dict) else {}
-    execution_by_trader = _build_execution_by_trader_compact(
-        execution_sanity.get("by_trader") if isinstance(execution_sanity.get("by_trader"), dict) else {}
-    )
     return {
         "generated_at": str(raw.get("generated_at") or ""),
         "recommendation": {
@@ -1080,32 +1116,8 @@ def _build_promotion_evidence_compact(raw: Any) -> dict[str, Any] | None:
             "reason": str(recommendation.get("reason") or ""),
             "blockers": [str(item) for item in (recommendation.get("blockers") or []) if str(item or "").strip()],
         },
-        "profitability_gate": {
-            "status": str(profitability_gate.get("status") or ""),
-            "reason": str(profitability_gate.get("reason") or ""),
-            "decision_level": str(profitability_gate.get("decision_level") or ""),
-            "attribution_status": str(profitability_gate.get("attribution_status") or ""),
-            "advisory_level": str(profitability_gate.get("advisory_level") or ""),
-            "release_mode_guidance": str(profitability_gate.get("release_mode_guidance") or ""),
-            "blocks_formal_capital_action": False,
-            "blocks_readonly_diagnostics": bool(profitability_gate.get("blocks_readonly_diagnostics")),
-            "core_horizons": sorted([str(key) for key in list(profitability_gate.get("by_horizon") or {})])
-            if isinstance(profitability_gate.get("by_horizon"), dict)
-            else [],
-            "min_weeks": (
-                int((profitability_gate.get("config") or {}).get("min_weeks") or 0)
-                if isinstance(profitability_gate.get("config"), dict)
-                else 0
-            ),
-        },
-        "execution_sanity": {
-            "status": str(execution_sanity.get("status") or ""),
-            "orders_total": execution_summary.get("orders_total") if _is_number(execution_summary.get("orders_total")) else None,
-            "orders_rejected": execution_summary.get("orders_rejected") if _is_number(execution_summary.get("orders_rejected")) else None,
-            "cash_constrained_partial_fill": execution_summary.get("cash_constrained_partial_fill") if _is_number(execution_summary.get("cash_constrained_partial_fill")) else None,
-            "top_rejection_reason_categories": execution_summary.get("top_rejection_reason_categories") if isinstance(execution_summary.get("top_rejection_reason_categories"), list) else [],
-            "by_trader": execution_by_trader,
-        },
+        "profitability_gate": _build_profitability_gate_compact(profitability_gate),
+        "execution_sanity": _build_execution_sanity_compact(execution_sanity),
         "summary": {
             "traders_total": summary.get("traders_total") if _is_number(summary.get("traders_total")) else None,
             "traders_with_governed": summary.get("traders_with_governed") if _is_number(summary.get("traders_with_governed")) else None,
@@ -1123,17 +1135,7 @@ def _build_stock_selection_quality_compact(raw: Any) -> dict[str, Any] | None:
     for trader_type, item in by_trader.items():
         if not isinstance(item, dict):
             continue
-        rank_ic_by_horizon = (
-            item.get("rank_ic_by_horizon") if isinstance(item.get("rank_ic_by_horizon"), dict) else {}
-        )
-        compact_by_trader[str(trader_type)] = {
-            horizon: (
-                (rank_ic_by_horizon.get(horizon) or {}).get("rank_ic_mean")
-                if isinstance(rank_ic_by_horizon.get(horizon), dict)
-                else None
-            )
-            for horizon in ("5d", "10d", "20d", "60d")
-        }
+        compact_by_trader[str(trader_type)] = _build_stock_selection_quality_compact_row(item)
     return {
         "quality_run_id": str(raw.get("quality_run_id") or ""),
         "generated_at": str(raw.get("generated_at") or ""),
@@ -1149,6 +1151,30 @@ def _build_stock_selection_quality_compact(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def _build_stock_selection_quality_compact_row(item: dict[str, Any]) -> dict[str, Any]:
+    rank_ic_by_horizon = item.get("rank_ic_by_horizon") if isinstance(item.get("rank_ic_by_horizon"), dict) else {}
+    return {
+        horizon: (
+            (rank_ic_by_horizon.get(horizon) or {}).get("rank_ic_mean")
+            if isinstance(rank_ic_by_horizon.get(horizon), dict)
+            else None
+        )
+        for horizon in ("5d", "10d", "20d", "60d")
+    }
+
+
+def _build_style_fit_shadow_compact_row(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "status": str(item.get("status") or ""),
+        "style_fit_score_0_1": item.get("style_fit_score_0_1")
+        if _is_number(item.get("style_fit_score_0_1"))
+        else None,
+        "style_fit_bucket": str(item.get("style_fit_bucket") or ""),
+        "feature_scope_by_trader_ref": str(item.get("feature_scope_by_trader_ref") or ""),
+        "role_contract_version": str(item.get("role_contract_version") or ""),
+    }
+
+
 def _build_style_fit_shadow_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -1158,15 +1184,7 @@ def _build_style_fit_shadow_compact(raw: Any) -> dict[str, Any] | None:
     for trader_type, item in per_trader.items():
         if not isinstance(item, dict):
             continue
-        compact_by_trader[str(trader_type)] = {
-            "status": str(item.get("status") or ""),
-            "style_fit_score_0_1": item.get("style_fit_score_0_1")
-            if _is_number(item.get("style_fit_score_0_1"))
-            else None,
-            "style_fit_bucket": str(item.get("style_fit_bucket") or ""),
-            "feature_scope_by_trader_ref": str(item.get("feature_scope_by_trader_ref") or ""),
-            "role_contract_version": str(item.get("role_contract_version") or ""),
-        }
+        compact_by_trader[str(trader_type)] = _build_style_fit_shadow_compact_row(item)
     return {
         "generated_at": str(raw.get("generated_at") or ""),
         "as_of_date": str(raw.get("as_of_date") or ""),
@@ -1186,6 +1204,15 @@ def _build_style_fit_shadow_compact(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def _build_held_action_score_compact_row(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "status": str(item.get("status") or ""),
+        "held_action_count": int(item.get("held_action_count") or 0),
+        "score_0_1_mean": item.get("score_0_1_mean") if _is_number(item.get("score_0_1_mean")) else None,
+        "action_hint_counts": item.get("action_hint_counts") if isinstance(item.get("action_hint_counts"), dict) else {},
+    }
+
+
 def _build_held_action_score_compact(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -1195,12 +1222,7 @@ def _build_held_action_score_compact(raw: Any) -> dict[str, Any] | None:
     for trader_type, item in per_trader.items():
         if not isinstance(item, dict):
             continue
-        compact_by_trader[str(trader_type)] = {
-            "status": str(item.get("status") or ""),
-            "held_action_count": int(item.get("held_action_count") or 0),
-            "score_0_1_mean": item.get("score_0_1_mean") if _is_number(item.get("score_0_1_mean")) else None,
-            "action_hint_counts": item.get("action_hint_counts") if isinstance(item.get("action_hint_counts"), dict) else {},
-        }
+        compact_by_trader[str(trader_type)] = _build_held_action_score_compact_row(item)
     return {
         "generated_at": str(raw.get("generated_at") or ""),
         "as_of_date": str(raw.get("as_of_date") or ""),

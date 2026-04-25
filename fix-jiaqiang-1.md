@@ -5239,6 +5239,18 @@
     - 推荐方案（最省心）：把本阶段标为“RL 五层当前阶段只读职责迁移完成，正式行为放权未完成”，下一步转入收尾检查、红线守护和必要的真钱弱点独立立项；
     - 备选方案（更强但更复杂）：单独开启 `upstream_selection_loss / team_gate_loss` 钱效修复项目，但它属于赚钱能力增强，不再作为本阶段 RL 五层职责迁移收口的硬前置；
     - 停止条件：若下一步要改订单、仓位、Team Gate 权重、held H3 override、RL reward / observation / serving 输入，必须另立正式行为变更任务并重新跑对应 Money Gate（真钱门禁，人话：影响资金动作前必须证明不会伤钱）。
+  - 五层未来正式放权证据清单（2026-04-25，北京时间）：
+    - 我们想做什么：把“当前阶段已收口”和“未来若要正式放权还差什么”拆开写清，避免后续把只读完成误解成真钱主链已经接管；
+    - 为什么要做：对炒股赚钱来说，边界清楚能减少误改买卖、仓位和 held 主裁决的风险；但真正放权必须再证明不会伤钱，不能靠文档结论直接打开；
+    - 做完如何判断：任何新窗口都应先确认本清单对应层的证据是否齐备；证据不齐时，只允许继续只读复核、影子验证或独立真钱能力修复，不允许改正式行为；
+    - 第 1 层 selector 放权还差：需要新的 paired-control（配对对照，人话：同一批考题只改一个变量）证明目标 trader 钱效材料性正向、非目标 trader 未被带坏、`selector_money_first_v2` 通过、registry / manifest / factor matrix / history 可回滚，且 post-adopt freshness 已证明正式计划吃到同一版；
+    - 第 2 层 H2 held 辅助放权还差：`held_action_same_direction_assist_apply_candidate_compare.system_review_status` 必须不再是 `blocked`，`blocking_reason` 不能再是 `promotion_recommendation_blocked`，且 `formal_apply_candidate_allowed=true` 只能申请 H2 同方向辅助；H3 independent override 仍必须另跑重大行为变更；
+    - 第 3 层 posterior 仓位放权还差：若只做 Step C 评审，看 `posterior_step_c_review_ready` 即可；若要真钱仓位 enforce，必须 `position_sizing_posterior.ready_for_governed_enforce=true`，并补足窗口、trader 可信度、regime 可信度、回撤和风险边界证据；
+    - 第 4 层 Team Gate 放权还差：必须有长窗 compare 证明 Team Gate 相对 baseline / best_single 不再持续吃利润，同时 `formal_team_weight_change_allowed=true` 与 `formal_seat_budget_behavior_change_allowed=true`；当前 `team_gate_loss` 只能作为真钱能力修复线索，不是本阶段五层迁移失败票；
+    - 第 5 层 RL 主线放权还差：必须 `rl_closure_readiness.status` 从 `not_ready` 变为允许，`formal_rl_mainline_change_allowed=true`，且 `selection_scores_raw / effective_scores / ranked_symbols` 等 Step C 字段逐项达到 `ready_for_formal_deletion=true` 后，才允许讨论删除正式 RL serving 输入；
+    - 全局红线：任何会改变订单、仓位、Team Gate 权重、held 主裁决、RL reward / observation / serving 输入的动作，都必须按 `capital_behavior_change` 重新立项、重新跑正式证据链、保留回滚方案；
+    - 推荐方案（最省心）：本阶段到此收口，后续只维护红线和读板一致性；若要继续推进赚钱能力，优先把 `upstream_selection_loss / team_gate_loss` 独立为钱效修复项目；
+    - 备选方案（更强但更复杂）：逐层启动正式放权准备，但每一层都必须单独立项、单独 compare、单独验收，不得一次性宣称 RL 五层职责迁移已整体正式放权。
 
 ## 9）停止条件
 
