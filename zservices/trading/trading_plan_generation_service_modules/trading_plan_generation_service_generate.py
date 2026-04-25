@@ -13,7 +13,6 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
 )
-
 from zservices.trading.trading_plan_generation_service_modules import (
     trading_plan_generation_service_generate_plan_inputs as _plan_inputs,
 )
@@ -111,7 +110,6 @@ def _load_formal_capital_action_control() -> dict[str, Any]:
     warnings = [str(item or "") for item in (rec.get("warnings") or []) if str(item or "").strip()]
     gate_status = str(gate.get("status") or "unknown")
     gate_decision_level = str(gate.get("decision_level") or ("advisory" if gate_status == "fail" else "unknown"))
-    gate_blocks_capital = False
     legacy_profitability_only_block = (
         str(rec.get("decision") or "") == "propose_pause_and_investigate"
         and str(rec.get("reason") or "") == "profitability_gate_failed"
@@ -1151,6 +1149,91 @@ def _build_plan_metadata(
     return out
 
 
+def _resolve_generation_service_runtime_helpers(svc: Any) -> tuple[Any, ...]:
+    return (
+        svc.TradingPlanGenerationConfig,
+        svc.TeamDecisionCoordinator,
+        svc._apply_inverse_vol_governance_to_signals,
+        svc._apply_position_sizing_to_signals,
+        svc._attach_contract_validation,
+        svc._attach_snapshot_universe_exclusions_to_plan_diagnostics,
+        svc._baseline_plan_path_for,
+        svc._build_cost_model_snapshot,
+        svc._build_executable_orders_from_signals,
+        svc._build_executable_orders_summary,
+        svc._build_plan_summary,
+        svc._build_portfolio_for_planner,
+        svc._build_signals_summary,
+        svc._build_trade_gate_fact,
+        svc._build_trader_evidence_snapshot,
+        svc._build_trader_signals_from_stock_selection_snapshot,
+        svc._compute_auto_exclusions_for_snapshot,
+        svc._compute_effective_generation_config_for_day,
+        svc._compute_local_ohlcv_freshness,
+        svc._compute_local_volatility_evidence,
+        svc._date_minus_days,
+        svc._dedup_keep_order,
+        svc._derive_market_env_trader_suggestions_from_evidence,
+        svc._ensure_dir,
+        svc._extract_candidate_symbols_from_stock_selection_snapshot,
+        svc._extract_excluded_symbols_from_plan_inputs_payload,
+        svc._extract_stock_selection_snapshot_path,
+        svc._filter_stock_selection_snapshot_excluding_symbols,
+        svc._get_unified_data_manager,
+        svc._governed_plan_path_for,
+        svc._held_add_experiment_plan_path_for,
+        svc._merge_cap_factor,
+        svc._plan_path_for,
+        svc._risk_thresholds_from_ssot,
+        svc._suggest_cap_factor_from_market_env_evidence,
+        svc._to_jsonable,
+        svc._try_build_trading_plan_generation_config_from_ssot,
+        svc._try_get_market_env_evidence,
+        svc._try_load_json,
+        svc._try_load_local_ohlcv,
+        svc._try_load_paper_active_trading_policy_override,
+    )
+
+
+def _resolve_plan_generation_targets(trader_types: list[str] | None) -> list[str | None]:
+    raw_targets: list[str | None] = trader_types if trader_types else [None]
+    targets: list[str | None] = []
+    seen_target_labels: set[str] = set()
+    for raw_target in raw_targets:
+        target_text = str(raw_target or "").strip()
+        normalized_target: str | None = None if target_text in {"", "default"} else target_text
+        target_label = str(normalized_target or "default")
+        if target_label in seen_target_labels:
+            continue
+        seen_target_labels.add(target_label)
+        targets.append(normalized_target)
+    return targets
+
+
+def _resolve_base_risk_hard_limits(
+    *,
+    account_config: Any | None,
+    portfolio_diag: dict[str, Any],
+) -> dict[str, Any] | None:
+    if not isinstance(account_config, dict):
+        return None
+    ri = account_config.get("risk_inputs")
+    if not isinstance(ri, dict) or not ri:
+        return None
+    try:
+        from strategies.risk.risk_manager import RiskManager
+
+        base_risk_hard_limits = RiskManager().get_hard_risk_limits(dict(ri))
+        portfolio_diag["risk_hard_limits"] = base_risk_hard_limits
+        return base_risk_hard_limits
+    except Exception as exc:
+        portfolio_diag["risk_hard_limits"] = {
+            "status": "error",
+            "reasons": [f"risk_manager_error:{exc}"],
+        }
+        return None
+
+
 def generate_trading_plan_for_date(
     *,
     as_of_date: str,
@@ -1170,47 +1253,49 @@ def generate_trading_plan_for_date(
       - trading_plan: 可执行订单输出（SignalConverter long-only + 一手规则），至少包含 {orders, total_value, status}
     """
     import zservices.trading.trading_plan_generation_service as svc
-    TradingPlanGenerationConfig = svc.TradingPlanGenerationConfig
-    TeamDecisionCoordinator = svc.TeamDecisionCoordinator
-    _apply_inverse_vol_governance_to_signals = getattr(svc, "_apply_inverse_vol_governance_to_signals")
-    _apply_position_sizing_to_signals = getattr(svc, "_apply_position_sizing_to_signals")
-    _attach_contract_validation = getattr(svc, "_attach_contract_validation")
-    _attach_snapshot_universe_exclusions_to_plan_diagnostics = getattr(svc, "_attach_snapshot_universe_exclusions_to_plan_diagnostics")
-    _baseline_plan_path_for = getattr(svc, "_baseline_plan_path_for")
-    _build_cost_model_snapshot = getattr(svc, "_build_cost_model_snapshot")
-    _build_executable_orders_from_signals = getattr(svc, "_build_executable_orders_from_signals")
-    _build_executable_orders_summary = getattr(svc, "_build_executable_orders_summary")
-    _build_plan_summary = getattr(svc, "_build_plan_summary")
-    _build_portfolio_for_planner = getattr(svc, "_build_portfolio_for_planner")
-    _build_signals_summary = getattr(svc, "_build_signals_summary")
-    _build_trade_gate_fact = getattr(svc, "_build_trade_gate_fact")
-    _build_trader_evidence_snapshot = getattr(svc, "_build_trader_evidence_snapshot")
-    _build_trader_signals_from_stock_selection_snapshot = getattr(svc, "_build_trader_signals_from_stock_selection_snapshot")
-    _compute_auto_exclusions_for_snapshot = getattr(svc, "_compute_auto_exclusions_for_snapshot")
-    _compute_effective_generation_config_for_day = getattr(svc, "_compute_effective_generation_config_for_day")
-    _compute_local_ohlcv_freshness = getattr(svc, "_compute_local_ohlcv_freshness")
-    _compute_local_volatility_evidence = getattr(svc, "_compute_local_volatility_evidence")
-    _date_minus_days = getattr(svc, "_date_minus_days")
-    _dedup_keep_order = getattr(svc, "_dedup_keep_order")
-    _derive_market_env_trader_suggestions_from_evidence = getattr(svc, "_derive_market_env_trader_suggestions_from_evidence")
-    _ensure_dir = getattr(svc, "_ensure_dir")
-    _extract_candidate_symbols_from_stock_selection_snapshot = getattr(svc, "_extract_candidate_symbols_from_stock_selection_snapshot")
-    _extract_excluded_symbols_from_plan_inputs_payload = getattr(svc, "_extract_excluded_symbols_from_plan_inputs_payload")
-    _extract_stock_selection_snapshot_path = getattr(svc, "_extract_stock_selection_snapshot_path")
-    _filter_stock_selection_snapshot_excluding_symbols = getattr(svc, "_filter_stock_selection_snapshot_excluding_symbols")
-    _get_unified_data_manager = getattr(svc, "_get_unified_data_manager")
-    _governed_plan_path_for = getattr(svc, "_governed_plan_path_for")
-    _held_add_experiment_plan_path_for = getattr(svc, "_held_add_experiment_plan_path_for")
-    _merge_cap_factor = getattr(svc, "_merge_cap_factor")
-    _plan_path_for = getattr(svc, "_plan_path_for")
-    _risk_thresholds_from_ssot = getattr(svc, "_risk_thresholds_from_ssot")
-    _suggest_cap_factor_from_market_env_evidence = getattr(svc, "_suggest_cap_factor_from_market_env_evidence")
-    _to_jsonable = getattr(svc, "_to_jsonable")
-    _try_build_trading_plan_generation_config_from_ssot = getattr(svc, "_try_build_trading_plan_generation_config_from_ssot")
-    _try_get_market_env_evidence = getattr(svc, "_try_get_market_env_evidence")
-    _try_load_json = getattr(svc, "_try_load_json")
-    _try_load_local_ohlcv = getattr(svc, "_try_load_local_ohlcv")
-    _try_load_paper_active_trading_policy_override = getattr(svc, "_try_load_paper_active_trading_policy_override")
+    (
+        TradingPlanGenerationConfig,
+        TeamDecisionCoordinator,
+        _apply_inverse_vol_governance_to_signals,
+        _apply_position_sizing_to_signals,
+        _attach_contract_validation,
+        _attach_snapshot_universe_exclusions_to_plan_diagnostics,
+        _baseline_plan_path_for,
+        _build_cost_model_snapshot,
+        _build_executable_orders_from_signals,
+        _build_executable_orders_summary,
+        _build_plan_summary,
+        _build_portfolio_for_planner,
+        _build_signals_summary,
+        _build_trade_gate_fact,
+        _build_trader_evidence_snapshot,
+        _build_trader_signals_from_stock_selection_snapshot,
+        _compute_auto_exclusions_for_snapshot,
+        _compute_effective_generation_config_for_day,
+        _compute_local_ohlcv_freshness,
+        _compute_local_volatility_evidence,
+        _date_minus_days,
+        _dedup_keep_order,
+        _derive_market_env_trader_suggestions_from_evidence,
+        _ensure_dir,
+        _extract_candidate_symbols_from_stock_selection_snapshot,
+        _extract_excluded_symbols_from_plan_inputs_payload,
+        _extract_stock_selection_snapshot_path,
+        _filter_stock_selection_snapshot_excluding_symbols,
+        _get_unified_data_manager,
+        _governed_plan_path_for,
+        _held_add_experiment_plan_path_for,
+        _merge_cap_factor,
+        _plan_path_for,
+        _risk_thresholds_from_ssot,
+        _suggest_cap_factor_from_market_env_evidence,
+        _to_jsonable,
+        _try_build_trading_plan_generation_config_from_ssot,
+        _try_get_market_env_evidence,
+        _try_load_json,
+        _try_load_local_ohlcv,
+        _try_load_paper_active_trading_policy_override,
+    ) = _resolve_generation_service_runtime_helpers(svc)
 
     if not as_of_date:
         raise ValueError("as_of_date is required")
@@ -1229,36 +1314,15 @@ def generate_trading_plan_for_date(
 
     # Risk hard limits (optional): only when upstream provides explicit risk_inputs
     # derived from SSOT account snapshot (avoid faking risk inputs when missing).
-    base_risk_hard_limits: dict[str, Any] | None = None
-    if isinstance(account_config, dict):
-        ri = account_config.get("risk_inputs")
-        if isinstance(ri, dict) and ri:
-            try:
-                from strategies.risk.risk_manager import RiskManager
-
-                base_risk_hard_limits = RiskManager().get_hard_risk_limits(dict(ri))
-                portfolio_diag["risk_hard_limits"] = base_risk_hard_limits
-            except Exception as exc:
-                portfolio_diag["risk_hard_limits"] = {
-                    "status": "error",
-                    "reasons": [f"risk_manager_error:{exc}"],
-                }
-                base_risk_hard_limits = None
+    base_risk_hard_limits = _resolve_base_risk_hard_limits(
+        account_config=account_config,
+        portfolio_diag=portfolio_diag,
+    )
 
     # 生成计划的对象集合：若提供 trader_types，则逐一输出；否则输出 default。
     # 注意：传入字符串 "default" 时，正式语义仍是 canonical team/default plan，
     # 不能误当成第 5 个 trader 走 per-trader RL serving。
-    raw_targets: list[str | None] = trader_types if trader_types else [None]
-    targets: list[str | None] = []
-    seen_target_labels: set[str] = set()
-    for raw_target in raw_targets:
-        target_text = str(raw_target or "").strip()
-        normalized_target: str | None = None if target_text in {"", "default"} else target_text
-        target_label = str(normalized_target or "default")
-        if target_label in seen_target_labels:
-            continue
-        seen_target_labels.add(target_label)
-        targets.append(normalized_target)
+    targets = _resolve_plan_generation_targets(trader_types)
 
     # Evidence computed once per date (local SSOT only); reused across artifacts.
     market_env_evidence = _try_get_market_env_evidence(as_of_date=str(as_of_date))
@@ -1690,8 +1754,9 @@ def generate_trading_plan_for_date(
 
                     # Phase 0: PositionSizer（仓位上限层）
                     try:
-                        from config.unified_config_v2 import get_config_value
                         import os
+
+                        from config.unified_config_v2 import get_config_value
 
                         def _get_cfg(key_path: str, default: Any) -> Any:
                             # Env overrides (verification-friendly; does NOT persist SSOT).
@@ -1775,8 +1840,9 @@ def generate_trading_plan_for_date(
                     # Phase 1: ExitPolicy（卖出/减仓证据；cap-down only）
                     try:
                         try:
-                            from config.unified_config_v2 import get_config_value
                             import os
+
+                            from config.unified_config_v2 import get_config_value
 
                             def _get_cfg2(key_path: str, default: Any) -> Any:
                                 kp = str(key_path or "").strip()
@@ -2075,8 +2141,9 @@ def generate_trading_plan_for_date(
                     if str(tr_type) == "default":
                         # Phase 0: PositionSizer（仓位上限层）
                         try:
-                            from config.unified_config_v2 import get_config_value
                             import os
+
+                            from config.unified_config_v2 import get_config_value
 
                             def _get_cfg(key_path: str, default: Any) -> Any:
                                 # Env overrides (verification-friendly; does NOT persist SSOT).
@@ -2159,8 +2226,9 @@ def generate_trading_plan_for_date(
                         # Phase 1: ExitPolicy（卖出/减仓证据；cap-down only）
                         try:
                             try:
-                                from config.unified_config_v2 import get_config_value
                                 import os
+
+                                from config.unified_config_v2 import get_config_value
 
                                 def _get_cfg2(key_path: str, default: Any) -> Any:
                                     kp = str(key_path or "").strip()

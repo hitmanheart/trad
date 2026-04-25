@@ -1645,6 +1645,136 @@ def _build_lgbm_ranker_failure_payload(
     return payload
 
 
+def _build_lgbm_training_parameter_snapshot(
+    *,
+    resolved_training_profile_id: str,
+    training_profile_source: str,
+    train_window_months: int,
+    val_window_months: int,
+    test_window_months: int,
+    sample_time_decay_enabled: bool,
+    sample_time_decay_half_life_days: int,
+    sample_time_decay_weight_min: float,
+    sample_time_decay_weight_max: float,
+    market_state_weight_enabled: bool,
+    market_state_weight_profile: str,
+    max_date_yyyymmdd: str,
+    max_date_source: str,
+    new_feature_coverage_gate_mode: str,
+    allow_experimental_research_label_families: bool,
+    excluded_feature_groups: list[str] | None,
+    excluded_features: list[str] | None,
+    feature_scope_tracking: dict[str, Any],
+) -> dict[str, Any]:
+    resolved_excluded_feature_names: list[str] = []
+    seen_resolved_excluded: set[str] = set()
+    for trader_scope in list((feature_scope_tracking.get("feature_scope_details_by_trader") or {}).values()):
+        if not isinstance(trader_scope, dict):
+            continue
+        for item in list(trader_scope.get("resolved_excluded_feature_names") or []):
+            text = str(item or "")
+            if not text or text in seen_resolved_excluded:
+                continue
+            seen_resolved_excluded.add(text)
+            resolved_excluded_feature_names.append(text)
+
+    return {
+        "training_profile_id": str(resolved_training_profile_id),
+        "training_profile_source": str(training_profile_source),
+        "train_window_months": int(train_window_months),
+        "val_window_months": int(val_window_months),
+        "test_window_months": int(test_window_months),
+        "sample_time_decay_enabled": bool(sample_time_decay_enabled),
+        "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
+        "sample_time_decay_weight_min": float(sample_time_decay_weight_min),
+        "sample_time_decay_weight_max": float(sample_time_decay_weight_max),
+        "market_state_weight_enabled": bool(market_state_weight_enabled),
+        "market_state_weight_profile": str(market_state_weight_profile or ""),
+        "max_date_yyyymmdd": str(max_date_yyyymmdd),
+        "max_date_source": str(max_date_source),
+        "new_feature_coverage_gate_mode": str(new_feature_coverage_gate_mode or "strict"),
+        "allow_experimental_research_label_families": bool(allow_experimental_research_label_families),
+        "excluded_feature_groups": list(excluded_feature_groups or []),
+        "excluded_features": list(excluded_features or []),
+        "resolved_excluded_feature_names": list(resolved_excluded_feature_names),
+        "feature_scope_signature": str(feature_scope_tracking.get("aggregate_feature_scope_signature") or ""),
+        "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
+        "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
+        "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
+        "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
+        "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
+        "label_spec_overrides_by_trader": {},
+    }
+
+
+def _run_lgbm_stock_behavior_preflight_if_needed(
+    *,
+    job_id: str,
+    as_of_date: str,
+    total_traders: int,
+    total_started_at: float,
+    feature_scope_tracking: dict[str, Any],
+    trader_runtime_specs: dict[str, dict[str, Any]],
+    stock_behavior_feature_columns: list[str] | tuple[str, ...],
+    ensure_stock_behavior_range_ready: Any,
+) -> dict[str, Any]:
+    stock_behavior_feature_set = set(stock_behavior_feature_columns)
+    all_feature_cols = {
+        str(col)
+        for scope in list((feature_scope_tracking.get("feature_scope_details_by_trader") or {}).values())
+        if isinstance(scope, dict)
+        for col in list(scope.get("feature_cols") or [])
+    }
+    if not any(str(col) in stock_behavior_feature_set for col in all_feature_cols):
+        return {}
+
+    range_start = min(str(spec["cfg"].start_yyyymmdd) for spec in trader_runtime_specs.values())
+    range_end = max(str(spec["cfg"].end_yyyymmdd) for spec in trader_runtime_specs.values())
+    _emit_lgbm_ranker_progress(
+        {
+            "job_id": str(job_id),
+            "as_of_date": str(as_of_date),
+            "trader_type": "shared",
+            "trader_index": 0,
+            "trader_total": int(total_traders),
+            "phase": "stock_behavior_preflight_start",
+            "phase_progress_pct": 0.0,
+            "overall_progress_pct_est": 0.0,
+            "elapsed_min": 0.0,
+            "eta_min_est": None,
+            "required_start_date": str(range_start),
+            "required_end_date": str(range_end),
+        }
+    )
+    stock_behavior_preflight = ensure_stock_behavior_range_ready(
+        start_date=str(range_start),
+        end_date=str(range_end),
+        allow_refresh=True,
+        refresh_reason="lgbm_training_preflight",
+    )
+    _emit_lgbm_ranker_progress(
+        {
+            "job_id": str(job_id),
+            "as_of_date": str(as_of_date),
+            "trader_type": "shared",
+            "trader_index": 0,
+            "trader_total": int(total_traders),
+            "phase": "stock_behavior_preflight_done",
+            "phase_progress_pct": 100.0,
+            "overall_progress_pct_est": 2.0,
+            "elapsed_min": round(float(max(0.0, time.time() - total_started_at) / 60.0), 2),
+            "eta_min_est": None,
+            "required_start_date": str(range_start),
+            "required_end_date": str(range_end),
+            "expected_days": int(stock_behavior_preflight.get("expected_days") or 0),
+            "ready_days": int(stock_behavior_preflight.get("ready_days") or 0),
+            "missing_days": int(stock_behavior_preflight.get("missing_days") or 0),
+            "refreshed_days": int(stock_behavior_preflight.get("refreshed_days") or 0),
+        }
+    )
+    return dict(stock_behavior_preflight or {})
+
+
 def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     *,
     runtime_dir: Path,
@@ -1785,45 +1915,26 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         feature_scope_signature=str(feature_scope_tracking.get("aggregate_feature_scope_signature") or ""),
     )
     normalized_label_spec_overrides_by_trader: dict[str, dict[str, Any]] = {}
-    training_parameter_snapshot = {
-        "training_profile_id": str(resolved_training_profile_id),
-        "training_profile_source": str(training_profile_source),
-        "train_window_months": int(train_window_months),
-        "val_window_months": int(val_window_months),
-        "test_window_months": int(test_window_months),
-        "sample_time_decay_enabled": bool(sample_time_decay_enabled),
-        "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
-        "sample_time_decay_weight_min": float(sample_time_decay_weight_min),
-        "sample_time_decay_weight_max": float(sample_time_decay_weight_max),
-        "market_state_weight_enabled": bool(market_state_weight_enabled),
-        "market_state_weight_profile": str(market_state_weight_profile or ""),
-        "max_date_yyyymmdd": str(mx),
-        "max_date_source": str(max_date_source),
-        "new_feature_coverage_gate_mode": str(new_feature_coverage_gate_mode or "strict"),
-        "allow_experimental_research_label_families": bool(allow_experimental_research_label_families),
-        "excluded_feature_groups": list(excluded_feature_groups or []),
-        "excluded_features": list(excluded_features or []),
-        "resolved_excluded_feature_names": [],
-        "feature_scope_signature": str(feature_scope_tracking.get("aggregate_feature_scope_signature") or ""),
-        "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
-        "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
-        "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
-        "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
-        "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
-        "label_spec_overrides_by_trader": {},
-    }
-    resolved_excluded_feature_names: list[str] = []
-    seen_resolved_excluded: set[str] = set()
-    for trader_scope in list((feature_scope_tracking.get("feature_scope_details_by_trader") or {}).values()):
-        if not isinstance(trader_scope, dict):
-            continue
-        for item in list(trader_scope.get("resolved_excluded_feature_names") or []):
-            text = str(item or "")
-            if not text or text in seen_resolved_excluded:
-                continue
-            seen_resolved_excluded.add(text)
-            resolved_excluded_feature_names.append(text)
-    training_parameter_snapshot["resolved_excluded_feature_names"] = list(resolved_excluded_feature_names)
+    training_parameter_snapshot = _build_lgbm_training_parameter_snapshot(
+        resolved_training_profile_id=str(resolved_training_profile_id),
+        training_profile_source=str(training_profile_source),
+        train_window_months=int(train_window_months),
+        val_window_months=int(val_window_months),
+        test_window_months=int(test_window_months),
+        sample_time_decay_enabled=bool(sample_time_decay_enabled),
+        sample_time_decay_half_life_days=int(sample_time_decay_half_life_days),
+        sample_time_decay_weight_min=float(sample_time_decay_weight_min),
+        sample_time_decay_weight_max=float(sample_time_decay_weight_max),
+        market_state_weight_enabled=bool(market_state_weight_enabled),
+        market_state_weight_profile=str(market_state_weight_profile or ""),
+        max_date_yyyymmdd=str(mx),
+        max_date_source=str(max_date_source),
+        new_feature_coverage_gate_mode=str(new_feature_coverage_gate_mode or "strict"),
+        allow_experimental_research_label_families=bool(allow_experimental_research_label_families),
+        excluded_feature_groups=excluded_feature_groups,
+        excluded_features=excluded_features,
+        feature_scope_tracking=feature_scope_tracking,
+    )
 
     out_dir = model_dir / "stock_selection_lgbm_ranker"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2037,64 +2148,21 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         )
     training_parameter_snapshot["label_spec_overrides_by_trader"] = dict(normalized_label_spec_overrides_by_trader)
 
-    stock_behavior_feature_set = set(STOCK_BEHAVIOR_FEATURE_COLUMNS)
-    stock_behavior_preflight: dict[str, Any] = {}
-    all_feature_cols = {
-        str(col)
-        for scope in list((feature_scope_tracking.get("feature_scope_details_by_trader") or {}).values())
-        if isinstance(scope, dict)
-        for col in list(scope.get("feature_cols") or [])
-    }
-    if any(str(col) in stock_behavior_feature_set for col in all_feature_cols):
-        range_start = min(str(spec["cfg"].start_yyyymmdd) for spec in trader_runtime_specs.values())
-        range_end = max(str(spec["cfg"].end_yyyymmdd) for spec in trader_runtime_specs.values())
-        _emit_lgbm_ranker_progress(
-            {
-                "job_id": str(job_id),
-                "as_of_date": str(as_of_date),
-                "trader_type": "shared",
-                "trader_index": 0,
-                "trader_total": int(total_traders),
-                "phase": "stock_behavior_preflight_start",
-                "phase_progress_pct": 0.0,
-                "overall_progress_pct_est": 0.0,
-                "elapsed_min": 0.0,
-                "eta_min_est": None,
-                "required_start_date": str(range_start),
-                "required_end_date": str(range_end),
-            }
+    stock_behavior_preflight = _run_lgbm_stock_behavior_preflight_if_needed(
+        job_id=str(job_id),
+        as_of_date=str(as_of_date),
+        total_traders=int(total_traders),
+        total_started_at=float(total_started_at),
+        feature_scope_tracking=feature_scope_tracking,
+        trader_runtime_specs=trader_runtime_specs,
+        stock_behavior_feature_columns=STOCK_BEHAVIOR_FEATURE_COLUMNS,
+        ensure_stock_behavior_range_ready=ensure_stock_behavior_range_ready,
+    )
+    if stock_behavior_preflight and not bool(stock_behavior_preflight.get("success")):
+        return _failure_payload(
+            "stock_behavior_preflight_failed",
+            stock_behavior_preflight=stock_behavior_preflight,
         )
-        stock_behavior_preflight = ensure_stock_behavior_range_ready(
-            start_date=str(range_start),
-            end_date=str(range_end),
-            allow_refresh=True,
-            refresh_reason="lgbm_training_preflight",
-        )
-        _emit_lgbm_ranker_progress(
-            {
-                "job_id": str(job_id),
-                "as_of_date": str(as_of_date),
-                "trader_type": "shared",
-                "trader_index": 0,
-                "trader_total": int(total_traders),
-                "phase": "stock_behavior_preflight_done",
-                "phase_progress_pct": 100.0,
-                "overall_progress_pct_est": 2.0,
-                "elapsed_min": round(float(max(0.0, time.time() - total_started_at) / 60.0), 2),
-                "eta_min_est": None,
-                "required_start_date": str(range_start),
-                "required_end_date": str(range_end),
-                "expected_days": int(stock_behavior_preflight.get("expected_days") or 0),
-                "ready_days": int(stock_behavior_preflight.get("ready_days") or 0),
-                "missing_days": int(stock_behavior_preflight.get("missing_days") or 0),
-                "refreshed_days": int(stock_behavior_preflight.get("refreshed_days") or 0),
-            }
-        )
-        if not bool(stock_behavior_preflight.get("success")):
-            return _failure_payload(
-                "stock_behavior_preflight_failed",
-                stock_behavior_preflight=stock_behavior_preflight,
-            )
 
     def _shared_progress_cb(evt: dict[str, Any]) -> None:
         phase_pct = float(evt.get("phase_progress_pct") or 0.0)

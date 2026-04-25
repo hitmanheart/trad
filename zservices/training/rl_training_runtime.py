@@ -3383,9 +3383,9 @@ class _SeatPortfolioEnv(gym.Env):
         except Exception:
             date_values = None
         try:
-            setattr(env, "_seat_cached_close_values", close_values)
-            setattr(env, "_seat_cached_date_values", date_values)
-            setattr(env, "_seat_fast_views_ready", True)
+            env._seat_cached_close_values = close_values
+            env._seat_cached_date_values = date_values
+            env._seat_fast_views_ready = True
         except Exception:
             pass
         return env
@@ -5629,109 +5629,46 @@ def _initialize_training_runtime_contract_metadata(
     return observation_profile_diag
 
 
-@dataclass
-class TraderRLTrainingRunManifest:
-    run_id: str
-    created_at_utc: str
-    finished_at_utc: str | None
-    status: str  # running | completed | failed
-    trader_type: str
-    as_of_date: str | None
-    window_days: int
-    seed: int
-    git_commit: str | None
-    trigger_source: str
-    stages: dict[str, Any]
-    selection: dict[str, Any]
-    strategy_registry_snapshot: dict[str, Any]
-    metrics: dict[str, Any]
-    error: str | None
-    metadata: dict[str, Any]
-    warm_start: dict[str, Any]
-
-
-def run_scheduled_trader_rl_training_job(
-    *,
-    trader_type: str,
-    window_days: int | None = None,
-    trigger_source: str | None = None,
-    extra_metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    meta = dict(extra_metadata or {})
-    observation_profile_diag = _initialize_training_runtime_contract_metadata(meta)
+def _resolve_trader_rl_training_runtime_paths(meta: dict[str, Any]) -> tuple[Path, Path, Path]:
     pm = get_path_manager()
     runtime_dir = Path(str(meta.get("runtime_dir") or pm.get_runtime_dir()))
-    # Prefer canonical PathManager raw root. Callers may override via meta["data_root"].
     raw_root = pm.get_data_dir("raw")
     default_symbol_dir = raw_root / "stock" / "stock_daily" / "symbol"
     data_root = Path(str(meta.get("data_root") or default_symbol_dir))
-    data_root = _resolve_symbol_daily_dir(raw_or_symbol_dir=data_root)
+    return runtime_dir, raw_root, _resolve_symbol_daily_dir(raw_or_symbol_dir=data_root)
 
-    tt = _normalize_trader_type(trader_type)
-    window = int(window_days) if window_days is not None else _safe_int(meta.get("window_days"), 365)
-    trigger = str(trigger_source or meta.get("trigger_source") or "manual")
-    _assert_formal_schedule_does_not_use_legacy_env_family(
-        meta=meta,
-        trigger=trigger,
-    )
-    seed = _safe_int(meta.get("seed"), 42)
-    as_of_date = str(meta.get("as_of_date") or date.today().isoformat())
 
-    max_broad = _safe_int(meta.get("max_broad_symbols"), 200)
-    max_fine = _safe_int(meta.get("max_fine_symbols"), 300)
-    stage1_steps = _safe_int(meta.get("stage1_timesteps"), 50_000)
-    stage2_steps = _safe_int(meta.get("stage2_timesteps"), 20_000)
+def _resolve_trader_rl_training_basic_params(
+    *,
+    meta: dict[str, Any],
+    trader_type: str,
+    window_days: int | None,
+    trigger_source: str | None,
+) -> dict[str, Any]:
     window_size = _safe_int(meta.get("window_size"), 30)
-    # 最小所需行数：至少覆盖 ma60 + window_size。缺失时 fallback 会扩窗到该行数（见 _load_ohlcv_df）。
-    min_rows_required = _safe_int(meta.get("min_rows_required"), max(int(window_size) + 2, 70))
-    eval_episodes = _safe_int(meta.get("eval_episodes"), 15)
-    initial_balance = _safe_float(meta.get("initial_balance"), 100000.0)
-    device = str(meta.get("device") or "cpu")
-    meta.setdefault("schedule_mode", "formal")
-    meta.setdefault("mode", str(meta.get("schedule_mode") or "formal"))
-    env_family = str(meta.get("env_family") or _LEGACY_ENV_FAMILY_ID)
-    seat_symbol_count = _safe_int(meta.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT)
-    action_space_family = str(
-        _normalize_action_space_family_id(meta.get("action_space_family"), env_family=env_family)
-    )
-    seat_target_position_buckets_eff = _normalize_seat_target_position_buckets(meta.get("seat_target_position_buckets"))
-    disable_dynamic_risk_scaling = bool(meta.get("disable_dynamic_risk_scaling", False))
-    # Persist effective training-env toggle for replayability (facts-only).
-    meta.setdefault("disable_dynamic_risk_scaling", bool(disable_dynamic_risk_scaling))
-    # Fundamental feature flag (训练域可选):
-    # - Default OFF for manual runs to keep minimal verification loop stable.
-    # - Schedules may explicitly enable it; in that case we must keep warm-start + RL env aligned
-    #   on observation dim (fail-closed when analyzer init fails).
-    enable_fundamental_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_fundamental", False)
-    )
-    enable_fundamental = bool(enable_fundamental_requested)
-    fundamental_config = meta.get("fundamental_config")
-    fundamental_config = fundamental_config if isinstance(fundamental_config, dict) else None
-    (
-        enable_fundamental,
-        fundamental_analyzer,
-        fundamental_disabled_reason,
-        fundamental_resolution_mode,
-    ) = _resolve_optional_fundamental_analyzer(
-        enable_requested=bool(enable_fundamental),
-        fundamental_analyzer=None,
-        fundamental_config=fundamental_config,
-    )
+    return {
+        "tt": _normalize_trader_type(trader_type),
+        "window": int(window_days) if window_days is not None else _safe_int(meta.get("window_days"), 365),
+        "trigger": str(trigger_source or meta.get("trigger_source") or "manual"),
+        "seed": _safe_int(meta.get("seed"), 42),
+        "as_of_date": str(meta.get("as_of_date") or date.today().isoformat()),
+        "max_broad": _safe_int(meta.get("max_broad_symbols"), 200),
+        "max_fine": _safe_int(meta.get("max_fine_symbols"), 300),
+        "stage1_steps": _safe_int(meta.get("stage1_timesteps"), 50_000),
+        "stage2_steps": _safe_int(meta.get("stage2_timesteps"), 20_000),
+        "window_size": int(window_size),
+        "min_rows_required": _safe_int(meta.get("min_rows_required"), max(int(window_size) + 2, 70)),
+        "eval_episodes": _safe_int(meta.get("eval_episodes"), 15),
+        "initial_balance": _safe_float(meta.get("initial_balance"), 100000.0),
+        "device": str(meta.get("device") or "cpu"),
+    }
 
-    # Persist the effective fundamental toggle into metadata for replayability (facts-only).
-    meta.setdefault(
-        "fundamental",
-        _build_fundamental_runtime_metadata(
-            enabled_requested=bool(enable_fundamental_requested),
-            enabled_effective=bool(enable_fundamental),
-            disabled_reason=fundamental_disabled_reason,
-            resolution_mode=fundamental_resolution_mode,
-        ),
-    )
 
-    # ── Sector features (SSOT: ths_member + ths_daily) ──
-    # 业务语义：训练默认启用板块特征；Env 不负责读盘/下载，上游把列合并进 OHLCV DataFrame。
+def _initialize_sector_feature_runtime(
+    *,
+    meta: dict[str, Any],
+    observation_profile_diag: dict[str, Any],
+) -> dict[str, Any]:
     enable_sector_features_requested = bool(
         (observation_profile_diag.get("requested_switches") or {}).get("enable_sector_features", True)
     )
@@ -5794,6 +5731,124 @@ def run_scheduled_trader_rl_training_job(
         meta["sector_env_calibration_status"] = "default"
         meta["sector_env_model_version_id"] = ""
         meta["sector_env_calibration_source"] = "runtime_data/sector_env_model_last.json"
+
+    return {
+        "enable_sector_features": bool(enable_sector_features),
+        "enable_sector_weak_moneyflow_features": bool(enable_sector_weak_moneyflow_features),
+        "sector_provider": sector_provider,
+        "sector_disabled_reason": sector_disabled_reason,
+        "sector_calibration_snapshot": sector_calibration_snapshot,
+    }
+
+
+@dataclass
+class TraderRLTrainingRunManifest:
+    run_id: str
+    created_at_utc: str
+    finished_at_utc: str | None
+    status: str  # running | completed | failed
+    trader_type: str
+    as_of_date: str | None
+    window_days: int
+    seed: int
+    git_commit: str | None
+    trigger_source: str
+    stages: dict[str, Any]
+    selection: dict[str, Any]
+    strategy_registry_snapshot: dict[str, Any]
+    metrics: dict[str, Any]
+    error: str | None
+    metadata: dict[str, Any]
+    warm_start: dict[str, Any]
+
+
+def run_scheduled_trader_rl_training_job(
+    *,
+    trader_type: str,
+    window_days: int | None = None,
+    trigger_source: str | None = None,
+    extra_metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    meta = dict(extra_metadata or {})
+    observation_profile_diag = _initialize_training_runtime_contract_metadata(meta)
+    runtime_dir, raw_root, data_root = _resolve_trader_rl_training_runtime_paths(meta)
+    basic_params = _resolve_trader_rl_training_basic_params(
+        meta=meta,
+        trader_type=trader_type,
+        window_days=window_days,
+        trigger_source=trigger_source,
+    )
+    tt = str(basic_params["tt"])
+    window = int(basic_params["window"])
+    trigger = str(basic_params["trigger"])
+    _assert_formal_schedule_does_not_use_legacy_env_family(
+        meta=meta,
+        trigger=trigger,
+    )
+    seed = int(basic_params["seed"])
+    as_of_date = str(basic_params["as_of_date"])
+
+    max_broad = int(basic_params["max_broad"])
+    max_fine = int(basic_params["max_fine"])
+    stage1_steps = int(basic_params["stage1_steps"])
+    stage2_steps = int(basic_params["stage2_steps"])
+    window_size = int(basic_params["window_size"])
+    min_rows_required = int(basic_params["min_rows_required"])
+    eval_episodes = int(basic_params["eval_episodes"])
+    initial_balance = float(basic_params["initial_balance"])
+    device = str(basic_params["device"])
+    meta.setdefault("schedule_mode", "formal")
+    meta.setdefault("mode", str(meta.get("schedule_mode") or "formal"))
+    env_family = str(meta.get("env_family") or _LEGACY_ENV_FAMILY_ID)
+    seat_symbol_count = _safe_int(meta.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT)
+    action_space_family = str(
+        _normalize_action_space_family_id(meta.get("action_space_family"), env_family=env_family)
+    )
+    seat_target_position_buckets_eff = _normalize_seat_target_position_buckets(meta.get("seat_target_position_buckets"))
+    disable_dynamic_risk_scaling = bool(meta.get("disable_dynamic_risk_scaling", False))
+    # Persist effective training-env toggle for replayability (facts-only).
+    meta.setdefault("disable_dynamic_risk_scaling", bool(disable_dynamic_risk_scaling))
+    # Fundamental feature flag (训练域可选):
+    # - Default OFF for manual runs to keep minimal verification loop stable.
+    # - Schedules may explicitly enable it; in that case we must keep warm-start + RL env aligned
+    #   on observation dim (fail-closed when analyzer init fails).
+    enable_fundamental_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_fundamental", False)
+    )
+    enable_fundamental = bool(enable_fundamental_requested)
+    fundamental_config = meta.get("fundamental_config")
+    fundamental_config = fundamental_config if isinstance(fundamental_config, dict) else None
+    (
+        enable_fundamental,
+        fundamental_analyzer,
+        fundamental_disabled_reason,
+        fundamental_resolution_mode,
+    ) = _resolve_optional_fundamental_analyzer(
+        enable_requested=bool(enable_fundamental),
+        fundamental_analyzer=None,
+        fundamental_config=fundamental_config,
+    )
+
+    # Persist the effective fundamental toggle into metadata for replayability (facts-only).
+    meta.setdefault(
+        "fundamental",
+        _build_fundamental_runtime_metadata(
+            enabled_requested=bool(enable_fundamental_requested),
+            enabled_effective=bool(enable_fundamental),
+            disabled_reason=fundamental_disabled_reason,
+            resolution_mode=fundamental_resolution_mode,
+        ),
+    )
+
+    # ── Sector features (SSOT: ths_member + ths_daily) ──
+    # 业务语义：训练默认启用板块特征；Env 不负责读盘/下载，上游把列合并进 OHLCV DataFrame。
+    sector_runtime = _initialize_sector_feature_runtime(
+        meta=meta,
+        observation_profile_diag=observation_profile_diag,
+    )
+    enable_sector_features = bool(sector_runtime.get("enable_sector_features"))
+    enable_sector_weak_moneyflow_features = bool(sector_runtime.get("enable_sector_weak_moneyflow_features"))
+    sector_provider = sector_runtime.get("sector_provider")
 
     # ── CYQ features (SSOT: cyq_perf) ──
     enable_cyq_features_requested = bool(
