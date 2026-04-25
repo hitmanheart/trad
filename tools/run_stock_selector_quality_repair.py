@@ -165,65 +165,6 @@ def _build_experiment_accounting_change_items(
     feature_scope_experiment_code: str,
     feature_scope_experiment_note: str,
 ) -> list[dict[str, Any]]:
-    change_items = _build_experiment_accounting_change_items(
-        label_experiment_code=label_experiment_code,
-        label_experiment_kind=label_experiment_kind,
-        label_note=label_note,
-        label_overrides=label_overrides,
-        sample_half_life=sample_half_life,
-        feature_groups=feature_groups,
-        feature_names=feature_names,
-        effective_by_trader=dict(effective_by_trader),
-        effective_scope_delta_traders=list(effective_scope_delta_traders),
-        feature_scope_experiment_code=feature_scope_experiment_code,
-        feature_scope_experiment_note=feature_scope_experiment_note,
-    )
-    return change_items
-
-
-def _build_experiment_accounting(
-    *,
-    resolved_label_domain: dict[str, Any],
-    resolved_feature_scope_experiment: dict[str, Any],
-    retrain_exclude_feature_groups: list[str] | None,
-    retrain_exclude_features: list[str] | None,
-    merged_feature_scope_spec: dict[str, Any] | None,
-    effective_feature_scope_spec: dict[str, Any] | None,
-) -> dict[str, Any]:
-    label_domain_payload = dict(resolved_label_domain or {})
-    label_experiment_code = str(label_domain_payload.get("experiment_code") or "").strip()
-    label_experiment_kind = str(label_domain_payload.get("experiment_kind") or "").strip()
-    label_note = str(label_domain_payload.get("experiment_note") or "").strip()
-    label_overrides = dict(label_domain_payload.get("label_spec_overrides_by_trader") or {})
-    sample_half_life = label_domain_payload.get("sample_time_decay_half_life_days")
-    feature_scope_experiment_payload = dict(resolved_feature_scope_experiment or {})
-    feature_scope_experiment_code = str(feature_scope_experiment_payload.get("experiment_code") or "").strip()
-    feature_scope_experiment_note = str(feature_scope_experiment_payload.get("experiment_note") or "").strip()
-
-    feature_groups = [str(x) for x in list(retrain_exclude_feature_groups or []) if str(x).strip()]
-    feature_names = [str(x) for x in list(retrain_exclude_features or []) if str(x).strip()]
-
-    raw_scope_spec = dict(merged_feature_scope_spec or {})
-    effective_scope = dict(effective_feature_scope_spec or {})
-    raw_by_trader = raw_scope_spec.get("by_trader") if isinstance(raw_scope_spec.get("by_trader"), dict) else {}
-    effective_by_trader = effective_scope.get("by_trader") if isinstance(effective_scope.get("by_trader"), dict) else {}
-
-    raw_scope_delta_traders = sorted(
-        str(trader_type)
-        for trader_type, node in dict(raw_by_trader).items()
-        if isinstance(node, dict) and _scope_node_has_delta(node)
-    )
-    effective_scope_delta_traders = sorted(
-        str(trader_type)
-        for trader_type, node in dict(effective_by_trader).items()
-        if isinstance(node, dict) and _scope_node_has_delta(node)
-    )
-    feature_scope_hypothesis_by_trader = _build_feature_scope_hypothesis_by_trader(
-        raw_by_trader=dict(raw_by_trader),
-        effective_by_trader=dict(effective_by_trader),
-        effective_scope_delta_traders=list(effective_scope_delta_traders),
-    )
-
     change_items: list[dict[str, Any]] = []
     if label_experiment_code:
         change_items.append(
@@ -274,6 +215,65 @@ def _build_experiment_accounting(
                 "change_note": feature_scope_experiment_note,
             }
         )
+    return change_items
+
+
+def _build_experiment_accounting(
+    *,
+    resolved_label_domain: dict[str, Any],
+    resolved_feature_scope_experiment: dict[str, Any],
+    retrain_exclude_feature_groups: list[str] | None,
+    retrain_exclude_features: list[str] | None,
+    merged_feature_scope_spec: dict[str, Any] | None,
+    effective_feature_scope_spec: dict[str, Any] | None,
+) -> dict[str, Any]:
+    label_domain_payload = dict(resolved_label_domain or {})
+    label_experiment_code = str(label_domain_payload.get("experiment_code") or "").strip()
+    label_experiment_kind = str(label_domain_payload.get("experiment_kind") or "").strip()
+    label_note = str(label_domain_payload.get("experiment_note") or "").strip()
+    label_overrides = dict(label_domain_payload.get("label_spec_overrides_by_trader") or {})
+    sample_half_life = label_domain_payload.get("sample_time_decay_half_life_days")
+    feature_scope_experiment_payload = dict(resolved_feature_scope_experiment or {})
+    feature_scope_experiment_code = str(feature_scope_experiment_payload.get("experiment_code") or "").strip()
+    feature_scope_experiment_note = str(feature_scope_experiment_payload.get("experiment_note") or "").strip()
+
+    feature_groups = [str(x) for x in list(retrain_exclude_feature_groups or []) if str(x).strip()]
+    feature_names = [str(x) for x in list(retrain_exclude_features or []) if str(x).strip()]
+
+    raw_scope_spec = dict(merged_feature_scope_spec or {})
+    effective_scope = dict(effective_feature_scope_spec or {})
+    raw_by_trader = raw_scope_spec.get("by_trader") if isinstance(raw_scope_spec.get("by_trader"), dict) else {}
+    effective_by_trader = effective_scope.get("by_trader") if isinstance(effective_scope.get("by_trader"), dict) else {}
+
+    raw_scope_delta_traders = sorted(
+        str(trader_type)
+        for trader_type, node in dict(raw_by_trader).items()
+        if isinstance(node, dict) and _scope_node_has_delta(node)
+    )
+    effective_scope_delta_traders = sorted(
+        str(trader_type)
+        for trader_type, node in dict(effective_by_trader).items()
+        if isinstance(node, dict) and _scope_node_has_delta(node)
+    )
+    feature_scope_hypothesis_by_trader = _build_feature_scope_hypothesis_by_trader(
+        raw_by_trader=dict(raw_by_trader),
+        effective_by_trader=dict(effective_by_trader),
+        effective_scope_delta_traders=list(effective_scope_delta_traders),
+    )
+
+    change_items = _build_experiment_accounting_change_items(
+        label_experiment_code=label_experiment_code,
+        label_experiment_kind=label_experiment_kind,
+        label_note=label_note,
+        label_overrides=label_overrides,
+        sample_half_life=sample_half_life,
+        feature_groups=list(feature_groups),
+        feature_names=list(feature_names),
+        effective_by_trader=dict(effective_by_trader),
+        effective_scope_delta_traders=list(effective_scope_delta_traders),
+        feature_scope_experiment_code=feature_scope_experiment_code,
+        feature_scope_experiment_note=feature_scope_experiment_note,
+    )
 
     has_label_domain_delta = bool(label_experiment_code or label_overrides or sample_half_life is not None)
     has_factor_domain_delta = bool(feature_groups or feature_names or effective_scope_delta_traders)

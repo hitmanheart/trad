@@ -95,6 +95,24 @@ def _prepare_selector_repair_runtime(
     return runtime_dir, model_dir
 
 
+def _run_selector_repair(repair_tool, *, runtime_dir: Path, model_dir: Path, **overrides: Any) -> dict:
+    params: dict[str, Any] = {
+        "runtime_dir": runtime_dir,
+        "model_dir": model_dir,
+        "as_of_date": "2026-04-23",
+        "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+        "refresh_training_manifest_snapshot": False,
+        "manifest_path": None,
+        "run_retrain": False,
+        "auto_adopt": False,
+        "env_tag": "global",
+        "note": "demo",
+        "write": False,
+    }
+    params.update(overrides)
+    return repair_tool.run_stock_selector_quality_repair(**params)
+
+
 def _successful_retrain_result(
     *,
     training_profile_id: str = "profile_demo",
@@ -146,18 +164,11 @@ def _run_label_domain_experiment_retrain(
 
     monkeypatch.setattr(repair_tool, "_run_lgbm_retrain", _fake_retrain)
 
-    out = repair_tool.run_stock_selector_quality_repair(
+    out = _run_selector_repair(
+        repair_tool,
         runtime_dir=runtime_dir,
         model_dir=model_dir,
-        as_of_date="2026-04-23",
-        trader_types=["stable", "trend", "opportunistic", "explorer"],
-        refresh_training_manifest_snapshot=False,
-        manifest_path=None,
         run_retrain=True,
-        auto_adopt=False,
-        env_tag="global",
-        note="demo",
-        write=False,
         retrain_trader_label_domain_experiment=experiment_code,
         retrain_paired_control_run_id=paired_control_run_id,
     )
@@ -1098,18 +1109,14 @@ def test_run_stock_selector_quality_repair_can_retrain_and_adopt(tmp_path: Path,
         lambda **kwargs: {"success": True, "manifest_path": str(manifest_path.as_posix()), "version_id_after": "selector_v2"},
     )
 
-    out = repair_tool.run_stock_selector_quality_repair(
+    out = _run_selector_repair(
+        repair_tool,
         runtime_dir=runtime_dir,
         model_dir=model_dir,
         as_of_date="2026-04-13",
         trader_types=["stable", "trend"],
-        refresh_training_manifest_snapshot=False,
-        manifest_path=None,
         run_retrain=True,
         auto_adopt=True,
-        env_tag="global",
-        note="demo",
-        write=False,
     )
 
     assert out["status"] == "adopted"
@@ -1193,17 +1200,13 @@ def test_run_stock_selector_quality_repair_updates_independent_factor_matrix(tmp
         },
     )
 
-    out = repair_tool.run_stock_selector_quality_repair(
+    out = _run_selector_repair(
+        repair_tool,
         runtime_dir=runtime_dir,
         model_dir=model_dir,
         as_of_date="2026-04-13",
-        trader_types=["stable", "trend", "opportunistic", "explorer"],
-        refresh_training_manifest_snapshot=False,
-        manifest_path=None,
         run_retrain=True,
         auto_adopt=True,
-        env_tag="global",
-        note="demo",
         write=True,
         retrain_feature_scope_experiment="fscope_t",
         retrain_paired_control_run_id="pair_demo_scope_001",

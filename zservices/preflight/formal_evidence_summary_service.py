@@ -331,6 +331,102 @@ def _build_selector_pair_adopted_review(
     }
 
 
+def _selector_pair_review_decision(
+    *,
+    candidate: dict[str, Any],
+    baseline_score: dict[str, Any],
+    top10_materiality: str,
+    total_materiality: str,
+) -> tuple[str, str]:
+    if not baseline_score:
+        return "missing_baseline", "do_not_adopt_until_baseline_pair_exists"
+    if (
+        top10_materiality == "material_positive"
+        and total_materiality != "material_negative"
+        and str(candidate.get("record_status") or "") == "research_only_tested_pending_review"
+        and not bool(candidate.get("can_support_formal_adopt"))
+    ):
+        candidate_experiment = str(
+            candidate.get("research_only_label_domain_experiment")
+            or candidate.get("label_domain_experiment")
+            or candidate.get("trader_label_domain_experiment")
+            or ""
+        ).strip()
+        if candidate_experiment in FORMAL_SELECTOR_PRODUCTION_CANDIDATE_LABEL_DOMAIN_EXPERIMENTS:
+            return "positive_ready_for_production_candidate", "manual_adopt_positive_manifest_to_production"
+        return "positive_observe_until_formal_preset_exists", "observe_positive_until_formal_preset_exists"
+    if top10_materiality == "material_negative":
+        return "negative", "do_not_adopt"
+    if top10_materiality == "material_positive" and total_materiality != "material_negative":
+        return "positive_pending_review", "manual_review_required_before_adopt"
+    if total_materiality == "material_negative":
+        return "mixed_or_weak", "manual_review_required_before_adopt"
+    return "neutral_or_noise", "design_next_hypothesis_or_keep_observing"
+
+
+def _build_selector_pair_review_row(
+    *,
+    trader_type: str,
+    candidate: dict[str, Any],
+    baseline: dict[str, Any],
+    candidate_score: dict[str, Any],
+    baseline_score: dict[str, Any],
+    pair_id: str,
+) -> dict[str, Any]:
+    top10_delta = _score_delta(candidate_score, baseline_score, "weighted_top10_avg_return")
+    total_delta = _score_delta(candidate_score, baseline_score, "weighted_total_score")
+    top10_materiality = _selector_pair_delta_materiality(
+        top10_delta,
+        SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD,
+    )
+    total_materiality = _selector_pair_delta_materiality(
+        total_delta,
+        SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD,
+    )
+    review_status, adoption = _selector_pair_review_decision(
+        candidate=candidate,
+        baseline_score=baseline_score,
+        top10_materiality=top10_materiality,
+        total_materiality=total_materiality,
+    )
+    return {
+        "trader_type": trader_type,
+        "review_status": review_status,
+        "adoption_recommendation": adoption,
+        "pair_review_materiality_policy": SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY,
+        "top10_delta_materiality": top10_materiality,
+        "total_score_delta_materiality": total_materiality,
+        "materiality_thresholds": _selector_pair_review_materiality_thresholds(),
+        "experiment_domain": str(candidate.get("experiment_domain") or ""),
+        "label_domain_experiment": str(candidate.get("label_domain_experiment") or ""),
+        "trader_label_domain_experiment": str(candidate.get("trader_label_domain_experiment") or ""),
+        "feature_scope_experiment": str(candidate.get("feature_scope_experiment") or ""),
+        "paired_control_run_id": pair_id,
+        "candidate_role": str(candidate.get("paired_control_role") or ""),
+        "candidate_run_id": str(candidate.get("run_id") or ""),
+        "baseline_run_id": str(baseline.get("run_id") or "") if isinstance(baseline, dict) else "",
+        "candidate_record_status": str(candidate.get("record_status") or ""),
+        "baseline_record_status": str(baseline.get("record_status") or "") if isinstance(baseline, dict) else "",
+        "candidate_reference_kind": str(candidate.get("reference_kind") or ""),
+        "candidate_can_support_formal_adopt": bool(candidate.get("can_support_formal_adopt")),
+        "candidate_research_only_label_domain_experiment": str(
+            candidate.get("research_only_label_domain_experiment") or ""
+        ),
+        "candidate_weighted_top10_avg_return": candidate_score.get("weighted_top10_avg_return"),
+        "baseline_weighted_top10_avg_return": baseline_score.get("weighted_top10_avg_return"),
+        "delta_weighted_top10_avg_return": top10_delta,
+        "candidate_weighted_total_score": candidate_score.get("weighted_total_score"),
+        "baseline_weighted_total_score": baseline_score.get("weighted_total_score"),
+        "delta_weighted_total_score": total_delta,
+        "candidate_quality_history_path": str(candidate.get("stock_selection_quality_history_path") or ""),
+        "baseline_quality_history_path": (
+            str(baseline.get("stock_selection_quality_history_path") or "")
+            if isinstance(baseline, dict)
+            else ""
+        ),
+    }
+
+
 def _build_selector_repair_pair_reviews(
     *,
     stock_selector_factor_matrix: dict[str, Any] | None,
@@ -407,86 +503,15 @@ def _build_selector_repair_pair_reviews(
             continue
         baseline = records_by_pair_role.get((pair_id, "baseline_shared"), {})
         baseline_score = _extract_trader_final_score(baseline, trader_type) if isinstance(baseline, dict) else {}
-        top10_delta = _score_delta(candidate_score, baseline_score, "weighted_top10_avg_return")
-        total_delta = _score_delta(candidate_score, baseline_score, "weighted_total_score")
-        top10_materiality = _selector_pair_delta_materiality(
-            top10_delta,
-            SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD,
-        )
-        total_materiality = _selector_pair_delta_materiality(
-            total_delta,
-            SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD,
-        )
-        if not baseline_score:
-            review_status = "missing_baseline"
-            adoption = "do_not_adopt_until_baseline_pair_exists"
-        elif (
-            top10_materiality == "material_positive"
-            and total_materiality != "material_negative"
-            and str(candidate.get("record_status") or "") == "research_only_tested_pending_review"
-            and not bool(candidate.get("can_support_formal_adopt"))
-        ):
-            candidate_experiment = str(
-                candidate.get("research_only_label_domain_experiment")
-                or candidate.get("label_domain_experiment")
-                or candidate.get("trader_label_domain_experiment")
-                or ""
-            ).strip()
-            if candidate_experiment in FORMAL_SELECTOR_PRODUCTION_CANDIDATE_LABEL_DOMAIN_EXPERIMENTS:
-                review_status = "positive_ready_for_production_candidate"
-                adoption = "manual_adopt_positive_manifest_to_production"
-            else:
-                review_status = "positive_observe_until_formal_preset_exists"
-                adoption = "observe_positive_until_formal_preset_exists"
-        elif top10_materiality == "material_negative":
-            review_status = "negative"
-            adoption = "do_not_adopt"
-        elif top10_materiality == "material_positive" and total_materiality != "material_negative":
-            review_status = "positive_pending_review"
-            adoption = "manual_review_required_before_adopt"
-        elif total_materiality == "material_negative":
-            review_status = "mixed_or_weak"
-            adoption = "manual_review_required_before_adopt"
-        else:
-            review_status = "neutral_or_noise"
-            adoption = "design_next_hypothesis_or_keep_observing"
         reviews.append(
-            {
-                "trader_type": trader_type,
-                "review_status": review_status,
-                "adoption_recommendation": adoption,
-                "pair_review_materiality_policy": SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY,
-                "top10_delta_materiality": top10_materiality,
-                "total_score_delta_materiality": total_materiality,
-                "materiality_thresholds": _selector_pair_review_materiality_thresholds(),
-                "experiment_domain": str(candidate.get("experiment_domain") or ""),
-                "label_domain_experiment": str(candidate.get("label_domain_experiment") or ""),
-                "trader_label_domain_experiment": str(candidate.get("trader_label_domain_experiment") or ""),
-                "feature_scope_experiment": str(candidate.get("feature_scope_experiment") or ""),
-                "paired_control_run_id": pair_id,
-                "candidate_role": str(candidate.get("paired_control_role") or ""),
-                "candidate_run_id": str(candidate.get("run_id") or ""),
-                "baseline_run_id": str(baseline.get("run_id") or "") if isinstance(baseline, dict) else "",
-                "candidate_record_status": str(candidate.get("record_status") or ""),
-                "baseline_record_status": str(baseline.get("record_status") or "") if isinstance(baseline, dict) else "",
-                "candidate_reference_kind": str(candidate.get("reference_kind") or ""),
-                "candidate_can_support_formal_adopt": bool(candidate.get("can_support_formal_adopt")),
-                "candidate_research_only_label_domain_experiment": str(
-                    candidate.get("research_only_label_domain_experiment") or ""
-                ),
-                "candidate_weighted_top10_avg_return": candidate_score.get("weighted_top10_avg_return"),
-                "baseline_weighted_top10_avg_return": baseline_score.get("weighted_top10_avg_return"),
-                "delta_weighted_top10_avg_return": top10_delta,
-                "candidate_weighted_total_score": candidate_score.get("weighted_total_score"),
-                "baseline_weighted_total_score": baseline_score.get("weighted_total_score"),
-                "delta_weighted_total_score": total_delta,
-                "candidate_quality_history_path": str(candidate.get("stock_selection_quality_history_path") or ""),
-                "baseline_quality_history_path": (
-                    str(baseline.get("stock_selection_quality_history_path") or "")
-                    if isinstance(baseline, dict)
-                    else ""
-                ),
-            }
+            _build_selector_pair_review_row(
+                trader_type=trader_type,
+                candidate=candidate,
+                baseline=baseline if isinstance(baseline, dict) else {},
+                candidate_score=candidate_score,
+                baseline_score=baseline_score,
+                pair_id=pair_id,
+            )
         )
     return reviews
 

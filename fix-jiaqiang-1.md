@@ -3458,6 +3458,25 @@
 | 第 4 层 Team Gate / 团队调权 | Team Gate 只读解释、市场环境权重策略、席位预算诊断 | `证据化中 / 正式权重未放行` | 先补调权复盘表，解释为什么当前不更偏向强势 trader | 不改正式 Team Gate 权重，不绕过 seat / execution gate |
 | 第 5 层 RL 保留层 | RL incumbent basket serving、trader 内局部动作、held 微调 | `正式保留层 / 未外迁`；Step C 仅有输入瘦身候选，`ready_for_formal_deletion=no` | 继续复核 `selection_scores_raw / effective_scores / ranked_symbols` 的零行为清理证据 | 未到 `ready_for_formal_deletion=yes` 前不得删正式 RL serving 输入；不得把 H3 当已放行 |
 
+- 五层推进顺序原则与本轮第 2 / 第 5 层对照复核（2026-04-25，北京时间）
+  - 推荐推进顺序：按“职责依赖顺序”推进，但不按“上一层必须完美”机械等待；第 1 层 selector 是上游地基，第 2-4 层可以在第 1 层维护期继续只读补证据，第 5 层 RL 保留层只能在第 1-4 层边界清楚后讨论减负。
+  - 人话：先把“谁选票、谁解释风格和持仓、谁管仓位置信心、谁管团队调权”分清，再判断 RL 还能少管什么；不能因为某一层已经有读板，就直接砍 RL 正式输入。
+  - 本轮 runtime 复核数据源：`runtime_data/trading_plan_brief_last.json`、`runtime_data/review/review_case_pack_last.json`、`runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json`、`runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_last.json`、`runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json`、`runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json`。
+  - 第 2 层 H2 compare 最新复核：`held_action_same_direction_assist_apply_candidate_compare` 当前为 `status=ok / system_review_status=blocked / blocking_reason=promotion_recommendation_blocked / formal_apply_candidate_allowed=false`；这说明 H2 材料可读、可解释，但还不能进入真钱持仓辅助生效。
+  - 第 2 层边界结论：`responsibility_layer_2_completion.status=complete_h0_to_h2_readonly_assist_h3_frozen` 仍成立；`H3 independent_override` 继续冻结，不得把 `stable_exit_protection_semantics_v1` 的 research 正向或 H2 读板存在包装成正式 held 主裁决放权。
+  - 第 5 层 Step C 最新复核：`selection_scores_raw / effective_scores / ranked_symbols` 三个 system review 都是 `apply_path=readonly_or_zero_behavior / apply_path_status=ready_for_zero_behavior_cleanup / system_review_status=blocked / blocking_reason=rl_closure_readiness_not_ready / ready_for_deletion_discussion=true / ready_for_formal_deletion=false`。
+  - 第 5 层边界结论：当前只能继续讨论零行为清理，不得删除正式 RL serving 输入；`responsibility_layer_5_completion.status=complete_rl_retention_boundary_readonly` 只代表边界写清，不代表 RL 主线可以变更。
+  - 停止条件：只要 H2 仍是 `promotion_recommendation_blocked`，不得推进 H3 或正式 held 主裁决；只要任一 Step C 字段仍是 `ready_for_formal_deletion=false`，不得删除对应正式 RL serving 输入。
+  - 下一步最小动作：继续沿第 2 层补厚 H2 compare 的上游阻断解释，沿第 5 层保留 `ready_for_formal_deletion=false` 的硬边界；不回到重复 stable selector 标签题，不改正式 Team Gate 权重，不改订单或仓位。
+
+- `promotion_recommendation_blocked` 上游阻断下钻（2026-04-25，北京时间）
+  - 本轮结论：H2 当前不是 held 同向辅助结构本身先失败，而是被 promotion 证据链阻断；`held_action_same_direction_assist_apply_candidate_compare` 仍为 `status=ok / system_review_status=blocked / blocking_reason=promotion_recommendation_blocked / formal_apply_candidate_allowed=false`。
+  - promotion 直接证据：`promotion_evidence_last.json.profitability_gate.status=fail`，原因是 `candidate_worse_than_equal_weight: horizons=[20, 60]`；最近 4 个尾部窗口 `20d` 均值为 `-0.035510`，`60d` 均值为 `-0.063318`，说明候选链相对等权基准仍在吃利润。
+  - profit path 三类真钱拖累：`team_gate_loss.metric_value=-0.039153 / status=ready`，`upstream_selection_loss.metric_value=-0.012012 / status=ready / blockers=stale_plan_inputs_detected,paper_trading_feedback_insufficient_days`，`execution_constraint_loss.metric_value=49 / status=watch`。
+  - 当前优先级：第一优先先修证据链新鲜度与 promotion 阻断解释，避免拿 stale plan 或样本缺口误判 H2；第二优先复盘 Team Gate 为什么当前窗口弱于最强单 trader；第三优先再回看 upstream selection，但不要继续重复 stable S5/S6 近似标签题；execution constraint 只作观察，不直接当主损耗修。
+  - 人话：现在要先弄清“为什么真钱证据说系统整体还不如基准”，再谈让 H2 或 RL 减负往前走；不能因为 H2 读板存在，就绕过赚钱证据链直接上真钱辅助。
+  - 下一步最小动作：沿 `promotion_evidence_last.json` 的 `profitability_gate`、`profit_path_diagnostics_last.json` 的 `team_gate_loss / upstream_selection_loss`、以及 `plan_input_consistency_window_end.stale_plan_inputs=true` 做读板一致性复核；若确认为读板/新鲜度问题，优先修证据链；若确认为真实交易能力问题，再分 Team Gate 与 selector 各自处理。
+
 - 第 1 层：上游候选池 / 角色题库
   - 当前职责：
     - 决定“哪些股票更值得进入各 trader 候选池”；
