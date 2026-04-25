@@ -3675,6 +3675,83 @@ def _write_style_divergence_for_batch(
     write_results()
 
 
+def _run_serial_trader_training_batches(
+    *,
+    traders: list[str],
+    trader_plan_contexts: dict[str, dict[str, Any]],
+    args: argparse.Namespace,
+    results: dict[str, Any],
+    write_results: Callable[[], None],
+) -> None:
+    for tt in traders:
+        context = trader_plan_contexts.get(str(tt)) if isinstance(trader_plan_contexts.get(str(tt)), dict) else {}
+        planned = context.get("planned") if isinstance(context.get("planned"), dict) else {}
+        repeat_plan = context.get("repeat_plan") if isinstance(context.get("repeat_plan"), list) else []
+        if bool(args.dry_run):
+            continue
+
+        repeat_results: list[dict[str, Any]] = []
+        best_repeat_candidate_reports: dict[str, dict[str, Any]] = {}
+        primary_result: dict[str, Any] | None = None
+        for repeat_item in repeat_plan:
+            repeat_meta = dict(repeat_item.get("extra_metadata") or {})
+            repeat_index = int(repeat_item.get("repeat_index") or 0)
+            continue_overrides: dict[str, dict[str, Any]] = {}
+            if repeat_index > 1:
+                continue_overrides = build_continue_overrides_from_candidate_reports(
+                    trader_reports=best_repeat_candidate_reports,
+                    repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
+                )
+                repeat_meta.update(dict(continue_overrides.get(str(tt)) or {}))
+            repeat_search_signature = build_repeat_search_signature(
+                repeat_seed=int(repeat_item.get("seed") or 0),
+                continue_overrides=continue_overrides,
+                repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
+            )
+            res = run_scheduled_trader_rl_training_job(
+                trader_type=str(tt),
+                window_days=int(repeat_meta.get("window_days", 365)),
+                trigger_source="manual_batch.run_rl_training_from_schedule",
+                extra_metadata=repeat_meta,
+            )
+            best_repeat_candidate_reports = merge_best_repeat_candidate_reports(
+                current_best=best_repeat_candidate_reports,
+                candidate_reports={
+                    str(tt): build_repeat_candidate_report_from_training_result(
+                        trader_type=str(tt),
+                        result=res,
+                        continue_source_label="formal_repeat_previous_result",
+                    )
+                },
+                best_source_label="formal_repeat_best_so_far",
+            )
+            repeat_results.append(
+                _build_repeat_result_entry(
+                    repeat_item=repeat_item,
+                    continue_overrides=continue_overrides,
+                    trader_type=str(tt),
+                    repeat_search_signature=repeat_search_signature,
+                    result=res,
+                )
+            )
+            if primary_result is None and isinstance(res, dict):
+                primary_result = dict(res)
+            results["results_by_trader_type"][str(tt)] = {
+                "status": "done" if len(repeat_results) >= len(repeat_plan) else "running",
+                "planned": planned,
+                "result": dict(primary_result or {}),
+                "repeat_results": list(repeat_results),
+                "repeat_summary": _summarize_training_repeat_results(
+                    repeat_plan=repeat_plan,
+                    repeat_results=repeat_results,
+                ),
+                "repeat_search_reuse_diagnostics": build_repeat_search_reuse_diagnostics(
+                    repeat_reports=repeat_results,
+                ),
+            }
+            write_results()
+
+
 def _release_locks(locks: list[Any]) -> None:
     for lock in reversed(locks):
         try:
@@ -3904,73 +3981,13 @@ def main() -> int:
                         _write_results()
                         return results
                 else:
-                    for tt in traders:
-                        context = trader_plan_contexts.get(str(tt)) if isinstance(trader_plan_contexts.get(str(tt)), dict) else {}
-                        planned = context.get("planned") if isinstance(context.get("planned"), dict) else {}
-                        repeat_plan = context.get("repeat_plan") if isinstance(context.get("repeat_plan"), list) else []
-                        if bool(args.dry_run):
-                            continue
-
-                        repeat_results: list[dict[str, Any]] = []
-                        best_repeat_candidate_reports: dict[str, dict[str, Any]] = {}
-                        primary_result: dict[str, Any] | None = None
-                        for repeat_item in repeat_plan:
-                            repeat_meta = dict(repeat_item.get("extra_metadata") or {})
-                            repeat_index = int(repeat_item.get("repeat_index") or 0)
-                            continue_overrides: dict[str, dict[str, Any]] = {}
-                            if repeat_index > 1:
-                                continue_overrides = build_continue_overrides_from_candidate_reports(
-                                    trader_reports=best_repeat_candidate_reports,
-                                    repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
-                                )
-                                repeat_meta.update(dict(continue_overrides.get(str(tt)) or {}))
-                            repeat_search_signature = build_repeat_search_signature(
-                                repeat_seed=int(repeat_item.get("seed") or 0),
-                                continue_overrides=continue_overrides,
-                                repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
-                            )
-                            res = run_scheduled_trader_rl_training_job(
-                                trader_type=str(tt),
-                                window_days=int(repeat_meta.get("window_days", 365)),
-                                trigger_source="manual_batch.run_rl_training_from_schedule",
-                                extra_metadata=repeat_meta,
-                            )
-                            best_repeat_candidate_reports = merge_best_repeat_candidate_reports(
-                                current_best=best_repeat_candidate_reports,
-                                candidate_reports={
-                                    str(tt): build_repeat_candidate_report_from_training_result(
-                                        trader_type=str(tt),
-                                        result=res,
-                                        continue_source_label="formal_repeat_previous_result",
-                                    )
-                                },
-                                best_source_label="formal_repeat_best_so_far",
-                            )
-                            repeat_results.append(
-                                _build_repeat_result_entry(
-                                    repeat_item=repeat_item,
-                                    continue_overrides=continue_overrides,
-                                    trader_type=str(tt),
-                                    repeat_search_signature=repeat_search_signature,
-                                    result=res,
-                                )
-                            )
-                            if primary_result is None and isinstance(res, dict):
-                                primary_result = dict(res)
-                            results["results_by_trader_type"][str(tt)] = {
-                                "status": "done" if len(repeat_results) >= len(repeat_plan) else "running",
-                                "planned": planned,
-                                "result": dict(primary_result or {}),
-                                "repeat_results": list(repeat_results),
-                                "repeat_summary": _summarize_training_repeat_results(
-                                    repeat_plan=repeat_plan,
-                                    repeat_results=repeat_results,
-                                ),
-                                "repeat_search_reuse_diagnostics": build_repeat_search_reuse_diagnostics(
-                                    repeat_reports=repeat_results,
-                                ),
-                            }
-                            _write_results()
+                    _run_serial_trader_training_batches(
+                        traders=traders,
+                        trader_plan_contexts=trader_plan_contexts,
+                        args=args,
+                        results=results,
+                        write_results=_write_results,
+                    )
 
                 # ── Cross-trader style divergence report (facts-only) ─────────────────
                 try:

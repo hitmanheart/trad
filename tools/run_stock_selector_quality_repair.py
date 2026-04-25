@@ -3957,6 +3957,29 @@ def _extract_profitability_gate(promotion_evidence_payload: dict[str, Any] | Non
     return {}
 
 
+def _resolve_retrain_label_domain_experiment_codes(
+    *,
+    feature_scope_experiment: str,
+    shared_label_domain_experiment: str,
+    trader_label_domain_experiment: str,
+    research_trader_label_domain_experiment: str,
+) -> tuple[str, str, str]:
+    shared_label_domain, trader_label_domain, research_trader_label_domain = (
+        str(shared_label_domain_experiment or "").strip(),
+        str(trader_label_domain_experiment or "").strip(),
+        str(research_trader_label_domain_experiment or "").strip(),
+    )
+    if sum(1 for item in (shared_label_domain, trader_label_domain, research_trader_label_domain) if item) > 1:
+        raise ValueError("shared_label_domain_experiment_conflicts_with_trader_label_domain_experiment")
+    if str(feature_scope_experiment or "").strip() and (
+        shared_label_domain
+        or trader_label_domain
+        or research_trader_label_domain
+    ):
+        raise ValueError("feature_scope_experiment_conflicts_with_label_domain_experiment")
+    return shared_label_domain, trader_label_domain, research_trader_label_domain
+
+
 def _build_selector_quality_repair_context(
     *,
     paths: dict[str, Path],
@@ -4017,30 +4040,19 @@ def _resolve_selector_quality_repair_retrain_context(
         manual_sample_time_decay_half_life_days=retrain_sample_time_decay_half_life_days,
         manual_paired_control_role=str(retrain_paired_control_role or ""),
     )
-    label_domain_experiment_total = sum(
-        1
-        for item in (
-            str(retrain_shared_label_domain_experiment or "").strip(),
-            str(retrain_trader_label_domain_experiment or "").strip(),
-            str(retrain_research_trader_label_domain_experiment or "").strip(),
+    shared_label_domain, trader_label_domain, research_trader_label_domain = (
+        _resolve_retrain_label_domain_experiment_codes(
+            feature_scope_experiment=str(retrain_feature_scope_experiment or ""),
+            shared_label_domain_experiment=str(retrain_shared_label_domain_experiment or ""),
+            trader_label_domain_experiment=str(retrain_trader_label_domain_experiment or ""),
+            research_trader_label_domain_experiment=str(retrain_research_trader_label_domain_experiment or ""),
         )
-        if item
     )
-    if label_domain_experiment_total > 1:
-        raise ValueError("shared_label_domain_experiment_conflicts_with_trader_label_domain_experiment")
-    if str(retrain_shared_label_domain_experiment or "").strip() and str(retrain_trader_label_domain_experiment or "").strip():
-        raise ValueError("shared_label_domain_experiment_conflicts_with_trader_label_domain_experiment")
-    if str(retrain_feature_scope_experiment or "").strip() and (
-        str(retrain_shared_label_domain_experiment or "").strip()
-        or str(retrain_trader_label_domain_experiment or "").strip()
-        or str(retrain_research_trader_label_domain_experiment or "").strip()
-    ):
-        raise ValueError("feature_scope_experiment_conflicts_with_label_domain_experiment")
     resolved_label_domain = (
         resolved_research_trader_label_domain
-        if str(retrain_research_trader_label_domain_experiment or "").strip()
+        if research_trader_label_domain
         else resolved_trader_label_domain
-        if str(retrain_trader_label_domain_experiment or "").strip()
+        if trader_label_domain
         else resolved_shared_label_domain
     )
     resolved_feature_scope_experiment = _resolve_feature_scope_experiment(

@@ -5251,6 +5251,18 @@
     - 全局红线：任何会改变订单、仓位、Team Gate 权重、held 主裁决、RL reward / observation / serving 输入的动作，都必须按 `capital_behavior_change` 重新立项、重新跑正式证据链、保留回滚方案；
     - 推荐方案（最省心）：本阶段到此收口，后续只维护红线和读板一致性；若要继续推进赚钱能力，优先把 `upstream_selection_loss / team_gate_loss` 独立为钱效修复项目；
     - 备选方案（更强但更复杂）：逐层启动正式放权准备，但每一层都必须单独立项、单独 compare、单独验收，不得一次性宣称 RL 五层职责迁移已整体正式放权。
+  - H2 阻断解释收口（2026-04-25，北京时间）：
+    - 我们想做什么：解释第 2 层 `held_action_score` 为什么已经完成 H0-H2 只读/同方向辅助读板，却仍不能进入正式 H2 自动接线或 H3 held 主裁决；
+    - 为什么要做：对炒股赚钱来说，held 辅助信号本身可读不等于真钱链允许生效；如果绕过 promotion / profit path 阻断，可能把整体仍弱的票池或团队调权问题误放大到正式持仓动作里；
+    - 做完如何判断：`runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json` 当前必须仍读成 `status=ok / system_review_status=blocked / blocking_reason=promotion_recommendation_blocked / formal_apply_candidate_allowed=false`，且三读板同步显示未自动接线；
+    - 直接阻断层：H2 compare 的 `hard_blockers=[promotion_recommendation_blocked, profit_path_has_dominant_loss_layers]`，说明阻断来自系统级证据链，不是 `held_action_score` 结构化读板先失败；
+    - promotion 证据：`promotion_evidence_last.json` 当前 `inputs.offline_eval_window_end=2026-04-23 / recommendation.status=pending_review / decision=propose_pause_and_investigate / reason=paper_trading_feedback_insufficient_days / formal_capital_action_allowed=false`；
+    - profitability 证据：`profitability_gate.status=fail / reason=candidate_worse_than_equal_weight: horizons=[20, 60] / advisory_level=critical / release_mode_guidance=manual_review_or_canary_only`；最近尾部 4 个窗口 `2026-04-10, 2026-04-17, 2026-04-20, 2026-04-23` 中，`20d tail_mean_cand_minus_eq_ret=-0.031517`、`60d tail_mean_cand_minus_eq_ret=-0.058705`，均为 `negative_week_count=4`；
+    - profit path 证据：`profit_path_diagnostics_last.json::window_end=2026-04-23` 当前 `upstream_selection_loss.metric_value=-0.012541 / status=ready`、`team_gate_loss.metric_value=-0.039153 / status=ready`、`execution_constraint_loss.metric_value=0 / status=watch`；主损耗仍更像票池与团队调权，不是执行约束；
+    - freshness 排除项：`evidence_chain_freshness_last.json.status=ok / post_adopt_freshness.status=aligned_with_registry_current`，`trading_plan_offline_eval_last.json::stale_plan_inputs=false`；因此本轮不能再把 H2 阻断解释成旧的 selector 版本没刷新；
+    - paper 样本边界：`paper_trading_feedback_last.json` 当前 `portfolio_days=4`，这会让 promotion 继续保持 `pending_review`；它是正式资金行为谨慎原因，但不是否定 H2 只读职责迁移的证据；
+    - 归因结论：H2 当前处于 `readable_and_structurally_ready_but_system_blocked`，下一步不应重写 held 主脑，也不应推进 H3；真正需要另立项的是 `upstream_selection_loss / team_gate_loss` 钱效修复，或等待 paper 样本继续累积后再重看 promotion；
+    - 停止条件：只要 `promotion_recommendation_blocked` 未解除，`formal_apply_candidate_allowed=false` 未改变，就不得自动接线 H2、不得申请 H3 independent override、不得把 `stable_exit_protection_semantics_v1` 包装成第 5 层正式 held 主裁决。
 
 ## 9）停止条件
 

@@ -3432,23 +3432,7 @@ def _add_rl_step_c_formal_summary_fields(
     )
 
 
-def _add_responsibility_layer_formal_summary_fields(
-    summary: dict[str, Any],
-    *,
-    raw_inputs: dict[str, Any],
-) -> None:
-    summary["responsibility_layer_1_completion"] = build_responsibility_layer_1_completion_summary(
-        stock_selection_quality=summary.get("stock_selection_quality"),
-        style_fit_shadow_report=summary.get("style_fit_shadow_report"),
-        upstream_selection_repair_priority=summary.get("upstream_selection_repair_priority_summary"),
-    )
-    summary["responsibility_layer_1_capability_handoff"] = build_responsibility_layer_1_capability_handoff_summary(
-        stock_selection_quality=summary.get("stock_selection_quality"),
-        style_fit_shadow_report=summary.get("style_fit_shadow_report"),
-        upstream_selection_repair_priority=summary.get("upstream_selection_repair_priority_summary"),
-        responsibility_layer_1_completion=summary.get("responsibility_layer_1_completion"),
-        stock_selector_factor_matrix=raw_inputs.get("stock_selector_factor_matrix"),
-    )
+def _add_held_action_formal_summary_fields(summary: dict[str, Any]) -> None:
     summary["held_action_same_direction_assist_gate"] = build_held_action_same_direction_assist_gate_summary(
         held_action_formal_candidate_evidence=summary.get("held_action_formal_candidate_evidence"),
         offline_eval=summary.get("offline_eval"),
@@ -3477,6 +3461,26 @@ def _add_responsibility_layer_formal_summary_fields(
         held_action_h3_independent_override_readiness=summary.get("held_action_h3_independent_override_readiness"),
         held_quality_for_team_gate_shadow=summary.get("held_quality_for_team_gate_shadow"),
     )
+
+
+def _add_responsibility_layer_formal_summary_fields(
+    summary: dict[str, Any],
+    *,
+    raw_inputs: dict[str, Any],
+) -> None:
+    summary["responsibility_layer_1_completion"] = build_responsibility_layer_1_completion_summary(
+        stock_selection_quality=summary.get("stock_selection_quality"),
+        style_fit_shadow_report=summary.get("style_fit_shadow_report"),
+        upstream_selection_repair_priority=summary.get("upstream_selection_repair_priority_summary"),
+    )
+    summary["responsibility_layer_1_capability_handoff"] = build_responsibility_layer_1_capability_handoff_summary(
+        stock_selection_quality=summary.get("stock_selection_quality"),
+        style_fit_shadow_report=summary.get("style_fit_shadow_report"),
+        upstream_selection_repair_priority=summary.get("upstream_selection_repair_priority_summary"),
+        responsibility_layer_1_completion=summary.get("responsibility_layer_1_completion"),
+        stock_selector_factor_matrix=raw_inputs.get("stock_selector_factor_matrix"),
+    )
+    _add_held_action_formal_summary_fields(summary)
     summary["responsibility_layer_3_completion"] = build_responsibility_layer_3_completion_summary(
         position_sizing_posterior=summary.get("position_sizing_posterior"),
     )
