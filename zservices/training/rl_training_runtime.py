@@ -87,6 +87,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_completed_training_result_payload,
     _build_failed_training_history_entry,
     _build_failed_training_result_payload,
+    _build_fundamental_runtime_metadata,
     _build_incumbent_registry_entry_payload,
     _build_initial_progress_payload,
     _build_run_receipt_exception_payload,
@@ -131,13 +132,12 @@ from zservices.training.rl_training_runtime_promotion import (
     _resolve_compare_config,
 )
 from zservices.training.rl_training_runtime_schedule import (
-    build_repeat_candidate_report_from_training_result as _build_repeat_candidate_report_from_training_result,
     build_training_schedule_arrangement_summary as _build_training_schedule_arrangement_summary,
-    normalize_repeat_selection_mode as _normalize_repeat_selection_mode,
     normalize_training_schedule_mode as _normalize_training_schedule_mode,
     resolve_training_repeat_runs as _resolve_training_repeat_runs,
     resolve_training_repeat_seed_stride as _resolve_training_repeat_seed_stride,
     resolve_training_repeat_selection_mode as _resolve_training_repeat_selection_mode,
+    summarize_training_repeat_results as _summarize_training_repeat_results,  # noqa: F401
 )
 from zservices.training.serving_model_snapshots import sync_rl_serving_model_snapshots_for_trader
 
@@ -271,41 +271,6 @@ def _resolve_optional_fundamental_analyzer(
     _ = fundamental_config
     disabled_reason = "fundamental_analyzer_runtime_auto_init_disabled"
     return False, None, disabled_reason, "legacy_runtime_auto_init_disabled"
-
-
-def _build_fundamental_runtime_metadata(
-    *,
-    enabled_requested: bool,
-    enabled_effective: bool,
-    disabled_reason: str | None,
-    resolution_mode: str | None,
-) -> dict[str, Any]:
-    """构建训练 runtime 的基本面留痕摘要。
-
-    说明：
-    - 不改变任何训练行为，只把“正式主链默认关闭、这里只是历史残留可选兼容”的事实写清楚；
-    - 这些字段首先服务 manifest / handoff / shadow report 的可解释性，不是第二套训练控制入口；
-    - `mode` 继续保留旧 `legacy_*` 命名，避免打断既有 manifest / 测试 / 报表读取。
-    """
-    mode = str(resolution_mode or "disabled_by_request")
-    analyzer_source = "disabled"
-    if mode == "legacy_injected_analyzer":
-        analyzer_source = "historical_injected_analyzer"
-    elif mode == "legacy_runtime_auto_init_disabled":
-        analyzer_source = "historical_runtime_auto_init_disabled"
-
-    return {
-        "enabled_requested": bool(enabled_requested),
-        "enabled_effective": bool(enabled_effective),
-        "disabled_reason": disabled_reason,
-        "mode": mode,
-        "mode_note": "legacy_mode_name_retained_for_manifest_compatibility",
-        "analyzer_source": analyzer_source,
-        "compatibility_boundary": "historical_optional_only",
-        "formal_mainline_dependency": "not_required",
-        "formal_mainline_default": "disabled",
-        "mainline_policy": "default_off_legacy_opt_in",
-    }
 
 
 def _safe_int(v: Any, default: int) -> int:
@@ -594,154 +559,6 @@ def _init_stock_behavior_feature_provider(
         return True, StockBehaviorProvider(), None
     except Exception as exc:
         return False, None, f"stock_behavior_provider_init_failed:{exc}"
-
-
-def _extract_repeat_quality_gate_passed(result: dict[str, Any] | None) -> bool | None:
-    if not isinstance(result, dict):
-        return None
-    compare = (result.get("metrics") or {}).get("compare") if isinstance(result.get("metrics"), dict) else {}
-    compare = compare if isinstance(compare, dict) else {}
-    challenger = compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
-    if isinstance(challenger.get("quality_gate_passed"), bool):
-        return bool(challenger.get("quality_gate_passed"))
-    promotion = result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}
-    promotion_challenger = (
-        promotion.get("challenger_compare_summary")
-        if isinstance(promotion.get("challenger_compare_summary"), dict)
-        else {}
-    )
-    if isinstance(promotion_challenger.get("quality_gate_passed"), bool):
-        return bool(promotion_challenger.get("quality_gate_passed"))
-    return None
-
-
-def _extract_repeat_evidence_gate_passed(result: dict[str, Any] | None) -> bool | None:
-    if not isinstance(result, dict):
-        return None
-    evidence = result.get("evidence_gate") if isinstance(result.get("evidence_gate"), dict) else {}
-    if isinstance(evidence.get("passed"), bool):
-        return bool(evidence.get("passed"))
-    compare = (result.get("metrics") or {}).get("compare") if isinstance(result.get("metrics"), dict) else {}
-    compare = compare if isinstance(compare, dict) else {}
-    challenger = compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
-    if isinstance(challenger.get("evidence_gate_passed"), bool):
-        return bool(challenger.get("evidence_gate_passed"))
-    return None
-
-
-def _repeat_result_payload(item: dict[str, Any]) -> dict[str, Any]:
-    result = item.get("result") if isinstance(item.get("result"), dict) else {}
-    return result if isinstance(result, dict) else {}
-
-
-def _build_repeat_candidate_rank(
-    *,
-    item: dict[str, Any],
-    result: dict[str, Any],
-) -> tuple[tuple[int, int, int, float, float, float], int, str, float | None]:
-    run_id = _safe_str(result.get("run_id"))
-    candidate = _build_repeat_candidate_report_from_training_result(
-        trader_type=str(result.get("trader_type") or ""),
-        result=result,
-    )
-    metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
-    compare_score = candidate.get("compare_score")
-    profitability_after_fee = metrics.get("profitability_after_fee")
-    profitability = metrics.get("profitability_mean")
-    rank = (
-        1 if bool(candidate.get("artifact_id")) and bool(candidate.get("manifest_path")) else 0,
-        1 if candidate.get("quality_gate_passed") is True else 0,
-        1 if candidate.get("evidence_gate_passed") is True else 0,
-        float(compare_score if isinstance(compare_score, (int, float)) else float("-inf")),
-        float(profitability_after_fee if isinstance(profitability_after_fee, (int, float)) else float("-inf")),
-        float(profitability if isinstance(profitability, (int, float)) else float("-inf")),
-    )
-    return (
-        rank,
-        int(item.get("repeat_index") or 0),
-        str(run_id or ""),
-        float(profitability_after_fee) if isinstance(profitability_after_fee, (int, float)) else None,
-    )
-
-
-def _summarize_training_repeat_results(
-    *,
-    repeat_plan: list[dict[str, Any]] | None,
-    repeat_results: list[dict[str, Any]] | None,
-    primary_repeat_index: int = 1,
-) -> dict[str, Any]:
-    plan = [item for item in list(repeat_plan or []) if isinstance(item, dict)]
-    results = [item for item in list(repeat_results or []) if isinstance(item, dict)]
-    planned = int(len(plan))
-    completed = int(len(results))
-    first_plan = plan[0] if plan else {}
-    latest = results[-1] if results else {}
-    primary = next(
-        (
-            item
-            for item in results
-            if int(item.get("repeat_index") or 0) == int(primary_repeat_index)
-        ),
-        (results[0] if results else {}),
-    )
-    success_count = 0
-    quality_count = 0
-    evidence_count = 0
-    promoted_count = 0
-    run_ids: list[str] = []
-    best_repeat_index = 0
-    best_repeat_run_id = ""
-    best_repeat_net5: float | None = None
-    best_rank: tuple[int, int, int, float, float, float] | None = None
-    repeat_selection_modes: list[str] = []
-    for item in results:
-        result = _repeat_result_payload(item)
-        if bool(result.get("success")):
-            success_count += 1
-        if _extract_repeat_quality_gate_passed(result) is True:
-            quality_count += 1
-        if _extract_repeat_evidence_gate_passed(result) is True:
-            evidence_count += 1
-        promotion = result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}
-        if str(promotion.get("decision") or "") == "promote":
-            promoted_count += 1
-        run_id = _safe_str(result.get("run_id"))
-        if run_id:
-            run_ids.append(run_id)
-        selection_mode = _normalize_repeat_selection_mode(item.get("repeat_selection_mode"))
-        if selection_mode not in repeat_selection_modes:
-            repeat_selection_modes.append(selection_mode)
-        rank, candidate_repeat_index, candidate_run_id, candidate_net5 = _build_repeat_candidate_rank(
-            item=item,
-            result=result,
-        )
-        if best_rank is None or rank >= best_rank:
-            best_rank = rank
-            best_repeat_index = candidate_repeat_index
-            best_repeat_run_id = candidate_run_id
-            best_repeat_net5 = candidate_net5
-    return {
-        "repeat_runs_planned": int(planned),
-        "repeat_runs_completed": int(completed),
-        "repeat_seed_stride": int(first_plan.get("repeat_seed_stride") or 0),
-        "repeat_group_id": str(first_plan.get("repeat_group_id") or ""),
-        "base_seed": int(first_plan.get("seed") or 0) if first_plan else None,
-        "primary_repeat_index": int(primary.get("repeat_index") or (1 if results else primary_repeat_index)),
-        "primary_run_id": str((primary.get("result") or {}).get("run_id") or "") if primary else "",
-        "primary_repeat_selection_mode": _normalize_repeat_selection_mode(primary.get("repeat_selection_mode")),
-        "latest_run_id": str((latest.get("result") or {}).get("run_id") or "") if latest else "",
-        "latest_repeat_index": int(latest.get("repeat_index") or 0) if latest else 0,
-        "latest_repeat_selection_mode": _normalize_repeat_selection_mode(latest.get("repeat_selection_mode")),
-        "best_repeat_index": int(best_repeat_index),
-        "best_repeat_run_id": str(best_repeat_run_id),
-        "best_repeat_net5": float(best_repeat_net5) if best_repeat_net5 is not None else None,
-        "repeat_selection_modes": list(repeat_selection_modes),
-        "successful_runs": int(success_count),
-        "quality_gate_passed_runs": int(quality_count),
-        "evidence_gate_passed_runs": int(evidence_count),
-        "promoted_runs": int(promoted_count),
-        "run_ids": list(run_ids),
-    }
 
 
 def _default_algo_learning_rate(algo_cls: type[BaseAlgorithm]) -> float:

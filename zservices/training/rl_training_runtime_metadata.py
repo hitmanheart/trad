@@ -44,6 +44,35 @@ def _normalize_optimization_lane(raw: Any) -> str:
     return "baseline"
 
 
+def _build_fundamental_runtime_metadata(
+    *,
+    enabled_requested: bool,
+    enabled_effective: bool,
+    disabled_reason: str | None,
+    resolution_mode: str | None,
+) -> dict[str, Any]:
+    """构建训练 runtime 的基本面留痕摘要，不改变旧 analyzer 解析策略。"""
+    mode = str(resolution_mode or "disabled_by_request")
+    analyzer_source = "disabled"
+    if mode == "legacy_injected_analyzer":
+        analyzer_source = "historical_injected_analyzer"
+    elif mode == "legacy_runtime_auto_init_disabled":
+        analyzer_source = "historical_runtime_auto_init_disabled"
+
+    return {
+        "enabled_requested": bool(enabled_requested),
+        "enabled_effective": bool(enabled_effective),
+        "disabled_reason": disabled_reason,
+        "mode": mode,
+        "mode_note": "legacy_mode_name_retained_for_manifest_compatibility",
+        "analyzer_source": analyzer_source,
+        "compatibility_boundary": "historical_optional_only",
+        "formal_mainline_dependency": "not_required",
+        "formal_mainline_default": "disabled",
+        "mainline_policy": "default_off_legacy_opt_in",
+    }
+
+
 def _build_optimization_summary_line(
     *,
     lane: str,

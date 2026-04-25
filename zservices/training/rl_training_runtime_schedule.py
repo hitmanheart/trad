@@ -161,6 +161,154 @@ def build_repeat_candidate_report_from_training_result(
     }
 
 
+def extract_repeat_quality_gate_passed(result: dict[str, Any] | None) -> bool | None:
+    if not isinstance(result, dict):
+        return None
+    compare = (result.get("metrics") or {}).get("compare") if isinstance(result.get("metrics"), dict) else {}
+    compare = compare if isinstance(compare, dict) else {}
+    challenger = compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
+    if isinstance(challenger.get("quality_gate_passed"), bool):
+        return bool(challenger.get("quality_gate_passed"))
+    promotion = result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}
+    promotion_challenger = (
+        promotion.get("challenger_compare_summary")
+        if isinstance(promotion.get("challenger_compare_summary"), dict)
+        else {}
+    )
+    if isinstance(promotion_challenger.get("quality_gate_passed"), bool):
+        return bool(promotion_challenger.get("quality_gate_passed"))
+    return None
+
+
+def extract_repeat_evidence_gate_passed(result: dict[str, Any] | None) -> bool | None:
+    if not isinstance(result, dict):
+        return None
+    evidence = result.get("evidence_gate") if isinstance(result.get("evidence_gate"), dict) else {}
+    if isinstance(evidence.get("passed"), bool):
+        return bool(evidence.get("passed"))
+    compare = (result.get("metrics") or {}).get("compare") if isinstance(result.get("metrics"), dict) else {}
+    compare = compare if isinstance(compare, dict) else {}
+    challenger = compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
+    if isinstance(challenger.get("evidence_gate_passed"), bool):
+        return bool(challenger.get("evidence_gate_passed"))
+    return None
+
+
+def _repeat_result_payload(item: dict[str, Any]) -> dict[str, Any]:
+    result = item.get("result") if isinstance(item.get("result"), dict) else {}
+    return result if isinstance(result, dict) else {}
+
+
+def _build_repeat_candidate_rank(
+    *,
+    item: dict[str, Any],
+    result: dict[str, Any],
+) -> tuple[tuple[int, int, int, float, float, float], int, str, float | None]:
+    run_id = str(safe_str(result.get("run_id")))
+    candidate = build_repeat_candidate_report_from_training_result(
+        trader_type=str(result.get("trader_type") or ""),
+        result=result,
+    )
+    metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
+    compare_score = candidate.get("compare_score")
+    profitability_after_fee = metrics.get("profitability_after_fee")
+    profitability = metrics.get("profitability_mean")
+    rank = (
+        1 if bool(candidate.get("artifact_id")) and bool(candidate.get("manifest_path")) else 0,
+        1 if candidate.get("quality_gate_passed") is True else 0,
+        1 if candidate.get("evidence_gate_passed") is True else 0,
+        float(compare_score if isinstance(compare_score, (int, float)) else float("-inf")),
+        float(profitability_after_fee if isinstance(profitability_after_fee, (int, float)) else float("-inf")),
+        float(profitability if isinstance(profitability, (int, float)) else float("-inf")),
+    )
+    return (
+        rank,
+        int(item.get("repeat_index") or 0),
+        str(run_id or ""),
+        float(profitability_after_fee) if isinstance(profitability_after_fee, (int, float)) else None,
+    )
+
+
+def summarize_training_repeat_results(
+    *,
+    repeat_plan: list[dict[str, Any]] | None,
+    repeat_results: list[dict[str, Any]] | None,
+    primary_repeat_index: int = 1,
+) -> dict[str, Any]:
+    plan = [item for item in list(repeat_plan or []) if isinstance(item, dict)]
+    results = [item for item in list(repeat_results or []) if isinstance(item, dict)]
+    planned = int(len(plan))
+    completed = int(len(results))
+    first_plan = plan[0] if plan else {}
+    latest = results[-1] if results else {}
+    primary = next(
+        (
+            item
+            for item in results
+            if int(item.get("repeat_index") or 0) == int(primary_repeat_index)
+        ),
+        (results[0] if results else {}),
+    )
+    success_count = 0
+    quality_count = 0
+    evidence_count = 0
+    promoted_count = 0
+    run_ids: list[str] = []
+    best_repeat_index = 0
+    best_repeat_run_id = ""
+    best_repeat_net5: float | None = None
+    best_rank: tuple[int, int, int, float, float, float] | None = None
+    repeat_selection_modes: list[str] = []
+    for item in results:
+        result = _repeat_result_payload(item)
+        if bool(result.get("success")):
+            success_count += 1
+        if extract_repeat_quality_gate_passed(result) is True:
+            quality_count += 1
+        if extract_repeat_evidence_gate_passed(result) is True:
+            evidence_count += 1
+        promotion = result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}
+        if str(promotion.get("decision") or "") == "promote":
+            promoted_count += 1
+        run_id = str(safe_str(result.get("run_id")))
+        if run_id:
+            run_ids.append(run_id)
+        selection_mode = normalize_repeat_selection_mode(item.get("repeat_selection_mode"))
+        if selection_mode not in repeat_selection_modes:
+            repeat_selection_modes.append(selection_mode)
+        rank, candidate_repeat_index, candidate_run_id, candidate_net5 = _build_repeat_candidate_rank(
+            item=item,
+            result=result,
+        )
+        if best_rank is None or rank >= best_rank:
+            best_rank = rank
+            best_repeat_index = candidate_repeat_index
+            best_repeat_run_id = candidate_run_id
+            best_repeat_net5 = candidate_net5
+    return {
+        "repeat_runs_planned": int(planned),
+        "repeat_runs_completed": int(completed),
+        "repeat_seed_stride": int(first_plan.get("repeat_seed_stride") or 0),
+        "repeat_group_id": str(first_plan.get("repeat_group_id") or ""),
+        "base_seed": int(first_plan.get("seed") or 0) if first_plan else None,
+        "primary_repeat_index": int(primary.get("repeat_index") or (1 if results else primary_repeat_index)),
+        "primary_run_id": str((primary.get("result") or {}).get("run_id") or "") if primary else "",
+        "primary_repeat_selection_mode": normalize_repeat_selection_mode(primary.get("repeat_selection_mode")),
+        "latest_run_id": str((latest.get("result") or {}).get("run_id") or "") if latest else "",
+        "latest_repeat_index": int(latest.get("repeat_index") or 0) if latest else 0,
+        "latest_repeat_selection_mode": normalize_repeat_selection_mode(latest.get("repeat_selection_mode")),
+        "best_repeat_index": int(best_repeat_index),
+        "best_repeat_run_id": str(best_repeat_run_id),
+        "best_repeat_net5": float(best_repeat_net5) if best_repeat_net5 is not None else None,
+        "repeat_selection_modes": list(repeat_selection_modes),
+        "successful_runs": int(success_count),
+        "quality_gate_passed_runs": int(quality_count),
+        "evidence_gate_passed_runs": int(evidence_count),
+        "promoted_runs": int(promoted_count),
+        "run_ids": list(run_ids),
+    }
+
+
 def _rank_repeat_candidate_report(node: dict[str, Any]) -> tuple[int, int, int, float, float, float, float]:
     metrics = node.get("metrics") if isinstance(node.get("metrics"), dict) else {}
     compare_score = _coerce_float(node.get("compare_score"))

@@ -18,6 +18,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_training_progress_finish_payload,
     _build_training_progress_reset_payload,
 )
+from zservices.training.rl_training_runtime_schedule import summarize_training_repeat_results
 
 
 @pytest.fixture(autouse=True)
@@ -477,6 +478,124 @@ def test_training_progress_payloads_preserve_contract_shape(tmp_path: Path) -> N
         "eta_sec": None,
     }
     assert exception_payload["error"] == "boom"
+
+
+def test_training_repeat_summary_preserves_contract_shape() -> None:
+    repeat_plan = [
+        {
+            "repeat_index": 1,
+            "repeat_seed_stride": 7,
+            "seed": 100,
+            "repeat_group_id": "group_1",
+            "repeat_selection_mode": "new_pool",
+        },
+        {
+            "repeat_index": 2,
+            "repeat_seed_stride": 7,
+            "seed": 107,
+            "repeat_group_id": "group_1",
+            "repeat_selection_mode": "same_pool",
+        },
+    ]
+    repeat_results = [
+        {
+            "repeat_index": 1,
+            "repeat_selection_mode": "new_pool",
+            "result": {
+                "success": True,
+                "run_id": "run_1",
+                "trader_type": "stable",
+                "artifact_id": "artifact_1",
+                "manifest_path": "/tmp/run_1/manifest.json",
+                "metrics": {
+                    "compare": {
+                        "challenger_summary": {
+                            "quality_gate_passed": True,
+                            "evidence_gate_passed": True,
+                            "profitability_after_fee": 0.01,
+                            "profitability_mean": 0.02,
+                        }
+                    }
+                },
+                "evidence_gate": {"passed": True},
+                "promotion_decision": {
+                    "decision": "hold",
+                    "challenger_compare_score": 1.0,
+                },
+            },
+        },
+        {
+            "repeat_index": 2,
+            "repeat_selection_mode": "same_pool",
+            "result": {
+                "success": True,
+                "run_id": "run_2",
+                "trader_type": "stable",
+                "artifact_id": "artifact_2",
+                "manifest_path": "/tmp/run_2/manifest.json",
+                "metrics": {
+                    "compare": {
+                            "challenger_summary": {
+                                "quality_gate_passed": True,
+                                "evidence_gate_passed": True,
+                                "profitability_after_fee": 0.03,
+                                "profitability_mean": 0.04,
+                            }
+                    }
+                },
+                "evidence_gate": {"passed": True},
+                "promotion_decision": {
+                    "decision": "promote",
+                    "challenger_compare_score": 2.0,
+                },
+            },
+        },
+    ]
+
+    summary = summarize_training_repeat_results(
+        repeat_plan=repeat_plan,
+        repeat_results=repeat_results,
+        primary_repeat_index=1,
+    )
+
+    assert list(summary.keys()) == [
+        "repeat_runs_planned",
+        "repeat_runs_completed",
+        "repeat_seed_stride",
+        "repeat_group_id",
+        "base_seed",
+        "primary_repeat_index",
+        "primary_run_id",
+        "primary_repeat_selection_mode",
+        "latest_run_id",
+        "latest_repeat_index",
+        "latest_repeat_selection_mode",
+        "best_repeat_index",
+        "best_repeat_run_id",
+        "best_repeat_net5",
+        "repeat_selection_modes",
+        "successful_runs",
+        "quality_gate_passed_runs",
+        "evidence_gate_passed_runs",
+        "promoted_runs",
+        "run_ids",
+    ]
+    assert summary["repeat_runs_planned"] == 2
+    assert summary["repeat_runs_completed"] == 2
+    assert summary["repeat_seed_stride"] == 7
+    assert summary["repeat_group_id"] == "group_1"
+    assert summary["base_seed"] == 100
+    assert summary["primary_run_id"] == "run_1"
+    assert summary["latest_run_id"] == "run_2"
+    assert summary["best_repeat_index"] == 2
+    assert summary["best_repeat_run_id"] == "run_2"
+    assert summary["best_repeat_net5"] == 0.03
+    assert summary["repeat_selection_modes"] == ["new_pool", "same_pool"]
+    assert summary["successful_runs"] == 2
+    assert summary["quality_gate_passed_runs"] == 2
+    assert summary["evidence_gate_passed_runs"] == 2
+    assert summary["promoted_runs"] == 1
+    assert summary["run_ids"] == ["run_1", "run_2"]
 
 
 def test_rl_training_runtime_records_dummy_vector_env_manifest(tmp_path: Path, monkeypatch) -> None:
