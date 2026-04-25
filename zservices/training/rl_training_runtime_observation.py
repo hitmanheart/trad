@@ -11,6 +11,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+from gymnasium import spaces
+
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_BASE,
     RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4,
@@ -333,6 +336,167 @@ def _resolve_action_space_family(
         "is_bucketed": bool(family == _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID),
         "is_continuous": bool(family == _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID),
     }
+
+
+def _build_observation_runtime_consistency_entry(
+    *,
+    stage: str,
+    observation_contract: dict[str, Any],
+    observation_shape: Any,
+    source: str,
+) -> dict[str, Any]:
+    expected_feature_count = int(observation_contract.get("feature_count") or 0)
+    shape_tuple = tuple(int(x) for x in (tuple(observation_shape) if observation_shape is not None else ()))
+    actual_feature_count = int(shape_tuple[0]) if len(shape_tuple) == 1 else None
+    status = "ok" if expected_feature_count > 0 and actual_feature_count == expected_feature_count else "mismatch"
+    return {
+        "stage": str(stage),
+        "source": str(source),
+        "status": str(status),
+        "expected_feature_count": int(expected_feature_count),
+        "actual_feature_count": int(actual_feature_count) if actual_feature_count is not None else None,
+        "actual_observation_shape": list(shape_tuple),
+    }
+
+
+def _assert_env_matches_observation_contract(
+    *,
+    stage: str,
+    observation_contract: dict[str, Any],
+    env: Any,
+) -> dict[str, Any]:
+    observation_space = getattr(env, "observation_space", None)
+    observation_shape = tuple(getattr(observation_space, "shape", ()) or ())
+    diag = _build_observation_runtime_consistency_entry(
+        stage=str(stage),
+        observation_contract=observation_contract,
+        observation_shape=observation_shape,
+        source="env.observation_space",
+    )
+    if str(diag.get("status") or "") != "ok":
+        raise RuntimeError(
+            "observation_contract_env_mismatch:"
+            f"stage={stage}:"
+            f"expected_feature_count={diag.get('expected_feature_count')}:"
+            f"actual_observation_shape={tuple(diag.get('actual_observation_shape') or [])}"
+        )
+    return diag
+
+
+def _assert_observation_vector_matches_contract(
+    *,
+    stage: str,
+    observation_contract: dict[str, Any],
+    observation: Any,
+    source: str,
+) -> dict[str, Any]:
+    arr = np.asarray(observation)
+    observation_shape = tuple(int(x) for x in tuple(arr.shape))
+    expected_feature_count = int(observation_contract.get("feature_count") or 0)
+    actual_feature_count = int(observation_shape[-1]) if len(observation_shape) >= 1 else None
+    status = "ok" if expected_feature_count > 0 and actual_feature_count == expected_feature_count else "mismatch"
+    diag = {
+        "stage": str(stage),
+        "source": str(source),
+        "status": str(status),
+        "expected_feature_count": int(expected_feature_count),
+        "actual_feature_count": int(actual_feature_count) if actual_feature_count is not None else None,
+        "actual_observation_shape": list(observation_shape),
+    }
+    if str(status) != "ok":
+        raise RuntimeError(
+            "observation_contract_vector_mismatch:"
+            f"stage={stage}:"
+            f"expected_feature_count={expected_feature_count}:"
+            f"actual_observation_shape={observation_shape}"
+        )
+    return diag
+
+
+def _build_action_space_runtime_consistency_entry(
+    *,
+    stage: str,
+    action_space_identity: dict[str, Any],
+    action_space: Any,
+    env_family: str,
+    seat_symbol_count: int,
+    seat_target_position_buckets: list[float] | tuple[float, ...],
+) -> dict[str, Any]:
+    expected_family = str(action_space_identity.get("family") or "")
+    actual_family = "unknown"
+    actual_shape: list[int] = []
+    bucket_count: int | None = None
+    if isinstance(action_space, spaces.Box):
+        actual_family = _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID
+        actual_shape = [int(x) for x in tuple(getattr(action_space, "shape", ()) or ())]
+    elif isinstance(action_space, spaces.MultiDiscrete):
+        actual_family = _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID
+        try:
+            raw_nvec = getattr(action_space, "nvec", [])
+            nvec = [int(x) for x in list(raw_nvec)]
+        except Exception:
+            nvec = []
+        actual_shape = [int(len(nvec))]
+        if nvec:
+            bucket_count = int(nvec[0])
+    elif isinstance(action_space, spaces.Discrete):
+        actual_family = _LEGACY_ACTION_SPACE_FAMILY_ID
+        actual_shape = [int(getattr(action_space, "n", 0) or 0)]
+
+    status = "ok"
+    if expected_family != actual_family:
+        status = "mismatch"
+    elif expected_family == _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID and actual_shape != [int(seat_symbol_count)]:
+        status = "mismatch"
+    elif expected_family == _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID:
+        expected_bucket_count = int(len(list(seat_target_position_buckets or [])))
+        if actual_shape != [int(seat_symbol_count)] or int(bucket_count or 0) != int(expected_bucket_count):
+            status = "mismatch"
+    elif (
+        _normalize_env_family_id(env_family) == _LEGACY_ENV_FAMILY_ID
+        and expected_family == _LEGACY_ACTION_SPACE_FAMILY_ID
+        and actual_shape != [3]
+    ):
+        status = "mismatch"
+
+    return {
+        "stage": str(stage),
+        "source": "env.action_space",
+        "status": str(status),
+        "expected_action_space_family": str(expected_family),
+        "actual_action_space_family": str(actual_family),
+        "actual_action_space_shape": list(actual_shape),
+        "seat_symbol_count": int(seat_symbol_count),
+        "seat_target_bucket_count": int(len(list(seat_target_position_buckets or []))),
+    }
+
+
+def _assert_env_matches_action_space_identity(
+    *,
+    stage: str,
+    action_space_identity: dict[str, Any],
+    env: Any,
+    env_family: str,
+    seat_symbol_count: int,
+    seat_target_position_buckets: list[float] | tuple[float, ...],
+) -> dict[str, Any]:
+    diag = _build_action_space_runtime_consistency_entry(
+        stage=str(stage),
+        action_space_identity=action_space_identity,
+        action_space=getattr(env, "action_space", None),
+        env_family=str(env_family),
+        seat_symbol_count=int(seat_symbol_count),
+        seat_target_position_buckets=list(seat_target_position_buckets or []),
+    )
+    if str(diag.get("status") or "") != "ok":
+        raise RuntimeError(
+            "action_space_contract_env_mismatch:"
+            f"stage={stage}:"
+            f"expected_action_space_family={diag.get('expected_action_space_family')}:"
+            f"actual_action_space_family={diag.get('actual_action_space_family')}:"
+            f"actual_action_space_shape={tuple(diag.get('actual_action_space_shape') or [])}"
+        )
+    return diag
 
 
 def _build_runtime_observation_contract(

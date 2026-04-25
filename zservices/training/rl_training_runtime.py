@@ -75,6 +75,8 @@ from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.training.rl_training_runtime_market_env import (
     _attach_market_env_feature_frame_to_symbol_map,
     _build_market_env_feature_frame_for_symbol_map,
+    _build_market_env_preflight_summary,
+    _reconcile_market_env_preflight_effective_state,
 )
 from zservices.training.rl_training_runtime_metadata import (
     _apply_optimization_context_metadata,
@@ -98,6 +100,9 @@ from zservices.training.rl_training_runtime_observation import (
     _SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES,
     _SEAT_SUMMARY_FEATURE_NAMES,
     _SEAT_TARGET_POSITION_BUCKETS,
+    _assert_env_matches_action_space_identity,
+    _assert_env_matches_observation_contract,
+    _assert_observation_vector_matches_contract,
     _build_action_space_identity,
     _build_observation_profile_effective_id,
     _build_runtime_observation_contract,
@@ -420,125 +425,6 @@ def _hash_symbols(symbols: list[str]) -> str:
 
 def _read_json_dict(path: Path) -> dict[str, Any] | None:
     return read_json_dict(path)
-
-
-def _build_market_env_preflight_summary(
-    *,
-    symbol_map: dict[str, pd.DataFrame],
-    index_symbol: str,
-    lookback_days: int,
-) -> dict[str, Any]:
-    from zservices.market_env.daily_facts_runtime import (
-        MARKET_ENV_DAILY_FACTS_LAST_PATH,
-        load_market_env_daily_facts_frame,
-        resolve_active_market_env_model_context,
-    )
-
-    pointer_path = str(MARKET_ENV_DAILY_FACTS_LAST_PATH).replace("\\", "/")
-    summary = {
-        "ready": False,
-        "status": "symbol_map_empty",
-        "reason": "symbol_map_empty",
-        "index_symbol": str(index_symbol),
-        "lookback_days": int(lookback_days),
-        "pointer_path": str(pointer_path),
-        "data_path": "",
-        "schema_version": "",
-        "model_version_id": "",
-        "feature_profile": "",
-        "feature_count": 0,
-        "cache_trade_date_max": "",
-        "required_range_start": "",
-        "required_range_end": "",
-    }
-    valid_frames = [
-        df for df in (symbol_map or {}).values() if isinstance(df, pd.DataFrame) and not df.empty
-    ]
-    if not valid_frames:
-        return summary
-
-    min_dt = min(pd.Timestamp(df.index.min()) for df in valid_frames if isinstance(df.index, pd.DatetimeIndex))
-    max_dt = max(pd.Timestamp(df.index.max()) for df in valid_frames if isinstance(df.index, pd.DatetimeIndex))
-    start_date = (
-        pd.Timestamp(min_dt).normalize() - pd.Timedelta(days=max(90, int(lookback_days) * 2))
-    ).strftime("%Y-%m-%d")
-    end_date = pd.Timestamp(max_dt).normalize().strftime("%Y-%m-%d")
-    summary["required_range_start"] = str(start_date)
-    summary["required_range_end"] = str(end_date)
-
-    ctx = resolve_active_market_env_model_context()
-    summary["status"] = str(ctx.get("status") or "missing_active_model")
-    summary["reason"] = str(ctx.get("reason") or summary["status"])
-    summary["model_version_id"] = str(ctx.get("model_version_id") or "")
-    summary["feature_profile"] = str(ctx.get("model_feature_profile") or "")
-    summary["feature_count"] = int(ctx.get("model_feature_count") or 0)
-    if str(ctx.get("status") or "") != "ready":
-        return summary
-
-    _, diag = load_market_env_daily_facts_frame(
-        index_symbol=str(index_symbol),
-        model_version_id=str(ctx.get("model_version_id") or ""),
-        lookback_days=int(lookback_days),
-        required_start_date=str(start_date),
-        required_end_date=str(end_date),
-    )
-    status = str(diag.get("status") or "missing_cache")
-    summary.update(
-        {
-            "ready": bool(status == "ready"),
-            "status": str(status),
-            "reason": str(diag.get("reason") or ("" if status == "ready" else status)),
-            "schema_version": str(diag.get("schema_version") or ""),
-            "pointer_path": str(diag.get("pointer_path") or pointer_path),
-            "data_path": str(diag.get("path") or ""),
-            "cache_trade_date_max": str(diag.get("trade_date_max") or ""),
-        }
-    )
-    return summary
-
-
-def _reconcile_market_env_preflight_effective_state(
-    *,
-    preflight: dict[str, Any] | None,
-    frame_diag: dict[str, Any] | None,
-) -> dict[str, Any]:
-    out = dict(preflight or {})
-    diag = frame_diag if isinstance(frame_diag, dict) else {}
-
-    cache_ready = bool(out.get("ready"))
-    cache_status = str(out.get("status") or "")
-    cache_reason = str(out.get("reason") or "")
-    out["cache_ready"] = bool(cache_ready)
-    out["cache_status"] = str(cache_status)
-    out["cache_reason"] = str(cache_reason)
-
-    effective_source = str(diag.get("cache_source") or "").strip()
-    effective_trade_date_min = str(diag.get("feature_trade_date_min") or "").strip()
-    effective_trade_date_max = str(diag.get("feature_trade_date_max") or "").strip()
-    required_range_start = str(out.get("required_range_start") or "").strip()
-    required_range_end = str(out.get("required_range_end") or "").strip()
-
-    def _covers(lower: str, upper: str, req_lower: str, req_upper: str) -> bool:
-        if not lower or not upper or not req_lower or not req_upper:
-            return False
-        return bool(lower <= req_lower and upper >= req_upper)
-
-    effective_ready = bool(
-        effective_source
-        and _covers(
-            effective_trade_date_min,
-            effective_trade_date_max,
-            required_range_start,
-            required_range_end,
-        )
-    )
-    out["effective_source"] = str(effective_source)
-    out["effective_trade_date_min"] = str(effective_trade_date_min)
-    out["effective_trade_date_max"] = str(effective_trade_date_max)
-    out["effective_ready"] = bool(effective_ready)
-    out["effective_status"] = "ready" if effective_ready else str(cache_status or "attention")
-    out["effective_reason"] = "" if effective_ready else str(cache_reason or out.get("reason") or "")
-    return out
 
 
 def _build_training_repeat_metadata(
@@ -895,81 +781,6 @@ def _build_model_compatibility_signature(
         "policy_arch": str(policy_arch),
         "algo": str(getattr(algo_cls, "__name__", "")),
     }
-
-
-def _build_observation_runtime_consistency_entry(
-    *,
-    stage: str,
-    observation_contract: dict[str, Any],
-    observation_shape: Any,
-    source: str,
-) -> dict[str, Any]:
-    expected_feature_count = int(observation_contract.get("feature_count") or 0)
-    shape_tuple = tuple(int(x) for x in (tuple(observation_shape) if observation_shape is not None else ()))
-    actual_feature_count = int(shape_tuple[0]) if len(shape_tuple) == 1 else None
-    status = "ok" if expected_feature_count > 0 and actual_feature_count == expected_feature_count else "mismatch"
-    return {
-        "stage": str(stage),
-        "source": str(source),
-        "status": str(status),
-        "expected_feature_count": int(expected_feature_count),
-        "actual_feature_count": int(actual_feature_count) if actual_feature_count is not None else None,
-        "actual_observation_shape": list(shape_tuple),
-    }
-
-
-def _assert_env_matches_observation_contract(
-    *,
-    stage: str,
-    observation_contract: dict[str, Any],
-    env: Any,
-) -> dict[str, Any]:
-    observation_space = getattr(env, "observation_space", None)
-    observation_shape = tuple(getattr(observation_space, "shape", ()) or ())
-    diag = _build_observation_runtime_consistency_entry(
-        stage=str(stage),
-        observation_contract=observation_contract,
-        observation_shape=observation_shape,
-        source="env.observation_space",
-    )
-    if str(diag.get("status") or "") != "ok":
-        raise RuntimeError(
-            "observation_contract_env_mismatch:"
-            f"stage={stage}:"
-            f"expected_feature_count={diag.get('expected_feature_count')}:"
-            f"actual_observation_shape={tuple(diag.get('actual_observation_shape') or [])}"
-        )
-    return diag
-
-
-def _assert_observation_vector_matches_contract(
-    *,
-    stage: str,
-    observation_contract: dict[str, Any],
-    observation: Any,
-    source: str,
-) -> dict[str, Any]:
-    arr = np.asarray(observation)
-    observation_shape = tuple(int(x) for x in tuple(arr.shape))
-    expected_feature_count = int(observation_contract.get("feature_count") or 0)
-    actual_feature_count = int(observation_shape[-1]) if len(observation_shape) >= 1 else None
-    status = "ok" if expected_feature_count > 0 and actual_feature_count == expected_feature_count else "mismatch"
-    diag = {
-        "stage": str(stage),
-        "source": str(source),
-        "status": str(status),
-        "expected_feature_count": int(expected_feature_count),
-        "actual_feature_count": int(actual_feature_count) if actual_feature_count is not None else None,
-        "actual_observation_shape": list(observation_shape),
-    }
-    if str(status) != "ok":
-        raise RuntimeError(
-            "observation_contract_vector_mismatch:"
-            f"stage={stage}:"
-            f"expected_feature_count={expected_feature_count}:"
-            f"actual_observation_shape={observation_shape}"
-        )
-    return diag
 
 
 def _build_incumbent_registry_path(runtime_dir: Path) -> Path:
@@ -5113,93 +4924,6 @@ def _build_learning_env(
     if backend == "subproc":
         return SubprocVecEnv(env_fns)
     return DummyVecEnv(env_fns)
-
-
-def _build_action_space_runtime_consistency_entry(
-    *,
-    stage: str,
-    action_space_identity: dict[str, Any],
-    action_space: Any,
-    env_family: str,
-    seat_symbol_count: int,
-    seat_target_position_buckets: list[float] | tuple[float, ...],
-) -> dict[str, Any]:
-    expected_family = str(action_space_identity.get("family") or "")
-    actual_family = "unknown"
-    actual_shape: list[int] = []
-    bucket_count: int | None = None
-
-    if isinstance(action_space, spaces.Box):
-        actual_family = _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID
-        actual_shape = [int(x) for x in tuple(getattr(action_space, "shape", ()) or ())]
-    elif isinstance(action_space, spaces.MultiDiscrete):
-        actual_family = _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID
-        try:
-            raw_nvec = getattr(action_space, "nvec", [])
-            nvec = [int(x) for x in list(raw_nvec)]
-        except Exception:
-            nvec = []
-        actual_shape = [int(len(nvec))]
-        if nvec:
-            bucket_count = int(nvec[0])
-    elif isinstance(action_space, spaces.Discrete):
-        actual_family = _LEGACY_ACTION_SPACE_FAMILY_ID
-        actual_shape = [int(getattr(action_space, "n", 0) or 0)]
-
-    status = "ok"
-    if expected_family != actual_family:
-        status = "mismatch"
-    elif expected_family == _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID and actual_shape != [int(seat_symbol_count)]:
-        status = "mismatch"
-    elif expected_family == _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID:
-        expected_bucket_count = int(len(list(seat_target_position_buckets or [])))
-        if actual_shape != [int(seat_symbol_count)] or int(bucket_count or 0) != int(expected_bucket_count):
-            status = "mismatch"
-    elif (
-        _normalize_env_family_id(env_family) == _LEGACY_ENV_FAMILY_ID
-        and expected_family == _LEGACY_ACTION_SPACE_FAMILY_ID
-        and actual_shape != [3]
-    ):
-        status = "mismatch"
-
-    return {
-        "stage": str(stage),
-        "source": "env.action_space",
-        "status": str(status),
-        "expected_action_space_family": str(expected_family),
-        "actual_action_space_family": str(actual_family),
-        "actual_action_space_shape": list(actual_shape),
-        "seat_symbol_count": int(seat_symbol_count),
-        "seat_target_bucket_count": int(len(list(seat_target_position_buckets or []))),
-    }
-
-
-def _assert_env_matches_action_space_identity(
-    *,
-    stage: str,
-    action_space_identity: dict[str, Any],
-    env: Any,
-    env_family: str,
-    seat_symbol_count: int,
-    seat_target_position_buckets: list[float] | tuple[float, ...],
-) -> dict[str, Any]:
-    diag = _build_action_space_runtime_consistency_entry(
-        stage=str(stage),
-        action_space_identity=action_space_identity,
-        action_space=getattr(env, "action_space", None),
-        env_family=str(env_family),
-        seat_symbol_count=int(seat_symbol_count),
-        seat_target_position_buckets=list(seat_target_position_buckets or []),
-    )
-    if str(diag.get("status") or "") != "ok":
-        raise RuntimeError(
-            "action_space_contract_env_mismatch:"
-            f"stage={stage}:"
-            f"expected_action_space_family={diag.get('expected_action_space_family')}:"
-            f"actual_action_space_family={diag.get('actual_action_space_family')}:"
-            f"actual_action_space_shape={tuple(diag.get('actual_action_space_shape') or [])}"
-        )
-    return diag
 
 
 class _MultiSymbolTradingEnv(gym.Env):

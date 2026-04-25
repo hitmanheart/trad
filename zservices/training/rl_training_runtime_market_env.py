@@ -18,7 +18,11 @@ from typing import Any
 
 import pandas as pd
 
-from zservices.market_env.daily_facts_runtime import load_market_env_daily_facts_frame
+from zservices.market_env.daily_facts_runtime import (
+    MARKET_ENV_DAILY_FACTS_LAST_PATH,
+    load_market_env_daily_facts_frame,
+    resolve_active_market_env_model_context,
+)
 
 
 def _coerce_trade_date_series(df: pd.DataFrame) -> pd.Series:
@@ -57,10 +61,21 @@ def _resolve_active_market_env_version_id() -> str:
 
         current = resolve_active_market_env_model_context()
         if str(current.get("status") or "") != "ready":
-            return ""
+            raise RuntimeError(str(current.get("status") or "missing_active_model"))
         return str(current.get("model_version_id") or "")
     except Exception:
-        return ""
+        try:
+            from zservices.market_env.model_management import ModelRegistry
+
+            current = ModelRegistry("models/registry").get_current_version("KMeansTransformer")
+            if current is None:
+                return ""
+            tags = [str(x) for x in (getattr(current, "tags", None) or []) if str(x)]
+            if "market_env" not in tags:
+                return ""
+            return str(getattr(current, "version_id", "") or "")
+        except Exception:
+            return ""
 
 
 def _load_market_env_service_for_version(
@@ -86,6 +101,119 @@ def _load_market_env_service_for_version(
             pass
     cache[cache_key] = service
     return service
+
+
+def _build_market_env_preflight_summary(
+    *,
+    symbol_map: dict[str, pd.DataFrame],
+    index_symbol: str,
+    lookback_days: int,
+) -> dict[str, Any]:
+    pointer_path = str(MARKET_ENV_DAILY_FACTS_LAST_PATH).replace("\\", "/")
+    summary = {
+        "ready": False,
+        "status": "symbol_map_empty",
+        "reason": "symbol_map_empty",
+        "index_symbol": str(index_symbol),
+        "lookback_days": int(lookback_days),
+        "pointer_path": str(pointer_path),
+        "data_path": "",
+        "schema_version": "",
+        "model_version_id": "",
+        "feature_profile": "",
+        "feature_count": 0,
+        "cache_trade_date_max": "",
+        "required_range_start": "",
+        "required_range_end": "",
+    }
+    valid_frames = [
+        df for df in (symbol_map or {}).values() if isinstance(df, pd.DataFrame) and not df.empty
+    ]
+    if not valid_frames:
+        return summary
+
+    min_dt = min(pd.Timestamp(df.index.min()) for df in valid_frames if isinstance(df.index, pd.DatetimeIndex))
+    max_dt = max(pd.Timestamp(df.index.max()) for df in valid_frames if isinstance(df.index, pd.DatetimeIndex))
+    start_date = (
+        pd.Timestamp(min_dt).normalize() - pd.Timedelta(days=max(90, int(lookback_days) * 2))
+    ).strftime("%Y-%m-%d")
+    end_date = pd.Timestamp(max_dt).normalize().strftime("%Y-%m-%d")
+    summary["required_range_start"] = str(start_date)
+    summary["required_range_end"] = str(end_date)
+
+    ctx = resolve_active_market_env_model_context()
+    summary["status"] = str(ctx.get("status") or "missing_active_model")
+    summary["reason"] = str(ctx.get("reason") or summary["status"])
+    summary["model_version_id"] = str(ctx.get("model_version_id") or "")
+    summary["feature_profile"] = str(ctx.get("model_feature_profile") or "")
+    summary["feature_count"] = int(ctx.get("model_feature_count") or 0)
+    if str(ctx.get("status") or "") != "ready":
+        return summary
+
+    _, diag = load_market_env_daily_facts_frame(
+        index_symbol=str(index_symbol),
+        model_version_id=str(ctx.get("model_version_id") or ""),
+        lookback_days=int(lookback_days),
+        required_start_date=str(start_date),
+        required_end_date=str(end_date),
+    )
+    status = str(diag.get("status") or "missing_cache")
+    summary.update(
+        {
+            "ready": bool(status == "ready"),
+            "status": str(status),
+            "reason": str(diag.get("reason") or ("" if status == "ready" else status)),
+            "schema_version": str(diag.get("schema_version") or ""),
+            "pointer_path": str(diag.get("pointer_path") or pointer_path),
+            "data_path": str(diag.get("path") or ""),
+            "cache_trade_date_max": str(diag.get("trade_date_max") or ""),
+        }
+    )
+    return summary
+
+
+def _reconcile_market_env_preflight_effective_state(
+    *,
+    preflight: dict[str, Any] | None,
+    frame_diag: dict[str, Any] | None,
+) -> dict[str, Any]:
+    out = dict(preflight or {})
+    diag = frame_diag if isinstance(frame_diag, dict) else {}
+
+    cache_ready = bool(out.get("ready"))
+    cache_status = str(out.get("status") or "")
+    cache_reason = str(out.get("reason") or "")
+    out["cache_ready"] = bool(cache_ready)
+    out["cache_status"] = str(cache_status)
+    out["cache_reason"] = str(cache_reason)
+
+    effective_source = str(diag.get("cache_source") or "").strip()
+    effective_trade_date_min = str(diag.get("feature_trade_date_min") or "").strip()
+    effective_trade_date_max = str(diag.get("feature_trade_date_max") or "").strip()
+    required_range_start = str(out.get("required_range_start") or "").strip()
+    required_range_end = str(out.get("required_range_end") or "").strip()
+
+    def _covers(lower: str, upper: str, req_lower: str, req_upper: str) -> bool:
+        if not lower or not upper or not req_lower or not req_upper:
+            return False
+        return bool(lower <= req_lower and upper >= req_upper)
+
+    effective_ready = bool(
+        effective_source
+        and _covers(
+            effective_trade_date_min,
+            effective_trade_date_max,
+            required_range_start,
+            required_range_end,
+        )
+    )
+    out["effective_source"] = str(effective_source)
+    out["effective_trade_date_min"] = str(effective_trade_date_min)
+    out["effective_trade_date_max"] = str(effective_trade_date_max)
+    out["effective_ready"] = bool(effective_ready)
+    out["effective_status"] = "ready" if effective_ready else str(cache_status or "attention")
+    out["effective_reason"] = "" if effective_ready else str(cache_reason or out.get("reason") or "")
+    return out
 
 
 def _predict_market_env_feature_row(

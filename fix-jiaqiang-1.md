@@ -5263,6 +5263,16 @@
     - paper 样本边界：`paper_trading_feedback_last.json` 当前 `portfolio_days=4`，这会让 promotion 继续保持 `pending_review`；它是正式资金行为谨慎原因，但不是否定 H2 只读职责迁移的证据；
     - 归因结论：H2 当前处于 `readable_and_structurally_ready_but_system_blocked`，下一步不应重写 held 主脑，也不应推进 H3；真正需要另立项的是 `upstream_selection_loss / team_gate_loss` 钱效修复，或等待 paper 样本继续累积后再重看 promotion；
     - 停止条件：只要 `promotion_recommendation_blocked` 未解除，`formal_apply_candidate_allowed=false` 未改变，就不得自动接线 H2、不得申请 H3 independent override、不得把 `stable_exit_protection_semantics_v1` 包装成第 5 层正式 held 主裁决。
+  - 真钱能力修复子项：`upstream_selection_loss / team_gate_loss`（2026-04-25，北京时间）：
+    - 我们想做什么：继续留在 `fix-jiaqiang-1` 主线内，把 `upstream_selection_loss / team_gate_loss` 标成独立真钱能力修复子项，而不是继续写成 RL 五层当前阶段未完成；
+    - 为什么要做：对炒股赚钱来说，这两个损耗是真问题，但它们解决的是“票池和团队融合怎么更赚钱”，不是“RL 五层只读职责迁移是否已经收口”；混在一起会让 RL 迁移长期被选股或 Team Gate 调参卡住；
+    - 做完如何判断：后续新窗口应先看 `profit_path_diagnostics_last.json::aggregate.upstream_selection_loss / team_gate_loss` 与 `promotion_evidence_last.json`，而不是回头重写 held 主脑、删除 RL serving 输入或改正式 Team Gate 权重；
+    - 当前证据：`profit_path_diagnostics_last.json::window_end=2026-04-23`，`upstream_selection_loss.metric_value=-0.012541 / status=ready`，`team_gate_loss.metric_value=-0.039153 / status=ready`，`execution_constraint_loss.metric_value=0 / status=watch`；
+    - 当前资金门：`promotion_evidence_last.json` 仍为 `recommendation.status=pending_review / decision=propose_pause_and_investigate / reason=paper_trading_feedback_insufficient_days / formal_capital_action_allowed=false`，`profitability_gate.status=fail / reason=candidate_worse_than_equal_weight: horizons=[20, 60]`；
+    - 与 RL 五层迁移的关系：RL 五层可以优先完成“当前阶段只读职责迁移 + 红线守护 + 未来放权条件”这一层级；但不能优先强行完成“正式行为放权”，因为订单、仓位、Team Gate 权重、H3 held override、RL serving 输入删除都仍需要对应层证据；
+    - 推荐推进顺序：先保持 RL 五层当前阶段收口结论不变，再只读拆解 `upstream_selection_loss` 是哪些 trader / horizon / 前排候选拖累，随后只读复盘 `team_gate_loss` 为什么团队组合弱于 best_single；
+    - 禁止越界：本子项不授权改正式 selector registry、不授权改正式 Team Gate 权重、不授权改订单或仓位、不授权推进 H2 自动接线或 H3 independent override；
+    - 验收口径：若后续修复有效，应看到 `upstream_selection_loss` 与 `team_gate_loss` 在同窗口或后续窗口收敛，并且 `promotion_evidence` 不再继续因候选弱于等权或样本不足而阻断；否则只记录为真钱能力弱点仍待修，不回滚五层当前阶段收口结论。
 
 ## 9）停止条件
 
