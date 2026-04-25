@@ -697,6 +697,18 @@ def _build_serving_model_snapshots_metadata(
     }
 
 
+def _apply_serving_model_snapshots_metadata(
+    *,
+    manifest_metadata: dict[str, Any],
+    runtime_metadata: dict[str, Any],
+    snapshot_sync_result: dict[str, Any] | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    if isinstance(snapshot_sync_result, dict) and snapshot_sync_result:
+        manifest_metadata["serving_model_snapshots"] = dict(snapshot_sync_result)
+        runtime_metadata["serving_model_snapshots"] = dict(snapshot_sync_result)
+    return manifest_metadata, runtime_metadata
+
+
 def _build_failed_training_history_entry(
     *,
     finished_at_utc: str | None,

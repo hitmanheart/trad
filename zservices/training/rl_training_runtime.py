@@ -81,6 +81,7 @@ from zservices.training.rl_training_runtime_market_env import (
 from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_manifest_metadata,
     _apply_optimization_context_metadata,
+    _apply_serving_model_snapshots_metadata,
     _build_artifact_save_metadata_payload,
     _build_completed_manifest_metrics,
     _build_completed_manifest_stages,
@@ -8989,9 +8990,11 @@ def run_scheduled_trader_rl_training_job(
                 reason="registry_write_disabled",
                 trader_type=str(tt),
             )
-        if isinstance(snapshot_sync_result, dict) and snapshot_sync_result:
-            manifest.metadata["serving_model_snapshots"] = dict(snapshot_sync_result)
-            meta["serving_model_snapshots"] = dict(snapshot_sync_result)
+        _apply_serving_model_snapshots_metadata(
+            manifest_metadata=manifest.metadata,
+            runtime_metadata=meta,
+            snapshot_sync_result=snapshot_sync_result,
+        )
         manifest_path.write_text(
             json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",

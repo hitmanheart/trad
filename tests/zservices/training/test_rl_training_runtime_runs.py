@@ -10,6 +10,7 @@ from __future__ import annotations
 from tests.zservices.rl_training_runtime_test_support import *
 from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_manifest_metadata,
+    _apply_serving_model_snapshots_metadata,
     _build_artifact_save_metadata_payload,
     _build_initial_progress_payload,
     _build_run_receipt_exception_payload,
@@ -521,6 +522,39 @@ def test_serving_model_snapshots_metadata_preserves_contract_shape() -> None:
         "reason": "compare_summary_not_ready",
         "trader_type": "stable",
     }
+
+
+def test_serving_model_snapshots_metadata_helper_preserves_mirrored_fields() -> None:
+    manifest_metadata: dict[str, Any] = {"run_id": "run_1"}
+    runtime_metadata: dict[str, Any] = {"run_id": "run_1"}
+    snapshot_sync_result = {
+        "status": "skipped",
+        "reason": "compare_summary_not_ready",
+        "trader_type": "stable",
+    }
+
+    _apply_serving_model_snapshots_metadata(
+        manifest_metadata=manifest_metadata,
+        runtime_metadata=runtime_metadata,
+        snapshot_sync_result=snapshot_sync_result,
+    )
+
+    assert manifest_metadata["serving_model_snapshots"] == snapshot_sync_result
+    assert runtime_metadata["serving_model_snapshots"] == snapshot_sync_result
+
+
+def test_serving_model_snapshots_metadata_helper_ignores_empty_payload() -> None:
+    manifest_metadata: dict[str, Any] = {"run_id": "run_1"}
+    runtime_metadata: dict[str, Any] = {"run_id": "run_1"}
+
+    _apply_serving_model_snapshots_metadata(
+        manifest_metadata=manifest_metadata,
+        runtime_metadata=runtime_metadata,
+        snapshot_sync_result={},
+    )
+
+    assert "serving_model_snapshots" not in manifest_metadata
+    assert "serving_model_snapshots" not in runtime_metadata
 
 
 def test_training_progress_payloads_preserve_contract_shape(tmp_path: Path) -> None:
