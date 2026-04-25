@@ -17,6 +17,7 @@
   - 当前真钱弱点：主导损耗仍是 `upstream_selection_loss + team_gate_loss`；`execution_constraint_loss=0` 本轮仅继续观察。
   - 当前红线：不得改正式订单、正式仓位、正式 Team Gate 权重、正式 held 主裁决、RL reward / observation / serving 输入；`stable_exit_protection_semantics_v1` 继续保持 `research_positive / evidence_chain_blocked_upstream / research_only`。
   - 下一步建议：推荐方案（最省心）是做收尾检查、红线守护和必要的文档/读板一致性验证；备选方案（更强但更复杂）是把 `upstream_selection_loss / team_gate_loss` 单独立项为真钱能力增强，不再作为本阶段五层迁移收口硬前置。
+  - 历史阶段锚点（供阶段 6 文档守卫识别，不代表最新状态）：状态：🟡 活跃方案（阶段 0–5 已完成；阶段 6 文档/边界/审批卡已完成但正式行为阻断；阶段 7 门槛/契约已完成但正式收口未做）
 
 - 本轮修订结论
   - `123RL.txt` 继续作为**总方向 / 总纲**使用。
