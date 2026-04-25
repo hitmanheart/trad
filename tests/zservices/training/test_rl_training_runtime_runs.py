@@ -8,6 +8,7 @@ from __future__ import annotations
 
 # ruff: noqa: F403,F405
 from tests.zservices.rl_training_runtime_test_support import *
+from zservices.training.rl_training_runtime_metadata import _build_artifact_save_metadata_payload
 
 
 @pytest.fixture(autouse=True)
@@ -90,11 +91,11 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     assert str((meta or {}).get("observation_builder_id") or "") == "stable_trading_env_v6"
     assert isinstance(observation_contract, dict)
     assert int(observation_contract.get("feature_count") or 0) == 37
-    assert int(((observation_contract.get("feature_group_counts") or {}).get("technical") or 0)) == 21
-    assert int(((observation_contract.get("feature_group_counts") or {}).get("market_env") or 0)) == 6
-    assert int(((observation_contract.get("feature_group_counts") or {}).get("market_env_probe") or 0)) == 0
-    assert int(((observation_contract.get("feature_group_counts") or {}).get("stock_behavior") or 0)) == 5
-    assert int(((observation_contract.get("feature_group_counts") or {}).get("portfolio") or 0)) == 5
+    assert int((observation_contract.get("feature_group_counts") or {}).get("technical") or 0) == 21
+    assert int((observation_contract.get("feature_group_counts") or {}).get("market_env") or 0) == 6
+    assert int((observation_contract.get("feature_group_counts") or {}).get("market_env_probe") or 0) == 0
+    assert int((observation_contract.get("feature_group_counts") or {}).get("stock_behavior") or 0) == 5
+    assert int((observation_contract.get("feature_group_counts") or {}).get("portfolio") or 0) == 5
     assert isinstance(observation_runtime_consistency, dict)
     assert observation_runtime_consistency.get("status") == "ok"
     entries = observation_runtime_consistency.get("entries")
@@ -178,6 +179,96 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     assert str(first.get("feature_set_id") or "") == (
         f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__behavior5__portfolio5"
     )
+
+
+def test_artifact_save_metadata_payload_preserves_contract_shape(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "run_1" / "manifest.json"
+    payload = _build_artifact_save_metadata_payload(
+        trainer="trader_rl_runtime",
+        trader_type="stable",
+        run_id="run_1",
+        as_of_date="2026-04-25",
+        window_days=90,
+        seed=123,
+        stage="broad_then_fine",
+        algo="PPO",
+        algo_cfg={"learning_rate": 0.0003},
+        broad_stats={"symbols": 2},
+        fine_stats={"symbols": 1},
+        manifest_path=manifest_path,
+        training_mode="scratch",
+        parent_artifact_id=None,
+        parent_trader_type=None,
+        incumbent_artifact_id_before_run=None,
+        optimization_context={
+            "optimization_lane": "baseline",
+            "optimization_pack_id": "pack_1",
+            "compare_baseline_run_id": None,
+            "compare_baseline_artifact_id": "artifact_old",
+            "compare_baseline_source": "registry",
+            "optimization_summary_line": "优化类型=基线续训｜优化包=pack_1",
+            "selection_reuse_run_id": None,
+            "selection_reuse_required": False,
+            "selection_reuse_summary_line": "选股池=独立采样",
+        },
+        compatibility_signature={"algo": "PPO"},
+        shadow_reset_policy={"enabled": False},
+        training_budget_effective={"stage1_timesteps": 64},
+        curriculum_window_plan={"mode": "single"},
+        challenger_compare_summary={"quality_gate_passed": True},
+        challenger_compare_score=1.25,
+        compare_score_formula={"weights": {}},
+        promotion_decision={"decision": "promote"},
+        quality_gate={"passed": True},
+        evidence_gate={"passed": True},
+        warm_start={"mode": "scratch"},
+        disable_incumbent_resolution=False,
+    )
+
+    assert list(payload.keys()) == [
+        "trainer",
+        "trader_type",
+        "run_id",
+        "as_of_date",
+        "window_days",
+        "seed",
+        "stage",
+        "algo",
+        "algo_cfg",
+        "broad_stats",
+        "fine_stats",
+        "manifest_path",
+        "training_mode",
+        "parent_artifact_id",
+        "parent_trader_type",
+        "incumbent_artifact_id_before_run",
+        "optimization_context",
+        "optimization_lane",
+        "optimization_pack_id",
+        "compare_baseline_run_id",
+        "compare_baseline_artifact_id",
+        "compare_baseline_source",
+        "optimization_summary_line",
+        "selection_reuse_run_id",
+        "selection_reuse_required",
+        "selection_reuse_summary_line",
+        "model_compatibility_signature",
+        "shadow_reset_policy",
+        "training_budget_effective",
+        "curriculum_window_plan",
+        "compare_summary",
+        "compare_score",
+        "compare_score_formula",
+        "promotion_decision",
+        "quality_gate",
+        "evidence_gate",
+        "warm_start",
+        "disable_incumbent_resolution",
+    ]
+    assert payload["manifest_path"] == manifest_path.as_posix()
+    assert payload["compare_baseline_artifact_id"] == "artifact_old"
+    assert payload["selection_reuse_required"] is False
+    assert payload["disable_incumbent_resolution"] is False
 
 
 def test_rl_training_runtime_records_dummy_vector_env_manifest(tmp_path: Path, monkeypatch) -> None:
@@ -923,7 +1014,7 @@ def test_rl_training_runtime_records_explicit_optimization_context(tmp_path: Pat
     assert "优化类型=算法调优" in str((meta or {}).get("optimization_summary_line") or "")
     assert isinstance(optimization_context, dict)
     assert str((optimization_context or {}).get("optimization_pack_id") or "") == "stable_algo_tune_v1"
-    assert str((((compare or {}).get("optimization_context") or {}).get("compare_baseline_run_id") or "")) == "rl_stable_baseline_manual"
+    assert str(((compare or {}).get("optimization_context") or {}).get("compare_baseline_run_id") or "") == "rl_stable_baseline_manual"
 
 
 def test_resolve_shadow_reset_policy_triggers_on_streak_and_drift(tmp_path: Path) -> None:
@@ -1135,7 +1226,7 @@ def test_rl_training_runtime_uses_shadow_reset_candidate_without_overwriting_reg
     assert str((second_meta or {}).get("parent_artifact_id") or "") == ""
     assert str((second_meta or {}).get("incumbent_artifact_id_before_run") or "") == str(first.get("artifact_id") or "")
     assert bool(((second_meta or {}).get("shadow_reset_policy") or {}).get("triggered")) is True
-    assert bool((((second_meta or {}).get("stable_shadow_reset_guard") or {}).get("explicit_opt_in"))) is True
+    assert bool(((second_meta or {}).get("stable_shadow_reset_guard") or {}).get("explicit_opt_in")) is True
     assert str((second_decision or {}).get("reason") or "") == "shadow_reset_candidate_observation_only"
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     stable_row = ((registry.get("incumbents") or {}).get("stable") if isinstance(registry, dict) else None) or {}
@@ -1245,8 +1336,8 @@ def test_rl_training_runtime_blocks_stable_shadow_reset_without_explicit_opt_in(
     second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
     second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
     assert str(second_manifest.get("status") or "") == "failed"
-    assert bool((((second_meta or {}).get("stable_shadow_reset_guard") or {}).get("blocked"))) is True
-    assert bool((((second_meta or {}).get("stable_shadow_reset_guard") or {}).get("explicit_opt_in"))) is False
+    assert bool(((second_meta or {}).get("stable_shadow_reset_guard") or {}).get("blocked")) is True
+    assert bool(((second_meta or {}).get("stable_shadow_reset_guard") or {}).get("explicit_opt_in")) is False
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     stable_row = ((registry.get("incumbents") or {}).get("stable") if isinstance(registry, dict) else None) or {}
     assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
@@ -1661,7 +1752,7 @@ def test_rl_training_runtime_defaults_universe_to_stock_pool_and_restricts_candi
     assert int(selection.get("universe_symbol_count") or 0) == 2
     assert set(selection.get("broad_symbols") or []) <= {"000001.SZ", "000002.SZ"}
     assert set(selection.get("fine_symbols") or []) <= {"000001.SZ", "000002.SZ"}
-    assert int(((filters.get("candidate_formal_stock_pool") or {}).get("removed_count") or 0)) == 1
+    assert int((filters.get("candidate_formal_stock_pool") or {}).get("removed_count") or 0) == 1
 
 
 def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(tmp_path: Path) -> None:
@@ -1798,7 +1889,7 @@ def test_rl_training_runtime_prioritizes_trader_candidate_order_for_stage2(tmp_p
     manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
     selection = manifest.get("selection") if isinstance(manifest, dict) else {}
     fine_stats = selection.get("fine_data_stats") if isinstance(selection, dict) else {}
-    selection_artifact_path = Path(str(((manifest.get("metadata") or {}).get("selection_artifact_path") or "")))
+    selection_artifact_path = Path(str((manifest.get("metadata") or {}).get("selection_artifact_path") or ""))
     artifact = json.loads(selection_artifact_path.read_text(encoding="utf-8"))
 
     assert artifact.get("fine_symbols") == ["000004.SZ", "000003.SZ"]
@@ -2329,7 +2420,7 @@ def test_rl_training_runtime_audits_registry_gate_block_when_compare_summary_not
     matched = [
         row
         for row in audit_events
-        if str(((row.get("kwargs") or {}).get("resource") or "")) == "rl_training_registry_write_gate"
+        if str((row.get("kwargs") or {}).get("resource") or "") == "rl_training_registry_write_gate"
     ]
     assert matched
     details = (matched[-1].get("kwargs") or {}).get("details") if isinstance((matched[-1].get("kwargs") or {}).get("details"), dict) else {}
