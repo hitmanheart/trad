@@ -93,6 +93,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_run_receipt_exception_payload,
     _build_run_receipt_finish_payload,
     _build_run_receipt_start_payload,
+    _build_training_budget_effective_metadata,
     _build_training_progress_exception_payload,
     _build_training_progress_finish_payload,
     _build_training_progress_reset_payload,
@@ -7031,22 +7032,16 @@ def run_scheduled_trader_rl_training_job(
         meta["disable_incumbent_continue"] = bool(disable_incumbent_continue)
         meta["disable_incumbent_resolution"] = bool(disable_incumbent_resolution)
         meta["registry_write_enabled"] = bool(registry_write_enabled)
-        meta["training_budget_effective"] = {
-            "training_mode": str(training_mode),
-            "scratch": {
-                "stage1_timesteps": int(cold_start_stage1_steps),
-                "stage2_timesteps": int(cold_start_stage2_steps),
-            },
-            "self_bootstrap_continue": {
-                "stage1_scale": float(continue_stage1_scale),
-                "stage2_scale": float(continue_stage2_scale),
-                "continue_lr_scale": float(continue_lr_scale),
-            },
-            "shadow_reset_candidate": {
-                "stage1_timesteps": int(shadow_reset_stage1_steps),
-                "stage2_timesteps": int(shadow_reset_stage2_steps),
-            },
-        }
+        meta["training_budget_effective"] = _build_training_budget_effective_metadata(
+            training_mode=str(training_mode),
+            cold_start_stage1_steps=int(cold_start_stage1_steps),
+            cold_start_stage2_steps=int(cold_start_stage2_steps),
+            continue_stage1_scale=float(continue_stage1_scale),
+            continue_stage2_scale=float(continue_stage2_scale),
+            continue_lr_scale=float(continue_lr_scale),
+            shadow_reset_stage1_steps=int(shadow_reset_stage1_steps),
+            shadow_reset_stage2_steps=int(shadow_reset_stage2_steps),
+        )
         meta["algo_cfg_effective"] = dict(algo_cfg_effective)
         manifest.metadata = dict(meta)
         (run_dir / "manifest.json").write_text(

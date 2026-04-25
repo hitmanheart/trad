@@ -73,6 +73,36 @@ def _build_fundamental_runtime_metadata(
     }
 
 
+def _build_training_budget_effective_metadata(
+    *,
+    training_mode: str,
+    cold_start_stage1_steps: int,
+    cold_start_stage2_steps: int,
+    continue_stage1_scale: float,
+    continue_stage2_scale: float,
+    continue_lr_scale: float,
+    shadow_reset_stage1_steps: int,
+    shadow_reset_stage2_steps: int,
+) -> dict[str, Any]:
+    """构建训练预算留痕字段；只写 metadata，不改变实际训练预算解析。"""
+    return {
+        "training_mode": str(training_mode),
+        "scratch": {
+            "stage1_timesteps": int(cold_start_stage1_steps),
+            "stage2_timesteps": int(cold_start_stage2_steps),
+        },
+        "self_bootstrap_continue": {
+            "stage1_scale": float(continue_stage1_scale),
+            "stage2_scale": float(continue_stage2_scale),
+            "continue_lr_scale": float(continue_lr_scale),
+        },
+        "shadow_reset_candidate": {
+            "stage1_timesteps": int(shadow_reset_stage1_steps),
+            "stage2_timesteps": int(shadow_reset_stage2_steps),
+        },
+    }
+
+
 def _build_optimization_summary_line(
     *,
     lane: str,

@@ -14,6 +14,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_run_receipt_exception_payload,
     _build_run_receipt_finish_payload,
     _build_run_receipt_start_payload,
+    _build_training_budget_effective_metadata,
     _build_training_progress_exception_payload,
     _build_training_progress_finish_payload,
     _build_training_progress_reset_payload,
@@ -279,6 +280,36 @@ def test_artifact_save_metadata_payload_preserves_contract_shape(tmp_path: Path)
     assert payload["compare_baseline_artifact_id"] == "artifact_old"
     assert payload["selection_reuse_required"] is False
     assert payload["disable_incumbent_resolution"] is False
+
+
+def test_training_budget_effective_metadata_preserves_contract_shape() -> None:
+    payload = _build_training_budget_effective_metadata(
+        training_mode="self_bootstrap_continue",
+        cold_start_stage1_steps=64,
+        cold_start_stage2_steps=32,
+        continue_stage1_scale=0.4,
+        continue_stage2_scale=0.25,
+        continue_lr_scale=0.3,
+        shadow_reset_stage1_steps=128,
+        shadow_reset_stage2_steps=64,
+    )
+
+    assert payload == {
+        "training_mode": "self_bootstrap_continue",
+        "scratch": {
+            "stage1_timesteps": 64,
+            "stage2_timesteps": 32,
+        },
+        "self_bootstrap_continue": {
+            "stage1_scale": 0.4,
+            "stage2_scale": 0.25,
+            "continue_lr_scale": 0.3,
+        },
+        "shadow_reset_candidate": {
+            "stage1_timesteps": 128,
+            "stage2_timesteps": 64,
+        },
+    }
 
 
 def test_run_receipt_payloads_preserve_contract_shape(tmp_path: Path) -> None:
