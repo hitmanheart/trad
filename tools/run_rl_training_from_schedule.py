@@ -2032,6 +2032,74 @@ def _build_initial_batch_results(
     }
 
 
+def _build_batch_start_receipt_payload(
+    *,
+    bid: str,
+    mode: str,
+    args: argparse.Namespace,
+    traders: list[str],
+    as_of_date: str,
+    sched_path: Path,
+    auto_ymd: str,
+    training_preflight: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "batch_id": bid,
+        "mode": str(mode),
+        "trader_types": list(traders),
+        "device": str(args.device),
+        "seed": int(args.seed),
+        "as_of_date": str(as_of_date),
+        "schedule_path": str(sched_path.as_posix()),
+        "snapshot_latest_stock_daily_ymd": str(auto_ymd or ""),
+        "training_preflight_summary": dict(
+            training_preflight.get("summary") if isinstance(training_preflight.get("summary"), dict) else {}
+        ),
+    }
+
+
+def _build_parallel_execution_record(*, execution: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        "requested_max_parallel_traders": int(execution.get("requested_max_parallel_traders") or args.max_parallel_traders),
+        "effective_max_parallel_traders": int(execution.get("effective_max_parallel_traders") or 1),
+        "serial_fallback": bool(execution.get("serial_fallback")),
+        "parallelized_by_batch_runner": True,
+        "wave_count": int(execution.get("wave_count") or 0),
+        "waves": list(execution.get("waves") or []),
+        "clean_after": bool(execution.get("clean_after")),
+        "preflight_before": list(execution.get("preflight_before") or []),
+        "preflight_after": list(execution.get("preflight_after") or []),
+        "child_batches": [],
+    }
+
+
+def _build_repeat_result_entry(
+    *,
+    repeat_item: dict[str, Any],
+    continue_overrides: dict[str, dict[str, Any]],
+    trader_type: str,
+    repeat_search_signature: dict[str, Any],
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    trader_overrides = dict(continue_overrides.get(str(trader_type)) or {})
+    return {
+        "repeat_index": int(repeat_item.get("repeat_index") or 0),
+        "repeat_total": int(repeat_item.get("repeat_total") or 0),
+        "seed": int(repeat_item.get("seed") or 0),
+        "repeat_seed_offset": int(repeat_item.get("repeat_seed_offset") or 0),
+        "repeat_seed_stride": int(repeat_item.get("repeat_seed_stride") or 0),
+        "repeat_selection_mode": str(repeat_item.get("repeat_selection_mode") or ""),
+        "repeat_group_id": str(repeat_item.get("repeat_group_id") or ""),
+        "schedule_execution_context": str(repeat_item.get("schedule_execution_context") or ""),
+        "continue_override_artifact_id": str(trader_overrides.get("force_continue_artifact_id") or ""),
+        "continue_override_source": str(trader_overrides.get("force_continue_source") or ""),
+        "selection_reuse_run_id": str(trader_overrides.get("selection_reuse_run_id") or ""),
+        "selection_artifact_path": str(trader_overrides.get("selection_artifact_path") or ""),
+        "search_signature": dict(repeat_search_signature),
+        "result": result,
+    }
+
+
 def _write_batch_results(*, results: dict[str, Any], out_path: Path) -> None:
     tmp = out_path.with_suffix(out_path.suffix + ".tmp")
     tmp.write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -3500,19 +3568,16 @@ def main() -> int:
                 kind="rl_training_batch",
                 stage="start",
                 receipt_id=bid,
-                payload={
-                    "batch_id": bid,
-                    "mode": str(mode),
-                    "trader_types": list(traders),
-                    "device": str(args.device),
-                    "seed": int(args.seed),
-                    "as_of_date": str(as_of_date),
-                    "schedule_path": str(sched_path.as_posix()),
-                    "snapshot_latest_stock_daily_ymd": str(auto_ymd or ""),
-                    "training_preflight_summary": dict(
-                        training_preflight.get("summary") if isinstance(training_preflight.get("summary"), dict) else {}
-                    ),
-                },
+                payload=_build_batch_start_receipt_payload(
+                    bid=bid,
+                    mode=str(mode),
+                    args=args,
+                    traders=traders,
+                    as_of_date=str(as_of_date),
+                    sched_path=sched_path,
+                    auto_ymd=str(auto_ymd or ""),
+                    training_preflight=training_preflight,
+                ),
             )
 
             out_dir = Path("runtime_data/tmp/rl_training_batch")
@@ -3667,18 +3732,7 @@ def main() -> int:
                         _write_results()
                         raise
 
-                    results["execution"] = {
-                        "requested_max_parallel_traders": int(execution.get("requested_max_parallel_traders") or args.max_parallel_traders),
-                        "effective_max_parallel_traders": int(execution.get("effective_max_parallel_traders") or 1),
-                        "serial_fallback": bool(execution.get("serial_fallback")),
-                        "parallelized_by_batch_runner": True,
-                        "wave_count": int(execution.get("wave_count") or 0),
-                        "waves": list(execution.get("waves") or []),
-                        "clean_after": bool(execution.get("clean_after")),
-                        "preflight_before": list(execution.get("preflight_before") or []),
-                        "preflight_after": list(execution.get("preflight_after") or []),
-                        "child_batches": [],
-                    }
+                    results["execution"] = _build_parallel_execution_record(execution=execution, args=args)
                     failed_children = _merge_parallel_child_batch_results(
                         traders=traders,
                         execution=execution,
@@ -3733,30 +3787,13 @@ def main() -> int:
                                 best_source_label="formal_repeat_best_so_far",
                             )
                             repeat_results.append(
-                                {
-                                    "repeat_index": int(repeat_index),
-                                    "repeat_total": int(repeat_item.get("repeat_total") or 0),
-                                    "seed": int(repeat_item.get("seed") or 0),
-                                    "repeat_seed_offset": int(repeat_item.get("repeat_seed_offset") or 0),
-                                    "repeat_seed_stride": int(repeat_item.get("repeat_seed_stride") or 0),
-                                    "repeat_selection_mode": str(repeat_item.get("repeat_selection_mode") or ""),
-                                    "repeat_group_id": str(repeat_item.get("repeat_group_id") or ""),
-                                    "schedule_execution_context": str(repeat_item.get("schedule_execution_context") or ""),
-                                    "continue_override_artifact_id": str(
-                                        (continue_overrides.get(str(tt)) or {}).get("force_continue_artifact_id") or ""
-                                    ),
-                                    "continue_override_source": str(
-                                        (continue_overrides.get(str(tt)) or {}).get("force_continue_source") or ""
-                                    ),
-                                    "selection_reuse_run_id": str(
-                                        (continue_overrides.get(str(tt)) or {}).get("selection_reuse_run_id") or ""
-                                    ),
-                                    "selection_artifact_path": str(
-                                        (continue_overrides.get(str(tt)) or {}).get("selection_artifact_path") or ""
-                                    ),
-                                    "search_signature": dict(repeat_search_signature),
-                                    "result": res,
-                                }
+                                _build_repeat_result_entry(
+                                    repeat_item=repeat_item,
+                                    continue_overrides=continue_overrides,
+                                    trader_type=str(tt),
+                                    repeat_search_signature=repeat_search_signature,
+                                    result=res,
+                                )
                             )
                             if primary_result is None and isinstance(res, dict):
                                 primary_result = dict(res)

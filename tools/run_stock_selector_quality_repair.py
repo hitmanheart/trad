@@ -1303,39 +1303,16 @@ def _build_priority_repair_label_context(*, trader_type: str, current_label_vers
     }
 
 
-def _build_priority_repair_recommendation_from_priority_row(
+def _build_priority_repair_review_context(
     *,
-    runtime_dir: Path,
-    as_of_date: str,
-    priority_row: dict[str, Any],
-    current_scopes: dict[str, str],
-    current_label_versions: dict[str, str],
+    trader_type: str,
+    preset_code: str,
+    research_label_preset_code: str,
+    priority_label_preset_code: str,
     pending_rows: list[dict[str, Any]],
     experiment_rows: list[dict[str, Any]],
-) -> tuple[dict[str, Any] | None, str | None]:
-    trader_type = _normalize_trader_key(str(priority_row.get("trader_type") or ""))
-    if not trader_type:
-        return None, None
-    preset_code = str(_TRADER_FEATURE_SCOPE_PRIORITY_PRESETS.get(trader_type) or "").strip()
-    if not preset_code:
-        return None, None
-    preset = dict(FEATURE_SCOPE_EXPERIMENT_PRESETS.get(preset_code) or {})
-    preset_scope_spec = _normalize_feature_scope_spec_by_trader(preset.get("feature_scope_spec_by_trader"))
-    trader_scope_spec = (
-        (preset_scope_spec.get("by_trader") or {}).get(trader_type)
-        if isinstance(preset_scope_spec.get("by_trader"), dict)
-        else {}
-    )
-    target_scope_id = str((trader_scope_spec or {}).get("scope_id") or "").strip()
-    current_scope_id = str(current_scopes.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID).strip()
-    label_context = _build_priority_repair_label_context(
-        trader_type=trader_type,
-        current_label_versions=current_label_versions,
-    )
-    current_label_version = str(label_context.get("current_label_version") or "")
-    research_label_preset_code = str(label_context.get("research_label_preset_code") or "")
-    priority_label_preset_code = str(label_context.get("priority_label_preset_code") or "")
-    priority_label_family = str(label_context.get("priority_label_family") or "")
+    runtime_dir: Path,
+) -> dict[str, Any]:
     matching_pending, matching_label_domain_pending, matching_research_label_pending = (
         _collect_priority_repair_pending_matches(
             pending_rows=pending_rows,
@@ -1375,6 +1352,67 @@ def _build_priority_repair_recommendation_from_priority_row(
         matching_pending=matching_pending,
         priority_label_preset_code=priority_label_preset_code,
     )
+    return {
+        "matching_pending": matching_pending,
+        "matching_label_domain_pending": matching_label_domain_pending,
+        "matching_research_label_pending": matching_research_label_pending,
+        "matching_history": matching_history,
+        "matching_review_records": matching_review_records,
+        "paired_delta_summaries": paired_delta_summaries,
+        "latest_scope_summary": latest_scope_summary,
+        "review_state": review_state,
+    }
+
+
+def _build_priority_repair_recommendation_from_priority_row(
+    *,
+    runtime_dir: Path,
+    as_of_date: str,
+    priority_row: dict[str, Any],
+    current_scopes: dict[str, str],
+    current_label_versions: dict[str, str],
+    pending_rows: list[dict[str, Any]],
+    experiment_rows: list[dict[str, Any]],
+) -> tuple[dict[str, Any] | None, str | None]:
+    trader_type = _normalize_trader_key(str(priority_row.get("trader_type") or ""))
+    if not trader_type:
+        return None, None
+    preset_code = str(_TRADER_FEATURE_SCOPE_PRIORITY_PRESETS.get(trader_type) or "").strip()
+    if not preset_code:
+        return None, None
+    preset = dict(FEATURE_SCOPE_EXPERIMENT_PRESETS.get(preset_code) or {})
+    preset_scope_spec = _normalize_feature_scope_spec_by_trader(preset.get("feature_scope_spec_by_trader"))
+    trader_scope_spec = (
+        (preset_scope_spec.get("by_trader") or {}).get(trader_type)
+        if isinstance(preset_scope_spec.get("by_trader"), dict)
+        else {}
+    )
+    target_scope_id = str((trader_scope_spec or {}).get("scope_id") or "").strip()
+    current_scope_id = str(current_scopes.get(trader_type) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID).strip()
+    label_context = _build_priority_repair_label_context(
+        trader_type=trader_type,
+        current_label_versions=current_label_versions,
+    )
+    current_label_version = str(label_context.get("current_label_version") or "")
+    research_label_preset_code = str(label_context.get("research_label_preset_code") or "")
+    priority_label_preset_code = str(label_context.get("priority_label_preset_code") or "")
+    priority_label_family = str(label_context.get("priority_label_family") or "")
+    review_context = _build_priority_repair_review_context(
+        trader_type=trader_type,
+        preset_code=preset_code,
+        research_label_preset_code=research_label_preset_code,
+        priority_label_preset_code=priority_label_preset_code,
+        pending_rows=pending_rows,
+        experiment_rows=experiment_rows,
+        runtime_dir=runtime_dir,
+    )
+    matching_pending = list(review_context.get("matching_pending") or [])
+    matching_label_domain_pending = list(review_context.get("matching_label_domain_pending") or [])
+    matching_review_records = list(review_context.get("matching_review_records") or [])
+    matching_history = list(review_context.get("matching_history") or [])
+    paired_delta_summaries = list(review_context.get("paired_delta_summaries") or [])
+    latest_scope_summary = dict(review_context.get("latest_scope_summary") or {})
+    review_state = dict(review_context.get("review_state") or {})
     old_scope_evidence_insufficient = bool(review_state.get("old_scope_evidence_insufficient"))
     weak_or_noise_label_pending = list(review_state.get("weak_or_noise_label_pending") or [])
     research_positive_pending = list(review_state.get("research_positive_pending") or [])
