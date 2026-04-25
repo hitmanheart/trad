@@ -2954,16 +2954,11 @@ def _build_selector_acceptance_protocol() -> dict[str, Any]:
     }
 
 
-def _build_selector_acceptance_trader_row(
+def _build_selector_acceptance_weighted_money_layer(
     *,
-    trader_type: str,
     trader_payload: dict[str, Any],
-    future_diag_by_trader: dict[str, Any],
-    profitability_gate: dict[str, Any] | None,
-) -> dict[str, Any]:
-    trader_key = _normalize_trader_key(str(trader_type))
-    window_weights = dict(_TRADER_WINDOW_WEIGHTS.get(trader_key) or _TRADER_WINDOW_WEIGHTS["stable"])
-    layer_weights = dict(_TRADER_LAYER_WEIGHTS.get(trader_key) or _TRADER_LAYER_WEIGHTS["stable"])
+    window_weights: dict[str, float],
+) -> tuple[dict[str, float], dict[str, Any], float | None]:
     top10_by_horizon: dict[str, float] = {}
     ranking_explain: dict[str, Any] = {}
     for horizon in ("5d", "10d", "20d", "60d"):
@@ -2976,11 +2971,16 @@ def _build_selector_acceptance_trader_row(
             "decile_spread": _safe_float_or_none(decile_payload.get("spread")),
         }
     weighted_top10 = _weighted_metric_from_map(top10_by_horizon, window_weights)
-    top20_summary = _build_top20_future_diag_summary(
-        diag_by_horizon=future_diag_by_trader.get(trader_key),
-        weights=window_weights,
-    )
-    pool_gate = _build_pool_gate_status(trader_type=trader_key, profitability_gate=profitability_gate)
+    return top10_by_horizon, ranking_explain, weighted_top10
+
+
+def _build_selector_acceptance_weighted_total_score(
+    *,
+    weighted_top10: float | None,
+    top20_summary: dict[str, Any],
+    pool_gate: dict[str, Any],
+    layer_weights: dict[str, float],
+) -> float | None:
     layer_score_parts: list[float] = []
     if weighted_top10 is not None:
         layer_score_parts.append(float(weighted_top10) * float(layer_weights.get("top10", 0.0)))
@@ -2990,13 +2990,48 @@ def _build_selector_acceptance_trader_row(
     pool_score = _safe_float_or_none(pool_gate.get("core_mean_cand_minus_eq_ret"))
     if pool_score is not None:
         layer_score_parts.append(float(pool_score) * float(layer_weights.get("pool", 0.0)))
-    weighted_total_score = float(sum(layer_score_parts)) if layer_score_parts else None
+    return float(sum(layer_score_parts)) if layer_score_parts else None
+
+
+def _build_selector_acceptance_drawdown_tiebreak(trader_payload: dict[str, Any]) -> dict[str, Any]:
     topk_quality = trader_payload.get("topk_quality_by_horizon")
     topk_quality = topk_quality if isinstance(topk_quality, dict) else {}
     topk_20d = topk_quality.get("20d") if isinstance(topk_quality.get("20d"), dict) else {}
     topk_60d = topk_quality.get("60d") if isinstance(topk_quality.get("60d"), dict) else {}
     avg_mdd = _safe_float_or_none(topk_20d.get("avg_max_drawdown"))
     worst_mdd = _safe_float_or_none(topk_60d.get("worst_max_drawdown"))
+    return {
+        "avg_max_drawdown": avg_mdd,
+        "worst_max_drawdown": worst_mdd,
+        "status": "available" if avg_mdd is not None or worst_mdd is not None else "missing",
+    }
+
+
+def _build_selector_acceptance_trader_row(
+    *,
+    trader_type: str,
+    trader_payload: dict[str, Any],
+    future_diag_by_trader: dict[str, Any],
+    profitability_gate: dict[str, Any] | None,
+) -> dict[str, Any]:
+    trader_key = _normalize_trader_key(str(trader_type))
+    window_weights = dict(_TRADER_WINDOW_WEIGHTS.get(trader_key) or _TRADER_WINDOW_WEIGHTS["stable"])
+    layer_weights = dict(_TRADER_LAYER_WEIGHTS.get(trader_key) or _TRADER_LAYER_WEIGHTS["stable"])
+    top10_by_horizon, ranking_explain, weighted_top10 = _build_selector_acceptance_weighted_money_layer(
+        trader_payload=trader_payload,
+        window_weights=window_weights,
+    )
+    top20_summary = _build_top20_future_diag_summary(
+        diag_by_horizon=future_diag_by_trader.get(trader_key),
+        weights=window_weights,
+    )
+    pool_gate = _build_pool_gate_status(trader_type=trader_key, profitability_gate=profitability_gate)
+    weighted_total_score = _build_selector_acceptance_weighted_total_score(
+        weighted_top10=weighted_top10,
+        top20_summary=top20_summary,
+        pool_gate=pool_gate,
+        layer_weights=layer_weights,
+    )
     return {
         "trader_type": str(trader_key),
         "window_weights": dict(window_weights),
@@ -3013,11 +3048,7 @@ def _build_selector_acceptance_trader_row(
         "breadth_layer": dict(top20_summary),
         "pool_health_layer": dict(pool_gate),
         "weighted_total_score": weighted_total_score,
-        "drawdown_tiebreak": {
-            "avg_max_drawdown": avg_mdd,
-            "worst_max_drawdown": worst_mdd,
-            "status": "available" if avg_mdd is not None or worst_mdd is not None else "missing",
-        },
+        "drawdown_tiebreak": _build_selector_acceptance_drawdown_tiebreak(trader_payload),
         "ranking_explain_only": dict(ranking_explain),
     }
 

@@ -541,6 +541,54 @@ def _reconcile_market_env_preflight_effective_state(
     return out
 
 
+def _build_training_repeat_metadata(
+    *,
+    trader_type: str,
+    normalized_mode: str,
+    base_metadata: dict[str, Any],
+    base_seed: int,
+    repeat_index: int,
+    repeat_total: int,
+    repeat_seed_stride: int,
+    repeat_selection_mode: str,
+    repeat_group_id: str,
+) -> tuple[int, dict[str, Any]]:
+    seed_offset = int((repeat_index - 1) * repeat_seed_stride)
+    seed = int(base_seed + seed_offset)
+    goal_summary = _safe_str(base_metadata.get("schedule_goal_summary") or base_metadata.get("training_arrangement_goal"))
+    arrangement_summary = _build_training_schedule_arrangement_summary(
+        trader_type=trader_type,
+        mode=normalized_mode,
+        repeat_runs=repeat_total,
+        repeat_seed_stride=repeat_seed_stride,
+        goal_summary=goal_summary,
+    )
+    run_meta = dict(base_metadata)
+    run_meta["seed"] = int(seed)
+    run_meta["schedule_mode"] = str(normalized_mode)
+    run_meta["mode"] = str(normalized_mode)
+    run_meta["repeat_index"] = int(repeat_index)
+    run_meta["repeat_total"] = int(repeat_total)
+    run_meta["repeat_seed_offset"] = int(seed_offset)
+    run_meta["repeat_seed_stride"] = int(repeat_seed_stride)
+    run_meta["repeat_selection_mode"] = str(repeat_selection_mode)
+    run_meta["repeat_group_id"] = str(repeat_group_id)
+    run_meta["schedule_execution_context"] = f"{normalized_mode}_repeat_{repeat_index}_of_{repeat_total}"
+    run_meta["training_schedule_arrangement"] = {
+        "mode": str(normalized_mode),
+        "trader_type": str(_normalize_trader_type(trader_type)),
+        "repeat_runs": int(repeat_total),
+        "repeat_seed_stride": int(repeat_seed_stride),
+        "repeat_selection_mode": str(repeat_selection_mode),
+        "repeat_group_id": str(repeat_group_id),
+        "base_seed": int(base_seed),
+        "goal_summary": str(goal_summary),
+        "summary_line": str(arrangement_summary),
+    }
+    run_meta["training_schedule_arrangement_summary"] = str(arrangement_summary)
+    return seed, run_meta
+
+
 def _build_training_repeat_plan(
     *,
     trader_type: str,
@@ -553,51 +601,29 @@ def _build_training_repeat_plan(
     normalized_mode = _normalize_training_schedule_mode(mode or meta.get("schedule_mode") or meta.get("mode"))
     repeat_runs = _resolve_training_repeat_runs(metadata=meta, mode=normalized_mode)
     repeat_seed_stride = _resolve_training_repeat_seed_stride(meta)
-    goal_summary = _safe_str(meta.get("schedule_goal_summary") or meta.get("training_arrangement_goal"))
-    arrangement_summary = _build_training_schedule_arrangement_summary(
-        trader_type=trader_type,
-        mode=normalized_mode,
-        repeat_runs=repeat_runs,
-        repeat_seed_stride=repeat_seed_stride,
-        goal_summary=goal_summary,
-    )
     plan: list[dict[str, Any]] = []
     for index in range(repeat_runs):
-        seed_offset = int(index * repeat_seed_stride)
-        seed = int(base_seed + seed_offset)
-        run_meta = dict(meta)
         repeat_selection_mode = _resolve_training_repeat_selection_mode(
             metadata=meta,
             mode=normalized_mode,
             repeat_index=int(index + 1),
         )
-        run_meta["seed"] = int(seed)
-        run_meta["schedule_mode"] = str(normalized_mode)
-        run_meta["mode"] = str(normalized_mode)
-        run_meta["repeat_index"] = int(index + 1)
-        run_meta["repeat_total"] = int(repeat_runs)
-        run_meta["repeat_seed_offset"] = int(seed_offset)
-        run_meta["repeat_seed_stride"] = int(repeat_seed_stride)
-        run_meta["repeat_selection_mode"] = str(repeat_selection_mode)
-        run_meta["repeat_group_id"] = str(repeat_group_id)
-        run_meta["schedule_execution_context"] = f"{normalized_mode}_repeat_{index + 1}_of_{repeat_runs}"
-        run_meta["training_schedule_arrangement"] = {
-            "mode": str(normalized_mode),
-            "trader_type": str(_normalize_trader_type(trader_type)),
-            "repeat_runs": int(repeat_runs),
-            "repeat_seed_stride": int(repeat_seed_stride),
-            "repeat_selection_mode": str(repeat_selection_mode),
-            "repeat_group_id": str(repeat_group_id),
-            "base_seed": int(base_seed),
-            "goal_summary": str(goal_summary),
-            "summary_line": str(arrangement_summary),
-        }
-        run_meta["training_schedule_arrangement_summary"] = str(arrangement_summary)
+        seed, run_meta = _build_training_repeat_metadata(
+            trader_type=trader_type,
+            normalized_mode=normalized_mode,
+            base_metadata=meta,
+            base_seed=base_seed,
+            repeat_index=int(index + 1),
+            repeat_total=repeat_runs,
+            repeat_seed_stride=repeat_seed_stride,
+            repeat_selection_mode=repeat_selection_mode,
+            repeat_group_id=repeat_group_id,
+        )
         plan.append(
             {
                 "repeat_index": int(index + 1),
                 "repeat_total": int(repeat_runs),
-                "repeat_seed_offset": int(seed_offset),
+                "repeat_seed_offset": int(run_meta.get("repeat_seed_offset") or 0),
                 "repeat_seed_stride": int(repeat_seed_stride),
                 "seed": int(seed),
                 "repeat_selection_mode": str(repeat_selection_mode),

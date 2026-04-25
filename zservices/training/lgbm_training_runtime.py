@@ -825,6 +825,59 @@ def _extract_shared_dataset_phase_call_count(*, stats: dict[str, Any] | None, ph
     return 0
 
 
+def _resolve_processed_snapshot_days_for_integrity(stats: dict[str, Any]) -> int:
+    processed_snapshot_days = int(stats.get("snapshot_read_success_days") or 0)
+    if processed_snapshot_days <= 0:
+        processed_snapshot_days = _extract_shared_dataset_phase_call_count(
+            stats=stats,
+            phase_name="daily_snapshot_read",
+        )
+    if processed_snapshot_days <= 0:
+        processed_snapshot_days = _extract_shared_dataset_phase_call_count(
+            stats=stats,
+            phase_name="group_finalize_numpy",
+        )
+    return int(processed_snapshot_days)
+
+
+def _build_shared_dataset_integrity_invalid_row(
+    *,
+    trader_type: str,
+    stats: dict[str, Any],
+) -> dict[str, Any] | None:
+    expected_snapshot_days = int(stats.get("snapshot_days") or 0)
+    lookahead_days = int(stats.get("lookahead_trading_days") or 0)
+    processed_snapshot_days = _resolve_processed_snapshot_days_for_integrity(stats)
+    snapshot_read_failed_days = int(stats.get("snapshot_read_failed_days") or 0)
+    snapshot_read_failure_samples = [
+        dict(item)
+        for item in list(stats.get("snapshot_read_failure_samples") or [])
+        if isinstance(item, dict)
+    ]
+    minimum_required_snapshot_days = int(61 + max(0, lookahead_days))
+    reasons: list[str] = []
+    if expected_snapshot_days > 0 and processed_snapshot_days <= 0:
+        reasons.append("no_snapshot_processed")
+    if expected_snapshot_days > 0 and 0 < processed_snapshot_days < expected_snapshot_days:
+        reasons.append("processed_snapshot_days_mismatch")
+    if snapshot_read_failed_days > 0:
+        reasons.append("snapshot_read_failures_present")
+    if 0 < processed_snapshot_days < minimum_required_snapshot_days:
+        reasons.append("processed_snapshot_days_below_feature_warmup")
+    if not reasons:
+        return None
+    return {
+        "trader_type": trader_type,
+        "expected_snapshot_days": int(expected_snapshot_days),
+        "processed_snapshot_days": int(processed_snapshot_days),
+        "snapshot_read_failed_days": int(snapshot_read_failed_days),
+        "minimum_required_snapshot_days": int(minimum_required_snapshot_days),
+        "lookahead_trading_days": int(lookahead_days),
+        "reasons": list(reasons),
+        "snapshot_read_failure_samples": snapshot_read_failure_samples[:3],
+    }
+
+
 def _validate_shared_dataset_stats_integrity(
     *,
     stats_by_trader: dict[str, Any] | None,
@@ -838,49 +891,12 @@ def _validate_shared_dataset_stats_integrity(
         stats = dict((stats_by_trader or {}).get(trader_type) or {})
         if not stats:
             continue
-        expected_snapshot_days = int(stats.get("snapshot_days") or 0)
-        lookahead_days = int(stats.get("lookahead_trading_days") or 0)
-        processed_snapshot_days = int(stats.get("snapshot_read_success_days") or 0)
-        if processed_snapshot_days <= 0:
-            processed_snapshot_days = _extract_shared_dataset_phase_call_count(
-                stats=stats,
-                phase_name="daily_snapshot_read",
-            )
-        if processed_snapshot_days <= 0:
-            processed_snapshot_days = _extract_shared_dataset_phase_call_count(
-                stats=stats,
-                phase_name="group_finalize_numpy",
-            )
-        snapshot_read_failed_days = int(stats.get("snapshot_read_failed_days") or 0)
-        snapshot_read_failure_samples = [
-            dict(item)
-            for item in list(stats.get("snapshot_read_failure_samples") or [])
-            if isinstance(item, dict)
-        ]
-        minimum_required_snapshot_days = int(61 + max(0, lookahead_days))
-        reasons: list[str] = []
-        if expected_snapshot_days > 0 and processed_snapshot_days <= 0:
-            reasons.append("no_snapshot_processed")
-        if expected_snapshot_days > 0 and 0 < processed_snapshot_days < expected_snapshot_days:
-            reasons.append("processed_snapshot_days_mismatch")
-        if snapshot_read_failed_days > 0:
-            reasons.append("snapshot_read_failures_present")
-        if 0 < processed_snapshot_days < minimum_required_snapshot_days:
-            reasons.append("processed_snapshot_days_below_feature_warmup")
-        if not reasons:
-            continue
-        invalid_rows.append(
-            {
-                "trader_type": trader_type,
-                "expected_snapshot_days": int(expected_snapshot_days),
-                "processed_snapshot_days": int(processed_snapshot_days),
-                "snapshot_read_failed_days": int(snapshot_read_failed_days),
-                "minimum_required_snapshot_days": int(minimum_required_snapshot_days),
-                "lookahead_trading_days": int(lookahead_days),
-                "reasons": list(reasons),
-                "snapshot_read_failure_samples": snapshot_read_failure_samples[:3],
-            }
+        invalid_row = _build_shared_dataset_integrity_invalid_row(
+            trader_type=trader_type,
+            stats=stats,
         )
+        if invalid_row is not None:
+            invalid_rows.append(invalid_row)
     if not invalid_rows:
         return None
     has_snapshot_read_failure = any(int(item.get("snapshot_read_failed_days") or 0) > 0 for item in invalid_rows)
