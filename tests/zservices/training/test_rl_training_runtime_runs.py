@@ -8,7 +8,16 @@ from __future__ import annotations
 
 # ruff: noqa: F403,F405
 from tests.zservices.rl_training_runtime_test_support import *
-from zservices.training.rl_training_runtime_metadata import _build_artifact_save_metadata_payload
+from zservices.training.rl_training_runtime_metadata import (
+    _build_artifact_save_metadata_payload,
+    _build_initial_progress_payload,
+    _build_run_receipt_exception_payload,
+    _build_run_receipt_finish_payload,
+    _build_run_receipt_start_payload,
+    _build_training_progress_exception_payload,
+    _build_training_progress_finish_payload,
+    _build_training_progress_reset_payload,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -269,6 +278,205 @@ def test_artifact_save_metadata_payload_preserves_contract_shape(tmp_path: Path)
     assert payload["compare_baseline_artifact_id"] == "artifact_old"
     assert payload["selection_reuse_required"] is False
     assert payload["disable_incumbent_resolution"] is False
+
+
+def test_run_receipt_payloads_preserve_contract_shape(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "run_1" / "manifest.json"
+    progress_path = tmp_path / "runtime_data" / "tmp" / "rl_training_progress" / "run_1.json"
+    start_payload = _build_run_receipt_start_payload(
+        run_id="run_1",
+        trader_type="stable",
+        as_of_date="2026-04-25",
+        window_days=90,
+        seed=123,
+        device="cpu",
+        metadata={
+            "observation_profile": "d1_observation_v9_sector13",
+            "observation_profile_effective": "custom_from_d1_observation_v9_sector13",
+            "observation_profile_status": "explicit_flag_override",
+        },
+        disable_dynamic_risk_scaling=False,
+        stage1_steps=64,
+        stage2_steps=32,
+        eval_episodes=2,
+        enable_fundamental_requested=False,
+        enable_fundamental_effective=False,
+        enable_market_env_features_requested=True,
+        enable_market_env_features_effective=True,
+        enable_market_env_probe_features_requested=False,
+        enable_market_env_probe_features_effective=False,
+        vector_env_config={"enabled_effective": False},
+        progress_path=progress_path,
+        manifest_path=manifest_path,
+    )
+    finish_payload = _build_run_receipt_finish_payload(
+        run_id="run_1",
+        trader_type="stable",
+        started_at_utc="2026-04-25T01:00:00Z",
+        finished_at_utc="2026-04-25T01:01:00Z",
+        duration_sec=60,
+        manifest_path=manifest_path,
+        artifact_id="artifact_1",
+        quality_gate_passed=True,
+        evidence_gate={"passed": True},
+        eval_metrics={"positive_day_rate_mean": 0.5},
+        promotion_decision={"decision": "promote"},
+        bootstrap_incumbent_decision={"decision": "write_initial"},
+        progress_path=progress_path,
+    )
+    exception_payload = _build_run_receipt_exception_payload(
+        run_id="run_1",
+        trader_type="stable",
+        started_at_utc="2026-04-25T01:00:00Z",
+        finished_at_utc="2026-04-25T01:01:00Z",
+        duration_sec=60,
+        error="boom",
+        manifest_path=manifest_path,
+        progress_path=progress_path,
+    )
+
+    assert list(start_payload.keys()) == [
+        "run_id",
+        "trader_type",
+        "as_of_date",
+        "window_days",
+        "seed",
+        "device",
+        "observation_profile",
+        "observation_profile_effective",
+        "observation_profile_status",
+        "disable_dynamic_risk_scaling",
+        "stage1_timesteps",
+        "stage2_timesteps",
+        "eval_episodes",
+        "enable_fundamental_requested",
+        "enable_fundamental_effective",
+        "enable_market_env_features_requested",
+        "enable_market_env_features_effective",
+        "enable_market_env_probe_features_requested",
+        "enable_market_env_probe_features_effective",
+        "vector_env",
+        "progress_path",
+        "manifest_path",
+    ]
+    assert start_payload["manifest_path"] == manifest_path.as_posix()
+    assert start_payload["progress_path"] == progress_path.as_posix()
+    assert start_payload["vector_env"] == {"enabled_effective": False}
+    assert list(finish_payload.keys()) == [
+        "run_id",
+        "trader_type",
+        "status",
+        "started_at_utc",
+        "finished_at_utc",
+        "duration_sec",
+        "manifest_path",
+        "artifact_id",
+        "quality_gate_passed",
+        "evidence_gate",
+        "eval",
+        "promotion_decision",
+        "bootstrap_incumbent_decision",
+        "progress_path",
+    ]
+    assert finish_payload["status"] == "completed"
+    assert finish_payload["quality_gate_passed"] is True
+    assert list(exception_payload.keys()) == [
+        "run_id",
+        "trader_type",
+        "status",
+        "started_at_utc",
+        "finished_at_utc",
+        "duration_sec",
+        "error",
+        "manifest_path",
+        "progress_path",
+    ]
+    assert exception_payload["status"] == "failed"
+    assert exception_payload["error"] == "boom"
+
+
+def test_training_progress_payloads_preserve_contract_shape(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "run_1" / "manifest.json"
+    progress_path = tmp_path / "runtime_data" / "tmp" / "rl_training_progress" / "run_1.json"
+    initial_payload = _build_initial_progress_payload(
+        started_at_utc="2026-04-25T01:00:00Z",
+        progress_path=progress_path,
+        manifest_path=manifest_path,
+        stage1_steps=64,
+        stage2_steps=32,
+        eval_episodes=2,
+    )
+    reset_payload = _build_training_progress_reset_payload(
+        updated_at_utc="2026-04-25T01:00:10Z",
+        training_mode="scratch",
+        stage1_steps=64,
+        stage2_steps=32,
+        eval_episodes=2,
+    )
+    finish_payload = _build_training_progress_finish_payload(
+        started_at_utc="2026-04-25T01:00:00Z",
+        finished_at_utc="2026-04-25T01:01:00Z",
+        duration_sec=60,
+        stage1_steps=64,
+        stage2_steps=32,
+        eval_episodes=2,
+        artifact_id="artifact_1",
+        quality_gate_passed=True,
+        evidence_gate={"passed": True},
+        promotion_decision={"decision": "promote"},
+        bootstrap_incumbent_decision={"decision": "write_initial"},
+    )
+    exception_payload = _build_training_progress_exception_payload(
+        started_at_utc="2026-04-25T01:00:00Z",
+        finished_at_utc="2026-04-25T01:01:00Z",
+        duration_sec=60,
+        stage1_steps=64,
+        stage2_steps=32,
+        error="boom",
+    )
+
+    assert list(initial_payload.keys()) == [
+        "status",
+        "stage",
+        "started_at_utc",
+        "progress_path",
+        "manifest_path",
+        "stages",
+    ]
+    assert initial_payload["manifest_path"] == manifest_path.as_posix()
+    assert initial_payload["stages"]["stage1"] == {"timesteps_total": 64, "timesteps_done": 0}
+    assert list(reset_payload.keys()) == ["status", "stage", "updated_at_utc", "training_mode", "overall", "stages"]
+    assert reset_payload["overall"] == {"timesteps_total": 96, "timesteps_done": 0, "percent": 0.0}
+    assert list(finish_payload.keys()) == [
+        "status",
+        "stage",
+        "started_at_utc",
+        "finished_at_utc",
+        "duration_sec",
+        "overall",
+        "stage_progress",
+        "stages",
+        "artifact_id",
+        "quality_gate_passed",
+        "evidence_gate",
+        "promotion_decision",
+        "bootstrap_incumbent_decision",
+    ]
+    assert finish_payload["overall"] == {"timesteps_total": 96, "timesteps_done": 96, "percent": 100.0}
+    assert finish_payload["stage_progress"] == {
+        "timesteps_total": 96,
+        "timesteps_done": 96,
+        "percent": 100.0,
+        "eta_sec": 0,
+    }
+    assert exception_payload["overall"] == {"timesteps_total": 96, "timesteps_done": None, "percent": None}
+    assert exception_payload["stage_progress"] == {
+        "timesteps_total": None,
+        "timesteps_done": None,
+        "percent": None,
+        "eta_sec": None,
+    }
+    assert exception_payload["error"] == "boom"
 
 
 def test_rl_training_runtime_records_dummy_vector_env_manifest(tmp_path: Path, monkeypatch) -> None:

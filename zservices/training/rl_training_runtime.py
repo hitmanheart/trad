@@ -88,6 +88,13 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_failed_training_history_entry,
     _build_failed_training_result_payload,
     _build_incumbent_registry_entry_payload,
+    _build_initial_progress_payload,
+    _build_run_receipt_exception_payload,
+    _build_run_receipt_finish_payload,
+    _build_run_receipt_start_payload,
+    _build_training_progress_exception_payload,
+    _build_training_progress_finish_payload,
+    _build_training_progress_reset_payload,
     _resolve_optimization_context,
 )
 from zservices.training.rl_training_runtime_observation import (
@@ -6049,44 +6056,38 @@ def run_scheduled_trader_rl_training_job(
         kind="trader_rl_training",
         stage="start",
         receipt_id=receipt_id,
-        payload={
-            "run_id": run_id,
-            "trader_type": tt,
-            "as_of_date": as_of_date,
-            "window_days": int(window),
-            "seed": int(seed),
-            "device": device,
-            "observation_profile": str(meta.get("observation_profile") or ""),
-            "observation_profile_effective": str(meta.get("observation_profile_effective") or ""),
-            "observation_profile_status": str(meta.get("observation_profile_status") or ""),
-            "disable_dynamic_risk_scaling": bool(disable_dynamic_risk_scaling),
-            "stage1_timesteps": int(stage1_steps),
-            "stage2_timesteps": int(stage2_steps),
-            "eval_episodes": int(eval_episodes),
-            "enable_fundamental_requested": bool(enable_fundamental_requested),
-            "enable_fundamental_effective": bool(enable_fundamental),
-            "enable_market_env_features_requested": bool(enable_market_env_features_requested),
-            "enable_market_env_features_effective": bool(enable_market_env_features),
-            "enable_market_env_probe_features_requested": bool(enable_market_env_probe_features_requested),
-            "enable_market_env_probe_features_effective": bool(enable_market_env_probe_features),
-            "vector_env": dict(vector_env_config),
-            "progress_path": str(progress_path.as_posix()),
-            "manifest_path": str((run_dir / "manifest.json").as_posix()),
-        },
+        payload=_build_run_receipt_start_payload(
+            run_id=run_id,
+            trader_type=tt,
+            as_of_date=as_of_date,
+            window_days=int(window),
+            seed=int(seed),
+            device=device,
+            metadata=meta,
+            disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
+            stage1_steps=int(stage1_steps),
+            stage2_steps=int(stage2_steps),
+            eval_episodes=int(eval_episodes),
+            enable_fundamental_requested=bool(enable_fundamental_requested),
+            enable_fundamental_effective=bool(enable_fundamental),
+            enable_market_env_features_requested=bool(enable_market_env_features_requested),
+            enable_market_env_features_effective=bool(enable_market_env_features),
+            enable_market_env_probe_features_requested=bool(enable_market_env_probe_features_requested),
+            enable_market_env_probe_features_effective=bool(enable_market_env_probe_features),
+            vector_env_config=dict(vector_env_config),
+            progress_path=progress_path,
+            manifest_path=run_dir / "manifest.json",
+        ),
     )
     _best_effort_write_progress(
-        {
-            "status": "running",
-            "stage": "init",
-            "started_at_utc": started_at,
-            "progress_path": str(progress_path.as_posix()),
-            "manifest_path": str((run_dir / "manifest.json").as_posix()),
-            "stages": {
-                "stage1": {"timesteps_total": int(stage1_steps), "timesteps_done": 0},
-                "stage2": {"timesteps_total": int(stage2_steps), "timesteps_done": 0},
-                "eval": {"episodes_total": int(eval_episodes), "episodes_done": 0},
-            },
-        }
+        _build_initial_progress_payload(
+            started_at_utc=started_at,
+            progress_path=progress_path,
+            manifest_path=run_dir / "manifest.json",
+            stage1_steps=int(stage1_steps),
+            stage2_steps=int(stage2_steps),
+            eval_episodes=int(eval_episodes),
+        )
     )
 
     strategy_snapshot: dict[str, Any] = {"active": [], "pending": []}
@@ -7235,24 +7236,14 @@ def run_scheduled_trader_rl_training_job(
             json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
-        overall_total = int(stage1_steps) + int(stage2_steps)
         _best_effort_write_progress(
-            {
-                "status": "running",
-                "stage": "init",
-                "updated_at_utc": _utc_now_iso(),
-                "training_mode": str(training_mode),
-                "overall": {
-                    "timesteps_total": int(overall_total),
-                    "timesteps_done": 0,
-                    "percent": 0.0,
-                },
-                "stages": {
-                    "stage1": {"timesteps_total": int(stage1_steps), "timesteps_done": 0},
-                    "stage2": {"timesteps_total": int(stage2_steps), "timesteps_done": 0},
-                    "eval": {"episodes_total": int(eval_episodes), "episodes_done": 0},
-                },
-            }
+            _build_training_progress_reset_payload(
+                updated_at_utc=_utc_now_iso(),
+                training_mode=str(training_mode),
+                stage1_steps=int(stage1_steps),
+                stage2_steps=int(stage2_steps),
+                eval_episodes=int(eval_episodes),
+            )
         )
         risk_params_override: dict[str, Any] = {"buy_step_ratio": 0.15}
         if tt == "stable":
@@ -7391,24 +7382,14 @@ def run_scheduled_trader_rl_training_job(
                     "training_mode": str(training_mode),
                 }
                 manifest.metadata = dict(meta)
-                overall_total = int(stage1_steps) + int(stage2_steps)
                 _best_effort_write_progress(
-                    {
-                        "status": "running",
-                        "stage": "init",
-                        "updated_at_utc": _utc_now_iso(),
-                        "training_mode": str(training_mode),
-                        "overall": {
-                            "timesteps_total": int(overall_total),
-                            "timesteps_done": 0,
-                            "percent": 0.0,
-                        },
-                        "stages": {
-                            "stage1": {"timesteps_total": int(stage1_steps), "timesteps_done": 0},
-                            "stage2": {"timesteps_total": int(stage2_steps), "timesteps_done": 0},
-                            "eval": {"episodes_total": int(eval_episodes), "episodes_done": 0},
-                        },
-                    }
+                    _build_training_progress_reset_payload(
+                        updated_at_utc=_utc_now_iso(),
+                        training_mode=str(training_mode),
+                        stage1_steps=int(stage1_steps),
+                        stage2_steps=int(stage2_steps),
+                        eval_episodes=int(eval_episodes),
+                    )
                 )
                 model = None
         if model is None:
@@ -9237,55 +9218,36 @@ def run_scheduled_trader_rl_training_job(
             kind="trader_rl_training",
             stage="finish",
             receipt_id=receipt_id,
-            payload={
-                "run_id": run_id,
-                "trader_type": tt,
-                "status": "completed",
-                "started_at_utc": started_at,
-                "finished_at_utc": finished_at_utc,
-                "duration_sec": duration_sec,
-                "manifest_path": str(manifest_path.as_posix()),
-                "artifact_id": str(artifact_id),
-                "quality_gate_passed": bool(quality_passed),
-                "evidence_gate": dict(evidence_gate),
-                "eval": dict(eval_metrics or {}),
-                "promotion_decision": dict(promotion_decision),
-                "bootstrap_incumbent_decision": dict(bootstrap_incumbent_decision),
-                "progress_path": str(progress_path.as_posix()),
-            },
+            payload=_build_run_receipt_finish_payload(
+                run_id=run_id,
+                trader_type=tt,
+                started_at_utc=started_at,
+                finished_at_utc=finished_at_utc,
+                duration_sec=duration_sec,
+                manifest_path=manifest_path,
+                artifact_id=str(artifact_id),
+                quality_gate_passed=bool(quality_passed),
+                evidence_gate=dict(evidence_gate),
+                eval_metrics=dict(eval_metrics or {}),
+                promotion_decision=dict(promotion_decision),
+                bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
+                progress_path=progress_path,
+            ),
         )
-        overall_total = int(stage1_steps) + int(stage2_steps)
         _best_effort_write_progress(
-            {
-                "status": "finished",
-                "stage": "completed",
-                "started_at_utc": started_at,
-                "finished_at_utc": finished_at_utc,
-                "duration_sec": duration_sec,
-                "overall": {
-                    "timesteps_total": int(overall_total),
-                    "timesteps_done": int(overall_total),
-                    "percent": 100.0,
-                },
-                # Keep `stage_progress` populated after finishing so `show_rl_training_progress.py`
-                # still prints meaningful totals instead of 0/0 (未知).
-                "stage_progress": {
-                    "timesteps_total": int(overall_total),
-                    "timesteps_done": int(overall_total),
-                    "percent": 100.0,
-                    "eta_sec": 0,
-                },
-                "stages": {
-                    "stage1": {"timesteps_total": int(stage1_steps), "timesteps_done": int(stage1_steps)},
-                    "stage2": {"timesteps_total": int(stage2_steps), "timesteps_done": int(stage2_steps)},
-                    "eval": {"episodes_total": int(eval_episodes), "episodes_done": int(eval_episodes)},
-                },
-                "artifact_id": str(artifact_id),
-                "quality_gate_passed": bool(quality_passed),
-                "evidence_gate": dict(evidence_gate),
-                "promotion_decision": dict(promotion_decision),
-                "bootstrap_incumbent_decision": dict(bootstrap_incumbent_decision),
-            }
+            _build_training_progress_finish_payload(
+                started_at_utc=started_at,
+                finished_at_utc=finished_at_utc,
+                duration_sec=duration_sec,
+                stage1_steps=int(stage1_steps),
+                stage2_steps=int(stage2_steps),
+                eval_episodes=int(eval_episodes),
+                artifact_id=str(artifact_id),
+                quality_gate_passed=bool(quality_passed),
+                evidence_gate=dict(evidence_gate),
+                promotion_decision=dict(promotion_decision),
+                bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
+            )
         )
         return _build_completed_training_result_payload(
             run_id=run_id,
@@ -9346,39 +9308,26 @@ def run_scheduled_trader_rl_training_job(
             kind="trader_rl_training",
             stage="exception",
             receipt_id=receipt_id,
-            payload={
-                "run_id": run_id,
-                "trader_type": tt,
-                "status": "failed",
-                "started_at_utc": started_at,
-                "finished_at_utc": finished_at_utc,
-                "duration_sec": duration_sec,
-                "error": str(exc),
-                "manifest_path": str(manifest_path.as_posix()),
-                "progress_path": str(progress_path.as_posix()),
-            },
+            payload=_build_run_receipt_exception_payload(
+                run_id=run_id,
+                trader_type=tt,
+                started_at_utc=started_at,
+                finished_at_utc=finished_at_utc,
+                duration_sec=duration_sec,
+                error=str(exc),
+                manifest_path=manifest_path,
+                progress_path=progress_path,
+            ),
         )
-        overall_total = int(stage1_steps) + int(stage2_steps)
         _best_effort_write_progress(
-            {
-                "status": "failed",
-                "stage": "exception",
-                "started_at_utc": started_at,
-                "finished_at_utc": finished_at_utc,
-                "duration_sec": duration_sec,
-                "overall": {
-                    "timesteps_total": int(overall_total),
-                    "timesteps_done": None,
-                    "percent": None,
-                },
-                "stage_progress": {
-                    "timesteps_total": None,
-                    "timesteps_done": None,
-                    "percent": None,
-                    "eta_sec": None,
-                },
-                "error": str(exc),
-            }
+            _build_training_progress_exception_payload(
+                started_at_utc=started_at,
+                finished_at_utc=finished_at_utc,
+                duration_sec=duration_sec,
+                stage1_steps=int(stage1_steps),
+                stage2_steps=int(stage2_steps),
+                error=str(exc),
+            )
         )
         return _build_failed_training_result_payload(
             error=str(exc),

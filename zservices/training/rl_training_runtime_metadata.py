@@ -329,6 +329,239 @@ def _build_artifact_save_metadata_payload(
     }
 
 
+def _build_run_receipt_start_payload(
+    *,
+    run_id: str,
+    trader_type: str,
+    as_of_date: str,
+    window_days: int,
+    seed: int,
+    device: str,
+    metadata: dict[str, Any],
+    disable_dynamic_risk_scaling: bool,
+    stage1_steps: int,
+    stage2_steps: int,
+    eval_episodes: int,
+    enable_fundamental_requested: bool,
+    enable_fundamental_effective: bool,
+    enable_market_env_features_requested: bool,
+    enable_market_env_features_effective: bool,
+    enable_market_env_probe_features_requested: bool,
+    enable_market_env_probe_features_effective: bool,
+    vector_env_config: dict[str, Any],
+    progress_path: Path,
+    manifest_path: Path,
+) -> dict[str, Any]:
+    return {
+        "run_id": str(run_id),
+        "trader_type": str(trader_type),
+        "as_of_date": str(as_of_date),
+        "window_days": int(window_days),
+        "seed": int(seed),
+        "device": str(device),
+        "observation_profile": str(metadata.get("observation_profile") or ""),
+        "observation_profile_effective": str(metadata.get("observation_profile_effective") or ""),
+        "observation_profile_status": str(metadata.get("observation_profile_status") or ""),
+        "disable_dynamic_risk_scaling": bool(disable_dynamic_risk_scaling),
+        "stage1_timesteps": int(stage1_steps),
+        "stage2_timesteps": int(stage2_steps),
+        "eval_episodes": int(eval_episodes),
+        "enable_fundamental_requested": bool(enable_fundamental_requested),
+        "enable_fundamental_effective": bool(enable_fundamental_effective),
+        "enable_market_env_features_requested": bool(enable_market_env_features_requested),
+        "enable_market_env_features_effective": bool(enable_market_env_features_effective),
+        "enable_market_env_probe_features_requested": bool(enable_market_env_probe_features_requested),
+        "enable_market_env_probe_features_effective": bool(enable_market_env_probe_features_effective),
+        "vector_env": dict(vector_env_config),
+        "progress_path": str(progress_path.as_posix()),
+        "manifest_path": str(manifest_path.as_posix()),
+    }
+
+
+def _build_initial_progress_payload(
+    *,
+    started_at_utc: str,
+    progress_path: Path,
+    manifest_path: Path,
+    stage1_steps: int,
+    stage2_steps: int,
+    eval_episodes: int,
+) -> dict[str, Any]:
+    return {
+        "status": "running",
+        "stage": "init",
+        "started_at_utc": str(started_at_utc),
+        "progress_path": str(progress_path.as_posix()),
+        "manifest_path": str(manifest_path.as_posix()),
+        "stages": {
+            "stage1": {"timesteps_total": int(stage1_steps), "timesteps_done": 0},
+            "stage2": {"timesteps_total": int(stage2_steps), "timesteps_done": 0},
+            "eval": {"episodes_total": int(eval_episodes), "episodes_done": 0},
+        },
+    }
+
+
+def _build_training_progress_reset_payload(
+    *,
+    updated_at_utc: str,
+    training_mode: str,
+    stage1_steps: int,
+    stage2_steps: int,
+    eval_episodes: int,
+) -> dict[str, Any]:
+    overall_total = int(stage1_steps) + int(stage2_steps)
+    return {
+        "status": "running",
+        "stage": "init",
+        "updated_at_utc": str(updated_at_utc),
+        "training_mode": str(training_mode),
+        "overall": {
+            "timesteps_total": int(overall_total),
+            "timesteps_done": 0,
+            "percent": 0.0,
+        },
+        "stages": {
+            "stage1": {"timesteps_total": int(stage1_steps), "timesteps_done": 0},
+            "stage2": {"timesteps_total": int(stage2_steps), "timesteps_done": 0},
+            "eval": {"episodes_total": int(eval_episodes), "episodes_done": 0},
+        },
+    }
+
+
+def _build_run_receipt_finish_payload(
+    *,
+    run_id: str,
+    trader_type: str,
+    started_at_utc: str,
+    finished_at_utc: str | None,
+    duration_sec: int | None,
+    manifest_path: Path,
+    artifact_id: str,
+    quality_gate_passed: bool,
+    evidence_gate: dict[str, Any],
+    eval_metrics: dict[str, Any],
+    promotion_decision: dict[str, Any],
+    bootstrap_incumbent_decision: dict[str, Any],
+    progress_path: Path,
+) -> dict[str, Any]:
+    return {
+        "run_id": str(run_id),
+        "trader_type": str(trader_type),
+        "status": "completed",
+        "started_at_utc": str(started_at_utc),
+        "finished_at_utc": finished_at_utc,
+        "duration_sec": duration_sec,
+        "manifest_path": str(manifest_path.as_posix()),
+        "artifact_id": str(artifact_id),
+        "quality_gate_passed": bool(quality_gate_passed),
+        "evidence_gate": dict(evidence_gate),
+        "eval": dict(eval_metrics or {}),
+        "promotion_decision": dict(promotion_decision),
+        "bootstrap_incumbent_decision": dict(bootstrap_incumbent_decision),
+        "progress_path": str(progress_path.as_posix()),
+    }
+
+
+def _build_training_progress_finish_payload(
+    *,
+    started_at_utc: str,
+    finished_at_utc: str | None,
+    duration_sec: int | None,
+    stage1_steps: int,
+    stage2_steps: int,
+    eval_episodes: int,
+    artifact_id: str,
+    quality_gate_passed: bool,
+    evidence_gate: dict[str, Any],
+    promotion_decision: dict[str, Any],
+    bootstrap_incumbent_decision: dict[str, Any],
+) -> dict[str, Any]:
+    overall_total = int(stage1_steps) + int(stage2_steps)
+    return {
+        "status": "finished",
+        "stage": "completed",
+        "started_at_utc": str(started_at_utc),
+        "finished_at_utc": finished_at_utc,
+        "duration_sec": duration_sec,
+        "overall": {
+            "timesteps_total": int(overall_total),
+            "timesteps_done": int(overall_total),
+            "percent": 100.0,
+        },
+        "stage_progress": {
+            "timesteps_total": int(overall_total),
+            "timesteps_done": int(overall_total),
+            "percent": 100.0,
+            "eta_sec": 0,
+        },
+        "stages": {
+            "stage1": {"timesteps_total": int(stage1_steps), "timesteps_done": int(stage1_steps)},
+            "stage2": {"timesteps_total": int(stage2_steps), "timesteps_done": int(stage2_steps)},
+            "eval": {"episodes_total": int(eval_episodes), "episodes_done": int(eval_episodes)},
+        },
+        "artifact_id": str(artifact_id),
+        "quality_gate_passed": bool(quality_gate_passed),
+        "evidence_gate": dict(evidence_gate),
+        "promotion_decision": dict(promotion_decision),
+        "bootstrap_incumbent_decision": dict(bootstrap_incumbent_decision),
+    }
+
+
+def _build_run_receipt_exception_payload(
+    *,
+    run_id: str,
+    trader_type: str,
+    started_at_utc: str,
+    finished_at_utc: str | None,
+    duration_sec: int | None,
+    error: str,
+    manifest_path: Path,
+    progress_path: Path,
+) -> dict[str, Any]:
+    return {
+        "run_id": str(run_id),
+        "trader_type": str(trader_type),
+        "status": "failed",
+        "started_at_utc": str(started_at_utc),
+        "finished_at_utc": finished_at_utc,
+        "duration_sec": duration_sec,
+        "error": str(error),
+        "manifest_path": str(manifest_path.as_posix()),
+        "progress_path": str(progress_path.as_posix()),
+    }
+
+
+def _build_training_progress_exception_payload(
+    *,
+    started_at_utc: str,
+    finished_at_utc: str | None,
+    duration_sec: int | None,
+    stage1_steps: int,
+    stage2_steps: int,
+    error: str,
+) -> dict[str, Any]:
+    overall_total = int(stage1_steps) + int(stage2_steps)
+    return {
+        "status": "failed",
+        "stage": "exception",
+        "started_at_utc": str(started_at_utc),
+        "finished_at_utc": finished_at_utc,
+        "duration_sec": duration_sec,
+        "overall": {
+            "timesteps_total": int(overall_total),
+            "timesteps_done": None,
+            "percent": None,
+        },
+        "stage_progress": {
+            "timesteps_total": None,
+            "timesteps_done": None,
+            "percent": None,
+            "eta_sec": None,
+        },
+        "error": str(error),
+    }
+
+
 def _build_failed_training_history_entry(
     *,
     finished_at_utc: str | None,
