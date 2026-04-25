@@ -147,7 +147,7 @@
       - `opportunistic`：`selector_opportunistic_front_row_drawdown_guard_v1`，paired control 为负，不 adopt。
       - `stable`：`fscope_s / stable_minus_crash_tail_v2`，修复数据完整性后公平复跑为材料性负向，不 adopt。
       - `stable`：`selector_stable_compounding_consistency_v1`，综合分小幅改善但真钱前排更差，不 adopt。
-      - `stable`：`selector_stable_drawdown_aware_compounding_quality_v2`，综合分改善但 5d/10d/20d 前排赚钱能力变差，不 adopt；`selector_stable_short_mid_confirmation_floor_v1` 也降级为语义待校正候选，因为它仍偏温和波段；下一默认候选改为 `selector_stable_high_certainty_trade_quality_v1`，当前只允许 paired-control 验证，不是生产版本。
+      - `stable`：`selector_stable_drawdown_aware_compounding_quality_v2`，综合分改善但 5d/10d/20d 前排赚钱能力变差，不 adopt；`selector_stable_short_mid_confirmation_floor_v1` 降级为语义待校正候选；`selector_stable_high_certainty_trade_quality_v1` 已完成 paired-control 但 `weighted_top10_avg_return=0.0405 -> -0.0121`、`weighted_total_score=0.0020 -> -0.0053`，不 adopt 且不得继续作为默认下一候选。下一步只保留 `selector_stable_positive_rate_return_floor_v1` 的 design-required 占位，当前无可训练 preset。
       - 人话：这些路线不是“暂时没空看”，而是已经有证据说明当前方向不该再重复消耗训练时间。
     - 第 1 层当前业务结论
       - 当前第 1 层已经能稳定表达“共享底座 + trader 个性覆盖 + 已证伪路线 + 生产入口”。

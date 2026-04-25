@@ -1448,95 +1448,6 @@ class _SelectionSample:
     trace_id: str | None
 
 
-def run_scheduled_moe_training_job(
-    *,
-    window_days: int | None = None,
-    trigger_source: str | None = None,
-    extra_metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """调度器入口：每周运行一次（或手动触发）。
-
-    返回 dict 以兼容 scheduler_training_mixin 的 metadata 落盘与日志。
-    """
-    meta = dict(extra_metadata or {})
-    window = int(window_days) if window_days is not None else 90
-    trigger = str(trigger_source or "manual")
-
-    pm = get_path_manager()
-    runtime_dir = pm.get_runtime_dir()
-    model_dir = pm.get_model_dir()
-
-    job_id = meta.get("trace_id") or meta.get("workflow_id") or _new_job_id()
-    now = datetime.now()
-    as_of_date = str(meta.get("as_of_date") or date.today().isoformat())
-
-    selection_samples, sample_stats = _load_selection_samples(
-        runtime_dir=runtime_dir,
-        window_days=window,
-    )
-
-    # 旧监督学习 baseline 已退出正式选股主链；这里只保留历史字段兼容，避免下游读历史崩溃。
-    sl_result = {
-        "success": False,
-        "status": "retired_history_only",
-        "error": "retired_supervised_baseline",
-        "total_samples": 0,
-        "models": [],
-    }
-    lgbm_result_ssot = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
-        runtime_dir=runtime_dir,
-        model_dir=model_dir,
-        as_of_date=as_of_date,
-        job_id=str(job_id),
-    )
-    lgbm_result_sel_hist = {"success": False, "error": "skipped(ssot_success)", "models": []}
-    lgbm_result = lgbm_result_ssot
-    # Fallback only when SSOT training is unavailable (e.g. missing snapshots).
-    if not bool(lgbm_result_ssot.get("success")):
-        lgbm_result_sel_hist = _train_lgbm_ranker_models_from_selection_history(
-            runtime_dir=runtime_dir,
-            model_dir=model_dir,
-            as_of_date=as_of_date,
-            job_id=str(job_id),
-            window_days=window,
-        )
-        lgbm_result = lgbm_result_sel_hist
-
-    history_entry: dict[str, Any] = {
-        "timestamp": now.isoformat(),
-        "as_of_date": as_of_date,
-        "job_id": str(job_id),
-        "window_days": window,
-        "trigger_source": trigger,
-        "selection_record_count": int(sample_stats.get("selection_record_count", 0) or 0),
-        "unique_symbols": int(sample_stats.get("unique_symbols", 0) or 0),
-        "by_trader_counts": sample_stats.get("by_trader_counts", {}),
-        "supervised": sl_result,
-        "lgbm_ranker": lgbm_result,
-        "lgbm_ranker_ssot": lgbm_result_ssot,
-        "lgbm_ranker_selection_history": lgbm_result_sel_hist,
-        "metadata": meta,
-    }
-
-    _append_history(runtime_dir=runtime_dir, entry=history_entry)
-
-    ok = bool(lgbm_result.get("success"))
-    error = str(lgbm_result.get("error") or "") if not ok else ""
-    return {
-        "success": ok,
-        "error": error if not ok else "",
-        "window_days": window,
-        "selection_record_count": history_entry["selection_record_count"],
-        "sample_count": int(sum(1 for _ in selection_samples)),
-        "job_id": str(job_id),
-        "as_of_date": as_of_date,
-        "trigger_source": trigger,
-        "history_path": str((_history_path(runtime_dir)).as_posix()),
-        "supervised_models": sl_result.get("models", []),
-        "lgbm_ranker_models": lgbm_result.get("models", []),
-    }
-
-
 def _try_get_local_stock_daily_max_date_yyyymmdd(*, runtime_dir: Path) -> str | None:
     """Best-effort derive max_date_global from local preflight SSOT; fallback to scanning snapshot filenames."""
     p = Path(runtime_dir) / "local_market_data_preflight_last.json"
@@ -3017,36 +2928,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     }
 
 
-def _history_path(runtime_dir: Path) -> Path:
-    return runtime_dir / "moe_training_history.json"
-
-
-def _append_history(*, runtime_dir: Path, entry: dict[str, Any]) -> None:
-    path = _history_path(runtime_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    history: list[dict[str, Any]] = []
-    if path.exists():
-        try:
-            history_raw = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(history_raw, list):
-                history = [x for x in history_raw if isinstance(x, dict)]
-        except Exception:
-            history = []
-
-    history.append(entry)
-    # 控制体积：保留最近 100 条
-    if len(history) > 100:
-        history = history[-100:]
-
-    path.write_text(
-        json.dumps(history, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-
-
-def _new_job_id() -> str:
-    return datetime.now().strftime("moe_train_%Y%m%d_%H%M%S")
+def _new_lgbm_job_id() -> str:
+    return datetime.now().strftime("lgbm_train_%Y%m%d_%H%M%S")
 
 
 def _iter_selection_snapshot_paths(runtime_dir: Path) -> list[Path]:

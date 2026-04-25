@@ -11,16 +11,13 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from config.path_manager import get_path_manager
 
 from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
-
-if TYPE_CHECKING:
-    from ..scheduler_config import DataUpdateSchedulerConfig
 
 
 def _list_stock_daily_snapshot_days(*, daily_dir: Path) -> list[str]:
@@ -99,19 +96,19 @@ def _execute_stock_behavior_weekly_prepare(self, task: DataUpdateTask, trace_id:
 
 def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> bool:
     try:
+        from zservices.trading.stock_selector_auto_promotion_service import (
+            REQUIRED_TRADERS,
+            auto_promote_stock_selector_manifest,
+        )
+        from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
         from zservices.training.lgbm_training_runtime import (
-            _new_job_id,
+            _new_lgbm_job_id,
             _train_lgbm_ranker_models_from_ssot_daily_snapshots,
         )
         from zservices.training.style_fit_shadow_training_service import (
             train_style_fit_shadow_supervised,
             update_selector_manifest_style_fit_shadow_metadata,
         )
-        from zservices.trading.stock_selector_auto_promotion_service import (
-            REQUIRED_TRADERS,
-            auto_promote_stock_selector_manifest,
-        )
-        from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
 
         pm = get_path_manager()
         runtime_dir = pm.get_runtime_dir()
@@ -122,7 +119,7 @@ def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> 
         requested_as_of_date = str(task.metadata.get("as_of_date") or "").strip()
         as_of_date = _to_iso_date(str(end_ymd))
         job_id = str(task.metadata.get("job_id") or "").strip() or (
-            f"weekly_lgbm__{task.task_id}__{_new_job_id()}"
+            f"weekly_lgbm__{task.task_id}__{_new_lgbm_job_id()}"
         )
         trader_types = task.metadata.get("trader_types")
         trader_list = (

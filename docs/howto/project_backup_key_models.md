@@ -61,7 +61,6 @@
   - 收集：
     - 每个 trader（`stable / trend / opportunistic / explorer`）当前最新的 `models/stock_selection_lgbm_ranker/<trader>__*.pkl`
     - 对应的最近 `runtime_data/stock_selection_lgbm_ranker/*_lgbm_ranker_manifest__*.json`
-    - `runtime_data/moe_training_history.json`（历史命名文件；当前便于恢复后追溯最近一次 LGBM 周训成功与否）
 - 本地密钥文件
   - `.env`
   - 说明：这是本地私有备份增强项；因为 `--include-key-models` 的目标已经从“只保模型”升级为“保住当前可恢复的关键能力”

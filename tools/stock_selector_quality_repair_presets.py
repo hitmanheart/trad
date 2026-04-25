@@ -371,7 +371,6 @@ RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS: dict[str, dict[str, Any]] 
     ),
 }
 _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS: dict[str, str] = {
-    "stable": "selector_stable_high_certainty_trade_quality_v1",
     "opportunistic": "selector_opportunistic_style_horizon_weighting_v1",
     "explorer": "selector_explorer_repair_horizon_confirmation_v1",
 }

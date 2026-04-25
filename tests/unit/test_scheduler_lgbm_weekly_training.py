@@ -101,7 +101,7 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
         lambda: _PathManagerStub(tmp_path),
     )
     monkeypatch.setattr(
-        "zservices.training.lgbm_training_runtime._new_job_id",
+        "zservices.training.lgbm_training_runtime._new_lgbm_job_id",
         lambda: "job123",
     )
 
@@ -188,7 +188,7 @@ def test_execute_lgbm_weekly_training_partial_scope_skips_auto_promotion(tmp_pat
         "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
         lambda **kwargs: _RegistryStub(),
     )
-    monkeypatch.setattr("zservices.training.lgbm_training_runtime._new_job_id", lambda: "job123")
+    monkeypatch.setattr("zservices.training.lgbm_training_runtime._new_lgbm_job_id", lambda: "job123")
 
     def _fake_train(**kwargs):  # noqa: ANN003
         return {
@@ -260,7 +260,7 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
             }
         ),
     )
-    monkeypatch.setattr("zservices.training.lgbm_training_runtime._new_job_id", lambda: "job123")
+    monkeypatch.setattr("zservices.training.lgbm_training_runtime._new_lgbm_job_id", lambda: "job123")
 
     def _fake_train(**kwargs):  # noqa: ANN003
         return {
@@ -350,7 +350,7 @@ def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrai
         "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
         lambda: _PathManagerStub(tmp_path),
     )
-    monkeypatch.setattr("zservices.training.lgbm_training_runtime._new_job_id", lambda: "job123")
+    monkeypatch.setattr("zservices.training.lgbm_training_runtime._new_lgbm_job_id", lambda: "job123")
 
     def _fake_train(**kwargs):  # noqa: ANN003
         return {

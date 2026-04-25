@@ -5048,16 +5048,31 @@
   - `stable` 业务语义校正与 S5 高确定性交易质量候选（2026-04-25，北京时间）：
     - 用户纠偏：`stable` 的“复利”不是指单票拿很久一直赚钱，也不是温和波段；而是只做确定性高的交易，单月收益可以低于 `5%`，但要稳定、少亏、尾部风险小；
     - 业务判断：S4 `selector_stable_short_mid_confirmation_floor_v1` 虽然修正了 S3 的短中期弱票问题，但仍偏“短中期确认 + 中长复利”，与用户定义的“高确定性小赚”不完全一致，因此不应作为默认下一条长跑入口；
-    - 当前处理：保留 S4 作为历史手动 preset 和语义待校正候选，但 `_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"]` 已改为 `selector_stable_high_certainty_trade_quality_v1`；
-    - 新候选：`selector_stable_high_certainty_trade_quality_v1`，只覆盖 `stable.label_family=stable_high_certainty_trade_quality_v1`，`paired_control_role=stable_label_only_delta`；
+    - 当时处理：保留 S4 作为历史手动 preset 和语义待校正候选，并临时把 `_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"]` 改为 `selector_stable_high_certainty_trade_quality_v1`；后续 S5 实跑负向后，该默认 priority 已撤回；
+    - 当时新候选：`selector_stable_high_certainty_trade_quality_v1`，只覆盖 `stable.label_family=stable_high_certainty_trade_quality_v1`，`paired_control_role=stable_label_only_delta`；
     - 新标签目标：奖励 `5d/10d/20d` 温和正收益、低回撤和低亏损尾部；超过小赚目标后只做训练奖励封顶计分，防止少数暴涨样本把 stable 训练成温和波段；这不是止盈、卖出或 held 主裁决规则；
     - 代码参数：`return_horizon_weights={5d:0.20,10d:0.35,20d:0.35,60d:0.10}`，`return_reward_caps={5d:0.015,10d:0.030,20d:0.050,60d:0.080}`，字段含义固定为“训练奖励封顶”；
     - 风险参数：`drawdown_penalty_weights={5d:0.10,10d:0.30,20d:0.40,60d:0.20}`，`terminal_loss_penalty_weights={5d:0.15,10d:0.25,20d:0.35,60d:0.25}`；
     - hard guard：`5d_return_floor=-0.01 / 10d_return_floor=-0.01 / 20d_return_floor=0.00 / 60d_return_floor=-0.03`，回撤上限 `5d=0.06 / 10d=0.08 / 20d=0.12 / 60d=0.18`；
-    - formal evidence 读板：stable 下一假设已改为 `selector_stable_high_certainty_trade_quality_v1`，验收重点从“平均收益更高”调整为 `top10_positive_rate / avg_loss_when_negative / tail_loss_p10 / drawdown / monthly_consistency`；
-    - 文档同步：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md` 均已明确 S5 是下一默认候选，当前正式 stable 仍读 S2；
+    - 当时 formal evidence 读板：stable 下一假设临时改为 `selector_stable_high_certainty_trade_quality_v1`，验收重点从“平均收益更高”调整为 `top10_positive_rate / avg_loss_when_negative / tail_loss_p10 / drawdown / monthly_consistency`；后续 S5 实跑负向后已改为 S6 design-required 占位；
+    - 当时文档同步：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md` 曾明确 S5 是下一默认候选，当前正式 stable 仍读 S2；后续 S5 实跑负向后，三处均已更新为 S5 不重复、S6 先设计；
     - 停止条件：如果 paired-control 改善只来自少数大涨票、胜率下降、亏损尾部扩大或回撤变深，即使 `weighted_top10_avg_return` 变好也不得 adopt；
     - 回退方式：本轮失败时继续读当前正式 `stable_compounding_quality_floor_v1`，不改 registry、不改 latest、不改订单。
+  - `selector_stable_high_certainty_trade_quality_v1` paired-control 实跑结论（2026-04-25，北京时间）：
+    - 执行顺序：第一次直接跑 S5 candidate 因缺同组 `baseline_shared` 返回 `paired_control_baseline_missing`，这不是业务失败；随后按同一 `pair_id=pair_20260425_selector_stable_s5_high_certainty_v1` 先补 baseline，再重跑 S5 candidate；
+    - baseline 命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-paired-control-run-id pair_20260425_selector_stable_s5_high_certainty_v1 --retrain-paired-control-role baseline_shared --retrain-max-date-yyyymmdd 20260423 --paired-control-history-keep-runs 10"`；
+    - candidate 命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_stock_selector_quality_repair.py --run-retrain --retrain-trader-label-domain-experiment selector_stable_high_certainty_trade_quality_v1 --retrain-paired-control-run-id pair_20260425_selector_stable_s5_high_certainty_v1 --retrain-max-date-yyyymmdd 20260423 --paired-control-history-keep-runs 10"`；
+    - baseline 产物：`runtime_data/stock_selection_lgbm_ranker/2026-04-25_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260425_072849.json`，`runtime_data/stock_selection_quality_history/2026-04-25_stock_selection_quality__selector_quality_repair__moe_train_20260425_072849.json`；
+    - candidate 产物：`runtime_data/stock_selection_lgbm_ranker/2026-04-25_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260425_082642.json`，`runtime_data/stock_selection_quality_history/2026-04-25_stock_selection_quality__selector_quality_repair__moe_train_20260425_082642.json`；
+    - paired-control 结论：`stable weighted_top10_avg_return=0.0404757267 -> -0.0121306266`，`delta=-0.0526063533`；`weighted_total_score=0.0020315062 -> -0.0053200789`，`delta=-0.0073515851`，两项均为材料性负向；
+    - top10 正收益率：`5d=0.4625 -> 0.4554`、`10d=0.4875 -> 0.4232`、`20d=0.4286 -> 0.3696`、`60d=0.5018 -> 0.2571`，说明 S5 没把“高确定性小赚”做出来，反而降低前排赚钱概率；
+    - top10 平均收益：`5d=0.003895 -> -0.004948`、`10d=0.020706 -> -0.004350`、`20d=0.016639 -> -0.006824`、`60d=0.076299 -> -0.021253`，说明 S5 不是少赚一点，而是把前排平均收益压成负值；
+    - 风险侧改善：`q10_return` 与 `max_loss` 在多周期变浅，说明 S5 的尾部亏损约束方向不是完全错；真正失败点是“只顾少亏，牺牲了胜率和收益地板”；
+    - 换票诊断：全量与 `max_groups=5` 抽样的 `tools/diagnostics/build_selector_pair_top10_symbol_diff.py` 都因 SSOT 重建超过当前超时未产出，因此本轮不把 symbol 级换票报告作为结论来源；后续应先优化该只读工具或改为复用训练期冻结分组，再做 symbol 解释；
+    - 业务结论：S5 正式记为 `negative / do_not_adopt / do_not_repeat_as_default_candidate`；它验证了“收益封顶 + 强尾部约束”会把 stable 变成少亏但不赚钱，不符合用户定义的高确定性小赚复利；
+    - 下一设计占位：`selector_stable_positive_rate_return_floor_v1`，目标是保留 S5 的尾部亏损收益，但必须显式保护 `top10_positive_rate` 与 `weighted_top10_avg_return`，当前只是 design-required，占位不是可训练 preset；
+    - 文档 / 读板同步：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、`zservices/preflight/formal_evidence_summary_service.py` 已把 stable 下一步从“继续跑 S5”改成“先设计 S6 收益地板 + 正收益率约束”；
+    - 回退方式：正式 stable 继续读 `stable_compounding_quality_floor_v1`，本轮不改 `runtime_data/stock_selector_registry__global.json`、不改正式订单、不改 Team Gate 权重、不改 held 主裁决。
   - 备选方案（更强但更复杂）：
     - 生成 `60` 个交易日隔离快照和计划，再跑 60 日 replay 对照，专门验证 stable / explorer 的中长窗收益与回撤；
     - 代价是长跑更久，且当前 20 日已足够支持“先修 stable selector，而不是直接改 Team Gate 权重”。

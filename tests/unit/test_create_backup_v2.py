@@ -46,8 +46,6 @@ def test_collect_key_model_files_reads_current_incumbents_and_env_models(tmp_pat
         },
     )
     _write_json(tmp_path / "runtime_data/market_env_trader_weight_policy_last.json", {"status": "ok"})
-    _write_json(tmp_path / "runtime_data/moe_training_history.json", [{"timestamp": "2026-03-22T09:16:51"}])
-
     for artifact_id in ("trader_rl_stable_demo", "trader_rl_trend_demo"):
         (tmp_path / "models/models" / f"{artifact_id}.zip").parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "models/models" / f"{artifact_id}.zip").write_bytes(b"PK\x03\x04demo")
@@ -95,7 +93,7 @@ def test_collect_key_model_files_reads_current_incumbents_and_env_models(tmp_pat
     assert "models/stock_selection_lgbm_ranker/stable__demo.pkl" in rels
     assert "models/stock_selection_lgbm_ranker/trend__demo.pkl" in rels
     assert "runtime_data/stock_selection_lgbm_ranker/2026-03-22_lgbm_ranker_manifest__demo.json" in rels
-    assert "runtime_data/moe_training_history.json" in rels
+    assert "runtime_data/moe_training_history.json" not in rels
     assert groups["rl_incumbents"]["traders"]["stable"]["artifact_id"] == "trader_rl_stable_demo"
     assert groups["market_env"]["model_version_id"] == "market_env_demo"
     assert groups["sector_env"]["model_version_id"] == "sector_env_demo"
@@ -143,8 +141,6 @@ def test_create_backup_can_optionally_include_key_models(tmp_path: Path, monkeyp
             ]
         },
     )
-    _write_json(tmp_path / "runtime_data/moe_training_history.json", [{"timestamp": "2026-03-22T09:16:51"}])
-
     tool = ProjectBackupV2(str(tmp_path), include_key_models=True)
     monkeypatch.setattr(tool, "_get_git_tracked_files", lambda: [tracked])
 

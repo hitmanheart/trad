@@ -112,14 +112,17 @@ def main() -> int:
 
     # Import inside main to keep tool import surface minimal.
     from config.path_manager import get_path_manager
-    from zservices.training.lgbm_training_runtime import _new_job_id, _train_lgbm_ranker_models_from_ssot_daily_snapshots
+    from zservices.training.lgbm_training_runtime import (
+        _new_lgbm_job_id,
+        _train_lgbm_ranker_models_from_ssot_daily_snapshots,
+    )
 
     pm = get_path_manager()
     runtime_dir = pm.get_runtime_dir()
     model_dir = pm.get_model_dir()
 
     as_of = str(args.as_of_date).strip() or date.today().isoformat()
-    job_id = str(args.job_id).strip() or f"p0_lgbm_ssot__{_new_job_id()}"
+    job_id = str(args.job_id).strip() or f"p0_lgbm_ssot__{_new_lgbm_job_id()}"
     trader_types = _split_csv(args.trader_types)
     excluded_feature_groups = _split_csv(args.exclude_feature_groups)
     excluded_features = _split_csv(args.exclude_features)

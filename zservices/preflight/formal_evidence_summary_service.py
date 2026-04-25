@@ -424,91 +424,81 @@ def _build_selector_repair_production_candidates(
 
 _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
     "stable": {
-        "hypothesis_id": "selector_stable_high_certainty_trade_quality_v1",
-        "target_failure": "stable_role_semantics_drifted_toward_mild_swing_instead_of_high_certainty_small_gain",
+        "hypothesis_id": "selector_stable_positive_rate_return_floor_v1",
+        "target_failure": "stable_high_certainty_trade_quality_reduced_tail_loss_but_killed_front_row_win_rate_and_return",
         "intended_behavior": (
-            "prefer high_probability_small_gain trades with capped upside reward, low drawdown and tight loss tail; "
-            "avoid using 60d posterior upside as the main stable reward proxy"
+            "prefer high_probability_small_gain trades only when front-row positive_rate and average return do not "
+            "materially deteriorate; keep the loss-tail benefit from S5 but add explicit return floor protection"
         ),
-        "proposed_change_kind": "implemented_preset_label_domain_only",
+        "proposed_change_kind": "design_only_after_s5_negative_paired_control",
         "business_reason": (
-            "stable 应更像高确定性小赚腿：可以一个月只赚少量，但要少亏、少大回撤、可重复；"
-            "继续把 20d/60d 大收益当主要奖励，会把 stable 推向温和波段而不是稳定复利。"
+            "S5 确实压小了尾部亏损，但把 stable 前排平均收益和胜率一起压坏；"
+            "下一题必须先保证小赚概率和收益地板，再谈低回撤，否则会变成少亏但不赚钱。"
         ),
         "proposed_label_contract": {
-            "contract_status": "formal_preset_trainable",
+            "contract_status": "design_required_not_trainable_yet",
             "required_dataset_change": "",
-            "return_horizon_weights": {"5d": 0.20, "10d": 0.35, "20d": 0.35, "60d": 0.10},
-            "return_reward_caps": {"5d": 0.015, "10d": 0.030, "20d": 0.050, "60d": 0.080},
-            "drawdown_penalty_weights": {"5d": 0.10, "10d": 0.30, "20d": 0.40, "60d": 0.20},
-            "terminal_loss_penalty_weights": {"5d": 0.15, "10d": 0.25, "20d": 0.35, "60d": 0.25},
-            "hard_risk_guards": {
-                "5d_return_floor": -0.01,
-                "10d_return_floor": -0.01,
-                "20d_return_floor": 0.00,
-                "60d_return_floor": -0.03,
-                "5d_max_drawdown_ceiling": 0.06,
-                "10d_max_drawdown_ceiling": 0.08,
-                "20d_max_drawdown_ceiling": 0.12,
-                "60d_max_drawdown_ceiling": 0.18,
-            },
+            "return_horizon_weights": {"5d": "design_required", "10d": "design_required", "20d": "design_required", "60d": "auxiliary_only"},
+            "return_reward_caps": "do_not_repeat_s5_low_caps_without_positive_rate_floor",
+            "drawdown_penalty_weights": "reuse_s5_tail_loss_direction_but_weaken_if_front_row_return_deteriorates",
+            "terminal_loss_penalty_weights": "keep_tail_loss_guard_as_auxiliary_not_primary_reward",
+            "hard_risk_guards": "must_include_positive_return_floor_and_tail_loss_guard_together",
             "path_consistency_guards": [
-                "candidate_new_top10_positive_rate_should_improve",
-                "candidate_new_top10_tail_loss_should_shrink",
-                "large_single_winner_must_not_dominate_average_return",
+                "candidate_top10_positive_rate_must_not_deteriorate",
+                "candidate_top10_avg_return_must_not_be_material_negative",
+                "tail_loss_improvement_cannot_compensate_for_losing_front_row_profitability",
             ],
         },
         "implementation_prerequisites": [
-            "formal_preset_exists",
-            "multi_horizon_label_builder_exists",
-            "unit_tests_for_high_certainty_trade_quality_label_exist",
-            "symbol_level_top10_diff_report_available",
-            "paired_control_required_before_any_adopt",
+            "s5_negative_paired_control_recorded",
+            "design_s6_label_contract",
+            "update_or_optimize_symbol_level_top10_diff_before_next_long_review",
+            "paired_control_required_after_s6_implementation",
         ],
-        "research_only_precheck": {"status": "retired_after_formal_preset"},
+        "research_only_precheck": {"status": "not_started"},
         "formal_preset_precheck": {
-            "status": "formal_preset_trainable_by_default",
-            "evidence_strength": "formal_preset",
+            "status": "blocked_until_new_contract",
+            "evidence_strength": "s5_negative_formal_paired_control",
             "headline": (
-                "当前已允许正式训练入口识别 stable 高确定性交易质量标签；"
-                "但 S5 还只是下一条 formal preset 候选，必须先跑 paired control，不能直接 adopt。"
+                "S5 已完成 formal paired-control，但 stable 前排赚钱能力材料性变差；"
+                "下一步不是重复跑 S5，而是先设计 S6 的收益地板 + 正收益率约束。"
             ),
             "dataset_precheck": {
-                "status": "allowed_by_default",
+                "status": "not_required_until_s6_contract_exists",
                 "required_allow_flag": "",
                 "default_block_error": "",
                 "dataset_semantics": (
-                    "shared_scan 与 iter_groups 两条入口已支持 stable 多周期确定性交易质量标签；"
-                    "训练样本必须同时具备 5d/10d/20d/60d future return 与 5d/10d/20d/60d drawdown。"
+                    "S6 暂不需要新数据源；若沿用多周期标签，仍使用 5d/10d/20d/60d future return "
+                    "与 drawdown，但必须先修正 S5 只顾尾部而压坏收益的目标函数。"
                 ),
             },
             "training_precheck": {
-                "status": "allowed_by_default",
+                "status": "blocked_until_s6_preset_exists",
                 "required_allow_flag": "",
                 "default_block_error": "",
                 "training_semantics": (
-                    "正式训练入口不再因该 label family 返回 research_only 阻断；"
-                    "但当前仍必须把 paired control 结果写入 manifest / factor matrix / repair history，且不能跳过人工 adopt。"
+                    "当前没有可直接训练的新 stable preset；继续训练 S5 只会重复已知负向证据。"
                 ),
             },
             "formal_apply_blockers": [
-                "paired_control_not_run",
+                "s5_paired_control_material_negative",
+                "s6_contract_not_designed",
+                "s6_preset_not_implemented",
                 "manual_adopt_not_executed_yet",
                 "rollback_manifest_must_remain_available",
             ],
             "next_required_evidence": [
-                "paired_control_shows_stable_top10_positive_rate_or_tail_loss_improves",
-                "symbol_level_candidate_added_tail_loss_not_worse_than_removed",
-                "new_top10_names_do_not_depend_on_large_single_winner",
+                "s6_contract_explains_how_positive_rate_and_return_floor_are_protected",
+                "s6_paired_control_shows_top10_positive_rate_not_worse",
+                "s6_paired_control_shows_weighted_top10_avg_return_not_material_negative",
             ],
         },
         "acceptance_checks": [
-            "paired_control_required_after_formal_preset_exists",
+            "s6_contract_review_required_before_training",
             "stable_top10_positive_rate_improves_or_holds",
-            "stable_avg_loss_when_negative_shrinks",
-            "stable_tail_loss_p10_shrinks",
+            "stable_top10_avg_return_not_materially_worse",
+            "stable_tail_loss_p10_shrinks_or_holds",
             "stable_weighted_top10_avg_return_not_materially_worse",
-            "candidate_added_drawdown_not_worse_than_removed",
             "non_target_traders_unchanged_or_explicitly_reviewed",
         ],
         "stop_conditions": [
@@ -527,10 +517,11 @@ _SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
             "selector_stable_compounding_consistency_v1",
             "selector_stable_drawdown_aware_compounding_quality_v2",
             "selector_stable_short_mid_confirmation_floor_v1",
+            "selector_stable_high_certainty_trade_quality_v1",
         ],
-        "implementation_status": "implemented_preset_pending_paired_control",
-        "paired_control_training_allowed": True,
-        "research_execution_entry_ready": True,
+        "implementation_status": "design_required_after_s5_negative",
+        "paired_control_training_allowed": False,
+        "research_execution_entry_ready": False,
     },
     "explorer": {
         "hypothesis_id": "selector_explorer_repair_horizon_confirmation_v1",

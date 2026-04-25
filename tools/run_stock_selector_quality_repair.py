@@ -3394,9 +3394,12 @@ def _run_lgbm_retrain(
     allow_experimental_research_label_families: bool = False,
     max_date_yyyymmdd_override: str | None = None,
 ) -> dict[str, Any]:
-    from zservices.training.lgbm_training_runtime import _new_job_id, _train_lgbm_ranker_models_from_ssot_daily_snapshots
+    from zservices.training.lgbm_training_runtime import (
+        _new_lgbm_job_id,
+        _train_lgbm_ranker_models_from_ssot_daily_snapshots,
+    )
 
-    job_id = f"selector_quality_repair__{_new_job_id()}"
+    job_id = f"selector_quality_repair__{_new_lgbm_job_id()}"
     out = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         runtime_dir=runtime_dir,
         model_dir=model_dir,

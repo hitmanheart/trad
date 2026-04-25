@@ -765,16 +765,13 @@ def test_priority_repair_plan_marks_latest_negative_stable_scope_as_do_not_adopt
     row = plan["recommendations"][0]
     assert row["trader_type"] == "stable"
     assert row["recommendation_status"] == "pending_review_negative_do_not_adopt"
-    assert row["next_action"] == "do_not_adopt_same_preset_run_fallback_label_domain_experiment"
-    assert row["fallback_label_domain_experiment"] == "selector_stable_high_certainty_trade_quality_v1"
-    assert (
-        "--retrain-trader-label-domain-experiment selector_stable_high_certainty_trade_quality_v1"
-        in row["fallback_label_suggested_command"]
-    )
+    assert row["next_action"] == "do_not_adopt_same_preset_design_new_hypothesis"
+    assert row["fallback_label_domain_experiment"] == ""
+    assert row["fallback_label_suggested_command"] == ""
     assert row["paired_target_delta_summaries"][-1]["candidate_run_id"] == "stable_latest_negative"
     assert row["paired_target_delta_summaries"][-1]["top10_delta_materiality"] == "material_negative"
     assert "旧方案为负需新设计=stable" in plan["summary_line"]
-    assert "标签新方案可跑=stable" in plan["summary_line"]
+    assert "标签新方案可跑=stable" not in plan["summary_line"]
 
 
 def test_run_stock_selector_quality_repair_applies_stable_compounding_quality_floor_label_domain_experiment(
@@ -874,7 +871,7 @@ def test_run_stock_selector_quality_repair_applies_stable_short_mid_confirmation
         "selector_stable_short_mid_confirmation_floor_v1"
     )
     assert out["paired_control_plan"]["target_traders"] == ["stable"]
-    assert _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"] == "selector_stable_high_certainty_trade_quality_v1"
+    assert "stable" not in _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
 
 
 def test_run_stock_selector_quality_repair_applies_stable_high_certainty_trade_quality_label_domain_experiment(
@@ -925,7 +922,7 @@ def test_run_stock_selector_quality_repair_applies_stable_high_certainty_trade_q
         "selector_stable_high_certainty_trade_quality_v1"
     )
     assert out["paired_control_plan"]["target_traders"] == ["stable"]
-    assert _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"] == "selector_stable_high_certainty_trade_quality_v1"
+    assert "stable" not in _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
 
 
 def test_run_stock_selector_quality_repair_applies_stable_drawdown_aware_compounding_quality_v2_as_manual_preset(
@@ -976,7 +973,7 @@ def test_run_stock_selector_quality_repair_applies_stable_drawdown_aware_compoun
         "selector_stable_drawdown_aware_compounding_quality_v2"
     )
     assert out["paired_control_plan"]["target_traders"] == ["stable"]
-    assert _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS["stable"] == "selector_stable_high_certainty_trade_quality_v1"
+    assert "stable" not in _TRADER_LABEL_DOMAIN_PRIORITY_PRESETS
 
 
 def test_priority_repair_plan_marks_positive_research_only_result_as_production_candidate(tmp_path: Path) -> None:
