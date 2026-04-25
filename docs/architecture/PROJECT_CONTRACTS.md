@@ -1027,36 +1027,18 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
       - 人话：门禁不是要求每次分数无限上涨；它要防的是“把更容易亏钱、回撤更深的票推到真钱前排”。小波动可以继续观察，明显拖坏真钱前排必须拦。
     - 下一假设字段（2026-04-22，强约束）：若最新已测路线为负，必须输出 `selector_repair_next_hypotheses`。若假设尚未落成训练入口，只能写成“候选假设”；若已落成训练 preset，只能写成 `implemented_preset_pending_paired_control`，不得伪装成已通过训练或可接入正式 registry。字段必须写清 `hypothesis_id / trader_type / target_failure / intended_behavior / proposed_change_kind / acceptance_checks / stop_conditions / forbidden_repeats / implementation_status`。
     - 研究正向生产候选简化口径（2026-04-23，强约束）：若 `research_only` 的 paired control 已出现正向结果，且对应正式 preset / label family 已补齐契约、产物留痕、消费者边界与回退说明，`formal_evidence_summary.responsibility_layer_1_capability_handoff` 与 `priority_repair_plan` 必须同步输出 `selector_repair_production_candidates` 或等价生产候选状态；不得强制重复跑同一口径 formal paired control。显式 adopt 仍必须人工触发，禁止静默写正式 registry。人话：研究链已经用同批窗口证明更会帮真钱前排选股时，下一步应推进生产候选，而不是重复消耗一轮同样训练。
-      - `explorer` 下一假设默认方向：`selector_explorer_repair_horizon_confirmation_v1`，目标是让候选更像“多周期结构修复确认”，弱化纯 5d 弹一下的假修复，要求 `10d / 20d / 60d` 更连续的修复跟随，而不是纯高波动、过热强票或下跌飞刀。
-      - `opportunistic` 当前已证伪方向：`selector_opportunistic_executable_quality_breakout_v1` 已完成 paired control，但把更深回撤、更差 20d/60d 的票推到前排；不得重复作为下一假设。
-      - `opportunistic` 当前新增证伪方向（2026-04-23，北京时间）：`selector_opportunistic_front_row_drawdown_guard_v1` 已完成 paired control，但把 `weighted_top10_avg_return` 从 `-0.0241` 拉到 `-0.0662`、`weighted_total_score` 从 `-0.0074` 拉到 `-0.0317`；最新 20 个 val 日差异样本 `runtime_data/tmp/opportunistic_pair_top10_diff_sample_20260422_front_row.json` 显示，candidate 前 10 平均只和 baseline 重合 `1.05/10`，新增票平均 `20d=-0.1709 / 60d=-0.2843`、`20d_dd=0.2460 / 60d_dd=0.3673`，显著差于 baseline 被挤出票；不得 adopt，也不得继续作为默认下一假设。
-      - `opportunistic` 当前生产候选方向：`selector_opportunistic_style_horizon_weighting_v1`（已从研究态假设推进为正式 preset 候选），目标是按机会型 trader 的 `5d / 10d / 20d / 60d` 风格权重重新定义收益与回撤惩罚，保留短中期弹性，但禁止把北交所/小票深回撤轮动股大批推入前 10。
-      - `stable` 当前已证伪方向（2026-04-23，北京时间）：`fscope_s / stable_minus_crash_tail_v2` 在修复 `shared_dataset_build_incomplete` 后已按同窗口公平复跑；`weighted_top10_avg_return` 从 `0.0414` 降到 `-0.1101`、`weighted_total_score` 从 `0.0075` 降到 `-0.0296`，两项都属材料性负向；必须 `review_status=negative / adoption_recommendation=do_not_adopt`，且不得继续重复跑同 preset。人话：这条“简单删 `crash_tail_ratio_20d`”的路已经正式证明会把 `stable` 真钱前排带坏，不要再浪费训练轮次。
-      - `stable` 当前新增证伪方向（2026-04-24，北京时间）：`selector_stable_compounding_consistency_v1` 已完成 paired control，但最新报告 `runtime_data/stock_selector_quality_repair_history/2026-04-23__selector_quality_repair__20260423T140759Z.json` 显示 `delta_weighted_top10_avg_return=-0.0259`、`delta_weighted_total_score=+0.0094`；前排差异样本 `runtime_data/tmp/stable_pair_top10_diff_sample_20260423.json` 显示最新 20 个 val 日前 10 平均只重合 `0.05/10`，candidate 新增票平均 `20d=-0.0058 / 60d=+0.0505`，弱于 baseline 被挤出票的 `20d=+0.0210 / 60d=+0.0759`。必须 `review_status=negative / adoption_recommendation=do_not_adopt`，且不得继续重复跑同 preset。人话：这条题不是“更稳更赚”，而是把 `stable` 前排 almost 全换成了更平但更弱的票。
-        - 证伪历史设计权重：收益权重曾暂定 `5d=0.10 / 10d=0.20 / 20d=0.35 / 60d=0.35`；该权重仅作为 `selector_stable_compounding_consistency_v1` 的历史复盘证据保留，不得继续当作当前可训练默认题目。
-      - `stable` 当前生产标签（2026-04-24，北京时间）：`selector_stable_compounding_quality_floor_v1` 已完成 paired control 并人工显式 targeted adopt，正式 registry 当前仍读该生产版本。
-      - `stable` 最新证伪方向（2026-04-25，北京时间）：`selector_stable_high_certainty_trade_quality_v1` 已完成 paired-control，`weighted_top10_avg_return=0.0405 -> -0.0121`、`weighted_total_score=0.0020 -> -0.0053`，且 top10 正收益率在 `5d/10d/20d/60d` 均下降；必须 `review_status=negative / adoption_recommendation=do_not_adopt`，不得继续作为默认下一候选。人话：S5 少亏了一些，但更不赚钱，不符合 stable 复利目标。
-      - `stable` 最新证伪方向（2026-04-25，北京时间）：`selector_stable_positive_rate_return_floor_v1` 已完成同组 paired-control，`weighted_top10_avg_return=0.0716 -> -0.0280`、`weighted_total_score=0.0113 -> -0.0134`，且换票诊断显示 candidate 新增前排票 `5d/10d/20d/60d` 平均收益均为负，明显弱于 baseline 被挤出票；必须 `review_status=negative / adoption_recommendation=do_not_adopt`，不得继续作为默认下一候选。人话：S6 没有修成“高确定性小赚”，而是再次把赚钱票换成更弱票。
-        - S6 contract-first 草案：`return_horizon_weights={5d:0.15,10d:0.30,20d:0.35,60d:0.20}`，`return_reward_caps={5d:0.035,10d:0.060,20d:0.100,60d:0.160}`，`drawdown_penalty_weights={5d:0.06,10d:0.18,20d:0.26,60d:0.14}`，`terminal_loss_penalty_weights={5d:0.10,10d:0.18,20d:0.25,60d:0.18}`；该草案相对 S5 放松过低收益封顶和过强尾部惩罚，避免再次把 stable 训练成“不亏但也不赚钱”。
-        - S6 paired-control 加速验收：训练侧已从同组 baseline 缓存复用特征矩阵和未来收益，仅对 stable 多周期标签重编码，candidate 记录 `hit_reencoded`；诊断侧 `top10_symbol_diff` 已读到 `paired_control_shared_dataset_cache / requires_ssot_rebuild=false`。
-        - `/tmp` 缓存风险：`STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT` 默认落在 `/tmp/selector_quality_repair/shared_dataset_build_cache`，可能因容量不足触发旧缓存清理，也可能因容器重启丢失；该缓存只允许作为加速材料，不得作为正式证据来源。正式证据仍以 `manifest / frozen quality snapshot / repair history / factor matrix` 为准。
-      - `stable` 下一条标签契约草案（2026-04-24，北京时间，强约束）
-        - 当前定位：`label_domain only`（老师信号实验，人话：先改模型学什么题，不改它看到哪些原料），且 `implementation_status=implemented_preset_pending_paired_control`。
-        - 当前训练目标：奖励高确定性的小幅正收益，而不是奖励越大的后验涨幅；收益超过小赚目标后只做训练奖励封顶计分，亏损、深回撤和尾部亏损要重罚。
-        - 设计期固定权重：收益权重暂定 `5d=0.20 / 10d=0.35 / 20d=0.35 / 60d=0.10`；训练奖励封顶暂定 `5d=0.015 / 10d=0.030 / 20d=0.050 / 60d=0.080`。
-        - 设计期风险惩罚：终点亏损惩罚暂定 `5d=0.15 / 10d=0.25 / 20d=0.35 / 60d=0.25`，回撤惩罚暂定 `5d=0.10 / 10d=0.30 / 20d=0.40 / 60d=0.20`。
-        - 设计期硬约束：`5d_return_floor=-0.01 / 10d_return_floor=-0.01 / 20d_return_floor=0.00 / 60d_return_floor=-0.03`，回撤上限 `5d=0.06 / 10d=0.08 / 20d=0.12 / 60d=0.18`。
-        - 路径一致性守则：候选前排必须更像“高把握小赚”，不能只靠单个大涨样本或 `60d` 后验好看拉高平均分。
-        - 业务验收：paired control 下优先看 `top10_positive_rate`、`avg_loss_when_negative`、`tail_loss_p10`、回撤和月度稳定性；`weighted_top10_avg_return` 只作为不明显恶化的辅助指标。
-        - 停止条件：若胜率下降、亏损尾部扩大、平均收益只靠少数大涨票支撑，必须停止，不得包装成 stable 复利改善。
-        - 当前工程边界：formal preset、label family 与最小单测已补齐，`formal_preset_precheck.status` 固定为 `formal_preset_trainable_by_default`；但在 paired control 证据落地前，`formal_selector_registry_change_allowed=false` 必须保留，禁止直接 adopt。
-        - 固定禁止重复：`fscope_s`、`stable_minus_crash_tail_v2`、`delete_crash_tail_ratio_20d_only`、`selector_stable_compounding_consistency_v1`、`selector_stable_drawdown_aware_compounding_quality_v2`、`selector_stable_short_mid_confirmation_floor_v1`、`selector_stable_high_certainty_trade_quality_v1`、`selector_stable_positive_rate_return_floor_v1`。
-      - 固定读板补充（2026-04-23，北京时间）：`formal_evidence_summary.responsibility_layer_1_capability_handoff.selector_repair_next_hypotheses[*].formal_preset_precheck` 必须明确输出 `dataset_precheck / training_precheck / formal_apply_blockers / next_required_evidence`；`selector_opportunistic_style_horizon_weighting_v1` 当前为正式 preset，dataset 与 training 默认放行；未列入 formal family 的其他多周期标签仍必须走研究开关。人话：以后看这条候选假设，要能直接知道“能不能正式训、为什么能训、上线前还缺哪一步人工 adopt 与回滚留痕”。
-        - 设计期固定权重：收益权重暂定 `5d=0.30 / 10d=0.35 / 20d=0.25 / 60d=0.10`；人话：机会型更看短中期赚钱，但不能完全不看 20d/60d 后劲。
-        - 设计期风险惩罚：回撤惩罚暂定 `20d=0.45 / 60d=0.55`，终点大亏惩罚暂定 `20d=0.40 / 60d=0.60`；若 `20d_return < -0.12`、`60d_return < -0.20`、`20d_max_drawdown > 0.25` 或 `60d_max_drawdown > 0.35`，不得被高 5d/10d 弹性直接抵消。
-        - 实现前置条件：当前标签构造入口主要吃单一 `horizon_days=5` 的 entry/exit 窗口；若不能先扩展为多周期 outcome 输入，禁止把该假设落成 preset，避免用单周期标签伪装成多周期风格题。
-      - 当前训练入口（2026-04-24，北京时间）：`selector_explorer_repair_confirmation_v1` 仍保留为历史弱证据复盘 preset，但不再作为 priority repair 默认下一条训练入口；新的默认训练入口改为 `selector_explorer_repair_horizon_confirmation_v1`，作为单 trader 标签域 preset 落地，只允许用于 paired control，不允许直接 adopt。`selector_opportunistic_front_row_drawdown_guard_v1` 虽仍保留为历史可复盘 preset，但不得再作为 priority repair 默认下一条训练入口。
-      - 当前正式入口（2026-04-23，北京时间）：`selector_opportunistic_style_horizon_weighting_v1` 必须同时保留研究复盘入口与正式 preset 入口；正式训练不再需要 `allow_experimental_research_label_families=true`，但仍必须在 manifest / factor matrix / repair history 中留痕 label family、paired control 来源、生产候选原因与回滚 manifest。人话：研究能力已经转成可复核工程能力，但上线仍要看得见、退得回。
+    - selector 详细历史归属（2026-04-25，强约束）：
+      - 固定账本：`docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`；
+      - 机器矩阵：`runtime_data/stock_selector_factor_matrix.json`；
+      - 契约文档只保留材料性阈值、门禁规则、禁止静默 adopt、禁止重复原则和账本入口；
+      - 任何 trader 的完整 paired-control 数值、换票解释、证伪原因、历史权重草案，不得继续在 `PROJECT_CONTRACTS.md` 扩写流水，必须落到账本。
+      - 人话：契约文档回答“规则是什么、哪些事不准做”；实验账本回答“过去具体跑过什么、结果如何”。
+    - 当前 selector 红线摘要（2026-04-25）：
+      - 正式生产仍以 `runtime_data/stock_selector_registry__global.json` 为准，详细版本看 `docs/architecture/MODEL_VERSION_REGISTRY.md`；
+      - 已验证正向可进入生产候选或已 targeted adopt，但必须人工显式 adopt，不得静默写 registry；
+      - 已证伪路线必须写入 `rejected_selector_repair_hypotheses / stock_selector_factor_matrix / STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER`，不得重复作为默认下一候选；
+      - S5/S6 stable 近似标签均已负向，正式 stable 仍读 `stable_compounding_quality_floor_v1`，后续 stable 标签题进入维护/观察，除非先有非同质化新证据；
+      - paired-control 加速缓存只代表工程效率，不替代 `manifest / frozen quality snapshot / repair history / factor matrix` 的正式证据。
       - 简化推进动作（2026-04-23，北京时间）：正向结果直接推进 `positive_ready_for_production_candidate`；微小正向进入观察；噪音或负向只记录/证伪，不再发明多层 formalize 待办。人话：门禁负责防止坏票进真钱前排，不负责让项目在重复流程里空转。
       - 已接入生产后的读板口径（2026-04-25，北京时间）：若 paired control 正向路线已经能在 `stock_selector_factor_matrix.current_production` 里匹配到当前正式 `label_version_by_trader / feature_scope_by_trader`，`formal_evidence_summary.responsibility_layer_1_capability_handoff` 只能写 `adopted_in_current_production / already_adopted_in_current_production`，不得继续写成 `manual_adopt_positive_manifest_to_production` 或塞进 `selector_repair_production_candidates`。人话：已经上线的好路线进入观察，不要让读板反复提示同一个 adopt。
       - 验收方式：已有 paired control（配对对照，人话：同一批窗口只改一个假设，和 baseline 公平比较）可作为生产候选证据；目标 trader 的 `weighted_top10_avg_return / weighted_total_score` 正向，且非目标 trader 不得被静默带坏。若未来样本窗口、训练代码或数据源发生实质变化，才需要补跑 formal paired control。

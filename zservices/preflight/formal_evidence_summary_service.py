@@ -1470,10 +1470,9 @@ def _build_step_c_system_gate_snapshot(
     return snapshot
 
 
-def build_rl_step_c_next_apply_candidate_summary(
-    reviews_by_field: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    reviews = reviews_by_field if isinstance(reviews_by_field, dict) else {}
+def _select_rl_step_c_next_apply_candidate(
+    reviews: dict[str, Any],
+) -> tuple[str, dict[str, Any], list[str], list[str], list[str]] | None:
     selected_field = ""
     selected_review: dict[str, Any] | None = None
     reviewed_fields: list[str] = []
@@ -1502,6 +1501,190 @@ def build_rl_step_c_next_apply_candidate_summary(
             return None
         selected_field = reviewed_fields[-1]
         selected_review = reviews.get(selected_field) if isinstance(reviews.get(selected_field), dict) else {}
+    return selected_field, selected_review, reviewed_fields, ready_fields, capability_ready_fields
+
+
+def _infer_rl_step_c_apply_path(
+    selected_review: dict[str, Any],
+    *,
+    zero_behavior_apply_allowed: bool,
+    formal_behavior_apply_allowed: bool,
+    ready_for_formal_deletion: bool,
+    capability_migration_ready: bool,
+) -> str:
+    apply_path = str(selected_review.get("apply_path") or "")
+    if apply_path:
+        return apply_path
+    if zero_behavior_apply_allowed:
+        return "readonly_or_zero_behavior"
+    if formal_behavior_apply_allowed or ready_for_formal_deletion:
+        return "capital_behavior_change"
+    if capability_migration_ready:
+        return "bounded_responsibility_transfer"
+    return "readonly_or_zero_behavior"
+
+
+def _build_rl_step_c_path_blockers(
+    *,
+    apply_path: str,
+    selected_review: dict[str, Any],
+    hard_blockers: list[str],
+    formal_behavior_blockers: list[str],
+    money_gate_blockers: list[str],
+    zero_behavior_blockers: list[str],
+    compare_failures: list[str],
+) -> list[str]:
+    path_blockers = [
+        str(item or "") for item in (selected_review.get("path_blockers") or []) if str(item or "").strip()
+    ]
+    if path_blockers:
+        return path_blockers
+    if apply_path == "readonly_or_zero_behavior":
+        return zero_behavior_blockers or compare_failures
+    if apply_path == "bounded_responsibility_transfer":
+        return formal_behavior_blockers or hard_blockers or money_gate_blockers
+    if apply_path == "capital_behavior_change":
+        return money_gate_blockers or formal_behavior_blockers or hard_blockers
+    return path_blockers
+
+
+def _infer_rl_step_c_apply_path_status(
+    selected_review: dict[str, Any],
+    *,
+    apply_path: str,
+    zero_behavior_apply_allowed: bool,
+    formal_behavior_apply_allowed: bool,
+    path_blockers: list[str],
+    system_review_status: str,
+) -> str:
+    apply_path_status = str(selected_review.get("apply_path_status") or "")
+    if apply_path_status:
+        return apply_path_status
+    if apply_path == "readonly_or_zero_behavior" and zero_behavior_apply_allowed:
+        return "ready_for_zero_behavior_cleanup"
+    if apply_path == "readonly_or_zero_behavior" and path_blockers:
+        return "blocked_by_local_compare"
+    if apply_path == "bounded_responsibility_transfer" and not path_blockers:
+        return "ready_for_bounded_transfer_review"
+    if apply_path == "bounded_responsibility_transfer":
+        return "blocked_by_system_evidence"
+    if apply_path == "capital_behavior_change" and formal_behavior_apply_allowed:
+        return "ready_for_capital_behavior_review"
+    if apply_path == "capital_behavior_change":
+        return "blocked_by_money_gate"
+    if system_review_status == "pending":
+        return "pending"
+    return system_review_status or "missing"
+
+
+def _build_rl_step_c_same_window_evidence_preparation(
+    *,
+    ready_for_formal_deletion: bool,
+    apply_path_status: str,
+    zero_behavior_apply_allowed: bool,
+    capability_migration_ready: bool,
+    apply_path: str,
+    local_shadow: dict[str, Any],
+    system_review_gate: dict[str, Any],
+    formal_behavior_blockers: list[str],
+    hard_blockers: list[str],
+    money_gate_blockers: list[str],
+    capability_blockers: list[str],
+    compare_failures: list[str],
+) -> dict[str, Any]:
+    if ready_for_formal_deletion or apply_path_status == "ready_for_capital_behavior_review":
+        return {
+            "status": "not_needed",
+            "summary": "当前字段已到正式删除候选阶段，不再需要额外的同窗口证据准备摘要。",
+            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
+            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
+            "open_blockers": [],
+            "local_shadow_ready": True,
+            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
+                system_review_gate,
+                include_policy_details=True,
+                include_profitability_core_horizons=True,
+                include_rl_closure_details=True,
+            ),
+        }
+    if zero_behavior_apply_allowed or apply_path_status == "ready_for_zero_behavior_cleanup":
+        return {
+            "status": "not_needed_for_zero_behavior_apply",
+            "summary": "零行为影响已放行；本次只允许做不改变正式交易结果的 serving 瘦身或字段删除，Money Gate 不再作为阻断。",
+            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
+            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
+            "open_blockers": [],
+            "money_gate_blockers": money_gate_blockers,
+            "local_shadow_ready": True,
+            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
+                system_review_gate,
+                include_policy_details=True,
+                include_profitability_core_horizons=True,
+                include_rl_closure_details=False,
+            ),
+        }
+    if capability_migration_ready or apply_path == "bounded_responsibility_transfer":
+        return {
+            "status": "required",
+            "summary": "能力迁移已成立；下一步只补正式行为门和 Money Gate，不再否认替代模块已接住这项 RL 输入能力。",
+            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
+            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
+            "open_blockers": formal_behavior_blockers or hard_blockers,
+            "money_gate_blockers": money_gate_blockers,
+            "local_shadow_ready": bool(
+                str(local_shadow.get("status") or "") == "ready"
+                and int(local_shadow.get("traders_total") or 0) > 0
+                and int(local_shadow.get("local_shadow_passed_count") or 0) == int(local_shadow.get("traders_with_summary") or 0)
+                and int(local_shadow.get("unexpected_difference_symbol_count_total") or 0) == 0
+            ),
+            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
+                system_review_gate,
+                include_policy_details=True,
+                include_profitability_core_horizons=True,
+                include_rl_closure_details=True,
+            ),
+        }
+    if compare_failures:
+        return {
+            "status": "blocked_by_compare_failures",
+            "summary": "当前连局部 shadow 对照都没完全站稳，先修 compare_failures，再谈同窗口系统级证据。",
+            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
+            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
+            "open_blockers": capability_blockers or compare_failures,
+            "money_gate_blockers": money_gate_blockers,
+            "local_shadow_ready": False,
+            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
+                system_review_gate,
+                include_policy_details=False,
+                include_profitability_core_horizons=False,
+                include_rl_closure_details=False,
+            ),
+        }
+    return {
+        "status": "pending_review",
+        "summary": "当前还没进入同窗口系统级证据准备阶段，先完成现有 Step C 审批卡所需的基础复核。",
+        "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
+        "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
+        "open_blockers": capability_blockers or formal_behavior_blockers or compare_failures,
+        "money_gate_blockers": money_gate_blockers,
+        "local_shadow_ready": False,
+        "system_gate_snapshot": _build_step_c_system_gate_snapshot(
+            system_review_gate,
+            include_policy_details=False,
+            include_profitability_core_horizons=False,
+            include_rl_closure_details=False,
+        ),
+    }
+
+
+def build_rl_step_c_next_apply_candidate_summary(
+    reviews_by_field: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    reviews = reviews_by_field if isinstance(reviews_by_field, dict) else {}
+    selection = _select_rl_step_c_next_apply_candidate(reviews)
+    if selection is None:
+        return None
+    selected_field, selected_review, reviewed_fields, ready_fields, capability_ready_fields = selection
 
     system_review_status = str(selected_review.get("system_review_status") or "")
     ready_for_deletion_discussion = bool(selected_review.get("ready_for_deletion_discussion"))
@@ -1516,16 +1699,13 @@ def build_rl_step_c_next_apply_candidate_summary(
     capability_scope = str(selected_review.get("capability_scope") or "")
     replacement_owner_module = str(selected_review.get("replacement_owner_module") or "")
     field_weight = str(selected_review.get("field_weight") or "")
-    apply_path = str(selected_review.get("apply_path") or "")
-    if not apply_path:
-        if zero_behavior_apply_allowed:
-            apply_path = "readonly_or_zero_behavior"
-        elif formal_behavior_apply_allowed or ready_for_formal_deletion:
-            apply_path = "capital_behavior_change"
-        elif capability_migration_ready:
-            apply_path = "bounded_responsibility_transfer"
-        else:
-            apply_path = "readonly_or_zero_behavior"
+    apply_path = _infer_rl_step_c_apply_path(
+        selected_review,
+        zero_behavior_apply_allowed=zero_behavior_apply_allowed,
+        formal_behavior_apply_allowed=formal_behavior_apply_allowed,
+        ready_for_formal_deletion=ready_for_formal_deletion,
+        capability_migration_ready=capability_migration_ready,
+    )
     apply_path_status = str(selected_review.get("apply_path_status") or "")
     if apply_path_status == "ready_for_zero_behavior_cleanup":
         request_status = "zero_behavior_ready_for_apply"
@@ -1583,118 +1763,37 @@ def build_rl_step_c_next_apply_candidate_summary(
     compare_failures = [
         str(item or "") for item in (selected_review.get("compare_failures") or []) if str(item or "").strip()
     ]
-    path_blockers = [
-        str(item or "") for item in (selected_review.get("path_blockers") or []) if str(item or "").strip()
-    ]
-    if not path_blockers:
-        if apply_path == "readonly_or_zero_behavior":
-            path_blockers = zero_behavior_blockers or compare_failures
-        elif apply_path == "bounded_responsibility_transfer":
-            path_blockers = formal_behavior_blockers or hard_blockers or money_gate_blockers
-        elif apply_path == "capital_behavior_change":
-            path_blockers = money_gate_blockers or formal_behavior_blockers or hard_blockers
-    apply_path_status = str(selected_review.get("apply_path_status") or "")
-    if not apply_path_status:
-        if apply_path == "readonly_or_zero_behavior" and zero_behavior_apply_allowed:
-            apply_path_status = "ready_for_zero_behavior_cleanup"
-        elif apply_path == "readonly_or_zero_behavior" and path_blockers:
-            apply_path_status = "blocked_by_local_compare"
-        elif apply_path == "bounded_responsibility_transfer" and not path_blockers:
-            apply_path_status = "ready_for_bounded_transfer_review"
-        elif apply_path == "bounded_responsibility_transfer":
-            apply_path_status = "blocked_by_system_evidence"
-        elif apply_path == "capital_behavior_change" and formal_behavior_apply_allowed:
-            apply_path_status = "ready_for_capital_behavior_review"
-        elif apply_path == "capital_behavior_change":
-            apply_path_status = "blocked_by_money_gate"
-        elif system_review_status == "pending":
-            apply_path_status = "pending"
-        else:
-            apply_path_status = system_review_status or "missing"
-    if ready_for_formal_deletion or apply_path_status == "ready_for_capital_behavior_review":
-        same_window_evidence_preparation = {
-            "status": "not_needed",
-            "summary": "当前字段已到正式删除候选阶段，不再需要额外的同窗口证据准备摘要。",
-            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
-            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
-            "open_blockers": [],
-            "local_shadow_ready": True,
-            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
-                system_review_gate,
-                include_policy_details=True,
-                include_profitability_core_horizons=True,
-                include_rl_closure_details=True,
-            ),
-        }
-    elif zero_behavior_apply_allowed or apply_path_status == "ready_for_zero_behavior_cleanup":
-        same_window_evidence_preparation = {
-            "status": "not_needed_for_zero_behavior_apply",
-            "summary": "零行为影响已放行；本次只允许做不改变正式交易结果的 serving 瘦身或字段删除，Money Gate 不再作为阻断。",
-            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
-            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
-            "open_blockers": [],
-            "money_gate_blockers": money_gate_blockers,
-            "local_shadow_ready": True,
-            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
-                system_review_gate,
-                include_policy_details=True,
-                include_profitability_core_horizons=True,
-                include_rl_closure_details=False,
-            ),
-        }
-    elif capability_migration_ready or apply_path == "bounded_responsibility_transfer":
-        same_window_evidence_preparation = {
-            "status": "required",
-            "summary": "能力迁移已成立；下一步只补正式行为门和 Money Gate，不再否认替代模块已接住这项 RL 输入能力。",
-            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
-            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
-            "open_blockers": formal_behavior_blockers or hard_blockers,
-            "money_gate_blockers": money_gate_blockers,
-            "local_shadow_ready": bool(
-                str(local_shadow.get("status") or "") == "ready"
-                and int(local_shadow.get("traders_total") or 0) > 0
-                and int(local_shadow.get("local_shadow_passed_count") or 0) == int(local_shadow.get("traders_with_summary") or 0)
-                and int(local_shadow.get("unexpected_difference_symbol_count_total") or 0) == 0
-            ),
-            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
-                system_review_gate,
-                include_policy_details=True,
-                include_profitability_core_horizons=True,
-                include_rl_closure_details=True,
-            ),
-        }
-    elif compare_failures:
-        same_window_evidence_preparation = {
-            "status": "blocked_by_compare_failures",
-            "summary": "当前连局部 shadow 对照都没完全站稳，先修 compare_failures，再谈同窗口系统级证据。",
-            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
-            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
-            "open_blockers": capability_blockers or compare_failures,
-            "money_gate_blockers": money_gate_blockers,
-            "local_shadow_ready": False,
-            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
-                system_review_gate,
-                include_policy_details=False,
-                include_profitability_core_horizons=False,
-                include_rl_closure_details=False,
-            ),
-        }
-    else:
-        same_window_evidence_preparation = {
-            "status": "pending_review",
-            "summary": "当前还没进入同窗口系统级证据准备阶段，先完成现有 Step C 审批卡所需的基础复核。",
-            "required_sources": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES),
-            "required_checks": list(_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS),
-            "open_blockers": capability_blockers or formal_behavior_blockers or compare_failures,
-            "money_gate_blockers": money_gate_blockers,
-            "local_shadow_ready": False,
-            "system_gate_snapshot": _build_step_c_system_gate_snapshot(
-                system_review_gate,
-                include_policy_details=False,
-                include_profitability_core_horizons=False,
-                include_rl_closure_details=False,
-            ),
-        }
+    path_blockers = _build_rl_step_c_path_blockers(
+        apply_path=apply_path,
+        selected_review=selected_review,
+        hard_blockers=hard_blockers,
+        formal_behavior_blockers=formal_behavior_blockers,
+        money_gate_blockers=money_gate_blockers,
+        zero_behavior_blockers=zero_behavior_blockers,
+        compare_failures=compare_failures,
+    )
+    apply_path_status = _infer_rl_step_c_apply_path_status(
+        selected_review,
+        apply_path=apply_path,
+        zero_behavior_apply_allowed=zero_behavior_apply_allowed,
+        formal_behavior_apply_allowed=formal_behavior_apply_allowed,
+        path_blockers=path_blockers,
+        system_review_status=system_review_status,
+    )
+    same_window_evidence_preparation = _build_rl_step_c_same_window_evidence_preparation(
+        ready_for_formal_deletion=ready_for_formal_deletion,
+        apply_path_status=apply_path_status,
+        zero_behavior_apply_allowed=zero_behavior_apply_allowed,
+        capability_migration_ready=capability_migration_ready,
+        apply_path=apply_path,
+        local_shadow=local_shadow,
+        system_review_gate=system_review_gate,
+        formal_behavior_blockers=formal_behavior_blockers,
+        hard_blockers=hard_blockers,
+        money_gate_blockers=money_gate_blockers,
+        capability_blockers=capability_blockers,
+        compare_failures=compare_failures,
+    )
 
     return {
         "apply_path": apply_path,

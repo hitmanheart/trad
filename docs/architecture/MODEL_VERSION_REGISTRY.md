@@ -141,15 +141,11 @@
       - 当前正式 manifest：`runtime_data/stock_selection_lgbm_ranker/2026-04-23_lgbm_ranker_manifest__selector_quality_repair__moe_train_20260424_081520.json`
       - 人话：要看“系统现在真正在读哪版”看 registry；要看“这版为什么会变成这样”看机器矩阵和实验账本。
     - 当前已证伪 / 不再重复路线
-      - `explorer`：旧 `FScope-E` 删除 `amplitude_mean_20d`，paired control 为负，不 adopt。
-      - `opportunistic`：旧 `FScope-O` 删除 `amplitude_mean_20d`，paired control 为负，不 adopt。
-      - `opportunistic`：`label_o_tail_guard_007`，paired control 为负，不 adopt。
-      - `opportunistic`：`selector_opportunistic_front_row_drawdown_guard_v1`，paired control 为负，不 adopt。
-      - `stable`：`fscope_s / stable_minus_crash_tail_v2`，修复数据完整性后公平复跑为材料性负向，不 adopt。
-      - `stable`：`selector_stable_compounding_consistency_v1`，综合分小幅改善但真钱前排更差，不 adopt。
-      - `stable`：`selector_stable_drawdown_aware_compounding_quality_v2`，综合分改善但 5d/10d/20d 前排赚钱能力变差，不 adopt；`selector_stable_short_mid_confirmation_floor_v1` 降级为语义待校正候选；`selector_stable_high_certainty_trade_quality_v1` 已完成 paired-control 但 `weighted_top10_avg_return=0.0405 -> -0.0121`、`weighted_total_score=0.0020 -> -0.0053`，不 adopt 且不得继续作为默认下一候选；`selector_stable_positive_rate_return_floor_v1` 已完成 paired-control 但 `weighted_top10_avg_return=0.0716 -> -0.0280`、`weighted_total_score=0.0113 -> -0.0134`，不 adopt 且不得继续作为默认下一候选。
-      - `stable` 加速结论：`selector_stable_positive_rate_return_floor_v1` paired-control 已验证训练侧 candidate 可命中 `hit_reencoded`，换票解释可命中 `paired_control_shared_dataset_cache`；该加速是后续研究基础设施，不是 S6 adopt 证据。
-      - 人话：这些路线不是“暂时没空看”，而是已经有证据说明当前方向不该再重复消耗训练时间。
+      - 详细实验历史统一看：`docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`
+      - 当前摘要：`explorer` 旧 `FScope-E`、`opportunistic` 旧 `FScope-O / label_o_tail_guard_007 / selector_opportunistic_front_row_drawdown_guard_v1`、`stable` 多条 S3-S6 近似标签路线均已记录为不 adopt 或不得默认重复。
+      - `stable` 最新摘要：S5 `selector_stable_high_certainty_trade_quality_v1` 与 S6 `selector_stable_positive_rate_return_floor_v1` 都已完成 paired-control 且材料性负向，正式 stable 仍读 `stable_compounding_quality_floor_v1`。
+      - 加速摘要：S6 paired-control 已证明 candidate 可命中 `hit_reencoded`、换票解释可命中 `paired_control_shared_dataset_cache`；该结论只代表工程加速有效，不代表 S6 可 adopt。
+      - 人话：版本登记只写“当前版本和关键红线”；不要在这里继续追加每轮选股流水，详细历史进 selector 实验账本。
     - 第 1 层当前业务结论
       - 当前第 1 层已经能稳定表达“共享底座 + trader 个性覆盖 + 已证伪路线 + 生产入口”。
       - 当前第 1 层还不等于“selector 彻底修完”；后续仍应优先继续找 `trend / stable / opportunistic / explorer` 中剩余弱项的下一条正向新假设。

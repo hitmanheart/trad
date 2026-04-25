@@ -9,6 +9,12 @@
 - 我们想做什么：把 LGBM 选股因子沉淀成“共享因子 + trader 个性因子”的组合。
 - 为什么要做：不同 trader 的赚钱方式不同；只用一套共享因子容易让某些 trader 吃错题，影响真实炒股赚钱。
 - 怎么判断有没有用：每轮实验必须输出 4 个 trader 分别分数，并把结论落到 `shared_scope / per_trader_scope / rejected / negative_for_trader`。
+- 文档归属纪律：
+  - 本文件是 selector 详细实验历史 SSOT（统一事实来源，人话：以后详细历史只看这里）。
+  - `README.md` 只保留当前状态摘要和本文件入口。
+  - `PROJECT_CONTRACTS.md` 只保留 selector 契约、红线、材料性阈值、禁止重复原则和本文件入口。
+  - `MODEL_VERSION_REGISTRY.md` 只保留当前生产版本、当前 registry/manifest、版本治理入口和本文件入口。
+  - 人话：不要再把一轮 trader 选股实验的完整流水同时写进三四个文件；详细证据进账本，入口文件只告诉读者去哪看。
 
 ## 2. 固定晋级规则
 
@@ -92,8 +98,17 @@
 | 实验ID | 日期 | 改动 | 受益 trader | 无变化 trader | 负面 trader | 结论 | 生产动作 |
 |---|---:|---|---|---|---|---|---|
 | `pair_20260416_fscope_t_retry_20260416_1958` | 2026-04-16 | `FScope-T`: `trend` 排除 5 个历史高噪声旧股性因子，保留趋势骨架因子 | `trend`：综合总分 `-0.0187 -> +0.0102`，加权 top10 `-0.0540 -> +0.0429`，5d/10d/20d/60d 全部改善 | `stable / opportunistic / explorer` 分数完全不变 | 无 | `per_trader_scope`：纳入 `trend` 个性因子 | 已写入正式 selector registry，其他 trader 继续共享 scope |
+| `FScope-E` | 2026-04-21 | `explorer` 删除 `amplitude_mean_20d` | 无 | 无 | `explorer`：paired control 为负，旧 pending 若缺 baseline/final_score/frozen quality delta 统一视为旧证据不足 | `old_pending_evidence_insufficient / rejected_do_not_adopt` | 不 adopt；不再重复“简单删 amplitude” |
+| `FScope-O` | 2026-04-21 | `opportunistic` 删除 `amplitude_mean_20d` | 无 | 无 | `opportunistic`：paired control 为负 | `rejected_do_not_adopt` | 不 adopt；不再重复“简单删 amplitude” |
+| `label_e_repair_tail_guard_008` | 2026-04-22 | `explorer` 修复尾部阈值标签 | 无 | 无 | `explorer`：最新复核口径未形成改善 | `rejected_do_not_adopt` | 不 adopt；不得继续作为轻量修法重复跑 |
+| `label_o_tail_guard_007` | 2026-04-22 | `opportunistic` 尾部风险阈值标签 | 无 | 无 | `opportunistic`：加权 top10 `-0.0241 -> -0.0383`，delta=`-0.0142` | `rejected_do_not_adopt` | 不 adopt；不得继续作为轻量修法重复跑 |
+| `selector_opportunistic_executable_quality_breakout_v1` | 2026-04-22 | `opportunistic` 可执行突破质量标签 | 无 | 无 | `opportunistic`：加权 top10 `-0.0241 -> -0.0459`，delta=`-0.0218`；综合分 `-0.0074 -> -0.0175`，delta=`-0.0101` | `rejected_do_not_adopt` | 不 adopt；不得继续按同标签域思路重复跑 |
+| `selector_opportunistic_front_row_drawdown_guard_v1` | 2026-04-23 | `opportunistic` 前排回撤防守标签 | 无 | 无 | `opportunistic`：加权 top10 `-0.0241 -> -0.0662`，综合分 `-0.0074 -> -0.0317`；新增票 `20d=-0.1709 / 60d=-0.2843` 明显差于被挤出票 | `rejected_do_not_adopt` | 不 adopt；不再作为默认下一假设 |
 | `pair_20260423_selector_opportunistic_style_horizon_weighting_v1_research` | 2026-04-23 | `opportunistic` 多周期风格标签权重 | `opportunistic`：加权 top10 `-0.0241 -> +0.1027`，综合分 `-0.0074 -> +0.0535` | `stable / trend / explorer` 不作为本轮目标 | 无 | `per_trader_label_version`：纳入 `opportunistic` 个性标签版本 | 已 targeted adopt 到正式 registry，只替换 `opportunistic`，保留其他 trader 生产模型 |
 | `pair_20260423_selector_stable_compounding_quality_floor_v1_priority_repair` | 2026-04-23 | `stable` 多周期复利收益地板标签 | `stable`：加权 top10 `0.0405 -> 0.0545`，综合分 `0.0020 -> 0.0383`，两项都属材料性正向 | `trend / opportunistic / explorer` 保持既有生产模型与配置 | 无 | `per_trader_label_version`：纳入 `stable` 个性标签版本 | 已 targeted adopt 到正式 registry，只替换 `stable`，保留其他 trader 生产模型 |
+| `selector_stable_compounding_consistency_v1` | 2026-04-23 | `stable` 中长复利一致性标签 | 无 | 无 | `stable`：`delta_weighted_top10_avg_return=-0.0259`、`delta_weighted_total_score=+0.0094`；新增票 `20d=-0.0058 / 60d=+0.0505` 弱于被挤出票 `20d=+0.0210 / 60d=+0.0759` | `rejected_do_not_adopt` | 不 adopt；不得重复跑同 preset |
+| `selector_stable_drawdown_aware_compounding_quality_v2` | 2026-04-24 | `stable` 回撤感知复利质量复测 | 无 | 混合信号：综合分改善 | `stable`：加权 top10 `0.0581 -> 0.0545`，delta=`-0.0036`；5d/10d/20d 前排收益变差，仅 60d 与回撤侧改善 | `mixed_negative_do_not_adopt` | 不 adopt；视为复测证据，不新增正式标签 |
+| `selector_stable_short_mid_confirmation_floor_v1` | 2026-04-25 | `stable` 短中期确认地板标签 | 无 | 无 | 未作为最终默认候选继续推进；被后续 S5/S6 语义替代，旧设计不得再占用下一轮默认训练入口 | `superseded_do_not_repeat_as_default` | 保留为历史设计/工程候选，不再作为默认下一候选 |
 | `pair_20260425_selector_stable_s5_high_certainty_v1` | 2026-04-25 | `stable` 高确定性交易质量标签 | 无 | 无 | `stable`：加权 top10 `0.0405 -> -0.0121`，综合分 `0.0020 -> -0.0053`，top10 正收益率在 5d/10d/20d/60d 均下降 | `rejected_do_not_adopt`：少亏但不赚钱，未做成高确定性小赚 | 不 adopt；不再作为默认下一候选；正式 stable 继续读 `stable_compounding_quality_floor_v1` |
 | `pair_20260425_selector_stable_s6_positive_rate_return_floor_v1` | 2026-04-25 | `stable` 正收益率 + 收益地板 + 风险约束标签 | 无 | 无 | `stable`：加权 top10 `0.0716 -> -0.0280`，综合分 `0.0113 -> -0.0134`；新增前排票 5d/10d/20d/60d 平均收益均为负 | `rejected_do_not_adopt`：把 baseline 赚钱票换成弱票；加速链路有效但不是 adopt 证据 | 不 adopt；不再作为默认下一候选；后续 stable 标签题进入维护/观察，除非先有非同质化新证据 |
 | `pair_20260423_selector_explorer_repair_horizon_confirmation_v1_priority_repair` | 2026-04-23 | `explorer` 多周期修复确认标签 | `explorer`：加权 top10 `-0.0650 -> +0.1129`，综合分 `-0.0163 -> +0.0520`，两项都属材料性正向 | `stable / trend / opportunistic` 保持 adopt 前生产模型与配置 | 无 | `per_trader_label_version`：纳入 `explorer` 个性标签版本 | 已 targeted adopt 到正式 registry，只替换 `explorer`，保留其他 trader 生产模型 |
