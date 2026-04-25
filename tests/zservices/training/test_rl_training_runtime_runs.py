@@ -395,6 +395,107 @@ def test_completed_manifest_metadata_helper_preserves_mirrored_fields(tmp_path: 
     assert "learning_fields_shadow" not in runtime_metadata
 
 
+def test_completed_manifest_and_artifact_metadata_share_contract_fields(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "run_1" / "manifest.json"
+    optimization_context = {
+        "optimization_lane": "baseline",
+        "optimization_pack_id": "pack_1",
+        "compare_baseline_run_id": "run_old",
+        "compare_baseline_artifact_id": "artifact_old",
+        "compare_baseline_manifest_path": "runtime_data/training_runs/old/manifest.json",
+        "compare_baseline_source": "registry",
+        "optimization_summary_line": "优化类型=基线续训",
+        "selection_reuse_run_id": "run_old",
+        "selection_reuse_required": True,
+        "selection_reuse_summary_line": "选股池=复用 run_id=run_old",
+    }
+    compatibility_signature = {"algo": "PPO", "observation_profile": "d1_observation_v9_sector13"}
+    challenger_compare_summary = {"quality_gate_passed": True, "status": "ready"}
+    promotion_decision = {"decision": "promote", "promoted": True}
+
+    artifact_metadata = _build_artifact_save_metadata_payload(
+        trainer="trader_rl_runtime",
+        trader_type="stable",
+        run_id="run_1",
+        as_of_date="2026-04-25",
+        window_days=90,
+        seed=123,
+        stage="broad_then_fine",
+        algo="PPO",
+        algo_cfg={"learning_rate": 0.0003},
+        broad_stats={"symbols": 2},
+        fine_stats={"symbols": 1},
+        manifest_path=manifest_path,
+        training_mode="self_bootstrap_continue",
+        parent_artifact_id="parent_1",
+        parent_trader_type="stable",
+        incumbent_artifact_id_before_run="incumbent_1",
+        optimization_context=optimization_context,
+        compatibility_signature=compatibility_signature,
+        shadow_reset_policy={"enabled": False},
+        training_budget_effective={"stage1_timesteps": 64},
+        curriculum_window_plan={"mode": "single"},
+        challenger_compare_summary=challenger_compare_summary,
+        challenger_compare_score=1.25,
+        compare_score_formula={"weights": {}},
+        promotion_decision=promotion_decision,
+        quality_gate={"passed": True},
+        evidence_gate={"passed": True},
+        warm_start={"mode": "scratch"},
+        disable_incumbent_resolution=False,
+    )
+    manifest_metadata: dict[str, Any] = {}
+    runtime_metadata: dict[str, Any] = {}
+    _apply_completed_manifest_metadata(
+        manifest_metadata=manifest_metadata,
+        runtime_metadata=runtime_metadata,
+        learned_fields_artifact_path=tmp_path / "learning_fields_shadow.json",
+        learning_fields_shadow_summary={"status": "ready", "symbol_count": 2},
+        training_mode="self_bootstrap_continue",
+        parent_artifact_id="parent_1",
+        parent_trader_type="stable",
+        incumbent_artifact_id_before_run="incumbent_1",
+        optimization_context=optimization_context,
+        compatibility_signature=compatibility_signature,
+        challenger_compare_summary=challenger_compare_summary,
+        challenger_compare_score=1.25,
+        promotion_decision=promotion_decision,
+        bootstrap_incumbent_decision={"reason": "registry_mainline"},
+        disable_incumbent_resolution=False,
+    )
+
+    shared_fields = [
+        "training_mode",
+        "parent_artifact_id",
+        "parent_trader_type",
+        "incumbent_artifact_id_before_run",
+        "optimization_context",
+        "optimization_lane",
+        "optimization_pack_id",
+        "compare_baseline_run_id",
+        "compare_baseline_artifact_id",
+        "compare_baseline_source",
+        "optimization_summary_line",
+        "selection_reuse_run_id",
+        "selection_reuse_required",
+        "selection_reuse_summary_line",
+        "model_compatibility_signature",
+        "compare_summary",
+        "compare_score",
+        "promotion_decision",
+        "disable_incumbent_resolution",
+    ]
+    for field in shared_fields:
+        assert manifest_metadata[field] == artifact_metadata[field]
+
+    assert manifest_metadata["compare_baseline_manifest_path"] == optimization_context["compare_baseline_manifest_path"]
+    assert "compare_baseline_manifest_path" not in artifact_metadata
+    assert manifest_metadata["bootstrap_incumbent_decision"] == {"reason": "registry_mainline"}
+    assert "bootstrap_incumbent_decision" not in artifact_metadata
+    assert runtime_metadata["compare_score"] == manifest_metadata["compare_score"]
+    assert runtime_metadata["promotion_decision"] == manifest_metadata["promotion_decision"]
+
+
 def test_run_receipt_payloads_preserve_contract_shape(tmp_path: Path) -> None:
     manifest_path = tmp_path / "runtime_data" / "training_runs" / "run_1" / "manifest.json"
     progress_path = tmp_path / "runtime_data" / "tmp" / "rl_training_progress" / "run_1.json"
