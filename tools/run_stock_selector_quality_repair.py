@@ -2064,6 +2064,32 @@ def _sync_factor_matrix_current_production_from_registry(
     )
 
 
+def _initialize_factor_matrix_header(*, matrix: dict[str, Any], generated_at: str) -> None:
+    matrix.setdefault("schema_version", FACTOR_MATRIX_SCHEMA_VERSION)
+    matrix["schema_version"] = FACTOR_MATRIX_SCHEMA_VERSION
+    matrix["updated_at"] = generated_at
+    matrix["file_role"] = "independent_lgbm_factor_design_matrix"
+    matrix["human_readable_contract"] = "docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md"
+    matrix.setdefault("negative_factors_by_trader", {})
+    matrix.setdefault("rejected_experiments", [])
+    matrix.setdefault("pending_review_experiments", [])
+
+
+def _build_factor_matrix_update_result(
+    *,
+    matrix_path: Path,
+    matrix: dict[str, Any],
+    record: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
+        "path": matrix_path.as_posix(),
+        "record_status": str(record.get("record_status") or ""),
+        "experiment_record_count": len(list(matrix.get("experiment_records") or [])),
+        "current_production_version_id": str((matrix.get("current_production") or {}).get("version_id") or ""),
+    }
+
+
 def _update_stock_selector_factor_matrix(
     *,
     matrix_path: Path,
@@ -2082,11 +2108,7 @@ def _update_stock_selector_factor_matrix(
     )
     generated_at = _utc_now_iso()
 
-    matrix.setdefault("schema_version", FACTOR_MATRIX_SCHEMA_VERSION)
-    matrix["schema_version"] = FACTOR_MATRIX_SCHEMA_VERSION
-    matrix["updated_at"] = generated_at
-    matrix["file_role"] = "independent_lgbm_factor_design_matrix"
-    matrix["human_readable_contract"] = "docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md"
+    _initialize_factor_matrix_header(matrix=matrix, generated_at=generated_at)
 
     if bool(adopt_result.get("success")):
         _apply_factor_matrix_current_production(
@@ -2099,9 +2121,6 @@ def _update_stock_selector_factor_matrix(
             generated_at=generated_at,
         )
 
-    matrix.setdefault("negative_factors_by_trader", {})
-    matrix.setdefault("rejected_experiments", [])
-    matrix.setdefault("pending_review_experiments", [])
     record = _apply_factor_matrix_experiment_record(
         matrix=matrix,
         report=report,
@@ -2109,13 +2128,7 @@ def _update_stock_selector_factor_matrix(
         manifest_path=manifest_path,
     )
     _safe_write_json(matrix_path, matrix)
-    return {
-        "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
-        "path": matrix_path.as_posix(),
-        "record_status": str(record.get("record_status") or ""),
-        "experiment_record_count": len(list(matrix.get("experiment_records") or [])),
-        "current_production_version_id": str((matrix.get("current_production") or {}).get("version_id") or ""),
-    }
+    return _build_factor_matrix_update_result(matrix_path=matrix_path, matrix=matrix, record=record)
 
 
 def _matrix_manifest_path_matches(left: str, right: str) -> bool:
@@ -2586,6 +2599,20 @@ def _extract_report_adopt_readiness_experiment_rows(
     ]
 
 
+def _find_report_adopt_readiness_baseline_record(
+    *,
+    factor_matrix_payload: dict[str, Any] | None,
+    pair_id: str,
+) -> dict[str, Any] | None:
+    experiment_rows = _extract_report_adopt_readiness_experiment_rows(factor_matrix_payload)
+    baseline_record = _find_paired_control_record(
+        experiment_rows,
+        pair_id=pair_id,
+        pair_role=PAIRED_CONTROL_BASELINE_ROLE,
+    )
+    return baseline_record if isinstance(baseline_record, dict) else None
+
+
 def _build_report_adopt_readiness_missing_baseline_result(
     *,
     pair_id: str,
@@ -2721,13 +2748,11 @@ def _build_report_adopt_readiness(
             role=role,
             target_traders=target_traders,
         )
-    experiment_rows = _extract_report_adopt_readiness_experiment_rows(factor_matrix_payload)
-    baseline_record = _find_paired_control_record(
-        experiment_rows,
+    baseline_record = _find_report_adopt_readiness_baseline_record(
+        factor_matrix_payload=factor_matrix_payload,
         pair_id=pair_id,
-        pair_role=PAIRED_CONTROL_BASELINE_ROLE,
     )
-    if not isinstance(baseline_record, dict):
+    if baseline_record is None:
         return _build_report_adopt_readiness_missing_baseline_result(
             pair_id=pair_id,
             role=role,
