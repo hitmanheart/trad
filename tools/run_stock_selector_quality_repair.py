@@ -1438,6 +1438,78 @@ def _build_priority_repair_review_context(
     }
 
 
+def _resolve_priority_repair_status_from_context(
+    *,
+    target_scope_id: str,
+    current_scope_id: str,
+    label_context: dict[str, Any],
+    review_context: dict[str, Any],
+) -> tuple[str, str, list[dict[str, Any]]]:
+    matching_pending = list(review_context.get("matching_pending") or [])
+    matching_label_domain_pending = list(review_context.get("matching_label_domain_pending") or [])
+    latest_scope_summary = dict(review_context.get("latest_scope_summary") or {})
+    review_state = dict(review_context.get("review_state") or {})
+    old_scope_evidence_insufficient = bool(review_state.get("old_scope_evidence_insufficient"))
+    weak_or_noise_label_pending = list(review_state.get("weak_or_noise_label_pending") or [])
+    research_positive_pending = list(review_state.get("research_positive_pending") or [])
+    production_candidate_pending = list(review_state.get("production_candidate_pending") or [])
+    positive_pending = list(review_state.get("positive_pending") or [])
+    recommendation_status = _resolve_priority_repair_recommendation_status(
+        active_scope_match=bool(target_scope_id and current_scope_id == target_scope_id),
+        active_label_match=bool(label_context.get("active_label_match")),
+        latest_scope_summary=latest_scope_summary,
+        production_candidate_pending=production_candidate_pending,
+        research_positive_pending=research_positive_pending,
+        weak_or_noise_label_pending=weak_or_noise_label_pending,
+        positive_pending=positive_pending,
+        old_scope_evidence_insufficient=old_scope_evidence_insufficient,
+        matching_pending=matching_pending,
+        matching_label_domain_pending=matching_label_domain_pending,
+    )
+    old_scope_evidence_status = (
+        "old_pending_evidence_insufficient"
+        if old_scope_evidence_insufficient and recommendation_status != "already_active_in_production"
+        else "usable_or_not_applicable"
+    )
+    return recommendation_status, old_scope_evidence_status, production_candidate_pending
+
+
+def _build_priority_repair_followup_command_context(
+    *,
+    as_of_date: str,
+    trader_type: str,
+    research_label_preset_code: str,
+    recommendation_status: str,
+    production_candidate_pending: list[dict[str, Any]],
+) -> tuple[str, str, dict[str, Any], bool]:
+    fallback_label_preset_code = str(_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS.get(trader_type) or "").strip()
+    fallback_label_preset = dict(TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(fallback_label_preset_code) or {})
+    fallback_label_run_id, fallback_label_command = _build_priority_repair_command(
+        as_of_date=as_of_date,
+        arg_name="retrain-trader-label-domain-experiment",
+        experiment_code=fallback_label_preset_code,
+    )
+    research_label_preset = dict(RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(research_label_preset_code) or {})
+    research_label_run_id, research_label_command = _build_priority_repair_command(
+        as_of_date=as_of_date,
+        arg_name="retrain-research-trader-label-domain-experiment",
+        experiment_code=research_label_preset_code,
+    )
+    followup_fields = _build_priority_repair_followup_fields(
+        recommendation_status=recommendation_status,
+        fallback_label_preset_code=fallback_label_preset_code,
+        fallback_label_preset=fallback_label_preset,
+        fallback_label_run_id=fallback_label_run_id,
+        fallback_label_command=fallback_label_command,
+        research_label_preset_code=research_label_preset_code,
+        research_label_preset=research_label_preset,
+        research_label_run_id=research_label_run_id,
+        research_label_command=research_label_command,
+        production_candidate_pending=production_candidate_pending,
+    )
+    return fallback_label_preset_code, fallback_label_run_id, followup_fields, bool(fallback_label_preset_code)
+
+
 def _resolve_priority_repair_recommendation_context(
     *,
     runtime_dir: Path,
@@ -1514,65 +1586,27 @@ def _build_priority_repair_recommendation_from_priority_row(
     research_label_preset_code = str(label_context.get("research_label_preset_code") or "")
     priority_label_family = str(label_context.get("priority_label_family") or "")
     review_context = dict(context.get("review_context") or {})
-    matching_pending = list(review_context.get("matching_pending") or [])
-    matching_label_domain_pending = list(review_context.get("matching_label_domain_pending") or [])
     matching_review_records = list(review_context.get("matching_review_records") or [])
     matching_history = list(review_context.get("matching_history") or [])
     paired_delta_summaries = list(review_context.get("paired_delta_summaries") or [])
-    latest_scope_summary = dict(review_context.get("latest_scope_summary") or {})
-    review_state = dict(review_context.get("review_state") or {})
-    old_scope_evidence_insufficient = bool(review_state.get("old_scope_evidence_insufficient"))
-    weak_or_noise_label_pending = list(review_state.get("weak_or_noise_label_pending") or [])
-    research_positive_pending = list(review_state.get("research_positive_pending") or [])
-    production_candidate_pending = list(review_state.get("production_candidate_pending") or [])
-    positive_pending = list(review_state.get("positive_pending") or [])
-    active_scope_match = bool(target_scope_id and current_scope_id == target_scope_id)
-    active_label_match = bool(label_context.get("active_label_match"))
-    recommendation_status = _resolve_priority_repair_recommendation_status(
-        active_scope_match=active_scope_match,
-        active_label_match=active_label_match,
-        latest_scope_summary=latest_scope_summary,
-        production_candidate_pending=production_candidate_pending,
-        research_positive_pending=research_positive_pending,
-        weak_or_noise_label_pending=weak_or_noise_label_pending,
-        positive_pending=positive_pending,
-        old_scope_evidence_insufficient=old_scope_evidence_insufficient,
-        matching_pending=matching_pending,
-        matching_label_domain_pending=matching_label_domain_pending,
-    )
-    old_scope_evidence_status = (
-        "old_pending_evidence_insufficient"
-        if old_scope_evidence_insufficient and recommendation_status != "already_active_in_production"
-        else "usable_or_not_applicable"
+    recommendation_status, old_scope_evidence_status, production_candidate_pending = (
+        _resolve_priority_repair_status_from_context(
+            target_scope_id=target_scope_id,
+            current_scope_id=current_scope_id,
+            label_context=label_context,
+            review_context=review_context,
+        )
     )
     suggested_run_id, suggested_command = _build_priority_repair_command(
         as_of_date=as_of_date,
         arg_name="retrain-feature-scope-experiment",
         experiment_code=preset_code,
     )
-    fallback_label_preset_code = str(_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS.get(trader_type) or "").strip()
-    fallback_label_preset = dict(TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(fallback_label_preset_code) or {})
-    fallback_label_run_id, fallback_label_command = _build_priority_repair_command(
+    _, _, followup_fields, has_fallback_label_preset = _build_priority_repair_followup_command_context(
         as_of_date=as_of_date,
-        arg_name="retrain-trader-label-domain-experiment",
-        experiment_code=fallback_label_preset_code,
-    )
-    research_label_preset = dict(RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(research_label_preset_code) or {})
-    research_label_run_id, research_label_command = _build_priority_repair_command(
-        as_of_date=as_of_date,
-        arg_name="retrain-research-trader-label-domain-experiment",
-        experiment_code=research_label_preset_code,
-    )
-    followup_fields = _build_priority_repair_followup_fields(
-        recommendation_status=recommendation_status,
-        fallback_label_preset_code=fallback_label_preset_code,
-        fallback_label_preset=fallback_label_preset,
-        fallback_label_run_id=fallback_label_run_id,
-        fallback_label_command=fallback_label_command,
+        trader_type=trader_type,
         research_label_preset_code=research_label_preset_code,
-        research_label_preset=research_label_preset,
-        research_label_run_id=research_label_run_id,
-        research_label_command=research_label_command,
+        recommendation_status=recommendation_status,
         production_candidate_pending=production_candidate_pending,
     )
     recommendation = _build_priority_repair_recommendation_row(
@@ -1593,7 +1627,7 @@ def _build_priority_repair_recommendation_from_priority_row(
         suggested_run_id=suggested_run_id,
         suggested_command=suggested_command,
         followup_fields=followup_fields,
-        has_fallback_label_preset=bool(fallback_label_preset_code),
+        has_fallback_label_preset=has_fallback_label_preset,
     )
     focus_trader = trader_type if _priority_repair_should_focus_row(recommendation_status) else None
     return recommendation, focus_trader
@@ -2635,23 +2669,36 @@ def _build_report_adopt_readiness_delta_row(
     }
 
 
+def _collect_report_adopt_readiness_row_blockers(row: dict[str, Any]) -> tuple[list[str], list[str]]:
+    trader_type = str(row.get("trader_type") or "")
+    delta_top10 = _safe_float_or_none(row.get("delta_weighted_top10_avg_return"))
+    total_delta = _safe_float_or_none(row.get("delta_weighted_total_score"))
+    blocked_reasons: list[str] = []
+    headline_parts: list[str] = []
+    if delta_top10 is None:
+        blocked_reasons.append(f"{trader_type}_missing_target_money_delta")
+        headline_parts.append(f"{trader_type} 缺少可复核真钱前排 delta")
+    elif delta_top10 <= 0.0:
+        blocked_reasons.append(f"{trader_type}_top10_not_improved")
+        headline_parts.append(f"{trader_type} 前排真钱层未改善(delta_top10={float(delta_top10):+.4f})")
+    if str(row.get("total_score_delta_materiality") or "") == "material_negative":
+        blocked_reasons.append(f"{trader_type}_total_score_material_negative")
+        headline_parts.append(f"{trader_type} 综合总分恶化(delta_total={float(total_delta or 0.0):+.4f})")
+    return blocked_reasons, headline_parts
+
+
+def _build_report_adopt_readiness_blocked_headline(headline_parts: list[str]) -> str:
+    return "当前不能 adopt：" + "；".join(headline_parts)
+
+
 def _analyze_report_adopt_readiness_blockers(by_trader: list[dict[str, Any]]) -> tuple[list[str], str]:
     blocked_reasons: list[str] = []
     headline_parts: list[str] = []
     for row in by_trader:
-        trader_type = str(row.get("trader_type") or "")
-        delta_top10 = _safe_float_or_none(row.get("delta_weighted_top10_avg_return"))
-        total_delta = _safe_float_or_none(row.get("delta_weighted_total_score"))
-        if delta_top10 is None:
-            blocked_reasons.append(f"{trader_type}_missing_target_money_delta")
-            headline_parts.append(f"{trader_type} 缺少可复核真钱前排 delta")
-        elif delta_top10 <= 0.0:
-            blocked_reasons.append(f"{trader_type}_top10_not_improved")
-            headline_parts.append(f"{trader_type} 前排真钱层未改善(delta_top10={float(delta_top10):+.4f})")
-        if str(row.get("total_score_delta_materiality") or "") == "material_negative":
-            blocked_reasons.append(f"{trader_type}_total_score_material_negative")
-            headline_parts.append(f"{trader_type} 综合总分恶化(delta_total={float(total_delta or 0.0):+.4f})")
-    return blocked_reasons, "当前不能 adopt：" + "；".join(headline_parts)
+        row_reasons, row_headline_parts = _collect_report_adopt_readiness_row_blockers(row)
+        blocked_reasons.extend(row_reasons)
+        headline_parts.extend(row_headline_parts)
+    return blocked_reasons, _build_report_adopt_readiness_blocked_headline(headline_parts)
 
 
 def _resolve_report_adopt_readiness_context(
@@ -2713,6 +2760,33 @@ def _build_report_adopt_readiness_not_candidate_result(
         reasons=[],
         by_trader=[],
     )
+
+
+def _build_report_adopt_readiness_precheck_result(
+    *,
+    retrain_node: dict[str, Any],
+    pair_id: str,
+    role: str,
+    target_traders: list[str],
+) -> dict[str, Any] | None:
+    failed_target_models = _collect_failed_target_models(
+        retrain_node=retrain_node,
+        target_traders=target_traders,
+    )
+    if failed_target_models:
+        return _build_report_adopt_readiness_artifact_incomplete_result(
+            pair_id=pair_id,
+            role=role,
+            target_traders=target_traders,
+            failed_target_models=failed_target_models,
+        )
+    if not pair_id or not role or not target_traders:
+        return _build_report_adopt_readiness_not_candidate_result(
+            pair_id=pair_id,
+            role=role,
+            target_traders=target_traders,
+        )
+    return None
 
 
 def _extract_report_adopt_readiness_experiment_rows(
@@ -2861,23 +2935,14 @@ def _build_report_adopt_readiness(
         retrain_result=retrain_result,
         paired_control_plan=paired_control_plan,
     )
-    failed_target_models = _collect_failed_target_models(
+    precheck_result = _build_report_adopt_readiness_precheck_result(
         retrain_node=retrain_node,
+        pair_id=pair_id,
+        role=role,
         target_traders=target_traders,
     )
-    if failed_target_models:
-        return _build_report_adopt_readiness_artifact_incomplete_result(
-            pair_id=pair_id,
-            role=role,
-            target_traders=target_traders,
-            failed_target_models=failed_target_models,
-        )
-    if not pair_id or not role or not target_traders:
-        return _build_report_adopt_readiness_not_candidate_result(
-            pair_id=pair_id,
-            role=role,
-            target_traders=target_traders,
-        )
+    if precheck_result is not None:
+        return precheck_result
     baseline_record = _find_report_adopt_readiness_baseline_record(
         factor_matrix_payload=factor_matrix_payload,
         pair_id=pair_id,
