@@ -443,8 +443,6 @@ class DataUpdateTaskType(Enum):
     STOCK_BEHAVIOR_WEEKLY_PREPARE = "stock_behavior_weekly_prepare"  # 周训前股性补缺/就绪检查
     LGBM_WEEKLY_TRAINING = "lgbm_weekly_training"  # 周度正式 LGBM 选股训练
     TRAINING_SCHEDULE_RUNNER = "training_schedule_runner"  # 触发 training_schedule.json 周训练任务编排
-    MOE_TRAINING = "moe_training"  # 触发 MoE 训练任务
-    MOE_CANARY_GOVERNANCE = "moe_canary_governance"  # MoE Canary 治理评估
     CANDIDATE_GENERATION_GOVERNANCE = "candidate_generation_governance"  # 候选集治理评估/晋升
     TRADE_GATE_OFFLINE_COMPARE = "trade_gate_offline_compare"  # TradeGate 离线对照证据生成
     TEAM_GATE_LONG_WINDOW_COMPARE = "team_gate_long_window_compare"  # Team Gate 长窗 apply/off 对照证据生成

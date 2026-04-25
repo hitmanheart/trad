@@ -145,6 +145,9 @@ def test_create_training_schedule_tasks_supports_as_of_and_base_metadata(tmp_pat
 
 
 def test_create_training_schedule_tasks_skips_retired_moe_selector(tmp_path, monkeypatch) -> None:
+    assert not hasattr(DataUpdateTaskType, "MOE_TRAINING")
+    assert not hasattr(DataUpdateTaskType, "MOE_CANARY_GOVERNANCE")
+
     monkeypatch.chdir(tmp_path)
     Path("config").mkdir(parents=True, exist_ok=True)
     Path("config/training_schedule.json").write_text(

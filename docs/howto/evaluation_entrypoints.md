@@ -535,6 +535,7 @@
 ## 1. 选股：旧周对比产物已归档
 
 - 历史 `runtime_data/stock_selection_moe_weekly_compare*.json` 若仍存在，只作只读归档，不再作为任何正式入口、门禁或晋级证据。
+- 历史 `runtime_data/moe_training_history.json`、`runtime_data/stock_selection_moe_weekly_compare_last.json`、`runtime_data/stock_selection_moe_weekly_compare_history/`、`runtime_data/stock_selection_moe_shadow_history/` 只保留为旧证据归档；不得删除历史证据，也不得把这些文件重新接回 current 读板。
 - 当前正式口径：
   - 正式主线已切到 `18m LGBM ranker`
   - 不再保留 `SL vs LGBM` 自动 compare 脚本、自动调度入口或同名研究服务

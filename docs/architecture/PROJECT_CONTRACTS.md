@@ -618,6 +618,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 - 主门禁
   - 正式自动晋级主门禁优先看最近 `8` 周上下文。
   - 旧 `stock_selection_moe_weekly_compare` 服务已退役并删除；禁止再把 `12` 个月 compare 恢复成正式自动晋级主门禁或研究入口。
+  - 旧 `DataUpdateTaskType.MOE_TRAINING / MOE_CANARY_GOVERNANCE` 枚举已从共享任务类型退役；`config/training_schedule.json` 当前不再保留 `MoESelector` 条目。`scheduler_workflow_factory.py` 只保留对历史临时配置中 `MoESelector` 的跳过保护，不得解释成正式训练入口仍存在。人话：现在正式周训只认 4 个 trader 的 RL/LGBM 主链，不再给 MoE 留一个“关着但还像能打开”的按钮。
 
 
 - 信号生成（Signals）
