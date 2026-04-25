@@ -1477,6 +1477,14 @@ def _clean_string_list(values: Any) -> list[str]:
     return [str(item or "") for item in (values or []) if str(item or "")]
 
 
+def _zero_behavior_cleanup_allowed(row: dict[str, Any]) -> bool:
+    return bool(row.get("zero_behavior_cleanup_allowed", row.get("zero_behavior_apply_allowed", False)))
+
+
+def _zero_behavior_cleanup_blockers(row: dict[str, Any]) -> list[str]:
+    return _clean_string_list(row.get("zero_behavior_cleanup_blockers", row.get("zero_behavior_blockers")))
+
+
 def _build_step_c_system_gate_snapshot(
     system_review_gate: dict[str, Any],
     *,
@@ -1742,13 +1750,13 @@ def build_rl_step_c_next_apply_candidate_summary(
     formal_behavior_apply_allowed = bool(
         selected_review.get("formal_behavior_apply_allowed", ready_for_formal_deletion)
     )
-    zero_behavior_apply_allowed = bool(selected_review.get("zero_behavior_apply_allowed", False))
+    zero_behavior_cleanup_allowed = _zero_behavior_cleanup_allowed(selected_review)
     capability_scope = str(selected_review.get("capability_scope") or "")
     replacement_owner_module = str(selected_review.get("replacement_owner_module") or "")
     field_weight = str(selected_review.get("field_weight") or "")
     apply_path = _infer_rl_step_c_apply_path(
         selected_review,
-        zero_behavior_apply_allowed=zero_behavior_apply_allowed,
+        zero_behavior_apply_allowed=zero_behavior_cleanup_allowed,
         formal_behavior_apply_allowed=formal_behavior_apply_allowed,
         ready_for_formal_deletion=ready_for_formal_deletion,
         capability_migration_ready=capability_migration_ready,
@@ -1769,7 +1777,7 @@ def build_rl_step_c_next_apply_candidate_summary(
     elif formal_behavior_apply_allowed or system_review_status == "passed":
         request_status = "ready_for_manual_deletion_request"
         next_action = "manual_review_formal_deletion_candidate"
-    elif zero_behavior_apply_allowed:
+    elif zero_behavior_cleanup_allowed:
         request_status = "zero_behavior_ready_for_apply"
         next_action = "apply_zero_behavior_serving_cleanup"
     elif capability_migration_ready and not formal_behavior_apply_allowed:
@@ -1801,9 +1809,7 @@ def build_rl_step_c_next_apply_candidate_summary(
     money_gate_blockers = [
         str(item or "") for item in (selected_review.get("money_gate_blockers") or []) if str(item or "").strip()
     ]
-    zero_behavior_blockers = [
-        str(item or "") for item in (selected_review.get("zero_behavior_blockers") or []) if str(item or "").strip()
-    ]
+    zero_behavior_blockers = _zero_behavior_cleanup_blockers(selected_review)
     capability_blockers = [
         str(item or "") for item in (selected_review.get("capability_blockers") or []) if str(item or "").strip()
     ]
@@ -1822,7 +1828,7 @@ def build_rl_step_c_next_apply_candidate_summary(
     apply_path_status = _infer_rl_step_c_apply_path_status(
         selected_review,
         apply_path=apply_path,
-        zero_behavior_apply_allowed=zero_behavior_apply_allowed,
+        zero_behavior_apply_allowed=zero_behavior_cleanup_allowed,
         formal_behavior_apply_allowed=formal_behavior_apply_allowed,
         path_blockers=path_blockers,
         system_review_status=system_review_status,
@@ -1830,7 +1836,7 @@ def build_rl_step_c_next_apply_candidate_summary(
     same_window_evidence_preparation = _build_rl_step_c_same_window_evidence_preparation(
         ready_for_formal_deletion=ready_for_formal_deletion,
         apply_path_status=apply_path_status,
-        zero_behavior_apply_allowed=zero_behavior_apply_allowed,
+        zero_behavior_apply_allowed=zero_behavior_cleanup_allowed,
         capability_migration_ready=capability_migration_ready,
         apply_path=apply_path,
         local_shadow=local_shadow,
@@ -3288,7 +3294,7 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
     artifacts = raw.get("artifacts") if isinstance(raw.get("artifacts"), dict) else {}
     apply_path = str(raw.get("apply_path") or "")
     if not apply_path:
-        if bool(raw.get("zero_behavior_apply_allowed")):
+        if _zero_behavior_cleanup_allowed(raw):
             apply_path = "readonly_or_zero_behavior"
         elif bool(raw.get("formal_behavior_apply_allowed", raw.get("ready_for_formal_deletion"))):
             apply_path = "capital_behavior_change"
@@ -3301,7 +3307,7 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
         path_blockers = [
             str(item)
             for item in (
-                raw.get("zero_behavior_blockers")
+                _zero_behavior_cleanup_blockers(raw)
                 or raw.get("formal_behavior_blockers")
                 or raw.get("money_gate_blockers")
                 or raw.get("compare_failures")
@@ -3311,7 +3317,7 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
         ]
     apply_path_status = str(raw.get("apply_path_status") or "")
     if not apply_path_status:
-        if apply_path == "readonly_or_zero_behavior" and bool(raw.get("zero_behavior_apply_allowed")):
+        if apply_path == "readonly_or_zero_behavior" and _zero_behavior_cleanup_allowed(raw):
             apply_path_status = "ready_for_zero_behavior_cleanup"
         elif apply_path == "bounded_responsibility_transfer":
             apply_path_status = "blocked_by_system_evidence" if path_blockers else "ready_for_bounded_transfer_review"
@@ -3334,9 +3340,16 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
         "replacement_owner_module": str(raw.get("replacement_owner_module") or ""),
         "field_weight": str(raw.get("field_weight") or ""),
         "system_review_status": str(raw.get("system_review_status") or ""),
+        "zero_behavior_cleanup_allowed": _zero_behavior_cleanup_allowed(raw),
+        "zero_behavior_cleanup_blockers": _zero_behavior_cleanup_blockers(raw),
+        "formal_behavior_apply_allowed": bool(raw.get("formal_behavior_apply_allowed")),
+        "formal_behavior_blockers": [
+            str(item) for item in (raw.get("formal_behavior_blockers") or []) if str(item or "").strip()
+        ],
         "ready_for_deletion_discussion": bool(raw.get("ready_for_deletion_discussion")),
         "ready_for_formal_deletion": bool(raw.get("ready_for_formal_deletion")),
         "blocking_reason": str(raw.get("blocking_reason") or ""),
+        "blocking_scope": str(raw.get("blocking_scope") or ""),
         "headline": str(raw.get("headline") or ""),
         "rollback_plan": str(raw.get("rollback_plan") or ""),
         "hard_blockers": [str(item) for item in (raw.get("hard_blockers") or []) if str(item or "").strip()],

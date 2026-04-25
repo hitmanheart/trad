@@ -1301,6 +1301,60 @@ def _build_behavior_profile_summary_line(profile: dict[str, Any]) -> str:
     return "｜".join(parts)
 
 
+def _build_style_divergence_pair_row(
+    *,
+    trader_a: str,
+    trader_b: str,
+    by_trader: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    metrics_a = by_trader.get(str(trader_a)) or {}
+    metrics_b = by_trader.get(str(trader_b)) or {}
+    ar_a = metrics_a.get("action_rates") or {}
+    ar_b = metrics_b.get("action_rates") or {}
+    sa = set(metrics_a.get("symbols_traded") or [])
+    sb = set(metrics_b.get("symbols_traded") or [])
+    fa = set(metrics_a.get("fine_symbols") or [])
+    fb = set(metrics_b.get("fine_symbols") or [])
+    risk_a = metrics_a.get("risk_response") or {}
+    risk_b = metrics_b.get("risk_response") or {}
+    return {
+        "trader_a": str(trader_a),
+        "trader_b": str(trader_b),
+        "a": str(trader_a),
+        "b": str(trader_b),
+        "action_rates_cosine": _cosine_sim_3(ar_a, ar_b),
+        "symbols_traded_jaccard": _jaccard(sa, sb),
+        "fine_symbols_jaccard": _jaccard(fa, fb),
+        "fine_top20_jaccard": _topn_jaccard(metrics_a.get("fine_symbols") or [], metrics_b.get("fine_symbols") or [], 20),
+        "fine_top50_jaccard": _topn_jaccard(metrics_a.get("fine_symbols") or [], metrics_b.get("fine_symbols") or [], 50),
+        "fine_top100_jaccard": _topn_jaccard(metrics_a.get("fine_symbols") or [], metrics_b.get("fine_symbols") or [], 100),
+        "profitability_diff": _abs_diff(metrics_a.get("profitability_mean"), metrics_b.get("profitability_mean")),
+        "max_drawdown_diff": _abs_diff(metrics_a.get("max_drawdown_mean"), metrics_b.get("max_drawdown_mean")),
+        "turnover_cost_ratio_diff": _abs_diff(metrics_a.get("turnover_cost_ratio"), metrics_b.get("turnover_cost_ratio")),
+        "trade_win_rate_diff": _abs_diff(metrics_a.get("trade_win_rate_mean"), metrics_b.get("trade_win_rate_mean")),
+        "avg_target_position_ratio_diff": _abs_diff(
+            metrics_a.get("avg_target_position_ratio"),
+            metrics_b.get("avg_target_position_ratio"),
+        ),
+        "stop_loss_de_risk_rate_diff": _abs_diff(
+            risk_a.get("stop_loss_de_risk_rate"),
+            risk_b.get("stop_loss_de_risk_rate"),
+        ),
+        "stop_loss_adding_risk_rate_diff": _abs_diff(
+            risk_a.get("stop_loss_adding_risk_rate"),
+            risk_b.get("stop_loss_adding_risk_rate"),
+        ),
+        "take_profit_de_risk_rate_diff": _abs_diff(
+            risk_a.get("take_profit_de_risk_rate"),
+            risk_b.get("take_profit_de_risk_rate"),
+        ),
+        "take_profit_adding_risk_rate_diff": _abs_diff(
+            risk_a.get("take_profit_adding_risk_rate"),
+            risk_b.get("take_profit_adding_risk_rate"),
+        ),
+    }
+
+
 def _build_style_divergence_report(
     *,
     batch_id: str,
@@ -1347,73 +1401,12 @@ def _build_style_divergence_report(
     tts = sorted(by_tt.keys())
     for i, a in enumerate(tts):
         for b in tts[i + 1 :]:
-            ar_a = (by_tt.get(a) or {}).get("action_rates") or {}
-            ar_b = (by_tt.get(b) or {}).get("action_rates") or {}
-            sa = set((by_tt.get(a) or {}).get("symbols_traded") or [])
-            sb = set((by_tt.get(b) or {}).get("symbols_traded") or [])
-            fa = set((by_tt.get(a) or {}).get("fine_symbols") or [])
-            fb = set((by_tt.get(b) or {}).get("fine_symbols") or [])
             pairs.append(
-                {
-                    "trader_a": str(a),
-                    "trader_b": str(b),
-                    "a": str(a),
-                    "b": str(b),
-                    "action_rates_cosine": _cosine_sim_3(ar_a, ar_b),
-                    "symbols_traded_jaccard": _jaccard(sa, sb),
-                    "fine_symbols_jaccard": _jaccard(fa, fb),
-                    "fine_top20_jaccard": _topn_jaccard(
-                        (by_tt.get(a) or {}).get("fine_symbols") or [],
-                        (by_tt.get(b) or {}).get("fine_symbols") or [],
-                        20,
-                    ),
-                    "fine_top50_jaccard": _topn_jaccard(
-                        (by_tt.get(a) or {}).get("fine_symbols") or [],
-                        (by_tt.get(b) or {}).get("fine_symbols") or [],
-                        50,
-                    ),
-                    "fine_top100_jaccard": _topn_jaccard(
-                        (by_tt.get(a) or {}).get("fine_symbols") or [],
-                        (by_tt.get(b) or {}).get("fine_symbols") or [],
-                        100,
-                    ),
-                    "profitability_diff": _abs_diff(
-                        (by_tt.get(a) or {}).get("profitability_mean"),
-                        (by_tt.get(b) or {}).get("profitability_mean"),
-                    ),
-                    "max_drawdown_diff": _abs_diff(
-                        (by_tt.get(a) or {}).get("max_drawdown_mean"),
-                        (by_tt.get(b) or {}).get("max_drawdown_mean"),
-                    ),
-                    "turnover_cost_ratio_diff": _abs_diff(
-                        (by_tt.get(a) or {}).get("turnover_cost_ratio"),
-                        (by_tt.get(b) or {}).get("turnover_cost_ratio"),
-                    ),
-                    "trade_win_rate_diff": _abs_diff(
-                        (by_tt.get(a) or {}).get("trade_win_rate_mean"),
-                        (by_tt.get(b) or {}).get("trade_win_rate_mean"),
-                    ),
-                    "avg_target_position_ratio_diff": _abs_diff(
-                        (by_tt.get(a) or {}).get("avg_target_position_ratio"),
-                        (by_tt.get(b) or {}).get("avg_target_position_ratio"),
-                    ),
-                    "stop_loss_de_risk_rate_diff": _abs_diff(
-                        (((by_tt.get(a) or {}).get("risk_response") or {}).get("stop_loss_de_risk_rate")),
-                        (((by_tt.get(b) or {}).get("risk_response") or {}).get("stop_loss_de_risk_rate")),
-                    ),
-                    "stop_loss_adding_risk_rate_diff": _abs_diff(
-                        (((by_tt.get(a) or {}).get("risk_response") or {}).get("stop_loss_adding_risk_rate")),
-                        (((by_tt.get(b) or {}).get("risk_response") or {}).get("stop_loss_adding_risk_rate")),
-                    ),
-                    "take_profit_de_risk_rate_diff": _abs_diff(
-                        (((by_tt.get(a) or {}).get("risk_response") or {}).get("take_profit_de_risk_rate")),
-                        (((by_tt.get(b) or {}).get("risk_response") or {}).get("take_profit_de_risk_rate")),
-                    ),
-                    "take_profit_adding_risk_rate_diff": _abs_diff(
-                        (((by_tt.get(a) or {}).get("risk_response") or {}).get("take_profit_adding_risk_rate")),
-                        (((by_tt.get(b) or {}).get("risk_response") or {}).get("take_profit_adding_risk_rate")),
-                    ),
-                }
+                _build_style_divergence_pair_row(
+                    trader_a=str(a),
+                    trader_b=str(b),
+                    by_trader=by_tt,
+                )
             )
 
     report = {

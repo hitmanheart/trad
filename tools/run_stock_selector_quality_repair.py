@@ -1735,6 +1735,74 @@ def _extract_scope_details_by_trader(
     return out
 
 
+def _factor_matrix_record_has_factor_or_label_delta(
+    *,
+    experiment_accounting: dict[str, Any],
+    feature_delta_summary: dict[str, Any],
+) -> bool:
+    return any(
+        [
+            bool(str(experiment_accounting.get("feature_scope_experiment") or "").strip()),
+            bool(str(experiment_accounting.get("label_domain_experiment") or "").strip()),
+            bool(str(experiment_accounting.get("shared_label_domain_experiment") or "").strip()),
+            bool(list(feature_delta_summary.get("effective_scope_delta_traders") or [])),
+            bool(list(feature_delta_summary.get("excluded_features") or [])),
+            bool(list(feature_delta_summary.get("excluded_feature_groups") or [])),
+        ]
+    )
+
+
+def _resolve_factor_matrix_record_status(
+    *,
+    adopt_result: dict[str, Any],
+    retrain_result: dict[str, Any],
+    has_factor_or_label_delta: bool,
+    label_domain_experiment_kind: str,
+) -> str:
+    if bool(adopt_result.get("success")):
+        return "adopted"
+    if (
+        bool(retrain_result.get("success"))
+        and has_factor_or_label_delta
+        and label_domain_experiment_kind == "research_only_trader_label_domain"
+    ):
+        return "research_only_tested_pending_review"
+    if bool(retrain_result.get("success")) and has_factor_or_label_delta:
+        return "tested_success_pending_review"
+    if bool(retrain_result.get("success")):
+        return "retrained_reference"
+    if retrain_result:
+        return "training_failed"
+    return "facts_only_reference"
+
+
+def _extract_factor_matrix_paired_control_identity(
+    *,
+    inputs: dict[str, Any],
+    retrain_result: dict[str, Any],
+) -> tuple[str, str]:
+    run_id = str(
+        retrain_result.get("paired_control_run_id")
+        or inputs.get("retrain_paired_control_run_id")
+        or ""
+    ).strip()
+    role = str(
+        retrain_result.get("paired_control_role")
+        or inputs.get("retrain_paired_control_role")
+        or ""
+    ).strip()
+    return run_id, role
+
+
+def _build_factor_matrix_final_score_snapshot(final_score_layer: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "status": str(final_score_layer.get("status") or ""),
+        "overall_mean_score": final_score_layer.get("overall_mean_score"),
+        "ranking": list(final_score_layer.get("ranking") or []),
+        "by_trader": list(final_score_layer.get("by_trader") or []),
+    }
+
+
 def _build_factor_matrix_experiment_record(
     *,
     report: dict[str, Any],
@@ -1757,45 +1825,21 @@ def _build_factor_matrix_experiment_record(
         if isinstance(acceptance_summary.get("final_score_layer"), dict)
         else {}
     )
-    has_factor_or_label_delta = any(
-        [
-            bool(str(experiment_accounting.get("feature_scope_experiment") or "").strip()),
-            bool(str(experiment_accounting.get("label_domain_experiment") or "").strip()),
-            bool(str(experiment_accounting.get("shared_label_domain_experiment") or "").strip()),
-            bool(list(feature_delta_summary.get("effective_scope_delta_traders") or [])),
-            bool(list(feature_delta_summary.get("excluded_features") or [])),
-            bool(list(feature_delta_summary.get("excluded_feature_groups") or [])),
-        ]
+    has_factor_or_label_delta = _factor_matrix_record_has_factor_or_label_delta(
+        experiment_accounting=experiment_accounting,
+        feature_delta_summary=feature_delta_summary,
     )
     label_domain_experiment_kind = str(experiment_accounting.get("label_domain_experiment_kind") or "").strip()
-    if bool(adopt_result.get("success")):
-        record_status = "adopted"
-    elif (
-        isinstance(retrain_result, dict)
-        and bool(retrain_result.get("success"))
-        and has_factor_or_label_delta
-        and label_domain_experiment_kind == "research_only_trader_label_domain"
-    ):
-        record_status = "research_only_tested_pending_review"
-    elif isinstance(retrain_result, dict) and bool(retrain_result.get("success")) and has_factor_or_label_delta:
-        record_status = "tested_success_pending_review"
-    elif isinstance(retrain_result, dict) and bool(retrain_result.get("success")):
-        record_status = "retrained_reference"
-    elif isinstance(retrain_result, dict) and retrain_result:
-        record_status = "training_failed"
-    else:
-        record_status = "facts_only_reference"
-
-    paired_control_run_id = str(
-        retrain_result.get("paired_control_run_id")
-        or inputs.get("retrain_paired_control_run_id")
-        or ""
-    ).strip()
-    paired_control_role = str(
-        retrain_result.get("paired_control_role")
-        or inputs.get("retrain_paired_control_role")
-        or ""
-    ).strip()
+    record_status = _resolve_factor_matrix_record_status(
+        adopt_result=adopt_result,
+        retrain_result=retrain_result,
+        has_factor_or_label_delta=has_factor_or_label_delta,
+        label_domain_experiment_kind=label_domain_experiment_kind,
+    )
+    paired_control_run_id, paired_control_role = _extract_factor_matrix_paired_control_identity(
+        inputs=inputs,
+        retrain_result=retrain_result,
+    )
     dedupe_seed = "|".join(
         [
             str(report.get("run_id") or ""),
@@ -1837,12 +1881,7 @@ def _build_factor_matrix_experiment_record(
         ),
         "production_version_id_after": str(adopt_result.get("version_id_after") or ""),
         "acceptance_status": str(acceptance_summary.get("status") or ""),
-        "final_score_layer": {
-            "status": str(final_score_layer.get("status") or ""),
-            "overall_mean_score": final_score_layer.get("overall_mean_score"),
-            "ranking": list(final_score_layer.get("ranking") or []),
-            "by_trader": list(final_score_layer.get("by_trader") or []),
-        },
+        "final_score_layer": _build_factor_matrix_final_score_snapshot(final_score_layer),
     }
 
 

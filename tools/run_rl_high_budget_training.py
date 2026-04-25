@@ -298,6 +298,90 @@ def _build_active_high_budget_training_task_payload(
     }
 
 
+def _publish_high_budget_progress_update(
+    *,
+    bid: str,
+    status: str,
+    traders: list[str],
+    args: argparse.Namespace,
+    progress_state: dict[str, Any],
+    run_started_at: datetime,
+    run_started_at_utc: str,
+    total_units: int,
+    current_pass_index: int | None = None,
+    active_traders: list[str] | None = None,
+    last_completed_trader: str | None = None,
+    last_event: str | None = None,
+    last_event_detail: dict[str, Any] | None = None,
+    completed_units_override: int | None = None,
+    eta_seconds_override: float | None = None,
+    effective_max_parallel_traders_override: int | None = None,
+    report_path: str = "",
+    reason: str = "",
+    finished_at_utc: str = "",
+) -> dict[str, Any]:
+    if current_pass_index is not None:
+        progress_state["current_pass_index"] = int(current_pass_index)
+    if active_traders is not None:
+        progress_state["active_traders"] = list(active_traders)
+    if last_completed_trader is not None:
+        progress_state["last_completed_trader"] = str(last_completed_trader)
+    if last_event is not None:
+        progress_state["last_event"] = str(last_event)
+    if last_event_detail is not None:
+        progress_state["last_event_detail"] = dict(last_event_detail)
+
+    elapsed_seconds = time.time() - run_started_at.timestamp()
+    completed_units = int(progress_state["completed_units"] if completed_units_override is None else completed_units_override)
+    eta_seconds = None
+    if completed_units > 0 and completed_units < total_units and elapsed_seconds > 0:
+        eta_seconds = elapsed_seconds * (float(total_units - completed_units) / float(completed_units))
+    if eta_seconds_override is not None:
+        eta_seconds = float(eta_seconds_override)
+
+    payload = _build_progress_payload(
+        batch_id=bid,
+        status=status,
+        traders=traders,
+        sequential_passes=int(args.sequential_passes),
+        started_at_utc=run_started_at_utc,
+        current_pass_index=int(progress_state["current_pass_index"]) if progress_state.get("current_pass_index") else None,
+        completed_units=completed_units,
+        total_units=total_units,
+        active_traders=list(progress_state.get("active_traders") or []),
+        completed_traders=list(progress_state.get("completed_traders") or []),
+        last_completed_trader=str(progress_state.get("last_completed_trader") or ""),
+        last_event=str(progress_state.get("last_event") or ""),
+        last_event_detail=dict(progress_state.get("last_event_detail") or {}),
+        elapsed_seconds=float(elapsed_seconds),
+        estimated_remaining_seconds=eta_seconds if not finished_at_utc else 0.0,
+        max_parallel_traders=int(args.max_parallel_traders),
+        disable_shadow_reset=bool(args.disable_shadow_reset),
+        require_continue_source=bool(args.require_continue_source),
+        observation_schema_version=str(args.observation_schema_version or ""),
+        report_path=str(report_path or ""),
+        reason=str(reason or ""),
+        finished_at_utc=str(finished_at_utc or ""),
+    )
+    _write_progress(payload)
+    upsert_active_training_task(
+        job_key="rl_high_budget_training",
+        task_id=str(bid),
+        payload=_build_active_high_budget_training_task_payload(
+            status=status,
+            bid=bid,
+            traders=traders,
+            payload=payload,
+            args=args,
+            effective_max_parallel_traders_override=effective_max_parallel_traders_override,
+            report_path=report_path,
+        ),
+    )
+    if str(status).strip().lower() != "running":
+        remove_active_training_task(job_key="rl_high_budget_training", task_id=str(bid))
+    return payload
+
+
 def _find_matching_active_formal_batch_task(*, schedule_path: str) -> dict[str, Any]:
     target = str(schedule_path or "").strip()
     if not target:
@@ -349,6 +433,39 @@ def _estimate_high_budget_eta_from_child_task(
     finished_units_now = int(completed_before_pass) + int(child_completed_units)
     future_units = max(int(total_units) - int(finished_units_now) - int(current_pass_remaining), 0)
     return max(child_eta, 0.0) + avg_seconds_per_unit * float(future_units)
+
+
+def _build_high_budget_child_progress_update(
+    *,
+    child_task: dict[str, Any],
+    pass_index: int,
+    completed_before_pass: int,
+    traders_per_pass: int,
+    total_units: int,
+    fallback_max_parallel_traders: int,
+) -> dict[str, Any]:
+    child = dict(child_task or {})
+    child_completed_units = max(0, min(int(child.get("completed_units") or 0), int(traders_per_pass)))
+    return {
+        "active_traders": list(child.get("active_traders") or []),
+        "last_event": "child_batch_progress",
+        "last_event_detail": {
+            "pass_index": int(pass_index),
+            "child_batch_id": str(child.get("task_id") or ""),
+            "child_last_event": str(child.get("last_event") or ""),
+            "child_last_event_detail": dict(child.get("last_event_detail") or {}),
+        },
+        "completed_units_override": int(completed_before_pass) + int(child_completed_units),
+        "eta_seconds_override": _estimate_high_budget_eta_from_child_task(
+            child_task=child,
+            completed_before_pass=int(completed_before_pass),
+            traders_per_pass=int(traders_per_pass),
+            total_units=int(total_units),
+        ),
+        "effective_max_parallel_traders_override": int(
+            child.get("effective_max_parallel_traders") or fallback_max_parallel_traders
+        ),
+    }
 
 
 def _split_csv(raw: str) -> list[str]:
@@ -1016,6 +1133,47 @@ def _summarize_paired_same_pool_diagnostic_batch(
     }
 
 
+def _build_paired_same_pool_diagnostic_run_update(
+    *,
+    diagnostic_run: dict[str, Any],
+    diagnostic_traders: list[str],
+    compare_baseline_run_ids_by_trader: dict[str, str],
+    reuse_selection_run_ids_by_trader: dict[str, str],
+) -> dict[str, Any]:
+    diagnostic_batch_obj = (
+        diagnostic_run.get("batch_obj") if isinstance(diagnostic_run.get("batch_obj"), dict) else {}
+    )
+    update: dict[str, Any] = {
+        "command": list(diagnostic_run.get("command") or []),
+        "inner_batch_result_path": str(diagnostic_run.get("batch_result_path") or ""),
+        "inner_batch_id": str(diagnostic_batch_obj.get("batch_id") or ""),
+    }
+    if int(diagnostic_run.get("returncode") or 0) != 0:
+        update["status"] = "failed"
+        update["execution"] = {
+            "returncode": int(diagnostic_run.get("returncode") or 0),
+            "stdout": str(diagnostic_run.get("stdout") or ""),
+            "stderr": str(diagnostic_run.get("stderr") or ""),
+        }
+        return update
+
+    diagnostic_status = str(diagnostic_batch_obj.get("status") or "blocked").strip().lower()
+    if diagnostic_status in {"skipped", "blocked", "failed"}:
+        update["status"] = str(diagnostic_status)
+        update["inner_batch"] = dict(diagnostic_batch_obj)
+        return update
+
+    update.update(
+        _summarize_paired_same_pool_diagnostic_batch(
+            traders=diagnostic_traders,
+            batch_obj=diagnostic_batch_obj,
+            compare_baseline_run_ids_by_trader=compare_baseline_run_ids_by_trader,
+            reuse_selection_run_ids_by_trader=reuse_selection_run_ids_by_trader,
+        )
+    )
+    return update
+
+
 def _build_pass_search_signature(
     *,
     pass_seed: int,
@@ -1122,6 +1280,163 @@ def _build_high_budget_final_execution_summary(
         "preflight_before": list(final_execution.get("preflight_before") or []),
         "preflight_after": list(final_execution.get("preflight_after") or []),
         "clean_after": bool(final_execution.get("clean_after")),
+    }
+
+
+def _build_high_budget_pass_failure_report(
+    *,
+    status: str,
+    bid: str,
+    reason: str,
+    pass_index: int,
+    traders: list[str],
+    base_schedule_path: Path,
+    generated_schedule_path: Path,
+    preflight: dict[str, Any],
+    market_env_preflight: dict[str, Any],
+    plan_input_consistency_preflight: dict[str, Any],
+    pass_reports: list[dict[str, Any]],
+    execution: dict[str, Any] | None = None,
+    inner_batch_result_path: Path | None = None,
+    inner_batch: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    report: dict[str, Any] = {
+        "status": str(status),
+        "facts_only": True,
+        "batch_id": bid,
+        "tool": "run_rl_high_budget_training",
+        "reason": str(reason),
+        "failed_pass_index": int(pass_index),
+        "trader_types": list(traders),
+        "base_schedule_path": str(base_schedule_path.as_posix()),
+        "generated_schedule_path": str(generated_schedule_path.as_posix()),
+        "preflight": dict(preflight),
+        "market_env_daily_facts_preflight": dict(market_env_preflight),
+        "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+        "passes": list(pass_reports),
+    }
+    if execution is not None:
+        report["execution"] = dict(execution)
+    if inner_batch_result_path is not None:
+        report["inner_batch_result_path"] = str(inner_batch_result_path.as_posix())
+    if inner_batch is not None:
+        report["inner_batch"] = dict(inner_batch)
+    return report
+
+
+def _build_high_budget_preflight_block_report(
+    *,
+    bid: str,
+    reason: str,
+    traders: list[str],
+    base_schedule_path: Path,
+    generated_schedule_path: Path,
+    preflight: dict[str, Any],
+    market_env_preflight: dict[str, Any],
+    plan_input_consistency_preflight: dict[str, Any],
+    selector_quality_quickcheck: dict[str, Any],
+    profile: dict[str, Any],
+    message: str = "",
+    extra_fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    report: dict[str, Any] = {
+        "status": "blocked",
+        "facts_only": True,
+        "batch_id": bid,
+        "tool": "run_rl_high_budget_training",
+        "reason": str(reason),
+        "trader_types": list(traders),
+        "base_schedule_path": str(base_schedule_path.as_posix()),
+        "generated_schedule_path": str(generated_schedule_path.as_posix()),
+        "preflight": dict(preflight),
+        "market_env_daily_facts_preflight": dict(market_env_preflight),
+        "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+        "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
+        "profile": dict(profile),
+    }
+    if message:
+        report["message"] = str(message)
+    if extra_fields:
+        report.update(dict(extra_fields))
+    return report
+
+
+def _build_high_budget_success_report(
+    *,
+    bid: str,
+    args: argparse.Namespace,
+    run_started_at_utc: str,
+    traders: list[str],
+    base_schedule_path: Path,
+    generated_schedule_path: Path,
+    pass_schedule_paths: list[str],
+    inner_batches: list[dict[str, Any]],
+    preflight: dict[str, Any],
+    market_env_preflight: dict[str, Any],
+    plan_input_consistency_preflight: dict[str, Any],
+    selector_quality_quickcheck: dict[str, Any],
+    screening_summary: dict[str, Any],
+    paired_same_pool_diagnostic_summary: dict[str, Any],
+    blocked_continue_traders: list[str],
+    continue_source_snapshot: dict[str, Any],
+    final_execution: dict[str, Any],
+    pass_reports: list[dict[str, Any]],
+    training_schedule_profile_audit: dict[str, Any],
+    per_trader_min_profile: dict[str, Any],
+    trader_reports: dict[str, dict[str, Any]],
+    registry_after: dict[str, Any],
+    command: list[str],
+) -> dict[str, Any]:
+    return {
+        "status": "success",
+        "facts_only": True,
+        "batch_id": bid,
+        "tool": "run_rl_high_budget_training",
+        "mode": "formal",
+        "dry_run": bool(args.dry_run),
+        "started_at_utc": str(run_started_at_utc),
+        "finished_at_utc": _utc_now_iso(),
+        "trader_types": list(traders),
+        "base_schedule_path": str(base_schedule_path.as_posix()),
+        "generated_schedule_path": str(generated_schedule_path.as_posix()),
+        "generated_schedule_paths": list(pass_schedule_paths),
+        "inner_batch_result_path": str(inner_batches[0].get("inner_batch_result_path") or "") if len(inner_batches) == 1 else "",
+        "inner_batch_id": str(inner_batches[0].get("inner_batch_id") or "") if len(inner_batches) == 1 else "",
+        "inner_batches": list(inner_batches),
+        "observation_schema_version_requested": str(args.observation_schema_version or ""),
+        "profile": _build_high_budget_report_profile_from_args(args),
+        "preflight": dict(preflight),
+        "market_env_daily_facts_preflight": dict(market_env_preflight),
+        "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
+        "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
+        "screening": dict(screening_summary),
+        "paired_same_pool_diagnostic": dict(paired_same_pool_diagnostic_summary),
+        "continue_source_preflight": {
+            "required": bool(args.require_continue_source),
+            "requested_observation_schema_version": str(args.observation_schema_version or ""),
+            "blocked_traders": list(blocked_continue_traders),
+            "traders": dict(continue_source_snapshot),
+        },
+        "execution": _build_high_budget_final_execution_summary(
+            final_execution=final_execution,
+            pass_reports=pass_reports,
+        ),
+        "passes": list(pass_reports),
+        "training_schedule_profile_audit": dict(training_schedule_profile_audit),
+        "per_trader_min_profile": dict(per_trader_min_profile),
+        "search_reuse_diagnostics": _build_search_reuse_diagnostics(
+            pass_reports=pass_reports,
+        ),
+        "training_vs_live_metric_summary": _build_training_vs_live_metric_summary(
+            trader_reports=trader_reports,
+            plan_input_consistency=plan_input_consistency_preflight,
+        ),
+        "acceptance_summary": _build_acceptance_summary(
+            trader_reports=trader_reports,
+            registry_after=registry_after,
+        ),
+        "traders": trader_reports,
+        "command": list(command),
     }
 
 
@@ -1780,21 +2095,18 @@ def main() -> int:
     _write_json(generated_schedule_path, derived_schedule)
 
     if str(preflight.get("status") or "") != "ready" and not bool(args.allow_index_daily_attention):
-        report = {
-            "status": "blocked",
-            "facts_only": True,
-            "batch_id": bid,
-            "tool": "run_rl_high_budget_training",
-            "reason": "index_daily_not_ready",
-            "trader_types": list(traders),
-            "base_schedule_path": str(base_schedule_path.as_posix()),
-            "generated_schedule_path": str(generated_schedule_path.as_posix()),
-            "preflight": dict(preflight),
-            "market_env_daily_facts_preflight": dict(market_env_preflight),
-            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
-            "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
-            "profile": _build_high_budget_profile_from_args(args),
-        }
+        report = _build_high_budget_preflight_block_report(
+            bid=bid,
+            reason="index_daily_not_ready",
+            traders=traders,
+            base_schedule_path=base_schedule_path,
+            generated_schedule_path=generated_schedule_path,
+            preflight=preflight,
+            market_env_preflight=market_env_preflight,
+            plan_input_consistency_preflight=plan_input_consistency_preflight,
+            selector_quality_quickcheck=selector_quality_quickcheck,
+            profile=_build_high_budget_profile_from_args(args),
+        )
         report_path = _persist_high_budget_report(bid=bid, report=report)
         _write_progress(
             _build_progress_payload(
@@ -1850,22 +2162,19 @@ def main() -> int:
         return 2
 
     if bool(plan_input_consistency_preflight.get("blocked")):
-        report = {
-            "status": "blocked",
-            "facts_only": True,
-            "batch_id": bid,
-            "tool": "run_rl_high_budget_training",
-            "reason": str(plan_input_consistency_preflight.get("reason") or "stale_plan_inputs_after_refresh"),
-            "message": str(plan_input_consistency_preflight.get("summary_line") or ""),
-            "trader_types": list(traders),
-            "base_schedule_path": str(base_schedule_path.as_posix()),
-            "generated_schedule_path": str(generated_schedule_path.as_posix()),
-            "preflight": dict(preflight),
-            "market_env_daily_facts_preflight": dict(market_env_preflight),
-            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
-            "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
-            "profile": _build_high_budget_profile_from_args(args),
-        }
+        report = _build_high_budget_preflight_block_report(
+            bid=bid,
+            reason=str(plan_input_consistency_preflight.get("reason") or "stale_plan_inputs_after_refresh"),
+            message=str(plan_input_consistency_preflight.get("summary_line") or ""),
+            traders=traders,
+            base_schedule_path=base_schedule_path,
+            generated_schedule_path=generated_schedule_path,
+            preflight=preflight,
+            market_env_preflight=market_env_preflight,
+            plan_input_consistency_preflight=plan_input_consistency_preflight,
+            selector_quality_quickcheck=selector_quality_quickcheck,
+            profile=_build_high_budget_profile_from_args(args),
+        )
         report_path = _persist_high_budget_report(bid=bid, report=report)
         _write_progress(
             _build_progress_payload(
@@ -1896,23 +2205,20 @@ def main() -> int:
         return 2
 
     if bool(selector_quality_quickcheck.get("stop_training_recommended")) and not bool(args.allow_selector_quality_risk):
-        report = {
-            "status": "blocked",
-            "facts_only": True,
-            "batch_id": bid,
-            "tool": "run_rl_high_budget_training",
-            "reason": "selector_quality_pause_recommended",
-            "message": str(selector_quality_quickcheck.get("summary_line") or ""),
-            "trader_types": list(traders),
-            "base_schedule_path": str(base_schedule_path.as_posix()),
-            "generated_schedule_path": str(generated_schedule_path.as_posix()),
-            "preflight": dict(preflight),
-            "market_env_daily_facts_preflight": dict(market_env_preflight),
-            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
-            "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
-            "profile": _build_high_budget_profile_from_args(args),
-            "override_hint": "--allow-selector-quality-risk",
-        }
+        report = _build_high_budget_preflight_block_report(
+            bid=bid,
+            reason="selector_quality_pause_recommended",
+            message=str(selector_quality_quickcheck.get("summary_line") or ""),
+            traders=traders,
+            base_schedule_path=base_schedule_path,
+            generated_schedule_path=generated_schedule_path,
+            preflight=preflight,
+            market_env_preflight=market_env_preflight,
+            plan_input_consistency_preflight=plan_input_consistency_preflight,
+            selector_quality_quickcheck=selector_quality_quickcheck,
+            profile=_build_high_budget_profile_from_args(args),
+            extra_fields={"override_hint": "--allow-selector-quality-risk"},
+        )
         report_path = _persist_high_budget_report(bid=bid, report=report)
         _write_progress(
             _build_progress_payload(
@@ -1967,27 +2273,26 @@ def main() -> int:
         return 2
 
     if bool(args.require_continue_source) and blocked_continue_traders:
-        report = {
-            "status": "blocked",
-            "facts_only": True,
-            "batch_id": bid,
-            "tool": "run_rl_high_budget_training",
-            "reason": "continue_source_not_ready",
-            "trader_types": list(traders),
-            "base_schedule_path": str(base_schedule_path.as_posix()),
-            "generated_schedule_path": str(generated_schedule_path.as_posix()),
-            "preflight": dict(preflight),
-            "market_env_daily_facts_preflight": dict(market_env_preflight),
-            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
-            "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
-            "continue_source_preflight": {
+        report = _build_high_budget_preflight_block_report(
+            bid=bid,
+            reason="continue_source_not_ready",
+            traders=traders,
+            base_schedule_path=base_schedule_path,
+            generated_schedule_path=generated_schedule_path,
+            preflight=preflight,
+            market_env_preflight=market_env_preflight,
+            plan_input_consistency_preflight=plan_input_consistency_preflight,
+            selector_quality_quickcheck=selector_quality_quickcheck,
+            profile=_build_high_budget_profile_from_args(args),
+            extra_fields={
+                "continue_source_preflight": {
                 "required": True,
                 "requested_observation_schema_version": str(args.observation_schema_version or ""),
                 "blocked_traders": list(blocked_continue_traders),
                 "traders": dict(continue_source_snapshot),
+                },
             },
-            "profile": _build_high_budget_profile_from_args(args),
-        }
+        )
         report_path = _persist_high_budget_report(bid=bid, report=report)
         _write_progress(
             _build_progress_payload(
@@ -2104,65 +2409,27 @@ def main() -> int:
         reason: str = "",
         finished_at_utc: str = "",
     ) -> None:
-        if current_pass_index is not None:
-            progress_state["current_pass_index"] = int(current_pass_index)
-        if active_traders is not None:
-            progress_state["active_traders"] = list(active_traders)
-        if last_completed_trader is not None:
-            progress_state["last_completed_trader"] = str(last_completed_trader)
-        if last_event is not None:
-            progress_state["last_event"] = str(last_event)
-        if last_event_detail is not None:
-            progress_state["last_event_detail"] = dict(last_event_detail)
-        elapsed_seconds = time.time() - run_started_at.timestamp()
-        completed_units = int(
-            progress_state["completed_units"] if completed_units_override is None else completed_units_override
-        )
-        eta_seconds = None
-        if completed_units > 0 and completed_units < total_units and elapsed_seconds > 0:
-            eta_seconds = elapsed_seconds * (float(total_units - completed_units) / float(completed_units))
-        if eta_seconds_override is not None:
-            eta_seconds = float(eta_seconds_override)
-        payload = _build_progress_payload(
-            batch_id=bid,
+        _publish_high_budget_progress_update(
+            bid=bid,
             status=status,
             traders=traders,
-            sequential_passes=int(args.sequential_passes),
-            started_at_utc=run_started_at_utc,
-            current_pass_index=int(progress_state["current_pass_index"]) if progress_state.get("current_pass_index") else None,
-            completed_units=completed_units,
+            args=args,
+            progress_state=progress_state,
+            run_started_at=run_started_at,
+            run_started_at_utc=run_started_at_utc,
             total_units=total_units,
-            active_traders=list(progress_state.get("active_traders") or []),
-            completed_traders=list(progress_state.get("completed_traders") or []),
-            last_completed_trader=str(progress_state.get("last_completed_trader") or ""),
-            last_event=str(progress_state.get("last_event") or ""),
-            last_event_detail=dict(progress_state.get("last_event_detail") or {}),
-            elapsed_seconds=float(elapsed_seconds),
-            estimated_remaining_seconds=eta_seconds if not finished_at_utc else 0.0,
-            max_parallel_traders=int(args.max_parallel_traders),
-            disable_shadow_reset=bool(args.disable_shadow_reset),
-            require_continue_source=bool(args.require_continue_source),
-            observation_schema_version=str(args.observation_schema_version or ""),
-            report_path=str(report_path or ""),
-            reason=str(reason or ""),
-            finished_at_utc=str(finished_at_utc or ""),
+            current_pass_index=current_pass_index,
+            active_traders=active_traders,
+            last_completed_trader=last_completed_trader,
+            last_event=last_event,
+            last_event_detail=last_event_detail,
+            completed_units_override=completed_units_override,
+            eta_seconds_override=eta_seconds_override,
+            effective_max_parallel_traders_override=effective_max_parallel_traders_override,
+            report_path=report_path,
+            reason=reason,
+            finished_at_utc=finished_at_utc,
         )
-        _write_progress(payload)
-        upsert_active_training_task(
-            job_key="rl_high_budget_training",
-            task_id=str(bid),
-            payload=_build_active_high_budget_training_task_payload(
-                status=status,
-                bid=bid,
-                traders=traders,
-                payload=payload,
-                args=args,
-                effective_max_parallel_traders_override=effective_max_parallel_traders_override,
-                report_path=report_path,
-            ),
-        )
-        if str(status).strip().lower() != "running":
-            remove_active_training_task(job_key="rl_high_budget_training", task_id=str(bid))
 
     _update_progress(
         status="running",
@@ -2261,27 +2528,25 @@ def main() -> int:
                         schedule_path=str(generated_schedule_path.as_posix()),
                     )
                     if child_task:
-                        child_completed_units = max(0, min(int(child_task.get("completed_units") or 0), len(traders)))
+                        child_progress_update = _build_high_budget_child_progress_update(
+                            child_task=child_task,
+                            pass_index=int(pass_index),
+                            completed_before_pass=int(completed_before_pass),
+                            traders_per_pass=len(traders),
+                            total_units=total_units,
+                            fallback_max_parallel_traders=int(args.max_parallel_traders),
+                        )
                         _update_progress(
                             status="running",
                             current_pass_index=int(pass_index),
-                            active_traders=list(child_task.get("active_traders") or []),
-                            last_event="child_batch_progress",
-                            last_event_detail={
-                                "pass_index": int(pass_index),
-                                "child_batch_id": str(child_task.get("task_id") or ""),
-                                "child_last_event": str(child_task.get("last_event") or ""),
-                                "child_last_event_detail": dict(child_task.get("last_event_detail") or {}),
-                            },
-                            completed_units_override=int(completed_before_pass + child_completed_units),
-                            eta_seconds_override=_estimate_high_budget_eta_from_child_task(
-                                child_task=child_task,
-                                completed_before_pass=int(completed_before_pass),
-                                traders_per_pass=len(traders),
-                                total_units=total_units,
-                            ),
+                            active_traders=list(child_progress_update.get("active_traders") or []),
+                            last_event=str(child_progress_update.get("last_event") or ""),
+                            last_event_detail=dict(child_progress_update.get("last_event_detail") or {}),
+                            completed_units_override=int(child_progress_update.get("completed_units_override") or 0),
+                            eta_seconds_override=child_progress_update.get("eta_seconds_override"),
                             effective_max_parallel_traders_override=int(
-                                child_task.get("effective_max_parallel_traders") or args.max_parallel_traders
+                                child_progress_update.get("effective_max_parallel_traders_override")
+                                or args.max_parallel_traders
                             ),
                         )
                     last_child_sync_monotonic = now_monotonic
@@ -2290,27 +2555,25 @@ def main() -> int:
                 time.sleep(1.0)
             stdout, stderr = proc.communicate()
             if int(proc.returncode) != 0:
-                report = {
-                    "status": "failed",
-                    "facts_only": True,
-                    "batch_id": bid,
-                    "tool": "run_rl_high_budget_training",
-                    "reason": "batch_command_failed",
-                    "failed_pass_index": int(pass_index),
-                    "trader_types": list(traders),
-                    "base_schedule_path": str(base_schedule_path.as_posix()),
-                    "generated_schedule_path": str(generated_schedule_path.as_posix()),
-                    "preflight": dict(preflight),
-                    "market_env_daily_facts_preflight": dict(market_env_preflight),
-                    "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
-                    "execution": {
+                report = _build_high_budget_pass_failure_report(
+                    status="failed",
+                    bid=bid,
+                    reason="batch_command_failed",
+                    pass_index=int(pass_index),
+                    traders=traders,
+                    base_schedule_path=base_schedule_path,
+                    generated_schedule_path=generated_schedule_path,
+                    preflight=preflight,
+                    market_env_preflight=market_env_preflight,
+                    plan_input_consistency_preflight=plan_input_consistency_preflight,
+                    pass_reports=pass_reports,
+                    execution={
                         "returncode": int(proc.returncode),
                         "stdout": str(stdout or ""),
                         "stderr": str(stderr or ""),
                         "requested_max_parallel_traders": int(args.max_parallel_traders),
                     },
-                    "passes": list(pass_reports),
-                }
+                )
                 report_path = _persist_high_budget_report(bid=bid, report=report)
                 _update_progress(
                     status="failed",
@@ -2341,23 +2604,21 @@ def main() -> int:
                 return int(proc.returncode) or 1
             batch_obj, batch_result_path = _extract_child_batch_payload({"stdout": str(stdout or "")})
             if str(batch_obj.get("status") or "").strip().lower() in {"skipped", "blocked", "failed"}:
-                report = {
-                    "status": str(batch_obj.get("status") or "blocked"),
-                    "facts_only": True,
-                    "batch_id": bid,
-                    "tool": "run_rl_high_budget_training",
-                    "reason": str(batch_obj.get("reason") or "inner_batch_not_success"),
-                    "failed_pass_index": int(pass_index),
-                    "trader_types": list(traders),
-                    "base_schedule_path": str(base_schedule_path.as_posix()),
-                    "generated_schedule_path": str(generated_schedule_path.as_posix()),
-                    "preflight": dict(preflight),
-                    "market_env_daily_facts_preflight": dict(market_env_preflight),
-                    "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
-                    "inner_batch_result_path": str(batch_result_path.as_posix()) if isinstance(batch_result_path, Path) else "",
-                    "inner_batch": dict(batch_obj),
-                    "passes": list(pass_reports),
-                }
+                report = _build_high_budget_pass_failure_report(
+                    status=str(batch_obj.get("status") or "blocked"),
+                    bid=bid,
+                    reason=str(batch_obj.get("reason") or "inner_batch_not_success"),
+                    pass_index=int(pass_index),
+                    traders=traders,
+                    base_schedule_path=base_schedule_path,
+                    generated_schedule_path=generated_schedule_path,
+                    preflight=preflight,
+                    market_env_preflight=market_env_preflight,
+                    plan_input_consistency_preflight=plan_input_consistency_preflight,
+                    pass_reports=pass_reports,
+                    inner_batch_result_path=batch_result_path if isinstance(batch_result_path, Path) else None,
+                    inner_batch=batch_obj,
+                )
                 report_path = _persist_high_budget_report(bid=bid, report=report)
                 _update_progress(
                     status=str(batch_obj.get("status") or "blocked"),
@@ -2427,21 +2688,19 @@ def main() -> int:
             registry_before = dict(registry_after)
             bootstrap_registry_before = dict(bootstrap_registry_after)
             if bool(args.require_continue_source) and not bool(args.dry_run) and non_continue_traders:
-                report = {
-                    "status": "failed",
-                    "facts_only": True,
-                    "batch_id": bid,
-                    "tool": "run_rl_high_budget_training",
-                    "reason": "continue_training_not_used",
-                    "failed_pass_index": int(pass_index),
-                    "trader_types": list(traders),
-                    "base_schedule_path": str(base_schedule_path.as_posix()),
-                    "generated_schedule_path": str(generated_schedule_path.as_posix()),
-                    "preflight": dict(preflight),
-                    "market_env_daily_facts_preflight": dict(market_env_preflight),
-                    "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
-                    "passes": list(pass_reports),
-                }
+                report = _build_high_budget_pass_failure_report(
+                    status="failed",
+                    bid=bid,
+                    reason="continue_training_not_used",
+                    pass_index=int(pass_index),
+                    traders=traders,
+                    base_schedule_path=base_schedule_path,
+                    generated_schedule_path=generated_schedule_path,
+                    preflight=preflight,
+                    market_env_preflight=market_env_preflight,
+                    plan_input_consistency_preflight=plan_input_consistency_preflight,
+                    pass_reports=pass_reports,
+                )
                 report_path = _persist_high_budget_report(bid=bid, report=report)
                 _update_progress(
                     status="failed",
@@ -2524,35 +2783,14 @@ def main() -> int:
                         compare_baseline_run_ids_by_trader=dict(available_compare_run_ids),
                         dry_run=bool(args.dry_run),
                     )
-                    paired_same_pool_diagnostic_summary["command"] = list(diagnostic_run.get("command") or [])
-                    paired_same_pool_diagnostic_summary["inner_batch_result_path"] = str(
-                        diagnostic_run.get("batch_result_path") or ""
+                    paired_same_pool_diagnostic_summary.update(
+                        _build_paired_same_pool_diagnostic_run_update(
+                            diagnostic_run=diagnostic_run,
+                            diagnostic_traders=diagnostic_traders,
+                            compare_baseline_run_ids_by_trader=dict(available_compare_run_ids),
+                            reuse_selection_run_ids_by_trader=dict(available_compare_run_ids),
+                        )
                     )
-                    diagnostic_batch_obj = (
-                        diagnostic_run.get("batch_obj") if isinstance(diagnostic_run.get("batch_obj"), dict) else {}
-                    )
-                    paired_same_pool_diagnostic_summary["inner_batch_id"] = str(diagnostic_batch_obj.get("batch_id") or "")
-                    if int(diagnostic_run.get("returncode") or 0) != 0:
-                        paired_same_pool_diagnostic_summary["status"] = "failed"
-                        paired_same_pool_diagnostic_summary["execution"] = {
-                            "returncode": int(diagnostic_run.get("returncode") or 0),
-                            "stdout": str(diagnostic_run.get("stdout") or ""),
-                            "stderr": str(diagnostic_run.get("stderr") or ""),
-                        }
-                    else:
-                        diagnostic_status = str(diagnostic_batch_obj.get("status") or "blocked").strip().lower()
-                        if diagnostic_status in {"skipped", "blocked", "failed"}:
-                            paired_same_pool_diagnostic_summary["status"] = str(diagnostic_status)
-                            paired_same_pool_diagnostic_summary["inner_batch"] = dict(diagnostic_batch_obj)
-                        else:
-                            paired_same_pool_diagnostic_summary.update(
-                                _summarize_paired_same_pool_diagnostic_batch(
-                                    traders=diagnostic_traders,
-                                    batch_obj=diagnostic_batch_obj,
-                                    compare_baseline_run_ids_by_trader=dict(available_compare_run_ids),
-                                    reuse_selection_run_ids_by_trader=dict(available_compare_run_ids),
-                                )
-                            )
             else:
                 paired_same_pool_diagnostic_summary["status"] = "skipped_no_available_formal_run"
         per_trader_min_profile, training_schedule_profile_audit = _build_per_trader_min_profile_summary(
@@ -2561,57 +2799,31 @@ def main() -> int:
             base_seed=int(args.base_seed),
             pass_seed_stride=int(args.pass_seed_stride),
         )
-        report = {
-            "status": "success",
-            "facts_only": True,
-            "batch_id": bid,
-            "tool": "run_rl_high_budget_training",
-            "mode": "formal",
-            "dry_run": bool(args.dry_run),
-            "started_at_utc": str(run_started_at_utc),
-            "finished_at_utc": _utc_now_iso(),
-            "trader_types": list(traders),
-            "base_schedule_path": str(base_schedule_path.as_posix()),
-            "generated_schedule_path": str(generated_schedule_path.as_posix()),
-            "generated_schedule_paths": list(pass_schedule_paths),
-            "inner_batch_result_path": str(inner_batches[0].get("inner_batch_result_path") or "") if len(inner_batches) == 1 else "",
-            "inner_batch_id": str(inner_batches[0].get("inner_batch_id") or "") if len(inner_batches) == 1 else "",
-            "inner_batches": list(inner_batches),
-            "observation_schema_version_requested": str(args.observation_schema_version or ""),
-            "profile": _build_high_budget_report_profile_from_args(args),
-            "preflight": dict(preflight),
-            "market_env_daily_facts_preflight": dict(market_env_preflight),
-            "plan_input_consistency_preflight": dict(plan_input_consistency_preflight),
-            "stock_selection_quality_quickcheck": dict(selector_quality_quickcheck),
-            "screening": dict(screening_summary),
-            "paired_same_pool_diagnostic": dict(paired_same_pool_diagnostic_summary),
-            "continue_source_preflight": {
-                "required": bool(args.require_continue_source),
-                "requested_observation_schema_version": str(args.observation_schema_version or ""),
-                "blocked_traders": list(blocked_continue_traders),
-                "traders": dict(continue_source_snapshot),
-            },
-            "execution": _build_high_budget_final_execution_summary(
-                final_execution=final_execution,
-                pass_reports=pass_reports,
-            ),
-            "passes": list(pass_reports),
-            "training_schedule_profile_audit": dict(training_schedule_profile_audit),
-            "per_trader_min_profile": dict(per_trader_min_profile),
-            "search_reuse_diagnostics": _build_search_reuse_diagnostics(
-                pass_reports=pass_reports,
-            ),
-            "training_vs_live_metric_summary": _build_training_vs_live_metric_summary(
-                trader_reports=trader_reports,
-                plan_input_consistency=plan_input_consistency_preflight,
-            ),
-            "acceptance_summary": _build_acceptance_summary(
-                trader_reports=trader_reports,
-                registry_after=registry_after,
-            ),
-            "traders": trader_reports,
-            "command": list(command),
-        }
+        report = _build_high_budget_success_report(
+            bid=bid,
+            args=args,
+            run_started_at_utc=run_started_at_utc,
+            traders=traders,
+            base_schedule_path=base_schedule_path,
+            generated_schedule_path=generated_schedule_path,
+            pass_schedule_paths=pass_schedule_paths,
+            inner_batches=inner_batches,
+            preflight=preflight,
+            market_env_preflight=market_env_preflight,
+            plan_input_consistency_preflight=plan_input_consistency_preflight,
+            selector_quality_quickcheck=selector_quality_quickcheck,
+            screening_summary=screening_summary,
+            paired_same_pool_diagnostic_summary=paired_same_pool_diagnostic_summary,
+            blocked_continue_traders=blocked_continue_traders,
+            continue_source_snapshot=continue_source_snapshot,
+            final_execution=final_execution,
+            pass_reports=pass_reports,
+            training_schedule_profile_audit=training_schedule_profile_audit,
+            per_trader_min_profile=per_trader_min_profile,
+            trader_reports=trader_reports,
+            registry_after=registry_after,
+            command=command,
+        )
         report_path = _persist_high_budget_report(bid=bid, report=report)
         _update_progress(
             status="success",

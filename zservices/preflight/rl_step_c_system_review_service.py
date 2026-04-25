@@ -276,6 +276,8 @@ def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_g
             "zero_behavior_gate_status": "pending",
             "zero_behavior_apply_allowed": False,
             "zero_behavior_blockers": ["step_c_local_shadow_missing"],
+            "zero_behavior_cleanup_allowed": False,
+            "zero_behavior_cleanup_blockers": ["step_c_local_shadow_missing"],
             "zero_behavior_scope": "formal_signals_orders_positions_unchanged",
             "money_gate_status": "pending",
             "money_gate_blockers": [],
@@ -283,6 +285,7 @@ def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_g
             "ready_for_deletion_discussion": False,
             "ready_for_formal_deletion": False,
             "blocking_reason": "step_c_local_shadow_missing",
+            "blocking_scope": "zero_behavior",
             "hard_blockers": [],
             "compare_failures": [],
             "soft_warnings": ["step_c_local_shadow_missing"],
@@ -314,6 +317,8 @@ def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_g
             "zero_behavior_gate_status": "pending",
             "zero_behavior_apply_allowed": False,
             "zero_behavior_blockers": ["step_c_local_shadow_missing"],
+            "zero_behavior_cleanup_allowed": False,
+            "zero_behavior_cleanup_blockers": ["step_c_local_shadow_missing"],
             "zero_behavior_scope": "formal_signals_orders_positions_unchanged",
             "money_gate_status": "pending",
             "money_gate_blockers": [],
@@ -321,6 +326,7 @@ def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_g
             "ready_for_deletion_discussion": False,
             "ready_for_formal_deletion": False,
             "blocking_reason": "step_c_local_shadow_missing",
+            "blocking_scope": "zero_behavior",
             "hard_blockers": [],
             "compare_failures": [],
             "soft_warnings": ["step_c_local_shadow_missing"],
@@ -369,6 +375,16 @@ def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_g
     formal_behavior_apply_allowed = bool(capability_migration_ready and not formal_behavior_blockers)
     ready_for_deletion_discussion = bool(capability_migration_ready)
     blocking_reason = (formal_behavior_blockers or compare_failures or [""])[0]
+    zero_behavior_cleanup_allowed = bool(zero_behavior_apply_allowed)
+    zero_behavior_cleanup_blockers = list(zero_behavior_blockers)
+    if zero_behavior_cleanup_allowed and formal_behavior_blockers:
+        blocking_scope = "formal_behavior_only"
+    elif zero_behavior_cleanup_blockers or compare_failures:
+        blocking_scope = "zero_behavior"
+    elif formal_behavior_blockers:
+        blocking_scope = "formal_behavior"
+    else:
+        blocking_scope = ""
     if zero_behavior_apply_allowed:
         apply_path = "readonly_or_zero_behavior"
         apply_path_status = "ready_for_zero_behavior_cleanup"
@@ -398,9 +414,12 @@ def _build_decision(*, field: str, local_shadow: dict[str, Any], system_review_g
         "zero_behavior_gate_status": zero_behavior_gate_status,
         "zero_behavior_apply_allowed": bool(zero_behavior_apply_allowed),
         "zero_behavior_blockers": zero_behavior_blockers,
+        "zero_behavior_cleanup_allowed": bool(zero_behavior_cleanup_allowed),
+        "zero_behavior_cleanup_blockers": zero_behavior_cleanup_blockers,
         "zero_behavior_scope": "formal_signals_orders_positions_unchanged",
         "money_gate_status": money_gate_status,
         "money_gate_blockers": money_gate_blockers,
+        "blocking_scope": blocking_scope,
         "hard_blockers": formal_behavior_blockers,
         "compare_failures": compare_failures,
         "soft_warnings": soft_warnings,
@@ -473,6 +492,8 @@ def generate_rl_step_c_system_review(
         "zero_behavior_gate_status": str(decision.get("zero_behavior_gate_status") or ""),
         "zero_behavior_apply_allowed": bool(decision.get("zero_behavior_apply_allowed")),
         "zero_behavior_blockers": list(decision.get("zero_behavior_blockers") or []),
+        "zero_behavior_cleanup_allowed": bool(decision.get("zero_behavior_cleanup_allowed")),
+        "zero_behavior_cleanup_blockers": list(decision.get("zero_behavior_cleanup_blockers") or []),
         "zero_behavior_scope": str(decision.get("zero_behavior_scope") or ""),
         "money_gate_status": str(decision.get("money_gate_status") or ""),
         "money_gate_blockers": list(decision.get("money_gate_blockers") or []),
@@ -480,6 +501,7 @@ def generate_rl_step_c_system_review(
         "ready_for_deletion_discussion": bool(decision.get("ready_for_deletion_discussion")),
         "ready_for_formal_deletion": bool(decision.get("ready_for_formal_deletion")),
         "blocking_reason": str(decision.get("blocking_reason") or ""),
+        "blocking_scope": str(decision.get("blocking_scope") or ""),
         "headline": headline,
         "rollback_plan": "keep_rl_default_inputs_and_continue_readonly_shadow",
         "hard_blockers": list(decision.get("hard_blockers") or []),

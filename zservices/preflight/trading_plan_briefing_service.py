@@ -129,7 +129,7 @@ def _summarize_rl_step_c_system_review(
     if isinstance(raw, dict):
         apply_path = str(raw.get("apply_path") or "")
         if not apply_path:
-            if bool(raw.get("zero_behavior_apply_allowed")):
+            if bool(raw.get("zero_behavior_cleanup_allowed", raw.get("zero_behavior_apply_allowed"))):
                 apply_path = "readonly_or_zero_behavior"
             elif bool(raw.get("formal_behavior_apply_allowed", raw.get("ready_for_formal_deletion"))):
                 apply_path = "capital_behavior_change"
@@ -142,7 +142,8 @@ def _summarize_rl_step_c_system_review(
             path_blockers = [
                 str(item)
                 for item in (
-                    raw.get("zero_behavior_blockers")
+                    raw.get("zero_behavior_cleanup_blockers")
+                    or raw.get("zero_behavior_blockers")
                     or raw.get("formal_behavior_blockers")
                     or raw.get("money_gate_blockers")
                     or raw.get("compare_failures")
@@ -152,7 +153,9 @@ def _summarize_rl_step_c_system_review(
             ]
         apply_path_status = str(raw.get("apply_path_status") or "")
         if not apply_path_status:
-            if apply_path == "readonly_or_zero_behavior" and bool(raw.get("zero_behavior_apply_allowed")):
+            if apply_path == "readonly_or_zero_behavior" and bool(
+                raw.get("zero_behavior_cleanup_allowed", raw.get("zero_behavior_apply_allowed"))
+            ):
                 apply_path_status = "ready_for_zero_behavior_cleanup"
             elif apply_path == "bounded_responsibility_transfer":
                 apply_path_status = "blocked_by_system_evidence" if path_blockers else "ready_for_bounded_transfer_review"
@@ -174,9 +177,24 @@ def _summarize_rl_step_c_system_review(
             "replacement_owner_module": str(raw.get("replacement_owner_module") or ""),
             "field_weight": str(raw.get("field_weight") or ""),
             "system_review_status": str(raw.get("system_review_status") or ""),
+            "zero_behavior_cleanup_allowed": bool(
+                raw.get("zero_behavior_cleanup_allowed", raw.get("zero_behavior_apply_allowed"))
+            ),
+            "zero_behavior_cleanup_blockers": [
+                str(item)
+                for item in (raw.get("zero_behavior_cleanup_blockers", raw.get("zero_behavior_blockers")) or [])
+                if str(item or "").strip()
+            ],
+            "formal_behavior_apply_allowed": bool(raw.get("formal_behavior_apply_allowed")),
+            "formal_behavior_blockers": [
+                str(item)
+                for item in (raw.get("formal_behavior_blockers") or [])
+                if str(item or "").strip()
+            ],
             "ready_for_deletion_discussion": bool(raw.get("ready_for_deletion_discussion")),
             "ready_for_formal_deletion": bool(raw.get("ready_for_formal_deletion")),
             "blocking_reason": str(raw.get("blocking_reason") or ""),
+            "blocking_scope": str(raw.get("blocking_scope") or ""),
             "headline": str(raw.get("headline") or ""),
             "hard_blockers": [
                 str(item)
@@ -210,9 +228,14 @@ def _summarize_rl_step_c_system_review(
         "replacement_owner_module": "",
         "field_weight": "",
         "system_review_status": "pending",
+        "zero_behavior_cleanup_allowed": False,
+        "zero_behavior_cleanup_blockers": [f"rl_step_c_{field}_system_review_not_run"],
+        "formal_behavior_apply_allowed": False,
+        "formal_behavior_blockers": [],
         "ready_for_deletion_discussion": False,
         "ready_for_formal_deletion": False,
         "blocking_reason": f"rl_step_c_{field}_system_review_not_run",
+        "blocking_scope": "zero_behavior",
         "compare_failures": [],
         "local_shadow": {},
         "system_review_gate": {},
