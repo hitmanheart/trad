@@ -3578,6 +3578,69 @@ def _load_schedule_and_selected_traders(
     return sched_path, sched, traders, None
 
 
+def _prepare_trader_plan_contexts(
+    *,
+    sched: dict[str, Any],
+    args: argparse.Namespace,
+    mode: str,
+    bid: str,
+    as_of_date: str,
+    traders: list[str],
+    reuse_selection_map: dict[str, str],
+    compare_baseline_map: dict[str, str],
+    results: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    trader_plan_contexts: dict[str, dict[str, Any]] = {}
+    for tt in traders:
+        cfg = sched.get(tt, {})
+        cfg = cfg if isinstance(cfg, dict) else {}
+        meta, planned, repeat_plan = _build_trader_plan_context(
+            trader_type=str(tt),
+            cfg=cfg,
+            args=args,
+            mode=str(mode),
+            batch_id=bid,
+            as_of_date=str(as_of_date),
+            reuse_selection_map=reuse_selection_map,
+            compare_baseline_map=compare_baseline_map,
+        )
+        trader_plan_contexts[str(tt)] = {
+            "meta": dict(meta),
+            "planned": dict(planned),
+            "repeat_plan": list(repeat_plan),
+        }
+        results["results_by_trader_type"][str(tt)] = {
+            "status": "planned",
+            "planned": planned,
+            "repeat_summary": _summarize_training_repeat_results(
+                repeat_plan=repeat_plan,
+                repeat_results=[],
+            ),
+        }
+    return trader_plan_contexts
+
+
+def _should_use_parallel_batch_runner(*, args: argparse.Namespace, traders: list[str]) -> bool:
+    return (
+        not bool(args.inner_child_run)
+        and not bool(args.dry_run)
+        and len(traders) > 1
+        and int(args.max_parallel_traders) > 1
+    )
+
+
+def _build_batch_success_payload(*, batch_id: str, results: dict[str, Any]) -> dict[str, Any]:
+    return {"status": "success", "batch_id": batch_id, "result_path": results.get("result_path")}
+
+
+def _release_locks(locks: list[Any]) -> None:
+    for lock in reversed(locks):
+        try:
+            lock.release()
+        except Exception:
+            pass
+
+
 def main() -> int:
     args = _build_parser().parse_args()
 
@@ -3721,41 +3784,20 @@ def main() -> int:
             )
 
             try:
-                trader_plan_contexts: dict[str, dict[str, Any]] = {}
-                for tt in traders:
-                    cfg = sched.get(tt, {})
-                    cfg = cfg if isinstance(cfg, dict) else {}
-                    meta, planned, repeat_plan = _build_trader_plan_context(
-                        trader_type=str(tt),
-                        cfg=cfg,
-                        args=args,
-                        mode=str(mode),
-                        batch_id=bid,
-                        as_of_date=str(as_of_date),
-                        reuse_selection_map=reuse_selection_map,
-                        compare_baseline_map=compare_baseline_map,
-                    )
-                    trader_plan_contexts[str(tt)] = {
-                        "meta": dict(meta),
-                        "planned": dict(planned),
-                        "repeat_plan": list(repeat_plan),
-                    }
-                    results["results_by_trader_type"][str(tt)] = {
-                        "status": "planned",
-                        "planned": planned,
-                        "repeat_summary": _summarize_training_repeat_results(
-                            repeat_plan=repeat_plan,
-                            repeat_results=[],
-                        ),
-                    }
+                trader_plan_contexts = _prepare_trader_plan_contexts(
+                    sched=sched,
+                    args=args,
+                    mode=str(mode),
+                    bid=bid,
+                    as_of_date=str(as_of_date),
+                    traders=traders,
+                    reuse_selection_map=reuse_selection_map,
+                    compare_baseline_map=compare_baseline_map,
+                    results=results,
+                )
                 _write_results()
 
-                use_parallel_batch_runner = (
-                    not bool(args.inner_child_run)
-                    and not bool(args.dry_run)
-                    and len(traders) > 1
-                    and int(args.max_parallel_traders) > 1
-                )
+                use_parallel_batch_runner = _should_use_parallel_batch_runner(args=args, traders=traders)
 
                 if use_parallel_batch_runner:
                     child_command = _build_parallel_child_command(
@@ -3961,7 +4003,7 @@ def main() -> int:
             results = _run_one_batch(mode=str(args.mode), bid=batch_id)
             print(
                 json.dumps(
-                    {"status": "success", "batch_id": batch_id, "result_path": results.get("result_path")},
+                    _build_batch_success_payload(batch_id=batch_id, results=results),
                     ensure_ascii=False,
                     indent=2,
                 )
@@ -3988,11 +4030,7 @@ def main() -> int:
         )
         return 2
     finally:
-        for lock in reversed(locks):
-            try:
-                lock.release()
-            except Exception:
-                pass
+        _release_locks(locks)
 
 
 if __name__ == "__main__":

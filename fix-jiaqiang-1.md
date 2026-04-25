@@ -3452,11 +3452,11 @@
 
 | 层级 | 当前接手模块 / 职责 | 当前完成度 | 下一步最小动作 | 禁止越界 |
 |---|---|---|---|---|
-| 第 1 层 selector 票池质量 | `stock_selector_registry__global.json`、`stock_selector_factor_matrix.json`、第 1 层 capability handoff 读板 | `部分完成 / bounded_responsibility_transfer`；生产已有 trader 个性标签与 scope，S5/S6 stable 新标签已证伪 | 暂停近似 stable 标签题，转入维护/观察；若再做 selector，必须先有非同质化新证据 | 不因 selector 负向结果否定第 2 层 held research；不静默改正式 registry |
-| 第 2 层 style_fit / held_action_score | `style_fit` 小权重正式排序；`held_action_score` H0-H2 shadow / formal_candidate / same_direction_assist | `阶段完成到 H0-H2 / H3 frozen`；`stable_exit_protection_semantics_v1` 是 `research_positive / evidence_chain_blocked_upstream / research_only` | 补厚 H2 compare 证据，继续只读/同方向辅助；不新增第二 held 主脑 | 不接管正式 held 主裁决，不进 Team Gate 正式权重，不回灌 RL label |
-| 第 3 层 posterior / 仓位可信度 | `position_sizing_posterior`、posterior 读板与 Step C 轻量复核 | `地基完成 / 正式 enforce 仍严控` | 继续区分“仓位主链严门”和“Step C 评审轻门” | 不把最终 `capital_scale_hint`、posterior enforce 结果回灌给 RL |
-| 第 4 层 Team Gate / 团队调权 | Team Gate 只读解释、市场环境权重策略、席位预算诊断 | `证据化中 / 正式权重未放行` | 先补调权复盘表，解释为什么当前不更偏向强势 trader | 不改正式 Team Gate 权重，不绕过 seat / execution gate |
-| 第 5 层 RL 保留层 | RL incumbent basket serving、trader 内局部动作、held 微调 | `正式保留层 / 未外迁`；Step C 仅有输入瘦身候选，`ready_for_formal_deletion=no` | 继续复核 `selection_scores_raw / effective_scores / ranked_symbols` 的零行为清理证据 | 未到 `ready_for_formal_deletion=yes` 前不得删正式 RL serving 输入；不得把 H3 当已放行 |
+| 第 1 层 selector 票池质量 | `stock_selector_registry__global.json`、`stock_selector_factor_matrix.json`、第 1 层 capability handoff 读板 | `当前阶段只读职责迁移完成 / bounded_responsibility_transfer`；生产已有 trader 个性标签与 scope，S5/S6 stable 新标签已证伪；不代表最新 selector 已改善真钱 | 暂停近似 stable 标签题，转入维护/观察；若再做 selector，必须先有非同质化新证据 | 不因 selector 负向结果否定第 2 层 held research；不静默改正式 registry |
+| 第 2 层 style_fit / held_action_score | `style_fit` 小权重正式排序；`held_action_score` H0-H2 shadow / formal_candidate / same_direction_assist | `当前阶段只读/同方向辅助完成到 H0-H2 / H3 frozen`；`stable_exit_protection_semantics_v1` 是 `research_positive / evidence_chain_blocked_upstream / research_only` | 补厚 H2 compare 证据，继续只读/同方向辅助；不新增第二 held 主脑 | 不接管正式 held 主裁决，不进 Team Gate 正式权重，不回灌 RL label |
+| 第 3 层 posterior / 仓位可信度 | `position_sizing_posterior`、posterior 读板与 Step C 轻量复核 | `当前阶段只读职责迁移完成 / 正式 enforce 仍严控` | 继续区分“仓位主链严门”和“Step C 评审轻门” | 不把最终 `capital_scale_hint`、posterior enforce 结果回灌给 RL |
+| 第 4 层 Team Gate / 团队调权 | Team Gate 只读解释、市场环境权重策略、席位预算诊断 | `当前阶段只读职责迁移完成 / 正式权重未放行` | 后续若修真钱能力，单独立项复盘 Team Gate 为什么弱于最强单 trader；不作为五层收口硬前置 | 不改正式 Team Gate 权重，不绕过 seat / execution gate |
+| 第 5 层 RL 保留层 | RL incumbent basket serving、trader 内局部动作、held 微调 | `当前阶段只读边界完成 / 正式 RL 主线未放权`；Step C 仅有输入瘦身候选，`ready_for_formal_deletion=no` | 继续复核 `selection_scores_raw / effective_scores / ranked_symbols` 的零行为清理证据 | 未到 `ready_for_formal_deletion=yes` 前不得删正式 RL serving 输入；不得把 H3 当已放行 |
 
 - 五层推进顺序原则与本轮第 2 / 第 5 层对照复核（2026-04-25，北京时间）
   - 推荐推进顺序：按“职责依赖顺序”推进，但不按“上一层必须完美”机械等待；第 1 层 selector 是上游地基，第 2-4 层可以在第 1 层维护期继续只读补证据，第 5 层 RL 保留层只能在第 1-4 层边界清楚后讨论减负。

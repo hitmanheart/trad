@@ -2127,36 +2127,11 @@ def build_responsibility_layer_1_completion_summary(
     }
 
 
-def build_responsibility_layer_1_capability_handoff_summary(
+def _build_selector_capability_top_weaknesses(
     *,
-    stock_selection_quality: dict[str, Any] | None,
-    style_fit_shadow_report: dict[str, Any] | None,
-    upstream_selection_repair_priority: dict[str, Any] | None,
-    responsibility_layer_1_completion: dict[str, Any] | None,
-    stock_selector_factor_matrix: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    quality = stock_selection_quality if isinstance(stock_selection_quality, dict) else {}
-    style_fit = style_fit_shadow_report if isinstance(style_fit_shadow_report, dict) else {}
-    repair_priority = (
-        upstream_selection_repair_priority
-        if isinstance(upstream_selection_repair_priority, dict)
-        else {}
-    )
-    completion = responsibility_layer_1_completion if isinstance(responsibility_layer_1_completion, dict) else {}
-    priority_rows = repair_priority.get("priority_rows") if isinstance(repair_priority.get("priority_rows"), list) else []
-    per_trader = style_fit.get("per_trader") if isinstance(style_fit.get("per_trader"), dict) else {}
-    mismatch_traders = [
-        str(trader)
-        for trader, row in per_trader.items()
-        if isinstance(row, dict) and str(row.get("style_fit_bucket") or "") == "mismatch"
-    ]
-    if not mismatch_traders:
-        mismatch_traders = [
-            str(row.get("trader_type") or "")
-            for row in priority_rows
-            if isinstance(row, dict) and str(row.get("trader_type") or "")
-        ][:0]
-
+    priority_rows: list[Any],
+    per_trader: dict[str, Any],
+) -> list[dict[str, Any]]:
     top_weaknesses: list[dict[str, Any]] = []
     for row in priority_rows[:2]:
         if not isinstance(row, dict):
@@ -2190,6 +2165,75 @@ def build_responsibility_layer_1_capability_handoff_summary(
                 "next_focus": str(row.get("next_focus") or ""),
             }
         )
+    return top_weaknesses
+
+
+def _resolve_selector_pair_review_next_step(
+    *,
+    ready: bool,
+    selected_repair_traders: list[str],
+    pair_reviews: list[dict[str, Any]],
+    production_candidates: list[dict[str, Any]],
+    negative_pair_reviews: list[dict[str, Any]],
+    adopted_pair_reviews: list[dict[str, Any]],
+) -> tuple[str, str]:
+    has_pair_review = bool(pair_reviews)
+    if production_candidates and negative_pair_reviews:
+        return "manual_adopt_positive_candidates_and_record_negative_pairs", "mixed_positive_candidate_and_negative"
+    if production_candidates:
+        return "manual_adopt_positive_manifest_to_production", "positive_ready_for_production_candidate"
+    if negative_pair_reviews and len(negative_pair_reviews) >= len(selected_repair_traders):
+        return "design_next_selector_repair_hypothesis_for_negative_pairs", "latest_selected_pairs_negative"
+    if negative_pair_reviews:
+        return "do_not_adopt_negative_pairs_and_continue_remaining_selector_repair_pairs", "negative_pair_evidence_present"
+    if adopted_pair_reviews and len(adopted_pair_reviews) >= len(selected_repair_traders):
+        return "monitor_current_selector_production_effect", "selected_pairs_already_in_current_production"
+    if adopted_pair_reviews:
+        return "monitor_adopted_pairs_and_continue_remaining_selector_repair_pairs", "adopted_pair_evidence_present"
+    if has_pair_review:
+        return "review_selector_repair_pair_evidence_before_any_adopt", "pair_evidence_present_pending_review"
+    recommended_next_action = (
+        "run_existing_selector_quality_repair_pair_for_selected_repair_traders"
+        if ready
+        else "complete_existing_layer_1_evidence_first"
+    )
+    return recommended_next_action, "no_selected_pair_review_yet"
+
+
+def build_responsibility_layer_1_capability_handoff_summary(
+    *,
+    stock_selection_quality: dict[str, Any] | None,
+    style_fit_shadow_report: dict[str, Any] | None,
+    upstream_selection_repair_priority: dict[str, Any] | None,
+    responsibility_layer_1_completion: dict[str, Any] | None,
+    stock_selector_factor_matrix: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    quality = stock_selection_quality if isinstance(stock_selection_quality, dict) else {}
+    style_fit = style_fit_shadow_report if isinstance(style_fit_shadow_report, dict) else {}
+    repair_priority = (
+        upstream_selection_repair_priority
+        if isinstance(upstream_selection_repair_priority, dict)
+        else {}
+    )
+    completion = responsibility_layer_1_completion if isinstance(responsibility_layer_1_completion, dict) else {}
+    priority_rows = repair_priority.get("priority_rows") if isinstance(repair_priority.get("priority_rows"), list) else []
+    per_trader = style_fit.get("per_trader") if isinstance(style_fit.get("per_trader"), dict) else {}
+    mismatch_traders = [
+        str(trader)
+        for trader, row in per_trader.items()
+        if isinstance(row, dict) and str(row.get("style_fit_bucket") or "") == "mismatch"
+    ]
+    if not mismatch_traders:
+        mismatch_traders = [
+            str(row.get("trader_type") or "")
+            for row in priority_rows
+            if isinstance(row, dict) and str(row.get("trader_type") or "")
+        ][:0]
+
+    top_weaknesses = _build_selector_capability_top_weaknesses(
+        priority_rows=priority_rows,
+        per_trader=per_trader,
+    )
 
     blockers: list[str] = []
     if completion.get("status") != "complete_readonly_selector_responsibility_strict_money_split":
@@ -2225,35 +2269,14 @@ def build_responsibility_layer_1_capability_handoff_summary(
         selected_repair_traders=selected_repair_traders,
         rejected_pair_reviews=negative_pair_reviews,
     )
-    has_pair_review = bool(pair_reviews)
-    if production_candidates and negative_pair_reviews:
-        recommended_next_action = "manual_adopt_positive_candidates_and_record_negative_pairs"
-        pair_review_status = "mixed_positive_candidate_and_negative"
-    elif production_candidates:
-        recommended_next_action = "manual_adopt_positive_manifest_to_production"
-        pair_review_status = "positive_ready_for_production_candidate"
-    elif negative_pair_reviews and len(negative_pair_reviews) >= len(selected_repair_traders):
-        recommended_next_action = "design_next_selector_repair_hypothesis_for_negative_pairs"
-        pair_review_status = "latest_selected_pairs_negative"
-    elif negative_pair_reviews:
-        recommended_next_action = "do_not_adopt_negative_pairs_and_continue_remaining_selector_repair_pairs"
-        pair_review_status = "negative_pair_evidence_present"
-    elif adopted_pair_reviews and len(adopted_pair_reviews) >= len(selected_repair_traders):
-        recommended_next_action = "monitor_current_selector_production_effect"
-        pair_review_status = "selected_pairs_already_in_current_production"
-    elif adopted_pair_reviews:
-        recommended_next_action = "monitor_adopted_pairs_and_continue_remaining_selector_repair_pairs"
-        pair_review_status = "adopted_pair_evidence_present"
-    elif has_pair_review:
-        recommended_next_action = "review_selector_repair_pair_evidence_before_any_adopt"
-        pair_review_status = "pair_evidence_present_pending_review"
-    else:
-        recommended_next_action = (
-            "run_existing_selector_quality_repair_pair_for_selected_repair_traders"
-            if ready
-            else "complete_existing_layer_1_evidence_first"
-        )
-        pair_review_status = "no_selected_pair_review_yet"
+    recommended_next_action, pair_review_status = _resolve_selector_pair_review_next_step(
+        ready=ready,
+        selected_repair_traders=selected_repair_traders,
+        pair_reviews=pair_reviews,
+        production_candidates=production_candidates,
+        negative_pair_reviews=negative_pair_reviews,
+        adopted_pair_reviews=adopted_pair_reviews,
+    )
     return {
         "responsibility_layer": "layer_1_selector_upstream_candidate_quality",
         "status": "ready_for_selector_repair_plan_readonly" if ready else "in_progress",
