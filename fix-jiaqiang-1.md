@@ -2,12 +2,21 @@
 文件名：fix-jiaqiang-1.md
 文件职责：在不破坏当前正式主链的前提下，固化“现有机制去重与根因前置复核 + Bayes/Kelly 扩展 + 监督学习增强 + Team Gate 证据化 + 自动调参研究辅助 + RL 减负迁移动线 + RL 职责收口评估”的统一实施方案，并把 `123RL.txt`、`123炒股思路.docx` 第 3–6 章、`112233.txt` 的有效结论收口到一份防脑裂主方案中。
 创建日期：2026-04-15
-最近修订：2026-04-21
-状态：🟡 活跃方案（阶段 0–5 已完成；阶段 6 文档/边界/审批卡已完成但正式行为阻断；阶段 7 门槛/契约已完成但正式收口未做）
+最近修订：2026-04-25
+状态：🟢 当前阶段收口（RL 五层当前阶段只读职责迁移已完成；正式资金行为、Team Gate 权重、held H3 override 与 RL 主线变更仍全部冻结）
 
 # fix-jiaqiang-1：交易能力增强与职责收口统一方案
 
 ## 状态说明（当前有效）
+
+- 最新收口结论（2026-04-25，北京时间）
+  - 我们想做什么：把本阶段主线固定为 `fix-jiaqiang-1` 的 RL 职责五层迁移收口，而不是继续围绕 stable selector 近似标签空转。
+  - 为什么要做：五层迁移解决的是“RL 不再背所有最终裁决职责”；如果把每个真钱弱点都硬绑成迁移前置，项目会长期卡在选股或 Team Gate 调参里，反而耽误真正能赚钱的主链边界清理。
+  - 做完如何判断：`formal_evidence_summary.responsibility_layers_completion_overview.status=complete_all_five_layers_current_phase_readonly_overview`、`completed_layer_count=5`、`all_layers_current_phase_completed=true`，同时 `formal_behavior_change_allowed=false`。
+  - 当前证据链：freshness 已对齐 registry current，`offline_eval.stale_plan_inputs=false`；`profitability_gate.status=fail` 与 `promotion_recommendation_blocked` 仍只阻断正式资金行为，不推翻五层只读职责迁移完成。
+  - 当前真钱弱点：主导损耗仍是 `upstream_selection_loss + team_gate_loss`；`execution_constraint_loss=0` 本轮仅继续观察。
+  - 当前红线：不得改正式订单、正式仓位、正式 Team Gate 权重、正式 held 主裁决、RL reward / observation / serving 输入；`stable_exit_protection_semantics_v1` 继续保持 `research_positive / evidence_chain_blocked_upstream / research_only`。
+  - 下一步建议：推荐方案（最省心）是做收尾检查、红线守护和必要的文档/读板一致性验证；备选方案（更强但更复杂）是把 `upstream_selection_loss / team_gate_loss` 单独立项为真钱能力增强，不再作为本阶段五层迁移收口硬前置。
 
 - 本轮修订结论
   - `123RL.txt` 继续作为**总方向 / 总纲**使用。
