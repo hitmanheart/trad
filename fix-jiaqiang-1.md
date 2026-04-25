@@ -3458,6 +3458,35 @@
 | 第 4 层 Team Gate / 团队调权 | Team Gate 只读解释、市场环境权重策略、席位预算诊断 | `当前阶段只读职责迁移完成 / 正式权重未放行` | 后续若修真钱能力，单独立项复盘 Team Gate 为什么弱于最强单 trader；不作为五层收口硬前置 | 不改正式 Team Gate 权重，不绕过 seat / execution gate |
 | 第 5 层 RL 保留层 | RL incumbent basket serving、trader 内局部动作、held 微调 | `当前阶段只读边界完成 / 正式 RL 主线未放权`；Step C 仅有输入瘦身候选，`ready_for_formal_deletion=no` | 继续复核 `selection_scores_raw / effective_scores / ranked_symbols` 的零行为清理证据 | 未到 `ready_for_formal_deletion=yes` 前不得删正式 RL serving 输入；不得把 H3 当已放行 |
 
+- 五层下一阶段放权条件（2026-04-25，北京时间）
+  - 总原则：下一阶段不是“表里写完成就自动放权”，而是先按 `apply_path` 分流；`readonly_or_zero_behavior` 只允许零行为清理，`bounded_responsibility_transfer` 只允许有界职责接手，`capital_behavior_change` 才允许申请改变真钱订单、仓位、权重或 held 主裁决。
+  - 第 1 层 selector 从只读走向正式 selector 放权的条件：
+    - 必须有 paired-control（配对对照，人话：同一批窗口只改一个变量公平比较）证明目标 trader 的 `weighted_top10_avg_return / weighted_total_score` 达到材料性正向；
+    - 必须通过 `selector_money_first_v2`，并确认非目标 trader 没有被 targeted adopt 静默带坏；
+    - 必须写清 `manifest / frozen quality snapshot / stock_selector_factor_matrix / MODEL_VERSION_REGISTRY`，并保留可回滚 registry history；
+    - 必须等 `post_adopt_freshness` 证明 `stock_selection_history / trader_plans / offline_eval / promotion / profit_path` 吃到同一版 selector 后，才能宣称真钱改善；
+    - 若只是新增研究 preset 或候选假设，仍停在 `bounded_responsibility_transfer`，不得自动写正式 registry。
+  - 第 2 层 style_fit / held_action_score 从只读走向 H2 正式辅助的条件：
+    - `held_action_same_direction_assist_apply_candidate_compare` 必须从 `promotion_recommendation_blocked` 变为系统级 review 允许；
+    - `formal_apply_candidate_allowed=true` 只允许 H2 同方向辅助，不允许 H3 independent override；
+    - 必须确认同方向辅助不会改变最终 held 主裁决、订单和目标仓位，且不会进入 Team Gate 正式权重或 RL label；
+    - `stable_exit_protection_semantics_v1` 即使保持 research 正向，也只能作为 H2/H3 证据链材料，不能越级成为第 5 层正式 held 主裁决。
+  - 第 3 层 posterior / 仓位可信度从只读走向正式仓位放权的条件：
+    - 若只是 Step C 轻量复核，继续看 `posterior_step_c_review_ready`，不得被正式仓位严门误卡；
+    - 若要实际改变仓位或资金暴露，必须回到 `position_sizing_posterior.ready_for_governed_enforce=true`；
+    - 必须有足够窗口、trader 可信度、regime 条件可信度和回撤/风险边界证据；
+    - 必须证明不会把最终 `capital_scale_hint` 或 posterior enforce 结论回灌给 RL 训练、reward、label 或 serving。
+  - 第 4 层 Team Gate 从只读解释走向正式权重放权的条件：
+    - 必须单独完成 Team Gate 长窗 compare，证明团队权重相对 baseline / best_single 不再持续吃利润；
+    - 必须同时看 `promotion_evidence / profit_path_diagnostics / market_env_trader_weight_policy / team_seat_budget`，不能只因某个 trader 短窗强就调正式权重；
+    - 必须确认 seat / execution gate 不会被绕过，且 `formal_team_weight_change_allowed=true / formal_seat_budget_behavior_change_allowed=true` 才能进入正式申请；
+    - 若当前仍是 `team_gate_loss` 主导损耗，只能作为真钱能力修复项目，不能当作 RL 五层迁移未完成的否决票。
+  - 第 5 层 RL 保留层从只读边界走向正式 RL 主线放权的条件：
+    - `rl_closure_readiness.status` 必须从 `not_ready` 变为允许，且 `formal_rl_mainline_change_allowed=true`；
+    - `selection_scores_raw / effective_scores / ranked_symbols` 等 Step C 候选必须逐项达到 `ready_for_formal_deletion=yes`，否则不得删除正式 serving 输入；
+    - 任何 reward、observation、action space、training label 或 serving 改动，都必须证明不会把 selector、Team Gate、promotion、profitability、execution gate 的最终结论回灌给 RL；
+    - H3 held independent override 未正式放行前，RL 继续保留 trader 内局部动作和 held 微调意图，不得把第 2 层 research-only 结果包装成第 5 层主裁决放权。
+
 - 五层推进顺序原则与本轮第 2 / 第 5 层对照复核（2026-04-25，北京时间）
   - 推荐推进顺序：按“职责依赖顺序”推进，但不按“上一层必须完美”机械等待；第 1 层 selector 是上游地基，第 2-4 层可以在第 1 层维护期继续只读补证据，第 5 层 RL 保留层只能在第 1-4 层边界清楚后讨论减负。
   - 人话：先把“谁选票、谁解释风格和持仓、谁管仓位置信心、谁管团队调权”分清，再判断 RL 还能少管什么；不能因为某一层已经有读板，就直接砍 RL 正式输入。
