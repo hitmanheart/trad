@@ -3486,6 +3486,29 @@ def _build_schedule_validation_block_payload(
     }
 
 
+def _build_selected_schedule_validation_payload(
+    *,
+    args: argparse.Namespace,
+    sched: dict[str, Any],
+    sched_path: Path,
+    traders: list[str],
+) -> dict[str, Any] | None:
+    try:
+        _validate_selected_schedule_entries_for_mode(
+            sched=sched,
+            traders=traders,
+            mode=str(args.mode),
+            dry_run=bool(args.dry_run),
+        )
+    except ValueError as exc:
+        return _build_schedule_validation_block_payload(
+            exc=exc,
+            sched_path=sched_path,
+            traders=traders,
+        )
+    return None
+
+
 def _build_finish_receipt_results_by_trader(
     *,
     results: dict[str, Any],
@@ -3576,6 +3599,16 @@ def _load_schedule_and_selected_traders(
     if not traders:
         traders = list(_DEFAULT_TRADERS)
     return sched_path, sched, traders, None
+
+
+def _acquire_outer_trader_locks(
+    *,
+    args: argparse.Namespace,
+    traders: list[str],
+) -> tuple[list[Any], dict[str, str], str | None]:
+    if bool(args.inner_child_run):
+        return [], {}, None
+    return _acquire_trader_locks(traders=traders)
 
 
 def _prepare_trader_plan_contexts(
@@ -3767,38 +3800,27 @@ def main() -> int:
     if isinstance(diagnostic_schedule_block, dict):
         _print_json_payload(diagnostic_schedule_block)
         return 2
-    locks: list[Any] = []
-    lock_paths: dict[str, str] = {}
-    busy_trader: str | None = None
-    if not bool(args.inner_child_run):
-        locks, lock_paths, busy_trader = _acquire_trader_locks(traders=traders)
-        if busy_trader:
-            _print_json_payload(
-                _build_already_running_payload(
-                    busy_trader=str(busy_trader),
-                    lock_paths=lock_paths,
-                )
+    locks, lock_paths, busy_trader = _acquire_outer_trader_locks(args=args, traders=traders)
+    if busy_trader:
+        _print_json_payload(
+            _build_already_running_payload(
+                busy_trader=str(busy_trader),
+                lock_paths=lock_paths,
             )
-            return 0
+        )
+        return 0
 
     # Note: keep trader-scoped locks for the entire run (regression mode will run 2 batches).
     batch_id = uuid.uuid4().hex[:12]
     try:
-        try:
-            _validate_selected_schedule_entries_for_mode(
-                sched=sched,
-                traders=traders,
-                mode=str(args.mode),
-                dry_run=bool(args.dry_run),
-            )
-        except ValueError as exc:
-            _print_json_payload(
-                _build_schedule_validation_block_payload(
-                    exc=exc,
-                    sched_path=sched_path,
-                    traders=traders,
-                )
-            )
+        schedule_validation_block = _build_selected_schedule_validation_payload(
+            args=args,
+            sched=sched,
+            sched_path=sched_path,
+            traders=traders,
+        )
+        if isinstance(schedule_validation_block, dict):
+            _print_json_payload(schedule_validation_block)
             return 2
 
         batch_context = _resolve_batch_input_context(

@@ -3557,27 +3557,18 @@ def _collect_group_candidates_from_training_snapshot(
     }
 
 
-def _build_intervention_summary(
+def _initial_selector_intervention_state(
     *,
-    profitability_gate: dict[str, Any] | None,
-    weak_traders: list[dict[str, Any]],
-    group_candidates: dict[str, list[dict[str, Any]]],
-    refresh_result: dict[str, Any] | None,
+    gate_status: str,
+    has_weak_or_risk: bool,
     retrain_result: dict[str, Any] | None,
     adopt_result: dict[str, Any] | None,
-) -> dict[str, Any]:
-    gate = profitability_gate if isinstance(profitability_gate, dict) else {}
-    gate_status = str(gate.get("status") or "missing")
-    weak_trader_rows = [item for item in weak_traders if str(item.get("status") or "") == "weak"]
-    watch_trader_rows = [item for item in weak_traders if str(item.get("status") or "") == "watch"]
-    risk_groups = list((group_candidates or {}).get("risk_groups") or [])
-    data_groups = list((group_candidates or {}).get("data_attention_groups") or [])
+) -> tuple[str, str, str, list[str], list[str]]:
     severity = "success"
     status = "healthy"
     title = "当前没有看到必须立刻人工介入的 selector 风险。"
     reasons: list[str] = []
     next_actions: list[str] = []
-
     if isinstance(adopt_result, dict) and bool(adopt_result.get("success")):
         severity = "success"
         status = "adopted"
@@ -3604,10 +3595,22 @@ def _build_intervention_summary(
         status = "review_required"
         title = "现在建议人工介入修 selector，不建议继续把 RL 训练当主修法。"
         reasons.append("正式赚钱门禁显示候选组合相对等权偏弱，说明上游题库本身已经拖累真钱结果。")
-    elif weak_trader_rows or risk_groups or data_groups:
+    elif has_weak_or_risk:
         severity = "warning"
         status = "watch"
         title = "当前选股质量已经出现偏弱迹象，建议尽快补做 selector 诊断。"
+    return severity, status, title, reasons, next_actions
+
+
+def _append_selector_intervention_reasons(
+    *,
+    reasons: list[str],
+    weak_trader_rows: list[dict[str, Any]],
+    watch_trader_rows: list[dict[str, Any]],
+    risk_groups: list[dict[str, Any]],
+    data_groups: list[dict[str, Any]],
+    refresh_result: dict[str, Any] | None,
+) -> None:
 
     if weak_trader_rows:
         trader_names = "、".join(str(item.get("trader_type") or "") for item in weak_trader_rows[:4])
@@ -3629,6 +3632,13 @@ def _build_intervention_summary(
         else:
             reasons.append("已补跑训练域全特征诊断，可直接据此定位弱组，不必凭感觉改 selector。")
 
+
+def _append_selector_intervention_next_actions(
+    *,
+    next_actions: list[str],
+    status: str,
+    refresh_result: dict[str, Any] | None,
+) -> None:
     if status in {"review_required", "watch"}:
         if not (isinstance(refresh_result, dict) and bool(refresh_result.get("success"))):
             next_actions.append("先补跑 `--refresh-training-manifest-snapshot`，把“弱在哪组”定位清楚。")
@@ -3642,6 +3652,41 @@ def _build_intervention_summary(
     if not next_actions:
         next_actions.append("保持自动监控，只有当门禁转弱或弱组持续放大时再人工介入。")
 
+
+def _build_intervention_summary(
+    *,
+    profitability_gate: dict[str, Any] | None,
+    weak_traders: list[dict[str, Any]],
+    group_candidates: dict[str, list[dict[str, Any]]],
+    refresh_result: dict[str, Any] | None,
+    retrain_result: dict[str, Any] | None,
+    adopt_result: dict[str, Any] | None,
+) -> dict[str, Any]:
+    gate = profitability_gate if isinstance(profitability_gate, dict) else {}
+    gate_status = str(gate.get("status") or "missing")
+    weak_trader_rows = [item for item in weak_traders if str(item.get("status") or "") == "weak"]
+    watch_trader_rows = [item for item in weak_traders if str(item.get("status") or "") == "watch"]
+    risk_groups = list((group_candidates or {}).get("risk_groups") or [])
+    data_groups = list((group_candidates or {}).get("data_attention_groups") or [])
+    severity, status, title, reasons, next_actions = _initial_selector_intervention_state(
+        gate_status=gate_status,
+        has_weak_or_risk=bool(weak_trader_rows or risk_groups or data_groups),
+        retrain_result=retrain_result,
+        adopt_result=adopt_result,
+    )
+    _append_selector_intervention_reasons(
+        reasons=reasons,
+        weak_trader_rows=weak_trader_rows,
+        watch_trader_rows=watch_trader_rows,
+        risk_groups=risk_groups,
+        data_groups=data_groups,
+        refresh_result=refresh_result,
+    )
+    _append_selector_intervention_next_actions(
+        next_actions=next_actions,
+        status=status,
+        refresh_result=refresh_result,
+    )
     return {
         "status": status,
         "severity": severity,
@@ -4330,7 +4375,7 @@ def _build_selector_quality_repair_report_decision_context(
     factor_matrix_payload: dict[str, Any] | None,
     profitability_gate: dict[str, Any] | None,
     weak_traders: list[dict[str, Any]],
-    group_candidates: list[dict[str, Any]],
+    group_candidates: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
     resolved_label_domain = dict(retrain_context.get("resolved_label_domain") or {})
     resolved_feature_scope_experiment = dict(retrain_context.get("resolved_feature_scope_experiment") or {})
@@ -4480,9 +4525,9 @@ def _build_selector_quality_repair_report_payload(
     weekly_rollup_payload: dict[str, Any] | None,
     factor_governance_payload: dict[str, Any] | None,
     weak_traders: list[dict[str, Any]],
-    global_group_candidates: list[dict[str, Any]],
-    training_group_candidates: list[dict[str, Any]],
-    group_candidates: list[dict[str, Any]],
+    global_group_candidates: dict[str, list[dict[str, Any]]],
+    training_group_candidates: dict[str, list[dict[str, Any]]],
+    group_candidates: dict[str, list[dict[str, Any]]],
     refresh_result: dict[str, Any],
     retrain_result: dict[str, Any] | None,
     adopt_result: dict[str, Any] | None,
@@ -4590,9 +4635,9 @@ def _build_selector_quality_repair_report(
     rootcause_payload: dict[str, Any] | None,
     factor_matrix_payload: dict[str, Any] | None,
     weak_traders: list[dict[str, Any]],
-    global_group_candidates: list[dict[str, Any]],
-    training_group_candidates: list[dict[str, Any]],
-    group_candidates: list[dict[str, Any]],
+    global_group_candidates: dict[str, list[dict[str, Any]]],
+    training_group_candidates: dict[str, list[dict[str, Any]]],
+    group_candidates: dict[str, list[dict[str, Any]]],
     profitability_gate: dict[str, Any] | None,
 ) -> dict[str, Any]:
     decision_context = _build_selector_quality_repair_report_decision_context(

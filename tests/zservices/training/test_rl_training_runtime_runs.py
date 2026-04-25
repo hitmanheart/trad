@@ -31,51 +31,11 @@ def _fast_training_runtime(monkeypatch) -> None:
     _install_fast_training_stub(monkeypatch)
 
 
-def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None:
-    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
-        tmp_path,
-        candidate_symbols_by_trader={"opportunistic": ["000001.SZ", "000002.SZ"]},
-    )
-
-    res = run_scheduled_trader_rl_training_job(
-        trader_type="stable",
-        window_days=90,
-        trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 64,
-            "stage2_timesteps": 32,
-            "eval_episodes": 2,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 123,
-        },
-    )
-
-    assert res.get("success") is True
-    manifest_path = Path(str(res.get("manifest_path")))
-    assert manifest_path.exists()
-    history_path = Path(str(res.get("history_path")))
-    assert history_path.exists()
-    assert res.get("artifact_id")
-
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
-    metrics = manifest.get("metrics") if isinstance(manifest, dict) else {}
-    quality_gate = metrics.get("quality_gate") if isinstance(metrics, dict) else {}
-    eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
+def _assert_formal_observation_manifest_contract(meta: dict, eval_metrics: dict, quality_gate: dict) -> None:
     observation_contract = (meta or {}).get("observation_contract") if isinstance(meta, dict) else {}
     observation_runtime_consistency = (
         (meta or {}).get("observation_runtime_consistency") if isinstance(meta, dict) else {}
     )
-    shadow_path = Path(str((meta or {}).get("learned_fields_artifact_path") or ""))
-    assert shadow_path.exists()
     assert isinstance(quality_gate, dict)
     assert "passed" in quality_gate
     assert "reasons" in quality_gate
@@ -117,6 +77,9 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     assert isinstance(entries, list)
     assert len(entries) >= 3
     assert {str(item.get("stage") or "") for item in entries} >= {"stage1_train_env", "stage2_train_env", "eval_env"}
+
+
+def _assert_runtime_timing_contract(meta: dict) -> None:
     runtime_timing = (meta or {}).get("runtime_timing") if isinstance(meta, dict) else {}
     segments = (runtime_timing or {}).get("segments") if isinstance(runtime_timing, dict) else {}
     assert isinstance(runtime_timing, dict)
@@ -141,6 +104,9 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
         seg = segments.get(key)
         assert isinstance(seg, dict)
         assert float(seg.get("seconds") or 0.0) >= 0.0
+
+
+def _assert_manifest_history_contract(*, history_path: Path, manifest_path: Path) -> None:
     history = json.loads(history_path.read_text(encoding="utf-8"))
     assert isinstance(history, list)
     latest_history = history[-1]
@@ -165,20 +131,9 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     history_compare = latest_history.get("metrics", {}).get("compare", {})
     assert sorted(history_compare.keys()) == ["promotion_decision"]
     assert isinstance(history_compare.get("promotion_decision"), dict)
-    assert set(res.keys()) == {
-        "success",
-        "run_id",
-        "trader_type",
-        "artifact_id",
-        "manifest_path",
-        "history_path",
-        "metrics",
-        "evidence_gate",
-        "promotion_decision",
-        "bootstrap_incumbent_decision",
-    }
-    assert res["manifest_path"] == manifest_path.as_posix()
-    assert res["history_path"] == history_path.as_posix()
+
+
+def _assert_learning_fields_shadow_contract(*, shadow_path: Path, manifest: dict) -> None:
     shadow = json.loads(shadow_path.read_text(encoding="utf-8"))
     assert shadow.get("mode") == "shadow"
     assert shadow.get("trader_type") == "stable"
@@ -194,6 +149,67 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     assert str(first.get("feature_set_id") or "") == (
         f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech21__fund0__sector0__cyq0__market6__behavior5__portfolio5"
     )
+
+
+def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None:
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        candidate_symbols_by_trader={"opportunistic": ["000001.SZ", "000002.SZ"]},
+    )
+
+    res = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 64,
+            "stage2_timesteps": 32,
+            "eval_episodes": 2,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 123,
+        },
+    )
+
+    assert res.get("success") is True
+    manifest_path = Path(str(res.get("manifest_path")))
+    assert manifest_path.exists()
+    history_path = Path(str(res.get("history_path")))
+    assert history_path.exists()
+    assert res.get("artifact_id")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
+    metrics = manifest.get("metrics") if isinstance(manifest, dict) else {}
+    quality_gate = metrics.get("quality_gate") if isinstance(metrics, dict) else {}
+    eval_metrics = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
+    shadow_path = Path(str((meta or {}).get("learned_fields_artifact_path") or ""))
+    assert shadow_path.exists()
+    _assert_formal_observation_manifest_contract(meta, eval_metrics, quality_gate)
+    _assert_runtime_timing_contract(meta)
+    _assert_manifest_history_contract(history_path=history_path, manifest_path=manifest_path)
+    assert set(res.keys()) == {
+        "success",
+        "run_id",
+        "trader_type",
+        "artifact_id",
+        "manifest_path",
+        "history_path",
+        "metrics",
+        "evidence_gate",
+        "promotion_decision",
+        "bootstrap_incumbent_decision",
+    }
+    assert res["manifest_path"] == manifest_path.as_posix()
+    assert res["history_path"] == history_path.as_posix()
+    _assert_learning_fields_shadow_contract(shadow_path=shadow_path, manifest=manifest)
 
 
 def test_artifact_save_metadata_payload_preserves_contract_shape(tmp_path: Path) -> None:

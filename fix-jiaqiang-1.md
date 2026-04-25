@@ -5270,9 +5270,21 @@
     - 当前证据：`profit_path_diagnostics_last.json::window_end=2026-04-23`，`upstream_selection_loss.metric_value=-0.012541 / status=ready`，`team_gate_loss.metric_value=-0.039153 / status=ready`，`execution_constraint_loss.metric_value=0 / status=watch`；
     - 当前资金门：`promotion_evidence_last.json` 仍为 `recommendation.status=pending_review / decision=propose_pause_and_investigate / reason=paper_trading_feedback_insufficient_days / formal_capital_action_allowed=false`，`profitability_gate.status=fail / reason=candidate_worse_than_equal_weight: horizons=[20, 60]`；
     - 与 RL 五层迁移的关系：RL 五层可以优先完成“当前阶段只读职责迁移 + 红线守护 + 未来放权条件”这一层级；但不能优先强行完成“正式行为放权”，因为订单、仓位、Team Gate 权重、H3 held override、RL serving 输入删除都仍需要对应层证据；
+    - 正式行为放权证据怎么补：订单/仓位类放权必须先有 `offline_eval / promotion_evidence / profit_path_diagnostics` 同窗口不反对，再由对应层的 `formal_*_allowed=true` 放行；Team Gate 权重必须补长窗 compare 证明 `team_minus_best_single_total_return` 不再持续为负；H3 held override 必须先让 H2 compare 解除 `promotion_recommendation_blocked`，再走 H3 readiness、Team Gate held shadow、隔离 compare 和人工审批；RL serving 输入删除必须让 `rl_closure_readiness` 允许，且每个 Step C 字段达到 `ready_for_formal_deletion=true`；
+    - 当前专项状态：`registered_not_started`；已登记为真钱能力修复子项，当前只允许只读拆解与方案设计，尚未进入 selector registry 变更、Team Gate 正式调权、订单/仓位行为变更或 H2/H3 放权；
+    - `best_single` 人话解释：`best_single_trader` 是同一个评估窗口里单个 trader 中收益表现最好的那一个，用来回答“团队融合结果有没有比最强单人更好”；当前 `2026-04-23` 窗口中 `best_single_trader.role=stable / total_return=0.038138`，而 `default/team.total_return=-0.001015`，所以 `team_minus_best_single_total_return=-0.039153`，这就是 `team_gate_loss` 的直接含义；
     - 推荐推进顺序：先保持 RL 五层当前阶段收口结论不变，再只读拆解 `upstream_selection_loss` 是哪些 trader / horizon / 前排候选拖累，随后只读复盘 `team_gate_loss` 为什么团队组合弱于 best_single；
     - 禁止越界：本子项不授权改正式 selector registry、不授权改正式 Team Gate 权重、不授权改订单或仓位、不授权推进 H2 自动接线或 H3 independent override；
     - 验收口径：若后续修复有效，应看到 `upstream_selection_loss` 与 `team_gate_loss` 在同窗口或后续窗口收敛，并且 `promotion_evidence` 不再继续因候选弱于等权或样本不足而阻断；否则只记录为真钱能力弱点仍待修，不回滚五层当前阶段收口结论。
+  - 第 5 层 `rl_closure_readiness / Step C` 证据补齐规划（2026-04-25，北京时间）：
+    - 我们想做什么：继续优先推进 RL 五层迁移的后续工作，把第 5 层从“边界已写清”推进到“知道每个正式放权缺什么证据”，但仍不删除任何正式 RL serving 输入；
+    - 为什么要做：对炒股赚钱来说，减少 RL 输入和职责负担必须先证明不会误伤正式交易骨架；如果 `selection_scores_raw / effective_scores / ranked_symbols` 删错，RL 看到的候选信息可能变形，最终影响买什么、买多少和是否继续持有；
+    - 当前读板：`rl_closure_readiness.status=not_ready / formal_mainline_change_allowed=false / reason=upstream_or_posterior_or_behavior_evidence_not_ready / rl_feedback_policy=readonly_shadow_only`；`selection_scores_raw / effective_scores / ranked_symbols` 三张 Step C review 均为 `apply_path=readonly_or_zero_behavior / ready_for_deletion_discussion=true / ready_for_formal_deletion=false / blocking_reason=rl_closure_readiness_not_ready`；
+    - 当前已具备：三个字段都已进入 `capability_ready_fields`，说明可以讨论输入瘦身；`posterior_step_c_review_ready=true` 且 `posterior_windows_used=13 / posterior_traders_ready_count=4`，说明 Step C 轻量 posterior 评审不是当前最大卡点；
+    - 当前缺口：`rl_closure_readiness` 仍要求上游股票池不再持续弱于等权、trader 风格差异与 selector 个性化输入稳定、posterior / Team Gate / seat 约束能解释主要损耗、影子回放证明 RL 收口不会误伤赚钱能力；当前 `profitability_gate.status=fail`、`promotion_decision=propose_pause_and_investigate`、`upstream_selection_loss + team_gate_loss` 仍在，所以不能改正式 RL 主线；
+    - 字段补证顺序：先补 `selection_scores_raw`，再补 `effective_scores`，最后补 `ranked_symbols`；原因是 `selection_scores_raw` 最轻，`effective_scores` 会影响解释强弱字段，`ranked_symbols` 更接近 RL 候选顺序，误删风险最高；
+    - 最小补证动作：复用现有 `build_rl_step_c_system_review.py` 和三张 latest，不新增脚本；当 `rl_closure_readiness` 的上游 blocker 解除后，按同窗口重跑三字段 system review，必须继续看到正式信号、订单、目标仓位、动作提示、候选投影和回滚路径稳定，才允许把单字段推进到 `ready_for_formal_deletion=true`；
+    - 停止条件：只要 `rl_closure_readiness.status=not_ready` 或任一字段 `ready_for_formal_deletion=false`，不得删除正式 RL serving 输入、不得改 reward / observation / action space、不得把 H2/H3 held 结果回灌 RL。
 
 ## 9）停止条件
 
